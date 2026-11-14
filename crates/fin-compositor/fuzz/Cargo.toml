@@ -1,0 +1,25 @@
+# `cargo fuzz` targets for fin-compositor (plan 6D Task 10): the `.cube` parser. Not a workspace
+# member (its own `[workspace]`): run with `cargo fuzz run cube` from this directory (nightly, or
+# `RUSTC_BOOTSTRAP=1 ... -s none` on stable).
+[package]
+name = "fin-compositor-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+fin-compositor = { path = ".." }
+libfuzzer-sys = "0.4"
+
+[[bin]]
+name = "cube"
+path = "fuzz_targets/cube.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
