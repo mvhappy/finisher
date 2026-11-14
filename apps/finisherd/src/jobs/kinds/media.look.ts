@@ -24,7 +24,7 @@ import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
 import { type KindRegistry, type KindSpec, type MemoryRule, projectOfJob } from "../kinds.ts";
 import { mediaCapabilitiesKind } from "./media.capabilities.ts";
-import { mediaObject } from "./media.journal.ts";
+import { mediaJournal } from "./media.journal.ts";
 import { mediaListenKind } from "./media.listen.ts";
 import { mediaPcmKind } from "./media.pcm.ts";
 import { mediaProbeDeepKind } from "./media.probeDeep.ts";
@@ -274,7 +274,7 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
       { name: "out/", mode: "write" },
     ],
     dedupe: lookDedupe,
-    journal: lookJournal,
+    journal: mediaJournal,
     prepare: (ctx) =>
       Effect.gen(function* () {
         const p = ctx.job.params;
@@ -347,16 +347,6 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
         catch: toFinError,
       }),
   };
-}
-
-/**
- * `job.done`'s `media` object (Task 14): the worker's account of the job, `stats.media` of its
- * result (present only when diagnostics were on at the worker). It is passed on as it came; the
- * journal decodes it against the registered `job.done` kind, which has `meta` fields only, so
- * nothing else can reach an entry.
- */
-export function lookJournal(job: JobView): Readonly<Record<string, unknown>> {
-  return mediaObject((job.result as { stats?: { media?: unknown } } | null | undefined)?.stats?.media);
 }
 
 /** The plan hashes `prepare` computed, in `at` order (`extra.planSamples`). */
