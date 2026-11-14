@@ -356,9 +356,11 @@ export const UNKNOWN_ACCOUNT = "unknown";
 function sessionAccount(serverData: string, d: ClaudeDetection, account: unknown, newSession: boolean): { hash?: string; refused: FinError | null } {
   const label = labelOf(account);
   if (label === undefined && d.accountHash !== undefined) return instanceAccountHash(serverData, d.accountHash, d.authMethod, { newSession, ...(d.readAt === undefined ? {} : { readAt: d.readAt }) });
+  const r = instanceAccount(serverData, { signedIn: d.signedIn === true, ...(d.authMethod === undefined ? {} : { authMethod: d.authMethod }), ...(label === undefined ? {} : { label }) }, { newSession });
   // Fails closed on every OS (plan 7D Task 19: the CLI's own home everywhere, Windows too): a
   // signed-in account neither detection nor the instance names cannot be told apart from
-  // another, so a new session is refused (`noAccount`); a running one's respawn is not.
-  if (label === undefined && d.signedIn === true && newSession) return { refused: d.problem ?? noAccount() };
-  return instanceAccount(serverData, { signedIn: d.signedIn === true, ...(d.authMethod === undefined ? {} : { authMethod: d.authMethod }), ...(label === undefined ? {} : { label }) }, { newSession });
+  // another, so a new session is refused (`noAccount`, unless a waiting change refuses it
+  // first); a running one's respawn is not.
+  if (r.refused === null && label === undefined && d.signedIn === true && newSession) return { refused: d.problem ?? noAccount() };
+  return r;
 }

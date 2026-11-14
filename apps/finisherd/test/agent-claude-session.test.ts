@@ -858,7 +858,8 @@ describe("review of Task 7", () => {
   withFake("a claude.ai sign-in (apiKeySource none, a signed-in account) passes the gate and completes the probe", async () => {
     // As 2.1.321 reports it on a first start (7D Task 0, s1a): `initialize.account
     // {subscriptionType, apiProvider}`, no e-mail yet, `apiKeySource: "none"`.
-    const w = await openWatched({ ...TURN, init: { apiKeySource: "none" }, initialize: { account: { email: "$remove" } } }, { authMethod: "claude.ai" });
+    // Detection on the CLI's own home names the account (plan 7D Task 19).
+    const w = await openWatched({ ...TURN, init: { apiKeySource: "none" }, initialize: { account: { email: "$remove" } } }, { authMethod: "claude.ai", accountHash: accountCheck({ signedIn: true, label: ACCOUNT }, Buffer.alloc(32), null).hash });
     await run(w.provider.startTurn({ runId: "r1", text: "go" }));
     await waitFor(w, "turnCompleted");
     expect(w.events.some((e) => e.type === "turnFailed")).toBe(false);
@@ -985,18 +986,16 @@ describe("review of Task 7", () => {
     expect(refused.failure).toMatchObject({ code: "PROVIDER_ACCOUNT_CHANGED", details: { accountHash: waiting } });
   });
 
-  withFake("account: a first start naming no account opens and records nothing; the resumed process records it", async () => {
-    // 2.1.321 (7D Task 0): a fresh config dir's first `initialize` often lacks `email`, and
-    // detection's `auth status` names none (no hash): no refusal, nothing recorded.
-    const first = await openWatched({ ...TURN, initialize: { account: { email: "$remove" } } }, { authMethod: "claude.ai" });
-    await run(first.provider.startTurn({ runId: "r1", text: "go" }));
-    await waitFor(first, "turnCompleted");
-    await first.close();
-    expect(new CliAccounts(first.serverData, { harness: "claudeCode" }).state()).toEqual({ v: 1 });
-    // The CLI holds the profile by its next process: `initialize.account.email` names it.
+  withFake("account: a first start naming no account is refused on every OS; a running session's later process is not", async () => {
+    // Plan 7D Task 19 (Decision 19 fails closed): neither detection nor the instance names the
+    // account, so a new session cannot be told apart from another account's and is refused ...
+    const first = await openWatched({ ...TURN, initialize: { account: { email: "$remove" } } }, { authMethod: "claude.ai", mayFail: true });
+    expect(first.failure).toMatchObject({ code: "PROVIDER_AUTH", details: { reason: "noAccount" } });
+    expect(first.spawns.length).toBeLessThanOrEqual(1);
+    // ... while a resumed process (no new session) opens and records what it names.
     const resumed = await openWatched(TURN, { resume: true, authMethod: "claude.ai" });
     await resumed.close();
-    expect(new CliAccounts(first.serverData, { harness: "claudeCode" }).state().current?.hash).toBe(accountCheck({ signedIn: true, label: ACCOUNT }, accountKey(first.serverData), null).hash);
+    expect(new CliAccounts(resumed.serverData, { harness: "claudeCode" }).state().current?.hash).toBe(accountCheck({ signedIn: true, label: ACCOUNT }, accountKey(resumed.serverData), null).hash);
   });
 
   withFake("account: naming no account, a new session is still refused while a change waits", async () => {
