@@ -282,6 +282,38 @@ fn torn_tail_is_truncated_on_open() {
     assert_eq!(it.skipped(), 0);
 }
 
+/// Owner answer 5 (2026-11-14, spec 6 §26.7): a `media.capabilities` entry at `kv` 1 (6A's,
+/// written before 6B-1 Task 19) has no converter: a read passes it over as unknown, never
+/// decodes or upcasts it.
+#[test]
+fn media_capabilities_kv1_entries_are_dropped_unconverted() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = clock();
+    let j = Journal::open(&events(&dir), diagnostics(), opts(&c));
+    j.record(Source::FinNode, None, commit(1));
+    j.record(Source::FinNode, None, commit(2));
+    j.close();
+    let file = files(&events(&dir)).pop().unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    let mut old: serde_json::Value = serde_json::from_str(&lines[1]).unwrap();
+    old["kind"] = serde_json::json!("media.capabilities");
+    old["kv"] = serde_json::json!(1);
+    old["payload"] = serde_json::json!({"codecs": [], "gpu": null, "copyPath": "copy"});
+    lines[1] = old.to_string();
+    std::fs::write(&file, lines.join("\n") + "\n").unwrap();
+
+    let j = Journal::open(&events(&dir), diagnostics(), opts(&c));
+    let mut it = j.read(&Filter::default());
+    let kinds: Vec<(String, u16)> = it.by_ref().map(|e| (e.kind.to_string(), e.kv)).collect();
+    assert!(
+        kinds.iter().all(|(k, _)| k != "media.capabilities"),
+        "{kinds:?}"
+    );
+    assert_eq!(kinds.len(), 1);
+    assert_eq!((it.skipped(), it.unknown()), (0, 1));
+}
+
 /// An entry of another envelope version (a later build wrote it) is unknown here: the read,
 /// the export (stored and upload view), a redacted page and the file's last `ts` pass it over.
 #[test]

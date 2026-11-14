@@ -4448,7 +4448,7 @@ export interface JobDone {
  * The `media` object of `job.done` `kv` 2: what a media job did. `codec`, `backend` and `hw`
  * describe the decode that served the job (the first source it decoded; `none` when it
  * decoded nothing). Kinds (6B-1 Task 19): `media.look`; `media.proxy` (frames encoded, the
- * proxy's size; its encoder is in `render.stats`' `encode` rows); `media.thumbs` (thumbnails or
+ * proxy's size; its encoder in `encoder` and in `render.stats`' `encode` rows); `media.thumbs` (thumbnails or
  * sprites made, from the proxy or the original it decoded); `media.probeDeep` (its first frame).
  * The audio kinds (6C plan Task 22: `media.pcm`, `media.waveform`, `media.listen`) name the
  * audio codec they decoded, with `hw` false, `resolution` `sd` and `frames` samples ÷ 1,024.
@@ -4464,6 +4464,12 @@ export interface JobMedia {
   cacheHit: boolean;
   codec: Name;
   copyPath: CopyPath;
+  /**
+   * The encode that made the job's output (owner answer 6, 2026-11-14; spec 6 §26.7):
+   * `media.proxy`'s video encoder. Absent for the kinds that encode nothing and on entries
+   * written before the field (additive, no `kv` bump).
+   */
+  encoder?: JobEncoder;
   /**
    * Frames the job produced.
    */
@@ -4481,6 +4487,17 @@ export interface JobMedia {
    * that do not play media through (`media.thumbs`, `media.probeDeep`).
    */
   rtFactorMilli: number;
+}
+/**
+ * `job.done.media.encoder`: the encoder's codec, backend and whether it ran on hardware.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "JobEncoder".
+ */
+export interface JobEncoder {
+  backend: Name;
+  codec: Name;
+  hw: boolean;
 }
 /**
  * `worker.exit` (`kv` 2: `plugin` is a [`PluginRef`], Decision 22 of sp8b; `kv` 1 had a

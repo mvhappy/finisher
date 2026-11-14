@@ -18,10 +18,11 @@ use fin_core::events::names_media::{MEDIA_BACKENDS, MEDIA_CODECS, backend_class}
 use fin_core::events::payloads::{
     AdapterIds, AdapterType, AudioCodecEntry, BackendEntry, CodecDirection, CodecEntry, CopyPath,
     EncoderEntry, GapCode as EventGuidance, GpuEntry, GuidanceBatch, GuidanceEntry, Histogram,
-    JobMedia, MediaCapabilitiesEvent, RenderPhase, RenderStats, ResolutionBucket, Sandbox,
-    SupportClass,
+    JobEncoder, JobMedia, MediaCapabilitiesEvent, RenderPhase, RenderStats, ResolutionBucket,
+    Sandbox, SupportClass,
 };
 use fin_jobs::worker::JobCtx;
+use fin_media::backend::{BackendEntry as MediaBackend, VendorClass};
 use fin_media::jobs::{
     Batch, CapBackend, CapLevel, Direction, GpuAdapter, Guidance, GuidanceCode, LookFrame,
     MediaCapabilities, WorkerSandbox,
@@ -193,6 +194,17 @@ pub fn run_media(f: &RunFacts) -> JobMedia {
         rt_factor_milli: f.rt_factor_milli,
         cache_hit: false,
         copy_path: CopyPath::Copy,
+        encoder: None,
+    }
+}
+
+/// `job.done.media.encoder` (owner answer 6, 2026-11-14): the video encoder that made a
+/// job's output (`hw`: a GPU vendor's encoder).
+pub fn job_encoder(codec: VideoCodec, encoder: &MediaBackend) -> JobEncoder {
+    JobEncoder {
+        codec: MEDIA_CODECS.get_or_other(codec_name(codec)),
+        backend: MEDIA_BACKENDS.get_or_other(encoder.name),
+        hw: encoder.class == VendorClass::Gpu,
     }
 }
 
@@ -233,6 +245,7 @@ pub fn audio_media(f: &AudioFacts<'_>) -> JobMedia {
         rt_factor_milli,
         cache_hit: f.cache_hit,
         copy_path: CopyPath::Copy,
+        encoder: None,
     }
 }
 

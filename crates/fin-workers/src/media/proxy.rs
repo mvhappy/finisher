@@ -370,8 +370,9 @@ fn make(
         &mut src,
         audio.as_ref(),
     )?;
-    let media = diagnostics.then(|| {
-        diag::run_media(&RunFacts {
+    let media = diagnostics.then(|| JobMedia {
+        encoder: Some(diag::job_encoder(p.codec.video(), encoded.entry)),
+        ..diag::run_media(&RunFacts {
             decode: Some((video.codec, decoder)),
             hw: decode_hw.unwrap_or(false),
             largest: Some((size.width, size.height)),
