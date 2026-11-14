@@ -11,12 +11,38 @@ fn side_info(channels: u16) -> usize {
     if channels == 1 { 17 } else { 32 }
 }
 
+/// MPEG-1 Layer III bitrates (kb/s) by header index (ISO/IEC 11172-3 §2.4.2.3).
+const KBPS: [u32; 15] = [
+    0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
+];
+
 /// One silent frame, mono or stereo.
 pub fn frame(channels: u16) -> Vec<u8> {
+    frame_at(channels, 128)
+}
+
+/// One silent frame at `kbps` (one of the MPEG-1 Layer III bitrates), mono or stereo.
+pub fn frame_at(channels: u16, kbps: u32) -> Vec<u8> {
+    let index = KBPS[1..]
+        .iter()
+        .position(|&k| k == kbps)
+        .expect("an MPEG-1 L3 bitrate")
+        + 1;
     let mode = if channels == 1 { 0xC0 } else { 0x00 };
-    let mut f = vec![0xFF, 0xFB, 0x94, mode];
-    f.resize(FRAME_BYTES, 0);
+    let mut f = vec![0xFF, 0xFB, ((index as u8) << 4) | 0x04, mode];
+    f.resize(144 * kbps as usize * 1000 / 48_000, 0);
     f
+}
+
+/// An untagged VBR MP3: `count` silent frames at `kbps` for each `(kbps, count)` run, in order.
+pub fn vbr(channels: u16, runs: &[(u32, u32)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for &(kbps, count) in runs {
+        for _ in 0..count {
+            out.extend_from_slice(&frame_at(channels, kbps));
+        }
+    }
+    out
 }
 
 /// A Xing tag frame declaring `frames` audio frames and `bytes` bytes (no LAME extension).

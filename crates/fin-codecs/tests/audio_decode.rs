@@ -470,6 +470,27 @@ fn mp3_xing_length_is_exact() {
     decode(plain[..plain.len() - 1].to_vec()).unwrap();
 }
 
+#[test]
+fn mp3_untagged_vbr_decodes_every_frame() {
+    // Without a Xing/Info or VBRI frame symphonia guesses the length from the first frames'
+    // bitrate: here a third of the file (a 320 kb/s start) and three times it (a 64 kb/s
+    // start). Neither guess cuts the audio or is stated as the length.
+    for (runs, frames) in [([(320, 20), (64, 60)], 80u64), ([(64, 20), (320, 20)], 40)] {
+        let (r, pcm, _) = decode(mp3::vbr(2, &runs)).unwrap();
+        assert_eq!(r.info().codec, AudioCodec::Mp3);
+        assert_eq!(
+            pcm.len() as u64 / 2,
+            frames * mp3::FRAME_SAMPLES,
+            "{runs:?}"
+        );
+        assert_eq!(
+            r.declared_frames(),
+            None,
+            "{runs:?}: an estimate is no stated length"
+        );
+    }
+}
+
 /// The offset of box type `kind` (its four-character code) in `b`.
 fn find(b: &[u8], kind: &[u8; 4]) -> usize {
     b.windows(4)
