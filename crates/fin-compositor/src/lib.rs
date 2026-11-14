@@ -14,6 +14,8 @@ pub mod geometry;
 #[cfg(not(target_os = "wasi"))]
 mod gpu;
 #[cfg(not(target_os = "wasi"))]
+mod gpu_pass;
+#[cfg(not(target_os = "wasi"))]
 mod ingest;
 #[cfg(not(target_os = "wasi"))]
 mod layer;

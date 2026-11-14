@@ -10,12 +10,13 @@
 //! `GPU_DEVICE_LOST`, make a new [`Gpu`] and a new `Compositor`.
 
 use fin_core::eval::{FramePlan, Layer, Role};
-use fin_core::{CoreError, Resolution, TransitionKind};
+use fin_core::{CoreError, TransitionKind};
 use fin_media::Size;
-use serde_json::json;
 
 use crate::blend;
 use crate::device::{Gpu, map_error};
+pub(crate) use crate::gpu_pass::{ACC, OUT, bind, bind_from, pass, too_large, uniform, view};
+use crate::gpu_pass::{Frame, clear};
 use crate::ingest::{self, level_key};
 use crate::layer;
 use crate::mipgen::{chain_sizes, pick};
@@ -26,113 +27,6 @@ use crate::placement::{place, weight};
 use crate::pool::{Key, Pool, PoolStats};
 use crate::readback::{self, Readback};
 use crate::source::{SourceFrame, SourceProvider, walk};
-
-pub(crate) const ACC: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-pub(crate) const OUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-pub(crate) fn floats(v: &[f32]) -> Vec<u8> {
-    v.iter().flat_map(|f| f.to_ne_bytes()).collect()
-}
-
-/// A uniform buffer holding `v` (written through the queue: `create_buffer_init` maps at
-/// creation, which panics on a lost device).
-pub(crate) fn uniform(gpu: &Gpu, v: &[f32]) -> wgpu::Buffer {
-    let bytes = floats(v);
-    let b = gpu.device().create_buffer(&wgpu::BufferDescriptor {
-        label: Some("fin-compositor uniforms"),
-        size: bytes.len() as u64,
-        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    gpu.queue().write_buffer(&b, 0, &bytes);
-    b
-}
-
-pub(crate) fn view(t: &wgpu::Texture) -> wgpu::TextureView {
-    t.create_view(&wgpu::TextureViewDescriptor::default())
-}
-
-/// A bind group of `resources` at bindings `first`, `first + 1`, …
-pub(crate) fn bind_from(
-    device: &wgpu::Device,
-    pipeline: &wgpu::RenderPipeline,
-    first: u32,
-    resources: Vec<wgpu::BindingResource<'_>>,
-) -> wgpu::BindGroup {
-    let entries: Vec<wgpu::BindGroupEntry<'_>> = resources
-        .into_iter()
-        .enumerate()
-        .map(|(i, resource)| wgpu::BindGroupEntry {
-            binding: first + i as u32,
-            resource,
-        })
-        .collect();
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: None,
-        layout: &pipeline.get_bind_group_layout(0),
-        entries: &entries,
-    })
-}
-
-pub(crate) fn bind(
-    device: &wgpu::Device,
-    pipeline: &wgpu::RenderPipeline,
-    resources: Vec<wgpu::BindingResource<'_>>,
-) -> wgpu::BindGroup {
-    bind_from(device, pipeline, 0, resources)
-}
-
-/// One full-target draw (limited to `scissor`, `[x, y, w, h]`, when given).
-pub(crate) fn pass(
-    enc: &mut wgpu::CommandEncoder,
-    target: &wgpu::Texture,
-    load: wgpu::LoadOp<wgpu::Color>,
-    pipeline: &wgpu::RenderPipeline,
-    group: &wgpu::BindGroup,
-    scissor: Option<[u32; 4]>,
-) {
-    let v = view(target);
-    let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: None,
-        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-            view: &v,
-            depth_slice: None,
-            resolve_target: None,
-            ops: wgpu::Operations {
-                load,
-                store: wgpu::StoreOp::Store,
-            },
-        })],
-        depth_stencil_attachment: None,
-        timestamp_writes: None,
-        occlusion_query_set: None,
-        multiview_mask: None,
-    });
-    rp.set_pipeline(pipeline);
-    rp.set_bind_group(0, group, &[]);
-    if let Some([x, y, w, h]) = scissor {
-        rp.set_scissor_rect(x, y, w, h);
-    }
-    rp.draw(0..3, 0..1);
-}
-
-pub(crate) fn too_large(what: &str, size: Size, max: u32) -> CoreError {
-    CoreError::new(
-        "MEDIA_LIMIT",
-        format!("the {what} is larger than the GPU's {max}-pixel texture limit"),
-    )
-    .with_details(json!({ "what": what, "width": size.width, "height": size.height, "limit": max }))
-}
-
-/// The per-frame state the layer passes share.
-struct Frame<'a> {
-    gpu: &'a Gpu,
-    enc: wgpu::CommandEncoder,
-    acc: [wgpu::Texture; 2],
-    cur: usize,
-    acc_key: Key,
-    resolution: Resolution,
-    out: Size,
-}
 
 /// The GPU compositor: pipelines, the texture pool, the sampler and the readback buffer.
 pub struct Compositor {
@@ -292,25 +186,7 @@ impl Compositor {
             resolution: plan.resolution,
             out,
         };
-        {
-            let v = view(&f.acc[0]);
-            f.enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("clear"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &v,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-        }
+        clear(&mut f.enc, &f.acc[0], wgpu::Color::BLACK);
         let skipped = walk(plan, src, |l, frame| self.draw(&mut f, l, frame))?;
         let target = self.pool.acquire(
             device,
