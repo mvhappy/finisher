@@ -544,6 +544,16 @@ describe("the program (Decision 6)", () => {
     const r = seen(await run(h, request(f), deps(f, { onStage: (s) => void (s === "copied" && (copied = readdirSync(join(f.serverData, "hooks", "run"))[0])) })));
     expect(copied).toBeDefined();
     expect(r.cwd.endsWith(copied!)).toBe(true);
+    // A file outside server data runs in place: nothing is copied.
+    mkdirSync(join(tmp, "user-hooks"));
+    const outside = join(tmp, "user-hooks", "hook.mjs");
+    copyFileSync(FAKE, outside);
+    writeFileSync(join(f.serverData, "settings.json"), JSON.stringify({ hooks: [{ id: "o", event: "PreCommand", run: ["node", outside, "--reply", "allow"], file: outside }] }));
+    let hookDir: boolean | undefined;
+    const runs = join(f.serverData, "hooks", "run");
+    const placed = await run(cmd(f.config.hooks("p1").find((x) => x.id === "o")), request(f), deps(f, { onStage: (s) => void (s === "copied" && (hookDir = readdirSync(runs).some((d) => existsSync(join(runs, d, ".hook"))))) }));
+    expect(placed).toEqual({ reply: "allow" });
+    expect(hookDir).toBe(false);
     // A file that cannot be read fails, named by its base name only.
     rmSync(join(local, "fake-hook.mjs"));
     const gone = await run(h, request(f), deps(f));
@@ -569,11 +579,19 @@ describe("the program (Decision 6)", () => {
       expect((r as { detail: string }).detail).not.toContain(f.serverData);
       expect("started" in r).toBe(false);
     }
-    // An absolute path outside server data, and a program outside it with a file, are fine.
+    // An absolute path outside server data is fine; so is the argument equal to `file`, which names the copy (absolute, or with a `..`).
     mkdirSync(join(tmp, "outside"));
     writeFileSync(join(tmp, "outside", "x"), "x");
     const ok = seen(await run(userHook(f, ["--read", join(tmp, "outside", "x")]), request(f), deps(f)));
     expect(ok.read[join(tmp, "outside", "x")]).toBe("ok");
+    const own = join(f.serverData, "fake-hook.mjs");
+    writeFileSync(join(f.serverData, "settings.json"), JSON.stringify({ hooks: [{ id: "abs", event: "PreCommand", run: ["node", own, "--report", "args"], file: own }] }));
+    const abs = seen(await run(cmd(f.config.hooks("p1").find((x) => x.id === "abs")), request(f), deps(f)));
+    expect(abs.args).toEqual(["--report", "args"]);
+    const local = join(f.serverData, "projects", "p1");
+    mkdirSync(local, { recursive: true });
+    writeFileSync(join(local, "hooks.json"), JSON.stringify({ hooks: [{ id: "up", event: "PreCommand", run: ["node", "../../fake-hook.mjs", "--reply", "context:up"], file: "../../fake-hook.mjs" }] }));
+    expect(await run(cmd(f.config.hooks("p1").find((x) => x.id === "up")), request(f), deps(f))).toEqual({ reply: "context", text: "up" });
   });
 });
 
@@ -719,7 +737,7 @@ describe("the hook profile under the real launcher (Linux and macOS)", () => {
     expect(existsSync(elsewhere) || existsSync(join(f.serverData, "planted.txt"))).toBe(false);
   });
 
-  test.skipIf(WIN)("hook_file_is_granted_read_only: its copy runs and is readable; the original and a sibling are not", async () => {
+  test.skipIf(WIN)("hook_file_is_granted_read_only: a file outside server data runs in place, readable; a sibling outside the project is not", async () => {
     if (!enforced("hook_file_is_granted_read_only")) return;
     const f = fixture();
     const outside = join(tmp, "user-hooks");
@@ -727,16 +745,11 @@ describe("the hook profile under the real launcher (Linux and macOS)", () => {
     const script = join(outside, "hook.mjs");
     copyFileSync(FAKE, script);
     writeFileSync(join(outside, "sibling.txt"), "no\n");
-    // `script` as written is replaced by the copy that runs; the same file spelt otherwise is the original.
-    const original = `${outside}/./hook.mjs`;
-    writeFileSync(join(f.serverData, "settings.json"), JSON.stringify({ hooks: [{ id: "o", event: "PreCommand", run: ["node", script, "--read", script, "--read", original, "--read", join(outside, "sibling.txt"), "--write", original], file: script }] }));
+    writeFileSync(join(f.serverData, "settings.json"), JSON.stringify({ hooks: [{ id: "o", event: "PreCommand", run: ["node", script, "--read", script, "--read", join(outside, "sibling.txt"), "--write", script], file: script }] }));
     const r = seen(await run(cmd(f.config.hooks("p1")[0]), request(f), launched(f)));
-    const copy = Object.keys(r.read).find((k) => k !== original && k.endsWith(`${posix.sep}hook.mjs`) && k.includes(`${posix.sep}hooks${posix.sep}run${posix.sep}`));
-    expect(copy, JSON.stringify(r.read)).toBeDefined();
-    expect(r.read[copy!]).toBe("ok");
-    expect(r.read[original]).toMatch(/EACCES|EPERM/);
+    expect(r.read[script]).toBe("ok");
     expect(r.read[join(outside, "sibling.txt")]).toMatch(/EACCES|EPERM/);
-    expect(r.write[original]).toMatch(/EACCES|EPERM|EROFS/);
+    expect(r.write[script]).toMatch(/EACCES|EPERM|EROFS/);
   });
 
   test.skipIf(WIN)("argument_boundaries_survive: under the launcher", async () => {

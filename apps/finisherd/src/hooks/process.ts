@@ -39,31 +39,19 @@
 // - **The file that runs** (review of Task 3): an argument in `run[1..]` exactly equal to the
 //   spec's `file` (as written) is replaced by the path of the file that runs, so the plan's
 //   `run: ["node", "fake-hook.mjs"], file: "fake-hook.mjs"` works from the private temp.
-// - **Nothing unverified runs from the project:** after `recheck` (the engine's:
-//   `HookConfig.applies`, every layer re-read), a project hook's bound files (`bound`: its
-//   program in the project, its `file`) are read once, hashed, compared with the hashes its
-//   `hooksHash` binds, and the bytes read are written to `<temp>/.hook/<n>/<name>` (0700); the
-//   copy runs (it is `run[0]` and the `file` argument) and `HookInput.hookFile` names it (a
-//   read root, so Linux executes it although the temp is not an execute root). A failed
-//   re-check or a hash that differs is `HookNotRun {notRun: changed}`: the hook does not
-//   apply, which is not a failure.
-// - **Every other command hook runs a copy too** (owner, 2026-11-14): a managed, user or local
-//   hook's own file (`file`, else its program when that is in server data) is read once after
-//   `recheck` and run from `<temp>/.hook/0/<name>` (`ownCopy`), so no OS grants it a file in
-//   server data (the Windows ACL broker never grants that protected root) and it runs the same
-//   everywhere. It is therefore one file: a program in server data besides its `file`, or an
-//   argument with a `..` segment or an absolute path into server data, is `unavailable` with a
-//   fix (`moreThanOneFile`). Nothing is hashed: a person writes these layers.
+// - **What runs** (`copies.ts`): a project hook its hash-verified copies, a managed, user or
+//   local hook a copy of its own file in server data (owner, 2026-11-14), which makes it one
+//   file (`moreThanOneFile`); the copy is `run[0]` and the `file` argument, and
+//   `HookInput.hookFile` names it.
 import { accessSync, constants, statSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, posix, resolve, win32 } from "node:path";
+import { dirname, join, posix, win32 } from "node:path";
 import { decodeHookReply, HOOK_LIMITS, type HookReply } from "@finisher/contracts";
 import type { AclGrant, FinEndpoint, HookInput, HookRequest } from "@finisher/core-types";
 import { sandboxContainerSid, sandboxHookCheck, sandboxHookGrants, sandboxProjectContainer, sandboxToolchainBase } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
 import { canonical, type SandboxMode, sandboxMode, within } from "../agent/sandbox-input.ts";
-import { hashOf } from "../agent/file-cache.ts";
 import { ulid } from "../control/ulid.ts";
 import type { AclBroker } from "../sandbox/broker.ts";
 import { grantTable } from "../sandbox/broker.ts";
@@ -71,6 +59,7 @@ import { resolveSandboxExecPath } from "../sandbox/exec.ts";
 import { type ChildExit, LAUNCHER_UNAVAILABLE, type LaunchVia, type SandboxedChild, startProcess } from "../sandbox/launch.ts";
 import { currentSandboxStatus, profileWarning, type SandboxStatus, type SandboxWarning } from "../sandbox/status.ts";
 import type { ConfiguredHook, HookProgram } from "./config.ts";
+import { moreThanOneFile, ownCopy, verifiedCopies } from "./copies.ts";
 
 /** A command hook as `hooks(projectId)` answers it: its `run` and resolved program. */
 export type ResolvedHook = ConfiguredHook & { readonly run: readonly string[]; readonly program: HookProgram };
@@ -227,7 +216,7 @@ async function runOnce(h: ResolvedHook, req: HookRequest, deps: HookProcessDeps)
     const several = h.layer === "project" ? undefined : moreThanOneFile(h, deps.serverData);
     if (several !== undefined) return several;
     return await inTemp(deps.serverData, async (tmp, id) => {
-      const copies = h.layer === "project" ? await verifiedCopies(h, tmp) : await ownCopy(ownFile(h, deps.serverData), tmp);
+      const copies = h.layer === "project" ? await verifiedCopies(h, tmp) : await ownCopy(h, deps.serverData, tmp);
       if (!(copies instanceof Map)) return copies;
       await deps.onStage?.("copied");
       const granted = h.spec?.fin === true ? await finGrant(deps, mode === "launcher") : undefined;
@@ -294,88 +283,6 @@ async function finGrant(deps: HookProcessDeps, launcher: boolean): Promise<FinGr
 }
 /** A run refused or ended because the server stops. */
 const STOPPING = "the server is stopping";
-
-/**
- * A project hook's bound files, each read once, checked against its bound hash and written to
- * `<tmp>/.hook/<n>/<name>` (0700): resolved path → the copy. A file missing or changed is
- * `HookNotRun`.
- */
-async function verifiedCopies(h: ResolvedHook, tmp: string): Promise<Map<string, string> | HookNotRun> {
-  const copies = new Map<string, string>();
-  let n = 0;
-  for (const [path, hash] of Object.entries(h.bound ?? {})) {
-    let bytes: Buffer;
-    try {
-      bytes = await readFile(path);
-    } catch {
-      return changed(`${basename(path)} cannot be read since it was trusted`);
-    }
-    if (hashOf(bytes) !== hash) return changed(`${basename(path)} changed since it was trusted`);
-    const dir = join(tmp, ".hook", String(n++));
-    await mkdir(dir, { recursive: true, mode: 0o700 });
-    const copy = join(dir, basename(path));
-    await writeFile(copy, bytes, { mode: 0o700, flag: "wx" });
-    copies.set(path, copy);
-  }
-  return copies;
-}
-
-/** A program given by a path, not `node`. */
-const programPath = (h: ResolvedHook): string | undefined => ("path" in h.program && h.program.node !== true ? h.program.path : undefined);
-
-/**
- * The file a managed, user or local hook runs a copy of: its `file`, else its program when that
- * is in server data (a declaring-folder path is its `file` already).
- */
-function ownFile(h: ResolvedHook, serverData: string): string | undefined {
-  const program = programPath(h);
-  return h.file ?? (program !== undefined && within(resolve(program), resolve(serverData)) ? program : undefined);
-}
-
-/**
- * A managed, user or local hook's own file (`ownFile`), read once and written to
- * `<tmp>/.hook/0/<name>` (0700): its path → the copy (none without one). A file that cannot be
- * read is `unavailable`, named by its base name (the notice reaches the session).
- */
-async function ownCopy(path: string | undefined, tmp: string): Promise<Map<string, string> | HookFailure> {
-  if (path === undefined) return new Map();
-  let bytes: Buffer;
-  try {
-    bytes = await readFile(path);
-  } catch (e) {
-    const code = (e as NodeJS.ErrnoException | null)?.code;
-    return fail("unavailable", `the hook's file ${basename(path)} cannot be read${typeof code === "string" ? ` (${code})` : ""}`);
-  }
-  const dir = join(tmp, ".hook", "0");
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  const copy = join(dir, basename(path));
-  await writeFile(copy, bytes, { mode: 0o700, flag: "wx" });
-  return new Map([[path, copy]]);
-}
-
-/**
- * Why a managed, user or local hook is not one file (owner, 2026-11-14): it runs as a copy of
- * its own file (`ownFile`), so nothing else of server data reaches it. A program in server data
- * besides its `file`, or an argument with a `..` segment or an absolute path into server data,
- * is refused with a fix; the detail names neither path (the notice reaches the session).
- */
-export function moreThanOneFile(h: ResolvedHook, serverData: string): HookFailure | undefined {
-  const spec = h.spec;
-  if (spec === undefined) return undefined;
-  const data = resolve(serverData);
-  const one = "a managed, user or local hook is one file, run as a copy from its private temp";
-  const program = programPath(h);
-  if (program !== undefined && h.file !== undefined && program !== h.file && within(resolve(program), data)) {
-    return fail("unavailable", `hook "${h.id}" is two files, its program ${basename(program)} and its file ${basename(h.file)}: ${one} (fix: drop file so the program is the hook's file, or run the file with node)`);
-  }
-  for (const [i, a] of spec.run.slice(1).entries()) {
-    const up = a.split(/[\\/]/).includes("..");
-    if (up || (isAbsolute(a) && within(resolve(a), data))) {
-      return fail("unavailable", `hook "${h.id}": its argument ${i + 1} ${up ? "has a .. segment" : "names a file in server data"}: ${one} (fix: put what it reads into the hook's file, or keep it outside server data)`);
-    }
-  }
-  return undefined;
-}
 
 /** Runs `f` in a new private temp `<server-data>/hooks/run/<ulid>/` (0700), removed after. */
 async function inTemp<A>(serverData: string, f: (tmp: string, id: string) => Promise<A>): Promise<A> {
