@@ -16,6 +16,8 @@ const ALL: &[&str] = &[
     "nested",
 ];
 const SOURCED: &[&str] = &["clip", "nested"];
+/// The kinds with a picture of their own to fit into the frame (plan 6D Decision 21).
+const PICTURED: &[&str] = &["clip", "graphic", "image", "nested"];
 const GRAPHIC: &[&str] = &["graphic"];
 
 const fn spec(
@@ -149,6 +151,17 @@ pub(super) const SPECS: &[ParamSpec] = &[
         DefaultValue::Text("normal"),
         None,
         "use a blend mode: normal, multiply, screen, overlay, add, darken or lighten",
+    ),
+    spec(
+        "fit",
+        PICTURED,
+        ParamType::Enum {
+            values: &["contain", "cover", "none"],
+        },
+        false,
+        DefaultValue::Text("contain"),
+        None,
+        "use contain (fit whole), cover (fill the frame) or none (one source pixel per frame pixel)",
     ),
     spec(
         "audio.gain",

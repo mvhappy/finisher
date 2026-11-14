@@ -50,7 +50,8 @@ pub struct CaptionSource {
 /// - `position` places the block inside the safe zone `safeZone` (a name from
 ///   `fin_core::captions::safe_zones`);
 /// - `maxChars` (per line), `maxLines`, `gap` (a pause at least this long starts a new block;
-///   0 never does) and `maxDuration` are the block-splitting rule (`captions::blocks`).
+///   0 never does) and `maxDuration` are the block-splitting rule (`captions::blocks`);
+/// - `animation` (schema 7) is the words' animation preset; absent is `none`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CaptionStyle {
@@ -75,6 +76,9 @@ pub struct CaptionStyle {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Rational")]
     pub max_duration: Option<Rational>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "CaptionAnimation")]
+    pub animation: Option<CaptionAnimation>,
 }
 
 impl Default for CaptionStyle {
@@ -104,8 +108,23 @@ impl Default for CaptionStyle {
             max_lines: 2,
             gap: Rational::new(1, 2).unwrap_or_default(),
             max_duration: None,
+            animation: None,
         }
     }
+}
+
+/// How a caption's words animate (schema 7, plan 6D Decision 19): `none`, `pop` (the spoken
+/// word bumps in scale), `karaoke` (spoken words take the highlight), `fade` (each word fades
+/// in as it is spoken) or `slideUp` (the block rises in). A style stores `none` as absent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum CaptionAnimation {
+    #[default]
+    None,
+    Pop,
+    Karaoke,
+    Fade,
+    SlideUp,
 }
 
 /// An outline around the glyphs. A stroke equal to the default (width 0) is no stroke.

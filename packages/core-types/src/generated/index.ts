@@ -637,6 +637,10 @@ export type Item = {
   crop?: Crop;
   duration: Rational;
   effects?: Effect[];
+  /**
+   * How the picture fills the frame (schema 7, plan 6D Decision 21); absent is `contain`.
+   */
+  fit?: Fit;
   id: string;
   /**
    * Keyframes by registry path, each list sorted by `at`.
@@ -658,6 +662,15 @@ export type Item = {
  * via the `definition` "BlendMode".
  */
 export type BlendMode = "normal" | "multiply" | "screen" | "overlay" | "add" | "darken" | "lighten";
+/**
+ * How a visual item's picture is sized into the frame before its transform (schema 7, plan 6D
+ * Decision 21): `contain` fits it whole (the 4C behaviour), `cover` fills the frame (cropped
+ * by it), `none` shows it at one source pixel per frame pixel; each centred.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Fit".
+ */
+export type Fit = "contain" | "cover" | "none";
 /**
  * How a keyframe's value moves to the next one.
  *
@@ -1081,13 +1094,23 @@ export type EntityKind =
   "asset" | "track" | "timeline" | "item" | "transition" | "link" | "marker" | "bin" | "effect" | "style" | "font";
 /**
  * What an asset is: `media` (video and/or audio; every pre-4C asset), `image`, `svg`,
- * `lottieTemplate` (a dotLottie template with replaceable slots), `font`, or `lut` (a `.cube`
- * colour lookup table).
+ * `lottieTemplate` (a dotLottie template with replaceable slots), `font`, `lut` (a `.cube`
+ * colour lookup table), or `matte` (schema 7: a greyscale video whose luma is a mask's alpha,
+ * carrying `duration` and `video` like `media`; sub-project 6 spec §11.3).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AssetKind".
  */
-export type AssetKind = "media" | "image" | "svg" | "lottieTemplate" | "font" | "lut";
+export type AssetKind = "media" | "image" | "svg" | "lottieTemplate" | "font" | "lut" | "matte";
+/**
+ * How a caption's words animate (schema 7, plan 6D Decision 19): `none`, `pop` (the spoken
+ * word bumps in scale), `karaoke` (spoken words take the highlight), `fade` (each word fades
+ * in as it is spoken) or `slideUp` (the block rises in). A style stores `none` as absent.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CaptionAnimation".
+ */
+export type CaptionAnimation = "none" | "pop" | "karaoke" | "fade" | "slideUp";
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ArchiveFormat".
@@ -3180,7 +3203,7 @@ export interface AssetAdd {
   /**
    * `media` when absent: a sub-project 4B (schema 1) `asset.add` names no kind.
    */
-  kind?: "media" | "image" | "svg" | "lottieTemplate" | "font" | "lut";
+  kind?: "media" | "image" | "svg" | "lottieTemplate" | "font" | "lut" | "matte";
   lottie?: LottieInfo;
   lut?: LutInfo;
   path: string;
@@ -3722,7 +3745,7 @@ export interface Keyframe {
   value: ParamValue;
 }
 /**
- * A matte (an artifact reference) that masks the item.
+ * A matte that masks the item.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "Mask".
@@ -3731,6 +3754,10 @@ export interface Mask {
   choke?: number;
   feather?: number;
   invert?: boolean;
+  /**
+   * A `matte` asset id (schema 7). An older free string that names no asset stays as it is
+   * and renders `MATTE_MISSING` until relinked (plan 6D Decision 2).
+   */
   matte: string;
 }
 /**
@@ -4894,12 +4921,14 @@ export interface Fonts {
  * - `position` places the block inside the safe zone `safeZone` (a name from
  *   `fin_core::captions::safe_zones`);
  * - `maxChars` (per line), `maxLines`, `gap` (a pause at least this long starts a new block;
- *   0 never does) and `maxDuration` are the block-splitting rule (`captions::blocks`).
+ *   0 never does) and `maxDuration` are the block-splitting rule (`captions::blocks`);
+ * - `animation` (schema 7) is the words' animation preset; absent is `none`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "CaptionStyle".
  */
 export interface CaptionStyle {
+  animation?: CaptionAnimation;
   background?: CaptionBox;
   color: string;
   gap: Rational;

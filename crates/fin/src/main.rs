@@ -23,6 +23,7 @@ mod paths;
 mod pipe_client;
 #[cfg(windows)]
 mod private_windows;
+mod probed;
 mod registry;
 mod registry_edit;
 mod registry_inspect;

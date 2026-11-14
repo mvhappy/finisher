@@ -997,14 +997,15 @@
       "type": "object"
     },
     "AssetKind": {
-      "description": "What an asset is: `media` (video and/or audio; every pre-4C asset), `image`, `svg`,\n`lottieTemplate` (a dotLottie template with replaceable slots), `font`, or `lut` (a `.cube`\ncolour lookup table).",
+      "description": "What an asset is: `media` (video and/or audio; every pre-4C asset), `image`, `svg`,\n`lottieTemplate` (a dotLottie template with replaceable slots), `font`, `lut` (a `.cube`\ncolour lookup table), or `matte` (schema 7: a greyscale video whose luma is a mask's alpha,\ncarrying `duration` and `video` like `media`; sub-project 6 spec §11.3).",
       "enum": [
         "media",
         "image",
         "svg",
         "lottieTemplate",
         "font",
-        "lut"
+        "lut",
+        "matte"
       ],
       "type": "string"
     },
@@ -1958,6 +1959,17 @@
       "description": "`media.capabilities` v1 takes no params.",
       "type": "object"
     },
+    "CaptionAnimation": {
+      "description": "How a caption's words animate (schema 7, plan 6D Decision 19): `none`, `pop` (the spoken\nword bumps in scale), `karaoke` (spoken words take the highlight), `fade` (each word fades\nin as it is spoken) or `slideUp` (the block rises in). A style stores `none` as absent.",
+      "enum": [
+        "none",
+        "pop",
+        "karaoke",
+        "fade",
+        "slideUp"
+      ],
+      "type": "string"
+    },
     "CaptionBox": {
       "description": "A box behind the block. One equal to the default (transparent, no padding) is no box.",
       "properties": {
@@ -2158,8 +2170,11 @@
       "type": "object"
     },
     "CaptionStyle": {
-      "description": "A caption style: a built-in preset (`preset:<name>`, `fin_core::captions::presets`) or a\nproject style (`st<n>`, made by `style.add`). Lengths are px at the timeline resolution.\n\n- `text` names the face (**family, weight, italic**: it resolves to a font pin, Decision\n  29) and how lines are set;\n- `stroke`, `background` and `highlight` (the spoken word's colour) are optional;\n- `position` places the block inside the safe zone `safeZone` (a name from\n  `fin_core::captions::safe_zones`);\n- `maxChars` (per line), `maxLines`, `gap` (a pause at least this long starts a new block;\n  0 never does) and `maxDuration` are the block-splitting rule (`captions::blocks`).",
+      "description": "A caption style: a built-in preset (`preset:<name>`, `fin_core::captions::presets`) or a\nproject style (`st<n>`, made by `style.add`). Lengths are px at the timeline resolution.\n\n- `text` names the face (**family, weight, italic**: it resolves to a font pin, Decision\n  29) and how lines are set;\n- `stroke`, `background` and `highlight` (the spoken word's colour) are optional;\n- `position` places the block inside the safe zone `safeZone` (a name from\n  `fin_core::captions::safe_zones`);\n- `maxChars` (per line), `maxLines`, `gap` (a pause at least this long starts a new block;\n  0 never does) and `maxDuration` are the block-splitting rule (`captions::blocks`);\n- `animation` (schema 7) is the words' animation preset; absent is `none`.",
       "properties": {
+        "animation": {
+          "$ref": "#/$defs/CaptionAnimation"
+        },
         "background": {
           "$ref": "#/$defs/CaptionBox"
         },
@@ -5581,6 +5596,15 @@
       ],
       "type": "object"
     },
+    "Fit": {
+      "description": "How a visual item's picture is sized into the frame before its transform (schema 7, plan 6D\nDecision 21): `contain` fits it whole (the 4C behaviour), `cover` fills the frame (cropped\nby it), `none` shows it at one source pixel per frame pixel; each centred.",
+      "enum": [
+        "contain",
+        "cover",
+        "none"
+      ],
+      "type": "string"
+    },
     "FontCatalog": {
       "additionalProperties": false,
       "properties": {
@@ -7699,6 +7723,14 @@
             "$ref": "#/$defs/Effect"
           },
           "type": "array"
+        },
+        "fit": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Fit"
+            }
+          ],
+          "description": "How the picture fills the frame (schema 7, plan 6D Decision 21); absent is `contain`."
         },
         "id": {
           "type": "string"
@@ -11592,7 +11624,7 @@
       "type": "object"
     },
     "Mask": {
-      "description": "A matte (an artifact reference) that masks the item.",
+      "description": "A matte that masks the item.",
       "properties": {
         "choke": {
           "format": "double",
@@ -11606,6 +11638,7 @@
           "type": "boolean"
         },
         "matte": {
+          "description": "A `matte` asset id (schema 7). An older free string that names no asset stays as it is\nand renders `MATTE_MISSING` until relinked (plan 6D Decision 2).",
           "type": "string"
         }
       },

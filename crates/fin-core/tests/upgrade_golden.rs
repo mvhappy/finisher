@@ -452,7 +452,7 @@ fn upcast_v1_record_golden_per_op() {
             json!([inverse]),
             "{v1}"
         );
-        assert_eq!((up.schema_version, up.intent.schema_version), (6, 6));
+        assert_eq!((up.schema_version, up.intent.schema_version), (7, 7));
     }
 }
 
@@ -515,14 +515,14 @@ fn golden(name: &str) -> Value {
 }
 
 /// The frozen snapshot steps: `snapshot_v1.json` upcasts through v2 (`snapshot_v2.json`) and
-/// v3, v4 and v5 to v6, compared as a decoded `Project` and as re-encoded JSON (each step's
+/// v3, v4, v5 and v6 to v7, compared as a decoded `Project` and as re-encoded JSON (each step's
 /// output is canonical JSON). The v2 golden holds no keyframe, so v2 → v3 only stamps the
-/// version, and v3 → v4, v4 → v5 and v5 → v6 always do.
+/// version, and the steps from v3 on always do.
 #[test]
 fn upcast_v1_snapshot_golden() {
     let got = upcast_snapshot(golden("snapshot_v1.json")).unwrap();
     let mut current = golden("snapshot_v2.json");
-    current["schemaVersion"] = json!(6);
+    current["schemaVersion"] = json!(7);
     let want: Project = serde_json::from_value(current.clone()).unwrap();
     assert_eq!(got, want);
     assert_eq!(serde_json::to_value(&got).unwrap(), current);
@@ -531,7 +531,7 @@ fn upcast_v1_snapshot_golden() {
 
 /// The v2 → v3 snapshot step (spec §5.12.2): every key gets `kf<n>` in document order (items,
 /// then paths in order, effect paths included), and nothing else changes. `corpus_05_v2.json`
-/// is the v2 corpus case 05 (item and effect keys); the corpus holds it at v6 (the steps from
+/// is the v2 corpus case 05 (item and effect keys); the corpus holds it at v7 (the steps from
 /// v3 on only stamp the version).
 #[test]
 fn upcast_v2_snapshot_labels_keys_in_document_order() {
@@ -604,7 +604,7 @@ fn upcast_v2_record_refuses_keyframes() {
     let plain = json!([{ "op": "marker.add", "id": "$m", "timeline": "tl1", "at": "1",
                          "label": "x" }]);
     let up = fin_core::upcast_record(v2(plain.clone())).unwrap();
-    assert_eq!((up.schema_version, up.intent.schema_version), (6, 6));
+    assert_eq!((up.schema_version, up.intent.schema_version), (7, 7));
     assert_eq!(serde_json::to_value(&up.intent.ops).unwrap(), plain);
     let keyed = json!([{ "op": "keyframe.set", "item": "c1", "path": "opacity", "at": "1",
                          "value": 0.5, "interp": { "type": "linear" } }]);
@@ -717,7 +717,7 @@ fn undo_of_a_4b_trim_after_a_link_trims_the_item_alone() {
 }
 
 /// The v3 → v4 snapshot step is the identity (spec §5.13): `corpus_20_v3.json` (corpus case
-/// 20 as schema 3 wrote it: a graphic, linked A/V, keyed items) upcasts to the current (v6)
+/// 20 as schema 3 wrote it: a graphic, linked A/V, keyed items) upcasts to the current (v7)
 /// corpus case exactly, with no graphic `sourceIn` and no fade offset guessed.
 #[test]
 fn upcast_v3_snapshot_is_identity() {
@@ -733,12 +733,12 @@ fn upcast_v3_snapshot_is_identity() {
             v3["schemaVersion"].clone(),
             current["schemaVersion"].clone()
         ),
-        (json!(3), json!(6))
+        (json!(3), json!(7))
     );
     let got = upcast_snapshot(v3.clone()).unwrap();
     assert_eq!(serde_json::to_value(&got).unwrap(), current);
     let mut relabelled = v3;
-    relabelled["schemaVersion"] = json!(6);
+    relabelled["schemaVersion"] = json!(7);
     assert_eq!(relabelled, current, "only the version differs");
     let items: Vec<_> = got
         .timelines
@@ -780,10 +780,10 @@ fn upcast_v3_record_is_identity() {
     r["intent"]["ops"] = ops.clone();
     r["resolved"] = ops;
     let up = fin_core::upcast_record(r.clone()).unwrap();
-    assert_eq!((up.schema_version, up.intent.schema_version), (6, 6));
+    assert_eq!((up.schema_version, up.intent.schema_version), (7, 7));
     let mut want = r;
-    want["schemaVersion"] = json!(6);
-    want["intent"]["schemaVersion"] = json!(6);
+    want["schemaVersion"] = json!(7);
+    want["intent"]["schemaVersion"] = json!(7);
     let got = serde_json::to_value(&up).unwrap();
     for key in [
         "intent",
@@ -801,7 +801,7 @@ fn upcast_v3_record_is_identity() {
 /// The v4 → v5 snapshot step is the identity (6B-1 Task 11): `snapshot_v4.json` (corpus case
 /// 05 as schema 4 wrote it: media assets with `video`, keyed items, plus schema 4's own
 /// fields: a graphic's `sourceIn` and an audio clip's fade offsets) comes back as it was but
-/// for `schemaVersion` (5, then 6 through the v5 → v6 identity), with no `display`, `rotation`
+/// for `schemaVersion` (5, then 6 and 7 through the identities after it), with no `display`, `rotation`
 /// or `pixelAspect` guessed.
 #[test]
 fn upcast_v4_snapshot_golden() {
@@ -809,7 +809,7 @@ fn upcast_v4_snapshot_golden() {
     assert_eq!(v4["schemaVersion"], 4);
     let got = upcast_snapshot(v4.clone()).unwrap();
     let mut current = v4;
-    current["schemaVersion"] = json!(6);
+    current["schemaVersion"] = json!(7);
     assert_eq!(serde_json::to_value(&got).unwrap(), current);
     let videos: Vec<_> = got
         .assets
@@ -854,10 +854,10 @@ fn upcast_v4_record_is_identity() {
     r["intent"]["ops"] = ops.clone();
     r["resolved"] = ops;
     let up = fin_core::upcast_record(r.clone()).unwrap();
-    assert_eq!((up.schema_version, up.intent.schema_version), (6, 6));
+    assert_eq!((up.schema_version, up.intent.schema_version), (7, 7));
     let mut want = r;
-    want["schemaVersion"] = json!(6);
-    want["intent"]["schemaVersion"] = json!(6);
+    want["schemaVersion"] = json!(7);
+    want["intent"]["schemaVersion"] = json!(7);
     let got = serde_json::to_value(&up).unwrap();
     for key in ["intent", "resolved", "inverse", "bindings", "txId", "seq"] {
         assert_eq!(got[key], want[key], "{key}");
@@ -920,7 +920,7 @@ fn upcast_v4_record_refuses_v5_shapes() {
 /// audio effect kinds to the registry and nothing to the model's shape, so a v5 snapshot (the
 /// v4 golden with schema 5's own `display`, `rotation` and `pixelAspect` on an asset) and a v5
 /// record (an `asset.reprobe`, and an `effect.add` of a kind v5 did not know, which v5 stored
-/// as an unknown kind's params) come back as they were but for `schemaVersion: 6`.
+/// as an unknown kind's params) come back as they were but for `schemaVersion` (6, then 7).
 #[test]
 fn upgrade_identity_step() {
     let mut v5 = golden("snapshot_v4.json");
@@ -929,9 +929,9 @@ fn upgrade_identity_step() {
     v5["assets"]["a1"]["video"]["rotation"] = json!(90);
     v5["assets"]["a1"]["video"]["pixelAspect"] = json!("1");
     let got = upcast_snapshot(v5.clone()).unwrap();
-    let mut v6 = v5;
-    v6["schemaVersion"] = json!(6);
-    assert_eq!(serde_json::to_value(&got).unwrap(), v6);
+    let mut current = v5;
+    current["schemaVersion"] = json!(7);
+    assert_eq!(serde_json::to_value(&got).unwrap(), current);
     assert!(got.assets["a1"].video.as_ref().unwrap().rotation.is_some());
 
     let ops = json!([
@@ -948,12 +948,105 @@ fn upgrade_identity_step() {
     r["intent"]["ops"] = ops.clone();
     r["resolved"] = ops;
     let up = fin_core::upcast_record(r.clone()).unwrap();
-    assert_eq!((up.schema_version, up.intent.schema_version), (6, 6));
+    assert_eq!((up.schema_version, up.intent.schema_version), (7, 7));
     let mut want = r;
-    want["schemaVersion"] = json!(6);
-    want["intent"]["schemaVersion"] = json!(6);
+    want["schemaVersion"] = json!(7);
+    want["intent"]["schemaVersion"] = json!(7);
     let got = serde_json::to_value(&up).unwrap();
     for key in ["intent", "resolved", "inverse", "bindings", "txId", "seq"] {
         assert_eq!(got[key], want[key], "{key}");
+    }
+}
+
+/// The v6 → v7 steps are identities (plan 6D Task 4, Decision 2): schema 7 adds the `matte`
+/// asset kind, the `fit` item parameter and `CaptionStyle.animation`, each absent by default,
+/// so every v6 value is a valid v7 value. A v6 snapshot whose mask names a free string that is
+/// no asset (as 4C stored an artifact reference) keeps it as it is: it renders `MATTE_MISSING`
+/// until relinked, and no matte asset is guessed.
+#[test]
+fn upgrade_identity_step_v6() {
+    let mut v6 = golden("snapshot_v4.json");
+    v6["schemaVersion"] = json!(6);
+    let items = v6["timelines"][0]["tracks"][0]["items"]
+        .as_array_mut()
+        .unwrap();
+    items[0]["mask"] = json!({ "matte": "ar1", "feather": 4.0 });
+    let got = upcast_snapshot(v6.clone()).unwrap();
+    let mut v7 = v6;
+    v7["schemaVersion"] = json!(7);
+    assert_eq!(serde_json::to_value(&got).unwrap(), v7);
+    let masked = &got.timelines[0].tracks[0].items[0];
+    assert_eq!(masked.common.mask.as_ref().unwrap().matte, "ar1");
+    assert_eq!(masked.common.fit, fin_core::Fit::Contain);
+
+    let ops = json!([
+        { "op": "param.set", "item": "c1", "path": "opacity", "value": 0.5 },
+        { "op": "style.set", "style": "st1", "path": "color", "value": "#ff0000" }
+    ]);
+    let mut r = v1_record(vec![], vec![], vec![], json!({}));
+    r["schemaVersion"] = json!(6);
+    r["intent"]["schemaVersion"] = json!(6);
+    r["intent"]["ops"] = ops.clone();
+    r["resolved"] = ops;
+    let up = fin_core::upcast_record(r.clone()).unwrap();
+    assert_eq!((up.schema_version, up.intent.schema_version), (7, 7));
+    let mut want = r;
+    want["schemaVersion"] = json!(7);
+    want["intent"]["schemaVersion"] = json!(7);
+    let got = serde_json::to_value(&up).unwrap();
+    for key in ["intent", "resolved", "inverse", "bindings", "txId", "seq"] {
+        assert_eq!(got[key], want[key], "{key}");
+    }
+}
+
+/// A schema-6 record cannot hold what only schema 7 has: an `asset.add` of kind `matte`, a
+/// `param.set` or `keyframe.*` of the `fit` path, a `style.set` of `animation` or a `style.add`
+/// that sets it, each `INVALID_FORMAT` (damage or a mislabelled record, never a v6 writer's),
+/// while the same op kinds of v6 paths, and an effect param named `fit`, come through.
+#[test]
+fn upcast_v6_record_refuses_v7_shapes() {
+    for at in ["/intent/ops", "/resolved", "/inverse"] {
+        let v6 = |op: Value| -> Value {
+            let mut r = v1_record(vec![], vec![], vec![], json!({}));
+            r["schemaVersion"] = json!(6);
+            r["intent"]["schemaVersion"] = json!(6);
+            *r.pointer_mut(at).unwrap() = json!([op]);
+            r
+        };
+        let key = |op: &str, path: &str| {
+            json!({ "op": op, "item": "c1", "path": path, "key": "kf1", "at": "1",
+                    "value": 0.5, "interp": { "type": "linear" } })
+        };
+        let v7 = [
+            json!({ "op": "asset.add", "id": "$m", "kind": "matte", "path": "m.mp4",
+                    "fingerprint": "fp", "duration": "1",
+                    "video": { "width": 1920, "height": 1080, "rate": "30" } }),
+            json!({ "op": "param.set", "item": "c1", "path": "fit", "value": "cover" }),
+            key("keyframe.set", "fit"),
+            key("keyframe.remove", "fit"),
+            key("keyframe.restore", "fit"),
+            json!({ "op": "style.set", "style": "st1", "path": "animation", "value": "pop" }),
+            json!({ "op": "style.add", "id": "$s", "name": "S", "set": { "animation": "pop" } }),
+        ];
+        for op in v7 {
+            let e = fin_core::upcast_record(v6(op.clone())).unwrap_err();
+            assert_eq!(
+                (e.code.as_str(), &e.details["schemaVersion"]),
+                ("INVALID_FORMAT", &json!(6)),
+                "{at} {op}"
+            );
+        }
+        let v6_ops = [
+            json!({ "op": "asset.add", "id": "$a", "kind": "media", "path": "a.mov",
+                    "fingerprint": "fp", "duration": "1",
+                    "video": { "width": 1920, "height": 1080, "rate": "30" } }),
+            json!({ "op": "param.set", "item": "c1", "path": "effects.fx1.fit", "value": 1.0 }),
+            key("keyframe.set", "opacity"),
+            json!({ "op": "style.set", "style": "st1", "path": "color", "value": "#ff0000" }),
+            json!({ "op": "style.add", "id": "$s", "name": "S", "set": { "color": "#ff0000" } }),
+        ];
+        for op in v6_ops {
+            assert!(fin_core::upcast_record(v6(op.clone())).is_ok(), "{at} {op}");
+        }
     }
 }
