@@ -72,13 +72,23 @@ pub(crate) fn check_nesting(project: &Project, host: &str, target: &str) -> Resu
     let below = longest(&g.down, target, &mut path, &mut BTreeMap::new())?;
     let above = longest(&g.up, host, &mut Vec::new(), &mut BTreeMap::new())?;
     if above + below > MAX_NESTING {
-        return Err(
-            nested_cycle(&[host], target).with_details(serde_json::json!({
-                "timelines": [host, target],
-                "depth": above + below,
-                "maxDepth": MAX_NESTING,
-            })),
-        );
+        return Err(too_deep(host, target, above + below));
     }
     Ok(())
+}
+
+/// A chain of more than [`MAX_NESTING`] timelines (no cycle): its own fix, the chain in details.
+fn too_deep(host: &str, target: &str, depth: usize) -> CoreError {
+    CoreError::new(
+        "NESTED_CYCLE",
+        format!("timelines nest more than {MAX_NESTING} deep (the root counted)"),
+    )
+    .with_details(serde_json::json!({
+        "timelines": [host, target],
+        "depth": depth,
+        "maxDepth": MAX_NESTING,
+    }))
+    .with_fix(format!(
+        "nest fewer levels; at most {MAX_NESTING} timelines"
+    ))
 }

@@ -222,12 +222,18 @@ pub(crate) fn nested_too_large(stack: &[&str]) -> CoreError {
 pub(crate) fn nested_cycle(stack: &[&str], next: &str) -> CoreError {
     let mut path: Vec<&str> = stack.to_vec();
     path.push(next);
-    let message = if stack.contains(&next) {
-        format!("timeline {next} nests itself ({})", path.join(" → "))
+    let (message, fix) = if stack.contains(&next) {
+        (
+            format!("timeline {next} nests itself ({})", path.join(" → ")),
+            "make a nested item point at a timeline that does not contain it".to_string(),
+        )
     } else {
-        format!("timelines nest more than {MAX_NESTING} deep (the root counted)")
+        (
+            format!("timelines nest more than {MAX_NESTING} deep (the root counted)"),
+            format!("nest fewer levels; at most {MAX_NESTING} timelines"),
+        )
     };
     CoreError::new("NESTED_CYCLE", message)
         .with_details(json!({ "timelines": path, "maxDepth": MAX_NESTING }))
-        .with_fix("make a nested item point at a timeline that does not contain it")
+        .with_fix(fix)
 }

@@ -196,11 +196,30 @@ pub fn plan_graphic(
     Ok(resolved)
 }
 
-/// `fin item insert --nested <tl>`: `--source-in` and `--dur` count in the nested timeline's
-/// frames; `dur` defaults to the rest of it from `source-in` (the core refuses a span past its
-/// end, `INVALID_RANGE`, and a cycle, `NESTED_CYCLE`).
+/// `--source-in` at or past the nested timeline's end (no span left to show).
+fn source_in_past_end(nested: &str, source_in: Rational, end: Rational) -> CoreError {
+    CoreError::new(
+        "INVALID_RANGE",
+        format!(
+            "sourceIn is at or past the nested timeline's end: --source-in {source_in}s, \
+             timeline {nested} is {end}s long"
+        ),
+    )
+    .with_details(json!({
+        "field": "sourceIn", "sourceIn": source_in, "timelineDuration": end, "nested": nested,
+    }))
+    .with_fix(format!(
+        "use a --source-in below {end}s, the length of timeline {nested}"
+    ))
+}
+
+/// `fin item insert --nested <tl>`: `--source-in` is a time in the nested timeline (its frames
+/// count at its rate); `--dur` counts at the host track's rate, like every insert, and
+/// defaults to the rest of the nested timeline from `source-in`. A `source-in` at or past its
+/// end is `INVALID_RANGE`, as is a span past it (core); a cycle is `NESTED_CYCLE`.
 pub fn plan_nested(b: &mut Builder<'_>, a: &InsertArgs, suffix: &str) -> Result<Value, CoreError> {
     let (track, at, _) = place(b, &a.track, &a.at)?;
+    let host_rate = addr::rate_of(&b.work, &track);
     let shown = b.id(&a.nested);
     let tl = addr::timeline(&b.work, Some(&shown)).map_err(|mut e| {
         e.details["field"] = json!("nested");
@@ -211,9 +230,13 @@ pub fn plan_nested(b: &mut Builder<'_>, a: &InsertArgs, suffix: &str) -> Result<
         Some(s) => addr::time_at(rate, "sourceIn", s)?,
         None => Rational::zero(),
     };
+    let end = fin_core::view::timeline_end(tl)?;
+    if source_in >= end {
+        return Err(source_in_past_end(&a.nested, source_in, end));
+    }
     let duration = match &a.dur {
-        Some(d) => addr::time_at(rate, "dur", d)?,
-        None => fin_core::view::timeline_end(tl)?.checked_sub(source_in)?,
+        Some(d) => addr::time_at(host_rate, "dur", d)?,
+        None => end.checked_sub(source_in)?,
     };
     let mode = insert_mode(a.mode, InsertMode::Overwrite);
     let body = ItemBody::Nested {

@@ -220,6 +220,10 @@ fn insert_nested_deeper_than_max_refused() {
     let e = try_apply(&q, vec![nested("$y", "t1", 0, 10, "tl2", 0)]).unwrap_err();
     assert_eq!(e.code, "NESTED_CYCLE");
     assert_eq!(e.details["maxDepth"], max);
+    let fix = e.fix.as_deref().unwrap_or_default();
+    assert!(fix.contains("nest fewer levels"), "{fix}");
+    assert!(!fix.contains("does not contain"), "{fix}");
+    assert!(e.details["timelines"].is_array());
     // The same chain, made longer at its far end (no cycle, but max + 1 deep): refused too.
     let last = format!("t{}", max + 2);
     let e = try_apply(
@@ -469,4 +473,37 @@ fn concurrent_nesting_cannot_rebase_into_a_cycle() {
     let e = r.unwrap_err();
     assert_eq!(e.code, "CONFLICT", "{e:?}");
     assert_eq!(e.details["reason"], "NESTED_CYCLE", "{e:?}");
+}
+
+/// A timeline removal and a concurrent nested insert of it conflict on rebase.
+#[test]
+fn concurrent_remove_of_a_nested_timeline_conflicts() {
+    let base = nesting();
+    let mut theirs = tx(vec![
+        TimelineRemove {
+            timeline: "tl2".into(),
+        }
+        .into(),
+    ]);
+    theirs.tx_id = "tx-a".into();
+    let theirs = fin_core::canonicalize(&base, &theirs).unwrap();
+    let a = apply_tx(&base, &theirs, &mut MemIds::after(&base)).unwrap();
+    let c = CommittedTx {
+        rev: 1,
+        tx: theirs,
+        diff: a.diff,
+        bindings: a.bindings,
+        link: None,
+    };
+    let mut ours = tx(vec![nested("$n", "t1", 0, 6, "tl2", 0)]);
+    ours.tx_id = "tx-b".into();
+    let r = rebase_tx(
+        &base,
+        &a.project,
+        &ours,
+        &[c],
+        &mut MemIds::after(&a.project),
+    );
+    let e = r.unwrap_err();
+    assert_eq!(e.code, "CONFLICT", "{e:?}");
 }

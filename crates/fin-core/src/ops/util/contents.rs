@@ -89,8 +89,8 @@ pub(crate) fn check_returning(
 /// `track` as a restore brings it back onto `timeline`: its id, its items' and its
 /// transitions' ids new (and literal), its item values canonical and their bodies valid on it
 /// (assets and nested timelines exist, kinds fit, nested items close no cycle through
-/// `timeline`; `frame` is its timeline's), its items not overlapping and its transitions at cuts. Returns
-/// it with the references its items name resolved.
+/// `timeline`; `frame` is its timeline's), its items not overlapping and its transitions at
+/// cuts. Returns it with the references its items name resolved.
 pub(crate) fn returning_track(
     project: &Project,
     timeline: &str,

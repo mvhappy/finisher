@@ -1,6 +1,7 @@
 //! `fin item insert|move|split|delete|trim|slip|slide|link|unlink`: edits of any item kind
-//! (plan 4C Task 23; `insert --nested`, plan 6D Task 6, places a nested timeline). Modes default by kind (Decision 18): ripple for clips; overwrite (lift for a
-//! delete) for every other kind. Every write echoes `resolved.mode` where the op has one.
+//! (plan 4C Task 23; `insert --nested`, plan 6D Task 6, places a nested timeline). Modes
+//! default by kind (Decision 18): ripple for clips; overwrite (lift for a delete) for every
+//! other kind. Every write echoes `resolved.mode` where the op has one.
 //! A split cuts the whole link group at the time (`compose::split_linked`).
 
 use clap::{Args, Subcommand};
@@ -44,7 +45,8 @@ pub struct InsertArgs {
     /// The timeline the item shows.
     #[arg(long, value_name = "tl")]
     pub nested: String,
-    /// Where in the nested timeline the item starts (seconds or frames of it).
+    /// Where in the nested timeline the item starts (seconds, or frames at the nested
+    /// timeline's rate). `--dur` frames count at the host track's rate.
     #[arg(long, value_name = "time")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_in: Option<String>,

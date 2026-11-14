@@ -123,3 +123,45 @@ fn fin_item_insert_nested_refusals() {
         "USAGE",
     );
 }
+
+/// `--dur` counts frames at the host track's rate (as every insert does); `--source-in`
+/// frames count at the nested timeline's.
+#[test]
+fn fin_item_insert_nested_frames_count_at_the_host_rate() {
+    let mut s = with_tl2();
+    s["project"]["timelines"][1]["rate"] = json!("24");
+    let r = offline(
+        &s,
+        &[
+            "item",
+            "insert",
+            "--nested",
+            "tl2",
+            "--track",
+            "t1",
+            "--at",
+            "end",
+            "--source-in",
+            "f24",
+            "--dur",
+            "f30",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.stdout);
+    let res = &r.json["resolved"];
+    assert_eq!(res["duration"], "1", "{res}");
+    assert_eq!(res["sourceIn"], "1", "{res}");
+}
+
+#[test]
+fn fin_item_insert_nested_source_in_past_end_refused() {
+    let r = run(
+        &insert(&["--track", "t1", "--at", "end", "--source-in", "6s"])
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+    );
+    assert_eq!(r.code, 3, "{}", r.stdout);
+    assert_eq!(r.json["error"]["code"], "INVALID_RANGE", "{}", r.stdout);
+    assert_eq!(r.json["error"]["details"]["field"], "sourceIn");
+}

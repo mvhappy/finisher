@@ -39,7 +39,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
     write(
         "item.insert",
         "item",
-        "--track <t> --at <time|after:i|end> --nested <tl> [--source-in <time>] [--dur <time>] [--mode]",
+        "--track <t> --at <time|after:i|end> --nested <tl> [--source-in <time, frames at the nested rate>] [--dur <time, frames at the track rate>] [--mode]",
         "place a nested timeline on a video track (overwrite by default); binds $nested",
         || schema_of::<item::InsertArgs>("item.insert"),
     ),
