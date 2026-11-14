@@ -1,6 +1,6 @@
 //! Premultiplied RGBA pictures (6D Task 2) for both compositors' tests: generated rasters, a
 //! provider that hands them to image layers, and the picture cases with T0 hashes in
-//! `golden/pictures.json`.
+//! `golden/pictures.json` (a `colorAdjust` case among them, 6D Task 9).
 
 use std::collections::BTreeMap;
 
@@ -306,5 +306,29 @@ pub fn picture_cases() -> Vec<PictureCase> {
             start: Start::Transparent,
         });
     }
+    // 6D Task 9: every `colorAdjust` param off its default on the alpha-ramped gradient over a
+    // transparent start (contrast's clamp at 0 and the un-premultiply under the T0 hash).
+    let mut l = image_layer("i1", "g", BlendMode::Normal, 1.0, 1.0, [0.0, 0.0]);
+    l.effects = vec![
+        serde_json::from_value(json!({
+            "id": "fx1",
+            "kind": "colorAdjust",
+            "params": {
+                "exposure": 0.6,
+                "contrast": 0.8,
+                "saturation": 1.4,
+                "temperature": -0.3,
+                "tint": 0.2
+            }
+        }))
+        .unwrap(),
+    ];
+    out.push(PictureCase {
+        name: "colour-adjust-gradient".into(),
+        plan: plan(32, 32, vec![l]),
+        rasters: Rasters(BTreeMap::from([("g".into(), gradient(32, 32, 7))])),
+        out: Size::new(32, 32),
+        start: Start::Transparent,
+    });
     out
 }

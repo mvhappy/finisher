@@ -4,18 +4,20 @@
 //! `g × (1 − 0.1·tint)`, `b × (1 − 0.1·temperature + 0.05·tint)`, **saturation** about Rec.709
 //! luminance `Y = 0.2126 r + 0.7152 g + 0.0722 b`: `Y + (c − Y)·saturation`, negatives clamped
 //! to 0; re-encoded (values above 1 kept for the next stage); then **contrast** in encoded
-//! space about mid-grey, `(c − 0.5)·(1 + contrast) + 0.5`. Alpha is unchanged: the pass
-//! un-premultiplies (guarded, `a > 0 ? c / a : 0`) and re-premultiplies.
+//! space about mid-grey, `max((c − 0.5)·(1 + contrast) + 0.5, 0)` (values above 1 kept).
+//! Alpha is unchanged: the pass un-premultiplies (guarded, `a > 0 ? c / a : 0`) and
+//! re-premultiplies.
 //!
-//! One definition for both compositors: the values come from the plan's params by name, the
-//! registry's defaults filling the rest (4C's `ParamSpec`s), and become the pass's uniforms
+//! One definition for both compositors: the values come from the plan's params by name,
+//! clamped to the registry's ranges (a non-finite one, like an absent one, is the default; 4C's
+//! `ParamSpec`s), and become the pass's uniforms
 //! ([`ColourAdjust::uniforms`]); `colour_adjust.wgsl` and `reference/colour_adjust.rs` apply
 //! them in the same order. The defaults build a stage of no pass, so they render exactly what
 //! no effect renders (the arithmetic is no exact identity in `f32`: γ there and back). A
 //! function of each texel alone, the stage is pl §10.4's effect ABI.
 
 use fin_core::eval::{EffectPlan, PlanValue};
-use fin_core::params::{DefaultValue, ScopeOf, find};
+use fin_core::params::{DefaultValue, ParamType, ScopeOf, find};
 
 use super::{Resources, Stage, StageContext, StageKind, StagePass, StageShader};
 use crate::source::LayerIssue;
@@ -51,13 +53,14 @@ impl ColourAdjust {
         tint: 0.0,
     };
 
-    /// The values of `e`'s params by name, each absent (or not a number) the registry's
-    /// default.
+    /// The values of `e`'s params by name, each clamped to the registry's range (a keyframe
+    /// bézier can overshoot it); absent, not a number or not finite, the registry's default.
     pub fn of(e: &EffectPlan) -> ColourAdjust {
         let v = |name: &str| -> f32 {
+            let (lo, hi, default) = spec(name);
             match e.params.get(name) {
-                Some(PlanValue::Number(n)) => *n as f32,
-                _ => default(name),
+                Some(PlanValue::Number(n)) if n.is_finite() => n.clamp(lo, hi) as f32,
+                _ => default as f32,
             }
         };
         ColourAdjust {
@@ -69,12 +72,10 @@ impl ColourAdjust {
         }
     }
 
-    /// Whether these are the defaults bit for bit (`-0.0` is not), which change nothing.
+    /// Whether these are the defaults (compared as numbers, so `-0.0` is `0.0`), which change
+    /// nothing.
     pub fn is_identity(&self) -> bool {
-        let bits = |c: &ColourAdjust| {
-            [c.exposure, c.contrast, c.saturation, c.temperature, c.tint].map(f32::to_bits)
-        };
-        bits(self) == bits(&ColourAdjust::DEFAULT)
+        *self == ColourAdjust::DEFAULT
     }
 
     /// The pass's uniforms, as `colour_adjust.wgsl`'s block reads them: `[2^exposure, gain r,
@@ -94,11 +95,11 @@ impl ColourAdjust {
     }
 }
 
-/// The registry's default of `colorAdjust.<name>`.
-fn default(name: &str) -> f32 {
-    match find(&ScopeOf::Effect { kind: KIND }, name).map(|s| s.default) {
-        Ok(DefaultValue::Number(n)) => n as f32,
-        other => unreachable!("colorAdjust.{name} has a number default: {other:?}"),
+/// The registry's range and default of `colorAdjust.<name>`: `(min, max, default)`.
+fn spec(name: &str) -> (f64, f64, f64) {
+    match find(&ScopeOf::Effect { kind: KIND }, name).map(|s| (s.ty, s.default)) {
+        Ok((ParamType::Number { min, max }, DefaultValue::Number(n))) => (min, max, n),
+        other => unreachable!("colorAdjust.{name} is a number with a default: {other:?}"),
     }
 }
 
@@ -132,6 +133,26 @@ mod tests {
         assert_eq!(
             ColourAdjust::DEFAULT.uniforms(),
             [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0]
+        );
+    }
+
+    /// `-0.0` is the default too: the values compare as numbers.
+    #[test]
+    fn negative_zero_is_identity() {
+        let v = ColourAdjust {
+            exposure: -0.0,
+            contrast: -0.0,
+            temperature: -0.0,
+            tint: -0.0,
+            ..ColourAdjust::DEFAULT
+        };
+        assert!(v.is_identity());
+        assert!(
+            !ColourAdjust {
+                contrast: 0.5,
+                ..ColourAdjust::DEFAULT
+            }
+            .is_identity()
         );
     }
 }

@@ -290,21 +290,162 @@ fn keyframed_exposure_follows_plan() {
 }
 
 /// A half-transparent layer keeps its alpha; the colour is adjusted on straight values and
-/// re-premultiplied.
+/// re-premultiplied. Contrast is not homogeneous, so a pass that skipped the un-premultiply
+/// would land elsewhere: straight 100/255 at alpha 128 (premultiplied code 50, straight
+/// 50/128), +1 EV then contrast +0.5, times 128/255.
 #[test]
 fn alpha_untouched_premultiplied() {
     let (c, a) = (100u8, 128u8);
     let texel = [premultiply(c, a), premultiply(c, a), premultiply(c, a), a];
-    let got = adjusted(texel, &[("exposure", 1.0)], Start::Transparent);
+    let params = [("exposure", 1.0), ("contrast", 0.5)];
+    let got = adjusted(texel, &params, Start::Transparent);
     assert_eq!(got[3], a);
     let s = f64::from(texel[0]) / f64::from(a);
-    let e = libm::pow(libm::pow(s, 2.4) * 2.0, 1.0 / 2.4) * f64::from(a) / 255.0;
-    assert!(near(rgb(got), [e; 3]), "{got:?} vs {e}");
+    let e = libm::pow(libm::pow(s, 2.4) * 2.0, 1.0 / 2.4);
+    let want = ((e - 0.5) * 1.5 + 0.5) * f64::from(a) / 255.0;
+    assert!(near(rgb(got), [want; 3]), "{got:?} vs {want}");
+    // Adjusting the premultiplied value instead is far off (more than one code).
+    let p = f64::from(texel[0]) / 255.0;
+    let wrong =
+        ((libm::pow(libm::pow(p, 2.4) * 2.0, 1.0 / 2.4) - 0.5) * 1.5 + 0.5) * f64::from(a) / 255.0;
+    assert!((code(wrong) as i32 - code(want) as i32).abs() > 1);
     // Alpha 0 stays transparent black.
     assert_eq!(
         adjusted([0; 4], &[("contrast", -1.0)], Start::Transparent),
         [0; 4]
     );
+}
+
+/// Contrast +0.5 on code 64 (straight, opaque): `(64/255 − 0.5)·1.5 + 0.5` = 0.12647, code 32;
+/// the uniforms are `[2^exposure, gains…]`, `[saturation, 1 + contrast, 0, 0]`.
+#[test]
+fn contrast_half_hand_computed() {
+    let want: f64 = (64.0 / 255.0 - 0.5) * 1.5 + 0.5;
+    assert!((want - 0.12647).abs() < 1e-5);
+    let got = adjusted(opaque([64; 3]), &[("contrast", 0.5)], Start::OpaqueBlack);
+    let w = code(want);
+    assert_eq!(got, [w, w, w, 255]);
+    let u =
+        stage_of(&colour_adjust(&[("contrast", 0.5), ("saturation", 1.5)])).stages[0].uniforms();
+    assert_eq!(&u[4..], &[1.5, 1.5, 0.0, 0.0]);
+}
+
+/// A black layer under contrast +1 is −0.5 encoded before the clamp: clamped at 0, a 50 %
+/// layer of it over white is exactly half white, code 128 (−0.5 would give a darker fringe,
+/// code 64).
+fn contrast_over_white() -> (FramePlan, Rasters) {
+    let white = image_layer("w", "w", BlendMode::Normal, 1.0, 1.0, [0.0, 0.0]);
+    let mut black = image_layer("k", "k", BlendMode::Normal, 0.5, 1.0, [0.0, 0.0]);
+    black.effects = vec![colour_adjust(&[("contrast", 1.0)])];
+    let rasters = Rasters(BTreeMap::from([
+        (
+            "w".into(),
+            solid(8, 8, [255, 255, 255, 255], RgbaColour::Rec709Encoded),
+        ),
+        (
+            "k".into(),
+            solid(8, 8, [0, 0, 0, 255], RgbaColour::Rec709Encoded),
+        ),
+    ]));
+    (plan(8, 8, vec![white, black]), rasters)
+}
+
+#[test]
+fn contrast_clamped_at_zero() {
+    let (p, mut src) = contrast_over_white();
+    let r = reference::render(&p, &mut src, Size::new(8, 8));
+    assert!(r.skipped.is_empty(), "{:?}", r.skipped);
+    for px in r.rgba8.chunks(4) {
+        assert_eq!(px, [128, 128, 128, 255]);
+    }
+}
+
+/// Plan values outside the registry's ranges (a keyframe bézier can overshoot) are clamped to
+/// them, and a non-finite one is the default: each renders as its clamped value, with finite
+/// uniforms.
+fn out_of_range() -> Vec<(EffectPlan, EffectPlan)> {
+    [
+        ("exposure", 300.0, 4.0),
+        ("exposure", -300.0, -4.0),
+        ("contrast", 5.0, 1.0),
+        ("contrast", -5.0, -1.0),
+        ("saturation", 9.0, 2.0),
+        ("saturation", -3.0, 0.0),
+        ("temperature", 1e9, 1.0),
+        ("tint", -7.0, -1.0),
+        ("exposure", f64::INFINITY, 0.0),
+        ("contrast", f64::NAN, 0.0),
+    ]
+    .into_iter()
+    .map(|(k, over, clamped)| (colour_adjust(&[(k, over)]), colour_adjust(&[(k, clamped)])))
+    .collect()
+}
+
+#[test]
+fn out_of_range_params_clamped() {
+    let mut fx = colour_adjust(&[]);
+    for (k, v) in [
+        ("exposure", 300.0),
+        ("contrast", -5.0),
+        ("saturation", 9.0),
+        ("temperature", 1e9),
+        ("tint", -7.0),
+    ] {
+        fx.params.insert(k.into(), PlanValue::Number(v));
+    }
+    let want = ColourAdjust {
+        exposure: 4.0,
+        contrast: -1.0,
+        saturation: 2.0,
+        temperature: 1.0,
+        tint: -1.0,
+    };
+    assert_eq!(ColourAdjust::of(&fx), want);
+    for v in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(
+            ColourAdjust::of(&colour_adjust(&[("exposure", v)])),
+            ColourAdjust::DEFAULT
+        );
+    }
+    for (over, clamped) in out_of_range() {
+        let u = stage_of(&over)
+            .stages
+            .iter()
+            .flat_map(|s| s.uniforms())
+            .collect::<Vec<_>>();
+        assert!(u.iter().all(|v| v.is_finite()), "{over:?}: {u:?}");
+        let (got, want) = (gradient_render(&over), gradient_render(&clamped));
+        assert_eq!(got, want, "{over:?}");
+    }
+}
+
+/// The gradient over a transparent start through `fx`, on the reference.
+fn gradient_render(fx: &EffectPlan) -> Vec<u8> {
+    let c = gradient_case(fx);
+    reference::render_with(&c.plan, &mut c.rasters.clone(), c.out, c.start).rgba8
+}
+
+fn gradient_case(fx: &EffectPlan) -> common::pictures::PictureCase {
+    let mut p = plan(
+        32,
+        32,
+        vec![image_layer(
+            "i1",
+            "s",
+            BlendMode::Normal,
+            1.0,
+            1.0,
+            [0.0, 0.0],
+        )],
+    );
+    p.layers[0].effects = vec![fx.clone()];
+    common::pictures::PictureCase {
+        name: "gradient".into(),
+        plan: p,
+        rasters: Rasters(BTreeMap::from([("s".into(), gradient(32, 32, 7))])),
+        out: Size::new(32, 32),
+        start: Start::Transparent,
+    }
 }
 
 /// The sweep the GPU test renders: each parameter at its low end, a middle value and its high
@@ -452,6 +593,45 @@ mod gpu {
                 "{}: defaults change nothing",
                 p.name
             );
+        }
+    }
+
+    /// Contrast's result is clamped at 0 on the GPU too: half black over white is code 128.
+    #[test]
+    fn contrast_clamped_at_zero_gpu() {
+        let Some(gpu) = gpu() else { return };
+        let mut c = Compositor::new(&gpu);
+        let (p, mut src) = contrast_over_white();
+        let r = c.render(&gpu, &p, &mut src, Size::new(8, 8)).unwrap();
+        assert!(r.skipped.is_empty(), "{:?}", r.skipped);
+        for px in r.rgba8.chunks(4) {
+            assert_eq!(px, [128, 128, 128, 255]);
+        }
+    }
+
+    /// Out-of-range and non-finite plan values on the GPU render as their clamped values
+    /// (no NaN or infinity reaches the pass), within T1 of the reference.
+    #[test]
+    fn out_of_range_params_clamped_gpu() {
+        let Some(gpu) = gpu() else { return };
+        let mut c = Compositor::new(&gpu);
+        let mut render = |fx: &EffectPlan| {
+            let case = gradient_case(fx);
+            c.render_with(
+                &gpu,
+                &case.plan,
+                &mut case.rasters.clone(),
+                case.out,
+                case.start,
+            )
+            .unwrap()
+            .rgba8
+        };
+        for (over, clamped) in out_of_range() {
+            let got = render(&over);
+            assert_eq!(got, render(&clamped), "{over:?}");
+            let m = t1(&gradient_render(&over), &got);
+            assert!(passes(&m), "{over:?}: {m:?}");
         }
     }
 }

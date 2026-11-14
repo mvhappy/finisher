@@ -2,7 +2,7 @@
 //! in scalar `f32`, in the same order, from the uniforms `stages/colour_adjust.rs` built:
 //! `[2^exposure, gain r, gain g, gain b, saturation, 1 + contrast, …]`. Each texel is
 //! un-premultiplied (`a > 0 ? c / a : 0`), adjusted on straight colour and re-premultiplied by
-//! its unchanged alpha.
+//! its unchanged alpha. Contrast's result is clamped at 0 (values above 1 kept).
 
 use fin_media::colour::convert::{from_linear, to_linear};
 
@@ -27,7 +27,7 @@ pub(crate) fn pass(step: &Pass<'_>) -> Image {
             let mut out = [0.0f32, 0.0, 0.0, a];
             for c in 0..3 {
                 let v = (y + (l[c] - y) * sat).max(0.0);
-                out[c] = ((from_linear(v) - 0.5) * con + 0.5) * a;
+                out[c] = ((from_linear(v) - 0.5) * con + 0.5).max(0.0) * a;
             }
             out
         })

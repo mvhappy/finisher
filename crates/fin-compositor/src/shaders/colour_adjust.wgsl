@@ -2,7 +2,8 @@
 // `reference/colour_adjust.rs` is the twin (the same operations in the same order). On straight
 // colour (un-premultiplied, guarded): BT.1886 to linear light, exposure, the white-balance
 // gains, saturation about Rec.709 luminance, negatives clamped to 0, re-encoded (values above 1
-// kept), contrast about mid-grey in encoded space; alpha unchanged, re-premultiplied.
+// kept), contrast about mid-grey in encoded space (clamped at 0, values above 1 kept); alpha
+// unchanged, re-premultiplied.
 
 struct ColourAdjust {
     // x: 2^exposure; yzw: the gains of r, g and b.
@@ -28,6 +29,6 @@ fn fs_colour_adjust(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let y = 0.2126 * l.r + 0.7152 * l.g + 0.0722 * l.b;
     l = max(vec3f(y) + (l - vec3f(y)) * u.tone.x, vec3f(0.0));
     let e = vec3f(from_linear(l.r), from_linear(l.g), from_linear(l.b));
-    let c = (e - vec3f(0.5)) * u.tone.y + vec3f(0.5);
+    let c = max((e - vec3f(0.5)) * u.tone.y + vec3f(0.5), vec3f(0.0));
     return vec4f(c * a, a);
 }
