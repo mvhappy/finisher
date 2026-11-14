@@ -28,7 +28,8 @@ use crate::ids::IdAlloc;
 use crate::model::{AssetKind, Keyframe, Mask, ParamValue, Project};
 use crate::ops::util::keys::{check_key_lists, key_param};
 use crate::ops::util::{
-    OpDiff, asset, check_unlocked, item_index, normalize_interp, normalize_value, wrong_op,
+    OpDiff, asset, check_mask_domain, check_unlocked, item_index, normalize_interp,
+    normalize_value, wrong_op,
 };
 use crate::ops::{Bindings, MaskRemove, Op};
 use crate::params::{self, Scope};
@@ -101,7 +102,7 @@ fn check_matte(project: &Project, item: &str, id: &str) -> Result<(), CoreError>
         .unwrap_or_default();
     Err(CoreError::new(
         "INVALID_OP",
-        format!("a mask's matte is a matte asset, not {kind} asset {id}"),
+        format!("asset {id} is a {kind} asset, not a matte"),
     )
     .with_details(json!({ "item": item, "asset": id, "kind": kind }))
     .with_fix("add the matte video with `fin asset add --matte <file>` and name that asset"))
@@ -204,6 +205,8 @@ pub(crate) fn apply(
     check_values(&mut mask, bindings)?;
     let keyframes = check_keyframes(s, &ti.get(project).items[ci], bindings)?;
     check_unlocked(ti.get(project), Some(&id), bindings)?;
+    // Policy: the item must be one a mask can show on (an applied mask is not re-judged on replay).
+    check_mask_domain(ti.get(project), &id, bindings)?;
     let track = ti.get_mut(project);
     let track_id = track.id.clone();
     let common = &mut track.items[ci].common;

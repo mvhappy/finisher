@@ -136,6 +136,9 @@ pub(crate) fn returning_track(
         )?;
         let kinds = item.common.effects.iter().map(|e| e.kind.as_str());
         super::check_effect_domains(&track, item, kinds, bindings)?;
+        if item.common.mask.is_some() {
+            super::check_mask_domain(&track, &item.id, bindings)?;
+        }
     }
     for t in &track.transitions {
         check_returning(project, &t.id, IdKind::Transition, bindings, seen)?;

@@ -10,10 +10,11 @@ use std::collections::BTreeMap;
 use common::ids_json::ids_cover_every_id_in_json;
 use common::*;
 use fin_core::{
-    AssetAdd, AssetKind, ChangeKind, CommittedTx, CoreError, EffectAdd, EntityKind, Interp, Item,
-    KeyframeSet, Mask, MaskRemove, MaskSet, MemIds, Op, ParamSet, ParamValue, Project, VideoInfo,
-    apply_internal, apply_tx, rebase_tx,
+    ApplyMode, AssetAdd, AssetKind, ChangeKind, CommittedTx, CoreError, EffectAdd, EntityKind,
+    Interp, Item, KeyframeSet, Mask, MaskRemove, MaskSet, MemIds, Op, ParamSet, ParamValue,
+    Project, VideoInfo, apply_internal, apply_tx, apply_tx_mode, rebase_tx,
 };
+use serde_json::json;
 
 fn matte_add(id: &str) -> Op {
     AssetAdd {
@@ -397,4 +398,156 @@ fn mask_ops_rebase_conflict_like_effects() {
     )
     .unwrap_err();
     assert_eq!(reason(&e), "REMOVED");
+}
+
+// ---- audio tracks ----
+
+/// `with_mattes()` plus clip `c3` of `a1` on the audio track `t2`.
+fn with_audio_clip() -> Project {
+    let p = with_mattes();
+    apply(
+        &p,
+        vec![insert("$x", "t2", secs(0), "a1", secs(0), secs(4))],
+    )
+    .project
+}
+
+fn mismatch(e: &CoreError, item: &str, track: &str) {
+    assert_eq!(e.code, "TRACK_KIND_MISMATCH", "{e:?}");
+    assert_eq!(
+        (
+            &e.details["item"],
+            &e.details["track"],
+            &e.details["trackKind"]
+        ),
+        (&json!(item), &json!(track), &json!("audio")),
+        "{e:?}"
+    );
+    let fix = e.fix.as_deref().unwrap_or_default();
+    assert!(fix.contains("video track"), "{fix}");
+}
+
+fn replays(p: &Project, op: Op) {
+    apply_tx_mode(p, &tx(vec![op]), &mut MemIds::after(p), ApplyMode::Replay).unwrap();
+}
+
+#[test]
+fn mask_set_on_audio_item_refused_under_policy_only() {
+    let p = with_audio_clip();
+    assert_eq!(item(&p, "c3").id, "c3");
+    let op = set_mask("c3", mask("a2", 0.0));
+    mismatch(&try_apply(&p, vec![op.clone()]).unwrap_err(), "c3", "t2");
+    replays(&p, op);
+}
+
+#[test]
+fn masked_item_moved_onto_audio_track_refused() {
+    let p = with_audio_clip();
+    let p = apply(&p, vec![set_mask("c1", mask("a2", 0.0))]).project;
+    let mv: Op = fin_core::ItemMove {
+        item: "c1".into(),
+        track: "t2".into(),
+        at: secs(20),
+        mode: fin_core::InsertMode::Ripple,
+    }
+    .into();
+    mismatch(&try_apply(&p, vec![mv.clone()]).unwrap_err(), "c1", "t2");
+    replays(&p, mv);
+}
+
+#[test]
+fn masked_item_restored_onto_audio_track_refused() {
+    let p = apply(&with_mattes(), vec![set_mask("c2", mask("a2", 0.0))]).project;
+    let deleted = apply(&p, vec![delete("c2")]);
+    let Op::ItemRestore(mut r) = deleted.inverse[0].clone() else {
+        panic!("{:?}", deleted.inverse)
+    };
+    apply_internal(
+        &deleted.project,
+        &tx(vec![Op::ItemRestore(r.clone())]),
+        &mut MemIds::after(&deleted.project),
+    )
+    .unwrap();
+    r.track = "t2".into();
+    let e = apply_internal(
+        &deleted.project,
+        &tx(vec![Op::ItemRestore(r)]),
+        &mut MemIds::after(&deleted.project),
+    )
+    .unwrap_err();
+    mismatch(&e, "c2", "t2");
+}
+
+#[test]
+fn masked_item_in_track_restored_as_audio_refused() {
+    let p = apply(&with_mattes(), vec![set_mask("c2", mask("a2", 0.0))]).project;
+    let removed = apply(
+        &p,
+        vec![
+            fin_core::TrackRemove {
+                track: "t1".into(),
+                with_items: true,
+            }
+            .into(),
+        ],
+    );
+    let Op::TrackRestore(mut r) = removed.inverse[0].clone() else {
+        panic!("{:?}", removed.inverse)
+    };
+    apply_internal(
+        &removed.project,
+        &tx(vec![Op::TrackRestore(r.clone())]),
+        &mut MemIds::after(&removed.project),
+    )
+    .unwrap();
+    r.track.kind = fin_core::TrackKind::Audio;
+    let e = apply_internal(
+        &removed.project,
+        &tx(vec![Op::TrackRestore(r)]),
+        &mut MemIds::after(&removed.project),
+    )
+    .unwrap_err();
+    mismatch(&e, "c2", "t1");
+}
+
+#[test]
+fn undo_of_remove_across_another_set_conflicts() {
+    let p = with_mattes();
+    let masked = apply(&p, vec![set_mask("c1", mask("a2", 0.0))]).project;
+    // Ours: the inverse of removing the mask (a `mask.set`); theirs: another mask set.
+    let removed = apply(&masked, vec![remove_mask("c1")]);
+    let e = rebase_ops(
+        &removed.project,
+        vec![set_mask("c1", mask("a3", 0.0))],
+        removed.inverse.clone(),
+    )
+    .unwrap_err();
+    assert_eq!(reason(&e), "SAME_PARAM");
+}
+
+#[test]
+fn internal_mask_set_with_keyframes_onto_masked_item_refused() {
+    let p = with_mattes();
+    let keyed = apply(
+        &p,
+        vec![
+            set_mask("c1", mask("a2", 4.0)),
+            key("c1", "mask.feather", 1, 8.0),
+        ],
+    )
+    .project;
+    let removed = apply(&keyed, vec![remove_mask("c1")]);
+    let Op::MaskSet(s) = removed.inverse[0].clone() else {
+        panic!("{:?}", removed.inverse)
+    };
+    assert!(!s.keyframes.is_empty());
+    // Onto an item that is masked again, the keys do not come back.
+    let again = apply(&removed.project, vec![set_mask("c1", mask("a3", 0.0))]).project;
+    let e = apply_internal(
+        &again,
+        &tx(vec![Op::MaskSet(s)]),
+        &mut MemIds::after(&again),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "INVALID_OP");
 }
