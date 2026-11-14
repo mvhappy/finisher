@@ -199,29 +199,21 @@ pub fn main(args: Vec<String>) -> i32 {
         return 0;
     }
     // Everything below reads files: only inside the fixture root (`fixture.rs`).
-    let fixture = match setup.root.as_deref().map(Fixture::new) {
-        Some(Ok(f)) => f,
-        Some(Err(e)) => {
+    let fixture = match Fixture::new(setup.root.as_deref()) {
+        Ok(f) => f,
+        Err(e) => {
             eprintln!("fake-codex: {e}");
             return 1;
         }
-        None => {
-            eprintln!(
-                "fake-codex: no fixture root (FAKE_CODEX_ROOT or the sidecar's root): a test gives the fake its own"
-            );
-            return 1;
-        }
     };
-    let home = std::env::var_os("CODEX_HOME")
+    let set = std::env::var_os("CODEX_HOME");
+    let home = set
+        .clone()
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".codex")))
         .unwrap_or_else(|| PathBuf::from(".codex"));
-    if !fixture.contains(&home) {
-        eprintln!(
-            "fake-codex: CODEX_HOME {} is outside the fixture root {}: a test gives the fake its own",
-            home.display(),
-            fixture.display()
-        );
+    if let Err(e) = fixture.check_codex_home(&home, set.is_some()) {
+        eprintln!("fake-codex: {e}");
         return 1;
     }
     if let Err(e) = config::validate(&argv, &home) {

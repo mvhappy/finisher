@@ -153,8 +153,9 @@
 //! `CARGO_TARGET_DIR` when set), as for `fake-claude`. **The fixture root** (`codex::fixture`):
 //! a test's own directory; the fake reads discovery files only inside it (the walk up from the
 //! cwd stops there, where the real binary goes on to `/`; a `HOME` outside it is not read), a
-//! `CODEX_HOME` outside it (an unset one giving `~/.codex` included) exits 1, and without a root
-//! it exits 1 (only `--version` runs without one), so no test ever sees the real user's home.
+//! `CODEX_HOME` outside it (an unset one giving `~/.codex` included) exits 1; without a root (none
+//! given, or the sidecar out of an enforced sandbox's reach) it reads the workspace but no parent
+//! and no `HOME`, and needs `CODEX_HOME` set. So no test ever sees the real user's home.
 //! `CODEX_HOME` (else `$HOME/.codex`) is where it keeps threads
 //! (`sessions/rollout-<id>.json`, so a resume in a new process finds them), reads `config.toml`
 //! (the `user` layer) and looks for `auth.json`, `skills/`, `hooks.json`, `AGENTS.md`. Unless

@@ -431,12 +431,30 @@ fn fake_discovery_never_leaves_the_fixture_root() {
             String::from_utf8_lossy(&out.stderr)
         );
     }
-    // No fixture root at all: refused too (the fake never guesses one).
+    // No fixture root (none given, or a sidecar out of a sandbox's reach): the workspace itself,
+    // no parent and no HOME; and `CODEX_HOME` must be set.
     let mut cmd = command(&dir, None, D4_ARGS, &[]);
-    cmd.env_remove("FAKE_CODEX_ROOT");
+    cmd.env_remove("FAKE_CODEX_ROOT")
+        .env("HOME", &real)
+        .env("CODEX_HOME", &codex_home)
+        .current_dir(&work);
+    let mut c = Client::spawn(cmd);
+    c.initialize();
+    assert_eq!(names(&mut c), ["x"], "no root: the workspace alone");
+    drop(c);
+    let mut cmd = command(&dir, None, D4_ARGS, &[]);
+    cmd.env_remove("FAKE_CODEX_ROOT")
+        .env("HOME", &real)
+        .env_remove("CODEX_HOME")
+        .current_dir(&work);
     let out = cmd.stdin(std::process::Stdio::null()).output().unwrap();
     assert_eq!(out.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("fixture root"));
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("CODEX_HOME is not set and there is no fixture root"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 #[test]
