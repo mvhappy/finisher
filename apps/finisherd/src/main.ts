@@ -66,7 +66,7 @@ import { PluginTables } from "./plugins/tables.ts";
 import { devPluginForRun } from "./plugins/host/dev.ts";
 import { approveDevPlugin, devRefused } from "./console/dev-plugin.ts";
 import { layerProjectRegistry, ProjectRegistry } from "./projects.ts";
-import { MEDIA_FAMILY, mediaWarmOf, registerMediaKinds } from "./jobs/kinds/media.look.ts";
+import { LookedProjects, registerMediaKinds, retireClosedLooks } from "./jobs/kinds/media.look.ts";
 import { MAX_FRAME } from "./protocol.ts";
 import { claimSocketPath, makeLocalServer, serveRpc } from "./transport.ts";
 import { makeTicketedWebSocketServer, makeUpgradeCheck, WebSocketSlots } from "./upgrade.ts";
@@ -175,7 +175,8 @@ export const serve = ({
       // confined warm media worker (Decision 19). Bound once the service runs.
       let libraryRoots: () => ReadonlyArray<string> = () => [];
       let onOpened: ((projectId: string) => void) | undefined; // re-derived reviews (5E Decision 22), bound with the reviews
-      let retireWarm: ((projectId: string) => void) | undefined; // a closed project's warm media workers go (mediaWarmOf), bound with the engine
+      const looked = new LookedProjects(); // the projects that ran a look: their close retires the warm media workers
+      let retireWarm: ((projectId: string) => void) | undefined; // bound with the engine (retireClosedLooks)
       const media = mediaWiring(mediaCache, tickets, (m) => logSink("warning", m)); // proxies, media URLs (6B-1 Tasks 14, 17)
       const registryContext = yield* Layer.build(
         layerProjectRegistry(serverData, { ...registry, libraryUse: (paths, projectId) => releaseAll([libraryHold?.(paths), mediaCache.holdProject(projectId), { release: () => retireWarm?.(projectId) }]), onOpened: (id) => (onOpened?.(id), media.onOpened(id)), onCommitted: media.onCommitted }),
@@ -192,7 +193,7 @@ export const serve = ({
       const register = (r: Parameters<typeof libraries.register>[0]) => {
         pluginHost.register(r);
         r.registerKind(pluginCommands.kind);
-        registerMediaKinds(r, { serverData, projects, libraryRoots: () => libraryRoots(), proxy: media.kindDeps });
+        registerMediaKinds(r, { serverData, projects, libraryRoots: () => libraryRoots(), proxy: media.kindDeps, looked });
         jobOptions?.register?.(r);
         libraries.register(r);
       };
@@ -203,7 +204,7 @@ export const serve = ({
         ),
       );
       const engine = Context.get(jobsContext, JobEngineTag);
-      retireWarm = (id) => void engine.retireWarm(MEDIA_FAMILY, mediaWarmOf(id));
+      retireWarm = (id) => retireClosedLooks(engine, looked, id, (m) => logSink("warning", m));
       pluginHost.bind(engine);
       const caps = engine.workers().caps;
       yield* Effect.logInfo(

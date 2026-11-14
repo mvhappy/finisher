@@ -11,7 +11,7 @@
 // - **Writes** are temp-then-rename in the target's folder (arch §6.7), so a reader never sees
 //   half a file; `create` refuses an existing file, `append` rewrites the whole file.
 import { randomBytes } from "node:crypto";
-import { lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { FinError } from "@finisher/contracts";
 import { finError } from "../../errors.ts";
@@ -170,9 +170,13 @@ async function replace(tmp: string, dest: string, rel: string): Promise<void> {
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code;
       if (process.platform !== "win32" || (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY")) throw e;
-      // A read-only file refuses the replace the same way, and waiting does not help it.
+      // A read-only file refuses the replace the same way: a POSIX rename replaces it (it needs
+      // the folder's write right only), so here the attribute goes and the rename is tried again.
       const st = await stat(dest).catch(() => undefined);
-      if (st !== undefined && (st.mode & 0o200) === 0) throw e;
+      if (st !== undefined && (st.mode & 0o200) === 0 && i === 0) {
+        await chmod(dest, st.mode | 0o200);
+        continue;
+      }
       if (i === HELD_WAIT_MS.length) {
         throw finError("CONFLICT", `${rel} is open in another program, so it cannot be replaced now`, { reason: "fileInUse", path: rel }, "write it again once the program holding it lets it go");
       }

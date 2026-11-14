@@ -456,17 +456,11 @@ describe("workspace tools", () => {
       } finally {
         closeSync(fd);
       }
-      // A read-only file is not "in use": waiting would not help, so it is not CONFLICT.
+      // A read-only file is replaced, as a POSIX rename replaces it.
       chmodSync(join(ws, "notes", "a.md"), 0o444);
-      try {
-        const ro = await workspaceTool("workspace_write", { path: "notes/a.md", content: "replaced", mode: "overwrite" }, ws).then(
-          () => undefined,
-          (x: unknown) => x as FinError,
-        );
-        expect({ code: ro?.code, cause: (ro?.details as { cause?: string } | undefined)?.cause }).toEqual({ code: "INTERNAL", cause: "EPERM" });
-      } finally {
-        chmodSync(join(ws, "notes", "a.md"), 0o644);
-      }
+      await workspaceTool("workspace_write", { path: "notes/a.md", content: "read-only", mode: "overwrite" }, ws);
+      expect(readFileSync(join(ws, "notes", "a.md"), "utf8")).toBe("read-only");
+      expect(readdirSync(join(ws, "notes"))).toEqual(["a.md"]);
       await workspaceTool("workspace_write", { path: "notes/a.md", content: "replaced", mode: "overwrite" }, ws);
     } else {
       // A reader holding the old file still reads the old bytes: the new file replaced it whole.

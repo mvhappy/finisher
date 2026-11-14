@@ -87,8 +87,7 @@ impl Tree {
 /// (`LA` for the built-in Administrator, RID 500, which CI runners run as).
 #[derive(Debug, Clone, PartialEq)]
 pub struct DaclEntry {
-    /// The ACE type (`ACCESS_ALLOWED_ACE_TYPE` 0, `ACCESS_DENIED_ACE_TYPE` 1, …).
-    pub kind: u8,
+    /// An `ACCESS_ALLOWED_ACE_TYPE` ACE (an `ACCESS_DENIED_ACE_TYPE` one, or any other type, is not).
     pub allow: bool,
     pub flags: u8,
     pub mask: u32,
@@ -145,7 +144,6 @@ pub fn dacl_entries(path: &Path) -> Vec<DaclEntry> {
                     (0, String::new())
                 };
                 out.push(DaclEntry {
-                    kind,
                     allow: kind == 0,
                     flags: (*h).AceFlags,
                     mask,

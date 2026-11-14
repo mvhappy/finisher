@@ -566,14 +566,16 @@ fn a_crash_in_the_container_shows_no_window_and_keeps_no_report() {
     let mut st = Setup::new();
     let req = st.agent("s1", "p");
     for (how, code) in [("av", 0xC000_0005u32), ("fastfail", 0xC000_0409)] {
-        let watch = windows_support::wer_watch(8);
-        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let watch = wer.then(|| windows_support::wer_watch(8));
+        if wer {
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+        }
         let r = run(&req, &[windows_support::PROBE, "crash", how]);
         assert_eq!(r.code.map(|c| c as u32), Some(code), "{how}: {r:?}");
-        let seen = String::from_utf8_lossy(&watch.wait_with_output().unwrap().stdout).into_owned();
-        if !wer {
+        let Some(watch) = watch else {
             continue;
-        }
+        };
+        let seen = String::from_utf8_lossy(&watch.wait_with_output().unwrap().stdout).into_owned();
         // A `__fastfail` may still start a headless WerFault (Decision 22); an access
         // violation, with the inherited error mode, none at all.
         let shown: Vec<&str> = seen

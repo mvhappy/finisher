@@ -192,12 +192,18 @@ export async function run() {
     assertEqual(open.evicted, 1, "evicted while the project is open");
     assertEqual(fin(sd, tmp, ["cache", "status"]).entries, before.entries - 1, "entries kept for the open project");
     assertEqual((await socketCall(server, "project.close", { projectId })).closed, true, "project.close");
-    // The close retires the warm media worker that read the project's proxies (`mediaWarmOf`):
-    // until it is gone it holds them open, and Windows cannot move a held entry to the trash, so
-    // gc evicts what remains a moment later (not after the worker's 60 s idle expiry).
+    // The close retires the warm media worker that read the project's proxies (`retireClosedLooks`):
+    // until it is gone it holds them open (Windows cannot move a held entry to the trash). It goes
+    // within its retirement grace (2 s), never waiting for its 60 s idle expiry, on every OS.
+    const workers = async () => (await socketCall(server, "jobs.workers", {})).warm.filter((w) => w.family === "media").length;
+    for (const until = Date.now() + 6_000; (await workers()) > 0; ) {
+      if (Date.now() > until) throw new Error(`a warm media worker outlived project.close: ${JSON.stringify((await socketCall(server, "jobs.workers", {})).warm)}`);
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    // The process may still be exiting after the engine let it go: its handles close with it.
     let evicted = (await consoleRpc(server, "media.cache.gc", { toGiB: 0 })).evicted;
-    for (const until = Date.now() + 15_000; evicted < before.entries - 1 && Date.now() < until; ) {
-      await new Promise((r) => setTimeout(r, 250));
+    for (const until = Date.now() + 5_000; evicted < before.entries - 1 && Date.now() < until; ) {
+      await new Promise((r) => setTimeout(r, 100));
       evicted += (await consoleRpc(server, "media.cache.gc", { toGiB: 0 })).evicted;
     }
     assertEqual(evicted, before.entries - 1, "evicted once the project closed");

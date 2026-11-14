@@ -13,7 +13,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { passEnv } from "../src/env.ts";
 import { toFinError } from "../src/errors.ts";
 import { makeKindRegistry } from "../src/jobs/kinds.ts";
-import { finalName, lookDedupe, lookDestination, MEDIA_MEMORY, mediaLookKind, mediaWarmOf, registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
+import { finalName, lookDedupe, lookDestination, MEDIA_MEMORY, LookedProjects, MEDIA_FAMILY, mediaLookKind, mediaWarmOf, registerMediaKinds, retireClosedLooks } from "../src/jobs/kinds/media.look.ts";
 import type { ProjectRegistryShape } from "../src/projects.ts";
 import { closeTestEngines, type TestEngine, testEngine, until } from "./support/jobs.ts";
 import { type LookProject, lookProject, makeAv1Fixture } from "./support/media.ts";
@@ -527,6 +527,23 @@ describe("a closed project's warm media workers", () => {
     const of = mediaWarmOf("01P");
     // Confined: one warm worker per project and family (`<project>/<key>`); unconfined: one shared worker, key "".
     expect(["01P/", "01P/x", ""].map(of)).toEqual([true, true, true]);
-    expect(["01Q/", "01PQ/", "x01P/"].map(of)).toEqual([false, false, false]);
+    expect(["01Q/", "01PQ/", "x01P/", "/"].map(of)).toEqual([false, false, false, false]);
+  });
+
+  test("only_a_project_that_ran_a_look_retires_them: once per close, and a failure is logged", () => {
+    const calls: Array<{ family: string; keys: boolean[] }> = [];
+    const engine = { retireWarm: (family: string, match: (key: string) => boolean) => (calls.push({ family, keys: ["", "01P/", "01Q/"].map(match) }), 1) };
+    const looked = new LookedProjects();
+    const logs: string[] = [];
+    retireClosedLooks(engine, looked, "01P", (m) => logs.push(m));
+    expect(calls).toEqual([]);
+    looked.note("01P");
+    retireClosedLooks(engine, looked, "01Q", (m) => logs.push(m));
+    retireClosedLooks(engine, looked, "01P", (m) => logs.push(m));
+    retireClosedLooks(engine, looked, "01P", (m) => logs.push(m));
+    expect(calls).toEqual([{ family: MEDIA_FAMILY, keys: [true, true, false] }]);
+    looked.note("01P");
+    retireClosedLooks({ retireWarm: () => { throw new Error("boom"); } }, looked, "01P", (m) => logs.push(m));
+    expect(logs).toEqual([expect.stringContaining("boom")]);
   });
 });
