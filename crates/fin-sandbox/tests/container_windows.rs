@@ -28,6 +28,7 @@ use windows_support::{
     FILE_READ_DATA, FILE_WRITE_DATA, Tree, Waiting, file_access, object_access, pipe_server, probe,
     run, spawn,
 };
+use windows_sys::Win32::Security::{CONTAINER_INHERIT_ACE, OBJECT_INHERIT_ACE};
 
 /// A project, a second project, server data with two sessions, a home and a toolchain.
 struct Setup {
@@ -297,6 +298,10 @@ fn granted_folders_are_usable() {
     assert_eq!(probe(&req, &["write", &s(&f), "t"])["ok"], true);
 }
 
+/// `SY` and `BA`, as `ConvertSidToStringSidW` writes them.
+const SYSTEM: &str = "S-1-5-18";
+const ADMINISTRATORS: &str = "S-1-5-32-544";
+
 #[test]
 fn grants_add_the_capability_ace_under_the_owner_only_dacl_and_revoke_removes_it() {
     let st = Setup::new();
@@ -304,21 +309,38 @@ fn grants_add_the_capability_ace_under_the_owner_only_dacl_and_revoke_removes_it
     let before = acl::sddl(&dir).unwrap();
     let sid = Sid::parse(&capability_sid("finisher-session-s9")).unwrap();
     acl::grant(&dir, &sid, MODIFY, true).unwrap();
-    let after = acl::sddl(&dir).unwrap();
-    let ace = format!("(A;OICI;0x1301bf;;;{})", sid.string());
-    assert!(after.contains(&ace), "{after}");
+    // The ACEs' SIDs, compared as SIDs: SDDL prints some accounts as an alias (the built-in
+    // Administrator, a CI runner's user, as `LA`), so its text is not compared.
+    let after = windows_support::dacl_entries(&dir);
+    let cap = sid.string();
+    let grants: Vec<_> = after.iter().filter(|e| e.sid == cap).collect();
+    assert_eq!(grants.len(), 1, "{after:?}");
+    let g = grants[0];
+    assert!(g.allow && !g.inherited() && g.mask == MODIFY, "{after:?}");
+    assert_eq!(
+        u32::from(g.flags),
+        OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE,
+        "{after:?}"
+    );
     // The owner-only entries are still there (inherited from the protected root), and nobody
     // else is: the user, SYSTEM, Administrators and the capability.
     let user = current_user().unwrap().string();
-    for who in [user.as_str(), "SY", "BA"] {
-        assert!(after.contains(&format!(";;;{who})")), "{who}: {after}");
+    for who in [user.as_str(), SYSTEM, ADMINISTRATORS] {
+        assert!(
+            after
+                .iter()
+                .any(|e| e.sid == who && e.allow && e.inherited()),
+            "{who}: {after:?}"
+        );
     }
+    assert!(
+        after.iter().all(
+            |e| [user.as_str(), SYSTEM, ADMINISTRATORS, cap.as_str()].contains(&e.sid.as_str())
+        ),
+        "{after:?}"
+    );
     let root = acl::sddl(&st.t.t).unwrap();
     assert!(root.contains("D:P"), "protected root: {root}");
-    assert!(
-        !after.contains(";;;WD)") && !after.contains(";;;BU)") && !after.contains(";;;AC)"),
-        "{after}"
-    );
     assert_eq!(acl::revoke(&dir, &sid).unwrap(), 1);
     assert_eq!(acl::sddl(&dir).unwrap(), before);
     assert_eq!(acl::revoke(&dir, &sid).unwrap(), 0);
@@ -520,7 +542,18 @@ fn a_crash_in_the_container_shows_no_window_and_keeps_no_report() {
         .args(["crash", "av"])
         .status();
     let seen = String::from_utf8_lossy(&control.wait_with_output().unwrap().stdout).into_owned();
-    assert!(seen.contains("werfault:"), "control: {seen:?}");
+    // A host where an unconfined crash starts no WerFault (WER off or headless, as on CI
+    // runners) cannot tell this test anything: it skips, unless the host must have WER.
+    if !seen.contains("werfault:") {
+        assert!(
+            std::env::var("FIN_REQUIRE_WER").as_deref() != Ok("1"),
+            "FIN_REQUIRE_WER=1 but the control crash started no WerFault: {seen:?}"
+        );
+        eprintln!(
+            "NOTE: a_crash_in_the_container_shows_no_window_and_keeps_no_report skipped: an unconfined crash started no WerFault here (control: {seen:?}); set FIN_REQUIRE_WER=1 to fail instead"
+        );
+        return;
+    }
 
     let mut st = Setup::new();
     let req = st.agent("s1", "p");
