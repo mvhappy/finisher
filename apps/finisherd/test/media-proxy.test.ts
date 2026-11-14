@@ -325,14 +325,14 @@ function stageFile(probe: unknown): StageFile {
 }
 
 describe("diagnostics (6B-1 Task 19)", () => {
-  test("a media.proxy job's job.done carries the media object; its encoder is in render.stats", async () => {
+  test("a media.proxy job's job.done carries the media object; its encoder is in it and in render.stats", async () => {
     const { t, proxies, pid, serverData } = await setup("fp-diag", { diagnostics: () => true });
     const made = await Effect.runPromise(Effect.result(proxies.request(OWNER, { projectId: pid, asset: "a1" })));
     if (made._tag === "Failure" && noGpu(made.failure)) return;
     if (made._tag === "Failure") throw made.failure;
     const done = await until(() => t.sink.done.find((d) => d.kind === MEDIA_PROXY));
     expect(done.outcome).toBe("succeeded");
-    expect(done.extra?.["media"]).toEqual({ codec: "av1", backend: "dav1d", hw: false, resolution: "sd", frames: 12, rtFactorMilli: expect.any(Number), cacheHit: false, copyPath: "copy" });
+    expect(done.extra?.["media"]).toEqual({ codec: "av1", backend: "dav1d", hw: false, resolution: "sd", frames: 12, rtFactorMilli: expect.any(Number), cacheHit: false, copyPath: "copy", encoder: { codec: "av1", backend: "svt-av1", hw: false } });
     const stats = t.sink.forwarded.filter((f) => f.kind === "render.stats").map((f) => f.payload as { phase: string; backend: string; histogram: { count: number } });
     const encode = stats.filter((s) => s.phase === "encode" && s.backend === "svt-av1").reduce((n, s) => n + s.histogram.count, 0);
     expect(encode).toBe(13);
