@@ -1,0 +1,467 @@
+//! The SVG sanitiser (6D Decision 13; spec §11.2): **one function**, [`sanitise`], run at
+//! `asset.add` (through the probe, in-process in `fin-node`) and again by the worker before it
+//! rasterises, since a file can change after add. The asset file is never changed.
+//!
+//! Two passes over one `roxmltree` parse:
+//! 1. **A pre-pass** that refuses, as `SVG_UNSAFE {reason}`: `<!ENTITY` (before parsing),
+//!    more than [`NODES_LIMIT`] nodes or nesting deeper than [`MAX_DEPTH`], `<script>`,
+//!    `<handler>` and `<foreignObject>` in any namespace, `on*` event attributes, any `href` that
+//!    is neither a local `#id` nor (on `<image>` and `<feImage>`) a `data:` PNG, JPEG or WebP of
+//!    at most [`MAX_IMAGE_BYTES`], any `url(…)` that is not local, `@import` and the
+//!    `xml-stylesheet` instruction (external CSS), and references (`<use>`, `url(#…)`, `href`)
+//!    that cycle or expand the document past [`NODES_LIMIT`] (a "billion laughs" without
+//!    entities).
+//! 2. **A `usvg` conversion** with a resolver that refuses every external reference again and
+//!    takes `data:` images only when their bytes are a PNG, JPEG or WebP of at most
+//!    [`MAX_IMAGE_PIXELS`] (6D Decision 12's limit). What usvg cannot convert, or what is not
+//!    an SVG with a size in px, is `SVG_INVALID {reason}`.
+//!
+//! The answer is the root's size and the font families the text uses (`svgFonts`): the probe
+//! reports them and `asset.probe` with a project refuses an SVG whose families are not all
+//! pinned (`FONT_UNPINNED`); the worker draws text with pinned faces only.
+//!
+//! usvg is built here without its `text` feature (fin-node never shapes); in `fin-workers`
+//! feature unification turns `text` on (for `fin-graphics`), and the conversion then lays text
+//! out against an empty font database. Neither changes what is refused.
+
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use fin_core::CoreError;
+use fin_media::Size;
+use serde_json::json;
+use svgtypes::{FontFamily, FontShorthand, parse_font_families};
+
+/// Element, text and attribute nodes a parse takes at most, and the most elements references
+/// may expand the document to.
+pub const NODES_LIMIT: u32 = 1_000_000;
+/// The deepest element nesting accepted.
+pub const MAX_DEPTH: usize = 256;
+/// The largest embedded (`data:`) image, decoded.
+pub const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
+/// The most pixels an embedded image may have (6D Decision 12's `ImageLimits::max_pixels`).
+pub const MAX_IMAGE_PIXELS: u64 = 64_000_000;
+/// The family usvg gives text that names none (its `Options::font_family`; generic, so nothing
+/// pins it). `fin-graphics` sets the same.
+pub const DEFAULT_FAMILY: &str = "serif";
+
+const GENERIC: [&str; 5] = ["serif", "sans-serif", "monospace", "cursive", "fantasy"];
+const TEXT_ELEMENTS: [&str; 3] = ["text", "tspan", "textPath"];
+
+/// What a sanitised SVG is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SvgFacts {
+    /// The root's size in px (as the probe's `image`).
+    pub size: Size,
+    /// The font families its text names, sorted, as written (see [`text_families`]); empty
+    /// when it has no text.
+    pub fonts: Vec<String>,
+}
+
+/// Whether `family` is a CSS generic family (never pinned).
+pub fn is_generic_family(family: &str) -> bool {
+    GENERIC.iter().any(|g| g.eq_ignore_ascii_case(family))
+}
+
+/// The parse options of every SVG parse: DTDs allowed (entities are refused before parsing),
+/// at most [`NODES_LIMIT`] nodes.
+pub fn xml_options<'input>() -> roxmltree::ParsingOptions<'input> {
+    roxmltree::ParsingOptions {
+        allow_dtd: true,
+        nodes_limit: NODES_LIMIT,
+        ..roxmltree::ParsingOptions::default()
+    }
+}
+
+fn refusal(code: &'static str, why: &str, reason: &str, fix: &str) -> CoreError {
+    CoreError::new(code, format!("{why}: {reason}"))
+        .with_details(json!({ "reason": reason }))
+        .with_fix(fix)
+}
+
+fn unsafe_svg(reason: &str) -> CoreError {
+    refusal(
+        "SVG_UNSAFE",
+        "the SVG holds something Finisher does not draw",
+        reason,
+        "remove scripts, event attributes, foreignObject and external references (links, \
+         external CSS) from the SVG; embed images as data: PNG, JPEG or WebP",
+    )
+}
+
+fn invalid_svg(reason: &str) -> CoreError {
+    refusal(
+        "SVG_INVALID",
+        "the SVG cannot be read",
+        reason,
+        "export the SVG again from its editor (plain SVG, sizes in px)",
+    )
+}
+
+/// Sanitises `text` (6D Decision 13): `SVG_UNSAFE {reason}` for what it refuses, `SVG_INVALID
+/// {reason}` for what does not parse or convert. A leading byte-order mark is ignored.
+pub fn sanitise(text: &str) -> Result<SvgFacts, CoreError> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    if text.contains("<!ENTITY") {
+        return Err(unsafe_svg("the SVG declares XML entities"));
+    }
+    let doc =
+        roxmltree::Document::parse_with_options(text, xml_options()).map_err(|e| match e {
+            roxmltree::Error::NodesLimitReached => {
+                unsafe_svg(&format!("the SVG has more than {NODES_LIMIT} nodes"))
+            }
+            e => invalid_svg(&format!("malformed XML: {e}")),
+        })?;
+    let (width, height) =
+        crate::svg::root_size(doc.root_element()).map_err(|why| invalid_svg(&why))?;
+    prepass(&doc).map_err(|why| unsafe_svg(&why))?;
+    expansion(&doc).map_err(|why| unsafe_svg(&why))?;
+    convert(&doc)?;
+    Ok(SvgFacts {
+        size: Size::new(width, height),
+        fonts: text_families(&doc),
+    })
+}
+
+/// The pre-pass: every node once, in document order.
+fn prepass(doc: &roxmltree::Document) -> Result<(), String> {
+    let mut depth = vec![0usize; doc.descendants().count() + 1];
+    for node in doc.descendants() {
+        if let Some(pi) = node.pi()
+            && pi.target.eq_ignore_ascii_case("xml-stylesheet")
+        {
+            return Err("external CSS (an xml-stylesheet instruction)".into());
+        }
+        if !node.is_element() {
+            continue;
+        }
+        let d = node.parent().map_or(0, |p| depth[p.id().get_usize()]) + 1;
+        depth[node.id().get_usize()] = d;
+        if d > MAX_DEPTH {
+            return Err(format!("elements nest deeper than {MAX_DEPTH}"));
+        }
+        let name = node.tag_name().name();
+        for refused in ["script", "handler", "foreignObject"] {
+            if name.eq_ignore_ascii_case(refused) {
+                return Err(format!("a <{refused}> element"));
+            }
+        }
+        if name == "style" {
+            let css: String = node.children().filter_map(|c| c.text()).collect();
+            check_css(&css)?;
+        }
+        for a in node.attributes() {
+            let local = a.name();
+            if local.len() > 2 && local.get(..2).is_some_and(|p| p.eq_ignore_ascii_case("on")) {
+                return Err(format!("an event attribute ({local})"));
+            }
+            if local == "href" {
+                check_href(name, a.value())?;
+            }
+            check_urls(a.value())?;
+        }
+    }
+    Ok(())
+}
+
+fn check_css(css: &str) -> Result<(), String> {
+    if css.to_ascii_lowercase().contains("@import") {
+        return Err("external CSS (@import)".into());
+    }
+    check_urls(css)
+}
+
+/// Every `url(…)` in `value` names a local `#id`.
+fn check_urls(value: &str) -> Result<(), String> {
+    let lower = value.to_ascii_lowercase();
+    let mut at = 0;
+    while let Some(i) = lower[at..].find("url(") {
+        let start = at + i + 4;
+        let end = lower[start..].find(')').map_or(lower.len(), |j| start + j);
+        let target = value[start..end].trim().trim_matches(['"', '\'']).trim();
+        if !target.starts_with('#') {
+            return Err(format!("an external reference (url({target}))"));
+        }
+        at = end;
+    }
+    Ok(())
+}
+
+/// The mime type of a `data:` URL and its decoded size (at most).
+fn data_url(url: &str) -> Option<(String, usize)> {
+    let rest = url.trim().get(5..)?;
+    let (head, payload) = rest.split_once(',')?;
+    let mut parts = head.split(';');
+    let mime = parts.next().unwrap_or("").trim().to_ascii_lowercase();
+    let base64 = parts.any(|p| p.trim().eq_ignore_ascii_case("base64"));
+    let len = payload.bytes().filter(|b| !b.is_ascii_whitespace()).count();
+    Some((mime, if base64 { len / 4 * 3 } else { len }))
+}
+
+fn allowed_mime(mime: &str) -> bool {
+    matches!(
+        mime,
+        "image/png" | "image/jpeg" | "image/jpg" | "image/webp"
+    )
+}
+
+fn check_href(element: &str, href: &str) -> Result<(), String> {
+    let v = href.trim();
+    if v.is_empty() || v.starts_with('#') {
+        return Ok(());
+    }
+    let is_data = v.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("data:"));
+    if !is_data || !matches!(element, "image" | "feImage") {
+        let shown: String = v.chars().take(80).collect();
+        return Err(format!("an external href ({shown})"));
+    }
+    let (mime, bytes) = data_url(v).ok_or("an embedded image's data: URL is malformed")?;
+    if !allowed_mime(&mime) {
+        return Err(format!(
+            "an embedded image must be PNG, JPEG or WebP (it is {mime:?})"
+        ));
+    }
+    if bytes > MAX_IMAGE_BYTES {
+        return Err("an embedded image is over 16 MiB".into());
+    }
+    Ok(())
+}
+
+/// The local `#id`s a node references: `href`s and `url(#…)`s in its attributes.
+fn references<'a>(node: roxmltree::Node<'a, '_>) -> impl Iterator<Item = &'a str> {
+    node.attributes().flat_map(|a| {
+        let v = a.value();
+        let href = (a.name() == "href")
+            .then(|| v.trim().strip_prefix('#'))
+            .flatten();
+        let mut urls = Vec::new();
+        let mut rest = v;
+        while let Some(i) = rest.find("url(") {
+            let tail = &rest[i + 4..];
+            let end = tail.find(')').unwrap_or(tail.len());
+            let t = tail[..end].trim().trim_matches(['"', '\'']).trim();
+            if let Some(id) = t.strip_prefix('#') {
+                urls.push(id);
+            }
+            rest = &tail[end..];
+        }
+        href.into_iter().chain(urls)
+    })
+}
+
+/// Refuses references that cycle or expand the document past [`NODES_LIMIT`] elements: an
+/// element counts once, plus its children, plus (each time it is referenced) what it
+/// references. Iterative, so no input can exhaust the stack.
+fn expansion(doc: &roxmltree::Document) -> Result<(), String> {
+    let n = doc.descendants().count() + 1;
+    let mut ids: HashMap<&str, roxmltree::Node> = HashMap::new();
+    for e in doc.descendants().filter(roxmltree::Node::is_element) {
+        if let Some(id) = e.attribute("id") {
+            ids.entry(id).or_insert(e);
+        }
+    }
+    let edges = |node: roxmltree::Node<'_, '_>| -> Vec<usize> {
+        let children = node.children().filter(roxmltree::Node::is_element);
+        let refs = references(node).filter_map(|id| ids.get(id).copied());
+        children.chain(refs).map(|c| c.id().get_usize()).collect()
+    };
+    let index: HashMap<usize, roxmltree::Node> =
+        doc.descendants().map(|n| (n.id().get_usize(), n)).collect();
+    let limit = u64::from(NODES_LIMIT);
+    let (mut mark, mut cost) = (vec![0u8; n], vec![0u64; n]);
+    let root = doc.root_element().id().get_usize();
+    let mut stack = vec![(root, false)];
+    while let Some((i, exit)) = stack.pop() {
+        let node = index[&i];
+        if exit {
+            let total = edges(node)
+                .iter()
+                .fold(1u64, |t, &e| t.saturating_add(cost[e]));
+            if total > limit {
+                return Err(format!(
+                    "the SVG expands to more than {NODES_LIMIT} elements through references"
+                ));
+            }
+            (cost[i], mark[i]) = (total, 2);
+            continue;
+        }
+        if mark[i] != 0 {
+            continue;
+        }
+        mark[i] = 1;
+        stack.push((i, true));
+        for e in edges(node) {
+            match mark[e] {
+                1 => return Err("references form a cycle".into()),
+                2 => {}
+                _ => stack.push((e, false)),
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The usvg conversion, refusing every external reference and every embedded image that is
+/// not a PNG, JPEG or WebP within the limits.
+fn convert(doc: &roxmltree::Document) -> Result<(), CoreError> {
+    let refused: Arc<Mutex<Option<String>>> = Arc::default();
+    let opts = usvg::Options {
+        font_family: DEFAULT_FAMILY.into(),
+        image_href_resolver: refusing_resolver(refused.clone()),
+        ..usvg::Options::default()
+    };
+    let converted = usvg::Tree::from_xmltree(doc, &opts);
+    if let Some(why) = refused
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+    {
+        return Err(unsafe_svg(&why));
+    }
+    converted.map(drop).map_err(|e| invalid_svg(&e.to_string()))
+}
+
+/// What an embedded image's bytes are, when they are a PNG, JPEG or WebP within the limits;
+/// else why not.
+fn embedded_image(mime: &str, data: Arc<Vec<u8>>) -> Result<usvg::ImageKind, String> {
+    if !allowed_mime(&mime.to_ascii_lowercase()) {
+        return Err(format!(
+            "an embedded image must be PNG, JPEG or WebP (it is {mime:?})"
+        ));
+    }
+    if data.len() > MAX_IMAGE_BYTES {
+        return Err("an embedded image is over 16 MiB".into());
+    }
+    let at = |i: usize, magic: &[u8]| data.get(i..i + magic.len()) == Some(magic);
+    let kind = if at(0, b"\x89PNG\r\n\x1a\n") {
+        usvg::ImageKind::PNG(data.clone())
+    } else if at(0, &[0xFF, 0xD8, 0xFF]) {
+        usvg::ImageKind::JPEG(data.clone())
+    } else if at(0, b"RIFF") && at(8, b"WEBP") {
+        usvg::ImageKind::WEBP(data.clone())
+    } else {
+        return Err("an embedded image must be PNG, JPEG or WebP (its bytes are not)".into());
+    };
+    let size = imagesize::blob_size(&data)
+        .map_err(|_| "an embedded image's header cannot be read".to_string())?;
+    let pixels = (size.width as u64).saturating_mul(size.height as u64);
+    if pixels == 0 || pixels > MAX_IMAGE_PIXELS {
+        return Err(format!(
+            "an embedded image is {}×{} px; at most {MAX_IMAGE_PIXELS} pixels",
+            size.width, size.height
+        ));
+    }
+    Ok(kind)
+}
+
+/// usvg's `<image>` resolver for every SVG Finisher reads: `data:` images through
+/// [`embedded_image`], nothing else; the first refusal is kept in `refused`.
+fn refusing_resolver(refused: Arc<Mutex<Option<String>>>) -> usvg::ImageHrefResolver<'static> {
+    let keep = |refused: &Mutex<Option<String>>, why: String| {
+        refused
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_or_insert(why);
+    };
+    let on_string = refused.clone();
+    usvg::ImageHrefResolver {
+        resolve_data: Box::new(move |mime, data, _| match embedded_image(mime, data) {
+            Ok(kind) => Some(kind),
+            Err(why) => {
+                keep(&refused, why);
+                None
+            }
+        }),
+        resolve_string: Box::new(move |href, _| {
+            let shown: String = href.chars().take(80).collect();
+            keep(&on_string, format!("an external href ({shown})"));
+            None
+        }),
+    }
+}
+
+/// The families of a `font-family` value or a `font` shorthand: its named ones, or (none
+/// named) its generic ones.
+fn families_of(value: &str, shorthand: bool) -> Vec<String> {
+    let list = if shorthand {
+        FontShorthand::from_str(value)
+            .map(|f| f.font_family)
+            .unwrap_or("")
+    } else {
+        value
+    };
+    let parsed = parse_font_families(list).unwrap_or_default();
+    let name = |f: &FontFamily| match f {
+        FontFamily::Named(s) => s.trim().to_string(),
+        generic => generic.to_string(),
+    };
+    let named: Vec<String> = parsed
+        .iter()
+        .filter(|f| matches!(f, FontFamily::Named(s) if !is_generic_family(s.trim())))
+        .map(name)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if named.is_empty() {
+        parsed.iter().map(name).filter(|s| !s.is_empty()).collect()
+    } else {
+        named
+    }
+}
+
+/// The families an element names itself: its `style`'s `font-family` (or `font`), else its
+/// `font-family` attribute.
+fn own_families(e: roxmltree::Node) -> Option<Vec<String>> {
+    let mut found = None;
+    if let Some(style) = e.attribute("style") {
+        for d in simplecss::DeclarationTokenizer::from(style) {
+            match d.name {
+                "font-family" => found = Some(families_of(d.value, false)),
+                "font" => found = Some(families_of(d.value, true)),
+                _ => {}
+            }
+        }
+    }
+    found.or_else(|| e.attribute("font-family").map(|v| families_of(v, false)))
+}
+
+/// The font families an SVG's text uses (6D Decision 13), a superset of what usvg asks for:
+/// for each text element, the nearest family list on it or an ancestor (its named families,
+/// or its generic ones when none is named), plus every family a `<style>` sheet declares. A
+/// text element with no family of its own, in a document whose sheets declare none, has
+/// [`DEFAULT_FAMILY`]. No text: nothing.
+fn text_families(doc: &roxmltree::Document) -> Vec<String> {
+    let texts: Vec<_> = doc
+        .descendants()
+        .filter(|n| n.is_element() && TEXT_ELEMENTS.contains(&n.tag_name().name()))
+        .collect();
+    if texts.is_empty() {
+        return Vec::new();
+    }
+    let mut out = BTreeSet::new();
+    for sheet in doc
+        .descendants()
+        .filter(|n| n.is_element() && n.tag_name().name() == "style")
+    {
+        let css: String = sheet.children().filter_map(|c| c.text()).collect();
+        for rule in simplecss::StyleSheet::parse(&css).rules {
+            for d in rule.declarations {
+                match d.name {
+                    "font-family" => out.extend(families_of(d.value, false)),
+                    "font" => out.extend(families_of(d.value, true)),
+                    _ => {}
+                }
+            }
+        }
+    }
+    let sheets_name_families = !out.is_empty();
+    for t in texts {
+        match t.ancestors().find_map(own_families) {
+            Some(families) => out.extend(families),
+            None if !sheets_name_families => {
+                out.insert(DEFAULT_FAMILY.to_string());
+            }
+            None => {}
+        }
+    }
+    out.into_iter().collect()
+}

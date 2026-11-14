@@ -98,6 +98,9 @@ pub(super) const VALIDATION_CODES: &[&str] = &[
     "UNSUPPORTED_TRANSFORM",
     "MEDIA_CORRUPT",
     "MEDIA_LIMIT",
+    // An SVG the sanitiser refuses or usvg cannot read (6D Decision 13), at `asset.probe`.
+    "SVG_UNSAFE",
+    "SVG_INVALID",
     // An asset's content changed between a request and the job that serves it (6B-1 Task 11:
     // `media.probeDeep`'s fingerprint check).
     "ASSET_CHANGED",

@@ -8282,6 +8282,12 @@ export interface Probe {
    */
   media?: MediaInfo;
   size: number;
+  /**
+   * `svg`: the font families its text uses ([`svg::SvgFacts::fonts`], 6D Decision 13). In
+   * the `asset.probe` answer only, never stored: `asset.probe` with a project refuses an SVG
+   * whose families the project does not all pin (`FONT_UNPINNED`).
+   */
+  svgFonts?: string[];
   video?: VideoInfo;
 }
 /**

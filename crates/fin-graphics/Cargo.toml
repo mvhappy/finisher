@@ -12,5 +12,24 @@ description = "Layer rasters for the compositor: still images, SVG and (native o
 # (C++, native only, never in fin-wasm) and off unless a build asks for it.
 default = ["image", "svg"]
 image = []
-svg = []
+svg = ["dep:resvg", "dep:usvg"]
 lottie = []
+
+[dependencies]
+fin-core = { path = "../fin-core" }
+# The raster ladder (`fin_media::raster::ladder_size`, 6D Decision 3) and `Size`.
+fin-media = { path = "../fin-media" }
+# `FontBytes`: the pinned faces' bytes by SHA-256.
+fin-text = { path = "../fin-text" }
+# SVG (6D Decision 13): usvg's tree with text (pinned faces only: no `system-fonts`, no
+# `memmap-fonts`), rasterised by resvg on tiny-skia (its `simd` default stays on: SVG rasters are
+# per-architecture, Decision 25); `raster-images` decodes the embedded PNG, JPEG and WebP images
+# the sanitiser allows (pure Rust: `zune-jpeg`, `image-webp`, `gif`).
+resvg = { version = "=0.49.0", default-features = false, features = ["text", "raster-images"], optional = true }
+usvg = { version = "=0.49.0", default-features = false, features = ["text"], optional = true }
+serde_json = "1"
+
+[dev-dependencies]
+blake3 = "1"
+fin-testfonts = { path = "../fin-testfonts" }
+sha2 = "0.11"

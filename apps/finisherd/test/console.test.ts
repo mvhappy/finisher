@@ -163,6 +163,10 @@ describe("dispatch and connection", () => {
     // 7C's exit: the job host or the platform could not confine a worker.
     expect(exitCodeOf("SANDBOX_UNAVAILABLE")).toBe(5);
   });
+
+  test("6D's SVG refusals are validation (Task 14)", () => {
+    for (const code of ["SVG_UNSAFE", "SVG_INVALID"]) expect(exitCodeOf(code), code).toBe(3);
+  });
 });
 
 describe("the terminal gate and confirmations", () => {

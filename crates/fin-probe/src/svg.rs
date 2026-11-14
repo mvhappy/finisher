@@ -1,17 +1,27 @@
-//! SVG: the root `<svg>`'s `width`, `height` and `viewBox`, in px. Sanitising is
-//! sub-project 6; nothing here renders or follows references. A DOCTYPE is accepted, but an
-//! `<!ENTITY` declaration is refused before parsing: entity expansion is the "billion laughs"
-//! bomb (a few hundred KB expanding to gigabytes), and SVGs do not need entities.
+//! SVG: the root `<svg>`'s `width`, `height` and `viewBox`, in px, then the sanitiser
+//! ([`sanitise`], 6D Decision 13: `svg_sanitise.rs`), which refuses what a file may not hold and
+//! reports the font families its text uses. Nothing here renders or follows references. A
+//! DOCTYPE is accepted, but an `<!ENTITY` declaration is refused before parsing: entity
+//! expansion is the "billion laughs" bomb (a few hundred KB expanding to gigabytes), and SVGs
+//! do not need entities.
+//!
+//! What is not an SVG at all (not XML, another root, no size in px) is `UNSUPPORTED_CONTAINER`,
+//! as before 6D; an SVG the sanitiser refuses is `SVG_UNSAFE`, one usvg cannot convert
+//! `SVG_INVALID`, each with `details.reason` and `details.path`.
 
 use std::path::Path;
 
 use fin_core::{AssetKind, CoreError, ImageInfo};
+use serde_json::json;
 
-use crate::{MAX_DIMENSION, Probe, unsupported};
+use crate::{MAX_DIMENSION, Probe, absolute, unsupported};
 
-const SVG_NS: &str = "http://www.w3.org/2000/svg";
-/// Element and attribute nodes a probe parses at most.
-const NODES_LIMIT: u32 = 1_000_000;
+pub use crate::svg_sanitise::{
+    DEFAULT_FAMILY, MAX_DEPTH, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, NODES_LIMIT, SvgFacts,
+    is_generic_family, sanitise, xml_options,
+};
+
+pub(crate) const SVG_NS: &str = "http://www.w3.org/2000/svg";
 
 /// A `width` or `height`: px (a non-negative number, unitless or `px`), or a percentage,
 /// which is of the viewport and so says nothing about the image's own size.
@@ -84,40 +94,41 @@ fn size(
     }
 }
 
+/// The root's size in px, or why it has none (the probe's `UNSUPPORTED_CONTAINER` reason).
+pub(crate) fn root_size(root: roxmltree::Node) -> Result<(u32, u32), String> {
+    let tag = root.tag_name();
+    if tag.name() != "svg" || tag.namespace().is_some_and(|ns| ns != SVG_NS) {
+        return Err("the XML root is not <svg>".into());
+    }
+    let attr = |name: &str| root.attribute(name).map(length).transpose();
+    let width = attr("width")?;
+    let height = attr("height")?;
+    let vb = root.attribute("viewBox").map(view_box).transpose()?;
+    let (w, h) = size(width, height, vb).map_err(String::from)?;
+    let (Some(width), Some(height)) = (px(w), px(h)) else {
+        return Err("the SVG has no pixels".into());
+    };
+    if width > MAX_DIMENSION || height > MAX_DIMENSION {
+        return Err(crate::too_large(width, height));
+    }
+    Ok((width, height))
+}
+
 pub(crate) fn probe(text: &str, path: &Path) -> Result<Probe, CoreError> {
     if text.contains("<!ENTITY") {
         return Err(unsupported(path, "the SVG declares XML entities"));
     }
-    let opts = roxmltree::ParsingOptions {
-        allow_dtd: true,
-        nodes_limit: NODES_LIMIT,
-        ..roxmltree::ParsingOptions::default()
-    };
-    let doc = roxmltree::Document::parse_with_options(text, opts)
+    let doc = roxmltree::Document::parse_with_options(text, xml_options())
         .map_err(|e| unsupported(path, &format!("malformed XML: {e}")))?;
-    let root = doc.root_element();
-    let tag = root.tag_name();
-    if tag.name() != "svg" || tag.namespace().is_some_and(|ns| ns != SVG_NS) {
-        return Err(unsupported(path, "the XML root is not <svg>"));
-    }
-    let attr = |name: &str| root.attribute(name).map(length).transpose();
-    let bad = |why: String| unsupported(path, &why);
-    let width = attr("width").map_err(bad)?;
-    let height = attr("height").map_err(bad)?;
-    let vb = root
-        .attribute("viewBox")
-        .map(view_box)
-        .transpose()
-        .map_err(bad)?;
-    let (w, h) = size(width, height, vb).map_err(|why| unsupported(path, why))?;
-    let (Some(width), Some(height)) = (px(w), px(h)) else {
-        return Err(unsupported(path, "the SVG has no pixels"));
-    };
-    if width > MAX_DIMENSION || height > MAX_DIMENSION {
-        return Err(unsupported(path, &crate::too_large(width, height)));
-    }
+    let (width, height) = root_size(doc.root_element()).map_err(|why| unsupported(path, &why))?;
+    drop(doc);
+    let facts = sanitise(text).map_err(|mut e| {
+        e.details["path"] = json!(absolute(path).to_string_lossy());
+        e
+    })?;
     Ok(Probe {
         image: Some(ImageInfo { width, height }),
+        svg_fonts: facts.fonts,
         ..Probe::of(AssetKind::Svg)
     })
 }

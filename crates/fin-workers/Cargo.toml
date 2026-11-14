@@ -40,7 +40,12 @@ fin-compositor = { path = "../fin-compositor" }
 fin-container = { path = "../fin-container" }
 fin-core = { path = "../fin-core" }
 fin-fonts = { path = "../fin-fonts", default-features = false }
+# Layer rasters (6D): SVG through `fin-graphics::svg` (Task 14).
+fin-graphics = { path = "../fin-graphics" }
 fin-media = { path = "../fin-media" }
+# The SVG sanitiser (6D Decision 13): the worker re-runs `fin_probe::svg::sanitise`, the one
+# function `asset.add` runs, before it rasterises.
+fin-probe = { path = "../fin-probe" }
 fin-shm = { path = "../fin-shm" }
 fin-text = { path = "../fin-text" }
 png = "0.18"

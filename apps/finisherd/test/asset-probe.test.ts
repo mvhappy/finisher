@@ -1,7 +1,8 @@
 // `asset.probe {as: matte}` (6D plan Task 4, Decision 22): a video file probed as a matte
 // answers kind `matte` with the file's video stream (audio ignored); a file with no video is
-// refused. Probed through `probeFor`, as the handler does, with the real fin-node probe.
-import { mkdtempSync, rmSync } from "node:fs";
+// refused. Probed through `probeFor`, as the handler does, with the real fin-node probe. An SVG
+// whose text names a family the project does not pin is refused (6D Task 14).
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type FinError, FinRpcs, type Principal, type Probe } from "@finisher/contracts";
@@ -9,6 +10,7 @@ import { testHooks } from "@finisher/fin-node";
 import { Effect, Schema } from "effect";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import type { ChainProjects } from "../src/chain/resolve.ts";
+import { assetProbe, unpinnedSvgFonts } from "../src/handlers-asset.ts";
 import { probeFor } from "../src/probe.ts";
 import { makeAv1Fixture } from "./support/media.ts";
 
@@ -55,5 +57,53 @@ describe("asset.probe as matte", () => {
     expect(decode({ projectId: "p", path: "/m/a.mp4", as: "matte" })).toBe("Success");
     expect(decode({ projectId: "p", path: "/m/a.mp4" })).toBe("Success");
     expect(decode({ projectId: "p", path: "/m/a.mp4", as: "media" })).toBe("Failure");
+  });
+});
+
+describe("asset.probe and SVG fonts", () => {
+  const svg = (body: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32">${body}</svg>`;
+  const pins = (...families: string[]) => ({
+    fonts: { pins: Object.fromEntries(families.map((f) => [`${f}|400|normal`, { family: f, weight: 400, italic: false }])) },
+  });
+  const deps = (project: unknown) => ({
+    registry: { ensure: () => Effect.void, snapshot: () => Effect.succeed({ rev: 1, project }) },
+    projects,
+  });
+  const write = (name: string, text: string) => {
+    const path = join(work, name);
+    writeFileSync(path, text);
+    return path;
+  };
+  const probeWith = (project: unknown, path: string) => Effect.runPromise(assetProbe(deps(project), LOCAL, "p1", path));
+  const failWith = (project: unknown, path: string) => Effect.runPromise(Effect.flip(assetProbe(deps(project), LOCAL, "p1", path))) as Promise<FinError>;
+
+  test("asset_probe_unpinned_svg_font_refused", async () => {
+    const path = write("title.svg", svg('<text font-family="Inter, sans-serif">Hi</text><text font-family="Roboto Mono">x</text>'));
+    // Probed alone, the SVG reports its families.
+    expect((await run(path)).svgFonts).toEqual(["Inter", "Roboto Mono"]);
+    // With a project that pins one of them: refused, naming the other, with the pin fix.
+    const e = await failWith(pins("Inter"), path);
+    expect(e.code).toBe("FONT_UNPINNED");
+    expect(e.details).toEqual({ families: ["Roboto Mono"] });
+    expect(e.fix).toContain('fin fonts pin "Roboto Mono"');
+    // Both pinned: the probe answers.
+    expect((await probeWith(pins("Inter", "Roboto Mono"), path)).kind).toBe("svg");
+    // Text with no family has the generic default, which nothing pins.
+    const bare = write("bare.svg", svg("<text>Hi</text>"));
+    const g = await failWith(pins("Inter"), bare);
+    expect(g.details).toEqual({ families: ["serif"] });
+    expect(g.fix).toContain("font-family the project pins");
+    // No text: nothing to pin.
+    expect((await probeWith({}, write("plain.svg", svg('<rect width="4" height="4"/>')))).svgFonts).toBeUndefined();
+  });
+
+  test("an unsafe SVG is refused at the probe", async () => {
+    const e = await fail(write("bad.svg", svg("<script>alert(1)</script>")));
+    expect(e.code).toBe("SVG_UNSAFE");
+    expect((e.details as { reason: string }).reason).toContain("script");
+  });
+
+  test("unpinnedSvgFonts: generic families are never pinned", () => {
+    expect(unpinnedSvgFonts({ kind: "svg", fingerprint: "f", size: 1, svgFonts: ["monospace", "A"] }, pins("A", "monospace"))).toEqual(["monospace"]);
   });
 });

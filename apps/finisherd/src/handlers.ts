@@ -58,7 +58,7 @@ import { commandHandlers, PluginCommandsTag } from "./plugins/host/command-rpc.t
 import { txToCommit } from "./plugins/host/commit-channel.ts";
 import type { PluginCommandRunRequest } from "@finisher/core-types";
 import { PluginsTag } from "./plugins/registries.ts";
-import { probeFor } from "./probe.ts";
+import { assetProbe } from "./handlers-asset.ts";
 import { ProjectRegistry } from "./projects.ts";
 import { type AdminDeps, auditList, auditPurge, ServerControlTag, serverStatus, serverStop } from "./server-admin.ts";
 import { reporterFor } from "./sandbox/status.ts";
@@ -375,18 +375,10 @@ export const HandlersLive = FinRpcs.toLayer(
             Effect.tap(() => Effect.ignore(engine.warm("media"))),
           ),
         ),
-      // Protocol 2: the probe is for `projectId` (opened on demand, `PROJECT_NOT_FOUND` otherwise).
-      // For a principal with roots the file is opened beneath its project's folder, through no
-      // symlink: one swapped in after the chain's check, or a dangling one, is refused (`probe.ts`).
-      // `as: "matte"` probes a video file as a matte asset (6D Decision 22).
+      // Protocol 2, beneath the project's folder for a principal with roots, `as: "matte"`, and
+      // an SVG's unpinned fonts refused (`handlers-asset.ts`).
       "asset.probe": ({ projectId, path, as }, options) =>
-        guard(
-          "asset.probe",
-          Effect.andThen(
-            registry.ensure(projectId),
-            Effect.flatMap(requireAbsolute("path", path), (p) => probeFor(chainOf(options)?.principal, projects, projectId, p, as)),
-          ),
-        ),
+        guard("asset.probe", assetProbe({ registry, projects }, chainOf(options)?.principal, projectId, path, as)),
       // The chain already strips a client's `via`; this is the backstop for a chainless caller.
       // The plugin host's own commit (sp8b Task 9, `commit-channel.ts`) adds its `via`, or checks
       // everything and commits nothing for a dry run.

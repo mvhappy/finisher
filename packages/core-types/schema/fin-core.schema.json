@@ -15765,6 +15765,13 @@
           "minimum": 0,
           "type": "integer"
         },
+        "svgFonts": {
+          "description": "`svg`: the font families its text uses ([`svg::SvgFacts::fonts`], 6D Decision 13). In\nthe `asset.probe` answer only, never stored: `asset.probe` with a project refuses an SVG\nwhose families the project does not all pin (`FONT_UNPINNED`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "video": {
           "$ref": "#/$defs/VideoInfo"
         }

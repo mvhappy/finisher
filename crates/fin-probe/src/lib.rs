@@ -21,7 +21,8 @@ mod image;
 mod lottie;
 mod lut;
 mod open;
-mod svg;
+pub mod svg;
+mod svg_sanitise;
 mod wav;
 
 use fin_container::{Demuxer, Limits};
@@ -38,8 +39,9 @@ use serde_json::json;
 /// catalog stores it per file; a higher number re-queues only the probe stage. **Bump it
 /// whenever probe output changes** for the same bytes: a new kind or field, a changed
 /// decision (sub-project 6 does, from 6A-2 on). 2: WebM/Matroska probes as media (6B-1
-/// Task 12; refused before).
-pub const PROBE_VERSION: u32 = 2;
+/// Task 12; refused before). 3: SVGs are sanitised (`SVG_UNSAFE`, `SVG_INVALID`) and report
+/// `svgFonts` (6D Task 14).
+pub const PROBE_VERSION: u32 = 3;
 
 const SAMPLE: u64 = 64 * 1024;
 /// Files smaller than this are hashed whole instead of as head/middle/tail samples.
@@ -75,6 +77,11 @@ pub struct Probe {
     /// `asset.add` never carries it (spec §4.4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media: Option<MediaInfo>,
+    /// `svg`: the font families its text uses ([`svg::SvgFacts::fonts`], 6D Decision 13). In
+    /// the `asset.probe` answer only, never stored: `asset.probe` with a project refuses an SVG
+    /// whose families the project does not all pin (`FONT_UNPINNED`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub svg_fonts: Vec<String>,
     pub fingerprint: String,
     pub size: u64,
 }
@@ -92,6 +99,7 @@ impl Probe {
             font: None,
             lut: None,
             media: None,
+            svg_fonts: Vec::new(),
             fingerprint: String::new(),
             size: 0,
         }
@@ -127,7 +135,7 @@ pub(crate) fn too_large(width: u32, height: u32) -> String {
 }
 
 /// Absolute form of `path`: canonical when the file exists, otherwise just absolutised.
-fn absolute(path: &Path) -> PathBuf {
+pub(crate) fn absolute(path: &Path) -> PathBuf {
     dunce::canonicalize(path)
         .or_else(|_| std::path::absolute(path))
         .unwrap_or_else(|_| path.to_path_buf())
