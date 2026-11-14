@@ -463,6 +463,11 @@ interface WatchOptions {
   readonly gate?: CallGate;
   /** How long the `initialize` answer may take. */
   readonly initializeTimeoutMs?: number;
+  /**
+   * The child is handed on only once its exit was seen (and 100 ms more): the CLI is gone before
+   * the adapter reads a line, as on a loaded server where the adapter's steps yield to the loop.
+   */
+  readonly readAfterExit?: boolean;
 }
 
 /** `openWatched` whose open may fail: then its error and what was spawned. */
@@ -484,10 +489,11 @@ async function openWatched(script: Record<string, unknown>, opts: WatchOptions &
   const scope = await Effect.runPromise(Scope.make());
   cleanups.push(() => Effect.runPromise(Scope.close(boxScope, Exit.void)));
   const box = await Effect.runPromise(Scope.provide(boxScope)(openSessionSandbox(s, "claudeCode", sandboxDeps)));
+  const late = (c: SandboxedChild) => (opts.readAfterExit === true ? Effect.promise(() => c.exited.then(() => new Promise((r) => setTimeout(r, 100))).then(() => c)) : Effect.succeed(c));
   const watched: SessionSandbox = {
     ...box,
     spawn: (argv, o) =>
-      Effect.map(box.spawn(argv, o), (child): SandboxedChild => {
+      Effect.map(Effect.flatMap(box.spawn(argv, o), late), (child): SandboxedChild => {
         const spawn: Watched["spawns"][number] = { argv, opts: o, pid: child.pid, at: Date.now() };
         spawns.push(spawn);
         // The bytes go to the CLI, but a user line's write reports failure (the stream stays usable).
@@ -1056,6 +1062,16 @@ describe("review of Task 10", () => {
     expect(told(resumed)[0]).toMatchObject({ details: { toolUseIds: ["toolu_X"] } });
     const lines = observed(resumed.serverData, SESSION_ID).at(-1)!.userLines as { content: { text?: string }[] }[];
     expect(lines[0]!.content.map((b) => b.text ?? "").join("\n")).toContain("toolu_X (Bash): SESSION_INTERRUPTED");
+  });
+
+  withFake("a lost transcript is refused as such when the CLI is gone before its lines are read", async () => {
+    // A resume the CLI cannot find exits at once (Task 0) with its `No conversation found`
+    // result; here the adapter reads only after that exit was seen. Node drains a child's stdout
+    // nobody listens to at its exit (`child_process` `flushStdio`), so unless the sandbox keeps
+    // the lines from the spawn on, the result is lost and the open reads as an exit, not as a
+    // lost transcript (the `agent-claude-resume` flake under load).
+    const failed = await openWatched(TURN, { mayFail: true, resume: true, readAfterExit: true });
+    expect(failed.failure).toMatchObject({ code: "PROVIDER_EXITED", details: { reason: "transcriptLost", detail: expect.stringContaining("No conversation found") } });
   });
 
   withFake("third review: a process whose start time cannot be read is killed and the open fails", async () => {
