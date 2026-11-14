@@ -189,10 +189,11 @@ fn axis_scale_rotated_nonuniform() {
     );
 }
 
-/// Effects whose stage has not landed (`colorAdjust` until Task 9) and kinds no stage knows
-/// are skipped `LAYER_UNAVAILABLE {reason: notYet, effect, effectKind}`, the layer itself is
-/// drawn as without them, and the skips say the layer is in the frame (`drawn: true`). A layer
-/// that is not drawn has one skip, `drawn` absent, and none for its parts.
+/// Effects whose stage has not landed and kinds no stage knows are skipped `LAYER_UNAVAILABLE
+/// {reason: notYet, effect, effectKind}` (a `colorAdjust` at its defaults draws as no effect
+/// and is not skipped), the layer itself is drawn as without them, and the skips say the layer
+/// is in the frame (`drawn: true`). A layer that is not drawn has one skip, `drawn` absent,
+/// and none for its parts.
 #[test]
 fn unknown_effect_kind_still_skipped() {
     let rasters = Rasters(BTreeMap::from([("g".into(), gradient(32, 32, 9))]));
@@ -229,7 +230,6 @@ fn unknown_effect_kind_still_skipped() {
         skips,
         [
             ("LAYER_UNAVAILABLE", &not_yet("fx1", "glow"), true),
-            ("LAYER_UNAVAILABLE", &not_yet("fx2", "colorAdjust"), true),
             (
                 "LAYER_UNAVAILABLE",
                 &not_yet("fx4", "@acme/looks:glow"),
