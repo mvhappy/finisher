@@ -673,6 +673,37 @@ describe("the sandbox's scope", () => {
     const refused = await Effect.runPromiseExit(Effect.scoped(openSessionSandbox(s, "fake", { serverData: data, projectDirOf: () => dir, finPath: "/bin/sh", localEndpoint: "x", status: withAgent({ kind: "unavailable", need: "n" }) })));
     expect(Exit.isFailure(refused) && JSON.stringify(refused.cause)).toMatch(/SANDBOX_UNAVAILABLE/);
   });
+
+  test("a_child_gone_before_it_is_read_keeps_its_output", async () => {
+    // Node drains the stdout and stderr of an exited child nobody listens to (`child_process`
+    // `flushStdio`); a caller that reads only after its own steps must still get every line.
+    const data = join(tmp, "data");
+    const dir = join(tmp, "P");
+    mkdirSync(dir, { recursive: true });
+    mkdirSync(data, { recursive: true });
+    const s = { id: SESSION.id, projectId: "01P0000000000000000000000A", harness: "fake", mode: "draft" } as unknown as Session;
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.flatMap(openSessionSandbox(s, "fake", { serverData: data, projectDirOf: () => dir, finPath: "/bin/sh", localEndpoint: join(data, "run", "fin.sock"), status: NOT_READY, killGraceMs: 2000 }), (box) =>
+          Effect.promise(async () => {
+            const c = await Effect.runPromise(box.spawn([process.execPath, "-e", "process.stdout.write('early line\\n'); process.stderr.write('why\\n')"], { cwd: box.workspace, stdio: "pipe" }));
+            c.stdin.end();
+            expect((await c.exited).code).toBe(0);
+            await new Promise((r) => setTimeout(r, 200));
+            // What is left to read (a stream drained already has ended: nothing).
+            const all = (r: NodeJS.ReadableStream & { readableEnded: boolean }) =>
+              new Promise<string>((resolve) => {
+                if (r.readableEnded) return resolve("");
+                let out = "";
+                r.on("data", (b: Buffer) => (out += b.toString()));
+                r.on("end", () => resolve(out));
+              });
+            expect(await Promise.all([all(c.stdout), all(c.stderr)])).toEqual(["early line\n", "why\n"]);
+          }),
+        ),
+      ),
+    );
+  });
 });
 
 describe("the hang-up of a Linux or macOS launcher", () => {
