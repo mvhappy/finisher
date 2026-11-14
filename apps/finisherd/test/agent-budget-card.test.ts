@@ -1,0 +1,225 @@
+// A budget card stays the way back while it is open (owner decision 2026-11-14; the 7D Task 16
+// re-check's recovery gap): a resume or a prompt of a session stopped by its budget, with the
+// card open and the budget still used up, is refused `BUDGET_EXCEEDED` naming that card, which
+// is shown again to the watchers; the card is never expired by it, no second card is opened,
+// nothing runs, and approving the card raises the budget and lets the session run on. Over the
+// fake provider (`fake.ts`) and the real store, as `agent-runtime.test.ts`.
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Approval, FinError, WatchItem } from "@finisher/contracts";
+import { Effect, Fiber, Stream } from "effect";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { manualClock, systemIds } from "../src/agent/clock.ts";
+import { FakeAdapter, type FakeScript } from "../src/agent/fake.ts";
+import { AgentStore } from "../src/agent/store.ts";
+import { type ControlStore, openControlStore } from "../src/control/db.ts";
+import { makeRuntime, META, PEOPLE } from "./support/runtime-doubles.ts";
+
+let dir: string;
+let control: ControlStore;
+let clock: ReturnType<typeof manualClock>;
+let store: AgentStore;
+const cleanups: (() => Promise<void>)[] = [];
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "agent-budget-card-"));
+  clock = manualClock(Date.now());
+  control = openControlStore(dir, { serverId: "sid", checkpoint: false });
+  store = new AgentStore(control, dir, clock, systemIds(clock));
+});
+
+afterEach(async () => {
+  for (const c of cleanups.splice(0)) await c();
+  await control.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const run = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(e);
+const failure = async (e: Effect.Effect<unknown, FinError>) => Effect.runPromise(Effect.flip(e));
+
+async function until(f: () => boolean, what = "condition", ms = 5000): Promise<void> {
+  const t0 = Date.now();
+  while (!f()) {
+    if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
+/** One turn of 5000 tokens: over a 1000-token budget, so the session stops after it. */
+const spend: FakeScript = {
+  name: "spend",
+  turns: [[{ emit: [{ type: "message", role: "assistant", blocks: [{ type: "text", text: "spent" }] }, { type: "usage", input: 5000, output: 10, cacheRead: 0, cacheWrite: 0, reasoning: 0 }] }]],
+};
+/** A short turn within a raised budget. */
+const finish: FakeScript = {
+  name: "finish",
+  turns: [[{ emit: [{ type: "message", role: "assistant", blocks: [{ type: "text", text: "finished" }] }, { type: "usage", input: 50, output: 5, cacheRead: 0, cacheWrite: 0, reasoning: 0 }] }]],
+};
+
+function harness(scripts: FakeScript[]) {
+  const adapter = FakeAdapter(scripts);
+  // The hooks' tap (7F Decision 18): what `RuntimeEngine.publish` hands it.
+  const tapped: WatchItem[] = [];
+  const sessionEvents = { published: (_: string, i: WatchItem) => void tapped.push(i), budget: () => {} };
+  const h = makeRuntime({ store, control }, adapter, { clock, sessionEvents });
+  cleanups.push(() => h.runtime.close());
+  return { ...h, fake: adapter.log, tapped: (id: string) => tapped.filter((i) => i.type === "approvalOpened" && i.approval.id === id).length };
+}
+
+type H = ReturnType<typeof harness>;
+
+function watch(h: H, sessionId: string) {
+  const items: WatchItem[] = [];
+  const fiber = Effect.runFork(Stream.runForEach(h.runtime.watch(sessionId), (i) => Effect.sync(() => void items.push(i))));
+  cleanups.push(() => Effect.runPromise(Fiber.interrupt(fiber)));
+  return { items, shown: (id: string) => items.filter((i) => i.type === "approvalOpened" && i.approval.id === id).length };
+}
+
+const status = (id: string) => store.get(id)!.status;
+const budgetCards = (id: string) => store.approvals(id).filter((a) => a.kind === "budget");
+
+/** A session stopped by its 1000-token budget, with its one open budget card. */
+async function stopped(h: H): Promise<{ id: string; card: Approval }> {
+  await h.runtime.boot();
+  const { session } = await run(h.runtime.start({ projectId: "P1", prompt: "go", budget: { tokens: 1000 } }, PEOPLE, META));
+  await until(() => status(session.id) === "interrupted" && budgetCards(session.id).length === 1, "the budget stop");
+  expect(store.get(session.id)!.statusReason).toBe("BUDGET_EXCEEDED");
+  const [card] = budgetCards(session.id);
+  expect(card).toMatchObject({ status: "open", subject: { kind: "tokens", used: 5010, limit: 1000 } });
+  return { id: session.id, card: card! };
+}
+
+/** The refusal of a session whose budget card `card` is open: it names the card. */
+function namesCard(e: FinError, card: Approval): void {
+  expect(e).toMatchObject({ code: "BUDGET_EXCEEDED", details: { approval: card.id, kind: "tokens", used: 5010, limit: 1000 } });
+  expect(e.fix).toContain(card.id);
+}
+
+/** The card is the session's only one, still open, and the session still waits on it. */
+function stillOpen(id: string, card: Approval): void {
+  expect(budgetCards(id).map((a) => [a.id, a.status])).toEqual([[card.id, "open"]]);
+  expect(store.approvals(id)).toHaveLength(1);
+  expect(status(id)).toBe("interrupted");
+  expect(store.get(id)!.statusReason).toBe("BUDGET_EXCEEDED");
+}
+
+describe("an open budget card is re-surfaced, never expired, by a resume or a prompt", () => {
+  test("budget_card_resume_names_the_open_card", async () => {
+    const h = harness([spend, finish]);
+    const { id, card } = await stopped(h);
+    const w = watch(h, id);
+    await until(() => w.items.some((i) => i.type === "statusChanged"), "the watch's snapshot");
+    const shownBefore = w.shown(card.id);
+
+    namesCard(await failure(h.runtime.resume(id, PEOPLE)), card);
+    stillOpen(id, card);
+    // Shown again to the watchers: the same card (same id, same row), not a new one.
+    await until(() => w.shown(card.id) === shownBefore + 1, "the card re-published");
+    const again = w.items.filter((i) => i.type === "approvalOpened").at(-1)!;
+    expect(again).toMatchObject({ type: "approvalOpened", approval: { id: card.id, kind: "budget", status: "open" } });
+    // The hooks' `Approval` fired once, at the open; showing the card again does not fire it again.
+    expect(h.tapped(card.id)).toBe(1);
+    // A resume with a prompt is refused the same way, before its prompt runs.
+    namesCard(await failure(h.runtime.resume(id, PEOPLE, "go on")), card);
+    stillOpen(id, card);
+    expect(store.runs(id)).toHaveLength(1);
+  });
+
+  test("budget_card_prompt_after_a_refused_resume_names_the_card", async () => {
+    const h = harness([spend, finish]);
+    const { id, card } = await stopped(h);
+    const w = watch(h, id);
+    namesCard(await failure(h.runtime.resume(id, PEOPLE)), card);
+    await until(() => w.shown(card.id) >= 1, "the card shown by the resume");
+    const shown = w.shown(card.id);
+
+    namesCard(await failure(h.runtime.prompt(id, "more", PEOPLE)), card);
+    stillOpen(id, card);
+    await until(() => w.shown(card.id) === shown + 1, "the card shown by the prompt");
+    // A steer of the stopped session would start a run: refused the same way.
+    namesCard(await failure(h.runtime.steer(id, "more", PEOPLE)), card);
+    stillOpen(id, card);
+    expect(store.runs(id)).toHaveLength(1);
+  });
+
+  test("budget_card_approved_resumes_and_the_run_completes", async () => {
+    const h = harness([spend, finish]);
+    const { id, card } = await stopped(h);
+    namesCard(await failure(h.runtime.resume(id, PEOPLE)), card);
+    namesCard(await failure(h.runtime.prompt(id, "more", PEOPLE)), card);
+
+    const answered = await run(h.runtime.approve(card.id, "allow", { tokens: 100_000 }, PEOPLE));
+    expect(answered.session.status).toBe("idle");
+    expect(answered.approval).toMatchObject({ id: card.id, status: "answered", decision: "allow", consumedAt: expect.any(Number) });
+    expect(store.ledger().read(id, "tokens").limit).toBe(101_000);
+    const next = await run(h.runtime.prompt(id, "go on within the new budget", PEOPLE));
+    await until(() => status(id) === "idle" && store.run(next.id)!.status !== "running", "the run's end");
+    expect(store.run(next.id)).toMatchObject({ status: "completed" });
+    expect(h.fake.turns.map((t) => t.text)).toEqual(["go", "go on within the new budget"]);
+    // Still the one card, answered: no other was ever opened.
+    expect(store.approvals(id).map((a) => a.id)).toEqual([card.id]);
+  });
+
+  test("budget_card_survives_a_restart_and_is_named_by_the_next_resume", async () => {
+    const first = harness([spend]);
+    const { id, card } = await stopped(first);
+    await first.runtime.abandon();
+
+    // The restart: a new store and runtime over the same control.db.
+    store = new AgentStore(control, dir, clock, systemIds(clock));
+    const second = harness([finish]);
+    await second.runtime.boot();
+    stillOpen(id, card);
+    const w = watch(second, id);
+    namesCard(await failure(second.runtime.resume(id, PEOPLE)), card);
+    namesCard(await failure(second.runtime.prompt(id, "more", PEOPLE)), card);
+    stillOpen(id, card);
+    await until(() => w.shown(card.id) >= 2, "the card shown after the restart");
+    expect(second.fake.opened).toHaveLength(0);
+
+    await run(second.runtime.approve(card.id, "allow", { tokens: 100_000 }, PEOPLE));
+    const next = await run(second.runtime.prompt(id, "after the restart", PEOPLE));
+    await until(() => store.run(next.id)!.status !== "running", "the run's end");
+    expect(store.run(next.id)).toMatchObject({ status: "completed" });
+    expect(store.approvals(id).map((a) => a.id)).toEqual([card.id]);
+  });
+
+  test("budget_card_nothing_runs_past_the_budget_before_approval", async () => {
+    const h = harness([spend, finish]);
+    const { id, card } = await stopped(h);
+    const used = store.ledger().read(id, "tokens").used;
+    const runs = store.runs(id).length;
+    for (let i = 0; i < 3; i++) {
+      namesCard(await failure(h.runtime.resume(id, PEOPLE, `resume ${i}`)), card);
+      namesCard(await failure(h.runtime.prompt(id, `prompt ${i}`, PEOPLE)), card);
+      namesCard(await failure(h.runtime.steer(id, `steer ${i}`, PEOPLE)), card);
+    }
+    // No run, no provider instance, no model turn, nothing charged; the card neither expired nor doubled.
+    expect(store.runs(id)).toHaveLength(runs);
+    expect(h.fake.opened).toHaveLength(1);
+    expect(h.fake.turns).toHaveLength(1);
+    expect(store.ledger().read(id, "tokens")).toMatchObject({ used, reserved: 0, limit: 1000 });
+    stillOpen(id, card);
+    // A deny is an answer too: the session stays stopped, and a resume then runs into the budget itself.
+    await run(h.runtime.approve(card.id, "deny", {}, PEOPLE));
+    expect(store.approval(card.id)).toMatchObject({ status: "answered", decision: "deny" });
+    await run(h.runtime.resume(id, PEOPLE));
+    expect((await failure(h.runtime.prompt(id, "more", PEOPLE))).code).toBe("BUDGET_EXCEEDED");
+    expect(store.runs(id)).toHaveLength(runs);
+    expect(store.ledger().read(id, "tokens").used).toBe(used);
+  });
+
+  test("budget_card_a_budget_with_room_again_resumes_and_settles_the_card", async () => {
+    const h = harness([spend, finish]);
+    const { id, card } = await stopped(h);
+    // The limit raised another way (no card answered): nothing is left to approve.
+    store.ledger().raise(id, { tokens: 100_000 });
+    const resumed = await run(h.runtime.resume(id, PEOPLE));
+    expect(resumed.session.status).toBe("idle");
+    expect(store.approval(card.id)).toMatchObject({ status: "expired" });
+    const next = await run(h.runtime.prompt(id, "go on", PEOPLE));
+    await until(() => store.run(next.id)!.status !== "running", "the run's end");
+    expect(store.run(next.id)).toMatchObject({ status: "completed" });
+  });
+});

@@ -242,6 +242,14 @@ export class Budget {
     return null;
   }
 
+  /**
+   * The first kind that stops the session (a session kind or the server's money for today) at or
+   * over its limit, as `check`'s `stop`, but without a notice: nothing is marked as noticed.
+   */
+  exhausted(): Reading | null {
+    return this.readings().find((r) => r.kind !== "modelCalls" && r.kind !== "toolCalls" && r.used >= r.limit) ?? null;
+  }
+
   /** Every reading (money as spent, not held), for the budget facts at the head of a run. */
   readings(): Reading[] {
     this.tick();
