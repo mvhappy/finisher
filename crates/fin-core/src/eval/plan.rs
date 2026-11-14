@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 
+use crate::eval::caption_paint::CaptionPaint;
 use crate::layout::TextLayout;
 use crate::model::{BlendMode, Curve, Resolution, TransitionKind};
 use crate::time::Rational;
@@ -201,14 +202,16 @@ pub struct TransitionState {
     pub role: Role,
 }
 
-/// A caption's words at the plan's time, and its layout when it was measured. `layout` is
-/// `null` when it was not, and `unmeasured` says why (plan 4C Decision 36).
+/// A caption's words at the plan's time, its paint, and its layout when it was measured.
+/// `layout` is `null` when it was not, and `unmeasured` says why (plan 4C Decision 36).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CaptionPlan {
     /// Every word, in order (indices match the layout's word boxes).
     pub words: Vec<WordPlan>,
     pub style: String,
+    /// Colours from the effective style and the layout's origin (plan 6D Decision 19).
+    pub paint: CaptionPaint,
     #[schemars(required, schema_with = "nullable_layout")]
     pub layout: Option<TextLayout>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -222,15 +225,60 @@ fn nullable_layout(generator: &mut SchemaGenerator) -> Schema {
     json_schema!({ "anyOf": [layout, { "type": "null" }] })
 }
 
-/// One word: item-relative times clamped to the item, and whether it is spoken at the plan's
-/// time (`start ≤ local < end`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// One word: item-relative times clamped to the item, whether it is spoken at the plan's
+/// time (`start ≤ local < end`), and its animation state (plan 6D Decision 19): `scale` about
+/// its box's centre, `offset` in frame px, `opacity`, and `color` (absent: the paint's colour,
+/// or its highlight while the word is active). Each is left out at its default (1, `[0, 0]`,
+/// 1, absent), so a caption without animation has none of them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WordPlan {
     pub text: String,
     pub start: Rational,
     pub end: Rational,
     pub active: bool,
+    /// Scale about the word's box centre (absent = 1).
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub scale: f64,
+    /// Offset in frame px (absent = [0, 0]).
+    #[serde(default, skip_serializing_if = "is_origin")]
+    pub offset: [f64; 2],
+    /// Opacity, 0…1 (absent = 1).
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub opacity: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "[f64; 4]")]
+    pub color: Option<[f64; 4]>,
+}
+
+impl WordPlan {
+    /// A word with no animation.
+    pub fn still(text: String, start: Rational, end: Rational, active: bool) -> WordPlan {
+        WordPlan {
+            text,
+            start,
+            end,
+            active,
+            scale: 1.0,
+            offset: [0.0; 2],
+            opacity: 1.0,
+            color: None,
+        }
+    }
+}
+
+fn one() -> f64 {
+    1.0
+}
+
+#[allow(clippy::float_cmp, clippy::trivially_copy_pass_by_ref)]
+fn is_one(v: &f64) -> bool {
+    *v == 1.0
+}
+
+#[allow(clippy::float_cmp, clippy::trivially_copy_pass_by_ref)]
+fn is_origin(v: &[f64; 2]) -> bool {
+    v[0] == 0.0 && v[1] == 0.0
 }
 
 /// Why a caption has no layout, and the font keys concerned.

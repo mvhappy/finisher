@@ -221,3 +221,18 @@ test("captions_render_rules: a fin-captions file and the new compositor stage mo
   assert.match(r.out, /fin-captions\/src\/raster\.rs:1: calls \.sin\(\) \(render floats/);
   assert.match(r.out, /stages\/blur\.rs:1: calls \.exp\(\)/);
 });
+
+test("caption_animate_render_rules: fin-core's caption animation curves take libm::, not platform floats; the rest of eval still refuses libm (6D Task 7)", () => {
+  const r = gate(
+    fixtureRoot({
+      "crates/fin-core/src/eval/caption_animate.rs": "fn s(x: f64) -> f64 { libm::sin(core::f64::consts::PI * x) + x.sin() }\n",
+      "crates/fin-core/src/eval/caption_paint.rs": "fn s(x: f64) -> f64 { libm::sin(x) }\n",
+    }),
+  );
+  assert.equal(r.code, 1);
+  const lines = r.out.trim().split("\n");
+  assert.equal(lines.length, 3, r.out);
+  assert.match(r.out, /caption_animate\.rs:1: calls \.sin\(\) \(render floats/);
+  assert.match(r.out, /caption_paint\.rs:1: uses libm \(eval floats/);
+  assert.match(r.out, /caption_paint\.rs:1: calls ::sin \(eval floats/);
+});

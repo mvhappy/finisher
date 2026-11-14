@@ -1,0 +1,297 @@
+{
+  "what": "one caption block per animation preset (none, pop and karaoke by override on preset:bold, fade by a project style anchored at the top with a box, slideUp by override on preset:punch, mid-frame), measured, sampled at word starts and 1 ms either side of the 120, 150 and 200 ms edges",
+  "timeline": "tl1",
+  "measurer": true,
+  "requiresMeasuredCaption": true,
+  "frames": [
+    "0",
+    "1/1000",
+    "3/40",
+    "119/1000",
+    "3/25",
+    "121/1000",
+    "149/1000",
+    "3/20",
+    "151/1000",
+    "199/1000",
+    "1/5",
+    "201/1000",
+    "1",
+    "43/40",
+    "3/2",
+    "2",
+    "3"
+  ],
+  "audio": [],
+  "project": {
+    "id": "p1",
+    "name": "Corpus",
+    "schemaVersion": 7,
+    "rate": "30",
+    "timelines": [
+      {
+        "id": "tl1",
+        "name": "tl1",
+        "rate": "30",
+        "resolution": {
+          "width": 1080,
+          "height": 1920
+        },
+        "tracks": [
+          {
+            "id": "t1",
+            "kind": "video",
+            "name": "T1",
+            "items": [
+              {
+                "id": "c1",
+                "start": "0",
+                "duration": "4",
+                "kind": "clip",
+                "asset": "a1",
+                "sourceIn": "0"
+              }
+            ]
+          },
+          {
+            "id": "t2",
+            "kind": "caption",
+            "name": "T2",
+            "items": [
+              {
+                "id": "cap1",
+                "start": "0",
+                "duration": "4",
+                "kind": "caption",
+                "words": [
+                  {
+                    "text": "one",
+                    "start": "0",
+                    "end": "1"
+                  },
+                  {
+                    "text": "two",
+                    "start": "1",
+                    "end": "2"
+                  },
+                  {
+                    "text": "three",
+                    "start": "2",
+                    "end": "4"
+                  }
+                ],
+                "style": "preset:bold"
+              }
+            ]
+          },
+          {
+            "id": "t3",
+            "kind": "caption",
+            "name": "T3",
+            "items": [
+              {
+                "id": "cap2",
+                "start": "0",
+                "duration": "4",
+                "kind": "caption",
+                "words": [
+                  {
+                    "text": "one",
+                    "start": "0",
+                    "end": "1"
+                  },
+                  {
+                    "text": "two",
+                    "start": "1",
+                    "end": "2"
+                  },
+                  {
+                    "text": "three",
+                    "start": "2",
+                    "end": "4"
+                  }
+                ],
+                "style": "preset:bold",
+                "overrides": {
+                  "animation": "pop"
+                }
+              }
+            ]
+          },
+          {
+            "id": "t4",
+            "kind": "caption",
+            "name": "T4",
+            "items": [
+              {
+                "id": "cap3",
+                "start": "0",
+                "duration": "4",
+                "kind": "caption",
+                "words": [
+                  {
+                    "text": "one",
+                    "start": "0",
+                    "end": "1"
+                  },
+                  {
+                    "text": "two",
+                    "start": "1",
+                    "end": "2"
+                  },
+                  {
+                    "text": "three",
+                    "start": "2",
+                    "end": "4"
+                  }
+                ],
+                "style": "preset:bold",
+                "overrides": {
+                  "animation": "karaoke"
+                }
+              }
+            ]
+          },
+          {
+            "id": "t5",
+            "kind": "caption",
+            "name": "T5",
+            "items": [
+              {
+                "id": "cap4",
+                "start": "0",
+                "duration": "4",
+                "kind": "caption",
+                "words": [
+                  {
+                    "text": "one",
+                    "start": "0",
+                    "end": "1"
+                  },
+                  {
+                    "text": "two",
+                    "start": "1",
+                    "end": "2"
+                  },
+                  {
+                    "text": "three",
+                    "start": "2",
+                    "end": "4"
+                  }
+                ],
+                "style": "st1"
+              }
+            ]
+          },
+          {
+            "id": "t6",
+            "kind": "caption",
+            "name": "T6",
+            "items": [
+              {
+                "id": "cap5",
+                "start": "0",
+                "duration": "4",
+                "kind": "caption",
+                "words": [
+                  {
+                    "text": "one",
+                    "start": "0",
+                    "end": "1"
+                  },
+                  {
+                    "text": "two",
+                    "start": "1",
+                    "end": "2"
+                  },
+                  {
+                    "text": "three",
+                    "start": "2",
+                    "end": "4"
+                  }
+                ],
+                "style": "preset:punch",
+                "overrides": {
+                  "animation": "slideUp"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "assets": {
+      "a1": {
+        "id": "a1",
+        "kind": "media",
+        "path": "a1.bin",
+        "fingerprint": "fp-a1",
+        "duration": "600",
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "rate": "30"
+        },
+        "audio": {
+          "sampleRate": 48000,
+          "channels": 2
+        }
+      }
+    },
+    "fonts": {
+      "pins": {
+        "Inter|700|normal": {
+          "family": "Inter",
+          "weight": 700,
+          "italic": false,
+          "face": 0,
+          "sha256": "4989b125924991b90d05b2d16e0e388c48f7d5bb8b30539bbf9c755278d0ccaf",
+          "size": 879708,
+          "format": "ttf",
+          "scripts": [
+            "Cyrl",
+            "Grek",
+            "Latn"
+          ],
+          "source": {
+            "type": "catalog",
+            "entry": "inter",
+            "style": "bold",
+            "catalog": "2026.11.1"
+          }
+        }
+      }
+    },
+    "styles": {
+      "st1": {
+        "id": "st1",
+        "name": "Fade",
+        "text": {
+          "family": "Inter",
+          "weight": 700,
+          "italic": false,
+          "size": 64.0,
+          "lineHeight": 1.2,
+          "letterSpacing": 0.0,
+          "align": "center"
+        },
+        "color": "#ffffffcc",
+        "background": {
+          "color": "#00000080",
+          "padding": 16.0,
+          "radius": 12.0
+        },
+        "highlight": "#00e5ff",
+        "position": {
+          "anchor": "top",
+          "offset": 0.1
+        },
+        "safeZone": "generic-9x16",
+        "maxChars": 32,
+        "maxLines": 2,
+        "gap": "1/2",
+        "animation": "fade"
+      }
+    }
+  }
+}

@@ -247,6 +247,33 @@
           }
         ],
         "style": "preset:bold",
+        "paint": {
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "stroke": {
+            "color": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "width": 6.0
+          },
+          "highlight": [
+            1.0,
+            0.8313725490196079,
+            0.0,
+            1.0
+          ],
+          "origin": [
+            120.0,
+            1260.0
+          ]
+        },
         "layout": null,
         "unmeasured": {
           "reason": "noMeasurer",
