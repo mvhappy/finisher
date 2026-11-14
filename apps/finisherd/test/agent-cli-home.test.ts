@@ -181,7 +181,13 @@ describe("the cliHome rule (spec §7.4)", () => {
     // A file tool outside the home is not this rule's; neither is a tool that is not a file tool.
     expect((await decide("draft", "Read", { file_path: join(ws, "a.txt") })).decision).toBe("allow");
     expect((await decide("draft", "WebFetch", { url: `file://${home}/.credentials.json` })).reason).not.toBe("cliHome");
-    // An unresolvable target (a dangling link) is denied, failing closed.
+    // A path past PATH_MAX is checked by its text alone, never resolved component by component
+    // (a 1 MiB input would take minutes of `lstat`s): fast, and not this rule's outside the home.
+    const t0 = Date.now();
+    expect((await decide("draft", "Read", { file_path: "a/".repeat(300_000) })).reason).not.toBe("cliHome");
+    expect(await decide("draft", "Read", { file_path: `${home}/${"a/".repeat(300_000)}` })).toMatchObject({ decision: "deny", reason: "cliHome" });
+    expect(Date.now() - t0).toBeLessThan(5_000);
+        // An unresolvable target (a dangling link) is denied, failing closed.
     symlinkSync(join(tmp, "nowhere", "x"), join(ws, "dangling"));
     expect(await decide("draft", "Read", { file_path: "dangling/y" })).toMatchObject({ decision: "deny", reason: "cliHome" });
   });

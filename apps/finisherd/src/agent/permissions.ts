@@ -74,6 +74,8 @@ const NO_TOOLS: ReadonlySet<string> = new Set();
 export const CLI_HOME_TOOLS: ReadonlySet<string> = new Set(["Read", "Glob", "Grep", "Edit", "Write", "MultiEdit", "NotebookEdit"]);
 /** Of `CLI_HOME_TOOLS`, those that only read. */
 const CLI_HOME_READS: ReadonlySet<string> = new Set(["Read", "Glob", "Grep"]);
+/** The longest path the kernels resolve (Linux's `PATH_MAX`; macOS and Windows allow less). */
+const PATH_MAX = 4096;
 /** The managed rule a CLI file tool in the CLI's home is denied under (module docs). */
 export const CLI_HOME_RULE = "cliHome";
 /** The managed rule a shell command asks under while the `agent` profile is not enforced (module docs). */
@@ -232,6 +234,9 @@ export function inCliHome(rule: CliHomeRule, workspace: string, tool: string, in
   const blocked = (p: string) => rule.roots.some((r) => under(p, r, platform)) && !allowed.some((a) => under(p, a, platform));
   for (const p of toolPaths(tool, input)) {
     if (blocked(resolve(workspace, p))) return true;
+    // A path past `PATH_MAX` reaches no file (the kernel refuses it, `ENAMETOOLONG`): its text
+    // alone is checked, and resolving it (one `lstat` a component) is never attempted.
+    if (p.length > PATH_MAX) continue;
     const real = realTarget(workspace, p);
     if (real === null || blocked(real)) return true;
   }
