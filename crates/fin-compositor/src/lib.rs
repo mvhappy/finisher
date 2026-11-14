@@ -39,6 +39,8 @@ pub mod scale;
 #[cfg(not(target_os = "wasi"))]
 mod scratch;
 mod source;
+#[cfg(not(target_os = "wasi"))]
+mod stage_inputs;
 pub mod stages;
 
 #[cfg(not(target_os = "wasi"))]
@@ -57,4 +59,4 @@ pub use output::{RenderOutput, Skipped};
 pub use picture::{Picture, PictureProvider, RgbaColour, RgbaPicture};
 pub use scale::scale_level;
 pub use source::{LayerIssue, SourceFrame, SourceProvider};
-pub use stages::Lut3d;
+pub use stages::{Lut3d, MattePicture};

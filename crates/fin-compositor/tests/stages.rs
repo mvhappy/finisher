@@ -8,11 +8,12 @@ mod common;
 use std::collections::BTreeMap;
 
 use common::cases;
-use common::chains::{effect, identity_cases, with_identity};
+use common::chains::{effect, identity_cases, inputs_case, multi_size_case, with_identity};
 use common::corpus::{Corpus, seed, tint_lut};
 use common::pictures::{Rasters, gradient, image_layer, picture_cases, plan};
 use fin_compositor::placement::{axis_scale, place};
-use fin_compositor::stages::{IDENTITY, StageChain};
+use fin_compositor::stages::testing::{BOXED, IDENTITY, INPUTS, NEAREST, ORIGINAL};
+use fin_compositor::stages::{Resources, StageChain, StageContext};
 use fin_compositor::{Picture, PictureProvider, Skipped, reference};
 use fin_core::eval::{ItemKind, Layer, eval_frame};
 use fin_core::{BlendMode, Rational, Resolution, upcast_snapshot};
@@ -98,6 +99,26 @@ fn processed_at_floor_level() {
         StageChain::processed_size(Size::new(4, 2), 9.0),
         (2, Size::new(1, 1))
     );
+    // A 61 × 37 picture at scale 0.003 is sampled at `L` ≈ 7.7, past its chain's 1 × 1 level
+    // 6: it is processed there.
+    let pic = Size::new(61, 37);
+    let p = place(
+        &layer_at([0.003, 0.003], 0.0),
+        pic,
+        pic,
+        Rotation::R0,
+        Resolution {
+            width: 64,
+            height: 40,
+        },
+        Size::new(96, 60),
+    )
+    .unwrap();
+    assert!(p.level > 7.0, "{}", p.level);
+    assert_eq!(
+        StageChain::processed_size(pic, p.level),
+        (6, Size::new(1, 1))
+    );
 }
 
 /// Processed pixels to timeline pixels per picture axis: a 960 × 540 picture whose base box is
@@ -146,11 +167,32 @@ fn axis_scale_rotated_nonuniform() {
         (sx - 2.0).abs() < 1e-9 && (sy - 2.0).abs() < 1e-9,
         "{sx}, {sy}"
     );
+    // The same picture scaled `[2, 0.5]` (frame axes): its coded x axis runs along the frame's
+    // y, so it takes the 0.5 (540 texels over 1080 × 0.5 = 540 frame px: 1 a texel) and its y
+    // axis the 2 (960 texels over 1920 × 2 = 3840: 4 a texel). Magnified at 1920 × 1080
+    // output: processed at level 0.
+    let p = place(
+        &layer_at([2.0, 0.5], 0.0),
+        coded,
+        Size::new(960, 540),
+        Rotation::R90,
+        frame,
+        Size::new(1920, 1080),
+    )
+    .unwrap();
+    let (level, processed) = StageChain::processed_size(coded, p.level);
+    assert_eq!((level, processed), (0, coded));
+    let [sx, sy] = axis_scale(&p, processed);
+    assert!(
+        (sx - 1.0).abs() < 1e-9 && (sy - 4.0).abs() < 1e-9,
+        "{sx}, {sy}"
+    );
 }
 
 /// Effects whose stage has not landed (`colorAdjust` until Task 9) and kinds no stage knows
 /// are skipped `LAYER_UNAVAILABLE {reason: notYet, effect, effectKind}`, the layer itself is
-/// drawn as without them, and the skip says the layer is not drawn whole (`drawn` absent).
+/// drawn as without them, and the skips say the layer is in the frame (`drawn: true`). A layer
+/// that is not drawn has one skip, `drawn` absent, and none for its parts.
 #[test]
 fn unknown_effect_kind_still_skipped() {
     let rasters = Rasters(BTreeMap::from([("g".into(), gradient(32, 32, 9))]));
@@ -186,15 +228,24 @@ fn unknown_effect_kind_still_skipped() {
     assert_eq!(
         skips,
         [
-            ("LAYER_UNAVAILABLE", &not_yet("fx1", "glow"), false),
-            ("LAYER_UNAVAILABLE", &not_yet("fx2", "colorAdjust"), false),
+            ("LAYER_UNAVAILABLE", &not_yet("fx1", "glow"), true),
+            ("LAYER_UNAVAILABLE", &not_yet("fx2", "colorAdjust"), true),
             (
                 "LAYER_UNAVAILABLE",
                 &not_yet("fx4", "@acme/looks:glow"),
-                false
+                true
             ),
         ]
     );
+    // The same layer without its picture: one skip, not drawn.
+    let got = reference::render(&fx, &mut Rasters::default(), Size::new(32, 32));
+    assert_eq!(got.skipped.len(), 1, "{:?}", got.skipped);
+    assert_eq!(
+        (got.skipped[0].code.as_str(), got.skipped[0].drawn),
+        ("ORIGINALS_MISSING", false)
+    );
+    let v = serde_json::to_value(&got.skipped[0]).unwrap();
+    assert!(v.get("drawn").is_none(), "{v}");
 }
 
 /// `drawn` is absent when false, so a 6A look result keeps its bytes; `drawn: true` round
@@ -240,13 +291,7 @@ fn corpus_provider_deterministic() {
         let a = reference::render(&plan, &mut Corpus::new(&project), out);
         let b = reference::render(&plan, &mut Corpus::new(&project), out);
         assert_eq!(a, b, "{t}");
-        drawn += plan.layers.len()
-            - a.skipped
-                .iter()
-                .filter(|s| {
-                    !s.drawn && s.details.get("effect").is_none() && s.details.get("mask").is_none()
-                })
-                .count();
+        drawn += plan.layers.len() - a.skipped.iter().filter(|s| !s.drawn).count();
     }
     assert!(drawn > 0, "some layer of the reel is drawn");
 
@@ -282,5 +327,118 @@ fn corpus_provider_deterministic() {
             _ => {}
         }
     }
-    assert!(c.lut("missing").is_err());
+    let missing = c.lut("missing").unwrap_err();
+    assert_eq!(
+        (missing.code.as_str(), &missing.details),
+        ("LUT_INVALID", &json!({ "reason": "missing" }))
+    );
+}
+
+/// The stage inputs (a 3D LUT and a matte) reach a stage at bindings 2 and 3 and are read the
+/// same way by the reference: the inputs stage writes `src × lut[x mod 3, y mod 3, (x + y) mod
+/// 3] × m` with the matte stretched (nearest) to the picture. The mask's own stage has not
+/// landed: its skip says the layer is drawn.
+#[test]
+fn stage_inputs_reach_the_stage() {
+    let (plan, src, out, want) = inputs_case();
+    let r = reference::render(&plan, &mut src.clone(), out);
+    for (i, (px, w)) in r.rgba8.chunks(4).zip(&want).enumerate() {
+        for k in 0..3 {
+            let v = (w[k] * 255.0).round() as i32;
+            assert!(
+                (i32::from(px[k]) - v).abs() <= 1,
+                "pixel {i} channel {k}: {} for {v}",
+                px[k]
+            );
+        }
+    }
+    let skips: Vec<_> = r
+        .skipped
+        .iter()
+        .map(|s| (s.code.as_str(), &s.details, s.drawn))
+        .collect();
+    assert_eq!(
+        skips,
+        [(
+            "LAYER_UNAVAILABLE",
+            &json!({ "reason": "notYet", "mask": "m1" }),
+            true
+        )]
+    );
+    // Without the LUT the stage is left out, with the provider's issue, and the picture is
+    // drawn as it is (white).
+    let mut no_lut = plan.clone();
+    no_lut.layers[0].effects[0].params.insert(
+        "asset".into(),
+        fin_core::eval::PlanValue::Asset {
+            asset: "nope".into(),
+        },
+    );
+    let r = reference::render(&no_lut, &mut src.clone(), out);
+    assert!(r.rgba8.iter().all(|&b| b == 255));
+    assert_eq!(
+        (
+            r.skipped[0].code.as_str(),
+            &r.skipped[0].details,
+            r.skipped[0].drawn
+        ),
+        (
+            "LUT_INVALID",
+            &json!({ "reason": "missing", "effect": "fx1", "effectKind": INPUTS }),
+            true
+        )
+    );
+}
+
+/// The chain of a layer with `kinds`, built as the walk builds it.
+fn chain_of(kinds: &[&str]) -> StageChain {
+    let (plan, _, _, _) = multi_size_case(kinds, 1.0);
+    let context = StageContext {
+        level: 0,
+        processed: Size::new(32, 20),
+        axis_scale: [1.0, 1.0],
+        input_level: 0,
+    };
+    let (chain, issues) = StageChain::build(&plan.layers[0], context, &Resources::default());
+    assert!(issues.is_empty(), "{issues:?}");
+    chain
+}
+
+/// Passes of other sizes (6D Decision 8's large-radius blur): a box-down pass inside a stage
+/// and a pass rendering at `Level(1)` leave the chain one level below `ℓ` (`level_delta` 1),
+/// and the layer pass samples the processed picture at `L − ℓ − 1`: a 2 × 2-block picture
+/// boxed (or decimated) once renders bit-exactly as its box drawn plainly, magnified or at
+/// `L` ≈ 0.5. A pass reading the chain's original picture brings the chain back to `ℓ`.
+#[test]
+fn downsample_then_identity_equals_plain_mip() {
+    assert_eq!(chain_of(&[BOXED]).level_delta(), 1);
+    assert_eq!(chain_of(&[NEAREST]).level_delta(), 1);
+    assert_eq!(chain_of(&[BOXED, BOXED]).level_delta(), 2);
+    assert_eq!(chain_of(&[BOXED, ORIGINAL]).level_delta(), 0);
+    assert_eq!(chain_of(&[IDENTITY]).level_delta(), 0);
+    for scale in [1.3, 0.35] {
+        for kinds in [&[BOXED][..], &[NEAREST], &[IDENTITY, BOXED]] {
+            let (staged, plain, rasters, out) = multi_size_case(kinds, scale);
+            let want = reference::render(&plain, &mut rasters.clone(), out);
+            let got = reference::render(&staged, &mut rasters.clone(), out);
+            assert!(got.skipped.is_empty(), "{kinds:?}: {:?}", got.skipped);
+            assert_eq!(got.rgba8, want.rgba8, "{kinds:?} at {scale}");
+            assert!(want.rgba8.chunks(4).any(|p| p[0] > 40), "{kinds:?}: drawn");
+        }
+        // Back at `ℓ`: the picture itself.
+        let (staged, _, rasters, out) = multi_size_case(&[BOXED, ORIGINAL], scale);
+        let (bare, _, _, _) = multi_size_case(&[], scale);
+        let want = reference::render(&bare, &mut rasters.clone(), out);
+        let got = reference::render(&staged, &mut rasters.clone(), out);
+        assert_eq!(got.rgba8, want.rgba8, "{scale}");
+        let boxed = reference::render(
+            &multi_size_case(&[BOXED], scale).0,
+            &mut rasters.clone(),
+            out,
+        );
+        assert_ne!(
+            got.rgba8, boxed.rgba8,
+            "the original is not the boxed picture"
+        );
+    }
 }

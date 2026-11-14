@@ -22,6 +22,8 @@ mod mipchain;
 mod rgba;
 pub mod scale;
 mod stages;
+#[cfg(feature = "testing")]
+mod testing;
 
 use std::convert::Infallible;
 

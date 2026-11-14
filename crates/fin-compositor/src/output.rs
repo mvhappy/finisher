@@ -6,9 +6,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// A layer (or an effect or mask on a drawn layer) the compositor left out (spec §2.7).
-/// `drawn` (6D): `false` (absent in JSON, so 6A results keep their bytes) when the layer or
-/// part is missing from the picture; `true` when the layer is drawn without the named part
-/// (`LUT_INVALID`, `MATTE_MISSING`, `COLOUR_PROFILE_UNSUPPORTED`, …).
+/// `drawn` (6D) says whether the layer itself is in the frame: `true` for every part a drawn
+/// layer is drawn without (an effect or mask whose stage has not landed, `LUT_INVALID`,
+/// `MATTE_MISSING`, `COLOUR_PROFILE_UNSUPPORTED`, …); `false`, absent in JSON, when the layer
+/// is missing from the frame (its one skip).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Skipped {

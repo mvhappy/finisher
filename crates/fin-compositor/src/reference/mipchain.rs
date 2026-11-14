@@ -40,7 +40,7 @@ impl Image {
     }
 
     /// The next level: `⌈w/2⌉ × ⌈h/2⌉`, each texel the mean of its 2×2 block.
-    fn half(&self) -> Image {
+    pub(crate) fn half(&self) -> Image {
         let (w, h) = (self.width.div_ceil(2), self.height.div_ceil(2));
         let mut px = Vec::with_capacity(w * h);
         for y in 0..h {

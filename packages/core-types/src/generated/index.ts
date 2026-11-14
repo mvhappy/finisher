@@ -8549,8 +8549,10 @@ export interface LookSkipped {
   code: string;
   details: unknown;
   /**
-   * `true` when the layer is drawn without the named part (`LUT_INVALID`, `MATTE_MISSING`,
-   * `COLOUR_PROFILE_UNSUPPORTED`, …); absent (`false`) when it is missing from the frame.
+   * Whether the layer itself is in the frame: `true` for every part a drawn layer is drawn
+   * without (an effect or mask not drawn yet, `LUT_INVALID`, `MATTE_MISSING`,
+   * `COLOUR_PROFILE_UNSUPPORTED`, …); absent (`false`) when the layer is missing from the
+   * frame.
    */
   drawn?: boolean;
   item: string;

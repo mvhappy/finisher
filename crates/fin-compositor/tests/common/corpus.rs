@@ -10,7 +10,8 @@
 //! - `image`, `svg`, `lottieTemplate`: a premultiplied RGBA gradient with an alpha ramp at the
 //!   size the asset's image or Lottie info gives, halved likewise (else 48 × 32);
 //! - `lut`: a 5³ identity LUT with a red tint (`r + 1/16`, clamped to 1); every value is exact
-//!   in `f16`.
+//!   in `f16`. A LUT that is not a `lut` asset is `LUT_INVALID {reason: missing}`;
+//! - the matte: the pattern's luma (tight: the pattern's width is its stride), limited range.
 //!
 //! Seeds are FNV-1a of the asset id, so the same project gives the same bytes on every
 //! machine.
@@ -19,7 +20,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use fin_compositor::{
-    LayerIssue, Lut3d, Picture, PictureProvider, RgbaColour, RgbaPicture, SourceFrame,
+    LayerIssue, Lut3d, MattePicture, Picture, PictureProvider, RgbaColour, RgbaPicture, SourceFrame,
 };
 use fin_core::eval::{Layer, MaskPlan};
 use fin_core::{AssetKind, Project, Rational};
@@ -176,7 +177,7 @@ impl PictureProvider for Corpus {
         }
     }
 
-    fn matte(&mut self, l: &Layer, mask: &MaskPlan) -> Result<SourceFrame<'_>, LayerIssue> {
+    fn matte(&mut self, l: &Layer, mask: &MaskPlan) -> Result<Arc<MattePicture>, LayerIssue> {
         let kind = self.assets.get(&mask.matte).map(|a| a.kind);
         if kind != Some(AssetKind::Matte) {
             return Err(LayerIssue {
@@ -185,12 +186,20 @@ impl PictureProvider for Corpus {
             });
         }
         let time = l.source.as_ref().map_or(l.local, |s| s.time);
-        self.pattern(&mask.matte, time)
+        let f = self.pattern(&mask.matte, time)?;
+        Ok(Arc::new(MattePicture {
+            size: f.size,
+            luma: f.planes[0].to_vec(),
+            range: f.colour.range,
+        }))
     }
 
     fn lut(&mut self, asset: &str) -> Result<Arc<Lut3d>, LayerIssue> {
         if self.assets.get(asset).map(|a| a.kind) != Some(AssetKind::Lut) {
-            return Err(missing(asset));
+            return Err(LayerIssue {
+                code: "LUT_INVALID".into(),
+                details: json!({ "reason": "missing" }),
+            });
         }
         Ok(self
             .luts

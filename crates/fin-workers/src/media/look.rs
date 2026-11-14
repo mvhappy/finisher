@@ -129,7 +129,11 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
         let size = params
             .effective_size(Size::new(plan.resolution.width, plan.resolution.height))
             .map_err(job_error)?;
-        let mut pics = Pictures::new(Sources::new(&manifest, &mut warm.sources, &warm.probe));
+        let mut pics = Pictures::new(
+            Sources::new(&manifest, &mut warm.sources, &warm.probe),
+            &warm.fonts,
+            &mut warm.pictures,
+        );
         pics.sources.originals = params.originals;
         let state = warm.gpu.as_mut().expect("made above");
         let started = Instant::now();

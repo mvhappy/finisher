@@ -25,7 +25,8 @@ fn level0(pic: &Picture) -> Image {
 }
 
 /// The levels the layer pass samples and the level it samples them at: the picture's chain at
-/// `L`, or, with stages (6D Decision 5), the processed picture's chain at `L − ℓ`.
+/// `L`, or, with stages (6D Decision 5), the processed picture's chain at `L − ℓ − δ` (`δ` the
+/// chain's level delta: below 0 the processed picture itself is sampled, magnified).
 fn levels(pic: &Picture, level: f64, stages: &StageChain) -> (Vec<Image>, f64) {
     if stages.is_empty() {
         return (chain(level0(pic), level), level);
@@ -37,8 +38,8 @@ fn levels(pic: &Picture, level: f64, stages: &StageChain) -> (Vec<Image>, f64) {
         at as usize + 1,
         "the processed level exists"
     );
-    let processed = super::stages::apply(stages, ingested.pop().expect("level 0"));
-    let rest = level - f64::from(at);
+    let (processed, delta) = super::stages::apply(stages, ingested.pop().expect("level 0"));
+    let rest = level - f64::from(at) - f64::from(delta);
     (chain(processed, rest), rest)
 }
 

@@ -92,9 +92,9 @@ fn skipped(l: &Layer, code: &str, details: Value) -> Skipped {
     }
 }
 
-/// The skip of a part of a drawn layer its chain left out: `notYet` as 6A reported it (the
-/// effect's id and kind, or the mask's matte; `drawn` absent), any other issue with its own
-/// details and the part named, `drawn: true` (the layer is drawn without it).
+/// The skip of a part of a drawn layer its chain left out, `drawn: true` (the layer is in the
+/// frame, without the part): `notYet` as 6A reported it (`{reason: notYet}` and the effect's
+/// id and kind, or the mask's matte), any other issue with its own details and the part named.
 fn part_skipped(l: &Layer, c: ChainIssue) -> Skipped {
     let not_yet = c.issue.code == "LAYER_UNAVAILABLE" && c.issue.details["reason"] == "notYet";
     let mut details = if not_yet {
@@ -113,16 +113,25 @@ fn part_skipped(l: &Layer, c: ChainIssue) -> Skipped {
         Part::Mask { matte } => details["mask"] = json!(matte),
     }
     Skipped {
-        drawn: !not_yet,
+        drawn: true,
         ..skipped(l, &c.issue.code, details)
     }
 }
 
 /// What `l`'s stages are built for: its picture's processed level and size and the axis
-/// scale (6D Decision 5); level 0 at the picture's size when the layer lands nowhere (it is
-/// not drawn then).
+/// scale (6D Decision 5); level 0 at the picture's size when the layer has no stage to build
+/// (no effect, no mask: not placed twice) or lands nowhere (it is not drawn then).
 fn context(l: &Layer, pic: &Picture, frame: Resolution, out: Size) -> StageContext {
     let coded = pic.size();
+    let unplaced = StageContext {
+        level: 0,
+        processed: coded,
+        axis_scale: [1.0, 1.0],
+        input_level: 0,
+    };
+    if l.effects.is_empty() && l.mask.is_none() {
+        return unplaced;
+    }
     match place(l, coded, pic.display(), pic.rotation(), frame, out) {
         Some(p) => {
             let (level, processed) = StageChain::processed_size(coded, p.level);
@@ -130,13 +139,10 @@ fn context(l: &Layer, pic: &Picture, frame: Resolution, out: Size) -> StageConte
                 level,
                 processed,
                 axis_scale: axis_scale(&p, processed),
+                input_level: 0,
             }
         }
-        None => StageContext {
-            level: 0,
-            processed: coded,
-            axis_scale: [1.0, 1.0],
-        },
+        None => unplaced,
     }
 }
 
@@ -145,9 +151,9 @@ fn context(l: &Layer, pic: &Picture, frame: Resolution, out: Size) -> StageConte
 /// mask, 6D Decision 5); everything left out is returned in order. Layers this build cannot
 /// draw (other kinds, nested `children`) are `LAYER_UNAVAILABLE` (`reason: notYet`); a layer
 /// without a source is `noSource`; the provider's issues keep their codes; unreadable pictures
-/// are `UNSUPPORTED_PIXEL_FORMAT`. A layer that is not drawn gets exactly one skip: the
-/// effects and mask its chain leaves out (kinds whose stage has not landed: `notYet` with the
-/// effect's kind) are reported only when it is drawn.
+/// are `UNSUPPORTED_PIXEL_FORMAT`. A layer that is not drawn gets exactly one skip, `drawn`
+/// false; the effects and mask the chain of a drawn layer leaves out (kinds whose stage has
+/// not landed: `notYet` with the effect's kind) are each reported with `drawn: true`.
 pub(crate) fn walk<E>(
     plan: &FramePlan,
     src: &mut dyn PictureProvider,

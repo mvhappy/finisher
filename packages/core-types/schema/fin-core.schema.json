@@ -11234,7 +11234,7 @@
         },
         "details": true,
         "drawn": {
-          "description": "`true` when the layer is drawn without the named part (`LUT_INVALID`, `MATTE_MISSING`,\n`COLOUR_PROFILE_UNSUPPORTED`, …); absent (`false`) when it is missing from the frame.",
+          "description": "Whether the layer itself is in the frame: `true` for every part a drawn layer is drawn\nwithout (an effect or mask not drawn yet, `LUT_INVALID`, `MATTE_MISSING`,\n`COLOUR_PROFILE_UNSUPPORTED`, …); absent (`false`) when the layer is missing from the\nframe.",
           "type": "boolean"
         },
         "item": {

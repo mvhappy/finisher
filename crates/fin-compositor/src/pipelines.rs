@@ -46,8 +46,9 @@ pub(crate) struct Pipelines {
     layer: wgpu::ShaderModule,
     blend: wgpu::ShaderModule,
     scale: wgpu::ShaderModule,
-    /// Stage modules by name, made on first use (each stage task adds only its own module).
-    stages: HashMap<&'static str, wgpu::ShaderModule>,
+    /// Stage modules by name with their source, made on first use (each stage task adds only
+    /// its own module).
+    stages: HashMap<&'static str, (&'static str, wgpu::ShaderModule)>,
     pub(crate) map: HashMap<Stage, wgpu::RenderPipeline>,
     pub(crate) created: usize,
 }
@@ -110,10 +111,15 @@ impl Pipelines {
             Stage::Luma => (&self.scale, "fs_luma", scale::LUMA, None, &[]),
             Stage::Chroma => (&self.scale, "fs_chroma", scale::CHROMA, None, &[]),
             Stage::Effect(s) => {
-                let m = self
+                let (source, m) = self
                     .stages
                     .entry(s.module)
-                    .or_insert_with(|| module(device, s.module, s.source));
+                    .or_insert_with(|| (s.source, module(device, s.module, s.source)));
+                debug_assert!(
+                    *source == s.source,
+                    "two stage shader modules are named {:?}",
+                    s.module
+                );
                 (&*m, s.entry, ACC, None, &[])
             }
         };

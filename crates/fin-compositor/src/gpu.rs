@@ -33,12 +33,15 @@ use crate::placement::{place, weight};
 use crate::pool::{Key, Pool, PoolStats};
 use crate::readback::{self, Readback};
 use crate::source::walk;
+use crate::stage_inputs::InputCache;
 use crate::stages::StageChain;
 
 /// The GPU compositor: pipelines, the texture pool, the sampler and the readback buffer.
 pub struct Compositor {
     pub(crate) pipelines: Pipelines,
     pub(crate) pool: Pool,
+    /// The stage inputs uploaded (LUTs, mattes), by `Arc`.
+    pub(crate) inputs: InputCache,
     sampler: wgpu::Sampler,
     readback: Readback,
     shader_blends: bool,
@@ -62,6 +65,7 @@ impl Compositor {
         Compositor {
             pipelines: Pipelines::new(device),
             pool: Pool::default(),
+            inputs: InputCache::default(),
             sampler,
             readback: Readback::default(),
             shader_blends: false,
@@ -92,6 +96,12 @@ impl Compositor {
 
     pub fn pool_stats(&self) -> PoolStats {
         self.pool.stats()
+    }
+
+    /// How many stage inputs (LUT and matte textures) were uploaded since the compositor was
+    /// made: once per `Arc` while consecutive frames use it.
+    pub fn stage_inputs_uploaded(&self) -> usize {
+        self.inputs.uploaded
     }
 
     /// Renders `plan` at `out` (the plan's resolution scaled to `out`) onto the opaque black
@@ -159,6 +169,7 @@ impl Compositor {
         let broken = pollster::block_on(internal.pop());
         let no_memory = pollster::block_on(oom.pop());
         self.pool.end_frame();
+        self.inputs.end_frame();
         let failed = gpu
             .check_lost()
             .and_then(|()| no_memory.map_or(Ok(()), |e| Err(map_error(&e))))
@@ -168,6 +179,7 @@ impl Compositor {
         if let Err(e) = failed {
             if e.code != "INTERNAL" {
                 self.pool.clear();
+                self.inputs.clear();
                 self.readback.clear();
             }
             return Err(e);
@@ -303,8 +315,8 @@ impl Compositor {
             return Err(too_large("source picture", size, max));
         }
         // Ingest into level 0, then the levels the sample needs; with stages, the levels down
-        // to the processed one, the stages, and the processed picture's own levels
-        // (6D Decision 5).
+        // to the processed one, the stages, and the processed picture's own levels, sampled at
+        // `L − ℓ − level_delta` (6D Decision 5).
         let to = if chain.is_empty() {
             p.level
         } else {
@@ -321,8 +333,8 @@ impl Compositor {
         if !chain.is_empty() {
             debug_assert_eq!(levels.len(), chain.context.level as usize + 1);
             let input = levels.pop().expect("level 0");
-            let processed = self.run_stages(f, input, chain);
-            level = p.level - f64::from(chain.context.level);
+            let (processed, delta) = self.run_stages(f, input, chain)?;
+            level = p.level - f64::from(chain.context.level) - f64::from(delta);
             let sizes = chain_sizes(processed.width(), processed.height(), level);
             levels = vec![processed];
             for &(w, h) in &sizes[1..] {

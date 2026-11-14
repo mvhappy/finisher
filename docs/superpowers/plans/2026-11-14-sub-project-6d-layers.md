@@ -64,7 +64,7 @@ Rejected here: `image` (the umbrella crate: pulls every codec, some with `unsafe
 - **Workers never start processes;** every new kind runs in `fin-workers media`. New kinds that read untrusted input are **cold** (spec decision 20). `media.templateCheck` runs in a **throwaway** worker (never reused, spec §11.1).
 - **File sizes:** non-test source ≤ 600 lines, tests ≤ 1,500. Near the limit now: `crates/fin-workers/src/media/proxy.rs` 589, `open_cache.rs` 557, `listen.rs` 547 (6C's: not touched), `crates/fin-compositor/src/gpu.rs` 488 (Task 2 splits it before growing it). **Every task re-counts a file with `wc -l` before editing it and splits first if the edit would pass the limit.**
 - **Errors** are `{code, message, details, fix?}` with the spec §17 codes: `LUT_INVALID {line, reason}`, `MATTE_MISSING {item, matte}`, `TEMPLATE_INVALID {asset, reason}`, `SVG_UNSAFE {reason}`, `SVG_INVALID {reason}`, `CAPTIONS_UNMEASURED {items, keys}`, `PLAN_MISMATCH {at, reason: glyphs}`, `FONT_UNPINNED`, `LAYER_UNAVAILABLE {reason}`; reused: `NESTED_CYCLE` at insert (exists in eval), `TIMELINE_NESTED` (exists), `MEDIA_LIMIT {limit: imagePixels|svgNodes|lottieBytes}`; new warning `COLOUR_PROFILE_UNSUPPORTED`. **Exit codes:** the task that first raises a code over the wire maps it in `crates/fin/src/output_codes.rs` and `apps/finisherd/src/console/exit-codes.ts` with the parity test (`SVG_UNSAFE`, `SVG_INVALID`, `TEMPLATE_INVALID`: exit 3, validation, at `asset.probe`; `LUT_INVALID`, `MATTE_MISSING`, `CAPTIONS_UNMEASURED` only appear as layer skips in 6D and are mapped by 6E when export raises them). `output_codes.rs` is 580 lines: the first task that adds a row moves the media rows to `output_codes_media.rs`.
-- **Drawn-but-reported layers.** `Skipped`/`LookSkipped` gain `drawn: bool` (`#[serde(default, skip_serializing_if = "is_false")]`, so 6A results keep their bytes) in Task 3: `false` = the layer is missing from the picture (today's meaning), `true` = drawn without the named part (`LUT_INVALID`, `MATTE_MISSING`, `COLOUR_PROFILE_UNSUPPORTED`, `FONT_UNPINNED` in an SVG). Types regenerated.
+- **Drawn-but-reported layers.** `Skipped`/`LookSkipped` gain `drawn: bool` (`#[serde(default, skip_serializing_if = "is_false")]`) in Task 3, with one rule: **`drawn` = the layer itself is in the frame.** Every part skip of a drawn layer (an effect or mask whose stage has not landed, `notYet` included; `LUT_INVALID`, `MATTE_MISSING`, `COLOUR_PROFILE_UNSUPPORTED`, `FONT_UNPINNED` in an SVG) has `drawn: true`; the one skip of a layer that is not drawn has `drawn: false`, so the field is absent. This changes 6A's look results for effect skips (they gain `drawn: true`), accepted: there are no users and no T0 hash covers look results. Types regenerated.
 - **Versions take the next free number on integration at landing time** (project rule; no reservations): `SCHEMA_VERSION` (Task 4), `DB_VERSION` (Task 4), `RENDER_VERSION` (Task 2). There are no users: no compatibility shims, no legacy rows; frozen upgrade steps only where the runner requires one.
 
 **Determinism** (spec §13.2, §13.4)
@@ -142,10 +142,14 @@ pub struct RgbaPicture<'a> { pub size: Size, pub data: &'a [u8] /* premultiplied
 pub enum RgbaColour { Rec709Encoded, DisplayP3Encoded }
 pub trait PictureProvider {
     fn picture(&mut self, layer: &Layer) -> Result<Picture<'_>, LayerIssue>;            // clip, image, graphic, caption
-    fn matte(&mut self, layer: &Layer, mask: &MaskPlan) -> Result<SourceFrame<'_>, LayerIssue>; // MATTE_MISSING
+    fn matte(&mut self, layer: &Layer, mask: &MaskPlan) -> Result<std::sync::Arc<MattePicture>, LayerIssue>; // MATTE_MISSING; owned, fetched before the picture
     fn lut(&mut self, asset: &str) -> Result<std::sync::Arc<Lut3d>, LayerIssue>;         // LUT_INVALID
 }
 pub struct Lut3d { pub size: u32, pub domain: [[f32; 3]; 2], pub table: Vec<[f32; 3]> /* f16-rounded */ }
+pub struct MattePicture { pub size: Size, pub luma: Vec<u8> /* 8-bit, tight, the matte file's display orientation */, pub range: Range }
+// A stage pass (stages::pass): op (Shader | BoxDown), uniforms, input: PassInput (Previous | Pass(n) | StageInput | Original),
+// inputs: Vec<StageInput> (Lut3d(Arc) | Matte(Arc) | Picture(PassInput), bindings 2…), size: PassSize (Same | Level(k));
+// StageChain::level_delta(): the layer pass samples the processed picture at L − ℓ − level_delta.
 pub fn parse_cube(text: &str) -> Result<Lut3d, CoreError>;                                // LUT_INVALID {line, reason}
 pub fn base_box(display: Size, frame: Resolution, fit: Fit) -> RectF64;
 pub fn f16_round(v: f32) -> f32;                                                          // fin_compositor::f16, Decision 7

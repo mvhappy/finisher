@@ -16,7 +16,7 @@ use fin_media::{Rotation, Size, display_size};
 use serde_json::{Value, json};
 
 use crate::source::{LayerIssue, SourceFrame, SourceProvider, readable};
-use crate::stages::Lut3d;
+use crate::stages::{Lut3d, MattePicture};
 
 /// How an `Rgba` picture's colour is encoded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -79,9 +79,11 @@ impl Picture<'_> {
 pub trait PictureProvider {
     fn picture(&mut self, layer: &Layer) -> Result<Picture<'_>, LayerIssue>;
 
-    /// The matte of `layer`'s `mask` at the matte time (6D Decision 9; `MATTE_MISSING`). No
-    /// compositor asks for it before masks render: `LAYER_UNAVAILABLE {reason: notYet}`.
-    fn matte(&mut self, _layer: &Layer, _mask: &MaskPlan) -> Result<SourceFrame<'_>, LayerIssue> {
+    /// The matte of `layer`'s `mask` at the matte time (6D Decision 9; `MATTE_MISSING`), as
+    /// owned data: it is fetched before the layer's picture and held beside it. Asked for
+    /// every masked layer that is drawn; before masks render the default answers
+    /// `LAYER_UNAVAILABLE {reason: notYet}`.
+    fn matte(&mut self, _layer: &Layer, _mask: &MaskPlan) -> Result<Arc<MattePicture>, LayerIssue> {
         Err(not_yet())
     }
 
