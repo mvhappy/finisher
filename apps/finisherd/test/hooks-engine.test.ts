@@ -486,6 +486,22 @@ describe("the kept index and shutdown (review of Task 4)", () => {
     expect((await fire(e, "UserPrompt")).blocked).toBeUndefined();
     expect(f.notices.map((n) => n.notice)).toContainEqual({ hook: { event: "UserPrompt", id: "plugin:p/u", layer: "plugin", failed: "unavailable", detail: "plugin host gone" } });
   });
+
+  test("failure_notice_names_no_host_path: the detail and the stderr have every absolute path replaced", async () => {
+    const f = fixture();
+    const win = String.raw`\\?\C:\Users\me\AppData\finisher\server-data\fake-hook.mjs is protected (not a place a sandbox profile receives): never granted`;
+    const config = new HookConfig({ serverData: f.serverData, trustOf: () => undefined, dirOf: () => f.dir, plugins: () => [{ plugin: "p", event: "UserPrompt", handler: "u" }] });
+    const e = engine(f, { config, plugins: { run: () => Promise.reject(new Error(`${win}; also ${join(f.serverData, "hooks", "run", "x")} and C:\\data\\y`)), digest: () => "d" } });
+    await fire(e, "UserPrompt");
+    const detail = (f.notices.map((n) => n.notice)[0] as { hook: { detail: string } }).hook.detail;
+    expect(detail).toBe("<path> is protected (not a place a sandbox profile receives): never granted; also <path> and <path>");
+    // A command hook's stderr (Node's own error names the copy's path in server data).
+    user(f, [hook("crash", "PreCommand", ["--stderr", `cannot load ${join(f.serverData, "hooks", "x.mjs")} now`, "--exit", "3"])]);
+    await fire(engine(f), "PreCommand");
+    const crash = f.notices.map((n) => n.notice).find((n) => (n as { hook?: { id?: string } }).hook?.id === "crash") as { hook: { stderr: string; detail: string } };
+    expect(crash.hook.stderr).toBe("cannot load <path> now");
+    expect(JSON.stringify(f.notices)).not.toContain(f.serverData);
+  });
 });
 
 describe("server.status (Decision 21)", () => {

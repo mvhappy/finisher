@@ -17,7 +17,8 @@
 //   (default `allow`, `block` for `PreMerge`): `block` answers `reason: "timeout" | "failed"`.
 //   A timeout writes a `HOOK_TIMEOUT` notice, any other failure a `failed` notice with the
 //   failure's kind, detail and the start of its stderr (at most 512 bytes, `process.ts`,
-//   control characters stripped: a person reads it in the session). A hook that no longer
+//   control characters stripped: a person reads it in the session), every absolute path in
+//   both replaced by `<path>` (`stripPaths`): no host path reaches a session. A hook that no longer
 //   applies when its process would start (`HookNotRun`, the `applies` re-check) is skipped,
 //   not a failure. An unreadable layer's synthetic hook (Decision 8) blocks with `reason:
 //   "unreadable"`. An event in a project this server does not know fails each command hook
@@ -70,6 +71,7 @@ import { globMatch } from "../agent/glob.ts";
 import type { AuditInput } from "../control/audit.ts";
 import { finError } from "../errors.ts";
 import type { Invoker } from "../plugins/host/rights.ts";
+import { stripPaths } from "../plugins/scrub.ts";
 import type { ConfiguredHook, HookConfig } from "./config.ts";
 import type { HookCredentialPort } from "./credential.ts";
 import { type HookFailure, type HookFailureKind, type HookProcessDeps, type HookRun, HookSlots, isCommandHook, isNotRun, runCommandHook } from "./process.ts";
@@ -471,8 +473,9 @@ class Engine implements HookEngineImpl {
       return;
     }
     counters.failures += 1;
-    const stderr = r.stderr === undefined ? "" : Buffer.from(r.stderr.replace(CONTROL, "")).subarray(0, STDERR_BYTES).toString("utf8").replace(/�$/, "");
-    this.#d.notices?.notice(at, { hook: { ...tag, failed: r.kind, detail: r.detail, ...(stderr === "" ? {} : { stderr }) } });
+    // No host path reaches the session (arch §6 `scrubbed`): every absolute path in the detail and the stderr is `<path>`.
+    const stderr = r.stderr === undefined ? "" : Buffer.from(stripPaths(r.stderr.replace(CONTROL, ""))).subarray(0, STDERR_BYTES).toString("utf8").replace(/�$/, "");
+    this.#d.notices?.notice(at, { hook: { ...tag, failed: r.kind, detail: stripPaths(r.detail), ...(stderr === "" ? {} : { stderr }) } });
   }
 
   /** `hook.block` as the caller's: never the reason (the session's notice holds it); a plugin handler's names its plugin. */

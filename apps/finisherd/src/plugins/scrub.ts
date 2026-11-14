@@ -6,8 +6,8 @@
 import type { FinError } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 
-/** An absolute POSIX path of two or more parts, a drive path or a UNC path inside a text. */
-const PATH_LIKE = /(?:^|[\s"'(=:,])(?:\/[\w.@~+-]+(?:\/[\w.@~+-]*)+|[A-Za-z]:[\\/][^\s"']*|\\\\[\w.$-]+\\)/;
+/** An absolute POSIX path of two or more parts, a drive path, a `\\?\` path or a UNC path inside a text. */
+const PATH_LIKE = /(?:^|[\s"'(=:,])(?:\/[\w.@~+-]+(?:\/[\w.@~+-]*)+|[A-Za-z]:[\\/][^\s"']*|\\\\\?\\[^\s"']*|\\\\[\w.$-]+\\[^\s"']*)/;
 /** Detail keys that hold locations whatever their value looks like. */
 const PATH_KEYS = new Set(["path", "dir", "file", "archive", "registryPath", "folder"]);
 
