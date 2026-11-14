@@ -352,6 +352,21 @@ fn schema_param_lists_the_registry() {
     assert!(comp.iter().all(|p| p["domain"] == "audio"), "{comp:?}");
     let eq = run(&["schema", "param", "--scope", "eq", "--path", "eq.band8"]);
     assert_eq!(eq.json["count"], 4);
+    // Schema 7 (plan 6D Task 4): `fit`, an enum on the pictured kinds, not animatable; the
+    // caption style's `animation`.
+    let fit = run(&["schema", "param", "--scope", "item", "--path", "fit"]);
+    assert_eq!(fit.json["count"], 1);
+    let fit = &fit.json["params"][0];
+    assert_eq!(fit["type"]["values"], json!(["contain", "cover", "none"]));
+    assert_eq!(
+        (fit["animatable"].clone(), fit["default"].clone()),
+        (json!(false), json!("contain"))
+    );
+    let anim = run(&["schema", "param", "--scope", "style", "--path", "animation"]);
+    assert_eq!(
+        anim.json["params"][0]["type"]["values"],
+        json!(["none", "pop", "karaoke", "fade", "slideUp"])
+    );
     let item = run(&["schema", "param", "--scope", "item", "--path", "opacity"]);
     assert!(item.json["params"][0].get("domain").is_none());
     let captions = run(&["schema", "param", "--scope", "caption"]);

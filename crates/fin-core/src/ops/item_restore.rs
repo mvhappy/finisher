@@ -83,6 +83,10 @@ pub(crate) fn apply(
     check_key_lists(&item.common.keyframes, [], !bindings.policy())?;
     item.id = bindings.create(project, &item.id, IdKind::of_item(&item.body), ids)?;
     resolve_body(&mut item.body, bindings)?;
+    // A `$`-bound matte (schema 7): a free string that names no asset is kept as it is.
+    if let Some(m) = &mut item.common.mask {
+        m.matte = bindings.resolve(&m.matte)?;
+    }
     let id = item.id.clone();
     let track = ti.get_mut(project);
     diff.record_item(&track.id, &id, ChangeKind::Added);

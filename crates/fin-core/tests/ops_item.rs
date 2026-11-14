@@ -94,7 +94,7 @@ fn asset_of(kind: AssetKind, id: &str) -> AssetAdd {
     a.kind = kind;
     a.duration = None;
     match kind {
-        AssetKind::Media => {
+        AssetKind::Media | AssetKind::Matte => {
             a.duration = Some(secs(10));
             a.video = Some(fin_core::VideoInfo {
                 width: 2,
@@ -908,6 +908,7 @@ fn asset_add_validates_each_kind() {
         AssetKind::LottieTemplate,
         AssetKind::Font,
         AssetKind::Lut,
+        AssetKind::Matte,
     ] {
         let a = golden(&p, vec![asset_of(kind, "$a").into()]);
         let got = &a.project.assets["a1"];

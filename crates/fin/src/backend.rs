@@ -89,6 +89,11 @@ pub trait Backend {
     fn rebuild(&self) -> Result<(Value, bool), CoreError>;
     /// Probes a media file for `asset add`.
     fn probe(&self, path: &Path) -> Result<Probed, CoreError>;
+    /// Probes a video file as a `matte` asset for `asset add --matte` (`asset.probe {as:
+    /// matte}`, plan 6D Decision 22). Only the server probes mattes.
+    fn probe_matte(&self, _path: &Path) -> Result<Probed, CoreError> {
+        Err(offline_only("probe"))
+    }
     /// Creates a project folder; returns the server's description of it. `idem`: a retry
     /// with the same key returns the project that create made.
     fn create_project(
@@ -307,6 +312,29 @@ impl Online {
         crate::diag::note_project(&opened.project_id);
         Ok(self.project_id.get_or_init(|| opened.project_id).clone())
     }
+
+    /// `asset.probe` of `path`, `as` a kind (`matte`) when given.
+    fn probe_as(&self, path: &Path, as_kind: Option<&str>) -> Result<Probed, CoreError> {
+        let Some(text) = path.to_str() else {
+            return Err(
+                CoreError::new("ASSET_UNREADABLE", "media path is not valid UTF-8")
+                    .with_details(json!({ "path": path.to_string_lossy() }))
+                    .with_fix("rename the file to a UTF-8 name"),
+            );
+        };
+        // `asset.probe` answers without a path: the path is the one fin sent. Protocol 2: the
+        // probe is for this project (a principal with roots probes only inside its folder).
+        let project_id = self.project_ref()?;
+        let mut payload = json!({ "projectId": project_id, "path": text });
+        if let Some(kind) = as_kind {
+            payload["as"] = json!(kind);
+        }
+        let p: Probed = self.call_as("asset.probe", payload)?;
+        Ok(Probed {
+            path: text.to_string(),
+            ..p
+        })
+    }
 }
 
 impl Drop for Online {
@@ -400,24 +428,11 @@ impl Backend for Online {
     }
 
     fn probe(&self, path: &Path) -> Result<Probed, CoreError> {
-        let Some(text) = path.to_str() else {
-            return Err(
-                CoreError::new("ASSET_UNREADABLE", "media path is not valid UTF-8")
-                    .with_details(json!({ "path": path.to_string_lossy() }))
-                    .with_fix("rename the file to a UTF-8 name"),
-            );
-        };
-        // `asset.probe` answers without a path: the path is the one fin sent. Protocol 2: the
-        // probe is for this project (a principal with roots probes only inside its folder).
-        let project_id = self.project_ref()?;
-        let p: Probed = self.call_as(
-            "asset.probe",
-            json!({ "projectId": project_id, "path": text }),
-        )?;
-        Ok(Probed {
-            path: text.to_string(),
-            ..p
-        })
+        self.probe_as(path, None)
+    }
+
+    fn probe_matte(&self, path: &Path) -> Result<Probed, CoreError> {
+        self.probe_as(path, Some("matte"))
     }
 
     fn create_project(

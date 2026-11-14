@@ -86,6 +86,9 @@ pub struct Common {
     pub opacity: f64,
     #[serde(default, skip_serializing_if = "is_default")]
     pub blend: BlendMode,
+    /// How the picture fills the frame (schema 7, plan 6D Decision 21); absent is `contain`.
+    #[serde(default, skip_serializing_if = "Fit::is_contain")]
+    pub fit: Fit,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<Effect>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -114,6 +117,7 @@ impl Default for Common {
             crop: Crop::default(),
             opacity: 1.0,
             blend: BlendMode::Normal,
+            fit: Fit::Contain,
             effects: Vec::new(),
             mask: None,
             audio: None,
@@ -130,6 +134,7 @@ impl Common {
             && self.crop.is_default()
             && is_one(&self.opacity)
             && self.blend == BlendMode::Normal
+            && self.fit.is_contain()
             && self.effects.is_empty()
             && self.mask.is_none()
             && self.audio.is_none()
@@ -231,6 +236,24 @@ pub enum BlendMode {
     Lighten,
 }
 
+/// How a visual item's picture is sized into the frame before its transform (schema 7, plan 6D
+/// Decision 21): `contain` fits it whole (the 4C behaviour), `cover` fills the frame (cropped
+/// by it), `none` shows it at one source pixel per frame pixel; each centred.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum Fit {
+    #[default]
+    Contain,
+    Cover,
+    None,
+}
+
+impl Fit {
+    pub fn is_contain(&self) -> bool {
+        *self == Fit::Contain
+    }
+}
+
 /// One effect of an item (`fx<n>`, addressed as `(item, effect)`); `params` is sparse.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -263,10 +286,12 @@ impl Effect {
     }
 }
 
-/// A matte (an artifact reference) that masks the item.
+/// A matte that masks the item.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Mask {
+    /// A `matte` asset id (schema 7). An older free string that names no asset stays as it is
+    /// and renders `MATTE_MISSING` until relinked (plan 6D Decision 2).
     pub matte: String,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub feather: f64,
@@ -386,15 +411,17 @@ impl Item {
 
     /// Every id the item carries (plan 4C Decision 24), mutably: its own, what its body
     /// names (an asset, a nested timeline, a caption style, the assets its slots name), its
-    /// effects' (with the assets their params name), its link group, and its keyframes' ids
-    /// and the assets their values name. The effect ids in its keyframe paths are reached through
-    /// [`crate::Op::try_for_each_ref`].
+    /// effects' (with the assets their params name), its mask's matte (schema 7: an asset id,
+    /// so `asset.remove` sees a matte in use and a `$`-bound one resolves; plan 6D Decision
+    /// 23), its link group, and its keyframes' ids and the assets their values name. The effect
+    /// ids in its keyframe paths are reached through [`crate::Op::try_for_each_ref`].
     pub fn refs_mut(&mut self) -> Vec<&mut String> {
         let mut out = vec![&mut self.id];
         out.extend(self.body.refs_mut());
         for e in &mut self.common.effects {
             out.extend(e.refs_mut());
         }
+        out.extend(self.common.mask.as_mut().map(|m| &mut m.matte));
         out.extend(self.common.link.as_mut());
         for k in self.common.keyframes.values_mut().flatten() {
             out.push(&mut k.id);
@@ -410,6 +437,7 @@ impl Item {
         for e in &self.common.effects {
             out.extend(e.ids());
         }
+        out.extend(self.common.mask.as_ref().map(|m| m.matte.as_str()));
         out.extend(self.common.link.as_deref());
         for k in self.common.keyframes.values().flatten() {
             out.push(k.id.as_str());

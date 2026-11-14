@@ -22,11 +22,12 @@ pub use asset::{
     MAX_IMAGE_DIMENSION, Rotation, SlotSpec, VideoInfo,
 };
 pub use caption::{
-    Anchor, CaptionBlock, CaptionBox, CaptionPosition, CaptionSource, CaptionStyle, Stroke, Word,
+    Anchor, CaptionAnimation, CaptionBlock, CaptionBox, CaptionPosition, CaptionSource,
+    CaptionStyle, Stroke, Word,
 };
 pub use fonts::{FontFormat, FontPin, FontSource, Fonts, font_key};
 pub use item::{
-    AudioParams, BlendMode, Common, Crop, Effect, Interp, Item, ItemBody, Keyframe, Mask,
+    AudioParams, BlendMode, Common, Crop, Effect, Fit, Interp, Item, ItemBody, Keyframe, Mask,
     ParamValue, Transform,
 };
 pub use timeline::{
@@ -37,8 +38,9 @@ pub use timeline::{
 /// graphic's `sourceIn` and the audio fade offsets (spec §5.13, review #54 and #55). 5:
 /// `VideoInfo` display, rotation and pixel aspect, and `asset.reprobe` (sub-project 6 §6.3). 6:
 /// the audio effect kinds `eq`, `compressor`, `gate` and `deEsser` (sub-project 6 §8.4, plan 6C
-/// Decision 13).
-pub const SCHEMA_VERSION: u32 = 6;
+/// Decision 13). 7: `matte` assets (a mask's matte is an asset id), the `fit` item parameter and
+/// `CaptionStyle.animation` (sub-project 6 §4.4, plan 6D Decision 2).
+pub const SCHEMA_VERSION: u32 = 7;
 
 /// The resolution of a new project's timeline, and of a pre-4C project's (owner decision,
 /// plan 4C Decision 9): vertical 1080×1920.
