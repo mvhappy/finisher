@@ -153,6 +153,9 @@ jobs:
           cargo test -p fin-text --target wasm32-wasip1 --test measure --test corpus_real
           cargo test -p fin-compositor --target wasm32-wasip1 --test reference --test geometry
           cargo test -p fin-audio --features testing --target wasm32-wasip1 --test a0 -- --nocapture
+          # The 6D layer rasters: the caption raster, and the pure `image` and `svg` paths of fin-graphics (never `lottie`).
+          cargo test -p fin-captions --target wasm32-wasip1
+          cargo test -p fin-graphics --no-default-features --features image,svg --target wasm32-wasip1
         env:
           # `--dir .` gives the tests their corpus files (cargo runs them in the package
           # directory); the second `--dir` and the `--env`s give corpus_real the warmed cache.

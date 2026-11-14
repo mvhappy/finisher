@@ -1165,6 +1165,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "fin-captions"
+version = "0.0.0"
+
+[[package]]
 name = "fin-codecs"
 version = "0.0.0"
 dependencies = [
@@ -1266,6 +1270,10 @@ dependencies = [
  "ureq",
  "zip",
 ]
+
+[[package]]
+name = "fin-graphics"
+version = "0.0.0"
 
 [[package]]
 name = "fin-jobhost"
