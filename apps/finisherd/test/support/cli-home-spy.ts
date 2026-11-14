@@ -42,7 +42,7 @@ export function cliHomeSpy(): CliHomeSpy {
       if (typeof v !== "function" || /^[A-Z]/.test(k)) continue;
       const f = v as (...a: unknown[]) => unknown;
       // Keeps `realpathSync.native` and the like (as `native`, an inspection).
-      const wrapped = Object.assign((...args: unknown[]) => (record(k, args), f(...args)), f);
+      const wrapped: ((...args: unknown[]) => unknown) & { native?: unknown } = Object.assign((...args: unknown[]) => (record(k, args), f(...args)), f);
       const native = (f as { native?: unknown }).native;
       if (typeof native === "function") wrapped.native = (...args: unknown[]) => (record("native", args), (native as (...a: unknown[]) => unknown)(...args));
       out[k] = wrapped;

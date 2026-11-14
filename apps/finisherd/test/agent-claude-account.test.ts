@@ -14,7 +14,6 @@
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
-import { fileURLToPath } from "node:url";
 import { type Principal, type ProviderInfo, ruleOf, type Session } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
@@ -38,6 +37,7 @@ import { addAsset, commit, ok, tx } from "./support/ndjson-client.ts";
 import { person } from "./support/person.ts";
 import { forbiddenTouches } from "./support/cli-home-spy.ts";
 import { PEOPLE } from "./support/runtime-doubles.ts";
+import { debugBin } from "./support/debug-bin.ts";
 
 // Every path finisherd's own code hands `node:fs` (first two arguments) and every `cwd` it
 // spawns in, for the CLI-home spy (`finisherd_never_opens_credential_files`).
@@ -47,7 +47,7 @@ vi.mock("node:fs/promises", async (orig) => spy.mockFs(await orig<typeof import(
 vi.mock("node:child_process", async (orig) => spy.mockSpawns(await orig<typeof import("node:child_process")>()));
 
 const WIN = process.platform === "win32";
-const FAKE = fileURLToPath(new URL(`../../../target/debug/fake-claude${WIN ? ".exe" : ""}`, import.meta.url));
+const FAKE = debugBin("fake-claude");
 /** CI (`FIN_REQUIRE_SERVER=1`): a missing fake fails instead of skipping. */
 const REQUIRE_FAKE = process.env.FIN_REQUIRE_SERVER === "1";
 const withFake = test.skipIf(!existsSync(FAKE) && !REQUIRE_FAKE);

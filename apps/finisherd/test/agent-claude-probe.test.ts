@@ -6,7 +6,6 @@
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { FinError } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
@@ -18,9 +17,10 @@ import { CANARY_STYLE, checkInitialize, mcpReply, RENAME_FIX, signInIgnored } fr
 import { type CliLine, decodeLine, encodeControl, encodeUser, type SystemInit } from "../src/agent/claude/protocol.ts";
 import { openHostSandbox, type SessionSandbox, type SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
+import { debugBin } from "./support/debug-bin.ts";
 
 const WIN = process.platform === "win32";
-const FAKE = fileURLToPath(new URL(`../../../target/debug/fake-claude${WIN ? ".exe" : ""}`, import.meta.url));
+const FAKE = debugBin("fake-claude");
 const REQUIRE_FAKE = process.env.FIN_REQUIRE_SERVER === "1";
 const withFake = test.skipIf(!existsSync(FAKE) && !REQUIRE_FAKE);
 
@@ -413,7 +413,7 @@ describe("the probe", () => {
   });
 
   test("flags_hash_covers_argv_settings_and_env", () => {
-    const plan = instancePlan({ binary: "claude", dirs: hostDirs({ env: { TMPDIR: "/fin/agents/host-0/tmp" } }, "linux").dirs, os: "linux", uuid: UUID, resume: false, tools: ["Read"], shell: false, probe: { permissionPath: "stdio" }, model: "default", system: "s", retentionDays: 1, budgetUsd: "0.01", canary: true });
+    const plan = instancePlan({ binary: "claude", dirs: hostDirs({ env: { TMPDIR: "/fin/agents/host-0/tmp" } }, "linux").dirs, os: "linux", uuid: UUID, resume: false, tools: ["Read"], shell: false, probe: { permissionPath: "stdio" }, model: "default", system: "s", budgetUsd: "0.01", canary: true });
     const h = flagsHashOf(plan);
     expect(flagsHashOf({ ...plan, env: Object.fromEntries(Object.entries(plan.env).reverse()) })).toBe(h); // order is not a change
     const [k, v] = Object.entries(plan.env)[0]!;
@@ -518,7 +518,6 @@ describe("the first-turn gate", () => {
         probe: { permissionPath: "stdio" },
         model: "default",
         system: "role",
-        retentionDays: 1,
         budgetUsd: null,
       });
       await writeLaunchFiles(plan);

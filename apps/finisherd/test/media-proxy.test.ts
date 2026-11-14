@@ -27,6 +27,8 @@ import { PROXY540_STAGE, proxy540Stage } from "../src/media/stages.ts";
 import type { StageFile } from "../src/library/api.ts";
 import { closeTestEngines, testEngine, until } from "./support/jobs.ts";
 import { makeAv1Fixture } from "./support/media.ts";
+import { libraryExpect } from "./support/library-expect.ts";
+import { closeCaches, openCache } from "./support/media-caches.ts";
 
 const GPU_REQUIRED = process.env.FIN_REQUIRE_GPU === "1";
 const OWNER = { kind: "local", id: "local" } as const;
@@ -46,6 +48,7 @@ beforeAll(() => {
 afterEach(async () => {
   await closeTestEngines();
   for (const e of engines.splice(0)) await e.close();
+  await closeCaches();
 });
 
 afterAll(() => rmSync(work, { recursive: true, force: true }));
@@ -175,7 +178,7 @@ async function project(serverData: string, fp: string): Promise<Engine> {
 async function setup(fp = "fp-a1", engineOpts: { diagnostics?: () => boolean } = {}) {
   const serverData = realpathSync(mkdtempSync(join(work, "sd-")));
   const engine = await project(serverData, fp);
-  const cache = await MediaCache.open(serverData);
+  const cache = await openCache(serverData);
   let caps: ReturnType<typeof mediaCapabilities> | undefined;
   const projects = {
     onBranch: <A>(projectId: string, branch: string, f: (e: Engine, b: string) => Promise<string>) =>
@@ -311,7 +314,7 @@ function stageFile(probe: unknown): StageFile {
     root: dirname(media),
     rel: { components: [Buffer.from(basename(media)).toString("base64")] },
     display: basename(media),
-    expect: { size: Number(s.size), mtimeNs: s.mtimeNs.toString(), fileId: Buffer.from(new BigUint64Array([s.ino]).buffer).reverse().toString("base64") },
+    expect: libraryExpect(media),
     hydrate: false,
     fp: "fp-lib",
     size: Number(s.size),
@@ -400,6 +403,7 @@ describe("first use", () => {
         },
         wait: () => Effect.die(0),
         get: () => Effect.die(0),
+        failQueued: () => Effect.die(0),
       },
       capabilities: () => Effect.succeed(V1),
       cache: () => undefined,
@@ -441,7 +445,7 @@ const SNAP = {
 };
 
 /** A proxy service over fakes: the submits, the snapshots and probes it made, and the jobs' views. */
-function fakeService(over: { submit?: (n: number) => JobView; capabilities?: ProxyServiceDeps["capabilities"] } = {}) {
+function fakeService(over: { submit?: (n: number) => JobView; capabilities?: ProxyServiceDeps["capabilities"]; cache?: MediaCache; onWait?: (id: string) => void } = {}) {
   const submitted: Array<{ owner: unknown; req: { params: ProxyParams; priority?: string } }> = [];
   const views = new Map<string, JobView>();
   const counts = { snapshots: 0, probes: 0 };
@@ -460,11 +464,17 @@ function fakeService(over: { submit?: (n: number) => JobView; capabilities?: Pro
           views.set(v.id, v);
           return v;
         }),
-      wait: (ids) => Effect.succeed(ids.map((id) => views.get(id)!)),
+      wait: (ids) => Effect.sync(() => ids.map((id) => (over.onWait?.(id), views.get(id)!))),
       get: (id) => Effect.sync(() => views.get(id)!),
+      failQueued: (id, error) =>
+        Effect.sync(() => {
+          const v = views.get(id)!;
+          if (v.state === "queued") views.set(id, { ...v, state: "failed", error: { code: error.code, message: error.message, details: {} } } as JobView);
+          return views.get(id)!;
+        }),
     },
     capabilities: over.capabilities ?? (() => Effect.succeed(V1)),
-    cache: () => undefined,
+    cache: () => over.cache,
     probe: async () => (counts.probes++, JSON.stringify({ media: { video: { codec: "av1" } } })),
   });
   return { proxies, submitted, views, counts };
@@ -597,7 +607,7 @@ describe("the proxy540 stage's isDone", () => {
 
   test("an entry made at an older render or recipe version is not done", async () => {
     const sd = realpathSync(mkdtempSync(join(work, "stale-")));
-    const cache = await MediaCache.open(sd);
+    const cache = await openCache(sd);
     const commit = committer(sd, cache);
     const v = mediaVersions();
     const s = proxy540Stage({ report: () => V1, cache: () => cache });
@@ -615,7 +625,7 @@ describe("the proxy540 stage's isDone", () => {
   // silent proxy made while the audio was unavailable is made again once it decodes.
   test("an entry planned with other audio (or another decoder) is not done", async () => {
     const sd = realpathSync(mkdtempSync(join(work, "audio-")));
-    const cache = await MediaCache.open(sd);
+    const cache = await openCache(sd);
     const commit = committer(sd, cache);
     const v = mediaVersions();
     const s = proxy540Stage({ report: () => V1, cache: () => cache });
@@ -631,5 +641,42 @@ describe("the proxy540 stage's isDone", () => {
   test("a file without a video track throws without its name", () => {
     const s = proxy540Stage({ report: () => V1, cache: () => undefined });
     expect(() => s.params([stageFile({ media: { audio: { codec: "aac" } } })], { library: "l1", pools: {} as never })).toThrow(/^(?!.*clip\.mp4).*$/);
+  });
+});
+
+describe("a request while the first use makes the proxy", () => {
+  test("media.proxy and ensure join a running background job: no job of the caller's", async () => {
+    const key = keyOf("fp-a1", "1080");
+    const held = new Set<string>();
+    const cache = { lookup: async (k: string) => (held.has(k) ? ({ key: k } as unknown) : null), serve: async () => undefined } as unknown as MediaCache;
+    // The background job commits its proxy and succeeds while a request waits for it.
+    const done = (id: string) => (held.add(key), views.set(id, { id, state: "succeeded", result: { items: { "fp-a1": { key } } } } as unknown as JobView));
+    const { proxies, submitted, views } = fakeService({ cache, onWait: done, submit: (n) => ({ id: `j${n}`, state: "running" }) as JobView });
+    await proxies.used("p1", ["a1"]);
+    expect(submitted.map((s) => s.owner)).toEqual([MEDIA_SYSTEM_OWNER]);
+    // A consumer is told the proxy is being made, naming no job (the server's own, which it cannot see).
+    const e = await fail(proxies.ensure(OWNER, { projectId: "p1", asset: "a1" }));
+    expect(e).toMatchObject({ code: "PROXY_UNAVAILABLE", details: { asset: "a1", tier: "1080" } });
+    expect(e.details).not.toHaveProperty("job");
+    expect(e.fix).not.toContain("<job>");
+    expect(await run(proxies.request(OWNER, { projectId: "p1", asset: "a1", tier: "1080", wait: false }))).toEqual({ asset: "a1", tier: "1080", codec: "av1", key, state: "making" });
+    expect(await run(proxies.request(OWNER, { projectId: "p1", asset: "a1", tier: "1080" }))).toEqual({ asset: "a1", tier: "1080", codec: "av1", key, state: "ready", result: { key } });
+    expect(submitted).toHaveLength(1);
+  });
+});
+
+describe("a request while a first-use proxy is still queued", () => {
+  test("takes it over: the caller's job runs at normal priority, for media.proxy and ensure", async () => {
+    const { proxies, submitted, views } = fakeService();
+    await proxies.used("p1", ["a1"]);
+    expect(views.get("j1")!.state).toBe("queued");
+    expect(await fail(proxies.ensure(OWNER, { projectId: "p1", asset: "a1" }))).toMatchObject({ code: "PROXY_UNAVAILABLE", details: { job: "j2" } });
+    expect(views.get("j1")!.state).toBe("failed");
+    expect(submitted.map((s) => [s.owner, s.req.priority])).toEqual([[MEDIA_SYSTEM_OWNER, undefined], [OWNER, "normal"]]);
+
+    const other = fakeService();
+    await other.proxies.used("p1", ["a1"]);
+    expect(await run(other.proxies.request(OWNER, { projectId: "p1", asset: "a1", tier: "1080", wait: false }))).toMatchObject({ state: "making", job: "j2" });
+    expect(other.submitted.map((s) => [s.owner, s.req.priority])).toEqual([[MEDIA_SYSTEM_OWNER, undefined], [OWNER, "normal"]]);
   });
 });

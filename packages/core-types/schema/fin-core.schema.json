@@ -8812,7 +8812,7 @@
       "type": "object"
     },
     "JobMedia": {
-      "description": "The `media` object of `job.done` `kv` 2: what a media job did. `codec`, `backend` and `hw`\ndescribe the decode that served the job (the first source it decoded; `none` when it\ndecoded nothing). Kinds (6B-1 Task 19): `media.look`; `media.proxy` (frames encoded, the\nproxy's size; its encoder is in `render.stats`' `encode` rows); `media.thumbs` (thumbnails or\nsprites made, from the proxy or the original it decoded); `media.probeDeep` (its first frame).",
+      "description": "The `media` object of `job.done` `kv` 2: what a media job did. `codec`, `backend` and `hw`\ndescribe the decode that served the job (the first source it decoded; `none` when it\ndecoded nothing). Kinds (6B-1 Task 19): `media.look`; `media.proxy` (frames encoded, the\nproxy's size; its encoder is in `render.stats`' `encode` rows); `media.thumbs` (thumbnails or\nsprites made, from the proxy or the original it decoded); `media.probeDeep` (its first frame).\nThe audio kinds (6C plan Task 22: `media.pcm`, `media.waveform`, `media.listen`) name the\naudio codec they decoded, with `hw` false, `resolution` `sd` and `frames` samples ÷ 1,024.",
       "properties": {
         "backend": {
           "$ref": "#/$defs/Name"
@@ -10599,6 +10599,14 @@
     "ListenJobStats": {
       "description": "Where the sources were read from.",
       "properties": {
+        "media": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/JobMedia"
+            }
+          ],
+          "description": "The `media` object of the job's `job.done` (6C Task 22): present when diagnostics were on\nat the worker; `finisherd` reads it when the job ends and it holds no path or name."
+        },
         "sourcesDecoded": {
           "description": "Assets decoded from their original (no entry, or one that did not verify).",
           "format": "uint32",
@@ -17416,6 +17424,21 @@
         {
           "const": "encode",
           "description": "An encoder's send and receive calls per frame (6B-1: `media.proxy`).",
+          "type": "string"
+        },
+        {
+          "const": "decodeAudio",
+          "description": "Audio decode and resample into the canonical format (6C).",
+          "type": "string"
+        },
+        {
+          "const": "mix",
+          "description": "The audio mixer: effects, gains, the master bus (6C).",
+          "type": "string"
+        },
+        {
+          "const": "encodeAudio",
+          "description": "Audio encode (6C: Opus proxies, the export encoders).",
           "type": "string"
         }
       ]
