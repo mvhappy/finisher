@@ -954,7 +954,11 @@ fn only_a_missing_or_cloud_only_original_lets_its_proxy_stand_in() {
         let f = &res.frames[0];
         assert_eq!(f.source, LookSource::Original, "{what}");
         assert!(f.notices.is_empty(), "{what}: {:?}", f.notices);
-        assert!(f.proxy_fallbacks.is_empty(), "{what}: {:?}", f.proxy_fallbacks);
+        assert!(
+            f.proxy_fallbacks.is_empty(),
+            "{what}: {:?}",
+            f.proxy_fallbacks
+        );
         assert_eq!(res.skipped[0].code, "ORIGINALS_MISSING", "{what}");
         assert_eq!(res.skipped[0].details["reason"], reason, "{what}");
     };
@@ -968,6 +972,7 @@ fn only_a_missing_or_cloud_only_original_lets_its_proxy_stand_in() {
     }
     mode(0o644).unwrap();
     // Cloud-only: a Nextcloud stub in place of the file. The proxy stands in, with the notice.
+    let expected = fx.expected_frame(at[0]);
     let copy = fx.dir.path().join("elsewhere.mp4");
     std::fs::rename(&fx.av1, &copy).unwrap();
     let stub = format!("{}.nextcloud", fx.av1.display());
@@ -976,7 +981,7 @@ fn only_a_missing_or_cloud_only_original_lets_its_proxy_stand_in() {
     assert!(res.skipped.is_empty(), "{:?}", res.skipped);
     let f = &res.frames[0];
     assert_eq!(f.source, LookSource::Proxy);
-    assert_eq!(frame_id(&pixels[0]), Some(fx.expected_frame(at[0])));
+    assert_eq!(frame_id(&pixels[0]), Some(expected));
     assert_eq!(
         serde_json::to_value(&f.notices).unwrap(),
         offline_notice(&fx.av1_id)

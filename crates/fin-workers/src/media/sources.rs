@@ -9,11 +9,15 @@
 //! source an export (6E) builds never puts a proxy in place of a missing original. A look opts
 //! in to [`LayerReads::ProxyFirst`] (owner answer 4, spec §26.7): the listed `1080` proxy is read
 //! while the original is the file the manifest describes, **stands in** for an original that is
-//! gone (`null` in the manifest, or not at its path, cloud-only or unreadable when the layer asks:
-//! the frame then carries an `originalOffline` notice), and is passed over for an original that
-//! changed (another size, mtime or file id, or now a link): that layer reads the original, which
-//! reports it. Telling these apart opens the original's path once through the no-follow opener
-//! (no decode); a proxy's frames are planned from its `table.bin` alone.
+//! gone (`null` in the manifest, or not found at its path or cloud-only when the layer asks: the
+//! frame then carries an `originalOffline` notice), and is passed over for an original the opener
+//! refuses for any other reason (another size, mtime or file id, now a link, outside `--replay`,
+//! or an I/O error such as EACCES): that layer reads the original, which reports
+//! `ORIGINALS_MISSING` with the opener's own reason. An unreadable original is not "offline": under
+//! Landlock a save by rename, a mode-000 file, an ACL denial or EMFILE all look like `io`, and
+//! drawing a possibly stale proxy over them would hide the fault. Telling these apart opens the
+//! original's path once per frame through the no-follow opener (no decode, no caching); a proxy's
+//! frames are planned from its `table.bin` alone.
 
 use std::time::Instant;
 
@@ -62,7 +66,8 @@ enum Original {
     There,
     /// Not on this machine now: the proxy stands in for it.
     Gone,
-    /// Another file, or one the opener refuses: the original's own path reports it.
+    /// Another file, or one the opener refuses for any reason but not-found or cloud-only (an
+    /// I/O error included): the original's own path reports it, and no proxy is read.
     Changed,
 }
 
@@ -89,15 +94,15 @@ impl<'a> Sources<'a> {
     }
 
     /// Whether `asset`'s original is there, gone or changed (module docs). A manifest with no
-    /// original is gone; otherwise the opener decides: not found, cloud-only and I/O errors are
-    /// gone, anything else (changed facts, a link, a path outside `--replay`) is changed.
+    /// original is gone; otherwise the opener decides: only not found and cloud-only are gone,
+    /// anything else (changed facts, a link, a path outside `--replay`, an I/O error) is changed.
     fn original(&self, asset: &ManifestAsset) -> Original {
         let Some(o) = &asset.original else {
             return Original::Gone;
         };
         match open_original_in(o, self.cache.confined()) {
             Ok(_) => Original::There,
-            Err(r) if matches!(r.reason, "notFound" | "cloudOnly" | "io") => Original::Gone,
+            Err(r) if matches!(r.reason, "notFound" | "cloudOnly") => Original::Gone,
             Err(_) => Original::Changed,
         }
     }
@@ -377,6 +382,8 @@ mod tests {
     }
 
     #[test]
+    // The fixture is made and probed here, not opened as a library file.
+    #[allow(clippy::disallowed_methods)]
     fn an_unreadable_original_is_not_served_from_its_proxy() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();

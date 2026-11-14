@@ -90,9 +90,11 @@ pub enum LayerReads {
     #[default]
     Originals,
     /// Looks and preview: the listed proxy while the original is the file the manifest describes
-    /// or is gone (then the frame carries an `originalOffline` notice); the original when the
-    /// proxy cannot be read, or when the original changed (a proxy is never drawn for a file that
-    /// is not the content it was made from).
+    /// or is gone, which is only not found at its path or cloud-only (then the frame carries an
+    /// `originalOffline` notice); the original when the proxy cannot be read, or when the opener
+    /// refuses the original any other way: changed, a link, outside `--replay`, or an I/O error
+    /// such as EACCES (a proxy is never drawn for a file that may not be the content it was made
+    /// from, nor over a fault that `ORIGINALS_MISSING` must report).
     ProxyFirst,
 }
 
