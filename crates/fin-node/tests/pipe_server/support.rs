@@ -177,17 +177,69 @@ pub fn dacl_sddl(f: &File) -> io::Result<String> {
     result
 }
 
-/// The trustee of each ACE in an SDDL string (`(A;;FA;;;S-1-…)` → `S-1-…`).
-pub fn ace_sids(sddl: &str) -> Vec<String> {
+/// One ACE of an SDDL string: its type (`A`, `D`, …), flags, rights and trustee, the trustee as
+/// `S-1-…` even where SDDL prints an alias (`SY`; `LA` for the built-in Administrator, RID 500,
+/// a CI runner's user).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SddlAce {
+    pub kind: String,
+    pub flags: String,
+    pub rights: String,
+    pub sid: String,
+}
+
+/// The ACEs of an SDDL string, in order.
+pub fn aces(sddl: &str) -> Vec<SddlAce> {
     sddl.split('(')
         .skip(1)
         .filter_map(|ace| {
-            ace.trim_end_matches(')')
-                .split(';')
-                .nth(5)
-                .map(|s| s.trim_end_matches(')').to_string())
+            let f: Vec<&str> = ace.split(')').next()?.split(';').collect();
+            Some(SddlAce {
+                kind: f.first()?.to_string(),
+                flags: f.get(1)?.to_string(),
+                rights: f.get(2)?.to_string(),
+                sid: sid_form(f.get(5)?),
+            })
         })
         .collect()
+}
+
+/// The trustee of each ACE in an SDDL string (`(A;;FA;;;S-1-…)` → `S-1-…`; aliases resolved).
+pub fn ace_sids(sddl: &str) -> Vec<String> {
+    aces(sddl).into_iter().map(|a| a.sid).collect()
+}
+
+/// `S-1-…` for an SDDL trustee (a SID string or an alias such as `SY` or `LA`).
+fn sid_form(trustee: &str) -> String {
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, ConvertStringSidToSidW,
+    };
+    let w: Vec<u16> = trustee.encode_utf16().chain([0]).collect();
+    let mut sid = null_mut();
+    // SAFETY: a NUL-terminated string and a valid out-pointer; the SID is LocalAlloc'ed.
+    if unsafe { ConvertStringSidToSidW(w.as_ptr(), &mut sid) } == 0 {
+        return trustee.to_string();
+    }
+    let mut out: *mut u16 = null_mut();
+    // SAFETY: a valid SID and out-pointer.
+    let ok = unsafe { ConvertSidToStringSidW(sid, &mut out) } != 0;
+    let s = if ok {
+        let mut len = 0;
+        // SAFETY: NUL-terminated.
+        while unsafe { *out.add(len) } != 0 {
+            len += 1;
+        }
+        // SAFETY: `len` u16s were just read.
+        String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(out, len) })
+    } else {
+        trustee.to_string()
+    };
+    // SAFETY: both LocalAlloc'ed by the calls above (a null `out` is ignored).
+    unsafe {
+        LocalFree(sid);
+        LocalFree(out.cast());
+    }
+    s
 }
 
 /// Runs `f` while this thread impersonates this user with the user SID deny-only.
