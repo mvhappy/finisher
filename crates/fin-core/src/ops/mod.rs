@@ -43,6 +43,7 @@ mod caption_set_text;
 mod caption_set_words;
 mod caption_split;
 mod defs;
+mod defs_items;
 mod effect_add;
 mod effect_move;
 mod effect_remove;
