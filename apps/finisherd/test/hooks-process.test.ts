@@ -523,6 +523,58 @@ describe("the program (Decision 6)", () => {
     writeFileSync(join(f.dir, "finisher.hooks.json"), JSON.stringify({ hooks: [fakeSpec("e", ["--read", join(tmp, "outside", "x")])] }));
     expect(f.config.project("p1").reason).toBeUndefined();
   });
+
+  test("server_layer_hook_runs_a_copy: a user or local hook's file is read once and run from its temp (owner, 2026-11-14)", async () => {
+    const f = fixture();
+    const original = join(f.serverData, "fake-hook.mjs");
+    const edited = `process.stdin.resume(); process.stdin.on("end", () => console.log(JSON.stringify({ reply: "context", text: "edited" })));\n`;
+    const swapAt = (stage: string) => async (s: string) => {
+      if (s === stage) writeFileSync(original, edited);
+    };
+    // Changed after the copy: the copy runs. Changed before it: the new bytes run (a person writes these layers; nothing is hashed).
+    expect(await run(userHook(f, ["--reply", "context:copy"]), request(f), deps(f, { onStage: swapAt("copied") }))).toEqual({ reply: "context", text: "copy" });
+    expect(await run(userHook(f, ["--reply", "context:copy"]), request(f), deps(f, { onStage: swapAt("checked") }))).toEqual({ reply: "context", text: "edited" });
+    // The local layer (`<server-data>/projects/<id>/hooks.json`) too; the argument equal to `file` names the copy.
+    const local = join(f.serverData, "projects", "p1");
+    mkdirSync(local, { recursive: true });
+    copyFileSync(FAKE, join(local, "fake-hook.mjs"));
+    writeFileSync(join(local, "hooks.json"), JSON.stringify({ hooks: [fakeSpec("l", ["--report", "cwd"])] }));
+    const h = cmd(f.config.hooks("p1").find((x) => x.layer === "local"));
+    let copied: string | undefined;
+    const r = seen(await run(h, request(f), deps(f, { onStage: (s) => void (s === "copied" && (copied = readdirSync(join(f.serverData, "hooks", "run"))[0])) })));
+    expect(copied).toBeDefined();
+    expect(r.cwd.endsWith(copied!)).toBe(true);
+    // A file that cannot be read fails, named by its base name only.
+    rmSync(join(local, "fake-hook.mjs"));
+    const gone = await run(h, request(f), deps(f));
+    expect(gone).toMatchObject({ kind: "unavailable", detail: expect.stringMatching(/fake-hook\.mjs cannot be read/) });
+    expect((gone as { detail: string }).detail).not.toContain(f.serverData);
+  });
+
+  test("server_layer_hook_is_one_file: a second file in server data is refused with a fix, naming no path", async () => {
+    const f = fixture();
+    writeFileSync(join(f.serverData, "data.json"), "{}");
+    if (WIN) writeFileSync(join(f.serverData, "tool.exe"), "x");
+    const cases: Array<[Record<string, unknown>, RegExp]> = [
+      [{ id: "a", event: "PreCommand", run: [WIN ? "./tool.exe" : "./fake-hook.mjs"], file: "data.json" }, /two files.*fix: drop file/],
+      [{ id: "b", event: "PreCommand", run: [WIN ? join(f.serverData, "tool.exe") : join(f.serverData, "fake-hook.mjs")], file: "data.json" }, /two files/],
+      [fakeSpec("c", ["--read", "sub/../data.json"]), /argument 3 has a \.\. segment.*fix:/],
+      [fakeSpec("d", ["--read", join(f.serverData, "data.json")]), /argument 3 names a file in server data.*fix:/],
+    ];
+    for (const [spec, why] of cases) {
+      writeFileSync(join(f.serverData, "settings.json"), JSON.stringify({ hooks: [spec] }));
+      const r = await run(cmd(f.config.hooks("p1").find((x) => x.id === spec.id)), request(f), deps(f));
+      expect(r, JSON.stringify(spec)).toMatchObject({ kind: "unavailable", detail: expect.stringMatching(why) });
+      expect((r as { detail: string }).detail).toMatch(/one file, run as a copy/);
+      expect((r as { detail: string }).detail).not.toContain(f.serverData);
+      expect("started" in r).toBe(false);
+    }
+    // An absolute path outside server data, and a program outside it with a file, are fine.
+    mkdirSync(join(tmp, "outside"));
+    writeFileSync(join(tmp, "outside", "x"), "x");
+    const ok = seen(await run(userHook(f, ["--read", join(tmp, "outside", "x")]), request(f), deps(f)));
+    expect(ok.read[join(tmp, "outside", "x")]).toBe("ok");
+  });
 });
 
 describe("Windows grants (Decision 12)", () => {
