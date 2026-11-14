@@ -13,7 +13,7 @@ import { finError } from "../errors.ts";
 import type { AclBroker } from "../sandbox/broker.ts";
 import type { SandboxedChild } from "../sandbox/launch.ts";
 import type { SandboxMechanism, SandboxStatus, SandboxWarning } from "../sandbox/status.ts";
-import type { LinkOptions } from "./session-dirs.ts";
+import type { CliHomeRule } from "./cli-home.ts";
 
 export { type ChildExit, LAUNCHER_UNAVAILABLE, REAP_GRACE_MS, type SandboxedChild } from "../sandbox/launch.ts";
 
@@ -35,6 +35,14 @@ export interface SpawnOptions {
    * checked (`assertSpawnEnv`, then `assertSessionEnv` on the merge) before anything starts.
    */
   readonly env?: Readonly<Record<string, string>>;
+  /**
+   * This process is the CLI itself (plan 7D Task 19, spec §8.6.3): set only by the adapters'
+   * CLI spawn and by detection's, never by `shell-tool.ts` or anything Finisher's shell starts.
+   * Its environment gets `finisherd`'s own `HOME`, `SHELL` and home variable (`cliEnv`, checked
+   * in CLI mode) and, under the launcher, its input the grant on the CLI's home (`cli_home`).
+   * A sandbox without a CLI home (the probe's, a built-in harness) refuses it.
+   */
+  readonly cliHome?: true;
 }
 
 export interface SessionSandbox {
@@ -50,6 +58,11 @@ export interface SessionSandbox {
   readonly warning?: SandboxWarning;
   /** `workspace/<sessionId>/`, the session's working directory (a host sandbox's own). */
   readonly workspace: string;
+  /**
+   * The `cliHome` rule of this instance's CLI home (`permissions.ts`, spec §7.4): its roots,
+   * resolved when the sandbox opened. Absent for a harness without one and for the probe.
+   */
+  readonly cliHome?: CliHomeRule;
   spawn(argv: readonly string[], opts: SpawnOptions): Effect.Effect<SandboxedChild, FinError>;
 }
 
@@ -88,8 +101,6 @@ export interface SessionSandboxDeps {
   readonly agentGrants?: typeof sandboxAgentGrants;
   /** A container's SID by name (default: fin-node's `sandboxContainerSid`; tests). */
   readonly containerSid?: (name: string) => string | null;
-  /** The sign-in link call (tests: a Windows host without the symlink privilege). */
-  readonly symlink?: LinkOptions["symlink"];
   /** The open scopes per session owner (default: one per broker). */
   readonly sessionGrants?: SessionGrants;
   /**

@@ -115,7 +115,8 @@ describe("the Codex session environment (Decision 5)", () => {
       else expect(SESSION_SHELLS).toContain(box.env.SHELL);
       const seen = lines((await run(box, printEnv("HOME", "SHELL", "CODEX_HOME"))).stdout);
       expect(seen.HOME).toBe(home);
-      expect(seen.CODEX_HOME).toBe(join(d.serverData, "agents", SESSION_ID, "provider"));
+      // No `CODEX_HOME` for a session's processes (plan 7D Task 19: the app server alone, at spawn).
+      expect(seen.CODEX_HOME).toBe("-");
       if (!WIN) expect(seen.SHELL).toBe(box.env.SHELL);
       // The contract requires both for Codex, as for Claude Code.
       expect(() => assertSessionEnv(box.env, CODEX, { expect: box.env })).not.toThrow();
@@ -132,7 +133,7 @@ describe("the Codex session environment (Decision 5)", () => {
     });
     // Spelled for each platform, whatever the host.
     const linux = sessionEnv({ session: CODEX, server: "tcp:127.0.0.1:4100", projectDir: "/p/P", dirs: sessionDirs("/data/agents", SESSION_ID, "linux"), parent, platform: "linux" });
-    expect([linux.HOME, linux.SHELL, linux.CODEX_HOME]).toEqual([`/data/agents/${SESSION_ID}/tmp/home`, expect.stringMatching(/^\/bin\/(ba)?sh$/), `/data/agents/${SESSION_ID}/provider`]);
+    expect([linux.HOME, linux.SHELL, linux.CODEX_HOME]).toEqual([`/data/agents/${SESSION_ID}/tmp/home`, expect.stringMatching(/^\/bin\/(ba)?sh$/), undefined]);
     expect(() => assertSessionEnv(linux, CODEX, { expect: linux, platform: "linux" })).not.toThrow();
     const win = sessionEnv({ session: CODEX, server: "pipe", projectDir: "C:\\p\\P", dirs: sessionDirs("C:\\data\\agents", SESSION_ID, "win32"), parent: { Path: "C:\\Windows", USERPROFILE: "C:\\Users\\u" }, platform: "win32" });
     expect([win.HOME, win.USERPROFILE, win.SHELL]).toEqual([`C:\\data\\agents\\${SESSION_ID}\\tmp\\home`, `C:\\data\\agents\\${SESSION_ID}\\tmp\\home`, undefined]);
@@ -275,48 +276,51 @@ describe("Codex host sandboxes (Decisions 8, 22)", () => {
     return false;
   };
 
-  test.skipIf(WIN)("detect_host_reads_store_never_writes", async () => {
-    const { d, input } = stubbed();
-    const home = join(d.serverData, "providers", "codex", "home");
-    const store = join(home, "auth.json");
+  test.skipIf(WIN)("detect_host_has_cli_home", async () => {
+    // Plan 7D Task 19 (spec §8.6.3): detection's app server runs on the user's own Codex home
+    // (`finisherd`'s `CODEX_HOME`, else `~/.codex`) with the grant on it; its other processes
+    // have neither, and no link is made in the host directory.
+    const { d: base, input } = stubbed();
+    const codexHome = join(tmp, "codex-home");
+    mkdirSync(codexHome, { recursive: true, mode: 0o700 });
+    const d = { ...base, parent: { ...base.parent, CODEX_HOME: codexHome } };
     await within(openHostSandbox("detect", "codex", d), async (box) => {
       expect((await run(box, ["/bin/sh", "-c", "true"])).code).toBe(0);
-      const i = input();
-      const id = String(i.sessionId);
+      const plain = input();
+      const id = String(plain.sessionId);
       expect(id).toMatch(/^host-[0-9A-Z]{26}$/);
-      // The store, by the link in its own `CODEX_HOME`; never the sign-in home as a whole.
-      expect(i.signInStore).toBe(store);
-      expect(i.signInHome).toBeUndefined();
-      const provider = join(d.serverData, "agents", id, "provider");
-      expect(box.env.CODEX_HOME).toBe(provider);
-      expect(lstatSync(join(provider, "auth.json")).isSymbolicLink()).toBe(true);
-      expect(box.env.HOME).toBe(join(d.serverData, "agents", id, "tmp", "home"));
+      expect(plain.cliHome).toBeUndefined();
+      expect(plain.signInStore).toBeUndefined();
+      expect(box.env.CODEX_HOME).toBeUndefined();
+      expect(readdirSync(join(d.serverData, "agents", id, "provider"))).toEqual([]);
+      const cli = await Effect.runPromise(box.spawn(printEnv("CODEX_HOME", "HOME"), { cwd: box.workspace, stdio: "pipe", cliHome: true }));
+      cli.stdin.end();
+      let out = "";
+      cli.stdout.on("data", (b) => (out += String(b)));
+      await cli.exited;
+      expect(lines(out)).toEqual({ CODEX_HOME: codexHome, HOME: "/home/u" });
+      expect(input().cliHome).toEqual([codexHome]);
       expect(() => assertSessionEnv(box.env, { id, harness: "codex" }, { host: true, expect: box.env })).not.toThrow();
     });
     expect(existsSync(join(d.serverData, "providers"))).toBe(false);
     if (!realLauncher()) return;
     const { status: _s, launcher: _l, ...real } = d;
-    mkdirSync(home, { recursive: true, mode: 0o700 });
-    writeFileSync(store, '{"tokens":{}}');
+    writeFileSync(join(codexHome, "auth.json"), '{"tokens":{}}');
     await within(openHostSandbox("detect", "codex", real), async (box) => {
       expect(box.mode).toBe("launcher");
-      const read = await run(box, ["/bin/sh", "-c", 'cat "$CODEX_HOME/auth.json"']);
-      expect(read.code, read.stderr).toBe(0);
-      expect(read.stdout).toBe('{"tokens":{}}');
-      for (const write of ['echo x > "$CODEX_HOME/auth.json"', `echo x >> '${store}'`]) {
-        expect((await run(box, ["/bin/sh", "-c", write])).code, write).not.toBe(0);
-      }
-      // Its own state is written as Codex writes it.
-      expect((await run(box, ["/bin/sh", "-c", 'echo id > "$CODEX_HOME/installation_id"'])).code).toBe(0);
+      const sh = async (cmd: string, cliHome: boolean) => {
+        const c = await Effect.runPromise(box.spawn(["/bin/sh", "-c", cmd], { cwd: box.workspace, stdio: "pipe", ...(cliHome ? { cliHome: true as const } : {}) }));
+        c.stdin.end();
+        let o = "";
+        c.stdout.on("data", (b) => (o += String(b)));
+        c.stderr.resume();
+        return { code: (await c.exited).code, stdout: o };
+      };
+      // The CLI process reads and rewrites its own home (a token refresh), and keeps its state there.
+      expect(await sh('cat "$CODEX_HOME/auth.json" && echo id > "$CODEX_HOME/installation_id"', true)).toEqual({ code: 0, stdout: '{"tokens":{}}' });
+      // Another process of the same sandbox cannot read it.
+      expect((await sh(`cat '${join(codexHome, "auth.json")}'`, false)).code).not.toBe(0);
     });
-    expect(readFileSync(store, "utf8")).toBe('{"tokens":{}}');
-    // A session's Codex refreshes the store in place: read and write.
-    await within(openSessionSandbox(session(), "codex", { ...real, agentListener: async () => "tcp:127.0.0.1:4100" }), async (box) => {
-      expect(box.mode).toBe("launcher");
-      const w = await run(box, ["/bin/sh", "-c", 'printf "{}" > "$CODEX_HOME/auth.json"']);
-      expect(w.code, w.stderr).toBe(0);
-    });
-    expect(readFileSync(store, "utf8")).toBe("{}");
   });
 
   test.skipIf(WIN)("probe_host_has_no_store", async () => {
@@ -326,21 +330,22 @@ describe("Codex host sandboxes (Decisions 8, 22)", () => {
       const i = input();
       const id = String(i.sessionId);
       expect(i.signInStore).toBeUndefined();
-      expect(i.signInHome).toBeUndefined();
-      // A throwaway `CODEX_HOME` with no link in it.
-      expect(box.env.CODEX_HOME).toBe(join(d.serverData, "agents", id, "provider"));
-      expect(readdirSync(box.env.CODEX_HOME!)).toEqual([]);
+      expect(i.cliHome).toBeUndefined();
+      // No `CODEX_HOME`: the throwaway `HOME`'s `.codex` (plan 7D Task 19), nothing linked.
+      expect(box.env.CODEX_HOME).toBeUndefined();
+      expect(readdirSync(join(d.serverData, "agents", id, "provider"))).toEqual([]);
       expect(() => assertSessionEnv(box.env, { id, harness: "codex" }, { host: true, expect: box.env })).not.toThrow();
     });
     expect(existsSync(join(d.serverData, "providers"))).toBe(false);
     if (!realLauncher()) return;
     const { status: _s, launcher: _l, ...real } = d;
-    const home = join(real.serverData, "providers", "codex", "home");
+    // The user's own Codex home (here `finisherd`'s `CODEX_HOME`) is never the probe's.
+    const home = join(tmp, "codex-home");
     mkdirSync(home, { recursive: true, mode: 0o700 });
     writeFileSync(join(home, "auth.json"), "{}");
-    await within(openHostSandbox("probe", "codex", real), async (box) => {
+    await within(openHostSandbox("probe", "codex", { ...real, parent: { ...real.parent, CODEX_HOME: home } }), async (box) => {
       expect(box.mode).toBe("launcher");
-      expect(existsSync(join(box.env.CODEX_HOME!, "auth.json"))).toBe(false);
+      expect(existsSync(join(box.env.HOME!, ".codex", "auth.json"))).toBe(false);
       expect((await run(box, ["/bin/cat", join(home, "auth.json")])).code).not.toBe(0);
     });
   });

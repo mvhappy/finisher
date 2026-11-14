@@ -32,6 +32,17 @@
 //   A link swapped after the decision (a TOCTOU race) is outside what an unconfined host can stop:
 //   that limit is why Q3a asks for every shell command while the profile is off. A `deny` rule still denies first. Once the profile is enforced the
 //   normal order above applies.
+// - **The CLI's own home** (spec §7.4 as amended 2026-11-14, plan 7D Task 19; the request's
+//   `cliHome`, `cli-home.ts`): the CLI process may read and write its home, so the OS sandbox no
+//   longer stops a CLI file tool there. A file tool (`CLI_HOME_TOOLS`) whose path lies in the
+//   home is denied in every mode, as the managed rule `cliHome` that no allow rule or remembered
+//   allow lifts, right after a `deny` rule. The path's text is checked first (`resolve` against
+//   the workspace, nothing touched), then its target as the kernel would resolve it
+//   (`realTarget`: `lstat`/`realpath` only), against the home's roots as written and as
+//   resolved once per instance; an unresolvable target is denied. Exceptions: reads under
+//   Claude Code's `skills/` and `plugins/`, reads and writes under `projects/<this session's
+//   encoded workspace>/`. Glob's and Grep's absolute `pattern` counts as a path (up to its first
+//   wildcard).
 // - A layer that cannot be read denies (its synthetic `deny **`, `trust.ts`), so a broken file
 //   never opens a tool.
 import { lstatSync, realpathSync } from "node:fs";
@@ -40,6 +51,7 @@ import type { FinError, Harness, Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
 import { canonicalJson } from "./approvals.ts";
+import type { CliHomeRule } from "./cli-home.ts";
 import { globMatch } from "./glob.ts";
 import { type Layer, NOTHING_RESOLVED, type RuleSource, RuleSet } from "./rules.ts";
 
@@ -58,6 +70,12 @@ export function shellToolsOf(harness: Harness): ReadonlySet<string> {
 }
 const CLI_SHELL_TOOLS: Partial<Record<Harness, ReadonlySet<string>>> = { claudeCode: new Set(["Bash"]), codex: new Set(["shell"]) };
 const NO_TOOLS: ReadonlySet<string> = new Set();
+/** The CLI file tools the `cliHome` rule governs (module docs; Codex's `apply_patch` joins in 7E Task 11). */
+export const CLI_HOME_TOOLS: ReadonlySet<string> = new Set(["Read", "Glob", "Grep", "Edit", "Write", "MultiEdit", "NotebookEdit"]);
+/** Of `CLI_HOME_TOOLS`, those that only read. */
+const CLI_HOME_READS: ReadonlySet<string> = new Set(["Read", "Glob", "Grep"]);
+/** The managed rule a CLI file tool in the CLI's home is denied under (module docs). */
+export const CLI_HOME_RULE = "cliHome";
 /** The managed rule a shell command asks under while the `agent` profile is not enforced (module docs). */
 export const UNCONFINED_SHELL_RULE = "sandbox.notEnforced";
 /** The input fields that hold a request's text, in order. */
@@ -76,12 +94,14 @@ export interface ProviderRequest {
   readonly tool: string;
   readonly input: unknown;
   readonly unconfined?: boolean;
+  /** The instance's CLI home (`cli-home.ts`): a file tool's path in it is denied (module docs). */
+  readonly cliHome?: CliHomeRule;
 }
 
 /** A decision and why: the rule and layer that decided, or the mode. */
 export interface Explained {
   readonly decision: "allow" | "deny" | "ask";
-  readonly reason: "rule" | "mode" | "unconfined" | "sandbox" | "size";
+  readonly reason: "rule" | "mode" | "unconfined" | "sandbox" | "size" | "cliHome";
   readonly rule?: string;
   readonly layer?: Layer;
   /** The name the rules decided on (`tool:<Tool>…`), for a card. */
@@ -186,6 +206,38 @@ export function insideWorkspaceReal(workspace: string, path: string, platform: N
   return insideWorkspace(fold(ws), fold(target));
 }
 
+/** `p` is `dir` or inside it, both absolute (case-folded on macOS and Windows). */
+function under(p: string, dir: string, platform: NodeJS.Platform): boolean {
+  const fold = platform === "darwin" || platform === "win32" ? (x: string) => x.toLowerCase() : (x: string) => x;
+  return insideWorkspace(fold(dir), fold(p));
+}
+
+/** The paths a CLI file tool's input names (module docs): its path fields, and Glob's or Grep's absolute `pattern` up to its first wildcard. */
+function toolPaths(tool: string, input: unknown): string[] {
+  const out = PATH_FIELDS.map((k) => field(input, k)).filter((v): v is string => typeof v === "string" && v !== "");
+  const pattern = field(input, "pattern");
+  if ((tool === "Glob" || tool === "Grep") && typeof pattern === "string" && isAbsolute(pattern)) {
+    const cut = pattern.search(/[*?[{]/);
+    out.push(cut < 0 ? pattern : dirname(`${pattern.slice(0, cut)}x`));
+  }
+  return out;
+}
+
+/**
+ * Whether a `CLI_HOME_TOOLS` request reaches the CLI's home outside its exceptions (module docs):
+ * each path by its text, then by its resolved target (an unresolvable one counts as inside).
+ */
+export function inCliHome(rule: CliHomeRule, workspace: string, tool: string, input: unknown, platform: NodeJS.Platform = process.platform): boolean {
+  const allowed = CLI_HOME_READS.has(tool) ? [...rule.read, ...rule.readWrite] : rule.readWrite;
+  const blocked = (p: string) => rule.roots.some((r) => under(p, r, platform)) && !allowed.some((a) => under(p, a, platform));
+  for (const p of toolPaths(tool, input)) {
+    if (blocked(resolve(workspace, p))) return true;
+    const real = realTarget(workspace, p);
+    if (real === null || blocked(real)) return true;
+  }
+  return false;
+}
+
 export interface PermissionsDeps {
   readonly rules: RuleSource;
   /** The OS whose file system the paths are on (case folding); default this process's. */
@@ -212,6 +264,11 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       const o = new RuleSet(big ? naming(layered.rules, req.tool) : layered.rules).decide(names, s, NOTHING_RESOLVED);
       const command = o.command ?? names[0]!;
       if (o.effect === "deny") return { decision: "deny", reason: "rule", rule: o.rule.id, layer: o.layer, command } satisfies Explained;
+      if (req.cliHome !== undefined && CLI_HOME_TOOLS.has(req.tool)) {
+        const dir = d.dirOf(s.projectId);
+        const ws = dir === undefined ? parse(process.cwd()).root : join(dir, "workspace", s.id);
+        if (inCliHome(req.cliHome, ws, req.tool, req.input, d.platform)) return { decision: "deny", reason: "cliHome", rule: CLI_HOME_RULE, layer: "managed", command } satisfies Explained;
+      }
       // A textual check (7C's sandbox is the real bound): it does not resolve symlinks inside the
       // workspace (a link there to a file outside passes), and compares paths with the case they
       // are given (on a case-insensitive file system `Workspace/S1` names the same folder and is

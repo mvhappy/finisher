@@ -1,0 +1,225 @@
+// The CLI's own home (plan 7D Task 19, spec §8.6, §7.4): how `finisherd` resolves it from its own
+// environment as the plain CLI would (`cliEnv`, `resolveCliHome`), where no grant can be written
+// (Windows, owner question O10; `~/.claude.json` off Windows, O5), the `cliHome` permission rule
+// (a CLI file tool's path in the home is denied in every mode, textually and resolved, with
+// Claude Code's exceptions) and the file-tool backstop (a file tool that completes without an
+// approval Finisher answered stops the instance). Every home here is under the test's temp root.
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Rule, Session } from "@finisher/contracts";
+import { sandboxStatus } from "@finisher/fin-node";
+import { Effect, Exit, Scope } from "effect";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { LineMapper } from "../src/agent/claude/map.ts";
+import { claudePermissions } from "../src/agent/claude/permissions.ts";
+import { type CliLine, decodeLine } from "../src/agent/claude/protocol.ts";
+import { cliEnv, cliHomeHarness, cliHomeRule, encodeProjectPath, resolveCliHome } from "../src/agent/cli-home.ts";
+import { CLI_HOME_RULE, providerPermissions } from "../src/agent/permissions.ts";
+import type { RuleSource } from "../src/agent/rules.ts";
+import { openSessionSandbox, type SessionSandboxDeps } from "../src/agent/sandbox.ts";
+import type { SandboxStatus } from "../src/sandbox/status.ts";
+
+const WIN = process.platform === "win32";
+let tmp: string;
+beforeEach(() => {
+  tmp = realpathSync(mkdtempSync(join(tmpdir(), "agent-cli-home-")));
+});
+afterEach(() => {
+  rmSync(tmp, { recursive: true, force: true });
+});
+
+describe("which home, and how it is resolved (spec §8.6.1)", () => {
+  test("cli_env_resolves_home_like_plain_cli", async () => {
+    const parent = { HOME: "/home/u", SHELL: "/usr/bin/zsh", PATH: "/usr/bin", CODEX_HOME: "/srv/codex" };
+    // The CLI process: `finisherd`'s `HOME` and `SHELL`; the home variable only when it has one.
+    expect(cliEnv("claudeCode", "linux", parent)).toEqual({ HOME: "/home/u", SHELL: "/usr/bin/zsh" });
+    expect(cliEnv("claudeCode", "linux", { ...parent, CLAUDE_CONFIG_DIR: "/srv/claude" })).toEqual({ HOME: "/home/u", SHELL: "/usr/bin/zsh", CLAUDE_CONFIG_DIR: "/srv/claude" });
+    expect(cliEnv("codex", "linux", parent)).toEqual({ HOME: "/home/u", SHELL: "/usr/bin/zsh", CODEX_HOME: "/srv/codex" });
+    expect(cliEnv("codex", "darwin", { HOME: "/Users/u" })).toEqual({ HOME: "/Users/u" });
+    // Windows: `USERPROFILE` too, no `SHELL`.
+    expect(cliEnv("claudeCode", "win32", { USERPROFILE: "C:\\Users\\u", SHELL: "x" })).toEqual({ HOME: "C:\\Users\\u", USERPROFILE: "C:\\Users\\u" });
+    // An empty variable is unset, as for the CLI.
+    expect(cliEnv("claudeCode", "linux", { ...parent, CLAUDE_CONFIG_DIR: "" })).not.toHaveProperty("CLAUDE_CONFIG_DIR");
+
+    // The home itself: `~/.claude` with `~/.claude.json`, or the variable's directory alone.
+    const home = join(tmp, "u");
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    const plain = await resolveCliHome("claudeCode", "linux", { HOME: home });
+    expect(plain).toMatchObject({ dir: join(home, ".claude"), roots: [join(home, ".claude"), join(home, ".claude.json")], unconfinable: "O5" });
+    expect(plain!.grant).toEqual([join(home, ".claude"), join(home, ".claude.json"), join(home, ".cache", "claude-cli-nodejs"), join(home, ".local", "state", "claude")]);
+    const cfg = join(tmp, "cfg");
+    mkdirSync(cfg);
+    const moved = await resolveCliHome("claudeCode", "linux", { HOME: home, CLAUDE_CONFIG_DIR: cfg });
+    expect(moved).toMatchObject({ dir: cfg, roots: [cfg] });
+    expect(moved!.unconfinable).toBeUndefined();
+    // Resolved once (a link to the home resolves to it); a missing one stays as written.
+    const link = join(tmp, "link");
+    symlinkSync(cfg, link);
+    expect((await resolveCliHome("claudeCode", "linux", { HOME: home, CLAUDE_CONFIG_DIR: link }))!.real).toEqual([cfg]);
+    expect((await resolveCliHome("codex", "linux", { HOME: join(tmp, "nobody") }))!.real).toEqual([join(tmp, "nobody", ".codex")]);
+    expect((await resolveCliHome("codex", "linux", { HOME: home, CODEX_HOME: cfg }))!.roots).toEqual([cfg]);
+    // Windows: never granted until O10, for both CLIs.
+    expect((await resolveCliHome("claudeCode", "win32", { USERPROFILE: "C:\\Users\\u", CLAUDE_CONFIG_DIR: "C:\\cfg" }, async (p) => p))!.unconfinable).toBe("O10");
+    expect((await resolveCliHome("codex", "win32", { USERPROFILE: "C:\\Users\\u" }, async (p) => p))!.unconfinable).toBe("O10");
+    // The built-in agent has no home; the fake one only in a test-hooks build with `FIN_FAKE_HOME`.
+    expect(await resolveCliHome("builtin", "linux", { HOME: home })).toBeUndefined();
+    expect(cliHomeHarness("fake", { FIN_FAKE_HOME: cfg }, false)).toBe(false);
+    expect(cliHomeHarness("fake", { FIN_FAKE_HOME: cfg }, true)).toBe(true);
+    expect(cliHomeHarness("fake", {}, true)).toBe(false);
+  });
+
+  test.skipIf(WIN)("windows_has_no_cli_home_grant", async () => {
+    // Owner question O10 (spec §8.6.3): on Windows the grant would have the ACL broker rewrite
+    // the DACL of every object in the home. Stubbed Windows, the profile enforced: the sandbox
+    // opens `direct` with the warning, and the broker is handed no grant at all (so none under
+    // the home); the policy refuses a Windows input with `cliHome` (Rust:
+    // `nothing_else_of_server_data_or_home_is_granted`, `cli_home_inputs_are_checked`).
+    const grants: unknown[] = [];
+    const data = join(tmp, "data");
+    const project = join(tmp, "P");
+    mkdirSync(data, { recursive: true, mode: 0o700 });
+    mkdirSync(project, { recursive: true });
+    mkdirSync(join(tmp, "hosts"));
+    const enforced = (): SandboxStatus => ({ ...sandboxStatus(), os: "windows", agent: { kind: "enforced", detail: "stub" } });
+    for (const harness of ["claudeCode", "codex"] as const) {
+      const deps: SessionSandboxDeps = {
+        serverData: data,
+        projectDirOf: () => project,
+        finPath: "/bin/sh",
+        localEndpoint: "\\\\.\\pipe\\finisher-test",
+        status: enforced,
+        platform: "win32",
+        parent: { USERPROFILE: join(tmp, "winhome"), Path: "C:\\Windows" },
+        acl: { active: true, grant: async (g) => void grants.push(g), revoke: async () => 0, sweep: async () => 0 },
+        agentGrants: (input) => (grants.push(input), []),
+        allowPipe: () => undefined,
+        containerSid: () => "S-1-15-2-1",
+        hostRoot: join(tmp, "hosts"),
+      };
+      const s = { id: "01S0000000000000000000000A", projectId: "P1", harness, mode: "draft" } as unknown as Session;
+      const scope = await Effect.runPromise(Scope.make());
+      try {
+        const box = await Effect.runPromise(Scope.provide(scope)(openSessionSandbox(s, harness, deps)));
+        expect(box.mode, harness).toBe("direct");
+        expect(box.status.kind).not.toBe("enforced");
+        expect(box.warning).toMatchObject({ code: "SANDBOX_DISABLED", details: { cliHome: "notGranted", question: "O10" } });
+        // The rule still applies: Finisher's permission checks are what stands there.
+        expect(box.cliHome?.roots.length).toBeGreaterThan(0);
+      } finally {
+        await Effect.runPromise(Scope.close(scope, Exit.void));
+      }
+    }
+    expect(grants).toEqual([]);
+  });
+});
+
+describe("the cliHome rule (spec §7.4)", () => {
+  const source = (rules: Rule[]): RuleSource => ({ layers: () => ({ rules, projects: new Map() }) });
+  const allowAll: Rule = { id: "r1", effect: "allow", command: "tool:*", layer: "local", source: "test", createdAt: 0 };
+  const session = (mode: Session["mode"]) => ({ id: "S1", projectId: "P1", mode, role: "editor", provider: "claudeCode" }) as unknown as Session;
+
+  async function world() {
+    const home = join(tmp, "home", ".claude");
+    const project = join(tmp, "P");
+    const ws = join(project, "workspace", "S1");
+    mkdirSync(join(home, "skills", "x"), { recursive: true });
+    mkdirSync(join(home, "projects", encodeProjectPath(ws)), { recursive: true });
+    mkdirSync(join(home, "projects", encodeProjectPath(join(project, "workspace", "S2"))), { recursive: true });
+    mkdirSync(ws, { recursive: true });
+    writeFileSync(join(home, ".credentials.json"), "{}");
+    symlinkSync(home, join(ws, "into-home"));
+    // A link inside the home that leads out of it: its text is in the home, its target not.
+    mkdirSync(join(tmp, "elsewhere"));
+    symlinkSync(join(tmp, "elsewhere"), join(home, "out"));
+    const h = (await resolveCliHome("claudeCode", "linux", { HOME: join(tmp, "home") }))!;
+    const rule = cliHomeRule(h, ws, "linux");
+    const perms = providerPermissions({ rules: source([allowAll]), dirOf: () => project, platform: "linux" });
+    const decide = (mode: Session["mode"], tool: string, input: unknown, unconfined = false) =>
+      Effect.runPromise(perms.explain(session(mode), { tool, input, cliHome: rule, ...(unconfined ? { unconfined } : {}) }));
+    return { home, ws, project, rule, decide };
+  }
+
+  test.skipIf(WIN)("cli_home_paths_denied_every_mode", async () => {
+    const { home, ws, project, decide } = await world();
+    const denied = { decision: "deny", reason: "cliHome", rule: CLI_HOME_RULE, layer: "managed" };
+    for (const mode of ["plan", "draft", "auto"] as const) {
+      for (const unconfined of [false, true]) {
+        // Directly, by the text, and through a link in the workspace, by the resolved target;
+        // an allow-everything rule does not lift it.
+        for (const [tool, input] of [
+          ["Read", { file_path: join(home, ".credentials.json") }],
+          ["Read", { file_path: "into-home/.credentials.json" }],
+          ["Edit", { file_path: join(home, "settings.json"), old_string: "a", new_string: "b" }],
+          ["Write", { file_path: "into-home/settings.json", content: "{}" }],
+          ["Write", { file_path: join(tmp, "home", ".claude.json"), content: "{}" }],
+          ["NotebookEdit", { notebook_path: join(home, "n.ipynb") }],
+          ["Glob", { pattern: `${home}/**` }],
+          ["Grep", { pattern: "token", path: home }],
+          ["Write", { file_path: join(home, "skills", "x", "SKILL.md"), content: "x" }],
+          ["Read", { file_path: join(home, "projects", encodeProjectPath(join(project, "workspace", "S2")), "t.jsonl") }],
+          ["Read", { file_path: `${join(ws, "..", "..", "..", "home", ".claude")}/.credentials.json` }],
+          // Denied by the text before any resolution (its target lies outside the home).
+          ["Write", { file_path: join(home, "out", "planted.json"), content: "{}" }],
+        ] as const) {
+          expect(await decide(mode, tool, input, unconfined), `${mode} ${tool} ${JSON.stringify(input)}`).toMatchObject(denied);
+        }
+        // The exceptions: reads of the user's skills and plugins, reads and writes of this
+        // session's own `projects/<encoded workspace>/` (saved tool results, auto memory).
+        for (const [tool, input] of [
+          ["Read", { file_path: join(home, "skills", "x", "SKILL.md") }],
+          ["Glob", { pattern: `${home}/plugins/**` }],
+          ["Read", { file_path: join(home, "projects", encodeProjectPath(ws), "tool-results", "x") }],
+        ] as const) {
+          expect((await decide(mode, tool, input, unconfined)).reason, `${mode} ${tool}`).not.toBe("cliHome");
+        }
+        if (mode !== "plan" && !unconfined) {
+          expect((await decide(mode, "Write", { file_path: join(home, "projects", encodeProjectPath(ws), "memory", "MEMORY.md"), content: "x" })).decision).toBe("allow");
+        }
+      }
+    }
+    // A file tool outside the home is not this rule's; neither is a tool that is not a file tool.
+    expect((await decide("draft", "Read", { file_path: join(ws, "a.txt") })).decision).toBe("allow");
+    expect((await decide("draft", "WebFetch", { url: `file://${home}/.credentials.json` })).reason).not.toBe("cliHome");
+    // An unresolvable target (a dangling link) is denied, failing closed.
+    symlinkSync(join(tmp, "nowhere", "x"), join(ws, "dangling"));
+    expect(await decide("draft", "Read", { file_path: "dangling/y" })).toMatchObject({ decision: "deny", reason: "cliHome" });
+  });
+
+  test("encoded_workspace_as_the_cli_names_it", () => {
+    // Verified on 2.1.321 (Task 19 Step 0): every character but `[A-Za-z0-9]` becomes `-`.
+    expect(encodeProjectPath("/home/olhapi/wt-sp7e2/A/project/workspace/01J0")).toBe("-home-olhapi-wt-sp7e2-A-project-workspace-01J0");
+    expect(encodeProjectPath("/a.b_c d")).toBe("-a-b-c-d");
+  });
+});
+
+describe("the backstop (spec §7.4, owner question O3)", () => {
+  const line = (o: unknown): CliLine => decodeLine(JSON.stringify(o)) as CliLine;
+  const use = (id: string, name: string) => line({ type: "assistant", session_id: "s", parent_tool_use_id: null, message: { id: "m", model: "claude-opus-5-5", role: "assistant", content: [{ type: "tool_use", id, name, input: { file_path: "a" } }] } });
+  const result = (id: string, isError = false) => line({ type: "user", session_id: "s", parent_tool_use_id: null, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "ok", is_error: isError }] } });
+
+  test("file_tool_without_answered_approval_kills_instance (the mapper's half)", () => {
+    // `session.ts` stops the instance (`notice {unapprovedTool}`, group killed, turn failed) when
+    // `unapproved` names a call: tested end to end in `agent-claude-session.test.ts`.
+    const port = claudePermissions();
+    const m = new LineMapper(undefined, { asked: () => false, approved: (id) => port.approved?.(id) === true, turnEnded: () => undefined });
+    m.map(use("t1", "Edit"));
+    expect(m.unapproved(result("t1"))).toEqual({ tool: "Edit", toolUseId: "t1" });
+    // A refusal is no completion.
+    expect(m.unapproved(result("t1", true))).toBeNull();
+    // Not a file tool: not the backstop's.
+    m.map(use("t2", "WebFetch"));
+    expect(m.unapproved(result("t2"))).toBeNull();
+    // An approval Finisher answered (allow) lets it complete.
+    m.map(use("t3", "Write"));
+    port.request("r3", { subtype: "can_use_tool", tool_name: "Write", input: { file_path: "a" }, tool_use_id: "t3" } as never);
+    const [ev] = port.request("r4", { subtype: "can_use_tool", tool_name: "Read", input: { file_path: "a" }, tool_use_id: "t4" } as never).events ?? [];
+    void ev;
+    port.respond("r3#1", { kind: "approval", allow: true });
+    expect(m.unapproved(result("t3"))).toBeNull();
+    // A denied one does not.
+    m.map(use("t4", "Read"));
+    port.respond("r4#2", { kind: "approval", allow: false });
+    expect(m.unapproved(result("t4"))).toEqual({ tool: "Read", toolUseId: "t4" });
+  });
+});

@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
@@ -26,6 +27,11 @@ export default defineConfig({
       ...(shortTmp ? { TMPDIR: "/tmp" } : {}),
       // Servers under test keep their secrets in files, never in the OS keychain (5B Decision 4).
       FIN_SECRETS: "file",
+      // Agent CLIs run on the CLI's own home (plan 7D Task 19): a test never reaches the user's
+      // real `~/.claude`, `~/.claude.json` or `~/.codex`. A test that signs a CLI in names its own
+      // temporary home (`test/support/claude-sign-in.ts`).
+      CLAUDE_CONFIG_DIR: join(tmpdir(), "fin-test-no-claude-home"),
+      CODEX_HOME: join(tmpdir(), "fin-test-no-codex-home"),
     },
   },
 });

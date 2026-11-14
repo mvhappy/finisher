@@ -40,6 +40,7 @@ import { Effect, Exit } from "effect";
 import type { RuntimeAnswer } from "./adapter.ts";
 import type { Clock } from "./clock.ts";
 import { argsHash, type AgentApprovals, requestArgs, subjectOf } from "./approvals.ts";
+import type { CliHomeRule } from "./cli-home.ts";
 import type { ProviderPermissions } from "./permissions.ts";
 
 export type RequestEvent = Extract<ProviderEvent, { type: "request" }>;
@@ -55,6 +56,8 @@ export interface RequestContext {
   readonly log: (message: string, details: Record<string, unknown>) => void;
   /** The session's sandbox does not enforce the `agent` profile (`permissions.ts`, owner Q3a). */
   readonly unconfined?: boolean;
+  /** The instance's CLI home (`permissions.ts`'s `cliHome` rule, plan 7D Task 19). */
+  readonly cliHome?: CliHomeRule | undefined;
   /** The Finisher call the request asks about (`request.providerId`'s), when announced. */
   readonly callId?: string | undefined;
 }
@@ -92,6 +95,8 @@ export function denyMessage(why: { readonly reason: string; readonly rule?: stri
       return "This session is in plan mode: Finisher refuses a write outside the session's workspace.";
     case "unconfined":
       return "The agent sandbox is not enforced on this host: Finisher refuses a write outside the session's workspace.";
+    case "cliHome":
+      return "Finisher refuses a file tool on the CLI's own configuration and sign-in folder. Do not retry it.";
     case "expired":
       return "No one answered this request in time: it is denied.";
     case "user":
@@ -183,7 +188,7 @@ export class ProviderRequests {
       const err = await ctx.respond(allow ? { kind: "approval", allow, ...callOf(ctx) } : { kind: "approval", allow, message: denyMessage(node) });
       if (err) ctx.log("agent runtime: the provider refused an answer", { code: err.code });
     };
-    const decided = await run(this.#d.permissions.explain(ctx.session, { tool, input, ...(ctx.unconfined === true ? { unconfined: true } : {}) }));
+    const decided = await run(this.#d.permissions.explain(ctx.session, { tool, input, ...(ctx.unconfined === true ? { unconfined: true } : {}), ...(ctx.cliHome === undefined ? {} : { cliHome: ctx.cliHome }) }));
     if (Exit.isFailure(decided)) return answer(false, { reason: "rulesUnreadable" });
     const x = decided.value;
     const why = { reason: x.reason, ...(x.rule === undefined ? {} : { rule: x.rule }), ...(x.layer === undefined ? {} : { layer: x.layer }) };

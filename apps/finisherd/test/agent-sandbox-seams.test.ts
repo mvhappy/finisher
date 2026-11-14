@@ -1,8 +1,9 @@
 // The sandbox seams 7D needs (plan 7D Task 3b): a process's own environment on top of the
 // session's (`SpawnOptions.env`, held to `assertSessionEnv` with the harness's names), and the
 // host sandbox (`openHostSandbox`) that starts a CLI with no session for detection and the
-// probe: no project, no credential, no sign-in store, a throwaway directory removed at close,
-// and the same mode rules as a session. `sandbox.ts` stays the only module that starts one.
+// probe: no project, no credential, a throwaway directory removed at close, the CLI's own home
+// for detection's CLI process only (plan 7D Task 19), and the same mode rules as a session.
+// `sandbox.ts` stays the only module that starts one.
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
@@ -44,7 +45,12 @@ const withAgent = (agent: SandboxStatus["agent"]): (() => SandboxStatus) => () =
 const NOT_READY = withAgent({ kind: "disabled", reason: "profileNotReady" });
 const ENFORCED_STUB = withAgent({ kind: "enforced", detail: "stub" });
 const SESSION_ID = "01S0000000000000000000000A";
-const parent = WIN ? { Path: process.env.Path ?? process.env.PATH ?? "", SystemRoot: process.env.SystemRoot ?? "C:\\Windows" } : { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: "/home/u", LANG: "C.UTF-8" };
+/** The CLI's own home `finisherd` names in these tests (`CLAUDE_CONFIG_DIR`, plan 7D Task 19). */
+const cliHome = () => join(tmp, "claude-home");
+const parent = () =>
+  WIN
+    ? { Path: process.env.Path ?? process.env.PATH ?? "", SystemRoot: process.env.SystemRoot ?? "C:\\Windows", CLAUDE_CONFIG_DIR: cliHome() }
+    : { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: "/home/u", LANG: "C.UTF-8", CLAUDE_CONFIG_DIR: cliHome() };
 
 function deps(over: Partial<SessionSandboxDeps> = {}): SessionSandboxDeps {
   const data = join(tmp, "data");
@@ -52,7 +58,8 @@ function deps(over: Partial<SessionSandboxDeps> = {}): SessionSandboxDeps {
   mkdirSync(data, { recursive: true, mode: 0o700 });
   mkdirSync(project, { recursive: true });
   mkdirSync(join(tmp, "hosts"), { recursive: true });
-  return { serverData: data, projectDirOf: () => project, finPath: "/bin/sh", localEndpoint: join(data, "run", "fin.sock"), status: NOT_READY, killGraceMs: 2000, parent, hostRoot: join(tmp, "hosts"), ...over };
+  mkdirSync(cliHome(), { recursive: true, mode: 0o700 });
+  return { serverData: data, projectDirOf: () => project, finPath: "/bin/sh", localEndpoint: join(data, "run", "fin.sock"), status: NOT_READY, killGraceMs: 2000, parent: parent(), hostRoot: join(tmp, "hosts"), ...over };
 }
 
 /** Runs `f` with a sandbox opened in its own scope, which is closed after. */
@@ -85,8 +92,8 @@ async function collect(child: SandboxedChild) {
 }
 
 /** The refusal of `box.spawn(argv, {env})`: its code and details. */
-async function refusal(box: SessionSandbox, argv: readonly string[], env: Record<string, string>) {
-  const exit = await Effect.runPromiseExit(box.spawn(argv, { cwd: box.workspace, stdio: "pipe", env }));
+async function refusal(box: SessionSandbox, argv: readonly string[], env: Record<string, string> | undefined, cliHome = false) {
+  const exit = await Effect.runPromiseExit(box.spawn(argv, { cwd: box.workspace, stdio: "pipe", ...(env === undefined ? {} : { env }), ...(cliHome ? { cliHome: true as const } : {}) }));
   expect(Exit.isFailure(exit), JSON.stringify(env)).toBe(true);
   const s = JSON.stringify(Exit.isFailure(exit) ? exit.cause : null);
   return { code: /"code":"([A-Z_]+)"/.exec(s)?.[1], name: /"name":"([^"]+)"/.exec(s)?.[1], reason: /"reason":"([^"]+)"/.exec(s)?.[1] };
@@ -99,16 +106,8 @@ const lines = (s: string) => Object.fromEntries(s.trim().split(/\r?\n/).map((l) 
 describe("a process's own environment (SpawnOptions.env)", () => {
   test("spawn_env_merged_and_checked", async () => {
     // The harness's names: Claude Code's switches (plan 7D Decision 5) and `FIN_CALL`; nothing else.
-    expect(harnessExtra("claudeCode")).toEqual([
-      "CLAUDE_CODE_TMPDIR",
-      "DISABLE_AUTOUPDATER",
-      "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
-      "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
-      "CLAUDE_CODE_DISABLE_CLAUDE_MDS",
-      "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
-      "BASH_DEFAULT_TIMEOUT_MS",
-      "FIN_CALL",
-    ]);
+    // Plan 7D Task 19: telemetry, auto memory, `CLAUDE.md` and Bash's timeout are gone.
+    expect(harnessExtra("claudeCode")).toEqual(["CLAUDE_CODE_TMPDIR", "DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "FIN_CALL"]);
     // Codex: `NO_COLOR` too (plan 7E Decision 5, `agent-codex-seams.test.ts`).
     expect(harnessExtra("codex")).toEqual(["NO_COLOR", "FIN_CALL"]);
     expect(harnessExtra("fake")).toEqual(["FIN_CALL"]);
@@ -122,12 +121,12 @@ describe("a process's own environment (SpawnOptions.env)", () => {
     const d = deps();
     await within(openSessionSandbox(session("claudeCode"), "claudeCode", d), async (box) => {
       const tmpDir = box.env.TMPDIR!;
-      const add = { CLAUDE_CODE_TMPDIR: tmpDir, DISABLE_AUTOUPDATER: "1", BASH_DEFAULT_TIMEOUT_MS: "120000" };
-      const r = await run(box, printEnv("CLAUDE_CODE_TMPDIR", "DISABLE_AUTOUPDATER", "BASH_DEFAULT_TIMEOUT_MS", "FIN_SESSION", "FIN_PROJECT_DIR", "CLAUDE_CONFIG_DIR"), add);
+      const add = { CLAUDE_CODE_TMPDIR: tmpDir, DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" };
+      const r = await run(box, printEnv("CLAUDE_CODE_TMPDIR", "DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "FIN_SESSION", "FIN_PROJECT_DIR", "CLAUDE_CONFIG_DIR"), add);
       expect(r.code, r.stderr).toBe(0);
       const seen = lines(r.stdout);
-      // Merged over the session's: both are there.
-      expect(seen).toMatchObject({ CLAUDE_CODE_TMPDIR: tmpDir, DISABLE_AUTOUPDATER: "1", BASH_DEFAULT_TIMEOUT_MS: "120000", FIN_SESSION: SESSION_ID, FIN_PROJECT_DIR: box.env.FIN_PROJECT_DIR, CLAUDE_CONFIG_DIR: box.env.CLAUDE_CONFIG_DIR });
+      // Merged over the session's: both are there; no home variable (the CLI process alone gets one).
+      expect(seen).toMatchObject({ CLAUDE_CODE_TMPDIR: tmpDir, DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1", FIN_SESSION: SESSION_ID, FIN_PROJECT_DIR: box.env.FIN_PROJECT_DIR, CLAUDE_CONFIG_DIR: "-" });
       // The sandbox's own environment is not changed by a process's.
       expect(box.env.DISABLE_AUTOUPDATER).toBeUndefined();
       // A name outside the harness's list, or a secret, is refused before anything starts.
@@ -137,6 +136,11 @@ describe("a process's own environment (SpawnOptions.env)", () => {
         [{ PATH: "/tmp/planted" }, "a variable outside the harness's"],
         [{ CLAUDE_CODE_GIT_BASH_PATH: "C:\\git\\bash.exe" }, "a variable outside the harness's"],
         [{ CLAUDE_CODE_ENTRYPOINT: "sdk-ts" }, "a variable outside the harness's"],
+        // The CLI's home and the removed switches (plan 7D Task 19): never a process's own name.
+        [{ CLAUDE_CONFIG_DIR: "/home/u/.claude" }, "a variable outside the harness's"],
+        [{ CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1" }, "a variable outside the harness's"],
+        [{ BASH_DEFAULT_TIMEOUT_MS: "120000" }, "a variable outside the harness's"],
+        [{ CLAUDE_SECURESTORAGE_CONFIG_DIR: "/x" }, "a variable that never passes"],
         [{ ANTHROPIC_API_KEY: "k" }, "a secret"],
         // Named in `NEVER_IN_SESSION` since plan 7E Decision 5.
         [{ OPENAI_API_KEY: "k" }, "a variable that never passes"],
@@ -164,9 +168,11 @@ describe("a process's own environment (SpawnOptions.env)", () => {
   test("spawn_env_cannot_override_session_names", async () => {
     await within(openSessionSandbox(session("claudeCode"), "claudeCode", deps()), async (box) => {
       const names = [...sessionKeys("claudeCode")];
-      for (const k of ["FIN_CREDENTIAL", "FIN_SERVER", "FIN_SESSION", "FIN_PROJECT_DIR", "TMPDIR", "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_COUNT", "GIT_CONFIG_VALUE_0", "GNUPGHOME"]) {
+      for (const k of ["FIN_CREDENTIAL", "FIN_SERVER", "FIN_SESSION", "FIN_PROJECT_DIR", "TMPDIR", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_COUNT", "GIT_CONFIG_VALUE_0", "GNUPGHOME", "HOME"]) {
         expect(names, k).toContain(k);
       }
+      // No session has the CLI's home variable or the store variable (plan 7D Task 19).
+      for (const k of ["CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CODEX_HOME"]) expect(names, k).not.toContain(k);
       for (const k of names) {
         // Another value, and even the sandbox's own: a process never names a session variable.
         for (const v of ["/elsewhere", box.env[k]!]) {
@@ -189,11 +195,11 @@ describe("a process's own environment (SpawnOptions.env)", () => {
   });
 
   test("spawn_env_values_checked", async () => {
-    const flags = ["DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "CLAUDE_CODE_DISABLE_AUTO_MEMORY", "CLAUDE_CODE_DISABLE_CLAUDE_MDS", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"];
+    const flags = ["DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"];
     await within(openSessionSandbox(session("claudeCode"), "claudeCode", deps()), async (box) => {
       const tmpDir = box.env.TMPDIR!;
       // Plan 7D Decision 5's values, and a call id as `fin` takes it (`agent/reach.ts`).
-      const good: Record<string, string> = { CLAUDE_CODE_TMPDIR: tmpDir, ...Object.fromEntries(flags.map((k) => [k, "1"])), BASH_DEFAULT_TIMEOUT_MS: "120000", FIN_CALL: "toolu_01AbC.x:2-y" };
+      const good: Record<string, string> = { CLAUDE_CODE_TMPDIR: tmpDir, ...Object.fromEntries(flags.map((k) => [k, "1"])), FIN_CALL: "toolu_01AbC.x:2-y" };
       const r = await run(box, printEnv(...Object.keys(good)), good);
       expect(r.code, r.stderr).toBe(0);
       expect(lines(r.stdout)).toEqual(good);
@@ -203,7 +209,6 @@ describe("a process's own environment (SpawnOptions.env)", () => {
         ["CLAUDE_CODE_TMPDIR", `${tmpDir}/`],
         ["CLAUDE_CODE_TMPDIR", ""],
         ...flags.flatMap((k) => ["0", "true", "", " 1", "1\n", "01"].map((v) => [k, v] as const)),
-        ...["", "-1", "1e9", "120000ms", " 5", "5 ", "0x10", "1.5"].map((v) => ["BASH_DEFAULT_TIMEOUT_MS", v] as const),
         ...["", "a b", "a/b", "../x", "x".repeat(129), "a\nb", "é"].map((v) => ["FIN_CALL", v] as const),
       ];
       for (const [k, v] of bad) {
@@ -217,8 +222,8 @@ describe("a process's own environment (SpawnOptions.env)", () => {
       for (const [k, reason] of [
         ["fin_session", "a session variable"],
         ["Fin_Credential", "a session variable"],
-        ["Claude_Securestorage_Config_Dir", "a session variable"],
-        ["claude_config_dir", "a session variable"],
+        ["Claude_Securestorage_Config_Dir", "a variable that never passes"],
+        ["claude_config_dir", "a variable outside the harness's"],
         ["tmpdir", "a session variable"],
         ["Path", "a variable outside the harness's"],
         ["claude_code_oauth_token", "a variable that never passes"],
@@ -232,7 +237,7 @@ describe("a process's own environment (SpawnOptions.env)", () => {
         expect(() => assertSpawnEnv({ [k]: "1" }, { id: SESSION_ID, harness: "claudeCode" }, "win32"), k).toThrow(new RegExp(reason));
       }
       // Empty values are refused (O4), the flags' and the call id's alike.
-      for (const k of [...flags, "FIN_CALL", "CLAUDE_CODE_TMPDIR", "BASH_DEFAULT_TIMEOUT_MS"]) {
+      for (const k of [...flags, "FIN_CALL", "CLAUDE_CODE_TMPDIR"]) {
         expect((await refusal(box, ["/bin/true"], { [k]: "" })).reason, k).toBe("a wrong value");
       }
     });
@@ -242,7 +247,7 @@ describe("a process's own environment (SpawnOptions.env)", () => {
     });
     await within(openHostSandbox("probe", "claudeCode", deps()), async (box) => {
       expect(await refusal(box, ["/bin/true"], { CLAUDE_CODE_TMPDIR: "/tmp" })).toEqual({ code: "SANDBOX_ENV", name: "CLAUDE_CODE_TMPDIR", reason: "a wrong value" });
-      expect(await refusal(box, ["/bin/true"], { claude_securestorage_config_dir: "/x" })).toEqual({ code: "SANDBOX_ENV", name: "claude_securestorage_config_dir", reason: "a session variable" });
+      expect(await refusal(box, ["/bin/true"], { claude_securestorage_config_dir: "/x" })).toEqual({ code: "SANDBOX_ENV", name: "claude_securestorage_config_dir", reason: "a variable that never passes" });
       expect((await run(box, printEnv("CLAUDE_CODE_TMPDIR"), { CLAUDE_CODE_TMPDIR: box.env.TMPDIR! })).stdout.trim()).toBe(`CLAUDE_CODE_TMPDIR=${box.env.TMPDIR}`);
     });
   });
@@ -258,28 +263,33 @@ const hostDirs = (d: SessionSandboxDeps) => {
 };
 
 describe("the host sandbox (detection and the probe)", () => {
-  test("host_sandbox_has_no_credential_no_project_no_store", async () => {
+  test("host_sandbox_has_no_credential_no_project_no_cli_home", async () => {
     const d = deps();
     await within(openHostSandbox("probe", "claudeCode", d), async (box) => {
       expect(box.mode).toBe("direct");
       expect(box.warning).toMatchObject({ code: "SANDBOX_DISABLED", details: { profile: "agent", reason: "profileNotReady" } });
       // The environment: no connection to the server, no session, no credential, no project,
-      // no sign-in store variable; the provider configuration and temp are the host directory's.
-      for (const k of ["FIN_SERVER", "FIN_SESSION", "FIN_CREDENTIAL", "FIN_PROJECT_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR"]) expect(box.env[k], k).toBeUndefined();
+      // no home or store variable (plan 7D Task 19); temp and `HOME` are the host directory's.
+      for (const k of ["FIN_SERVER", "FIN_SESSION", "FIN_CREDENTIAL", "FIN_PROJECT_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CLAUDE_CONFIG_DIR"]) expect(box.env[k], k).toBeUndefined();
       const agents = join(d.serverData, "agents");
       const [id] = readdirSync(agents);
       expect(id).toMatch(/^host-[0-9A-Z]{26}$/);
       const dir = join(agents, id!);
-      expect(box.env.CLAUDE_CONFIG_DIR).toBe(join(dir, "provider"));
+      // The probe's has no CLI home at all (and no `cliHome` rule).
+      expect(box.cliHome).toBeUndefined();
       expect(box.env.TMPDIR).toBe(join(dir, "tmp"));
       expect(box.env.GIT_CONFIG_GLOBAL).toBe(join(dir, "git", "config"));
       // The explicit host variant of the contract: it passes, and each session name fails it.
       const host = { id: id!, harness: "claudeCode" as const };
       expect(() => assertSessionEnv(box.env, host, { host: true, expect: box.env })).not.toThrow();
       expect(() => assertSessionEnv(box.env, host)).toThrow(/a missing variable/);
-      for (const k of ["FIN_CREDENTIAL", "FIN_SESSION", "FIN_PROJECT_DIR", "FIN_SERVER", "CLAUDE_SECURESTORAGE_CONFIG_DIR"]) {
+      for (const k of ["FIN_CREDENTIAL", "FIN_SESSION", "FIN_PROJECT_DIR", "FIN_SERVER"]) {
         expect(() => assertSessionEnv({ ...box.env, [k]: join(dir, "x") }, host, { host: true }), k).toThrow(/a session variable in a host sandbox/);
       }
+      expect(() => assertSessionEnv({ ...box.env, CLAUDE_SECURESTORAGE_CONFIG_DIR: "/x" }, host, { host: true })).toThrow(/a variable that never passes/);
+      expect(() => assertSessionEnv({ ...box.env, CLAUDE_CONFIG_DIR: "/x" }, host, { host: true })).toThrow(/a CLI home variable outside the CLI process/);
+      // The probe's spawn never runs on the CLI's home.
+      expect((await refusal(box, ["/bin/true"], undefined, true)).reason).toBe("noCliHome");
       // The directories: no credential, no store link, nothing made under `providers/`.
       expect(existsSync(join(dir, "credential.json"))).toBe(false);
       expect(readdirSync(join(dir, "provider"))).toEqual([]);
@@ -292,7 +302,7 @@ describe("the host sandbox (detection and the probe)", () => {
       expect(box.workspace.startsWith(join(tmp, "P") + sep)).toBe(false);
       // What a process there sees, and that it cannot be handed a session name either.
       const r = await run(box, printEnv("FIN_CREDENTIAL", "FIN_SESSION", "FIN_PROJECT_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CLAUDE_CONFIG_DIR", "DISABLE_AUTOUPDATER"), { DISABLE_AUTOUPDATER: "1" });
-      expect(lines(r.stdout)).toEqual({ FIN_CREDENTIAL: "-", FIN_SESSION: "-", FIN_PROJECT_DIR: "-", CLAUDE_SECURESTORAGE_CONFIG_DIR: "-", CLAUDE_CONFIG_DIR: join(dir, "provider"), DISABLE_AUTOUPDATER: "1" });
+      expect(lines(r.stdout)).toEqual({ FIN_CREDENTIAL: "-", FIN_SESSION: "-", FIN_PROJECT_DIR: "-", CLAUDE_SECURESTORAGE_CONFIG_DIR: "-", CLAUDE_CONFIG_DIR: "-", DISABLE_AUTOUPDATER: "1" });
       for (const k of ["CLAUDE_SECURESTORAGE_CONFIG_DIR", "FIN_CREDENTIAL", "CLAUDE_CONFIG_DIR"]) {
         expect((await refusal(box, ["/bin/true"], { [k]: "/x" })).code, k).toBe("SANDBOX_ENV");
       }
@@ -359,7 +369,7 @@ describe("the host sandbox (detection and the probe)", () => {
       expect(id).toMatch(/^host-/);
       // No sign-in store, no `fin` endpoint (so no listener), no shared workspace, no libraries;
       // the project is the empty throwaway folder whose workspace the process started in.
-      expect(req.input.signInStore).toBeUndefined();
+      expect(req.input.cliHome).toBeUndefined();
       expect(req.input.fin).toBeUndefined();
       expect(req.input.sharedDir).toBeUndefined();
       expect(req.input.libraryRoots).toEqual([]);
@@ -391,7 +401,7 @@ describe("the host sandbox (detection and the probe)", () => {
     writeFileSync(join(real.serverData, "auth", "local.key"), "secret");
     await within(openHostSandbox("probe", "claudeCode", real), async (box) => {
       expect(box.mode).toBe("launcher");
-      const write = await run(box, ["/bin/sh", "-c", 'echo hi > "$CLAUDE_CONFIG_DIR/x" && cat "$CLAUDE_CONFIG_DIR/x" && pwd']);
+      const write = await run(box, ["/bin/sh", "-c", 'echo hi > "$TMPDIR/x" && cat "$TMPDIR/x" && pwd']);
       expect(write.code, write.stderr).toBe(0);
       expect(write.stdout).toBe(`hi\n${box.workspace}\n`);
       const key = await run(box, ["/bin/cat", join(real.serverData, "auth", "local.key")]);
@@ -404,7 +414,7 @@ describe("the host sandbox (detection and the probe)", () => {
     const d = deps();
     const scope = await Effect.runPromise(Scope.make());
     const box = await Effect.runPromise(Scope.provide(scope)(openHostSandbox("detect", "claudeCode", d)));
-    // Its own `provider/` (detection's CLI is given the sign-in home instead, Decision 19).
+    // Its own `provider/` (no CLI uses it, plan 7D Task 19).
     writeFileSync(join(box.env.TMPDIR!, "..", "provider", "settings.json"), "{}");
     writeFileSync(join(box.workspace, "left.txt"), "x");
     const child = await Effect.runPromise(box.spawn([process.execPath, "-e", "setTimeout(() => {}, 300000)"], { cwd: box.workspace, stdio: "pipe" }));
@@ -422,7 +432,7 @@ describe("the host sandbox (detection and the probe)", () => {
     // Two at once never share a directory.
     await within(openHostSandbox("detect", "claudeCode", d), (a) =>
       within(openHostSandbox("probe", "claudeCode", d), async (b) => {
-        expect(a.env.CLAUDE_CONFIG_DIR).not.toBe(b.env.CLAUDE_CONFIG_DIR);
+        expect(a.env.TMPDIR).not.toBe(b.env.TMPDIR);
         expect(a.workspace).not.toBe(b.workspace);
       }),
     );
@@ -440,7 +450,7 @@ describe("the host sandbox (detection and the probe)", () => {
         const r = await run(box, printEnv("CLAUDE_SECURESTORAGE_CONFIG_DIR"));
         expect(r.stdout.trim()).toBe("CLAUDE_SECURESTORAGE_CONFIG_DIR=-");
         const req = JSON.parse(readFileSync(request, "utf8")) as { input: Record<string, unknown> };
-        expect(req.input.signInStore, harness).toBeUndefined();
+        expect(req.input.cliHome, harness).toBeUndefined();
         // No link to a store in its provider directory either.
         expect(readdirSync(join(String(req.input.sessionDir), "provider")), harness).toEqual([]);
         const host = { id: String(req.input.sessionId), harness };
@@ -450,95 +460,67 @@ describe("the host sandbox (detection and the probe)", () => {
     expect(existsSync(join(d.serverData, "providers"))).toBe(false);
   });
 
-  test.skipIf(WIN)("detect_host_sandbox_has_store_only_by_purpose", async () => {
+  test.skipIf(WIN)("detect_host_has_cli_home", async () => {
+    // Plan 7D Task 19 (spec §8.6.3): detection's CLI process runs `auth status` on the user's
+    // own home: its spawn (`cliHome`) gets `finisherd`'s `HOME` and `CLAUDE_CONFIG_DIR` and the
+    // grant; any other process of the host sandbox has neither.
     const stub = join(tmp, "launcher.sh");
     const request = join(tmp, "request.json");
     writeFileSync(stub, `#!/bin/sh\ncat <&3 > '${request}'\nshift 3\nexec "$@"\n`, { mode: 0o755 });
     const d = deps({ status: ENFORCED_STUB, launcher: () => stub });
-    const home = (h: string) => join(d.serverData, "providers", h, "home");
-    const store = join(home("claudeCode"), "store");
     await within(openHostSandbox("detect", "claudeCode", d), async (box) => {
-      // Decision 22: `auth status --json` reads the CLI's own store, so detection names it.
-      // Decision 19 (as 7D Task 0 amended it): its configuration directory is the sign-in home,
-      // where the account's profile is; the home is granted read only, the store read-write.
-      expect(box.env.CLAUDE_SECURESTORAGE_CONFIG_DIR).toBe(store);
-      const r = await run(box, printEnv("CLAUDE_SECURESTORAGE_CONFIG_DIR", "CLAUDE_CONFIG_DIR"));
+      expect(box.mode).toBe("launcher");
+      expect(box.cliHome?.roots).toContain(cliHome());
+      const cli = await collect(await Effect.runPromise(box.spawn(printEnv("HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR"), { cwd: box.workspace, stdio: "pipe", cliHome: true })));
+      expect(lines(cli.stdout)).toEqual({ HOME: "/home/u", CLAUDE_CONFIG_DIR: cliHome(), CLAUDE_SECURESTORAGE_CONFIG_DIR: "-" });
       const req = JSON.parse(readFileSync(request, "utf8")) as { input: Record<string, unknown> };
-      const id = String(req.input.sessionId);
-      expect(lines(r.stdout)).toEqual({ CLAUDE_SECURESTORAGE_CONFIG_DIR: store, CLAUDE_CONFIG_DIR: home("claudeCode") });
-      expect(req.input.signInStore).toBe(store);
-      expect(req.input.signInHome).toBe(home("claudeCode"));
+      expect(req.input.cliHome).toEqual([cliHome(), "/home/u/.cache/claude-cli-nodejs", "/home/u/.local/state/claude"]);
       expect(req.input.fin).toBeUndefined();
-      // The contract's store switch: with it the variable is required and must be the
-      // harness's store; without it the variable is refused.
-      const host = { id, harness: "claudeCode" as const };
-      const own: Record<string, string | undefined> = { ...box.env, CLAUDE_CONFIG_DIR: join(d.serverData, "agents", id, "provider") };
-      expect(() => assertSessionEnv(box.env, host, { host: true, store: true, signInHome: true, expect: box.env })).not.toThrow();
-      expect(() => assertSessionEnv(own, host, { host: true, store: true })).not.toThrow();
-      expect(() => assertSessionEnv(own, host, { host: true })).toThrow(/a session variable in a host sandbox/);
-      const { CLAUDE_SECURESTORAGE_CONFIG_DIR: _s, ...without } = own;
-      expect(() => assertSessionEnv(without, host, { host: true, store: true })).toThrow(/a missing variable/);
-      expect(() => assertSessionEnv({ ...own, CLAUDE_SECURESTORAGE_CONFIG_DIR: join(home("codex"), "store") }, host, { host: true, store: true })).toThrow(/not the harness's store/);
-      expect(() => assertSessionEnv({ ...own, CLAUDE_SECURESTORAGE_CONFIG_DIR: "/elsewhere" }, host, { host: true, store: true })).toThrow(/not the harness's store/);
-      // The sign-in home as the configuration directory only where it was asked for, and only
-      // the harness's own, with its own store.
-      expect(() => assertSessionEnv(box.env, host, { host: true, store: true })).toThrow(/not the session's own path/);
-      expect(() => assertSessionEnv(own, host, { host: true, store: true, signInHome: true })).toThrow(/not the harness's sign-in home/);
-      expect(() => assertSessionEnv({ ...box.env, CLAUDE_CONFIG_DIR: home("codex") }, host, { host: true, store: true, signInHome: true })).toThrow(/not the harness's sign-in home/);
-      expect(() => assertSessionEnv({ ...box.env, CLAUDE_CONFIG_DIR: `${home("claudeCode")}${sep}x${sep}..` }, host, { host: true, store: true, signInHome: true })).toThrow(/not the harness's sign-in home/);
-      // Anchored to this server's data (review of Decision 19, O5): another's home is refused itself.
-      expect(() => assertSessionEnv({ ...box.env, CLAUDE_CONFIG_DIR: join(tmp, "other", "providers", "claudeCode", "home") }, host, { host: true, store: true, signInHome: true })).toThrow(/not the harness's sign-in home/);
-      const otherHome = join(tmp, "other", "providers", "claudeCode", "home");
-      expect(() => assertSessionEnv({ ...box.env, CLAUDE_CONFIG_DIR: otherHome, CLAUDE_SECURESTORAGE_CONFIG_DIR: join(otherHome, "store") }, host, { host: true, store: true, signInHome: true })).toThrow(/not the harness's sign-in home/);
-      expect(() => assertSessionEnv(box.env, host, { host: true, signInHome: true })).toThrow(/a session variable in a host sandbox|a sign-in home outside/);
-      expect(() => assertSessionEnv(box.env, { id: "01JQ0000000000000000000000", harness: "claudeCode" }, { signInHome: true })).toThrow(/SANDBOX_ENV|session environment/);
-      // A process cannot name the home either.
-      expect(await refusal(box, ["/bin/true"], { CLAUDE_CONFIG_DIR: home("claudeCode") })).toEqual({ code: "SANDBOX_ENV", name: "CLAUDE_CONFIG_DIR", reason: "a session variable" });
-      // A process still cannot name the store itself.
-      expect(await refusal(box, ["/bin/true"], { CLAUDE_SECURESTORAGE_CONFIG_DIR: store })).toEqual({ code: "SANDBOX_ENV", name: "CLAUDE_SECURESTORAGE_CONFIG_DIR", reason: "a session variable" });
+      expect(req.input.signInStore).toBeUndefined();
+      // The same sandbox's other process: the throwaway home, no variable, no grant.
+      const other = await run(box, printEnv("HOME", "CLAUDE_CONFIG_DIR"));
+      expect(lines(other.stdout)).toEqual({ HOME: box.env.HOME, CLAUDE_CONFIG_DIR: "-" });
+      expect((JSON.parse(readFileSync(request, "utf8")) as { input: Record<string, unknown> }).input.cliHome).toBeUndefined();
+      // A process cannot name the home itself.
+      expect(await refusal(box, ["/bin/true"], { CLAUDE_CONFIG_DIR: cliHome() })).toEqual({ code: "SANDBOX_ENV", name: "CLAUDE_CONFIG_DIR", reason: "a variable outside the harness's" });
     });
-    // A link-store harness: the link in the host directory's provider folder, the store granted.
-    await within(openHostSandbox("detect", "fake", d), async (box) => {
-      // `/bin/sh`, not `/bin/true`: macOS has only `/usr/bin/true`.
-      expect((await run(box, ["/bin/sh", "-c", "true"])).code).toBe(0);
+    // Without `CLAUDE_CONFIG_DIR` (`~/.claude` + `~/.claude.json`): no grant is written on Linux
+    // or macOS (owner question O5: the CLI rewrites `~/.claude.json` by rename in `$HOME`), so
+    // the sandbox opens `direct` with the warning naming why.
+    const { CLAUDE_CONFIG_DIR: _c, ...noVar } = parent();
+    await within(openHostSandbox("detect", "claudeCode", deps({ status: ENFORCED_STUB, launcher: () => stub, parent: noVar })), async (box) => {
+      expect(box.mode).toBe("direct");
+      expect(box.status.kind).not.toBe("enforced");
+      expect(box.warning).toMatchObject({ code: "SANDBOX_DISABLED", details: { profile: "agent", cliHome: "notGranted", question: "O5" } });
+      expect(box.cliHome?.roots).toEqual(["/home/u/.claude", "/home/u/.claude.json"]);
+      const cli = await collect(await Effect.runPromise(box.spawn(printEnv("HOME", "CLAUDE_CONFIG_DIR"), { cwd: box.workspace, stdio: "pipe", cliHome: true })));
+      expect(lines(cli.stdout)).toEqual({ HOME: "/home/u", CLAUDE_CONFIG_DIR: "-" });
+    });
+    // Codex: its own home, and the same CLI-only rule.
+    await within(openHostSandbox("detect", "codex", deps({ status: ENFORCED_STUB, launcher: () => stub })), async (box) => {
+      expect(box.mode).toBe("launcher");
+      await collect(await Effect.runPromise(box.spawn(["/bin/sh", "-c", "true"], { cwd: box.workspace, stdio: "pipe", cliHome: true })));
       const req = JSON.parse(readFileSync(request, "utf8")) as { input: Record<string, unknown> };
-      const link = join(String(req.input.sessionDir), "provider", "sign-in.json");
-      expect(lstatSync(link).isSymbolicLink()).toBe(true);
-      expect(req.input.signInStore).toBe(join(home("fake"), "sign-in.json"));
+      expect(req.input.cliHome).toEqual(["/home/u/.codex"]);
     });
-    // Nothing is made or read under `providers/` (spec §8.6).
     expect(existsSync(join(d.serverData, "providers"))).toBe(false);
-    // Under the real launcher (the profile validates the store grant).
+    // Under the real launcher: the CLI process reads and writes its home, another process not.
     const m = sandboxStatus().agent;
     if (m.kind !== "enforced" || !existsSync(resolveSandboxExecPath())) {
       expect(require, `FIN_REQUIRE_LANDLOCK=1 but the agent profile is ${JSON.stringify(m)}`).toBe(false);
       return;
     }
     const { status: _stub, launcher: _l, ...real } = d;
-    // A person signed in: the sign-in home holds the profile and the store (made by the test).
-    mkdirSync(store, { recursive: true, mode: 0o700 });
-    writeFileSync(join(home("claudeCode"), ".claude.json"), '{"oauthAccount":{}}');
-    mkdirSync(home("codex"), { recursive: true, mode: 0o700 });
-    writeFileSync(join(home("codex"), "auth.json"), "{}");
+    writeFileSync(join(cliHome(), ".credentials.json"), "{}");
+    writeFileSync(join(cliHome(), ".claude.json"), '{"oauthAccount":{}}');
     await within(openHostSandbox("detect", "claudeCode", real), async (box) => {
       expect(box.mode).toBe("launcher");
-      const r = await run(box, ["/bin/sh", "-c", 'echo "$CLAUDE_SECURESTORAGE_CONFIG_DIR"']);
-      expect(r.code, r.stderr).toBe(0);
-      expect(r.stdout).toBe(`${store}\n`);
-      // Decision 19 (review S1): the CLI reads the profile in the home, writes its store, and
-      // writes nothing else there (no rewritten profile, no settings or hooks, no lock) ...
-      const read = await run(box, ["/bin/sh", "-c", 'cat "$CLAUDE_CONFIG_DIR/.claude.json"']);
+      const sh = (cmd: string, cli: boolean) => Effect.runPromise(box.spawn(["/bin/sh", "-c", cmd], { cwd: box.workspace, stdio: "pipe", ...(cli ? { cliHome: true as const } : {}) })).then(collect);
+      const read = await sh('cat "$CLAUDE_CONFIG_DIR/.claude.json" && echo x > "$CLAUDE_CONFIG_DIR/.claude.json.tmp.1" && mv "$CLAUDE_CONFIG_DIR/.claude.json.tmp.1" "$CLAUDE_CONFIG_DIR/.claude.json"', true);
       expect(read.code, read.stderr).toBe(0);
       expect(read.stdout).toBe('{"oauthAccount":{}}');
-      const stored = await run(box, ["/bin/sh", "-c", 'echo x > "$CLAUDE_SECURESTORAGE_CONFIG_DIR/.credentials.json"']);
-      expect(stored.code, stored.stderr).toBe(0);
-      for (const write of ['echo x > "$CLAUDE_CONFIG_DIR/.claude.json"', 'echo x > "$CLAUDE_CONFIG_DIR/settings.json"', 'mkdir "$CLAUDE_CONFIG_DIR/.claude.json.lock"', 'mkdir "$CLAUDE_CONFIG_DIR/backups"']) {
-        expect((await run(box, ["/bin/sh", "-c", write])).code, write).not.toBe(0);
-      }
-      expect(readFileSync(join(home("claudeCode"), ".claude.json"), "utf8")).toBe('{"oauthAccount":{}}');
-      expect(readdirSync(home("claudeCode")).sort()).toEqual([".claude.json", "store"]);
-      // ... and nothing beside it: another harness's home, server data's own files.
-      const other = await run(box, ["/bin/sh", "-c", `cat '${join(home("codex"), "auth.json")}'`]);
+      expect(readFileSync(join(cliHome(), ".claude.json"), "utf8")).toBe("x\n");
+      const other = await sh(`cat '${join(cliHome(), ".credentials.json")}'`, false);
       expect(other.code).not.toBe(0);
     });
   });

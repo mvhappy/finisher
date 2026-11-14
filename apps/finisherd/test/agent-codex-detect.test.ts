@@ -47,18 +47,24 @@ afterEach(() => {
 });
 
 const NOT_READY = (): SandboxStatus => ({ ...sandboxStatus(), agent: { kind: "disabled", reason: "profileNotReady" } });
-const parent = WIN ? { Path: process.env.Path ?? process.env.PATH ?? "", SystemRoot: process.env.SystemRoot ?? "C:\\Windows" } : { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: "/home/u", LANG: "C.UTF-8" };
+/** The user's own Codex home these tests' finisherd names (`CODEX_HOME`, plan 7D Task 19). */
+const codexHome = () => join(tmp, "codex-home");
+const parent = () =>
+  WIN
+    ? { Path: process.env.Path ?? process.env.PATH ?? "", SystemRoot: process.env.SystemRoot ?? "C:\\Windows", CODEX_HOME: codexHome() }
+    : { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: "/home/u", LANG: "C.UTF-8", CODEX_HOME: codexHome() };
 
 function sandboxDeps(): SessionSandboxDeps {
   const data = join(tmp, "data");
-  mkdirSync(join(data, "providers", "codex", "home"), { recursive: true, mode: 0o700 });
+  mkdirSync(data, { recursive: true, mode: 0o700 });
+  mkdirSync(codexHome(), { recursive: true, mode: 0o700 });
   mkdirSync(join(tmp, "hosts"), { recursive: true });
-  return { serverData: data, projectDirOf: () => undefined, finPath: "/bin/sh", localEndpoint: join(data, "run", "fin.sock"), status: NOT_READY, killGraceMs: 2000, parent, hostRoot: join(tmp, "hosts") };
+  return { serverData: data, projectDirOf: () => undefined, finPath: "/bin/sh", localEndpoint: join(data, "run", "fin.sock"), status: NOT_READY, killGraceMs: 2000, parent: parent(), hostRoot: join(tmp, "hosts") };
 }
 
-/** What a person's `codex login` left: `auth.json` in the sign-in home (the fake reads `account` from it). */
-function signIn(d: SessionSandboxDeps, account?: Record<string, unknown>): void {
-  writeFileSync(join(d.serverData, "providers", "codex", "home", "auth.json"), JSON.stringify({ account: account ?? {}, tokens: { access_token: "TOKEN-must-not-leak" } }));
+/** What the user's own `codex login` left: `auth.json` in their Codex home (the fake reads `account` from it). */
+function signIn(_d: SessionSandboxDeps, account?: Record<string, unknown>): void {
+  writeFileSync(join(codexHome(), "auth.json"), JSON.stringify({ account: account ?? {}, tokens: { access_token: "TOKEN-must-not-leak" } }));
 }
 
 /** `fake-codex` as `<dir>/codex` with its sidecar; `observed` records what it received. */
@@ -273,7 +279,8 @@ describe("detection", () => {
     };
     for (let i = 0; i < 400 && !reading(); i++) await new Promise((r) => setTimeout(r, 20));
     expect(reading()).toBe(true);
-    // The app-server's CODEX_HOME is the host sandbox's `provider/`, holding the `auth.json` link.
+    // The app-server runs on the user's own Codex home (plan 7D Task 19: `finisherd`'s
+    // `CODEX_HOME`), and nothing is linked into the host sandbox's directory.
     const homes: string[] = [];
     const walk = (dir: string) => {
       for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -282,8 +289,8 @@ describe("detection", () => {
       }
     };
     walk(join(d.sandbox.serverData, "agents"));
-    expect(homes).toHaveLength(1);
-    expect(readdirSync(homes[0]!)).not.toContain("skills");
+    expect(homes).toEqual([]);
+    expect(readdirSync(codexHome())).not.toContain("skills");
     await running;
     const runs = JSON.parse(readFileSync(observed, "utf8")) as { argv: string[]; flags: { strictConfig: boolean; config: Record<string, string>; disable: string[] } }[];
     const server = runs.find((r) => r.argv.includes("app-server"))!;

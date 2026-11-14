@@ -250,8 +250,15 @@
     },
     "AgentInput": {
       "additionalProperties": false,
-      "description": "A CLI agent session (spec §8.1, §8.5, §8.6; plan 7C Decision 6).",
+      "description": "A CLI agent session (spec §8.1, §8.5, §8.6; plan 7C Decision 6, 7D Task 19).",
       "properties": {
+        "cliHome": {
+          "description": "The CLI's own home (spec §8.6.3, plan 7D Task 19): Claude Code's `~/.claude/` (or\n`$CLAUDE_CONFIG_DIR`) and `~/.claude.json`, Codex's `~/.codex/` (or `$CODEX_HOME`), read\nand written. Set only on the CLI process's own input (the adapters' CLI spawn and\ndetection's), never on a process Finisher's shell starts: each root is lifted from\n`deny_read` for that process alone. Never on Windows until owner question O10 is answered.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "fin": {
           "$ref": "#/$defs/FinEndpoint"
         },
@@ -293,14 +300,6 @@
         },
         "sharedDir": {
           "description": "`<projectDir>/workspace/shared`; written only outside `plan` mode.",
-          "type": "string"
-        },
-        "signInHome": {
-          "description": "Detection's host sandbox only (plan 7D Decision 19; Claude Code, `host-<ULID>`, `plan`,\nno `fin`, not Windows): `<serverData>/providers/claudeCode/home`, **read only** (`auth\nstatus` reads the account's profile there); the store inside it stays read-write.",
-          "type": "string"
-        },
-        "signInStore": {
-          "description": "The harness's sign-in store, inside `<serverData>/providers/<harness>/home/` (spec\n§8.6): read and written in place (a file, or Claude Code's `store/` directory).",
           "type": "string"
         },
         "toolchains": {

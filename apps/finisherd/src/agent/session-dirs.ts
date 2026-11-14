@@ -1,14 +1,11 @@
 // An agent session's directories in server data (spec §8.5, §8.6; plan 7C Task 11):
 // `<server-data>/agents/<sessionId>/` holds `credential.json` (written by `credentials.ts`,
 // 0600), `settings/` (what Finisher writes for the provider; read-only to the sandbox),
-// `tmp/` (`TMPDIR`), `provider/` (the session's own CLI configuration directory), `git/` (the
-// session's git configuration) and `blobs/` (product state, denied to the sandbox). Every
-// directory is private (0700); an existing one is made private again.
-//
-// The CLI's sign-in store stays in the harness's sign-in home `<server-data>/providers/
-// <harness>/home/` and is reached in place (§8.6): `linkSignInStore` makes a link to it, or
-// names a store-only directory, and **makes no call on any path under `providers/`** (`lstat`,
-// `readlink`, `rm` and `symlink` on the link's own name only).
+// `tmp/` (`TMPDIR`), `provider/` (a per-session directory for a harness that wants one; since
+// plan 7D Task 19 no CLI uses it as its configuration directory: Claude Code and Codex run on
+// the user's own home, `cli-home.ts`), `git/` (the session's git configuration) and `blobs/`
+// (product state, denied to the sandbox). Every directory is private (0700); an existing one is
+// made private again. `<server-data>/providers/` is no longer used (spec §8.6.1).
 //
 // Windows: there are no modes. Server data is private (a protected owner-only DACL, `config.ts`
 // `ensurePrivateDir`), so each directory made here inherits owner-only access, and the ACL
@@ -23,7 +20,7 @@
 // removed, never followed, as on Unix.
 import { constants } from "node:fs";
 import { createHash } from "node:crypto";
-import { chmod, lstat, mkdir, open, readdir, readlink, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { posix, win32 } from "node:path";
 import type { Harness } from "@finisher/contracts";
@@ -234,98 +231,13 @@ export async function sweepHostSandboxes(serverData: string, opts: { readonly ho
 }
 
 /**
- * How a harness's CLI reaches its sign-in store (spec §8.6, spike S9 B7):
- * - `link`: the store is a file of the sign-in home; the session's `provider/` holds a link of
- *   that name to it (Codex's `auth.json` under `CODEX_HOME`);
- * - `dir`: the CLI writes its store by temp file and rename and refuses a link (Claude Code
- *   2.1.319), so the store lives in a directory of its own, named by an environment variable
- *   (`CLAUDE_SECURESTORAGE_CONFIG_DIR`; undocumented, so 7D re-checks it per CLI version), and
- *   the sandbox grants that directory, which holds nothing the CLI loads as configuration.
+ * The variable naming the session's `provider/` (§8.5): only the `fake` harness's
+ * (`FIN_FAKE_PROVIDER_DIR`). Claude Code's `CLAUDE_CONFIG_DIR` and Codex's `CODEX_HOME` are never
+ * a session's (plan 7D Task 19): the CLI process alone has them, and only as `finisherd` does.
  */
-export type SignInStore =
-  | { readonly kind: "link"; readonly name: string }
-  | { readonly kind: "dir"; readonly name: string; readonly env: string };
-
-/** Each CLI harness's store (the built-in agent has none). */
-export const SIGN_IN_STORES: Readonly<Partial<Record<Harness, SignInStore>>> = {
-  claudeCode: { kind: "dir", name: "store", env: "CLAUDE_SECURESTORAGE_CONFIG_DIR" },
-  codex: { kind: "link", name: "auth.json" },
-  fake: { kind: "link", name: "sign-in.json" },
-};
-
-/** The variable naming the session's provider directory (§8.5), per CLI harness. */
 export const PROVIDER_DIR_ENV: Readonly<Partial<Record<Harness, string>>> = {
-  claudeCode: "CLAUDE_CONFIG_DIR",
-  codex: "CODEX_HOME",
   fake: "FIN_FAKE_PROVIDER_DIR",
 };
-
-/** What the session's sandbox is given for the store. */
-export interface LinkedStore {
-  /** The path the sandbox grants read and write on: the store file, or the store directory. */
-  readonly grant: string;
-  /** For a `dir` store: the variable and its value. */
-  readonly env?: { readonly name: string; readonly value: string };
-  /**
-   * Detection's only (`LinkOptions.home`): the sign-in home as the CLI's configuration directory
-   * (plan 7D Decision 19), granted **read only** (the sandbox's `signInHome`); `grant` stays the
-   * store inside it, the only path there detection writes.
-   */
-  readonly configDir?: string;
-}
-
-/**
- * Connects `provider/` to `harness`'s sign-in store in `<server-data>/providers/<harness>/home/`
- * (`serverData` canonical). `link`: makes (or keeps) the link `provider/<name>` → the store
- * file, replacing anything else of that name (`undefined` on Windows when no file link can be
- * made); `dir`: names the store directory only. Makes no call on any path under `providers/`
- * (only `lstat`, `readlink`, `rm` and `symlink` of the link's own name in `provider/`).
- */
-export interface LinkOptions {
-  readonly platform?: NodeJS.Platform;
-  /** The link call (tests: a host without the symlink privilege). */
-  readonly symlink?: typeof symlink;
-  /**
-   * Detection's host sandbox, a `dir` store, not on Windows (plan 7D Decision 19 as 7D Task 0
-   * amended it): the sign-in home is named as the CLI's configuration directory, where `auth
-   * status` finds the account's profile (`.claude.json`), and granted read only (review S1:
-   * verified on 2.1.321 that `auth status` answers from a read-only home; with write it only
-   * keeps house, `.claude.json.lock`, `backups/`, a rewritten `.claude.json`). Still no call
-   * under `providers/`.
-   */
-  readonly home?: boolean;
-}
-
-export async function linkSignInStore(harness: Harness, serverData: string, dirs: SessionDirs, opts: LinkOptions = {}): Promise<LinkedStore | undefined> {
-  const store = SIGN_IN_STORES[harness];
-  if (store === undefined) return undefined;
-  const platform = opts.platform ?? process.platform;
-  const { join } = process.platform === "win32" ? win32 : posix;
-  const home = join(serverData, "providers", harness, "home");
-  const target = join(home, store.name);
-  // Not created here (that would `mkdir` and, when it exists, `stat` under `providers/`): the
-  // user's sign-in command makes it. A store missing at launch is not granted (Landlock skips a
-  // missing root), so the CLI reports itself signed out.
-  if (store.kind === "dir") {
-    const env = { name: store.env, value: target };
-    return opts.home === true && platform !== "win32" ? { grant: target, env, configDir: home } : { grant: target, env };
-  }
-  const link = join(dirs.provider, store.name);
-  const existing = await lstat(link).catch(() => undefined);
-  if (existing?.isSymbolicLink() === true && (await readlink(link)) === target) return { grant: target };
-  if (existing !== undefined) await rm(link, { recursive: true, force: true });
-  try {
-    await (opts.symlink ?? symlink)(target, link, "file");
-  } catch (e) {
-    // Windows without the symlink privilege (no Developer Mode, not elevated; S9 point 12): a
-    // file link cannot be made, and a hard link would open the store and break at the CLI's
-    // first rename. The store is then not reached: the CLI reports itself signed out.
-    const code = (e as NodeJS.ErrnoException).code;
-    if (platform === "win32" && (code === "EPERM" || code === "EACCES")) return undefined;
-    throw e;
-  }
-  return { grant: target };
-}
 
 /**
  * What Codex would load from its `CODEX_HOME` as configuration, instructions or extensions
