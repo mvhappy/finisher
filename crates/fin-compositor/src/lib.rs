@@ -11,6 +11,7 @@ pub mod compare;
 pub mod coverage;
 #[cfg(not(target_os = "wasi"))]
 mod device;
+pub mod f16;
 pub mod geometry;
 #[cfg(not(target_os = "wasi"))]
 mod gpu;
@@ -36,7 +37,12 @@ mod readback;
 #[cfg(feature = "reference")]
 pub mod reference;
 pub mod scale;
+#[cfg(not(target_os = "wasi"))]
+mod scratch;
 mod source;
+#[cfg(not(target_os = "wasi"))]
+mod stage_inputs;
+pub mod stages;
 
 #[cfg(not(target_os = "wasi"))]
 pub use device::{AdapterChoice, AdapterSummary, Gpu, driver_major, map_error};
@@ -54,3 +60,4 @@ pub use output::{RenderOutput, Skipped};
 pub use picture::{Picture, PictureProvider, RgbaColour, RgbaPicture};
 pub use scale::scale_level;
 pub use source::{LayerIssue, SourceFrame, SourceProvider};
+pub use stages::{Lut3d, MattePicture};

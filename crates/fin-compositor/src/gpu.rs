@@ -4,8 +4,10 @@
 //! coverage, fused with a fixed-function blend onto the premultiplied `rgba16float`
 //! accumulation (`normal`, `screen`, `add`) or written to a scratch target that `blend.wgsl`
 //! composites into the other ping-pong target. The accumulation starts opaque black (a group
-//! transparent, 6D Decision 4). The output pass converts to `rgba8unorm`, read back with
-//! 256-byte rows.
+//! transparent, 6D Decision 4). A layer with stages (effects, a mask) is boxed down to its
+//! processed level, run through its stage passes in scratch targets and boxed again before the
+//! layer pass (6D Decision 5, `scratch.rs`). The output pass converts to `rgba8unorm`, read
+//! back with 256-byte rows.
 //!
 //! Pipelines are made once per (stage, mode) on first use; intermediates come from the texture
 //! pool. Each frame runs inside out-of-memory, internal and validation error scopes. After
@@ -20,7 +22,7 @@ use crate::blend;
 use crate::device::{Gpu, map_error};
 pub(crate) use crate::gpu_pass::{ACC, OUT, bind, bind_from, pass, too_large, uniform, view};
 use crate::gpu_pass::{Frame, clear};
-use crate::ingest::{self, level_key};
+use crate::ingest;
 use crate::layer;
 use crate::mipgen::{chain_sizes, pick};
 use crate::output::RenderOutput;
@@ -31,11 +33,15 @@ use crate::placement::{place, weight};
 use crate::pool::{Key, Pool, PoolStats};
 use crate::readback::{self, Readback};
 use crate::source::walk;
+use crate::stage_inputs::InputCache;
+use crate::stages::StageChain;
 
 /// The GPU compositor: pipelines, the texture pool, the sampler and the readback buffer.
 pub struct Compositor {
     pub(crate) pipelines: Pipelines,
     pub(crate) pool: Pool,
+    /// The stage inputs uploaded (LUTs, mattes), by `Arc`.
+    pub(crate) inputs: InputCache,
     sampler: wgpu::Sampler,
     readback: Readback,
     shader_blends: bool,
@@ -59,6 +65,7 @@ impl Compositor {
         Compositor {
             pipelines: Pipelines::new(device),
             pool: Pool::default(),
+            inputs: InputCache::default(),
             sampler,
             readback: Readback::default(),
             shader_blends: false,
@@ -91,6 +98,12 @@ impl Compositor {
         self.pool.stats()
     }
 
+    /// How many stage inputs (LUT and matte textures) were uploaded since the compositor was
+    /// made: once per `Arc` while consecutive frames use it.
+    pub fn stage_inputs_uploaded(&self) -> usize {
+        self.inputs.uploaded
+    }
+
     /// Renders `plan` at `out` (the plan's resolution scaled to `out`) onto the opaque black
     /// frame.
     pub fn render(
@@ -116,7 +129,7 @@ impl Compositor {
         gpu.check_lost()?;
         let _ = gpu.take_uncaptured();
         if out.width == 0 || out.height == 0 {
-            let skipped = walk(plan, src, |_, _| Ok::<(), CoreError>(()))?;
+            let skipped = walk(plan, src, out, |_, _, _| Ok::<(), CoreError>(()))?;
             return Ok(RenderOutput {
                 size: out,
                 rgba8: Vec::new(),
@@ -156,6 +169,7 @@ impl Compositor {
         let broken = pollster::block_on(internal.pop());
         let no_memory = pollster::block_on(oom.pop());
         self.pool.end_frame();
+        self.inputs.end_frame();
         let failed = gpu
             .check_lost()
             .and_then(|()| no_memory.map_or(Ok(()), |e| Err(map_error(&e))))
@@ -165,6 +179,7 @@ impl Compositor {
         if let Err(e) = failed {
             if e.code != "INTERNAL" {
                 self.pool.clear();
+                self.inputs.clear();
                 self.readback.clear();
             }
             return Err(e);
@@ -210,7 +225,9 @@ impl Compositor {
             Start::Transparent => wgpu::Color::TRANSPARENT,
         };
         clear(&mut f.enc, &f.acc[0], colour);
-        let skipped = walk(plan, src, |l, frame| self.draw(&mut f, l, frame))?;
+        let skipped = walk(plan, src, out, |l, frame, chain| {
+            self.draw(&mut f, l, frame, chain)
+        })?;
         let target = self.pool.acquire(
             device,
             Key {
@@ -275,7 +292,13 @@ impl Compositor {
         );
     }
 
-    fn draw(&mut self, f: &mut Frame<'_>, l: &Layer, pic: &Picture) -> Result<(), CoreError> {
+    fn draw(
+        &mut self,
+        f: &mut Frame<'_>,
+        l: &Layer,
+        pic: &Picture,
+        chain: &StageChain,
+    ) -> Result<(), CoreError> {
         let size = pic.size();
         let Some(p) = place(l, size, pic.display(), pic.rotation(), f.resolution, f.out) else {
             return Ok(());
@@ -291,31 +314,35 @@ impl Compositor {
         if size.width > max || size.height > max {
             return Err(too_large("source picture", size, max));
         }
-        // Ingest into level 0, then the levels the sample needs.
-        let sizes = chain_sizes(size.width, size.height, p.level);
-        let levels: Vec<wgpu::Texture> = sizes
+        // Ingest into level 0, then the levels the sample needs; with stages, the levels down
+        // to the processed one, the stages, and the processed picture's own levels, sampled at
+        // `L − ℓ − level_delta` (6D Decision 5).
+        let to = if chain.is_empty() {
+            p.level
+        } else {
+            f64::from(chain.context.level)
+        };
+        let sizes = chain_sizes(size.width, size.height, to);
+        let mut levels: Vec<wgpu::Texture> = sizes
             .iter()
-            .map(|&(w, h)| self.pool.acquire(device, level_key(w, h)))
+            .map(|&(w, h)| self.scratch(device, w, h))
             .collect();
         self.ingest(f, pic, &levels[0]);
-        for k in 1..levels.len() {
-            let pm = self.pipelines.get(device, Stage::Mip);
-            let above = view(&levels[k - 1]);
-            let g = bind(
-                device,
-                &pm,
-                vec![wgpu::BindingResource::TextureView(&above)],
-            );
-            pass(
-                &mut f.enc,
-                &levels[k],
-                wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                &pm,
-                &g,
-                None,
-            );
+        self.box_levels(f, &levels);
+        let mut level = p.level;
+        if !chain.is_empty() {
+            debug_assert_eq!(levels.len(), chain.context.level as usize + 1);
+            let input = levels.pop().expect("level 0");
+            let (processed, delta) = self.run_stages(f, input, chain)?;
+            level = p.level - f64::from(chain.context.level) - f64::from(delta);
+            let sizes = chain_sizes(processed.width(), processed.height(), level);
+            levels = vec![processed];
+            for &(w, h) in &sizes[1..] {
+                levels.push(self.scratch(device, w, h));
+            }
+            self.box_levels(f, &levels);
         }
-        let (lo, hi, frac) = pick(levels.len(), p.level);
+        let (lo, hi, frac) = pick(levels.len(), level);
         // Alpha, and whether a dissolve needs the backdrop.
         let opacity = l.opacity.clamp(0.0, 1.0) as f32;
         let (alpha, dissolve) = match l.transition.as_ref().filter(|t| t.role == Role::In) {

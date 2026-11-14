@@ -33,16 +33,22 @@ use serde_json::Value;
 mod audio_src;
 mod caps;
 mod caps_report;
+mod captions_src;
 mod diag;
 mod encode_pipeline;
 #[cfg(feature = "test-hooks")]
 mod escape;
 mod fonts;
+mod images;
 mod inputs;
 mod listen;
 mod look;
+mod lotties;
+mod luts;
+mod mattes;
 mod open_cache;
 mod pcm;
+mod pictures;
 mod pixels;
 mod probe_deep;
 mod proxy;
@@ -51,6 +57,7 @@ mod proxy_source;
 pub mod replay;
 mod scale;
 mod sources;
+mod svgs;
 mod thumbs;
 mod thumbs_source;
 mod wave;
@@ -79,6 +86,8 @@ pub(crate) struct Warm {
     pub gpu: Option<GpuState>,
     pub sources: open_cache::OpenCache,
     pub fonts: fonts::Fonts,
+    /// The picture sources' own states (6D Decision 23: one per source module).
+    pub pictures: pictures::States,
     /// The backends this machine has (6A's software pair until 6B-1 Task 8's probe).
     pub probe: ProbeResult,
     /// Their v1 table (`media.capabilities` v1).
@@ -105,6 +114,7 @@ impl MediaFamily {
                 gpu: None,
                 sources: open_cache::OpenCache::default(),
                 fonts: fonts::Fonts::new(),
+                pictures: pictures::States::default(),
                 probe: ProbeResult::software_only(),
                 caps: fin_codecs::capabilities(),
                 jobs: 0,

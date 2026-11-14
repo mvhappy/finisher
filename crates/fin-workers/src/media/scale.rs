@@ -36,6 +36,7 @@ pub fn source_of<'a>(f: &'a DecodedFrame, video: &VideoTrackInfo) -> SourceFrame
         hdr: video.hdr,
         rotation: video.rotation,
         pixel_aspect: video.pixel_aspect,
+        display: None,
     }
 }
 

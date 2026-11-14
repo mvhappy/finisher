@@ -6,10 +6,9 @@
 //! default and native only. `image` and `svg` are `#![forbid(unsafe_code)]`; `lottie` alone may
 //! hold `unsafe` (the thorvg FFI), so the crate cannot carry the crate-level attribute.
 
-/// PNG, JPEG and WebP decoding (6D Task 13).
 #[cfg(feature = "image")]
 #[forbid(unsafe_code)]
-pub mod image {}
+pub mod image;
 
 /// SVG sanitising and rasterisation (6D Task 14).
 #[cfg(feature = "svg")]

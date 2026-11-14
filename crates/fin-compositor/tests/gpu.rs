@@ -11,9 +11,11 @@ mod common;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use common::chains::{identity_cases, inputs_case, multi_size_case, with_identity};
 use common::pictures::{PictureCase, picture_cases};
 use common::{COLOUR_CASES, Case, cases, write_png};
 use fin_compositor::compare::{diff_image, passes, t1};
+use fin_compositor::stages::testing::{BOXED, IDENTITY, NEAREST, ORIGINAL};
 use fin_compositor::{AdapterChoice, Compositor, Gpu, Stage, reference};
 
 fn gpu() -> Option<Gpu> {
@@ -471,6 +473,152 @@ fn transparent_backdrop_within_t1_each_mode() {
             }
         }
     }
+    assert!(
+        failed.is_empty(),
+        "outside T1 on {:?}: {failed:?}",
+        gpu.info()
+    );
+}
+
+/// A chain of one no-op stage on the GPU (6D Task 3): the layer is ingested, boxed down to its
+/// processed level, copied through the stage's scratch target and boxed again, and renders
+/// exactly what no chain renders (every corpus case, the picture cases, and layers at every
+/// kind of level), within T1 of the reference.
+#[test]
+fn identity_stage_bit_exact_gpu() {
+    let Some(gpu) = gpu() else { return };
+    let mut c = Compositor::new(&gpu);
+    let mut failed = Vec::new();
+    let mut check = |name: &str, want: &[u8], plain: &[u8], staged: &[u8]| {
+        assert_eq!(staged, plain, "{name}: the identity changes nothing");
+        let m = t1(want, staged);
+        if !passes(&m) {
+            failed.push((name.to_string(), m));
+        }
+    };
+    for case in cases() {
+        let want = reference::render(&case.plan, &mut case.patterns(), case.size());
+        let plain = c
+            .render(&gpu, &case.plan, &mut case.patterns(), case.size())
+            .unwrap();
+        let staged = with_identity(&case.plan);
+        let got = c
+            .render(&gpu, &staged, &mut case.patterns(), case.size())
+            .unwrap();
+        assert_eq!(got.skipped, want.skipped, "{}", case.name);
+        check(&case.name, &want.rgba8, &plain.rgba8, &got.rgba8);
+    }
+    for p in picture_cases() {
+        let want = reference::render_with(&p.plan, &mut p.rasters.clone(), p.out, p.start);
+        let plain = c
+            .render_with(&gpu, &p.plan, &mut p.rasters.clone(), p.out, p.start)
+            .unwrap();
+        let staged = with_identity(&p.plan);
+        let got = c
+            .render_with(&gpu, &staged, &mut p.rasters.clone(), p.out, p.start)
+            .unwrap();
+        check(&p.name, &want.rgba8, &plain.rgba8, &got.rgba8);
+    }
+    for (name, plan, rasters, out) in identity_cases() {
+        let want = reference::render(&plan, &mut rasters.clone(), out);
+        let plain = c.render(&gpu, &plan, &mut rasters.clone(), out).unwrap();
+        let got = c
+            .render(&gpu, &with_identity(&plan), &mut rasters.clone(), out)
+            .unwrap();
+        check(&name, &want.rgba8, &plain.rgba8, &got.rgba8);
+    }
+    assert!(
+        failed.is_empty(),
+        "outside T1 on {:?}: {failed:?}",
+        gpu.info()
+    );
+    assert!(
+        c.pipeline_stages()
+            .iter()
+            .any(|s| matches!(s, Stage::Effect(sh) if sh.entry == "fs_identity"))
+    );
+}
+
+/// The stage inputs on the GPU (6D Task 3): the inputs stage's LUT (an `rgba16float` 3D
+/// texture) and matte (`r8unorm`) at bindings 2 and 3, uploaded once per frame and reused by
+/// the next, within T1 of the reference.
+#[test]
+fn stage_inputs_within_t1() {
+    let Some(gpu) = gpu() else { return };
+    let mut c = Compositor::new(&gpu);
+    let (plan, src, out, _) = inputs_case();
+    let want = reference::render(&plan, &mut src.clone(), out);
+    for _ in 0..3 {
+        let got = c.render(&gpu, &plan, &mut src.clone(), out).unwrap();
+        assert_eq!(got.skipped, want.skipped);
+        let m = t1(&want.rgba8, &got.rgba8);
+        assert!(passes(&m), "outside T1 on {:?}: {m:?}", gpu.info());
+    }
+    assert!(
+        c.pipeline_stages()
+            .iter()
+            .any(|s| matches!(s, Stage::Effect(sh) if sh.entry == "fs_inputs"))
+    );
+    // The same LUT and matte across frames: uploaded once, and nothing more is allocated.
+    assert_eq!(c.stage_inputs_uploaded(), 2);
+}
+
+/// Passes of other sizes on the GPU (6D Decision 8): a box-down pass, a pass at `Level(1)` and
+/// a pass reading the chain's original picture, within T1 of the reference, and the boxed
+/// chains within T1 of the box drawn plainly.
+#[test]
+fn multi_size_passes_within_t1() {
+    let Some(gpu) = gpu() else { return };
+    let mut c = Compositor::new(&gpu);
+    let mut failed = Vec::new();
+    for (kinds, scale) in [
+        &[BOXED][..],
+        &[NEAREST],
+        &[IDENTITY, BOXED],
+        &[BOXED, BOXED],
+        &[BOXED, ORIGINAL],
+    ]
+    .into_iter()
+    .flat_map(|k| [(k, 1.3), (k, 0.35)])
+    {
+        let (staged, plain, rasters, out) = multi_size_case(kinds, scale);
+        let want = reference::render(&staged, &mut rasters.clone(), out);
+        let got = c.render(&gpu, &staged, &mut rasters.clone(), out).unwrap();
+        assert_eq!(got.skipped, want.skipped, "{kinds:?}");
+        let m = t1(&want.rgba8, &got.rgba8);
+        if !passes(&m) {
+            failed.push((format!("{kinds:?} at {scale}"), m));
+        }
+        if kinds.len() == 1 {
+            let plain = c.render(&gpu, &plain, &mut rasters.clone(), out).unwrap();
+            let m = t1(&plain.rgba8, &got.rgba8);
+            if !passes(&m) {
+                failed.push((format!("{kinds:?} at {scale} vs plain"), m));
+            }
+        }
+    }
+    assert!(
+        failed.is_empty(),
+        "outside T1 on {:?}: {failed:?}",
+        gpu.info()
+    );
+}
+
+/// 6D Task 8: `fit: cover` and `fit: none` through the shared placement on the GPU, within T1
+/// of the reference.
+#[test]
+fn fit_cover_within_t1() {
+    let Some(gpu) = gpu() else { return };
+    let mut c = Compositor::new(&gpu);
+    let cases: Vec<_> = picture_cases()
+        .into_iter()
+        .filter(|p| p.name.starts_with("fit-"))
+        .collect();
+    assert_eq!(cases.len(), 2, "fit-cover and fit-none");
+    let failed: Vec<_> = cases
+        .iter()
+        .filter_map(|p| picture_t1(&mut c, &gpu, p).map(|m| (p.name.clone(), m)))
+        .collect();
     assert!(
         failed.is_empty(),
         "outside T1 on {:?}: {failed:?}",

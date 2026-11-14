@@ -9632,6 +9632,14 @@
           },
           "type": "array"
         },
+        "fit": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Fit"
+            }
+          ],
+          "description": "How the source's display size is fitted to the frame (the base box); absent (and read\nas `contain`) in plans of items without a fit, so their hashes keep their bytes."
+        },
         "graphic": {
           "$ref": "#/$defs/GraphicPlan"
         },
@@ -11287,6 +11295,10 @@
           "type": "string"
         },
         "details": true,
+        "drawn": {
+          "description": "Whether the layer itself is in the frame: `true` for every part a drawn layer is drawn\nwithout (an effect or mask not drawn yet, `LUT_INVALID`, `MATTE_MISSING`,\n`COLOUR_PROFILE_UNSUPPORTED`, …); absent (`false`) when the layer is missing from the\nframe.",
+          "type": "boolean"
+        },
         "item": {
           "type": "string"
         },
@@ -14570,7 +14582,7 @@
       "type": "object"
     },
     "PlanTransform": {
-      "description": "A layer's transform, resolved at the plan's time: every field is present (the model's\n`Transform` leaves defaults out).\n\n**The base box** (sub-project 6 spec §5.1, owner question 4: \"contain\"): a source's display\nsize (after its rotation and pixel aspect) fitted inside the timeline frame and centred.\nThe item is that box with item-normalised coordinates 0…1; its `anchor` point is placed at\nthe frame centre plus `position`, and the item is scaled by `scale` and rotated `rotation`\ndegrees clockwise about it. The defaults leave the base box where it is. `crop` cuts\nfractions of the base box from each side without moving the rest.",
+      "description": "A layer's transform, resolved at the plan's time: every field is present (the model's\n`Transform` leaves defaults out).\n\n**The base box** (sub-project 6 spec §5.1): a source's display size (after its rotation and\npixel aspect; a proxy's is its original's) fitted to the timeline frame and centred, by the\nlayer's `fit` (`contain` by default; `cover`; `none` = 1 display px per frame px).\nThe item is that box with item-normalised coordinates 0…1; its `anchor` point is placed at\nthe frame centre plus `position`, and the item is scaled by `scale` and rotated `rotation`\ndegrees clockwise about it. The defaults leave the base box where it is. `crop` cuts\nfractions of the base box from each side without moving the rest.",
       "properties": {
         "anchor": {
           "description": "Item-normalised.",

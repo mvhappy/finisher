@@ -41,7 +41,12 @@ fn landed(c: &Case, l: &Layer, spec: &SourceSpec) -> Rect {
         spec.rotation,
         Rational::from_int(1),
     );
-    let m = layer_matrix(&l.transform, base_box(display, res), res, Rotation::R0);
+    let m = layer_matrix(
+        &l.transform,
+        base_box(display, res, l.fit),
+        res,
+        Rotation::R0,
+    );
     let (a, b) = (
         transform_point(&m, [0.0, 0.0]),
         transform_point(&m, [1.0, 1.0]),
@@ -324,6 +329,7 @@ impl SourceProvider for Fixed {
             hdr: None,
             rotation: Rotation::R0,
             pixel_aspect: Rational::from_int(1),
+            display: None,
         })
     }
 }
@@ -712,4 +718,51 @@ fn render_version_is_three() {
     assert_eq!(RENDER_VERSION, 3);
     let committed: Golden = serde_json::from_str(PICTURES).unwrap();
     assert_eq!(committed.render_version, RENDER_VERSION);
+}
+
+/// 6D Task 8: a 4:3 picture with `fit: cover` in a 9:16 frame fills it (every pixel opaque,
+/// the picture's centre columns cropped by the frame), `none` shows it at one texel per pixel
+/// (its middle 36 of 48 columns), and both are pinned by their T0 goldens.
+#[test]
+fn fit_cover_reference_t0() {
+    let golden: Golden = serde_json::from_str(PICTURES).unwrap();
+    let cover = render_case(&picture_case("fit-cover"));
+    assert!(cover.skipped.is_empty(), "{:?}", cover.skipped);
+    assert!(cover.rgba8.chunks(4).all(|p| p[3] == 255), "bars left");
+    // Red grows with the source column. 48 × 36 covering 36 × 64 scales by 64 / 36 = 1.778 to
+    // 85.33 wide at x = −24.67, so the frame's left edge shows source column ≈ 13.9 and its
+    // right edge ≈ 34.1: the overflow is cropped, neither the picture's first nor last column.
+    let red = |x: usize, y: usize| cover.rgba8[(y * 36 + x) * 4];
+    let (width, left) = (48.0 * 64.0 / 36.0, (36.0 - 48.0 * 64.0 / 36.0) / 2.0);
+    // The ramp's red at a texel-space column (centres at k + ½), bilinear between columns.
+    let ramp = |c: f64| {
+        let k = (c - 0.5).floor().clamp(0.0, 46.0);
+        let f = (c - 0.5 - k).clamp(0.0, 1.0);
+        let v = |i: f64| f64::from(i as u32 * 255 / 47);
+        v(k) * (1.0 - f) + v(k + 1.0) * f
+    };
+    for x in [0, 35] {
+        let column = (x as f64 + 0.5 - left) / width * 48.0;
+        let want = ramp(column);
+        let got = f64::from(red(x, 32));
+        assert!(
+            (got - want).abs() <= 2.0,
+            "x = {x}: red {got}, want {want:.1}"
+        );
+    }
+    let none = render_case(&picture_case("fit-none"));
+    // Unscaled, the 36-row picture leaves bars: the top row is transparent.
+    let at = |x: usize, y: usize| &none.rgba8[(y * 36 + x) * 4..][..4];
+    assert_eq!(at(0, 0)[3], 0, "above the 36-row picture");
+    assert_eq!(at(0, 32)[3], 255);
+    // 1:1 and centred: output x = 0 is source column 6 of 48 (red 6 * 255 / 47 = 32).
+    assert_eq!(at(0, 32)[0], 32);
+    for name in ["fit-cover", "fit-none"] {
+        let r = render_case(&picture_case(name));
+        assert_eq!(
+            golden.hashes.get(name),
+            Some(&blake3::hash(&r.rgba8).to_hex().to_string()),
+            "{name}"
+        );
+    }
 }
