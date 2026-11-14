@@ -19,12 +19,13 @@ import type { LookFrame, LookParams, LookResult, LookSource } from "@finisher/co
 import { commitJobOutput } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError, toFinError } from "../../errors.ts";
+import type { JobEngine } from "../api.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
 import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
 import { type KindRegistry, type KindSpec, type MemoryRule, projectOfJob } from "../kinds.ts";
 import { mediaCapabilitiesKind } from "./media.capabilities.ts";
-import { mediaObject } from "./media.journal.ts";
+import { mediaJournal } from "./media.journal.ts";
 import { mediaListenKind } from "./media.listen.ts";
 import { mediaPcmKind } from "./media.pcm.ts";
 import { mediaProbeDeepKind } from "./media.probeDeep.ts";
@@ -56,6 +57,8 @@ export const LOOK_DIR = ["workspace", "shared", "look"] as const;
 const PROTECTED_DIRS = [".finisher", "assets"] as const;
 
 export interface MediaKindDeps {
+  /** Notes each project a look was prepared for (`retireClosedLooks`). */
+  readonly looked?: LookedProjects;
   /** `<server-data>`: the jobs root and the font cache are below it. */
   readonly serverData: string;
   /** The project registry's reads: the engine call and the folder a project lives in. */
@@ -224,6 +227,43 @@ export function mediaWarmReads(deps: Pick<MediaKindDeps, "projects" | "libraryRo
   });
 }
 
+/**
+ * The warm keys of the `media` family's workers that may hold `projectId`'s sources open, which
+ * a project's close retires (`retireClosedLooks`): its own (a confined worker's key is
+ * `<project>/…`) and the shared unconfined one (key `""`). Without it a warm `media.look` worker
+ * keeps the closed project's proxy files open until it idles out (`WARM_IDLE_S`), and on
+ * Windows the cache cannot move a held entry's folder to its trash, so gc keeps the entry.
+ */
+export const mediaWarmOf =
+  (projectId: string) =>
+  (key: string): boolean =>
+    key === "" || key.startsWith(`${projectId}/`);
+
+/**
+ * The projects a `media.look` job was prepared for since their last close (`media.look` is the
+ * one warm media kind that opens a project's sources): a close of a project that ran no look
+ * leaves the shared warm worker alone.
+ */
+export class LookedProjects {
+  readonly #ids = new Set<string>();
+  note(projectId: string): void {
+    this.#ids.add(projectId);
+  }
+  /** Whether `projectId` ran a look since it was last taken; forgets it. */
+  take(projectId: string): boolean {
+    return this.#ids.delete(projectId);
+  }
+}
+
+/** On `projectId`'s close: its look workers retire (`mediaWarmOf`), if it ran a look. Never throws. */
+export function retireClosedLooks(engine: Pick<JobEngine, "retireWarm">, looked: LookedProjects, projectId: string, log: (message: string) => void): void {
+  try {
+    if (looked.take(projectId)) engine.retireWarm(MEDIA_FAMILY, mediaWarmOf(projectId));
+  } catch (e) {
+    log(`finisherd: the warm media workers of closed project ${projectId} did not retire: ${toFinError(e).message}`);
+  }
+}
+
 /** The `media` family (`fin-workers media`; `--warm` is appended by the engine). */
 export function registerMediaFamily(registry: KindRegistry, deps?: Pick<MediaKindDeps, "projects" | "libraryRoots" | "serverData">): void {
   registry.registerFamily({
@@ -262,7 +302,7 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
       { name: "out/", mode: "write" },
     ],
     dedupe: lookDedupe,
-    journal: lookJournal,
+    journal: mediaJournal,
     prepare: (ctx) =>
       Effect.gen(function* () {
         const p = ctx.job.params;
@@ -270,6 +310,7 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
         if (p.branch == null) return yield* Effect.fail(invalid("branch", "required"));
         const dirs = jobDirs(root, ctx.job.id);
         yield* Effect.tryPromise({ try: () => mkdirSafe(dirs.job, "in"), catch: toFinError });
+        deps.looked?.note(p.projectId);
         const { planSamples: _, ...request } = p;
         const done = yield* deps.projects.prepareMediaJob(
           p.projectId,
@@ -335,16 +376,6 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
         catch: toFinError,
       }),
   };
-}
-
-/**
- * `job.done`'s `media` object (Task 14): the worker's account of the job, `stats.media` of its
- * result (present only when diagnostics were on at the worker). It is passed on as it came; the
- * journal decodes it against the registered `job.done` kind, which has `meta` fields only, so
- * nothing else can reach an entry.
- */
-export function lookJournal(job: JobView): Readonly<Record<string, unknown>> {
-  return mediaObject((job.result as { stats?: { media?: unknown } } | null | undefined)?.stats?.media);
 }
 
 /** The plan hashes `prepare` computed, in `at` order (`extra.planSamples`). */
