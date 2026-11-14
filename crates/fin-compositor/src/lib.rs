@@ -33,6 +33,8 @@ mod readback;
 pub mod reference;
 pub mod scale;
 mod source;
+#[cfg(not(target_os = "wasi"))]
+mod warm;
 
 #[cfg(not(target_os = "wasi"))]
 pub use device::{AdapterChoice, AdapterSummary, Gpu, driver_major, map_error};

@@ -62,7 +62,8 @@ fn hello_lists_the_media_kinds() {
             "media.thumbs",
             "media.pcm",
             "media.waveform",
-            "media.listen"
+            "media.listen",
+            "media.shaderCache"
         ]
     );
     assert!(WORKER_FAMILIES.get("media").is_some());
