@@ -151,6 +151,36 @@ fn paint_resolves_style_and_overrides() {
     assert_eq!(c.paint.background, None);
 }
 
+#[test]
+fn bad_stored_values_fall_back() {
+    // A block whose style id resolves to no style paints with the default style.
+    let p = project("missing-style", &[], CaptionStyle::default());
+    let c = plan_at(&p, "1");
+    assert_eq!(c.paint.color, [1.0; 4]);
+    assert_eq!(c.paint.stroke, None);
+    assert_eq!(c.paint.background, None);
+
+    // A stored colour that does not parse (the style ops refuse it) paints nothing.
+    let st1 = CaptionStyle {
+        color: "nope".into(),
+        ..CaptionStyle::default()
+    };
+    let c = plan_at(&project("st1", &[], st1), "1");
+    assert_eq!(c.paint.color, [0.0; 4]);
+
+    // An unknown safe zone places the block in the whole frame, wrapped on unbounded lines.
+    let mut st1 = CaptionStyle {
+        safe_zone: "no-such-zone".into(),
+        ..CaptionStyle::default()
+    };
+    st1.position.anchor = Anchor::Top;
+    st1.position.offset = 0.0;
+    let m = Recording(Mutex::new(Vec::new()));
+    let c = plan_with(&project("st1", &[], st1), "1", &m);
+    assert_eq!(m.0.lock().unwrap().clone(), [None]);
+    assert_eq!(c.paint.origin, [0.0, 0.0]);
+}
+
 /// [`FakeMeasurer`] that records each request's wrap width.
 struct Recording(Mutex<Vec<Option<f64>>>);
 

@@ -21795,6 +21795,7 @@
           "$ref": "#/$defs/Rational"
         },
         "offset": {
+          "description": "Offset in frame px (absent = [0, 0]).",
           "items": {
             "format": "double",
             "type": "number"
@@ -21804,10 +21805,12 @@
           "type": "array"
         },
         "opacity": {
+          "description": "Opacity, 0…1 (absent = 1).",
           "format": "double",
           "type": "number"
         },
         "scale": {
+          "description": "Scale about the word's box centre (absent = 1).",
           "format": "double",
           "type": "number"
         },

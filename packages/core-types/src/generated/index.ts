@@ -5645,11 +5645,19 @@ export interface WordPlan {
   color?: [number, number, number, number];
   end: Rational;
   /**
+   * Offset in frame px (absent = [0, 0]).
+   *
    * @minItems 2
    * @maxItems 2
    */
   offset?: [number, number];
+  /**
+   * Opacity, 0…1 (absent = 1).
+   */
   opacity?: number;
+  /**
+   * Scale about the word's box centre (absent = 1).
+   */
   scale?: number;
   start: Rational;
   text: string;

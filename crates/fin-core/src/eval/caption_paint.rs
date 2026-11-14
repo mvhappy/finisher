@@ -14,7 +14,8 @@
 //!   offset·zone.height`; `bottom`: `box.y + box.height − h − offset·zone.height`; `middle`:
 //!   `box.y + (box.height − h) / 2` (the offset moves a block towards the middle, where a
 //!   middle block already is);
-//! - an unknown zone wraps on unbounded lines and places the block in the whole frame.
+//! - an unknown zone wraps on unbounded lines and places the block in the whole frame (a
+//!   centred block then sits at the left edge; only a hand-edited project reaches this).
 //!
 //! A caption without a layout has the origin of an empty one (`h` = 0); it is not drawn.
 //! Arithmetic only (Global Constraints, Determinism).

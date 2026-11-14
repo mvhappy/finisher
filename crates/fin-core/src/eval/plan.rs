@@ -237,10 +237,13 @@ pub struct WordPlan {
     pub start: Rational,
     pub end: Rational,
     pub active: bool,
+    /// Scale about the word's box centre (absent = 1).
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub scale: f64,
+    /// Offset in frame px (absent = [0, 0]).
     #[serde(default, skip_serializing_if = "is_origin")]
     pub offset: [f64; 2],
+    /// Opacity, 0…1 (absent = 1).
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub opacity: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -273,7 +276,7 @@ fn is_one(v: &f64) -> bool {
     *v == 1.0
 }
 
-#[allow(clippy::trivially_copy_pass_by_ref)]
+#[allow(clippy::float_cmp, clippy::trivially_copy_pass_by_ref)]
 fn is_origin(v: &[f64; 2]) -> bool {
     v[0] == 0.0 && v[1] == 0.0
 }

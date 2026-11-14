@@ -44,6 +44,8 @@ pub(crate) fn caption_plan(
         Ok(layout) => (Some(layout), None),
         Err(why) => (None, Some(why)),
     };
+    // A bad override makes paint fall back to the default style (harmless: such a caption is
+    // unmeasured and not drawn).
     let style = resolve_style(project, block).unwrap_or_else(|_| CaptionStyle::default());
     let height = layout.as_ref().map_or(0.0, |l| f64::from(l.height) / 64.0);
     let paint = caption_paint(&style, resolution, height);
