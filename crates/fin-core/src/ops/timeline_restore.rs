@@ -60,7 +60,7 @@ pub(crate) fn apply(
     let tracks = src
         .tracks
         .iter()
-        .map(|t| returning_track(project, t, frame, bindings, &mut seen))
+        .map(|t| returning_track(project, &src.id, t, frame, bindings, &mut seen))
         .collect::<Result<Vec<_>, _>>()?;
     diff.record(EntityKind::Timeline, &src.id, ChangeKind::Added);
     for m in &src.markers {

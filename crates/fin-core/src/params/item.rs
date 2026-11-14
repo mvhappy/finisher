@@ -391,7 +391,7 @@ pub(super) fn find(
         return Err(
             CoreError::new("PARAM_UNKNOWN", format!("item {} has no mask", item.id))
                 .with_details(json!({ "path": path, "item": item.id, "alternatives": [] }))
-                .with_fix("mask edits arrive in sub-project 6"),
+                .with_fix("give it a mask first (mask.set)"),
         );
     }
     let applies =

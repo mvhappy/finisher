@@ -38,6 +38,8 @@ const INPUT_ONLY: &[&str] = &[
     "marker.add",
     "marker.set",
     "marker.remove",
+    "mask.set",
+    "mask.remove",
     "param.set",
     "timeline.add",
     "timeline.set",

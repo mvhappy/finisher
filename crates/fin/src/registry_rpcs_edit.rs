@@ -68,6 +68,7 @@ pub const EDIT_ROWS: &[Row] = &[
     ),
     row!("image.insert", insert!("image"), TX),
     row!("graphic.insert", insert!("graphic"), TX),
+    row!("item.insert", insert!("nested"), TX),
     row!("item.move", op!("item.move"), TX),
     row!("item.split", op!("item.split"), TX),
     row!(
@@ -118,6 +119,8 @@ pub const EDIT_ROWS: &[Row] = &[
     row!("effect.add", op!("effect.add"), TX),
     row!("effect.remove", op!("effect.remove"), TX),
     row!("effect.move", op!("effect.move"), TX),
+    row!("mask.set", op!("mask.set"), TX),
+    row!("mask.remove", op!("mask.remove"), TX),
     row!("caption.import", insert!("caption"), TX),
     row!("caption.set-text", op!("caption.setText"), TX),
     row!("caption.split", op!("caption.split"), TX),

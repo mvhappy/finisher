@@ -86,12 +86,14 @@ pub(crate) fn check_returning(
     Ok(())
 }
 
-/// `track` as a restore brings it back: its id, its items' and its transitions' ids new (and
-/// literal), its item values canonical and their bodies valid on it (assets exist, kinds fit;
-/// `frame` is its timeline's), its items not overlapping and its transitions at cuts. Returns
-/// it with the references its items name resolved.
+/// `track` as a restore brings it back onto `timeline`: its id, its items' and its
+/// transitions' ids new (and literal), its item values canonical and their bodies valid on it
+/// (assets and nested timelines exist, kinds fit, nested items close no cycle through
+/// `timeline`; `frame` is its timeline's), its items not overlapping and its transitions at
+/// cuts. Returns it with the references its items name resolved.
 pub(crate) fn returning_track(
     project: &Project,
+    timeline: &str,
     track: &Track,
     frame: Rational,
     bindings: &Bindings,
@@ -123,9 +125,20 @@ pub(crate) fn returning_track(
         resolve_item_refs(item, bindings)?;
     }
     for item in &track.items {
-        check_body(project, &track, &item.body, item.duration, frame, bindings)?;
+        check_body(
+            project,
+            timeline,
+            &track,
+            &item.body,
+            item.duration,
+            frame,
+            bindings,
+        )?;
         let kinds = item.common.effects.iter().map(|e| e.kind.as_str());
         super::check_effect_domains(&track, item, kinds, bindings)?;
+        if item.common.mask.is_some() {
+            super::check_mask_domain(&track, &item.id, bindings)?;
+        }
     }
     for t in &track.transitions {
         check_returning(project, &t.id, IdKind::Transition, bindings, seen)?;

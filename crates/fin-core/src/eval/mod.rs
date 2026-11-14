@@ -24,6 +24,7 @@ pub use audio_effects::{AudioEffectPlan, ParamSegment};
 pub use caption_paint::{
     CaptionPaint, PaintBox, PaintStroke, caption_origin, caption_paint, layout_width,
 };
+pub(crate) use frame::nested_cycle;
 pub use frame::{MAX_NESTED_LAYERS, MAX_NESTING, eval_frame};
 pub use interp::{PRESETS, ValueType, bezier_y, colour_hex, interpolate, parse_colour};
 pub use plan::{

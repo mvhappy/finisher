@@ -1001,7 +1001,7 @@ fn upgrade_identity_step_v6() {
 
 /// A schema-6 record cannot hold what only schema 7 has: an `asset.add` of kind `matte`, a
 /// `param.set` or `keyframe.*` of the `fit` path, a `style.set` of `animation` or a `style.add`
-/// that sets it, each `INVALID_FORMAT` (damage or a mislabelled record, never a v6 writer's),
+/// that sets it, a `mask.set` or `mask.remove`, each `INVALID_FORMAT` (damage or a mislabelled record, never a v6 writer's),
 /// while the same op kinds of v6 paths, and an effect param named `fit`, come through.
 #[test]
 fn upcast_v6_record_refuses_v7_shapes() {
@@ -1027,6 +1027,8 @@ fn upcast_v6_record_refuses_v7_shapes() {
             key("keyframe.restore", "fit"),
             json!({ "op": "style.set", "style": "st1", "path": "animation", "value": "pop" }),
             json!({ "op": "style.add", "id": "$s", "name": "S", "set": { "animation": "pop" } }),
+            json!({ "op": "mask.set", "item": "c1", "mask": { "matte": "a2" } }),
+            json!({ "op": "mask.remove", "item": "c1" }),
         ];
         for op in v7 {
             let e = fin_core::upcast_record(v6(op.clone())).unwrap_err();

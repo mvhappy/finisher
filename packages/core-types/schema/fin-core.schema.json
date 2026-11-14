@@ -11727,6 +11727,43 @@
       ],
       "type": "object"
     },
+    "MaskRemove": {
+      "description": "`mask.remove`: takes the mask of `item` off.",
+      "properties": {
+        "item": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "item"
+      ],
+      "type": "object"
+    },
+    "MaskSet": {
+      "description": "`mask.set`: `mask` on `item`, replacing any mask it had.",
+      "properties": {
+        "item": {
+          "type": "string"
+        },
+        "keyframes": {
+          "additionalProperties": {
+            "items": {
+              "$ref": "#/$defs/Keyframe"
+            },
+            "type": "array"
+          },
+          "type": "object"
+        },
+        "mask": {
+          "$ref": "#/$defs/Mask"
+        }
+      },
+      "required": [
+        "item",
+        "mask"
+      ],
+      "type": "object"
+    },
     "MasteringDisplay": {
       "description": "SMPTE ST 2086 mastering display colour volume (`mdcv`), in the box's own units:\nchromaticities in 0.00002, luminance in 0.0001 cd/m².",
       "properties": {
@@ -13184,6 +13221,46 @@
             }
           ],
           "description": "Gives a caption another style, and optionally new overrides."
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/MaskSet"
+            },
+            {
+              "properties": {
+                "op": {
+                  "const": "mask.set",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            }
+          ],
+          "description": "Sets or replaces an item's whole mask (its matte, feather, choke and invert)."
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/MaskRemove"
+            },
+            {
+              "properties": {
+                "op": {
+                  "const": "mask.remove",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            }
+          ],
+          "description": "Takes an item's mask (and the keyframes of its params) off."
         },
         {
           "description": "Client alias of `item.insert` of a clip in ripple mode.",
