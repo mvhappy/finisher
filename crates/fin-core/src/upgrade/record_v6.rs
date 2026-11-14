@@ -8,10 +8,11 @@
 //! (`NEWER_FORMAT`) instead of failing on a `matte` asset or an unknown `fit` path.
 //!
 //! A record labelled v6 that holds an `asset.add` of kind `matte`, a `param.set` or `keyframe.*`
-//! of the item path `fit`, a `style.set` of `animation` or a `style.add` that sets `animation`
-//! was never written by a v6 Finisher (damage, or a v7 record mislabelled): `INVALID_FORMAT`,
-//! rather than reading it as v7, as `record_v4` does for v5 shapes. Only the ops themselves are
-//! looked at, in `intent.ops`, `resolved` and `inverse`; a value inside an op is left as it is.
+//! of the item path `fit`, a `style.set` of `animation`, a `style.add` that sets `animation`, or
+//! a `mask.set`/`mask.remove` (op kinds schema 7 adds, plan 6D Task 5) was never written by a v6
+//! Finisher (damage, or a v7 record mislabelled): `INVALID_FORMAT`, rather than reading it as
+//! v7, as `record_v4` does for v5 shapes. Only the ops themselves are looked at, in
+//! `intent.ops`, `resolved` and `inverse`; a value inside an op is left as it is.
 
 use serde_json::{Value, json};
 
@@ -26,7 +27,7 @@ pub(crate) fn run(v: Value) -> Result<Value, CoreError> {
     {
         return Err(CoreError::new(
             "INVALID_FORMAT",
-            "a schema 6 record holds a matte asset, the fit parameter or caption animation, which schema 6 never wrote",
+            "a schema 6 record holds a matte asset, the fit parameter, caption animation or a mask op, which schema 6 never wrote",
         )
         .with_details(json!({
             "kind": "record",
@@ -46,6 +47,7 @@ fn holds_v7(op: &Value) -> bool {
             path == Some("fit")
         }
         Some("style.set") => path == Some("animation"),
+        Some("mask.set" | "mask.remove") => true,
         Some("style.add") => op
             .get("set")
             .and_then(Value::as_object)

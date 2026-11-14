@@ -86,6 +86,8 @@ fn every_registry_command_parses() {
         "effect add c1 blur --at 0 --set radius=4",
         "effect remove c1 fx1",
         "effect move c1 fx1 --to 0",
+        "mask set c1 --matte a4 --feather 2 --choke -1 --invert",
+        "mask remove c1",
         "caption import --track t3 --srt s.srt --style preset:bold --at 2s",
         "caption set-text cap1 Hello",
         "caption split cap1 --word 2",

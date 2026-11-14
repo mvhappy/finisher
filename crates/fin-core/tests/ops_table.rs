@@ -401,6 +401,30 @@ fn every_variant() -> Vec<Op> {
     ];
     let mut ops = ops;
     ops.extend(styles_and_fonts());
+    // Plan 6D Task 5: a mask with its keyframes back (an undo's), and its removal.
+    ops.push(
+        fin_core::MaskSet {
+            item: "c1".into(),
+            mask: fin_core::Mask {
+                matte: "a4".into(),
+                feather: 2.0,
+                choke: 0.0,
+                invert: true,
+            },
+            keyframes: [(
+                "mask.feather".to_string(),
+                vec![Keyframe {
+                    id: "kf3".into(),
+                    at: r(0),
+                    value: ParamValue::Number(4.0),
+                    interp: Interp::Linear,
+                }],
+            )]
+            .into(),
+        }
+        .into(),
+    );
+    ops.push(fin_core::MaskRemove { item: "c1".into() }.into());
     // Adding a variant breaks this match, so the list above cannot silently fall behind.
     for op in &ops {
         match op {
@@ -457,7 +481,9 @@ fn every_variant() -> Vec<Op> {
             | Op::CaptionSetWords(_)
             | Op::CaptionSplit(_)
             | Op::CaptionMerge(_)
-            | Op::CaptionSetStyle(_) => {}
+            | Op::CaptionSetStyle(_)
+            | Op::MaskSet(_)
+            | Op::MaskRemove(_) => {}
         }
     }
     ops

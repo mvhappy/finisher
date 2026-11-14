@@ -18,6 +18,8 @@ use crate::ops::keyframe_set::KeyframeSet;
 use crate::ops::marker_add::MarkerAdd;
 use crate::ops::marker_remove::MarkerRemove;
 use crate::ops::marker_set::MarkerSet;
+use crate::ops::mask_remove::MaskRemove;
+use crate::ops::mask_set::MaskSet;
 use crate::ops::param_set::ParamSet;
 use crate::ops::timeline_add::TimelineAdd;
 use crate::ops::timeline_remove::TimelineRemove;
@@ -203,6 +205,12 @@ pub enum Op {
     /// Gives a caption another style, and optionally new overrides.
     #[serde(rename = "caption.setStyle")]
     CaptionSetStyle(CaptionSetStyle),
+    /// Sets or replaces an item's whole mask (its matte, feather, choke and invert).
+    #[serde(rename = "mask.set")]
+    MaskSet(MaskSet),
+    /// Takes an item's mask (and the keyframes of its params) off.
+    #[serde(rename = "mask.remove")]
+    MaskRemove(MaskRemove),
     /// Client alias of `item.insert` of a clip in ripple mode.
     #[serde(rename = "clip.insert")]
     ClipInsert {

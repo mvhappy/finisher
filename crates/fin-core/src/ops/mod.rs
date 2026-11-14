@@ -6,7 +6,7 @@
 //! `transition.remove`, `track.add|remove|move|set`, `timeline.add|set|remove`,
 //! `marker.add|set|remove`, `bin.add|move|remove`, `asset.move|remove|reprobe`, `param.set`,
 //! `effect.add|remove|move`, `keyframe.set|remove`, `style.add|set|remove`,
-//! `font.pin|unpin|repin`, `caption.setText|split|merge|setStyle` (and the
+//! `font.pin|unpin|repin`, `caption.setText|split|merge|setStyle`, `mask.set|remove` (and the
 //! `clip.*` aliases of `item.insert`, `item.trim` and `item.delete`, [`alias`]). Internal ops
 //! exist only as inverses (`item.remove`, `item.restore`, `track.restore`,
 //! `timeline.restore`, `effect.restore`, `keyframe.restore`, `caption.setWords`, and `item.trim` in `strict` mode
@@ -66,6 +66,8 @@ mod keyframe_set;
 mod marker_add;
 mod marker_remove;
 mod marker_set;
+mod mask_remove;
+mod mask_set;
 mod param_set;
 mod style_add;
 mod style_remove;
@@ -110,6 +112,8 @@ pub use font_unpin::FontUnpin;
 pub use keyframe_remove::KeyframeRemove;
 pub use keyframe_restore::KeyframeRestore;
 pub use keyframe_set::KeyframeSet;
+pub use mask_remove::MaskRemove;
+pub use mask_set::MaskSet;
 pub use param_set::ParamSet;
 pub use timeline_add::TimelineAdd;
 pub use timeline_remove::TimelineRemove;

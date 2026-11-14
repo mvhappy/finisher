@@ -30,6 +30,7 @@ pub mod listen;
 pub mod log;
 pub mod look;
 pub mod marker;
+pub mod mask;
 pub mod media;
 pub mod media_caps;
 pub mod media_pcm;
