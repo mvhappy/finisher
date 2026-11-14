@@ -17,6 +17,7 @@ mod transition;
 
 pub use audio::{AudioItem, AudioPlan, GainSegment, PanSegment, Shape, ShapeKind, eval_audio};
 pub use audio_effects::{AudioEffectPlan, ParamSegment};
+pub(crate) use frame::nested_cycle;
 pub use frame::{MAX_NESTED_LAYERS, MAX_NESTING, eval_frame};
 pub use interp::{PRESETS, ValueType, bezier_y, colour_hex, interpolate, parse_colour};
 pub use plan::{

@@ -54,6 +54,7 @@ fn every_registry_command_parses() {
         "clip delete c1 --mode lift",
         "image insert --track t1 --at end --asset a2 --dur 1s",
         "graphic insert --track t1 --at 0 --template a3 --slot title=Hi --slot tint=#fff",
+        "item insert --track t1 --at 0 --nested tl2 --source-in 2s --dur 3s",
         "item move c1 --to after:c2 --track t3 --mode overwrite",
         "item split c1 --at 2s",
         "item delete c1 --mode lift",

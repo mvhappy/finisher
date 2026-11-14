@@ -18,6 +18,7 @@ mod limits;
 pub(crate) mod lists;
 mod lock;
 mod lookup;
+mod nesting;
 pub(crate) mod param_check;
 pub(crate) mod paths;
 mod prune;
@@ -45,6 +46,7 @@ pub(crate) use lock::check_unlocked;
 pub(crate) use lookup::{
     TrackAt, asset, end, exists, find_item, find_transition, item_index, items, track_index, tracks,
 };
+pub(crate) use nesting::check_nesting;
 pub(crate) use prune::{check_transitions, prune, sort_transitions, touching};
 pub(crate) use ripple::{OpDiff, clip_containing, insert_inside, place, ripple};
 pub(crate) use touched::touched_tracks;

@@ -302,23 +302,12 @@ fn insert_rules_per_kind() {
         speed: secs(1),
     };
     assert_eq!(code("t1", font_clip), "TRACK_KIND_MISMATCH");
-    // Nested items arrive in sub-project 6.
-    let e = try_apply(
-        &p,
-        vec![insert_body(
-            "$n",
-            "t1",
-            secs(0),
-            secs(1),
-            ItemBody::Nested {
-                timeline: "tl1".into(),
-                source_in: secs(0),
-            },
-        )],
-    )
-    .unwrap_err();
-    assert_eq!(e.code, "INVALID_OP");
-    assert!(e.fix.unwrap().contains("sub-project 6"));
+    // Nested items (plan 6D Task 6; the rest in `ops_nested.rs`): not of their own timeline.
+    let own = ItemBody::Nested {
+        timeline: "tl1".into(),
+        source_in: secs(0),
+    };
+    assert_eq!(code("t1", own), "NESTED_CYCLE");
     // A clip's speed is positive.
     for speed in [secs(0), secs(-1)] {
         let body = ItemBody::Clip {

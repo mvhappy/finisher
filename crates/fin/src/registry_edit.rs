@@ -37,6 +37,13 @@ pub const EDIT_COMMANDS: &[Command] = &[
         || schema_of::<media::GraphicArgs>("graphic.insert"),
     ),
     write(
+        "item.insert",
+        "item",
+        "--track <t> --at <time|after:i|end> --nested <tl> [--source-in <time>] [--dur <time>] [--mode]",
+        "place a nested timeline on a video track (overwrite by default); binds $nested",
+        || schema_of::<item::InsertArgs>("item.insert"),
+    ),
+    write(
         "item.move",
         "item",
         "<i> --to <time|after:i|end> [--track <t>] [--mode ripple|overwrite]",

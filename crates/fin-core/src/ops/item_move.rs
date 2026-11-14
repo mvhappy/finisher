@@ -110,6 +110,7 @@ fn plan(project: &Project, m: &ItemMove, bindings: &Bindings) -> Result<Vec<Leg>
     let named = &from.get(project).items[ci];
     check_body(
         project,
+        &project.timelines[to.timeline].id,
         to.get(project),
         &named.body,
         named.duration,

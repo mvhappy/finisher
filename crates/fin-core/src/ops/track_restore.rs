@@ -52,7 +52,15 @@ pub(crate) fn apply(
     let tl = timeline_index(project, &bindings.resolve(&r.timeline)?)?;
     let index = check_index(r.index, project.timelines[tl].tracks.len(), "track")?;
     let frame = frame_duration(project.timelines[tl].rate)?;
-    let track = returning_track(project, &r.track, frame, bindings, &mut BTreeSet::new())?;
+    let host = &project.timelines[tl].id;
+    let track = returning_track(
+        project,
+        host,
+        &r.track,
+        frame,
+        bindings,
+        &mut BTreeSet::new(),
+    )?;
     record_track(&track, ChangeKind::Added, diff);
     let inverse = TrackRemove {
         track: track.id.clone(),

@@ -3,7 +3,9 @@
 //! nothing (and records none), and an overlap it would make is `CLIP_OVERLAP`, so an undo
 //! meets a later edit of the gap as a conflict. Its id may be a
 //! `$placeholder` (spec §4.3): the item then gets a newly allocated id, which replay hands
-//! out again from the recorded bindings. Policy: the item's effects fit the track's domain
+//! out again from the recorded bindings. Its body is checked like an insert's
+//! (`item_insert::check_body`; a nested item's timeline exists and closes no cycle, plan 6D
+//! Task 6, but its end is not re-checked). Policy: the item's effects fit the track's domain
 //! (`TRACK_KIND_MISMATCH`, plan 6C Decision 13).
 
 use serde_json::json;
@@ -42,6 +44,7 @@ pub(crate) fn validate(
     let track = ti.get(project);
     check_body(
         project,
+        &project.timelines[ti.timeline].id,
         track,
         &item.body,
         item.duration,

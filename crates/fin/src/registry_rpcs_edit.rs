@@ -68,6 +68,7 @@ pub const EDIT_ROWS: &[Row] = &[
     ),
     row!("image.insert", insert!("image"), TX),
     row!("graphic.insert", insert!("graphic"), TX),
+    row!("item.insert", insert!("nested"), TX),
     row!("item.move", op!("item.move"), TX),
     row!("item.split", op!("item.split"), TX),
     row!(

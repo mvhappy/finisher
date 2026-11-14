@@ -17,26 +17,35 @@
 //!   its words are at least one, ordered and not overlapping (structural), inside the item
 //!   (policy, plan 4C Task 19) and at most [`crate::captions::MAX_CAPTION_WORDS`]
 //!   (`CAPTION_TOO_LONG`, policy);
-//! - `nested` is `INVALID_OP` (its edits arrive in sub-project 6);
+//! - `nested` (plan 6D Task 6, 4C Decision 48) goes on video tracks and shows an existing
+//!   timeline (`NOT_FOUND`, structural) that neither is nor reaches, through nested items, the
+//!   one it goes on, in at most [`crate::eval::MAX_NESTING`] timelines in all (`NESTED_CYCLE`,
+//!   structural: [`crate::ops::util::check_nesting`]); its `sourceIn` is not negative and, on
+//!   insert only, `sourceIn + duration` ends within the nested timeline (`INVALID_RANGE`,
+//!   policy; speed is 1). A restore or move does not re-check the end: the nested timeline's
+//!   length changes with its own edits, as the trims and slips of a nested item are bounded
+//!   by 0 alone;
 //! - a graphic's slots must be its template's (`SLOT_UNKNOWN`) with values of the slot's kind
 //!   (`PARAM_TYPE`), both structural, in range (policy; plan 4C Task 11).
 
 use serde_json::json;
 
 use crate::error::CoreError;
+use crate::eval::timeline_of;
 use crate::ids::{IdAlloc, IdKind};
 use crate::model::{Asset, AssetKind, Item, ItemBody, ParamValue, Project, Track, TrackKind};
 use crate::ops::util::param_check::check_value;
 use crate::ops::util::{
     OpDiff, TrackAt, asset, carve, check_caption, check_carve, check_frame, check_kind,
-    check_source, check_speed, check_unlocked, check_word_count, clip_containing, frame_of,
-    insert_inside, invalid_range, kind_name, normalize_body, place, policy_frame, ripple,
+    check_nesting, check_source, check_speed, check_unlocked, check_word_count, clip_containing,
+    frame_of, insert_inside, invalid_range, kind_name, normalize_body, place, policy_frame, ripple,
     track_index, wrong_op,
 };
 use crate::ops::{Bindings, DeleteMode, InsertMode, ItemInsert, ItemRemove, Op};
 use crate::rebase::Footprint;
 use crate::time::Rational;
 use crate::tx::{ChangeKind, Diff};
+use crate::view::timeline_end;
 
 fn payload(op: &Op) -> Result<&ItemInsert, CoreError> {
     match op {
@@ -45,11 +54,13 @@ fn payload(op: &Op) -> Result<&ItemInsert, CoreError> {
     }
 }
 
-/// Checks an item `body` against the track it goes on and the asset it names (resolved through
-/// `bindings`): the structural checks always, the policy ones unless replaying. Shared with
-/// `item.restore`.
+/// Checks an item `body` against the track it goes on (on timeline `host`) and the asset or
+/// timeline it names (resolved through `bindings`): the structural checks always, the policy
+/// ones unless replaying. Shared with `item.restore`, `item.move` and the track and timeline
+/// restores.
 pub(crate) fn check_body(
     project: &Project,
+    host: &str,
     track: &Track,
     body: &ItemBody,
     duration: Rational,
@@ -71,9 +82,23 @@ pub(crate) fn check_body(
             }
             return Ok(());
         }
-        // Nested items are refused by `item.insert` itself; what a restore puts back is
-        // judged by sub-project 6.
-        ItemBody::Nested { .. } => return Ok(()),
+        ItemBody::Nested {
+            timeline,
+            source_in,
+        } => {
+            let shown = bindings.resolve(timeline)?;
+            // The cycle first: a restored timeline that nests itself is not in the project yet.
+            check_nesting(project, host, &shown)?;
+            timeline_of(project, &shown)?;
+            if bindings.policy() && source_in.is_negative() {
+                return Err(invalid_range(
+                    "sourceIn must not be negative",
+                    json!({ "sourceIn": source_in, "min": Rational::zero() }),
+                    "use a sourceIn of 0 or more",
+                ));
+            }
+            (TrackKind::Video, &[])
+        }
         ItemBody::Image { asset: a } => {
             named(a)?;
             (TrackKind::Video, &[AssetKind::Image, AssetKind::Svg])
@@ -133,6 +158,31 @@ pub(crate) fn check_body(
     Ok(())
 }
 
+/// A new nested item's `sourceIn + duration` ends within the timeline it shows (its last item
+/// end; speed is 1), like a clip's source range within its asset (`INVALID_RANGE`, policy).
+fn check_nested_end(
+    project: &Project,
+    shown: &str,
+    source_in: Rational,
+    duration: Rational,
+) -> Result<(), CoreError> {
+    let length = timeline_end(timeline_of(project, shown)?)?;
+    if source_in.checked_add(duration)? <= length {
+        return Ok(());
+    }
+    let max = length.checked_sub(source_in)?.max(Rational::zero());
+    Err(invalid_range(
+        format!("sourceIn + duration runs past the end of timeline {shown}"),
+        json!({ "sourceIn": source_in, "duration": duration, "timeline": shown,
+                "timelineDuration": length, "max": max }),
+        if max.is_positive() {
+            format!("use a duration of at most {max}s from this sourceIn")
+        } else {
+            format!("use a sourceIn before {length}s, or nest a timeline with items on it")
+        },
+    ))
+}
+
 /// Resolves the ids a body names through `bindings`.
 pub(crate) fn resolve_body(body: &mut ItemBody, bindings: &Bindings) -> Result<(), CoreError> {
     for r in body.refs_mut() {
@@ -173,23 +223,30 @@ pub(crate) fn validate(
     bindings: &Bindings,
 ) -> Result<TrackAt, CoreError> {
     let i = payload(op)?;
-    if let ItemBody::Nested { .. } = i.body {
-        return Err(
-            CoreError::new("INVALID_OP", "nested items cannot be inserted yet")
-                .with_details(json!({ "kind": "nested" }))
-                .with_fix("nested items arrive in sub-project 6"),
-        );
-    }
     let ti = track_index(project, &bindings.resolve(&i.track)?)?;
     let track = ti.get(project);
     check_body(
         project,
+        &project.timelines[ti.timeline].id,
         track,
         &i.body,
         i.duration,
         frame_of(project, ti)?,
         bindings,
     )?;
+    if let ItemBody::Nested {
+        timeline,
+        source_in,
+    } = &i.body
+        && bindings.policy()
+    {
+        check_nested_end(
+            project,
+            &bindings.resolve(timeline)?,
+            *source_in,
+            i.duration,
+        )?;
+    }
     // Words of a new caption lie inside it (policy; later edits may move them out, Decision 13),
     // and are at most `MAX_CAPTION_WORDS`.
     if let ItemBody::Caption { block } = &i.body {
@@ -268,6 +325,9 @@ pub(crate) fn footprint(op: &Op, op_diff: &Diff) -> Footprint {
     let mut f = Footprint::on(Some(&i.track), op_diff);
     f.creates.push(i.id.clone());
     f.uses.extend(i.body.asset().map(str::to_string));
+    if let ItemBody::Nested { timeline, .. } = &i.body {
+        f.uses.push(timeline.clone());
+    }
     if let ItemBody::Caption { block } = &i.body
         && !block.style.starts_with(crate::captions::PRESET_PREFIX)
     {

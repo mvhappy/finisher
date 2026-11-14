@@ -712,6 +712,26 @@
         "tx.branch",
         "tx.ops"
       ],
+      "name": "item.insert",
+      "rpcs": [
+        {
+          "match": {
+            "tx.ops.*.kind": "nested",
+            "tx.ops.*.op": "item.insert"
+          },
+          "method": "tx.commit"
+        }
+      ],
+      "write": true
+    },
+    {
+      "argKinds": {},
+      "group": "item",
+      "identity": [
+        "projectId",
+        "tx.branch",
+        "tx.ops"
+      ],
       "name": "item.move",
       "rpcs": [
         {
