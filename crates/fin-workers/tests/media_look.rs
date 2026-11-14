@@ -890,7 +890,8 @@ fn a_listed_proxy_serves_a_layer_whose_original_is_gone() {
         let text = serde_json::to_string(&res).unwrap();
         assert!(!text.contains(fx.av1.to_str().unwrap()), "{what}: {text}");
     }
-    // `--originals` lists no proxy and has nothing to read: the layer is skipped as before.
+    // `--originals`: the same manifests (each still listing the valid proxy) read originals
+    // only, and there is none to read: the layer is skipped as before, with no notice.
     for manifest in [&unlisted, &listed] {
         let (res, _) = look_with(&fx, manifest, true);
         assert!(
@@ -933,6 +934,57 @@ fn a_changed_original_is_not_drawn_from_its_proxy() {
     assert_eq!(f.proxy_fallbacks[0].reason, "invalid");
     assert_eq!(res.skipped[0].code, "ORIGINALS_MISSING");
     assert_eq!(res.skipped[0].details["reason"], "missing");
+}
+
+/// The opener's answer for the original decides (owner answer 4, spec §26.7): only an original
+/// not on this machine (not found, or a cloud stub in its place) lets the proxy stand in; an
+/// unreadable one or a link is skipped with its own reason, the proxy not tried.
+#[test]
+fn only_a_missing_or_cloud_only_original_lets_its_proxy_stand_in() {
+    use std::os::unix::fs::PermissionsExt;
+    if !gpu_or_skip("only_a_missing_or_cloud_only_original_lets_its_proxy_stand_in") {
+        return;
+    }
+    let fx = Fixture::new();
+    let proxy = make_proxy(&fx);
+    let manifest = fx.manifest_with(&proxy);
+    let at = [r("1/2")];
+    let skipped_for = |what: &str, reason: &str| {
+        let (res, _) = look_at(&fx, &manifest, false, &at);
+        let f = &res.frames[0];
+        assert_eq!(f.source, LookSource::Original, "{what}");
+        assert!(f.notices.is_empty(), "{what}: {:?}", f.notices);
+        assert!(f.proxy_fallbacks.is_empty(), "{what}: {:?}", f.proxy_fallbacks);
+        assert_eq!(res.skipped[0].code, "ORIGINALS_MISSING", "{what}");
+        assert_eq!(res.skipped[0].details["reason"], reason, "{what}");
+    };
+    // Unreadable (`EACCES`, as a save by rename under per-inode grants answers): `io`.
+    let mode = |m| std::fs::set_permissions(&fx.av1, std::fs::Permissions::from_mode(m));
+    mode(0o000).unwrap();
+    if std::fs::File::open(&fx.av1).is_ok() {
+        eprintln!("skipped the unreadable case: this user reads a mode-000 file (root)");
+    } else {
+        skipped_for("unreadable", "io");
+    }
+    mode(0o644).unwrap();
+    // Cloud-only: a Nextcloud stub in place of the file. The proxy stands in, with the notice.
+    let copy = fx.dir.path().join("elsewhere.mp4");
+    std::fs::rename(&fx.av1, &copy).unwrap();
+    let stub = format!("{}.nextcloud", fx.av1.display());
+    std::fs::write(&stub, b"").unwrap();
+    let (res, pixels) = look_at(&fx, &manifest, false, &at);
+    assert!(res.skipped.is_empty(), "{:?}", res.skipped);
+    let f = &res.frames[0];
+    assert_eq!(f.source, LookSource::Proxy);
+    assert_eq!(frame_id(&pixels[0]), Some(fx.expected_frame(at[0])));
+    assert_eq!(
+        serde_json::to_value(&f.notices).unwrap(),
+        offline_notice(&fx.av1_id)
+    );
+    std::fs::remove_file(&stub).unwrap();
+    // A link to the same bytes in its place: `link`, not served from the proxy.
+    std::os::unix::fs::symlink(&copy, &fx.av1).unwrap();
+    skipped_for("link", "link");
 }
 
 #[test]

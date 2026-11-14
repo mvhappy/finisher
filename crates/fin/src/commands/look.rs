@@ -7,8 +7,9 @@
 //!   and echoed resolved (`at`, canonical rationals). `--timeline` (the global flag) picks the
 //!   timeline (default the first), `--branch` the branch.
 //! - Output: `{timeline, at, frames: [{at, file, width, height, plan, source, proxyFallbacks?,
-//!   notices?}], skipped, adapter, stats}`. Layers a frame left out (a caption in 6A, a codec this machine lacks) are in
-//!   `skipped`, each with a `code`; that is information, not a failure (exit 0, spec §2.7).
+//!   notices?}], skipped, adapter, stats}`. Layers a frame left out (a caption in 6A, a codec
+//!   this machine lacks) are in `skipped`, each with a `code`; that is information, not a
+//!   failure (exit 0, spec §2.7).
 //!   A time past the timeline's end is `INVALID_RANGE`.
 //! - `--no-wait` answers `{timeline, at, job}` at once; the result is the job's: `fin wait
 //!   <job.id>` waits for it and `fin job show <job.id>` reads it (its `result` is the

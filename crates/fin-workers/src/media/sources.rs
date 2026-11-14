@@ -377,6 +377,40 @@ mod tests {
     }
 
     #[test]
+    fn an_unreadable_original_is_not_served_from_its_proxy() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clip.mp4");
+        std::fs::write(&path, b"not read").unwrap();
+        let m = std::fs::metadata(&path).unwrap();
+        let ns = m.modified().unwrap().duration_since(std::time::UNIX_EPOCH);
+        let mut manifest = offline_manifest();
+        manifest.assets[0].original = Some(fin_media::jobs::OriginalFile {
+            path: path.to_str().unwrap().into(),
+            size: m.len(),
+            mtime_ns: ns.unwrap().as_nanos().to_string(),
+            file_id: None,
+        });
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::File::open(&path).is_ok() {
+            eprintln!("skipped: this user reads a mode-000 file (root), so no EACCES");
+            return;
+        }
+        let caps = ProbeResult::software_only();
+        let mut cache = OpenCache::default();
+        let mut src = Sources::new(&manifest, &mut cache, &caps);
+        src.reads = LayerReads::look(false);
+        let Err(e) = src.frame(&layer("a1")) else {
+            panic!("the original is unreadable: ORIGINALS_MISSING");
+        };
+        assert_eq!(e.code, "ORIGINALS_MISSING");
+        assert_eq!(e.details["reason"], "io");
+        // The proxy was never tried (a try would record its `missing` fallback), nor noticed.
+        assert!(src.fallbacks.is_empty(), "{:?}", src.fallbacks);
+        assert!(src.notices.is_empty(), "{:?}", src.notices);
+    }
+
+    #[test]
     fn container_tags_win_field_by_field() {
         let stream = ColourTags {
             range: Range::Full,
