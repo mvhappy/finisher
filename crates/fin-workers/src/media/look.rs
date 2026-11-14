@@ -39,6 +39,8 @@ pub(super) fn adapter(a: AdapterSummary) -> GpuAdapter {
         device: a.device,
         driver_major: a.driver_major,
         software: a.software,
+        adapters_seen: Some(a.adapters_seen),
+        pick: Some(a.pick),
     }
 }
 

@@ -196,6 +196,8 @@ mod tests {
             device: 0,
             driver_major: Some(25),
             software: true,
+            adapters_seen: Some(3),
+            pick: Some(fin_core::events::payloads::AdapterPick::Software),
         };
         let mut r = report(
             &ProbeResult::software_only(),
@@ -223,5 +225,10 @@ mod tests {
         }
         assert!(text.contains(r#""sandbox":"landlock""#), "{text}");
         assert!(text.contains(r#""code":"gpuDriver""#), "{text}");
+        // How the adapter was chosen: a count and a closed enum.
+        assert!(
+            text.contains(r#""adaptersSeen":3,"pick":"software""#),
+            "{text}"
+        );
     }
 }

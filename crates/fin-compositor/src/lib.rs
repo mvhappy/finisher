@@ -26,6 +26,8 @@ mod mipgen;
 pub mod mips;
 pub mod nv12;
 mod output;
+#[cfg(not(target_os = "wasi"))]
+mod pick;
 mod picture;
 #[cfg(not(target_os = "wasi"))]
 mod pipelines;
@@ -48,6 +50,8 @@ pub mod stages;
 pub use device::{AdapterChoice, AdapterSummary, Gpu, driver_major, map_error};
 #[cfg(not(target_os = "wasi"))]
 pub use gpu::{Compositor, Stage};
+#[cfg(not(target_os = "wasi"))]
+pub use pick::{AdapterFacts, Pick, pick};
 #[cfg(not(target_os = "wasi"))]
 pub use pool::PoolStats;
 

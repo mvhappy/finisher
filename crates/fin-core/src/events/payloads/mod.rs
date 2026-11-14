@@ -55,8 +55,8 @@ pub use journal::JournalDropped;
 pub use library::{LibraryScan, LibraryStorageName, ScanTrigger};
 pub use log::{CommitOutcome, CommitRecord, IntentOmitted, LogCommit};
 pub use media::{
-    AdapterIds, AdapterType, AudioCodecEntry, BackendEntry, CodecDirection, CodecEntry, CopyPath,
-    EncoderEntry, GapCode, GpuEntry, GuidanceBatch, GuidanceEntry, JobMedia,
+    AdapterIds, AdapterPick, AdapterType, AudioCodecEntry, BackendEntry, CodecDirection,
+    CodecEntry, CopyPath, EncoderEntry, GapCode, GpuEntry, GuidanceBatch, GuidanceEntry, JobMedia,
     MediaCapabilitiesEvent, RenderPhase, RenderStats, ResolutionBucket, Sandbox, SupportClass,
 };
 pub use plugin::{

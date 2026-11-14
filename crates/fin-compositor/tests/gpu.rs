@@ -17,6 +17,7 @@ use common::{COLOUR_CASES, Case, cases, write_png};
 use fin_compositor::compare::{diff_image, passes, t1};
 use fin_compositor::stages::testing::{BOXED, IDENTITY, NEAREST, ORIGINAL};
 use fin_compositor::{AdapterChoice, Compositor, Gpu, Stage, reference};
+use fin_core::events::payloads::AdapterPick;
 
 fn gpu() -> Option<Gpu> {
     let choice = AdapterChoice::from_env().expect("FIN_GPU");
@@ -218,6 +219,30 @@ fn every_blend_mode_builds_on_this_backend() {
             stages.contains(&Stage::Blend(m)),
             "Blend({m}) in {stages:?}"
         );
+    }
+}
+
+/// The adapter is chosen from the enumerated list by a total order, so every open on one
+/// machine lands on the same adapter (spec §5.2), and the report says how it was chosen.
+#[test]
+fn the_adapter_choice_is_stable() {
+    let Some(first) = gpu() else { return };
+    let choice = AdapterChoice::from_env().expect("FIN_GPU");
+    let info = first.info();
+    assert!(info.adapters_seen >= 1, "{info:?}");
+    match choice {
+        AdapterChoice::Software => {
+            assert!(info.software, "{info:?}");
+            assert_eq!(info.pick, AdapterPick::Software);
+        }
+        AdapterChoice::Backend(_) => assert_eq!(info.pick, AdapterPick::Forced),
+        AdapterChoice::Auto if info.adapters_seen == 1 => {
+            assert_eq!(info.pick, AdapterPick::OnlyOne)
+        }
+        AdapterChoice::Auto => {}
+    }
+    for _ in 0..3 {
+        assert_eq!(Gpu::new(choice).expect("opened once").info(), info);
     }
 }
 

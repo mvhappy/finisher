@@ -319,6 +319,8 @@ pub fn gpu_entry(a: &GpuAdapter) -> GpuEntry {
         device_id: a.device,
         driver_major: a.driver_major,
         software: a.software,
+        adapters_seen: a.adapters_seen,
+        pick: a.pick,
     }
 }
 

@@ -398,6 +398,8 @@ pub fn media_capabilities() -> MediaCapabilitiesEvent {
             device_id: 0,
             driver_major: Some(25),
             software: true,
+            adapters_seen: Some(2),
+            pick: Some(AdapterPick::Software),
         }),
         copy_path: CopyPath::Copy,
         sandbox: Sandbox::Landlock,

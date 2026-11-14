@@ -38,6 +38,14 @@ export type IdRef = string;
  */
 export type ActorKind = "user" | "agent" | "plugin" | "system" | "unknown";
 /**
+ * How the compositor chose its GPU adapter among those it enumerated (spec §5.2): the choice
+ * is deterministic, so the same machine always draws on the same adapter.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AdapterPick".
+ */
+export type AdapterPick = "onlyOne" | "preferredBackend" | "preferredType" | "tieBreak" | "software" | "forced";
+/**
  * A GPU adapter's type (`wgpu::DeviceType`).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -4780,6 +4788,10 @@ export interface EncoderEntry {
  */
 export interface GpuEntry {
   adapterType: AdapterType;
+  /**
+   * The adapters the compositor enumerated (absent before 6D).
+   */
+  adaptersSeen?: number;
   backend: Name;
   /**
    * The PCI device id.
@@ -4789,6 +4801,10 @@ export interface GpuEntry {
    * The driver's major version, when its version string has one.
    */
   driverMajor?: number;
+  /**
+   * Why this adapter was chosen (absent before 6D).
+   */
+  pick?: AdapterPick;
   /**
    * A CPU adapter (lavapipe, WARP).
    */
@@ -7152,6 +7168,10 @@ export interface Generation {
  * via the `definition` "GpuAdapter".
  */
 export interface GpuAdapter {
+  /**
+   * The adapters the compositor enumerated (absent from results before 6D).
+   */
+  adaptersSeen?: number;
   backend: string;
   device: number;
   deviceType: string;
@@ -7161,6 +7181,7 @@ export interface GpuAdapter {
    */
   driverMajor?: number;
   name: string;
+  pick?: AdapterPick;
   /**
    * A CPU adapter (lavapipe, WARP).
    */

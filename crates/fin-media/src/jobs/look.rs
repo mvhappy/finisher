@@ -1,7 +1,7 @@
 //! `media.look` v1 (plan 6A Task 11): params, frames, the adapter and the reuse counts.
 
 use fin_core::eval::ItemKind;
-use fin_core::events::payloads::JobMedia;
+use fin_core::events::payloads::{AdapterPick, JobMedia};
 use fin_core::{CoreError, Rational};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -216,6 +216,15 @@ pub struct GpuAdapter {
     pub driver_major: Option<u32>,
     /// A CPU adapter (lavapipe, WARP).
     pub software: bool,
+    /// The adapters the compositor enumerated (absent from results before 6D).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "u32")]
+    pub adapters_seen: Option<u32>,
+    // Why this adapter was chosen, absent before 6D (a doc comment here would make the
+    // generator copy `AdapterPick`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "AdapterPick")]
+    pub pick: Option<AdapterPick>,
 }
 
 /// What a warm worker reused (spec §3.2 item 1: caches keyed by content).

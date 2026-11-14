@@ -96,6 +96,25 @@ impl AdapterType {
     }
 }
 
+/// How the compositor chose its GPU adapter among those it enumerated (spec §5.2): the choice
+/// is deterministic, so the same machine always draws on the same adapter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum AdapterPick {
+    /// `FIN_GPU=auto` and one adapter qualified.
+    OnlyOne,
+    /// `FIN_GPU=auto`: won on the backend order (D3D12 before Vulkan on Windows).
+    PreferredBackend,
+    /// `FIN_GPU=auto`: won on the device type (discrete, integrated, virtual, other, CPU).
+    PreferredType,
+    /// `FIN_GPU=auto`: equal on backend and type, won on PCI vendor, device id, backend, name.
+    TieBreak,
+    /// `FIN_GPU=software`: a CPU adapter (lavapipe, WARP).
+    Software,
+    /// `FIN_GPU` named a backend.
+    Forced,
+}
+
 /// A stage of a render, for [`RenderStats`].
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
@@ -356,6 +375,14 @@ pub struct GpuEntry {
     pub driver_major: Option<u32>,
     /// A CPU adapter (lavapipe, WARP).
     pub software: bool,
+    /// The adapters the compositor enumerated (absent before 6D).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "u32")]
+    pub adapters_seen: Option<u32>,
+    /// Why this adapter was chosen (absent before 6D).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "AdapterPick")]
+    pub pick: Option<AdapterPick>,
 }
 approx_struct!(GpuEntry {
     backend,
@@ -363,7 +390,9 @@ approx_struct!(GpuEntry {
     vendor_id,
     device_id,
     driver_major,
-    software
+    software,
+    adapters_seen,
+    pick
 });
 
 /// `media.capabilities` (`kv` 2, 6B-1 plan Decision 19): once per server run, what the media
@@ -416,6 +445,7 @@ approx_struct!(RenderStats {
 });
 
 approx_fixed!(10 =>
-    ResolutionBucket, CopyPath, Sandbox, SupportClass, AdapterType, RenderPhase, BackendClass,
+    ResolutionBucket, CopyPath, Sandbox, SupportClass, AdapterType, AdapterPick, RenderPhase,
+    BackendClass,
     CodecDirection, GapCode, GuidanceBatch,
 );
