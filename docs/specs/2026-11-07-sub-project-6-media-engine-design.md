@@ -1264,12 +1264,12 @@ Each row on **macOS arm64** (an M1/M2 and an M3 or later), **Windows 11 x64** wi
 
 - [ ] 1. `FIN_REQUIRE_SERVER=1 cargo test --workspace`, `pnpm test`, `pnpm gates`, `pnpm e2e` (all scenarios) green, with `FIN_REQUIRE_PLATFORM_CODECS=1` on the macOS and Windows hosts.
 - [ ] 2. T3 across OSes: the per-fixture YUV hashes of H.264 and AV1 fixtures agree between VideoToolbox, MF (hardware and Microsoft's MFT) and dav1d; a backend that differs is excluded and recorded.
-- [ ] 3. T5 and speed of each proxy encoder: VideoToolbox, each hardware MFT, Microsoft's MFT, SVT-AV1 (§14: `540` hardware ≥ 10× real time, ≥ 4× on the D31-minimum; SVT-AV1 4 threads ≥ 5×, ≥ 2×).
+- [ ] 3. The proxy floor (PSNR ≥ 32 dB, SSIM ≥ 0.90; owner, 2026-11-14, §26.7 answer 1) and speed of each proxy encoder: VideoToolbox, each hardware MFT, Microsoft's MFT, SVT-AV1 (§14: `540` hardware ≥ 10× real time, ≥ 4× on the D31-minimum; SVT-AV1 4 threads ≥ 5×, ≥ 2×).
 - [ ] 4. Microsoft's H.264 MFT at 1080p30 on the 60 s reel's frames (§14's provisional export rows) and its T5 quality at the template bitrate; replace "provisional" with the measurement or record the miss as a 6E risk.
 - [ ] 5. `ENCODER_HUNG` on real hardware: the probe's test clip on each hardware encoder; record any encoder left out.
 - [ ] 6. Capability reports per host (codes only), including a Windows N edition without the Media Feature Pack, a host without the HEVC Video Extensions and an LTSC host if at hand (verify the `ltscStoreCodecs` text; else keep "may lack").
 - [ ] 7. HDR rows from `FIN_MEDIA_FIXTURES` (`FIN_REQUIRE_MEDIA=1`): an iPhone HLG/Dolby Vision 8.4 clip and a PQ clip tone-mapped on each OS; T4 within each OS; mean ΔE2000 between OSes reported.
-- [ ] 8. The proxy contract on real footage: a phone VFR screen recording and an edit-list export (proxy frame `i` is original frame `i`; per-frame PSNR ≥ 35 dB with no index offset where the clip has no frame ids).
+- [ ] 8. The proxy contract on real footage: a phone VFR screen recording and an edit-list export (proxy frame `i` is original frame `i`; per-frame PSNR ≥ 32 dB and SSIM ≥ 0.90, the proxy floor, with no index offset where the clip has no frame ids).
 - [ ] 9. `fin look` from proxies, warm and cold, p50/p95 over 50 runs at 1080p (§14); on Linux with Landlock a proxy-read look is cold (§26.1 row 15).
 - [ ] 10. The Linux worker profile: the escape suite as a non-elevated user on the Landlock host; the warning path on the Landlock-disabled host; GPU rendering under the profile on the Intel iGPU (the `/sys/devices/pci*` rows).
 - [ ] 11. The cache under load: 10,000 entries, `gc` time, adoption after `finisherd` is killed mid-commit.

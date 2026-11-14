@@ -22,7 +22,6 @@ use fin_core::events::payloads::{
     Sandbox, SupportClass,
 };
 use fin_jobs::worker::JobCtx;
-use fin_media::backend::{BackendEntry as MediaBackend, VendorClass};
 use fin_media::jobs::{
     Batch, CapBackend, CapLevel, Direction, GpuAdapter, Guidance, GuidanceCode, LookFrame,
     MediaCapabilities, WorkerSandbox,
@@ -199,12 +198,13 @@ pub fn run_media(f: &RunFacts) -> JobMedia {
 }
 
 /// `job.done.media.encoder` (owner answer 6, 2026-11-14): the video encoder that made a
-/// job's output (`hw`: a GPU vendor's encoder).
-pub fn job_encoder(codec: VideoCodec, encoder: &MediaBackend) -> JobEncoder {
+/// job's output; `hw` is the session's own answer (`EncoderBackend::hw`), as
+/// `media.capabilities` reports the same encoder.
+pub fn job_encoder(codec: VideoCodec, backend: &str, hw: bool) -> JobEncoder {
     JobEncoder {
         codec: MEDIA_CODECS.get_or_other(codec_name(codec)),
-        backend: MEDIA_BACKENDS.get_or_other(encoder.name),
-        hw: encoder.class == VendorClass::Gpu,
+        backend: MEDIA_BACKENDS.get_or_other(backend),
+        hw,
     }
 }
 
@@ -528,5 +528,19 @@ mod tests {
         let out = book.take();
         assert_eq!(out.len(), 3);
         assert!(out.iter().any(|s| s.phase == RenderPhase::Mix));
+    }
+
+    #[test]
+    fn job_encoder_takes_the_sessions_hw_and_scrubs_names() {
+        let e = job_encoder(VideoCodec::H264, "videotoolbox", true);
+        assert_eq!(
+            (e.codec.as_str(), e.backend.as_str(), e.hw),
+            ("h264", "videotoolbox", true)
+        );
+        let e = job_encoder(VideoCodec::Av1, "/home/someone/NVIDIA RTX", false);
+        assert_eq!(
+            (e.codec.as_str(), e.backend.as_str(), e.hw),
+            ("av1", "other", false)
+        );
     }
 }
