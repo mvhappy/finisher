@@ -4,9 +4,9 @@
 // a fresh process through the session sandbox, in the workspace, with `FIN_CALL` (so `fin` is
 // attributed `exact`), its output capped as the CLI's `Bash`, its process group killed at the
 // timeout. Units for the host and the tool (`sh` here, `pwsh` on Windows, one interface), the
-// launch shape, and the real runtime, store and `control.db` over `fake-claude` with the
-// brokered shell switched on (`FIN_TEST_BROKERED_SHELL=1`, a test-hooks build: off on every OS
-// otherwise, owner Q2a), so every case runs on Linux. The behavioural cases run on every OS
+// launch shape, and the real runtime, store and `control.db` over `fake-claude`. Since plan 7D
+// Task 19 the brokered shell is Claude Code's only shell on every OS (the decision text, owner
+// question O8: no `Bash`), so every case runs on Linux as it is. The behavioural cases run on every OS
 // in that OS's shell (`COMMANDS`, one entry per `Shell`); one is skipped, its reason in its
 // name, only when the shell's binary (or the fake, the `fin` build) is absent.
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -18,7 +18,6 @@ import { sandboxStatus } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import type { SessionSpec } from "../src/agent/adapter.ts";
-import { BROKERED_SHELL_TEST_ENV } from "../src/agent/claude/adapter.ts";
 import { launchPlan, SHELL_TOOL } from "../src/agent/claude/launch.ts";
 import { mcpHost } from "../src/agent/claude/mcp-host.ts";
 import { claudePermissions } from "../src/agent/claude/permissions.ts";
@@ -33,7 +32,7 @@ import type { SessionTx } from "../src/agent/store-tables.ts";
 import { startProcess } from "../src/sandbox/launch.ts";
 import { type SandboxStatus, setSandboxStatusSource } from "../src/sandbox/status.ts";
 import { AgentServer } from "./support/agent-server.ts";
-import { signInClaude } from "./support/claude-sign-in.ts";
+import { claudeHomeOf, signInClaude } from "./support/claude-sign-in.ts";
 import { addAsset, commit, confirmed, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 
 const WIN = process.platform === "win32";
@@ -504,38 +503,31 @@ describe("the launch", () => {
     tools: ["fin", "Read", "Edit", "Bash"],
   };
   const plan = (brokeredShell: boolean | undefined) =>
-    launchPlan({ id: SID, harness: "claudeCode" } as Session, spec, { ...PROBE, ...(brokeredShell === undefined ? {} : { brokeredShell }) }, "win32", { binary: "C:\\claude\\claude.exe", retentionDays: 90, remainingMoneyMicros: null, planSignIn: true });
+    launchPlan({ id: SID, harness: "claudeCode" } as Session, spec, { ...PROBE, ...(brokeredShell === undefined ? {} : { brokeredShell }) }, "win32", { binary: "C:\\claude\\claude.exe", remainingMoneyMicros: null, planSignIn: true });
   const flag = (argv: readonly string[], name: string) => argv[argv.indexOf(name) + 1];
   const body = (p: ReturnType<typeof plan>, name: string) => JSON.parse(p.files.find((f) => f.path.endsWith(name))!.body) as Record<string, unknown>;
 
-  test("no_bash_in_tools_on_windows: brokeredShell on: no Bash in --tools, the shell served and asked; off (the default, owner Q2a): Bash as on Linux", () => {
-    const on = plan(true);
-    expect(flag(on.argv, "--tools")).toBe("Read,Edit");
-    expect(on.tools).not.toContain("Bash");
-    expect(on.mcpTools).toEqual([SHELL_TOOL]);
-    expect((body(on, "claude.json").permissions as { ask: string[] }).ask).toEqual(["Read", "Edit", SHELL_TOOL]);
-    for (const p of [plan(undefined), plan(false)]) {
-      expect(flag(p.argv, "--tools")).toBe("Read,Edit,Bash");
-      expect(p.mcpTools).toEqual([]);
-    }
-    // The `finisher` SDK server is declared either way (Decision 10's fallback and 7G use it).
-    for (const p of [on, plan(undefined)]) {
+  test("shell_on_by_default_every_os: no Bash in --tools, the shell served and asked, whatever brokeredShell says", () => {
+    for (const p of [plan(true), plan(undefined), plan(false)]) {
+      expect(flag(p.argv, "--tools")).toBe("Read,Edit,Skill");
+      expect(p.tools).not.toContain("Bash");
+      expect(p.mcpTools).toEqual([SHELL_TOOL]);
+      expect((body(p, "claude.json").permissions as { ask: string[] }).ask).toEqual(["Read", "Edit", "Skill", SHELL_TOOL]);
       expect(body(p, "mcp.json")).toEqual({ mcpServers: { finisher: { type: "sdk", name: "finisher" } } });
-      expect(p.argv).toContain("--strict-mcp-config");
+      expect(p.argv).not.toContain("--strict-mcp-config");
     }
   });
 });
 
 // ---- through the runtime, over the fake ----
 
-const saved = { hooks: process.env.FIN_TEST_HOOKS, ready: process.env.FIN_TEST_SANDBOX_READY, shell: process.env[BROKERED_SHELL_TEST_ENV] };
+const saved = { hooks: process.env.FIN_TEST_HOOKS, ready: process.env.FIN_TEST_SANDBOX_READY };
 beforeAll(() => {
   process.env.FIN_TEST_HOOKS = "1";
   process.env.FIN_TEST_SANDBOX_READY = "agent";
-  process.env[BROKERED_SHELL_TEST_ENV] = "1";
 });
 afterAll(() => {
-  for (const [k, v] of [["FIN_TEST_HOOKS", saved.hooks], ["FIN_TEST_SANDBOX_READY", saved.ready], [BROKERED_SHELL_TEST_ENV, saved.shell]] as const) {
+  for (const [k, v] of [["FIN_TEST_HOOKS", saved.hooks], ["FIN_TEST_SANDBOX_READY", saved.ready]] as const) {
     if (v === undefined) delete process.env[k];
     else process.env[k] = v;
   }
@@ -577,13 +569,16 @@ const shellTurn = (...inputs: Record<string, unknown>[]) => ({
   steps: [...inputs.map((input, i) => ({ ...(i === 0 ? { expect: "user" } : {}), ask: { tool: SHELL_TOOL, input, mcp: true } })), { cumulativeUsage: { inputTokens: 1, outputTokens: 1 } }],
 });
 
-async function claudeServer(script: Record<string, unknown>, rules: { effect: string; command: string }[] = []): Promise<Running> {
-  const previous = setSandboxStatusSource(NOT_READY);
+async function claudeServer(script: Record<string, unknown>, rules: { effect: string; command: string }[] = [], status: () => SandboxStatus = NOT_READY): Promise<Running> {
+  const previous = setSandboxStatusSource(status);
   restore ??= previous;
   const serverData = join(tmp, "server-data");
   mkdirSync(serverData, { recursive: true, mode: 0o700 });
-  const dir = mkdtempSync(join(tmp, "cli-"));
-  const binary = join(dir, `claude${EXE}`);
+  // The native install's layout (`claude/versions/<v>`): under the launcher only that directory
+  // is granted (plan 7D Task 14), so the sidecar beside the binary stays readable.
+  const dir = join(mkdtempSync(join(tmp, "cli-")), "claude", "versions");
+  mkdirSync(dir, { recursive: true });
+  const binary = join(dir, `${VERSION}${EXE}`);
   copyFileSync(FAKE, binary);
   writeFileSync(join(dir, "script.json"), JSON.stringify(script));
   writeFileSync(join(dir, "fake-claude.json"), JSON.stringify({ script: "script.json", observed: "@config/observed.json", version: VERSION }));
@@ -618,8 +613,10 @@ const callIds = (id: string) => nodes(id).filter((n) => n.kind === "toolCall").m
 const results = (id: string) => nodes(id).filter((n) => n.kind === "toolResult").map((n) => n.payload as { ok: boolean; output: unknown });
 const approvalNodes = (id: string) => nodes(id).filter((n) => n.kind === "approval").map((n) => n.payload as Record<string, unknown>);
 const observed = (r: Running, id: string): Observed => {
-  const p = join(r.serverData, "agents", id, "provider", "observed.json");
-  return existsSync(p) ? (JSON.parse(readFileSync(p, "utf8")) as Observed) : [];
+  // `@config/` is the CLI's own home (plan 7D Task 19), shared with detection's `auth status`.
+  void id;
+  const p = join(claudeHomeOf(r.serverData), "observed.json");
+  return existsSync(p) ? (JSON.parse(readFileSync(p, "utf8")) as Observed).filter((o) => o.argv.includes("-p")) : [];
 };
 /** The shell's result as the CLI got it (`{exit, stdout, stderrTail}`). */
 const shellResults = (r: Running, id: string): Record<string, unknown>[] => observed(r, id).flatMap((o) => o.mcpCalls ?? []).map((c) => ({ ...(JSON.parse(c.result.content[0]!.text) as Record<string, unknown>), isError: c.result.isError }));
@@ -675,6 +672,33 @@ describe("over fake-claude", () => {
     const txs = store().txsOfSession(s.id);
     expect(txs).toEqual([expect.objectContaining({ callId: call, attribution: "exact" })]);
     expect(store().txsOfCall(call!).map((t: SessionTx) => t.txId)).toEqual(txs.map((t) => t.txId));
+  }, 60_000);
+
+  withFakeShell("cli_spawn_gets_cli_home_shell_does_not: the CLI process writes its home; a shell command cannot read its sign-in; HOME differs", async () => {
+    // Spec §8.6.3 (plan 7D Task 19): under the launcher the CLI process (`cliHome`) has the
+    // grant on `CLAUDE_CONFIG_DIR` (it writes `observed.json` there) and `finisherd`'s `HOME`;
+    // a command through Finisher's shell is a fresh process of the session with `HOME` =
+    // `tmp/home` and no grant, so the CLI's `.credentials.json` is out of its reach.
+    if (WIN) return;
+    const m = sandboxStatus().agent;
+    if (m.kind !== "enforced") {
+      expect(REQUIRE && process.env.FIN_REQUIRE_LANDLOCK === "1", `the agent profile is ${JSON.stringify(m)}`).toBe(false);
+      return;
+    }
+    const probe = `cat "${"$"}{CLAUDE_CONFIG_DIR:-x}/.credentials.json" "${join(tmp, "server-data-claude-home", ".credentials.json")}"; echo "HOME=$HOME"`;
+    const r = await claudeServer(shellTurn({ command: probe }), [], () => sandboxStatus());
+    const s = await start(r);
+    expect((await settle(s.id)).status).toBe("idle");
+    const home = claudeHomeOf(r.serverData);
+    // The CLI process wrote its own home (the fake's record of itself is there) ...
+    const [o] = observed(r, s.id);
+    expect(o, "the CLI process wrote observed.json in its home").toBeDefined();
+    // ... the shell command could not read the sign-in, and its HOME is the session's.
+    const [res] = shellResults(r, s.id);
+    expect(String(res!.stdout)).not.toContain("test-only");
+    expect(String(res!.stderrTail)).toMatch(/Permission denied|No such file/);
+    expect(String(res!.stdout)).toContain(`HOME=${join(r.serverData, "agents", s.id, "tmp", "home")}`);
+    expect(readFileSync(join(home, ".credentials.json"), "utf8")).toContain("test-only");
   }, 60_000);
 
   withFake("shell_permission_named_like_bash: rules written for tool:Bash(...) govern mcp__finisher__shell(<command>)", async () => {

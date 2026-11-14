@@ -6,7 +6,7 @@
 // after a kill; `error_max_budget_usd` with a zeroed `usage`), which the fake plays.
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Node, ProviderEvent, Session } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
@@ -25,7 +25,7 @@ import { readAgentSettings } from "../src/agent/settings.ts";
 import { type SandboxStatus, setSandboxStatusSource } from "../src/sandbox/status.ts";
 import { AgentServer } from "./support/agent-server.ts";
 import { addAsset, commit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
-import { signInClaude } from "./support/claude-sign-in.ts";
+import { claudeHomeOf, signInClaude } from "./support/claude-sign-in.ts";
 
 const WIN = process.platform === "win32";
 const FAKE = fileURLToPath(new URL(`../../../target/debug/fake-claude${WIN ? ".exe" : ""}`, import.meta.url));
@@ -250,8 +250,11 @@ const rescript = (binary: string, script: Record<string, unknown>) => writeFileS
 
 type Observed = { argv: string[]; controlRequests?: { subtype: string }[]; userLines?: unknown[] }[];
 const observed = (serverData: string, sessionId: string): Observed => {
-  const p = join(serverData, "agents", sessionId, "provider", "observed.json");
-  return existsSync(p) ? (JSON.parse(readFileSync(p, "utf8")) as Observed) : [];
+  // `@config/` is the CLI's own home (plan 7D Task 19): one file for every process; this session's
+  // name its own `agents/<id>/` settings in their argv.
+  const p = join(claudeHomeOf(serverData), "observed.json");
+  const mine = (o: { argv: string[] }) => o.argv.some((a) => a.includes(`${sep}agents${sep}${sessionId}${sep}`));
+  return existsSync(p) ? (JSON.parse(readFileSync(p, "utf8")) as Observed).filter(mine) : [];
 };
 const flag = (argv: string[]) => {
   const i = argv.indexOf("--max-budget-usd");

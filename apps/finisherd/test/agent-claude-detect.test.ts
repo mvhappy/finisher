@@ -1,8 +1,9 @@
 // Claude Code's detection, its `agent.providers` line and the sign-in commands (plan 7D Task 3,
 // Decisions 9, 22, 23): the binary from `agents.claudeCode.path` or the absolute `PATH` entries,
 // the native build only on Windows, `--version` against the floor, `auth status`'s JSON read
-// for `loggedIn` and a one-word method only, nothing opened under `providers/`, and sign-in
-// commands printed, never run. Everything runs `fake-claude` (no real CLI).
+// for `loggedIn` and a one-word method only, `auth status` on the CLI's own home (plan 7D Task
+// 19) with nothing opened in it by finisherd, and the plain CLI's sign-in commands printed, never
+// run. Everything runs `fake-claude` (no real CLI).
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir, userInfo } from "node:os";
 import { delimiter, join, sep } from "node:path";
@@ -56,7 +57,6 @@ vi.mock("node:fs/promises", async (orig) => {
   return { ...spy.wrap(m), default: spy.wrap(m) };
 });
 
-const CRED = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_REFRESH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"];
 const WIN = process.platform === "win32";
 const FAKE = fileURLToPath(new URL(`../../../target/debug/fake-claude${WIN ? ".exe" : ""}`, import.meta.url));
 /** CI (`FIN_REQUIRE_SERVER=1`, as the other Rust-binary tests): a missing fake fails instead of skipping. */
@@ -88,16 +88,22 @@ afterEach(() => {
 });
 
 const NOT_READY = (): SandboxStatus => ({ ...sandboxStatus(), agent: { kind: "disabled", reason: "profileNotReady" } });
-const parent = WIN ? { Path: process.env.Path ?? process.env.PATH ?? "", SystemRoot: process.env.SystemRoot ?? "C:\\Windows" } : { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: "/home/u", LANG: "C.UTF-8" };
+/** The CLI's own home these tests' finisherd names (`CLAUDE_CONFIG_DIR`): signed in, no profile. */
+const cliHome = () => join(tmp, "claude-home");
+const parent = () =>
+  WIN
+    ? { Path: process.env.Path ?? process.env.PATH ?? "", SystemRoot: process.env.SystemRoot ?? "C:\\Windows", CLAUDE_CONFIG_DIR: cliHome() }
+    : { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: "/home/u", LANG: "C.UTF-8", CLAUDE_CONFIG_DIR: cliHome() };
 
 function sandboxDeps(): SessionSandboxDeps {
   const data = join(tmp, "data");
   mkdirSync(data, { recursive: true, mode: 0o700 });
-  // Signed in (the store a person's sign-in makes; `fake-claude` is signed out without it), its
-  // home holding no profile unless a test writes one (`signInHome`).
-  mkdirSync(join(data, "providers", "claudeCode", "home", "store"), { recursive: true, mode: 0o700 });
+  // Signed in (the sign-in the user's own `claude auth login` makes; `fake-claude` is signed out
+  // without it), the home holding no profile unless a test writes one (`signInHome`).
+  mkdirSync(cliHome(), { recursive: true, mode: 0o700 });
+  writeFileSync(join(cliHome(), ".credentials.json"), "{}");
   mkdirSync(join(tmp, "hosts"), { recursive: true });
-  return { serverData: data, projectDirOf: () => undefined, finPath: "/bin/sh", localEndpoint: join(data, "run", "fin.sock"), status: NOT_READY, killGraceMs: 2000, parent, hostRoot: join(tmp, "hosts") };
+  return { serverData: data, projectDirOf: () => undefined, finPath: "/bin/sh", localEndpoint: join(data, "run", "fin.sock"), status: NOT_READY, killGraceMs: 2000, parent: parent(), hostRoot: join(tmp, "hosts") };
 }
 
 /** `fake-claude` installed as `<dir>/claude` with its sidecar: a version and an `auth status` override. */
@@ -139,6 +145,8 @@ const thrown = (f: () => unknown): FinError => {
   }
   throw new Error("expected a throw");
 };
+
+const hashOf = (d: ClaudeDetectDeps, label: string) => accountCheck({ signedIn: true, authMethod: "claude.ai", label }, accountKey(d.sandbox.serverData), null).hash;
 
 describe("detection", () => {
   test("not_installed_is_unavailable", async () => {
@@ -190,37 +198,41 @@ describe("detection", () => {
     expect(Date.now() - started).toBeLessThan(10_000);
   });
 
-  test.skipIf(NO_FAKE)("detect_never_reaches_sign_in_home", async () => {
+  test.skipIf(NO_FAKE)("detect_runs_on_the_cli_home", async () => {
     needFake();
-    const dir = installFake("out", { auth: { loggedIn: false } });
+    const dir = installFake("home");
     const d = deps(dir);
-    // A signed-in home with a store: detection hands its store to the CLI, and opens nothing there.
-    const store = join(d.sandbox.serverData, "providers", "claudeCode", "home", "store");
-    mkdirSync(store, { recursive: true, mode: 0o700 });
-    writeFileSync(join(store, "credentials"), "not for finisherd");
+    // The user's own home holds the profile `auth status` names the account from (Decision 19):
+    // only the CLI process reads it; finisherd resolves the root and opens nothing in it.
+    writeFileSync(join(cliHome(), ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "cli-home.7d19@example.invalid" } }));
     spy.touched.length = 0;
     const r = await Effect.runPromise(detectClaude(d));
     const seen = [...spy.touched];
-    expect(r.signedIn).toBe(false);
-    const providers = join(d.sandbox.serverData, "providers");
+    expect(r).toMatchObject({ signedIn: true, accountHash: hashOf(d, "cli-home.7d19@example.invalid") });
     expect(seen.length, "the fs spy records finisherd's calls").toBeGreaterThan(0);
     expect(seen.some((p) => p.includes(`${sep}agents${sep}host-`))).toBe(true);
-    expect(seen.filter((p) => p === providers || p.startsWith(providers + sep))).toEqual([]);
-    // The CLI's own config dir: off Windows the sign-in home (Decision 19), which only the CLI reads; on Windows the host sandbox's throwaway one.
+    expect(seen.filter((p) => p.startsWith(cliHome() + sep))).toEqual([]);
+    expect(seen.filter((p) => p.includes(`${sep}providers`))).toEqual([]);
+    // The host sandbox's own environment has no home or store variable: the CLI process alone
+    // gets `finisherd`'s `CLAUDE_CONFIG_DIR` at spawn (`SpawnOptions.cliHome`).
     const out = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const { openHostSandbox } = yield* Effect.promise(() => import("../src/agent/sandbox.ts"));
           const box = yield* openHostSandbox("detect", "claudeCode", d.sandbox);
-          return { config: box.env.CLAUDE_CONFIG_DIR, store: box.env.CLAUDE_SECURESTORAGE_CONFIG_DIR };
+          return { env: box.env, rule: box.cliHome };
         }),
       ),
     );
-    if (WIN) expect(out.config).toMatch(new RegExp(`${join(d.sandbox.serverData, "agents").replaceAll("\\", "\\\\")}.host-[0-9A-Z]{26}.provider$`));
-    else expect(out.config).toBe(join(d.sandbox.serverData, "providers", "claudeCode", "home"));
-    expect(out.store).toBe(store);
+    expect(out.env.CLAUDE_CONFIG_DIR).toBeUndefined();
+    expect(out.env.CLAUDE_SECURESTORAGE_CONFIG_DIR).toBeUndefined();
+    expect(out.rule?.roots).toContain(cliHome());
     expect(readdirSync(join(d.sandbox.serverData, "agents")).filter((n) => n.startsWith("host-"))).toEqual([]);
-    expect(readdirSync(store)).toEqual(["credentials"]);
+    expect(existsSync(join(d.sandbox.serverData, "providers"))).toBe(false);
+    // Signed out when the home holds no sign-in.
+    rmSync(join(cliHome(), ".credentials.json"));
+    invalidateClaudeDetection();
+    expect((await Effect.runPromise(detectClaude(d))).signedIn).toBe(false);
   });
 
   test.skipIf(NO_FAKE)("signed_in_from_auth_status_json", async () => {
@@ -297,16 +309,13 @@ describe("detection", () => {
     expect((await Effect.runPromise(detectClaude(d))).version).toBe("2.1.401");
   });
 
-  /** What the person's `auth login` (Decision 23) leaves in the sign-in home: the profile, or none. */
-  const signInHome = (d: ClaudeDetectDeps, profile: Record<string, unknown> | undefined) => {
-    const home = join(d.sandbox.serverData, "providers", "claudeCode", "home");
-    mkdirSync(join(home, "store"), { recursive: true, mode: 0o700 });
-    writeFileSync(join(home, ".claude.json"), JSON.stringify(profile === undefined ? { numStartups: 1 } : { oauthAccount: profile }));
+  /** What the user's own `claude auth login` leaves in the CLI's home: the profile, or none. */
+  const signInHome = (_d: ClaudeDetectDeps, profile: Record<string, unknown> | undefined) => {
+    writeFileSync(join(cliHome(), ".claude.json"), JSON.stringify(profile === undefined ? { numStartups: 1 } : { oauthAccount: profile }));
     invalidateClaudeDetection();
   };
-  const hashOf = (d: ClaudeDetectDeps, label: string) => accountCheck({ signedIn: true, authMethod: "claude.ai", label }, accountKey(d.sandbox.serverData), null).hash;
 
-  test.skipIf(NO_FAKE || WIN)("account_label_from_sign_in_home: the e-mail, else the organization, of the sign-in home's profile (Decision 19)", async () => {
+  test.skipIf(NO_FAKE || WIN)("account_label_from_cli_home: the e-mail, else the organization, of the CLI home's profile (Decision 19)", async () => {
     needFake();
     const d = deps(installFake("home"));
     // Verified on 2.1.321 (7D Task 0, 04-auth-status D): with the sign-in home as its config dir
@@ -324,7 +333,7 @@ describe("detection", () => {
     expect(b.problem).toBeUndefined();
   });
 
-  test.skipIf(NO_FAKE || WIN)("signed_in_naming_no_account_is_provider_auth: a sign-in home naming neither e-mail nor organization (Decision 19)", async () => {
+  test.skipIf(NO_FAKE || WIN)("signed_in_naming_no_account_is_provider_auth: a CLI home naming neither e-mail nor organization (Decision 19)", async () => {
     needFake();
     // Verified on 2.1.321 (7D Task 0, 04-auth-status B): a config dir without the profile answers
     // a claude.ai sign-in with `email`/`orgId`/`orgName` null. Under the sign-in home that is a
@@ -334,17 +343,39 @@ describe("detection", () => {
       signInHome(d, profile);
       const line = await Effect.runPromise(claudeProviderInfo(d));
       expect(line).toMatchObject({ detected: true, signedIn: true, authMethod: "claude.ai", problem: { code: "PROVIDER_AUTH" } });
-      expect(line.problem?.fix).toContain("finisherd provider signin claudeCode");
+      expect(line.problem?.fix).toContain("claude auth login");
       expect(line.accountHash).toBeUndefined();
     }
-    // No sign-in home at all (never signed in here): the store the variable names is missing, so
-    // the CLI is signed out (verified on 2.1.321, 7D Task 0 Step 4 A/C: `loggedIn: false`, exit 1).
+    // A home holding no sign-in (never signed in): the CLI is signed out (`loggedIn: false`, exit 1).
     const never = deps(installFake("fresh"));
-    rmSync(join(never.sandbox.serverData, "providers"), { recursive: true, force: true });
+    rmSync(cliHome(), { recursive: true, force: true });
     const fresh = await Effect.runPromise(detectClaude(never));
     expect(fresh.signedIn).toBe(false);
     expect(fresh.accountHash).toBeUndefined();
     expect((fresh.problem?.details as { reason?: unknown } | undefined)?.reason).not.toBe("noAccount");
+  });
+
+  test.skipIf(NO_FAKE || WIN)("unidentified_account_refused_on_every_os", async () => {
+    // Decision 19 fails closed on every OS (plan 7D Task 19: Windows runs on the user's own home
+    // too, so its sign-in names the account as anywhere): the same refusal whatever the platform
+    // detection is told it runs on. The binary is named for Windows (the native build).
+    needFake();
+    for (const platform of ["linux", "darwin", "win32"] as const) {
+      const dir = installFake(`os-${platform}`);
+      const bin = join(dir, "claude.exe");
+      copyFileSync(join(dir, "claude"), bin);
+      chmodSync(bin, 0o755);
+      // Windows' path as Windows spells it, resolved to this host's copy (`realpath`, `isFile`).
+      const named = platform === "win32" ? "C:\\Claude\\claude.exe" : bin;
+      const d = deps("", { platform, settings: () => ({ enabled: true, path: named }), isFile: () => true, realpath: () => bin });
+      writeFileSync(join(cliHome(), ".claude.json"), JSON.stringify({ numStartups: 1 }));
+      invalidateClaudeDetection();
+      const line = await Effect.runPromise(claudeProviderInfo(d));
+      expect(line, `${platform}: ${JSON.stringify(line)}`).toMatchObject({ signedIn: true, problem: { code: "PROVIDER_AUTH" } });
+      expect(line.accountHash, platform).toBeUndefined();
+      const r = await Effect.runPromise(detectClaude(d));
+      expect((r.problem?.details as { reason?: unknown } | undefined)?.reason, platform).toBe("noAccount");
+    }
   });
 
   test.skipIf(NO_FAKE)("providers_never_carry_label_or_token", async () => {
@@ -443,52 +474,38 @@ describe("the sign-in commands", () => {
     const output = { out: (s: string) => void lines.push(s), err: (s: string) => void errs.push(s) };
     expect(await runConsole(["provider", "signin", "claudeCode", "--server-data", data], { output }), errs.join("\n")).toBe(0);
     const text = lines.join("\n");
-    const home = join(data, "providers", "claudeCode", "home");
-    const store = join(home, "store");
     // Nothing ran, nothing was made, and no server was needed.
     expect(existsSync(marker)).toBe(false);
     expect(existsSync(join(data, "providers"))).toBe(false);
+    const home = "# finisherd uses Claude Code's own home (~/.claude, or CLAUDE_CONFIG_DIR when finisherd's environment sets it): sign in there as you would for the plain CLI.";
     if (!WIN) {
       const q = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
+      // The plain CLI's own sign-in (plan 7D Task 19): no variable, no folder.
       expect(lines).toEqual([
         "# Run in sh, bash or zsh on this server, as the account that runs finisherd.",
         "# Claude Code is off on this server: sessions start on it once agents.claudeCode.enabled is true in settings.json.",
         "# The CLI is the one agents.claudeCode.path names.",
-        "(",
-        "  umask 077",
-        `  mkdir -p ${q(store)}`,
-        `  chmod 700 ${q(store)}`,
-        `  env ${CRED.map((v) => `-u ${v}`).join(" ")} CLAUDE_CONFIG_DIR=${q(home)} CLAUDE_SECURESTORAGE_CONFIG_DIR=${q(store)} DISABLE_AUTOUPDATER=1 ${q(path)} auth login`,
-        ")",
-        "# Or run /login inside an interactive claude started with the same variables.",
+        home,
+        `${q(path)} auth login`,
+        "# Or run /login inside an interactive claude.",
       ]);
-      // Sign-out: the same environment, `auth logout`, no folder made.
+      expect(text).not.toMatch(/CLAUDE_SECURESTORAGE_CONFIG_DIR|CLAUDE_CONFIG_DIR=|umask|mkdir/);
       lines.length = 0;
       expect(await runConsole(["provider", "signout", "claudeCode", "--server-data", data], { output })).toBe(0);
-      expect(lines.join("\n")).toContain(`DISABLE_AUTOUPDATER=1 ${q(path)} auth logout`);
-      expect(lines.join("\n")).not.toContain("mkdir");
+      expect(lines.join("\n")).toContain(`${q(path)} auth logout`);
       expect(existsSync(marker)).toBe(false);
     }
-    // No host or user name beyond the server's own paths.
-    const rest = text.replaceAll(store, "").replaceAll(home, "").replaceAll(path, "").replaceAll(tmp, "");
+    // No host or user name beyond the CLI's own path.
+    const rest = text.replaceAll(path, "").replaceAll(tmp, "");
     for (const name of [hostname(), userInfo().username]) if (name.length > 2) expect(rest, name).not.toContain(name);
     // Windows: the PowerShell form, quoted for it.
-    const ps = signinCommands("login", { path: "C:\\Users\\O'Neil\\.local\\bin\\claude.exe", serverData: "C:\\Fin Data", platform: "win32" });
-    expect(ps).toEqual([
-      "# Run in a new PowerShell window on this server, as the account that runs finisherd (it changes that window's environment).",
-      "New-Item -ItemType Directory -Force -Path 'C:\\Fin Data\\providers\\claudeCode\\home\\store' | Out-Null",
-      `Remove-Item ${CRED.map((v) => `Env:${v}`).join(", ")} -ErrorAction SilentlyContinue`,
-      "$env:CLAUDE_CONFIG_DIR = 'C:\\Fin Data\\providers\\claudeCode\\home'",
-      "$env:CLAUDE_SECURESTORAGE_CONFIG_DIR = 'C:\\Fin Data\\providers\\claudeCode\\home\\store'",
-      "$env:DISABLE_AUTOUPDATER = '1'",
-      "& 'C:\\Users\\O''Neil\\.local\\bin\\claude.exe' auth login",
-      "# Or run /login inside an interactive claude started with the same variables.",
-    ]);
+    const ps = signinCommands("login", { path: "C:\\Users\\O'Neil\\.local\\bin\\claude.exe", platform: "win32" });
+    expect(ps).toEqual(["# Run in PowerShell on this server, as the account that runs finisherd.", home, "& 'C:\\Users\\O''Neil\\.local\\bin\\claude.exe' auth login", "# Or run /login inside an interactive claude."]);
     // PowerShell reads U+2018 to U+201B as quotes too: each is doubled.
-    const smart = signinCommands("logout", { path: "C:\\Users\\O\u2019Neil\\claude.exe", serverData: "C:\\Fin Data", platform: "win32" });
+    const smart = signinCommands("logout", { path: "C:\\Users\\O\u2019Neil\\claude.exe", platform: "win32" });
     expect(smart).toContain("& 'C:\\Users\\O\u2019\u2019Neil\\claude.exe' auth logout");
     // A control character in a path never reaches the terminal.
-    const ctl = signinCommands("logout", { path: "/bin/cla\u001b[2Jude", serverData: "/d", platform: "linux" });
+    const ctl = signinCommands("logout", { path: "/bin/cla\u001b[2Jude", platform: "linux" });
     expect(ctl.join("\n")).not.toContain("\u001b");
     // A harness with no sign-in command (7E Task 6 added Codex's); a CLI that is not there is the detection's refusal.
     expect(await runConsole(["provider", "signin", "gemini", "--server-data", data], { output })).not.toBe(0);

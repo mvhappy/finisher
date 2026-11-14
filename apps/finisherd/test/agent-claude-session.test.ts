@@ -27,7 +27,7 @@ import { resolveFinPath } from "../src/agent/settings.ts";
 import { type SandboxStatus, setSandboxStatusSource } from "../src/sandbox/status.ts";
 import { AgentServer } from "./support/agent-server.ts";
 import { addAsset, commit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
-import { signInClaude } from "./support/claude-sign-in.ts";
+import { claudeHomeOf, signInClaude } from "./support/claude-sign-in.ts";
 
 const WIN = process.platform === "win32";
 const FAKE = fileURLToPath(new URL(`../../../target/debug/fake-claude${WIN ? ".exe" : ""}`, import.meta.url));
@@ -96,8 +96,11 @@ function install(script: Record<string, unknown>, observedAt = "@config/observed
 
 type Observed = { argv: string[]; controlRequests?: { subtype: string }[]; userLines?: unknown[] }[];
 const observed = (serverData: string, sessionId: string): Observed => {
-  const p = join(serverData, "agents", sessionId, "provider", "observed.json");
-  return existsSync(p) ? (JSON.parse(readFileSync(p, "utf8")) as Observed) : [];
+  // `@config/` is the CLI's own home (plan 7D Task 19): the test's, `claudeHomeOf`.
+  void sessionId;
+  const p = join(claudeHomeOf(serverData), "observed.json");
+  // The home is shared with detection's `auth status`: only the session processes (`-p`).
+  return existsSync(p) ? (JSON.parse(readFileSync(p, "utf8")) as Observed).filter((o) => o.argv.includes("-p")) : [];
 };
 
 const assistant = (content: unknown[], parent: string | null = null) => ({ type: "assistant", session_id: UUID_VAR, parent_tool_use_id: parent, message: { id: "msg_1", model: "claude-opus-5-5", role: "assistant", content } });
@@ -169,7 +172,8 @@ describe("a turn through the runtime", () => {
           assistant([
             { type: "thinking", thinking: "Look first.", signature: "c2ln" },
             { type: "text", text: "Hello" },
-            { type: "tool_use", id: "toolu_1", name: "Read", input: { file_path: "cuts.txt" } },
+            // Not a file tool: one without an approved `can_use_tool` would stop the instance (Task 19's backstop).
+            { type: "tool_use", id: "toolu_1", name: "WebSearch", input: { query: "cuts" } },
           ]),
           toolResult("toolu_1", "00:01 00:04"),
           { type: "system", subtype: "api_retry", attempt: 1, retry_delay_ms: 800, error_status: 529, error: "overloaded_error", session_id: UUID_VAR },
@@ -191,7 +195,7 @@ describe("a turn through the runtime", () => {
     expect(kinds(content)).toEqual(["userMessage", "reasoning", "assistantMessage", "toolCall", "toolResult", "assistantMessage", "usage"]);
     expect(content[1]!.payload).toEqual({ text: "Look first.", encrypted: { signature: "c2ln" } });
     expect(content[2]!.payload).toEqual({ role: "assistant", blocks: [{ type: "text", text: "Hello" }] });
-    expect(content[3]!.payload).toEqual({ tool: "Read", input: { file_path: "cuts.txt" } });
+    expect(content[3]!.payload).toEqual({ tool: "WebSearch", input: { query: "cuts" } });
     expect(content[4]).toMatchObject({ callId: content[3]!.callId, payload: { ok: true, output: "00:01 00:04" } });
     // The fake's sign-in is a plan (`claude.ai`): its money shown, not charged (Task 9).
     expect(content[6]!.payload).toMatchObject({ input: 30, output: 7, cacheRead: 100, moneyMicros: 4200, costBasis: "subscription" });
@@ -356,7 +360,7 @@ describe("a turn through the runtime", () => {
     const s = await start(r);
     expect((await settle(r, s.id)).status).toBe("interrupted");
     const ns = nodes(s.id);
-    expect(errors(ns)).toEqual([expect.objectContaining({ code: "PROVIDER_AUTH", fix: "finisherd provider signin claudeCode" })]);
+    expect(errors(ns)).toEqual([expect.objectContaining({ code: "PROVIDER_AUTH", fix: "claude auth login" })]);
     // The CLI's synthetic error message is not the agent's.
     expect(ns.some((n) => n.kind === "assistantMessage")).toBe(false);
   });
@@ -368,6 +372,37 @@ describe("a turn through the runtime", () => {
     const ns = nodes(s.id);
     expect(kinds(ns.filter((n) => n.kind !== "notice" || notices([n], "sandbox").length === 0))).toEqual(["userMessage", "error"]);
     expect(errors(ns)[0]).toMatchObject({ code: "PROVIDER_VERSION", details: { missing: "isolation", item: "tool:Task" } });
+  });
+
+  withFake("file_tool_without_answered_approval_kills_instance: a user hook's own allow stops the session (spec §7.4, O3)", async () => {
+    // A `tool_result` for `Edit` that no `can_use_tool` Finisher answered (a user's `PreToolUse`
+    // hook allowed it): `notice {unapprovedTool}`, the turn failed, the process group killed.
+    const r = await claudeServer({
+      steps: [
+        {
+          expect: "user",
+          emit: [assistant([{ type: "tool_use", id: "toolu_e", name: "Edit", input: { file_path: "cuts.txt", old_string: "a", new_string: "b" } }]), toolResult("toolu_e", "edited"), assistant([{ type: "text", text: "never" }])],
+        },
+        { sleep: 30_000 },
+      ],
+    });
+    const s = await start(r);
+    expect((await settle(r, s.id)).status).toBe("interrupted");
+    const ns = nodes(s.id);
+    expect(notices(ns, "unapprovedTool")).toEqual([{ harness: "claudeCode", tool: "Edit", toolUseId: "toolu_e" }]);
+    expect(errors(ns)[0]).toMatchObject({ code: "PROVIDER_PROTOCOL", details: { reason: "unapprovedTool", tool: "Edit" } });
+    // Nothing after it reached the runtime, the completion included (the call gets the runtime's
+    // own synthetic result for a turn that failed, never the CLI's).
+    expect(JSON.stringify(ns.filter((n) => n.kind === "toolResult"))).not.toContain("edited");
+    expect(JSON.stringify(ns)).not.toContain("never");
+  });
+
+  withFake("file_tool_without_answered_approval_kills_instance: a refusal (`is_error`) is no completion", async () => {
+    // The CLI refused it itself (`permission_denials`): the session goes on.
+    const refused = await claudeServer({ steps: [{ expect: "user", emit: [assistant([{ type: "tool_use", id: "toolu_w", name: "Write", input: { file_path: "/outside" } }]), toolResult("toolu_w", "blocked", true)], cumulativeUsage: { inputTokens: 1, outputTokens: 1 } }] });
+    const s2 = await start(refused);
+    expect((await settle(refused, s2.id)).status).toBe("idle");
+    expect(notices(nodes(s2.id), "unapprovedTool")).toEqual([]);
   });
 
   withFake("fin_inside_reaches_server: the fake's shell reaches the agent listener and writes the session's root branch", async () => {
@@ -473,6 +508,8 @@ async function openWatched(script: Record<string, unknown>, opts: WatchOptions &
   const projectDir = join(tmp, "P");
   mkdirSync(serverData, { recursive: true, mode: 0o700 });
   mkdirSync(projectDir, { recursive: true });
+  // The CLI runs on its own home (plan 7D Task 19): the test's, signed in.
+  signInClaude(serverData);
   const sandboxDeps: SessionSandboxDeps = { serverData, projectDirOf: () => projectDir, finPath: "/bin/sh", localEndpoint: join(serverData, "run", "fin.sock"), status: NOT_READY, killGraceMs: 2000, hostRoot: join(tmp, "hosts") };
   mkdirSync(join(tmp, "hosts"), { recursive: true });
   opts.before?.(serverData);
@@ -843,8 +880,10 @@ describe("review of Task 7", () => {
     const w = await openWatched({
       steps: [
         { expect: "user", cumulativeUsage: usage },
-        { expect: "user", cumulativeUsage: usage },
-        { expect: "user", init: { agents: ["claude", "Explore"] }, emit: [assistant([{ type: "text", text: "never" }])], cumulativeUsage: usage },
+        // The user's own extensions may change between inits (plan 7D Task 19): a user MCP
+        // server connecting late, its tool, another agent list. Only the stable keys must hold.
+        { expect: "user", init: { agents: ["claude", "Explore", "reviewer"], mcp_servers: [{ name: "usersrv", status: "connected", source: "user" }, { name: "finisher", status: "connected", source: "sdk" }] }, cumulativeUsage: usage },
+        { expect: "user", init: { output_style: "Explanatory" }, emit: [assistant([{ type: "text", text: "never" }])], cumulativeUsage: usage },
       ],
     });
     const completed = (n: number) => until(() => (w.events.filter((e) => e.type === "turnCompleted").length === n ? true : undefined));
@@ -857,7 +896,7 @@ describe("review of Task 7", () => {
     await run(w.provider.startTurn({ runId: "r3", text: "three" }));
     await waitFor(w, "exited");
     expect(w.events.slice(8).map((e) => e.type)).toEqual(["turnStarted", "turnFailed", "exited"]);
-    expect(w.events[9]).toMatchObject({ error: { code: "PROVIDER_VERSION", details: { missing: "isolation", item: "init:agents" } } });
+    expect(w.events[9]).toMatchObject({ error: { code: "PROVIDER_VERSION", details: { missing: "isolation", item: "init:output_style" } } });
     expect(JSON.stringify(w.events)).not.toContain("never");
   });
 

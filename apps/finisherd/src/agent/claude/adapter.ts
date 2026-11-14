@@ -25,7 +25,7 @@ import { systemIds } from "../clock.ts";
 import { aliveProcesses, type CliBaseline, forgetProcess, lastBaseline, lastEnd, noteResult, recordProcess } from "../provider-pid.ts";
 import type { SandboxedChild, SessionSandbox, SessionSandboxDeps } from "../sandbox.ts";
 import { claudeCodeSettings } from "../settings.ts";
-import { CLAUDE_CAPABILITIES, type ClaudeDetection, detectClaude } from "./detect.ts";
+import { CLAUDE_CAPABILITIES, type ClaudeDetection, detectClaude, noAccount } from "./detect.ts";
 import { launchPlan, SHELL_TOOL, sessionUuid, writeLaunchFiles } from "./launch.ts";
 import { labelOf } from "./account.ts";
 import { instanceAccount, instanceAccountHash } from "../cli/account.ts";
@@ -42,12 +42,6 @@ import { baselineOf, ClaudeUsage, type ResumeTotals, restoredOffset, turnProject
 
 export { sessionUuid } from "./launch.ts";
 
-/**
- * The variable a test-hooks build reads (`fakeAllowed`, `wiring.ts`) to run the brokered shell
- * (Decision 21) on any OS: off everywhere otherwise (owner Q2a), so its tests run on Linux.
- */
-export const BROKERED_SHELL_TEST_ENV = "FIN_TEST_BROKERED_SHELL";
-
 /** How long an instance's `initialize` answer may take (Task 0: under a second). */
 export const INITIALIZE_TIMEOUT_MS = 30_000;
 
@@ -57,8 +51,6 @@ export interface ClaudeDeps {
   /** The session records (`launchPlan` reads the session). */
   readonly sessions: { get(id: string): Session | undefined };
   readonly models: ClaudeModelCache;
-  /** `agents.retentionDays` (default 90): the CLI keeps its transcripts as long. */
-  readonly retentionDays?: number;
   /**
    * What is left of a session's budget (limit − used − reserved; null without a limit): money
    * for `--max-budget-usd` (Decision 15's backstop, set on each (re)start), tokens to cap the
@@ -93,8 +85,6 @@ export interface ClaudeDeps {
   readonly nodes?: (sessionId: string) => Promise<readonly Node[]> | readonly Node[];
   /** Decision 12's idle close (default: `agents.claudeCode.idleCloseS`, 300 s); ≤ 0 never. */
   readonly idleCloseMs?: number;
-  /** Decision 21's brokered shell on any OS (`BROKERED_SHELL_TEST_ENV`; tests only). */
-  readonly brokeredShell?: boolean;
   readonly log?: (message: string, details: Record<string, unknown>) => void;
 }
 
@@ -194,7 +184,7 @@ export function ClaudeCodeAdapter(deps: ClaudeDeps): ProviderAdapter {
         // O2: the baseline at each `result` (an unseen end then re-charges only the unseen tail).
         let pid: number | null = null;
         const plan = yield* attempt(() =>
-          launchPlan(s, { ...spec, providerRef: resume ? ref : null }, found, os, { binary, retentionDays: deps.retentionDays ?? 90, remainingMoneyMicros: deps.remaining?.(s.id).moneyMicros ?? null, planSignIn, restoredCostMicros, ...(deps.brokeredShell === true ? { brokeredShell: true } : {}) }),
+          launchPlan(s, { ...spec, providerRef: resume ? ref : null }, found, os, { binary, remainingMoneyMicros: deps.remaining?.(s.id).moneyMicros ?? null, planSignIn, restoredCostMicros }),
         );
         const usage: ClaudeUsage = new ClaudeUsage({
           baseline: offset,
@@ -212,7 +202,8 @@ export function ClaudeCodeAdapter(deps: ClaudeDeps): ProviderAdapter {
           },
         });
         yield* attempt(() => writeLaunchFiles(plan, os));
-        const spawned = yield* box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, extraRead });
+        // The CLI process alone runs on the user's own home (plan 7D Task 19, spec §8.6.3).
+        const spawned = yield* box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, extraRead, cliHome: true });
         // Decision 17: recorded before the instance takes any work, or killed and refused.
         const child = yield* tracked(dir, instance, spawned, () => ({ cli: usage.cliTotals(), offset: usage.offset, charged }), () => usage.lastIsError());
         pid = child.pid;
@@ -354,9 +345,9 @@ export const UNKNOWN_ACCOUNT = "unknown";
 
 /**
  * The account check of one instance (Decision 19, `account.ts`): the label its `initialize.account`
- * names, else the hash detection's `auth status` gave from the sign-in home (the same subject for
- * an e-mail, so the same hash), else none (`instanceAccount`: nothing recorded; a new session is
- * refused only by a change already waiting). A new session (no provider reference yet) is refused
+ * names, else the hash detection's `auth status` gave from the CLI's home (the same subject for
+ * an e-mail, so the same hash), else none: a new session is refused `noAccount` on every OS, a
+ * respawn records nothing (`instanceAccount`). A new session (no provider reference yet) is refused
  * while a change waits; a running session's respawn or resume never is. Verified on 2.1.321 (7D
  * Task 0): `initialize.account.email` names the account once the CLI holds the profile in the
  * session's config dir (a resumed process; a first start only when the profile fetch wins), so on
@@ -365,5 +356,9 @@ export const UNKNOWN_ACCOUNT = "unknown";
 function sessionAccount(serverData: string, d: ClaudeDetection, account: unknown, newSession: boolean): { hash?: string; refused: FinError | null } {
   const label = labelOf(account);
   if (label === undefined && d.accountHash !== undefined) return instanceAccountHash(serverData, d.accountHash, d.authMethod, { newSession, ...(d.readAt === undefined ? {} : { readAt: d.readAt }) });
+  // Fails closed on every OS (plan 7D Task 19: the CLI's own home everywhere, Windows too): a
+  // signed-in account neither detection nor the instance names cannot be told apart from
+  // another, so a new session is refused (`noAccount`); a running one's respawn is not.
+  if (label === undefined && d.signedIn === true && newSession) return { refused: d.problem ?? noAccount() };
   return instanceAccount(serverData, { signedIn: d.signedIn === true, ...(d.authMethod === undefined ? {} : { authMethod: d.authMethod }), ...(label === undefined ? {} : { label }) }, { newSession });
 }
