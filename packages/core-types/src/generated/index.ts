@@ -2321,6 +2321,13 @@ export type ListenNote =
  */
 export type LogLevel = "debug" | "info" | "warn" | "error";
 /**
+ * Why a frame carries a [`LookNotice`].
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "LookNoticeReason".
+ */
+export type LookNoticeReason = "originalOffline";
+/**
  * What a look frame's pictures were read from (plan 6B-1 Task 16).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -8410,6 +8417,11 @@ export interface LookFrame {
   file: string;
   height: number;
   /**
+   * One per asset whose proxy stood in for an original that is gone
+   * ([`LookNoticeReason::OriginalOffline`]); absent when none.
+   */
+  notices?: LookNotice[];
+  /**
    * The plan's BLAKE3 (lowercase hex).
    */
   plan: string;
@@ -8423,6 +8435,21 @@ export interface LookFrame {
    */
   source: LookSource;
   width: number;
+}
+/**
+ * Something a frame's reader wants said that is not a fallback or a skipped layer: one per
+ * asset and reason.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "LookNotice".
+ */
+export interface LookNotice {
+  asset: string;
+  /**
+   * For people: [`ORIGINAL_OFFLINE`] for `originalOffline`.
+   */
+  message: string;
+  reason: LookNoticeReason;
 }
 /**
  * Why a layer that had a proxy read its original instead (`LookFrame.proxyFallbacks`): the
@@ -8640,8 +8667,8 @@ export interface ManifestAsset {
   /**
    * The proxies the media cache holds for this asset's fingerprint when the manifest was
    * written (spec §4.2 "from 6B"; plan 6B-1 Task 16), pinned for the job's life by the host.
-   * A layer reads the `1080` one when `media.look` does not ask for originals
-   * ([`ManifestAsset::proxy`]).
+   * A layer reads the `1080` one only under [`LayerReads::ProxyFirst`] (a `media.look` that
+   * does not ask for originals; [`ManifestAsset::proxy_for`]).
    */
   proxies?: ManifestProxy[];
 }

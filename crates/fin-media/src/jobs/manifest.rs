@@ -56,8 +56,8 @@ pub struct ManifestAsset {
     pub original: Option<OriginalFile>,
     /// The proxies the media cache holds for this asset's fingerprint when the manifest was
     /// written (spec §4.2 "from 6B"; plan 6B-1 Task 16), pinned for the job's life by the host.
-    /// A layer reads the `1080` one when `media.look` does not ask for originals
-    /// ([`ManifestAsset::proxy`]).
+    /// A layer reads the `1080` one only under [`LayerReads::ProxyFirst`] (a `media.look` that
+    /// does not ask for originals; [`ManifestAsset::proxy_for`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub proxies: Vec<ManifestProxy>,
 }
@@ -66,6 +66,44 @@ impl ManifestAsset {
     /// The proxy of `tier`, if the manifest lists one.
     pub fn proxy(&self, tier: ProxyTier) -> Option<&ManifestProxy> {
         self.proxies.iter().find(|p| p.tier == tier)
+    }
+
+    /// The proxy of `tier` a layer of this asset may read under `reads`: none for
+    /// [`LayerReads::Originals`], whatever the manifest lists and whether or not the original is
+    /// there.
+    pub fn proxy_for(&self, reads: LayerReads, tier: ProxyTier) -> Option<&ManifestProxy> {
+        match reads {
+            LayerReads::Originals => None,
+            LayerReads::ProxyFirst => self.proxy(tier),
+        }
+    }
+}
+
+/// What a media job's layers may be read from (owner answer 4, 2026-11-14; spec §26.7, §7.2
+/// "offline libraries"). A proxy stands in for an original that is gone only when the job opts
+/// in with [`LayerReads::ProxyFirst`]: the default refuses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LayerReads {
+    /// Originals only: a layer never reads a proxy, and an original that is gone is
+    /// `ORIGINALS_MISSING`. The default, and **the only mode an export (6E) may use**: a proxy
+    /// never stands in for a missing original there. Also `fin look --originals`.
+    #[default]
+    Originals,
+    /// Looks and preview: the listed proxy while the original is the file the manifest describes
+    /// or is gone (then the frame carries an `originalOffline` notice); the original when the
+    /// proxy cannot be read, or when the original changed (a proxy is never drawn for a file that
+    /// is not the content it was made from).
+    ProxyFirst,
+}
+
+impl LayerReads {
+    /// A `media.look`'s mode: [`ProxyFirst`](Self::ProxyFirst) unless it asks for `originals`.
+    pub fn look(originals: bool) -> LayerReads {
+        if originals {
+            LayerReads::Originals
+        } else {
+            LayerReads::ProxyFirst
+        }
     }
 }
 
@@ -136,4 +174,45 @@ pub struct ManifestFonts {
 pub struct FontFileRef {
     pub sha256: String,
     pub original: OriginalFile,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::jobs::ProxyCodec;
+
+    fn offline_with_proxy() -> ManifestAsset {
+        ManifestAsset {
+            asset: "a1".into(),
+            kind: AssetKind::Media,
+            fingerprint: "fp".into(),
+            original: None,
+            proxies: vec![ManifestProxy {
+                tier: ProxyTier::Preview,
+                key: "k".repeat(64),
+                dir: "/c/kk/key".into(),
+                codec: ProxyCodec::Av1,
+            }],
+        }
+    }
+
+    #[test]
+    fn the_default_and_export_mode_never_reads_a_proxy() {
+        let a = offline_with_proxy();
+        // An export builds its sources with the default: the original is gone, a proxy is
+        // listed, and still nothing stands in for it.
+        assert_eq!(LayerReads::default(), LayerReads::Originals);
+        assert_eq!(a.proxy_for(LayerReads::default(), ProxyTier::Preview), None);
+        assert_eq!(
+            a.proxy_for(LayerReads::look(true), ProxyTier::Preview),
+            None
+        );
+        // A look opts in.
+        assert_eq!(LayerReads::look(false), LayerReads::ProxyFirst);
+        assert_eq!(
+            a.proxy_for(LayerReads::ProxyFirst, ProxyTier::Preview),
+            a.proxies.first()
+        );
+        assert_eq!(a.proxy_for(LayerReads::ProxyFirst, ProxyTier::Scrub), None);
+    }
 }
