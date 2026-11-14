@@ -5483,14 +5483,78 @@ export interface CallLimits {
  */
 export interface CapabilitiesParams {}
 /**
- * A caption's words at the plan's time, and its layout when it was measured. `layout` is
- * `null` when it was not, and `unmeasured` says why (plan 4C Decision 36).
+ * What a caption is painted with: the text colour, the optional stroke, background box and
+ * highlight (the spoken word's colour), and the layout's top-left in frame px.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CaptionPaint".
+ */
+export interface CaptionPaint {
+  background?: PaintBox;
+  /**
+   * sRGB `[r, g, b, a]` in 0…1.
+   *
+   * @minItems 4
+   * @maxItems 4
+   */
+  color: [number, number, number, number];
+  /**
+   * @minItems 4
+   * @maxItems 4
+   */
+  highlight?: [number, number, number, number];
+  /**
+   * The layout's top-left, px from the frame's top-left.
+   *
+   * @minItems 2
+   * @maxItems 2
+   */
+  origin: [number, number];
+  stroke?: PaintStroke;
+}
+/**
+ * The box behind each line: its colour, its padding around the line's ink box and its corner
+ * radius, in px.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PaintBox".
+ */
+export interface PaintBox {
+  /**
+   * @minItems 4
+   * @maxItems 4
+   */
+  color: [number, number, number, number];
+  padding: number;
+  radius: number;
+}
+/**
+ * The glyphs' outline: its colour and width in px (drawn under the fill).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PaintStroke".
+ */
+export interface PaintStroke {
+  /**
+   * @minItems 4
+   * @maxItems 4
+   */
+  color: [number, number, number, number];
+  width: number;
+}
+/**
+ * A caption's words at the plan's time, its paint, and its layout when it was measured.
+ * `layout` is `null` when it was not, and `unmeasured` says why (plan 4C Decision 36).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "CaptionPlan".
  */
 export interface CaptionPlan {
   layout: TextLayout | null;
+  /**
+   * Colours from the effective style and the layout's origin (plan 6D Decision 19).
+   */
+  paint: CaptionPaint;
   style: string;
   unmeasured?: Unmeasured;
   /**
@@ -5563,15 +5627,38 @@ export interface Unmeasured {
   reason: UnmeasuredReason;
 }
 /**
- * One word: item-relative times clamped to the item, and whether it is spoken at the plan's
- * time (`start ≤ local < end`).
+ * One word: item-relative times clamped to the item, whether it is spoken at the plan's
+ * time (`start ≤ local < end`), and its animation state (plan 6D Decision 19): `scale` about
+ * its box's centre, `offset` in frame px, `opacity`, and `color` (absent: the paint's colour,
+ * or its highlight while the word is active). Each is left out at its default (1, `[0, 0]`,
+ * 1, absent), so a caption without animation has none of them.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "WordPlan".
  */
 export interface WordPlan {
   active: boolean;
+  /**
+   * @minItems 4
+   * @maxItems 4
+   */
+  color?: [number, number, number, number];
   end: Rational;
+  /**
+   * Offset in frame px (absent = [0, 0]).
+   *
+   * @minItems 2
+   * @maxItems 2
+   */
+  offset?: [number, number];
+  /**
+   * Opacity, 0…1 (absent = 1).
+   */
+  opacity?: number;
+  /**
+   * Scale about the word's box centre (absent = 1).
+   */
+  scale?: number;
   start: Rational;
   text: string;
 }

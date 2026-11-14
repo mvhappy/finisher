@@ -2008,8 +2008,53 @@
       ],
       "type": "object"
     },
+    "CaptionPaint": {
+      "description": "What a caption is painted with: the text colour, the optional stroke, background box and\nhighlight (the spoken word's colour), and the layout's top-left in frame px.",
+      "properties": {
+        "background": {
+          "$ref": "#/$defs/PaintBox"
+        },
+        "color": {
+          "description": "sRGB `[r, g, b, a]` in 0…1.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "highlight": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "origin": {
+          "description": "The layout's top-left, px from the frame's top-left.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "stroke": {
+          "$ref": "#/$defs/PaintStroke"
+        }
+      },
+      "required": [
+        "color",
+        "origin"
+      ],
+      "type": "object"
+    },
     "CaptionPlan": {
-      "description": "A caption's words at the plan's time, and its layout when it was measured. `layout` is\n`null` when it was not, and `unmeasured` says why (plan 4C Decision 36).",
+      "description": "A caption's words at the plan's time, its paint, and its layout when it was measured.\n`layout` is `null` when it was not, and `unmeasured` says why (plan 4C Decision 36).",
       "properties": {
         "layout": {
           "anyOf": [
@@ -2020,6 +2065,14 @@
               "type": "null"
             }
           ]
+        },
+        "paint": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/CaptionPaint"
+            }
+          ],
+          "description": "Colours from the effective style and the layout's origin (plan 6D Decision 19)."
         },
         "style": {
           "type": "string"
@@ -2038,6 +2091,7 @@
       "required": [
         "words",
         "style",
+        "paint",
         "layout"
       ],
       "type": "object"
@@ -13251,6 +13305,57 @@
       ],
       "type": "string"
     },
+    "PaintBox": {
+      "description": "The box behind each line: its colour, its padding around the line's ink box and its corner\nradius, in px.",
+      "properties": {
+        "color": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "padding": {
+          "format": "double",
+          "type": "number"
+        },
+        "radius": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "color",
+        "padding",
+        "radius"
+      ],
+      "type": "object"
+    },
+    "PaintStroke": {
+      "description": "The glyphs' outline: its colour and width in px (drawn under the fill).",
+      "properties": {
+        "color": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "width": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "color",
+        "width"
+      ],
+      "type": "object"
+    },
     "PairOutcome": {
       "description": "A pairing step.",
       "enum": [
@@ -21672,13 +21777,42 @@
       "type": "object"
     },
     "WordPlan": {
-      "description": "One word: item-relative times clamped to the item, and whether it is spoken at the plan's\ntime (`start ≤ local < end`).",
+      "description": "One word: item-relative times clamped to the item, whether it is spoken at the plan's\ntime (`start ≤ local < end`), and its animation state (plan 6D Decision 19): `scale` about\nits box's centre, `offset` in frame px, `opacity`, and `color` (absent: the paint's colour,\nor its highlight while the word is active). Each is left out at its default (1, `[0, 0]`,\n1, absent), so a caption without animation has none of them.",
       "properties": {
         "active": {
           "type": "boolean"
         },
+        "color": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
         "end": {
           "$ref": "#/$defs/Rational"
+        },
+        "offset": {
+          "description": "Offset in frame px (absent = [0, 0]).",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "opacity": {
+          "description": "Opacity, 0…1 (absent = 1).",
+          "format": "double",
+          "type": "number"
+        },
+        "scale": {
+          "description": "Scale about the word's box centre (absent = 1).",
+          "format": "double",
+          "type": "number"
         },
         "start": {
           "$ref": "#/$defs/Rational"
