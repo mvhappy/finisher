@@ -9,7 +9,6 @@
 //! 0), converted to Rec.709 by `fin_media::colour` (the video path's matrix and edge-only
 //! compression, spec §10.1) and re-premultiplied.
 
-use fin_core::Rational;
 use fin_core::eval::{ItemKind, Layer, MaskPlan};
 use fin_media::{Rotation, Size, display_size};
 use serde_json::{Value, json};
@@ -69,14 +68,6 @@ impl Picture<'_> {
             Picture::Rgba(_) => Rotation::R0,
         }
     }
-
-    /// The pixel aspect ratio (rasters have square pixels).
-    pub fn pixel_aspect(&self) -> Rational {
-        match self {
-            Picture::Yuv(f) => f.pixel_aspect,
-            Picture::Rgba(_) => Rational::from_int(1),
-        }
-    }
 }
 
 /// Gives each drawable layer its picture: clip layers their decoded source frame at the source
@@ -111,15 +102,21 @@ impl<T: SourceProvider + ?Sized> PictureProvider for T {
     }
 }
 
+/// The byte length of a tight RGBA8 raster of `size` (`4 × width × height`, in `usize`), or
+/// `None` when it does not fit.
+pub(crate) fn rgba_len(size: Size) -> Option<usize> {
+    (size.width as usize)
+        .checked_mul(size.height as usize)
+        .and_then(|n| n.checked_mul(4))
+}
+
 /// Whether a compositor can read `pic` (see [`readable`] for video; a raster must be non-empty
 /// and hold `4 × width × height` bytes). Otherwise the details of `UNSUPPORTED_PIXEL_FORMAT`.
 pub(crate) fn picture_readable(pic: &Picture) -> Result<(), Value> {
     match pic {
         Picture::Yuv(f) => readable(f),
         Picture::Rgba(r) => {
-            let bytes = (r.size.width as usize)
-                .checked_mul(r.size.height as usize)
-                .and_then(|n| n.checked_mul(4));
+            let bytes = rgba_len(r.size);
             if r.size.width == 0 || r.size.height == 0 || bytes.is_none_or(|n| r.data.len() < n) {
                 return Err(json!({
                     "format": "rgba8",
@@ -131,5 +128,27 @@ pub(crate) fn picture_readable(pic: &Picture) -> Result<(), Value> {
             }
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A raster's byte length is computed in `usize`, checked: a size whose `4 × w × h`
+    /// overflows `u32` is not truncated.
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn rgba_len_does_not_wrap() {
+        assert_eq!(rgba_len(Size::new(3, 2)), Some(24));
+        assert_eq!(rgba_len(Size::new(0, 5)), Some(0));
+        // 4 × 32768 × 32768 = 2^32: 0 in `u32`.
+        assert_eq!(rgba_len(Size::new(32768, 32768)), Some(1 << 32));
+        assert_eq!(
+            rgba_len(Size::new(u32::MAX, u32::MAX)),
+            (u32::MAX as usize)
+                .checked_mul(u32::MAX as usize)
+                .and_then(|n| n.checked_mul(4))
+        );
     }
 }

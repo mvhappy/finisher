@@ -452,8 +452,9 @@ fn rgba_picture_within_t1() {
     assert!(c.pipeline_stages().contains(&Stage::IngestRgba));
 }
 
-/// Every blend mode over a half-transparent backdrop in a transparent start (a group's,
-/// 6D Decision 4), fused and through `blend.wgsl`, within T1 of the reference.
+/// Every blend mode, and a crossfade and a dissolve, over a half-transparent backdrop in a
+/// transparent start (a group's, 6D Decision 4), fused and through `blend.wgsl`, within T1 of
+/// the reference.
 #[test]
 fn transparent_backdrop_within_t1_each_mode() {
     let Some(gpu) = gpu() else { return };

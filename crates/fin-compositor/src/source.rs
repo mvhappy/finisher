@@ -94,7 +94,8 @@ fn skipped(l: &Layer, code: &str, details: Value) -> Skipped {
 /// Layers this build cannot draw (other kinds, nested `children`) and the effects and masks of
 /// a drawn layer are `LAYER_UNAVAILABLE` (`reason: notYet`); a layer without a source is
 /// `noSource`; the provider's issues keep their codes; unreadable pictures are
-/// `UNSUPPORTED_PIXEL_FORMAT`.
+/// `UNSUPPORTED_PIXEL_FORMAT`. A layer that is not drawn gets exactly one skip: its effects and
+/// mask are reported only when it is drawn.
 pub(crate) fn walk<E>(
     plan: &FramePlan,
     src: &mut dyn PictureProvider,
@@ -111,6 +112,26 @@ pub(crate) fn walk<E>(
             ));
             continue;
         }
+        if l.source.is_none() {
+            skips.push(skipped(
+                l,
+                "LAYER_UNAVAILABLE",
+                json!({ "reason": "noSource" }),
+            ));
+            continue;
+        }
+        let pic = match src.picture(l) {
+            Ok(pic) => pic,
+            Err(issue) => {
+                skips.push(skipped(l, &issue.code, issue.details));
+                continue;
+            }
+        };
+        if let Err(details) = picture_readable(&pic) {
+            skips.push(skipped(l, "UNSUPPORTED_PIXEL_FORMAT", details));
+            continue;
+        }
+        // Only a drawn layer reports what of it is left out.
         for e in &l.effects {
             skips.push(skipped(
                 l,
@@ -125,21 +146,7 @@ pub(crate) fn walk<E>(
                 json!({ "reason": "notYet", "mask": m.matte }),
             ));
         }
-        if l.source.is_none() {
-            skips.push(skipped(
-                l,
-                "LAYER_UNAVAILABLE",
-                json!({ "reason": "noSource" }),
-            ));
-            continue;
-        }
-        match src.picture(l) {
-            Ok(pic) => match picture_readable(&pic) {
-                Ok(()) => draw(l, &pic)?,
-                Err(details) => skips.push(skipped(l, "UNSUPPORTED_PIXEL_FORMAT", details)),
-            },
-            Err(issue) => skips.push(skipped(l, &issue.code, issue.details)),
-        }
+        draw(l, &pic)?;
     }
     Ok(skips)
 }

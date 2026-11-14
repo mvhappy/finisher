@@ -12,7 +12,7 @@ use fin_media::colour::tonemap::{Conversion, Eetf, Hdr};
 use fin_media::{ChromaSiting, PixelFormat, Primaries, Range};
 
 use crate::gpu::Stage;
-use crate::picture::{RgbaColour, RgbaPicture};
+use crate::picture::{RgbaColour, RgbaPicture, rgba_len};
 use crate::pool::{Key, Pool};
 use crate::source::SourceFrame;
 
@@ -256,7 +256,7 @@ pub(crate) fn upload_rgba(
             origin: wgpu::Origin3d::ZERO,
             aspect: wgpu::TextureAspect::All,
         },
-        &pic.data[..(w * h * 4) as usize],
+        &pic.data[..rgba_len(pic.size).expect("picture_readable checked the size")],
         wgpu::TexelCopyBufferLayout {
             offset: 0,
             bytes_per_row: Some(4 * w),

@@ -240,11 +240,24 @@ fn layers_it_cannot_draw_are_reported() {
         .into_iter()
         .find(|c| c.name == "skips-non-clip-and-effects")
         .unwrap();
+    // A layer that is never drawn gets exactly one skip, never its effects' too: an image
+    // layer with an effect (a plain `SourceProvider` has no picture for it) and a clip with an
+    // effect but no source.
+    let mut plan = c.plan.clone();
+    let with_effect = plan.layers[0].clone();
+    assert!(!with_effect.effects.is_empty());
+    let mut image = with_effect.clone();
+    image.item = "img1".into();
+    image.kind = fin_core::eval::ItemKind::Image;
+    let mut sourceless = with_effect;
+    sourceless.item = "c0".into();
+    sourceless.source = None;
+    plan.layers.extend([image, sourceless]);
     let mut src = Patterns {
         sources: &c.sources,
         cache: HashMap::new(),
     };
-    let r = reference::render(&c.plan, &mut src, Size::new(c.out[0], c.out[1]));
+    let r = reference::render(&plan, &mut src, Size::new(c.out[0], c.out[1]));
     let got: Vec<(&str, &str, serde_json::Value)> = r
         .skipped
         .iter()
@@ -260,6 +273,8 @@ fn layers_it_cannot_draw_are_reported() {
             ),
             ("cap1", "LAYER_UNAVAILABLE", json!({ "reason": "notYet" })),
             ("c9", "ORIGINALS_MISSING", json!({ "asset": "missing" })),
+            ("img1", "LAYER_UNAVAILABLE", json!({ "reason": "notYet" })),
+            ("c0", "LAYER_UNAVAILABLE", json!({ "reason": "noSource" })),
         ]
     );
     // The clip with an effect is still drawn: the frame is not black.
@@ -367,6 +382,10 @@ fn unreadable_pictures_are_skipped_not_a_panic() {
 
 const PICTURES: &str = include_str!("golden/pictures.json");
 
+/// 6A's T0 hashes, frozen: `golden/t0.json` as it was before 6D (render version 2), never
+/// re-blessed. Premultiplied accumulation over the opaque frame keeps every one of them.
+const FROZEN_6A_T0: &str = include_str!("golden/t0-6a-frozen.json");
+
 /// Every existing T0 golden, re-rendered through the premultiplied RGBA accumulator from an
 /// opaque black start: the same bytes (the opaque-backdrop branch keeps 6A's operation order),
 /// with no golden re-blessed.
@@ -381,6 +400,13 @@ fn opaque_backdrop_hashes_unchanged() {
         let hash = blake3::hash(&a).to_hex().to_string();
         assert_eq!(golden.hashes.get(&c.name), Some(&hash), "{}", c.name);
     }
+    // Re-blessing `t0.json` cannot hide a change: its hashes are 6A's, only the version moved.
+    let frozen: Golden = serde_json::from_str(FROZEN_6A_T0).unwrap();
+    assert_eq!(frozen.render_version, 2);
+    assert_eq!(
+        golden.hashes, frozen.hashes,
+        "t0.json differs from 6A's frozen hashes"
+    );
 }
 
 /// The W3C general formula (6D Decision 4) by hand: `Cs = 0.25`, `Cb = 0.75`, `αs = 0.5`
@@ -412,6 +438,24 @@ fn transparent_backdrop_general_formula() {
             _ => cb * (1.0 - a) + a * b,
         };
         assert_eq!(opaque, [b6a, b6a, b6a, 1.0], "{m:?} over αb = 1");
+    }
+    // A darker backdrop with distinct channels (`Cb = (0.25, 0.125, 0.375)`, so overlay takes
+    // its `cb ≤ 0.5` branch) under distinct source channels `Cs = (0.5, 0.75, 0.25)`, both at
+    // α = 0.5: `co = 0.25·Cs + 0.25·B + 0.25·Cb` per channel, `add` `0.5·Cs + 0.5·Cb`.
+    let (cb2, cs2) = ([0.25f32, 0.125, 0.375], [0.5f32, 0.75, 0.25]);
+    let dst2 = [cb2[0] * 0.5, cb2[1] * 0.5, cb2[2] * 0.5, 0.5];
+    let want2: [(BlendMode, [f32; 3]); 7] = [
+        (BlendMode::Normal, [0.3125, 0.40625, 0.21875]),
+        (BlendMode::Multiply, [0.21875, 0.2421875, 0.1796875]),
+        (BlendMode::Screen, [0.34375, 0.4140625, 0.2890625]),
+        (BlendMode::Overlay, [0.25, 0.265625, 0.203125]),
+        (BlendMode::Darken, [0.25, 0.25, 0.21875]),
+        (BlendMode::Lighten, [0.3125, 0.40625, 0.25]),
+        (BlendMode::Add, [0.375, 0.4375, 0.3125]),
+    ];
+    for (m, [r, g, b]) in want2 {
+        let got = accum::composite(m, dst2, cs2, 0.5);
+        assert_eq!(got, [r, g, b, 0.75], "{m:?} over Cb ≈ 0.25");
     }
     // Nothing of the source keeps the backdrop exactly, transparent or not.
     for dst in [[0.0; 4], [0.1, 0.2, 0.3, 0.4], [0.5, 0.25, 0.0, 1.0]] {

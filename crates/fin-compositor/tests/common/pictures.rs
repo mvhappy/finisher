@@ -162,7 +162,8 @@ fn mode_name(m: BlendMode) -> String {
 }
 
 /// The picture cases: premultiplied edges under minification, a Display P3 picture, alpha-0
-/// texels, and each blend mode over a half-transparent backdrop in a transparent start.
+/// texels, and each blend mode and both transitions over a half-transparent backdrop in a
+/// transparent start.
 pub fn picture_cases() -> Vec<PictureCase> {
     let mut out = Vec::new();
     let half_red = square(64, 16, 48, [128, 0, 0, 128]);
@@ -235,6 +236,34 @@ pub fn picture_cases() -> Vec<PictureCase> {
         let top = image_layer("top", "top", m, 0.9, 0.8, [7.0, -3.0]);
         out.push(PictureCase {
             name: format!("transparent-backdrop-{}", mode_name(m)),
+            plan: plan(80, 60, vec![base, top]),
+            rasters: Rasters(BTreeMap::from([
+                ("base".into(), gradient(40, 30, 1)),
+                ("top".into(), gradient(50, 36, 2)),
+            ])),
+            out: Size::new(80, 60),
+            start: Start::Transparent,
+        });
+    }
+    // A transition over a non-opaque backdrop: the incoming layer at progress 0.4 over the
+    // half-transparent outgoing one, in a transparent start (a group's crossfade or dissolve).
+    for kind in ["dissolve", "crossfade"] {
+        let transition = |role: &str| {
+            serde_json::from_value(json!({
+                "id": "tr1",
+                "kind": kind,
+                "curve": "linear",
+                "progress": 0.4,
+                "role": role
+            }))
+            .unwrap()
+        };
+        let mut base = image_layer("base", "base", BlendMode::Normal, 0.5, 0.6, [-9.0, 4.0]);
+        base.transition = Some(transition("out"));
+        let mut top = image_layer("top", "top", BlendMode::Normal, 0.9, 0.8, [7.0, -3.0]);
+        top.transition = Some(transition("in"));
+        out.push(PictureCase {
+            name: format!("transparent-backdrop-{kind}"),
             plan: plan(80, 60, vec![base, top]),
             rasters: Rasters(BTreeMap::from([
                 ("base".into(), gradient(40, 30, 1)),
