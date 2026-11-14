@@ -722,21 +722,20 @@ fn look_from_proxy_same_frame_ids() {
 }
 
 /// T5 (spec §13.2) is exact frame ids, PSNR ≥ 38 dB and SSIM ≥ 0.97 for an export "at the
-/// template bitrate". A `1080` proxy of this fixture (a hard-edged id pattern, the worst case for
-/// a lossy codec) does not reach 38 dB at any CRF: measured on Linux x86_64 (lavapipe), the
-/// lowest frame's PSNR / mean luma SSIM against the original's look is 35.48 dB / 0.9927 at the
-/// tier's CRF 32 (107 KB), 35.67 / 0.9934 at 28, 35.91 / 0.9938 at 24, 36.06 / 0.9946 at 20,
-/// 37.03 / 0.9954 at 8 (2.2× the size) and 37.60 / 0.9967 at 1 (6.1×). The gap barely closes as
-/// the CRF falls: it comes from re-encoding the decoded original (a second 4:2:0 pass over hard
-/// edges), not from the tier's quality. So the proxy keeps
-/// CRF 32 and is held to T5's SSIM and to a PSNR floor half a dB under the lowest measured
-/// frame (the owner's question, a proxy-specific tolerance below T5, is in TASKS.md).
-const PROXY_FLOOR_DB: f64 = 35.0;
-const PROXY_FLOOR_SSIM: f64 = 0.97;
+/// template bitrate". A proxy-read look is held to its own floor instead (owner answer 1,
+/// 2026-11-14, spec 6 §26.7): exact frame ids, PSNR ≥ 32 dB and SSIM ≥ 0.90; an export keeps
+/// T5. A `1080` proxy of this fixture (a hard-edged id pattern, the worst case for a lossy
+/// codec) measured on Linux x86_64 (lavapipe), lowest frame's PSNR / mean luma SSIM against
+/// the original's look: 35.48 dB / 0.9927 at the tier's CRF 32 (107 KB), 35.67 / 0.9934 at
+/// 28, 35.91 / 0.9938 at 24, 36.06 / 0.9946 at 20, 37.03 / 0.9954 at 8 (2.2× the size) and
+/// 37.60 / 0.9967 at 1 (6.1×): the gap to T5 is the re-encode of the decoded original, not the
+/// tier's quality. Per-pixel noise at the `540` tier measured 36.2 dB / 0.913 (§26.5.1).
+const PROXY_FLOOR_DB: f64 = 32.0;
+const PROXY_FLOOR_SSIM: f64 = 0.90;
 
 #[test]
-fn look_from_proxy_within_t5_of_original() {
-    if !gpu_or_skip("look_from_proxy_within_t5_of_original") {
+fn look_from_proxy_within_the_proxy_floor_of_original() {
+    if !gpu_or_skip("look_from_proxy_within_the_proxy_floor_of_original") {
         return;
     }
     let fx = Fixture::new();
@@ -754,7 +753,7 @@ fn look_from_proxy_within_t5_of_original() {
             (LookSource::Proxy, LookSource::Original)
         );
         // The same plan, so the same frame ids (T5: frame ids exact), and the pictures agree
-        // within T5's SSIM and the proxy's PSNR floor.
+        // within the proxy floor (PSNR and SSIM).
         assert_eq!(pf.plan, of.plan);
         assert_eq!(frame_id(&a[i]), frame_id(&b[i]), "frame {i}");
         let db = psnr_rgb(&a[i], &b[i]);

@@ -2,6 +2,9 @@
 //! `.agents/skills` (and each parent up to the project root), `$HOME/.agents/skills`,
 //! `$CODEX_HOME/skills` and the bundled `system` skills; hooks from `$CODEX_HOME/hooks.json`;
 //! the MCP servers of the effective config; the instruction sources `thread/start` reports.
+//! Only inside the fixture root (`fixture.rs`): the walk up stops there, where the real one goes
+//! on to `/`, and a `HOME` or workspace outside it is not read (with no root: the workspace
+//! itself, no parent, no `HOME`).
 
 use std::path::{Path, PathBuf};
 
@@ -108,10 +111,33 @@ fn skills_in(root: &Path, scope: &str, seen: &mut Vec<PathBuf>, out: &mut Vec<Va
     }
 }
 
+/// The user's home as the real binary takes it: `USERPROFILE` first on Windows, `HOME` elsewhere.
 fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
+    let (first, then) = if cfg!(windows) {
+        ("USERPROFILE", "HOME")
+    } else {
+        ("HOME", "USERPROFILE")
+    };
+    std::env::var_os(first)
+        .or_else(|| std::env::var_os(then))
         .map(PathBuf::from)
+}
+
+/// The directories whose `.agents/skills` the real binary reads for `cwd`: it and each parent,
+/// up to the project root (a directory holding a `markers` entry, `.git` by default), else up to
+/// `/`; here never above the fixture root, and none when `cwd` is outside it (`Fixture::walks`).
+fn walk(cwd: &Path, markers: &[String], fixture: &super::Fixture) -> Vec<PathBuf> {
+    let mut out = vec![];
+    for dir in cwd.ancestors() {
+        if !fixture.walks(dir, cwd) {
+            break;
+        }
+        out.push(dir.to_path_buf());
+        if markers.iter().any(|m| dir.join(m).exists()) {
+            break;
+        }
+    }
+    out
 }
 
 impl Fake {
@@ -124,16 +150,10 @@ impl Fake {
             .iter()
             .map(|cwd| {
                 let (mut seen, mut skills) = (vec![], vec![]);
-                // The workspace and each parent, up to the project root (a directory holding a
-                // `project_root_markers` entry, `.git` by default), else up to `/`.
-                let markers = self.eff.root_markers();
-                for dir in cwd.ancestors() {
+                for dir in walk(cwd, &self.eff.root_markers(), &self.fixture) {
                     skills_in(&dir.join(".agents/skills"), "repo", &mut seen, &mut skills);
-                    if markers.iter().any(|m| dir.join(m).exists()) {
-                        break;
-                    }
                 }
-                if let Some(h) = home_dir() {
+                if let Some(h) = home_dir().filter(|h| self.fixture.reads_home(h)) {
                     skills_in(&h.join(".agents/skills"), "user", &mut seen, &mut skills);
                 }
                 skills_in(&self.home.join("skills"), "user", &mut seen, &mut skills);
@@ -212,7 +232,7 @@ impl Fake {
                 .find(|p| p.is_file())
         };
         let mut out: Vec<PathBuf> = pick(&self.home).into_iter().collect();
-        if self.eff.project_doc_max_bytes() > 0 {
+        if self.eff.project_doc_max_bytes() > 0 && self.fixture.reads_workspace(cwd) {
             out.extend(pick(cwd));
         }
         out
