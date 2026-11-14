@@ -1,4 +1,4 @@
-//! Source pixels for a layer.
+//! Source pixels for a layer, and the layer walk both compositors share.
 
 use fin_core::Rational;
 use fin_core::eval::{FramePlan, ItemKind, Layer};
@@ -6,6 +6,7 @@ use fin_media::{ColourTags, HdrInfo, PixelFormat, Rotation, Size};
 use serde_json::{Value, json};
 
 use crate::output::Skipped;
+use crate::picture::{Picture, PictureProvider, picture_readable};
 
 /// A decoded source picture as a compositor reads it: coded orientation, planes with strides
 /// (in bytes).
@@ -41,6 +42,7 @@ pub struct LayerIssue {
 }
 
 /// Gives each clip layer its source picture at the layer's source time (the nearest frame).
+/// 6A's provider: every `SourceProvider` is a [`PictureProvider`](crate::PictureProvider).
 pub trait SourceProvider {
     fn frame(&mut self, layer: &Layer) -> Result<SourceFrame<'_>, LayerIssue>;
 }
@@ -88,19 +90,21 @@ fn skipped(l: &Layer, code: &str, details: Value) -> Skipped {
 }
 
 /// The layer walk both compositors share (spec §2.7): bottom layer first, `draw` is called for
-/// each clip layer with a readable source picture; everything left out is returned in order.
-/// Layers 6A cannot draw (non-clip kinds, nested `children`) and the effects and masks of a
-/// drawn clip are `LAYER_UNAVAILABLE` (`reason: notYet`); a clip without a source is
+/// each clip and image layer with a readable picture; everything left out is returned in order.
+/// Layers this build cannot draw (other kinds, nested `children`) and the effects and masks of
+/// a drawn layer are `LAYER_UNAVAILABLE` (`reason: notYet`); a layer without a source is
 /// `noSource`; the provider's issues keep their codes; unreadable pictures are
-/// `UNSUPPORTED_PIXEL_FORMAT`.
+/// `UNSUPPORTED_PIXEL_FORMAT`. A layer that is not drawn gets exactly one skip: its effects and
+/// mask are reported only when it is drawn.
 pub(crate) fn walk<E>(
     plan: &FramePlan,
-    src: &mut dyn SourceProvider,
-    mut draw: impl FnMut(&Layer, &SourceFrame) -> Result<(), E>,
+    src: &mut dyn PictureProvider,
+    mut draw: impl FnMut(&Layer, &Picture) -> Result<(), E>,
 ) -> Result<Vec<Skipped>, E> {
     let mut skips = Vec::new();
     for l in &plan.layers {
-        if l.kind != ItemKind::Clip || l.children.is_some() {
+        let drawable = matches!(l.kind, ItemKind::Clip | ItemKind::Image);
+        if !drawable || l.children.is_some() {
             skips.push(skipped(
                 l,
                 "LAYER_UNAVAILABLE",
@@ -108,6 +112,26 @@ pub(crate) fn walk<E>(
             ));
             continue;
         }
+        if l.source.is_none() {
+            skips.push(skipped(
+                l,
+                "LAYER_UNAVAILABLE",
+                json!({ "reason": "noSource" }),
+            ));
+            continue;
+        }
+        let pic = match src.picture(l) {
+            Ok(pic) => pic,
+            Err(issue) => {
+                skips.push(skipped(l, &issue.code, issue.details));
+                continue;
+            }
+        };
+        if let Err(details) = picture_readable(&pic) {
+            skips.push(skipped(l, "UNSUPPORTED_PIXEL_FORMAT", details));
+            continue;
+        }
+        // Only a drawn layer reports what of it is left out.
         for e in &l.effects {
             skips.push(skipped(
                 l,
@@ -122,21 +146,7 @@ pub(crate) fn walk<E>(
                 json!({ "reason": "notYet", "mask": m.matte }),
             ));
         }
-        if l.source.is_none() {
-            skips.push(skipped(
-                l,
-                "LAYER_UNAVAILABLE",
-                json!({ "reason": "noSource" }),
-            ));
-            continue;
-        }
-        match src.frame(l) {
-            Ok(frame) => match readable(&frame) {
-                Ok(()) => draw(l, &frame)?,
-                Err(details) => skips.push(skipped(l, "UNSUPPORTED_PIXEL_FORMAT", details)),
-            },
-            Err(issue) => skips.push(skipped(l, &issue.code, issue.details)),
-        }
+        draw(l, &pic)?;
     }
     Ok(skips)
 }

@@ -4,8 +4,8 @@
 //! once per layer in Rust; the GPU path only converts them to `f32` uniforms.
 
 use fin_core::eval::Layer;
-use fin_core::{Curve, Rational, Resolution};
-use fin_media::{Rotation, Size, display_size};
+use fin_core::{Curve, Resolution};
+use fin_media::{Rotation, Size};
 
 use crate::geometry::{base_box, crop_quad, invert, layer_matrix};
 use crate::mips::mip_level;
@@ -36,17 +36,17 @@ fn scale_to(out: Size, frame: Resolution, m: &mut [f64; 9]) {
     }
 }
 
-/// The placement of clip layer `l` whose source is `coded` pixels with display `rotation` and
-/// `pixel_aspect`; `None` when the crop leaves nothing or the matrix is singular.
+/// The placement of layer `l` whose picture is `coded` pixels shown at `display` size (for
+/// video `display_size(coded, rotation, pixel_aspect)`) with display `rotation`; `None` when
+/// the crop leaves nothing or the matrix is singular.
 pub fn place(
     l: &Layer,
     coded: Size,
+    display: Size,
     rotation: Rotation,
-    pixel_aspect: Rational,
     frame: Resolution,
     out: Size,
 ) -> Option<Placement> {
-    let display = display_size(coded, rotation, pixel_aspect);
     let base = base_box(display, frame);
     let mut quad = crop_quad(&l.transform, base, frame, &l.crop)?;
     let (sx, sy) = (

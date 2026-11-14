@@ -1,6 +1,8 @@
 //! Source pictures for the compositor: each clip layer's asset through the manifest, its
 //! open [`FrameReader`](fin_codecs::FrameReader) (kept by the warm worker), and the nearest
-//! frame at the layer's source time (`frame_at`, spec §10.2).
+//! frame at the layer's source time (`frame_at`, spec §10.2). A `SourceProvider`, so the
+//! compositor's adapter makes it a `PictureProvider` (6D Task 2): clip layers get their frames,
+//! other kinds `LAYER_UNAVAILABLE {reason: notYet}` until their source modules land.
 //!
 //! Colour: the container's tags (`colr`) win field by field over the bitstream's, and
 //! untagged fields follow spec §10.1's rule (`resolve_defaults`).

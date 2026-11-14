@@ -1,7 +1,7 @@
 //! The render pipelines of the wgpu compositor (spec §5.1): one per (stage, blend mode), made
 //! on first use from the shader modules built at start. Every module is `common.wgsl` followed
 //! by its body; the ingest modules also carry `tonemap.wgsl` (the colour conversion, spec
-//! §10.1) and their layout's fetch prefix.
+//! §10.1) and, for video, their layout's fetch prefix.
 
 use std::collections::HashMap;
 
@@ -19,6 +19,8 @@ pub enum Stage {
     Ingest,
     IngestNv12,
     IngestP010,
+    /// Ingest of a premultiplied RGBA8 picture (`rgba_ingest.wgsl`).
+    IngestRgba,
     Mip,
     /// The layer pass, fused with the blend of mode `Some(index)`, or to a scratch target.
     Layer(Option<u32>),
@@ -34,6 +36,7 @@ pub enum Stage {
 pub(crate) struct Pipelines {
     /// By `ingest::SHADERS` index.
     ingest: [wgpu::ShaderModule; 3],
+    rgba: wgpu::ShaderModule,
     mip: wgpu::ShaderModule,
     layer: wgpu::ShaderModule,
     blend: wgpu::ShaderModule,
@@ -55,6 +58,11 @@ impl Pipelines {
             ingest: ingest::SHADERS.map(|(l, fetch)| {
                 module(device, l, &[ingest::TONEMAP, fetch, ingest::BODY].concat())
             }),
+            rgba: module(
+                device,
+                "ingest rgba",
+                &[ingest::TONEMAP, include_str!("shaders/rgba_ingest.wgsl")].concat(),
+            ),
             mip: module(device, "mip", include_str!("shaders/mip.wgsl")),
             layer: module(device, "layer", include_str!("shaders/layer.wgsl")),
             blend: module(device, "blend", include_str!("shaders/blend.wgsl")),
@@ -73,6 +81,7 @@ impl Pipelines {
                 let m = &self.ingest[ingest::shader_index(stage)];
                 (m, "fs_main", ACC, None, &[])
             }
+            Stage::IngestRgba => (&self.rgba, "fs_main", ACC, None, &[]),
             Stage::Mip => (&self.mip, "fs_main", ACC, None, &[]),
             Stage::Layer(fused) => (
                 &self.layer,

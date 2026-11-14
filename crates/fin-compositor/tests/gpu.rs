@@ -11,6 +11,7 @@ mod common;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use common::pictures::{PictureCase, picture_cases};
 use common::{COLOUR_CASES, Case, cases, write_png};
 use fin_compositor::compare::{diff_image, passes, t1};
 use fin_compositor::{AdapterChoice, Compositor, Gpu, Stage, reference};
@@ -392,4 +393,87 @@ fn an_empty_output_renders_nothing() {
         )
         .unwrap();
     assert!(r.rgba8.is_empty() && r.skipped.is_empty());
+}
+
+/// One picture case on both compositors; `None` when within T1, else the measures.
+fn picture_t1(
+    c: &mut Compositor,
+    gpu: &Gpu,
+    case: &PictureCase,
+) -> Option<fin_compositor::compare::T1> {
+    let want = reference::render_with(&case.plan, &mut case.rasters.clone(), case.out, case.start);
+    let got = c
+        .render_with(
+            gpu,
+            &case.plan,
+            &mut case.rasters.clone(),
+            case.out,
+            case.start,
+        )
+        .unwrap();
+    assert_eq!(got.skipped, want.skipped, "{}", case.name);
+    let m = t1(&want.rgba8, &got.rgba8);
+    eprintln!(
+        "{:<36} psnr {:>7.2} dB  max {:>2}  over2 {:.5}",
+        case.name, m.psnr, m.max_abs, m.over_2
+    );
+    if passes(&m) {
+        return None;
+    }
+    let dir = out_dir(gpu);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dir.to_str().unwrap();
+    write_png(
+        dir,
+        &format!("{}-reference", case.name),
+        case.out,
+        &want.rgba8,
+    );
+    write_png(dir, &format!("{}-gpu", case.name), case.out, &got.rgba8);
+    Some(m)
+}
+
+/// Premultiplied RGBA pictures (edges under minification, Display P3, alpha-0 texels) on the
+/// GPU within T1 of the reference, from an opaque and a transparent start.
+#[test]
+fn rgba_picture_within_t1() {
+    let Some(gpu) = gpu() else { return };
+    let mut c = Compositor::new(&gpu);
+    let failed: Vec<_> = picture_cases()
+        .iter()
+        .filter(|p| p.name.starts_with("rgba-"))
+        .filter_map(|p| picture_t1(&mut c, &gpu, p).map(|m| (p.name.clone(), m)))
+        .collect();
+    assert!(
+        failed.is_empty(),
+        "outside T1 on {:?}: {failed:?}",
+        gpu.info()
+    );
+    assert!(c.pipeline_stages().contains(&Stage::IngestRgba));
+}
+
+/// Every blend mode, and a crossfade and a dissolve, over a half-transparent backdrop in a
+/// transparent start (a group's, 6D Decision 4), fused and through `blend.wgsl`, within T1 of
+/// the reference.
+#[test]
+fn transparent_backdrop_within_t1_each_mode() {
+    let Some(gpu) = gpu() else { return };
+    let mut failed = Vec::new();
+    for shader in [false, true] {
+        let mut c = Compositor::new(&gpu);
+        c.set_shader_blends(shader);
+        for p in picture_cases()
+            .iter()
+            .filter(|p| p.name.starts_with("transparent-backdrop-"))
+        {
+            if let Some(m) = picture_t1(&mut c, &gpu, p) {
+                failed.push((p.name.clone(), shader, m));
+            }
+        }
+    }
+    assert!(
+        failed.is_empty(),
+        "outside T1 on {:?}: {failed:?}",
+        gpu.info()
+    );
 }

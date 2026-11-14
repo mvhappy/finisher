@@ -3,6 +3,8 @@
 
 #![allow(dead_code)]
 
+pub mod pictures;
+
 use std::collections::{BTreeMap, HashMap};
 
 use fin_compositor::{LayerIssue, SourceFrame, SourceProvider};
