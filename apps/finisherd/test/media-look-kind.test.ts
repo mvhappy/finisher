@@ -137,8 +137,15 @@ describe("the kind", () => {
     mkdirSync(join(sd, "fonts"));
     const src = join(realpathSync(mkdtempSync(join(work, "reads-src-"))), "clip.mp4");
     writeFileSync(src, "c");
-    const link = join(dirname(src), "link.mp4");
-    symlinkSync(src, link);
+    let link = join(dirname(src), "link.mp4");
+    try {
+      symlinkSync(src, link);
+    } catch (e) {
+      // Windows makes a file link only with the privilege (elevated, or Developer Mode).
+      if (process.platform !== "win32" || (e as NodeJS.ErrnoException).code !== "EPERM") throw e;
+      console.warn("NOTE: prepare_persists_the_worker_reads_and_reads_answers_them: no symlink privilege here, so the link case is not checked");
+      link = src;
+    }
     const jobsRoot = join(sd, "jobs");
     mkdirSync(join(jobsRoot, "j1"), { recursive: true });
     const k = mediaLookKind({
