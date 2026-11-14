@@ -13,6 +13,7 @@
 import { randomBytes } from "node:crypto";
 import { lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
+import { FinError } from "@finisher/contracts";
 import { finError } from "../../errors.ts";
 import type { ToolOutcome } from "../runtime-deps.ts";
 
@@ -146,12 +147,35 @@ async function write(args: Record<string, unknown>, root: string, l: WorkspaceLi
   const tmp = join(parent, `.${randomBytes(6).toString("hex")}.tmp`);
   try {
     await writeFile(tmp, bytes, { flag: "wx", mode: 0o600 });
-    await rename(tmp, join(parent, basename(real)));
+    await replace(tmp, join(parent, basename(real)), rel);
   } catch (e) {
     await rm(tmp, { force: true });
     throw e;
   }
   return { ok: true, output: { path: rel, size: bytes.length, mode } };
+}
+
+/** How long a replace waits for a file another process holds open (Windows), in all. */
+const HELD_WAIT_MS = [25, 50, 100, 200];
+
+/**
+ * `rename(tmp, dest)`. Windows cannot rename over a file another process holds open (an editor,
+ * an indexer, antivirus: `EPERM`/`EACCES`/`EBUSY` from `MoveFileEx`); a short wait covers a
+ * brief hold, then the write is `CONFLICT {reason: fileInUse}`, naming only the workspace path.
+ */
+async function replace(tmp: string, dest: string, rel: string): Promise<void> {
+  for (let i = 0; ; i++) {
+    try {
+      return await rename(tmp, dest);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (process.platform !== "win32" || (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY")) throw e;
+      if (i === HELD_WAIT_MS.length) {
+        throw finError("CONFLICT", `${rel} is open in another program, so it cannot be replaced now`, { reason: "fileInUse", path: rel }, "write it again once the program holding it lets it go");
+      }
+      await new Promise((r) => setTimeout(r, HELD_WAIT_MS[i]));
+    }
+  }
 }
 
 async function list(args: Record<string, unknown>, root: string, l: WorkspaceLimits): Promise<ToolOutcome> {
@@ -168,16 +192,27 @@ async function list(args: Record<string, unknown>, root: string, l: WorkspaceLim
   return { ok: true, output: { path: rel || ".", entries, ...(all.length > LIST_MAX ? { truncated: true, total: all.length } : {}) } };
 }
 
-/** Runs one workspace tool against `root` (`workspace/<sessionId>/`). Errors are thrown as `FinError`s. */
+/**
+ * Runs one workspace tool against `root` (`workspace/<sessionId>/`). Errors are thrown as
+ * `FinError`s; a file system error the tools do not map is `INTERNAL` with its code and call
+ * only, since its message names host paths and the agent sees it.
+ */
 export async function workspaceTool(name: WorkspaceToolName, args: unknown, root: string, limits: WorkspaceLimits = {}): Promise<ToolOutcome> {
   const a = (args ?? {}) as Record<string, unknown>;
   if (typeof a !== "object" || Array.isArray(a)) throw finError("USAGE", `${name} takes an object`, {});
-  switch (name) {
-    case "workspace_read":
-      return read(a, root, limits);
-    case "workspace_write":
-      return write(a, root, limits);
-    case "workspace_list":
-      return list(a, root, limits);
+  try {
+    switch (name) {
+      case "workspace_read":
+        return await read(a, root, limits);
+      case "workspace_write":
+        return await write(a, root, limits);
+      case "workspace_list":
+        return await list(a, root, limits);
+    }
+  } catch (e) {
+    if (e instanceof FinError) throw e;
+    const { code, syscall } = e as NodeJS.ErrnoException;
+    const cause = typeof code === "string" ? code : "unknown";
+    throw finError("INTERNAL", `${name} failed: ${cause}${typeof syscall === "string" ? ` (${syscall})` : ""}`, { cause, ...(typeof syscall === "string" ? { syscall } : {}) });
   }
 }

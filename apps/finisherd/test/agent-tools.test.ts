@@ -420,6 +420,21 @@ describe("workspace tools", () => {
     expect(existsSync(join(ws, "x")) || existsSync(join(ws, "y"))).toBe(false);
   });
 
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("fs_error_names_no_host_path: an unmapped error is INTERNAL with its code only", async () => {
+    writeFileSync(join(ws, "locked.txt"), "x");
+    chmodSync(join(ws, "locked.txt"), 0o000);
+    try {
+      const e = await workspaceTool("workspace_read", { path: "locked.txt" }, ws).then(
+        () => undefined,
+        (x: unknown) => x as FinError,
+      );
+      expect({ code: e?.code, details: e?.details }).toEqual({ code: "INTERNAL", details: { cause: "EACCES", syscall: "open" } });
+      expect(JSON.stringify([e!.message, e!.details])).not.toContain(basename(tmp));
+    } finally {
+      chmodSync(join(ws, "locked.txt"), 0o600);
+    }
+  });
+
   test("write_is_temp_then_rename", async () => {
     expect(await workspaceTool("workspace_write", { path: "notes/a.md", content: "one" }, ws)).toEqual({ ok: true, output: { path: "notes/a.md", size: 3, mode: "create" } });
     expect(await code(workspaceTool("workspace_write", { path: "notes/a.md", content: "two" }, ws))).toBe("ALREADY_EXISTS");
