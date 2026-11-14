@@ -603,3 +603,21 @@ fn multi_size_passes_within_t1() {
         gpu.info()
     );
 }
+
+/// 6D Task 8: `fit: cover` and `fit: none` through the shared placement on the GPU, within T1
+/// of the reference.
+#[test]
+fn fit_cover_within_t1() {
+    let Some(gpu) = gpu() else { return };
+    let mut c = Compositor::new(&gpu);
+    let failed: Vec<_> = picture_cases()
+        .iter()
+        .filter(|p| p.name.starts_with("fit-"))
+        .filter_map(|p| picture_t1(&mut c, &gpu, p).map(|m| (p.name.clone(), m)))
+        .collect();
+    assert!(
+        failed.is_empty(),
+        "outside T1 on {:?}: {failed:?}",
+        gpu.info()
+    );
+}

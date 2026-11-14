@@ -1026,5 +1026,25 @@
     "case": "22-caption-animation",
     "t": "3",
     "blake3": "9b20b2fe966d75a069915f811acbd1e5e6085fe2e138964ba8abff595405e640"
+  },
+  {
+    "case": "23-fit",
+    "t": "0",
+    "blake3": "996677f5386623de42bd8909eab2a4549f6c8e61ed6dfc959d1ff4dc13d5ee40"
+  },
+  {
+    "case": "23-fit",
+    "t": "1",
+    "blake3": "53750e2305f4a0a61c34ddcfba33317f455f7622ef3cd4e18370f2a293e6fb8f"
+  },
+  {
+    "case": "23-fit",
+    "t": "2",
+    "blake3": "19a9367b07819b5a8e34b5452b6f4ab01e9d56f85bc45cea6da3cb337fe5ca45"
+  },
+  {
+    "case": "23-fit",
+    "t": "7/2",
+    "blake3": "37e8611d5230fb8958b466d9def82bcd9de36808de7534fe9c71ee96f8a2c0e1"
   }
 ]

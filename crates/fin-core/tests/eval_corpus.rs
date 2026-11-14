@@ -468,7 +468,9 @@ const NON_CAPTION_DIGEST: &str = "d16d638f2fb93e2854e211b5bed4ce230a5feed4a1ab68
 fn non_caption_plans_unchanged() {
     let plain: BTreeSet<String> = cases()
         .into_iter()
-        .filter(|(_, _, p)| !has_captions(p))
+        // 23-fit is newer than the digest (plan 6D Task 8): its rows are pinned by
+        // `corpus_plans_match_expected`.
+        .filter(|(id, _, p)| !has_captions(p) && id != "23-fit")
         .map(|(id, ..)| id)
         .collect();
     assert!(plain.len() >= 15, "{plain:?}");

@@ -41,7 +41,12 @@ fn landed(c: &Case, l: &Layer, spec: &SourceSpec) -> Rect {
         spec.rotation,
         Rational::from_int(1),
     );
-    let m = layer_matrix(&l.transform, base_box(display, res), res, Rotation::R0);
+    let m = layer_matrix(
+        &l.transform,
+        base_box(display, res, l.fit),
+        res,
+        Rotation::R0,
+    );
     let (a, b) = (
         transform_point(&m, [0.0, 0.0]),
         transform_point(&m, [1.0, 1.0]),
@@ -712,4 +717,40 @@ fn render_version_is_three() {
     assert_eq!(RENDER_VERSION, 3);
     let committed: Golden = serde_json::from_str(PICTURES).unwrap();
     assert_eq!(committed.render_version, RENDER_VERSION);
+}
+
+/// 6D Task 8: a 4:3 picture with `fit: cover` in a 9:16 frame fills it (every pixel opaque,
+/// the picture's centre columns cropped by the frame), `none` shows it at one texel per pixel
+/// (its middle 36 of 48 columns), and both are pinned by their T0 goldens.
+#[test]
+fn fit_cover_reference_t0() {
+    let golden: Golden = serde_json::from_str(PICTURES).unwrap();
+    let cover = render_case(&picture_case("fit-cover"));
+    assert!(cover.skipped.is_empty(), "{:?}", cover.skipped);
+    assert!(cover.rgba8.chunks(4).all(|p| p[3] == 255), "bars left");
+    // Red grows with the source column: the left edge shows column ~ 6.75 of 48 (a quarter of
+    // the overflow is cropped each side), so it is neither the picture's first nor last.
+    let red = |x: usize, y: usize| cover.rgba8[(y * 36 + x) * 4];
+    assert!(
+        red(0, 32) > 20 && red(35, 32) < 235,
+        "{} {}",
+        red(0, 32),
+        red(35, 32)
+    );
+    assert!(red(0, 32) < red(35, 32));
+    // Contain would leave bars: its top row is transparent.
+    let none = render_case(&picture_case("fit-none"));
+    let at = |x: usize, y: usize| &none.rgba8[(y * 36 + x) * 4..][..4];
+    assert_eq!(at(0, 0)[3], 0, "above the 36-row picture");
+    assert_eq!(at(0, 32)[3], 255);
+    // 1:1 and centred: output x = 0 is source column 6 of 48 (red 6 * 255 / 47 = 32).
+    assert_eq!(at(0, 32)[0], 32);
+    for name in ["fit-cover", "fit-none"] {
+        let r = render_case(&picture_case(name));
+        assert_eq!(
+            golden.hashes.get(name),
+            Some(&blake3::hash(&r.rgba8).to_hex().to_string()),
+            "{name}"
+        );
+    }
 }

@@ -143,6 +143,7 @@ impl<'a> Ctx<'a> {
             crop: r.crop(),
             opacity: r.opacity(),
             blend: item.common.blend,
+            fit: item.common.fit,
             effects: r.effects(),
             mask: r.mask(),
             transition: None,

@@ -6969,6 +6969,11 @@ export interface Layer {
    * Enabled effects, in order.
    */
   effects?: EffectPlan[];
+  /**
+   * How the source's display size is fitted to the frame (the base box); absent (and read
+   * as `contain`) in plans of items without a fit, so their hashes keep their bytes.
+   */
+  fit?: Fit;
   graphic?: GraphicPlan;
   item: string;
   kind: ItemKind;

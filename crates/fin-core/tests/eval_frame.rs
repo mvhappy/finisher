@@ -1034,3 +1034,38 @@ fn keyframes_with_near_max_denominators_evaluate() {
     let o = one(&p, "1").opacity;
     assert!((o - 0.5).abs() < 1e-12, "{o}");
 }
+
+/// Plan 6D Task 8: `Layer.fit` is skipped when `contain`, so plans of items without a fit keep
+/// their bytes (and hashes); a cover or none item writes it.
+#[test]
+fn fit_absent_hash_unchanged() {
+    let mut cover = clip("c2", secs(0), secs(0), secs(4));
+    cover.common.fit = fin_core::Fit::Cover;
+    let mut none = clip("c3", secs(0), secs(0), secs(4));
+    none.common.fit = fin_core::Fit::None;
+    let p = project_with(vec![timeline(
+        "tl1",
+        vec![
+            track(
+                "t1",
+                TrackKind::Video,
+                vec![clip("c1", secs(0), secs(0), secs(4))],
+            ),
+            track("t2", TrackKind::Video, vec![cover]),
+            track("t3", TrackKind::Video, vec![none]),
+        ],
+    )]);
+    let plan = eval_frame(&p, "tl1", r("1"), None).unwrap();
+    let json = serde_json::to_value(&plan).unwrap();
+    let layers = json["layers"].as_array().unwrap();
+    assert!(layers[0].get("fit").is_none(), "{}", layers[0]);
+    assert_eq!(layers[1]["fit"], "cover");
+    assert_eq!(layers[2]["fit"], "none");
+    assert_eq!(plan.layers[0].fit, fin_core::Fit::Contain);
+    assert_eq!(plan.layers[1].fit, fin_core::Fit::Cover);
+    // A plan written before `fit` existed reads as contain.
+    let mut old = layers[0].clone();
+    old.as_object_mut().unwrap().remove("fit");
+    let l: Layer = serde_json::from_value(old).unwrap();
+    assert_eq!(l.fit, fin_core::Fit::Contain);
+}

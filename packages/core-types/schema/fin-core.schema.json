@@ -9632,6 +9632,14 @@
           },
           "type": "array"
         },
+        "fit": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Fit"
+            }
+          ],
+          "description": "How the source's display size is fitted to the frame (the base box); absent (and read\nas `contain`) in plans of items without a fit, so their hashes keep their bytes."
+        },
         "graphic": {
           "$ref": "#/$defs/GraphicPlan"
         },

@@ -5,8 +5,8 @@
 use std::collections::BTreeMap;
 
 use fin_compositor::{LayerIssue, Picture, PictureProvider, RgbaColour, RgbaPicture, Start};
-use fin_core::BlendMode;
 use fin_core::eval::{FramePlan, Layer};
+use fin_core::{BlendMode, Fit};
 use fin_media::Size;
 use serde_json::json;
 
@@ -65,6 +65,26 @@ pub fn square(w: u32, lo: u32, hi: u32, texel: [u8; 4]) -> Raster {
     }
     Raster {
         size: Size::new(w, w),
+        data,
+        colour: RgbaColour::Rec709Encoded,
+    }
+}
+
+/// An opaque raster whose colour varies along both axes (red with x, green with y).
+pub fn opaque_ramp(w: u32, h: u32) -> Raster {
+    let mut data = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            data.extend([
+                (x * 255 / (w - 1).max(1)) as u8,
+                (y * 255 / (h - 1).max(1)) as u8,
+                96,
+                255,
+            ]);
+        }
+    }
+    Raster {
+        size: Size::new(w, h),
         data,
         colour: RgbaColour::Rec709Encoded,
     }
@@ -270,6 +290,19 @@ pub fn picture_cases() -> Vec<PictureCase> {
                 ("top".into(), gradient(50, 36, 2)),
             ])),
             out: Size::new(80, 60),
+            start: Start::Transparent,
+        });
+    }
+    // 6D Task 8: a 4:3 picture in a 9:16 frame under each `fit`, from a transparent start so
+    // the output's alpha shows what the picture covers.
+    for fit in [Fit::Cover, Fit::None] {
+        let mut l = image_layer("i1", "ramp", BlendMode::Normal, 1.0, 1.0, [0.0, 0.0]);
+        l.fit = fit;
+        out.push(PictureCase {
+            name: format!("fit-{}", if fit == Fit::Cover { "cover" } else { "none" }),
+            plan: plan(36, 64, vec![l]),
+            rasters: Rasters(BTreeMap::from([("ramp".into(), opaque_ramp(48, 36))])),
+            out: Size::new(36, 64),
             start: Start::Transparent,
         });
     }

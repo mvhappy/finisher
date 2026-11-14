@@ -50,7 +50,7 @@ pub fn place(
     frame: Resolution,
     out: Size,
 ) -> Option<Placement> {
-    let base = base_box(display, frame);
+    let base = base_box(display, frame, l.fit);
     let mut quad = crop_quad(&l.transform, base, frame, &l.crop)?;
     let (sx, sy) = (
         out.width as f64 / frame.width.max(1) as f64,

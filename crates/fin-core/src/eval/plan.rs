@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::eval::caption_paint::CaptionPaint;
 use crate::layout::TextLayout;
-use crate::model::{BlendMode, Curve, Resolution, TransitionKind};
+use crate::model::{BlendMode, Curve, Fit, Resolution, TransitionKind};
 use crate::time::Rational;
 
 /// The layers of one timeline at `t`, bottom first.
@@ -63,6 +63,10 @@ pub struct Layer {
     pub crop: PlanCrop,
     pub opacity: f64,
     pub blend: BlendMode,
+    /// How the source's display size is fitted to the frame (the base box); absent (and read
+    /// as `contain`) in plans of items without a fit, so their hashes keep their bytes.
+    #[serde(default, skip_serializing_if = "Fit::is_contain")]
+    pub fit: Fit,
     /// Enabled effects, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<EffectPlan>,
