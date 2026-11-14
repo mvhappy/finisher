@@ -42,7 +42,7 @@ pub use ops::{
 };
 pub use ops::{
     EffectAdd, EffectMove, EffectRemove, EffectRestore, KeyframeRemove, KeyframeRestore,
-    KeyframeSet,
+    KeyframeSet, MaskRemove, MaskSet,
 };
 pub use rebase::{Conflict, Conflicts, rebase_tx, rebase_tx_env};
 pub use record::{

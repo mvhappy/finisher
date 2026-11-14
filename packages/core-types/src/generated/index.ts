@@ -462,6 +462,12 @@ export type Op =
   | (CaptionSetStyle & {
       op: "caption.setStyle";
     })
+  | (MaskSet & {
+      op: "mask.set";
+    })
+  | (MaskRemove & {
+      op: "mask.remove";
+    })
   | {
       asset: string;
       at: Rational;
@@ -4127,6 +4133,28 @@ export interface CaptionSetStyle {
     [k: string]: ParamValue;
   };
   style: string;
+}
+/**
+ * `mask.set`: `mask` on `item`, replacing any mask it had.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MaskSet".
+ */
+export interface MaskSet {
+  item: string;
+  keyframes?: {
+    [k: string]: Keyframe[];
+  };
+  mask: Mask;
+}
+/**
+ * `mask.remove`: takes the mask of `item` off.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MaskRemove".
+ */
+export interface MaskRemove {
+  item: string;
 }
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema

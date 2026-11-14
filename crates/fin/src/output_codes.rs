@@ -220,8 +220,9 @@ pub(super) const VALIDATION_CODES: &[&str] = &[
     // moved into itself or a bin inside it.
     "BIN_NOT_EMPTY",
     "BIN_CYCLE",
-    // Evaluation (sub-project 4C Tasks 15–16): a timeline nesting itself or nesting more than
-    // 16 deep (the root counted); nested items holding more than 10,000 layers at once.
+    // Evaluation (sub-project 4C Tasks 15–16) and nested inserts and restores (6D Task 6): a
+    // timeline nesting itself or nesting more than 16 deep (the root counted); nested items
+    // holding more than 10,000 layers at once.
     "NESTED_CYCLE",
     "NESTED_TOO_LARGE",
     "INVALID_ID",

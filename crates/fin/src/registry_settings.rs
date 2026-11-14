@@ -2,7 +2,7 @@
 //! 24), listed after the structural edits in [`crate::registry::commands`].
 
 use crate::commands::{
-    cache, caption, diagnostics, effect, eval, fonts, keyframe, project, style, track,
+    cache, caption, diagnostics, effect, eval, fonts, keyframe, mask, project, style, track,
 };
 use crate::registry::{Command, one_of, schema_of};
 
@@ -72,6 +72,22 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
         "reorder an item's effects",
         true,
         || schema_of::<effect::MoveArgs>("effect.move"),
+    ),
+    cmd(
+        "mask.set",
+        "mask",
+        "<i> --matte <aN> [--feather <px>] [--choke <px>] [--invert]",
+        "set or replace an item's mask (a matte asset's luma; keyframes on its params stay)",
+        true,
+        || schema_of::<mask::SetArgs>("mask.set"),
+    ),
+    cmd(
+        "mask.remove",
+        "mask",
+        "<i>",
+        "remove an item's mask, with the keyframes of its params",
+        true,
+        || schema_of::<mask::RemoveArgs>("mask.remove"),
     ),
     cmd(
         "caption.import",

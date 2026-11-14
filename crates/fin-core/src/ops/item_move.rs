@@ -32,9 +32,9 @@ use crate::model::{Item, Project};
 use crate::ops::item_insert::check_body;
 use crate::ops::item_slide::START;
 use crate::ops::util::{
-    OpDiff, TrackAt, carve, check_effect_domains, check_unlocked, clip_containing, frame_of,
-    insert_inside, invalid_range, item_index, members, place, policy_frame, ripple, track_index,
-    wrong_op,
+    OpDiff, TrackAt, carve, check_effect_domains, check_mask_domain, check_unlocked,
+    clip_containing, frame_of, insert_inside, invalid_range, item_index, members, place,
+    policy_frame, ripple, track_index, wrong_op,
 };
 use crate::ops::{Bindings, DeleteMode, InsertMode, ItemMove, ItemRemove, ItemRestore, Op};
 use crate::rebase::{Assoc, Footprint, StepMap, Touch};
@@ -110,6 +110,7 @@ fn plan(project: &Project, m: &ItemMove, bindings: &Bindings) -> Result<Vec<Leg>
     let named = &from.get(project).items[ci];
     check_body(
         project,
+        &project.timelines[to.timeline].id,
         to.get(project),
         &named.body,
         named.duration,
@@ -131,6 +132,9 @@ fn plan(project: &Project, m: &ItemMove, bindings: &Bindings) -> Result<Vec<Leg>
             if leg.to != t {
                 let kinds = item.common.effects.iter().map(|e| e.kind.as_str());
                 check_effect_domains(leg.to.get(project), item, kinds, bindings)?;
+                if item.common.mask.is_some() {
+                    check_mask_domain(leg.to.get(project), &item.id, bindings)?;
+                }
             }
             check_unlocked(t.get(project), Some(&leg.id), bindings)?;
             check_unlocked(leg.to.get(project), Some(&leg.id), bindings)?;
