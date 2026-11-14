@@ -186,7 +186,8 @@ impl Resources {
 
 /// A provider's LUT as both compositors read it (Decision 7; else `LUT_INVALID {reason}`):
 /// `size` 2…65 (`.cube`'s `LUT_3D_SIZE` bounds) with `size³` entries (`table`); a domain
-/// finite with `min < max` on every channel (`domain`); every value rounded through `f16`, so
+/// finite with `min < max` on every channel and `(size − 1) / (max − min)` finite in `f32`
+/// (`domain`); every value rounded through `f16`, so
 /// the GPU's `rgba16float` texture and the reference read identical values whatever the
 /// provider did, and finite after rounding (`table`). A table already rounded keeps its `Arc`
 /// (the GPU uploads it once); otherwise the rounded copy is new each fetch.
@@ -200,7 +201,13 @@ fn lut_checked(l: Arc<Lut3d>) -> Result<Arc<Lut3d>, LayerIssue> {
         return Err(refused("table"));
     }
     let [lo, hi] = l.domain;
-    if !(0..3).all(|c| lo[c].is_finite() && hi[c].is_finite() && lo[c] < hi[c]) {
+    let top = (n - 1) as f32;
+    if !(0..3).all(|c| {
+        lo[c].is_finite()
+            && hi[c].is_finite()
+            && lo[c] < hi[c]
+            && (top / (hi[c] - lo[c])).is_finite()
+    }) {
         return Err(refused("domain"));
     }
     if l.table.iter().flatten().any(|&v| !f16_round(v).is_finite()) {
@@ -405,6 +412,21 @@ mod tests {
         let mut neg = lut(2, 0.5);
         neg.domain[1][2] = f32::NEG_INFINITY;
         assert_eq!(reason(lut_checked(Arc::new(neg))), "domain");
+    }
+
+    /// `(size − 1) / (max − min)` must be finite in `f32` on every channel, else a pixel at
+    /// `min` is 0 · inf = NaN.
+    #[test]
+    fn lut_domain_span_must_not_overflow_scale() {
+        let mut l = lut(65, 0.5);
+        l.domain = [[0.0; 3], [1.0, 1.0, 1e-38]];
+        assert_eq!(reason(lut_checked(Arc::new(l))), "domain");
+        let mut l = lut(2, 0.5);
+        l.domain[1][0] = 1e-40;
+        assert_eq!(reason(lut_checked(Arc::new(l))), "domain");
+        let mut l = lut(65, 0.5);
+        l.domain = [[0.0; 3], [1e-3; 3]];
+        assert!(lut_checked(Arc::new(l)).is_ok());
     }
 
     /// Every value is rounded through `f16` (whatever the provider gave), so both compositors

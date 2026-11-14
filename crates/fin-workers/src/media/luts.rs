@@ -5,9 +5,9 @@
 //! worker parses each LUT once and hands the compositor the same `Arc` every frame (the GPU
 //! uploads it once).
 //!
-//! An asset the manifest does not have, that is not a `lut`, has no original, or whose file
+//! An asset the manifest does not have, that has no original, or whose file
 //! cannot be opened or read is `LUT_INVALID {reason: missing}` (with `open`, the opener's
-//! reason, and `message` when there is one); a file over [`MAX_LUT_BYTES`] is `LUT_INVALID
+//! reason, and `message` when there is one); an asset that is not a `lut` is `{reason: notALut}`; a file over [`MAX_LUT_BYTES`] (by the manifest's size, then by the bytes read) is `LUT_INVALID
 //! {reason: tooLarge}`; a parse failure is the parser's `LUT_INVALID {line, reason}`. The
 //! compositor draws the layer without the effect and reports it (`drawn: true`).
 
@@ -65,12 +65,16 @@ fn missing() -> LayerIssue {
 }
 
 pub(super) fn lut(s: &mut State, ctx: &Ctx<'_>, asset: &str) -> Parsed {
-    let a = ctx
-        .manifest
-        .asset(asset)
-        .filter(|a| a.kind == AssetKind::Lut)
-        .ok_or_else(missing)?;
+    let a = ctx.manifest.asset(asset).ok_or_else(missing)?;
+    if a.kind != AssetKind::Lut {
+        return Err(invalid(json!({ "reason": "notALut" })));
+    }
     let o = a.original.as_ref().ok_or_else(missing)?;
+    if o.size > MAX_LUT_BYTES {
+        return Err(invalid(
+            json!({ "reason": "tooLarge", "maxBytes": MAX_LUT_BYTES }),
+        ));
+    }
     // Opened every time, so a file gone or changed since it was cached is not used.
     let file = open_original_in(o, ctx.confine).map_err(|r| {
         invalid(json!({ "reason": "missing", "open": r.reason, "message": r.message }))
@@ -207,7 +211,12 @@ mod tests {
             &dir.path().join("big.cube"),
             &vec![b'#'; MAX_LUT_BYTES as usize + 1],
         );
+        let huge = OriginalFile {
+            size: MAX_LUT_BYTES + 1,
+            ..bad.clone()
+        };
         let assets = vec![
+            asset("huge", AssetKind::Lut, "fp6", Some(huge)),
             asset("img", AssetKind::Image, "fp2", Some(bad.clone())),
             asset("none", AssetKind::Lut, "fp3", None),
             asset("bad", AssetKind::Lut, "fp4", Some(bad)),
@@ -215,7 +224,11 @@ mod tests {
         ];
         let mut s = State::default();
         with_ctx(assets, |ctx| {
-            for id in ["unknown", "img", "none"] {
+            assert_eq!(
+                reason(lut(&mut s, ctx, "img")),
+                json!({ "reason": "notALut" })
+            );
+            for id in ["unknown", "none"] {
                 assert_eq!(
                     reason(lut(&mut s, ctx, id)),
                     json!({ "reason": "missing" }),
@@ -227,6 +240,8 @@ mod tests {
                 json!({ "line": 1, "reason": "oneDimensional" })
             );
             assert_eq!(reason(lut(&mut s, ctx, "big"))["reason"], "tooLarge");
+            // The manifest's size is checked before the file is opened.
+            assert_eq!(reason(lut(&mut s, ctx, "huge"))["reason"], "tooLarge");
         });
     }
 

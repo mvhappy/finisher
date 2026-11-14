@@ -108,10 +108,10 @@ fn parse_domain_and_title() {
     // An unquoted title, an unknown keyword or a short row is a syntax error on its line.
     let bad = "TITLE warm\nLUT_3D_SIZE 2\n".to_string() + &"0 0 0\n".repeat(8);
     assert_eq!(refused(&bad)["line"], 1);
-    let bad = "LUT_3D_SIZE 2\nLUT_3D_INPUT_RANGE 0 1\n".to_string() + &"0 0 0\n".repeat(8);
+    let bad = "LUT_3D_SIZE 2\nLUT_3D_BOGUS 0 1\n".to_string() + &"0 0 0\n".repeat(8);
     assert_eq!(
         refused(&bad),
-        json!({ "line": 2, "reason": "keyword", "keyword": "LUT_3D_INPUT_RANGE" })
+        json!({ "line": 2, "reason": "keyword", "keyword": "LUT_3D_BOGUS" })
     );
     let bad = "LUT_3D_SIZE 2\n0 0\n".to_string() + &"0 0 0\n".repeat(7);
     assert_eq!(refused(&bad), json!({ "line": 2, "reason": "syntax" }));
@@ -451,4 +451,68 @@ fn lut_within_t1() {
             .iter()
             .any(|s| matches!(s, fin_compositor::Stage::Effect(sh) if sh.entry == "fs_lut"))
     );
+}
+
+fn body() -> String {
+    "0 0 0\n".repeat(8)
+}
+
+/// A domain whose `(size − 1) / span` overflows `f32` would make a pixel at `min` NaN
+/// (0 · inf): refused as `domain`.
+#[test]
+fn tiny_domain_refused() {
+    let text = format!(
+        "LUT_3D_SIZE 2\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1e-40 1 1\n{}",
+        body()
+    );
+    assert_eq!(refused(&text), json!({ "line": 3, "reason": "domain" }));
+    let ok = format!(
+        "LUT_3D_SIZE 2\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1e-3 1 1\n{}",
+        body()
+    );
+    assert!(parse_cube(&ok).is_ok());
+}
+
+#[test]
+fn keyword_detail_is_bounded() {
+    let key = "K".repeat(1 << 20);
+    let e = parse_cube(&format!("{key} 1\n")).expect_err("refused");
+    assert_eq!(e.details["reason"], "keyword");
+    assert_eq!(e.details["keyword"].as_str().unwrap().chars().count(), 64);
+    // A char boundary: 3-byte characters are cut whole.
+    let key = "€".repeat(1000);
+    let e = parse_cube(&format!("{key} 1\n")).expect_err("refused");
+    assert_eq!(e.details["keyword"].as_str().unwrap(), "€".repeat(64));
+}
+
+#[test]
+fn resolve_input_range_is_the_domain() {
+    let text = format!("LUT_3D_SIZE 2\nLUT_3D_INPUT_RANGE -0.5 1.5\n{}", body());
+    let lut = parse_cube(&text).unwrap();
+    assert_eq!(lut.domain, [[-0.5; 3], [1.5; 3]]);
+    for head in [
+        "LUT_3D_INPUT_RANGE 0 1\nDOMAIN_MIN 0 0 0\n",
+        "DOMAIN_MAX 1 1 1\nLUT_3D_INPUT_RANGE 0 1\n",
+        "LUT_3D_INPUT_RANGE 0 1\nLUT_3D_INPUT_RANGE 0 1\n",
+    ] {
+        let e = refused(&format!("LUT_3D_SIZE 2\n{head}{}", body()));
+        assert_eq!(e["reason"], "duplicate", "{head}");
+    }
+    for head in ["LUT_3D_INPUT_RANGE 0\n", "LUT_3D_INPUT_RANGE a b\n"] {
+        let e = refused(&format!("LUT_3D_SIZE 2\n{head}{}", body()));
+        assert_eq!(e["reason"], "syntax", "{head}");
+    }
+    let e = refused(&format!(
+        "LUT_3D_SIZE 2\nLUT_3D_INPUT_RANGE 1 1\n{}",
+        body()
+    ));
+    assert_eq!(e["reason"], "domain");
+}
+
+#[test]
+fn bom_and_lone_cr() {
+    let bom = format!("\u{feff}LUT_3D_SIZE 2\n{}", body());
+    assert_eq!(parse_cube(&bom).unwrap().table.len(), 8);
+    let cr = format!("LUT_3D_SIZE 2\r{}", "0 0 0\r".repeat(8));
+    assert_eq!(parse_cube(&cr).unwrap().table.len(), 8);
 }
