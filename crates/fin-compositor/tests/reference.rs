@@ -10,12 +10,15 @@ mod common;
 
 use std::collections::{BTreeMap, HashMap};
 
+use common::pictures::{self, PictureCase, Rasters, image_layer, picture_cases, solid};
 use common::{COLOUR_CASES, Case, Patterns, SourceSpec, cases, write_png};
 use fin_compositor::{
-    LayerIssue, SourceFrame, SourceProvider, base_box, layer_matrix, reference, transform_point,
+    LayerIssue, RgbaColour, SourceFrame, SourceProvider, Start, accum, base_box, layer_matrix,
+    reference, transform_point,
 };
-use fin_core::Rational;
 use fin_core::eval::Layer;
+use fin_core::{BlendMode, Rational};
+use fin_media::colour::tonemap::Conversion;
 use fin_media::testing::{Rect, read_id_rgba};
 use fin_media::{ColourTags, PixelFormat, RENDER_VERSION, Rotation, Size, display_size};
 use serde::Deserialize;
@@ -358,4 +361,311 @@ fn unreadable_pictures_are_skipped_not_a_panic() {
             "nothing drawn"
         );
     }
+}
+
+// 6D Task 2: premultiplied RGBA pictures and accumulation.
+
+const PICTURES: &str = include_str!("golden/pictures.json");
+
+/// Every existing T0 golden, re-rendered through the premultiplied RGBA accumulator from an
+/// opaque black start: the same bytes (the opaque-backdrop branch keeps 6A's operation order),
+/// with no golden re-blessed.
+#[test]
+fn opaque_backdrop_hashes_unchanged() {
+    let golden: Golden = serde_json::from_str(GOLDEN).unwrap();
+    for c in cases() {
+        let a = reference::render(&c.plan, &mut c.patterns(), c.size()).rgba8;
+        let b =
+            reference::render_with(&c.plan, &mut c.patterns(), c.size(), Start::OpaqueBlack).rgba8;
+        assert_eq!(a, b, "{}: render is the opaque start", c.name);
+        let hash = blake3::hash(&a).to_hex().to_string();
+        assert_eq!(golden.hashes.get(&c.name), Some(&hash), "{}", c.name);
+    }
+}
+
+/// The W3C general formula (6D Decision 4) by hand: `Cs = 0.25`, `Cb = 0.75`, `αs = 0.5`
+/// (every value exact in binary). Over `αb = 0` every mode is the source alone; over
+/// `αb = 0.5`, `co = 0.25 + 0.25·B`; `add` is `αs·Cs + cb`; `αo = αs + αb·(1 − αs)`.
+#[test]
+fn transparent_backdrop_general_formula() {
+    let (cs, cb, a) = (0.25f32, 0.75f32, 0.5f32);
+    // B(cb, cs) per mode, and the premultiplied result over αb = 0.5.
+    let want = [
+        (BlendMode::Normal, 0.25, 0.3125),
+        (BlendMode::Multiply, 0.1875, 0.296875),
+        (BlendMode::Screen, 0.8125, 0.453125),
+        (BlendMode::Overlay, 0.625, 0.40625),
+        (BlendMode::Darken, 0.25, 0.3125),
+        (BlendMode::Lighten, 0.75, 0.4375),
+        (BlendMode::Add, 1.0, 0.5),
+    ];
+    for (m, b, half) in want {
+        let clear = accum::composite(m, [0.0; 4], [cs; 3], a);
+        assert_eq!(clear, [0.125, 0.125, 0.125, 0.5], "{m:?} over αb = 0");
+        let dst = [cb * 0.5, cb * 0.5, cb * 0.5, 0.5];
+        let got = accum::composite(m, dst, [cs; 3], a);
+        assert_eq!(got, [half, half, half, 0.75], "{m:?} over αb = 0.5");
+        // Opaque: 6A's `cb·(1 − a) + a·B` (`add`: `cb + a·cs`), alpha 1.
+        let opaque = accum::composite(m, [cb, cb, cb, 1.0], [cs; 3], a);
+        let b6a = match m {
+            BlendMode::Add => cb + a * cs,
+            _ => cb * (1.0 - a) + a * b,
+        };
+        assert_eq!(opaque, [b6a, b6a, b6a, 1.0], "{m:?} over αb = 1");
+    }
+    // Nothing of the source keeps the backdrop exactly, transparent or not.
+    for dst in [[0.0; 4], [0.1, 0.2, 0.3, 0.4], [0.5, 0.25, 0.0, 1.0]] {
+        for m in common::pictures::MODES {
+            assert_eq!(accum::composite(m, dst, [0.9, 0.1, 0.4], 0.0), dst, "{m:?}");
+        }
+    }
+}
+
+/// Over an opaque backdrop the accumulator is 6A's blend to the bit, not the general formula
+/// with `αb = 1` substituted (which rounds differently in `f32`): every mode on a grid of
+/// backdrops, sources and alphas that are not exact in binary.
+#[test]
+fn opaque_backdrop_is_6a_bit_exact() {
+    let mode_6a = |m: BlendMode, cb: f32, cs: f32| match m {
+        BlendMode::Normal => cs,
+        BlendMode::Multiply => cb * cs,
+        BlendMode::Screen => cb + cs - cb * cs,
+        BlendMode::Overlay if cb <= 0.5 => 2.0 * cb * cs,
+        BlendMode::Overlay => 1.0 - 2.0 * (1.0 - cb) * (1.0 - cs),
+        BlendMode::Darken => cb.min(cs),
+        BlendMode::Lighten => cb.max(cs),
+        BlendMode::Add => cb + cs,
+    };
+    let grid: Vec<f32> = (0..=13).map(|i| i as f32 / 13.0).collect();
+    for m in common::pictures::MODES {
+        for &cb in &grid {
+            for &cs in &grid {
+                for &a in &grid {
+                    let want = match m {
+                        BlendMode::Add => cb + a * cs,
+                        _ => cb * (1.0 - a) + a * mode_6a(m, cb, cs),
+                    };
+                    let got = accum::composite(m, [cb, cb, cb, 1.0], [cs; 3], a);
+                    assert_eq!(
+                        got.map(f32::to_bits),
+                        [want, want, want, 1.0].map(f32::to_bits),
+                        "{m:?} cb {cb} cs {cs} a {a}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn render_case(c: &PictureCase) -> fin_compositor::RenderOutput {
+    reference::render_with(&c.plan, &mut c.rasters.clone(), c.out, c.start)
+}
+
+fn picture_case(name: &str) -> PictureCase {
+    picture_cases()
+        .into_iter()
+        .find(|c| c.name == name)
+        .unwrap()
+}
+
+/// The picture cases' T0 hashes (`golden/pictures.json`, blessed with the corpus by
+/// `FIN_BLESS_T0`).
+#[test]
+fn picture_cases_match_their_t0_goldens() {
+    let golden: Golden = serde_json::from_str(PICTURES).unwrap();
+    let got: BTreeMap<String, String> = picture_cases()
+        .iter()
+        .map(|c| {
+            let r = render_case(c);
+            assert!(r.skipped.is_empty(), "{}: {:?}", c.name, r.skipped);
+            if let Ok(dir) = std::env::var("FIN_REFERENCE_PNG") {
+                write_png(&dir, &c.name, c.out, &r.rgba8);
+            }
+            (c.name.clone(), blake3::hash(&r.rgba8).to_hex().to_string())
+        })
+        .collect();
+    if matches!(
+        std::env::var("FIN_BLESS_T0").as_deref(),
+        Ok("1" | "same-version")
+    ) {
+        let doc = json!({ "renderVersion": RENDER_VERSION, "hashes": got });
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/pictures.json");
+        std::fs::write(path, serde_json::to_string_pretty(&doc).unwrap() + "\n").unwrap();
+        return;
+    }
+    if let Err(e) = t0_verdict(&golden, &got, RENDER_VERSION) {
+        panic!("{e}");
+    }
+}
+
+/// A half-transparent red square minified by 0.37 (mip level ≈ 1.43): premultiplied mips and
+/// sampling never darken its edge, so every pixel of the transparent-start render has red
+/// equal to alpha and no green or blue, edges included.
+#[test]
+fn rgba_picture_premultiplied_edges() {
+    let c = picture_case("rgba-edges-transparent");
+    let r = render_case(&c);
+    let mut edge = 0;
+    for p in r.rgba8.chunks(4) {
+        assert_eq!((p[0], p[1], p[2]), (p[3], 0, 0), "a dark fringe: {p:?}");
+        if p[3] > 0 && p[3] < 128 {
+            edge += 1;
+        }
+    }
+    assert!(edge > 20, "{edge} edge pixels");
+    assert!(
+        r.rgba8.chunks(4).any(|p| p[3] == 128),
+        "the inside is drawn"
+    );
+    // Over the opaque frame the square is (128, 0, 0) inside and the frame stays opaque.
+    let r = render_case(&picture_case("rgba-edges-over-black"));
+    assert!(
+        r.rgba8
+            .chunks(4)
+            .all(|p| p[3] == 255 && p[1] == 0 && p[2] == 0)
+    );
+    assert!(r.rgba8.chunks(4).any(|p| p[0] == 128));
+}
+
+/// The 2×2 box of `[1, 0, 0, 1]` and `[0, 0, 0, 0]` texels is `[0.5, 0, 0, 0.5]`: a 2×2
+/// picture (left column opaque red, right column transparent) drawn into a 1×1 frame samples
+/// its 1×1 level alone.
+#[test]
+fn premultiplied_mip_of_transparent_texels() {
+    let mut red = solid(2, 2, [255, 0, 0, 255], RgbaColour::Rec709Encoded);
+    for i in [1, 3] {
+        red.data[i * 4..i * 4 + 4].copy_from_slice(&[0, 0, 0, 0]);
+    }
+    let p = pictures::plan(
+        1,
+        1,
+        vec![image_layer(
+            "i1",
+            "r",
+            BlendMode::Normal,
+            1.0,
+            1.0,
+            [0.0, 0.0],
+        )],
+    );
+    let mut src = Rasters(BTreeMap::from([("r".into(), red)]));
+    let r = reference::render_with(&p, &mut src, Size::new(1, 1), Start::Transparent);
+    // 0.5 · 255 = 127.5, rounded half to even. Averaging straight colour would give 64.
+    assert_eq!(r.rgba8, [128, 0, 0, 128]);
+}
+
+/// A Display P3 picture's colour goes through the video path's conversion
+/// (`Conversion::for_source` of P3-tagged tags): P3 red lands where a P3 video's red does, and
+/// a half-transparent texel converts its straight colour.
+#[test]
+fn display_p3_rgba_converted() {
+    let tags = ColourTags {
+        primaries: fin_media::Primaries::DisplayP3,
+        ..ColourTags::BT709
+    };
+    let video = Conversion::for_source(&tags, None).apply([1.0, 0.0, 0.0]);
+    assert_ne!(video, [1.0, 0.0, 0.0], "P3 red is outside Rec.709");
+    let want: Vec<u8> = video
+        .iter()
+        .map(|c| fin_compositor::scale::code8(*c))
+        .collect();
+    for (texel, alpha) in [([255, 0, 0, 255], 255), ([128, 0, 0, 128], 128)] {
+        let p = pictures::plan(
+            4,
+            4,
+            vec![image_layer(
+                "i1",
+                "p3",
+                BlendMode::Normal,
+                1.0,
+                1.0,
+                [0.0, 0.0],
+            )],
+        );
+        let mut src = Rasters(BTreeMap::from([(
+            "p3".into(),
+            solid(4, 4, texel, RgbaColour::DisplayP3Encoded),
+        )]));
+        let r = reference::render_with(&p, &mut src, Size::new(4, 4), Start::Transparent);
+        for px in r.rgba8.chunks(4) {
+            assert_eq!(px[3], alpha);
+            let a = f32::from(alpha) / 255.0;
+            for k in 0..3 {
+                let premultiplied = fin_compositor::scale::code8(video[k] * a);
+                assert_eq!(px[k], premultiplied, "{texel:?} channel {k}");
+            }
+        }
+        if alpha == 255 {
+            assert_eq!(&r.rgba8[..3], &want[..]);
+        }
+    }
+}
+
+/// Alpha-0 texels (with colour left in them, in Display P3, which un-premultiplies) render
+/// nothing and never a NaN (the reference asserts finite values in debug builds).
+#[test]
+fn unpremultiply_guard_no_nan() {
+    let c = picture_case("rgba-alpha-zero");
+    let r = render_case(&c);
+    assert!(r.rgba8.iter().all(|&b| b == 0), "{:?}", &r.rgba8[..16]);
+    for m in common::pictures::MODES {
+        let got = accum::composite(m, [0.0; 4], [0.0; 3], 0.0);
+        assert!(
+            got.iter().all(|v| v.is_finite()) && got == [0.0; 4],
+            "{m:?}"
+        );
+    }
+}
+
+/// Image layers ask the provider for a picture; a 6A `SourceProvider` (through the adapter)
+/// answers `LAYER_UNAVAILABLE {reason: notYet}` for them and is never asked for a frame.
+#[test]
+fn image_layers_ask_for_a_picture() {
+    struct Clips(u32);
+    impl SourceProvider for Clips {
+        fn frame(&mut self, _: &Layer) -> Result<SourceFrame<'_>, LayerIssue> {
+            self.0 += 1;
+            Err(LayerIssue {
+                code: "ORIGINALS_MISSING".into(),
+                details: json!({}),
+            })
+        }
+    }
+    let p = pictures::plan(
+        8,
+        8,
+        vec![image_layer(
+            "i1",
+            "x",
+            BlendMode::Normal,
+            1.0,
+            1.0,
+            [0.0, 0.0],
+        )],
+    );
+    let mut src = Clips(0);
+    let r = reference::render(&p, &mut src, Size::new(8, 8));
+    assert_eq!(src.0, 0);
+    assert_eq!(r.skipped.len(), 1);
+    assert_eq!(
+        (r.skipped[0].code.as_str(), &r.skipped[0].details),
+        ("LAYER_UNAVAILABLE", &json!({ "reason": "notYet" }))
+    );
+    // A provider of pictures draws it.
+    let mut rasters = Rasters(BTreeMap::from([(
+        "x".into(),
+        solid(8, 8, [10, 200, 30, 255], RgbaColour::Rec709Encoded),
+    )]));
+    let r = reference::render(&p, &mut rasters, Size::new(8, 8));
+    assert!(r.skipped.is_empty());
+    assert!(r.rgba8.chunks(4).all(|px| px == [10, 200, 30, 255]));
+}
+
+/// 6D renders what 6A could not (effects, masks, nested groups, images, SVG, Lottie,
+/// captions): render version 3.
+#[test]
+fn render_version_is_three() {
+    assert_eq!(RENDER_VERSION, 3);
+    let committed: Golden = serde_json::from_str(PICTURES).unwrap();
+    assert_eq!(committed.render_version, RENDER_VERSION);
 }

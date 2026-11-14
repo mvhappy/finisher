@@ -1,9 +1,12 @@
-//! Blend modes on the GPU (spec §5.1 step 6). `normal`, `screen` and `add` are fixed-function
-//! blend states on premultiplied colour, fused with the layer pass: `normal` src + dst·(1 − αs),
-//! `screen` src + dst·(1 − src), `add` src + dst; the frame's alpha stays 1. `multiply`,
+//! Blend modes on the GPU (spec §5.1 step 6; 6D Decision 4). `normal`, `screen` and `add` are
+//! fixed-function blend states on premultiplied colour, fused with the layer pass: `normal`
+//! src + dst·(1 − αs), `screen` src + dst·(1 − src), `add` src + dst, which are the general
+//! formula's results over any backdrop alpha; alpha is αs + αb·(1 − αs) for all three (`add`
+//! included: a group's alpha never exceeds 1), so the opaque frame stays opaque. `multiply`,
 //! `overlay`, `darken` and `lighten`, and every mode under a dissolve (which needs the backdrop
 //! in linear light), go through `blend.wgsl` and a ping-pong target. A crossfade folds its
-//! weight into the layer's alpha: `dst + w·(blended − dst)` is the blend at alpha `w·a`.
+//! weight into the layer's alpha: the composite is linear in αs, so `dst + w·(blended − dst)`
+//! is the blend at alpha `w·a`.
 
 use fin_core::BlendMode;
 
@@ -46,10 +49,10 @@ pub(crate) fn fused(m: BlendMode) -> Option<wgpu::BlendState> {
             dst_factor: dst,
             operation: wgpu::BlendOperation::Add,
         },
-        // The frame is opaque: its alpha is kept.
+        // αs + αb·(1 − αs) for every fused mode.
         alpha: wgpu::BlendComponent {
-            src_factor: F::Zero,
-            dst_factor: F::One,
+            src_factor: F::One,
+            dst_factor: F::OneMinusSrcAlpha,
             operation: wgpu::BlendOperation::Add,
         },
     })

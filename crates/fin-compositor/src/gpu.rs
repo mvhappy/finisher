@@ -1,9 +1,11 @@
-//! The wgpu compositor (spec §5.1, the 6A subset): per clip layer, the planes are uploaded and
-//! ingested into an `rgba16float` source, the mip levels it needs are built, and the layer
-//! pass samples at the explicit level with analytic coverage, fused with a fixed-function blend
-//! onto the `rgba16float` accumulation (`normal`, `screen`, `add`) or written to a scratch
-//! target that `blend.wgsl` composites into the other ping-pong target. The output pass
-//! converts to `rgba8unorm`, read back with 256-byte rows.
+//! The wgpu compositor (spec §5.1): per layer, the picture (video planes, or a premultiplied
+//! RGBA8 raster) is uploaded and ingested into a premultiplied `rgba16float` source, the mip
+//! levels it needs are built, and the layer pass samples at the explicit level with analytic
+//! coverage, fused with a fixed-function blend onto the premultiplied `rgba16float`
+//! accumulation (`normal`, `screen`, `add`) or written to a scratch target that `blend.wgsl`
+//! composites into the other ping-pong target. The accumulation starts opaque black (a group
+//! transparent, 6D Decision 4). The output pass converts to `rgba8unorm`, read back with
+//! 256-byte rows.
 //!
 //! Pipelines are made once per (stage, mode) on first use; intermediates come from the texture
 //! pool. Each frame runs inside out-of-memory, internal and validation error scopes. After
@@ -13,6 +15,7 @@ use fin_core::eval::{FramePlan, Layer, Role};
 use fin_core::{CoreError, TransitionKind};
 use fin_media::Size;
 
+use crate::accum::Start;
 use crate::blend;
 use crate::device::{Gpu, map_error};
 pub(crate) use crate::gpu_pass::{ACC, OUT, bind, bind_from, pass, too_large, uniform, view};
@@ -21,12 +24,13 @@ use crate::ingest::{self, level_key};
 use crate::layer;
 use crate::mipgen::{chain_sizes, pick};
 use crate::output::RenderOutput;
+use crate::picture::{Picture, PictureProvider};
 use crate::pipelines::Pipelines;
 pub use crate::pipelines::Stage;
 use crate::placement::{place, weight};
 use crate::pool::{Key, Pool, PoolStats};
 use crate::readback::{self, Readback};
-use crate::source::{SourceFrame, SourceProvider, walk};
+use crate::source::walk;
 
 /// The GPU compositor: pipelines, the texture pool, the sampler and the readback buffer.
 pub struct Compositor {
@@ -87,13 +91,27 @@ impl Compositor {
         self.pool.stats()
     }
 
-    /// Renders `plan` at `out` (the plan's resolution scaled to `out`).
+    /// Renders `plan` at `out` (the plan's resolution scaled to `out`) onto the opaque black
+    /// frame.
     pub fn render(
         &mut self,
         gpu: &Gpu,
         plan: &FramePlan,
-        src: &mut dyn SourceProvider,
+        src: &mut dyn PictureProvider,
         out: Size,
+    ) -> Result<RenderOutput, CoreError> {
+        self.render_with(gpu, plan, src, out, Start::OpaqueBlack)
+    }
+
+    /// Renders `plan` at `out` from `start`; the output is the premultiplied accumulation as
+    /// 8-bit RGBA (alpha 255 from the opaque start).
+    pub fn render_with(
+        &mut self,
+        gpu: &Gpu,
+        plan: &FramePlan,
+        src: &mut dyn PictureProvider,
+        out: Size,
+        start: Start,
     ) -> Result<RenderOutput, CoreError> {
         gpu.check_lost()?;
         let _ = gpu.take_uncaptured();
@@ -105,7 +123,7 @@ impl Compositor {
                 skipped,
             });
         }
-        let (skipped, buffer) = self.scoped(gpu, |c| c.encode(gpu, plan, src, out))?;
+        let (skipped, buffer) = self.scoped(gpu, |c| c.encode(gpu, plan, src, out, start))?;
         let started = std::time::Instant::now();
         let rgba8 = readback::read(gpu, &buffer, out.width, out.height)?;
         self.last_readback_micros =
@@ -158,8 +176,9 @@ impl Compositor {
         &mut self,
         gpu: &Gpu,
         plan: &FramePlan,
-        src: &mut dyn SourceProvider,
+        src: &mut dyn PictureProvider,
         out: Size,
+        start: Start,
     ) -> Result<(Vec<crate::Skipped>, wgpu::Buffer), CoreError> {
         let device = gpu.device();
         let max = device.limits().max_texture_dimension_2d;
@@ -186,7 +205,11 @@ impl Compositor {
             resolution: plan.resolution,
             out,
         };
-        clear(&mut f.enc, &f.acc[0], wgpu::Color::BLACK);
+        let colour = match start {
+            Start::OpaqueBlack => wgpu::Color::BLACK,
+            Start::Transparent => wgpu::Color::TRANSPARENT,
+        };
+        clear(&mut f.enc, &f.acc[0], colour);
         let skipped = walk(plan, src, |l, frame| self.draw(&mut f, l, frame))?;
         let target = self.pool.acquire(
             device,
@@ -221,15 +244,40 @@ impl Compositor {
         Ok((skipped, buffer))
     }
 
-    fn draw(&mut self, f: &mut Frame<'_>, l: &Layer, src: &SourceFrame) -> Result<(), CoreError> {
-        let Some(p) = place(
-            l,
-            src.size,
-            src.rotation,
-            src.pixel_aspect,
-            f.resolution,
-            f.out,
-        ) else {
+    /// Ingests `pic` into level 0 of `levels`.
+    fn ingest(&mut self, f: &mut Frame<'_>, pic: &Picture, level0: &wgpu::Texture) {
+        let (device, queue) = (f.gpu.device(), f.gpu.queue());
+        let (stage, uniforms, planes) = match pic {
+            Picture::Yuv(src) => (
+                ingest::stage(src.format),
+                ingest::uniforms(src).to_vec(),
+                ingest::upload(device, queue, &mut self.pool, src),
+            ),
+            Picture::Rgba(r) => (
+                Stage::IngestRgba,
+                ingest::rgba_uniforms(r).to_vec(),
+                vec![ingest::upload_rgba(device, queue, &mut self.pool, r)],
+            ),
+        };
+        let pi = self.pipelines.get(device, stage);
+        let ub = uniform(f.gpu, &uniforms);
+        let pv: Vec<_> = planes.iter().map(view).collect();
+        let mut res = vec![ub.as_entire_binding()];
+        res.extend(pv.iter().map(wgpu::BindingResource::TextureView));
+        let g = bind(device, &pi, res);
+        pass(
+            &mut f.enc,
+            level0,
+            wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+            &pi,
+            &g,
+            None,
+        );
+    }
+
+    fn draw(&mut self, f: &mut Frame<'_>, l: &Layer, pic: &Picture) -> Result<(), CoreError> {
+        let size = pic.size();
+        let Some(p) = place(l, size, pic.display(), pic.rotation(), f.resolution, f.out) else {
             return Ok(());
         };
         let Some(edges) = layer::edges(&p.quad) else {
@@ -238,32 +286,18 @@ impl Compositor {
         if p.is_empty() {
             return Ok(());
         }
-        let (device, queue) = (f.gpu.device(), f.gpu.queue());
+        let device = f.gpu.device();
         let max = device.limits().max_texture_dimension_2d;
-        if src.size.width > max || src.size.height > max {
-            return Err(too_large("source picture", src.size, max));
+        if size.width > max || size.height > max {
+            return Err(too_large("source picture", size, max));
         }
         // Ingest into level 0, then the levels the sample needs.
-        let planes = ingest::upload(device, queue, &mut self.pool, src);
-        let sizes = chain_sizes(src.size.width, src.size.height, p.level);
+        let sizes = chain_sizes(size.width, size.height, p.level);
         let levels: Vec<wgpu::Texture> = sizes
             .iter()
             .map(|&(w, h)| self.pool.acquire(device, level_key(w, h)))
             .collect();
-        let pi = self.pipelines.get(device, ingest::stage(src.format));
-        let ub = uniform(f.gpu, &ingest::uniforms(src));
-        let pv: Vec<_> = planes.iter().map(view).collect();
-        let mut res = vec![ub.as_entire_binding()];
-        res.extend(pv.iter().map(wgpu::BindingResource::TextureView));
-        let g = bind(device, &pi, res);
-        pass(
-            &mut f.enc,
-            &levels[0],
-            wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-            &pi,
-            &g,
-            None,
-        );
+        self.ingest(f, pic, &levels[0]);
         for k in 1..levels.len() {
             let pm = self.pipelines.get(device, Stage::Mip);
             let above = view(&levels[k - 1]);
@@ -275,7 +309,7 @@ impl Compositor {
             pass(
                 &mut f.enc,
                 &levels[k],
-                wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
                 &pm,
                 &g,
                 None,

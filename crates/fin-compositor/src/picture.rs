@@ -1,0 +1,135 @@
+//! A layer's picture (6D Decision 3): decoded video (`Yuv`, 6A's [`SourceFrame`]) or a
+//! premultiplied RGBA8 raster (`Rgba`: images, SVG, Lottie frames and captions, made once per
+//! layer and handed to both compositors as inputs). Nested groups are not pictures a provider
+//! returns: the compositors make them internally.
+//!
+//! Ingest of `Rgba` (both compositors): a texel whose alpha is 0 is transparent black, colour
+//! above alpha (not valid premultiplied data) is clamped to alpha; Rec.709 pictures pass
+//! through as they are, Display P3 ones are un-premultiplied (alpha > 0 here, so no division by
+//! 0), converted to Rec.709 by `fin_media::colour` (the video path's matrix and edge-only
+//! compression, spec §10.1) and re-premultiplied.
+
+use fin_core::Rational;
+use fin_core::eval::{ItemKind, Layer, MaskPlan};
+use fin_media::{Rotation, Size, display_size};
+use serde_json::{Value, json};
+
+use crate::source::{LayerIssue, SourceFrame, SourceProvider, readable};
+
+/// How an `Rgba` picture's colour is encoded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RgbaColour {
+    /// Display-encoded Rec.709 (and sRGB, treated as Rec.709 as video is): the working space.
+    Rec709Encoded,
+    /// Display-encoded Display P3: converted to Rec.709 at ingest.
+    DisplayP3Encoded,
+}
+
+/// A premultiplied RGBA8 raster, row-major, tight (`4 × width` bytes a row), in display
+/// orientation.
+#[derive(Debug, Clone, Copy)]
+pub struct RgbaPicture<'a> {
+    pub size: Size,
+    /// Premultiplied RGBA8.
+    pub data: &'a [u8],
+    pub colour: RgbaColour,
+    /// The size the base box is fitted from: `size`, except for SVG and Lottie rasters, whose
+    /// display is the asset's intrinsic size.
+    pub display: Size,
+}
+
+/// A layer's picture.
+#[derive(Debug, Clone, Copy)]
+pub enum Picture<'a> {
+    Yuv(SourceFrame<'a>),
+    Rgba(RgbaPicture<'a>),
+}
+
+impl Picture<'_> {
+    /// The picture's texel size (coded orientation for video).
+    pub fn size(&self) -> Size {
+        match self {
+            Picture::Yuv(f) => f.size,
+            Picture::Rgba(r) => r.size,
+        }
+    }
+
+    /// The size the base box is fitted from (rotation and pixel aspect applied).
+    pub fn display(&self) -> Size {
+        match self {
+            Picture::Yuv(f) => display_size(f.size, f.rotation, f.pixel_aspect),
+            Picture::Rgba(r) => r.display,
+        }
+    }
+
+    /// The display rotation the layer matrix applies (rasters are display-oriented).
+    pub fn rotation(&self) -> Rotation {
+        match self {
+            Picture::Yuv(f) => f.rotation,
+            Picture::Rgba(_) => Rotation::R0,
+        }
+    }
+
+    /// The pixel aspect ratio (rasters have square pixels).
+    pub fn pixel_aspect(&self) -> Rational {
+        match self {
+            Picture::Yuv(f) => f.pixel_aspect,
+            Picture::Rgba(_) => Rational::from_int(1),
+        }
+    }
+}
+
+/// Gives each drawable layer its picture: clip layers their decoded source frame at the source
+/// time (the nearest frame), image layers (and, as 6D grows, graphic and caption layers) their
+/// raster.
+pub trait PictureProvider {
+    fn picture(&mut self, layer: &Layer) -> Result<Picture<'_>, LayerIssue>;
+
+    /// The matte of `layer`'s `mask` at the matte time (6D Decision 9; `MATTE_MISSING`). No
+    /// compositor asks for it before masks render: `LAYER_UNAVAILABLE {reason: notYet}`.
+    fn matte(&mut self, _layer: &Layer, _mask: &MaskPlan) -> Result<SourceFrame<'_>, LayerIssue> {
+        Err(not_yet())
+    }
+}
+
+/// `LAYER_UNAVAILABLE {reason: notYet}`: a kind this build does not draw yet.
+pub(crate) fn not_yet() -> LayerIssue {
+    LayerIssue {
+        code: "LAYER_UNAVAILABLE".into(),
+        details: json!({ "reason": "notYet" }),
+    }
+}
+
+/// 6A's providers keep working: a [`SourceProvider`] gives clip layers their frames and has no
+/// picture for any other kind (`LAYER_UNAVAILABLE {reason: notYet}`).
+impl<T: SourceProvider + ?Sized> PictureProvider for T {
+    fn picture(&mut self, layer: &Layer) -> Result<Picture<'_>, LayerIssue> {
+        if layer.kind != ItemKind::Clip {
+            return Err(not_yet());
+        }
+        self.frame(layer).map(Picture::Yuv)
+    }
+}
+
+/// Whether a compositor can read `pic` (see [`readable`] for video; a raster must be non-empty
+/// and hold `4 × width × height` bytes). Otherwise the details of `UNSUPPORTED_PIXEL_FORMAT`.
+pub(crate) fn picture_readable(pic: &Picture) -> Result<(), Value> {
+    match pic {
+        Picture::Yuv(f) => readable(f),
+        Picture::Rgba(r) => {
+            let bytes = (r.size.width as usize)
+                .checked_mul(r.size.height as usize)
+                .and_then(|n| n.checked_mul(4));
+            if r.size.width == 0 || r.size.height == 0 || bytes.is_none_or(|n| r.data.len() < n) {
+                return Err(json!({
+                    "format": "rgba8",
+                    "reason": "the raster is empty or smaller than its size"
+                }));
+            }
+            if r.display.width == 0 || r.display.height == 0 {
+                return Err(json!({ "format": "rgba8", "reason": "the display size is empty" }));
+            }
+            Ok(())
+        }
+    }
+}

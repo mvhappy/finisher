@@ -1,0 +1,248 @@
+//! Premultiplied RGBA pictures (6D Task 2) for both compositors' tests: generated rasters, a
+//! provider that hands them to image layers, and the picture cases with T0 hashes in
+//! `golden/pictures.json`.
+
+use std::collections::BTreeMap;
+
+use fin_compositor::{LayerIssue, Picture, PictureProvider, RgbaColour, RgbaPicture, Start};
+use fin_core::BlendMode;
+use fin_core::eval::{FramePlan, Layer};
+use fin_media::Size;
+use serde_json::json;
+
+/// One raster: premultiplied RGBA8, row-major, tight.
+#[derive(Debug, Clone)]
+pub struct Raster {
+    pub size: Size,
+    pub data: Vec<u8>,
+    pub colour: RgbaColour,
+}
+
+/// Image layers' pictures by asset id.
+#[derive(Debug, Clone, Default)]
+pub struct Rasters(pub BTreeMap<String, Raster>);
+
+impl PictureProvider for Rasters {
+    fn picture(&mut self, l: &Layer) -> Result<Picture<'_>, LayerIssue> {
+        let asset = &l.source.as_ref().expect("image layers have a source").asset;
+        let Some(r) = self.0.get(asset) else {
+            return Err(LayerIssue {
+                code: "ORIGINALS_MISSING".into(),
+                details: json!({ "asset": asset }),
+            });
+        };
+        Ok(Picture::Rgba(RgbaPicture {
+            size: r.size,
+            data: &r.data,
+            colour: r.colour,
+            display: r.size,
+        }))
+    }
+}
+
+/// Premultiplies a straight 8-bit colour by an 8-bit alpha, rounded to nearest.
+pub fn premultiply(c: u8, a: u8) -> u8 {
+    ((u32::from(c) * u32::from(a) + 127) / 255) as u8
+}
+
+/// A raster of one premultiplied texel everywhere.
+pub fn solid(w: u32, h: u32, texel: [u8; 4], colour: RgbaColour) -> Raster {
+    Raster {
+        size: Size::new(w, h),
+        data: texel.repeat((w * h) as usize),
+        colour,
+    }
+}
+
+/// A square of `texel` (premultiplied) from `lo` to `hi` (both axes) in a transparent raster.
+pub fn square(w: u32, lo: u32, hi: u32, texel: [u8; 4]) -> Raster {
+    let mut data = Vec::with_capacity((w * w * 4) as usize);
+    for y in 0..w {
+        for x in 0..w {
+            let inside = (lo..hi).contains(&x) && (lo..hi).contains(&y);
+            data.extend_from_slice(if inside { &texel } else { &[0, 0, 0, 0] });
+        }
+    }
+    Raster {
+        size: Size::new(w, w),
+        data,
+        colour: RgbaColour::Rec709Encoded,
+    }
+}
+
+/// A colour gradient with an alpha ramp (straight colour from `seed`, premultiplied), whose
+/// first column is fully transparent and whose last is opaque.
+pub fn gradient(w: u32, h: u32, seed: u32) -> Raster {
+    let mut data = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let a = (x * 255 / (w - 1).max(1)) as u8;
+            let c = [
+                ((x * 7 + seed * 31) % 256) as u8,
+                ((y * 5 + seed * 17) % 256) as u8,
+                (((x + y) * 3 + seed * 11) % 256) as u8,
+            ];
+            data.extend(c.map(|c| premultiply(c, a)));
+            data.push(a);
+        }
+    }
+    Raster {
+        size: Size::new(w, h),
+        data,
+        colour: RgbaColour::Rec709Encoded,
+    }
+}
+
+/// An image layer of `asset` scaled by `scale` about the centre, moved by `position` frame px.
+pub fn image_layer(
+    item: &str,
+    asset: &str,
+    blend: BlendMode,
+    opacity: f64,
+    scale: f64,
+    position: [f64; 2],
+) -> Layer {
+    serde_json::from_value(json!({
+        "item": item,
+        "kind": "image",
+        "track": "V1",
+        "local": "0",
+        "source": { "asset": asset, "time": "0" },
+        "transform": {
+            "position": position,
+            "scale": [scale, scale],
+            "rotation": 0,
+            "anchor": [0.5, 0.5]
+        },
+        "crop": { "left": 0, "right": 0, "top": 0, "bottom": 0 },
+        "opacity": opacity,
+        "blend": blend
+    }))
+    .unwrap()
+}
+
+/// A plan at `w × h` drawing `layers`.
+pub fn plan(w: u32, h: u32, layers: Vec<Layer>) -> FramePlan {
+    let mut p: FramePlan = serde_json::from_value(json!({
+        "timeline": "tl1",
+        "t": "0",
+        "resolution": { "width": w, "height": h },
+        "layers": []
+    }))
+    .unwrap();
+    p.layers = layers;
+    p
+}
+
+/// A picture case: a plan, its rasters, the output size and where the accumulation starts.
+pub struct PictureCase {
+    pub name: String,
+    pub plan: FramePlan,
+    pub rasters: Rasters,
+    pub out: Size,
+    pub start: Start,
+}
+
+pub const MODES: [BlendMode; 7] = [
+    BlendMode::Normal,
+    BlendMode::Multiply,
+    BlendMode::Screen,
+    BlendMode::Overlay,
+    BlendMode::Add,
+    BlendMode::Darken,
+    BlendMode::Lighten,
+];
+
+fn mode_name(m: BlendMode) -> String {
+    serde_json::to_value(m)
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+/// The picture cases: premultiplied edges under minification, a Display P3 picture, alpha-0
+/// texels, and each blend mode over a half-transparent backdrop in a transparent start.
+pub fn picture_cases() -> Vec<PictureCase> {
+    let mut out = Vec::new();
+    let half_red = square(64, 16, 48, [128, 0, 0, 128]);
+    for (name, start) in [
+        ("rgba-edges-transparent", Start::Transparent),
+        ("rgba-edges-over-black", Start::OpaqueBlack),
+    ] {
+        out.push(PictureCase {
+            name: name.into(),
+            plan: plan(
+                64,
+                64,
+                vec![image_layer(
+                    "i1",
+                    "red",
+                    BlendMode::Normal,
+                    1.0,
+                    0.37,
+                    [3.3, -2.1],
+                )],
+            ),
+            rasters: Rasters(BTreeMap::from([("red".into(), half_red.clone())])),
+            out: Size::new(64, 64),
+            start,
+        });
+    }
+    let mut p3 = gradient(48, 32, 3);
+    p3.colour = RgbaColour::DisplayP3Encoded;
+    out.push(PictureCase {
+        name: "rgba-display-p3".into(),
+        plan: plan(
+            96,
+            64,
+            vec![image_layer(
+                "i1",
+                "p3",
+                BlendMode::Normal,
+                1.0,
+                1.0,
+                [0.0, 0.0],
+            )],
+        ),
+        rasters: Rasters(BTreeMap::from([("p3".into(), p3)])),
+        out: Size::new(96, 64),
+        start: Start::OpaqueBlack,
+    });
+    // Alpha 0 with colour left in (not valid premultiplied data), wide gamut: the guard.
+    let mut zero = solid(8, 8, [255, 90, 30, 0], RgbaColour::DisplayP3Encoded);
+    zero.data[..4].copy_from_slice(&[0, 0, 0, 0]);
+    out.push(PictureCase {
+        name: "rgba-alpha-zero".into(),
+        plan: plan(
+            16,
+            16,
+            vec![image_layer(
+                "i1",
+                "z",
+                BlendMode::Normal,
+                1.0,
+                1.0,
+                [0.0, 0.0],
+            )],
+        ),
+        rasters: Rasters(BTreeMap::from([("z".into(), zero)])),
+        out: Size::new(16, 16),
+        start: Start::Transparent,
+    });
+    for m in MODES {
+        let base = image_layer("base", "base", BlendMode::Normal, 0.5, 0.6, [-9.0, 4.0]);
+        let top = image_layer("top", "top", m, 0.9, 0.8, [7.0, -3.0]);
+        out.push(PictureCase {
+            name: format!("transparent-backdrop-{}", mode_name(m)),
+            plan: plan(80, 60, vec![base, top]),
+            rasters: Rasters(BTreeMap::from([
+                ("base".into(), gradient(40, 30, 1)),
+                ("top".into(), gradient(50, 36, 2)),
+            ])),
+            out: Size::new(80, 60),
+            start: Start::Transparent,
+        });
+    }
+    out
+}

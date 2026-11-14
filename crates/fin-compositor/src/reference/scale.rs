@@ -24,7 +24,8 @@ pub fn scale_rgb(src: &SourceFrame, out: Size) -> Vec<[f32; 3]> {
         let v = (y as f64 + 0.5) / h as f64;
         for x in 0..w {
             let u = (x as f64 + 0.5) / w as f64;
-            px.push(img.sample(u, v));
+            let [r, g, b, _] = img.sample(u, v);
+            px.push([r, g, b]);
         }
     }
     px

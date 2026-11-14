@@ -3,16 +3,17 @@
 //! transcendentals, the shared `geometry`, `coverage` and `mips` maths and `fin-media`'s colour
 //! conversion; nothing else is shared with the GPU path.
 //!
-//! The frame is opaque: the accumulation starts black and keeps an implicit alpha of 1, so
-//! each blend is the W3C formula with an opaque backdrop, `cb·(1 − αs) + αs·B(cb, Cs)`, with
-//! the source's straight colour `Cs` (6A sources are opaque pictures) and `αs` its coverage ×
-//! opacity. A transition's incoming layer is mixed with the composite below by
-//! `curve(progress)`: `crossfade` in display-encoded values, `dissolve` in linear light.
+//! The accumulation is premultiplied RGBA (6D Decision 4, [`crate::accum`]): the frame starts
+//! opaque black (a group transparent), each layer composites with the W3C general formula on
+//! its straight colour `Cs` and `αs` = coverage × opacity × the picture's alpha; over the
+//! opaque frame that is 6A's `cb·(1 − αs) + αs·B(cb, Cs)` in 6A's operation order. A
+//! transition's incoming layer is mixed with the composite below by `curve(progress)`:
+//! `crossfade` in display-encoded values, `dissolve` in linear light.
 
-mod blend;
 mod ingest;
 mod layer;
 mod mipchain;
+mod rgba;
 pub mod scale;
 
 use std::convert::Infallible;
@@ -20,13 +21,26 @@ use std::convert::Infallible;
 use fin_core::eval::FramePlan;
 use fin_media::Size;
 
+use crate::accum::Start;
 use crate::output::RenderOutput;
-use crate::source::{SourceProvider, walk};
+use crate::picture::PictureProvider;
+use crate::source::walk;
 
-/// Renders `plan` at `out` (the plan's resolution scaled to `out`).
-pub fn render(plan: &FramePlan, src: &mut dyn SourceProvider, out: Size) -> RenderOutput {
+/// Renders `plan` at `out` (the plan's resolution scaled to `out`) onto the opaque black frame.
+pub fn render(plan: &FramePlan, src: &mut dyn PictureProvider, out: Size) -> RenderOutput {
+    render_with(plan, src, out, Start::OpaqueBlack)
+}
+
+/// Renders `plan` at `out` from `start`. The output is the premultiplied accumulation as 8-bit
+/// RGBA (alpha 255 from the opaque start).
+pub fn render_with(
+    plan: &FramePlan,
+    src: &mut dyn PictureProvider,
+    out: Size,
+    start: Start,
+) -> RenderOutput {
     let (w, h) = (out.width as usize, out.height as usize);
-    let mut acc = vec![[0.0f32; 3]; w * h];
+    let mut acc = vec![start.texel(); w * h];
     let skipped = walk(plan, src, |l, frame| {
         layer::draw(&mut acc, out, plan.resolution, l, frame);
         Ok::<(), Infallible>(())
@@ -41,7 +55,6 @@ pub fn render(plan: &FramePlan, src: &mut dyn SourceProvider, out: Size) -> Rend
         for c in p {
             rgba8.push(to_u8(*c));
         }
-        rgba8.push(255);
     }
     RenderOutput {
         size: out,
