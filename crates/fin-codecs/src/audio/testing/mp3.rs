@@ -56,6 +56,27 @@ pub fn xing(channels: u16, frames: u32, bytes: u32) -> Vec<u8> {
     f
 }
 
+/// A Xing frame declaring `frames` frames with a LAME extension stating `delay` and `padding`.
+pub fn xing_lame(channels: u16, frames: u32, delay: u32, padding: u32) -> Vec<u8> {
+    let bytes = (frames as usize + 1) * FRAME_BYTES;
+    let mut f = xing(channels, frames, bytes as u32);
+    let at = 4 + side_info(channels) + 16;
+    f[at..at + 4].copy_from_slice(b"LAME");
+    // 12 bits each, stored as `delay − 529` and `padding + 529` (symphonia's decoding).
+    let trim = ((delay - 529) << 12) | (padding + 529);
+    f[at + 21..at + 24].copy_from_slice(&trim.to_be_bytes()[1..]);
+    f
+}
+
+/// An ID3v2.3 tag of `body` zero bytes.
+pub fn id3(body: u32) -> Vec<u8> {
+    let size = (0..4).map(|i| ((body >> (21 - 7 * i)) & 0x7F) as u8);
+    let mut t = b"ID3\x03\x00\x00".to_vec();
+    t.extend(size);
+    t.resize(10 + body as usize, 0);
+    t
+}
+
 /// An MP3 file of `frames` silent frames, led by a Xing frame that states the count when `xing`.
 pub fn mp3(channels: u16, frames: u32, xing_tag: bool) -> Vec<u8> {
     let mut out = Vec::new();

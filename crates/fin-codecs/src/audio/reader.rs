@@ -320,7 +320,9 @@ impl AudioReader {
             padding: track.padding.unwrap_or(0),
         };
         // An untagged MP3's length is guessed from its first frames' bitrate: no stated length.
-        let estimated = kind == Kind::Mp3 && !exact;
+        // LAME delay or padding means symphonia read a tag `mp3_exact` missed (past junk).
+        let estimated =
+            kind == Kind::Mp3 && !exact && track.delay.is_none() && track.padding.is_none();
         let (id, mut declared) = (track.id, track.num_frames.filter(|_| !estimated));
         let (packets, trim) = if codec == AudioCodec::Opus {
             // libopus does not trim: the reader cuts the pre-skip and the padding. The last

@@ -473,7 +473,7 @@ fn mp3_xing_length_is_exact() {
 #[test]
 fn mp3_untagged_vbr_decodes_every_frame() {
     // Without a Xing/Info or VBRI frame symphonia guesses the length from the first frames'
-    // bitrate: here a third of the file (a 320 kb/s start) and three times it (a 64 kb/s
+    // bitrate: here 40 % of the file (a 320 kb/s start) and three times it (a 64 kb/s
     // start). Neither guess cuts the audio or is stated as the length.
     for (runs, frames) in [([(320, 20), (64, 60)], 80u64), ([(64, 20), (320, 20)], 40)] {
         let (r, pcm, _) = decode(mp3::vbr(2, &runs)).unwrap();
@@ -488,6 +488,22 @@ fn mp3_untagged_vbr_decodes_every_frame() {
             None,
             "{runs:?}: an estimate is no stated length"
         );
+    }
+}
+
+#[test]
+fn mp3_lame_tag_after_junk_keeps_its_length() {
+    // symphonia re-syncs past junk after the ID3v2 tag and still reads the Xing and LAME tags:
+    // the stated length holds and the encoder padding stays trimmed.
+    for junk in [&[0u8][..], &[0x12, 0x34, 0x56]] {
+        let mut file = mp3::id3(16);
+        file.extend_from_slice(junk);
+        file.extend_from_slice(&mp3::xing_lame(2, 40, 576, 1000));
+        file.extend_from_slice(&mp3::mp3(2, 40, false));
+        let (r, pcm, _) = decode(file).unwrap();
+        let want = 40 * mp3::FRAME_SAMPLES - 576 - 1000;
+        assert_eq!(pcm.len() as u64 / 2, want, "{junk:?}");
+        assert_eq!(r.declared_frames(), Some(want), "{junk:?}");
     }
 }
 
