@@ -76,6 +76,8 @@ jobs:
           "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Build fin-node (finisherd needs it for the fin online tests)
         run: pnpm --filter @finisher/fin-node build
+      - name: Build fin-node with test hooks (the fin online tests and the finisherd suites that drive fakes load test/native)
+        run: pnpm --filter @finisher/fin-node build:test
       - name: Restore the warmed font cache (keyed by the font catalog)
         id: font-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -132,6 +134,9 @@ jobs:
         # only on their OS; with FIN_REQUIRE_PLATFORM_CODECS=0 (the matrix above) a missing OS
         # feature skips its rows with a notice. `--nocapture` keeps those notices in the log.
         run: cargo test --release -p fin-codecs --features testing -- --nocapture
+      - name: Audio codecs (libopus built from source with cc, run by name on all three OSes)
+        # Part of the step above too; named here so a libopus failure shows by its own name.
+        run: cargo test --release -p fin-codecs --features testing --test audio_opus
       - name: Encode golden of this machine class (informational, prints whether SVT-AV1's bytes match and the entry to record)
         # The test asserts only with FIN_ENCODE_GOLDEN=1. A class without an entry in
         # crates/fin-codecs/tests/golden/encode.json (Windows, until one is recorded from this

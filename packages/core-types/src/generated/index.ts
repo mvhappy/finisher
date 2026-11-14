@@ -1086,7 +1086,7 @@ export type Sandbox = "none" | "landlock" | "worker";
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "RenderPhase".
  */
-export type RenderPhase = ("decode" | "composite" | "readback") | "encode";
+export type RenderPhase = ("decode" | "composite" | "readback") | "encode" | "decodeAudio" | "mix" | "encodeAudio";
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ChangeKind".
@@ -4505,6 +4505,8 @@ export interface JobDone {
  * decoded nothing). Kinds (6B-1 Task 19): `media.look`; `media.proxy` (frames encoded, the
  * proxy's size; its encoder is in `render.stats`' `encode` rows); `media.thumbs` (thumbnails or
  * sprites made, from the proxy or the original it decoded); `media.probeDeep` (its first frame).
+ * The audio kinds (6C plan Task 22: `media.pcm`, `media.waveform`, `media.listen`) name the
+ * audio codec they decoded, with `hw` false, `resolution` `sd` and `frames` samples ÷ 1,024.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "JobMedia".
@@ -8368,6 +8370,11 @@ export interface ListenClipped {
  * via the `definition` "ListenJobStats".
  */
 export interface ListenJobStats {
+  /**
+   * The `media` object of the job's `job.done` (6C Task 22): present when diagnostics were on
+   * at the worker; `finisherd` reads it when the job ends and it holds no path or name.
+   */
+  media?: JobMedia;
   /**
    * Assets decoded from their original (no entry, or one that did not verify).
    */

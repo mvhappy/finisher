@@ -107,6 +107,12 @@ pub enum RenderPhase {
     Readback,
     /// An encoder's send and receive calls per frame (6B-1: `media.proxy`).
     Encode,
+    /// Audio decode and resample into the canonical format (6C).
+    DecodeAudio,
+    /// The audio mixer: effects, gains, the master bus (6C).
+    Mix,
+    /// Audio encode (6C: Opus proxies, the export encoders).
+    EncodeAudio,
 }
 
 /// The `media` object of `job.done` `kv` 2: what a media job did. `codec`, `backend` and `hw`
@@ -114,11 +120,13 @@ pub enum RenderPhase {
 /// decoded nothing). Kinds (6B-1 Task 19): `media.look`; `media.proxy` (frames encoded, the
 /// proxy's size; its encoder is in `render.stats`' `encode` rows); `media.thumbs` (thumbnails or
 /// sprites made, from the proxy or the original it decoded); `media.probeDeep` (its first frame).
+/// The audio kinds (6C plan Task 22: `media.pcm`, `media.waveform`, `media.listen`) name the
+/// audio codec they decoded, with `hw` false, `resolution` `sd` and `frames` samples ÷ 1,024.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct JobMedia {
-    // `MEDIA_CODECS`.
-    #[serde(deserialize_with = "names_media::media_codec")]
+    // `MEDIA_CODECS`, or `MEDIA_AUDIO_CODECS` for an audio kind.
+    #[serde(deserialize_with = "names_media::job_media_codec")]
     pub codec: Name,
     // `MEDIA_BACKENDS`.
     #[serde(deserialize_with = "names_media::media_backend")]
