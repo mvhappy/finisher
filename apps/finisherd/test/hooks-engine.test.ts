@@ -135,7 +135,8 @@ describe("order and chain (Decision 4)", () => {
 
   test("context_over_64kib_drops_later_with_notice", async () => {
     const f = fixture();
-    const big = join(f.serverData, "big.json");
+    // Outside server data: a user hook may not name a file there (one file, run as a copy).
+    const big = join(tmp, "big.json");
     writeFileSync(big, `${JSON.stringify({ reply: "context", text: "x".repeat(16_000) })}\n`);
     user(f, [1, 2, 3, 4, 5].map((n) => hook(`c${n}`, "UserPrompt", ["--raw-file", big])));
     const out = await fire(engine(f), "UserPrompt");

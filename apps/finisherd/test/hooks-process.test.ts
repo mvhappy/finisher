@@ -700,23 +700,26 @@ describe("the hook profile under the real launcher (Linux and macOS)", () => {
     mkdirSync(join(f.serverData, "auth"), { recursive: true });
     const key = join(f.serverData, "auth", "local.key");
     writeFileSync(key, "secret\n", { mode: 0o600 });
+    // A project hook (a user hook may not name server data at all: one file, run as a copy).
+    const h = projectHook(f, [fakeSpec("p", ["--read", key])], "p");
     // The control: unconfined, it reads it.
-    expect(seen(await run(userHook(f, ["--read", key]), request(f), deps(f))).read[key]).toBe("ok");
-    expect(seen(await run(userHook(f, ["--read", key]), request(f), launched(f))).read[key]).toMatch(/EACCES|EPERM|ENOENT/);
+    expect(seen(await run(h, request(f), deps(f))).read[key]).toBe("ok");
+    expect(seen(await run(h, request(f), launched(f))).read[key]).toMatch(/EACCES|EPERM|ENOENT/);
   });
 
   test.skipIf(WIN)("hook_writes_only_its_temp", async () => {
     if (!enforced("hook_writes_only_its_temp")) return;
     const f = fixture();
     const elsewhere = join(tmp, "elsewhere.txt");
-    const r = seen(await run(userHook(f, ["--write", "own.txt", "--write", elsewhere, "--write", join(f.serverData, "planted.txt"), "--report", "cwd"]), request(f), launched(f)));
+    const h = projectHook(f, [fakeSpec("p", ["--write", "own.txt", "--write", elsewhere, "--write", join(f.serverData, "planted.txt"), "--report", "cwd"])], "p");
+    const r = seen(await run(h, request(f), launched(f)));
     expect(r.write["own.txt"]).toBe("ok");
     expect(r.write[elsewhere]).toMatch(/EACCES|EPERM|EROFS/);
     expect(r.write[join(f.serverData, "planted.txt")]).toMatch(/EACCES|EPERM|EROFS/);
     expect(existsSync(elsewhere) || existsSync(join(f.serverData, "planted.txt"))).toBe(false);
   });
 
-  test.skipIf(WIN)("hook_file_is_granted_read_only: the script is readable, a sibling outside the project is not", async () => {
+  test.skipIf(WIN)("hook_file_is_granted_read_only: its copy runs and is readable; the original and a sibling are not", async () => {
     if (!enforced("hook_file_is_granted_read_only")) return;
     const f = fixture();
     const outside = join(tmp, "user-hooks");
@@ -724,11 +727,16 @@ describe("the hook profile under the real launcher (Linux and macOS)", () => {
     const script = join(outside, "hook.mjs");
     copyFileSync(FAKE, script);
     writeFileSync(join(outside, "sibling.txt"), "no\n");
-    writeFileSync(join(f.serverData, "settings.json"), JSON.stringify({ hooks: [{ id: "o", event: "PreCommand", run: ["node", script, "--read", script, "--read", join(outside, "sibling.txt"), "--write", script], file: script }] }));
+    // `script` as written is replaced by the copy that runs; the same file spelt otherwise is the original.
+    const original = `${outside}/./hook.mjs`;
+    writeFileSync(join(f.serverData, "settings.json"), JSON.stringify({ hooks: [{ id: "o", event: "PreCommand", run: ["node", script, "--read", script, "--read", original, "--read", join(outside, "sibling.txt"), "--write", original], file: script }] }));
     const r = seen(await run(cmd(f.config.hooks("p1")[0]), request(f), launched(f)));
-    expect(r.read[script]).toBe("ok");
+    const copy = Object.keys(r.read).find((k) => k !== original && k.endsWith(`${posix.sep}hook.mjs`) && k.includes(`${posix.sep}hooks${posix.sep}run${posix.sep}`));
+    expect(copy, JSON.stringify(r.read)).toBeDefined();
+    expect(r.read[copy!]).toBe("ok");
+    expect(r.read[original]).toMatch(/EACCES|EPERM/);
     expect(r.read[join(outside, "sibling.txt")]).toMatch(/EACCES|EPERM/);
-    expect(r.write[script]).toMatch(/EACCES|EPERM|EROFS/);
+    expect(r.write[original]).toMatch(/EACCES|EPERM|EROFS/);
   });
 
   test.skipIf(WIN)("argument_boundaries_survive: under the launcher", async () => {
