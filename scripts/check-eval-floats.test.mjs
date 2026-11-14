@@ -201,3 +201,23 @@ test("the A0 inputs are hashed: testing/signals.rs follows the audio rules, only
   assert.equal(r.code, 1);
   assert.match(r.out, /testing\/signals\.rs:1: calls \.sin\(\)/);
 });
+
+test("captions_render_rules: a fin-captions file and the new compositor stage modules take libm::, not platform floats (6D Task 1)", () => {
+  const r = gate(
+    fixtureRoot({
+      "crates/fin-captions/src/raster.rs": "fn g(x: f32) -> f32 { x.sin() + libm::sinf(x) }\n",
+      "crates/fin-captions/src/ok.rs": "fn p(x: f32) -> f32 { libm::sqrtf(x) }\n",
+      "crates/fin-compositor/src/stages/blur.rs": "fn b(x: f32) -> f32 { x.exp() }\n",
+      "crates/fin-compositor/src/reference/lut.rs": "fn l(x: f32) -> f32 { x.mul_add(x, x) }\n",
+      "crates/fin-compositor/src/accum.rs": "fn a(x: f32) -> f32 { x.powf(2.0) }\n",
+      "crates/fin-compositor/src/group.rs": "fn a(x: f32) -> f32 { x.ln() }\n",
+      "crates/fin-compositor/src/adjust.rs": "fn a(x: f32) -> f32 { x.cos() }\n",
+      "crates/fin-compositor/src/other.rs": "fn a(x: f32) -> f32 { x.cos() }\n",
+    }),
+  );
+  assert.equal(r.code, 1);
+  const lines = r.out.trim().split("\n");
+  assert.equal(lines.length, 6, r.out);
+  assert.match(r.out, /fin-captions\/src\/raster\.rs:1: calls \.sin\(\) \(render floats/);
+  assert.match(r.out, /stages\/blur\.rs:1: calls \.exp\(\)/);
+});
