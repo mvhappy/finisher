@@ -7,7 +7,7 @@
 // event with no hook costs one map lookup and one `stat` per applying configuration file.
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { HookEvent, Principal, Session } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { AuditInput } from "../src/control/audit.ts";
 import type { ProjectTrust } from "../src/agent/rule-store.ts";
 import { HookConfig } from "../src/hooks/config.ts";
+import { stripRoots } from "../src/plugins/scrub.ts";
 import { buildHooks } from "../src/hooks/wiring.ts";
 import { type HookAt, type HookNotice, type HookOutcome, makeHookEngine, type HookEngineDeps, type HookEngineImpl } from "../src/hooks/engine.ts";
 import { AgentServer } from "./support/agent-server.ts";
@@ -502,6 +503,25 @@ describe("the kept index and shutdown (review of Task 4)", () => {
     const crash = f.notices.map((n) => n.notice).find((n) => (n as { hook?: { id?: string } }).hook?.id === "crash") as { hook: { stderr: string; detail: string } };
     expect(crash.hook.stderr).toBe("cannot load <path> now");
     expect(JSON.stringify(f.notices)).not.toContain(f.serverData);
+    // A real crash: Node names the copy in server data as a `file:` URL, in its first line and its stack.
+    writeFileSync(join(f.serverData, "throws.mjs"), 'process.stdin.resume(); process.stdin.on("end", () => { throw new Error("broken"); });\n');
+    user(f, [{ id: "throws", event: "PreCommand", run: ["node", "throws.mjs"], file: "throws.mjs" }]);
+    await fire(engine(f), "PreCommand");
+    const thrown = f.notices.map((n) => n.notice).find((n) => (n as { hook?: { id?: string } }).hook?.id === "throws") as { hook: { stderr: string } };
+    expect(thrown.hook.stderr).toMatch(/broken/);
+    expect(thrown.hook.stderr).toMatch(/<path>/);
+    expect(thrown.hook.stderr).not.toMatch(/file:/);
+    expect(thrown.hook.stderr.toLowerCase()).not.toContain(basename(tmp).toLowerCase());
+  });
+
+  test("strip_roots: a root with a space goes whole, in every form", () => {
+    const mac = "/Users/Jane Doe/Library/Application Support/Finisher";
+    expect(stripRoots(`open ${mac}/hooks/run/01X/.hook/0/h.js failed; at file:///Users/Jane%20Doe/Library/Application%20Support/Finisher/hooks/h.mjs:2:7`, [mac])).toBe("open <path> failed; at <path>");
+    expect(stripRoots(`see /home/other/x and ${tmp}/y`, [])).toBe("see <path> and <path>");
+    if (process.platform === "win32") {
+      const win = "C:\\Users\\Jane Doe\\AppData\\Roaming\\Finisher";
+      expect(stripRoots(`\\\\?\\${win}\\x.mjs is protected; also c:/users/jane doe/appdata/roaming/finisher/y`, [win])).toBe("<path> is protected; also <path>");
+    }
   });
 });
 

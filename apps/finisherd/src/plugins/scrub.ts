@@ -3,15 +3,36 @@
 // data or the registry's folder. Only a person (`human` principal) is told where those are
 // (owner decision, 2026-11-08): everyone else gets the code, fixed words and the details that
 // name no location.
+import { pathToFileURL } from "node:url";
 import type { FinError } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 
-/** An absolute POSIX path of two or more parts, a drive path, a `\\?\` path or a UNC path inside a text. */
-const PATH_LIKE = /(?:^|[\s"'(=:,])(?:\/[\w.@~+-]+(?:\/[\w.@~+-]*)+|[A-Za-z]:[\\/][^\s"']*|\\\\\?\\[^\s"']*|\\\\[\w.$-]+\\[^\s"']*)/;
+/** A `file:` URL, an absolute POSIX path of two or more parts, a drive path, a `\\?\` path or a UNC path inside a text. */
+const PATH_LIKE = /(?:^|[\s"'(=:,])(?:file:\/\/[^\s"']*|\/[\w.@~+-]+(?:\/[\w.@~+-]*)+|[A-Za-z]:[\\/][^\s"']*|\\\\\?\\[^\s"']*|\\\\[\w.$-]+\\[^\s"']*)/;
 /** Detail keys that hold locations whatever their value looks like. */
 const PATH_KEYS = new Set(["path", "dir", "file", "archive", "registryPath", "folder"]);
 
 export const hasPath = (text: string): boolean => PATH_LIKE.test(text);
+
+const escapeRe = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * `text` with each of `roots` (a folder: server data, the home) replaced by `<path>` with what
+ * follows it up to a space or quote, in its native, `\\?\`, `/`-separated and `file:` URL
+ * forms (case-folded on Windows), then `stripPaths`: a root with a space in it (macOS's
+ * `Application Support`, a Windows user name) goes whole, which `stripPaths` alone cannot do.
+ */
+export function stripRoots(text: string, roots: readonly string[]): string {
+  const forms = new Set<string>();
+  for (const r of roots) {
+    if (r.length < 2) continue;
+    const slash = r.replaceAll("\\", "/");
+    for (const f of [r, slash, `\\\\?\\${r}`, `file://${slash.startsWith("/") ? "" : "/"}${slash}`, pathToFileURL(r).href]) forms.add(f);
+  }
+  let out = text;
+  for (const f of [...forms].sort((a, b) => b.length - a.length)) out = out.replace(new RegExp(`${escapeRe(f)}[^\\s"']*`, process.platform === "win32" ? "gi" : "g"), "<path>");
+  return stripPaths(out);
+}
 
 /** `text` with every path-like run replaced by `<path>` (the separator before it is kept). */
 export function stripPaths(text: string): string {
