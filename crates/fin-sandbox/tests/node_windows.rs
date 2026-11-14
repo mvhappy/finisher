@@ -230,11 +230,17 @@ console.log(JSON.stringify({ nul, a, b, c }));
         eprintln!(
             "node_inherit_and_ignore_stdio_still_work: notice: this Windows' NUL device has no ALL APPLICATION PACKAGES write ACE ({dacl:?}), so `stdio: \"ignore\"` fails in every container; checking that it fails with an access error and `inherit` works: {r:?}"
         );
-        assert!(matches!(v["nul"].as_str(), Some("EACCES" | "EPERM")), "{r:?}");
+        assert!(
+            matches!(v["nul"].as_str(), Some("EACCES" | "EPERM")),
+            "{r:?}"
+        );
         assert_eq!(v["b"].as_i64(), Some(9), "{r:?}");
         for k in ["a", "c"] {
             let e = v[k]["error"].as_str().unwrap_or_default();
-            assert!(e.starts_with("EACCES") || e.starts_with("EPERM"), "{k}: {r:?}");
+            assert!(
+                e.starts_with("EACCES") || e.starts_with("EPERM"),
+                "{k}: {r:?}"
+            );
         }
         return;
     }
