@@ -1098,3 +1098,43 @@ fn fit_reset_on_adjustment_and_caption_layers() {
         }
     }
 }
+
+/// Plan 6D Task 4b (Decision 26): `Layer.frameBlend` is skipped at `none`, filled for clips
+/// only (a model `frameBlend` on another kind, which the registry never writes, stays out of
+/// the plan), and a plan without it reads as `none`.
+#[test]
+fn frame_blend_in_plan_for_clips_only() {
+    let mut blend = clip("c2", secs(0), secs(0), secs(4));
+    blend.common.frame_blend = fin_core::FrameBlend::Blend;
+    let mut img = Item::new(
+        "img1",
+        secs(0),
+        secs(4),
+        ItemBody::Image { asset: "a2".into() },
+    );
+    img.common.frame_blend = fin_core::FrameBlend::Blend;
+    let p = project_with(vec![timeline(
+        "tl1",
+        vec![
+            track(
+                "t1",
+                TrackKind::Video,
+                vec![clip("c1", secs(0), secs(0), secs(4))],
+            ),
+            track("t2", TrackKind::Video, vec![blend]),
+            track("t3", TrackKind::Video, vec![img]),
+        ],
+    )]);
+    let plan = eval_frame(&p, "tl1", r("1"), None).unwrap();
+    let json = serde_json::to_value(&plan).unwrap();
+    let layers = json["layers"].as_array().unwrap();
+    assert!(layers[0].get("frameBlend").is_none(), "{}", layers[0]);
+    assert_eq!(layers[1]["frameBlend"], "blend");
+    assert!(layers[2].get("frameBlend").is_none(), "{}", layers[2]);
+    assert_eq!(plan.layers[1].frame_blend, fin_core::FrameBlend::Blend);
+    assert_eq!(plan.layers[2].frame_blend, fin_core::FrameBlend::None);
+    let mut old = layers[1].clone();
+    old.as_object_mut().unwrap().remove("frameBlend");
+    let l: Layer = serde_json::from_value(old).unwrap();
+    assert_eq!(l.frame_blend, fin_core::FrameBlend::None);
+}
