@@ -12,3 +12,4 @@
 - Spikes, evaluations, benchmarks and scratchpads live in `archive/` (git-ignored). Only durable conclusions go into the spec.
 - Evaluation data must be permissively licensed too: no NC or share-alike corpora.
 - Every dependency (a Rust crate or an npm package, new or updated) must be published ≥7 days before it's locked; run `pnpm check:dep-age` (or `check:crate-age` or `check:npm-age` alone) before merging dependency changes.
+- Disk hygiene (a full disk has taken a build host and its agent server down): one `CARGO_TARGET_DIR` per worktree, outside the checkout, shared by tasks that never build at the same time; check `df -h` before a full build and clean first if under 25 GB free; after a branch merges, remove its worktree, its target dir and any `archive/` scratch it made; a cancelled or interrupted run cleans up what it left too.
