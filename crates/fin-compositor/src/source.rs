@@ -34,6 +34,11 @@ pub struct SourceFrame<'a> {
     pub hdr: Option<HdrInfo>,
     pub rotation: Rotation,
     pub pixel_aspect: Rational,
+    /// The size the base box is fitted from when it is not this picture's own
+    /// (`display_size(size, rotation, pixel_aspect)`): a proxy's original's display size, so
+    /// a layer lands where it does from the original under every `fit` (`none` included).
+    /// Sampling (the mip level, texel lookups) still follows `size`.
+    pub display: Option<Size>,
 }
 
 /// Why a layer has no source picture (`CODEC_UNAVAILABLE`, `ORIGINALS_MISSING`, …).
@@ -78,6 +83,9 @@ pub(crate) fn readable(src: &SourceFrame) -> Result<(), Value> {
         return Err(
             json!({ "format": src.format, "reason": "the planes are smaller than the picture" }),
         );
+    }
+    if src.display.is_some_and(|d| d.width == 0 || d.height == 0) {
+        return Err(json!({ "format": src.format, "reason": "the display size is empty" }));
     }
     Ok(())
 }

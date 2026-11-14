@@ -1,11 +1,15 @@
 //! Geometry, coverage and mip levels against hand-computed values (spec §5.1).
 
+mod common;
+
+use fin_compositor::placement::place;
 use fin_compositor::{
-    base_box, coverage, crop_quad, invert, layer_matrix, mip_level, transform_point,
+    Picture, SourceFrame, base_box, coverage, crop_quad, invert, layer_matrix, mip_level,
+    transform_point,
 };
 use fin_core::eval::{PlanCrop, PlanTransform};
-use fin_core::{Fit, Resolution};
-use fin_media::{Rotation, Size};
+use fin_core::{BlendMode, Fit, Resolution};
+use fin_media::{ColourTags, PixelFormat, Rotation, Size};
 
 fn res(width: u32, height: u32) -> Resolution {
     Resolution { width, height }
@@ -247,4 +251,90 @@ fn crop_fractions_of_fitted_box() {
     let q = crop_quad(&PlanTransform::default(), b, frame, &crop).unwrap();
     assert!(close(q[0], [-740.0 + 640.0, 960.0]));
     assert!(close(q[2], [1820.0, 1920.0]));
+}
+
+/// A 90° source coded 1080 × 1920 shows 1920 × 1080, so `cover` in a 1920 × 1080 frame is the
+/// frame exactly (fitted from the display size: the coded size would overflow it vertically),
+/// and the coded picture's corners land rotated: coded (0, 0) at the frame's top-right.
+#[test]
+fn cover_of_a_rotated_source() {
+    let frame = res(1920, 1080);
+    let display = fin_media::display_size(
+        Size::new(1080, 1920),
+        Rotation::R90,
+        fin_core::Rational::from_int(1),
+    );
+    assert_eq!(display, Size::new(1920, 1080));
+    let b = base_box(display, frame, Fit::Cover);
+    assert_eq!((b.x, b.y, b.width, b.height), (0.0, 0.0, 1920.0, 1080.0));
+    let m = layer_matrix(&PlanTransform::default(), b, frame, Rotation::R90);
+    assert!(close(transform_point(&m, [0.0, 0.0]), [1920.0, 0.0]));
+    assert!(close(transform_point(&m, [0.0, 1.0]), [0.0, 0.0]));
+    assert!(close(transform_point(&m, [1.0, 1.0]), [0.0, 1080.0]));
+    assert!(close(transform_point(&m, [1.0, 0.0]), [1920.0, 1080.0]));
+}
+
+/// A decoded frame of `size` (coded) whose display size is `display` (`None`: its own).
+fn frame_of(size: Size, display: Option<Size>) -> SourceFrame<'static> {
+    SourceFrame {
+        format: PixelFormat::I420,
+        size,
+        planes: [&[], &[], &[]],
+        strides: [0, 0, 0],
+        colour: ColourTags::BT709,
+        hdr: None,
+        rotation: Rotation::R0,
+        pixel_aspect: fin_core::Rational::from_int(1),
+        display,
+    }
+}
+
+/// A `1080` proxy of a 3840 × 2160 original decodes at 1920 × 1080 but carries the original's
+/// display size: under every `fit`, and with a crop, it lands exactly where the original does
+/// (`none` at 3840 × 2160 frame pixels, not 1920 × 1080). Only the sampling level follows the
+/// decoded size: one level finer for the half-size picture.
+#[test]
+fn a_proxy_lands_where_its_original_does() {
+    let frame = res(1920, 1080);
+    let out = Size::new(1920, 1080);
+    let uhd = Size::new(3840, 2160);
+    let original = Picture::Yuv(frame_of(uhd, None));
+    let proxy = Picture::Yuv(frame_of(Size::new(1920, 1080), Some(uhd)));
+    assert_eq!(proxy.display(), uhd);
+    assert_eq!(proxy.size(), Size::new(1920, 1080));
+    for fit in [Fit::Contain, Fit::Cover, Fit::None] {
+        for crop in [0.0, 0.25] {
+            let mut l =
+                common::pictures::image_layer("c1", "a1", BlendMode::Normal, 1.0, 0.5, [0.0, 0.0]);
+            l.fit = fit;
+            l.crop.left = crop;
+            let at =
+                |p: &Picture| place(&l, p.size(), p.display(), p.rotation(), frame, out).unwrap();
+            let (a, b) = (at(&original), at(&proxy));
+            assert_eq!(a.quad, b.quad, "{fit:?} crop {crop}");
+            assert_eq!(a.bounds, b.bounds, "{fit:?} crop {crop}");
+            assert!(
+                (a.level - b.level - 1.0).abs() < 1e-9,
+                "{fit:?}: {} {}",
+                a.level,
+                b.level
+            );
+        }
+        if fit == Fit::None {
+            let mut l =
+                common::pictures::image_layer("c1", "a1", BlendMode::Normal, 1.0, 1.0, [0.0, 0.0]);
+            l.fit = fit;
+            let p = place(
+                &l,
+                proxy.size(),
+                proxy.display(),
+                proxy.rotation(),
+                frame,
+                out,
+            )
+            .unwrap();
+            assert!(close(p.quad[0], [-960.0, -540.0]), "{:?}", p.quad);
+            assert!(close(p.quad[2], [2880.0, 1620.0]), "{:?}", p.quad);
+        }
+    }
 }

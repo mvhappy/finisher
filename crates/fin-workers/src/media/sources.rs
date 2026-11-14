@@ -119,7 +119,9 @@ impl<'a> Sources<'a> {
         let f = f.map_err(|e| decode_issue(item, e))?;
         self.first_decode.get_or_insert((video.codec, backend));
         // The proxy is tagged BT.709 SDR (tone mapped when it was made); the original's
-        // rotation and pixel aspect are applied from the entry (not baked into the pixels).
+        // rotation and pixel aspect are applied from the entry (not baked into the pixels),
+        // and its display size is the base box (a smaller proxy lands where the original
+        // does, `fit: none` included).
         let colour = merge(video.colour, f.colour).resolve_defaults(f.size.height);
         Ok(SourceFrame {
             format: f.format,
@@ -130,6 +132,7 @@ impl<'a> Sources<'a> {
             hdr: None,
             rotation: side.rotation,
             pixel_aspect: side.pixel_aspect,
+            display: Some(side.display),
         })
     }
 }
@@ -238,6 +241,7 @@ impl SourceProvider for Sources<'_> {
             hdr: video.hdr,
             rotation: video.rotation,
             pixel_aspect: video.pixel_aspect,
+            display: None,
         })
     }
 }

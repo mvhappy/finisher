@@ -56,10 +56,15 @@ impl Picture<'_> {
         }
     }
 
-    /// The size the base box is fitted from (rotation and pixel aspect applied).
+    /// The size the base box is fitted from (rotation and pixel aspect applied): a frame's
+    /// own `display` when it carries one (a proxy: its original's), so every `fit` and crop
+    /// lands the same from a proxy as from the original; [`size`](Self::size) is what is
+    /// sampled.
     pub fn display(&self) -> Size {
         match self {
-            Picture::Yuv(f) => display_size(f.size, f.rotation, f.pixel_aspect),
+            Picture::Yuv(f) => f
+                .display
+                .unwrap_or_else(|| display_size(f.size, f.rotation, f.pixel_aspect)),
             Picture::Rgba(r) => r.display,
         }
     }

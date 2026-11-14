@@ -121,6 +121,7 @@ impl SourceProvider for Converted<'_> {
             hdr,
             rotation,
             pixel_aspect,
+            display: None,
         })
     }
 }
@@ -212,6 +213,7 @@ impl SourceProvider for Fixed {
             hdr: None,
             rotation: Rotation::R0,
             pixel_aspect: Rational::from_int(1),
+            display: None,
         })
     }
 }

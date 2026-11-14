@@ -1069,3 +1069,32 @@ fn fit_absent_hash_unchanged() {
     let l: Layer = serde_json::from_value(old).unwrap();
     assert_eq!(l.fit, fin_core::Fit::Contain);
 }
+
+/// Plan 6D Task 8: an adjustment or caption layer has no picture to fit, so its plan's `fit`
+/// is reset to `contain` (left out of its bytes) as its transform and crop are; clips keep
+/// theirs.
+#[test]
+fn fit_reset_on_adjustment_and_caption_layers() {
+    let mut p = busy();
+    for tl in &mut p.timelines {
+        for t in &mut tl.tracks {
+            for i in &mut t.items {
+                i.common.fit = fin_core::Fit::Cover;
+            }
+        }
+    }
+    let plan = eval_frame(&p, "tl1", secs(4), None).unwrap();
+    let json = serde_json::to_value(&plan).unwrap();
+    let kinds: Vec<ItemKind> = plan.layers.iter().map(|l| l.kind).collect();
+    for kind in [ItemKind::Clip, ItemKind::Adjustment, ItemKind::Caption] {
+        assert!(kinds.contains(&kind), "{kinds:?}");
+    }
+    for (l, j) in plan.layers.iter().zip(json["layers"].as_array().unwrap()) {
+        if matches!(l.kind, ItemKind::Adjustment | ItemKind::Caption) {
+            assert_eq!(l.fit, fin_core::Fit::Contain, "{}", l.item);
+            assert!(j.get("fit").is_none(), "{j}");
+        } else if l.kind == ItemKind::Clip {
+            assert_eq!(l.fit, fin_core::Fit::Cover, "{}", l.item);
+        }
+    }
+}

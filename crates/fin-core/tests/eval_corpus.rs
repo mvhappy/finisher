@@ -462,18 +462,43 @@ fn digest<'a>(rows: impl Iterator<Item = &'a Entry>, cases: &BTreeSet<String>) -
 /// caption plan: those plans hold no caption, so their bytes must not move.
 const NON_CAPTION_DIGEST: &str = "d16d638f2fb93e2854e211b5bed4ce230a5feed4a1ab68492e4a35df9501ff04";
 
+/// The cases [`NON_CAPTION_DIGEST`] covers: every case without captions when it was taken.
+/// Cases added since are pinned by `corpus_plans_match_expected` and left out of it.
+const NON_CAPTION_CASES: [&str; 19] = [
+    "01-bezier-transform",
+    "02-bezier-crop-opacity",
+    "03-bezier-mask",
+    "04-bezier-color-adjust",
+    "05-bezier-lut-blur",
+    "06-graphic-slots",
+    "07-colour-keyframes",
+    "08-audio-params-keyed",
+    "09-transition-linear",
+    "10-transition-equal-power",
+    "11-speed-half",
+    "12-speed-three-halves",
+    "13-speed-ntsc",
+    "14-nested-two-deep",
+    "15-adjustment-layer",
+    "16-blend-stack",
+    "18-audio-fades-crossfades",
+    "19-audio-mute-solo-nested",
+    "21-audio-effects",
+];
+
 /// Plan 6D Task 7: caption paint and animation change caption plans only. The non-caption
 /// cases' rows, both committed and computed, digest to what they were before the change.
 #[test]
 fn non_caption_plans_unchanged() {
-    let plain: BTreeSet<String> = cases()
-        .into_iter()
-        // 23-fit is newer than the digest (plan 6D Task 8): its rows are pinned by
-        // `corpus_plans_match_expected`.
-        .filter(|(id, _, p)| !has_captions(p) && id != "23-fit")
-        .map(|(id, ..)| id)
-        .collect();
-    assert!(plain.len() >= 15, "{plain:?}");
+    let all = cases();
+    let plain: BTreeSet<String> = NON_CAPTION_CASES.iter().map(|&c| c.to_owned()).collect();
+    for id in &plain {
+        let (.., p) = all
+            .iter()
+            .find(|(case, ..)| case == id)
+            .unwrap_or_else(|| panic!("{id}: a pinned case is gone"));
+        assert!(!has_captions(p), "{id}: a pinned case grew captions");
+    }
     let expected: Vec<Entry> = serde_json::from_str(
         &std::fs::read_to_string(Path::new(DIR).join("expected.json")).unwrap(),
     )

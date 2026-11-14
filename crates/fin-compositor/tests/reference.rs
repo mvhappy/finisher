@@ -329,6 +329,7 @@ impl SourceProvider for Fixed {
             hdr: None,
             rotation: Rotation::R0,
             pixel_aspect: Rational::from_int(1),
+            display: None,
         })
     }
 }
@@ -728,18 +729,29 @@ fn fit_cover_reference_t0() {
     let cover = render_case(&picture_case("fit-cover"));
     assert!(cover.skipped.is_empty(), "{:?}", cover.skipped);
     assert!(cover.rgba8.chunks(4).all(|p| p[3] == 255), "bars left");
-    // Red grows with the source column: the left edge shows column ~ 6.75 of 48 (a quarter of
-    // the overflow is cropped each side), so it is neither the picture's first nor last.
+    // Red grows with the source column. 48 × 36 covering 36 × 64 scales by 64 / 36 = 1.778 to
+    // 85.33 wide at x = −24.67, so the frame's left edge shows source column ≈ 13.9 and its
+    // right edge ≈ 34.1: the overflow is cropped, neither the picture's first nor last column.
     let red = |x: usize, y: usize| cover.rgba8[(y * 36 + x) * 4];
-    assert!(
-        red(0, 32) > 20 && red(35, 32) < 235,
-        "{} {}",
-        red(0, 32),
-        red(35, 32)
-    );
-    assert!(red(0, 32) < red(35, 32));
-    // Contain would leave bars: its top row is transparent.
+    let (width, left) = (48.0 * 64.0 / 36.0, (36.0 - 48.0 * 64.0 / 36.0) / 2.0);
+    // The ramp's red at a texel-space column (centres at k + ½), bilinear between columns.
+    let ramp = |c: f64| {
+        let k = (c - 0.5).floor().clamp(0.0, 46.0);
+        let f = (c - 0.5 - k).clamp(0.0, 1.0);
+        let v = |i: f64| f64::from(i as u32 * 255 / 47);
+        v(k) * (1.0 - f) + v(k + 1.0) * f
+    };
+    for x in [0, 35] {
+        let column = (x as f64 + 0.5 - left) / width * 48.0;
+        let want = ramp(column);
+        let got = f64::from(red(x, 32));
+        assert!(
+            (got - want).abs() <= 2.0,
+            "x = {x}: red {got}, want {want:.1}"
+        );
+    }
     let none = render_case(&picture_case("fit-none"));
+    // Unscaled, the 36-row picture leaves bars: the top row is transparent.
     let at = |x: usize, y: usize| &none.rgba8[(y * 36 + x) * 4..][..4];
     assert_eq!(at(0, 0)[3], 0, "above the 36-row picture");
     assert_eq!(at(0, 32)[3], 255);

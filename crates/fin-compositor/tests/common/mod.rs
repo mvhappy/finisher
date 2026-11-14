@@ -123,6 +123,7 @@ impl SourceProvider for Patterns<'_> {
             hdr: spec.hdr,
             rotation: spec.rotation,
             pixel_aspect: Rational::from_int(1),
+            display: None,
         })
     }
 }

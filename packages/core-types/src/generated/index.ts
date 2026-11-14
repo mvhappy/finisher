@@ -7058,8 +7058,9 @@ export interface SourceRef {
  * A layer's transform, resolved at the plan's time: every field is present (the model's
  * `Transform` leaves defaults out).
  *
- * **The base box** (sub-project 6 spec §5.1, owner question 4: "contain"): a source's display
- * size (after its rotation and pixel aspect) fitted inside the timeline frame and centred.
+ * **The base box** (sub-project 6 spec §5.1): a source's display size (after its rotation and
+ * pixel aspect; a proxy's is its original's) fitted to the timeline frame and centred, by the
+ * layer's `fit` (`contain` by default; `cover`; `none` = 1 display px per frame px).
  * The item is that box with item-normalised coordinates 0…1; its `anchor` point is placed at
  * the frame centre plus `position`, and the item is scaled by `scale` and rotated `rotation`
  * degrees clockwise about it. The defaults leave the base box where it is. `crop` cuts

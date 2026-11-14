@@ -610,9 +610,13 @@ fn multi_size_passes_within_t1() {
 fn fit_cover_within_t1() {
     let Some(gpu) = gpu() else { return };
     let mut c = Compositor::new(&gpu);
-    let failed: Vec<_> = picture_cases()
-        .iter()
+    let cases: Vec<_> = picture_cases()
+        .into_iter()
         .filter(|p| p.name.starts_with("fit-"))
+        .collect();
+    assert_eq!(cases.len(), 2, "fit-cover and fit-none");
+    let failed: Vec<_> = cases
+        .iter()
         .filter_map(|p| picture_t1(&mut c, &gpu, p).map(|m| (p.name.clone(), m)))
         .collect();
     assert!(
