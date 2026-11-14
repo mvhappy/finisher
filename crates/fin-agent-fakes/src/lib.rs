@@ -146,10 +146,17 @@
 //! unknown configuration field `k` ``.
 //!
 //! **Configuration**: the sidecar `<directory of the executable>/fake-codex.json`, `{"script",
-//! "observed", "version"}` (a relative `script` is relative to that directory), or the variables
-//! `FAKE_CODEX_SCRIPT`, `FAKE_CODEX_OBSERVED`, `FAKE_CODEX_VERSION`, which win. TS tests run
-//! `target/debug/fake-codex[.exe]` (built by `cargo build -p fin-agent-fakes`), as for
-//! `fake-claude`. `CODEX_HOME` (else `$HOME/.codex`) is where it keeps threads
+//! "observed", "version", "root"}` (a relative `script` or `root` is relative to that
+//! directory), or the variables `FAKE_CODEX_SCRIPT`, `FAKE_CODEX_OBSERVED`,
+//! `FAKE_CODEX_VERSION`, `FAKE_CODEX_ROOT`, which win. TS tests run
+//! `target/debug/fake-codex[.exe]` (built by `cargo build -p fin-agent-fakes`; under
+//! `CARGO_TARGET_DIR` when set), as for `fake-claude`. **The fixture root** (`codex::fixture`):
+//! a test's own directory; the fake reads discovery files only inside it (the walk up from the
+//! cwd stops there, where the real binary goes on to `/`; a `HOME` outside it is not read), a
+//! `CODEX_HOME` outside it (an unset one giving `~/.codex` included) exits 1; without a root (none
+//! given, or the sidecar out of an enforced sandbox's reach) it reads the workspace but no parent
+//! and no `HOME`, and needs `CODEX_HOME` set. So no test ever sees the real user's home.
+//! `CODEX_HOME` (else `$HOME/.codex`) is where it keeps threads
 //! (`sessions/rollout-<id>.json`, so a resume in a new process finds them), reads `config.toml`
 //! (the `user` layer) and looks for `auth.json`, `skills/`, `hooks.json`, `AGENTS.md`. Unless
 //! `skills.bundled.enabled = false`, it writes the five bundled skills under
@@ -165,8 +172,8 @@
 //! `$CODEX_HOME/config.toml`, `system`; merged table by table, so `-c mcp_servers={}` keeps a
 //! user's server; origins per leaf, a table feature's as `features.F.enabled`),
 //! `configRequirements/read`, `skills/list` (planted `SKILL.md`s under the cwd's and each
-//! parent's `.agents/skills` up to the project root (`project_root_markers`, `.git`),
-//! `$HOME/.agents/skills`, `$CODEX_HOME/skills`, then the bundled `system` ones), `hooks/list`
+//! parent's `.agents/skills` up to the project root (`project_root_markers`, `.git`) or the
+//! fixture root, `$HOME/.agents/skills`, `$CODEX_HOME/skills`, then the bundled `system` ones), `hooks/list`
 //! (`$CODEX_HOME/hooks.json`, unless the `hooks` feature is off), `plugin/installed`,
 //! `mcpServerStatus/list` (the effective `mcp_servers`; the fake runs none, so an enabled one
 //! failed to start), `app/installed` (empty), `experimentalFeature/list`, `account/read`

@@ -20,23 +20,27 @@ pub const PIN: &str = "0.167.0";
 const FEATURES_TXT: &str = include_str!("../../../../vendor/codex/0.167.0/features.txt");
 const BASE_CONFIG: &str = include_str!("data/config.json");
 
-/// `<directory of the executable>/fake-codex.json`: `{"script", "observed", "version"}`.
+/// `<directory of the executable>/fake-codex.json`: `{"script", "observed", "version", "root"}`
+/// (`root`: the fixture root, `fixture.rs`; relative to that directory).
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Sidecar {
     pub script: Option<String>,
     pub observed: Option<String>,
     pub version: Option<String>,
+    pub root: Option<String>,
 }
 
 pub struct Setup {
     pub script: Option<PathBuf>,
     pub observed: Option<String>,
     pub version: Option<String>,
+    /// The fixture root (`FAKE_CODEX_ROOT`, or the sidecar's `root`).
+    pub root: Option<PathBuf>,
 }
 
-/// Sidecar first, the `FAKE_CODEX_*` variables win over it. A relative script is relative to
-/// the executable's directory.
+/// Sidecar first, the `FAKE_CODEX_*` variables win over it. A relative script or root is
+/// relative to the executable's directory.
 pub fn setup() -> Result<Setup, String> {
     let mut s = Sidecar::default();
     let mut base = PathBuf::new();
@@ -56,6 +60,7 @@ pub fn setup() -> Result<Setup, String> {
         script,
         observed: var("FAKE_CODEX_OBSERVED").or(s.observed),
         version: var("FAKE_CODEX_VERSION").or(s.version),
+        root: var("FAKE_CODEX_ROOT").or(s.root).map(|p| base.join(p)),
     })
 }
 

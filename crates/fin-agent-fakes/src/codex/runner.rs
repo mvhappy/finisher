@@ -18,6 +18,7 @@ use serde_json::{Map, Value, json};
 
 use super::argv;
 use super::config::{self, Effective};
+use super::fixture::Fixture;
 use super::observed::Observed;
 use super::script::{AccountRead, OnInterrupt, Script, Steer};
 use super::threads;
@@ -95,6 +96,8 @@ struct Active {
 
 struct Fake {
     rx: Receiver<Option<String>>,
+    /// Where discovery may read (`fixture.rs`).
+    fixture: Fixture,
     eff: Effective,
     script: Script,
     obs: Observed,
@@ -195,10 +198,24 @@ pub fn main(args: Vec<String>) -> i32 {
         println!("codex-cli {version}");
         return 0;
     }
-    let home = std::env::var_os("CODEX_HOME")
+    // Everything below reads files: only inside the fixture root (`fixture.rs`).
+    let fixture = match Fixture::new(setup.root.as_deref()) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("fake-codex: {e}");
+            return 1;
+        }
+    };
+    let set = std::env::var_os("CODEX_HOME");
+    let home = set
+        .clone()
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".codex")))
         .unwrap_or_else(|| PathBuf::from(".codex"));
+    if let Err(e) = fixture.check_codex_home(&home, set.is_some()) {
+        eprintln!("fake-codex: {e}");
+        return 1;
+    }
     if let Err(e) = config::validate(&argv, &home) {
         eprintln!("Error: {e}");
         return 1;
@@ -235,6 +252,7 @@ pub fn main(args: Vec<String>) -> i32 {
     }
     let mut fake = Fake {
         rx,
+        fixture,
         eff,
         script,
         obs,
