@@ -13,7 +13,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { passEnv } from "../src/env.ts";
 import { toFinError } from "../src/errors.ts";
 import { makeKindRegistry } from "../src/jobs/kinds.ts";
-import { finalName, lookDedupe, lookDestination, MEDIA_MEMORY, mediaLookKind, registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
+import { finalName, lookDedupe, lookDestination, MEDIA_MEMORY, mediaLookKind, mediaWarmOf, registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
 import type { ProjectRegistryShape } from "../src/projects.ts";
 import { closeTestEngines, type TestEngine, testEngine, until } from "./support/jobs.ts";
 import { type LookProject, lookProject, makeAv1Fixture } from "./support/media.ts";
@@ -519,5 +519,14 @@ describe("replay", () => {
     expect(run.status).toBe(0);
     expect(answer.result!.frames.map((f) => f.plan)).toEqual(done.planSamples.map((p) => p.blake3));
     expect(readdirSync(join(jobDir, "out")).sort()).toEqual(["look-0.png", "look-1.png"]);
+  });
+});
+
+describe("a closed project's warm media workers", () => {
+  test("closing_a_project_retires_the_workers_that_may_hold_its_sources: its own and the shared one", () => {
+    const of = mediaWarmOf("01P");
+    // Confined: one warm worker per project and family (`<project>/<key>`); unconfined: one shared worker, key "".
+    expect(["01P/", "01P/x", ""].map(of)).toEqual([true, true, true]);
+    expect(["01Q/", "01PQ/", "x01P/"].map(of)).toEqual([false, false, false]);
   });
 });

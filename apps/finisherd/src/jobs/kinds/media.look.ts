@@ -224,6 +224,18 @@ export function mediaWarmReads(deps: Pick<MediaKindDeps, "projects" | "libraryRo
   });
 }
 
+/**
+ * The warm keys of the `media` family's workers that may hold `projectId`'s sources open, which
+ * a project's close retires (`JobEngine.retireWarm`): its own (a confined worker's key is
+ * `<project>/…`) and the shared unconfined one (key `""`). Without it a warm `media.look` worker
+ * keeps the closed project's proxy files open until it idles out (`WARM_IDLE_S`), and on
+ * Windows the cache cannot move a held entry's folder to its trash, so gc keeps the entry.
+ */
+export const mediaWarmOf =
+  (projectId: string) =>
+  (key: string): boolean =>
+    key === "" || key.startsWith(`${projectId}/`);
+
 /** The `media` family (`fin-workers media`; `--warm` is appended by the engine). */
 export function registerMediaFamily(registry: KindRegistry, deps?: Pick<MediaKindDeps, "projects" | "libraryRoots" | "serverData">): void {
   registry.registerFamily({

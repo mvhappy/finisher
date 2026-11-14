@@ -192,8 +192,15 @@ export async function run() {
     assertEqual(open.evicted, 1, "evicted while the project is open");
     assertEqual(fin(sd, tmp, ["cache", "status"]).entries, before.entries - 1, "entries kept for the open project");
     assertEqual((await socketCall(server, "project.close", { projectId })).closed, true, "project.close");
-    const closed = await consoleRpc(server, "media.cache.gc", { toGiB: 0 });
-    assertEqual(closed.evicted, before.entries - 1, "evicted once the project closed");
+    // The close retires the warm media worker that read the project's proxies (`mediaWarmOf`):
+    // until it is gone it holds them open, and Windows cannot move a held entry to the trash, so
+    // gc evicts what remains a moment later (not after the worker's 60 s idle expiry).
+    let evicted = (await consoleRpc(server, "media.cache.gc", { toGiB: 0 })).evicted;
+    for (const until = Date.now() + 15_000; evicted < before.entries - 1 && Date.now() < until; ) {
+      await new Promise((r) => setTimeout(r, 250));
+      evicted += (await consoleRpc(server, "media.cache.gc", { toGiB: 0 })).evicted;
+    }
+    assertEqual(evicted, before.entries - 1, "evicted once the project closed");
     assertEqual(fin(sd, tmp, ["cache", "status"]).entries, 0, "an empty cache");
 
     step(9, "the journal: media.capabilities and job.done of the proxy and thumbs jobs");
