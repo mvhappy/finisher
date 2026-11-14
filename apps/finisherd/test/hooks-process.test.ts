@@ -21,6 +21,7 @@ import { type ConfiguredHook, HookConfig, programOf } from "../src/hooks/config.
 import { type HookProcessDeps, type HookRun, HookSlots, isCommandHook, type ResolvedHook, runCommandHook } from "../src/hooks/process.ts";
 import type { AclBroker } from "../src/sandbox/broker.ts";
 import { probeLauncher, type SandboxStatus } from "../src/sandbox/status.ts";
+import { expectWindowsHookEnv, WINDOWS_HOOK_ENV } from "./support/hook-env.ts";
 
 const FAKE = join(import.meta.dirname, "fixtures", "hooks", "fake-hook.mjs");
 const WIN = process.platform === "win32";
@@ -239,13 +240,13 @@ describe("the process (Decision 9)", () => {
     process.env.FIN_CREDENTIAL = join(f.serverData, "auth", "local.key");
     try {
       const env = seen(await run(userHook(f, ["--report", "env", "--report", "cwd"]), request(f), deps(f))).env as Record<string, string>;
-      const names = Object.keys(env).filter((k) => !(WIN && /^(SystemRoot|SYSTEMROOT)$/.test(k)));
-      expect(names.sort()).toEqual(["FIN_HOOK_EVENT", "HOME", "LANG", "PATH", "TEMP", "TMP", "TMPDIR"]);
+      expect(Object.keys(env).sort()).toEqual(["FIN_HOOK_EVENT", "HOME", "LANG", "PATH", "TEMP", "TMP", "TMPDIR", ...(WIN ? WINDOWS_HOOK_ENV : [])].sort());
       expect(env.FIN_HOOK_EVENT).toBe("PreCommand");
       expect(env.LANG).toBe("C.UTF-8");
       expect(new Set([env.TMPDIR, env.TEMP, env.TMP, env.HOME]).size).toBe(1);
       expect(dirname(env.TMPDIR!)).toBe(join(f.serverData, "hooks", "run"));
       expect(JSON.stringify(env)).not.toMatch(/s3cret|local\.key/);
+      if (WIN) expectWindowsHookEnv(env);
     } finally {
       delete process.env.SECRET_X;
       delete process.env.FIN_CREDENTIAL;

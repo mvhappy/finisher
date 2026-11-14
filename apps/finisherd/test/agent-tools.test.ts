@@ -3,7 +3,7 @@
 // when it is built, and the workspace file tools.
 import { existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, closeSync, realpathSync, rmSync, symlinkSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { FinIndex, pathValues, runFinTool, type SessionEnv, STDOUT_MAX } from "../src/agent/builtin/fin-tool.ts";
@@ -424,8 +424,23 @@ describe("workspace tools", () => {
     expect(await workspaceTool("workspace_write", { path: "notes/a.md", content: "one" }, ws)).toEqual({ ok: true, output: { path: "notes/a.md", size: 3, mode: "create" } });
     expect(await code(workspaceTool("workspace_write", { path: "notes/a.md", content: "two" }, ws))).toBe("ALREADY_EXISTS");
     if (process.platform === "win32") {
-      // Windows cannot rename over a file another handle holds open (MoveFileEx), so the
-      // reader's view below is POSIX only; the replace itself is the same.
+      // Windows cannot rename over a file another handle holds open (MoveFileEx): the write is
+      // refused as a conflict to retry, naming only the workspace path, and leaves no temp file.
+      const fd = openSync(join(ws, "notes", "a.md"), "r");
+      try {
+        const e = await workspaceTool("workspace_write", { path: "notes/a.md", content: "replaced", mode: "overwrite" }, ws).then(
+          () => undefined,
+          (x: unknown) => x as FinError,
+        );
+        expect(e).toBeDefined();
+        expect({ code: e!.code, details: e!.details }).toEqual({ code: "CONFLICT", details: { reason: "fileInUse", path: "notes/a.md" } });
+        expect(e!.fix).toBeDefined();
+        // No host path: the test's own (unique) temp folder name appears nowhere.
+        expect(JSON.stringify([e!.message, e!.details, e!.fix]).toLowerCase()).not.toContain(basename(tmp).toLowerCase());
+        expect(readdirSync(join(ws, "notes"))).toEqual(["a.md"]);
+      } finally {
+        closeSync(fd);
+      }
       await workspaceTool("workspace_write", { path: "notes/a.md", content: "replaced", mode: "overwrite" }, ws);
     } else {
       // A reader holding the old file still reads the old bytes: the new file replaced it whole.
