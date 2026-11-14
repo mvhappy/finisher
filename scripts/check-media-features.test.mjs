@@ -52,6 +52,25 @@ test("unknown_simd_refused: any other SIMD feature, and known ones in a crate th
   assert.equal(check({ "fin-compositor": comp }).length, 1);
 });
 
+test("exact_simd_known_under_fin_graphics: simd-adler32, base64 simd-unsafe, bytemuck aarch64_simd", () => {
+  const rows = [
+    ["miniz_oxide", "simd-adler32"],
+    ["base64", "simd-unsafe"],
+    ["bytemuck", "aarch64_simd"],
+  ];
+  for (const [pkg, f] of rows) {
+    const row = `${pkg} feature "${f}"`;
+    // with the common `miniz_oxide/simd` beside it: the root's list must not drop the common one
+    const graphics = tree([0, "fin-graphics v0.0.0 (/w)"], [1, row], [1, 'miniz_oxide feature "simd"']);
+    assert.deepEqual(check({ "fin-graphics": graphics }), [], pkg);
+    // known only where it is pulled in: the other roots still refuse it
+    for (const other of ["fin-captions", "fin-compositor"])
+      assert.deepEqual(check({ [other]: tree([0, `${other} v0.0.0 (/w)`], [1, row]) }), [
+        `MEDIA_FEATURE: ${row} is in the closure of ${other} (an unlisted SIMD feature: its output can differ per architecture; list it as known or drop it)`,
+      ], `${pkg} under ${other}`);
+  }
+});
+
 test("a crate without the roots, or whose closure holds no media features, passes vacuously", () => {
   assert.deepEqual(check({}), []);
   assert.deepEqual(check({ "fin-captions": tree([0, "fin-captions v0.0.0 (/w)"], [1, "libm v0.2.16"]) }), []);
