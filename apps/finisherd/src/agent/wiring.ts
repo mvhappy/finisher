@@ -60,6 +60,7 @@ import { RuleStore } from "./rule-store.ts";
 import type { AclBroker } from "../sandbox/broker.ts";
 import { BROKERED_SHELL_TEST_ENV, ClaudeCodeAdapter } from "./claude/adapter.ts";
 import { claudeProviderInfo } from "./claude/detect.ts";
+import { CodexAdapter } from "./codex/adapter.ts";
 import { codexProviderInfo } from "./codex/detect.ts";
 import { type CodexAccess, CodexModelCache, codexAccess, withCodexPricing } from "./codex/models.ts";
 import { remainingIn } from "./claude/usage.ts";
@@ -337,6 +338,8 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     // (detected and `agents.claudeCode.enabled`), and each open checks the setting again.
     const claude = claudeWiring(() => Effect.runPromise(claudeInfo()), serverData);
     adapters.set("claudeCode", ClaudeCodeAdapter({ sandbox: sandboxDeps, sessions: core.store, nodes: (id) => allNodes(core.store, id), models: claude.cache, ids: core.ids, remaining: remainingIn(() => core.store.ledger()), chargePlanMoney: () => claudeCodeSettings(serverData).chargePlanMoney === true, ...(fakeAllowed() && process.env[BROKERED_SHELL_TEST_ENV] === "1" ? { brokeredShell: true } : {}), ...(settings.retentionDays === undefined ? {} : { retentionDays: settings.retentionDays }), log: (m, x) => log(`${m} ${JSON.stringify(x)}`) }));
+    // Codex (plan 7E Task 10): the same, on `agents.codex.enabled`; its instances feed `codex.cache`.
+    adapters.set("codex", CodexAdapter({ sandbox: sandboxDeps, sessions: core.store, nodes: (id) => allNodes(core.store, id), models: codex.cache, ids: core.ids, remaining: remainingIn(() => core.store.ledger()), log: (m, x) => log(`${m} ${JSON.stringify(x)}`) }));
     const rolePrompt = (role: string) => (roles.get(role) ?? roles.get("editor"))!.prompt.text;
     const builtinEnv = builtinEnvironment({ finPath, server: d.endpoint, projectDirOf: d.registry.dirOf, rolePrompt });
     const environment: SessionEnvironment = {
@@ -359,7 +362,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
       localModels: (e) => listLocalModels(e.baseUrl, d.options?.fetch),
       // Claude Code plans only when detected and enabled, read at each plan.
       claude: claude.planning,
-      // Codex likewise (its adapter registers with Task 10: until then `HARNESS_UNKNOWN`).
+      // Codex likewise.
       codex: codex.planning,
       // Best effort: the cached listing stands when OpenRouter cannot be reached.
       // One fetch at a time, and none for 15 minutes after a failure (`OpenRouterPrices`).
