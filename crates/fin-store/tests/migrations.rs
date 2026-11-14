@@ -827,7 +827,7 @@ fn db_version_only_migration() {
 }
 
 /// A fresh database set back to version `from` (header and `meta`) opens at version 9, with
-/// its tables and rows as they were and a `pre-migrate-<from>-8-` backup.
+/// its tables and rows as they were and a `pre-migrate-<from>-9-` backup.
 fn bump_only_from(from: u32) {
     let (_tmp, data, dir, db) = fresh();
     {

@@ -998,3 +998,55 @@ fn upgrade_identity_step_v6() {
         assert_eq!(got[key], want[key], "{key}");
     }
 }
+
+/// A schema-6 record cannot hold what only schema 7 has: an `asset.add` of kind `matte`, a
+/// `param.set` or `keyframe.*` of the `fit` path, a `style.set` of `animation` or a `style.add`
+/// that sets it, each `INVALID_FORMAT` (damage or a mislabelled record, never a v6 writer's),
+/// while the same op kinds of v6 paths, and an effect param named `fit`, come through.
+#[test]
+fn upcast_v6_record_refuses_v7_shapes() {
+    for at in ["/intent/ops", "/resolved", "/inverse"] {
+        let v6 = |op: Value| -> Value {
+            let mut r = v1_record(vec![], vec![], vec![], json!({}));
+            r["schemaVersion"] = json!(6);
+            r["intent"]["schemaVersion"] = json!(6);
+            *r.pointer_mut(at).unwrap() = json!([op]);
+            r
+        };
+        let key = |op: &str, path: &str| {
+            json!({ "op": op, "item": "c1", "path": path, "key": "kf1", "at": "1",
+                    "value": 0.5, "interp": { "type": "linear" } })
+        };
+        let v7 = [
+            json!({ "op": "asset.add", "id": "$m", "kind": "matte", "path": "m.mp4",
+                    "fingerprint": "fp", "duration": "1",
+                    "video": { "width": 1920, "height": 1080, "rate": "30" } }),
+            json!({ "op": "param.set", "item": "c1", "path": "fit", "value": "cover" }),
+            key("keyframe.set", "fit"),
+            key("keyframe.remove", "fit"),
+            key("keyframe.restore", "fit"),
+            json!({ "op": "style.set", "style": "st1", "path": "animation", "value": "pop" }),
+            json!({ "op": "style.add", "id": "$s", "name": "S", "set": { "animation": "pop" } }),
+        ];
+        for op in v7 {
+            let e = fin_core::upcast_record(v6(op.clone())).unwrap_err();
+            assert_eq!(
+                (e.code.as_str(), &e.details["schemaVersion"]),
+                ("INVALID_FORMAT", &json!(6)),
+                "{at} {op}"
+            );
+        }
+        let v6_ops = [
+            json!({ "op": "asset.add", "id": "$a", "kind": "media", "path": "a.mov",
+                    "fingerprint": "fp", "duration": "1",
+                    "video": { "width": 1920, "height": 1080, "rate": "30" } }),
+            json!({ "op": "param.set", "item": "c1", "path": "effects.fx1.fit", "value": 1.0 }),
+            key("keyframe.set", "opacity"),
+            json!({ "op": "style.set", "style": "st1", "path": "color", "value": "#ff0000" }),
+            json!({ "op": "style.add", "id": "$s", "name": "S", "set": { "color": "#ff0000" } }),
+        ];
+        for op in v6_ops {
+            assert!(fin_core::upcast_record(v6(op.clone())).is_ok(), "{at} {op}");
+        }
+    }
+}

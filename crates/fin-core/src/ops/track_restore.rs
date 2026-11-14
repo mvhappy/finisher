@@ -16,7 +16,7 @@ use crate::model::{Project, Track};
 use crate::ops::track_add::{check_index, timeline_index};
 use crate::ops::track_remove::TrackRemove;
 use crate::ops::util::contents::{
-    put_back_track, record_track, returning_track, track_ids, track_refs_mut,
+    put_back_track, record_track, returning_track, track_ids, track_refs_mut, use_item_refs,
 };
 use crate::ops::util::{OpDiff, wrong_op};
 use crate::ops::{Bindings, Op};
@@ -63,7 +63,7 @@ pub(crate) fn apply(
 }
 
 /// Creates the track (its items and transitions come from the diff), on its timeline, using
-/// the assets its items show.
+/// every asset its items name (`use_item_refs`).
 pub(crate) fn footprint(op: &Op, op_diff: &Diff) -> Footprint {
     let Op::TrackRestore(r) = op else {
         return Footprint::on(None, op_diff);
@@ -75,10 +75,8 @@ pub(crate) fn footprint(op: &Op, op_diff: &Diff) -> Footprint {
     f.uses.push(r.timeline.clone());
     // Its index is carried to the head by its neighbours (`rebase::places`).
     f.uses.push(crate::ops::util::lists::tracks(&r.timeline));
-    for a in r.track.items.iter().filter_map(|i| i.asset()) {
-        if !f.uses.iter().any(|u| u == a) {
-            f.uses.push(a.to_string());
-        }
+    for i in &r.track.items {
+        use_item_refs(&mut f, i);
     }
     f
 }
