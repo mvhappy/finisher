@@ -1,6 +1,6 @@
 //! `fin asset add|move|remove|reprobe`: for `add` the server probes the file (any asset kind:
-//! media, image, SVG, dotLottie template, font or LUT), then the probe result is committed as
-//! `asset.add` of that kind; `move` files an asset in a bin (or at the top level), `remove`
+//! media, image, SVG, dotLottie template, font or LUT; with `--matte` a video file as a `matte`,
+//! schema 7), then the probe result is committed as `asset.add` of that kind; `move` files an asset in a bin (or at the top level), `remove`
 //! takes an unused one off the project (`ASSET_IN_USE` lists its users); `reprobe` has the
 //! server probe a media asset's unchanged file again and commit `asset.reprobe` (schema 5:
 //! display size, rotation, pixel aspect), with `--deep` after a decode-level probe.
@@ -79,7 +79,7 @@ pub fn plan_edit(b: &mut Builder<'_>, cmd: &AssetEdit) -> Result<Value, CoreErro
 }
 
 /// Probe a file (video, audio, image, SVG, dotLottie, font or .cube LUT) and add it to the
-/// project as an asset of the kind its bytes show.
+/// project as an asset of the kind its bytes show, or with `--matte` a video file as a matte.
 #[derive(Debug, Clone, Args, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AddArgs {
@@ -87,12 +87,22 @@ pub struct AddArgs {
     /// working directory. The resolved absolute path is echoed and stored.
     #[arg(value_name = "path")]
     pub path: String,
+    /// Add a video file as a `matte` asset (its luma masks an item; audio ignored). A file
+    /// with no video stream is refused.
+    #[arg(long)]
+    #[serde(default)]
+    pub matte: bool,
 }
 
 pub fn plan_add(b: &mut Builder<'_>, a: &AddArgs, placeholder: &str) -> Result<Value, CoreError> {
     // A `batch` line's path is confined like a typed one (agent credentials, 14c).
     crate::agent_paths::check(&a.path, b.project.as_deref())?;
-    let probed = b.backend.probe(&paths::resolve_checked_str(&a.path)?)?;
+    let path = paths::resolve_checked_str(&a.path)?;
+    let probed = if a.matte {
+        b.backend.probe_matte(&path)?
+    } else {
+        b.backend.probe(&path)?
+    };
     let mut resolved = json!({ "path": probed.path, "kind": probed.kind });
     if let Some(d) = probed.duration {
         resolved["duration"] = json!(d);

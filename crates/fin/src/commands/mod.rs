@@ -235,7 +235,11 @@ pub(crate) fn input(step: &Write) -> Value {
         Write::AssetAdd(a) => {
             let path = crate::paths::resolve_str(&a.path);
             let path = std::fs::canonicalize(&path).unwrap_or(path);
-            ("asset.add", json!({ "path": path.display().to_string() }))
+            let mut args = json!({ "path": path.display().to_string() });
+            if a.matte {
+                args["matte"] = json!(true);
+            }
+            ("asset.add", args)
         }
         Write::ClipInsert(a) => ("clip.insert", json!(a)),
         Write::ClipTrim(a) => ("clip.trim", json!(a)),

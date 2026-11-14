@@ -283,6 +283,7 @@ pub static CLI_FLAGS: NameTable = NameTable::new(
         "label",
         "lib",
         "limit",
+        "matte",
         "max-duration",
         "max-side",
         "min-duration",

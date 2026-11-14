@@ -6,6 +6,9 @@
 // - no SIMD feature in the closure of `fin-captions`, `fin-compositor` (the reference) or
 //   `fin-graphics` beyond the known ones: `zune-jpeg/x86|neon` (JPEG) and `tiny-skia/simd`
 //   (SVG) under `fin-graphics`, whose rasters are hashed per architecture, informational only.
+// - no `zeno/std` anywhere in the tree of `fin-workers` (nor `fin-wasm`, when it exists): another
+//   crate of the worker may merge it in, which the per-root tree of `fin-captions` cannot see.
+// Every tree is taken with `--target all`, so target-specific features (aarch64, wasm) show up.
 // A root that does not exist yet is skipped, so the gate passes vacuously until the crates use
 // the features.
 import { spawnSync } from "node:child_process";
@@ -22,8 +25,16 @@ export const ROOTS = {
 };
 /** Known SIMD features every root may hold: zerocopy's `simd` only implements its marker traits
  * for the `core::arch` vector types (wgpu's tree), no code path. */
-const COMMON_KNOWN = { zerocopy: ["simd"] };
-const SIMD = /(^|[-_])(simd|sse\d*|ssse\d*|avx\d*|neon|x86|wasm-simd|portable-simd)([-_]|$)/;
+const COMMON_KNOWN = {
+  zerocopy: ["simd"],
+  // correctly rounded hardware sqrt/rint, already on the existing T0 paths
+  libm: ["arch"],
+  // simd-adler32 checksum: integer and deterministic; png's default pulls it in (Task 13)
+  miniz_oxide: ["simd"],
+};
+/** Packages whose whole tree must hold no `zeno/std` (the SIMD check is only for the roots). */
+const WORKER_PACKAGES = ["fin-workers", "fin-wasm"];
+const SIMD = /(^|[-_])(simd\d*|sse\d*|ssse\d*|avx\w*|neon|x86|asm|fma|arch|portable-simd)([-_]|$)/;
 
 /** package -> set of features named in `cargo tree -e features --prefix depth` text. */
 export function featuresOf(text) {
@@ -43,27 +54,37 @@ export function check(trees) {
     for (const [pkg, features] of [...featuresOf(text)].sort(([a], [b]) => a.localeCompare(b)))
       for (const f of [...features].sort()) {
         const at = `${pkg} feature "${f}" is in the closure of ${root}`;
-        if (root === "fin-captions" && pkg === "zeno" && f === "std")
+        if (pkg === "zeno" && f === "std" && (root === "fin-captions" || WORKER_PACKAGES.includes(root)))
           out.push(`MEDIA_FEATURE: ${at} (zeno/std calls platform float functions; the caption raster is cross-architecture T0, use zeno with libm)`);
-        else if (SIMD.test(f) && !(known[pkg] ?? []).includes(f))
+        else if (!WORKER_PACKAGES.includes(root) && SIMD.test(f) && !(known[pkg] ?? []).includes(f))
           out.push(`MEDIA_FEATURE: ${at} (an unlisted SIMD feature: its output can differ per architecture; list it as known or drop it)`);
       }
   }
   return out;
 }
 
-function tree(root, crate) {
-  const r = spawnSync("cargo", ["tree", "-q", "-e", "normal,build,features", "--prefix", "depth", "-p", crate, "--manifest-path", join(root, "Cargo.toml")], { encoding: "utf8", maxBuffer: 1 << 26 });
-  if (r.error || r.status !== 0) throw new Error(`cargo tree -p ${crate} failed: ${r.stderr ?? r.error?.message}`);
+/** Arguments of the `cargo tree` for `crate` (all targets). */
+export function treeArgs(root, crate) {
+  return ["tree", "-q", "-e", "normal,build,features", "--prefix", "depth", "--target", "all", "-p", crate, "--manifest-path", join(root, "Cargo.toml")];
+}
+
+function cargoTree(args) {
+  const r = spawnSync("cargo", args, { encoding: "utf8", maxBuffer: 1 << 26 });
+  if (r.error || r.status !== 0) throw new Error(`cargo ${args.join(" ")} failed: ${r.stderr ?? r.error?.message}`);
   return r.stdout;
+}
+
+/** crate -> tree text for every root and worker package that exists (`exists(crate)`); `run(args)` gives the text. */
+export function collect(root, run = cargoTree, exists = (crate) => existsSync(join(root, "crates", crate, "Cargo.toml"))) {
+  const trees = {};
+  for (const crate of [...Object.keys(ROOTS), ...WORKER_PACKAGES]) if (exists(crate)) trees[crate] = run(treeArgs(root, crate));
+  return trees;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const root = rootArg();
   try {
-    const trees = {};
-    for (const crate of Object.keys(ROOTS)) if (existsSync(join(root, "crates", crate, "Cargo.toml"))) trees[crate] = tree(root, crate);
-    report(check(trees));
+    report(check(collect(root)));
   } catch (e) {
     report([`MEDIA_FEATURE: ${e.message}`]);
     process.exitCode = 1;

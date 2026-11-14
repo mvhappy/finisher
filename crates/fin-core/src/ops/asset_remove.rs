@@ -1,9 +1,10 @@
 //! `asset.remove`: takes an unused asset off the project (a client op since plan 4C Task 13,
 //! and the inverse of `asset.add`). An asset in use is `ASSET_IN_USE` (structural: nothing may
 //! name a missing asset): by an item showing it (a clip, graphic or image), an item's effect
-//! naming it (a `lut` effect's `asset` param), or a font pin of it (`source: asset`). The
-//! details list them: `items` (and `clips`, as 4B named it) and `pins` (their keys). The diff
-//! records it (`removed`); the inverse is `asset.add` with its literal id and every field.
+//! naming it (a `lut` effect's `asset` param), an item's mask naming it as its matte (schema 7),
+//! or a font pin of it (`source: asset`). The details list them: `items` (and `clips`, as 4B
+//! named it) and `pins` (their keys). The diff records it (`removed`); the inverse is
+//! `asset.add` with its literal id and every field.
 
 use serde_json::json;
 
@@ -16,8 +17,8 @@ use crate::rebase::{Footprint, Touch};
 use crate::time::Rational;
 use crate::tx::{ChangeKind, Diff, EntityKind};
 
-/// Whether `item` uses asset `id`: it shows it, or one of its effects names it (a `lut`
-/// effect's `asset` param, `{"asset": id}`). [`Item::ids`] lists both.
+/// Whether `item` uses asset `id`: it shows it, one of its effects names it (a `lut` effect's
+/// `asset` param, `{"asset": id}`), or its mask's matte is it. [`Item::ids`] lists all three.
 fn uses(item: &Item, id: &str) -> bool {
     item.ids().contains(&id)
 }

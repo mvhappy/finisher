@@ -141,6 +141,32 @@ pub(crate) fn resolve_body(body: &mut ItemBody, bindings: &Bindings) -> Result<(
     Ok(())
 }
 
+/// Resolves the ids a restored item names through `bindings`: its body's, its effects' and
+/// keyframes' asset values, and its mask's matte (schema 7; a free string that names no asset
+/// is kept as it is). Shared by every restore that brings an item back.
+pub(crate) fn resolve_item_refs(item: &mut Item, bindings: &Bindings) -> Result<(), CoreError> {
+    resolve_body(&mut item.body, bindings)?;
+    let common = &mut item.common;
+    let effects = common
+        .effects
+        .iter_mut()
+        .flat_map(|e| e.params.values_mut());
+    let keys = common
+        .keyframes
+        .values_mut()
+        .flatten()
+        .map(|k| &mut k.value);
+    let matte = common.mask.as_mut().map(|m| &mut m.matte);
+    for r in effects
+        .chain(keys)
+        .filter_map(ParamValue::asset_mut)
+        .chain(matte)
+    {
+        *r = bindings.resolve(r)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn validate(
     project: &Project,
     op: &Op,

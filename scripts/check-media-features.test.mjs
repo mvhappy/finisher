@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { check, featuresOf } from "./check-media-features.mjs";
+import { check, collect, featuresOf, treeArgs } from "./check-media-features.mjs";
 
 /** `cargo tree -e features --prefix depth` text from [depth, line] pairs. */
 const tree = (...rows) => rows.map(([d, l]) => `${d}${l}`).join("\n") + "\n";
@@ -41,9 +41,9 @@ test("known_simd_allowed: zune-jpeg x86/neon and tiny-skia simd under fin-graphi
 });
 
 test("unknown_simd_refused: any other SIMD feature, and known ones in a crate that may use none", () => {
-  const graphics = tree([0, "fin-graphics v0.0.0 (/w)"], [1, 'miniz_oxide feature "simd"'], [1, 'png feature "avx2"'], [1, 'zune-jpeg feature "x86"']);
+  const graphics = tree([0, "fin-graphics v0.0.0 (/w)"], [1, 'flate2 feature "simd128"'], [1, 'png feature "avx2"'], [1, 'zune-jpeg feature "x86"']);
   assert.deepEqual(check({ "fin-graphics": graphics }), [
-    'MEDIA_FEATURE: miniz_oxide feature "simd" is in the closure of fin-graphics (an unlisted SIMD feature: its output can differ per architecture; list it as known or drop it)',
+    'MEDIA_FEATURE: flate2 feature "simd128" is in the closure of fin-graphics (an unlisted SIMD feature: its output can differ per architecture; list it as known or drop it)',
     'MEDIA_FEATURE: png feature "avx2" is in the closure of fin-graphics (an unlisted SIMD feature: its output can differ per architecture; list it as known or drop it)',
   ]);
   const captions = tree([0, "fin-captions v0.0.0 (/w)"], [1, 'zune-jpeg feature "x86"']);
@@ -55,4 +55,39 @@ test("unknown_simd_refused: any other SIMD feature, and known ones in a crate th
 test("a crate without the roots, or whose closure holds no media features, passes vacuously", () => {
   assert.deepEqual(check({}), []);
   assert.deepEqual(check({ "fin-captions": tree([0, "fin-captions v0.0.0 (/w)"], [1, "libm v0.2.16"]) }), []);
+});
+
+test("zeno_std_refused_in_worker_tree: zeno/std merged in elsewhere in fin-workers", () => {
+  const workers = tree([0, "fin-workers v0.0.0 (/w)"], [1, 'zeno feature "std"'], [1, 'tiny-skia feature "simd"']);
+  assert.deepEqual(check({ "fin-workers": workers }), [
+    'MEDIA_FEATURE: zeno feature "std" is in the closure of fin-workers (zeno/std calls platform float functions; the caption raster is cross-architecture T0, use zeno with libm)',
+  ]);
+  assert.deepEqual(check({ "fin-workers": tree([0, "fin-workers v0.0.0 (/w)"], [1, 'zeno feature "libm"']) }), []);
+});
+
+test("extended SIMD names are refused unless known", () => {
+  for (const f of ["simd128", "avx512f", "asm", "fma", "arch", "portable-simd"])
+    assert.equal(check({ "fin-graphics": tree([0, "fin-graphics v0.0.0 (/w)"], [1, `foo feature "${f}"`]) }).length, 1, f);
+  const known = tree([0, "fin-graphics v0.0.0 (/w)"], [1, 'libm feature "arch"'], [1, 'miniz_oxide feature "simd"']);
+  assert.deepEqual(check({ "fin-graphics": known }), []);
+});
+
+test("tree_args: every cargo tree covers all targets and names the package", () => {
+  const args = treeArgs("/r", "fin-workers");
+  assert.deepEqual(args.slice(0, 2), ["tree", "-q"]);
+  assert.equal(args[args.indexOf("--target") + 1], "all");
+  assert.equal(args[args.indexOf("-p") + 1], "fin-workers");
+  assert.equal(args[args.indexOf("-e") + 1], "normal,build,features");
+});
+
+test("collect: runs the tree per existing root and worker package, skipping a missing one", () => {
+  const calls = [];
+  const run = (args) => (calls.push(args), "out:" + args[args.indexOf("-p") + 1]);
+  const present = new Set(["fin-captions", "fin-graphics", "fin-workers"]);
+  const trees = collect("/r", run, (crate) => present.has(crate));
+  assert.deepEqual(Object.keys(trees).sort(), ["fin-captions", "fin-graphics", "fin-workers"]);
+  assert.equal(trees["fin-workers"], "out:fin-workers");
+  assert.equal(calls.length, 3);
+  assert.ok(calls.every((a) => a.includes("--target") && a[a.indexOf("--target") + 1] === "all"));
+  assert.ok(!calls.some((a) => a.includes("fin-wasm")));
 });

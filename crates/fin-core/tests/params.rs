@@ -468,11 +468,11 @@ fn range_errors_carry_details_and_fix_text() {
     assert_eq!(e.message, "a clip item has no parameter opacty");
     assert_eq!(
         e.details["alternatives"],
-        json!(["opacity", "speed", "crop.top"])
+        json!(["opacity", "fit", "speed"])
     );
     assert_eq!(
         e.fix.as_deref(),
-        Some("use one of: opacity, speed, crop.top (fin schema param lists every path)")
+        Some("use one of: opacity, fit, speed (fin schema param lists every path)")
     );
     let e = err(&p, set("g1", "speed", text("2")));
     assert_eq!(e.code, "PARAM_UNKNOWN");
