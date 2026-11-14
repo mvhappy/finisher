@@ -15,8 +15,8 @@
 use std::path::{Component, Path, PathBuf};
 
 pub struct Fixture {
-    /// The root as given, and resolved (links, `/private/var`, `\\?\`, 8.3 names).
-    root: Option<(PathBuf, PathBuf)>,
+    /// The root as given, and resolved (links, `/private/var`, `\\?\`, 8.3 names) when it can be.
+    root: Option<(PathBuf, Option<PathBuf>)>,
 }
 
 /// `p` resolved through its nearest existing ancestor (the rest appended as written).
@@ -55,18 +55,26 @@ impl Fixture {
                 root.display()
             ));
         }
-        let resolved = resolve(root).unwrap_or_else(|| root.to_path_buf());
+        let resolved = std::fs::canonicalize(root).ok();
         Ok(Fixture {
             root: Some((root.to_path_buf(), resolved)),
         })
     }
 
-    /// Whether `p` is the root or under it (never without a root).
+    /// Whether `p` is the root or under it (never without a root). With the root resolved, `p`
+    /// is judged by where it resolves to (a link under the root that leads out of it is out);
+    /// with the root out of reach, as written.
     fn inside(&self, p: &Path) -> bool {
         let Some((given, resolved)) = &self.root else {
             return false;
         };
-        plain(p) && (p.starts_with(given) || resolve(p).is_some_and(|r| r.starts_with(resolved)))
+        if !plain(p) {
+            return false;
+        }
+        match (resolved, resolve(p)) {
+            (Some(root), Some(r)) => r.starts_with(root),
+            _ => p.starts_with(given),
+        }
     }
 
     /// Whether the walk up from `cwd` reads `dir` (`cwd` or one of its parents).

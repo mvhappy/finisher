@@ -242,11 +242,26 @@ export function openHostSandbox(purpose: "detect" | "probe", harness: Harness, d
  * caller's first listener comes after its own async steps: a CLI that exits at once (Claude
  * Code on an unknown `--resume`) could be gone by then, its lines with it (the lost transcript
  * read as an exit, on a loaded server). Piped here, in the spawn's own turn, nothing is lost.
+ * While the child runs the pipe's backpressure holds it; once it has exited (its group is
+ * killed then, so what is left is bounded) the rest is taken in whole, so a child nobody reads
+ * still reaches its end and its pipe closes. Each side's early close tears the other down (by
+ * hand, not `pipeline`: its premature-close error would reach readers with no error listener).
  */
 function keepOutput(child: SandboxedChild): SandboxedChild {
   const keep = (from: Readable) => {
     const to = new PassThrough();
     from.on("error", (e) => to.destroy(e));
+    from.once("close", () => {
+      if (!from.readableEnded) to.destroy();
+    });
+    to.once("close", () => from.destroy());
+    void child.exited.then(() => {
+      if (from.readableEnded || to.destroyed) return;
+      from.unpipe(to);
+      from.on("data", (b: Buffer) => void to.write(b));
+      from.once("end", () => to.end());
+      from.resume();
+    });
     return from.pipe(to);
   };
   return { ...child, stdout: keep(child.stdout), stderr: keep(child.stderr) };

@@ -414,6 +414,23 @@ fn fake_discovery_never_leaves_the_fixture_root() {
     c.initialize();
     assert_eq!(names(&mut c), ["x", "root", "y"]);
     drop(c);
+    // A link under the fixture that leads out of it is out (review: judged where it resolves).
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&real, fixture.join("homelink")).unwrap();
+        let mut cmd = command(&dir, None, D4_ARGS, &[("FAKE_CODEX_ROOT", root)]);
+        cmd.env("HOME", fixture.join("homelink"))
+            .env("CODEX_HOME", &codex_home)
+            .current_dir(&work);
+        let mut c = Client::spawn(cmd);
+        c.initialize();
+        assert_eq!(
+            names(&mut c),
+            ["x", "root"],
+            "a HOME linked out of the fixture"
+        );
+        drop(c);
+    }
     // A CODEX_HOME outside the fixture (here the "real" home's `.codex`, as an unset CODEX_HOME
     // would give) is refused rather than read.
     for codex in [Some(real.join(".codex")), None] {

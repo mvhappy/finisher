@@ -5,7 +5,7 @@
 // `<point>` and prints one JSON line `{"type":"point","sessionId","projectId"}`; then it waits to
 // be killed. `slowCallMs` holds each `toolCall` node's append that long first (a server slow to
 // store what the CLI announced). Points: `toolCall`, `toolResult` (the node is stored),
-// `callRead` (the runtime read a `tool_use` and has not stored its node yet: a long
+// `callRead` (the runtime read a `tool_use` 500 ms ago and has not stored its node yet: a long
 // `slowCallMs`), `tx` (the session committed) or a file name under the session's workspace (the
 // fake's shell wrote it), these two only once the `toolCall` node is stored as well.
 import { existsSync } from "node:fs";
@@ -23,15 +23,23 @@ const slowCallMs = Number(slow ?? 0);
 setSandboxStatusSource(() => ({ ...sandboxStatus(), agent: { kind: "disabled", reason: "profileNotReady" } }));
 
 let core: AgentCore | undefined;
-/** The runtime read a `tool_use` and is storing its `toolCall` node (`slowCallMs`). */
-let callRead = false;
-/** `slowCallMs` > 0: each `toolCall` append waits that long first (appends stay in the session's order). */
+/** When the runtime read a `tool_use` and began storing its `toolCall` node (`slowCallMs`), and how many nodes the session had then. */
+let callReadAt: number | undefined;
+let nodesAtRead = 0;
+/**
+ * `slowCallMs` > 0: each `toolCall` append waits that long first. This wrapper is in front of
+ * the store's own per-session queue, so the store would not keep a later append behind the held
+ * one; the order holds because the runtime awaits each append in the session's order.
+ */
 function slowCalls(c: AgentCore): AgentCore {
   if (!(slowCallMs > 0)) return c;
   const append = c.store.appendNode.bind(c.store);
   c.store.appendNode = async (n) => {
     if (n.kind === "toolCall") {
-      callRead = true;
+      if (callReadAt === undefined) {
+        callReadAt = Date.now();
+        nodesAtRead = c.store.nodes(n.sessionId, 1, 1000).length;
+      }
       await new Promise((r) => setTimeout(r, slowCallMs));
     }
     return append(n);
@@ -56,7 +64,14 @@ const s = ok<{ session: Session }>(await local.call("agent.session.start", { pro
 const has = (kind: string) => core!.store.nodes(s.id, 1, 1000).some((n) => n.kind === kind);
 const reached = (): boolean => {
   if (point === "toolCall" || point === "toolResult") return has(point);
-  if (point === "callRead") return callRead && !has("toolCall");
+  if (point === "callRead") {
+    if (callReadAt === undefined) return false;
+    // Nothing of the session may be stored while its call is held (the prompt after it waits in
+    // the session's order); held 500 ms past the read, a prompt answered or carded early shows.
+    const later = core!.store.nodes(s.id, 1, 1000).slice(nodesAtRead);
+    if (later.length > 0) throw new Error(`claude-crash-child: stored before the held toolCall: ${later.map((n) => n.kind).join(", ")}`);
+    return Date.now() - callReadAt >= 500;
+  }
   if (point === "tx") return core!.store.txsOfSession(s.id).length > 0 && has("toolCall");
   return existsSync(join(projectDir, "workspace", s.id, point)) && has("toolCall");
 };

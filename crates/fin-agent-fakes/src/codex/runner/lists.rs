@@ -111,9 +111,15 @@ fn skills_in(root: &Path, scope: &str, seen: &mut Vec<PathBuf>, out: &mut Vec<Va
     }
 }
 
+/// The user's home as the real binary takes it: `USERPROFILE` first on Windows, `HOME` elsewhere.
 fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
+    let (first, then) = if cfg!(windows) {
+        ("USERPROFILE", "HOME")
+    } else {
+        ("HOME", "USERPROFILE")
+    };
+    std::env::var_os(first)
+        .or_else(|| std::env::var_os(then))
         .map(PathBuf::from)
 }
 
