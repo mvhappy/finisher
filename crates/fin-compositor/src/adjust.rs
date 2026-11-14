@@ -10,8 +10,9 @@
 //!   A chain that ends below the target's size (a large blur's box mip) is sampled back
 //!   bilinearly at each pixel centre; otherwise each pixel reads its own texel.
 //! - **The mix:** [`mix`]: `below + w·(adjusted − below)` per premultiplied, display-encoded
-//!   channel (alpha included), `w` = [`weight`] = `opacity × curve(progress)` (an incoming
-//!   transition's weight under either kind; an outgoing layer is not weighted).
+//!   channel (alpha included), `w` = [`weight`] = `opacity × curve(progress)` for an incoming
+//!   transition under either kind, `opacity × curve(1 − progress)` for an outgoing one
+//!   (`1 − p` linear, `√(1 − p)` equal power).
 //! - **Transform and crop** are the defaults (eval resets them), so the layer covers the frame.
 //! - **Identity:** no effects, effects that are pass-throughs, or a weight of 0 give no
 //!   [`Adjustment`]: the walk draws nothing, bit-exact.
@@ -60,12 +61,20 @@ pub fn context(frame: Resolution, target: Size) -> StageContext {
 }
 
 /// The mix weight of `l`: its opacity (clamped to 0…1) times an incoming transition's
-/// `curve(progress)`.
+/// `curve(p)`, or an outgoing one's mirror `curve(1 − p)` (`1 − p` linear, `√(1 − p)` equal
+/// power), so a transition out of an adjustment layer fades its look out instead of dropping
+/// it when the window ends.
 pub fn weight(l: &Layer) -> f32 {
     let opacity = l.opacity.clamp(0.0, 1.0) as f32;
-    match l.transition.as_ref().filter(|t| t.role == Role::In) {
+    match &l.transition {
         None => opacity,
-        Some(t) => opacity * curve_weight(t.curve, t.progress),
+        Some(t) => {
+            let p = match t.role {
+                Role::In => t.progress,
+                Role::Out => 1.0 - t.progress.clamp(0.0, 1.0),
+            };
+            opacity * curve_weight(t.curve, p)
+        }
     }
 }
 

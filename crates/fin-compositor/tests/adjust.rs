@@ -182,8 +182,8 @@ fn adjustment_opacity_half_mix() {
 }
 
 /// An incoming adjustment layer is weighted by `opacity × curve(progress)`, in encoded values
-/// under either transition kind (the same bytes as that opacity alone); the outgoing one is not
-/// weighted.
+/// under either transition kind (the same bytes as that opacity alone); an outgoing one by
+/// `opacity × curve(1 − progress)`.
 #[test]
 fn adjustment_in_transition_weighted() {
     let mut fade = adjustment("ad1", 0.5, vec![desaturate()]);
@@ -206,16 +206,170 @@ fn adjustment_in_transition_weighted() {
         faded.rgba8,
         "dissolve: encoded too"
     );
+    assert_eq!(adjust::weight(&out), 0.5 * (1.0 - 0.4f32));
     assert_eq!(
         render(vec![base(), out]).rgba8,
-        at(0.5).rgba8,
-        "outgoing: unweighted"
+        at(0.3).rgba8,
+        "outgoing: opacity × (1 − p)"
     );
     assert_eq!(
         render(vec![base(), power]).rgba8,
         at(0.25).rgba8,
         "equal power"
     );
+}
+
+fn brighten() -> EffectPlan {
+    colour_adjust(json!({ "exposure": 1.0 }))
+}
+
+/// `l` in transition `tr1` as `role`.
+fn with_transition(mut l: Layer, kind: &str, curve: &str, progress: f64, role: &str) -> Layer {
+    l.transition = Some(transition(kind, curve, progress, role));
+    l
+}
+
+fn within_t1(a: &RenderOutput, b: &RenderOutput) -> bool {
+    use fin_compositor::compare::{passes, t1};
+    passes(&t1(&a.rgba8, &b.rgba8))
+}
+
+/// An outgoing adjustment layer fades out by `opacity × curve(1 − progress)` (`1 − p` linear,
+/// `√(1 − p)` equal power), so a
+/// transition out of one has no jump at either end of its window: adjustment A into B starts
+/// at A(below) and ends within T1 of B(below); A into a clip that covers part of the frame
+/// starts at A(below) and ends within T1 of the clip over the unadjusted base.
+#[test]
+fn adjustment_out_transition_fades_out() {
+    let a = || adjustment("ad1", 1.0, vec![desaturate()]);
+    let b = || adjustment("ad2", 1.0, vec![brighten()]);
+    let only_a = render(vec![base(), a()]);
+    let only_b = render(vec![base(), b()]);
+    let clip_only = render(vec![base(), top()]);
+    assert!(!within_t1(&only_a, &only_b) && !within_t1(&only_a, &clip_only));
+    for kind in ["crossfade", "dissolve"] {
+        for curve in ["linear", "equalPower"] {
+            let case = format!("{kind} {curve}");
+            let into_b = |p| {
+                render(vec![
+                    base(),
+                    with_transition(a(), kind, curve, p, "out"),
+                    with_transition(b(), kind, curve, p, "in"),
+                ])
+            };
+            assert_eq!(into_b(0.0).rgba8, only_a.rgba8, "{case}: A into B at 0");
+            let end = into_b(1.0 - 1e-6);
+            assert!(within_t1(&end, &only_b), "{case}: A into B at the end");
+            let into_clip = |p| {
+                render(vec![
+                    base(),
+                    with_transition(a(), kind, curve, p, "out"),
+                    with_transition(top(), kind, curve, p, "in"),
+                ])
+            };
+            assert_eq!(
+                into_clip(0.0).rgba8,
+                only_a.rgba8,
+                "{case}: A into a clip at 0"
+            );
+            let end = into_clip(1.0 - 1e-6);
+            assert!(
+                within_t1(&end, &clip_only),
+                "{case}: A into a clip at the end"
+            );
+        }
+    }
+    let mut power = with_transition(a(), "crossfade", "equalPower", 0.75, "out");
+    power.opacity = 0.5;
+    assert_eq!(adjust::weight(&power), 0.25, "0.5 × √(1 − 0.75)");
+}
+
+/// A provider that counts the mattes it is asked for.
+struct CountMattes(Rasters, usize);
+
+impl fin_compositor::PictureProvider for CountMattes {
+    fn picture(
+        &mut self,
+        l: &Layer,
+    ) -> Result<fin_compositor::Picture<'_>, fin_compositor::LayerIssue> {
+        self.0.picture(l)
+    }
+
+    fn matte(
+        &mut self,
+        l: &Layer,
+        m: &fin_core::eval::MaskPlan,
+    ) -> Result<std::sync::Arc<fin_compositor::stages::MattePicture>, fin_compositor::LayerIssue>
+    {
+        self.1 += 1;
+        self.0.matte(l, m)
+    }
+}
+
+/// An adjustment layer's matte is not fetched (decoded) while it is unused (Task 16).
+#[test]
+fn adjustment_matte_not_fetched() {
+    let mut l = adjustment("ad1", 1.0, vec![desaturate()]);
+    l.mask = Some(
+        serde_json::from_value(json!({ "matte": "m1", "invert": false, "choke": 0, "feather": 0 }))
+            .unwrap(),
+    );
+    let mut src = CountMattes(pictures(), 0);
+    let r = reference::render(&plan(64, 64, vec![base(), l]), &mut src, OUT);
+    assert_eq!(r.skipped.len(), 1, "{:?}", r.skipped);
+    assert_eq!(src.1, 0, "matte fetches");
+}
+
+/// The same blur on both layer kinds: a full-frame opaque image blurred by r timeline px, and
+/// the same image under an adjustment layer blurring by r, agree within T1 below the
+/// timeline's size.
+#[test]
+fn adjustment_blur_matches_layer_blur() {
+    let half = Size::new(32, 32);
+    for r in [2.0, 6.0, 15.0] {
+        let mut blurred = base();
+        blurred.effects = vec![blur(r)];
+        let layer = reference::render(&plan(64, 64, vec![blurred]), &mut pictures(), half);
+        let adjusted = reference::render(
+            &plan(64, 64, vec![base(), adjustment("ad1", 1.0, vec![blur(r)])]),
+            &mut pictures(),
+            half,
+        );
+        assert!(layer.skipped.is_empty() && adjusted.skipped.is_empty());
+        let m = fin_compositor::compare::t1(&layer.rgba8, &adjusted.rgba8);
+        assert!(fin_compositor::compare::passes(&m), "radius {r}: {m:?}");
+    }
+}
+
+/// The plans whose adjustment layer has weight 0 though it has real effects: opacity 0, and an
+/// incoming transition at progress 0 under either kind; each with the plan without it.
+fn weight_zero_cases() -> Vec<(String, FramePlan, FramePlan)> {
+    let fx = || vec![desaturate(), blur(6.0)];
+    let without = plan(64, 64, vec![base(), top()]);
+    let mut out = vec![(
+        "opacity 0".to_string(),
+        plan(64, 64, vec![base(), top(), adjustment("ad1", 0.0, fx())]),
+        without.clone(),
+    )];
+    for kind in ["crossfade", "dissolve"] {
+        let l = with_transition(adjustment("ad1", 1.0, fx()), kind, "linear", 0.0, "in");
+        out.push((
+            format!("{kind} in at 0"),
+            plan(64, 64, vec![base(), top(), l]),
+            without.clone(),
+        ));
+    }
+    out
+}
+
+/// A weight-0 adjustment layer with real effects renders bit-exact to its absence.
+#[test]
+fn adjustment_weight_zero_is_identity() {
+    for (name, with, without) in weight_zero_cases() {
+        let got = reference::render(&with, &mut pictures(), OUT);
+        let want = reference::render(&without, &mut pictures(), OUT);
+        assert_eq!(got, want, "{name}");
+    }
 }
 
 /// No effects (or only pass-through ones) is the identity, bit-exact, from either start, and
@@ -433,7 +587,19 @@ fn t1_cases() -> Vec<T1Case> {
     let pics = || Box::new(pictures()) as Box<dyn fin_compositor::PictureProvider>;
     let mut fade = adjustment("ad1", 0.5, vec![desaturate(), blur(6.0)]);
     fade.transition = Some(transition("dissolve", "equalPower", 0.3, "in"));
-    let local: [(&str, Vec<Layer>, Start); 5] = [
+    let fade_out = with_transition(
+        adjustment("ad2", 0.9, vec![brighten(), blur(4.0)]),
+        "crossfade",
+        "equalPower",
+        0.4,
+        "out",
+    );
+    let local: [(&str, Vec<Layer>, Start); 6] = [
+        (
+            "fade-out",
+            vec![base(), fade_out, top(), fade.clone()],
+            Start::OpaqueBlack,
+        ),
         (
             "below-only",
             vec![base(), adjustment("ad1", 1.0, vec![desaturate()]), top()],
@@ -483,26 +649,47 @@ fn t1_cases() -> Vec<T1Case> {
     out
 }
 
-/// The GPU within T1 of the reference on every adjustment case, and an adjustment layer
-/// without effects bit-exact to its absence on the GPU too.
+/// The adapter `FIN_GPU` names (`None`, with a notice, when there is none and
+/// `FIN_REQUIRE_GPU` is not `1`).
 #[cfg(not(target_os = "wasi"))]
-#[test]
-fn adjustment_within_t1() {
-    use fin_compositor::compare::{passes, t1};
-    use fin_compositor::{AdapterChoice, Compositor, Gpu};
-
+fn gpu() -> Option<fin_compositor::Gpu> {
+    use fin_compositor::{AdapterChoice, Gpu};
     let choice = AdapterChoice::from_env().expect("FIN_GPU");
-    let gpu = match Gpu::new(choice) {
-        Ok(g) => g,
+    match Gpu::new(choice) {
+        Ok(g) => Some(g),
         Err(e) => {
             assert!(
                 std::env::var("FIN_REQUIRE_GPU").as_deref() != Ok("1"),
                 "FIN_REQUIRE_GPU=1 but there is no adapter for {choice:?}: {e}"
             );
             eprintln!("notice: no GPU adapter for {choice:?}, skipping ({e})");
-            return;
+            None
         }
-    };
+    }
+}
+
+/// A weight-0 adjustment layer with real effects renders bit-exact to its absence on the GPU.
+#[cfg(not(target_os = "wasi"))]
+#[test]
+fn adjustment_weight_zero_is_identity_gpu() {
+    let Some(gpu) = gpu() else { return };
+    let mut c = fin_compositor::Compositor::new(&gpu);
+    for (name, with, without) in weight_zero_cases() {
+        let got = c.render(&gpu, &with, &mut pictures(), OUT).unwrap();
+        let want = c.render(&gpu, &without, &mut pictures(), OUT).unwrap();
+        assert_eq!(got, want, "{name}");
+    }
+}
+
+/// The GPU within T1 of the reference on every adjustment case, and an adjustment layer
+/// without effects bit-exact to its absence on the GPU too.
+#[cfg(not(target_os = "wasi"))]
+#[test]
+fn adjustment_within_t1() {
+    use fin_compositor::Compositor;
+    use fin_compositor::compare::{passes, t1};
+
+    let Some(gpu) = gpu() else { return };
     let mut c = Compositor::new(&gpu);
     let mut failed = Vec::new();
     for (name, p, provider, out, start) in t1_cases() {

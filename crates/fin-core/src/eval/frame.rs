@@ -26,7 +26,9 @@ use crate::eval::source::{source_of, template_time};
 use crate::eval::transition::TrackIndex;
 use crate::eval::{check_frame, timeline_of};
 use crate::layout::TextMeasurer;
-use crate::model::{Fit, FrameBlend, Item, ItemBody, Project, Resolution, Timeline, TrackKind};
+use crate::model::{
+    BlendMode, Fit, FrameBlend, Item, ItemBody, Project, Resolution, Timeline, TrackKind,
+};
 use crate::time::Rational;
 
 /// How many timelines deep evaluation may go, the evaluated (root) timeline counted: 16 allows
@@ -160,10 +162,12 @@ impl<'a> Ctx<'a> {
         match &item.body {
             ItemBody::Clip { .. } | ItemBody::Image { .. } => {}
             // Neither has a picture to fit: `fit` is reset (and left out of the plan's bytes).
+            // An adjustment layer is mixed by opacity, never blended (6D Decision 10).
             ItemBody::Adjustment {} => {
                 layer.transform = PlanTransform::default();
                 layer.crop = PlanCrop::default();
                 layer.fit = Fit::Contain;
+                layer.blend = BlendMode::Normal;
             }
             ItemBody::Caption { block } => {
                 layer.fit = Fit::Contain;

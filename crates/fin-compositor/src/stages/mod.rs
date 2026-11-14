@@ -45,7 +45,7 @@ use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use fin_core::eval::{EffectPlan, Layer, PlanValue};
+use fin_core::eval::{EffectPlan, ItemKind, Layer, PlanValue};
 use fin_media::Size;
 
 pub use lut::Lut3d;
@@ -160,9 +160,12 @@ impl Resources {
                 v.insert(got);
             }
         }
+        // Task 16: an adjustment layer's matte weights its mix; until then it is unused, so it
+        // is not fetched (decoded).
         let matte = l
             .mask
             .as_ref()
+            .filter(|_| l.kind != ItemKind::Adjustment)
             .map(|m| src.matte(l, m).and_then(matte_checked));
         Resources { luts, matte }
     }
