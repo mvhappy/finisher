@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::output::Skipped;
 use crate::picture::{Picture, PictureProvider, picture_readable};
-use crate::placement::{axis_scale, place};
+use crate::placement::{axis_scale, never_placed, place};
 use crate::stages::{ChainIssue, Part, Resources, StageChain, StageContext};
 
 /// A decoded source picture as a compositor reads it: coded orientation, planes with strides
@@ -120,30 +120,26 @@ fn part_skipped(l: &Layer, c: ChainIssue) -> Skipped {
 
 /// What `l`'s stages are built for: its picture's processed level and size and the axis
 /// scale (6D Decision 5); level 0 at the picture's size when the layer has no stage to build
-/// (no effect, no mask: not placed twice) or lands nowhere (it is not drawn then).
-fn context(l: &Layer, pic: &Picture, frame: Resolution, out: Size) -> StageContext {
+/// (no effect, no mask: not placed twice). `None` when a layer with stages lands nowhere: it
+/// is not drawn, so it has no chain and no part of it is reported.
+fn context(l: &Layer, pic: &Picture, frame: Resolution, out: Size) -> Option<StageContext> {
     let coded = pic.size();
-    let unplaced = StageContext {
-        level: 0,
-        processed: coded,
-        axis_scale: [1.0, 1.0],
-        input_level: 0,
-    };
     if l.effects.is_empty() && l.mask.is_none() {
-        return unplaced;
+        return Some(StageContext {
+            level: 0,
+            processed: coded,
+            axis_scale: [1.0, 1.0],
+            input_level: 0,
+        });
     }
-    match place(l, coded, pic.display(), pic.rotation(), frame, out) {
-        Some(p) => {
-            let (level, processed) = StageChain::processed_size(coded, p.level);
-            StageContext {
-                level,
-                processed,
-                axis_scale: axis_scale(&p, processed),
-                input_level: 0,
-            }
-        }
-        None => unplaced,
-    }
+    let p = place(l, coded, pic.display(), pic.rotation(), frame, out)?;
+    let (level, processed) = StageChain::processed_size(coded, p.level);
+    Some(StageContext {
+        level,
+        processed,
+        axis_scale: axis_scale(&p, processed),
+        input_level: 0,
+    })
 }
 
 /// The layer walk both compositors share (spec §2.7): bottom layer first, `draw` is called for
@@ -153,7 +149,10 @@ fn context(l: &Layer, pic: &Picture, frame: Resolution, out: Size) -> StageConte
 /// without a source is `noSource`; the provider's issues keep their codes; unreadable pictures
 /// are `UNSUPPORTED_PIXEL_FORMAT`. A layer that is not drawn gets exactly one skip, `drawn`
 /// false; the effects and mask the chain of a drawn layer leaves out (kinds whose stage has
-/// not landed: `notYet` with the effect's kind) are each reported with `drawn: true`.
+/// not landed: `notYet` with the effect's kind) are each reported with `drawn: true`. A layer
+/// that lands nowhere (its placement is `None`) is not drawn and has no skip at all: it is not
+/// in the frame, and its LUTs and matte are not fetched when that is known before its picture
+/// (a provider's issue with its picture is still its one skip).
 pub(crate) fn walk<E>(
     plan: &FramePlan,
     src: &mut dyn PictureProvider,
@@ -179,8 +178,13 @@ pub(crate) fn walk<E>(
             ));
             continue;
         }
-        // Before the picture, which holds the provider.
-        let res = Resources::fetch(l, src);
+        // Before the picture, which holds the provider; none for a layer that lands nowhere
+        // (its picture's issues are still reported).
+        let res = if never_placed(l) {
+            Resources::default()
+        } else {
+            Resources::fetch(l, src)
+        };
         let pic = match src.picture(l) {
             Ok(pic) => pic,
             Err(issue) => {
@@ -192,7 +196,10 @@ pub(crate) fn walk<E>(
             skips.push(skipped(l, "UNSUPPORTED_PIXEL_FORMAT", details));
             continue;
         }
-        let (chain, issues) = StageChain::build(l, context(l, &pic, plan.resolution, out), &res);
+        let Some(context) = context(l, &pic, plan.resolution, out) else {
+            continue;
+        };
+        let (chain, issues) = StageChain::build(l, context, &res);
         // Only a drawn layer reports what of it is left out.
         skips.extend(issues.into_iter().map(|c| part_skipped(l, c)));
         draw(l, &pic, &chain)?;

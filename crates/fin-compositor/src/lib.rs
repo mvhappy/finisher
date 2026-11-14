@@ -11,6 +11,7 @@ pub mod compare;
 pub mod coverage;
 #[cfg(not(target_os = "wasi"))]
 mod device;
+pub mod f16;
 pub mod geometry;
 #[cfg(not(target_os = "wasi"))]
 mod gpu;

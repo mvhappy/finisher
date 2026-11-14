@@ -17,6 +17,8 @@ use std::sync::Arc;
 use fin_compositor::{LayerIssue, Lut3d, MattePicture, Picture, PictureProvider, SourceProvider};
 use fin_core::AssetKind;
 use fin_core::eval::{ItemKind, Layer, MaskPlan};
+use fin_core::model::Resolution;
+use fin_media::Size;
 use fin_media::jobs::RenderManifest;
 use serde_json::json;
 
@@ -57,6 +59,11 @@ pub(super) struct Ctx<'a> {
     pub fonts: &'a Fonts,
     /// `--originals`: never a proxy.
     pub originals: bool,
+    /// The output size (the job's effective size): with `frame`, the `out / timeline` factor
+    /// of a picture's raster size (Decision 13's ladder, `fin_media::raster::ladder_size`).
+    pub out: Size,
+    /// The frame's (timeline) resolution: the space layer boxes and caption zones are in.
+    pub frame: Resolution,
 }
 
 /// One frame's pictures: the clip sources and the other kinds' modules.
@@ -65,16 +72,27 @@ pub struct Pictures<'a> {
     fonts: &'a Fonts,
     states: &'a mut States,
     confine: Option<PathBuf>,
+    out: Size,
+    frame: Resolution,
 }
 
 impl<'a> Pictures<'a> {
-    pub(crate) fn new(sources: Sources<'a>, fonts: &'a Fonts, states: &'a mut States) -> Self {
+    /// One frame's pictures, rendered at `out` for a frame of `frame` (timeline) resolution.
+    pub(crate) fn new(
+        sources: Sources<'a>,
+        fonts: &'a Fonts,
+        states: &'a mut States,
+        out: Size,
+        frame: Resolution,
+    ) -> Self {
         let confine = sources.cache.confined().map(Path::to_path_buf);
         Pictures {
             sources,
             fonts,
             states,
             confine,
+            out,
+            frame,
         }
     }
 }
@@ -88,6 +106,8 @@ macro_rules! ctx {
             confine: $p.confine.as_deref(),
             fonts: $p.fonts,
             originals: $p.sources.originals,
+            out: $p.out,
+            frame: $p.frame,
         }
     };
 }

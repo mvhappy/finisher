@@ -89,6 +89,15 @@ pub fn place(
     })
 }
 
+/// Whether `l` lands nowhere whatever its picture: the crop leaves nothing, or the scale is 0
+/// (or not finite) on an axis, so the layer matrix is singular. When true, [`place`] is `None`
+/// for every picture; the walk asks for no LUT or matte for such a layer.
+pub fn never_placed(l: &Layer) -> bool {
+    let c = &l.crop;
+    let [sx, sy] = l.transform.scale;
+    1.0 - c.right <= c.left || 1.0 - c.bottom <= c.top || !(sx * sy).is_finite() || sx * sy == 0.0
+}
+
 /// Timeline pixels per processed pixel along the picture's two coded axes (6D Decision 5),
 /// for a layer placed by `p` whose picture is processed at `processed` texels (the ingested
 /// picture's mip level `⌊L⌋`, [`crate::stages::StageChain::processed_size`]). A length of `r`

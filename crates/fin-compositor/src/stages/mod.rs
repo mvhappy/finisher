@@ -52,6 +52,7 @@ pub use lut::Lut3d;
 pub use matte::MattePicture;
 pub use pass::{PassInput, PassOp, PassSize, StageInput, StagePass, level_size};
 
+use crate::f16::f16_round;
 use crate::picture::{PictureProvider, not_yet};
 use crate::source::LayerIssue;
 
@@ -183,17 +184,40 @@ impl Resources {
     }
 }
 
-/// A provider's table holds `size³` entries, `size` ≥ 2 (`.cube`'s bounds; else
-/// `LUT_INVALID {reason: table}`), so both compositors can read every corner.
+/// A provider's LUT as both compositors read it (Decision 7; else `LUT_INVALID {reason}`):
+/// `size` 2…65 (`.cube`'s `LUT_3D_SIZE` bounds) with `size³` entries (`table`); a domain
+/// finite with `min < max` on every channel (`domain`); every value rounded through `f16`, so
+/// the GPU's `rgba16float` texture and the reference read identical values whatever the
+/// provider did, and finite after rounding (`table`). A table already rounded keeps its `Arc`
+/// (the GPU uploads it once); otherwise the rounded copy is new each fetch.
 fn lut_checked(l: Arc<Lut3d>) -> Result<Arc<Lut3d>, LayerIssue> {
+    let refused = |reason: &str| LayerIssue {
+        code: "LUT_INVALID".into(),
+        details: serde_json::json!({ "reason": reason }),
+    };
     let n = l.size as usize;
-    if (2..=256).contains(&n) && l.table.len() == n * n * n {
+    if !(2..=65).contains(&n) || l.table.len() != n * n * n {
+        return Err(refused("table"));
+    }
+    let [lo, hi] = l.domain;
+    if !(0..3).all(|c| lo[c].is_finite() && hi[c].is_finite() && lo[c] < hi[c]) {
+        return Err(refused("domain"));
+    }
+    if l.table.iter().flatten().any(|&v| !f16_round(v).is_finite()) {
+        return Err(refused("table"));
+    }
+    if l.table
+        .iter()
+        .flatten()
+        .all(|&v| f16_round(v).to_bits() == v.to_bits())
+    {
         return Ok(l);
     }
-    Err(LayerIssue {
-        code: "LUT_INVALID".into(),
-        details: serde_json::json!({ "reason": "table" }),
-    })
+    Ok(Arc::new(Lut3d {
+        size: l.size,
+        domain: l.domain,
+        table: l.table.iter().map(|e| e.map(f16_round)).collect(),
+    }))
 }
 
 /// A provider's matte holds `width × height` luma bytes, neither 0 (else
@@ -327,4 +351,102 @@ impl StageChain {
 /// The level below `ℓ` the last picture of `stages` lies at.
 fn delta(stages: &[Stage], processed: Size) -> u32 {
     pass::execute(stages, processed, processed, |s| *s, |step| step.size).1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lut(size: u32, value: f32) -> Lut3d {
+        Lut3d {
+            size,
+            domain: [[0.0; 3], [1.0; 3]],
+            table: vec![[value; 3]; (size * size * size) as usize],
+        }
+    }
+
+    fn reason(got: Result<Arc<Lut3d>, LayerIssue>) -> String {
+        let e = got.expect_err("refused");
+        assert_eq!(e.code, "LUT_INVALID");
+        e.details["reason"].as_str().unwrap().to_string()
+    }
+
+    /// `LUT_3D_SIZE` 2…65 (Decision 7) with `size³` entries.
+    #[test]
+    fn lut_size_two_to_sixty_five() {
+        for n in [2, 3, 65] {
+            assert!(lut_checked(Arc::new(lut(n, 0.5))).is_ok(), "{n}");
+        }
+        for n in [0, 1, 66, 256] {
+            assert_eq!(reason(lut_checked(Arc::new(lut(n, 0.5)))), "table", "{n}");
+        }
+        let mut short = lut(3, 0.5);
+        short.table.pop();
+        assert_eq!(reason(lut_checked(Arc::new(short))), "table");
+    }
+
+    /// The domain is finite with `min < max` on every channel.
+    #[test]
+    fn lut_domain_finite_and_ordered() {
+        let mut wide = lut(2, 0.5);
+        wide.domain = [[-0.5, 0.0, 0.1], [1.5, 1.0, 0.2]];
+        assert!(lut_checked(Arc::new(wide)).is_ok());
+        for (k, v) in [(0, f32::NAN), (1, f32::INFINITY), (0, 1.0), (0, 2.0)] {
+            for c in 0..3 {
+                let mut l = lut(2, 0.5);
+                if k == 0 {
+                    l.domain[0][c] = v;
+                } else {
+                    l.domain[1][c] = v;
+                }
+                assert_eq!(reason(lut_checked(Arc::new(l))), "domain", "{k} {c} {v}");
+            }
+        }
+        let mut neg = lut(2, 0.5);
+        neg.domain[1][2] = f32::NEG_INFINITY;
+        assert_eq!(reason(lut_checked(Arc::new(neg))), "domain");
+    }
+
+    /// Every value is rounded through `f16` (whatever the provider gave), so both compositors
+    /// read the same table; a table already rounded keeps its `Arc` (one GPU upload); a value
+    /// that is not finite in `f16` is refused.
+    #[test]
+    fn lut_table_rounded_through_f16() {
+        let got = lut_checked(Arc::new(lut(2, 0.1))).unwrap();
+        assert!(got.table.iter().flatten().all(|&v| v == f16_round(0.1)));
+        assert_ne!(f16_round(0.1), 0.1);
+        let exact = Arc::new(lut(2, 0.5));
+        assert!(Arc::ptr_eq(&lut_checked(exact.clone()).unwrap(), &exact));
+        for v in [f32::NAN, f32::INFINITY, 1e6] {
+            assert_eq!(reason(lut_checked(Arc::new(lut(2, v)))), "table", "{v}");
+        }
+    }
+
+    struct Luts(Arc<Lut3d>);
+
+    impl PictureProvider for Luts {
+        fn picture(&mut self, _: &Layer) -> Result<crate::Picture<'_>, LayerIssue> {
+            Err(not_yet())
+        }
+
+        fn lut(&mut self, _: &str) -> Result<Arc<Lut3d>, LayerIssue> {
+            Ok(self.0.clone())
+        }
+    }
+
+    /// `fetch` checks and rounds what the provider gives.
+    #[test]
+    fn fetch_rounds_the_provider_table() {
+        let l: Layer = serde_json::from_value(serde_json::json!({
+            "item": "i1", "kind": "image", "track": "V1", "local": "0",
+            "source": { "asset": "x", "time": "0" },
+            "transform": { "position": [0, 0], "scale": [1, 1], "rotation": 0, "anchor": [0.5, 0.5] },
+            "crop": { "left": 0, "right": 0, "top": 0, "bottom": 0 },
+            "opacity": 1, "blend": "normal",
+            "effects": [{ "id": "fx1", "kind": "lut", "params": { "asset": { "asset": "l1" } } }]
+        }))
+        .unwrap();
+        let res = Resources::fetch(&l, &mut Luts(Arc::new(lut(2, 0.1))));
+        assert_eq!(res.lut("l1").unwrap().table[0], [f16_round(0.1); 3]);
+    }
 }

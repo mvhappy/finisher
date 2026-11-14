@@ -442,3 +442,73 @@ fn downsample_then_identity_equals_plain_mip() {
         );
     }
 }
+
+/// A provider that counts the LUTs and mattes it is asked for.
+struct Counting(common::chains::Staged, usize);
+
+impl PictureProvider for Counting {
+    fn picture(&mut self, l: &Layer) -> Result<Picture<'_>, fin_compositor::LayerIssue> {
+        self.0.picture(l)
+    }
+
+    fn matte(
+        &mut self,
+        l: &Layer,
+        m: &fin_core::eval::MaskPlan,
+    ) -> Result<std::sync::Arc<fin_compositor::MattePicture>, fin_compositor::LayerIssue> {
+        self.1 += 1;
+        self.0.matte(l, m)
+    }
+
+    fn lut(
+        &mut self,
+        asset: &str,
+    ) -> Result<std::sync::Arc<fin_compositor::Lut3d>, fin_compositor::LayerIssue> {
+        self.1 += 1;
+        self.0.lut(asset)
+    }
+}
+
+/// A layer that lands nowhere (scaled to 0, or cropped to nothing) is not in the frame: none
+/// of its parts is reported `drawn: true`, and its LUT and matte are never asked for.
+#[test]
+fn unplaced_layer_has_no_part_skips() {
+    let (base, src, out, _) = inputs_case();
+    let unplaced: [fn(&mut Layer); 2] = [
+        |l| l.transform.scale = [0.0, 0.0],
+        |l| {
+            l.crop.left = 0.6;
+            l.crop.right = 0.6;
+        },
+    ];
+    for (i, f) in unplaced.into_iter().enumerate() {
+        let mut p = base.clone();
+        let l = &mut p.layers[0];
+        l.effects.push(effect("fx2", "glow"));
+        f(l);
+        let mut counting = Counting(src.clone(), 0);
+        let r = reference::render(&p, &mut counting, out);
+        assert!(
+            r.skipped.iter().all(|s| !s.drawn),
+            "case {i}: {:?}",
+            r.skipped
+        );
+        assert!(r.skipped.is_empty(), "case {i}: {:?}", r.skipped);
+        assert_eq!(counting.1, 0, "case {i}: no LUT or matte fetched");
+        let mut empty = p.clone();
+        empty.layers.clear();
+        let want = reference::render(&empty, &mut src.clone(), out);
+        assert_eq!(r.rgba8, want.rgba8, "case {i}: nothing drawn");
+        // Without its picture, the provider's issue is still the layer's one skip.
+        let mut gone = Counting(src.clone(), 0);
+        gone.0.rasters.0.clear();
+        let r = reference::render(&p, &mut gone, out);
+        let codes: Vec<_> = r
+            .skipped
+            .iter()
+            .map(|s| (s.code.as_str(), s.drawn))
+            .collect();
+        assert_eq!(codes, [("ORIGINALS_MISSING", false)], "case {i}");
+        assert_eq!(gone.1, 0, "case {i}");
+    }
+}

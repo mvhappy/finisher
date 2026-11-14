@@ -16,7 +16,8 @@
 // 6D (Task 1) adds `fin-captions`' sources (the caption raster is cross-architecture T0) and the
 // compositor's `stages/`, `accum.rs`, `group.rs` and `adjust.rs` beside the reference. Task 7
 // moves fin-core's caption animation curves (`eval/caption_animate.rs`: the `pop` sine) from the
-// eval rules to the render rules; the rest of fin-core keeps the eval rules.
+// eval rules to the render rules; the rest of fin-core keeps the eval rules. `fin-media`'s raster
+// ladder (`raster.rs`, 6D Decision 3) is a render module too: the SVG and Lottie raster size is hashed.
 // `fin-audio`'s mixer, resampler, stretcher, effects and limiter (sub-project 6C) follow the same
 // rules, all of `crates/fin-audio/src` except `loudness/meter.rs` and `testing/analyse.rs` (the signal generators feed the hashed A0 corpus).
 import { readFileSync } from "node:fs";
@@ -25,12 +26,12 @@ import { report, rootArg, walk } from "./walk.mjs";
 
 const SCOPE = /^crates\/fin-core\/src\/.*\.rs$/;
 const RENDER =
-  /^crates\/(fin-media\/src\/(colour\/.*|sample)|fin-compositor\/src\/(geometry|coverage|mips|accum|group|adjust|stages\/.*|reference\/.*)|fin-captions\/src\/.*|fin-core\/src\/eval\/caption_animate)\.rs$/;
+  /^crates\/(fin-media\/src\/(colour\/.*|sample|raster)|fin-compositor\/src\/(geometry|coverage|mips|accum|group|adjust|stages\/.*|reference\/.*)|fin-captions\/src\/.*|fin-core\/src\/eval\/caption_animate)\.rs$/;
 // The audio crate (6C Task 1): every file but the loudness meter (`ebur128` is the oracle there,
 // not a hashed path) and the analysis helpers (never hashed) is a render module: `libm::` for transcendentals.
 const AUDIO = /^crates\/fin-audio\/src\/(?!loudness\/meter\.rs$|testing\/analyse\.rs$).*\.rs$/;
 // Render modules that must exist: a rename out of the scope above fails instead of escaping it.
-const REQUIRED = ["crates/fin-media/src/colour/tonemap.rs", "crates/fin-media/src/colour/softclip.rs"];
+const REQUIRED = ["crates/fin-media/src/colour/tonemap.rs", "crates/fin-media/src/colour/softclip.rs", "crates/fin-media/src/raster.rs"];
 const FNS =
   "sin|cos|tan|sin_cos|asin|acos|atan|atan2|sinh|cosh|tanh|asinh|acosh|atanh|exp|exp2|exp_m1|ln|ln_1p|log|log2|log10|powf|powi|cbrt|hypot|mul_add|gamma|ln_gamma|erf|erfc";
 const RULES = [

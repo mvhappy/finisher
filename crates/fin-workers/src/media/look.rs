@@ -133,6 +133,8 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
             Sources::new(&manifest, &mut warm.sources, &warm.probe),
             &warm.fonts,
             &mut warm.pictures,
+            size,
+            plan.resolution,
         );
         pics.sources.originals = params.originals;
         let state = warm.gpu.as_mut().expect("made above");

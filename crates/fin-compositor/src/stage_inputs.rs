@@ -7,6 +7,7 @@
 
 use std::sync::Arc;
 
+use crate::f16::f16_bits;
 use crate::stages::{Lut3d, MattePicture};
 
 struct Entry<T> {
@@ -155,67 +156,5 @@ impl InputCache {
     pub(crate) fn clear(&mut self) {
         self.luts.clear();
         self.mattes.clear();
-    }
-}
-
-/// `v` as IEEE binary16 bits, rounded to nearest, ties to even (exact for the `f16`-rounded
-/// values a LUT holds); overflow is infinity, NaN stays NaN.
-pub(crate) fn f16_bits(v: f32) -> u16 {
-    let b = v.to_bits();
-    let sign = ((b >> 16) & 0x8000) as u16;
-    let exp = ((b >> 23) & 0xff) as i32;
-    let man = b & 0x7f_ffff;
-    if exp == 0xff {
-        return sign | 0x7c00 | if man != 0 { 0x200 } else { 0 };
-    }
-    let e = exp - 127 + 15;
-    if e >= 0x1f {
-        return sign | 0x7c00;
-    }
-    let round = |kept: u32, rem: u32, half: u32| {
-        kept + u32::from(rem > half || (rem == half && kept & 1 == 1))
-    };
-    if e <= 0 {
-        if e < -10 {
-            return sign;
-        }
-        // A subnormal: the 24-bit significand in units of 2^-24.
-        let m = man | 0x80_0000;
-        let shift = (14 - e) as u32;
-        let kept = m >> shift;
-        let r = round(kept, m & ((1 << shift) - 1), 1 << (shift - 1));
-        return sign | r as u16;
-    }
-    let kept = ((e as u32) << 10) | (man >> 13);
-    // A carry out of the significand moves to the next exponent (or to infinity), as it should.
-    sign | round(kept, man & 0x1fff, 0x1000) as u16
-}
-
-#[cfg(test)]
-mod tests {
-    use super::f16_bits;
-
-    #[test]
-    fn f16_bits_of_known_values() {
-        for (v, bits) in [
-            (0.0f32, 0x0000u16),
-            (-0.0, 0x8000),
-            (1.0, 0x3c00),
-            (0.5, 0x3800),
-            (-2.0, 0xc000),
-            (65504.0, 0x7bff),
-            (65520.0, 0x7c00),
-            (f32::INFINITY, 0x7c00),
-            (6.103_515_6e-5, 0x0400),
-            (5.960_464_5e-8, 0x0001),
-            (2.0e-8, 0x0000),
-            (1.0 + 1.0 / 2048.0, 0x3c00),
-            (1.0 + 3.0 / 2048.0, 0x3c02),
-            (1.0 / 3.0, 0x3555),
-        ] {
-            assert_eq!(f16_bits(v), bits, "{v}");
-        }
-        assert_eq!(f16_bits(f32::NAN) & 0x7c00, 0x7c00);
-        assert_ne!(f16_bits(f32::NAN) & 0x3ff, 0);
     }
 }
