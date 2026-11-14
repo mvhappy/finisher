@@ -1052,3 +1052,40 @@ fn upcast_v6_record_refuses_v7_shapes() {
         }
     }
 }
+
+/// Plan 6D Task 4b (Decision 26): `frameBlend` joined schema 7, so a schema-6 record with a
+/// `param.set` or `keyframe.*` of that item path is `INVALID_FORMAT`, in each op list; an effect
+/// param of that name comes through.
+#[test]
+fn upcast_v6_record_refuses_frame_blend() {
+    for at in ["/intent/ops", "/resolved", "/inverse"] {
+        let v6 = |op: Value| -> Value {
+            let mut r = v1_record(vec![], vec![], vec![], json!({}));
+            r["schemaVersion"] = json!(6);
+            r["intent"]["schemaVersion"] = json!(6);
+            *r.pointer_mut(at).unwrap() = json!([op]);
+            r
+        };
+        let key = |op: &str| {
+            json!({ "op": op, "item": "c1", "path": "frameBlend", "key": "kf1", "at": "1",
+                    "value": "blend", "interp": { "type": "hold" } })
+        };
+        for op in [
+            json!({ "op": "param.set", "item": "c1", "path": "frameBlend", "value": "blend" }),
+            json!({ "op": "param.set", "item": "c1", "path": "frameBlend" }),
+            key("keyframe.set"),
+            key("keyframe.remove"),
+            key("keyframe.restore"),
+        ] {
+            let e = fin_core::upcast_record(v6(op.clone())).unwrap_err();
+            assert_eq!(
+                (e.code.as_str(), &e.details["schemaVersion"]),
+                ("INVALID_FORMAT", &json!(6)),
+                "{at} {op}"
+            );
+        }
+        let fx = json!({ "op": "param.set", "item": "c1", "path": "effects.fx1.frameBlend",
+                         "value": 1.0 });
+        assert!(fin_core::upcast_record(v6(fx.clone())).is_ok(), "{at} {fx}");
+    }
+}

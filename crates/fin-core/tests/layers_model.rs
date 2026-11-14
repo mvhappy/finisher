@@ -1,5 +1,6 @@
 //! The 6D model bump (plan 6D Task 4, Decisions 2, 19, 21, 22 and 23): `matte` assets, a
-//! mask's matte as an asset id, the `fit` item parameter and `CaptionStyle.animation`.
+//! mask's matte as an asset id, the `fit` item parameter and `CaptionStyle.animation`; and
+//! Task 4b's `frameBlend` clip parameter (Decision 26).
 
 mod common;
 
@@ -7,9 +8,9 @@ use std::collections::BTreeMap;
 
 use common::*;
 use fin_core::{
-    AssetAdd, AssetKind, AudioInfo, CaptionAnimation, CoreError, DeleteMode, Fit, Interp, Item,
-    KeyframeSet, Mask, MemIds, Op, ParamSet, ParamValue, Project, StyleAdd, StyleSet, VideoInfo,
-    apply_internal, resolve_ops, upcast_snapshot,
+    AssetAdd, AssetKind, AudioInfo, CaptionAnimation, CoreError, DeleteMode, Fit, FrameBlend,
+    Interp, Item, ItemBody, KeyframeSet, Mask, MemIds, Op, ParamSet, ParamValue, Project, StyleAdd,
+    StyleSet, VideoInfo, apply_internal, resolve_ops, upcast_snapshot,
 };
 use serde_json::json;
 
@@ -310,4 +311,88 @@ fn caption_animation_style_param() {
         .unwrap();
     assert!(matches!(spec.scope, fin_core::params::Scope::Style));
     assert!(!spec.animatable);
+}
+
+/// Plan 6D Task 4b (Decision 26): `frameBlend` is an enum on clips only. A clip takes it (and
+/// a reset drops the field); every other kind, a still image first, answers `PARAM_UNKNOWN`.
+#[test]
+fn frame_blend_param_on_clip_only() {
+    let p = with_clips(&[4]);
+    let c1 = item(&p, "c1");
+    assert_eq!(c1.common.frame_blend, FrameBlend::None);
+    assert!(
+        serde_json::to_value(c1)
+            .unwrap()
+            .get("frameBlend")
+            .is_none()
+    );
+    assert_eq!(
+        fin_core::params::get(c1, "frameBlend").unwrap(),
+        Some(text("none"))
+    );
+    let a = golden_apply(&p, vec![set("c1", "frameBlend", Some(text("blend")))]);
+    assert_eq!(item(&a.project, "c1").common.frame_blend, FrameBlend::Blend);
+    assert_eq!(
+        serde_json::to_value(item(&a.project, "c1")).unwrap()["frameBlend"],
+        json!("blend")
+    );
+    for reset in [None, Some(text("none"))] {
+        let back = apply(&a.project, vec![set("c1", "frameBlend", reset)]).project;
+        assert_eq!(back, p, "a reset drops the field");
+    }
+    assert_eq!(
+        code(try_apply(
+            &p,
+            vec![set("c1", "frameBlend", Some(text("optical")))]
+        )),
+        "PARAM_TYPE"
+    );
+    // The same item as a still image has no frames to blend.
+    let mut still = p.clone();
+    item_mut(&mut still, "c1").body = ItemBody::Image { asset: "a1".into() };
+    let e = try_apply(&still, vec![set("c1", "frameBlend", Some(text("blend")))]).unwrap_err();
+    assert_eq!(e.code, "PARAM_UNKNOWN", "{e:?}");
+    assert_eq!(
+        code(fin_core::params::get(item(&still, "c1"), "frameBlend")),
+        "PARAM_UNKNOWN"
+    );
+    let spec = fin_core::params::specs()
+        .iter()
+        .find(|s| s.path == "frameBlend")
+        .unwrap();
+    let fin_core::params::Scope::Item { kinds } = spec.scope else {
+        panic!("an item param")
+    };
+    assert_eq!(kinds, ["clip"]);
+    // Written as none, it reads back as absent; blend round-trips.
+    let mut v = serde_json::to_value(c1).unwrap();
+    v["frameBlend"] = json!("none");
+    assert_eq!(&serde_json::from_value::<Item>(v.clone()).unwrap(), c1);
+    v["frameBlend"] = json!("blend");
+    let i: Item = serde_json::from_value(v.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&i).unwrap(), v);
+}
+
+/// Plan 6D Task 4b: `frameBlend` is not animatable, and its spec says so.
+#[test]
+fn frame_blend_not_animatable() {
+    let p = with_clips(&[4]);
+    let key: Op = KeyframeSet {
+        item: "c1".into(),
+        path: "frameBlend".into(),
+        key: None,
+        at: Some(secs(1)),
+        value: text("blend"),
+        interp: Interp::Hold,
+    }
+    .into();
+    assert_eq!(code(try_apply(&p, vec![key])), "PARAM_NOT_ANIMATABLE");
+    let spec = fin_core::params::specs()
+        .iter()
+        .find(|s| s.path == "frameBlend")
+        .unwrap();
+    assert!(!spec.animatable);
+    let spec = serde_json::to_value(spec).unwrap();
+    assert_eq!(spec["type"]["values"], json!(["none", "blend"]));
+    assert_eq!(spec["default"], json!("none"));
 }

@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 
 use fin_core::{
     AudioParams, BlendMode, CaptionBlock, CaptionSource, Common, Crop, DEFAULT_RESOLUTION, Effect,
-    Fit, FontFormat, FontPin, FontSource, Fonts, ID_KINDS, IdAlloc, IdKind, Interp, Item, ItemBody,
-    Keyframe, Mask, MemIds, ParamValue, Project, Rational, Resolution, SCHEMA_VERSION, TrackKind,
-    Transform, Word, font_key, json_schema, new_project,
+    Fit, FontFormat, FontPin, FontSource, Fonts, FrameBlend, ID_KINDS, IdAlloc, IdKind, Interp,
+    Item, ItemBody, Keyframe, Mask, MemIds, ParamValue, Project, Rational, Resolution,
+    SCHEMA_VERSION, TrackKind, Transform, Word, font_key, json_schema, new_project,
 };
 use serde_json::json;
 
@@ -109,6 +109,7 @@ fn busy_common() -> Common {
         opacity: 0.75,
         blend: BlendMode::Screen,
         fit: Fit::Cover,
+        frame_blend: FrameBlend::Blend,
         effects: vec![Effect {
             id: "fx3".into(),
             kind: "blur".into(),

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::eval::caption_paint::CaptionPaint;
 use crate::layout::TextLayout;
-use crate::model::{BlendMode, Curve, Fit, Resolution, TransitionKind};
+use crate::model::{BlendMode, Curve, Fit, FrameBlend, Resolution, TransitionKind};
 use crate::time::Rational;
 
 /// The layers of one timeline at `t`, bottom first.
@@ -67,6 +67,11 @@ pub struct Layer {
     /// as `contain`) in plans of items without a fit, so their hashes keep their bytes.
     #[serde(default, skip_serializing_if = "Fit::is_contain")]
     pub fit: Fit,
+    /// How a clip's source time is sampled (plan 6D Decision 26): `blend` mixes the two frames
+    /// around it. Set for clips only; absent (and read as `none`) otherwise, so plans without
+    /// it keep their bytes.
+    #[serde(default, skip_serializing_if = "FrameBlend::is_none")]
+    pub frame_blend: FrameBlend,
     /// Enabled effects, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<EffectPlan>,

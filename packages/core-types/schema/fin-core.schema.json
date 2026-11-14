@@ -6218,6 +6218,14 @@
       ],
       "type": "object"
     },
+    "FrameBlend": {
+      "description": "How a clip's source time is sampled (schema 7, plan 6D Decision 26): `none` draws the\nnearest frame (the 4C behaviour), `blend` mixes the two frames around the source time by\nits position between them.",
+      "enum": [
+        "none",
+        "blend"
+      ],
+      "type": "string"
+    },
     "FramePlan": {
       "description": "The layers of one timeline at `t`, bottom first.",
       "properties": {
@@ -7785,6 +7793,14 @@
             }
           ],
           "description": "How the picture fills the frame (schema 7, plan 6D Decision 21); absent is `contain`."
+        },
+        "frameBlend": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/FrameBlend"
+            }
+          ],
+          "description": "How a clip samples between its source frames (schema 7, plan 6D Decision 26); absent is\n`none`. Only a clip's is set (the registry scopes the param to clips)."
         },
         "id": {
           "type": "string"
@@ -9639,6 +9655,14 @@
             }
           ],
           "description": "How the source's display size is fitted to the frame (the base box); absent (and read\nas `contain`) in plans of items without a fit, so their hashes keep their bytes."
+        },
+        "frameBlend": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/FrameBlend"
+            }
+          ],
+          "description": "How a clip's source time is sampled (plan 6D Decision 26): `blend` mixes the two frames\naround it. Set for clips only; absent (and read as `none`) otherwise, so plans without\nit keep their bytes."
         },
         "graphic": {
           "$ref": "#/$defs/GraphicPlan"

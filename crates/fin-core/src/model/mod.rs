@@ -27,8 +27,8 @@ pub use caption::{
 };
 pub use fonts::{FontFormat, FontPin, FontSource, Fonts, font_key};
 pub use item::{
-    AudioParams, BlendMode, Common, Crop, Effect, Fit, Interp, Item, ItemBody, Keyframe, Mask,
-    ParamValue, Transform,
+    AudioParams, BlendMode, Common, Crop, Effect, Fit, FrameBlend, Interp, Item, ItemBody,
+    Keyframe, Mask, ParamValue, Transform,
 };
 pub use timeline::{
     Bin, Curve, Marker, Resolution, Timeline, Track, TrackKind, Transition, TransitionKind,

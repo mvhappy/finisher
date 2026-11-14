@@ -565,3 +565,105 @@ fn corpus_22_hash() {
         "top, middle, bottom"
     );
 }
+
+/// The plan rows of cases 01 to 23, as they were before plan 6D Task 4b added `frameBlend`.
+const PRE_FRAME_BLEND_DIGEST: &str =
+    "71c0797f542eed7b702e6f7b8ea8dff88ddfb8cd21d95413bde0ce95a0e0f623";
+
+/// Plan 6D Task 4b (Decision 26): `frameBlend` is skipped at `none` in the model and the plan,
+/// so every case older than it keeps its bytes: no project file or plan names it, and their
+/// rows, committed and computed, digest to what they were before the field existed (the model
+/// side is [`corpus_projects_round_trip`]'s).
+#[test]
+fn frame_blend_absent_bytes_unchanged() {
+    let older: BTreeSet<String> = cases()
+        .into_iter()
+        .map(|(id, ..)| id)
+        .filter(|id| id.as_str() < "24")
+        .collect();
+    assert_eq!(older.len(), 23, "{older:?}");
+    for (id, case, _) in cases().iter().filter(|(id, ..)| older.contains(id)) {
+        let text = serde_json::to_string(&case.project).unwrap();
+        assert!(
+            !text.contains("frameBlend"),
+            "{id}: the project names frameBlend"
+        );
+    }
+    let expected: Vec<Entry> = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(DIR).join("expected.json")).unwrap(),
+    )
+    .unwrap();
+    let plans = computed();
+    for (e, json) in plans.iter().filter(|(e, _)| older.contains(&e.case)) {
+        assert!(
+            !json.contains("frameBlend"),
+            "{}: the plan names frameBlend",
+            e.key()
+        );
+    }
+    let committed = digest(expected.iter(), &older);
+    let now = digest(plans.iter().map(|(e, _)| e), &older);
+    assert_eq!(
+        (committed.as_str(), now.as_str()),
+        (PRE_FRAME_BLEND_DIGEST, PRE_FRAME_BLEND_DIGEST)
+    );
+}
+
+/// Plan 6D Task 4b: the frame-blend case is pinned (one row per frame in `expected.json`,
+/// compared by [`corpus_plans_match_expected`]) and its plans carry what it is for: `blend` on
+/// the clips that set it, nested ones included, and nothing on the others or the image.
+#[test]
+fn corpus_24_rows() {
+    const CASE: &str = "24-frame-blend";
+    let (_, case, project) = cases()
+        .into_iter()
+        .find(|(id, ..)| id == CASE)
+        .expect("the frame-blend corpus case");
+    let expected: Vec<Entry> = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(DIR).join("expected.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        expected.iter().filter(|e| e.case == CASE).count(),
+        case.frames.len()
+    );
+    let mut seen = BTreeSet::new();
+    for &t in &case.frames {
+        let plan = eval_frame(&project, &case.timeline, t, None).unwrap();
+        let json = serde_json::to_value(&plan).unwrap();
+        let mut flat = Vec::new();
+        fn walk<'a>(ls: &'a [Value], out: &mut Vec<&'a Value>) {
+            for l in ls {
+                out.push(l);
+                walk(l["children"].as_array().map_or(&[], Vec::as_slice), out);
+            }
+        }
+        walk(json["layers"].as_array().unwrap(), &mut flat);
+        for l in flat {
+            let item = l["item"].as_str().unwrap();
+            let blends = matches!(item, "c2" | "c3" | "c4");
+            let want = if blends {
+                Value::from("blend")
+            } else {
+                Value::Null
+            };
+            assert_eq!(
+                l.get("frameBlend").cloned().unwrap_or(Value::Null),
+                want,
+                "t={t} {item}"
+            );
+            seen.insert(item.to_owned());
+        }
+        for l in layers(&plan) {
+            let blend = matches!(l.item.as_str(), "c2" | "c3" | "c4");
+            assert_eq!(
+                l.frame_blend == fin_core::FrameBlend::Blend,
+                blend,
+                "t={t} {}",
+                l.item
+            );
+        }
+    }
+    let all = ["c1", "c2", "c3", "c4", "i1", "n1"].map(String::from);
+    assert_eq!(seen, BTreeSet::from(all));
+}
