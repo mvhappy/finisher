@@ -9,11 +9,14 @@
 //! 0), converted to Rec.709 by `fin_media::colour` (the video path's matrix and edge-only
 //! compression, spec §10.1) and re-premultiplied.
 
+use std::sync::Arc;
+
 use fin_core::eval::{ItemKind, Layer, MaskPlan};
 use fin_media::{Rotation, Size, display_size};
 use serde_json::{Value, json};
 
 use crate::source::{LayerIssue, SourceFrame, SourceProvider, readable};
+use crate::stages::Lut3d;
 
 /// How an `Rgba` picture's colour is encoded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -79,6 +82,12 @@ pub trait PictureProvider {
     /// The matte of `layer`'s `mask` at the matte time (6D Decision 9; `MATTE_MISSING`). No
     /// compositor asks for it before masks render: `LAYER_UNAVAILABLE {reason: notYet}`.
     fn matte(&mut self, _layer: &Layer, _mask: &MaskPlan) -> Result<SourceFrame<'_>, LayerIssue> {
+        Err(not_yet())
+    }
+
+    /// The parsed `.cube` table of the `lut` asset `asset` (6D Decision 7; `LUT_INVALID`). No
+    /// stage reads one before `lut` renders: `LAYER_UNAVAILABLE {reason: notYet}`.
+    fn lut(&mut self, _asset: &str) -> Result<Arc<Lut3d>, LayerIssue> {
         Err(not_yet())
     }
 }

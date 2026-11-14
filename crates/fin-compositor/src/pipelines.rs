@@ -1,5 +1,6 @@
 //! The render pipelines of the wgpu compositor (spec §5.1): one per (stage, blend mode), made
-//! on first use from the shader modules built at start. Every module is `common.wgsl` followed
+//! on first use from the shader modules built at start (a layer stage's module on first use,
+//! keyed by its name; its pipeline by module and entry). Every module is `common.wgsl` followed
 //! by its body; the ingest modules also carry `tonemap.wgsl` (the colour conversion, spec
 //! §10.1) and, for video, their layout's fetch prefix.
 
@@ -9,6 +10,7 @@ use crate::blend;
 use crate::gpu::{ACC, OUT};
 use crate::ingest;
 use crate::scale::gpu as scale;
+use crate::stages::StageShader;
 
 const COMMON: &str = include_str!("shaders/common.wgsl");
 
@@ -31,6 +33,9 @@ pub enum Stage {
     Scale,
     Luma,
     Chroma,
+    /// A layer stage's pass (6D Decision 5): its WGSL module and entry
+    /// ([`crate::stages::StageShader`]), writing the processed `rgba16float` picture.
+    Effect(StageShader),
 }
 
 pub(crate) struct Pipelines {
@@ -41,6 +46,8 @@ pub(crate) struct Pipelines {
     layer: wgpu::ShaderModule,
     blend: wgpu::ShaderModule,
     scale: wgpu::ShaderModule,
+    /// Stage modules by name, made on first use (each stage task adds only its own module).
+    stages: HashMap<&'static str, wgpu::ShaderModule>,
     pub(crate) map: HashMap<Stage, wgpu::RenderPipeline>,
     pub(crate) created: usize,
 }
@@ -67,6 +74,7 @@ impl Pipelines {
             layer: module(device, "layer", include_str!("shaders/layer.wgsl")),
             blend: module(device, "blend", include_str!("shaders/blend.wgsl")),
             scale: module(device, "scale", include_str!("shaders/scale.wgsl")),
+            stages: HashMap::new(),
             map: HashMap::new(),
             created: 0,
         }
@@ -101,6 +109,13 @@ impl Pipelines {
             Stage::Scale => (&self.scale, "fs_scale", scale::SCALED, None, &[]),
             Stage::Luma => (&self.scale, "fs_luma", scale::LUMA, None, &[]),
             Stage::Chroma => (&self.scale, "fs_chroma", scale::CHROMA, None, &[]),
+            Stage::Effect(s) => {
+                let m = self
+                    .stages
+                    .entry(s.module)
+                    .or_insert_with(|| module(device, s.module, s.source));
+                (&*m, s.entry, ACC, None, &[])
+            }
         };
         let p = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(entry),

@@ -24,10 +24,12 @@ wgpu = { version = "30.0.1", default-features = false, features = ["std", "parki
 [features]
 # The CPU reference compositor (spec §13.2): the oracle GPU output is compared against.
 reference = []
+# Test-only stages (the no-op `stages::IDENTITY` effect kind); never in a shipped build.
+testing = []
 
 [dev-dependencies]
 blake3 = "1"
-fin-compositor = { path = ".", features = ["reference"] }
+fin-compositor = { path = ".", features = ["reference", "testing"] }
 fin-media = { path = "../fin-media", features = ["testing"] }
 libm = { workspace = true }
 # Writes reference renders for inspection (FIN_REFERENCE_PNG).

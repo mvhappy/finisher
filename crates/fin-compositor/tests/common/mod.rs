@@ -3,6 +3,8 @@
 
 #![allow(dead_code)]
 
+pub mod chains;
+pub mod corpus;
 pub mod pictures;
 
 use std::collections::{BTreeMap, HashMap};

@@ -1,12 +1,14 @@
 //! Source pixels for a layer, and the layer walk both compositors share.
 
-use fin_core::Rational;
 use fin_core::eval::{FramePlan, ItemKind, Layer};
+use fin_core::{Rational, Resolution};
 use fin_media::{ColourTags, HdrInfo, PixelFormat, Rotation, Size};
 use serde_json::{Value, json};
 
 use crate::output::Skipped;
 use crate::picture::{Picture, PictureProvider, picture_readable};
+use crate::placement::{axis_scale, place};
+use crate::stages::{ChainIssue, Part, Resources, StageChain, StageContext};
 
 /// A decoded source picture as a compositor reads it: coded orientation, planes with strides
 /// (in bytes).
@@ -86,20 +88,71 @@ fn skipped(l: &Layer, code: &str, details: Value) -> Skipped {
         kind: l.kind,
         code: code.to_string(),
         details,
+        drawn: false,
+    }
+}
+
+/// The skip of a part of a drawn layer its chain left out: `notYet` as 6A reported it (the
+/// effect's id and kind, or the mask's matte; `drawn` absent), any other issue with its own
+/// details and the part named, `drawn: true` (the layer is drawn without it).
+fn part_skipped(l: &Layer, c: ChainIssue) -> Skipped {
+    let not_yet = c.issue.code == "LAYER_UNAVAILABLE" && c.issue.details["reason"] == "notYet";
+    let mut details = if not_yet {
+        json!({ "reason": "notYet" })
+    } else {
+        c.issue.details
+    };
+    if !details.is_object() {
+        details = json!({ "value": details });
+    }
+    match c.part {
+        Part::Effect { id, kind } => {
+            details["effect"] = json!(id);
+            details["effectKind"] = json!(kind);
+        }
+        Part::Mask { matte } => details["mask"] = json!(matte),
+    }
+    Skipped {
+        drawn: !not_yet,
+        ..skipped(l, &c.issue.code, details)
+    }
+}
+
+/// What `l`'s stages are built for: its picture's processed level and size and the axis
+/// scale (6D Decision 5); level 0 at the picture's size when the layer lands nowhere (it is
+/// not drawn then).
+fn context(l: &Layer, pic: &Picture, frame: Resolution, out: Size) -> StageContext {
+    let coded = pic.size();
+    match place(l, coded, pic.display(), pic.rotation(), frame, out) {
+        Some(p) => {
+            let (level, processed) = StageChain::processed_size(coded, p.level);
+            StageContext {
+                level,
+                processed,
+                axis_scale: axis_scale(&p, processed),
+            }
+        }
+        None => StageContext {
+            level: 0,
+            processed: coded,
+            axis_scale: [1.0, 1.0],
+        },
     }
 }
 
 /// The layer walk both compositors share (spec §2.7): bottom layer first, `draw` is called for
-/// each clip and image layer with a readable picture; everything left out is returned in order.
-/// Layers this build cannot draw (other kinds, nested `children`) and the effects and masks of
-/// a drawn layer are `LAYER_UNAVAILABLE` (`reason: notYet`); a layer without a source is
-/// `noSource`; the provider's issues keep their codes; unreadable pictures are
-/// `UNSUPPORTED_PIXEL_FORMAT`. A layer that is not drawn gets exactly one skip: its effects and
-/// mask are reported only when it is drawn.
+/// each clip and image layer with a readable picture and its stage chain (effects, then the
+/// mask, 6D Decision 5); everything left out is returned in order. Layers this build cannot
+/// draw (other kinds, nested `children`) are `LAYER_UNAVAILABLE` (`reason: notYet`); a layer
+/// without a source is `noSource`; the provider's issues keep their codes; unreadable pictures
+/// are `UNSUPPORTED_PIXEL_FORMAT`. A layer that is not drawn gets exactly one skip: the
+/// effects and mask its chain leaves out (kinds whose stage has not landed: `notYet` with the
+/// effect's kind) are reported only when it is drawn.
 pub(crate) fn walk<E>(
     plan: &FramePlan,
     src: &mut dyn PictureProvider,
-    mut draw: impl FnMut(&Layer, &Picture) -> Result<(), E>,
+    out: Size,
+    mut draw: impl FnMut(&Layer, &Picture, &StageChain) -> Result<(), E>,
 ) -> Result<Vec<Skipped>, E> {
     let mut skips = Vec::new();
     for l in &plan.layers {
@@ -120,6 +173,8 @@ pub(crate) fn walk<E>(
             ));
             continue;
         }
+        // Before the picture, which holds the provider.
+        let res = Resources::fetch(l, src);
         let pic = match src.picture(l) {
             Ok(pic) => pic,
             Err(issue) => {
@@ -131,22 +186,10 @@ pub(crate) fn walk<E>(
             skips.push(skipped(l, "UNSUPPORTED_PIXEL_FORMAT", details));
             continue;
         }
+        let (chain, issues) = StageChain::build(l, context(l, &pic, plan.resolution, out), &res);
         // Only a drawn layer reports what of it is left out.
-        for e in &l.effects {
-            skips.push(skipped(
-                l,
-                "LAYER_UNAVAILABLE",
-                json!({ "reason": "notYet", "effect": e.id, "effectKind": e.kind }),
-            ));
-        }
-        if let Some(m) = &l.mask {
-            skips.push(skipped(
-                l,
-                "LAYER_UNAVAILABLE",
-                json!({ "reason": "notYet", "mask": m.matte }),
-            ));
-        }
-        draw(l, &pic)?;
+        skips.extend(issues.into_iter().map(|c| part_skipped(l, c)));
+        draw(l, &pic, &chain)?;
     }
     Ok(skips)
 }

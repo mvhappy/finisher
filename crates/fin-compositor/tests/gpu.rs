@@ -11,6 +11,7 @@ mod common;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use common::chains::{identity_cases, with_identity};
 use common::pictures::{PictureCase, picture_cases};
 use common::{COLOUR_CASES, Case, cases, write_png};
 use fin_compositor::compare::{diff_image, passes, t1};
@@ -475,5 +476,64 @@ fn transparent_backdrop_within_t1_each_mode() {
         failed.is_empty(),
         "outside T1 on {:?}: {failed:?}",
         gpu.info()
+    );
+}
+
+/// A chain of one no-op stage on the GPU (6D Task 3): the layer is ingested, boxed down to its
+/// processed level, copied through the stage's scratch target and boxed again, and renders
+/// exactly what no chain renders (every corpus case, the picture cases, and layers at every
+/// kind of level), within T1 of the reference.
+#[test]
+fn identity_stage_bit_exact_gpu() {
+    let Some(gpu) = gpu() else { return };
+    let mut c = Compositor::new(&gpu);
+    let mut failed = Vec::new();
+    let mut check = |name: &str, want: &[u8], plain: &[u8], staged: &[u8]| {
+        assert_eq!(staged, plain, "{name}: the identity changes nothing");
+        let m = t1(want, staged);
+        if !passes(&m) {
+            failed.push((name.to_string(), m));
+        }
+    };
+    for case in cases() {
+        let want = reference::render(&case.plan, &mut case.patterns(), case.size());
+        let plain = c
+            .render(&gpu, &case.plan, &mut case.patterns(), case.size())
+            .unwrap();
+        let staged = with_identity(&case.plan);
+        let got = c
+            .render(&gpu, &staged, &mut case.patterns(), case.size())
+            .unwrap();
+        assert_eq!(got.skipped, want.skipped, "{}", case.name);
+        check(&case.name, &want.rgba8, &plain.rgba8, &got.rgba8);
+    }
+    for p in picture_cases() {
+        let want = reference::render_with(&p.plan, &mut p.rasters.clone(), p.out, p.start);
+        let plain = c
+            .render_with(&gpu, &p.plan, &mut p.rasters.clone(), p.out, p.start)
+            .unwrap();
+        let staged = with_identity(&p.plan);
+        let got = c
+            .render_with(&gpu, &staged, &mut p.rasters.clone(), p.out, p.start)
+            .unwrap();
+        check(&p.name, &want.rgba8, &plain.rgba8, &got.rgba8);
+    }
+    for (name, plan, rasters, out) in identity_cases() {
+        let want = reference::render(&plan, &mut rasters.clone(), out);
+        let plain = c.render(&gpu, &plan, &mut rasters.clone(), out).unwrap();
+        let got = c
+            .render(&gpu, &with_identity(&plan), &mut rasters.clone(), out)
+            .unwrap();
+        check(&name, &want.rgba8, &plain.rgba8, &got.rgba8);
+    }
+    assert!(
+        failed.is_empty(),
+        "outside T1 on {:?}: {failed:?}",
+        gpu.info()
+    );
+    assert!(
+        c.pipeline_stages()
+            .iter()
+            .any(|s| matches!(s, Stage::Effect(sh) if sh.entry == "fs_identity"))
     );
 }

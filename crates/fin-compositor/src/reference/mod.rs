@@ -10,11 +10,18 @@
 //! transition's incoming layer is mixed with the composite below by `curve(progress)`:
 //! `crossfade` in display-encoded values, `dissolve` in linear light.
 
+mod adjust;
+mod blur;
+mod colour_adjust;
+mod group;
 mod ingest;
 mod layer;
+mod lut;
+mod matte;
 mod mipchain;
 mod rgba;
 pub mod scale;
+mod stages;
 
 use std::convert::Infallible;
 
@@ -41,8 +48,8 @@ pub fn render_with(
 ) -> RenderOutput {
     let (w, h) = (out.width as usize, out.height as usize);
     let mut acc = vec![start.texel(); w * h];
-    let skipped = walk(plan, src, |l, frame| {
-        layer::draw(&mut acc, out, plan.resolution, l, frame);
+    let skipped = walk(plan, src, out, |l, frame, chain| {
+        layer::draw(&mut acc, out, plan.resolution, l, frame, chain);
         Ok::<(), Infallible>(())
     })
     .unwrap_or_else(|never| match never {});

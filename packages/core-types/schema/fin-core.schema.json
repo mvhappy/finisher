@@ -11233,6 +11233,10 @@
           "type": "string"
         },
         "details": true,
+        "drawn": {
+          "description": "`true` when the layer is drawn without the named part (`LUT_INVALID`, `MATTE_MISSING`,\n`COLOUR_PROFILE_UNSUPPORTED`, …); absent (`false`) when it is missing from the frame.",
+          "type": "boolean"
+        },
         "item": {
           "type": "string"
         },

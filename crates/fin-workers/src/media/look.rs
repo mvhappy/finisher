@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 
 use super::diag::{self, JobFacts};
 use super::inputs::{self, MANIFEST_CAP, SNAPSHOT_CAP};
+use super::pictures::Pictures;
 use super::sources::{Sources, micros_since};
 use super::{GpuState, Warm, job_error};
 
@@ -128,11 +129,12 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
         let size = params
             .effective_size(Size::new(plan.resolution.width, plan.resolution.height))
             .map_err(job_error)?;
-        let mut src = Sources::new(&manifest, &mut warm.sources, &warm.probe);
-        src.originals = params.originals;
+        let mut pics = Pictures::new(Sources::new(&manifest, &mut warm.sources, &warm.probe));
+        pics.sources.originals = params.originals;
         let state = warm.gpu.as_mut().expect("made above");
         let started = Instant::now();
-        let rendered = state.compositor.render(&state.gpu, &plan, &mut src, size);
+        let rendered = state.compositor.render(&state.gpu, &plan, &mut pics, size);
+        let src = &mut pics.sources;
         let frame_micros = micros_since(started);
         let (source, proxy_fallbacks) = (src.source(), std::mem::take(&mut src.fallbacks));
         stats.sources_opened += src.opened;
@@ -179,6 +181,7 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
             kind: s.kind,
             code: s.code,
             details: s.details,
+            drawn: s.drawn,
         }));
         let frame = LookFrame {
             at: t,
