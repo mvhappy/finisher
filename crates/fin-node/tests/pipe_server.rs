@@ -116,11 +116,16 @@ fn dacl_is_user_and_system_only() {
     assert!(sddl.starts_with("D:P"), "a protected DACL: {sddl}");
     let mut sids = ace_sids(&sddl);
     sids.sort();
-    let mut want = vec![user.clone(), "SY".to_string()];
+    let mut want = vec![user.clone(), "S-1-5-18".to_string()];
     want.sort();
     assert_eq!(sids, want, "only this user and SYSTEM: {sddl}");
     assert!(
-        sddl.contains(&format!("(A;;FA;;;{user})")),
+        aces(&sddl).contains(&SddlAce {
+            kind: "A".into(),
+            flags: String::new(),
+            rights: "FA".into(),
+            sid: user.clone()
+        }),
         "full access for the user: {sddl}"
     );
     connected(&rx);

@@ -7,6 +7,7 @@
 mod argv;
 mod config;
 mod config_check;
+mod fixture;
 mod observed;
 mod params;
 mod patch_fs;
