@@ -215,10 +215,8 @@ export const errorShape = (e: FinError) => ({
   ...(e.fix === undefined ? {} : { fix: e.fix }),
 });
 
-/** `BUDGET_EXCEEDED`; with `card`, the session's open budget card it waits on (`budget-card.ts`). */
-export function budgetError(r: Reading, card?: Approval): FinError {
-  const details = { kind: r.kind, used: r.used, limit: r.limit, ...(card === undefined ? {} : { approval: card.id }) };
-  return finError("BUDGET_EXCEEDED", `the session's ${r.kind} budget is used up`, details, `raise it with \`finisherd agent approve ${card?.id ?? "<approval>"} allow --add <amount>\``);
+export function budgetError(r: Reading): FinError {
+  return finError("BUDGET_EXCEEDED", `the session's ${r.kind} budget is used up`, { kind: r.kind, used: r.used, limit: r.limit }, "raise it with `finisherd agent approve <approval> allow --add <amount>`");
 }
 
 export function parseRef(ref: string | undefined): ProviderRef | null {

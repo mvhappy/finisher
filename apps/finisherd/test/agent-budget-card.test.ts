@@ -10,8 +10,10 @@ import { join } from "node:path";
 import type { Approval, FinError, WatchItem } from "@finisher/contracts";
 import { Effect, Fiber, Stream } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { DEFAULT_BUDGET } from "../src/agent/budget.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { FakeAdapter, type FakeScript } from "../src/agent/fake.ts";
+import { utcDay } from "../src/agent/ledger.ts";
 import { AgentStore } from "../src/agent/store.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { makeRuntime, META, PEOPLE } from "./support/runtime-doubles.ts";
@@ -57,26 +59,30 @@ const finish: FakeScript = {
   turns: [[{ emit: [{ type: "message", role: "assistant", blocks: [{ type: "text", text: "finished" }] }, { type: "usage", input: 50, output: 5, cacheRead: 0, cacheWrite: 0, reasoning: 0 }] }]],
 };
 
-function harness(scripts: FakeScript[]) {
+function harness(scripts: FakeScript[], opts: Parameters<typeof makeRuntime>[2] = {}) {
   const adapter = FakeAdapter(scripts);
   // The hooks' tap (7F Decision 18): what `RuntimeEngine.publish` hands it.
   const tapped: WatchItem[] = [];
   const sessionEvents = { published: (_: string, i: WatchItem) => void tapped.push(i), budget: () => {} };
-  const h = makeRuntime({ store, control }, adapter, { clock, sessionEvents });
+  const h = makeRuntime({ store, control }, adapter, { clock, sessionEvents, ...opts });
   cleanups.push(() => h.runtime.close());
   return { ...h, fake: adapter.log, tapped: (id: string) => tapped.filter((i) => i.type === "approvalOpened" && i.approval.id === id).length };
 }
 
 type H = ReturnType<typeof harness>;
 
-function watch(h: H, sessionId: string) {
+/** A watch of the session, once subscribed: its snapshot's status has arrived. */
+async function watch(h: H, sessionId: string) {
   const items: WatchItem[] = [];
   const fiber = Effect.runFork(Stream.runForEach(h.runtime.watch(sessionId), (i) => Effect.sync(() => void items.push(i))));
   cleanups.push(() => Effect.runPromise(Fiber.interrupt(fiber)));
+  await until(() => items.some((i) => i.type === "statusChanged"), "the watch's snapshot");
   return { items, shown: (id: string) => items.filter((i) => i.type === "approvalOpened" && i.approval.id === id).length };
 }
 
 const status = (id: string) => store.get(id)!.status;
+const DAY_MS = 86_400_000;
+const toolTurn = (id: string, argv: string[]) => [{ emit: [{ type: "toolStarted", providerId: id, tool: "fin", input: { argv } }] }, { awaitTool: id }];
 const budgetCards = (id: string) => store.approvals(id).filter((a) => a.kind === "budget");
 
 /** A session stopped by its 1000-token budget, with its one open budget card. */
@@ -90,9 +96,9 @@ async function stopped(h: H): Promise<{ id: string; card: Approval }> {
   return { id: session.id, card: card! };
 }
 
-/** The refusal of a session whose budget card `card` is open: it names the card. */
+/** The refusal of a session whose budget card `card` is open: it names the card, and the card's own reading. */
 function namesCard(e: FinError, card: Approval): void {
-  expect(e).toMatchObject({ code: "BUDGET_EXCEEDED", details: { approval: card.id, kind: "tokens", used: 5010, limit: 1000 } });
+  expect(e).toMatchObject({ code: "BUDGET_EXCEEDED", details: { approval: card.id, ...(card.subject as object) } });
   expect(e.fix).toContain(card.id);
 }
 
@@ -108,8 +114,7 @@ describe("an open budget card is re-surfaced, never expired, by a resume or a pr
   test("budget_card_resume_names_the_open_card", async () => {
     const h = harness([spend, finish]);
     const { id, card } = await stopped(h);
-    const w = watch(h, id);
-    await until(() => w.items.some((i) => i.type === "statusChanged"), "the watch's snapshot");
+    const w = await watch(h, id);
     const shownBefore = w.shown(card.id);
 
     namesCard(await failure(h.runtime.resume(id, PEOPLE)), card);
@@ -129,7 +134,7 @@ describe("an open budget card is re-surfaced, never expired, by a resume or a pr
   test("budget_card_prompt_after_a_refused_resume_names_the_card", async () => {
     const h = harness([spend, finish]);
     const { id, card } = await stopped(h);
-    const w = watch(h, id);
+    const w = await watch(h, id);
     namesCard(await failure(h.runtime.resume(id, PEOPLE)), card);
     await until(() => w.shown(card.id) >= 1, "the card shown by the resume");
     const shown = w.shown(card.id);
@@ -171,7 +176,7 @@ describe("an open budget card is re-surfaced, never expired, by a resume or a pr
     const second = harness([finish]);
     await second.runtime.boot();
     stillOpen(id, card);
-    const w = watch(second, id);
+    const w = await watch(second, id);
     namesCard(await failure(second.runtime.resume(id, PEOPLE)), card);
     namesCard(await failure(second.runtime.prompt(id, "more", PEOPLE)), card);
     stillOpen(id, card);
@@ -219,6 +224,61 @@ describe("an open budget card is re-surfaced, never expired, by a resume or a pr
     expect(resumed.session.status).toBe("idle");
     expect(store.approval(card.id)).toMatchObject({ status: "expired" });
     const next = await run(h.runtime.prompt(id, "go on", PEOPLE));
+    await until(() => store.run(next.id)!.status !== "running", "the run's end");
+    expect(store.run(next.id)).toMatchObject({ status: "completed" });
+  });
+  test("budget_card_opened_by_a_projection_holds_until_its_kind_is_raised", async () => {
+    // The stop comes from the gate's projection (`canCall`: used + reserved + projected over the
+    // limit) while the ledger's `used` is still below it: the card holds all the same.
+    const adapter = FakeAdapter([{ name: "project", turns: [toolTurn("call_1", ["view"])] }, finish]);
+    const h = makeRuntime({ store, control }, adapter, { clock });
+    cleanups.push(() => h.runtime.close());
+    await h.runtime.boot();
+    h.tool.hold = true;
+    const { session } = await run(h.runtime.start({ projectId: "P1", prompt: "go", budget: { tokens: 1000 } }, PEOPLE, META));
+    const id = session.id;
+    await until(() => h.tool.waiting().length === 1, "the tool running");
+    const gate = adapter.log.opened[0]!.spec.gate!;
+    expect(gate.beforeCall({ input: 5000, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 })).toMatchObject({ ok: false, error: { code: "BUDGET_EXCEEDED", details: { kind: "tokens" } } });
+    h.tool.release();
+    await until(() => status(id) === "interrupted" && budgetCards(id).length === 1, "the stop after the call in flight");
+    const [card] = budgetCards(id);
+    expect(card!.subject).toEqual({ kind: "tokens", used: 0, limit: 1000 });
+    expect(store.ledger().read(id, "tokens").used).toBeLessThan(1000);
+
+    namesCard(await failure(h.runtime.resume(id, PEOPLE)), card!);
+    namesCard(await failure(h.runtime.prompt(id, "more", PEOPLE)), card!);
+    stillOpen(id, card!);
+    expect(store.runs(id)).toHaveLength(1);
+    await run(h.runtime.approve(card!.id, "allow", { tokens: 100_000 }, PEOPLE));
+    const next = await run(h.runtime.prompt(id, "go on", PEOPLE));
+    await until(() => store.run(next.id)!.status !== "running", "the run's end");
+    expect(store.run(next.id)).toMatchObject({ status: "completed" });
+    expect(store.approvals(id).map((a) => a.id)).toEqual([card!.id]);
+  });
+
+  test("budget_card_of_the_daily_cap_clears_at_the_next_utc_day", async () => {
+    const costly: FakeScript = { name: "costly", turns: [[{ emit: [{ type: "message", role: "assistant", blocks: [{ type: "text", text: "dear" }] }, { type: "usage", input: 10, output: 10, cacheRead: 0, cacheWrite: 0, reasoning: 0, costMicros: 2000 }] }]] };
+    const h = harness([costly, finish], { defaults: { ...DEFAULT_BUDGET, dailyMoneyMicros: 1000 } });
+    await h.runtime.boot();
+    const { session } = await run(h.runtime.start({ projectId: "P1", prompt: "go" }, PEOPLE, META));
+    const id = session.id;
+    await until(() => status(id) === "interrupted" && budgetCards(id).length === 1, "the daily cap's stop");
+    const [card] = budgetCards(id);
+    expect(card!.subject).toEqual({ kind: "dailyMoney", used: 2000, limit: 1000 });
+
+    const e = await failure(h.runtime.resume(id, PEOPLE));
+    namesCard(e, card!);
+    // `--add` raises a session's budget, never the server's day: the fix says what clears it.
+    expect(e.fix).toContain(`${utcDay(card!.requestedAt)} (UTC)`);
+    expect(e.fix).not.toContain("--add");
+    namesCard(await failure(h.runtime.prompt(id, "more", PEOPLE)), card!);
+    stillOpen(id, card!);
+    // The next UTC day has room: the resume goes on and the card, with nothing left to approve, expires.
+    clock.advance(DAY_MS);
+    expect((await run(h.runtime.resume(id, PEOPLE))).session.status).toBe("idle");
+    expect(store.approval(card!.id)).toMatchObject({ status: "expired" });
+    const next = await run(h.runtime.prompt(id, "a new day", PEOPLE));
     await until(() => store.run(next.id)!.status !== "running", "the run's end");
     expect(store.run(next.id)).toMatchObject({ status: "completed" });
   });

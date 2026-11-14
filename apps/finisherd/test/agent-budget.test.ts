@@ -45,20 +45,6 @@ describe("budget", () => {
     expect(b.charge(usage({ input: 600 }), 0).notices.map((n) => n.kind)).toEqual(["tokens"]);
   });
 
-  it("exhausted names the first used-up kind without taking its 80 % notice", () => {
-    const ledger = new MemoryLedger();
-    const b = new Budget(ledger, "s1", limits({ tokens: 1000, moneyMicros: 1000 }), manualClock(), { price });
-    b.startRun();
-    ledger.add("s1", "money", { used: 900 });
-    expect(b.exhausted()).toBeNull();
-    ledger.add("s1", "tokens", { used: 1000 });
-    expect(b.exhausted()).toEqual({ kind: "tokens", used: 1000, limit: 1000 });
-    // Neither notice was taken: `check` still reports both.
-    expect(b.check().notices.map((n) => n.kind)).toEqual(["tokens", "money"]);
-    b.raise("tokens", 1000);
-    expect(b.exhausted()).toBeNull();
-  });
-
   it("counts cache reads at their price ratio", () => {
     const b = new Budget(new MemoryLedger(), "s1", limits({}), manualClock(), { cacheReadWeight: 0.1 });
     expect(b.tokensOf(usage({ input: 10, output: 5, cacheRead: 1000, cacheWrite: 7, reasoning: 3 }))).toBe(10 + 5 + 7 + 100);

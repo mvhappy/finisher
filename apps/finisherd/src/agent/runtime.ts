@@ -335,7 +335,7 @@ export class Runtime extends RuntimeEngine {
   protected async promptIn(sessionId: string, text: string, trigger: RunTrigger & ("prompt" | "steer"), attachments?: ReadonlyArray<unknown>, context?: HookContextItem): Promise<Run> {
     const s = this.session(sessionId);
     const stop = s.status === "idle" ? this.budget(s).check().stop : null;
-    const refused = cardRefusal(s, this.store, this.budget(s), this.hub) ?? (stop === null ? null : budgetError(stop));
+    const refused = cardRefusal(s, this.store, this.budget(s), this.hub, this.clock.now()) ?? (stop === null ? null : budgetError(stop));
     if (refused !== null) throw refused;
     const head = await this.#head(s.projectId, s.rootBranch ?? s.base.branch);
     const { run } = this.store.startRun(sessionId, { trigger, ...(head === undefined ? {} : { headAtStart: head }) });
@@ -461,7 +461,7 @@ export class Runtime extends RuntimeEngine {
       };
       return this.#command(sessionId, async (context) => {
         const s = this.session(sessionId);
-        const denied = resumeDenied(s, by) ?? cardRefusal(s, this.store, this.budget(s), this.hub);
+        const denied = resumeDenied(s, by) ?? cardRefusal(s, this.store, this.budget(s), this.hub, this.clock.now());
         if (denied !== null) throw denied;
         await this.#refresh(this.session(sessionId));
         await this.apply(sessionId, { kind: "resumed" });
