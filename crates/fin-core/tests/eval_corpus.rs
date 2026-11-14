@@ -443,3 +443,98 @@ fn audio_ranges_cut_segments() {
     }
     assert!(cases_with_audio > 0);
 }
+
+/// Whether a case's project holds a caption item (on any timeline).
+fn has_captions(p: &Project) -> bool {
+    items(p).any(|(_, i)| matches!(i.body, ItemBody::Caption { .. }))
+}
+
+/// BLAKE3 of the `key hash` lines of `rows` whose case is in `cases`, in order.
+fn digest<'a>(rows: impl Iterator<Item = &'a Entry>, cases: &BTreeSet<String>) -> String {
+    let mut text = String::new();
+    for e in rows.filter(|e| cases.contains(&e.case)) {
+        text.push_str(&format!("{} {}\n", e.key(), e.blake3));
+    }
+    blake3::hash(text.as_bytes()).to_hex().to_string()
+}
+
+/// The plan rows of every case without captions, as they were before plan 6D Task 7 grew the
+/// caption plan: those plans hold no caption, so their bytes must not move.
+const NON_CAPTION_DIGEST: &str = "d16d638f2fb93e2854e211b5bed4ce230a5feed4a1ab68492e4a35df9501ff04";
+
+/// Plan 6D Task 7: caption paint and animation change caption plans only. The non-caption
+/// cases' rows, both committed and computed, digest to what they were before the change.
+#[test]
+fn non_caption_plans_unchanged() {
+    let plain: BTreeSet<String> = cases()
+        .into_iter()
+        .filter(|(_, _, p)| !has_captions(p))
+        .map(|(id, ..)| id)
+        .collect();
+    assert!(plain.len() >= 15, "{plain:?}");
+    let expected: Vec<Entry> = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(DIR).join("expected.json")).unwrap(),
+    )
+    .unwrap();
+    let plans = computed();
+    let committed = digest(expected.iter(), &plain);
+    let now = digest(plans.iter().map(|(e, _)| e), &plain);
+    assert_eq!(
+        (committed.as_str(), now.as_str()),
+        (NON_CAPTION_DIGEST, NON_CAPTION_DIGEST)
+    );
+}
+
+/// Plan 6D Task 7: the caption animation case is pinned (its rows are in `expected.json`, one
+/// per frame, compared by [`corpus_plans_match_expected`], natively and on wasm32) and its
+/// plans carry what it is for: each preset's word fields at its edges, and the origins of the
+/// three anchors.
+#[test]
+fn corpus_22_hash() {
+    const CASE: &str = "22-caption-animation";
+    let (_, case, project) = cases()
+        .into_iter()
+        .find(|(id, ..)| id == CASE)
+        .expect("the caption animation corpus case");
+    let expected: Vec<Entry> = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(DIR).join("expected.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        expected.iter().filter(|e| e.case == CASE).count(),
+        case.frames.len()
+    );
+    let at = |t: &str| -> BTreeMap<String, fin_core::eval::CaptionPlan> {
+        let plan = eval_frame(&project, &case.timeline, t.parse().unwrap(), Some(&FAKE)).unwrap();
+        plan.layers
+            .iter()
+            .filter_map(|l| Some((l.item.clone(), l.caption.clone()?)))
+            .collect()
+    };
+    let first = at("3/40");
+    let w0 = |c: &str| first[c].words[0].clone();
+    assert!(first.values().all(|c| c.layout.is_some()));
+    // cap1 none, cap2 pop, cap3 karaoke, cap4 fade (top), cap5 slideUp (punch, middle).
+    assert!(
+        w0("cap1")
+            == fin_core::eval::WordPlan::still(
+                "one".into(),
+                Rational::zero(),
+                Rational::from_int(1),
+                true
+            )
+    );
+    assert!(w0("cap2").scale > 1.14);
+    assert!(w0("cap3").color.is_some() && first["cap3"].words[1].opacity < 1.0);
+    assert!(w0("cap4").opacity > 0.0 && w0("cap4").opacity < 1.0);
+    assert!(w0("cap5").offset[1] > 0.0);
+    let edge = at("1/5");
+    assert_eq!(edge["cap4"].words[0].opacity, 1.0);
+    assert_eq!(edge["cap5"].words[0].offset, [0.0; 2]);
+    assert_eq!(edge["cap2"].words[0].scale, 1.0);
+    let y = |c: &str| first[c].paint.origin[1];
+    assert!(
+        y("cap4") < y("cap5") && y("cap5") < y("cap1"),
+        "top, middle, bottom"
+    );
+}
