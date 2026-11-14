@@ -362,6 +362,15 @@ fn schema_param_lists_the_registry() {
         (fit["animatable"].clone(), fit["default"].clone()),
         (json!(false), json!("contain"))
     );
+    // Task 4b (Decision 26): `frameBlend`, an enum on clips only, not animatable.
+    let fb = run(&["schema", "param", "--scope", "item", "--path", "frameBlend"]);
+    assert_eq!(fb.json["count"], 1);
+    let fb = &fb.json["params"][0];
+    assert_eq!(fb["type"]["values"], json!(["none", "blend"]));
+    assert_eq!(
+        (fb["animatable"].clone(), fb["default"].clone()),
+        (json!(false), json!("none"))
+    );
     let anim = run(&["schema", "param", "--scope", "style", "--path", "animation"]);
     assert_eq!(
         anim.json["params"][0]["type"]["values"],

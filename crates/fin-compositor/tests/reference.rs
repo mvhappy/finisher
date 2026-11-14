@@ -249,6 +249,8 @@ fn layers_it_cannot_draw_are_reported() {
     // layer with an effect (a plain `SourceProvider` has no picture for it) and a clip with an
     // effect but no source.
     let mut plan = c.plan.clone();
+    // colorAdjust landed (Task 9); a kind no stage knows keeps the drawn-layer skip covered.
+    plan.layers[0].effects[0].kind = "glow".into();
     let with_effect = plan.layers[0].clone();
     assert!(!with_effect.effects.is_empty());
     let mut image = with_effect.clone();
@@ -274,7 +276,7 @@ fn layers_it_cannot_draw_are_reported() {
             (
                 "c1",
                 "LAYER_UNAVAILABLE",
-                json!({ "reason": "notYet", "effect": "fx1", "effectKind": "colorAdjust" })
+                json!({ "reason": "notYet", "effect": "fx1", "effectKind": "glow" })
             ),
             ("cap1", "LAYER_UNAVAILABLE", json!({ "reason": "notYet" })),
             ("c9", "ORIGINALS_MISSING", json!({ "asset": "missing" })),

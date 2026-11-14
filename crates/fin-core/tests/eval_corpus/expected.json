@@ -1046,5 +1046,25 @@
     "case": "23-fit",
     "t": "7/2",
     "blake3": "37e8611d5230fb8958b466d9def82bcd9de36808de7534fe9c71ee96f8a2c0e1"
+  },
+  {
+    "case": "24-frame-blend",
+    "t": "0",
+    "blake3": "65bbb389f671bd23e912fdc8ad05290ccb39093e1f7c6d24db7a87f329bbaeb9"
+  },
+  {
+    "case": "24-frame-blend",
+    "t": "1/30",
+    "blake3": "bd49cbc320bf6701644021c12996bb52998e809cc3e5e92943df535b2c7572eb"
+  },
+  {
+    "case": "24-frame-blend",
+    "t": "1",
+    "blake3": "b633cdca1610a8ac2225ff3dc35155732b501ccb6aff3c6bbb9906a041925113"
+  },
+  {
+    "case": "24-frame-blend",
+    "t": "3/2",
+    "blake3": "56b03f30552ce47c03810b9dad02bc2b4a3ffb4ce258b48e3c51df7e95eed9be"
   }
 ]

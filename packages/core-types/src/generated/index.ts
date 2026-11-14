@@ -647,6 +647,11 @@ export type Item = {
    * How the picture fills the frame (schema 7, plan 6D Decision 21); absent is `contain`.
    */
   fit?: Fit;
+  /**
+   * How a clip samples between its source frames (schema 7, plan 6D Decision 26); absent is
+   * `none`. Only a clip's is set (the registry scopes the param to clips).
+   */
+  frameBlend?: FrameBlend;
   id: string;
   /**
    * Keyframes by registry path, each list sorted by `at`.
@@ -677,6 +682,15 @@ export type BlendMode = "normal" | "multiply" | "screen" | "overlay" | "add" | "
  * via the `definition` "Fit".
  */
 export type Fit = "contain" | "cover" | "none";
+/**
+ * How a clip's source time is sampled (schema 7, plan 6D Decision 26): `none` draws the
+ * nearest frame (the 4C behaviour), `blend` mixes the two frames around the source time by
+ * its position between them.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FrameBlend".
+ */
+export type FrameBlend = "none" | "blend";
 /**
  * How a keyframe's value moves to the next one.
  *
@@ -6976,6 +6990,12 @@ export interface Layer {
    * as `contain`) in plans of items without a fit, so their hashes keep their bytes.
    */
   fit?: Fit;
+  /**
+   * How a clip's source time is sampled (plan 6D Decision 26): `blend` mixes the two frames
+   * around it. Set for clips only; absent (and read as `none`) otherwise, so plans without
+   * it keep their bytes.
+   */
+  frameBlend?: FrameBlend;
   graphic?: GraphicPlan;
   item: string;
   kind: ItemKind;

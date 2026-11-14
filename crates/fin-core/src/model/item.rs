@@ -89,6 +89,10 @@ pub struct Common {
     /// How the picture fills the frame (schema 7, plan 6D Decision 21); absent is `contain`.
     #[serde(default, skip_serializing_if = "Fit::is_contain")]
     pub fit: Fit,
+    /// How a clip samples between its source frames (schema 7, plan 6D Decision 26); absent is
+    /// `none`. Only a clip's is set (the registry scopes the param to clips).
+    #[serde(default, skip_serializing_if = "FrameBlend::is_none")]
+    pub frame_blend: FrameBlend,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<Effect>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -118,6 +122,7 @@ impl Default for Common {
             opacity: 1.0,
             blend: BlendMode::Normal,
             fit: Fit::Contain,
+            frame_blend: FrameBlend::None,
             effects: Vec::new(),
             mask: None,
             audio: None,
@@ -135,6 +140,7 @@ impl Common {
             && is_one(&self.opacity)
             && self.blend == BlendMode::Normal
             && self.fit.is_contain()
+            && self.frame_blend.is_none()
             && self.effects.is_empty()
             && self.mask.is_none()
             && self.audio.is_none()
@@ -251,6 +257,23 @@ pub enum Fit {
 impl Fit {
     pub fn is_contain(&self) -> bool {
         *self == Fit::Contain
+    }
+}
+
+/// How a clip's source time is sampled (schema 7, plan 6D Decision 26): `none` draws the
+/// nearest frame (the 4C behaviour), `blend` mixes the two frames around the source time by
+/// its position between them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum FrameBlend {
+    #[default]
+    None,
+    Blend,
+}
+
+impl FrameBlend {
+    pub fn is_none(&self) -> bool {
+        *self == FrameBlend::None
     }
 }
 

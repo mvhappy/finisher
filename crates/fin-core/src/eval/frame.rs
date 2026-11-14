@@ -26,7 +26,7 @@ use crate::eval::source::{source_of, template_time};
 use crate::eval::transition::TrackIndex;
 use crate::eval::{check_frame, timeline_of};
 use crate::layout::TextMeasurer;
-use crate::model::{Fit, Item, ItemBody, Project, Resolution, Timeline, TrackKind};
+use crate::model::{Fit, FrameBlend, Item, ItemBody, Project, Resolution, Timeline, TrackKind};
 use crate::time::Rational;
 
 /// How many timelines deep evaluation may go, the evaluated (root) timeline counted: 16 allows
@@ -144,6 +144,11 @@ impl<'a> Ctx<'a> {
             opacity: r.opacity(),
             blend: item.common.blend,
             fit: item.common.fit,
+            // Only a clip has source frames to blend (plan 6D Decision 26).
+            frame_blend: match item.body {
+                ItemBody::Clip { .. } => item.common.frame_blend,
+                _ => FrameBlend::None,
+            },
             effects: r.effects(),
             mask: r.mask(),
             transition: None,

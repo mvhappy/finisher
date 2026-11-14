@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use serde_json::json;
 
 use crate::error::CoreError;
-use crate::model::{AudioParams, BlendMode, Fit, Item, ItemBody, Mask, ParamValue};
+use crate::model::{AudioParams, BlendMode, Fit, FrameBlend, Item, ItemBody, Mask, ParamValue};
 use crate::params::effect_path;
 use crate::time::Rational;
 
@@ -32,6 +32,10 @@ pub fn get(item: &Item, path: &str) -> Result<Option<ParamValue>, CoreError> {
         "opacity" => ParamValue::Number(c.opacity),
         "blend" => ParamValue::Text(enum_name(&c.blend)),
         "fit" => ParamValue::Text(enum_name(&c.fit)),
+        "frameBlend" => match &item.body {
+            ItemBody::Clip { .. } => ParamValue::Text(enum_name(&c.frame_blend)),
+            _ => return Err(unknown(&item.id, path)),
+        },
         "speed" => match &item.body {
             ItemBody::Clip { speed, .. } => time(*speed),
             _ => return Err(unknown(&item.id, path)),
@@ -103,6 +107,10 @@ pub fn set(
         "opacity" => c.opacity = number(path, v, 1.0)?,
         "blend" => c.blend = from_name(path, v, BlendMode::Normal)?,
         "fit" => c.fit = from_name(path, v, Fit::Contain)?,
+        "frameBlend" => match &item.body {
+            ItemBody::Clip { .. } => c.frame_blend = from_name(path, v, FrameBlend::None)?,
+            _ => return Err(unknown(&id, path)),
+        },
         "speed" => match &mut item.body {
             ItemBody::Clip { speed, .. } => *speed = rational(path, v, Rational::from_int(1))?,
             _ => return Err(unknown(&id, path)),

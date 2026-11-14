@@ -365,7 +365,8 @@ mod tests {
     fn newer_format_refused_by_older_reader() {
         let ops = json!([
             { "op": "param.set", "item": "c1", "path": "fit", "value": "cover" },
-            { "op": "style.set", "style": "st1", "path": "animation", "value": "pop" }
+            { "op": "style.set", "style": "st1", "path": "animation", "value": "pop" },
+            { "op": "param.set", "item": "c1", "path": "frameBlend", "value": "blend" }
         ]);
         let mut v = golden_v0();
         v["schemaVersion"] = json!(SCHEMA_VERSION);

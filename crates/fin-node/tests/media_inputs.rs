@@ -34,6 +34,7 @@ mod tests {
             opacity: 1.0,
             blend: BlendMode::Normal,
             fit: fin_core::model::Fit::Contain,
+            frame_blend: fin_core::model::FrameBlend::None,
             effects: vec![],
             mask: None,
             transition: None,

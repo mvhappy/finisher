@@ -164,6 +164,17 @@ pub(super) const SPECS: &[ParamSpec] = &[
         "use contain (fit whole), cover (fill the frame) or none (one source pixel per frame pixel)",
     ),
     spec(
+        "frameBlend",
+        &["clip"],
+        ParamType::Enum {
+            values: &["none", "blend"],
+        },
+        false,
+        DefaultValue::Text("none"),
+        None,
+        "use none (the nearest source frame) or blend (mix the two frames around the source time)",
+    ),
+    spec(
         "audio.gain",
         SOURCED,
         ParamType::Number {
