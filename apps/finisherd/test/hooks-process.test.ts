@@ -18,7 +18,7 @@ import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import type { ProjectTrust } from "../src/agent/rule-store.ts";
 import { type ConfiguredHook, HookConfig, programOf } from "../src/hooks/config.ts";
-import { type HookProcessDeps, type HookRun, HookSlots, isCommandHook, type ResolvedHook, runCommandHook } from "../src/hooks/process.ts";
+import { type HookProcessDeps, type HookRun, HookSlots, isCommandHook, type ResolvedHook, runCommandHook, windowsHookEnv } from "../src/hooks/process.ts";
 import type { AclBroker } from "../src/sandbox/broker.ts";
 import { probeLauncher, type SandboxStatus } from "../src/sandbox/status.ts";
 import { expectWindowsHookEnv, WINDOWS_HOOK_ENV } from "./support/hook-env.ts";
@@ -251,6 +251,18 @@ describe("the process (Decision 9)", () => {
       delete process.env.SECRET_X;
       delete process.env.FIN_CREDENTIAL;
     }
+  });
+
+  test("windows_hook_env_values: the home's drive and path for each form of the temp", () => {
+    const at = (tmp: string) => {
+      const e = windowsHookEnv(tmp, "D:\\Windows");
+      return [e.USERPROFILE, e.HOMEDRIVE, e.HOMEPATH];
+    };
+    expect(at("C:\\sd\\hooks\\run\\1")).toEqual(["C:\\sd\\hooks\\run\\1", "C:", "\\sd\\hooks\\run\\1"]);
+    expect(at("\\\\?\\C:\\sd\\run\\1")).toEqual(["\\\\?\\C:\\sd\\run\\1", "C:", "\\sd\\run\\1"]);
+    expect(at("\\\\srv\\share\\sd\\1")).toEqual(["\\\\srv\\share\\sd\\1", "\\\\srv\\share", "\\sd\\1"]);
+    expect(at("\\\\?\\UNC\\srv\\share\\sd\\1")).toEqual(["\\\\?\\UNC\\srv\\share\\sd\\1", "\\\\srv\\share", "\\sd\\1"]);
+    expect(windowsHookEnv("C:\\t", "D:\\Windows")).toMatchObject({ SystemRoot: "D:\\Windows", WINDIR: "D:\\Windows", SYSTEMDRIVE: "D:", USERNAME: "", USERDOMAIN: "", LOGONSERVER: "" });
   });
 
   test("stdin_is_one_request_line_then_eof: a payload over 1 MiB is omitted", async () => {

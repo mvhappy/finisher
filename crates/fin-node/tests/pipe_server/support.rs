@@ -177,21 +177,36 @@ pub fn dacl_sddl(f: &File) -> io::Result<String> {
     result
 }
 
-/// Each ACE of an SDDL string as `(rights, trustee)`, the trustee as `S-1-…` even where SDDL
-/// prints an alias (`SY`; `LA` for the built-in Administrator, RID 500, a CI runner's user).
-pub fn aces(sddl: &str) -> Vec<(String, String)> {
+/// One ACE of an SDDL string: its type (`A`, `D`, …), flags, rights and trustee, the trustee as
+/// `S-1-…` even where SDDL prints an alias (`SY`; `LA` for the built-in Administrator, RID 500,
+/// a CI runner's user).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SddlAce {
+    pub kind: String,
+    pub flags: String,
+    pub rights: String,
+    pub sid: String,
+}
+
+/// The ACEs of an SDDL string, in order.
+pub fn aces(sddl: &str) -> Vec<SddlAce> {
     sddl.split('(')
         .skip(1)
         .filter_map(|ace| {
             let f: Vec<&str> = ace.split(')').next()?.split(';').collect();
-            Some((f.get(2)?.to_string(), sid_form(f.get(5)?)))
+            Some(SddlAce {
+                kind: f.first()?.to_string(),
+                flags: f.get(1)?.to_string(),
+                rights: f.get(2)?.to_string(),
+                sid: sid_form(f.get(5)?),
+            })
         })
         .collect()
 }
 
 /// The trustee of each ACE in an SDDL string (`(A;;FA;;;S-1-…)` → `S-1-…`; aliases resolved).
 pub fn ace_sids(sddl: &str) -> Vec<String> {
-    aces(sddl).into_iter().map(|(_, sid)| sid).collect()
+    aces(sddl).into_iter().map(|a| a.sid).collect()
 }
 
 /// `S-1-…` for an SDDL trustee (a SID string or an alias such as `SY` or `LA`).

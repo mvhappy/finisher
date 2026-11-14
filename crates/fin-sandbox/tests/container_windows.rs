@@ -334,9 +334,8 @@ fn grants_add_the_capability_ace_under_the_owner_only_dacl_and_revoke_removes_it
         );
     }
     assert!(
-        after.iter().all(
-            |e| [user.as_str(), SYSTEM, ADMINISTRATORS, cap.as_str()].contains(&e.sid.as_str())
-        ),
+        after.iter().all(|e| e.allow
+            && [user.as_str(), SYSTEM, ADMINISTRATORS, cap.as_str()].contains(&e.sid.as_str())),
         "{after:?}"
     );
     let root = acl::sddl(&st.t.t).unwrap();
@@ -538,21 +537,30 @@ fn a_crash_in_the_container_shows_no_window_and_keeps_no_report() {
     // the watcher can see what it looks for.
     let control = windows_support::wer_watch(8);
     std::thread::sleep(std::time::Duration::from_millis(1500));
-    let _ = std::process::Command::new(windows_support::PROBE)
+    let crashed = std::process::Command::new(windows_support::PROBE)
         .args(["crash", "av"])
-        .status();
-    let seen = String::from_utf8_lossy(&control.wait_with_output().unwrap().stdout).into_owned();
+        .status()
+        .unwrap();
+    assert_eq!(
+        crashed.code().map(|c| c as u32),
+        Some(0xC000_0005),
+        "the control crash"
+    );
+    let watched = control.wait_with_output().unwrap();
+    assert!(watched.status.success(), "the WER watcher: {watched:?}");
+    let seen = String::from_utf8_lossy(&watched.stdout).into_owned();
     // A host where an unconfined crash starts no WerFault (WER off or headless, as on CI
-    // runners) cannot tell this test anything: it skips, unless the host must have WER.
-    if !seen.contains("werfault:") {
+    // runners) cannot show whether a confined one would: the window and report checks skip
+    // there, unless the host must have WER (`FIN_REQUIRE_WER=1`); the exit codes are checked.
+    let wer = seen.contains("werfault:");
+    if !wer {
         assert!(
             std::env::var("FIN_REQUIRE_WER").as_deref() != Ok("1"),
             "FIN_REQUIRE_WER=1 but the control crash started no WerFault: {seen:?}"
         );
         eprintln!(
-            "NOTE: a_crash_in_the_container_shows_no_window_and_keeps_no_report skipped: an unconfined crash started no WerFault here (control: {seen:?}); set FIN_REQUIRE_WER=1 to fail instead"
+            "NOTE: a_crash_in_the_container_shows_no_window_and_keeps_no_report: an unconfined crash started no WerFault here (control: {seen:?}), so only the exit codes are checked; FIN_REQUIRE_WER=1 fails instead"
         );
-        return;
     }
 
     let mut st = Setup::new();
@@ -563,6 +571,9 @@ fn a_crash_in_the_container_shows_no_window_and_keeps_no_report() {
         let r = run(&req, &[windows_support::PROBE, "crash", how]);
         assert_eq!(r.code.map(|c| c as u32), Some(code), "{how}: {r:?}");
         let seen = String::from_utf8_lossy(&watch.wait_with_output().unwrap().stdout).into_owned();
+        if !wer {
+            continue;
+        }
         // A `__fastfail` may still start a headless WerFault (Decision 22); an access
         // violation, with the inherited error mode, none at all.
         let shown: Vec<&str> = seen

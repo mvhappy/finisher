@@ -87,6 +87,8 @@ impl Tree {
 /// (`LA` for the built-in Administrator, RID 500, which CI runners run as).
 #[derive(Debug, Clone, PartialEq)]
 pub struct DaclEntry {
+    /// The ACE type (`ACCESS_ALLOWED_ACE_TYPE` 0, `ACCESS_DENIED_ACE_TYPE` 1, …).
+    pub kind: u8,
     pub allow: bool,
     pub flags: u8,
     pub mask: u32,
@@ -99,7 +101,8 @@ impl DaclEntry {
     }
 }
 
-/// The allow and deny ACEs of `path`'s DACL, in order (other ACE types are left out).
+/// The ACEs of `path`'s DACL, in order; the mask and SID are read for allow and deny ACEs
+/// only (other types keep `mask` 0 and an empty `sid`).
 pub fn dacl_entries(path: &Path) -> Vec<DaclEntry> {
     use windows_sys::Win32::Foundation::{ERROR_SUCCESS, HLOCAL, LocalFree};
     use windows_sys::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
@@ -130,16 +133,23 @@ pub fn dacl_entries(path: &Path) -> Vec<DaclEntry> {
                 let mut ace = null_mut();
                 assert!(GetAce(dacl, i, &mut ace) != 0, "ACE {i}");
                 let h = ace.cast::<ACE_HEADER>();
-                if (*h).AceType > 1 {
-                    continue;
-                }
-                let body = ace.cast::<ACCESS_ALLOWED_ACE>();
-                let sid = (&raw mut (*body).SidStart).cast::<c_void>() as PSID;
+                let kind = (*h).AceType;
+                let (mask, sid) = if kind <= 1 {
+                    let body = ace.cast::<ACCESS_ALLOWED_ACE>();
+                    let sid = (&raw mut (*body).SidStart).cast::<c_void>() as PSID;
+                    (
+                        (*body).Mask,
+                        fin_sandbox::windows::sid::string_of(sid).unwrap(),
+                    )
+                } else {
+                    (0, String::new())
+                };
                 out.push(DaclEntry {
-                    allow: (*h).AceType == 0,
+                    kind,
+                    allow: kind == 0,
                     flags: (*h).AceFlags,
-                    mask: (*body).Mask,
-                    sid: fin_sandbox::windows::sid::string_of(sid).unwrap(),
+                    mask,
+                    sid,
                 });
             }
         }

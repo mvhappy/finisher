@@ -120,7 +120,12 @@ fn dacl_is_user_and_system_only() {
     want.sort();
     assert_eq!(sids, want, "only this user and SYSTEM: {sddl}");
     assert!(
-        aces(&sddl).contains(&("FA".to_string(), user.clone())),
+        aces(&sddl).contains(&SddlAce {
+            kind: "A".into(),
+            flags: String::new(),
+            rights: "FA".into(),
+            sid: user.clone()
+        }),
         "full access for the user: {sddl}"
     );
     connected(&rx);
