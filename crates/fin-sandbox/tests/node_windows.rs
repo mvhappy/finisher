@@ -173,18 +173,26 @@ fn node_inherit_and_ignore_stdio_still_work() {
         return;
     };
     let st = Setup::new(&node);
+    // Each call's status, and its error and signal when it has none (a null status is a spawn
+    // error or a signal); `ignore` runs again after `inherit`, so a failure says whether it is
+    // the first spawn or the `ignore` stdio.
     let script = r#"
 const cp = require("node:child_process");
-const a = cp.spawnSync("cmd.exe", ["/c", "exit 7"], { stdio: "ignore" }).status;
-const b = cp.spawnSync("cmd.exe", ["/c", "exit 9"], { stdio: "inherit" }).status;
-console.log(JSON.stringify({ a, b }));
+const one = (code, stdio) => {
+  const r = cp.spawnSync("cmd.exe", ["/c", `exit ${code}`], { stdio });
+  return r.status !== null ? r.status : { error: r.error ? `${r.error.code}: ${r.error.message}` : null, signal: r.signal };
+};
+const a = one(7, "ignore");
+const b = one(9, "inherit");
+const c = one(5, "ignore");
+console.log(JSON.stringify({ a, b, c }));
 "#;
     let (r, _) = st.node(script, &[]);
     assert_eq!(r.code, Some(0), "{r:?}");
     let v = r.json();
     assert_eq!(
-        (v["a"].as_i64(), v["b"].as_i64()),
-        (Some(7), Some(9)),
+        (v["a"].as_i64(), v["b"].as_i64(), v["c"].as_i64()),
+        (Some(7), Some(9), Some(5)),
         "{r:?}"
     );
 }

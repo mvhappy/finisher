@@ -23,7 +23,8 @@
 // - **The process:** argv `[program, ...run.slice(1)]` without a shell (boundaries kept); the
 //   environment cleared to `PATH` (the toolchain base's folders), `HOME` and
 //   `TMPDIR`/`TEMP`/`TMP` (the private temp), `LANG=C.UTF-8`, `FIN_HOOK_EVENT` (Windows adds
-//   `SystemRoot`, which Node needs to start); cwd the private temp
+//   `SystemRoot`, which Node needs to start, and every other name libuv would copy from the
+//   server when it is missing: `windowsHookEnv`); cwd the private temp
 //   `<server-data>/hooks/run/<ulid>/` (0700, removed after the call); stdin one `HookRequest`
 //   line (a payload over 1 MiB as `{payloadOmitted: true, bytes}`), then EOF.
 // - **The deadline** (Decision 10) is finisherd's: the hook's `timeoutS` from the call, slot
@@ -363,8 +364,31 @@ function hookEnv(tmp: string, event: string, base: readonly string[], platform: 
     LANG: "C.UTF-8",
     FIN_HOOK_EVENT: event,
   };
-  if (platform === "win32") env.SystemRoot = process.env.SystemRoot ?? process.env.SYSTEMROOT ?? "C:\\Windows";
+  if (platform === "win32") Object.assign(env, windowsHookEnv(tmp, process.env.SystemRoot ?? process.env.SYSTEMROOT ?? "C:\\Windows"));
   return env;
+}
+
+/**
+ * The names libuv's `uv_spawn` would otherwise copy from this process into a Windows child's
+ * environment (`HOMEDRIVE`, `HOMEPATH`, `LOGONSERVER`, `SYSTEMDRIVE`, `SYSTEMROOT`,
+ * `USERDOMAIN`, `USERNAME`, `USERPROFILE`, `WINDIR`; `PATH` and `TEMP` are Decision 9's), each
+ * given here so the hook sees none of the server's: the home is the private temp, the user
+ * names are empty and the system ones are the system's.
+ */
+export function windowsHookEnv(tmp: string, systemRoot: string): Record<string, string> {
+  const plain = tmp.startsWith("\\\\?\\UNC\\") ? `\\\\${tmp.slice(8)}` : tmp.startsWith("\\\\?\\") ? tmp.slice(4) : tmp;
+  const drive = /^[A-Za-z]:/.test(plain) ? plain.slice(0, 2) : (/^\\\\[^\\]+\\[^\\]+/.exec(plain)?.[0] ?? "");
+  return {
+    SystemRoot: systemRoot,
+    WINDIR: systemRoot,
+    SYSTEMDRIVE: /^[A-Za-z]:/.test(systemRoot) ? systemRoot.slice(0, 2) : "C:",
+    USERPROFILE: tmp,
+    HOMEDRIVE: drive,
+    HOMEPATH: drive === "" ? plain : plain.slice(drive.length),
+    USERNAME: "",
+    USERDOMAIN: "",
+    LOGONSERVER: "",
+  };
 }
 
 /** The `hook` profile's input: canonical paths, the program (and `node`'s folder) readable. */

@@ -3,7 +3,7 @@
 // when it is built, and the workspace file tools.
 import { existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, closeSync, realpathSync, rmSync, symlinkSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { FinIndex, pathValues, runFinTool, type SessionEnv, STDOUT_MAX } from "../src/agent/builtin/fin-tool.ts";
@@ -420,12 +420,47 @@ describe("workspace tools", () => {
     expect(existsSync(join(ws, "x")) || existsSync(join(ws, "y"))).toBe(false);
   });
 
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("fs_error_names_no_host_path: an unmapped error is INTERNAL with its code only", async () => {
+    writeFileSync(join(ws, "locked.txt"), "x");
+    chmodSync(join(ws, "locked.txt"), 0o000);
+    try {
+      const e = await workspaceTool("workspace_read", { path: "locked.txt" }, ws).then(
+        () => undefined,
+        (x: unknown) => x as FinError,
+      );
+      expect({ code: e?.code, details: e?.details }).toEqual({ code: "INTERNAL", details: { cause: "EACCES", syscall: "open" } });
+      expect(JSON.stringify([e!.message, e!.details])).not.toContain(basename(tmp));
+    } finally {
+      chmodSync(join(ws, "locked.txt"), 0o600);
+    }
+  });
+
   test("write_is_temp_then_rename", async () => {
     expect(await workspaceTool("workspace_write", { path: "notes/a.md", content: "one" }, ws)).toEqual({ ok: true, output: { path: "notes/a.md", size: 3, mode: "create" } });
     expect(await code(workspaceTool("workspace_write", { path: "notes/a.md", content: "two" }, ws))).toBe("ALREADY_EXISTS");
     if (process.platform === "win32") {
-      // Windows cannot rename over a file another handle holds open (MoveFileEx), so the
-      // reader's view below is POSIX only; the replace itself is the same.
+      // Windows cannot rename over a file another handle holds open (MoveFileEx): the write is
+      // refused as a conflict to retry, naming only the workspace path, and leaves no temp file.
+      const fd = openSync(join(ws, "notes", "a.md"), "r");
+      try {
+        const e = await workspaceTool("workspace_write", { path: "notes/a.md", content: "replaced", mode: "overwrite" }, ws).then(
+          () => undefined,
+          (x: unknown) => x as FinError,
+        );
+        expect(e).toBeDefined();
+        expect({ code: e!.code, details: e!.details }).toEqual({ code: "CONFLICT", details: { reason: "fileInUse", path: "notes/a.md" } });
+        expect(e!.fix).toBeDefined();
+        // No host path: the test's own (unique) temp folder name appears nowhere.
+        expect(JSON.stringify([e!.message, e!.details, e!.fix]).toLowerCase()).not.toContain(basename(tmp).toLowerCase());
+        expect(readdirSync(join(ws, "notes"))).toEqual(["a.md"]);
+      } finally {
+        closeSync(fd);
+      }
+      // A read-only file is replaced, as a POSIX rename replaces it.
+      chmodSync(join(ws, "notes", "a.md"), 0o444);
+      await workspaceTool("workspace_write", { path: "notes/a.md", content: "read-only", mode: "overwrite" }, ws);
+      expect(readFileSync(join(ws, "notes", "a.md"), "utf8")).toBe("read-only");
+      expect(readdirSync(join(ws, "notes"))).toEqual(["a.md"]);
       await workspaceTool("workspace_write", { path: "notes/a.md", content: "replaced", mode: "overwrite" }, ws);
     } else {
       // A reader holding the old file still reads the old bytes: the new file replaced it whole.
