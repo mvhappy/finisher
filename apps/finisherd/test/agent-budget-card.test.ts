@@ -282,4 +282,122 @@ describe("an open budget card is re-surfaced, never expired, by a resume or a pr
     await until(() => store.run(next.id)!.status !== "running", "the run's end");
     expect(store.run(next.id)).toMatchObject({ status: "completed" });
   });
+
+  /** A session stopped by the server's 1000-µUSD day (its own tokens limit `tokens`), with its one open card. */
+  async function dailyStopped(h: H, tokens = 1_000_000): Promise<{ id: string; card: Approval }> {
+    await h.runtime.boot();
+    const { session } = await run(h.runtime.start({ projectId: "P1", prompt: "go", budget: { tokens } }, PEOPLE, META));
+    await until(() => status(session.id) === "interrupted" && budgetCards(session.id).length === 1, "the daily cap's stop");
+    const [card] = budgetCards(session.id);
+    expect(card!.subject).toEqual({ kind: "dailyMoney", used: 2000, limit: 1000 });
+    return { id: session.id, card: card! };
+  }
+  const costly: FakeScript = { name: "costly", turns: [[{ emit: [{ type: "message", role: "assistant", blocks: [{ type: "text", text: "dear" }] }, { type: "usage", input: 10, output: 10, cacheRead: 0, cacheWrite: 0, reasoning: 0, costMicros: 2000 }] }]] };
+  const daily = { defaults: { ...DEFAULT_BUDGET, dailyMoneyMicros: 1000 } };
+
+  test("budget_card_of_the_daily_cap_holds_on_the_next_day_while_another_kind_is_used_up", async () => {
+    // A late `result` charged the session's tokens past their limit after the stop (no second card:
+    // the run had ended). The next UTC day the card's own kind has room, the session's tokens none.
+    const h = harness([costly, finish], daily);
+    const { id, card } = await dailyStopped(h, 1000);
+    store.ledger().add(id, "tokens", { used: 5000 });
+    clock.advance(DAY_MS);
+    const w = await watch(h, id);
+    const e = await failure(h.runtime.resume(id, PEOPLE));
+    expect(e).toMatchObject({ code: "BUDGET_EXCEEDED", details: { approval: card.id, kind: "tokens", used: 5020, limit: 1000 } });
+    // The card is a daily one: `--add` alone would read the amount as its own kind; `--kind` names the one to raise.
+    expect(e.fix).toContain(`finisherd agent approve ${card.id} allow --kind tokens --add <amount>`);
+    expect((await failure(h.runtime.prompt(id, "more", PEOPLE))).details).toMatchObject({ approval: card.id, kind: "tokens" });
+    stillOpen(id, card);
+    await until(() => w.shown(card.id) >= 2, "the card shown again");
+    // Approving it with the tokens raised lets the session run on.
+    expect((await run(h.runtime.approve(card.id, "allow", { tokens: 100_000 }, PEOPLE))).session.status).toBe("idle");
+    const next = await run(h.runtime.prompt(id, "a new day", PEOPLE));
+    await until(() => store.run(next.id)!.status !== "running", "the run's end");
+    expect(store.run(next.id)).toMatchObject({ status: "completed" });
+    expect(store.approvals(id).map((a) => a.id)).toEqual([card.id]);
+  });
+
+  test("budget_card_of_the_daily_cap_holds_on_a_next_day_already_used_up_by_others", async () => {
+    const h = harness([costly, finish], daily);
+    const { id, card } = await dailyStopped(h);
+    clock.advance(DAY_MS);
+    // Other sessions spent the new day's money before this one resumes.
+    const today = utcDay(clock.now());
+    store.ledger().addDaily(today, { used: 1000 });
+    const e = await failure(h.runtime.resume(id, PEOPLE));
+    expect(e).toMatchObject({ code: "BUDGET_EXCEEDED", details: { approval: card.id, kind: "dailyMoney", used: 1000, limit: 1000 } });
+    expect(e.fix).toContain(`${today} (UTC)`);
+    expect(e.fix).not.toContain("--add");
+    stillOpen(id, card);
+    // The day after, with room: the resume goes on and the card expires.
+    clock.advance(DAY_MS);
+    expect((await run(h.runtime.resume(id, PEOPLE))).session.status).toBe("idle");
+    expect(store.approval(card.id)).toMatchObject({ status: "expired" });
+  });
+
+  test("budget_card_a_raise_short_of_what_was_used_still_holds_the_card", async () => {
+    const h = harness([spend, finish]);
+    const { id, card } = await stopped(h);
+    // Raised another way, but still below the 5010 used: the card is still the way back.
+    store.ledger().raise(id, { tokens: 100 });
+    const e = await failure(h.runtime.resume(id, PEOPLE));
+    expect(e).toMatchObject({ code: "BUDGET_EXCEEDED", details: { approval: card.id, kind: "tokens", used: 5010, limit: 1100 } });
+    expect(e.fix).toContain(`finisherd agent approve ${card.id} allow --add <amount>`);
+    expect(e.fix).not.toContain("--kind");
+    stillOpen(id, card);
+  });
+
+  test("budget_card_two_concurrent_resumes_are_both_refused", async () => {
+    const h = harness([spend, finish]);
+    const { id, card } = await stopped(h);
+    const [a, b] = await Promise.all([failure(h.runtime.resume(id, PEOPLE)), failure(h.runtime.resume(id, PEOPLE, "go on"))]);
+    namesCard(a, card);
+    namesCard(b, card);
+    stillOpen(id, card);
+    expect(store.runs(id)).toHaveLength(1);
+    expect(h.fake.opened).toHaveLength(1);
+    expect(h.fake.turns).toHaveLength(1);
+  });
+
+  test.each([
+    ["the resume first", true],
+    ["the approval first", false],
+  ])("budget_card_a_resume_racing_an_approval (%s)", async (_, resumeFirst) => {
+    const h = harness([spend, finish]);
+    const { id, card } = await stopped(h);
+    const resume = () => Effect.runPromise(Effect.match(h.runtime.resume(id, PEOPLE), { onFailure: (e): FinError | null => e, onSuccess: () => null }));
+    const approve = () => run(h.runtime.approve(card.id, "allow", { tokens: 100_000 }, PEOPLE));
+    const [resumed, approved] = resumeFirst ? await Promise.all([resume(), approve()]) : await Promise.all([approve(), resume()]).then(([x, y]) => [y, x] as const);
+    // One answer, one raise, one resume: the approval's.
+    expect(approved.session.status).toBe("idle");
+    expect(store.approval(card.id)).toMatchObject({ status: "answered", decision: "allow", consumedAt: expect.any(Number) });
+    expect(store.ledger().read(id, "tokens").limit).toBe(101_000);
+    // Whichever takes the session's lock first: a resume before the approval is refused naming the
+    // card; one after it finds the session idle again, and a plain resume of it changes nothing.
+    if (resumed !== null) namesCard(resumed, card);
+    expect(status(id)).toBe("idle");
+    expect(store.approvals(id).map((a) => a.id)).toEqual([card.id]);
+    expect(store.runs(id)).toHaveLength(1);
+    const next = await run(h.runtime.prompt(id, "go on", PEOPLE));
+    await until(() => store.run(next.id)!.status !== "running", "the run's end");
+    expect(store.run(next.id)).toMatchObject({ status: "completed" });
+  });
+
+  test("budget_card_a_refusal_writes_no_journal_record_and_no_node", async () => {
+    const h = harness([spend, finish]);
+    const { id, card } = await stopped(h);
+    await until(() => h.journal.entries.some((e) => e.kind === "approval"), "the card's journal record");
+    const journaled = h.journal.entries.length;
+    const nodes = store.nodes(id).length;
+    const session = store.get(id)!;
+    namesCard(await failure(h.runtime.resume(id, PEOPLE)), card);
+    namesCard(await failure(h.runtime.resume(id, PEOPLE, "with a prompt")), card);
+    namesCard(await failure(h.runtime.prompt(id, "more", PEOPLE)), card);
+    namesCard(await failure(h.runtime.steer(id, "more", PEOPLE)), card);
+    expect(h.journal.entries).toHaveLength(journaled);
+    expect(store.nodes(id)).toHaveLength(nodes);
+    expect(store.get(id)).toEqual(session);
+    expect(store.approval(card.id)).toEqual(card);
+  });
 });

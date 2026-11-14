@@ -11,11 +11,16 @@
 // "Room again" is read from the card itself, not from the ledger's `used`: a stop also comes from
 // a projection (`Budget.canCall`: used + reserved + projected over the limit) while `used` is
 // still below the limit. The card's `subject` is the reading that stopped the session `{kind,
-// used, limit}`; its budget has room again when that kind's limit is now above the card's (a
+// used, limit}`; its kind has room again when that kind's limit is now above the card's (a
 // raise some other way), or, for the server's daily money cap, when the UTC day is no longer the
-// card's. Then the resume goes on as before and the card, with nothing left to approve, is
-// expired by it (`session.ts`). The daily cap is no session's budget (`Budget.raiseAll` cannot
-// raise it), so its card's fix names the next UTC day instead of `approve --add`.
+// card's. Even then the card holds while anything else of the session's budget is used up
+// (`Budget.spent`: a late result charged after the stop opens no second card, another day's money
+// spent by other sessions, a raise short of what was used): the refusal then names that reading,
+// and the card is still the way back. Only with nothing used up does the resume go on as before,
+// and the card, with nothing left to approve, is expired by it (`session.ts`). The daily cap is
+// no session's budget (`Budget.raiseAll` cannot raise it), so its fix names the next UTC day
+// instead of `approve --add`; a session kind other than the card's own is raised with `--kind`
+// (the console reads `--add` in the card's own kind otherwise).
 import type { Approval, FinError, Session, WatchItem } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 import type { Budget, LimitKind, Reading } from "./budget.ts";
@@ -41,13 +46,15 @@ function roomAgain(card: Approval, at: Reading, readings: readonly Reading[], no
   return r !== undefined && r.limit > at.limit;
 }
 
-/** `BUDGET_EXCEEDED` naming `card` and the reading it shows. */
-function cardError(card: Approval, at: Reading): FinError {
-  const details = { kind: at.kind, used: at.used, limit: at.limit, approval: card.id };
-  if (at.kind !== "dailyMoney") {
-    return finError("BUDGET_EXCEEDED", `the session's ${at.kind} budget is used up`, details, `raise it with \`finisherd agent approve ${card.id} allow --add <amount>\``);
+/** `BUDGET_EXCEEDED` naming `card` and the reading `r` that holds the session (at `now`). */
+function cardError(card: Approval, own: Reading, r: Reading, now: number): FinError {
+  const details = { kind: r.kind, used: r.used, limit: r.limit, approval: card.id };
+  if (r.kind !== "dailyMoney") {
+    const kind = r.kind === own.kind ? "" : ` --kind ${r.kind}`;
+    return finError("BUDGET_EXCEEDED", `the session's ${r.kind} budget is used up`, details, `raise it with \`finisherd agent approve ${card.id} allow${kind} --add <amount>\``);
   }
-  const day = utcDay(card.requestedAt);
+  // Today's: a daily card's own day while it holds, else the day that is used up now.
+  const day = utcDay(now);
   return finError(
     "BUDGET_EXCEEDED",
     "the server's daily money budget is used up",
@@ -58,16 +65,19 @@ function cardError(card: Approval, at: Reading): FinError {
 
 /**
  * The refusal of a resume or a run of `s` while it waits on its budget card: `s` is
- * `interrupted`, the card is open and its budget (`b`, at `now`) has no room again; null when any
- * of that does not hold. With a refusal the card is shown again to the session's watchers
- * (`hub`): an `approvalOpened` of the same card. Not through the hooks' tap
- * (`RuntimeEngine.publish`): its `Approval` hook fired once, at the open (7F Decision 18).
+ * `interrupted`, the card is open, and its own kind has no room again or something else of the
+ * budget (`b`, at `now`) is used up; null when any of that does not hold. With a refusal the card
+ * is shown again to the session's watchers (`hub`): an `approvalOpened` of the same card. Not
+ * through the hooks' tap (`RuntimeEngine.publish`): its `Approval` hook fired once, at the open
+ * (7F Decision 18). `Budget.spent`, not `check`: a refusal hands out no 80 % notice.
  */
 export function cardRefusal(s: Session, store: Pick<AgentStore, "approvals">, b: Budget, hub: { publish(sessionId: string, item: WatchItem): void }, now: number): FinError | null {
   if (s.status !== "interrupted") return null;
   const card = openBudgetCard(store.approvals(s.id));
   const at = card === undefined ? null : subjectOf(card);
-  if (card === undefined || at === null || roomAgain(card, at, b.readings(), now)) return null;
+  if (card === undefined || at === null) return null;
+  const held = roomAgain(card, at, b.readings(), now) ? b.spent() : at;
+  if (held === null) return null;
   hub.publish(s.id, { type: "approvalOpened", approval: card });
-  return cardError(card, at);
+  return cardError(card, at, held, now);
 }
