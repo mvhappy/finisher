@@ -18,6 +18,7 @@ use serde_json::{Map, Value, json};
 
 use super::argv;
 use super::config::{self, Effective};
+use super::fixture::Fixture;
 use super::observed::Observed;
 use super::script::{AccountRead, OnInterrupt, Script, Steer};
 use super::threads;
@@ -95,6 +96,8 @@ struct Active {
 
 struct Fake {
     rx: Receiver<Option<String>>,
+    /// Where discovery may read (`fixture.rs`).
+    fixture: Fixture,
     eff: Effective,
     script: Script,
     obs: Observed,
@@ -195,10 +198,32 @@ pub fn main(args: Vec<String>) -> i32 {
         println!("codex-cli {version}");
         return 0;
     }
+    // Everything below reads files: only inside the fixture root (`fixture.rs`).
+    let fixture = match setup.root.as_deref().map(Fixture::new) {
+        Some(Ok(f)) => f,
+        Some(Err(e)) => {
+            eprintln!("fake-codex: {e}");
+            return 1;
+        }
+        None => {
+            eprintln!(
+                "fake-codex: no fixture root (FAKE_CODEX_ROOT or the sidecar's root): a test gives the fake its own"
+            );
+            return 1;
+        }
+    };
     let home = std::env::var_os("CODEX_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".codex")))
         .unwrap_or_else(|| PathBuf::from(".codex"));
+    if !fixture.contains(&home) {
+        eprintln!(
+            "fake-codex: CODEX_HOME {} is outside the fixture root {}: a test gives the fake its own",
+            home.display(),
+            fixture.display()
+        );
+        return 1;
+    }
     if let Err(e) = config::validate(&argv, &home) {
         eprintln!("Error: {e}");
         return 1;
@@ -235,6 +260,7 @@ pub fn main(args: Vec<String>) -> i32 {
     }
     let mut fake = Fake {
         rx,
+        fixture,
         eff,
         script,
         obs,
