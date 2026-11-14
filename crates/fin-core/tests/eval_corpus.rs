@@ -582,8 +582,9 @@ fn frame_blend_absent_bytes_unchanged() {
         .filter(|id| id.as_str() < "24")
         .collect();
     assert_eq!(older.len(), 23, "{older:?}");
-    for (id, case, _) in cases().iter().filter(|(id, ..)| older.contains(id)) {
-        let text = serde_json::to_string(&case.project).unwrap();
+    for (id, _, project) in cases().iter().filter(|(id, ..)| older.contains(id)) {
+        // The parsed model re-serialised, so a field written at its default would show.
+        let text = serde_json::to_string(project).unwrap();
         assert!(
             !text.contains("frameBlend"),
             "{id}: the project names frameBlend"
