@@ -8,7 +8,9 @@
 //! its straight colour `Cs` and `αs` = coverage × opacity × the picture's alpha; over the
 //! opaque frame that is 6A's `cb·(1 − αs) + αs·B(cb, Cs)` in 6A's operation order. A
 //! transition's incoming layer is mixed with the composite below by `curve(progress)`:
-//! `crossfade` in display-encoded values, `dissolve` in linear light.
+//! `crossfade` in display-encoded values, `dissolve` in linear light. An adjustment layer runs
+//! its effects on a copy of the accumulation and mixes the result back by its weight
+//! ([`crate::adjust`]).
 
 mod adjust;
 mod blur;
@@ -33,7 +35,7 @@ use fin_media::Size;
 use crate::accum::Start;
 use crate::output::RenderOutput;
 use crate::picture::PictureProvider;
-use crate::source::walk;
+use crate::source::{Draw, walk};
 
 /// Renders `plan` at `out` (the plan's resolution scaled to `out`) onto the opaque black frame.
 pub fn render(plan: &FramePlan, src: &mut dyn PictureProvider, out: Size) -> RenderOutput {
@@ -50,8 +52,13 @@ pub fn render_with(
 ) -> RenderOutput {
     let (w, h) = (out.width as usize, out.height as usize);
     let mut acc = vec![start.texel(); w * h];
-    let skipped = walk(plan, src, out, |l, frame, chain| {
-        layer::draw(&mut acc, out, plan.resolution, l, frame, chain);
+    let skipped = walk(plan, src, out, |d| {
+        match d {
+            Draw::Layer(l, frame, chain) => {
+                layer::draw(&mut acc, out, plan.resolution, l, frame, chain);
+            }
+            Draw::Adjust(a) => adjust::draw(&mut acc, out, a),
+        }
         Ok::<(), Infallible>(())
     })
     .unwrap_or_else(|never| match never {});

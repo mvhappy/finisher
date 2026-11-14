@@ -292,6 +292,36 @@ impl StageChain {
         context: StageContext,
         res: &Resources,
     ) -> (StageChain, Vec<ChainIssue>) {
+        let (mut chain, mut issues) = StageChain::effects(l, context, res);
+        if let Some(m) = &l.mask {
+            let at = StageContext {
+                input_level: if chain.is_empty() {
+                    context.input_level
+                } else {
+                    chain.level_delta()
+                },
+                ..context
+            };
+            match matte::build(l, m, &at, res) {
+                Ok(s) => chain.stages.push(s),
+                Err(issue) => issues.push(ChainIssue {
+                    part: Part::Mask {
+                        matte: m.matte.clone(),
+                    },
+                    issue,
+                }),
+            }
+        }
+        (chain, issues)
+    }
+
+    /// The chain of `l`'s effects alone (no mask stage: an adjustment layer's mask weights its
+    /// mix in frame space instead, 6D Decision 10), and the effects it left out.
+    pub fn effects(
+        l: &Layer,
+        context: StageContext,
+        res: &Resources,
+    ) -> (StageChain, Vec<ChainIssue>) {
         let mut stages = Vec::new();
         let mut issues = Vec::new();
         let mut at = context;
@@ -309,17 +339,6 @@ impl StageChain {
                     part: Part::Effect {
                         id: e.id.clone(),
                         kind: e.kind.clone(),
-                    },
-                    issue,
-                }),
-            }
-        }
-        if let Some(m) = &l.mask {
-            match matte::build(l, m, &at, res) {
-                Ok(s) => stages.push(s),
-                Err(issue) => issues.push(ChainIssue {
-                    part: Part::Mask {
-                        matte: m.matte.clone(),
                     },
                     issue,
                 }),

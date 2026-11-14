@@ -6,7 +6,9 @@
 //! composites into the other ping-pong target. The accumulation starts opaque black (a group
 //! transparent, 6D Decision 4). A layer with stages (effects, a mask) is boxed down to its
 //! processed level, run through its stage passes in scratch targets and boxed again before the
-//! layer pass (6D Decision 5, `scratch.rs`). The output pass converts to `rgba8unorm`, read
+//! layer pass (6D Decision 5, `scratch.rs`). An adjustment layer runs its effects on the
+//! accumulation and `adjust.wgsl` mixes the result into the other ping-pong target (6D
+//! Decision 10, `adjust/gpu.rs`). The output pass converts to `rgba8unorm`, read
 //! back with 256-byte rows.
 //!
 //! Pipelines are made once per (stage, mode) on first use; intermediates come from the texture
@@ -32,7 +34,7 @@ pub use crate::pipelines::Stage;
 use crate::placement::{place, weight};
 use crate::pool::{Key, Pool, PoolStats};
 use crate::readback::{self, Readback};
-use crate::source::walk;
+use crate::source::{Draw, walk};
 use crate::stage_inputs::InputCache;
 use crate::stages::StageChain;
 
@@ -42,7 +44,7 @@ pub struct Compositor {
     pub(crate) pool: Pool,
     /// The stage inputs uploaded (LUTs, mattes), by `Arc`.
     pub(crate) inputs: InputCache,
-    sampler: wgpu::Sampler,
+    pub(crate) sampler: wgpu::Sampler,
     readback: Readback,
     shader_blends: bool,
     /// The last render's readback (map and copy out), for diagnostics.
@@ -129,7 +131,7 @@ impl Compositor {
         gpu.check_lost()?;
         let _ = gpu.take_uncaptured();
         if out.width == 0 || out.height == 0 {
-            let skipped = walk(plan, src, out, |_, _, _| Ok::<(), CoreError>(()))?;
+            let skipped = walk(plan, src, out, |_| Ok::<(), CoreError>(()))?;
             return Ok(RenderOutput {
                 size: out,
                 rgba8: Vec::new(),
@@ -225,8 +227,9 @@ impl Compositor {
             Start::Transparent => wgpu::Color::TRANSPARENT,
         };
         clear(&mut f.enc, &f.acc[0], colour);
-        let skipped = walk(plan, src, out, |l, frame, chain| {
-            self.draw(&mut f, l, frame, chain)
+        let skipped = walk(plan, src, out, |d| match d {
+            Draw::Layer(l, frame, chain) => self.draw(&mut f, l, frame, chain),
+            Draw::Adjust(a) => self.adjust(&mut f, a),
         })?;
         let target = self.pool.acquire(
             device,

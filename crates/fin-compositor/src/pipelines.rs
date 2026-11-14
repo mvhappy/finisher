@@ -29,6 +29,9 @@ pub enum Stage {
     /// `blend.wgsl` for mode `index` (`blend::index`).
     Blend(u32),
     Output,
+    /// An adjustment layer's mix of its adjusted copy into the accumulation (`adjust.wgsl`,
+    /// 6D Decision 10).
+    Adjust,
     /// Proxies and thumbnails (`scale.wgsl`): bilinear from one box level, then NV12's planes.
     Scale,
     Luma,
@@ -45,6 +48,7 @@ pub(crate) struct Pipelines {
     mip: wgpu::ShaderModule,
     layer: wgpu::ShaderModule,
     blend: wgpu::ShaderModule,
+    adjust: wgpu::ShaderModule,
     scale: wgpu::ShaderModule,
     /// Stage modules by name with their source, made on first use (each stage task adds only
     /// its own module).
@@ -74,6 +78,7 @@ impl Pipelines {
             mip: module(device, "mip", include_str!("shaders/mip.wgsl")),
             layer: module(device, "layer", include_str!("shaders/layer.wgsl")),
             blend: module(device, "blend", include_str!("shaders/blend.wgsl")),
+            adjust: module(device, "adjust", include_str!("shaders/adjust.wgsl")),
             scale: module(device, "scale", include_str!("shaders/scale.wgsl")),
             stages: HashMap::new(),
             map: HashMap::new(),
@@ -107,6 +112,7 @@ impl Pipelines {
                 &[("MODE", f64::from(m))],
             ),
             Stage::Output => (&self.blend, "fs_output", OUT, None, &[]),
+            Stage::Adjust => (&self.adjust, "fs_adjust", ACC, None, &[]),
             Stage::Scale => (&self.scale, "fs_scale", scale::SCALED, None, &[]),
             Stage::Luma => (&self.scale, "fs_luma", scale::LUMA, None, &[]),
             Stage::Chroma => (&self.scale, "fs_chroma", scale::CHROMA, None, &[]),

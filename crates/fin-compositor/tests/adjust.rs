@@ -1,0 +1,545 @@
+//! Adjustment layers (6D Task 12, Decision 10; spec §5.1 step 7): their effects run on a copy
+//! of the accumulation below them in output pixels, lengths scaled by `out / timeline`, and the
+//! result is mixed with the unadjusted composite by `opacity × transition weight` in
+//! display-encoded premultiplied values. Layers above are untouched; no effects is the
+//! identity, bit-exact. The GPU is within T1 of the reference (`FIN_GPU`, as `gpu.rs`).
+
+mod common;
+
+use std::collections::BTreeMap;
+
+use common::chains::effect;
+use common::corpus::Corpus;
+use common::pictures::{Raster, Rasters, gradient, image_layer, opaque_ramp, plan, square};
+use fin_compositor::stages::{Resources, StageChain};
+use fin_compositor::{RenderOutput, RgbaColour, Start, adjust, reference};
+use fin_core::eval::{EffectPlan, FramePlan, ItemKind, Layer, PlanValue, eval_frame};
+use fin_core::{BlendMode, Rational, Resolution, upcast_snapshot};
+use fin_media::{RENDER_VERSION, Size};
+use serde::Deserialize;
+use serde_json::json;
+
+const CORPUS_15: &str =
+    include_str!("../../fin-core/tests/eval_corpus/projects/15-adjustment-layer.json");
+
+const GOLDEN: &str = include_str!("golden/adjust.json");
+
+/// The output corpus project 15 (a 1080 × 1920 timeline) renders at.
+const CORPUS_OUT: Size = Size {
+    width: 108,
+    height: 192,
+};
+
+fn colour_adjust(params: serde_json::Value) -> EffectPlan {
+    EffectPlan {
+        params: serde_json::from_value(params).unwrap(),
+        ..effect("fxColour", "colorAdjust")
+    }
+}
+
+fn desaturate() -> EffectPlan {
+    colour_adjust(json!({ "saturation": 0.0 }))
+}
+
+fn blur(radius: f64) -> EffectPlan {
+    EffectPlan {
+        params: BTreeMap::from([("radius".into(), PlanValue::Number(radius))]),
+        ..effect("fxBlur", "blur")
+    }
+}
+
+/// An adjustment layer as eval makes it: default transform and crop, no source.
+fn adjustment(item: &str, opacity: f64, effects: Vec<EffectPlan>) -> Layer {
+    let mut l: Layer = serde_json::from_value(json!({
+        "item": item,
+        "kind": "adjustment",
+        "track": "V9",
+        "local": "0",
+        "transform": {
+            "position": [0, 0],
+            "scale": [1, 1],
+            "rotation": 0,
+            "anchor": [0.5, 0.5]
+        },
+        "crop": { "left": 0, "right": 0, "top": 0, "bottom": 0 },
+        "opacity": opacity,
+        "blend": "normal"
+    }))
+    .unwrap();
+    l.effects = effects;
+    l
+}
+
+fn transition(
+    kind: &str,
+    curve: &str,
+    progress: f64,
+    role: &str,
+) -> fin_core::eval::TransitionState {
+    serde_json::from_value(json!({
+        "id": "tr1",
+        "kind": kind,
+        "curve": curve,
+        "progress": progress,
+        "role": role
+    }))
+    .unwrap()
+}
+
+fn rasters(pairs: Vec<(&str, Raster)>) -> Rasters {
+    Rasters(pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+}
+
+fn base() -> Layer {
+    image_layer("base", "ramp", BlendMode::Normal, 1.0, 1.0, [0.0, 0.0])
+}
+
+/// An opaque square from 8 to 24 px in a transparent 64 × 64 raster, drawn 1:1.
+fn top() -> Layer {
+    image_layer("top", "sq", BlendMode::Normal, 1.0, 1.0, [0.0, 0.0])
+}
+
+fn pictures() -> Rasters {
+    rasters(vec![
+        ("ramp", opaque_ramp(64, 64)),
+        ("sq", square(64, 8, 24, [40, 200, 90, 255])),
+        ("g", gradient(64, 64, 9)),
+    ])
+}
+
+const OUT: Size = Size {
+    width: 64,
+    height: 64,
+};
+
+fn render(layers: Vec<Layer>) -> RenderOutput {
+    let r = reference::render(&plan(64, 64, layers), &mut pictures(), OUT);
+    assert!(r.skipped.is_empty(), "{:?}", r.skipped);
+    r
+}
+
+fn px(r: &RenderOutput, x: usize, y: usize) -> &[u8] {
+    let i = 4 * (y * OUT.width as usize + x);
+    &r.rgba8[i..i + 4]
+}
+
+/// Layers above an adjustment layer are untouched: where the opaque square above covers the
+/// frame the render equals the one without the adjustment; elsewhere it equals the adjustment
+/// over the base alone, which differs from the base.
+#[test]
+fn adjustment_applies_to_below_only() {
+    let with = render(vec![
+        base(),
+        adjustment("ad1", 1.0, vec![desaturate()]),
+        top(),
+    ]);
+    let without = render(vec![base(), top()]);
+    let adjusted = render(vec![base(), adjustment("ad1", 1.0, vec![desaturate()])]);
+    let plain = render(vec![base()]);
+    let mut changed = 0;
+    for y in 0..64 {
+        for x in 0..64 {
+            let inside = (8..24).contains(&x) && (8..24).contains(&y);
+            if inside {
+                assert_eq!(px(&with, x, y), px(&without, x, y), "{x},{y}: above");
+                assert_eq!(px(&with, x, y), &[40, 200, 90, 255], "{x},{y}");
+            } else {
+                assert_eq!(px(&with, x, y), px(&adjusted, x, y), "{x},{y}: below");
+                changed += usize::from(px(&with, x, y) != px(&plain, x, y));
+                let p = px(&with, x, y);
+                assert!(
+                    p[0].abs_diff(p[1]) <= 1 && p[1].abs_diff(p[2]) <= 1,
+                    "{x},{y}: grey"
+                );
+            }
+        }
+    }
+    assert!(
+        changed > 1000,
+        "the adjustment changed the base ({changed} px)"
+    );
+}
+
+/// At opacity ½ the result is the mean of the unadjusted and the fully adjusted composite
+/// (encoded premultiplied values, within 8-bit rounding), and the weight is the shared one.
+#[test]
+fn adjustment_opacity_half_mix() {
+    let half = adjustment("ad1", 0.5, vec![desaturate()]);
+    assert_eq!(adjust::weight(&half), 0.5);
+    let got = render(vec![base(), half]);
+    let full = render(vec![base(), adjustment("ad1", 1.0, vec![desaturate()])]);
+    let none = render(vec![base()]);
+    let mut off = 0;
+    for ((g, f), n) in got.rgba8.iter().zip(&full.rgba8).zip(&none.rgba8) {
+        let mean = (f32::from(*f) + f32::from(*n)) / 2.0;
+        assert!((f32::from(*g) - mean).abs() <= 1.0, "{g} vs {f} and {n}");
+        off += usize::from(g != f && g != n);
+    }
+    assert!(off > 1000, "the half mix is neither end ({off})");
+    // Opacity is clamped to 0…1.
+    assert_eq!(adjust::weight(&adjustment("ad1", 1.7, vec![])), 1.0);
+    assert_eq!(adjust::weight(&adjustment("ad1", -0.2, vec![])), 0.0);
+}
+
+/// An incoming adjustment layer is weighted by `opacity × curve(progress)`, in encoded values
+/// under either transition kind (the same bytes as that opacity alone); the outgoing one is not
+/// weighted.
+#[test]
+fn adjustment_in_transition_weighted() {
+    let mut fade = adjustment("ad1", 0.5, vec![desaturate()]);
+    fade.transition = Some(transition("crossfade", "linear", 0.4, "in"));
+    assert_eq!(adjust::weight(&fade), 0.5 * 0.4f32);
+    let mut dissolve = fade.clone();
+    dissolve.transition = Some(transition("dissolve", "linear", 0.4, "in"));
+    let mut out = fade.clone();
+    out.transition = Some(transition("crossfade", "linear", 0.4, "out"));
+    let mut power = fade.clone();
+    power.transition = Some(transition("crossfade", "equalPower", 0.25, "in"));
+    assert_eq!(adjust::weight(&power), 0.25);
+
+    let at = |opacity: f64| render(vec![base(), adjustment("ad1", opacity, vec![desaturate()])]);
+    let faded = render(vec![base(), fade]);
+    assert_eq!(faded.rgba8, at(0.2).rgba8, "crossfade: opacity × weight");
+    assert_ne!(faded.rgba8, at(0.5).rgba8);
+    assert_eq!(
+        render(vec![base(), dissolve]).rgba8,
+        faded.rgba8,
+        "dissolve: encoded too"
+    );
+    assert_eq!(
+        render(vec![base(), out]).rgba8,
+        at(0.5).rgba8,
+        "outgoing: unweighted"
+    );
+    assert_eq!(
+        render(vec![base(), power]).rgba8,
+        at(0.25).rgba8,
+        "equal power"
+    );
+}
+
+/// No effects (or only pass-through ones) is the identity, bit-exact, from either start, and
+/// reports nothing.
+#[test]
+fn adjustment_no_effects_is_identity() {
+    let screen = image_layer("g", "g", BlendMode::Screen, 0.6, 0.7, [3.0, -5.0]);
+    for start in [Start::OpaqueBlack, Start::Transparent] {
+        let want = reference::render_with(
+            &plan(64, 64, vec![base(), screen.clone()]),
+            &mut pictures(),
+            OUT,
+            start,
+        );
+        for effects in [
+            vec![],
+            vec![blur(0.0)],
+            vec![colour_adjust(json!({})), blur(0.0)],
+        ] {
+            let p = plan(
+                64,
+                64,
+                vec![
+                    base(),
+                    screen.clone(),
+                    adjustment("ad1", 0.7, effects.clone()),
+                ],
+            );
+            let got = reference::render_with(&p, &mut pictures(), OUT, start);
+            assert_eq!(got, want, "{effects:?} from {start:?}");
+        }
+    }
+}
+
+/// An empty output renders nothing, adjustment layers included.
+#[test]
+fn adjustment_empty_output() {
+    for out in [Size::new(0, 0), Size::new(0, 8)] {
+        let p = plan(
+            64,
+            64,
+            vec![
+                base(),
+                adjustment("ad1", 1.0, vec![desaturate(), blur(300.0)]),
+            ],
+        );
+        let r = reference::render(&p, &mut pictures(), out);
+        assert!(r.rgba8.is_empty() && r.skipped.is_empty(), "{out:?}");
+    }
+}
+
+/// Lengths are timeline pixels: the effect stages are built with `axis_scale` = timeline px
+/// per output px, so a blur of 12 px has half the taps at half the output size, and its edge
+/// is half as wide on screen.
+#[test]
+fn adjustment_blur_scales_with_output() {
+    let frame = Resolution {
+        width: 128,
+        height: 128,
+    };
+    let ctx = |w, h| adjust::context(frame, Size::new(w, h));
+    assert_eq!(ctx(128, 128).axis_scale, [1.0, 1.0]);
+    assert_eq!(ctx(64, 64).axis_scale, [2.0, 2.0]);
+    assert_eq!(ctx(64, 32).axis_scale, [2.0, 4.0]);
+    assert_eq!((ctx(64, 32).level, ctx(64, 32).input_level), (0, 0));
+    assert_eq!(ctx(64, 32).processed, Size::new(64, 32));
+
+    let l = adjustment("ad1", 1.0, vec![blur(12.0)]);
+    let taps = |out: Size| {
+        let (a, issues) = adjust::build(&l, frame, out, &Resources::default());
+        assert!(issues.is_empty(), "{issues:?}");
+        let chain: StageChain = a.expect("a blur adjusts").chain;
+        assert_eq!(chain.context, adjust::context(frame, out));
+        chain.stages[0].passes[0].uniforms[0] as usize
+    };
+    // σ = 4 timeline px: ⌈3σ⌉ = 12 output px at 1:1, 6 at ½ (centre included).
+    assert_eq!(taps(Size::new(128, 128)), 13);
+    assert_eq!(taps(Size::new(64, 64)), 7);
+
+    // A hard white | black edge, blurred: the ramp's width scales with the output.
+    let mut edge = vec![0u8; 128 * 128 * 4];
+    for (i, p) in edge.chunks_mut(4).enumerate() {
+        let v = if i % 128 < 64 { 255 } else { 0 };
+        p.copy_from_slice(&[v, v, v, 255]);
+    }
+    let edge = Raster {
+        size: Size::new(128, 128),
+        data: edge,
+        colour: RgbaColour::Rec709Encoded,
+    };
+    let width = |out: Size| {
+        let p = plan(
+            128,
+            128,
+            vec![
+                image_layer("e", "edge", BlendMode::Normal, 1.0, 1.0, [0.0, 0.0]),
+                l.clone(),
+            ],
+        );
+        let r = reference::render(&p, &mut rasters(vec![("edge", edge.clone())]), out);
+        let row = out.height as usize / 2 * out.width as usize;
+        (0..out.width as usize)
+            .filter(|x| (8..=247).contains(&r.rgba8[4 * (row + x)]))
+            .count()
+    };
+    let (wide, narrow) = (width(Size::new(128, 128)), width(Size::new(64, 64)));
+    assert!(narrow >= 4, "blurred at ½ ({narrow})");
+    assert!(
+        (2 * narrow).abs_diff(wide) <= 2,
+        "edge {wide} px at 1:1, {narrow} px at ½"
+    );
+}
+
+/// The mask of an adjustment layer is Task 16's: until then the layer adjusts unmasked and
+/// its mask is reported on the drawn layer.
+#[test]
+fn adjustment_mask_not_yet() {
+    let mut l = adjustment("ad1", 1.0, vec![desaturate()]);
+    l.mask = Some(
+        serde_json::from_value(json!({ "matte": "m1", "invert": false, "choke": 0, "feather": 0 }))
+            .unwrap(),
+    );
+    let r = reference::render(&plan(64, 64, vec![base(), l]), &mut pictures(), OUT);
+    let unmasked = render(vec![base(), adjustment("ad1", 1.0, vec![desaturate()])]);
+    assert_eq!(r.rgba8, unmasked.rgba8);
+    assert_eq!(r.skipped.len(), 1, "{:?}", r.skipped);
+    let s = &r.skipped[0];
+    assert_eq!(
+        (s.item.as_str(), s.kind, s.drawn),
+        ("ad1", ItemKind::Adjustment, true)
+    );
+    assert_eq!(s.details, json!({ "reason": "notYet", "mask": "m1" }));
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Golden {
+    render_version: u32,
+    hashes: BTreeMap<String, String>,
+}
+
+/// Corpus project 15's frames as plans.
+fn corpus_plans() -> Vec<(String, FramePlan, fin_core::Project)> {
+    let case: serde_json::Value = serde_json::from_str(CORPUS_15).unwrap();
+    let project = upcast_snapshot(case["project"].clone()).unwrap();
+    let timeline = case["timeline"].as_str().unwrap();
+    let frames: Vec<Rational> = serde_json::from_value(case["frames"].clone()).unwrap();
+    frames
+        .into_iter()
+        .map(|t| {
+            let plan = eval_frame(&project, timeline, t, None).unwrap();
+            (format!("15-adjustment-layer@{t}"), plan, project.clone())
+        })
+        .collect()
+}
+
+/// Corpus project 15 (an adjustment layer with keyed `colorAdjust` and `blur` over a clip and
+/// a screen-blended image) renders through the corpus provider with no skips; every frame's
+/// T0 hash is `golden/adjust.json`'s (`FIN_BLESS_T0` re-blesses it, as the other goldens).
+#[test]
+fn corpus_adjustment_layer_t0() {
+    let mut got = BTreeMap::new();
+    let mut adjusted = 0;
+    for (name, plan, project) in corpus_plans() {
+        let r = reference::render(&plan, &mut Corpus::new(&project), CORPUS_OUT);
+        assert!(r.skipped.is_empty(), "{name}: {:?}", r.skipped);
+        if plan.layers.iter().any(|l| l.kind == ItemKind::Adjustment) {
+            let mut bare = plan.clone();
+            bare.layers.retain(|l| l.kind != ItemKind::Adjustment);
+            let b = reference::render(&bare, &mut Corpus::new(&project), CORPUS_OUT);
+            adjusted += usize::from(b.rgba8 != r.rgba8);
+        }
+        if let Ok(dir) = std::env::var("FIN_REFERENCE_PNG") {
+            common::write_png(&dir, &name, CORPUS_OUT, &r.rgba8);
+        }
+        got.insert(name, blake3::hash(&r.rgba8).to_hex().to_string());
+    }
+    assert!(
+        adjusted >= 5,
+        "the adjustment layer shows ({adjusted} frames)"
+    );
+    if matches!(
+        std::env::var("FIN_BLESS_T0").as_deref(),
+        Ok("1" | "same-version")
+    ) {
+        let doc = json!({ "renderVersion": RENDER_VERSION, "hashes": got });
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/adjust.json");
+        std::fs::write(path, serde_json::to_string_pretty(&doc).unwrap() + "\n").unwrap();
+        return;
+    }
+    let golden: Golden = serde_json::from_str(GOLDEN).unwrap();
+    assert_eq!(
+        golden.hashes, got,
+        "T0 hashes moved: bump RENDER_VERSION and re-bless with FIN_BLESS_T0=1"
+    );
+    assert_eq!(
+        golden.render_version, RENDER_VERSION,
+        "re-bless after a bump"
+    );
+}
+
+/// A fresh provider for each render.
+#[cfg(not(target_os = "wasi"))]
+type Provider = Box<dyn Fn() -> Box<dyn fin_compositor::PictureProvider>>;
+
+/// A case both compositors render: its name, plan, provider, output size and start.
+#[cfg(not(target_os = "wasi"))]
+type T1Case = (String, FramePlan, Provider, Size, Start);
+
+/// The plans both compositors render: each test's cases, a large blur (its result a box mip
+/// below the frame, sampled back), a transparent start, and corpus project 15.
+#[cfg(not(target_os = "wasi"))]
+fn t1_cases() -> Vec<T1Case> {
+    let mut out: Vec<T1Case> = Vec::new();
+    let pics = || Box::new(pictures()) as Box<dyn fin_compositor::PictureProvider>;
+    let mut fade = adjustment("ad1", 0.5, vec![desaturate(), blur(6.0)]);
+    fade.transition = Some(transition("dissolve", "equalPower", 0.3, "in"));
+    let local: [(&str, Vec<Layer>, Start); 5] = [
+        (
+            "below-only",
+            vec![base(), adjustment("ad1", 1.0, vec![desaturate()]), top()],
+            Start::OpaqueBlack,
+        ),
+        (
+            "half-mix-blur",
+            vec![
+                base(),
+                adjustment("ad1", 0.5, vec![desaturate(), blur(9.0)]),
+            ],
+            Start::OpaqueBlack,
+        ),
+        ("transition", vec![base(), top(), fade], Start::OpaqueBlack),
+        (
+            "large-blur",
+            vec![base(), top(), adjustment("ad1", 0.8, vec![blur(300.0)])],
+            Start::OpaqueBlack,
+        ),
+        (
+            "transparent-start",
+            vec![
+                image_layer("g", "g", BlendMode::Normal, 0.8, 0.6, [4.0, 2.0]),
+                adjustment(
+                    "ad1",
+                    0.9,
+                    vec![colour_adjust(json!({ "exposure": 1.0 })), blur(5.0)],
+                ),
+            ],
+            Start::Transparent,
+        ),
+    ];
+    for (name, layers, start) in local {
+        out.push((
+            name.into(),
+            plan(64, 64, layers),
+            Box::new(pics),
+            OUT,
+            start,
+        ));
+    }
+    for (name, p, project) in corpus_plans() {
+        let provider =
+            move || Box::new(Corpus::new(&project)) as Box<dyn fin_compositor::PictureProvider>;
+        out.push((name, p, Box::new(provider), CORPUS_OUT, Start::OpaqueBlack));
+    }
+    out
+}
+
+/// The GPU within T1 of the reference on every adjustment case, and an adjustment layer
+/// without effects bit-exact to its absence on the GPU too.
+#[cfg(not(target_os = "wasi"))]
+#[test]
+fn adjustment_within_t1() {
+    use fin_compositor::compare::{passes, t1};
+    use fin_compositor::{AdapterChoice, Compositor, Gpu};
+
+    let choice = AdapterChoice::from_env().expect("FIN_GPU");
+    let gpu = match Gpu::new(choice) {
+        Ok(g) => g,
+        Err(e) => {
+            assert!(
+                std::env::var("FIN_REQUIRE_GPU").as_deref() != Ok("1"),
+                "FIN_REQUIRE_GPU=1 but there is no adapter for {choice:?}: {e}"
+            );
+            eprintln!("notice: no GPU adapter for {choice:?}, skipping ({e})");
+            return;
+        }
+    };
+    let mut c = Compositor::new(&gpu);
+    let mut failed = Vec::new();
+    for (name, p, provider, out, start) in t1_cases() {
+        let want = reference::render_with(&p, &mut *provider(), out, start);
+        let got = c
+            .render_with(&gpu, &p, &mut *provider(), out, start)
+            .unwrap();
+        assert_eq!(got.skipped, want.skipped, "{name}");
+        let m = t1(&want.rgba8, &got.rgba8);
+        eprintln!(
+            "{name:<32} psnr {:>7.2} dB  max {:>2}  over2 {:.5}",
+            m.psnr, m.max_abs, m.over_2
+        );
+        if !passes(&m) {
+            failed.push((name, m));
+        }
+    }
+    assert!(
+        failed.is_empty(),
+        "outside T1 on {:?}: {failed:?}",
+        gpu.info()
+    );
+
+    let screen = image_layer("g", "g", BlendMode::Screen, 0.6, 0.7, [3.0, -5.0]);
+    let want = c
+        .render(
+            &gpu,
+            &plan(64, 64, vec![base(), screen.clone()]),
+            &mut pictures(),
+            OUT,
+        )
+        .unwrap();
+    let p = plan(
+        64,
+        64,
+        vec![base(), screen, adjustment("ad1", 0.7, vec![blur(0.0)])],
+    );
+    let got = c.render(&gpu, &p, &mut pictures(), OUT).unwrap();
+    assert_eq!(got, want, "no effects: bit-exact on the GPU");
+}

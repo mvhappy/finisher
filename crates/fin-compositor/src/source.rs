@@ -5,6 +5,7 @@ use fin_core::{Rational, Resolution};
 use fin_media::{ColourTags, HdrInfo, PixelFormat, Rotation, Size};
 use serde_json::{Value, json};
 
+use crate::adjust::{self, Adjustment};
 use crate::output::Skipped;
 use crate::picture::{Picture, PictureProvider, picture_readable};
 use crate::placement::{axis_scale, never_placed, place};
@@ -150,9 +151,19 @@ fn context(l: &Layer, pic: &Picture, frame: Resolution, out: Size) -> Option<Sta
     })
 }
 
+/// What the walk hands a compositor to draw, bottom layer first.
+pub(crate) enum Draw<'a, 'p> {
+    /// A clip or image layer with a readable picture and its stage chain.
+    Layer(&'a Layer, &'a Picture<'p>, &'a StageChain),
+    /// An adjustment layer's effects on the accumulation so far (6D Decision 10).
+    Adjust(&'a Adjustment),
+}
+
 /// The layer walk both compositors share (spec §2.7): bottom layer first, `draw` is called for
 /// each clip and image layer with a readable picture and its stage chain (effects, then the
-/// mask, 6D Decision 5); everything left out is returned in order. Layers this build cannot
+/// mask, 6D Decision 5), and for each adjustment layer that changes something
+/// ([`adjust::build`], built for the accumulation's frame and size: inside a group, the
+/// group's); everything left out is returned in order. Layers this build cannot
 /// draw (other kinds, nested `children`) are `LAYER_UNAVAILABLE` (`reason: notYet`); a layer
 /// without a source is `noSource`; the provider's issues keep their codes; unreadable pictures
 /// are `UNSUPPORTED_PIXEL_FORMAT`. A layer that is not drawn gets exactly one skip, `drawn`
@@ -165,10 +176,20 @@ pub(crate) fn walk<E>(
     plan: &FramePlan,
     src: &mut dyn PictureProvider,
     out: Size,
-    mut draw: impl FnMut(&Layer, &Picture, &StageChain) -> Result<(), E>,
+    mut draw: impl FnMut(Draw<'_, '_>) -> Result<(), E>,
 ) -> Result<Vec<Skipped>, E> {
     let mut skips = Vec::new();
     for l in &plan.layers {
+        if l.kind == ItemKind::Adjustment {
+            let res = Resources::fetch(l, src);
+            let (adjustment, issues) = adjust::build(l, plan.resolution, out, &res);
+            // Drawn (if invisibly): its parts left out are reported.
+            skips.extend(issues.into_iter().map(|c| part_skipped(l, c)));
+            if let Some(a) = adjustment {
+                draw(Draw::Adjust(&a))?;
+            }
+            continue;
+        }
         let drawable = matches!(l.kind, ItemKind::Clip | ItemKind::Image);
         if !drawable || l.children.is_some() {
             skips.push(skipped(
@@ -210,7 +231,7 @@ pub(crate) fn walk<E>(
         let (chain, issues) = StageChain::build(l, context, &res);
         // Only a drawn layer reports what of it is left out.
         skips.extend(issues.into_iter().map(|c| part_skipped(l, c)));
-        draw(l, &pic, &chain)?;
+        draw(Draw::Layer(l, &pic, &chain))?;
     }
     Ok(skips)
 }

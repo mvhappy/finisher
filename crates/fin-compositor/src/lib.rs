@@ -5,6 +5,7 @@
 //! for WASI, where only the reference runs.
 
 pub mod accum;
+pub mod adjust;
 #[cfg(not(target_os = "wasi"))]
 mod blend;
 pub mod compare;
