@@ -236,7 +236,8 @@ describe("project files a hook names (review of Task 2)", () => {
       symlinkSync(join(tmp, "outside", "check.mjs"), join(dir, "hooks", "check.mjs"));
     } catch (e) {
       // A file link on Windows needs the symlink privilege (or developer mode), which a non-elevated session lacks.
-      if (process.platform !== "win32" || (e as NodeJS.ErrnoException).code !== "EPERM") throw e;
+      // `FIN_REQUIRE_SYMLINK=1` (a host with the privilege) makes that a failure.
+      if (process.platform !== "win32" || (e as NodeJS.ErrnoException).code !== "EPERM" || process.env.FIN_REQUIRE_SYMLINK === "1") throw e;
       linked = false;
       console.warn("hook_path_escaping_project_cannot_be_trusted: the symlink case is skipped (no symlink privilege)");
     }
