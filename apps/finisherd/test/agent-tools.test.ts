@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { FinIndex, pathValues, runFinTool, type SessionEnv, STDOUT_MAX } from "../src/agent/builtin/fin-tool.ts";
 import { builtinEnvironment } from "../src/agent/builtin/environment.ts";
 import { builtinTools, isWrite, systemHash } from "../src/agent/builtin/tools.ts";
+import { pathFree } from "../src/agent/builtin/path-free.ts";
 import { confine, workspaceTool } from "../src/agent/builtin/workspace-tools.ts";
 import { childEnv } from "../src/env.ts";
 import { debugBin } from "./support/debug-bin.ts";
@@ -480,5 +481,26 @@ describe("workspace tools", () => {
     expect(listed.output).toEqual({ path: ".", entries: [{ name: "notes", kind: "dir" }] });
     expect((await workspaceTool("workspace_list", { path: "notes" }, ws)).output).toEqual({ path: "notes", entries: [{ name: "a.md", kind: "file", size: 13 }] });
     expect(await code(workspaceTool("workspace_read", { path: "nope.md" }, ws))).toBe("NOT_FOUND");
+  });
+});
+
+describe("errors the model sees name no host path (Windows follow-up 2026-11-14)", () => {
+  const base = () => ({ sessionId: "S1", projectId: "P1", runId: "R1", callId: CALL, providerId: "p", cwd: ws, env: { PATH: process.env.PATH ?? "" } });
+
+  test("a fin the tool cannot run is PROVIDER_UNAVAILABLE by its code, without its path", async () => {
+    const missing = join(tmp, "no-such", process.platform === "win32" ? "fin.exe" : "fin");
+    const e = (await builtinTools({ finPath: missing, projectDirOf: () => project }).run({ ...base(), tool: "fin", input: { argv: ["status"] } }, new AbortController().signal).then(
+      () => undefined,
+      (x: FinError) => x,
+    )) as FinError;
+    expect(e).toMatchObject({ code: "PROVIDER_UNAVAILABLE", message: "the fin tool cannot read fin's command index", details: { cause: "ENOENT" }, fix: "check agents.finPath" });
+    expect(JSON.stringify({ message: e.message, details: e.details, fix: e.fix })).not.toContain(tmp);
+  });
+
+  test("pathFree keeps a FinError and reduces anything else to its code", () => {
+    const err = Object.assign(new Error(`EPERM: operation not permitted, rename '${join(tmp, "a")}' -> '${join(tmp, "b")}'`), { code: "EPERM", syscall: "rename" });
+    expect(pathFree("workspace_write", err)).toMatchObject({ code: "INTERNAL", message: "workspace_write failed: EPERM (rename)", details: { cause: "EPERM", syscall: "rename" } });
+    expect(pathFree("the turn", new TypeError(`bad ${tmp}`))).toMatchObject({ code: "INTERNAL", message: "the turn failed: unknown", details: { cause: "unknown", name: "TypeError" } });
+    expect(JSON.stringify(pathFree("x", err).details)).not.toContain(tmp);
   });
 });
