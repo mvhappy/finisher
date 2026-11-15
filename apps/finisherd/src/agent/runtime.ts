@@ -358,8 +358,7 @@ export class Runtime extends RuntimeEngine {
 
   /**
    * Once per opened instance of a sandboxed session: a `notice` per persistent warning of the
-   * `agent` profile (F2: `SANDBOX_DISABLED`, spec §8.9) and of its own sandbox (the CLI's home
-   * not granted, O5), so a person sees it on the session.
+   * `agent` profile (F2, spec §8.9) and of its own sandbox (O5), so a person sees it on the session.
    */
   async #sandboxNotices(live: Live, runId: string): Promise<void> {
     if (live.sandbox === undefined || live.noticed) return;
