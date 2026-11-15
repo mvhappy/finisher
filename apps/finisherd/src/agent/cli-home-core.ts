@@ -3,10 +3,10 @@
 // modules and tests load without fin-node.
 import { realpath as fsRealpath } from "node:fs/promises";
 import { homedir } from "node:os";
-import { posix, win32 } from "node:path";
+import { pathForPlatform as pathOf } from "./platform-path.ts";
 import type { Harness } from "@finisher/contracts";
 import { finError } from "../errors.ts";
-import { type CliHome, knownHomes, type Unconfinable } from "./cli-home-rule.ts";
+import { type CliHome, knownHomes, protectedFiles, type Unconfinable } from "./cli-home-rule.ts";
 
 // Whether this is a test-hooks build: `cli-home.ts` sets it from fin-node, so the guard modules
 // and their tests load without fin-node (review 7D-4: the Windows PC run).
@@ -33,7 +33,6 @@ export function cliHomeHarness(harness: Harness, parent: NodeJS.ProcessEnv = pro
   return harness === "fake" && hooks && typeof parent.FIN_FAKE_HOME === "string" && parent.FIN_FAKE_HOME !== "";
 }
 
-const pathOf = (platform: NodeJS.Platform) => (platform === "win32" ? win32 : posix);
 
 /** `finisherd`'s own home directory (`HOME`, Windows `USERPROFILE`, else the OS's). */
 function ownHome(platform: NodeJS.Platform, parent: NodeJS.ProcessEnv): string {
@@ -114,6 +113,8 @@ export async function resolveCliHome(
   const knownReal = await Promise.all(known.map((p) => resolveNearest(p, realpath, platform)));
   const prefix = join(home, ".claude.json");
   const prefixes = [...new Set([prefix, await resolveNearest(prefix, realpath, platform)])];
+  const creds = protectedFiles(home, platform, parent, cwd);
+  const credReal = await Promise.all(creds.map((p) => resolveNearest(p, realpath, platform)));
   return {
     harness,
     home,
@@ -123,11 +124,11 @@ export async function resolveCliHome(
     grant: [...real, ...state],
     guarded: [...new Set([...roots, ...real, ...known, ...knownReal])],
     prefixes,
+    credentials: [...new Set([...creds, ...credReal])],
     relativeHomes: relativeHomes(platform, parent),
     ...(unconfinable === undefined ? {} : { unconfinable }),
   };
 }
-
 
 /** The home variables `finisherd`'s environment sets to a relative path (`CliHome.relativeHomes`). */
 function relativeHomes(platform: NodeJS.Platform, parent: NodeJS.ProcessEnv): string[] {

@@ -61,5 +61,14 @@ export function virtualFs(platform: "win32" | "darwin" | "linux", entries: Recor
       if (e === undefined) throw err("ENOENT");
       return { isSymbolicLink: () => e.kind === "link" };
     },
+    // No hardlinks are modelled here (the platform-stub tests do not exercise aliases).
+    fileId: () => null,
+    readdir: (p) => {
+      const n = path.normalize(p);
+      const base = fold(n.endsWith(path.sep) ? n : `${n}${path.sep}`);
+      const out: { name: string; isDir: boolean; isSymbolicLink: boolean }[] = [];
+      for (const [k, e] of map) if (k.startsWith(base) && !fold(k.slice(base.length)).includes(path.sep)) out.push({ name: path.basename(e.path), isDir: e.kind === "dir", isSymbolicLink: e.kind === "link" });
+      return out;
+    },
   };
 }

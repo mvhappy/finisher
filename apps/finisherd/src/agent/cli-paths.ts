@@ -29,8 +29,9 @@
 //    `/proc/thread-self/…`, `/proc/<pid>/…`), `/dev/fd/…` or `/dev/std*`, as the CLI spells it, as
 //    the kernel resolves it, or as any link on the way names it (`readlink`), resolves in the
 //    process that opens it: this check runs in `finisherd`, whose cwd, fds and threads are not
-//    the CLI's, so it would judge another target than the CLI opens (2.1.321's Read even rewrites
-//    `/proc/self/cwd/` to its own cwd and lets `/proc/self/fd/N` and `/dev/fd/N` through).
+//    the CLI's, so it would judge another target than the CLI opens. (The kernel, not the CLI,
+//    maps `/proc/self/cwd` and `/proc/self/fd/N` to the opening process; 2.1.321's Read lets
+//    `/proc/self/fd/N` and `/dev/fd/N` through — review 7D opt2 nit.)
 //    **On Windows** (review 7D-3 S2), where sessions run `direct` and this check is
 //    the only guard: UNC and device paths (`\\server\…`, `\\localhost\c$\…`, `\\?\`, `\\.\`),
 //    drive-relative ones (`C:foo`), a component ending in a dot or a space, NTFS stream syntax
@@ -42,11 +43,22 @@
 // 3. **Containment both ways** (`cliHomeVerdict`): a target inside a guarded root is denied, by
 //    its CLI spelling and by its kernel path; so is a search or list root (Glob's and Grep's
 //    `path`, LS's, Glob's own pattern root) that is an **ancestor** of a root (`rg --hidden`
-//    walks into it). A Glob pattern's root is its literal prefix (resolved against its base);
-//    one with `..` at or after its first wildcard segment can reach anywhere and is denied. The
-//    roots are **every known CLI home**, whatever the session's harness (review 7D-3 S1,
-//    `cli-home.ts` `knownHomes`), with `~/.claude.json` matched as a name prefix (its
-//    `.tmp.<pid>.<hex>` staging file). The explicit exceptions (`CliHomeRule.read`: `skills/`,
+//    walks into it). A Glob pattern's root is its literal prefix (an absolute pattern's base
+//    wins over `path`), resolved against its base; a pattern with no wildcard searches its
+//    `dirname` at any depth (2.1.321's `xar`, review 7D opt2 S1), and one with `..` at or after
+//    its first wildcard segment can reach anywhere and is denied. The roots are **every known
+//    CLI home**, whatever the session's harness (review 7D-3 S1, review 7D opt2 B1/S5,
+//    `cli-home.ts` `knownHomes`): `~/.claude`, `~/.codex`, the Anthropic store
+//    (`ANTHROPIC_CONFIG_DIR`/`$XDG_CONFIG_HOME/anthropic`/`~/.config/anthropic`), the per-OS
+//    state paths, and the homes `CLAUDE_CONFIG_DIR`/`CODEX_HOME` name, with `~/.claude.json`
+//    matched as a name prefix (its `.tmp.<pid>.<hex>` staging file).
+// 3a. **Identities too** (review 7D-5, codex-o S1): a hardlink alias has a credential file's inode
+//    but a path outside every root. The guard knows the inode of the fixed-name credential files
+//    (`.credentials.json`, `~/.claude.json`, `auth.json`) that have a link count above one, and
+//    denies a regular file sharing one, wherever it lies (inside a read exception included); a
+//    search scans its root (links not followed, bounded, fail-closed past the bound) for such an
+//    alias. Creating the link needs source access, which a confined shell lacks and `direct`
+//    mode asks for (§8.6.4). A swap after the decision is the residual race (§8.6.4 trade-off 8). The explicit exceptions (`CliHomeRule.read`: `skills/`,
 //    `plugins/`, `projects/<encoded workspace>/`; `.write`: that folder's `memory/`) are an
 //    allow-list applied **after** resolution, to the kernel path only: a link inside an
 //    exception that leads out of it is denied (`linkOut`, review 7D-3 S4: the safe option, an
@@ -62,14 +74,14 @@
 // shell has no `readOnlyHint`, so the CLI runs it serially, and the launcher kills its
 // descendants when the command ends.
 // Only `realpath`/`lstat` are called (never an open or a read): `test/support/cli-home-spy.ts`.
-import { lstatSync, readlinkSync, realpathSync } from "node:fs";
+import { lstatSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { type PlatformPath, posix, win32 } from "node:path";
+import { pathForPlatform as pathOf } from "./platform-path.ts";
 import type { CliHomeRule } from "./cli-home.ts";
 
 /** The longest path a request may name, raw or normalised (Linux's `PATH_MAX`; the CLI's `KT` limit). */
 export const PATH_MAX = 4096;
 
-const pathOf = (platform: NodeJS.Platform): PlatformPath => (platform === "win32" ? win32 : posix);
 
 /** The OS the CLI runs on (its spelling and folding rules) and the functions that resolve paths there. */
 export interface PathEnv {
@@ -81,6 +93,10 @@ export interface PathEnv {
   lstat(p: string): { isSymbolicLink(): boolean };
   /** `fs.readlinkSync`: a link's own text (its target is never opened). */
   readlink(p: string): string;
+  /** `fs.statSync(…, {bigint})`: a file's identity (volume + inode), link count and kind; null on any error. */
+  fileId(p: string): { readonly key: string; readonly nlink: number; readonly isFile: boolean } | null;
+  /** `fs.readdirSync(…, {withFileTypes})`: a directory's entries (the search scan); null on any error. */
+  readdir(p: string): { readonly name: string; readonly isDir: boolean; readonly isSymbolicLink: boolean }[] | null;
 }
 
 /** The platform whose path functions resolve against this host's file system. */
@@ -88,7 +104,31 @@ const hostOf = (platform: NodeJS.Platform): NodeJS.Platform => ((platform === "w
 
 /** This host's file system, folding and spelling as `platform`'s (production: always this host's). */
 export function hostEnv(platform: NodeJS.Platform = process.platform): PathEnv {
-  return { platform, path: pathOf(hostOf(platform)), realpath: (p) => realpathSync.native(p), lstat: (p) => lstatSync(p), readlink: (p) => readlinkSync(p) };
+  return {
+    platform,
+    path: pathOf(hostOf(platform)),
+    realpath: (p) => realpathSync.native(p),
+    lstat: (p) => lstatSync(p),
+    readlink: (p) => readlinkSync(p),
+    fileId: (p) => {
+      try {
+        const st = statSync(p, { bigint: true });
+        // The volume serial + file id on Windows, device + inode on Unix: one identity either way.
+        const dev = st.dev;
+        const ino = (st as unknown as { ino: bigint; fileIndex?: bigint }).fileIndex ?? st.ino;
+        return { key: `${dev}:${ino}`, nlink: Number(st.nlink), isFile: st.isFile() };
+      } catch {
+        return null;
+      }
+    },
+    readdir: (p) => {
+      try {
+        return readdirSync(p, { withFileTypes: true }).map((e) => ({ name: e.name, isDir: e.isDirectory(), isSymbolicLink: e.isSymbolicLink() }));
+      } catch {
+        return null;
+      }
+    },
+  };
 }
 
 const envOf = (e: NodeJS.Platform | PathEnv | undefined): PathEnv => (e === undefined || typeof e === "string" ? hostEnv(e) : e);
@@ -347,14 +387,53 @@ function globRoot(pattern: string, base: string, cwd: string, home: string | und
   const segments = t.split(env.platform === "win32" ? /[\\/]+/ : /\/+/);
   const first = segments.findIndex((s) => /[*?[\]{}]/.test(s));
   if (first >= 0 && segments.slice(first).some((s) => s.includes(".."))) return null;
-  const literal = first < 0 ? t : segments.slice(0, first).join("/") || (t.startsWith("/") ? "/" : ".");
+  // No wildcard (review 7D opt2 S1): 2.1.321's `xar` searches `dirname` with the basename as a
+  // slash-free glob that matches at any depth, so the search root is `dirname`, not the whole path.
+  const literal = first < 0 ? env.path.dirname(t) || (t.startsWith("/") ? "/" : ".") : segments.slice(0, first).join("/") || (t.startsWith("/") ? "/" : ".");
   // A pattern starting with the home's spelling is read as the home (fail closed, `spell`).
   if (env.path.isAbsolute(literal) || literal.startsWith("~") || homeLike(literal)) return spell(literal, cwd, home, env);
   return spell(env.path.join(base, literal), cwd, home, env);
 }
 
+/** The identities of the protected credential files that have an alias (nlink > 1): a regular file sharing one is a hardlink alias (`CliHomeRule.credentials`, review 7D codex-o S1). */
+function protectedIds(rule: CliHomeRule, env: PathEnv): Set<string> {
+  const out = new Set<string>();
+  for (const f of rule.credentials ?? []) {
+    const id = env.fileId(f);
+    if (id !== null && id.isFile && id.nlink > 1) out.add(id.key);
+  }
+  return out;
+}
+
+/** The most entries `scanForAlias` reads before it gives up and denies (fails closed past the bound). */
+const SCAN_BUDGET = 50_000;
+
+/**
+ * Whether a bounded walk of `root` (links not followed, as `rg --hidden` walks) finds a regular
+ * file with a protected identity (a hardlink alias), or runs past `SCAN_BUDGET` (fails closed).
+ */
+function scanForAlias(root: string, ids: Set<string>, env: PathEnv, budget: { n: number } = { n: SCAN_BUDGET }): boolean {
+  const entries = env.readdir(root);
+  if (entries === null) {
+    const id = env.fileId(root);
+    return id !== null && id.isFile && id.nlink > 1 && ids.has(id.key);
+  }
+  for (const e of entries) {
+    if (budget.n-- <= 0) return true;
+    if (e.isSymbolicLink) continue;
+    const child = env.path.join(root, e.name);
+    if (e.isDir) {
+      if (scanForAlias(child, ids, env, budget)) return true;
+    } else {
+      const id = env.fileId(child);
+      if (id !== null && id.isFile && id.nlink > 1 && ids.has(id.key)) return true;
+    }
+  }
+  return false;
+}
+
 /** Why a request is denied (`cliHomeVerdict`), or false. */
-export type CliHomeVerdict = false | "home" | "linkOut" | "unresolvable" | "scheme";
+export type CliHomeVerdict = false | "home" | "linkOut" | "unresolvable" | "scheme" | "aliased";
 
 /**
  * Whether the request of guarded `tool` with `input` reaches a guarded root outside its
@@ -366,14 +445,26 @@ export function cliHomeVerdict(rule: CliHomeRule, workspace: string, tool: strin
   const env = envOf(platform);
   const cwd = realCwd(workspace, env);
   const prefixes = rule.prefixes ?? [];
+  // The identities of the protected credential files that actually have an alias (nlink > 1): a
+  // regular file sharing one is a hardlink alias, wherever its path lies (review 7D codex-o S1).
+  const ids = protectedIds(rule, env);
+  const aliasHit = (p: string): boolean => {
+    if (ids.size === 0) return false;
+    const id = env.fileId(p);
+    return id !== null && id.isFile && id.nlink > 1 && ids.has(id.key);
+  };
   const inHome = (p: string) => rule.roots.some((r) => within(p, r, env)) || prefixes.some((x) => prefixed(p, x, env));
   const exceptions = (use: Use) => (use === "write" ? rule.write : [...rule.read, ...rule.write]);
   const excepted = (p: string, use: Use) => exceptions(use).some((a) => within(p, a, env)) && !(rule.readExcluded ?? []).some((x) => within(p, x, env));
   const judge = (s: Spelled | null, use: Use): CliHomeVerdict => {
     if (s === null) return "unresolvable";
     const views = s.walked === undefined ? [s.cli, s.real] : [s.cli, s.real, s.walked];
+    // A hardlink alias to a protected inode is denied even inside a read exception (a skill file).
+    if (views.some(aliasHit)) return "aliased";
     // A search above a root, or above a folder the exceptions leave out (`plugins/data/`), walks into it.
     if (use === "search" && views.some((v) => [...rule.roots, ...prefixes, ...(rule.readExcluded ?? [])].some((r) => within(r, v, env)))) return "home";
+    // A search whose folder holds a hardlink alias to a protected inode, at any depth (bounded, fails closed).
+    if (use === "search" && ids.size !== 0 && scanForAlias(s.real, ids, env)) return "aliased";
     if (!views.some(inHome)) return false;
     if (excepted(s.real, use) && (s.walked === undefined || excepted(s.walked, use))) return false;
     // A path spelled inside an exception whose target leaves it (module docs, point 3).

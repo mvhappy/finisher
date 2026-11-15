@@ -49,7 +49,7 @@
 //   decision) is there too.
 // - A layer that cannot be read denies (its synthetic `deny **`, `trust.ts`), so a broken file
 //   never opens a tool.
-import { isAbsolute, join, parse, relative, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import type { FinError, Harness, Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
@@ -183,8 +183,10 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       if (o.effect === "deny") return { decision: "deny", reason: "rule", rule: o.rule.id, layer: o.layer, command } satisfies Explained;
       if (req.cliHome !== undefined && CLI_HOME_TOOLS.has(req.tool)) {
         const dir = d.dirOf(s.projectId);
-        const ws = dir === undefined ? parse(process.cwd()).root : join(dir, "workspace", s.id);
-        const verdict = cliHomeVerdict(req.cliHome, ws, req.tool, req.input, d.platform);
+        // An unknown project folder would judge the path against `/` and fail open (review 7D opt2
+        // S3): deny instead, since the CLI still resolves against its workspace.
+        if (dir === undefined) return { decision: "deny", reason: "cliHome", rule: `${CLI_HOME_RULE}.unresolvable`, layer: "managed", command } satisfies Explained;
+        const verdict = cliHomeVerdict(req.cliHome, join(dir, "workspace", s.id), req.tool, req.input, d.platform);
         if (verdict !== false) return { decision: "deny", reason: "cliHome", rule: verdict === "home" ? CLI_HOME_RULE : `${CLI_HOME_RULE}.${verdict}`, layer: "managed", command } satisfies Explained;
       }
       // `plan`: the path as the CLI opens it (`insideAsOpened`), textually (7C's sandbox is the
