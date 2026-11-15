@@ -11,6 +11,8 @@
 //! - `choose`: the export encoder choice over the capability answer (Decision 5);
 //! - `preflight`: one pure function over the pre-submit facts (Decision 9).
 
+pub mod choose;
+pub mod fit;
 pub mod severity;
 pub mod template;
 
