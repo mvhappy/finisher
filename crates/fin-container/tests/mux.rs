@@ -461,6 +461,32 @@ fn vfr_durations_and_an_empty_edit() {
     );
 }
 
+/// `delay_start` (6D Decision 22: a matte at a source table whose first frame is not at 0):
+/// the same empty edit as the test knob, and the demuxer presents the first frame at the delay.
+#[test]
+fn delay_start_writes_an_empty_edit() {
+    let mut w = Mp4Writer::new(Cursor::new(Vec::new()), Mp4Options::default()).unwrap();
+    let v = w.add_video(video(Rotation::R0)).unwrap();
+    w.delay_start(v, 3003).unwrap();
+    for i in 0..3u32 {
+        let t = i64::from(i) * 1001;
+        w.write(v, &data(i), t, t, 1001, i == 0).unwrap();
+    }
+    assert!(w.delay_start(v, 1).is_err(), "only before the first sample");
+    let bytes = w.finish().unwrap().into_inner();
+    let moov = Written {
+        bytes: bytes.clone(),
+    }
+    .moov();
+    let elst = &moov.trak[0].edts.as_ref().unwrap().elst.as_ref().unwrap().entries;
+    assert_eq!((elst[0].segment_duration, elst[0].media_time), (3003, None));
+    assert_eq!((elst[1].segment_duration, elst[1].media_time), (3003, Some(0)));
+    let d = fin_container::Demuxer::open(Cursor::new(bytes), &fin_container::Limits::default())
+        .unwrap();
+    let pts: Vec<i64> = d.video().unwrap().table.frames().iter().map(|f| f.pts).collect();
+    assert_eq!(pts, [3003, 4004, 5005]);
+}
+
 #[test]
 fn audio_priming_edit_list_and_two_tracks() {
     let mut w = Mp4Writer::new(Cursor::new(Vec::new()), Mp4Options::default()).unwrap();

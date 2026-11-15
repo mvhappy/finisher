@@ -366,6 +366,7 @@ fn make(
             timescale,
             tick,
             colour: ColourTags::BT709,
+            table: None,
         },
         frames,
         &mut src,
