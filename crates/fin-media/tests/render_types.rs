@@ -635,3 +635,39 @@ fn the_schema_names_the_render_types() {
         assert!(defs.get(name).is_some(), "{name}");
     }
 }
+
+// --- the plan samples (Decision 8) ------------------------------------------------------------
+
+#[test]
+fn sample_frames_first_last_every_10s() {
+    let of = |to: Rational, rate: Rational| {
+        RenderRange::of(Rational::zero(), to, rate, r(7200, 1))
+            .unwrap()
+            .sample_frames()
+    };
+    // 25 s at 30 fps: N = 750.
+    assert_eq!(of(r(25, 1), r(30, 1)), [0, 300, 600, 749]);
+    // 29.97: ⌊10k × 30000/1001⌋ = 299, 599, 899; N = ⌈30 × 30000/1001⌉ = 900.
+    assert_eq!(of(r(30, 1), ntsc()), [0, 299, 599, 899]);
+    // A 10 s multiple that is the last frame is listed once; 20 s at 30 fps: N = 600.
+    assert_eq!(of(r(20, 1), r(30, 1)), [0, 300, 599]);
+    // ⌊10 × 30⌋ = 300 = N − 1 at N = 301: not below N − 1, so the last frame alone.
+    assert_eq!(of(r(301, 30), r(30, 1)), [0, 300]);
+    // One frame: frame 0 is also the last.
+    assert_eq!(of(r(1, 30), r(30, 1)), [0]);
+    assert_eq!(
+        of(r(1, 100), r(30, 1)),
+        [0],
+        "a range shorter than a frame is one frame"
+    );
+    // The offset of `from` does not move them: they count output frames.
+    let g = RenderRange::of(r(1, 3), r(25, 1), r(24, 1), r(7200, 1)).unwrap();
+    assert_eq!(g.frames, 592);
+    assert_eq!(g.sample_frames(), [0, 240, 480, 591]);
+    // Below 0.1 fps (a frame every 20 s) ⌊10k / 20⌋ repeats: 0, 1, 1, 2, 2, …, each once.
+    let slow = RenderRange::of(Rational::zero(), r(100, 1), r(1, 20), r(7200, 1)).unwrap();
+    assert_eq!(
+        (slow.frames, slow.sample_frames()),
+        (5, vec![0, 1, 2, 3, 4])
+    );
+}
