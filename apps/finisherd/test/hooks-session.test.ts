@@ -19,6 +19,7 @@ import type { AuditInput } from "../src/control/audit.ts";
 import { HookConfig } from "../src/hooks/config.ts";
 import { buildHooks, type HooksWiring } from "../src/hooks/wiring.ts";
 import { makeRuntime, META, PEOPLE } from "./support/runtime-doubles.ts";
+import { HOOK_CONTEXT_NOTE } from "../src/agent/hook-context.ts";
 
 const FAKE = join(import.meta.dirname, "fixtures", "hooks", "fake-hook.mjs");
 const DIRECT = () => ({ ...sandboxStatus(), hook: { kind: "disabled" as const, reason: "profileNotReady" as const } });
@@ -101,7 +102,11 @@ function hooked(scripts: readonly FakeScript[], hooks: unknown[], opts: Paramete
 const kinds = (id: string) => store.nodes(id).map((n) => n.kind);
 const payload = (n: Node) => n.payload as Record<string, unknown>;
 const status = (id: string) => store.get(id)!.status;
-const block = (texts: string[]) => `\n\n<hook-context>\n${texts.join("\n\n")}\n</hook-context>`;
+/** The block after a prompt's text: one labelled entry per `[source, event, text]` (escaped: none here needs it). */
+const entry = ([source, event, text]: readonly [string, string, string]) => `<hook source="${source}" event="${event}">\n${text}\n</hook>`;
+const block = (entries: ReadonlyArray<readonly [string, string, string]>) => `\n\n<hook-context>\n${HOOK_CONTEXT_NOTE}\n${entries.map(entry).join("\n")}\n</hook-context>`;
+const AUDIO = ["audio", "UserPrompt", "preserve the audio"] as const;
+const CI = ["ci", "Notification", "CI is red"] as const;
 const AGENT: Principal = { kind: "agent", id: "a1", scopes: [], projects: "*", branches: "*", human: false };
 
 function watch(h: Hooked, sessionId: string) {
@@ -170,10 +175,10 @@ describe("UserPrompt (Decision 16)", () => {
     const { session } = await run(h.runtime.start({ projectId: "P1" }, PEOPLE, META));
     await run(h.runtime.prompt(session.id, "tighten the intro", PEOPLE));
     await until(() => status(session.id) === "idle" && h.adapter.log.turns.length === 1, "the run");
-    expect(h.adapter.log.turns[0]!.text).toBe(`tighten the intro${block(["use the style guide"])}`);
+    expect(h.adapter.log.turns[0]!.text).toBe(`tighten the intro${block([["style", "UserPrompt", "use the style guide"]])}`);
     const nodes = store.nodes(session.id);
     expect(nodes.slice(0, 2).map((n) => n.kind)).toEqual(["notice", "userMessage"]);
-    expect(payload(nodes[0]!)).toEqual({ hookContext: { event: "UserPrompt", hooks: ["style"], text: "use the style guide" } });
+    expect(payload(nodes[0]!)).toEqual({ hookContext: { event: "UserPrompt", hooks: ["style"], text: "use the style guide", texts: ["use the style guide"] } });
     expect(payload(nodes[1]!)).toMatchObject({ text: "tighten the intro", trigger: "prompt" });
   });
 });
@@ -257,7 +262,7 @@ describe("command order and live slots (Task 6 review)", () => {
     expect(await run(h.runtime.steer(b.id, "trim", PEOPLE))).toEqual({ queued: true });
     await run(h.runtime.interrupt(a.id, PEOPLE));
     await until(() => h.adapter.log.steers.length === 2, "b's steers");
-    const ctx = "<hook-context>\npreserve the audio\n</hook-context>";
+    const ctx = block([AUDIO]).slice(2);
     expect(h.adapter.log.turns[1]!.text).toBe(`go\n\n${ctx}`);
     expect(h.adapter.log.steers.map((s) => s.text)).toEqual(["trim", ctx]);
     const steered = store.nodes(b.id).filter((n) => n.kind === "userMessage" && n.runId === rb!.id).map((n) => payload(n));
@@ -278,7 +283,7 @@ describe("command order and live slots (Task 6 review)", () => {
     // The resume's prompt is the handed-back steer; its UserPrompt hook runs on it, after the held context.
     await run(h.runtime.resume(b.id, PEOPLE, undefined, true));
     await until(() => h.adapter.log.turns.length === 2, "b's next run");
-    expect(h.adapter.log.turns[1]!.text).toBe(`trim${block(["preserve the audio", "preserve the audio"])}`);
+    expect(h.adapter.log.turns[1]!.text).toBe(`trim${block([AUDIO, AUDIO])}`);
     expect(h.adapter.log.steers).toEqual([]);
   });
 });
@@ -302,7 +307,7 @@ describe("hook context a provider hands back (7F with 7D Decision 13)", () => {
     expect(texts(session.id)).toEqual([["trim"]]);
     await run(h.runtime.resume(session.id, PEOPLE, undefined, true));
     await until(() => h.adapter.log.turns.length === 2, "the resend");
-    expect(h.adapter.log.turns[1]!.text).toBe(`trim${block([CTX, CTX])}`);
+    expect(h.adapter.log.turns[1]!.text).toBe(`trim${block([AUDIO, AUDIO])}`);
   });
 
   test("in_run_hand_back_holds_context_for_next_prompt: only the steer in the notice; the context joins the next run", async () => {
@@ -316,7 +321,7 @@ describe("hook context a provider hands back (7F with 7D Decision 13)", () => {
     expect(texts(session.id)).toEqual([["trim"]]);
     await run(h.runtime.prompt(session.id, "next", PEOPLE));
     await until(() => h.adapter.log.turns.length === 2, "the next run");
-    expect(h.adapter.log.turns[1]!.text).toBe(`next${block([CTX, CTX])}`);
+    expect(h.adapter.log.turns[1]!.text).toBe(`next${block([AUDIO, AUDIO])}`);
   });
 
   test("context_only_notice_keeps_earlier_resend: a later hand-back of context alone leaves the person's steer to resend", async () => {
@@ -334,7 +339,7 @@ describe("hook context a provider hands back (7F with 7D Decision 13)", () => {
     await run(h.runtime.interrupt(session.id, PEOPLE));
     await run(h.runtime.resume(session.id, PEOPLE, undefined, true));
     await until(() => h.adapter.log.turns.length === 2, "the resend");
-    expect(h.adapter.log.turns[1]!.text).toBe(`trim${block([CTX, "CI is red", CTX])}`);
+    expect(h.adapter.log.turns[1]!.text).toBe(`trim${block([AUDIO, CI, AUDIO])}`);
   });
 
   test("hand_back_after_admission_keeps_context_out: steered in at admission, handed back at the interrupt", async () => {
@@ -352,7 +357,7 @@ describe("hook context a provider hands back (7F with 7D Decision 13)", () => {
     expect(texts(b.id)).toEqual([["trim"]]);
     await run(h.runtime.resume(b.id, PEOPLE, undefined, true));
     await until(() => h.adapter.log.turns.length === 3, "b's resend");
-    expect(h.adapter.log.turns[2]!.text).toBe(`trim${block([CTX, CTX])}`);
+    expect(h.adapter.log.turns[2]!.text).toBe(`trim${block([AUDIO, AUDIO])}`);
   });
 });
 
@@ -365,8 +370,8 @@ describe("SessionStart and SessionEnd (Decisions 1, 16)", () => {
     expect(h.adapter.log.turns).toEqual([]);
     await run(h.runtime.prompt(session.id, "go", PEOPLE));
     await until(() => h.adapter.log.turns.length === 1, "the run");
-    expect(h.adapter.log.turns[0]!.text).toBe(`go${block(["the project uses British spelling"])}`);
-    expect(payload(store.nodes(session.id)[0]!)).toEqual({ hookContext: { event: "SessionStart", hooks: ["intro"], text: "the project uses British spelling" } });
+    expect(h.adapter.log.turns[0]!.text).toBe(`go${block([["intro", "SessionStart", "the project uses British spelling"]])}`);
+    expect(payload(store.nodes(session.id)[0]!)).toEqual({ hookContext: { event: "SessionStart", hooks: ["intro"], text: "the project uses British spelling", texts: ["the project uses British spelling"] } });
   });
 
   test("delayed_session_start_then_one_user_prompt: the start's context, then the prompt's; UserPrompt ran once", async () => {
@@ -374,7 +379,7 @@ describe("SessionStart and SessionEnd (Decisions 1, 16)", () => {
     await h.runtime.boot();
     const { session } = await run(h.runtime.start({ projectId: "P1", prompt: "go" }, PEOPLE, META));
     await until(() => h.adapter.log.turns.length === 1, "the run");
-    expect(h.adapter.log.turns[0]!.text).toBe(`go${block(["S", "U"])}`);
+    expect(h.adapter.log.turns[0]!.text).toBe(`go${block([["slow", "SessionStart", "S"], ["up", "UserPrompt", "U"]])}`);
     expect(kinds(session.id).slice(0, 3)).toEqual(["notice", "notice", "userMessage"]);
     expect(requests("up")).toHaveLength(1);
   });
@@ -416,7 +421,7 @@ describe("context delivery (Decision 16)", () => {
     await until(() => status(session.id) === "running" && h.adapter.log.turns.length === 1, "running");
     h.wiring.session.deliver(at(session), "PostCommand", { ran: 2, context: "lint: 3 warnings", contextHooks: ["lint"], blocked: { hook: "guard", reason: "frozen", layer: "user" } });
     await until(() => h.adapter.log.steers.length === 2, "two steers");
-    expect(h.adapter.log.steers.map((s) => s.text)).toEqual(["<hook-context>\nlint: 3 warnings\n</hook-context>", "<hook-context>\nThe PostCommand hook guard blocked this: frozen\n</hook-context>"]);
+    expect(h.adapter.log.steers.map((s) => s.text)).toEqual([block([["lint", "PostCommand", "lint: 3 warnings"]]).slice(2), block([["guard", "PostCommand", "The PostCommand hook guard blocked this: frozen"]]).slice(2)]);
     const steered = store.nodes(session.id).filter((n) => n.kind === "userMessage" && payload(n).trigger === "hook");
     expect(steered.map((n) => [n.runId, payload(n).hookContext])).toEqual([
       [r!.id, { event: "PostCommand", hooks: ["lint"] }],
@@ -437,7 +442,7 @@ describe("context delivery (Decision 16)", () => {
     expect(status(session.id)).toBe("idle");
     await run(h.runtime.prompt(session.id, "second", PEOPLE));
     await until(() => h.adapter.log.turns.length === 2, "the second run");
-    expect(h.adapter.log.turns[1]!.text).toBe(`second${block(["CI is red"])}`);
+    expect(h.adapter.log.turns[1]!.text).toBe(`second${block([CI])}`);
   });
 });
 

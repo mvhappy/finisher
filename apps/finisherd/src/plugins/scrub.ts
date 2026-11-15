@@ -7,8 +7,8 @@ import { pathToFileURL } from "node:url";
 import type { FinError } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 
-/** A `file:` URL, an absolute POSIX path of two or more parts, a drive path, a `\\?\` path or a UNC path inside a text. */
-const PATH_LIKE = /(?:^|[\s"'(=:,])(?:file:\/\/[^\s"']*|\/[\w.@~+-]+(?:\/[\w.@~+-]*)+|[A-Za-z]:[\\/][^\s"']*|\\\\\?\\[^\s"']*|\\\\[\w.$-]+\\[^\s"']*)/;
+/** After a start, a space, a quote, a backtick or `(=:,[`: a `file:` URL, an absolute POSIX path of two or more parts, a drive path, a `\\?\` path or a UNC path inside a text. */
+const PATH_LIKE = /(?:^|[\s"'(=:,`[])(?:file:\/\/[^\s"']*|\/[\w.@~+-]+(?:\/[\w.@~+-]*)+|[A-Za-z]:[\\/][^\s"']*|\\\\\?\\[^\s"']*|\\\\[\w.$-]+\\[^\s"']*)/;
 /** Detail keys that hold locations whatever their value looks like. */
 const PATH_KEYS = new Set(["path", "dir", "file", "archive", "registryPath", "folder"]);
 
@@ -30,14 +30,15 @@ export function stripRoots(text: string, roots: readonly string[]): string {
     for (const f of [r, slash, `\\\\?\\${r}`, `file://${slash.startsWith("/") ? "" : "/"}${slash}`, pathToFileURL(r).href]) forms.add(f);
   }
   let out = text;
-  for (const f of [...forms].sort((a, b) => b.length - a.length)) out = out.replace(new RegExp(`${escapeRe(f)}[^\\s"']*`, process.platform === "win32" ? "gi" : "g"), "<path>");
+  // What follows a root up to a space, a quote, a backtick or `]`, and short of an escaped quote (`\"` in JSON text).
+  for (const f of [...forms].sort((a, b) => b.length - a.length)) out = out.replace(new RegExp(`${escapeRe(f)}(?:[^\\s"'\`\\]\\\\]|\\\\(?!["']))*`, process.platform === "win32" ? "gi" : "g"), "<path>");
   return stripPaths(out);
 }
 
 /** `text` with every path-like run replaced by `<path>` (the separator before it is kept). */
 export function stripPaths(text: string): string {
   return text.replace(new RegExp(PATH_LIKE.source, "g"), (m) => {
-    const lead = /^[\s"'(=:,]/.test(m) ? m[0] : "";
+    const lead = /^[\s"'(=:,`[]/.test(m) ? m[0] : "";
     return `${lead}<path>`;
   });
 }

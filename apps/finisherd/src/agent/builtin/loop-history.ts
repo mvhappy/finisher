@@ -19,9 +19,17 @@
 // context (7F Decision 16) is joined back: the `hookContext` notices of a run before its first
 // `userMessage`, as the block after its text, and a steer of context (`trigger: "hook"`) as a steer.
 import type { Node } from "@finisher/contracts";
-import { hookContextBlock } from "../hook-context.ts";
+import { type HookContextItem, hookContextBlock } from "../hook-context.ts";
 import { summaryMessage } from "./compact.ts";
 import type { ModelMessage, ToolCall } from "./request.ts";
+
+/** A `hookContext` notice's item as written (`texts` kept only when it is a list of strings). */
+function contextItem(v: unknown): HookContextItem | undefined {
+  const h = v as { event?: unknown; hooks?: unknown; text?: unknown; texts?: unknown } | undefined;
+  if (typeof h?.text !== "string") return undefined;
+  const strings = (x: unknown): x is string[] => Array.isArray(x) && x.every((y) => typeof y === "string");
+  return { event: (typeof h.event === "string" ? h.event : "") as HookContextItem["event"], hooks: strings(h.hooks) ? h.hooks : [], text: h.text, ...(strings(h.texts) ? { texts: h.texts } : {}) };
+}
 
 export interface CutLimits {
   readonly resultBytes: number;
@@ -74,7 +82,7 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits):
   const results = new Map<string, string>();
   const steers: string[] = [];
   /** `hookContext` texts of the run whose first message is still to come. */
-  const context: { run: string; text: string }[] = [];
+  const context: { run: string; item: HookContextItem }[] = [];
   /** Runs whose first `userMessage` (the turn's text) was read. */
   const opened = new Set<string>();
   let reply: Reply | null = null;
@@ -135,7 +143,7 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits):
         flush();
         write();
         opened.add(run);
-        const own = context.splice(0).filter((c) => c.run === run).map((c) => c.text);
+        const own = context.splice(0).filter((c) => c.run === run).map((c) => c.item);
         const suffix = own.length === 0 ? "" : `\n\n${hookContextBlock(own)}`;
         put({ role: "user", content: [{ type: "text", text: text + suffix }] }, run);
         break;
@@ -144,8 +152,8 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits):
         flush();
         break;
       case "notice": {
-        const hook = p.hookContext as { text?: unknown } | undefined;
-        if (typeof hook?.text === "string") context.push({ run, text: hook.text });
+        const item = contextItem(p.hookContext);
+        if (item !== undefined) context.push({ run, item });
         const taken = (p.steersTaken as { count?: unknown } | undefined)?.count;
         if (typeof taken === "number" && taken > 0) {
           flush();
