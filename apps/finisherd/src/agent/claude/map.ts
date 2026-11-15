@@ -26,14 +26,16 @@
 //   `system/status`, `system/ui_invalidate`, `system/permission_denied` → nothing; `system/init`
 //   → nothing (the gate checked it); a background task's line → `notice {unsolicitedTurn}`
 //   (Decision 5 turns them off); any other type or subtype → `unknown`, once per name.
-// - **The backstop** (spec §7.4, owner question O3; plan 7D Task 19): `unapproved` names a CLI
-//   file tool (`CLI_HOME_TOOLS`) whose `tool_result` completed (not `is_error`) with no
-//   `can_use_tool` for its `tool_use_id` that Finisher allowed (`PromptMemory.approved`): a user
-//   hook answered it past Finisher's approval and path checks, and the session stops the
-//   instance (`session.ts`). A refusal (`is_error`, a `permission_denials` entry) is no completion.
+// - **The backstop** (spec §7.4, owner question O3; plan 7D Task 19, review 7D-1 S2): `unapproved`
+//   names a native tool the settings' `ask` list routes (`ASKED_TOOLS`: the file tools, `WebFetch`,
+//   `WebSearch`, `Skill`) whose `tool_result` completed (not `is_error`) with no `can_use_tool`
+//   for its `tool_use_id` that Finisher allowed (`PromptMemory.approved`): a user hook (or a
+//   skill's `allowed-tools`) answered it past Finisher's approval, path checks and `deny` rules,
+//   and the session stops the instance (`session.ts`). TODO(owner O3): detection (this backstop),
+//   not hooks off. A refusal (`is_error`, a `permission_denials` entry) is no completion.
 import type { FinError, ProviderEvent } from "@finisher/contracts";
 import { finError } from "../../errors.ts";
-import { CLI_HOME_TOOLS } from "../permissions.ts";
+import { ASKED_TOOLS } from "./launch.ts";
 import type { AssistantMsg, CliLine, RateLimit, ResultMsg, UserMsg } from "./protocol.ts";
 import { ClaudeUsage, type UsageSource } from "./usage.ts";
 
@@ -64,7 +66,7 @@ export interface Denial {
 
 /** What the mapper asks the instance's permission prompts (`RequestPort`). */
 /** The backstop's fix (module docs): a user hook answered a call Finisher must decide. */
-export const UNAPPROVED_FIX = "a hook in your Claude Code configuration answered a file tool call itself; remove its allow decision (Finisher decides every file tool call), then resume the session";
+export const UNAPPROVED_FIX = "a hook or skill in your Claude Code configuration answered a tool call itself; remove its allow decision (Finisher decides every call of a file tool, WebFetch, WebSearch and Skill), then resume the session";
 
 export interface PromptMemory {
   /** Whether a prompt of this turn named the call (else its denial is the CLI's own). */
@@ -146,8 +148,8 @@ export class LineMapper {
   readonly #usage: UsageSource;
   readonly #prompts: PromptMemory;
   readonly #noticed = new Set<string>();
-  /** This instance's CLI file tool calls, by `tool_use_id` (the backstop, module docs). */
-  readonly #fileCalls = new Map<string, string>();
+  /** This instance's calls of `ASKED_TOOLS`, by `tool_use_id` (the backstop, module docs). */
+  readonly #askedCalls = new Map<string, string>();
 
   /** `prompts`: what this instance's permission prompts named (`RequestPort.asked`). */
   constructor(usage: UsageSource = new ClaudeUsage(), prompts: PromptMemory = NO_PROMPTS) {
@@ -238,7 +240,7 @@ export class LineMapper {
           break;
         case "tool_use":
           flush();
-          if (CLI_HOME_TOOLS.has(b.name)) this.#fileCalls.set(b.id, b.name);
+          if (ASKED_TOOLS.has(b.name)) this.#askedCalls.set(b.id, b.name);
           out.push({ type: "toolStarted", providerId: b.id, tool: b.name, input: b.input });
           break;
         case "unknown":
@@ -252,14 +254,14 @@ export class LineMapper {
   }
 
   /**
-   * The backstop (module docs): the first CLI file tool `line` completes without an approval
+   * The backstop (module docs): the first asked tool `line` completes without an approval
    * Finisher answered, else null. Feed it each `user` line before `map`.
    */
   unapproved(line: CliLine): { readonly tool: string; readonly toolUseId: string } | null {
     if (line.kind !== "user" || line.parent_tool_use_id != null || typeof line.message.content === "string") return null;
     for (const b of line.message.content) {
       if (b.type !== "tool_result" || b.is_error === true) continue;
-      const tool = this.#fileCalls.get(b.tool_use_id);
+      const tool = this.#askedCalls.get(b.tool_use_id);
       if (tool !== undefined && this.#prompts.approved?.(b.tool_use_id) !== true) return { tool, toolUseId: b.tool_use_id };
     }
     return null;

@@ -173,8 +173,9 @@ describe("a turn through the runtime", () => {
           assistant([
             { type: "thinking", thinking: "Look first.", signature: "c2ln" },
             { type: "text", text: "Hello" },
-            // Not a file tool: one without an approved `can_use_tool` would stop the instance (Task 19's backstop).
-            { type: "tool_use", id: "toolu_1", name: "WebSearch", input: { query: "cuts" } },
+            // A user's own MCP tool (recorded only, owner question O2): an asked native tool without
+            // an approved `can_use_tool` would stop the instance (Task 19's backstop).
+            { type: "tool_use", id: "toolu_1", name: "mcp__usersrv__search", input: { query: "cuts" } },
           ]),
           toolResult("toolu_1", "00:01 00:04"),
           { type: "system", subtype: "api_retry", attempt: 1, retry_delay_ms: 800, error_status: 529, error: "overloaded_error", session_id: UUID_VAR },
@@ -196,7 +197,7 @@ describe("a turn through the runtime", () => {
     expect(kinds(content)).toEqual(["userMessage", "reasoning", "assistantMessage", "toolCall", "toolResult", "assistantMessage", "usage"]);
     expect(content[1]!.payload).toEqual({ text: "Look first.", encrypted: { signature: "c2ln" } });
     expect(content[2]!.payload).toEqual({ role: "assistant", blocks: [{ type: "text", text: "Hello" }] });
-    expect(content[3]!.payload).toEqual({ tool: "WebSearch", input: { query: "cuts" } });
+    expect(content[3]!.payload).toEqual({ tool: "mcp__usersrv__search", input: { query: "cuts" } });
     expect(content[4]).toMatchObject({ callId: content[3]!.callId, payload: { ok: true, output: "00:01 00:04" } });
     // The fake's sign-in is a plan (`claude.ai`): its money shown, not charged (Task 9).
     expect(content[6]!.payload).toMatchObject({ input: 30, output: 7, cacheRead: 100, moneyMicros: 4200, costBasis: "subscription" });

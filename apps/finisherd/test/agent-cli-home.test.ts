@@ -235,9 +235,15 @@ describe("the backstop (spec §7.4, owner question O3)", () => {
     expect(m.unapproved(result("t1"))).toEqual({ tool: "Edit", toolUseId: "t1" });
     // A refusal is no completion.
     expect(m.unapproved(result("t1", true))).toBeNull();
-    // Not a file tool: not the backstop's.
-    m.map(use("t2", "WebFetch"));
-    expect(m.unapproved(result("t2"))).toBeNull();
+    // Every native tool of `--tools` that the settings' `ask` list routes is the backstop's
+    // (review 7D-1 S2): a hook's allow must not skip a `deny tool:WebFetch(*)` either.
+    for (const [id, tool] of [["t2", "WebFetch"], ["t2s", "WebSearch"], ["t2k", "Skill"]] as const) {
+      m.map(use(id, tool));
+      expect(m.unapproved(result(id)), tool).toEqual({ tool, toolUseId: id });
+    }
+    // A user's own MCP tool is recorded only (owner question O2): not the backstop's.
+    m.map(use("t2m", "mcp__usersrv__lookup"));
+    expect(m.unapproved(result("t2m"))).toBeNull();
     // An approval Finisher answered (allow) lets it complete.
     m.map(use("t3", "Write"));
     port.request("r3", { subtype: "can_use_tool", tool_name: "Write", input: { file_path: "a" }, tool_use_id: "t3" } as never);

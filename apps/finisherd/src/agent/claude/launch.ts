@@ -78,6 +78,12 @@ export const CLI_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "WebFetch", "
 
 /** The CLI tool every session has whatever its role (plan 7D Task 19): the user's skills. */
 export const SKILL_TOOL = "Skill";
+/**
+ * The native tools every instance's settings `ask` list routes to `can_use_tool` (every tool its
+ * `--tools` can name): the backstop's (`map.ts`) — one that completes without an approval
+ * Finisher answered stops the instance.
+ */
+export const ASKED_TOOLS: ReadonlySet<string> = new Set<string>([...CLI_TOOLS, SKILL_TOOL]);
 
 /** The built-in agent's tool names and `Bash`: not CLI tools (a CLI reaches `fin` through Finisher's shell). */
 const BUILTIN_ONLY: ReadonlySet<string> = new Set(["fin", "Bash", "workspace_read", "workspace_write", "workspace_list"]);
