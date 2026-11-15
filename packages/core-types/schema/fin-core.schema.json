@@ -7277,7 +7277,7 @@
     },
     "HookContribution": {
       "additionalProperties": false,
-      "description": "A hook handler (agent §9; 7F Decision 20), run through a `plugin.hook` v1 job in the\nhook engine's `plugin` layer. Consumed from host API 1.2.",
+      "description": "A hook handler (agent §9; 7F Decision 20), run through a `plugin.hook` v1 job in the\nhook engine's `plugin` layer. Consumed from host API 1.2; `onTimeout` needs host API 1.3.",
       "properties": {
         "event": {
           "allOf": [
@@ -7291,8 +7291,16 @@
           "description": "`[a-z][a-z0-9-]{0,63}`: the name the SDK dispatches on (`HookRun.handler`); one plugin\nlists each `(event, handler)` once.",
           "type": "string"
         },
+        "onTimeout": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/HookOnTimeout"
+            }
+          ],
+          "description": "What a timeout or other failure of the handler answers. Absent: `block` on every\nblocking-before event (owner, 2026-11-15: an agent must not get a call through by\ncrashing a plugin's guard), else `allow`; `allow` marks an advisory handler."
+        },
         "timeoutS": {
-          "description": "Seconds, 1 to 60; 10 when absent. A failure or timeout follows the event's default\n`onTimeout` (a plugin cannot loosen `PreMerge`).",
+          "description": "Seconds, 1 to 60; 10 when absent.",
           "format": "uint16",
           "maximum": 65535,
           "minimum": 0,
@@ -7392,6 +7400,21 @@
         "home"
       ],
       "type": "object"
+    },
+    "HookOnTimeout": {
+      "description": "What a hook's timeout or other failure answers (Decision 3; `HookSpec.onTimeout` in\n`@finisher/contracts` for a command hook, `HookContribution.onTimeout` for a\nplugin handler).",
+      "oneOf": [
+        {
+          "const": "allow",
+          "description": "The action goes on; the failure is a notice.",
+          "type": "string"
+        },
+        {
+          "const": "block",
+          "description": "The failure blocks as a `block` reply would.",
+          "type": "string"
+        }
+      ]
     },
     "HookProject": {
       "description": "The project an event belongs to.",

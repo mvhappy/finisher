@@ -414,6 +414,8 @@ media.render { projectId, timeline?, branch, from?, to?, template?, purpose?: "e
 
 - [ ] Tests → FAIL; implement; regenerate types; `rtk pnpm test`, `rtk node scripts/gates.mjs` → PASS. **Commit** `feat(media): media.render RPC with preflight, dry runs and the PreRender/PostRender hooks`.
 
+**As built early (`sp7f-fail-closed`, 2026-11-15):** `failsClosed` with `PreRender` landed before this task, with the plugin handlers' fail-closed default (owner, 2026-11-15). `apps/finisherd/src/hooks/engine.ts` blocks a `PreRender` failure in every layer; `hookBlockedError` raises `HOOK_BLOCKED {hook, reason: timeout|failed, event: PreRender, layer, failure, timeoutS?}` with the hook and why in the message and the fix "fix or disable hook `<id>` (`<layer>`), or set its `onTimeout: allow` to export without it" (`hooks/plugin-closed.ts`); `hooks-engine.test.ts` tests the default and the error shape through the engine. **This task removes the inert marker only** (`INERT_EVENTS` in `hooks/jobs.ts`, `inert: noRenderKind` in `hooks/config.ts`, and their tests) and wires the RPC; `pre_render_timeout_blocks_by_default` and `pre_render_failure_blocks_by_default` then test the same rule over the wire.
+
 ### Task 15: `fin render` — tier: sonnet — D
 
 **Depends on:** Task 14 (the exit codes are mapped there).
