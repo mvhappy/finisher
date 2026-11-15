@@ -273,8 +273,8 @@ export function ClaudeCodeAdapter(deps: ClaudeDeps): ProviderAdapter {
           // A new session (no provider reference) may be refused; a resumed process never is.
           const seen = sessionAccount(deps.sandbox.serverData, d, account, spec.providerRef === null && !resume);
           if (seen.refused !== null) return yield* refuse(seen.refused);
-          // The user switched the CLI's account under a running session (owner question O12).
-          if (seen.switched === true) i.notice({ type: "notice", name: "accountChanged", details: { harness: "claudeCode", question: "O12" } });
+          // The user switched the CLI's account under a running session, or its record cannot be read (owner question O12).
+          if (seen.notice !== undefined) i.notice({ type: "notice", name: seen.notice, details: { harness: "claudeCode", question: "O12" } });
           try {
             const models = parseClaudeInitialize(body);
             // Before Task 11's hash exists (signed out, or no account named) the version's own list.

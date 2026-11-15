@@ -18,7 +18,7 @@ import { type Principal, type ProviderInfo, ruleOf, type Session } from "@finish
 import { sandboxStatus } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
-import { type AuthStatus, accountCheck, accountFile, accountIdentified, accountKey, accountProblem, CliAccounts, EXPECT_TTL_MS, instanceAccount, registerAccountAudit } from "../src/agent/cli/account.ts";
+import { type AuthStatus, accountCheck, accountFile, accountIdentified, accountKey, accountProblem, CliAccounts, EXPECT_TTL_MS, instanceAccount, instanceAccountHash, registerAccountAudit } from "../src/agent/cli/account.ts";
 import { labelOf, labelOfOutput } from "../src/agent/claude/account.ts";
 import { CLAUDE_CAPABILITIES, claudeProviderInfo, type ClaudeDetectDeps, invalidateClaudeDetection } from "../src/agent/claude/detect.ts";
 import { probe } from "../src/agent/claude/probe.ts";
@@ -337,6 +337,19 @@ describe("an account change", () => {
     expect(instanceAccount(data, SIGNED_IN(LABEL_B), { newSession: true }).refused).toMatchObject({ code: "PROVIDER_ACCOUNT_CHANGED", details: { harness: "claudeCode", accountHash: running.hash } });
     // Signed out: no hash, no refusal (the CLI's own error is PROVIDER_AUTH).
     expect(instanceAccount(data, { signedIn: false }, { newSession: true })).toEqual({ refused: null });
+    // A running session's process says so (owner question O12, review 7D-2 S-c): another
+    // account, an account that names no one while one is recorded, a record it cannot read.
+    expect(running.notice).toBe("accountChanged");
+    expect(instanceAccount(data, { signedIn: true, authMethod: "claude.ai" }, { newSession: false })).toEqual({ refused: null, notice: "accountChanged" });
+    const file = join(data, "agents", accountFile("claudeCode"));
+    writeFileSync(file, "{not json");
+    expect(instanceAccount(data, SIGNED_IN(LABEL_A), { newSession: false })).toEqual({ refused: null, notice: "recordUnreadable" });
+    expect(instanceAccount(data, { signedIn: true, authMethod: "claude.ai" }, { newSession: false })).toEqual({ refused: null, notice: "recordUnreadable" });
+    expect(instanceAccountHash(data, "0123abcd", undefined, { newSession: false })).toEqual({ refused: null, notice: "recordUnreadable" });
+    // Nothing recorded yet: an account naming no one says nothing.
+    const fresh = join(tmp, "fresh");
+    mkdirSync(fresh, { recursive: true, mode: 0o700 });
+    expect(instanceAccount(fresh, { signedIn: true, authMethod: "claude.ai" }, { newSession: false })).toEqual({ refused: null });
   });
 
   withFake("account_change_stops_new_sessions over agent.session.start, with a running Claude Code session continuing", async () => {
@@ -540,7 +553,8 @@ describe("the account record fails closed", () => {
     accounts.observe(SIGNED_IN(LABEL_A), accountKey(data));
     const waiting = accounts.observe(SIGNED_IN(LABEL_B), accountKey(data)).hash;
     expect(instanceAccount(data, { signedIn: true, authMethod: "claude.ai" }, { newSession: true }).refused).toMatchObject({ code: "PROVIDER_ACCOUNT_CHANGED", details: { accountHash: waiting } });
-    expect(instanceAccount(data, { signedIn: true, authMethod: "claude.ai" }, { newSession: false })).toEqual({ refused: null });
+    // A running session's process is not refused, and says the account changed (O12, review 7D-2 S-c).
+    expect(instanceAccount(data, { signedIn: true, authMethod: "claude.ai" }, { newSession: false })).toEqual({ refused: null, notice: "accountChanged" });
     // A record that cannot be read refuses a new session too.
     writeFileSync(join(data, "agents", accountFile("claudeCode")), "{");
     expect(instanceAccount(data, { signedIn: true, authMethod: "claude.ai" }, { newSession: true }).refused).toMatchObject({ code: "PROVIDER_ACCOUNT_CHANGED", details: { reason: "stateUnreadable" } });
