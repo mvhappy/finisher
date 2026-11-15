@@ -284,6 +284,82 @@ fn adjustment_out_transition_fades_out() {
     assert_eq!(adjust::weight(&power), 0.25, "0.5 × √(1 − 0.75)");
 }
 
+/// Clip A going out under adjustment B coming in (6D owner answer 2026-11-14): the plans at
+/// `p`, under `kind` and `curve`.
+fn clip_into_adjustment(kind: &str, curve: &str, p: f64) -> FramePlan {
+    plan(
+        64,
+        64,
+        vec![
+            base(),
+            with_transition(top(), kind, curve, p, "out"),
+            with_transition(
+                adjustment("ad1", 1.0, vec![desaturate()]),
+                kind,
+                curve,
+                p,
+                "in",
+            ),
+        ],
+    )
+}
+
+/// A clip going out under an incoming adjustment layer fades out by the mirrored curve
+/// (`1 − p` linear, `√(1 − p)` equal power), so it does not vanish in one frame: at progress 0
+/// the frame is the clip over the base, bit-exact; at the window's end it is within T1 of the
+/// adjustment over the base without the clip.
+#[test]
+fn clip_out_into_adjustment_fades_out() {
+    use common::transitions::{CURVES, END, KINDS};
+    let with_clip = render(vec![base(), top()]);
+    let without = render(vec![base(), adjustment("ad1", 1.0, vec![desaturate()])]);
+    assert!(!within_t1(&with_clip, &without));
+    let at = |kind, curve, p| {
+        let r = reference::render(&clip_into_adjustment(kind, curve, p), &mut pictures(), OUT);
+        assert!(r.skipped.is_empty(), "{:?}", r.skipped);
+        r
+    };
+    for kind in KINDS {
+        for curve in CURVES {
+            let case = format!("{kind} {curve}");
+            assert_eq!(at(kind, curve, 0.0).rgba8, with_clip.rgba8, "{case}: at 0");
+            assert!(
+                within_t1(&at(kind, curve, END), &without),
+                "{case}: the clip is gone at the end"
+            );
+        }
+    }
+}
+
+/// The same on the GPU, within T1: the clip over the base at progress 0, the adjustment over
+/// the base alone at the window's end.
+#[cfg(not(target_os = "wasi"))]
+#[test]
+fn clip_out_into_adjustment_fades_out_gpu() {
+    use common::transitions::{CURVES, END, KINDS};
+    let Some(gpu) = gpu() else { return };
+    let mut c = fin_compositor::Compositor::new(&gpu);
+    let mut render = |p: &FramePlan| c.render(&gpu, p, &mut pictures(), OUT).unwrap();
+    let with_clip = render(&plan(64, 64, vec![base(), top()]));
+    let without = render(&plan(
+        64,
+        64,
+        vec![base(), adjustment("ad1", 1.0, vec![desaturate()])],
+    ));
+    for kind in KINDS {
+        for curve in CURVES {
+            let case = format!("{kind} {curve}");
+            let start = render(&clip_into_adjustment(kind, curve, 0.0));
+            assert!(within_t1(&start, &with_clip), "{case}: at 0");
+            let end = render(&clip_into_adjustment(kind, curve, END));
+            assert!(
+                within_t1(&end, &without),
+                "{case}: the clip is gone at the end"
+            );
+        }
+    }
+}
+
 /// A provider that counts the mattes it is asked for.
 struct CountMattes(Rasters, usize);
 
@@ -594,7 +670,9 @@ fn t1_cases() -> Vec<T1Case> {
         0.4,
         "out",
     );
-    let local: [(&str, Vec<Layer>, Start); 6] = [
+    let clip_out = clip_into_adjustment("crossfade", "equalPower", 0.6).layers;
+    let local: [(&str, Vec<Layer>, Start); 7] = [
+        ("clip-out", clip_out, Start::OpaqueBlack),
         (
             "fade-out",
             vec![base(), fade_out, top(), fade.clone()],

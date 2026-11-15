@@ -21175,7 +21175,7 @@
       "type": "object"
     },
     "TransitionState": {
-      "description": "A layer inside a transition window `[cut − d/2, cut + d/2)`: `progress` runs 0 → 1 over it.\n\n**Looks** (sub-project 6 spec §4.3, §5.1): the outgoing layer is drawn as it is; the incoming\none is drawn over it and mixed with what is below by `curve(progress)` (`linear`: the\nprogress; `equalPower`: its square root). `crossfade` mixes display-encoded values,\n`dissolve` linear light.",
+      "description": "A layer inside a transition window `[cut − d/2, cut + d/2)`: `progress` runs 0 → 1 over it.\n\n**Looks** (sub-project 6 spec §4.3, §5.1): each side is drawn and mixed with what is below\nit by its weight, the outgoing layer first and the incoming one over it: incoming\n`curve(progress)`, outgoing the mirror `curve(1 − progress)` (`linear`: `p` and `1 − p`;\n`equalPower`: `√p` and `√(1 − p)`). `crossfade` mixes display-encoded values, `dissolve`\nlinear light (an adjustment layer mixes display-encoded under both).",
       "properties": {
         "curve": {
           "$ref": "#/$defs/Curve"

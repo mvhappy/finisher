@@ -391,12 +391,37 @@ fn unreadable_pictures_are_skipped_not_a_panic() {
 const PICTURES: &str = include_str!("golden/pictures.json");
 
 /// 6A's T0 hashes, frozen: `golden/t0.json` as it was before 6D (render version 2), never
-/// re-blessed. Premultiplied accumulation over the opaque frame keeps every one of them.
+/// re-blessed. Premultiplied accumulation over the opaque frame keeps every one of them except
+/// [`MOVED_FROM_6A`].
 const FROZEN_6A_T0: &str = include_str!("golden/t0-6a-frozen.json");
+
+/// The 6A cases 6D moves on purpose, with the hashes they move to, and why. Every other case
+/// keeps its frozen 6A hash. (The window's ends, `*-0.0` and `*-1.0`, keep theirs: there the
+/// outgoing clip is drawn plainly or not at all.)
+const MOVED_FROM_6A: [(&str, &str, &str); 3] = [
+    (
+        "crossfade-0.5",
+        "219a2ba9cfbcd728f31720d65340a772e81d9af35661764063cf97ea67417f7b",
+        OUTGOING_FADES,
+    ),
+    (
+        "crossfade-equal-power",
+        "d05280bb5e0f3a5e9318c2751b22fabab124b527f588561d16eacd933a7529ce",
+        OUTGOING_FADES,
+    ),
+    (
+        "dissolve-0.5",
+        "020e2cb3c5d10a44b9b322f7c93d99520f20a32a83d39c91ca40851ee260965e",
+        OUTGOING_FADES,
+    ),
+];
+
+const OUTGOING_FADES: &str =
+    "6D owner answer 2026-11-14: outgoing clips fade with the mirrored curve";
 
 /// Every existing T0 golden, re-rendered through the premultiplied RGBA accumulator from an
 /// opaque black start: the same bytes (the opaque-backdrop branch keeps 6A's operation order),
-/// with no golden re-blessed.
+/// and every 6A hash kept but the ones [`MOVED_FROM_6A`] pins.
 #[test]
 fn opaque_backdrop_hashes_unchanged() {
     let golden: Golden = serde_json::from_str(GOLDEN).unwrap();
@@ -408,12 +433,21 @@ fn opaque_backdrop_hashes_unchanged() {
         let hash = blake3::hash(&a).to_hex().to_string();
         assert_eq!(golden.hashes.get(&c.name), Some(&hash), "{}", c.name);
     }
-    // Re-blessing `t0.json` cannot hide a change: its hashes are 6A's, only the version moved.
+    // Re-blessing `t0.json` cannot hide a change: its hashes are 6A's, the version moved, and
+    // only the cases pinned here (each with its reason) moved with it.
     let frozen: Golden = serde_json::from_str(FROZEN_6A_T0).unwrap();
     assert_eq!(frozen.render_version, 2);
+    let mut want = frozen.hashes.clone();
+    for (name, hash, why) in MOVED_FROM_6A {
+        let was = want.insert(name.to_string(), hash.to_string());
+        assert!(
+            was.is_some_and(|w| w != hash),
+            "{name}: a 6A case whose hash moved ({why})"
+        );
+    }
     assert_eq!(
-        golden.hashes, frozen.hashes,
-        "t0.json differs from 6A's frozen hashes"
+        golden.hashes, want,
+        "t0.json differs from 6A's frozen hashes and the moves pinned in MOVED_FROM_6A"
     );
 }
 
@@ -766,5 +800,59 @@ fn fit_cover_reference_t0() {
             Some(&blake3::hash(&r.rgba8).to_hex().to_string()),
             "{name}"
         );
+    }
+}
+
+// 6D owner answer 2026-11-14: outgoing clips fade with the mirrored curve.
+
+/// Clip A into clip B over the opaque black frame, under both kinds and both curves: at
+/// progress 0 the frame is A alone, bit-exact; at the window's end it is within T1 of B alone;
+/// in between A is mixed with what is below it by `wo` (`1 − p` linear, `√(1 − p)` equal
+/// power) and B with that by `wi` (`p`, `√p`), so `wo + wi = 1` linear and `wo² + wi² = 1`
+/// equal power, `crossfade` in encoded values and `dissolve` in linear light.
+#[test]
+fn clip_transitions_mirror_the_outgoing_weight() {
+    use common::transitions::{
+        CURVES, END, KINDS, MID, a_to_b, every_pixel, expected, only, rasters, transition, weights,
+    };
+    use fin_compositor::compare::{passes, t1};
+    use fin_compositor::placement;
+
+    let render = |p: &fin_core::eval::FramePlan| {
+        let r = reference::render(p, &mut rasters(), common::transitions::SIZE);
+        assert!(r.skipped.is_empty(), "{:?}", r.skipped);
+        r.rgba8
+    };
+    let (a, b) = (render(&only("a")), render(&only("b")));
+    for kind in KINDS {
+        for curve in CURVES {
+            let case = format!("{kind} {curve}");
+            assert_eq!(render(&a_to_b(kind, curve, 0.0)), a, "{case}: A at 0");
+            let m = t1(&render(&a_to_b(kind, curve, END)), &b);
+            assert!(passes(&m), "{case}: B at the end: {m:?}");
+            for p in MID {
+                // The compositors' one rule gives the owner's weights, and they sum as meant.
+                let w = |role| f64::from(placement::weight(&transition(kind, curve, p, role)));
+                let (wo, wi) = (w("out"), w("in"));
+                let (want_o, want_i) = weights(curve, p);
+                assert!(
+                    (wo - want_o).abs() < 1e-6 && (wi - want_i).abs() < 1e-6,
+                    "{case}"
+                );
+                let sum = if curve == "linear" {
+                    wo + wi
+                } else {
+                    wo * wo + wi * wi
+                };
+                assert!(
+                    (sum - 1.0).abs() < 1e-6,
+                    "{case} at {p}: the weights sum to {sum}"
+                );
+                let want = expected(kind, curve, p);
+                if let Err(got) = every_pixel(&render(&a_to_b(kind, curve, p)), want, 1) {
+                    panic!("{case} at {p}: {got:?}, want {want:?}");
+                }
+            }
+        }
     }
 }

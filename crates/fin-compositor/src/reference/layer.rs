@@ -1,10 +1,11 @@
 //! One layer (spec §5.1 steps 4–8): crop, matrix, explicit-level sample of the premultiplied
 //! picture, coverage, opacity × the picture's alpha, the blend onto the premultiplied
-//! accumulation ([`crate::accum`]), the transition weight.
+//! accumulation ([`crate::accum`]), the transition weight ([`crate::placement::mix`]: either
+//! side mixed with what is below it, `crossfade` encoded, `dissolve` in linear light).
 
 use fin_core::Resolution;
 use fin_core::TransitionKind;
-use fin_core::eval::{Layer, Role};
+use fin_core::eval::Layer;
 use fin_media::Size;
 
 use super::mipchain::{Image, chain, sample};
@@ -13,7 +14,7 @@ use crate::accum::{composite, mix_encoded, mix_linear, unpremultiply};
 use crate::coverage::coverage;
 use crate::geometry::transform_point;
 use crate::picture::Picture;
-use crate::placement::{place, weight};
+use crate::placement::{Mix, mix, place};
 use crate::stages::StageChain;
 
 /// The picture as premultiplied R′G′B′A at level 0.
@@ -51,12 +52,15 @@ pub(crate) fn draw(
     pic: &Picture,
     stages: &StageChain,
 ) {
+    let mix = mix(l.transition.as_ref());
+    if mix == Mix::Hidden {
+        return;
+    }
     let Some(p) = place(l, pic.size(), pic.display(), pic.rotation(), frame, out) else {
         return;
     };
     let (levels, level) = levels(pic, p.level, stages);
     let opacity = l.opacity.clamp(0.0, 1.0) as f32;
-    let incoming = l.transition.as_ref().filter(|t| t.role == Role::In);
     let w = out.width as i64;
     let [x0, y0, x1, y1] = p.bounds;
     for y in y0..y1 {
@@ -73,15 +77,12 @@ pub(crate) fn draw(
             let i = (y * w + x) as usize;
             let dst = acc[i];
             let blended = composite(l.blend, dst, cs, a);
-            acc[i] = match incoming {
-                None => blended,
-                Some(t) => {
-                    let wt = weight(t.curve, t.progress);
-                    match t.kind {
-                        TransitionKind::Crossfade => mix_encoded(dst, blended, wt),
-                        TransitionKind::Dissolve => mix_linear(dst, blended, wt),
-                    }
-                }
+            acc[i] = match mix {
+                Mix::Hidden | Mix::Plain => blended,
+                Mix::Weighted { kind, weight } => match kind {
+                    TransitionKind::Crossfade => mix_encoded(dst, blended, weight),
+                    TransitionKind::Dissolve => mix_linear(dst, blended, weight),
+                },
             };
         }
     }

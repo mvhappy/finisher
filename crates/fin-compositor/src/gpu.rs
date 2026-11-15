@@ -15,7 +15,7 @@
 //! pool. Each frame runs inside out-of-memory, internal and validation error scopes. After
 //! `GPU_DEVICE_LOST`, make a new [`Gpu`] and a new `Compositor`.
 
-use fin_core::eval::{FramePlan, Layer, Role};
+use fin_core::eval::{FramePlan, Layer};
 use fin_core::{CoreError, TransitionKind};
 use fin_media::Size;
 
@@ -31,7 +31,7 @@ use crate::output::RenderOutput;
 use crate::picture::{Picture, PictureProvider};
 use crate::pipelines::Pipelines;
 pub use crate::pipelines::Stage;
-use crate::placement::{place, weight};
+use crate::placement::{Mix, mix, place};
 use crate::pool::{Key, Pool, PoolStats};
 use crate::readback::{self, Readback};
 use crate::source::{Draw, walk};
@@ -302,6 +302,10 @@ impl Compositor {
         pic: &Picture,
         chain: &StageChain,
     ) -> Result<(), CoreError> {
+        let mix = mix(l.transition.as_ref());
+        if mix == Mix::Hidden {
+            return Ok(());
+        }
         let size = pic.size();
         let Some(p) = place(l, size, pic.display(), pic.rotation(), f.resolution, f.out) else {
             return Ok(());
@@ -348,15 +352,12 @@ impl Compositor {
         let (lo, hi, frac) = pick(levels.len(), level);
         // Alpha, and whether a dissolve needs the backdrop.
         let opacity = l.opacity.clamp(0.0, 1.0) as f32;
-        let (alpha, dissolve) = match l.transition.as_ref().filter(|t| t.role == Role::In) {
-            None => (opacity, None),
-            Some(t) => {
-                let w = weight(t.curve, t.progress);
-                match t.kind {
-                    TransitionKind::Crossfade => (opacity * w, None),
-                    TransitionKind::Dissolve => (opacity, Some(w)),
-                }
-            }
+        let (alpha, dissolve) = match mix {
+            Mix::Hidden | Mix::Plain => (opacity, None),
+            Mix::Weighted { kind, weight } => match kind {
+                TransitionKind::Crossfade => (opacity * weight, None),
+                TransitionKind::Dissolve => (opacity, Some(weight)),
+            },
         };
         let fused = match (self.shader_blends, dissolve, blend::fused(l.blend)) {
             (false, None, Some(_)) => Some(blend::index(l.blend)),

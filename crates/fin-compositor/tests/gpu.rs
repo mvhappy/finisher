@@ -662,3 +662,51 @@ fn warm_reaches_every_pipeline() {
         "a second warm builds nothing"
     );
 }
+
+/// 6D owner answer 2026-11-14 on the GPU: clip A into clip B, both kinds and both curves, at
+/// the window's ends and inside it, within T1 of the frames the mirrored weights give (A alone
+/// at 0, B alone at the end, `(1 − wi)·wo·A + wi·B` between) and of the reference.
+#[test]
+fn clip_transitions_mirror_the_outgoing_weight_gpu() {
+    use common::transitions::{CURVES, END, KINDS, MID, SIZE, a_to_b, expected, only, rasters};
+
+    let Some(gpu) = gpu() else { return };
+    let mut c = Compositor::new(&gpu);
+    let mut render =
+        |p: &fin_core::eval::FramePlan| c.render(&gpu, p, &mut rasters(), SIZE).unwrap().rgba8;
+    let (a, b) = (render(&only("a")), render(&only("b")));
+    let mut failed = Vec::new();
+    for kind in KINDS {
+        for curve in CURVES {
+            let mut check = |what: String, got: &[u8], want: &[u8]| {
+                let m = t1(want, got);
+                if !passes(&m) {
+                    failed.push((what, m));
+                }
+            };
+            check(
+                format!("{kind} {curve} at 0"),
+                &render(&a_to_b(kind, curve, 0.0)),
+                &a,
+            );
+            check(
+                format!("{kind} {curve} at the end"),
+                &render(&a_to_b(kind, curve, END)),
+                &b,
+            );
+            for p in MID {
+                let plan = a_to_b(kind, curve, p);
+                let got = render(&plan);
+                let want = expected(kind, curve, p).repeat((SIZE.width * SIZE.height) as usize);
+                check(format!("{kind} {curve} at {p}"), &got, &want);
+                let oracle = reference::render(&plan, &mut rasters(), SIZE).rgba8;
+                check(format!("{kind} {curve} at {p} (reference)"), &got, &oracle);
+            }
+        }
+    }
+    assert!(
+        failed.is_empty(),
+        "outside T1 on {:?}: {failed:?}",
+        gpu.info()
+    );
+}

@@ -7,8 +7,9 @@
 //! opaque black (a group transparent), each layer composites with the W3C general formula on
 //! its straight colour `Cs` and `αs` = coverage × opacity × the picture's alpha; over the
 //! opaque frame that is 6A's `cb·(1 − αs) + αs·B(cb, Cs)` in 6A's operation order. A
-//! transition's incoming layer is mixed with the composite below by `curve(progress)`:
-//! `crossfade` in display-encoded values, `dissolve` in linear light. An adjustment layer runs
+//! transition's layers are each mixed with the composite below them by their weight
+//! ([`crate::placement::weight`]: `curve(p)` incoming, `curve(1 − p)` outgoing): `crossfade` in
+//! display-encoded values, `dissolve` in linear light. An adjustment layer runs
 //! its effects on a copy of the accumulation and mixes the result back by its weight
 //! ([`crate::adjust`]).
 

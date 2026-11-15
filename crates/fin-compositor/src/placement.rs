@@ -3,8 +3,8 @@
 //! pixels it may touch and the transition weight. All `f64` (`f32` for the weight), computed
 //! once per layer in Rust; the GPU path only converts them to `f32` uniforms.
 
-use fin_core::eval::Layer;
-use fin_core::{Curve, Resolution};
+use fin_core::eval::{Layer, Role, TransitionState};
+use fin_core::{Curve, Resolution, TransitionKind};
 use fin_media::{Rotation, Size};
 
 use crate::geometry::{base_box, crop_quad, invert, layer_matrix};
@@ -123,11 +123,103 @@ impl Placement {
     }
 }
 
-/// A transition's incoming layer weight `curve(progress)`: linear, or equal power (`sqrt`).
-pub fn weight(curve: Curve, progress: f64) -> f32 {
-    let p = progress.clamp(0.0, 1.0);
-    (match curve {
-        Curve::Linear => p,
-        Curve::EqualPower => p.sqrt(),
+/// A layer's transition weight (spec §5.1 step 8; 6D Decisions 4 and 10, owner answers
+/// 2026-11-14), the one rule both compositors and adjustment layers take: the incoming side
+/// `curve(p)` (`p` linear, `√p` equal power), the outgoing side its mirror `curve(1 − p)`
+/// (`1 − p`, `√(1 − p)`), so the two sum to 1 under a linear curve and their squares do under
+/// equal power. Each side is mixed with what is below it by its weight, so an outgoing clip
+/// fades out over the window instead of vanishing when it ends (under an incoming adjustment
+/// layer, which never covers it, too).
+pub fn weight(t: &TransitionState) -> f32 {
+    let p = t.progress.clamp(0.0, 1.0);
+    let x = match t.role {
+        Role::In => p,
+        Role::Out => 1.0 - p,
+    };
+    (match t.curve {
+        Curve::Linear => x,
+        Curve::EqualPower => x.sqrt(),
     }) as f32
+}
+
+/// How a clip layer in a transition is drawn: not at all (weight 0), as without a transition
+/// (no transition, or weight 1, so a window's ends are bit-exact to the layers alone), or
+/// mixed with what is below it by its [`weight`] (`crossfade` in display-encoded values,
+/// `dissolve` in linear light; 6D Decision 4).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Mix {
+    Hidden,
+    Plain,
+    Weighted { kind: TransitionKind, weight: f32 },
+}
+
+/// The [`Mix`] of a layer in `t` (`None`: not in a transition).
+pub fn mix(t: Option<&TransitionState>) -> Mix {
+    let Some(t) = t else { return Mix::Plain };
+    let w = weight(t);
+    if w.is_nan() || w <= 0.0 {
+        Mix::Hidden
+    } else if w >= 1.0 {
+        Mix::Plain
+    } else {
+        Mix::Weighted {
+            kind: t.kind,
+            weight: w,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(curve: Curve, progress: f64, role: Role) -> TransitionState {
+        TransitionState {
+            id: "tr1".into(),
+            kind: TransitionKind::Crossfade,
+            curve,
+            progress,
+            role,
+        }
+    }
+
+    /// Outgoing mirrors incoming: `1 − p` and `p` sum to 1, `√(1 − p)` and `√p` square to 1.
+    #[test]
+    fn outgoing_mirrors_incoming() {
+        for p in [0.0, 0.1, 0.25, 0.5, 0.9, 1.0] {
+            let w = |c, r| f64::from(weight(&state(c, p, r)));
+            let (o, i) = (w(Curve::Linear, Role::Out), w(Curve::Linear, Role::In));
+            assert!((o + i - 1.0).abs() < 1e-6, "linear at {p}");
+            let (o, i) = (
+                w(Curve::EqualPower, Role::Out),
+                w(Curve::EqualPower, Role::In),
+            );
+            assert!((o * o + i * i - 1.0).abs() < 1e-6, "equal power at {p}");
+        }
+        assert_eq!(weight(&state(Curve::EqualPower, 0.75, Role::Out)), 0.5);
+        assert_eq!(weight(&state(Curve::Linear, 0.25, Role::Out)), 0.75);
+    }
+
+    /// The ends draw nothing or the plain layer; out-of-range progress is clamped.
+    #[test]
+    fn mix_at_the_ends() {
+        assert_eq!(mix(None), Mix::Plain);
+        assert_eq!(mix(Some(&state(Curve::Linear, 0.0, Role::Out))), Mix::Plain);
+        assert_eq!(mix(Some(&state(Curve::Linear, 0.0, Role::In))), Mix::Hidden);
+        assert_eq!(
+            mix(Some(&state(Curve::Linear, 1.0, Role::Out))),
+            Mix::Hidden
+        );
+        assert_eq!(
+            mix(Some(&state(Curve::EqualPower, 2.0, Role::In))),
+            Mix::Plain
+        );
+        assert_eq!(
+            mix(Some(&state(Curve::Linear, 0.25, Role::In))),
+            Mix::Weighted {
+                kind: TransitionKind::Crossfade,
+                weight: 0.25
+            }
+        );
+    }
 }

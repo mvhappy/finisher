@@ -6,6 +6,7 @@
 pub mod chains;
 pub mod corpus;
 pub mod pictures;
+pub mod transitions;
 
 use std::collections::{BTreeMap, HashMap};
 

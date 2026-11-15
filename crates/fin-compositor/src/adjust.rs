@@ -10,9 +10,10 @@
 //!   A chain that ends below the target's size (a large blur's box mip) is sampled back
 //!   bilinearly at each pixel centre; otherwise each pixel reads its own texel.
 //! - **The mix:** [`mix`]: `below + w·(adjusted − below)` per premultiplied, display-encoded
-//!   channel (alpha included), `w` = [`weight`] = `opacity × curve(progress)` for an incoming
-//!   transition under either kind, `opacity × curve(1 − progress)` for an outgoing one
-//!   (`1 − p` linear, `√(1 − p)` equal power).
+//!   channel (alpha included), `w` = [`weight`] = opacity × the transition weight clips take
+//!   ([`crate::placement::weight`]: `curve(p)` incoming, `curve(1 − p)` outgoing, `1 − p`
+//!   linear and `√(1 − p)` equal power), display-encoded under both transition kinds
+//!   (Decision 10; a clip's `dissolve` mixes in linear light, Decision 4).
 //! - **Transform and crop** are the defaults (eval resets them), so the layer covers the frame.
 //! - **Identity:** no effects, effects that are pass-throughs, or a weight of 0 give no
 //!   [`Adjustment`]: the walk draws nothing, bit-exact.
@@ -21,12 +22,12 @@
 //!   is reported on the drawn layer (`LAYER_UNAVAILABLE {reason: notYet}`).
 
 use fin_core::Resolution;
-use fin_core::eval::{Layer, Role};
+use fin_core::eval::Layer;
 use fin_media::Size;
 
 use crate::accum::mix_encoded;
 use crate::picture::not_yet;
-use crate::placement::weight as curve_weight;
+use crate::placement::weight as transition_weight;
 use crate::stages::{ChainIssue, Part, Resources, StageChain, StageContext};
 
 #[cfg(not(target_os = "wasi"))]
@@ -60,21 +61,15 @@ pub fn context(frame: Resolution, target: Size) -> StageContext {
     }
 }
 
-/// The mix weight of `l`: its opacity (clamped to 0…1) times an incoming transition's
-/// `curve(p)`, or an outgoing one's mirror `curve(1 − p)` (`1 − p` linear, `√(1 − p)` equal
-/// power), so a transition out of an adjustment layer fades its look out instead of dropping
-/// it when the window ends.
+/// The mix weight of `l`: its opacity (clamped to 0…1) times its transition's
+/// [`crate::placement::weight`], the rule clips take too (`curve(p)` incoming, the mirror
+/// `curve(1 − p)` outgoing), so a transition out of an adjustment layer fades its look out
+/// instead of dropping it when the window ends.
 pub fn weight(l: &Layer) -> f32 {
     let opacity = l.opacity.clamp(0.0, 1.0) as f32;
     match &l.transition {
         None => opacity,
-        Some(t) => {
-            let p = match t.role {
-                Role::In => t.progress,
-                Role::Out => 1.0 - t.progress.clamp(0.0, 1.0),
-            };
-            opacity * curve_weight(t.curve, p)
-        }
+        Some(t) => opacity * transition_weight(t),
     }
 }
 

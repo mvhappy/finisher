@@ -7144,10 +7144,11 @@ export interface PlanTransform {
 /**
  * A layer inside a transition window `[cut − d/2, cut + d/2)`: `progress` runs 0 → 1 over it.
  *
- * **Looks** (sub-project 6 spec §4.3, §5.1): the outgoing layer is drawn as it is; the incoming
- * one is drawn over it and mixed with what is below by `curve(progress)` (`linear`: the
- * progress; `equalPower`: its square root). `crossfade` mixes display-encoded values,
- * `dissolve` linear light.
+ * **Looks** (sub-project 6 spec §4.3, §5.1): each side is drawn and mixed with what is below
+ * it by its weight, the outgoing layer first and the incoming one over it: incoming
+ * `curve(progress)`, outgoing the mirror `curve(1 − progress)` (`linear`: `p` and `1 − p`;
+ * `equalPower`: `√p` and `√(1 − p)`). `crossfade` mixes display-encoded values, `dissolve`
+ * linear light (an adjustment layer mixes display-encoded under both).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "TransitionState".
