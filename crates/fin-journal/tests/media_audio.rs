@@ -37,6 +37,7 @@ fn done() -> JobDone {
             rt_factor_milli: 90_000,
             cache_hit: false,
             copy_path: CopyPath::Copy,
+            encoder: None,
         }),
     }
 }

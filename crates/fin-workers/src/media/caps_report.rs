@@ -139,6 +139,7 @@ pub fn report(
             version: env!("CARGO_PKG_VERSION").to_string(),
             render_version: RENDER_VERSION,
             sandbox,
+            shader_digest: Some(fin_compositor::shader_digest().to_string()),
         },
     }
 }
@@ -198,6 +199,7 @@ mod tests {
             software: true,
             adapters_seen: Some(3),
             pick: Some(fin_core::events::payloads::AdapterPick::Software),
+            driver_id: Some("0123456789abcdef".into()),
         };
         let mut r = report(
             &ProbeResult::software_only(),

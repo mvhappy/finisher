@@ -8,6 +8,10 @@
 // media route. 6C Task 18: the PCM service, its first-use hook (an asset on an audio track gets a
 // background pcm48) and the pcm16m stage, registered at start (it needs no capability report).
 // 6C Task 19: the waveform service, whose background waveform follows a first-use pcm48's commit.
+// Spec 6 §26.7 answer 8: the GPU shader cache media workers read, checked once per run at the
+// first media spawn against the capability answer and warmed when its key changed
+// (`FIN_SHADER_CACHE=off` turns the cache off: nothing read, nothing warmed; the test-hooks build
+// warms only with `FIN_SHADER_CACHE=on`, so test servers do not each run one).
 import type { CommittedTx } from "@finisher/core-types";
 import { testHooks } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -29,6 +33,7 @@ import { MEDIA_SYSTEM_OWNER, type ProxyService, makeProxyService } from "./proxy
 import { type ThumbsService, makeThumbsService } from "./thumbs.ts";
 import { type WaveService, makeWaveService } from "./wave.ts";
 import { proxy540Stage } from "./stages.ts";
+import { ShaderCache } from "./shader-cache.ts";
 
 export interface MediaWiring {
   /** The capability URL tokens (Task 17), dropped with their principal. */
@@ -39,6 +44,8 @@ export interface MediaWiring {
   readonly onCommitted: (projectId: string, committed: CommittedTx) => void;
   /** For `registerMediaKinds`' `proxy`. */
   readonly kindDeps: Pick<ProxyKindDeps, "cache" | "report">;
+  /** For `registerMediaKinds`' `shaderCache` (bound to the engine by `start`); given `serverData`. */
+  readonly shaderCache: ShaderCache | undefined;
   /** Makes the cache and the service once the engine and the library service run. */
   readonly start: (
     engine: JobEngine,
@@ -47,8 +54,10 @@ export interface MediaWiring {
   ) => { readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs: ThumbsService; readonly pcm: PcmService; readonly wave: WaveService };
 }
 
-export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets, "onDrop">, log: (message: string) => void): MediaWiring {
+export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets, "onDrop">, log: (message: string) => void, serverData?: string): MediaWiring {
   const capTokens = new CapTokens();
+  const setting = process.env.FIN_SHADER_CACHE;
+  const shaderCache = serverData === undefined ? undefined : new ShaderCache({ serverData, enabled: setting !== "off", warm: testHooks === undefined ? setting !== "off" : setting === "on", log });
   tickets.onDrop((pred) => capTokens.dropWhere(pred));
   let caps: CapabilitiesCache | undefined;
   let proxies: ProxyService | undefined;
@@ -76,6 +85,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       else void proxies.used(id, added);
     },
     kindDeps: { cache: () => mediaCache.cache, report: () => caps?.current() },
+    shaderCache,
     start(engine, library, projects) {
       let staged = false;
       const capabilities = mediaCapabilities({
@@ -87,6 +97,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
         },
       });
       caps = capabilities;
+      shaderCache?.bind(engine, capabilities);
       // The pins of a look or thumbnails job on the proxies its manifest lists (6B-1 Tasks 16 and
       // 15), and of a listen on its pcm48 entries (6C Task 21), end with the job, however it ends.
       engine.onDone((job) => {

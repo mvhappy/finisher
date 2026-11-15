@@ -73,6 +73,7 @@ fn report() -> MediaCapabilities {
             version: "0.0.0".into(),
             render_version: 1,
             sandbox: WorkerSandbox::Landlock,
+            shader_digest: None,
         },
     }
 }

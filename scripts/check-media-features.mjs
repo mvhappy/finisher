@@ -21,7 +21,27 @@ import { report, rootArg } from "./walk.mjs";
 export const ROOTS = {
   "fin-captions": { known: {} },
   "fin-compositor": { known: {} },
-  "fin-graphics": { known: { "zune-jpeg": ["x86", "neon"], "tiny-skia": ["simd"] } },
+  "fin-graphics": {
+    known: {
+      "zune-jpeg": ["x86", "neon"],
+      "tiny-skia": ["simd"],
+      // Exact features, known only here because only fin-graphics pulls them in (6D Tasks 13, 14;
+      // checked in the crates' sources, 2026-11-14). A root's entry replaces the common one for the
+      // same package, so `simd` is repeated.
+      // miniz_oxide 0.8.9/0.9.1: `simd-adler32` is the optional dependency that `simd` turns on
+      // (png 0.18 always turns on `simd`): the zlib Adler-32 checksum, integer arithmetic, so every
+      // engine gives the same bits.
+      miniz_oxide: ["simd", "simd-adler32"],
+      // base64 0.23.1: `simd-unsafe` (a default) adds runtime-detected AVX2/NEON engines; base64 is
+      // a bit-exact encoding, and usvg 0.49 only uses it to write SVG (`writer.rs`), never on the
+      // raster path.
+      base64: ["simd-unsafe"],
+      // bytemuck 1.25.2: `aarch64_simd` (tiny-skia's defaults) only adds `Pod`/`Zeroable` marker
+      // impls for the `core::arch::aarch64` vector types (`pod.rs`, `zeroable.rs`; its only other
+      // use is the `use core::arch::aarch64` in `lib.rs`): no code path.
+      bytemuck: ["aarch64_simd"],
+    },
+  },
 };
 /** Known SIMD features every root may hold: zerocopy's `simd` only implements its marker traits
  * for the `core::arch` vector types (wgpu's tree), no code path. */

@@ -342,6 +342,56 @@ fn audio_codecs_and_phases_are_in_the_closed_schema() {
     }
 }
 
+/// Owner answer 6 (2026-11-14, spec 6 §26.7): `job.done.media` gains an optional `encoder`
+/// (the encode that produced the job's output: `media.proxy`'s). Absent on every other kind and
+/// on entries written before it, which still decode (an additive field, no `kv` bump).
+#[test]
+fn job_done_media_encoder_is_optional_and_round_trips() {
+    let done = JobDone {
+        kind: names_jobs::JOB_KINDS.get("media.proxy").unwrap(),
+        family: names_jobs::WORKER_FAMILIES.get("media").unwrap(),
+        outcome: JobOutcome::Succeeded,
+        code: None,
+        media: Some(JobMedia {
+            encoder: Some(JobEncoder {
+                codec: MEDIA_CODECS.get("av1").unwrap(),
+                backend: MEDIA_BACKENDS.get("svt-av1").unwrap(),
+                hw: false,
+            }),
+            ..samples::job_media()
+        }),
+        ..samples::job_done_failed()
+    };
+    let any: AnyPayload = done.into();
+    let v = serde_json::to_value(&any).unwrap();
+    assert_eq!(
+        v["media"]["encoder"],
+        json!({"codec": "av1", "backend": "svt-av1", "hw": false})
+    );
+    assert_eq!(decode_payload(any.kind(), &v).unwrap(), any);
+    // An entry without it (any kind but a proxy, or written before the field) decodes to none.
+    let mut old = v.clone();
+    old["media"].as_object_mut().unwrap().remove("encoder");
+    let AnyPayload::JobDone(d) = decode_payload(any.kind(), &old).unwrap() else {
+        panic!("not job.done")
+    };
+    assert_eq!(d.media.unwrap().encoder, None);
+    // Names outside their tables read as `other`, as the decode side's do.
+    let mut w = v.clone();
+    w["media"]["encoder"]["backend"] = json!("x264");
+    w["media"]["encoder"]["codec"] = json!("theora");
+    let AnyPayload::JobDone(d) = decode_payload(any.kind(), &w).unwrap() else {
+        panic!("not job.done")
+    };
+    let e = d.media.unwrap().encoder.unwrap();
+    assert_eq!((e.codec.as_str(), e.backend.as_str()), ("other", "other"));
+    // A payload without `media.encoder` serialises without the key.
+    let plain = serde_json::to_value(samples::job_media()).unwrap();
+    assert!(plain.get("encoder").is_none(), "{plain}");
+    let schema = (kind("job.done", 2).unwrap().schema)().to_string();
+    assert!(schema.contains("encoder"), "job.done schema lacks encoder");
+}
+
 #[test]
 fn job_done_with_an_audio_media_object_round_trips() {
     let done = JobDone {
@@ -358,6 +408,7 @@ fn job_done_with_an_audio_media_object_round_trips() {
             rt_factor_milli: 250_000,
             cache_hit: true,
             copy_path: CopyPath::Copy,
+            encoder: None,
         }),
         ..samples::job_done_failed()
     };

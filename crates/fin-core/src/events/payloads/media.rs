@@ -137,8 +137,9 @@ pub enum RenderPhase {
 /// The `media` object of `job.done` `kv` 2: what a media job did. `codec`, `backend` and `hw`
 /// describe the decode that served the job (the first source it decoded; `none` when it
 /// decoded nothing). Kinds (6B-1 Task 19): `media.look`; `media.proxy` (frames encoded, the
-/// proxy's size; its encoder is in `render.stats`' `encode` rows); `media.thumbs` (thumbnails or
-/// sprites made, from the proxy or the original it decoded); `media.probeDeep` (its first frame).
+/// proxy's size; its encoder is in `encoder` and in `render.stats`' `encode` rows);
+/// `media.thumbs` (thumbnails or sprites made, from the proxy or the original it decoded);
+/// `media.probeDeep` (its first frame).
 /// The audio kinds (6C plan Task 22: `media.pcm`, `media.waveform`, `media.listen`) name the
 /// audio codec they decoded, with `hw` false, `resolution` `sd` and `frames` samples ÷ 1,024.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -164,6 +165,12 @@ pub struct JobMedia {
     /// Every source the job needed was already open in the warm worker (and it needed one).
     pub cache_hit: bool,
     pub copy_path: CopyPath,
+    /// The encode that made the job's output (owner answer 6, 2026-11-14; spec 6 §26.7):
+    /// `media.proxy`'s video encoder. Absent for the kinds that encode nothing and on entries
+    /// written before the field (additive, no `kv` bump).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "JobEncoder")]
+    pub encoder: Option<JobEncoder>,
 }
 approx_struct!(JobMedia {
     codec,
@@ -173,8 +180,24 @@ approx_struct!(JobMedia {
     frames,
     rt_factor_milli,
     cache_hit,
-    copy_path
+    copy_path,
+    encoder
 });
+
+/// `job.done.media.encoder`: the encoder's codec, backend and whether it ran on hardware.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct JobEncoder {
+    // `MEDIA_CODECS` (video encoders only today; an audio encoder would name
+    // `MEDIA_AUDIO_CODECS`).
+    #[serde(deserialize_with = "names_media::job_media_codec")]
+    pub codec: Name,
+    // `MEDIA_BACKENDS`.
+    #[serde(deserialize_with = "names_media::media_backend")]
+    pub backend: Name,
+    pub hw: bool,
+}
+approx_struct!(JobEncoder { codec, backend, hw });
 
 /// Which way a backend serves a codec.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

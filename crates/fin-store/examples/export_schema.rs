@@ -101,6 +101,8 @@ fn main() {
         g.subschema_for::<fin_media::jobs::CapabilitiesParams>();
         g.subschema_for::<fin_media::jobs::LegacyMediaCapabilities>();
         g.subschema_for::<fin_media::jobs::MediaCapabilities>();
+        g.subschema_for::<fin_media::jobs::ShaderCacheParams>();
+        g.subschema_for::<fin_media::jobs::ShaderCacheResult>();
         g.subschema_for::<fin_media::jobs::JobSnapshot>();
         g.subschema_for::<fin_media::jobs::RenderManifest>();
         // The media cache (6B-1 Task 13): `meta.json`, the key input, `media.cache.status|gc`.

@@ -21,7 +21,7 @@ import type { RunControl } from "./run-control.ts";
 import { checkNoLinks, checkPrepared, createFiles, createJobDir, isPrepared, type JobDirs, jobDirs, mappedPath, markPrepared } from "./files.ts";
 import { helperNames } from "./helpers.ts";
 import { type EngineHost, type JobHostExitInfo, type JobSpawnRequest, type ProcEvent, exitVerdict } from "./host.ts";
-import { type FamilySpec, type ItemOutcome, type KindRegistry, type KindSpec, type MemoryRule, resolveOrFn } from "./kinds.ts";
+import { type FamilySpec, type ItemOutcome, type KindRegistry, type KindSpec, type MemoryRule, NO_EXTRAS, resolveOrFn, type SpawnExtras } from "./kinds.ts";
 import type { JobRow } from "./store.ts";
 import type { WriterEnv } from "./writers.ts";
 
@@ -236,13 +236,16 @@ class ColdAttempt extends AttemptBase {
     // A plugin family starts its process its own way (sp8b Task 4): its environment, `cwd`,
     // grants and limits, never the job directory's `tmp/`.
     const own = "path" in program ? program.process : undefined;
+    // What the family (or this kind instead) adds: the shared shader cache's files and Mesa's
+    // variables for a media process (spec 6 §26.7 answer 8).
+    const extras: SpawnExtras = own !== undefined ? NO_EXTRAS : kind.spawnEnv !== undefined ? { env: kind.spawnEnv(dirs), reads: [] } : (family.spawnExtras?.(dirs.tmp) ?? NO_EXTRAS);
     return {
       role: "worker",
       profile: family.profile,
       family: family.family,
       program: "path" in program ? { path: program.path } : { bundled: program.binary },
       args: [...program.args],
-      env: own?.env ?? { ...childEnv(), ...passEnv(family.env), TMPDIR: dirs.tmp, TEMP: dirs.tmp, TMP: dirs.tmp },
+      env: own?.env ?? { ...childEnv(), ...passEnv(family.env), ...extras.env, TMPDIR: dirs.tmp, TEMP: dirs.tmp, TMP: dirs.tmp },
       cwd: own?.cwd ?? dirs.job,
       // `tmp/` read-write and each mapped file at its own mode (9a review H1); not the job
       // directory itself, which holds the helpers' own directories (9b review L4).
@@ -250,7 +253,7 @@ class ColdAttempt extends AttemptBase {
         ...(own?.grants ?? [{ path: dirs.tmp, mode: "readWrite" as const }]),
         ...files.map((f) => ({ path: mappedPath(dirs.job, f.name), mode: f.mode })),
         // What the worker reads outside its directory (sources, caches; plan 7C Task 7).
-        ...(kind.reads?.(this.a.extra, this.a.params as never) ?? []).map((path) => ({ path, mode: "read" as const })),
+        ...[...(kind.reads?.(this.a.extra, this.a.params as never) ?? []), ...extras.reads].map((path) => ({ path, mode: "read" as const })),
       ],
       ...(own?.limits === undefined ? {} : { limits: own.limits }),
       qos: row.priority === "interactive" ? "normal" : kind.qos,

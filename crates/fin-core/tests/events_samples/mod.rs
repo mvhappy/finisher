@@ -326,6 +326,7 @@ pub fn job_media() -> JobMedia {
         rt_factor_milli: 4_200,
         cache_hit: true,
         copy_path: CopyPath::Copy,
+        encoder: None,
     }
 }
 

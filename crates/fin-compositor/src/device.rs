@@ -85,6 +85,29 @@ pub struct AdapterSummary {
     pub adapters_seen: u32,
     /// Why this one was chosen ([`pick`]).
     pub pick: AdapterPick,
+    /// The driver's identity: a digest of its name and full version text ([`driver_id`]), so a
+    /// driver update shows (the shader cache's key, sp6 §26.7 answer 8) without the text.
+    #[serde(default)]
+    pub driver_id: String,
+    /// A Mesa driver ([`is_mesa`]): it keeps a Fossilize shader cache.
+    #[serde(default)]
+    pub mesa: bool,
+}
+
+/// 16 hex digits of the BLAKE3 digest of a driver's name and version text: equal for one
+/// driver build, different after an update, and not the text itself.
+pub fn driver_id(driver: &str, driver_info: &str) -> String {
+    let mut h = blake3::Hasher::new();
+    h.update(driver.as_bytes());
+    h.update(&[0]);
+    h.update(driver_info.as_bytes());
+    h.finalize().to_hex()[..16].to_string()
+}
+
+/// A Mesa driver (lavapipe, RADV, ANV, NVK, …): Mesa puts its own name first in the version text
+/// it reports (`"Mesa 25.2.8 (LLVM 20.1.2)"`).
+pub fn is_mesa(driver_info: &str) -> bool {
+    driver_info.trim_start().starts_with("Mesa ")
 }
 
 /// The first number in a driver's version text (`"Mesa 25.2.8 (LLVM 20.1.2)"` → 25,
@@ -206,6 +229,8 @@ impl Gpu {
             software,
             adapters_seen: seen,
             pick: chosen.reason,
+            driver_id: driver_id(&info.driver, &info.driver_info),
+            mesa: is_mesa(&info.driver_info),
         };
         Ok(Gpu {
             device,
@@ -303,6 +328,21 @@ mod tests {
             AdapterChoice::parse("cuda").unwrap_err().code,
             "GPU_UNAVAILABLE"
         );
+    }
+
+    #[test]
+    fn the_driver_id_follows_the_build_and_mesa_is_named() {
+        let a = driver_id("llvmpipe", "Mesa 25.2.8 (LLVM 20.1.2)");
+        assert_eq!(a.len(), 16);
+        assert!(a.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_eq!(a, driver_id("llvmpipe", "Mesa 25.2.8 (LLVM 20.1.2)"));
+        assert_ne!(a, driver_id("llvmpipe", "Mesa 25.2.9 (LLVM 20.1.2)"));
+        assert_ne!(a, driver_id("radv", "Mesa 25.2.8 (LLVM 20.1.2)"));
+        // The separator keeps the name and the text apart.
+        assert_ne!(driver_id("ab", "c"), driver_id("a", "bc"));
+        assert!(is_mesa("Mesa 25.2.8 (LLVM 20.1.2)"));
+        assert!(!is_mesa("580.95.05"));
+        assert!(!is_mesa(""));
     }
 
     #[test]

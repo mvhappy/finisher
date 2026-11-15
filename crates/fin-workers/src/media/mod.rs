@@ -23,6 +23,9 @@
 //!   (`wave.rs`), from its `pcm48` entry or the decode.
 //! - `media.listen` v1 (plan 6C Task 21, cold): loudness, peaks, clipping and silences of a
 //!   range per track and for the mix (`listen.rs`), from `pcm48` entries or decoded originals.
+//! - `media.shaderCache` v1 (sp6 §26.7 answer 8, cold): draws every compositor pipeline once on
+//!   a fresh adapter, so the driver's shader cache `finisherd` points at `out/` fills
+//!   (`shader_cache.rs`).
 
 use fin_codecs::{Capabilities, ProbeResult};
 use fin_compositor::{Compositor, Gpu};
@@ -56,6 +59,7 @@ mod proxy_audio;
 mod proxy_source;
 pub mod replay;
 mod scale;
+mod shader_cache;
 mod sources;
 mod svgs;
 mod thumbs;
@@ -73,6 +77,7 @@ static KINDS: &[KindVersion] = &[
     KindVersion::new("media.pcm", 1),
     KindVersion::new("media.waveform", 1),
     KindVersion::new("media.listen", 1),
+    KindVersion::new("media.shaderCache", 1),
 ];
 
 /// The GPU state a warm worker keeps.
@@ -160,6 +165,7 @@ impl Family for MediaFamily {
             ("media.pcm", 1) => pcm::run(job, ctx, &mut self.state),
             ("media.waveform", 1) => wave::run(job, ctx, &mut self.state),
             ("media.listen", 1) => listen::run(job, ctx, &mut self.state),
+            ("media.shaderCache", 1) => shader_cache::run(job),
             (kind, version) => Err(JobError::new(
                 "JOB_KIND_UNKNOWN",
                 format!("family media has no kind {kind} v{version}"),

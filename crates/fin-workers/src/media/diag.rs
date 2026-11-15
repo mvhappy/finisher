@@ -18,8 +18,8 @@ use fin_core::events::names_media::{MEDIA_BACKENDS, MEDIA_CODECS, backend_class}
 use fin_core::events::payloads::{
     AdapterIds, AdapterType, AudioCodecEntry, BackendEntry, CodecDirection, CodecEntry, CopyPath,
     EncoderEntry, GapCode as EventGuidance, GpuEntry, GuidanceBatch, GuidanceEntry, Histogram,
-    JobMedia, MediaCapabilitiesEvent, RenderPhase, RenderStats, ResolutionBucket, Sandbox,
-    SupportClass,
+    JobEncoder, JobMedia, MediaCapabilitiesEvent, RenderPhase, RenderStats, ResolutionBucket,
+    Sandbox, SupportClass,
 };
 use fin_jobs::worker::JobCtx;
 use fin_media::jobs::{
@@ -193,6 +193,18 @@ pub fn run_media(f: &RunFacts) -> JobMedia {
         rt_factor_milli: f.rt_factor_milli,
         cache_hit: false,
         copy_path: CopyPath::Copy,
+        encoder: None,
+    }
+}
+
+/// `job.done.media.encoder` (owner answer 6, 2026-11-14): the video encoder that made a
+/// job's output; `hw` is the session's own answer (`EncoderBackend::hw`), as
+/// `media.capabilities` reports the same encoder.
+pub fn job_encoder(codec: VideoCodec, backend: &str, hw: bool) -> JobEncoder {
+    JobEncoder {
+        codec: MEDIA_CODECS.get_or_other(codec_name(codec)),
+        backend: MEDIA_BACKENDS.get_or_other(backend),
+        hw,
     }
 }
 
@@ -233,6 +245,7 @@ pub fn audio_media(f: &AudioFacts<'_>) -> JobMedia {
         rt_factor_milli,
         cache_hit: f.cache_hit,
         copy_path: CopyPath::Copy,
+        encoder: None,
     }
 }
 
@@ -429,6 +442,7 @@ mod tests {
             plan: String::new(),
             source: fin_media::jobs::LookSource::Original,
             proxy_fallbacks: Vec::new(),
+            notices: Vec::new(),
         };
         let frames = [frame(1920, 1080), frame(640, 360)];
         let facts = JobFacts {
@@ -517,5 +531,19 @@ mod tests {
         let out = book.take();
         assert_eq!(out.len(), 3);
         assert!(out.iter().any(|s| s.phase == RenderPhase::Mix));
+    }
+
+    #[test]
+    fn job_encoder_takes_the_sessions_hw_and_scrubs_names() {
+        let e = job_encoder(VideoCodec::H264, "videotoolbox", true);
+        assert_eq!(
+            (e.codec.as_str(), e.backend.as_str(), e.hw),
+            ("h264", "videotoolbox", true)
+        );
+        let e = job_encoder(VideoCodec::Av1, "/home/someone/NVIDIA RTX", false);
+        assert_eq!(
+            (e.codec.as_str(), e.backend.as_str(), e.hw),
+            ("av1", "other", false)
+        );
     }
 }

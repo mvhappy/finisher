@@ -15,6 +15,7 @@ import { spawnSync } from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
+import type { Duplex } from "node:stream";
 import type { Node, Session } from "@finisher/contracts";
 import { aclGrantsForTest, aclRevoke, checkPrivateDir, makePrivateDir, sandboxContainerDeleteForTest, sandboxProjectContainer, sandboxStatus } from "@finisher/fin-node";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, onTestFinished, test } from "vitest";
@@ -672,6 +673,73 @@ describe("the sandbox's scope", () => {
     // A refused profile opens nothing.
     const refused = await Effect.runPromiseExit(Effect.scoped(openSessionSandbox(s, "fake", { serverData: data, projectDirOf: () => dir, finPath: "/bin/sh", localEndpoint: "x", status: withAgent({ kind: "unavailable", need: "n" }) })));
     expect(Exit.isFailure(refused) && JSON.stringify(refused.cause)).toMatch(/SANDBOX_UNAVAILABLE/);
+  });
+
+  test("a_child_gone_before_it_is_read_keeps_its_output", async () => {
+    // Node drains the stdout and stderr of an exited child nobody listens to (`child_process`
+    // `flushStdio`); a caller that reads only after its own steps must still get every line.
+    const data = join(tmp, "data");
+    const dir = join(tmp, "P");
+    mkdirSync(dir, { recursive: true });
+    mkdirSync(data, { recursive: true });
+    const s = { id: SESSION.id, projectId: "01P0000000000000000000000A", harness: "fake", mode: "draft" } as unknown as Session;
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.flatMap(openSessionSandbox(s, "fake", { serverData: data, projectDirOf: () => dir, finPath: "/bin/sh", localEndpoint: join(data, "run", "fin.sock"), status: NOT_READY, killGraceMs: 2000 }), (box) =>
+          Effect.promise(async () => {
+            const c = await Effect.runPromise(box.spawn([process.execPath, "-e", "process.stdout.write('early line\\n'); process.stderr.write('why\\n')"], { cwd: box.workspace, stdio: "pipe" }));
+            c.stdin.end();
+            expect((await c.exited).code).toBe(0);
+            await new Promise((r) => setTimeout(r, 200));
+            // What is left to read (a stream drained already has ended: nothing).
+            const all = (r: NodeJS.ReadableStream & { readableEnded: boolean }) =>
+              new Promise<string>((resolve) => {
+                if (r.readableEnded) return resolve("");
+                let out = "";
+                r.on("data", (b: Buffer) => (out += b.toString()));
+                r.on("end", () => resolve(out));
+              });
+            expect(await Promise.all([all(c.stdout), all(c.stderr)])).toEqual(["early line\n", "why\n"]);
+          }),
+        ),
+      ),
+    );
+  });
+
+  test("a_child_never_read_does_not_hold_its_pipe_open", async () => {
+    // Review of `keepOutput`: a child killed with more output than the kept stream's buffer
+    // (here more than a pipe holds) and never read. Once it has exited its output is taken in
+    // whole, so the pipe reaches its end and closes; a late reader still gets every byte.
+    const data = join(tmp, "data");
+    const dir = join(tmp, "P");
+    mkdirSync(dir, { recursive: true });
+    mkdirSync(data, { recursive: true });
+    const s = { id: SESSION.id, projectId: "01P0000000000000000000000A", harness: "fake", mode: "draft" } as unknown as Session;
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.flatMap(openSessionSandbox(s, "fake", { serverData: data, projectDirOf: () => dir, finPath: "/bin/sh", localEndpoint: join(data, "run", "fin.sock"), status: NOT_READY, killGraceMs: 2000 }), (box) =>
+          Effect.promise(async () => {
+            const script = "process.stdout.write('x'.repeat(300000)); process.stderr.write('y'.repeat(300000)); setInterval(() => {}, 60000)";
+            const c = await Effect.runPromise(box.spawn([process.execPath, "-e", script], { cwd: box.workspace, stdio: "pipe" }));
+            await new Promise((r) => setTimeout(r, 500));
+            c.kill("SIGKILL");
+            expect((await c.exited).signal).toBe("SIGKILL");
+            const kept = [c.stdout, c.stderr] as unknown as Duplex[];
+            // The source ended: the kept streams were ended too (not held by backpressure).
+            await until(() => (kept.every((k) => k.writableEnded) ? true : undefined), 5000);
+            const all = (r: Duplex) =>
+              new Promise<number>((resolve) => {
+                let n = 0;
+                r.on("data", (b: Buffer) => (n += b.length));
+                r.on("end", () => resolve(n));
+              });
+            const [out, err] = await Promise.all(kept.map(all));
+            expect(out).toBeGreaterThan(65536);
+            expect(err).toBeGreaterThan(65536);
+          }),
+        ),
+      ),
+    );
   });
 });
 
