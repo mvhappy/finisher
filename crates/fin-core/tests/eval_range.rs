@@ -608,3 +608,35 @@ fn references_empty_range_refused() {
     let e = references(&p, "nope", secs(0), secs(5), None).unwrap_err();
     assert_eq!(e.code, "NOT_FOUND");
 }
+
+/// `tl1` holds `outer` one-second nested items over `tl2`, which holds 1,000 images of 1/1000 s
+/// each over `[0, 1)`: the walk meets `outer × 1000` items inside nested timelines.
+fn fan_out(outer: i64) -> Project {
+    let shown = (0..outer)
+        .map(|i| nested(&format!("n{i}"), "tl2", secs(i), secs(0), secs(1)))
+        .collect();
+    let ms = |n: i64| Rational::new(n, 1000).unwrap();
+    let tiles = (0..1000)
+        .map(|i| image(&format!("i{i}"), "a2", ms(i), ms(1)))
+        .collect();
+    project_with(vec![
+        timeline("tl1", vec![track("v1", TrackKind::Video, shown)]),
+        timeline("tl2", vec![track("w1", TrackKind::Video, tiles)]),
+    ])
+}
+
+#[test]
+fn references_nested_visits_capped() {
+    // 1,000 × 1,000 visits is the cap itself: allowed.
+    let ok = fan_out(1000);
+    let end = secs(1000);
+    assert_eq!(
+        ids(&references(&ok, "tl1", secs(0), end, None).unwrap().assets),
+        ["a2"]
+    );
+    // One more nested item passes it: refused with the cap in the details.
+    let big = fan_out(1001);
+    let e = references(&big, "tl1", secs(0), secs(1001), None).unwrap_err();
+    assert_eq!(e.code, "NESTED_TOO_LARGE");
+    assert_eq!(e.details["max"], 1_000_000);
+}
