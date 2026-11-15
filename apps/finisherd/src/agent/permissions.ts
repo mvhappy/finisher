@@ -78,6 +78,15 @@ const NO_TOOLS: ReadonlySet<string> = new Set();
 export const CLI_HOME_TOOLS: ReadonlySet<string> = new Set(["Read", "Glob", "Grep", "LS", "Edit", "Write", "MultiEdit", "NotebookEdit", "WebFetch"]);
 /** The managed rule a CLI file tool in the CLI's home is denied under (module docs). */
 export const CLI_HOME_RULE = "cliHome";
+
+/** The rule with its unconfined set in force (`CliHomeRule.protected`); one object per rule, so the guard's inventory cache holds. */
+const withGuard = new WeakMap<CliHomeRule, CliHomeRule>();
+function guarded(rule: CliHomeRule): CliHomeRule {
+  if (rule.unconfined === undefined) return rule;
+  let r = withGuard.get(rule);
+  if (r === undefined) withGuard.set(rule, (r = { ...rule, protected: rule.unconfined }));
+  return r;
+}
 /** The managed rule a shell command asks under while the `agent` profile is not enforced (module docs). */
 export const UNCONFINED_SHELL_RULE = "sandbox.notEnforced";
 /** The input fields that hold a request's text, in order. */
@@ -187,9 +196,9 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
         // An unknown project folder would judge the path against `/` and fail open (review 7D opt2
         // S3): deny instead, since the CLI still resolves against its workspace.
         if (dir === undefined) return { decision: "deny", reason: "cliHome", rule: `${CLI_HOME_RULE}.unresolvable`, layer: "managed", command } satisfies Explained;
-        // Unconfined, the CLI process is not in the OS sandbox: the guard also refuses the deny-read
-        // list, the server-data keys and other sessions (owner 2026-11-15, review 7D opt2 S2).
-        const rule = unconfined ? { ...req.cliHome, roots: [...req.cliHome.roots, ...(req.cliHome.unconfinedRoots ?? [])], credentialDirs: [...req.cliHome.credentialDirs, ...(req.cliHome.unconfinedDirs ?? [])] } : req.cliHome;
+        // Unconfined, the CLI process is not in the OS sandbox: the guard also refuses the profile's
+        // deny-read list (owner 2026-11-15, spec §8.6.4 trade-off 9; `CliHomeRule.unconfined`).
+        const rule = unconfined ? guarded(req.cliHome) : req.cliHome;
         const verdict = cliHomeVerdict(rule, join(dir, "workspace", s.id), req.tool, req.input, d.platform);
         if (verdict !== false) return { decision: "deny", reason: "cliHome", rule: verdict === "home" ? CLI_HOME_RULE : `${CLI_HOME_RULE}.${verdict}`, layer: "managed", command } satisfies Explained;
       }

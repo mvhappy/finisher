@@ -132,3 +132,92 @@ test("within compares whole segments: a child named `..x` is inside", () => {
   expect(within("/b", "/a", "linux")).toBe(false);
   expect(within("C:\\a\\..x", "C:\\a", virtualFs("win32", {}))).toBe(true);
 });
+
+describe("Claude Code's state paths: the union of every OS's, on every OS (PC run at 3963230d)", () => {
+  // Guarding an unused path costs nothing, while missing one lets a file tool read the CLI's logs.
+  const cases = [
+    { platform: "win32" as const, home: "C:\\Users\\u", env: { USERPROFILE: "C:\\Users\\u" }, ws: "C:\\proj\\workspace\\S1" },
+    { platform: "darwin" as const, home: "/Users/u", env: { HOME: "/Users/u" }, ws: "/proj/workspace/S1" },
+    { platform: "linux" as const, home: "/home/u", env: { HOME: "/home/u" }, ws: "/proj/workspace/S1" },
+  ];
+  for (const c of cases) {
+    test(`${c.platform}: every OS's Claude state path is denied`, async () => {
+      const env = virtualFs(c.platform, { [c.ws]: "dir" });
+      const rule = cliHomeRule((await resolveCliHome("claudeCode", c.platform, c.env, async(env)))!, c.ws, c.platform);
+      for (const file_path of [
+        "~/.cache/claude-cli-nodejs/log",
+        "~/.local/state/claude/x",
+        "~/.local/state/claude-cli-nodejs/x",
+        "~/.config/claude-cli-nodejs/x",
+        "~/.local/share/claude-cli-nodejs/x",
+        "~/Library/Caches/claude-cli-nodejs/x",
+        "~/Library/Logs/claude-cli-nodejs/x",
+        "~/Library/Preferences/claude-cli-nodejs/x",
+        "~/Library/Application Support/claude-cli-nodejs/x",
+        "~/AppData/Local/claude-cli-nodejs/Cache/x",
+        "~/AppData/Local/claude-cli-nodejs/Log/x",
+        "~/AppData/Local/claude-cli-nodejs/Data/x",
+        "~/AppData/Roaming/claude-cli-nodejs/Config/x",
+      ]) {
+        expect(cliHomeVerdict(rule, c.ws, "Read", { file_path }, env), `${c.platform} ${file_path}`).not.toBe(false);
+      }
+    });
+  }
+
+  test("linux: XDG_{CACHE,STATE,CONFIG,DATA}_HOME are honoured as env-paths does, the defaults kept", async () => {
+    const ws = "/proj/workspace/S1";
+    const env = virtualFs("linux", { [ws]: "dir" });
+    const xdg = { HOME: "/home/u", XDG_CACHE_HOME: "/x/cache", XDG_STATE_HOME: "/x/state", XDG_CONFIG_HOME: "/x/config", XDG_DATA_HOME: "/x/data" };
+    const rule = cliHomeRule((await resolveCliHome("claudeCode", "linux", xdg, async(env)))!, ws, "linux");
+    for (const file_path of ["/x/cache/claude-cli-nodejs/log", "/x/state/claude/x", "/x/state/claude-cli-nodejs/x", "/x/config/claude-cli-nodejs/x", "/x/data/claude-cli-nodejs/x", "/home/u/.cache/claude-cli-nodejs/log", "/home/u/.local/state/claude/x"]) {
+      expect(cliHomeVerdict(rule, ws, "Read", { file_path }, env), file_path).not.toBe(false);
+    }
+    expect(cliHomeVerdict(rule, ws, "Read", { file_path: "/x/cache/other/x" }, env)).toBe(false);
+  });
+});
+
+describe("the Anthropic stores and credential variables (review 7D opus-r3 B2, S1, S3)", () => {
+  test("win32: the store the CLI's own M() uses ($HOME\\.config\\anthropic, XDG) and the SDK's (%APPDATA%) are guarded", async () => {
+    const ws = "C:\\proj\\workspace\\S1";
+    const env = virtualFs("win32", { [ws]: "dir" });
+    for (const parent of [{ USERPROFILE: "C:\\Users\\u" }, { USERPROFILE: "C:\\Users\\u", APPDATA: "D:\\roam", XDG_CONFIG_HOME: "D:\\xdg" }]) {
+      const h = (await resolveCliHome("claudeCode", "win32", parent, async(env)))!;
+      const rule = cliHomeRule(h, ws, "win32");
+      const stores = ["C:\\Users\\u\\.config\\anthropic", "C:\\Users\\u\\AppData\\Roaming\\Anthropic", ...("APPDATA" in parent ? ["D:\\roam\\Anthropic", "D:\\xdg\\anthropic"] : [])];
+      for (const store of stores) {
+        for (const file_path of [`${store}\\credentials\\work.json`, `${store}\\credentials\\federation\\f.json`]) {
+          expect(cliHomeVerdict(rule, ws, "Read", { file_path }, env), file_path).not.toBe(false);
+        }
+        // Listed for identities too (a hardlink alias of a profile file).
+        expect(h.credentialDirs!.map((d) => d.dir), store).toContain(`${store}\\credentials`);
+      }
+    }
+  });
+
+  test("the files and folder the credential variables name are guarded by path and identity", async () => {
+    const ws = "/proj/workspace/S1";
+    const env = virtualFs("linux", { [ws]: "dir" });
+    const parent = { HOME: "/home/u", ANTHROPIC_IDENTITY_TOKEN_FILE: "/srv/id.token", CLAUDE_SESSION_INGRESS_TOKEN_FILE: " /srv/ingress ", CLAUDE_CODE_HOST_CREDS_FILE: "/srv/host.json", CLAUDE_SECURESTORAGE_CONFIG_DIR: "/srv/secure" };
+    const h = (await resolveCliHome("claudeCode", "linux", parent, async(env)))!;
+    const rule = cliHomeRule(h, ws, "linux");
+    for (const file_path of ["/srv/id.token", "/srv/ingress", "/srv/host.json", "/srv/secure/x"]) {
+      expect(cliHomeVerdict(rule, ws, "Read", { file_path }, env), file_path).not.toBe(false);
+    }
+    expect(cliHomeVerdict(rule, ws, "Read", { file_path: "/srv/other" }, env)).toBe(false);
+    expect(h.credentials).toEqual(expect.arrayContaining(["/srv/id.token", "/srv/ingress", "/srv/host.json"]));
+    expect(h.credentialDirs!.map((d) => d.dir)).toContain("/srv/secure");
+    // A relative one is the CLI's cwd's too: the workspace.
+    const rel = cliHomeRule((await resolveCliHome("claudeCode", "linux", { HOME: "/home/u", CLAUDE_CODE_HOST_CREDS_FILE: "creds.json" }, async(env), "/srv/d"))!, ws, "linux");
+    for (const file_path of ["/srv/d/creds.json", `${ws}/creds.json`, "creds.json"]) expect(cliHomeVerdict(rel, ws, "Read", { file_path }, env), file_path).not.toBe(false);
+  });
+
+  test("the grant: only the store the child resolves, and this OS's state paths", async () => {
+    const vars = { ANTHROPIC_CONFIG_DIR: "/home/u", XDG_CONFIG_HOME: "/x", CLAUDE_CODE_FEDERATION_CACHE_DIR: "/fed" };
+    const linux = (await resolveCliHome("claudeCode", "linux", { HOME: "/home/u", ...vars }, async (p) => p))!;
+    expect(linux.grant).toEqual(["/home/u/.claude", "/home/u/.claude.json", "/home/u/.cache/claude-cli-nodejs", "/home/u/.local/state/claude", "/home/u/.config/anthropic"]);
+    const mac = (await resolveCliHome("claudeCode", "darwin", { HOME: "/Users/u", ...vars }, async (p) => p))!;
+    expect(mac.grant).toEqual(["/Users/u/.claude", "/Users/u/.claude.json", "/Users/u/Library/Caches/claude-cli-nodejs", "/Users/u/Library/Logs/claude-cli-nodejs", "/Users/u/.local/state/claude", "/Users/u/.config/anthropic"]);
+    const codex = (await resolveCliHome("codex", "linux", { HOME: "/home/u", ...vars }, async (p) => p))!;
+    expect(codex.grant).toEqual(["/home/u/.codex"]);
+  });
+});

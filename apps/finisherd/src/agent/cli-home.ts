@@ -9,10 +9,13 @@
 // - **Finisher never touches what is in the home.** `resolveCliHome` takes each root's `realpath`
 //   once per sandbox (one per instance): the grant needs the resolved path, and the `cliHome`
 //   rule compares a tool's resolved target with it. Nothing under a root is opened, read,
-//   listed, written, copied or chmodded (`test/support/cli-home-spy.ts` holds it to that).
-// - **The grant** (`grant`) is the CLI process's alone (`SpawnOptions.cliHome`): the home roots
-//   and Claude Code's state paths under `HOME` (`~/.cache/claude-cli-nodejs`,
-//   `~/.local/state/claude`; 7D Task 19 Step 0).
+//   written, copied or chmodded; the guard `stat`s the fixed-name secret files and lists only the
+//   few credential folders whose secret names it cannot know, for their inodes (`cli-inventory.ts`;
+//   `test/support/cli-home-spy.ts` holds it to that).
+// - **The grant** (`grant`) is the CLI process's alone (`SpawnOptions.cliHome`): the home roots,
+//   Claude Code's state paths on this OS (`~/.cache/claude-cli-nodejs` on Linux,
+//   `~/Library/{Caches,Logs}/claude-cli-nodejs` on macOS, `~/.local/state/claude` on both; 7D Task
+//   19 Step 0) and the Anthropic store the child resolves, `~/.config/anthropic` (owner 2026-11-15).
 // - **Where no grant can be written** (`unconfinable`) the CLI runs without one: the whole
 //   session `direct` on Windows, the CLI process alone `direct` under O5 (`sandbox.ts`):
 //   - Windows (owner question O10): a CLI-only capability means the ACL broker walks the home
@@ -34,5 +37,5 @@ import { setTestHooksProbe } from "./cli-home-core.ts";
 
 setTestHooksProbe(() => testHooks !== undefined);
 
-export { CLI_HOME_ENV, cliEnv, cliHomeHarness, resolveCliHome } from "./cli-home-core.ts";
-export { type CliHome, type CliHomeRule, cliHomeRule, encodeProjectPath, knownHomes, type Unconfinable } from "./cli-home-rule.ts";
+export { CLI_HOME_ENV, cliEnv, cliHomeHarness, ownHome, resolveCliHome, resolveNearest } from "./cli-home-core.ts";
+export { type CliHome, type CliHomeRule, cliHomeRule, encodeProjectPath, knownHomes, type Unconfinable, type UnconfinedGuard } from "./cli-home-rule.ts";

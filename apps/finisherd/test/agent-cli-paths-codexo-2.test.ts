@@ -1,7 +1,7 @@
-// Independent characterizations at 95206a04. Only temp fixtures contain credentials.
-// The gap characterisations are now must-deny regression tests (the guard was hardened for
-// review 7D codexo-2: identity coverage of the credential-store inventory, store normalisation,
-// fail-closed scans). Race cases stay characterisations of the accepted residual.
+// The codex-o re-check's probes (review 7D codexo-2, at 95206a04). Only temp fixtures contain
+// credentials. Each gap it found is now a must-deny regression test (the identity inventory, store
+// normalisation, fail-closed scans); the race cases stay characterisations of the accepted
+// residual (spec §8.6.4 trade-off 8). Names say what each now asserts.
 import { spawnSync } from "node:child_process";
 import { linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,7 +36,7 @@ test.each([
   ".config/anthropic/credentials/federation/0123456789abcdef.json",
   ".codex/.credentials.json", ".codex/config.toml", ".codex/.env", ".codex/mcp-auth.json",
   ".claude.json.tmp.123.abcd",
-])("G1 path-only secret alias: %s", (name) => {
+])("G1 a hardlink alias of %s is denied, and a search over it", (name) => {
   const source = put(join(home, name)); const alias = join(ws, "invoice.txt"); linkSync(source, alias);
   expect(verdict("Read", { file_path: source })).not.toBe(false);
   expect(verdict("Read", { file_path: alias })).not.toBe(false);
@@ -45,7 +45,7 @@ test.each([
   expect(readFileSync(alias, "utf8")).toBe(dummy); rg(ws);
 });
 
-test("G1 overrides omit fixed credentials in default homes", async () => {
+test("G1 overrides keep the default homes' credentials protected", async () => {
   const codex = put(join(home, ".codex", "auth.json"));
   rule = await rules({ CLAUDE_CONFIG_DIR: join(root, "custom-claude"), CODEX_HOME: join(root, "custom-codex") });
   for (const [i, source] of [cred, codex].entries()) {
@@ -55,7 +55,7 @@ test("G1 overrides omit fixed credentials in default homes", async () => {
   }
 });
 
-test.each(["ANTHROPIC_CONFIG_DIR", "XDG_CONFIG_HOME"])("G2 relative new home: %s", async (name) => {
+test.each(["ANTHROPIC_CONFIG_DIR", "XDG_CONFIG_HOME"])("G2 a relative %s store is guarded where the CLI resolves it", async (name) => {
   const relative = "relative-config";
   const suffix = name === "XDG_CONFIG_HOME" ? "anthropic/credentials/default.json" : "credentials/default.json";
   const source = put(join(ws, relative, suffix));
@@ -64,14 +64,14 @@ test.each(["ANTHROPIC_CONFIG_DIR", "XDG_CONFIG_HOME"])("G2 relative new home: %s
   expect(verdict("Grep", { path: ws, pattern: dummy })).not.toBe(false); rg(source);
 });
 
-test.each(["ANTHROPIC_CONFIG_DIR", "XDG_CONFIG_HOME"])("G2 trimmed new home: %s", async (name) => {
+test.each(["ANTHROPIC_CONFIG_DIR", "XDG_CONFIG_HOME"])("G2 a padded %s store is trimmed and guarded", async (name) => {
   const dir = join(root, "named-store");
   const source = put(join(dir, name === "XDG_CONFIG_HOME" ? "anthropic/credentials/default.json" : "credentials/default.json"));
   rule = await rules({ [name]: `  ${dir}  ` });
   expect(verdict("Read", { file_path: source })).not.toBe(false); rg(source);
 });
 
-test.each(["ANTHROPIC_CONFIG_DIR", "XDG_CONFIG_HOME"])("absolute symlinked new home holds: %s", async (name) => {
+test.each(["ANTHROPIC_CONFIG_DIR", "XDG_CONFIG_HOME"])("a linked %s store is guarded by both spellings", async (name) => {
   const dir = join(root, "store"), alias = join(root, "store-link"); mkdirSync(dir); symlinkSync(dir, alias);
   const suffix = name === "XDG_CONFIG_HOME" ? "anthropic/credentials/default.json" : "credentials/default.json";
   const source = put(join(dir, suffix)); rule = await rules({ [name]: alias });
@@ -103,7 +103,8 @@ function scanEnv(entries: number, lastDir = false) {
 }
 test.each([49_999, 50_000, 50_001])("scan budget boundary %i", (n) => {
   const { env } = scanEnv(n);
-  expect(verdict("Grep", { path: ws, pattern: dummy }, env)).toBe(n > 50_000 ? "aliased" : false);
+  // Past the budget the search is refused as one it could not check (review 7D opus-r3 S5).
+  expect(verdict("Grep", { path: ws, pattern: dummy }, env)).toBe(n > 50_000 ? "unscannable" : false);
 });
 test("directory at the bound is visited; one child over the bound denies", () => {
   const { env } = scanEnv(50_000, true), original = env.readdir;
@@ -114,11 +115,11 @@ test("directory at the bound is visited; one child over the bound denies", () =>
     }
     return original(p);
   } };
-  expect(verdict("Grep", { path: ws, pattern: dummy }, wrapped)).toBe("aliased"); expect(visited).toBe(true);
+  expect(verdict("Grep", { path: ws, pattern: dummy }, wrapped)).toBe("unscannable"); expect(visited).toBe(true);
 });
 test("G3 enumeration is bounded: the scan pulls no more than the budget (review 7D codexo-2 N1)", () => {
   const { env, counts } = scanEnv(100_000);
-  expect(verdict("Grep", { path: ws, pattern: dummy }, env)).toBe("aliased");
+  expect(verdict("Grep", { path: ws, pattern: dummy }, env)).toBe("unscannable");
   // The lazy generator yields at most the budget (50,000) + 1, never the full 100,000.
   expect(counts().listed).toBeLessThanOrEqual(50_001);
 });
@@ -133,16 +134,16 @@ test("R1 hardlink created after scan is returned by rg; fresh decision denies", 
   linkSync(cred, join(ws, "created-after-scan")); rg(ws);
   expect(verdict("Grep", { path: ws, pattern: dummy })).toBe("aliased");
 });
-test("R1 a link planted during the inventory snapshot is caught by the re-stat, and a fresh decision denies", () => {
+test("R1 a link planted while the inventory is taken escapes that decision; the next one denies", () => {
   const native = hostEnv(); let planted = false;
   const env = { ...native, fileId(p: string) {
     const id = native.fileId(p);
     if (p === cred && !planted) { planted = true; linkSync(cred, join(ws, "late")); }
     return id;
   } };
-  // The credential-dir walk re-stats the credential after the plant (nlink > 1), so the inventory
-  // then holds its identity and the search scan finds the alias. A fresh decision denies too.
-  expect(verdict("Grep", { path: ws, pattern: dummy }, env)).not.toBe(false); rg(ws);
+  // The credential is `stat`ed once, before the plant: that decision misses it (the race of spec
+  // §8.6.4 trade-off 8). The next one re-checks the inventory's stamps and denies.
+  expect(verdict("Grep", { path: ws, pattern: dummy }, env)).toBe(false); rg(ws);
   expect(verdict("Grep", { path: ws, pattern: dummy })).toBe("aliased");
 });
 test("R1 alias added to an already enumerated directory escapes both scans", () => {
@@ -158,7 +159,7 @@ test("R1 alias added to an already enumerated directory escapes both scans", () 
 });
 
 
-test("G4 explicit federation cache outside new home is not guarded", async () => {
+test("G4 the explicit federation cache is guarded, by path and identity", async () => {
   const cache = join(root, "federation-cache");
   const source = put(join(cache, "0123456789abcdef.json"));
   rule = await rules({ CLAUDE_CODE_FEDERATION_CACHE_DIR: cache });
@@ -168,16 +169,16 @@ test("G4 explicit federation cache outside new home is not guarded", async () =>
   expect(verdict("Read", { file_path: alias })).not.toBe(false);
 });
 
-test("scan readdir failure is fail-open, even with a known linked identity", () => {
+test("a search root whose listing fails is denied", () => {
   linkSync(cred, join(ws, "alias"));
   const native = hostEnv();
   const env = { ...native, readdir(p: string) { return p === ws ? null : native.readdir(p); } };
-  expect(verdict("Grep", { path: ws, pattern: dummy }, env)).not.toBe(false); rg(ws);
+  expect(verdict("Grep", { path: ws, pattern: dummy }, env)).toBe("unscannable"); rg(ws);
   expect(verdict("Grep", { path: ws, pattern: dummy })).toBe("aliased");
 });
 
 
-test.each(["ANTHROPIC_CONFIG_DIR", "XDG_CONFIG_HOME"])("G2 override removes the actual child default store: %s", async (name) => {
+test.each(["ANTHROPIC_CONFIG_DIR", "XDG_CONFIG_HOME"])("G2 a %s override keeps the child's default store guarded", async (name) => {
   const parent = { HOME: home, [name]: join(root, "parent-config") };
   const actualChild = { ...childEnv({}, parent, "linux"), ...cliEnv("claudeCode", "linux", parent) };
   expect(actualChild).not.toHaveProperty(name);

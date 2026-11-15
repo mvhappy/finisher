@@ -25,8 +25,8 @@ export declare function sandboxSessionGitConfig(): string;
  * dropped (plan 7C Task 11; Task 10 review B1).
  */
 export declare function sandboxToolchainBase(): string[];
-/** The `agent` profile's sensitive-home deny-read list for `home` on `os` ("linux"/"macos"/"windows"), absolute paths (owner 2026-11-15). */
-export declare function sandboxSensitiveHome(os: string, home: string): string[];
+/** The `agent` profile's deny-read list for a session input on `os` ("linux"/"macos"/"windows", or Node's "darwin"/"win32"), before a CLI's own home is lifted; throws for any other OS (owner 2026-11-15). */
+export declare function sandboxAgentDenyRead(os: string, input: AgentInput): string[];
 
 /** `null` when `fin-sandbox` builds an `agent` policy from `input`, else why not. Plan 7C Task 11. */
 export declare function sandboxAgentCheck(input: AgentInput): string | null;

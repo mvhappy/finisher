@@ -1,0 +1,39 @@
+// What an unconfined session's CLI file tools are refused besides the CLI homes (owner decision
+// 2026-11-15, spec §8.6.4 trade-off 9; `CliHomeRule.unconfined`). Built at the sandbox's open.
+//
+// - **One source:** the `agent` profile's own deny-read list for this session's input
+//   (`sandboxAgentDenyRead`, `fin_sandbox::profile::agent_deny_read`; the Rust drift test
+//   `the_guards_deny_list_is_the_policys_on_every_os` holds the policy to it): server data, the
+//   OS's sensitive home paths, Claude Code's project files. Not the profile itself: its reads are an
+//   allow-list, and what that leaves out (other projects, personal files, a credential file not on
+//   the list) stays readable while unconfined (spec §8.6.4, the residuals).
+// - **Both spellings** (review 7D opus-r3 B1): the list for the profile's home and for the home the
+//   CLI process is given, each entry as written and resolved by its nearest existing ancestor
+//   (`realpath` only), so a linked `HOME`, a linked `~/.ssh` or linked server data is refused by its
+//   real path too.
+// - **The session's own folders** stay usable (review 7D opus-r3 S2): `settings/`, `tmp/`
+//   (`CLAUDE_CODE_TMPDIR`), `provider/` and `git/` to read, `tmp/` and `provider/` to write, as the
+//   profile has them; `credential.json` stays refused.
+// - Entries a CLI home's own rule already covers (`~/.claude`, `~/.claude.json`, `~/.codex`) are
+//   left to it, with its exceptions. `<server-data>/auth/` is listed for its keys' inodes.
+import { join } from "node:path";
+import type { AgentInput } from "@finisher/core-types";
+import { sandboxAgentDenyRead } from "@finisher/fin-node";
+import { type CliHome, resolveNearest, type UnconfinedGuard } from "./cli-home.ts";
+import { hostEnv, within } from "./cli-paths.ts";
+
+/** The session's own folders the `agent` profile lets it read and write (`agent.rs` `SESSION_READ`). */
+const SESSION_READ = ["settings", "tmp", "provider", "git"] as const;
+const SESSION_WRITE = ["tmp", "provider"] as const;
+
+export async function unconfinedGuard(input: AgentInput, os: string, home: CliHome, platform: NodeJS.Platform, denyRead: typeof sandboxAgentDenyRead = sandboxAgentDenyRead): Promise<UnconfinedGuard> {
+  const env = hostEnv(platform);
+  const both = async (paths: readonly string[]) => [...new Set([...paths, ...(await Promise.all(paths.map((p) => resolveNearest(p, undefined, platform))))])];
+  const inputs = home.home === input.home ? [input] : [input, { ...input, home: home.home }];
+  const listed = await both([...new Set(inputs.flatMap((i) => denyRead(os, i)))]);
+  const cliOwn = [...home.guarded, ...home.prefixes];
+  const roots = listed.filter((r) => !cliOwn.some((c) => within(r, c, env)));
+  const own = (names: readonly string[]) => both(names.map((n) => join(input.sessionDir, n)));
+  const auth = await both([join(input.serverData, "auth")]);
+  return { roots, read: await own(SESSION_READ), write: await own(SESSION_WRITE), dirs: auth.map((dir) => ({ dir, depth: 1 })) };
+}

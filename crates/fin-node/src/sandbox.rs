@@ -42,20 +42,30 @@ pub fn sandbox_toolchain_base() -> Vec<String> {
     list
 }
 
-/// The sandbox `agent` profile's sensitive-home deny-read list for `home` on `os` (`"linux"`,
-/// `"macos"`, `"windows"`), as absolute paths. Finisher's guard reads exactly what the profile
-/// enforces (owner 2026-11-15; `apps/finisherd/src/agent/cli-paths.ts`), so the two cannot drift.
+/// The `agent` profile's deny-read list for the session input `input` (`AgentInput` JSON) on
+/// `os` (`"linux"`, `"macos"`, `"windows"`; Node's `"darwin"`/`"win32"` too), before a CLI
+/// process's own home is lifted (`fin_sandbox::profile::agent_deny_read`). Finisher's guard
+/// refuses exactly this list while a session is unconfined (owner decision 2026-11-15), so the
+/// two cannot drift. An unknown OS or an input that does not parse is refused.
 #[napi]
-pub fn sandbox_sensitive_home(os: String, home: String) -> Vec<String> {
+pub fn sandbox_agent_deny_read(os: String, input: String) -> Result<Vec<String>> {
     let os = match os.as_str() {
+        "linux" => fin_sandbox::Os::Linux,
         "macos" | "darwin" => fin_sandbox::Os::Macos,
         "windows" | "win32" => fin_sandbox::Os::Windows,
-        _ => fin_sandbox::Os::Linux,
+        other => {
+            return Err(Error::new(
+                Status::InvalidArg,
+                format!("no sandbox profile for the OS {other:?}"),
+            ));
+        }
     };
-    fin_sandbox::profile::sensitive_home(os, std::path::Path::new(&home))
+    let input: fin_sandbox::AgentInput = serde_json::from_str(&input)
+        .map_err(|e| Error::new(Status::InvalidArg, format!("not an agent input: {e}")))?;
+    Ok(fin_sandbox::profile::agent_deny_read(os, &input)
         .into_iter()
         .map(|p| p.to_string_lossy().into_owned())
-        .collect()
+        .collect())
 }
 
 /// Checks an `agent` profile input (`AgentInput` JSON) the way the launcher will: `null` when

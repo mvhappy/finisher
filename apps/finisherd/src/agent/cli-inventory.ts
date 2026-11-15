@@ -1,0 +1,165 @@
+// The `cliHome` guard's identity inventory (spec §7.4 point 3a; reviews 7D codex-o S1, codexo-2
+// G1/S4/N1, opus-r3 S5): the inodes of the credential files a hardlink alias could share, and
+// the bounded search scan that looks for such an alias. fin-node-free, like `cli-paths.ts`.
+//
+// - **Which files** (`CliHomeRule.credentials`, `.credentialDirs`): secrets only. The fixed-name
+//   ones are `stat`ed; only folders whose secret names cannot be known are listed (HOME's
+//   `.claude.json*`, the Anthropic `credentials/`, the federation cache, the secure-storage folder;
+//   while unconfined `<server-data>/auth/`). A file counts when it is regular and `nlink > 1`: a
+//   file with one link has no alias.
+// - **Incomplete**: a listed folder that exists but cannot be read, a walk past `SCAN_BUDGET`, or a
+//   `stat` failing other than "not there" (`EACCES`) leaves the inventory incomplete for that
+//   folder's device (`*` when the device is unknown either). Then any `nlink > 1` regular file on
+//   that device is refused (`incomplete`, with its own deny message): fail closed, but a hardlinked
+//   `node_modules` on another device stays readable, and the case needs an unreadable credential
+//   folder of the user's own.
+// - **Cached** per rule and file system, and checked before each use by re-`stat`ing what it was
+//   built from (each listed folder's identity and mtime, each counted file's identity and link
+//   count; a missing one as missing): a new file or link there rebuilds it. A link made between that
+//   check and the CLI's open is the race of spec §8.6.4 trade-off 8.
+// - **Scan**: a search runs it only when the path check allows the search (review 7D opus-r3 S4),
+//   and only while some identity is protected or the inventory is incomplete.
+import type { CliHomeRule, ScanDir } from "./cli-home-rule.ts";
+import type { PathEnv } from "./cli-paths.ts";
+
+/** The most entries an inventory walk or a search scan reads before failing closed (review 7D codexo-2 N1). */
+export const SCAN_BUDGET = 50_000;
+
+/** A file's identity (`PathEnv.fileId`). */
+export interface FileId {
+  readonly key: string;
+  readonly dev: string;
+  readonly nlink: number;
+  readonly isFile: boolean;
+  /** Identity, link count and mtime: what changes when the file or folder does. */
+  readonly stamp: string;
+}
+
+export interface Inventory {
+  /** The protected identities (`dev:ino`). */
+  readonly ids: ReadonlySet<string>;
+  /** The devices of folders that could not be read in full (`*`: one whose device is unknown too). */
+  readonly unknown: ReadonlySet<string>;
+}
+
+/** Why an identity check refuses, or false. */
+export type AliasVerdict = false | "aliased" | "incomplete" | "unscannable";
+
+/** `fileId`, with a failure other than "not there" as `"error"` (review 7D opus-r3 nit: `EACCES`). */
+export function idOf(env: PathEnv, p: string): FileId | null | "error" {
+  try {
+    return env.fileId(p);
+  } catch {
+    return "error";
+  }
+}
+
+interface Entry {
+  readonly inv: Inventory;
+  /** Each path the inventory read and what it saw (`stamp`, or `-` for nothing there). */
+  readonly seen: ReadonlyMap<string, string>;
+}
+
+const cache = new WeakMap<PathEnv, WeakMap<CliHomeRule, Entry>>();
+
+const stampOf = (env: PathEnv, p: string): string => {
+  const id = idOf(env, p);
+  return id === null ? "-" : id === "error" ? "!" : id.stamp;
+};
+
+function build(rule: CliHomeRule, env: PathEnv): Entry {
+  const ids = new Set<string>();
+  const unknown = new Set<string>();
+  const seen = new Map<string, string>();
+  const count = (p: string) => {
+    const id = idOf(env, p);
+    if (id === "error") {
+      unknown.add("*");
+      seen.set(p, "!");
+      return;
+    }
+    seen.set(p, id === null ? "-" : id.stamp);
+    if (id !== null && id.isFile && id.nlink > 1) ids.add(id.key);
+  };
+  for (const f of rule.credentials) count(f);
+  const budget = { n: SCAN_BUDGET };
+  const walk = (dir: string, depth: number, prefix: string | undefined): void => {
+    const self = idOf(env, dir);
+    seen.set(dir, self === null ? "-" : self === "error" ? "!" : self.stamp);
+    if (self === null || (self !== "error" && self.isFile)) return;
+    if (self === "error") {
+      unknown.add("*");
+      return;
+    }
+    const entries = env.readdir(dir);
+    if (entries === null) {
+      unknown.add(self.dev);
+      return;
+    }
+    for (const e of entries) {
+      if (budget.n-- <= 0) {
+        unknown.add(self.dev);
+        return;
+      }
+      if (prefix !== undefined && !e.name.startsWith(prefix)) continue;
+      if (e.isSymbolicLink) continue;
+      const child = env.path.join(dir, e.name);
+      if (e.isDir) {
+        if (depth > 1) walk(child, depth - 1, undefined);
+      } else count(child);
+    }
+  };
+  const dirs: readonly ScanDir[] = [...rule.credentialDirs, ...(rule.protected?.dirs ?? [])];
+  for (const d of dirs) walk(d.dir, d.depth, d.prefix);
+  return { inv: { ids, unknown }, seen };
+}
+
+/** The rule's inventory on `env`: cached, rebuilt when anything it was built from changed. */
+export function inventory(rule: CliHomeRule, env: PathEnv): Inventory {
+  let byRule = cache.get(env);
+  if (byRule === undefined) cache.set(env, (byRule = new WeakMap()));
+  const hit = byRule.get(rule);
+  if (hit !== undefined && [...hit.seen].every(([p, s]) => s !== "!" && stampOf(env, p) === s)) return hit.inv;
+  const fresh = build(rule, env);
+  byRule.set(rule, fresh);
+  return fresh.inv;
+}
+
+/** Whether the inventory protects anything at all (else no target needs a `stat`). */
+export const guards = (inv: Inventory): boolean => inv.ids.size !== 0 || inv.unknown.size !== 0;
+
+/** Why a file with this identity is refused: it shares a protected inode, or may (the inventory incomplete on its device). */
+function judgeId(inv: Inventory, id: FileId | null | "error"): AliasVerdict {
+  if (id === null) return false;
+  if (id === "error") return "incomplete";
+  if (!id.isFile || id.nlink < 2) return false;
+  if (inv.ids.has(id.key)) return "aliased";
+  return inv.unknown.has("*") || inv.unknown.has(id.dev) ? "incomplete" : false;
+}
+
+/** A target that is a hardlink alias of a protected file (or may be one). */
+export function aliasOf(inv: Inventory, env: PathEnv, p: string): AliasVerdict {
+  return guards(inv) ? judgeId(inv, idOf(env, p)) : false;
+}
+
+/**
+ * A bounded walk of a search's `root` (links not followed, as `rg --hidden` walks): the first
+ * alias it finds, or `unscannable` for a folder it cannot read or a walk past the budget (fail
+ * closed, review 7D codexo-2 S4).
+ */
+export function scanForAlias(root: string, inv: Inventory, env: PathEnv, budget: { n: number } = { n: SCAN_BUDGET }): AliasVerdict {
+  const entries = env.readdir(root);
+  if (entries === null) {
+    const id = idOf(env, root);
+    // A regular file: judged by identity. A folder (or an unknowable kind) it cannot list: refused.
+    return id !== null && id !== "error" && id.isFile ? judgeId(inv, id) : "unscannable";
+  }
+  for (const e of entries) {
+    if (budget.n-- <= 0) return "unscannable";
+    if (e.isSymbolicLink) continue;
+    const child = env.path.join(root, e.name);
+    const v = e.isDir ? scanForAlias(child, inv, env, budget) : judgeId(inv, idOf(env, child));
+    if (v !== false) return v;
+  }
+  return false;
+}

@@ -1,0 +1,118 @@
+// The guard's identity inventory (`cli-inventory.ts`; review 7D opus-r3 S4, S5, S6 and nits): which
+// files count, what an incomplete inventory refuses, the cache, and that a search is judged by
+// path before anything under it is listed. Real files under a temp root; listing and `stat`
+// failures are injected through `PathEnv`. fin-node-free.
+import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterEach, beforeEach, expect, test } from "vitest";
+import { resolveCliHome } from "../src/agent/cli-home-core.ts";
+import { type CliHomeRule, cliHomeRule } from "../src/agent/cli-home-rule.ts";
+import { cliHomeVerdict, hostEnv, type PathEnv } from "../src/agent/cli-paths.ts";
+
+const HOST = process.platform;
+const homeVar = (home: string): NodeJS.ProcessEnv => (HOST === "win32" ? { USERPROFILE: home } : { HOME: home });
+let root: string, home: string, ws: string, cred: string, rule: CliHomeRule;
+const put = (p: string, v = "x") => (mkdirSync(dirname(p), { recursive: true }), writeFileSync(p, v), p);
+
+beforeEach(async () => {
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), "agent-cli-inventory-")));
+  home = join(root, "home");
+  ws = join(root, "P", "workspace", "S1");
+  mkdirSync(ws, { recursive: true });
+  cred = put(join(home, ".claude", ".credentials.json"));
+  rule = cliHomeRule((await resolveCliHome("claudeCode", HOST, homeVar(home)))!, ws, HOST);
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+/** This host's file system, recording each listing; `fail` lists nothing (as an unreadable folder). */
+function listing(over: Partial<PathEnv> = {}, fail: (p: string) => boolean = () => false) {
+  const native = hostEnv();
+  const listed: string[] = [];
+  const env: PathEnv = { ...native, ...over, readdir: (p) => (listed.push(p), fail(p) ? null : native.readdir(p)) };
+  return { env, listed };
+}
+const under = (p: string, dir: string) => p === dir || p.startsWith(dir + (HOST === "win32" ? "\\" : "/"));
+
+test("only secrets count: a hardlinked settings.json or CLAUDE.md neither denies nor makes a search scan (S5)", () => {
+  const outside = join(root, "dotfiles");
+  mkdirSync(outside);
+  for (const f of ["settings.json", "CLAUDE.md"]) linkSync(put(join(home, ".claude", f)), join(outside, `${f}.link`));
+  for (let i = 0; i < 3; i++) put(join(ws, `f${i}.txt`));
+  const { env, listed } = listing();
+  expect(cliHomeVerdict(rule, ws, "Grep", { pattern: "x", path: ws }, env)).toBe(false);
+  expect(listed.some((p) => under(p, ws)), "the search root was listed").toBe(false);
+  // Their aliases are guarded by path only (spec §8.6.4, a residual).
+  expect(cliHomeVerdict(rule, ws, "Read", { file_path: join(outside, "settings.json.link") }, env)).toBe(false);
+  // The inventory never lists Claude's or Codex's own folders: their secrets have fixed names.
+  expect(listed.some((p) => under(p, join(home, ".claude")) || under(p, join(home, ".codex")))).toBe(false);
+});
+
+test("the inventory lists only its credential folders (S4: the spy's listing allowance)", () => {
+  linkSync(cred, join(root, "outside-alias"));
+  put(join(home, ".config", "anthropic", "credentials", "federation", "f.json"));
+  const { env, listed } = listing();
+  cliHomeVerdict(rule, ws, "Read", { file_path: join(ws, "a.txt") }, env);
+  const allowed = rule.credentialDirs.map((d) => d.dir);
+  expect(listed.length).toBeGreaterThan(0);
+  for (const p of listed) expect(allowed.some((d) => under(p, d)), p).toBe(true);
+});
+
+test("a search inside the home is refused before anything under it is listed (S4)", () => {
+  linkSync(cred, join(root, "outside-alias"));
+  put(join(home, ".claude", "projects", "other", "t.jsonl"));
+  const { env, listed } = listing();
+  expect(cliHomeVerdict(rule, ws, "Grep", { pattern: "x", path: join(home, ".claude", "projects") }, env)).toBe("home");
+  expect(cliHomeVerdict(rule, ws, "Glob", { pattern: "**", path: join(home, ".claude") }, env)).toBe("home");
+  expect(listed.filter((p) => under(p, join(home, ".claude")))).toEqual([]);
+});
+
+test("an incomplete inventory refuses nlink > 1 files on that folder's device, with its own verdict (S5, S6)", () => {
+  const credentials = join(home, ".config", "anthropic", "credentials");
+  put(join(credentials, "work.json"));
+  // A pnpm-style store: the workspace's file shares its inode with one outside.
+  const pkg = put(join(ws, "node_modules", ".pnpm", "x", "index.js"));
+  linkSync(pkg, join(root, "store-index.js"));
+  put(join(ws, "plain.txt"));
+  const { env } = listing({}, (p) => p === credentials);
+  expect(cliHomeVerdict(rule, ws, "Read", { file_path: pkg }, env)).toBe("incomplete");
+  expect(cliHomeVerdict(rule, ws, "Grep", { pattern: "x", path: ws }, env)).toBe("incomplete");
+  // One link only: no alias possible.
+  expect(cliHomeVerdict(rule, ws, "Read", { file_path: join(ws, "plain.txt") }, env)).toBe(false);
+  // The same file on another device: no credential folder there was left unread.
+  const native = hostEnv();
+  const elsewhere: PathEnv = { ...env, fileId: (p) => {
+    const id = native.fileId(p);
+    return id !== null && p === pkg ? { ...id, dev: "other", key: `other:${id.key}` } : id;
+  } };
+  expect(cliHomeVerdict(rule, ws, "Read", { file_path: pkg }, elsewhere)).toBe(false);
+  // Readable again: complete, and the hardlinked package is no secret.
+  expect(cliHomeVerdict(rule, ws, "Read", { file_path: pkg }, listing().env)).toBe(false);
+});
+
+test("a stat that fails other than 'not there' (EACCES) leaves the inventory incomplete (nit)", () => {
+  const pkg = put(join(ws, "linked.txt"));
+  linkSync(pkg, join(root, "other-link"));
+  const native = hostEnv();
+  const env: PathEnv = { ...native, fileId: (p) => {
+    if (p === cred) throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+    return native.fileId(p);
+  } };
+  expect(cliHomeVerdict(rule, ws, "Read", { file_path: pkg }, env)).toBe("incomplete");
+  expect(cliHomeVerdict(rule, ws, "Read", { file_path: pkg })).toBe(false);
+});
+
+test("the inventory is cached, and rebuilt when a credential folder or file changes (S5)", () => {
+  const credentials = join(home, ".config", "anthropic", "credentials");
+  put(join(credentials, "work.json"));
+  const { env, listed } = listing();
+  for (let i = 0; i < 3; i++) expect(cliHomeVerdict(rule, ws, "Read", { file_path: join(ws, "a.txt") }, env)).toBe(false);
+  expect(listed.filter((p) => p === credentials)).toHaveLength(1);
+  // A new profile file, linked into the workspace: the folder's stamp changed, so it is rebuilt.
+  const fresh = put(join(credentials, "new.json"));
+  linkSync(fresh, join(ws, "a.txt"));
+  expect(cliHomeVerdict(rule, ws, "Read", { file_path: join(ws, "a.txt") }, env)).toBe("aliased");
+  // A fixed-name secret that gains a link: its own stamp changed.
+  linkSync(cred, join(ws, "b.txt"));
+  expect(cliHomeVerdict(rule, ws, "Read", { file_path: join(ws, "b.txt") }, env)).toBe("aliased");
+});

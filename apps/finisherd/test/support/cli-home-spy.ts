@@ -4,7 +4,8 @@
 // can show that finisherd never opens, reads, writes, copies, lists (`readdir`), chmods or
 // removes anything under the CLI's home: only the CLI does. A `stat`/`lstat`/`realpath` of the
 // home root (resolved once per sandbox) or of a tool call's target (the `cliHome` rule) is
-// allowed; every other call naming a path under the home is a finding. A path is recorded as a
+// allowed, and a listing only inside the credential folders the guard names for their inodes
+// (`listable`, review 7D opus-r3 S4); every other call naming a path under the home is a finding. A path is recorded as a
 // string, a `URL` or a `Buffer`, a relative one resolved against the cwd; a spawn's `cwd`, its
 // program and its arguments are recorded too (a process started inside the home, or handed a
 // path in it).
@@ -23,11 +24,10 @@ export interface Touch {
   readonly path: string;
 }
 
-/** Calls that only inspect a path's metadata, resolve it, or enumerate a directory: what the `cliHome` rule may make. */
-// Directory enumeration (`readdir`, `opendir`) is metadata, never a content read: the guard
-// enumerates the small credential directories to find a hardlink alias by inode (review 7D
-// codexo-2 G1). Finisher still never opens, reads, writes, copies, chmods or removes a file there.
-const INSPECT = new Set(["stat", "statSync", "lstat", "lstatSync", "realpath", "realpathSync", "native", "readlink", "readlinkSync", "readdir", "readdirSync", "opendir", "opendirSync"]);
+/** Calls that only inspect a path's metadata or resolve it: what the `cliHome` rule may make anywhere. */
+const INSPECT = new Set(["stat", "statSync", "lstat", "lstatSync", "realpath", "realpathSync", "native", "readlink", "readlinkSync"]);
+/** Directory listings: allowed only inside a `listable` folder (the guard's credential folders, `cli-inventory.ts`). */
+const LIST = new Set(["readdir", "readdirSync", "opendir", "opendirSync"]);
 
 export interface CliHomeSpy {
   readonly touched: Touch[];
@@ -100,8 +100,8 @@ const inside = (p: string, root: string) => p === root || p.startsWith(root.ends
 /**
  * The calls among `touched` that the CLI-home rule forbids (spec §8.6.1): any call but an
  * inspection (`stat`, `lstat`, `realpath`) naming a path in one of `roots` (each given as
- * written and as resolved), and any process started there.
+ * written and as resolved), a listing outside every `listable` folder, and any process started there.
  */
-export function forbiddenTouches(roots: readonly string[], touched: readonly Touch[]): Touch[] {
-  return touched.filter((t) => roots.some((r) => inside(t.path, r)) && !INSPECT.has(t.fn));
+export function forbiddenTouches(roots: readonly string[], touched: readonly Touch[], listable: readonly string[] = []): Touch[] {
+  return touched.filter((t) => roots.some((r) => inside(t.path, r)) && !INSPECT.has(t.fn) && !(LIST.has(t.fn) && listable.some((l) => inside(t.path, l))));
 }

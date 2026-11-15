@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { pathForPlatform as pathOf } from "./platform-path.ts";
 import type { Harness } from "@finisher/contracts";
 import { finError } from "../errors.ts";
-import { anthropicGrantDirs, type CliHome, credentialScanDirs, knownHomes, protectedFiles, type Unconfinable } from "./cli-home-rule.ts";
+import { anthropicGrantDirs, type CliHome, credentialScanDirs, knownHomes, protectedFiles, STORE_VARS, type Unconfinable } from "./cli-home-rule.ts";
 
 // Whether this is a test-hooks build: `cli-home.ts` sets it from fin-node, so the guard modules
 // and their tests load without fin-node (review 7D-4: the Windows PC run).
@@ -35,7 +35,7 @@ export function cliHomeHarness(harness: Harness, parent: NodeJS.ProcessEnv = pro
 
 
 /** `finisherd`'s own home directory (`HOME`, Windows `USERPROFILE`, else the OS's). */
-function ownHome(platform: NodeJS.Platform, parent: NodeJS.ProcessEnv): string {
+export function ownHome(platform: NodeJS.Platform, parent: NodeJS.ProcessEnv): string {
   const h = platform === "win32" ? (parent.USERPROFILE ?? parent.HOME) : parent.HOME;
   return h !== undefined && h !== "" ? h : homedir();
 }
@@ -63,7 +63,7 @@ export function cliEnv(harness: Harness, platform: NodeJS.Platform = process.pla
  * past it as written (a grant through a link is refused by Landlock, `ELOOP`; review 7D-1 S6).
  * Only `realpath` is called, on `p` and its ancestors.
  */
-async function resolveNearest(p: string, realpath: (p: string) => Promise<string>, platform: NodeJS.Platform): Promise<string> {
+export async function resolveNearest(p: string, realpath: (p: string) => Promise<string> = fsRealpath, platform: NodeJS.Platform = process.platform): Promise<string> {
   const { dirname, join } = pathOf(platform);
   const rest: string[] = [];
   let cur = p;
@@ -103,7 +103,14 @@ export async function resolveCliHome(
   const dir = set ?? join(home, harness === "codex" ? ".codex" : harness === "claudeCode" ? ".claude" : ".fake");
   const roots = harness === "claudeCode" && set === undefined ? [dir, join(home, ".claude.json")] : [dir];
   const real = await Promise.all(roots.map((r) => resolveNearest(r, realpath, platform)));
-  const stateAt = harness === "claudeCode" && platform !== "win32" ? [join(home, ".cache", "claude-cli-nodejs"), join(home, ".local", "state", "claude")] : [];
+  // The state paths the CLI writes on this OS (review 7D opus-r3 nit: macOS has its own env-paths
+  // folders, not Linux's `~/.cache`); its own `~/.local/state/claude` on both.
+  const stateAt =
+    harness !== "claudeCode" || platform === "win32"
+      ? []
+      : platform === "darwin"
+        ? [join(home, "Library", "Caches", "claude-cli-nodejs"), join(home, "Library", "Logs", "claude-cli-nodejs"), join(home, ".local", "state", "claude")]
+        : [join(home, ".cache", "claude-cli-nodejs"), join(home, ".local", "state", "claude")];
   const state = await Promise.all(stateAt.map((p) => resolveNearest(p, realpath, platform)));
   // TODO(owner O5): Claude Code on `~/.claude.json` off Windows runs its CLI process `direct`.
   // TODO(owner O10): Windows grants no CLI home (the whole session `direct`).
@@ -117,9 +124,9 @@ export async function resolveCliHome(
   // `stat` follows symlinks, so resolving here only adds a touch under the home during detection).
   const creds = protectedFiles(home, platform, parent, cwd);
   const credDirs = credentialScanDirs(home, platform, parent, cwd);
-  // The Anthropic store(s) granted to the CLI process under the launcher (owner 2026-11-15, for
-  // Console and federation sign-ins); the agent's file tools stay refused by the guard.
-  const anthropicAt = harness === "claudeCode" ? anthropicGrantDirs(home, platform, parent, cwd) : [];
+  // The Anthropic store the child resolves, granted to the CLI process under the launcher (owner
+  // 2026-11-15, review 7D opus-r3 S1); the agent's file tools stay refused by the guard.
+  const anthropicAt = harness === "claudeCode" ? anthropicGrantDirs(home, platform) : [];
   const anthropic = await Promise.all(anthropicAt.map((a: string) => resolveNearest(a, realpath, platform)));
   return {
     harness,
@@ -142,7 +149,6 @@ export async function resolveCliHome(
  * G2): the CLI would take each inside its own cwd, the workspace, so `cliHomeRule` re-resolves
  * them there. Trimmed, as the CLI reads them (bundle `M`).
  */
-const STORE_VARS = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "ANTHROPIC_CONFIG_DIR", "XDG_CONFIG_HOME", "CLAUDE_CODE_FEDERATION_CACHE_DIR", "APPDATA", "LOCALAPPDATA"] as const;
 function relativeEnv(platform: NodeJS.Platform, parent: NodeJS.ProcessEnv): Record<string, string> {
   const out: Record<string, string> = {};
   for (const k of STORE_VARS) {

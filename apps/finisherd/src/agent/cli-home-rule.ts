@@ -31,22 +31,63 @@ export interface CliHome {
   /** Credential/state files whose inode the guard protects too (`protectedFiles`), resolved. */
   readonly credentials?: readonly string[];
   /** Small credential directories the guard enumerates for alias identities (`credentialScanDirs`). */
-  readonly credentialDirs?: readonly { readonly dir: string; readonly depth: number; readonly prefix?: string }[];
+  readonly credentialDirs?: readonly ScanDir[];
   /** The store variables set to a relative path (the CLI takes each inside the workspace; `cliHomeRule` re-resolves them there). */
   readonly relativeEnv?: Readonly<Record<string, string>>;
   /** Set where the session runs `direct` instead of granting the home (module docs). */
   readonly unconfinable?: Unconfinable;
 }
 
+/** A directory the guard lists for credential identities: every regular file in it (to `depth`; only names starting with `prefix`) is a secret. */
+export interface ScanDir {
+  readonly dir: string;
+  readonly depth: number;
+  readonly prefix?: string;
+}
+
 /**
- * Every directory that holds a CLI's credentials, **defaults always included** (review 7D
- * codexo-2 G1/G2/G4): Claude Code's config dir and `~/.config/anthropic` (and `$XDG_CONFIG_HOME/
- * anthropic`, `%APPDATA%\\Anthropic`), the Anthropic federation cache (default under each store,
- * and `CLAUDE_CODE_FEDERATION_CACHE_DIR`), Codex's home, and the per-OS state dirs; plus the dirs
- * the configured variables name, each trimmed and (when relative) resolved against `cwd`
- * (bundle `M`). `~/.claude.json` and its `.tmp.<pid>.<hex>` staging files are guarded by name
- * prefix (`prefixes`). The child's own environment drops these variables, so it falls back to the
- * defaults — which is why the defaults are always guarded.
+ * The Anthropic sign-in stores, **the union of every OS's** (review 7D opus-r3 B2, PC run at
+ * 3963230d): 2.1.321's own `M()` has no Windows branch — `ANTHROPIC_CONFIG_DIR`, else
+ * `$XDG_CONFIG_HOME/anthropic`, else `$HOME/.config/anthropic`, and `cliEnv` sets `HOME` to
+ * `USERPROFILE` there — while the SDK's resolver uses `%APPDATA%\Anthropic` (default
+ * `~/AppData/Roaming/Anthropic`). Guarding a store an OS does not use costs nothing.
+ */
+function anthropicStores(home: string, platform: NodeJS.Platform, parent: NodeJS.ProcessEnv, cwd: string): string[] {
+  const { join } = pathOf(platform);
+  const out = new Set<string>([join(home, ".config", "anthropic"), join(home, "AppData", "Roaming", "Anthropic")]);
+  const xdg = configured(parent.XDG_CONFIG_HOME, platform, cwd);
+  if (xdg !== undefined) out.add(join(xdg, "anthropic"));
+  const appData = configured(parent.APPDATA, platform, cwd);
+  if (appData !== undefined) out.add(join(appData, "Anthropic"));
+  const set = configured(parent.ANTHROPIC_CONFIG_DIR, platform, cwd);
+  if (set !== undefined) out.add(set);
+  return [...out];
+}
+
+/**
+ * Credential files a variable of finisherd's environment names (review 7D opus-r3 S3, from
+ * 2.1.321's auth-variable list): guarded as `ANTHROPIC_CONFIG_DIR` is, by path and identity. A file
+ * an Anthropic profile config points at (`authentication.credentials_path`, `identity_token.path`)
+ * is not: Finisher never reads those configs (spec §8.6.4, a residual).
+ */
+const CREDENTIAL_FILE_VARS = ["ANTHROPIC_IDENTITY_TOKEN_FILE", "CLAUDE_SESSION_INGRESS_TOKEN_FILE", "CLAUDE_CODE_HOST_CREDS_FILE"] as const;
+/** A directory a variable names whose every file is a secret (2.1.321's secure-storage fallback). */
+const CREDENTIAL_DIR_VARS = ["CLAUDE_SECURESTORAGE_CONFIG_DIR"] as const;
+/** Every variable whose value the guard reads as a path (`cli-home-core.ts` `relativeEnv` too). */
+export const STORE_VARS = [
+  "CLAUDE_CONFIG_DIR", "CODEX_HOME", "ANTHROPIC_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME",
+  "CLAUDE_CODE_FEDERATION_CACHE_DIR", "APPDATA", "LOCALAPPDATA", ...CREDENTIAL_FILE_VARS, ...CREDENTIAL_DIR_VARS,
+] as const;
+
+/**
+ * Every directory (or file) that holds a CLI's credentials, **defaults always included** (review 7D
+ * codexo-2 G1/G2/G4, opus-r3 B2/S3): Claude Code's config dir, the Anthropic stores
+ * (`anthropicStores`) and their federation cache (default under each, and
+ * `CLAUDE_CODE_FEDERATION_CACHE_DIR`), Codex's home, Claude Code's state paths (`stateDirs`), and the
+ * credential files and folders variables name; each configured value trimmed and (when relative)
+ * resolved against `cwd`. The child's environment drops these variables and falls back to the
+ * defaults, which is why the defaults are always guarded. `~/.claude.json` and its
+ * `.tmp.<pid>.<hex>` staging file are guarded by name prefix (`prefixes`).
  */
 export function credentialStores(home: string, platform: NodeJS.Platform, parent: NodeJS.ProcessEnv, cwd: string = process.cwd()): string[] {
   const { join } = pathOf(platform);
@@ -58,82 +99,53 @@ export function credentialStores(home: string, platform: NodeJS.Platform, parent
   add(configured(parent.CLAUDE_CONFIG_DIR, platform, cwd));
   add(join(home, ".codex"));
   add(configured(parent.CODEX_HOME, platform, cwd));
-  const anthropic: string[] = [];
-  if (platform === "win32") {
-    anthropic.push(join(configured(parent.APPDATA, platform, cwd) ?? join(home, "AppData", "Roaming"), "Anthropic"));
-  } else {
-    anthropic.push(join(home, ".config", "anthropic"));
-    const xdg = configured(parent.XDG_CONFIG_HOME, platform, cwd);
-    if (xdg !== undefined) anthropic.push(join(xdg, "anthropic"));
-  }
-  const set = configured(parent.ANTHROPIC_CONFIG_DIR, platform, cwd);
-  if (set !== undefined) anthropic.push(set);
+  const anthropic = anthropicStores(home, platform, parent, cwd);
   anthropic.forEach(add);
   for (const a of anthropic) add(join(a, "credentials", "federation"));
   add(configured(parent.CLAUDE_CODE_FEDERATION_CACHE_DIR, platform, cwd));
   stateDirs(home, platform, parent, cwd).forEach(add);
+  for (const v of [...CREDENTIAL_FILE_VARS, ...CREDENTIAL_DIR_VARS]) add(configured(parent[v], platform, cwd));
   return [...out];
 }
 
 /**
- * The small credential directories the guard enumerates for hardlink-alias identities (review 7D
- * codexo-2 G1): each with the depth to recurse. Claude/Codex config dirs at depth 1 (top-level
- * credential files, never `projects/`/`plugins/`), the Anthropic `credentials/` subdir at depth 2
- * (profile files and the federation subdir), the explicit federation cache at depth 1. Not the
- * state dirs (logs/caches, which can be large and hold no sign-in token).
+ * The Anthropic store to **grant** the CLI process under the launcher (owner 2026-11-15, for
+ * Console and federation sign-ins; review 7D opus-r3 S1): only what the child resolves. `cliEnv`
+ * and the session's allow-list drop `ANTHROPIC_CONFIG_DIR`, `XDG_CONFIG_HOME` and
+ * `CLAUDE_CODE_FEDERATION_CACHE_DIR`, so 2.1.321's `M()` falls back to `$HOME/.config/anthropic`
+ * (its federation cache inside it); granting what the variables name would widen the grant, and an
+ * unusual value (`$HOME`, a folder in the project) would make every confined spawn's input refused.
+ * A store that does not exist yet stays so: `~/.config` has no write grant, and Finisher creates
+ * nothing in the home — the CLI's own sign-in, outside a session, makes it. Not on Windows (O10).
  */
-/**
- * The Anthropic sign-in store directories to **grant** the CLI process under the launcher (owner
- * 2026-11-15, for Console and federation sign-ins): `~/.config/anthropic` (and `$XDG_CONFIG_HOME/
- * anthropic`, `%APPDATA%\Anthropic`, `ANTHROPIC_CONFIG_DIR`) and `CLAUDE_CODE_FEDERATION_CACHE_DIR`.
- * `~/.claude`/`~/.codex`/state are granted elsewhere (`CliHome.grant`). The agent's file tools stay
- * refused by the guard.
- */
-export function anthropicGrantDirs(home: string, platform: NodeJS.Platform, parent: NodeJS.ProcessEnv, cwd: string = process.cwd()): string[] {
-  const { join } = pathOf(platform);
-  const out: string[] = [];
-  if (platform === "win32") out.push(join(configured(parent.APPDATA, platform, cwd) ?? join(home, "AppData", "Roaming"), "Anthropic"));
-  else {
-    out.push(join(home, ".config", "anthropic"));
-    const xdg = configured(parent.XDG_CONFIG_HOME, platform, cwd);
-    if (xdg !== undefined) out.push(join(xdg, "anthropic"));
-  }
-  const set = configured(parent.ANTHROPIC_CONFIG_DIR, platform, cwd);
-  if (set !== undefined) out.push(set);
-  const fed = configured(parent.CLAUDE_CODE_FEDERATION_CACHE_DIR, platform, cwd);
-  if (fed !== undefined) out.push(fed);
-  return [...new Set(out)];
+export function anthropicGrantDirs(home: string, platform: NodeJS.Platform): string[] {
+  return platform === "win32" ? [] : [pathOf(platform).join(home, ".config", "anthropic")];
 }
 
-export function credentialScanDirs(home: string, platform: NodeJS.Platform, parent: NodeJS.ProcessEnv, cwd: string = process.cwd()): { dir: string; depth: number; prefix?: string }[] {
+/**
+ * The directories the guard lists for credential identities (review 7D codexo-2 G1, opus-r3 S5):
+ * only those whose secret files have names it cannot know — HOME's `.claude.json*` (the staging
+ * file), each Anthropic store's `credentials/` (profile files, and `federation/` at depth 2), the
+ * explicit federation cache and the secure-storage folder. Claude's and Codex's own credential
+ * files have fixed names (`protectedFiles`): their folders are never listed, so a hardlinked
+ * `settings.json` or `CLAUDE.md` neither counts as a secret nor widens a search's scan.
+ */
+export function credentialScanDirs(home: string, platform: NodeJS.Platform, parent: NodeJS.ProcessEnv, cwd: string = process.cwd()): ScanDir[] {
   const { join } = pathOf(platform);
-  const out = new Map<string, { depth: number; prefix?: string }>();
+  const out = new Map<string, ScanDir>();
   const at = (dir: string | undefined, depth: number, prefix?: string) => {
     if (dir === undefined) return;
     const prev = out.get(dir);
-    // A later unprefixed claim of the same directory widens it (drops the prefix).
-    const keepPrefix = prev === undefined ? prefix : prefix !== undefined && prev.prefix !== undefined ? prefix : undefined;
-    out.set(dir, keepPrefix === undefined ? { depth: Math.max(prev?.depth ?? 0, depth) } : { depth: Math.max(prev?.depth ?? 0, depth), prefix: keepPrefix });
+    // A later claim of the same folder without a prefix widens it.
+    const keep = prev === undefined ? prefix : prev.prefix !== undefined && prefix !== undefined ? prefix : undefined;
+    const d = Math.max(prev?.depth ?? 0, depth);
+    out.set(dir, keep === undefined ? { dir, depth: d } : { dir, depth: d, prefix: keep });
   };
-  // `~/.claude.json` and its `.tmp.<pid>.<hex>` staging files live in HOME: enumerate HOME top
-  // level for that name prefix only (never all of HOME), to protect the staging file's inode.
   at(home, 1, ".claude.json");
-  at(join(home, ".claude"), 1);
-  at(configured(parent.CLAUDE_CONFIG_DIR, platform, cwd), 1);
-  at(join(home, ".codex"), 1);
-  at(configured(parent.CODEX_HOME, platform, cwd), 1);
-  const anthropic: string[] = [];
-  if (platform === "win32") anthropic.push(join(configured(parent.APPDATA, platform, cwd) ?? join(home, "AppData", "Roaming"), "Anthropic"));
-  else {
-    anthropic.push(join(home, ".config", "anthropic"));
-    const xdg = configured(parent.XDG_CONFIG_HOME, platform, cwd);
-    if (xdg !== undefined) anthropic.push(join(xdg, "anthropic"));
-  }
-  const set = configured(parent.ANTHROPIC_CONFIG_DIR, platform, cwd);
-  if (set !== undefined) anthropic.push(set);
-  for (const a of anthropic) at(join(a, "credentials"), 2);
+  for (const a of anthropicStores(home, platform, parent, cwd)) at(join(a, "credentials"), 2);
   at(configured(parent.CLAUDE_CODE_FEDERATION_CACHE_DIR, platform, cwd), 1);
-  return [...out].map(([dir, v]) => ({ dir, depth: v.depth, ...(v.prefix === undefined ? {} : { prefix: v.prefix }) }));
+  for (const v of CREDENTIAL_DIR_VARS) at(configured(parent[v], platform, cwd), 1);
+  return [...out.values()];
 }
 
 /** Every known CLI home and credential store Finisher guards (review 7D-3 S1, 7D codexo-2): the stores above, as roots. */
@@ -144,7 +156,9 @@ export function knownHomes(home: string, platform: NodeJS.Platform, parent: Node
 /**
  * A configured path variable as 2.1.321 reads it (bundle `M`, review 7D codexo-2 G2): trimmed, an
  * empty/unset one `undefined`; a relative value resolved against `cwd` (finisherd's, or the
- * workspace when `cliHomeRule` adds the CLI's own reading).
+ * workspace when `cliHomeRule` adds the CLI's own reading). One nuance (review 7D opus-r3 nit):
+ * 2.1.321's `ASt` does not trim `CLAUDE_CODE_FEDERATION_CACHE_DIR`; trimming here guards both spellings'
+ * likely target, and the untrimmed one is a path no one writes.
  */
 function configured(value: string | undefined, platform: NodeJS.Platform, cwd: string): string | undefined {
   const t = value?.trim();
@@ -153,30 +167,63 @@ function configured(value: string | undefined, platform: NodeJS.Platform, cwd: s
   return isAbsolute(t) ? t : resolve(cwd, t);
 }
 
-/** Claude Code's state paths per OS (review 7D opt2 S5): Linux cache/state, macOS Library, Windows %LOCALAPPDATA%. */
+/**
+ * Claude Code's state paths (env-paths' `claude-cli-nodejs`, plus its own `~/.local/state/claude`)
+ * as **the union of every OS's**, on every OS (PC run at 3963230d: a per-OS list left
+ * `~/.cache/claude-cli-nodejs` open on Windows): guarding an unused path costs nothing. `XDG_*` are
+ * read as env-paths reads them on Linux, the defaults kept besides; `%LOCALAPPDATA%`/`%APPDATA%`
+ * likewise, with `~/AppData/{Local,Roaming}` kept.
+ */
 function stateDirs(home: string, platform: NodeJS.Platform, parent: NodeJS.ProcessEnv, cwd: string): string[] {
   const { join } = pathOf(platform);
-  if (platform === "darwin") return [join(home, "Library", "Caches", "claude-cli-nodejs"), join(home, "Library", "Logs", "claude-cli-nodejs")];
-  if (platform === "win32") {
-    const local = configured(parent.LOCALAPPDATA, platform, cwd) ?? join(home, "AppData", "Local");
-    return ["Cache", "Config", "Data", "Log"].map((d) => join(local, "claude-cli-nodejs", d));
-  }
-  return [join(home, ".cache", "claude-cli-nodejs"), join(home, ".local", "state", "claude")];
+  const name = "claude-cli-nodejs";
+  const env = (v: string | undefined) => configured(v, platform, cwd);
+  const out = new Set<string>();
+  for (const cache of [join(home, ".cache"), env(parent.XDG_CACHE_HOME)]) if (cache !== undefined) out.add(join(cache, name));
+  for (const state of [join(home, ".local", "state"), env(parent.XDG_STATE_HOME)]) if (state !== undefined) [join(state, "claude"), join(state, name)].forEach((d) => out.add(d));
+  for (const config of [join(home, ".config"), env(parent.XDG_CONFIG_HOME)]) if (config !== undefined) out.add(join(config, name));
+  for (const data of [join(home, ".local", "share"), env(parent.XDG_DATA_HOME)]) if (data !== undefined) out.add(join(data, name));
+  for (const d of ["Caches", "Logs", "Preferences", "Application Support"]) out.add(join(home, "Library", d, name));
+  for (const local of [join(home, "AppData", "Local"), env(parent.LOCALAPPDATA)]) if (local !== undefined) ["Cache", "Config", "Data", "Log"].forEach((d) => out.add(join(local, name, d)));
+  for (const roaming of [join(home, "AppData", "Roaming"), env(parent.APPDATA)]) if (roaming !== undefined) out.add(join(roaming, name, "Config"));
+  return [...out];
 }
 
+/** Codex's secret-bearing files in its home (review 7D codexo-2 G1): sign-in, MCP credentials, environment, config (bearer tokens). */
+const CODEX_SECRETS = ["auth.json", ".credentials.json", "mcp-auth.json", ".env", "config.toml"] as const; // GUARD-STAT-ONLY (identity, never opened)
+
 /**
- * The fixed-name credential files whose **identity** the guard protects (review 7D codex-o S1,
- * codexo-2 G1): `~/.claude.json`, and `.credentials.json`/`auth.json` under **both** the default
- * `~/.claude`/`~/.codex` **and** any configured dir. Dynamic files (the Anthropic store's
- * `credentials/<profile>.json`, the federation cache, Codex's other secrets) are covered by the
- * credential-store inventory (`cli-paths.ts`), which enumerates those small store directories.
+ * The fixed-name secret files whose **identity** the guard protects (review 7D codex-o S1, codexo-2
+ * G1, opus-r3 S3/S5): `~/.claude.json`, `.credentials.json` under the default and any configured
+ * Claude dir, Codex's secrets (`CODEX_SECRETS`) under the default and any configured Codex home, and
+ * the files the credential variables name. Only secrets: `settings.json` and `CLAUDE.md` are guarded
+ * by path alone. Names finisherd cannot know are listed instead (`credentialScanDirs`).
  */
 export function protectedFiles(home: string, platform: NodeJS.Platform, parent: NodeJS.ProcessEnv, cwd: string = process.cwd()): string[] {
   const { join } = pathOf(platform);
   const out = new Set<string>([join(home, ".claude.json")]);
   for (const d of [join(home, ".claude"), configured(parent.CLAUDE_CONFIG_DIR, platform, cwd)]) if (d !== undefined) out.add(join(d, ".credentials.json")); // GUARD-STAT-ONLY (identity, never opened)
-  for (const d of [join(home, ".codex"), configured(parent.CODEX_HOME, platform, cwd)]) if (d !== undefined) out.add(join(d, "auth.json")); // GUARD-STAT-ONLY (identity, never opened)
+  for (const d of [join(home, ".codex"), configured(parent.CODEX_HOME, platform, cwd)]) if (d !== undefined) for (const f of CODEX_SECRETS) out.add(join(d, f));
+  for (const v of CREDENTIAL_FILE_VARS) {
+    const f = configured(parent[v], platform, cwd);
+    if (f !== undefined) out.add(f);
+  }
   return [...out];
+}
+
+/**
+ * What an **unconfined** session's CLI file tools are refused besides the CLI homes (owner decision
+ * 2026-11-15, spec §8.6.4 trade-off 9): the `agent` profile's deny-read list (napi
+ * `sandboxAgentDenyRead`: server data, the sensitive home paths, Claude Code's project files), each
+ * as written and resolved (review 7D opus-r3 B1), less the session's own folders the profile lets it
+ * use (`read`/`write`; review 7D opus-r3 S2: `tmp/` holds `CLAUDE_CODE_TMPDIR`), and the server-data
+ * key folder listed for identities.
+ */
+export interface UnconfinedGuard {
+  readonly roots: readonly string[];
+  readonly read: readonly string[];
+  readonly write: readonly string[];
+  readonly dirs: readonly ScanDir[];
 }
 
 /** The `cliHome` rule's paths for one instance (spec §7.4), each as written and as resolved. */
@@ -199,17 +246,12 @@ export interface CliHomeRule {
   readonly write: readonly string[];
   /** Files whose inode is protected too: a hardlink alias anywhere to one is denied (`CliHome.credentials`). */
   readonly credentials: readonly string[];
-  /** The small credential directories the guard enumerates for alias identities (`CliHome.credentialDirs`). */
-  readonly credentialDirs: readonly { readonly dir: string; readonly depth: number; readonly prefix?: string }[];
-  /**
-   * Extra roots refused only while the session is **unconfined** (owner 2026-11-15, review 7D
-   * opt2 S2 fixed): the sandbox profile's deny-read list (`~/.ssh`, keychains, …), the
-   * server-data keys and other sessions. `permissions.ts` folds them into `roots` when the
-   * request carries `unconfined`, since the CLI process is not in the OS sandbox then.
-   */
-  readonly unconfinedRoots?: readonly string[];
-  /** Credential directories enumerated for identity only while unconfined (`<server-data>/auth`). */
-  readonly unconfinedDirs?: readonly { readonly dir: string; readonly depth: number; readonly prefix?: string }[];
+  /** The directories the guard lists for credential identities (`CliHome.credentialDirs`). */
+  readonly credentialDirs: readonly ScanDir[];
+  /** Refused besides, only while the session is unconfined (`UnconfinedGuard`; `permissions.ts` sets `protected` from it then). */
+  readonly unconfined?: UnconfinedGuard;
+  /** The unconfined guard in force for this request (`permissions.ts`), judged as `protected` (`cli-paths.ts`). */
+  readonly protected?: UnconfinedGuard;
 }
 
 /**
@@ -222,20 +264,19 @@ export function encodeProjectPath(p: string): string {
 }
 
 /** The `cliHome` rule of an instance whose workspace (resolved, as the CLI sees its cwd) is `workspace`. */
-export function cliHomeRule(h: CliHome, workspace: string, platform: NodeJS.Platform = process.platform, unconfined?: { roots: readonly string[]; dirs: readonly { dir: string; depth: number }[] }): CliHomeRule {
+export function cliHomeRule(h: CliHome, workspace: string, platform: NodeJS.Platform = process.platform, unconfined?: UnconfinedGuard): CliHomeRule {
   const { join } = pathOf(platform);
   const dirs = [...new Set([h.dir, h.real[0]!])];
   // A relative store variable as the CLI takes it: inside its cwd, the workspace (review 7D
-  // codexo-2 G2). The stores and scan dirs are recomputed there and unioned with finisherd's.
+  // codexo-2 G2). The stores, files and scan dirs are recomputed there and unioned with finisherd's.
   const rel = h.relativeEnv ?? {};
-  const wsStores = Object.keys(rel).length === 0 ? [] : credentialStores(h.home, platform, rel, workspace);
-  const wsDirs = Object.keys(rel).length === 0 ? [] : credentialScanDirs(h.home, platform, rel, workspace);
-  const roots = [...new Set([...h.roots, ...h.real, ...h.guarded, ...wsStores])];
+  const some = Object.keys(rel).length !== 0;
+  const roots = [...new Set([...h.roots, ...h.real, ...h.guarded, ...(some ? credentialStores(h.home, platform, rel, workspace) : [])])];
   const prefixes = h.prefixes;
-  const credentials = h.credentials ?? [];
+  const credentials = [...new Set([...(h.credentials ?? []), ...(some ? protectedFiles(h.home, platform, rel, workspace) : [])])];
   const seen = new Set((h.credentialDirs ?? []).map((d) => d.dir));
-  const credentialDirs = [...(h.credentialDirs ?? []), ...wsDirs.filter((d) => !seen.has(d.dir))];
-  const uc = unconfined === undefined ? {} : { unconfinedRoots: unconfined.roots, unconfinedDirs: unconfined.dirs };
+  const credentialDirs = [...(h.credentialDirs ?? []), ...(some ? credentialScanDirs(h.home, platform, rel, workspace) : []).filter((d) => !seen.has(d.dir))];
+  const uc = unconfined === undefined ? {} : { unconfined };
   if (h.harness !== "claudeCode") return { home: h.home, roots, prefixes, credentials, credentialDirs, read: [], write: [], ...uc };
   const project = dirs.map((d) => join(d, "projects", encodeProjectPath(workspace)));
   return {

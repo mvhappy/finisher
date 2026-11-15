@@ -52,19 +52,20 @@
 // project, no credential; the CLI's home for detection only (its spawn is the CLI's), never for
 // the probe. Non-spawning parts live in `sandbox-input.ts`.
 import { mkdir, rm } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, type Readable } from "node:stream";
 import type { FinError, Harness, Session } from "@finisher/contracts";
 import type { AgentInput } from "@finisher/core-types";
-import { sandboxAgentGrants, sandboxContainerSid, sandboxProjectContainer, sandboxSensitiveHome, sandboxToolchainBase } from "@finisher/fin-node";
+import { sandboxAgentGrants, sandboxContainerSid, sandboxProjectContainer, sandboxToolchainBase } from "@finisher/fin-node";
 import { Effect, type Scope } from "effect";
 import { finError, toFinError } from "../errors.ts";
 import { grantTable, sessionOwner } from "../sandbox/broker.ts";
 import { resolveSandboxExecPath } from "../sandbox/exec.ts";
 import { killAll, startProcess } from "../sandbox/launch.ts";
 import { currentSandboxStatus, profileWarning, type SandboxWarning } from "../sandbox/status.ts";
-import { type CliHome, cliEnv, cliHomeRule, resolveCliHome, type Unconfinable } from "./cli-home.ts";
+import { type CliHome, cliEnv, cliHomeRule, ownHome, resolveCliHome, type Unconfinable } from "./cli-home.ts";
+import { unconfinedGuard } from "./cli-unconfined.ts";
 import { assertSessionEnv, assertSpawnEnv, harnessExtra, hostEnv, sessionEnv } from "./sandbox-env.ts";
 import {
   canonical,
@@ -159,7 +160,7 @@ export function openSessionSandbox(s: Session, harness: Harness, deps: SessionSa
           sessionDir: dirs.dir,
           toolchains: [...sandboxToolchainBase(), await canonical(deps.finPath)],
           serverData: deps.serverData,
-          home: await canonical(homedir()),
+          home: await canonical(ownHome(platform, deps.parent ?? process.env)),
           ...(server.fin === undefined ? {} : { fin: server.fin }),
         };
         // The project's container reaches `fin` over the pipe (spec §8.11): its SID is allowed
@@ -224,7 +225,7 @@ export function openHostSandbox(purpose: "detect" | "probe", harness: Harness, d
             sessionDir: dirs.dir,
             toolchains: sandboxToolchainBase(),
             serverData: deps.serverData,
-            home: await canonical(homedir()),
+            home: await canonical(ownHome(platform, deps.parent ?? process.env)),
           };
           return { env, workspace, roots: [workspace], input };
         },
@@ -331,14 +332,9 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
       const launcher = mode === "launcher" ? (deps.launcher ?? resolveSandboxExecPath)() : "";
       // A profile that confines nothing anyway keeps its own warning (it says more).
       const warning = unconfinable !== undefined && status.agent.kind === "enforced" ? cliHomeWarning(status.os, unconfinable) : profileWarning("agent", status.os, status.agent);
-      // While the session is unconfined (O5, direct, Windows), the CLI's file tools are refused the
-      // deny-read list the sandbox profile would enforce, the server-data keys and other sessions,
-      // by path and identity (owner 2026-11-15). One source: fin-sandbox's own `sensitive_home`.
-      const unconfinedGuard = () => ({
-        roots: [...sandboxSensitiveHome(status.os, home!.home), deps.serverData],
-        dirs: [{ dir: join(deps.serverData, "auth"), depth: 1 }],
-      });
-      const rule = home === undefined ? undefined : cliHomeRule(home, workspace, platform, unconfinedGuard());
+      // Refused besides while the session is unconfined (O5, direct, Windows): the profile's own
+      // deny-read list, resolved, less the session's own folders (`cli-unconfined.ts`).
+      const rule = home === undefined ? undefined : cliHomeRule(home, workspace, platform, await unconfinedGuard(base, status.os, home, platform, deps.agentDenyRead));
       return {
         env,
         status: status.agent,

@@ -8,7 +8,7 @@ mod worker;
 
 use std::path::{Path, PathBuf};
 
-pub use agent::{PROJECT_STATE, agent};
+pub use agent::{PROJECT_STATE, agent, agent_deny_read};
 pub use hook::hook;
 pub use plugin::plugin;
 pub use worker::worker;
@@ -126,7 +126,7 @@ const PERSONAL_MACOS: &[&str] = &[
     "Library/Application Support/AddressBook",
 ];
 
-pub fn sensitive_home(os: Os, home: &Path) -> Vec<PathBuf> {
+pub(crate) fn sensitive_home(os: Os, home: &Path) -> Vec<PathBuf> {
     let lists: &[&[&str]] = match os {
         Os::Linux => &[SENSITIVE_UNIX, SENSITIVE_LINUX],
         Os::Macos => &[SENSITIVE_UNIX, SENSITIVE_MACOS],
