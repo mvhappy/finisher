@@ -1,11 +1,13 @@
 //! What a VideoToolbox session is made from (plan 6B-1 Task 4): the format description of a
 //! track (`avcC`/`hvcC` parameter sets, `av1C`/`vpcC` extension atoms, the ProRes sample entry),
-//! the pixel format it emits, the colour it is tagged with and whether it is HDR. Safe code;
-//! the calls are `sys`'s.
+//! the pixel format it emits, the colour a frame is read with (the container's tags, then the
+//! stream's own) and whether it is HDR. Safe code; the calls are `sys`'s.
 
 use fin_container::{CodecConfig, VideoTrack};
 use fin_core::CoreError;
-use fin_media::{ColourTags, HdrInfo, Matrix, Primaries, Range, Transfer, VideoCodec};
+use fin_media::{
+    ChromaSiting, ColourTags, HdrInfo, Matrix, Primaries, Range, Transfer, VideoCodec,
+};
 use serde_json::json;
 
 use super::sys::{CvColour, CvMatrix, CvPrimaries, CvTransfer, FormatDesc};
@@ -180,17 +182,134 @@ pub(crate) fn describe(track: &VideoTrack, codec: u32) -> Result<FormatDesc, Cor
     }
 }
 
-/// How a decoded frame is brought to the compositor.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Output {
-    /// SDR: the planes as decoded, NV12 (8-bit) or P010 (10-bit) in the source's range.
-    Copy { pixel_format: u32 },
-    /// HDR (PQ, HLG, Dolby Vision 8.x): decoded at the source's depth, then converted to 8-bit
-    /// BT.709 SDR video range by the OS (`VTPixelTransferSession`), tagged `toneMapped: os`.
-    ToneMap {
-        pixel_format: u32,
-        transfer: Transfer,
-    },
+/// What the stream itself says of its colour: CoreMedia's reading of an H.264 or HEVC SPS's
+/// VUI, an AV1 sequence header's `color_config` (dav1d's parser; VideoToolbox only guesses
+/// there), a frame's own attachments. Fields it does not name stay unknown; `full` is the range
+/// only when the stream codes one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct StreamColour {
+    pub tags: ColourTags,
+    pub full: Option<bool>,
+}
+
+impl StreamColour {
+    pub(crate) fn from_cv(c: CvColour, full: Option<bool>) -> StreamColour {
+        let primaries = match c.primaries {
+            Some(CvPrimaries::Bt709) => Primaries::Bt709,
+            Some(CvPrimaries::Bt2020) => Primaries::Bt2020,
+            Some(CvPrimaries::P3D65) => Primaries::DisplayP3,
+            Some(CvPrimaries::Smpte170) => Primaries::Bt601_525,
+            Some(CvPrimaries::Ebu3213) => Primaries::Bt601_625,
+            None => Primaries::Unknown,
+        };
+        let transfer = match c.transfer {
+            Some(CvTransfer::Bt709) => Transfer::Bt709,
+            Some(CvTransfer::Pq) => Transfer::Pq,
+            Some(CvTransfer::Hlg) => Transfer::Hlg,
+            Some(CvTransfer::Srgb) => Transfer::Srgb,
+            Some(CvTransfer::Linear) => Transfer::Linear,
+            None => Transfer::Unknown,
+        };
+        let matrix = match c.matrix {
+            Some(CvMatrix::Bt709) => Matrix::Bt709,
+            Some(CvMatrix::Bt601) => Matrix::Bt601,
+            Some(CvMatrix::Bt2020) => Matrix::Bt2020Ncl,
+            None => Matrix::Unknown,
+        };
+        StreamColour {
+            tags: ColourTags {
+                primaries,
+                transfer,
+                matrix,
+                ..ColourTags::default()
+            },
+            full,
+        }
+    }
+
+    /// An AV1 sequence header's colour, from the OBUs given (an `av1C` record's `configOBUs`
+    /// or a temporal unit).
+    pub(crate) fn av1(obus: &[u8]) -> Option<StreamColour> {
+        let s = crate::av1::parse_sequence_header(obus)?;
+        Some(StreamColour {
+            full: Some(s.colour.range == Range::Full),
+            tags: s.colour,
+        })
+    }
+
+    /// These fields where they are named, else `under`'s.
+    pub(crate) fn or(self, under: StreamColour) -> StreamColour {
+        StreamColour {
+            tags: merge(self.tags, under.tags),
+            full: self.full.or(under.full),
+        }
+    }
+}
+
+/// `over`'s primaries, transfer and matrix where known, else `under`'s (range and siting
+/// `over`'s).
+fn merge(over: ColourTags, under: ColourTags) -> ColourTags {
+    ColourTags {
+        primaries: match over.primaries {
+            Primaries::Unknown => under.primaries,
+            p => p,
+        },
+        transfer: match over.transfer {
+            Transfer::Unknown => under.transfer,
+            t => t,
+        },
+        matrix: match over.matrix {
+            Matrix::Unknown => under.matrix,
+            m => m,
+        },
+        ..over
+    }
+}
+
+/// The colour a frame is read with: the container's tags (`colr`, `vpcC`) field by field, the
+/// stream's where the container names none (fin-container's and fin-workers' order: `colr`,
+/// then the bitstream). The range is the container's when it is tagged at all, else the
+/// stream's (fin-workers' `merge` rule).
+pub(crate) fn effective(container: ColourTags, stream: StreamColour) -> ColourTags {
+    let tagged = container.primaries != Primaries::Unknown
+        || container.transfer != Transfer::Unknown
+        || container.matrix != Matrix::Unknown;
+    let mut c = merge(container, stream.tags);
+    if let (false, Some(full)) = (tagged, stream.full) {
+        c.range = if full { Range::Full } else { Range::Limited };
+    }
+    if c.siting == ChromaSiting::Unknown {
+        c.siting = stream.tags.siting;
+    }
+    c
+}
+
+/// The stream's colour as known when the session is made: the VUI (H.264, HEVC), the `av1C`
+/// record's sequence header (AV1; else the first one in a packet, `decode`).
+pub(crate) fn stream_colour(track: &VideoTrack, desc: &FormatDesc) -> StreamColour {
+    match &track.config {
+        CodecConfig::Avc { .. } | CodecConfig::Hevc { .. } => {
+            let (c, full) = desc.stream_colour();
+            StreamColour::from_cv(c, full)
+        }
+        CodecConfig::Av1 { av1c } => av1c
+            .get(4..)
+            .and_then(StreamColour::av1)
+            .unwrap_or_default(),
+        _ => StreamColour::default(),
+    }
+}
+
+/// The pixel format a session emits: NV12 or P010 by depth (ProRes is 10-bit and up, spec
+/// §10.1), video or full range as `colour` says.
+pub(crate) fn pixel_format(track: &VideoTrack, colour: &ColourTags) -> u32 {
+    let deep = track.params.bit_depth > 8;
+    match (deep, colour.range == Range::Full) {
+        (false, false) => NV12_VIDEO,
+        (false, true) => NV12_FULL,
+        (true, false) => P010_VIDEO,
+        (true, true) => P010_FULL,
+    }
 }
 
 /// The track's transfer, with a Dolby Vision 8.x base layer's when the tags have none
@@ -203,30 +322,20 @@ fn transfer(colour: &ColourTags, hdr: Option<&HdrInfo>) -> Transfer {
     }
 }
 
+/// The HDR transfer (PQ, HLG, Dolby Vision 8.x's base layer) a frame of `colour` is tone-mapped
+/// from, or `None` for SDR.
+pub(crate) fn hdr_transfer(colour: &ColourTags, hdr: Option<&HdrInfo>) -> Option<Transfer> {
+    match transfer(colour, hdr) {
+        t @ (Transfer::Pq | Transfer::Hlg) => Some(t),
+        _ => None,
+    }
+}
+
 /// Whether the track is Dolby Vision profile 5 (no backward-compatible base layer; cut from
 /// v1, spec §10.1).
 pub(crate) fn dolby_vision_5(hdr: Option<&HdrInfo>) -> bool {
     hdr.and_then(|h| h.dolby_vision)
         .is_some_and(|d| d.profile == 5)
-}
-
-/// The output path for `track` at `bit_depth`.
-pub(crate) fn output(track: &VideoTrack) -> Output {
-    let deep = track.params.bit_depth > 8;
-    let full = track.colour.range == Range::Full;
-    let pixel_format = match (deep, full) {
-        (false, false) => NV12_VIDEO,
-        (false, true) => NV12_FULL,
-        (true, false) => P010_VIDEO,
-        (true, true) => P010_FULL,
-    };
-    match transfer(&track.colour, track.hdr.as_ref()) {
-        t @ (Transfer::Pq | Transfer::Hlg) => Output::ToneMap {
-            pixel_format,
-            transfer: t,
-        },
-        _ => Output::Copy { pixel_format },
-    }
 }
 
 /// The colour attachments of an HDR source (BT.2020 unless tagged otherwise).
@@ -341,6 +450,58 @@ mod tests {
         let at = wrong.len() - 2;
         wrong[at] = 0x42;
         assert_eq!(hvcc_sets(&wrong).unwrap_err().code, "MEDIA_CORRUPT");
+    }
+
+    #[test]
+    fn container_tags_then_the_streams() {
+        let hlg = StreamColour {
+            tags: ColourTags {
+                primaries: Primaries::Bt2020,
+                transfer: Transfer::Hlg,
+                matrix: Matrix::Bt2020Ncl,
+                ..ColourTags::default()
+            },
+            full: Some(true),
+        };
+        // Untagged container: the stream's colour and range.
+        let c = effective(ColourTags::default(), hlg);
+        assert_eq!((c.transfer, c.range), (Transfer::Hlg, Range::Full));
+        assert_eq!(hdr_transfer(&c, None), Some(Transfer::Hlg));
+        // A tagged container wins field by field and keeps its range.
+        let c = effective(ColourTags::BT709, hlg);
+        assert_eq!(c, ColourTags::BT709);
+        assert_eq!(hdr_transfer(&c, None), None);
+        // Only primaries tagged: the stream fills the rest, the range stays the container's.
+        let p3 = ColourTags {
+            primaries: Primaries::DisplayP3,
+            ..ColourTags::default()
+        };
+        let c = effective(p3, hlg);
+        assert_eq!(
+            (c.primaries, c.transfer, c.matrix, c.range),
+            (
+                Primaries::DisplayP3,
+                Transfer::Hlg,
+                Matrix::Bt2020Ncl,
+                Range::Limited
+            )
+        );
+        // A frame's own attachments go over the stream's, field by field.
+        let own = StreamColour {
+            tags: ColourTags {
+                transfer: Transfer::Pq,
+                ..ColourTags::default()
+            },
+            full: None,
+        };
+        let s = own.or(hlg);
+        assert_eq!(
+            (s.tags.primaries, s.tags.transfer, s.full),
+            (Primaries::Bt2020, Transfer::Pq, Some(true))
+        );
+        // Nothing anywhere: untagged (defaults are the reader's, by height).
+        let c = effective(ColourTags::default(), StreamColour::default());
+        assert_eq!(c, ColourTags::default());
     }
 
     #[test]

@@ -1,14 +1,20 @@
 //! The decompression session (`VTDecompressionSession`): frames into a sink of its own,
-//! synchronously. Part of `sys`, the only `unsafe` code of `apple/`.
+//! synchronously, and the colour a decoder attaches to its frames. Part of `sys`, the only
+//! `unsafe` code of `apple/`.
 
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
 use std::sync::Mutex;
 
-use objc2_core_foundation::CFRetained;
-use objc2_core_media::{CMBlockBuffer, CMSampleBuffer, kCMBlockBufferAssureMemoryNowFlag};
+use objc2_core_foundation::{CFBoolean, CFRetained, CFString};
+use objc2_core_media::{
+    CMBlockBuffer, CMSampleBuffer, kCMBlockBufferAssureMemoryNowFlag,
+    kCMFormatDescriptionExtension_FullRangeVideo,
+};
 use objc2_core_video::{
-    CVBuffer, kCVPixelBufferIOSurfacePropertiesKey, kCVPixelBufferPixelFormatTypeKey,
+    CVBuffer, kCVImageBufferColorPrimariesKey, kCVImageBufferTransferFunctionKey,
+    kCVImageBufferYCbCrMatrixKey, kCVPixelBufferIOSurfacePropertiesKey,
+    kCVPixelBufferPixelFormatTypeKey,
 };
 use objc2_video_toolbox::{
     VTDecodeFrameFlags, VTDecodeInfoFlags, VTDecompressionOutputCallbackRecord,
@@ -16,7 +22,100 @@ use objc2_video_toolbox::{
     kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder,
 };
 
-use super::{FormatDesc, Image, Status, bool_property, boolean, dict, number};
+use super::{
+    CvColour, CvMatrix, CvPrimaries, CvTransfer, FormatDesc, Image, Status, bool_property, boolean,
+    dict, matrix_value, number, primaries_value, string, transfer_value,
+};
+
+/// The attachment a decoder adds when the stream carried no colour and it chose one itself.
+const GUESSED: &str = "ColorInfoGuessedBy";
+
+/// The colour named by CoreVideo's strings under `get` (primaries, transfer, matrix keys):
+/// each field `None` when absent or one Finisher has no tag for.
+fn named_colour(get: impl Fn(&CFString) -> Option<CFRetained<CFString>>) -> CvColour {
+    // SAFETY: CoreVideo's constant keys, valid for the process.
+    let (kp, kt, km) = unsafe {
+        (
+            kCVImageBufferColorPrimariesKey,
+            kCVImageBufferTransferFunctionKey,
+            kCVImageBufferYCbCrMatrixKey,
+        )
+    };
+    let primaries = get(kp).and_then(|s| {
+        [
+            CvPrimaries::Bt709,
+            CvPrimaries::Bt2020,
+            CvPrimaries::P3D65,
+            CvPrimaries::Smpte170,
+            CvPrimaries::Ebu3213,
+        ]
+        .into_iter()
+        .find(|&p| *primaries_value(p) == *s)
+    });
+    let transfer = get(kt).and_then(|s| {
+        // BT.2020's and BT.601's (SMPTE C) curves are BT.709's (H.273 1, 6, 14, 15).
+        if ["ITU_R_2020", "SMPTE_C"].iter().any(|n| *string(n) == *s) {
+            return Some(CvTransfer::Bt709);
+        }
+        [
+            CvTransfer::Bt709,
+            CvTransfer::Pq,
+            CvTransfer::Hlg,
+            CvTransfer::Srgb,
+            CvTransfer::Linear,
+        ]
+        .into_iter()
+        .find(|&t| *transfer_value(t) == *s)
+    });
+    let matrix = get(km).and_then(|s| {
+        [CvMatrix::Bt709, CvMatrix::Bt601, CvMatrix::Bt2020]
+            .into_iter()
+            .find(|&m| *matrix_value(m) == *s)
+    });
+    CvColour {
+        primaries,
+        transfer,
+        matrix,
+    }
+}
+
+impl Image {
+    /// The colour the decoder attached to a frame it made (what the format description says,
+    /// from the stream's VUI). Nothing when the decoder only guessed (`ColorInfoGuessedBy`: it
+    /// does for an AV1 sequence header's colour too).
+    pub(crate) fn stream_colour(&self) -> CvColour {
+        if self.0.has_attachment(&string(GUESSED)) {
+            return CvColour::default();
+        }
+        named_colour(|key| {
+            // SAFETY: a valid buffer and key; a null mode pointer is allowed; the value comes
+            // back at +1.
+            let v = unsafe { self.0.attachment(key, ptr::null_mut()) }?;
+            v.downcast::<CFString>().ok()
+        })
+    }
+}
+
+impl FormatDesc {
+    /// The colour and range CoreMedia read from an H.264 or HEVC SPS's VUI (the extensions it
+    /// gives a format description made from parameter sets); `None` where the VUI says nothing.
+    pub(crate) fn stream_colour(&self) -> (CvColour, Option<bool>) {
+        // The extension keys are CoreVideo's attachment keys (`CVImageBufferColorPrimaries`, …).
+        let colour = named_colour(|key| {
+            // SAFETY: a valid format description and key; the value comes back retained.
+            let v = unsafe { self.0.extension(key) }?;
+            v.downcast::<CFString>().ok()
+        });
+        // SAFETY: a valid format description and CoreMedia's constant key.
+        let full = unsafe {
+            self.0
+                .extension(kCMFormatDescriptionExtension_FullRangeVideo)
+        }
+        .and_then(|v| v.downcast::<CFBoolean>().ok())
+        .map(|b| b.as_bool());
+        (colour, full)
+    }
+}
 
 /// One frame a decompression session gave back.
 pub(crate) struct Output {
@@ -29,7 +128,14 @@ pub(crate) struct Output {
 }
 
 /// Where the output callback puts frames (it may run on a VideoToolbox thread).
-type Sink = Mutex<Vec<Output>>;
+#[derive(Default)]
+struct Sink {
+    outputs: Mutex<Vec<Output>>,
+    /// Tests: the next frame is reported as a lost session (`kVTInvalidSessionErr`, no image),
+    /// as the OS does when it tears a session down while a frame is in the decoder.
+    #[cfg(feature = "testing")]
+    lose_next: std::sync::atomic::AtomicBool,
+}
 
 unsafe extern "C-unwind" fn on_output(
     sink: *mut c_void,
@@ -45,13 +151,22 @@ unsafe extern "C-unwind" fn on_output(
     let sink = unsafe { &*sink.cast::<Sink>() };
     // SAFETY: a non-null image is a pixel buffer valid for the call; retaining keeps it.
     let image = NonNull::new(image).map(|p| Image(unsafe { CFRetained::retain(p) }));
-    let out = Output {
+    #[cfg_attr(not(feature = "testing"), allow(unused_mut))]
+    let mut out = Output {
         status,
         dropped: flags.contains(VTDecodeInfoFlags::FrameDropped),
         tag: tag as u64,
         image,
     };
-    sink.lock().unwrap_or_else(|e| e.into_inner()).push(out);
+    #[cfg(feature = "testing")]
+    if sink
+        .lose_next
+        .swap(false, std::sync::atomic::Ordering::Relaxed)
+    {
+        (out.status, out.image) = (super::INVALID_SESSION, None);
+    }
+    let mut outputs = sink.outputs.lock().unwrap_or_else(|e| e.into_inner());
+    outputs.push(out);
 }
 
 /// A `VTDecompressionSession` delivering frames into its own sink, synchronously.
@@ -77,7 +192,7 @@ impl Decompressor {
         };
         let spec = dict(&[(hw, boolean(true))]);
         let attrs = dict(&[(pf, &number(pixel_format as i64)), (io, &dict(&[]))]);
-        let sink: Box<Sink> = Box::new(Mutex::new(Vec::new()));
+        let sink: Box<Sink> = Box::default();
         let record = VTDecompressionOutputCallbackRecord {
             decompressionOutputCallback: Some(on_output),
             decompressionOutputRefCon: (&raw const *sink).cast_mut().cast(),
@@ -198,7 +313,7 @@ impl Decompressor {
 
     /// The frames delivered since the last call.
     pub(crate) fn take(&self) -> Vec<Output> {
-        std::mem::take(&mut *self.sink.lock().unwrap_or_else(|e| e.into_inner()))
+        std::mem::take(&mut *self.sink.outputs.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
     /// Whether the session decodes on hardware.
@@ -214,6 +329,14 @@ impl Decompressor {
     pub(crate) fn invalidate(&self) {
         // SAFETY: a valid session; invalidating twice is allowed.
         unsafe { self.session.invalidate() }
+    }
+
+    #[cfg(feature = "testing")]
+    /// The next frame out of the session comes back as `kVTInvalidSessionErr` through the
+    /// output callback, not from `decode_frame` (tests).
+    pub(crate) fn lose_next_output(&self) {
+        let lose = &self.sink.lose_next;
+        lose.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 }
 

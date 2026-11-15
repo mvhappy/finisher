@@ -1,11 +1,12 @@
 //! VideoToolbox (macOS; plan 6B-1 Tasks 4–5, spec §6.1–6.2, §10.1): decoding H.264, HEVC
 //! Main/Main10, AV1 (where the machine decodes it in hardware: M3 and later), VP9 (after the
 //! supplemental decoder's registration) and ProRes, to NV12 or P010, HDR tone-mapped to SDR by
-//! the OS. Class `os`. `unsafe` lives only in `sys.rs`.
+//! the OS. Class `os`. `unsafe` lives only in `sys` (`sys.rs`, `sys/decompress.rs`).
 //!
 //! - `sys`: the OS calls behind safe functions;
-//! - `format`: format descriptions from the track's records, pixel formats, colour, HDR;
-//! - `session`: a session's life (rebuilt once when lost) and its typed errors;
+//! - `format`: format descriptions from the track's records, pixel formats, the colour a frame
+//!   is read with (container tags, then the stream's VUI or AV1 sequence header), HDR;
+//! - `session`: a session's life (made again on a seek, rebuilt when lost) and its typed errors;
 //! - `decode`: the decoder (presentation-order queue, replay after a rebuild);
 //! - `transfer`: planes copied out, HDR through `VTPixelTransferSession`.
 
@@ -76,7 +77,8 @@ impl DecoderBackend for VideoToolboxBackend {
     }
 }
 
-/// Test hooks: a VideoToolbox decoder whose session can be torn down as a GPU change would.
+/// Test hooks: a VideoToolbox decoder whose session can be torn down as a GPU change would, and
+/// whose sessions can be counted.
 #[cfg(feature = "testing")]
 pub mod testing {
     use super::*;
@@ -92,6 +94,22 @@ pub mod testing {
         /// Tears the live session down; the next packet finds it lost.
         pub fn invalidate_session(&self) {
             self.0.invalidate_session()
+        }
+
+        /// The next frame out of the session is reported as a lost session through the output
+        /// callback (not by `decode_frame`), as when the OS tears it down mid-frame.
+        pub fn lose_next_output(&self) {
+            self.0.lose_next_output()
+        }
+
+        /// Sessions made so far: one at open, one per `flush`, one per rebuild.
+        pub fn sessions_made(&self) -> u64 {
+            self.0.sessions_made()
+        }
+
+        /// Sets the least time between rebuilds of a lost session (60 s by default).
+        pub fn set_rebuild_window(&mut self, window: std::time::Duration) {
+            self.0.set_rebuild_window(window)
         }
 
         pub fn decoder(&mut self) -> &mut dyn VideoDecoder {

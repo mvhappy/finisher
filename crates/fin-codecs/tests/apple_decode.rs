@@ -575,7 +575,8 @@ fn session_invalidation_rebuilds_once() {
     );
 }
 
-/// ProRes 422 from this machine's VideoToolbox encoder.
+/// ProRes 422 from this machine's VideoToolbox encoder: a 10-bit source, decoded at 10 bits
+/// (P010, spec §10.1).
 #[test]
 fn prores_from_the_vt_encoder() {
     let Some(file) = vt_clip(&VtSpec {
@@ -587,7 +588,9 @@ fn prores_from_the_vt_encoder() {
     let mut r = platform_reader(file);
     assert_eq!(r.backend().0, "videotoolbox");
     for i in 0..10 {
-        assert_eq!(id(r.frame(i).unwrap()), Some(i as u32), "frame {i}");
+        let f = r.frame(i).unwrap();
+        assert_eq!((f.format, f.size), (PixelFormat::P010, Size::new(320, 180)));
+        assert_eq!(id(f), Some(i as u32), "frame {i}");
     }
 }
 

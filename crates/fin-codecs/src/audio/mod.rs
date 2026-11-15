@@ -9,6 +9,7 @@
 #[cfg(target_os = "linux")]
 mod aac_config;
 #[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
 mod aac_linux;
 mod mp4;
 mod ogg_opus;

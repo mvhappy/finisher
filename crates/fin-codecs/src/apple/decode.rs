@@ -5,9 +5,17 @@
 //! - **Reorder depth** comes from the track's own sample table: the most frames that are
 //!   decoded before an earlier-presented one, so a frame leaves the queue once more than that
 //!   many wait behind it (B-frames, open GOPs) and never before a frame that precedes it.
-//! - **A lost session** (the OS tore it down: a GPU change, sleep) is rebuilt once and the
-//!   packets since the last keyframe are sent again (their frames, already delivered, are
-//!   dropped); a second loss, or one with no keyframe to restart from, is `DECODE_FAILED`.
+//! - **A seek** (`flush`) makes a new session: no reference picture from before it survives,
+//!   so an open-GOP leading picture after it is never decoded against the wrong frames.
+//! - **A lost session** (the OS tore it down: a GPU change, sleep), whether `decode_frame` or
+//!   the output callback says so, is rebuilt (at most once a `session::REBUILD_WINDOW`) and the
+//!   packets since the last keyframe are sent again: those whose frames were delivered under
+//!   fresh tags (dropped), those still awaited under their own. A loss with no keyframe to
+//!   restart from, or one too soon after the last rebuild, is `DECODE_FAILED`.
+//! - **Keyframes** are the sample table's sync samples (a packet is matched by the composition
+//!   time `FrameReader` sends it with); a packet the table does not know is judged by its
+//!   bitstream (`is_key`: an IDR, an IRAP including CRA, an AV1 temporal unit with a sequence
+//!   header).
 //! - **Cancel** is the caller's between packets: every call here returns once its packet is
 //!   decoded (no call waits on more input).
 
@@ -18,13 +26,15 @@ use fin_core::CoreError;
 use fin_media::VideoCodec;
 use serde_json::json;
 
-use super::format::{self, Output as Path};
-use super::session::{BACKEND, Session, decode_failed, lost, open_failed};
+use super::format::{self, StreamColour};
+use super::session::{
+    BACKEND, Session, decode_failed, layout_failed, lost, open_failed, unavailable,
+};
 use super::sys::{Image, Status};
-use super::transfer::Converter;
+use super::transfer::{Converter, Fail};
 use crate::config::DecoderConfig;
 use crate::frame::DecodedFrame;
-use crate::registry::{codec_name, unavailable};
+use crate::registry::codec_name;
 use crate::traits::{BackendId, VideoDecoder};
 
 /// Packets kept for a replay after a lost session; beyond either bound there is none.
@@ -34,17 +44,18 @@ const REPLAY_BYTES: usize = 256 << 20;
 /// The deepest reorder queue (H.264 and HEVC hold at most 16 pictures).
 const MAX_DEPTH: usize = 16;
 
-/// The packets since the last keyframe, for a replay.
+/// The packets since the last keyframe, for a replay: bytes, pts and the tag each was sent
+/// under.
 #[derive(Default)]
 struct History {
-    packets: Vec<(Vec<u8>, i64)>,
+    packets: Vec<(Vec<u8>, i64, u64)>,
     bytes: usize,
     /// The first packet kept was a keyframe and nothing was dropped since.
     whole: bool,
 }
 
 impl History {
-    fn push(&mut self, data: &[u8], pts: i64, key: bool) {
+    fn push(&mut self, data: &[u8], pts: i64, tag: u64, key: bool) {
         if key {
             self.packets.clear();
             self.bytes = 0;
@@ -54,10 +65,21 @@ impl History {
             return;
         }
         self.bytes += data.len();
-        self.packets.push((data.to_vec(), pts));
+        self.packets.push((data.to_vec(), pts, tag));
         if self.packets.len() > REPLAY_PACKETS || self.bytes > REPLAY_BYTES {
             *self = History::default();
         }
+    }
+}
+
+/// The track's samples by composition time: whether each is a sync sample.
+struct SyncTable(Vec<(i64, bool)>);
+
+impl SyncTable {
+    /// Whether the sample sent with `pts` is a sync sample, if `pts` is one of the table's.
+    fn key(&self, pts: i64) -> Option<bool> {
+        let i = self.0.binary_search_by_key(&pts, |e| e.0).ok()?;
+        Some(self.0[i].1)
     }
 }
 
@@ -68,16 +90,19 @@ pub(crate) struct VtDecoder {
     /// The NAL length size (H.264, HEVC).
     nal_len: usize,
     depth: usize,
+    sync: SyncTable,
     max_pixels: u32,
     next_tag: u64,
     /// Packets sent since the last flush (the `frame` of an error).
     sent: u64,
     /// Packets in the session: tag → (pts, packet number).
     in_flight: HashMap<u64, (i64, u64)>,
-    /// Decoded frames by (pts, tag), the earliest first out.
-    ready: BTreeMap<(i64, u64), Image>,
+    /// Decoded frames by (pts, tag), the earliest first out, with their packet numbers.
+    ready: BTreeMap<(i64, u64), (Image, u64)>,
     history: History,
     failed: Option<CoreError>,
+    /// The output callback said the session was lost (status, packet number).
+    lost: Option<(Status, u64)>,
     finished: bool,
 }
 
@@ -88,12 +113,13 @@ pub(crate) fn open(cfg: &DecoderConfig) -> Result<VtDecoder, CoreError> {
     let codec = t.params.codec;
     let name = codec_name(codec);
     if format::dolby_vision_5(t.hdr.as_ref()) {
-        return Err(unavailable(&name, "decode").with_details(json!({
-            "codec": name, "direction": "decode", "reason": "dolbyVisionProfile5",
-        })));
+        return Err(unavailable(
+            &name,
+            json!({ "reason": "dolbyVisionProfile5" }),
+        ));
     }
     let ty =
-        format::codec_type(codec, t.params.fourcc).ok_or_else(|| unavailable(&name, "decode"))?;
+        format::codec_type(codec, t.params.fourcc).ok_or_else(|| unavailable(&name, json!({})))?;
     let pixels = t.coded.width as u64 * t.coded.height as u64;
     if pixels > cfg.max_pixels as u64 {
         return Err(too_large(pixels));
@@ -102,22 +128,22 @@ pub(crate) fn open(cfg: &DecoderConfig) -> Result<VtDecoder, CoreError> {
         super::sys::register_vp9();
     }
     let desc = format::describe(t, ty)?;
-    let path = format::output(t);
-    let pixel_format = match path {
-        Path::Copy { pixel_format } | Path::ToneMap { pixel_format, .. } => pixel_format,
-    };
+    let stream = format::stream_colour(t, &desc);
+    let pixel_format = format::pixel_format(t, &format::effective(t.colour, stream));
     let session = Session::open(desc, pixel_format).map_err(|s| open_failed(s, &name))?;
     let nal_len = match &t.config {
         CodecConfig::Avc { avcc } => format::avcc_sets(avcc)?.1 as usize,
         CodecConfig::Hevc { hvcc } => format::hvcc_sets(hvcc)?.1 as usize,
         _ => 4,
     };
+    let (depth, sync) = samples(t);
     Ok(VtDecoder {
         session,
-        convert: Converter::new(t, path),
+        convert: Converter::new(t, stream),
         codec,
         nal_len,
-        depth: reorder_depth(t),
+        depth,
+        sync,
         max_pixels: cfg.max_pixels,
         next_tag: 0,
         sent: 0,
@@ -125,6 +151,7 @@ pub(crate) fn open(cfg: &DecoderConfig) -> Result<VtDecoder, CoreError> {
         ready: BTreeMap::new(),
         history: History::default(),
         failed: None,
+        lost: None,
         finished: false,
     })
 }
@@ -137,19 +164,21 @@ fn too_large(pixels: u64) -> CoreError {
     .with_details(json!({ "backend": BACKEND.0, "reason": "maxPixels", "pixels": pixels }))
 }
 
-/// The most frames decoded ahead of a frame that is presented before them: with that many
-/// frames waiting, the earliest is final.
-pub(crate) fn reorder_depth(t: &VideoTrack) -> usize {
-    let mut order: Vec<(i64, u32)> = (0..t.sample_count())
-        .filter_map(|d| t.sample(d).map(|s| (s.cts, d as u32)))
+/// The reorder depth (the most frames decoded ahead of a frame that is presented before them:
+/// with that many frames waiting, the earliest is final) and the sync table, from one pass in
+/// presentation order.
+fn samples(t: &VideoTrack) -> (usize, SyncTable) {
+    let mut order: Vec<(i64, u32, bool)> = (0..t.sample_count())
+        .filter_map(|d| t.sample(d).map(|s| (s.cts, d as u32, s.keyframe)))
         .collect();
     order.sort_unstable();
     let (mut furthest, mut depth) = (0usize, 0usize);
-    for (p, &(_, d)) in order.iter().enumerate() {
+    for (p, &(_, d, _)) in order.iter().enumerate() {
         furthest = furthest.max(d as usize);
         depth = depth.max(furthest.saturating_sub(p));
     }
-    depth.min(MAX_DEPTH)
+    let sync = SyncTable(order.into_iter().map(|(c, _, k)| (c, k)).collect());
+    (depth.min(MAX_DEPTH), sync)
 }
 
 /// Whether a packet starts a run a decoder can begin at: an IDR (H.264), an IRAP (HEVC), a
@@ -219,23 +248,39 @@ fn vp9_key(data: &[u8]) -> bool {
 }
 
 impl VtDecoder {
-    /// Moves what the session delivered into the queue; the first failure is kept.
+    /// Moves what the session delivered into the queue; the first failure is kept, a lost
+    /// session noted (its packets stay in flight for the replay).
     fn collect(&mut self) {
         for out in self.session.take() {
-            let Some((pts, frame)) = self.in_flight.remove(&out.tag) else {
+            let Some(&(pts, frame)) = self.in_flight.get(&out.tag) else {
                 continue; // a replayed packet's frame, delivered before
             };
+            if lost(out.status) {
+                self.lost.get_or_insert((out.status, frame));
+                continue;
+            }
+            self.in_flight.remove(&out.tag);
             if out.status != 0 {
                 self.failed.get_or_insert(decode_failed(out.status, frame));
                 continue;
             }
             if let (Some(img), false) = (out.image, out.dropped) {
-                self.ready.insert((pts, out.tag), img);
+                self.ready.insert((pts, out.tag), (img, frame));
             }
         }
     }
 
-    /// Decodes one packet, rebuilding a lost session once and replaying from the last keyframe.
+    /// Collects, rebuilding a session the output callback reported lost.
+    fn settle(&mut self) -> Result<(), CoreError> {
+        self.collect();
+        while let Some((s, frame)) = self.lost.take() {
+            self.recover(s, frame)?;
+            self.collect();
+        }
+        Ok(())
+    }
+
+    /// Decodes one packet, rebuilding a lost session and replaying from the last keyframe.
     fn decode(&mut self, data: &[u8], tag: u64, frame: u64) -> Result<(), CoreError> {
         let Err(s) = self.session.decode(data, tag) else {
             return Ok(());
@@ -244,22 +289,27 @@ impl VtDecoder {
             self.in_flight.remove(&tag);
             return Err(decode_failed(s, frame));
         }
-        self.recover(s, tag, frame)
+        self.recover(s, frame)
     }
 
-    /// A new session, fed the packets since the last keyframe (the current one last, under its
-    /// own tag; the others get fresh tags, so their frames, delivered before, are dropped).
-    fn recover(&mut self, s: Status, tag: u64, frame: u64) -> Result<(), CoreError> {
+    /// A new session, fed the packets since the last keyframe: a packet whose frame is still
+    /// awaited under its own tag, the others under fresh tags (their frames, delivered before,
+    /// are dropped).
+    fn recover(&mut self, s: Status, frame: u64) -> Result<(), CoreError> {
+        self.lost = None;
         if !self.history.whole || self.session.rebuild().is_err() {
             self.in_flight.clear();
             return Err(decode_failed(s, frame));
         }
+        // Frames of packets before the replay's keyframe left the old session with it.
+        let kept: std::collections::HashSet<u64> =
+            self.history.packets.iter().map(|p| p.2).collect();
+        self.in_flight.retain(|tag, _| kept.contains(tag));
         let packets = std::mem::take(&mut self.history.packets);
-        let last = packets.len().saturating_sub(1);
         let mut result = Ok(());
-        for (i, (data, _)) in packets.iter().enumerate() {
-            let t = if i == last {
-                tag
+        for (data, _, tag) in &packets {
+            let t = if self.in_flight.contains_key(tag) {
+                *tag
             } else {
                 self.next_tag += 1;
                 self.next_tag - 1
@@ -277,7 +327,7 @@ impl VtDecoder {
     }
 
     fn emit(&mut self) -> Result<Option<DecodedFrame>, CoreError> {
-        let Some(((pts, _), img)) = self.ready.pop_first() else {
+        let Some(((pts, _), (img, frame))) = self.ready.pop_first() else {
             return Ok(None);
         };
         let pixels = img.width() as u64 * img.height() as u64;
@@ -285,8 +335,11 @@ impl VtDecoder {
             return Err(too_large(pixels));
         }
         let hw = self.session.hw();
-        let f = self.convert.frame(&img, pts, hw);
-        f.map(Some).map_err(|s| decode_failed(s, self.sent))
+        match self.convert.frame(&img, pts, hw) {
+            Ok(f) => Ok(Some(f)),
+            Err(Fail::Os(s)) => Err(decode_failed(s, frame)),
+            Err(Fail::Layout { format }) => Err(layout_failed(format, frame)),
+        }
     }
 
     /// Tears the session down as a GPU change would (tests of the rebuild).
@@ -294,19 +347,46 @@ impl VtDecoder {
     pub(crate) fn invalidate_session(&self) {
         self.session.invalidate()
     }
+
+    /// The next frame out is reported lost through the output callback (tests).
+    #[cfg(feature = "testing")]
+    pub(crate) fn lose_next_output(&self) {
+        self.session.lose_next_output()
+    }
+
+    /// Sessions made so far (tests: `flush` makes one).
+    #[cfg(feature = "testing")]
+    pub(crate) fn sessions_made(&self) -> u64 {
+        self.session.made()
+    }
+
+    /// Sets the least time between rebuilds of a lost session (tests).
+    #[cfg(feature = "testing")]
+    pub(crate) fn set_rebuild_window(&mut self, window: std::time::Duration) {
+        self.session.set_rebuild_window(window)
+    }
 }
 
 impl VideoDecoder for VtDecoder {
     fn send(&mut self, data: &[u8], pts: i64) -> Result<(), CoreError> {
         self.finished = false;
-        let key = is_key(self.codec, self.nal_len, data);
-        self.history.push(data, pts, key);
+        let key = self
+            .sync
+            .key(pts)
+            .unwrap_or_else(|| is_key(self.codec, self.nal_len, data));
+        if self.codec == VideoCodec::Av1
+            && self.convert.wants_stream()
+            && let Some(c) = StreamColour::av1(data)
+        {
+            self.convert.learn(c);
+        }
         let (tag, frame) = (self.next_tag, self.sent);
         self.next_tag += 1;
         self.sent += 1;
+        self.history.push(data, pts, tag, key);
         self.in_flight.insert(tag, (pts, frame));
         self.decode(data, tag, frame)?;
-        self.collect();
+        self.settle()?;
         match self.failed.take() {
             Some(e) => Err(e),
             None => Ok(()),
@@ -314,7 +394,7 @@ impl VideoDecoder for VtDecoder {
     }
 
     fn receive(&mut self) -> Result<Option<DecodedFrame>, CoreError> {
-        self.collect();
+        self.settle()?;
         if let Some(e) = self.failed.take() {
             return Err(e);
         }
@@ -325,22 +405,38 @@ impl VideoDecoder for VtDecoder {
     }
 
     fn finish(&mut self) -> Result<(), CoreError> {
-        if let Err(s) = self.session.finish() {
-            self.collect();
-            return Err(decode_failed(s, self.sent));
+        // A loss here (from the call or the callback) is rebuilt and replayed like one in
+        // `send`, and the new session finished in turn; the rebuild window bounds the loop.
+        loop {
+            match self.session.finish() {
+                Err(s) if lost(s) => self.recover(s, self.sent)?,
+                Err(s) => {
+                    self.collect();
+                    return Err(decode_failed(s, self.sent));
+                }
+                Ok(()) => {
+                    self.collect();
+                    match self.lost.take() {
+                        Some((s, frame)) => self.recover(s, frame)?,
+                        None => break,
+                    }
+                }
+            }
         }
         self.finished = true;
         Ok(())
     }
 
     fn flush(&mut self) -> Result<(), CoreError> {
-        // Frames still in the decoder come out and are dropped with the rest.
-        let _ = self.session.finish();
-        let _ = self.session.take();
+        // A new session: frames and references of the old one go with it.
+        self.session
+            .reset()
+            .map_err(|s| decode_failed(s, self.sent))?;
         self.in_flight.clear();
         self.ready.clear();
         self.history = History::default();
         self.failed = None;
+        self.lost = None;
         self.finished = false;
         self.sent = 0;
         Ok(())
@@ -376,17 +472,26 @@ mod tests {
     }
 
     #[test]
+    fn the_sample_tables_sync_flag_wins() {
+        // A CRA the table does not call sync, and a packet sent with a pts it does not know.
+        let t = SyncTable(vec![(0, true), (512, false), (1024, true)]);
+        assert_eq!(t.key(0), Some(true));
+        assert_eq!(t.key(512), Some(false));
+        assert_eq!(t.key(7), None);
+    }
+
+    #[test]
     fn history_keeps_from_the_last_keyframe() {
         let mut h = History::default();
-        h.push(b"p", 0, false);
+        h.push(b"p", 0, 0, false);
         assert!(!h.whole && h.packets.is_empty());
-        h.push(b"k", 1, true);
-        h.push(b"p", 2, false);
+        h.push(b"k", 1, 1, true);
+        h.push(b"p", 2, 2, false);
         assert_eq!(h.packets.len(), 2);
-        h.push(b"k", 3, true);
+        h.push(b"k", 3, 3, true);
         assert_eq!(h.packets.len(), 1);
         for i in 0..REPLAY_PACKETS {
-            h.push(b"p", 4 + i as i64, false);
+            h.push(b"p", 4 + i as i64, 4 + i as u64, false);
         }
         assert!(!h.whole && h.packets.is_empty());
     }

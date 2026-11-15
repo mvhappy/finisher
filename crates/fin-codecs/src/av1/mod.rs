@@ -9,4 +9,8 @@ mod svt;
 mod svt_ffi;
 
 pub use backends::{DEFAULT_PRESET, Dav1dBackend, SvtBackend};
+/// dav1d's sequence header parser (`av1C` records here; VideoToolbox reads an AV1 stream's
+/// colour with it).
+#[cfg(target_os = "macos")]
+pub(crate) use dav1d_ffi::parse_sequence_header;
 pub use decode::{Dav1dDecoder, DecodeThreads, MAX_PIXELS};
