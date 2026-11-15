@@ -8,7 +8,7 @@ import type { FinError } from "@finisher/contracts";
 import { toFinError } from "../errors.ts";
 import { childEnv, passEnv } from "../env.ts";
 import type { ProcEvent } from "./host.ts";
-import type { FamilySpec, ProgramSpec } from "./kinds.ts";
+import { type FamilySpec, NO_EXTRAS, type ProgramSpec } from "./kinds.ts";
 import type { AttemptOutcome } from "./runner.ts";
 
 export const WARM_SLOTS = 1;
@@ -126,18 +126,21 @@ export function spawnRequest(w: Worker): JobSpawnRequest {
       label: `warm ${w.family.family}${w.key === "" ? "" : `:${w.key}`}`,
     };
   }
+  // The family's additions (`media`: the shared shader cache, spec 6 §26.7 answer 8), fixed
+  // with the worker's other grants at its start.
+  const extras = w.family.spawnExtras?.(tmp) ?? NO_EXTRAS;
   return {
     role: "worker",
     profile: w.family.profile,
     family: w.family.family,
     program: "path" in w.program ? { path: w.program.path } : { bundled: w.program.binary },
     args: [...w.program.args],
-    env: { ...childEnv(), ...passEnv(w.family.env), TMPDIR: tmp, TEMP: tmp, TMP: tmp },
+    env: { ...childEnv(), ...passEnv(w.family.env), ...extras.env, TMPDIR: tmp, TEMP: tmp, TMP: tmp },
     cwd: w.dir,
     // Its own directory, never the jobs root (plan 7C Decision 19): each job it serves is moved
     // into `jobs/` for its attempt and out again after it. Under a sandbox, its one project's
     // read roots, which the sandbox fixes at start.
-    grants: [{ path: tmp, mode: "readWrite" }, { path: join(w.dir, VISIT_DIR), mode: "readWrite" }, ...w.reads.map((path) => ({ path, mode: "read" as const }))],
+    grants: [{ path: tmp, mode: "readWrite" }, { path: join(w.dir, VISIT_DIR), mode: "readWrite" }, ...[...w.reads, ...extras.reads].map((path) => ({ path, mode: "read" as const }))],
     qos: "normal",
     label: `warm ${w.family.family}${w.key === "" ? "" : `:${w.key}`}`,
   };

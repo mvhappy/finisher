@@ -5,7 +5,7 @@ use fin_jobs::KindParams;
 use fin_jobs::kinds::{find, schema_as, validate_as};
 use fin_media::jobs::{
     CapabilitiesParams, ListenParams, LookParams, PcmParams, ProbeDeepParams, ProxyParams,
-    ThumbsParams, WaveParams,
+    ShaderCacheParams, ThumbsParams, WaveParams,
 };
 use napi_derive::napi;
 use serde_json::{Value, json};
@@ -88,6 +88,12 @@ static MEDIA: &[KindParams] = &[
         version: 1,
         validate: validate_listen,
         schema: schema_as::<ListenParams>,
+    },
+    KindParams {
+        kind: "media.shaderCache",
+        version: 1,
+        validate: validate_as::<ShaderCacheParams>,
+        schema: schema_as::<ShaderCacheParams>,
     },
 ];
 

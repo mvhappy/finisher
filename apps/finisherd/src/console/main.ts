@@ -131,8 +131,10 @@ Agent sessions (sub-project 7):
   review policy show --project <dir|id> [--json]
                                            protected branches, required review, auto merge
 These change something (each needs an interactive terminal and your confirmation):
-  agent approve <approval> allow|deny [--add <amount>] [--remember session|project|projectLocal]
-                                           --add raises a budget: USD, tokens (200k) or time (30m)
+  agent approve <approval> allow|deny [--add <amount> [--kind tokens|money|wallMs]] [--remember session|project|projectLocal]
+                                           --add raises a budget: USD, tokens (200k) or time (30m);
+                                           --kind picks which (default: the card's own; the server's
+                                           daily money is never raised: it clears at 00:00 UTC)
   agent delete <id>                        removes a session's conversation; its branch stays
   agent rules add allow|ask|deny <command> [--project <dir|id>] [--session <id>] [--branch <ref>]
               [--mode plan|draft|auto] [--preset <p>] [--bytes-over <n>] [--minutes-over <n>]

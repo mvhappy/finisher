@@ -354,7 +354,8 @@ describe("agent runtime", () => {
     expect([...h.tool.commits.keys()]).toHaveLength(1);
     const [approval] = store.approvals(session.id);
     expect(approval).toMatchObject({ kind: "budget", status: "open", subject: { kind: "tokens", used: 5010, limit: 1000 } });
-    expect((await failure(h.runtime.prompt(session.id, "more", PEOPLE))).code).toBe("SESSION_INTERRUPTED");
+    // With the card open a prompt is refused naming it (`agent-budget-card.test.ts`).
+    expect(await failure(h.runtime.prompt(session.id, "more", PEOPLE))).toMatchObject({ code: "BUDGET_EXCEEDED", details: { approval: approval!.id } });
     // `allow --add` raises the limit and resumes.
     const answered = await run(h.runtime.approve(approval!.id, "allow", { tokens: 100_000 }, PEOPLE));
     expect(answered.session.status).toBe("idle");
@@ -373,6 +374,9 @@ describe("agent runtime", () => {
     await until(() => status(session.id) !== "running", "the run's end");
     // 2140 tokens used of 1000: the stop came after the turn's last event.
     expect(status(session.id)).toBe("interrupted");
+    // Its budget card denied, the session resumes, but an idle session over budget runs nothing.
+    const [card] = store.approvals(session.id);
+    await run(h.runtime.approve(card!.id, "deny", {}, PEOPLE));
     await run(h.runtime.resume(session.id, PEOPLE));
     const e = await failure(h.runtime.prompt(session.id, "more", PEOPLE));
     expect(e).toMatchObject({ code: "BUDGET_EXCEEDED", details: { kind: "tokens", limit: 1000 } });

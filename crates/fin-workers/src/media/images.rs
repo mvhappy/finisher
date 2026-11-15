@@ -180,7 +180,9 @@ mod tests {
     use fin_core::model::Resolution;
     use fin_graphics::image::icc;
     use fin_graphics::image::testing::{self, Meta};
-    use fin_media::jobs::{MANIFEST_VERSION, ManifestAsset, OriginalFile, RenderManifest};
+    use fin_media::jobs::{
+        LayerReads, MANIFEST_VERSION, ManifestAsset, OriginalFile, RenderManifest,
+    };
 
     use super::*;
     use crate::media::fonts::Fonts;
@@ -221,7 +223,7 @@ mod tests {
             manifest: &manifest,
             confine: None,
             fonts: &fonts,
-            originals: false,
+            reads: LayerReads::Originals,
             out: Size::new(64, 36),
             frame: Resolution {
                 width: 64,

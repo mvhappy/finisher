@@ -6,7 +6,7 @@
 // that stops an instance whose check fails before any event reaches the runtime. Processes are
 // `fake-codex` through a host sandbox (`direct`); `real_binary_passes_predicate` runs the pinned
 // binary unsigned when `.cache/codex` holds it.
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,10 +33,10 @@ import { checkConfig, checkInstance, checkLists, checkRequirements, checkThread,
 import { ALLOWED_METHODS, type CodexRpc, codexRpc, type ServerNotification } from "../src/agent/codex/rpc.ts";
 import { openHostSandbox, type SandboxedChild, type SessionSandbox, type SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
-import { debugBin } from "./support/debug-bin.ts";
+import { FAKE_CODEX, installFakeCodex } from "./support/fake-codex.ts";
 
 const WIN = process.platform === "win32";
-const FAKE = debugBin("fake-codex");
+const FAKE = FAKE_CODEX;
 const REQUIRE_FAKE = process.env.FIN_REQUIRE_SERVER === "1";
 const withFake = test.skipIf(!existsSync(FAKE) && !REQUIRE_FAKE);
 const PIN = "0.167.0";
@@ -76,11 +76,9 @@ function sandboxDeps(): SessionSandboxDeps {
 /** `fake-codex` as `<dir>/codex` with its sidecar and script; `observed` records every process. */
 function install(script: Record<string, unknown> = {}, version = PIN): { binary: string; observed: string } {
   const dir = mkdtempSync(join(tmp, "cli-"));
-  const binary = join(dir, WIN ? "codex.exe" : "codex");
-  copyFileSync(FAKE, binary);
   const observed = join(tmp, "observed.json");
   writeFileSync(join(dir, "script.json"), JSON.stringify(script));
-  writeFileSync(join(dir, "fake-codex.json"), JSON.stringify({ script: "script.json", observed, version }));
+  const binary = installFakeCodex(dir, tmp, { script: "script.json", observed, version });
   return { binary, observed };
 }
 

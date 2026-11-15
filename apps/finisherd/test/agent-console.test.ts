@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Session } from "@finisher/contracts";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { DEFAULT_BUDGET } from "../src/agent/budget.ts";
 import type { FakeScript } from "../src/agent/fake.ts";
 import { runConsole } from "../src/console/main.ts";
 import type { Prompt } from "../src/console/prompt.ts";
@@ -63,12 +64,19 @@ function person(secret = "", ...answers: string[]): Person & { secrets: number }
 
 const NOT_A_TERMINAL: Prompt = { isInteractive: () => false, show: () => undefined, ask: async () => "" };
 
-async function run(argv: string[], prompt: Prompt = NOT_A_TERMINAL): Promise<{ code: number; out: string; err: string }> {
+/** `line` hears each stdout line as it is printed (a test can wait on a running `agent watch`). */
+async function run(argv: string[], prompt: Prompt = NOT_A_TERMINAL, line?: (t: string) => void): Promise<{ code: number; out: string; err: string }> {
   let out = "";
   let err = "";
   const code = await runConsole([...argv, "--server-data", server.serverData], {
     prompt,
-    output: { out: (t) => void (out += `${t}\n`), err: (t) => void (err += `${t}\n`) },
+    output: {
+      out: (t) => {
+        out += `${t}\n`;
+        line?.(t);
+      },
+      err: (t) => void (err += `${t}\n`),
+    },
   });
   return { code, out, err };
 }
@@ -177,6 +185,80 @@ describe("agent sessions from the console", () => {
     expect(owner.shown[0]).toContain("raising its tokens budget by 5k, and resumes the session");
     expect(r.out).toContain("(allow)");
     expect((await until(local, session.id, "idle")).status).toBe("idle");
+  });
+
+  test("--kind raises another kind of a budget card, in that kind's unit; never the server's day", async () => {
+    const local = await server.local();
+    const p = await project(local);
+    const started = await run(["agent", "start", "--project", p.id, "--harness", "fake", "--budget-tokens", "500", "--prompt", "one", "--json"]);
+    const { session } = JSON.parse(started.out) as { session: Session };
+    await until(local, session.id, "idle");
+    expect((await run(["agent", "prompt", session.id, "spend", "it"])).code).toBe(0);
+    await until(local, session.id, "interrupted");
+    const card = server.core.store.approvals(session.id).find((a) => a.kind === "budget" && a.status === "open")!;
+    expect(card.subject).toMatchObject({ kind: "tokens" });
+    const ledger = server.core.store.ledger();
+    const before = { tokens: ledger.read(session.id, "tokens").limit, money: ledger.read(session.id, "money").limit! };
+    // Refused before anything is asked: an unknown kind, --kind without --add, the server's day.
+    for (const argv of [["--kind", "coins", "--add", "5"], ["--kind", "money"]]) {
+      const r = await run(["agent", "approve", card.id, "allow", ...argv], person());
+      expect(r.code, r.err).toBe(2);
+    }
+    const daily = await run(["agent", "approve", card.id, "allow", "--kind", "dailyMoney", "--add", "5"], person());
+    expect(daily.code).toBe(2);
+    expect(daily.err).toContain("clears at 00:00 UTC");
+    expect(server.core.store.approval(card.id)).toMatchObject({ status: "open" });
+    // `--add 2.50` with `--kind money` is USD (not 2 tokens), and raises money only.
+    const owner = person();
+    const r = await run(["agent", "approve", card.id, "allow", "--kind", "money", "--add", "2.50"], owner);
+    expect(r.code, r.err).toBe(0);
+    expect(owner.shown[0]).toContain("raising its money budget by 2.50, and resumes the session");
+    expect(ledger.read(session.id, "money").limit).toBe(before.money + 2_500_000);
+    expect(ledger.read(session.id, "tokens").limit).toBe(before.tokens);
+  });
+
+  test("a daily money card: --add needs another --kind; show and watch name the next UTC day, not allow|deny", async () => {
+    const local = await server.local();
+    const p = await project(local);
+    const started = await run(["agent", "start", "--project", p.id, "--harness", "fake", "--prompt", "one", "--json"]);
+    const { session } = JSON.parse(started.out) as { session: Session };
+    await until(local, session.id, "idle");
+    expect((await run(["agent", "interrupt", session.id])).code).toBe(0);
+    await until(local, session.id, "interrupted");
+    // The server's own cap (a card at a lower limit than today's would have room again).
+    const cap = DEFAULT_BUDGET.dailyMoneyMicros;
+    const subject = { kind: "dailyMoney", used: cap, limit: cap };
+    const { approval: card } = server.core.store.openApproval({ sessionId: session.id, kind: "budget", subject, argsHash: "budget:dailyMoney", expiresAt: server.time.now() + 60_000 });
+    const hint = `it clears at 00:00 UTC, then finisherd agent resume ${session.id}`;
+    const shown = await run(["agent", "show", session.id]);
+    const line = shown.out.split("\n").find((l) => l.startsWith(`approval ${card.id}  budget`));
+    expect(line, shown.out).toContain(hint);
+    expect(line).not.toContain("allow|deny");
+    // `--add` in the card's own kind: the server's day cannot be raised.
+    const own = await run(["agent", "approve", card.id, "allow", "--add", "5"], person());
+    expect(own.code).toBe(2);
+    expect(own.err).toContain("clears at 00:00 UTC");
+    expect(own.err).toContain("--kind");
+    // A resume past the card shows that same card again to a watcher, with the day's fix text.
+    // The watch's snapshot replays no approval, so the resume waits until the watch is in: its
+    // snapshot's status line. The re-shown card then comes before the end's status, on one stream.
+    let subscribed = () => {};
+    const inWatch = new Promise<void>((r) => (subscribed = r));
+    const watching = run(["agent", "watch", session.id], NOT_A_TERMINAL, (l) => {
+      if (l.startsWith("-- interrupted")) subscribed();
+    });
+    await Promise.race([inWatch, watching.then((w) => Promise.reject(new Error(`the watch ended first: ${w.out}${w.err}`)))]);
+    const resumed = await run(["agent", "resume", session.id]);
+    expect(resumed.code).not.toBe(0);
+    expect(resumed.err).toContain("BUDGET_EXCEEDED");
+    expect((await run(["agent", "end", session.id])).code).toBe(0);
+    const watched = await watching;
+    const surfaced = watched.out.split("\n").filter((l) => l.startsWith(`-- approval ${card.id}`));
+    expect(surfaced.length, watched.out).toBeGreaterThan(0);
+    for (const l of surfaced) {
+      expect(l).toContain(hint);
+      expect(l).not.toContain("allow|deny");
+    }
   });
 
   test("a rule approval is answered with --remember, which adds a rule (7B Task 5)", async () => {

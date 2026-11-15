@@ -24,6 +24,7 @@ use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream, MediaSourceStreamOptions};
 use symphonia::core::meta::MetadataOptions;
+use symphonia::core::units::Duration;
 
 use super::mp4;
 use super::ogg_opus::{self, OpusStart};
@@ -99,6 +100,9 @@ enum Packets {
         format: Box<dyn FormatReader>,
         track: u32,
         dec: SymphoniaDecoder,
+        /// The track's length is symphonia's estimate (an untagged MP3): packets past it are
+        /// not trimmed.
+        estimated: bool,
     },
     /// One of symphonia's format readers feeding another backend (Ogg Opus to libopus). Its
     /// per-packet trims are ignored: the reader's `Trim` cuts the start offset, pre-skip and
@@ -221,10 +225,8 @@ impl AudioReader {
                 let exact = kind.exact_length() || (kind == Kind::Mp3 && mp3_exact(&mut r)?);
                 r.seek(SeekFrom::Start(0)).map_err(io)?;
                 let src = Source { r, len };
-                let mut reader = Self::open_symphonia(src, kind, layout, opus, limits)
-                    .map_err(|e| corrupt_unless_typed(e, kind))?;
-                reader.exact = exact;
-                reader
+                Self::open_symphonia(src, kind, layout, opus, exact, limits)
+                    .map_err(|e| corrupt_unless_typed(e, kind))?
             }
         };
         reader.check(limits)
@@ -284,6 +286,7 @@ impl AudioReader {
         kind: Kind,
         layout: Option<ChannelLayout>,
         opus: Option<OpusStart>,
+        exact: bool,
         limits: &AudioLimits,
     ) -> Result<Self, CoreError> {
         let format = guarded("reading the container", || {
@@ -316,7 +319,11 @@ impl AudioReader {
             priming: track.delay.unwrap_or(0),
             padding: track.padding.unwrap_or(0),
         };
-        let (id, mut declared) = (track.id, track.num_frames);
+        // An untagged MP3's length is guessed from its first frames' bitrate: no stated length.
+        // LAME delay or padding means symphonia read a tag `mp3_exact` missed (past junk).
+        let estimated =
+            kind == Kind::Mp3 && !exact && track.delay.is_none() && track.padding.is_none();
+        let (id, mut declared) = (track.id, track.num_frames.filter(|_| !estimated));
         let (packets, trim) = if codec == AudioCodec::Opus {
             // libopus does not trim: the reader cuts the pre-skip and the padding. The last
             // granule counts from the stream's start offset, pre-skip included (RFC 7845 §4).
@@ -355,6 +362,7 @@ impl AudioReader {
                 format,
                 track: id,
                 dec,
+                estimated,
             };
             (p, Trim::default())
         };
@@ -364,7 +372,7 @@ impl AudioReader {
             kind,
             packets,
             declared,
-            exact: false,
+            exact,
             decoded: 0,
             max_frames: 0,
             trim,
@@ -451,15 +459,23 @@ impl AudioReader {
                         }
                     }
                 }
-                Packets::Symphonia { format, track, dec } => {
+                Packets::Symphonia {
+                    format,
+                    track,
+                    dec,
+                    estimated,
+                } => {
                     let packet = guarded("reading the container", || {
                         format.next_packet().map_err(|e| error(e, true))
                     })?;
-                    let Some(packet) = packet else {
+                    let Some(mut packet) = packet else {
                         return Ok(None);
                     };
                     if packet.track_id != *track {
                         continue;
+                    }
+                    if *estimated {
+                        packet.trim_end = Duration::ZERO;
                     }
                     dec.decode(&packet)?;
                     if let Some(d) = dec.receive()? {
