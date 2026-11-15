@@ -262,6 +262,46 @@ describe("agent sessions from the console", () => {
     expect(server.core.store.approval(card.id)).toMatchObject({ status: "open" });
   });
 
+  test("--kind wallMs --add 30m is a duration, raised in ms; a short raise's fix names whole seconds", async () => {
+    const local = await server.local();
+    const p = await project(local);
+    const started = await run(["agent", "start", "--project", p.id, "--harness", "fake", "--prompt", "one", "--json"]);
+    const { session } = JSON.parse(started.out) as { session: Session };
+    await until(local, session.id, "idle");
+    expect((await run(["agent", "interrupt", session.id])).code).toBe(0);
+    await until(local, session.id, "interrupted");
+    // The session's wall clock used up 20 minutes past its limit, and its card.
+    const ledger = server.core.store.ledger();
+    const limit = ledger.read(session.id, "wallMs").limit!;
+    ledger.add(session.id, "wallMs", { used: limit + 1_200_000 - ledger.read(session.id, "wallMs").used });
+    const subject = { kind: "wallMs", used: limit + 1_200_000, limit };
+    const { approval: card } = server.core.store.openApproval({ sessionId: session.id, kind: "budget", subject, argsHash: "budget:wallMs", expiresAt: server.time.now() + 60_000 });
+    // Not a duration: refused before anything is asked.
+    const bad = person();
+    const typo = await run(["agent", "approve", card.id, "allow", "--kind", "wallMs", "--add", "30x"], bad);
+    expect(typo.code).toBe(2);
+    expect(typo.err).toContain("needs a duration");
+    expect(bad.asked).toEqual([]);
+    // 10m is 600 000 ms: 600 001 ms short of room, so refused, raising nothing; the fix is the
+    // whole raise in seconds, rounded up (1 200 001 ms: 1201s).
+    const short = person();
+    const r = await run(["agent", "approve", card.id, "allow", "--kind", "wallMs", "--add", "10m"], short);
+    expect(r.code, r.err).toBe(7);
+    expect(short.shown[0]).toContain("raising its wallMs budget by 10m, and resumes the session");
+    expect(r.err).toContain('"needed":{"wallMs":600001}');
+    expect(r.err).toContain(`finisherd agent approve ${card.id} allow --kind wallMs --add 1201s`);
+    expect(ledger.read(session.id, "wallMs").limit).toBe(limit);
+    expect(server.core.store.approval(card.id)).toMatchObject({ status: "open" });
+    // 30m: 1 800 000 ms raised, past what was used, and the session resumes.
+    const owner = person();
+    const ok = await run(["agent", "approve", card.id, "allow", "--kind", "wallMs", "--add", "30m"], owner);
+    expect(ok.code, ok.err).toBe(0);
+    expect(owner.shown[0]).toContain("raising its wallMs budget by 30m, and resumes the session");
+    expect(ledger.read(session.id, "wallMs").limit).toBe(limit + 1_800_000);
+    expect(server.core.store.approval(card.id)).toMatchObject({ status: "answered", decision: "allow" });
+    expect((await until(local, session.id, "idle")).status).toBe("idle");
+  });
+
   test("a daily money card: --add needs another --kind; show and watch name the next UTC day, not allow|deny", async () => {
     const local = await server.local();
     const p = await project(local);
