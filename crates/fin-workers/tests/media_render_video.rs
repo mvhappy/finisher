@@ -186,7 +186,10 @@ fn render_never_reads_a_proxy() {
     assert!(out_is_empty(&job));
 
     // The provider under the job (the manifest check skipped): frames come from the original,
-    // and the proxy is never opened (a try counts as `proxied` or records a fallback).
+    // and the proxy is never opened (a try counts as `proxied` or records a fallback). This
+    // half passes without `SourceMode` too (a provider's `reads` defaults to originals);
+    // `sources.rs`' `render_mode_never_reads_a_proxy_whatever_reads_says` is the test that
+    // fails without it (a render provider told `ProxyFirst`).
     let job = fx.job(Some(&manifest));
     let run = probe(&mut worker(), &job, &params, false);
     let v = run.result();
@@ -223,6 +226,10 @@ fn missing_original_fails_not_skips() {
     assert_eq!(
         e.details["assets"],
         json!([{ "asset": fx.av1_id, "reason": "missing" }])
+    );
+    assert_eq!(
+        (&e.details["asset"], &e.details["reason"]),
+        (&json!(fx.av1_id), &json!("missing"))
     );
     assert_eq!(e.details["items"][0]["item"], "c1");
     assert_eq!(e.details["frame"], 0);
@@ -366,7 +373,16 @@ fn skip_refuses_by_severity() {
     let fx = small(ClipSpec::default());
     let p = params(&fx, r("1"), r("3"), None);
     let job = fx.job(None);
-    assert_eq!(run(&job, &p).error().code, "CODEC_UNAVAILABLE");
+    let e = run(&job, &p).error().clone();
+    assert_eq!(e.code, "CODEC_UNAVAILABLE", "{e:?}");
+    // Spec §17's top-level shape, then where and what.
+    assert_eq!(e.details["asset"], json!(fx.h264_id), "{e:?}");
+    assert_eq!(e.details["codec"], "h264");
+    assert_eq!(e.details["direction"], "decode");
+    assert_eq!(
+        (&e.details["frame"], &e.details["items"][0]["item"]),
+        (&json!(30), &json!("c2"))
+    );
     // A source time past its original's last frame only warns: the last frame is drawn.
     let mut fx = small(ClipSpec::default());
     let tl = &mut fx.project.timelines[0];
@@ -451,8 +467,15 @@ fn the_frame_fit_letterboxes_and_warns() {
     );
     let w = v["warnings"].as_array().unwrap();
     assert_eq!(w[0]["code"], "EXPORT_ASPECT_FIT", "{w:?}");
-    assert_eq!(w[0]["details"]["timeline"], json!([320, 180]));
-    assert_eq!(w[0]["details"]["template"], json!([180, 320]));
+    assert_eq!(
+        w[0]["details"],
+        json!({
+            "timeline": [320, 180],
+            "frame": [180, 320],
+            "template": "test-frames",
+            "viewport": { "x": 0, "y": 108, "width": 180, "height": 102 },
+        })
+    );
     for (y, uv) in frames(&job, 10, Size::new(180, 320)) {
         assert!(y[..180 * 108].iter().all(|&c| c == 16), "the top bar");
         assert!(y[180 * 210..].iter().all(|&c| c == 16), "the bottom bar");

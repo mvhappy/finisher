@@ -2,18 +2,17 @@
 //! the unchanged compositors (so every T0 hash holds) and then placed in the template's frame
 //! on black bars by this module.
 //!
-//! - [`pad_nv12`]: the encoder's frame. Bars are BT.709 limited-range black (Y 16, U and V
-//!   128); the picture's rows are copied unchanged. The viewport's offsets and size are even
-//!   (`fit_inside`), so chroma sample `(k, j)` of the picture is the frame's
-//!   `(x/2 + k, y/2 + j)` and no chroma site moves.
-//! - [`pad_rgba`]: the same placement on an RGBA render (opaque black bars), for the T5 oracle,
-//!   which converts the padded reference with `export_nv12::from_rgba8`. For a letterbox
-//!   (`x = 0`) both orders give the same bytes. In a pillarbox two chroma columns differ, as
-//!   left-sited chroma's three-tap filter reaches across the edge only in the padded
-//!   conversion: the picture's first (its left tap is the bar there, the picture's own edge
-//!   clamped here) and the bar's column just right of the picture (its left tap is the
-//!   picture's last column there, plain black here). One chroma column a side is well inside
-//!   T5's 38 dB.
+//! - [`frame_nv12`]: **the export's frame**, the one function the encoder's input (the GPU
+//!   render) and the T5 oracle (the reference render) both go through: the picture padded in
+//!   RGBA ([`pad_rgba`], opaque black bars), then converted to NV12 by
+//!   `export_nv12::from_rgba8` (Decision 7). Equal RGBA in, equal bytes out, so the oracle's
+//!   frame is the encoder's by construction.
+//! - [`pad_rgba`]: the picture centred in the frame on opaque black. The viewport's offsets
+//!   and sizes are even (`fit_inside`), so chroma sites never move.
+//! - [`pad_nv12`]: an already converted picture centred on BT.709 limited-range black (Y 16,
+//!   U and V 128), its rows copied unchanged. Not the export's frame: in a pillarbox the
+//!   three-tap left-sited chroma filter reaches across the picture's left and right edges, so
+//!   two chroma columns differ from `frame_nv12`'s (for a letterbox, `x = 0`, they agree).
 
 use fin_media::Size;
 use fin_media::export::fit::Viewport;
@@ -88,4 +87,10 @@ pub fn pad_rgba(rgba: &[u8], size: Size, vp: &Viewport) -> Vec<u8> {
         out[at..at + w * 4].copy_from_slice(row);
     }
     out
+}
+
+/// The export's NV12 frame of `rgba8` (`picture`, the viewport's size): padded, then
+/// converted (module docs).
+pub fn frame_nv12(rgba8: &[u8], picture: Size, vp: &Viewport) -> Nv12Frame {
+    crate::export_nv12::from_rgba8(&pad_rgba(rgba8, picture, vp), vp.frame)
 }

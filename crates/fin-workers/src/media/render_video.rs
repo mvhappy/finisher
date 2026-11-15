@@ -18,8 +18,9 @@
 //!   other time or a second on one frame `{reason: extraSample}`; a sampled frame whose plan
 //!   hashes differently is `{reason: hash}`.
 //! - **The frame fit** (Decision 7): the plan is rendered by the unchanged
-//!   `Compositor::render` at the viewport's size, converted by `export_nv12::from_rgba8` and
-//!   padded by `letterbox::pad_nv12`; bars add the warning `EXPORT_ASPECT_FIT`.
+//!   `Compositor::render` at the viewport's size and placed in the template's frame by
+//!   `letterbox::frame_nv12` (padded in RGBA, then converted: the T5 oracle's own frame
+//!   function); bars add the warning `EXPORT_ASPECT_FIT`.
 //!
 //! Nothing here writes a file or checks cancel: the pipeline (Task 11) calls [`render`]
 //! between its own cancel checks and hands each frame to the encoder.
@@ -32,7 +33,7 @@
 
 use std::collections::BTreeMap;
 
-use fin_compositor::{Nv12Frame, Skipped, export_nv12, letterbox};
+use fin_compositor::{Nv12Frame, Skipped, letterbox};
 use fin_core::eval::eval_frame;
 use fin_core::view::timeline_end;
 use fin_core::{CoreError, Project, Rational};
@@ -119,9 +120,19 @@ impl<'a> RenderFrames<'a> {
         Self::build(params, samples, project, manifest)
     }
 
-    /// [`new`](Self::new) without the manifest check (the provider still reads originals
-    /// only; the `test-hooks` probe tests that guard on its own).
-    pub fn build(
+    /// [`new`](Self::new) without the manifest check, for the `test-hooks` probe alone: the
+    /// provider still reads originals only, and the probe tests that guard on its own.
+    #[cfg(feature = "test-hooks")]
+    pub fn without_manifest_check(
+        params: &'a RenderParams,
+        samples: &'a [PlanSample],
+        project: &'a Project,
+        manifest: &'a RenderManifest,
+    ) -> Result<Self, JobError> {
+        Self::build(params, samples, project, manifest)
+    }
+
+    fn build(
         params: &'a RenderParams,
         samples: &'a [PlanSample],
         project: &'a Project,
@@ -143,26 +154,7 @@ impl<'a> RenderFrames<'a> {
         let timeline = Size::new(tl.resolution.width, tl.resolution.height);
         let frame = fit::output_size(&params.template, timeline).map_err(job_error)?;
         let viewport = fit::fit_inside(timeline, frame);
-        let fit_warning = viewport.has_bars().then(|| {
-            CoreError::new(
-                "EXPORT_ASPECT_FIT",
-                format!(
-                    "the {}x{} timeline is fitted into {}'s {}x{} frame on black bars",
-                    timeline.width,
-                    timeline.height,
-                    params.template.name,
-                    frame.width,
-                    frame.height
-                ),
-            )
-            .with_details(json!({
-                "timeline": [timeline.width, timeline.height],
-                "template": [frame.width, frame.height],
-                "name": params.template.name,
-                "viewport": { "x": viewport.x, "y": viewport.y,
-                              "width": viewport.width, "height": viewport.height },
-            }))
-        });
+        let fit_warning = fit::aspect_fit_warning(timeline, &viewport, &params.template.name);
         Ok(RenderFrames {
             project,
             manifest,
@@ -238,10 +230,7 @@ impl<'a> RenderFrames<'a> {
             }
         };
         self.classify(n, t, &rendered.skipped, &out_of_range)?;
-        let frame = letterbox::pad_nv12(
-            &export_nv12::from_rgba8(&rendered.rgba8, picture),
-            &self.viewport,
-        );
+        let frame = letterbox::frame_nv12(&rendered.rgba8, picture, &self.viewport);
         self.digest.update(&frame.y);
         self.digest.update(&frame.uv);
         Ok(frame)
@@ -303,14 +292,22 @@ impl<'a> RenderFrames<'a> {
     }
 }
 
-/// The failure for frame `n`'s refusing skips (`code` is the first's). `ORIGINALS_MISSING`
-/// also lists its assets with the opener's reasons (spec §17's shape).
+/// The failure for frame `n`'s refusing skips (`code` is the first's). Spec §17's shape at
+/// the top: the first refusing skip's own details (`CODEC_UNAVAILABLE {asset, codec,
+/// direction}`, `ORIGINALS_MISSING {asset, reason}`, …), then `at`, `frame`, `items` (every
+/// refusing skip of the frame) and, for `ORIGINALS_MISSING`, `assets` (each once).
 fn refusal(n: u64, t: Rational, code: &str, refusing: &[&Skipped]) -> JobError {
     let items: Vec<Value> = refusing
         .iter()
         .map(|s| json!({ "item": s.item, "kind": s.kind, "code": s.code, "details": s.details }))
         .collect();
-    let mut details = json!({ "at": t, "frame": n, "items": items });
+    let mut details = match refusing.first().map(|s| &s.details) {
+        Some(Value::Object(m)) => Value::Object(m.clone()),
+        _ => json!({}),
+    };
+    details["at"] = json!(t);
+    details["frame"] = json!(n);
+    details["items"] = json!(items);
     if code == "ORIGINALS_MISSING" {
         let mut assets: Vec<Value> = Vec::new();
         for s in refusing.iter().filter(|s| s.code == code) {
@@ -406,6 +403,63 @@ mod tests {
     fn reason(e: &JobError) -> (&str, &Value) {
         assert_eq!(e.code, "PLAN_MISMATCH", "{e:?}");
         (e.details["reason"].as_str().unwrap(), &e.details["frame"])
+    }
+
+    fn skip(item: &str, code: &str, details: Value) -> Skipped {
+        Skipped {
+            item: item.into(),
+            kind: fin_core::eval::ItemKind::Clip,
+            code: code.into(),
+            details,
+        }
+    }
+
+    #[test]
+    fn a_refusal_keeps_the_first_skips_details_at_the_top() {
+        let t = Rational::new(1, 2).unwrap();
+        let codec = skip(
+            "c2",
+            "CODEC_UNAVAILABLE",
+            json!({ "asset": "a2", "codec": "h264", "direction": "decode" }),
+        );
+        let other = skip("c3", "LAYER_UNAVAILABLE", json!({ "reason": "notYet" }));
+        let e = refusal(15, t, "CODEC_UNAVAILABLE", &[&codec, &other]);
+        assert_eq!(e.code, "CODEC_UNAVAILABLE");
+        let d = &e.details;
+        assert_eq!(
+            (&d["asset"], &d["codec"], &d["direction"]),
+            (&json!("a2"), &json!("h264"), &json!("decode"))
+        );
+        assert_eq!((&d["at"], &d["frame"]), (&json!(t), &json!(15)));
+        assert_eq!(
+            d["items"][1],
+            json!({ "item": "c3", "kind": "clip", "code": "LAYER_UNAVAILABLE", "details": { "reason": "notYet" } })
+        );
+        assert!(d.get("assets").is_none());
+        // `ORIGINALS_MISSING`: the first's `{asset, reason}` on top, every asset listed once.
+        let gone = |item, asset| {
+            skip(
+                item,
+                "ORIGINALS_MISSING",
+                json!({ "asset": asset, "reason": "missing" }),
+            )
+        };
+        let (a, b, c) = (gone("c1", "a1"), gone("c2", "a1"), gone("c3", "a3"));
+        let e = refusal(0, t, "ORIGINALS_MISSING", &[&a, &b, &c]);
+        assert_eq!(
+            (&e.details["asset"], &e.details["reason"]),
+            (&json!("a1"), &json!("missing"))
+        );
+        assert_eq!(
+            e.details["assets"],
+            json!([{ "asset": "a1", "reason": "missing" }, { "asset": "a3", "reason": "missing" }])
+        );
+        // A skip whose details are not an object still gets the frame's facts.
+        let odd = skip("c1", "LAYER_UNAVAILABLE", json!("text"));
+        assert_eq!(
+            refusal(3, t, "LAYER_UNAVAILABLE", &[&odd]).details["frame"],
+            3
+        );
     }
 
     #[test]

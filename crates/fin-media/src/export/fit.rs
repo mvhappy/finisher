@@ -7,6 +7,7 @@
 //!   template's frame (each side the nearest even number to the exact scaled length), centred,
 //!   with even offsets so the NV12 chroma sites align. Equal aspects, to within one pixel after
 //!   rounding, have no bars.
+//! - [`aspect_fit_warning`]: `EXPORT_ASPECT_FIT` for a fit with bars, in one shape.
 //! - [`output_size`]: a fixed template's size, or the timeline's rounded down to even; 64–8192
 //!   each way (AV1 needs even sizes of at least 64).
 //! - [`bitrate`]: a VBR target, or `bppMilli / 1000 × width × height × rate` clamped.
@@ -75,6 +76,28 @@ pub fn fit_inside(timeline: Size, frame: Size) -> Viewport {
         width,
         height,
     }
+}
+
+/// The warning `EXPORT_ASPECT_FIT {timeline: [w, h], frame: [w, h], template, viewport}` when
+/// `vp` (the fit of `timeline` into `template`'s frame) has bars; the one constructor, so the
+/// worker's report and the preflight say it alike.
+pub fn aspect_fit_warning(timeline: Size, vp: &Viewport, template: &str) -> Option<CoreError> {
+    let f = vp.frame;
+    vp.has_bars().then(|| {
+        CoreError::new(
+            "EXPORT_ASPECT_FIT",
+            format!(
+                "the {}x{} timeline is fitted into {template}'s {}x{} frame on black bars",
+                timeline.width, timeline.height, f.width, f.height
+            ),
+        )
+        .with_details(json!({
+            "timeline": [timeline.width, timeline.height],
+            "frame": [f.width, f.height],
+            "template": template,
+            "viewport": { "x": vp.x, "y": vp.y, "width": vp.width, "height": vp.height },
+        }))
+    })
 }
 
 const MIN_SIDE: u32 = 64;

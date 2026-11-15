@@ -66,8 +66,9 @@ mod thumbs;
 mod thumbs_source;
 mod wave;
 
-/// The kinds `hello` lists. The escape suite's probe (`escape.rs`, `test-hooks` builds only) is
-/// not one of them: it is no fin-core kind and no host ever submits it.
+/// The kinds `hello` lists. The `test-hooks` probes (the escape suite's `media.testEscape`,
+/// `escape.rs`, and the export frames' `media.testRenderVideo`, `render_probe.rs`) are not
+/// among them: they are no fin-core kinds and no host ever submits them.
 static KINDS: &[KindVersion] = &[
     KindVersion::new("media.look", 1),
     KindVersion::new("media.capabilities", 1),
