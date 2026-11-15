@@ -8,6 +8,10 @@
 //! `FIN_REQUIRE_NODE=1` turns the skip into a failure). Node is copied into the test's
 //! toolchain folder, which the toolchain capability is granted on, as `finisherd` grants the
 //! real toolchain roots.
+//!
+//! `stdio: "ignore"` needs the OS's NUL device to admit AppContainers (`nul_admits_containers`);
+//! where it does not (Windows Server 2025 on GitHub's runners), the case checks the access error
+//! instead and prints a notice; `FIN_REQUIRE_NUL=1` turns that into a failure.
 #![cfg(windows)]
 
 mod windows_support;
@@ -167,6 +171,25 @@ fn node_piped_spawn_fails_fast() {
     assert!(r.stderr.contains("WINDOWS_NODE_PIPES"), "{r:?}");
 }
 
+/// `ALL APPLICATION PACKAGES` (`AC`): every AppContainer token holds it.
+const ALL_APP_PACKAGES: &str = "S-1-15-2-1";
+/// `FILE_WRITE_DATA`.
+const WRITE_DATA: u32 = 0x2;
+
+/// Whether this Windows' NUL device lets an AppContainer open it for writing: its DACL allows
+/// `ALL APPLICATION PACKAGES` write. Windows 11 build 26300 has
+/// `(A;;0x1201bf;;;AC)(A;;0x1201bf;;;S-1-15-2-2)`; builds without that ACE (Windows Server
+/// 2025 on GitHub's runners) deny it, and every program in a container that opens `NUL` (libuv
+/// for `stdio: "ignore"`, `> NUL` in cmd, git, Python) gets access denied. The device's ACL is
+/// the OS's: the sandbox does not change it.
+fn nul_admits_containers() -> (bool, Vec<windows_support::DaclEntry>) {
+    let dacl = windows_support::dacl_entries(Path::new(r"\\.\NUL"));
+    let ok = dacl
+        .iter()
+        .any(|e| e.allow && e.sid == ALL_APP_PACKAGES && e.mask & WRITE_DATA != 0);
+    (ok, dacl)
+}
+
 #[test]
 fn node_inherit_and_ignore_stdio_still_work() {
     let Some(node) = node_or_skip("node_inherit_and_ignore_stdio_still_work") else {
@@ -175,21 +198,53 @@ fn node_inherit_and_ignore_stdio_still_work() {
     let st = Setup::new(&node);
     // Each call's status, and its error and signal when it has none (a null status is a spawn
     // error or a signal); `ignore` runs again after `inherit`, so a failure says whether it is
-    // the first spawn or the `ignore` stdio.
+    // the first spawn or the `ignore` stdio. `nul`: whether the container opens NUL itself (libuv
+    // opens it for each `ignore` slot).
     let script = r#"
 const cp = require("node:child_process");
+const fs = require("node:fs");
 const one = (code, stdio) => {
   const r = cp.spawnSync("cmd.exe", ["/c", `exit ${code}`], { stdio });
   return r.status !== null ? r.status : { error: r.error ? `${r.error.code}: ${r.error.message}` : null, signal: r.signal };
 };
+let nul;
+try { fs.closeSync(fs.openSync("\\\\.\\NUL", "r+")); nul = "ok"; } catch (e) { nul = e.code; }
 const a = one(7, "ignore");
 const b = one(9, "inherit");
 const c = one(5, "ignore");
-console.log(JSON.stringify({ a, b, c }));
+console.log(JSON.stringify({ nul, a, b, c }));
 "#;
     let (r, _) = st.node(script, &[]);
     assert_eq!(r.code, Some(0), "{r:?}");
     let v = r.json();
+    let (admits, dacl) = nul_admits_containers();
+    if !admits {
+        // The OS's NUL device denies AppContainers: `ignore` cannot work in any container here.
+        // The test then proves exactly that (an access error, `inherit` unaffected), or fails
+        // under `FIN_REQUIRE_NUL=1` (a host whose NUL admits containers).
+        assert_ne!(
+            std::env::var("FIN_REQUIRE_NUL").as_deref(),
+            Ok("1"),
+            "FIN_REQUIRE_NUL=1 but this Windows' NUL device denies AppContainers: {dacl:?} {r:?}"
+        );
+        eprintln!(
+            "node_inherit_and_ignore_stdio_still_work: notice: this Windows' NUL device has no ALL APPLICATION PACKAGES write ACE ({dacl:?}), so `stdio: \"ignore\"` fails in every container; checking that it fails with an access error and `inherit` works: {r:?}"
+        );
+        assert!(
+            matches!(v["nul"].as_str(), Some("EACCES" | "EPERM")),
+            "{r:?}"
+        );
+        assert_eq!(v["b"].as_i64(), Some(9), "{r:?}");
+        for k in ["a", "c"] {
+            let e = v[k]["error"].as_str().unwrap_or_default();
+            assert!(
+                e.starts_with("EACCES") || e.starts_with("EPERM"),
+                "{k}: {r:?}"
+            );
+        }
+        return;
+    }
+    assert_eq!(v["nul"], "ok", "{r:?}");
     assert_eq!(
         (v["a"].as_i64(), v["b"].as_i64(), v["c"].as_i64()),
         (Some(7), Some(9), Some(5)),
