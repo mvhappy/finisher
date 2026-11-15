@@ -492,10 +492,12 @@ fn both_sides() -> FramePlan {
     plan(64, 64, layers)
 }
 
-/// The provider of the parity plans (with the corpus LUT for `lut1`).
-/// Masks (Task 16): a masked clip (choke 2, feather 3), a masked group with a wide feather
-/// (its alpha's box mip), and a masked adjustment layer with a strided choke (70) and a
-/// feather, over a base; the staged provider's matte for every mask.
+/// Masks (Task 16): a masked clip of the 256² gradient scaled ×4 (so it is processed at its
+/// full 256², a texel a timeline px) whose choke of 240 px runs strided (a contiguous pass of
+/// 64, one of 64 taps 2 apart, a contiguous rest of 48: `masks_plan_runs_a_strided_choke`); a
+/// masked group with a wide feather (its alpha's box mip); and a masked adjustment layer
+/// (choke 70, capped at the 64-px frame's 63: contiguous) with a feather, over a base; the
+/// staged provider's matte for every mask.
 fn masks() -> FramePlan {
     let mask = |choke: f64, feather: f64, invert: bool| {
         Some(fin_core::eval::MaskPlan {
@@ -505,8 +507,8 @@ fn masks() -> FramePlan {
             ..common::chains::mask("m1")
         })
     };
-    let mut c = clip("mc", "g", 0.4, BlendMode::Normal);
-    c.mask = mask(2.0, 3.0, false);
+    let mut c = clip("mc", "g", 4.0, BlendMode::Normal);
+    c.mask = mask(240.0, 3.0, false);
     let mut g = group("mg", 96, vec![clip("gc", "ramp", 1.0, BlendMode::Normal)]);
     g.mask = mask(0.0, 60.0, true);
     let mut a = clip("ma", "g", 1.0, BlendMode::Normal);
@@ -521,6 +523,41 @@ fn masks() -> FramePlan {
     )
 }
 
+/// The masks plan's clip runs a strided choke: built as the walk builds it (its placement's
+/// processed level and axis scale), its mask stage's horizontal choke passes are 64 taps 1
+/// apart, 64 taps 2 apart and 48 taps 1 apart.
+#[test]
+fn masks_plan_runs_a_strided_choke() {
+    use fin_compositor::placement::{axis_scale, place};
+    use fin_compositor::stages::{Resources, StageChain, StageContext};
+    let p = masks();
+    let l = &p.layers[1];
+    let size = Size::new(256, 256);
+    let at = place(l, size, size, fin_media::Rotation::R0, p.resolution, OUT).unwrap();
+    let (level, processed) = StageChain::processed_size(size, at.level);
+    assert_eq!((level, processed), (0, size));
+    let context = StageContext {
+        level,
+        processed,
+        axis_scale: axis_scale(&at, processed),
+        input_level: 0,
+        rotation: fin_media::Rotation::R0,
+    };
+    let res = Resources {
+        luts: BTreeMap::new(),
+        matte: Some(Ok(std::sync::Arc::new(common::chains::test_matte()))),
+    };
+    let (chain, _) = StageChain::build(l, context, &res);
+    let chokes: Vec<(f32, f32)> = chain.stages[0]
+        .passes
+        .iter()
+        .filter(|p| p.shader().is_some_and(|s| s.entry == "fs_choke_h"))
+        .map(|p| (p.uniforms[0], p.uniforms[1]))
+        .collect();
+    assert_eq!(chokes, [(64.0, 1.0), (64.0, 2.0), (48.0, 1.0)]);
+}
+
+/// The provider of the parity plans (with the corpus LUT for `lut1`).
 fn staged() -> common::chains::Staged {
     common::chains::Staged::new(pictures())
 }
