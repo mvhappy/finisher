@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use self::enter::{Nesting, enter};
 use crate::adjust::{self, Adjustment};
 use crate::group::{Budget, Group};
-use crate::memory::{Ledger, draw_bytes, pair_bytes, stage_bytes, upload_bytes};
+use crate::memory::{Ledger, draw_bytes, stage_bytes, upload_bytes};
 use crate::output::Skipped;
 use crate::picture::{Picture, PictureProvider, picture_readable};
 use crate::placement::{axis_scale, never_placed, place};
@@ -274,9 +274,11 @@ pub(crate) fn walk<E>(
         },
         skips: Vec::new(),
         budget: Budget::default(),
-        ledger: Ledger::new(out),
+        ledger: Ledger::default(),
     };
     let mut stack = vec![Level::new(&plan.layers, plan.resolution, out, true)];
+    // The root's upper pair is charged up front when a transition opens in it, as a group's.
+    st.ledger = Ledger::new(out, stack[0].steps.iter().any(|s| s.open));
     levels(plan, out, &mut stack, &mut st, &mut draw)?;
     Ok((std::mem::take(&mut st.skips), st.ledger.peak()))
 }
@@ -324,7 +326,7 @@ fn levels<'a, E>(
             st.budget.give(g.group.size, g.charged);
             st.ledger.free(g.held);
             if let (true, Some(c)) = (parent.drawing, g.step.close) {
-                close(stack, st, c, draw)?;
+                close(stack, c, draw)?;
             }
             continue;
         };
@@ -337,10 +339,6 @@ fn levels<'a, E>(
         level.next += 1;
         if step.open && drawing {
             level.open = true;
-            if stack.len() == 1 {
-                // The root's upper pair, until its close (a group's is in its own charge).
-                st.ledger.force(pair_bytes(out));
-            }
             draw(Draw::Open)?;
         }
         let open = stack.last().is_some_and(|v| v.open);
@@ -375,7 +373,7 @@ fn levels<'a, E>(
             layer(l, at_level, st, draw)?;
         }
         if let (true, Some(c)) = (drawing, step.close) {
-            close(stack, st, c, draw)?;
+            close(stack, c, draw)?;
         }
     }
     Ok(())
@@ -384,15 +382,10 @@ fn levels<'a, E>(
 /// Closes the innermost level's open transition.
 fn close<E>(
     stack: &mut [Level<'_>],
-    st: &mut State<'_>,
     c: Close,
     draw: &mut impl FnMut(Draw<'_, '_>) -> Result<(), E>,
 ) -> Result<(), E> {
-    let root = stack.len() == 1;
     let level = stack.last_mut().expect("a level");
-    if level.open && root {
-        st.ledger.free(pair_bytes(level.out));
-    }
     level.open = false;
     draw(Draw::Close(c))
 }

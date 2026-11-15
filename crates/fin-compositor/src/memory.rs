@@ -3,19 +3,29 @@
 //!
 //! - **The frame's working set** ([`Ledger`]): the shared walk charges, before anything is
 //!   allocated, an upper bound of every texture the GPU compositor holds at once: the frame's
-//!   accumulation pair and output target; a transition's upper pair (at the root from its open
-//!   to its close; inside a group for the group's life); each open group's pair; every picture
-//!   upload (held until the frame ends: the queue writes it before the frame's passes run, so
-//!   it cannot be handed out twice); and one draw's intermediates (the picture's mip levels,
-//!   every stage pass, the processed picture's levels, a blend scratch target), which the GPU
-//!   returns to its pool once the draw is recorded. A draw that would take the working set past
+//!   accumulation pair and output target; a transition's upper pair (at the root for the whole
+//!   frame when one opens there, inside a group for the group's life, both charged up front);
+//!   each open group's pair; every picture upload (held until the frame ends: the queue writes
+//!   it before the frame's passes run, so it cannot be handed out twice); and one draw's
+//!   intermediates (the picture's mip levels, every stage pass, the processed picture's
+//!   levels, a blend scratch target), which the GPU returns to its pool once the draw is
+//!   recorded. A draw that would take the working set past
 //!   [`frame_cap`] is not drawn, nor a group whose pair and own draw would not fit when it is
 //!   met (or whose own draw no longer fits at its pop, after its children's uploads): `MEDIA_LIMIT
 //!   {limit: gpuMemory, bytes, budget}` (`drawn: false`). The decision depends on the plan and
-//!   the output size alone, so the GPU and the reference refuse the same layers. The GPU's
-//!   texture pool enforces the same cap on what it really hands out (a backstop the walk's
-//!   bound keeps from firing; a debug assertion checks the bound holds). LUT and matte
-//!   textures (`stage_inputs`, one per asset) are not pooled and not charged.
+//!   the output size alone. The GPU's texture pool enforces the same cap on what it really
+//!   hands out, as a backstop. **What is guaranteed:** every step the walk cannot refuse (the
+//!   frame's own pair and output, the root's upper pair) is charged before the first draw, and
+//!   the walk's bound covers what the pool hands out (a debug assertion checks it on every GPU
+//!   render), so whenever the frame's own textures fit the cap, which they do at every output
+//!   size under the real caps, the backstop does not fire and the GPU and the reference refuse
+//!   the same layers (checked by the parity sweep in `tests/memory.rs`). Below that (test caps
+//!   only) the GPU cannot make the frame and answers `MEDIA_LIMIT`, while the reference
+//!   renders it with every layer refused. LUT and matte textures (`stage_inputs`, one per
+//!   `Arc`) are not pooled and not charged. Not charged either, and small: the staging memory
+//!   `queue.write_texture` holds for an upload until the frame is submitted (about once more
+//!   each upload; the 4:2:0 charge covers it, the RGBA one does not), the readback buffer the
+//!   compositor keeps, and each pass's uniform buffer.
 //! - **What a pool keeps between frames** ([`retained_cap`]): when a frame ends the pool evicts
 //!   its least recently used textures until what it keeps is under the cap, so a sequence of
 //!   frames with changing sizes cannot grow it; a steady sequence under the cap allocates
@@ -131,10 +141,13 @@ pub(crate) struct Ledger {
 }
 
 impl Ledger {
-    /// A frame at `out`: its accumulation pair and output target are held from the start
-    /// (never refused: past the cap every draw is).
-    pub(crate) fn new(out: Size) -> Ledger {
-        let live = pair_bytes(out) + px(out) * OUT_TEXEL;
+    /// A frame at `out`: its accumulation pair and output target, and with `opens` (a
+    /// transition opens at the root) the upper pair, are held from the start, as a group's
+    /// second pair is charged when it is entered: root transitions open and close one after
+    /// another, so the frame needs one upper pair at most. Never refused: they fit the real
+    /// caps at every output size (`tests/memory.rs`); below them every draw is refused.
+    pub(crate) fn new(out: Size, opens: bool) -> Ledger {
+        let live = pair_bytes(out) * (1 + u64::from(opens)) + px(out) * OUT_TEXEL;
         Ledger {
             cap: frame_cap(out),
             live,
@@ -161,13 +174,6 @@ impl Ledger {
         self.live += held;
         self.peak = self.peak.max(total);
         Ok(())
-    }
-
-    /// Holds `held` bytes whatever the cap (a transition's upper pair at the root: the walk
-    /// cannot refuse a step; every draw after it is checked).
-    pub(crate) fn force(&mut self, held: u64) {
-        self.live += held;
-        self.peak = self.peak.max(self.live);
     }
 
     pub(crate) fn free(&mut self, held: u64) {
