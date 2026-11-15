@@ -533,6 +533,8 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 
 ## 14. Plugins
 
+*Design, not built (2026-11-15):* what "first-class" means and its CI tests, the catalogue of every contribution point, the customisation model (layers, profiles, per-project enablement, the op-log lockfile) and the contract for UI surfaces are in `docs/specs/2026-11-15-plugins-first-class-design.md`. It amends this section only as its batches land (its §11) and has open owner questions (its §14).
+
 ### 14.1 Principle and kinds
 
 - **Small kernel:** op log, edit engine, compositor, audio, jobs, plugin host, gateway.

@@ -590,3 +590,21 @@ describe("built-in loop in the runtime", () => {
     expect((client.requests[0]!.messages[0] as unknown as { content: { text: string }[] }).content[0]!.text).toContain("Project P1");
   });
 });
+
+describe("errors the model and the session see name no host path (Windows follow-up 2026-11-14)", () => {
+  test("a turn that fails with an error that is not a FinError is INTERNAL by its code", async () => {
+    const where = process.platform === "win32" ? String.raw`C:\Users\me\AppData\finisher\server-data\agents\S1` : "/home/me/.local/share/finisher/agents/S1";
+    const broken: ModelClient = {
+      preset: "openrouter",
+      warnings: [],
+      wireBody: (req) => req as unknown as Record<string, unknown>,
+      async *stream(): AsyncIterable<ModelStreamEvent> {
+        throw Object.assign(new Error(`ENOENT: no such file or directory, open '${where}'`), { code: "ENOENT", syscall: "open" });
+      },
+    };
+    const t = await drive({ client: broken });
+    const end = await t.turn("go");
+    expect(end).toMatchObject({ type: "turnFailed", error: { code: "INTERNAL", message: "the turn failed: ENOENT (open)", details: { cause: "ENOENT", syscall: "open" } } });
+    expect(JSON.stringify(end)).not.toContain("finisher");
+  });
+});

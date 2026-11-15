@@ -39,25 +39,19 @@
 // - **The file that runs** (review of Task 3): an argument in `run[1..]` exactly equal to the
 //   spec's `file` (as written) is replaced by the path of the file that runs, so the plan's
 //   `run: ["node", "fake-hook.mjs"], file: "fake-hook.mjs"` works from the private temp.
-// - **Nothing unverified runs from the project:** after `recheck` (the engine's:
-//   `HookConfig.applies`, every layer re-read), a project hook's bound files (`bound`: its
-//   program in the project, its `file`) are read once, hashed, compared with the hashes its
-//   `hooksHash` binds, and the bytes read are written to `<temp>/.hook/<n>/<name>` (0700); the
-//   copy runs (it is `run[0]` and the `file` argument) and `HookInput.hookFile` names it (a
-//   read root, so Linux executes it although the temp is not an execute root). A failed
-//   re-check or a hash that differs is `HookNotRun {notRun: changed}`: the hook does not
-//   apply, which is not a failure. The race left is the other layers' (server data, written
-//   by a person): from `recheck` to the program's own reads.
+// - **What runs** (`copies.ts`): a project hook its hash-verified copies, a managed, user or
+//   local hook a copy of its own file in server data (owner, 2026-11-14), which makes it one
+//   file (`moreThanOneFile`); the copy is `run[0]` and the `file` argument, and
+//   `HookInput.hookFile` names it.
 import { accessSync, constants, statSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join, posix, win32 } from "node:path";
+import { dirname, join, posix, win32 } from "node:path";
 import { decodeHookReply, HOOK_LIMITS, type HookReply } from "@finisher/contracts";
 import type { AclGrant, FinEndpoint, HookInput, HookRequest } from "@finisher/core-types";
 import { sandboxContainerSid, sandboxHookCheck, sandboxHookGrants, sandboxProjectContainer, sandboxToolchainBase } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
 import { canonical, type SandboxMode, sandboxMode, within } from "../agent/sandbox-input.ts";
-import { hashOf } from "../agent/file-cache.ts";
 import { ulid } from "../control/ulid.ts";
 import type { AclBroker } from "../sandbox/broker.ts";
 import { grantTable } from "../sandbox/broker.ts";
@@ -65,6 +59,7 @@ import { resolveSandboxExecPath } from "../sandbox/exec.ts";
 import { type ChildExit, LAUNCHER_UNAVAILABLE, type LaunchVia, type SandboxedChild, startProcess } from "../sandbox/launch.ts";
 import { currentSandboxStatus, profileWarning, type SandboxStatus, type SandboxWarning } from "../sandbox/status.ts";
 import type { ConfiguredHook, HookProgram } from "./config.ts";
+import { moreThanOneFile, ownCopy, verifiedCopies } from "./copies.ts";
 
 /** A command hook as `hooks(projectId)` answers it: its `run` and resolved program. */
 export type ResolvedHook = ConfiguredHook & { readonly run: readonly string[]; readonly program: HookProgram };
@@ -218,8 +213,10 @@ async function runOnce(h: ResolvedHook, req: HookRequest, deps: HookProcessDeps)
     if (typeof found !== "string") return found;
     if (deps.recheck !== undefined && !deps.recheck()) return changed("the hook's configuration changed before it started");
     await deps.onStage?.("checked");
+    const several = h.layer === "project" ? undefined : moreThanOneFile(h, deps.serverData);
+    if (several !== undefined) return several;
     return await inTemp(deps.serverData, async (tmp, id) => {
-      const copies = await verifiedCopies(h, tmp);
+      const copies = h.layer === "project" ? await verifiedCopies(h, tmp) : await ownCopy(h, deps.serverData, tmp);
       if (!(copies instanceof Map)) return copies;
       await deps.onStage?.("copied");
       const granted = h.spec?.fin === true ? await finGrant(deps, mode === "launcher") : undefined;
@@ -286,31 +283,6 @@ async function finGrant(deps: HookProcessDeps, launcher: boolean): Promise<FinGr
 }
 /** A run refused or ended because the server stops. */
 const STOPPING = "the server is stopping";
-
-/**
- * A project hook's bound files, each read once, checked against its bound hash and written to
- * `<tmp>/.hook/<n>/<name>` (0700): resolved path → the copy. A file missing or changed is
- * `HookNotRun`.
- */
-async function verifiedCopies(h: ResolvedHook, tmp: string): Promise<Map<string, string> | HookNotRun> {
-  const copies = new Map<string, string>();
-  let n = 0;
-  for (const [path, hash] of Object.entries(h.bound ?? {})) {
-    let bytes: Buffer;
-    try {
-      bytes = await readFile(path);
-    } catch {
-      return changed(`${basename(path)} cannot be read since it was trusted`);
-    }
-    if (hashOf(bytes) !== hash) return changed(`${basename(path)} changed since it was trusted`);
-    const dir = join(tmp, ".hook", String(n++));
-    await mkdir(dir, { recursive: true, mode: 0o700 });
-    const copy = join(dir, basename(path));
-    await writeFile(copy, bytes, { mode: 0o700, flag: "wx" });
-    copies.set(path, copy);
-  }
-  return copies;
-}
 
 /** Runs `f` in a new private temp `<server-data>/hooks/run/<ulid>/` (0700), removed after. */
 async function inTemp<A>(serverData: string, f: (tmp: string, id: string) => Promise<A>): Promise<A> {
