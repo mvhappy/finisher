@@ -6,6 +6,9 @@
 // - no SIMD feature in the closure of `fin-captions`, `fin-compositor` (the reference) or
 //   `fin-graphics` beyond the known ones: `zune-jpeg/x86|neon` (JPEG) and `tiny-skia/simd`
 //   (SVG) under `fin-graphics`, whose rasters are hashed per architecture, informational only.
+// - no `usvg/system-fonts|memmap-fonts` nor `fontdb/fs|fontconfig|memmap` in the closure of
+//   `fin-node` or `fin-probe`: the SVG sanitiser's usvg has `text` with an empty font database
+//   (6D Task 14), and must never load a system font or a font file;
 // - no `zeno/std` anywhere in the tree of `fin-workers` (nor `fin-wasm`, when it exists): another
 //   crate of the worker may merge it in, which the per-root tree of `fin-captions` cannot see.
 // Every tree is taken with `--target all`, so target-specific features (aarch64, wasm) show up.
@@ -52,6 +55,11 @@ const COMMON_KNOWN = {
   // simd-adler32 checksum: integer and deterministic; png's default pulls it in (Task 13)
   miniz_oxide: ["simd"],
 };
+/** Packages that hold the SVG sanitiser (6D Task 14): usvg with `text` lays text out there
+ * against an empty font database and selects no face, so nothing in their closure may load
+ * system fonts or font files. */
+const PROBE_PACKAGES = ["fin-node", "fin-probe"];
+const PROBE_FORBIDDEN = { usvg: ["system-fonts", "memmap-fonts"], fontdb: ["fs", "fontconfig", "memmap"] };
 /** Packages whose whole tree must hold no `zeno/std` (the SIMD check is only for the roots). */
 const WORKER_PACKAGES = ["fin-workers", "fin-wasm"];
 const SIMD = /(^|[-_])(simd\d*|sse\d*|ssse\d*|avx\w*|neon|x86|asm|fma|arch|portable-simd)([-_]|$)/;
@@ -74,9 +82,11 @@ export function check(trees) {
     for (const [pkg, features] of [...featuresOf(text)].sort(([a], [b]) => a.localeCompare(b)))
       for (const f of [...features].sort()) {
         const at = `${pkg} feature "${f}" is in the closure of ${root}`;
-        if (pkg === "zeno" && f === "std" && (root === "fin-captions" || WORKER_PACKAGES.includes(root)))
+        if (PROBE_PACKAGES.includes(root) && (PROBE_FORBIDDEN[pkg] ?? []).includes(f))
+          out.push(`MEDIA_FEATURE: ${at} (the SVG sanitiser lays text out against an empty font database: no system fonts, no font files)`);
+        else if (pkg === "zeno" && f === "std" && (root === "fin-captions" || WORKER_PACKAGES.includes(root)))
           out.push(`MEDIA_FEATURE: ${at} (zeno/std calls platform float functions; the caption raster is cross-architecture T0, use zeno with libm)`);
-        else if (!WORKER_PACKAGES.includes(root) && SIMD.test(f) && !(known[pkg] ?? []).includes(f))
+        else if (!WORKER_PACKAGES.includes(root) && !PROBE_PACKAGES.includes(root) && SIMD.test(f) && !(known[pkg] ?? []).includes(f))
           out.push(`MEDIA_FEATURE: ${at} (an unlisted SIMD feature: its output can differ per architecture; list it as known or drop it)`);
       }
   }
@@ -97,7 +107,7 @@ function cargoTree(args) {
 /** crate -> tree text for every root and worker package that exists (`exists(crate)`); `run(args)` gives the text. */
 export function collect(root, run = cargoTree, exists = (crate) => existsSync(join(root, "crates", crate, "Cargo.toml"))) {
   const trees = {};
-  for (const crate of [...Object.keys(ROOTS), ...WORKER_PACKAGES]) if (exists(crate)) trees[crate] = run(treeArgs(root, crate));
+  for (const crate of [...Object.keys(ROOTS), ...WORKER_PACKAGES, ...PROBE_PACKAGES]) if (exists(crate)) trees[crate] = run(treeArgs(root, crate));
   return trees;
 }
 

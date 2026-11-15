@@ -69,7 +69,7 @@ export const UNAVAILABLE_CODES: ReadonlyArray<string> = [
 export const VALIDATION_CODES: ReadonlyArray<string> = [
   "INVALID_TIME", "TIME_OVERFLOW", "NOT_FOUND", "INVALID_RANGE", "INSERT_INSIDE_CLIP", "TRACK_KIND_MISMATCH",
   "UNBOUND_PLACEHOLDER", "DUPLICATE_PLACEHOLDER", "SCHEMA_VERSION", "INVALID_OP", "DUPLICATE_ID", "ASSET_IN_USE",
-  "ASSET_NOT_FOUND", "ASSET_UNREADABLE", "UNSUPPORTED_CONTAINER", 
+  "ASSET_NOT_FOUND", "ASSET_UNREADABLE", "UNSUPPORTED_CONTAINER",
   "PROJECT_NOT_FOUND", "PROJECT_EXISTS", "PROJECT_INVALID", "BRANCH_NOT_FOUND", "PROJECT_DB_MISSING",
   "PROJECT_DB_MISMATCH", "SERVER_DATA_UNSAFE", "SERVER_DATA_NOT_LOCAL", "IDEM_KEY_REUSED", "PROJECT_DIR_UNWRITABLE", "INVALID_NAME",
   "INVALID_PATH", "INVALID_REQUEST", "JOB_KIND_UNKNOWN", "JOB_PARAMS_INVALID", "JOB_NOT_FOUND",
@@ -99,7 +99,6 @@ export const VALIDATION_CODES: ReadonlyArray<string> = [
   "REVIEW_NOT_FOUND", "REVIEW_UNDECIDED",
 ];
 
-/** The exit code of an error code, in `fin`'s order: denied, pending, usage, conflict, unavailable, validation, else 6. */
 /** The media engine's (sub-project 6 spec §17; `output_codes_media.rs`): exit 3. */
 export const MEDIA_VALIDATION_CODES: ReadonlyArray<string> = [
   "UNSUPPORTED_TRANSFORM", "MEDIA_CORRUPT", "MEDIA_LIMIT", "SVG_UNSAFE", "SVG_INVALID", "ASSET_CHANGED", "EXPORT_DESTINATION",
@@ -110,6 +109,7 @@ export const MEDIA_UNAVAILABLE_CODES: ReadonlyArray<string> = [
   "GPU_UNAVAILABLE", "GPU_DEVICE_LOST", "GPU_OUT_OF_MEMORY", "CODEC_UNAVAILABLE", "ENCODER_HUNG", "CACHE_IO", "PROXY_UNAVAILABLE", "SHM_REFUSED",
 ];
 
+/** The exit code of an error code, in `fin`'s order: denied, pending, usage, conflict, unavailable, validation, else 6. */
 export function exitCodeOf(code: string): number {
   if (DENIED_CODES.includes(code)) return EXIT.denied;
   if (PENDING_CODES.includes(code)) return EXIT.pending;

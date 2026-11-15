@@ -22,6 +22,7 @@ mod lottie;
 mod lut;
 mod open;
 pub mod svg;
+mod svg_graph;
 mod svg_sanitise;
 mod wav;
 

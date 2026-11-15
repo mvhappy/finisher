@@ -34,6 +34,9 @@ sha2 = "0.11"
 # empty font database) lets its own font resolution report the families text uses. Never
 # `resvg` or `tiny-skia`: rasterising is the worker's (`scripts/check-crate-deps.mjs`).
 usvg = { version = "=0.49.0", default-features = false, features = ["text"] }
+# The sanitiser's style-sheet edges: rules matched as usvg's `resolve_css` matches them (usvg's
+# own CSS parser, the same version).
+simplecss = "0.2"
 # dotLottie archives (stored and deflated members).
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 

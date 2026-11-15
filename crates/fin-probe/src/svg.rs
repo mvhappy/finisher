@@ -16,6 +16,7 @@ use serde_json::json;
 
 use crate::{MAX_DIMENSION, Probe, absolute, unsupported};
 
+pub use crate::svg_graph::{MAX_STYLE_MATCHES, MAX_TEXT_CHARS};
 pub use crate::svg_sanitise::{
     CONVERT_STACK, DEFAULT_FAMILY, MAX_DEPTH, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, MAX_NESTING,
     NODES_LIMIT, REFERENCE_COST, SvgFacts, is_generic_family, on_convert_stack, sanitise,

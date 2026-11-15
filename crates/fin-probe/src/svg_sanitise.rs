@@ -24,9 +24,8 @@
 //! families come from its own resolution, after `<use>`, inheritance, style sheets and
 //! `inherit`; text in `fin-node` is never shaped, since no face is ever selected.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::thread;
 
 use fin_core::CoreError;
 use fin_media::Size;
@@ -118,7 +117,7 @@ pub fn sanitise(text: &str) -> Result<SvgFacts, CoreError> {
     let (width, height) =
         crate::svg::root_size(doc.root_element()).map_err(|why| invalid_svg(&why))?;
     prepass(&doc).map_err(|why| unsafe_svg(&why))?;
-    expansion(&doc).map_err(|why| unsafe_svg(&why))?;
+    crate::svg_graph::check(&doc).map_err(|why| unsafe_svg(&why))?;
     let fonts = convert(&doc)?;
     Ok(SvgFacts {
         size: Size::new(width, height),
@@ -231,7 +230,7 @@ fn check_href(element: &str, href: &str) -> Result<(), String> {
 }
 
 /// The `#id`s of every `url(#…)` in `value`, `url(` in any case.
-fn local_urls(value: &str) -> Vec<&str> {
+pub(crate) fn local_urls(value: &str) -> Vec<&str> {
     let lower = value.to_ascii_lowercase();
     let mut out = Vec::new();
     let mut at = 0;
@@ -247,20 +246,6 @@ fn local_urls(value: &str) -> Vec<&str> {
     out
 }
 
-/// The local `#id`s a node references: `href`s and `url(#…)`s in its attributes (its `style`
-/// included).
-fn references<'a>(node: roxmltree::Node<'a, '_>) -> impl Iterator<Item = &'a str> {
-    let link = node.tag_name().name() == "a";
-    node.attributes().flat_map(move |a| {
-        let v = a.value();
-        // An `<a>`'s link is navigation, which nothing draws.
-        let href = (a.name() == "href" && !link)
-            .then(|| v.trim().strip_prefix('#'))
-            .flatten();
-        href.into_iter().chain(local_urls(v))
-    })
-}
-
 /// The deepest weighted path through elements and references usvg's recursive conversion and
 /// resvg's render may take: an element counts 1, a reference [`REFERENCE_COST`]. Measured in a
 /// debug build on a 2 MiB stack (6D Task 14 review B1): plain nesting overflows past ~640
@@ -270,94 +255,11 @@ pub const MAX_NESTING: u64 = 320;
 /// What one reference hop counts towards [`MAX_NESTING`].
 pub const REFERENCE_COST: u64 = 4;
 
-/// Refuses references that cycle, expand the document past [`NODES_LIMIT`] elements (an
-/// element counts once, plus its children, plus what it references each time it is
-/// referenced), or nest deeper than [`MAX_NESTING`] (the longest weighted path through
-/// children and references; a `<style>` sheet's `url(#…)` targets are not tied to elements
-/// here, so each distinct one is assumed to lengthen the longest path by itself).
-/// Iterative, so no input can exhaust the stack.
-fn expansion(doc: &roxmltree::Document) -> Result<(), String> {
-    let n = doc.descendants().count() + 1;
-    let mut ids: HashMap<&str, roxmltree::Node> = HashMap::new();
-    for e in doc.descendants().filter(roxmltree::Node::is_element) {
-        if let Some(id) = e.attribute("id") {
-            ids.entry(id).or_insert(e);
-        }
-    }
-    let edges = |node: roxmltree::Node<'_, '_>| -> Vec<(usize, bool)> {
-        let children = node
-            .children()
-            .filter(roxmltree::Node::is_element)
-            .map(|c| (c.id().get_usize(), false));
-        let refs = references(node)
-            .filter_map(|id| ids.get(id))
-            .map(|t| (t.id().get_usize(), true));
-        children.chain(refs).collect()
-    };
-    let index: HashMap<usize, roxmltree::Node> =
-        doc.descendants().map(|n| (n.id().get_usize(), n)).collect();
-    let limit = u64::from(NODES_LIMIT);
-    let (mut mark, mut cost, mut depth) = (vec![0u8; n], vec![0u64; n], vec![0u64; n]);
-    let root = doc.root_element().id().get_usize();
-    let mut stack = vec![(root, false)];
-    while let Some((i, exit)) = stack.pop() {
-        let node = index[&i];
-        if exit {
-            let (mut total, mut deepest) = (1u64, 1u64);
-            for (e, is_ref) in edges(node) {
-                total = total.saturating_add(cost[e]);
-                let hop = if is_ref { REFERENCE_COST } else { 1 };
-                deepest = deepest.max(depth[e].saturating_add(hop));
-            }
-            if total > limit {
-                return Err(format!(
-                    "the SVG expands to more than {NODES_LIMIT} elements through references"
-                ));
-            }
-            (cost[i], depth[i], mark[i]) = (total, deepest, 2);
-            continue;
-        }
-        if mark[i] != 0 {
-            continue;
-        }
-        mark[i] = 1;
-        stack.push((i, true));
-        for (e, _) in edges(node) {
-            match mark[e] {
-                1 => return Err("references form a cycle".into()),
-                2 => {}
-                _ => stack.push((e, false)),
-            }
-        }
-    }
-    // A style sheet's `url(#…)` may apply anywhere: a path may hop to each distinct target it
-    // names once (a second visit would be a cycle, which usvg breaks), and go on as deep as
-    // that target goes.
-    let mut sheet_refs: Vec<usize> = doc
-        .descendants()
-        .filter(|n| n.is_element() && n.tag_name().name() == "style")
-        .flat_map(|n| n.children().filter_map(|c| c.text()))
-        .flat_map(local_urls)
-        .filter_map(|id| ids.get(id).map(|t| t.id().get_usize()))
-        .collect();
-    sheet_refs.sort_unstable();
-    sheet_refs.dedup();
-    let worst = sheet_refs.iter().fold(depth[root], |w, &t| {
-        w.saturating_add(REFERENCE_COST).saturating_add(depth[t])
-    });
-    if worst > MAX_NESTING {
-        return Err(format!(
-            "elements and references nest deeper than {MAX_NESTING} (an element counts 1, a \
-             reference {REFERENCE_COST})"
-        ));
-    }
-    Ok(())
-}
-
 /// `f` on a thread of [`CONVERT_STACK`]: `None` when it panicked (or no thread could start).
+#[cfg(not(target_family = "wasm"))]
 pub fn on_convert_stack<T: Send>(f: impl FnOnce() -> T + Send) -> Option<T> {
-    thread::scope(|s| {
-        thread::Builder::new()
+    std::thread::scope(|s| {
+        std::thread::Builder::new()
             .name("svg-convert".into())
             .stack_size(CONVERT_STACK)
             .spawn_scoped(s, f)
@@ -365,6 +267,12 @@ pub fn on_convert_stack<T: Send>(f: impl FnOnce() -> T + Send) -> Option<T> {
             .join()
             .ok()
     })
+}
+
+/// Where threads do not exist (`wasm`), `f` runs inline; a panic is still `None`.
+#[cfg(target_family = "wasm")]
+pub fn on_convert_stack<T: Send>(f: impl FnOnce() -> T + Send) -> Option<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok()
 }
 
 /// The families of one text span as usvg resolved them (after `<use>`, inheritance, style
