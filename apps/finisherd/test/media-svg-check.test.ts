@@ -77,7 +77,7 @@ async function setup(opts: { timeoutS?: number; memory?: MemoryRule; rssSampleMs
 }
 
 describe("the kind", () => {
-  test("cold, cpu, one attempt, 10 s and 512 MiB (768 MiB where memory is only sampled), one check per fingerprint", () => {
+  test("cold, cpu, one attempt, 10 s and 512 MiB (a 1 GiB backstop where memory is only sampled), one check per fingerprint", () => {
     const k = mediaSvgCheckKind({ staged: () => undefined });
     expect(k).toMatchObject({
       kind: MEDIA_SVG_CHECK,
@@ -89,13 +89,13 @@ describe("the kind", () => {
       timeoutS: 10,
       maxAttempts: 1,
       files: [{ name: "in/svg.svg", mode: "read" }],
-      memory: { fixedMiB: 512, sampledMiB: 768 },
+      memory: { fixedMiB: 512, sampledMiB: 1024 },
     });
     expect(SVG_CHECK_TIMEOUT_S).toBe(10);
-    expect(SVG_CHECK_MEMORY).toEqual({ fixedMiB: 512, sampledMiB: 768 });
+    expect(SVG_CHECK_MEMORY).toEqual({ fixedMiB: 512, sampledMiB: 1024 });
     // The kernel's limit where it has one; else the sampler's backstop, above the worst accepted mapping.
     expect(hostMemoryRule(SVG_CHECK_MEMORY, true)).toEqual({ fixedMiB: 512 });
-    expect(hostMemoryRule(SVG_CHECK_MEMORY, false)).toEqual({ fixedMiB: 768 });
+    expect(hostMemoryRule(SVG_CHECK_MEMORY, false)).toEqual({ fixedMiB: 1024 });
     expect(hostMemoryRule({ ramFraction: 0.5, capMiB: 4096 }, false)).toEqual({ ramFraction: 0.5, capMiB: 4096 });
     expect(k.dedupe?.({ fingerprint: "fp1:a" })).toBe(JSON.stringify([MEDIA_SVG_CHECK, "fp1:a"]));
     expect(validateJobParams(MEDIA_SVG_CHECK, 1, { fingerprint: "fp1:a" })).toMatchObject({ ok: true });

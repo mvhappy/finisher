@@ -3,8 +3,16 @@
 //! reference graph allocate anything**, that refuses `SVG_UNSAFE` what would make them blow up,
 //! in milliseconds and with memory only for a stack of [`MAX_DEPTH`] and one counter per id.
 //!
-//! The costs it bounds are inside the parsers themselves, so they are bounded by what the text
-//! shows on its face (an over-approximation: strings and comments in CSS are not told apart):
+//! **It is an early refusal, not the bound** (re-review of fd583fd4, S5): what it misjudges
+//! still meets the check worker's caps (its time limit and address space), which are. It reads
+//! the bytes as the parsers will: character and predefined entity references are decoded as
+//! roxmltree decodes them (`scan/refs.rs`; `&#58;` is a `:` to simplecss, `&#97;` the id `a`),
+//! and an internal DTD subset is refused (entities are, so it has no use left, and a quote in
+//! one of its comments could make the scan skip the document). The costs it bounds are inside
+//! the parsers themselves, so they are bounded by what the text shows on its face (an
+//! over-approximation: strings and comments in CSS are not told apart):
+//! - **roxmltree's reservations**: a node per `<` and an attribute per `=` in the whole text
+//!   ([`MAX_MARKUP`], [`MAX_EQUALS`]), whatever they are, before it reads a byte;
 //! - **roxmltree's attributes**: each new attribute is compared with every earlier one of its
 //!   element, so an element of `a` attributes costs `a²/2` ([`MAX_ATTRIBUTES`] per element,
 //!   [`MAX_ATTRIBUTE_PAIRS`] in all);
@@ -12,11 +20,11 @@
 //!   every namespace in scope, and one that declares `k` copies its parent's `s` with a scan each,
 //!   `k² + s·k + s²/2` ([`MAX_NAMESPACE_WORK`]);
 //! - **simplecss's parse**: a selector list's declarations are cloned into a rule per selector
-//!   ([`MAX_RULE_DECLARATIONS`]: Σ selectors × declarations of each block), and every declaration
-//!   ends with an error whose text position is a scan from the start of its text, so a text of
-//!   `d` declarations and `n` bytes costs `d · n` ([`MAX_CSS_SCAN`], with each `{` counted as a
-//!   declaration too); [`MAX_SELECTORS`], [`MAX_DECLARATIONS`] and [`MAX_STYLE_BYTES`] bound what
-//!   it keeps;
+//!   ([`MAX_RULE_DECLARATIONS`]: Σ selectors × declarations of each block), and every error it
+//!   meets builds a text position by scanning from the start of its text, so a text costs its
+//!   bytes plus the offset of each error ([`MAX_CSS_SCAN`]; `scan/css.rs`: each `:`, each `{` and
+//!   each value term that ends in an error, re-review of fd583fd4 S1); [`MAX_SELECTORS`],
+//!   [`MAX_DECLARATIONS`] and [`MAX_STYLE_BYTES`] bound what it keeps;
 //! - **the reference graph**: an id names every element that carries it, so `<use>`s and other
 //!   references of a duplicated id are edges to each one ([`MAX_DUPLICATE_ID_REFERENCES`]:
 //!   duplicates × references; `graph.rs` also caps the edges it builds);
@@ -25,9 +33,11 @@
 //!
 //! Each bound was set from measurements (plan 6D Decision 13): the benign exports measured stay
 //! at least 3× under it, most 10× or more (2,400 Illustrator `.cls-N` rules on 20,000 paths scan
-//! 6 × 10⁸ bytes; an Inkscape document of 20,000 paths with 12-declaration `style`s holds 4.2 MB
-//! of style text, 240,000 declarations, 4.8 × 10⁵ namespace lookups and 2 × 10⁵ attribute pairs;
-//! a 5,000-label chart and the review corpora's accepted files touch none of them).
+//! 3.6 × 10⁸ bytes, 1,000 four-declaration stroked classes 2.6 × 10⁸; an Inkscape document of
+//! 20,000 paths with 12-declaration `style`s holds 4.2 MB of style text, 240,000 declarations,
+//! scans 4.4 × 10⁷, and makes 4.8 × 10⁵ namespace lookups and 2 × 10⁵ attribute pairs; a 5,000-
+//! label chart and the review corpora's accepted files touch none of them). The exception: 2,400
+//! stroked classes scan 1.5 × 10⁹, accepted (the old cost model refused them).
 
 use std::collections::HashMap;
 
@@ -185,8 +195,8 @@ pub fn check(text: &str) -> Result<Counts, String> {
     }
     if over(c.css_scan, MAX_CSS_SCAN) {
         return Err(format!(
-            "style text too long for its declarations (more than {MAX_CSS_SCAN} bytes scanned: \
-             declarations × bytes of each style sheet or attribute)"
+            "style text too long for its declarations and terms (more than {MAX_CSS_SCAN} \
+             bytes scanned: the offset of each error in its style sheet or attribute)"
         ));
     }
     if over(c.attribute_pairs, MAX_ATTRIBUTE_PAIRS) {

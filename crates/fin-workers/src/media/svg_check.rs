@@ -27,13 +27,16 @@ use serde_json::Value;
 
 use super::{inputs, job_error, svgs};
 
-/// The address space a check may map (Linux `RLIMIT_AS`): twice its resident-memory limit (the
-/// kind's 512 MiB, enforced by the host), for what is mapped but never touched: the binary and
-/// its libraries (an idle cold media worker maps 164 MiB, 7 MiB resident), the 16 MiB conversion
-/// stack, the allocator's arenas, and resvg's layers (zeroed and touched only where drawn: 8
-/// nested full-frame opacity groups at 4096² mapped 665 MB for 133 MB resident). The worst
-/// accepted inputs measured mapped at most 705 MB. So a burst stops at about 1 GiB even between
-/// the host's samples (plan 6D Decision 13).
+/// The address space a check may map (Linux `RLIMIT_AS`), **the memory bound that decides a
+/// verdict** (Task 14 re-review of fd583fd4, S2: it is deterministic, a sampler is not): twice
+/// the 512 MiB resident limit that cgroups or a job object add, for what is mapped but never
+/// touched: the binary and its libraries (an idle cold media worker maps 164 MiB, 7 MiB
+/// resident), the 16 MiB conversion stack, the allocator's arenas, and resvg's layers (zeroed and
+/// touched only where drawn: 8 nested full-frame opacity groups at 4096² mapped 665 MB for 133
+/// MB resident). The worst accepted inputs measured mapped 829 MB (8 nested full-frame masks at
+/// 4096²) and 705–730 MB (full-frame filter chains). Where the host only samples memory its
+/// limit for the check is this same 1 GiB, which a resident figure cannot pass, so the sampler
+/// never decides on Linux (plan 6D Decision 13).
 pub const ADDRESS_SPACE: u64 = 1 << 30;
 
 pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: bool) -> Result<Value, JobError> {

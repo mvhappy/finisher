@@ -15,11 +15,13 @@
 //   aborts, `SVG_UNSAFE {reason: memory}`, kept), and **512 MiB resident where cgroups or a job
 //   object exist** (`fixedMiB`: cgroup `memory.max`, a Windows job object; exact, kept). Where
 //   the job host only samples memory once a second (no delegated cgroups, macOS) its limit is
-//   the **768 MiB backstop** (`sampledMiB`), above the worst accepted mapping measured (705–730 MB
-//   of address space, so above any accepted input's resident peak), and its kill is not kept but
-//   backed off like a hang (`media/svg-check.ts`): a brief peak it may or may not see never
-//   decides a kept verdict (Task 14 re-review of fd583fd4, S2: 8 identical files near 512 MiB got
-//   7 passes and 1 refusal). One attempt: a crash is the verdict, not a reason to retry.
+//   a **1 GiB backstop** (`sampledMiB`): above the worst accepted mapping measured (829 MB of
+//   address space for 8 nested full-frame masks at 4096², 705–730 MB for full-frame filter
+//   chains), and on Linux equal to the address-space limit, which a resident figure can never
+//   pass, so there the sampler never decides; its kill (macOS) is not kept but backed off like a
+//   hang (`media/svg-check.ts`): a brief peak it may or may not see never decides a kept verdict
+//   (Task 14 re-review of fd583fd4, S2: 8 identical files near 512 MiB got 7 passes and 1
+//   refusal). One attempt: a crash is the verdict, not a reason to retry.
 // - Identity (`dedupe`): the fingerprint, so concurrent probes of one file share one check.
 import { open } from "node:fs/promises";
 import type { SvgCheckParams, SvgCheckResult } from "@finisher/core-types";
@@ -33,8 +35,8 @@ export const MEDIA_SVG_CHECK = "media.svgCheck";
 export const MEDIA_SVG_CHECK_VERSION = 1;
 /** The check's time limit (s). */
 export const SVG_CHECK_TIMEOUT_S = 10;
-/** The check's resident-memory limit: 512 MiB where the kernel enforces it, else the sampler's 768 MiB backstop. */
-export const SVG_CHECK_MEMORY: MemoryRule = { fixedMiB: 512, sampledMiB: 768 };
+/** The check's resident-memory limit: 512 MiB where the kernel enforces it, else the sampler's 1 GiB backstop. */
+export const SVG_CHECK_MEMORY: MemoryRule = { fixedMiB: 512, sampledMiB: 1024 };
 /** The largest SVG staged (the probe's whole-file limit). */
 const MAX_BYTES = 256 * 1024 * 1024;
 

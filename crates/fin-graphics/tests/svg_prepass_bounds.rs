@@ -566,3 +566,23 @@ fn benign_exports_scan_well_under_the_css_bound() {
         "illustrator_stroked_1000: {c:?}"
     );
 }
+
+/// A refusal quotes at most a short piece of the file: 20 MB of `url(` made the worker's error
+/// past the job result's size limit, so the check ended `SVG_UNCHECKED {failed}` (found by the
+/// re-review corpus's `parens_20mb` through the full path).
+#[test]
+fn refusal_reasons_quote_little_of_the_file() {
+    let big = rep("x", 1 << 20);
+    for (name, text) in [
+        ("url", format!(r#"{H}<rect fill="url({big})"/></svg>"#)),
+        ("event", format!(r#"{H}<rect on{big}="x"/></svg>"#)),
+        (
+            "size",
+            format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{big}" height="1"/>"#),
+        ),
+    ] {
+        let (r, _) = run(text);
+        let (_, why) = r.expect_err(name);
+        assert!(why.len() <= 300, "{name}: a {}-byte reason", why.len());
+    }
+}
