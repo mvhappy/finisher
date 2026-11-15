@@ -19,9 +19,13 @@
 //   address space for 8 nested full-frame masks at 4096², 705–730 MB for full-frame filter
 //   chains), and on Linux equal to the address-space limit, which a resident figure can never
 //   pass, so there the sampler never decides; its kill (macOS) is not kept but backed off like a
-//   hang (`media/svg-check.ts`): a brief peak it may or may not see never decides a kept verdict
-//   (Task 14 re-review of fd583fd4, S2: 8 identical files near 512 MiB got 7 passes and 1
-//   refusal). One attempt: a crash is the verdict, not a reason to retry.
+//   hang (`media/svg-check.ts`; Task 14 re-review of fd583fd4, S2: 8 identical files near 512 MiB
+//   got 7 passes and 1 refusal). **On macOS kept verdicts can still depend on sampling:** with no
+//   address-space limit there, a file whose brief peak the sampler misses passes and is kept,
+//   while the same bytes are backed off when it sees the peak (follow-up review of 6b3cffbb;
+//   validation owed: a counting allocator in check mode would make it exact). The verdict key
+//   names the host's memory policy, so no verdict crosses hosts or policies. One attempt: a crash
+//   is the verdict, not a reason to retry.
 // - Identity (`dedupe`): the fingerprint, so concurrent probes of one file share one check.
 import { open } from "node:fs/promises";
 import type { SvgCheckParams, SvgCheckResult } from "@finisher/core-types";

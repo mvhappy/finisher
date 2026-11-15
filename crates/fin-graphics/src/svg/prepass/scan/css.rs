@@ -1,128 +1,244 @@
 //! What simplecss costs on a style text, counted from the bytes (`scan.rs`'s CSS bounds).
 //!
-//! simplecss builds an error's text position by scanning from the start of its text to the
-//! error (`Stream::gen_text_pos_from`), so a text costs, besides its bytes, the offset of each
-//! error it meets. The errors counted here, each at its offset in the text:
+//! simplecss builds an error's text position (`Stream::gen_text_pos_from`) with two loops: the
+//! row, a fast forward byte loop from the start of its text to the error, and the column, a walk
+//! back by `chars()` to the previous `\n`, about [`ROW_COST`] times slower per byte (follow-up
+//! review of 6b3cffbb, 3: a pretty-printed sheet of 2,400 classes parses in 169 ms, the same
+//! sheet on one line in 820 ms). So a text costs its bytes plus, for each error, its offset /
+//! [`ROW_COST`] plus its distance from the start of its line. The errors counted, each where
+//! simplecss builds its position:
 //! - every `:` (a declaration's value ends in an error) and every `{` (a block's);
-//! - **every term of a declaration value that simplecss ends in an error** (6D Task 14
-//!   re-review of fd583fd4, S1): a number (`1`, `-1`, `.5`, `1.5`) followed by neither `%` nor an
-//!   identifier, and a `#` followed by no identifier (`#0`, `#231f20`), found as simplecss's
-//!   `consume_term` finds them, so `1 1 1`, `1,1,1`, `1-1-1`, `1.1.1` and `#0#0` each count one per
-//!   term. Identifiers are skipped as simplecss skips them; strings, functions and comments are
-//!   not, so their contents count as terms too (an over-count, never an under-count).
+//! - **every value term that simplecss ends in an error** (re-review of fd583fd4, S1): a number
+//!   (`1`, `-1`, `.5`, `1.5`) followed by neither `%` nor an identifier, and a `#` followed by no
+//!   identifier (`#0`, `#231f20`), found as simplecss's `consume_term` finds them, so `1 1 1`,
+//!   `1,1,1`, `1-1-1`, `1.1.1` and `#0#0` count one per term. Identifiers are skipped as simplecss
+//!   skips them, and so is a function's body (`rgba(0,0,0,.5)`, to its `)`, or here at the latest
+//!   to a `;`, `{` or `}`); strings and comments are not, so their contents count too;
+//! - **every `@` that no identifier follows** (follow-up review of 6b3cffbb, 1): simplecss's
+//!   `consume_at_rule` fails to read its name, and the next `@` fails again.
 //!
-//! In a style sheet the terms are counted inside blocks only (selectors are another parser's);
-//! a `style` attribute is all declarations.
+//! Terms and `@`s count at any depth (a selector costs nothing: `.cls-1` and `#a` are a `.` or a
+//! `#` before an identifier), so no `}` in a comment or a string can hide them. The block shape
+//! (selectors × declarations: what simplecss copies) is counted twice, once with every `{` and
+//! `}` (as simplecss's error recovery counts them) and once past comments and strings (as its
+//! declarations are read), and the larger of the two is kept.
 
 use super::Counts;
 
-/// One style text being read (a `<style>`'s content, possibly in several parts).
+/// How much cheaper a byte of simplecss's row count is than a byte of its column walk. Measured
+/// with `StyleSheet::parse` alone (release; plan 6D Decision 13): one-line texts, where every
+/// error's column walk is as long as its row count, cost 0.44–0.52 ns per byte of offset; texts
+/// with a newline every few terms 0.063–0.074 ns; so a column byte is about 0.41 ns and a row
+/// byte 0.07 ns, one sixth.
+pub const ROW_COST: u64 = 6;
+
+/// The text positions simplecss builds in one style text: Σ offsets and Σ distances back to the
+/// line start of its errors.
 #[derive(Default)]
-pub(super) struct Css {
-    bytes: u64,
-    /// Σ of the errors' offsets.
-    scan: u64,
+struct Cost {
+    rows: u64,
+    cols: u64,
+    /// Where the current line starts.
+    line: u64,
+    /// In a function's body (its terms are skipped).
+    function: bool,
+}
+
+impl Cost {
+    fn error(&mut self, at: u64) {
+        self.rows = self.rows.saturating_add(at);
+        self.cols = self.cols.saturating_add(at.saturating_sub(self.line));
+    }
+
+    /// The cost walk over `t` (at offset `base` in its text): calls `structure` with each byte
+    /// it does not skip and that byte's index.
+    fn walk(&mut self, t: &[u8], base: u64, mut structure: impl FnMut(usize, u8)) {
+        let at = |i: usize| base.saturating_add(i as u64);
+        let mut i = 0;
+        while i < t.len() {
+            let b = t[i];
+            match b {
+                b'\n' => self.line = at(i + 1),
+                b':' | b'{' => self.error(at(i)),
+                b'@' if !matches!(ident(t, i + 1), Ok(_)) => self.error(at(i + 1)),
+                _ => {}
+            }
+            if matches!(b, b')' | b';' | b'{' | b'}') {
+                self.function = false;
+            }
+            structure(i, b);
+            if !self.function {
+                let (end, error) = term(t, i);
+                if let Some(e) = error {
+                    self.error(at(e));
+                }
+                if end > i {
+                    if t.get(end) == Some(&b'(')
+                        && !matches!(b, b'#' | b'+' | b'-' | b'.' | b'0'..=b'9')
+                    {
+                        self.function = true;
+                    }
+                    i = end;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+    }
+
+    /// The text of `bytes` bytes is complete: what it costs.
+    fn total(&self, bytes: u64) -> u64 {
+        (self.rows / ROW_COST)
+            .saturating_add(self.cols)
+            .saturating_add(bytes)
+    }
+}
+
+/// A style sheet's blocks as one reading sees them.
+#[derive(Default, Clone)]
+struct Blocks {
     depth: u64,
     items: u64,
     block: u64,
+    selectors: u64,
+    declarations: u64,
+    rule_declarations: u64,
+}
+
+impl Blocks {
+    fn sheet() -> Blocks {
+        Blocks {
+            items: 1,
+            ..Blocks::default()
+        }
+    }
+
+    fn byte(&mut self, b: u8) {
+        match b {
+            b':' if self.depth > 0 => self.block += 1,
+            b',' if self.depth == 0 => self.items += 1,
+            b'{' => self.depth += 1,
+            b'}' if self.depth > 0 => {
+                self.depth -= 1;
+                if self.depth == 0 {
+                    self.close();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A top-level block ends: its selectors get a copy of its declarations each.
+    fn close(&mut self) {
+        self.selectors = self.selectors.saturating_add(self.items);
+        self.declarations = self.declarations.saturating_add(self.block);
+        self.rule_declarations = self
+            .rule_declarations
+            .saturating_add(self.items.saturating_mul(self.block.max(1)));
+        (self.items, self.block) = (1, 0);
+    }
+
+    fn end(&mut self) {
+        if self.depth > 0 {
+            self.close();
+        }
+    }
+}
+
+/// Where the reading past comments and strings is.
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Lexical {
+    #[default]
+    Code,
+    Comment,
+    Quoted(u8),
+}
+
+/// One style text being read (a `<style>`'s content, possibly in several parts).
+pub(super) struct Css {
+    bytes: u64,
+    cost: Cost,
+    /// Every `{` and `}`.
+    naive: Blocks,
+    /// Past comments and strings.
+    read: Blocks,
+    lexical: Lexical,
+    prev: u8,
 }
 
 impl Css {
     pub(super) fn sheet() -> Css {
         Css {
-            items: 1,
-            ..Css::default()
+            bytes: 0,
+            cost: Cost::default(),
+            naive: Blocks::sheet(),
+            read: Blocks::sheet(),
+            lexical: Lexical::Code,
+            prev: 0,
         }
     }
 
     /// `text` (decoded) as the next part of the style sheet.
     pub(super) fn feed(&mut self, text: &[u8], c: &mut Counts) {
         c.references = c.references.saturating_add(urls(text));
-        let base = self.bytes;
-        let at = |i: usize| base.saturating_add(i as u64);
-        let mut i = 0;
-        while i < text.len() {
-            match text[i] {
-                b':' => {
-                    self.scan = self.scan.saturating_add(at(i));
-                    if self.depth > 0 {
-                        self.block += 1;
-                    }
+        let (naive, read, lexical, prev) = (
+            &mut self.naive,
+            &mut self.read,
+            &mut self.lexical,
+            &mut self.prev,
+        );
+        self.cost.walk(text, self.bytes, |_, b| {
+            naive.byte(b);
+            *lexical = match (*lexical, b) {
+                (Lexical::Code, b'*') if *prev == b'/' => Lexical::Comment,
+                (Lexical::Code, b'"' | b'\'') => Lexical::Quoted(b),
+                (Lexical::Code, b) => {
+                    read.byte(b);
+                    Lexical::Code
                 }
-                b',' if self.depth == 0 => self.items += 1,
-                b'{' => {
-                    self.scan = self.scan.saturating_add(at(i));
-                    self.depth += 1;
-                }
-                b'}' if self.depth > 0 => {
-                    self.depth -= 1;
-                    if self.depth == 0 {
-                        self.close(c);
-                    }
-                }
-                _ if self.depth > 0 => {
-                    let (end, error) = term(text, i);
-                    if let Some(e) = error {
-                        self.scan = self.scan.saturating_add(at(e));
-                    }
-                    if end > i {
-                        i = end;
-                        continue;
-                    }
-                }
-                _ => {}
-            }
-            i += 1;
-        }
+                (Lexical::Comment, b'/') if *prev == b'*' => Lexical::Code,
+                (Lexical::Quoted(q), b) if b == q && *prev != b'\\' => Lexical::Code,
+                (l, _) => l,
+            };
+            // `/*/` opens a comment without closing it.
+            *prev = if *lexical == Lexical::Comment && b == b'*' && *prev == b'/' {
+                0
+            } else {
+                b
+            };
+        });
         self.bytes = self.bytes.saturating_add(text.len() as u64);
-    }
-
-    /// A top-level block ends: its selectors get a copy of its declarations each.
-    fn close(&mut self, c: &mut Counts) {
-        c.selectors = c.selectors.saturating_add(self.items);
-        c.declarations = c.declarations.saturating_add(self.block);
-        c.rule_declarations = c
-            .rule_declarations
-            .saturating_add(self.items.saturating_mul(self.block.max(1)));
-        (self.items, self.block) = (1, 0);
     }
 
     /// The text is complete.
     pub(super) fn end(mut self, c: &mut Counts) {
-        if self.depth > 0 {
-            self.close(c);
-        }
+        self.naive.end();
+        self.read.end();
+        let (n, r) = (&self.naive, &self.read);
+        c.selectors = c.selectors.saturating_add(n.selectors.max(r.selectors));
+        c.declarations = c
+            .declarations
+            .saturating_add(n.declarations.max(r.declarations));
+        c.rule_declarations = c
+            .rule_declarations
+            .saturating_add(n.rule_declarations.max(r.rule_declarations));
         c.style_bytes = c.style_bytes.saturating_add(self.bytes);
-        c.css_scan = c
-            .css_scan
-            .saturating_add(self.scan.saturating_add(self.bytes));
+        c.css_rows = c.css_rows.saturating_add(self.cost.rows);
+        c.css_cols = c.css_cols.saturating_add(self.cost.cols);
+        c.css_scan = c.css_scan.saturating_add(self.cost.total(self.bytes));
     }
 }
 
 /// A `style` attribute's declarations (decoded; a `DeclarationTokenizer` over its value).
 pub(super) fn style_attribute(v: &[u8], c: &mut Counts) {
-    let mut scan = 0u64;
-    let mut i = 0;
-    while i < v.len() {
-        if v[i] == b':' {
-            c.declarations = c.declarations.saturating_add(1);
-            scan = scan.saturating_add(i as u64);
-        } else {
-            let (end, error) = term(v, i);
-            if let Some(e) = error {
-                scan = scan.saturating_add(e as u64);
-            }
-            if end > i {
-                i = end;
-                continue;
-            }
-        }
-        i += 1;
-    }
+    let mut cost = Cost::default();
+    let mut colons = 0u64;
+    cost.walk(v, 0, |_, b| colons += u64::from(b == b':'));
+    c.declarations = c.declarations.saturating_add(colons);
     c.style_bytes = c.style_bytes.saturating_add(v.len() as u64);
-    c.css_scan = c
-        .css_scan
-        .saturating_add(scan.saturating_add(v.len() as u64));
+    c.css_rows = c.css_rows.saturating_add(cost.rows);
+    c.css_cols = c.css_cols.saturating_add(cost.cols);
+    c.css_scan = c.css_scan.saturating_add(cost.total(v.len() as u64));
 }
 
 /// How many `url(`s (any case) `v` holds.
@@ -238,6 +354,27 @@ mod tests {
             i = if end > i { end } else { i + 1 };
         }
         out
+    }
+
+    #[test]
+    fn function_bodies_and_named_at_rules_cost_nothing() {
+        let cost = |v: &str| {
+            let mut c = super::Cost::default();
+            c.walk(v.as_bytes(), 0, |_, _| {});
+            c.rows
+        };
+        assert_eq!(cost("rgba(0,0,0,.5) url(1 1 1) @media x"), 0);
+        // Each bare `@` is an error just after it (offsets 1, 2, 3).
+        assert_eq!(cost("@@@"), 1 + 2 + 3);
+        // A function is skipped to its `)`, or at the latest to a `;`.
+        assert_eq!(cost("a(1;1 "), 5);
+    }
+
+    #[test]
+    fn a_line_break_shortens_the_column_walk() {
+        let mut c = super::Cost::default();
+        c.walk(b"x\n  1 ", 0, |_, _| {});
+        assert_eq!((c.rows, c.cols), (5, 3));
     }
 
     #[test]

@@ -69,10 +69,12 @@ pub const MAX_NAMESPACE_WORK: u64 = 20_000_000;
 /// The most edges duplicated ids can make: elements whose id another element already has, times
 /// references (`href`s and `url(`s).
 pub const MAX_DUPLICATE_ID_REFERENCES: u64 = 10_000_000;
-/// The most `<` in the text: roxmltree reserves a node for each before it parses.
+/// The most `<` in the text: roxmltree reserves a node for each (72 B) before it parses.
 pub const MAX_MARKUP: u64 = 2_000_000;
-/// The most `=` in the text: roxmltree reserves an attribute for each before it parses.
-pub const MAX_EQUALS: u64 = 2_000_000;
+/// The most `=` in the text: roxmltree reserves an attribute for each (72 B) before it parses.
+/// 4,000,000 reserve 288 MB of address space; an Inkscape-like map of 200,000 paths with 10
+/// attributes each holds 2,000,000 (follow-up review of 6b3cffbb: it was refused at 2,000,000).
+pub const MAX_EQUALS: u64 = 4_000_000;
 
 /// What the scan counted, for the measurements (and tests) that set the bounds.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -83,6 +85,10 @@ pub struct Counts {
     pub selectors: u64,
     pub rule_declarations: u64,
     pub css_scan: u64,
+    /// Σ of simplecss's error offsets (its row counts) and of their distances back to a line's
+    /// start (its column walks), the two parts of [`MAX_CSS_SCAN`]'s cost.
+    pub css_rows: u64,
+    pub css_cols: u64,
     pub max_attributes: u64,
     pub attribute_pairs: u64,
     pub namespace_work: u64,
@@ -261,6 +267,7 @@ fn element(
     }
     let scope = stack.last().copied().unwrap_or(0);
     let (mut attrs, mut declared, mut prefixed) = (0u64, 0u64, u64::from(name.contains(&b':')));
+    let mut own_ids: Vec<u64> = Vec::new();
     let mut closed = false;
     loop {
         while i < t.len() && space(t[i]) {
@@ -312,17 +319,27 @@ fn element(
             prefixed += 1;
         }
         let l = local(attr);
-        if attr == b"id" || attr == b"xml:id" {
-            let id = value.trim_ascii();
-            *ids.entry(hash(id)).or_insert(0) += 1;
+        // usvg names an element by an `id` in the SVG, xlink, xml or no namespace, and its links
+        // by the first attribute whose local name is `id` (follow-up review of 6b3cffbb, 2):
+        // every prefix counts here, each distinct id once per element.
+        if l == b"id" {
+            let id = hash(value.trim_ascii());
+            if !own_ids.contains(&id) {
+                own_ids.push(id);
+            }
         }
         if l == b"href" {
             c.references += 1;
         }
         c.references = c.references.saturating_add(urls(value));
-        if attr == b"style" {
+        // usvg splits the first attribute whose local name is `style`, whatever its prefix
+        // (roxmltree's `attribute("style")`); every one counts here.
+        if l == b"style" {
             style_attribute(value, c);
         }
+    }
+    for id in own_ids {
+        *ids.entry(id).or_insert(0) += 1;
     }
     if attrs > MAX_ATTRIBUTES {
         return Err(format!(

@@ -586,3 +586,104 @@ fn refusal_reasons_quote_little_of_the_file() {
         assert!(why.len() <= 300, "{name}: a {}-byte reason", why.len());
     }
 }
+
+/// Each bare `@` of a style sheet is an at-rule whose name simplecss fails to read, an error
+/// whose position it scans from the text's start (follow-up review of 6b3cffbb, 1): 120 KB of
+/// `@` were accepted at 6.9 s.
+#[test]
+fn nameless_at_rules_are_bounded() {
+    refused_fast(
+        "at_bare_100000",
+        format!(
+            "{H}<style>{}</style><rect width=\"5\" height=\"5\"/></svg>",
+            rep("@", 100_000)
+        ),
+        "style text too long",
+    );
+    // A named at-rule costs nothing.
+    let c = scan::check(&format!(
+        "{H}<style>{}</style></svg>",
+        rep("@media x{}", 2000)
+    ))
+    .unwrap();
+    assert!(c.css_scan < 100_000_000, "{c:?}");
+}
+
+/// usvg reads the first attribute whose local name is `style`, whatever its prefix (roxmltree's
+/// `attribute("style")`), and an `id` in any of its namespaces (follow-up review of 6b3cffbb, 2).
+#[test]
+fn prefixed_style_and_id_attributes_are_read_as_usvg_reads_them() {
+    let x = r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:x="urn:x" xmlns:xlink="http://www.w3.org/1999/xlink" width="10" height="10">"#;
+    refused_fast(
+        "fx_style_terms_100000",
+        format!(
+            r#"{x}<rect width="5" height="5" x:style="stroke-dasharray:{}"/></svg>"#,
+            vec!["1"; 100_000].join(" ")
+        ),
+        "style text too long",
+    );
+    // The review's 286 B inherited-paint cycle, its paint in an `x:style`: usvg overflowed its stack.
+    let inh = format!(
+        r##"{x}<g x:style="fill:url(#p0)"><pattern id="p0" width="10" height="10" patternUnits="userSpaceOnUse"><rect width="5" height="5"/></pattern></g><rect width="10" height="10" fill="url(#p0)"/></svg>"##
+    );
+    refused_fast("inh1_xstyle", inh, "cycle");
+    refused_fast(
+        "xlink_id_dupid_use_20000",
+        format!(
+            "{x}<defs>{}</defs>{}</svg>",
+            rep(r#"<g xlink:id="a"/>"#, 20_000),
+            rep(r##"<use href="#a"/>"##, 20_000)
+        ),
+        "repeat an id",
+    );
+}
+
+/// A `}` inside a CSS comment or string does not end simplecss's block (follow-up review of
+/// 6b3cffbb: `rect{/* } */stroke-dasharray:1 1 …}` was accepted at 4.8 s).
+#[test]
+fn css_comments_and_strings_hide_nothing() {
+    let terms = vec!["1"; 100_000].join(" ");
+    for (name, open) in [("comment", "/* } */"), ("string", r#"font-family:"}";"#)] {
+        refused_fast(
+            name,
+            format!("{H}<style>rect{{{open}stroke-dasharray:{terms}}}</style><rect/></svg>"),
+            "style text too long",
+        );
+    }
+    let css = format!("{}{{/* }} */{}}}", list("g", 2000), rep("fill:red;", 1000));
+    refused_fast(
+        "comment_list_decls_2000x1000",
+        format!("{H}<style>{css}</style></svg>"),
+        "declarations count once per selector",
+    );
+}
+
+/// simplecss's column count walks back only to the last newline and its row count is a fast
+/// forward loop, so a pretty-printed sheet is cheap (follow-up review of 6b3cffbb, 3:
+/// `ill_stroked_pretty_2400` parses in 169 ms and was refused).
+#[test]
+fn pretty_printed_exports_are_cheap() {
+    let rule = |i: usize| {
+        format!(
+            "\n      .cls-{i} {{\n        fill: none;\n        stroke: #{:06x};\n        stroke-miterlimit: 10;\n        stroke-width: 0.{}px;\n      }}",
+            (i * 997) & 0xff_ffff,
+            i % 9 + 1
+        )
+    };
+    let rules: String = (0..2400).map(rule).collect();
+    let c = scan::check(&format!("{H}<defs><style>{rules}</style></defs></svg>")).unwrap();
+    assert!(
+        c.css_scan < scan::MAX_CSS_SCAN / 3,
+        "ill_stroked_pretty_2400: {c:?}"
+    );
+}
+
+/// A large Inkscape-like map: 200,000 paths of 10 attributes is 2,000,000 `=` (optional item of
+/// the follow-up review of 6b3cffbb).
+#[test]
+fn a_large_map_is_under_the_equals_bound() {
+    let path = r##"<path id="p" class="c" d="M0 0h1" fill="#000" stroke="none" opacity="1" data-a="1" data-b="2" data-c="3" data-d="4"/>"##;
+    let r = scan::check(&format!("{H}{}</svg>", rep(path, 200_000)));
+    let c = r.unwrap();
+    assert_eq!(c.elements, 200_001);
+}

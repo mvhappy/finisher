@@ -73,9 +73,11 @@ fn svgs_are_sniffed_never_parsed() {
         "\u{feff}<!-- c -->\n<svg/>",
         "  \r\n\t<?xml version=\"1.0\"?><svg/>",
         "<svg:svg xmlns:svg=\"http://www.w3.org/2000/svg\"/>",
+        // Any prefix (follow-up review of 6b3cffbb: `<s:svg>` was refused).
+        "<s:svg xmlns:s=\"http://www.w3.org/2000/svg\" width=\"1\" height=\"1\"/>",
+        "<?xml version=\"1.0\"?>\n<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"a>b.dtd\">\n<!-- <x> -->\n<?pi ?>\n<svg\n width=\"1\"/>",
         // Not an SVG after all: the check says so (`SVG_INVALID`, `SVG_UNSAFE`).
         "<!DOCTYPE svg [<!ENTITY a \"b\">]><svg/>",
-        "<html><body><svg/></body></html>",
     ] {
         let path = file(&dir, "s.svg", text.as_bytes());
         assert_eq!(probe(&path).unwrap().kind, AssetKind::Svg, "{text:?}");
@@ -116,6 +118,18 @@ fn other_markup_is_not_an_svg() {
                 .to_string(),
         ),
         ("a.txt", "<not xml".to_string()),
+        // The first element names the kind, not a `<svg` further on (follow-up review of 6b3cffbb).
+        (
+            "page.html",
+            "<!doctype html><html><body><svg width=\"16\" height=\"16\"/></body></html>"
+                .to_string(),
+        ),
+        (
+            "note.xml",
+            "<?xml version=\"1.0\"?><root><!-- <svg --></root>".to_string(),
+        ),
+        ("svgs.xml", "<svgs><svg/></svgs>".to_string()),
+        ("s.xml", "<s:svgx xmlns:s=\"u\"/>".to_string()),
         // `<svg` past the first 64 KiB.
         ("late.svg", format!("<!--{}--><svg/>", "x".repeat(64 << 10))),
         ("ws.svg", format!("{}<svg/>", " ".repeat(1 << 20))),

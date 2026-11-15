@@ -3,7 +3,7 @@
 // parses no SVG at all, its probe only sniffs a leading `<` and stages the bytes. `asset.probe`
 // submits a check over the staged bytes on a cache miss and waits; the check's answer gives the
 // size and font families. The verdict is kept by (fingerprint, `RENDER_VERSION`, the SVG stack, the
-// kind's version, the pre-pass's version: `mediaVersions()`), in memory and in
+// kind's version, the pre-pass's version: `mediaVersions()`, and the host's memory policy), in memory and in
 // `<server-data>/media/svg-checks/` (pruned to `SVG_VERDICTS_KEPT` files, least recently used
 // first), so a re-add is instant; `media.look`'s `prepare` lists the passing ones in
 // `in/svg-checks.json` and starts checks for the SVGs it meets without one (their layers are
@@ -132,11 +132,26 @@ export function verdictOf(
   }
 }
 
+/** What the checks need of the job engine: submitting and waiting, and its host's caps when it has them. */
+export type CheckEngine = Pick<JobEngine, "submit" | "wait"> & Partial<Pick<JobEngine, "workers">>;
+
+/**
+ * The host's memory policy, part of a verdict's key (follow-up review of 6b3cffbb): a store
+ * written under one policy is not reused under another, since what passes depends on it.
+ * `cgroup` (Linux with delegated cgroups: 512 MiB resident and the 1 GiB address space),
+ * `jobObject` (Windows: 512 MiB), `addressSpace` (Linux without cgroups: the 1 GiB address space)
+ * or `sampled` (macOS: the job host's 1 GiB sampler only).
+ */
+export function memoryPolicy(caps: { readonly cgroupMemory: boolean }, platform: NodeJS.Platform = process.platform): string {
+  if (caps.cgroupMemory) return platform === "win32" ? "jobObject" : "cgroup";
+  return platform === "linux" ? "addressSpace" : "sampled";
+}
+
 export interface SvgCheckDeps {
   /** Where verdicts and staged bytes live; absent (tests): nothing is staged or kept, every SVG is `SVG_UNCHECKED`. */
   readonly serverData?: string;
   /** The job engine, once it runs (else `bind` gives it; without one every check is `SVG_UNCHECKED {reason: workerUnavailable}`). */
-  readonly engine?: () => Pick<JobEngine, "submit" | "wait"> | undefined;
+  readonly engine?: () => CheckEngine | undefined;
   readonly owner?: JobOwner;
   readonly log?: (message: string) => void;
   /** Tests shorten the looks' back-off (`SVG_HUNG_BACKOFF_MS`) and the store's bound (`SVG_VERDICTS_KEPT`). */
@@ -148,7 +163,7 @@ export interface SvgCheckDeps {
 
 export interface SvgChecks {
   /** Gives the checks the job engine once it runs (`main.ts`). */
-  bind(engine: Pick<JobEngine, "submit" | "wait">): void;
+  bind(engine: CheckEngine): void;
   /** A fresh path for a probe to stage an SVG's bytes at (`probe(path, stage)`), or none without server data; `discard` removes it. */
   stagePath(): string | undefined;
   discard(stage: string): Promise<void>;
@@ -187,13 +202,22 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
   /** Looks' stagings, one at a time: each copies a whole file on the libuv pool. */
   let staging: Promise<unknown> = Promise.resolve();
   let versions: ReturnType<typeof mediaVersions> | undefined;
-  let bound: Pick<JobEngine, "submit" | "wait"> | undefined;
+  let bound: CheckEngine | undefined;
   let stores = 0;
   let pruning: Promise<void> = Promise.resolve();
 
+  let policy: string | undefined;
+  /** The host's memory policy, once an engine with caps is known (`unknown` before: nothing is checked then). */
+  const policyNow = (): string => {
+    if (policy !== undefined) return policy;
+    const engine = deps.engine?.() ?? bound;
+    if (engine?.workers === undefined) return "unknown";
+    policy = memoryPolicy(engine.workers().caps);
+    return policy;
+  };
   const keyOf = (fingerprint: string): string => {
     versions ??= mediaVersions();
-    return JSON.stringify([fingerprint, versions.renderVersion, versions.svgStack, MEDIA_SVG_CHECK, MEDIA_SVG_CHECK_VERSION, versions.svgPrepass]);
+    return JSON.stringify([fingerprint, versions.renderVersion, versions.svgStack, MEDIA_SVG_CHECK, MEDIA_SVG_CHECK_VERSION, versions.svgPrepass, policyNow()]);
   };
   const fileOf = (key: string) => join(dir, `${createHash("sha256").update(key).digest("hex")}.json`);
   const remember = (key: string, v: SvgVerdict) => {
@@ -271,7 +295,7 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
   };
 
   /** One job's end, waited for while `stage` is held for it. */
-  const run = (engine: Pick<JobEngine, "submit" | "wait">, fingerprint: string, stage: string): Effect.Effect<JobView, FinError> =>
+  const run = (engine: CheckEngine, fingerprint: string, stage: string): Effect.Effect<JobView, FinError> =>
     Effect.gen(function* () {
       hold(fingerprint, stage);
       const job = yield* engine.submit(owner, { kind: MEDIA_SVG_CHECK, params: { fingerprint }, maxAttempts: 1 });

@@ -22,7 +22,7 @@ import { assetProbe } from "../src/handlers-asset.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
 import { MEDIA_SVG_CHECK, mediaSvgCheckKind, SVG_CHECK_MEMORY, SVG_CHECK_TIMEOUT_S } from "../src/jobs/kinds/media.svgCheck.ts";
 import { hostMemoryRule, type MemoryRule } from "../src/jobs/kinds.ts";
-import { makeSvgChecks, type SvgChecks, verdictOf, writeLookSvgChecks } from "../src/media/svg-check.ts";
+import { makeSvgChecks, memoryPolicy, type SvgChecks, verdictOf, writeLookSvgChecks } from "../src/media/svg-check.ts";
 import { closeTestEngines, type TestEngine, testEngine } from "./support/jobs.ts";
 
 let work: string;
@@ -45,7 +45,7 @@ const write = (text: string) => {
 };
 
 /** A test engine whose media family runs `media.svgCheck`, and the server's checks over it. */
-async function setup(opts: { timeoutS?: number; memory?: MemoryRule; rssSampleMs?: number; serverData?: string; hungBackoffMs?: number; keep?: number; cgroups?: "auto" | "off" } = {}) {
+async function setup(opts: { timeoutS?: number; memory?: MemoryRule; rssSampleMs?: number; serverData?: string; hungBackoffMs?: number; keep?: number } = {}) {
   const serverData = opts.serverData ?? mkdtempSync(join(work, "sd-"));
   let engine: TestEngine | undefined;
   const checks = makeSvgChecks({
@@ -57,7 +57,6 @@ async function setup(opts: { timeoutS?: number; memory?: MemoryRule; rssSampleMs
   const t = await testEngine({
     serverData,
     keepData: true,
-    ...(opts.cgroups === undefined ? {} : { cgroups: opts.cgroups }),
     ...(opts.rssSampleMs === undefined ? {} : { timing: { rssSampleMs: opts.rssSampleMs } }),
     register: (r) =>
       registerMediaKinds(r, {
@@ -192,10 +191,11 @@ describe("the check in a real worker", () => {
     expect(s.submitted()).toBe(1);
     expect((await s.fail(path)).code).toBe("SVG_UNSAFE");
     expect(s.submitted()).toBe(1);
-    // Not an SVG after all: the check says so.
-    expect((await s.fail(write("<html><body><svg/></body></html>"))).code).toBe("SVG_INVALID");
-    // Markup with no `<svg` is no SVG at all: never checked (S4).
+    // Not an SVG after all (no size in px): the check says so.
+    expect((await s.fail(write('<svg xmlns="http://www.w3.org/2000/svg" width="10%" height="4"/>'))).code).toBe("SVG_INVALID");
+    // Markup whose first element is not an `<svg>` is no SVG at all, an inline icon or not: never checked (S4).
     expect((await s.fail(write("<html><body/></html>"))).code).toBe("UNSUPPORTED_CONTAINER");
+    expect((await s.fail(write("<html><body><svg/></body></html>"))).code).toBe("UNSUPPORTED_CONTAINER");
     // An embedded image's bytes are seen only by the conversion, in the worker.
     const e = await s.fail(write(svg('<image width="4" height="2" href="data:image/png;base64,bm90IGEgcG5n"/>')));
     expect(e.code).toBe("SVG_UNSAFE");
@@ -395,9 +395,18 @@ describe("the verdict store", () => {
     const [file] = readdirSync(dir);
     const key = JSON.parse((JSON.parse(readFileSync(join(dir, file as string), "utf8")) as { key: string }).key) as unknown[];
     const v = mediaVersions();
-    expect(key.slice(1)).toEqual([v.renderVersion, v.svgStack, MEDIA_SVG_CHECK, 1, v.svgPrepass]);
-    // 3: the re-review of fd583fd4's rules, the aspect-kept raster and the memory policy.
-    expect(v.svgPrepass).toBeGreaterThanOrEqual(3);
+    // The host's memory policy too: the test engine has no cgroups (follow-up review of 6b3cffbb).
+    const policy = process.platform === "linux" ? "addressSpace" : process.platform === "win32" ? "jobObject" : "sampled";
+    expect(key.slice(1)).toEqual([v.renderVersion, v.svgStack, MEDIA_SVG_CHECK, 1, v.svgPrepass, policy]);
+    // 4: the follow-up review of 6b3cffbb's rules (bare `@`, prefixed `style` and `id`, the cost model).
+    expect(v.svgPrepass).toBeGreaterThanOrEqual(4);
+  }, 60_000);
+
+  test("the memory policy is the host's: cgroups, a job object, the address space, or a sampler", () => {
+    expect(memoryPolicy({ cgroupMemory: true }, "linux")).toBe("cgroup");
+    expect(memoryPolicy({ cgroupMemory: true }, "win32")).toBe("jobObject");
+    expect(memoryPolicy({ cgroupMemory: false }, "linux")).toBe("addressSpace");
+    expect(memoryPolicy({ cgroupMemory: false }, "darwin")).toBe("sampled");
   }, 60_000);
 
   test("stale stages are swept at start and the store is pruned to its bound", async () => {

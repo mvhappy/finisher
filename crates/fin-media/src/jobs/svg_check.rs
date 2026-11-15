@@ -26,8 +26,11 @@ pub const SVG_STACK: &str = "usvg 0.49.0, resvg 0.49.0";
 /// weighted text characters (owner decision 2026-11-15); 3 (Task 14 re-review of fd583fd4):
 /// simplecss's value terms counted, character references decoded by the scan, internal DTD
 /// subsets refused, `<` and `=` capped, the check's raster at 4096 on its longer side with the
-/// aspect kept, and the memory policy (`RLIMIT_AS` the bound; a sampler's kill not kept).
-pub const SVG_PREPASS_VERSION: u32 = 3;
+/// aspect kept, and the memory policy (`RLIMIT_AS` the bound; a sampler's kill not kept); 4
+/// (follow-up review of 6b3cffbb): bare `@`s counted, a prefixed `style` and `id` read as usvg
+/// reads them, CSS comments and strings unable to hide a block's declarations, simplecss's cost
+/// as rows / 6 + columns, function bodies skipped, `MAX_EQUALS` 4,000,000.
+pub const SVG_PREPASS_VERSION: u32 = 4;
 
 /// The job's one input file (in `in/`).
 pub const SVG_CHECK_INPUT: &str = "in/svg.svg";
