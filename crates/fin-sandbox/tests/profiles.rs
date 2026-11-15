@@ -840,7 +840,12 @@ fn cli_home_inputs_are_checked() {
         input_error(agent(&cli(h, AgentMode::Draft, &[root])), "cliHome");
     }
     agent(&cli(Harness::Codex, AgentMode::Draft, &[CODEX_DIR])).unwrap();
-    agent(&cli(Harness::ClaudeCode, AgentMode::Draft, &[CLAUDE_DIR, CLAUDE_JSON])).unwrap();
+    agent(&cli(
+        Harness::ClaudeCode,
+        AgentMode::Draft,
+        &[CLAUDE_DIR, CLAUDE_JSON],
+    ))
+    .unwrap();
     // Windows: no grant until owner question O10 (the broker would rewrite the DACL of every
     // object in the home, the credential files included).
     for h in [Harness::ClaudeCode, Harness::Codex] {
