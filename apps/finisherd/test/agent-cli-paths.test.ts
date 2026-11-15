@@ -34,7 +34,10 @@ const WIN = OS === "win32";
 const path = WIN ? win32 : posix;
 /** The links this host could make (Windows: junctions always, file links only with the privilege). */
 const made = new Set<string>();
-const LINKS = ["toHome", "toClaude", "toCred", "toCodex", "d", "up", "loop", "dangling", "toMissingInHome", "toProcCwd", "toProcFd", "toStdin"];
+// Every link the tree may hold, the home's own (`out`, `leak`, `linked`) included: a spelling
+// through one this host could not make is dropped (Windows PC at 85a9a084, non-elevated: no
+// file links, so `leak` was missing while two tests used it).
+const LINKS = ["toHome", "toClaude", "toCred", "toCodex", "d", "up", "loop", "dangling", "toMissingInHome", "toProcCwd", "toProcFd", "toStdin", "out", "leak", "linked"];
 /** Whether `s` (a spelling) needs a link this host could not make. */
 const unmade = (s: string) => s.split(/[\\/]+/).some((seg) => LINKS.includes(seg.trim()) && !made.has(seg.trim()));
 const link = (target: string, at: string, dir: boolean) => {
@@ -489,6 +492,19 @@ function reviewedAll(): Req[] {
 }
 
 describe("the CLI-home guard as a property (spec §7.4)", () => {
+  test("the links this host could make (the spellings and cases through the others are skipped, and said)", (ctx) => {
+    // By design none on Windows to `/proc` or `/dev`, nor the self-loop; file links only with the
+    // symlink privilege (the Windows PC, non-elevated at 85a9a084). Elsewhere every link is made.
+    const byDesign = WIN ? ["toProcCwd", "toProcFd", "toStdin", "loop"] : [];
+    const missing = LINKS.filter((l) => !made.has(l) && !byDesign.includes(l));
+    if (!WIN) expect(missing).toEqual([]);
+    if (missing.length === 0) return;
+    // Shown as a skipped test (its note under `--reporter=verbose`), and as a log line.
+    const note = `links not made here (no symlink privilege), their spellings and cases skipped: ${missing.join(", ")}`;
+    console.log(`agent-cli-paths (${OS}): ${note}`);
+    ctx.skip(note);
+  });
+
   test("every reviewed bypass reaches the home by the oracle, and the guard denies it", () => {
     for (const r of reviewed()) {
       expect(oracleReaches(r.tool, r.input), `oracle: ${JSON.stringify(r).slice(0, 160)}`).toBe(true);
@@ -540,7 +556,7 @@ describe("the CLI-home guard as a property (spec §7.4)", () => {
     const input = { file_path: join(CLAUDE, "skills", "linked", "SKILL.md") };
     expect(oracleReaches("Read", input)).toBe(false);
     expect(cliHomeVerdict(rule, ws, "Read", input, OS)).toBe("linkOut");
-    expect(cliHomeVerdict(rule, ws, "Read", { file_path: join(CLAUDE, "skills", "x", "leak") }, OS)).toBe("linkOut");
+    if (made.has("leak")) expect(cliHomeVerdict(rule, ws, "Read", { file_path: join(CLAUDE, "skills", "x", "leak") }, OS)).toBe("linkOut");
   });
 
   test("the guard is not deny-all: the workspace and the exceptions stay open", () => {

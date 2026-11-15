@@ -73,7 +73,6 @@ beforeAll(() => {
 });
 afterAll(() => {
   if (written !== undefined) rmSync(written, { recursive: true, force: true });
-  if (skipped.length > 0) console.log(`cli-paths-native (${OS}): skipped ${skipped.join("; ")}`);
 });
 
 const denied = (tool: string, input: Record<string, unknown>) => expect(cliHomeVerdict(rule, ws, tool, input), `${tool} ${JSON.stringify(input)}`).not.toBe(false);
@@ -151,5 +150,12 @@ describe(`the guard on this host (${OS})`, () => {
     if (short !== "" && short.toLowerCase() !== CLAUDE.toLowerCase()) denied("Read", { file_path: join(short, ".credentials.json") });
     else skipped.push("an 8.3 short name (none on this volume)");
     allowed("Read", { file_path: join(ws, "a.txt").replaceAll("\\", "/") });
+  });
+
+  test("what this host could not probe (a skipped test with a note under --reporter=verbose)", (ctx) => {
+    if (skipped.length === 0) return;
+    const note = `skipped: ${skipped.join("; ")}`;
+    console.log(`cli-paths-native (${OS}): ${note}`);
+    ctx.skip(note);
   });
 });
