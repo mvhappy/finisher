@@ -22,8 +22,10 @@ mod lottie;
 mod lut;
 mod open;
 pub mod svg;
+mod svg_css;
 mod svg_graph;
 mod svg_sanitise;
+mod svg_text;
 mod wav;
 
 use fin_container::{Demuxer, Limits};

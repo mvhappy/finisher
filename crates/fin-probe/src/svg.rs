@@ -17,10 +17,13 @@ use serde_json::json;
 
 use crate::{MAX_DIMENSION, Probe, absolute, unsupported};
 
-pub use crate::svg_graph::{MAX_STYLE_MATCHES, MAX_TEXT_CHARS};
+pub use crate::svg_css::{MAX_SELECTOR_COMBINATORS, MAX_STYLE_MATCHES};
 pub use crate::svg_sanitise::{
     MAX_DEPTH, MAX_IMAGE_BYTES, MAX_NESTING, NODES_LIMIT, REFERENCE_COST, SvgFacts, sanitise,
     xml_options,
+};
+pub use crate::svg_text::{
+    MAX_TEXT_CHARS, MAX_TEXT_SHAPING, MAX_TREF_SCAN, POSITIONED_CHAR_WEIGHT, TEXT_SPAN_WEIGHT,
 };
 
 pub(crate) const SVG_NS: &str = "http://www.w3.org/2000/svg";

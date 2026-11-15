@@ -1,7 +1,10 @@
 //! Random reference graphs against the SVG sanitiser (6D Task 14 re-review): documents built
 //! from the review's generators (patterns, masks, clip paths, filters with `feImage`, gradient
-//! `href` templates, `<use>`, markers), with duplicate ids, `xml:id`s, style-sheet and `style`
-//! edges, nesting and cycles of length 1 to 6. For each, the sanitiser either refuses it or
+//! `href` templates, `<use>`, markers, text with `tref`), with duplicate ids, `xml:id`s, ids
+//! wrapped in white space (`&#9;`, `&#10;`, `&#13;`), style-sheet edges (class, descendant,
+//! child, attribute and `:first-child` selectors) and `style` ones, paint inherited from a
+//! `<g>` around a referenced element, nesting and cycles of length 1 to 6 (6D Task 14
+//! re-review S3). For each, the sanitiser either refuses it or
 //! `fin-graphics` converts and renders it **on a 2 MiB thread** (a debug build: the smallest
 //! stack measured) within a time limit, so an overflow aborts and a hang fails the test. (Moved
 //! from fin-workers: only fin-probe's pre-pass and fin-graphics' conversion are under test.)
@@ -32,7 +35,7 @@ impl Rng {
     }
 }
 
-const KINDS: [&str; 7] = [
+const KINDS: [&str; 8] = [
     "pattern",
     "mask",
     "clipPath",
@@ -40,7 +43,12 @@ const KINDS: [&str; 7] = [
     "linearGradient",
     "g",
     "marker",
+    "text",
 ];
+
+/// White space an id may carry (as character references: usvg keeps it, svgtypes ends an IRI
+/// at a space only).
+const WS: [&str; 3] = ["&#9;", "&#10;", "&#13;"];
 
 /// How an element of `kind` is referenced from a shape: the property, or `None` (by `href`).
 fn property(kind: &str) -> Option<&'static str> {
@@ -71,20 +79,50 @@ fn document(r: &mut Rng) -> String {
             }
         })
         .collect();
+    // Each id's white space: none mostly, else before or after it.
+    let ws: Vec<(&str, &str)> = (0..n)
+        .map(|_| match r.below(20) {
+            0 => (WS[r.below(3) as usize], ""),
+            1 | 2 => ("", WS[r.below(3) as usize]),
+            _ => ("", ""),
+        })
+        .collect();
+    let name = |k: usize| format!("{}e{k}{}", ws[k].0, ws[k].1);
     let (mut css, mut body) = (String::new(), String::new());
-    let mut classes = 0;
-    // A reference from a new shape to element `t`: by attribute, `style`, sheet class or href.
-    let mut reference = |r: &mut Rng, t: usize, css: &mut String| -> String {
-        let id = format!("e{}", ids[t]);
+    let classes = std::cell::Cell::new(0u32);
+    let class = || {
+        classes.set(classes.get() + 1);
+        classes.get()
+    };
+    // A reference from a new shape to element `t`: by attribute, `style`, a sheet rule (class,
+    // descendant, child, attribute or `:first-child` selector) or href; now and then without the
+    // id's white space (usvg then misses it; the sanitiser may not).
+    let reference = |r: &mut Rng, t: usize, css: &mut String| -> String {
+        let id = if r.chance(90) {
+            name(ids[t])
+        } else {
+            format!("e{}", ids[t])
+        };
         match property(kinds[t]) {
+            None if kinds[t] == "text" && r.chance(50) => {
+                format!(r##"<text font-family="X">t<tref href="#{id}"/></text>"##)
+            }
             None => format!(r##"<use href="#{id}"/>"##),
             Some(prop) => match r.below(3) {
                 0 => format!(r#"<path d="M0 0L5 5" {prop}="url(#{id})"/>"#),
                 1 => format!(r#"<path d="M0 0L5 5" style="{prop}:url(#{id})"/>"#),
                 _ => {
-                    classes += 1;
-                    css.push_str(&format!(".c{classes}{{{prop}:url(#{id})}}"));
-                    format!(r#"<path d="M0 0L5 5" class="c{classes}"/>"#)
+                    let c = class();
+                    let (sel, attr) = match r.below(6) {
+                        0 => (format!(".c{c}"), format!(r#"class="c{c}""#)),
+                        1 => (format!("svg .c{c}"), format!(r#"class="c{c}""#)),
+                        2 => (format!("* > .c{c}"), format!(r#"class="c{c}""#)),
+                        3 => (format!("g .c{c}"), format!(r#"class="c{c}""#)),
+                        4 => (format!(".c{c}:first-child"), format!(r#"class="c{c}""#)),
+                        _ => (format!("[data-r=\"{c}\"]"), format!(r#"data-r="{c}""#)),
+                    };
+                    css.push_str(&format!("{sel}{{{prop}:url(#{id})}}"));
+                    format!(r#"<path d="M0 0L5 5" {attr}/>"#)
                 }
             },
         }
@@ -113,7 +151,12 @@ fn document(r: &mut Rng) -> String {
         {
             inner.push_str(&reference(r, (i + 1) % len, &mut css));
         }
+        // An unpainted shape, which takes its paint from the nearest ancestor that sets one.
+        if r.chance(50) {
+            inner.push_str(r#"<rect width="1" height="1"/>"#);
+        }
         let wrapped = format!("{}{inner}{}", "<g>".repeat(depth), "</g>".repeat(depth));
+        let id = name(ids[i]);
         let el = match kind {
             "pattern" => format!(
                 r#"<pattern {idattr}="e{}" width="4" height="4" patternUnits="userSpaceOnUse">{wrapped}</pattern>"#,
@@ -128,8 +171,8 @@ fn document(r: &mut Rng) -> String {
                 };
                 body.push_str(&format!("<g>{wrapped}</g>"));
                 format!(
-                    r##"<filter {idattr}="e{}"><feImage href="#e{}"/></filter>"##,
-                    ids[i], ids[t]
+                    r##"<filter {idattr}="{id}"><feImage href="#{}"/></filter>"##,
+                    name(ids[t])
                 )
             }
             "linearGradient" => {
@@ -139,7 +182,7 @@ fn document(r: &mut Rng) -> String {
                     } else {
                         r.below(n as u64) as usize
                     };
-                    format!(r##" href="#e{}""##, ids[t])
+                    format!(r##" href="#{}""##, name(ids[t]))
                 } else {
                     String::new()
                 };
@@ -149,13 +192,54 @@ fn document(r: &mut Rng) -> String {
                 } else {
                     ""
                 };
+                format!(r#"<linearGradient {idattr}="{id}"{href}>{stops}</linearGradient>"#)
+            }
+            "text" => {
+                // Text, sometimes positioned, with spans and a `tref` of another element.
+                body.push_str(&format!("<g>{wrapped}</g>"));
+                let x = if r.chance(30) { r#" x="1 2 3 4""# } else { "" };
+                let tref = if r.chance(40) {
+                    format!(
+                        r##"<tref href="#{}"/>"##,
+                        name(ids[r.below(n as u64) as usize])
+                    )
+                } else {
+                    String::new()
+                };
                 format!(
-                    r#"<linearGradient {idattr}="e{}"{href}>{stops}</linearGradient>"#,
-                    ids[i]
+                    r#"<text {idattr}="{id}" font-family="X"{x}>ab<tspan>cd</tspan>{tref}<title>ef</title></text>"#
                 )
             }
-            "marker" => format!(r#"<marker {idattr}="e{}">{wrapped}</marker>"#, ids[i]),
-            other => format!(r#"<{other} {idattr}="e{}">{wrapped}</{other}>"#, ids[i]),
+            "marker" => format!(r#"<marker {idattr}="{id}">{wrapped}</marker>"#),
+            other => format!(r#"<{other} {idattr}="{id}">{wrapped}</{other}>"#),
+        };
+        // Now and then a `<g>` around it sets a paint (by attribute, `style` or class) that
+        // its content inherits: an edge from inside the element to outside it.
+        let el = if r.chance(15) {
+            let t = r.below(n as u64) as usize;
+            let prop = match property(kinds[t]) {
+                Some("marker-start") => ["marker-start", "marker-end"][r.below(2) as usize],
+                Some("fill") => ["fill", "stroke"][r.below(2) as usize],
+                _ => "fill",
+            };
+            let url = format!("url(#{})", name(ids[t]));
+            let attr = match r.below(3) {
+                0 => format!(r#"{prop}="{url}""#),
+                1 => format!(r#"style="{prop}: {url}""#),
+                _ => {
+                    let c = class();
+                    css.push_str(&format!(".c{c}{{{prop}:{url}}}"));
+                    format!(r#"class="c{c}""#)
+                }
+            };
+            let around = r.below(3) as usize;
+            format!(
+                "<g {attr}>{}{el}{}</g>",
+                "<g>".repeat(around),
+                "</g>".repeat(around)
+            )
+        } else {
+            el
         };
         body.push_str(&el);
     }
