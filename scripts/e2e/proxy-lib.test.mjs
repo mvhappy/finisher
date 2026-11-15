@@ -67,6 +67,7 @@ test("the Task 19 assertions hold on the shape the plan names and fail on today'
   const caps = { kind: "media.capabilities", kv: 2, payload: { sandbox: "landlock", codecs: [{ codec: "h264", guidance: [later] }] } };
   const good = [caps, done("media.proxy", { media: media(90) }), done("media.proxy", { media: media(60) }), done("media.thumbs", { media: media(3) })];
   task19Diagnostics(good, { platform: "linux", proxyFrames: [90, 60] });
+  task19Diagnostics([{ ...caps, kv: 3 }, ...good.slice(1)], { platform: "linux", proxyFrames: [90, 60] }); // 6D: v3 is a superset
   assert.throws(() => task19Diagnostics([{ ...caps, kv: 1 }, ...good.slice(1)], { platform: "linux", proxyFrames: [90] }), /no media.capabilities v2/);
   assert.throws(() => task19Diagnostics([caps, done("media.proxy")], { platform: "linux", proxyFrames: [90] }), /no media object/);
   assert.throws(() => task19Diagnostics(good, { platform: "linux", proxyFrames: [30] }), /with 30 frames/);
