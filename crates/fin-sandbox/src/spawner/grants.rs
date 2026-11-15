@@ -14,8 +14,9 @@ use crate::policy::{DeviceAccess, DeviceRule, under};
 /// The family whose workers get the GPU rows (sp6 §3.5.1).
 pub const MEDIA_FAMILY: &str = "media";
 /// The directories of `<serverData>` a worker may be granted to read (its caches): the font
-/// cache and the media caches. Any other `read` grant inside server data is refused.
-pub const CACHE_DIRS: &[&str] = &["fonts", "cache"];
+/// cache, the media caches and the GPU shader cache `finisherd` warms (sp6 §26.7 answer 8). Any
+/// other `read` grant inside server data is refused.
+pub const CACHE_DIRS: &[&str] = &["fonts", "cache", "gpu-shader-cache"];
 /// Where a plugin's model files are (`<serverData>/plugins/models`, sp8 8C): the only `read`
 /// grants inside server data a plugin may get besides its package.
 pub const MODELS_DIR: &str = "plugins/models";
@@ -290,11 +291,19 @@ mod tests {
                 g("/srv/fin/jobs/j1/out", FileMode::Write),
                 g("/srv/fin/fonts", FileMode::Read),
                 g("/home/u/p/sources/a.mp4", FileMode::Read),
+                g("/srv/fin/gpu-shader-cache/g1/db0.foz", FileMode::Read),
             ],
         );
         let i = worker_input(&r, Path::new(SD)).unwrap();
         assert_eq!(i.tmp, Path::new("/srv/fin/jobs/j1/tmp"));
-        assert_eq!(i.caches, [PathBuf::from("/srv/fin/fonts")]);
+        // The shared shader cache is a cache: read only (sp6 §26.7 answer 8).
+        assert_eq!(
+            i.caches,
+            [
+                PathBuf::from("/srv/fin/fonts"),
+                PathBuf::from("/srv/fin/gpu-shader-cache/g1/db0.foz")
+            ]
+        );
         assert_eq!(
             i.scope,
             WorkerScope::Cold {
@@ -356,6 +365,10 @@ mod tests {
             (
                 g("/srv/fin/auth/local.key", FileMode::Read),
                 "server data, not a cache",
+            ),
+            (
+                g("/srv/fin/gpu-shader-cache/g1", FileMode::ReadWrite),
+                "the shader cache is read only",
             ),
         ] {
             let mut gs = ok();

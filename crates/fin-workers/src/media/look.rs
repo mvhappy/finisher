@@ -13,7 +13,7 @@ use fin_jobs::worker::JobCtx;
 use fin_jobs::{JobError, StartJob};
 use fin_media::Size;
 use fin_media::jobs::{
-    GpuAdapter, JobSnapshot, LookFrame, LookParams, LookResult, LookSkipped, LookStats,
+    GpuAdapter, JobSnapshot, LayerReads, LookFrame, LookParams, LookResult, LookSkipped, LookStats,
     MANIFEST_VERSION, RenderManifest,
 };
 use serde_json::{Value, json};
@@ -38,6 +38,7 @@ pub(super) fn adapter(a: AdapterSummary) -> GpuAdapter {
         device: a.device,
         driver_major: a.driver_major,
         software: a.software,
+        driver_id: Some(a.driver_id),
     }
 }
 
@@ -129,12 +130,16 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
             .effective_size(Size::new(plan.resolution.width, plan.resolution.height))
             .map_err(job_error)?;
         let mut src = Sources::new(&manifest, &mut warm.sources, &warm.probe);
-        src.originals = params.originals;
+        src.reads = LayerReads::look(params.originals);
         let state = warm.gpu.as_mut().expect("made above");
         let started = Instant::now();
         let rendered = state.compositor.render(&state.gpu, &plan, &mut src, size);
         let frame_micros = micros_since(started);
-        let (source, proxy_fallbacks) = (src.source(), std::mem::take(&mut src.fallbacks));
+        let (source, proxy_fallbacks, notices) = (
+            src.source(),
+            std::mem::take(&mut src.fallbacks),
+            std::mem::take(&mut src.notices),
+        );
         stats.sources_opened += src.opened;
         stats.sources_reused += src.reused;
         first_decode = first_decode.or(src.first_decode);
@@ -188,6 +193,7 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
             plan: hash,
             source,
             proxy_fallbacks,
+            notices,
         };
         ctx.item(
             &item,

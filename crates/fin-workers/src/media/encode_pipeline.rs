@@ -65,6 +65,8 @@ pub fn timing(rate: Rational) -> Result<(u32, u32), CoreError> {
 pub struct Encoded {
     /// The encoder that made the output.
     pub entry: &'static BackendEntry,
+    /// It encoded on hardware (the session's own answer, as `media.capabilities` reports it).
+    pub hw: bool,
     pub fell_back: Vec<ProxyFallback>,
     pub frames: u64,
 }
@@ -295,6 +297,7 @@ pub fn encode_with_audio(
             .collect();
         return Ok(Encoded {
             entry,
+            hw: session.hw(),
             fell_back,
             frames,
         });

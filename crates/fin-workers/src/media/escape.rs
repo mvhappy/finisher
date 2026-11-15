@@ -35,6 +35,8 @@ pub enum Attempt {
     Symlink { target: PathBuf, to: PathBuf },
     /// `rename(path, to)`.
     Rename { path: PathBuf, to: PathBuf },
+    /// `unlink(path)`.
+    Remove { path: PathBuf },
 }
 
 #[derive(Debug, Deserialize)]
@@ -66,6 +68,7 @@ fn attempt(a: &Attempt) -> std::io::Result<()> {
         #[cfg(not(unix))]
         Attempt::Symlink { .. } => Err(std::io::ErrorKind::Unsupported.into()),
         Attempt::Rename { path, to } => std::fs::rename(path, to),
+        Attempt::Remove { path } => std::fs::remove_file(path),
     }
 }
 

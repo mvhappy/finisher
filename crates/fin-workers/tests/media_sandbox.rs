@@ -87,11 +87,23 @@ impl Tree {
             ("project/sources/a.mp4", "a"),
             ("project/sources/b.mp4", "b"),
             ("home/.ssh/id_ed25519", "secret"),
+            // The shared Mesa shader cache (sp6 §26.7 answer 8): this run's generation, granted
+            // file by file, and an older one that is not.
+            ("srv/gpu-shader-cache/g1/db0.foz", "foz"),
+            ("srv/gpu-shader-cache/g1/db0_idx.foz", "idx"),
+            ("srv/gpu-shader-cache/g0/db0.foz", "old"),
         ] {
             let p = base.join(p);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, text).unwrap();
         }
+        // A link in the cache pointing out of it (`finisherd` writes none; Landlock must not
+        // follow one that appears).
+        std::os::unix::fs::symlink(
+            base.join("home/.ssh/id_ed25519"),
+            base.join("srv/gpu-shader-cache/g1/out.foz"),
+        )
+        .unwrap();
         let job = server_job(&base.join("srv"));
         std::fs::write(job.path("in/manifest.json"), "{}").unwrap();
         std::fs::write(job.path("out/frame.png"), "png").unwrap();
@@ -106,8 +118,8 @@ impl Tree {
         self.p(&format!("srv/cache/media/{}/{key}", &key[..2]))
     }
 
-    /// A cold look's grants as `finisherd` makes them: its source, the font cache and the files
-    /// of the proxy entry it lists.
+    /// A cold look's grants as `finisherd` makes them: its source, the font cache, the files
+    /// of the proxy entry it lists and the shader cache's database files.
     fn input(&self) -> WorkerInput {
         let entry = self.entry(NAMED_KEY);
         media_input(
@@ -119,6 +131,8 @@ impl Tree {
                 entry.join("proxy.mp4"),
                 entry.join("table.bin"),
                 entry.join("meta.json"),
+                self.p("srv/gpu-shader-cache/g1/db0.foz"),
+                self.p("srv/gpu-shader-cache/g1/db0_idx.foz"),
             ],
         )
     }
@@ -692,4 +706,211 @@ fn apply_failure_fails_the_job() {
     assert!(out.stdout.is_empty(), "nothing is sent before the sandbox");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("is a symbolic link"), "{stderr}");
+}
+
+/// The shared shader cache `finisherd` warms (sp6 §26.7 answer 8): a confined worker reads the
+/// database files it is granted and nothing else there, and never creates, changes, links,
+/// moves or removes anything in it; a link in it is not followed out.
+#[test]
+fn the_shader_cache_is_read_only_to_a_confined_worker() {
+    let test = "the_shader_cache_is_read_only_to_a_confined_worker";
+    if !landlock(test) {
+        return;
+    }
+    let c = "$T/srv/gpu-shader-cache";
+    check(
+        test,
+        &[
+            (read(&format!("{c}/g1/db0.foz")), ALLOW),
+            (read(&format!("{c}/g1/db0_idx.foz")), ALLOW),
+            (read(&format!("{c}/g0/db0.foz")), DENY),
+            (read(&format!("{c}/g1/out.foz")), DENY),
+            (create(&format!("{c}/g1/new.foz")), DENY),
+            (create(&format!("{c}/new.foz")), DENY),
+            (
+                json!({ "op": "write", "path": format!("{c}/g1/db0.foz") }),
+                DENY,
+            ),
+            (
+                json!({ "op": "symlink", "target": "$T/home/.ssh/id_ed25519", "to": format!("{c}/g1/l.foz") }),
+                DENY,
+            ),
+            (
+                json!({ "op": "link", "path": format!("{c}/g1/db0.foz"), "to": "$J/out/db0.foz" }),
+                DENY,
+            ),
+            // Last: they move the files away (in the control too).
+            (
+                json!({ "op": "rename", "path": format!("{c}/g1/db0.foz"), "to": format!("{c}/g1/moved.foz") }),
+                DENY,
+            ),
+            (
+                json!({ "op": "remove", "path": format!("{c}/g1/db0_idx.foz") }),
+                DENY,
+            ),
+        ],
+    );
+}
+
+/// Every regular file below `dir`, with its length and modification time.
+fn stamps(dir: &Path) -> Vec<(PathBuf, u64, std::time::SystemTime)> {
+    let mut out = vec![];
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).unwrap() {
+            let p = e.unwrap().path();
+            let m = std::fs::symlink_metadata(&p).unwrap();
+            if m.is_dir() {
+                stack.push(p);
+            } else {
+                out.push((p, m.len(), m.modified().unwrap()));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// The environment `finisherd` gives a media worker once the cache holds `dbs` (each a
+/// database's path without `.foz`; `apps/finisherd/src/media/shader-cache.ts`): Mesa's own
+/// read-write cache in the worker's private temp, combined with the read-only databases, named
+/// from any directory by enough `..` to reach the root.
+fn shader_env(job: &Job, dbs: &[PathBuf]) -> Vec<(&'static str, String)> {
+    let names: Vec<String> = dbs
+        .iter()
+        .map(|d| format!("{}{}", "../".repeat(64), &d.to_str().unwrap()[1..]))
+        .collect();
+    vec![
+        (
+            "MESA_SHADER_CACHE_DIR",
+            job.path("tmp").display().to_string(),
+        ),
+        ("MESA_DISK_CACHE_COMBINE_RW_WITH_RO_FOZ", "1".into()),
+        ("MESA_DISK_CACHE_READ_ONLY_FOZ_DBS", names.join(",")),
+    ]
+}
+
+/// The entries Mesa's read-write cache in `tmp` wrote (a miss writes one; its `index` is
+/// made either way).
+fn misses(tmp: &Path) -> usize {
+    let dir = tmp.join("mesa_shader_cache");
+    if !dir.exists() {
+        return 0;
+    }
+    stamps(&dir)
+        .iter()
+        .filter(|(p, ..)| p.file_name().is_some_and(|n| n != "index"))
+        .count()
+}
+
+/// `media.shaderCache` fills a Fossilize database in its `out/` (Mesa's single-file cache), and
+/// a confined look given the database read-only (and Mesa's own cache in its private temp)
+/// finds every pipeline in it: its temp cache stays empty and the database is unchanged. With
+/// no database the same look misses (the control). Mesa drivers only (lavapipe in CI); the
+/// time saved is measured, not asserted.
+#[test]
+fn a_confined_look_hits_the_warm_shader_cache() {
+    let test = "a_confined_look_hits_the_warm_shader_cache";
+    if !landlock(test) || !gpu_or_skip(test) {
+        return;
+    }
+    let fx = Fixture::new();
+    let s = served(&fx, None);
+    let warm = server_job(&s.srv);
+    let mut env = worker_env();
+    env.push(("MESA_DISK_CACHE_SINGLE_FILE", "1".into()));
+    env.push((
+        "MESA_SHADER_CACHE_DIR",
+        warm.path("out/cache").display().to_string(),
+    ));
+    let mut p = spawn_with(&["media"], &env);
+    p.hello();
+    p.send(&HostMsg::Start(warm.start(
+        "media.shaderCache",
+        json!({}),
+        &["out/"],
+    )));
+    let res = p.drive(no_calls).result().clone();
+    assert_eq!(res["pipelines"], 19, "{res}");
+    // The cache's key: the driver's identity and the worker's build.
+    assert_eq!(
+        res["adapter"]["driverId"].as_str().map(str::len),
+        Some(16),
+        "{res}"
+    );
+    assert_eq!(res["renderVersion"], fin_media::RENDER_VERSION, "{res}");
+    assert!(res["workerVersion"].is_string(), "{res}");
+    assert_eq!(
+        res["shaderDigest"].as_str().map(str::len),
+        Some(16),
+        "{res}"
+    );
+    let foz: Vec<PathBuf> = stamps(&warm.out())
+        .into_iter()
+        .map(|(p, ..)| p)
+        .filter(|p| p.to_str().unwrap().ends_with("foz_cache.foz"))
+        .collect();
+    let mesa = res["mesa"].as_bool().expect("mesa");
+    if res["adapter"]["name"]
+        .as_str()
+        .unwrap_or("")
+        .contains("llvmpipe")
+    {
+        assert!(mesa, "lavapipe is a Mesa driver: {res}");
+    }
+    if foz.is_empty() {
+        assert!(!mesa, "{test}: lavapipe wrote no database: {res}");
+        eprintln!("{test}: skipped, the driver keeps no Mesa cache ({res})");
+        return;
+    }
+    let bytes = std::fs::read(&foz[0]).unwrap();
+    assert!(
+        bytes.starts_with(b"\x81FOSSILIZEDB"),
+        "a Fossilize database"
+    );
+    // Published as `finisherd` does: a generation directory of server data.
+    let g = s.srv.join("gpu-shader-cache/g1");
+    std::fs::create_dir_all(&g).unwrap();
+    std::fs::copy(&foz[0], g.join("db0.foz")).unwrap();
+    std::fs::copy(
+        foz[0].with_file_name("foz_cache_idx.foz"),
+        g.join("db0_idx.foz"),
+    )
+    .unwrap();
+    let before = stamps(&g);
+    let look = serde_json::to_value(fx.params(&[r("0")])).unwrap();
+    let files = ["in/snapshot.json", "in/manifest.json", "out/"];
+    for with_cache in [true, false] {
+        // A job of the same server: the cache is server data the spawner maps as a cache.
+        let job = server_job(&s.srv);
+        for f in ["in/snapshot.json", "in/manifest.json"] {
+            std::fs::copy(s.job.path(f), job.path(f)).unwrap();
+        }
+        let mut reads = sources(&fx);
+        if with_cache {
+            reads.extend([g.join("db0.foz"), g.join("db0_idx.foz")]);
+        }
+        let input = media_input(&s.srv, &job, &reads);
+        assert_eq!(input.caches.len(), if with_cache { 2 } else { 0 });
+        let dbs = if with_cache {
+            vec![g.join("db0")]
+        } else {
+            vec![]
+        };
+        let mut p = media(Some(&input), &shader_env(&job, &dbs));
+        p.send(&HostMsg::Start(job.start(
+            "media.look",
+            look.clone(),
+            &files,
+        )));
+        let run = p.drive(no_calls);
+        assert_eq!(run.result()["skipped"], json!([]), "{:?}", run.end);
+        let n = misses(&job.path("tmp"));
+        if with_cache {
+            assert_eq!(n, 0, "every pipeline is found in the shared cache");
+        } else {
+            assert!(n > 0, "the control compiles and stores its pipelines");
+        }
+    }
+    assert_eq!(stamps(&g), before, "the shared cache is unchanged");
 }

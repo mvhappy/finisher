@@ -66,6 +66,7 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
             version: env!("CARGO_PKG_VERSION").to_string(),
             render_version: RENDER_VERSION,
             sandbox: sandbox(),
+            shader_digest: Some(fin_compositor::shader_digest().to_string()),
         },
     };
     // Once per server run in practice: the server caches the answer (Task 13). Built only

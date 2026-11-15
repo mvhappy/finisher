@@ -24,6 +24,7 @@ import type { ProjectRegistryShape } from "../../projects.ts";
 import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
 import { type KindRegistry, type KindSpec, type MemoryRule, projectOfJob } from "../kinds.ts";
+import { type ShaderCache, mediaShaderCacheKind } from "../../media/shader-cache.ts";
 import { mediaCapabilitiesKind } from "./media.capabilities.ts";
 import { mediaJournal } from "./media.journal.ts";
 import { mediaListenKind } from "./media.listen.ts";
@@ -69,6 +70,8 @@ export interface MediaKindDeps {
   readonly libraryRoots?: () => ReadonlyArray<string>;
   /** `media.proxy`'s cache and capability report (6B-1 Task 14); absent: the kind is not registered. */
   readonly proxy?: Pick<ProxyKindDeps, "cache" | "report">;
+  /** The GPU shader cache media workers read (spec 6 §26.7 answer 8); absent: none, and no `media.shaderCache`. */
+  readonly shaderCache?: ShaderCache;
 }
 
 /** The job's params as the kind reads them: `LookParams`, whose pins the submitter must set. */
@@ -265,11 +268,14 @@ export function retireClosedLooks(engine: Pick<JobEngine, "retireWarm">, looked:
 }
 
 /** The `media` family (`fin-workers media`; `--warm` is appended by the engine). */
-export function registerMediaFamily(registry: KindRegistry, deps?: Pick<MediaKindDeps, "projects" | "libraryRoots" | "serverData">): void {
+export function registerMediaFamily(registry: KindRegistry, deps?: Pick<MediaKindDeps, "projects" | "libraryRoots" | "serverData" | "shaderCache">): void {
+  const shaders = deps?.shaderCache;
   registry.registerFamily({
     family: MEDIA_FAMILY,
     profile: "worker",
     ...(deps === undefined ? {} : { warmReads: (job: JobView) => mediaWarmReads(deps, job) }),
+    // The shared shader cache's files and Mesa's variables (spec 6 §26.7 answer 8).
+    ...(shaders === undefined ? {} : { spawnExtras: (tmp: string) => shaders.spawn(tmp) }),
     program: { binary: "fin-workers", args: [MEDIA_FAMILY] },
     memory: { interactive: MEDIA_MEMORY, batch: MEDIA_MEMORY },
     // 5C clears a worker's environment; `FIN_GPU` picks the adapter (`software` for CI), and the
@@ -405,7 +411,8 @@ function planSamplesOf(extra: unknown): ReadonlyArray<string> {
 }
 
 /**
- * Registers the family and its kinds (`media.look`, `media.capabilities`; `media.probeDeep` given
+ * Registers the family and its kinds (`media.look`, `media.capabilities`; `media.shaderCache`
+ * given `shaderCache`, spec 6 §26.7 answer 8; `media.probeDeep` given
  * `projects.onBranch`; `media.proxy` and `media.thumbs` given that and `proxy`, 6B-1 Tasks 14 and 15;
  * `media.pcm` likewise, 6C Task 18; `media.waveform` likewise, 6C Task 19; `media.listen` likewise,
  * 6C Task 21).
@@ -414,6 +421,7 @@ export function registerMediaKinds(registry: KindRegistry, deps: MediaKindDeps):
   registerMediaFamily(registry, deps);
   registry.registerKind(mediaLookKind(deps));
   registry.registerKind(mediaCapabilitiesKind());
+  if (deps.shaderCache !== undefined) registry.registerKind(mediaShaderCacheKind(deps.shaderCache, deps.jobsRoot ?? join(deps.serverData, "jobs")));
   const { onBranch } = deps.projects;
   if (onBranch !== undefined) registry.registerKind(mediaProbeDeepKind({ ...deps, projects: { onBranch } }));
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaProxyKind({ ...deps, ...deps.proxy, projects: { onBranch } }));

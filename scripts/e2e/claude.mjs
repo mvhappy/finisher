@@ -20,7 +20,7 @@
 //   5. the account change refuses the next start (`PROVIDER_ACCOUNT_CHANGED`, in `agent providers`
 //      too) until the person confirms it; session B then starts;
 //   6. B's token budget stops it mid-turn (`BUDGET_EXCEEDED`, a `budget` approval); with the card
-//      open the next turn is refused and no CLI runs; allowed, B runs on;
+//      open a resume and the next turn are refused naming it, and no CLI runs; allowed, B runs on;
 //   7. ending A revokes its credential (`CREDENTIAL_REVOKED`, no fallback to `local`); the leak grep
 //      over every output, console answer, watch, server log and server file.
 // On Linux it runs once more with the `agent` profile made ready by `FIN_TEST_SANDBOX_READY=agent`
@@ -262,9 +262,11 @@ async function scenario(mode, env) {
     const branchB = async () => branchLog((await getSession(server, B.id)).rootBranch ?? B.base?.branch ?? "main");
     const gated = async () => ({ invocations: fake.invocations().length, procs: fake.records(sd, B.id).length, txs: txsOf(sd, B.id), branch: await branchB(), calls: nodesOf(sd, B.id).filter((n) => n.kind === "toolCall").length });
     const atStop = await gated();
-    // A prompt is the way on (a resume would expire the card: it moves past the interruption).
+    // While the card is open a resume and a prompt are refused naming it, and the card stays (owner decision 2026-11-14).
+    const resumeEarly = consoleCli(sd, ["agent", "resume", B.id, "--json"]);
+    assertEqual([resumeEarly.status, resumeEarly.code, resumeEarly.stderr.includes(budgetCard.id)], [7, "BUDGET_EXCEEDED", true], "a resume while the budget card is open names it");
     const early = consoleCli(sd, ["agent", "prompt", B.id, PROMPTS.budgetMore, "--json"]);
-    assertEqual([early.status, early.code], [5, "SESSION_INTERRUPTED"], "a prompt while the budget card is open is refused");
+    assertEqual([early.status, early.code, early.stderr.includes(budgetCard.id)], [7, "BUDGET_EXCEEDED", true], "a prompt while the budget card is open names it");
     await new Promise((r) => setTimeout(r, 1_000));
     assertEqual(await gated(), atStop, "with the budget card open no CLI process, call or commit happened");
     assertEqual((await cardsOf(server, B.id, "open")).map((c) => c.id), [budgetCard.id], "the budget card is still open");

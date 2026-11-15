@@ -164,7 +164,9 @@ export function next(s: SessionState, e: SessionEvent): Transition {
     case "resumed":
       switch (s.status) {
         case "interrupted": {
-          // Resuming moves past any approval still open for the interruption.
+          // Resuming moves past any approval still open for the interruption. The runtime refuses
+          // the resume while a budget card is open and the budget used up (`budget-card.ts`), so
+          // a budget card is expired here only when there is nothing left to approve.
           const effects: SessionEffect[] =
             s.approvals.length > 0 ? [{ kind: "expireApprovals", ids: [...s.approvals] }] : [];
           effects.push({ kind: "refreshCredential" }, { kind: "journal", phase: "resumed", reason: null });
