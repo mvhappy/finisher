@@ -148,6 +148,21 @@ test("a_media_object_with_names_outside_the_tables_reads_as_other", async () => 
   expect(JSON.stringify(d)).not.toContain("NVIDIA");
 });
 
+// Owner answer 6 (2026-11-14, spec 6 §26.7): a proxy's `job.done.media` names its encoder.
+test("a_media_proxy_job_done_carries_its_encoder", async () => {
+  const j = open({ diagnostics: "on" });
+  const logs: string[] = [];
+  const sink = journalSink(j, (_l, m) => logs.push(m));
+  const encoder = { codec: "av1", backend: "svt-av1", hw: false };
+  sink.jobDone({ ...done, kind: "media.proxy", family: "media", extra: { media: { ...media, cacheHit: false, encoder } } }, "01PROXY");
+  sink.jobDone({ ...look, extra: { media: { ...media, encoder: { ...encoder, backend: "/home/someone/x264" } } } }, "01HOSTENC");
+  const [p, h] = await entries(j, ["job.done"]);
+  expect(p).toMatchObject({ kv: 2, payload: { kind: "media.proxy", media: { encoder } } });
+  expect(h?.payload).toMatchObject({ media: { encoder: { backend: "other" } } });
+  expect(JSON.stringify(h)).not.toContain("someone");
+  expect(logs).toEqual([]);
+});
+
 test("a_malformed_media_object_costs_the_job_only_its_media_object", async () => {
   const j = open({ diagnostics: "on" });
   const logs: string[] = [];

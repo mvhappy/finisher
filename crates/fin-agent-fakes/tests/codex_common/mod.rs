@@ -100,6 +100,9 @@ pub fn command(dir: &Dir, script: Option<&Value>, args: &[&str], envs: &[(&str, 
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("CODEX_HOME", dir.home())
         .env("HOME", dir.path("home"))
+        .env("USERPROFILE", dir.path("home"))
+        // The fake reads nothing above the test's own directory (`fixture.rs`).
+        .env("FAKE_CODEX_ROOT", &dir.0)
         .env("FAKE_CODEX_OBSERVED", dir.path("observed.json"));
     if let Some(s) = script {
         cmd.env(

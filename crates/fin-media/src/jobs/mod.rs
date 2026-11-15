@@ -21,6 +21,7 @@ pub mod manifest;
 pub mod pcm;
 pub mod probe;
 pub mod proxy;
+pub mod shader_cache;
 pub mod thumbs;
 pub mod wave;
 
@@ -31,6 +32,7 @@ pub use manifest::*;
 pub use pcm::*;
 pub use probe::*;
 pub use proxy::*;
+pub use shader_cache::*;
 pub use thumbs::*;
 pub use wave::*;
 
