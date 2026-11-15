@@ -176,6 +176,10 @@ export class Engine {
     return call(this.#native.renderFacts(branch, timeline, from ?? null, to ?? null, options ?? null));
   }
 
+  prepareRenderJob(branch, rev, timeline, from, to, inputDir, options) {
+    return call(this.#native.prepareRenderJob(branch, rev, timeline, from, to, inputDir, { fontCache: options.fontCache ?? undefined, paramsJson: options.paramsJson, capsJson: options.capsJson ?? undefined }));
+  }
+
   setCollect(collect, metaJson) {
     return call(this.#native.setCollect(collect, metaJson));
   }

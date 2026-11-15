@@ -29,7 +29,7 @@
 //! does. That is accepted; the facts still list the block as unmeasured.
 
 use std::fs::File;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use fin_core::eval::range::references;
@@ -48,7 +48,7 @@ use fin_probe::FileMeta;
 use fin_store::Store;
 use serde_json::json;
 
-use super::inputs::resolve;
+use super::inputs::{escapes, resolve};
 
 /// What [`read`] takes from the store.
 pub struct Read {
@@ -127,25 +127,6 @@ fn fact(asset: &str, kind: Option<AssetKind>, state: OriginalState) -> OriginalF
         fingerprint_matches: None,
         probe_error: None,
     }
-}
-
-/// Whether a stored relative path climbs above the folder it is relative to.
-fn escapes(stored: &Path) -> bool {
-    if stored.is_absolute() {
-        return false;
-    }
-    let mut depth = 0usize;
-    for c in stored.components() {
-        match c {
-            Component::Normal(_) => depth += 1,
-            Component::CurDir => {}
-            Component::ParentDir if depth > 0 => depth -= 1,
-            // `..` above the folder, or a root or drive prefix on a path that is not absolute
-            // (`\x` or `C:x` on Windows).
-            _ => return true,
-        }
-    }
-    false
 }
 
 /// Turns the process's dataless materialisation off, once (5D Decision 6; a no-op off macOS).
