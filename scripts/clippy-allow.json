@@ -104,6 +104,10 @@
     "reason": "Unit tests write fixture clips and stat them by path; the module itself opens originals only through fin-library's no-follow opener."
   },
   {
+    "path": "crates/fin-workers/src/media/pairs.rs",
+    "reason": "Unit tests write a fixture clip and open it by path; the module decodes through readers the open cache opened."
+  },
+  {
     "path": "crates/fin-node/tests/media_inputs.rs",
     "reason": "Tests build and inspect temporary trees by path; none is a library reader."
   },

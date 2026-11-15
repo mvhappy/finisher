@@ -75,6 +75,7 @@ pub(super) fn decode<'r>(
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods)] // tests write a fixture clip and open it by path
 mod tests {
     use super::*;
     use fin_codecs::DecodeThreads;
