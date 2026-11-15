@@ -227,6 +227,16 @@ pub struct LookSkipped {
     pub code: String,
     #[schemars(with = "Value")]
     pub details: Value,
+    /// Whether the layer itself is in the frame: `true` for every part a drawn layer is drawn
+    /// without (an effect or mask not drawn yet, `LUT_INVALID`, `MATTE_MISSING`,
+    /// `COLOUR_PROFILE_UNSUPPORTED`, …); absent (`false`) when the layer is missing from the
+    /// frame.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub drawn: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// The GPU adapter frames were composited on (numeric ids, spec §21 decision 7).

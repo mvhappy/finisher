@@ -38,7 +38,7 @@
 
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use fin_core::CoreError;
 use napi::bindgen_prelude::*;
@@ -205,6 +205,25 @@ pub fn probe_beneath(root: String, path: String) -> AsyncTask<ProbeTask> {
         root: Some(root.into()),
         path: path.into(),
     })
+}
+
+/// A `probe` answer (`Probe` JSON) of the file at `path` as a `matte` asset
+/// (`fin_probe::Probe::matte`, plan 6D Decision 22): `UNSUPPORTED_CONTAINER` for a file with no
+/// video stream.
+#[napi(catch_unwind)]
+pub fn probe_as_matte(probe: String, path: String) -> Result<String> {
+    guarded(
+        || {
+            let p: fin_probe::Probe = serde_json::from_str(&probe).map_err(|e| {
+                reject(fin_core::CoreError::new(
+                    "INVALID_OP",
+                    format!("not a probe: {e}"),
+                ))
+            })?;
+            encode(&p.matte(Path::new(&path)).map_err(reject)?)
+        },
+        || {},
+    )
 }
 
 pub struct ProbeTask {

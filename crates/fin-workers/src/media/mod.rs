@@ -26,6 +26,10 @@
 //! - `media.shaderCache` v1 (sp6 §26.7 answer 8, cold): draws every compositor pipeline once on
 //!   a fresh adapter, so the driver's shader cache `finisherd` points at `out/` fills
 //!   (`shader_cache.rs`).
+//! - `media.render` (6E, Tasks 9–12): an export's frames come from `render_video.rs`
+//!   (originals only through [`SourceMode::Render`](sources::SourceMode), the frame fit, NV12,
+//!   the render digest); `media.testRenderVideo` (`render_probe.rs`, `test-hooks` builds only,
+//!   never listed by `hello`) runs them alone for `tests/media_render_video.rs`.
 
 use fin_codecs::{Capabilities, ProbeResult};
 use fin_compositor::{Compositor, Gpu};
@@ -36,33 +40,44 @@ use serde_json::Value;
 mod audio_src;
 mod caps;
 mod caps_report;
+mod captions_src;
 mod diag;
 mod encode_pipeline;
 #[cfg(feature = "test-hooks")]
 mod escape;
 mod fonts;
+mod images;
 mod inputs;
 mod listen;
 mod look;
+mod lotties;
+mod luts;
+mod mattes;
 mod mix_sources;
 mod open_cache;
 mod pcm;
+mod pictures;
 mod pixels;
 mod probe_deep;
 mod proxy;
 mod proxy_audio;
 mod proxy_source;
 mod render_audio;
+#[cfg(feature = "test-hooks")]
+mod render_probe;
+mod render_video;
 pub mod replay;
 mod scale;
 mod shader_cache;
 mod sources;
+mod svgs;
 mod thumbs;
 mod thumbs_source;
 mod wave;
 
-/// The kinds `hello` lists. The escape suite's probe (`escape.rs`, `test-hooks` builds only) is
-/// not one of them: it is no fin-core kind and no host ever submits it.
+/// The kinds `hello` lists. The `test-hooks` probes (the escape suite's `media.testEscape`,
+/// `escape.rs`, and the export frames' `media.testRenderVideo`, `render_probe.rs`) are not
+/// among them: they are no fin-core kinds and no host ever submits them.
 static KINDS: &[KindVersion] = &[
     KindVersion::new("media.look", 1),
     KindVersion::new("media.capabilities", 1),
@@ -86,6 +101,8 @@ pub(crate) struct Warm {
     pub gpu: Option<GpuState>,
     pub sources: open_cache::OpenCache,
     pub fonts: fonts::Fonts,
+    /// The picture sources' own states (6D Decision 23: one per source module).
+    pub pictures: pictures::States,
     /// The backends this machine has (6A's software pair until 6B-1 Task 8's probe).
     pub probe: ProbeResult,
     /// Their v1 table (`media.capabilities` v1).
@@ -112,6 +129,7 @@ impl MediaFamily {
                 gpu: None,
                 sources: open_cache::OpenCache::default(),
                 fonts: fonts::Fonts::new(),
+                pictures: pictures::States::default(),
                 probe: ProbeResult::software_only(),
                 caps: fin_codecs::capabilities(),
                 jobs: 0,
@@ -154,6 +172,8 @@ impl Family for MediaFamily {
             ("media.thumbs", 1) => thumbs::run(job, ctx, &mut self.state),
             #[cfg(feature = "test-hooks")]
             (escape::KIND, 1) => escape::run(job),
+            #[cfg(feature = "test-hooks")]
+            (render_probe::KIND, 1) => render_probe::run(job, ctx, &mut self.state),
             ("media.pcm", 1) => pcm::run(job, ctx, &mut self.state),
             ("media.waveform", 1) => wave::run(job, ctx, &mut self.state),
             ("media.listen", 1) => listen::run(job, ctx, &mut self.state),

@@ -227,10 +227,15 @@ export function makeEgress(opts: { readonly hooks?: EgressTestHooks; readonly no
   const once = (url: URL, method: string, headers: Record<string, string[]>, body: Buffer | undefined, address: string, signal: AbortSignal, charge: (n: number) => FinError | undefined): Promise<Hop> =>
     new Promise<Hop>((resolve, reject) => {
       const family = isIPv6(address) ? 6 : 4;
-      const pinned: LookupFunction = (_host, options, cb) => {
-        if ((options as { all?: boolean }).all === true) (cb as unknown as (e: null, a: Array<{ address: string; family: number }>) => void)(null, [{ address, family }]);
-        else cb(null, address, family);
-      };
+      // Answered on the next tick, as a real lookup is: answered at once, a connect the OS
+      // refuses in the call itself (macOS: no route, the broadcast address) destroys the socket
+      // inside Node 24.22's `tls.connect`, which then throws from `setServername`, and the
+      // socket's error is emitted with no listener (an uncaught exception: finisherd's exit).
+      const pinned: LookupFunction = (_host, options, cb) =>
+        process.nextTick(() => {
+          if ((options as { all?: boolean }).all === true) (cb as unknown as (e: null, a: Array<{ address: string; family: number }>) => void)(null, [{ address, family }]);
+          else cb(null, address, family);
+        });
       const literal = hostLiteral(url.hostname);
       const agent = new Agent({ keepAlive: false, maxSockets: 1 });
       const done = (f: () => void) => {

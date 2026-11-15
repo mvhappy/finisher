@@ -1,5 +1,6 @@
-//! `fin image insert` and `fin graphic insert`: still images and SVGs, and Lottie templates
-//! with their slot values, on video tracks (plan 4C Task 23). Overwrite by default (Decision 18:
+//! `fin image insert`, `fin graphic insert` and `fin item insert --nested`: still images and
+//! SVGs, Lottie templates with their slot values (plan 4C Task 23), and nested timelines
+//! (plan 6D Task 6) on video tracks. Overwrite by default (Decision 18:
 //! ripple is for clips); an overwrite strictly inside an item splits it first
 //! (`compose::overwrite`).
 
@@ -16,7 +17,7 @@ use serde_json::{Value, json};
 use super::Builder;
 use super::builder::rename_json;
 use super::clip::merge_echo;
-use super::item::{InsertModeArg, insert_mode, mode_name};
+use super::item::{InsertArgs, InsertModeArg, insert_mode, mode_name};
 use crate::addr;
 use crate::output::usage;
 use crate::values;
@@ -190,6 +191,62 @@ pub fn plan_graphic(
     let mut resolved = json!({
         "track": a.track, "at": at, "template": a.template, "duration": duration,
         "slots": echo_slots, "mode": mode_name(mode),
+    });
+    merge_echo(&mut resolved, echo);
+    Ok(resolved)
+}
+
+/// `--source-in` at or past the nested timeline's end (no span left to show).
+fn source_in_past_end(nested: &str, source_in: Rational, end: Rational) -> CoreError {
+    CoreError::new(
+        "INVALID_RANGE",
+        format!(
+            "sourceIn is at or past the nested timeline's end: --source-in {source_in}s, \
+             timeline {nested} is {end}s long"
+        ),
+    )
+    .with_details(json!({
+        "field": "sourceIn", "sourceIn": source_in, "timelineDuration": end, "nested": nested,
+    }))
+    .with_fix(format!(
+        "use a --source-in below {end}s, the length of timeline {nested}"
+    ))
+}
+
+/// `fin item insert --nested <tl>`: `--source-in` is a time in the nested timeline (its frames
+/// count at its rate); `--dur` counts at the host track's rate, like every insert, and
+/// defaults to the rest of the nested timeline from `source-in`. A `source-in` at or past its
+/// end is `INVALID_RANGE`, as is a span past it (core); a cycle is `NESTED_CYCLE`.
+pub fn plan_nested(b: &mut Builder<'_>, a: &InsertArgs, suffix: &str) -> Result<Value, CoreError> {
+    let (track, at, _) = place(b, &a.track, &a.at)?;
+    let host_rate = addr::rate_of(&b.work, &track);
+    let shown = b.id(&a.nested);
+    let tl = addr::timeline(&b.work, Some(&shown)).map_err(|mut e| {
+        e.details["field"] = json!("nested");
+        e
+    })?;
+    let rate = tl.rate;
+    let source_in = match &a.source_in {
+        Some(s) => addr::time_at(rate, "sourceIn", s)?,
+        None => Rational::zero(),
+    };
+    let end = fin_core::view::timeline_end(tl)?;
+    if source_in >= end {
+        return Err(source_in_past_end(&a.nested, source_in, end));
+    }
+    let duration = match &a.dur {
+        Some(d) => addr::time_at(host_rate, "dur", d)?,
+        None => end.checked_sub(source_in)?,
+    };
+    let mode = insert_mode(a.mode, InsertMode::Overwrite);
+    let body = ItemBody::Nested {
+        timeline: shown,
+        source_in,
+    };
+    let echo = insert(b, &track, at, duration, body, mode, "$nested", suffix)?;
+    let mut resolved = json!({
+        "track": a.track, "at": at, "nested": a.nested, "sourceIn": source_in,
+        "duration": duration, "mode": mode_name(mode),
     });
     merge_echo(&mut resolved, echo);
     Ok(resolved)

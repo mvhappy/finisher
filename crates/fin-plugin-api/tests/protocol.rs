@@ -1,19 +1,20 @@
 //! The plugin protocol's types (8B plan Task 2, Decision 2): every type round-trips through
 //! JSON unchanged; host → plugin payloads ignore unknown fields and the rest refuse them; and
-//! the manifest's `commands` (host API 1.1) and `hooks` (1.2, 7F Task 9) contributions parse and
-//! validate.
+//! the manifest's `commands` (host API 1.1), `hooks` (1.2, 7F Task 9) and `formatTemplates`
+//! (1.3, 6E Task 2b) contributions parse and validate; `@pub/pack:name` references parse.
 
 mod support;
 
 use std::fmt::Debug;
 
+use fin_plugin_api::content_ref::{ContentRef, ContentRefError};
 use fin_plugin_api::protocol::{
     CallLimits, CommandOut, CommandRun, HookEvent, HostMethod, JobRights, PluginContext,
     PluginDirs, PluginError, PluginRefFull, PluginScope, Reach, calls,
 };
 use fin_plugin_api::{
-    CommandContribution, ContributionKind, HOST_API, HookContribution, SourceClass, consumable,
-    host_api,
+    CommandContribution, ContributionKind, HOST_API, HookContribution, IdError, SourceClass,
+    consumable, host_api,
 };
 use semver::Version;
 use serde::Serialize;
@@ -305,10 +306,8 @@ fn check_hooks(hooks: Value) -> Vec<fin_plugin_api::Invalid> {
 #[test]
 fn hooks_consumable_from_new_minor() {
     // 7F Decision 20: `hooks` is consumed from host API 1.2, the minor after 8B's 1.1.
-    assert_eq!(HOST_API, (1, 2, 0));
-    assert_eq!(host_api(), Version::new(1, 2, 0));
     assert_eq!(
-        consumable(&host_api()),
+        consumable(&Version::new(1, 2, 0)),
         [
             ContributionKind::FontCatalogs,
             ContributionKind::CaptionStyles,
@@ -653,4 +652,107 @@ fn plugin_codes_are_named() {
     use fin_plugin_api::protocol::errors::codes;
     assert_eq!(codes::PLUGIN_COMMAND_FAILED, "PLUGIN_COMMAND_FAILED");
     assert_eq!(codes::PLUGIN_OUTPUT_INVALID, "PLUGIN_OUTPUT_INVALID");
+}
+
+/// The content pack fixture contributing only `formatTemplates`.
+fn with_templates(templates: Value) -> Value {
+    set(
+        fixture("content-pack"),
+        "/contributes",
+        json!({ "formatTemplates": templates }),
+    )
+}
+
+#[test]
+fn format_templates_consumable_from_1_3() {
+    // 6E Task 2b (owner answer 6 (b)): `formatTemplates` is consumed from host API 1.3.
+    assert_eq!(HOST_API, (1, 3, 0));
+    assert_eq!(host_api(), Version::new(1, 3, 0));
+    assert_eq!(
+        consumable(&host_api()),
+        [
+            ContributionKind::FontCatalogs,
+            ContributionKind::CaptionStyles,
+            ContributionKind::Commands,
+            ContributionKind::Hooks,
+            ContributionKind::FormatTemplates
+        ]
+    );
+    assert!(!consumable(&Version::new(1, 2, 0)).contains(&ContributionKind::FormatTemplates));
+    let files = MemFiles::full().with("templates/reel.json", br#"{"name": "reel"}"#);
+    let m = check_with(
+        &with_templates(json!(["templates/reel.json"])),
+        &files,
+        &ctx(SourceClass::Registry),
+    )
+    .unwrap();
+    assert_eq!(
+        m.contributes.format_templates.as_deref(),
+        Some(&["templates/reel.json".to_string()][..])
+    );
+    assert_eq!(m.contributes.kinds(), [ContributionKind::FormatTemplates]);
+    // The manifest serialises it back unchanged.
+    assert_eq!(
+        serde_json::to_value(&m).unwrap()["contributes"]["formatTemplates"],
+        json!(["templates/reel.json"])
+    );
+    // Refused below the new minor, as before 6E, even when the list is empty.
+    let mut c = ctx(SourceClass::Registry);
+    c.host_api = Version::new(1, 2, 0);
+    for list in [json!(["templates/reel.json"]), json!([])] {
+        let errs = check_with(&with_templates(list), &files, &c).unwrap_err();
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert_eq!(errs[0].code, "PLUGIN_CONTRIBUTION_UNSUPPORTED");
+        assert_eq!(errs[0].details["kind"], json!("formatTemplates"));
+        assert_eq!(errs[0].details["hostApi"], json!("1.2.0"));
+    }
+    // A template entry is a package path, nothing else: no `{name, file}` object.
+    assert_eq!(
+        reasons(check_with(
+            &with_templates(json!([{ "file": "templates/reel.json" }])),
+            &files,
+            &ctx(SourceClass::Registry)
+        )),
+        ["schema"]
+    );
+}
+
+#[test]
+fn pack_template_ref_parses() {
+    let r = ContentRef::parse("@acme/web-pack:reel-9x16").unwrap();
+    assert_eq!(r.id.to_string(), "@acme/web-pack");
+    assert_eq!(r.name, "reel-9x16");
+    assert_eq!(r.to_string(), "@acme/web-pack:reel-9x16");
+    // The longest name, and a one-character one.
+    let long = format!("@acme/pack:{}", "a".repeat(64));
+    assert_eq!(ContentRef::parse(&long).unwrap().name.len(), 64);
+    assert_eq!(ContentRef::parse("@acme/pack:7").unwrap().name, "7");
+    for (bad, why) in [
+        // A bare name is a first-party template, never a pack's.
+        ("av1-web", ContentRefError::Shape),
+        ("", ContentRefError::Shape),
+        ("@acme/pack", ContentRefError::Shape),
+        ("@acme/pack:", ContentRefError::Name),
+        ("acme/pack:reel", ContentRefError::Shape),
+        ("@acme:reel", ContentRefError::Id(IdError::Shape)),
+        ("@Acme/pack:reel", ContentRefError::Id(IdError::Publisher)),
+        ("@acme/p:reel", ContentRefError::Id(IdError::Name)),
+        ("@acme/pack:Reel", ContentRefError::Name),
+        ("@acme/pack:-reel", ContentRefError::Name),
+        ("@acme/pack:reel:2", ContentRefError::Name),
+        ("@acme/pack:reel ", ContentRefError::Name),
+        (" @acme/pack:reel", ContentRefError::Shape),
+        ("@acme/pack:re/el", ContentRefError::Name),
+    ] {
+        assert_eq!(ContentRef::parse(bad), Err(why), "{bad:?}");
+    }
+    let too_long = format!("@acme/pack:{}", "a".repeat(65));
+    assert_eq!(ContentRef::parse(&too_long), Err(ContentRefError::Name));
+    // Each refusal names its reason.
+    assert_eq!(ContentRefError::Shape.reason(), "refShape");
+    assert_eq!(ContentRefError::Name.reason(), "refName");
+    assert_eq!(
+        ContentRefError::Id(IdError::Publisher).reason(),
+        "idPublisher"
+    );
 }

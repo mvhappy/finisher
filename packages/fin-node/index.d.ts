@@ -15,6 +15,11 @@ export interface PrepareMediaOptions {
   paramsJson?: string | null;
 }
 
+/** The optional inputs of `Engine.renderFacts`: `rev`, the rev to read (the head when absent). */
+export interface RenderFactsOptions {
+  rev?: number | null;
+}
+
 /**
  * @internal Where a test tick stops or panics in its folder I/O: an import's read, an export's
  * write, or the automatic compaction step's `compaction/` listing, fresh read, pack write or
@@ -210,6 +215,13 @@ export declare class Engine {
    * `INVALID_RANGE` past the timeline's end or over a day; `rev` is the one the caller read.
    */
   prepareListenJob(branch: string, timeline: string, from: string, to: string, inputDir: string, paramsJson?: string | null, rev?: number | null): Promise<string>;
+  /**
+   * Resolves to the `RenderFacts` JSON (6E Task 7a) of `[from, to)` (rational seconds; `[0, end)`
+   * by default) of `timeline` on `branch`, at the head or `options.rev`: the range, what it
+   * reaches, each original's state and fast fingerprint, the media originals' codecs. Writes
+   * nothing. Rejects `NOT_FOUND`, `INVALID_RANGE`, `INVALID_TIME`, `REV_UNAVAILABLE`.
+   */
+  renderFacts(branch: string, timeline: string, from?: string | null, to?: string | null, options?: RenderFactsOptions | null): Promise<string>;
   /**
    * Resolves to the `AudioPlan` JSON of `timeline` on `branch` over `[from, to)`. `rev` as
    * `evalFrame`'s.
@@ -479,6 +491,14 @@ export declare function probe(path: string): Promise<string>;
 export declare function probeBeneath(root: string, path: string): Promise<string>;
 
 /**
+ * A `probe` answer (`Probe` JSON) of the file at `path` as a `matte` asset (6D Decision 22,
+ * `asset.probe {as: "matte"}`): kind `matte` with the file's video stream and duration, its
+ * audio ignored. A file with no video stream throws `UNSUPPORTED_CONTAINER` (`details.reason`
+ * "a matte is a video file").
+ */
+export declare function probeAsMatte(probe: string, path: string): string;
+
+/**
  * Resolves a library root for `library.add` (plan 5D Decision 3), on a thread of its own:
  * resolves to `{ root, rootKey, identity, storage }` JSON: the canonical absolute path (links
  * resolved), its lookup key (NFC, `/` separators, lower-cased on a case-insensitive volume),
@@ -536,6 +556,8 @@ export * from "./media-thumbs.js";
 export * from "./media-pcm.js";
 // Proxy plans and the build's versions (`media-proxy.js`, 6B-1 Task 14).
 export * from "./media-proxy.js";
+// The export preflight and the first-party templates (`media-export.js`, 6E Task 8a).
+export * from "./media-export.js";
 // The native Windows pipe listener (`pipe.js`).
 export * from "./pipe.js";
 // The vault and the identity key (`vault.js`, 5B).

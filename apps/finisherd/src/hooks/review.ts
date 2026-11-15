@@ -57,7 +57,7 @@ export function reviewHooks(d: ReviewHooksDeps): ReviewHooks {
   /** What `BranchReady`'s hooks answered, and wrote into the session, once per event. */
   const reported = (event: HookEvent, at: HookAt, out: HookOutcome): void => {
     if (out.blocked !== undefined) d.notices?.notice(at, { hook: { event, id: out.blocked.hook, layer: out.blocked.layer, blocked: out.blocked.reason } });
-    if (out.context !== undefined) d.notices?.deliver(at, event, { ran: out.ran, context: out.context, ...(out.contextHooks === undefined ? {} : { contextHooks: out.contextHooks }) });
+    if (out.context !== undefined) d.notices?.deliver(at, event, { ran: out.ran, context: out.context, ...(out.contextHooks === undefined ? {} : { contextHooks: out.contextHooks }), ...(out.contextTexts === undefined ? {} : { contextTexts: out.contextTexts }) });
   };
 
   const branchReadyOf = (ev: BranchReady): Promise<HookOutcome> => {

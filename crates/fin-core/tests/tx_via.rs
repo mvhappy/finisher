@@ -14,16 +14,16 @@ use fin_core::{Record, Tx, apply_committed, apply_tx, encode_record};
 /// The bytes of [`record`] before `via` existed (and its hash): a record without `via` must
 /// keep them exactly, or every stored chain would re-hash.
 const PINNED: &str = concat!(
-    r#"{"txId":"tx-test","seq":1,"kind":"edit","schemaVersion":6,"parentHash":"blake3:00","#,
+    r#"{"txId":"tx-test","seq":1,"kind":"edit","schemaVersion":7,"parentHash":"blake3:00","#,
     r#""author":"test","committedAt":1700000000000,"intent":{"txId":"tx-test","author":"test","#,
-    r#""branch":"main","baseRev":0,"schemaVersion":6,"ops":[{"op":"asset.add","id":"$a","#,
+    r#""branch":"main","baseRev":0,"schemaVersion":7,"ops":[{"op":"asset.add","id":"$a","#,
     r#""kind":"media","path":"/media/a.mov","fingerprint":"fp","duration":"60","#,
     r#""video":{"width":1920,"height":1080,"rate":"30"},"audio":{"sampleRate":48000,"channels":2}}]},"#,
     r#""resolved":[{"op":"asset.add","id":"$a","kind":"media","path":"/media/a.mov","#,
     r#""fingerprint":"fp","duration":"60","video":{"width":1920,"height":1080,"rate":"30"},"#,
     r#""audio":{"sampleRate":48000,"channels":2}}],"inverse":[],"bindings":{"$a":"a1"}}"#,
 );
-const PINNED_HASH: &str = "024392969ed29f05a6885530df77c64a59b77a79cabcdb63c3998a8aedbebda9";
+const PINNED_HASH: &str = "d910a85d6e019348e090c320f35b033c652d85ced523a52f75b61629303dd4a0";
 
 fn via() -> Via {
     Via {

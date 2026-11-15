@@ -23,6 +23,7 @@ mod paths;
 mod pipe_client;
 #[cfg(windows)]
 mod private_windows;
+mod probed;
 mod registry;
 mod registry_edit;
 mod registry_inspect;
@@ -63,6 +64,7 @@ use commands::listen::ListenArgs;
 use commands::log::LogArgs;
 use commands::look::LookArgs;
 use commands::marker::MarkerCmd;
+use commands::mask::MaskCmd;
 use commands::media::{GraphicCmd, ImageCmd};
 use commands::media_caps::MediaCmd;
 use commands::param::ParamCmd;
@@ -119,6 +121,8 @@ enum Cmd {
     Keyframe(KeyframeCmd),
     #[command(subcommand)]
     Effect(EffectCmd),
+    #[command(subcommand)]
+    Mask(MaskCmd),
     #[command(subcommand)]
     Caption(CaptionCmd),
     #[command(subcommand)]
@@ -361,6 +365,7 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
         Some(Cmd::Param(c)) => edit(g, Edit::Param(c)),
         Some(Cmd::Keyframe(c)) => edit(g, Edit::Keyframe(c)),
         Some(Cmd::Effect(c)) => edit(g, Edit::Effect(c)),
+        Some(Cmd::Mask(c)) => edit(g, Edit::Mask(c)),
         Some(Cmd::Caption(c)) => edit(g, Edit::Caption(c)),
         Some(Cmd::Style(StyleCmd::Ls)) => commands::style::ls(backend()?.as_ref(), g),
         Some(Cmd::Style(c)) => edit(g, Edit::Style(c)),

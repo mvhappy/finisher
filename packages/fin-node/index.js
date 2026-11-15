@@ -16,6 +16,7 @@ export { MEDIA_READ_MAX, MediaCache } from "./media-cache.js";
 export { mediaThumbsPlan } from "./media-thumbs.js";
 export { mediaPcmPlan, mediaWavePlan } from "./media-pcm.js";
 export { mediaProxyPlan, mediaVersions } from "./media-proxy.js";
+export { exportPreflight, templateFind, templateList } from "./media-export.js";
 export { PipeServer } from "./pipe.js";
 export { decodePluginCall, permissionRisks, PluginCommandArgs, pluginCommandOutcome, pluginProjectView } from "./plugin-calls.js";
 export { checkServerDataLocal, serverId } from "./server-data.js";
@@ -169,6 +170,10 @@ export class Engine {
 
   prepareListenJob(branch, timeline, from, to, inputDir, paramsJson, rev) {
     return call(this.#native.prepareListenJob(branch, timeline, from, to, inputDir, paramsJson ?? null, rev ?? null));
+  }
+
+  renderFacts(branch, timeline, from, to, options) {
+    return call(this.#native.renderFacts(branch, timeline, from ?? null, to ?? null, options ?? null));
   }
 
   setCollect(collect, metaJson) {
@@ -521,6 +526,11 @@ export function probe(path) {
 
 export function probeBeneath(root, path) {
   return call(native.probeBeneath(root, path));
+}
+
+/** `Probe` JSON of a video file as a `matte` asset (6D Decision 22); see `index.d.ts`. */
+export function probeAsMatte(probe, path) {
+  return sync(() => native.probeAsMatte(probe, path));
 }
 
 export function commitJobOutput(from, to, maxBytes, copy) {

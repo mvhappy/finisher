@@ -30,4 +30,10 @@ pub trait VideoEncoder: Send {
     fn finish(&mut self) -> Result<(), CoreError>;
     /// The configuration record for the container (`av1C`).
     fn config(&self) -> CodecConfig;
+    /// Whether this session encodes on hardware, when the encoder can tell (VideoToolbox asked
+    /// for hardware may still give a software session); `None` leaves it to the backend's
+    /// `EncoderBackend::hw`.
+    fn hardware(&self) -> Option<bool> {
+        None
+    }
 }

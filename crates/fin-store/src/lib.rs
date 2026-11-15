@@ -40,6 +40,7 @@ mod newer;
 mod open;
 pub mod orphans;
 mod paths;
+mod project_at;
 pub mod project_file;
 mod rebuild;
 mod recover;

@@ -28,18 +28,22 @@ export function checked(path) {
   return !path.includes("/test_family/") && !path.endsWith("/watchdog.rs");
 }
 
-/** `text` with comments and string and char literals blanked (newlines kept, so lines still count). */
-export function code(text) {
+/** `text` with comments and string and char literals blanked (newlines kept, so lines still count).
+ * `keepStrings`: only comments are blanked (literals are still read, so a `//` in one is not a
+ * comment). Raw strings take their `b`/`c` prefix (`br"\"`, `cr#"…"#`): a backslash escapes nothing
+ * in them. */
+export function code(text, { keepStrings = false } = {}) {
   let out = "";
   let i = 0;
-  const blank = (s) => s.replace(/[^\n]/g, " ");
+  const blankAll = (s) => s.replace(/[^\n]/g, " ");
+  const blank = keepStrings ? (s) => s : blankAll;
   while (i < text.length) {
     const c = text[i];
     const n = text[i + 1];
     if (c === "/" && n === "/") {
       const end = text.indexOf("\n", i);
       const j = end === -1 ? text.length : end;
-      out += blank(text.slice(i, j));
+      out += blankAll(text.slice(i, j));
       i = j;
     } else if (c === "/" && n === "*") {
       // Rust block comments nest.
@@ -50,12 +54,13 @@ export function code(text) {
         else if (text[j] === "*" && text[j + 1] === "/") (depth--, (j += 2));
         else j++;
       }
-      out += blank(text.slice(i, j));
+      out += blankAll(text.slice(i, j));
       i = j;
-    } else if (c === "r" && /^r#*"/.test(text.slice(i, i + 8)) && !/\w/.test(text[i - 1] ?? "")) {
-      const hashes = /^r(#*)"/.exec(text.slice(i))[1];
+    } else if ((c === "r" || ((c === "b" || c === "c") && n === "r")) && /^[bc]?r#*"/.test(text.slice(i, i + 260)) && !/\w/.test(text[i - 1] ?? "")) {
+      // Up to 255 hashes (the Rust limit).
+      const [open, hashes] = /^[bc]?r(#*)"/.exec(text.slice(i, i + 260));
       const close = `"${hashes}`;
-      const end = text.indexOf(close, i + 2 + hashes.length);
+      const end = text.indexOf(close, i + open.length);
       const j = end === -1 ? text.length : end + close.length;
       out += blank(text.slice(i, j));
       i = j;

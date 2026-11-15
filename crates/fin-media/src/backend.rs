@@ -90,7 +90,9 @@ impl EncodePurpose {
         )
     }
 
-    fn test_fixture(self) -> bool {
+    /// A test fixture (always false without the `testing` feature): what alone may also use
+    /// B-frames (`fin-codecs`' `open_encoder`, plan 6B-1 Decision 8).
+    pub fn test_fixture(self) -> bool {
         #[cfg(feature = "testing")]
         {
             self == EncodePurpose::TestFixture

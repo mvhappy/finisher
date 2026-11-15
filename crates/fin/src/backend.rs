@@ -6,16 +6,14 @@
 use std::cell::{OnceCell, RefCell};
 use std::path::{Path, PathBuf};
 
-use fin_core::{
-    AssetKind, AudioInfo, CommittedTx, CoreError, FontFile, ImageInfo, LottieInfo, LutInfo, Op,
-    Project, Rational, Tx, VideoInfo,
-};
+use fin_core::{CommittedTx, CoreError, Op, Project, Rational, Tx};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::client::Client;
 use crate::output::{internal, unavailable};
+pub use crate::probed::Probed;
 use crate::{endpoint, paths};
 
 pub const SNAPSHOT_ENV: &str = "FIN_OFFLINE_SNAPSHOT";
@@ -52,52 +50,6 @@ pub enum TxLookup {
     /// Set aside in quarantine: `{txId, branch, reason, origin}`.
     SetAside(Value),
     Unknown,
-}
-
-/// What the server's probe reports about a file: its kind and that kind's `asset.add`
-/// fields (`fin-probe`'s `Probe`, less its size).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Probed {
-    /// Absolute path as the server resolved it.
-    #[serde(default)]
-    pub path: String,
-    pub kind: AssetKind,
-    #[serde(default)]
-    pub duration: Option<Rational>,
-    #[serde(default)]
-    pub video: Option<VideoInfo>,
-    #[serde(default)]
-    pub audio: Option<AudioInfo>,
-    #[serde(default)]
-    pub image: Option<ImageInfo>,
-    #[serde(default)]
-    pub lottie: Option<LottieInfo>,
-    #[serde(default)]
-    pub font: Option<FontFile>,
-    #[serde(default)]
-    pub lut: Option<LutInfo>,
-    pub fingerprint: String,
-}
-
-impl Probed {
-    /// The `asset.add` that registers the probed file as `id`.
-    pub fn into_asset_add(self, id: String) -> fin_core::AssetAdd {
-        fin_core::AssetAdd {
-            id,
-            kind: self.kind,
-            path: self.path,
-            fingerprint: self.fingerprint,
-            duration: self.duration,
-            video: self.video,
-            audio: self.audio,
-            image: self.image,
-            lottie: self.lottie,
-            font: self.font,
-            lut: self.lut,
-            bin: None,
-        }
-    }
 }
 
 /// What `fonts.plan` answers (plan 4C Decision 35): `font.pin` ops for the faces and scripts a
@@ -137,6 +89,11 @@ pub trait Backend {
     fn rebuild(&self) -> Result<(Value, bool), CoreError>;
     /// Probes a media file for `asset add`.
     fn probe(&self, path: &Path) -> Result<Probed, CoreError>;
+    /// Probes a video file as a `matte` asset for `asset add --matte` (`asset.probe {as:
+    /// matte}`, plan 6D Decision 22). Only the server probes mattes.
+    fn probe_matte(&self, _path: &Path) -> Result<Probed, CoreError> {
+        Err(offline_only("probe"))
+    }
     /// Creates a project folder; returns the server's description of it. `idem`: a retry
     /// with the same key returns the project that create made.
     fn create_project(
@@ -355,6 +312,29 @@ impl Online {
         crate::diag::note_project(&opened.project_id);
         Ok(self.project_id.get_or_init(|| opened.project_id).clone())
     }
+
+    /// `asset.probe` of `path`, `as` a kind (`matte`) when given.
+    fn probe_as(&self, path: &Path, as_kind: Option<&str>) -> Result<Probed, CoreError> {
+        let Some(text) = path.to_str() else {
+            return Err(
+                CoreError::new("ASSET_UNREADABLE", "media path is not valid UTF-8")
+                    .with_details(json!({ "path": path.to_string_lossy() }))
+                    .with_fix("rename the file to a UTF-8 name"),
+            );
+        };
+        // `asset.probe` answers without a path: the path is the one fin sent. Protocol 2: the
+        // probe is for this project (a principal with roots probes only inside its folder).
+        let project_id = self.project_ref()?;
+        let mut payload = json!({ "projectId": project_id, "path": text });
+        if let Some(kind) = as_kind {
+            payload["as"] = json!(kind);
+        }
+        let p: Probed = self.call_as("asset.probe", payload)?;
+        Ok(Probed {
+            path: text.to_string(),
+            ..p
+        })
+    }
 }
 
 impl Drop for Online {
@@ -448,24 +428,11 @@ impl Backend for Online {
     }
 
     fn probe(&self, path: &Path) -> Result<Probed, CoreError> {
-        let Some(text) = path.to_str() else {
-            return Err(
-                CoreError::new("ASSET_UNREADABLE", "media path is not valid UTF-8")
-                    .with_details(json!({ "path": path.to_string_lossy() }))
-                    .with_fix("rename the file to a UTF-8 name"),
-            );
-        };
-        // `asset.probe` answers without a path: the path is the one fin sent. Protocol 2: the
-        // probe is for this project (a principal with roots probes only inside its folder).
-        let project_id = self.project_ref()?;
-        let p: Probed = self.call_as(
-            "asset.probe",
-            json!({ "projectId": project_id, "path": text }),
-        )?;
-        Ok(Probed {
-            path: text.to_string(),
-            ..p
-        })
+        self.probe_as(path, None)
+    }
+
+    fn probe_matte(&self, path: &Path) -> Result<Probed, CoreError> {
+        self.probe_as(path, Some("matte"))
     }
 
     fn create_project(

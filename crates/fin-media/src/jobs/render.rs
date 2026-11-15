@@ -340,6 +340,34 @@ impl RenderRange {
         }
     }
 
+    /// The output frames that carry a plan sample (Decision 8), ascending and distinct: frame
+    /// `0`, then `⌊10k × rate⌋` for `k = 1, 2, …` while it is below `N − 1` (every 10 s of
+    /// output, exact), then `N − 1`. The one definition: the host's `prepare` (Task 7b) samples
+    /// these frames and the worker requires exactly them.
+    pub fn sample_frames(&self) -> Vec<u64> {
+        let last = self.frames.saturating_sub(1);
+        let mut out = vec![0];
+        // `rate` is positive (checked by `of`); 10k × num / den in i128 never overflows for
+        // any `u64` frame count reachable here.
+        let (num, den) = (i128::from(self.rate.num()), i128::from(self.rate.den()));
+        for k in 1i128.. {
+            let n = (10 * k * num).div_euclid(den);
+            match u64::try_from(n) {
+                Ok(n) if n < last => {
+                    // Below 0.1 fps two k may share a frame.
+                    if n > *out.last().expect("frame 0") {
+                        out.push(n);
+                    }
+                }
+                _ => break,
+            }
+        }
+        if last > 0 {
+            out.push(last);
+        }
+        out
+    }
+
     /// The report's `avOffsetSamples`: [`start_offset`](Self::start_offset) as a number,
     /// computed in `i128` (`|first·d − n·48000| / d`), so it never overflows.
     pub fn av_offset_samples(&self) -> f64 {

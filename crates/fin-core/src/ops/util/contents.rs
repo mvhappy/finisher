@@ -7,9 +7,9 @@ use serde_json::json;
 
 use crate::error::CoreError;
 use crate::ids::IdKind;
-use crate::model::{Project, Track};
+use crate::model::{Item, ParamValue, Project, Track};
 use crate::ops::Bindings;
-use crate::ops::item_insert::{check_body, resolve_body};
+use crate::ops::item_insert::{check_body, resolve_item_refs};
 use crate::ops::util::{OpDiff, check_track, check_transitions, normalize_item};
 use crate::time::Rational;
 use crate::tx::{ChangeKind, EntityKind};
@@ -86,12 +86,14 @@ pub(crate) fn check_returning(
     Ok(())
 }
 
-/// `track` as a restore brings it back: its id, its items' and its transitions' ids new (and
-/// literal), its item values canonical and their bodies valid on it (assets exist, kinds fit;
-/// `frame` is its timeline's), its items not overlapping and its transitions at cuts. Returns
-/// it with the references its items name resolved.
+/// `track` as a restore brings it back onto `timeline`: its id, its items' and its
+/// transitions' ids new (and literal), its item values canonical and their bodies valid on it
+/// (assets and nested timelines exist, kinds fit, nested items close no cycle through
+/// `timeline`; `frame` is its timeline's), its items not overlapping and its transitions at
+/// cuts. Returns it with the references its items name resolved.
 pub(crate) fn returning_track(
     project: &Project,
+    timeline: &str,
     track: &Track,
     frame: Rational,
     bindings: &Bindings,
@@ -120,12 +122,23 @@ pub(crate) fn returning_track(
         )?;
         normalize_item(item)?;
         super::keys::check_key_lists(&item.common.keyframes, [], !bindings.policy())?;
-        resolve_body(&mut item.body, bindings)?;
+        resolve_item_refs(item, bindings)?;
     }
     for item in &track.items {
-        check_body(project, &track, &item.body, item.duration, frame, bindings)?;
+        check_body(
+            project,
+            timeline,
+            &track,
+            &item.body,
+            item.duration,
+            frame,
+            bindings,
+        )?;
         let kinds = item.common.effects.iter().map(|e| e.kind.as_str());
         super::check_effect_domains(&track, item, kinds, bindings)?;
+        if item.common.mask.is_some() {
+            super::check_mask_domain(&track, &item.id, bindings)?;
+        }
     }
     for t in &track.transitions {
         check_returning(project, &t.id, IdKind::Transition, bindings, seen)?;
@@ -144,5 +157,28 @@ pub(crate) fn put_back_track(f: &mut crate::rebase::Footprint, track: &Track) {
     }
     for t in &track.transitions {
         f.puts_back(&t.id);
+    }
+}
+
+/// Declares every entity `item` names as used, once: what its body names (the asset it shows,
+/// a nested timeline, a caption style, its slots' assets), its effects' and keyframes' asset
+/// values and its mask's matte (schema 7). That is [`Item::ids`] without the ids the item
+/// brings back itself (its own, its effects', its keyframes') and its link group. A restore of
+/// the item then meets an intervening removal of any of them (`REMOVED`): an `item.restore`,
+/// or an item of a `track.restore` or `timeline.restore`.
+pub(crate) fn use_item_refs(f: &mut crate::rebase::Footprint, item: &Item) {
+    let common = &item.common;
+    let effects = common.effects.iter().flat_map(|e| e.params.values());
+    let keys = common.keyframes.values().flatten().map(|k| &k.value);
+    let named = item
+        .body
+        .ids()
+        .into_iter()
+        .chain(effects.chain(keys).filter_map(ParamValue::asset))
+        .chain(common.mask.as_ref().map(|m| m.matte.as_str()));
+    for x in named {
+        if !f.uses.iter().any(|u| u == x) {
+            f.uses.push(x.to_string());
+        }
     }
 }

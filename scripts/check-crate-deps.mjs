@@ -17,6 +17,9 @@
 // - `fin-dataset-inputs` (the dataset builder's inputs; sp7 §12.1, §16.2) links no Finisher
 //   crate but `fin-core`: its readers reach the journal's files only, never `control.db` or
 //   any crate that opens it (`fin-node`, `fin-registry`, `fin-store`, …).
+// - `fin-graphics` and `fin-captions` are linked only by `fin-workers` and `fin-wasm`, `fin-thorvg-sys`
+//   only by `fin-graphics`; `fin-captions` links only `fin-core` and `fin-text`; `fin-node` links
+//   neither crate and `fin-probe` never `resvg` or `tiny-skia` (6D Task 1).
 // - the plugin SDK (`fin-plugin-sdk`, sp8b Task 1) links only `fin-core`, `fin-jobs`,
 //   `fin-plugin-api` and `fin-shm` of the workspace, and never wgpu: a plugin built on it carries
 //   nothing of the server (`fin-node`, `fin-registry`) or the media engine (`fin-codecs`);
@@ -32,15 +35,18 @@ export const MEDIA = ["fin-media", "fin-container", "fin-codecs", "fin-composito
 export const PLUGIN_TOOLING = ["fin-plugin-sdk", "fin-plugin-test"];
 export const RULES = [
   { from: "fin", forbid: MEDIA, why: "fin links no media crate" },
-  { from: "fin-node", forbid: ["fin-codecs", "fin-compositor", "fin-graphics", "wgpu"], why: "fin-node never links codecs, the compositor or wgpu" },
+  { from: "fin-node", forbid: ["fin-codecs", "fin-compositor", "fin-graphics", "fin-captions", "wgpu"], why: "fin-node never links codecs, the compositor or wgpu" },
   { from: "fin", forbid: PLUGIN_TOOLING, why: "fin links neither the plugin SDK nor its harness" },
   { from: "fin-node", forbid: PLUGIN_TOOLING, why: "fin-node links neither the plugin SDK nor its harness" },
   { from: "fin-plugin-sdk", forbid: ["wgpu"], why: "a plugin built on the SDK carries no GPU stack" },
+  // 6D Decision 13: the probe's SVG sanitiser parses with usvg; rasterising is the worker's.
+  { from: "fin-probe", forbid: ["resvg", "tiny-skia"], why: "fin-probe may parse SVG but never rasterises it" },
 ];
 /** Members whose closure may hold no other workspace member than the listed ones. */
 export const CONFINED = [
   { crate: "fin-dataset-inputs", may: ["fin-core"], why: "the dataset builder reads the journal's files only, never control.db" },
   { crate: "fin-audio", may: ["fin-core", "fin-media"], why: "the audio crate is pure: it links fin-core and fin-media only" },
+  { crate: "fin-captions", may: ["fin-core", "fin-text"], why: "the caption raster is pure: it links fin-core and fin-text only" },
   { crate: "fin-plugin-sdk", may: ["fin-core", "fin-jobs", "fin-plugin-api", "fin-shm"], why: "a plugin built on the SDK carries nothing of the server or the media engine" },
 ];
 /** Crates only the listed members may link. */
@@ -52,6 +58,12 @@ export const ONLY = [
   // Transitive: `fin-codecs` hands out decoded audio at its native rate and layout, and the
   // worker converts it (6C Global Constraints).
   { crate: "fin-audio", by: ["fin-workers", "fin-wasm"] },
+  // 6D: the layer rasters (images, SVG, Lottie, captions) are made by the worker (and fin-wasm
+  // for `image` and `svg`); thorvg only through fin-graphics.
+  { crate: "fin-graphics", by: ["fin-workers", "fin-wasm"] },
+  { crate: "fin-captions", by: ["fin-workers", "fin-wasm"] },
+  // Transitive, like fin-svt-sys: fin-workers and fin-wasm reach it through fin-graphics.
+  { crate: "fin-thorvg-sys", by: ["fin-graphics", "fin-workers", "fin-wasm"] },
   { crate: "fin-opus-sys", by: ["fin-codecs", "fin-workers"] },
   { crate: "fin-aacenc-sys", by: ["fin-codecs", "fin-workers"] },
 ];

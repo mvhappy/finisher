@@ -96,6 +96,23 @@ impl Probe {
             size: 0,
         }
     }
+
+    /// This probe of the file at `path` as a `matte` asset (`asset.probe {as: matte}`, plan 6D
+    /// Decision 22): a video file (any codec; its first video track) becomes kind `matte` with
+    /// its `video` and `duration`, its audio ignored. Anything without a video stream is
+    /// `UNSUPPORTED_CONTAINER` (`details.reason` "a matte is a video file").
+    pub fn matte(self, path: &Path) -> Result<Probe, CoreError> {
+        if !matches!(self.kind, AssetKind::Media | AssetKind::Matte) || self.video.is_none() {
+            let mut e = unsupported(path, "a matte is a video file");
+            e.fix = Some("use a video file whose luma is the matte (MP4, MOV, WebM or MKV)".into());
+            return Err(e);
+        }
+        Ok(Probe {
+            kind: AssetKind::Matte,
+            audio: None,
+            ..self
+        })
+    }
 }
 
 /// Files read whole (SVG, `.cube`, fonts) are refused above this.

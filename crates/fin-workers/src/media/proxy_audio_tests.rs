@@ -226,6 +226,7 @@ fn muxed_beside_the_frames_by_time_also_after_a_restart() {
             key_every_frames: 7,
             closed: true,
             intra_only: false,
+            b_frames: false,
         },
         rc: RateControl::Crf(30),
         purpose: EncodePurpose::Proxy,

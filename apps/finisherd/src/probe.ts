@@ -1,6 +1,6 @@
 // `asset.probe`'s probe (review of Task 5, M2; the dangling-symlink finding after it).
 import type { FinError, Principal, Probe } from "@finisher/contracts";
-import { libraryProbeFile, probe, probeBeneath } from "@finisher/fin-node";
+import { libraryProbeFile, probe, probeAsMatte, probeBeneath } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { pathNotAllowed } from "./chain/fixes.ts";
 import { type ChainProjects, inside, libraryReach, rootsOf } from "./chain/resolve.ts";
@@ -16,13 +16,23 @@ const TAG = "asset.probe";
  * cannot do this: a dangling symlink canonicalises to itself, and a symlink can be swapped in
  * after any check; either way the open refuses, `PATH_NOT_ALLOWED`, and nothing of the target
  * is read.
+ *
+ * `as: "matte"` (6D Decision 22): the probe of a video file as a `matte` asset (fin-probe's
+ * `Probe::matte`: its video stream, audio ignored; a file with no video is
+ * `UNSUPPORTED_CONTAINER`).
  */
 export function probeFor(
   principal: Principal | undefined,
   deps: ChainProjects,
   projectId: string | undefined,
   path: string,
+  as?: "matte",
 ): Effect.Effect<Probe, FinError> {
+  const probed = probeFile(principal, deps, projectId, path);
+  return as === "matte" ? Effect.flatMap(probed, (p) => attemptJson<Probe>(async () => probeAsMatte(JSON.stringify(p), path))) : probed;
+}
+
+function probeFile(principal: Principal | undefined, deps: ChainProjects, projectId: string | undefined, path: string): Effect.Effect<Probe, FinError> {
   return Effect.gen(function* () {
     // 5D Decision 47: a catalogued library file is read through the opener with its row, for
     // every principal that reaches its library; `probe(path)` never opens a library file.

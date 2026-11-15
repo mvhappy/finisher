@@ -10,6 +10,8 @@ repository.workspace = true
 test-measurer = []
 
 [dependencies]
+# The caption animation curves (plan 6D Decision 19): `libm::sin`, the same on every platform.
+libm = { workspace = true }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
