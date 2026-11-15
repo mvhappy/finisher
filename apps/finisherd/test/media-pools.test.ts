@@ -9,7 +9,7 @@ import { resolveMemoryRule } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import { defaultPools } from "../src/jobs/pools.ts";
-import { REPROBE_AFTER_MS, hwencSize, mediaCapabilities, provisional } from "../src/media/caps.ts";
+import { REPROBE_AFTER_MS, accept, hwencSize, mediaCapabilities, provisional } from "../src/media/caps.ts";
 import { BATCH_MEMORY, BATCH_MEMORY_LARGE, mediaBatchMemory } from "../src/media/memory.ts";
 import { closeTestEngines, testEngine } from "./support/jobs.ts";
 
@@ -97,7 +97,14 @@ describe("a provisional answer (an encoder's test clip hung)", () => {
       definePool: (name: string, size: number) => pools.define(name, size),
     };
     const timers: Array<{ ms: number; run: () => void }> = [];
-    const schedule = (run: () => void, ms: number) => void timers.push({ ms, run });
+    const schedule = (run: () => void, ms: number) => {
+      const t = { ms, run };
+      timers.push(t);
+      return () => {
+        const i = timers.indexOf(t);
+        if (i >= 0) timers.splice(i, 1);
+      };
+    };
     const next = async () => {
       const t = timers.shift();
       expect(t, "a re-probe was scheduled").toBeDefined();
@@ -169,6 +176,102 @@ describe("a provisional answer (an encoder's test clip hung)", () => {
     expect(await s.next()).toBe(REPROBE_AFTER_MS[0]);
     expect(caps.current()).toBe(good);
     expect(provisional({ ...wire, provisional: false })).toBe(false);
+  });
+
+  test("dispose cancels the pending re-probe (server shutdown)", async () => {
+    const s = scripted([starved, good]);
+    const caps = mediaCapabilities({ engine: s.engine, schedule: s.schedule });
+    await Effect.runPromise(caps(OWNER));
+    expect(s.timers).toHaveLength(1);
+    caps.dispose();
+    expect(s.timers).toHaveLength(0);
+    expect(s.asked()).toBe(1);
+    // The default timer is cleared too (a real one, never run).
+    const real = mediaCapabilities({ engine: scripted([starved]).engine });
+    await Effect.runPromise(real(OWNER));
+    real.dispose();
+  });
+});
+
+// Review round 2, finding 2: one probe in flight and one re-probe chain per server run, and an
+// answer never replaced by an older or provisional one once a final one is kept.
+describe("concurrent asks", () => {
+  const hung = { backend: "videotoolbox", class: "os", codec: "h264", reason: "hung", code: "ENCODER_HUNG" };
+  const starved = { codecs: [], audio: [], encoders: [], excluded: [hung], provisional: true, gpu: null, worker: {} };
+  const good = { codecs: [], audio: [], encoders: [encoder("videotoolbox", true, 4)], gpu: null, worker: {} };
+
+  /** An engine whose jobs answer when the test says (`answer(i, result)`), each job its own. */
+  function gated() {
+    const pools = defaultPools(8);
+    const gates: Array<(r: unknown) => void> = [];
+    const owners: string[] = [];
+    let resized = 0;
+    const engine = {
+      submit: (owner: { id: string }) => {
+        owners.push(owner.id);
+        return Effect.succeed({ id: `j${owners.length - 1}` } as JobView);
+      },
+      wait: ([id]: ReadonlyArray<string>) =>
+        Effect.promise(() => new Promise<unknown>((r) => (gates[Number(id!.slice(1))] = r))).pipe(Effect.map((result) => [{ id, state: "succeeded", result } as unknown as JobView])),
+      definePool: (name: string, size: number) => {
+        resized++;
+        pools.define(name, size);
+      },
+    };
+    const timers: Array<{ ms: number; run: () => void }> = [];
+    const schedule = (run: () => void, ms: number) => {
+      timers.push({ ms, run });
+      return () => undefined;
+    };
+    const tick = () => new Promise((r) => setTimeout(r, 0));
+    return { engine, pools, gates, owners, timers, schedule, tick, resized: () => resized };
+  }
+
+  test("callers of different owners share one probe, and its answer is applied once", async () => {
+    const g = gated();
+    let answered = 0;
+    const caps = mediaCapabilities({ engine: g.engine, schedule: g.schedule, onAnswer: () => answered++ });
+    const asks = [caps(OWNER), caps({ kind: "person", id: "p2" }), caps({ kind: "system", id: "s" } as never)].map((e) => Effect.runPromise(e));
+    await g.tick();
+    expect(g.owners).toEqual(["p1"]);
+    g.gates[0]!(starved);
+    const answers = await Promise.all(asks);
+    expect(answers.every((a) => (a as unknown) === starved)).toBe(true);
+    // One answer: `onAnswer` once, one re-probe chain (one timer), `hwenc` left at its default.
+    expect(answered).toBe(1);
+    expect(g.timers).toHaveLength(1);
+    expect(g.resized()).toBe(0);
+  });
+
+  test("a provisional answer never replaces a final one, and the chain stops at the final one", async () => {
+    const g = gated();
+    const caps = mediaCapabilities({ engine: g.engine, schedule: g.schedule });
+    const first = Effect.runPromise(caps(OWNER));
+    await g.tick();
+    g.gates[0]!(starved);
+    await first;
+    // The re-probe answers final; nothing more is scheduled, and later asks answer it.
+    g.timers.shift()!.run();
+    await g.tick();
+    expect(g.owners).toHaveLength(2);
+    g.gates[1]!(good);
+    await g.tick();
+    expect(caps.current()).toBe(good);
+    expect(g.pools.size("hwenc")).toBe(4);
+    expect(g.timers).toHaveLength(0);
+    // Asking again answers the final answer without a job.
+    expect(await Effect.runPromise(caps(OWNER))).toBe(good);
+    expect(g.owners).toHaveLength(2);
+  });
+
+  test("a re-probe that answers after a newer one is not applied", () => {
+    // `accept` is the cache's rule (probes are numbered as they start): a final answer is never
+    // replaced, nor a newer one by an older.
+    expect(accept({ seq: 2, final: true }, 3)).toBe(false);
+    expect(accept({ seq: 2, final: false }, 1)).toBe(false);
+    expect(accept({ seq: 2, final: false }, 2)).toBe(false);
+    expect(accept({ seq: 2, final: false }, 3)).toBe(true);
+    expect(accept(undefined, 1)).toBe(true);
   });
 });
 

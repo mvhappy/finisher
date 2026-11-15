@@ -218,6 +218,8 @@ export const serve = ({
       libraryHold = (paths) => library.use(librariesHolding(library.registry, paths));
       libraryRoots = () => library.registry.list().map((l) => l.root);
       const mediaProxy = media.start(engine, library, projects);
+      // The capability cache's pending re-probe of a provisional answer ends with the server.
+      yield* Effect.addFinalizer(() => Effect.sync(() => mediaProxy.capabilities.dispose()));
 
       const audit = Context.get(control, AuditTag);
       // Windows: the native pipe listener (Task 11); a client of another user is refused

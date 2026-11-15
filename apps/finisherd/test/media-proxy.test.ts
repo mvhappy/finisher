@@ -372,7 +372,7 @@ describe("the job and the RPCs", () => {
     // The live report with H.264's encoders left out (VideoToolbox's test clip hung, say).
     const r = report as { encoders: Array<{ codec: string }> };
     const starved = { ...r, encoders: r.encoders.filter((e) => e.codec !== "h264"), excluded: [{ backend: "videotoolbox", class: "os", codec: "h264", reason: "hung", code: "ENCODER_HUNG" }] };
-    const capabilities = Object.assign(() => Effect.succeed(starved as never), { current: () => starved as never });
+    const capabilities = Object.assign(() => Effect.succeed(starved as never), { current: () => starved as never, dispose: () => undefined });
     const proxies = makeProxyService({ registry, engine: t.engine, capabilities, cache: () => cache });
     const e = await fail(proxies.request(OWNER, { projectId: pid, asset: "a1", codec: "h264" }));
     expect(e).toMatchObject({ code: "CODEC_UNAVAILABLE", details: { codec: "h264", direction: "encode" } });
