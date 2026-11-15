@@ -437,7 +437,7 @@ fn vbr_1080p() -> &'static (Vec<u8>, Vec<EncodedPacket>) {
 }
 
 #[test]
-fn svt_vbr_hits_target_within_15_percent() {
+fn svt_vbr_within_target_bounds() {
     let (file, packets) = vbr_1080p();
     assert_eq!(
         packets.len(),
@@ -462,12 +462,16 @@ fn svt_vbr_hits_target_within_15_percent() {
         (bps / VBR_BPS as f64 - 1.0) * 100.0
     );
     // Over by at most 15 % (the plan's bound). Under by at most 30 %, not 15 %: SVT-AV1
-    // v4.3.0's one-pass VBR spends less than the target on content its lookahead rates as
-    // costlier than it codes. Measured on this content at `lp 8` (not byte-reproducible):
+    // v4.3.0's one-pass VBR corrects overshoot only. After a GOP that undershot it scales the
+    // next GOP's worst quality by `max(rc_factor_min, (100 − rate_error) / 100)`, and for
+    // one-pass VBR `rc_factor_min` is `RC_FACTOR_MIN_1P_VBR = 1`
+    // (`third_party/svt-av1/Source/Lib/Codec/pass2_strategy.c`), so an undershoot is never
+    // made up; only `gop-constraint-rc` (0.5) and multi-pass (0.75) correct it. Measured on this content at `lp 8` (not byte-reproducible):
     // −21.5 % and −24.4 % in two runs, the GOPs rising 3.8 → 4.9 Mb/s; −32 % with fine
     // texture moving against the coarse one, −57 % with grain. No `undershoot-pct`,
     // `minsection-pct`, `lookahead`, `recode-loop`, `tune` or `aq-mode` setting moved it by
-    // more than 4 points. A template's bitrate is a ceiling an export stays under.
+    // more than 4 points (`undershoot-pct=0` is the best, about −17 %). Two-pass VBR would fix it
+    // (a shim change, the plan's follow-up).
     let off = bps / VBR_BPS as f64 - 1.0;
     assert!(
         (-0.30..=0.15).contains(&off),
