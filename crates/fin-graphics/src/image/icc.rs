@@ -1,12 +1,15 @@
 //! ICC profiles classified, never interpreted (6D Decision 12): a matrix/TRC RGB display profile
 //! whose `rXYZ`/`gXYZ`/`bXYZ` colorants are within [`TOLERANCE`] of sRGB's (D50-adapted, as the
 //! ICC profile connection space carries them) is sRGB; of Display P3's, Display P3. Its media
-//! white (`wtpt`) must be D50 (v4) or D65 (some v2 profiles), and each channel's curve
-//! (`rTRC`/`gTRC`/`bTRC`) a display curve (a table, or a gamma or parametric curve between 1.5
-//! and 3), not linear. A grey profile is grey: sRGB. Anything else (other primaries, LUT-based
-//! profiles without colorants, a linear or missing curve, a profile that does not parse) is
-//! refused with its reason, and the caller draws the image as sRGB with
-//! `COLOUR_PROFILE_UNSUPPORTED`.
+//! white (`wtpt`) must be D50 (v4) or D65 (some v2 profiles), its profile connection space XYZ,
+//! and each channel's curve (`rTRC`/`gTRC`/`bTRC`) a display curve, not linear: a gamma or
+//! parametric curve with gamma between 1.5 and 3, or a table whose value halfway (linearly
+//! interpolated) is that of such a gamma. A grey profile is grey: sRGB. Anything else (other
+//! primaries, a Lab connection space, a linear or missing curve, a profile that does not
+//! parse) is refused with its reason, and the caller draws the image as sRGB with
+//! `COLOUR_PROFILE_UNSUPPORTED`. LUT-only profiles (v4 `A2B0`/`B2A0` without colorants, such as
+//! the ICC's own sRGB v4 profile) are refused `noColorants`: drawn as sRGB, as they would be
+//! anyway, but with the warning.
 
 use super::ImageColour;
 
@@ -122,7 +125,22 @@ fn trc(p: &[u8], sig: &[u8; 4]) -> Result<(), &'static str> {
             Some(1) => d
                 .get(12..14)
                 .is_some_and(|g| display(f64::from(u16::from_be_bytes([g[0], g[1]])) / 256.0)),
-            Some(_) => true,
+            Some(n) => {
+                // The table's value at input ½, as the gamma `ln y / ln ½`.
+                let entry = |i: usize| {
+                    d.get(12 + 2 * i..14 + 2 * i)
+                        .map(|v| f64::from(u16::from_be_bytes([v[0], v[1]])) / 65_535.0)
+                };
+                let mid = f64::from(n - 1) / 2.0;
+                let (i, f) = (mid.floor() as usize, mid.fract());
+                match (entry(i), entry(i + usize::from(f > 0.0))) {
+                    (Some(a), Some(b)) => {
+                        let y = a + (b - a) * f;
+                        y > 0.0 && y < 1.0 && display(y.ln() / 0.5f64.ln())
+                    }
+                    _ => false,
+                }
+            }
         },
         Some(b"para") => s15_at(d, 12).is_some_and(display),
         _ => false,
@@ -144,6 +162,9 @@ pub fn classify(profile: &[u8]) -> Result<ImageColour, &'static str> {
         return Err("truncated");
     }
     let p = &profile[..size];
+    if &p[20..24] != b"XYZ " {
+        return Err("pcs");
+    }
     match &p[16..20] {
         b"GRAY" => return Ok(ImageColour::Srgb),
         b"RGB " => {}

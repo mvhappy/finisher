@@ -13,9 +13,13 @@
 //!   the compositors' ingest), anything else is sRGB with the warning
 //!   `COLOUR_PROFILE_UNSUPPORTED {reason}`. A PNG `sRGB` chunk is sRGB.
 //! - **Limits** are checked from the header, before any pixel is decoded ([`ImageLimits`]):
-//!   `MEDIA_LIMIT {limit: imagePixels}`.
+//!   `MEDIA_LIMIT {limit: imagePixels}`. `max_bytes` bounds the decode's working set, not
+//!   only the picture (see [`ImageLimits::max_bytes`]).
 //! - **Errors:** a file that is none of the three is `UNSUPPORTED_CONTAINER`; a broken one
-//!   `MEDIA_CORRUPT {format, reason}` (`truncated` when it ends early, else `format`).
+//!   `MEDIA_CORRUPT {format, reason}` (`truncated` when it ends early, else `format`). A JPEG
+//!   must reach its `EOI` marker, and its scans must carry at least a bit for each 8×8 block
+//!   its header claims, both checked before decoding (the decoder, strict, would otherwise fill
+//!   a cut file's last rows of blocks); a WebP is `truncated` when a chunk runs past its end.
 //!
 //! PNG and WebP decoding is scalar integer code (cross-architecture T0); JPEG goes through
 //! `zune-jpeg`'s SIMD IDCT, so JPEG rasters are hashed per architecture only (Decision 25).
@@ -23,6 +27,7 @@
 mod decode;
 pub mod exif;
 pub mod icc;
+mod layout;
 #[cfg(feature = "testing")]
 pub mod testing;
 
@@ -35,7 +40,24 @@ pub struct ImageLimits {
     /// Decoded pixels (width × height): at most 64 Mpx, and at most the probe's
     /// `MAX_DIMENSION²` (which [`decode`] applies whatever this says).
     pub max_pixels: u64,
-    /// Decoded bytes (the RGBA8 picture, and the decoder's own output buffer): at most 256 MiB.
+    /// The decode's working set, in bytes, at most 256 MiB by default: the most it holds at
+    /// once, counted from the header for each format (`P` = width × height):
+    ///
+    /// - **PNG:** one buffer, the decoder's output expanded to RGBA8 in place: the larger of
+    ///   `4P` and the output (`8P` for 16-bit RGBA).
+    /// - **JPEG:** the RGBA8 picture `4P`, a row of blocks per component twice over, and, for
+    ///   progressive JPEGs (or a first scan without every component), every component's i16
+    ///   coefficients (`2 × 64` bytes a block: `6P` at 4:4:4).
+    /// - **WebP:** the picture `4P` (RGB output expanded in place), plus `4P` for lossless
+    ///   without alpha, the Y/U/V planes (`1.5P`, macroblock-padded) for lossy, `6P` for a
+    ///   separate alpha plane, and, for an animation, a `4P` canvas and the first frame's own
+    ///   buffer.
+    /// - **EXIF orientations 2 to 8** turn the picture into a new `4P` buffer while the old one
+    ///   is alive: the working set is at least the picture buffer plus `4P`.
+    ///
+    /// Not counted: what does not grow with the picture (Huffman and filter tables, metadata,
+    /// row buffers of a PNG) and the decoders' copies of compressed data, which the file size
+    /// bounds.
     pub max_bytes: u64,
 }
 
@@ -77,7 +99,7 @@ pub fn decode(bytes: &[u8], limits: &ImageLimits) -> Result<DecodedImage, CoreEr
     let raw = decode::raw(bytes, limits)?;
     let mut rgba = raw.rgba;
     premultiply(&mut rgba);
-    let orientation = raw.exif.as_deref().map_or(1, exif::orientation);
+    let orientation = raw.orientation;
     let (width, height, rgba) = exif::apply(orientation, raw.width, raw.height, rgba);
     let mut warnings = Vec::new();
     let colour = match raw.icc.as_deref().map(icc::classify) {
@@ -123,19 +145,29 @@ pub fn reduce16(v: u16) -> u8 {
     ((u32::from(v) * 255 + 32_767) / 65_535) as u8
 }
 
-/// `MEDIA_LIMIT {limit: imagePixels}` unless a `width × height` picture, and a decoder buffer of
-/// `buffer` bytes (`None`: too large to count), fit `limits` and `MAX_IMAGE_DIMENSION²`.
+/// `MEDIA_LIMIT {limit: imagePixels}` unless a `width × height` picture fits `limits` and
+/// `MAX_IMAGE_DIMENSION²`, and so does its working set ([`ImageLimits::max_bytes`]): `decoding`
+/// bytes while decoding (the picture buffer included), and the `picture` buffer plus a new
+/// RGBA8 one when `orientation` turns it (`None`: too large to count).
 pub(crate) fn check_limits(
     width: u32,
     height: u32,
-    buffer: Option<usize>,
+    decoding: Option<u64>,
+    picture: Option<u64>,
+    orientation: u8,
     limits: &ImageLimits,
 ) -> Result<(), CoreError> {
     let side = u64::from(MAX_IMAGE_DIMENSION);
     let max_pixels = limits.max_pixels.min(side * side);
     let pixels = u64::from(width) * u64::from(height);
-    let bytes = (pixels * 4).max(buffer.map_or(u64::MAX, |b| b as u64));
-    if pixels <= max_pixels && bytes <= limits.max_bytes {
+    let turned = match (orientation, picture) {
+        (1, _) => Some(0),
+        (_, Some(p)) => p.checked_add(pixels.saturating_mul(4)),
+        (_, None) => None,
+    };
+    let bytes = decoding.zip(turned).map(|(d, t)| d.max(t));
+    let fits = bytes.is_some_and(|b| b <= limits.max_bytes && usize::try_from(b).is_ok());
+    if pixels <= max_pixels && fits {
         return Ok(());
     }
     Err(CoreError::new(
