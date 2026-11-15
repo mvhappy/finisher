@@ -77,6 +77,11 @@ export interface HookFailure {
   readonly stderr?: string;
   /** Its process had started (`HookStats.runs` counts it). */
   readonly started?: true;
+  /**
+   * A plugin handler that did not run because its plugin is enabled but not active: on a
+   * blocking event it blocks with this state as its reason (`plugin-closed.ts`), never passes.
+   */
+  readonly closed?: "crashLoop" | "revoked" | "unreadable";
 }
 
 /**

@@ -1,11 +1,14 @@
 //! Where one clip layer lands in the output (spec §5.1), shared by both compositors so they take
 //! the same samples: the cropped quad, the inverse matrix, the explicit sampling level, the
-//! pixels it may touch and the transition weight. All `f64` (`f32` for the weight), computed
-//! once per layer in Rust; the GPU path only converts them to `f32` uniforms.
+//! pixels it may touch and the transition weight ([`weight`], [`ease`]). All `f64` (`f32` for
+//! the weight), computed once per layer in Rust; the GPU path only converts them to `f32`
+//! uniforms.
 
-use fin_core::eval::Layer;
-use fin_core::{Curve, Rational, Resolution};
-use fin_media::{Rotation, Size, display_size};
+#[cfg(test)]
+use fin_core::TransitionKind;
+use fin_core::eval::{Layer, Role, TransitionState};
+use fin_core::{Curve, Resolution};
+use fin_media::{Rotation, Size};
 
 use crate::geometry::{base_box, crop_quad, invert, layer_matrix};
 use crate::mips::mip_level;
@@ -22,6 +25,9 @@ pub struct Placement {
     /// The output pixels the layer may touch, `[x0, y0, x1, y1)`, clipped to the output (empty
     /// when the layer is off-frame): the quad's bounds widened by one pixel.
     pub bounds: [i64; 4],
+    /// Coded-normalised source coordinates to frame (timeline) pixels: the layer matrix before
+    /// the output scale ([`axis_scale`]).
+    pub frame_matrix: [f64; 9],
 }
 
 /// Frame (plan resolution) to output pixels.
@@ -36,18 +42,18 @@ fn scale_to(out: Size, frame: Resolution, m: &mut [f64; 9]) {
     }
 }
 
-/// The placement of clip layer `l` whose source is `coded` pixels with display `rotation` and
-/// `pixel_aspect`; `None` when the crop leaves nothing or the matrix is singular.
+/// The placement of layer `l` whose picture is `coded` pixels shown at `display` size (for
+/// video `display_size(coded, rotation, pixel_aspect)`) with display `rotation`; `None` when
+/// the crop leaves nothing or the matrix is singular.
 pub fn place(
     l: &Layer,
     coded: Size,
+    display: Size,
     rotation: Rotation,
-    pixel_aspect: Rational,
     frame: Resolution,
     out: Size,
 ) -> Option<Placement> {
-    let display = display_size(coded, rotation, pixel_aspect);
-    let base = base_box(display, frame);
+    let base = base_box(display, frame, l.fit);
     let mut quad = crop_quad(&l.transform, base, frame, &l.crop)?;
     let (sx, sy) = (
         out.width as f64 / frame.width.max(1) as f64,
@@ -56,7 +62,8 @@ pub fn place(
     for p in &mut quad {
         *p = [p[0] * sx, p[1] * sy];
     }
-    let mut m = layer_matrix(&l.transform, base, frame, rotation);
+    let frame_matrix = layer_matrix(&l.transform, base, frame, rotation);
+    let mut m = frame_matrix;
     scale_to(out, frame, &mut m);
     let inverse = invert(&m)?;
     let level = mip_level(&m, coded);
@@ -81,7 +88,35 @@ pub fn place(
         inverse,
         level,
         bounds,
+        frame_matrix,
     })
+}
+
+/// Whether `l` lands nowhere whatever its picture: the crop leaves nothing, or the scale is 0
+/// (or not finite) on an axis, so the layer matrix is singular. When true, [`place`] is `None`
+/// for every picture; the walk asks for no LUT or matte for such a layer.
+pub fn never_placed(l: &Layer) -> bool {
+    let c = &l.crop;
+    let [sx, sy] = l.transform.scale;
+    1.0 - c.right <= c.left || 1.0 - c.bottom <= c.top || !(sx * sy).is_finite() || sx * sy == 0.0
+}
+
+/// Timeline pixels per processed pixel along the picture's two coded axes (6D Decision 5),
+/// for a layer placed by `p` whose picture is processed at `processed` texels (the ingested
+/// picture's mip level `⌊L⌋`, [`crate::stages::StageChain::processed_size`]). A length of `r`
+/// timeline pixels (`blur.radius`, `mask.choke`, `mask.feather`) is `r / s_x` processed pixels
+/// along x and `r / s_y` along y, so an effect looks the same at any output size and source
+/// resolution (anisotropic in source space under a non-uniform scale, round on screen).
+pub fn axis_scale(p: &Placement, processed: Size) -> [f64; 2] {
+    let m = &p.frame_matrix;
+    let (w, h) = (
+        processed.width.max(1) as f64,
+        processed.height.max(1) as f64,
+    );
+    [
+        (m[0] * m[0] + m[3] * m[3]).sqrt() / w,
+        (m[1] * m[1] + m[4] * m[4]).sqrt() / h,
+    ]
 }
 
 impl Placement {
@@ -91,11 +126,74 @@ impl Placement {
     }
 }
 
-/// A transition's incoming layer weight `curve(progress)`: linear, or equal power (`sqrt`).
-pub fn weight(curve: Curve, progress: f64) -> f32 {
-    let p = progress.clamp(0.0, 1.0);
-    (match curve {
+/// The video ease of a transition at progress `p` (owner decision 2026-11-15): `linear` is
+/// `p`; `equalPower` is smoothstep `3p² − 2p³` (true equal power, `√p`, is audio's only: on
+/// pixels it brightens the middle of the window). `p` is clamped to 0…1; `s(0) = 0`,
+/// `s(½) = ½` and `s(1) = 1` exactly, and `s` never decreases.
+pub fn ease(curve: Curve, p: f64) -> f64 {
+    let p = p.clamp(0.0, 1.0);
+    match curve {
         Curve::Linear => p,
-        Curve::EqualPower => p.sqrt(),
+        Curve::EqualPower => p * p * (3.0 - 2.0 * p),
+    }
+}
+
+/// A side's weight in its transition (spec §5.1 step 8; 6D Decisions 4 and 10, owner decision
+/// 2026-11-15): the incoming side `s(p)` ([`ease`]), the outgoing side `1 − s(p)`, so the two
+/// always sum to 1. The frame is `(1 − s)·A′ + s·B′` with both sides composited over the same
+/// backdrop ([`crate::transition`]).
+pub fn weight(t: &TransitionState) -> f32 {
+    let s = ease(t.curve, t.progress);
+    (match t.role {
+        Role::In => s,
+        Role::Out => 1.0 - s,
     }) as f32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(curve: Curve, progress: f64, role: Role) -> TransitionState {
+        TransitionState {
+            id: "tr1".into(),
+            kind: TransitionKind::Crossfade,
+            curve,
+            progress,
+            role,
+        }
+    }
+
+    /// The two sides sum to 1 under both curves; the ease is smoothstep, exact at 0, ½ and 1,
+    /// monotone; out-of-range progress is clamped.
+    #[test]
+    fn sides_sum_to_one_and_the_ease_is_smoothstep() {
+        let mut last = 0.0;
+        for k in 0..=200 {
+            let p = f64::from(k) / 200.0;
+            for c in [Curve::Linear, Curve::EqualPower] {
+                let (o, i) = (
+                    weight(&state(c, p, Role::Out)),
+                    weight(&state(c, p, Role::In)),
+                );
+                assert!(
+                    (f64::from(o) + f64::from(i) - 1.0).abs() < 1e-6,
+                    "{c:?} at {p}"
+                );
+            }
+            let s = ease(Curve::EqualPower, p);
+            assert!((s - (3.0 * p * p - 2.0 * p * p * p)).abs() < 1e-12);
+            assert!(s >= last, "monotone at {p}");
+            last = s;
+        }
+        for c in [Curve::Linear, Curve::EqualPower] {
+            assert_eq!(ease(c, 0.0), 0.0);
+            assert_eq!(ease(c, 0.5), 0.5);
+            assert_eq!(ease(c, 1.0), 1.0);
+            assert_eq!(ease(c, -1.0), 0.0);
+            assert_eq!(ease(c, 2.0), 1.0);
+        }
+        assert_eq!(weight(&state(Curve::Linear, 0.25, Role::Out)), 0.75);
+        assert_eq!(weight(&state(Curve::EqualPower, 0.25, Role::In)), 0.15625);
+    }
 }

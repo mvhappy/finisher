@@ -256,8 +256,12 @@ export const ProjectRefSuccess = Schema.Struct({
   rev: Schema.Number,
 });
 
-/** Protocol 2: the probe is for `projectId` (reach: in that project's folder for an agent or MCP principal; a device's allowed roots, 5B Decision 32). */
-export const AssetProbePayload = Schema.Struct({ projectId: Schema.String, path: Schema.String });
+/**
+ * Protocol 2: the probe is for `projectId` (reach: in that project's folder for an agent or MCP
+ * principal; a device's allowed roots, 5B Decision 32). `as: "matte"` (6D Decision 22) probes a
+ * video file as a `matte` asset (its video stream; audio ignored; no video is refused).
+ */
+export const AssetProbePayload = Schema.Struct({ projectId: Schema.String, path: Schema.String, as: Schema.optional(Schema.Literal("matte")) });
 /**
  * What `asset.probe` answers: fin-probe's `Probe` (generated, as its schema): the asset kind
  * its bytes show and that kind's fields, absent ones omitted; for MP4/MOV `media`, fin-media's

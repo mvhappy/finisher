@@ -13,7 +13,7 @@ const opaque = <A>() => Schema.Unknown as unknown as Schema.Codec<A>;
 
 export const AgentModeSchema = Schema.Literals(["plan", "draft", "auto"]);
 export const agentModeMatches: Same<typeof AgentModeSchema.Type, T.AgentMode> = true;
-export const AssetKindSchema = Schema.Literals(["media", "image", "svg", "lottieTemplate", "font", "lut"]);
+export const AssetKindSchema = Schema.Literals(["media", "image", "svg", "lottieTemplate", "font", "lut", "matte"]);
 export const assetKindMatches: Same<typeof AssetKindSchema.Type, T.AssetKind> = true;
 export const AudioCodecSchema = Schema.Union([Schema.Literals(["aac", "opus", "mp3", "flac", "alac", "pcm", "ac3", "eac3"]), Schema.Literal("vorbis"), Schema.Literal("other")], { mode: "oneOf" });
 export const audioCodecMatches: Same<typeof AudioCodecSchema.Type, T.AudioCodec> = true;

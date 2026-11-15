@@ -40,6 +40,8 @@ fin-compositor = { path = "../fin-compositor" }
 fin-container = { path = "../fin-container" }
 fin-core = { path = "../fin-core" }
 fin-fonts = { path = "../fin-fonts", default-features = false }
+# Image layers' pictures (6D Task 13): PNG, JPEG and WebP decoding.
+fin-graphics = { path = "../fin-graphics" }
 fin-media = { path = "../fin-media" }
 fin-shm = { path = "../fin-shm" }
 fin-text = { path = "../fin-text" }
@@ -86,6 +88,8 @@ windows-sys = { version = "0.61", features = [
 # CPU reference the GPU frames are compared with.
 fin-codecs = { path = "../fin-codecs", features = ["testing"] }
 fin-compositor = { path = "../fin-compositor", features = ["reference"] }
+# Image fixtures written in code (6D Task 13).
+fin-graphics = { path = "../fin-graphics", features = ["testing"] }
 # Test signals and their analysis for the proxy's audio (6C plan Task 20).
 fin-audio = { path = "../fin-audio", features = ["testing"] }
 fin-media = { path = "../fin-media", features = ["testing"] }

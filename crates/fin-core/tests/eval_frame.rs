@@ -298,6 +298,38 @@ fn nested_cycle_is_refused() {
     assert_eq!(frame(&p, "9")[0].item, "c1");
 }
 
+/// An adjustment layer is mixed by opacity alone, never blended (6D Decision 10): eval resets
+/// its `blend` to normal, as it resets its transform and crop, so a model `blend` on it cannot
+/// silently render as something it is not.
+#[test]
+fn adjustment_layer_blend_reset() {
+    let mut adj = Item::new("adj1", secs(0), secs(10), ItemBody::Adjustment {});
+    adj.common.blend = BlendMode::Multiply;
+    let mut img = Item::new(
+        "img1",
+        secs(0),
+        secs(10),
+        ItemBody::Image { asset: "a2".into() },
+    );
+    img.common.blend = BlendMode::Multiply;
+    let p = project_with(vec![timeline(
+        "tl1",
+        vec![
+            track("t1", TrackKind::Video, vec![img]),
+            track("t2", TrackKind::Video, vec![adj]),
+        ],
+    )]);
+    let layers = frame(&p, "1");
+    let blends: Vec<(ItemKind, BlendMode)> = layers.iter().map(|l| (l.kind, l.blend)).collect();
+    assert_eq!(
+        blends,
+        [
+            (ItemKind::Image, BlendMode::Multiply),
+            (ItemKind::Adjustment, BlendMode::Normal)
+        ]
+    );
+}
+
 #[test]
 fn adjustment_layer_has_effects_only() {
     let mut adj = Item::new("adj1", secs(0), secs(10), ItemBody::Adjustment {});
@@ -1033,4 +1065,108 @@ fn keyframes_with_near_max_denominators_evaluate() {
     )]);
     let o = one(&p, "1").opacity;
     assert!((o - 0.5).abs() < 1e-12, "{o}");
+}
+
+/// Plan 6D Task 8: `Layer.fit` is skipped when `contain`, so plans of items without a fit keep
+/// their bytes (and hashes); a cover or none item writes it.
+#[test]
+fn fit_absent_hash_unchanged() {
+    let mut cover = clip("c2", secs(0), secs(0), secs(4));
+    cover.common.fit = fin_core::Fit::Cover;
+    let mut none = clip("c3", secs(0), secs(0), secs(4));
+    none.common.fit = fin_core::Fit::None;
+    let p = project_with(vec![timeline(
+        "tl1",
+        vec![
+            track(
+                "t1",
+                TrackKind::Video,
+                vec![clip("c1", secs(0), secs(0), secs(4))],
+            ),
+            track("t2", TrackKind::Video, vec![cover]),
+            track("t3", TrackKind::Video, vec![none]),
+        ],
+    )]);
+    let plan = eval_frame(&p, "tl1", r("1"), None).unwrap();
+    let json = serde_json::to_value(&plan).unwrap();
+    let layers = json["layers"].as_array().unwrap();
+    assert!(layers[0].get("fit").is_none(), "{}", layers[0]);
+    assert_eq!(layers[1]["fit"], "cover");
+    assert_eq!(layers[2]["fit"], "none");
+    assert_eq!(plan.layers[0].fit, fin_core::Fit::Contain);
+    assert_eq!(plan.layers[1].fit, fin_core::Fit::Cover);
+    // A plan written before `fit` existed reads as contain.
+    let mut old = layers[0].clone();
+    old.as_object_mut().unwrap().remove("fit");
+    let l: Layer = serde_json::from_value(old).unwrap();
+    assert_eq!(l.fit, fin_core::Fit::Contain);
+}
+
+/// Plan 6D Task 8: an adjustment or caption layer has no picture to fit, so its plan's `fit`
+/// is reset to `contain` (left out of its bytes) as its transform and crop are; clips keep
+/// theirs.
+#[test]
+fn fit_reset_on_adjustment_and_caption_layers() {
+    let mut p = busy();
+    for tl in &mut p.timelines {
+        for t in &mut tl.tracks {
+            for i in &mut t.items {
+                i.common.fit = fin_core::Fit::Cover;
+            }
+        }
+    }
+    let plan = eval_frame(&p, "tl1", secs(4), None).unwrap();
+    let json = serde_json::to_value(&plan).unwrap();
+    let kinds: Vec<ItemKind> = plan.layers.iter().map(|l| l.kind).collect();
+    for kind in [ItemKind::Clip, ItemKind::Adjustment, ItemKind::Caption] {
+        assert!(kinds.contains(&kind), "{kinds:?}");
+    }
+    for (l, j) in plan.layers.iter().zip(json["layers"].as_array().unwrap()) {
+        if matches!(l.kind, ItemKind::Adjustment | ItemKind::Caption) {
+            assert_eq!(l.fit, fin_core::Fit::Contain, "{}", l.item);
+            assert!(j.get("fit").is_none(), "{j}");
+        } else if l.kind == ItemKind::Clip {
+            assert_eq!(l.fit, fin_core::Fit::Cover, "{}", l.item);
+        }
+    }
+}
+
+/// Plan 6D Task 4b (Decision 26): `Layer.frameBlend` is skipped at `none`, filled for clips
+/// only (a model `frameBlend` on another kind, which the registry never writes, stays out of
+/// the plan), and a plan without it reads as `none`.
+#[test]
+fn frame_blend_in_plan_for_clips_only() {
+    let mut blend = clip("c2", secs(0), secs(0), secs(4));
+    blend.common.frame_blend = fin_core::FrameBlend::Blend;
+    let mut img = Item::new(
+        "img1",
+        secs(0),
+        secs(4),
+        ItemBody::Image { asset: "a2".into() },
+    );
+    img.common.frame_blend = fin_core::FrameBlend::Blend;
+    let p = project_with(vec![timeline(
+        "tl1",
+        vec![
+            track(
+                "t1",
+                TrackKind::Video,
+                vec![clip("c1", secs(0), secs(0), secs(4))],
+            ),
+            track("t2", TrackKind::Video, vec![blend]),
+            track("t3", TrackKind::Video, vec![img]),
+        ],
+    )]);
+    let plan = eval_frame(&p, "tl1", r("1"), None).unwrap();
+    let json = serde_json::to_value(&plan).unwrap();
+    let layers = json["layers"].as_array().unwrap();
+    assert!(layers[0].get("frameBlend").is_none(), "{}", layers[0]);
+    assert_eq!(layers[1]["frameBlend"], "blend");
+    assert!(layers[2].get("frameBlend").is_none(), "{}", layers[2]);
+    assert_eq!(plan.layers[1].frame_blend, fin_core::FrameBlend::Blend);
+    assert_eq!(plan.layers[2].frame_blend, fin_core::FrameBlend::None);
+    let mut old = layers[1].clone();
+    old.as_object_mut().unwrap().remove("frameBlend");
+    let l: Layer = serde_json::from_value(old).unwrap();
+    assert_eq!(l.frame_blend, fin_core::FrameBlend::None);
 }

@@ -50,6 +50,7 @@ pub fn source_of<'a>(f: &'a DecodedFrame, video: &VideoTrackInfo) -> SourceFrame
         hdr: hdr_of(f, video),
         rotation: video.rotation,
         pixel_aspect: video.pixel_aspect,
+        display: None,
     }
 }
 

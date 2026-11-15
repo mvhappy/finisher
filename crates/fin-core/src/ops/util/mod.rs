@@ -18,6 +18,7 @@ mod limits;
 pub(crate) mod lists;
 mod lock;
 mod lookup;
+mod nesting;
 pub(crate) mod param_check;
 pub(crate) mod paths;
 mod prune;
@@ -35,8 +36,8 @@ pub(crate) use caption::{
 };
 pub(crate) use carve::{carve, check_carve};
 pub(crate) use check::{
-    check_effect_domains, check_frame, check_kind, check_source, check_speed, check_track,
-    check_tracks, invalid_range, kind_name, media_duration,
+    check_effect_domains, check_frame, check_kind, check_mask_domain, check_source, check_speed,
+    check_track, check_tracks, invalid_range, kind_name, media_duration,
 };
 pub(crate) use content::{move_start_edge, shift_content};
 pub(crate) use group::{group_items, members};
@@ -45,6 +46,7 @@ pub(crate) use lock::check_unlocked;
 pub(crate) use lookup::{
     TrackAt, asset, end, exists, find_item, find_transition, item_index, items, track_index, tracks,
 };
+pub(crate) use nesting::check_nesting;
 pub(crate) use prune::{check_transitions, prune, sort_transitions, touching};
 pub(crate) use ripple::{OpDiff, clip_containing, insert_inside, place, ripple};
 pub(crate) use touched::touched_tracks;

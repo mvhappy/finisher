@@ -60,7 +60,7 @@ pub(crate) fn apply(
     let tracks = src
         .tracks
         .iter()
-        .map(|t| returning_track(project, t, frame, bindings, &mut seen))
+        .map(|t| returning_track(project, &src.id, t, frame, bindings, &mut seen))
         .collect::<Result<Vec<_>, _>>()?;
     diff.record(EntityKind::Timeline, &src.id, ChangeKind::Added);
     for m in &src.markers {
@@ -82,7 +82,8 @@ pub(crate) fn apply(
     ])
 }
 
-/// Creates the timeline (what is on it comes from the diff), using the assets its items show.
+/// Creates the timeline (what is on it comes from the diff), using every asset its items name
+/// (`use_item_refs`).
 pub(crate) fn footprint(op: &Op, op_diff: &Diff) -> Footprint {
     let mut f = Footprint::on(None, op_diff);
     if let Op::TimelineRestore(r) = op {
@@ -97,11 +98,8 @@ pub(crate) fn footprint(op: &Op, op_diff: &Diff) -> Footprint {
         for t in &r.timeline.tracks {
             crate::ops::util::contents::put_back_track(&mut f, t);
         }
-        let items = r.timeline.tracks.iter().flat_map(|t| t.items.iter());
-        for a in items.filter_map(|i| i.asset()) {
-            if !f.uses.iter().any(|u| u == a) {
-                f.uses.push(a.to_string());
-            }
+        for i in r.timeline.tracks.iter().flat_map(|t| t.items.iter()) {
+            crate::ops::util::contents::use_item_refs(&mut f, i);
         }
     }
     f

@@ -38,6 +38,8 @@ const steps = [
   ["node", ["scripts/check-notices.mjs"]],
   ["node", ["scripts/check-runtime-libs.mjs"]],
   ["node", ["scripts/check-crate-deps.mjs"]],
+  // No zeno/std in the caption raster's closure, no unlisted SIMD feature in the layer rasters (6D Task 1).
+  ["node", ["scripts/check-media-features.mjs"]],
   ["node", ["scripts/check-clippy-config.mjs"]],
   // The library-reader gate (plan 5D Decision 21): the crates that handle library paths, with
   // `disallowed-methods` denied (the unlisted `allow`s are check-clippy-config's).
