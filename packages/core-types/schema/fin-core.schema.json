@@ -5350,6 +5350,27 @@
       ],
       "type": "object"
     },
+    "ExportFile": {
+      "additionalProperties": false,
+      "description": "Where the export was written (Decision 17): inside the project by its project-relative\npath, outside it by the file name only (never a path).",
+      "properties": {
+        "external": {
+          "type": "boolean"
+        },
+        "name": {
+          "description": "The file name, when `external`.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The project-relative path, when not `external`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "external"
+      ],
+      "type": "object"
+    },
     "ExportPage": {
       "description": "One page of `diagnostics.export`, oldest first. `next` is an opaque position: pass it as\nthe next request's `cursor`; absent on the last page. `redacted`: content fields (and the\nblob references inside them) were removed, as for a caller that is not a person (5A\nDecision 22); absent otherwise.",
       "properties": {
@@ -5368,6 +5389,159 @@
       },
       "required": [
         "lines"
+      ],
+      "type": "object"
+    },
+    "ExportReport": {
+      "description": "The export report (spec §9.3, Decision 20): the job's result, printed by `fin render`.",
+      "properties": {
+        "audio": {
+          "$ref": "#/$defs/ReportAudio"
+        },
+        "audioVersion": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "avOffsetSamples": {
+          "description": "`|sample_at(from) − from × 48000|`, at most 0.5.",
+          "format": "double",
+          "type": "number"
+        },
+        "blake3": {
+          "description": "BLAKE3 of the file, lowercase hex (the commit's idempotence check, Decision 16).",
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "digests": {
+          "$ref": "#/$defs/ReportDigests"
+        },
+        "duration": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Rational"
+            }
+          ],
+          "description": "The video's duration, `frames / rate`."
+        },
+        "fellBack": {
+          "items": {
+            "$ref": "#/$defs/FellBack"
+          },
+          "type": "array"
+        },
+        "file": {
+          "$ref": "#/$defs/ExportFile"
+        },
+        "frames": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "planSamples": {
+          "items": {
+            "$ref": "#/$defs/PlanSample"
+          },
+          "type": "array"
+        },
+        "purpose": {
+          "$ref": "#/$defs/RenderPurpose"
+        },
+        "range": {
+          "$ref": "#/$defs/ReportRange"
+        },
+        "rate": {
+          "$ref": "#/$defs/Rational"
+        },
+        "renderVersion": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "size": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Size"
+            }
+          ],
+          "description": "The encoded frame."
+        },
+        "template": {
+          "$ref": "#/$defs/TemplateRef"
+        },
+        "textEngine": {
+          "description": "The text measurer's fingerprint, when captions were measured.",
+          "type": "string"
+        },
+        "verify": {
+          "$ref": "#/$defs/ReportVerify"
+        },
+        "video": {
+          "$ref": "#/$defs/ReportVideo"
+        },
+        "warnings": {
+          "description": "`EXPORT_ASPECT_FIT`, `LOUDNESS_TARGET_UNREACHABLE`, `EXPORT_QUALITY_LOW`,\n`SOURCE_OUT_OF_RANGE`, …",
+          "items": {
+            "$ref": "#/$defs/CoreError"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "file",
+        "bytes",
+        "blake3",
+        "duration",
+        "frames",
+        "rate",
+        "size",
+        "range",
+        "template",
+        "purpose",
+        "video",
+        "audio",
+        "avOffsetSamples",
+        "fellBack",
+        "verify",
+        "digests",
+        "warnings",
+        "renderVersion",
+        "audioVersion",
+        "planSamples",
+        "rev",
+        "branch"
+      ],
+      "type": "object"
+    },
+    "FellBack": {
+      "description": "One `ENCODER_HUNG` fallback (Decision 5): the render restarted from frame 0 on `to`.",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "code"
       ],
       "type": "object"
     },
@@ -6261,6 +6435,24 @@
         "t",
         "resolution",
         "layers"
+      ],
+      "type": "object"
+    },
+    "FrameQuality": {
+      "description": "A decoded frame against the one sent to the encoder.",
+      "properties": {
+        "psnr": {
+          "description": "dB; absent when infinite (the frames are identical).",
+          "format": "double",
+          "type": "number"
+        },
+        "ssim": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "ssim"
       ],
       "type": "object"
     },
@@ -11499,6 +11691,35 @@
         "height",
         "rate",
         "duration"
+      ],
+      "type": "object"
+    },
+    "LoudnessMeasured": {
+      "description": "A loudness measurement (`fin_audio::loudness::Measured`); levels that are minus infinity\n(silence) are absent, never NaN.",
+      "properties": {
+        "integrated": {
+          "description": "Integrated loudness, LUFS.",
+          "format": "double",
+          "type": "number"
+        },
+        "range": {
+          "description": "Loudness range, LU.",
+          "format": "double",
+          "type": "number"
+        },
+        "samplePeak": {
+          "description": "dBFS.",
+          "format": "double",
+          "type": "number"
+        },
+        "truePeak": {
+          "description": "dBTP.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "range"
       ],
       "type": "object"
     },
@@ -17674,6 +17895,85 @@
       ],
       "type": "object"
     },
+    "RenderParams": {
+      "additionalProperties": false,
+      "description": "`media.render` v1: render `[from, to)` of `timeline` at `rev` with `template`.",
+      "properties": {
+        "audioPlan": {
+          "description": "The audio plan's hash over the range (`audio_plan_hash`), filled as `plan_samples` is.",
+          "type": "string"
+        },
+        "branch": {
+          "description": "The branch of the snapshot (an id, a name or `<name>#<id>`).",
+          "type": "string"
+        },
+        "factsDigest": {
+          "description": "BLAKE3 (lowercase hex) of the preflight facts' canonical JSON; `prepare` recomputes the\nfacts at `rev` and refuses when they moved.",
+          "type": "string"
+        },
+        "from": {
+          "$ref": "#/$defs/Rational"
+        },
+        "outName": {
+          "description": "The file the worker writes in `out/` (`export.mp4`).",
+          "type": "string"
+        },
+        "pack": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/TemplatePack"
+            }
+          ],
+          "description": "The content pack `template` came from; absent for a first-party template."
+        },
+        "planSamples": {
+          "description": "The plan samples of Decision 8. A submitter leaves them out: the kind's `prepare`\ncomputes them from the snapshot it writes and hands them to the worker as\n`start.job.extra.planSamples` (and in `in/params.json` for `--replay`).",
+          "items": {
+            "$ref": "#/$defs/PlanSample"
+          },
+          "type": "array"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "purpose": {
+          "$ref": "#/$defs/RenderPurpose"
+        },
+        "rev": {
+          "description": "The rev preflight checked; the kind's `prepare` snapshots the branch at it (Decision 9).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "template": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/FormatTemplate"
+            }
+          ],
+          "description": "The resolved template, copied in."
+        },
+        "timeline": {
+          "type": "string"
+        },
+        "to": {
+          "$ref": "#/$defs/Rational"
+        }
+      },
+      "required": [
+        "projectId",
+        "branch",
+        "rev",
+        "factsDigest",
+        "timeline",
+        "from",
+        "to",
+        "template",
+        "purpose",
+        "outName"
+      ],
+      "type": "object"
+    },
     "RenderPhase": {
       "description": "A stage of a render, for [`RenderStats`].",
       "oneOf": [
@@ -17707,6 +18007,34 @@
         }
       ]
     },
+    "RenderPurpose": {
+      "description": "Why a render runs (Decision 1): the policy purpose, the default destination\n(`workspace/shared/exports/` or `workspace/shared/qa/`) and the journal.",
+      "oneOf": [
+        {
+          "enum": [
+            "export"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "qaRender",
+          "description": "A QA render follows export, so the QA gate checks the encoder that ships (spec §6.2).",
+          "type": "string"
+        }
+      ]
+    },
+    "RenderResult": {
+      "description": "What `media.render` v1 answers.",
+      "properties": {
+        "report": {
+          "$ref": "#/$defs/ExportReport"
+        }
+      },
+      "required": [
+        "report"
+      ],
+      "type": "object"
+    },
     "RenderSample": {
       "type": "object"
     },
@@ -17727,6 +18055,203 @@
         "phase",
         "backend",
         "histogram"
+      ],
+      "type": "object"
+    },
+    "ReportAudio": {
+      "description": "The audio track and the encoder that made it.",
+      "properties": {
+        "bitrate": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "channels": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "codec": {
+          "$ref": "#/$defs/AudioCodec"
+        },
+        "encoder": {
+          "type": "string"
+        },
+        "loudness": {
+          "$ref": "#/$defs/ReportLoudness"
+        },
+        "priming": {
+          "description": "The encoder's priming samples, cut by the edit list.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rate": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "codec",
+        "encoder",
+        "rate",
+        "channels",
+        "bitrate",
+        "priming",
+        "loudness"
+      ],
+      "type": "object"
+    },
+    "ReportDigests": {
+      "description": "The three digests of Decision 14, BLAKE3 lowercase hex.",
+      "properties": {
+        "mix": {
+          "description": "Over the post-limiter `f32` samples handed to the audio encoder.",
+          "type": "string"
+        },
+        "plan": {
+          "description": "Over the plan samples.",
+          "type": "string"
+        },
+        "render": {
+          "description": "Over the NV12 planes handed to the encoder, in frame order.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "plan",
+        "render",
+        "mix"
+      ],
+      "type": "object"
+    },
+    "ReportLoudness": {
+      "description": "The two-pass loudness of Decision 12: pass 1's measurement, the gain and limiter decided,\nand pass 2's measurement after them.",
+      "properties": {
+        "after": {
+          "$ref": "#/$defs/LoudnessMeasured"
+        },
+        "before": {
+          "$ref": "#/$defs/LoudnessMeasured"
+        },
+        "gainDb": {
+          "format": "double",
+          "type": "number"
+        },
+        "limited": {
+          "description": "The true-peak limiter ran.",
+          "type": "boolean"
+        },
+        "target": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/LoudnessTarget"
+            }
+          ],
+          "description": "The template's target; absent for `loudness: null` (measured and reported only)."
+        }
+      },
+      "required": [
+        "before",
+        "after",
+        "gainDb",
+        "limited"
+      ],
+      "type": "object"
+    },
+    "ReportRange": {
+      "description": "The range rendered, `[from, to)`.",
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/Rational"
+        },
+        "to": {
+          "$ref": "#/$defs/Rational"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
+    "ReportVerify": {
+      "description": "The worker's verification of the file it wrote (Decision 15).",
+      "properties": {
+        "first": {
+          "$ref": "#/$defs/FrameQuality"
+        },
+        "frames": {
+          "description": "Video frames in the file (`N`).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "last": {
+          "$ref": "#/$defs/FrameQuality"
+        },
+        "loudnessLu": {
+          "description": "The decoded audio's integrated loudness minus pass 2's, LU; absent for silence.",
+          "format": "double",
+          "type": "number"
+        },
+        "samples": {
+          "description": "Audio samples the edit list presents.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "frames",
+        "samples",
+        "first",
+        "last"
+      ],
+      "type": "object"
+    },
+    "ReportVideo": {
+      "description": "The video track and the encoder that made it.",
+      "properties": {
+        "bitrate": {
+          "description": "The target bitrate, bit/s.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "class": {
+          "$ref": "#/$defs/VendorClass"
+        },
+        "codec": {
+          "$ref": "#/$defs/VideoCodec"
+        },
+        "encoder": {
+          "description": "The `fin_media::backend` name of the encoder that wrote the file.",
+          "type": "string"
+        },
+        "hw": {
+          "type": "boolean"
+        },
+        "level": {
+          "description": "H.264 only: `level_idc` (10 × the level: 42 is 4.2).",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "profile": {
+          "$ref": "#/$defs/Profile"
+        }
+      },
+      "required": [
+        "codec",
+        "profile",
+        "encoder",
+        "class",
+        "hw",
+        "bitrate"
       ],
       "type": "object"
     },
@@ -19619,6 +20144,47 @@
         "permissionsDigest",
         "manifestSha256",
         "bytesUnpacked"
+      ],
+      "type": "object"
+    },
+    "TemplatePack": {
+      "additionalProperties": false,
+      "description": "The content pack a template came from (Decision 2 as amended 2026-11-15).",
+      "properties": {
+        "id": {
+          "description": "`@<pub>/<pack>`.",
+          "type": "string"
+        },
+        "version": {
+          "description": "The installed pack's version.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "version"
+      ],
+      "type": "object"
+    },
+    "TemplateRef": {
+      "additionalProperties": false,
+      "description": "The template a render used, as the report names it: a first-party name bare, a pack's\n`@<pub>/<pack>:<name>` with the pack beside it.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "pack": {
+          "$ref": "#/$defs/TemplatePack"
+        },
+        "version": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "version"
       ],
       "type": "object"
     },

@@ -131,6 +131,10 @@ fn main() {
         g.subschema_for::<fin_media::jobs::ListenResult>();
         // Format templates as data (6E Task 2): first-party and, from Task 2b, content packs.
         g.subschema_for::<fin_media::export::FormatTemplate>();
+        // `media.render` (6E Task 6): params, result and the export report.
+        g.subschema_for::<fin_media::jobs::RenderParams>();
+        g.subschema_for::<fin_media::jobs::RenderResult>();
+        g.subschema_for::<fin_media::jobs::ExportReport>();
         g.subschema_for::<fin_library::RawRel>();
         g.subschema_for::<fin_library::Expect>();
         g.subschema_for::<fin_library::ScanEntry>();
