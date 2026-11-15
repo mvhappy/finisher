@@ -154,7 +154,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           rustup target add wasm32-wasip1
-          cargo test -p fin-core --target wasm32-wasip1 --test eval_corpus
+          cargo test -p fin-core --target wasm32-wasip1 --test eval_corpus --test eval_range
           cargo test -p fin-text --target wasm32-wasip1 --test measure --test corpus_real
           cargo test -p fin-compositor --target wasm32-wasip1 --test reference --test geometry
           cargo test -p fin-audio --features testing --target wasm32-wasip1 --test a0 -- --nocapture

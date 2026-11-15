@@ -10,6 +10,7 @@ mod caption;
 mod frame;
 mod interp;
 mod plan;
+pub mod range;
 mod resolve;
 mod segments;
 mod source;
@@ -24,6 +25,7 @@ pub use plan::{
     PlanCrop, PlanTransform, PlanValue, Role, SourceRef, TransitionState, Unmeasured,
     UnmeasuredReason, WordPlan,
 };
+pub use range::{RangeItem, RangeRefs, UnmeasuredCaption, references};
 
 use serde_json::json;
 
