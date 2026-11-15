@@ -1,6 +1,6 @@
 # Plugins as first-class citizens, with deep customisation — Design
 
-- **Status:** revision 3 (2026-11-15). Design only; nothing in this document is built. It was asked for by the owner on 2026-11-15. Revision 2 answers the independent review of revision 1, and revision 3 the re-check of those fixes (§15).
+- **Status:** revision 4 (2026-11-15). Design only; nothing in this document is built. It was asked for by the owner on 2026-11-15. Each revision answers an independent review of the one before; §15 records every round.
 - **Parent:** `docs/specs/2026-11-01-finisher-architecture-design.md` (cited as *arch §n*): D8, D24, §4 rule 6, §8.3, §10, §14, §15, §17.
 - **Builds on:** the plugins spec `docs/specs/2026-11-07-sub-project-8-plugins-design.md`, revision 4 (*pl §n*; 8A and 8B as built in pl §23 and §24); the agent spec `docs/specs/2026-11-07-sub-project-7-agent-runtime-design.md` (*agent §n*; roles, saved prompts, rules and approvals as built in 7B, the sandbox in 7C, hooks in 7F); the media spec `docs/specs/2026-11-07-sub-project-6-media-engine-design.md` (*media §n*); the control-plane spec `docs/specs/2026-11-07-sub-project-5-control-plane-design.md` (*cp §n*).
 - **Precedence:** where this document and an "As built" paragraph of pl, agent, media or cp differ, the as-built paragraph wins and §12 lists the difference. This document adds a principle, a catalogue, a customisation model and the contract for UI surfaces; it changes as-built behaviour of 8A, 8B, 7B and 7F only where §11 lists the amendment, and each of those is the owner's to accept (§14).
@@ -71,14 +71,14 @@ A plugin's **source** (`bundled | registry | dev` as built, pl §5.1; `local` is
 | Difference | Bundled | Registry | Dev | Local (**new**, 8I) | Source |
 |---|---|---|---|---|---|
 | What it is | shipped in the app's resources | installed from a registry | one unpacked folder for one server run | a person's own content packs `@local/user` and `@local/workspace` in server data (§4.2); **content only** | pl §5.1, §5.2, §5.5; §4.2 here |
-| Verified by | compiled-in tree hashes (and the app signature from sub-project 11) | TUF metadata under a pinned root | nothing; console approval per run | nothing: they are the person's files. Agent-facing kinds apply only after a person trusts their hash (§4.2) | pl §5.2, §5.5 |
+| Verified by | compiled-in tree hashes (and the app signature from sub-project 11) | TUF metadata under a pinned root | nothing; console approval per run | nothing: they are the person's files, protected as the rest of server data is (§4.2) | pl §5.2, §5.5 |
 | Installed and updated by | the app, without a plan (`system:bundled`, audited `auto: true`) | a person's plan; code never auto-updates | the console, for one server run | the person editing the folder; no plan | pl §5.2, §5.3 |
 | `thirdPartyCode` warning | no | yes, on every install and update of code | console warning | — (no code) | pl §3.1, §5.3 |
 | Removable | no (can be disabled) | yes | gone at server stop | the person deletes the files | pl §5.3 |
 | Publisher scopes | the reserved `@finisher`, `@fin`, `@official`, `@system` | any other | `@dev` | exactly `@local/user` and `@local/workspace` (`@local` is reserved, pl §4.1; no bundled plugin may use it) | pl §4.1 |
 | Named in diagnostics | by name, from closed tables | keyed hash | keyed hash | the two fixed names | pl §11 |
 | Licence class `unknown` | refused | a warning in the plan | a warning | not checked (never distributed) | pl §4.3 (as built) |
-| Visible to `agent` and `mcp` principals | yes | yes | never | yes; agent-facing kinds after trust | pl §3.8, §5.5 |
+| Visible to `agent` and `mcp` principals | yes | yes | never | yes | pl §3.8, §5.5 |
 | Default agent rule for plugins that can send data out (**new**, M5, §6.3) | exempt: its origins and catalogs ship and are reviewed with the app | `ask` | never offered to agents | — (no code) | §14 question 10 |
 | A short name without an alias (**new**, §4.4) | yes | no: qualified id, or a person's alias | no | yes: the person named it | §4.4 |
 | Fallback when a capability has several providers and no default is set (**new**, §4.5) | the bundled provider | none: `PROVIDER_AMBIGUOUS` | none | — | §4.5 |
@@ -110,11 +110,13 @@ Gates 3 and 4 need nothing that is not built. Gate 1 can run today for `@finishe
 | **Agent roles** (`editor`, `critic`, `fixer`, `clip-finder`, `caption-stylist`, `colourist`, `mixer`) | files in `apps/finisherd/src/agent/roles/*.json`, read at start (agent §6.2, built 7B) | **`@finisher/agents`**, contributing `roles` | 8J (§8) |
 | **Saved prompt `make-shorts`** | `agent/prompts/*.json` (agent §6.4, built 7B) | `@finisher/agents`, contributing `prompts` | 8J |
 | **`fin guide` skills** | not built (7G) | `@finisher/agents`, contributing `skills` | with 7G |
-| **Format templates** (`social-9x16-1080p`, `master-16x9-1080p`, `master-16x9-2160p`, `av1-web`) | planned as `template::first_party()` in Rust (6E plan Decision 2) | **`@finisher/formats`**, contributing `formatTemplates` | 6E or sub-project 11 (§14 question 2) |
+| **Format templates** (`social-9x16-1080p`, `master-16x9-1080p`, `master-16x9-2160p`, `av1-web`) | planned as JSON files compiled into `fin-media` (`export/templates/*.json`, read by `template::first_party()`; 6E plan Decision 2) | **`@finisher/formats`**, contributing `formatTemplates` | 6E or sub-project 11 (§14 question 2) |
 | QA profiles, critic rubrics | not built (sub-project 10) | `@finisher/review`, contributing `qaProfiles`, `rubrics` | sub-project 10 |
 | Lottie and caption template packs, edit presets, ducking rules | not built | content packs (already the plan, pl §4.2) | sub-project 11, 8D |
 | Default theme, keymap and layout | not built | **`@finisher/ui-defaults`**, contributing `ui.themes`, `ui.keymaps`, `ui.layouts` | sub-project 9 |
 | Left-rail feature entries (Captions, Effects, Audio, Generate, Templates; arch §17) | not built | `ui.railItems` of the bundled plugins that own each feature | sub-project 9 |
+
+**Each new bundled pack needs a row in `fin-core`'s closed `BUNDLED_PLUGINS` name table** (`crates/fin-core/src/events/plugin_names.rs`, pl §11; today it holds `finisher/captions-basic` only), in the batch that adds the pack.
 
 **What stays kernel on purpose:** the built-in effect kinds `colorAdjust`, `lut`, `blur` and the 6C audio effect kinds (they are `fin-core`'s `&'static` ParamSpecs, valid in every project without a pin, pl §10.4), the base font catalog (packs may add, never shadow, pl §4.2), the native `.otio` adapter (D12), and the three agent providers (§2.6).
 
@@ -128,7 +130,7 @@ Each row is something a bundled feature can do and no third-party plugin can. No
 | G2 | **Agent providers.** Codex, Claude Code and the built-in loop are in the runtime; `agentProviders` is reserved | the adapter contract (agent §4.1) is in-process TypeScript that handles sign-in homes and the sandbox | after v1 (pl §1.2); needs an out-of-process adapter protocol |
 | G3 | **Effects that read analysis data.** A pack effect is one fragment function over one source and a uniform block (media §5.1, pl §10.4). The beautifier (`archive/beautifier/PORT.md` §1) needs per-frame masks and landmark data as textures, and several passes | the v1 ABI refuses textures and bindings beyond the source | **effect ABI 2** (§3.3): auxiliary textures and multi-pass, with the auxiliary data either a project asset or regenerated per machine; planned with 8H, built after it (§14 question 9) |
 | G4 | **Importers, exporters and publish targets** | pl §1.3 cut `importers`; no warm kind has file inputs (pl §3.5) | a cold file-bearing command kind (§3.11), after 8C |
-| G5 | **Extension slots** | pl §1.3 cut `slots` | 8H's schema bump (§3.7, §14 question 5) |
+| G5 | **Extension slots** | pl §1.3 cut `slots` | with 8H, as a model change with its own version (§3.7, §14 question 5) |
 | G6 | **UI** | pl §1.2 | §5, sub-project 9 |
 | G7 | **Cloud embedders** | pl §1.3, D29 | after v1 |
 
@@ -184,7 +186,7 @@ Where the auxiliary data comes from decides whether the effect travels, and an a
 | `asset` | a **project asset** (a `matte`-like luma or field video in `assets/`, written once by a job, as owner decision 3 did for mattes, pl §10.3) | yes; renders the same everywhere without the plugin | masks and fields that may leave the machine |
 | `artifact` | a **recipe**: analyzer id and version, model hashes, params (never an artifact id) | no: each machine regenerates it, so the analyzer must be installed there, and results agree only within the analyzers' tolerances (pl §8.1 "compared with tolerances") | data that must not travel, such as the beautifier's face data (`archive/beautifier/PORT.md` rule D12) |
 
-`artifact` mode is the **one stated exception to §4.1**: such an item renders only where its recipe can be run, preflight reports `ARTIFACT_MISSING` by item with the analysis to run as its `fix`, and the picture may differ between machines within tolerance. An effect entry says which mode each texture uses, the install plan and the inspector show it, and export refuses rather than render without the data. Whether that exception is acceptable is §14 question 9. **Both modes change the `fin-core` model**, which the version 7 bump of §3.7 does not cover: the input binding is not a ParamSpec, so `Effect` gains an optional `inputs` map (texture name → an asset id or a recipe), and `asset` mode needs an asset kind for field data beside `matte` (as mattes did, pl §10.3). ABI 2 therefore carries a schema bump of its own, after 7, with upgrade steps and goldens like every bump. The plan is written with 8H (pins) and 8C (artifacts and recipes) as inputs.
+`artifact` mode is the **one stated exception to §4.1**: such an item renders only where its recipe can be run, preflight reports `ARTIFACT_MISSING` by item with the analysis to run as its `fix`, and the picture may differ between machines within tolerance. An effect entry says which mode each texture uses, the install plan and the inspector show it, and export refuses rather than render without the data. Whether that exception is acceptable is §14 question 9. **Both modes change the `fin-core` model**, which no bump planned so far covers: the input binding is not a ParamSpec, so `Effect` gains an optional `inputs` map (texture name → an asset id or a recipe), and `asset` mode needs an asset kind for field data beside `matte` (as mattes did, pl §10.3). ABI 2 therefore takes a model version of its own, the next free one when it merges (the owner's bump-per-change rule, §3.7), with upgrade steps and goldens like every bump. The plan is written with 8H (pins) and 8C (artifacts and recipes) as inputs.
 
 ### 3.4 Generation
 
@@ -222,7 +224,7 @@ Arch §14.2: "typed data validated in Rust against plugin JSON Schema". Pl §1.3
 - **The schema travels with the project:** a slot is usable only once its plugin is pinned (`plugin.pin`), and the pin stores the slot schemas in `Project.plugins` beside the effect ParamSpecs (pl §3.9). Validation is therefore identical on every machine whether or not the plugin is installed, and slot data survives its plugin's removal.
 - **Opaque to eval:** the kernel never reads a slot's value when it evaluates, lays out or renders. A value reaches a picture only as an effect param, set by an ordinary op.
 - **Caps:** 16 KiB a value, 1 MiB of slot data per pinned plugin per project (`SLOT_TOO_LARGE`).
-- **Schema version:** rides the bump that carries `Project.plugins` (version 7, pl §3.9), so one bump still covers pins, qualified kinds, mattes and slots. If 8H lands first without it, slots need a bump of their own (§14 question 5).
+- **Schema version:** slots are a model change, so by the owner's **"bump per change"** rule (2026-11-09; TASKS.md, review batch J and 6B-1 Task 11) they take the next free model version when they merge. No number is reserved here: the one reserved for pins and mattes has already moved from 3 to 7 as other changes landed first (pl §3.9), and moves again if another does. Folding slots into the pins-and-mattes bump would be an exception to that rule (§14 question 5).
 
 ### 3.8 Commands, menus and keybindings
 
@@ -237,8 +239,10 @@ A **workflow** is a named, declarative sequence of commands and jobs with typed 
 - **Contribution:** `workflows: [{name, title, params, steps: [{run: "<command name>", args, on?: {fail: stop | continue}}], triggers?: [{event, match?}]}]`. A step names a kernel command or one of the *same plugin's* commands; arguments may reference parameters and earlier steps' declared outputs with a closed expression form (paths and comparisons only: no loops, no functions).
 - **Steps are server-side calls.** A step names an RPC-level command of the exported registry whose work is the server's (`packages/contracts/registry.json`, agent §7.2), or one of the same plugin's commands. `fin` commands that do client-side work (path arguments, file reads, agent §5.6) are not steps.
 - **Run by a principal:** `workflow.run {projectId, name, params}` runs every step as a call of the caller, through the same chain. Its registry name is `workflow:<id>/<name>`, so rules can match it. An agent may run one within its rules; the workflow can do nothing the agent could not do step by step.
-- **Triggered workflows are automation, and are human-enabled:** a trigger (`JobDone`, `BranchReady`, `PostRender`, a library stage finishing) fires only where a person enabled it for that project (`workflow.enable`, human-only, audited). It then runs as a server-internal actor `{kind: automation, workflow, enabledBy}` modelled on the `auto` merge policy's actor (agent §6.5), writing only to a **new branch**, never to `main` or a protected branch (D14). Limits are in §6.4.
-- **The automation actor is treated as an agent, not as a person.** As built, command rules and `PreCommand` hooks bind `agent` principals and exempt people (agent §7.2, §9.1), and durable approval cards exist only for sessions in a run (agent §7.3). So: the actor's rights are the `draft` mode's scope set (agent §6.1), plus `jobs.submit` for exactly the job kinds its steps name (as built, `draft` holds no `jobs.submit` yet, agent §6.1), ∩ the enabling person's rights at the time of each run (∩ the plugin's grants where a step is a plugin command; a content-only workflow has no grants and needs none, because its steps are kernel commands under those scopes); it never holds a human-only scope; command rules and hooks apply to it as to an agent; and **an `ask` fails the step** (`WORKFLOW_STEP_FAILED {code: APPROVAL_REQUIRED}`), since nobody is there to answer. The 8L plan fixes the rest.
+- **Triggered workflows are automation, and are human-enabled:** a trigger (`JobDone`, `BranchReady`, `PostRender`, a library stage finishing) fires only where a person enabled it for that project (`workflow.enable`, human-only, audited). It then runs under a credential the server mints for that run (below), writing only to a **new branch** made for the run, never to `main` or a protected branch (D14). Limits are in §6.4.
+- **The automation actor is an `agent` principal, so 7B and 7F apply to it as built.** A triggered run gets a session-less `agent` credential minted by the server, as 7F mints a hook's `fin` credential (agent §9.2: `Credentials.mintWithId`, a label, short expiries, revoked at the run's end), labelled `automation <workflow>` and audited with `enabledBy`. Nothing about rules or hooks changes: command rules already bind every `agent` principal, hand-minted ones included (the managed, user and local layers and a trusted project's rules, agent §7.2; `agent/rules.ts`), hooks default to `principals: agent` (agent §9.1), and a session-less agent credential that meets an `ask` already gets `APPROVAL_REQUIRED` (agent §7.3). So **an `ask` fails the step** (`WORKFLOW_STEP_FAILED {code: APPROVAL_REQUIRED}`): nobody is there to answer.
+  - **Scopes:** the `draft` mode's set (agent §6.1), plus `jobs.submit` for exactly the job kinds its steps name (as built, `draft` holds no `jobs.submit` yet), ∩ the enabling person's rights at the time of each run, ∩ the plugin's grants where a step is a plugin command. A content-only workflow has no grants and needs none: its steps are kernel commands under those scopes. Never a human-only scope. Its branch reach is the one branch made for the run.
+  - **What is new** (§11): a second maker of agent credentials (`local:automation`, beside 7F's `local:hooks`) and the `jobs.submit` scope for the named kinds. The 8L plan fixes the rest.
 - **Kind:** content when every step is a kernel command; otherwise it ships in the code plugin whose commands it uses.
 - **Status:** **new**, batch 8L, not a v1 gate (§14 question 8).
 
@@ -336,10 +340,11 @@ and, outside the order:
 
 - **`managed`** (`<server-data>/managed-settings.json`, read-only to the server; agent §7.2) is a **ceiling, not a layer**: it may lock a key to a value, forbid a plugin, a contribution kind or a profile, and add rules and hooks. Nothing overrides it.
 
-The owner's order, **bundled < plugin < workspace < user < project**, is the middle of this list. `kernel` sits below it because a bundled plugin can be disabled; `managed` is not in the order because it does not lose. **Where `local` sits is new and is the owner's call** (§14 question 13): arch §8.3 writes `managed > project > user > local`, which puts it weakest, and nothing built gives it a precedence (rules have none, hooks only run in a sequence). It is placed strongest here because "on this machine, for this project" is the most specific thing a person can say and must not travel.
+The owner's order, **bundled < plugin < workspace < user < project**, is the middle of this list. `kernel` sits below it because a bundled plugin can be disabled; `managed` is not in the order because it does not lose. **`local` sits where the built rule layers put it:** `managed > local > project > user > role` (`agent/rules.ts`; owner decision of 2026-11-08, 7B Decision 4), where every rule combines and the order breaks ties and gates trust. The values order here is that same order read upward, so "on this machine, for this project" beats the travelling project file. Arch §8.3 still writes `managed > project > user > local`; that line is stale against the owner's own later decision, and §14 question 13 asks only for confirmation.
 
 - **`workspace` and `user` in v1.** A server has one person today: every `person` principal holds identical rights (pl §3.3). The two layers therefore have the same reader and writer and differ in intent: `workspace` is what an installer, a studio's server image or a NAS deployment sets up as house defaults; `user` is what the person changed. The slots are fixed now so that nothing reorders when a server distinguishes people (D5); the `user` layer then keys by person. What "workspace" should mean is §14 question 3.
-- **A person's own content is a content pack.** `@local` is already a reserved publisher (pl §4.1). `@local/user` and `@local/workspace` are ordinary unpacked content packs in server data: the same manifest, validators and contribution kinds, no install plan (they are the person's own files), **content only** (code still needs developer mode, pl §5.5), re-read on change by file metadata as hook files are (agent §9.3). So everything a pack can contribute, a person can define, with no second schema. **Agent-facing kinds in a `@local` pack apply only after a person trusts their hash** (`localPackHash` in `control.db`, human-only, shown in full, re-checked at every read as `promptsHash` is, agent §6.4): the sandbox denies agents server data once it is enforced (agent §7.5), but 7C's `READY` table is still empty on every OS (agent §25.3), so until then an agent in a raw shell or an unconfined code plugin could write that folder. Other kinds (styles, templates, themes, keymaps) apply at once. **Decision C2.**
+- **A person's own content is a content pack.** `@local` is already a reserved publisher (pl §4.1). `@local/user` and `@local/workspace` are ordinary unpacked content packs in server data: the same manifest, validators and contribution kinds, no install plan (they are the person's own files), **content only** (code still needs developer mode, pl §5.5), re-read on change by file metadata as hook files are (agent §9.3). So everything a pack can contribute, a person can define, with no second schema. **Decision C2.**
+- **Who can write the person layers.** The `workspace` and `user` files, the `@local` packs and `control.db` are all server data. Where 7C's profiles are enforced, agents and plugins cannot touch them (agent §7.5). Where they are not (the `READY` table is empty on every OS today, agent §25.3), anything running as the user can rewrite them, exactly as it can already rewrite the `user` layer's rules, hooks and saved prompts in `settings.json` (cp §4.6; the owner's decision 6 accepted it and the README says so). A hash kept in that same server data cannot change this, so this document adds **no trust record for person layers**. Revision 3 had one for `@local` agent-facing content alone; it was neither symmetric (the `customise` values hold role aliases, `profiles.active` and provider defaults) nor effective. What it adds is **evidence**: guarded values (§4.3) written through `customise.set` are recorded, and a guarded value or a `@local` agent-facing definition that changed any other way raises the status warning `CUSTOMISE_EDITED {layer, keys}` in `server.status` and `fin status` and a notice at the next session start. Whether to gate instead is §14 question 14.
 
 ### 4.3 Three kinds of precedence
 
@@ -354,6 +359,7 @@ One order does not fit everything. Each customisable thing is in exactly one cla
 - **Class A is not customisable upward.** No layer, profile, project file or plugin can add a permission, lift a `deny`, enable a plugin the server has not enabled, or skip an approval. This is pl principle 8 ("no auto-escalation") applied to layering.
 - **A kernel key carries `projectSettable`.** A `project` layer file travels and may be written by someone else, so it may set only keys marked so. Keys that touch money (a paid provider as default), the network, paths, privacy and consent, agent permissions or models, **and key bindings and keymaps** are not project-settable. A project-layer value is never a path.
 - **Kernel keys are a closed table** in `fin-plugin-api` (name, type, class, `projectSettable`, `agentVisible`, default), generated into TypeScript and the docs.
+- **Guarded keys** are the ones that are not project-settable for a reason of authority, money or steering: aliases for roles, prompts, skills, rubrics, keymaps and providers; `defaults.provider.*`; agent defaults; `profiles.active`; `ui.keymap`. They are the keys §4.2's evidence and §4.7's pins watch.
 - **An alias takes the flag of its kind.** Aliases for roles, prompts, skills, rubrics, keymaps and providers are not project-settable (a project file could otherwise make `editor` start another role, with other tools, models and budget); aliases for caption styles, templates, presets, themes and layouts are. Plugin keys are the `settings` contributions (§3.12).
 
 ### 4.4 Names: qualified ids, aliases and no shadowing
@@ -362,14 +368,15 @@ One order does not fit everything. Each customisable thing is in exactly one cla
 - **A pack never shadows.** It cannot redefine another pack's or the kernel's name, and installing it changes the meaning of no existing name. This generalises the font-catalog rule (pl §4.2 "a pack cannot shadow what exists").
 - **Short names are a convenience, and an installed plugin never gets one by itself.** Where a person or an agent types `bold`:
   1. an **alias** set in the strongest layer that has one (`names.captionStyle.bold = "@a/captions:bold"`, class V);
-  2. else a person's own definition with that local name (`@local/user:bold`, then `@local/workspace:bold`);
-  3. else the kernel's, or the one bundled plugin's that defines it (two bundled plugins defining the same local name is a build error);
-  4. else `NAME_UNQUALIFIED {kind, name, candidates}` with the qualified spellings in `fix`.
+  2. else a person's own definition with that local name (`@local/user:bold`, a saved prompt in the person's `settings.json`, then `@local/workspace:bold`);
+  3. else a trusted project's own definition (today only its `prompts/*.json`, agent §6.4);
+  4. else the kernel's, or the one bundled plugin's that defines it (two bundled plugins defining the same local name is a build error);
+  5. else `NAME_UNQUALIFIED {kind, name, candidates}` with the qualified spellings in `fix`.
 
   **A registry or developer plugin's definition is reached only by its qualified id or through an alias a person set.** So installing a pack that ships a role called `editor` or a style called `bold` changes nothing about what `editor` or `bold` means, and a second pack with the same local name cannot turn a working short name into an error. A pack's install plan may offer aliases among its suggested defaults (§4.5); accepting writes `user`-layer values. **Install order is never an input.**
 - **One decided exception, kept:** a bare effect kind resolves to the unique *pinned* pack that declares it (pl §10.4, owner decision of 2026-11-09). A pin is an explicit op in the project, not an install, and the op that is stored always holds the qualified kind.
 - **What is written down is the qualified id** (and the copy or hash of §4.1), so the record does not depend on what a short name meant that day.
-- **Agent-steering names follow the same rule.** As built, a saved prompt's name clash resolves settings over project over bundle (agent §6.4), the reverse of the owner's order for `user` and `project`. §14 question 4 asks whether to make it uniform; the recommendation is yes, because a project's prompts apply only after a person trusted their exact text (`promptsHash`) and the trust screen can say which of the person's own names a project replaces.
+- **Steps 2–4 are the built order for saved prompts, generalised.** A saved prompt's name resolves owner settings over project over bundle, "so a project folder (which an agent could edit) can never shadow what the owner wrote" (`agent/saved-prompts.ts`; agent §6.4). That does not contradict `user < project` in §4.2, which orders *values*: a trusted project may set a default, but it may not take over a name the person defined, and a saved prompt carries a role, a mode and a budget. It is the same reason §4.3 keeps role and prompt aliases out of project files. §14 question 4 asks the owner to confirm.
 
 ### 4.5 Composition between plugins
 
@@ -389,6 +396,7 @@ Three separate things, often confused:
 1. **The lockfile is in the op log.** Arch §14.4's "per-project lockfile pins versions and hashes" is `Project.plugins`, written by `plugin.pin`, `plugin.unpin` and `plugin.repin` (pl §10.4). It lists only what the project's **validity or pixels** depend on: effect, transition and LUT packs, and slot schemas (§3.7). It is branch-aware, synced and replayed like any state. A missing pinned pack is `PLUGIN_MISSING` by item; nothing renders differently. No second lockfile exists.
 2. **Enablement is local and is an intersection.** A plugin's contributions are offered in a project when all hold: the plugin is installed, enabled on the server and not revoked (pl §5.3); `managed` does not forbid it; the active profile's allow- or deny-list admits it (§4.7); the project file does not disable it (below); and the person has not disabled it for this project (`plugin.project.set {projectId, id, enabled}`, human-only, stored in `control.db`). Every term can only narrow what is *offered*. Disabling hides the plugin's commands, UI and content from that project; it does not touch pins, so the project still validates and renders.
    - **Hooks are the exception, because removing a guard widens authority.** A plugin's hooks (a `PreCommand` or `PreMerge` handler that blocks, say) keep running for a project whatever a **project file** or a **profile** says: those two hide commands, UI and content only. Only a person's own `plugin.project.set` (or the server-wide disable, or `managed`) stops a plugin's hooks for a project; where the plugin contributes a hook on a blocking event the console says so and asks for the plugin's id typed back, and the change is audited (`plugin.project.disable {hooks: true}`).
+   - **Nothing but a person's act removes a guard, a failure included.** As built, hook rows come only from enabled, active plugins (`plugins/host/hooks.ts`), so a crash loop silently dropped a plugin's hooks, and an agent can cause one: three `PLUGIN_CRASHED` job ends in ten minutes (pl §3.3, `plugins/host/crash-loop.ts`), reachable by calling the plugin's commands with arguments that crash it. A `disable` advisory's revocation and a missing store folder dropped them the same way. **The rule:** while the owner has a plugin enabled and it cannot run (`crashLoop`, `revoked`, a store problem), every handler it declares on a blocking event **stays in the chain as a failed hook**. It answers by its failure policy (`onTimeout`; a block for `PreMerge`, which a plugin cannot loosen, `fin-plugin-api` `manifest/contributes.rs`), is listed in `agent.hooks.list` and `server.status` as `plugin:<id>.unavailable` (as `<layer>.unreadable` is, agent §9.3), and leaves only when a person re-enables, disables or removes the plugin. A guard that must hold through its own failure declares `onTimeout: block`, and the install plan says which of a plugin's handlers fail open. *The built code is being fixed now on branch `sec-hooks`; its commits are cited in §11 once they are on the integration branch.*
    - A person's disable also stops the plugin's warm processes for that project (they are keyed per project, pl §3.3).
 3. **The project file recommends and narrows; it never installs or enables.** `finisher.customise.json`:
    ```jsonc
@@ -417,9 +425,12 @@ A **profile** is a named, switchable fragment of customisation, so that "podcast
 
 - **Where they come from:** the `profiles` contribution of a pack (§3.5), and so also `@local/workspace` and `@local/user`.
 - **A profile applies inside the layer that defines it**, above that layer's base values: a pack's profile at the `plugin` layer, a person's own at the `user` layer. Anything a person sets outside a profile at an equal or stronger layer still wins, so switching on a downloaded profile never overrides the person's explicit choices.
-- **Which are on:** `profiles.active`, an ordered list set by a person in the `user` or `local` layer; a trusted project file may name one more through its `profile` key, limited as §4.6 says. Later entries win over earlier ones within a layer; the order is the person's, never install order.
+- **Which are on:** `profiles.active`, an ordered list set by a person in the `user` or `local` layer, each entry stored with the content hash it had when switched on; a trusted project file may name one more through its `profile` key, limited as §4.6 says. Later entries win over earlier ones within a layer; the order is the person's, never install order.
 - **A profile can only narrow what plugins offer** (`only` / `except`): it cannot grant, install or enable, and it never switches a hook off (§4.6, class A).
 - **A profile that sets agent-facing defaults** (a default role, a role's model) is agent-facing content: medium risk, never auto-updated (pl §5.3).
+- **A switched-on profile cannot change under the person.** Content packs may update automatically when nothing widens (pl §5.3), and as built only skills, prompts, roles and rubrics are exempt as agent-facing (`ContributionKind::agent_facing`, `fin-plugin-api`). An update could therefore rewrite an active profile's defaults, its keymap or its role aliases with nobody seeing a plan. Two rules close that:
+  1. **`profiles`, `ui.keymaps` and a pack's suggested defaults and aliases are behaviour-changing content**, treated as agent-facing content is: an update that adds or changes one is a widening, is never automatic, and its plan shows the diff (an amendment to 8A, §11).
+  2. **Each entry of `profiles.active`, and the selected `ui.keymap`, is pinned** as `{id, sha256}`. A definition whose content no longer matches its pin stops applying and reads `changed` in `customise.get`, `server.status` and `fin status` (`PROFILE_CHANGED`) until the person switches it on again, with the difference shown. The pin is a `control.db` record; what it guards against is a legitimate update, not a local attacker (§4.2). A bundled pack's profile changes only with an app update, which is its approval as built (pl §5.2; the "installed and updated by" row of §2.3), so its pin moves with the app. A person's own `@local` profile is not pinned: editing it is the person's act.
 - **Switching is cheap and safe** by §4.1: it changes what is offered next, never what is committed.
 
 ### 4.8 The resolver and its RPCs (batch 8I)
@@ -430,7 +441,7 @@ A **profile** is a named, switchable fragment of customisation, so that "podcast
 | RPC | Scope | Answers |
 |---|---|---|
 | `customise.get {projectId?, keys?}` | `project.read` (server-wide: `server.read`) | each value **with its provenance** (`layer`, `profile?`, `plugin?`, `locked?`) and what it overrides. For a non-human caller the answer holds only kernel keys marked agent-visible and plugin settings with `agentVisible` (§3.12), and no provenance beyond the layer's name |
-| `customise.names {projectId?, kind}` | `project.read` | every definition of that kind in reach, its qualified id, layer, and how each short name resolves (or its candidates) |
+| `customise.names {projectId?, kind}` | `project.read` | every definition of that kind in reach, its qualified id, layer, and how each short name resolves (or its candidates). For a non-human caller: only kinds an agent can use in a command (caption styles, templates, presets, effects, LUTs; never roles, prompts, skills, rubrics, profiles, keymaps, themes or layouts), as qualified ids and titles, with no layer and no alias provenance |
 | `customise.set {layer, projectId?, key, value}` | `settings.admin`, human-only | writes `workspace`, `user`, `local`, or the project file (which moves the project's trust to the new hash only if it was trusted with the old one, as `remember: project` does, agent §7.3) |
 | `plugin.project.set`, `plugin.project.list` | `plugin.admin` (human) / `plugin.read` | per-project enablement and why a plugin is or is not offered |
 
@@ -474,7 +485,7 @@ All are content under `contributes.ui`. Strings are message keys in the plugin's
 | `ui.railItems` | a left-rail entry that opens a pane, a panel, or a host-drawn browser of the plugin's content (styles, templates, effects, presets) | — |
 
 - **The vocabulary is closed and small**: `section`, `row`, `text`, `list`, `field` (from the settings and argument schema subset: bool, int, number, string, enum), `button`, `progress`, `thumb` (an asset or artifact reference, never a URL or path), `empty`. A `button` runs one of the plugin's own commands with bound arguments; a `field` edits a param, a slot, one of the plugin's settings, or a pending command argument.
-- **No free HTML, markdown, links or remote images.** Text is a message key with parameters, or a value explicitly typed as content, shown as plain text. A link exists only as a `button` that opens one of the plugin's declared `net` origins in the system browser after the host shows the address.
+- **No free HTML, markdown, links or remote images.** Text is a message key with parameters, or a value explicitly typed as content, shown as plain text. A link exists only as a `button` whose URL is a **fixed string in the manifest** under one of the plugin's declared `net` origins: no part of it comes from state or context, so it cannot carry data out past the egress broker. It opens in the system browser after the host shows the address.
 - **Overlays never run plugin code on the draw path.** The mapping is data (`{artifact: "scenes", marks: "boundaries", as: "marker"}`); the client queries marks for the visible window (8C's analysis reads), the server decimates (§6.4), and the frame-rate budgets of arch §17 hold whatever is installed.
 - **Inspectors make pack effects first-class.** A pack effect's ParamSpecs already generate controls; `ui.inspectors` only groups, orders and labels them, the same way the kernel's effects are presented.
 
@@ -488,6 +499,7 @@ A declarative surface reads two sources:
   - the host call **`ui.state.set {surface, state}`** from a running command, job or hook of the same plugin.
 - **State is per viewer authority.** A state document is cached under the same authority key as the process that made it (pl §3.3), so what a plugin computed for one principal is never shown to another.
 - **Interaction is a command.** A button or form submits `plugin.command.run` as the viewer. There are no event handlers, callbacks or scripts in a declarative surface.
+- **A write from a surface is confirmed by the host, as a panel's is** (§5.9). The button's label and bound arguments are the plugin's, and people are exempt from command rules (agent §7.2), so a `writes: true` command started from a pane, a status item or a menu entry of a plugin gets a host-drawn confirmation that names the plugin and shows the command's own title and resolved arguments, never the button's label. One choice per plugin and project, "let this plugin's surfaces edit this project" (class A: a `control.db` record set by a human-only RPC, audited, revocable; never a layer value), lifts it for panes and panels alike. The rule is the same for every source (§2.3).
 
 ### 5.5 Command palette, context menus, keybindings
 
@@ -536,7 +548,7 @@ For what the vocabulary cannot express (a stock-footage browser, a node editor, 
 | Method | Needs | Notes |
 |---|---|---|
 | `context.get`, `context.subscribe` | — | selection ids and kinds, playhead, project and branch ids, locale, theme tokens; ids only, never paths or names of files |
-| `command.run {name, args}` | the command's own needs | **the plugin's own commands only**, listed in `commands`; the result and the commit are as for any command (pl §3.8). A `writes: true` command (and any `publish`, §3.11) needs a **host-drawn confirmation** naming the plugin and the command, unless the person chose "let this panel edit this project" (an authority choice, class A: a `control.db` record per panel and project, set by a human-only RPC, audited, revocable; never a layer value); writing calls are limited to 2 a second |
+| `command.run {name, args}` | the command's own needs | **the plugin's own commands only**, listed in `commands`; the result and the commit are as for any command (pl §3.8). A `writes: true` command (and any `publish`, §3.11) needs a **host-drawn confirmation** naming the plugin and the command, unless the person chose "let this plugin's surfaces edit this project" (§5.4); writing calls are limited to 2 a second |
 | `project.view`, `project.snapshot` | `project:read` | paged as for the process (pl §3.6) |
 | `media.thumb {asset, at?, maxSide}` | `media:read` | image bytes for display, size-capped; never a source path or a capability URL the panel could pass on |
 | `settings.get` | — | the plugin's own resolved settings; no `secretRef` values |
@@ -602,12 +614,15 @@ Every new contribution kind of §3 inherits all of it, because it is a manifest 
 | **A layer widens authority** | class A has no precedence: restrictive wins; grants are per person and no layer writes them (§4.3) | — |
 | **A plugin hijacks a name or a default** (ships a role `editor` or a style `bold`, rebinds undo, becomes the default provider) | qualified ids; an installed plugin's definition has no short name unless a person aliases it; install order never an input; a plugin fills free chords only; defaults and bindings change only by a person's value or profile (§4.4, §4.5, Decision C3) | a person can still switch on a bad profile; it is one switch to undo |
 | **A project file or profile switches a guard off** (disables the plugin whose hook blocks merges) | hooks keep running whatever a project file or profile says; only a person's own disable stops them, with a typed confirmation and an audit row (§4.6) | — |
+| **An agent crashes a guard away** (crafted command calls put the plugin in a crash loop; as built its hooks then vanish) | a plugin that cannot run keeps its blocking handlers in the chain as failed hooks, answering by their failure policy and visible in status, until a person acts (§4.6; the built code is being fixed on `sec-hooks`) | a handler whose policy is `onTimeout: allow` fails open, as every failed hook does (agent §9.1); the install plan says which do |
+| **An update rewrites what a person switched on** (an auto-updated pack changes an active profile, keymap or alias) | profiles, keymaps and suggested defaults never auto-update; active profiles and the selected keymap are pinned by content hash and stop applying when they differ (§4.7) | — |
+| **Hook text passes as the person's words** (a reply closes the `<hook-context>` frame; the block rides on the person's own message) | M1a: the frame cannot be closed or forged by a reply, each text carries a host-written source line, paths are scrubbed (§6.3; the escape is being fixed on `sec-hooks`) | an approved hook can still put labelled text beside a person's prompt: that is what `context` is for |
 | **A project file smuggles defaults through a profile** | a profile named by a project file applies only its `projectSettable` values, is shown expanded at trust, and its content hash is in `customiseHash` (§4.6) | — |
-| **A `@local` pack written by something other than the person** (an agent in a raw shell or an unconfined plugin, before 7C is enforced) | agent-facing kinds in `@local` packs apply only after a person trusts their hash (§4.2) | other kinds (styles, themes, keymaps) apply at once: annoying, not steering |
-| **A profile or keymap pack as a trap** (binds a destructive action to a common chord, hides a surface) | profiles and keymaps are content, shown in the install plan with what they change; reserved chords; destructive actions keep their confirmations whatever key runs them | — |
+| **Person layers written by something other than the person** (an agent in a raw shell or an unconfined plugin, where 7C is not enforced: `customise` values, `@local` packs, `control.db` itself) | nothing holds there: it is cp §4.6's accepted residual for all of server data, the `user` layer's rules and hooks included; the sandbox closes it where enforced; edits made outside `customise.set` are surfaced (`CUSTOMISE_EDITED`, §4.2) | on an unconfined host a role alias, `profiles.active` or a provider default can be rewritten (§14 question 14) |
+| **A profile or keymap pack as a trap** (binds a destructive action to a common chord, hides a surface) | profiles and keymaps are content, shown in the install plan with what they change; they never auto-update and an active one is pinned (§4.7); reserved chords; destructive actions keep their confirmations whatever key runs them | — |
 | **Spoofed trust UI** (a pane or panel imitating an approval card or a permission prompt) | trust dialogs are the shell's only; plugin surfaces are always inside host chrome naming the plugin and cannot draw outside their bounds, open modals or windows; locked theme tokens (§5.1 U5, §5.6, §5.8) | a user may still trust text inside a plugin's own pane; the chrome says whose it is |
 | **Panel reaches the app, the network or the disk** | opaque origin, no `allow-same-origin`, CSP `default-src 'none'` and `connect-src 'none'`, CSP `sandbox` on direct navigation, Permissions Policy off, no remote code; **frame navigation refused by the shell, or by the parent's `frame-src` in the web client; a client that has not proved it is treated as egress** (`panelEgress`, §5.8) | a renderer exploit in the shell's engine; DNS-prefetch and WebRTC side channels where an engine cannot close them; all measured by spike S-UI1 |
-| **A panel edits as the person, unasked** (people are exempt from command rules) | host-drawn confirmation for writing and publishing commands unless the person allowed that panel for that project; 2 writes a second (§5.9) | a person who allowed it gets what the panel does; every commit carries `Tx.via` and is undoable |
+| **A pane or panel edits as the person, unasked** (people are exempt from command rules; labels and arguments are the plugin's) | host-drawn confirmation for writing and publishing commands, showing the command's own title and arguments, unless the person allowed that plugin's surfaces for that project; 2 writes a second (§5.4, §5.9) | a person who allowed it gets what the panel does; every commit carries `Tx.via` and is undoable |
 | **Confused deputy through UI** (a panel or pane acting for someone else, or showing one viewer another's state) | panel instances bound server-side to viewer, project, branch and grants digest; authorisation per call is viewer ∩ grants ∩ `uses`; state documents cached per authority key (§5.4, §5.9) | callers with identical authority share state by design (pl §12) |
 | **UI as an exfiltration path** | panes cannot link or load remote images; panels as the row above; a panel's backend has only brokered egress to approved origins; `media.thumb` returns size-capped bytes, never a URL or path | an approved origin receives what the plugin sends it, as today (pl §12) |
 | **Slot data as a payload** (oversized or hostile values in a shared project) | schema subset validated in `fin-core` against the pinned schema; size caps; opaque to eval and render (§3.7) | a plugin reading its own slot must still treat it as input |
@@ -623,23 +638,31 @@ Agents can run plugin commands, receive plugin hook context and are prompted wit
 | Channel | As built | Rule here |
 |---|---|---|
 | A command's `data` result (through `fin` or MCP) | at most 1 MiB; decoded and checked (pl §3.8) | M1–M3 |
-| A plugin error's `fix` (lifted into `FinError.fix`); the plugin's own code is already dropped (pl §7, §11) | no scrub | M2, capped at 1 KiB |
+| A plugin's error | **safe as built:** a plugin's own code becomes `PLUGIN_COMMAND_FAILED` (pl §11); message and details are scrubbed (`plugins/host/plugin-errors.ts`); its `fix` is dropped for `agent` and `mcp` callers ("it would follow it as the host's next action") and scrubbed for people (`plugins/host/command-run.ts`) | unchanged |
 | Command titles, argument names and descriptions in `fin help @<id>` | manifest text reaches a terminal as written (pl §24.4 residual) | M2; names token-checked at validation, closing that residual |
-| A hook handler's `context {text}` | at most 16 KiB a reply, 64 KiB an event, control characters stripped; **delivered to the session as a separate steer**, a user-side message (agent §9.1, §27.1) | the one channel that is not a tool result: 8J prefixes a plugin handler's context with its source (`plugin:<id>/<handler>`), and the install plan says in words that the plugin "can add text to agent sessions" for every event that allows `context` |
+| A hook handler's `context {text}` | at most 16 KiB a reply, 64 KiB an event, control characters stripped and nothing else (`hooks/engine.ts`). **At a run's start the texts are appended to the person's own message** as one `<hook-context>…</hook-context>` block; context from an event without a prompt is steered in as the same block (`agent/hook-context.ts`; agent §9.1, §27.1). The block escaped nothing, so a reply holding `</hook-context>` could go on in what reads as the person's own words | **M1a**, and M2 |
 | `roles`, `prompts`, `skills`, `rubrics` | medium risk, exact content approved by a person, never auto-updated (pl §4.3, §5.3) | unchanged; an update's plan shows a text diff of agent-facing content |
 | Analysis artifacts | typed `fin-core` values; free text only where it is the media's own (a transcript) | unchanged: content, not instructions |
 | Project data a plugin wrote (text in ops a command returned, slot values) read back through `fin view` or a snapshot | ops are `fin-core` values committed under the invoker with `Tx.via` (pl §3.8) | content like any other project text; **slot values are not printed by `fin view`** unless asked for by slot, and then labelled with the plugin and capped |
 | Generated media | registered with provenance; perceived through `fin look` and `fin listen` | unchanged |
-| Settings values, profile and alias names | — | visible to an agent only where `agentVisible` is set; qualified ids are a closed ASCII grammar |
+| Settings values, definitions' names, aliases | — | `customise.get` and `customise.names` answer a non-human caller only what is marked agent-visible or agent-usable, with no layer and no alias provenance (§4.8); qualified ids are a closed ASCII grammar |
 | Declarative UI state, panel content, toasts | — | **never reach a model** (§5.10) |
 
-- **M1. Labelled.** Plugin output reaches an agent as a tool result that names its source (`via: plugin:<id>/<name>`), or, for hook context only, as the steer 7F built, prefixed with its source. It is never placed in a system prompt, an approval card, a trust dialog or a review item's server-written text.
-- **M2. Path-free and scrubbed.** Before any plugin-authored string reaches a non-human principal it goes through the host's scrubber, the one `log` already uses (paths become `<path>`, control and bidi characters become spaces, pl §3.6) extended with the exact directories the host gave that process (`PluginContext.dirs`), so a plugin cannot hand an agent a server-data path. This is the rule that already keeps registry folder paths from every caller but a person (pl §3.7), and the one the Windows follow-up of 2026-11-14 built for sessions: an error the model sees names no host path (`agent/builtin/path-free.ts`, agent §4.4), and a hook notice has server data, the home and every other absolute path replaced by `<path>` in its native, `\\?\`, UNC, `/`-separated and `file:` URL forms (agent §9.1; arch §21.1 `scrubbed`). Plugin-authored strings go through that same replacement, in every one of those forms.
+- **M1. Labelled.** Plugin output reaches an agent as a tool result that names its source (`via: plugin:<id>/<name>`). It is never placed in a system prompt, an approval card, a trust dialog or a review item's server-written text.
+- **M1a. Hook context sits in a frame its text cannot close.** It is the one channel that arrives beside a person's words, so it has a stricter rule, for **every** hook layer (a project hook's text is as untrusted as a plugin's):
+  1. **The frame is the host's.** No text can end or reopen it: the host escapes every sequence in a hook's text that could be read as the frame's opening or closing (whatever its case or spacing), or uses a per-block random delimiter the text cannot guess, and tests cover both forms. Text after a hook's reply is therefore always inside the frame.
+  2. **Each text is attributed inside the frame** by a host-written source line (`plugin:<id>/<handler>`, or `<layer>:<hookId>`), so one hook cannot pass as another or as the person.
+  3. **The person's text is kept apart.** The `userMessage` node keeps the text as typed (as built), and the frame follows it; nothing of a hook's is spliced into the person's sentence.
+  4. **Paths are scrubbed** (M2), which as built is true only of failure notices.
+
+  Point 1 is a defect in built code and is being fixed now on branch `sec-hooks`; points 2 and 4 are 8J's (§11).
+- **M2. Path-free and scrubbed.** Before any plugin-authored string reaches a non-human principal it goes through the host's scrubber, the one `log` already uses (paths become `<path>`, control and bidi characters become spaces, pl §3.6) extended with the exact directories the host gave that process (`PluginContext.dirs`), so a plugin cannot hand an agent a server-data path. This is the rule that already keeps registry folder paths from every caller but a person (pl §3.7), and the one the Windows follow-up of 2026-11-14 built for sessions: an error the model sees names no host path (`agent/builtin/path-free.ts`, agent §4.4), and a hook notice has server data, the home and every other absolute path replaced by `<path>` in its native, `\\?\`, UNC, `/`-separated and `file:` URL forms (agent §9.1; arch §21.1 `scrubbed`). Plugin-authored strings go through that same replacement, in every one of those forms. As built it covers plugin logs, errors and hook failure notices; a command's `data` and a hook's `context` are not path-scrubbed today, so M2 is an amendment for those two (§11).
 - **M3. Capped per call.** For `agent` and `mcp` callers a command's `data` is capped at 256 KiB; beyond it the result is `{truncated: true, bytes}` and the plugin must page.
-- **M1–M3 change 8B and 7F behaviour for non-human callers** (results are scrubbed and capped below 8B's 1 MiB; a plugin hook's context gains a prefix). They are amendments, listed in §11, not clarifications.
+- **M1a, M2 and M3 change 8B and 7F behaviour** (a command's `data` is scrubbed and capped below 8B's 1 MiB for non-human callers; hook context is framed, attributed and path-scrubbed). They are amendments, listed in §11, not clarifications.
 - **M4. Typed in training capture.** Unchanged from pl §11: command arguments, prompts and output hashes as `Content`; never raw plugin text or bodies.
 - **M5. A default rule for plugins that can send data out.** The server's default layer (§3.2: inherited by every role, bundled, pack or a person's own) gains `default.plugin-egress`: `ask plugin:**` where the plugin holds `net` or `secrets` and is not bundled (a source difference, recorded in §2.3's table). The default layer behaves as the role layer does today: a remembered exact allow lifts its `ask` (agent §7.3), and a refusal names it (`RULE_DENIED {layer: default}`). A remembered exact allow lifts it per project, as built (agent §7.3). An injected agent then cannot use an approved plugin's origin as an exfiltration path without a person seeing the command once (§14 question 10). The `where` condition (`pluginHolds`) is new and server-resolved, like `bytesOver`.
 - **M6. Per-project enablement narrows agents too.** `plugin.commands` already filters to what the caller may run (pl §3.8); it now also honours §4.6, so the commands of a plugin hidden or disabled for a project are absent for that project's sessions. Its hooks keep running, and may still add context, unless a person disabled the plugin (§4.6).
+- **Residual: hooks that hold `net`.** M5 is about commands an agent calls. A handler with `hooks:observe` and `net` sees its events' payloads (prompts, commands) with no call of the agent's to ask about; that stays pl §4.3's high-risk combination, approved by a person at install.
 - **Residual: `mcp` principals.** As built, command rules bind `agent` principals and exempt `mcp` and people (agent §7.2), so M5 does not cover an external agent calling through MCP. Extending rules to `mcp` is a 7B question this document does not open.
 
 ### 6.4 Limits and budgets
@@ -736,8 +759,8 @@ The existing order is untouched: **8C → {8D, 8G} → {8E, 8F} → 8H**, then s
 | Batch | Delivers | Depends on | Can start |
 |---|---|---|---|
 | **P0 Parity gates** | the fork test for `@finisher/captions-basic` and the examples; the "no private door" gate and its allow-list; the catalogue generated from `consumable()` with a drift gate (§2.4) | 8A, 8B (built) | **now** |
-| **8J Agent content** | `roles` and `prompts` consumable from packs (qualified ids; schemas moved to Rust; a pack's invalid role is refused at install validation, where a bundled role file fails the server's start today); the server default-rule layer every role inherits; `@finisher/agents` replacing the role and prompt files; the session's record of role and prompt id and hash; `skills` when 7G lands, `rubrics` with sub-project 10; rules M1–M3 and M5 of §6.3; the `content` profile; token-checked command metadata | 7B, 7F, 8B (built) | **now** |
-| **8I Customisation** | the resolver and layers (§4.2–4.4), the kernel key table, `settings` and `PluginContext.settings`, `profiles`, per-project enablement (hooks excepted, §4.6), `finisher.customise.json` with `customiseHash`, the `local` source with `@local/user` and `@local/workspace` and `localPackHash`, `customise.*` and `plugin.project.*`, the console's `customise why` | 8B, 7B's trust record (built) | **now** |
+| **8J Agent content** | `roles` and `prompts` consumable from packs (qualified ids; schemas moved to Rust; a pack's invalid role is refused at install validation, where a bundled role file fails the server's start today); the server default-rule layer every role inherits; `@finisher/agents` replacing the role and prompt files (with its `BUNDLED_PLUGINS` row); the session's record of role and prompt id and hash; hook context attribution and path scrubbing (M1a points 2 and 4, on top of the `sec-hooks` fix); `skills` when 7G lands, `rubrics` with sub-project 10; rules M1–M3 and M5 of §6.3; the `content` profile; token-checked command metadata | 7B, 7F, 8B (built) | **now** |
+| **8I Customisation** | the resolver and layers (§4.2–4.4), the kernel key table, `settings` and `PluginContext.settings`, `profiles`, per-project enablement (hooks excepted, §4.6), `finisher.customise.json` with `customiseHash`, the `local` source with `@local/user` and `@local/workspace`, the `CUSTOMISE_EDITED` evidence, behaviour-changing content that never auto-updates and the pins for active profiles and keymaps (§4.7), `customise.*` and `plugin.project.*`, the console's `customise why` | 8B, 7B's trust record (built) | **now** |
 | **8K Headless UI** | the `ui.*` schema, vocabulary, theme tokens and expression form; `plugin.ui.contributions`; the `plugin.ui` job kind, `ui.state.set`, `ui.notify`; the menu and keybinding resolver; the console renderer; the panel server half, `@finisher/plugin-ui` and `fin-plugin dev-ui`; the `ui` and `panel` profiles; **spike S-UI1** | 8I (enablement, settings); inspectors and overlays validate fully once 8C (artifacts) and 8H (slots, pack effects) land | after 8I; the spike **now** |
 | **8L Workflows and file commands** | `workflows` (§3.9), `fileCommands` (§3.11), the `workflow` profile | 8C (`job.submit`, the first cold plugin kind), 8G (secrets, for `publish`), 8K (menus) | after 8C and 8G; not a v1 gate |
 
@@ -745,14 +768,16 @@ The existing order is untouched: **8C → {8D, 8G} → {8E, 8F} → 8H**, then s
 
 | Batch | Adds, from this document |
 |---|---|
-| **6E** | `formatTemplates` consumable (owner decision of 2026-11-15; a host API minor, taken at merge per Decision P3). Recommended with it: ship the four first-party templates as `@finisher/formats` (§14 question 2) |
-| **8C** | analyzers declare `settings` (language, model choice) instead of private configuration; artifact kinds expose the mark projections overlays read; the first cold plugin kind that §3.11 reuses |
-| **8D** | `duckingRules` as content; scene and beat overlays declared (rendered by sub-project 9) |
-| **8G** | `defaults.provider.<modality>` through §4.5; approvals of kind `plugin` (agent §7.3) for paid calls; the Generate pane as the first real declarative pane |
-| **8H** | `slots`, `slot.set` and `slot.remove` in the version 7 bump (§3.7); the plan for effect ABI 2 (§3.3); `editPresets` for effect chains |
+| **6E** | `formatTemplates` consumable (owner decision of 2026-11-15; a host API minor, taken at merge per Decision P3; 6E therefore edits `consumable()` too). Recommended with it: ship the four first-party templates as `@finisher/formats`, with its `BUNDLED_PLUGINS` row (§14 question 2) |
+| **8C** | nothing that makes it wait. Its artifact kinds expose the mark projections overlays read, and its cold plugin kind is the one §3.11 reuses. *Adoption task, once 8I is in:* analyzers declare `settings` (language, model choice) in place of the configuration pl §8 gives them |
+| **8D** | `duckingRules` as content. *Adoption task, once 8K is in:* scene and beat overlays declared (rendered by sub-project 9) |
+| **8G** | nothing that makes it wait (pl §1.5 lets it run beside 8C). Approvals of kind `plugin` (agent §7.3) for paid calls are its own. *Adoption tasks:* `defaults.provider.<modality>` (§4.5) once 8I is in; the Generate pane as the first real declarative pane once 8K is in |
+| **8H** | `slots`, `slot.set` and `slot.remove` with their own model version (§3.7); the plan for effect ABI 2 (§3.3); `editPresets` for effect chains |
 | **Sub-project 9** | everything in §5.11 |
 | **Sub-project 10** | `qaProfiles`, `rubrics` as `@finisher/review` |
 | **Sub-project 11** | publishing the SDKs and the handbook; template and profile packs; the signed first-party registry (pl §20 decision 7) |
+
+**No existing batch gains a dependency.** Pl §1.5's graph stands: every item marked *adoption* is a follow-up task in whichever of the two batches lands second, so 8C–8H never wait for 8I or 8K, and 8G may still run beside 8C. Until an adoption task is done, the batch ships as pl designs it.
 
 ### 8.3 What can be built now, on 8B, with no desktop shell
 
@@ -763,7 +788,7 @@ The existing order is untouched: **8C → {8D, 8G} → {8E, 8F} → 8H**, then s
 5. **Spike S-UI1** in a browser and on the provisional Electron shell; it informs D10.
 6. **8K's server half** as soon as 8I is in: every surface but pixels, tested through the console.
 
-P0, 8J and 8I touch `agent/`, a new `customise/` and `fin-plugin-api`'s manifest and `consumable()` table; 8C touches the same table. Their plans must serialise the commits that edit it, and each takes its host API minor at merge.
+P0, 8J and 8I touch `agent/`, a new `customise/` and `fin-plugin-api`'s manifest and `consumable()` table. **6E, 8C and 8G edit that table too** (`formatTemplates`, `analyzers`, `providers`). Their plans must serialise the commits that edit it, and each takes its host API minor at merge (Decision P3).
 
 ---
 
@@ -778,6 +803,7 @@ Classes and exits follow pl §13 and agent §15; exact exits are fixed by each p
 | `ARTIFACT_MISSING {items, recipe}` | an effect ABI 2 input in `artifact` mode has no data on this machine (§3.3) |
 | `CUSTOMISE_KEY_UNKNOWN`, `CUSTOMISE_LOCKED {by: managed}`, `CUSTOMISE_NOT_PROJECT_SETTABLE` | `customise.set` (§4.3, §4.8) |
 | `PROFILE_UNKNOWN`, `PLUGIN_NOT_ENABLED_FOR_PROJECT` | §4.6, §4.7 |
+| `PROFILE_CHANGED {id}`, `CUSTOMISE_EDITED {layer, keys}` | status warnings, not errors (§4.7, §4.2) |
 | `SLOT_UNKNOWN`, `SLOT_INVALID {problems}`, `SLOT_TOO_LARGE` | `slot.set` (§3.7) |
 | `UI_SURFACE_UNKNOWN`, `UI_STATE_INVALID {problems}`, `UI_RATE_LIMITED {retryAfterMs}` | §5.4, §6.4 |
 | `PANEL_INSTANCE_ENDED`, `PANEL_METHOD_NOT_DECLARED {method}` | §5.9 |
@@ -800,9 +826,11 @@ Warnings added to `InstallPlan.warnings` (pl §5.4): `previewApi {kinds}`, `chan
 | C2 | A person's own content is a content pack (`@local/user`, `@local/workspace`) | every contribution kind becomes user-definable with one schema and one validator | §4.2 |
 | C3 | Installing or enabling a plugin never changes existing behaviour; defaults, bindings and themes change only by a person's value or profile | removes install-order effects and a class of hijacks | §4.5 |
 | C4 | Three precedence classes: values (strongest layer wins), names (qualified, never overridden), authority (restrictive wins) | one order cannot serve presets and permissions alike; class A keeps pl principle 8 | §4.3 |
-| C5 | Layer order `kernel < bundled < plugin < workspace < user < project < local`, with `managed` as a ceiling | the owner's order in the middle; `managed` as built (it cannot be overridden, agent §7.2); `local` strongest is new and differs from arch §8.3's wording (§14 question 13) | §4.2 |
+| C5 | Layer order `kernel < bundled < plugin < workspace < user < project < local`, with `managed` as a ceiling | the owner's order in the middle; `managed` and `local` where the built rule layers put them (`managed > local > project > user`, owner decision of 2026-11-08, agent §7.2); arch §8.3's wording is stale (§14 question 13) | §4.2 |
 | C8 | An installed plugin's definition has no short name unless a person aliases it; short names resolve only to aliases, a person's own, the kernel's and bundled definitions | otherwise installing a pack could change what `editor` or `bold` means, or break it | §4.4 |
-| C9 | A project file and a profile hide commands, UI and content, never hooks; a profile named by a project file is limited to `projectSettable` values | switching a guard off is a widening, and a travelling file must not do it or smuggle defaults | §4.6, §4.7 |
+| C9 | A project file and a profile hide commands, UI and content, never hooks; a profile named by a project file is limited to `projectSettable` values; a plugin that cannot run keeps its blocking handlers as failed hooks | switching a guard off is a widening: a travelling file must not do it, and neither may a crash an agent can cause | §4.6, §4.7 |
+| C10 | Profiles, keymaps and suggested defaults never auto-update, and active ones are pinned by content hash | otherwise an update changes behaviour a person switched on, with no plan shown | §4.7 |
+| C11 | No trust record for person layers; edits outside the human-only RPC are surfaced, not blocked | a hash in the same server data protects nothing where the sandbox is not enforced and is not needed where it is; one rule for every person-layer file (subject to §14 question 14) | §4.2 |
 | C6 | The op-log pins are the only lockfile; per-project enablement is local and an intersection; the project file recommends and narrows only | separates "what the project needs to be valid" from "what is offered here" | §4.6 |
 | C7 | Extension slots return, as generic kernel ops over pinned schemas | plugins need a place for typed project data; D24 is kept because the ops are generic | §3.7 |
 | U1 | The server owns UI contributions; clients render the kinds they support | one contract for desktop, web, console and later mobile; testable before a shell | §5.1 |
@@ -811,8 +839,9 @@ Warnings added to `InstallPlan.warnings` (pl §5.4): `previewApi {kinds}`, `chan
 | U4 | Surfaces act only through the plugin's own commands or the client's ordinary ops | "plugins propose; fin-core decides" holds for UI | §5.1 |
 | U5 | `fin` gets no UI surface | D16; keeps plugin UI text out of models | §5.10 |
 | U-P | Bundled plugins build feature UI from the public surfaces only | the UI half of parity (subject to §14 question 6) | §5.2 |
-| S1 | Plugin-authored text reaching a model is labelled, scrubbed and capped (M1–M3), and a default `ask` covers agents calling plugins that can send data out (M5) | the injected-agent threat ranks first; plugins multiply its channels | §6.3 |
-| S2 | Triggered workflows are human-enabled, run as an automation actor with the enabler's rights ∩ grants, and write only to new branches | D14's model for unattended edits | §3.9 |
+| S1 | Plugin-authored text reaching a model is labelled, scrubbed and capped (M1–M3); hook context sits in a frame its text cannot close, attributed per hook (M1a); a default `ask` covers agents calling plugins that can send data out (M5) | the injected-agent threat ranks first; plugins multiply its channels | §6.3 |
+| S2 | Triggered workflows are human-enabled, run under a server-minted `agent` credential bounded by the enabler's rights, and write only to a new branch | D14's model for unattended edits; an `agent` principal already meets rules, hooks and `APPROVAL_REQUIRED` as built, so 7B and 7F need no change | §3.9 |
+| S3 | A surface's writing command is confirmed by the host, for panes as for panels | labels and arguments are the plugin's and people are exempt from rules | §5.4, §5.9 |
 
 ---
 
@@ -821,7 +850,7 @@ Warnings added to `InstallPlan.warnings` (pl §5.4): `previewApi {kinds}`, `chan
 Applied only as each batch lands, except the two pointers marked *now*.
 
 - **Arch §14** (*now*): a pointer to this document for the principle, the catalogue, customisation and UI surfaces. **TASKS.md**, sub-project 8 (*now*): a pointer line.
-- **Arch §8.3** "Layered settings: `managed` > `project` > `user` > `local`": replaced by §4.2–4.3 when 8I lands (three classes; `local` strongest for values; `managed` a ceiling).
+- **Arch §8.3** "Layered settings: `managed` > `project` > `user` > `local`": replaced by §4.2–4.3 when 8I lands (three classes; the built rule order for values; `managed` a ceiling).
 - **Arch §14.2**: the table gains settings, profiles, keymaps, themes, layouts, workflows and file commands; "external tools" is read as `commands` (§3.2).
 - **Arch §17**: the left rail's feature entries become contributions (§5.2).
 - **Pl §1.2** (UI is sub-project 9's): the contract and the server half move to 8K; rendering stays with sub-project 9.
@@ -835,33 +864,38 @@ Applied only as each batch lands, except the two pointers marked *now*.
 |---|---|---|---|
 | 7B: an invalid bundled role file fails the server's start with `ROLE_INVALID` (agent §6.2) | bundled roles come from a pack verified by the bundled hash list; a pack's invalid role is refused at install validation | 8J | §3.2 |
 | 7B: the default rules (`default.plugin-install` and three more) are written in each bundled role file (agent §6.2) | they become a server layer every role inherits | 8J | §3.2 |
-| 7B: saved-prompt clash order settings over project over bundle (agent §6.4) | project over settings, if question 4 is answered (a) | 8J | §4.4 |
-| 7F: a plugin handler's `context` is delivered as a bare steer (agent §27.1) | prefixed with `plugin:<id>/<handler>` | 8J | §6.3 |
-| 8B: a command's `data` returns up to 1 MiB unscrubbed to every caller; a plugin error's `fix` is passed through (pl §3.8, §7) | scrubbed (M2) and capped at 256 KiB (M3) for `agent` and `mcp` callers | 8J | §6.3 |
+| 7B: saved-prompt clash order settings over project over bundle (agent §6.4) | **unchanged** (question 4, (a)); project over settings only if it is answered (b) | — | §4.4 |
+| 7F: hook context is one `<hook-context>` block with nothing escaped, appended to the person's own message at a run's start or steered in; only control characters are stripped (`agent/hook-context.ts`, `hooks/engine.ts`) | the frame cannot be closed or forged by a reply (M1a point 1); each text carries a host-written source line and paths are scrubbed (points 2 and 4, M2) | point 1: the security fix on `sec-hooks`; the rest: 8J | §6.3 |
+| 8B, 7F: hook rows come only from enabled, active plugins, so a crash loop, a revocation or a store problem removes a plugin's hooks (`plugins/host/hooks.ts`, `crash-loop.ts`) | its blocking handlers stay in the chain as failed hooks until a person acts | the security fix on `sec-hooks` | §4.6 |
+| 8B: a command's `data` returns up to 1 MiB to every caller, not path-scrubbed (pl §3.8). A plugin's error is already safe (`fix` dropped for `agent` and `mcp` callers, the rest scrubbed) | `data` scrubbed (M2) and capped at 256 KiB (M3) for `agent` and `mcp` callers | 8J | §6.3 |
 | 8B: `plugin.commands` filters by what the caller may run (pl §3.8) | also by per-project enablement | 8I | §4.6 |
 | 8B: `finisherd --plugin-dir` takes one code plugin and refuses content packs (pl §5.5 as built) | content packs accepted; the flag may repeat | 8I | §7.2 |
 | 7B: no default rule covers plugin commands; `plugin:**` is allowed within scopes (agent §7.2) | `default.plugin-egress` asks for agent calls to non-bundled plugins holding `net` or `secrets`, if question 10 is answered (a) | 8J | §6.3 |
 | 8A, 8B: `validate` accepts any command and property name the grammar allows (pl §24.4 residual) | names are token-checked, so a manifest accepted today may be refused | 8J | §6.3 |
 | 7A: a session row names its role (agent §6.2) | it also records the role's and prompt's qualified id and content hash; the journal is unchanged | 8J | §4.1 |
 | 8A: `validate` refuses reserved publishers outside bundled sources (pl §4.1) | a fourth source class `local` admits `@local/user` and `@local/workspace` | 8I | §2.3 |
-| Arch §8.3: `local` written last in `managed > project > user > local` | `local` strongest for values, if question 13 is answered (a) | 8I | §4.2 |
+| Arch §8.3 writes `managed > project > user > local` | the text follows the built rule order, `managed > local > project > user` (owner decision of 2026-11-08), which values share (question 13) | 8I | §4.2 |
+| 8A: only skills, prompts, roles and rubrics are exempt from automatic updates (`ContributionKind::agent_facing`, pl §5.3) | profiles, keymaps and suggested defaults and aliases join them as behaviour-changing content | 8I | §4.7 |
+| 7F: the only server-minted agent credentials are a hook's `fin` credential (maker `local:hooks`, agent §9.2); `draft` holds no `jobs.submit` | a second maker, `local:automation`, mints a triggered workflow's run credential, with `jobs.submit` for the kinds it names | 8L | §3.9 |
+| Pl §11: `BUNDLED_PLUGINS` holds `finisher/captions-basic` | a row per new bundled pack, in the batch that adds it | 6E, 8J, sub-projects 9 and 10 | §2.5 |
 - **6E plan**, owner question 6: answered (b) by the owner on 2026-11-15; the plan's own record of that answer is its author's to make.
 
 ---
 
 ## 12. Contradictions and gaps found in earlier documents
 
-1. **Layer order.** Arch §8.3 says `managed > project > user > local`. As built, command rules have no order at all (deny wins, agent §7.2), hooks run `managed, user, project, local, plugin` (agent §9.1), and saved prompts resolve settings over project over bundle (agent §6.4). The owner's order for customisation is bundled < plugin < workspace < user < project. §4.3 reconciles them by class. Two points actually conflict: the saved-prompt order (§14 question 4), and where `local` sits, which arch §8.3 writes weakest and nothing built decides (§14 question 13).
-2. **"Workspace" is undefined** as a configuration layer anywhere. `workspace/` is the agents' artifact folder (D22), which is unrelated. §4.2 defines the layer; §14 question 3 asks.
+1. **Layer order.** Arch §8.3 says `managed > project > user > local`. As built, command rules use `managed > local > project > user > role` (owner decision of 2026-11-08, 7B Decision 4; `agent/rules.ts`): every rule combines (deny, then ask, then allow) and the order breaks ties and gates trust. Hooks run `managed, user, project, local, plugin` (agent §9.1), which is a sequence, not a precedence. Saved prompts resolve settings over project over bundle (agent §6.4), by name. The owner's order for customisation, bundled < plugin < workspace < user < project, agrees with the rule layers. So arch §8.3's line is stale (§14 question 13), and the saved-prompt order is about names, not values, and stays (§4.4, §14 question 4).
+2. **"Workspace" is undefined** as a configuration layer anywhere. `workspace/` is the agents' artifact folder (D22), which is unrelated (it is `<project>/workspace/<session>`, so the folders do not overlap, but the shared word invites confusion). §4.2 defines the layer; §14 question 3 asks, and offers another name.
 3. **"External tools"** (arch §14.2, Agent row) has no manifest key in pl §4.2. §3.2 reads it as `commands`.
 4. **"Export presets" and "edit-style presets"** are named in arch §14.2 and pl §4.2 and defined nowhere; media §9.2 defines only format templates. §3.5 sketches both.
 5. **Host API minors are promised twice**: `job.submit` "takes the next minor" (pl §3.6, §24.4) and 6E's `formatTemplates` is a minor bump. Decision P3.
-6. **Stale schema numbers.** Pl §19 Decision 30 ends "ships with the schema-5 plugins format" where pl §3.9 and §10.4 say version 7; TASKS.md's sub-project 8 owner-decision line says mattes are "schema version 3". Both should read 7.
+6. **Stale schema numbers.** Pl §19 Decision 30 ends "ships with the schema-5 plugins format" where pl §3.9 and §10.4 say version 7; TASKS.md's sub-project 8 owner-decision line says mattes are "schema version 3". Both name a number that has since moved. Under the owner's bump-per-change rule the text should name the change ("the pins-and-mattes bump") and leave the number to the merge.
 7. **Pl §7.4's profile list** omits `hook`, which 7F built (agent §27).
 8. **Pl §5.5** says developer mode loads "one unpacked plugin" and, as built, refuses content packs; a content-only dev loop therefore does not exist. §7.2 adds it.
 9. **Arch §17's "Plugins" rail entry** and pl §1.2 imply a plugin browser, but nothing says where plugin *feature* UI goes. §5.2.
 10. **The beautifier port** (`archive/beautifier/PORT.md` §1) assumes a bundled plugin whose WGSL effect reads analyzer output as textures. Pl §10.4's ABI cannot express that, and "owner to confirm" there is still open. §3.3 (ABI 2) and §14 question 9.
 11. **Pl §24.4's open owner question** (an empty transaction from a command is `INVALID_OP`, not a no-op) matters more once workflows chain commands: a step that finds nothing to do should not fail the run. This document recommends answering it "no-op, `outcome: data`" but does not decide it.
+12. **Two defects in built code**, found by the third review while checking this document's claims, not in any document: hook context is framed without escaping and rides on the person's own message (`agent/hook-context.ts`), and a crash loop removes a plugin's guard hooks (`plugins/host/hooks.ts`, `crash-loop.ts`). Both are being fixed on branch `sec-hooks`; §4.6 and §6.3 state the behaviour the fixes must have.
 
 ---
 
@@ -876,6 +910,7 @@ Applied only as each batch lands, except the two pointers marked *now*.
 | **Opaque-origin and CSP details differ between engines** | S-UI1; panels are `preview` until it passes on the chosen shell |
 | **Slots bloat projects or become a second, untyped model** | size caps; schema subset; opaque to eval; pinned schemas |
 | **Dogfooding slows first-party features** | the kernel list (§2.2) is where speed is allowed to win; everything else pays the public-contract cost once, in the batch that builds it |
+| **Host confirmations on every write from a surface annoy**, bundled features included | one "let this plugin's surfaces edit this project" choice per plugin and project; the alternative is plugin-labelled buttons that edit as the person, unasked |
 | **A default `ask` on egress-capable plugins annoys** | it is one remembered allow per project and plugin command; bundled plugins are exempt (a listed source difference, §2.3) |
 | **Plugin short names are missed**: people must type qualified ids or set aliases | install plans offer aliases; `customise.names` lists what a short name could mean; the alternative let installs change meanings (C8) |
 
@@ -888,7 +923,9 @@ Applied only as each batch lands, except the two pointers marked *now*.
 - Panel files, like every file in the store, are verified at install and not re-hashed before use (pl §24.4).
 - Effect ABI 2's `artifact` mode gives up "the same picture everywhere" for the items that use it (§3.3).
 - A panel in a client that cannot confine frame navigation is as trusted as a plugin with `net` to any address; the plan says so (`panelEgress`).
-- Before 7C's profiles are enforced, non-agent-facing kinds in a `@local` pack can be written by any process running as the user.
+- Where 7C's profiles are not enforced, every person-layer file (`customise` values, `@local` packs, and the `control.db` that holds pins and choices) can be rewritten by any process running as the user, as the `user` layer's rules and hooks already can (cp §4.6). This document surfaces such edits; it does not stop them.
+- A failed guard hook whose policy is `onTimeout: allow` fails open.
+- A hook handler holding `net` sees its events' payloads; M5 does not reach it.
 - This document measures nothing; every number in §6.4 is a starting value.
 
 ---
@@ -912,14 +949,17 @@ Each has a recommendation (a) and alternatives.
    - (b) A trusted folder of projects: a `finisher.workspace.json` at a project root (a NAS share, D27) that applies to every project under it, trust-gated like project files. More useful to a studio today; one more travelling file to trust.
    - (c) Not built in v1: `workspace` is reserved in the order and collapses into `user`.
 
-4. **Should a trusted project's agent-steering names win over the person's own?** As built, a saved prompt in the owner's settings hides a project's prompt of the same name (agent §6.4); the owner's order puts `project` above `user`.
-   - **(a, recommended)** Uniform order: `project` over `user` for every name, because a project's prompts apply only after the person trusted their exact text, and the trust screen lists which of the person's names the project replaces. A small change to `agent/saved-prompts.ts` in 8J.
-   - (b) Keep the built exception for agent-facing names (`user` over `project`), documented as class N's one special case.
+   Whatever it means, the word is already taken by the agents' `workspace/` folder in a project (D22). If (a): call the layer **`server`** in files, RPCs and UI, keeping "workspace" only as the owner's word for it in this document.
 
-5. **Do extension slots return, and in which schema bump?**
-   - **(a, recommended)** Yes, in 8H's version 7 bump with `Project.plugins` (one bump, two generic ops in `fin-core`).
-   - (b) Yes, after v1, with a bump of their own.
-   - (c) No: plugins keep project data only in `pluginData`, which does not travel with the project.
+4. **Whose definition does a short name mean when a person and a trusted project both define it?** Today this is saved prompts only: as built, the owner's settings win over the project's, "so a project folder (which an agent could edit) can never shadow what the owner wrote" (agent §6.4). The owner's order puts `project` above `user`, but that order is about values.
+   - **(a, recommended)** Keep it as built, and make it the rule for every kind (§4.4): a person's own definition, then a trusted project's, then the kernel's or a bundled one. A project may set defaults; it may not take over a name the person defined. Consistent with §4.3, which keeps role and prompt aliases out of project files for the same reason.
+   - (b) Project first, for uniformity with values: a trusted project's prompt replaces the person's of the same name, listed at trust. Needs §4.3's alias rule relaxed too, or the two disagree.
+
+5. **Do extension slots return, and how are they versioned?** The owner's rule is one model version per change, the next free at merge (2026-11-09).
+   - **(a, recommended)** Yes, in v1, built with 8H, as their own model change taking the next free version (two generic ops in `fin-core`).
+   - (b) Yes, folded into the pins-and-mattes bump: one bump fewer, an exception to bump-per-change, and 8H cannot land without them.
+   - (c) Yes, after v1.
+   - (d) No: plugins keep project data only in `pluginData`, which does not travel with the project.
 
 6. **How strict is UI parity for bundled plugins (Decision U-P)?**
    - **(a, recommended)** Strict: bundled plugins use declarative surfaces and sandboxed panels only; what the vocabulary lacks is added for everyone; only the kernel UI list is built into the client.
@@ -955,16 +995,30 @@ Each has a recommendation (a) and alternatives.
     - (b) One major back, with no time promise.
     - (c) Only the current major; plugins must update with the app.
 
-13. **Where does the `local` layer (this machine, this project; never travels) sit for values?** Arch §8.3 writes `managed > project > user > local`; nothing built gives `local` a precedence.
-    - **(a, recommended)** Strongest below `managed`: a person's choice for one project on one machine beats the project file, so a shared project can never force a default on someone who set their own.
-    - (b) Weakest of the person layers, as arch §8.3 is written: the project file wins over a person's per-project choice.
+13. **Confirm that values use the rule layers' order.** The owner decided `managed > local > project > user` for command rules on 2026-11-08 (7B Decision 4, built in `agent/rules.ts`); arch §8.3 still reads `managed > project > user > local`.
+    - **(a, recommended)** Yes: values follow the same order, so a person's choice for one project on one machine beats the project file, and arch §8.3's line is corrected.
+    - (b) Values follow arch §8.3 as written (`local` weakest): the project file wins over a person's per-project choice, and rules and values order their layers differently.
     - (c) No `local` layer for values: per-project choices are `user`-layer values keyed by project id.
+
+14. **Should person-layer customisation be gated by a trust record, or only watched?** Where the sandbox is not enforced, anything running as the user can rewrite `settings.json`, the `@local` packs and `control.db` (cp §4.6, the owner's decision 6). That already covers the `user` layer's rules, hooks and saved prompts, which are not hashed.
+    - **(a, recommended)** Watched, not gated: guarded values and `@local` agent-facing definitions changed outside the human-only RPC raise `CUSTOMISE_EDITED` and a notice at the next session start. One rule for every person-layer file; honest that a hash in the same store stops nothing.
+    - (b) Gated: guarded values and `@local` agent-facing content apply only after a person confirms their hash at the console. Stops a careless or partly confined writer; an unconfined one can rewrite the record as well; and the as-built `user`-layer rules, hooks and prompts stay ungated unless 7B and 7F change too.
+    - (c) Neither: rely on the sandbox and the existing status warnings alone.
 
 ---
 
 ## 15. Review record
 
-Revision 1 had one independent review (a fresh reviewer given the sources and the draft, not the author's reasoning). Its blockers and how revision 2 answers them:
+Every review was by a fresh reviewer (Claude Opus 5.5, high effort) given the sources and the document, never the author's reasoning. Times are CET, 2026-11-15.
+
+| Round | Reviewed | Found | Answered in |
+|---|---|---|---|
+| 1 | revision 1 | 7 blockers, 16 should-fixes | revision 2 |
+| 2 | revision 2 (re-check of the fixes) | 3 of the 7 closed, 4 partly; 4 new should-fixes | revision 3 |
+| 3 | revision 3, against the built code too | 3 blockers, 10 should-fixes | revision 4 |
+| 4 onward | revision 4 | see the end of this section | — |
+
+**Round 1 (blockers).**
 
 | # | Finding | Answer |
 |---|---|---|
@@ -972,10 +1026,29 @@ Revision 1 had one independent review (a fresh reviewer given the sources and th
 | B2 | Effect ABI 2 pinned an artifact id, but artifacts are a machine-local, evictable cache whose ids differ per machine | two declared modes, `asset` and `artifact`; the second is a stated exception to §4.1 and the owner's call (§3.3, question 9) |
 | B3 | A sandboxed frame can still navigate itself, so "no network from a panel" did not hold | navigation refused by the shell or the parent's `frame-src`; an unproven client treats a reading panel as egress; added to spike S-UI1 (§5.8) |
 | B4 | A project file or profile could disable a plugin whose hook is a guard | hooks are outside project-file and profile narrowing; only a person stops them (§4.6, Decision C9) |
-| B5 | Six changes to as-built behaviour were not listed as amendments | listed in §11; `local`'s place is question 13 |
+| B5 | Six changes to as-built behaviour were not listed as amendments | listed in §11 |
 | B6 | A profile named by a project file bypassed `projectSettable` | limited to `projectSettable` values, expanded at trust, hashed into `customiseHash` (§4.6) |
 | B7 | The "closed" source table omitted the licence rule, the `@local` source and M5's bundled exemption | rows added; a fourth source `local` defined (§2.3) |
 
-**The re-check of revision 2** (a second fresh reviewer, given the blockers and the revised text) found B1, B2 and B4 closed and B3, B5, B6 and B7 partly closed. Revision 3 answers what it found: every source-dependent branch is now a row of §2.3, with a `Local` column (short names, the provider fallback, chord priority); a plugin's own defaults are only its own settings' (§4.2); aliases take their kind's `projectSettable` flag and a project-named profile applies in the `project` layer (§4.3, §4.6); the egress gate for panels covers every bridge method that returns data, and the per-frame navigation hooks are named, with Tauri's left to the spike (§5.8); the M5 rule, the name token-check and the session record are in §11's table; effect ABI 2 names its own model change and schema bump (§3.3); the kernel key table has an `agentVisible` flag and lives in `fin-plugin-api`; project files bind no keys (§4.5). **Revision 3's edits were checked by the author against the re-check's list, not by a third reviewer.**
+**Round 2** found B1, B2 and B4 closed and B3, B5, B6 and B7 partly closed. Revision 3: every source-dependent branch became a row of §2.3, with a `Local` column; a plugin's own defaults are only its own settings' (§4.2); aliases take their kind's `projectSettable` flag and a project-named profile applies in the `project` layer (§4.3, §4.6); the panel egress gate covers every bridge method that returns data (§5.8); the M5 rule, the name token-check and the session record entered §11; effect ABI 2 names its own model change (§3.3).
 
-Lower-severity findings taken: determinism wording (tolerance tiers, not bytes); `FormatTemplate` is `fin-media`'s; what a session records of its role; default rules as a server layer and pack roles' tools shown in the plan; the automation actor defined as an agent-class principal; reserved chords; `customise.get` filtered for agents; trust for agent-facing `@local` content; schemas moved to Rust; host-confirmed panel writes; the store re-hash residual; the provider-default rule marked new; project data in the agent-channel table; a full table for the UI keys; `recommend` gated on trust; two citations.
+**Round 3** read the built code as well as the documents.
+
+| # | Finding | Answer in revision 4 |
+|---|---|---|
+| B1 | Hook text can close its `<hook-context>` frame (nothing is escaped, `agent/hook-context.ts`), and the block is appended to the person's own message, not sent as a separate steer as revision 3 said | M1a: a frame the text cannot close, attribution per hook, the person's text kept apart, paths scrubbed (§6.3). The escape is a defect in built code, being fixed on `sec-hooks` |
+| B2 | A crash loop removes a plugin's hooks (`plugins/host/hooks.ts`), and an agent can cause one; so a guard could vanish without a person | a plugin that cannot run keeps its blocking handlers as failed hooks until a person acts (§4.6, Decision C9). Also a defect in built code, on `sec-hooks` |
+| B3 | An automatic update could rewrite a profile or keymap a person had switched on; only project-named profiles were pinned | profiles, keymaps and suggested defaults never auto-update, and active ones are pinned by content hash (§4.7, Decision C10) |
+| S1 | Rules do have a layer order, `managed > local > project > user` (owner decision of 2026-11-08); §4.2, §12 and question 13 said nothing built decided it | corrected; question 13 is now a confirmation |
+| S2 | A plugin error's `fix` is already dropped for agents and scrubbed for people | the channel table and §11 say so; no amendment |
+| S3 | Question 4 recommended project-over-person for names, against §4.3 and §4.4 | recommendation reversed to the built order; §4.4 gained the step for a project's definitions |
+| S4 | Slots were folded into "version 7", against the owner's bump-per-change rule | no number reserved; slots and ABI 2 each take the next free version; question 5 reframed |
+| S5 | 8C and 8G were given dependencies on 8I and 8K; 6E was missing from the `consumable()` serialisation | those items are adoption tasks; no existing batch gains a dependency (§8.2, §8.3) |
+| S6 | The automation actor needed 7B and 7F amendments nobody listed | it is a server-minted `agent` credential, which rules and hooks already bind; the one new thing is in §11 (§3.9) |
+| S7 | `@local` agent-facing content was hash-gated but the `customise` values beside it were not | the gate is removed as ineffective and asymmetric; edits are surfaced, the residual is stated, and question 14 asks (§4.2, Decision C11) |
+| S8 | A pane's button could write as the person, unasked | host-drawn confirmation for every surface, one choice per plugin and project (§5.4) |
+| S9 | `customise.names` answered agents unfiltered | filtered like `customise.get` (§4.8) |
+| S10 | Path scrubbing of hook context was a missing amendment | in §11's 7F row |
+| notes | 6E's template table; the `workspace` name; `BUNDLED_PLUGINS` rows; link buttons; hooks holding `net` | §2.5; question 3; §2.5 and §11; §5.3 (fixed URLs); §6.3 residual |
+
+**Round 4 onward.** Recorded below as each round ends.
