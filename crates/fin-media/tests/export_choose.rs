@@ -546,3 +546,24 @@ fn v2_answer_without_ms_mft_n_edition() {
     // AV1 still exports from the same answer.
     assert!(choose::encoders(t("av1-web"), &CapsView::V2(&caps), Os::Windows).is_ok());
 }
+
+/// `EXPORT_ASPECT_FIT`'s one shape (Decision 7), for the worker's report and the preflight.
+#[test]
+fn aspect_fit_warning_shape() {
+    let (timeline, frame) = (Size::new(1920, 1080), Size::new(1080, 1920));
+    let vp = fit::fit_inside(timeline, frame);
+    let w = fit::aspect_fit_warning(timeline, &vp, "social-9x16-1080p").expect("bars");
+    assert_eq!(w.code, "EXPORT_ASPECT_FIT");
+    assert_eq!(
+        w.details,
+        json!({
+            "timeline": [1920, 1080],
+            "frame": [1080, 1920],
+            "template": "social-9x16-1080p",
+            "viewport": { "x": 0, "y": 656, "width": 1080, "height": 608 },
+        })
+    );
+    // No bars, no warning.
+    let same = fit::fit_inside(timeline, Size::new(1280, 720));
+    assert!(fit::aspect_fit_warning(timeline, &same, "x").is_none());
+}

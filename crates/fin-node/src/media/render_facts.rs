@@ -4,11 +4,20 @@
 //! references, caption measurement (the server's shared font-cache measurer, the one eval and
 //! the edit path use) and the originals' stats and fast fingerprints run after it is released.
 //! Writes nothing and creates no job.
+//!
+//! Beside it, the pure export calls (plan 6E Task 8a): `exportPreflight` (the facts with the
+//! template, capability answer, destination and layer verdicts `finisherd` adds →
+//! `PreflightReport`), and `templateList`/`templateFind` over the first-party templates. A
+//! content pack's template (`@<pub>/<pack>:<name>`) is resolved by `finisherd` through the
+//! registry (`content.templateByRef`, Task 2b), never here.
 
 use fin_core::{CoreError, Rational};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 use serde_json::json;
+
+use fin_media::export::preflight::{self, PreflightFacts};
+use fin_media::export::template;
 
 use super::facts;
 use crate::engine::{Engine, Shared, State, lock, with_store};
@@ -124,4 +133,36 @@ impl Engine {
             rev: options.and_then(|o| o.rev),
         })
     }
+}
+
+/// The `PreflightReport` JSON (`{refusals, warnings}`) of a `PreflightFacts` JSON: every
+/// refusal in the order template, range, destination, originals, changed, codecs, captions,
+/// layers, each listing all its assets or items. Pure and synchronous. Throws
+/// `INVALID_REQUEST` for facts that do not parse.
+#[cfg_attr(test, allow(dead_code))] // called from JS only
+#[napi(catch_unwind)]
+pub fn export_preflight(facts_json: String) -> Result<String> {
+    let facts: PreflightFacts = serde_json::from_str(&facts_json).map_err(|e| {
+        reject(
+            CoreError::new("INVALID_REQUEST", format!("exportPreflight: {e}"))
+                .with_details(json!({ "field": "facts" })),
+        )
+    })?;
+    encode(&preflight::check(&facts))
+}
+
+/// The first-party format templates (`FormatTemplate[]` JSON), in the order `fin render
+/// --list-templates` shows them.
+#[cfg_attr(test, allow(dead_code))] // called from JS only
+#[napi(catch_unwind)]
+pub fn template_list() -> Result<String> {
+    encode(&template::first_party())
+}
+
+/// The first-party template `name` (`FormatTemplate` JSON), or `null`. Bare names only: a
+/// pack template (`@<pub>/<pack>:<name>`) is the registry's, so it is never found here.
+#[cfg_attr(test, allow(dead_code))] // called from JS only
+#[napi(catch_unwind)]
+pub fn template_find(name: String) -> Result<Option<String>> {
+    template::find(&name).map(encode).transpose()
 }

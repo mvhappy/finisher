@@ -1250,6 +1250,44 @@ export type CancelReason = "cancel" | "pause";
  */
 export type CapSupport = "hardware" | "software" | "none";
 /**
+ * A capability answer, either shape (`choose::CapsView`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CapsAnswer".
+ */
+export type CapsAnswer = MediaCapabilities | LegacyMediaCapabilities;
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "VideoCodec".
+ */
+export type VideoCodec = ("av1" | "h264" | "hevc" | "vp9" | "vp8" | "proRes") | "other";
+/**
+ * A codec profile a capability row is about (absent: the codec as a whole).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Profile".
+ */
+export type Profile =
+  | "baseline"
+  | "main"
+  | "high"
+  | "main10"
+  | "profile0"
+  | "profile2"
+  | "high10"
+  | "high422"
+  | "main422_10"
+  | "proRes422"
+  | "proRes4444"
+  | "other";
+/**
+ * The OS confinement the worker applied to itself (spec §3.5.1).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "WorkerSandbox".
+ */
+export type WorkerSandbox = "none" | "landlock" | "worker";
+/**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "UnmeasuredReason".
  */
@@ -1275,30 +1313,6 @@ export type Chroma = "mono" | "yuv420" | "yuv422" | "yuv444";
  * via the `definition` "ChromaSiting".
  */
 export type ChromaSiting = "unknown" | "left" | "center" | "topLeft";
-/**
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "VideoCodec".
- */
-export type VideoCodec = ("av1" | "h264" | "hevc" | "vp9" | "vp8" | "proRes") | "other";
-/**
- * A codec profile a capability row is about (absent: the codec as a whole).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "Profile".
- */
-export type Profile =
-  | "baseline"
-  | "main"
-  | "high"
-  | "main10"
-  | "profile0"
-  | "profile2"
-  | "high10"
-  | "high422"
-  | "main422_10"
-  | "proRes422"
-  | "proRes4444"
-  | "other";
 /**
  * The container family, from `ftyp`'s brands or the EBML `DocType`.
  *
@@ -1449,6 +1463,13 @@ export type ProjectId = string;
  * via the `definition` "DefaultValue".
  */
 export type DefaultValue = null | boolean | number | [number, number] | string;
+/**
+ * `EXPORT_DESTINATION`'s reasons other than `space`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "DestinationProblem".
+ */
+export type DestinationProblem = "exists" | "protected" | "notWritable" | "name";
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "DeviceAccess".
@@ -2434,19 +2455,19 @@ export type ProxyCodec = "h264" | "av1";
  */
 export type ProxyTier = "540" | "1080";
 /**
- * The OS confinement the worker applied to itself (spec §3.5.1).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "WorkerSandbox".
- */
-export type WorkerSandbox = "none" | "landlock" | "worker";
-/**
  * The state of an asset's original file, as the worker's opener would find it.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "OriginalState".
  */
 export type OriginalState = "ok" | "missing" | "link" | "cloudOnly" | "escapes" | "changed" | "io";
+/**
+ * An OS a build targets: what a build has code for differs by OS (6E plan Task 3).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Os".
+ */
+export type Os = "linux" | "macos" | "windows";
 /**
  * Where a parameter lives. An effect's paths are `<kind>.<param>`; on an item they are
  * addressed as `effects.<fx>.<param>`.
@@ -5555,6 +5576,181 @@ export interface CallLimits {
  */
 export interface CapabilitiesParams {}
 /**
+ * What `media.capabilities` v2 answers: per codec, profile and bit depth what this machine
+ * decodes and encodes and through which backend (with guidance for every gap), the audio
+ * codecs, the encoders that passed their test clip, the GPU a render would use and the worker.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MediaCapabilities".
+ */
+export interface MediaCapabilities {
+  audio: AudioCodecCaps[];
+  codecs: CodecCaps[];
+  encoders: EncoderCaps[];
+  gpu?: GpuAdapter | null;
+  worker: WorkerInfo;
+}
+/**
+ * One codec (and profile and bit depth, when the row is about one) on this machine.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CodecCaps".
+ */
+export interface CodecCaps {
+  /**
+   * The backends that would serve it, decode first, in the order they are tried.
+   */
+  backends: CapBackend[];
+  bitDepth?: number;
+  codec: VideoCodec;
+  decode: CapLevel;
+  encode: CapLevel;
+  guidance?: Guidance[];
+  profile?: Profile;
+}
+/**
+ * An encoder that encoded the capability probe's test clip (plan 6B-1 Decision 19).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "EncoderCaps".
+ */
+export interface EncoderCaps {
+  adapter?: AdapterId;
+  backend: string;
+  class: VendorClass;
+  codec: VideoCodec;
+  /**
+   * Runs on hardware (VideoToolbox, a hardware MFT, Microsoft's own hardware MFT); the
+   * `hwenc` pool and the proxy kind's resources key on it (Tasks 9, 14).
+   */
+  hw: boolean;
+  /**
+   * Intra-only frames per second at 540p, measured on the test clip (Decision 8).
+   */
+  intraFps?: number;
+  /**
+   * Can encode every frame as a keyframe.
+   */
+  intraOnly: boolean;
+  /**
+   * Concurrent sessions that opened, up to 4; absent when not counted.
+   */
+  sessionLimit?: number;
+}
+/**
+ * The GPU adapter frames were composited on (numeric ids, spec §21 decision 7).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "GpuAdapter".
+ */
+export interface GpuAdapter {
+  backend: string;
+  device: number;
+  deviceType: string;
+  /**
+   * The driver's identity: 16 hex digits of a digest of its name and full version text, so
+   * a driver update shows (the GPU shader cache's key, sp6 §26.7 answer 8) without the text.
+   * An answer from before it has none.
+   */
+  driverId?: string;
+  /**
+   * The driver's major version, when its version text has a number (the text itself is
+   * not kept).
+   */
+  driverMajor?: number;
+  name: string;
+  /**
+   * A CPU adapter (lavapipe, WARP).
+   */
+  software: boolean;
+  vendor: number;
+}
+/**
+ * The worker binary's versions and confinement (v2).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "WorkerInfo".
+ */
+export interface WorkerInfo {
+  /**
+   * [`RENDER_VERSION`](crate::RENDER_VERSION): part of every cache key (spec §2.5).
+   */
+  renderVersion: number;
+  sandbox: WorkerSandbox;
+  /**
+   * The compositor's pipeline set (`fin_compositor::shader_digest`: its WGSL and pipeline
+   * code, 16 hex digits): part of the GPU shader cache's key (sp6 §26.7 answer 8). An answer
+   * from before it has none.
+   */
+  shaderDigest?: string;
+  /**
+   * The `fin-workers` crate's version.
+   */
+  version: string;
+}
+/**
+ * What `media.capabilities` v1 answers (plan 6A Task 13): codecs, the GPU a render would use
+ * (`null` when no adapter, not even a software one, can be opened) and the worker's versions.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "LegacyMediaCapabilities".
+ */
+export interface LegacyMediaCapabilities {
+  codecs: CodecCapabilities;
+  gpu?: GpuAdapter | null;
+  worker: LegacyWorkerInfo;
+}
+/**
+ * What this machine can decode and encode: the shape of `fin-codecs`' `Capabilities`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CodecCapabilities".
+ */
+export interface CodecCapabilities {
+  video: LegacyCodecCaps[];
+}
+/**
+ * v1: one codec's support, the shape of `fin-codecs`' `CodecSupport`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "LegacyCodecCaps".
+ */
+export interface LegacyCodecCaps {
+  /**
+   * The backends that would be used, decode first.
+   */
+  backends: string[];
+  codec: VideoCodec;
+  decode: CapSupport;
+  encode: CapSupport;
+}
+/**
+ * v1: the worker binary's versions.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "LegacyWorkerInfo".
+ */
+export interface LegacyWorkerInfo {
+  /**
+   * [`RENDER_VERSION`](crate::RENDER_VERSION): part of every cache key (spec §2.5).
+   */
+  renderVersion: number;
+  /**
+   * The OS confinement the worker applied to itself (spec §3.5.1).
+   */
+  sandbox?: "none" | "landlock" | "worker";
+  /**
+   * The compositor's pipeline set (`fin_compositor::shader_digest`: its WGSL and pipeline
+   * code, 16 hex digits): part of the GPU shader cache's key (sp6 §26.7 answer 8). An answer
+   * from before it has none.
+   */
+  shaderDigest?: string;
+  /**
+   * The `fin-workers` crate's version.
+   */
+  version: string;
+}
+/**
  * A caption's words at the plan's time, and its layout when it was measured. `layout` is
  * `null` when it was not, and `unmeasured` says why (plan 4C Decision 36).
  *
@@ -5806,48 +6002,6 @@ export interface Check {
   details: unknown;
   name: string;
   ok: boolean;
-}
-/**
- * What this machine can decode and encode: the shape of `fin-codecs`' `Capabilities`.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "CodecCapabilities".
- */
-export interface CodecCapabilities {
-  video: LegacyCodecCaps[];
-}
-/**
- * v1: one codec's support, the shape of `fin-codecs`' `CodecSupport`.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "LegacyCodecCaps".
- */
-export interface LegacyCodecCaps {
-  /**
-   * The backends that would be used, decode first.
-   */
-  backends: string[];
-  codec: VideoCodec;
-  decode: CapSupport;
-  encode: CapSupport;
-}
-/**
- * One codec (and profile and bit depth, when the row is about one) on this machine.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "CodecCaps".
- */
-export interface CodecCaps {
-  /**
-   * The backends that would serve it, decode first, in the order they are tried.
-   */
-  backends: CapBackend[];
-  bitDepth?: number;
-  codec: VideoCodec;
-  decode: CapLevel;
-  encode: CapLevel;
-  guidance?: Guidance[];
-  profile?: Profile;
 }
 /**
  * What an opened media original holds (its shallow probe's `media`).
@@ -6146,6 +6300,46 @@ export interface Ctx {
   txId?: IdRef;
 }
 /**
+ * Where the export would be written and the room there (Decision 17; `finisherd` checks the
+ * rules and measures the volumes).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "DestinationFact".
+ */
+export interface DestinationFact {
+  file: ExportFile;
+  /**
+   * Free bytes on the destination's volume.
+   */
+  freeBytes: number;
+  /**
+   * What is wrong with the destination itself, when anything is.
+   */
+  problem?: DestinationProblem;
+  /**
+   * Free bytes on the server-data volume (the job's `out/`).
+   */
+  serverDataFreeBytes: number;
+}
+/**
+ * Where the export was written (Decision 17): inside the project by its project-relative
+ * path, outside it by the file name only (never a path).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ExportFile".
+ */
+export interface ExportFile {
+  external: boolean;
+  /**
+   * The file name, when `external`.
+   */
+  name?: string;
+  /**
+   * The project-relative path, when not `external`.
+   */
+  path?: string;
+}
+/**
  * A device node a profile may open (spec §8.10 GPU rows).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -6325,35 +6519,6 @@ export interface EffectPlan {
   params?: {
     [k: string]: PlanValue;
   };
-}
-/**
- * An encoder that encoded the capability probe's test clip (plan 6B-1 Decision 19).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "EncoderCaps".
- */
-export interface EncoderCaps {
-  adapter?: AdapterId;
-  backend: string;
-  class: VendorClass;
-  codec: VideoCodec;
-  /**
-   * Runs on hardware (VideoToolbox, a hardware MFT, Microsoft's own hardware MFT); the
-   * `hwenc` pool and the proxy kind's resources key on it (Tasks 9, 14).
-   */
-  hw: boolean;
-  /**
-   * Intra-only frames per second at 540p, measured on the test clip (Decision 8).
-   */
-  intraFps?: number;
-  /**
-   * Can encode every frame as a keyframe.
-   */
-  intraOnly: boolean;
-  /**
-   * Concurrent sessions that opened, up to 4; absent when not counted.
-   */
-  sessionLimit?: number;
 }
 /**
  * A project's status as fin-node serves it (`status()`, `takeover()` and the `status` event:
@@ -6750,24 +6915,6 @@ export interface Expect {
   fileId?: string;
   mtimeNs: string;
   size: number;
-}
-/**
- * Where the export was written (Decision 17): inside the project by its project-relative
- * path, outside it by the file name only (never a path).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "ExportFile".
- */
-export interface ExportFile {
-  external: boolean;
-  /**
-   * The file name, when `external`.
-   */
-  name?: string;
-  /**
-   * The project-relative path, when not `external`.
-   */
-  path?: string;
 }
 /**
  * One page of `diagnostics.export`, oldest first. `next` is an opaque position: pass it as
@@ -7440,34 +7587,6 @@ export interface TransitionState {
 export interface Generation {
   incarnation: string;
   n: number;
-}
-/**
- * The GPU adapter frames were composited on (numeric ids, spec §21 decision 7).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "GpuAdapter".
- */
-export interface GpuAdapter {
-  backend: string;
-  device: number;
-  deviceType: string;
-  /**
-   * The driver's identity: 16 hex digits of a digest of its name and full version text, so
-   * a driver update shows (the GPU shader cache's key, sp6 §26.7 answer 8) without the text.
-   * An answer from before it has none.
-   */
-  driverId?: string;
-  /**
-   * The driver's major version, when its version text has a number (the text itself is
-   * not kept).
-   */
-  driverMajor?: number;
-  name: string;
-  /**
-   * A CPU adapter (lavapipe, WARP).
-   */
-  software: boolean;
-  vendor: number;
 }
 /**
  * What the `library.hash` kind reports for one file; `hash` is `blake3:<hex>`.
@@ -8385,43 +8504,21 @@ export interface KnownDir {
   volume?: VolumeIdentity;
 }
 /**
- * What `media.capabilities` v1 answers (plan 6A Task 13): codecs, the GPU a render would use
- * (`null` when no adapter, not even a software one, can be opened) and the worker's versions.
+ * One layer verdict: a skip code an export would meet, for an item or an asset.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "LegacyMediaCapabilities".
+ * via the `definition` "LayerFact".
  */
-export interface LegacyMediaCapabilities {
-  codecs: CodecCapabilities;
-  gpu?: GpuAdapter | null;
-  worker: LegacyWorkerInfo;
-}
-/**
- * v1: the worker binary's versions.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "LegacyWorkerInfo".
- */
-export interface LegacyWorkerInfo {
+export interface LayerFact {
+  asset?: string;
+  code: string;
   /**
-   * [`RENDER_VERSION`](crate::RENDER_VERSION): part of every cache key (spec §2.5).
+   * The code's own details (`reason`, `matte`, `line`, …).
    */
-  renderVersion: number;
-  /**
-   * The OS confinement the worker applied to itself (spec §3.5.1, plan 6B-1 Task 18); an
-   * answer from before it has none: `none`.
-   */
-  sandbox?: "none" | "landlock" | "worker";
-  /**
-   * The compositor's pipeline set (`fin_compositor::shader_digest`: its WGSL and pipeline
-   * code, 16 hex digits): part of the GPU shader cache's key (sp6 §26.7 answer 8). An answer
-   * from before it has none.
-   */
-  shaderDigest?: string;
-  /**
-   * The `fin-workers` crate's version.
-   */
-  version: string;
+  details?: {
+    [k: string]: unknown;
+  };
+  item?: string;
 }
 /**
  * The `library.batch` call's params.
@@ -9184,44 +9281,6 @@ export interface ManifestPcm {
   key: string;
 }
 /**
- * What `media.capabilities` v2 answers: per codec, profile and bit depth what this machine
- * decodes and encodes and through which backend (with guidance for every gap), the audio
- * codecs, the encoders that passed their test clip, the GPU a render would use and the worker.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "MediaCapabilities".
- */
-export interface MediaCapabilities {
-  audio: AudioCodecCaps[];
-  codecs: CodecCaps[];
-  encoders: EncoderCaps[];
-  gpu?: GpuAdapter | null;
-  worker: WorkerInfo;
-}
-/**
- * The worker binary's versions and confinement (v2).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "WorkerInfo".
- */
-export interface WorkerInfo {
-  /**
-   * [`RENDER_VERSION`](crate::RENDER_VERSION): part of every cache key (spec §2.5).
-   */
-  renderVersion: number;
-  sandbox: WorkerSandbox;
-  /**
-   * The compositor's pipeline set (`fin_compositor::shader_digest`: its WGSL and pipeline
-   * code, 16 hex digits): part of the GPU shader cache's key (sp6 §26.7 answer 8). An answer
-   * from before it has none.
-   */
-  shaderDigest?: string;
-  /**
-   * The `fin-workers` crate's version.
-   */
-  version: string;
-}
-/**
  * The answer of [`Store::merge`](crate::Store::merge): merge group `merge_id`'s records on
  * the target, in order (or planned and rolled back, `dry_run`); `merged`: the source txIds
  * they copy; `skipped`: the candidates that conflict and were left on the source (with
@@ -9740,6 +9799,143 @@ export interface PluginInput {
   tmp: string;
 }
 /**
+ * What the preflight decides from (Decision 9).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PreflightFacts".
+ */
+export interface PreflightFacts {
+  /**
+   * The cached `media.capabilities` answer, v2 or v1; absent: the static tables.
+   */
+  caps?: CapsAnswer;
+  destination: DestinationFact;
+  /**
+   * What `finisherd` knows about the range's layers without rendering (6D's template-check
+   * verdicts and the like), each classed by `export::severity`.
+   */
+  layers?: LayerFact[];
+  /**
+   * The OS the export runs on (this build's when absent): what the static tables hold.
+   */
+  os?: Os;
+  /**
+   * Assets with a proxy in the cache: never used by an export, named in its refusal.
+   */
+  proxies?: string[];
+  purpose: RenderPurpose;
+  /**
+   * `renderFacts` at the rev the job will render.
+   */
+  render: RenderFacts;
+  /**
+   * The resolved template (first-party, or a content pack's, copied in).
+   */
+  template: FormatTemplate;
+}
+/**
+ * What `renderFacts` answers for `[from, to)` of a timeline at `rev`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RenderFacts".
+ */
+export interface RenderFacts {
+  branch: string;
+  codecs: CodecFact[];
+  originals: OriginalFact[];
+  range: RangeFacts;
+  refs: RangeRefs;
+  /**
+   * The timeline's resolution at `rev`: the preflight's output size and frame fit
+   * (`export::fit`).
+   */
+  resolution: Resolution;
+  /**
+   * The rev the facts were read at: the head when none was asked for.
+   */
+  rev: number;
+  timeline: string;
+  /**
+   * The `txHash` of the record at `rev` (absent at rev 0): the rev alone does not name a
+   * state, since an import rewind can give the same seq to another record (4B).
+   */
+  txHash?: string;
+}
+/**
+ * The range and its frame and sample counts (`jobs::RenderRange`), with the timeline's end.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RangeFacts".
+ */
+export interface RangeFacts {
+  /**
+   * The timeline's end.
+   */
+  end: Rational;
+  firstSample: number;
+  frames: number;
+  from: Rational;
+  /**
+   * The timeline's rate (every template's, spec §9.2).
+   */
+  rate: Rational;
+  samples: number;
+  to: Rational;
+}
+/**
+ * What `[from, to)` of a timeline reaches (see the module doc).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RangeRefs".
+ */
+export interface RangeRefs {
+  /**
+   * Every asset an item in the range draws or sounds, through nested timelines.
+   */
+  assets: string[];
+  /**
+   * The sha256s of the faces the range's caption blocks are measured and drawn with.
+   */
+  fonts: string[];
+  items: RangeItem[];
+  /**
+   * The caption blocks in the range that do not measure, in the order met.
+   */
+  unmeasured: UnmeasuredCaption[];
+}
+/**
+ * An item the range reaches, with the assets it reaches itself, sorted.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RangeItem".
+ */
+export interface RangeItem {
+  assets: string[];
+  item: string;
+  kind: ItemKind;
+}
+/**
+ * A caption block in the range without a layout: why, and the font keys concerned.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UnmeasuredCaption".
+ */
+export interface UnmeasuredCaption {
+  item: string;
+  keys: string[];
+  reason: UnmeasuredReason;
+}
+/**
+ * What the preflight answers: empty refusals means the export may be submitted.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PreflightReport".
+ */
+export interface PreflightReport {
+  refusals: CoreError[];
+  warnings: CoreError[];
+}
+/**
  * `settings.json` `privacy` (Decision 8). Absent keys fall through to the defaults; unknown
  * keys are ignored.
  *
@@ -10134,70 +10330,6 @@ export interface PurgeReport {
   removed: number;
 }
 /**
- * The range and its frame and sample counts (`jobs::RenderRange`), with the timeline's end.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "RangeFacts".
- */
-export interface RangeFacts {
-  /**
-   * The timeline's end.
-   */
-  end: Rational;
-  firstSample: number;
-  frames: number;
-  from: Rational;
-  /**
-   * The timeline's rate (every template's, spec §9.2).
-   */
-  rate: Rational;
-  samples: number;
-  to: Rational;
-}
-/**
- * An item the range reaches, with the assets it reaches itself, sorted.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "RangeItem".
- */
-export interface RangeItem {
-  assets: string[];
-  item: string;
-  kind: ItemKind;
-}
-/**
- * What `[from, to)` of a timeline reaches (see the module doc).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "RangeRefs".
- */
-export interface RangeRefs {
-  /**
-   * Every asset an item in the range draws or sounds, through nested timelines.
-   */
-  assets: string[];
-  /**
-   * The sha256s of the faces the range's caption blocks are measured and drawn with.
-   */
-  fonts: string[];
-  items: RangeItem[];
-  /**
-   * The caption blocks in the range that do not measure, in the order met.
-   */
-  unmeasured: UnmeasuredCaption[];
-}
-/**
- * A caption block in the range without a layout: why, and the font keys concerned.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "UnmeasuredCaption".
- */
-export interface UnmeasuredCaption {
-  item: string;
-  keys: string[];
-  reason: UnmeasuredReason;
-}
-/**
  * What a rebuild did.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -10467,29 +10599,6 @@ export interface TrustedVersions {
   snapshot?: number;
   targets?: number;
   timestamp?: number;
-}
-/**
- * What `renderFacts` answers for `[from, to)` of a timeline at `rev`.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "RenderFacts".
- */
-export interface RenderFacts {
-  branch: string;
-  codecs: CodecFact[];
-  originals: OriginalFact[];
-  range: RangeFacts;
-  refs: RangeRefs;
-  /**
-   * The rev the facts were read at: the head when none was asked for.
-   */
-  rev: number;
-  timeline: string;
-  /**
-   * The `txHash` of the record at `rev` (absent at rev 0): the rev alone does not name a
-   * state, since an import rewind can give the same seq to another record (4B).
-   */
-  txHash?: string;
 }
 /**
  * `in/manifest.json` (spec §4.2): built by `fin-node` from the snapshot's asset table,

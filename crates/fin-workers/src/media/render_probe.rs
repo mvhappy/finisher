@@ -54,7 +54,7 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
     let mut frames = if p.check_manifest {
         RenderFrames::new(&p.render, &samples, &snapshot.project, &manifest)?
     } else {
-        RenderFrames::build(&p.render, &samples, &snapshot.project, &manifest)?
+        RenderFrames::without_manifest_check(&p.render, &samples, &snapshot.project, &manifest)?
     };
     if let Some(k) = p.restart_after {
         for n in 0..=k.min(frames.frames.saturating_sub(1)) {

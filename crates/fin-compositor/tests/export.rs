@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 use common::{Case, Patterns, cases};
 use fin_compositor::compare::{passes, t1};
 use fin_compositor::export_nv12::{from_rgba8, from_rgba8_threads};
-use fin_compositor::letterbox::{pad_nv12, pad_rgba};
+use fin_compositor::letterbox::{frame_nv12, pad_nv12, pad_rgba};
 use fin_compositor::{Nv12Frame, nv12, reference};
 use fin_media::export::fit::{Viewport, fit_inside};
 use fin_media::{RENDER_VERSION, Size};
@@ -245,43 +245,43 @@ fn letterbox_refuses_an_odd_offset() {
     pad_nv12(&picture, &vp);
 }
 
-/// The encoder's frame (the picture converted, then padded) against the oracle's (the picture
-/// padded in RGBA, then converted): equal for a letterbox, whose bars meet the picture only
-/// along chroma row pairs; in a pillarbox only two chroma columns differ: the picture's first
-/// (its left tap is the bar in the oracle, the picture's own edge in the encoder's frame) and
-/// the bar's column just right of the picture (its left tap is the picture's last column in
-/// the oracle; plain black in the encoder's frame).
+/// `frame_nv12` is the one frame function the encoder's input and the T5 oracle share: the
+/// picture padded in RGBA, then converted (Decision 7), byte for byte, for a letterbox and a
+/// pillarbox alike; its bars are exact black and its picture rows `from_rgba8`'s wherever the
+/// chroma filter does not reach a bar.
 #[test]
-fn padded_conversion_matches_the_oracles() {
-    for (timeline, frame) in [((1920, 1080), (1080, 1920)), ((640, 480), (1280, 720))] {
+fn frame_nv12_pads_then_converts() {
+    for (timeline, frame) in [
+        ((1920, 1080), (1080, 1920)),
+        ((1080, 1920), (1920, 1080)),
+        ((640, 480), (1280, 720)),
+        ((1280, 720), (1920, 1080)),
+    ] {
         let vp = fit_inside(
             Size::new(timeline.0, timeline.1),
             Size::new(frame.0, frame.1),
         );
         let rgba = noise(vp.picture(), timeline.0);
-        let encoder = pad_nv12(&from_rgba8(&rgba, vp.picture()), &vp);
+        let framed = frame_nv12(&rgba, vp.picture(), &vp);
         let oracle = from_rgba8(&pad_rgba(&rgba, vp.picture(), &vp), vp.frame);
-        assert_eq!(encoder.y, oracle.y, "{vp:?}: luma");
-        let fcw = vp.frame.width as usize / 2;
-        let edges = [vp.x as usize / 2, (vp.x + vp.width) as usize / 2];
-        let differ: Vec<usize> = (0..encoder.uv.len() / 2)
-            .filter(|&i| encoder.uv[2 * i..2 * i + 2] != oracle.uv[2 * i..2 * i + 2])
-            .map(|i| i % fcw)
-            .collect();
-        if vp.x == 0 {
-            assert!(
-                differ.is_empty(),
-                "{vp:?}: a letterbox converts identically"
-            );
-        } else {
-            assert!(
-                !differ.is_empty(),
-                "{vp:?}: the pillarbox's edge taps differ"
-            );
-            assert!(
-                differ.iter().all(|k| edges.contains(k)),
-                "{vp:?}: only {edges:?}"
-            );
+        assert_eq!(framed, oracle, "{vp:?}: pad, then convert");
+        // Luma is per pixel: the picture's rows are its own conversion's, the bars 16.
+        let picture = from_rgba8(&rgba, vp.picture());
+        let (fw, pw) = (vp.frame.width as usize, vp.width as usize);
+        for row in 0..vp.frame.height as usize {
+            let line = &framed.y[row * fw..(row + 1) * fw];
+            let r = row.wrapping_sub(vp.y as usize);
+            if r < vp.height as usize {
+                let (x, w) = (vp.x as usize, pw);
+                assert_eq!(
+                    &line[x..x + w],
+                    &picture.y[r * pw..(r + 1) * pw],
+                    "row {row}"
+                );
+                assert!(line[..x].iter().chain(&line[x + w..]).all(|&c| c == 16));
+            } else {
+                assert!(line.iter().all(|&c| c == 16), "bar row {row}");
+            }
         }
     }
 }
@@ -341,35 +341,40 @@ fn letterbox_reference_matches_gpu_t1() {
             .render(&gpu, &c.plan, &mut src, vp.picture())
             .unwrap()
             .rgba8;
+        // T1 on the pictures themselves (the bars would only dilute it), and the bars exact.
+        let m = t1(&reference, &rendered);
+        assert!(passes(&m), "{}: T1 {m:?}", c.name);
         let (a, b) = (
             pad_rgba(&reference, vp.picture(), &vp),
             pad_rgba(&rendered, vp.picture(), &vp),
         );
-        let m = t1(&a, &b);
-        assert!(passes(&m), "{}: padded T1 {m:?}", c.name);
-        // The frames each side hands on: the encoder's (converted, padded) and the oracle's
-        // (padded, converted) differ by no more than T1 allows per code, but for a
-        // pillarbox's two edge chroma columns (`padded_conversion_matches_the_oracles`).
-        let encoder = pad_nv12(&from_rgba8(&rendered, vp.picture()), &vp);
-        let oracle = from_rgba8(&a, vp.frame);
-        let fcw = vp.frame.width as usize / 2;
-        let edges = if vp.x > 0 {
-            vec![vp.x as usize / 2, (vp.x + vp.width) as usize / 2]
-        } else {
-            Vec::new()
-        };
-        let uv = |f: &Nv12Frame| -> Vec<u8> {
-            f.uv.chunks(2)
-                .enumerate()
-                .filter(|(i, _)| !edges.contains(&(i % fcw)))
-                .flat_map(|(_, p)| p.to_vec())
-                .collect()
-        };
+        let (fw, x0, x1) = (vp.frame.width, vp.x, vp.x + vp.width);
+        let (y0, y1) = (vp.y, vp.y + vp.height);
+        for (i, (p, q)) in a.chunks(4).zip(b.chunks(4)).enumerate() {
+            let (x, y) = (i as u32 % fw, i as u32 / fw);
+            if !(x0..x1).contains(&x) || !(y0..y1).contains(&y) {
+                assert!(
+                    p == [0, 0, 0, 255] && q == [0, 0, 0, 255],
+                    "{}: bar at {x},{y}",
+                    c.name
+                );
+            }
+        }
+        // The frames each side hands on, through the one frame function: the encoder's input
+        // (the GPU render) and the oracle's (the reference) differ by no more than T1 allows
+        // per code, over the whole frame.
+        let encoder = frame_nv12(&rendered, vp.picture(), &vp);
+        let oracle = frame_nv12(&reference, vp.picture(), &vp);
+        assert_eq!(
+            oracle,
+            from_rgba8(&a, vp.frame),
+            "the oracle pads, then converts"
+        );
         for (plane, x, y) in [
-            ("y", encoder.y.clone(), oracle.y.clone()),
-            ("uv", uv(&encoder), uv(&oracle)),
+            ("y", &encoder.y, &oracle.y),
+            ("uv", &encoder.uv, &oracle.uv),
         ] {
-            let d: Vec<u8> = x.iter().zip(&y).map(|(p, q)| p.abs_diff(*q)).collect();
+            let d: Vec<u8> = x.iter().zip(y).map(|(p, q)| p.abs_diff(*q)).collect();
             let over = d.iter().filter(|&&d| d > 2).count();
             let max = d.iter().copied().max().unwrap_or(0);
             assert!(
@@ -378,5 +383,7 @@ fn letterbox_reference_matches_gpu_t1() {
                 c.name
             );
         }
+        // Equal RGBA in, equal bytes out: the encoder's input is the oracle's picture.
+        assert_eq!(frame_nv12(&reference, vp.picture(), &vp), oracle);
     }
 }
