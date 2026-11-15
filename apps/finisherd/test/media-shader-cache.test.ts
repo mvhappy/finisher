@@ -37,11 +37,11 @@ const UNIX = process.platform !== "win32";
 /** What the capability probe and the warm job report for lavapipe (the driver's identity a digest). */
 const LAVAPIPE = { backend: "vulkan", deviceType: "Cpu", name: "llvmpipe (LLVM 20.1.2, 256 bits)", vendor: 0x10005, device: 0, driverMajor: 25, driverId: "0123456789abcdef", software: true };
 const NVIDIA = { backend: "vulkan", deviceType: "DiscreteGpu", name: "NVIDIA GeForce", vendor: 0x10de, device: 0x2504, driverMajor: 580, driverId: "fedcba9876543210", software: false };
-const BUILD = { version: "0.1.0", renderVersion: 2 };
+const BUILD = { version: "0.1.0", renderVersion: 2, shaderDigest: "00112233aabbccdd" };
 /** A `media.capabilities` answer: the adapter a render would use and the worker's build. */
-const report = (gpu: object | null = LAVAPIPE, worker: { version: string; renderVersion: number } = BUILD) => ({ codecs: { video: [] }, gpu, worker: { ...worker, sandbox: "landlock" } });
+const report = (gpu: object | null = LAVAPIPE, worker: { version: string; renderVersion: number; shaderDigest: string } = BUILD) => ({ codecs: { video: [] }, gpu, worker: { ...worker, sandbox: "landlock" } });
 /** A `media.shaderCache` answer. */
-const result = (adapter: object = LAVAPIPE, mesa = true, worker = BUILD) => ({ pipelines: 19, adapter, mesa, workerVersion: worker.version, renderVersion: worker.renderVersion });
+const result = (adapter: object = LAVAPIPE, mesa = true, worker = BUILD) => ({ pipelines: 19, adapter, mesa, workerVersion: worker.version, renderVersion: worker.renderVersion, shaderDigest: worker.shaderDigest });
 
 /** A cache bound to a recording engine and a fixed capability answer (`undefined`: the probe fails). */
 function bound(o: ShaderCacheOptions, answer: object | undefined) {
@@ -123,12 +123,14 @@ describe("the environment and the grants", () => {
         MESA_DISK_CACHE_COMBINE_RW_WITH_RO_FOZ: "1",
         // Relative to Mesa's directory in `tmp`, up to the root and down to the database.
         MESA_DISK_CACHE_READ_ONLY_FOZ_DBS: UP + db.slice(1),
+        // Mesa's own read-write cache in the temp, capped (Mesa's default is 1 GiB).
+        MESA_SHADER_CACHE_MAX_SIZE: "32M",
       },
       reads: [`${db}.foz`, `${db}_idx.foz`],
     });
-    // The warm job's own: Mesa's single-file cache in its `out/`, nothing of the shared cache.
-    // Capped below a published database's own cap.
-    expect(cache.warmEnv(join(sd, "jobs", "w1"))).toEqual({ MESA_DISK_CACHE_SINGLE_FILE: "1", MESA_SHADER_CACHE_DIR: join(sd, "jobs", "w1", "out", "cache"), MESA_SHADER_CACHE_MAX_SIZE: "48M" });
+    // The warm job's own: Mesa's single-file cache in its `out/`, nothing of the shared cache
+    // (bounded by the publish caps, not by Mesa's size limit, which that cache does not apply).
+    expect(cache.warmEnv(join(sd, "jobs", "w1"))).toEqual({ MESA_DISK_CACHE_SINGLE_FILE: "1", MESA_SHADER_CACHE_DIR: join(sd, "jobs", "w1", "out", "cache") });
   });
 
   test("the_media_family_adds_them_and_the_warm_kind_is_registered", () => {
@@ -289,6 +291,8 @@ describe("when it warms", () => {
     ["another adapter", report(NVIDIA)],
     ["another RENDER_VERSION", report(LAVAPIPE, { ...BUILD, renderVersion: 3 })],
     ["another worker build", report(LAVAPIPE, { ...BUILD, version: "0.2.0" })],
+    ["another shader set", report(LAVAPIPE, { ...BUILD, shaderDigest: "ffeeddccbbaa9988" })],
+    ["an answer without a shader digest", report(LAVAPIPE, { version: BUILD.version, renderVersion: BUILD.renderVersion } as typeof BUILD)],
   ])("%s_warms_again", async (_, answer) => {
     const sd = serverData();
     await published(sd);
@@ -402,12 +406,14 @@ describe.runIf(LINUX)("end to end", () => {
     const before = files(root);
     await a.t.close();
 
-    // The next server's media workers read it: Mesa's environment and the files as read grants
-    // (that server does not warm again here, so the files must stay exactly as published).
+    // The next server's media workers read it: Mesa's environment and the files as read grants.
+    // It warms when the key changed; the real capability answer matches the key the real warm
+    // result left, so it does not, and the files stay exactly as published.
     const reqs2: JobSpawnRequest[] = [];
-    const b = await server(reqs2, false);
+    const b = await server(reqs2, true);
     const again = await b.t.runJob("media.look", lookParams, { project: pid });
     expect(again.state, JSON.stringify(again.error)).toBe("succeeded");
+    expect(await b.cache.checked()).toBe("current");
     const spawn = reqs2.find((r) => r.family === "media" && r.env?.MESA_DISK_CACHE_READ_ONLY_FOZ_DBS !== undefined)!;
     const env = spawn.env ?? {};
     expect(env.MESA_DISK_CACHE_COMBINE_RW_WITH_RO_FOZ).toBe("1");

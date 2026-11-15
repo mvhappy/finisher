@@ -9797,6 +9797,10 @@
           "default": "none",
           "description": "The OS confinement the worker applied to itself (spec §3.5.1, plan 6B-1 Task 18); an\nanswer from before it has none: `none`."
         },
+        "shaderDigest": {
+          "description": "The compositor's pipeline set (`fin_compositor::shader_digest`: its WGSL and pipeline\ncode, 16 hex digits): part of the GPU shader cache's key (sp6 §26.7 answer 8). An answer\nfrom before it has none.",
+          "type": "string"
+        },
         "version": {
           "description": "The `fin-workers` crate's version.",
           "type": "string"
@@ -18718,6 +18722,10 @@
           "minimum": 0,
           "type": "integer"
         },
+        "shaderDigest": {
+          "description": "The compositor's pipeline set (`fin_compositor::shader_digest`), as `media.capabilities`\nreports it in `worker.shaderDigest`.",
+          "type": "string"
+        },
         "workerVersion": {
           "description": "The `fin-workers` crate's version.",
           "type": "string"
@@ -18728,7 +18736,8 @@
         "adapter",
         "mesa",
         "workerVersion",
-        "renderVersion"
+        "renderVersion",
+        "shaderDigest"
       ],
       "type": "object"
     },
@@ -21817,6 +21826,10 @@
         },
         "sandbox": {
           "$ref": "#/$defs/WorkerSandbox"
+        },
+        "shaderDigest": {
+          "description": "The compositor's pipeline set (`fin_compositor::shader_digest`: its WGSL and pipeline\ncode, 16 hex digits): part of the GPU shader cache's key (sp6 §26.7 answer 8). An answer\nfrom before it has none.",
+          "type": "string"
         },
         "version": {
           "description": "The `fin-workers` crate's version.",

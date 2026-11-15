@@ -30,4 +30,7 @@ pub struct ShaderCacheResult {
     pub worker_version: String,
     /// [`RENDER_VERSION`](crate::RENDER_VERSION).
     pub render_version: u32,
+    /// The compositor's pipeline set (`fin_compositor::shader_digest`), as `media.capabilities`
+    /// reports it in `worker.shaderDigest`.
+    pub shader_digest: String,
 }

@@ -139,6 +139,7 @@ pub fn report(
             version: env!("CARGO_PKG_VERSION").to_string(),
             render_version: RENDER_VERSION,
             sandbox,
+            shader_digest: Some(fin_compositor::shader_digest().to_string()),
         },
     }
 }

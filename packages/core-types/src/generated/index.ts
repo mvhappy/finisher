@@ -7965,6 +7965,12 @@ export interface LegacyWorkerInfo {
    */
   sandbox?: "none" | "landlock" | "worker";
   /**
+   * The compositor's pipeline set (`fin_compositor::shader_digest`: its WGSL and pipeline
+   * code, 16 hex digits): part of the GPU shader cache's key (sp6 §26.7 answer 8). An answer
+   * from before it has none.
+   */
+  shaderDigest?: string;
+  /**
    * The `fin-workers` crate's version.
    */
   version: string;
@@ -8747,6 +8753,12 @@ export interface WorkerInfo {
    */
   renderVersion: number;
   sandbox: WorkerSandbox;
+  /**
+   * The compositor's pipeline set (`fin_compositor::shader_digest`: its WGSL and pipeline
+   * code, 16 hex digits): part of the GPU shader cache's key (sp6 §26.7 answer 8). An answer
+   * from before it has none.
+   */
+  shaderDigest?: string;
   /**
    * The `fin-workers` crate's version.
    */
@@ -10139,6 +10151,11 @@ export interface ShaderCacheResult {
    * [`RENDER_VERSION`](crate::RENDER_VERSION).
    */
   renderVersion: number;
+  /**
+   * The compositor's pipeline set (`fin_compositor::shader_digest`), as `media.capabilities`
+   * reports it in `worker.shaderDigest`.
+   */
+  shaderDigest: string;
   /**
    * The `fin-workers` crate's version.
    */

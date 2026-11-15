@@ -840,6 +840,11 @@ fn a_confined_look_hits_the_warm_shader_cache() {
     );
     assert_eq!(res["renderVersion"], fin_media::RENDER_VERSION, "{res}");
     assert!(res["workerVersion"].is_string(), "{res}");
+    assert_eq!(
+        res["shaderDigest"].as_str().map(str::len),
+        Some(16),
+        "{res}"
+    );
     let foz: Vec<PathBuf> = stamps(&warm.out())
         .into_iter()
         .map(|(p, ..)| p)

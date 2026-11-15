@@ -25,6 +25,7 @@ pub fn run(job: &StartJob) -> Result<Value, JobError> {
         adapter: adapter(info),
         worker_version: env!("CARGO_PKG_VERSION").to_string(),
         render_version: RENDER_VERSION,
+        shader_digest: fin_compositor::shader_digest().to_string(),
     };
     drop(compositor);
     drop(gpu);

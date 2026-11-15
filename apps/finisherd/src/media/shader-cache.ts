@@ -21,9 +21,10 @@
 //   runs cold).
 // - **When.** Checked once per server run, at the first spawn of a media process, in the
 //   background (never blocking a start or a look). `current.json` keeps the key the published
-//   cache was warmed for: the worker's build (`fin-workers` version, `RENDER_VERSION`) and the
-//   adapter with its driver's identity (a digest of the driver's name and full version text,
-//   so a Mesa update shows). The server learns the current key from the `media.capabilities`
+//   cache was warmed for: the worker's build (`fin-workers` version, `RENDER_VERSION` and the
+//   compositor's pipeline set: `shaderDigest`, a digest of its WGSL and pipeline code, so a
+//   shader change re-warms without a `RENDER_VERSION` bump) and the adapter with its driver's
+//   identity (a digest of the driver's name and full version text, so a Mesa update shows). The server learns the current key from the `media.capabilities`
 //   answer it keeps for the run (asked here if nothing asked yet: one warm-worker job, which a
 //   server with libraries runs at start anyway), and submits the warm-up only when the key
 //   differs or the generation is damaged. No adapter: no warm-up, said once. No answer: no
@@ -44,7 +45,7 @@ import { lstat, mkdir, open, readdir, rename, rm, writeFile } from "node:fs/prom
 import { join, relative, sep } from "node:path";
 import { randomBytes } from "node:crypto";
 import type { FinError, JobOwner } from "@finisher/contracts";
-import type { ShaderCacheResult } from "@finisher/core-types";
+import type { GpuAdapter, LegacyWorkerInfo, ShaderCacheResult } from "@finisher/core-types";
 import { Effect } from "effect";
 import { finError, toFinError } from "../errors.ts";
 import { type KindSpec, NO_EXTRAS, type SpawnExtras } from "../jobs/kinds.ts";
@@ -74,20 +75,29 @@ const UP = 64;
 const MAX_TMP_DEPTH = UP - 16;
 const GENERATION = /^g-[0-9a-z]+-[0-9a-f]{8}$/;
 const DB_NAME = /^db[0-9]$/;
-/** The warm job's own Mesa cache, capped below [`DB_CAP`] (Mesa's size syntax). */
-const WARM_MAX_SIZE = "48M";
+/**
+ * A media worker's own read-write Mesa cache, in its private temp and thrown away with the job
+ * (Mesa's size syntax; its default is 1 GiB). The warm job's single-file cache, which Mesa does
+ * not size-limit, is bounded by the publish caps instead.
+ */
+const WORKER_RW_MAX_SIZE = "32M";
 
-/** What the published cache was warmed for: the worker's build and the adapter and its driver. */
-export interface ShaderCacheKey {
+/** The worker's build the published cache was warmed by. */
+interface ShaderCacheBuild {
   readonly workerVersion: string;
   readonly renderVersion: number;
+  readonly shaderDigest: string;
+}
+
+/** What the published cache was warmed for (`current.json`'s own format): the worker's build and the adapter and its driver. */
+export interface ShaderCacheKey extends ShaderCacheBuild {
   readonly adapter: { readonly backend: string; readonly vendor: number; readonly device: number; readonly name: string; readonly driverId: string };
 }
 
 /** The part of a `media.capabilities` answer (v1 or v2) the check reads. */
 export interface ShaderCacheProbe {
-  readonly gpu?: { readonly backend: string; readonly vendor: number; readonly device: number; readonly name: string; readonly driverId?: string } | null;
-  readonly worker: { readonly version: string; readonly renderVersion: number };
+  readonly gpu?: Pick<GpuAdapter, "backend" | "vendor" | "device" | "name" | "driverId"> | null;
+  readonly worker: Pick<LegacyWorkerInfo, "version" | "renderVersion" | "shaderDigest">;
 }
 
 /** This run's check: none yet (or off), warmed, already current, or why not. */
@@ -111,20 +121,21 @@ export interface ShaderCacheCurrent {
 }
 
 const sameKey = (a: ShaderCacheKey | undefined, b: ShaderCacheKey | undefined): boolean => a !== undefined && b !== undefined && keyText(a) === keyText(b);
-const keyText = (k: ShaderCacheKey): string => JSON.stringify([k.workerVersion, k.renderVersion, k.adapter.backend, k.adapter.vendor, k.adapter.device, k.adapter.name, k.adapter.driverId]);
+const keyText = (k: ShaderCacheKey): string => JSON.stringify([k.workerVersion, k.renderVersion, k.shaderDigest, k.adapter.backend, k.adapter.vendor, k.adapter.device, k.adapter.name, k.adapter.driverId]);
 
-/** The key of an adapter and a build, `undefined` for an adapter without a driver identity. */
-function keyOf(gpu: ShaderCacheProbe["gpu"], workerVersion: string, renderVersion: number): ShaderCacheKey | undefined {
-  if (gpu == null || typeof gpu.driverId !== "string") return undefined;
-  return { workerVersion, renderVersion, adapter: { backend: gpu.backend, vendor: gpu.vendor, device: gpu.device, name: gpu.name, driverId: gpu.driverId } };
+/** The key of an adapter and a build, `undefined` for an adapter without a driver identity or a build without a shader digest. */
+function keyOf(gpu: ShaderCacheProbe["gpu"], build: { readonly workerVersion?: unknown; readonly renderVersion?: unknown; readonly shaderDigest?: unknown }): ShaderCacheKey | undefined {
+  const { workerVersion, renderVersion, shaderDigest } = build;
+  if (gpu == null || typeof gpu.driverId !== "string" || typeof workerVersion !== "string" || typeof renderVersion !== "number" || typeof shaderDigest !== "string") return undefined;
+  return { workerVersion, renderVersion, shaderDigest, adapter: { backend: gpu.backend, vendor: gpu.vendor, device: gpu.device, name: gpu.name, driverId: gpu.driverId } };
 }
 
 function parseKey(v: unknown): ShaderCacheKey | undefined {
-  const k = v as { workerVersion?: unknown; renderVersion?: unknown; adapter?: Record<string, unknown> } | null | undefined;
+  const k = v as { workerVersion?: unknown; renderVersion?: unknown; shaderDigest?: unknown; adapter?: Record<string, unknown> } | null | undefined;
   const a = k?.adapter;
-  if (typeof k?.workerVersion !== "string" || typeof k.renderVersion !== "number" || typeof a !== "object" || a === null) return undefined;
+  if (typeof a !== "object" || a === null) return undefined;
   if (typeof a.backend !== "string" || typeof a.vendor !== "number" || typeof a.device !== "number" || typeof a.name !== "string" || typeof a.driverId !== "string") return undefined;
-  return keyOf(a as ShaderCacheProbe["gpu"], k.workerVersion, k.renderVersion);
+  return keyOf(a as ShaderCacheProbe["gpu"], k ?? {});
 }
 
 const fail = (message: string, details: Record<string, unknown> = {}): FinError => finError("JOB_FAILED", `the shader cache warm-up: ${message}`, details);
@@ -184,6 +195,7 @@ export class ShaderCache {
         MESA_SHADER_CACHE_DIR: tmp,
         MESA_DISK_CACHE_COMBINE_RW_WITH_RO_FOZ: "1",
         MESA_DISK_CACHE_READ_ONLY_FOZ_DBS: dbs.map((d) => "../".repeat(UP) + d.slice(1)).join(","),
+        MESA_SHADER_CACHE_MAX_SIZE: WORKER_RW_MAX_SIZE,
       },
       reads: dbs.flatMap((d) => [`${d}.foz`, `${d}_idx.foz`]),
     };
@@ -191,7 +203,7 @@ export class ShaderCache {
 
   /** The warm job's variables: Mesa's single-file cache in its own `out/`. */
   warmEnv(jobDir: string): Record<string, string> {
-    return { MESA_DISK_CACHE_SINGLE_FILE: "1", MESA_SHADER_CACHE_DIR: join(jobDir, "out", OUT_CACHE), MESA_SHADER_CACHE_MAX_SIZE: WARM_MAX_SIZE };
+    return { MESA_DISK_CACHE_SINGLE_FILE: "1", MESA_SHADER_CACHE_DIR: join(jobDir, "out", OUT_CACHE) };
   }
 
   /**
@@ -210,7 +222,7 @@ export class ShaderCache {
       this.#log("the GPU shader cache warm-up on a Mesa driver left no database; the current cache is kept");
       return { dbs: 0, kept: true };
     }
-    const key = r?.adapter === undefined || typeof r.workerVersion !== "string" || typeof r.renderVersion !== "number" ? undefined : keyOf(r.adapter, r.workerVersion, r.renderVersion);
+    const key = r?.adapter === undefined ? undefined : keyOf(r.adapter, r);
     const root = await this.#ensureRoot();
     const generation = `g-${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`;
     const dbs: string[] = [];
@@ -267,8 +279,8 @@ export class ShaderCache {
             this.#log("the GPU shader cache is not warmed: there is no GPU adapter");
             return "noAdapter" as const;
           }
-          const whole = this.#current !== undefined || this.#key !== undefined;
-          if (whole && sameKey(this.#key, keyOf(gpu, worker.version, worker.renderVersion))) return "current" as const;
+          // `#key` is set only for a whole `current.json` (a damaged generation has none).
+          if (sameKey(this.#key, keyOf(gpu, { workerVersion: worker.version, renderVersion: worker.renderVersion, shaderDigest: worker.shaderDigest }))) return "current" as const;
           yield* Effect.ignore(engine.submit(OWNER, { kind: MEDIA_SHADER_CACHE, params: {}, priority: "background" }));
           return "submitted" as const;
         }),
