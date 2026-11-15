@@ -1,0 +1,610 @@
+//! `eval::range::references` (plan 6E Task 5, Decision 8): the assets, fonts, captions and
+//! items a range reaches, by an interval walk that evaluates no frame. The corpus test holds it
+//! to an exhaustive per-frame evaluation; the others pin the cases a sampled walk would miss.
+//!
+//! Corpus files are read relative to the package directory, so the wasm runner needs only
+//! `--dir .` (as `eval_corpus.rs`).
+
+mod eval_common;
+
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use eval_common::*;
+use fin_core::captions::preset;
+use fin_core::eval::range::{RangeRefs, references};
+use fin_core::eval::{Layer, PlanValue, UnmeasuredReason, eval_audio, eval_frame};
+use fin_core::layout::testing::FakeMeasurer;
+use fin_core::layout::{Measured, TextMeasurer, TextRequest};
+use fin_core::view::timeline_end;
+use fin_core::{
+    Asset, CoreError, FontFormat, FontPin, FontSource, Interp, Item, ItemBody, Mask, ParamValue,
+    Project, Rational, TrackKind, font_key, upcast_snapshot,
+};
+use serde_json::Value;
+
+static FAKE: FakeMeasurer = FakeMeasurer {
+    missing: Vec::new(),
+};
+
+fn asset_value(id: &str) -> ParamValue {
+    ParamValue::Asset { asset: id.into() }
+}
+
+fn image(id: &str, asset: &str, start: Rational, duration: Rational) -> Item {
+    Item::new(
+        id,
+        start,
+        duration,
+        ItemBody::Image {
+            asset: asset.into(),
+        },
+    )
+}
+
+fn nested(id: &str, timeline: &str, start: Rational, source_in: Rational, d: Rational) -> Item {
+    Item::new(
+        id,
+        start,
+        d,
+        ItemBody::Nested {
+            timeline: timeline.into(),
+            source_in,
+        },
+    )
+}
+
+fn refs(p: &Project, from: Rational, to: Rational) -> RangeRefs {
+    references(p, "tl1", from, to, None).unwrap()
+}
+
+fn ids(set: &BTreeSet<String>) -> Vec<&str> {
+    set.iter().map(String::as_str).collect()
+}
+
+fn item_ids(r: &RangeRefs) -> BTreeSet<String> {
+    r.items.iter().map(|i| i.item.clone()).collect()
+}
+
+/// A media asset `id` (another `a1`).
+fn media(p: &mut Project, id: &str) {
+    let mut a: Asset = p.assets["a1"].clone();
+    a.id = id.into();
+    a.path = format!("{id}.bin");
+    a.fingerprint = format!("fp-{id}");
+    p.assets.insert(id.into(), a);
+}
+
+// ---- the oracle: every frame evaluated -------------------------------------------------------
+
+/// What one evaluated frame references (`inputs::referenced_assets`' collection, plus the
+/// matte when it names an asset), its items, and its unmeasured captions.
+#[derive(Default)]
+struct Seen {
+    assets: BTreeSet<String>,
+    items: BTreeSet<String>,
+    unmeasured: BTreeSet<(String, String, Vec<String>)>,
+}
+
+fn value_asset(v: &PlanValue, out: &mut BTreeSet<String>) {
+    if let PlanValue::Asset { asset } = v {
+        out.insert(asset.clone());
+    }
+}
+
+fn seen_layer(p: &Project, l: &Layer, out: &mut Seen) {
+    out.items.insert(l.item.clone());
+    if let Some(s) = &l.source {
+        out.assets.insert(s.asset.clone());
+    }
+    for e in &l.effects {
+        e.params
+            .values()
+            .for_each(|v| value_asset(v, &mut out.assets));
+    }
+    if let Some(g) = &l.graphic {
+        out.assets.insert(g.asset.clone());
+        g.slots
+            .values()
+            .for_each(|v| value_asset(v, &mut out.assets));
+    }
+    if let Some(m) = l.mask.as_ref().filter(|m| p.assets.contains_key(&m.matte)) {
+        out.assets.insert(m.matte.clone());
+    }
+    if let Some(u) = l.caption.as_ref().and_then(|c| c.unmeasured.as_ref()) {
+        let reason = format!("{:?}", u.reason);
+        out.unmeasured
+            .insert((l.item.clone(), reason, u.keys.clone()));
+    }
+    for c in l.children.iter().flatten() {
+        seen_layer(p, c, out);
+    }
+}
+
+/// The union over every frame of `[from, to)` at the timeline's rate, and the audio plan's
+/// assets and items over the range.
+fn exhaustive(
+    p: &Project,
+    timeline: &str,
+    from: Rational,
+    to: Rational,
+    m: Option<&dyn TextMeasurer>,
+) -> Seen {
+    let tl = p.timelines.iter().find(|t| t.id == timeline).unwrap();
+    let mut out = Seen::default();
+    for k in 0.. {
+        let t = Rational::from_int(k).checked_div(tl.rate).unwrap();
+        if t >= to {
+            break;
+        }
+        if t < from {
+            continue;
+        }
+        let plan = eval_frame(p, timeline, t, m).unwrap();
+        plan.layers.iter().for_each(|l| seen_layer(p, l, &mut out));
+    }
+    for a in eval_audio(p, timeline, from, to).unwrap().items {
+        out.assets.insert(a.asset.clone());
+        for e in &a.effects {
+            e.values
+                .values()
+                .for_each(|v| value_asset(v, &mut out.assets));
+        }
+        out.items.insert(a.item);
+        out.items.extend(a.via);
+    }
+    out
+}
+
+fn reported(r: &RangeRefs) -> BTreeSet<(String, String, Vec<String>)> {
+    r.unmeasured
+        .iter()
+        .map(|u| (u.item.clone(), format!("{:?}", u.reason), u.keys.clone()))
+        .collect()
+}
+
+/// Every corpus project with its timeline and whether it measures captions.
+fn corpus() -> Vec<(String, String, bool, Project)> {
+    let dir = Path::new("tests/eval_corpus/projects");
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("{}: {e} (wasm runners need --dir .)", dir.display()))
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.ends_with(".json"))
+        .collect();
+    names.sort();
+    names
+        .into_iter()
+        .map(|name| {
+            let case: Value =
+                serde_json::from_str(&std::fs::read_to_string(dir.join(&name)).unwrap()).unwrap();
+            let project = upcast_snapshot(case["project"].clone()).unwrap();
+            let timeline = case["timeline"].as_str().unwrap().to_string();
+            let measurer = case["measurer"].as_bool().unwrap_or(false);
+            (name, timeline, measurer, project)
+        })
+        .collect()
+}
+
+#[test]
+fn references_equal_exhaustive_eval_on_corpus() {
+    let mut checked = 0;
+    for (name, timeline, measurer, p) in corpus() {
+        let m: Option<&dyn TextMeasurer> = measurer.then_some(&FAKE);
+        let tl = p.timelines.iter().find(|t| t.id == timeline).unwrap();
+        let end = timeline_end(tl).unwrap();
+        assert!(end.is_positive(), "{name}: an empty timeline");
+        let part = |n: i64, d: i64| end.checked_mul(Rational::new(n, d).unwrap()).unwrap();
+        for (from, to) in [
+            (r("0"), end),
+            (r("0"), part(1, 2)),
+            (part(1, 3), part(2, 3)),
+        ] {
+            let got = references(&p, &timeline, from, to, m).unwrap();
+            let want = exhaustive(&p, &timeline, from, to, m);
+            let at = format!("{name} [{from}, {to})");
+            assert_eq!(got.assets, want.assets, "{at}: assets");
+            assert_eq!(item_ids(&got), want.items, "{at}: items");
+            assert_eq!(reported(&got), want.unmeasured, "{at}: unmeasured captions");
+            checked += 1;
+        }
+    }
+    assert!(checked >= 60, "the corpus shrank: {checked} ranges");
+}
+
+#[test]
+fn references_include_between_samples() {
+    // Samples at 0, 10 and 20 s would see only `a1`; the image lies wholly between two.
+    let p = project_with(vec![timeline(
+        "tl1",
+        vec![
+            track(
+                "v1",
+                TrackKind::Video,
+                vec![clip("c1", secs(0), secs(0), secs(25))],
+            ),
+            track(
+                "v2",
+                TrackKind::Video,
+                vec![image("i1", "a2", r("12"), r("1/2"))],
+            ),
+        ],
+    )]);
+    assert_eq!(ids(&refs(&p, secs(0), secs(25)).assets), ["a1", "a2"]);
+    let half_open = refs(&p, secs(0), secs(12));
+    assert_eq!(ids(&half_open.assets), ["a1"], "the range is half-open");
+    assert_eq!(ids(&refs(&p, r("25/2"), secs(25)).assets), ["a1"]);
+    let i1 = refs(&p, secs(0), secs(25))
+        .items
+        .into_iter()
+        .find(|i| i.item == "i1")
+        .unwrap();
+    assert_eq!(i1.assets, ["a2"]);
+}
+
+#[test]
+fn references_through_nested_offset() {
+    // Outer [10, 15) shows inner [20, 25) (`sourceIn` 20): only the image there.
+    let mut p = project_with(vec![
+        timeline(
+            "tl1",
+            vec![track(
+                "v1",
+                TrackKind::Video,
+                vec![nested("n1", "tl2", secs(10), secs(20), secs(5))],
+            )],
+        ),
+        timeline(
+            "tl2",
+            vec![
+                track(
+                    "w1",
+                    TrackKind::Video,
+                    vec![clip("c1", secs(0), secs(0), secs(5))],
+                ),
+                track(
+                    "w2",
+                    TrackKind::Video,
+                    vec![image("i1", "a2", secs(20), secs(5))],
+                ),
+                track(
+                    "w3",
+                    TrackKind::Video,
+                    vec![image("i2", "a5", secs(24), secs(5))],
+                ),
+            ],
+        ),
+    ]);
+    media(&mut p, "a5");
+    let all = refs(&p, secs(0), secs(30));
+    assert_eq!(ids(&all.assets), ["a2", "a5"]);
+    assert_eq!(
+        item_ids(&all).into_iter().collect::<Vec<_>>(),
+        ["i1", "i2", "n1"]
+    );
+    // Outer [12, 13) is inner [22, 23): `i2` starts at inner 24.
+    assert_eq!(ids(&refs(&p, secs(12), secs(13)).assets), ["a2"]);
+    assert!(refs(&p, secs(0), secs(10)).assets.is_empty());
+    // A missing nested timeline draws nothing; the nested item is still in the range.
+    p.timelines.pop();
+    let gone = refs(&p, secs(0), secs(30));
+    assert!(gone.assets.is_empty());
+    assert_eq!(item_ids(&gone).into_iter().collect::<Vec<_>>(), ["n1"]);
+}
+
+#[test]
+fn references_nested_cycle_refused() {
+    let p = project_with(vec![
+        timeline(
+            "tl1",
+            vec![track(
+                "v1",
+                TrackKind::Video,
+                vec![nested("n1", "tl2", secs(0), secs(0), secs(5))],
+            )],
+        ),
+        timeline(
+            "tl2",
+            vec![track(
+                "w1",
+                TrackKind::Video,
+                vec![nested("n2", "tl1", secs(0), secs(0), secs(5))],
+            )],
+        ),
+    ]);
+    let e = references(&p, "tl1", secs(0), secs(5), None).unwrap_err();
+    assert_eq!(e.code, "NESTED_CYCLE");
+}
+
+#[test]
+fn references_transition_handles() {
+    // A crossfade of 2 s at the cut at 10 s: `c1` shows to 11 s, `i1` from 9 s.
+    let mut tl = timeline(
+        "tl1",
+        vec![track(
+            "v1",
+            TrackKind::Video,
+            vec![
+                clip("c1", secs(0), secs(0), secs(10)),
+                image("i1", "a2", secs(10), secs(10)),
+            ],
+        )],
+    );
+    tl.tracks[0].transitions.push(crossfade(
+        "tr1",
+        "c1",
+        "i1",
+        secs(2),
+        fin_core::Curve::Linear,
+    ));
+    let p = project_with(vec![tl]);
+    assert_eq!(ids(&refs(&p, r("21/2"), secs(20)).assets), ["a1", "a2"]);
+    assert_eq!(ids(&refs(&p, secs(11), secs(20)).assets), ["a2"]);
+    assert_eq!(ids(&refs(&p, secs(9), r("19/2")).assets), ["a1", "a2"]);
+    assert_eq!(ids(&refs(&p, secs(8), secs(9)).assets), ["a1"]);
+    // The walk agrees with a frame inside the outgoing handle.
+    let plan = eval_frame(&p, "tl1", r("21/2"), None).unwrap();
+    assert!(plan.layers.iter().any(|l| l.item == "c1"));
+}
+
+#[test]
+fn references_collect_mask_matte() {
+    let mut p = project_with(Vec::new());
+    let mut matte: Asset = p.assets["a2"].clone();
+    matte.id = "m1".into();
+    p.assets.insert("m1".into(), matte);
+    let mask = |matte: &str| Mask {
+        matte: matte.into(),
+        feather: 0.0,
+        choke: 0.0,
+        invert: false,
+    };
+    let mut c1 = clip("c1", secs(0), secs(0), secs(5));
+    c1.common.mask = Some(mask("m1"));
+    // A matte that names no asset (an artifact reference) is not an input.
+    let mut c2 = clip("c2", secs(5), secs(0), secs(5));
+    c2.common.mask = Some(mask("art1"));
+    p.timelines = vec![timeline(
+        "tl1",
+        vec![track("v1", TrackKind::Video, vec![c1, c2])],
+    )];
+    let all = refs(&p, secs(0), secs(10));
+    assert_eq!(ids(&all.assets), ["a1", "m1"]);
+    assert_eq!(all.items[0].assets, ["a1", "m1"]);
+    assert_eq!(ids(&refs(&p, secs(5), secs(10)).assets), ["a1"]);
+}
+
+#[test]
+fn references_keyframed_effect_and_slot_assets() {
+    // The LUT switches from `l1` to `l2` at 5 s and to `l3` at 20 s (past the item's end:
+    // never reached); the slot from `s1` to `s2` at 2 s. Keyframes on one time: the later wins.
+    let lut = effect("fx1", "lut", &[("asset", asset_value("l0"))], true);
+    let mut c1 = clip("c1", secs(0), secs(0), secs(10));
+    c1.common.effects.push(lut);
+    let off = effect("fx2", "lut", &[("asset", asset_value("off"))], false);
+    c1.common.effects.push(off);
+    let c1 = keyed(
+        c1,
+        "effects.fx1.asset",
+        vec![
+            kf(secs(0), asset_value("l1"), Interp::Hold),
+            kf(secs(5), asset_value("lx"), Interp::Hold),
+            kf(secs(5), asset_value("l2"), Interp::Hold),
+            kf(secs(20), asset_value("l3"), Interp::Hold),
+        ],
+    );
+    let mut g = Item::new(
+        "g1",
+        secs(10),
+        secs(3),
+        ItemBody::Graphic {
+            asset: "a3".into(),
+            slots: [("title".to_string(), asset_value("s0"))].into(),
+            source_in: secs(0),
+        },
+    );
+    g = keyed(
+        g,
+        "slots.title",
+        vec![
+            kf(secs(0), asset_value("s1"), Interp::Linear),
+            kf(secs(2), asset_value("s2"), Interp::Linear),
+        ],
+    );
+    let p = project_with(vec![timeline(
+        "tl1",
+        vec![track("v1", TrackKind::Video, vec![c1, g])],
+    )]);
+    assert_eq!(ids(&refs(&p, secs(0), secs(5)).assets), ["a1", "l1"]);
+    assert_eq!(ids(&refs(&p, secs(4), secs(6)).assets), ["a1", "l1", "l2"]);
+    assert_eq!(ids(&refs(&p, secs(6), secs(10)).assets), ["a1", "l2"]);
+    assert_eq!(ids(&refs(&p, secs(10), secs(12)).assets), ["a3", "s1"]);
+    assert_eq!(
+        ids(&refs(&p, secs(11), secs(13)).assets),
+        ["a3", "s1", "s2"]
+    );
+    let want = exhaustive(&p, "tl1", secs(0), secs(13), None).assets;
+    assert_eq!(refs(&p, secs(0), secs(13)).assets, want);
+}
+
+#[test]
+fn references_include_sounded_assets() {
+    // An audio track's clip is not drawn but the render mixes it; a muted track is neither.
+    let mut p = project_with(Vec::new());
+    media(&mut p, "a4");
+    media(&mut p, "a5");
+    let mut muted = track(
+        "v2",
+        TrackKind::Video,
+        vec![Item::clip("c3", "a5", secs(0), secs(0), secs(5))],
+    );
+    muted.mute = true;
+    p.timelines = vec![timeline(
+        "tl1",
+        vec![
+            track(
+                "v1",
+                TrackKind::Video,
+                vec![clip("c1", secs(0), secs(0), secs(5))],
+            ),
+            track(
+                "au1",
+                TrackKind::Audio,
+                vec![Item::clip("c2", "a4", secs(1), secs(0), secs(2))],
+            ),
+            muted,
+        ],
+    )];
+    let all = refs(&p, secs(0), secs(5));
+    assert_eq!(ids(&all.assets), ["a1", "a4"]);
+    assert_eq!(item_ids(&all).into_iter().collect::<Vec<_>>(), ["c1", "c2"]);
+    assert_eq!(ids(&refs(&p, secs(3), secs(5)).assets), ["a1"]);
+}
+
+// ---- captions --------------------------------------------------------------------------------
+
+fn sha(c: char) -> String {
+    std::iter::repeat_n(c, 64).collect()
+}
+
+fn pin(family: &str, weight: u16, italic: bool, sha256: &str, scripts: &[&str]) -> FontPin {
+    FontPin {
+        family: family.into(),
+        weight,
+        italic,
+        face: 0,
+        sha256: sha256.into(),
+        size: 10,
+        format: FontFormat::Ttf,
+        scripts: scripts.iter().map(|s| (*s).to_string()).collect(),
+        source: FontSource::Catalog {
+            entry: family.to_lowercase().replace(' ', "-"),
+            style: weight.to_string(),
+            catalog: "2026.11.1".into(),
+        },
+    }
+}
+
+/// Counts the requests it measures.
+struct Counting {
+    inner: FakeMeasurer,
+    calls: AtomicUsize,
+}
+
+impl TextMeasurer for Counting {
+    fn measure(&self, req: &TextRequest) -> Result<Measured, CoreError> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        self.inner.measure(req)
+    }
+
+    fn fingerprint(&self) -> String {
+        self.inner.fingerprint()
+    }
+}
+
+/// `cap1` (Latin, the style's pinned face `a`), `cap2` (Arabic, a fallback face `c`), `cap3`
+/// (a style with no pin) in `[0, 30)`, and `cap4` past the range, on a 60 s clip.
+fn captioned() -> Project {
+    let mut p = project_with(Vec::new());
+    let bold = &preset("preset:bold").unwrap().text;
+    let primary = pin(&bold.family, bold.weight, bold.italic, &sha('a'), &["Latn"]);
+    p.fonts.pins.insert(
+        font_key(&primary.family, primary.weight, primary.italic),
+        primary,
+    );
+    let arabic = pin("Noto Sans Arabic", bold.weight, false, &sha('c'), &["Arab"]);
+    let arabic_key = font_key(&arabic.family, arabic.weight, arabic.italic);
+    p.fonts.pins.insert(arabic_key.clone(), arabic);
+    p.fonts.fallback.push(arabic_key);
+    let mut cap3 = caption("cap3", secs(20), secs(5), &[("Hi", "0", "1")]);
+    if let ItemBody::Caption { block } = &mut cap3.body {
+        block
+            .overrides
+            .insert("text.weight".into(), ParamValue::Number(100.0));
+    }
+    let caps = vec![
+        caption(
+            "cap1",
+            secs(0),
+            secs(5),
+            &[("Hi", "0", "1"), ("there", "1", "2")],
+        ),
+        caption("cap2", secs(10), secs(5), &[("مرحبا", "0", "1")]),
+        cap3,
+        caption("cap4", secs(40), secs(5), &[("Late", "0", "1")]),
+    ];
+    p.timelines = vec![timeline(
+        "tl1",
+        vec![
+            track(
+                "v1",
+                TrackKind::Video,
+                vec![clip("c1", secs(0), secs(0), secs(60))],
+            ),
+            track("t1", TrackKind::Caption, caps),
+        ],
+    )];
+    p
+}
+
+#[test]
+fn references_unmeasured_caption_keys() {
+    let p = captioned();
+    let m = Counting {
+        inner: FakeMeasurer::lacking(&[&sha('c')]),
+        calls: AtomicUsize::new(0),
+    };
+    let got = references(&p, "tl1", secs(0), secs(30), Some(&m)).unwrap();
+    // Each block measured once, however many frames it spans; the unpinned one never asks.
+    assert_eq!(m.calls.load(Ordering::Relaxed), 2);
+    let arabic_key = p.fonts.fallback[0].clone();
+    let rows: Vec<(&str, UnmeasuredReason, Vec<String>)> = got
+        .unmeasured
+        .iter()
+        .map(|u| (u.item.as_str(), u.reason, u.keys.clone()))
+        .collect();
+    let bold = &preset("preset:bold").unwrap().text;
+    assert_eq!(
+        rows,
+        [
+            ("cap2", UnmeasuredReason::FontMissing, vec![arabic_key]),
+            (
+                "cap3",
+                UnmeasuredReason::FontUnpinned,
+                vec![
+                    font_key(&bold.family, 100, bold.italic),
+                    "script:Latn".into()
+                ]
+            ),
+        ]
+    );
+    // The fonts the blocks' requests name, measured or not.
+    assert_eq!(ids(&got.fonts), [sha('a'), sha('c')]);
+    // Against every frame of the range with the same measurer.
+    let want = exhaustive(&p, "tl1", secs(0), secs(30), Some(&m));
+    assert_eq!(reported(&got), want.unmeasured);
+    assert_eq!(got.assets, want.assets);
+
+    // Without a measurer every caption in the range is `noMeasurer`, with no keys.
+    let none = references(&p, "tl1", secs(0), secs(30), None).unwrap();
+    let rows: Vec<(&str, UnmeasuredReason, usize)> = none
+        .unmeasured
+        .iter()
+        .map(|u| (u.item.as_str(), u.reason, u.keys.len()))
+        .collect();
+    let nm = UnmeasuredReason::NoMeasurer;
+    assert_eq!(rows, [("cap1", nm, 0), ("cap2", nm, 0), ("cap3", nm, 0)]);
+    assert_eq!(ids(&none.fonts), [sha('a'), sha('c')]);
+}
+
+#[test]
+fn references_empty_range_refused() {
+    let p = captioned();
+    for (from, to) in [(secs(5), secs(5)), (secs(6), secs(5)), (secs(-1), secs(5))] {
+        let e = references(&p, "tl1", from, to, None).unwrap_err();
+        assert_eq!(e.code, "INVALID_RANGE", "[{from}, {to})");
+        assert_eq!(e.details["timeline"], "tl1");
+    }
+    let e = references(&p, "nope", secs(0), secs(5), None).unwrap_err();
+    assert_eq!(e.code, "NOT_FOUND");
+}
