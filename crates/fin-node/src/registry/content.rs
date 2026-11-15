@@ -177,6 +177,10 @@ fn read_templates(
     let mut templates = Vec::new();
     for file in m.contributes.format_templates.iter().flatten() {
         let bytes = files.read(file).ok_or_else(|| damaged(file, "missing"))?;
+        // The install cap again: a store file that grew after install is not parsed.
+        if bytes.len() > fin_plugin_api::validate::MAX_FORMAT_TEMPLATE_BYTES {
+            return Err(damaged(file, "larger than 64 KiB"));
+        }
         let t = fin_media::export::template::parse_bytes(&bytes)
             .map_err(|e| damaged(file, format!("{}: {}", e.code, e.message)))?;
         templates.push(t);
