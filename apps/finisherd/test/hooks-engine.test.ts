@@ -7,7 +7,7 @@
 // event with no hook costs one map lookup and one `stat` per applying configuration file.
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { HookEvent, Principal, Session } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { AuditInput } from "../src/control/audit.ts";
 import type { ProjectTrust } from "../src/agent/rule-store.ts";
 import { HookConfig } from "../src/hooks/config.ts";
+import { stripRoots } from "../src/plugins/scrub.ts";
 import { buildHooks } from "../src/hooks/wiring.ts";
 import { type HookAt, type HookNotice, type HookOutcome, makeHookEngine, type HookEngineDeps, type HookEngineImpl } from "../src/hooks/engine.ts";
 import { AgentServer } from "./support/agent-server.ts";
@@ -135,7 +136,8 @@ describe("order and chain (Decision 4)", () => {
 
   test("context_over_64kib_drops_later_with_notice", async () => {
     const f = fixture();
-    const big = join(f.serverData, "big.json");
+    // Outside server data: a user hook may not name a file there (one file, run as a copy).
+    const big = join(tmp, "big.json");
     writeFileSync(big, `${JSON.stringify({ reply: "context", text: "x".repeat(16_000) })}\n`);
     user(f, [1, 2, 3, 4, 5].map((n) => hook(`c${n}`, "UserPrompt", ["--raw-file", big])));
     const out = await fire(engine(f), "UserPrompt");
@@ -485,6 +487,41 @@ describe("the kept index and shutdown (review of Task 4)", () => {
     expect((await fire(e, "PreMerge")).blocked).toEqual({ hook: "plugin:p/h", reason: "failed", layer: "plugin" });
     expect((await fire(e, "UserPrompt")).blocked).toBeUndefined();
     expect(f.notices.map((n) => n.notice)).toContainEqual({ hook: { event: "UserPrompt", id: "plugin:p/u", layer: "plugin", failed: "unavailable", detail: "plugin host gone" } });
+  });
+
+  test("failure_notice_names_no_host_path: the detail and the stderr have every absolute path replaced", async () => {
+    const f = fixture();
+    const win = String.raw`\\?\C:\Users\me\AppData\finisher\server-data\fake-hook.mjs is protected (not a place a sandbox profile receives): never granted`;
+    const config = new HookConfig({ serverData: f.serverData, trustOf: () => undefined, dirOf: () => f.dir, plugins: () => [{ plugin: "p", event: "UserPrompt", handler: "u" }] });
+    const e = engine(f, { config, plugins: { run: () => Promise.reject(new Error(`${win}; also ${join(f.serverData, "hooks", "run", "x")} and C:\\data\\y`)), digest: () => "d" } });
+    await fire(e, "UserPrompt");
+    const detail = (f.notices.map((n) => n.notice)[0] as { hook: { detail: string } }).hook.detail;
+    expect(detail).toBe("<path> is protected (not a place a sandbox profile receives): never granted; also <path> and <path>");
+    // A command hook's stderr (Node's own error names the copy's path in server data).
+    user(f, [hook("crash", "PreCommand", ["--stderr", `cannot load ${join(f.serverData, "hooks", "x.mjs")} now`, "--exit", "3"])]);
+    await fire(engine(f), "PreCommand");
+    const crash = f.notices.map((n) => n.notice).find((n) => (n as { hook?: { id?: string } }).hook?.id === "crash") as { hook: { stderr: string; detail: string } };
+    expect(crash.hook.stderr).toBe("cannot load <path> now");
+    expect(JSON.stringify(f.notices)).not.toContain(f.serverData);
+    // A real crash: Node names the copy in server data as a `file:` URL, in its first line and its stack.
+    writeFileSync(join(f.serverData, "throws.mjs"), 'process.stdin.resume(); process.stdin.on("end", () => { throw new Error("broken"); });\n');
+    user(f, [{ id: "throws", event: "PreCommand", run: ["node", "throws.mjs"], file: "throws.mjs" }]);
+    await fire(engine(f), "PreCommand");
+    const thrown = f.notices.map((n) => n.notice).find((n) => (n as { hook?: { id?: string } }).hook?.id === "throws") as { hook: { stderr: string } };
+    expect(thrown.hook.stderr).toMatch(/broken/);
+    expect(thrown.hook.stderr).toMatch(/<path>/);
+    expect(thrown.hook.stderr).not.toMatch(/file:/);
+    expect(thrown.hook.stderr.toLowerCase()).not.toContain(basename(tmp).toLowerCase());
+  });
+
+  test("strip_roots: a root with a space goes whole, in every form", () => {
+    const mac = "/Users/Jane Doe/Library/Application Support/Finisher";
+    expect(stripRoots(`open ${mac}/hooks/run/01X/.hook/0/h.js failed; at file:///Users/Jane%20Doe/Library/Application%20Support/Finisher/hooks/h.mjs:2:7`, [mac])).toBe("open <path> failed; at <path>");
+    expect(stripRoots(`see /home/other/x and ${tmp}/y`, [])).toBe("see <path> and <path>");
+    if (process.platform === "win32") {
+      const win = "C:\\Users\\Jane Doe\\AppData\\Roaming\\Finisher";
+      expect(stripRoots(`\\\\?\\${win}\\x.mjs is protected; also c:/users/jane doe/appdata/roaming/finisher/y`, [win])).toBe("<path> is protected; also <path>");
+    }
   });
 });
 
