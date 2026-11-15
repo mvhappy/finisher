@@ -65,6 +65,8 @@ function ownHome(platform: NodeJS.Platform, parent: NodeJS.ProcessEnv): string {
  * O7, the recommended allow-list): `HOME` (Windows `USERPROFILE` too) and `SHELL` from
  * `finisherd`'s environment, and the harness's home variable only when `finisherd` has it.
  * TODO(owner O7): the allow-list, not `finisherd`'s whole environment.
+ * TODO(owner O11): its `PATH` is the session's (`finisherd`'s own, §8.5) and the read lists are
+ * not widened for the user's extensions, which run best effort (their failures are notices).
  */
 export function cliEnv(harness: Harness, platform: NodeJS.Platform = process.platform, parent: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const env: Record<string, string> = { HOME: ownHome(platform, parent) };
@@ -137,6 +139,8 @@ export async function resolveCliHome(
   const real = await Promise.all(roots.map((r) => resolveNearest(r, realpath, platform)));
   const stateAt = harness === "claudeCode" && platform !== "win32" ? [join(home, ".cache", "claude-cli-nodejs"), join(home, ".local", "state", "claude")] : [];
   const state = await Promise.all(stateAt.map((p) => resolveNearest(p, realpath, platform)));
+  // TODO(owner O5): Claude Code on `~/.claude.json` off Windows runs its CLI process `direct`.
+  // TODO(owner O10): Windows grants no CLI home (the whole session `direct`).
   const unconfinable: Unconfinable | undefined =
     platform === "win32" && harness !== "fake" ? "O10" : harness === "claudeCode" && set === undefined && platform !== "win32" ? "O5" : undefined;
   return { harness, home, dir, roots, real, grant: [...real, ...state], ...(unconfinable === undefined ? {} : { unconfinable }) };

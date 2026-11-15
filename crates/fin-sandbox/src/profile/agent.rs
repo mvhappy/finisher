@@ -29,10 +29,18 @@ pub const PROJECT_STATE: &[&str] = &[
     "finisher.rules.json",
 ];
 /// What Claude Code would load from the project folder by itself (spec §4.5).
+/// TODO(owner O1): denied to the CLI (the default), not loaded as the plain CLI would.
 pub const CLAUDE_PROJECT_FILES: &[&str] = &["CLAUDE.md", "CLAUDE.local.md", ".claude"];
-/// The CLIs' own homes under `home` (spec §8.6.1): the only denied paths a CLI process's
-/// `cli_home` may lift (`$CLAUDE_CONFIG_DIR` and `$CODEX_HOME` elsewhere lift nothing).
-const CLI_HOMES: &[&str] = &[".claude", ".claude.json", ".codex"];
+/// Each harness's CLI home under `home` (spec §8.6.1): the only denied paths its CLI process's
+/// `cli_home` may lift, its own CLI's alone (`$CLAUDE_CONFIG_DIR` and `$CODEX_HOME` elsewhere
+/// lift nothing).
+fn cli_homes(h: Harness) -> &'static [&'static str] {
+    match h {
+        Harness::ClaudeCode => &[".claude", ".claude.json"],
+        Harness::Codex => &[".codex"],
+        Harness::Fake | Harness::Builtin | Harness::Plugin => &[],
+    }
+}
 /// The session directory's entries the sandbox reads (spec §8.5); `blobs/` is not one.
 const SESSION_READ: &[&str] = &["credential.json", "settings", "tmp", "provider", "git"];
 
@@ -200,7 +208,10 @@ fn cli_home(i: &AgentInput, deny: Vec<PathBuf>) -> Result<Vec<PathBuf>, PolicyEr
         .partition(|d| i.cli_home.iter().any(|r| d.starts_with(r)));
     // Only a CLI's own home is lifted, and only as a root itself: a root above a denied path,
     // or one naming another denied path (`~/.ssh`), is refused.
-    let own: Vec<PathBuf> = CLI_HOMES.iter().map(|f| under(&i.home, f)).collect();
+    let own: Vec<PathBuf> = cli_homes(i.harness)
+        .iter()
+        .map(|f| under(&i.home, f))
+        .collect();
     if let Some(d) = lifted
         .iter()
         .find(|d| !i.cli_home.contains(d) || !own.contains(d))

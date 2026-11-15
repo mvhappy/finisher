@@ -828,6 +828,19 @@ fn cli_home_inputs_are_checked() {
     .unwrap_err()
     .to_string();
     assert!(e.contains("cliHome"), "{e}");
+    // Each harness lifts only its own CLI's home (review 7D-1 nit): Codex never `~/.claude`,
+    // Claude Code never `~/.codex`, the fake neither.
+    for (h, root) in [
+        (Harness::Codex, CLAUDE_DIR),
+        (Harness::Codex, CLAUDE_JSON),
+        (Harness::ClaudeCode, CODEX_DIR),
+        (Harness::Fake, CLAUDE_DIR),
+        (Harness::Fake, CODEX_DIR),
+    ] {
+        input_error(agent(&cli(h, AgentMode::Draft, &[root])), "cliHome");
+    }
+    agent(&cli(Harness::Codex, AgentMode::Draft, &[CODEX_DIR])).unwrap();
+    agent(&cli(Harness::ClaudeCode, AgentMode::Draft, &[CLAUDE_DIR, CLAUDE_JSON])).unwrap();
     // Windows: no grant until owner question O10 (the broker would rewrite the DACL of every
     // object in the home, the credential files included).
     for h in [Harness::ClaudeCode, Harness::Codex] {

@@ -94,6 +94,7 @@ export function checkInit(init: SystemInit, plan: Pick<LaunchPlan, "argv" | "too
   if (init.permissionMode !== "default") return isolation(`permissionMode:${label(init.permissionMode)}`, v);
   const allowed = new Set([...plan.tools, ...plan.mcpTools]);
   // The user's own MCP tools are admitted (module docs); Finisher's server's only as served.
+  // TODO(owner O2): the user's own MCP tools recorded only, not routed through 7B's rules.
   for (const t of init.tools) if ((!isMcpTool(t) || t.startsWith(FINISHER_TOOL)) && !allowed.has(t)) return isolation(`tool:${label(t)}`, v);
   // `finisher` is reserved: an entry of that name that is not Finisher's SDK server refuses.
   for (const s of init.mcp_servers ?? []) {

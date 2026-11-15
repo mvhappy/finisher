@@ -241,6 +241,7 @@ function probe(deps: CodexDetectDeps, real: string, key: string | undefined, pin
   const now = deps.now ?? Date.now;
   const accountKeyOf = key === undefined ? undefined : `${deps.sandbox.serverData}\0${key}`;
   // `account/read` runs on the user's own Codex home (`cliHome`, plan 7D Task 19); `--version` not.
+  // TODO(owner O6): the pinned Codex on a home the user's own (maybe newer) Codex also uses.
   const spawn = (box: SessionSandbox, args: readonly string[], cliHome = false) => box.spawn([real, ...args], { cwd: box.workspace, stdio: "pipe", extraRead: [real], ...(cliHome ? { cliHome: true as const } : {}) });
   return Effect.scoped(
     Effect.gen(function* () {
