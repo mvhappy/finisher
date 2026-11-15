@@ -202,18 +202,31 @@ test("the A0 inputs are hashed: testing/signals.rs follows the audio rules, only
   assert.match(r.out, /testing\/signals\.rs:1: calls \.sin\(\)/);
 });
 
+test("export_fit_split_or_missing", () => {
+  const split = gate(fixtureRoot({ "crates/fin-media/src/export/mod.rs": "mod fit;\n", "crates/fin-media/src/export/fit/level.rs": "fn h() -> f64 { 1.0 }\n" }));
+  assert.equal(split.code, 1, split.out);
+  assert.match(split.out, /export\/fit\/level\.rs:1: uses f64 \(export fit/);
+  const gone = gate(fixtureRoot({ "crates/fin-media/src/export/mod.rs": "mod choose;\n" }));
+  assert.equal(gone.code, 1, gone.out);
+  assert.match(gone.out, /export\/fit\.rs: missing/);
+});
+
 test("export_fit_integer_only: export/fit.rs takes no floats at all; eval/range.rs follows the eval rules (6E Task 1)", () => {
   const r = gate(
     fixtureRoot({
-      "crates/fin-media/src/export/fit.rs": "fn a(w: u32) -> u32 { (f64::from(w) * 0.5) as u32 }\nfn b(x: f32) -> f32 { libm::sqrtf(x) }\nfn c(w: u64, h: u64) -> u64 { w * h / 2 }\n",
+      "crates/fin-media/src/export/fit.rs": "fn a(w: u32) -> u32 { (f64::from(w) * 0.5) as u32 }\nfn b(x: f32) -> f32 { libm::sqrtf(x) }\nfn c(w: u64, h: u64) -> u64 { w * h / 2 }\nfn d() -> u32 { let x = 1920f64; let y = 0.5; (x * y) as u32 }\nfn e(p: (u32, u32)) -> u32 { p.0 + p.1 + 0x1e5 + 2_u32 }\nfn g() -> u32 { (1080.0 * (16.0 / 9.0)) as u32 }\n",
       "crates/fin-core/src/eval/range.rs": "fn d(x: f64) -> f64 { x.powf(2.0) }\n",
       // Other export modules are not render modules.
       "crates/fin-media/src/export/choose.rs": "fn e(x: f64) -> f64 { x.ln() }\n",
     }),
   );
   assert.equal(r.code, 1);
-  assert.equal(r.out.trim().split("\n").length, 3, r.out);
+  assert.equal(r.out.trim().split("\n").length, 6, r.out);
   assert.match(r.out, /export\/fit\.rs:1: uses f64 \(export fit: integer maths only\)/);
+  assert.match(r.out, /export\/fit\.rs:1: float literal 0\.5 \(export fit/);
+  assert.match(r.out, /export\/fit\.rs:4: float literal 1920f64 \(export fit/);
+  assert.match(r.out, /export\/fit\.rs:6: float literal 1080\.0 \(export fit/);
+  assert.doesNotMatch(r.out, /fit\.rs:5:/);
   assert.match(r.out, /export\/fit\.rs:2: uses f32 \(export fit: integer maths only\)/);
   assert.match(r.out, /eval\/range\.rs:1: calls \.powf\(\) \(eval floats/);
 });

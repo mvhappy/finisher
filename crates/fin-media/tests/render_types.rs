@@ -77,6 +77,14 @@ fn audio_samples_from_rationals() {
     let mut prev = g.samples_before(0).unwrap();
     assert_eq!(prev, 0);
     for n in 1..=g.frames {
+        // Each boundary is within half a sample of its exact time (an independent bound).
+        let t = g.frame_time(n).unwrap();
+        let unclamped = i128::from(g.first_sample) + i128::from(g.samples_before(n).unwrap());
+        let (tn, td) = (i128::from(t.num()), i128::from(t.den()));
+        assert!(
+            2 * (unclamped * td - tn * 48_000).abs() <= td,
+            "frame {n} off by more than ½ sample"
+        );
         let at = g.samples_before(n).unwrap().min(g.samples);
         assert!(at >= prev);
         total += at - prev;
@@ -257,6 +265,13 @@ fn params_are_checked() {
         ".mp4",
         "x\u{1}.mp4",
         "..mp4",
+        "CON.mp4",
+        "nul.mp4",
+        "a*?.mp4",
+        "a<b>.mp4",
+        "a b.mp4",
+        "export.MP4",
+        &format!("{}.mp4", "a".repeat(65)),
     ] {
         assert_eq!(
             bad(&|p| p.out_name = name.into()),
@@ -268,14 +283,34 @@ fn params_are_checked() {
         bad(&|p| p.facts_digest = "xyz".into()),
         field("factsDigest")
     );
-    // A pack template's id is `@<pub>/<pack>`.
-    assert_eq!(
-        bad(&|p| p.pack = Some(TemplatePack {
-            id: "acme".into(),
-            version: "1.0.0".into()
-        })),
-        field("pack")
-    );
+    // A pack template's id is `@<pub>/<pack>` by the plugin id grammar, with a bounded version.
+    for (id, version) in [
+        ("acme", "1.0.0"),
+        ("@-/-", "1.0.0"),
+        ("@a/b", "1.0.0"),
+        ("@con/pack", "1.0.0"),
+        ("@acme/pa--ck", "1.0.0"),
+        ("@acme/pack-", "1.0.0"),
+        ("@Acme/pack", "1.0.0"),
+        ("@acme/pack", ""),
+        ("@acme/pack", "1 0"),
+    ] {
+        assert_eq!(
+            bad(&|p| p.pack = Some(TemplatePack {
+                id: id.into(),
+                version: version.into()
+            })),
+            field("pack"),
+            "{id:?} {version:?}"
+        );
+    }
+    let mut ok = params(RenderPurpose::Export);
+    ok.out_name = "My_reel-2.mp4".into();
+    ok.pack = Some(TemplatePack {
+        id: "@finisher/captions-basic".into(),
+        version: "1.2.0+build.1".into(),
+    });
+    ok.check().unwrap();
     // The template inside the params goes through the same checks as any other.
     assert_eq!(bad(&|p| p.template.audio.rate = 44_100), field("template"));
 }

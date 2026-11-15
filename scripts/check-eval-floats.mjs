@@ -29,9 +29,13 @@ const RENDER =
 // The audio crate (6C Task 1): every file but the loudness meter (`ebur128` is the oracle there,
 // not a hashed path) and the analysis helpers (never hashed) is a render module: `libm::` for transcendentals.
 const AUDIO = /^crates\/fin-audio\/src\/(?!loudness\/meter\.rs$|testing\/analyse\.rs$).*\.rs$/;
-const INTEGER = /^crates\/fin-media\/src\/export\/fit\.rs$/;
+const INTEGER = /^crates\/fin-media\/src\/export\/fit(\.rs|\/.+\.rs)$/;
 // One finding a line: the first float type named on it.
-const INTEGER_RULES = [[/^.*?\b(f32|f64)\b/gm, (m) => `uses ${m[1]}`]];
+const INTEGER_RULES = [
+  [/^.*?\b(f32|f64)\b/gm, (m) => `uses ${m[1]}`],
+  // A float literal (`0.5`, `1e3`, `1920f64`, `2_f32`) needs no type name; `x.0` is a field.
+  [/^.*?(?<![\w.])(\d[\d_]*(?:\.\d|[eE][+-]?\d|_?f(?:32|64)\b))/gm, (m) => `float literal ${m[1]}`],
+];
 // Render modules that must exist: a rename out of the scope above fails instead of escaping it.
 const REQUIRED = ["crates/fin-media/src/colour/tonemap.rs", "crates/fin-media/src/colour/softclip.rs"];
 const FNS =
@@ -113,6 +117,8 @@ const found = [];
 const paths = [...walk(root)];
 // Checked where `fin-media`'s colour module exists (fixture trees without it skip the check).
 if (paths.includes("crates/fin-media/src/colour/mod.rs")) for (const r of REQUIRED) if (!paths.includes(r)) found.push(`${r}: missing (a hashed render module; render floats)`);
+// The integer-only rule follows `fit` wherever it is split (`fit.rs` or `fit/`); it must exist.
+if (paths.includes("crates/fin-media/src/export/mod.rs") && !paths.some((p) => INTEGER.test(p))) found.push("crates/fin-media/src/export/fit.rs: missing (export fit: integer maths only)");
 for (const path of paths) {
   if (INTEGER.test(path)) found.push(...violations(path, readFileSync(join(root, path), "utf8"), INTEGER_RULES, "export fit: integer maths only"));
   else if (SCOPE.test(path)) found.push(...violations(path, readFileSync(join(root, path), "utf8")));
