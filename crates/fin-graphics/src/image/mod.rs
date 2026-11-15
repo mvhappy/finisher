@@ -19,9 +19,12 @@
 //!   `MEDIA_CORRUPT {format, reason}` (`truncated` when it ends early, else `format`). A JPEG's
 //!   markers are walked before decoding: it must not end outside its last scan, and its scans
 //!   must carry at least a bit for each 8×8 block of each component its header claims (the
-//!   decoder, strict, would otherwise fill a cut file's last rows of blocks). A JPEG that ends inside its last scan without `EOI` is
-//!   decoded twice, padded with zero and with one bits, and accepted only when both agree (the
-//!   decoder needed nothing past the end). A WebP is `truncated` when a chunk runs past its end.
+//!   decoder, strict, would otherwise fill a cut file's last rows of blocks). A JPEG that ends
+//!   inside its last scan without `EOI` is decoded four times, padded with zero, one and
+//!   alternating bits, and accepted only when all agree: evidence, not proof, that the decoder
+//!   needed nothing past the end. A WebP is `truncated` when a chunk runs past its end.
+//! - **A PNG** is read to the end of its image data, its chunk CRCs and its zlib stream's
+//!   Adler-32 checked (`png` skips the Adler-32 by default).
 //! - **Strict JPEG decoding** (`zune-jpeg` strict mode) refuses `MEDIA_CORRUPT {format}` what
 //!   lenient decoding would draw with grey or guessed blocks: corrupt entropy-coded data, stray
 //!   bytes between header segments, unexpected markers, and a frame whose component count
@@ -49,11 +52,15 @@ pub struct ImageLimits {
     /// The decode's working set, in bytes, at most 256 MiB by default: the most it holds at
     /// once, counted from the header for each format (`P` = width × height):
     ///
-    /// - **PNG:** the RGBA8 picture `4P`, filled row by row (interlaced passes put in place).
-    /// - **JPEG:** the RGBA8 picture `4P`, a row of blocks per component twice over, and, for
-    ///   progressive JPEGs (or a first scan without every component), every component's i16
-    ///   coefficients (`2 × 64` bytes a block: `6P` at 4:4:4). A JPEG without `EOI` is decoded
-    ///   twice, one after the other, from a padded copy of the file: plus the file's size.
+    /// - **PNG:** the RGBA8 picture `4P`, filled row by row (interlaced passes put in place),
+    ///   and the decoder's inflate and unfiltering buffers: 5× the raw data up to 448 KiB, plus
+    ///   8 rows. (Very wide 16-bit images can hold about 3 rows more, bounded by the row size:
+    ///   some 870 KB at 32 768 px.)
+    /// - **JPEG:** the RGBA8 picture `4P`; each component's row of blocks and, when subsampled,
+    ///   its upsampling rows (about 170 bytes a column at 4:2:0); and, for progressive JPEGs (or
+    ///   a first scan without every component), every component's i16 coefficients (`2 × 64`
+    ///   bytes a block: `6P` at 4:4:4). A JPEG without `EOI` is decoded four times, one after
+    ///   the other, from a padded copy of the file: plus the file's size.
     /// - **WebP:** the picture `4P` (RGB output expanded in place), plus, for lossless, the
     ///   transform images `P` (and `4P` more without alpha); for lossy, the Y/U/V planes
     ///   (`1.5P`, macroblock-padded) and the macroblocks `P`; `6P` for a separate alpha plane;

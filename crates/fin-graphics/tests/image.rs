@@ -588,38 +588,53 @@ fn last_scan_start(jpeg: &[u8]) -> usize {
 /// bits the decoder never needs (padding), whose picture is then the whole file's.
 #[test]
 fn jpeg_cuts_in_last_scan_refused() {
-    let (w, h) = (24u32, 16u32);
-    let rgb: Vec<u8> = (0..w * h * 3).map(|i| (i * 53 % 241) as u8).collect();
+    let opts = |mode, sampling, restart| testing::JpegOptions {
+        mode,
+        sampling,
+        restart,
+    };
+    let (b, p) = (JpegMode::Baseline, JpegMode::Progressive);
     let limits = ImageLimits::default();
-    for o in [
-        jpeg_layouts()[5],  // baseline 4:2:0, restarts
-        jpeg_layouts()[6],  // progressive 4:4:4
-        jpeg_layouts()[2],  // baseline 4:2:2
-        jpeg_layouts()[11], // progressive 4:2:0, restarts
+    for (w, h, o) in [
+        (24u32, 16u32, jpeg_layouts()[5]), // baseline 4:2:0, restarts
+        (24, 16, jpeg_layouts()[6]),       // progressive 4:4:4
+        (24, 16, jpeg_layouts()[2]),       // baseline 4:2:2
+        (24, 16, jpeg_layouts()[11]),      // progressive 4:2:0, restarts
+        // A cut 8 bytes before the end of these once decoded the same padded with zero and
+        // with one bits, and with `EOI` alone, but wrong.
+        (40, 24, opts(b, Sampling::S422, 1)),
+        (40, 24, opts(b, Sampling::S422, 2)),
+        (64, 16, opts(b, Sampling::S420, 1)),
+        (96, 24, opts(p, Sampling::S422, 0)),
+        (80, 8, opts(b, Sampling::S444, 3)),
     ] {
+        let rgb: Vec<u8> = (0..w * h * 3).map(|i| (i * 53 % 241) as u8).collect();
         let whole = testing::jpeg_with(w, h, &rgb, &o, &Meta::default());
         let want = ok(&whole);
         let (mut refused, mut accepted) = (0, 0);
         for cut in last_scan_start(&whole)..whole.len() - 2 {
             match decode(&whole[..cut], &limits) {
                 Ok(img) => {
-                    assert_eq!(img, want, "{o:?} cut at {cut} accepted, but differs");
+                    assert_eq!(
+                        img, want,
+                        "{w}×{h} {o:?} cut at {cut} accepted, but differs"
+                    );
                     accepted += 1;
                 }
                 Err(e) => {
                     assert_eq!(
                         (e.code.as_str(), e.details["reason"].as_str()),
                         ("MEDIA_CORRUPT", Some("truncated")),
-                        "{o:?} cut at {cut}"
+                        "{w}×{h} {o:?} cut at {cut}"
                     );
                     refused += 1;
                 }
             }
         }
-        eprintln!("{o:?}: {refused} cuts refused, {accepted} accepted as whole");
+        eprintln!("{w}×{h} {o:?}: {refused} cuts refused, {accepted} accepted as whole");
         assert!(
             refused > 100 && accepted <= 2,
-            "{o:?}: {refused} refused, {accepted} accepted"
+            "{w}×{h} {o:?}: {refused} refused, {accepted} accepted"
         );
     }
 }
@@ -730,6 +745,14 @@ fn memory_fixtures(w: u32, h: u32) -> Vec<(&'static str, Vec<u8>, Option<u64>)> 
     };
     let m = Meta::default();
     let jpeg = |mode| testing::jpeg(w, h, &rgb, mode, &m);
+    let sub = |mode, sampling| {
+        let o = testing::JpegOptions {
+            mode,
+            sampling,
+            restart: 0,
+        };
+        testing::jpeg_with(w, h, &rgb, &o, &m)
+    };
     let no_eoi = |mode| {
         let mut j = jpeg(mode);
         j.truncate(j.len() - 2);
@@ -790,6 +813,26 @@ fn memory_fixtures(w: u32, h: u32) -> Vec<(&'static str, Vec<u8>, Option<u64>)> 
             None,
         ),
         ("jpeg baseline", jpeg(JpegMode::Baseline), None),
+        (
+            "jpeg 4:2:0 baseline",
+            sub(JpegMode::Baseline, Sampling::S420),
+            None,
+        ),
+        (
+            "jpeg 4:2:2 baseline",
+            sub(JpegMode::Baseline, Sampling::S422),
+            None,
+        ),
+        (
+            "jpeg 4:2:0 progressive",
+            sub(JpegMode::Progressive, Sampling::S420),
+            None,
+        ),
+        (
+            "jpeg 4:2:2 progressive",
+            sub(JpegMode::Progressive, Sampling::S422),
+            None,
+        ),
         ("jpeg progressive", jpeg(JpegMode::Progressive), None),
         ("jpeg baseline no EOI", no_eoi(JpegMode::Baseline), None),
         (
@@ -863,6 +906,71 @@ fn decode_memory_within_max_bytes() {
     let (e, p) = edge_and_peak("libwebp lossless 4×4 transform", &ll);
     eprintln!("libwebp lossless 4×4 transform: 128×96 edge {e} peak {p}");
     assert!(p <= e + FIXED_OVERHEAD, "peak {p}, max_bytes {e}");
+}
+
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut c = 0xffff_ffffu32;
+    for &b in bytes {
+        c ^= u32::from(b);
+        for _ in 0..8 {
+            c = if c & 1 == 1 {
+                0xedb8_8320 ^ (c >> 1)
+            } else {
+                c >> 1
+            };
+        }
+    }
+    !c
+}
+
+/// Where a PNG's (only) `IDAT` chunk's data lies.
+fn idat(png: &[u8]) -> std::ops::Range<usize> {
+    let at = png.windows(4).position(|c| c == b"IDAT").expect("an IDAT");
+    let len = u32::from_be_bytes(png[at - 4..at].try_into().unwrap()) as usize;
+    at + 4..at + 4 + len
+}
+
+/// The PNG's checks run to the end: every bit flipped in its (last) `IDAT` data is refused
+/// (its CRC, or the zlib checksum), so is a bad zlib checksum under a good CRC, a bad CRC, and
+/// a missing `IEND`; a cut anywhere in the trailer (checksum, CRC, `IEND`) is `truncated`, but
+/// for one that only drops `IEND`'s CRC.
+#[test]
+fn png_checksums_checked() {
+    let rgba: Vec<u8> = (0..16 * 9 * 4).map(|i| (i * 31 % 251) as u8).collect();
+    let png = testing::png(16, 9, &rgba, &Meta::default());
+    let limits = ImageLimits::default();
+    let data = idat(&png);
+    let corrupt = |bytes: &[u8], what: &str| {
+        let (c, d) = code(bytes, &limits);
+        assert_eq!(c, "MEDIA_CORRUPT", "{what}: {d}");
+        d["reason"].as_str().unwrap_or_default().to_string()
+    };
+    for at in data.clone() {
+        for bit in [0, 3, 7] {
+            let mut bad = png.clone();
+            bad[at] ^= 1 << bit;
+            assert_eq!(corrupt(&bad, &format!("bit {bit} at {at}")), "format");
+        }
+    }
+    // A bad zlib checksum (the stream's last 4 bytes) with the chunk's CRC made good again.
+    let mut adler = png.clone();
+    adler[data.end - 1] ^= 0x01;
+    let crc = crc32(&adler[data.start - 4..data.end]);
+    adler[data.end..data.end + 4].copy_from_slice(&crc.to_be_bytes());
+    assert_eq!(corrupt(&adler, "adler32"), "format");
+    let mut crc = png.clone();
+    crc[data.end + 2] ^= 0x10;
+    assert_eq!(corrupt(&crc, "IDAT CRC"), "format");
+    assert_eq!(corrupt(&png[..png.len() - 12], "no IEND"), "truncated");
+    // Up to `IEND`'s own CRC, which `png` does not wait for: once `IEND` is seen, every byte of
+    // image data has been checked.
+    for cut in data.end - 6..png.len() - 4 {
+        assert_eq!(
+            corrupt(&png[..cut], &format!("cut at {cut}")),
+            "truncated",
+            "cut at {cut}"
+        );
+    }
 }
 
 /// An Adam7-interlaced PNG decodes to the same picture as the plain one, at sizes where some

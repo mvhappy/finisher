@@ -69,6 +69,8 @@ fn png(bytes: &[u8], limits: &ImageLimits) -> Result<Raw, CoreError> {
     let budget = usize::try_from(limits.max_bytes).unwrap_or(usize::MAX);
     let mut d = png::Decoder::new_with_limits(Cursor::new(bytes), png::Limits { bytes: budget });
     d.set_transformations(png::Transformations::EXPAND);
+    // `png` checks chunk CRCs but, by default, not the zlib stream's Adler-32: check both.
+    d.ignore_checksums(false);
     let mut reader = d.read_info().map_err(png_error)?;
     let info = reader.info();
     let (width, height) = (info.width, info.height);
@@ -138,6 +140,11 @@ fn png(bytes: &[u8], limits: &ImageLimits) -> Result<Raw, CoreError> {
             }
         }
     }
+    // Drain to the end of the image data: only then are the last `IDAT`'s CRC and the zlib
+    // checksum checked (`png` 0.18 `finish_decoding`), and a cut trailer seen.
+    if reader.next_row().map_err(png_error)?.is_some() {
+        return Err(corrupt("png", "format", "extra rows".into()));
+    }
     Ok(Raw {
         width,
         height,
@@ -206,9 +213,12 @@ fn jpeg(bytes: &[u8], limits: &ImageLimits) -> Result<Raw, CoreError> {
     }
     // It ends inside its last scan, without `EOI`, every coefficient of every component coded
     // by the scans begun: whole but for the marker (some writers leave it out), or cut in its
-    // last scan. Decoded twice, padded with zero bits and then with one bits (stuffed
-    // `FF 00`), it is whole when both agree: the decoder needed nothing past the end. The first
-    // picture is hashed and dropped, so only the padded copy adds to the working set.
+    // last scan. It is decoded four times, padded with zero bits, one bits (stuffed `FF 00`),
+    // and alternating bits both ways (`55`, `AA`), and accepted only when all four agree:
+    // evidence (not proof) that the decoder needed nothing past the end. A cut whose few
+    // missing bits happen to decode alike under the plain paddings has been seen; the
+    // alternating ones tell it apart. Each picture but the last is hashed and dropped, so only
+    // one picture and the padded copy add to the working set.
     let refuse = |e: CoreError| {
         if e.code == "MEDIA_CORRUPT" {
             truncated()
@@ -217,25 +227,26 @@ fn jpeg(bytes: &[u8], limits: &ImageLimits) -> Result<Raw, CoreError> {
         }
     };
     let mut padded = Vec::with_capacity(bytes.len() + 18);
-    padded.extend_from_slice(bytes);
-    padded.extend([0; 16]);
-    padded.extend([0xff, 0xd9]);
     let extra = padded.capacity() as u64;
-    let zeros = fnv1a(
-        &jpeg_decode(&padded, &layout, extra, limits)
-            .map_err(refuse)?
-            .rgba,
-    );
-    padded.truncate(bytes.len());
-    for _ in 0..8 {
-        padded.extend([0xff, 0x00]);
+    let mut hash = None;
+    for pad in [[0x00, 0x00], [0xff, 0x00], [0x55, 0x55], [0xaa, 0xaa]] {
+        padded.clear();
+        padded.extend_from_slice(bytes);
+        for _ in 0..8 {
+            padded.extend(pad);
+        }
+        padded.extend([0xff, 0xd9]);
+        let raw = jpeg_decode(&padded, &layout, extra, limits).map_err(refuse)?;
+        let h = fnv1a(&raw.rgba);
+        if hash.is_some_and(|first| first != h) {
+            return Err(truncated());
+        }
+        hash = Some(h);
+        if pad == [0xaa, 0xaa] {
+            return Ok(raw);
+        }
     }
-    padded.extend([0xff, 0xd9]);
-    let raw = jpeg_decode(&padded, &layout, extra, limits).map_err(refuse)?;
-    if fnv1a(&raw.rgba) != zeros {
-        return Err(truncated());
-    }
-    Ok(raw)
+    unreachable!("the last padding returns")
 }
 
 /// FNV-1a, 64 bits.
@@ -318,10 +329,16 @@ fn jpeg_decode(
     })
 }
 
-/// What `zune-jpeg` holds besides the picture (bytes): a row of blocks per component (and as
-/// much again for upsampling), and, when it cannot convert row by row (progressive, or a first
-/// scan without every component), every component's i16 coefficients (`zune-jpeg` 0.5
-/// `mcu.rs`, `mcu_prog.rs`).
+/// What `zune-jpeg` 0.5 holds besides the picture (bytes, i16 samples), with
+/// `ws = mcu_x × 8 × h` a component's row stride (`misc.rs`, `components.rs`, `mcu.rs`,
+/// `mcu_prog.rs`):
+/// - each component's row of blocks, `ws × v × 8`, and the upsampler's scratch row of the
+///   widest, `8 × ws`;
+/// - when subsampled, each component's upsampling rows: `row` and `row_up` (`ws × v` each),
+///   the first row's output (`ws × v × s`) and the output (`ws × s × 8`, twice that for a
+///   subsampled chroma component of a 2× luma), `s` its upsampling factor;
+/// - when it cannot convert row by row (progressive, or a first scan without every component),
+///   every component's coefficients.
 fn jpeg_working(width: u32, height: u32, l: &layout::Jpeg) -> u64 {
     let h_max = l.sampling.iter().map(|s| s.0).max().unwrap_or(1).max(1);
     let v_max = l.sampling.iter().map(|s| s.1).max().unwrap_or(1).max(1);
@@ -333,20 +350,31 @@ fn jpeg_working(width: u32, height: u32, l: &layout::Jpeg) -> u64 {
             height.div_ceil(8 * u32::from(v_max)),
         )
     };
-    // 8×8 samples a block, 2 bytes a sample.
+    let subsampled = h_max > 1 || v_max > 1;
+    let mut samples = 0u64;
+    let mut widest = 0u64;
+    for (i, &(h, v)) in l.sampling.iter().enumerate() {
+        let (h, v) = (u64::from(h.max(1)), u64::from(v.max(1)));
+        let ws = u64::from(mcu_x) * 8 * h;
+        widest = widest.max(ws);
+        samples += ws * v * 8;
+        if subsampled {
+            let s = (u64::from(h_max) / h).max(1) * (u64::from(v_max) / v).max(1);
+            let fix = if i > 0 && (h, v) != (1, 1) { 2 } else { 1 };
+            samples += 2 * ws * v + ws * v * s + ws * s * 8 * fix;
+        }
+    }
+    samples += 8 * widest;
     let units: u64 = l
         .sampling
         .iter()
         .map(|&(h, v)| u64::from(h) * u64::from(v))
         .sum();
-    let rows = 2 * units * u64::from(mcu_x) * 64 * 2;
     let all = l.progressive || l.first_scan < l.sampling.len();
-    let coefficients = if all {
-        units * area(mcu_x, mcu_y) * 64 * 2
-    } else {
-        0
-    };
-    rows + coefficients
+    if all {
+        samples += units * area(mcu_x, mcu_y) * 64;
+    }
+    2 * samples
 }
 
 fn webp_error(e: image_webp::DecodingError) -> CoreError {
