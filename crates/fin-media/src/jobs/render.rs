@@ -56,18 +56,41 @@ pub struct TemplatePack {
     pub version: String,
 }
 
+/// Windows device names a plugin id segment may not be (`fin_plugin_api`'s
+/// `RESERVED_DEVICE_NAMES`; this crate does not depend on the plugin API).
+const DEVICE_NAMES: &[&str] = &[
+    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
+    "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+];
+
+/// One segment of a plugin id, as `fin_plugin_api::PluginId::parse` checks it: 2 to
+/// `max_rest + 1` of `[a-z0-9-]`, starting with a letter or digit, no `--`, no trailing `-`,
+/// not a device name.
+fn segment_ok(s: &str, max_rest: usize) -> bool {
+    let b = s.as_bytes();
+    let ok_char = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit();
+    b.len() >= 2
+        && b.len() <= max_rest + 1
+        && ok_char(b[0])
+        && b.iter().all(|&c| ok_char(c) || c == b'-')
+        && !s.contains("--")
+        && !s.ends_with('-')
+        && !DEVICE_NAMES.iter().any(|d| d.eq_ignore_ascii_case(s))
+}
+
 impl TemplatePack {
+    /// `@<pub>/<pack>` by the plugin id grammar (`PluginId::parse`, publisher ≤ 39, name ≤ 64)
+    /// and a version of 1–64 of `[0-9A-Za-z.+-]`.
     fn id_ok(&self) -> bool {
-        let part = |s: &str| {
-            !s.is_empty()
-                && s.bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        };
         self.id
             .strip_prefix('@')
             .and_then(|rest| rest.split_once('/'))
-            .is_some_and(|(publisher, pack)| part(publisher) && part(pack))
-            && !self.version.is_empty()
+            .is_some_and(|(publisher, pack)| segment_ok(publisher, 38) && segment_ok(pack, 63))
+            && (1..=64).contains(&self.version.len())
+            && self
+                .version
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'+' | b'-'))
     }
 }
 
@@ -121,14 +144,15 @@ fn hex_digest(s: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// `<stem>.mp4`: no separator, no control character, not starting with a dot.
+/// `<stem>.mp4` with a stem of 1–64 of `[A-Za-z0-9_-]` (the allow-list of `LookParams`), so no
+/// separator, wildcard, space or device-name trick reaches the worker's `out/`.
 fn out_name_ok(name: &str) -> bool {
     name.strip_suffix(".mp4").is_some_and(|stem| {
-        !stem.is_empty()
-            && !name.starts_with('.')
-            && !name
-                .chars()
-                .any(|c| c == '/' || c == '\\' || c == ':' || c.is_control())
+        (1..=64).contains(&stem.len())
+            && stem
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            && !DEVICE_NAMES.iter().any(|d| d.eq_ignore_ascii_case(stem))
     })
 }
 
@@ -195,9 +219,9 @@ impl RenderParams {
     }
 }
 
-/// `round_half_up(t × 48000)`, exact: the rule of `fin_audio::time::sample_at` (`fin-audio`
-/// depends on this crate, so the range arithmetic carries its own copy; the tests pin both to
-/// the same formula). `TIME_OVERFLOW` when the index does not fit an `i64`.
+/// `round_half_up(t × 48000)`, exact (never through a float): `floor((2·n·48000 + d) / 2d)` for
+/// `t = n/d`. The one definition of the rule: `fin_audio::time::sample_at` calls it (`fin-audio`
+/// depends on this crate). `TIME_OVERFLOW` when the index does not fit an `i64`.
 pub fn audio_sample_at(t: Rational) -> Result<i64, CoreError> {
     let n = i128::from(t.num()) * i128::from(RENDER_AUDIO_RATE);
     let d = i128::from(t.den());
@@ -316,9 +340,14 @@ impl RenderRange {
         }
     }
 
-    /// The report's `avOffsetSamples`: [`start_offset`](Self::start_offset) as a number.
+    /// The report's `avOffsetSamples`: [`start_offset`](Self::start_offset) as a number,
+    /// computed in `i128` (`|first·d − n·48000| / d`), so it never overflows.
     pub fn av_offset_samples(&self) -> f64 {
-        self.start_offset().map_or(0.0, Rational::to_f64)
+        let d = i128::from(self.from.den());
+        let off = (i128::from(self.first_sample) * d
+            - i128::from(self.from.num()) * i128::from(RENDER_AUDIO_RATE))
+        .abs();
+        off as f64 / d as f64
     }
 }
 
