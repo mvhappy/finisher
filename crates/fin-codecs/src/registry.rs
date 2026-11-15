@@ -5,6 +5,7 @@
 //! [`open_encoder`] filters its candidates through `fin_media::backend::encoder_allowed`, the
 //! one policy function. **No other code opens an encoder** (`check-encoder-call-sites`).
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use fin_container::CodecConfig;
@@ -17,11 +18,18 @@ use serde_json::json;
 use crate::caps::{Capabilities, CodecSupport, Support};
 use crate::config::{AdapterBinding, DecoderConfig, EncoderConfig, StreamDesc};
 use crate::hung::EncoderSession;
+pub use crate::hung::OpenToken;
 use crate::traits::{VideoDecoder, VideoEncoder};
 
-/// What only this crate can make: an encoder backend's `open` takes one, so nothing outside
-/// `fin-codecs` opens an encoder except through [`open_encoder`] and the policy.
-pub struct OpenToken(pub(crate) ());
+/// The candidates [`encoder_allowed`] let through, in order: only [`open_encoder`] makes one
+/// (the field is private to this module), and [`EncoderSession`] starts only from one.
+pub(crate) struct Allowed(VecDeque<Arc<dyn EncoderBackend>>);
+
+impl Allowed {
+    pub(crate) fn into_inner(self) -> VecDeque<Arc<dyn EncoderBackend>> {
+        self.0
+    }
+}
 
 /// A decoder this machine has.
 pub trait DecoderBackend: Send + Sync {
@@ -40,7 +48,10 @@ pub trait DecoderBackend: Send + Sync {
 /// An encoder this machine has.
 pub trait EncoderBackend: Send + Sync {
     fn entry(&self) -> &'static BackendEntry;
-    /// Encodes on hardware.
+    /// Encodes on hardware, or prefers to: what candidates are ordered by and what the
+    /// capability report shows before a session exists. An open session reports what it got
+    /// ([`VideoEncoder::hardware`], [`EncoderSession::hw`]): VideoToolbox, asked for hardware,
+    /// may fall back to its software encoder.
     fn hw(&self) -> bool;
     /// The GPU a hardware encoder runs on (`None`: any, or none).
     fn adapter(&self) -> Option<AdapterBinding> {
@@ -104,6 +115,23 @@ impl ProbeResult {
             vec![Arc::new(crate::av1::Dav1dBackend)],
             vec![Arc::new(crate::av1::SvtBackend)],
         )
+    }
+
+    /// This OS's backends before 6A's software pair: VideoToolbox decode (Task 4) and encode
+    /// (Task 5) on macOS, dav1d staying AV1's decoder fallback and SVT-AV1 its encoder. The
+    /// capability probe (Task 8) replaces it and moves the workers onto it.
+    pub fn platform() -> ProbeResult {
+        let decoders: Vec<Arc<dyn DecoderBackend>> = vec![
+            #[cfg(target_os = "macos")]
+            Arc::new(crate::apple::VideoToolboxBackend),
+            Arc::new(crate::av1::Dav1dBackend),
+        ];
+        let encoders: Vec<Arc<dyn EncoderBackend>> = vec![
+            #[cfg(target_os = "macos")]
+            Arc::new(crate::apple::VideoToolboxEncoderBackend),
+            Arc::new(crate::av1::SvtBackend),
+        ];
+        ProbeResult::new(decoders, encoders)
     }
 
     pub fn decoders(&self) -> &[Arc<dyn DecoderBackend>] {
@@ -254,8 +282,16 @@ pub fn open_decoder(
 /// [`encoder_allowed`] for `cfg.purpose`, tried in order (one that fails to open gives way to
 /// the next, and the rest stay as fallbacks for `ENCODER_HUNG`, plan 6B-1 Decision 20).
 /// `CODEC_UNAVAILABLE` when none encodes the codec, or (with the policy's reason) when the
-/// policy refuses every one.
+/// policy refuses every one; `ENCODE_FAILED {reason: bFrames}` for B-frames (`Gop::b_frames`)
+/// outside a test fixture (frame-accurate seeks, Decision 8).
 pub fn open_encoder(cfg: &EncoderConfig, caps: &ProbeResult) -> Result<EncoderSession, CoreError> {
+    if cfg.gop.b_frames && !cfg.purpose.test_fixture() {
+        return Err(CoreError::new(
+            "ENCODE_FAILED",
+            "B-frames are for test fixtures only (proxies and exports seek frame-accurately)",
+        )
+        .with_details(json!({ "reason": "bFrames", "purpose": cfg.purpose })));
+    }
     let candidates = caps.encoder_candidates(cfg.codec, cfg.profile, cfg.adapter);
     let Some(first) = candidates.first() else {
         return Err(unavailable(&codec_name(cfg.codec), "encode"));
@@ -271,7 +307,7 @@ pub fn open_encoder(cfg: &EncoderConfig, caps: &ProbeResult) -> Result<EncoderSe
     if allowed.is_empty() {
         return Err(refusal.expect("the first candidate was refused"));
     }
-    EncoderSession::start(cfg.clone(), allowed.into())
+    EncoderSession::start(cfg.clone(), Allowed(allowed.into()))
 }
 
 /// The policy table's entry for `name` (a backend's own `entry()`).

@@ -162,6 +162,9 @@ pub(super) fn parse<R: Read + Seek>(r: &mut R, limits: Limits) -> Result<Parsed,
                 bit_depth: e.bit_depth,
                 chroma: e.chroma,
             },
+            coded,
+            colour: tags,
+            hdr: (!e.hdr.is_empty()).then_some(e.hdr),
             samples,
         });
     }

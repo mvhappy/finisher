@@ -10,12 +10,50 @@ test("a bare VTCompressionSessionCreate in fin-workers is one failure", () => {
   const r = gate(fixtureRoot({ "crates/fin-workers/src/media/proxy.rs": "fn f() {\n    unsafe { VTCompressionSessionCreate(a, b) };\n}\n" }));
   assert.equal(r.code, 1, r.out);
   assert.equal(r.out.trim().split("\n").filter((l) => l.startsWith("ENCODER_CALL_SITE")).length, 1, r.out);
-  assert.match(r.out, /ENCODER_CALL_SITE crates\/fin-workers\/src\/media\/proxy\.rs:2: VTCompressionSessionCreate/);
+  assert.match(r.out, /ENCODER_CALL_SITE crates\/fin-workers\/src\/media\/proxy\.rs:2: VTCompressionSession outside/);
+});
+
+test("VTCompressionSession is gated by name in every form, allowed only in apple/sys/compress.rs", () => {
+  const forms = {
+    objc2: "fn f() {\n    unsafe { VTCompressionSession::create(None, w, h) };\n}\n",
+    aliased: "use objc2_video_toolbox::{\n    VTCompressionSession as S,\n};\nfn f() { S::create(None, w, h); }\n",
+    qualified: "fn f() {\n    <VTCompressionSession>::create(None, w, h);\n}\n",
+    split: "fn f() {\n    VTCompressionSession\n        ::create(None, w, h);\n}\n",
+    ffi: "extern \"C\" {\n    fn VTCompressionSessionCreate(w: i32) -> i32;\n}\n",
+  };
+  const line = { objc2: 2, aliased: 2, qualified: 2, split: 2, ffi: 2 };
+  for (const [name, src] of Object.entries(forms)) {
+    for (const path of ["crates/fin-codecs/src/apple/decode.rs", "crates/fin-codecs/src/apple/encode.rs", "crates/fin-codecs/tests/apple_encode.rs"]) {
+      const r = gate(fixtureRoot({ [path]: src }));
+      assert.equal(r.code, 1, `${name} in ${path}: ${r.out}`);
+      assert.match(r.out, new RegExp(`ENCODER_CALL_SITE ${path.replaceAll("/", "\\/").replaceAll(".", "\\.")}:${line[name]}: VTCompressionSession outside`), `${name} in ${path}`);
+    }
+    const ok = gate(fixtureRoot({ "crates/fin-codecs/src/apple/sys/compress.rs": src }));
+    assert.equal(ok.code, 0, `${name}: ${ok.out}`);
+  }
+});
+
+test("the compression session wrapper is called only from apple/encode.rs", () => {
+  const ok = fixtureRoot({
+    "crates/fin-codecs/src/apple/sys/compress.rs": "pub(crate) struct VtCompressor;\nimpl VtCompressor { pub(crate) fn new() -> VtCompressor { VtCompressor } }\n",
+    "crates/fin-codecs/src/apple/sys.rs": "pub(crate) use compress::{VtCompressor, Encoded};\n",
+    "crates/fin-codecs/src/apple/encode.rs": "use super::sys::VtCompressor;\nfn f() { let c = VtCompressor::new(); }\n",
+  });
+  assert.equal(gate(ok).code, 0, gate(ok).out);
+  for (const [path, src] of [
+    ["crates/fin-codecs/src/apple/decode.rs", "fn f() {\n    let c = super::sys::VtCompressor::new();\n}\n"],
+    ["crates/fin-codecs/src/apple/mod.rs", "use sys::{\n    VtCompressor as C,\n};\nfn f() { C::new(); }\n"],
+    ["crates/fin-codecs/src/probe/apple.rs", "fn f() {\n    <crate::apple::sys::VtCompressor>::new();\n}\n"],
+  ]) {
+    const r = gate(fixtureRoot({ [path]: src }));
+    assert.equal(r.code, 1, `${path}: ${r.out}`);
+    assert.match(r.out, /:2: the compression session wrapper \(use open_encoder\) outside/, path);
+  }
 });
 
 test("each encoder primitive is allowed only in its backend's file", () => {
   const ok = fixtureRoot({
-    "crates/fin-codecs/src/apple/encode.rs": "fn f() { VTCompressionSessionCreate(a); }\n",
+    "crates/fin-codecs/src/apple/sys/compress.rs": "fn f() { VTCompressionSessionCreate(a); }\n",
     "crates/fin-codecs/src/mf/encode.rs": "const C: GUID = CLSID_MSH264EncoderMFT; const K: GUID = MFT_CATEGORY_VIDEO_ENCODER;\n",
     "crates/fin-codecs/src/mf/codecapi.rs": "fn g() { api.SetValue(&CODECAPI_AVEncMPVGOPSize, &v); }\n",
     "crates/fin-codecs/src/av1/svt_ffi.rs": "use fin_svt_sys::Encoder;\n",
@@ -92,6 +130,60 @@ test("open_audio_encoder callers name an EncodePurpose and call it by name", () 
     const r = gate(fixtureRoot({ "crates/fin-workers/src/a.rs": src }));
     assert.equal(r.code, 1, `${name}: ${r.out}`);
     assert.match(r.out, re, name);
+  }
+});
+
+test("the video encoder token is made only in hung.rs, sessions start only in registry.rs, VtEncoder stays in apple/encode.rs", () => {
+  const ok = fixtureRoot({
+    "crates/fin-codecs/src/hung.rs": "fn serve() {\n    backend.open(&cfg, OpenToken(()));\n}\nimpl EncoderSession { pub(crate) fn start(cfg: EncoderConfig, c: Allowed) {} }\n",
+    "crates/fin-codecs/src/registry.rs": "pub fn open_encoder(cfg: &EncoderConfig) {\n    EncoderSession::start(cfg.clone(), allowed)\n}\n",
+    "crates/fin-codecs/src/apple/encode.rs": "struct VtEncoder;\nfn open(&self, cfg: &EncoderConfig, _: OpenToken) -> R { VtEncoder::open(cfg) }\n",
+    "crates/fin-codecs/src/av1/backends.rs": "fn open(&self, cfg: &EncoderConfig, _: OpenToken) -> R { todo!() }\n",
+  });
+  assert.equal(gate(ok).code, 0, gate(ok).out);
+  const cases = [
+    ["crates/fin-codecs/src/probe/apple.rs", "fn f() {\n    VideoToolboxEncoderBackend.open(&cfg, OpenToken(()));\n}\n", /the video encoder token/],
+    ["crates/fin-codecs/src/registry.rs", "fn f() {\n    b.open(&cfg, crate::registry::OpenToken ( ( ) ));\n}\n", /the video encoder token/],
+    ["crates/fin-codecs/src/apple/decode.rs", "fn f() {\n    super::encode::VtEncoder::open(cfg);\n}\n", /VideoToolbox's encoder session/],
+    ["crates/fin-codecs/src/apple/mod.rs", "pub mod testing {\n    pub struct E(super::encode::VtEncoder);\n}\n", /VideoToolbox's encoder session/],
+    ["crates/fin-codecs/src/probe/mod.rs", "fn f() {\n    EncoderSession::start(cfg, vec![b].into());\n}\n", /an encoder session past the policy/],
+    ["crates/fin-codecs/src/hung.rs", "fn f() {\n    crate::hung::EncoderSession\n        ::start(cfg, v);\n}\n", /an encoder session past the policy/],
+  ];
+  for (const [path, src, re] of cases) {
+    const r = gate(fixtureRoot({ [path]: src }));
+    assert.equal(r.code, 1, `${path}: ${r.out}`);
+    assert.match(r.out, new RegExp(`ENCODER_CALL_SITE ${path.replaceAll("/", "\\/").replaceAll(".", "\\.")}:2: `), path);
+    assert.match(r.out, re, path);
+  }
+});
+
+test("VTCompressionSession named in a string (link_name, dlsym) or in C/Objective-C sources is caught", () => {
+  const cases = {
+    "crates/fin-workers/src/media/vt.rs": 'extern "C" {\n    #[link_name = "VTCompressionSessionCreate"]\n    fn make(w: i32) -> i32;\n}\n',
+    "crates/fin-workers/src/media/dl.rs": 'fn f() {\n    let p = unsafe { dlsym(RTLD_DEFAULT, c"VTCompressionSessionCreate".as_ptr()) };\n}\n',
+    "crates/fin-workers/src/media/raw.rs": 'fn f() {\n    let p = dlsym(h, br#"VTCompressionSessionEncodeFrame"#.as_ptr());\n}\n',
+    "crates/fin-svt-sys/csrc/shim.c": "#include <VideoToolbox/VideoToolbox.h>\nint f(void) { return VTCompressionSessionCreate(0, 0, 0, 0, 0, 0, 0, 0, 0, 0); }\n",
+    "crates/fin-opus-sys/shim/vt.m": "/* not here */\nstatic void *s = &VTCompressionSessionInvalidate;\n",
+  };
+  for (const [path, src] of Object.entries(cases)) {
+    const r = gate(fixtureRoot({ [path]: src }));
+    assert.equal(r.code, 1, `${path}: ${r.out}`);
+    assert.match(r.out, new RegExp(`ENCODER_CALL_SITE ${path.replaceAll("/", "\\/").replaceAll(".", "\\.")}:2: VTCompressionSession outside`), path);
+  }
+  // Comments still do not count, in Rust or C; a C file's other text is not Rust.
+  const ok = fixtureRoot({
+    "crates/fin-workers/src/a.rs": "// VTCompressionSessionCreate\n/* VTCompressionSession */\n",
+    "crates/fin-svt-sys/csrc/a.c": "// VTCompressionSessionCreate\n/* VTCompressionSession */\nint open_encoder(int x) { return x; }\n",
+  });
+  assert.equal(gate(ok).code, 0, gate(ok).out);
+});
+
+test("a byte or C raw string ending in a backslash does not hide the code after it", () => {
+  for (const prefix of ["br", "cr"]) {
+    const src = `fn f() {\n    let a = ${prefix}"\\"; let s = VTCompressionSession::create(None, w, h); let b = "";\n}\n`;
+    const r = gate(fixtureRoot({ "crates/fin-workers/src/a.rs": src }));
+    assert.equal(r.code, 1, `${prefix}: ${r.out}`);
+    assert.match(r.out, /a\.rs:2: VTCompressionSession outside/, prefix);
   }
 });
 
