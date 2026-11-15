@@ -33,6 +33,7 @@ pub use manifest::*;
 pub use pcm::*;
 pub use probe::*;
 pub use proxy::*;
+pub use render::*;
 pub use shader_cache::*;
 pub use thumbs::*;
 pub use wave::*;
