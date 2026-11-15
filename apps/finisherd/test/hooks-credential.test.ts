@@ -25,7 +25,7 @@ import { CONSOLE, LOCAL } from "../src/principal.ts";
 import { HOOK_CREDENTIAL_ABSOLUTE_S, HOOK_CREDENTIAL_IDLE_S, HOOK_CREDENTIAL_MAKER } from "../src/hooks/credential.ts";
 import { probeLauncher } from "../src/sandbox/status.ts";
 import { AgentServer } from "./support/agent-server.ts";
-import { expectWindowsHookEnv, WINDOWS_HOOK_ENV } from "./support/hook-env.ts";
+import { expectWindowsHookEnv, passedEnvNames, WINDOWS_HOOK_ENV } from "./support/hook-env.ts";
 import type { NdjsonClient } from "./support/ndjson-client.ts";
 import { ok } from "./support/ndjson-client.ts";
 
@@ -141,7 +141,7 @@ describe("the credential's rights (Decision 11)", () => {
     const r = await started([hook("reader", "UserPrompt", ["--report", "env", ...fin("view")], { fin: true })]);
     const s = await seen(r);
     expect(s.fin).toEqual({ code: 0 });
-    expect(Object.keys(s.env).sort()).toEqual(["FIN_CREDENTIAL", "FIN_HOOK_EVENT", "FIN_PROJECT_DIR", "FIN_SERVER", "HOME", "LANG", "PATH", "TEMP", "TMP", "TMPDIR", ...(WIN ? WINDOWS_HOOK_ENV : [])].sort());
+    expect(passedEnvNames(s.env)).toEqual(["FIN_CREDENTIAL", "FIN_HOOK_EVENT", "FIN_PROJECT_DIR", "FIN_SERVER", "HOME", "LANG", "PATH", "TEMP", "TMP", "TMPDIR", ...(WIN ? WINDOWS_HOOK_ENV : [])].sort());
     if (WIN) expectWindowsHookEnv(s.env);
     const [cred] = hookCreds(r);
     expect(cred).toMatchObject({ kind: "agent", label: "hook user:reader", projects: [r.projectId], branches: ["main"], idleExpiryS: HOOK_CREDENTIAL_IDLE_S, createdBy: HOOK_CREDENTIAL_MAKER, status: "live" });
