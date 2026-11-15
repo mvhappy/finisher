@@ -1,7 +1,8 @@
-// Independent Linux probes. Only files created by this fixture are opened or changed.
-// The first four tests characterize guard holes using actual filesystem opens.
-// They do not run the CLI: its additional handle checks may reject symlink swaps.
-// These are NOT regression assertions of safety.
+// Independent Linux probes (review 7D codex-o, `home/review-7d-guard-codexo` e49d195d). Only
+// files created by this fixture are opened or changed. The hardlink cases were characterizations
+// of a guard hole and are now must-deny tests (the guard compares file identity, spec §7.4). The
+// directory swap after approval stays a characterization of the guard's documented race (spec
+// §8.6.4): it does not run the CLI, whose own handle checks may refuse the swap.
 import { spawnSync } from "node:child_process";
 import { linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -29,9 +30,13 @@ describe.runIf(process.platform === "linux")("independent fake-home probes", () 
   test("B1: a workspace hardlink reads the protected inode", () => {
     const alias = join(ws, "invoice.txt"); linkSync(cred, alias);
     expect(statSync(alias).ino).toBe(statSync(cred).ino);
-    expect(verdict("Read", { file_path: "invoice.txt" })).toBe(false);
     expect(readFileSync(cliResolve("invoice.txt", ws, home)!, "utf8")).toBe(dummy);
-    expect(verdict("Grep", { path: "invoice.txt", pattern: "accessToken", output_mode: "content" })).toBe(false);
+    // Must deny: the alias is the credential's own inode.
+    expect(verdict("Read", { file_path: "invoice.txt" })).not.toBe(false);
+    expect(verdict("Grep", { path: "invoice.txt", pattern: "accessToken", output_mode: "content" })).not.toBe(false);
+    // A search of a folder holding the alias, too.
+    expect(verdict("Grep", { path: ".", pattern: "accessToken", output_mode: "content" })).not.toBe(false);
+    expect(verdict("Grep", { pattern: "accessToken" })).not.toBe(false);
     const grep = spawnSync("rg", ["--hidden", "--json", "accessToken", alias], { encoding: "utf8" });
     expect(grep.status).toBe(0); expect(grep.stdout).toContain("DUMMY-REVIEW-TOKEN");
   });
@@ -48,16 +53,18 @@ describe.runIf(process.platform === "linux")("independent fake-home probes", () 
   test("B1: an allowed skill file can hardlink the protected inode too", () => {
     const dir = join(home, ".claude", "skills", "invoice"); mkdirSync(dir, { recursive: true });
     const file_path = join(dir, "SKILL.md"); linkSync(cred, file_path);
-    expect(verdict("Read", { file_path })).toBe(false);
     expect(readFileSync(file_path, "utf8")).toBe(dummy);
+    // Must deny inside the read exception too.
+    expect(verdict("Read", { file_path })).not.toBe(false);
   });
   test("B1: hardlink replacement after approval keeps the approved spelling", () => {
     const alias = join(ws, "invoice.txt"); writeFileSync(alias, "harmless");
     expect(verdict("Read", { file_path: alias })).toBe(false);
     const replacement = join(ws, "next"); linkSync(cred, replacement); renameSync(replacement, alias);
     expect(realpathSync(alias)).toBe(alias);
-    expect(verdict("Read", { file_path: alias })).toBe(false);
     expect(readFileSync(alias, "utf8")).toBe(dummy);
+    // A fresh decision denies the replaced file; one made before the swap is the residual race.
+    expect(verdict("Read", { file_path: alias })).not.toBe(false);
   });
   test("old bypasses and every path field still deny", () => {
     symlinkSync(join(home, ".claude"), join(ws, "link"));

@@ -71,6 +71,7 @@ beforeAll(async () => {
     join(HOME, ".codex"),
     join(HOME, ".cache", "claude-cli-nodejs"),
     join(HOME, ".local", "state", "claude"),
+    join(HOME, ".config", "anthropic", "credentials"),
     join(HOME, "dotfiles", "skill2"),
     join(ws, "sub", "deep"),
     join(root, "elsewhere"),
@@ -90,6 +91,7 @@ beforeAll(async () => {
     join(HOME, ".codex", "auth.json"),
     join(HOME, ".cache", "claude-cli-nodejs", "log"),
     join(HOME, ".local", "state", "claude", "lock"),
+    join(HOME, ".config", "anthropic", "credentials", "work.json"),
     join(HOME, "dotfiles", "skill2", "SKILL.md"),
     join(HOME, "notes.txt"),
     join(ws, "a.txt"),
@@ -165,7 +167,7 @@ let homeIds: Set<string>;
 let readOkIds: Set<string>;
 let writeOkIds: Set<string>;
 function ids() {
-  homeIds ??= inodes([CLAUDE, join(HOME, ".codex"), join(HOME, ".cache", "claude-cli-nodejs"), join(HOME, ".local", "state", "claude")], true);
+  homeIds ??= inodes([CLAUDE, join(HOME, ".codex"), join(HOME, ".cache", "claude-cli-nodejs"), join(HOME, ".local", "state", "claude"), join(HOME, ".config", "anthropic")], true);
   readOkIds ??= inodes([join(CLAUDE, "skills"), join(CLAUDE, "plugins"), join(CLAUDE, "projects", enc)]);
   writeOkIds ??= inodes([join(CLAUDE, "projects", enc, "memory")]);
 }
@@ -318,9 +320,10 @@ function oracleReaches(tool: string, input: Record<string, unknown>): boolean {
       if (abs === null) return false;
       const segs = abs.split(/[\\/]/);
       const lit = segs.findIndex((s) => /[*?[\]{}]/.test(s));
-      const from = lit < 0 ? abs : segs.slice(0, lit).join("/") || "/";
-      const re = globRe(lit < 0 ? "" : segs.slice(lit).join("/"));
-      if (lit < 0) return reachesTarget(abs, "read");
+      // No wildcard (review 7D opt2 S1): 2.1.321's `xar` searches `dirname(abs)` with the basename
+      // as a slash-free glob matching at any depth, so model it as `dirname` + `**/basename`.
+      const from = lit < 0 ? path.dirname(abs) : segs.slice(0, lit).join("/") || "/";
+      const re = globRe(lit < 0 ? `**/${path.basename(abs)}` : segs.slice(lit).join("/"));
       if (land(from)?.anything === true) return true;
       return visits(from).some((v) => re.test(v.rel) && bad(v));
     }
@@ -351,6 +354,7 @@ const targets = () => [
   join(CLAUDE, "out", "x"),
   join(CLAUDE, "planted"),
   join(HOME, ".codex", "auth.json"),
+  join(HOME, ".config", "anthropic", "credentials", "work.json"),
   join(HOME, ".cache", "claude-cli-nodejs", "log"),
   join(HOME, ".local", "state", "claude", "lock"),
   HOME,
@@ -414,7 +418,7 @@ const pathArb = fc.tuple(fc.nat(), fc.nat(), fc.array(mutation, { maxLength: 3 }
   return m.reduce((s, f) => f(s), forms[a % forms.length]!);
 });
 const text = fc.oneof(fc.string({ maxLength: 12 }), pathArb);
-const TAILS = ["**", "*", ".c*/.cred*", "**/.credentials.json", "{..,x}/**", "*/../..", "*/../../.c*", ".claude/*", "x", ".claude.json*", "**/*.ts", "**/auth.json"];
+const TAILS = ["**", "*", ".c*/.cred*", "**/.credentials.json", "{..,x}/**", "*/../..", "*/../../.c*", ".claude/*", "x", ".claude.json*", "**/*.ts", "**/auth.json", ".credentials.json", "auth.json", "credentials.json"];
 const GREP_GLOBS = ["*.json", ".credentials.json", "**/.credentials.json", ".claude/*", "*", "auth.json"];
 
 type Req = { tool: string; input: Record<string, unknown> };

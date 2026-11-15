@@ -4,7 +4,7 @@
 // (a CLI file tool's path in the home is denied in every mode, textually and resolved, with
 // Claude Code's exceptions) and the file-tool backstop (a file tool that completes without an
 // approval Finisher answered stops the instance). Every home here is under the test's temp root.
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Rule, Session } from "@finisher/contracts";
@@ -303,6 +303,79 @@ describe("the cliHome rule (spec §7.4)", () => {
     }
   });
 
+  test.skipIf(WIN)("anthropic_console_store_and_state_paths_guarded (review 7D opt2 B1, S5)", async () => {
+    // 2.1.321's second sign-in store `M()`: `ANTHROPIC_CONFIG_DIR`, else `$XDG_CONFIG_HOME/anthropic`,
+    // else `~/.config/anthropic`, holds `credentials/<profile>.json`. Also its per-OS state paths.
+    const home = join(tmp, "u");
+    const ws = join(tmp, "P", "workspace", "S1");
+    mkdirSync(ws, { recursive: true });
+    // Default: `~/.config/anthropic`.
+    let rule = cliHomeRule((await resolveCliHome("claudeCode", "linux", { HOME: home }))!, ws, "linux");
+    for (const file_path of [join(home, ".config", "anthropic", "credentials", "work.json"), join(home, ".config", "anthropic", "credentials", "federation")]) {
+      expect(cliHomeDenied(rule, ws, "Read", { file_path }, "linux"), file_path).toBe(true);
+    }
+    // `$XDG_CONFIG_HOME` and `ANTHROPIC_CONFIG_DIR` move it.
+    const xdg = join(tmp, "xdg");
+    rule = cliHomeRule((await resolveCliHome("claudeCode", "linux", { HOME: home, XDG_CONFIG_HOME: xdg }))!, ws, "linux");
+    expect(cliHomeDenied(rule, ws, "Read", { file_path: join(xdg, "anthropic", "credentials", "x.json") }, "linux")).toBe(true);
+    const anthropic = join(tmp, "anthropic-dir");
+    rule = cliHomeRule((await resolveCliHome("claudeCode", "linux", { HOME: home, ANTHROPIC_CONFIG_DIR: anthropic }))!, ws, "linux");
+    expect(cliHomeDenied(rule, ws, "Read", { file_path: join(anthropic, "credentials", "x.json") }, "linux")).toBe(true);
+    // macOS state paths (Library/Caches, Library/Logs); Windows under %LOCALAPPDATA%.
+    const mac = cliHomeRule((await resolveCliHome("claudeCode", "darwin", { HOME: home }))!, ws, "darwin");
+    for (const file_path of [join(home, "Library", "Caches", "claude-cli-nodejs", "x"), join(home, "Library", "Logs", "claude-cli-nodejs", "x")]) {
+      expect(cliHomeDenied(mac, ws, "Read", { file_path }, "darwin"), file_path).toBe(true);
+    }
+    // Windows roots (backslash paths need the win32 path functions, which the platform-stub test
+    // exercises; here just that the resolved home guards them): under %LOCALAPPDATA% and %APPDATA%.
+    const local = "C:\\Users\\u\\AppData\\Local";
+    const winHome = (await resolveCliHome("claudeCode", "win32", { USERPROFILE: "C:\\Users\\u", LOCALAPPDATA: local, APPDATA: "C:\\Users\\u\\AppData\\Roaming" }, async (p) => p))!;
+    expect(winHome.guarded).toContain(`${local}\\claude-cli-nodejs\\Config`);
+    expect(winHome.guarded).toContain("C:\\Users\\u\\AppData\\Roaming\\Anthropic");
+  });
+
+  test.skipIf(WIN)("glob_without_a_wildcard_searches_its_parent (review 7D opt2 S1)", async () => {
+    // 2.1.321's `xar` with no wildcard searches `dirname(pattern)` with the basename as a
+    // slash-free glob that matches at any depth, so a bare absolute pattern lists the home.
+    const home = join(tmp, "u");
+    const ws = join(tmp, "P", "workspace", "S1");
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    mkdirSync(ws, { recursive: true });
+    const rule = cliHomeRule((await resolveCliHome("claudeCode", "linux", { HOME: home }))!, ws, "linux");
+    for (const pattern of [join(home, ".credentials.json"), `${home}/.claude/.credentials.json`, "/auth.json", join(home, ".codex", "auth.json")]) {
+      expect(cliHomeDenied(rule, ws, "Glob", { pattern }, "linux"), pattern).toBe(true);
+    }
+    // A wildcard-free pattern inside the workspace still searches the workspace, allowed.
+    expect(cliHomeDenied(rule, ws, "Glob", { pattern: "notes.txt" }, "linux")).toBe(false);
+  });
+
+  test.skipIf(WIN)("hardlink_alias_to_a_credential_is_denied (review 7D codex-o S1)", async () => {
+    const home = join(tmp, "u");
+    const ws = join(tmp, "P", "workspace", "S1");
+    const cred = join(home, ".claude", ".credentials.json");
+    mkdirSync(join(home, ".claude", "skills", "x"), { recursive: true });
+    mkdirSync(join(ws, "sub"), { recursive: true });
+    writeFileSync(cred, "{}");
+    const rule = cliHomeRule((await resolveCliHome("claudeCode", "linux", { HOME: home }))!, ws, "linux");
+    // No alias yet: an ordinary workspace file is allowed, and the credential has nlink 1.
+    writeFileSync(join(ws, "invoice.txt"), "x");
+    expect(cliHomeDenied(rule, ws, "Read", { file_path: "invoice.txt" }, "linux")).toBe(false);
+    // Hardlink the credential into the workspace, and into a read exception (a skill file).
+    rmSync(join(ws, "invoice.txt"));
+    linkSync(cred, join(ws, "invoice.txt"));
+    linkSync(cred, join(ws, "sub", "deep.txt"));
+    linkSync(cred, join(home, ".claude", "skills", "x", "SKILL.md"));
+    expect(statSync(join(ws, "invoice.txt")).ino).toBe(statSync(cred).ino);
+    expect(cliHomeDenied(rule, ws, "Read", { file_path: "invoice.txt" }, "linux")).toBe(true);
+    expect(cliHomeDenied(rule, ws, "Read", { file_path: join(home, ".claude", "skills", "x", "SKILL.md") }, "linux")).toBe(true);
+    // A search whose folder holds the alias, at any depth, is denied.
+    expect(cliHomeDenied(rule, ws, "Grep", { pattern: "accessToken", output_mode: "content" }, "linux")).toBe(true);
+    expect(cliHomeDenied(rule, ws, "Glob", { pattern: "**/*.txt" }, "linux")).toBe(true);
+    // An ordinary workspace file with nlink 1 stays allowed.
+    writeFileSync(join(ws, "plain.txt"), "x");
+    expect(cliHomeDenied(rule, ws, "Read", { file_path: "plain.txt" }, "linux")).toBe(false);
+  });
+
   test.skipIf(WIN)("relative_home_variables: the session's own refuses the start, another CLI's is guarded both ways", async () => {
     // Review 7D-4: a relative `CLAUDE_CONFIG_DIR`/`CODEX_HOME` is the CLI's cwd's (the workspace,
     // which the agent writes) to the CLI, and `finisherd`'s cwd's to `finisherd`.
@@ -324,11 +397,15 @@ describe("the cliHome rule (spec §7.4)", () => {
     const home = join(tmp, "u");
     const ws = join(tmp, "P", "workspace", "S1");
     mkdirSync(join(home, ".claude", "plugins", "data", "p"), { recursive: true });
+    mkdirSync(join(home, ".claude", "plugins", "marketplaces", "acme", ".git"), { recursive: true });
+    writeFileSync(join(home, ".claude", "plugins", "marketplaces", "acme", ".git", "config"), "x");
     mkdirSync(ws, { recursive: true });
     const rule = cliHomeRule((await resolveCliHome("claudeCode", "linux", { HOME: home }))!, ws, "linux");
     expect(cliHomeDenied(rule, ws, "Read", { file_path: join(home, ".claude", "plugins", "data", "p", "token") }, "linux")).toBe(true);
     expect(cliHomeDenied(rule, ws, "Glob", { pattern: "**", path: join(home, ".claude", "plugins", "data") }, "linux")).toBe(true);
     expect(cliHomeDenied(rule, ws, "Grep", { pattern: "token", path: join(home, ".claude", "plugins") }, "linux")).toBe(true);
+    // A marketplace checkout's .git/config may hold a tokenised remote URL (review 7D opt2 nit).
+    expect(cliHomeDenied(rule, ws, "Read", { file_path: join(home, ".claude", "plugins", "marketplaces", "acme", ".git", "config") }, "linux")).toBe(true);
     expect(cliHomeDenied(rule, ws, "Read", { file_path: join(home, ".claude", "plugins", "cache", "p", "plugin.json") }, "linux")).toBe(false);
   });
 
@@ -367,6 +444,16 @@ describe("the cliHome rule (spec §7.4)", () => {
     const rule = cliHomeRule(h, ws, "darwin");
     expect(cliHomeDenied(rule, ws, "Read", { file_path: join(tmp, "Jose\u0301", ".claude", ".credentials.json") }, "darwin")).toBe(true);
     expect(cliHomeDenied(rule, ws, "Read", { file_path: join(tmp, "JOS\u00c9", ".CLAUDE", ".credentials.json") }, "darwin")).toBe(true);
+  });
+
+  test.skipIf(WIN)("an unknown project folder denies a CLI file tool (review 7D opt2 S3)", async () => {
+    const home = join(tmp, "u");
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    const rule = cliHomeRule((await resolveCliHome("claudeCode", "linux", { HOME: home }))!, join(tmp, "P", "workspace", "S1"), "linux");
+    const perms = providerPermissions({ rules: source([allowAll]), dirOf: () => undefined, platform: "linux" });
+    for (const input of [{ file_path: "notes.md" }, { file_path: join(home, ".claude", ".credentials.json") }, { file_path: "../../.claude/.credentials.json" }]) {
+      expect((await Effect.runPromise(perms.explain(session("draft"), { tool: "Read", input, cliHome: rule }))), JSON.stringify(input)).toMatchObject({ decision: "deny", reason: "cliHome", rule: "cliHome.unresolvable" });
+    }
   });
 
   test("encoded_workspace_as_the_cli_names_it", () => {
