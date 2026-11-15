@@ -41,6 +41,7 @@ mod open;
 pub mod orphans;
 mod paths;
 pub mod project_file;
+mod project_at;
 mod rebuild;
 mod recover;
 mod reserved;
