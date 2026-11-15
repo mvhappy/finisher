@@ -12,6 +12,7 @@ import { ALLOWED_METHODS } from "../src/agent/codex/rpc.ts";
 import { accountKey, accountsOf } from "../src/agent/cli/account.ts";
 import { AUTH_TTL_MS, accountAnswer, CODEX_CAPABILITIES, type CodexDetectDeps, codexProviderInfo, codexSigninCommands, codexSigninLines, detectCodex, invalidateCodexDetection, parseCodexVersion } from "../src/agent/codex/detect.ts";
 import { providerLine } from "../src/agent/console.ts";
+import { disabledFeatures, pinnedFeatures } from "../src/agent/codex/launch.ts";
 import { type PinDeps, pinnedCodexVersion } from "../src/agent/codex/pin.ts";
 import type { SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import { readAgentSettings } from "../src/agent/settings.ts";
@@ -260,7 +261,7 @@ describe("detection", () => {
     expect(() => process.kill(server.pid, 0)).toThrow();
   });
 
-  test.skipIf(NO_FAKE)("detect_uses_isolating_flags", async () => {
+  test.skipIf(NO_FAKE)("detect_runs_on_the_cli_home", async () => {
     // `accountRead: "hang"` holds the app-server open, so its CODEX_HOME can be looked at while it runs.
     const { bin, observed } = installFake("iso", { script: { accountRead: "hang" } });
     const d = deps(bin, { timeoutMs: 4_000 });
@@ -287,18 +288,17 @@ describe("detection", () => {
     };
     walk(join(d.sandbox.serverData, "agents"));
     expect(homes).toEqual([]);
-    expect(readdirSync(codexHome())).not.toContain("skills");
     await running;
     const runs = JSON.parse(readFileSync(observed, "utf8")) as { argv: string[]; flags: { strictConfig: boolean; config: Record<string, string>; disable: string[] } }[];
     const server = runs.find((r) => r.argv.includes("app-server"))!;
-    expect(server.flags.strictConfig).toBe(true);
-    expect(server.flags.config).toMatchObject({
-      "skills.bundled.enabled": "false",
-      check_for_update_on_startup: "false",
-      "analytics.enabled": "false",
-      "history.persistence": '"none"',
-      cli_auth_credentials_store: '"file"',
-    });
+    // The user's `config.toml` may hold keys the pin does not know: no `--strict-config` (the
+    // probe's only), and none of the overrides the 2026-11-14 decision removed.
+    expect(server.flags.strictConfig).toBe(false);
+    expect(server.flags.config).toEqual({ check_for_update_on_startup: "false", project_doc_max_bytes: "0", "agents.enabled": "false" });
+    // Decision 6's `off` rows only: the user's hooks, plugins and apps are theirs to switch.
+    expect(server.flags.disable).toEqual(disabledFeatures(pinnedFeatures(PIN)));
+    for (const f of ["shell_tool", "unified_exec", "multi_agent", "daemon_auto_start"]) expect(server.flags.disable, f).toContain(f);
+    for (const f of ["hooks", "plugins", "apps"]) expect(server.flags.disable, f).not.toContain(f);
   });
 
   test.skipIf(NO_FAKE)("stale_cache_never_clears_pending_change", async () => {
@@ -379,27 +379,22 @@ describe("signin", () => {
     const output = { out: (s: string) => void lines.push(s), err: (s: string) => void errs.push(s) };
     expect(await runConsole(["provider", "signin", "codex", "--server-data", data], { output }), errs.join("\n")).toBe(0);
     const text = lines.join("\n");
-    const home = join(data, "providers", "codex", "home");
     expect(existsSync(marker)).toBe(false);
     expect(existsSync(join(data, "providers"))).toBe(false);
     expect(text).toContain("login");
     expect(text).toContain("--device-auth");
-    expect(text).toContain("cli_auth_credentials_store");
+    // The CLI's own sign-in into its own home (spec §8.6.1): no variable, store, umask or directory.
+    for (const gone of ["cli_auth_credentials_store", "CODEX_HOME=", "$env:CODEX_HOME", "providers", "umask", "mkdir", "chmod", "New-Item"]) expect(text, gone).not.toContain(gone);
     if (!WIN) {
       const q = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
-      expect(text).toContain(`CODEX_HOME=${q(home)} ${q(path)} -c 'cli_auth_credentials_store="file"' login`);
-      expect(text).toContain(`CODEX_HOME=${q(home)} ${q(path)} -c 'cli_auth_credentials_store="file"' login --device-auth`);
-      expect(text).toContain("  umask 077");
-      expect(text).toContain(`mkdir -p ${q(home)}`);
+      expect(text).toContain(`-u OPENAI_PROJECT_ID ${q(path)} login\n`);
+      expect(text).toContain(`-u OPENAI_PROJECT_ID ${q(path)} login --device-auth`);
       for (const v of ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_BASE_URL"]) expect(text, v).toContain(`-u ${v}`);
       lines.length = 0;
       expect(await runConsole(["provider", "signout", "codex", "--server-data", data], { output })).toBe(0);
       const out = lines.join("\n");
-      expect(out).toContain(`CODEX_HOME=${q(home)} ${q(path)} -c 'cli_auth_credentials_store="file"' logout`);
-      expect(out).not.toContain("mkdir");
+      expect(out).toContain(`-u OPENAI_PROJECT_ID ${q(path)} logout`);
       expect(out).not.toContain("--device-auth");
-    } else {
-      expect(text).toContain("$env:CODEX_HOME = ");
     }
     expect(existsSync(marker)).toBe(false);
     const rest = text.replaceAll(tmp, "");
@@ -421,54 +416,41 @@ describe("signin", () => {
   });
 
   test("signin_commands_golden_unix", () => {
-    const i = { path: "/opt/it's fin/codex", serverData: "/srv/fin data", platform: "linux" as const };
+    const i = { path: "/opt/it's fin/codex", platform: "linux" as const };
     const env = "env -u OPENAI_API_KEY -u CODEX_API_KEY -u CODEX_ACCESS_TOKEN -u OPENAI_BASE_URL -u OPENAI_ORG_ID -u OPENAI_PROJECT_ID";
-    const home = "'/srv/fin data/providers/codex/home'";
-    const run = `  ${env} CODEX_HOME=${home} '/opt/it'\\''s fin/codex' -c 'cli_auth_credentials_store="file"'`;
+    const run = `${env} '/opt/it'\\''s fin/codex'`;
+    const where = "# It signs in the Codex home finisherd runs on: ~/.codex, or the CODEX_HOME set in finisherd's environment (set it here the same way).";
     expect(codexSigninCommands("login", i)).toEqual([
       "# Run in sh, bash or zsh on this server, as the account that runs finisherd.",
+      where,
       "# Sign in with a browser (a ChatGPT account, or an API key it offers):",
-      "(",
-      "  umask 077",
-      `  mkdir -p ${home}`,
-      `  chmod 700 ${home}`,
       `${run} login`,
-      ")",
       "# Or, on a headless server, with a device code:",
-      "(",
-      "  umask 077",
-      `  mkdir -p ${home}`,
-      `  chmod 700 ${home}`,
       `${run} login --device-auth`,
-      ")",
     ]);
     expect(codexSigninCommands("logout", { ...i, enabled: false })).toEqual([
       "# Run in sh, bash or zsh on this server, as the account that runs finisherd.",
       "# Codex is off on this server: sessions start on it once agents.codex.enabled is true in settings.json.",
-      "(",
-      "  umask 077",
+      where,
       `${run} logout`,
-      ")",
     ]);
   });
 
   test("signin_commands_powershell_quotes", () => {
-    // On any host: the printer's Windows form, with `'` and U+2019 in the paths (each doubled).
-    const login = codexSigninCommands("login", { path: "C:\\Users\\O'Neil\\codex.exe", serverData: "C:\\Fin\u2019s Data", platform: "win32" });
-    const home = "'C:\\Fin\u2019\u2019s Data\\providers\\codex\\home'";
+    // On any host: the printer's Windows form, with `'` and U+2019 in the path (each doubled).
+    const login = codexSigninCommands("login", { path: "C:\\Users\\O'Neil\\codex.exe", platform: "win32" });
     const exe = "'C:\\Users\\O''Neil\\codex.exe'";
     expect(login).toEqual([
       "# Run in a new PowerShell window on this server, as the account that runs finisherd (it changes that window's environment).",
-      `New-Item -ItemType Directory -Force -Path ${home} | Out-Null`,
+      "# It signs in the Codex home finisherd runs on: ~/.codex, or the CODEX_HOME set in finisherd's environment (set it here the same way).",
       "Remove-Item Env:OPENAI_API_KEY, Env:CODEX_API_KEY, Env:CODEX_ACCESS_TOKEN, Env:OPENAI_BASE_URL, Env:OPENAI_ORG_ID, Env:OPENAI_PROJECT_ID -ErrorAction SilentlyContinue",
-      `$env:CODEX_HOME = ${home}`,
       "# Sign in with a browser (a ChatGPT account, or an API key it offers):",
-      `& ${exe} -c 'cli_auth_credentials_store="file"' login`,
+      `& ${exe} login`,
       "# Or, on a headless server, with a device code:",
-      `& ${exe} -c 'cli_auth_credentials_store="file"' login --device-auth`,
+      `& ${exe} login --device-auth`,
     ]);
-    const logout = codexSigninCommands("logout", { path: "C:\\Users\\O\u2019Neil\\codex.exe", serverData: "C:\\Data", platform: "win32" });
-    expect(logout).toContain("& 'C:\\Users\\O\u2019\u2019Neil\\codex.exe' -c 'cli_auth_credentials_store=\"file\"' logout");
-    expect(logout.join("\n")).not.toContain("New-Item");
+    const logout = codexSigninCommands("logout", { path: "C:\\Users\\O\u2019Neil\\codex.exe", platform: "win32" });
+    expect(logout).toContain("& 'C:\\Users\\O\u2019\u2019Neil\\codex.exe' logout");
+    expect(logout.join("\n")).not.toMatch(/New-Item|CODEX_HOME =|cli_auth_credentials_store/);
   });
 });

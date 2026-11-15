@@ -774,3 +774,54 @@ fn fake_crash_exits_the_way_the_script_says() {
         // Dropping the client validates every line written before the crash.
     }
 }
+
+#[test]
+fn fake_script_emits_user_extension_items() {
+    // The user's own MCP servers and hooks now reach a session (owner decision 2026-11-14,
+    // plan 7E Task 9R): a script writes their items through the generic `emit` step, and every
+    // line still validates against the pinned schema (`Client` checks each one), so Task 10's
+    // mapping tests can drive `mcpToolCall` and `hookPrompt` without a model.
+    let dir = Dir::new("extension-items");
+    dir.write("codex-home/auth.json", "{}");
+    let at = |method: &str, item: Value| {
+        json!({"method": method, "params": {"item": item, "threadId": "$threadId", "turnId": "$turnId", "startedAtMs": 1}})
+    };
+    let done = |item: Value| {
+        json!({"method": "item/completed", "params": {"item": item, "threadId": "$threadId", "turnId": "$turnId", "completedAtMs": 2}})
+    };
+    let mcp = |status: &str| {
+        json!({"type": "mcpToolCall", "id": "mcp-1", "server": "docs", "tool": "search",
+            "arguments": {"q": "x"}, "status": status})
+    };
+    let hook = json!({"type": "hookPrompt", "id": "hook-1",
+        "fragments": [{"hookRunId": "run-1", "text": "be careful"}]});
+    let script = json!({"turns": [{"steps": [{"emit": [
+        at("item/started", mcp("inProgress")),
+        done(mcp("completed")),
+        at("item/started", hook.clone()),
+        done(hook),
+    ]}, {"say": "done"}]}]});
+    let mut c = Client::start(&dir, Some(script));
+    c.initialize();
+    let t = tid(&c.start_thread(&dir, json!({})));
+    let turn = c.start_turn(&t, "go");
+    let lines = c.turn_lines();
+    assert_eq!(
+        item_types(&lines, "item/started")[..2],
+        ["mcpToolCall", "hookPrompt"]
+    );
+    assert_eq!(
+        item_types(&lines, "item/completed")[..2],
+        ["mcpToolCall", "hookPrompt"]
+    );
+    let started = lines
+        .iter()
+        .find(|l| l["method"] == "item/started")
+        .unwrap();
+    assert_eq!(started["params"]["threadId"], t.as_str());
+    assert_eq!(started["params"]["turnId"], turn.as_str());
+    assert_eq!(
+        lines.last().unwrap()["params"]["turn"]["status"],
+        "completed"
+    );
+}

@@ -432,12 +432,13 @@ describe("client", () => {
   });
 
   it("only_allowed_methods_sent", async () => {
-    // the plan's allow-list (Decision 3), exactly: widening it is a review, not an edit
+    // the plan's allow-list (Decision 3), exactly: widening it is a review, not an edit; Task 9R
+    // dropped `plugin/installed`, `mcpServerStatus/list` and `app/installed` (nothing checks them)
     expect([...ALLOWED_METHODS].sort()).toEqual(
       [
         "initialize", "thread/start", "thread/resume", "thread/revert", "thread/read", "turn/start", "turn/steer", "turn/interrupt",
-        "model/list", "account/read", "config/read", "configRequirements/read", "skills/list", "hooks/list", "plugin/installed",
-        "mcpServerStatus/list", "app/installed", "experimentalFeature/list",
+        "model/list", "account/read", "config/read", "configRequirements/read", "skills/list", "hooks/list",
+        "experimentalFeature/list",
       ].sort(),
     );
     const forbidden = /^(account\/(login|logout|gatewayOAuth|bedrock|gcp|rateLimitResetCredit)|accountSession\/|feedback\/upload|mcpServer\/oauth|plugin\/(reconcile|share)|fs\/|command\/exec|thread\/fork|config\/(value|batchWrite))/;

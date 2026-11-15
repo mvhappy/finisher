@@ -1,6 +1,7 @@
-// The Codex launch plan (plan 7E Task 7; Decisions 4–7, 9, 19, 21): the `app-server` argv per
-// OS with every default-on feature of the pinned `features.txt` switched off unless named in
-// `ALLOWED_FEATURES`, the session environment held to the sandbox contract, `thread/start` and
+// The Codex launch plan (plan 7E Task 7, reworked by Task 9R; Decisions 4–7, 9, 19, 21 as
+// amended 2026-11-14): the `app-server` argv per OS on the user's own Codex home, every `true`
+// row of the pinned `features.txt` classified in `FEATURE_POLICY` and each `off` row disabled,
+// `--strict-config` on the probe only, the session environment held to the sandbox contract, `thread/start` and
 // `thread/resume` built separately from the generated protocol types, the role's allow-set
 // mapped to Codex's tools, and the granular fallback of Decision 7.
 import { readFileSync } from "node:fs";
@@ -9,12 +10,12 @@ import { Schema } from "effect";
 import { describe, expect, test } from "vitest";
 import type { SessionSpec } from "../src/agent/adapter.ts";
 import {
-  ALLOWED_FEATURES,
   type CodexLaunch,
   codexLaunch,
   codexPinFacts,
   codexTools,
   disabledFeatures,
+  FEATURE_POLICY,
   SHELL_DYNAMIC_TOOL,
   threadResumeParams,
   tomlString,
@@ -82,16 +83,16 @@ const defaultOn = (text: string) =>
     .map((l) => l.trim().split(/\s+/))
     .filter((r) => r.length >= 3 && r.at(-1) === "true")
     .map((r) => r[0]!);
-/** The check itself: every default-on row not allowed must have a `--disable` in `argv`. */
-const undisabled = (text: string, argv: readonly string[]) => {
-  const off = new Set(disables(argv));
-  return defaultOn(text).filter((f) => !ALLOWED_FEATURES.has(f) && !off.has(f));
-};
+/** The default-on rows `FEATURE_POLICY` does not classify. */
+const unclassified = (text: string) => defaultOn(text).filter((f) => !Object.hasOwn(FEATURE_POLICY, f));
 
-/** The 0.167.0 pin's default-on rows Finisher switches off (`features.txt` order). */
-const DISABLED_0167 = [
+/**
+ * The 0.167.0 pin's default-on rows Finisher switches off (`features.txt` order): Decision 6's
+ * `off` rows as amended, spelled out here (not read from `FEATURE_POLICY`), with the rows owner
+ * question O9 leaves open built `off`.
+ */
+const OFF_0167 = [
   "api_key_cyber_access_programs",
-  "apps",
   "auth_elicitation",
   "bedrock_setup_wizard",
   "browser_annotation_api",
@@ -101,17 +102,12 @@ const DISABLED_0167 = [
   "cli_daybreak",
   "code_mode_host",
   "code_mode_interrupt",
-  "collaboration_modes",
-  "compaction_image_budget",
   "computer_use",
   "daemon_auto_start",
-  "deferred_tool_world_state",
-  "enable_request_compression",
   "fast_mode",
   "goals",
   "guardian_approval",
   "guardian_reuse_parent_compaction",
-  "hooks",
   "image_generation",
   "in_app_browser",
   "in_app_chat",
@@ -119,38 +115,53 @@ const DISABLED_0167 = [
   "in_app_local_automation",
   "in_app_updates",
   "in_app_voice",
-  "incremental_tools",
   "instant_interrupt",
-  "mcp_oauth_refresh_coordination",
   "mentions_v2",
   "multi_agent",
-  "plugin_discovery_prefetch",
-  "plugin_sharing",
-  "plugins",
   "prediction_preserve_parent_tools",
-  "realtime_conversation",
-  "reasoning_effort_override",
-  "remote_plugin",
-  "resize_all_images",
   "shell_snapshot",
   "shell_tool",
   "skill_mcp_dependency_install",
-  "skill_search",
   "sleep_tool",
-  "system_proxy_fallback",
-  "terminal_resize_reflow",
-  "tool_call_mcp_elicitation",
-  "tool_search_always_defer_mcp_tools",
-  "tool_suggest",
-  "tui_app_server",
   "ultrafast_mode",
-  "unbounded_connection_retries",
   "unified_exec",
   "unified_exec_tty",
   "view_image",
   "workspace_dependencies",
-  "worktrees",
   "write_stdin_approval",
+];
+
+/** The default-on rows the user's configuration (or Codex's default) decides: never `--disable`d. */
+const DEFAULT_0167 = [
+  "hooks",
+  "plugins",
+  "apps",
+  "remote_plugin",
+  "plugin_discovery_prefetch",
+  "plugin_sharing",
+  "skill_search",
+  "mcp_oauth_refresh_coordination",
+  "tool_call_mcp_elicitation",
+  "tool_suggest",
+  "incremental_tools",
+  "deferred_tool_world_state",
+  "enable_request_compression",
+  "unbounded_connection_retries",
+  "system_proxy_fallback",
+  "compaction_image_budget",
+  "reasoning_effort_override",
+  "collaboration_modes",
+  "realtime_conversation",
+  "resize_all_images",
+  "terminal_resize_reflow",
+  "tool_search_always_defer_mcp_tools",
+  "tui_app_server",
+  "worktrees",
+  "item_ids",
+  "sqlite",
+  "steer",
+  "api_key_model_discovery",
+  "content_item_kinds",
 ];
 
 /** `shell_environment_policy.set` as TOML: the session environment, keys sorted. */
@@ -166,20 +177,13 @@ function golden(os: Os, web: "disabled" | "live" = "disabled"): string[] {
     "app-server",
     "--listen",
     "stdio://",
-    "--strict-config",
-    ...["-c", 'cli_auth_credentials_store="file"'],
-    ...["-c", "project_doc_max_bytes=0"],
-    ...["-c", "project_doc_fallback_filenames=[]"],
     ...["-c", "check_for_update_on_startup=false"],
-    ...["-c", "analytics.enabled=false"],
-    ...["-c", 'history.persistence="none"'],
+    ...["-c", "project_doc_max_bytes=0"],
     ...["-c", `web_search="${web}"`],
     ...["-c", 'shell_environment_policy.inherit="none"'],
     ...["-c", tomlSet(envOf(os))],
-    ...["-c", "skills.bundled.enabled=false"],
-    ...["-c", "mcp_servers={}"],
     ...["-c", "agents.enabled=false"],
-    ...DISABLED_0167.flatMap((f) => ["--disable", f]),
+    ...OFF_0167.flatMap((f) => ["--disable", f]),
   ];
 }
 
@@ -187,35 +191,44 @@ describe("Codex launch plan", () => {
   test.each(["linux", "darwin", "win32"] as const)("argv_matches_decision_4 (%s)", (os) => {
     const l = launch(os);
     expect(l.argv).toEqual(golden(os));
-    expect(l.disabledFeatures).toEqual(DISABLED_0167);
+    expect(l.disabledFeatures).toEqual(OFF_0167);
     // The role prompt travels over the protocol only (Decision 4, spec §4.6): no argv, no file.
     const prompt = l.argv.filter((a) => a.includes("ROLE-PROMPT-MARKER") || a.includes("Finisher's editor"));
     expect(prompt).toEqual([]);
-    expect(l.argv.filter((a) => a === "--strict-config")).toHaveLength(1);
+    // A session runs on the user's own `config.toml`, which may hold keys the pin does not know:
+    // `--strict-config` is the probe's only (Decision 4 as amended).
+    expect(l.argv).not.toContain("--strict-config");
+    // Removed by the 2026-11-14 decision: the user's own settings apply.
+    for (const k of ["cli_auth_credentials_store", "project_doc_fallback_filenames", "analytics.enabled", "history.persistence", "skills.bundled.enabled", "mcp_servers"]) {
+      expect(overrides(l.argv).some((c) => c.startsWith(`${k}=`)), k).toBe(false);
+    }
     // No `--dangerously-*`, no `--enable`, no `--profile`, no `--config` file.
     expect(l.argv.some((a) => /^--(dangerously|enable|profile|yolo|full-auto)/.test(a))).toBe(false);
   });
 
-  test("new_default_feature_is_disabled", () => {
+  test("every_feature_row_is_classified", () => {
     const l = launch();
-    // Every `true` row of the committed `features.txt` not allowed has its `--disable`.
-    expect(undisabled(COMMITTED, l.argv)).toEqual([]);
-    expect(l.disabledFeatures).toEqual(defaultOn(COMMITTED).filter((f) => !ALLOWED_FEATURES.has(f)));
-    expect(disables(l.argv)).toEqual(l.disabledFeatures);
-    // A row a re-pin turns on fails the check against today's launch...
+    // Every `true` row of the committed `features.txt` is classified, and nothing else is.
+    expect(unclassified(COMMITTED)).toEqual([]);
+    expect(Object.keys(FEATURE_POLICY).sort()).toEqual(defaultOn(COMMITTED).sort());
+    expect(new Set([...OFF_0167, ...DEFAULT_0167])).toEqual(new Set(defaultOn(COMMITTED)));
+    // Every `off` row has its `--disable`, no `default` row has one, and no `false` row either.
+    expect(disables(l.argv)).toEqual(defaultOn(COMMITTED).filter((f) => FEATURE_POLICY[f] === "off"));
+    expect(disables(l.argv)).toEqual(OFF_0167);
+    for (const f of DEFAULT_0167) expect(FEATURE_POLICY[f], f).toBe("default");
+    for (const f of OFF_0167) expect(FEATURE_POLICY[f], f).toBe("off");
+    // Finisher's design, whatever the user configures: Codex's shell, subagents, a skill's MCP install.
+    for (const f of ["shell_tool", "unified_exec", "shell_snapshot", "multi_agent", "skill_mcp_dependency_install", "code_mode_host", "guardian_approval"]) expect(disables(l.argv), f).toContain(f);
+    // The user's extensions load (accepted trade-offs, spec §8.6.4).
+    for (const f of ["hooks", "plugins", "apps", "skill_search"]) expect(disables(l.argv), f).not.toContain(f);
+    // A row a re-pin turns on that the table lacks is no launch: decided at the re-pin, never by default.
     const planted = `${COMMITTED}brand_new_default                        stable             true\n`;
-    expect(undisabled(planted, l.argv)).toEqual(["brand_new_default"]);
-    // ...and a launch from that text switches it off: off until named.
-    const p = launch("linux", {}, {}, planted);
-    expect(undisabled(planted, p.argv)).toEqual([]);
-    expect(p.disabledFeatures).toContain("brand_new_default");
-    expect(disabledFeatures(planted)).toEqual([...l.disabledFeatures, "brand_new_default"]);
-    // A planted row under a two-word stage is read the same way.
-    expect(disabledFeatures(`${COMMITTED}another_one   under development   true\n`)).toContain("another_one");
-    // Every allowed name is a default-on row of the pin: no stale allowance.
-    const on = new Set(defaultOn(COMMITTED));
-    for (const f of ALLOWED_FEATURES) expect(on.has(f), f).toBe(true);
-    for (const f of ALLOWED_FEATURES) expect(disables(l.argv)).not.toContain(f);
+    expect(unclassified(planted)).toEqual(["brand_new_default"]);
+    const e = caught(() => launch("linux", {}, {}, planted));
+    expect({ code: e.code, ...(e.details as object) }).toMatchObject({ code: "INTERNAL", feature: "brand_new_default" });
+    expect(caught(() => disabledFeatures(`${COMMITTED}another_one   under development   true\n`)).code).toBe("INTERNAL");
+    // A new row that is off by default needs no decision.
+    expect(disabledFeatures(`${COMMITTED}quiet_one   under development   false\n`)).toEqual(OFF_0167);
     // A row that is neither true nor false is no feature list: fail closed.
     expect(caught(() => disabledFeatures(`${COMMITTED}garbled stable maybe\n`)).code).toBe("INTERNAL");
     expect(caught(() => disabledFeatures("")).code).toBe("INTERNAL");
@@ -377,7 +390,8 @@ describe("Codex launch plan", () => {
       expect(b).toEqual(a);
       const all = JSON.stringify(a);
       expect(all).not.toMatch(/forced_login_method|forcedLoginMethod|forced_chatgpt_workspace_id/);
-      expect(overrides(a.argv).filter((o) => o.startsWith("cli_auth_credentials_store="))).toEqual(['cli_auth_credentials_store="file"']);
+      // Finisher names no sign-in store: the user's own `cli_auth_credentials_store` applies.
+      expect(overrides(a.argv).filter((o) => o.startsWith("cli_auth_credentials_store="))).toEqual([]);
       expect(a.startParams.config).toEqual({});
     }
   });
