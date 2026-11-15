@@ -20,3 +20,15 @@ export function expectWindowsHookEnv(env: Readonly<Record<string, string>>): voi
     if (real !== undefined && real !== "") expect(values.has(real), `the server's ${k}`).toBe(false);
   }
 }
+
+/**
+ * Names the OS sets in a hook process's own environment, which `finisherd` never passes (7F
+ * Task 13 item 6): macOS's CoreFoundation sets `__CF_USER_TEXT_ENCODING` in every process that
+ * loads it, Node at its start (`env -i node -e 'console.log(process.env)'` prints it), so the
+ * Node fake hook reports it on macOS. `hook_env_passes_no_os_variable` proves `finisherd` does
+ * not pass it with a program that does not load CoreFoundation (`/bin/sh`).
+ */
+export const OS_ADDED_HOOK_ENV: readonly string[] = process.platform === "darwin" ? ["__CF_USER_TEXT_ENCODING"] : [];
+
+/** A hook's environment names, sorted, without `OS_ADDED_HOOK_ENV`. */
+export const passedEnvNames = (env: Readonly<Record<string, string>>): string[] => Object.keys(env).filter((k) => !OS_ADDED_HOOK_ENV.includes(k)).sort();

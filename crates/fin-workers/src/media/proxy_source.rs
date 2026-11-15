@@ -1,8 +1,8 @@
 //! A proxy cache entry as a look source (plan 6B-1 Task 16; spec §7.1, §10.2): the entry's
 //! `proxy.mp4` opened as a [`FrameReader`], the original's sample table from `table.bin`, and
-//! the original's rotation and pixel aspect from `meta.json`. A layer maps its source time to
-//! an original frame index with `frame_at` on the table, then reads proxy frame `i` (plan
-//! Decision 7: one proxy frame per original frame).
+//! the original's rotation, pixel aspect and display size from `meta.json`. A layer maps its
+//! source time to an original frame index with `frame_at` on the table, then reads proxy frame
+//! `i` (plan Decision 7: one proxy frame per original frame).
 //!
 //! The entry is the host's, read-only to the worker, but it is still opened under the rules of
 //! spec §3.4 (`fin_shm::checked_open`: no link at any segment, one regular file, capped by the
@@ -29,7 +29,7 @@ use fin_media::cache::{EntryMeta, META_FILE};
 use fin_media::jobs::{ManifestProxy, ProxyTier};
 use fin_media::sample::SampleTable;
 use fin_media::table_bin::{self, TABLE_FILE};
-use fin_media::{Rotation, cache::CacheKey};
+use fin_media::{Rotation, Size, cache::CacheKey};
 
 use super::open_cache::WORKER_MAX_PIXELS;
 
@@ -71,6 +71,9 @@ pub struct ProxySide {
     pub table: SampleTable,
     pub rotation: Rotation,
     pub pixel_aspect: Rational,
+    /// The original's display size: a layer's base box (`fit: none` is one of its pixels per
+    /// frame pixel), whatever size the proxy decodes at.
+    pub display: Size,
     verified: Verified,
 }
 
@@ -236,7 +239,7 @@ pub fn open(p: &ManifestProxy, fingerprint: &str, caps: &ProbeResult) -> Result<
         return Err(Refusal::Invalid);
     }
     let own = reader.info().video.as_ref().ok_or(Refusal::Invalid)?;
-    // The original's rotation and pixel aspect, which a proxy does not bake in.
+    // The original's rotation, pixel aspect and display size, which a proxy does not bake in.
     let shown = meta
         .media
         .as_ref()
@@ -246,6 +249,7 @@ pub fn open(p: &ManifestProxy, fingerprint: &str, caps: &ProbeResult) -> Result<
         table,
         rotation: shown.rotation,
         pixel_aspect: shown.pixel_aspect,
+        display: shown.display,
         verified: Verified {
             meta: meta_held,
             table: table_held,

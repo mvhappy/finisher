@@ -1,6 +1,7 @@
-//! `fin item move|split|delete|trim|slip|slide|link|unlink`: edits of any item kind (plan 4C
-//! Task 23). Modes default by kind (Decision 18): ripple for clips; overwrite (lift for a
-//! delete) for every other kind. Every write echoes `resolved.mode` where the op has one.
+//! `fin item insert|move|split|delete|trim|slip|slide|link|unlink`: edits of any item kind
+//! (plan 4C Task 23; `insert --nested`, plan 6D Task 6, places a nested timeline). Modes
+//! default by kind (Decision 18): ripple for clips; overwrite (lift for a delete) for every
+//! other kind. Every write echoes `resolved.mode` where the op has one.
 //! A split cuts the whole link group at the time (`compose::split_linked`).
 
 use clap::{Args, Subcommand};
@@ -21,6 +22,7 @@ use crate::addr;
 #[derive(Debug, Clone, Subcommand, Serialize)]
 #[serde(untagged)]
 pub enum ItemCmd {
+    Insert(InsertArgs),
     Move(MoveArgs),
     Split(SplitArgs),
     Delete(DeleteArgs),
@@ -29,6 +31,32 @@ pub enum ItemCmd {
     Slide(DeltaArgs),
     Link(LinkArgs),
     Unlink(UnlinkArgs),
+}
+
+/// Place another timeline of the project, from `source-in` (default 0), on a video track; binds
+/// $nested. `dur` defaults to the rest of the nested timeline from `source-in`.
+#[derive(Debug, Clone, Args, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct InsertArgs {
+    #[arg(long, value_name = "t")]
+    pub track: String,
+    #[arg(long, value_name = "time|after:i|end", allow_hyphen_values = true)]
+    pub at: String,
+    /// The timeline the item shows.
+    #[arg(long, value_name = "tl")]
+    pub nested: String,
+    /// Where in the nested timeline the item starts (seconds, or frames at the nested
+    /// timeline's rate). `--dur` frames count at the host track's rate.
+    #[arg(long, value_name = "time")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_in: Option<String>,
+    #[arg(long, value_name = "time")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dur: Option<String>,
+    /// "overwrite" (default) or "ripple".
+    #[arg(long, value_name = "overwrite|ripple")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<InsertModeArg>,
 }
 
 /// Move an item (and its link group, each member on its own track) to `to` (a position before
@@ -277,6 +305,7 @@ fn rate_of_item(project: &Project, item: &str) -> fin_core::Rational {
 
 pub fn name(cmd: &ItemCmd) -> &'static str {
     match cmd {
+        ItemCmd::Insert(_) => "item.insert",
         ItemCmd::Move(_) => "item.move",
         ItemCmd::Split(_) => "item.split",
         ItemCmd::Delete(_) => "item.delete",
@@ -290,6 +319,7 @@ pub fn name(cmd: &ItemCmd) -> &'static str {
 
 pub fn plan(b: &mut Builder<'_>, cmd: &ItemCmd, suffix: &str) -> Result<Value, CoreError> {
     match cmd {
+        ItemCmd::Insert(a) => super::media::plan_nested(b, a, suffix),
         ItemCmd::Move(a) => plan_move(b, a),
         ItemCmd::Split(a) => plan_split(b, a, suffix),
         ItemCmd::Delete(a) => {

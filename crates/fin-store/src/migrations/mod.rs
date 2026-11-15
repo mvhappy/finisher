@@ -8,7 +8,8 @@
 //!   stable-keyframe-ids bump (model v3, [`m0005_keyframe_ids`]); version 6 is the graphic
 //!   `sourceIn` and fade-offsets bump (model v4, [`m0006_fade_offsets`]); version 7 is the
 //!   `VideoInfo` display and `asset.reprobe` bump (model v5, [`m0007_video_display`]); version 8
-//!   is the audio effect kinds bump (model v6, [`m0008_audio_effects`]).
+//!   is the audio effect kinds bump (model v6, [`m0008_audio_effects`]); version 9 is the
+//!   layers bump (model v7: `matte` assets, `fit`, caption animation; [`m0009_layers`]).
 //! - The sub-project 2 layout predates both: `application_id` 0, `user_version` 0, a `meta`
 //!   table and a `txs.json` column. It is version 0.
 //! - [`check`] reads all of this through a read-only connection, so a database this code
@@ -25,6 +26,7 @@ mod m0005_keyframe_ids;
 mod m0006_fade_offsets;
 mod m0007_video_display;
 mod m0008_audio_effects;
+mod m0009_layers;
 
 use std::path::{Path, PathBuf};
 
@@ -39,9 +41,9 @@ use crate::{StoreError, backup};
 /// `PRAGMA application_id` of a Finisher project database: "FIN1".
 pub const APPLICATION_ID: i32 = 0x4649_4E31;
 /// The database schema version this code writes (`PRAGMA user_version`).
-pub const DB_VERSION: u32 = 8;
+pub const DB_VERSION: u32 = 9;
 /// The oldest code (by `DB_VERSION`) that can read what this code writes.
-pub(crate) const MIN_READER_VERSION: u32 = 8;
+pub(crate) const MIN_READER_VERSION: u32 = 9;
 
 /// One migration: the database at `from` → `from + 1`. `run` must not touch `user_version`.
 struct Step {
@@ -81,6 +83,10 @@ const STEPS: &[Step] = &[
     Step {
         from: 7,
         run: m0008_audio_effects::run,
+    },
+    Step {
+        from: 8,
+        run: m0009_layers::run,
     },
 ];
 

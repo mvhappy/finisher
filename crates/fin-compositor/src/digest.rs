@@ -7,8 +7,14 @@
 use std::sync::OnceLock;
 
 /// Every file in `src/shaders/`, by name (a test keeps the list whole), then the pipeline code.
-const SOURCES: [(&str, &str); 13] = [
+const SOURCES: [(&str, &str); 22] = [
+    ("shaders/adjust.wgsl", include_str!("shaders/adjust.wgsl")),
     ("shaders/blend.wgsl", include_str!("shaders/blend.wgsl")),
+    ("shaders/blur.wgsl", include_str!("shaders/blur.wgsl")),
+    (
+        "shaders/colour_adjust.wgsl",
+        include_str!("shaders/colour_adjust.wgsl"),
+    ),
     ("shaders/common.wgsl", include_str!("shaders/common.wgsl")),
     ("shaders/ingest.wgsl", include_str!("shaders/ingest.wgsl")),
     (
@@ -24,11 +30,29 @@ const SOURCES: [(&str, &str); 13] = [
         include_str!("shaders/ingest_p010.wgsl"),
     ),
     ("shaders/layer.wgsl", include_str!("shaders/layer.wgsl")),
+    ("shaders/lut.wgsl", include_str!("shaders/lut.wgsl")),
     ("shaders/mip.wgsl", include_str!("shaders/mip.wgsl")),
+    (
+        "shaders/rgba_ingest.wgsl",
+        include_str!("shaders/rgba_ingest.wgsl"),
+    ),
     ("shaders/scale.wgsl", include_str!("shaders/scale.wgsl")),
+    (
+        "shaders/stage_testing.wgsl",
+        include_str!("shaders/stage_testing.wgsl"),
+    ),
+    (
+        "shaders/stage_testing_inputs.wgsl",
+        include_str!("shaders/stage_testing_inputs.wgsl"),
+    ),
+    (
+        "shaders/stage_testing_pick.wgsl",
+        include_str!("shaders/stage_testing_pick.wgsl"),
+    ),
     ("shaders/tonemap.wgsl", include_str!("shaders/tonemap.wgsl")),
     ("pipelines.rs", include_str!("pipelines.rs")),
     ("blend.rs", include_str!("blend.rs")),
+    ("gpu_pass.rs", include_str!("gpu_pass.rs")),
     ("ingest.rs", include_str!("ingest.rs")),
 ];
 

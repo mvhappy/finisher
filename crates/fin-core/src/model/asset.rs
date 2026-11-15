@@ -9,8 +9,9 @@ use crate::model::fonts::FontFormat;
 use crate::time::Rational;
 
 /// What an asset is: `media` (video and/or audio; every pre-4C asset), `image`, `svg`,
-/// `lottieTemplate` (a dotLottie template with replaceable slots), `font`, or `lut` (a `.cube`
-/// colour lookup table).
+/// `lottieTemplate` (a dotLottie template with replaceable slots), `font`, `lut` (a `.cube`
+/// colour lookup table), or `matte` (schema 7: a greyscale video whose luma is a mask's alpha,
+/// carrying `duration` and `video` like `media`; sub-project 6 spec §11.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum AssetKind {
@@ -20,6 +21,7 @@ pub enum AssetKind {
     LottieTemplate,
     Font,
     Lut,
+    Matte,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -32,7 +34,7 @@ pub struct Asset {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
     pub bin: Option<String>,
-    // Length in seconds (media, animated templates); absent for stills, fonts and LUTs.
+    // Length in seconds (media, mattes, animated templates); absent for stills, fonts and LUTs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Rational")]
     pub duration: Option<Rational>,

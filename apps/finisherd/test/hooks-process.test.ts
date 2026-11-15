@@ -21,7 +21,7 @@ import { type ConfiguredHook, HookConfig, programOf } from "../src/hooks/config.
 import { type HookProcessDeps, type HookRun, HookSlots, isCommandHook, type ResolvedHook, runCommandHook, windowsHookEnv } from "../src/hooks/process.ts";
 import type { AclBroker } from "../src/sandbox/broker.ts";
 import { probeLauncher, type SandboxStatus } from "../src/sandbox/status.ts";
-import { expectWindowsHookEnv, WINDOWS_HOOK_ENV } from "./support/hook-env.ts";
+import { expectWindowsHookEnv, OS_ADDED_HOOK_ENV, passedEnvNames, WINDOWS_HOOK_ENV } from "./support/hook-env.ts";
 
 const FAKE = join(import.meta.dirname, "fixtures", "hooks", "fake-hook.mjs");
 const WIN = process.platform === "win32";
@@ -240,7 +240,7 @@ describe("the process (Decision 9)", () => {
     process.env.FIN_CREDENTIAL = join(f.serverData, "auth", "local.key");
     try {
       const env = seen(await run(userHook(f, ["--report", "env", "--report", "cwd"]), request(f), deps(f))).env as Record<string, string>;
-      expect(Object.keys(env).sort()).toEqual(["FIN_HOOK_EVENT", "HOME", "LANG", "PATH", "TEMP", "TMP", "TMPDIR", ...(WIN ? WINDOWS_HOOK_ENV : [])].sort());
+      expect(passedEnvNames(env)).toEqual(["FIN_HOOK_EVENT", "HOME", "LANG", "PATH", "TEMP", "TMP", "TMPDIR", ...(WIN ? WINDOWS_HOOK_ENV : [])].sort());
       expect(env.FIN_HOOK_EVENT).toBe("PreCommand");
       expect(env.LANG).toBe("C.UTF-8");
       expect(new Set([env.TMPDIR, env.TEMP, env.TMP, env.HOME]).size).toBe(1);
@@ -250,6 +250,20 @@ describe("the process (Decision 9)", () => {
     } finally {
       delete process.env.SECRET_X;
       delete process.env.FIN_CREDENTIAL;
+    }
+  });
+
+  test.skipIf(WIN)("hook_env_passes_no_os_variable: a program without CoreFoundation sees none of OS_ADDED_HOOK_ENV", async () => {
+    const f = fixture();
+    // The server's own process has them (macOS: CoreFoundation set it in this Node); the hook gets none.
+    for (const k of OS_ADDED_HOOK_ENV) expect(process.env[k], k).toBeDefined();
+    const unset = [...OS_ADDED_HOOK_ENV, "SECRET_X"].map((k) => `test -z "\${${k}+x}"`).join(" && ");
+    process.env.SECRET_X = "s3cret";
+    try {
+      writeFileSync(join(f.serverData, "settings.json"), JSON.stringify({ hooks: [{ id: "sh", event: "PreCommand", run: ["/bin/sh", "-c", unset] }] }));
+      expect(await run(cmd(f.config.hooks("p1").find((x) => x.id === "sh")), request(f), deps(f))).toEqual({ reply: "allow" });
+    } finally {
+      delete process.env.SECRET_X;
     }
   });
 
@@ -523,6 +537,76 @@ describe("the program (Decision 6)", () => {
     writeFileSync(join(f.dir, "finisher.hooks.json"), JSON.stringify({ hooks: [fakeSpec("e", ["--read", join(tmp, "outside", "x")])] }));
     expect(f.config.project("p1").reason).toBeUndefined();
   });
+
+  test("server_layer_hook_runs_a_copy: a user or local hook's file is read once and run from its temp (owner, 2026-11-14)", async () => {
+    const f = fixture();
+    const original = join(f.serverData, "fake-hook.mjs");
+    const edited = `process.stdin.resume(); process.stdin.on("end", () => console.log(JSON.stringify({ reply: "context", text: "edited" })));\n`;
+    const swapAt = (stage: string) => async (s: string) => {
+      if (s === stage) writeFileSync(original, edited);
+    };
+    // Changed after the copy: the copy runs. Changed before it: the new bytes run (a person writes these layers; nothing is hashed).
+    expect(await run(userHook(f, ["--reply", "context:copy"]), request(f), deps(f, { onStage: swapAt("copied") }))).toEqual({ reply: "context", text: "copy" });
+    expect(await run(userHook(f, ["--reply", "context:copy"]), request(f), deps(f, { onStage: swapAt("checked") }))).toEqual({ reply: "context", text: "edited" });
+    // The local layer (`<server-data>/projects/<id>/hooks.json`) too; the argument equal to `file` names the copy.
+    const local = join(f.serverData, "projects", "p1");
+    mkdirSync(local, { recursive: true });
+    copyFileSync(FAKE, join(local, "fake-hook.mjs"));
+    writeFileSync(join(local, "hooks.json"), JSON.stringify({ hooks: [fakeSpec("l", ["--report", "cwd"])] }));
+    const h = cmd(f.config.hooks("p1").find((x) => x.layer === "local"));
+    let copied: string | undefined;
+    const r = seen(await run(h, request(f), deps(f, { onStage: (s) => void (s === "copied" && (copied = readdirSync(join(f.serverData, "hooks", "run"))[0])) })));
+    expect(copied).toBeDefined();
+    expect(r.cwd.endsWith(copied!)).toBe(true);
+    // A file outside server data runs in place: nothing is copied.
+    mkdirSync(join(tmp, "user-hooks"));
+    const outside = join(tmp, "user-hooks", "hook.mjs");
+    copyFileSync(FAKE, outside);
+    writeFileSync(join(f.serverData, "settings.json"), JSON.stringify({ hooks: [{ id: "o", event: "PreCommand", run: ["node", outside, "--reply", "allow"], file: outside }] }));
+    let hookDir: boolean | undefined;
+    const runs = join(f.serverData, "hooks", "run");
+    const placed = await run(cmd(f.config.hooks("p1").find((x) => x.id === "o")), request(f), deps(f, { onStage: (s) => void (s === "copied" && (hookDir = readdirSync(runs).some((d) => existsSync(join(runs, d, ".hook"))))) }));
+    expect(placed).toEqual({ reply: "allow" });
+    expect(hookDir).toBe(false);
+    // A file that cannot be read fails, named by its base name only.
+    rmSync(join(local, "fake-hook.mjs"));
+    const gone = await run(h, request(f), deps(f));
+    expect(gone).toMatchObject({ kind: "unavailable", detail: expect.stringMatching(/fake-hook\.mjs cannot be read/) });
+    expect((gone as { detail: string }).detail).not.toContain(f.serverData);
+  });
+
+  test("server_layer_hook_is_one_file: a second file in server data is refused with a fix, naming no path", async () => {
+    const f = fixture();
+    writeFileSync(join(f.serverData, "data.json"), "{}");
+    if (WIN) writeFileSync(join(f.serverData, "tool.exe"), "x");
+    const cases: Array<[Record<string, unknown>, RegExp]> = [
+      [{ id: "a", event: "PreCommand", run: [WIN ? "./tool.exe" : "./fake-hook.mjs"], file: "data.json" }, /two files.*fix: drop file/],
+      [{ id: "b", event: "PreCommand", run: [WIN ? join(f.serverData, "tool.exe") : join(f.serverData, "fake-hook.mjs")], file: "data.json" }, /two files/],
+      [fakeSpec("c", ["--read", "sub/../data.json"]), /argument 3 has a \.\. segment.*fix:/],
+      [fakeSpec("d", ["--read", join(f.serverData, "data.json")]), /argument 3 names a file in server data.*fix:/],
+    ];
+    for (const [spec, why] of cases) {
+      writeFileSync(join(f.serverData, "settings.json"), JSON.stringify({ hooks: [spec] }));
+      const r = await run(cmd(f.config.hooks("p1").find((x) => x.id === spec.id)), request(f), deps(f));
+      expect(r, JSON.stringify(spec)).toMatchObject({ kind: "unavailable", detail: expect.stringMatching(why) });
+      expect((r as { detail: string }).detail).toMatch(/one file, run as a copy/);
+      expect((r as { detail: string }).detail).not.toContain(f.serverData);
+      expect("started" in r).toBe(false);
+    }
+    // An absolute path outside server data is fine; so is the argument equal to `file`, which names the copy (absolute, or with a `..`).
+    mkdirSync(join(tmp, "outside"));
+    writeFileSync(join(tmp, "outside", "x"), "x");
+    const ok = seen(await run(userHook(f, ["--read", join(tmp, "outside", "x")]), request(f), deps(f)));
+    expect(ok.read[join(tmp, "outside", "x")]).toBe("ok");
+    const own = join(f.serverData, "fake-hook.mjs");
+    writeFileSync(join(f.serverData, "settings.json"), JSON.stringify({ hooks: [{ id: "abs", event: "PreCommand", run: ["node", own, "--report", "args"], file: own }] }));
+    const abs = seen(await run(cmd(f.config.hooks("p1").find((x) => x.id === "abs")), request(f), deps(f)));
+    expect(abs.args).toEqual(["--report", "args"]);
+    const local = join(f.serverData, "projects", "p1");
+    mkdirSync(local, { recursive: true });
+    writeFileSync(join(local, "hooks.json"), JSON.stringify({ hooks: [{ id: "up", event: "PreCommand", run: ["node", "../../fake-hook.mjs", "--reply", "context:up"], file: "../../fake-hook.mjs" }] }));
+    expect(await run(cmd(f.config.hooks("p1").find((x) => x.id === "up")), request(f), deps(f))).toEqual({ reply: "context", text: "up" });
+  });
 });
 
 describe("Windows grants (Decision 12)", () => {
@@ -648,23 +732,26 @@ describe("the hook profile under the real launcher (Linux and macOS)", () => {
     mkdirSync(join(f.serverData, "auth"), { recursive: true });
     const key = join(f.serverData, "auth", "local.key");
     writeFileSync(key, "secret\n", { mode: 0o600 });
+    // A project hook (a user hook may not name server data at all: one file, run as a copy).
+    const h = projectHook(f, [fakeSpec("p", ["--read", key])], "p");
     // The control: unconfined, it reads it.
-    expect(seen(await run(userHook(f, ["--read", key]), request(f), deps(f))).read[key]).toBe("ok");
-    expect(seen(await run(userHook(f, ["--read", key]), request(f), launched(f))).read[key]).toMatch(/EACCES|EPERM|ENOENT/);
+    expect(seen(await run(h, request(f), deps(f))).read[key]).toBe("ok");
+    expect(seen(await run(h, request(f), launched(f))).read[key]).toMatch(/EACCES|EPERM|ENOENT/);
   });
 
   test.skipIf(WIN)("hook_writes_only_its_temp", async () => {
     if (!enforced("hook_writes_only_its_temp")) return;
     const f = fixture();
     const elsewhere = join(tmp, "elsewhere.txt");
-    const r = seen(await run(userHook(f, ["--write", "own.txt", "--write", elsewhere, "--write", join(f.serverData, "planted.txt"), "--report", "cwd"]), request(f), launched(f)));
+    const h = projectHook(f, [fakeSpec("p", ["--write", "own.txt", "--write", elsewhere, "--write", join(f.serverData, "planted.txt"), "--report", "cwd"])], "p");
+    const r = seen(await run(h, request(f), launched(f)));
     expect(r.write["own.txt"]).toBe("ok");
     expect(r.write[elsewhere]).toMatch(/EACCES|EPERM|EROFS/);
     expect(r.write[join(f.serverData, "planted.txt")]).toMatch(/EACCES|EPERM|EROFS/);
     expect(existsSync(elsewhere) || existsSync(join(f.serverData, "planted.txt"))).toBe(false);
   });
 
-  test.skipIf(WIN)("hook_file_is_granted_read_only: the script is readable, a sibling outside the project is not", async () => {
+  test.skipIf(WIN)("hook_file_is_granted_read_only: a file outside server data runs in place, readable; a sibling outside the project is not", async () => {
     if (!enforced("hook_file_is_granted_read_only")) return;
     const f = fixture();
     const outside = join(tmp, "user-hooks");
@@ -708,6 +795,7 @@ describe("the hook profile under the real launcher (Linux and macOS)", () => {
     process.env.SECRET_X = "s3cret";
     try {
       const env = seen(await run(userHook(f, ["--report", "env"]), request(f), launched(f))).env as Record<string, string>;
+      // Exact: under the launcher CoreFoundation sets no `__CF_USER_TEXT_ENCODING` (macOS 27).
       expect(Object.keys(env).sort()).toEqual(["FIN_HOOK_EVENT", "HOME", "LANG", "PATH", "TEMP", "TMP", "TMPDIR"]);
     } finally {
       delete process.env.SECRET_X;

@@ -2,7 +2,8 @@
 //!
 //! Structural (value shapes, plan 4C Decision 25): each kind carries its own fields and no
 //! other kind's ([`crate::ops::AssetAdd`]); a `media` or `lottieTemplate` asset has a positive
-//! duration (clips need a source range to point into); a font names its whole-file SHA-256
+//! duration (clips need a source range to point into); a `matte` (schema 7) has a duration and
+//! a video stream and nothing else; a font names its whole-file SHA-256
 //! (64 lowercase hex), a size and at least one face; a LUT has an edge of at least 2; an
 //! image or SVG is 1 to [`MAX_IMAGE_DIMENSION`] px a side; a `bin` exists. Policy: a `media` asset has a video or an audio stream.
 
@@ -32,6 +33,7 @@ fn kind_name(kind: AssetKind) -> &'static str {
         AssetKind::LottieTemplate => "lottieTemplate",
         AssetKind::Font => "font",
         AssetKind::Lut => "lut",
+        AssetKind::Matte => "matte",
     }
 }
 
@@ -66,6 +68,8 @@ pub(crate) fn validate(project: &Project, op: &Op, bindings: &Bindings) -> Resul
         AssetKind::LottieTemplate => (&["duration", "lottie"], &["duration", "lottie"]),
         AssetKind::Font => (&["font"], &["font"]),
         AssetKind::Lut => (&["lut"], &["lut"]),
+        // A matte's audio is ignored at probe (plan 6D Decision 22): it carries none.
+        AssetKind::Matte => (&["duration", "video"], &["duration", "video"]),
     };
     let kind = kind_name(a.kind);
     let has = present(a);

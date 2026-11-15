@@ -479,6 +479,14 @@ export declare function probe(path: string): Promise<string>;
 export declare function probeBeneath(root: string, path: string): Promise<string>;
 
 /**
+ * A `probe` answer (`Probe` JSON) of the file at `path` as a `matte` asset (6D Decision 22,
+ * `asset.probe {as: "matte"}`): kind `matte` with the file's video stream and duration, its
+ * audio ignored. A file with no video stream throws `UNSUPPORTED_CONTAINER` (`details.reason`
+ * "a matte is a video file").
+ */
+export declare function probeAsMatte(probe: string, path: string): string;
+
+/**
  * Resolves a library root for `library.add` (plan 5D Decision 3), on a thread of its own:
  * resolves to `{ root, rootKey, identity, storage }` JSON: the canonical absolute path (links
  * resolved), its lookup key (NFC, `/` separators, lower-cased on a case-insensitive volume),

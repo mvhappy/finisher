@@ -712,6 +712,26 @@
         "tx.branch",
         "tx.ops"
       ],
+      "name": "item.insert",
+      "rpcs": [
+        {
+          "match": {
+            "tx.ops.*.kind": "nested",
+            "tx.ops.*.op": "item.insert"
+          },
+          "method": "tx.commit"
+        }
+      ],
+      "write": true
+    },
+    {
+      "argKinds": {},
+      "group": "item",
+      "identity": [
+        "projectId",
+        "tx.branch",
+        "tx.ops"
+      ],
       "name": "item.move",
       "rpcs": [
         {
@@ -1321,6 +1341,44 @@
         {
           "match": {
             "tx.ops.*.op": "effect.move"
+          },
+          "method": "tx.commit"
+        }
+      ],
+      "write": true
+    },
+    {
+      "argKinds": {},
+      "group": "mask",
+      "identity": [
+        "projectId",
+        "tx.branch",
+        "tx.ops"
+      ],
+      "name": "mask.set",
+      "rpcs": [
+        {
+          "match": {
+            "tx.ops.*.op": "mask.set"
+          },
+          "method": "tx.commit"
+        }
+      ],
+      "write": true
+    },
+    {
+      "argKinds": {},
+      "group": "mask",
+      "identity": [
+        "projectId",
+        "tx.branch",
+        "tx.ops"
+      ],
+      "name": "mask.remove",
+      "rpcs": [
+        {
+          "match": {
+            "tx.ops.*.op": "mask.remove"
           },
           "method": "tx.commit"
         }

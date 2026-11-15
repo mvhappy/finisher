@@ -32,6 +32,8 @@ export interface HookContextItem {
   readonly event: HookEvent;
   readonly hooks: readonly string[];
   readonly text: string;
+  /** Each hook's own text, parallel to `hooks` (`text` joins them): each is labelled with its source in the block. */
+  readonly texts?: readonly string[];
 }
 
 /** What the runtime gives the hooks (`Runtime` binds it at construction; `agent/hook-context.ts`). */
@@ -191,4 +193,4 @@ export class SessionHooks implements SessionHookPort, SessionNotices, SessionEve
 }
 
 const itemOf = (event: HookEvent, out: HookOutcome): HookContextItem | undefined =>
-  out.context === undefined ? undefined : { event, hooks: out.contextHooks ?? [], text: out.context };
+  out.context === undefined ? undefined : { event, hooks: out.contextHooks ?? [], text: out.context, ...(out.contextTexts === undefined ? {} : { texts: out.contextTexts }) };

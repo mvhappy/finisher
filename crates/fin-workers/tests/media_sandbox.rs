@@ -831,7 +831,8 @@ fn a_confined_look_hits_the_warm_shader_cache() {
         &["out/"],
     )));
     let res = p.drive(no_calls).result().clone();
-    assert_eq!(res["pipelines"], 19, "{res}");
+    // The warm set (`Compositor::warm`, `warm_reaches_every_pipeline`).
+    assert_eq!(res["pipelines"], 17, "{res}");
     // The cache's key: the driver's identity and the worker's build.
     assert_eq!(
         res["adapter"]["driverId"].as_str().map(str::len),
