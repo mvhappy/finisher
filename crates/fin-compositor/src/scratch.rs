@@ -133,9 +133,11 @@ impl Compositor {
                 }
                 let src = step.src.clone();
                 let (stage, j) = (step.stage, pass_index(step.stage, step.pass));
+                // Released below once its readers ran: drawn by this frame's passes, after
+                // the draw's mark (`Pool::mark`), so the release keeps the mark's invariant.
                 let out = self.run_pass(f, step).unwrap_or_else(|e| {
                     failed = Some(e);
-                    src.clone()
+                    src
                 });
                 if current
                     .as_ref()
@@ -146,10 +148,10 @@ impl Compositor {
                 let (_, made) = current.as_mut().expect("just set");
                 made.push(Some(out.clone()));
                 for (k, last) in last_reads(stage).into_iter().enumerate() {
-                    if last == Some(j)
+                    if failed.is_none()
+                        && last == Some(j)
                         && k + 1 < stage.passes.len()
                         && let Some(t) = made.get_mut(k).and_then(Option::take)
-                        && t != src
                     {
                         self.pool.release(&t);
                     }
