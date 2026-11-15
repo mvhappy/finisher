@@ -326,6 +326,10 @@ impl AudioEncoder for AacEncoder {
     fn frame_size(&self) -> u32 {
         FRAME as u32
     }
+
+    fn backend(&self) -> crate::traits::BackendId {
+        crate::traits::BackendId(ENCODER)
+    }
 }
 
 /// vo-aacenc in the audio encoder registry (Linux only).

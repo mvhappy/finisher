@@ -81,17 +81,17 @@ fn encodes_exactly_the_source_samples() {
     assert_ne!(valid % 960, 0);
     assert_eq!(a.track.presented, Some(valid));
     assert_eq!((a.track.sample_rate, a.track.channels), (48_000, 2));
-    assert_eq!(a.track.priming, a.result.priming);
-    assert!(a.result.priming > 0, "libopus has a lookahead");
-    assert_eq!(a.result.bitrate, ProxyAudio::STEREO_BITRATE);
-    assert_eq!(a.result.codec, ProxyAudioCodec::Opus);
+    assert_eq!(a.track.priming, a.proxy_result().priming);
+    assert!(a.proxy_result().priming > 0, "libopus has a lookahead");
+    assert_eq!(a.proxy_result().bitrate, ProxyAudio::STEREO_BITRATE);
+    assert_eq!(a.proxy_result().codec, ProxyAudioCodec::Opus);
     let decoded = a.len() as u64 * a.frame as u64;
-    assert!(decoded >= a.result.priming as u64 + valid);
-    assert!(decoded - a.result.priming as u64 - valid < a.frame as u64);
+    assert!(decoded >= a.proxy_result().priming as u64 + valid);
+    assert!(decoded - a.proxy_result().priming as u64 - valid < a.frame as u64);
     // Review of Task 20 (S2b): the packets are in the scratch file, back to back; memory holds
     // only their sizes.
     let on_disk = std::fs::metadata(&s.path).unwrap().len();
-    assert_eq!(on_disk, a.sizes.iter().map(|n| *n as u64).sum::<u64>());
+    assert_eq!(on_disk, a.sizes().iter().map(|n| *n as u64).sum::<u64>());
     let mut r = a.reader().unwrap();
     let mut read = 0u64;
     for i in 0..a.len() {
@@ -110,7 +110,7 @@ fn a_mono_source_stays_one_channel() {
     let s = scratch();
     let a = encoded(9_600, 1, 48_000, &s);
     assert_eq!(a.track.channels, 1);
-    assert_eq!(a.result.bitrate, ProxyAudio::MONO_BITRATE);
+    assert_eq!(a.proxy_result().bitrate, ProxyAudio::MONO_BITRATE);
     assert_eq!(a.track.presented, Some(9_600));
 }
 
@@ -256,10 +256,10 @@ fn muxed_beside_the_frames_by_time_also_after_a_restart() {
     // Decision 22 read back: the edit's media time is the priming, the rest past the presented
     // length is padding.
     let decoded = audio.len() as u64 * audio.frame as u64;
-    assert_eq!(info.priming, audio.result.priming);
+    assert_eq!(info.priming, audio.proxy_result().priming);
     assert_eq!(
         info.padding as u64,
-        decoded - audio.result.priming as u64 - (3 * 48_000 - 77)
+        decoded - audio.proxy_result().priming as u64 - (3 * 48_000 - 77)
     );
     let a = d.audio().unwrap();
     assert_eq!(

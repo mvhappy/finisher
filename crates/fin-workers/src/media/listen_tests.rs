@@ -8,7 +8,10 @@ use super::*;
 use fin_codecs::audio::testing::wav::{WavFormat, wav};
 use fin_core::Interp;
 use fin_core::eval::{GainSegment, PanSegment};
+use fin_media::jobs::OriginalFile;
 use fin_media::jobs::{ManifestAsset, ManifestFonts, ManifestPcm};
+use std::path::Path;
+use std::rc::Rc;
 
 fn s(n: i64) -> Rational {
     Rational::from_int(n)
@@ -128,6 +131,7 @@ fn cuts_of_one_original_at_increasing_offsets_decode_it_about_once() {
     let mut opener = Opener {
         manifest: &m,
         confine: None,
+        mode: Mode::Listen,
         verdicts: BTreeMap::new(),
         counters: Rc::default(),
         decoded_via: None,
@@ -168,6 +172,7 @@ fn a_cached_entry_that_fails_to_open_falls_back_to_the_decode() {
     let mut opener = Opener {
         manifest: &m,
         confine: None,
+        mode: Mode::Listen,
         verdicts: BTreeMap::from([("a1".to_string(), Verdict::Cached)]),
         counters: Rc::default(),
         decoded_via: None,

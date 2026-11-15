@@ -158,5 +158,9 @@
   {
     "path": "crates/fin-workers/src/media/listen_tests.rs",
     "reason": "Unit tests write a fixture WAV into a temporary directory and stat it by path; never a library path."
+  },
+  {
+    "path": "crates/fin-workers/src/media/render_audio_test.rs",
+    "reason": "Unit tests write fixture originals and a pcm48 entry into temporary directories, stat and remove them by path, and check the export's scratch file; never a library path."
   }
 ]
