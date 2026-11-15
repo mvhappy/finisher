@@ -1,0 +1,356 @@
+//! The pre-pass's cheap bounds (6D Task 14 review of 34c18953, owner decision 2026-11-15: "the
+//! check must be lighter"). Each input below is one of the review's measured blow-ups
+//! (`t14r4/gen/gen.py`: up to 4 GB and 50 s inside roxmltree, simplecss or the reference graph),
+//! refused `SVG_UNSAFE` in milliseconds by the streaming scan (`prepass/scan.rs`) or the
+//! graph's edge budget before the parser or the graph allocates for it; and the benign exports
+//! the bounds were set against still pass.
+#![cfg(feature = "svg")]
+
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use fin_graphics::svg::{MAX_TEXT_CHARS, NODES_LIMIT, sanitise, scan};
+
+const H: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">"#;
+
+fn rep(s: &str, n: usize) -> String {
+    s.repeat(n)
+}
+
+fn list(item: &str, n: usize) -> String {
+    vec![item; n].join(",")
+}
+
+/// `sanitise` on its own thread within 20 s: the reason (`None`: accepted) and the time.
+fn run(text: String) -> (Result<(), (String, String)>, Duration) {
+    let (tx, rx) = mpsc::channel();
+    std::thread::Builder::new()
+        .stack_size(2 << 20)
+        .spawn(move || {
+            let t = Instant::now();
+            let r = sanitise(&text).map(|_| ()).map_err(|e| {
+                let reason = e.details["reason"].as_str().unwrap_or("").to_string();
+                (e.code.to_string(), reason)
+            });
+            let _ = tx.send((r, t.elapsed()));
+        })
+        .unwrap();
+    rx.recv_timeout(Duration::from_secs(20))
+        .expect("the pre-pass took over 20 s")
+}
+
+/// Refused `SVG_UNSAFE` with `reason` in its reason, within 2 s (a debug build; the old pre-pass
+/// took from 1.3 s to past a minute on these).
+fn refused_fast(name: &str, text: String, reason: &str) {
+    let (r, took) = run(text);
+    let (code, why) = r.expect_err(name);
+    assert_eq!(code, "SVG_UNSAFE", "{name}: {why}");
+    assert!(why.contains(reason), "{name}: {why:?} lacks {reason:?}");
+    assert!(took < Duration::from_secs(2), "{name} took {took:?}");
+}
+
+fn accepted(name: &str, text: String) {
+    let (r, took) = run(text);
+    r.unwrap_or_else(|e| panic!("{name}: {e:?}"));
+    assert!(took < Duration::from_secs(10), "{name} took {took:?}");
+}
+
+#[test]
+fn selector_lists_are_bounded_before_simplecss_copies_them() {
+    // simplecss copied 5,000 declarations into each of 20,000 rules: 4 GB.
+    let t = format!(
+        "{H}<style>{}{{{}}}</style></svg>",
+        list("g", 20_000),
+        rep("fill:red;", 5000)
+    );
+    refused_fast(
+        "css_list_decls_20000x5000",
+        t,
+        "declarations count once per selector",
+    );
+    // A million selectors in one list: 1.3 GB of rules.
+    let t = format!(
+        "{H}<style>{}{{fill:url(#z)}}</style>{}</svg>",
+        list("g", 100_000),
+        rep("<g/>", 40)
+    );
+    refused_fast("css_selector_list_100k", t, "style selectors");
+    let t = format!("{H}<style>{}</style></svg>", rep("a{b:c}", 100_000));
+    refused_fast("css_tiny_rules_100000", t, "style selectors");
+}
+
+#[test]
+fn simplecss_position_scans_are_bounded() {
+    // Each declaration ends in an error whose position is a scan from the text's start.
+    let t = format!(
+        "{H}<style>g{{{}}}</style><g/></svg>",
+        rep("fill:red;", 100_000)
+    );
+    refused_fast("css_decls_100000", t, "style text too long");
+    let t = format!(r#"{H}<g style="{}"/></svg>"#, rep("fill:red;", 100_000));
+    refused_fast("style_attr_red_100000", t, "style text too long");
+    let t = format!(
+        r##"{H}<g style="{}"/><rect id="a"/></svg>"##,
+        rep("fill:url(#a);", 50_000)
+    );
+    refused_fast("style_attr_paint_50000", t, "style text too long");
+    let t = format!("{H}<style>{}</style></svg>", rep("@media x{", 200_000));
+    refused_fast("css_media_nest_200k", t, "style text too long");
+    let t = format!("{H}<style>{}</style></svg>", rep("{", 2 << 20));
+    refused_fast("css_braces_2mb", t, "style text too long");
+    let t = format!("{H}<style>{}</style></svg>", rep("a{", 1 << 20));
+    refused_fast("css_open_rules_2mb", t, "style text too long");
+}
+
+#[test]
+fn duplicate_ids_times_references_are_bounded() {
+    // 20,000 elements sharing an id, 20,000 `<use>`s of it: 400M edges, aborted at 2.8 GB.
+    let t = format!(
+        "{H}<defs>{}</defs>{}</svg>",
+        rep(r#"<g id="a"/>"#, 20_000),
+        rep(r##"<use href="#a"/>"##, 20_000)
+    );
+    refused_fast("dupid_use_20000", t, "repeat an id");
+    let t = format!(
+        "{H}<defs>{}</defs><text>{}</text></svg>",
+        rep(r#"<g id="a"/>"#, 20_000),
+        rep(r##"<tref href="#a"/>"##, 20_000)
+    );
+    refused_fast("tref_dupid_20000", t, "repeat an id");
+    // Under the scan's bound, the graph's edge budget refuses it as the edges are made.
+    let t = format!(
+        "{H}<defs>{}</defs>{}</svg>",
+        rep(r#"<g id="a"/>"#, 3000),
+        rep(r##"<use href="#a"/>"##, 3000)
+    );
+    refused_fast("dupid_use_3000", t, "edges");
+}
+
+#[test]
+fn rule_urls_on_many_elements_are_bounded_as_edges() {
+    // One rule with 10,000 `url(#a)` matched on 10,000 elements: 100M edges, 2.8 GB.
+    let t = format!(
+        "{H}<style>g{{fill:{}}}</style><rect id=\"a\"/>{}</svg>",
+        rep("url(#a)", 10_000),
+        rep("<g/>", 10_000)
+    );
+    refused_fast("rule_urls_10000x10000", t, "copy more than");
+    // Fewer `url`s copy less but still make 2M edges.
+    let t = format!(
+        "{H}<style>g{{fill:{}}}</style><rect id=\"a\"/>{}</svg>",
+        rep("url(#a)", 200),
+        rep("<g/>", 10_000)
+    );
+    refused_fast("rule_urls_200x10000", t, "edges");
+}
+
+#[test]
+fn roxmltree_attributes_and_namespaces_are_bounded() {
+    let attrs = |n: usize| {
+        (0..n)
+            .map(|i| format!(r#"a{i}="""#))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let t = format!("{H}<g {}/></svg>", attrs(100_000));
+    refused_fast("many_attrs_100000", t, "more than 1000 attributes");
+    let t = format!("{H}{}</svg>", rep(&format!("<g {}/>", attrs(900)), 200));
+    refused_fast("attrs_900x200", t, "too many attributes");
+    let ns = |n: usize| {
+        (0..n)
+            .map(|i| format!(r#"xmlns:p{i}="u{i}""#))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let root = |n: usize| {
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" {}>"#,
+            ns(n)
+        )
+    };
+    refused_fast(
+        "many_ns_20000x1",
+        format!("{}<g/></svg>", root(20_000)),
+        "attributes",
+    );
+    let t = format!("{}{}</svg>", root(900), rep(r#"<g xmlns:q="v"/>"#, 100));
+    refused_fast("many_ns_900x100", t, "namespace");
+}
+
+#[test]
+fn a_compound_selector_costs_each_simple_selector() {
+    // `g[a][a]…` of 50,000 attribute selectors on 50,000 elements: one step each before.
+    let t = format!(
+        "{H}<style>g{}{{fill:url(#z)}}</style>{}</svg>",
+        rep("[a]", 50_000),
+        rep(r#"<g a=""/>"#, 50_000)
+    );
+    refused_fast("compound_attr_50000x50000", t, "selector-matching steps");
+    let t = format!(
+        "{H}<style>x g{}{{fill:red}}</style>{}</svg>",
+        rep("[a]", 20_000),
+        rep(r#"<g a=""/>"#, 20_000)
+    );
+    refused_fast(
+        "compound_attr_nourl_20000x20000",
+        t,
+        "selector-matching steps",
+    );
+}
+
+#[test]
+fn long_attribute_values_weight_the_steps_that_read_them() {
+    // 10,000 class rules against one element whose class is 1 MiB long: `~=` splits it each time.
+    let rules: String = (0..3_000)
+        .map(|i| format!(".q{i}{{fill:url(#z)}}"))
+        .collect();
+    let t = format!(
+        r#"{H}<style>{rules}</style><g class="{}"/></svg>"#,
+        rep("a ", 1 << 19)
+    );
+    refused_fast("class_long_3000x1048576", t, "selector-matching steps");
+    let rules: String = (0..3_000).map(|i| format!("x .q{i}{{fill:red}}")).collect();
+    let t = format!(
+        r#"{H}<style>{rules}</style><g class="{}"/></svg>"#,
+        rep("a ", 1 << 19)
+    );
+    refused_fast("class_long_desc_3000x1048576", t, "selector-matching steps");
+    // A long value nothing reads (a path's `d`) weighs nothing.
+    let rules: String = (0..1_000).map(|i| format!(".q{i}{{fill:red}}")).collect();
+    let d = format!("M0 0{}", rep(" L1 1", 200_000));
+    accepted(
+        "long_d_1000_rules",
+        format!(
+            r#"{H}<style>{rules}</style>{}</svg>"#,
+            rep(&format!(r#"<path class="q1" d="{d}"/>"#), 5)
+        ),
+    );
+}
+
+#[test]
+fn what_usvg_copies_into_elements_is_bounded() {
+    // One 1 MiB declaration matched on 20,000 elements: usvg stores it per element, 20 GB.
+    let t = format!(
+        "{H}<style>g{{fill:url(#a) {}}}</style><rect id=\"a\"/>{}</svg>",
+        rep("x", 1 << 20),
+        rep("<g/>", 20_000)
+    );
+    refused_fast("css_rule_decl_long_url", t, "copy more than");
+    // A `style` copied again for each `<use>` of its element.
+    let style = format!("fill:red;{}", rep("stroke-dasharray:1 2;", 100));
+    let t = format!(
+        r##"{H}<defs><g id="g"><rect style="{style}"/></g></defs>{}</svg>"##,
+        rep(r##"<use href="#g"/>"##, 40_000)
+    );
+    refused_fast("style_used_40000", t, "copy more than");
+}
+
+/// usvg copies a `<use>` target but converts a shared paint server once: only copies count
+/// towards `MAX_ELEMENTS`; drawing (every reference) towards `MAX_DRAWN_ELEMENTS`.
+#[test]
+fn usvg_tree_copies_and_drawn_references_are_bounded_apart() {
+    let grad = r#"<defs><linearGradient id="g"><stop offset="0" stop-color="red"/><stop offset="1"/></linearGradient></defs>"#;
+    let shapes: String = (0..160_000)
+        .map(|i| {
+            format!(
+                r#"<rect x="{}" width="2" height="2" fill="url(#g)"/>"#,
+                i % 4000
+            )
+        })
+        .collect();
+    accepted(
+        "rects_160k_one_gradient",
+        format!("{H}{grad}{shapes}</svg>"),
+    );
+    let t = format!(
+        r##"{H}<defs><g id="a"><rect/><rect/></g></defs>{}</svg>"##,
+        rep(r##"<use href="#a"/>"##, 100_000)
+    );
+    refused_fast("use_100k_of_2", t, "<use> copies");
+    // Patterns drawn per use: 5 levels of 20 references are 3.2M drawn elements.
+    let mut body = String::from(
+        r#"<defs><pattern id="p0" width="1" height="1"><rect width="1" height="1"/></pattern>"#,
+    );
+    for i in 1..=5 {
+        body.push_str(&format!(r#"<pattern id="p{i}" width="1" height="1">"#));
+        body.push_str(&rep(
+            &format!(r#"<rect width="1" height="1" fill="url(#p{})"/>"#, i - 1),
+            20,
+        ));
+        body.push_str("</pattern>");
+    }
+    body.push_str(r#"</defs><rect width="10" height="10" fill="url(#p5)"/>"#);
+    refused_fast(
+        "pattern_fanout_20x5",
+        format!("{H}{body}</svg>"),
+        "through references",
+    );
+}
+
+#[test]
+fn nesting_and_node_limits_are_checked_while_scanning() {
+    let deep = format!("{H}{}{}</svg>", rep("<g>", 300), rep("</g>", 300));
+    refused_fast("deep_300", deep, "deeper than 256");
+    let r = scan::check(&format!(
+        "{H}{}</svg>",
+        rep("<g/>", NODES_LIMIT as usize + 1)
+    ));
+    assert!(r.unwrap_err().contains(&format!("{NODES_LIMIT} nodes")));
+}
+
+/// Benign exports the bounds were set against (plan 6D Decision 13): far under every bound.
+#[test]
+fn benign_exports_pass() {
+    // A chart of 5,000 positioned labels: 9 weighted characters each, under the 200,000 cap.
+    let labels: String = (0..5000)
+        .map(|i| {
+            format!(
+                r#"<text x="{}" y="{}" font-family="X">L{i:06}</text>"#,
+                i % 100 * 10,
+                i / 100 * 10
+            )
+        })
+        .collect();
+    accepted("benign_chart_labels", format!("{H}{labels}</svg>"));
+    // Illustrator: 2,000 `.cls-N` rules on 20,000 paths.
+    let rules: String = (0..2000)
+        .map(|i| format!(".cls-{i}{{fill:#{:02x}0000}}", i % 256))
+        .collect();
+    let paths: String = (0..20_000)
+        .map(|i| format!(r#"<path class="cls-{}" d="M0 0L1 1"/>"#, i % 2000))
+        .collect();
+    accepted(
+        "benign_css_classes",
+        format!("{H}<style>{rules}</style>{paths}</svg>"),
+    );
+    // Inkscape: a root with its namespaces, 20,000 paths with a 12-declaration `style` and
+    // prefixed attributes each.
+    let root = r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:svg="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" width="10" height="10">"#;
+    let style = "fill:#ff0000;fill-opacity:1;fill-rule:nonzero;stroke:#000000;stroke-width:0.26458;stroke-linecap:butt;stroke-linejoin:miter;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1;paint-order:normal;opacity:1";
+    let paths: String = (0..20_000).map(|i| format!(r#"<path id="path{i}" style="{style}" inkscape:label="p{i}" sodipodi:nodetypes="cc" d="M0 0L1 1"/>"#)).collect();
+    let r = scan::check(&format!(
+        r#"{root}<g inkscape:groupmode="layer">{paths}</g></svg>"#
+    ))
+    .unwrap();
+    assert!(r.namespace_work < scan::MAX_NAMESPACE_WORK / 10, "{r:?}");
+    assert!(r.css_scan < scan::MAX_CSS_SCAN / 10, "{r:?}");
+    accepted(
+        "benign_inkscape",
+        format!(r#"{root}<g inkscape:groupmode="layer">{paths}</g></svg>"#),
+    );
+    // Inline SVGs nested in one (each declaring its namespaces), as chart tools write them.
+    let cell = r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="5" height="5"><rect width="5" height="5"/></svg>"#;
+    accepted(
+        "benign_nested_svgs",
+        format!("{H}{}</svg>", rep(cell, 5000)),
+    );
+    // Text at the new cap: 200,000 weighted characters in 2,000 plain `<text>`s.
+    let per = (MAX_TEXT_CHARS as usize) / 2000 - 1;
+    accepted(
+        "text_at_cap",
+        format!(
+            "{H}{}</svg>",
+            rep(&format!("<text>{}</text>", rep("a", per)), 2000)
+        ),
+    );
+}

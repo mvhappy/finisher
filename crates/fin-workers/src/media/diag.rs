@@ -11,7 +11,6 @@
 use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use fin_codecs::Support;
 use fin_core::Rational;
 use fin_core::events::names_media::{MEDIA_AUDIO_CODECS, MEDIA_PROFILES};
 use fin_core::events::names_media::{MEDIA_BACKENDS, MEDIA_CODECS, backend_class};
@@ -265,10 +264,15 @@ pub fn audio_codec_name(codec: AudioCodec) -> &'static str {
     }
 }
 
-/// Whether the machine decodes `codec` in hardware.
-pub fn decodes_in_hardware(caps: &fin_codecs::Capabilities, codec: VideoCodec) -> bool {
-    caps.get(codec)
-        .is_some_and(|c| c.decode == Support::Hardware)
+/// Whether the decoder an 8-bit 4:2:0 `codec` stream opens first decodes in hardware.
+pub fn decodes_in_hardware(backends: &fin_codecs::ProbeResult, codec: VideoCodec) -> bool {
+    let s = fin_codecs::StreamDesc {
+        codec,
+        profile: None,
+        bit_depth: 8,
+        chroma: fin_media::Chroma::Yuv420,
+    };
+    (backends.decoder_candidates(&s, None).first()).is_some_and(|d| d.hw())
 }
 
 fn support(s: CapLevel) -> SupportClass {
@@ -332,6 +336,10 @@ pub fn gpu_entry(a: &GpuAdapter) -> GpuEntry {
         device_id: a.device,
         driver_major: a.driver_major,
         software: a.software,
+        adapters_seen: a.adapters_seen,
+        pick: a.pick,
+        pinned: a.pinned,
+        pin_source: a.pin_source,
     }
 }
 

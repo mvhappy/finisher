@@ -13,6 +13,7 @@ import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { toFinError } from "../src/errors.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
+import { decodersOf, proxyCodec } from "../src/jobs/kinds/media.proxy.ts";
 import { MEDIA_THUMBS, mediaThumbsKind, thumbsDedupe, thumbsItems } from "../src/jobs/kinds/media.thumbs.ts";
 import { mediaCapabilities } from "../src/media/caps.ts";
 import { BATCH_MEMORY, BATCH_MEMORY_LARGE } from "../src/media/memory.ts";
@@ -49,6 +50,16 @@ afterAll(() => rmSync(work, { recursive: true, force: true }));
 
 const planOf = (fp: string, mode: ThumbsMode, duration?: string) =>
   mediaThumbsPlan({ fingerprint: fp, mode, sourceCodec: "av1", decoders: ["dav1d"], ...(duration === undefined ? {} : { duration }) });
+
+/** `planOf` as the live report plans it (the worker's own decoders, 6B-1 Task 8). */
+const livePlan = (report: unknown, fp: string, mode: ThumbsMode) => mediaThumbsPlan({ fingerprint: fp, mode, sourceCodec: "av1", decoders: decodersOf(report, "av1") });
+
+/** The AV1 decoder the live report names first, and whether it decodes in hardware. */
+function av1Decoder(report: unknown): { name: string; hw: boolean } {
+  const row = (report as { codecs?: Array<{ codec: string; bitDepth?: number; backends: Array<{ name: string; direction: string; hw: boolean }> }> }).codecs?.find((c) => c.codec === "av1" && c.bitDepth === 8);
+  const d = row?.backends.find((b) => b.direction === "decode");
+  return { name: d?.name ?? "dav1d", hw: d?.hw ?? false };
+}
 
 const THUMBS_MODE: ThumbsMode = { thumbs: { times: ["0", "1/10", "1/5"], maxSide: 128 } };
 
@@ -162,7 +173,9 @@ async function setup(fp = "fp-a1", clip = media, engineOpts: { diagnostics?: () 
     const proxies = makeProxyService({ registry, engine: t.engine, capabilities: caps, cache: () => cache });
     return { proxies, thumbs: makeThumbsService({ engine: t.engine, capabilities: caps, proxies, cache: () => cache }) };
   };
-  return { t, cache, engine, registry, services, ...services(), serverData, pid: engine.projectId };
+  // The live report, asked once: the plans follow it.
+  const report: unknown = await Effect.runPromise(caps(OWNER));
+  return { t, cache, engine, registry, services, ...services(), report, serverData, pid: engine.projectId };
 }
 
 const run = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(e);
@@ -178,24 +191,26 @@ function noGpu(e: { code: string } | null | undefined): boolean {
 
 describe("the job and the RPC", () => {
   test("with diagnostics on, a thumbnails job's job.done carries the media object (6B-1 Task 19)", async () => {
-    const { t, thumbs, pid } = await setup("fp-diag", media, { diagnostics: () => true });
+    const { t, thumbs, pid, report } = await setup("fp-diag", media, { diagnostics: () => true });
     const made = await Effect.runPromise(Effect.result(thumbs.request(OWNER, { projectId: pid, asset: "a1", at: ["0", "1/10"], maxSide: 128 })));
     if (made._tag === "Failure" && noGpu(made.failure)) return;
     if (made._tag === "Failure") throw made.failure;
     const done = await until(() => t.sink.done.find((d) => d.kind === "media.thumbs"));
-    expect(done.extra?.["media"]).toEqual({ codec: "av1", backend: "dav1d", hw: false, resolution: "sd", frames: 2, rtFactorMilli: 0, cacheHit: false, copyPath: "copy" });
+    const d = av1Decoder(report);
+    expect(done.extra?.["media"]).toEqual({ codec: "av1", backend: d.name, hw: d.hw, resolution: "sd", frames: 2, rtFactorMilli: 0, cacheHit: false, copyPath: "copy" });
   }, 240_000);
 
   test("thumbnails are made, committed and served; the second ask is a cache hit", async () => {
-    const { cache, thumbs, pid } = await setup();
+    const { cache, thumbs, pid, report } = await setup();
     const made = await Effect.runPromise(Effect.result(thumbs.request(OWNER, { projectId: pid, asset: "a1", at: ["0", "1/10", "1/5"], maxSide: 128 })));
     if (made._tag === "Failure" && noGpu(made.failure)) return;
     if (made._tag === "Failure") throw made.failure;
     const a = made.success;
-    expect(a).toMatchObject({ asset: "a1", mode: "thumbs", state: "ready", key: planOf("fp-a1", THUMBS_MODE).key });
+    const planned = livePlan(report, "fp-a1", THUMBS_MODE);
+    expect(a).toMatchObject({ asset: "a1", mode: "thumbs", state: "ready", key: planned.key });
     expect(a.files?.map((f) => f.name)).toEqual(["t0.png", "t1.png", "t2.png"]);
     const meta = (await cache.lookup(a.key)) as EntryMeta;
-    expect(meta).toMatchObject({ recipe: "thumbs", fingerprint: "fp-a1", decoderClass: "software" });
+    expect(meta).toMatchObject({ recipe: "thumbs", fingerprint: "fp-a1", decoderClass: planned.decoderClass });
     expect(meta.files.map((f) => f.name)).toEqual(["t0.png", "t1.png", "t2.png"]);
     expect(await cache.projectsOf(a.key)).toEqual([pid]);
     // A PNG at 128 px longest side (the clip is 160 × 90).
@@ -225,7 +240,7 @@ describe("the job and the RPC", () => {
   }, 240_000);
 
   test("reads_proxy_when_present: the 1080 proxy is listed in the job's manifest and pinned for the job", async () => {
-    const { t, cache, thumbs, proxies, serverData, pid } = await setup();
+    const { t, cache, thumbs, proxies, serverData, pid, report } = await setup();
     const withoutProxy = await Effect.runPromise(Effect.result(thumbs.request(OWNER, { projectId: pid, asset: "a1", at: ["0"], maxSide: 64 })));
     if (withoutProxy._tag === "Failure" && noGpu(withoutProxy.failure)) return;
     if (withoutProxy._tag === "Failure") throw withoutProxy.failure;
@@ -243,7 +258,7 @@ describe("the job and the RPC", () => {
     const job = await t.engine.get(made.job!).pipe(Effect.runPromise);
     expect(job.params).not.toHaveProperty("proxy");
     const manifest = JSON.parse(readFileSync(join(jobDirs(join(serverData, "jobs"), job.id).job, "in", "manifest.json"), "utf8")) as RenderManifest;
-    expect(manifest.assets[0]!.proxies).toEqual([expect.objectContaining({ tier: "1080", key: proxy.key, codec: "av1" })]);
+    expect(manifest.assets[0]!.proxies).toEqual([expect.objectContaining({ tier: "1080", key: proxy.key, codec: proxyCodec(report) })]);
     // Pinned for the job's life: no wiring here releases it, so the pin is still there.
     expect(await cache.pinsOf(proxy.key)).toContain(`job:${job.id}`);
   }, 300_000);
@@ -290,7 +305,7 @@ describe("the job and the RPC", () => {
     expect(job.state).toBe("succeeded");
     expect(job.result).toMatchObject({ items: { "0": { at: "1/5", file: "t0.png" } }, itemErrors: [] });
     // The same key a plan from the original gives (Decision 11).
-    expect(fresh.key).toBe(planOf("fp-a1", { thumbs: { times: ["1/5"], maxSide: 64 } }).key);
+    expect(fresh.key).toBe(livePlan(s.report, "fp-a1", { thumbs: { times: ["1/5"], maxSide: 64 } }).key);
     // With no proxy either, the original is needed: its error names no path of this host.
     for (const holder of await s.cache.pinsOf(proxy.success.key)) await s.cache.release(holder);
     await s.cache.gc(0);

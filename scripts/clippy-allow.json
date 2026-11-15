@@ -48,6 +48,10 @@
     "reason": "Opens the job's own in/*.ndjson grants, paths the host handed the process; never a library path."
   },
   {
+    "path": "crates/fin-node/src/svg_stage.rs",
+    "reason": "Writes the SVG bytes a probe read to a staging file under the server's own data (finisherd's tmp/svg-check/), never a library path."
+  },
+  {
     "path": "crates/fin-node/src/test_hooks.rs",
     "reason": "Reads a test plugin's manifest to pack it (test-hooks builds only)."
   },

@@ -58,56 +58,58 @@ fn png_jpeg_and_webp_are_images() {
     }
 }
 
+/// An SVG is only sniffed (6D Decision 13: fin-node parses no SVG): a text whose first byte
+/// after white space and a byte-order mark is `<`. Its size and whether it is an SVG at all are
+/// `media.svgCheck`'s (fin-graphics' `tests/svg_sanitise.rs`).
 #[test]
-fn svg_sizes_come_from_width_height_and_view_box() {
+fn svgs_are_sniffed_never_parsed() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("logo.svg");
     write_svg(&path, 320, 180);
     let p = probe(&path).unwrap();
-    assert_eq!((p.kind, image(&p)), (AssetKind::Svg, (320, 180)));
-    let ns = r#"xmlns="http://www.w3.org/2000/svg""#;
-    for (attrs, size) in [
-        (r#"width="100px" height="50.4""#, (100, 50)),
-        (r#"viewBox="0 0 640,360""#, (640, 360)),
-        (r#"width="200" viewBox="0 0 400 100""#, (200, 50)),
-        (r#"height="30" viewBox="-5 -5 40 10""#, (120, 30)),
+    assert_eq!((p.kind, &p.image), (AssetKind::Svg, &None));
+    assert_eq!(p.size, std::fs::metadata(&path).unwrap().len());
+    for text in [
+        "\u{feff}<!-- c -->\n<svg/>",
+        "  \r\n\t<?xml version=\"1.0\"?><svg/>",
+        // Not an SVG, nor even XML: the check says so (`SVG_INVALID`).
+        "<html><body/></html>",
+        "<not xml",
+        "<!DOCTYPE svg [<!ENTITY a \"b\">]><svg/>",
     ] {
-        let svg = format!("\u{feff}<!-- c -->\n<svg {ns} {attrs}/>");
-        let path = file(&dir, "s.svg", svg.as_bytes());
-        assert_eq!(image(&probe(&path).unwrap()), size, "{attrs}");
+        let path = file(&dir, "s.svg", text.as_bytes());
+        assert_eq!(probe(&path).unwrap().kind, AssetKind::Svg, "{text:?}");
     }
-    // DOCTYPE allowed; no namespace is still an <svg> root.
-    let doctype = "<?xml version=\"1.0\"?>\n<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \
-                   \"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd\">\n<svg width=\"8\" height=\"9\"/>";
+    // A megabyte of white space first is still read in chunks to its `<`.
+    let path = file(
+        &dir,
+        "w.svg",
+        format!("{}<svg/>", " ".repeat(1 << 20)).as_bytes(),
+    );
+    assert_eq!(probe(&path).unwrap().kind, AssetKind::Svg);
+    // A `<` after other text is not markup first.
     assert_eq!(
-        image(&probe(&file(&dir, "d.svg", doctype.as_bytes())).unwrap()),
-        (8, 9)
+        unsupported(&file(&dir, "t.txt", b"text <svg/>")),
+        "unknown file type"
     );
 }
 
+/// With a stage, the exact bytes are copied there from the probe's own handle; without one, or
+/// for another kind, nothing is written.
 #[test]
-fn svg_sizes_not_in_px_are_unsupported() {
+fn an_svg_is_staged_byte_for_byte() {
     let dir = tempfile::tempdir().unwrap();
-    for (attrs, reason) in [
-        (r#"width="10cm" height="5cm""#, "not in px"),
-        (r#"width="100%" height="100%""#, "not in px"),
-        (r#"width="-4" height="5""#, "not in px"),
-        (r#"viewBox="0 0 0 10""#, "viewBox"),
-        ("", "no width and height or viewBox"),
-        (r#"width="0.2" height="9""#, "no pixels"),
-    ] {
-        let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" {attrs}/>"#);
-        let path = file(&dir, "s.svg", svg.as_bytes());
-        assert!(unsupported(&path).contains(reason), "{attrs}");
-    }
-    let html = file(&dir, "x.html", b"<html><body/></html>");
-    assert_eq!(unsupported(&html), "the XML root is not <svg>");
-    let other_ns = file(
-        &dir,
-        "x.svg",
-        br#"<svg xmlns="urn:x" width="1" height="1"/>"#,
-    );
-    assert_eq!(unsupported(&other_ns), "the XML root is not <svg>");
+    let body = format!("<svg>{}</svg>", "<g/>".repeat(200_000));
+    let path = file(&dir, "s.svg", body.as_bytes());
+    let mut staged: Vec<u8> = Vec::new();
+    let p = fin_probe::probe_svg(None, &path, Some(&mut staged)).unwrap();
+    assert_eq!(p.kind, AssetKind::Svg);
+    assert_eq!(staged, body.as_bytes());
+    let png = dir.path().join("a.png");
+    write_png(&png, 4, 4);
+    let mut other: Vec<u8> = Vec::new();
+    let p = fin_probe::probe_svg(None, &png, Some(&mut other)).unwrap();
+    assert_eq!((p.kind, other.len()), (AssetKind::Image, 0));
 }
 
 #[test]
@@ -484,7 +486,8 @@ fn m4a_is_audio_only_media() {
 }
 
 /// Every kind's fixture, cut short, is `UNSUPPORTED_CONTAINER` (never a panic or a probe of
-/// what is left).
+/// what is left). Not an SVG's: it is only sniffed, and a cut one is `media.svgCheck`'s
+/// `SVG_INVALID`.
 #[test]
 fn truncated_inputs_are_unsupported_container() {
     let dir = tempfile::tempdir().unwrap();
@@ -508,11 +511,6 @@ fn truncated_inputs_are_unsupported_container() {
             "webp",
             write("a.webp", &|p| write_webp(p, 8, 8)),
             vec![12, 20, 25],
-        ),
-        (
-            "svg",
-            write("a.svg", &|p| write_svg(p, 8, 8)),
-            vec![1, 30, 120],
         ),
         (
             "lottie",
@@ -627,55 +625,8 @@ fn probe_json_omits_absent_fields() {
     assert_eq!(v["image"], json!({ "width": 2, "height": 2 }));
 }
 
-/// An `<!ENTITY` is refused before any expansion: this 30 KB file expands to 150 MB.
 #[test]
-fn svg_entities_are_refused_before_expansion() {
-    let dir = tempfile::tempdir().unwrap();
-    let ns = r#"xmlns="http://www.w3.org/2000/svg""#;
-    let entity = "a".repeat(30_000);
-    let refs = "&a;".repeat(5_000);
-    let bomb = format!(
-        "<?xml version=\"1.0\"?>\n<!DOCTYPE svg [<!ENTITY a \"{entity}\">]>\n\
-         <svg {ns} width=\"8\" height=\"8\"><text>{refs}</text></svg>"
-    );
-    let path = file(&dir, "bomb.svg", bomb.as_bytes());
-    let started = std::time::Instant::now();
-    assert_eq!(unsupported(&path), "the SVG declares XML entities");
-    assert!(started.elapsed() < std::time::Duration::from_secs(2));
-    // Even a single small entity, used or not.
-    let one = format!("<!DOCTYPE svg [<!ENTITY w \"8\">]><svg {ns} width=\"&w;\" height=\"8\"/>");
-    let path = file(&dir, "one.svg", one.as_bytes());
-    assert_eq!(unsupported(&path), "the SVG declares XML entities");
-}
-
-#[test]
-fn svg_percent_sizes_use_the_view_box() {
-    let dir = tempfile::tempdir().unwrap();
-    let ns = r#"xmlns="http://www.w3.org/2000/svg""#;
-    for (attrs, size) in [
-        (
-            r#"width="100%" height="100%" viewBox="0 0 640 360""#,
-            (640, 360),
-        ),
-        (r#"width="50%" viewBox="0 0 640 360""#, (640, 360)),
-        (
-            r#"width="100%" height="90" viewBox="0 0 640 360""#,
-            (160, 90),
-        ),
-    ] {
-        let path = file(&dir, "s.svg", format!("<svg {ns} {attrs}/>").as_bytes());
-        assert_eq!(image(&probe(&path).unwrap()), size, "{attrs}");
-    }
-    let path = file(
-        &dir,
-        "s.svg",
-        format!(r#"<svg {ns} width="100%" height="5"/>"#).as_bytes(),
-    );
-    assert!(unsupported(&path).contains("no viewBox"));
-}
-
-#[test]
-fn images_and_svgs_past_32768_px_are_unsupported() {
+fn images_past_32768_px_are_unsupported() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("a");
     write_jpeg(&path, 32_768, 8);
@@ -684,10 +635,6 @@ fn images_and_svgs_past_32768_px_are_unsupported() {
     assert!(unsupported(&path).contains("at most 32768 px"));
     write_webp(&path, 8, 40_000);
     assert!(unsupported(&path).contains("8×40000"));
-    write_svg(&path, 40_000, 8);
-    assert!(unsupported(&path).contains("at most 32768 px"));
-    write_svg(&path, 32_768, 32_768);
-    assert_eq!(image(&probe(&path).unwrap()), (32_768, 32_768));
 }
 
 /// A dotLottie whose animation is `head`, then `filler` `count` times, then `tail`, written

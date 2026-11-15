@@ -11,8 +11,8 @@ description = "Layer rasters for the compositor: still images, SVG and (native o
 # `image` (PNG, JPEG, WebP) and `svg` are pure Rust and build for wasm32; `lottie` is thorvg
 # (C++, native only, never in fin-wasm) and off unless a build asks for it.
 default = ["image", "svg"]
-image = ["dep:fin-core", "dep:png", "dep:zune-jpeg", "dep:image-webp", "dep:kamadak-exif", "dep:serde_json"]
-svg = []
+image = ["dep:png", "dep:zune-jpeg", "dep:image-webp", "dep:kamadak-exif"]
+svg = ["dep:resvg", "dep:usvg", "dep:imagesize", "dep:simplecss"]
 lottie = []
 # The fixture writers of `image::testing` (PNG, WebP lossless, a baseline and progressive JPEG
 # and ICC/EXIF blocks), for tests.
@@ -20,7 +20,11 @@ testing = ["image"]
 
 [dependencies]
 # Errors and the image side limit (`MAX_IMAGE_DIMENSION`).
-fin-core = { path = "../fin-core", optional = true }
+fin-core = { path = "../fin-core" }
+# The raster ladder (`fin_media::raster::ladder_size`, 6D Decision 3) and `Size`.
+fin-media = { path = "../fin-media" }
+# `FontBytes`: the pinned faces' bytes by SHA-256.
+fin-text = { path = "../fin-text" }
 # PNG (and APNG's first frame); its default `simd-adler32` checksum is integer.
 png = { version = "0.18.1", optional = true }
 # JPEG, baseline and progressive. Defaults kept (Decision 25: its SIMD IDCT is on through
@@ -30,7 +34,22 @@ zune-jpeg = { version = "0.5.15", optional = true }
 image-webp = { version = "0.2.4", optional = true }
 # EXIF orientation only.
 kamadak-exif = { version = "0.6.2", optional = true }
-serde_json = { version = "1", optional = true }
+# SVG (6D Decision 13): usvg's tree with text (pinned faces only: no `system-fonts`, no
+# `memmap-fonts`), rasterised by resvg on tiny-skia (its `simd` default stays on: SVG rasters are
+# per-architecture, Decision 25); `raster-images` decodes the embedded PNG, JPEG and WebP images
+# the sanitiser allows (pure Rust: `zune-jpeg`, `image-webp`, `gif`).
+# An embedded image's size from its header, before resvg decodes it (usvg's own dependency).
+imagesize = { version = "0.15", default-features = false, features = ["png", "jpeg", "webp"], optional = true }
+resvg = { version = "=0.49.0", default-features = false, features = ["text", "raster-images"], optional = true }
+usvg = { version = "=0.49.0", default-features = false, features = ["text"], optional = true }
+# The pre-pass's style-sheet edges (`svg::prepass`, moved from fin-probe: fin-node parses no SVG):
+# rules matched as usvg's `resolve_css` matches them, with usvg's own CSS parser (the same
+# version: one simplecss in the lock). The XML parse is usvg's re-exported roxmltree.
+simplecss = { version = "0.2", optional = true }
+serde_json = "1"
 
 [dev-dependencies]
+blake3 = "1"
 fin-graphics = { path = ".", features = ["testing"] }
+fin-testfonts = { path = "../fin-testfonts" }
+sha2 = "0.11"

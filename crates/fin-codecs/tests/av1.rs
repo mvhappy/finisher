@@ -187,10 +187,16 @@ fn encoding_with_one_thread_is_deterministic() {
 
 #[test]
 fn other_codecs_are_unavailable() {
-    let caps = capabilities();
+    let caps = fin_codecs::probe::probe(&ProbeResult::software_only());
+    let h264: Vec<_> = caps
+        .codecs
+        .iter()
+        .filter(|c| c.codec == VideoCodec::H264)
+        .collect();
+    assert!(!h264.is_empty());
     assert!(
-        caps.get(VideoCodec::H264)
-            .is_some_and(|c| c.decode == fin_codecs::Support::None)
+        h264.iter()
+            .all(|c| c.decode == fin_media::jobs::CapLevel::None)
     );
 }
 

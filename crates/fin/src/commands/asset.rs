@@ -98,11 +98,8 @@ pub fn plan_add(b: &mut Builder<'_>, a: &AddArgs, placeholder: &str) -> Result<V
     // A `batch` line's path is confined like a typed one (agent credentials, 14c).
     crate::agent_paths::check(&a.path, b.project.as_deref())?;
     let path = paths::resolve_checked_str(&a.path)?;
-    let probed = if a.matte {
-        b.backend.probe_matte(&path)?
-    } else {
-        b.backend.probe(&path)?
-    };
+    // The probe is for the add's branch: an SVG's text must use fonts that branch pins.
+    let probed = b.backend.probe_on(&path, a.matte, b.branch())?;
     let mut resolved = json!({ "path": probed.path, "kind": probed.kind });
     if let Some(d) = probed.duration {
         resolved["duration"] = json!(d);
