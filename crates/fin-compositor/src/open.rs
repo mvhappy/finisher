@@ -13,8 +13,9 @@
 //! - [`choose_pinned`]: `FIN_GPU_ADAPTER` names the adapter; missing, it is enumerated again
 //!   after 100, 200, 400 and 800 ms, then `GPU_UNAVAILABLE {reason: adapterMissing}` (retried
 //!   on a fresh worker like `GPU_DEVICE_LOST`). It never draws on another GPU.
-//! - [`probe`]: the capability probe enumerates up to three times and keeps the best choice, so
-//!   one bad enumeration cannot become the identity `finisherd` pins.
+//! - [`probe`]: the capability probe enumerates up to three times, 100 then 200 ms apart, and
+//!   keeps the best choice (a discrete GPU before the backend set), so one bad enumeration
+//!   cannot become the identity `finisherd` pins.
 
 use std::time::Duration;
 
@@ -34,8 +35,13 @@ pub const PIN_RETRY: [Duration; 4] = [
     Duration::from_millis(800),
 ];
 
+/// The waits before the capability probe's second and third enumerations: a drop correlated
+/// with load (the probe often runs during the first media spawns) is not met three times in a
+/// row.
+pub const PROBE_WAIT: [Duration; 2] = [Duration::from_millis(100), Duration::from_millis(200)];
+
 /// The capability probe's enumerations at most.
-pub const PROBE_ATTEMPTS: usize = 3;
+pub const PROBE_ATTEMPTS: usize = PROBE_WAIT.len() + 1;
 
 /// The adapter to open, and how it was found.
 #[derive(Debug)]
@@ -164,22 +170,29 @@ pub fn choose_pinned<A>(
     .with_fix("check that the GPU and its driver are installed; set FIN_GPU_ADAPTER to another adapter, or to none to choose without a pin"))
 }
 
-/// The best of up to `attempts` [`choose`]s, by the set, then the adapter's key (a GPU before
-/// a CPU adapter, discrete first): one enumeration that dropped the dGPU cannot win. A
-/// discrete GPU of the first set ends it early. The result's source is `probe`, unless it is
-/// a CPU adapter (never pinned).
+/// The best of up to `delays.len() + 1` [`choose`]s, waiting each of `delays` before the next
+/// (a load-correlated drop is not met back to back): a GPU before a CPU adapter, a discrete GPU
+/// before the backend set (a D3D12 iGPU never beats a Vulkan dGPU), then the set, then the
+/// adapter's key. One enumeration that dropped the dGPU cannot win. A discrete GPU of the
+/// first set ends it early. The result's source is `probe`, unless it is a CPU adapter (never
+/// pinned).
 pub fn probe<A>(
     choice: AdapterChoice,
     order: &[wgpu::Backends],
-    attempts: usize,
     enumerate: &mut dyn FnMut(wgpu::Backends) -> Vec<(AdapterFacts, A)>,
+    sleep: &mut dyn FnMut(Duration),
+    delays: &[Duration],
 ) -> Result<Found<A>, CoreError> {
-    fn rank<A>(f: &Found<A>) -> (bool, usize, Key<'_>) {
-        (f.facts.is_cpu(), f.set, key(&f.facts))
+    fn rank<A>(f: &Found<A>) -> (bool, bool, usize, Key<'_>) {
+        let discrete = f.facts.device_type == wgpu::DeviceType::DiscreteGpu;
+        (f.facts.is_cpu(), !discrete, f.set, key(&f.facts))
     }
     let mut best: Option<Found<A>> = None;
     let mut error = None;
-    for _ in 0..attempts.max(1) {
+    for wait in std::iter::once(None).chain(delays.iter().map(Some)) {
+        if let Some(&d) = wait {
+            sleep(d);
+        }
         match choose(choice, order, enumerate) {
             Ok(f) => {
                 if best.as_ref().is_none_or(|b| rank(&f) < rank(b)) {

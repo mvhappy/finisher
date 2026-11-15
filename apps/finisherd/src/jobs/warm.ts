@@ -17,7 +17,7 @@
 // project and the worker reads only that project's roots (`FamilySpec.warmReads`); with the
 // host's `perJobGrants` (the `worker` profile on Linux) warm kinds run warm, without them
 // (Windows until the ACL broker's per-job grants, warm plugins) they run cold (owner decision,
-// H3). Times come from the engine's clock.
+// H3; `warm-policy.ts`). Times come from the engine's clock.
 import { randomBytes } from "node:crypto";
 import { basename, join } from "node:path";
 import type { Hello, JobHostExitInfo, JobHostKillReason } from "@finisher/core-types";
@@ -36,7 +36,8 @@ import { type AttemptOutcome, runAttempt } from "./runner.ts";
 import { MAX_OVERRUN_SLOTS, type SchedState, type WarmWorkerView } from "./schedule.ts";
 import type { JobRow } from "./store.ts";
 import { runWarmAttempt } from "./warm-run.ts";
-import { emptyTmp, noRun, RECYCLE_MEMORY_SHARE, RETIRE_GRACE_MS, spawnRequest, VISIT_DIR, WARM_DIR_PREFIX, WARM_IDLE_S, WARM_MAX_AGE_S, WARM_MAX_JOBS, WARM_SLOTS, type WarmWorkerInfo, type Worker, workerInfo } from "./warm-worker.ts";
+import { recycleDue, warmConfined, warmSandboxed, warmSelfConfinementExpected } from "./warm-policy.ts";
+import { emptyTmp, noRun, RETIRE_GRACE_MS, spawnRequest, VISIT_DIR, WARM_DIR_PREFIX, WARM_IDLE_S, WARM_SLOTS, type WarmWorkerInfo, type Worker, workerInfo } from "./warm-worker.ts";
 
 export { RECYCLE_MEMORY_SHARE, RETIRE_GRACE_MS, WARM_DIR_PREFIX, WARM_IDLE_S, WARM_MAX_AGE_S, WARM_MAX_JOBS, WARM_SLOTS, type WarmWorkerInfo } from "./warm-worker.ts";
 
@@ -87,34 +88,14 @@ export class WarmPools {
     return list;
   }
 
-  /**
-   * Whether a sandbox is in force for `profile`'s warm workers (H3, owner decision): then warm
-   * kinds run cold, until the job host grants a warm worker each job's paths instead of the
-   * whole jobs root (`caps().perJobGrants`, plan 7C Task 12). The job host's spawner applies
-   * each profile on its own (`caps().profiles`, Task 7). A warm worker that sandboxed itself
-   * counts for every family.
-   */
+  /** Whether a sandbox is in force for `profile`'s warm workers: then warm kinds run cold (`warmSandboxed`). */
   sandboxed(profile: "worker" | "plugin"): boolean {
-    const caps = this.#e.d.host.caps();
-    // Per-job grants cover the `worker` profile only (plan 7C Task 12): warm plugins stay cold.
-    const perJob = caps.perJobGrants && profile === "worker";
-    if (this.#selfSandboxed && !perJob) return true;
-    return !perJob && caps.profiles[profile] === "enforced";
+    return warmSandboxed(this.#e.d.host.caps(), this.#selfSandboxed, profile);
   }
 
-  /**
-   * Whether `profile`'s warm workers run confined (applied by the spawner, or self-applied):
-   * then a warm key is per project and the worker is granted its project's read roots at
-   * start (plan 7C Decision 19; owner decision: one warm worker per project and family).
-   */
+  /** Whether `profile`'s warm workers run confined: a warm key per project (`warmConfined`). */
   #confined(profile: "worker" | "plugin"): boolean {
-    return this.#selfSandboxed || this.#e.d.host.caps().profiles[profile] === "enforced";
-  }
-
-  /** A worker of `profile` is expected to confine itself: the spawner applies it, with per-job grants. */
-  #expected(profile: "worker" | "plugin"): boolean {
-    const caps = this.#e.d.host.caps();
-    return caps.perJobGrants && profile === "worker" && caps.profiles.worker === "enforced";
+    return warmConfined(this.#e.d.host.caps(), this.#selfSandboxed, profile);
   }
 
   /** A job's warm tag: a `warm` kind at `interactive` priority (Decision 35), else `undefined`. */
@@ -347,15 +328,8 @@ export class WarmPools {
       this.#retire(w, "recycled");
       return;
     }
-    if (afterJob && this.#recycleDue(w)) this.#recycle(w);
+    if (afterJob && recycleDue(w, this.#e.d.now())) this.#recycle(w);
     this.#armIdle(w);
-  }
-
-  #recycleDue(w: Worker): boolean {
-    const f = w.family.warm ?? {};
-    if (w.served >= (f.maxJobs ?? WARM_MAX_JOBS)) return true;
-    if (this.#e.d.now() - w.spawnedAt >= (f.maxAgeS ?? WARM_MAX_AGE_S) * 1000) return true;
-    return w.memoryBytes !== undefined && w.memory !== undefined && w.memory > RECYCLE_MEMORY_SHARE * w.memoryBytes;
   }
 
   /** The replacement first; the worker serves until its `hello` (Decision 36). */
@@ -420,12 +394,19 @@ export class WarmPools {
       await mkdirSafe(e.d.root, `${basename(w.dir)}/tmp`);
       await mkdirSafe(e.d.root, `${basename(w.dir)}/${VISIT_DIR}`);
       // The engine began closing (L1), or the worker was retired (`retireWarm`), meanwhile: no process.
-      if (e.closing || e.crashed || w.gone || w.state === "retiring") return this.#drop(w);
+      if (this.#unwanted(w)) return this.#drop(w);
       const req = spawnRequest(w, e.kinds.familyEnv(w.family.family));
       w.proc = await e.d.host.spawn(w.group, req, (ev) => this.#onEvent(w, ev));
+      // So too while the host spawned it (Windows: the ACL broker's grants come first, 6D review
+      // S3): the kill then found an empty group. Its exit ends it as any killed worker's does.
+      if (this.#unwanted(w)) void e.d.host.killGroup(w.group, "shutdown").catch(() => {});
     } catch (err) {
       this.#gone(w, { reason: "spawnFailed", what: toFinError(err).message, stderrTail: "", lifetimeMs: 0 });
     }
+  }
+
+  #unwanted(w: Worker): boolean {
+    return this.#e.closing || this.#e.crashed || w.gone || w.state === "retiring";
   }
 
   /** A worker that never got a process goes quietly: no `worker.exit`, its directory removed. */
@@ -459,7 +440,7 @@ export class WarmPools {
     if (w.state !== "spawning") return;
     // `none`: a sandbox was asked for and nothing applied (F2, Landlock off): not confined.
     // A sandbox the spawner applied with per-job grants is the expected case (plan 7C Task 12).
-    if (hello.selfSandbox !== undefined && hello.selfSandbox !== "" && hello.selfSandbox !== "none" && !this.#expected(w.family.profile)) {
+    if (hello.selfSandbox !== undefined && hello.selfSandbox !== "" && hello.selfSandbox !== "none" && !warmSelfConfinementExpected(this.#e.d.host.caps(), w.family.profile)) {
       return this.#sandboxFound(w, hello.selfSandbox);
     }
     if (hello.role !== "worker" || hello.family !== w.family.family || hello.warm !== true) {

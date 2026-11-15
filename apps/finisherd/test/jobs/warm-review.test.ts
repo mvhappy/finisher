@@ -339,6 +339,35 @@ describe("Low", () => {
     expect(t.engine.workers().warm).toMatchObject([{ state: "ready", served: 1 }]);
   });
 
+  // 6D review S3: on Windows `EngineHost.spawn` awaits the ACL broker's grants before the host
+  // spawns the process. A worker retired in that window had an empty group to kill: once its
+  // process exists it is killed, and its key's job runs on a fresh worker.
+  test("a_worker_retired_while_its_spawn_awaits_the_grants_is_killed_once_spawned", async () => {
+    const fake = workers();
+    const spawn = fake.spawn.bind(fake);
+    let release: () => void = () => {};
+    const granted = new Promise<void>((r) => (release = r));
+    let calls = 0;
+    let first: number | undefined;
+    fake.spawn = async (group, req) => {
+      if (calls++ > 0) return spawn(group, req);
+      await granted;
+      first = await spawn(group, req);
+      return first;
+    };
+    const t = await testEngine({ jobHost: fake.factory });
+    const job = await t.submit("test.warm", { value: 1 });
+    await until(() => calls > 0);
+    expect(t.engine.retireWarm("test", () => true)).toBe(1);
+    expect(await t.wait(job.id)).toMatchObject({ state: "succeeded" });
+    release();
+    await until(() => first !== undefined);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(fake.spawns).toHaveLength(2);
+    expect(fake.alive(first as number)).toBe(false);
+    expect(t.engine.workers().warm).toMatchObject([{ state: "ready", served: 1 }]);
+  });
+
   test("L5_warm_of_a_keyed_family_starts_no_unkeyed_worker", async () => {
     const t = await testEngine();
     await run(t.engine.warm("testplugin"));

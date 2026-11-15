@@ -186,6 +186,18 @@ fn capabilities_name_the_gpu_by_numbers_only() {
     assert_eq!(sent.len(), 1);
     let event = sent[0];
     let gpu = answer.gpu.expect("an adapter");
+    // The Windows validation of the probe path reads every probe's choice from this line
+    // (`--nocapture`); `pinSource` as the answer spells it.
+    eprintln!(
+        "caps adapter: backend={} device=0x{:x} vendor=0x{:x} adaptersSeen={} pick={:?} pinned={} pinSource={}",
+        gpu.backend,
+        gpu.device,
+        gpu.vendor,
+        gpu.adapters_seen,
+        gpu.pick,
+        gpu.pinned,
+        json!(gpu.pin_source).as_str().unwrap_or("?")
+    );
     assert_eq!(event["gpu"]["vendorId"], gpu.vendor);
     assert_eq!(event["gpu"]["deviceId"], gpu.device);
     assert_eq!(event["gpu"]["software"], gpu.software);

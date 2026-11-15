@@ -282,10 +282,10 @@ export interface KindRegistry {
   /**
    * Sets a variable of `family`'s processes that `finisherd` decides (6D: the media family's
    * `FIN_GPU_ADAPTER`, from the first capability answer): one of the family's `env` names, so of
-   * `FAMILY_ENV`. Spawns after this get it; the parent's own value, when set, wins. Throws for
-   * an unknown family or another name.
+   * `FAMILY_ENV`. Spawns after this get it; the parent's own value, when set, wins; `undefined`
+   * unsets it (a dropped pin, 6D review O4). Throws for an unknown family or another name.
    */
-  setFamilyEnv(family: string, name: string, value: string): void;
+  setFamilyEnv(family: string, name: string, value: string | undefined): void;
   /** The variables `setFamilyEnv` set for `family`. */
   familyEnv(family: string): Readonly<Record<string, string>>;
 }
@@ -481,7 +481,8 @@ export function makeKindRegistry(): KindRegistry {
     setFamilyEnv(name, variable, value) {
       const f = families.get(name) ?? refuse(`unknown family ${name}`);
       if (!(f.env ?? []).includes(variable)) refuse(`family ${name}: env ${variable} is not one of ${(f.env ?? []).join(", ")}`);
-      setEnv.set(name, { ...setEnv.get(name), [variable]: value });
+      const { [variable]: _old, ...rest } = setEnv.get(name) ?? {};
+      setEnv.set(name, value === undefined ? rest : { ...rest, [variable]: value });
     },
     familyEnv: (name) => setEnv.get(name) ?? {},
   };

@@ -188,12 +188,16 @@ pub(crate) fn pin_failure(e: &JobError) -> bool {
 
 /// A `CoreError` as the job's error: `GPU_DEVICE_LOST` is retried once on a fresh worker
 /// (Decision 31), and so is a pinned adapter missing from every enumeration (6D: the next
-/// process enumerates anew; wgpu-hal drops an adapter whose device creation failed);
+/// process enumerates anew; wgpu-hal drops an adapter whose device creation failed), and a
+/// pinned adapter that gave no device (review O1: no other adapter may be drawn on);
 /// `GPU_OUT_OF_MEMORY` with backoff, everything else never.
 pub(crate) fn job_error(e: fin_core::CoreError) -> JobError {
     let retry = match e.code.as_str() {
         "GPU_DEVICE_LOST" => Retry::Fresh,
         "GPU_UNAVAILABLE" if e.details["reason"] == "adapterMissing" => Retry::Fresh,
+        "GPU_UNAVAILABLE" if e.details["reason"] == "noDevice" && e.details["pinned"] == true => {
+            Retry::Fresh
+        }
         "GPU_OUT_OF_MEMORY" => Retry::Backoff,
         _ => Retry::Never,
     };
@@ -227,5 +231,20 @@ mod tests {
                 .with_details(json!({ "reason": reason }));
             assert_eq!(job_error(e).retry, Retry::Never, "{reason}");
         }
+    }
+
+    /// 6D review O1: a pinned adapter that gave no device is retried on a fresh worker (no other
+    /// adapter may be drawn on); an unpinned one is not (its process chose what it could).
+    #[test]
+    fn a_pinned_adapter_without_a_device_is_retried_fresh() {
+        let no_device = |pinned: bool| {
+            fin_core::CoreError::new("GPU_UNAVAILABLE", "no device")
+                .with_details(json!({ "reason": "noDevice", "pinned": pinned }))
+        };
+        assert_eq!(job_error(no_device(true)).retry, Retry::Fresh);
+        assert_eq!(job_error(no_device(false)).retry, Retry::Never);
+        let unmarked = fin_core::CoreError::new("GPU_UNAVAILABLE", "no device")
+            .with_details(json!({ "reason": "noDevice" }));
+        assert_eq!(job_error(unmarked).retry, Retry::Never);
     }
 }

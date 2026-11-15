@@ -3,7 +3,9 @@
 // here, by opening its project or adding it, gets a background 1080 proxy; a commit's added assets
 // only; a project opened before the service starts is scanned when it does); the `media.proxy`
 // kind's view of the cache and the report; and the `proxy540` stage, registered with the first
-// capability answer (which a server with libraries asks for at start). Also the capability
+// capability answer (which a server asks for at start when it has libraries, or when the answer
+// may pin a GPU: `probeAtStart`, 6D review S1). A media job that failed with its pinned adapter
+// missing drops the pin (`CapabilitiesCache.adapterMissing`, O4). Also the capability
 // URLs of Task 17: the tokens (dropped with their principal's tickets) and each listener's
 // media route. 6C Task 18: the PCM service, its first-use hook (an asset on an audio track gets a
 // background pcm48) and the pcm16m stage, registered at start (it needs no capability report).
@@ -27,7 +29,7 @@ import type { ProjectRegistryShape } from "../projects.ts";
 import type { MediaCacheService } from "./cache.ts";
 import { CapTokens } from "./cap-tokens.ts";
 import { makeMediaHttp, type MediaRequestHandler } from "./http.ts";
-import { type CapabilitiesCache, mediaCapabilities } from "./caps.ts";
+import { adapterMissingOf, type CapabilitiesCache, mediaCapabilities, pinFirst } from "./caps.ts";
 import { itemsOf, makePcmService, type PcmService, pcm16mStage } from "./pcm.ts";
 import { MEDIA_SYSTEM_OWNER, type ProxyService, makeProxyService } from "./proxy.ts";
 import { type ThumbsService, makeThumbsService } from "./thumbs.ts";
@@ -52,6 +54,16 @@ export interface MediaWiring {
     library: Pick<LibraryService, "registerStage" | "registry">,
     projects: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf">,
   ) => { readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs: ThumbsService; readonly pcm: PcmService; readonly wave: WaveService };
+}
+
+/**
+ * Whether the server asks for the capabilities at start: with libraries (their proxies need the
+ * answer), or when it may pin a GPU ([`pinFirst`]; looks wait for it, so it starts early). A
+ * test-hooks build asks only with libraries, so test servers do not each run a probe (as the
+ * shader-cache warm-up, `FIN_SHADER_CACHE`).
+ */
+export function probeAtStart(libraries: number, env: Readonly<Record<string, string | undefined>> = process.env, testBuild = testHooks !== undefined): boolean {
+  return libraries > 0 || (!testBuild && pinFirst(env));
 }
 
 export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets, "onDrop">, log: (message: string) => void, serverData?: string): MediaWiring {
@@ -90,6 +102,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       let staged = false;
       const capabilities = mediaCapabilities({
         engine,
+        log,
         onAnswer: () => {
           if (staged) return;
           staged = true;
@@ -102,10 +115,12 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       // 15), and of a listen on its pcm48 entries (6C Task 21), end with the job, however it ends.
       engine.onDone((job) => {
         if (job.kind === MEDIA_LOOK || job.kind === MEDIA_THUMBS || job.kind === MEDIA_LISTEN) void mediaCache.cache?.release(`job:${job.id}`).catch(() => undefined);
+        const missing = adapterMissingOf(job);
+        if (missing !== undefined) capabilities.adapterMissing(missing);
       });
       const delay = testHooks === undefined ? 0 : Number(process.env.FIN_TEST_PROXY_DELAY_MS ?? 0);
       proxies = makeProxyService({ registry: projects, engine, capabilities, cache: () => mediaCache.cache, log, ...(Number.isFinite(delay) && delay > 0 ? { testDelayMs: delay } : {}) });
-      if (library.registry.list().length > 0) void Effect.runPromise(Effect.ignore(capabilities(MEDIA_SYSTEM_OWNER)));
+      if (probeAtStart(library.registry.list().length)) void Effect.runPromise(Effect.ignore(capabilities(MEDIA_SYSTEM_OWNER)));
       // 6C Task 19: the waveform of a first-use pcm48 follows its commit (the service needs the PCM one, which calls back).
       let wave: WaveService | undefined;
       pcm = makePcmService({ registry: projects, engine, cache: () => mediaCache.cache, log, afterPcm48: (p, job) => wave?.afterPcm48(p, job) });

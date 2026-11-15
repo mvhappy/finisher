@@ -256,8 +256,9 @@ fn the_probe_keeps_the_dgpu_when_one_enumeration_drops_it() {
         let f = probe(
             AdapterChoice::Auto,
             &windows_auto(),
-            PROBE_ATTEMPTS,
             &mut |b| s.enumerate(b),
+            &mut |_| {},
+            &PROBE_WAIT,
         )
         .unwrap();
         assert_eq!(
@@ -276,8 +277,9 @@ fn the_probe_keeps_the_dgpu_when_one_enumeration_drops_it() {
     let f = probe(
         AdapterChoice::Auto,
         &windows_auto(),
-        PROBE_ATTEMPTS,
         &mut |b| s.enumerate(b),
+        &mut |_| {},
+        &PROBE_WAIT,
     )
     .unwrap();
     assert_eq!((f.facts.device, s.calls().len()), (RADEON_IGPU, 3));
@@ -287,8 +289,9 @@ fn the_probe_keeps_the_dgpu_when_one_enumeration_drops_it() {
     let f = probe(
         AdapterChoice::Auto,
         &windows_auto(),
-        PROBE_ATTEMPTS,
         &mut |b| s.enumerate(b),
+        &mut |_| {},
+        &PROBE_WAIT,
     )
     .unwrap();
     assert_eq!(
@@ -300,9 +303,77 @@ fn the_probe_keeps_the_dgpu_when_one_enumeration_drops_it() {
     let e = probe(
         AdapterChoice::Auto,
         &windows_auto(),
-        PROBE_ATTEMPTS,
         &mut |b| s.enumerate(b),
+        &mut |_| {},
+        &PROBE_WAIT,
     )
     .unwrap_err();
     assert_eq!(e.details["reason"], json!("noAdapter"));
+}
+
+/// S2: the probe's enumerations are spaced (100 ms, then 200 ms), so a drop correlated with load
+/// is not met three times back to back; a first-set discrete GPU still ends it without a wait.
+#[test]
+fn the_probe_waits_between_its_enumerations() {
+    let cases: [(Vec<Vec<AdapterFacts>>, &[Duration]); 3] = [
+        (vec![machine()], &[]),
+        (vec![without_dgpu(machine()), machine()], &PROBE_WAIT[..1]),
+        (vec![without_dgpu(machine())], &PROBE_WAIT),
+    ];
+    for (script, want) in cases {
+        let s = Script::new(script);
+        let mut slept = Vec::new();
+        probe(
+            AdapterChoice::Auto,
+            &windows_auto(),
+            &mut |b| s.enumerate(b),
+            &mut |d| slept.push(d),
+            &PROBE_WAIT,
+        )
+        .unwrap();
+        assert_eq!(slept, want);
+        assert_eq!(s.calls().len(), want.len() + 1);
+    }
+    assert_eq!(
+        PROBE_WAIT,
+        [Duration::from_millis(100), Duration::from_millis(200)]
+    );
+    assert_eq!(PROBE_ATTEMPTS, 3);
+}
+
+/// O2: a discrete GPU of a later set beats an integrated one of the first: an attempt whose
+/// D3D12 enumeration kept only the iGPU cannot outrank one where D3D12 lost both GPUs and
+/// Vulkan listed the dGPU.
+#[test]
+fn the_probe_ranks_a_discrete_gpu_before_the_backend_set() {
+    let warp = facts(Backend::Dx12, DeviceType::Cpu, MICROSOFT, 0x8c);
+    let igpu = facts(Backend::Dx12, DeviceType::IntegratedGpu, AMD, RADEON_IGPU);
+    let vulkan = vec![
+        facts(Backend::Vulkan, DeviceType::IntegratedGpu, AMD, RADEON_IGPU),
+        facts(Backend::Vulkan, DeviceType::DiscreteGpu, AMD, RX9070XT),
+    ];
+    let d3d12_igpu: Vec<AdapterFacts> = [vec![igpu, warp.clone()], vulkan.clone()].concat();
+    let d3d12_warp: Vec<AdapterFacts> = [vec![warp], vulkan].concat();
+    // One enumerate call per set: attempt 1 (D3D12: iGPU), attempt 2 (D3D12: WARP only, then
+    // Vulkan: both GPUs), attempt 3 (D3D12: iGPU).
+    let s = Script::new(vec![
+        d3d12_igpu.clone(),
+        d3d12_warp.clone(),
+        d3d12_warp,
+        d3d12_igpu,
+    ]);
+    let f = probe(
+        AdapterChoice::Auto,
+        &windows_auto(),
+        &mut |b| s.enumerate(b),
+        &mut |_| {},
+        &PROBE_WAIT,
+    )
+    .unwrap();
+    assert_eq!(
+        (f.facts.backend, f.facts.device, f.set),
+        (Backend::Vulkan, RX9070XT, 1)
+    );
+    assert_eq!(f.source, AdapterPinSource::Probe);
+    assert_eq!(s.calls().len(), 4);
 }

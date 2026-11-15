@@ -152,6 +152,26 @@ fn enumerate(set: wgpu::Backends) -> Vec<(AdapterFacts, wgpu::Adapter)> {
         .collect()
 }
 
+/// `GPU_UNAVAILABLE {reason: noDevice, pinned}`: the adapter was enumerated but gave no device.
+/// `pinned` (the adapter `FIN_GPU_ADAPTER` names) lets the worker retry it on a fresh process
+/// (6D review O1: a transient failure must not fail the look outright when no other adapter
+/// may be drawn on).
+fn no_device(
+    choice: AdapterChoice,
+    source: AdapterPinSource,
+    e: &dyn std::fmt::Display,
+) -> CoreError {
+    CoreError::new(
+        "GPU_UNAVAILABLE",
+        format!("the adapter gave no device: {e}"),
+    )
+    .with_details(json!({
+        "choice": format!("{choice:?}"),
+        "reason": "noDevice",
+        "pinned": source == AdapterPinSource::Env,
+    }))
+}
+
 impl Gpu {
     /// Opens the adapter `choice` names, without a pin ([`open::choose`]).
     pub fn new(choice: AdapterChoice) -> Result<Gpu, CoreError> {
@@ -175,8 +195,9 @@ impl Gpu {
             None if probe && choice != AdapterChoice::Software => open::probe(
                 choice,
                 &choice.backends(),
-                open::PROBE_ATTEMPTS,
                 &mut enumerate,
+                &mut std::thread::sleep,
+                &open::PROBE_WAIT,
             )?,
             None => open::choose(choice, &choice.backends(), &mut enumerate)?,
         };
@@ -201,13 +222,7 @@ impl Gpu {
             memory_hints: wgpu::MemoryHints::MemoryUsage,
             trace: wgpu::Trace::Off,
         }))
-        .map_err(|e| {
-            CoreError::new(
-                "GPU_UNAVAILABLE",
-                format!("the adapter gave no device: {e}"),
-            )
-            .with_details(json!({ "choice": format!("{choice:?}"), "reason": "noDevice" }))
-        })?;
+        .map_err(|e| no_device(choice, found.source, &e))?;
         let lost = Arc::new(Mutex::new(None));
         let sink = Arc::clone(&lost);
         device.set_device_lost_callback(move |reason, message| {
@@ -312,6 +327,20 @@ pub fn map_error(e: &wgpu::Error) -> CoreError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_device_says_whether_the_adapter_was_pinned() {
+        let env = no_device(AdapterChoice::Auto, AdapterPinSource::Env, &"lost");
+        assert_eq!(env.code, "GPU_UNAVAILABLE");
+        assert_eq!(
+            env.details,
+            json!({ "choice": "Auto", "reason": "noDevice", "pinned": true })
+        );
+        for source in [AdapterPinSource::None, AdapterPinSource::Probe] {
+            let e = no_device(AdapterChoice::Auto, source, &"lost");
+            assert_eq!(e.details["pinned"], json!(false), "{source:?}");
+        }
+    }
 
     #[test]
     fn fin_gpu_values() {

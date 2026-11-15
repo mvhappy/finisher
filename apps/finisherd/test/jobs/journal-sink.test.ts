@@ -214,7 +214,7 @@ test("worker_media_diagnostics_are_forwarded_to_their_kinds", async () => {
   expect(logs).toEqual([]);
 });
 
-test("media_capabilities_v2_keeps_no_name_or_path_of_a_hostile_report", async () => {
+test("media_capabilities_keeps_no_name_or_path_of_a_hostile_report", async () => {
   const j = open({ diagnostics: "on" });
   const logs: string[] = [];
   const sink = journalSink(j, (_l, m) => logs.push(m));

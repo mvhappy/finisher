@@ -40,13 +40,21 @@ fn look(p: &mut Proc, job: &Job, params: &fin_media::jobs::LookParams) -> Run {
 }
 
 /// The look's result. Each one prints its adapter (`--nocapture`): the Windows validation of
-/// the adapter pin reads the device, `adaptersSeen` and `pinned` of every look from it.
+/// the adapter pin reads the device, `adaptersSeen` and `pinned` of every look from it, and
+/// counts the lines per test (libtest names each test's thread after it).
 fn result(run: &Run) -> LookResult {
     let res: LookResult = serde_json::from_value(run.result().clone()).unwrap();
     let a = &res.adapter;
     eprintln!(
-        "look adapter: backend={} device=0x{:x} vendor=0x{:x} adaptersSeen={} pick={:?} pinned={} pinSource={:?}",
-        a.backend, a.device, a.vendor, a.adapters_seen, a.pick, a.pinned, a.pin_source
+        "look adapter: backend={} device=0x{:x} vendor=0x{:x} adaptersSeen={} pick={:?} pinned={} pinSource={:?} test={}",
+        a.backend,
+        a.device,
+        a.vendor,
+        a.adapters_seen,
+        a.pick,
+        a.pinned,
+        a.pin_source,
+        std::thread::current().name().unwrap_or("?")
     );
     res
 }
