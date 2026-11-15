@@ -260,10 +260,10 @@ async function setup() {
   engines.push(engine);
   const wav = join(work, `tone-${engines.length}.wav`);
   writeWav(wav, 24_000);
-  await engine.commit(tx("t1", 0, [{ op: "asset.add", id: "$a1", path: wav, duration: "0.5", audio: { sampleRate: 48000, channels: 2 }, fingerprint: smallFingerprint(wav) }]));
+  await engine.commit(tx("t1", 0, [{ op: "asset.add", id: "$a1", path: wav, duration: "1/2", audio: { sampleRate: 48000, channels: 2 }, fingerprint: smallFingerprint(wav) }]));
   const snap = JSON.parse(await engine.snapshot("main")) as { rev: number; project: { assets: object } };
   const asset = Object.keys(snap.project.assets)[0]!;
-  await engine.commit(tx("t2", snap.rev, [{ op: "item.insert", id: "$i1", track: "t2", at: "0", duration: "0.5", mode: "overwrite", kind: "clip", asset, sourceIn: "0" }]));
+  await engine.commit(tx("t2", snap.rev, [{ op: "item.insert", id: "$i1", track: "t2", at: "0", duration: "1/2", mode: "overwrite", kind: "clip", asset, sourceIn: "0" }]));
   const projects = {
     onBranch: <A>(projectId: string, branch: string, f: (e: Engine, b: string) => Promise<string>) =>
       projectId !== engine.projectId ? Effect.fail(toFinError(new Error("unknown project"))) : Effect.tryPromise({ try: async () => JSON.parse(await f(engine, branch)) as A, catch: toFinError }),
@@ -321,7 +321,7 @@ describe("the facts gathered (Decision 9)", () => {
   test("layer verdicts reach the report; renderFacts' own refusals fail typed", async () => {
     const s = await setup();
     const snap = JSON.parse(await s.engine.snapshot("main")) as { rev: number };
-    await s.engine.commit(tx("t3", snap.rev, [{ op: "item.insert", id: "$adj", track: "t1", at: "0", duration: "0.5", mode: "overwrite", kind: "adjustment" }]));
+    await s.engine.commit(tx("t3", snap.rev, [{ op: "item.insert", id: "$adj", track: "t1", at: "0", duration: "1/2", mode: "overwrite", kind: "adjustment" }]));
     const deps = { serverData: s.serverData, projects: s.projects, freeBytes: async () => 1e12 };
     const r = await run(exportPreflightOf(deps, { projectId: s.pid, branch: "main", timeline: "tl1", template: av1Web(), purpose: "export" }));
     expect(r.facts.layers).toEqual([{ code: "LAYER_UNAVAILABLE", item: expect.any(String), details: { reason: "notYet", kind: "adjustment" } }]);
