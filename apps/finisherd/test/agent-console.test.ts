@@ -64,12 +64,19 @@ function person(secret = "", ...answers: string[]): Person & { secrets: number }
 
 const NOT_A_TERMINAL: Prompt = { isInteractive: () => false, show: () => undefined, ask: async () => "" };
 
-async function run(argv: string[], prompt: Prompt = NOT_A_TERMINAL): Promise<{ code: number; out: string; err: string }> {
+/** `line` hears each stdout line as it is printed (a test can wait on a running `agent watch`). */
+async function run(argv: string[], prompt: Prompt = NOT_A_TERMINAL, line?: (t: string) => void): Promise<{ code: number; out: string; err: string }> {
   let out = "";
   let err = "";
   const code = await runConsole([...argv, "--server-data", server.serverData], {
     prompt,
-    output: { out: (t) => void (out += `${t}\n`), err: (t) => void (err += `${t}\n`) },
+    output: {
+      out: (t) => {
+        out += `${t}\n`;
+        line?.(t);
+      },
+      err: (t) => void (err += `${t}\n`),
+    },
   });
   return { code, out, err };
 }
@@ -233,12 +240,17 @@ describe("agent sessions from the console", () => {
     expect(own.err).toContain("clears at 00:00 UTC");
     expect(own.err).toContain("--kind");
     // A resume past the card shows that same card again to a watcher, with the day's fix text.
-    const watching = run(["agent", "watch", session.id]);
-    await new Promise((r) => setTimeout(r, 100));
+    // The watch's snapshot replays no approval, so the resume waits until the watch is in: its
+    // snapshot's status line. The re-shown card then comes before the end's status, on one stream.
+    let subscribed = () => {};
+    const inWatch = new Promise<void>((r) => (subscribed = r));
+    const watching = run(["agent", "watch", session.id], NOT_A_TERMINAL, (l) => {
+      if (l.startsWith("-- interrupted")) subscribed();
+    });
+    await Promise.race([inWatch, watching.then((w) => Promise.reject(new Error(`the watch ended first: ${w.out}${w.err}`)))]);
     const resumed = await run(["agent", "resume", session.id]);
     expect(resumed.code).not.toBe(0);
     expect(resumed.err).toContain("BUDGET_EXCEEDED");
-    await new Promise((r) => setTimeout(r, 50));
     expect((await run(["agent", "end", session.id])).code).toBe(0);
     const watched = await watching;
     const surfaced = watched.out.split("\n").filter((l) => l.startsWith(`-- approval ${card.id}`));
