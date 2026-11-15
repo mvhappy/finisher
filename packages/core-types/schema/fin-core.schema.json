@@ -3316,6 +3316,14 @@
           },
           "type": "array"
         },
+        "formatTemplates": {
+          "default": [],
+          "description": "Format template files (package paths), from host API 1.3.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "hooks": {
           "default": [],
           "items": {
