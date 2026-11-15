@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 
 use fin_core::{CoreError, Rational};
+use fin_media::export::preflight::CapsAnswer;
 use fin_media::jobs::RenderParams;
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
@@ -23,8 +24,12 @@ pub struct PrepareRenderOptions {
     /// The server's font cache root, recorded in the manifest.
     pub font_cache: Option<String>,
     /// The job's `RenderParams` as JSON (with the `factsDigest` preflight answered):
-    /// `params.json` is these with `planSamples` and `audioPlan` filled in.
+    /// `params.json` is these with `planSamples` and `audioPlan` filled in. Required; its
+    /// `branch`, `rev`, `timeline`, `from` and `to` must equal the call's arguments.
     pub params_json: String,
+    /// The cached `media.capabilities` answer (v2 or v1) the preflight checked against; the
+    /// static tables when absent.
+    pub caps_json: Option<String>,
 }
 
 pub struct PrepareRenderTask {
@@ -37,6 +42,7 @@ pub struct PrepareRenderTask {
     input_dir: PathBuf,
     font_cache: Option<PathBuf>,
     params_json: String,
+    caps_json: Option<String>,
 }
 
 fn time(field: &str, s: &str) -> std::result::Result<Rational, CoreError> {
@@ -79,7 +85,20 @@ impl PrepareRenderTask {
         );
         let at = rev(self.rev).map_err(reject)?;
         let p = params(&self.params_json).map_err(reject)?;
-        render_inputs::agrees(&p, &self.timeline, from, to).map_err(reject)?;
+        // The arguments against the params before the store is read: a wrong rev is
+        // `JOB_PARAMS_INVALID {field: rev}`, never a read of another state.
+        render_inputs::agrees(&p, &self.branch, at, &self.timeline, from, to).map_err(reject)?;
+        let caps = self
+            .caps_json
+            .as_deref()
+            .map(|j| {
+                serde_json::from_str::<CapsAnswer>(j).map_err(|e| {
+                    CoreError::new("INVALID_REQUEST", format!("caps: {e}"))
+                        .with_details(json!({ "field": "caps", "reason": e.to_string() }))
+                })
+            })
+            .transpose()
+            .map_err(reject)?;
         let read = guarded(
             || {
                 with_store(&self.store, |s| {
@@ -100,6 +119,7 @@ impl PrepareRenderTask {
             &p,
             &self.input_dir,
             self.font_cache.as_deref(),
+            caps.as_ref(),
             Some(&*measurer),
         )
         .map_err(reject)?;
@@ -126,10 +146,12 @@ impl Engine {
     /// (every asset `[from, to)` of `timeline` reaches, originals only, no proxy) and
     /// `params.json` (`options.paramsJson`, the job's `RenderParams`, with `planSamples` and
     /// `audioPlan` filled) into `inputDir` (the job's `in/`, which must exist), after reading the
-    /// facts again at `rev` and checking them against `params.factsDigest`. Resolves to `{rev,
-    /// planSamples, audioPlan, sources}` JSON. Rejects `REV_UNAVAILABLE`, the facts' own codes
-    /// (`ORIGINALS_MISSING`, `ASSET_CHANGED`, `CAPTIONS_UNMEASURED`), `PLAN_MISMATCH {reason:
-    /// hash}` when they moved otherwise, `JOB_PARAMS_INVALID`, `INVALID_RANGE`, `INVALID_TIME`,
+    /// facts again at `rev`, running the preflight over them and checking them against
+    /// `params.factsDigest`. Resolves to `{rev, planSamples, audioPlan, sources}` JSON. Rejects
+    /// `JOB_PARAMS_INVALID {field}` (an argument that is not the params'), `REV_UNAVAILABLE`, the
+    /// preflight's first refusal (`EXPORT_TEMPLATE_UNSUPPORTED`, `ORIGINALS_MISSING`,
+    /// `ASSET_CHANGED`, `CODEC_UNAVAILABLE`, `CAPTIONS_UNMEASURED`, …), `PLAN_MISMATCH {reason:
+    /// hash}` when the facts moved otherwise, `INVALID_RANGE`, `INVALID_TIME`, `INVALID_REQUEST`,
     /// `NOT_FOUND`, `BRANCH_NOT_FOUND`; a refused prepare writes nothing.
     #[napi(catch_unwind)]
     #[allow(clippy::too_many_arguments)]
@@ -153,6 +175,7 @@ impl Engine {
             input_dir: input_dir.into(),
             font_cache: options.font_cache.map(PathBuf::from),
             params_json: options.params_json,
+            caps_json: options.caps_json,
         })
     }
 }

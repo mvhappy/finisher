@@ -32,7 +32,7 @@ use fin_media::jobs::{
     audio_plan_hash,
 };
 use fin_store::{MAIN, Store};
-use render_inputs::{Prepared, prepare};
+use render_inputs::{Prepared, agrees, prepare};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -49,11 +49,38 @@ fn bytes(seed: u8, n: usize) -> Vec<u8> {
     (0..n).map(|i| (i as u8).wrapping_mul(31) ^ seed).collect()
 }
 
-/// Writes `rel` below `dir` (300 KiB) and answers its fast fingerprint.
+/// A 16-bit stereo 48 kHz WAV of 300 KiB (its samples `bytes(seed)`): a source the shallow
+/// probe reads and this build decodes.
+fn wav(seed: u8) -> Vec<u8> {
+    let data = bytes(seed, (300 << 10) - 44);
+    let mut w = Vec::with_capacity(300 << 10);
+    w.extend_from_slice(b"RIFF");
+    w.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+    w.extend_from_slice(b"WAVEfmt ");
+    w.extend_from_slice(&16u32.to_le_bytes());
+    for v in [1u16, 2] {
+        w.extend_from_slice(&v.to_le_bytes());
+    }
+    w.extend_from_slice(&48_000u32.to_le_bytes());
+    w.extend_from_slice(&192_000u32.to_le_bytes());
+    for v in [4u16, 16] {
+        w.extend_from_slice(&v.to_le_bytes());
+    }
+    w.extend_from_slice(b"data");
+    w.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    w.extend_from_slice(&data);
+    w
+}
+
+/// Writes `rel` below `dir` (a 300 KiB WAV) and answers its fast fingerprint.
 fn write(dir: &Path, rel: &str, seed: u8) -> String {
+    write_bytes(dir, rel, &wav(seed))
+}
+
+fn write_bytes(dir: &Path, rel: &str, b: &[u8]) -> String {
     let p = dir.join(rel);
     fs::create_dir_all(p.parent().unwrap()).unwrap();
-    fs::write(&p, bytes(seed, 300 << 10)).unwrap();
+    fs::write(&p, b).unwrap();
     fin_probe::fingerprint(&p).unwrap()
 }
 
@@ -156,7 +183,7 @@ fn job_in(tmp: &TempDir) -> PathBuf {
 }
 
 fn run(r: &Read, p: &RenderParams, dir: &Path) -> Result<Prepared, fin_core::CoreError> {
-    prepare(r, p, dir, None, Some(&FakeMeasurer::default()))
+    prepare(r, p, dir, None, None, Some(&FakeMeasurer::default()))
 }
 
 fn json_of(dir: &Path, name: &str) -> Value {
@@ -383,7 +410,15 @@ fn sources_are_originals_and_fonts_only() {
     let p = params(&rd, secs(0), secs(25));
     let dir = job_in(&tmp);
     let cache = tmp.path().join("server-data").join("fonts");
-    let got = prepare(&rd, &p, &dir, Some(&cache), Some(&FakeMeasurer::default())).unwrap();
+    let got = prepare(
+        &rd,
+        &p,
+        &dir,
+        Some(&cache),
+        None,
+        Some(&FakeMeasurer::default()),
+    )
+    .unwrap();
     let original = tmp.path().join("media").join("a1.mov");
     assert_eq!(got.sources, [original.to_str().unwrap()]);
     // The font cache is the manifest's to name, never a source to grant.
@@ -570,13 +605,134 @@ fn prepare_refuses_params_that_do_not_agree() {
     let tmp = TempDir::new().unwrap();
     let rd = one_clip(tmp.path(), secs(30), secs(25));
     let dir = job_in(&tmp);
-    // The snapshot is of another rev than the params name.
+    // The snapshot is of another rev, or another branch, than the params name.
+    let field = |e: fin_core::CoreError| (e.code, e.details["field"].as_str().unwrap().to_owned());
     let mut p = params(&rd, secs(0), secs(25));
     p.rev = 6;
-    assert_eq!(run(&rd, &p, &dir).unwrap_err().code, "JOB_PARAMS_INVALID");
+    assert_eq!(
+        field(run(&rd, &p, &dir).unwrap_err()),
+        ("JOB_PARAMS_INVALID".into(), "rev".into())
+    );
+    let mut p = params(&rd, secs(0), secs(25));
+    p.branch = "other".into();
+    assert_eq!(
+        field(run(&rd, &p, &dir).unwrap_err()),
+        ("JOB_PARAMS_INVALID".into(), "branch".into())
+    );
+    // The arguments are checked against the params before the store is read.
+    let p = params(&rd, secs(0), secs(25));
+    let ok = |b: &str, rev: u64, tl: &str, from: Rational, to: Rational| {
+        agrees(&p, b, rev, tl, from, to)
+    };
+    assert!(ok(MAIN, 7, "tl1", secs(0), secs(25)).is_ok());
+    for (e, want) in [
+        (ok("other", 7, "tl1", secs(0), secs(25)), "branch"),
+        (ok(MAIN, 8, "tl1", secs(0), secs(25)), "rev"),
+        (ok(MAIN, 7, "tl2", secs(0), secs(25)), "timeline"),
+        (ok(MAIN, 7, "tl1", secs(1), secs(25)), "from"),
+        (ok(MAIN, 7, "tl1", secs(0), secs(24)), "to"),
+    ] {
+        assert_eq!(field(e.unwrap_err()).1, want);
+    }
     // Params serde cannot refuse: a digest that is not one.
     let mut p = params(&rd, secs(0), secs(25));
     p.facts_digest = "x".into();
     assert_eq!(run(&rd, &p, &dir).unwrap_err().code, "JOB_PARAMS_INVALID");
     assert!(is_empty(&dir));
+}
+
+// ---- the preflight at R ---------------------------------------------------------------------
+
+#[test]
+fn prepare_refuses_an_undecodable_source() {
+    // The original is there and is the model's file, but nothing here decodes it.
+    let tmp = TempDir::new().unwrap();
+    let mut rd = one_clip(tmp.path(), secs(30), secs(25));
+    let fp = write_bytes(tmp.path(), "media/a1.mov", &bytes(3, 300 << 10));
+    rd.project.assets.get_mut("a1").unwrap().fingerprint = fp;
+    let p = params(&rd, secs(0), secs(25));
+    let dir = job_in(&tmp);
+    let err = run(&rd, &p, &dir).unwrap_err();
+    assert_eq!(err.code, "CODEC_UNAVAILABLE");
+    assert_eq!(err.details["asset"], json!("a1"));
+    assert!(is_empty(&dir));
+}
+
+#[test]
+fn prepare_refuses_a_template_this_build_cannot_produce() {
+    // H.264 has no encoder on this build (Linux: the codec plugin, or av1-web).
+    let tmp = TempDir::new().unwrap();
+    let rd = one_clip(tmp.path(), secs(30), secs(25));
+    let mut p = params(&rd, secs(0), secs(25));
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    p.template = template::find("master-16x9-1080p").unwrap().clone();
+    let dir = job_in(&tmp);
+    assert_eq!(
+        run(&rd, &p, &dir).unwrap_err().code,
+        "EXPORT_TEMPLATE_UNSUPPORTED"
+    );
+    assert!(is_empty(&dir));
+}
+
+// ---- font files in the render manifest ------------------------------------------------------
+
+fn font_asset(id: &str, path: &str, sha256: &str) -> Asset {
+    Asset {
+        id: id.into(),
+        kind: AssetKind::Font,
+        path: path.into(),
+        fingerprint: format!("fp1:{id}"),
+        bin: None,
+        duration: None,
+        video: None,
+        audio: None,
+        image: None,
+        lottie: None,
+        font: Some(fin_core::FontFile {
+            sha256: sha256.into(),
+            size: 4,
+            format: fin_core::FontFormat::Ttf,
+            faces: Vec::new(),
+        }),
+        lut: None,
+    }
+}
+
+#[test]
+fn render_fonts_are_the_ranges_inside_and_hash_to_their_pin() {
+    // The range's captions use `good`, `x` (stored as `../x.ttf`, out of the project) and a
+    // face whose asset names a cached face's sha256 over a file that is not it; `other` is a
+    // valid font the range does not use. Only `good` is listed, and only it is a source.
+    let tmp = TempDir::new().unwrap();
+    let base = fs::canonicalize(tmp.path()).unwrap();
+    let dir = base.join("p");
+    fs::create_dir_all(dir.join("fonts")).unwrap();
+    let sha = |b: &[u8]| fin_fonts::sha256_hex(b);
+    fs::write(dir.join("fonts/good.ttf"), b"good").unwrap();
+    fs::write(dir.join("fonts/other.ttf"), b"othr").unwrap();
+    fs::write(base.join("x.ttf"), b"outs").unwrap();
+    let secret = base.join("id_rsa");
+    fs::write(&secret, b"PRIVATE KEY").unwrap();
+    let mut p = project(secs(30), Vec::new(), Vec::new());
+    for a in [
+        font_asset("f1", "fonts/good.ttf", &sha(b"good")),
+        font_asset("f2", "fonts/other.ttf", &sha(b"othr")),
+        font_asset("f3", "../x.ttf", &sha(b"outs")),
+        font_asset("f4", secret.to_str().unwrap(), &sha(b"cached face")),
+    ] {
+        p.assets.insert(a.id.clone(), a);
+    }
+    let used = BTreeSet::from([sha(b"good"), sha(b"outs"), sha(b"cached face")]);
+    let m = inputs::build_manifest_for(&p, &dir, &BTreeSet::new(), &used, None);
+    let good = dir.join("fonts").join("good.ttf");
+    let files: Vec<(&str, &str)> = m
+        .fonts
+        .files
+        .iter()
+        .map(|f| (f.sha256.as_str(), f.original.path.as_str()))
+        .collect();
+    assert_eq!(files, [(sha(b"good").as_str(), good.to_str().unwrap())]);
+    assert_eq!(inputs::source_files(&m), [good.to_str().unwrap()]);
 }
