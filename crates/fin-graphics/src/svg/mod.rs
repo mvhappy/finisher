@@ -8,30 +8,32 @@
 //! part skip of a drawn layer ([`unpinned`]). SVG rasters are hashed per architecture only
 //! (tiny-skia's SIMD paths, Decision 25).
 //!
-//! `load` is defence in depth behind the sanitiser: its image resolver takes `data:` PNG, JPEG
-//! and WebP only and nothing by path or URL.
+//! [`convert`] is **the one conversion** (`convert.rs`): `media.svgCheck`'s throwaway worker
+//! runs it at add, on the same bytes and with the same faces, before any look may (6D Decision
+//! 13, owner decision 2026-11-15). Its image resolver takes `data:` PNG, JPEG and WebP within
+//! the limits only and nothing by path or URL (`SVG_UNSAFE`), and its font resolver records the
+//! families usvg asks for (`svgFonts`).
 
-use std::collections::HashSet;
-use std::sync::Arc;
+use std::collections::{BTreeSet, HashSet};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use fin_core::{CoreError, FontPin};
 use fin_text::FontBytes;
 use serde_json::json;
 use usvg::fontdb;
 
+mod convert;
 mod raster;
 
-pub use raster::{MAX_RASTER_SIDE, raster, raster_size};
+pub use convert::{
+    CONVERT_STACK, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, is_generic_family, on_convert_stack,
+};
+pub use raster::{MAX_RASTER_SIDE, largest_raster, raster, raster_size};
 
-/// usvg's family for text that names none: generic, so nothing pins it (as the sanitiser's).
-const DEFAULT_FAMILY: &str = "serif";
+/// usvg's family for text that names none: generic, so nothing pins it.
+pub const DEFAULT_FAMILY: &str = "serif";
 /// Element, text and attribute nodes a parse takes at most (as the sanitiser's).
 const NODES_LIMIT: u32 = 1_000_000;
-const GENERIC: [&str; 5] = ["serif", "sans-serif", "monospace", "cursive", "fantasy"];
-
-fn is_generic(family: &str) -> bool {
-    GENERIC.iter().any(|g| g.eq_ignore_ascii_case(family))
-}
 
 pub(crate) fn invalid(reason: &str) -> CoreError {
     CoreError::new("SVG_INVALID", format!("the SVG cannot be read: {reason}"))
@@ -71,88 +73,35 @@ pub fn font_db(fonts: &dyn FontBytes, pins: &[FontPin]) -> fontdb::Database {
 pub fn unpinned(families: &[String], pins: &[FontPin]) -> Vec<String> {
     families
         .iter()
-        .filter(|f| is_generic(f) || !pins.iter().any(|p| p.family == **f))
+        .filter(|f| is_generic_family(f) || !pins.iter().any(|p| p.family == **f))
         .cloned()
         .collect()
 }
 
-fn stretch(s: usvg::FontStretch) -> fontdb::Stretch {
-    use usvg::FontStretch as F;
-    match s {
-        F::UltraCondensed => fontdb::Stretch::UltraCondensed,
-        F::ExtraCondensed => fontdb::Stretch::ExtraCondensed,
-        F::Condensed => fontdb::Stretch::Condensed,
-        F::SemiCondensed => fontdb::Stretch::SemiCondensed,
-        F::Normal => fontdb::Stretch::Normal,
-        F::SemiExpanded => fontdb::Stretch::SemiExpanded,
-        F::Expanded => fontdb::Stretch::Expanded,
-        F::ExtraExpanded => fontdb::Stretch::ExtraExpanded,
-        F::UltraExpanded => fontdb::Stretch::UltraExpanded,
-    }
-}
-
-fn style(s: usvg::FontStyle) -> fontdb::Style {
-    match s {
-        usvg::FontStyle::Normal => fontdb::Style::Normal,
-        usvg::FontStyle::Italic => fontdb::Style::Italic,
-        usvg::FontStyle::Oblique => fontdb::Style::Oblique,
-    }
-}
-
-/// Text selects a face by its named families only, in order (generic families and usvg's
-/// default never match), and a character no selected face has is left out (no fallback).
-fn pinned_only() -> usvg::FontResolver<'static> {
-    usvg::FontResolver {
-        select_font: Box::new(|font, db| {
-            font.families().iter().find_map(|f| match f {
-                usvg::FontFamily::Named(name) if !is_generic(name) => db.query(&fontdb::Query {
-                    families: &[fontdb::Family::Name(name)],
-                    weight: fontdb::Weight(font.weight()),
-                    stretch: stretch(font.stretch()),
-                    style: style(font.style()),
-                }),
-                _ => None,
-            })
-        }),
-        select_fallback: Box::new(|_, _, _| None),
-    }
-}
-
-/// `data:` PNG, JPEG and WebP images (by their bytes), nothing by path or URL.
-fn data_images_only() -> usvg::ImageHrefResolver<'static> {
-    usvg::ImageHrefResolver {
-        resolve_data: Box::new(|_, data, _| {
-            let at = |i: usize, magic: &[u8]| data.get(i..i + magic.len()) == Some(magic);
-            if at(0, b"\x89PNG\r\n\x1a\n") {
-                Some(usvg::ImageKind::PNG(data))
-            } else if at(0, &[0xFF, 0xD8, 0xFF]) {
-                Some(usvg::ImageKind::JPEG(data))
-            } else if at(0, b"RIFF") && at(8, b"WEBP") {
-                Some(usvg::ImageKind::WEBP(data))
-            } else {
-                None
-            }
-        }),
-        resolve_string: Box::new(|_, _| None),
-    }
+/// A converted SVG: usvg's tree and the font families its text asked for ([`convert`]).
+pub struct Converted {
+    pub tree: usvg::Tree,
+    /// `svgFonts`, sorted, as written: each laid-out span's named families, or its generic ones
+    /// when it names none (usvg's default, `serif`, when it names nothing at all). Empty when no
+    /// text is laid out.
+    pub fonts: Vec<String>,
 }
 
 /// The usvg tree of a (sanitised) SVG, its text laid out with the faces of `pins` alone
-/// ([`font_db`]). `SVG_INVALID {reason}` when it does not parse; `SVG_UNSAFE` for an
-/// `<!ENTITY` (refused before parsing, as the sanitiser does).
-pub fn load(
+/// ([`font_db`]). `SVG_INVALID {reason}` when it does not parse or convert; `SVG_UNSAFE
+/// {reason}` for an `<!ENTITY` (refused before parsing), an external reference, or an embedded
+/// image that is not a PNG, JPEG or WebP within [`MAX_IMAGE_BYTES`] and [`MAX_IMAGE_PIXELS`].
+///
+/// Recursive: call it on [`on_convert_stack`].
+pub fn convert(
     bytes: &[u8],
     fonts: &dyn FontBytes,
     pins: &[FontPin],
-) -> Result<usvg::Tree, CoreError> {
+) -> Result<Converted, CoreError> {
     let text = std::str::from_utf8(bytes).map_err(|_| invalid("the SVG is not UTF-8"))?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     if text.contains("<!ENTITY") {
-        return Err(CoreError::new(
-            "SVG_UNSAFE",
-            "the SVG holds something Finisher does not draw: the SVG declares XML entities",
-        )
-        .with_details(json!({ "reason": "the SVG declares XML entities" })));
+        return Err(convert::unsafe_svg("the SVG declares XML entities"));
     }
     let xml = usvg::roxmltree::ParsingOptions {
         allow_dtd: true,
@@ -161,12 +110,36 @@ pub fn load(
     };
     let doc = usvg::roxmltree::Document::parse_with_options(text, xml)
         .map_err(|e| invalid(&format!("malformed XML: {e}")))?;
+    let refused: Arc<Mutex<Option<String>>> = Arc::default();
+    let asked: Arc<Mutex<BTreeSet<String>>> = Arc::default();
     let opts = usvg::Options {
         font_family: DEFAULT_FAMILY.into(),
-        image_href_resolver: data_images_only(),
-        font_resolver: pinned_only(),
+        image_href_resolver: convert::refusing_resolver(refused.clone()),
+        font_resolver: convert::pinned_only(asked.clone()),
         fontdb: Arc::new(font_db(fonts, pins)),
         ..usvg::Options::default()
     };
-    usvg::Tree::from_xmltree(&doc, &opts).map_err(|e| invalid(&e.to_string()))
+    let tree = usvg::Tree::from_xmltree(&doc, &opts);
+    if let Some(why) = refused
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+    {
+        return Err(convert::unsafe_svg(&why));
+    }
+    let tree = tree.map_err(|e| invalid(&e.to_string()))?;
+    let fonts = std::mem::take(&mut *asked.lock().unwrap_or_else(PoisonError::into_inner));
+    Ok(Converted {
+        tree,
+        fonts: fonts.into_iter().collect(),
+    })
+}
+
+/// [`convert`]'s tree alone.
+pub fn load(
+    bytes: &[u8],
+    fonts: &dyn FontBytes,
+    pins: &[FontPin],
+) -> Result<usvg::Tree, CoreError> {
+    convert(bytes, fonts, pins).map(|c| c.tree)
 }

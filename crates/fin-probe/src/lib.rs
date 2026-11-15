@@ -78,8 +78,10 @@ pub struct Probe {
     /// `asset.add` never carries it (spec §4.4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media: Option<MediaInfo>,
-    /// `svg`: the font families its text uses ([`svg::SvgFacts::fonts`], 6D Decision 13). In
-    /// the `asset.probe` answer only, never stored: `asset.probe` with a project refuses an SVG
+    /// `svg`: the font families its text uses, as usvg resolves them. Never filled here: the
+    /// probe only runs the sanitiser's pre-pass, and `finisherd` fills it from `media.svgCheck`'s
+    /// answer (the conversion runs only in that throwaway worker, 6D Decision 13). In the
+    /// `asset.probe` answer only, never stored: `asset.probe` with a project refuses an SVG
     /// whose families the project does not all pin (`FONT_UNPINNED`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub svg_fonts: Vec<String>,
@@ -221,12 +223,21 @@ pub(crate) fn read_all<R: Read + Seek>(
 
 /// SVG when the text's first markup is an element, else `.cube` when its first keyword is
 /// one; anything else is not a kind.
-fn probe_text<R: Read + Seek>(file: &mut R, size: u64, path: &Path) -> Result<Probe, CoreError> {
+fn probe_text<R: Read + Seek>(
+    file: &mut R,
+    size: u64,
+    path: &Path,
+    keep: Option<&mut Option<Vec<u8>>>,
+) -> Result<Probe, CoreError> {
     let bytes = read_all(file, size, path)?;
     let text = std::str::from_utf8(&bytes).map_err(|_| unsupported(path, "text is not UTF-8"))?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     if text.trim_start().starts_with('<') {
-        svg::probe(text, path)
+        let probed = svg::probe(text, path)?;
+        if let Some(keep) = keep {
+            *keep = Some(bytes);
+        }
+        Ok(probed)
     } else if lut::is_cube(text) {
         lut::probe(text, path)
     } else {
@@ -302,17 +313,51 @@ pub fn probe_with(
     path: &Path,
     open: impl FnOnce(&Path) -> io::Result<File>,
 ) -> Result<Probe, CoreError> {
+    probe_with_svg(path, open, None)
+}
+
+/// [`probe_with`] that also keeps an SVG's bytes in `keep`: exactly the bytes the sanitiser's
+/// pre-pass accepted, which `finisherd` hands to `media.svgCheck` (6D Decision 13). Nothing is
+/// kept for another kind or a refused SVG.
+pub fn probe_with_svg(
+    path: &Path,
+    open: impl FnOnce(&Path) -> io::Result<File>,
+    keep: Option<&mut Option<Vec<u8>>>,
+) -> Result<Probe, CoreError> {
     let mut file = open(path).map_err(|e| io_error(path, &e))?;
     let meta = file.metadata().map_err(|e| io_error(path, &e))?;
-    probe_reader(&mut file, FileMeta::of(&meta), path).probe
+    probe_reader_keeping(&mut file, FileMeta::of(&meta), path, keep).probe
+}
+
+/// [`probe`] (no `root`) or [`probe_beneath`] (`root`) keeping an SVG's bytes in `keep`, as
+/// [`probe_with_svg`].
+pub fn probe_svg(
+    root: Option<&Path>,
+    path: &Path,
+    keep: Option<&mut Option<Vec<u8>>>,
+) -> Result<Probe, CoreError> {
+    let (mut file, meta) = match root {
+        Some(root) => open::open_beneath(root, path).map_err(|r| r.into_core(path, Some(root)))?,
+        None => open::open(path).map_err(|r| r.into_core(path, None))?,
+    };
+    probe_reader_keeping(&mut file, FileMeta::of(&meta), path, keep).probe
 }
 
 /// [`probe`] over any reader of `meta.size` bytes. The fingerprint is computed first and
 /// survives a failed probe (a probe failure never loses it); both read through `r` alone.
 /// Equal bytes and `meta` give the same [`Probe`] as [`probe`] of a file holding them.
-pub fn probe_reader<R: Read + Seek>(mut r: R, meta: FileMeta, path: &Path) -> ProbeOutcome {
+pub fn probe_reader<R: Read + Seek>(r: R, meta: FileMeta, path: &Path) -> ProbeOutcome {
+    probe_reader_keeping(r, meta, path, None)
+}
+
+fn probe_reader_keeping<R: Read + Seek>(
+    mut r: R,
+    meta: FileMeta,
+    path: &Path,
+    keep: Option<&mut Option<Vec<u8>>>,
+) -> ProbeOutcome {
     let fp = fingerprint_reader(&mut r, meta);
-    let parsed = probe_kind(&mut r, meta.size, path);
+    let parsed = probe_kind(&mut r, meta.size, path, keep);
     let probe = match (parsed, &fp) {
         (Err(e), _) => Err(e),
         (Ok(_), Err(e)) => Err(io_error(path, e)),
@@ -329,7 +374,12 @@ pub fn probe_reader<R: Read + Seek>(mut r: R, meta: FileMeta, path: &Path) -> Pr
 }
 
 /// The kind and its fields, from the reader's first bytes.
-fn probe_kind<R: Read + Seek>(file: &mut R, size: u64, path: &Path) -> Result<Probe, CoreError> {
+fn probe_kind<R: Read + Seek>(
+    file: &mut R,
+    size: u64,
+    path: &Path,
+    keep: Option<&mut Option<Vec<u8>>>,
+) -> Result<Probe, CoreError> {
     let mut head = Vec::with_capacity(16);
     file.seek(SeekFrom::Start(0))
         .and_then(|_| file.take(16).read_to_end(&mut head))
@@ -351,7 +401,7 @@ fn probe_kind<R: Read + Seek>(file: &mut R, size: u64, path: &Path) -> Result<Pr
         Sniffed::Zip => lottie::probe(file, size, path),
         Sniffed::Font(format) => font::probe(file, size, format, path),
         Sniffed::Woff => Err(unsupported(path, "WOFF and WOFF2 fonts are not supported")),
-        Sniffed::Text => probe_text(file, size, path),
+        Sniffed::Text => probe_text(file, size, path, keep),
         Sniffed::Unknown => Err(unsupported(path, "unknown file type")),
     }
 }

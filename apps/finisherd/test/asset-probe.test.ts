@@ -1,7 +1,8 @@
 // `asset.probe {as: matte}` (6D plan Task 4, Decision 22): a video file probed as a matte
 // answers kind `matte` with the file's video stream (audio ignored); a file with no video is
 // refused. Probed through `probeFor`, as the handler does, with the real fin-node probe. An SVG
-// whose text names a family the project does not pin is refused (6D Task 14).
+// whose text names a family the project does not pin is refused (6D Task 14): the families come
+// from `media.svgCheck` in a real test-hooks media worker, never from the in-process pre-pass.
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +11,10 @@ import { Effect, Schema } from "effect";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import type { ChainProjects } from "../src/chain/resolve.ts";
 import { assetProbe, unpinnedSvgFonts } from "../src/handlers-asset.ts";
+import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
+import { makeSvgChecks, type SvgChecks } from "../src/media/svg-check.ts";
 import { probeFor } from "../src/probe.ts";
+import { closeTestEngines, type TestEngine, testEngine } from "./support/jobs.ts";
 import { makeAv1Fixture } from "./support/media.ts";
 
 let work: string;
@@ -24,7 +28,10 @@ beforeAll(() => {
   clip = join(work, "alpha.mp4");
   makeAv1Fixture(clip);
 }, 600_000);
-afterAll(() => rmSync(work, { recursive: true, force: true }));
+afterAll(async () => {
+  await closeTestEngines();
+  rmSync(work, { recursive: true, force: true });
+});
 
 const run = (path: string, as?: "matte") => Effect.runPromise(probeFor(LOCAL, projects, "p1", path, as));
 const fail = (path: string, as?: "matte") => Effect.runPromise(Effect.flip(probeFor(LOCAL, projects, "p1", path, as))) as Promise<FinError>;
@@ -63,12 +70,24 @@ describe("asset.probe as matte", () => {
 
 describe("asset.probe and SVG fonts", () => {
   const svg = (body: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32">${body}</svg>`;
+  // One engine for the describe: its media family runs `media.svgCheck`.
+  let checks: SvgChecks;
+  beforeAll(async () => {
+    const serverData = mkdtempSync(join(work, "sd-"));
+    let t: TestEngine | undefined;
+    checks = makeSvgChecks({ serverData, engine: () => t?.engine });
+    t = await testEngine({
+      serverData,
+      register: (r) => registerMediaKinds(r, { serverData, projects: { prepareMediaJob: () => Effect.die("unused"), dirOf: () => undefined }, svgChecks: checks }),
+    });
+  });
   const pins = (...families: string[]) => ({
     fonts: { pins: Object.fromEntries(families.map((f) => [`${f}|400|normal`, { family: f, weight: 400, italic: false }])) },
   });
   const deps = (project: unknown) => ({
     registry: { ensure: () => Effect.void, snapshot: () => Effect.succeed({ rev: 1, project }) },
     projects,
+    svgChecks: checks,
   });
   const write = (name: string, text: string) => {
     const path = join(work, name);
@@ -80,8 +99,8 @@ describe("asset.probe and SVG fonts", () => {
 
   test("asset_probe_unpinned_svg_font_refused", async () => {
     const path = write("title.svg", svg('<text font-family="Inter, sans-serif">Hi</text><text font-family="Roboto Mono">x</text>'));
-    // Probed alone, the SVG reports its families.
-    expect((await run(path)).svgFonts).toEqual(["Inter", "Roboto Mono"]);
+    // Probed alone (the in-process pre-pass), the SVG reports no families: only the check knows them.
+    expect((await run(path)).svgFonts).toBeUndefined();
     // With a project that pins one of them: refused, naming the other, with the pin fix.
     const e = await failWith(pins("Inter"), path);
     expect(e.code).toBe("FONT_UNPINNED");
@@ -110,7 +129,7 @@ describe("asset.probe and SVG fonts", () => {
         return Effect.succeed({ rev: 1, project: byBranch[branch] });
       },
     };
-    const on = (branch?: string) => assetProbe({ registry, projects }, LOCAL, "p1", path, undefined, branch);
+    const on = (branch?: string) => assetProbe({ registry, projects, svgChecks: checks }, LOCAL, "p1", path, undefined, branch);
     expect((await Effect.runPromise(on("try-1"))).kind).toBe("svg");
     expect((await Effect.runPromise(Effect.flip(on("main")))).code).toBe("FONT_UNPINNED");
     // No branch: main, as `fin` adds on by default.

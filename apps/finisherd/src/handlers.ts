@@ -55,6 +55,7 @@ import { cataloguedAt } from "./library/reach.ts";
 import { libraryHandlers } from "./library/rpc.ts";
 import { pluginHandlers } from "./plugins/rpc.ts";
 import { commandHandlers, PluginCommandsTag } from "./plugins/host/command-rpc.ts";
+import { SvgChecksTag } from "./media/svg-check.ts";
 import { txToCommit } from "./plugins/host/commit-channel.ts";
 import type { PluginCommandRunRequest } from "@finisher/core-types";
 import { PluginsTag } from "./plugins/registries.ts";
@@ -112,6 +113,8 @@ export const HandlersLive = FinRpcs.toLayer(
     const capTokens = yield* CapTokensTag;
     // Plugin commands (sp8b Task 9): served only where the plugin host runs.
     const pluginCommands = Option.getOrUndefined(yield* Effect.serviceOption(PluginCommandsTag));
+    // `media.svgCheck`'s verdicts (6D Decision 13): served where the job engine runs media checks.
+    const svgChecks = Option.getOrUndefined(yield* Effect.serviceOption(SvgChecksTag));
     const admin: AdminDeps = {
       control: yield* ServerControlTag,
       audit,
@@ -375,10 +378,11 @@ export const HandlersLive = FinRpcs.toLayer(
             Effect.tap(() => Effect.ignore(engine.warm("media"))),
           ),
         ),
-      // Protocol 2, beneath the project's folder for a principal with roots, `as: "matte"`, and
-      // an SVG's unpinned fonts refused (`handlers-asset.ts`).
+      // Protocol 2, beneath the project's folder for a principal with roots, `as: "matte"`, an
+      // SVG checked in `media.svgCheck`'s throwaway worker and its unpinned fonts refused
+      // (`handlers-asset.ts`).
       "asset.probe": ({ projectId, path, as, branch }, options) =>
-        guard("asset.probe", assetProbe({ registry, projects }, chainOf(options)?.principal, projectId, path, as, branch)),
+        guard("asset.probe", assetProbe({ registry, projects, ...(svgChecks === undefined ? {} : { svgChecks }) }, chainOf(options)?.principal, projectId, path, as, branch)),
       // The chain already strips a client's `via`; this is the backstop for a chainless caller.
       // The plugin host's own commit (sp8b Task 9, `commit-channel.ts`) adds its `via`, or checks
       // everything and commits nothing for a dry run.

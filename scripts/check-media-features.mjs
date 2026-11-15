@@ -7,8 +7,9 @@
 //   `fin-graphics` beyond the known ones: `zune-jpeg/x86|neon` (JPEG) and `tiny-skia/simd`
 //   (SVG) under `fin-graphics`, whose rasters are hashed per architecture, informational only.
 // - no `usvg/system-fonts|memmap-fonts` nor `fontdb/fs|fontconfig|memmap` in the closure of
-//   `fin-node` or `fin-probe`: the SVG sanitiser's usvg has `text` with an empty font database
-//   (6D Task 14), and must never load a system font or a font file;
+//   `fin-node` or `fin-probe` (6D Task 14): they link no usvg since the conversion moved into
+//   `media.svgCheck`'s worker (`check-crate-deps.mjs`), and this stays as the backstop should usvg
+//   (or another fontdb user) come back there;
 // - no `zeno/std` anywhere in the tree of `fin-workers` (nor `fin-wasm`, when it exists): another
 //   crate of the worker may merge it in, which the per-root tree of `fin-captions` cannot see.
 // Every tree is taken with `--target all`, so target-specific features (aarch64, wasm) show up.
@@ -55,9 +56,8 @@ const COMMON_KNOWN = {
   // simd-adler32 checksum: integer and deterministic; png's default pulls it in (Task 13)
   miniz_oxide: ["simd"],
 };
-/** Packages that hold the SVG sanitiser (6D Task 14): usvg with `text` lays text out there
- * against an empty font database and selects no face, so nothing in their closure may load
- * system fonts or font files. */
+/** Packages that hold the SVG sanitiser's pre-pass (6D Task 14): nothing in their closure may load
+ * system fonts or font files (they link no usvg; this is the backstop). */
 const PROBE_PACKAGES = ["fin-node", "fin-probe"];
 const PROBE_FORBIDDEN = { usvg: ["system-fonts", "memmap-fonts"], fontdb: ["fs", "fontconfig", "memmap"] };
 /** Packages whose whole tree must hold no `zeno/std` (the SIMD check is only for the roots). */

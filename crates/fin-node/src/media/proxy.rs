@@ -84,8 +84,9 @@ pub fn media_proxy_plan(request_json: String) -> Result<String> {
     encode(&plan(&req).map_err(reject)?)
 }
 
-/// `{renderVersion, audioVersion, recipes: {<name>: <version>}}` JSON: this build's
-/// `RENDER_VERSION`, `AUDIO_VERSION` (6C Task 18) and cache recipes (a library stage's version is
+/// `{renderVersion, audioVersion, svgStack, recipes: {<name>: <version>}}` JSON: this build's
+/// `RENDER_VERSION`, `AUDIO_VERSION` (6C Task 18), the SVG stack a `media.svgCheck` verdict holds
+/// for (`fin_media::jobs::SVG_STACK`, 6D) and cache recipes (a library stage's version is
 /// made of them, 6B-1 Task 14).
 #[napi(catch_unwind)]
 pub fn media_versions() -> Result<String> {
@@ -96,6 +97,7 @@ pub fn media_versions() -> Result<String> {
     encode(&serde_json::json!({
         "renderVersion": fin_media::RENDER_VERSION,
         "audioVersion": fin_media::AUDIO_VERSION,
+        "svgStack": fin_media::jobs::SVG_STACK,
         "recipes": recipes,
     }))
 }

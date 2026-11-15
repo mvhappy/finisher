@@ -265,11 +265,12 @@ test("fin-graphics is linked by fin-workers and fin-wasm only; fin-thorvg-sys on
   ]);
 });
 
-test("fin_probe_may_not_link_resvg: the SVG sanitiser parses with usvg, never rasterises (6D Task 1)", () => {
+test("fin_probe_links_no_usvg: the SVG pre-pass never converts; usvg runs only in media.svgCheck's worker (6D Task 14)", () => {
   const members = [...MEMBERS, "fin-probe"];
-  assert.deepEqual(check(graph(members, { "fin-node": [["fin-probe"]], "fin-probe": [["usvg"]] })), []);
+  assert.deepEqual(check(graph(members, { "fin-node": [["fin-probe"]], "fin-probe": [["roxmltree"], ["simplecss"]] })), []);
   assert.deepEqual(check(graph(members, { "fin-node": [["fin-probe"]], "fin-probe": [["usvg"], ["resvg"], ["tiny-skia"]] })), [
-    "CRATE_DEPENDENCY: fin-probe reaches resvg (fin-probe may parse SVG but never rasterises it)",
-    "CRATE_DEPENDENCY: fin-probe reaches tiny-skia (fin-probe may parse SVG but never rasterises it)",
+    "CRATE_DEPENDENCY: fin-probe reaches usvg (fin-probe runs the SVG pre-pass only: usvg converts in media.svgCheck's worker)",
+    "CRATE_DEPENDENCY: fin-probe reaches resvg (fin-probe runs the SVG pre-pass only: usvg converts in media.svgCheck's worker)",
+    "CRATE_DEPENDENCY: fin-probe reaches tiny-skia (fin-probe runs the SVG pre-pass only: usvg converts in media.svgCheck's worker)",
   ]);
 });

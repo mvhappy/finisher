@@ -2,8 +2,8 @@
 // catalogued file (Task 13).
 import { call, native, sync } from "./native.js";
 
-export function libraryProbeFile(root, rel, expect, hydrate, display) {
-  return call(native.libraryProbeFile(root, JSON.stringify(rel), JSON.stringify(expect), hydrate === true, display));
+export function libraryProbeFile(root, rel, expect, hydrate, display, stage) {
+  return call(native.libraryProbeFile(root, JSON.stringify(rel), JSON.stringify(expect), hydrate === true, display, stage ?? null));
 }
 
 export function libraryCanonicalRoot(path, serverData, timeoutMs) {

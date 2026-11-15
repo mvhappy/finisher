@@ -466,17 +466,19 @@ export declare function commitJobOutput(from: string, to: string, maxBytes: numb
  * (TTF/OTF/TTC) or `.cube` LUT; resolves to `Probe` JSON (`{ kind, duration?, video?, audio?,
  * image?, lottie?, font?, lut?, fingerprint, size }`). Never blocks: anything but a regular file
  * (a folder, FIFO, socket or device) rejects with `ASSET_UNREADABLE`, `details.reason: "NotAFile"`.
+ * With `stage` (6D Decision 13), an SVG the sanitiser's pre-pass accepts has the bytes it read
+ * written to that path (`media.svgCheck`'s input); nothing is written for another kind.
  */
-export declare function probe(path: string): Promise<string>;
+export declare function probe(path: string, stage?: string): Promise<string>;
 
 /**
  * `probe` of a file that must be inside `root` (a canonical folder): `path` is `root` joined
  * with plain components, none of them a symlink, decided on the open file (Linux `openat2`
  * `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS`; elsewhere one no-follow open per component, or on
  * Windows no reparse point and a final path inside the root). Otherwise rejects with
- * `PATH_NOT_ALLOWED` (`details.reason`: `outsideRoot` or `symlink`).
+ * `PATH_NOT_ALLOWED` (`details.reason`: `outsideRoot` or `symlink`). `stage` as `probe`'s.
  */
-export declare function probeBeneath(root: string, path: string): Promise<string>;
+export declare function probeBeneath(root: string, path: string, stage?: string): Promise<string>;
 
 /**
  * A `probe` answer (`Probe` JSON) of the file at `path` as a `matte` asset (6D Decision 22,

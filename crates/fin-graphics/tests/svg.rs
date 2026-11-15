@@ -152,14 +152,21 @@ fn text_with_pinned_font_only() {
 
 #[test]
 fn external_images_are_never_loaded() {
-    // Defence in depth behind the sanitiser: `load` resolves `data:` PNG/JPEG/WebP only.
+    // Defence in depth behind the sanitiser: the conversion resolves `data:` PNG/JPEG/WebP
+    // only, and refuses anything else as `SVG_UNSAFE` (it is what `media.svgCheck` runs).
     let dir = std::env::temp_dir();
     let svg = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><image href="{}" width="8" height="8"/></svg>"#,
         dir.join("anything.png").display()
     );
-    let tree = svg::load(svg.as_bytes(), &Bytes::default(), &[]).unwrap();
-    assert_eq!(ink(&svg::raster(&tree, Size::new(8, 8)).unwrap()), 0);
+    let e = svg::load(svg.as_bytes(), &Bytes::default(), &[]).unwrap_err();
+    assert_eq!(e.code, "SVG_UNSAFE", "{e:?}");
+    assert!(
+        e.details["reason"]
+            .as_str()
+            .unwrap()
+            .contains("external href")
+    );
 }
 
 #[test]

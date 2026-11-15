@@ -1,6 +1,7 @@
-//! What the worker does with an SVG the sanitiser accepts (6D Task 14): `fin-graphics` loads it
-//! (no fonts) and rasterises it on the sanitiser's large stack at a small ladder size, without
-//! a panic and with a premultiplied raster of that size.
+//! What `media.svgCheck` and the look do with an SVG the pre-pass accepts (6D Task 14):
+//! `fin-graphics` converts it (no fonts) and rasterises it on the conversion's large stack at a
+//! small ladder size, without a panic, with a premultiplied raster of that size and its font
+//! families sorted and distinct.
 #![no_main]
 
 use std::sync::Arc;
@@ -25,11 +26,12 @@ fuzz_target!(|data: &[u8]| {
     let scale = 64.0 / f64::from(facts.size.width.max(facts.size.height));
     let size = fin_graphics::svg::raster_size(facts.size, scale.min(1.0));
     let size = Size::new(size.width.min(64), size.height.min(64));
-    let out = fin_probe::svg::on_convert_stack(|| {
-        let tree = fin_graphics::svg::load(text.as_bytes(), &NoFonts, &[])?;
-        fin_graphics::svg::raster(&tree, size)
+    let out = fin_graphics::svg::on_convert_stack(|| {
+        let c = fin_graphics::svg::convert(text.as_bytes(), &NoFonts, &[])?;
+        assert!(c.fonts.windows(2).all(|w| w[0] < w[1]), "{:?}", c.fonts);
+        fin_graphics::svg::raster(&c.tree, size)
     })
-    .expect("load and raster do not panic");
+    .expect("convert and raster do not panic");
     if let Ok(rgba) = out {
         assert_eq!(rgba.len(), size.width as usize * size.height as usize * 4);
         assert!(rgba.chunks_exact(4).all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]));

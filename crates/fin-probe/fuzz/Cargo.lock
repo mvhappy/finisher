@@ -305,6 +305,7 @@ dependencies = [
  "fin-core",
  "fin-media",
  "fin-text",
+ "imagesize",
  "resvg",
  "serde_json",
  "usvg",
@@ -340,7 +341,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "simplecss",
- "usvg",
  "windows-sys",
  "zip",
 ]

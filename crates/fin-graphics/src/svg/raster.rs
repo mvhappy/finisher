@@ -8,14 +8,25 @@ use fin_media::raster::ladder_size;
 use resvg::tiny_skia;
 use serde_json::json;
 
-/// The widest and tallest SVG raster: 8000 × 8000 is 64 Mpx, 6D Decision 12's image limit.
-pub const MAX_RASTER_SIDE: u32 = 8000;
+/// The widest and tallest SVG raster. `media.svgCheck` rasterises every SVG once at
+/// [`largest_raster`] (this side on both axes) before any look may draw it, so the bound is what
+/// one add costs: 4096 × 4096 (64 MiB of RGBA) covers a full 4K UHD frame, and a heavy benign
+/// file (a blur filter) took 0.29 s and 193 MB there in release (6D Task 14, owner decision
+/// 2026-11-15; at 8000, Decision 12's image limit, it took 1.1 s and 725 MB).
+pub const MAX_RASTER_SIDE: u32 = 4096;
 
 /// The raster size of an SVG of `intrinsic` size drawn at `scale` (the layer's base-box
 /// scale × its transform's scale × `out / timeline`): the ladder's step at or above it
 /// (`fin_media::raster::ladder_size`, Decision 3), each side at most [`MAX_RASTER_SIDE`].
 pub fn raster_size(intrinsic: Size, scale: f64) -> Size {
     ladder_size(intrinsic, scale, MAX_RASTER_SIDE)
+}
+
+/// The largest raster any look can ask for, whatever `intrinsic` is: [`raster_size`] at an
+/// unbounded scale, [`MAX_RASTER_SIDE`] on each axis (the ladder clamps each axis on its own).
+/// `media.svgCheck` draws this one.
+pub fn largest_raster(intrinsic: Size) -> Size {
+    raster_size(intrinsic, f64::INFINITY)
 }
 
 /// `tree` drawn into a `size` raster. `MEDIA_LIMIT {limit: imagePixels}` for an empty size or

@@ -3,7 +3,9 @@
 //! `href` templates, `<use>`, markers), with duplicate ids, `xml:id`s, style-sheet and `style`
 //! edges, nesting and cycles of length 1 to 6. For each, the sanitiser either refuses it or
 //! `fin-graphics` converts and renders it **on a 2 MiB thread** (a debug build: the smallest
-//! stack measured) within a time limit, so an overflow aborts and a hang fails the test.
+//! stack measured) within a time limit, so an overflow aborts and a hang fails the test. (Moved
+//! from fin-workers: only fin-probe's pre-pass and fin-graphics' conversion are under test.)
+#![cfg(not(target_family = "wasm"))]
 
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};

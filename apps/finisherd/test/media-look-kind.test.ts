@@ -113,6 +113,7 @@ describe("the kind", () => {
       files: [
         { name: "in/snapshot.json", mode: "read" },
         { name: "in/manifest.json", mode: "read" },
+        { name: "in/svg-checks.json", mode: "read" },
         { name: "out/", mode: "write" },
       ],
     });

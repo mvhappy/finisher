@@ -1,6 +1,8 @@
-//! The SVG sanitiser (6D Decision 13): one function, `fin_probe::svg::sanitise`, used at add and
-//! again by the worker. What it refuses is `SVG_UNSAFE {reason}`; what does not parse is
-//! `SVG_INVALID {reason}`.
+//! The SVG sanitiser's pre-pass (6D Decision 13): one function, `fin_probe::svg::sanitise`, used
+//! at add and again by the worker. What it refuses is `SVG_UNSAFE {reason}`; what does not parse
+//! is `SVG_INVALID {reason}`. It never converts: the conversion's own refusals (an embedded
+//! image's bytes) and the font families are `fin-graphics`' (`tests/svg_convert.rs`), run only in
+//! `media.svgCheck`'s worker.
 
 use fin_core::CoreError;
 use fin_probe::fixtures::write_png;
@@ -56,7 +58,6 @@ fn plain_svg_is_sanitised_with_its_size() {
     let facts: SvgFacts =
         sanitise(&svg(r##"<rect width="10" height="10" fill="#f00"/>"##)).unwrap();
     assert_eq!((facts.size.width, facts.size.height), (64, 32));
-    assert!(facts.fonts.is_empty());
 }
 
 #[test]
@@ -156,12 +157,6 @@ fn data_png_allowed() {
         let r = unsafe_reason(&svg(&body));
         assert!(r.contains("PNG, JPEG or WebP"), "{mime}: {r}");
     }
-    // A PNG type over bytes that are not a PNG.
-    let body = format!(
-        r#"<image width="4" height="2" href="data:image/png;base64,{}"/>"#,
-        base64(b"not a png at all")
-    );
-    assert!(unsafe_reason(&svg(&body)).contains("PNG, JPEG or WebP"));
     // Over 16 MiB of image data.
     let big = "A".repeat(23 * 1024 * 1024);
     let body = format!(r#"<image width="4" height="2" href="data:image/png;base64,{big}"/>"#);
@@ -216,41 +211,15 @@ fn malformed_invalid() {
 }
 
 #[test]
-fn probe_reports_fonts() {
-    let text = svg(r#"<style>.t { font-family: 'Styled Face', serif }</style>
-           <text font-family="Inter, sans-serif">a</text>
-           <g style="font-family: &quot;Roboto Mono&quot;"><text><tspan>b</tspan></text></g>
-           <text font-family="monospace">c</text>
-           <text>d</text>
-           <text class="t" style="font: italic 12px 'Short Hand'">e</text>"#);
-    let facts = sanitise(&text).unwrap();
-    // Named families as usvg resolves them; a list with no named family reports its generic
-    // one, and text with none at all usvg's default, `serif`. The sheet's `.t` family loses to
-    // the inline `font` shorthand, so it is not used.
-    assert_eq!(
-        facts.fonts,
-        ["Inter", "Roboto Mono", "Short Hand", "monospace", "serif"]
-    );
-    // A text with no family, and no sheet naming one, has usvg's default: `serif`, which
-    // nothing pins.
-    let bare = sanitise(&svg("<text>d</text>")).unwrap();
-    assert_eq!(bare.fonts, ["serif"]);
-    // No text: no fonts, even with a font-family on a shape.
-    let none = sanitise(&svg(r#"<rect font-family="Inter" width="1" height="1"/>"#)).unwrap();
-    assert!(none.fonts.is_empty());
-    // `asset.probe` answers them as `svgFonts`.
+fn probe_reports_no_fonts() {
+    // The in-process probe never converts, so it never knows the families: `finisherd` fills
+    // `svgFonts` from `media.svgCheck`'s answer.
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("t.svg");
-    std::fs::write(&path, &text).unwrap();
-    let p = probe(&path).unwrap();
-    assert_eq!(p.svg_fonts, facts.fonts);
-    let v = serde_json::to_value(&p).unwrap();
-    assert_eq!(v["svgFonts"][0], "Inter");
-    // Absent when there is no text.
-    let path = dir.path().join("r.svg");
-    std::fs::write(&path, svg("<rect width=\"1\" height=\"1\"/>")).unwrap();
+    std::fs::write(&path, svg(r#"<text font-family="Inter">a</text>"#)).unwrap();
     let v = serde_json::to_value(probe(&path).unwrap()).unwrap();
-    assert!(v.get("svgFonts").is_none());
+    assert!(v.get("svgFonts").is_none(), "{v}");
+    assert_eq!(v["kind"], "svg");
 }
 
 #[test]
@@ -348,37 +317,4 @@ fn url_references_match_in_any_case() {
         r##"<defs><pattern id="a" width="2" height="2"><rect width="1" height="1" fill="URL(#b)"/></pattern><pattern id="b" width="2" height="2"><rect width="1" height="1" fill="Url(#a)"/></pattern></defs><rect width="4" height="4" fill="url(#a)"/>"##,
     ));
     assert!(r.contains("cycle"), "{r}");
-}
-
-/// The families are the ones usvg asks for (6D Task 14 review S2): after `<use>`, inheritance,
-/// style sheets and `inherit`.
-#[test]
-fn fonts_are_what_usvg_resolves() {
-    let fonts = |body: &str| sanitise(&svg(body)).unwrap().fonts;
-    // A `<use>` clone inherits the family where it is used.
-    assert_eq!(
-        fonts(
-            r##"<defs><text id="t">hi</text></defs><g font-family="Evil Font"><use href="#t"/></g>"##
-        ),
-        ["Evil Font"]
-    );
-    // A sheet naming a family for shapes does not hide default-family text.
-    assert_eq!(
-        fonts(
-            r#"<style>rect { font-family: Pinned }</style><rect width="1" height="1"/><text>hi</text>"#
-        ),
-        ["serif"]
-    );
-    // A sheet rule that does apply to the text is its family.
-    assert_eq!(
-        fonts(r#"<style>.t { font-family: 'Sheet Face', serif }</style><text class="t">hi</text>"#),
-        ["Sheet Face"]
-    );
-    // `inherit` takes the parent's family.
-    assert_eq!(
-        fonts(r#"<g font-family="Parent"><text font-family="inherit">hi</text></g>"#),
-        ["Parent"]
-    );
-    // Text in `<defs>` that nothing uses is not drawn, so names nothing.
-    assert!(fonts(r#"<defs><text id="t" font-family="Unused">hi</text></defs>"#).is_empty());
 }

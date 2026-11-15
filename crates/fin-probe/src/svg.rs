@@ -1,12 +1,13 @@
-//! SVG: the root `<svg>`'s `width`, `height` and `viewBox`, in px, then the sanitiser
-//! ([`sanitise`], 6D Decision 13: `svg_sanitise.rs`), which refuses what a file may not hold and
-//! reports the font families its text uses. Nothing here renders or follows references. A
+//! SVG: the root `<svg>`'s `width`, `height` and `viewBox`, in px, then the sanitiser's pre-pass
+//! ([`sanitise`], 6D Decision 13: `svg_sanitise.rs`), which refuses what a file may not hold.
+//! Nothing here converts, renders or follows references: `finisherd` sends an SVG that passes to
+//! `media.svgCheck`, the throwaway worker that converts it and reports its font families. A
 //! DOCTYPE is accepted, but an `<!ENTITY` declaration is refused before parsing: entity
 //! expansion is the "billion laughs" bomb (a few hundred KB expanding to gigabytes), and SVGs
 //! do not need entities.
 //!
 //! What is not an SVG at all (not XML, another root, no size in px) is `UNSUPPORTED_CONTAINER`,
-//! as before 6D; an SVG the sanitiser refuses is `SVG_UNSAFE`, one usvg cannot convert
+//! as before 6D; an SVG the pre-pass refuses is `SVG_UNSAFE`, one that does not parse
 //! `SVG_INVALID`, each with `details.reason` and `details.path`.
 
 use std::path::Path;
@@ -18,8 +19,7 @@ use crate::{MAX_DIMENSION, Probe, absolute, unsupported};
 
 pub use crate::svg_graph::{MAX_STYLE_MATCHES, MAX_TEXT_CHARS};
 pub use crate::svg_sanitise::{
-    CONVERT_STACK, DEFAULT_FAMILY, MAX_DEPTH, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, MAX_NESTING,
-    NODES_LIMIT, REFERENCE_COST, SvgFacts, is_generic_family, on_convert_stack, sanitise,
+    MAX_DEPTH, MAX_IMAGE_BYTES, MAX_NESTING, NODES_LIMIT, REFERENCE_COST, SvgFacts, sanitise,
     xml_options,
 };
 
@@ -128,9 +128,9 @@ pub(crate) fn probe(text: &str, path: &Path) -> Result<Probe, CoreError> {
         e.details["path"] = json!(absolute(path).to_string_lossy());
         e
     })?;
+    debug_assert_eq!((facts.size.width, facts.size.height), (width, height));
     Ok(Probe {
         image: Some(ImageInfo { width, height }),
-        svg_fonts: facts.fonts,
         ..Probe::of(AssetKind::Svg)
     })
 }

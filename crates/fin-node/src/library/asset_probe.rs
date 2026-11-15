@@ -11,7 +11,7 @@
 use std::path::PathBuf;
 
 use fin_core::CoreError;
-use fin_library::{Expect, FileRef, RawRel, probe_asset};
+use fin_library::{Expect, FileRef, RawRel, probe_asset_svg};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
@@ -23,6 +23,7 @@ pub struct LibraryProbeFileTask {
     expect_json: String,
     hydrate: bool,
     display: PathBuf,
+    stage: Option<PathBuf>,
 }
 
 fn bad(what: &str, e: &serde_json::Error) -> CoreError {
@@ -51,7 +52,13 @@ impl Task for LibraryProbeFileTask {
                     hydrate: self.hydrate,
                     display: &self.display,
                 };
-                encode(&probe_asset(&file).map_err(reject)?)
+                let mut kept = None;
+                let stage = self.stage.as_deref();
+                let probed = probe_asset_svg(&file, stage.map(|_| &mut kept)).map_err(reject)?;
+                if let (Some(stage), Some(bytes)) = (stage, kept) {
+                    crate::svg_stage::write(stage, &bytes).map_err(reject)?;
+                }
+                encode(&probed)
             },
             || {},
         )
@@ -63,7 +70,8 @@ impl Task for LibraryProbeFileTask {
 }
 
 /// Probes the catalogued file at `rel` (a `RawRel` JSON) below `root`, opened with `expect`
-/// (an `Expect` JSON) and `hydrate`; `display` names the file in errors only.
+/// (an `Expect` JSON) and `hydrate`; `display` names the file in errors only. `stage` as
+/// `probe`'s (an accepted SVG's bytes for `media.svgCheck`).
 #[napi(catch_unwind)]
 pub fn library_probe_file(
     root: String,
@@ -71,6 +79,7 @@ pub fn library_probe_file(
     expect_json: String,
     hydrate: bool,
     display: String,
+    stage: Option<String>,
 ) -> AsyncTask<LibraryProbeFileTask> {
     AsyncTask::new(LibraryProbeFileTask {
         root: root.into(),
@@ -78,5 +87,6 @@ pub fn library_probe_file(
         expect_json,
         hydrate,
         display: display.into(),
+        stage: stage.map(PathBuf::from),
     })
 }

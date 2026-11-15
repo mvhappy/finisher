@@ -8,7 +8,8 @@ pub(super) const MEDIA_VALIDATION_CODES: &[&str] = &[
     "UNSUPPORTED_TRANSFORM",
     "MEDIA_CORRUPT",
     "MEDIA_LIMIT",
-    // An SVG the sanitiser refuses or usvg cannot read (6D Decision 13), at `asset.probe`.
+    // An SVG the sanitiser refuses, or whose `media.svgCheck` crashed, hung or ran out of
+    // memory (6D Decision 13), at `asset.probe`.
     "SVG_UNSAFE",
     "SVG_INVALID",
     // An asset's content changed between a request and the job that serves it (6B-1 Task 11:
@@ -42,4 +43,7 @@ pub(super) const MEDIA_UNAVAILABLE_CODES: &[&str] = &[
     // size against its ring header or cap, a truncation while read; sub-project 6 spec §17):
     // the job failed, not the request.
     "SHM_REFUSED",
+    // An SVG's `media.svgCheck` could not run (6D Task 14: no media worker, the queue full,
+    // cancelled, a staging failure), at `asset.probe`: `details.reason`; retry later.
+    "SVG_UNCHECKED",
 ];

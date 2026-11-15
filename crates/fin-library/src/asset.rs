@@ -45,15 +45,27 @@ pub fn refusal(e: &OpenError) -> Option<CoreError> {
 
 /// The probe of `file`, opened only through [`FileRef::open`] (`open_for_read`).
 pub fn probe_asset(file: &FileRef<'_>) -> Result<Probe, CoreError> {
+    probe_asset_svg(file, None)
+}
+
+/// [`probe_asset`] that keeps an SVG's bytes in `keep` (`fin_probe::probe_with_svg`).
+pub fn probe_asset_svg(
+    file: &FileRef<'_>,
+    keep: Option<&mut Option<Vec<u8>>>,
+) -> Result<Probe, CoreError> {
     let refused: Cell<Option<CoreError>> = Cell::new(None);
-    let probed = fin_probe::probe_with(file.display, |_| match file.open() {
-        Ok(f) => Ok(f),
-        Err(OpenError::Io(e)) => Err(e),
-        Err(other) => {
-            refused.set(refusal(&other));
-            Err(io::Error::other("the opener refused the file"))
-        }
-    });
+    let probed = fin_probe::probe_with_svg(
+        file.display,
+        |_| match file.open() {
+            Ok(f) => Ok(f),
+            Err(OpenError::Io(e)) => Err(e),
+            Err(other) => {
+                refused.set(refusal(&other));
+                Err(io::Error::other("the opener refused the file"))
+            }
+        },
+        keep,
+    );
     match refused.take() {
         Some(e) => Err(e),
         None => probed,

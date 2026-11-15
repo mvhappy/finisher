@@ -1303,8 +1303,10 @@ dependencies = [
  "blake3",
  "fin-core",
  "fin-media",
+ "fin-probe",
  "fin-testfonts",
  "fin-text",
+ "imagesize",
  "resvg",
  "serde_json",
  "sha2 0.11.1",
@@ -1514,7 +1516,6 @@ dependencies = [
  "sha2 0.11.1",
  "simplecss",
  "tempfile",
- "usvg",
  "windows-sys 0.61.2",
  "zip",
 ]

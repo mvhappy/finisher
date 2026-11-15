@@ -1,7 +1,9 @@
-//! SVG image layers in `media.look` (6D Task 14): the worker sanitises the file again,
+//! SVG image layers in `media.look` (6D Task 14): an SVG is drawn only with a passing
+//! `media.svgCheck` of its bytes in `in/svg-checks.json`; the worker sanitises the file again,
 //! rasterises it at the ladder size of its effective scale, and hands the raster to the
 //! compositor; the frame is within T1 of the CPU reference over the same raster. A file the
-//! sanitiser refuses is the layer's skip, never drawn.
+//! sanitiser refuses is the layer's skip, never drawn, and so is one with no passing check
+//! (`LAYER_UNAVAILABLE {reason: svgUnchecked}`).
 // Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
@@ -18,7 +20,7 @@ use fin_jobs::HostMsg;
 use fin_media::Size;
 use fin_media::jobs::{
     JobSnapshot, LookParams, LookResult, MANIFEST_VERSION, ManifestAsset, ManifestFonts,
-    OriginalFile, PlanSample, RenderManifest,
+    OriginalFile, PlanSample, RenderManifest, SVG_CHECKS_VERSION, SvgChecked, SvgChecks,
 };
 use media_support::{OUT, gpu_or_skip, plan_hash, read_png, worker_env};
 use serde_json::Value;
@@ -137,7 +139,29 @@ impl Svg {
             serde_json::to_vec(&manifest).unwrap(),
         )
         .unwrap();
+        self.checked(&job, Some(&std::fs::read(self.path()).unwrap()));
         job
+    }
+
+    /// Writes the job's `in/svg-checks.json`: a passing check of `bytes` (the file's, unless a
+    /// test names others), or none.
+    fn checked(&self, job: &Job, bytes: Option<&[u8]>) {
+        let checks = SvgChecks {
+            version: SVG_CHECKS_VERSION,
+            checks: bytes
+                .map(|b| SvgChecked {
+                    fingerprint: "fp-svg".into(),
+                    blake3: blake3::hash(b).to_hex().to_string(),
+                    raster: fin_graphics::svg::largest_raster(Size::new(64, 32)),
+                })
+                .into_iter()
+                .collect(),
+        };
+        std::fs::write(
+            job.path("in/svg-checks.json"),
+            serde_json::to_vec(&checks).unwrap(),
+        )
+        .unwrap();
     }
 
     fn params(&self) -> LookParams {
@@ -165,7 +189,12 @@ fn look(job: &Job, params: &LookParams) -> (LookResult, Vec<u8>) {
     let start = job.start(
         "media.look",
         serde_json::to_value(params).unwrap(),
-        &["in/snapshot.json", "in/manifest.json", "out/"],
+        &[
+            "in/snapshot.json",
+            "in/manifest.json",
+            "in/svg-checks.json",
+            "out/",
+        ],
     );
     p.send(&HostMsg::Start(start));
     let run = p.drive(no_calls);
@@ -229,6 +258,30 @@ fn unsafe_svg_is_the_layers_skip() {
     let skip = serde_json::to_value(&res.skipped).unwrap();
     assert_eq!(skip[0]["code"], "SVG_UNSAFE", "{skip}");
     assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[..3] == [0, 0, 0]));
+}
+
+/// An SVG with no passing check is never converted at look: skipped `svgUnchecked`
+/// (retryable), whether the list does not name it or names other bytes.
+#[test]
+fn unchecked_svg_is_skipped_at_look() {
+    if !gpu_or_skip("unchecked_svg_is_skipped_at_look") {
+        return;
+    }
+    let fx = Svg::new(LOGO);
+    for (bytes, why) in [
+        (None, "noVerdict"),
+        (Some(&b"other bytes"[..]), "otherBytes"),
+    ] {
+        let job = fx.job();
+        fx.checked(&job, bytes);
+        let (res, rgba) = look(&job, &fx.params());
+        let skip = serde_json::to_value(&res.skipped).unwrap();
+        assert_eq!(skip[0]["code"], "LAYER_UNAVAILABLE", "{skip}");
+        assert_eq!(skip[0]["details"]["reason"], "svgUnchecked", "{skip}");
+        assert_eq!(skip[0]["details"]["why"], why, "{skip}");
+        assert_eq!(skip[0]["details"]["retryable"], true, "{skip}");
+        assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[..3] == [0, 0, 0]));
+    }
 }
 
 struct NoFonts;

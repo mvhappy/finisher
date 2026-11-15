@@ -1,31 +1,37 @@
-//! The SVG sanitiser (6D Decision 13; spec §11.2): **one function**, [`sanitise`], run at
-//! `asset.add` (through the probe, in-process in `fin-node`) and again by the worker before it
-//! rasterises, since a file can change after add. The asset file is never changed.
+//! The SVG sanitiser's pre-pass (6D Decision 13; spec §11.2): **one function**, [`sanitise`],
+//! run at `asset.probe` (in-process in `fin-node`) and again by the worker, in `media.svgCheck`
+//! and before every look's raster, since a file can change after add. The asset file is never
+//! changed. It never converts: **usvg's conversion and the font-family scan run only in the
+//! cold, single-use `media.svgCheck` worker** (owner decision 2026-11-15), the safety boundary;
+//! this pre-pass is defence in depth, cheap and iterative, and refuses as `SVG_UNSAFE {reason}`:
+//! 1. an `<!ENTITY` declaration (before parsing);
+//! 2. more than [`NODES_LIMIT`] nodes (element, text and attribute);
+//! 3. elements nesting deeper than [`MAX_DEPTH`];
+//! 4. `<script>`, `<handler>` and `<foreignObject>` in any namespace and case;
+//! 5. an `on*` event attribute;
+//! 6. an `href` that is neither a local `#id` nor (on `<image>` and `<feImage>`) a `data:` PNG,
+//!    JPEG or WebP of at most [`MAX_IMAGE_BYTES`] decoded;
+//! 7. a `url(…)` (in any attribute or style sheet) that is not a local `#id`;
+//! 8. external CSS: `@import`, or an `xml-stylesheet` instruction;
+//! 9. a style-sheet selector with more than `MAX_SELECTOR_COMBINATORS` (16) combinators
+//!    (`svg_css.rs`);
+//! 10. style sheets costing more than `MAX_STYLE_MATCHES` (50,000,000) selector-matching steps:
+//!     rules × elements first, then simplecss's worst case per rule and element, both before
+//!     any selector is matched, then over the `<use>`-expanded tree;
+//! 11. a reference cycle, through children, `href`, `url(#…)` (attributes, `style`, matched
+//!     rules) and paint inherited from an ancestor of a referenced element (`svg_graph.rs`);
+//! 12. references expanding the document past [`NODES_LIMIT`] elements;
+//! 13. elements and references nesting deeper than [`MAX_NESTING`] (320), an element counting 1
+//!     and a reference [`REFERENCE_COST`] (4), a paint counted from the depth it is used at;
+//! 14. text laying out more than `MAX_TEXT_CHARS` (40,000) weighted characters: a character
+//!     counts 1, each element in a text `TEXT_SPAN_WEIGHT` (1) more and each absolutely
+//!     positioned character `POSITIONED_CHAR_WEIGHT` (1) more; a `tref` counts all the text
+//!     of its target, a `<use>` or reference of a text counts it again (`svg_text.rs`);
+//! 15. text taking more than `MAX_TEXT_SHAPING` (15,000,000) shaping steps
+//!     (`Σ chunks chars × (spans + chars / 256)`);
+//! 16. `tref` lookups visiting more than `MAX_TREF_SCAN` (20,000,000) nodes (`tref`s × nodes).
 //!
-//! Two passes over one `roxmltree` parse:
-//! 1. **A pre-pass** that refuses, as `SVG_UNSAFE {reason}`: `<!ENTITY` (before parsing),
-//!    more than [`NODES_LIMIT`] nodes or nesting deeper than [`MAX_DEPTH`], `<script>`,
-//!    `<handler>` and `<foreignObject>` in any namespace, `on*` event attributes, any `href` that
-//!    is neither a local `#id` nor (on `<image>` and `<feImage>`) a `data:` PNG, JPEG or WebP of
-//!    at most [`MAX_IMAGE_BYTES`], any `url(…)` that is not local, `@import` and the
-//!    `xml-stylesheet` instruction (external CSS), and references (`<use>`, `url(#…)`, `href`)
-//!    that cycle, expand the document past [`NODES_LIMIT`] (a "billion laughs" without
-//!    entities) or nest past [`MAX_NESTING`] (usvg converts and resvg renders recursively).
-//! 2. **A `usvg` conversion**, on a thread of [`CONVERT_STACK`], with a resolver that refuses every external reference again and
-//!    takes `data:` images only when their bytes are a PNG, JPEG or WebP of at most
-//!    [`MAX_IMAGE_PIXELS`] (6D Decision 12's limit). What usvg cannot convert, or what is not
-//!    an SVG with a size in px, is `SVG_INVALID {reason}`.
-//!
-//! The answer is the root's size and the font families usvg asks for when it lays the text out
-//! (`svgFonts`, recorded by its font resolver, which selects nothing): the probe reports them and `asset.probe` with a project refuses an SVG whose families are not all
-//! pinned (`FONT_UNPINNED`); the worker draws text with pinned faces only.
-//!
-//! usvg is built with its `text` feature (no system fonts: the database is empty) so the
-//! families come from its own resolution, after `<use>`, inheritance, style sheets and
-//! `inherit`; text in `fin-node` is never shaped, since no face is ever selected.
-
-use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex, PoisonError};
+//! What does not parse, or is not an SVG with a size in px, is `SVG_INVALID {reason}`.
 
 use fin_core::CoreError;
 use fin_media::Size;
@@ -38,31 +44,12 @@ pub const NODES_LIMIT: u32 = 1_000_000;
 pub const MAX_DEPTH: usize = 256;
 /// The largest embedded (`data:`) image, decoded.
 pub const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
-/// The most pixels an embedded image may have (6D Decision 12's `ImageLimits::max_pixels`).
-pub const MAX_IMAGE_PIXELS: u64 = 64_000_000;
-/// The family usvg gives text that names none (its `Options::font_family`; generic, so nothing
-/// pins it). `fin-graphics` sets the same.
-pub const DEFAULT_FAMILY: &str = "serif";
-
-const GENERIC: [&str; 5] = ["serif", "sans-serif", "monospace", "cursive", "fantasy"];
-/// The stack of the thread usvg converts on: recursion within [`MAX_NESTING`] needs under
-/// 2 MiB in a debug build (measured, 6D Task 14 review B1), but the calling thread's stack is
-/// not ours to know (1 MiB on a Windows main thread), so the conversion never runs on it.
-pub const CONVERT_STACK: usize = 16 * 1024 * 1024;
 
 /// What a sanitised SVG is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SvgFacts {
     /// The root's size in px (as the probe's `image`).
     pub size: Size,
-    /// The font families its text names, sorted, as written (as usvg resolved them: [`sanitise`]); empty
-    /// when it has no text.
-    pub fonts: Vec<String>,
-}
-
-/// Whether `family` is a CSS generic family (never pinned).
-pub fn is_generic_family(family: &str) -> bool {
-    GENERIC.iter().any(|g| g.eq_ignore_ascii_case(family))
 }
 
 /// The parse options of every SVG parse: DTDs allowed (entities are refused before parsing),
@@ -100,8 +87,9 @@ fn invalid_svg(reason: &str) -> CoreError {
     )
 }
 
-/// Sanitises `text` (6D Decision 13): `SVG_UNSAFE {reason}` for what it refuses, `SVG_INVALID
-/// {reason}` for what does not parse or convert. A leading byte-order mark is ignored.
+/// The pre-pass over `text` (6D Decision 13): `SVG_UNSAFE {reason}` for what it refuses,
+/// `SVG_INVALID {reason}` for what does not parse. A leading byte-order mark is ignored. It never
+/// converts the document (`media.svgCheck` does, in its own process).
 pub fn sanitise(text: &str) -> Result<SvgFacts, CoreError> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     if text.contains("<!ENTITY") {
@@ -118,10 +106,8 @@ pub fn sanitise(text: &str) -> Result<SvgFacts, CoreError> {
         crate::svg::root_size(doc.root_element()).map_err(|why| invalid_svg(&why))?;
     prepass(&doc).map_err(|why| unsafe_svg(&why))?;
     crate::svg_graph::check(&doc).map_err(|why| unsafe_svg(&why))?;
-    let fonts = convert(&doc)?;
     Ok(SvgFacts {
         size: Size::new(width, height),
-        fonts,
     })
 }
 
@@ -254,142 +240,3 @@ pub(crate) fn local_urls(value: &str) -> Vec<&str> {
 pub const MAX_NESTING: u64 = 320;
 /// What one reference hop counts towards [`MAX_NESTING`].
 pub const REFERENCE_COST: u64 = 4;
-
-/// `f` on a thread of [`CONVERT_STACK`]: `None` when it panicked (or no thread could start).
-#[cfg(not(target_family = "wasm"))]
-pub fn on_convert_stack<T: Send>(f: impl FnOnce() -> T + Send) -> Option<T> {
-    std::thread::scope(|s| {
-        std::thread::Builder::new()
-            .name("svg-convert".into())
-            .stack_size(CONVERT_STACK)
-            .spawn_scoped(s, f)
-            .ok()?
-            .join()
-            .ok()
-    })
-}
-
-/// Where threads do not exist (`wasm`), `f` runs inline; a panic is still `None`.
-#[cfg(target_family = "wasm")]
-pub fn on_convert_stack<T: Send>(f: impl FnOnce() -> T + Send) -> Option<T> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok()
-}
-
-/// The families of one text span as usvg resolved them (after `<use>`, inheritance, style
-/// sheets and `inherit`): its named families, or (none named) its generic ones.
-fn span_families(font: &usvg::Font) -> Vec<String> {
-    let name = |f: &usvg::FontFamily| match f {
-        usvg::FontFamily::Named(s) => s.trim().to_string(),
-        generic => generic.to_string(),
-    };
-    let all: Vec<String> = font
-        .families()
-        .iter()
-        .map(name)
-        .filter(|s| !s.is_empty())
-        .collect();
-    let named: Vec<String> = all
-        .iter()
-        .filter(|f| !is_generic_family(f))
-        .cloned()
-        .collect();
-    if named.is_empty() { all } else { named }
-}
-
-/// The usvg conversion, on its own stack, refusing every external reference and every embedded
-/// image that is not a PNG, JPEG or WebP within the limits. Answers the font families usvg asks
-/// for: its font resolver records each span's families and selects nothing (no fonts are loaded
-/// here), so the list is exactly what text that is drawn uses.
-fn convert(doc: &roxmltree::Document) -> Result<Vec<String>, CoreError> {
-    on_convert_stack(|| {
-        let refused: Arc<Mutex<Option<String>>> = Arc::default();
-        let asked: Arc<Mutex<BTreeSet<String>>> = Arc::default();
-        let record = asked.clone();
-        let opts = usvg::Options {
-            font_family: DEFAULT_FAMILY.into(),
-            image_href_resolver: refusing_resolver(refused.clone()),
-            font_resolver: usvg::FontResolver {
-                select_font: Box::new(move |font, _| {
-                    record
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .extend(span_families(font));
-                    None
-                }),
-                select_fallback: Box::new(|_, _, _| None),
-            },
-            ..usvg::Options::default()
-        };
-        let converted = usvg::Tree::from_xmltree(doc, &opts);
-        if let Some(why) = refused
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
-        {
-            return Err(unsafe_svg(&why));
-        }
-        converted.map_err(|e| invalid_svg(&e.to_string()))?;
-        let fonts = std::mem::take(&mut *asked.lock().unwrap_or_else(PoisonError::into_inner));
-        Ok(fonts.into_iter().collect())
-    })
-    .unwrap_or_else(|| Err(invalid_svg("the SVG could not be converted (usvg failed)")))
-}
-
-/// What an embedded image's bytes are, when they are a PNG, JPEG or WebP within the limits;
-/// else why not.
-fn embedded_image(mime: &str, data: Arc<Vec<u8>>) -> Result<usvg::ImageKind, String> {
-    if !allowed_mime(&mime.to_ascii_lowercase()) {
-        return Err(format!(
-            "an embedded image must be PNG, JPEG or WebP (it is {mime:?})"
-        ));
-    }
-    if data.len() > MAX_IMAGE_BYTES {
-        return Err("an embedded image is over 16 MiB".into());
-    }
-    let at = |i: usize, magic: &[u8]| data.get(i..i + magic.len()) == Some(magic);
-    let kind = if at(0, b"\x89PNG\r\n\x1a\n") {
-        usvg::ImageKind::PNG(data.clone())
-    } else if at(0, &[0xFF, 0xD8, 0xFF]) {
-        usvg::ImageKind::JPEG(data.clone())
-    } else if at(0, b"RIFF") && at(8, b"WEBP") {
-        usvg::ImageKind::WEBP(data.clone())
-    } else {
-        return Err("an embedded image must be PNG, JPEG or WebP (its bytes are not)".into());
-    };
-    let size = imagesize::blob_size(&data)
-        .map_err(|_| "an embedded image's header cannot be read".to_string())?;
-    let pixels = (size.width as u64).saturating_mul(size.height as u64);
-    if pixels == 0 || pixels > MAX_IMAGE_PIXELS {
-        return Err(format!(
-            "an embedded image is {}×{} px; at most {MAX_IMAGE_PIXELS} pixels",
-            size.width, size.height
-        ));
-    }
-    Ok(kind)
-}
-
-/// usvg's `<image>` resolver for every SVG Finisher reads: `data:` images through
-/// [`embedded_image`], nothing else; the first refusal is kept in `refused`.
-fn refusing_resolver(refused: Arc<Mutex<Option<String>>>) -> usvg::ImageHrefResolver<'static> {
-    let keep = |refused: &Mutex<Option<String>>, why: String| {
-        refused
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get_or_insert(why);
-    };
-    let on_string = refused.clone();
-    usvg::ImageHrefResolver {
-        resolve_data: Box::new(move |mime, data, _| match embedded_image(mime, data) {
-            Ok(kind) => Some(kind),
-            Err(why) => {
-                keep(&refused, why);
-                None
-            }
-        }),
-        resolve_string: Box::new(move |href, _| {
-            let shown: String = href.chars().take(80).collect();
-            keep(&on_string, format!("an external href ({shown})"));
-            None
-        }),
-    }
-}

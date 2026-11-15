@@ -1,24 +1,35 @@
-//! SVG image layers' rasters for `media.look` (6D Decision 13, Task 14). The manifest's file is
-//! opened by the no-follow opener (checked against its recorded size and mtime: a changed file
-//! is `ORIGINALS_MISSING {reason: changed}`), **sanitised again** by the one sanitiser
-//! (`fin_probe::svg::sanitise`, also run at add: defence in depth), loaded by
+//! SVG image layers' rasters for `media.look` (6D Decision 13, Task 14). **A look draws an SVG
+//! only with a passing `media.svgCheck` of the same bytes** (owner decision 2026-11-15): the host
+//! lists the passing checks of the manifest's SVG assets in `in/svg-checks.json`
+//! (`fin_media::jobs::SvgChecks`), and an asset whose fingerprint is not listed, or whose bytes'
+//! BLAKE3 is not the checked one, is skipped `LAYER_UNAVAILABLE {reason: svgUnchecked}`
+//! (retryable: the host starts the check). The check ran [`draw`], the same function, on the
+//! same bytes with the same faces (none yet, see Fonts) at the largest raster any look can ask
+//! for, in a single-use worker that exited; usvg and resvg are deterministic over their inputs,
+//! so this conversion recurses no deeper, and allocates no more than that one did, and a raster
+//! here is never larger on either axis than the checked one (it is clamped to it).
+//!
+//! The manifest's file is opened by the no-follow opener (checked against its recorded size and
+//! mtime: a changed file is `ORIGINALS_MISSING {reason: changed}`), **sanitised again** by the
+//! one pre-pass (`fin_probe::svg::sanitise`: defence in depth), converted by
 //! `fin-graphics::svg` with the project's pinned faces only, and rasterised at the ladder size
 //! of its effective scale (`fit` base box × transform scale × `out / timeline`; Decision 3).
-//! Rasters are cached by (fingerprint, raster size) in [`State`]; the parsed tree is not
+//! Rasters are cached by (checked BLAKE3, raster size) in [`State`]; the parsed tree is not
 //! (Decision 14: parsing is cheap, the raster is what is kept).
 //!
 //! **Fonts.** The picture provider's frame context does not yet carry the project's pins or
-//! the worker font cache's bytes, so text is loaded against an empty pin set: an SVG's text
-//! draws nothing here (never a system or fallback face), and its `FONT_UNPINNED` part skip
-//! needs a channel the provider does not have yet. Both are wiring in the shared
-//! `pictures.rs`/`look.rs` that Task 14 left out of its scope.
+//! the worker font cache's bytes, so text is converted against an empty pin set, here and in
+//! the check: an SVG's text draws nothing (never a system or fallback face), and its
+//! `FONT_UNPINNED` part skip needs a channel the provider does not have yet. When the look gains
+//! pinned faces the check must convert with the same faces (and its verdict key name them),
+//! or the argument above no longer holds.
 
 use std::io::Read;
 use std::sync::Arc;
 
 use fin_compositor::{LayerIssue, Picture, RgbaColour, RgbaPicture, base_box};
-use fin_core::CoreError;
 use fin_core::eval::Layer;
+use fin_core::{CoreError, FontPin};
 use fin_media::Size;
 use fin_media::jobs::ManifestAsset;
 use fin_text::FontBytes;
@@ -30,19 +41,21 @@ use super::pictures::Ctx;
 /// The most raster bytes kept (least recently used out first; the newest always stays).
 const CACHE_BYTES: usize = 256 * 1024 * 1024;
 /// The largest SVG file read (as the probe's whole-file limit).
-const READ_LIMIT: u64 = 256 * 1024 * 1024;
-/// Intrinsic sizes kept, by fingerprint.
+pub(super) const READ_LIMIT: u64 = 256 * 1024 * 1024;
+/// Intrinsic sizes kept, by the checked bytes' BLAKE3.
 const SIZES_KEPT: usize = 256;
 
 /// One cached raster.
 struct Raster {
-    fingerprint: String,
+    /// The checked bytes' BLAKE3.
+    blake3: String,
     size: Size,
     rgba: Vec<u8>,
 }
 
-/// What this source keeps between frames and jobs: each SVG's intrinsic size by fingerprint
-/// (so the raster size is known before any parse) and its rasters, most recently used first.
+/// What this source keeps between frames and jobs: each SVG's intrinsic size by its checked
+/// bytes' BLAKE3 (so the raster size is known before any parse) and its rasters, most recently
+/// used first.
 #[derive(Default)]
 pub(crate) struct State {
     intrinsic: Vec<(String, Size)>,
@@ -50,7 +63,7 @@ pub(crate) struct State {
 }
 
 /// No font bytes: what the frame context gives until it carries the pinned faces.
-struct NoFonts;
+pub(super) struct NoFonts;
 
 impl FontBytes for NoFonts {
     fn get(&self, _: &str) -> Option<Arc<[u8]>> {
@@ -86,13 +99,48 @@ fn read(asset: &ManifestAsset, ctx: &Ctx<'_>) -> Result<Vec<u8>, LayerIssue> {
     Ok(bytes)
 }
 
-/// The sanitiser's facts of `bytes` (`SVG_UNSAFE`, `SVG_INVALID`).
-fn sanitise(bytes: &[u8]) -> Result<fin_probe::svg::SvgFacts, LayerIssue> {
-    let text = std::str::from_utf8(bytes).map_err(|_| LayerIssue {
-        code: "SVG_INVALID".into(),
-        details: json!({ "reason": "the SVG is not UTF-8" }),
+/// The pre-pass's facts of `bytes` (`SVG_UNSAFE`, `SVG_INVALID`).
+pub(super) fn sanitise(bytes: &[u8]) -> Result<fin_probe::svg::SvgFacts, CoreError> {
+    let text = std::str::from_utf8(bytes).map_err(|_| {
+        CoreError::new(
+            "SVG_INVALID",
+            "the SVG cannot be read: the SVG is not UTF-8",
+        )
+        .with_details(json!({ "reason": "the SVG is not UTF-8" }))
     })?;
-    fin_probe::svg::sanitise(text).map_err(issue)
+    fin_probe::svg::sanitise(text)
+}
+
+/// **The one conversion and raster** of an SVG the pre-pass accepted, used by `media.svgCheck`
+/// and by the look: `fin_graphics::svg::convert` with `pins`' faces, then `raster` at `size`,
+/// both on the conversion's 16 MiB thread (usvg converts and resvg renders recursively). Answers
+/// the raster and the font families usvg asked for. A panic is `SVG_INVALID`.
+pub(super) fn draw(
+    bytes: &[u8],
+    size: Size,
+    fonts: &dyn FontBytes,
+    pins: &[FontPin],
+) -> Result<(Vec<u8>, Vec<String>), CoreError> {
+    fin_graphics::svg::on_convert_stack(|| {
+        let c = fin_graphics::svg::convert(bytes, fonts, pins)?;
+        let rgba = fin_graphics::svg::raster(&c.tree, size)?;
+        Ok((rgba, c.fonts))
+    })
+    .unwrap_or_else(|| {
+        let reason = "the SVG could not be converted (usvg or resvg failed)";
+        Err(
+            CoreError::new("SVG_INVALID", format!("the SVG cannot be read: {reason}"))
+                .with_details(json!({ "reason": reason })),
+        )
+    })
+}
+
+/// `LAYER_UNAVAILABLE {reason: svgUnchecked}`: no passing `media.svgCheck` of these bytes.
+fn unchecked(asset: &str, why: &str) -> LayerIssue {
+    LayerIssue {
+        code: "LAYER_UNAVAILABLE".into(),
+        details: json!({ "reason": "svgUnchecked", "asset": asset, "why": why, "retryable": true }),
+    }
 }
 
 /// The scale an SVG of `intrinsic` size is drawn at in the output: its base box over its
@@ -119,26 +167,41 @@ pub(super) fn picture<'a>(
         .asset(&src.asset)
         .ok_or_else(|| missing(&src.asset, "notInManifest", None))?;
     let fp = asset.fingerprint.as_str();
+    let check = ctx
+        .svg_checks
+        .of(fp)
+        .ok_or_else(|| unchecked(&src.asset, "noVerdict"))?;
     // The intrinsic size: kept, else from this read's sanitiser run.
     let mut read_now = None;
-    let intrinsic = match s.intrinsic.iter().find(|(f, _)| f == fp) {
+    // Both caches are keyed by the checked bytes' BLAKE3, so whatever they hold was drawn from
+    // the bytes this job's check names.
+    let key = check.blake3.as_str();
+    let intrinsic = match s.intrinsic.iter().find(|(k, _)| k == key) {
         Some(&(_, size)) => size,
         None => {
             let bytes = read(asset, ctx)?;
-            let size = sanitise(&bytes)?.size;
+            if blake3::hash(&bytes).to_hex().as_str() != check.blake3 {
+                return Err(unchecked(&src.asset, "otherBytes"));
+            }
+            let size = sanitise(&bytes).map_err(issue)?.size;
             if s.intrinsic.len() == SIZES_KEPT {
                 s.intrinsic.remove(0);
             }
-            s.intrinsic.push((fp.to_string(), size));
+            s.intrinsic.push((key.to_string(), size));
             read_now = Some(bytes);
             size
         }
     };
+    // Never larger than the checked raster on either axis.
     let size = fin_graphics::svg::raster_size(intrinsic, effective_scale(intrinsic, l, ctx));
+    let size = Size::new(
+        size.width.min(check.raster.width),
+        size.height.min(check.raster.height),
+    );
     let cached = s
         .rasters
         .iter()
-        .position(|r| r.fingerprint == fp && r.size == size);
+        .position(|r| r.blake3 == key && r.size == size);
     let raster = match cached {
         Some(i) => s.rasters.remove(i),
         None => {
@@ -146,25 +209,16 @@ pub(super) fn picture<'a>(
                 Some(b) => b,
                 None => {
                     let b = read(asset, ctx)?;
-                    sanitise(&b)?;
+                    if blake3::hash(&b).to_hex().as_str() != check.blake3 {
+                        return Err(unchecked(&src.asset, "otherBytes"));
+                    }
+                    sanitise(&b).map_err(issue)?;
                     b
                 }
             };
-            // usvg converts and resvg renders recursively: on the sanitiser's own large stack,
-            // never the job thread's (6D Task 14 review B1).
-            let rgba = fin_probe::svg::on_convert_stack(|| {
-                let tree = fin_graphics::svg::load(&bytes, &NoFonts, &[])?;
-                fin_graphics::svg::raster(&tree, size)
-            })
-            .unwrap_or_else(|| {
-                Err(
-                    CoreError::new("SVG_INVALID", "the SVG could not be rasterised")
-                        .with_details(json!({ "reason": "the SVG could not be rasterised" })),
-                )
-            })
-            .map_err(issue)?;
+            let (rgba, _) = draw(&bytes, size, &NoFonts, &[]).map_err(issue)?;
             Raster {
-                fingerprint: fp.to_string(),
+                blake3: key.to_string(),
                 size,
                 rgba,
             }
