@@ -110,6 +110,7 @@ pub fn facts(
         rev: r.rev,
         tx_hash: r.tx_hash.clone(),
         timeline: timeline.to_owned(),
+        resolution: tl.resolution,
         range: RangeFacts::new(&range, end),
         refs,
         originals,

@@ -2001,6 +2001,17 @@
       "description": "`media.capabilities` v1 takes no params.",
       "type": "object"
     },
+    "CapsAnswer": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MediaCapabilities"
+        },
+        {
+          "$ref": "#/$defs/LegacyMediaCapabilities"
+        }
+      ],
+      "description": "A capability answer, either shape (`choose::CapsView`)."
+    },
     "CaptionBox": {
       "description": "A box behind the block. One equal to the default (transparent, no padding) is no box.",
       "properties": {
@@ -3547,6 +3558,66 @@
         "lift"
       ],
       "type": "string"
+    },
+    "DestinationFact": {
+      "additionalProperties": false,
+      "description": "Where the export would be written and the room there (Decision 17; `finisherd` checks the\nrules and measures the volumes).",
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/ExportFile"
+        },
+        "freeBytes": {
+          "description": "Free bytes on the destination's volume.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "problem": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/DestinationProblem"
+            }
+          ],
+          "description": "What is wrong with the destination itself, when anything is."
+        },
+        "serverDataFreeBytes": {
+          "description": "Free bytes on the server-data volume (the job's `out/`).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "file",
+        "freeBytes",
+        "serverDataFreeBytes"
+      ],
+      "type": "object"
+    },
+    "DestinationProblem": {
+      "description": "`EXPORT_DESTINATION`'s reasons other than `space`.",
+      "oneOf": [
+        {
+          "const": "exists",
+          "description": "A file is there and `overwrite` was not asked for.",
+          "type": "string"
+        },
+        {
+          "const": "protected",
+          "description": "Inside `.finisher`, `assets/` or the server's data.",
+          "type": "string"
+        },
+        {
+          "const": "notWritable",
+          "description": "The folder cannot be created or written.",
+          "type": "string"
+        },
+        {
+          "const": "name",
+          "description": "A separator, a control character or a reserved Windows name.",
+          "type": "string"
+        }
+      ]
     },
     "DeviceAccess": {
       "enum": [
@@ -9979,6 +10050,30 @@
       ],
       "type": "object"
     },
+    "LayerFact": {
+      "additionalProperties": false,
+      "description": "One layer verdict: a skip code an export would meet, for an item or an asset.",
+      "properties": {
+        "asset": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        },
+        "details": {
+          "additionalProperties": true,
+          "description": "The code's own details (`reason`, `matte`, `line`, …).",
+          "type": "object"
+        },
+        "item": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "type": "object"
+    },
     "LeaseState": {
       "description": "The lease as one server sees it.",
       "oneOf": [
@@ -13755,6 +13850,15 @@
         }
       ]
     },
+    "Os": {
+      "description": "An OS a build targets: what a build has code for differs by OS (6E plan Task 3).",
+      "enum": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "type": "string"
+    },
     "OsFamily": {
       "enum": [
         "linux",
@@ -15924,6 +16028,94 @@
         "crashes",
         "logDropped",
         "stderrDropped"
+      ],
+      "type": "object"
+    },
+    "PreflightFacts": {
+      "additionalProperties": false,
+      "description": "What the preflight decides from (Decision 9).",
+      "properties": {
+        "caps": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/CapsAnswer"
+            }
+          ],
+          "description": "The cached `media.capabilities` answer, v2 or v1; absent: the static tables."
+        },
+        "destination": {
+          "$ref": "#/$defs/DestinationFact"
+        },
+        "layers": {
+          "description": "What `finisherd` knows about the range's layers without rendering (6D's template-check\nverdicts and the like), each classed by `export::severity`.",
+          "items": {
+            "$ref": "#/$defs/LayerFact"
+          },
+          "type": "array"
+        },
+        "os": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Os"
+            }
+          ],
+          "description": "The OS the export runs on (this build's when absent): what the static tables hold."
+        },
+        "proxies": {
+          "description": "Assets with a proxy in the cache: never used by an export, named in its refusal.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "purpose": {
+          "$ref": "#/$defs/RenderPurpose"
+        },
+        "render": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/RenderFacts"
+            }
+          ],
+          "description": "`renderFacts` at the rev the job will render."
+        },
+        "template": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/FormatTemplate"
+            }
+          ],
+          "description": "The resolved template (first-party, or a content pack's, copied in)."
+        }
+      },
+      "required": [
+        "template",
+        "purpose",
+        "render",
+        "destination"
+      ],
+      "type": "object"
+    },
+    "PreflightReport": {
+      "description": "What the preflight answers: empty refusals means the export may be submitted.",
+      "properties": {
+        "refusals": {
+          "items": {
+            "$ref": "#/$defs/CoreError"
+          },
+          "type": "array"
+        },
+        "warnings": {
+          "items": {
+            "$ref": "#/$defs/CoreError"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "refusals",
+        "warnings"
       ],
       "type": "object"
     },
@@ -18115,6 +18307,14 @@
         "refs": {
           "$ref": "#/$defs/RangeRefs"
         },
+        "resolution": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Resolution"
+            }
+          ],
+          "description": "The timeline's resolution at `rev`: the preflight's output size and frame fit\n(`export::fit`)."
+        },
         "rev": {
           "description": "The rev the facts were read at: the head when none was asked for.",
           "format": "uint64",
@@ -18133,6 +18333,7 @@
         "branch",
         "rev",
         "timeline",
+        "resolution",
         "range",
         "refs",
         "originals",

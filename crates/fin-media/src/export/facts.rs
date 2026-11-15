@@ -17,7 +17,7 @@
 //! over unchanged files gives the same facts and the same [`RenderFacts::digest`].
 
 use fin_core::eval::range::RangeRefs;
-use fin_core::{AssetKind, Rational};
+use fin_core::{AssetKind, Rational, Resolution};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -36,6 +36,9 @@ pub struct RenderFacts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tx_hash: Option<String>,
     pub timeline: String,
+    /// The timeline's resolution at `rev`: the preflight's output size and frame fit
+    /// (`export::fit`).
+    pub resolution: Resolution,
     pub range: RangeFacts,
     pub refs: RangeRefs,
     pub originals: Vec<OriginalFact>,

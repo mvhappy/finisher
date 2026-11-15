@@ -15,6 +15,7 @@
 pub mod choose;
 pub mod facts;
 pub mod fit;
+pub mod preflight;
 pub mod severity;
 pub mod template;
 

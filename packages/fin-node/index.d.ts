@@ -548,6 +548,8 @@ export * from "./media-thumbs.js";
 export * from "./media-pcm.js";
 // Proxy plans and the build's versions (`media-proxy.js`, 6B-1 Task 14).
 export * from "./media-proxy.js";
+// The export preflight and the first-party templates (`media-export.js`, 6E Task 8a).
+export * from "./media-export.js";
 // The native Windows pipe listener (`pipe.js`).
 export * from "./pipe.js";
 // The vault and the identity key (`vault.js`, 5B).
