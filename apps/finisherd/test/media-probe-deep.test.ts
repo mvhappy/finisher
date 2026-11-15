@@ -93,6 +93,25 @@ describe("the kind", () => {
     expect(probeDeepDedupe(params())).toBeUndefined();
   });
 
+  test("the capability digest leaves out the measured encode speed", () => {
+    // `intraFps` is timed on each probe (VideoToolbox's 736-771 fps on one M4): it says nothing
+    // of what decodes, so two runs of an unchanged machine digest the same.
+    const report = (fps: number, decoders = ["videotoolbox", "dav1d"]) => ({
+      codecs: [{ codec: "av1", backends: decoders.map((name) => ({ name, direction: "decode" })) }],
+      encoders: [{ backend: "videotoolbox", codec: "h264", hw: true, intraOnly: true, intraFps: fps, sessionLimit: 4 }],
+      worker: { renderVersion: 2 },
+    });
+    expect(capsDigest(report(736))).toBe(capsDigest(report(771)));
+    // What decodes, or anything else of the report, is in it.
+    expect(capsDigest(report(736, ["dav1d"]))).not.toBe(capsDigest(report(736)));
+    const fewer = { ...report(736), encoders: [{ ...report(736).encoders[0], sessionLimit: 2 }] };
+    expect(capsDigest(fewer)).not.toBe(capsDigest(report(736)));
+    // The report itself is left as it is.
+    const r = report(736);
+    capsDigest(r);
+    expect(r.encoders[0]!.intraFps).toBe(736);
+  });
+
   test("params are fin-media's ProbeDeepParams", () => {
     const ok = params({ display: { width: 1, height: 2 } });
     expect(validateJobParams(MEDIA_PROBE_DEEP, 1, ok)).toMatchObject({ ok: true, params: ok });

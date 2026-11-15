@@ -31,9 +31,16 @@ interface AssetJson {
   readonly video?: { readonly width?: number; readonly height?: number } | null;
 }
 
-/** SHA-256 of the report's JSON: equal reports, equal digests (the worker answers it the same way each run). */
+/**
+ * SHA-256 of the report's JSON without the encoders' `intraFps`: the probe times it on every run
+ * (it varies run to run and says nothing of what decodes), so an unchanged machine digests the
+ * same from one server run to the next; every other change of the report (a decoder dropped, an
+ * encoder left out, another session limit, a new worker) is another digest.
+ */
 export function capsDigest(report: unknown): string {
-  return createHash("sha256").update(JSON.stringify(report)).digest("hex");
+  // `intraFps` is a field of `encoders[]` only (`EncoderCaps`).
+  const stable = JSON.stringify(report, (key, value: unknown) => (key === "intraFps" ? undefined : value));
+  return createHash("sha256").update(stable).digest("hex");
 }
 
 function renderVersionOf(report: unknown): number | undefined {

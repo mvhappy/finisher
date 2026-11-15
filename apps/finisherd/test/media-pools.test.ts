@@ -6,7 +6,7 @@ import { resolveMemoryRule } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import { defaultPools } from "../src/jobs/pools.ts";
-import { hwencSize, mediaCapabilities } from "../src/media/caps.ts";
+import { REPROBE_AFTER_MS, hwencSize, mediaCapabilities, provisional } from "../src/media/caps.ts";
 import { BATCH_MEMORY, BATCH_MEMORY_LARGE, mediaBatchMemory } from "../src/media/memory.ts";
 import { closeTestEngines, testEngine } from "./support/jobs.ts";
 
@@ -77,6 +77,80 @@ describe("hwenc", () => {
     expect(hwencSize({ encoders: [encoder("mf-hw", true, 4), encoder("mf-ms", true, 1), encoder("svt-av1", false, 9)] })).toBe(1);
     expect(hwencSize({ encoders: [encoder("mf-hw", true, 0)] })).toBe(2);
   });
+});
+
+describe("a provisional answer (an encoder's test clip hung)", () => {
+  const hung = { backend: "videotoolbox", class: "os", codec: "h264", reason: "hung", code: "ENCODER_HUNG" };
+  const starved = { codecs: [], audio: [], encoders: [encoder("svt-av1", false)], excluded: [hung], gpu: null, worker: {} };
+  const good = { codecs: [], audio: [], encoders: [encoder("videotoolbox", true, 4), encoder("svt-av1", false)], gpu: null, worker: {} };
+
+  /** An engine answering `answers` in turn (the last one again), with the timers it was asked to set. */
+  function scripted(answers: ReadonlyArray<unknown>) {
+    const pools = defaultPools(8);
+    let asked = 0;
+    const engine = {
+      submit: () => Effect.succeed({ id: `j${asked}` } as JobView),
+      wait: () => Effect.succeed([{ id: "j", state: "succeeded", result: answers[Math.min(asked++, answers.length - 1)] } as unknown as JobView]),
+      definePool: (name: string, size: number) => pools.define(name, size),
+    };
+    const timers: Array<{ ms: number; run: () => void }> = [];
+    const schedule = (run: () => void, ms: number) => void timers.push({ ms, run });
+    const next = async () => {
+      const t = timers.shift();
+      expect(t, "a re-probe was scheduled").toBeDefined();
+      t!.run();
+      await new Promise((r) => setTimeout(r, 0));
+      return t!.ms;
+    };
+    return { engine, pools, timers, schedule, next, asked: () => asked };
+  }
+
+  test("an answer with a hung exclusion is provisional; failed or open-failed ones are not", () => {
+    expect(provisional(starved)).toBe(true);
+    expect(provisional(good)).toBe(false);
+    expect(provisional({ ...good, excluded: [{ ...hung, reason: "failed", code: "ENCODE_FAILED" }] })).toBe(false);
+    expect(provisional({ codecs: { video: [] } })).toBe(false);
+  });
+
+  test("is asked again later, and the new answer replaces it (hwenc too)", async () => {
+    const s = scripted([starved, good]);
+    let answered = 0;
+    const caps = mediaCapabilities({ engine: s.engine, schedule: s.schedule, onAnswer: () => answered++ });
+    expect(await Effect.runPromise(caps(OWNER))).toBe(starved);
+    expect(pools(s).hwenc).toBe(2);
+    // Asking again before the re-probe answers the provisional answer without a job.
+    expect(await Effect.runPromise(caps(OWNER))).toBe(starved);
+    expect(s.asked()).toBe(1);
+    expect(await s.next()).toBe(REPROBE_AFTER_MS[0]);
+    expect(s.asked()).toBe(2);
+    expect(caps.current()).toBe(good);
+    expect(pools(s).hwenc).toBe(4);
+    // A final answer is kept for the run: nothing more is scheduled; `onAnswer` saw the first only.
+    expect(s.timers).toHaveLength(0);
+    expect(await Effect.runPromise(caps(OWNER))).toBe(good);
+    expect(s.asked()).toBe(2);
+    expect(answered).toBe(1);
+  });
+
+  test("is asked again a bounded number of times", async () => {
+    const s = scripted([starved]);
+    const caps = mediaCapabilities({ engine: s.engine, schedule: s.schedule });
+    await Effect.runPromise(caps(OWNER));
+    const waited: number[] = [];
+    for (let i = 0; i < REPROBE_AFTER_MS.length; i++) waited.push(await s.next());
+    expect(waited).toEqual([...REPROBE_AFTER_MS]);
+    expect(s.timers).toHaveLength(0);
+    expect(s.asked()).toBe(1 + REPROBE_AFTER_MS.length);
+    expect(caps.current()).toBe(starved);
+  });
+
+  test("a final first answer schedules nothing", async () => {
+    const s = scripted([good]);
+    await Effect.runPromise(mediaCapabilities({ engine: s.engine, schedule: s.schedule })(OWNER));
+    expect(s.timers).toHaveLength(0);
+  });
+
+  const pools = (s: { pools: ReturnType<typeof defaultPools> }) => ({ hwenc: s.pools.size("hwenc") });
 });
 
 describe("batch media memory", () => {

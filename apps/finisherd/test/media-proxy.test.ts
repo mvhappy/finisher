@@ -15,7 +15,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vite
 import { toFinError } from "../src/errors.ts";
 import { makeKindRegistry } from "../src/jobs/kinds.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
-import { INTRA_MIN_FPS, MEDIA_PROXY, codecGuidance, decodersOf, hardwareEncoder, intraOk, mediaProxyKind, proxyCodec, proxyDedupe, proxyResources, withGuidance } from "../src/jobs/kinds/media.proxy.ts";
+import { INTRA_MIN_FPS, MEDIA_PROXY, codecGuidance, decodersOf, encodeRefusal, hardwareEncoder, intraOk, mediaProxyKind, proxyCodec, proxyDedupe, proxyResources, withGuidance } from "../src/jobs/kinds/media.proxy.ts";
 import { mediaCapabilities } from "../src/media/caps.ts";
 import { BATCH_MEMORY, BATCH_MEMORY_LARGE } from "../src/media/memory.ts";
 import { MEDIA_CAPABILITIES } from "../src/jobs/kinds/media.capabilities.ts";
@@ -147,6 +147,22 @@ describe("the kind", () => {
     expect(withGuidance(refused, V1, "h264")).toBe(refused);
   });
 
+  test("an explicit codec the report has no encoder for is refused with its guidance (an excluded encoder)", () => {
+    const hungFix = "the hardware encoder did not finish the capability probe's test clip in time";
+    const starved = {
+      codecs: [{ codec: "h264", profile: "high", bitDepth: 8, decode: "hardware", encode: "none", backends: [{ name: "videotoolbox", class: "os", direction: "decode", hw: true }], guidance: [{ code: "gpuDriver", fix: hungFix }] }],
+      encoders: [{ backend: "svt-av1", class: "software", codec: "av1", hw: false, intraOnly: false }],
+      excluded: [{ backend: "videotoolbox", class: "os", codec: "h264", reason: "hung", code: "ENCODER_HUNG" }],
+    };
+    expect(encodeRefusal(starved, "h264")).toMatchObject({ code: "CODEC_UNAVAILABLE", details: { codec: "h264", direction: "encode", guidance: [{ code: "gpuDriver", fix: hungFix }] }, fix: hungFix });
+    // A codec the report encodes, and a v1 answer (the worker answers then): no refusal.
+    expect(encodeRefusal(starved, "av1")).toBeUndefined();
+    expect(encodeRefusal(V2_HW, "h264")).toBeUndefined();
+    expect(encodeRefusal(V1, "h264")).toBeUndefined();
+    // Without guidance the fix points at the report.
+    expect(encodeRefusal({ codecs: [], encoders: [] }, "h264")?.fix).toMatch(/fin media caps/);
+  });
+
   test("codec and resources follow the capability report (Decisions 5, 18)", () => {
     expect(proxyCodec(V1)).toBe("av1");
     expect(proxyCodec(V2_HW)).toBe("h264");
@@ -253,7 +269,7 @@ async function setup(fp = "fp-a1", engineOpts: { diagnostics?: () => boolean } =
   const proxies = makeProxyService({ registry, engine: t.engine, capabilities: caps, cache: () => cache });
   // The live report (the worker's backends, 6B-1 Task 8), asked once: the plans follow it.
   const report: unknown = await Effect.runPromise(caps(OWNER));
-  return { t, cache, engine, proxies, caps, report, serverData, pid: engine.projectId };
+  return { t, cache, engine, proxies, caps, report, registry, serverData, pid: engine.projectId };
 }
 
 const run = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(e);
@@ -349,6 +365,18 @@ describe("the job and the RPCs", () => {
     if (noGpu(e)) return;
     expect(e).toMatchObject({ code: "CODEC_UNAVAILABLE", details: { direction: "encode" } });
     expect(e.fix).toBeTruthy();
+  }, 180_000);
+
+  test("an explicit codec whose encoder the probe left out is refused before any job", async () => {
+    const { t, cache, registry, report, pid } = await setup();
+    // The live report with H.264's encoders left out (VideoToolbox's test clip hung, say).
+    const r = report as { encoders: Array<{ codec: string }> };
+    const starved = { ...r, encoders: r.encoders.filter((e) => e.codec !== "h264"), excluded: [{ backend: "videotoolbox", class: "os", codec: "h264", reason: "hung", code: "ENCODER_HUNG" }] };
+    const capabilities = Object.assign(() => Effect.succeed(starved as never), { current: () => starved as never });
+    const proxies = makeProxyService({ registry, engine: t.engine, capabilities, cache: () => cache });
+    const e = await fail(proxies.request(OWNER, { projectId: pid, asset: "a1", codec: "h264" }));
+    expect(e).toMatchObject({ code: "CODEC_UNAVAILABLE", details: { codec: "h264", direction: "encode" } });
+    expect(t.engine.list({ kind: MEDIA_PROXY }).jobs).toHaveLength(0);
   }, 180_000);
 
   test("an audio asset, an unknown asset and a moved fingerprint are refused", async () => {

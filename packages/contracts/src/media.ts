@@ -53,7 +53,7 @@ export const MediaLookPayload = Schema.Struct({
 });
 /** The generated `LookResult` (`wait`), or `{job}` (the job's view: `wait: false`). */
 export const MediaLookSuccess = Schema.Unknown;
-/** The generated `MediaCapabilities`: `{codecs, gpu, worker}`. */
+/** The generated `MediaCapabilities` (v2): `{codecs, audio, encoders, excluded?, gpu, worker}`. */
 export const MediaCapabilitiesSuccess = Schema.Unknown;
 /**
  * 6B-1 Task 13: the media cache (spec §7.2). `media.cache.status` (`server.read`) answers the

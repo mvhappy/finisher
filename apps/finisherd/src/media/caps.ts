@@ -1,10 +1,13 @@
 // `media.capabilities` (6A plan Task 13; v2, 6B-1 Task 8): what this machine's media worker can
 // decode, encode and draw on (the capability probe's report), answered by a warm
 // `media.capabilities` job once per server run and kept.
-// A failure is not kept: the next call asks again. The first answer sizes the `hwenc` pool
-// (6B-1 Task 9, Decision 18): the smallest session limit the probe counted on a hardware
-// encoder, else 2 (the pool's default, which a failed answer, or one with no hardware encoder,
-// leaves as it is).
+// A failure is not kept: the next call asks again. A **provisional** answer (an encoder
+// `excluded` as `hung`: its test clip passed `ENCODER_HUNG`'s deadline, which a starved machine
+// can cause) is kept and answered, and asked for again in the background after each of
+// `REPROBE_AFTER_MS` (three more probes at most per run, until one is not provisional); each
+// answer replaces the last (6B-1 Task 8 review S2). Each answer sizes the `hwenc` pool (6B-1
+// Task 9, Decision 18): the smallest session limit the probe counted on a hardware encoder, else
+// 2 (the pool's default, which a failed answer leaves as it is).
 import type { FinError, JobOwner } from "@finisher/contracts";
 import type { MediaCapabilities } from "@finisher/core-types";
 import { Effect } from "effect";
@@ -17,6 +20,15 @@ const WAIT_MS = 60_000;
 
 /** `hwenc` when the report counts no session limit on a hardware encoder. */
 export const HWENC_DEFAULT = 2;
+
+/** When a provisional answer is asked for again: after the first answer, then after each re-probe that was provisional too. */
+export const REPROBE_AFTER_MS: ReadonlyArray<number> = [60_000, 5 * 60_000, 15 * 60_000];
+
+/** Whether an answer is provisional: an encoder left out because its test clip hung (perhaps the machine's load, not the encoder). */
+export function provisional(answer: unknown): boolean {
+  const excluded = typeof answer === "object" && answer !== null ? (answer as { excluded?: unknown }).excluded : undefined;
+  return Array.isArray(excluded) && excluded.some((x: { reason?: unknown } | null) => x?.reason === "hung");
+}
 
 /** The `hwenc` pool size a report asks for: the smallest counted limit of a hardware encoder
  * (the pool is shared by them all), else [`HWENC_DEFAULT`]. Reads v2's `encoders` (each passed
@@ -36,24 +48,38 @@ export function mediaCapabilities(deps: {
   readonly engine: MediaRpcDeps["engine"] & Partial<Pick<JobEngine, "definePool">>;
   /** Called once, with the first answer (6B-1 Task 14: the `proxy540` stage registers then). */
   readonly onAnswer?: (answer: MediaCapabilities) => void;
+  /** Runs `f` after `ms` (default: an unref'd timer; tests run it themselves). */
+  readonly schedule?: (f: () => void, ms: number) => void;
 }): CapabilitiesCache {
   let cached: MediaCapabilities | undefined;
-  const ask = (owner: JobOwner): Effect.Effect<MediaCapabilities, FinError> =>
-    Effect.suspend(() => {
-      if (cached !== undefined) return Effect.succeed(cached);
-      return Effect.gen(function* () {
-        const job = yield* deps.engine.submit(owner, { kind: MEDIA_CAPABILITIES, params: {} });
-        const [done] = yield* deps.engine.wait([job.id], { timeoutMs: WAIT_MS });
-        if (done?.state !== "succeeded") {
-          const e = done?.error;
-          return yield* Effect.fail(e === undefined ? finError("JOB_FAILED", `media.capabilities ended ${done?.state ?? "unknown"}`, { job: job.id }) : finError(e.code, e.message, e.details, e.fix));
-        }
-        cached = done.result as MediaCapabilities;
-        const size = hwencSize(cached);
-        if (size !== HWENC_DEFAULT) deps.engine.definePool?.("hwenc", size);
-        deps.onAnswer?.(cached);
-        return cached;
-      });
+  let sized = HWENC_DEFAULT;
+  let reprobes = 0;
+  const schedule = deps.schedule ?? ((f: () => void, ms: number) => void setTimeout(f, ms).unref());
+  const probe = (owner: JobOwner): Effect.Effect<MediaCapabilities, FinError> =>
+    Effect.gen(function* () {
+      const job = yield* deps.engine.submit(owner, { kind: MEDIA_CAPABILITIES, params: {} });
+      const [done] = yield* deps.engine.wait([job.id], { timeoutMs: WAIT_MS });
+      if (done?.state !== "succeeded") {
+        const e = done?.error;
+        return yield* Effect.fail(e === undefined ? finError("JOB_FAILED", `media.capabilities ended ${done?.state ?? "unknown"}`, { job: job.id }) : finError(e.code, e.message, e.details, e.fix));
+      }
+      const first = cached === undefined;
+      const answer = done.result as MediaCapabilities;
+      cached = answer;
+      const size = hwencSize(answer);
+      if (size !== sized) deps.engine.definePool?.("hwenc", size);
+      sized = size;
+      if (first) deps.onAnswer?.(answer);
+      if (provisional(answer)) later(owner);
+      return answer;
     });
+  /** The next re-probe of a provisional answer, while any is left (a failed one counts too). */
+  const later = (owner: JobOwner): void => {
+    const ms = REPROBE_AFTER_MS[reprobes];
+    if (ms === undefined) return;
+    reprobes++;
+    schedule(() => void Effect.runPromise(probe(owner)).catch(() => later(owner)), ms);
+  };
+  const ask = (owner: JobOwner): Effect.Effect<MediaCapabilities, FinError> => Effect.suspend(() => (cached !== undefined ? Effect.succeed(cached) : probe(owner)));
   return Object.assign(ask, { current: () => cached });
 }
