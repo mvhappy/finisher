@@ -2,8 +2,8 @@
 // rules (`media/destination.ts`, shared with looks), free space (`media/space.ts`), the start-up
 // sweep of commit temporaries, the layer verdicts this build can give before 6D, and the facts
 // gathered over a real engine (`media/preflight.ts`) into fin-node's `exportPreflight`.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import type { FormatTemplate, RangeRefs } from "@finisher/core-types";
@@ -13,8 +13,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { toFinError } from "../src/errors.ts";
 import { lookDestination as lookFromKind } from "../src/jobs/kinds/media.look.ts";
 import { mediaCapabilities } from "../src/media/caps.ts";
-import { EXPORTS_RECORD, exportDestination, exportScopes, lookDestination, readExportRecord, recordExport, sweepExportTemporaries } from "../src/media/destination.ts";
-import { exportPreflightOf, layerFacts, resolveTemplate } from "../src/media/preflight.ts";
+import { EXPORT_NAME_MAX, EXPORTS_RECORD, exportDestination, exportScopes, lookDestination, readExportRecord, recordExport, sweepExportTemporaries } from "../src/media/destination.ts";
+import { exportPreflightOf, layerFacts, resolveTemplate, UNKNOWN_FREE_BYTES } from "../src/media/preflight.ts";
 import { freeBytes } from "../src/media/space.ts";
 
 let work: string;
@@ -116,6 +116,53 @@ describe("export destinations (Decision 17)", () => {
     expect((await exportDestination(dir, "loud.MP4", "export", "x", false)).problem).toBeUndefined();
   });
 
+  test("export_destination_windows_names_refused_everywhere (review 3)", async () => {
+    const dir = project();
+    // `assets:x.mp4` is an alternate data stream of the protected `assets` folder on NTFS.
+    for (const out of ["assets:x.mp4", "a<b.mp4", "a>b.mp4", 'a"b.mp4', "a|b.mp4", "a?b.mp4", "a*b.mp4", "d:ir/x.mp4", "x.mp4/", "x.mp4\\", "dir./x.mp4", "dir /x.mp4", "sub/dir../x.mp4"]) {
+      expect((await exportDestination(dir, out, "export", "x", false)).problem, JSON.stringify(out)).toBe("name");
+    }
+    for (const name of ["a:b", "a?b", "a*"]) expect((await exportDestination(dir, undefined, "export", name, false)).problem, name).toBe("name");
+    // `.` and `..` components are a path's own spelling, not a name.
+    expect((await exportDestination(dir, "./sub/../x.mp4", "export", "x", false)).problem).toBeUndefined();
+  });
+
+  test("export_destination_name_leaves_room_for_the_commit_temporary (review 2)", async () => {
+    // `fin_shm::temp_name`: `.<name>.fin-shm-<pid>-<n>.tmp`, pid a u32 (10 digits), n a u64 (20).
+    const worst = (name: string) => Buffer.byteLength(`.${name}.fin-shm-${2 ** 32 - 1}-${2n ** 64n - 1n}.tmp`);
+    expect(EXPORT_NAME_MAX).toBe(210);
+    const dir = project();
+    const fits = `${"a".repeat(EXPORT_NAME_MAX - 4)}.mp4`;
+    const over = `${"a".repeat(EXPORT_NAME_MAX - 3)}.mp4`;
+    expect(worst(fits)).toBe(255);
+    expect((await exportDestination(dir, fits, "export", "x", false)).problem).toBeUndefined();
+    expect((await exportDestination(dir, over, "export", "x", false)).problem).toBe("name");
+    expect((await exportDestination(dir, undefined, "export", "a".repeat(EXPORT_NAME_MAX - 4), false)).problem).toBeUndefined();
+    expect((await exportDestination(dir, undefined, "export", "a".repeat(EXPORT_NAME_MAX - 3), false)).problem).toBe("name");
+    // Bytes, not characters: a two-byte character counts twice.
+    expect((await exportDestination(dir, `${"\u00e9".repeat((EXPORT_NAME_MAX - 4) / 2)}.mp4`, "export", "x", false)).problem).toBeUndefined();
+    expect((await exportDestination(dir, `${"\u00e9".repeat((EXPORT_NAME_MAX - 4) / 2)}a.mp4`, "export", "x", false)).problem).toBe("name");
+  });
+
+  test.skipIf(process.platform === "win32")("export_destination_dangling_link_into_a_protected_place (review, optional)", async () => {
+    const dir = project();
+    symlinkSync(join(dir, "assets", "not-yet"), join(dir, "dangle"));
+    symlinkSync(join(dir, "dangle"), join(dir, "dangle2"));
+    for (const out of ["dangle/x.mp4", "dangle/deeper/x.mp4", "dangle2/x.mp4"]) expect((await exportDestination(dir, out, "export", "x", false)).problem, out).toBe("protected");
+    // A dangling link elsewhere resolves to where it points.
+    const outside = realpathSync(mkdtempSync(join(work, "outside-")));
+    symlinkSync(join(outside, "later"), join(dir, "elsewhere"));
+    expect(await exportDestination(dir, "elsewhere/x.mp4", "export", "x", false)).toEqual({ path: join(outside, "later", "x.mp4"), file: { external: true, name: "x.mp4" } });
+    // A loop of links is not writable, never a hang.
+    symlinkSync(join(dir, "loop-b"), join(dir, "loop-a"));
+    symlinkSync(join(dir, "loop-a"), join(dir, "loop-b"));
+    expect((await exportDestination(dir, "loop-a/x.mp4", "export", "x", false)).problem).toBe("notWritable");
+    // Looks share the rule.
+    const code = ((await lookDestination(dir, "dangle/frames").catch((e: FinError) => e)) as FinError).code;
+    expect(code).toBe("EXPORT_DESTINATION");
+    expect(existsSync(join(dir, "assets", "not-yet"))).toBe(false);
+  });
+
   test("export_destination_not_writable", async () => {
     const dir = project();
     writeFileSync(join(dir, "afile"), "x");
@@ -151,25 +198,44 @@ describe("free space", () => {
 });
 
 describe("the start-up sweep (Decision 16)", () => {
-  test("sweep_removes_leftover_temporaries", async () => {
+  test("sweep_removes_only_this_hosts_recorded_temporaries (review 4)", async () => {
     const sd = realpathSync(mkdtempSync(join(work, "sd-sweep-")));
     const dest = realpathSync(mkdtempSync(join(work, "dest-sweep-")));
     const gone = join(work, "never-made", "x.mp4");
-    await recordExport(sd, { job: "j1", path: join(dest, "reel.mp4") });
-    await recordExport(sd, { job: "j2", path: gone });
-    expect((await readExportRecord(sd)).map((e) => e.job)).toEqual(["j1", "j2"]);
+    // pid 2^31 − 2 and − 3 never run here.
+    const dead = 2 ** 31 - 2;
+    const otherDead = 2 ** 31 - 3;
+    await recordExport(sd, { job: "j1", path: join(dest, "reel.mp4"), host: hostname(), pid: dead });
+    await recordExport(sd, { job: "j2", path: gone, host: hostname(), pid: dead });
+    // A shared folder: another host's finisherd copies `clip.mp4` there.
+    await recordExport(sd, { job: "j3", path: join(dest, "clip.mp4"), host: "another-host", pid: dead });
+    // This host, but a copy whose process still runs (this process's parent).
+    await recordExport(sd, { job: "j4", path: join(dest, "live.mp4"), host: hostname(), pid: process.ppid });
+    expect((await readExportRecord(sd)).map((e) => [e.job, e.pid])).toEqual([
+      ["j1", dead],
+      ["j2", dead],
+      ["j3", dead],
+      ["j4", process.ppid],
+    ]);
     expect(existsSync(join(sd, ...EXPORTS_RECORD))).toBe(true);
-    // A dead process's temporary (pid 2^31 − 2 never runs), a live one's (this process's parent),
-    // the committed file, a stranger's file and a temporary of another name.
-    const dead = `.reel.mp4.fin-shm-${2 ** 31 - 2}-0.tmp`;
-    const live = `.reel.mp4.fin-shm-${process.ppid}-3.tmp`;
-    for (const n of [dead, live, "reel.mp4", "notes.txt", `.other.mp4.fin-shm-${2 ** 31 - 2}-0.tmp`]) writeFileSync(join(dest, n), "x");
-    if (process.platform !== "win32") symlinkSync(join(dest, "notes.txt"), join(dest, `.reel.mp4.fin-shm-${2 ** 31 - 2}-1.tmp`));
+    const ours = `.reel.mp4.fin-shm-${dead}-0.tmp`;
+    const ours2 = `.reel.mp4.fin-shm-${dead}-17.tmp`;
+    // Same name, another process (another host's copy into the shared folder): never ours.
+    const stranger = `.reel.mp4.fin-shm-${otherDead}-0.tmp`;
+    const otherHost = `.clip.mp4.fin-shm-${dead}-0.tmp`;
+    const live = `.live.mp4.fin-shm-${process.ppid}-3.tmp`;
+    for (const n of [ours, ours2, stranger, otherHost, live, "reel.mp4", "notes.txt", `.other.mp4.fin-shm-${dead}-0.tmp`]) writeFileSync(join(dest, n), "x");
+    if (process.platform !== "win32") symlinkSync(join(dest, "notes.txt"), join(dest, `.reel.mp4.fin-shm-${dead}-1.tmp`));
     const removed = await sweepExportTemporaries(sd);
-    expect(removed).toEqual([join(dest, dead)]);
+    expect(removed).toEqual([join(dest, ours), join(dest, ours2)].sort());
     expect(readdirSync(dest).sort()).toEqual(
-      [live, "reel.mp4", "notes.txt", `.other.mp4.fin-shm-${2 ** 31 - 2}-0.tmp`, ...(process.platform === "win32" ? [] : [`.reel.mp4.fin-shm-${2 ** 31 - 2}-1.tmp`])].sort(),
+      [stranger, otherHost, live, "reel.mp4", "notes.txt", `.other.mp4.fin-shm-${dead}-0.tmp`, ...(process.platform === "win32" ? [] : [`.reel.mp4.fin-shm-${dead}-1.tmp`])].sort(),
     );
+    // An entry without its host and pid (written before they were recorded) matches nothing.
+    writeFileSync(join(sd, ...EXPORTS_RECORD), JSON.stringify({ version: 1, exports: [{ job: "old", path: join(dest, "reel.mp4") }] }));
+    writeFileSync(join(dest, ours), "x");
+    expect(await sweepExportTemporaries(sd)).toEqual([]);
+    expect(existsSync(join(dest, ours))).toBe(true);
     // Nothing recorded: nothing to sweep; an unreadable record is no record.
     const empty = realpathSync(mkdtempSync(join(work, "sd-empty-")));
     expect(await sweepExportTemporaries(empty)).toEqual([]);
@@ -296,12 +362,52 @@ describe("the facts gathered (Decision 9)", () => {
     expect(ok.facts).toMatchObject({ purpose: "export", template: { name: "av1-web" }, destination: { file: { external: false, path: "workspace/shared/exports/tl1-av1-web.mp4" }, freeBytes: 1e12, serverDataFreeBytes: 1e12 } });
     expect(ok.facts.layers ?? []).toEqual([]);
     expect(ok.destination.path).toBe(join(s.dir, "workspace", "shared", "exports", "tl1-av1-web.mp4"));
-    // One with refusals: an existing destination and a protected one.
+    // One with refusals: a protected destination.
     const refused = await run(exportPreflightOf(deps, { projectId: s.pid, branch: "main", timeline: "tl1", template: av1Web(), purpose: "export", out: "assets/x.mp4" }));
     expect(refused.report.refusals.map((r) => [r.code, (r.details as { reason?: string }).reason])).toEqual([["EXPORT_DESTINATION", "protected"]]);
     expect(s.submits).toEqual([]);
     expect({ sd: tree(s.serverData), dir: tree(s.dir) }).toEqual(before);
     expect(existsSync(join(s.serverData, "jobs"))).toBe(before.sd.includes("jobs"));
+    // And an existing one (made here, after the tree was compared).
+    mkdirSync(join(s.dir, "workspace", "shared", "exports"), { recursive: true });
+    writeFileSync(join(s.dir, "workspace", "shared", "exports", "tl1-av1-web.mp4"), "old");
+    const exists = await run(exportPreflightOf(deps, { projectId: s.pid, branch: "main", timeline: "tl1", template: av1Web(), purpose: "export" }));
+    expect(exists.report.refusals.map((r) => [r.code, (r.details as { reason?: string }).reason])).toEqual([["EXPORT_DESTINATION", "exists"]]);
+    expect(s.submits).toEqual([]);
+  });
+
+  // Not as root (it enters every folder), not on Windows (no mode bits).
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a destination under a folder this process cannot enter is listed, never thrown (review 1)", async () => {
+    const s = await setup();
+    const locked = join(work, `locked-${Date.now()}`);
+    mkdirSync(join(locked, "sub"), { recursive: true });
+    chmodSync(locked, 0o000);
+    try {
+      const master = templateFind("master-16x9-1080p");
+      if (master === null) throw new Error("master-16x9-1080p is first-party");
+      // The real free-space measure, which cannot stat below `locked`.
+      const r = await run(exportPreflightOf({ serverData: s.serverData, projects: s.projects }, { projectId: s.pid, branch: "main", timeline: "tl1", template: master, purpose: "export", out: join(locked, "sub", "x.mp4") }));
+      expect(r.destination.problem).toBe("notWritable");
+      expect(r.facts.destination.freeBytes).toBe(UNKNOWN_FREE_BYTES);
+      // Every refusal together: the template (no H.264 encoder here before Batch G) and the destination.
+      expect(r.report.refusals.map((e) => [e.code, (e.details as { reason?: string }).reason])).toEqual([
+        ["EXPORT_TEMPLATE_UNSUPPORTED", expect.anything()],
+        ["EXPORT_DESTINATION", "notWritable"],
+      ]);
+    } finally {
+      chmodSync(locked, 0o700);
+    }
+  });
+
+  test("a failed free-space measure is unknown, not a failure", async () => {
+    const s = await setup();
+    const failing = async (dir: string) => {
+      if (dir === s.serverData) throw Object.assign(new Error("EIO"), { code: "EIO" });
+      return 1e12;
+    };
+    const r = await run(exportPreflightOf({ serverData: s.serverData, projects: s.projects, freeBytes: failing }, { projectId: s.pid, branch: "main", timeline: "tl1", template: av1Web(), purpose: "export" }));
+    expect(r.facts.destination).toMatchObject({ freeBytes: 1e12, serverDataFreeBytes: UNKNOWN_FREE_BYTES });
+    expect(r.report.refusals).toEqual([]);
   });
 
   test("free_space_refused", async () => {

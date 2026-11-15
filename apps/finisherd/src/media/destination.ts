@@ -10,11 +10,13 @@
 //   preflight lists it beside every other refusal; it makes nothing unless asked (`create`, the
 //   commit's own call), so a `fin render --check` leaves the project as it was.
 // - The commit temporaries' record and the start-up sweep (Decision 16): before each copy the
-//   kind records the destination in `<server-data>/media/exports.json`; at start every
-//   `.<name>.fin-shm-<pid>-<n>.tmp` beside a recorded destination whose process is gone is
-//   removed (a `finisherd` killed mid-copy leaves one).
+//   kind records the destination, its host and its own pid in `<server-data>/media/exports.json`;
+//   at start every `.<name>.fin-shm-<pid>-<n>.tmp` beside a destination this host recorded, with
+//   the recorded pid, whose process is gone is removed (a `finisherd` killed mid-copy leaves one).
+//   Nothing else is: on a shared folder another host's temporary has another host's pid.
 import { constants } from "node:fs";
-import { access, lstat, mkdir, readdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, readdir, readFile, readlink, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { FinError, type Scope } from "@finisher/contracts";
 import type { DestinationProblem, ExportFile, RenderPurpose } from "@finisher/core-types";
@@ -39,26 +41,42 @@ export function inside(path: string, dir: string): boolean {
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }
 
+const errno = (e: unknown): unknown => (e as { code?: unknown }).code;
+
+/** How many links a destination's path may pass through while it is resolved (Linux's `MAXSYMLINKS`). */
+const MAX_LINKS = 40;
+
 const lookRefusal = (dir: string, why: string): FinError =>
   finError("EXPORT_DESTINATION", `cannot write frames to ${dir}: ${why}`, { dir, reason: why }, "name a folder of the project's workspace, outside .finisher/ and assets/");
 
-/** The deepest ancestor of `path` that exists, resolved through links, with the rest appended. */
-async function resolveThroughLinks(path: string): Promise<string> {
+/**
+ * `path` resolved through links: its deepest existing ancestor's real path with the rest
+ * appended. A **dangling link** on the way is followed to where it points (resolved from its own
+ * folder), so a link to a protected folder that does not exist yet still resolves into it; more
+ * than [`MAX_LINKS`] of them, or a loop, is `ELOOP`.
+ */
+async function resolveThroughLinks(path: string, hops = 0): Promise<string> {
   const rest: string[] = [];
   let cur = path;
   for (;;) {
     try {
       return join(await realpath(cur), ...rest.reverse());
     } catch (e) {
+      if (errno(e) !== "ENOENT") throw e;
+      const target = await readlink(cur).catch(() => undefined);
+      if (target !== undefined) {
+        if (hops >= MAX_LINKS) throw Object.assign(new Error(`more than ${MAX_LINKS} links resolving ${path}`), { code: "ELOOP" });
+        return resolveThroughLinks(join(resolve(await realpath(dirname(cur)), target), ...rest.reverse()), hops + 1);
+      }
       const parent = resolve(cur, "..");
-      if ((e as { code?: unknown }).code !== "ENOENT" || parent === cur) throw e;
+      if (parent === cur) throw e;
       rest.push(basename(cur));
       cur = parent;
     }
   }
 }
 
-/** `dev:ino` of `path` (not following a final link), or `undefined` when it does not exist. */
+/** `dev:ino` of `path`, following links (a link answers its target's identity), or `undefined` when it does not exist. */
 async function identity(path: string): Promise<string | undefined> {
   try {
     const st = await stat(path, { bigint: true });
@@ -145,13 +163,23 @@ export interface ExportDestination {
 /** C0 and C1 controls, DEL, and the bidirectional controls (a name that reads other than it is). */
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
 const CONTROLS = new RegExp(CONTROL.source, "gu");
+/** Characters Windows refuses in a name, refused on every OS (a project folder moves between them); on NTFS `assets:x.mp4` names a stream of `assets`. */
+const WINDOWS_CHARS = /[<>:"|?*]/u;
 /** Windows' reserved device names, with any extension (`CON.mp4` is `CON`). */
 const RESERVED = /^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3]|conin\$|conout\$)\s*(\.|$)/iu;
 
 /**
- * Whether a file name is one an export may take: no separator, no control character, not a
- * reserved Windows name, at most 255 bytes, ending in `.mp4` (any case), and not hidden (a
- * leading dot is the commit temporaries' form, `.<name>.fin-shm-…`).
+ * The longest export file name, in bytes: the commit's temporary (`fin_shm::temp_name`,
+ * `.<name>.fin-shm-<pid>-<n>.tmp`, with a `u32` pid and a `u64` counter at their longest) must
+ * still fit a 255-byte name: 210.
+ */
+export const EXPORT_NAME_MAX = 255 - Buffer.byteLength(`..fin-shm-${2 ** 32 - 1}-${2n ** 64n - 1n}.tmp`);
+
+/**
+ * Whether a file name is one an export may take: no separator, no control character, none of
+ * Windows' `<>:"|?*`, not a reserved Windows name, at most [`EXPORT_NAME_MAX`] bytes, ending in
+ * `.mp4` (any case), and not hidden (a leading dot is the commit temporaries' form,
+ * `.<name>.fin-shm-…`).
  */
 export function exportNameOk(file: string): boolean {
   return (
@@ -160,9 +188,25 @@ export function exportNameOk(file: string): boolean {
     !file.startsWith(".") &&
     !/[/\\]/u.test(file) &&
     !CONTROL.test(file) &&
+    !WINDOWS_CHARS.test(file) &&
     !RESERVED.test(file) &&
-    Buffer.byteLength(file) <= 255
+    Buffer.byteLength(file) <= EXPORT_NAME_MAX
   );
+}
+
+/**
+ * Whether `out`'s folders are spelled so every OS reads them alike: no control character, no
+ * trailing separator (`x.mp4/`), and no folder name holding one of `<>:"|?*` or ending in a dot
+ * or a space (Windows strips those); `.` and `..` are the path's own. On Windows the drive
+ * (`C:`) is the root's, not a name.
+ */
+function outSpellingOk(out: string): boolean {
+  if (CONTROL.test(out) || /[/\\]$/u.test(out)) return false;
+  const rest = process.platform === "win32" ? out.replace(/^[A-Za-z]:(?=[/\\])/u, "") : out;
+  return rest
+    .split(/[/\\]/u)
+    .filter((c) => c !== "" && c !== "." && c !== "..")
+    .every((c) => !WINDOWS_CHARS.test(c) && !/[. ]$/u.test(c));
 }
 
 /** Decision 17's form of `path`: project-relative inside the project, the file name outside it. */
@@ -172,14 +216,13 @@ function reported(path: string, root: string): ExportFile {
   return { external: true, name: clean(basename(path)) };
 }
 
-const errno = (e: unknown): unknown => (e as { code?: unknown }).code;
-
 /**
  * Where an export of `purpose` goes and what stands in the way (Decision 17): `out` (absolute, or
  * relative to the project folder), else `workspace/shared/exports/<name>.mp4`
  * (`workspace/shared/qa/` for a QA render); `name` is the default's stem
  * (`<timeline>-<template>`). The problems, the first that applies:
- * - `name`: the file name is not [`exportNameOk`], or `out` holds a control character;
+ * - `name`: the file name is not [`exportNameOk`], or `out`'s folders are not spelled alike on
+ *   every OS (`outSpellingOk`);
  * - `protected`: the folder is inside `.finisher`, `assets/` or one of `protect` (the server's
  *   data), by `lookDestination`'s rules;
  * - `notWritable`: the folder cannot be resolved, its nearest existing ancestor is not a folder
@@ -201,7 +244,7 @@ export async function exportDestination(
   const file = out == null ? `${name}.mp4` : basename(resolve(projectDir, out));
   const asked = out == null ? join(projectDir, ...(purpose === "qaRender" ? QA_DIR : EXPORT_DIR), file) : resolve(projectDir, out);
   const lexical = reported(asked, projectDir);
-  const nameOk = exportNameOk(file) && (out == null ? !/[/\\]/u.test(name) : !CONTROL.test(out));
+  const nameOk = exportNameOk(file) && (out == null ? !/[/\\]/u.test(name) : outSpellingOk(out));
   if (!nameOk) return { path: asked, file: lexical, problem: "name" };
   const dir = dirname(asked);
   const check = async (): Promise<ExportDestination | { readonly real: string; readonly root: string }> => {
@@ -263,14 +306,20 @@ export function exportScopes(out: string | null | undefined): ReadonlyArray<Scop
 /** `<server-data>/media/exports.json`: the destinations an export commit copied (or will copy) to. */
 export const EXPORTS_RECORD = ["media", "exports.json"] as const;
 
-/** One export commit: its job and absolute destination; `postRender` once its hook fired (Decision 19). */
+/**
+ * One export commit: its job and absolute destination, and the host and process that copy into
+ * it (`os.hostname()`, `process.pid`: fin-shm names its temporary after the process, napi runs
+ * in finisherd's); `postRender` once its hook fired (Decision 19).
+ */
 export interface ExportRecordEntry {
   readonly job: string;
   readonly path: string;
+  readonly host: string;
+  readonly pid: number;
   readonly postRender?: boolean;
 }
 
-/** The recorded entries, in the order recorded; none when the record is missing or unusable. */
+/** The recorded entries, in the order recorded; none when the record is missing or unusable (an entry without its host and pid is left out). */
 export async function readExportRecord(serverData: string): Promise<ExportRecordEntry[]> {
   let raw: unknown;
   try {
@@ -281,9 +330,10 @@ export async function readExportRecord(serverData: string): Promise<ExportRecord
   const list = typeof raw === "object" && raw !== null ? (raw as { exports?: unknown }).exports : undefined;
   if (!Array.isArray(list)) return [];
   return list.flatMap((e: unknown) => {
-    const { job, path, postRender } = (typeof e === "object" && e !== null ? e : {}) as Record<string, unknown>;
+    const { job, path, host, pid, postRender } = (typeof e === "object" && e !== null ? e : {}) as Record<string, unknown>;
     if (typeof job !== "string" || typeof path !== "string" || !isAbsolute(path)) return [];
-    return [{ job, path, ...(postRender === true ? { postRender: true } : {}) }];
+    if (typeof host !== "string" || typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) return [];
+    return [{ job, path, host, pid, ...(postRender === true ? { postRender: true } : {}) }];
   });
 }
 
@@ -324,17 +374,21 @@ function pidAlive(pid: number): boolean {
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 
 /**
- * Removes the commit temporaries (`fin_shm`'s `.<name>.fin-shm-<pid>-<n>.tmp`, regular files
- * only) beside every recorded destination whose process no longer runs, and answers the paths
- * removed. Run once at start, before any export commits; a folder that is gone is skipped.
+ * Removes the commit temporaries of this host's recorded copies whose process no longer runs:
+ * beside each destination this host recorded, the regular files named
+ * `.<name>.fin-shm-<recorded pid>-<n>.tmp` (`fin_shm`'s form), and answers the paths removed. A
+ * temporary with another pid (another host copying into a shared folder, or another process) is
+ * never touched. Run once at start, before any export commits; a folder that is gone is skipped.
  */
 export async function sweepExportTemporaries(serverData: string, alive: (pid: number) => boolean = pidAlive): Promise<string[]> {
   const removed: string[] = [];
   const seen = new Set<string>();
-  for (const { path } of await readExportRecord(serverData)) {
-    if (seen.has(path)) continue;
-    seen.add(path);
-    const temp = new RegExp(`^\\.${escapeRe(basename(path))}\\.fin-shm-(\\d+)-\\d+\\.tmp$`, "u");
+  const here = hostname();
+  for (const { path, host, pid } of await readExportRecord(serverData)) {
+    const key = `${pid}:${path}`;
+    if (host !== here || seen.has(key) || alive(pid)) continue;
+    seen.add(key);
+    const temp = new RegExp(`^\\.${escapeRe(basename(path))}\\.fin-shm-${pid}-\\d+\\.tmp$`, "u");
     const dir = dirname(path);
     let names: string[];
     try {
@@ -343,8 +397,7 @@ export async function sweepExportTemporaries(serverData: string, alive: (pid: nu
       continue;
     }
     for (const n of names.sort()) {
-      const m = temp.exec(n);
-      if (m === null || alive(Number(m[1]))) continue;
+      if (!temp.test(n)) continue;
       const p = join(dir, n);
       try {
         if (!(await lstat(p)).isFile()) continue;

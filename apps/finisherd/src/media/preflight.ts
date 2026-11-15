@@ -59,6 +59,13 @@ export function resolveTemplate(name: string, packs?: PackTemplates): Effect.Eff
   });
 }
 
+/**
+ * The free bytes the facts carry when the room is unknown (a destination already refused, or a
+ * measure that failed): never below a cap, so no `space` refusal is raised on a guess; the
+ * commit's own write is then the check (`EXPORT_DESTINATION {reason: space}` on `ENOSPC`, Task 13).
+ */
+export const UNKNOWN_FREE_BYTES = Number.MAX_SAFE_INTEGER;
+
 export interface ExportPreflightDeps {
   /** `<server-data>`: protected from every destination, and the job's `out/` volume. */
   readonly serverData: string;
@@ -107,8 +114,10 @@ export function exportPreflightOf(deps: ExportPreflightDeps, req: ExportPrefligh
     const dir = deps.projects.dirOf(req.projectId);
     if (dir === undefined) return yield* Effect.fail(finError("PROJECT_NOT_FOUND", `project ${req.projectId} is not open here`, { projectId: req.projectId }));
     const destination = yield* attempt(() => exportDestination(dir, req.out, req.purpose, `${render.timeline}-${req.template.name}`, req.overwrite === true, [deps.serverData]));
-    const measure = deps.freeBytes ?? freeBytes;
-    const [free, serverDataFree] = yield* attempt(() => Promise.all([measure(dirname(destination.path)), measure(deps.serverData)]));
+    // A destination with a problem is refused whatever the room there, and its folder may be
+    // one this process cannot enter: not measured. A measure that fails is unknown.
+    const measure = (path: string): Promise<number> => (deps.freeBytes ?? freeBytes)(path).catch(() => UNKNOWN_FREE_BYTES);
+    const [free, serverDataFree] = yield* attempt(() => Promise.all([destination.problem === undefined ? measure(dirname(destination.path)) : Promise.resolve(UNKNOWN_FREE_BYTES), measure(deps.serverData)]));
     const caps = deps.caps?.();
     const layers = layerFacts(render.refs);
     const facts: PreflightFacts = {
