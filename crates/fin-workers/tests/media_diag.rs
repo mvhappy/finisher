@@ -11,8 +11,8 @@ mod support;
 
 use fin_core::events::{decode_payload, kind};
 use fin_jobs::HostMsg;
-use fin_media::jobs::{LegacyMediaCapabilities as MediaCapabilities, LookResult};
-use media_support::{Fixture, gpu_or_skip, r, worker_env};
+use fin_media::jobs::{LookResult, MediaCapabilities};
+use media_support::{Fixture, av1_decoder, gpu_or_skip, r, worker_env};
 use serde_json::json;
 use support::{Job, Proc, Run, no_calls, spawn_with};
 
@@ -102,9 +102,10 @@ fn a_look_reports_its_media_object_and_stage_timings() {
     decodes(&run);
     let res = result(&run);
     let media = res.stats.media.expect("a media object with diagnostics on");
+    let (decoder, _, hw) = av1_decoder();
     assert_eq!(media.codec.as_str(), "av1");
-    assert_eq!(media.backend.as_str(), "dav1d");
-    assert!(!media.hw);
+    assert_eq!(media.backend.as_str(), decoder);
+    assert_eq!(media.hw, hw);
     assert_eq!(media.frames, 2);
     assert!(!media.cache_hit, "the first look opened its source");
     assert_eq!(media.copy_path, fin_core::events::payloads::CopyPath::Copy);
@@ -126,7 +127,7 @@ fn a_look_reports_its_media_object_and_stage_timings() {
         })
         .collect();
     let gpu = res.adapter.backend.as_str();
-    assert!(phases.contains(&("decode", "dav1d", 2)), "{phases:?}");
+    assert!(phases.contains(&("decode", decoder, 2)), "{phases:?}");
     assert!(phases.contains(&("composite", gpu, 2)), "{phases:?}");
     assert!(phases.contains(&("readback", gpu, 2)), "{phases:?}");
     for s in &stats {
@@ -192,42 +193,81 @@ fn capabilities_name_the_gpu_by_numbers_only() {
     assert_eq!(event["copyPath"], "copy");
     assert_eq!(event["sandbox"], "none");
     assert_eq!(event["renderVersion"], answer.worker.render_version);
-    // v2: a row per codec, profile and bit depth, each backend with its direction.
+    // v2: the answer's rows (a row per codec, profile and bit depth, each backend with its
+    // direction), codes only.
     let rows = event["codecs"].as_array().unwrap();
-    let av1: Vec<_> = rows.iter().filter(|c| c["codec"] == "av1").collect();
-    assert_eq!(av1.len(), 2, "{rows:?}");
-    for row in av1 {
-        assert_eq!(row["profile"], "main");
+    assert_eq!(rows.len(), answer.codecs.len());
+    for (row, a) in rows.iter().zip(&answer.codecs) {
+        // The journal's codec names are lower case (`prores`).
+        let name = json!(a.codec).as_str().unwrap().to_lowercase();
+        assert_eq!(row["codec"], name.as_str());
         assert_eq!(
             (&row["decode"], &row["encode"]),
-            (&json!("sw"), &json!("sw"))
+            (&json!(a.decode), &json!(a.encode))
         );
-        assert_eq!(
-            row["backends"],
-            json!([
-                { "name": "dav1d", "class": "software", "direction": "decode", "hw": false },
-                { "name": "svt-av1", "class": "software", "direction": "encode", "hw": false },
-            ])
-        );
+        let names: Vec<_> = a.backends.iter().map(|b| json!(b.name)).collect();
+        let sent: Vec<_> = row["backends"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b["name"].clone())
+            .collect();
+        assert_eq!(sent, names);
+        let codes: Vec<_> = a.guidance.iter().map(|g| json!(g.code)).collect();
+        let sent: Vec<_> = (row["guidance"].as_array().into_iter().flatten())
+            .map(|g| g["code"].clone())
+            .collect();
+        assert_eq!(sent, codes);
+    }
+    let av1: Vec<_> = rows.iter().filter(|c| c["codec"] == "av1").collect();
+    assert_eq!(av1.len(), 2, "{rows:?}");
+    let (decoder, _, _) = av1_decoder();
+    for row in av1 {
+        assert_eq!(row["profile"], "main");
+        let b = row["backends"].as_array().unwrap();
+        assert_eq!(b[0]["name"], decoder);
+        assert!(b.contains(
+            &json!({ "name": "dav1d", "class": "software", "direction": "decode", "hw": false })
+        ));
+        assert!(b.contains(
+            &json!({ "name": "svt-av1", "class": "software", "direction": "encode", "hw": false })
+        ));
     }
     let h264 = rows.iter().find(|c| c["codec"] == "h264").unwrap();
-    assert_eq!(h264["decode"], "none");
+    let svt = json!({ "backend": "svt-av1", "class": "software", "codec": "av1", "hw": false, "intraOnly": false });
     if cfg!(target_os = "linux") {
+        assert_eq!(h264["decode"], "none");
         assert_eq!(
             h264["guidance"],
-            json!([{ "code": "laterBatch", "batch": "6B-2" }])
+            json!([{ "code": "laterBatch", "batch": "6B-2" }, { "code": "codecPlugin" }])
+        );
+        assert_eq!(event["encoders"], json!([svt]));
+        // Linux AAC is built (6C), so its row has backends and no guidance (residual 19).
+        let aac = &event["audio"][0];
+        assert_eq!(
+            (&aac["codec"], &aac["decode"], &aac["encode"]),
+            (&json!("aac"), &json!("sw"), &json!("sw"))
+        );
+        assert!(aac.get("guidance").is_none(), "{aac}");
+    }
+    if cfg!(target_os = "macos") {
+        assert_eq!(
+            (&h264["decode"], &h264["encode"]),
+            (&json!("hw"), &json!("hw"))
+        );
+        let vt = &event["encoders"][0];
+        assert_eq!(
+            (&vt["backend"], &vt["codec"], &vt["hw"]),
+            (&json!("videotoolbox"), &json!("h264"), &json!(true))
+        );
+        assert!(vt["sessionLimit"].as_u64().is_some_and(|n| n >= 1), "{vt}");
+        assert!(event["encoders"].as_array().unwrap().contains(&svt));
+        assert_eq!(
+            event["audio"][0],
+            json!({ "codec": "aac", "decode": "none", "encode": "none", "backends": [],
+                     "guidance": [{ "code": "laterBatch", "batch": "6C" }] })
         );
     }
-    assert_eq!(
-        event["encoders"],
-        json!([{ "backend": "svt-av1", "class": "software", "codec": "av1", "hw": false,
-                 "intraOnly": false }])
-    );
-    assert_eq!(
-        event["audio"],
-        json!([{ "codec": "aac", "decode": "none", "encode": "none", "backends": [],
-                 "guidance": [{ "code": "laterBatch", "batch": "6C" }] }])
-    );
     // Neither the adapter's name nor a path is in anything the family sent.
     let text = event.to_string();
     assert!(!text.contains(&gpu.name), "{text}");

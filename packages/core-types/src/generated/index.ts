@@ -1243,13 +1243,6 @@ export type Link =
  */
 export type CancelReason = "cancel" | "pause";
 /**
- * How a codec direction is served on this machine (spec §6.2).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "CapSupport".
- */
-export type CapSupport = "hardware" | "software" | "none";
-/**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "UnmeasuredReason".
  */
@@ -1794,6 +1787,13 @@ export type EventPayload =
       kv: 0;
       payload: RenderSample;
     };
+/**
+ * Why the probe left a hardware encoder out (plan 6B-1 Decision 19).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ExclusionReason".
+ */
+export type ExclusionReason = "openFailed" | "failed" | "hung";
 /**
  * A catalog file's state in this server (Decision 34).
  *
@@ -5073,8 +5073,8 @@ export interface AudioBackendEntry {
   name: string;
 }
 /**
- * One audio codec on this machine (none decode or encode before 6C; the rows carry the
- * guidance, plan 6B-1 Decision 1).
+ * One audio codec on this machine: the build's audio backends (6C) that serve it, with
+ * guidance for a gap (OS AAC on macOS and Windows: 6C Tasks 15–17).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AudioCodecCaps".
@@ -5474,7 +5474,7 @@ export interface CallLimits {
   timeoutS: number;
 }
 /**
- * `media.capabilities` v1 takes no params.
+ * `media.capabilities` takes no params (v1 and v2 alike).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "CapabilitiesParams".
@@ -5732,30 +5732,6 @@ export interface Check {
   details: unknown;
   name: string;
   ok: boolean;
-}
-/**
- * What this machine can decode and encode: the shape of `fin-codecs`' `Capabilities`.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "CodecCapabilities".
- */
-export interface CodecCapabilities {
-  video: LegacyCodecCaps[];
-}
-/**
- * v1: one codec's support, the shape of `fin-codecs`' `CodecSupport`.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "LegacyCodecCaps".
- */
-export interface LegacyCodecCaps {
-  /**
-   * The backends that would be used, decode first.
-   */
-  backends: string[];
-  codec: VideoCodec;
-  decode: CapSupport;
-  encode: CapSupport;
 }
 /**
  * One codec (and profile and bit depth, when the row is about one) on this machine.
@@ -6634,6 +6610,24 @@ export interface ExcludeSpec {
   caseSensitive: boolean;
   exclude?: string[];
   include?: string[];
+}
+/**
+ * A hardware encoder the probe found but left out: it failed its test clip, so neither the
+ * proxy codec choice nor `hwenc` counts it. Names and the error's code only (owner decision
+ * 7: no OS string).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ExcludedEncoder".
+ */
+export interface ExcludedEncoder {
+  backend: string;
+  class: VendorClass;
+  /**
+   * The error's code (`ENCODE_FAILED`, `ENCODER_HUNG`, `CODEC_UNAVAILABLE`, …).
+   */
+  code: string;
+  codec: VideoCodec;
+  reason: ExclusionReason;
 }
 /**
  * What an open must find (Decision 19 step 3): the catalogued size, mtime and, when the
@@ -7944,45 +7938,6 @@ export interface KnownDir {
   volume?: VolumeIdentity;
 }
 /**
- * What `media.capabilities` v1 answers (plan 6A Task 13): codecs, the GPU a render would use
- * (`null` when no adapter, not even a software one, can be opened) and the worker's versions.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "LegacyMediaCapabilities".
- */
-export interface LegacyMediaCapabilities {
-  codecs: CodecCapabilities;
-  gpu?: GpuAdapter | null;
-  worker: LegacyWorkerInfo;
-}
-/**
- * v1: the worker binary's versions.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "LegacyWorkerInfo".
- */
-export interface LegacyWorkerInfo {
-  /**
-   * [`RENDER_VERSION`](crate::RENDER_VERSION): part of every cache key (spec §2.5).
-   */
-  renderVersion: number;
-  /**
-   * The OS confinement the worker applied to itself (spec §3.5.1, plan 6B-1 Task 18); an
-   * answer from before it has none: `none`.
-   */
-  sandbox?: "none" | "landlock" | "worker";
-  /**
-   * The compositor's pipeline set (`fin_compositor::shader_digest`: its WGSL and pipeline
-   * code, 16 hex digits): part of the GPU shader cache's key (sp6 §26.7 answer 8). An answer
-   * from before it has none.
-   */
-  shaderDigest?: string;
-  /**
-   * The `fin-workers` crate's version.
-   */
-  version: string;
-}
-/**
  * The `library.batch` call's params.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -8756,7 +8711,8 @@ export interface ManifestPcm {
 /**
  * What `media.capabilities` v2 answers: per codec, profile and bit depth what this machine
  * decodes and encodes and through which backend (with guidance for every gap), the audio
- * codecs, the encoders that passed their test clip, the GPU a render would use and the worker.
+ * codecs, the encoders that passed their test clip (and those left out), the GPU a render
+ * would use and the worker.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "MediaCapabilities".
@@ -8765,6 +8721,10 @@ export interface MediaCapabilities {
   audio: AudioCodecCaps[];
   codecs: CodecCaps[];
   encoders: EncoderCaps[];
+  /**
+   * Hardware encoders that failed their test clip (absent when none did).
+   */
+  excluded?: ExcludedEncoder[];
   gpu?: GpuAdapter | null;
   worker: WorkerInfo;
 }

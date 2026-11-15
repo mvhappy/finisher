@@ -308,6 +308,21 @@ impl EncoderSession {
         &self.notes
     }
 
+    /// Ends the session and waits (at most its deadline) until its thread has dropped the
+    /// encoder, so a session limit counts it free again (the capability probe's next clip).
+    /// Dropping the session ends it without waiting.
+    pub fn close(self) {
+        let Runner { tx, rx, .. } = self.runner;
+        drop(tx);
+        // `serve` drops the encoder before its event sender, so the channel disconnects after.
+        let until = Instant::now() + self.deadline;
+        while let Some(left) = until.checked_duration_since(Instant::now()) {
+            if rx.recv_timeout(left).is_err() {
+                return;
+            }
+        }
+    }
+
     /// The configuration record for the container (`av1C`, `avcC`), from the encoder now in
     /// use. Ask after `End` (encoders that build it from their output have it then). An
     /// encoder that hangs here, its work done, is `ENCODER_HUNG` without a fallback.

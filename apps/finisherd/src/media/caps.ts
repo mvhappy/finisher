@@ -1,11 +1,12 @@
-// `media.capabilities` (6A plan Task 13): what this machine's media worker can decode, encode
-// and draw on, answered by a warm `media.capabilities` job once per server run and kept.
+// `media.capabilities` (6A plan Task 13; v2, 6B-1 Task 8): what this machine's media worker can
+// decode, encode and draw on (the capability probe's report), answered by a warm
+// `media.capabilities` job once per server run and kept.
 // A failure is not kept: the next call asks again. The first answer sizes the `hwenc` pool
 // (6B-1 Task 9, Decision 18): the smallest session limit the probe counted on a hardware
-// encoder, else 2 (the pool's default, which a failed or v1 answer leaves as it is).
+// encoder, else 2 (the pool's default, which a failed answer, or one with no hardware encoder,
+// leaves as it is).
 import type { FinError, JobOwner } from "@finisher/contracts";
-// v1 until the worker answers v2 (6B-1 Task 8).
-import type { LegacyMediaCapabilities as MediaCapabilities } from "@finisher/core-types";
+import type { MediaCapabilities } from "@finisher/core-types";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
 import { MEDIA_CAPABILITIES } from "../jobs/kinds/media.capabilities.ts";
@@ -18,8 +19,8 @@ const WAIT_MS = 60_000;
 export const HWENC_DEFAULT = 2;
 
 /** The `hwenc` pool size a report asks for: the smallest counted limit of a hardware encoder
- * (the pool is shared by them all), else [`HWENC_DEFAULT`]. Reads v2's `encoders`; a v1
- * answer has none. */
+ * (the pool is shared by them all), else [`HWENC_DEFAULT`]. Reads v2's `encoders` (each passed
+ * the probe's test clip; those that failed are in `excluded`). */
 export function hwencSize(answer: unknown): number {
   const encoders: ReadonlyArray<{ hw?: unknown; sessionLimit?: unknown }> =
     typeof answer === "object" && answer !== null && Array.isArray((answer as { encoders?: unknown }).encoders) ? (answer as { encoders: [] }).encoders : [];

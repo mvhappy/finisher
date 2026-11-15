@@ -54,6 +54,8 @@ const workerConfined = (): boolean => currentSandboxStatus().worker.kind === "en
 interface EncoderRow {
   readonly codec?: unknown;
   readonly hw?: unknown;
+  readonly intraOnly?: unknown;
+  readonly intraFps?: unknown;
 }
 
 interface CodecRow {
@@ -64,7 +66,7 @@ interface CodecRow {
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** The report's codec rows: v2 `codecs[]`, v1 `codecs.video[]`. */
+/** The report's codec rows (v2 `codecs[]`; a v1 answer's `codecs.video[]` is still read). */
 function codecRows(report: unknown): ReadonlyArray<CodecRow> {
   if (!isObj(report)) return [];
   const c = report.codecs;
@@ -81,6 +83,47 @@ export function hardwareEncoder(report: unknown, codec: string): boolean {
   const encoders = isObj(report) && Array.isArray(report.encoders) ? (report.encoders as ReadonlyArray<EncoderRow>) : undefined;
   if (encoders !== undefined) return encoders.some((e) => isObj(e) && e.codec === codec && e.hw === true);
   return codecRows(report).some((r) => r.codec === codec && r.encode === "hardware");
+}
+
+/**
+ * Decision 8: a `540` proxy may be all-intra when the hardware encoder it will use (the report's
+ * first for the codec: `open_encoder` takes hardware first) encoded the probe's test clip
+ * intra-only at ≥ 8× real time (the clip's 30 fps). Not part of the cache key (a follow-up):
+ * the measurement is this machine's, so an entry made either way serves its frames alike.
+ */
+export const INTRA_MIN_FPS = 8 * 30;
+
+export function intraOk(report: unknown, codec: string): boolean {
+  const encoders = isObj(report) && Array.isArray(report.encoders) ? (report.encoders as ReadonlyArray<EncoderRow>) : [];
+  const first = encoders.find((e) => isObj(e) && e.codec === codec && e.hw === true);
+  return first !== undefined && first.intraOnly === true && typeof first.intraFps === "number" && first.intraFps >= INTRA_MIN_FPS;
+}
+
+/** The guidance lines (`{code, batch?, fix}`) of the report's rows of `codec`, each once. */
+export function codecGuidance(report: unknown, codec: string): ReadonlyArray<{ code: string; batch?: string; fix: string }> {
+  const out: { code: string; batch?: string; fix: string }[] = [];
+  for (const r of codecRows(report)) {
+    if (r.codec !== codec || !Array.isArray((r as { guidance?: unknown }).guidance)) continue;
+    for (const g of (r as { guidance: ReadonlyArray<unknown> }).guidance) {
+      if (!isObj(g) || typeof g.code !== "string" || typeof g.fix !== "string") continue;
+      if (out.some((o) => o.code === g.code && o.fix === g.fix)) continue;
+      out.push({ code: g.code, ...(typeof g.batch === "string" ? { batch: g.batch } : {}), fix: g.fix });
+    }
+  }
+  return out;
+}
+
+/**
+ * A planning refusal with the report's guidance: `CODEC_UNAVAILABLE {direction: decode}` (no
+ * decoder here for the source's codec) gains `details.guidance` (the codec's lines) and their
+ * first fix (spec §6.2: gaps get guidance).
+ */
+export function withGuidance(e: FinError, report: unknown, codec: string): FinError {
+  const details = isObj(e.details) ? e.details : {};
+  if (e.code !== "CODEC_UNAVAILABLE" || details.direction !== "decode") return e;
+  const guidance = codecGuidance(report, codec);
+  if (guidance.length === 0) return e;
+  return finError(e.code, e.message, { ...details, guidance }, guidance[0]!.fix);
 }
 
 /** Decision 5: H.264 where a hardware encoder makes it, else AV1 (SVT-AV1). */

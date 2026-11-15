@@ -94,7 +94,6 @@ fn main() {
         g.subschema_for::<fin_media::jobs::LookParams>();
         g.subschema_for::<fin_media::jobs::LookResult>();
         g.subschema_for::<fin_media::jobs::CapabilitiesParams>();
-        g.subschema_for::<fin_media::jobs::LegacyMediaCapabilities>();
         g.subschema_for::<fin_media::jobs::MediaCapabilities>();
         g.subschema_for::<fin_media::jobs::ShaderCacheParams>();
         g.subschema_for::<fin_media::jobs::ShaderCacheResult>();

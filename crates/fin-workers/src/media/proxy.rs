@@ -247,6 +247,16 @@ fn make(
     let decoder_class = backend(decoder)
         .map(|b| b.class)
         .ok_or_else(|| CoreError::new("INTERNAL", format!("{decoder} is not a known backend")))?;
+    // Before the key: DV 5 is refused whichever decoder took it (VideoToolbox refuses it first).
+    let info: MediaInfo = reader.info().clone();
+    let video: VideoTrackInfo = info.video.clone().ok_or_else(|| {
+        item(
+            "NOT_FOUND",
+            "the file has no video track".into(),
+            json!({ "kind": "videoTrack" }),
+        )
+    })?;
+    refuse_dolby_vision_5(&video)?;
     // What this build reads of the audio is in the key too (Task 20 review), from the file.
     let audio_key = source_audio(
         reader.info().container,
@@ -263,15 +273,6 @@ fn make(
             }),
         ));
     }
-    let info: MediaInfo = reader.info().clone();
-    let video: VideoTrackInfo = info.video.clone().ok_or_else(|| {
-        item(
-            "NOT_FOUND",
-            "the file has no video track".into(),
-            json!({ "kind": "videoTrack" }),
-        )
-    })?;
-    refuse_dolby_vision_5(&video)?;
     let table = reader.table().clone();
     let frames = table.len() as u64;
     // A source that presents no frame has nothing to proxy: typed, never an empty proxy.

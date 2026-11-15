@@ -1,0 +1,276 @@
+//! The probe's test clips (plan 6B-1 Decision 19): a 16-frame 540p NV12 clip each hardware
+//! encoder must encode under `ENCODER_HUNG`'s deadline (Decision 20; the encoder session's own),
+//! the same clip intra-only for Decision 8's speed, concurrent sessions up to [`MAX_SESSIONS`],
+//! and the one-frame fixtures a platform decoder must decode (an encoder's clip muxed in memory).
+//!
+//! Every session is opened through `open_encoder` with `EncodePurpose::Proxy` on a
+//! [`ProbeResult`] of the one backend under test, so the policy and the hang deadline apply as
+//! they do to a proxy job, and no other encoder stands in for it.
+
+use std::io::Cursor;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use fin_container::{CodecConfig, Demuxer, Limits, Mp4Options, Mp4Writer, VideoTrackConfig};
+use fin_core::{CoreError, Rational};
+use fin_media::backend::EncodePurpose;
+use fin_media::jobs::ExclusionReason;
+use fin_media::{ColourTags, Rotation, Size, VideoCodec};
+use serde_json::json;
+
+use crate::config::{DecoderConfig, EncoderConfig, Gop, RateControl};
+use crate::frame::{EncodedPacket, RawFrame};
+use crate::hung::{EncoderSession, Fed, Output};
+use crate::registry::{DecoderBackend, EncoderBackend, ProbeResult, open_encoder};
+
+/// Frames in a test clip.
+pub const CLIP_FRAMES: u32 = 16;
+/// The test clip's size: the `540` proxy tier's.
+pub const CLIP_SIZE: Size = Size::new(960, 540);
+/// The test clip's rate (Decision 20's deadline is `max(2 s, 120 frames)` at it: 4 s).
+pub const CLIP_RATE: i64 = 30;
+/// Concurrent sessions counted at most (`sessionLimit`).
+pub const MAX_SESSIONS: u32 = 4;
+/// Keyframe spacing of the test clip (the `540` tier's 0.25 s at 30 fps, rounded up).
+const KEY_EVERY: u32 = 8;
+
+/// The test clip: frame `i` is a luma ramp with a bright block moving across it, so every
+/// frame differs from the last (an encoder cannot skip it) and the clip is the same each run.
+pub fn frames(size: Size, count: u32) -> Vec<RawFrame> {
+    let (w, h) = (size.width as usize, size.height as usize);
+    let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+    (0..count)
+        .map(|i| {
+            let i = i as usize;
+            let mut y = vec![0u8; w * h];
+            for (r, row) in y.chunks_exact_mut(w).enumerate() {
+                for (c, v) in row.iter_mut().enumerate() {
+                    *v = (16 + (c * 200 / w.max(1) + r * 20 / h.max(1) + i * 3) % 220) as u8;
+                }
+            }
+            let (bx, by, side) = ((i * 37) % w.max(1), (i * 23) % h.max(1), (h / 6).max(2));
+            for r in by..(by + side).min(h) {
+                y[r * w + bx..r * w + (bx + side).min(w)].fill(235);
+            }
+            let uv = (0..cw * ch)
+                .flat_map(|k| {
+                    [
+                        (64 + (k + i * 5) % 128) as u8,
+                        (192 - (k / cw + i) % 128) as u8,
+                    ]
+                })
+                .collect();
+            RawFrame::nv12(size, y, uv)
+        })
+        .collect()
+}
+
+/// The config of a test clip in `codec` at `size` (intra-only when `intra`), for `backend`'s
+/// adapter.
+fn config(
+    backend: &Arc<dyn EncoderBackend>,
+    codec: VideoCodec,
+    size: Size,
+    intra: bool,
+) -> EncoderConfig {
+    EncoderConfig {
+        codec,
+        profile: None,
+        size,
+        rate: Rational::from_int(CLIP_RATE),
+        gop: Gop {
+            key_every_frames: KEY_EVERY,
+            closed: true,
+            intra_only: intra,
+            b_frames: false,
+        },
+        // The proxies' quality setting (VideoToolbox maps it onto its quality; SVT-AV1 takes it).
+        rc: RateControl::Crf(38),
+        purpose: EncodePurpose::Proxy,
+        adapter: backend.adapter(),
+        preset: None,
+        threads: 1,
+        colour: ColourTags::BT709,
+    }
+}
+
+/// A test clip that came out whole.
+pub struct Encoded {
+    /// The session, still open (it counts towards the session limit).
+    pub session: EncoderSession,
+    pub packets: Vec<EncodedPacket>,
+    pub config: CodecConfig,
+    /// From the first frame sent to the last packet (opening excluded).
+    pub took: Duration,
+}
+
+/// Why a clip failed: Decision 19's reason and the error's code.
+#[derive(Debug, Clone)]
+pub struct Failure {
+    pub reason: ExclusionReason,
+    pub code: String,
+}
+
+impl Failure {
+    fn of(e: &CoreError, opening: bool) -> Failure {
+        let reason = if e.code == "ENCODER_HUNG" {
+            ExclusionReason::Hung
+        } else if opening {
+            ExclusionReason::OpenFailed
+        } else {
+            ExclusionReason::Failed
+        };
+        Failure {
+            reason,
+            code: e.code.clone(),
+        }
+    }
+
+    /// A clip that came out malformed (a missing, extra or repeated packet, no keyframe first).
+    fn malformed() -> Failure {
+        Failure {
+            reason: ExclusionReason::Failed,
+            code: "ENCODE_FAILED".into(),
+        }
+    }
+}
+
+/// Opens a session of `backend` alone for a clip in `codec`.
+pub fn open(
+    backend: &Arc<dyn EncoderBackend>,
+    codec: VideoCodec,
+    size: Size,
+    intra: bool,
+) -> Result<EncoderSession, CoreError> {
+    let only = ProbeResult::new(Vec::new(), vec![backend.clone()]);
+    open_encoder(&config(backend, codec, size, intra), &only)
+}
+
+/// Encodes `frames` with `backend` alone and checks the result: one packet per frame with its
+/// pts, a keyframe first, a configuration record. A hang, an error or a malformed result fails.
+pub fn encode(
+    backend: &Arc<dyn EncoderBackend>,
+    codec: VideoCodec,
+    frames: &[RawFrame],
+    intra: bool,
+) -> Result<Encoded, Failure> {
+    let size = frames.first().map_or(CLIP_SIZE, |f| f.size);
+    let mut session = open(backend, codec, size, intra).map_err(|e| Failure::of(&e, true))?;
+    let started = Instant::now();
+    let packets = drive(&mut session, frames).map_err(|e| Failure::of(&e, false))?;
+    let took = started.elapsed();
+    let mut seen: Vec<i64> = packets.iter().map(|p| p.pts).collect();
+    seen.sort_unstable();
+    let whole = seen.iter().copied().eq(0..frames.len() as i64);
+    if !whole || !packets.first().is_some_and(|p| p.keyframe) {
+        return Err(Failure::malformed());
+    }
+    let config = session.config().map_err(|e| Failure::of(&e, false))?;
+    Ok(Encoded {
+        session,
+        packets,
+        config,
+        took,
+    })
+}
+
+/// Sends every frame and collects the packets (a restart, which a one-candidate session never
+/// asks for, is a failure).
+fn drive(s: &mut EncoderSession, frames: &[RawFrame]) -> Result<Vec<EncodedPacket>, CoreError> {
+    let restart = || CoreError::new("ENCODE_FAILED", "the test clip's session restarted");
+    let mut packets = Vec::with_capacity(frames.len());
+    for (i, f) in frames.iter().enumerate() {
+        if s.send(f.clone(), i as i64, false)? == Fed::Restart {
+            return Err(restart());
+        }
+        loop {
+            match s.receive()? {
+                Output::Packet(p) => packets.push(p),
+                Output::Pending | Output::End => break,
+                Output::Restart => return Err(restart()),
+            }
+        }
+    }
+    if s.finish()? == Fed::Restart {
+        return Err(restart());
+    }
+    loop {
+        match s.receive()? {
+            Output::Packet(p) => packets.push(p),
+            Output::End => return Ok(packets),
+            Output::Pending => {}
+            Output::Restart => return Err(restart()),
+        }
+    }
+}
+
+/// Opens sessions of `backend` beside the `held` ones until one fails or [`MAX_SESSIONS`] are
+/// open: the session limit.
+pub fn count_sessions(
+    backend: &Arc<dyn EncoderBackend>,
+    codec: VideoCodec,
+    mut held: Vec<EncoderSession>,
+) -> u32 {
+    while (held.len() as u32) < MAX_SESSIONS {
+        match open(backend, codec, CLIP_SIZE, false) {
+            Ok(s) => held.push(s),
+            Err(_) => break,
+        }
+    }
+    held.len() as u32
+}
+
+/// `packets` (in decode order, one per frame, no reordering) in an MP4 in memory; `None` when
+/// the record is not one a decoder reads from a container (a fake's).
+pub fn mux(config: &CodecConfig, size: Size, packets: &[EncodedPacket]) -> Option<Vec<u8>> {
+    let build = || -> Result<Vec<u8>, CoreError> {
+        let mut w = Mp4Writer::new(Cursor::new(Vec::new()), Mp4Options::default())?;
+        let track = w.add_video(VideoTrackConfig {
+            config: config.clone(),
+            coded: size,
+            timescale: CLIP_RATE as u32,
+            rotation: Rotation::R0,
+            pixel_aspect: Rational::from_int(1),
+            colour: ColourTags::BT709,
+            hdr: None,
+        })?;
+        for (k, p) in packets.iter().enumerate() {
+            w.write(track, &p.data, k as i64, k as i64, 1, p.keyframe)?;
+        }
+        Ok(w.finish()?.into_inner())
+    };
+    match config {
+        CodecConfig::Avc { .. } | CodecConfig::Hevc { .. } | CodecConfig::Av1 { .. } => {
+            build().ok()
+        }
+        _ => None,
+    }
+}
+
+/// Decodes the fixture `mp4` with `decoder` alone: `Ok(hw)` (whether its first frame was
+/// decoded on hardware) when a frame came out, else the error.
+pub fn decode(decoder: &Arc<dyn DecoderBackend>, mp4: &[u8]) -> Result<bool, CoreError> {
+    let mut d = Demuxer::open(Cursor::new(mp4), &Limits::default())?;
+    let track = d
+        .video()
+        .cloned()
+        .ok_or_else(|| CoreError::new("MEDIA_CORRUPT", "the fixture has no video"))?;
+    let mut dec = decoder.open(&DecoderConfig::new(&track))?;
+    let mut buf = Vec::new();
+    let mut first = None;
+    for i in 0..track.sample_count() {
+        d.read_sample(track.track, i as u32, &mut buf)?;
+        dec.send(&buf, i as i64)?;
+        while let Some(f) = dec.receive()? {
+            first.get_or_insert(f.hw);
+        }
+    }
+    dec.finish()?;
+    while let Some(f) = dec.receive()? {
+        first.get_or_insert(f.hw);
+    }
+    first.ok_or_else(|| {
+        CoreError::new("DECODE_FAILED", "the fixture gave no frame")
+            .with_details(json!({ "backend": decoder.entry().name }))
+    })
+}

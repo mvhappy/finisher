@@ -201,7 +201,7 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
         );
         frames.push(frame);
     }
-    let hw = first_decode.is_some_and(|(codec, _)| diag::decodes_in_hardware(&warm.caps, codec));
+    let hw = first_decode.is_some_and(|(codec, _)| diag::decodes_in_hardware(&warm.probe, codec));
     if diagnostics {
         stats.media = Some(diag::job_media(&JobFacts {
             frames: &frames,

@@ -1,39 +1,25 @@
-//! `media.capabilities` v1 (plan 6A Task 13; the journal's event is v2, 6B-1 Task 19): what this machine decodes and encodes, the GPU a
-//! render would use and the worker's versions. A warm worker answers from what it already
-//! holds: the codec table is fixed per build and the GPU is the one `media.look` opens (made
-//! here when no look ran yet, and kept for the next job). A machine with no adapter, not even
-//! a software one, answers `gpu: null`; any other GPU error is the job's.
+//! `media.capabilities` v2 (plan 6B-1 Task 8; the journal's event is v2 too, Task 19): the
+//! capability probe's report (`fin_codecs::probe`: per codec, profile and bit depth what this
+//! machine decodes and encodes and through which backend, with guidance for every gap; the
+//! encoders that passed their test clip, with intra-only speed and session limit; those left
+//! out), the GPU a render would use and the worker's versions and confinement. A warm worker
+//! probes once and answers from what it holds (the server also caches the answer for its run);
+//! the GPU is the one `media.look` opens (made here when no look ran yet, and kept for the next
+//! job). A machine with no adapter, not even a software one, answers `gpu: null`; any other GPU
+//! error is the job's.
 
-use fin_codecs::{CodecSupport, Support};
+use fin_codecs::probe::{self, Report};
 use fin_jobs::worker::JobCtx;
 use fin_jobs::{JobError, StartJob};
 use fin_media::RENDER_VERSION;
 use fin_media::jobs::{
-    CapSupport, CapabilitiesParams, CodecCapabilities, LegacyCodecCaps, LegacyMediaCapabilities,
-    LegacyWorkerInfo, WorkerSandbox,
+    CapabilitiesParams, GpuAdapter, MediaCapabilities, WorkerInfo, WorkerSandbox,
 };
 use serde_json::Value;
 
+use super::diag;
 use super::look::{adapter, gpu};
 use super::{Warm, job_error};
-use super::{caps_report, diag};
-
-fn support(s: Support) -> CapSupport {
-    match s {
-        Support::Hardware => CapSupport::Hardware,
-        Support::Software => CapSupport::Software,
-        Support::None => CapSupport::None,
-    }
-}
-
-fn codec(c: &CodecSupport) -> LegacyCodecCaps {
-    LegacyCodecCaps {
-        codec: c.codec,
-        decode: support(c.decode),
-        encode: support(c.encode),
-        backends: c.backends.clone(),
-    }
-}
 
 /// The sandbox in force (sp6 §3.5.1, §15): `landlock` once the worker profile's Landlock phase
 /// restricted this process (Linux, no seccomp yet; Windows after the AppContainer token check),
@@ -49,6 +35,27 @@ pub(crate) fn sandbox() -> WorkerSandbox {
     }
 }
 
+/// The answer of `report` with `gpu` and `sandbox` (the worker's own facts).
+pub(crate) fn answer(
+    report: &Report,
+    gpu: Option<GpuAdapter>,
+    sandbox: WorkerSandbox,
+) -> MediaCapabilities {
+    MediaCapabilities {
+        codecs: report.codecs.clone(),
+        audio: report.audio.clone(),
+        encoders: report.encoders.clone(),
+        excluded: report.excluded.clone(),
+        gpu,
+        worker: WorkerInfo {
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            render_version: RENDER_VERSION,
+            sandbox,
+            shader_digest: Some(fin_compositor::shader_digest().to_string()),
+        },
+    }
+}
+
 pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Value, JobError> {
     serde_json::from_value::<CapabilitiesParams>(job.params.clone())
         .map_err(|e| JobError::new("JOB_PARAMS_INVALID", format!("params: {e}")))?;
@@ -57,24 +64,13 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
         Err(e) if e.code == "GPU_UNAVAILABLE" => None,
         Err(e) => return Err(e),
     };
-    let result = LegacyMediaCapabilities {
-        codecs: CodecCapabilities {
-            video: warm.caps.video.iter().map(codec).collect(),
-        },
-        gpu,
-        worker: LegacyWorkerInfo {
-            version: env!("CARGO_PKG_VERSION").to_string(),
-            render_version: RENDER_VERSION,
-            sandbox: sandbox(),
-            shader_digest: Some(fin_compositor::shader_digest().to_string()),
-        },
-    };
-    // Once per server run in practice: the server caches the answer (Task 13). Built only
-    // when diagnostics are on. The journal's kind is v2 (6B-1 Task 19), from the v2 report of the
-    // backends this worker has; the answer stays v1 until Task 8's probe answers v2.
+    // The probe runs once per worker (the server asks once per run): its encoders' test clips
+    // and session counts take a few hundred milliseconds.
+    let report = warm.report.get_or_insert_with(|| probe::probe(&warm.probe));
+    let result = answer(report, gpu, sandbox());
+    // Built only when diagnostics are on (journal kind v2, Task 19).
     if ctx.diagnostics() {
-        let report = caps_report::report(&warm.probe, result.gpu.clone(), sandbox());
-        let event = diag::capabilities_event(&report);
+        let event = diag::capabilities_event(&result);
         ctx.diag(
             "media.capabilities",
             serde_json::to_value(event).expect("capabilities serialise"),
@@ -82,4 +78,49 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
     }
     serde_json::to_value(result)
         .map_err(|e| job_error(fin_core::CoreError::new("INTERNAL", e.to_string())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fin_codecs::ProbeResult;
+    use fin_media::jobs::{Guidance, GuidanceCode};
+
+    #[test]
+    fn the_event_holds_no_name_or_path_of_the_report() {
+        use crate::media::diag::capabilities_event;
+        let gpu = GpuAdapter {
+            backend: "vulkan".into(),
+            device_type: "Cpu".into(),
+            name: "llvmpipe (/home/someone/.local/lib/libvulkan_lvp.so)".into(),
+            vendor: 0x10005,
+            device: 0,
+            driver_major: Some(25),
+            software: true,
+            driver_id: Some("0123456789abcdef".into()),
+        };
+        let report = probe::probe(&ProbeResult::software_only());
+        let mut r = answer(&report, Some(gpu), WorkerSandbox::Landlock);
+        // A future backend reporting its friendly name, and guidance text with a path in it.
+        r.encoders[0].backend = "Intel® Quick Sync Video H.264 Encoder MFT".into();
+        r.codecs[0].guidance.push(Guidance {
+            code: GuidanceCode::GpuDriver,
+            batch: None,
+            fix: "install C:\\Drivers\\gpu.inf".into(),
+        });
+        let text = serde_json::to_string(&capabilities_event(&r)).unwrap();
+        for banned in [
+            "someone",
+            "llvmpipe",
+            "Intel",
+            "MFT",
+            "Drivers",
+            "install",
+            env!("CARGO_PKG_VERSION"),
+        ] {
+            assert!(!text.contains(banned), "{banned}: {text}");
+        }
+        assert!(text.contains(r#""sandbox":"landlock""#), "{text}");
+        assert!(text.contains(r#""code":"gpuDriver""#), "{text}");
+    }
 }

@@ -115,8 +115,13 @@ describe("the job", () => {
     const v = await t.runJob(MEDIA_PROBE_DEEP, params({ projectId: p.engine.projectId, renderVersion: 1, capsDigest: "c" }), { project: p.engine.projectId });
     expect(v.state, JSON.stringify(v.error)).toBe("succeeded");
     const r = v.result as ProbeDeepResult;
-    expect(r).toMatchObject({ asset: "a1", fingerprint: "fp-a1", codec: "av1", decodable: true, backend: "dav1d", class: "software", hw: false });
-    expect(r.firstFrame).toEqual({ width: 160, height: 90, format: "i420" });
+    // The worker's first AV1 decoder (6B-1 Task 8): VideoToolbox (NV12) on a Mac that decodes
+    // AV1, else dav1d (I420).
+    expect(r).toMatchObject({ asset: "a1", fingerprint: "fp-a1", codec: "av1", decodable: true });
+    const vt = r.backend === "videotoolbox";
+    expect(r).toMatchObject(vt ? { class: "os", hw: true } : { backend: "dav1d", class: "software", hw: false });
+    if (vt) expect(process.platform).toBe("darwin");
+    expect(r.firstFrame).toEqual({ width: 160, height: 90, format: vt ? "nv12" : "i420" });
     expect(r.hdr).toBeUndefined();
   }, 120_000);
 

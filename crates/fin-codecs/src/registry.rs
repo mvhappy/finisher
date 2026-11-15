@@ -1,6 +1,6 @@
 //! Backend choice (plan 6B-1 Task 3, spec §6.1–6.2): which decoder serves a stream and which
-//! encoders may serve an encode. A [`ProbeResult`] lists the backends this machine has (6A's
-//! software pair until the capability probe of Task 8); [`open_decoder`] takes the first that
+//! encoders may serve an encode. A [`ProbeResult`] lists the backends this machine has (the
+//! capability probe's [`crate::probe::backends`], Task 8); [`open_decoder`] takes the first that
 //! decodes the stream's codec, profile and bit depth, OS before GPU before software, and
 //! [`open_encoder`] filters its candidates through `fin_media::backend::encoder_allowed`, the
 //! one policy function. **No other code opens an encoder** (`check-encoder-call-sites`).
@@ -15,7 +15,6 @@ use fin_media::backend::{BackendEntry, VendorClass, backend, encoder_allowed};
 use fin_media::jobs::Profile;
 use serde_json::json;
 
-use crate::caps::{Capabilities, CodecSupport, Support};
 use crate::config::{AdapterBinding, DecoderConfig, EncoderConfig, StreamDesc};
 use crate::hung::EncoderSession;
 pub use crate::hung::OpenToken;
@@ -117,21 +116,12 @@ impl ProbeResult {
         )
     }
 
-    /// This OS's backends before 6A's software pair: VideoToolbox decode (Task 4) and encode
-    /// (Task 5) on macOS, dav1d staying AV1's decoder fallback and SVT-AV1 its encoder. The
-    /// capability probe (Task 8) replaces it and moves the workers onto it.
+    /// This OS's backends before 6A's software pair (the capability probe's
+    /// [`crate::probe::backends`]): VideoToolbox decode and encode on macOS (Tasks 4–5), dav1d
+    /// staying AV1's decoder fallback and SVT-AV1 its encoder; Media Foundation on Windows is
+    /// owed (Tasks 6–8). Every media worker opens its decoders and encoders from it (Task 8).
     pub fn platform() -> ProbeResult {
-        let decoders: Vec<Arc<dyn DecoderBackend>> = vec![
-            #[cfg(target_os = "macos")]
-            Arc::new(crate::apple::VideoToolboxBackend),
-            Arc::new(crate::av1::Dav1dBackend),
-        ];
-        let encoders: Vec<Arc<dyn EncoderBackend>> = vec![
-            #[cfg(target_os = "macos")]
-            Arc::new(crate::apple::VideoToolboxEncoderBackend),
-            Arc::new(crate::av1::SvtBackend),
-        ];
-        ProbeResult::new(decoders, encoders)
+        crate::probe::backends()
     }
 
     pub fn decoders(&self) -> &[Arc<dyn DecoderBackend>] {
@@ -175,53 +165,6 @@ impl ProbeResult {
             .collect();
         v.sort_by_key(|e| (!e.hw(), rank(e.entry().class)));
         v
-    }
-
-    /// The v1 report (`media.capabilities` v1, plan 6A Task 13): per codec whether it is
-    /// decoded and encoded, in hardware or software, and by which backends (decode first).
-    pub fn capabilities(&self) -> Capabilities {
-        let codecs = [
-            VideoCodec::Av1,
-            VideoCodec::H264,
-            VideoCodec::Hevc,
-            VideoCodec::Vp9,
-            VideoCodec::ProRes,
-        ];
-        let level = |hw: Option<bool>| match hw {
-            Some(true) => Support::Hardware,
-            Some(false) => Support::Software,
-            None => Support::None,
-        };
-        let video = codecs
-            .into_iter()
-            .map(|codec| {
-                let s = StreamDesc {
-                    codec,
-                    profile: None,
-                    bit_depth: 8,
-                    chroma: fin_media::Chroma::Yuv420,
-                };
-                let dec = self.decoder_candidates(&s, None);
-                let enc = self.encoder_candidates(codec, None, None);
-                let mut backends: Vec<String> = Vec::new();
-                for name in dec
-                    .iter()
-                    .map(|d| d.entry().name)
-                    .chain(enc.iter().map(|e| e.entry().name))
-                {
-                    if !backends.iter().any(|b| b == name) {
-                        backends.push(name.to_string());
-                    }
-                }
-                CodecSupport {
-                    codec,
-                    decode: level(dec.iter().map(|d| d.hw()).max()),
-                    encode: level(enc.iter().map(|e| e.hw()).max()),
-                    backends,
-                }
-            })
-            .collect();
-        Capabilities { video }
     }
 }
 

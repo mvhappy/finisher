@@ -1,5 +1,12 @@
 //! The `media` worker family (sub-project 6 spec §3; plan 6A Tasks 11 and 13): `media.look` v1
-//! and `media.capabilities` v1; `media.probeDeep` v1 (plan 6B-1 Task 11, cold).
+//! and `media.capabilities` v2 (the capability probe's report, plan 6B-1 Task 8);
+//! `media.probeDeep` v1 (plan 6B-1 Task 11, cold).
+//!
+//! - **Backends** (plan 6B-1 Task 8): every kind opens its decoders and encoders from
+//!   `fin_codecs::probe::backends()` (VideoToolbox before dav1d and SVT-AV1 on macOS; the
+//!   software pair on Linux and, until its Media Foundation probe lands, Windows), the set the
+//!   capability report is made of, so a key the host plans from the report names the decoder
+//!   class the worker opens.
 //!
 //! - **Inputs** come from the job directory only (`start.files`, opened with `fin-shm`'s
 //!   no-follow [`checked_open`](fin_shm::checked_open) below the [`JobDir`](fin_shm::JobDir)),
@@ -27,7 +34,8 @@
 //!   a fresh adapter, so the driver's shader cache `finisherd` points at `out/` fills
 //!   (`shader_cache.rs`).
 
-use fin_codecs::{Capabilities, ProbeResult};
+use fin_codecs::ProbeResult;
+use fin_codecs::probe::Report;
 use fin_compositor::{Compositor, Gpu};
 use fin_jobs::worker::{Family, JobCtx};
 use fin_jobs::{JobError, KindVersion, Retry, StartJob};
@@ -35,7 +43,6 @@ use serde_json::Value;
 
 mod audio_src;
 mod caps;
-mod caps_report;
 mod diag;
 mod encode_pipeline;
 #[cfg(feature = "test-hooks")]
@@ -63,7 +70,7 @@ mod wave;
 /// not one of them: it is no fin-core kind and no host ever submits it.
 static KINDS: &[KindVersion] = &[
     KindVersion::new("media.look", 1),
-    KindVersion::new("media.capabilities", 1),
+    KindVersion::new("media.capabilities", 2),
     KindVersion::new("media.probeDeep", 1),
     KindVersion::new("media.proxy", 1),
     KindVersion::new("media.thumbs", 1),
@@ -84,10 +91,10 @@ pub(crate) struct Warm {
     pub gpu: Option<GpuState>,
     pub sources: open_cache::OpenCache,
     pub fonts: fonts::Fonts,
-    /// The backends this machine has (6A's software pair until 6B-1 Task 8's probe).
+    /// The backends this machine has (`fin_codecs::probe::backends`, 6B-1 Task 8).
     pub probe: ProbeResult,
-    /// Their v1 table (`media.capabilities` v1).
-    pub caps: Capabilities,
+    /// The capability probe's report, once `media.capabilities` ran on this worker.
+    pub report: Option<Report>,
     /// Jobs started on this worker.
     pub jobs: u32,
     /// Stage timings since the last flush (`render.stats`; filled only with diagnostics on).
@@ -110,8 +117,8 @@ impl MediaFamily {
                 gpu: None,
                 sources: open_cache::OpenCache::default(),
                 fonts: fonts::Fonts::new(),
-                probe: ProbeResult::software_only(),
-                caps: fin_codecs::capabilities(),
+                probe: fin_codecs::probe::backends(),
+                report: None,
                 jobs: 0,
                 render_stats: diag::RenderBook::default(),
                 replay: false,
@@ -146,7 +153,7 @@ impl Family for MediaFamily {
         self.state.jobs += 1;
         let out = match (job.kind.as_str(), job.kind_version) {
             ("media.look", 1) => look::run(job, ctx, &mut self.state),
-            ("media.capabilities", 1) => caps::run(job, ctx, &mut self.state),
+            ("media.capabilities", 2) => caps::run(job, ctx, &mut self.state),
             ("media.probeDeep", 1) => probe_deep::run(job, ctx, &mut self.state),
             ("media.proxy", 1) => proxy::run(job, ctx, &mut self.state),
             ("media.thumbs", 1) => thumbs::run(job, ctx, &mut self.state),

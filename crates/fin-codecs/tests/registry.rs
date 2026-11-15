@@ -11,13 +11,13 @@ use fin_codecs::testing::fake::{
 };
 use fin_codecs::{
     AdapterBinding, DecoderBackend, DecoderConfig, EncoderBackend, EncoderSession, FallbackNote,
-    FallbackReason, HUNG_FRAMES, Output, ProbeResult, RawFrame, StreamDesc, Support, capabilities,
-    open_decoder, open_encoder,
+    FallbackReason, HUNG_FRAMES, Output, ProbeResult, RawFrame, StreamDesc, open_decoder,
+    open_encoder,
 };
 use fin_container::{Demuxer, Limits};
 use fin_core::CoreError;
 use fin_media::backend::EncodePurpose;
-use fin_media::jobs::Profile;
+use fin_media::jobs::{CapLevel, Profile};
 use fin_media::{Chroma, Size, VideoCodec};
 
 use VideoCodec::{Av1, H264, Hevc};
@@ -130,21 +130,22 @@ fn software_only_decodes_the_6a_way() {
     let track = av1_track();
     let dec = open_decoder(&DecoderConfig::new(&track), &ProbeResult::software_only()).unwrap();
     assert_eq!(dec.backend().0, "dav1d");
-    let caps = capabilities();
-    let av1 = caps.get(Av1).unwrap();
-    assert_eq!(
-        (av1.decode, av1.encode),
-        (Support::Software, Support::Software)
-    );
-    assert_eq!(av1.backends, ["dav1d", "svt-av1"]);
+    // The probe's report of the software pair (`media.capabilities` v2, Task 8).
+    let caps = fin_codecs::probe::probe(&ProbeResult::software_only());
+    for row in caps.codecs.iter().filter(|c| c.codec == Av1) {
+        assert_eq!((row.decode, row.encode), (CapLevel::Sw, CapLevel::Sw));
+        let names: Vec<_> = row.backends.iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(names, ["dav1d", "svt-av1"]);
+    }
     for c in [H264, Hevc, VideoCodec::Vp9, VideoCodec::ProRes] {
-        let row = caps.get(c).unwrap();
-        assert_eq!(
-            (row.decode, row.encode),
-            (Support::None, Support::None),
-            "{c:?}"
-        );
-        assert!(row.backends.is_empty());
+        for row in caps.codecs.iter().filter(|r| r.codec == c) {
+            assert_eq!(
+                (row.decode, row.encode),
+                (CapLevel::None, CapLevel::None),
+                "{c:?}"
+            );
+            assert!(row.backends.is_empty());
+        }
     }
     let e = open_encoder(
         &cfg(H264, EncodePurpose::Proxy),

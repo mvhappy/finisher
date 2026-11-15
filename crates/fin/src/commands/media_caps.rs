@@ -1,9 +1,12 @@
-//! `fin media caps` (plan 6A Task 13): what the server's media worker can do on this machine,
-//! from `media.capabilities`: `{codecs: {video: [{codec, decode, encode, backends}]}, gpu:
-//! {backend, deviceType, name, vendor, device, software} | null, worker: {version,
-//! renderVersion}}`. `decode` and `encode` are `hardware`, `software` or `none`; `gpu: null`
-//! means no adapter (not even a software one) can be opened, so nothing renders. The server asks
-//! a warm worker once and keeps the answer for its run.
+//! `fin media caps` (plan 6A Task 13; v2, 6B-1 Task 8): what the server's media worker can do
+//! on this machine, from `media.capabilities` v2 (the capability probe's report): `{codecs:
+//! [{codec, profile, bitDepth, decode, encode, backends: [{name, class, direction, hw}],
+//! guidance?}], audio: [...], encoders: [{backend, class, codec, hw, intraOnly, intraFps?,
+//! sessionLimit?, adapter?}], excluded?: [{backend, class, codec, reason, code}], gpu, worker}`,
+//! plus `guidance`: one line per gap (`"<codec> <profile> <depth>-bit: <code>[ <batch>]:
+//! <fix>"`) and per encoder the probe left out. `decode` and `encode` are `hw`, `sw` or `none`;
+//! `gpu: null` means no adapter (not even a software one) can be opened, so nothing renders. The
+//! server asks a warm worker once and keeps the answer for its run.
 
 use clap::Subcommand;
 use fin_core::CoreError;
@@ -51,7 +54,83 @@ pub fn run(backend: &dyn Backend, globals: &Globals, cmd: &MediaCmd) -> Result<V
                 )
                 .with_fix("fin media caps asks the server: start finisherd and run it again"));
             }
-            backend.server_call("media.capabilities", json!({}))
+            let mut doc = backend.server_call("media.capabilities", json!({}))?;
+            let lines = guidance_lines(&doc);
+            if let Value::Object(m) = &mut doc {
+                m.insert("guidance".into(), json!(lines));
+            }
+            Ok(doc)
         }
+    }
+}
+
+fn text(v: &Value) -> &str {
+    v.as_str().unwrap_or("?")
+}
+
+/// One line per guidance entry of the report's video and audio rows, and per encoder the probe
+/// left out (6B-1 Task 8: every gap has its fix).
+pub fn guidance_lines(doc: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    let rows = |k: &str| doc[k].as_array().cloned().unwrap_or_default();
+    for (kind, row) in rows("codecs")
+        .into_iter()
+        .map(|r| ("video", r))
+        .chain(rows("audio").into_iter().map(|r| ("audio", r)))
+    {
+        let name = match (kind, row["profile"].as_str(), row["bitDepth"].as_u64()) {
+            ("video", Some(p), Some(d)) => format!("{} {p} {d}-bit", text(&row["codec"])),
+            _ => text(&row["codec"]).to_string(),
+        };
+        for g in row["guidance"].as_array().into_iter().flatten() {
+            let batch = g["batch"]
+                .as_str()
+                .map(|b| format!(" {b}"))
+                .unwrap_or_default();
+            out.push(format!(
+                "{name}: {}{batch}: {}",
+                text(&g["code"]),
+                text(&g["fix"])
+            ));
+        }
+    }
+    for x in rows("excluded") {
+        out.push(format!(
+            "{} {} encoder left out: {} ({})",
+            text(&x["backend"]),
+            text(&x["codec"]),
+            text(&x["reason"]),
+            text(&x["code"])
+        ));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn guidance_lines_name_the_row_the_code_and_the_fix() {
+        let doc = json!({
+            "codecs": [
+                { "codec": "h264", "profile": "high", "bitDepth": 8, "decode": "none",
+                  "guidance": [{ "code": "laterBatch", "batch": "6B-2", "fix": "VA-API" },
+                               { "code": "codecPlugin", "fix": "the plugin exports it" }] },
+                { "codec": "av1", "profile": "main", "bitDepth": 8, "decode": "sw" }
+            ],
+            "audio": [{ "codec": "aac", "guidance": [{ "code": "laterBatch", "batch": "6C", "fix": "OS AAC" }] }],
+            "excluded": [{ "backend": "mf-hw", "class": "gpu", "codec": "h264", "reason": "hung", "code": "ENCODER_HUNG" }]
+        });
+        assert_eq!(
+            guidance_lines(&doc),
+            [
+                "h264 high 8-bit: laterBatch 6B-2: VA-API",
+                "h264 high 8-bit: codecPlugin: the plugin exports it",
+                "aac: laterBatch 6C: OS AAC",
+                "mf-hw h264 encoder left out: hung (ENCODER_HUNG)",
+            ]
+        );
+        assert!(guidance_lines(&json!({})).is_empty());
     }
 }

@@ -340,7 +340,8 @@ impl Job {
             job: StartJob {
                 id: "j1".into(),
                 kind: kind.into(),
-                kind_version: 1,
+                // `media.capabilities` is v2 (6B-1 Task 8); every other kind here is v1.
+                kind_version: if kind == "media.capabilities" { 2 } else { 1 },
                 params,
                 checkpoint: None,
                 attempt: 1,

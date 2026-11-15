@@ -179,6 +179,11 @@ pub struct FakeEncoderBackend {
     pub session_hw: Option<bool>,
     /// Sessions opened.
     pub opened: AtomicU32,
+    /// Sessions open now, and how many may be (`open` fails past it; `None`: no limit).
+    pub live: Arc<AtomicU32>,
+    pub session_limit: Option<u32>,
+    /// Whether an intra-only config makes every packet a keyframe (else only the first is).
+    pub intra: bool,
 }
 
 impl FakeEncoderBackend {
@@ -190,6 +195,9 @@ impl FakeEncoderBackend {
             behaviour: EncodeBehaviour::Correct,
             session_hw: None,
             opened: AtomicU32::new(0),
+            live: Arc::new(AtomicU32::new(0)),
+            session_limit: None,
+            intra: false,
         }
     }
 
@@ -202,6 +210,18 @@ impl FakeEncoderBackend {
 
     pub fn behaving(mut self, b: EncodeBehaviour) -> Self {
         self.behaviour = b;
+        self
+    }
+
+    /// At most `n` sessions open at once (a hardware encoder's session limit).
+    pub fn session_limit(mut self, n: u32) -> Self {
+        self.session_limit = Some(n);
+        self
+    }
+
+    /// An intra-only config makes every packet a keyframe (as VideoToolbox's does).
+    pub fn honouring_intra(mut self) -> Self {
+        self.intra = true;
         self
     }
 
@@ -223,7 +243,7 @@ impl EncoderBackend for FakeEncoderBackend {
         self.codecs.contains(&codec)
     }
 
-    fn open(&self, _cfg: &EncoderConfig, _: OpenToken) -> Result<Box<dyn VideoEncoder>, CoreError> {
+    fn open(&self, cfg: &EncoderConfig, _: OpenToken) -> Result<Box<dyn VideoEncoder>, CoreError> {
         if self.behaviour == EncodeBehaviour::HangOpen {
             block_forever();
         }
@@ -233,12 +253,27 @@ impl EncoderBackend for FakeEncoderBackend {
                     .with_details(json!({ "backend": self.name })),
             );
         }
+        if let Some(n) = self.session_limit
+            && self
+                .live
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |l| {
+                    (l < n).then_some(l + 1)
+                })
+                .is_err()
+        {
+            return Err(
+                CoreError::new("ENCODE_FAILED", "the fake encoder has no session left")
+                    .with_details(json!({ "backend": self.name })),
+            );
+        }
         self.opened.fetch_add(1, Ordering::SeqCst);
         Ok(Box::new(FakeEncoder {
             behaviour: self.behaviour,
             hw: self.session_hw,
             sent: 0,
             out: VecDeque::new(),
+            live: self.session_limit.map(|_| self.live.clone()),
+            all_key: self.intra && cfg.gop.intra_only,
         }))
     }
 }
@@ -248,6 +283,18 @@ struct FakeEncoder {
     hw: Option<bool>,
     sent: u32,
     out: VecDeque<EncodedPacket>,
+    /// Released when the session ends (a limited backend's count).
+    live: Option<Arc<AtomicU32>>,
+    /// Every packet a keyframe (an intra-only config of a backend honouring it).
+    all_key: bool,
+}
+
+impl Drop for FakeEncoder {
+    fn drop(&mut self) {
+        if let Some(l) = &self.live {
+            l.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
 }
 
 impl VideoEncoder for FakeEncoder {
@@ -261,7 +308,7 @@ impl VideoEncoder for FakeEncoder {
                 data: pts.to_le_bytes().to_vec(),
                 pts,
                 dts: pts,
-                keyframe: n == 0,
+                keyframe: n == 0 || self.all_key,
             }),
         }
         Ok(())

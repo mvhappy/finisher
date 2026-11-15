@@ -3,7 +3,8 @@
 use fin_media::backend::VendorClass;
 use fin_media::jobs::{
     AdapterId, AudioCodecCaps, Batch, CapBackend, CapLevel, CodecCaps, Direction, EncoderCaps,
-    Guidance, GuidanceCode, MediaCapabilities, Profile, WorkerInfo, WorkerSandbox,
+    ExcludedEncoder, ExclusionReason, Guidance, GuidanceCode, MediaCapabilities, Profile,
+    WorkerInfo, WorkerSandbox,
 };
 use fin_media::{AudioCodec, VideoCodec};
 use serde_json::json;
@@ -68,6 +69,13 @@ fn report() -> MediaCapabilities {
                 driver_major: Some(32),
             }),
         }],
+        excluded: vec![ExcludedEncoder {
+            backend: "mf-hw".into(),
+            class: VendorClass::Gpu,
+            codec: VideoCodec::H264,
+            reason: ExclusionReason::Hung,
+            code: "ENCODER_HUNG".into(),
+        }],
         gpu: None,
         worker: WorkerInfo {
             version: "0.0.0".into(),
@@ -101,6 +109,10 @@ fn v2_round_trips_with_camel_case_wire_names() {
     assert_eq!(v["audio"][0]["guidance"][0]["batch"], "6C");
     assert_eq!(v["encoders"][0]["hw"], true);
     assert_eq!(
+        v["excluded"][0],
+        json!({"backend": "mf-hw", "class": "gpu", "codec": "h264", "reason": "hung", "code": "ENCODER_HUNG"})
+    );
+    assert_eq!(
         serde_json::to_value(Profile::Main422_10).unwrap(),
         "main422_10"
     );
@@ -113,8 +125,10 @@ fn v2_round_trips_with_camel_case_wire_names() {
 fn empty_guidance_is_left_out_and_reads_back() {
     let mut r = report();
     r.codecs[0].guidance.clear();
+    r.excluded.clear();
     let v = serde_json::to_value(&r).unwrap();
     assert!(v["codecs"][0].get("guidance").is_none());
+    assert!(v.get("excluded").is_none());
     assert_eq!(serde_json::from_value::<MediaCapabilities>(v).unwrap(), r);
 }
 

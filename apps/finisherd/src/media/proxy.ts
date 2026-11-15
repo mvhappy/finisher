@@ -29,7 +29,7 @@ import { type MediaCache, mediaProxyPlan, probe as probeFile } from "@finisher/f
 import { Context, Effect } from "effect";
 import { attempt, finError } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
-import { MEDIA_PROXY, decodersOf, proxyCodec } from "../jobs/kinds/media.proxy.ts";
+import { MEDIA_PROXY, decodersOf, intraOk, proxyCodec, withGuidance } from "../jobs/kinds/media.proxy.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import type { CapabilitiesCache } from "./caps.ts";
 import { isMaking, joinedView, systemJobs } from "./join.ts";
@@ -283,11 +283,14 @@ export function makeProxyService(deps: ProxyServiceDeps): ProxyService {
 
   const plan = (report: unknown, src: Source, tier: ProxyTier, asked: ProxyCodec | undefined): Effect.Effect<Planned, FinError> =>
     Effect.map(
-      attempt(async () => {
-        const codec = asked ?? proxyCodec(report);
-        const p = mediaProxyPlan({ fingerprint: src.fingerprint, tier, codec, sourceCodec: src.sourceCodec, decoders: decodersOf(report, src.sourceCodec), ...(src.sourceAudio === undefined ? {} : { sourceAudio: src.sourceAudio }) });
-        return { codec, p };
-      }),
+      Effect.mapError(
+        attempt(async () => {
+          const codec = asked ?? proxyCodec(report);
+          const p = mediaProxyPlan({ fingerprint: src.fingerprint, tier, codec, sourceCodec: src.sourceCodec, decoders: decodersOf(report, src.sourceCodec), ...(src.sourceAudio === undefined ? {} : { sourceAudio: src.sourceAudio }) });
+          return { codec, p };
+        }),
+        (e) => withGuidance(e, report, src.sourceCodec),
+      ),
       ({ codec, p }): Planned => ({
         codec,
         key: p.key,
@@ -302,6 +305,7 @@ export function makeProxyService(deps: ProxyServiceDeps): ProxyService {
           projectId: src.projectId,
           branch: src.branch,
           ...(src.display === undefined ? {} : { display: src.display }),
+          ...(tier === "540" && intraOk(report, codec) ? { intraOk: true } : {}),
         },
       }),
     );

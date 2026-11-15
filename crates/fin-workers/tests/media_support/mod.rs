@@ -55,6 +55,31 @@ pub fn gpu_or_skip(test: &str) -> bool {
     }
 }
 
+/// The decoder the worker opens for the fixtures' 8-bit 4:2:0 AV1 clips (the first of
+/// `fin_codecs::probe::backends()`: VideoToolbox on an Apple M3 or later, else dav1d): its
+/// name, vendor class (part of every cache key) and whether it decodes in hardware.
+pub fn av1_decoder() -> (&'static str, fin_media::backend::VendorClass, bool) {
+    let s = fin_codecs::StreamDesc {
+        codec: fin_media::VideoCodec::Av1,
+        profile: Some(fin_media::jobs::Profile::Main),
+        bit_depth: 8,
+        chroma: fin_media::Chroma::Yuv420,
+    };
+    let backends = fin_codecs::probe::backends();
+    let d = backends.decoder_candidates(&s, None)[0].clone();
+    (d.entry().name, d.entry().class, d.hw())
+}
+
+/// Who tone-maps an HDR AV1 fixture: the OS when VideoToolbox decodes it (6B-1 Task 4), else
+/// the shader (Task 10).
+pub fn hdr_mapping() -> fin_media::jobs::ToneMapped {
+    if av1_decoder().1 == fin_media::backend::VendorClass::Os {
+        fin_media::jobs::ToneMapped::Os
+    } else {
+        fin_media::jobs::ToneMapped::Shader
+    }
+}
+
 /// The environment a host would give the worker: `FIN_GPU` when set, and the Vulkan loader's
 /// ICD variables when the test run names a driver (a software one on a host without a GPU).
 pub fn worker_env() -> Vec<(&'static str, String)> {
@@ -404,14 +429,13 @@ impl ProxyEntry {
 /// Runs `media.proxy` (tier `1080`, AV1) on the fixture's AV1 clip and files its output the way
 /// the cache does.
 pub fn make_proxy(fx: &Fixture) -> ProxyEntry {
-    use fin_media::backend::VendorClass;
     use fin_media::jobs::{ProxyCodec, ProxyParams, ProxyTier, proxy_key};
     let tier = ProxyTier::Preview;
     let key = proxy_key(
         "fp-av1",
         tier,
         ProxyCodec::Av1,
-        VendorClass::Software,
+        av1_decoder().1,
         fin_media::jobs::ProxySourceAudio::None,
     )
     .to_string();
@@ -419,7 +443,7 @@ pub fn make_proxy(fx: &Fixture) -> ProxyEntry {
         fingerprint: "fp-av1".into(),
         tier,
         codec: ProxyCodec::Av1,
-        decoder_class: VendorClass::Software,
+        decoder_class: av1_decoder().1,
         audio: fin_media::jobs::ProxySourceAudio::None,
         key: key.clone(),
         asset: Some(fx.av1_id.clone()),

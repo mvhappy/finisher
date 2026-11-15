@@ -1,6 +1,6 @@
 // Helpers of the "proxy" scenario (6B-1 Task 20): the H.264 rows by platform, a container-only
 // H.264 MP4 for the Linux refusal, the HTTP range check and the diagnostics assertions (Task 19's
-// journal fields in `task19Diagnostics`, on; the refusal guidance in `h264Guidance`, off until Task 8).
+// journal fields in `task19Diagnostics`; the refusal guidance in `h264Guidance`, on since Task 8).
 import { request } from "node:http";
 import { writeFileSync } from "node:fs";
 import { assertEqual } from "./lib.mjs";
@@ -13,16 +13,16 @@ import { assertEqual } from "./lib.mjs";
 export const TASK19 = true;
 
 /**
- * Whether 6B-1 Task 8's capability probe answers the v2 report (guidance on its rows and on a
- * `CODEC_UNAVAILABLE` refusal). Task 19 journals v2 but the job still answers v1, so
- * `h264Guidance` waits on this. Turn it on in the commit that merges Task 8.
+ * Whether 6B-1 Task 8's capability probe answers the v2 report (guidance on its rows, and on a
+ * `CODEC_UNAVAILABLE` refusal the host plans: `details.guidance`): the scenario asserts
+ * `h264Guidance`. On since Task 8.
  */
-export const TASK8 = false;
+export const TASK8 = true;
 
 /**
  * The Linux H.264 guidance (plan Global Constraints: `CODEC_UNAVAILABLE` until 6B-2, with
- * guidance): the report's H.264 row and the refusal both carry `laterBatch` for 6B-2. Today no
- * code puts a guidance line in the answer (the worker answers the v1 report), so this waits on `TASK8`.
+ * guidance): the report's H.264 row and the refusal both carry `laterBatch` for 6B-2 (the host
+ * copies the row's guidance onto its planning refusal, `withGuidance` in finisherd).
  */
 export function h264Guidance(row, refusal) {
   const later = (lines) => Array.isArray(lines) && lines.some((g) => g?.code === "laterBatch" && g?.batch === "6B-2");
@@ -34,8 +34,8 @@ export function h264Guidance(row, refusal) {
 const isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /**
- * The H.264 rows of this machine's capability report (`fin media caps`): `codecs.video[]` today,
- * `codecs[]` once the report is v2 (6B-1 Tasks 8 and 19). `{decode, encode, guidance}`: `decode`
+ * The H.264 rows of this machine's capability report (`fin media caps`): v2's `codecs[]` (6B-1
+ * Task 8; a v1 answer's `codecs.video[]` is still read). `{decode, encode, guidance}`: `decode`
  * and `encode` are true when a backend serves them (a level other than `none`); `guidance` the
  * rows' lines (only v2 has them).
  */

@@ -24,12 +24,12 @@ use fin_media::cache::{EntryMeta, META_FILE};
 use fin_media::colour::{ChromaSiting, Matrix, Primaries, Range, Transfer};
 use fin_media::jobs::{
     MANIFEST_VERSION, ManifestAsset, ManifestFonts, OriginalFile, ProxyCodec, ProxyLibraryFile,
-    ProxyParams, ProxyResult, ProxySourceAudio, ProxyTier, RenderManifest, ToneMapped, proxy_key,
+    ProxyParams, ProxyResult, ProxySourceAudio, ProxyTier, RenderManifest, proxy_key,
 };
 use fin_media::table_bin::{self, TABLE_FILE};
 use fin_media::testing::read_id_y;
 use fin_media::{ColourTags, Rotation, Size};
-use media_support::{gpu_or_skip, worker_env};
+use media_support::{av1_decoder, gpu_or_skip, hdr_mapping, worker_env};
 use serde_json::{Value, json};
 use support::{End, Job, Proc, Run, expect_of, no_calls, rel, spawn_with};
 
@@ -95,9 +95,9 @@ fn params_with(fp: &str, tier: ProxyTier, audio: ProxySourceAudio) -> ProxyParam
         fingerprint: fp.into(),
         tier,
         codec: ProxyCodec::Av1,
-        decoder_class: VendorClass::Software,
+        decoder_class: av1_decoder().1,
         audio,
-        key: proxy_key(fp, tier, ProxyCodec::Av1, VendorClass::Software, audio).to_string(),
+        key: proxy_key(fp, tier, ProxyCodec::Av1, av1_decoder().1, audio).to_string(),
         asset: Some("a1".into()),
         file: None,
         project_id: None,
@@ -317,9 +317,9 @@ fn hdr_source_gives_sdr_proxy() {
         ..spec(6, Size::new(320, 180))
     };
     let (c, job, r) = made(&s, ProxyTier::Scrub);
-    assert_eq!(r.tone_mapped, Some(ToneMapped::Shader));
+    assert_eq!(r.tone_mapped, Some(hdr_mapping()));
     let m = meta(&job, &r.key);
-    assert_eq!(m.tone_mapped, Some(ToneMapped::Shader));
+    assert_eq!(m.tone_mapped, Some(hdr_mapping()));
     // The original's HDR tags are kept in the entry; the proxy is BT.709 SDR.
     assert_eq!(
         m.media.unwrap().video.unwrap().colour.transfer,
@@ -364,14 +364,14 @@ fn rotation_not_baked() {
 fn cache_key_mismatch_is_plan_mismatch() {
     let c = clip(&spec(2, Size::new(320, 180)));
     let job = job_for("fp", &c.path);
-    // The host expected an OS decoder; dav1d (software) decodes it here.
+    // The host expected a GPU vendor's decoder; none decodes AV1 here (dav1d or VideoToolbox).
     let mut p = params("fp", ProxyTier::Scrub);
-    p.decoder_class = VendorClass::Os;
+    p.decoder_class = VendorClass::Gpu;
     p.key = proxy_key(
         "fp",
         ProxyTier::Scrub,
         ProxyCodec::Av1,
-        VendorClass::Os,
+        VendorClass::Gpu,
         NO_AUDIO,
     )
     .to_string();
