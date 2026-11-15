@@ -6,8 +6,11 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use fin_graphics::image::testing::{self, Curve, JpegMode, Meta, PngSpec};
+use fin_graphics::image::testing::{self, Curve, JpegMode, Meta, PngSpec, Sampling};
 use fin_graphics::image::{DecodedImage, ImageColour, ImageLimits, decode, icc};
+
+#[path = "support/webp_hex.rs"]
+mod webp_hex;
 
 /// Counts this thread's live heap bytes and their peak, so a test can bound what a decode holds
 /// at once ([`peak_bytes`]). A `realloc` counts its new block before freeing the old one.
@@ -404,7 +407,8 @@ fn image_pixel_limit() {
         ("MEDIA_LIMIT", Some("imagePixels"))
     );
     assert_eq!(d["maxPixels"], 32_768u64 * 32_768);
-    // The default 64 Mpx applies to JPEG and WebP headers too.
+    // The default 64 Mpx: an 8001 × 8000 header is over it. (JPEG and WebP headers are
+    // checked against a tight limit below.)
     let (c, _) = code(
         &testing::png_header_only(8_001, 8_000),
         &ImageLimits::default(),
@@ -469,7 +473,7 @@ fn truncated_png_typed() {
 }
 
 /// A JPEG cut short, baseline or progressive, is `MEDIA_CORRUPT {format: jpeg, reason:
-/// truncated}`: cut mid-scan, in the last row of blocks, or just before its end marker (`EOI`).
+/// truncated}`: cut mid-scan or in the last row of blocks.
 #[test]
 fn truncated_jpeg_typed() {
     let rgb: Vec<u8> = (0..64 * 64 * 3).map(|i| (i * 37 % 251) as u8).collect();
@@ -477,7 +481,7 @@ fn truncated_jpeg_typed() {
     for mode in [JpegMode::Baseline, JpegMode::Progressive] {
         let jpeg = testing::jpeg(64, 64, &rgb, mode, &Meta::default());
         assert_eq!(ok(&jpeg).width, 64, "{mode:?} whole");
-        for cut in [jpeg.len() / 2, jpeg.len() - 20, jpeg.len() - 2] {
+        for cut in [jpeg.len() / 2, jpeg.len() - 20] {
             let (c, d) = code(&jpeg[..cut], &limits);
             assert_eq!(
                 (c.as_str(), d["format"].as_str(), d["reason"].as_str()),
@@ -516,6 +520,157 @@ fn jpeg_huge_sof_refused_cheaply() {
     }
 }
 
+/// The writer's JPEG layouts: baseline and progressive, 4:4:4, 4:2:2 and 4:2:0, with and
+/// without restart markers (every 2 MCUs).
+fn jpeg_layouts() -> Vec<testing::JpegOptions> {
+    let mut out = Vec::new();
+    for mode in [JpegMode::Baseline, JpegMode::Progressive] {
+        for sampling in [Sampling::S444, Sampling::S422, Sampling::S420] {
+            for restart in [0, 2] {
+                out.push(testing::JpegOptions {
+                    mode,
+                    sampling,
+                    restart,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// The writer's subsampled JPEGs decode to a smooth pattern closely (chroma averaged, then
+/// upsampled), restart markers or not.
+#[test]
+fn jpeg_subsampled_and_restarts_decode() {
+    let (w, h) = (37u32, 21u32);
+    let rgb = gradient(w, h);
+    for o in jpeg_layouts() {
+        let img = ok(&testing::jpeg_with(w, h, &rgb, &o, &Meta::default()));
+        assert_eq!((img.width, img.height), (w, h), "{o:?}");
+        let worst = img
+            .rgba8_premultiplied
+            .chunks(4)
+            .zip(rgb.chunks(3))
+            .flat_map(|(p, q)| (0..3).map(move |c| (i32::from(p[c]) - i32::from(q[c])).abs()))
+            .max()
+            .unwrap_or(0);
+        assert!(worst <= 8, "{o:?}: max |Δ| {worst}");
+    }
+}
+
+/// A complete JPEG whose `EOI` marker is missing (as some writers leave it) decodes to exactly
+/// what the whole file does: it is decoded twice, padded once with zero bytes and once with
+/// stuffed `FF 00` pairs, and accepted when both agree.
+#[test]
+fn jpeg_without_eoi_decodes_as_whole() {
+    let (w, h) = (37u32, 21u32);
+    let rgb: Vec<u8> = (0..w * h * 3).map(|i| (i * 37 % 251) as u8).collect();
+    for o in jpeg_layouts() {
+        let whole = testing::jpeg_with(w, h, &rgb, &o, &Meta::default());
+        assert_eq!(whole[whole.len() - 2..], [0xff, 0xd9]);
+        let want = ok(&whole);
+        let got = decode(&whole[..whole.len() - 2], &ImageLimits::default())
+            .unwrap_or_else(|e| panic!("{o:?} without EOI: {e:?}"));
+        assert_eq!(got, want, "{o:?}");
+    }
+}
+
+/// Where a JPEG's last scan begins: just after its `SOS` segment.
+fn last_scan_start(jpeg: &[u8]) -> usize {
+    let sos = jpeg
+        .windows(2)
+        .rposition(|m| m == [0xff, 0xda])
+        .expect("a scan");
+    sos + 2 + usize::from(u16::from_be_bytes([jpeg[sos + 2], jpeg[sos + 3]]))
+}
+
+/// Every cut inside a JPEG's last scan is refused `truncated`, except one that removes only
+/// bits the decoder never needs (padding), whose picture is then the whole file's.
+#[test]
+fn jpeg_cuts_in_last_scan_refused() {
+    let (w, h) = (24u32, 16u32);
+    let rgb: Vec<u8> = (0..w * h * 3).map(|i| (i * 53 % 241) as u8).collect();
+    let limits = ImageLimits::default();
+    for o in [
+        jpeg_layouts()[5],  // baseline 4:2:0, restarts
+        jpeg_layouts()[6],  // progressive 4:4:4
+        jpeg_layouts()[2],  // baseline 4:2:2
+        jpeg_layouts()[11], // progressive 4:2:0, restarts
+    ] {
+        let whole = testing::jpeg_with(w, h, &rgb, &o, &Meta::default());
+        let want = ok(&whole);
+        let (mut refused, mut accepted) = (0, 0);
+        for cut in last_scan_start(&whole)..whole.len() - 2 {
+            match decode(&whole[..cut], &limits) {
+                Ok(img) => {
+                    assert_eq!(img, want, "{o:?} cut at {cut} accepted, but differs");
+                    accepted += 1;
+                }
+                Err(e) => {
+                    assert_eq!(
+                        (e.code.as_str(), e.details["reason"].as_str()),
+                        ("MEDIA_CORRUPT", Some("truncated")),
+                        "{o:?} cut at {cut}"
+                    );
+                    refused += 1;
+                }
+            }
+        }
+        eprintln!("{o:?}: {refused} cuts refused, {accepted} accepted as whole");
+        assert!(
+            refused > 100 && accepted <= 2,
+            "{o:?}: {refused} refused, {accepted} accepted"
+        );
+    }
+}
+
+/// A progressive JPEG cut where one scan ends and the next begins lacks the later scans: it is
+/// refused `truncated`, though what is there decodes the same however it is padded.
+#[test]
+fn jpeg_cut_between_scans_refused() {
+    let (w, h) = (24u32, 16u32);
+    let rgb: Vec<u8> = (0..w * h * 3).map(|i| (i * 53 % 241) as u8).collect();
+    for o in [jpeg_layouts()[6], jpeg_layouts()[11]] {
+        let whole = testing::jpeg_with(w, h, &rgb, &o, &Meta::default());
+        let scans: Vec<usize> = whole
+            .windows(2)
+            .enumerate()
+            .filter(|(_, m)| *m == [0xff, 0xda])
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(scans.len(), 4, "{o:?}: a DC scan and three AC scans");
+        for &cut in &scans[1..] {
+            let (c, d) = code(&whole[..cut], &ImageLimits::default());
+            assert_eq!(
+                (c.as_str(), d["reason"].as_str()),
+                ("MEDIA_CORRUPT", Some("truncated")),
+                "{o:?} cut before the scan at {cut}"
+            );
+        }
+    }
+}
+
+/// A stray marker inside scan data is the decoder's to judge (`format`), not a cut; a file
+/// without any scan is `format` too.
+#[test]
+fn jpeg_odd_markers_typed() {
+    let rgb = gradient(32, 24);
+    let whole = testing::jpeg(32, 24, &rgb, JpegMode::Baseline, &Meta::default());
+    let mid = last_scan_start(&whole) + 40;
+    let mut stray = whole.clone();
+    stray.splice(mid..mid, [0xff, 0xc8, 0x12, 0x34]);
+    let sos = whole.windows(2).rposition(|m| m == [0xff, 0xda]).unwrap();
+    let no_scan = [&whole[..sos], &[0xff, 0xd9][..]].concat();
+    for (name, bytes) in [("stray marker", stray), ("no scan", no_scan)] {
+        let (c, d) = code(&bytes, &ImageLimits::default());
+        assert_eq!(
+            (c.as_str(), d["reason"].as_str()),
+            ("MEDIA_CORRUPT", Some("format")),
+            "{name}"
+        );
+    }
+}
+
 /// The smallest `max_bytes` that `bytes` decodes under; one byte less is `MEDIA_LIMIT`.
 fn bytes_edge(bytes: &[u8]) -> u64 {
     let at = |max_bytes| ImageLimits {
@@ -540,19 +695,18 @@ fn bytes_edge(bytes: &[u8]) -> u64 {
     lo
 }
 
-/// What a decode holds beyond the working set `max_bytes` counts: Huffman and filter tables,
-/// metadata, the decoders' copies of compressed data, and a PNG's inflate and row buffers
-/// (about 400 KiB here).
-const FIXED_OVERHEAD: usize = 512 * 1024;
+/// What a decode holds beyond the working set `max_bytes` counts, and that does not grow
+/// with the picture: tables, metadata, the decoders' copies of compressed data, and a PNG's
+/// inflate and row buffers (about 400 KiB here).
+const FIXED_OVERHEAD: u64 = 512 * 1024;
 
-/// `max_bytes` bounds the decode's peak heap (pictures, decoder buffers and the EXIF
-/// orientation copy, less a fixed overhead): each fixture decodes at the smallest limit it is
-/// accepted under, within it, and the pinned working sets are the documented ones
-/// (`P = width × height`).
-#[test]
-fn decode_memory_within_max_bytes() {
-    let (w, h) = (512u32, 384u32);
-    let p = u64::from(w * h);
+/// How much more a decode may hold beyond its counted working set at the larger of two picture
+/// sizes than at the smaller: an uncounted term that grows with the picture shows here.
+const GROWTH_SLACK: u64 = 8 * 1024;
+
+/// Every format's fixtures at `w × h`, with the working set documented for them as a
+/// multiple of `P = w × h` where it is exact.
+fn memory_fixtures(w: u32, h: u32) -> Vec<(&'static str, Vec<u8>, Option<u64>)> {
     let n = (w * h) as usize;
     let rgba: Vec<u8> = (0..n * 4)
         .map(|i| (i / 4 % 509 + i % 4 * 40) as u8)
@@ -575,71 +729,177 @@ fn decode_memory_within_max_bytes() {
         ..Meta::default()
     };
     let m = Meta::default();
-    let cases: Vec<(&str, Vec<u8>, Option<u64>)> = vec![
-        ("png rgba8", testing::png(w, h, &rgba, &m), Some(4 * p)),
-        ("png rgba16", testing::png16(w, h, &wide), Some(8 * p)),
+    let jpeg = |mode| testing::jpeg(w, h, &rgb, mode, &m);
+    let no_eoi = |mode| {
+        let mut j = jpeg(mode);
+        j.truncate(j.len() - 2);
+        j
+    };
+    let embedded = |small: &str, large: &str| webp_hex::bytes(if w < 512 { small } else { large });
+    vec![
+        ("png rgba8", testing::png(w, h, &rgba, &m), None),
+        ("png rgba16", testing::png16(w, h, &wide), None),
         (
             "png grey",
             testing::png_custom(w, h, &grey_spec, &[&grey], &m),
-            Some(4 * p),
+            None,
         ),
-        (
-            "png rotated",
-            testing::png(w, h, &rgba, &rotated),
-            Some(8 * p),
-        ),
+        ("png rotated", testing::png(w, h, &rgba, &rotated), None),
         (
             "webp alpha",
             testing::webp_lossless(w, h, &rgba, &m),
-            Some(4 * p),
+            Some(5),
         ),
         (
             "webp opaque",
             testing::webp_lossless(w, h, &opaque, &m),
-            Some(8 * p),
+            Some(9),
         ),
         (
             "webp rotated",
             testing::webp_lossless(w, h, &rgba, &rotated),
-            Some(8 * p),
+            Some(8),
         ),
         (
             "webp animated",
             testing::webp_animated(w, h, &[&rgba, &opaque]),
-            None,
-        ),
-        ("webp lossy", LOSSY_VP8_16X16.to_vec(), None),
-        (
-            "jpeg baseline",
-            testing::jpeg(w, h, &rgb, JpegMode::Baseline, &m),
-            None,
+            Some(13),
         ),
         (
-            "jpeg progressive",
-            testing::jpeg(w, h, &rgb, JpegMode::Progressive, &m),
+            "libwebp lossless",
+            embedded(
+                webp_hex::LOSSLESS_GRADIENTS_256X192,
+                webp_hex::LOSSLESS_GRADIENTS_512X384,
+            ),
+            Some(5),
+        ),
+        (
+            "libwebp lossy",
+            embedded(
+                webp_hex::LOSSY_GRADIENTS_256X192,
+                webp_hex::LOSSY_GRADIENTS_512X384,
+            ),
+            None,
+        ),
+        (
+            "libwebp lossy alpha",
+            embedded(
+                webp_hex::LOSSY_ALPHA_GRADIENTS_256X192,
+                webp_hex::LOSSY_ALPHA_GRADIENTS_512X384,
+            ),
+            None,
+        ),
+        ("jpeg baseline", jpeg(JpegMode::Baseline), None),
+        ("jpeg progressive", jpeg(JpegMode::Progressive), None),
+        ("jpeg baseline no EOI", no_eoi(JpegMode::Baseline), None),
+        (
+            "jpeg progressive no EOI",
+            no_eoi(JpegMode::Progressive),
             None,
         ),
         (
             "jpeg rotated",
             testing::jpeg(w, h, &rgb, JpegMode::Baseline, &rotated),
-            None,
+            Some(8),
         ),
-    ];
-    for (name, bytes, pinned) in cases {
-        let edge = bytes_edge(&bytes);
-        if let Some(want) = pinned {
-            assert_eq!(edge, want, "{name}: working set {edge}, documented {want}");
-        }
-        let limits = ImageLimits {
-            max_bytes: edge,
-            ..ImageLimits::default()
-        };
-        let (r, peak) = peak_bytes(|| decode(&bytes, &limits));
-        r.expect("decodes at its edge");
-        assert!(
-            peak as u64 <= edge + FIXED_OVERHEAD as u64,
-            "{name}: peak {peak} bytes, max_bytes {edge} (+{FIXED_OVERHEAD})"
+    ]
+}
+
+/// The smallest `max_bytes` `bytes` decodes under, and the peak heap of decoding it there.
+fn edge_and_peak(name: &str, bytes: &[u8]) -> (u64, u64) {
+    let edge = bytes_edge(bytes);
+    let limits = ImageLimits {
+        max_bytes: edge,
+        ..ImageLimits::default()
+    };
+    let (r, peak) = peak_bytes(|| decode(bytes, &limits));
+    r.unwrap_or_else(|e| panic!("{name} decodes at its edge: {e:?}"));
+    (edge, peak as u64)
+}
+
+/// `max_bytes` bounds the decode's peak heap (pictures, decoder buffers and the EXIF
+/// orientation copy, less a fixed overhead). Each fixture, at 256×192 and 512×384, decodes at
+/// the smallest limit it is accepted under, within it; what it holds beyond that limit does
+/// not grow from the small size to the large one (so no uncounted term grows with the
+/// picture); and the working sets documented as multiples of `P = width × height` are exact.
+#[test]
+fn decode_memory_within_max_bytes() {
+    let sizes = [(256u32, 192u32), (512, 384)];
+    let small = memory_fixtures(sizes[0].0, sizes[0].1);
+    let large = memory_fixtures(sizes[1].0, sizes[1].1);
+    for ((name, a, pinned), (_, b, _)) in small.into_iter().zip(large) {
+        let (ea, pa) = edge_and_peak(name, &a);
+        let (eb, pb) = edge_and_peak(name, &b);
+        let (p_a, p_b) = (sizes[0].0 * sizes[0].1, sizes[1].0 * sizes[1].1);
+        eprintln!(
+            "{name}: 256×192 edge {ea} ({:.3}P) peak {pa} | 512×384 edge {eb} ({:.3}P) peak {pb} \
+             | growth: edge {} peak {}",
+            ea as f64 / f64::from(p_a),
+            eb as f64 / f64::from(p_b),
+            eb - ea,
+            pb as i64 - pa as i64
         );
+        if let Some(k) = pinned {
+            assert_eq!(
+                (ea, eb),
+                (k * u64::from(p_a), k * u64::from(p_b)),
+                "{name}: documented {k}P"
+            );
+        }
+        for (e, p) in [(ea, pa), (eb, pb)] {
+            assert!(
+                p <= e + FIXED_OVERHEAD,
+                "{name}: peak {p} bytes, max_bytes {e} (+{FIXED_OVERHEAD})"
+            );
+        }
+        let (xa, xb) = (pa.saturating_sub(ea), pb.saturating_sub(eb));
+        assert!(
+            xb <= xa + GROWTH_SLACK,
+            "{name}: {xa} bytes held beyond the counted working set at 256×192, {xb} at 512×384"
+        );
+    }
+    // libwebp's lossless coding with the predictor transform on 4×4 blocks (one size only).
+    let ll = webp_hex::bytes(webp_hex::LOSSLESS_TESTSRC2_128X96);
+    let (e, p) = edge_and_peak("libwebp lossless 4×4 transform", &ll);
+    eprintln!("libwebp lossless 4×4 transform: 128×96 edge {e} peak {p}");
+    assert!(p <= e + FIXED_OVERHEAD, "peak {p}, max_bytes {e}");
+}
+
+/// An Adam7-interlaced PNG decodes to the same picture as the plain one, at sizes where some
+/// passes are empty.
+#[test]
+fn png_interlaced_matches_plain() {
+    for (w, h) in [(13u32, 11u32), (1, 1), (3, 2), (9, 1)] {
+        let rgba: Vec<u8> = (0..w * h * 4).map(|i| (i * 29 % 253) as u8).collect();
+        let plain = ok(&testing::png(w, h, &rgba, &Meta::default()));
+        let laced = ok(&testing::png_interlaced(w, h, &rgba));
+        assert_eq!(laced, plain, "{w}×{h}");
+    }
+}
+
+/// Decoded pictures are tight: a 16-bit PNG's (RGBA or RGB, reduced to 8 bits) holds no more
+/// than its RGBA8 bytes, so a cache costing pictures by length counts all of it.
+#[test]
+fn png16_picture_is_tight() {
+    let (w, h) = (33u32, 7u32);
+    let n = (w * h) as usize;
+    for (color, channels) in [(png::ColorType::Rgba, 4), (png::ColorType::Rgb, 3)] {
+        let spec = PngSpec {
+            color,
+            depth: png::BitDepth::Sixteen,
+            palette: None,
+            trns: None,
+        };
+        let data: Vec<u8> = (0..n * channels * 2).map(|i| (i * 7) as u8).collect();
+        let img = ok(&testing::png_custom(
+            w,
+            h,
+            &spec,
+            &[&data],
+            &Meta::default(),
+        ));
+        let px = &img.rgba8_premultiplied;
+        assert_eq!((px.len(), px.capacity()), (4 * n, 4 * n), "{color:?}");
     }
 }
 
@@ -722,33 +982,6 @@ fn animations_decode_first_frame() {
     assert_eq!(img.rgba8_premultiplied, first);
 }
 
-/// A 16×16 lossy (VP8) WebP of ffmpeg's `testsrc2`, written by libwebp (`-quality 60`).
-const LOSSY_VP8_16X16: [u8; 230] = hex(concat!(
-    "52494646de0000005745425056503820d2000000f003009d012a1000100001a04227b002744600658079527b0cfed111",
-    "b07eb11801acf5a98597f20000fef5e5788352c1f01bbfbfd9bcb2d79d8e863ebe425726c711df5e77186cb17f7160c0",
-    "68025c69fc31d2763df368f5717783ce5a65479ad51fa13c97c8248b0ac6bf92c7e64cd2fffc589b88302fdef87fea8c",
-    "5a92f3c846082980c561067e02fff936da5b8f3ff11bbbcbf5d35d08ff29dd8a43ffc07debfac676f91c93bc187f4c2d",
-    "b387ffac3265b76b5e7b4dbeedbfeed8ae497ff6e6e651c1a65878f239062cce5aeee2800000",
-));
-
-const fn hex<const N: usize>(s: &str) -> [u8; N] {
-    const fn nibble(c: u8) -> u8 {
-        match c {
-            b'0'..=b'9' => c - b'0',
-            _ => c - b'a' + 10,
-        }
-    }
-    let b = s.as_bytes();
-    assert!(b.len() == 2 * N);
-    let mut out = [0; N];
-    let mut i = 0;
-    while i < N {
-        out[i] = nibble(b[2 * i]) << 4 | nibble(b[2 * i + 1]);
-        i += 1;
-    }
-    out
-}
-
 fn fnv1a(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
         (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
@@ -759,16 +992,75 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 /// pinned by hash, recorded from this decoder (FNV-1a 64 of the premultiplied RGBA8).
 #[test]
 fn webp_lossy_vp8_pinned() {
-    let img = ok(&LOSSY_VP8_16X16);
+    let img = ok(&webp_hex::bytes(webp_hex::LOSSY_TESTSRC2_16X16));
     assert_eq!(
         (img.width, img.height, img.colour),
         (16, 16, ImageColour::Srgb)
     );
     assert!(img.rgba8_premultiplied.chunks(4).all(|p| p[3] == 255));
-    assert_eq!(fnv1a(&img.rgba8_premultiplied), LOSSY_VP8_FNV);
+    assert_eq!(fnv1a(&img.rgba8_premultiplied), 0x2315_220c_eb29_50e8);
 }
 
-const LOSSY_VP8_FNV: u64 = 0x2315220ceb2950e8;
+/// libwebp's lossless files (transforms, colour cache, meta-Huffman codes) decode to exactly
+/// what ffmpeg's own WebP decoder gives: its RGBA, premultiplied with the pinned rounding,
+/// hashed (FNV-1a 64) when the fixtures were made.
+#[test]
+fn webp_libwebp_lossless_exact() {
+    for (hex, (w, h), want) in [
+        (
+            webp_hex::LOSSLESS_TESTSRC2_128X96,
+            (128, 96),
+            0x07e3_58ec_f5df_ec81u64,
+        ),
+        (
+            webp_hex::LOSSLESS_GRADIENTS_256X192,
+            (256, 192),
+            0x8498_f9a1_d701_bb58,
+        ),
+        (
+            webp_hex::LOSSLESS_GRADIENTS_512X384,
+            (512, 384),
+            0x50d3_d494_feef_631c,
+        ),
+    ] {
+        let img = ok(&webp_hex::bytes(hex));
+        assert_eq!((img.width, img.height), (w, h));
+        assert_eq!(fnv1a(&img.rgba8_premultiplied), want, "{w}×{h}");
+    }
+}
+
+/// A lossy WebP with a separate alpha plane (`ALPH`, coded losslessly): its alpha is exactly
+/// ffmpeg's (hashed when the fixtures were made, alpha `x × 255 / width`), every colour is
+/// premultiplied (no more than its alpha), and its pixels are pinned by hash, recorded from
+/// this decoder.
+#[test]
+fn webp_lossy_alpha_plane() {
+    for (hex, (w, h), alpha, pixels) in [
+        (
+            webp_hex::LOSSY_ALPHA_GRADIENTS_256X192,
+            (256u32, 192u32),
+            0x12ad_e528_1c6f_2325u64,
+            LOSSY_ALPHA_256X192_FNV,
+        ),
+        (
+            webp_hex::LOSSY_ALPHA_GRADIENTS_512X384,
+            (512, 384),
+            0x10e6_7432_8620_2325,
+            LOSSY_ALPHA_512X384_FNV,
+        ),
+    ] {
+        let img = ok(&webp_hex::bytes(hex));
+        assert_eq!((img.width, img.height), (w, h));
+        let px = &img.rgba8_premultiplied;
+        let a: Vec<u8> = px.iter().skip(3).step_by(4).copied().collect();
+        assert_eq!(fnv1a(&a), alpha, "{w}×{h} alpha");
+        assert!(px.chunks(4).all(|p| p[..3].iter().all(|&c| c <= p[3])));
+        assert_eq!(fnv1a(px), pixels, "{w}×{h} pixels");
+    }
+}
+
+const LOSSY_ALPHA_256X192_FNV: u64 = 0x8e708a521fc278fa;
+const LOSSY_ALPHA_512X384_FNV: u64 = 0x273416f90714fbd9;
 
 /// A PNG `sRGB` chunk wins over an `iCCP` profile beside it: a Display P3 profile with `sRGB`
 /// is sRGB, without it Display P3.

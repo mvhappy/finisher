@@ -8,8 +8,8 @@
 //! primaries, a Lab connection space, a linear or missing curve, a profile that does not
 //! parse) is refused with its reason, and the caller draws the image as sRGB with
 //! `COLOUR_PROFILE_UNSUPPORTED`. LUT-only profiles (v4 `A2B0`/`B2A0` without colorants, such as
-//! the ICC's own sRGB v4 profile) are refused `noColorants`: drawn as sRGB, as they would be
-//! anyway, but with the warning.
+//! the ICC's own sRGB v4 preference profile) are drawn as sRGB, as they would be anyway, but
+//! with the warning: `pcs` when their connection space is Lab, `noColorants` when it is XYZ.
 
 use super::ImageColour;
 
@@ -126,7 +126,7 @@ fn trc(p: &[u8], sig: &[u8; 4]) -> Result<(), &'static str> {
                 .get(12..14)
                 .is_some_and(|g| display(f64::from(u16::from_be_bytes([g[0], g[1]])) / 256.0)),
             Some(n) => {
-                // The table's value at input ½, as the gamma `ln y / ln ½`.
+                // The table's value `y` at input ½, a display gamma `g` when `y = ½^g`.
                 let entry = |i: usize| {
                     d.get(12 + 2 * i..14 + 2 * i)
                         .map(|v| f64::from(u16::from_be_bytes([v[0], v[1]])) / 65_535.0)
@@ -136,7 +136,9 @@ fn trc(p: &[u8], sig: &[u8; 4]) -> Result<(), &'static str> {
                 match (entry(i), entry(i + usize::from(f > 0.0))) {
                     (Some(a), Some(b)) => {
                         let y = a + (b - a) * f;
-                        y > 0.0 && y < 1.0 && display(y.ln() / 0.5f64.ln())
+                        // ½^g for g in [1.5, 3]: no transcendental, so no platform's libm
+                        // can tip a boundary case.
+                        (0.125..=std::f64::consts::FRAC_1_SQRT_2 / 2.0).contains(&y)
                     }
                     _ => false,
                 }

@@ -1,6 +1,6 @@
 //! The minimal JPEG writer behind [`super::jpeg`]: baseline and spectral-selection progressive,
-//! 4:4:4, every quantiser 1, canonical 4-bit DC and 8-bit AC Huffman codes; CMYK with an Adobe
-//! marker. Tests only.
+//! 4:4:4, 4:2:2 or 4:2:0, restart markers optional, every quantiser 1, canonical 4-bit DC and
+//! 8-bit AC Huffman codes; CMYK with an Adobe marker. Tests only.
 
 use std::f64::consts::PI;
 
@@ -15,9 +15,40 @@ pub enum JpegMode {
     Progressive,
 }
 
+/// The chroma subsampling of [`jpeg_with`] (luma sampling factors; chroma is 1×1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sampling {
+    S444,
+    /// Luma 2×1: chroma halved across.
+    S422,
+    /// Luma 2×2: chroma halved both ways.
+    S420,
+}
+
+/// How [`jpeg_with`] writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JpegOptions {
+    pub mode: JpegMode,
+    pub sampling: Sampling,
+    /// MCUs between restart markers (`DRI`, `RSTn`); 0 for none.
+    pub restart: u16,
+}
+
 /// A JPEG of 8-bit RGB (YCbCr 4:4:4, every quantiser 1, JFIF), `meta` in `APP1`/`APP2`.
 pub fn jpeg(width: u32, height: u32, rgb: &[u8], mode: JpegMode, meta: &Meta) -> Vec<u8> {
-    let planes: Vec<Vec<f64>> = (0..3)
+    let options = JpegOptions {
+        mode,
+        sampling: Sampling::S444,
+        restart: 0,
+    };
+    jpeg_with(width, height, rgb, &options, meta)
+}
+
+/// A JPEG of 8-bit RGB as `options` lay it out (chroma subsampled by averaging, edges
+/// replicated).
+pub fn jpeg_with(width: u32, height: u32, rgb: &[u8], o: &JpegOptions, meta: &Meta) -> Vec<u8> {
+    let (w, h) = (width as usize, height as usize);
+    let full: Vec<Vec<f64>> = (0..3)
         .map(|c| {
             rgb.chunks(3)
                 .map(|p| {
@@ -31,22 +62,70 @@ pub fn jpeg(width: u32, height: u32, rgb: &[u8], mode: JpegMode, meta: &Meta) ->
                 .collect()
         })
         .collect();
-    write_jpeg(width, height, &planes, mode, meta, false)
+    let (hy, vy) = match o.sampling {
+        Sampling::S444 => (1, 1),
+        Sampling::S422 => (2, 1),
+        Sampling::S420 => (2, 2),
+    };
+    let (cw, ch) = (w.div_ceil(hy), h.div_ceil(vy));
+    let chroma = |plane: &[f64]| -> Vec<f64> {
+        let mut out = Vec::with_capacity(cw * ch);
+        for y in 0..ch {
+            for x in 0..cw {
+                let mut s = 0.0;
+                for dy in 0..vy {
+                    for dx in 0..hy {
+                        s += plane[(y * vy + dy).min(h - 1) * w + (x * hy + dx).min(w - 1)];
+                    }
+                }
+                out.push(s / (hy * vy) as f64);
+            }
+        }
+        out
+    };
+    let planes = [
+        Plane::new(full[0].clone(), width, height, hy as u8, vy as u8),
+        Plane::new(chroma(&full[1]), cw as u32, ch as u32, 1, 1),
+        Plane::new(chroma(&full[2]), cw as u32, ch as u32, 1, 1),
+    ];
+    write_jpeg(width, height, &planes, o, meta, false)
 }
 
 /// A baseline CMYK JPEG (Adobe `APP14`, transform 0) of 8-bit CMYK samples.
 pub fn jpeg_cmyk(width: u32, height: u32, cmyk: &[u8]) -> Vec<u8> {
-    let planes: Vec<Vec<f64>> = (0..4)
-        .map(|c| cmyk.chunks(4).map(|p| f64::from(p[c])).collect())
+    let planes: Vec<Plane> = (0..4)
+        .map(|c| {
+            let samples = cmyk.chunks(4).map(|p| f64::from(p[c])).collect();
+            Plane::new(samples, width, height, 1, 1)
+        })
         .collect();
-    write_jpeg(
-        width,
-        height,
-        &planes,
-        JpegMode::Baseline,
-        &Meta::default(),
-        true,
-    )
+    let options = JpegOptions {
+        mode: JpegMode::Baseline,
+        sampling: Sampling::S444,
+        restart: 0,
+    };
+    write_jpeg(width, height, &planes, &options, &Meta::default(), true)
+}
+
+/// One component: its samples (`width × height`, row-major) and sampling factors.
+struct Plane {
+    samples: Vec<f64>,
+    width: u32,
+    height: u32,
+    h: u8,
+    v: u8,
+}
+
+impl Plane {
+    fn new(samples: Vec<f64>, width: u32, height: u32, h: u8, v: u8) -> Self {
+        Plane {
+            samples,
+            width,
+            height,
+            h,
+            v,
+        }
+    }
 }
 
 fn segment(out: &mut Vec<u8>, marker: u8, data: &[u8]) {
@@ -98,6 +177,7 @@ fn table(dc: bool) -> ([u8; 16], Vec<u8>, Vec<(u16, u8)>) {
     (bits, vals, codes)
 }
 
+#[derive(Default)]
 struct Bits {
     out: Vec<u8>,
     acc: u32,
@@ -175,17 +255,17 @@ impl Tables {
     }
 }
 
-/// The quantised (by 1) coefficients of every 8×8 block of a plane, in zig-zag order, row by
-/// row; edges replicated past the picture.
-fn blocks(width: u32, height: u32, plane: &[f64]) -> Vec<[i32; 64]> {
-    let (w, h) = (width as usize, height as usize);
+/// The quantised (by 1) coefficients of a `gx × gy` grid of 8×8 blocks over a plane, in
+/// zig-zag order, row by row; edges replicated past the picture.
+fn blocks(p: &Plane, gx: usize, gy: usize) -> Vec<[i32; 64]> {
+    let (w, h) = (p.width as usize, p.height as usize);
     let z = zigzag();
     let c = |u: usize| if u == 0 { 1.0 / 2f64.sqrt() } else { 1.0 };
     let mut out = Vec::new();
-    for by in 0..h.div_ceil(8) {
-        for bx in 0..w.div_ceil(8) {
+    for by in 0..gy {
+        for bx in 0..gx {
             let f = |x: usize, y: usize| {
-                plane[(by * 8 + y).min(h - 1) * w + (bx * 8 + x).min(w - 1)] - 128.0
+                p.samples[(by * 8 + y).min(h - 1) * w + (bx * 8 + x).min(w - 1)] - 128.0
             };
             let mut natural = [0i32; 64];
             for v in 0..8 {
@@ -214,8 +294,8 @@ fn blocks(width: u32, height: u32, plane: &[f64]) -> Vec<[i32; 64]> {
 fn write_jpeg(
     width: u32,
     height: u32,
-    planes: &[Vec<f64>],
-    mode: JpegMode,
+    planes: &[Plane],
+    o: &JpegOptions,
     meta: &Meta,
     adobe: bool,
 ) -> Vec<u8> {
@@ -247,10 +327,10 @@ fn write_jpeg(
     sof.extend((height as u16).to_be_bytes());
     sof.extend((width as u16).to_be_bytes());
     sof.push(n as u8);
-    for i in 0..n {
-        sof.extend([i as u8 + 1, 0x11, 0]);
+    for (i, p) in planes.iter().enumerate() {
+        sof.extend([i as u8 + 1, p.h << 4 | p.v, 0]);
     }
-    let sof_marker = if mode == JpegMode::Baseline {
+    let sof_marker = if o.mode == JpegMode::Baseline {
         0xc0
     } else {
         0xc2
@@ -265,8 +345,21 @@ fn write_jpeg(
     dht.extend(ac_bits);
     dht.extend(&ac_vals);
     segment(&mut out, 0xc4, &dht);
+    if o.restart > 0 {
+        segment(&mut out, 0xdd, &o.restart.to_be_bytes());
+    }
     let t = Tables { dc, ac };
-    let coeffs: Vec<Vec<[i32; 64]>> = planes.iter().map(|p| blocks(width, height, p)).collect();
+    // Each component's blocks over the whole MCU grid (padded past the picture).
+    let h_max = planes.iter().map(|p| usize::from(p.h)).max().unwrap_or(1);
+    let v_max = planes.iter().map(|p| usize::from(p.v)).max().unwrap_or(1);
+    let mx = (width as usize).div_ceil(8 * h_max);
+    let my = (height as usize).div_ceil(8 * v_max);
+    let grid: Vec<usize> = planes.iter().map(|p| mx * usize::from(p.h)).collect();
+    let coeffs: Vec<Vec<[i32; 64]>> = planes
+        .iter()
+        .zip(&grid)
+        .map(|(p, &gx)| blocks(p, gx, my * usize::from(p.v)))
+        .collect();
     let scan = |out: &mut Vec<u8>, comps: &[usize], ss: u8, se: u8| {
         let mut sos = vec![comps.len() as u8];
         for &c in comps {
@@ -274,18 +367,42 @@ fn write_jpeg(
         }
         sos.extend([ss, se, 0]);
         segment(out, 0xda, &sos);
-        let mut w = Bits {
-            out: Vec::new(),
-            acc: 0,
-            n: 0,
-        };
+        // The scan's MCUs, each a list of (component, block): one block of the component's own
+        // grid when the scan has one component, else every component's blocks of an MCU.
+        let mut mcus: Vec<Vec<(usize, usize)>> = Vec::new();
+        if let [c] = comps {
+            let p = &planes[*c];
+            for by in 0..(p.height as usize).div_ceil(8) {
+                for bx in 0..(p.width as usize).div_ceil(8) {
+                    mcus.push(vec![(*c, by * grid[*c] + bx)]);
+                }
+            }
+        } else {
+            for y in 0..my {
+                for x in 0..mx {
+                    let mut mcu = Vec::new();
+                    for &c in comps {
+                        let (h, v) = (usize::from(planes[c].h), usize::from(planes[c].v));
+                        for dy in 0..v {
+                            for dx in 0..h {
+                                mcu.push((c, (y * v + dy) * grid[c] + x * h + dx));
+                            }
+                        }
+                    }
+                    mcus.push(mcu);
+                }
+            }
+        }
+        let mut w = Bits::default();
         let mut pred = vec![0; n];
-        #[allow(
-            clippy::needless_range_loop,
-            reason = "block `b` of each scanned component, in turn"
-        )]
-        for b in 0..coeffs[0].len() {
-            for &c in comps {
+        let every = usize::from(o.restart);
+        for (k, mcu) in mcus.iter().enumerate() {
+            if every > 0 && k > 0 && k % every == 0 {
+                out.extend(std::mem::take(&mut w).finish());
+                out.extend([0xff, 0xd0 + ((k / every - 1) % 8) as u8]);
+                pred.fill(0);
+            }
+            for &(c, b) in mcu {
                 let block = &coeffs[c][b];
                 if ss == 0 {
                     t.dc(&mut w, block[0] - pred[c]);
@@ -299,7 +416,7 @@ fn write_jpeg(
         out.extend(w.finish());
     };
     let all: Vec<usize> = (0..n).collect();
-    match mode {
+    match o.mode {
         JpegMode::Baseline => scan(&mut out, &all, 0, 63),
         JpegMode::Progressive => {
             scan(&mut out, &all, 0, 0);

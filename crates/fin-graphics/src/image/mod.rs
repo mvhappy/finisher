@@ -16,10 +16,16 @@
 //!   `MEDIA_LIMIT {limit: imagePixels}`. `max_bytes` bounds the decode's working set, not
 //!   only the picture (see [`ImageLimits::max_bytes`]).
 //! - **Errors:** a file that is none of the three is `UNSUPPORTED_CONTAINER`; a broken one
-//!   `MEDIA_CORRUPT {format, reason}` (`truncated` when it ends early, else `format`). A JPEG
-//!   must reach its `EOI` marker, and its scans must carry at least a bit for each 8×8 block
-//!   its header claims, both checked before decoding (the decoder, strict, would otherwise fill
-//!   a cut file's last rows of blocks); a WebP is `truncated` when a chunk runs past its end.
+//!   `MEDIA_CORRUPT {format, reason}` (`truncated` when it ends early, else `format`). A JPEG's
+//!   markers are walked before decoding: it must not end outside its last scan, and its scans
+//!   must carry at least a bit for each 8×8 block of each component its header claims (the
+//!   decoder, strict, would otherwise fill a cut file's last rows of blocks). A JPEG that ends inside its last scan without `EOI` is
+//!   decoded twice, padded with zero and with one bits, and accepted only when both agree (the
+//!   decoder needed nothing past the end). A WebP is `truncated` when a chunk runs past its end.
+//! - **Strict JPEG decoding** (`zune-jpeg` strict mode) refuses `MEDIA_CORRUPT {format}` what
+//!   lenient decoding would draw with grey or guessed blocks: corrupt entropy-coded data, stray
+//!   bytes between header segments, unexpected markers, and a frame whose component count
+//!   does not match its colour space.
 //!
 //! PNG and WebP decoding is scalar integer code (cross-architecture T0); JPEG goes through
 //! `zune-jpeg`'s SIMD IDCT, so JPEG rasters are hashed per architecture only (Decision 25).
@@ -43,21 +49,23 @@ pub struct ImageLimits {
     /// The decode's working set, in bytes, at most 256 MiB by default: the most it holds at
     /// once, counted from the header for each format (`P` = width × height):
     ///
-    /// - **PNG:** one buffer, the decoder's output expanded to RGBA8 in place: the larger of
-    ///   `4P` and the output (`8P` for 16-bit RGBA).
+    /// - **PNG:** the RGBA8 picture `4P`, filled row by row (interlaced passes put in place).
     /// - **JPEG:** the RGBA8 picture `4P`, a row of blocks per component twice over, and, for
     ///   progressive JPEGs (or a first scan without every component), every component's i16
-    ///   coefficients (`2 × 64` bytes a block: `6P` at 4:4:4).
-    /// - **WebP:** the picture `4P` (RGB output expanded in place), plus `4P` for lossless
-    ///   without alpha, the Y/U/V planes (`1.5P`, macroblock-padded) for lossy, `6P` for a
-    ///   separate alpha plane, and, for an animation, a `4P` canvas and the first frame's own
-    ///   buffer.
+    ///   coefficients (`2 × 64` bytes a block: `6P` at 4:4:4). A JPEG without `EOI` is decoded
+    ///   twice, one after the other, from a padded copy of the file: plus the file's size.
+    /// - **WebP:** the picture `4P` (RGB output expanded in place), plus, for lossless, the
+    ///   transform images `P` (and `4P` more without alpha); for lossy, the Y/U/V planes
+    ///   (`1.5P`, macroblock-padded) and the macroblocks `P`; `6P` for a separate alpha plane;
+    ///   and, for an animation, a `4P` canvas and the first frame's own buffer.
     /// - **EXIF orientations 2 to 8** turn the picture into a new `4P` buffer while the old one
     ///   is alive: the working set is at least the picture buffer plus `4P`.
     ///
-    /// Not counted: what does not grow with the picture (Huffman and filter tables, metadata,
-    /// row buffers of a PNG) and the decoders' copies of compressed data, which the file size
-    /// bounds.
+    /// Not counted: what does not grow with the picture (metadata, a PNG's inflate window and
+    /// a few rows, about 400 KiB at most sizes), and what grows with the compressed data rather
+    /// than the picture: the decoders' copies of it, and a lossless WebP's Huffman tables (up
+    /// to 65 536 groups of five; a file can make them some hundred times its own size, which
+    /// cannot be counted without decoding it).
     pub max_bytes: u64,
 }
 

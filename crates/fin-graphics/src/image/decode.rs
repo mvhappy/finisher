@@ -78,17 +78,9 @@ fn png(bytes: &[u8], limits: &ImageLimits) -> Result<Raw, CoreError> {
         None => info.icc_profile.as_ref().map(|p| p.to_vec()),
     };
     let orientation = orientation(info.exif_metadata.as_deref());
-    // One buffer: the decoder's output, expanded to RGBA8 in place.
-    let size = reader.output_buffer_size();
-    let picture = size.map(|s| (s as u64).max(4 * area(width, height)));
-    check_limits(width, height, picture, picture, orientation, limits)?;
-    let size = size.ok_or_else(|| corrupt("png", "format", "no output size".into()))?;
-    let mut buf = Vec::with_capacity(picture.unwrap_or(0) as usize);
-    buf.resize(size, 0);
-    let out = reader.next_frame(&mut buf).map_err(png_error)?;
-    let (w, n) = (out.width as usize, out.width as usize * out.height as usize);
-    let wide = out.bit_depth == png::BitDepth::Sixteen;
-    let channels = match out.color_type {
+    let (color, depth) = reader.output_color_type();
+    let wide = depth == png::BitDepth::Sixteen;
+    let channels = match color {
         png::ColorType::Grayscale => 1,
         png::ColorType::GrayscaleAlpha => 2,
         png::ColorType::Rgb => 3,
@@ -97,20 +89,24 @@ fn png(bytes: &[u8], limits: &ImageLimits) -> Result<Raw, CoreError> {
             return Err(corrupt("png", "format", "palette not expanded".into()));
         }
     };
+    let interlaced = info.interlaced;
+    // One RGBA8 picture, filled row by row as the decoder hands them over (an interlaced
+    // image's Adam7 passes put in place), and the decoder's own buffers.
+    let row = 1
+        + (u64::from(width) * info.color_type.samples() as u64 * u64::from(info.bit_depth as u8))
+            .div_ceil(8);
+    let picture = Some(4 * area(width, height));
+    let working = picture.map(|p| p + png_buffers(row, height));
+    check_limits(width, height, working, picture, orientation, limits)?;
+    let (w, h) = (width as usize, height as usize);
     let bpp = channels * if wide { 2 } else { 1 };
-    let line = out.line_size;
-    if line != w * bpp {
-        return Err(corrupt("png", "format", "unexpected row layout".into()));
-    }
-    // Pixel `i` is read at `i × bpp` and written at `4 × i`: front to back when that does not
-    // overtake the reads (`bpp ≥ 4`), else back to front in the buffer grown to `4 × n`.
-    let px = |buf: &[u8], i: usize| -> [u8; 4] {
+    let px = |row: &[u8], i: usize| -> [u8; 4] {
         let s = |c: usize| {
             let at = i * bpp + c * (bpp / channels);
             if wide {
-                reduce16(u16::from_be_bytes([buf[at], buf[at + 1]]))
+                reduce16(u16::from_be_bytes([row[at], row[at + 1]]))
             } else {
-                buf[at]
+                row[at]
             }
         };
         match channels {
@@ -120,28 +116,56 @@ fn png(bytes: &[u8], limits: &ImageLimits) -> Result<Raw, CoreError> {
             _ => [s(0), s(1), s(2), s(3)],
         }
     };
-    if bpp >= 4 {
-        for i in 0..n {
-            let p = px(&buf, i);
-            buf[4 * i..4 * i + 4].copy_from_slice(&p);
+    let mut rgba = vec![0u8; 4 * w * h];
+    let passes: &[(usize, usize, usize, usize)] = if interlaced { &ADAM7 } else { &[(0, 1, 0, 1)] };
+    for &(x0, dx, y0, dy) in passes {
+        if x0 >= w || y0 >= h {
+            continue; // an empty pass has no rows
         }
-        buf.truncate(4 * n);
-    } else {
-        buf.resize(4 * n, 0);
-        for i in (0..n).rev() {
-            let p = px(&buf, i);
-            buf[4 * i..4 * i + 4].copy_from_slice(&p);
+        let count = (w - x0).div_ceil(dx);
+        for y in (y0..h).step_by(dy) {
+            let row = reader
+                .next_row()
+                .map_err(png_error)?
+                .ok_or_else(|| corrupt("png", "truncated", "the file ends early".into()))?;
+            let data = row.data();
+            if data.len() < count * bpp {
+                return Err(corrupt("png", "format", "a short row".into()));
+            }
+            for i in 0..count {
+                let at = 4 * (y * w + x0 + i * dx);
+                rgba[at..at + 4].copy_from_slice(&px(data, i));
+            }
         }
     }
     Ok(Raw {
-        width: out.width,
-        height: out.height,
-        rgba: buf,
+        width,
+        height,
+        rgba,
         icc,
         orientation,
         format: "png",
     })
 }
+
+/// What `png` 0.18 holds while decoding (`decoder/unfiltering_buffer.rs`, `decoder/zlib.rs`):
+/// inflate output and unfiltering buffers that grow with the raw (filtered) data up to a
+/// limit, plus a few rows. Measured under 3.5× the raw data and 420 KiB plus 4 rows; counted
+/// as 5× up to 448 KiB, plus 8 rows.
+fn png_buffers(row: u64, height: u32) -> u64 {
+    (5 * row * u64::from(height)).min(448 * 1024) + 8 * row
+}
+
+/// Adam7's passes: first column and row, and their steps (`x0`, `dx`, `y0`, `dy`).
+const ADAM7: [(usize, usize, usize, usize); 7] = [
+    (0, 8, 0, 8),
+    (4, 8, 0, 8),
+    (0, 4, 4, 8),
+    (2, 4, 0, 4),
+    (0, 2, 2, 4),
+    (1, 2, 0, 2),
+    (0, 1, 1, 2),
+];
 
 fn jpeg_error(e: zune_jpeg::errors::DecodeErrors) -> CoreError {
     use zune_jpeg::errors::DecodeErrors as E;
@@ -168,8 +192,81 @@ fn jpeg_error(e: zune_jpeg::errors::DecodeErrors) -> CoreError {
 fn jpeg(bytes: &[u8], limits: &ImageLimits) -> Result<Raw, CoreError> {
     let truncated = || corrupt("jpeg", "truncated", "the file ends early".into());
     // The decoder fills what a short file lacks and carries on (even strict, in its last row of
-    // blocks), so the file must reach its `EOI` marker first.
+    // blocks), so the file's markers are walked first: it must not end before its last scan.
     let layout = layout::jpeg(bytes).ok_or_else(truncated)?;
+    if layout.scans == 0 {
+        return Err(corrupt("jpeg", "format", "no scan".into()));
+    }
+    if !layout.open {
+        return jpeg_decode(bytes, &layout, 0, limits);
+    }
+    if !layout.covered {
+        // Cut before scans it still needs (a progressive file between two scans).
+        return Err(truncated());
+    }
+    // It ends inside its last scan, without `EOI`, every coefficient of every component coded
+    // by the scans begun: whole but for the marker (some writers leave it out), or cut in its
+    // last scan. Decoded twice, padded with zero bits and then with one bits (stuffed
+    // `FF 00`), it is whole when both agree: the decoder needed nothing past the end. The first
+    // picture is hashed and dropped, so only the padded copy adds to the working set.
+    let refuse = |e: CoreError| {
+        if e.code == "MEDIA_CORRUPT" {
+            truncated()
+        } else {
+            e
+        }
+    };
+    let mut padded = Vec::with_capacity(bytes.len() + 18);
+    padded.extend_from_slice(bytes);
+    padded.extend([0; 16]);
+    padded.extend([0xff, 0xd9]);
+    let extra = padded.capacity() as u64;
+    let zeros = fnv1a(
+        &jpeg_decode(&padded, &layout, extra, limits)
+            .map_err(refuse)?
+            .rgba,
+    );
+    padded.truncate(bytes.len());
+    for _ in 0..8 {
+        padded.extend([0xff, 0x00]);
+    }
+    padded.extend([0xff, 0xd9]);
+    let raw = jpeg_decode(&padded, &layout, extra, limits).map_err(refuse)?;
+    if fnv1a(&raw.rgba) != zeros {
+        return Err(truncated());
+    }
+    Ok(raw)
+}
+
+/// FNV-1a, 64 bits.
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// The fewest 8×8 blocks `sampling` codes a `width × height` frame in: each component's own
+/// (its size scaled by its sampling factors over the largest).
+fn jpeg_blocks(width: u32, height: u32, sampling: &[(u8, u8)]) -> u64 {
+    let h_max = u64::from(sampling.iter().map(|s| s.0).max().unwrap_or(1).max(1));
+    let v_max = u64::from(sampling.iter().map(|s| s.1).max().unwrap_or(1).max(1));
+    sampling
+        .iter()
+        .map(|&(h, v)| {
+            let cw = (u64::from(width) * u64::from(h)).div_ceil(h_max);
+            let ch = (u64::from(height) * u64::from(v)).div_ceil(v_max);
+            cw.div_ceil(8) * ch.div_ceil(8)
+        })
+        .sum()
+}
+
+/// Decodes a walked JPEG, `extra` bytes besides counted in its working set.
+fn jpeg_decode(
+    bytes: &[u8],
+    layout: &layout::Jpeg,
+    extra: u64,
+    limits: &ImageLimits,
+) -> Result<Raw, CoreError> {
     let side = MAX_IMAGE_DIMENSION as usize;
     let options = DecoderOptions::default()
         .set_strict_mode(true)
@@ -195,15 +292,15 @@ fn jpeg(bytes: &[u8], limits: &ImageLimits) -> Result<Raw, CoreError> {
         .dimensions()
         .ok_or_else(|| corrupt("jpeg", "format", "no frame header".into()))?;
     let (width, height) = (w as u32, h as u32);
-    // Every 8×8 block of a full-resolution component costs at least one bit of its first DC
+    // Every 8×8 block of every component costs at least one bit of the component's first DC
     // scan: a header claiming more blocks than the scans have bits is a cut (or forged) file,
     // refused before the picture is allocated.
-    let blocks = area(width.div_ceil(8), height.div_ceil(8));
+    let blocks = jpeg_blocks(width, height, &layout.sampling);
     if (layout.entropy as u64).saturating_mul(8) < blocks {
-        return Err(truncated());
+        return Err(corrupt("jpeg", "truncated", "the file ends early".into()));
     }
     let picture = d.output_buffer_size().map(|s| s as u64);
-    let working = picture.map(|p| p.saturating_add(jpeg_working(width, height, &layout)));
+    let working = picture.map(|p| p + jpeg_working(width, height, layout) + extra);
     let icc = d.icc_profile();
     let orientation = orientation(d.exif().map(Vec::as_slice));
     check_limits(width, height, working, picture, orientation, limits)?;
@@ -268,18 +365,21 @@ fn webp_error(e: image_webp::DecodingError) -> CoreError {
 }
 
 /// What `image-webp` holds besides the picture (bytes, `image-webp` 0.2 `decoder.rs`,
-/// `vp8.rs`, `extended.rs`): a lossless picture without alpha is decoded to RGBA and then
-/// copied out; a lossy one keeps its Y, U and V planes (macroblock-padded); a separate alpha
-/// plane is decoded through RGBA and a grey copy; an animation keeps an RGBA canvas besides its
-/// first frame, decoded to its own buffer.
+/// `lossless.rs`, `vp8.rs`, `extended.rs`):
+/// - lossless: its transform images (predictor, colour, entropy; a quarter of the picture each
+///   at their finest, 4×4 blocks) `P`, and, without alpha, an RGBA copy `4P`;
+/// - lossy: its Y, U and V planes (macroblock-padded, `1.5P`) and its macroblocks (a `Vec`
+///   grown by doubling, about `0.27P` filled) `P`;
+/// - a separate alpha plane: decoded through RGBA, with a grey copy, `6P`;
+/// - an animation: a `4P` canvas, and its first frame in its own buffer.
 fn webp_working(width: u32, height: u32, alpha: bool, l: &layout::Webp) -> u64 {
     let p = area(width, height);
     let planes = area(width.div_ceil(16) * 16, height.div_ceil(16) * 16) * 3 / 2;
     let frame = match (l.lossy, l.alpha_plane) {
-        (false, _) if l.animated || !alpha => 4 * p,
-        (false, _) => 0,
-        (true, false) => planes + if l.animated { 3 * p } else { 0 },
-        (true, true) => planes + 6 * p + if l.animated { 4 * p } else { 0 },
+        (false, _) if l.animated || !alpha => 5 * p,
+        (false, _) => p,
+        (true, false) => planes + p + if l.animated { 3 * p } else { 0 },
+        (true, true) => planes + 7 * p + if l.animated { 4 * p } else { 0 },
     };
     frame + if l.animated { 4 * p } else { 0 }
 }
@@ -325,4 +425,22 @@ fn webp(bytes: &[u8], limits: &ImageLimits) -> Result<Raw, CoreError> {
         orientation,
         format: "webp",
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::jpeg_blocks;
+
+    /// Each component's own blocks: 4:2:0 codes 1.5 blocks a full-resolution block, and an odd
+    /// legal layout (Y 4×1, Cb 1×4, Cr 1×1) fewer than its full-resolution blocks.
+    #[test]
+    fn jpeg_blocks_per_component() {
+        assert_eq!(jpeg_blocks(64, 32, &[(1, 1); 3]), 3 * 32);
+        assert_eq!(jpeg_blocks(64, 32, &[(2, 2), (1, 1), (1, 1)]), 32 + 2 * 8);
+        assert_eq!(jpeg_blocks(65, 33, &[(2, 2), (1, 1), (1, 1)]), 45 + 2 * 15);
+        // 64×64: Y (64 wide, 16 tall) 8×2 blocks, Cb (16×64) 2×8, Cr (16×16) 2×2: 36, under
+        // the 64 full-resolution blocks a bound on those alone would want.
+        assert_eq!(jpeg_blocks(64, 64, &[(4, 1), (1, 4), (1, 1)]), 16 + 16 + 4);
+        assert_eq!(jpeg_blocks(13, 7, &[(1, 1)]), 2);
+    }
 }

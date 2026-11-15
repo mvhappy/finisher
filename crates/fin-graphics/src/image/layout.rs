@@ -6,6 +6,14 @@
 pub(super) struct Jpeg {
     /// Bytes of entropy-coded data, all scans together.
     pub entropy: usize,
+    /// How many scans (`SOS`) it has.
+    pub scans: usize,
+    /// It ends inside its last scan's entropy-coded data, without `EOI`.
+    pub open: bool,
+    /// Its scans code every coefficient (0 to 63) of every frame component to full precision
+    /// (a scan with `Al = 0` covering it): a file cut where one scan ends and the next begins
+    /// does not.
+    pub covered: bool,
     /// `SOF2`: the decoder keeps every component's coefficients.
     pub progressive: bool,
     /// Each frame component's sampling factors `(h, v)`.
@@ -15,19 +23,26 @@ pub(super) struct Jpeg {
     pub first_scan: usize,
 }
 
-/// The JPEG's layout, or `None` when it ends before its `EOI` marker (truncated). Bytes that
-/// are not a marker where one should be are skipped, as the decoder does, and left to it to
-/// judge; data after `EOI` is ignored.
+/// The JPEG's layout, or `None` when it ends anywhere but inside a scan's entropy-coded data
+/// before its `EOI` marker (truncated). The walk stops, leaving the file to the decoder, at
+/// `EOI` or at a marker that cannot follow a scan; bytes that are not a marker where one should
+/// be are skipped, as the decoder does; data after `EOI` is ignored.
 pub(super) fn jpeg(b: &[u8]) -> Option<Jpeg> {
     let mut l = Jpeg {
         entropy: 0,
+        scans: 0,
+        open: false,
+        covered: false,
         progressive: false,
         sampling: Vec::new(),
         first_scan: 0,
     };
+    // Each frame component's id, and the coefficients full-precision scans have coded for it.
+    let mut ids: Vec<u8> = Vec::new();
+    let mut done: Vec<(u8, u64)> = Vec::new();
     let mut i = 2;
-    let mut scans = 0;
     loop {
+        l.covered = covered(&ids, &done);
         while *b.get(i)? != 0xff {
             i += 1;
         }
@@ -54,31 +69,70 @@ pub(super) fn jpeg(b: &[u8]) -> Option<Jpeg> {
                     .take(usize::from(seg[5]))
                     .map(|&[_, hv, _]| (hv >> 4, hv & 15))
                     .collect();
+                ids = seg[6..]
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .take(usize::from(seg[5]))
+                    .map(|c| c[0])
+                    .collect();
             }
             0xda => {
-                if scans == 0 {
-                    l.first_scan = usize::from(*seg.first()?);
+                // `Ns`, `Ns × (Cs, Td/Ta)`, `Ss`, `Se`, `Ah/Al`.
+                let ns = usize::from(*seg.first()?);
+                if l.scans == 0 {
+                    l.first_scan = ns;
                 }
-                scans += 1;
+                l.scans += 1;
+                if let (Some(comps), Some(&[ss, se, a])) =
+                    (seg.get(1..1 + 2 * ns), seg.get(1 + 2 * ns..4 + 2 * ns))
+                    && a & 15 == 0
+                    && ss <= se
+                    && se < 64
+                {
+                    let bits = (u64::MAX >> (63 - se)) & (u64::MAX << ss);
+                    for c in comps.iter().step_by(2) {
+                        match done.iter_mut().find(|d| d.0 == *c) {
+                            Some(d) => d.1 |= bits,
+                            None => done.push((*c, bits)),
+                        }
+                    }
+                }
                 let start = i;
                 // Entropy-coded data runs to the first marker that is not a stuffed byte
                 // (`FF 00`) or a restart (`FF D0`–`FF D7`).
-                loop {
-                    if *b.get(i)? == 0xff {
-                        match *b.get(i + 1)? {
-                            0x00 | 0xd0..=0xd7 => i += 2,
-                            0xff => i += 1,
-                            _ => break,
+                let next = loop {
+                    match (b.get(i), b.get(i + 1)) {
+                        (None, _) | (Some(0xff), None) => {
+                            l.entropy += b.len() - start;
+                            l.open = true;
+                            l.covered = covered(&ids, &done);
+                            return Some(l);
                         }
-                    } else {
-                        i += 1;
+                        (Some(0xff), Some(0x00 | 0xd0..=0xd7)) => i += 2,
+                        (Some(0xff), Some(0xff)) => i += 1,
+                        (Some(0xff), Some(&m)) => break m,
+                        _ => i += 1,
                     }
-                }
+                };
                 l.entropy += i - start;
+                // After a scan: another scan, tables, a restart interval, comments,
+                // application data, `DNL` or `EOI`. Anything else is the decoder's to judge.
+                if !matches!(next, 0xc4 | 0xd9 | 0xda..=0xdd | 0xe0..=0xef | 0xfe) {
+                    return Some(l);
+                }
             }
             _ => {}
         }
     }
+}
+
+/// Whether every frame component (`ids`) has had all 64 coefficients coded to full precision.
+fn covered(ids: &[u8], done: &[(u8, u64)]) -> bool {
+    !ids.is_empty()
+        && ids
+            .iter()
+            .all(|id| done.iter().any(|&(c, m)| c == *id && m == u64::MAX))
 }
 
 /// What a WebP file's chunks hold.
