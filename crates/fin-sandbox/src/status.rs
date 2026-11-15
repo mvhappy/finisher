@@ -77,9 +77,11 @@ pub struct LauncherProbe {
 }
 
 /// The profiles that are the default on an OS, because their escape suite passes there
-/// (Decision 5; Task 16 adds each row as the suites pass on the validation hosts). Empty until
-/// then nothing is applied by default.
-pub const READY: &[(Profile, Os)] = &[];
+/// (Decision 5; Task 16 adds each row as the suites pass on the validation hosts).
+/// - `hook` on macOS: `pnpm sandbox:suite` 22 observed denials, 0 uncontrolled or failed, and
+///   7F Task 13's launcher cases (`FIN_REQUIRE_SANDBOX=1`) on macOS 27, Apple silicon
+///   (2026-11-15). macOS 26, the minimum (D31), is not validated yet.
+pub const READY: &[(Profile, Os)] = &[(Profile::Hook, Os::Macos)];
 
 /// The variable of the test hook (`test-hooks` builds only).
 pub const TEST_ENV: &str = "FIN_TEST_SANDBOX_STATUS";

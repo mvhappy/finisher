@@ -95,9 +95,9 @@ fn status_and_the_spawner_agree() {
 }
 
 #[test]
-fn ready_is_empty_until_the_suites_pass() {
+fn ready_holds_only_the_validated_rows() {
     // Task 16 adds rows as each OS's escape suite passes on the validation hosts.
-    assert!(READY.is_empty(), "{READY:?}");
+    assert_eq!(READY, &[(Profile::Hook, Os::Macos)]);
 }
 
 #[test]
