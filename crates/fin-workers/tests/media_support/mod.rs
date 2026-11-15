@@ -357,6 +357,7 @@ impl SourceProvider for Decoded {
             hdr: video.hdr,
             rotation: video.rotation,
             pixel_aspect: video.pixel_aspect,
+            display: None,
         })
     }
 }

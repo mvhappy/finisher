@@ -22,6 +22,7 @@ fn source(p: &Yuv420, colour: ColourTags) -> SourceFrame<'_> {
         hdr: None,
         rotation: Rotation::R0,
         pixel_aspect: Rational::from_int(1),
+        display: None,
     }
 }
 

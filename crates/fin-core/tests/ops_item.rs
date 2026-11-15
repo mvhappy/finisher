@@ -94,7 +94,7 @@ fn asset_of(kind: AssetKind, id: &str) -> AssetAdd {
     a.kind = kind;
     a.duration = None;
     match kind {
-        AssetKind::Media => {
+        AssetKind::Media | AssetKind::Matte => {
             a.duration = Some(secs(10));
             a.video = Some(fin_core::VideoInfo {
                 width: 2,
@@ -302,23 +302,12 @@ fn insert_rules_per_kind() {
         speed: secs(1),
     };
     assert_eq!(code("t1", font_clip), "TRACK_KIND_MISMATCH");
-    // Nested items arrive in sub-project 6.
-    let e = try_apply(
-        &p,
-        vec![insert_body(
-            "$n",
-            "t1",
-            secs(0),
-            secs(1),
-            ItemBody::Nested {
-                timeline: "tl1".into(),
-                source_in: secs(0),
-            },
-        )],
-    )
-    .unwrap_err();
-    assert_eq!(e.code, "INVALID_OP");
-    assert!(e.fix.unwrap().contains("sub-project 6"));
+    // Nested items (plan 6D Task 6; the rest in `ops_nested.rs`): not of their own timeline.
+    let own = ItemBody::Nested {
+        timeline: "tl1".into(),
+        source_in: secs(0),
+    };
+    assert_eq!(code("t1", own), "NESTED_CYCLE");
     // A clip's speed is positive.
     for speed in [secs(0), secs(-1)] {
         let body = ItemBody::Clip {
@@ -908,6 +897,7 @@ fn asset_add_validates_each_kind() {
         AssetKind::LottieTemplate,
         AssetKind::Font,
         AssetKind::Lut,
+        AssetKind::Matte,
     ] {
         let a = golden(&p, vec![asset_of(kind, "$a").into()]);
         let got = &a.project.assets["a1"];

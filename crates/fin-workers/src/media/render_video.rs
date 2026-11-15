@@ -411,6 +411,7 @@ mod tests {
             kind: fin_core::eval::ItemKind::Clip,
             code: code.into(),
             details,
+            drawn: false,
         }
     }
 

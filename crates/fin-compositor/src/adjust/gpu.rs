@@ -1,0 +1,43 @@
+//! Adjustment layers on the GPU (6D Decision 10, [`crate::adjust`]): the effect chain runs on
+//! the current accumulation target as its input (the stage passes only read it, so it is the
+//! copy below the layer), then `adjust.wgsl` mixes the result with the accumulation into the
+//! other ping-pong target by the layer's weight.
+
+use fin_core::CoreError;
+
+use crate::adjust::Adjustment;
+use crate::gpu::{Compositor, Stage, bind, pass, uniform, view};
+use crate::gpu_pass::Frame;
+
+impl Compositor {
+    pub(crate) fn adjust(&mut self, f: &mut Frame<'_>, a: &Adjustment) -> Result<(), CoreError> {
+        let below = f.acc[f.cur].clone();
+        let (adjusted, delta) = self.run_stages(f, below, &a.chain)?;
+        let device = f.gpu.device();
+        let p = self.pipelines.get(device, Stage::Adjust);
+        let sampled = if delta > 0 { 1.0 } else { 0.0 };
+        let ub = uniform(f.gpu, &[a.weight, sampled, 0.0, 0.0]);
+        let (bv, av) = (view(&f.acc[f.cur]), view(&adjusted));
+        let g = bind(
+            device,
+            &p,
+            vec![
+                ub.as_entire_binding(),
+                wgpu::BindingResource::TextureView(&bv),
+                wgpu::BindingResource::TextureView(&av),
+                wgpu::BindingResource::Sampler(&self.sampler),
+            ],
+        );
+        let next = 1 - f.cur;
+        pass(
+            &mut f.enc,
+            &f.acc[next],
+            wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+            &p,
+            &g,
+            None,
+        );
+        f.cur = next;
+        Ok(())
+    }
+}

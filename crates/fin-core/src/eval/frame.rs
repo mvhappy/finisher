@@ -26,7 +26,9 @@ use crate::eval::source::{source_of, template_time};
 use crate::eval::transition::TrackIndex;
 use crate::eval::{check_frame, timeline_of};
 use crate::layout::TextMeasurer;
-use crate::model::{Item, ItemBody, Project, Resolution, Timeline, TrackKind};
+use crate::model::{
+    BlendMode, Fit, FrameBlend, Item, ItemBody, Project, Resolution, Timeline, TrackKind,
+};
 use crate::time::Rational;
 
 /// How many timelines deep evaluation may go, the evaluated (root) timeline counted: 16 allows
@@ -143,6 +145,12 @@ impl<'a> Ctx<'a> {
             crop: r.crop(),
             opacity: r.opacity(),
             blend: item.common.blend,
+            fit: item.common.fit,
+            // Only a clip has source frames to blend (plan 6D Decision 26).
+            frame_blend: match item.body {
+                ItemBody::Clip { .. } => item.common.frame_blend,
+                _ => FrameBlend::None,
+            },
             effects: r.effects(),
             mask: r.mask(),
             transition: None,
@@ -153,11 +161,16 @@ impl<'a> Ctx<'a> {
         };
         match &item.body {
             ItemBody::Clip { .. } | ItemBody::Image { .. } => {}
+            // Neither has a picture to fit: `fit` is reset (and left out of the plan's bytes).
+            // An adjustment layer is mixed by opacity, never blended (6D Decision 10).
             ItemBody::Adjustment {} => {
                 layer.transform = PlanTransform::default();
                 layer.crop = PlanCrop::default();
+                layer.fit = Fit::Contain;
+                layer.blend = BlendMode::Normal;
             }
             ItemBody::Caption { block } => {
+                layer.fit = Fit::Contain;
                 let plan = caption_plan(self.project, item, block, local, resolution, self.m)?;
                 self.measured |= plan.layout.is_some();
                 layer.caption = Some(plan);
@@ -222,12 +235,18 @@ pub(crate) fn nested_too_large(stack: &[&str]) -> CoreError {
 pub(crate) fn nested_cycle(stack: &[&str], next: &str) -> CoreError {
     let mut path: Vec<&str> = stack.to_vec();
     path.push(next);
-    let message = if stack.contains(&next) {
-        format!("timeline {next} nests itself ({})", path.join(" → "))
+    let (message, fix) = if stack.contains(&next) {
+        (
+            format!("timeline {next} nests itself ({})", path.join(" → ")),
+            "make a nested item point at a timeline that does not contain it".to_string(),
+        )
     } else {
-        format!("timelines nest more than {MAX_NESTING} deep (the root counted)")
+        (
+            format!("timelines nest more than {MAX_NESTING} deep (the root counted)"),
+            format!("nest fewer levels; at most {MAX_NESTING} timelines"),
+        )
     };
     CoreError::new("NESTED_CYCLE", message)
         .with_details(json!({ "timelines": path, "maxDepth": MAX_NESTING }))
-        .with_fix("make a nested item point at a timeline that does not contain it")
+        .with_fix(fix)
 }

@@ -416,6 +416,25 @@ describe("egress broker", () => {
     expect((await e.fetch(call([origin]), get(`${origin}/hello`))).status).toBe(200);
   });
 
+  test("connect_failing_at_once_is_unreachable: a connect the OS refuses inside tls.connect rejects the call, never the server", async () => {
+    // macOS refuses a TCP connect to the broadcast address in the `connect` call itself
+    // (`EAFNOSUPPORT`; an IPv6 address with no route there: `EHOSTUNREACH`). With an answer
+    // given at once, Node 24.22's `tls.connect` then threw from `setServername` and the socket's
+    // error was unhandled (finisherd's exit). Elsewhere the connect fails later, as any other.
+    const e = makeEgress({ hooks: hooks({ lookup: async () => ["255.255.255.255"], allow: [{ host: API, address: "255.255.255.255" }] }) });
+    const uncaught: unknown[] = [];
+    const onUncaught = (err: unknown) => void uncaught.push(err);
+    process.on("uncaughtException", onUncaught);
+    try {
+      const err = await failure(e.fetch(call([origin]), get(`${origin}/hello`)));
+      expect(err.code).toBe("EGRESS_UNREACHABLE");
+      await new Promise((r) => setTimeout(r, 100));
+      expect(uncaught).toEqual([]);
+    } finally {
+      process.off("uncaughtException", onUncaught);
+    }
+  });
+
   test("hooks need the test build's flag", () => {
     expect(() => makeEgress({ hooks: { ca } as unknown as EgressTestHooks })).toThrow(/test-hooks build/);
   });

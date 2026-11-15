@@ -378,12 +378,13 @@ export const HandlersLive = FinRpcs.toLayer(
       // Protocol 2: the probe is for `projectId` (opened on demand, `PROJECT_NOT_FOUND` otherwise).
       // For a principal with roots the file is opened beneath its project's folder, through no
       // symlink: one swapped in after the chain's check, or a dangling one, is refused (`probe.ts`).
-      "asset.probe": ({ projectId, path }, options) =>
+      // `as: "matte"` probes a video file as a matte asset (6D Decision 22).
+      "asset.probe": ({ projectId, path, as }, options) =>
         guard(
           "asset.probe",
           Effect.andThen(
             registry.ensure(projectId),
-            Effect.flatMap(requireAbsolute("path", path), (p) => probeFor(chainOf(options)?.principal, projects, projectId, p)),
+            Effect.flatMap(requireAbsolute("path", path), (p) => probeFor(chainOf(options)?.principal, projects, projectId, p, as)),
           ),
         ),
       // The chain already strips a client's `via`; this is the backstop for a chainless caller.

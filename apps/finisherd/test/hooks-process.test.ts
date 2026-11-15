@@ -21,7 +21,7 @@ import { type ConfiguredHook, HookConfig, programOf } from "../src/hooks/config.
 import { type HookProcessDeps, type HookRun, HookSlots, isCommandHook, type ResolvedHook, runCommandHook, windowsHookEnv } from "../src/hooks/process.ts";
 import type { AclBroker } from "../src/sandbox/broker.ts";
 import { probeLauncher, type SandboxStatus } from "../src/sandbox/status.ts";
-import { expectWindowsHookEnv, WINDOWS_HOOK_ENV } from "./support/hook-env.ts";
+import { expectWindowsHookEnv, OS_ADDED_HOOK_ENV, passedEnvNames, WINDOWS_HOOK_ENV } from "./support/hook-env.ts";
 
 const FAKE = join(import.meta.dirname, "fixtures", "hooks", "fake-hook.mjs");
 const WIN = process.platform === "win32";
@@ -240,7 +240,7 @@ describe("the process (Decision 9)", () => {
     process.env.FIN_CREDENTIAL = join(f.serverData, "auth", "local.key");
     try {
       const env = seen(await run(userHook(f, ["--report", "env", "--report", "cwd"]), request(f), deps(f))).env as Record<string, string>;
-      expect(Object.keys(env).sort()).toEqual(["FIN_HOOK_EVENT", "HOME", "LANG", "PATH", "TEMP", "TMP", "TMPDIR", ...(WIN ? WINDOWS_HOOK_ENV : [])].sort());
+      expect(passedEnvNames(env)).toEqual(["FIN_HOOK_EVENT", "HOME", "LANG", "PATH", "TEMP", "TMP", "TMPDIR", ...(WIN ? WINDOWS_HOOK_ENV : [])].sort());
       expect(env.FIN_HOOK_EVENT).toBe("PreCommand");
       expect(env.LANG).toBe("C.UTF-8");
       expect(new Set([env.TMPDIR, env.TEMP, env.TMP, env.HOME]).size).toBe(1);
@@ -250,6 +250,20 @@ describe("the process (Decision 9)", () => {
     } finally {
       delete process.env.SECRET_X;
       delete process.env.FIN_CREDENTIAL;
+    }
+  });
+
+  test.skipIf(WIN)("hook_env_passes_no_os_variable: a program without CoreFoundation sees none of OS_ADDED_HOOK_ENV", async () => {
+    const f = fixture();
+    // The server's own process has them (macOS: CoreFoundation set it in this Node); the hook gets none.
+    for (const k of OS_ADDED_HOOK_ENV) expect(process.env[k], k).toBeDefined();
+    const unset = [...OS_ADDED_HOOK_ENV, "SECRET_X"].map((k) => `test -z "\${${k}+x}"`).join(" && ");
+    process.env.SECRET_X = "s3cret";
+    try {
+      writeFileSync(join(f.serverData, "settings.json"), JSON.stringify({ hooks: [{ id: "sh", event: "PreCommand", run: ["/bin/sh", "-c", unset] }] }));
+      expect(await run(cmd(f.config.hooks("p1").find((x) => x.id === "sh")), request(f), deps(f))).toEqual({ reply: "allow" });
+    } finally {
+      delete process.env.SECRET_X;
     }
   });
 
@@ -781,6 +795,7 @@ describe("the hook profile under the real launcher (Linux and macOS)", () => {
     process.env.SECRET_X = "s3cret";
     try {
       const env = seen(await run(userHook(f, ["--report", "env"]), request(f), launched(f))).env as Record<string, string>;
+      // Exact: under the launcher CoreFoundation sets no `__CF_USER_TEXT_ENCODING` (macOS 27).
       expect(Object.keys(env).sort()).toEqual(["FIN_HOOK_EVENT", "HOME", "LANG", "PATH", "TEMP", "TMP", "TMPDIR"]);
     } finally {
       delete process.env.SECRET_X;

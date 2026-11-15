@@ -5,8 +5,12 @@
 // when the hook's configuration changes or disappears, at stop, and at start for any left over
 // (label prefix `hook `). A hook without `fin` gets none. Calls made with a hook credential fire
 // no hooks (the recursion guard). Linux, under the real launcher (`FIN_TEST_SANDBOX_READY=hook`):
-// the hook reaches the agent listener's port and no other. The hooks run `fin` (the release
-// build `agents.finPath` resolves to) through `fake-hook.mjs --fin`.
+// the hook reaches the agent listener's port and no other. The hooks run `fin` (the build
+// `agents.finPath` resolves to: `CARGO_TARGET_DIR`'s or the checkout's `release/fin`, then
+// `debug/fin`) through `fake-hook.mjs --fin`. Only `pnpm e2e` and CI build one: without it the
+// cases whose hook must run `fin` skip with a notice (`cargo build -p fin` runs them), and under
+// `CI` (which builds it first) or `FIN_REQUIRE_SERVER=1`, a missing `fin` fails
+// `fin_is_built_when_required`.
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { DatabaseSync } from "node:sqlite";
@@ -23,9 +27,10 @@ import { type HookProcessDeps, HookSlots, isCommandHook, runCommandHook } from "
 import { ulid } from "../src/control/ulid.ts";
 import { CONSOLE, LOCAL } from "../src/principal.ts";
 import { HOOK_CREDENTIAL_ABSOLUTE_S, HOOK_CREDENTIAL_IDLE_S, HOOK_CREDENTIAL_MAKER } from "../src/hooks/credential.ts";
+import { resolveFinPath } from "../src/agent/settings.ts";
 import { probeLauncher } from "../src/sandbox/status.ts";
 import { AgentServer } from "./support/agent-server.ts";
-import { expectWindowsHookEnv, WINDOWS_HOOK_ENV } from "./support/hook-env.ts";
+import { expectWindowsHookEnv, passedEnvNames, WINDOWS_HOOK_ENV } from "./support/hook-env.ts";
 import type { NdjsonClient } from "./support/ndjson-client.ts";
 import { ok } from "./support/ndjson-client.ts";
 
@@ -35,6 +40,17 @@ const LINUX = process.platform === "linux";
 const require = process.env.FIN_REQUIRE_LANDLOCK === "1" || process.env.FIN_REQUIRE_SANDBOX === "1";
 const DIRECT = () => ({ ...sandboxStatus(), hook: { kind: "disabled" as const, reason: "profileNotReady" as const } });
 const saved = process.env.FIN_TEST_SANDBOX_READY;
+const FIN = resolveFinPath({ models: [] } as unknown as Parameters<typeof resolveFinPath>[0]);
+const CI = process.env.CI !== undefined && process.env.CI !== "" && process.env.CI !== "false";
+const REQUIRED = CI || process.env.FIN_REQUIRE_SERVER === "1";
+const NO_FIN = !existsSync(FIN) && !REQUIRED;
+/** A case whose hook must run `fin`: skipped where none is built, except under `CI` or `FIN_REQUIRE_SERVER=1`. */
+const withFin = test.skipIf(NO_FIN);
+if (NO_FIN) console.warn(`hooks-credential: no fin at ${FIN} (cargo build -p fin): the cases that run it skip`);
+
+test.runIf(REQUIRED)("fin_is_built_when_required", () => {
+  expect(existsSync(FIN), FIN).toBe(true);
+});
 
 beforeAll(() => {
   // The `hook` profile is not in `READY` until 7C Task 16: the test-hooks build adds it.
@@ -137,11 +153,11 @@ function trustProjectHooks(r: Running, hooks: readonly unknown[]): void {
 const credFiles = (serverData: string) => (existsSync(join(serverData, "hooks", "creds")) ? readdirSync(join(serverData, "hooks", "creds")) : []);
 
 describe("the credential's rights (Decision 11)", () => {
-  test("fin_hook_reads_with_plan_scopes: fin view against the event's project", { timeout: 60_000 }, async () => {
+  withFin("fin_hook_reads_with_plan_scopes: fin view against the event's project", { timeout: 60_000 }, async () => {
     const r = await started([hook("reader", "UserPrompt", ["--report", "env", ...fin("view")], { fin: true })]);
     const s = await seen(r);
     expect(s.fin).toEqual({ code: 0 });
-    expect(Object.keys(s.env).sort()).toEqual(["FIN_CREDENTIAL", "FIN_HOOK_EVENT", "FIN_PROJECT_DIR", "FIN_SERVER", "HOME", "LANG", "PATH", "TEMP", "TMP", "TMPDIR", ...(WIN ? WINDOWS_HOOK_ENV : [])].sort());
+    expect(passedEnvNames(s.env)).toEqual(["FIN_CREDENTIAL", "FIN_HOOK_EVENT", "FIN_PROJECT_DIR", "FIN_SERVER", "HOME", "LANG", "PATH", "TEMP", "TMP", "TMPDIR", ...(WIN ? WINDOWS_HOOK_ENV : [])].sort());
     if (WIN) expectWindowsHookEnv(s.env);
     const [cred] = hookCreds(r);
     expect(cred).toMatchObject({ kind: "agent", label: "hook user:reader", projects: [r.projectId], branches: ["main"], idleExpiryS: HOOK_CREDENTIAL_IDLE_S, createdBy: HOOK_CREDENTIAL_MAKER, status: "live" });
@@ -152,13 +168,13 @@ describe("the credential's rights (Decision 11)", () => {
     expect(readdirSync(join(realpathSync(r.serverData), "hooks", "creds")).filter((f) => /^[0-9a-f]+\.json$/.test(f)).length).toBeGreaterThan(0);
   });
 
-  test("fin_hook_cannot_write: a write is SCOPE_DENIED", { timeout: 60_000 }, async () => {
+  withFin("fin_hook_cannot_write: a write is SCOPE_DENIED", { timeout: 60_000 }, async () => {
     const r = await started([hook("writer", "UserPrompt", fin("track", "add", "--kind", "video"), { fin: true })]);
     const s = await seen(r);
     expect(s.fin).toMatchObject({ code: 7, error: "SCOPE_DENIED" });
   });
 
-  test("fin_hook_reaches_only_event_project: another project is PROJECT_NOT_FOUND", { timeout: 60_000 }, async () => {
+  withFin("fin_hook_reaches_only_event_project: another project is PROJECT_NOT_FOUND", { timeout: 60_000 }, async () => {
     const r = await started([hook("other", "UserPrompt", fin("view", "--project", join(tmp, "Q")), { fin: true })]);
     ok(await r.local.call("project.create", { dir: join(tmp, "Q"), name: "Q", rate: "30" }));
     expect((await seen(r)).fin).toMatchObject({ error: "PROJECT_NOT_FOUND" });
@@ -176,7 +192,7 @@ describe("the credential's rights (Decision 11)", () => {
 });
 
 describe("the credential's lifetime (Owner question 6)", () => {
-  test("one_credential_per_hook_and_project: two runs, one mint; another project its own", { timeout: 60_000 }, async () => {
+  withFin("one_credential_per_hook_and_project: two runs, one mint; another project its own", { timeout: 60_000 }, async () => {
     const r = await started([hook("reader", "UserPrompt", fin("view"), { fin: true })]);
     const before = auditCount(r.serverData, "credential.mint");
     expect((await seen(r)).fin).toEqual({ code: 0 });
@@ -190,7 +206,7 @@ describe("the credential's lifetime (Owner question 6)", () => {
     expect(credFiles(r.serverData)).toHaveLength(2);
   });
 
-  test("credential_revoked_when_hook_changes: and when it disappears", { timeout: 60_000 }, async () => {
+  withFin("credential_revoked_when_hook_changes: and when it disappears", { timeout: 60_000 }, async () => {
     const r = await started([hook("reader", "UserPrompt", fin("view"), { fin: true })]);
     await fire(r);
     const [first] = hookCreds(r);
@@ -250,7 +266,7 @@ describe("the credential's lifetime (Owner question 6)", () => {
 });
 
 describe("bounds and scope of an ending (review of Task 5)", () => {
-  test("credential_minted_again_after_idle_expiry: the expired one is left to the expiry sweep", { timeout: 60_000 }, async () => {
+  withFin("credential_minted_again_after_idle_expiry: the expired one is left to the expiry sweep", { timeout: 60_000 }, async () => {
     const r = await started([hook("reader", "UserPrompt", fin("view"), { fin: true })]);
     await fire(r);
     const [first] = hookCreds(r);
@@ -265,7 +281,7 @@ describe("bounds and scope of an ending (review of Task 5)", () => {
     expect(credFiles(r.serverData)).toHaveLength(1);
   });
 
-  test("credential_absolute_bound: used every 10 minutes, it ends at its hour and a new one is minted", { timeout: 60_000 }, async () => {
+  withFin("credential_absolute_bound: used every 10 minutes, it ends at its hour and a new one is minted", { timeout: 60_000 }, async () => {
     const r = await started([hook("reader", "UserPrompt", fin("view"), { fin: true })]);
     await fire(r);
     const [first] = hookCreds(r);
@@ -331,7 +347,7 @@ describe("bounds and scope of an ending (review of Task 5)", () => {
 });
 
 describe("the recursion guard (Review Focus 4)", () => {
-  test("hook_fin_calls_fire_no_hooks: an event whose principal is a live hook credential runs no hook", { timeout: 60_000 }, async () => {
+  withFin("hook_fin_calls_fire_no_hooks: an event whose principal is a live hook credential runs no hook", { timeout: 60_000 }, async () => {
     const r = await started([hook("guard", "PreCommand", fin("view"), { fin: true, principals: "all" })]);
     // An agent's command runs it (and mints its credential).
     expect(JSON.parse((await fire(r, "PreCommand")).context!).fin).toEqual({ code: 0 });
@@ -355,7 +371,7 @@ describe("the recursion guard (Review Focus 4)", () => {
 });
 
 describe("under the real launcher (Linux)", () => {
-  test.skipIf(!LINUX)("fin_hook_reaches_only_listener_port: the listener answers, another loopback port is refused", { timeout: 60_000 }, async () => {
+  test.skipIf(!LINUX || NO_FIN)("fin_hook_reaches_only_listener_port: the listener answers, another loopback port is refused", { timeout: 60_000 }, async () => {
     const m = sandboxStatus().hook;
     if (m.kind !== "enforced") {
       expect(require, `FIN_REQUIRE_LANDLOCK=1 but the hook profile is ${JSON.stringify(m)}`).toBe(false);

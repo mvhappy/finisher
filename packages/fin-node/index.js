@@ -528,6 +528,11 @@ export function probeBeneath(root, path) {
   return call(native.probeBeneath(root, path));
 }
 
+/** `Probe` JSON of a video file as a `matte` asset (6D Decision 22); see `index.d.ts`. */
+export function probeAsMatte(probe, path) {
+  return sync(() => native.probeAsMatte(probe, path));
+}
+
 export function commitJobOutput(from, to, maxBytes, copy) {
   return call(native.commitJobOutput(from, to, maxBytes, copy ?? null));
 }

@@ -91,7 +91,7 @@ fn planes<'a>(src: &SourceFrame<'a>) -> ([Plane<'a>; 3], u32) {
     }
 }
 
-/// The source as R′G′B′ in its coded orientation; `source::readable` has checked it.
+/// The source as opaque R′G′B′A in its coded orientation; `source::readable` has checked it.
 pub(crate) fn ingest(src: &SourceFrame) -> Image {
     let (w, h) = (src.size.width as usize, src.size.height as usize);
     let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
@@ -113,7 +113,8 @@ pub(crate) fn ingest(src: &SourceFrame) -> Image {
             let cb = bilinear(&pu, cw, ch, fx, fy);
             let cr = bilinear(&pv, cw, ch, fx, fy);
             let rgb = decode(yv, cb, cr, tags.range, bits, tags.matrix);
-            px.push(conversion.apply(rgb));
+            let [r, g, b] = conversion.apply(rgb);
+            px.push([r, g, b, 1.0]);
         }
     }
     Image {

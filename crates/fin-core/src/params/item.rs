@@ -16,6 +16,8 @@ const ALL: &[&str] = &[
     "nested",
 ];
 const SOURCED: &[&str] = &["clip", "nested"];
+/// The kinds with a picture of their own to fit into the frame (plan 6D Decision 21).
+const PICTURED: &[&str] = &["clip", "graphic", "image", "nested"];
 const GRAPHIC: &[&str] = &["graphic"];
 
 const fn spec(
@@ -149,6 +151,28 @@ pub(super) const SPECS: &[ParamSpec] = &[
         DefaultValue::Text("normal"),
         None,
         "use a blend mode: normal, multiply, screen, overlay, add, darken or lighten",
+    ),
+    spec(
+        "fit",
+        PICTURED,
+        ParamType::Enum {
+            values: &["contain", "cover", "none"],
+        },
+        false,
+        DefaultValue::Text("contain"),
+        None,
+        "use contain (fit whole), cover (fill the frame) or none (one source pixel per frame pixel)",
+    ),
+    spec(
+        "frameBlend",
+        &["clip"],
+        ParamType::Enum {
+            values: &["none", "blend"],
+        },
+        false,
+        DefaultValue::Text("none"),
+        None,
+        "use none (the nearest source frame) or blend (mix the two frames around the source time)",
     ),
     spec(
         "audio.gain",
@@ -378,7 +402,7 @@ pub(super) fn find(
         return Err(
             CoreError::new("PARAM_UNKNOWN", format!("item {} has no mask", item.id))
                 .with_details(json!({ "path": path, "item": item.id, "alternatives": [] }))
-                .with_fix("mask edits arrive in sub-project 6"),
+                .with_fix("give it a mask first (mask.set)"),
         );
     }
     let applies =

@@ -237,3 +237,39 @@ test("treeTarget reads cargo tree's dependents, the package itself not counted",
   ]);
   assert.throws(() => treeTarget("/w", "x", () => ({ status: 101, stderr: "boom" })), /boom/);
 });
+
+test("fin_node_may_not_link_fin_captions: only fin-workers and fin-wasm link it (6D Task 1)", () => {
+  const members = [...MEMBERS, "fin-captions", "fin-core", "fin-text", "fin-wasm"];
+  assert.deepEqual(check(graph(members, { "fin-workers": [["fin-captions"]], "fin-wasm": [["fin-captions"]], "fin-captions": [["fin-core"], ["fin-text"], ["libm"]] })), []);
+  const out = check(graph(members, { "fin-node": [["fin-captions"]], "fin-captions": [["fin-core"]] }));
+  assert.deepEqual(out, [
+    "CRATE_DEPENDENCY: fin-node reaches fin-captions (fin-node never links codecs, the compositor or wgpu)",
+  ]);
+});
+
+test("fin-captions links no Finisher crate but fin-core and fin-text", () => {
+  const members = [...MEMBERS, "fin-captions", "fin-core", "fin-text"];
+  assert.deepEqual(check(graph(members, { "fin-captions": [["fin-media"]] })), [
+    "CRATE_DEPENDENCY: fin-captions reaches fin-media (the caption raster is pure: it links fin-core and fin-text only)",
+  ]);
+});
+
+test("fin-graphics is linked by fin-workers and fin-wasm only; fin-thorvg-sys only by fin-graphics", () => {
+  const members = [...MEMBERS, "fin-graphics", "fin-thorvg-sys", "fin-wasm"];
+  assert.deepEqual(check(graph(members, { "fin-workers": [["fin-graphics"]], "fin-wasm": [["fin-graphics"]], "fin-graphics": [["fin-thorvg-sys"]] })), []);
+  assert.deepEqual(check(graph(members, { "fin-compositor": [["fin-graphics"]] })), [
+    "CRATE_DEPENDENCY: fin-compositor reaches fin-graphics (only fin-workers and fin-wasm may link it)",
+  ]);
+  assert.deepEqual(check(graph(members, { "fin-compositor": [["fin-thorvg-sys"]] })), [
+    "CRATE_DEPENDENCY: fin-compositor reaches fin-thorvg-sys (only fin-graphics and fin-workers and fin-wasm may link it)",
+  ]);
+});
+
+test("fin_probe_may_not_link_resvg: the SVG sanitiser parses with usvg, never rasterises (6D Task 1)", () => {
+  const members = [...MEMBERS, "fin-probe"];
+  assert.deepEqual(check(graph(members, { "fin-node": [["fin-probe"]], "fin-probe": [["usvg"]] })), []);
+  assert.deepEqual(check(graph(members, { "fin-node": [["fin-probe"]], "fin-probe": [["usvg"], ["resvg"], ["tiny-skia"]] })), [
+    "CRATE_DEPENDENCY: fin-probe reaches resvg (fin-probe may parse SVG but never rasterises it)",
+    "CRATE_DEPENDENCY: fin-probe reaches tiny-skia (fin-probe may parse SVG but never rasterises it)",
+  ]);
+});
