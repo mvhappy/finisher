@@ -210,6 +210,7 @@ fn export_config(size: Size, rc: RateControl, keyint: u32, threads: u32) -> Enco
             key_every_frames: keyint,
             closed: true,
             intra_only: false,
+            b_frames: false,
         },
         rc,
         purpose: EncodePurpose::Export,
