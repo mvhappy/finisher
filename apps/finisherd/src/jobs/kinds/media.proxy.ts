@@ -130,20 +130,23 @@ export function withGuidance(e: FinError, report: unknown, codec: string): FinEr
   return finError(e.code, e.message, { ...details, guidance }, guidance[0]!.fix);
 }
 
+/** This OS as the worker's errors name it (Rust's `std::env::consts::OS`: `macos`, `windows`, `linux`). */
+export const WORKER_OS: string = ({ darwin: "macos", win32: "windows" } as Record<string, string>)[process.platform] ?? process.platform;
+
 /**
  * An asked-for proxy codec the report has no encoder for (v2 `encoders[]`: those that passed
- * their test clip, and the software ones): `CODEC_UNAVAILABLE {codec, direction: encode}` with
- * the codec rows' guidance, before any job (6B-1 Task 8 review S1). `undefined` when it has
- * one, or for a v1 answer. An encoder the probe left out beside another of the codec that
- * passed is not refused here: the job's `extra.avoid` keeps the worker from opening it
- * (`media/avoid.ts`).
+ * their test clip, and the software ones): `CODEC_UNAVAILABLE {codec, direction: encode, os}`
+ * (spec §17, as the worker's own refusal; a proxy asks for no profile) with the codec rows'
+ * guidance, before any job (6B-1 Task 8 review S1). `undefined` when it has one, or for a v1
+ * answer. An encoder the probe left out beside another of the codec that passed is not refused
+ * here: the job's `extra.avoid` keeps the worker from opening it (`media/avoid.ts`).
  */
 export function encodeRefusal(report: unknown, codec: string): FinError | undefined {
   if (!isObj(report) || !Array.isArray(report.encoders)) return undefined;
   if (report.encoders.some((e: unknown) => isObj(e) && e.codec === codec)) return undefined;
   const guidance = codecGuidance(report, codec);
   const fix = guidance[0]?.fix ?? "see `fin media caps` for what this machine encodes; the codec plugin adds more";
-  return finError("CODEC_UNAVAILABLE", `no ${codec} encoder on this machine`, { codec, direction: "encode", ...(guidance.length === 0 ? {} : { guidance }) }, fix);
+  return finError("CODEC_UNAVAILABLE", `no ${codec} encoder on this machine`, { codec, direction: "encode", os: WORKER_OS, ...(guidance.length === 0 ? {} : { guidance }) }, fix);
 }
 
 /** Decision 5: H.264 where a hardware encoder makes it, else AV1 (SVT-AV1). */

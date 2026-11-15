@@ -154,7 +154,9 @@ describe("the kind", () => {
       encoders: [{ backend: "svt-av1", class: "software", codec: "av1", hw: false, intraOnly: false }],
       excluded: [{ backend: "videotoolbox", class: "os", codec: "h264", reason: "hung", code: "ENCODER_HUNG" }],
     };
-    expect(encodeRefusal(starved, "h264")).toMatchObject({ code: "CODEC_UNAVAILABLE", details: { codec: "h264", direction: "encode", guidance: [{ code: "gpuDriver", fix: hungFix }] }, fix: hungFix });
+    // `os` as the worker's own refusal names it (Rust's `std::env::consts::OS`; spec §17).
+    const os = { darwin: "macos", win32: "windows" }[process.platform as string] ?? process.platform;
+    expect(encodeRefusal(starved, "h264")).toMatchObject({ code: "CODEC_UNAVAILABLE", details: { codec: "h264", direction: "encode", os, guidance: [{ code: "gpuDriver", fix: hungFix }] }, fix: hungFix });
     // A codec the report encodes, and a v1 answer (the worker answers then): no refusal.
     expect(encodeRefusal(starved, "av1")).toBeUndefined();
     expect(encodeRefusal(V2_HW, "h264")).toBeUndefined();
