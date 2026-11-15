@@ -15,7 +15,7 @@ import { LineMapper } from "../src/agent/claude/map.ts";
 import { claudePermissions } from "../src/agent/claude/permissions.ts";
 import { type CliLine, decodeLine } from "../src/agent/claude/protocol.ts";
 import { cliEnv, cliHomeHarness, cliHomeRule, encodeProjectPath, resolveCliHome } from "../src/agent/cli-home.ts";
-import { CLI_HOME_RULE, providerPermissions } from "../src/agent/permissions.ts";
+import { CLI_HOME_RULE, cliOpened, inCliHome, providerPermissions } from "../src/agent/permissions.ts";
 import type { RuleSource } from "../src/agent/rules.ts";
 import { openSessionSandbox, type SessionSandboxDeps, unconfinedOf } from "../src/agent/sandbox.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
@@ -146,6 +146,10 @@ describe("the cliHome rule (spec §7.4)", () => {
     // A link inside the home that leads out of it: its text is in the home, its target not.
     mkdirSync(join(tmp, "elsewhere"));
     symlinkSync(join(tmp, "elsewhere"), join(home, "out"));
+    // A workspace link to the token, and one whose `..` the kernel and the CLI read differently.
+    symlinkSync(join(home, ".credentials.json"), join(ws, "evil"));
+    mkdirSync(join(ws, "a", "b"), { recursive: true });
+    symlinkSync(join(ws, "a", "b"), join(ws, "d"));
     const h = (await resolveCliHome("claudeCode", "linux", { HOME: join(tmp, "home") }))!;
     const rule = cliHomeRule(h, ws, "linux");
     const perms = providerPermissions({ rules: source([allowAll]), dirOf: () => project, platform: "linux" });
@@ -188,6 +192,23 @@ describe("the cliHome rule (spec §7.4)", () => {
           // transcript is what `--resume` loads.
           ["Write", { file_path: join(home, "projects", encodeProjectPath(ws), "0f0e.jsonl"), content: "{}" }],
           ["Edit", { file_path: join(home, "projects", encodeProjectPath(ws), "0f0e.jsonl"), old_string: "a", new_string: "b" }],
+          // A search rooted above the home (review 7D-2 K1): `rg --hidden` reads the token.
+          ["Grep", { pattern: "accessToken", path: "~", output_mode: "content" }],
+          ["Grep", { pattern: "accessToken", path: "/" }],
+          ["Grep", { pattern: "accessToken", path: "../../../.." }],
+          ["Grep", { pattern: "accessToken", path: join(tmp, "home"), glob: ".claude/.credentials.json" }],
+          ["Glob", { path: "~", pattern: ".c*/.cred*" }],
+          ["Glob", { pattern: "/**/.credentials.json" }],
+          // Spelled as 2.1.321 opens it (review 7D-2 K2): trimmed, past 4096 characters, `..`
+          // taken textually after a link.
+          ["Read", { file_path: " ~/.claude/.credentials.json" }],
+          ["Read", { file_path: `  ${home}/.credentials.json` }],
+          ["Read", { file_path: `${join(tmp, "home", ".claude.json")} ` }],
+          ["Read", { file_path: `${" ".repeat(4100)}${home}/.credentials.json` }],
+          ["Read", { file_path: "evil" }],
+          ["Read", { file_path: `${"./".repeat(2100)}evil` }],
+          ["Read", { file_path: "d/../evil" }],
+          ["Grep", { pattern: "x", path: " ~/.claude" }],
         ] as const) {
           expect(await decide(mode, tool, input, unconfined), `${mode} ${tool} ${JSON.stringify(input)}`).toMatchObject(denied);
         }
@@ -220,6 +241,15 @@ describe("the cliHome rule (spec §7.4)", () => {
     expect(await Effect.runPromise(perms.explain(session("draft"), { tool: "mcp__finisher__shell", input: { command: "ls" }, unconfined: true }))).toMatchObject({ decision: "ask", reason: "unconfined" });
     // A folder named `~` written as `./~` is the workspace's.
     expect((await decide("plan", "Write", { file_path: "./~/notes.md", content: "x" })).decision).toBe("allow");
+    // The CLI's home known, `~` is expanded in the write check too (review 7D-2 nit): outside.
+    expect((await decide("plan", "Write", { file_path: "~/notes.md", content: "x" })).decision).toBe("deny");
+    // The write checks take the path as the CLI opens it: trimmed, then held to the workspace.
+    expect((await decide("plan", "Write", { file_path: " /etc/x", content: "x" })).decision).toBe("deny");
+    expect((await decide("draft", "Write", { file_path: " /etc/x", content: "x" }, true)).decision).toBe("deny");
+    expect((await decide("plan", "Write", { file_path: "  notes.md ", content: "x" })).decision).toBe("allow");
+    // Searches of the workspace stay allowed.
+    expect((await decide("draft", "Grep", { pattern: "x", path: "." })).decision).toBe("allow");
+    expect((await decide("draft", "Glob", { pattern: "**/*.ts" })).decision).toBe("allow");
     // A file tool outside the home is not this rule's; neither is a tool that is not a file tool.
     expect((await decide("draft", "Read", { file_path: join(ws, "a.txt") })).decision).toBe("allow");
     expect((await decide("draft", "WebFetch", { url: `file://${home}/.credentials.json` })).reason).not.toBe("cliHome");
@@ -232,6 +262,28 @@ describe("the cliHome rule (spec §7.4)", () => {
         // An unresolvable target (a dangling link) is denied, failing closed.
     symlinkSync(join(tmp, "nowhere", "x"), join(ws, "dangling"));
     expect(await decide("draft", "Read", { file_path: "dangling/y" })).toMatchObject({ decision: "deny", reason: "cliHome" });
+  });
+
+  test("paths_spelled_as_the_cli_opens_them", () => {
+    // 2.1.321's path helper (review 7D-2 K2): trimmed, `~` expanded, Windows' `/c/…` as `C:\…`,
+    // resolved textually against the workspace's real path.
+    expect(cliOpened("  ~/.claude/x ", "/w", "/home/u", "linux")).toBe("/home/u/.claude/x");
+    expect(cliOpened("d/../e", "/w", "/home/u", "linux")).toBe("/w/e");
+    expect(cliOpened("/c/Users/u/.claude", "C:\\w", "C:\\Users\\u", "win32")).toBe("C:\\Users\\u\\.claude");
+    expect(cliOpened("/c", "C:\\w", "C:\\Users\\u", "win32")).toBe("C:\\");
+    expect(cliOpened("~/x", "/w", undefined, "linux")).toBeUndefined();
+    expect(cliOpened("$HOME/x", "/w", "/home/u", "linux")).toBe("/w/$HOME/x");
+  });
+
+  test.skipIf(WIN)("unicode_forms_fold_on_macos", async () => {
+    // On macOS the file system opens an NFD spelling of an NFC name (review 7D-2 nit).
+    const nfc = join(tmp, "Jos\u00e9");
+    mkdirSync(join(nfc, ".claude"), { recursive: true });
+    const h = (await resolveCliHome("claudeCode", "darwin", { HOME: nfc }))!;
+    const ws = join(tmp, "P", "workspace", "S1");
+    mkdirSync(ws, { recursive: true });
+    const rule = cliHomeRule(h, ws, "darwin");
+    expect(inCliHome(rule, ws, "Read", { file_path: join(tmp, "Jose\u0301", ".claude", ".credentials.json") }, "darwin")).toBe(true);
   });
 
   test("encoded_workspace_as_the_cli_names_it", () => {

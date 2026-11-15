@@ -47,11 +47,24 @@
 //   wildcard (a relative one against its `path`, else the workspace), Grep's when absolute. A
 //   leading `~` is expanded against the CLI process's `HOME` first, as the CLI expands it
 //   (`expandHome`), for this rule and for the write checks of `plan` and Q3a; with no CLI home
-//   known such a path counts as outside the workspace.
+//   known such a path counts as outside the workspace. **Each path is checked twice** (review
+//   7D-2 K2): as written, and as the CLI opens it (`cliOpened`: 2.1.321's path helper trims it,
+//   expands `~`, turns Windows' `/c/…` into `C:\…` and resolves it textually against the
+//   workspace's real path, `..` before any link; Read/Edit/Write get that rewrite only up to
+//   4096 characters, Glob and Grep never), each by its text and by `realTarget` (up to
+//   `PATH_MAX`); the write checks hold both spellings to the workspace and deny one past
+//   `PATH_MAX`. **A Glob or Grep is denied when a root of the home lies under the folder it
+//   searches** (K1: `rg --hidden` would read the home from `~`, `/` or a `..` chain).
+//   **What remains:** a link swapped between the decision and the CLI's open (a TOCTOU race).
+//   Under `unconfined: "cli"` (O5) shell commands are no longer all asked, so the agent's
+//   confined shell may plant or swap a workspace link unasked; the CLI's file tools then open it
+//   unconfined. The race is narrow (Finisher's shell has no `readOnlyHint`, so the CLI runs it
+//   serially, and the launcher kills its descendants when the command ends), and a person still
+//   sees the file tool's own request where a rule asks (spec §8.6.4).
 // - A layer that cannot be read denies (its synthetic `deny **`, `trust.ts`), so a broken file
 //   never opens a tool.
 import { lstatSync, realpathSync } from "node:fs";
-import { dirname, isAbsolute, join, parse, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, parse, posix, relative, resolve, win32 } from "node:path";
 import type { FinError, Harness, Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
@@ -202,6 +215,10 @@ export function realTarget(workspace: string, path: string): string | null {
   }
 }
 
+/** Case-folded on macOS and Windows, and in one Unicode form on macOS (APFS opens either). */
+const folder = (platform: NodeJS.Platform) =>
+  platform === "darwin" ? (x: string) => x.normalize("NFC").toLowerCase() : platform === "win32" ? (x: string) => x.toLowerCase() : (x: string) => x;
+
 /** Whether `path` really lies inside `workspace` (`realTarget`; case-folded on macOS and Windows); false when unresolvable. */
 export function insideWorkspaceReal(workspace: string, path: string, platform: NodeJS.Platform = process.platform): boolean {
   const target = realTarget(workspace, path);
@@ -212,26 +229,51 @@ export function insideWorkspaceReal(workspace: string, path: string, platform: N
     return false;
   }
   if (target === null) return false;
-  const fold = platform === "darwin" || platform === "win32" ? (p: string) => p.toLowerCase() : (p: string) => p;
+  const fold = folder(platform);
   return insideWorkspace(fold(ws), fold(target));
 }
 
 /** `p` is `dir` or inside it, both absolute (case-folded on macOS and Windows). */
 function under(p: string, dir: string, platform: NodeJS.Platform): boolean {
-  const fold = platform === "darwin" || platform === "win32" ? (x: string) => x.toLowerCase() : (x: string) => x;
+  const fold = folder(platform);
   return insideWorkspace(fold(dir), fold(p));
 }
 
+/** `p`'s real path, else `p` (a workspace that cannot be resolved is compared as written). */
+function realOr(p: string): string {
+  try {
+    return realpathSync.native(p);
+  } catch {
+    return p;
+  }
+}
+
 /**
- * The paths a CLI file tool's input names (module docs), `~` expanded against `home`: its path
- * fields, and Glob's `pattern` (relative to its `path`) or Grep's absolute one up to its first
- * wildcard.
+ * `p` as Claude Code 2.1.321 opens it (its path helper, review 7D-2 K2): trimmed, a leading `~`
+ * expanded against the CLI process's `home` (`undefined`, unknown: the path names no place
+ * Finisher can check), Windows' `/c/…` as `C:\…`, then resolved **textually** against the
+ * workspace's real path (`..` taken before any link, as the CLI takes it). `$HOME`, `~user` and
+ * `%USERPROFILE%` are not expanded, as by the CLI.
+ */
+export function cliOpened(p: string, wsReal: string, home: string | undefined, platform: NodeJS.Platform = process.platform): string | undefined {
+  const t = p.trim();
+  if (home === undefined && namesHome(t, platform)) return undefined;
+  let x = home === undefined ? t : expandHome(t, home, platform);
+  const drive = platform === "win32" ? /^\/([A-Za-z])(\/|$)/.exec(x) : null;
+  if (drive !== null) x = `${drive[1]!.toUpperCase()}:\\${x.slice(drive[0].length)}`;
+  return (platform === "win32" ? win32 : posix).resolve(wsReal, x);
+}
+
+/**
+ * The paths a CLI file tool's input names (module docs), as written: its path fields, and
+ * Glob's `pattern` (`~` expanded; relative to its `path`) or Grep's absolute one up to its
+ * first wildcard.
  */
 function toolPaths(tool: string, input: unknown, home: string, platform: NodeJS.Platform): string[] {
-  const out = PATH_FIELDS.map((k) => field(input, k)).filter((v): v is string => typeof v === "string" && v !== "").map((p) => expandHome(p, home, platform));
+  const out = PATH_FIELDS.map((k) => field(input, k)).filter((v): v is string => typeof v === "string" && v !== "");
   const raw = field(input, "pattern");
   // Grep's pattern is a regular expression: only an absolute one is taken as a path.
-  const pattern = typeof raw !== "string" ? undefined : tool === "Glob" ? expandHome(raw, home, platform) : raw;
+  const pattern = typeof raw !== "string" ? undefined : tool === "Glob" ? expandHome(raw.trim(), home, platform) : raw;
   if (pattern !== undefined && (tool === "Glob" || (tool === "Grep" && isAbsolute(pattern)))) {
     const cut = pattern.search(/[*?[{]/);
     const prefix = cut < 0 ? pattern : dirname(`${pattern.slice(0, cut)}x`);
@@ -243,18 +285,27 @@ function toolPaths(tool: string, input: unknown, home: string, platform: NodeJS.
 
 /**
  * Whether a `CLI_HOME_TOOLS` request reaches the CLI's home outside its exceptions (module docs):
- * each path by its text, then by its resolved target (an unresolvable one counts as inside).
+ * each path as written (`~` expanded) and as the CLI opens it (`cliOpened`), by its text, then
+ * by its resolved target (an unresolvable one counts as inside); a Glob or Grep also when a
+ * root of the home lies under the folder it searches (review 7D-2 K1: `rg --hidden` reads it).
  */
 export function inCliHome(rule: CliHomeRule, workspace: string, tool: string, input: unknown, platform: NodeJS.Platform = process.platform): boolean {
   const allowed = CLI_HOME_READS.has(tool) ? [...rule.read, ...rule.write] : rule.write;
-  const blocked = (p: string) => rule.roots.some((r) => under(p, r, platform)) && !allowed.some((a) => under(p, a, platform));
-  for (const p of toolPaths(tool, input, rule.home, platform)) {
-    if (blocked(resolve(workspace, p))) return true;
-    // A path past `PATH_MAX` reaches no file (the kernel refuses it, `ENAMETOOLONG`): its text
-    // alone is checked, and resolving it (one `lstat` a component) is never attempted.
-    if (p.length > PATH_MAX) continue;
-    const real = realTarget(workspace, p);
-    if (real === null || blocked(real)) return true;
+  const search = tool === "Glob" || tool === "Grep";
+  const blocked = (p: string) =>
+    (rule.roots.some((r) => under(p, r, platform)) && !allowed.some((a) => under(p, a, platform))) || (search && rule.roots.some((r) => under(r, p, platform)));
+  const wsReal = realOr(workspace);
+  for (const raw of toolPaths(tool, input, rule.home, platform)) {
+    const opened = cliOpened(raw, wsReal, rule.home, platform)!;
+    for (const p of [resolve(workspace, expandHome(raw, rule.home, platform)), opened]) {
+      if (blocked(p)) return true;
+      // A path past `PATH_MAX` reaches no file (the kernel refuses it, `ENAMETOOLONG`): its text
+      // alone is checked, and resolving it (one `lstat` a component) is never attempted. The CLI
+      // opens `opened` (trimmed, `./` and `..` taken), so a padded path is resolved by it.
+      if (p.length > PATH_MAX) continue;
+      const real = realTarget(workspace, p);
+      if (real === null || blocked(real)) return true;
+    }
   }
   return false;
 }
@@ -304,8 +355,12 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
         const platform = d.platform ?? process.platform;
         const path = written === undefined ? undefined : req.cliHome !== undefined ? expandHome(written, req.cliHome.home, platform) : namesHome(written, platform) ? undefined : written;
         const ws = dir === undefined ? undefined : join(dir, "workspace", s.id);
+        const wsReal = ws === undefined ? undefined : realOr(ws);
+        // As written and as the CLI opens it (`cliOpened`), each inside; past `PATH_MAX` denied.
+        const opened = written === undefined || wsReal === undefined ? undefined : cliOpened(written, wsReal, req.cliHome?.home, platform);
         // Unconfined, nothing else stops a link: the real path decides (module docs).
-        const inside = ws !== undefined && path !== undefined && (unconfined ? insideWorkspaceReal(ws, path, d.platform) : insideWorkspace(ws, path));
+        const within = (root: string, p: string) => p.length <= PATH_MAX && (unconfined ? insideWorkspaceReal(root, p, d.platform) : insideWorkspace(root, p));
+        const inside = ws !== undefined && wsReal !== undefined && path !== undefined && opened !== undefined && within(ws, path) && within(wsReal, opened);
         if (!inside) return { decision: "deny", reason: s.mode === "plan" ? "mode" : "unconfined", command } satisfies Explained;
       }
       if (o.effect === "ask") return { decision: "ask", reason: "rule", rule: o.rule.id, layer: o.layer, command } satisfies Explained;
