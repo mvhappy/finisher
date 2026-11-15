@@ -1,0 +1,16 @@
+{
+  "name": "social-9x16-1080p",
+  "version": 1,
+  "title": "Social 9:16 1080p (H.264 + AAC-LC, -14 LUFS)",
+  "container": "mp4",
+  "video": {
+    "codec": "h264",
+    "profile": "high",
+    "size": { "fixed": { "width": 1080, "height": 1920 } },
+    "rc": { "vbr": { "bps": 12000000 } },
+    "gop": { "secondsMilli": 2000, "closed": true }
+  },
+  "audio": { "codec": "aac", "bitrate": 192000, "channels": 2, "rate": 48000 },
+  "loudness": { "integrated": -14.0, "truePeak": -1.0 },
+  "safeZone": "generic-9x16"
+}
