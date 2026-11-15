@@ -69,6 +69,7 @@ fn job_for(fp: &str, path: Option<&Path>) -> Job {
             fingerprint: fp.into(),
             original: path.map(original),
             proxies: Vec::new(),
+            refused: None,
         }],
         fonts: ManifestFonts::default(),
         pcm: Default::default(),

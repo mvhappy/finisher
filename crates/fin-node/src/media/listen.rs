@@ -128,12 +128,14 @@ fn prepare(store: &Shared, req: Request) -> Result<String> {
         .into_iter()
         .filter_map(|id| {
             let a = project.assets.get(id)?;
+            let (original, refused) = inputs::manifest_original(&project_dir, &a.path);
             Some(ManifestAsset {
                 asset: id.to_string(),
                 kind: a.kind,
                 fingerprint: a.fingerprint.clone(),
-                original: inputs::original_file(&inputs::resolve(&project_dir, &a.path)),
+                original,
                 proxies: Vec::new(),
+                refused,
             })
         })
         .collect();

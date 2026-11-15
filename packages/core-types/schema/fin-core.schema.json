@@ -12114,7 +12114,7 @@
               "type": "null"
             }
           ],
-          "description": "The file on this machine (plan 6A Decision 5: the model's stored path), `null` when it\nis missing."
+          "description": "The file on this machine (plan 6A Decision 5: the model's stored path), `null` when it\nis missing or may not be granted."
         },
         "proxies": {
           "description": "The proxies the media cache holds for this asset's fingerprint when the manifest was\nwritten (spec §4.2 \"from 6B\"; plan 6B-1 Task 16), pinned for the job's life by the host.\nA layer reads the `1080` one only under [`LayerReads::ProxyFirst`] (a `media.look` that\ndoes not ask for originals; [`ManifestAsset::proxy_for`]).",
@@ -12122,6 +12122,10 @@
             "$ref": "#/$defs/ManifestProxy"
           },
           "type": "array"
+        },
+        "refused": {
+          "description": "Why `original` is `null` when the host refused it rather than found nothing there: 6A's\nreason (`escapes`: a stored relative path that leaves the project folder, never granted\nto a worker). The worker's `ORIGINALS_MISSING {reason}` says it; absent, `missing`.",
+          "type": "string"
         }
       },
       "required": [

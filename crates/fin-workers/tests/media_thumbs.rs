@@ -92,6 +92,7 @@ fn job_with(fp: &str, path: Option<&Path>, proxy: Option<&Filed>) -> Job {
             fingerprint: fp.into(),
             original: path.map(original),
             proxies: proxy.map(|f| vec![f.listed.clone()]).unwrap_or_default(),
+            refused: None,
         }],
         fonts: ManifestFonts::default(),
         pcm: Default::default(),

@@ -52,8 +52,13 @@ pub struct ManifestAsset {
     pub kind: AssetKind,
     pub fingerprint: String,
     /// The file on this machine (plan 6A Decision 5: the model's stored path), `null` when it
-    /// is missing.
+    /// is missing or may not be granted.
     pub original: Option<OriginalFile>,
+    /// Why `original` is `null` when the host refused it rather than found nothing there: 6A's
+    /// reason (`escapes`: a stored relative path that leaves the project folder, never granted
+    /// to a worker). The worker's `ORIGINALS_MISSING {reason}` says it; absent, `missing`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
     /// The proxies the media cache holds for this asset's fingerprint when the manifest was
     /// written (spec §4.2 "from 6B"; plan 6B-1 Task 16), pinned for the job's life by the host.
     /// A layer reads the `1080` one only under [`LayerReads::ProxyFirst`] (a `media.look` that
@@ -189,6 +194,7 @@ mod tests {
             kind: AssetKind::Media,
             fingerprint: "fp".into(),
             original: None,
+            refused: None,
             proxies: vec![ManifestProxy {
                 tier: ProxyTier::Preview,
                 key: "k".repeat(64),
