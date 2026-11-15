@@ -161,6 +161,19 @@ describe("the cliHome rule (spec §7.4)", () => {
           ["Read", { file_path: `${join(ws, "..", "..", "..", "home", ".claude")}/.credentials.json` }],
           // Denied by the text before any resolution (its target lies outside the home).
           ["Write", { file_path: join(home, "out", "planted.json"), content: "{}" }],
+          // `~` as 2.1.321 expands it: against the CLI process's `HOME` (review B1).
+          ["Read", { file_path: "~/.claude/.credentials.json" }],
+          ["Read", { file_path: "~/.claude.json" }],
+          ["Glob", { pattern: "*", path: "~/.claude" }],
+          ["Grep", { pattern: "token", path: "~/.claude" }],
+          ["Glob", { pattern: "~/.claude/**" }],
+          // A relative Glob pattern climbing out of the workspace (or of its `path`).
+          ["Glob", { pattern: "../../../home/.claude/**" }],
+          ["Glob", { pattern: "../.claude/*.json", path: join(tmp, "home", "x") }],
+          // This session's own `projects/` folder is read-only but for `memory/` (review S3): its
+          // transcript is what `--resume` loads.
+          ["Write", { file_path: join(home, "projects", encodeProjectPath(ws), "0f0e.jsonl"), content: "{}" }],
+          ["Edit", { file_path: join(home, "projects", encodeProjectPath(ws), "0f0e.jsonl"), old_string: "a", new_string: "b" }],
         ] as const) {
           expect(await decide(mode, tool, input, unconfined), `${mode} ${tool} ${JSON.stringify(input)}`).toMatchObject(denied);
         }
@@ -178,6 +191,15 @@ describe("the cliHome rule (spec §7.4)", () => {
         }
       }
     }
+    // `~` with no CLI home known is outside the workspace for the write checks (plan mode,
+    // unconfined): it names the CLI process's home, never a folder `~` in the workspace.
+    const perms = providerPermissions({ rules: source([allowAll]), dirOf: () => project, platform: "linux" });
+    for (const file_path of ["~/notes.md", "~", "~/../x"]) {
+      expect((await Effect.runPromise(perms.explain(session("plan"), { tool: "Write", input: { file_path, content: "x" } }))).decision, file_path).toBe("deny");
+      expect((await Effect.runPromise(perms.explain(session("draft"), { tool: "Write", input: { file_path, content: "x" }, unconfined: true }))).decision, file_path).toBe("deny");
+    }
+    // A folder named `~` written as `./~` is the workspace's.
+    expect((await decide("plan", "Write", { file_path: "./~/notes.md", content: "x" })).decision).toBe("allow");
     // A file tool outside the home is not this rule's; neither is a tool that is not a file tool.
     expect((await decide("draft", "Read", { file_path: join(ws, "a.txt") })).decision).toBe("allow");
     expect((await decide("draft", "WebFetch", { url: `file://${home}/.credentials.json` })).reason).not.toBe("cliHome");

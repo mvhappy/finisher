@@ -40,9 +40,12 @@
 //   the workspace, nothing touched), then its target as the kernel would resolve it
 //   (`realTarget`: `lstat`/`realpath` only), against the home's roots as written and as
 //   resolved once per instance; an unresolvable target is denied. Exceptions: reads under
-//   Claude Code's `skills/` and `plugins/`, reads and writes under `projects/<this session's
-//   encoded workspace>/`. Glob's and Grep's absolute `pattern` counts as a path (up to its first
-//   wildcard).
+//   Claude Code's `skills/`, `plugins/` and `projects/<this session's encoded workspace>/`,
+//   writes under that folder's `memory/` only. Glob's pattern counts as a path up to its first
+//   wildcard (a relative one against its `path`, else the workspace), Grep's when absolute. A
+//   leading `~` is expanded against the CLI process's `HOME` first, as the CLI expands it
+//   (`expandHome`), for this rule and for the write checks of `plan` and Q3a; with no CLI home
+//   known such a path counts as outside the workspace.
 // - A layer that cannot be read denies (its synthetic `deny **`, `trust.ts`), so a broken file
 //   never opens a tool.
 import { lstatSync, realpathSync } from "node:fs";
@@ -51,7 +54,7 @@ import type { FinError, Harness, Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
 import { canonicalJson } from "./approvals.ts";
-import type { CliHomeRule } from "./cli-home.ts";
+import { type CliHomeRule, expandHome, namesHome } from "./cli-home.ts";
 import { globMatch } from "./glob.ts";
 import { type Layer, NOTHING_RESOLVED, type RuleSource, RuleSet } from "./rules.ts";
 
@@ -214,13 +217,21 @@ function under(p: string, dir: string, platform: NodeJS.Platform): boolean {
   return insideWorkspace(fold(dir), fold(p));
 }
 
-/** The paths a CLI file tool's input names (module docs): its path fields, and Glob's or Grep's absolute `pattern` up to its first wildcard. */
-function toolPaths(tool: string, input: unknown): string[] {
-  const out = PATH_FIELDS.map((k) => field(input, k)).filter((v): v is string => typeof v === "string" && v !== "");
-  const pattern = field(input, "pattern");
-  if ((tool === "Glob" || tool === "Grep") && typeof pattern === "string" && isAbsolute(pattern)) {
+/**
+ * The paths a CLI file tool's input names (module docs), `~` expanded against `home`: its path
+ * fields, and Glob's `pattern` (relative to its `path`) or Grep's absolute one up to its first
+ * wildcard.
+ */
+function toolPaths(tool: string, input: unknown, home: string, platform: NodeJS.Platform): string[] {
+  const out = PATH_FIELDS.map((k) => field(input, k)).filter((v): v is string => typeof v === "string" && v !== "").map((p) => expandHome(p, home, platform));
+  const raw = field(input, "pattern");
+  // Grep's pattern is a regular expression: only an absolute one is taken as a path.
+  const pattern = typeof raw !== "string" ? undefined : tool === "Glob" ? expandHome(raw, home, platform) : raw;
+  if (pattern !== undefined && (tool === "Glob" || (tool === "Grep" && isAbsolute(pattern)))) {
     const cut = pattern.search(/[*?[{]/);
-    out.push(cut < 0 ? pattern : dirname(`${pattern.slice(0, cut)}x`));
+    const prefix = cut < 0 ? pattern : dirname(`${pattern.slice(0, cut)}x`);
+    // A relative pattern is the search folder's (its `path`, else the workspace's).
+    out.push(isAbsolute(prefix) || tool === "Grep" ? prefix : join(out[0] ?? ".", prefix));
   }
   return out;
 }
@@ -230,9 +241,9 @@ function toolPaths(tool: string, input: unknown): string[] {
  * each path by its text, then by its resolved target (an unresolvable one counts as inside).
  */
 export function inCliHome(rule: CliHomeRule, workspace: string, tool: string, input: unknown, platform: NodeJS.Platform = process.platform): boolean {
-  const allowed = CLI_HOME_READS.has(tool) ? [...rule.read, ...rule.readWrite] : rule.readWrite;
+  const allowed = CLI_HOME_READS.has(tool) ? [...rule.read, ...rule.write] : rule.write;
   const blocked = (p: string) => rule.roots.some((r) => under(p, r, platform)) && !allowed.some((a) => under(p, a, platform));
-  for (const p of toolPaths(tool, input)) {
+  for (const p of toolPaths(tool, input, rule.home, platform)) {
     if (blocked(resolve(workspace, p))) return true;
     // A path past `PATH_MAX` reaches no file (the kernel refuses it, `ENAMETOOLONG`): its text
     // alone is checked, and resolving it (one `lstat` a component) is never attempted.
@@ -281,7 +292,10 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       const unconfined = req.unconfined === true;
       if ((s.mode === "plan" || unconfined) && WRITE_TOOLS.has(req.tool)) {
         const dir = d.dirOf(s.projectId);
-        const path = PATH_FIELDS.map((k) => field(req.input, k)).find((v): v is string => typeof v === "string" && v !== "");
+        const written = PATH_FIELDS.map((k) => field(req.input, k)).find((v): v is string => typeof v === "string" && v !== "");
+        // A leading `~` is the CLI process's home, never a folder of the workspace (module docs).
+        const platform = d.platform ?? process.platform;
+        const path = written === undefined ? undefined : req.cliHome !== undefined ? expandHome(written, req.cliHome.home, platform) : namesHome(written, platform) ? undefined : written;
         const ws = dir === undefined ? undefined : join(dir, "workspace", s.id);
         // Unconfined, nothing else stops a link: the real path decides (module docs).
         const inside = ws !== undefined && path !== undefined && (unconfined ? insideWorkspaceReal(ws, path, d.platform) : insideWorkspace(ws, path));

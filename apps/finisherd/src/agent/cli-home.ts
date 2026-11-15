@@ -23,8 +23,10 @@
 //     directory grant covers it. macOS is built the same way until Task 18 validates
 //     Seatbelt's sibling-name rule (O5(a) would grant it there).
 // - **The `cliHome` rule** (`cliHomeRule`, `permissions.ts`): a CLI file tool's path in the home
-//   is denied in every mode, except Claude Code's reads under `skills/` and `plugins/` and reads
-//   and writes under `projects/<this session's encoded workspace>/` (spec §7.4).
+//   is denied in every mode, except Claude Code's reads under `skills/`, `plugins/` and
+//   `projects/<this session's encoded workspace>/`, and writes only under that folder's
+//   `memory/` (its transcript, which `--resume` loads, is the CLI's to write, never a tool's;
+//   spec §7.4). A leading `~` is the CLI's to expand, against its own `HOME` (`expandHome`).
 import { realpath as fsRealpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
@@ -77,6 +79,8 @@ export type Unconfinable = "O5" | "O10";
 
 export interface CliHome {
   readonly harness: Harness;
+  /** The CLI process's `HOME` (`cliEnv`): what a leading `~` in a tool's path names. */
+  readonly home: string;
   /** The configuration directory (`~/.claude`, `$CLAUDE_CONFIG_DIR`, `~/.codex`, …), as written. */
   readonly dir: string;
   /** Every root of the home as written: `dir`, and Claude Code's `~/.claude.json` without the variable. */
@@ -111,18 +115,33 @@ export async function resolveCliHome(
   const state = harness === "claudeCode" && platform !== "win32" ? [join(home, ".cache", "claude-cli-nodejs"), join(home, ".local", "state", "claude")] : [];
   const unconfinable: Unconfinable | undefined =
     platform === "win32" && harness !== "fake" ? "O10" : harness === "claudeCode" && set === undefined && platform !== "win32" ? "O5" : undefined;
-  return { harness, dir, roots, real, grant: [...real, ...state], ...(unconfinable === undefined ? {} : { unconfinable }) };
+  return { harness, home, dir, roots, real, grant: [...real, ...state], ...(unconfinable === undefined ? {} : { unconfinable }) };
 }
 
 /** The `cliHome` rule's paths for one instance (spec §7.4), each as written and as resolved. */
 export interface CliHomeRule {
+  /** The CLI process's `HOME`, which a leading `~` names (`expandHome`). */
+  readonly home: string;
   /** The home's roots: a path inside one is denied unless an exception below takes it. */
   readonly roots: readonly string[];
-  /** Read only: Claude Code's `skills/` and `plugins/` (the user's skills read their own files). */
+  /** Read: Claude Code's `skills/`, `plugins/` and `projects/<this session's encoded workspace>/`. */
   readonly read: readonly string[];
-  /** Read and write: Claude Code's `projects/<this session's encoded workspace>/`. */
-  readonly readWrite: readonly string[];
+  /** Read and write: that `projects/` folder's `memory/` (auto memory). */
+  readonly write: readonly string[];
 }
+
+/**
+ * `p` with a leading `~` expanded as the CLI expands it (2.1.321's path helper: `~` and `~/…`
+ * against `homedir()`, `~\…` too on Windows), else `p`. `~user` is no home of the CLI's.
+ */
+export function expandHome(p: string, home: string, platform: NodeJS.Platform = process.platform): string {
+  if (p === "~") return home;
+  if (p.startsWith("~/") || (platform === "win32" && p.startsWith("~\\"))) return pathOf(platform).join(home, p.slice(2));
+  return p;
+}
+
+/** Whether `p` starts with the `~` a CLI expands (`expandHome`). */
+export const namesHome = (p: string, platform: NodeJS.Platform = process.platform): boolean => expandHome(p, "\0", platform) !== p;
 
 /**
  * How Claude Code names a project folder under `projects/` (verified on 2.1.321, Task 19 Step 0:
@@ -138,10 +157,12 @@ export function cliHomeRule(h: CliHome, workspace: string, platform: NodeJS.Plat
   const { join } = pathOf(platform);
   const dirs = [...new Set([h.dir, h.real[0]!])];
   const roots = [...new Set([...h.roots, ...h.real])];
-  if (h.harness !== "claudeCode") return { roots, read: [], readWrite: [] };
+  if (h.harness !== "claudeCode") return { home: h.home, roots, read: [], write: [] };
+  const project = dirs.map((d) => join(d, "projects", encodeProjectPath(workspace)));
   return {
+    home: h.home,
     roots,
-    read: dirs.flatMap((d) => [join(d, "skills"), join(d, "plugins")]),
-    readWrite: dirs.map((d) => join(d, "projects", encodeProjectPath(workspace))),
+    read: [...dirs.flatMap((d) => [join(d, "skills"), join(d, "plugins")]), ...project],
+    write: project.map((d) => join(d, "memory")),
   };
 }
