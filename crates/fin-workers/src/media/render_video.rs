@@ -1,0 +1,373 @@
+//! An export's video frames (6E plan Task 10; Decisions 6, 7, 8, 10, 11, 14): for output frame
+//! `n` of a `media.render` range, the plan at `from + n / rate` (`eval_frame` over the
+//! snapshot, with the worker's measurer), its BLAKE3 against the plan sample at the frames the
+//! host sampled, a GPU render **from the originals only** (`Sources::render`,
+//! [`SourceMode::Render`](super::sources::SourceMode)) at the fitted picture size, every skip
+//! classed by `export::severity` (the first refusing one fails the job; a warning is kept for
+//! the report), the CPU NV12 conversion and the letterbox pad into the template's frame, and
+//! the `renderDigest` (BLAKE3 over each frame's Y then UV plane, in frame order).
+//!
+//! - **No proxy ever reaches an export** (owner answer 4): [`check_manifest`] refuses a render
+//!   manifest that lists one (`PLAN_MISMATCH {reason: proxyInRender}`), and the provider reads
+//!   originals whatever it is told. A missing, changed or unlisted original fails the job
+//!   `ORIGINALS_MISSING` with the opener's reason (Decision 10; `notInManifest` is a bug in
+//!   `eval::range::references`, never a skip).
+//! - **Plan samples** (Decision 8): every sample must be at a frame of the range, and frames
+//!   `0` and `N − 1` must be sampled (`PLAN_MISMATCH {reason: noSample}` otherwise); a sampled
+//!   frame whose plan hashes differently is `PLAN_MISMATCH {reason: hash}`.
+//! - **The frame fit** (Decision 7): the plan is rendered by the unchanged
+//!   `Compositor::render` at the viewport's size, converted by `export_nv12::from_rgba8` and
+//!   padded by `letterbox::pad_nv12`; bars add the warning `EXPORT_ASPECT_FIT`.
+//!
+//! Nothing here writes a file or checks cancel: the pipeline (Task 11) calls [`render`]
+//! between its own cancel checks and hands each frame to the encoder.
+//!
+//! [`render`]: RenderFrames::render
+
+// The kind (Task 12) and the pipeline (Task 11) take these; until then only the `test-hooks`
+// probe (`render_probe.rs`) does.
+#![cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+
+use std::collections::BTreeMap;
+
+use fin_compositor::{Nv12Frame, Skipped, export_nv12, letterbox};
+use fin_core::eval::eval_frame;
+use fin_core::view::timeline_end;
+use fin_core::{CoreError, Project, Rational};
+use fin_jobs::JobError;
+use fin_media::Size;
+use fin_media::VideoCodec;
+use fin_media::export::fit::{self, Viewport};
+use fin_media::export::severity::{self, Severity};
+use fin_media::jobs::{PlanSample, RenderManifest, RenderParams, RenderRange};
+use serde_json::{Value, json};
+
+use super::look::{gpu, plan_hash};
+use super::sources::Sources;
+use super::{Warm, job_error};
+
+/// `PLAN_MISMATCH` with `reason` and `details` (internal: the host and the worker disagree).
+fn plan_mismatch(reason: &str, message: String, mut details: Value) -> JobError {
+    details["reason"] = json!(reason);
+    JobError::new("PLAN_MISMATCH", message).with_details(details)
+}
+
+/// Refuses a render manifest that lists any proxy (module docs).
+pub(super) fn check_manifest(m: &RenderManifest) -> Result<(), JobError> {
+    let assets: Vec<&str> = m
+        .assets
+        .iter()
+        .filter(|a| !a.proxies.is_empty())
+        .map(|a| a.asset.as_str())
+        .collect();
+    if assets.is_empty() {
+        return Ok(());
+    }
+    Err(plan_mismatch(
+        "proxyInRender",
+        format!(
+            "the render manifest lists a proxy for {} (an export reads originals only)",
+            assets.join(", ")
+        ),
+        json!({ "assets": assets }),
+    ))
+}
+
+/// What the frames' sources did, over the whole range.
+#[derive(Debug, Default, Clone)]
+pub(super) struct FrameStats {
+    pub opened: u32,
+    pub reused: u32,
+    /// Layers drawn from a proxy: always 0 (the provider reads originals only).
+    pub proxied: u32,
+    /// Proxies the provider tried and passed over: always 0 (it never tries one).
+    pub fallbacks: u32,
+    /// The first source decoded: its codec and the decoder's backend.
+    pub first_decode: Option<(VideoCodec, &'static str)>,
+}
+
+/// The frames of one `media.render` range (module docs).
+pub(super) struct RenderFrames<'a> {
+    project: &'a Project,
+    manifest: &'a RenderManifest,
+    timeline: &'a str,
+    pub range: RenderRange,
+    /// `N`.
+    pub frames: u64,
+    /// The picture's place in the template's frame.
+    pub viewport: Viewport,
+    /// The plan sample's hash by frame index.
+    samples: BTreeMap<u64, &'a str>,
+    digest: blake3::Hasher,
+    fit_warning: Option<CoreError>,
+    /// One warning per (code, item), in the order met.
+    warned: Vec<CoreError>,
+    pub stats: FrameStats,
+}
+
+impl<'a> RenderFrames<'a> {
+    /// The frames of `params`' range over `project`, after [`check_manifest`].
+    pub fn new(
+        params: &'a RenderParams,
+        samples: &'a [PlanSample],
+        project: &'a Project,
+        manifest: &'a RenderManifest,
+    ) -> Result<Self, JobError> {
+        check_manifest(manifest)?;
+        Self::build(params, samples, project, manifest)
+    }
+
+    /// [`new`](Self::new) without the manifest check (the provider still reads originals
+    /// only; the `test-hooks` probe tests that guard on its own).
+    pub fn build(
+        params: &'a RenderParams,
+        samples: &'a [PlanSample],
+        project: &'a Project,
+        manifest: &'a RenderManifest,
+    ) -> Result<Self, JobError> {
+        let tl = project
+            .timelines
+            .iter()
+            .find(|t| t.id == params.timeline)
+            .ok_or_else(|| {
+                JobError::new(
+                    "NOT_FOUND",
+                    format!("timeline {} does not exist", params.timeline),
+                )
+                .with_details(json!({ "id": params.timeline, "kind": "timeline" }))
+            })?;
+        let end = timeline_end(tl).map_err(job_error)?;
+        let range = RenderRange::of(params.from, params.to, tl.rate, end).map_err(job_error)?;
+        let timeline = Size::new(tl.resolution.width, tl.resolution.height);
+        let frame = fit::output_size(&params.template, timeline).map_err(job_error)?;
+        let viewport = fit::fit_inside(timeline, frame);
+        let fit_warning = viewport.has_bars().then(|| {
+            CoreError::new(
+                "EXPORT_ASPECT_FIT",
+                format!(
+                    "the {}x{} timeline is fitted into {}'s {}x{} frame on black bars",
+                    timeline.width,
+                    timeline.height,
+                    params.template.name,
+                    frame.width,
+                    frame.height
+                ),
+            )
+            .with_details(json!({
+                "timeline": [timeline.width, timeline.height],
+                "template": [frame.width, frame.height],
+                "name": params.template.name,
+                "viewport": { "x": viewport.x, "y": viewport.y,
+                              "width": viewport.width, "height": viewport.height },
+            }))
+        });
+        Ok(RenderFrames {
+            project,
+            manifest,
+            timeline: &params.timeline,
+            samples: sampled_frames(&range, samples)?,
+            frames: range.frames,
+            range,
+            viewport,
+            digest: blake3::Hasher::new(),
+            fit_warning,
+            warned: Vec::new(),
+            stats: FrameStats::default(),
+        })
+    }
+
+    /// Starts over at frame 0 (an encoder `Restart`, Task 11): the digest and the skip
+    /// warnings are the next pass's.
+    pub fn restart(&mut self) {
+        self.digest = blake3::Hasher::new();
+        self.warned.clear();
+    }
+
+    /// The `renderDigest` of the frames rendered since the start (or the last restart).
+    pub fn digest(&self) -> String {
+        self.digest.clone().finalize().to_hex().to_string()
+    }
+
+    /// `EXPORT_ASPECT_FIT` (when the frame has bars), then each warning skip once.
+    pub fn warnings(&self) -> Vec<CoreError> {
+        self.fit_warning
+            .iter()
+            .chain(&self.warned)
+            .cloned()
+            .collect()
+    }
+
+    /// Output frame `n` (`n < N`), in the template's frame.
+    pub fn render(&mut self, n: u64, warm: &mut Warm) -> Result<Nv12Frame, JobError> {
+        let t = self.range.frame_time(n).map_err(job_error)?;
+        let plan = eval_frame(self.project, self.timeline, t, Some(warm.fonts.measurer()))
+            .map_err(job_error)?;
+        if let Some(&want) = self.samples.get(&n) {
+            let got = plan_hash(&plan);
+            if got != want {
+                return Err(plan_mismatch(
+                    "hash",
+                    format!("the worker's plan of frame {n} at {t} differs from the host's"),
+                    json!({ "at": t, "frame": n, "want": want, "got": got }),
+                ));
+            }
+        }
+        gpu(warm)?;
+        let picture = self.viewport.picture();
+        let mut src = Sources::render(self.manifest, &mut warm.sources, &warm.probe);
+        let state = warm.gpu.as_mut().expect("made above");
+        let rendered = state
+            .compositor
+            .render(&state.gpu, &plan, &mut src, picture);
+        self.stats.opened += src.opened;
+        self.stats.reused += src.reused;
+        self.stats.proxied += src.proxied;
+        self.stats.fallbacks += u32::try_from(src.fallbacks.len()).unwrap_or(u32::MAX);
+        self.stats.first_decode = self.stats.first_decode.or(src.first_decode);
+        let out_of_range = std::mem::take(&mut src.out_of_range);
+        let rendered = match rendered {
+            Ok(r) => r,
+            Err(e) => {
+                // A device that failed is not kept for the next job.
+                if e.code.starts_with("GPU_") {
+                    warm.gpu = None;
+                }
+                return Err(job_error(e));
+            }
+        };
+        self.classify(n, t, &rendered.skipped, &out_of_range)?;
+        let frame = letterbox::pad_nv12(
+            &export_nv12::from_rgba8(&rendered.rgba8, picture),
+            &self.viewport,
+        );
+        self.digest.update(&frame.y);
+        self.digest.update(&frame.uv);
+        Ok(frame)
+    }
+
+    /// Every skip through `export::severity` (Decision 11): a refusing skip fails the job with
+    /// the first one's code and every refusing item of the frame; a warning is kept once per
+    /// (code, item). A source time out of its original's range (spec §10.2) is the warning
+    /// `SOURCE_OUT_OF_RANGE`.
+    fn classify(
+        &mut self,
+        n: u64,
+        t: Rational,
+        skipped: &[Skipped],
+        out_of_range: &[(String, Rational)],
+    ) -> Result<(), JobError> {
+        let refusing: Vec<&Skipped> = skipped
+            .iter()
+            .filter(|s| severity::of(&s.code) == Severity::Refuse)
+            .collect();
+        if let Some(first) = refusing.first() {
+            return Err(refusal(n, t, &first.code, &refusing));
+        }
+        let mut found: Vec<(&str, &str, Value)> = skipped
+            .iter()
+            .map(|s| (s.code.as_str(), s.item.as_str(), s.details.clone()))
+            .collect();
+        found.extend(out_of_range.iter().map(|(item, time)| {
+            (
+                "SOURCE_OUT_OF_RANGE",
+                item.as_str(),
+                json!({ "time": time }),
+            )
+        }));
+        for (code, item, details) in found {
+            let seen = self
+                .warned
+                .iter()
+                .any(|w| w.code == code && w.details["item"] == item);
+            if seen {
+                continue;
+            }
+            let mut d = match details {
+                Value::Object(m) => Value::Object(m),
+                _ => json!({}),
+            };
+            d["item"] = json!(item);
+            d["at"] = json!(t);
+            // `CoreError::new` takes a static code; a skip's code is the provider's string.
+            let mut w = CoreError::new(
+                "SOURCE_OUT_OF_RANGE",
+                format!("{item} at {t}: {code} (drawn; the export goes on)"),
+            )
+            .with_details(d);
+            w.code = code.to_owned();
+            self.warned.push(w);
+        }
+        Ok(())
+    }
+}
+
+/// The failure for frame `n`'s refusing skips (`code` is the first's). `ORIGINALS_MISSING`
+/// also lists its assets with the opener's reasons (spec §17's shape).
+fn refusal(n: u64, t: Rational, code: &str, refusing: &[&Skipped]) -> JobError {
+    let items: Vec<Value> = refusing
+        .iter()
+        .map(|s| json!({ "item": s.item, "kind": s.kind, "code": s.code, "details": s.details }))
+        .collect();
+    let mut details = json!({ "at": t, "frame": n, "items": items });
+    if code == "ORIGINALS_MISSING" {
+        let mut assets: Vec<Value> = Vec::new();
+        for s in refusing.iter().filter(|s| s.code == code) {
+            let a = json!({ "asset": s.details["asset"], "reason": s.details["reason"] });
+            if !assets.contains(&a) {
+                assets.push(a);
+            }
+        }
+        details["assets"] = json!(assets);
+    }
+    let names: Vec<&str> = refusing.iter().map(|s| s.item.as_str()).collect();
+    JobError::new(
+        code,
+        format!(
+            "frame {n} at {t}: {} cannot be drawn ({code}); an export refuses what a look skips",
+            names.join(", ")
+        ),
+    )
+    .with_details(details)
+}
+
+/// The plan samples by frame index (module docs).
+fn sampled_frames<'s>(
+    range: &RenderRange,
+    samples: &'s [PlanSample],
+) -> Result<BTreeMap<u64, &'s str>, JobError> {
+    let mut by_frame = BTreeMap::new();
+    for s in samples {
+        let Some(n) = frame_index(range, s.at) else {
+            return Err(plan_mismatch(
+                "noSample",
+                format!("the plan sample at {} is at no frame of the range", s.at),
+                json!({ "at": s.at }),
+            ));
+        };
+        by_frame.insert(n, s.blake3.as_str());
+    }
+    for n in [0, range.frames.saturating_sub(1)] {
+        if !by_frame.contains_key(&n) {
+            let at = range.frame_time(n).map_err(job_error)?;
+            return Err(plan_mismatch(
+                "noSample",
+                format!("frame {n} at {at} has no plan sample"),
+                json!({ "at": at, "frame": n }),
+            ));
+        }
+    }
+    Ok(by_frame)
+}
+
+/// The output frame at `t`: `(t − from) × rate` when it is a whole number below `N`.
+fn frame_index(range: &RenderRange, t: Rational) -> Option<u64> {
+    let x = t
+        .checked_sub(range.from)
+        .ok()?
+        .checked_mul(range.rate)
+        .ok()?;
+    if x.den() != 1 || x.is_negative() {
+        return None;
+    }
+    u64::try_from(x.num()).ok().filter(|&n| n < range.frames)
+}
