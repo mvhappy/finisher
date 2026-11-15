@@ -26,7 +26,7 @@ export function mediaJournal(job: JobView): Readonly<Record<string, unknown>> {
  * A batch kind's result (`media.proxy`, `media.thumbs`, `media.pcm`, `media.waveform`): the
  * engine's default `{items, itemErrors}` and one `media` for the runs that had one (a batch's own
  * result is otherwise not kept, so `mediaJournal` would find nothing). An isolating retry splits
- * the batch into runs: their `frames` add up; the other fields (codec, backend, throughput, …)
+ * the batch into runs: their `frames` add up; the other fields (codec, backend, throughput, `encoder`, …)
  * are the last run's. Only this attempt's runs count: items acknowledged before a crash carry no
  * media of theirs.
  */

@@ -19,7 +19,7 @@ use fin_core::AssetKind;
 use fin_core::eval::{ItemKind, Layer, MaskPlan};
 use fin_core::model::Resolution;
 use fin_media::Size;
-use fin_media::jobs::RenderManifest;
+use fin_media::jobs::{LayerReads, RenderManifest};
 use serde_json::json;
 
 use super::fonts::Fonts;
@@ -57,8 +57,8 @@ pub(super) struct Ctx<'a> {
     pub confine: Option<&'a Path>,
     /// The project's fonts (the measurer and the pinned faces).
     pub fonts: &'a Fonts,
-    /// `--originals`: never a proxy.
-    pub originals: bool,
+    /// Whether a layer may read a proxy (`--originals`: never).
+    pub reads: LayerReads,
     /// The output size (the job's effective size): with `frame`, the `out / timeline` factor
     /// of a picture's raster size (Decision 13's ladder, `fin_media::raster::ladder_size`).
     pub out: Size,
@@ -105,7 +105,7 @@ macro_rules! ctx {
             manifest: $p.sources.manifest,
             confine: $p.confine.as_deref(),
             fonts: $p.fonts,
-            originals: $p.sources.originals,
+            reads: $p.sources.reads,
             out: $p.out,
             frame: $p.frame,
         }

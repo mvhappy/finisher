@@ -183,6 +183,12 @@ fn a_proxy_reports_its_media_object_and_encode_stats() {
     assert_eq!(m.resolution, ResolutionBucket::Sd);
     assert_eq!(m.copy_path, CopyPath::Copy);
     assert!(m.rt_factor_milli > 0, "{m:?}");
+    // The encoder that made the proxy (owner answer 6, 2026-11-14).
+    let e = m.encoder.expect("a proxy names its encoder");
+    assert_eq!(
+        (e.codec.as_str(), e.backend.as_str(), e.hw),
+        ("av1", "svt-av1", false)
+    );
     let s = stats(&run);
     assert_eq!(count(&s, "decode", "dav1d"), 12, "{s:?}");
     // One row per frame and one for the end of the stream, per encoder backend.

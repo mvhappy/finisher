@@ -109,7 +109,9 @@ mod tests {
 
     use fin_core::model::Resolution;
     use fin_media::Size;
-    use fin_media::jobs::{MANIFEST_VERSION, ManifestAsset, OriginalFile, RenderManifest};
+    use fin_media::jobs::{
+        LayerReads, MANIFEST_VERSION, ManifestAsset, OriginalFile, RenderManifest,
+    };
 
     use super::*;
     use crate::media::fonts::Fonts;
@@ -151,7 +153,7 @@ mod tests {
             manifest: &manifest,
             confine: None,
             fonts: &fonts,
-            originals: false,
+            reads: LayerReads::ProxyFirst,
             out: Size::new(64, 36),
             frame: Resolution {
                 width: 64,

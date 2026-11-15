@@ -625,3 +625,40 @@ fn fit_cover_within_t1() {
         gpu.info()
     );
 }
+
+/// `Compositor::warm` (sp6 §26.7 answer 8) builds and draws with every pipeline a look, a proxy
+/// or a thumbnail reaches with the default (fused) blends, so a driver's shader cache filled by
+/// it holds them all; a second warm builds nothing.
+#[test]
+fn warm_reaches_every_pipeline() {
+    let Some(gpu) = gpu() else { return };
+    let mut c = Compositor::new(&gpu);
+    let n = c.warm(&gpu).unwrap();
+    let mut want = vec![
+        Stage::Ingest,
+        Stage::IngestNv12,
+        Stage::IngestP010,
+        Stage::Mip,
+        Stage::Layer(None),
+        Stage::Layer(Some(0)),
+        Stage::Layer(Some(2)),
+        Stage::Layer(Some(4)),
+        Stage::Output,
+        Stage::Scale,
+        Stage::Luma,
+        Stage::Chroma,
+    ];
+    want.extend((0..7).map(Stage::Blend));
+    let stages = c.pipeline_stages();
+    for s in &want {
+        assert!(stages.contains(s), "{s:?} in {stages:?}");
+    }
+    assert_eq!(stages.len(), want.len(), "{stages:?}");
+    assert_eq!(n, want.len());
+    assert_eq!(c.warm(&gpu).unwrap(), want.len());
+    assert_eq!(
+        c.pipelines_created(),
+        want.len(),
+        "a second warm builds nothing"
+    );
+}

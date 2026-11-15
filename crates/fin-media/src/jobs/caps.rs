@@ -53,6 +53,12 @@ pub struct LegacyWorkerInfo {
     /// answer from before it has none: `none`.
     #[serde(default)]
     pub sandbox: WorkerSandbox,
+    /// The compositor's pipeline set (`fin_compositor::shader_digest`: its WGSL and pipeline
+    /// code, 16 hex digits): part of the GPU shader cache's key (sp6 §26.7 answer 8). An answer
+    /// from before it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub shader_digest: Option<String>,
 }
 
 /// What `media.capabilities` v1 answers (plan 6A Task 13): codecs, the GPU a render would use
@@ -296,6 +302,12 @@ pub struct WorkerInfo {
     /// [`RENDER_VERSION`](crate::RENDER_VERSION): part of every cache key (spec §2.5).
     pub render_version: u32,
     pub sandbox: WorkerSandbox,
+    /// The compositor's pipeline set (`fin_compositor::shader_digest`: its WGSL and pipeline
+    /// code, 16 hex digits): part of the GPU shader cache's key (sp6 §26.7 answer 8). An answer
+    /// from before it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub shader_digest: Option<String>,
 }
 
 /// One audio codec on this machine (none decode or encode before 6C; the rows carry the

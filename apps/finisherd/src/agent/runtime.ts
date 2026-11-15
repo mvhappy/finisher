@@ -27,6 +27,7 @@ import { Cause, Effect, Exit, Option, type Stream } from "effect";
 import type { CallMeta } from "../diagnostics.ts";
 import { finError, toFinError } from "../errors.ts";
 import { DEFAULT_BUDGET } from "./budget.ts";
+import { cardRefusal } from "./budget-card.ts";
 import { childCarve } from "./carve.ts";
 import { interruptReason, resumeDenied, resumePrompt } from "./child-resume.ts";
 import { CommandOrder, HookContexts, type HookContextItem, type Prompted } from "./hook-context.ts";
@@ -333,11 +334,9 @@ export class Runtime extends RuntimeEngine {
 
   protected async promptIn(sessionId: string, text: string, trigger: RunTrigger & ("prompt" | "steer"), attachments?: ReadonlyArray<unknown>, context?: HookContextItem): Promise<Run> {
     const s = this.session(sessionId);
-    const b = this.budget(s);
-    if (s.status === "idle") {
-      const { stop } = b.check();
-      if (stop) throw budgetError(stop);
-    }
+    const stop = s.status === "idle" ? this.budget(s).check().stop : null;
+    const refused = cardRefusal(s, this.store, this.budget(s), this.hub, this.clock.now()) ?? (stop === null ? null : budgetError(stop));
+    if (refused !== null) throw refused;
     const head = await this.#head(s.projectId, s.rootBranch ?? s.base.branch);
     const { run } = this.store.startRun(sessionId, { trigger, ...(head === undefined ? {} : { headAtStart: head }) });
     this.publishStatus(this.session(sessionId), run.id);
@@ -449,7 +448,7 @@ export class Runtime extends RuntimeEngine {
    * `agent.session.resume`: `interrupted` → `idle` with the credential's expiry refreshed; the
    * provider reopens with its resume reference at the next run, which `prompt` starts at once
    * (`resendReturned`: the texts the last run handed back). An agent resumes only a child it
-   * interrupted itself (`child-resume.ts`, checked again here under the session's lock).
+   * interrupted itself (`child-resume.ts`, checked again here under the lock); none past an open budget card (`budget-card.ts`).
    */
   resume(sessionId: string, by: Principal, given?: string, resendReturned = false): Effect.Effect<{ session: Session; run?: Run }, FinError> {
     return attempt(() => {
@@ -461,7 +460,8 @@ export class Runtime extends RuntimeEngine {
         return prompt === undefined ? undefined : { by, text: prompt, origin: "prompt" as const };
       };
       return this.#command(sessionId, async (context) => {
-        const denied = resumeDenied(this.session(sessionId), by);
+        const s = this.session(sessionId);
+        const denied = resumeDenied(s, by) ?? cardRefusal(s, this.store, this.budget(s), this.hub, this.clock.now());
         if (denied !== null) throw denied;
         await this.#refresh(this.session(sessionId));
         await this.apply(sessionId, { kind: "resumed" });
