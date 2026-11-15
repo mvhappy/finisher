@@ -157,3 +157,50 @@ fn project_at_compacted_rev_unavailable() {
     let err = s.project_at(MAIN, 7).unwrap_err();
     assert_eq!(err.code(), "REV_UNAVAILABLE");
 }
+
+fn marker(label: &str) -> Op {
+    fin_core::MarkerAdd {
+        id: "$m".into(),
+        timeline: "tl1".into(),
+        at: secs(1),
+        duration: None,
+        label: label.into(),
+        color: None,
+    }
+    .into()
+}
+
+/// Deletes the rows of `MAIN` at seq ≥ `from` and their snapshots, as a 4B import rewind does
+/// before the winning line's records take those seqs again.
+fn rewind_rows(s: &Store, from: u64) {
+    let conn = Connection::open(s.db_path()).unwrap();
+    for table in ["txs", "snapshots"] {
+        conn.execute(
+            &format!("DELETE FROM {table} WHERE branch = ?1 AND seq >= ?2"),
+            params![MAIN, from as i64],
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn project_at_hash_names_the_record() {
+    let e = env();
+    let (mut s, states) = store(&e, 3);
+    // Rev 0 has no record; every later rev names the one at its seq, the head's included.
+    assert_eq!(s.project_and_hash_at(MAIN, 0).unwrap(), (states[0].clone(), None));
+    let (p2, h2) = s.project_and_hash_at(MAIN, 2).unwrap();
+    assert_eq!(p2, states[2]);
+    let (p3, h3) = s.project_and_hash_at(MAIN, 3).unwrap();
+    assert_eq!(p3, states[3]);
+    let (h2, h3) = (h2.unwrap(), h3.unwrap());
+    assert_ne!(h2, h3);
+    assert!(h3.starts_with("blake3:"), "{h3}");
+    // Rev 3 rewritten by another record (a 4B rewind): the same rev number, a new hash.
+    rewind_rows(&s, 3);
+    s.commit(tx("other", 2, vec![marker("winner")])).unwrap();
+    let (q3, g3) = s.project_and_hash_at(MAIN, 3).unwrap();
+    assert_ne!(q3, states[3]);
+    assert_ne!(g3.unwrap(), h3);
+    assert_eq!(s.project_and_hash_at(MAIN, 2).unwrap().1.unwrap(), h2);
+}

@@ -4,8 +4,9 @@
 //! preflight checked) decide from. Types only, and the digest `RenderParams.factsDigest` carries.
 //!
 //! - `originals`: one row per asset the range reaches ([`RangeRefs::assets`], id order), with
-//!   the state its original file is in (`ok`, `missing`, `link`, `cloudOnly`, `escapes`, `io`;
-//!   6A's reasons for a source that cannot be opened) and, for one that opened, its fast
+//!   the state its original file is in (`ok`, `missing`, `link`, `cloudOnly`, `escapes`,
+//!   `changed`, `io`; 6A's reasons for a source that cannot be opened) and, for one that
+//!   opened, its fast
 //!   fingerprint (`fin_probe::fingerprint`, `fp1:`) and whether that is the model's. A
 //!   cloud-only placeholder is never read, so it has no fingerprint.
 //! - `codecs`: what the shallow probe of each opened media original says it holds (container,
@@ -30,6 +31,10 @@ pub struct RenderFacts {
     pub branch: String,
     /// The rev the facts were read at: the head when none was asked for.
     pub rev: u64,
+    /// The `txHash` of the record at `rev` (absent at rev 0): the rev alone does not name a
+    /// state, since an import rewind can give the same seq to another record (4B).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tx_hash: Option<String>,
     pub timeline: String,
     pub range: RangeFacts,
     pub refs: RangeRefs,
@@ -85,10 +90,13 @@ pub enum OriginalState {
     Missing,
     /// A symbolic link (or another name surrogate): never followed.
     Link,
-    /// A cloud placeholder whose data is not on this machine: never read.
+    /// A cloud placeholder whose data is not on this machine, or an original in a placeholder
+    /// directory: never read.
     CloudOnly,
     /// A stored relative path that leaves the project folder.
     Escapes,
+    /// The file changed between its stat and its open (6A's `changed`): read again.
+    Changed,
     /// The file could not be stat'ed, opened or read.
     Io,
 }

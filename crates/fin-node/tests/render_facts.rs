@@ -95,6 +95,7 @@ fn at(project: Project, dir: &Path) -> Read {
     Read {
         branch: MAIN.into(),
         rev: 7,
+        tx_hash: None,
         project,
         project_dir: dir.to_path_buf(),
     }
@@ -454,6 +455,18 @@ fn facts_measure_captions() {
     assert_eq!(none.refs.unmeasured.len(), 2);
 }
 
+fn marker(label: &str) -> Op {
+    fin_core::MarkerAdd {
+        id: "$m".into(),
+        timeline: "tl1".into(),
+        at: secs(1),
+        duration: None,
+        label: label.into(),
+        color: None,
+    }
+    .into()
+}
+
 // ---- the store: the rev, nothing written ----------------------------------------------------
 
 struct Env {
@@ -578,6 +591,88 @@ fn facts_at_rev() {
     // A rev past the head is not a state the store has.
     let err = read(&s, MAIN, Some(9)).err().unwrap();
     assert_eq!(err.code, "REV_UNAVAILABLE");
+}
+
+#[test]
+fn digest_pins_the_record_at_rev() {
+    // A 4B import rewind deletes the rows at seq >= R and the winning line takes those seqs
+    // again: a record that changes nothing the facts list must still change the digest.
+    let e = env();
+    let mut s = stored(&e);
+    s.commit(tx("m3", 2, vec![marker("first")])).unwrap();
+    let before = facts(&read(&s, MAIN, Some(3)).unwrap(), "tl1", None, None, None).unwrap();
+    assert!(before.tx_hash.as_deref().is_some_and(|h| h.starts_with("blake3:")));
+    let conn = rusqlite::Connection::open(s.db_path()).unwrap();
+    for table in ["txs", "snapshots"] {
+        conn.execute(
+            &format!("DELETE FROM {table} WHERE branch = 'main' AND seq >= 3"),
+            [],
+        )
+        .unwrap();
+    }
+    drop(conn);
+    // The winning line's record changes nothing the facts list (a marker's label).
+    s.commit(tx("other", 2, vec![marker("second")])).unwrap();
+    let after = facts(&read(&s, MAIN, Some(3)).unwrap(), "tl1", None, None, None).unwrap();
+    assert_eq!(
+        (after.rev, &after.range, &after.refs, &after.originals),
+        (before.rev, &before.range, &before.refs, &before.originals)
+    );
+    assert_ne!(after.tx_hash, before.tx_hash);
+    assert_ne!(after.digest(), before.digest());
+    // The head's facts name its record too.
+    let head = facts(&read(&s, MAIN, None).unwrap(), "tl1", None, None, None).unwrap();
+    assert_eq!(head.tx_hash, after.tx_hash);
+}
+
+/// The process's dataless policy is set before any original is opened (5D Decision 6): on
+/// macOS access to a dataless item then fails instead of downloading it; elsewhere there is
+/// no such policy.
+#[test]
+fn facts_deny_dataless_materialisation() {
+    use fin_library::process::{DatalessPolicy, dataless_policy};
+    let tmp = TempDir::new().unwrap();
+    let fp = write(tmp.path(), "a.mov", 1);
+    let p = one_clip(vec![media("a1", "a.mov", &fp)]);
+    facts(&at(p, tmp.path()), "tl1", None, None, None).unwrap();
+    let want = if cfg!(target_os = "macos") {
+        DatalessPolicy::Off
+    } else {
+        DatalessPolicy::NotApplicable
+    };
+    assert_eq!(dataless_policy().unwrap(), want);
+}
+
+#[test]
+fn a_parent_that_is_a_file_is_missing() {
+    let tmp = TempDir::new().unwrap();
+    fs::write(tmp.path().join("plain"), b"x").unwrap();
+    let p = one_clip(vec![media("a1", "plain/a.mov", "fp1:x")]);
+    let f = facts(&at(p, tmp.path()), "tl1", None, None, None).unwrap();
+    assert_eq!(state(&f, "a1"), OriginalState::Missing);
+}
+
+/// A placeholder directory (its listing not local) is recognised from its own attributes, read
+/// from its parent, before it is opened or listed: the overlay logs no `openDir`/`readDir`.
+#[cfg(feature = "test-hooks")]
+#[test]
+fn a_placeholder_parent_is_cloud_only_and_never_opened() {
+    let tmp = TempDir::new().unwrap();
+    let fp = write(tmp.path(), "cloud/a.mov", 1);
+    // The overlay's log lives outside the root it covers.
+    let logs = TempDir::new().unwrap();
+    let log = logs.path().join("opens.ndjson");
+    let spec = serde_json::json!({
+        "openLog": log,
+        "paths": { "cloud": { "placeholder": "dataless" } },
+    });
+    fs::write(tmp.path().join(fin_library::overlay::FILE), spec.to_string()).unwrap();
+    let p = one_clip(vec![media("a1", "cloud/a.mov", &fp)]);
+    let f = facts(&at(p, tmp.path()), "tl1", None, None, None).unwrap();
+    assert_eq!(state(&f, "a1"), OriginalState::CloudOnly);
+    assert_eq!(f.originals[0].fingerprint, None);
+    let opens = fs::read_to_string(&log).unwrap_or_default();
+    assert!(!opens.contains("cloud"), "the placeholder directory was opened: {opens}");
 }
 
 // ---- size -----------------------------------------------------------------------------------

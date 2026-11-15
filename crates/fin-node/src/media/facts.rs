@@ -16,11 +16,21 @@
 //! memory; diffs a seeded rebuild left pending are not filled here). **A cloud-only placeholder
 //! is never read:** it is recognised from the attributes of a stat that follows no link, before
 //! any open (as 5D's probe does), and `fin_library::open_for_read` with `hydrate: false` is the
-//! only open of an original, which refuses one again.
+//! only open of an original, which refuses one again. The same holds one level up: an
+//! original's directory whose own attributes say its listing is not local (a dataless or
+//! recall-on-open directory, 5D Decision 13) is `cloudOnly` and is never opened or listed,
+//! since a lookup inside it would populate it. And before the first open the process's
+//! dataless materialisation is turned off (5D Decision 6, [`deny_dataless`]): `finisherd`
+//! opens originals here, so on macOS an access the checks miss fails instead of downloading.
+//!
+//! **The one write it can cause** is not its own: a caption block whose font bytes are not on
+//! this machine makes the server's shared measurer ask the font manager for them, which may
+//! fetch them in the background into `<server-data>/fonts/` (4C Decision 34), as any eval
+//! does. That is accepted; the facts still list the block as unmeasured.
 
 use std::fs::File;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use fin_core::eval::range::references;
 use fin_core::layout::TextMeasurer;
@@ -44,19 +54,21 @@ use super::inputs::resolve;
 pub struct Read {
     pub branch: String,
     pub rev: u64,
+    /// The `txHash` of the record at `rev` (`None` at rev 0).
+    pub tx_hash: Option<String>,
     pub project: Project,
     pub project_dir: PathBuf,
 }
 
 /// The project on `branch` at `rev` (the head when `None`) and its folder.
 pub fn read(store: &Store, branch: &str, rev: Option<u64>) -> Result<Read, CoreError> {
-    let (rev, project) = match rev {
-        Some(rev) => (rev, store.project_at(branch, rev)?),
-        None => store.snapshot(branch)?,
-    };
+    // The head is read as a rev too, so its record's hash comes with it.
+    let rev = rev.unwrap_or_else(|| store.head(branch));
+    let (project, tx_hash) = store.project_and_hash_at(branch, rev)?;
     Ok(Read {
         branch: branch.to_owned(),
         rev,
+        tx_hash,
         project,
         project_dir: store.project_dir().to_path_buf(),
     })
@@ -71,6 +83,7 @@ pub fn facts(
     to: Option<Rational>,
     m: Option<&dyn TextMeasurer>,
 ) -> Result<RenderFacts, CoreError> {
+    deny_dataless()?;
     let tl = r
         .project
         .timelines
@@ -95,6 +108,7 @@ pub fn facts(
     Ok(RenderFacts {
         branch: r.branch.clone(),
         rev: r.rev,
+        tx_hash: r.tx_hash.clone(),
         timeline: timeline.to_owned(),
         range: RangeFacts::new(&range, end),
         refs,
@@ -133,13 +147,59 @@ fn escapes(stored: &Path) -> bool {
     false
 }
 
+/// Turns the process's dataless materialisation off, once (5D Decision 6; a no-op off macOS).
+/// A process where it cannot be turned off opens no original: `IO_ERROR`.
+pub fn deny_dataless() -> Result<(), CoreError> {
+    static DENIED: OnceLock<Result<(), String>> = OnceLock::new();
+    DENIED
+        .get_or_init(|| {
+            fin_library::process::deny_dataless_materialisation().map_err(|e| e.to_string())
+        })
+        .clone()
+        .map_err(|e| {
+            CoreError::new(
+                "IO_ERROR",
+                format!("dataless materialisation cannot be turned off: {e}"),
+            )
+            .with_details(json!({ "reason": "datalessPolicy" }))
+        })
+}
+
 fn refused(e: &OpenError) -> OriginalState {
     match e {
         OpenError::CloudOnly => OriginalState::CloudOnly,
         OpenError::NotFound => OriginalState::Missing,
         OpenError::NameSurrogate => OriginalState::Link,
         OpenError::Escapes => OriginalState::Escapes,
-        OpenError::Changed | OpenError::Io(_) => OriginalState::Io,
+        // The file moved between its stat and its open (6A's `changed`).
+        OpenError::Changed => OriginalState::Changed,
+        OpenError::Io(_) => OriginalState::Io,
+    }
+}
+
+/// `dir` (an original's directory) as its own parent lists it, before it is opened: a
+/// placeholder directory is `cloudOnly`, a name that is gone or not a directory `missing`. A
+/// link, the filesystem root or a parent that cannot be read is left to the open itself.
+fn check_dir(dir: &Path) -> Result<(), OriginalState> {
+    let (Some(up), Some(name)) = (dir.parent(), dir.file_name().and_then(|n| n.to_str())) else {
+        return Ok(());
+    };
+    let Ok(src) = source(up) else {
+        return Ok(());
+    };
+    let Ok(root) = src.open_dir(&RawRel::root()) else {
+        return Ok(());
+    };
+    match src.stat_child(&root, name.as_bytes()) {
+        Ok(None) => Err(OriginalState::Missing),
+        Ok(Some(e)) => match e.entry_type {
+            EntryType::Dir if attrs_of(EntryType::Dir, e.attrs).is_some() => {
+                Err(OriginalState::CloudOnly)
+            }
+            EntryType::Dir | EntryType::Symlink => Ok(()),
+            _ => Err(OriginalState::Missing),
+        },
+        Err(_) => Ok(()),
     }
 }
 
@@ -191,13 +251,17 @@ pub fn original(
 /// Stats `rel` below `dir` without following a link and opens it through the library's opener,
 /// or the state that stops it. A placeholder flagged by its attributes is never opened.
 fn open(dir: &Path, rel: &RawRel) -> Result<File, OriginalState> {
-    let src = source(dir).map_err(|_| OriginalState::Io)?;
-    let root = src.open_dir(&RawRel::root()).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => OriginalState::Missing,
+    check_dir(dir)?;
+    // A directory that is gone, or a file where a directory should be (`ENOTDIR`, at the open
+    // or at the lookup inside it), holds no original.
+    let gone = |e: std::io::Error| match e.kind() {
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => OriginalState::Missing,
         _ => OriginalState::Io,
-    })?;
+    };
+    let src = source(dir).map_err(gone)?;
+    let root = src.open_dir(&RawRel::root()).map_err(gone)?;
     let name = rel.components().last().map_or(&[][..], Vec::as_slice);
-    let entry = src.stat_child(&root, name).map_err(|_| OriginalState::Io)?;
+    let entry = src.stat_child(&root, name).map_err(gone)?;
     let expect = match entry {
         Some(e) if attrs_of(e.entry_type, e.attrs).is_some() => {
             return Err(OriginalState::CloudOnly);
@@ -274,8 +338,26 @@ fn read_original(
 
 #[cfg(test)]
 mod tests {
-    use super::escapes;
+    use super::{escapes, refused};
+    use fin_library::types::OpenError;
+    use fin_media::export::facts::OriginalState;
     use std::path::Path;
+
+    #[test]
+    fn opener_refusals_map_to_states() {
+        let io = || OpenError::Io(std::io::Error::other("x"));
+        let rows = [
+            (OpenError::CloudOnly, OriginalState::CloudOnly),
+            (OpenError::NotFound, OriginalState::Missing),
+            (OpenError::NameSurrogate, OriginalState::Link),
+            (OpenError::Escapes, OriginalState::Escapes),
+            (OpenError::Changed, OriginalState::Changed),
+            (io(), OriginalState::Io),
+        ];
+        for (e, want) in rows {
+            assert_eq!(refused(&e), want, "{e:?}");
+        }
+    }
 
     #[test]
     fn relative_paths_that_climb_out_escape() {

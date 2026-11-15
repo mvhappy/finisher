@@ -28,23 +28,37 @@ impl Store {
     /// the store can no longer reconstruct (`folded`: no snapshot at or below it and no inverses
     /// that reach it, as after a compaction); `BRANCH_NOT_FOUND`; `DB_ERROR` for damage.
     pub fn project_at(&self, branch: &str, rev: u64) -> Result<Project, StoreError> {
+        self.project_and_hash_at(branch, rev).map(|(p, _)| p)
+    }
+
+    /// [`Store::project_at`] with the `txHash` of the record at `rev` on the branch's lineage
+    /// (`None` at rev 0), read together: a 4B import rewind deletes the rows at seq ≥ R and the
+    /// winning line's records take those seqs again, so the rev alone does not name a state.
+    pub fn project_and_hash_at(
+        &self,
+        branch: &str,
+        rev: u64,
+    ) -> Result<(Project, Option<String>), StoreError> {
         let id = self.resolve_branch(branch)?;
         let mut heads = self.heads.borrow_mut();
         refresh(&self.conn, &mut heads, &id)?;
         let head = heads.get(&id).ok_or_else(|| branch_not_found(branch))?;
         if rev == head.rev {
-            return Ok(head.project.clone());
+            return Ok((head.project.clone(), head.tip.clone()));
         }
         if rev > head.rev {
             return Err(rev_unavailable(branch, rev, head.rev, "afterHead"));
         }
-        match branch::lineage::state_near_head(&self.conn, &id, rev, head.rev, &head.project) {
-            Err(StoreError::Core(e))
-                if e.code == "DB_ERROR" && e.details["reason"] == branch::lineage::NO_SNAPSHOT =>
-            {
-                Err(rev_unavailable(branch, rev, head.rev, "folded"))
-            }
-            other => other,
-        }
+        let project =
+            match branch::lineage::state_near_head(&self.conn, &id, rev, head.rev, &head.project) {
+                Err(StoreError::Core(e))
+                    if e.code == "DB_ERROR"
+                        && e.details["reason"] == branch::lineage::NO_SNAPSHOT =>
+                {
+                    return Err(rev_unavailable(branch, rev, head.rev, "folded"));
+                }
+                other => other?,
+            };
+        Ok((project, branch::lineage::hash_at(&self.conn, &id, rev)?))
     }
 }
