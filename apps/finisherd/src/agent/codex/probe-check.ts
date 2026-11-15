@@ -46,6 +46,7 @@
 //   plan's, and `modelProvider` is `openai` (Decision 11 as amended: the user's `model_provider`
 //   applies, and Codex reports tokens only).
 import type { FinError } from "@finisher/contracts";
+import { realpathSync } from "node:fs";
 import { posix, win32 } from "node:path";
 import { Effect } from "effect";
 import { finError } from "../../errors.ts";
@@ -210,6 +211,8 @@ export function checkConfig(raw: unknown, plan: Pick<CodexLaunch, "argv" | "tool
 type Rule = (v: unknown, plan: Pick<CodexLaunch, "startParams" | "tools">) => boolean;
 const admits = (want: (plan: Pick<CodexLaunch, "startParams" | "tools">) => unknown): Rule => (v, plan) => Array.isArray(v) && v.some((x) => jsonEqual(x, want(plan)));
 const offOnly: Rule = (v) => v === false;
+/** `CliAuthCredentialsStoreMode` of the 0.167.0 schema. */
+const CREDENTIAL_STORES: ReadonlySet<string> = new Set(["file", "keyring", "auto", "ephemeral"]);
 const REQUIREMENT_RULES: Readonly<Record<string, Rule>> = {
   allowedApprovalPolicies: admits((p) => p.startParams.approvalPolicy),
   allowedSandboxModes: admits((p) => p.startParams.sandbox),
@@ -220,8 +223,9 @@ const REQUIREMENT_RULES: Readonly<Record<string, Rule>> = {
   // Only switching a feature off; a required `true` is allowed only for one Finisher keeps on.
   // Switching a feature off, or on one the user decides anyway (`default`); never an `off` one.
   featureRequirements: (v) => plain(v) && Object.entries(v).every(([f, on]) => on === false || (on === true && Object.hasOwn(FEATURE_POLICY, f) && FEATURE_POLICY[f] === "default")),
-  // The sign-in store is the user's (or their admin's) choice: Finisher names none.
-  cliAuthCredentialsStore: () => true,
+  // The sign-in store is the user's (or their admin's) choice: Finisher names none. A store this
+  // pin does not know is drift (review 9R #3).
+  cliAuthCredentialsStore: (v) => typeof v === "string" && CREDENTIAL_STORES.has(v),
   checkForUpdateOnStartup: offOnly,
   allowLoginShell: offOnly,
   allowRemoteControl: offOnly,
@@ -268,10 +272,22 @@ export function agentRoots(plan: Pick<CodexLaunch, "startParams">): readonly str
   return [...new Set([cwd, shared, realCwd(cwd), realCwd(shared)])];
 }
 
-/** `p` lies in one of `roots`; a path that is not absolute cannot be placed, so it counts as inside. */
+/**
+ * `p` lies in one of `roots`, as written or where it resolves (review 9R #1: a link outside the
+ * roots that leads into one is the agent's). A path that is not absolute cannot be placed, and one
+ * that cannot be resolved for another reason than being missing (nothing there loads) fails
+ * closed: both count as inside. Only `realpath` is called (allowed by the credential spy).
+ */
 function inAgentRoot(p: string, roots: readonly string[]): boolean {
   if (!posix.isAbsolute(p) && !win32.isAbsolute(p)) return true;
-  return roots.some((r) => within(p, r));
+  if (roots.some((r) => within(p, r))) return true;
+  let real: string;
+  try {
+    real = realpathSync.native(p);
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code !== "ENOENT";
+  }
+  return roots.some((r) => within(real, r));
 }
 
 const agentLayer = (kind: "skill" | "hook" | "configLayer", path: string, why: string, name?: string): FinError =>
@@ -432,16 +448,18 @@ export function instanceGate<E extends { readonly method: string; readonly name?
 }
 
 /**
- * The agent-root check of `skills/list {cwds, forceReload: true}`: a skill in an agent-writable
- * root is `PROVIDER_VERSION {missing: "isolation", item: "agentLayer", kind: "skill"}`.
- * `forceReload` because the pin caches the list and a workspace skill planted mid-instance raises
- * no `skills/changed`. TODO(7E Task 0 Step 3): whether a later turn of the same instance actually
+ * The agent-root check of `skills/list {cwds, forceReload: true}` and `hooks/list {cwds}` (review
+ * 9R #2: a workspace hook may load under a trusted parent): an entry in an agent-writable root is
+ * `PROVIDER_VERSION {missing: "isolation", item: "agentLayer", kind}`. `forceReload` because the
+ * pin caches the list and a workspace skill planted mid-instance raises no `skills/changed`. TODO(7E Task 0 Step 3): whether a later turn of the same instance actually
  * offers such a skill to the model (if never, this is defence in depth).
  */
 export function recheckSkills(rpc: Pick<CodexRpc, "request">, cwds: readonly string[], roots: readonly string[]): Effect.Effect<void, FinError> {
-  return Effect.flatMap(rpc.request("skills/list", { cwds: [...cwds], forceReload: true }), (skills) => {
-    const e = checkAgentRoots(skills, { data: [] }, roots);
-    return e === null ? Effect.void : Effect.fail(e);
+  return Effect.gen(function* () {
+    const skills = yield* rpc.request("skills/list", { cwds: [...cwds], forceReload: true });
+    const hooks = yield* rpc.request("hooks/list", { cwds: [...cwds] });
+    const e = checkAgentRoots(skills, hooks, roots);
+    if (e !== null) return yield* Effect.fail(e);
   });
 }
 

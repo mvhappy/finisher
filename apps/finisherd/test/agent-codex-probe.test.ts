@@ -532,6 +532,9 @@ describe("requirements, lists, thread", () => {
     // The sign-in store and managed hooks are the user's (or their admin's) affair now; a
     // feature Finisher leaves to the user may be required on.
     expect(req({ cliAuthCredentialsStore: "keyring", allowManagedHooksOnly: true, featureRequirements: { hooks: true, plugins: true } })).toBeNull();
+    for (const store of ["file", "keyring", "auto", "ephemeral"]) expect(req({ cliAuthCredentialsStore: store }), store).toBeNull();
+    // Review 9R #3: a store this pin does not know is drift, refused.
+    for (const store of ["futureStore", "", 1, { file: true }]) expect(req({ cliAuthCredentialsStore: store }), JSON.stringify(store)).toMatchObject({ missing: "managedConfig", item: "cliAuthCredentialsStore" });
     // Each that turns an approval off, a feature on, or adds what Finisher did not name.
     for (const [r, item] of [
       [{ allowedApprovalPolicies: ["never"] }, "allowedApprovalPolicies"],
@@ -605,6 +608,20 @@ describe("requirements, lists, thread", () => {
     // A sibling whose name merely starts like the workspace is not inside it.
     expect(checkAgentRoots(skillAt(`${ws}-other/SKILL.md`), hookAt(`${ws}x/hooks.json`), roots)).toBeNull();
     expect(checkAgentRoots(skillAt(join(homeOf(box0), "skills", "s", "SKILL.md")), hookAt("/etc/codex/hooks.json"), roots)).toBeNull();
+    // Review 9R #1: a path outside the roots that resolves into one (a link leading into the
+    // workspace or `workspace/shared/`) is the agent's; a link out of the roots is judged by both.
+    if (!WIN) {
+      mkdirSync(join(ws, "in", "s"), { recursive: true });
+      writeFileSync(join(ws, "in", "s", "SKILL.md"), SKILL);
+      mkdirSync(join(ws, "..", "shared", "h"), { recursive: true });
+      writeFileSync(join(ws, "..", "shared", "h", "hooks.json"), HOOKS);
+      symlinkSync(join(ws, "in"), join(tmp, "alias-ws"));
+      symlinkSync(join(ws, "..", "shared"), join(tmp, "alias-shared"));
+      expect(verdictOf(checkAgentRoots(skillAt(join(tmp, "alias-ws", "s", "SKILL.md")), none, roots))).toMatchObject({ item: "agentLayer", kind: "skill" });
+      expect(verdictOf(checkAgentRoots(none, hookAt(join(tmp, "alias-shared", "h", "hooks.json")), roots))).toMatchObject({ item: "agentLayer", kind: "hook" });
+      // A missing path loads nothing: it is judged as written.
+      expect(checkAgentRoots(skillAt(join(tmp, "gone", "SKILL.md")), none, roots)).toBeNull();
+    }
     // A relative path cannot be placed: fail closed.
     expect(verdictOf(checkAgentRoots(skillAt("skills/s/SKILL.md"), none, roots))).toMatchObject({ missing: "isolation", item: "agentLayer" });
   });
@@ -756,6 +773,28 @@ describe("the instance gate, mid-instance", () => {
     expect(outcome.refused).toMatchObject({ code: "PROVIDER_VERSION", missing: "isolation", item: "agentLayer", kind: "skill", name: "x" });
     expect(outcome.state).toBe("refused");
     expect(outcome.later).toBe("drop");
+  });
+
+  test("recheck_covers_hooks", async () => {
+    // Review 9R #2: the mid-instance recheck reads `hooks/list` too (a workspace hook may load
+    // under a trusted parent); a user hook passes, one in the workspace or `workspace/shared/` refuses.
+    const ws = join(tmp, "p", "workspace", "S1");
+    const roots = agentRoots({ startParams: { cwd: ws } });
+    const hook = (sourcePath: string) => ({ key: "k", eventName: "preToolUse", handlerType: "command", command: "x", async: false, matcher: null, timeoutSec: 5, statusMessage: null, sourcePath, source: "user", pluginId: null, displayOrder: 0, enabled: true, isManaged: false, currentHash: "h", trustStatus: "untrusted", environmentId: null, additionalContextLimit: null });
+    const sent: string[] = [];
+    const rpc = (hookPath: string) =>
+      ({
+        request: (m: string, p: unknown) => {
+          sent.push(m);
+          if (m === "skills/list") expect(p).toMatchObject({ forceReload: true });
+          return Effect.succeed(m === "skills/list" ? { data: [] } : { data: [{ cwd: ws, hooks: [hook(hookPath)], warnings: [], errors: [] }] });
+        },
+      }) as unknown as Pick<CodexRpc, "request">;
+    await run(recheckSkills(rpc("/home/u/.codex/hooks.json"), [ws], roots));
+    expect(sent).toEqual(["skills/list", "hooks/list"]);
+    for (const at of [join(ws, ".codex", "hooks.json"), join(ws, "..", "shared", ".codex", "hooks.json")]) {
+      expect(await failure(recheckSkills(rpc(at), [ws], roots)), at).toMatchObject({ code: "PROVIDER_VERSION", missing: "isolation", item: "agentLayer", kind: "hook" });
+    }
   });
 
   withFake("fallback_sandbox_refused_until_exec_verified", async () => {
