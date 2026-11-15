@@ -1,0 +1,45 @@
+//! The media engine's error codes (sub-project 6 spec §17), by exit: split from
+//! `output_codes.rs` (6D Task 14), which holds every other code. `output::exit_code` reads both.
+
+/// Validation (exit 3): what a media file is, or a request about one the server refuses.
+pub(super) const MEDIA_VALIDATION_CODES: &[&str] = &[
+    // A media file `fin-container` refuses (sub-project 6 spec §17), beside
+    // UNSUPPORTED_CONTAINER: what the file is, not how the request was made.
+    "UNSUPPORTED_TRANSFORM",
+    "MEDIA_CORRUPT",
+    "MEDIA_LIMIT",
+    // An SVG the sanitiser refuses or usvg cannot read (6D Decision 13), at `asset.probe`.
+    "SVG_UNSAFE",
+    "SVG_INVALID",
+    // An asset's content changed between a request and the job that serves it (6B-1 Task 11:
+    // `media.probeDeep`'s fingerprint check).
+    "ASSET_CHANGED",
+    // A look's or export's destination is not writable or lies inside `.finisher/` or
+    // `assets/` (spec §17): the request names it.
+    "EXPORT_DESTINATION",
+];
+
+/// Unavailable (exit 5): the machine or a job could not do it now.
+pub(super) const MEDIA_UNAVAILABLE_CODES: &[&str] = &[
+    // The compositor's GPU (sub-project 6 spec §17): no adapter, not even a software one; the
+    // device was lost; an allocation failed. 5C retries the last two on a fresh worker.
+    "GPU_UNAVAILABLE",
+    "GPU_DEVICE_LOST",
+    "GPU_OUT_OF_MEMORY",
+    // No decoder for an asset's codec, profile or bit depth on this machine (spec §17;
+    // `fin asset reprobe --deep`, 6B-1 Task 11): `details.codec`, `failure`.
+    "CODEC_UNAVAILABLE",
+    // An encoder stopped producing output twice in one job, or with no other encoder left
+    // (6B-1 plan Decision 20): `details.backend`, `details.adapter` (numeric ids or null).
+    "ENCODER_HUNG",
+    // The media cache could not take or keep an entry (6B-1 plan Decision 12): its volume is
+    // full (`details.reason: full`, `freeBytes`, `neededBytes`; the job fails without a retry),
+    // or its directory or index failed (`reason: io | index`).
+    "CACHE_IO",
+    // The proxy a consumer needs is being made (6B-1 Task 14): `details.asset`, `tier`, `job`.
+    "PROXY_UNAVAILABLE",
+    // A job's mapped file failed `fin-shm`'s checks (a link, a hard link, a special file, a
+    // size against its ring header or cap, a truncation while read; sub-project 6 spec §17):
+    // the job failed, not the request.
+    "SHM_REFUSED",
+];

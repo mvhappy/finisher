@@ -53,7 +53,10 @@ jobs:
         run: cargo fuzz run cube -s none -- -max_total_time="$FUZZ_SECONDS"
       - name: Fuzz fin-probe (svg)
         working-directory: crates/fin-probe/fuzz
-        run: cargo fuzz run svg -s none -- -max_total_time="$FUZZ_SECONDS"
+        run: mkdir -p corpus/svg && cargo fuzz run svg corpus/svg seeds/svg -s none -- -max_total_time="$FUZZ_SECONDS"
+      - name: Fuzz fin-probe (svg_raster)
+        working-directory: crates/fin-probe/fuzz
+        run: mkdir -p corpus/svg_raster && cargo fuzz run svg_raster corpus/svg_raster seeds/svg -s none -- -max_total_time="$FUZZ_SECONDS"
       - name: Print the crashing inputs
         if: failure()
         run: |

@@ -40,9 +40,8 @@ export function svgFontsUnpinned(families: readonly string[]): FinError {
 
 /**
  * The `asset.probe` handler's work: the project opened, the path checked, the probe for the
- * principal, then an SVG's font families checked against the project's pins on `main` (the
- * branch `asset.probe` does not name; pins are plain data, so a pin made on a branch is pinned
- * there too once merged).
+ * principal, then an SVG's font families checked against the project's pins on `branch`, the
+ * branch the asset will be added on (`fin` sends its target branch; default `main`).
  */
 export function assetProbe(
   deps: AssetProbeDeps,
@@ -50,6 +49,7 @@ export function assetProbe(
   projectId: string,
   path: string,
   as?: "matte",
+  branch?: string,
 ): Effect.Effect<Probe, FinError> {
   const probe = deps.probe ?? probeFor;
   return Effect.andThen(
@@ -57,7 +57,7 @@ export function assetProbe(
     Effect.flatMap(requireAbsolute("path", path), (p) =>
       Effect.flatMap(probe(principal, deps.projects, projectId, p, as), (probed) => {
         if (probed.kind !== "svg" || (probed.svgFonts ?? []).length === 0) return Effect.succeed(probed);
-        return Effect.flatMap(deps.registry.snapshot(projectId, "main"), ({ project }) => {
+        return Effect.flatMap(deps.registry.snapshot(projectId, branch ?? "main"), ({ project }) => {
           const missing = unpinnedSvgFonts(probed, project);
           return missing.length === 0 ? Effect.succeed(probed) : Effect.fail(svgFontsUnpinned(missing));
         });

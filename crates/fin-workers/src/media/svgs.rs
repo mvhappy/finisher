@@ -150,11 +150,23 @@ pub(super) fn picture<'a>(
                     b
                 }
             };
-            let tree = fin_graphics::svg::load(&bytes, &NoFonts, &[]).map_err(issue)?;
+            // usvg converts and resvg renders recursively: on the sanitiser's own large stack,
+            // never the job thread's (6D Task 14 review B1).
+            let rgba = fin_probe::svg::on_convert_stack(|| {
+                let tree = fin_graphics::svg::load(&bytes, &NoFonts, &[])?;
+                fin_graphics::svg::raster(&tree, size)
+            })
+            .unwrap_or_else(|| {
+                Err(
+                    CoreError::new("SVG_INVALID", "the SVG could not be rasterised")
+                        .with_details(json!({ "reason": "the SVG could not be rasterised" })),
+                )
+            })
+            .map_err(issue)?;
             Raster {
                 fingerprint: fp.to_string(),
                 size,
-                rgba: fin_graphics::svg::raster(&tree, size).map_err(issue)?,
+                rgba,
             }
         }
     };

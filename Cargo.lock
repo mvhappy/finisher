@@ -1512,8 +1512,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
- "simplecss",
- "svgtypes",
  "tempfile",
  "usvg",
  "windows-sys 0.61.2",

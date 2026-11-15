@@ -6,7 +6,6 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type FinError, FinRpcs, type Principal, type Probe } from "@finisher/contracts";
-import { testHooks } from "@finisher/fin-node";
 import { Effect, Schema } from "effect";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import type { ChainProjects } from "../src/chain/resolve.ts";
@@ -44,7 +43,9 @@ describe("asset.probe as matte", () => {
 
   test("a file with no video is not a matte", async () => {
     const png = join(work, "still.png");
-    testHooks!.writeFixture("png", png);
+    // A 1×1 PNG written here: the test needs no `test-hooks` binary, so it also passes when
+    // vitest runs from this package without the root config (6D Task 14 review S3).
+    writeFileSync(png, Buffer.from("89504e470d0a1a0a0000000d4948445200000001000000010806000000" + "1f15c4890000000d49444154789c6300010000050001" + "0d0a2db40000000049454e44ae426082", "hex"));
     const e = await fail(png, "matte");
     expect(e.code).toBe("UNSUPPORTED_CONTAINER");
     expect((e.details as { reason: string }).reason).toBe("a matte is a video file");
@@ -95,6 +96,32 @@ describe("asset.probe and SVG fonts", () => {
     expect(g.fix).toContain("font-family the project pins");
     // No text: nothing to pin.
     expect((await probeWith({}, write("plain.svg", svg('<rect width="4" height="4"/>')))).svgFonts).toBeUndefined();
+  });
+
+  test("asset_probe_svg_fonts_on_the_target_branch", async () => {
+    const path = write("branch.svg", svg('<text font-family="Inter">Hi</text>'));
+    // Inter is pinned on `try-1` only: the probe for that branch answers, for main it refuses.
+    const byBranch: Record<string, unknown> = { main: pins(), "try-1": pins("Inter") };
+    const asked: string[] = [];
+    const registry = {
+      ensure: () => Effect.void,
+      snapshot: (_: string, branch: string) => {
+        asked.push(branch);
+        return Effect.succeed({ rev: 1, project: byBranch[branch] });
+      },
+    };
+    const on = (branch?: string) => assetProbe({ registry, projects }, LOCAL, "p1", path, undefined, branch);
+    expect((await Effect.runPromise(on("try-1"))).kind).toBe("svg");
+    expect((await Effect.runPromise(Effect.flip(on("main")))).code).toBe("FONT_UNPINNED");
+    // No branch: main, as `fin` adds on by default.
+    expect((await Effect.runPromise(Effect.flip(on()))).code).toBe("FONT_UNPINNED");
+    expect(asked).toEqual(["try-1", "main", "main"]);
+  });
+
+  test("the payload takes a branch", () => {
+    const decode = (payload: unknown) => Schema.decodeUnknownExit(FinRpcs.requests.get("asset.probe")!.payloadSchema as Schema.Codec<unknown>)(payload)._tag;
+    expect(decode({ projectId: "p", path: "/m/a.svg", branch: "try-1" })).toBe("Success");
+    expect(decode({ projectId: "p", path: "/m/a.svg", branch: 3 })).toBe("Failure");
   });
 
   test("an unsafe SVG is refused at the probe", async () => {

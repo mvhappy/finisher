@@ -17,8 +17,9 @@ use serde_json::json;
 use crate::{MAX_DIMENSION, Probe, absolute, unsupported};
 
 pub use crate::svg_sanitise::{
-    DEFAULT_FAMILY, MAX_DEPTH, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, NODES_LIMIT, SvgFacts,
-    is_generic_family, sanitise, xml_options,
+    CONVERT_STACK, DEFAULT_FAMILY, MAX_DEPTH, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, MAX_NESTING,
+    NODES_LIMIT, REFERENCE_COST, SvgFacts, is_generic_family, on_convert_stack, sanitise,
+    xml_options,
 };
 
 pub(crate) const SVG_NS: &str = "http://www.w3.org/2000/svg";

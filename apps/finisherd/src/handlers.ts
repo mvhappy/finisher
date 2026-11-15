@@ -377,8 +377,8 @@ export const HandlersLive = FinRpcs.toLayer(
         ),
       // Protocol 2, beneath the project's folder for a principal with roots, `as: "matte"`, and
       // an SVG's unpinned fonts refused (`handlers-asset.ts`).
-      "asset.probe": ({ projectId, path, as }, options) =>
-        guard("asset.probe", assetProbe({ registry, projects }, chainOf(options)?.principal, projectId, path, as)),
+      "asset.probe": ({ projectId, path, as, branch }, options) =>
+        guard("asset.probe", assetProbe({ registry, projects }, chainOf(options)?.principal, projectId, path, as, branch)),
       // The chain already strips a client's `via`; this is the backstop for a chainless caller.
       // The plugin host's own commit (sp8b Task 9, `commit-channel.ts`) adds its `via`, or checks
       // everything and commits nothing for a dry run.

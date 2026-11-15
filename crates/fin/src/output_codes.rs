@@ -1,5 +1,6 @@
 //! The error codes of each exit (spec §3.5, §4.13): `output::exit_code` maps a code to its
-//! exit by these tables. A code no table lists exits 6 (internal).
+//! exit by these tables. A code no table lists exits 6 (internal). The media engine's codes
+//! (sub-project 6) are in `output_codes_media.rs`.
 
 /// Codes that mean denied (exit 7, spec §3.5 and §4.13): the server would not accept this
 /// caller, or this caller would not accept the server (`SERVER_UNTRUSTED`).
@@ -93,20 +94,7 @@ pub(super) const VALIDATION_CODES: &[&str] = &[
     "ASSET_NOT_FOUND",
     "ASSET_UNREADABLE",
     "UNSUPPORTED_CONTAINER",
-    // A media file `fin-container` refuses (sub-project 6 spec §17), beside
-    // UNSUPPORTED_CONTAINER: what the file is, not how the request was made.
-    "UNSUPPORTED_TRANSFORM",
-    "MEDIA_CORRUPT",
-    "MEDIA_LIMIT",
-    // An SVG the sanitiser refuses or usvg cannot read (6D Decision 13), at `asset.probe`.
-    "SVG_UNSAFE",
-    "SVG_INVALID",
-    // An asset's content changed between a request and the job that serves it (6B-1 Task 11:
-    // `media.probeDeep`'s fingerprint check).
-    "ASSET_CHANGED",
-    // A look's or export's destination is not writable or lies inside `.finisher/` or
-    // `assets/` (spec §17): the request names it.
-    "EXPORT_DESTINATION",
+    // The media engine's (sub-project 6) are `MEDIA_VALIDATION_CODES`, `output_codes_media.rs`.
     "PROJECT_NOT_FOUND",
     "PROJECT_EXISTS",
     "PROJECT_INVALID",
@@ -463,27 +451,7 @@ pub(super) const UNAVAILABLE_CODES: &[&str] = &[
     "JOURNAL_UNAVAILABLE",
     "SETTINGS_INVALID",
     "SETTINGS_WRITE_FAILED",
-    // The compositor's GPU (sub-project 6 spec §17): no adapter, not even a software one; the
-    // device was lost; an allocation failed. 5C retries the last two on a fresh worker.
-    "GPU_UNAVAILABLE",
-    "GPU_DEVICE_LOST",
-    "GPU_OUT_OF_MEMORY",
-    // No decoder for an asset's codec, profile or bit depth on this machine (spec §17;
-    // `fin asset reprobe --deep`, 6B-1 Task 11): `details.codec`, `failure`.
-    "CODEC_UNAVAILABLE",
-    // An encoder stopped producing output twice in one job, or with no other encoder left
-    // (6B-1 plan Decision 20): `details.backend`, `details.adapter` (numeric ids or null).
-    "ENCODER_HUNG",
-    // The media cache could not take or keep an entry (6B-1 plan Decision 12): its volume is
-    // full (`details.reason: full`, `freeBytes`, `neededBytes`; the job fails without a retry),
-    // or its directory or index failed (`reason: io | index`).
-    "CACHE_IO",
-    // The proxy a consumer needs is being made (6B-1 Task 14): `details.asset`, `tier`, `job`.
-    "PROXY_UNAVAILABLE",
-    // A job's mapped file failed `fin-shm`'s checks (a link, a hard link, a special file, a
-    // size against its ring header or cap, a truncation while read; sub-project 6 spec §17):
-    // the job failed, not the request.
-    "SHM_REFUSED",
+    // The media engine's (sub-project 6) are `MEDIA_UNAVAILABLE_CODES`, `output_codes_media.rs`.
     // Jobs (5C-1 Decision 41): 50,000 unfinished jobs; no worker could be started
     // (`details.reason`); a worker built for another envelope (`details.expected`, `got`); a
     // wait that timed out; an `io:` pool two abandoned processes hold (`details.pool`); a job's

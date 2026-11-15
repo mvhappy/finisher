@@ -95,6 +95,11 @@ pub(super) fn with_detail(mut e: CoreError, key: &str, value: Value) -> CoreErro
 }
 
 impl<'a> Builder<'a> {
+    /// The branch reference the tx is committed to.
+    pub fn branch(&self) -> &str {
+        &self.branch
+    }
+
     pub fn new(backend: &'a dyn Backend, globals: &Globals) -> Result<Builder<'a>, CoreError> {
         let branch = target_branch(backend, globals)?;
         let base = backend.snapshot(&branch)?;

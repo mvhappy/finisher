@@ -224,17 +224,12 @@ fn probe_reports_fonts() {
            <text>d</text>
            <text class="t" style="font: italic 12px 'Short Hand'">e</text>"#);
     let facts = sanitise(&text).unwrap();
-    // Named families as written (a sheet's too); a list with no named family reports its
-    // generic one.
+    // Named families as usvg resolves them; a list with no named family reports its generic
+    // one, and text with none at all usvg's default, `serif`. The sheet's `.t` family loses to
+    // the inline `font` shorthand, so it is not used.
     assert_eq!(
         facts.fonts,
-        [
-            "Inter",
-            "Roboto Mono",
-            "Short Hand",
-            "Styled Face",
-            "monospace"
-        ]
+        ["Inter", "Roboto Mono", "Short Hand", "monospace", "serif"]
     );
     // A text with no family, and no sheet naming one, has usvg's default: `serif`, which
     // nothing pins.
@@ -268,4 +263,122 @@ fn probe_refuses_what_the_sanitiser_refuses() {
     assert!(e.details["reason"].as_str().unwrap().contains("script"));
     assert!(e.details["path"].is_string());
     assert!(e.fix.is_some());
+}
+
+/// `n` paint servers or masks, each holding `d` nested `<g>` around a reference to the one
+/// before (6D Task 14 review B1): small files whose conversion recursed past the stack.
+fn chain(kind: &str, n: usize, d: usize) -> String {
+    let (open, close) = ("<g>".repeat(d), "</g>".repeat(d));
+    let mut s = String::from("<defs>");
+    for i in 0..=n {
+        let inner = if i == 0 {
+            r#"<rect width="1" height="1" fill="white"/>"#.to_string()
+        } else {
+            match kind {
+                "pattern" => format!(r#"<rect width="2" height="2" fill="url(#p{})"/>"#, i - 1),
+                "mask" => format!(
+                    r#"<rect width="2" height="2" fill="white" mask="url(#p{})"/>"#,
+                    i - 1
+                ),
+                _ => format!(r##"<use href="#p{}"/>"##, i - 1),
+            }
+        };
+        let el = match kind {
+            "pattern" => {
+                format!(r#"<pattern id="p{i}" width="2" height="2">{open}{inner}{close}</pattern>"#)
+            }
+            "mask" => format!(r#"<mask id="p{i}">{open}{inner}{close}</mask>"#),
+            _ => format!(r#"<g id="p{i}">{open}{inner}{close}</g>"#),
+        };
+        s.push_str(&el);
+    }
+    s.push_str("</defs>");
+    s.push_str(&match kind {
+        "pattern" => format!(r#"<rect width="64" height="32" fill="url(#p{n})"/>"#),
+        "mask" => format!(r#"<rect width="64" height="32" mask="url(#p{n})"/>"#),
+        _ => format!(r##"<use href="#p{n}"/>"##),
+    });
+    svg(&s)
+}
+
+#[test]
+fn reference_nesting_is_bounded() {
+    // Each of these overflowed a 2 MiB (and the reviewer's 8 MiB) stack in usvg before the
+    // bound; on this test's 2 MiB thread they are refused, not converted.
+    for (kind, n, d) in [
+        ("pattern", 130, 60),
+        ("pattern", 100, 100),
+        ("pattern", 700, 0),
+        ("mask", 130, 60),
+        ("mask", 700, 0),
+        ("use", 700, 0),
+        ("use", 60, 200),
+    ] {
+        let r = unsafe_reason(&chain(kind, n, d));
+        assert!(r.contains("nest deeper than 320"), "{kind} {n}×{d}: {r}");
+    }
+    // Modest chains pass: 20 patterns 5 deep, 50 masks, a 250-deep group.
+    sanitise(&chain("pattern", 20, 5)).unwrap();
+    sanitise(&chain("mask", 50, 0)).unwrap();
+    sanitise(&chain("use", 10, 20)).unwrap();
+    // Style-sheet references count too: each distinct target lengthens the path.
+    let mut css = String::from("<style>");
+    let mut defs = String::from("<defs>");
+    for i in 0..=120 {
+        css.push_str(&format!(".c{i} {{ fill: url(#p{i}) }}"));
+        let inner = if i == 0 {
+            String::new()
+        } else {
+            format!(r#"<rect class="c{}" width="2" height="2"/>"#, i - 1)
+        };
+        defs.push_str(&format!(
+            r#"<pattern id="p{i}" width="2" height="2">{inner}</pattern>"#
+        ));
+    }
+    let text = svg(&format!(
+        "{css}</style>{defs}</defs><rect class=\"c120\" width=\"64\" height=\"32\"/>"
+    ));
+    assert!(unsafe_reason(&text).contains("nest deeper"));
+}
+
+#[test]
+fn url_references_match_in_any_case() {
+    // An upper-case `URL(` cycle is a cycle.
+    let r = unsafe_reason(&svg(
+        r##"<defs><pattern id="a" width="2" height="2"><rect width="1" height="1" fill="URL(#b)"/></pattern><pattern id="b" width="2" height="2"><rect width="1" height="1" fill="Url(#a)"/></pattern></defs><rect width="4" height="4" fill="url(#a)"/>"##,
+    ));
+    assert!(r.contains("cycle"), "{r}");
+}
+
+/// The families are the ones usvg asks for (6D Task 14 review S2): after `<use>`, inheritance,
+/// style sheets and `inherit`.
+#[test]
+fn fonts_are_what_usvg_resolves() {
+    let fonts = |body: &str| sanitise(&svg(body)).unwrap().fonts;
+    // A `<use>` clone inherits the family where it is used.
+    assert_eq!(
+        fonts(
+            r##"<defs><text id="t">hi</text></defs><g font-family="Evil Font"><use href="#t"/></g>"##
+        ),
+        ["Evil Font"]
+    );
+    // A sheet naming a family for shapes does not hide default-family text.
+    assert_eq!(
+        fonts(
+            r#"<style>rect { font-family: Pinned }</style><rect width="1" height="1"/><text>hi</text>"#
+        ),
+        ["serif"]
+    );
+    // A sheet rule that does apply to the text is its family.
+    assert_eq!(
+        fonts(r#"<style>.t { font-family: 'Sheet Face', serif }</style><text class="t">hi</text>"#),
+        ["Sheet Face"]
+    );
+    // `inherit` takes the parent's family.
+    assert_eq!(
+        fonts(r#"<g font-family="Parent"><text font-family="inherit">hi</text></g>"#),
+        ["Parent"]
+    );
+    // Text in `<defs>` that nothing uses is not drawn, so names nothing.
+    assert!(fonts(r#"<defs><text id="t" font-family="Unused">hi</text></defs>"#).is_empty());
 }

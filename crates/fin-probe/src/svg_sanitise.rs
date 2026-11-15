@@ -9,28 +9,28 @@
 //!    is neither a local `#id` nor (on `<image>` and `<feImage>`) a `data:` PNG, JPEG or WebP of
 //!    at most [`MAX_IMAGE_BYTES`], any `url(…)` that is not local, `@import` and the
 //!    `xml-stylesheet` instruction (external CSS), and references (`<use>`, `url(#…)`, `href`)
-//!    that cycle or expand the document past [`NODES_LIMIT`] (a "billion laughs" without
-//!    entities).
-//! 2. **A `usvg` conversion** with a resolver that refuses every external reference again and
+//!    that cycle, expand the document past [`NODES_LIMIT`] (a "billion laughs" without
+//!    entities) or nest past [`MAX_NESTING`] (usvg converts and resvg renders recursively).
+//! 2. **A `usvg` conversion**, on a thread of [`CONVERT_STACK`], with a resolver that refuses every external reference again and
 //!    takes `data:` images only when their bytes are a PNG, JPEG or WebP of at most
 //!    [`MAX_IMAGE_PIXELS`] (6D Decision 12's limit). What usvg cannot convert, or what is not
 //!    an SVG with a size in px, is `SVG_INVALID {reason}`.
 //!
-//! The answer is the root's size and the font families the text uses (`svgFonts`): the probe
-//! reports them and `asset.probe` with a project refuses an SVG whose families are not all
+//! The answer is the root's size and the font families usvg asks for when it lays the text out
+//! (`svgFonts`, recorded by its font resolver, which selects nothing): the probe reports them and `asset.probe` with a project refuses an SVG whose families are not all
 //! pinned (`FONT_UNPINNED`); the worker draws text with pinned faces only.
 //!
-//! usvg is built here without its `text` feature (fin-node never shapes); in `fin-workers`
-//! feature unification turns `text` on (for `fin-graphics`), and the conversion then lays text
-//! out against an empty font database. Neither changes what is refused.
+//! usvg is built with its `text` feature (no system fonts: the database is empty) so the
+//! families come from its own resolution, after `<use>`, inheritance, style sheets and
+//! `inherit`; text in `fin-node` is never shaped, since no face is ever selected.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
 
 use fin_core::CoreError;
 use fin_media::Size;
 use serde_json::json;
-use svgtypes::{FontFamily, FontShorthand, parse_font_families};
 
 /// Element, text and attribute nodes a parse takes at most, and the most elements references
 /// may expand the document to.
@@ -46,14 +46,17 @@ pub const MAX_IMAGE_PIXELS: u64 = 64_000_000;
 pub const DEFAULT_FAMILY: &str = "serif";
 
 const GENERIC: [&str; 5] = ["serif", "sans-serif", "monospace", "cursive", "fantasy"];
-const TEXT_ELEMENTS: [&str; 3] = ["text", "tspan", "textPath"];
+/// The stack of the thread usvg converts on: recursion within [`MAX_NESTING`] needs under
+/// 2 MiB in a debug build (measured, 6D Task 14 review B1), but the calling thread's stack is
+/// not ours to know (1 MiB on a Windows main thread), so the conversion never runs on it.
+pub const CONVERT_STACK: usize = 16 * 1024 * 1024;
 
 /// What a sanitised SVG is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SvgFacts {
     /// The root's size in px (as the probe's `image`).
     pub size: Size,
-    /// The font families its text names, sorted, as written (see [`text_families`]); empty
+    /// The font families its text names, sorted, as written (as usvg resolved them: [`sanitise`]); empty
     /// when it has no text.
     pub fonts: Vec<String>,
 }
@@ -116,10 +119,10 @@ pub fn sanitise(text: &str) -> Result<SvgFacts, CoreError> {
         crate::svg::root_size(doc.root_element()).map_err(|why| invalid_svg(&why))?;
     prepass(&doc).map_err(|why| unsafe_svg(&why))?;
     expansion(&doc).map_err(|why| unsafe_svg(&why))?;
-    convert(&doc)?;
+    let fonts = convert(&doc)?;
     Ok(SvgFacts {
         size: Size::new(width, height),
-        fonts: text_families(&doc),
+        fonts,
     })
 }
 
@@ -227,31 +230,52 @@ fn check_href(element: &str, href: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The local `#id`s a node references: `href`s and `url(#…)`s in its attributes.
+/// The `#id`s of every `url(#…)` in `value`, `url(` in any case.
+fn local_urls(value: &str) -> Vec<&str> {
+    let lower = value.to_ascii_lowercase();
+    let mut out = Vec::new();
+    let mut at = 0;
+    while let Some(i) = lower[at..].find("url(") {
+        let start = at + i + 4;
+        let end = lower[start..].find(')').map_or(lower.len(), |j| start + j);
+        let t = value[start..end].trim().trim_matches(['"', '\'']).trim();
+        if let Some(id) = t.strip_prefix('#') {
+            out.push(id);
+        }
+        at = end;
+    }
+    out
+}
+
+/// The local `#id`s a node references: `href`s and `url(#…)`s in its attributes (its `style`
+/// included).
 fn references<'a>(node: roxmltree::Node<'a, '_>) -> impl Iterator<Item = &'a str> {
-    node.attributes().flat_map(|a| {
+    let link = node.tag_name().name() == "a";
+    node.attributes().flat_map(move |a| {
         let v = a.value();
-        let href = (a.name() == "href")
+        // An `<a>`'s link is navigation, which nothing draws.
+        let href = (a.name() == "href" && !link)
             .then(|| v.trim().strip_prefix('#'))
             .flatten();
-        let mut urls = Vec::new();
-        let mut rest = v;
-        while let Some(i) = rest.find("url(") {
-            let tail = &rest[i + 4..];
-            let end = tail.find(')').unwrap_or(tail.len());
-            let t = tail[..end].trim().trim_matches(['"', '\'']).trim();
-            if let Some(id) = t.strip_prefix('#') {
-                urls.push(id);
-            }
-            rest = &tail[end..];
-        }
-        href.into_iter().chain(urls)
+        href.into_iter().chain(local_urls(v))
     })
 }
 
-/// Refuses references that cycle or expand the document past [`NODES_LIMIT`] elements: an
-/// element counts once, plus its children, plus (each time it is referenced) what it
-/// references. Iterative, so no input can exhaust the stack.
+/// The deepest weighted path through elements and references usvg's recursive conversion and
+/// resvg's render may take: an element counts 1, a reference [`REFERENCE_COST`]. Measured in a
+/// debug build on a 2 MiB stack (6D Task 14 review B1): plain nesting overflows past ~640
+/// elements and each pattern, mask or `<use>` hop costs about 3.5 elements more, so the
+/// bound keeps a 2× margin there (and more in release, and on the 16 MiB conversion thread).
+pub const MAX_NESTING: u64 = 320;
+/// What one reference hop counts towards [`MAX_NESTING`].
+pub const REFERENCE_COST: u64 = 4;
+
+/// Refuses references that cycle, expand the document past [`NODES_LIMIT`] elements (an
+/// element counts once, plus its children, plus what it references each time it is
+/// referenced), or nest deeper than [`MAX_NESTING`] (the longest weighted path through
+/// children and references; a `<style>` sheet's `url(#…)` targets are not tied to elements
+/// here, so each distinct one is assumed to lengthen the longest path by itself).
+/// Iterative, so no input can exhaust the stack.
 fn expansion(doc: &roxmltree::Document) -> Result<(), String> {
     let n = doc.descendants().count() + 1;
     let mut ids: HashMap<&str, roxmltree::Node> = HashMap::new();
@@ -260,29 +284,37 @@ fn expansion(doc: &roxmltree::Document) -> Result<(), String> {
             ids.entry(id).or_insert(e);
         }
     }
-    let edges = |node: roxmltree::Node<'_, '_>| -> Vec<usize> {
-        let children = node.children().filter(roxmltree::Node::is_element);
-        let refs = references(node).filter_map(|id| ids.get(id).copied());
-        children.chain(refs).map(|c| c.id().get_usize()).collect()
+    let edges = |node: roxmltree::Node<'_, '_>| -> Vec<(usize, bool)> {
+        let children = node
+            .children()
+            .filter(roxmltree::Node::is_element)
+            .map(|c| (c.id().get_usize(), false));
+        let refs = references(node)
+            .filter_map(|id| ids.get(id))
+            .map(|t| (t.id().get_usize(), true));
+        children.chain(refs).collect()
     };
     let index: HashMap<usize, roxmltree::Node> =
         doc.descendants().map(|n| (n.id().get_usize(), n)).collect();
     let limit = u64::from(NODES_LIMIT);
-    let (mut mark, mut cost) = (vec![0u8; n], vec![0u64; n]);
+    let (mut mark, mut cost, mut depth) = (vec![0u8; n], vec![0u64; n], vec![0u64; n]);
     let root = doc.root_element().id().get_usize();
     let mut stack = vec![(root, false)];
     while let Some((i, exit)) = stack.pop() {
         let node = index[&i];
         if exit {
-            let total = edges(node)
-                .iter()
-                .fold(1u64, |t, &e| t.saturating_add(cost[e]));
+            let (mut total, mut deepest) = (1u64, 1u64);
+            for (e, is_ref) in edges(node) {
+                total = total.saturating_add(cost[e]);
+                let hop = if is_ref { REFERENCE_COST } else { 1 };
+                deepest = deepest.max(depth[e].saturating_add(hop));
+            }
             if total > limit {
                 return Err(format!(
                     "the SVG expands to more than {NODES_LIMIT} elements through references"
                 ));
             }
-            (cost[i], mark[i]) = (total, 2);
+            (cost[i], depth[i], mark[i]) = (total, deepest, 2);
             continue;
         }
         if mark[i] != 0 {
@@ -290,7 +322,7 @@ fn expansion(doc: &roxmltree::Document) -> Result<(), String> {
         }
         mark[i] = 1;
         stack.push((i, true));
-        for e in edges(node) {
+        for (e, _) in edges(node) {
             match mark[e] {
                 1 => return Err("references form a cycle".into()),
                 2 => {}
@@ -298,27 +330,101 @@ fn expansion(doc: &roxmltree::Document) -> Result<(), String> {
             }
         }
     }
+    // A style sheet's `url(#…)` may apply anywhere: a path may hop to each distinct target it
+    // names once (a second visit would be a cycle, which usvg breaks), and go on as deep as
+    // that target goes.
+    let mut sheet_refs: Vec<usize> = doc
+        .descendants()
+        .filter(|n| n.is_element() && n.tag_name().name() == "style")
+        .flat_map(|n| n.children().filter_map(|c| c.text()))
+        .flat_map(local_urls)
+        .filter_map(|id| ids.get(id).map(|t| t.id().get_usize()))
+        .collect();
+    sheet_refs.sort_unstable();
+    sheet_refs.dedup();
+    let worst = sheet_refs.iter().fold(depth[root], |w, &t| {
+        w.saturating_add(REFERENCE_COST).saturating_add(depth[t])
+    });
+    if worst > MAX_NESTING {
+        return Err(format!(
+            "elements and references nest deeper than {MAX_NESTING} (an element counts 1, a \
+             reference {REFERENCE_COST})"
+        ));
+    }
     Ok(())
 }
 
-/// The usvg conversion, refusing every external reference and every embedded image that is
-/// not a PNG, JPEG or WebP within the limits.
-fn convert(doc: &roxmltree::Document) -> Result<(), CoreError> {
-    let refused: Arc<Mutex<Option<String>>> = Arc::default();
-    let opts = usvg::Options {
-        font_family: DEFAULT_FAMILY.into(),
-        image_href_resolver: refusing_resolver(refused.clone()),
-        ..usvg::Options::default()
+/// `f` on a thread of [`CONVERT_STACK`]: `None` when it panicked (or no thread could start).
+pub fn on_convert_stack<T: Send>(f: impl FnOnce() -> T + Send) -> Option<T> {
+    thread::scope(|s| {
+        thread::Builder::new()
+            .name("svg-convert".into())
+            .stack_size(CONVERT_STACK)
+            .spawn_scoped(s, f)
+            .ok()?
+            .join()
+            .ok()
+    })
+}
+
+/// The families of one text span as usvg resolved them (after `<use>`, inheritance, style
+/// sheets and `inherit`): its named families, or (none named) its generic ones.
+fn span_families(font: &usvg::Font) -> Vec<String> {
+    let name = |f: &usvg::FontFamily| match f {
+        usvg::FontFamily::Named(s) => s.trim().to_string(),
+        generic => generic.to_string(),
     };
-    let converted = usvg::Tree::from_xmltree(doc, &opts);
-    if let Some(why) = refused
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .take()
-    {
-        return Err(unsafe_svg(&why));
-    }
-    converted.map(drop).map_err(|e| invalid_svg(&e.to_string()))
+    let all: Vec<String> = font
+        .families()
+        .iter()
+        .map(name)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let named: Vec<String> = all
+        .iter()
+        .filter(|f| !is_generic_family(f))
+        .cloned()
+        .collect();
+    if named.is_empty() { all } else { named }
+}
+
+/// The usvg conversion, on its own stack, refusing every external reference and every embedded
+/// image that is not a PNG, JPEG or WebP within the limits. Answers the font families usvg asks
+/// for: its font resolver records each span's families and selects nothing (no fonts are loaded
+/// here), so the list is exactly what text that is drawn uses.
+fn convert(doc: &roxmltree::Document) -> Result<Vec<String>, CoreError> {
+    on_convert_stack(|| {
+        let refused: Arc<Mutex<Option<String>>> = Arc::default();
+        let asked: Arc<Mutex<BTreeSet<String>>> = Arc::default();
+        let record = asked.clone();
+        let opts = usvg::Options {
+            font_family: DEFAULT_FAMILY.into(),
+            image_href_resolver: refusing_resolver(refused.clone()),
+            font_resolver: usvg::FontResolver {
+                select_font: Box::new(move |font, _| {
+                    record
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .extend(span_families(font));
+                    None
+                }),
+                select_fallback: Box::new(|_, _, _| None),
+            },
+            ..usvg::Options::default()
+        };
+        let converted = usvg::Tree::from_xmltree(doc, &opts);
+        if let Some(why) = refused
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
+            return Err(unsafe_svg(&why));
+        }
+        converted.map_err(|e| invalid_svg(&e.to_string()))?;
+        let fonts = std::mem::take(&mut *asked.lock().unwrap_or_else(PoisonError::into_inner));
+        Ok(fonts.into_iter().collect())
+    })
+    .unwrap_or_else(|| Err(invalid_svg("the SVG could not be converted (usvg failed)")))
 }
 
 /// What an embedded image's bytes are, when they are a PNG, JPEG or WebP within the limits;
@@ -378,90 +484,4 @@ fn refusing_resolver(refused: Arc<Mutex<Option<String>>>) -> usvg::ImageHrefReso
             None
         }),
     }
-}
-
-/// The families of a `font-family` value or a `font` shorthand: its named ones, or (none
-/// named) its generic ones.
-fn families_of(value: &str, shorthand: bool) -> Vec<String> {
-    let list = if shorthand {
-        FontShorthand::from_str(value)
-            .map(|f| f.font_family)
-            .unwrap_or("")
-    } else {
-        value
-    };
-    let parsed = parse_font_families(list).unwrap_or_default();
-    let name = |f: &FontFamily| match f {
-        FontFamily::Named(s) => s.trim().to_string(),
-        generic => generic.to_string(),
-    };
-    let named: Vec<String> = parsed
-        .iter()
-        .filter(|f| matches!(f, FontFamily::Named(s) if !is_generic_family(s.trim())))
-        .map(name)
-        .filter(|s| !s.is_empty())
-        .collect();
-    if named.is_empty() {
-        parsed.iter().map(name).filter(|s| !s.is_empty()).collect()
-    } else {
-        named
-    }
-}
-
-/// The families an element names itself: its `style`'s `font-family` (or `font`), else its
-/// `font-family` attribute.
-fn own_families(e: roxmltree::Node) -> Option<Vec<String>> {
-    let mut found = None;
-    if let Some(style) = e.attribute("style") {
-        for d in simplecss::DeclarationTokenizer::from(style) {
-            match d.name {
-                "font-family" => found = Some(families_of(d.value, false)),
-                "font" => found = Some(families_of(d.value, true)),
-                _ => {}
-            }
-        }
-    }
-    found.or_else(|| e.attribute("font-family").map(|v| families_of(v, false)))
-}
-
-/// The font families an SVG's text uses (6D Decision 13), a superset of what usvg asks for:
-/// for each text element, the nearest family list on it or an ancestor (its named families,
-/// or its generic ones when none is named), plus every family a `<style>` sheet declares. A
-/// text element with no family of its own, in a document whose sheets declare none, has
-/// [`DEFAULT_FAMILY`]. No text: nothing.
-fn text_families(doc: &roxmltree::Document) -> Vec<String> {
-    let texts: Vec<_> = doc
-        .descendants()
-        .filter(|n| n.is_element() && TEXT_ELEMENTS.contains(&n.tag_name().name()))
-        .collect();
-    if texts.is_empty() {
-        return Vec::new();
-    }
-    let mut out = BTreeSet::new();
-    for sheet in doc
-        .descendants()
-        .filter(|n| n.is_element() && n.tag_name().name() == "style")
-    {
-        let css: String = sheet.children().filter_map(|c| c.text()).collect();
-        for rule in simplecss::StyleSheet::parse(&css).rules {
-            for d in rule.declarations {
-                match d.name {
-                    "font-family" => out.extend(families_of(d.value, false)),
-                    "font" => out.extend(families_of(d.value, true)),
-                    _ => {}
-                }
-            }
-        }
-    }
-    let sheets_name_families = !out.is_empty();
-    for t in texts {
-        match t.ancestors().find_map(own_families) {
-            Some(families) => out.extend(families),
-            None if !sheets_name_families => {
-                out.insert(DEFAULT_FAMILY.to_string());
-            }
-            None => {}
-        }
-    }
-    out.into_iter().collect()
 }
