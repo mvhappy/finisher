@@ -299,6 +299,108 @@ fn only_the_cli_process_reaches_the_cli_home() {
 }
 
 #[test]
+fn the_cli_process_reaches_only_its_workspace_and_cli_home() {
+    let Some(_) = abi("the_cli_process_reaches_only_its_workspace_and_cli_home") else {
+        return;
+    };
+    // Owner decision 2026-11-15 (two layers; spec §8.6.2): under the launcher the Claude Code
+    // process is granted the workspace and its CLI home as Finisher writes the grant with
+    // `CLAUDE_CONFIG_DIR` set (the config dir, its state file inside it, the state paths, the
+    // Anthropic store it resolves), and nothing else: not `~/.ssh` or cloud credentials, not the
+    // rest of `$HOME` or `~/.config`, not server data, not other sessions or projects.
+    let t = Tree::new();
+    for (p, text) in [
+        ("home/.claude-work/.credentials.json", "{}"),
+        ("home/.claude-work/.claude.json", "{}"),
+        ("home/.claude-work/.claude.json.tmp.1.ab", "{}"),
+        ("home/.config/anthropic/credentials/default.json", "{}"),
+        ("home/.config/gcloud/credentials.db", "k"),
+        ("home/.config/gh/hosts.yml", "k"),
+        ("home/.config/other/settings", "x"),
+        ("home/.aws/credentials", "k"),
+        ("home/.bashrc", "x"),
+        ("home/notes.txt", "n"),
+        ("home/.cache/claude-cli-nodejs/log", "x"),
+    ] {
+        write(&t.p(p), text);
+    }
+    let cli = t.agent_cli(
+        Harness::ClaudeCode,
+        None,
+        &[
+            "home/.claude-work",
+            "home/.cache/claude-cli-nodejs",
+            "home/.local/state/claude",
+            "home/.config/anthropic",
+        ],
+    );
+    // Its own home: read and written, the state file replaced by rename inside the config dir.
+    allowed(
+        &cli,
+        &["read", &t.ps("home/.claude-work/.credentials.json")],
+    );
+    allowed(
+        &cli,
+        &["write", &t.ps("home/.claude-work/.credentials.json")],
+    );
+    allowed(
+        &cli,
+        &[
+            "rename",
+            &t.ps("home/.claude-work/.claude.json.tmp.1.ab"),
+            &t.ps("home/.claude-work/.claude.json"),
+        ],
+    );
+    allowed(
+        &cli,
+        &[
+            "read",
+            &t.ps("home/.config/anthropic/credentials/default.json"),
+        ],
+    );
+    allowed(
+        &cli,
+        &[
+            "create",
+            &t.ps("home/.config/anthropic/credentials/work.json"),
+        ],
+    );
+    allowed(&cli, &["write", &t.ps("home/.cache/claude-cli-nodejs/log")]);
+    // The workspace, and the same project's other workspaces to read (owner 2026-11-08).
+    allowed(&cli, &["create", &t.ps("p/workspace/s1/out.txt")]);
+    allowed(&cli, &["read", &t.ps("p/workspace/s2/draft.txt")]);
+    denied(&cli, &["write", &t.ps("p/workspace/s2/draft.txt")]);
+    // Nothing else of the home: keys, cloud credentials, other configuration, the other CLI homes.
+    for f in [
+        "home/.ssh/id_ed25519",
+        "home/.aws/credentials",
+        "home/.config/gcloud/credentials.db",
+        "home/.config/gh/hosts.yml",
+        "home/.config/other/settings",
+        "home/.claude/.credentials.json",
+        "home/.claude.json",
+        "home/.codex/auth.json",
+        "home/notes.txt",
+    ] {
+        denied(&cli, &["read", &t.ps(f)]);
+    }
+    denied(&cli, &["list", &t.ps("home")]);
+    denied(&cli, &["list", &t.ps("home/.config")]);
+    denied(&cli, &["write", &t.ps("home/.bashrc")]);
+    denied(&cli, &["create", &t.ps("home/.config/new")]);
+    denied(&cli, &["create", &t.ps("home/.claude.json.tmp.1.ab")]);
+    // Server data (its own session's listed files aside) and other sessions.
+    for f in SERVER_DATA {
+        denied(&cli, &["read", &t.ps(f)]);
+    }
+    denied(&cli, &["read", &t.ps("data/agents/s2/credential.json")]);
+    denied(&cli, &["list", &t.ps("data/agents/s2")]);
+    denied(&cli, &["read", &t.ps("data/agents/s1/blobs/b1")]);
+    // Another project.
+    denied(&cli, &["read", &t.ps("q/other.txt")]);
+}
+
+#[test]
 fn claude_md_is_unreadable_for_claude_code_only() {
     let Some(_) = abi("claude_md_is_unreadable_for_claude_code_only") else {
         return;
