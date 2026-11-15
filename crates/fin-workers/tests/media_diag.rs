@@ -9,6 +9,7 @@
 mod media_support;
 mod support;
 
+use fin_core::events::payloads::AdapterPinSource;
 use fin_core::events::{decode_payload, kind};
 use fin_jobs::HostMsg;
 use fin_media::jobs::{LegacyMediaCapabilities as MediaCapabilities, LookResult};
@@ -50,8 +51,8 @@ fn decodes(run: &Run) {
         support::Ev::Diag(k, v) => Some((k, v)),
         _ => None,
     }) {
-        // `media.capabilities` is `kv` 2 (6B-1 Task 19); `render.stats` is 1.
-        let kv = if k == "media.capabilities" { 2 } else { 1 };
+        // `media.capabilities` is `kv` 3 (6D); `render.stats` is 1.
+        let kv = if k == "media.capabilities" { 3 } else { 1 };
         let spec = kind(k, kv).unwrap_or_else(|| panic!("{k} is not a v{kv} kind"));
         decode_payload(spec, v).unwrap_or_else(|e| panic!("{k}: {e}: {v}"));
     }
@@ -189,6 +190,22 @@ fn capabilities_name_the_gpu_by_numbers_only() {
     assert_eq!(event["gpu"]["deviceId"], gpu.device);
     assert_eq!(event["gpu"]["software"], gpu.software);
     assert_eq!(event["gpu"]["backend"], gpu.backend.as_str());
+    assert_eq!(event["gpu"]["adaptersSeen"], gpu.adapters_seen);
+    // The capability probe pins what it found (the best of up to three enumerations), which
+    // `finisherd` passes on as `FIN_GPU_ADAPTER`; `software` ignores pins.
+    let software = std::env::var("FIN_GPU").as_deref() == Ok("software");
+    let pinned_by_env =
+        std::env::var("FIN_GPU_ADAPTER").is_ok_and(|v| !v.is_empty() && v != "none");
+    let want = match (software, pinned_by_env) {
+        (true, _) => (false, AdapterPinSource::None),
+        (false, true) => (true, AdapterPinSource::Env),
+        // A CPU adapter (lavapipe under `auto` on a host without a GPU) is never pinned.
+        (false, false) if gpu.software => (false, AdapterPinSource::None),
+        (false, false) => (true, AdapterPinSource::Probe),
+    };
+    assert_eq!((gpu.pinned, gpu.pin_source), want, "{gpu:?}");
+    assert_eq!(event["gpu"]["pinned"], gpu.pinned);
+    assert_eq!(event["gpu"]["pinSource"], json!(gpu.pin_source));
     assert_eq!(event["copyPath"], "copy");
     assert_eq!(event["sandbox"], "none");
     assert_eq!(event["renderVersion"], answer.worker.render_version);

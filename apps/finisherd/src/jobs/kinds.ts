@@ -279,6 +279,15 @@ export interface KindRegistry {
    * for `Program::Path` plugin processes too. Throws for an unknown family.
    */
   program(family: string, job: JobView, mode: SpawnMode, key?: string): ProgramSpec;
+  /**
+   * Sets a variable of `family`'s processes that `finisherd` decides (6D: the media family's
+   * `FIN_GPU_ADAPTER`, from the first capability answer): one of the family's `env` names, so of
+   * `FAMILY_ENV`. Spawns after this get it; the parent's own value, when set, wins. Throws for
+   * an unknown family or another name.
+   */
+  setFamilyEnv(family: string, name: string, value: string): void;
+  /** The variables `setFamilyEnv` set for `family`. */
+  familyEnv(family: string): Readonly<Record<string, string>>;
 }
 
 /** A job's project: its `project`, else its params' `projectId` (`media.look`): what a confined warm key and its read roots name. */
@@ -326,9 +335,11 @@ export const MAX_PLUGIN_WARM_SLOTS = 16;
  * `FIN_GPU` (the adapter) and the Vulkan loader's ICD variables (`VK_ICD_FILENAMES`, and the newer
  * loaders' `VK_DRIVER_FILES` and `VK_ADD_DRIVER_FILES`: its driver, set by whoever started
  * `finisherd`, never by a client; 6B-1 Task 14). Under the worker profile the manifests they name
- * and their libraries are granted read-only (`fin_sandbox::linux::gpu::devices`).
+ * and their libraries are granted read-only (`fin_sandbox::linux::gpu::devices`). `FIN_GPU_ADAPTER`
+ * (6D) pins the adapter by identity: the operator's when set, else `finisherd`'s own from its first
+ * capability answer (`KindRegistry.setFamilyEnv`).
  */
-export const FAMILY_ENV: ReadonlySet<string> = new Set(["FIN_GPU", "VK_ICD_FILENAMES", "VK_DRIVER_FILES", "VK_ADD_DRIVER_FILES"]);
+export const FAMILY_ENV: ReadonlySet<string> = new Set(["FIN_GPU", "FIN_GPU_ADAPTER", "VK_ICD_FILENAMES", "VK_DRIVER_FILES", "VK_ADD_DRIVER_FILES"]);
 
 const KNOWN_SCOPES: ReadonlySet<string> = new Set(SCOPES);
 const FAMILY = /^[a-z][a-z0-9]{0,31}$/;
@@ -412,6 +423,7 @@ export function makeKindRegistry(): KindRegistry {
   const families = new Map<string, FamilySpec>();
   const kinds = new Map<string, KindSpec>();
   const helpers = new Map<string, HelperProgram>();
+  const setEnv = new Map<string, Record<string, string>>();
   return {
     registerFamily(f) {
       if (!FAMILY.test(f.family)) refuse(`family name ${JSON.stringify(f.family)} must match ${FAMILY}`);
@@ -466,6 +478,12 @@ export function makeKindRegistry(): KindRegistry {
       const f = families.get(name) ?? refuse(`unknown family ${name}`);
       return programFor(typeof f.program === "function" ? f.program(job, key) : f.program, mode);
     },
+    setFamilyEnv(name, variable, value) {
+      const f = families.get(name) ?? refuse(`unknown family ${name}`);
+      if (!(f.env ?? []).includes(variable)) refuse(`family ${name}: env ${variable} is not one of ${(f.env ?? []).join(", ")}`);
+      setEnv.set(name, { ...setEnv.get(name), [variable]: value });
+    },
+    familyEnv: (name) => setEnv.get(name) ?? {},
   };
 }
 

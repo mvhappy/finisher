@@ -419,9 +419,9 @@ export class WarmPools {
       await removeJobDir(w.dir);
       await mkdirSafe(e.d.root, `${basename(w.dir)}/tmp`);
       await mkdirSafe(e.d.root, `${basename(w.dir)}/${VISIT_DIR}`);
-      // The engine began closing meanwhile: no process (L1).
-      if (e.closing || e.crashed || w.gone) return this.#drop(w);
-      const req = spawnRequest(w);
+      // The engine began closing (L1), or the worker was retired (`retireWarm`), meanwhile: no process.
+      if (e.closing || e.crashed || w.gone || w.state === "retiring") return this.#drop(w);
+      const req = spawnRequest(w, e.kinds.familyEnv(w.family.family));
       w.proc = await e.d.host.spawn(w.group, req, (ev) => this.#onEvent(w, ev));
     } catch (err) {
       this.#gone(w, { reason: "spawnFailed", what: toFinError(err).message, stderrTail: "", lifetimeMs: 0 });

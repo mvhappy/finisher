@@ -1,5 +1,5 @@
 //! The media engine's diagnostics (sub-project 6 spec §15, 6A plan Task 14, 6B-1 plan Task 19):
-//! the optional `media` object of `job.done` (`kv` 2), `media.capabilities` (`kv` 2) and
+//! the optional `media` object of `job.done` (`kv` 2), `media.capabilities` (`kv` 3) and
 //! `render.stats`.
 //!
 //! Every field is `meta`: numbers, booleans, closed enums, or a [`Name`] from the tables in
@@ -101,18 +101,30 @@ impl AdapterType {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum AdapterPick {
-    /// `FIN_GPU=auto` and one adapter qualified.
+    /// `FIN_GPU=auto` and one GPU (or, without one, one CPU adapter) qualified.
     OnlyOne,
-    /// `FIN_GPU=auto`: won on the backend order (D3D12 before Vulkan on Windows).
-    PreferredBackend,
-    /// `FIN_GPU=auto`: won on the device type (discrete, integrated, virtual, other, CPU).
+    /// `FIN_GPU=auto`: won on the device type (discrete, integrated, virtual, other).
     PreferredType,
-    /// `FIN_GPU=auto`: equal on backend and type, won on PCI vendor, device id, backend, name.
+    /// `FIN_GPU=auto`: equal on type, won on PCI vendor id, device id, backend, then name.
     TieBreak,
     /// `FIN_GPU=software`: a CPU adapter (lavapipe, WARP).
     Software,
     /// `FIN_GPU` named a backend.
     Forced,
+    /// `FIN_GPU_ADAPTER` named it (`<backend>:<vendor>:<device>`, hex ids).
+    Pinned,
+}
+
+/// Where the adapter's identity came from (6D): `none` when the worker chose by [`AdapterPick`]
+/// alone, `env` when `FIN_GPU_ADAPTER` named it (set by `finisherd` from the first capability
+/// answer, or by whoever started it), `probe` when the capability probe chose it as the best
+/// of up to three enumerations (the identity `finisherd` then pins).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum AdapterPinSource {
+    None,
+    Env,
+    Probe,
 }
 
 /// A stage of a render, for [`RenderStats`].
@@ -398,14 +410,14 @@ pub struct GpuEntry {
     pub driver_major: Option<u32>,
     /// A CPU adapter (lavapipe, WARP).
     pub software: bool,
-    /// The adapters the compositor enumerated (absent before 6D).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "u32")]
-    pub adapters_seen: Option<u32>,
-    /// Why this adapter was chosen (absent before 6D).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "AdapterPick")]
-    pub pick: Option<AdapterPick>,
+    /// The adapters the compositor enumerated: the backend sets it read until one had a GPU,
+    /// or the pinned adapter's backend at the last attempt.
+    pub adapters_seen: u32,
+    /// Why this adapter was chosen.
+    pub pick: AdapterPick,
+    /// Whether the adapter was opened by its identity (its `pinSource` is not `none`).
+    pub pinned: bool,
+    pub pin_source: AdapterPinSource,
 }
 approx_struct!(GpuEntry {
     backend,
@@ -415,13 +427,16 @@ approx_struct!(GpuEntry {
     driver_major,
     software,
     adapters_seen,
-    pick
+    pick,
+    pinned,
+    pin_source
 });
 
-/// `media.capabilities` (`kv` 2, 6B-1 plan Decision 19): once per server run, what the media
+/// `media.capabilities` (`kv` 3, 6B-1 plan Decision 19; 6D): once per server run, what the media
 /// worker can decode and encode per codec, profile and bit depth (with the guidance codes of
 /// every gap), its audio rows, the encoders that passed their test clip with their session
-/// limits and adapters, the GPU it draws on and the sandbox it runs in. `kv` 1 (6A) is gone, as
+/// limits and adapters, the GPU it draws on (with how it was chosen and whether it was pinned)
+/// and the sandbox it runs in. `kv` 1 (6A) and 2 (6B-1, no choice or pin) are gone, as
 /// `job.done` 1 went: no upcaster.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -468,7 +483,8 @@ approx_struct!(RenderStats {
 });
 
 approx_fixed!(10 =>
-    ResolutionBucket, CopyPath, Sandbox, SupportClass, AdapterType, AdapterPick, RenderPhase,
+    ResolutionBucket, CopyPath, Sandbox, SupportClass, AdapterType, AdapterPick, AdapterPinSource,
+    RenderPhase,
     BackendClass,
     CodecDirection, GapCode, GuidanceBatch,
 );

@@ -334,6 +334,8 @@ pub fn gpu_entry(a: &GpuAdapter) -> GpuEntry {
         software: a.software,
         adapters_seen: a.adapters_seen,
         pick: a.pick,
+        pinned: a.pinned,
+        pin_source: a.pin_source,
     }
 }
 

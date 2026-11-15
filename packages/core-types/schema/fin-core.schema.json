@@ -180,22 +180,17 @@
       "oneOf": [
         {
           "const": "onlyOne",
-          "description": "`FIN_GPU=auto` and one adapter qualified.",
-          "type": "string"
-        },
-        {
-          "const": "preferredBackend",
-          "description": "`FIN_GPU=auto`: won on the backend order (D3D12 before Vulkan on Windows).",
+          "description": "`FIN_GPU=auto` and one GPU (or, without one, one CPU adapter) qualified.",
           "type": "string"
         },
         {
           "const": "preferredType",
-          "description": "`FIN_GPU=auto`: won on the device type (discrete, integrated, virtual, other, CPU).",
+          "description": "`FIN_GPU=auto`: won on the device type (discrete, integrated, virtual, other).",
           "type": "string"
         },
         {
           "const": "tieBreak",
-          "description": "`FIN_GPU=auto`: equal on backend and type, won on PCI vendor, device id, backend, name.",
+          "description": "`FIN_GPU=auto`: equal on type, won on PCI vendor id, device id, backend, then name.",
           "type": "string"
         },
         {
@@ -207,8 +202,22 @@
           "const": "forced",
           "description": "`FIN_GPU` named a backend.",
           "type": "string"
+        },
+        {
+          "const": "pinned",
+          "description": "`FIN_GPU_ADAPTER` named it (`<backend>:<vendor>:<device>`, hex ids).",
+          "type": "string"
         }
       ]
+    },
+    "AdapterPinSource": {
+      "description": "Where the adapter's identity came from (6D): `none` when the worker chose by [`AdapterPick`]\nalone, `env` when `FIN_GPU_ADAPTER` named it (set by `finisherd` from the first capability\nanswer, or by whoever started it), `probe` when the capability probe chose it as the best\nof up to three enumerations (the identity `finisherd` then pins).",
+      "enum": [
+        "none",
+        "env",
+        "probe"
+      ],
+      "type": "string"
     },
     "AdapterType": {
       "description": "A GPU adapter's type (`wgpu::DeviceType`).",
@@ -5263,7 +5272,7 @@
               "type": "string"
             },
             "kv": {
-              "const": 2,
+              "const": 3,
               "type": "integer"
             },
             "payload": {
@@ -6390,7 +6399,7 @@
       "description": "The GPU adapter frames were composited on (numeric ids, spec §21 decision 7).",
       "properties": {
         "adaptersSeen": {
-          "description": "The adapters the compositor enumerated (absent from results before 6D).",
+          "description": "The adapters the compositor enumerated (the backend sets read until one had a GPU, or\nthe pinned backend's).",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -6422,6 +6431,13 @@
         "pick": {
           "$ref": "#/$defs/AdapterPick"
         },
+        "pinSource": {
+          "$ref": "#/$defs/AdapterPinSource"
+        },
+        "pinned": {
+          "description": "Opened by identity: `FIN_GPU_ADAPTER` (`pinSource: env`) or the capability probe\n(`probe`).",
+          "type": "boolean"
+        },
         "software": {
           "description": "A CPU adapter (lavapipe, WARP).",
           "type": "boolean"
@@ -6438,7 +6454,11 @@
         "name",
         "vendor",
         "device",
-        "software"
+        "software",
+        "adaptersSeen",
+        "pick",
+        "pinned",
+        "pinSource"
       ],
       "type": "object"
     },
@@ -6449,7 +6469,7 @@
           "$ref": "#/$defs/AdapterType"
         },
         "adaptersSeen": {
-          "description": "The adapters the compositor enumerated (absent before 6D).",
+          "description": "The adapters the compositor enumerated: the backend sets it read until one had a GPU,\nor the pinned adapter's backend at the last attempt.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -6475,7 +6495,14 @@
               "$ref": "#/$defs/AdapterPick"
             }
           ],
-          "description": "Why this adapter was chosen (absent before 6D)."
+          "description": "Why this adapter was chosen."
+        },
+        "pinSource": {
+          "$ref": "#/$defs/AdapterPinSource"
+        },
+        "pinned": {
+          "description": "Whether the adapter was opened by its identity (its `pinSource` is not `none`).",
+          "type": "boolean"
         },
         "software": {
           "description": "A CPU adapter (lavapipe, WARP).",
@@ -6493,7 +6520,11 @@
         "adapterType",
         "vendorId",
         "deviceId",
-        "software"
+        "software",
+        "adaptersSeen",
+        "pick",
+        "pinned",
+        "pinSource"
       ],
       "type": "object"
     },
@@ -12056,7 +12087,7 @@
       "type": "object"
     },
     "MediaCapabilitiesEvent": {
-      "description": "`media.capabilities` (`kv` 2, 6B-1 plan Decision 19): once per server run, what the media\nworker can decode and encode per codec, profile and bit depth (with the guidance codes of\nevery gap), its audio rows, the encoders that passed their test clip with their session\nlimits and adapters, the GPU it draws on and the sandbox it runs in. `kv` 1 (6A) is gone, as\n`job.done` 1 went: no upcaster.",
+      "description": "`media.capabilities` (`kv` 3, 6B-1 plan Decision 19; 6D): once per server run, what the media\nworker can decode and encode per codec, profile and bit depth (with the guidance codes of\nevery gap), its audio rows, the encoders that passed their test clip with their session\nlimits and adapters, the GPU it draws on (with how it was chosen and whether it was pinned)\nand the sandbox it runs in. `kv` 1 (6A) and 2 (6B-1, no choice or pin) are gone, as\n`job.done` 1 went: no upcaster.",
       "properties": {
         "audio": {
           "items": {

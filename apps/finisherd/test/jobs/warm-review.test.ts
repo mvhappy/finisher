@@ -324,6 +324,21 @@ describe("Low", () => {
     expect(t.engine.workers().warm).toMatchObject([{ state: "ready", served: 1 }]);
   });
 
+  // 6D adapter pin: the first capability answer retires the media workers spawned before the
+  // pin. One still making its directory has no process to kill yet: it must never get one (it
+  // would ignore its hello and live on, unused), and its key's job runs on a fresh worker.
+  test("a_worker_retired_before_its_process_spawns_never_gets_one", async () => {
+    const fake = workers();
+    const t = await testEngine({ jobHost: fake.factory });
+    const job = await t.submit("test.warm", { value: 1 });
+    expect(fake.spawns).toHaveLength(0); // its start is still making the worker's directory
+    expect(t.engine.retireWarm("test", () => true)).toBe(1);
+    expect(await t.wait(job.id)).toMatchObject({ state: "succeeded" });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(fake.spawns).toHaveLength(1);
+    expect(t.engine.workers().warm).toMatchObject([{ state: "ready", served: 1 }]);
+  });
+
   test("L5_warm_of_a_keyed_family_starts_no_unkeyed_worker", async () => {
     const t = await testEngine();
     await run(t.engine.warm("testplugin"));

@@ -28,10 +28,14 @@ pub mod lut_cube;
 mod mipgen;
 pub mod mips;
 pub mod nv12;
+#[cfg(not(target_os = "wasi"))]
+pub mod open;
 mod output;
 #[cfg(not(target_os = "wasi"))]
 mod pick;
 mod picture;
+#[cfg(not(target_os = "wasi"))]
+mod pin;
 #[cfg(not(target_os = "wasi"))]
 mod pipelines;
 pub mod placement;
@@ -58,7 +62,9 @@ pub use digest::shader_digest;
 #[cfg(not(target_os = "wasi"))]
 pub use gpu::{Compositor, Stage};
 #[cfg(not(target_os = "wasi"))]
-pub use pick::{AdapterFacts, Pick, pick};
+pub use pick::{AdapterFacts, Pick, pick, pick_pinned};
+#[cfg(not(target_os = "wasi"))]
+pub use pin::{AdapterPin, GpuRequest, backend_name};
 #[cfg(not(target_os = "wasi"))]
 pub use pool::PoolStats;
 

@@ -44,7 +44,17 @@ export type ActorKind = "user" | "agent" | "plugin" | "system" | "unknown";
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AdapterPick".
  */
-export type AdapterPick = "onlyOne" | "preferredBackend" | "preferredType" | "tieBreak" | "software" | "forced";
+export type AdapterPick = "onlyOne" | "preferredType" | "tieBreak" | "software" | "forced" | "pinned";
+/**
+ * Where the adapter's identity came from (6D): `none` when the worker chose by [`AdapterPick`]
+ * alone, `env` when `FIN_GPU_ADAPTER` named it (set by `finisherd` from the first capability
+ * answer, or by whoever started it), `probe` when the capability probe chose it as the best
+ * of up to three enumerations (the identity `finisherd` then pins).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AdapterPinSource".
+ */
+export type AdapterPinSource = "none" | "env" | "probe";
 /**
  * A GPU adapter's type (`wgpu::DeviceType`).
  *
@@ -1827,7 +1837,7 @@ export type EventPayload =
     }
   | {
       kind: "media.capabilities";
-      kv: 2;
+      kv: 3;
       payload: MediaCapabilitiesEvent;
     }
   | {
@@ -4707,10 +4717,11 @@ export interface ReviewVerdict {
   via?: VerdictVia;
 }
 /**
- * `media.capabilities` (`kv` 2, 6B-1 plan Decision 19): once per server run, what the media
+ * `media.capabilities` (`kv` 3, 6B-1 plan Decision 19; 6D): once per server run, what the media
  * worker can decode and encode per codec, profile and bit depth (with the guidance codes of
  * every gap), its audio rows, the encoders that passed their test clip with their session
- * limits and adapters, the GPU it draws on and the sandbox it runs in. `kv` 1 (6A) is gone, as
+ * limits and adapters, the GPU it draws on (with how it was chosen and whether it was pinned)
+ * and the sandbox it runs in. `kv` 1 (6A) and 2 (6B-1, no choice or pin) are gone, as
  * `job.done` 1 went: no upcaster.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -4814,9 +4825,10 @@ export interface EncoderEntry {
 export interface GpuEntry {
   adapterType: AdapterType;
   /**
-   * The adapters the compositor enumerated (absent before 6D).
+   * The adapters the compositor enumerated: the backend sets it read until one had a GPU,
+   * or the pinned adapter's backend at the last attempt.
    */
-  adaptersSeen?: number;
+  adaptersSeen: number;
   backend: Name;
   /**
    * The PCI device id.
@@ -4827,9 +4839,14 @@ export interface GpuEntry {
    */
   driverMajor?: number;
   /**
-   * Why this adapter was chosen (absent before 6D).
+   * Why this adapter was chosen.
    */
-  pick?: AdapterPick;
+  pick: AdapterPick;
+  pinSource: AdapterPinSource;
+  /**
+   * Whether the adapter was opened by its identity (its `pinSource` is not `none`).
+   */
+  pinned: boolean;
   /**
    * A CPU adapter (lavapipe, WARP).
    */
@@ -7194,9 +7211,10 @@ export interface Generation {
  */
 export interface GpuAdapter {
   /**
-   * The adapters the compositor enumerated (absent from results before 6D).
+   * The adapters the compositor enumerated (the backend sets read until one had a GPU, or
+   * the pinned backend's).
    */
-  adaptersSeen?: number;
+  adaptersSeen: number;
   backend: string;
   device: number;
   deviceType: string;
@@ -7212,7 +7230,13 @@ export interface GpuAdapter {
    */
   driverMajor?: number;
   name: string;
-  pick?: AdapterPick;
+  pick: AdapterPick;
+  pinSource: AdapterPinSource;
+  /**
+   * Opened by identity: `FIN_GPU_ADAPTER` (`pinSource: env`) or the capability probe
+   * (`probe`).
+   */
+  pinned: boolean;
   /**
    * A CPU adapter (lavapipe, WARP).
    */

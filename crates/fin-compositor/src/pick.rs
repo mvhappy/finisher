@@ -1,12 +1,12 @@
-//! The adapter choice (spec §5.2), as a pure function of what wgpu enumerated. wgpu's own
-//! `request_adapter(HighPerformance)` sorts by device type only, keeping the enumeration order
-//! among equals, and that order is the driver's: a machine with two GPUs could draw on either
-//! from one process to the next, and two GPUs differ in the last bit. [`pick`] orders every
-//! adapter by a total key instead, so the same machine always draws on the same adapter.
+//! The adapter choice within one enumeration of one backend set (spec §5.2), as a pure function
+//! of what wgpu listed. [`crate::open`] decides which sets are enumerated and in what order
+//! (one at a time, the first with a GPU wins), and the pin; this orders the adapters of the set
+//! it settled on by a total key, so equals never fall back on the driver's enumeration order.
 
 use fin_core::events::payloads::AdapterPick;
 
 use crate::device::AdapterChoice;
+use crate::pin::AdapterPin;
 
 /// What the choice reads of an adapter (`wgpu::AdapterInfo`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +18,13 @@ pub struct AdapterFacts {
     /// The PCI device id.
     pub device: u32,
     pub name: String,
+}
+
+impl AdapterFacts {
+    /// A CPU adapter (lavapipe, WARP).
+    pub fn is_cpu(&self) -> bool {
+        self.device_type == wgpu::DeviceType::Cpu
+    }
 }
 
 impl From<&wgpu::AdapterInfo> for AdapterFacts {
@@ -40,7 +47,7 @@ pub struct Pick {
 }
 
 /// Discrete first, then integrated, virtual, an unknown type and last a CPU adapter.
-fn type_rank(t: wgpu::DeviceType) -> u8 {
+pub(crate) fn type_rank(t: wgpu::DeviceType) -> u8 {
     match t {
         wgpu::DeviceType::DiscreteGpu => 0,
         wgpu::DeviceType::IntegratedGpu => 1,
@@ -50,47 +57,41 @@ fn type_rank(t: wgpu::DeviceType) -> u8 {
     }
 }
 
-/// The adapter `choice` draws on among `adapters` (`None`: no adapter qualifies, which is
-/// `GPU_UNAVAILABLE`).
-pub fn pick(adapters: &[AdapterFacts], choice: AdapterChoice) -> Option<Pick> {
-    pick_in(adapters, choice, &choice.backends())
+/// The total order, smallest first: the device type, then PCI vendor id, device id, backend
+/// and name.
+pub(crate) type Key<'a> = (u8, u32, u32, u8, &'a str);
+
+pub(crate) fn key(a: &AdapterFacts) -> Key<'_> {
+    (
+        type_rank(a.device_type),
+        a.vendor,
+        a.device,
+        a.backend as u8,
+        a.name.as_str(),
+    )
 }
 
-/// [`pick`] with the backend sets `order` in place of `choice.backends()` (the sets differ by
-/// OS; the tests try each OS's).
+/// The adapter `choice` draws on among `adapters`, one enumeration (`None`: none qualifies).
 ///
-/// The key, smallest first: a GPU before a CPU adapter (a set that only has WARP gives way to
-/// the next set's GPU), the first set of `order` holding the backend, the device type, then
-/// PCI vendor id, device id, backend and name, so equals never fall back on the enumeration
-/// order. `software` keeps only CPU adapters.
-pub fn pick_in(
-    adapters: &[AdapterFacts],
-    choice: AdapterChoice,
-    order: &[wgpu::Backends],
-) -> Option<Pick> {
-    type Key<'a> = (bool, usize, u8, u32, u32, u8, &'a str);
+/// `software` keeps only CPU adapters. Otherwise a list with a GPU keeps only its GPUs (WARP
+/// and lavapipe are the fallback, never a runner-up), and they are ordered by [`key`]. Two
+/// adapters that both report `DiscreteGpu` (a driver can misreport an iGPU) fall to the PCI
+/// vendor id, then the *lower* device id: a documented tie-break, not a guess at which is
+/// faster. `FIN_GPU_ADAPTER` is what settles such a machine (`pick: pinned`).
+pub fn pick(adapters: &[AdapterFacts], choice: AdapterChoice) -> Option<Pick> {
+    let software = choice == AdapterChoice::Software;
+    let any_gpu = adapters.iter().any(|a| !a.is_cpu());
     let mut ranked: Vec<(Key<'_>, usize)> = adapters
         .iter()
         .enumerate()
         .filter(|(_, a)| {
-            choice != AdapterChoice::Software || a.device_type == wgpu::DeviceType::Cpu
+            if software || !any_gpu {
+                a.is_cpu()
+            } else {
+                !a.is_cpu()
+            }
         })
-        .filter_map(|(i, a)| {
-            let set = order
-                .iter()
-                .position(|s| s.contains(wgpu::Backends::from(a.backend)))?;
-            let cpu = a.device_type == wgpu::DeviceType::Cpu;
-            let key = (
-                cpu,
-                set,
-                type_rank(a.device_type),
-                a.vendor,
-                a.device,
-                a.backend as u8,
-                a.name.as_str(),
-            );
-            Some((key, i))
-        })
+        .map(|(i, a)| (key(a), i))
         .collect();
     ranked.sort();
     let (best, index) = *ranked.first()?;
@@ -98,35 +99,48 @@ pub fn pick_in(
         (AdapterChoice::Software, _) => AdapterPick::Software,
         (AdapterChoice::Backend(_), _) => AdapterPick::Forced,
         (AdapterChoice::Auto, None) => AdapterPick::OnlyOne,
-        (AdapterChoice::Auto, Some((next, _))) => {
-            // The first part of the key that differs from the runner-up's.
-            if best.0 != next.0 {
-                AdapterPick::PreferredType
-            } else if best.1 != next.1 {
-                AdapterPick::PreferredBackend
-            } else if best.2 != next.2 {
-                AdapterPick::PreferredType
-            } else {
-                AdapterPick::TieBreak
-            }
-        }
+        (AdapterChoice::Auto, Some((next, _))) if best.0 != next.0 => AdapterPick::PreferredType,
+        (AdapterChoice::Auto, Some(_)) => AdapterPick::TieBreak,
     };
     Some(Pick { index, reason })
 }
 
+/// The adapter `pin` names among `adapters` (`None`: it is not there). Two adapters of one
+/// identity (two identical cards) fall to [`key`].
+pub fn pick_pinned(adapters: &[AdapterFacts], pin: AdapterPin) -> Option<Pick> {
+    let index = adapters
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| pin.matches(a))
+        .min_by(|(_, a), (_, b)| key(a).cmp(&key(b)))?
+        .0;
+    Some(Pick {
+        index,
+        reason: AdapterPick::Pinned,
+    })
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use wgpu::{Backend, Backends, DeviceType};
 
-    const AMD: u32 = 0x1002;
-    const NVIDIA: u32 = 0x10de;
+    pub const AMD: u32 = 0x1002;
+    pub const NVIDIA: u32 = 0x10de;
     /// Mesa's lavapipe reports the Mesa vendor id.
-    const MESA: u32 = 0x10005;
+    pub const MESA: u32 = 0x10005;
     /// WARP's PCI vendor id (Microsoft).
-    const MICROSOFT: u32 = 0x1414;
+    pub const MICROSOFT: u32 = 0x1414;
+    /// The reported machine's RX 9070 XT and Radeon iGPU.
+    pub const RX9070XT: u32 = 0x7550;
+    pub const RADEON_IGPU: u32 = 0x13c0;
 
-    fn facts(backend: Backend, device_type: DeviceType, vendor: u32, device: u32) -> AdapterFacts {
+    pub fn facts(
+        backend: Backend,
+        device_type: DeviceType,
+        vendor: u32,
+        device: u32,
+    ) -> AdapterFacts {
         AdapterFacts {
             backend,
             device_type,
@@ -136,26 +150,19 @@ mod tests {
         }
     }
 
-    /// The reported machine: an RX 9070 XT and an AMD Radeon iGPU, both on D3D12 and Vulkan,
-    /// and WARP.
-    fn dual_amd() -> Vec<AdapterFacts> {
+    /// The reported machine's D3D12 set: the iGPU, the RX 9070 XT and WARP.
+    pub fn dual_amd_dx12() -> Vec<AdapterFacts> {
         vec![
-            facts(Backend::Dx12, DeviceType::IntegratedGpu, AMD, 0x13c0),
-            facts(Backend::Dx12, DeviceType::DiscreteGpu, AMD, 0x7550),
+            facts(Backend::Dx12, DeviceType::IntegratedGpu, AMD, RADEON_IGPU),
+            facts(Backend::Dx12, DeviceType::DiscreteGpu, AMD, RX9070XT),
             facts(Backend::Dx12, DeviceType::Cpu, MICROSOFT, 0x8c),
-            facts(Backend::Vulkan, DeviceType::IntegratedGpu, AMD, 0x13c0),
-            facts(Backend::Vulkan, DeviceType::DiscreteGpu, AMD, 0x7550),
         ]
-    }
-
-    fn windows_auto() -> Vec<Backends> {
-        vec![Backends::DX12, Backends::PRIMARY]
     }
 
     #[test]
     fn discrete_wins_over_integrated_in_either_order() {
-        let integrated = facts(Backend::Vulkan, DeviceType::IntegratedGpu, AMD, 0x13c0);
-        let discrete = facts(Backend::Vulkan, DeviceType::DiscreteGpu, AMD, 0x7550);
+        let integrated = facts(Backend::Vulkan, DeviceType::IntegratedGpu, AMD, RADEON_IGPU);
+        let discrete = facts(Backend::Vulkan, DeviceType::DiscreteGpu, AMD, RX9070XT);
         let forward = [integrated.clone(), discrete.clone()];
         let backward = [discrete, integrated];
         let want = Pick {
@@ -171,15 +178,14 @@ mod tests {
 
     #[test]
     fn the_reported_machine_draws_on_the_discrete_gpu_whatever_the_order() {
-        let mut adapters = dual_amd();
+        let mut adapters = dual_amd_dx12();
         for rotation in 0..adapters.len() {
             adapters.rotate_left(1);
             for list in [adapters.clone(), adapters.iter().rev().cloned().collect()] {
-                let p = pick_in(&list, AdapterChoice::Auto, &windows_auto()).unwrap();
-                let chosen = &list[p.index];
+                let p = pick(&list, AdapterChoice::Auto).unwrap();
                 assert_eq!(
-                    (chosen.backend, chosen.device_type, chosen.device),
-                    (Backend::Dx12, DeviceType::DiscreteGpu, 0x7550),
+                    (list[p.index].device_type, list[p.index].device),
+                    (DeviceType::DiscreteGpu, RX9070XT),
                     "rotation {rotation}: {list:?}"
                 );
                 assert_eq!(p.reason, AdapterPick::PreferredType);
@@ -187,11 +193,41 @@ mod tests {
         }
     }
 
+    /// The failure the reviewer traced (wgpu-hal's D3D12 enumeration drops an adapter whose
+    /// device creation fails): without the RX 9070 XT the set's best is the iGPU, and the
+    /// report says so (over nothing but WARP, which is no runner-up, it is `onlyOne`).
     #[test]
-    fn two_discrete_gpus_tie_break_on_vendor_then_device() {
+    fn a_dropped_discrete_gpu_leaves_the_igpu_and_says_so() {
+        let list: Vec<AdapterFacts> = dual_amd_dx12()
+            .into_iter()
+            .filter(|a| a.device != RX9070XT)
+            .collect();
+        let p = pick(&list, AdapterChoice::Auto).unwrap();
+        assert_eq!(list[p.index].device, RADEON_IGPU);
+        assert_eq!(p.reason, AdapterPick::OnlyOne, "WARP is no runner-up");
+        // The pin refuses instead of drawing on the iGPU.
+        let pin = AdapterPin {
+            backend: Backend::Dx12,
+            vendor: AMD,
+            device: RX9070XT,
+        };
+        assert_eq!(pick_pinned(&list, pin), None);
+        let all = dual_amd_dx12();
+        let p = pick_pinned(&all, pin).unwrap();
+        assert_eq!(
+            (all[p.index].device, p.reason),
+            (RX9070XT, AdapterPick::Pinned)
+        );
+    }
+
+    /// Both report `DiscreteGpu` (a misreported iGPU): PCI vendor id, then the lower device id
+    /// wins, whatever the order. On the reported machine that would be the iGPU (0x13c0 <
+    /// 0x7550), which is why the host pins the probe's choice.
+    #[test]
+    fn two_discrete_gpus_tie_break_on_vendor_then_the_lower_device_id() {
         let a = facts(Backend::Vulkan, DeviceType::DiscreteGpu, NVIDIA, 0x2684);
-        let b = facts(Backend::Vulkan, DeviceType::DiscreteGpu, AMD, 0x7550);
-        let c = facts(Backend::Vulkan, DeviceType::DiscreteGpu, AMD, 0x744c);
+        let b = facts(Backend::Vulkan, DeviceType::DiscreteGpu, AMD, RX9070XT);
+        let c = facts(Backend::Vulkan, DeviceType::DiscreteGpu, AMD, RADEON_IGPU);
         for list in [
             vec![a.clone(), b.clone(), c.clone()],
             vec![c.clone(), a.clone(), b.clone()],
@@ -209,12 +245,8 @@ mod tests {
         gl.name = "a".into();
         let mut vk = c;
         vk.name = "b".into();
-        assert_eq!(
-            pick(&[vk.clone(), gl.clone()], AdapterChoice::Auto)
-                .unwrap()
-                .index,
-            1
-        );
+        let p = pick(&[vk.clone(), gl.clone()], AdapterChoice::Auto).unwrap();
+        assert_eq!(p.index, 1);
         assert_eq!(pick(&[gl, vk], AdapterChoice::Auto).unwrap().index, 0);
     }
 
@@ -230,16 +262,15 @@ mod tests {
             assert_eq!(list[p.index], lavapipe);
             assert_eq!(p.reason, AdapterPick::Software);
         }
-        // WARP on the reported machine.
-        let list = dual_amd();
-        let p = pick_in(&list, AdapterChoice::Software, &[Backends::PRIMARY]).unwrap();
+        let list = dual_amd_dx12();
+        let p = pick(&list, AdapterChoice::Software).unwrap();
         assert_eq!(list[p.index].vendor, MICROSOFT);
         // No CPU adapter: none, though there is a GPU.
         assert_eq!(pick(&[gpu], AdapterChoice::Software), None);
     }
 
     #[test]
-    fn integrated_without_a_discrete_gpu() {
+    fn integrated_without_a_discrete_gpu_and_cpu_only_as_a_fallback() {
         let list = [
             facts(Backend::Vulkan, DeviceType::Cpu, MESA, 0),
             facts(Backend::Vulkan, DeviceType::VirtualGpu, 0x1af4, 0x1050),
@@ -247,8 +278,9 @@ mod tests {
         ];
         let p = pick(&list, AdapterChoice::Auto).unwrap();
         assert_eq!((p.index, p.reason), (2, AdapterPick::PreferredType));
-        // Then virtual, then CPU.
-        assert_eq!(pick(&list[..2], AdapterChoice::Auto).unwrap().index, 1);
+        // A virtual GPU over lavapipe, which is no runner-up.
+        let p = pick(&list[..2], AdapterChoice::Auto).unwrap();
+        assert_eq!((p.index, p.reason), (1, AdapterPick::OnlyOne));
         let p = pick(&list[..1], AdapterChoice::Auto).unwrap();
         assert_eq!((p.index, p.reason), (0, AdapterPick::OnlyOne));
     }
@@ -262,34 +294,5 @@ mod tests {
         ] {
             assert_eq!(pick(&[], choice), None, "{choice:?}");
         }
-    }
-
-    #[test]
-    fn the_backend_order_is_honoured() {
-        let dx12_igpu = facts(Backend::Dx12, DeviceType::IntegratedGpu, AMD, 0x13c0);
-        let vulkan_dgpu = facts(Backend::Vulkan, DeviceType::DiscreteGpu, AMD, 0x7550);
-        let warp = facts(Backend::Dx12, DeviceType::Cpu, MICROSOFT, 0x8c);
-        // `auto` on Windows: a D3D12 GPU before any Vulkan one (FXC, spec §5.2)...
-        let list = [vulkan_dgpu.clone(), dx12_igpu];
-        let p = pick_in(&list, AdapterChoice::Auto, &windows_auto()).unwrap();
-        assert_eq!((p.index, p.reason), (1, AdapterPick::PreferredBackend));
-        // ...but a set with only WARP gives way to the next set's GPU.
-        let list = [warp.clone(), vulkan_dgpu.clone()];
-        let p = pick_in(&list, AdapterChoice::Auto, &windows_auto()).unwrap();
-        assert_eq!((p.index, p.reason), (1, AdapterPick::PreferredType));
-        // WARP alone is still an adapter.
-        let p = pick_in(&[warp], AdapterChoice::Auto, &windows_auto()).unwrap();
-        assert_eq!((p.index, p.reason), (0, AdapterPick::OnlyOne));
-        // A named backend keeps to it, even over a better GPU elsewhere.
-        let lavapipe = facts(Backend::Vulkan, DeviceType::Cpu, MESA, 0);
-        let metal = facts(Backend::Metal, DeviceType::IntegratedGpu, 0x106b, 0);
-        let list = [metal, lavapipe];
-        let p = pick(&list, AdapterChoice::Backend(Backends::VULKAN)).unwrap();
-        assert_eq!((p.index, p.reason), (1, AdapterPick::Forced));
-        // Backends outside every set never qualify.
-        assert_eq!(
-            pick(&list[..1], AdapterChoice::Backend(Backends::DX12)),
-            None
-        );
     }
 }

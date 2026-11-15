@@ -1,5 +1,5 @@
-//! The GPU device (spec §5.2): the adapter `FIN_GPU` picks (deterministically, [`pick`]), the
-//! device and queue, and how wgpu failures become error codes: no adapter →
+//! The GPU device (spec §5.2): the adapter `FIN_GPU` and `FIN_GPU_ADAPTER` pick ([`open`]:
+//! one backend set at a time, a total order within, the pin by identity), the device and queue, and how wgpu failures become error codes: no adapter →
 //! `GPU_UNAVAILABLE`, a lost device → `GPU_DEVICE_LOST`, an allocation failure →
 //! `GPU_OUT_OF_MEMORY`, anything else (a validation or internal error, which is a bug) →
 //! `INTERNAL`.
@@ -7,23 +7,25 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use fin_core::CoreError;
-use fin_core::events::payloads::AdapterPick;
+use fin_core::events::payloads::{AdapterPick, AdapterPinSource};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::pick::{AdapterFacts, pick};
+use crate::open;
+use crate::pick::AdapterFacts;
+use crate::pin::{GpuRequest, backend_name};
 
 /// Which adapter to use: `FIN_GPU=auto|software|<backend>` (`metal`, `dx12`, `vulkan`,
 /// `webgpu`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AdapterChoice {
-    /// The primary backends' best adapter ([`pick`]: discrete first, a stable tie-break), a
-    /// software one if that is all.
+    /// The first backend set's best GPU ([`crate::pick()`]: discrete first, a stable
+    /// tie-break), a software one if no set has a GPU.
     Auto,
     /// A CPU adapter only: lavapipe (Vulkan) on Linux, WARP (D3D12) on Windows. macOS has
     /// none.
     Software,
-    /// The best adapter of these backends ([`pick`]).
+    /// The best adapter of these backends ([`crate::pick()`]).
     Backend(wgpu::Backends),
 }
 
@@ -48,7 +50,8 @@ impl AdapterChoice {
         })
     }
 
-    /// The backend sets in order of preference ([`pick`]: a GPU of an earlier set wins).
+    /// The backend sets in order of preference ([`open::choose`] enumerates them one at a time;
+    /// the first with a GPU wins).
     /// `Auto` on Windows is D3D12 first, Vulkan only without a D3D12 GPU (spec §5.2): of the
     /// primary backends wgpu would otherwise pick Vulkan's high-performance adapter.
     pub fn backends(self) -> Vec<wgpu::Backends> {
@@ -81,10 +84,14 @@ pub struct AdapterSummary {
     pub driver_major: Option<u32>,
     /// A CPU adapter (lavapipe, WARP): slow but correct.
     pub software: bool,
-    /// The adapters enumerated for the choice's backends.
+    /// The adapters enumerated: the backend sets read until one had a GPU, or the pinned
+    /// backend's at the last attempt ([`open`]).
     pub adapters_seen: u32,
-    /// Why this one was chosen ([`pick`]).
+    /// Why this one was chosen ([`crate::pick()`], or the pin).
     pub pick: AdapterPick,
+    /// Opened by identity (`pin_source` is `env` or `probe`).
+    pub pinned: bool,
+    pub pin_source: AdapterPinSource,
     /// The driver's identity: a digest of its name and full version text ([`driver_id`]), so a
     /// driver update shows (the shader cache's key, sp6 §26.7 answer 8) without the text.
     #[serde(default)]
@@ -132,80 +139,75 @@ pub struct Gpu {
     uncaptured: Arc<Mutex<Option<CoreError>>>,
 }
 
-fn unavailable(choice: AdapterChoice, reason: &str, message: String) -> CoreError {
-    CoreError::new("GPU_UNAVAILABLE", message)
-        .with_details(json!({ "choice": format!("{choice:?}"), "reason": reason }))
-        .with_fix("install a GPU driver, or Mesa's lavapipe (Linux) / WARP (Windows) for software rendering")
+/// Every adapter of one backend set, from a new instance (so a retry is a fresh enumeration).
+fn enumerate(set: wgpu::Backends) -> Vec<(AdapterFacts, wgpu::Adapter)> {
+    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+    desc.backends = set;
+    desc.flags = wgpu::InstanceFlags::empty();
+    // FXC (part of Windows) compiles D3D12 shaders; DXC would be a shipped DLL (spec §5.2).
+    desc.backend_options.dx12.shader_compiler = wgpu::Dx12Compiler::Fxc;
+    pollster::block_on(wgpu::Instance::new(desc).enumerate_adapters(set))
+        .into_iter()
+        .map(|a| (AdapterFacts::from(&a.get_info()), a))
+        .collect()
 }
 
 impl Gpu {
-    /// Opens the adapter `choice` names (blocking).
+    /// Opens the adapter `choice` names, without a pin ([`open::choose`]).
     pub fn new(choice: AdapterChoice) -> Result<Gpu, CoreError> {
-        pollster::block_on(Gpu::open(choice))
+        let found = open::choose(choice, &choice.backends(), &mut enumerate)?;
+        Gpu::finish(choice, found)
     }
 
-    /// Every adapter of `choice`'s backends. This is the list `request_adapter` sorts (by device
-    /// type only, the driver's order among equals); [`pick`] orders it by a total key instead.
-    /// `force_fallback_adapter` only filters that list to CPU adapters, so `software` needs no
-    /// flag: lavapipe is a CPU-type Vulkan adapter and WARP a CPU-type D3D12 one in it.
-    async fn adapters(choice: AdapterChoice) -> Vec<wgpu::Adapter> {
-        let backends = choice
-            .backends()
-            .into_iter()
-            .fold(wgpu::Backends::empty(), |all, b| all | b);
-        let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
-        desc.backends = backends;
-        desc.flags = wgpu::InstanceFlags::empty();
-        // FXC (part of Windows) compiles D3D12 shaders; DXC would be a shipped DLL (spec §5.2).
-        desc.backend_options.dx12.shader_compiler = wgpu::Dx12Compiler::Fxc;
-        wgpu::Instance::new(desc).enumerate_adapters(backends).await
-    }
-
-    /// Opens the adapter `choice` names.
-    pub async fn open(choice: AdapterChoice) -> Result<Gpu, CoreError> {
-        let mut adapters = Gpu::adapters(choice).await;
-        let facts: Vec<AdapterFacts> = adapters
-            .iter()
-            .map(|a| AdapterFacts::from(&a.get_info()))
-            .collect();
-        let seen = u32::try_from(facts.len()).unwrap_or(u32::MAX);
-        let Some(chosen) = pick(&facts, choice) else {
-            return Err(if facts.is_empty() || choice != AdapterChoice::Software {
-                unavailable(
-                    choice,
-                    "noAdapter",
-                    format!("no GPU adapter for {choice:?}"),
-                )
-            } else {
-                unavailable(
-                    choice,
-                    "noSoftwareAdapter",
-                    format!("no software adapter among {seen} adapters"),
-                )
-            });
+    /// Opens what `request` asks for: the pinned adapter ([`open::choose_pinned`]), else, when
+    /// `probe`, the best of up to three enumerations ([`open::probe`], the capability probe's),
+    /// else [`Gpu::new`]'s.
+    pub fn open(request: GpuRequest, probe: bool) -> Result<Gpu, CoreError> {
+        let choice = request.choice;
+        let found = match request.pin {
+            Some(pin) => open::choose_pinned(
+                choice,
+                pin,
+                &mut enumerate,
+                &mut std::thread::sleep,
+                &open::PIN_RETRY,
+            )?,
+            None if probe && choice != AdapterChoice::Software => open::probe(
+                choice,
+                &choice.backends(),
+                open::PROBE_ATTEMPTS,
+                &mut enumerate,
+            )?,
+            None => open::choose(choice, &choice.backends(), &mut enumerate)?,
         };
-        let adapter = adapters.swap_remove(chosen.index);
-        drop(adapters);
+        Gpu::finish(choice, found)
+    }
+
+    /// `FIN_GPU` and `FIN_GPU_ADAPTER`'s adapter ([`Gpu::open`]).
+    pub fn from_env(probe: bool) -> Result<Gpu, CoreError> {
+        Gpu::open(GpuRequest::from_env()?, probe)
+    }
+
+    fn finish(choice: AdapterChoice, found: open::Found<wgpu::Adapter>) -> Result<Gpu, CoreError> {
+        let adapter = found.adapter;
         let info = adapter.get_info();
         let software = info.device_type == wgpu::DeviceType::Cpu;
         let limits = wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits());
-        let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor {
-                label: Some("fin-compositor"),
-                required_features: wgpu::Features::empty(),
-                required_limits: limits,
-                experimental_features: wgpu::ExperimentalFeatures::disabled(),
-                memory_hints: wgpu::MemoryHints::MemoryUsage,
-                trace: wgpu::Trace::Off,
-            })
-            .await
-            .map_err(|e| {
-                unavailable(
-                    choice,
-                    "noDevice",
-                    format!("the adapter gave no device: {e}"),
-                )
-            })?;
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("fin-compositor"),
+            required_features: wgpu::Features::empty(),
+            required_limits: limits,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            memory_hints: wgpu::MemoryHints::MemoryUsage,
+            trace: wgpu::Trace::Off,
+        }))
+        .map_err(|e| {
+            CoreError::new(
+                "GPU_UNAVAILABLE",
+                format!("the adapter gave no device: {e}"),
+            )
+            .with_details(json!({ "choice": format!("{choice:?}"), "reason": "noDevice" }))
+        })?;
         let lost = Arc::new(Mutex::new(None));
         let sink = Arc::clone(&lost);
         device.set_device_lost_callback(move |reason, message| {
@@ -220,15 +222,17 @@ impl Gpu {
                 .get_or_insert(map_error(&e));
         }));
         let summary = AdapterSummary {
-            backend: format!("{:?}", info.backend).to_ascii_lowercase(),
+            backend: backend_name(info.backend),
             device_type: format!("{:?}", info.device_type),
             name: info.name.clone(),
             vendor: info.vendor,
             device: info.device,
             driver_major: driver_major(&info.driver_info),
             software,
-            adapters_seen: seen,
-            pick: chosen.reason,
+            adapters_seen: found.seen,
+            pick: found.pick,
+            pinned: found.source != AdapterPinSource::None,
+            pin_source: found.source,
             driver_id: driver_id(&info.driver, &info.driver_info),
             mesa: is_mesa(&info.driver_info),
         };
