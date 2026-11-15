@@ -10,24 +10,50 @@ test("a bare VTCompressionSessionCreate in fin-workers is one failure", () => {
   const r = gate(fixtureRoot({ "crates/fin-workers/src/media/proxy.rs": "fn f() {\n    unsafe { VTCompressionSessionCreate(a, b) };\n}\n" }));
   assert.equal(r.code, 1, r.out);
   assert.equal(r.out.trim().split("\n").filter((l) => l.startsWith("ENCODER_CALL_SITE")).length, 1, r.out);
-  assert.match(r.out, /ENCODER_CALL_SITE crates\/fin-workers\/src\/media\/proxy\.rs:2: VTCompressionSessionCreate/);
+  assert.match(r.out, /ENCODER_CALL_SITE crates\/fin-workers\/src\/media\/proxy\.rs:2: VTCompressionSession outside/);
 });
 
-test("objc2's VTCompressionSession::create is the same primitive; the test fixture encoder may use it", () => {
-  const bad = fixtureRoot({ "crates/fin-codecs/src/apple/decode.rs": "fn f() {\n    unsafe { VTCompressionSession::create(None, w, h) };\n}\n" });
-  const r = gate(bad);
-  assert.equal(r.code, 1, r.out);
-  assert.match(r.out, /ENCODER_CALL_SITE crates\/fin-codecs\/src\/apple\/decode\.rs:2: VTCompressionSessionCreate/);
+test("VTCompressionSession is gated by name in every form, allowed only in apple/sys/compress.rs", () => {
+  const forms = {
+    objc2: "fn f() {\n    unsafe { VTCompressionSession::create(None, w, h) };\n}\n",
+    aliased: "use objc2_video_toolbox::{\n    VTCompressionSession as S,\n};\nfn f() { S::create(None, w, h); }\n",
+    qualified: "fn f() {\n    <VTCompressionSession>::create(None, w, h);\n}\n",
+    split: "fn f() {\n    VTCompressionSession\n        ::create(None, w, h);\n}\n",
+    ffi: "extern \"C\" {\n    fn VTCompressionSessionCreate(w: i32) -> i32;\n}\n",
+  };
+  const line = { objc2: 2, aliased: 2, qualified: 2, split: 2, ffi: 2 };
+  for (const [name, src] of Object.entries(forms)) {
+    for (const path of ["crates/fin-codecs/src/apple/decode.rs", "crates/fin-codecs/src/apple/encode.rs", "crates/fin-codecs/tests/apple_encode.rs"]) {
+      const r = gate(fixtureRoot({ [path]: src }));
+      assert.equal(r.code, 1, `${name} in ${path}: ${r.out}`);
+      assert.match(r.out, new RegExp(`ENCODER_CALL_SITE ${path.replaceAll("/", "\\/").replaceAll(".", "\\.")}:${line[name]}: VTCompressionSession outside`), `${name} in ${path}`);
+    }
+    const ok = gate(fixtureRoot({ "crates/fin-codecs/src/apple/sys/compress.rs": src }));
+    assert.equal(ok.code, 0, `${name}: ${ok.out}`);
+  }
+});
+
+test("the compression session wrapper is called only from apple/encode.rs", () => {
   const ok = fixtureRoot({
-    "crates/fin-codecs/src/apple/encode.rs": "fn f() { VTCompressionSession::create(None, w, h); }\n",
-    "crates/fin-codecs/tests/apple_support/mod.rs": "fn f() { VTCompressionSession::create(None, w, h); }\n",
+    "crates/fin-codecs/src/apple/sys/compress.rs": "pub(crate) struct VtCompressor;\nimpl VtCompressor { pub(crate) fn new() -> VtCompressor { VtCompressor } }\n",
+    "crates/fin-codecs/src/apple/sys.rs": "pub(crate) use compress::{VtCompressor, Encoded};\n",
+    "crates/fin-codecs/src/apple/encode.rs": "use super::sys::VtCompressor;\nfn f() { let c = VtCompressor::new(); }\n",
   });
   assert.equal(gate(ok).code, 0, gate(ok).out);
+  for (const [path, src] of [
+    ["crates/fin-codecs/src/apple/decode.rs", "fn f() {\n    let c = super::sys::VtCompressor::new();\n}\n"],
+    ["crates/fin-codecs/src/apple/mod.rs", "use sys::{\n    VtCompressor as C,\n};\nfn f() { C::new(); }\n"],
+    ["crates/fin-codecs/src/probe/apple.rs", "fn f() {\n    <crate::apple::sys::VtCompressor>::new();\n}\n"],
+  ]) {
+    const r = gate(fixtureRoot({ [path]: src }));
+    assert.equal(r.code, 1, `${path}: ${r.out}`);
+    assert.match(r.out, /:2: the compression session wrapper \(use open_encoder\) outside/, path);
+  }
 });
 
 test("each encoder primitive is allowed only in its backend's file", () => {
   const ok = fixtureRoot({
-    "crates/fin-codecs/src/apple/encode.rs": "fn f() { VTCompressionSessionCreate(a); }\n",
+    "crates/fin-codecs/src/apple/sys/compress.rs": "fn f() { VTCompressionSessionCreate(a); }\n",
     "crates/fin-codecs/src/mf/encode.rs": "const C: GUID = CLSID_MSH264EncoderMFT; const K: GUID = MFT_CATEGORY_VIDEO_ENCODER;\n",
     "crates/fin-codecs/src/mf/codecapi.rs": "fn g() { api.SetValue(&CODECAPI_AVEncMPVGOPSize, &v); }\n",
     "crates/fin-codecs/src/av1/svt_ffi.rs": "use fin_svt_sys::Encoder;\n",

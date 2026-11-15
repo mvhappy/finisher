@@ -1,22 +1,19 @@
 //! VideoToolbox decode (plan 6B-1 Task 4, spec §13.2–13.5): frame ids and seeks on H.264, HEVC
 //! Main/Main10 and AV1; AV1 bit-exact with dav1d (T3); HDR tone-mapped by the OS and tagged;
 //! typed errors on corrupt input; cancel between packets; a lost session rebuilt once; Dolby
-//! Vision profile 5 refused. H.264, HEVC and ProRes fixtures come from this machine's
-//! VideoToolbox encoder (`apple_support`), AV1 from SVT-AV1; VP9 and camera ProRes from
+//! Vision profile 5 refused. H.264 and HEVC fixtures come from this machine's VideoToolbox
+//! encoder (`fixture::pattern_clip` through `open_encoder` and `EncodePurpose::TestFixture`,
+//! Task 5), AV1 from SVT-AV1; VP9 and ProRes (no encoder of ours makes them) from
 //! `FIN_MEDIA_FIXTURES`. An OS feature this machine lacks skips with a notice;
 //! `FIN_REQUIRE_PLATFORM_CODECS=1` makes that a failure.
 
 #![cfg(target_os = "macos")]
-#![deny(clippy::undocumented_unsafe_blocks)]
-
-mod apple_support;
 
 use std::io::Cursor;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use apple_support::{VtCodec, VtSpec, vt_clip};
 use fin_codecs::apple::{VideoToolboxBackend, av1_decode_available};
 use fin_codecs::fixture::{ClipSpec, pattern_clip};
 use fin_codecs::{
@@ -24,11 +21,11 @@ use fin_codecs::{
 };
 use fin_container::{CodecConfig, Demuxer, Limits, VideoTrack};
 use fin_core::CoreError;
-use fin_media::jobs::ToneMapped;
+use fin_media::jobs::{Profile, ToneMapped};
 use fin_media::testing::read_id_y;
 use fin_media::{
     ColourTags, ContentLight, DolbyVision, HdrInfo, MasteringDisplay, Matrix, PixelFormat,
-    Primaries, Range, Size, Transfer,
+    Primaries, Range, Size, Transfer, VideoCodec,
 };
 
 /// A platform feature this machine lacks: a notice, or a failure on validation hosts.
@@ -60,38 +57,40 @@ fn clip(
     colour: ColourTags,
     hdr: Option<HdrInfo>,
 ) -> Option<Vec<u8>> {
-    let vt = |codec, reorder| {
-        vt_clip(&VtSpec {
-            frames,
-            size,
-            reorder,
-            colour,
-            hdr,
-            ..VtSpec::new(codec)
-        })
+    if kind == Kind::Av1 && !av1_decode_available() {
+        skip(&format!("no VideoToolbox {kind:?} on this machine"));
+        return None;
+    }
+    let (codec, profile) = match kind {
+        Kind::H264 | Kind::H264B => (VideoCodec::H264, None),
+        Kind::Hevc => (VideoCodec::Hevc, None),
+        Kind::Hevc10 => (VideoCodec::Hevc, Some(Profile::Main10)),
+        Kind::Av1 => (VideoCodec::Av1, None),
     };
-    let file = match kind {
-        Kind::H264 => vt(VtCodec::H264, false),
-        Kind::H264B => vt(VtCodec::H264, true),
-        Kind::Hevc => vt(VtCodec::Hevc, false),
-        Kind::Hevc10 => vt(VtCodec::Hevc10, false),
-        Kind::Av1 if !av1_decode_available() => None,
-        Kind::Av1 => Some(
-            pattern_clip(&ClipSpec {
-                frames,
-                size,
-                keyint: 10,
-                colour,
-                hdr,
-                ..ClipSpec::default()
-            })
-            .unwrap(),
-        ),
-    };
+    let file = encoded(&ClipSpec {
+        codec,
+        profile,
+        b_frames: kind == Kind::H264B,
+        frames,
+        size,
+        keyint: 10,
+        colour,
+        hdr,
+        ..ClipSpec::default()
+    });
     if file.is_none() {
         skip(&format!("no VideoToolbox {kind:?} on this machine"));
     }
     file
+}
+
+/// A pattern clip, or `None` when this machine has no encoder for it (`CODEC_UNAVAILABLE`).
+fn encoded(spec: &ClipSpec) -> Option<Vec<u8>> {
+    match pattern_clip(spec) {
+        Ok(f) => Some(f),
+        Err(e) if e.code == "CODEC_UNAVAILABLE" => None,
+        Err(e) => panic!("{e:?}"),
+    }
 }
 
 fn sdr(kind: Kind, frames: u32) -> Option<Vec<u8>> {
@@ -431,33 +430,48 @@ fn corrupt_input_is_typed() {
         let mut buf = Vec::new();
         d.read_sample(t.track, 0, &mut buf).unwrap();
         let mut dec = open_decoder(&DecoderConfig::new(&t), &ProbeResult::platform()).unwrap();
-        let mut errors = 0;
         let flipped: Vec<u8> = buf
             .iter()
             .enumerate()
             .map(|(i, &b)| if i % 7 == 3 { !b } else { b })
             .collect();
-        let cases: Vec<Vec<u8>> = vec![
-            buf[..3].to_vec(),
-            buf[..buf.len() / 2].to_vec(),
-            flipped,
-            Vec::new(),
+        // Every non-empty case reaches VideoToolbox (only an empty packet is refused before it).
+        let cases: Vec<(&str, Vec<u8>)> = vec![
+            ("3 bytes", buf[..3].to_vec()),
+            ("half", buf[..buf.len() / 2].to_vec()),
+            ("bit-flipped", flipped),
+            ("empty", Vec::new()),
         ];
-        for (n, data) in cases.iter().enumerate() {
+        let mut from_vt = 0;
+        for (n, (name, data)) in cases.iter().enumerate() {
             dec.flush().unwrap();
+            let mut frames = 0;
             let r = dec
                 .send(data, n as i64)
                 .and_then(|_| dec.finish())
                 .and_then(|_| {
-                    while dec.receive()?.is_some() {}
+                    while dec.receive()?.is_some() {
+                        frames += 1;
+                    }
                     Ok(())
                 });
-            if let Err(e) = r {
-                assert_typed(&e);
-                errors += 1;
+            eprintln!("{kind:?} {name}: {r:?}, {frames} frame(s)");
+            match r {
+                Err(e) => {
+                    assert_typed(&e);
+                    from_vt += usize::from(!data.is_empty());
+                }
+                // Concealed: VideoToolbox gave a picture for it.
+                Ok(()) => assert!(
+                    frames >= 1 && !data.is_empty(),
+                    "{kind:?} {name}: neither an error nor a frame"
+                ),
             }
         }
-        assert!(errors >= 1, "{kind:?}: no corrupt packet was reported");
+        assert!(
+            from_vt >= 1,
+            "{kind:?}: no truncated or bit-flipped packet was reported by VideoToolbox"
+        );
         // The decoder still decodes the stream after the errors.
         dec.flush().unwrap();
         dec.send(&buf, 0).unwrap();
@@ -489,6 +503,38 @@ fn corrupt_input_is_typed() {
             ("MEDIA_CORRUPT", &"videotoolbox".into())
         );
     }
+}
+
+/// A corrupt sample read through `FrameReader` keeps VideoToolbox's status in the error's
+/// details, beside the reader's `backend` and presented `frame`.
+#[test]
+fn reader_keeps_the_os_status() {
+    let Some(file) = sdr(Kind::H264, 12) else {
+        return;
+    };
+    let (_, t) = track(&file);
+    let s = t.sample(0).unwrap();
+    let (at, size) = (s.offset as usize, s.size as usize);
+    let mut seen = 0;
+    // The first NAL unit's length past the sample's end, then the payload zeroed.
+    for zero_payload in [false, true] {
+        let mut bad = file.clone();
+        if zero_payload {
+            bad[at + 4..at + size].fill(0);
+        } else {
+            bad[at..at + 4].copy_from_slice(&u32::MAX.to_be_bytes());
+        }
+        let mut r = platform_reader(bad);
+        let e = match r.frame(0) {
+            Ok(_) => continue,
+            Err(e) => e,
+        };
+        eprintln!("reader: {e:?}");
+        assert_typed(&e);
+        assert_eq!(e.details["frame"], 0);
+        seen += 1;
+    }
+    assert!(seen >= 1, "no corruption reached the reader as an error");
 }
 
 /// A job checks its cancel flag between packets: no VideoToolbox call holds it for long, and the
@@ -538,10 +584,10 @@ fn cancel_within_2s() {
 /// the last keyframe; a second loss is `DECODE_FAILED`.
 #[test]
 fn session_invalidation_rebuilds_once() {
-    let Some(file) = vt_clip(&VtSpec {
-        frames: 30,
+    let Some(file) = encoded(&ClipSpec {
+        codec: VideoCodec::H264,
         keyint: 10,
-        ..VtSpec::new(VtCodec::H264)
+        ..ClipSpec::default()
     }) else {
         return skip("no VideoToolbox H.264 encoder");
     };
@@ -575,28 +621,10 @@ fn session_invalidation_rebuilds_once() {
     );
 }
 
-/// ProRes 422 from this machine's VideoToolbox encoder: a 10-bit source, decoded at 10 bits
-/// (P010, spec §10.1).
-#[test]
-fn prores_from_the_vt_encoder() {
-    let Some(file) = vt_clip(&VtSpec {
-        frames: 10,
-        ..VtSpec::new(VtCodec::ProRes)
-    }) else {
-        return skip("no VideoToolbox ProRes encoder");
-    };
-    let mut r = platform_reader(file);
-    assert_eq!(r.backend().0, "videotoolbox");
-    for i in 0..10 {
-        let f = r.frame(i).unwrap();
-        assert_eq!((f.format, f.size), (PixelFormat::P010, Size::new(320, 180)));
-        assert_eq!(id(f), Some(i as u32), "frame {i}");
-    }
-}
-
-/// Real VP9 and ProRes clips (no encoder here makes VP9; camera ProRes has 4:2:2 and 4444):
+/// Real VP9 and ProRes clips (no encoder of ours makes either: VideoToolbox's ProRes encoder is
+/// not a backend, so ProRes 422 and 4444 come from the fixture cache only):
 /// `<FIN_MEDIA_FIXTURES>/video/vp9.webm`, `prores-422.mov`, `prores-4444.mov`, each decoded
-/// to its last frame by VideoToolbox.
+/// to its last frame by VideoToolbox, ProRes at 10 bits (P010, spec §10.1).
 #[test]
 fn vp9_and_prores_from_fixture_cache() {
     let Some(dir) = std::env::var_os("FIN_MEDIA_FIXTURES") else {
@@ -619,6 +647,13 @@ fn vp9_and_prores_from_fixture_cache() {
                 matches!(f.format, PixelFormat::Nv12 | PixelFormat::P010),
                 "{name}"
             );
+            if name.starts_with("prores") {
+                assert_eq!(
+                    f.format,
+                    PixelFormat::P010,
+                    "{name}: ProRes is read at 10 bits"
+                );
+            }
         }
     }
 }

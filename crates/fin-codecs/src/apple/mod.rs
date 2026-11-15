@@ -1,16 +1,19 @@
 //! VideoToolbox (macOS; plan 6B-1 Tasks 4–5, spec §6.1–6.2, §10.1): decoding H.264, HEVC
 //! Main/Main10, AV1 (where the machine decodes it in hardware: M3 and later), VP9 (after the
 //! supplemental decoder's registration) and ProRes, to NV12 or P010, HDR tone-mapped to SDR by
-//! the OS. Class `os`. `unsafe` lives only in `sys` (`sys.rs`, `sys/decompress.rs`).
+//! the OS; encoding H.264 High for proxies and HEVC Main/Main10 for test fixtures only (the
+//! policy decides, Task 5). Class `os`. `unsafe` lives only in `sys` (`sys.rs`, `sys/`).
 //!
-//! - `sys`: the OS calls behind safe functions;
+//! - `sys`: the OS calls behind safe functions (`sys/decompress.rs`, `sys/compress.rs`);
 //! - `format`: format descriptions from the track's records, pixel formats, the colour a frame
 //!   is read with (container tags, then the stream's VUI or AV1 sequence header), HDR;
 //! - `session`: a session's life (made again on a seek, rebuilt when lost) and its typed errors;
 //! - `decode`: the decoder (presentation-order queue, replay after a rebuild);
+//! - `encode`: the encoder (`VideoToolboxEncoderBackend`, reached only through `open_encoder`);
 //! - `transfer`: planes copied out, HDR through `VTPixelTransferSession`.
 
 mod decode;
+mod encode;
 mod format;
 mod session;
 #[allow(unsafe_code)]
@@ -25,6 +28,8 @@ use fin_media::{Chroma, VideoCodec};
 use crate::config::{DecoderConfig, StreamDesc};
 use crate::registry::{DecoderBackend, entry};
 use crate::traits::VideoDecoder;
+
+pub use encode::VideoToolboxEncoderBackend;
 
 /// VideoToolbox as a registry decoder: hardware first, class `os`.
 pub struct VideoToolboxBackend;

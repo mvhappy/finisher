@@ -1,0 +1,642 @@
+//! VideoToolbox encode (plan 6B-1 Task 5, spec §13.2 T5, §13.5): H.264 round trips through
+//! VideoToolbox decode at the T5 bar, GOPs closed and bounded (read back from `stss`),
+//! intra-only on request, HEVC only for test fixtures (the policy refuses it otherwise), class
+//! `os`, typed failures and `ENCODER_HUNG`'s fallback onto VideoToolbox. Measurements are
+//! printed (`--nocapture`). A machine without the encoder skips with a notice;
+//! `FIN_REQUIRE_PLATFORM_CODECS=1` makes that a failure.
+
+#![cfg(target_os = "macos")]
+
+use std::io::Cursor;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use fin_codecs::apple::VideoToolboxEncoderBackend;
+use fin_codecs::fixture::{ClipSpec, encode_all, fixture_config, pattern_clip, timing};
+use fin_codecs::testing::fake::{EncodeBehaviour, FakeEncoderBackend};
+use fin_codecs::{
+    DecoderConfig, EncodedPacket, EncoderBackend, EncoderConfig, EncoderSession, FallbackReason,
+    FrameReader, Gop, ProbeResult, RateControl, RawFrame, open_decoder, open_encoder,
+};
+use fin_container::{CodecConfig, Demuxer, Limits, Mp4Options, Mp4Writer, VideoTrackConfig};
+use fin_core::{CoreError, Rational};
+use fin_media::backend::{EncodePurpose, VendorClass, encoder_allowed};
+use fin_media::jobs::Profile;
+use fin_media::testing::{pattern, read_id_y};
+use fin_media::{ColourTags, PixelFormat, Rotation, Size, VideoCodec};
+
+/// A platform feature this machine lacks: a notice, or a failure on validation hosts.
+fn skip(what: &str) {
+    assert!(
+        std::env::var("FIN_REQUIRE_PLATFORM_CODECS").as_deref() != Ok("1"),
+        "FIN_REQUIRE_PLATFORM_CODECS=1 but {what}"
+    );
+    eprintln!("notice: {what}; skipped");
+}
+
+fn cfg(
+    codec: VideoCodec,
+    size: Size,
+    gop: Gop,
+    rc: RateControl,
+    purpose: EncodePurpose,
+) -> EncoderConfig {
+    EncoderConfig {
+        codec,
+        profile: None,
+        size,
+        rate: Rational::from_int(30),
+        gop,
+        rc,
+        purpose,
+        adapter: None,
+        preset: None,
+        threads: 1,
+        colour: ColourTags::BT709,
+    }
+}
+
+fn gop(every: u32) -> Gop {
+    Gop {
+        key_every_frames: every,
+        closed: true,
+        intra_only: false,
+        b_frames: false,
+    }
+}
+
+/// An open VideoToolbox session for `c`, or `None` (skipped) when this machine has none.
+fn open(c: &EncoderConfig) -> Option<EncoderSession> {
+    match open_encoder(c, &ProbeResult::platform()) {
+        Ok(s) => Some(s),
+        Err(e) if e.code == "CODEC_UNAVAILABLE" => {
+            skip(&format!("no VideoToolbox {:?} encoder here ({e})", c.codec));
+            None
+        }
+        Err(e) => panic!("{e:?}"),
+    }
+}
+
+/// NV12 pattern frames (what the proxy pipeline sends a hardware encoder).
+fn nv12_frames(size: Size, n: u32) -> Vec<RawFrame> {
+    (0..n)
+        .map(|i| {
+            let p = pattern(i, size.width, size.height, 7);
+            let uv = p.u.iter().zip(&p.v).flat_map(|(&u, &v)| [u, v]).collect();
+            RawFrame::nv12(size, p.y, uv)
+        })
+        .collect()
+}
+
+/// Encodes `frames` and returns the packets and the wall time spent encoding.
+fn encode(s: &mut EncoderSession, frames: &[RawFrame]) -> (Vec<EncodedPacket>, Duration) {
+    let t = Instant::now();
+    let packets = encode_all(s, frames.len() as u32, |i| frames[i as usize].clone()).unwrap();
+    (packets, t.elapsed())
+}
+
+/// The packets as a CFR MP4 (in output order, which is presentation order without B-frames).
+fn mux(config: CodecConfig, size: Size, packets: &[EncodedPacket]) -> Vec<u8> {
+    let (timescale, tick) = timing(Rational::from_int(30));
+    let mut w = Mp4Writer::new(Cursor::new(Vec::new()), Mp4Options::default()).unwrap();
+    let track = w
+        .add_video(VideoTrackConfig {
+            config,
+            coded: size,
+            timescale,
+            rotation: Rotation::R0,
+            pixel_aspect: Rational::from_int(1),
+            colour: ColourTags::BT709,
+            hdr: None,
+        })
+        .unwrap();
+    for (k, p) in packets.iter().enumerate() {
+        assert_eq!(
+            p.pts, k as i64,
+            "packets in presentation order, one a frame"
+        );
+        let at = k as i64 * tick as i64;
+        w.write(track, &p.data, at, at, tick, p.keyframe).unwrap();
+    }
+    w.finish().unwrap().into_inner()
+}
+
+fn psnr(a: &[u8], b: &[u8]) -> f64 {
+    let mse = (a.iter().zip(b))
+        .map(|(&x, &y)| (f64::from(x) - f64::from(y)).powi(2))
+        .sum::<f64>()
+        / a.len() as f64;
+    if mse == 0.0 {
+        f64::INFINITY
+    } else {
+        10.0 * (255.0 * 255.0 / mse).log10()
+    }
+}
+
+/// Mean SSIM of two luma planes of `width`, in 8×8 windows stepped by 4 (Wang et al. 2004,
+/// uniform window, `K1` 0.01, `K2` 0.03, `L` 255).
+fn ssim(x: &[u8], y: &[u8], width: usize) -> f64 {
+    let h = x.len() / width;
+    let (c1, c2) = ((0.01f64 * 255.0).powi(2), (0.03f64 * 255.0).powi(2));
+    let (mut total, mut windows) = (0f64, 0u32);
+    for top in (0..=h - 8).step_by(4) {
+        for left in (0..=width - 8).step_by(4) {
+            let (mut sx, mut sy, mut sxx, mut syy, mut sxy) = (0f64, 0f64, 0f64, 0f64, 0f64);
+            for r in top..top + 8 {
+                for c in left..left + 8 {
+                    let (p, q) = (f64::from(x[r * width + c]), f64::from(y[r * width + c]));
+                    sx += p;
+                    sy += q;
+                    sxx += p * p;
+                    syy += q * q;
+                    sxy += p * q;
+                }
+            }
+            let (mx, my) = (sx / 64.0, sy / 64.0);
+            let (vx, vy, cov) = (
+                sxx / 64.0 - mx * mx,
+                syy / 64.0 - my * my,
+                sxy / 64.0 - mx * my,
+            );
+            total += ((2.0 * mx * my + c1) * (2.0 * cov + c2))
+                / ((mx * mx + my * my + c1) * (vx + vy + c2));
+            windows += 1;
+        }
+    }
+    total / f64::from(windows)
+}
+
+fn reader(file: Vec<u8>) -> FrameReader<Cursor<Vec<u8>>> {
+    FrameReader::open(
+        Cursor::new(file),
+        &Limits::default(),
+        &ProbeResult::platform(),
+    )
+    .unwrap()
+}
+
+/// Every sample's sync flag (`stss`) after muxing.
+fn sync_samples(file: &[u8]) -> Vec<bool> {
+    let d = Demuxer::open(Cursor::new(file.to_vec()), &Limits::default()).unwrap();
+    let t = d.video().unwrap();
+    (0..t.sample_count())
+        .map(|n| t.sample(n).unwrap().keyframe)
+        .collect()
+}
+
+/// The H.264 NAL unit types of a sample (4-byte lengths).
+fn nal_types(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at + 4 <= data.len() {
+        let len = u32::from_be_bytes(data[at..at + 4].try_into().unwrap()) as usize;
+        out.push(data[at + 4] & 0x1f);
+        at += 4 + len;
+    }
+    out
+}
+
+/// Encodes the pattern at `size` and `bps`, decodes it with VideoToolbox (Task 4) and checks
+/// T5 (spec §13.2): every frame back with its id, PSNR ≥ 38 dB over Y, U and V, SSIM ≥ 0.97
+/// over Y. Returns (PSNR, SSIM, encode fps).
+fn round_trip(size: Size, bps: u32, frames: u32) -> Option<(f64, f64, f64)> {
+    let c = cfg(
+        VideoCodec::H264,
+        size,
+        gop(15),
+        RateControl::Vbr { bps },
+        EncodePurpose::Proxy,
+    );
+    let mut s = open(&c)?;
+    let input = nv12_frames(size, frames);
+    let (packets, took) = encode(&mut s, &input);
+    assert_eq!(packets.len(), frames as usize, "one packet a frame");
+    let before = s.config().unwrap();
+    let CodecConfig::Avc { avcc } = &before else {
+        panic!("avcC, got {before:?}")
+    };
+    assert_eq!(avcc[1], 100, "H.264 High (profile_idc 100)");
+    let file = mux(before, size, &packets);
+    let mut r = reader(file);
+    assert_eq!(r.backend().0, "videotoolbox");
+    assert_eq!(r.table().len(), frames as usize);
+    let (mut worst_psnr, mut worst_ssim) = (f64::INFINITY, f64::INFINITY);
+    for (i, src) in input.iter().enumerate() {
+        let f = r.frame(i).unwrap();
+        assert_eq!((f.format, f.size), (PixelFormat::Nv12, size));
+        let (w, h) = (size.width as usize, size.height as usize);
+        let y: Vec<u8> = (0..h as u32)
+            .flat_map(|row| f.planes[0].row(row, 1).to_vec())
+            .collect();
+        let uv: Vec<u8> = (0..h.div_ceil(2) as u32)
+            .flat_map(|row| f.planes[1].row(row, 2).to_vec())
+            .collect();
+        assert_eq!(
+            read_id_y(&y, size.width, size.height),
+            Some(i as u32),
+            "frame {i}"
+        );
+        let mut a = y.clone();
+        a.extend_from_slice(&uv);
+        let mut b = src.planes[0].data.clone();
+        b.extend_from_slice(&src.planes[1].data);
+        worst_psnr = worst_psnr.min(psnr(&a, &b));
+        if i % 10 == 0 {
+            worst_ssim = worst_ssim.min(ssim(&y, &src.planes[0].data[..w * h], w));
+        }
+    }
+    let fps = f64::from(frames) / took.as_secs_f64();
+    eprintln!(
+        "H.264 {}×{} at {} Mb/s: worst PSNR {worst_psnr:.2} dB, worst SSIM {worst_ssim:.4}, \
+         encode {fps:.0} fps ({:.1}× real time at 30 fps)",
+        size.width,
+        size.height,
+        bps / 1_000_000,
+        fps / 30.0
+    );
+    assert!(worst_psnr >= 38.0, "PSNR {worst_psnr:.2} dB < 38");
+    assert!(worst_ssim >= 0.97, "SSIM {worst_ssim:.4} < 0.97");
+    Some((worst_psnr, worst_ssim, fps))
+}
+
+#[test]
+fn h264_round_trip_t5() {
+    let Some(_) = round_trip(Size::new(1920, 1080), 8_000_000, 60) else {
+        return;
+    };
+    round_trip(Size::new(960, 540), 2_000_000, 60);
+}
+
+/// The record VideoToolbox's first real sample carries equals the one taken before any frame
+/// (the primer): `config()` is right whenever it is asked.
+#[test]
+fn config_is_known_before_the_first_frame() {
+    let size = Size::new(640, 360);
+    let c = cfg(
+        VideoCodec::H264,
+        size,
+        gop(15),
+        RateControl::Crf(30),
+        EncodePurpose::Proxy,
+    );
+    let Some(mut s) = open(&c) else { return };
+    let t = Instant::now();
+    let before = s.config().unwrap();
+    let (packets, _) = encode(&mut s, &nv12_frames(size, 5));
+    assert_eq!(s.config().unwrap(), before);
+    assert!(packets[0].keyframe, "the stream starts with a keyframe");
+    assert!(nal_types(&packets[0].data).contains(&5), "an IDR");
+    eprintln!("config asked and 5 frames encoded in {:?}", t.elapsed());
+}
+
+/// Keyframes come at most every `key_every_frames` (`stss`, read back after muxing), the first
+/// sample is one, every keyframe is an IDR (closed: nothing before it is referenced) and a
+/// decoder started at any keyframe reads its GOP back.
+#[test]
+fn gop_is_closed_and_bounded() {
+    let size = Size::new(640, 360);
+    let every = 15;
+    let c = cfg(
+        VideoCodec::H264,
+        size,
+        gop(every),
+        RateControl::Crf(30),
+        EncodePurpose::Proxy,
+    );
+    let Some(mut s) = open(&c) else { return };
+    // No forced keyframes: the encoder's own placement is under test.
+    let (packets, _) = encode(&mut s, &nv12_frames(size, 100));
+    let file = mux(s.config().unwrap(), size, &packets);
+    let sync = sync_samples(&file);
+    assert_eq!(sync.len(), 100);
+    let keys: Vec<usize> = (0..sync.len()).filter(|&i| sync[i]).collect();
+    eprintln!("keyframes at {keys:?}");
+    assert_eq!(keys[0], 0);
+    let mut bounds = keys.clone();
+    bounds.push(sync.len());
+    assert!(
+        bounds.windows(2).all(|w| w[1] - w[0] <= every as usize),
+        "keyframe spacing above {every}: {keys:?}"
+    );
+    assert!(
+        keys.len() > 1 && keys.len() < 100,
+        "a GOP, not intra-only: {keys:?}"
+    );
+    for (i, p) in packets.iter().enumerate() {
+        let idr = nal_types(&p.data).contains(&5);
+        assert_eq!(
+            idr, sync[i],
+            "frame {i}: an IDR exactly at each sync sample"
+        );
+    }
+    let d = Demuxer::open(Cursor::new(file.clone()), &Limits::default()).unwrap();
+    let t = d.video().cloned().unwrap();
+    let mut d = d;
+    let mut buf = Vec::new();
+    for w in bounds.windows(2) {
+        let mut dec = open_decoder(&DecoderConfig::new(&t), &ProbeResult::platform()).unwrap();
+        let mut ids = Vec::new();
+        for n in w[0]..w[1] {
+            d.read_sample(t.track, n as u32, &mut buf).unwrap();
+            dec.send(&buf, n as i64).unwrap();
+            while let Some(f) = dec.receive().unwrap() {
+                ids.push(read_id_y(&f.planes[0].data, size.width, size.height));
+            }
+        }
+        dec.finish().unwrap();
+        while let Some(f) = dec.receive().unwrap() {
+            ids.push(read_id_y(&f.planes[0].data, size.width, size.height));
+        }
+        let want: Vec<_> = (w[0] as u32..w[1] as u32).map(Some).collect();
+        assert_eq!(ids, want, "the GOP at {} alone", w[0]);
+    }
+}
+
+/// `intra_only` makes every frame an IDR sync sample; the speed is what Decision 8's 540p rule
+/// (all-intra at ≥ 8× real time) is measured against.
+#[test]
+fn intra_only_when_asked() {
+    for (size, bps) in [
+        (Size::new(960, 540), 6_000_000),
+        (Size::new(1920, 1080), 20_000_000),
+    ] {
+        let g = Gop {
+            intra_only: true,
+            ..gop(15)
+        };
+        let c = cfg(
+            VideoCodec::H264,
+            size,
+            g,
+            RateControl::Vbr { bps },
+            EncodePurpose::Proxy,
+        );
+        let Some(mut s) = open(&c) else { return };
+        let frames = nv12_frames(size, 60);
+        let (packets, took) = encode(&mut s, &frames);
+        let file = mux(s.config().unwrap(), size, &packets);
+        assert!(
+            sync_samples(&file).iter().all(|&k| k),
+            "every sample a sync sample"
+        );
+        for (i, p) in packets.iter().enumerate() {
+            let slices: Vec<u8> = nal_types(&p.data)
+                .into_iter()
+                .filter(|t| matches!(t, 1 | 5))
+                .collect();
+            assert!(
+                !slices.is_empty() && slices.iter().all(|&t| t == 5),
+                "frame {i}: {slices:?}"
+            );
+        }
+        let mut r = reader(file);
+        for i in [0, 29, 59] {
+            assert_eq!(
+                read_id_y(&r.frame(i).unwrap().planes[0].data, size.width, size.height),
+                Some(i as u32)
+            );
+        }
+        let fps = 60.0 / took.as_secs_f64();
+        eprintln!(
+            "intra-only H.264 {}×{}: {fps:.0} fps ({:.1}× real time at 30 fps)",
+            size.width,
+            size.height,
+            fps / 30.0
+        );
+    }
+}
+
+/// HEVC: the policy (not VideoToolbox's backend) refuses it for proxies and exports; a test
+/// fixture gets Main and Main 10 clips that decode back.
+#[test]
+fn hevc_fixture_only_with_testing_feature() {
+    let size = Size::new(320, 180);
+    for purpose in [
+        EncodePurpose::Proxy,
+        EncodePurpose::Export,
+        EncodePurpose::QaRender,
+    ] {
+        let c = cfg(
+            VideoCodec::Hevc,
+            size,
+            gop(10),
+            RateControl::Crf(30),
+            purpose,
+        );
+        let e = open_encoder(&c, &ProbeResult::platform())
+            .err()
+            .expect("refused");
+        let policy = encoder_allowed(VendorClass::Os, VideoCodec::Hevc, purpose).unwrap_err();
+        assert_eq!(
+            e,
+            policy.to_error("videotoolbox"),
+            "{purpose:?}: the policy's own refusal"
+        );
+        assert_eq!(e.details["reason"], "hevcBuiltIn");
+    }
+    // The backend itself claims HEVC for any purpose: the policy alone refuses it.
+    assert!(VideoToolboxEncoderBackend.encodes(VideoCodec::Hevc, None));
+    for profile in [None, Some(Profile::Main10)] {
+        let spec = ClipSpec {
+            codec: VideoCodec::Hevc,
+            profile,
+            frames: 20,
+            keyint: 10,
+            ..ClipSpec::default()
+        };
+        let c = fixture_config(&spec, VideoCodec::Hevc);
+        assert_eq!(c.purpose, EncodePurpose::TestFixture);
+        let Some(mut s) = open(&c) else { return };
+        assert_eq!(s.entry().name, "videotoolbox");
+        assert!(matches!(s.config(), Ok(CodecConfig::Hevc { .. })));
+        drop(s);
+        let mut r = reader(pattern_clip(&spec).unwrap());
+        let want = if profile.is_some() {
+            PixelFormat::P010
+        } else {
+            PixelFormat::Nv12
+        };
+        for i in 0..20 {
+            let f = r.frame(i).unwrap();
+            assert_eq!(f.format, want, "{profile:?}");
+            let y: Vec<u8> = match f.format {
+                PixelFormat::P010 => f.planes[0].data.chunks(2).map(|s| s[1]).collect(),
+                _ => f.planes[0].data.clone(),
+            };
+            assert_eq!(
+                read_id_y(&y, 320, 180),
+                Some(i as u32),
+                "{profile:?} frame {i}"
+            );
+        }
+    }
+}
+
+/// The platform's encoders are VideoToolbox (H.264, HEVC) then SVT-AV1; an H.264 proxy is
+/// VideoToolbox's, class `os`, hardware, with no fallback; AV1 stays SVT-AV1's.
+#[test]
+fn encoder_records_class_os() {
+    let p = ProbeResult::platform();
+    let names: Vec<_> = p.encoders().iter().map(|e| e.entry().name).collect();
+    assert_eq!(names, ["videotoolbox", "svt-av1"]);
+    let size = Size::new(320, 180);
+    let c = cfg(
+        VideoCodec::H264,
+        size,
+        gop(15),
+        RateControl::Crf(30),
+        EncodePurpose::Proxy,
+    );
+    let Some(s) = open(&c) else { return };
+    assert_eq!(s.entry().name, "videotoolbox");
+    assert_eq!(s.entry().class, VendorClass::Os);
+    assert!(s.hw());
+    assert!(s.fell_back().is_empty());
+    let av1 = cfg(
+        VideoCodec::Av1,
+        size,
+        gop(15),
+        RateControl::Crf(40),
+        EncodePurpose::Proxy,
+    );
+    assert_eq!(open_encoder(&av1, &p).unwrap().entry().name, "svt-av1");
+}
+
+fn assert_failed(e: &CoreError, reason: &str) {
+    assert_eq!(e.code, "ENCODE_FAILED", "{e:?}");
+    assert_eq!(e.details["backend"], "videotoolbox", "{e:?}");
+    assert_eq!(e.details["reason"], reason, "{e:?}");
+}
+
+/// A configuration VideoToolbox cannot take, or a frame that does not fit it, is a typed
+/// `ENCODE_FAILED`, never a panic or a hang; a profile it does not claim is `CODEC_UNAVAILABLE`.
+#[test]
+fn bad_config_is_typed() {
+    let size = Size::new(320, 180);
+    let ok = cfg(
+        VideoCodec::H264,
+        size,
+        gop(15),
+        RateControl::Crf(30),
+        EncodePurpose::Proxy,
+    );
+    let Some(mut s) = open(&ok) else { return };
+    let tiny = EncoderConfig {
+        size: Size::new(8, 8),
+        ..ok.clone()
+    };
+    assert_failed(
+        &open_encoder(&tiny, &ProbeResult::platform()).err().unwrap(),
+        "size",
+    );
+    let rate = EncoderConfig {
+        rate: Rational::new(30, 0).unwrap_or(Rational::from_int(0)),
+        ..ok.clone()
+    };
+    assert_failed(
+        &open_encoder(&rate, &ProbeResult::platform()).err().unwrap(),
+        "rate",
+    );
+    let main10 = EncoderConfig {
+        profile: Some(Profile::Main10),
+        ..ok.clone()
+    };
+    let e = open_encoder(&main10, &ProbeResult::platform())
+        .err()
+        .unwrap();
+    assert_eq!(e.code, "CODEC_UNAVAILABLE");
+    // A frame of another size, then one whose planes are short.
+    let other = nv12_frames(Size::new(640, 360), 1).remove(0);
+    let e = s.send(other, 0, false).and_then(|_| {
+        loop {
+            match s.receive()? {
+                fin_codecs::Output::Pending => std::thread::sleep(Duration::from_millis(1)),
+                o => break Ok(o),
+            }
+        }
+    });
+    assert_failed(&e.expect_err("refused"), "frame");
+    let Some(mut s) = open(&ok) else { return };
+    let mut short = nv12_frames(size, 1).remove(0);
+    short.planes[1].data.truncate(10);
+    let e = s.send(short, 0, false).and_then(|_| {
+        loop {
+            match s.receive()? {
+                fin_codecs::Output::Pending => std::thread::sleep(Duration::from_millis(1)),
+                o => break Ok(o),
+            }
+        }
+    });
+    assert_failed(&e.expect_err("refused"), "frame");
+}
+
+/// `ENCODER_HUNG` with VideoToolbox as the next candidate: an OS-class hardware encoder that
+/// stops after 3 frames is abandoned and the encode restarts on VideoToolbox, every frame out.
+#[test]
+fn hung_encoder_falls_back_to_videotoolbox() {
+    let size = Size::new(320, 180);
+    let c = cfg(
+        VideoCodec::H264,
+        size,
+        gop(15),
+        RateControl::Crf(30),
+        EncodePurpose::Proxy,
+    );
+    if open(&c).is_none() {
+        return;
+    }
+    let hanging = FakeEncoderBackend::new("mf-ms", true, &[VideoCodec::H264])
+        .behaving(EncodeBehaviour::HangAfter(3))
+        .arc();
+    let p = ProbeResult::new(vec![], vec![hanging, Arc::new(VideoToolboxEncoderBackend)]);
+    let mut s = open_encoder(&c, &p)
+        .unwrap()
+        .with_hang_deadline(Duration::from_millis(500));
+    assert_eq!(s.entry().name, "mf-ms");
+    let (packets, _) = encode(&mut s, &nv12_frames(size, 30));
+    assert_eq!(s.entry().name, "videotoolbox");
+    let notes = s.fell_back();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(
+        (notes[0].from, notes[0].to, notes[0].reason),
+        ("mf-ms", "videotoolbox", FallbackReason::Hung)
+    );
+    let mut r = reader(mux(s.config().unwrap(), size, &packets));
+    for i in 0..30 {
+        assert_eq!(
+            read_id_y(&r.frame(i).unwrap().planes[0].data, 320, 180),
+            Some(i as u32)
+        );
+    }
+}
+
+/// `make_fixture --codec h264` (and `pattern_clip`) go through `TestFixture` with VideoToolbox:
+/// B-frames on request, every frame back in presentation order.
+#[test]
+fn h264_fixture_with_b_frames() {
+    let spec = ClipSpec {
+        codec: VideoCodec::H264,
+        b_frames: true,
+        frames: 30,
+        keyint: 10,
+        ..ClipSpec::default()
+    };
+    let file = match pattern_clip(&spec) {
+        Ok(f) => f,
+        Err(e) if e.code == "CODEC_UNAVAILABLE" => return skip("no VideoToolbox H.264 encoder"),
+        Err(e) => panic!("{e:?}"),
+    };
+    let d = Demuxer::open(Cursor::new(file.clone()), &Limits::default()).unwrap();
+    let t = d.video().unwrap();
+    let cts: Vec<i64> = (0..t.sample_count())
+        .map(|n| t.sample(n).unwrap().cts)
+        .collect();
+    assert!(cts.windows(2).any(|w| w[1] < w[0]), "reordered");
+    let mut r = reader(file);
+    for i in 0..30 {
+        assert_eq!(
+            read_id_y(&r.frame(i).unwrap().planes[0].data, 320, 180),
+            Some(i as u32)
+        );
+    }
+}

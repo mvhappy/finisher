@@ -322,6 +322,7 @@ fn make(
             key_every_frames: every,
             closed: true,
             intra_only,
+            b_frames: false,
         },
         rc: RateControl::Crf(match p.tier {
             fin_media::jobs::ProxyTier::Scrub => CRF_540,

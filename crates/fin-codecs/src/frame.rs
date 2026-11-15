@@ -41,7 +41,9 @@ pub struct DecodedFrame {
 }
 
 /// A picture for an encoder: 8-bit 4:2:0 as `I420` (three planes) or `Nv12` (Y, then
-/// interleaved UV; the third plane empty). Hardware encoders take NV12; SVT-AV1 takes both.
+/// interleaved UV; the third plane empty), or 10-bit 4:2:0 as `P010` (NV12's layout with
+/// 16-bit little-endian samples, the value in the top 10 bits). Hardware encoders take NV12
+/// and P010 (VideoToolbox converts I420 itself); SVT-AV1 takes I420 and NV12.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawFrame {
     pub format: PixelFormat,
@@ -106,6 +108,16 @@ impl RawFrame {
                 },
             ],
         }
+    }
+
+    /// Tight P010 planes: `y` is `width × height` samples of 2 bytes, `uv` `⌈width/2⌉ ×
+    /// ⌈height/2⌉` pairs of them.
+    pub fn p010(size: Size, y: Vec<u8>, uv: Vec<u8>) -> RawFrame {
+        let mut f = RawFrame::nv12(size, y, uv);
+        f.format = PixelFormat::P010;
+        f.planes[0].stride *= 2;
+        f.planes[1].stride *= 2;
+        f
     }
 }
 

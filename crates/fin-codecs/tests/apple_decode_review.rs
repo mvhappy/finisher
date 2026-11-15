@@ -3,17 +3,14 @@
 //! decides HDR and the frame's tags; a seek makes a new session; a session lost through the
 //! output callback is rebuilt; rebuilds are bounded by a window, not once per life;
 //! `CODEC_UNAVAILABLE` keeps its `os`. H.264 comes from this machine's VideoToolbox encoder
-//! (`apple_support`), AV1 from SVT-AV1. `FIN_REQUIRE_PLATFORM_CODECS=1` makes a skip a failure.
+//! (`fixture::pattern_clip` through `open_encoder` and `EncodePurpose::TestFixture`, Task 5), AV1
+//! from SVT-AV1. `FIN_REQUIRE_PLATFORM_CODECS=1` makes a skip a failure.
 
 #![cfg(target_os = "macos")]
-
-#[allow(dead_code)] // the codecs and fields these tests do not use
-mod apple_support;
 
 use std::io::Cursor;
 use std::time::Duration;
 
-use apple_support::{VtCodec, VtSpec, vt_clip};
 use fin_codecs::apple::{VideoToolboxBackend, av1_decode_available};
 use fin_codecs::fixture::{ClipSpec, pattern_clip};
 use fin_codecs::{DecodedFrame, DecoderBackend, DecoderConfig, ProbeResult, open_decoder};
@@ -21,7 +18,7 @@ use fin_container::{CodecConfig, Demuxer, Limits, VideoTrack};
 use fin_media::jobs::ToneMapped;
 use fin_media::testing::read_id_y;
 use fin_media::{
-    ColourTags, DolbyVision, HdrInfo, Matrix, PixelFormat, Primaries, Range, Transfer,
+    ColourTags, DolbyVision, HdrInfo, Matrix, PixelFormat, Primaries, Range, Transfer, VideoCodec,
 };
 
 fn skip(what: &str) {
@@ -218,15 +215,24 @@ fn avcc_with_vui(t: &VideoTrack, cicp: (u8, u8, u8), full: bool) -> CodecConfig 
     CodecConfig::Avc { avcc: out }
 }
 
+/// An untagged H.264 pattern clip: no colour in the stream (the encoder writes no VUI for
+/// unknown tags) nor in the container.
 fn h264(frames: u32) -> Option<Vec<u8>> {
-    let file = vt_clip(&VtSpec {
+    let spec = ClipSpec {
+        codec: VideoCodec::H264,
         frames,
-        ..VtSpec::new(VtCodec::H264)
-    });
-    if file.is_none() {
-        skip("no VideoToolbox H.264 encoder");
+        keyint: 10,
+        colour: ColourTags::default(),
+        ..ClipSpec::default()
+    };
+    match pattern_clip(&spec) {
+        Ok(f) => Some(f),
+        Err(e) if e.code == "CODEC_UNAVAILABLE" => {
+            skip("no VideoToolbox H.264 encoder");
+            None
+        }
+        Err(e) => panic!("{e:?}"),
     }
-    file
 }
 
 fn mean_abs_diff(a: &[u8], b: &[u8]) -> f64 {

@@ -3,9 +3,10 @@
 //! `CFRetained`, so it is released when dropped; a session is invalidated before its output
 //! sink goes. Errors are the OS's `OSStatus` numbers, never its strings.
 //!
-//! Shaped for VideoToolbox encode (Task 5) too: the CF helpers, [`Image`] (a `CVPixelBuffer`,
-//! its planes and colour attachments), [`set_property`]/[`bool_property`] on any `VTSession`
-//! and the status constants are shared; a compression session goes beside [`Decompressor`].
+//! Shared by decode and encode: the CF helpers, [`Image`] (a `CVPixelBuffer`, its planes and
+//! colour attachments), [`set_property`]/[`bool_property`] on any `VTSession` and the status
+//! constants; the decompression session is in `decompress`, the compression session (Task 5)
+//! in `compress`.
 
 use std::ptr::{self, NonNull};
 use std::sync::Once;
@@ -43,8 +44,10 @@ use objc2_video_toolbox::{
     kVTPixelTransferPropertyKey_DestinationYCbCrMatrix,
 };
 
+mod compress;
 mod decompress;
 
+pub(crate) use compress::{Encoded, ProfileLevel, Prop, VtCompressor};
 pub(crate) use decompress::{Decompressor, Output};
 
 /// An `OSStatus` (`noErr` is 0).
@@ -196,6 +199,13 @@ pub(crate) struct PlaneRef<'a> {
     pub data: &'a [u8],
     pub stride: usize,
     pub width: usize,
+    pub height: usize,
+}
+
+/// One plane of an [`Image`] locked for writing.
+pub(crate) struct PlaneMut<'a> {
+    pub data: &'a mut [u8],
+    pub stride: usize,
     pub height: usize,
 }
 
@@ -374,6 +384,44 @@ impl Image {
             });
         }
         let out = (!bad).then(|| f(&planes));
+        drop(planes);
+        // SAFETY: locked above with these flags.
+        unsafe { CVPixelBufferUnlockBaseAddress(&self.0, flags) };
+        out.ok_or(-6660) // kCVReturnError
+    }
+}
+
+impl Image {
+    /// Runs `f` over the planes while the buffer is locked for writing.
+    pub(crate) fn write<T>(&self, f: impl FnOnce(&mut [PlaneMut<'_>]) -> T) -> Result<T, Status> {
+        let flags = CVPixelBufferLockFlags(0);
+        // SAFETY: a valid pixel buffer, unlocked below with the same flags.
+        let status = unsafe { CVPixelBufferLockBaseAddress(&self.0, flags) };
+        if status != 0 {
+            return Err(status);
+        }
+        let count = CVPixelBufferGetPlaneCount(&self.0);
+        let mut planes = Vec::with_capacity(count);
+        let mut bad = false;
+        for i in 0..count {
+            let base = CVPixelBufferGetBaseAddressOfPlane(&self.0, i).cast::<u8>();
+            let stride = CVPixelBufferGetBytesPerRowOfPlane(&self.0, i);
+            let height = CVPixelBufferGetHeightOfPlane(&self.0, i);
+            if base.is_null() {
+                bad = true;
+                break;
+            }
+            // SAFETY: while locked, plane `i` is `height` rows of `stride` bytes at `base`,
+            // writable by this thread alone until the unlock below (the planes are disjoint and
+            // the slices do not outlive `f`).
+            let data = unsafe { std::slice::from_raw_parts_mut(base, stride * height) };
+            planes.push(PlaneMut {
+                data,
+                stride,
+                height,
+            });
+        }
+        let out = (!bad).then(|| f(&mut planes));
         drop(planes);
         // SAFETY: locked above with these flags.
         unsafe { CVPixelBufferUnlockBaseAddress(&self.0, flags) };
