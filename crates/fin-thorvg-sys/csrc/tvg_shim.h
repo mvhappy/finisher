@@ -23,7 +23,7 @@ typedef struct FinTvgInfo {
     /* thorvg's total frame count (Lottie op - ip) and duration in seconds. */
     float frames;
     float duration;
-    /* The composition's own size (Lottie w, h). */
+    /* The composition's own size (Lottie w, h), whatever size it was last drawn at. */
     float width;
     float height;
 } FinTvgInfo;
@@ -35,18 +35,37 @@ typedef struct FinTvgInfo {
 /* The largest side render accepts (thorvg's software engine works in 32-bit coordinates). */
 #define FIN_TVG_MAX_SIDE 16384u
 
+/* The bounds a template must be inside to load (beyond them it is malformed, not a template):
+ * frames (op - ip) at most 1,000,000 and a duration at most an hour (3600 s), both well past any
+ * motion-graphics template and inside f32's exact integers (2^24), so render's frame numbers
+ * convert exactly; a composition side at most 100,000 px (After Effects' largest is 30,000).
+ * Frames >= 1 and a positive finite duration, frame rate and size are required too. */
+#define FIN_TVG_MAX_FRAMES 1000000.0f
+#define FIN_TVG_MAX_SECONDS 3600.0f
+#define FIN_TVG_MAX_COMP_SIDE 100000.0f
+
+/* The deepest nesting of arrays and objects the JSON check accepts (a recursion bound). */
+#define FIN_TVG_JSON_MAX_DEPTH 256u
+
 /* "1.1.3": the version string of the linked thorvg. */
 const char* fin_tvg_version(void);
 /* 1 when the build evaluates Lottie expressions (never: JerryScript is not compiled). */
 int fin_tvg_expressions_supported(void);
 
-/* Loads Lottie JSON (copied; the caller's buffer may go away). *out is NULL on failure. */
+/* 0 when the len bytes are exactly one JSON value (RFC 8259: UTF-8, paired surrogate escapes,
+ * nothing but whitespace after it, nested at most FIN_TVG_JSON_MAX_DEPTH), else
+ * TVG_RESULT_INVALID_ARGUMENT. Load and set_slots run it (requiring an object) before thorvg. */
+int fin_tvg_json_check(const uint8_t* json, size_t len);
+
+/* Loads Lottie JSON (copied; the caller's buffer may go away). *out is NULL on failure: JSON that
+ * is not exactly one object, or a template outside the bounds above, is refused. */
 int fin_tvg_load(const uint8_t* json, size_t len, FinTvgAnim** out);
 void fin_tvg_free(FinTvgAnim* a);
 int fin_tvg_info(const FinTvgAnim* a, FinTvgInfo* info);
 
 /* Applies Lottie slot JSON ({"sid": {"p": value}, ...}), replacing the slots set before. JSON
- * that does not parse, or names no slot of the template, is refused and the earlier slots stay. */
+ * that is not exactly one object (fin_tvg_json_check), or names no slot of the template, is
+ * refused before anything changes and the earlier slots stay. */
 int fin_tvg_set_slots(FinTvgAnim* a, const char* json);
 /* Back to the template's own values. */
 int fin_tvg_clear_slots(FinTvgAnim* a);

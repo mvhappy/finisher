@@ -27,7 +27,8 @@ pub struct FinTvgAnim {
     _opaque: [u8; 0],
 }
 
-/// A template's frame count, duration in seconds and composition size (`FinTvgInfo`).
+/// A template's frame count, duration in seconds and composition size (`FinTvgInfo`; the size is
+/// the composition's whatever size it was last rendered at).
 #[repr(C)]
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct FinTvgInfo {
@@ -60,19 +61,34 @@ pub const ORDER_ABGR8888: u32 = 0;
 pub const ORDER_ARGB8888: u32 = 1;
 /// The largest width or height [`fin_tvg_render`] accepts (`FIN_TVG_MAX_SIDE`).
 pub const MAX_SIDE: u32 = 16384;
+/// The most frames (`op - ip`) a template may have (`FIN_TVG_MAX_FRAMES`); more is refused at load.
+pub const MAX_FRAMES: f32 = 1_000_000.0;
+/// The longest duration in seconds a template may have (`FIN_TVG_MAX_SECONDS`).
+pub const MAX_SECONDS: f32 = 3600.0;
+/// The largest composition width or height a template may have (`FIN_TVG_MAX_COMP_SIDE`).
+pub const MAX_COMP_SIDE: f32 = 100_000.0;
+/// The deepest nesting of arrays and objects [`fin_tvg_json_check`] accepts
+/// (`FIN_TVG_JSON_MAX_DEPTH`).
+pub const JSON_MAX_DEPTH: u32 = 256;
 
 unsafe extern "C" {
     /// The linked thorvg's version string (static).
     pub fn fin_tvg_version() -> *const c_char;
     /// 1 when Lottie expressions are compiled in (never in this build).
     pub fn fin_tvg_expressions_supported() -> i32;
-    /// Loads Lottie JSON (copied). `*out` is null unless the result is [`OK`].
+    /// [`OK`] when `len` bytes at `json` are exactly one JSON value (RFC 8259: UTF-8, no
+    /// trailing bytes, nested at most [`JSON_MAX_DEPTH`] deep), else [`INVALID_ARGUMENT`].
+    pub fn fin_tvg_json_check(json: *const u8, len: usize) -> i32;
+    /// Loads Lottie JSON (copied). `*out` is null unless the result is [`OK`]. JSON that is not
+    /// exactly one object, or a template outside [`MAX_FRAMES`], [`MAX_SECONDS`] and
+    /// [`MAX_COMP_SIDE`] (or with no frame, frame rate, duration or size), is [`INVALID_ARGUMENT`].
     pub fn fin_tvg_load(json: *const u8, len: usize, out: *mut *mut FinTvgAnim) -> i32;
     /// Frees a handle from [`fin_tvg_load`] (null is a no-op).
     pub fn fin_tvg_free(a: *mut FinTvgAnim);
     pub fn fin_tvg_info(a: *const FinTvgAnim, info: *mut FinTvgInfo) -> i32;
-    /// Applies Lottie slot JSON (NUL-terminated), replacing earlier slots; JSON that does not
-    /// parse, or names no slot of the template, is refused and the earlier slots stay.
+    /// Applies Lottie slot JSON (NUL-terminated), replacing earlier slots; JSON that is not
+    /// exactly one object ([`fin_tvg_json_check`]), or names no slot of the template, is refused
+    /// before anything changes and the earlier slots stay.
     pub fn fin_tvg_set_slots(a: *mut FinTvgAnim, json: *const c_char) -> i32;
     /// Back to the template's own values.
     pub fn fin_tvg_clear_slots(a: *mut FinTvgAnim) -> i32;

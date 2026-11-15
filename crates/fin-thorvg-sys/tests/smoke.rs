@@ -160,6 +160,8 @@ fn render_red_square_channel_order() {
     }
     // Not a stale buffer: a second render is the same bytes, and a frame out of range is refused.
     assert_eq!(a.render(0, w, h), abgr);
+    // The info is the composition's, not the last render's size.
+    assert_eq!((a.info().width, a.info().height), (300.0, 100.0));
     assert_eq!(
         a.render_as(10, w, h, sys::ORDER_ABGR8888),
         Err(sys::INVALID_ARGUMENT)
@@ -209,6 +211,9 @@ fn malformed_json_typed() {
         b"[]".to_vec(),
         b"{\"v\":\"5.7.0\"}".to_vec(),
         (0..=255u8).cycle().take(4096).collect(),
+        [&good[..], b" trailing"].concat(),
+        [&good[..], b"}"].concat(),
+        [&good[..], &good[..]].concat(),
     ];
     for c in cases {
         let got = load(&l, &c).err();
@@ -296,4 +301,142 @@ fn expressions_not_compiled() {
         assert!(syms.contains("fin_tvg_load"), "nm lists the shim");
         assert!(!syms.contains("jerry"), "nm lists a JerryScript symbol");
     }
+}
+
+/// A 300 × 100 composition of one red square at `fr` fps from 0 to `op`, `w` × `h` (as JSON).
+fn header(fr: &str, op: &str, w: &str, h: &str) -> Vec<u8> {
+    let layer = square(150, "[1,0,0,1]", 100, "");
+    format!(
+        r#"{{"v":"5.7.0","fr":{fr},"ip":0,"op":{op},"w":{w},"h":{h},"nm":"t","ddd":0,"assets":[],"layers":[{layer}]}}"#
+    )
+    .into_bytes()
+}
+
+#[test]
+fn template_metadata_validated() {
+    let l = lock();
+    for (fr, op, w, h, why) in [
+        ("0", "10", "300", "100", "no frame rate (duration inf)"),
+        ("-30", "10", "300", "100", "a negative frame rate"),
+        ("30", "10", "-1", "100", "a negative width"),
+        ("30", "10", "300", "0", "no height"),
+        ("30", "10", "1e30", "100", "an absurd width"),
+        ("30", "1e30", "300", "100", "1e30 frames"),
+        (
+            "1000",
+            "1000001",
+            "300",
+            "100",
+            "more than 1,000,000 frames",
+        ),
+        ("30", "108030", "300", "100", "longer than an hour"),
+    ] {
+        let got = load(&l, &header(fr, op, w, h)).err();
+        assert_eq!(got, Some(sys::INVALID_ARGUMENT), "{why} loaded");
+    }
+    // The bounds themselves load: 1,000,000 frames, an hour, 100,000 px a side.
+    for (fr, op, w, h) in [
+        ("1000", "1000000", "300", "100"),
+        ("30", "108000", "300", "100"),
+        ("30", "10", "100000", "100000"),
+    ] {
+        let a = load(&l, &header(fr, op, w, h)).expect("a template at the bounds loads");
+        assert_eq!(a.info().frames, op.parse::<f32>().unwrap());
+    }
+}
+
+#[test]
+fn malformed_slot_json_changes_nothing() {
+    let l = lock();
+    let json = comp(&[square(150, "[1,0,0,1]", 100, r#","sid":"fill""#)]);
+    let mut a = load(&l, &json).unwrap();
+    let (w, h) = (30, 10);
+    let green = r#"{"fill":{"p":{"a":0,"k":[0,1,0]}}}"#;
+    let blue = r#"{"fill":{"p":{"a":0,"k":[0,0,1]}}}"#;
+    let bad = [
+        // Truncated: thorvg's parser stops at the end and keeps what it read.
+        r#"{"fill":{"p":{"a":0,"k":[0,0,1]}}"#.to_owned(),
+        r#"{"fill":{"p":{"a":0,"k":[0,0,1]"#.to_owned(),
+        // A complete document followed by more.
+        format!("{blue} trailing"),
+        format!("{blue}}}"),
+        format!("{blue}{blue}"),
+        format!("{blue},"),
+        // Not JSON, though a lenient parser reads it.
+        r#"{"fill":{"p":{"a":0,"k":[0,0,1,]}}}"#.to_owned(),
+        r#"{"fill":{"p":{"a":0,"k":[0,0,1]},}}"#.to_owned(),
+        r#"{'fill':{"p":{"a":0,"k":[0,0,1]}}}"#.to_owned(),
+        r#"{"fill":{"p":{"a":0,"k":[0,0,01]}}}"#.to_owned(),
+        r#"{"fill":{"p":{"a":0,"k":[0,0,1.]}}}"#.to_owned(),
+        r#"{"fill":{"p":{"a":0,"k":[0,0,NaN]}}}"#.to_owned(),
+        r#"{"fill":{"p":{"a":0,"k":[0,0,1]}} /* c */}"#.to_owned(),
+        "{\"fi\tll\":{\"p\":{\"a\":0,\"k\":[0,0,1]}}}".to_owned(),
+        r#"{"fill\q":{"p":{"a":0,"k":[0,0,1]}}}"#.to_owned(),
+        // Not an object.
+        String::new(),
+        "   ".to_owned(),
+        format!("[{blue}]"),
+        r#""fill""#.to_owned(),
+    ];
+    // From the template's own values, and from an applied slot: a refused input draws as before.
+    for before in [None, Some(green)] {
+        assert_eq!(a.clear_slots(), sys::OK);
+        if let Some(s) = before {
+            assert_eq!(a.set_slots(s), sys::OK);
+        }
+        let want = a.render(0, w, h);
+        for b in &bad {
+            assert_eq!(a.set_slots(b), sys::INVALID_ARGUMENT, "{b:?} was taken");
+            assert_eq!(a.render(0, w, h), want, "{b:?} changed the pixels");
+        }
+    }
+    // Whitespace around a valid document is JSON.
+    assert_eq!(a.set_slots(&format!(" \n\t{blue}\r\n ")), sys::OK);
+    assert_eq!(px(&a.render(0, w, h), w, 15, 5), [0, 0, 255, 255]);
+}
+
+/// The shim's JSON check agrees with serde_json (strict RFC 8259) on every prefix of documents
+/// and on single-byte edits of them.
+#[test]
+fn json_check_agrees_with_serde_json() {
+    let docs: Vec<Vec<u8>> = vec![
+        red_and_blue(),
+        br#"{"a":[1,-0.5e+3,2E-2,true,false,null,"x\"\\\/\b\f\n\r\t\u00e9\ud83d\ude00"],"b":{}}"#
+            .to_vec(),
+        "{\"é\":\"日本\",\"e\":[[],[{}]]}".as_bytes().to_vec(),
+    ];
+    let check = |b: &[u8]| {
+        // SAFETY: `b` is valid for `b.len()` bytes for the call; the check reads nothing else.
+        unsafe { sys::fin_tvg_json_check(b.as_ptr(), b.len()) == sys::OK }
+    };
+    let strict = |b: &[u8]| serde_json::from_slice::<serde_json::Value>(b).is_ok();
+    let mut n = 0;
+    for d in &docs {
+        assert!(check(d), "{:?}", String::from_utf8_lossy(d));
+        for i in 0..=d.len() {
+            let p = &d[..i];
+            assert_eq!(
+                check(p),
+                strict(p),
+                "prefix {:?}",
+                String::from_utf8_lossy(p)
+            );
+            n += 1;
+        }
+        for i in 0..d.len().min(400) {
+            for b in [
+                b'x', b'"', b'}', b']', b',', b':', b'0', b' ', b'\\', 0x01, 0xC3, 0xFF,
+            ] {
+                let mut e = d.clone();
+                e[i] = b;
+                assert_eq!(check(&e), strict(&e), "{:?}", String::from_utf8_lossy(&e));
+                n += 1;
+            }
+        }
+    }
+    assert!(n > 1000);
+    // Nesting is bounded (a template deeper than this is no template).
+    let deep = |n: usize| [vec![b'['; n], vec![b']'; n]].concat();
+    assert!(check(&deep(sys::JSON_MAX_DEPTH as usize)));
+    assert!(!check(&deep(sys::JSON_MAX_DEPTH as usize + 1)));
 }
