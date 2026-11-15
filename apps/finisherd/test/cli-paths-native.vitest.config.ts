@@ -1,6 +1,7 @@
 // The CLI-home guard's tests that need no fin-node (the native probes, the property test, the
-// stubbed Windows/macOS branches): no globalSetup, no
-// fin-node build, so a run on a Windows PC or a Mac is cheap. From the repository root:
+// stubbed Windows/macOS branches): no globalSetup, no fin-node build, so a run on a Windows PC or
+// a Mac is cheap. The root `vitest.config.ts` will not do there: its globalSetup builds fin-node
+// through cargo. Run on Linux, Windows (b3c9ddd5) and macOS (85a9a084). From the repository root:
 //   npx vitest run --reporter=verbose --config apps/finisherd/test/cli-paths-native.vitest.config.ts
 // (`--reporter=verbose` shows the notes of the cases a host skips: links it cannot make, short names.)
 import { defineConfig } from "vitest/config";
