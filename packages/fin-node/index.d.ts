@@ -15,9 +15,8 @@ export interface PrepareMediaOptions {
   paramsJson?: string | null;
 }
 
-/** The optional inputs of `Engine.renderFacts`. */
+/** The optional inputs of `Engine.renderFacts`: `rev`, the rev to read (the head when absent). */
 export interface RenderFactsOptions {
-  /** The rev to read the branch at (the head when absent). */
   rev?: number | null;
 }
 
@@ -217,16 +216,10 @@ export declare class Engine {
    */
   prepareListenJob(branch: string, timeline: string, from: string, to: string, inputDir: string, paramsJson?: string | null, rev?: number | null): Promise<string>;
   /**
-   * An export's pre-submit facts (6E Task 7a): resolves to the `RenderFacts` JSON
-   * (`@finisher/core-types`) of `[from, to)` (rational seconds; `[0, end)` by default) of
-   * `timeline` on `branch`, read at the head or at `options.rev` (the kind's `prepare` passes
-   * the rev preflight checked): the range's frames and samples, what it reaches (captions
-   * measured with the server's measurer; those that do not measure in `refs.unmeasured`), each
-   * original's state (`ok|missing|link|cloudOnly|escapes|io`; a cloud-only placeholder is never
-   * read), fast fingerprint and whether it is the model's, and each opened media original's
-   * codecs. Writes nothing and creates no job. Rejects `NOT_FOUND`, `INVALID_RANGE`,
-   * `INVALID_TIME`, `REV_UNAVAILABLE` (a rev the store cannot reconstruct, or past the head),
-   * `BRANCH_NOT_FOUND`.
+   * Resolves to the `RenderFacts` JSON (6E Task 7a) of `[from, to)` (rational seconds; `[0, end)`
+   * by default) of `timeline` on `branch`, at the head or `options.rev`: the range, what it
+   * reaches, each original's state and fast fingerprint, the media originals' codecs. Writes
+   * nothing. Rejects `NOT_FOUND`, `INVALID_RANGE`, `INVALID_TIME`, `REV_UNAVAILABLE`.
    */
   renderFacts(branch: string, timeline: string, from?: string | null, to?: string | null, options?: RenderFactsOptions | null): Promise<string>;
   /**

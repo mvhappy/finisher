@@ -117,7 +117,10 @@ fn facts_cover_range() {
     let fp1 = write(tmp.path(), "media/a1.mov", 1);
     let fp2 = write(tmp.path(), "media/a2.mov", 2);
     let p = project(
-        vec![media("a1", "media/a1.mov", &fp1), media("a2", "media/a2.mov", &fp2)],
+        vec![
+            media("a1", "media/a1.mov", &fp1),
+            media("a2", "media/a2.mov", &fp2),
+        ],
         vec![
             track(
                 "v1",
@@ -134,31 +137,73 @@ fn facts_cover_range() {
     let f = facts(&at(p.clone(), tmp.path()), "tl1", None, None, None).unwrap();
     assert_eq!(assets_of(&f), ["a1", "a2"]);
     assert!(f.originals.iter().all(|o| o.state == OriginalState::Ok));
-    assert!(f.originals.iter().all(|o| o.fingerprint_matches == Some(true)));
+    assert!(
+        f.originals
+            .iter()
+            .all(|o| o.fingerprint_matches == Some(true))
+    );
     assert_eq!(f.originals[0].fingerprint.as_deref(), Some(fp1.as_str()));
     // The default range is the whole timeline; its frames and samples are `RenderRange`'s.
-    assert_eq!((f.range.from, f.range.to, f.range.end), (secs(0), secs(25), secs(25)));
-    assert_eq!((f.range.frames, f.range.first_sample, f.range.samples), (750, 0, 25 * 48_000));
-    assert_eq!((f.rev, f.timeline.as_str(), f.branch.as_str()), (7, "tl1", MAIN));
+    assert_eq!(
+        (f.range.from, f.range.to, f.range.end),
+        (secs(0), secs(25), secs(25))
+    );
+    assert_eq!(
+        (f.range.frames, f.range.first_sample, f.range.samples),
+        (750, 0, 25 * 48_000)
+    );
+    assert_eq!(
+        (f.rev, f.timeline.as_str(), f.branch.as_str()),
+        (7, "tl1", MAIN)
+    );
     // A range that misses the image does not list it; one past the end is refused.
-    let early = facts(&at(p.clone(), tmp.path()), "tl1", None, Some(secs(12)), None).unwrap();
+    let early = facts(
+        &at(p.clone(), tmp.path()),
+        "tl1",
+        None,
+        Some(secs(12)),
+        None,
+    )
+    .unwrap();
     assert_eq!(assets_of(&early), ["a1"]);
-    let past = facts(&at(p.clone(), tmp.path()), "tl1", None, Some(secs(26)), None).unwrap_err();
+    let past = facts(
+        &at(p.clone(), tmp.path()),
+        "tl1",
+        None,
+        Some(secs(26)),
+        None,
+    )
+    .unwrap_err();
     assert_eq!(past.code, "INVALID_RANGE");
     assert_eq!(past.details["reason"], "pastEnd");
-    let empty = facts(&at(p.clone(), tmp.path()), "tl1", Some(secs(3)), Some(secs(3)), None);
+    let empty = facts(
+        &at(p.clone(), tmp.path()),
+        "tl1",
+        Some(secs(3)),
+        Some(secs(3)),
+        None,
+    );
     assert_eq!(empty.unwrap_err().code, "INVALID_RANGE");
     let gone = facts(&at(p, tmp.path()), "nope", None, None, None).unwrap_err();
     assert_eq!(gone.code, "NOT_FOUND");
     // The digest is of the facts alone: equal facts, equal digests.
-    let again = facts(&at(project_twin(tmp.path(), &fp1, &fp2), tmp.path()), "tl1", None, None, None);
+    let again = facts(
+        &at(project_twin(tmp.path(), &fp1, &fp2), tmp.path()),
+        "tl1",
+        None,
+        None,
+        None,
+    );
     assert_eq!(again.unwrap().digest(), f.digest());
 }
 
 /// `facts_cover_range`'s project again, built anew.
 fn project_twin(_dir: &Path, fp1: &str, fp2: &str) -> Project {
     project(
-        vec![media("a1", "media/a1.mov", fp1), media("a2", "media/a2.mov", fp2)],
+        vec![
+            media("a1", "media/a1.mov", fp1),
+            media("a2", "media/a2.mov", fp2),
+        ],
         vec![
             track(
                 "v1",
@@ -180,7 +225,15 @@ fn one_clip(assets: Vec<Asset>) -> Project {
     let items = assets
         .iter()
         .enumerate()
-        .map(|(i, a)| Item::clip(format!("c{i}"), a.id.clone(), secs(i as i64), secs(0), secs(1)))
+        .map(|(i, a)| {
+            Item::clip(
+                format!("c{i}"),
+                a.id.clone(),
+                secs(i as i64),
+                secs(0),
+                secs(1),
+            )
+        })
         .collect();
     project(assets, vec![track("v1", TrackKind::Video, items)])
 }
@@ -223,7 +276,11 @@ fn missing_original_reported_not_dropped() {
     use OriginalState::*;
     assert_eq!(states, [Ok, Missing, Missing, Escapes, Missing, Missing]);
     assert!(f.originals[1..].iter().all(|o| o.fingerprint.is_none()));
-    assert!(f.originals[1..].iter().all(|o| o.fingerprint_matches.is_none()));
+    assert!(
+        f.originals[1..]
+            .iter()
+            .all(|o| o.fingerprint_matches.is_none())
+    );
     assert_eq!(f.originals[5].kind, None);
 }
 
@@ -233,8 +290,12 @@ fn a_link_is_never_followed() {
     let tmp = TempDir::new().unwrap();
     let fp = write(tmp.path(), "real.mov", 1);
     std::os::unix::fs::symlink(tmp.path().join("real.mov"), tmp.path().join("link.mov")).unwrap();
-    std::os::unix::fs::symlink(tmp.path().join("nowhere"), tmp.path().join("dangling.mov")).unwrap();
-    let p = one_clip(vec![media("a1", "link.mov", &fp), media("a2", "dangling.mov", &fp)]);
+    std::os::unix::fs::symlink(tmp.path().join("nowhere"), tmp.path().join("dangling.mov"))
+        .unwrap();
+    let p = one_clip(vec![
+        media("a1", "link.mov", &fp),
+        media("a2", "dangling.mov", &fp),
+    ]);
     let f = facts(&at(p, tmp.path()), "tl1", None, None, None).unwrap();
     assert_eq!(state(&f, "a1"), OriginalState::Link);
     assert_eq!(state(&f, "a2"), OriginalState::Link);
@@ -248,7 +309,10 @@ fn cloud_only_not_hydrated() {
     let tmp = TempDir::new().unwrap();
     fs::write(tmp.path().join(".clip.mov.icloud"), b"stub").unwrap();
     fs::write(tmp.path().join("doc.mov.nextcloud"), b"").unwrap();
-    let p = one_clip(vec![media("a1", "clip.mov", "fp1:x"), media("a2", "doc.mov", "fp1:x")]);
+    let p = one_clip(vec![
+        media("a1", "clip.mov", "fp1:x"),
+        media("a2", "doc.mov", "fp1:x"),
+    ]);
     let f = facts(&at(p, tmp.path()), "tl1", None, None, None).unwrap();
     assert_eq!(state(&f, "a1"), OriginalState::CloudOnly);
     assert_eq!(state(&f, "a2"), OriginalState::CloudOnly);
@@ -280,7 +344,10 @@ fn cloud_only_placeholder_never_opened() {
     assert_eq!(f.originals[0].fingerprint, None);
     assert_eq!(state(&f, "a2"), OriginalState::Ok);
     let opens = fs::read_to_string(&log).unwrap_or_default();
-    assert!(!opens.contains("evicted"), "the placeholder was opened: {opens}");
+    assert!(
+        !opens.contains("evicted"),
+        "the placeholder was opened: {opens}"
+    );
 }
 
 /// A media original that opens is probed from the same handle: its codecs are listed; one that
@@ -294,7 +361,10 @@ fn codecs_from_the_shallow_probe() {
     write_fixture_mp4(&mp4, FixtureOpts::default());
     let fp = fin_probe::fingerprint(&mp4).unwrap();
     let junk = write(tmp.path(), "junk.mov", 3);
-    let p = one_clip(vec![media("a1", "clip.mp4", &fp), media("a2", "junk.mov", &junk)]);
+    let p = one_clip(vec![
+        media("a1", "clip.mp4", &fp),
+        media("a2", "junk.mov", &junk),
+    ]);
     let f = facts(&at(p, tmp.path()), "tl1", None, None, None).unwrap();
     assert_eq!(f.codecs.len(), 1, "{:?}", f.codecs);
     let c = &f.codecs[0];
@@ -358,9 +428,10 @@ fn facts_measure_captions() {
     );
     let bold = &preset("preset:bold").unwrap().text;
     let primary = pin(&bold.family, bold.weight, bold.italic, &sha('a'), &["Latn"]);
-    p.fonts
-        .pins
-        .insert(font_key(&primary.family, primary.weight, primary.italic), primary);
+    p.fonts.pins.insert(
+        font_key(&primary.family, primary.weight, primary.italic),
+        primary,
+    );
     let arabic = pin("Noto Sans Arabic", bold.weight, false, &sha('c'), &["Arab"]);
     let arabic_key = font_key(&arabic.family, arabic.weight, arabic.italic);
     p.fonts.pins.insert(arabic_key.clone(), arabic);
@@ -373,7 +444,10 @@ fn facts_measure_captions() {
         .iter()
         .map(|u| (u.item.as_str(), u.reason, u.keys.clone()))
         .collect();
-    assert_eq!(rows, [("cap2", UnmeasuredReason::FontMissing, vec![arabic_key])]);
+    assert_eq!(
+        rows,
+        [("cap2", UnmeasuredReason::FontMissing, vec![arabic_key])]
+    );
     assert!(f.refs.fonts.contains(&sha('a')) && f.refs.fonts.contains(&sha('c')));
     // Without a measurer every caption is unmeasured: the server always passes its own.
     let none = facts(&at(p, tmp.path()), "tl1", None, None, None).unwrap();
@@ -478,7 +552,11 @@ fn facts_write_nothing() {
     assert_eq!(f.originals[0].fingerprint_matches, Some(true));
     let at1 = read(&s, MAIN, Some(1)).unwrap();
     assert_eq!(at1.rev, 1);
-    assert_eq!((tree(&e.data), tree(&e.dir)), before, "the facts wrote something");
+    assert_eq!(
+        (tree(&e.data), tree(&e.dir)),
+        before,
+        "the facts wrote something"
+    );
     assert!(!e.data.join("jobs").exists(), "a job directory was made");
 }
 
@@ -519,12 +597,25 @@ fn large_project_facts_time() {
     let items = (0..2000)
         .map(|i| {
             let start = step.checked_mul(Rational::from_int(i)).unwrap();
-            Item::clip(format!("c{i}"), format!("a{}", i % 20), start, secs(0), step)
+            Item::clip(
+                format!("c{i}"),
+                format!("a{}", i % 20),
+                start,
+                secs(0),
+                step,
+            )
         })
         .collect();
     let p = project(assets, vec![track("v1", TrackKind::Video, items)]);
     let t = Instant::now();
-    let f = facts(&at(p, tmp.path()), "tl1", None, None, Some(&FakeMeasurer::default())).unwrap();
+    let f = facts(
+        &at(p, tmp.path()),
+        "tl1",
+        None,
+        None,
+        Some(&FakeMeasurer::default()),
+    )
+    .unwrap();
     let took = t.elapsed();
     assert_eq!(f.range.to, secs(7200));
     assert_eq!(f.originals.len(), 20);

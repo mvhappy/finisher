@@ -50,8 +50,10 @@ fn rev(r: Option<f64>) -> std::result::Result<Option<u64>, CoreError> {
         if r.is_finite() && r >= 0.0 && r.fract() == 0.0 && r <= 2f64.powi(53) {
             Ok(r as u64)
         } else {
-            Err(CoreError::new("INVALID_REQUEST", "rev is not a revision number")
-                .with_details(json!({ "field": "rev", "value": r })))
+            Err(
+                CoreError::new("INVALID_REQUEST", "rev is not a revision number")
+                    .with_details(json!({ "field": "rev", "value": r })),
+            )
         }
     })
     .transpose()
@@ -63,7 +65,11 @@ impl FactsTask {
         let to = time("to", self.to.as_deref()).map_err(reject)?;
         let at = rev(self.rev).map_err(reject)?;
         let read = guarded(
-            || with_store(&self.store, |s| facts::read(s, &self.branch, at).map_err(reject)),
+            || {
+                with_store(&self.store, |s| {
+                    facts::read(s, &self.branch, at).map_err(reject)
+                })
+            },
             || {
                 // A panic while the store was held gives it up, as a store call's does.
                 let mut g = lock(&self.store.state);

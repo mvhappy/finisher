@@ -40,8 +40,7 @@ impl Store {
         }
         match branch::lineage::state_near_head(&self.conn, &id, rev, head.rev, &head.project) {
             Err(StoreError::Core(e))
-                if e.code == "DB_ERROR"
-                    && e.details["reason"] == branch::lineage::NO_SNAPSHOT =>
+                if e.code == "DB_ERROR" && e.details["reason"] == branch::lineage::NO_SNAPSHOT =>
             {
                 Err(rev_unavailable(branch, rev, head.rev, "folded"))
             }

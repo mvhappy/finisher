@@ -31,8 +31,7 @@ use fin_library::placeholder::attrs_of;
 use fin_library::source::{NativeSource, Source};
 use fin_library::types::{EntryType, Expect, OpenError};
 use fin_media::export::facts::{
-    AudioCodecFact, CodecFact, OriginalFact, OriginalState, RangeFacts, RenderFacts,
-    VideoCodecFact,
+    AudioCodecFact, CodecFact, OriginalFact, OriginalState, RangeFacts, RenderFacts, VideoCodecFact,
 };
 use fin_media::jobs::RenderRange;
 use fin_probe::FileMeta;

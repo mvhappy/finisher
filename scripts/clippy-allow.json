@@ -104,6 +104,10 @@
     "reason": "Tests build and inspect temporary trees by path; none is a library reader."
   },
   {
+    "path": "crates/fin-node/tests/render_facts.rs",
+    "reason": "Tests build and inspect temporary trees by path; the facts under test open originals only through fin-library's no-follow opener."
+  },
+  {
     "path": "crates/fin-node/src/vault/file.rs",
     "reason": "The vault's file store reads and writes the server data's own secrets/ folder and the key file the owner names; never a library file."
   },

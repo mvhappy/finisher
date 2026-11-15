@@ -77,8 +77,12 @@ fn store(e: &Env, n: u64) -> (Store, Vec<Project>) {
     s.commit(tx("m1", 0, vec![asset()])).unwrap();
     states.push(s.snapshot(MAIN).unwrap().1);
     for rev in 2..=n {
-        s.commit(tx(&format!("m{rev}"), rev - 1, vec![insert(&format!("$c{rev}"), rev as i64)]))
-            .unwrap();
+        s.commit(tx(
+            &format!("m{rev}"),
+            rev - 1,
+            vec![insert(&format!("$c{rev}"), rev as i64)],
+        ))
+        .unwrap();
         states.push(s.snapshot(MAIN).unwrap().1);
     }
     (s, states)
@@ -127,8 +131,11 @@ fn project_at_compacted_rev_unavailable() {
         params![MAIN],
     )
     .unwrap();
-    conn.execute("DELETE FROM txs WHERE branch = ?1 AND seq <= 3", params![MAIN])
-        .unwrap();
+    conn.execute(
+        "DELETE FROM txs WHERE branch = ?1 AND seq <= 3",
+        params![MAIN],
+    )
+    .unwrap();
     drop(conn);
     for rev in [0, 1, 2] {
         let err = s.project_at(MAIN, rev).unwrap_err();
@@ -140,7 +147,11 @@ fn project_at_compacted_rev_unavailable() {
     }
     // What the fold kept still reads.
     for rev in 3..=6 {
-        assert_eq!(s.project_at(MAIN, rev).unwrap(), states[rev as usize], "rev {rev}");
+        assert_eq!(
+            s.project_at(MAIN, rev).unwrap(),
+            states[rev as usize],
+            "rev {rev}"
+        );
     }
     // A rev past the head is no state either.
     let err = s.project_at(MAIN, 7).unwrap_err();
