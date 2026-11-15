@@ -381,6 +381,7 @@ mod tests {
         assert!(src.notices.is_empty(), "no proxy stood in");
     }
 
+    #[cfg(unix)]
     #[test]
     fn an_unreadable_original_is_not_served_from_its_proxy() {
         use std::io::Write;

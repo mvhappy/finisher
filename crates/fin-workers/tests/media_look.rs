@@ -939,6 +939,7 @@ fn a_changed_original_is_not_drawn_from_its_proxy() {
 /// The opener's answer for the original decides (owner answer 4, spec §26.7): only an original
 /// not on this machine (not found, or a cloud stub in its place) lets the proxy stand in; an
 /// unreadable one or a link is skipped with its own reason, the proxy not tried.
+#[cfg(unix)]
 #[test]
 fn only_a_missing_or_cloud_only_original_lets_its_proxy_stand_in() {
     use std::os::unix::fs::PermissionsExt;
