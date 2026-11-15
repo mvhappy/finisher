@@ -7167,6 +7167,11 @@ export interface ReportAudio {
 export interface ReportLoudness {
   after: LoudnessMeasured;
   before: LoudnessMeasured;
+  /**
+   * The ceiling the limiter holds, in dBTP: the template's `truePeak`, or 0 dBTP for a
+   * target without one (a gain never clips); absent for `loudness: null` (no limiter).
+   */
+  ceiling?: number;
   gainDb: number;
   /**
    * The true-peak limiter ran.
@@ -9399,7 +9404,7 @@ export interface ManifestAsset {
   kind: AssetKind;
   /**
    * The file on this machine (plan 6A Decision 5: the model's stored path), `null` when it
-   * is missing.
+   * is missing or may not be granted.
    */
   original?: OriginalFile | null;
   /**
@@ -9409,6 +9414,12 @@ export interface ManifestAsset {
    * does not ask for originals; [`ManifestAsset::proxy_for`]).
    */
   proxies?: ManifestProxy[];
+  /**
+   * Why `original` is `null` when the host refused it rather than found nothing there: 6A's
+   * reason (`escapes`: a stored relative path that leaves the project folder, never granted
+   * to a worker). The worker's `ORIGINALS_MISSING {reason}` says it; absent, `missing`.
+   */
+  refused?: string;
 }
 /**
  * One proxy entry of the media cache (`cache/media/<key[0..2]>/<key>/`): `proxy.mp4`,

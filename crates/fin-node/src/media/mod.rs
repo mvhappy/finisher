@@ -20,6 +20,8 @@
 //! - `Engine::prepare_listen_job` (`listen.rs`, 6C Task 21): the inputs of a `media.listen`.
 //! - `Engine::render_facts` (`render_facts.rs` over `facts.rs`, 6E Task 7a): an export's
 //!   pre-submit facts, read-only.
+//! - `Engine::prepare_render_job` (`render.rs` over `render_inputs.rs`, 6E Task 7b): the inputs
+//!   of a `media.render` at the rev preflight checked: a whole-range manifest, originals only.
 //! - [`cache`]: the media cache (`MediaCache`, 6B-1 Task 13): its index, commits, pins and
 //!   eviction.
 //!
@@ -33,7 +35,9 @@ mod inputs;
 pub mod listen;
 pub mod pcm;
 pub mod proxy;
+pub mod render;
 pub mod render_facts;
+mod render_inputs;
 pub mod thumbs;
 
 use std::path::{Path, PathBuf};

@@ -230,6 +230,7 @@ impl Fixture {
             fingerprint: fp.into(),
             original: Some(original(p)),
             proxies: Vec::new(),
+            refused: None,
         };
         RenderManifest {
             version: MANIFEST_VERSION,

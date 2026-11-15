@@ -415,6 +415,7 @@ mod tests {
             fingerprint: "fp".into(),
             original: Some(o.clone()),
             proxies: Vec::new(),
+            refused: None,
         }
     }
 

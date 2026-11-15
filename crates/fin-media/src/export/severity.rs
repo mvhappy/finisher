@@ -15,9 +15,14 @@ pub enum Severity {
     Warn,
 }
 
-/// The codes that only warn: a source time past its asset (the last frame holds) and a colour
-/// profile drawn as BT.709.
-pub const WARN: &[&str] = &["SOURCE_OUT_OF_RANGE", "COLOUR_PROFILE_UNSUPPORTED"];
+/// The codes that only warn: a source time past its asset (the last frame holds), a colour
+/// profile drawn as BT.709, and an audio item stretched beyond what WSOLA does well (below 1/4
+/// or above 4: it plays, at a lower quality).
+pub const WARN: &[&str] = &[
+    "SOURCE_OUT_OF_RANGE",
+    "COLOUR_PROFILE_UNSUPPORTED",
+    "AUDIO_STRETCH_EXTREME",
+];
 
 /// The skip codes known to refuse (any code not in [`WARN`] refuses, these and unknown ones
 /// alike; the list is what the tests and 6D's code list are checked against).
@@ -31,6 +36,9 @@ pub const REFUSE: &[&str] = &[
     "TEMPLATE_INVALID",
     "FONT_UNPINNED",
     "UNSUPPORTED_PIXEL_FORMAT",
+    // An audio effect of a kind this engine does not know (a newer model's): the mix would
+    // play the item without it.
+    "AUDIO_EFFECT_UNAVAILABLE",
 ];
 
 /// The class of skip code `code`; an unknown code refuses.
