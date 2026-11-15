@@ -5,6 +5,7 @@
 
 use fin_compositor::{AdapterChoice, Compositor, Gpu};
 use fin_jobs::{JobError, StartJob};
+use fin_media::RENDER_VERSION;
 use fin_media::jobs::{ShaderCacheParams, ShaderCacheResult};
 use serde_json::Value;
 
@@ -17,9 +18,13 @@ pub fn run(job: &StartJob) -> Result<Value, JobError> {
     let gpu = Gpu::new(AdapterChoice::from_env().map_err(job_error)?).map_err(job_error)?;
     let mut compositor = Compositor::new(&gpu);
     let pipelines = compositor.warm(&gpu).map_err(job_error)?;
+    let info = gpu.info();
     let result = ShaderCacheResult {
         pipelines: u32::try_from(pipelines).unwrap_or(u32::MAX),
-        adapter: adapter(gpu.info()),
+        mesa: info.mesa,
+        adapter: adapter(info),
+        worker_version: env!("CARGO_PKG_VERSION").to_string(),
+        render_version: RENDER_VERSION,
     };
     drop(compositor);
     drop(gpu);

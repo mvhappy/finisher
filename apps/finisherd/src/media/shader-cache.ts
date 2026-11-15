@@ -19,18 +19,32 @@
 //   switches `current.json` to it and removes every older generation. A worker spawned before
 //   the switch keeps the files it opened (or misses, and compiles: a look that races the warm
 //   runs cold).
-// - **When.** Once per server run, at the first spawn of a media process, as a background job
-//   (never blocking a start or a look); a failure is not retried until the next run. Until it
-//   publishes, workers read the generation an earlier run published. Each run warms again, so a
-//   new driver, Mesa or `RENDER_VERSION` is picked up at the next start.
+// - **When.** Checked once per server run, at the first spawn of a media process, in the
+//   background (never blocking a start or a look). `current.json` keeps the key the published
+//   cache was warmed for: the worker's build (`fin-workers` version, `RENDER_VERSION`) and the
+//   adapter with its driver's identity (a digest of the driver's name and full version text,
+//   so a Mesa update shows). The server learns the current key from the `media.capabilities`
+//   answer it keeps for the run (asked here if nothing asked yet: one warm-worker job, which a
+//   server with libraries runs at start anyway), and submits the warm-up only when the key
+//   differs or the generation is damaged. No adapter: no warm-up, said once. No answer: no
+//   warm-up this run (the published cache stays; Mesa keys its entries by its own build, so a
+//   stale database only misses). A failure is not retried until the next run. Until a warm-up
+//   publishes, workers read the generation an earlier run published.
+// - **Empty output.** A Mesa driver always leaves a database, so an empty or missing `out/cache`
+//   from one is a failed warm-up: the current generation is kept (and logged). A driver that
+//   is not Mesa's keeps none: the cache is emptied, with its key, so it is not warmed again.
+// - **Off.** `FIN_SHADER_CACHE=off`: nothing is added to a spawn and nothing is warmed.
+// - **A comma.** Mesa splits its database list on commas, so a server data path with one gets
+//   no cache (logged once).
 // - **Grants.** Each database file is a `read` grant (the spawner maps `gpu-shader-cache/` as a
 //   cache: read-only, `fin_sandbox::spawner::grants::CACHE_DIRS`), nothing else of the
 //   directory; the Landlock profile refuses a granted path with a link on it.
 import { constants, lstatSync, readFileSync, realpathSync } from "node:fs";
-import { chmod, copyFile, lstat, mkdir, open, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { randomBytes } from "node:crypto";
 import type { FinError, JobOwner } from "@finisher/contracts";
+import type { ShaderCacheResult } from "@finisher/core-types";
 import { Effect } from "effect";
 import { finError, toFinError } from "../errors.ts";
 import { type KindSpec, NO_EXTRAS, type SpawnExtras } from "../jobs/kinds.ts";
@@ -60,10 +74,30 @@ const UP = 64;
 const MAX_TMP_DEPTH = UP - 16;
 const GENERATION = /^g-[0-9a-z]+-[0-9a-f]{8}$/;
 const DB_NAME = /^db[0-9]$/;
+/** The warm job's own Mesa cache, capped below [`DB_CAP`] (Mesa's size syntax). */
+const WARM_MAX_SIZE = "48M";
+
+/** What the published cache was warmed for: the worker's build and the adapter and its driver. */
+export interface ShaderCacheKey {
+  readonly workerVersion: string;
+  readonly renderVersion: number;
+  readonly adapter: { readonly backend: string; readonly vendor: number; readonly device: number; readonly name: string; readonly driverId: string };
+}
+
+/** The part of a `media.capabilities` answer (v1 or v2) the check reads. */
+export interface ShaderCacheProbe {
+  readonly gpu?: { readonly backend: string; readonly vendor: number; readonly device: number; readonly name: string; readonly driverId?: string } | null;
+  readonly worker: { readonly version: string; readonly renderVersion: number };
+}
+
+/** This run's check: none yet (or off), warmed, already current, or why not. */
+export type ShaderCacheCheck = "submitted" | "current" | "noAdapter" | "noProbe" | "comma";
 
 export interface ShaderCacheOptions {
   readonly serverData: string;
-  /** Submit the warm-up at the first media spawn (off: the published cache is still used). */
+  /** `false` (`FIN_SHADER_CACHE=off`): no cache at all, neither read nor warmed. Default `true`. */
+  readonly enabled?: boolean;
+  /** Check (and warm when the key changed) at the first media spawn. */
   readonly warm: boolean;
   readonly platform?: NodeJS.Platform;
   /** A refused warm output (a link, a foreign file). */
@@ -76,33 +110,61 @@ export interface ShaderCacheCurrent {
   readonly dbs: ReadonlyArray<string>;
 }
 
+const sameKey = (a: ShaderCacheKey | undefined, b: ShaderCacheKey | undefined): boolean => a !== undefined && b !== undefined && keyText(a) === keyText(b);
+const keyText = (k: ShaderCacheKey): string => JSON.stringify([k.workerVersion, k.renderVersion, k.adapter.backend, k.adapter.vendor, k.adapter.device, k.adapter.name, k.adapter.driverId]);
+
+/** The key of an adapter and a build, `undefined` for an adapter without a driver identity. */
+function keyOf(gpu: ShaderCacheProbe["gpu"], workerVersion: string, renderVersion: number): ShaderCacheKey | undefined {
+  if (gpu == null || typeof gpu.driverId !== "string") return undefined;
+  return { workerVersion, renderVersion, adapter: { backend: gpu.backend, vendor: gpu.vendor, device: gpu.device, name: gpu.name, driverId: gpu.driverId } };
+}
+
+function parseKey(v: unknown): ShaderCacheKey | undefined {
+  const k = v as { workerVersion?: unknown; renderVersion?: unknown; adapter?: Record<string, unknown> } | null | undefined;
+  const a = k?.adapter;
+  if (typeof k?.workerVersion !== "string" || typeof k.renderVersion !== "number" || typeof a !== "object" || a === null) return undefined;
+  if (typeof a.backend !== "string" || typeof a.vendor !== "number" || typeof a.device !== "number" || typeof a.name !== "string" || typeof a.driverId !== "string") return undefined;
+  return keyOf(a as ShaderCacheProbe["gpu"], k.workerVersion, k.renderVersion);
+}
+
 const fail = (message: string, details: Record<string, unknown> = {}): FinError => finError("JOB_FAILED", `the shader cache warm-up: ${message}`, details);
 
 export class ShaderCache {
   readonly #serverData: string;
   readonly #warm: boolean;
-  readonly #linux: boolean;
+  /** Linux and not off. */
+  readonly #on: boolean;
   readonly #log: (message: string) => void;
   #root: string | undefined;
   #current: ShaderCacheCurrent | undefined;
+  /** The key `current.json` holds, when it and its generation are whole (a cleared cache included). */
+  #key: ShaderCacheKey | undefined;
   #engine: Pick<JobEngine, "submit"> | undefined;
-  #kicked = false;
+  #probe: ((owner: JobOwner) => Effect.Effect<ShaderCacheProbe, FinError>) | undefined;
+  #check: Promise<ShaderCacheCheck> | undefined;
+  #comma = false;
 
   constructor(o: ShaderCacheOptions) {
     this.#serverData = o.serverData;
     this.#warm = o.warm;
-    this.#linux = (o.platform ?? process.platform) === "linux";
+    this.#on = (o.platform ?? process.platform) === "linux" && o.enabled !== false;
     this.#log = o.log ?? (() => {});
-    this.#current = this.#linux ? this.#load() : undefined;
+    if (this.#on) this.#load();
   }
 
-  /** The job engine the warm-up is submitted to (bound once it runs). */
-  bind(engine: Pick<JobEngine, "submit">): void {
+  /** The job engine the warm-up is submitted to and the run's capability answer (bound once the engine runs). */
+  bind(engine: Pick<JobEngine, "submit">, probe: (owner: JobOwner) => Effect.Effect<ShaderCacheProbe, FinError>): void {
     this.#engine = engine;
+    this.#probe = probe;
   }
 
   current(): ShaderCacheCurrent | undefined {
     return this.#current;
+  }
+
+  /** This run's check, once the first spawn started it (`undefined` before, or never: off, not warming). */
+  checked(): Promise<ShaderCacheCheck | undefined> {
+    return this.#check ?? Promise.resolve(undefined);
   }
 
   /**
@@ -111,7 +173,7 @@ export class ShaderCache {
    * the names). The first call of a run submits the warm-up.
    */
   spawn(tmp: string): SpawnExtras {
-    if (!this.#linux) return NO_EXTRAS;
+    if (!this.#on || this.#hasComma()) return NO_EXTRAS;
     this.#kick();
     const c = this.#current;
     const root = this.#root;
@@ -129,18 +191,26 @@ export class ShaderCache {
 
   /** The warm job's variables: Mesa's single-file cache in its own `out/`. */
   warmEnv(jobDir: string): Record<string, string> {
-    return { MESA_DISK_CACHE_SINGLE_FILE: "1", MESA_SHADER_CACHE_DIR: join(jobDir, "out", OUT_CACHE) };
+    return { MESA_DISK_CACHE_SINGLE_FILE: "1", MESA_SHADER_CACHE_DIR: join(jobDir, "out", OUT_CACHE), MESA_SHADER_CACHE_MAX_SIZE: WARM_MAX_SIZE };
   }
 
   /**
-   * Publishes what the warm job at `jobDir` left: every database checked, copied into a new
-   * generation, then made current and every other entry of the cache removed. Idempotent (a
-   * rerun publishes the same databases again). No database (a driver without Mesa's cache):
-   * the cache is emptied. Throws `JOB_FAILED` and changes nothing for a link, a file that is not
-   * a Fossilize database, a database without its index, or a cap passed.
+   * Publishes what the warm job at `jobDir` left (`result`: its answer): every database checked,
+   * copied into a new generation, then made current with the answer's key and every other entry
+   * of the cache removed. Idempotent (a rerun publishes the same databases again). No database:
+   * from a Mesa driver (or an answer that does not say) the current generation is kept and
+   * `kept` set; from another driver the cache is emptied. Throws `JOB_FAILED` and changes
+   * nothing for a link, a file that is not a Fossilize database, a database without its index,
+   * or a cap passed.
    */
-  async publish(jobDir: string): Promise<{ readonly dbs: number }> {
+  async publish(jobDir: string, result: unknown): Promise<{ readonly dbs: number; readonly kept?: true }> {
     const found = await this.#found(join(jobDir, "out", OUT_CACHE));
+    const r = result as Partial<ShaderCacheResult> | null | undefined;
+    if (found.length === 0 && r?.mesa !== false) {
+      this.#log("the GPU shader cache warm-up on a Mesa driver left no database; the current cache is kept");
+      return { dbs: 0, kept: true };
+    }
+    const key = r?.adapter === undefined || typeof r.workerVersion !== "string" || typeof r.renderVersion !== "number" ? undefined : keyOf(r.adapter, r.workerVersion, r.renderVersion);
     const root = await this.#ensureRoot();
     const generation = `g-${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`;
     const dbs: string[] = [];
@@ -152,8 +222,7 @@ export class ShaderCache {
           [`${db}.foz`, `db${i}.foz`],
           [`${db}_idx.foz`, `db${i}_idx.foz`],
         ] as const) {
-          await copyFile(from, join(staging, to), constants.COPYFILE_EXCL);
-          await chmod(join(staging, to), 0o444);
+          await copyReadOnly(from, join(staging, to));
         }
         dbs.push(`db${i}`);
       }
@@ -161,21 +230,53 @@ export class ShaderCache {
     }
     const current: ShaderCacheCurrent = { generation, dbs };
     const tmp = join(root, `.${CURRENT}.${generation}`);
-    await writeFile(tmp, JSON.stringify({ version: 1, ...current }));
+    await writeFile(tmp, JSON.stringify({ version: 1, ...current, ...(key === undefined ? {} : { key }) }));
     await rename(tmp, join(root, CURRENT));
     this.#current = dbs.length === 0 ? undefined : current;
+    this.#key = key;
     for (const e of await readdir(root)) {
       if (e !== CURRENT && e !== generation) await rm(join(root, e), { recursive: true, force: true });
     }
     return { dbs: dbs.length };
   }
 
+  #hasComma(): boolean {
+    if (this.#comma) return true;
+    if (!this.#serverData.includes(",") && !(this.#root ?? "").includes(",")) return false;
+    this.#comma = true;
+    this.#log(`the GPU shader cache is off: the server data path has a comma, which Mesa's database list cannot hold`);
+    this.#check = Promise.resolve("comma");
+    return true;
+  }
+
   #kick(): void {
-    if (this.#kicked || !this.#warm || this.#engine === undefined) return;
-    this.#kicked = true;
+    if (this.#check !== undefined || !this.#warm || this.#engine === undefined || this.#probe === undefined) return;
     const engine = this.#engine;
-    // After the spawn that asked (never inside the engine's own spawn path).
-    setImmediate(() => void Effect.runPromise(Effect.ignore(engine.submit(OWNER, { kind: MEDIA_SHADER_CACHE, params: {}, priority: "background" }))));
+    const probe = this.#probe;
+    // After the spawn that asked (never inside the engine's own spawn path; the probe may be that spawn).
+    this.#check = new Promise<void>((resolve) => setImmediate(resolve)).then(() =>
+      Effect.runPromise(
+        Effect.gen({ self: this }, function* () {
+          const answer = yield* Effect.result(probe(OWNER));
+          if (answer._tag === "Failure") {
+            this.#log(`the GPU shader cache was not checked: no capability answer (${answer.failure.message})`);
+            return "noProbe" as const;
+          }
+          const { gpu, worker } = answer.success;
+          if (gpu == null) {
+            this.#log("the GPU shader cache is not warmed: there is no GPU adapter");
+            return "noAdapter" as const;
+          }
+          const whole = this.#current !== undefined || this.#key !== undefined;
+          if (whole && sameKey(this.#key, keyOf(gpu, worker.version, worker.renderVersion))) return "current" as const;
+          yield* Effect.ignore(engine.submit(OWNER, { kind: MEDIA_SHADER_CACHE, params: {}, priority: "background" }));
+          return "submitted" as const;
+        }),
+      ).catch((e: unknown) => {
+        this.#log(`the GPU shader cache check failed: ${String(e)}`);
+        return "noProbe" as const;
+      }),
+    );
   }
 
   async #ensureRoot(): Promise<string> {
@@ -232,24 +333,46 @@ export class ShaderCache {
     return fail(why, { file });
   }
 
-  /** `current.json` when it and every file it names are as `publish` writes them, else `undefined`. */
-  #load(): ShaderCacheCurrent | undefined {
+  /**
+   * Reads `current.json`: the generation when it and every file it names are as `publish`
+   * writes them, and its key when the file is whole (a cleared cache, `dbs: []`, included).
+   */
+  #load(): void {
     try {
       const want = join(this.#serverData, SHADER_CACHE_DIR);
-      if (!lstatSync(want).isDirectory()) return undefined;
+      if (!lstatSync(want).isDirectory()) return;
       const root = realpathSync(want);
       this.#root = root;
-      const v = JSON.parse(readFileSync(join(root, CURRENT), "utf8").slice(0, 64 << 10)) as { version?: unknown; generation?: unknown; dbs?: unknown };
-      if (v.version !== 1 || typeof v.generation !== "string" || !GENERATION.test(v.generation) || !Array.isArray(v.dbs)) return undefined;
+      const v = JSON.parse(readFileSync(join(root, CURRENT), "utf8").slice(0, 64 << 10)) as { version?: unknown; generation?: unknown; dbs?: unknown; key?: unknown };
+      if (v.version !== 1 || typeof v.generation !== "string" || !GENERATION.test(v.generation) || !Array.isArray(v.dbs)) return;
       const dbs = v.dbs.filter((d): d is string => typeof d === "string" && DB_NAME.test(d));
-      if (dbs.length !== v.dbs.length || dbs.length === 0 || dbs.length > MAX_DBS) return undefined;
-      const gen = join(root, v.generation);
-      if (!lstatSync(gen).isDirectory()) return undefined;
-      for (const d of dbs) for (const f of [`${d}.foz`, `${d}_idx.foz`]) if (!lstatSync(join(gen, f)).isFile()) return undefined;
-      return { generation: v.generation, dbs };
+      if (dbs.length !== v.dbs.length || dbs.length > MAX_DBS) return;
+      if (dbs.length > 0) {
+        const gen = join(root, v.generation);
+        if (!lstatSync(gen).isDirectory()) return;
+        for (const d of dbs) for (const f of [`${d}.foz`, `${d}_idx.foz`]) if (!lstatSync(join(gen, f)).isFile()) return;
+        this.#current = { generation: v.generation, dbs };
+      }
+      this.#key = parseKey(v.key);
     } catch {
-      return undefined;
+      return;
     }
+  }
+}
+
+/**
+ * Copies a checked database file to a new file `to` at mode 0444. The source is opened without
+ * following a link and checked from the opened handle (a regular file within the cap), so a
+ * file swapped after the check is refused, never followed.
+ */
+async function copyReadOnly(from: string, to: string): Promise<void> {
+  const h = await open(from, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const st = await h.stat();
+    if (!st.isFile() || st.size > DB_CAP) throw fail("a database changed after it was checked", { file: from });
+    await writeFile(to, await h.readFile(), { flag: "wx", mode: 0o444 });
+  } finally {
+    await h.close();
   }
 }
 
@@ -267,7 +390,9 @@ async function isFossilize(path: string): Promise<boolean> {
 /**
  * `media.shaderCache` v1: the warm-up, on the `media` family, cold, in the background. Its
  * process gets Mesa's single-file cache in its `out/` instead of the family's additions; the
- * output is published by `finisherd` (`ShaderCache.publish`). Never submitted by a client.
+ * output is published by `finisherd` (`ShaderCache.publish`). Never submitted by a client. It
+ * takes NO params by design: its output is native code every confined media worker loads, so
+ * nothing a caller passes may shape it.
  */
 export function mediaShaderCacheKind(cache: ShaderCache, jobsRoot: string): KindSpec<Record<string, never>, unknown> {
   return {
@@ -285,6 +410,6 @@ export function mediaShaderCacheKind(cache: ShaderCache, jobsRoot: string): Kind
     files: [{ name: "out/", mode: "write" }],
     dedupe: () => MEDIA_SHADER_CACHE,
     spawnEnv: (dirs) => cache.warmEnv(dirs.job),
-    onSucceeded: (ctx) => Effect.tryPromise({ try: () => cache.publish(jobDirs(jobsRoot, ctx.job.id).job), catch: toFinError }).pipe(Effect.asVoid),
+    onSucceeded: (ctx) => Effect.tryPromise({ try: () => cache.publish(jobDirs(jobsRoot, ctx.job.id).job, ctx.result), catch: toFinError }).pipe(Effect.asVoid),
   };
 }

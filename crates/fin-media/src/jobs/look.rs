@@ -206,6 +206,12 @@ pub struct GpuAdapter {
     pub driver_major: Option<u32>,
     /// A CPU adapter (lavapipe, WARP).
     pub software: bool,
+    /// The driver's identity: 16 hex digits of a digest of its name and full version text, so
+    /// a driver update shows (the GPU shader cache's key, sp6 §26.7 answer 8) without the text.
+    /// An answer from before it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub driver_id: Option<String>,
 }
 
 /// What a warm worker reused (spec §3.2 item 1: caches keyed by content).

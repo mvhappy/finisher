@@ -196,6 +196,7 @@ mod tests {
             device: 0,
             driver_major: Some(25),
             software: true,
+            driver_id: Some("0123456789abcdef".into()),
         };
         let mut r = report(
             &ProbeResult::software_only(),

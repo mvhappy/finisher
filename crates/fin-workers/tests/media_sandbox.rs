@@ -832,15 +832,27 @@ fn a_confined_look_hits_the_warm_shader_cache() {
     )));
     let res = p.drive(no_calls).result().clone();
     assert_eq!(res["pipelines"], 19, "{res}");
+    // The cache's key: the driver's identity and the worker's build.
+    assert_eq!(
+        res["adapter"]["driverId"].as_str().map(str::len),
+        Some(16),
+        "{res}"
+    );
+    assert_eq!(res["renderVersion"], fin_media::RENDER_VERSION, "{res}");
+    assert!(res["workerVersion"].is_string(), "{res}");
     let foz: Vec<PathBuf> = stamps(&warm.out())
         .into_iter()
         .map(|(p, ..)| p)
         .filter(|p| p.to_str().unwrap().ends_with("foz_cache.foz"))
         .collect();
-    let mesa = res["adapter"]["name"]
+    let mesa = res["mesa"].as_bool().expect("mesa");
+    if res["adapter"]["name"]
         .as_str()
         .unwrap_or("")
-        .contains("llvmpipe");
+        .contains("llvmpipe")
+    {
+        assert!(mesa, "lavapipe is a Mesa driver: {res}");
+    }
     if foz.is_empty() {
         assert!(!mesa, "{test}: lavapipe wrote no database: {res}");
         eprintln!("{test}: skipped, the driver keeps no Mesa cache ({res})");

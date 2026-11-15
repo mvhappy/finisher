@@ -37,7 +37,7 @@ mod source;
 mod warm;
 
 #[cfg(not(target_os = "wasi"))]
-pub use device::{AdapterChoice, AdapterSummary, Gpu, driver_major, map_error};
+pub use device::{AdapterChoice, AdapterSummary, Gpu, driver_id, driver_major, is_mesa, map_error};
 #[cfg(not(target_os = "wasi"))]
 pub use gpu::{Compositor, Stage};
 #[cfg(not(target_os = "wasi"))]

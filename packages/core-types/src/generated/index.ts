@@ -7004,6 +7004,12 @@ export interface GpuAdapter {
   device: number;
   deviceType: string;
   /**
+   * The driver's identity: 16 hex digits of a digest of its name and full version text, so
+   * a driver update shows (the GPU shader cache's key, sp6 §26.7 answer 8) without the text.
+   * An answer from before it has none.
+   */
+  driverId?: string;
+  /**
    * The driver's major version, when its version text has a number (the text itself is
    * not kept).
    */
@@ -10103,6 +10109,40 @@ export interface SetAside {
   origin: string;
   reason: string;
   txId: string;
+}
+/**
+ * `media.shaderCache` v1 takes no params, by design: what it writes is native code every
+ * confined media worker loads, so nothing a client says may shape it (it is only ever
+ * submitted by `finisherd`, as the `system` owner).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ShaderCacheParams".
+ */
+export interface ShaderCacheParams {}
+/**
+ * What the warm-up drew on: the pipelines it built, the adapter (with its driver's identity)
+ * and the worker's build. `finisherd` keys the published cache on the adapter, the driver and
+ * the build, and warms again only when one of them changes.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ShaderCacheResult".
+ */
+export interface ShaderCacheResult {
+  adapter: GpuAdapter;
+  /**
+   * A Mesa driver: it keeps a Fossilize cache, so an empty `out/` is a failure to keep the
+   * current cache over, not a driver without one.
+   */
+  mesa: boolean;
+  pipelines: number;
+  /**
+   * [`RENDER_VERSION`](crate::RENDER_VERSION).
+   */
+  renderVersion: number;
+  /**
+   * The `fin-workers` crate's version.
+   */
+  workerVersion: string;
 }
 /**
  * An author's undo and redo stacks on a branch, bottom first (the top is the last entry).

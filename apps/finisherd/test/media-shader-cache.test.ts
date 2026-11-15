@@ -12,7 +12,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import type { JobView } from "@finisher/contracts";
+import type { JobOwner, JobView } from "@finisher/contracts";
 import type { JobSpawnRequest } from "@finisher/core-types";
 import { Engine } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -20,7 +20,9 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { toFinError } from "../src/errors.ts";
 import { makeKindRegistry } from "../src/jobs/kinds.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
-import { MEDIA_SHADER_CACHE, SHADER_CACHE_DIR, ShaderCache } from "../src/media/shader-cache.ts";
+import { mediaCapabilities } from "../src/media/caps.ts";
+import { mediaWiring } from "../src/media/wiring.ts";
+import { MEDIA_SHADER_CACHE, SHADER_CACHE_DIR, ShaderCache, type ShaderCacheOptions } from "../src/media/shader-cache.ts";
 import type { ProjectRegistryShape } from "../src/projects.ts";
 import { recordingHost } from "./support/fake-host.ts";
 import { closeTestEngines, testEngine, until } from "./support/jobs.ts";
@@ -30,6 +32,26 @@ const LINUX = process.platform === "linux";
 const GPU_REQUIRED = process.env.FIN_REQUIRE_GPU === "1";
 const MAGIC = Buffer.concat([Buffer.from([0x81]), Buffer.from("FOSSILIZEDB"), Buffer.from([0, 0, 0, 6])]);
 const UP = "../".repeat(64);
+const UNIX = process.platform !== "win32";
+
+/** What the capability probe and the warm job report for lavapipe (the driver's identity a digest). */
+const LAVAPIPE = { backend: "vulkan", deviceType: "Cpu", name: "llvmpipe (LLVM 20.1.2, 256 bits)", vendor: 0x10005, device: 0, driverMajor: 25, driverId: "0123456789abcdef", software: true };
+const NVIDIA = { backend: "vulkan", deviceType: "DiscreteGpu", name: "NVIDIA GeForce", vendor: 0x10de, device: 0x2504, driverMajor: 580, driverId: "fedcba9876543210", software: false };
+const BUILD = { version: "0.1.0", renderVersion: 2 };
+/** A `media.capabilities` answer: the adapter a render would use and the worker's build. */
+const report = (gpu: object | null = LAVAPIPE, worker: { version: string; renderVersion: number } = BUILD) => ({ codecs: { video: [] }, gpu, worker: { ...worker, sandbox: "landlock" } });
+/** A `media.shaderCache` answer. */
+const result = (adapter: object = LAVAPIPE, mesa = true, worker = BUILD) => ({ pipelines: 19, adapter, mesa, workerVersion: worker.version, renderVersion: worker.renderVersion });
+
+/** A cache bound to a recording engine and a fixed capability answer (`undefined`: the probe fails). */
+function bound(o: ShaderCacheOptions, answer: object | undefined) {
+  const submits: Array<{ owner: JobOwner; kind: string }> = [];
+  const logs: string[] = [];
+  const cache = new ShaderCache({ log: (m) => logs.push(m), ...o });
+  const engine = { submit: (owner: JobOwner, req: { kind: string }) => (submits.push({ owner, kind: req.kind }), Effect.succeed({ id: "w1" } as JobView)) };
+  cache.bind(engine as never, () => (answer === undefined ? Effect.fail(toFinError(new Error("no probe"))) : Effect.succeed(answer as never)));
+  return { cache, submits, logs };
+}
 
 let work: string;
 const engines: Engine[] = [];
@@ -82,7 +104,7 @@ describe("the environment and the grants", () => {
     expect(new ShaderCache({ serverData: sd, warm: false }).spawn("/srv/jobs/j1/tmp")).toEqual({ env: {}, reads: [] });
     // A published cache on another OS: Mesa is a Linux driver here; nothing is added.
     const linux = new ShaderCache({ serverData: sd, warm: false, platform: "linux" });
-    await linux.publish(warmOutput(sd, "j0"));
+    await linux.publish(warmOutput(sd, "j0"), result());
     for (const platform of ["darwin", "win32"] as const) {
       expect(new ShaderCache({ serverData: sd, warm: false, platform }).spawn("/srv/jobs/j1/tmp")).toEqual({ env: {}, reads: [] });
     }
@@ -91,7 +113,7 @@ describe("the environment and the grants", () => {
   test("a_media_worker_reads_the_database_read_only_with_mesa_s_own_cache_in_its_temp", async () => {
     const sd = serverData();
     const cache = new ShaderCache({ serverData: sd, warm: false, platform: "linux" });
-    expect(await cache.publish(warmOutput(sd, "j0"))).toEqual({ dbs: 1 });
+    expect(await cache.publish(warmOutput(sd, "j0"), result())).toEqual({ dbs: 1 });
     const gen = cache.current()!.generation;
     const db = join(sd, SHADER_CACHE_DIR, gen, "db0");
     const tmp = join(sd, "jobs", "j1", "tmp");
@@ -105,7 +127,8 @@ describe("the environment and the grants", () => {
       reads: [`${db}.foz`, `${db}_idx.foz`],
     });
     // The warm job's own: Mesa's single-file cache in its `out/`, nothing of the shared cache.
-    expect(cache.warmEnv(join(sd, "jobs", "w1"))).toEqual({ MESA_DISK_CACHE_SINGLE_FILE: "1", MESA_SHADER_CACHE_DIR: join(sd, "jobs", "w1", "out", "cache") });
+    // Capped below a published database's own cap.
+    expect(cache.warmEnv(join(sd, "jobs", "w1"))).toEqual({ MESA_DISK_CACHE_SINGLE_FILE: "1", MESA_SHADER_CACHE_DIR: join(sd, "jobs", "w1", "out", "cache"), MESA_SHADER_CACHE_MAX_SIZE: "48M" });
   });
 
   test("the_media_family_adds_them_and_the_warm_kind_is_registered", () => {
@@ -124,10 +147,10 @@ describe("publishing", () => {
   test("it_is_idempotent_keeps_one_generation_and_a_new_server_reads_it", async () => {
     const sd = serverData();
     const cache = new ShaderCache({ serverData: sd, warm: false, platform: "linux" });
-    await cache.publish(warmOutput(sd, "j0", "first"));
+    await cache.publish(warmOutput(sd, "j0", "first"), result());
     const first = cache.current()!.generation;
-    await cache.publish(warmOutput(sd, "j1", "second"));
-    await cache.publish(warmOutput(sd, "j1", "second"));
+    await cache.publish(warmOutput(sd, "j1", "second"), result());
+    await cache.publish(warmOutput(sd, "j1", "second"), result());
     const now = cache.current()!;
     expect(now.generation).not.toBe(first);
     const root = join(sd, SHADER_CACHE_DIR);
@@ -145,18 +168,42 @@ describe("publishing", () => {
   test("a_driver_without_a_mesa_cache_publishes_none", async () => {
     const sd = serverData();
     const cache = new ShaderCache({ serverData: sd, warm: false, platform: "linux" });
-    await cache.publish(warmOutput(sd, "j0"));
+    await cache.publish(warmOutput(sd, "j0"), result());
     const empty = join(sd, "jobs", "j1");
     mkdirSync(join(empty, "out"), { recursive: true });
-    expect(await cache.publish(empty)).toEqual({ dbs: 0 });
+    expect(await cache.publish(empty, result(NVIDIA, false))).toEqual({ dbs: 0 });
     expect(cache.spawn("/t")).toEqual({ env: {}, reads: [] });
     expect(readdirSync(join(sd, SHADER_CACHE_DIR))).toEqual(["current.json"]);
+    // Kept with the driver's key: the next run on that driver does not warm again.
+    const next = bound({ serverData: sd, warm: true, platform: "linux" }, report(NVIDIA));
+    expect(next.cache.spawn("/t")).toEqual({ env: {}, reads: [] });
+    expect(await next.cache.checked()).toBe("current");
+    expect(next.submits).toEqual([]);
   });
 
-  test("a_link_or_a_file_that_is_no_fossilize_database_is_refused_and_nothing_changes", async () => {
+  test("an_empty_warm_on_a_mesa_driver_keeps_the_current_generation", async () => {
+    const sd = serverData();
+    const logs: string[] = [];
+    const cache = new ShaderCache({ serverData: sd, warm: false, platform: "linux", log: (m) => logs.push(m) });
+    await cache.publish(warmOutput(sd, "j0"), result());
+    const before = files(join(sd, SHADER_CACHE_DIR));
+    const was = cache.current();
+    // No `out/cache` at all, then an empty one.
+    const missing = join(sd, "jobs", "j1");
+    mkdirSync(join(missing, "out"), { recursive: true });
+    expect(await cache.publish(missing, result())).toEqual({ dbs: 0, kept: true });
+    const empty = join(sd, "jobs", "j2");
+    mkdirSync(join(empty, "out", "cache"), { recursive: true });
+    expect(await cache.publish(empty, result())).toEqual({ dbs: 0, kept: true });
+    expect(cache.current()).toEqual(was);
+    expect(files(join(sd, SHADER_CACHE_DIR))).toEqual(before);
+    expect(logs.join("\n")).toMatch(/no database.*kept/);
+  });
+
+  test.skipIf(!UNIX)("a_link_or_a_file_that_is_no_fossilize_database_is_refused_and_nothing_changes", async () => {
     const sd = serverData();
     const cache = new ShaderCache({ serverData: sd, warm: false, platform: "linux" });
-    await cache.publish(warmOutput(sd, "j0"));
+    await cache.publish(warmOutput(sd, "j0"), result());
     const before = files(join(sd, SHADER_CACHE_DIR));
     const secret = join(work, "secret");
     writeFileSync(secret, "secret");
@@ -164,26 +211,125 @@ describe("publishing", () => {
     const db = join(linked, "out", "cache", "mesa_shader_cache_sf", "0d23d1bbc14a6152709e02aca3d41f6ec38fc7b9", "llvmpipe");
     rmSync(join(db, "foz_cache.foz"));
     symlinkSync(secret, join(db, "foz_cache.foz"));
-    await expect(cache.publish(linked)).rejects.toMatchObject({ code: "JOB_FAILED" });
+    await expect(cache.publish(linked, result())).rejects.toMatchObject({ code: "JOB_FAILED" });
     const foreign = warmOutput(sd, "j2");
     writeFileSync(join(foreign, "out", "cache", "mesa_shader_cache_sf", "0d23d1bbc14a6152709e02aca3d41f6ec38fc7b9", "llvmpipe", "foz_cache_idx.foz"), "not a database");
-    await expect(cache.publish(foreign)).rejects.toMatchObject({ code: "JOB_FAILED" });
+    await expect(cache.publish(foreign, result())).rejects.toMatchObject({ code: "JOB_FAILED" });
     // A database without its index.
     const lone = warmOutput(sd, "j3");
     rmSync(join(lone, "out", "cache", "mesa_shader_cache_sf", "0d23d1bbc14a6152709e02aca3d41f6ec38fc7b9", "llvmpipe", "foz_cache_idx.foz"));
-    await expect(cache.publish(lone)).rejects.toMatchObject({ code: "JOB_FAILED" });
+    await expect(cache.publish(lone, result())).rejects.toMatchObject({ code: "JOB_FAILED" });
     expect(files(join(sd, SHADER_CACHE_DIR))).toEqual(before);
   });
 
   test("a_damaged_current_file_or_a_missing_database_means_no_cache", async () => {
     const sd = serverData();
     const cache = new ShaderCache({ serverData: sd, warm: false, platform: "linux" });
-    await cache.publish(warmOutput(sd, "j0"));
+    await cache.publish(warmOutput(sd, "j0"), result());
     const gen = cache.current()!.generation;
     rmSync(join(sd, SHADER_CACHE_DIR, gen, "db0_idx.foz"), { force: true });
     expect(new ShaderCache({ serverData: sd, warm: false, platform: "linux" }).spawn("/t")).toEqual({ env: {}, reads: [] });
     writeFileSync(join(sd, SHADER_CACHE_DIR, "current.json"), JSON.stringify({ version: 1, generation: "../../auth", dbs: ["db0"] }));
     expect(new ShaderCache({ serverData: sd, warm: false, platform: "linux" }).current()).toBeUndefined();
+  });
+});
+
+describe("when it warms", () => {
+  const published = async (sd: string) => {
+    await new ShaderCache({ serverData: sd, warm: false, platform: "linux" }).publish(warmOutput(sd, "j0"), result());
+  };
+
+  test("off_adds_nothing_and_never_warms", async () => {
+    const sd = serverData();
+    await published(sd);
+    const c = bound({ serverData: sd, enabled: false, warm: true, platform: "linux" }, report());
+    expect(c.cache.current()).toBeUndefined();
+    expect(c.cache.spawn(join(sd, "jobs", "j1", "tmp"))).toEqual({ env: {}, reads: [] });
+    expect(await c.cache.checked()).toBeUndefined();
+    expect(c.submits).toEqual([]);
+  });
+
+  test("fin_shader_cache_off_turns_the_server_s_cache_off", async () => {
+    const sd = serverData();
+    await published(sd);
+    const saved = process.env.FIN_SHADER_CACHE;
+    process.env.FIN_SHADER_CACHE = "off";
+    try {
+      const w = mediaWiring({} as never, { onDrop: () => {} }, () => {}, sd);
+      expect(w.shaderCache?.spawn(join(sd, "jobs", "j1", "tmp"))).toEqual({ env: {}, reads: [] });
+    } finally {
+      if (saved === undefined) delete process.env.FIN_SHADER_CACHE;
+      else process.env.FIN_SHADER_CACHE = saved;
+    }
+    // Unset (this test-hooks build: no warm-up), a published cache is still read.
+    const w = mediaWiring({} as never, { onDrop: () => {} }, () => {}, sd);
+    expect(w.shaderCache?.spawn(join(sd, "jobs", "j1", "tmp")).reads).toHaveLength(LINUX ? 2 : 0);
+  });
+
+  test("a_first_run_warms_once_in_the_background", async () => {
+    const sd = serverData();
+    const c = bound({ serverData: sd, warm: true, platform: "linux" }, report());
+    c.cache.spawn("/t");
+    c.cache.spawn("/t");
+    expect(await c.cache.checked()).toBe("submitted");
+    expect(c.submits).toEqual([{ owner: { kind: "system", id: "media" }, kind: MEDIA_SHADER_CACHE }]);
+  });
+
+  test("the_same_build_and_driver_skip_the_warm", async () => {
+    const sd = serverData();
+    await published(sd);
+    const c = bound({ serverData: sd, warm: true, platform: "linux" }, report());
+    c.cache.spawn("/t");
+    expect(await c.cache.checked()).toBe("current");
+    expect(c.submits).toEqual([]);
+  });
+
+  test.each([
+    ["another driver build", report({ ...LAVAPIPE, driverId: "1111111111111111" })],
+    ["another adapter", report(NVIDIA)],
+    ["another RENDER_VERSION", report(LAVAPIPE, { ...BUILD, renderVersion: 3 })],
+    ["another worker build", report(LAVAPIPE, { ...BUILD, version: "0.2.0" })],
+  ])("%s_warms_again", async (_, answer) => {
+    const sd = serverData();
+    await published(sd);
+    const c = bound({ serverData: sd, warm: true, platform: "linux" }, answer);
+    c.cache.spawn("/t");
+    expect(await c.cache.checked()).toBe("submitted");
+    expect(c.submits).toHaveLength(1);
+  });
+
+  test("a_damaged_generation_warms_again", async () => {
+    const sd = serverData();
+    await published(sd);
+    const gen = new ShaderCache({ serverData: sd, warm: false, platform: "linux" }).current()!.generation;
+    rmSync(join(sd, SHADER_CACHE_DIR, gen, "db0.foz"));
+    const c = bound({ serverData: sd, warm: true, platform: "linux" }, report());
+    c.cache.spawn("/t");
+    expect(await c.cache.checked()).toBe("submitted");
+  });
+
+  test("no_gpu_adapter_or_no_probe_answer_skips_it_and_says_so_once", async () => {
+    const none = bound({ serverData: serverData(), warm: true, platform: "linux" }, report(null));
+    none.cache.spawn("/t");
+    none.cache.spawn("/t");
+    expect(await none.cache.checked()).toBe("noAdapter");
+    expect(none.submits).toEqual([]);
+    expect(none.logs).toHaveLength(1);
+    const failed = bound({ serverData: serverData(), warm: true, platform: "linux" }, undefined);
+    failed.cache.spawn("/t");
+    expect(await failed.cache.checked()).toBe("noProbe");
+    expect(failed.submits).toEqual([]);
+  });
+
+  test("a_server_data_path_with_a_comma_gets_no_cache", async () => {
+    const sd = realpathSync(mkdtempSync(join(work, "a,b-")));
+    await published(sd);
+    const c = bound({ serverData: sd, warm: true, platform: "linux" }, report());
+    expect(c.cache.spawn("/t")).toEqual({ env: {}, reads: [] });
+    expect(c.cache.spawn("/t")).toEqual({ env: {}, reads: [] });
+    expect(await c.cache.checked()).toBe("comma");
+    expect(c.submits).toEqual([]);
+    expect(c.logs).toEqual([expect.stringContaining("comma")]);
   });
 });
 
@@ -200,7 +346,7 @@ const fozIn = (dir: string): string[] => {
 };
 
 describe.runIf(LINUX)("end to end", () => {
-  test("the_first_media_worker_warms_the_cache_and_later_confined_looks_read_it", async () => {
+  test("the_first_media_worker_warms_the_cache_and_later_confined_looks_read_it", async (ctx) => {
     process.env.FIN_TEST_SANDBOX_READY = "worker";
     const sd = serverData();
     const media = join(work, "clip.mp4");
@@ -220,7 +366,7 @@ describe.runIf(LINUX)("end to end", () => {
     const server = async (reqs: JobSpawnRequest[], warm: boolean) => {
       const cache = new ShaderCache({ serverData: sd, warm, platform: "linux" });
       const t = await testEngine({ serverData: sd, keepData: true, jobHost: recordingHost(reqs), register: (r) => registerMediaKinds(r, { serverData: sd, projects, shaderCache: cache }) });
-      cache.bind(t.engine);
+      cache.bind(t.engine, mediaCapabilities({ engine: t.engine }));
       return { cache, t };
     };
     const reqs: JobSpawnRequest[] = [];
@@ -228,13 +374,11 @@ describe.runIf(LINUX)("end to end", () => {
     const caps = a.t.engine.workers().caps;
     if (!(caps.profiles.worker === "enforced" && caps.perJobGrants)) {
       expect(process.env.FIN_REQUIRE_LANDLOCK === "1", `FIN_REQUIRE_LANDLOCK=1 but the worker profile is ${caps.profiles.worker}`).toBe(false);
-      console.warn("shader cache end to end: skipped, the worker profile is not enforced here");
-      return;
+      ctx.skip("the worker profile is not enforced here");
     }
     const look = await a.t.runJob("media.look", lookParams, { project: pid });
     if (look.state === "failed" && look.error?.code === "GPU_UNAVAILABLE" && !GPU_REQUIRED) {
-      console.warn("shader cache end to end: no GPU adapter here; set FIN_REQUIRE_GPU=1 to fail instead");
-      return;
+      ctx.skip("no GPU adapter here; set FIN_REQUIRE_GPU=1 to fail instead");
     }
     expect(look.state, JSON.stringify(look.error)).toBe("succeeded");
     // The look's spawn warmed the cache, once, in the background.
@@ -249,7 +393,8 @@ describe.runIf(LINUX)("end to end", () => {
     const current = a.cache.current();
     if (current === undefined || current.dbs.length === 0) {
       // A driver without Mesa's cache (lavapipe always has one).
-      expect(warm.result).not.toMatchObject({ adapter: { name: expect.stringContaining("llvmpipe") } });
+      expect(warm.result).toMatchObject({ mesa: false });
+      ctx.skip("the driver keeps no Mesa shader cache");
       return;
     }
     const root = join(sd, SHADER_CACHE_DIR);
