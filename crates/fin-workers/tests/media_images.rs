@@ -10,7 +10,7 @@ mod support;
 
 use std::collections::HashMap;
 use std::fs::File;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use fin_codecs::FrameReader;
 use fin_compositor::{
@@ -29,7 +29,7 @@ use fin_media::jobs::{LookResult, ManifestAsset, OriginalFile, RenderManifest};
 use fin_media::{Size, frame_at};
 use media_support::{Fixture, OUT, gpu_or_skip, r, read_png, worker_env};
 use serde_json::Value;
-use support::{Job, Proc, Run, expect_of, no_calls, spawn_with};
+use support::{Job, Proc, expect_of, no_calls, spawn_with};
 
 const IMG: (u32, u32) = (96, 54);
 
@@ -265,6 +265,7 @@ fn image_file_missing_skip() {
 #[cfg(target_os = "linux")]
 mod landlock {
     use std::ffi::OsString;
+    use std::path::Path;
 
     use fin_jobhost::spawner::{PathGrant, Profile, Program, Qos, Role, SpawnRequest};
     use fin_jobs::FileMode;
@@ -273,7 +274,7 @@ mod landlock {
     use fin_sandbox::linux::landlock::{Support, query};
     use fin_sandbox::spawner::grants::worker_input;
     use serde_json::json;
-    use support::End;
+    use support::{End, Run};
 
     use super::*;
 
