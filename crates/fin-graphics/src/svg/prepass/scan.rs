@@ -33,6 +33,12 @@ use std::collections::HashMap;
 
 use super::{MAX_DEPTH, NODES_LIMIT};
 
+mod css;
+mod refs;
+
+use css::{Css, style_attribute, urls};
+use refs::decode;
+
 /// The most bytes of style text: every `<style>`'s content and every `style` attribute.
 pub const MAX_STYLE_BYTES: u64 = 32 << 20;
 /// The most declarations (each `:` in style text counts one).
@@ -41,7 +47,8 @@ pub const MAX_DECLARATIONS: u64 = 2_000_000;
 pub const MAX_SELECTORS: u64 = 50_000;
 /// The most declarations simplecss copies into rules: Σ over blocks, selectors × declarations.
 pub const MAX_RULE_DECLARATIONS: u64 = 500_000;
-/// The most simplecss text-position work: Σ over style texts, (declarations + blocks) × bytes.
+/// The most simplecss text-position work: Σ over style texts, its bytes and the offset of each
+/// error it meets (each `:`, `{` and value term ending in an error; `scan/css.rs`).
 pub const MAX_CSS_SCAN: u64 = 2_000_000_000;
 /// The most attributes on one element.
 pub const MAX_ATTRIBUTES: u64 = 1_000;
@@ -52,6 +59,10 @@ pub const MAX_NAMESPACE_WORK: u64 = 20_000_000;
 /// The most edges duplicated ids can make: elements whose id another element already has, times
 /// references (`href`s and `url(`s).
 pub const MAX_DUPLICATE_ID_REFERENCES: u64 = 10_000_000;
+/// The most `<` in the text: roxmltree reserves a node for each before it parses.
+pub const MAX_MARKUP: u64 = 2_000_000;
+/// The most `=` in the text: roxmltree reserves an attribute for each before it parses.
+pub const MAX_EQUALS: u64 = 2_000_000;
 
 /// What the scan counted, for the measurements (and tests) that set the bounds.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -67,96 +78,6 @@ pub struct Counts {
     pub namespace_work: u64,
     pub duplicate_ids: u64,
     pub references: u64,
-}
-
-/// One style text being read (a `<style>`'s content, possibly in several parts).
-#[derive(Default)]
-struct Css {
-    bytes: u64,
-    tokens: u64,
-    depth: u64,
-    items: u64,
-    block: u64,
-}
-
-impl Css {
-    fn sheet() -> Css {
-        Css {
-            items: 1,
-            ..Css::default()
-        }
-    }
-
-    /// `text` as (part of) a style sheet.
-    fn feed(&mut self, text: &[u8], c: &mut Counts) {
-        self.bytes += text.len() as u64;
-        c.references = c.references.saturating_add(urls(text));
-        for &b in text {
-            match b {
-                b':' => {
-                    self.tokens += 1;
-                    if self.depth > 0 {
-                        self.block += 1;
-                    }
-                }
-                b',' if self.depth == 0 => self.items += 1,
-                b'{' => {
-                    self.tokens += 1;
-                    self.depth += 1;
-                }
-                b'}' if self.depth > 0 => {
-                    self.depth -= 1;
-                    if self.depth == 0 {
-                        self.close(c);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-
-    /// A top-level block ends: its selectors get a copy of its declarations each.
-    fn close(&mut self, c: &mut Counts) {
-        c.selectors = c.selectors.saturating_add(self.items);
-        c.declarations = c.declarations.saturating_add(self.block);
-        c.rule_declarations = c
-            .rule_declarations
-            .saturating_add(self.items.saturating_mul(self.block.max(1)));
-        (self.items, self.block) = (1, 0);
-    }
-
-    /// The text is complete.
-    fn end(mut self, c: &mut Counts) {
-        if self.depth > 0 {
-            self.close(c);
-        }
-        c.style_bytes = c.style_bytes.saturating_add(self.bytes);
-        let work = (self.tokens + 1).saturating_mul(self.bytes);
-        c.css_scan = c.css_scan.saturating_add(work);
-    }
-}
-
-/// A `style` attribute's declarations (a `DeclarationTokenizer` over its value).
-fn style_attribute(v: &[u8], c: &mut Counts) {
-    let colons = v.iter().filter(|&&b| b == b':').count() as u64;
-    c.declarations = c.declarations.saturating_add(colons);
-    c.style_bytes = c.style_bytes.saturating_add(v.len() as u64);
-    let work = (colons + 1).saturating_mul(v.len() as u64);
-    c.css_scan = c.css_scan.saturating_add(work);
-}
-
-/// How many `url(`s (any case) `v` holds.
-fn urls(v: &[u8]) -> u64 {
-    let mut n = 0;
-    let mut at = 0;
-    while let Some(i) = v[at..].iter().position(|&b| b == b'(') {
-        let end = at + i;
-        if end >= 3 && v[end - 3..end].eq_ignore_ascii_case(b"url") {
-            n += 1;
-        }
-        at = end + 1;
-    }
-    n
 }
 
 fn local(name: &[u8]) -> &[u8] {
@@ -178,7 +99,7 @@ fn hash(id: &[u8]) -> u64 {
 
 fn find(text: &[u8], from: usize, pat: &[u8]) -> usize {
     text.get(from..)
-        .and_then(|t| t.windows(pat.len()).position(|w| w == pat))
+        .and_then(|t| memchr::memmem::find(t, pat))
         .map_or(text.len(), |i| from + i + pat.len())
 }
 
@@ -187,20 +108,33 @@ fn find(text: &[u8], from: usize, pat: &[u8]) -> usize {
 pub fn check(text: &str) -> Result<Counts, String> {
     let t = text.as_bytes();
     let mut c = Counts::default();
+    // roxmltree's reservations, before it reads a byte.
+    let markup = memchr::memchr_iter(b'<', t).count() as u64;
+    if markup > MAX_MARKUP {
+        return Err(format!(
+            "more than {MAX_MARKUP} `<` (the parser reserves a node for each)"
+        ));
+    }
+    let equals = memchr::memchr_iter(b'=', t).count() as u64;
+    if equals > MAX_EQUALS {
+        return Err(format!(
+            "more than {MAX_EQUALS} `=` (the parser reserves an attribute for each)"
+        ));
+    }
     // The open elements' namespace scopes.
     let mut stack: Vec<u64> = Vec::new();
     let mut ids: HashMap<u64, u32> = HashMap::new();
     let mut style: Option<(usize, Css)> = None;
     let mut i = 0;
     while i < t.len() {
-        let Some(lt) = t[i..].iter().position(|&b| b == b'<') else {
+        let Some(lt) = memchr::memchr(b'<', &t[i..]) else {
             if let Some((_, css)) = style.as_mut() {
-                css.feed(&t[i..], &mut c);
+                css.feed(&decode(&t[i..]), &mut c);
             }
             break;
         };
         if let Some((_, css)) = style.as_mut() {
-            css.feed(&t[i..i + lt], &mut c);
+            css.feed(&decode(&t[i..i + lt]), &mut c);
         }
         i += lt;
         let rest = &t[i..];
@@ -215,7 +149,7 @@ pub fn check(text: &str) -> Result<Counts, String> {
         } else if rest.starts_with(b"<?") {
             i = find(t, i + 2, b"?>");
         } else if rest.starts_with(b"<!") {
-            i = doctype(t, i + 2);
+            i = doctype(t, i + 2)?;
         } else if rest.starts_with(b"</") {
             let end = find(t, i + 2, b">");
             stack.pop();
@@ -276,9 +210,11 @@ pub fn check(text: &str) -> Result<Counts, String> {
     Ok(c)
 }
 
-/// Past a `<!DOCTYPE …>` (from after `<!`): its internal subset in `[…]`, quoted strings.
-fn doctype(t: &[u8], mut i: usize) -> usize {
-    let (mut depth, mut quote) = (0u32, None);
+/// Past a `<!DOCTYPE …>` (from after `<!`), its quoted identifiers skipped. An internal subset
+/// (`[…]`) is refused: entities are, so it has no use left, and its comments and instructions
+/// could hide the document from this scan (6D Task 14 re-review of fd583fd4, S5).
+fn doctype(t: &[u8], mut i: usize) -> Result<usize, String> {
+    let mut quote = None;
     while i < t.len() {
         let b = t[i];
         i += 1;
@@ -286,13 +222,12 @@ fn doctype(t: &[u8], mut i: usize) -> usize {
             (Some(q), b) if b == q => quote = None,
             (Some(_), _) => {}
             (None, b'"' | b'\'') => quote = Some(b),
-            (None, b'[') => depth += 1,
-            (None, b']') => depth = depth.saturating_sub(1),
-            (None, b'>') if depth == 0 => break,
+            (None, b'[') => return Err("an internal DTD subset".into()),
+            (None, b'>') => break,
             _ => {}
         }
     }
-    i
+    Ok(i)
 }
 
 /// A start tag from after its `<`: its attributes counted, the element pushed unless it is
@@ -355,11 +290,10 @@ fn element(
             continue;
         };
         let v0 = i + 1;
-        let v1 = t[v0..]
-            .iter()
-            .position(|&b| b == q)
-            .map_or(t.len(), |e| v0 + e);
-        let value = &t[v0..v1];
+        let v1 = memchr::memchr(q, &t[v0..]).map_or(t.len(), |e| v0 + e);
+        // As the parser will read it: character references decoded (S5).
+        let value = decode(&t[v0..v1]);
+        let value = &value[..];
         i = (v1 + 1).min(t.len());
         attrs += 1;
         if attr == b"xmlns" || attr.starts_with(b"xmlns:") {

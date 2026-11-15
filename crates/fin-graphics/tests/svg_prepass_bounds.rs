@@ -354,3 +354,215 @@ fn benign_exports_pass() {
         ),
     );
 }
+
+/// simplecss computes an error position (a scan from the text's start) for every number or `#`
+/// term that no ident or `%` follows (Task 14 re-review of fd583fd4, S1): `stroke-dasharray:1 1 …`
+/// is one declaration but N scans. 200 KB of them took 4.8 s in the pre-pass and again in usvg.
+#[test]
+fn simplecss_term_scans_are_bounded() {
+    let terms = |sep: &str, n: usize| vec!["1"; n].join(sep);
+    let n = 100_000;
+    let attr = |v: String| format!(r#"{H}<rect width="5" height="5" style="{v}"/></svg>"#);
+    let sheet =
+        |v: String| format!(r#"{H}<style>rect{{{v}}}</style><rect width="5" height="5"/></svg>"#);
+    let why = "style text too long";
+    refused_fast(
+        "q_numterms_attr",
+        attr(format!("stroke-dasharray:{}", terms(" ", n))),
+        why,
+    );
+    refused_fast(
+        "q_numterms_sheet",
+        sheet(format!("stroke-dasharray:{}", terms(" ", n))),
+        why,
+    );
+    refused_fast(
+        "q_numterms_commas",
+        attr(format!("stroke-dasharray:{}", terms(",", n))),
+        why,
+    );
+    refused_fast(
+        "q_hashterms_attr",
+        attr(format!("fill:{}", rep("#0", n))),
+        why,
+    );
+    // Terms need no space between them: each `-`, `+` or `.` after a number starts another.
+    for sep in ["-", "+", "."] {
+        refused_fast(
+            &format!("q_numterms_{sep}"),
+            attr(format!("stroke-dasharray:1{}", rep(&format!("{sep}1"), n))),
+            why,
+        );
+    }
+    refused_fast(
+        "q_hashterms_hex_dash",
+        attr(format!("fill:{}", rep("#0a- ", n / 2))),
+        why,
+    );
+}
+
+/// The scan reads character references as the parser does (S5): `&#58;`, `&#123;`, `&#44;` and
+/// `&#125;` are CSS punctuation to simplecss, and `&#97;` is the id `a`.
+#[test]
+fn character_references_do_not_hide_style_or_ids() {
+    let enc = |s: &str| {
+        s.replace(':', "&#58;")
+            .replace('{', "&#123;")
+            .replace(',', "&#x2C;")
+            .replace('}', "&#125;")
+    };
+    // 20,000 × 5,000 reached 3.9 GB and was accepted in the harness; 2,000 × 1,000 copies 2M.
+    let css = format!(
+        "{}{{{}}}",
+        list("g", 2000),
+        vec!["fill:red"; 1000].join(";")
+    );
+    refused_fast(
+        "ent_css_list_decls_2000x1000",
+        format!("{H}<style>{}</style></svg>", enc(&css)),
+        "declarations count once per selector",
+    );
+    let css = format!("a{{{}}}", vec!["fill:red"; 100_000].join(";"));
+    refused_fast(
+        "ent_css_decls_100000",
+        format!("{H}<style>{}</style></svg>", enc(&css)),
+        "style text too long",
+    );
+    let style = format!("stroke-dasharray:{}", vec!["1"; 100_000].join(" "));
+    refused_fast(
+        "ent_style_attr_terms",
+        format!(
+            r#"{H}<rect style="{}"/></svg>"#,
+            style.replace(' ', "&#32;")
+        ),
+        "style text too long",
+    );
+    // One id spelled 20,000 ways (each letter plain, decimal or hex), `<use>`d 20,000 times.
+    let spell = |mut k: usize| -> String {
+        "abcdefghij"
+            .chars()
+            .map(|c| {
+                let s = match k % 3 {
+                    0 => c.to_string(),
+                    1 => format!("&#{};", c as u32),
+                    _ => format!("&#x{:x};", c as u32),
+                };
+                k /= 3;
+                s
+            })
+            .collect()
+    };
+    let ids: String = (0..20_000)
+        .map(|k| format!(r#"<g id="{}"/>"#, spell(k)))
+        .collect();
+    refused_fast(
+        "ent_dupid_use_20000",
+        format!(
+            "{H}<defs>{ids}</defs>{}</svg>",
+            rep(r##"<use href="#abcdefghij"/>"##, 20_000)
+        ),
+        "repeat an id",
+    );
+    // `url(` spelled with a reference is still a reference.
+    refused_fast(
+        "ent_url_dupid_20000",
+        format!(
+            "{H}<defs>{}</defs>{}</svg>",
+            rep(r#"<g id="a"/>"#, 20_000),
+            rep(r##"<rect fill="&#117;rl(#a)"/>"##, 20_000)
+        ),
+        "repeat an id",
+    );
+}
+
+/// An internal DTD subset has no use left (`<!ENTITY` is refused), and a quote inside one of its
+/// comments made the scan skip the whole document (S5).
+#[test]
+fn internal_dtd_subsets_are_refused() {
+    let css = format!("{}{{{}}}", list("g", 2000), rep("fill:red;", 1000));
+    for (name, dtd) in [
+        ("dtd_quote_comment", "<!DOCTYPE svg [ <!-- ' --> ]>"),
+        ("dtd_quote_pi", "<!DOCTYPE svg [ <?x ' ?> ]>"),
+        ("dtd_empty_subset", "<!DOCTYPE svg []>"),
+        (
+            "dtd_public_subset",
+            r#"<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "x.dtd" [ ]>"#,
+        ),
+    ] {
+        refused_fast(
+            name,
+            format!("{dtd}\n{H}<style>{css}</style></svg>\n<!-- ' ]> -->"),
+            "internal DTD subset",
+        );
+    }
+    // A plain DOCTYPE (Illustrator's and Inkscape's older exports) is fine.
+    accepted(
+        "dtd_public",
+        format!(
+            r#"<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">{H}<rect width="5" height="5"/></svg>"#
+        ),
+    );
+}
+
+/// roxmltree reserves a node per `<` and an attribute per `=` in the text, whatever they are
+/// (Optional item of the re-review of fd583fd4): 20 MB of `=` in a `<desc>` or 50 MB of an
+/// unterminated comment of `<!` aborted under the address-space limit.
+#[test]
+fn roxmltree_reservations_are_bounded() {
+    let (r, took) = run(format!("{H}<desc>{}</desc></svg>", rep("=", 20 << 20)));
+    let (code, why) = r.expect_err("eq_text_20mb");
+    assert_eq!(code, "SVG_UNSAFE", "{why}");
+    assert!(why.contains(&format!("{} `=`", scan::MAX_EQUALS)), "{why}");
+    assert!(took < Duration::from_secs(5), "eq_text_20mb took {took:?}");
+    let (r, took) = run(format!("{H}<!--{}", rep("<!", 25 << 20)));
+    let (code, why) = r.expect_err("unterminated_comment_50mb");
+    assert_eq!(code, "SVG_UNSAFE", "{why}");
+    assert!(why.contains(&format!("{} `<`", scan::MAX_MARKUP)), "{why}");
+    assert!(
+        took < Duration::from_secs(5),
+        "unterminated_comment_50mb took {took:?}"
+    );
+}
+
+/// simplecss's position scans of real exports, with the term starts counted (S1): each stays at
+/// least 3× under `MAX_CSS_SCAN`.
+#[test]
+fn benign_exports_scan_well_under_the_css_bound() {
+    // Illustrator, 2,400 classes on 20,000 paths (the review's `illustrator_2400x20000`).
+    let rules: String = (0..2400)
+        .map(|i| format!(".cls-{i}{{fill:#{:02x}0000;stroke:none}}", i % 256))
+        .collect();
+    let paths: String = (0..20_000)
+        .map(|i| {
+            format!(
+                r#"<path class="cls-{}" d="M{} 0L{} 4000"/>"#,
+                i % 2400,
+                i % 4000,
+                i % 4000 + 3
+            )
+        })
+        .collect();
+    let c = scan::check(&format!(
+        "{H}<defs><style>{rules}</style></defs>{paths}</svg>"
+    ))
+    .unwrap();
+    assert!(
+        c.css_scan < scan::MAX_CSS_SCAN / 3,
+        "illustrator_2400: {c:?}"
+    );
+    // Illustrator's stroked classes, four declarations each, 1,000 of them.
+    let rules: String = (0..1000)
+        .map(|i| {
+            format!(
+                ".cls-{i}{{fill:none;stroke:#{:06x};stroke-miterlimit:10;stroke-width:0.{}px}}",
+                i * 997,
+                i % 9 + 1
+            )
+        })
+        .collect();
+    let c = scan::check(&format!("{H}<defs><style>{rules}</style></defs></svg>")).unwrap();
+    assert!(
+        c.css_scan < scan::MAX_CSS_SCAN / 3,
+        "illustrator_stroked_1000: {c:?}"
+    );
+}

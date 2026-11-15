@@ -466,8 +466,9 @@ export declare function commitJobOutput(from: string, to: string, maxBytes: numb
  * (TTF/OTF/TTC) or `.cube` LUT; resolves to `Probe` JSON (`{ kind, duration?, video?, audio?,
  * image?, lottie?, font?, lut?, fingerprint, size }`). Never blocks: anything but a regular file
  * (a folder, FIFO, socket or device) rejects with `ASSET_UNREADABLE`, `details.reason: "NotAFile"`.
- * With `stage` (6D Decision 13), an SVG the sanitiser's pre-pass accepts has the bytes it read
- * written to that path (`media.svgCheck`'s input); nothing is written for another kind.
+ * An SVG is only sniffed (6D Decision 13: markup first, `<svg` in the first 64 KiB; fin-node
+ * parses no SVG, so no size): with `stage`, its exact bytes are copied to that path from the
+ * probe's own handle (`media.svgCheck`'s input); nothing is written for another kind.
  */
 export declare function probe(path: string, stage?: string): Promise<string>;
 

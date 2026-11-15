@@ -294,7 +294,8 @@ describe("the verdict store", () => {
     const key = JSON.parse((JSON.parse(readFileSync(join(dir, file as string), "utf8")) as { key: string }).key) as unknown[];
     const v = mediaVersions();
     expect(key.slice(1)).toEqual([v.renderVersion, v.svgStack, MEDIA_SVG_CHECK, 1, v.svgPrepass]);
-    expect(v.svgPrepass).toBeGreaterThanOrEqual(2);
+    // 3: the re-review of fd583fd4's rules, the aspect-kept raster and the memory policy.
+    expect(v.svgPrepass).toBeGreaterThanOrEqual(3);
   }, 60_000);
 
   test("stale stages are swept at start and the store is pruned to its bound", async () => {

@@ -1309,6 +1309,7 @@ dependencies = [
  "image-webp",
  "imagesize",
  "kamadak-exif",
+ "memchr",
  "png",
  "resvg",
  "serde_json",

@@ -23,8 +23,11 @@ pub const SVG_STACK: &str = "usvg 0.49.0, resvg 0.49.0";
 /// limits). Part of the verdict's key: **bump it whenever a rule or a limit changes**, so verdicts
 /// of the old rules are not reused. 1: Task 14 as of 34c18953; 2: the streaming bounds, the edge
 /// and copy budgets, weighted selector steps, 500,000 nodes, 250,000 expanded elements, 200,000
-/// weighted text characters (owner decision 2026-11-15).
-pub const SVG_PREPASS_VERSION: u32 = 2;
+/// weighted text characters (owner decision 2026-11-15); 3 (Task 14 re-review of fd583fd4):
+/// simplecss's value terms counted, character references decoded by the scan, internal DTD
+/// subsets refused, `<` and `=` capped, the check's raster at 4096 on its longer side with the
+/// aspect kept, and the memory policy (`RLIMIT_AS` the bound; a sampler's kill not kept).
+pub const SVG_PREPASS_VERSION: u32 = 3;
 
 /// The job's one input file (in `in/`).
 pub const SVG_CHECK_INPUT: &str = "in/svg.svg";

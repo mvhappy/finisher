@@ -53,7 +53,7 @@ fn check_converts_and_draws_the_largest_raster() {
         r.raster,
         fin_graphics::svg::largest_raster(Size::new(64, 32))
     );
-    assert_eq!(r.raster, Size::new(4096, 4096));
+    assert_eq!(r.raster, Size::new(4096, 2048));
     assert_eq!(r.blake3, blake3::hash(text.as_bytes()).to_hex().as_str());
     // A cold worker serves one job and exits.
     assert!(p.wait().success());
