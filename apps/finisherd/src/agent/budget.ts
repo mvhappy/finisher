@@ -231,15 +231,21 @@ export class Budget {
    * one has room. The `auto` merge trigger's "within budget" (7B Task 12).
    */
   spent(): Reading | null {
+    return this.spentAll()[0] ?? null;
+  }
+
+  /** Every budget used up, in `spent`'s order (the session's kinds, then the server's day). */
+  spentAll(): Reading[] {
     this.tick();
+    const out: Reading[] = [];
     for (const kind of BUDGET_KINDS) {
       const l = this.ledger.read(this.sessionId, kind);
       const limit = l.limit ?? this.limits[LIMIT_OF[kind]];
-      if (l.used + l.reserved >= limit) return { kind, used: l.used + l.reserved, limit };
+      if (l.used + l.reserved >= limit) out.push({ kind, used: l.used + l.reserved, limit });
     }
     const d = this.ledger.daily(utcDay(this.clock.now()));
-    if (d.used + d.reserved >= this.limits.dailyMoneyMicros) return { kind: "dailyMoney", used: d.used + d.reserved, limit: this.limits.dailyMoneyMicros };
-    return null;
+    if (d.used + d.reserved >= this.limits.dailyMoneyMicros) out.push({ kind: "dailyMoney", used: d.used + d.reserved, limit: this.limits.dailyMoneyMicros });
+    return out;
   }
 
   /** Every reading (money as spent, not held), for the budget facts at the head of a run. */

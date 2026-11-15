@@ -27,7 +27,7 @@ import { Cause, Effect, Exit, Option, type Stream } from "effect";
 import type { CallMeta } from "../diagnostics.ts";
 import { finError, toFinError } from "../errors.ts";
 import { DEFAULT_BUDGET } from "./budget.ts";
-import { cardRefusal } from "./budget-card.ts";
+import { approvalRefusal, cardRefusal } from "./budget-card.ts";
 import { childCarve } from "./carve.ts";
 import { interruptReason, resumeDenied, resumePrompt } from "./child-resume.ts";
 import { CommandOrder, HookContexts, type HookContextItem, type Prompted } from "./hook-context.ts";
@@ -510,7 +510,7 @@ export class Runtime extends RuntimeEngine {
 
   /**
    * `agent.approval.answer` (Decision 21; console `agent approve`), by kind: a `budget` `allow`
-   * raises the limits by `add`, marks the approval used and resumes the session; a `provider`
+   * raises the limits by `add` (refused when that leaves no room), marks it used and resumes; a `provider`
    * answer goes back to the waiting request; a `rule` answer is recorded (its grant, 7B).
    */
   approve(approvalId: string, decision: ApprovalDecision, add: BudgetRaise, by: Principal): Effect.Effect<{ approval: Approval; session: Session }, FinError> {
@@ -536,6 +536,9 @@ export class Runtime extends RuntimeEngine {
           }
           if (b !== undefined) {
             b.raiseAll({ tokens: add.tokens, money: add.moneyMicros, wallMs: add.wallMs });
+            // Still no room (owner answer 2026-11-15): refused, the raise and the answer rolled back.
+            const refused = approvalRefusal(found, b, add, this.clock.now());
+            if (refused !== null) throw refused;
             this.store.consumeApproval(approvalId);
           }
           return { answered };

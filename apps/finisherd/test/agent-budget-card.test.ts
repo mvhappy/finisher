@@ -110,6 +110,18 @@ function stillOpen(id: string, card: Approval): void {
   expect(store.get(id)!.statusReason).toBe("BUDGET_EXCEEDED");
 }
 
+/** A session stopped by the server's 1000-µUSD day (its own tokens limit `tokens`), with its one open card. */
+async function dailyStopped(h: H, tokens = 1_000_000): Promise<{ id: string; card: Approval }> {
+  await h.runtime.boot();
+  const { session } = await run(h.runtime.start({ projectId: "P1", prompt: "go", budget: { tokens } }, PEOPLE, META));
+  await until(() => status(session.id) === "interrupted" && budgetCards(session.id).length === 1, "the daily cap's stop");
+  const [card] = budgetCards(session.id);
+  expect(card!.subject).toEqual({ kind: "dailyMoney", used: 2000, limit: 1000 });
+  return { id: session.id, card: card! };
+}
+const costly: FakeScript = { name: "costly", turns: [[{ emit: [{ type: "message", role: "assistant", blocks: [{ type: "text", text: "dear" }] }, { type: "usage", input: 10, output: 10, cacheRead: 0, cacheWrite: 0, reasoning: 0, costMicros: 2000 }] }]] };
+const daily = { defaults: { ...DEFAULT_BUDGET, dailyMoneyMicros: 1000 } };
+
 describe("an open budget card is re-surfaced, never expired, by a resume or a prompt", () => {
   test("budget_card_resume_names_the_open_card", async () => {
     const h = harness([spend, finish]);
@@ -283,17 +295,6 @@ describe("an open budget card is re-surfaced, never expired, by a resume or a pr
     expect(store.run(next.id)).toMatchObject({ status: "completed" });
   });
 
-  /** A session stopped by the server's 1000-µUSD day (its own tokens limit `tokens`), with its one open card. */
-  async function dailyStopped(h: H, tokens = 1_000_000): Promise<{ id: string; card: Approval }> {
-    await h.runtime.boot();
-    const { session } = await run(h.runtime.start({ projectId: "P1", prompt: "go", budget: { tokens } }, PEOPLE, META));
-    await until(() => status(session.id) === "interrupted" && budgetCards(session.id).length === 1, "the daily cap's stop");
-    const [card] = budgetCards(session.id);
-    expect(card!.subject).toEqual({ kind: "dailyMoney", used: 2000, limit: 1000 });
-    return { id: session.id, card: card! };
-  }
-  const costly: FakeScript = { name: "costly", turns: [[{ emit: [{ type: "message", role: "assistant", blocks: [{ type: "text", text: "dear" }] }, { type: "usage", input: 10, output: 10, cacheRead: 0, cacheWrite: 0, reasoning: 0, costMicros: 2000 }] }]] };
-  const daily = { defaults: { ...DEFAULT_BUDGET, dailyMoneyMicros: 1000 } };
 
   test("budget_card_of_the_daily_cap_holds_on_the_next_day_while_another_kind_is_used_up", async () => {
     // A late `result` charged the session's tokens past their limit after the stop (no second card:
@@ -399,5 +400,156 @@ describe("an open budget card is re-surfaced, never expired, by a resume or a pr
     expect(store.nodes(id)).toHaveLength(nodes);
     expect(store.get(id)).toEqual(session);
     expect(store.approval(card.id)).toEqual(card);
+  });
+});
+
+// Owner answers 2026-11-15 (§7.3): (1) an `allow` that would leave the budget without room is
+// refused `BUDGET_EXCEEDED` naming the card and, per kind still used up, the amount still needed;
+// the raise is rolled back, the card stays open and the session where it was; one approval may
+// raise several kinds; a `dailyMoney` reading cannot be raised. (2) A budget card never expires
+// while its session is held by it.
+describe("an approval that would leave the budget without room is refused, the card kept", () => {
+  /** The refusal of an `allow` on `card`: it names the card, the reading still used up and what is still needed. */
+  function short(e: FinError, card: Approval, reading: object, needed: object): void {
+    expect(e).toMatchObject({ code: "BUDGET_EXCEEDED", details: { approval: card.id, ...reading, needed } });
+    expect((e.details as { needed?: unknown } | undefined)?.needed).toEqual(needed);
+    expect(e.fix).toContain(card.id);
+  }
+
+  test("budget_approve_a_raise_too_small_is_refused_with_the_shortfall_and_the_card_stays_answerable", async () => {
+    const h = harness([spend, finish]);
+    const { id, card } = await stopped(h);
+    await until(() => h.journal.entries.some((e) => e.kind === "approval"), "the card's journal record");
+    const journaled = h.journal.entries.length;
+    // 5010 used of 1000: a raise of 100 leaves 3911 tokens short.
+    const e = await failure(h.runtime.approve(card.id, "allow", { tokens: 100 }, PEOPLE));
+    short(e, card, { kind: "tokens", used: 5010, limit: 1100 }, { tokens: 3911 });
+    expect(e.message).toContain("3911");
+    // The fix is the whole command, with the raise that would do: what was asked plus what is short.
+    expect(e.fix).toContain(`finisherd agent approve ${card.id} allow --kind tokens --add 4011`);
+    // Rolled back: the limit, the card, the session; no journal record of an answer.
+    expect(store.ledger().read(id, "tokens").limit).toBe(1000);
+    stillOpen(id, card);
+    expect(store.approval(card.id)).toEqual(card);
+    expect(h.journal.entries).toHaveLength(journaled);
+    // The same card is still the way back: answered with enough, the session resumes.
+    const answered = await run(h.runtime.approve(card.id, "allow", { tokens: 4011 }, PEOPLE));
+    expect(answered.session.status).toBe("idle");
+    expect(answered.approval).toMatchObject({ id: card.id, status: "answered", decision: "allow", consumedAt: expect.any(Number) });
+    expect(store.ledger().read(id, "tokens").limit).toBe(5011);
+  });
+
+  test("budget_approve_no_raise_at_all_is_refused_naming_the_card_kind", async () => {
+    const h = harness([spend, finish]);
+    const { id, card } = await stopped(h);
+    const e = await failure(h.runtime.approve(card.id, "allow", {}, PEOPLE));
+    short(e, card, { kind: "tokens", used: 5010, limit: 1000 }, { tokens: 4011 });
+    expect(e.fix).toContain(`finisherd agent approve ${card.id} allow --kind tokens --add 4011`);
+    stillOpen(id, card);
+  });
+
+  test("budget_approve_the_wrong_kind_is_refused_naming_the_card_kind", async () => {
+    const h = harness([spend, finish]);
+    const { id, card } = await stopped(h);
+    const money = store.ledger().read(id, "money").limit!;
+    const e = await failure(h.runtime.approve(card.id, "allow", { moneyMicros: 1_000_000 }, PEOPLE));
+    short(e, card, { kind: "tokens", used: 5010, limit: 1000 }, { tokens: 4011 });
+    // What was asked is kept in the fix, beside what is short.
+    expect(e.fix).toContain(`finisherd agent approve ${card.id} allow --kind tokens --add 4011 --kind money --add 1`);
+    expect(store.ledger().read(id, "money").limit).toBe(money);
+    stillOpen(id, card);
+  });
+
+  test("budget_approve_two_kinds_used_up_one_raised_is_refused_naming_the_other_then_both_resume", async () => {
+    const h = harness([spend, finish]);
+    const { id, card } = await stopped(h);
+    // The session's money is used up too (a late charge): 12.5 USD of 10.
+    const m = store.ledger().read(id, "money");
+    store.ledger().add(id, "money", { used: 12_500_000 - m.used });
+    const e = await failure(h.runtime.approve(card.id, "allow", { tokens: 100_000 }, PEOPLE));
+    short(e, card, { kind: "money", used: 12_500_000, limit: 10_000_000 }, { moneyMicros: 2_500_001 });
+    expect(e.message).toContain("2.500001 USD");
+    expect(e.fix).toContain(`finisherd agent approve ${card.id} allow --kind tokens --add 100000 --kind money --add 2.500001`);
+    expect(store.ledger().read(id, "tokens").limit).toBe(1000);
+    stillOpen(id, card);
+    // Both kinds at once, in one approval: the session resumes.
+    const answered = await run(h.runtime.approve(card.id, "allow", { tokens: 100_000, moneyMicros: 2_500_001 }, PEOPLE));
+    expect(answered.session.status).toBe("idle");
+    expect(store.ledger().read(id, "tokens").limit).toBe(101_000);
+    expect(store.ledger().read(id, "money").limit).toBe(12_500_001);
+    expect(store.approvals(id).map((a) => [a.id, a.status])).toEqual([[card.id, "answered"]]);
+  });
+
+  test("budget_approve_of_the_daily_cap_is_refused_with_its_notice_until_the_next_utc_day", async () => {
+    const h = harness([costly, finish], daily);
+    const { id, card } = await dailyStopped(h);
+    const tokens = store.ledger().read(id, "tokens").limit;
+    for (const add of [{}, { tokens: 100 }]) {
+      const e = await failure(h.runtime.approve(card.id, "allow", add, PEOPLE));
+      expect(e).toMatchObject({ code: "BUDGET_EXCEEDED", details: { approval: card.id, kind: "dailyMoney", used: 2000, limit: 1000, clearsAt: expect.stringMatching(/T00:00:00/) } });
+      expect((e.details as { needed?: unknown } | undefined)?.needed).toEqual({});
+      expect(e.fix).toContain("clears at 00:00 UTC");
+      expect(e.fix).toContain(`${utcDay(card.requestedAt)} (UTC)`);
+      expect(store.ledger().read(id, "tokens").limit).toBe(tokens);
+      stillOpen(id, card);
+    }
+    // The next UTC day the card's own reading has room: the approval goes through and resumes.
+    clock.advance(DAY_MS);
+    const answered = await run(h.runtime.approve(card.id, "allow", {}, PEOPLE));
+    expect(answered.session.status).toBe("idle");
+    expect(answered.approval).toMatchObject({ status: "answered", decision: "allow" });
+  });
+
+  test("budget_approve_a_daily_card_with_the_tokens_also_used_up_names_both_in_the_fix", async () => {
+    const h = harness([costly, finish], daily);
+    const { id, card } = await dailyStopped(h, 1000);
+    store.ledger().add(id, "tokens", { used: 5000 });
+    const e = await failure(h.runtime.approve(card.id, "allow", {}, PEOPLE));
+    expect(e).toMatchObject({ code: "BUDGET_EXCEEDED", details: { approval: card.id, kind: "dailyMoney", needed: { tokens: 4021 } } });
+    expect(e.fix).toContain("clears at 00:00 UTC");
+    expect(e.fix).toContain(`finisherd agent approve ${card.id} allow --kind tokens --add 4021`);
+    stillOpen(id, card);
+  });
+
+  test("budget_approve_deny_is_unchanged", async () => {
+    const h = harness([spend, finish]);
+    const { id, card } = await stopped(h);
+    const r = await run(h.runtime.approve(card.id, "deny", {}, PEOPLE));
+    expect(r.approval).toMatchObject({ status: "answered", decision: "deny" });
+    expect(status(id)).toBe("interrupted");
+  });
+});
+
+describe("a budget card never expires while its session is held by it", () => {
+  test("budget_card_older_than_the_ttl_is_not_expired_while_held", async () => {
+    const h = harness([spend, finish]);
+    const { id, card } = await stopped(h);
+    // A rule card of the same session keeps its TTL.
+    const { approval: rule } = store.openApproval({ sessionId: id, kind: "rule", subject: { command: "branch.delete" }, argsHash: "h", expiresAt: clock.now() + 7 * DAY_MS });
+    expect(rule.status).toBe("open");
+    clock.advance(8 * DAY_MS);
+    await h.runtime.sweep();
+    expect(store.approval(rule.id)).toMatchObject({ status: "expired" });
+    expect(store.approval(card.id)).toMatchObject({ status: "open" });
+    // Still the way back: a resume names it, and the answer is taken (not `APPROVAL_EXPIRED`).
+    namesCard(await failure(h.runtime.resume(id, PEOPLE)), card);
+    const answered = await run(h.runtime.approve(card.id, "allow", { tokens: 100_000 }, PEOPLE));
+    expect(answered.session.status).toBe("idle");
+    expect(answered.approval).toMatchObject({ status: "answered", decision: "allow" });
+  });
+
+  test("budget_card_past_the_ttl_survives_a_restart_and_ends_with_its_session", async () => {
+    const first = harness([spend]);
+    const { id, card } = await stopped(first);
+    await first.runtime.abandon();
+    clock.advance(8 * DAY_MS);
+    store = new AgentStore(control, dir, clock, systemIds(clock));
+    const second = harness([finish]);
+    // The boot's sweep of overdue approvals skips it.
+    await second.runtime.boot();
+    expect(store.approval(card.id)).toMatchObject({ status: "open" });
+    // It ends with the session.
+    await run(second.runtime.end(id, PEOPLE));
+    expect(store.approval(card.id)?.status).not.toBe("open");
   });
 });
