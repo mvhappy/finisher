@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use fin_compositor::stages::testing::{IDENTITY, INPUTS};
-use fin_compositor::{LayerIssue, Lut3d, MattePicture, Picture, PictureProvider};
+use fin_compositor::{FramePair, LayerIssue, Lut3d, MattePicture, Picture, PictureProvider};
 use fin_core::BlendMode;
 use fin_core::eval::{EffectPlan, FramePlan, Layer, MaskPlan, PlanValue};
 use fin_media::{Range, Size};
@@ -119,12 +119,14 @@ pub fn test_matte() -> MattePicture {
     }
 }
 
-/// Rasters, plus one LUT (`lut1`) and one matte for every mask.
+/// Rasters, plus one LUT (`lut1`) and one matte for every mask; a blended clip (6D Decision
+/// 26) whose asset has a raster in `second` too blends the two at `w = 0.4`.
 #[derive(Clone)]
 pub struct Staged {
     pub rasters: Rasters,
     pub lut: Arc<Lut3d>,
     pub matte: Arc<MattePicture>,
+    pub second: Rasters,
 }
 
 impl Staged {
@@ -133,6 +135,7 @@ impl Staged {
             rasters,
             lut: Arc::new(test_lut()),
             matte: Arc::new(test_matte()),
+            second: Rasters::default(),
         }
     }
 }
@@ -140,6 +143,16 @@ impl Staged {
 impl PictureProvider for Staged {
     fn picture(&mut self, l: &Layer) -> Result<Picture<'_>, LayerIssue> {
         self.rasters.picture(l)
+    }
+
+    fn frame_pair(&mut self, l: &Layer) -> Result<FramePair<'_>, LayerIssue> {
+        let a = self.rasters.picture(l)?;
+        let asset = &l.source.as_ref().expect("a clip's source").asset;
+        if !self.second.0.contains_key(asset) {
+            return Ok(FramePair::single(a));
+        }
+        let b = self.second.picture(l)?;
+        Ok(FramePair { a, b, w: 0.4 })
     }
 
     fn matte(&mut self, _: &Layer, _: &MaskPlan) -> Result<Arc<MattePicture>, LayerIssue> {
