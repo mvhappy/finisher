@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { pathForPlatform as pathOf } from "./platform-path.ts";
 import type { Harness } from "@finisher/contracts";
 import { finError } from "../errors.ts";
-import { type CliHome, credentialScanDirs, knownHomes, protectedFiles, type Unconfinable } from "./cli-home-rule.ts";
+import { anthropicGrantDirs, type CliHome, credentialScanDirs, knownHomes, protectedFiles, type Unconfinable } from "./cli-home-rule.ts";
 
 // Whether this is a test-hooks build: `cli-home.ts` sets it from fin-node, so the guard modules
 // and their tests load without fin-node (review 7D-4: the Windows PC run).
@@ -117,13 +117,17 @@ export async function resolveCliHome(
   // `stat` follows symlinks, so resolving here only adds a touch under the home during detection).
   const creds = protectedFiles(home, platform, parent, cwd);
   const credDirs = credentialScanDirs(home, platform, parent, cwd);
+  // The Anthropic store(s) granted to the CLI process under the launcher (owner 2026-11-15, for
+  // Console and federation sign-ins); the agent's file tools stay refused by the guard.
+  const anthropicAt = harness === "claudeCode" ? anthropicGrantDirs(home, platform, parent, cwd) : [];
+  const anthropic = await Promise.all(anthropicAt.map((a: string) => resolveNearest(a, realpath, platform)));
   return {
     harness,
     home,
     dir,
     roots,
     real,
-    grant: [...real, ...state],
+    grant: [...new Set([...real, ...state, ...anthropic])],
     guarded: [...new Set([...roots, ...real, ...known, ...knownReal])],
     prefixes,
     credentials: creds,

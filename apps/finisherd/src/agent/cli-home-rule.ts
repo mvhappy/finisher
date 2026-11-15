@@ -82,6 +82,29 @@ export function credentialStores(home: string, platform: NodeJS.Platform, parent
  * (profile files and the federation subdir), the explicit federation cache at depth 1. Not the
  * state dirs (logs/caches, which can be large and hold no sign-in token).
  */
+/**
+ * The Anthropic sign-in store directories to **grant** the CLI process under the launcher (owner
+ * 2026-11-15, for Console and federation sign-ins): `~/.config/anthropic` (and `$XDG_CONFIG_HOME/
+ * anthropic`, `%APPDATA%\Anthropic`, `ANTHROPIC_CONFIG_DIR`) and `CLAUDE_CODE_FEDERATION_CACHE_DIR`.
+ * `~/.claude`/`~/.codex`/state are granted elsewhere (`CliHome.grant`). The agent's file tools stay
+ * refused by the guard.
+ */
+export function anthropicGrantDirs(home: string, platform: NodeJS.Platform, parent: NodeJS.ProcessEnv, cwd: string = process.cwd()): string[] {
+  const { join } = pathOf(platform);
+  const out: string[] = [];
+  if (platform === "win32") out.push(join(configured(parent.APPDATA, platform, cwd) ?? join(home, "AppData", "Roaming"), "Anthropic"));
+  else {
+    out.push(join(home, ".config", "anthropic"));
+    const xdg = configured(parent.XDG_CONFIG_HOME, platform, cwd);
+    if (xdg !== undefined) out.push(join(xdg, "anthropic"));
+  }
+  const set = configured(parent.ANTHROPIC_CONFIG_DIR, platform, cwd);
+  if (set !== undefined) out.push(set);
+  const fed = configured(parent.CLAUDE_CODE_FEDERATION_CACHE_DIR, platform, cwd);
+  if (fed !== undefined) out.push(fed);
+  return [...new Set(out)];
+}
+
 export function credentialScanDirs(home: string, platform: NodeJS.Platform, parent: NodeJS.ProcessEnv, cwd: string = process.cwd()): { dir: string; depth: number; prefix?: string }[] {
   const { join } = pathOf(platform);
   const out = new Map<string, { depth: number; prefix?: string }>();

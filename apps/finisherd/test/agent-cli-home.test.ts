@@ -48,7 +48,8 @@ describe("which home, and how it is resolved (spec §8.6.1)", () => {
     mkdirSync(join(home, ".claude"), { recursive: true });
     const plain = await resolveCliHome("claudeCode", "linux", { HOME: home });
     expect(plain).toMatchObject({ dir: join(home, ".claude"), roots: [join(home, ".claude"), join(home, ".claude.json")], unconfinable: "O5" });
-    expect(plain!.grant).toEqual([join(home, ".claude"), join(home, ".claude.json"), join(home, ".cache", "claude-cli-nodejs"), join(home, ".local", "state", "claude")]);
+    // The grant adds the Anthropic store for Console/federation sign-ins (owner 2026-11-15).
+    expect(plain!.grant).toEqual([join(home, ".claude"), join(home, ".claude.json"), join(home, ".cache", "claude-cli-nodejs"), join(home, ".local", "state", "claude"), join(home, ".config", "anthropic")]);
     const cfg = join(tmp, "cfg");
     mkdirSync(cfg);
     const moved = await resolveCliHome("claudeCode", "linux", { HOME: home, CLAUDE_CONFIG_DIR: cfg });
@@ -68,7 +69,7 @@ describe("which home, and how it is resolved (spec §8.6.1)", () => {
     mkdirSync(join(realHome, "cfg"));
     symlinkSync(join(tmp, "var", "home"), join(tmp, "linked"));
     const viaLink = (await resolveCliHome("claudeCode", "linux", { HOME: join(tmp, "linked", "u"), CLAUDE_CONFIG_DIR: join(tmp, "linked", "u", "cfg") }))!;
-    expect(viaLink.grant).toEqual([join(realHome, "cfg"), join(realHome, ".cache", "claude-cli-nodejs"), join(realHome, ".local", "state", "claude")]);
+    expect(viaLink.grant).toEqual([join(realHome, "cfg"), join(realHome, ".cache", "claude-cli-nodejs"), join(realHome, ".local", "state", "claude"), join(realHome, ".config", "anthropic")]);
     const plainLinked = (await resolveCliHome("claudeCode", "linux", { HOME: join(tmp, "linked", "u") }))!;
     expect(plainLinked.real).toEqual([join(realHome, ".claude"), join(realHome, ".claude.json")]);
     // Windows: never granted until O10, for both CLIs.
