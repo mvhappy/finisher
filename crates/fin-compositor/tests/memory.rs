@@ -395,6 +395,7 @@ fn the_pool_refuses_past_the_frame_cap() {
 // layers drawn onto both sides of an open transition, and blended clips (6D Task 28).
 
 /// A transition's side.
+#[cfg(not(target_os = "wasi"))]
 fn side(mut l: Layer, kind: &str, role: &str) -> Layer {
     l.transition = Some(common::transitions::transition(kind, "linear", 0.4, role));
     l
@@ -413,6 +414,7 @@ fn blur(radius: f64) -> EffectPlan {
 
 /// The review's repro: eight small images (uploads held to the frame's end), then a root
 /// dissolve; the cap holds the frame, the eight uploads and one draw.
+#[cfg(not(target_os = "wasi"))]
 fn root_transition_after_uploads() -> (FramePlan, u64) {
     let small = |item: &str| image_layer(item, "red", BlendMode::Multiply, 1.0, 0.3, [0.0, 0.0]);
     let mut layers: Vec<Layer> = (0..8).map(|k| small(&format!("s{k}"))).collect();
@@ -428,6 +430,7 @@ fn root_transition_after_uploads() -> (FramePlan, u64) {
 /// The review's sweep plan: a root dissolve whose incoming side is a blurred group holding a
 /// blurred, LUT-graded child, an adjustment layer and a transition into a blurred nested
 /// group; a root adjustment layer, small images and several blend modes.
+#[cfg(not(target_os = "wasi"))]
 fn complex() -> FramePlan {
     use common::chains::asset_effect;
     let img = |item: &str, asset: &str, scale: f64, blend: BlendMode| {
@@ -472,6 +475,7 @@ fn complex() -> FramePlan {
 
 /// Layers drawn onto both sides of an open root transition (between its sides: a picture with
 /// a blur, a group, small images), an adjustment layer as the incoming side.
+#[cfg(not(target_os = "wasi"))]
 fn both_sides() -> FramePlan {
     let mut between = image_layer("m", "g", BlendMode::Overlay, 0.8, 0.6, [-3.0, 2.0]);
     between.effects = vec![blur(1.5)];
@@ -558,12 +562,14 @@ fn masks_plan_runs_a_strided_choke() {
 }
 
 /// The provider of the parity plans (with the corpus LUT for `lut1`).
+#[cfg(not(target_os = "wasi"))]
 fn staged() -> common::chains::Staged {
     common::chains::Staged::new(pictures())
 }
 
 /// [`staged`] whose blended clips blend each picture with a second one of its size (6D Task
 /// 28).
+#[cfg(not(target_os = "wasi"))]
 fn blending() -> common::chains::Staged {
     let mut s = staged();
     s.second.0.insert(
@@ -578,6 +584,7 @@ fn blending() -> common::chains::Staged {
 /// Blended clips (6D Task 28: a second upload and the mix's targets each) everywhere a draw is
 /// charged: the base, both sides of a root crossfade, a blurred clip between them (drawn onto
 /// both), a group's child, and under an adjustment layer.
+#[cfg(not(target_os = "wasi"))]
 fn frame_blend() -> FramePlan {
     let blended = |mut l: Layer| {
         l.frame_blend = fin_core::FrameBlend::Blend;
@@ -610,6 +617,7 @@ fn frame_blend() -> FramePlan {
 
 /// The smallest cap that holds the frame itself: its pair, its output and a root
 /// transition's upper pair. (At the real caps it always fits, `root_fits_the_real_caps`.)
+#[cfg(not(target_os = "wasi"))]
 fn root_floor() -> u64 {
     2 * pair_bytes(OUT) + px(OUT) * OUT_TEXEL
 }

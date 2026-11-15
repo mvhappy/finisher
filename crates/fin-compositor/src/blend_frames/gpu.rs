@@ -6,10 +6,14 @@
 
 use fin_core::CoreError;
 
-use crate::blend_frames::uniforms;
 use crate::gpu::{Compositor, Stage, bind, pass, uniform, view};
 use crate::gpu_pass::Frame;
 use crate::picture::FramePair;
+
+/// `blend_frames.wgsl`'s uniform block: the weight, padded to a `vec4f`.
+fn uniforms(w: f32) -> [f32; 4] {
+    [w, 0.0, 0.0, 0.0]
+}
 
 impl Compositor {
     /// `pair` into `level0`: its one frame ingested, or its two frames ingested and mixed.

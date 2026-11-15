@@ -17,7 +17,7 @@ use common::pictures::{image_layer, plan};
 use common::transitions::transition;
 use fin_compositor::{
     FramePair, LayerIssue, MattePicture, Picture, PictureProvider, RenderOutput, RgbaColour,
-    RgbaPicture, SourceFrame, Start, reference,
+    RgbaPicture, SourceFrame, reference,
 };
 use fin_core::eval::{EffectPlan, FramePlan, ItemKind, Layer, MaskPlan, PlanValue, eval_frame};
 use fin_core::{BlendMode, FrameBlend, Rational, upcast_snapshot};
@@ -425,9 +425,10 @@ fn mix_is_premultiplied_encoded() {
 /// Slow motion, where blending matters: a 24 fps clip at speed 1/4 on a 30 fps timeline (source
 /// time `k/120`) steps smoothly through its frames instead of holding each for five frames: a
 /// flat grey clip whose frame `i` is `10·i` renders `10·24·s` at every timeline frame (within
-/// one code); without blending it holds. Reversed, the same frames come back in reverse order.
+/// one code); without blending it holds. Source times walked backwards (the model has no
+/// reversed clips; a plan may ask times in any order) bring the same frames back in reverse.
 #[test]
-fn slow_motion_and_reversed() {
+fn slow_motion_and_backwards_source_times() {
     let mut src = Clips::with(vec![("g", grey_clip())]);
     let at = |src: &mut Clips, k: i64, blend: bool| {
         grey(&render(
@@ -453,9 +454,9 @@ fn slow_motion_and_reversed() {
         );
     }
     assert!(forward.windows(2).all(|w| w[0] < w[1]), "{forward:?}");
-    let reversed: Vec<u8> = (0..=40).map(|k| at(&mut src, 40 - k, true)).collect();
+    let backwards: Vec<u8> = (0..=40).map(|k| at(&mut src, 40 - k, true)).collect();
     forward.reverse();
-    assert_eq!(reversed, forward);
+    assert_eq!(backwards, forward);
 }
 
 /// A VFR source blends by each pair's own spacing: frames at 0, 10, 40 and 41 ticks (of
@@ -865,7 +866,7 @@ fn blend_within_t1() {
         cases.push((name, p, Box::new(make), CORPUS_OUT));
     }
     for (name, p, provider, out) in cases {
-        let want = reference::render_with(&p, &mut *provider(), out, Start::OpaqueBlack);
+        let want = reference::render(&p, &mut *provider(), out);
         let got = c.render(&gpu, &p, &mut *provider(), out).unwrap();
         assert_eq!(got.skipped, want.skipped, "{name}");
         let m = t1(&want.rgba8, &got.rgba8);

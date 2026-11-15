@@ -5,7 +5,7 @@
 //! editors' frame blending does), and the mix is the layer's level 0: its mip levels, effects
 //! and mask see one picture. This module is the one definition both compositors follow: which
 //! layers ask for a pair ([`fetch`]), which pairs are mixed ([`settle`]), the weight's uniform
-//! ([`uniforms`]) and what a mix costs ([`upload_bytes`], [`transient_bytes`]);
+//! (`blend_frames/gpu.rs`) and what a mix costs ([`upload_bytes`], [`transient_bytes`]);
 //! `reference/blend_frames.rs` and `blend_frames.wgsl` (`blend_frames/gpu.rs`) are its twins.
 //!
 //! **Memory** ([`crate::memory`]): the second frame's upload is held for the frame like the
@@ -29,11 +29,6 @@ use crate::source::LayerIssue;
 /// `a + w·(b − a)` per component (the crossfade's display-encoded mix).
 pub fn mix(a: [f32; 4], b: [f32; 4], w: f32) -> [f32; 4] {
     mix_encoded(a, b, w)
-}
-
-/// `blend_frames.wgsl`'s uniform block: the weight, padded to a `vec4f`.
-pub(crate) fn uniforms(w: f32) -> [f32; 4] {
-    [w, 0.0, 0.0, 0.0]
 }
 
 /// The layer's picture or pictures: a clip with `frame_blend: Blend` asks the provider for its

@@ -514,10 +514,10 @@ fn vfr_pair_weights() {
 }
 
 /// A slowed clip (speed 1/4 at 24 fps on a 30 fps timeline: source time `k/120`) blends the
-/// frames it steps between with weights that rise across each frame; a reversed one walks the
-/// same pairs back with the same weights.
+/// frames it steps between with weights that rise across each frame; source times walked
+/// backwards (the model has no reversed clips) give the same pairs back with the same weights.
 #[test]
-fn slow_and_reversed_pairs() {
+fn slow_and_backwards_source_times() {
     let t = cfr(24, 1, 100, 0);
     let forward: Vec<_> = (0..=10).map(|k| pair(&t, r(k, 120))).collect();
     assert_eq!(
@@ -536,11 +536,11 @@ fn slow_and_reversed_pairs() {
             (2, 2, r(0, 1)),
         ]
     );
-    // Reversed from 10/120 down to 0: the same pairs in reverse order.
-    let reversed: Vec<_> = (0..=10).map(|k| pair(&t, r(10 - k, 120))).collect();
+    // From 10/120 down to 0: the same pairs in reverse order.
+    let backwards: Vec<_> = (0..=10).map(|k| pair(&t, r(10 - k, 120))).collect();
     let mut back = forward.clone();
     back.reverse();
-    assert_eq!(reversed, back);
+    assert_eq!(backwards, back);
 }
 
 fn cases(default: u32) -> ProptestConfig {

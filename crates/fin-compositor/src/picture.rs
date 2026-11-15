@@ -188,14 +188,13 @@ pub(crate) fn picture_readable(pic: &Picture) -> Result<(), Value> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_pointer_width = "64"))]
 mod tests {
     use super::*;
 
     /// A raster's byte length is computed in `usize`, checked: a size whose `4 × w × h`
     /// overflows `u32` is not truncated.
     #[test]
-    #[cfg(target_pointer_width = "64")]
     fn rgba_len_does_not_wrap() {
         assert_eq!(rgba_len(Size::new(3, 2)), Some(24));
         assert_eq!(rgba_len(Size::new(0, 5)), Some(0));

@@ -210,7 +210,9 @@ fn gcd(mut a: u128, mut b: u128) -> u128 {
 
 /// `num / den` (`0 < num < den`) as a reduced [`Rational`]; when the reduced parts pass 64
 /// bits (a time with a denominator near `i64::MAX` on a 90 kHz track), both are shifted right
-/// together until they fit: off by less than 2⁻⁶⁰ relative, far below the `f32` it becomes.
+/// together until they fit, and the numerator is then clamped to `1 … d − 1`, so the weight
+/// stays strictly between 0 and 1 (a pair always mixes, never collapses to `b` or to a weight
+/// of 0 with `a ≠ b`): off by less than 2⁻⁶⁰ relative, far below the `f32` it becomes.
 fn ratio(num: u128, den: u128) -> Rational {
     let g = gcd(num, den).max(1);
     let (mut n, mut d) = (num / g, den / g);
@@ -218,7 +220,9 @@ fn ratio(num: u128, den: u128) -> Rational {
         n >>= 1;
         d >>= 1;
     }
-    Rational::new(n as i64, d.max(1) as i64).expect("a positive denominator")
+    let d = d.max(2);
+    let n = n.clamp(1, d - 1);
+    Rational::new(n as i64, d as i64).expect("a positive denominator")
 }
 
 /// The pair of frames around source time `s` (see [`FramePairAt`]); every comparison is exact
@@ -277,4 +281,28 @@ pub fn decode_start(table: &SampleTable, i: usize) -> usize {
         };
     }
     at.decode_index as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `ratio` keeps `0 < w < 1` (so `a ≠ b` always has a weight and never `b` alone) even when
+    /// the reduced parts pass 64 bits and are shifted: `2⁶³ / (2⁶³ + 1)` would shift to 1, and
+    /// `1 / (2⁶⁴ + 1)` to 0.
+    #[test]
+    fn ratio_stays_inside_the_open_interval() {
+        let one = Rational::from_int(1);
+        for (num, den) in [
+            (1u128 << 63, (1u128 << 63) + 1),
+            (1, (1u128 << 64) + 1),
+            ((1u128 << 90) - 1, 1u128 << 90),
+            (1, 3),
+            (2, 4),
+        ] {
+            let w = ratio(num, den);
+            assert!(w.is_positive() && w < one, "{num}/{den}: {w}");
+        }
+        assert_eq!(ratio(2, 4), Rational::new(1, 2).unwrap());
+    }
 }

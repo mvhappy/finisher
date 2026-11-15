@@ -25,15 +25,13 @@
 //! around its source time ([`Sources::frame_pair`], `frame_pair_at` on the same table the
 //! nearest frame comes from), both decoded through the same open reader (the earlier first, so
 //! a run decodes forward); the earlier is copied out of the reader's cache for the frame, since
-//! the compositor holds both at once. A proxy keeps one frame per original frame (spec §7.1), so
-//! it blends the same pair with the same weight; a proxy is used only when both its frames
-//! decode.
+//! the compositor holds both at once. A later frame that does not decode (or has another size)
+//! leaves one frame drawn alone. A proxy keeps one frame per original frame (spec §7.1), so it
+//! blends the same pair with the same weight; a proxy is used only when both its frames decode.
 
 use std::time::Instant;
 
-use std::fs::File;
-
-use fin_codecs::{DecodedFrame, FrameReader, ProbeResult};
+use fin_codecs::{DecodedFrame, ProbeResult};
 use fin_compositor::{FramePair, LayerIssue, Picture, SourceFrame, SourceProvider};
 use fin_core::Rational;
 use fin_core::eval::Layer;
@@ -41,13 +39,11 @@ use fin_media::jobs::{
     LayerReads, LookNotice, LookProxyFallback, LookSource, ManifestAsset, ManifestProxy,
     RenderManifest,
 };
-use fin_media::{
-    ChromaSiting, ColourTags, Matrix, Primaries, SampleTable, Transfer, VideoCodec, frame_at,
-    frame_pair_at,
-};
+use fin_media::{ChromaSiting, ColourTags, Matrix, Primaries, Transfer, VideoCodec};
 use serde_json::json;
 
 use super::open_cache::{Entry, Got, OpenCache, missing, open_original_in};
+use super::pairs::{Pick, decode};
 use super::proxy_source::{LOOK_TIER, Refusal};
 
 /// One frame's view of the worker's sources.
@@ -58,7 +54,8 @@ pub struct Sources<'a> {
     /// Sources opened and reused while rendering (each layer that asked counts once per frame).
     pub opened: u32,
     pub reused: u32,
-    /// The presented frame index each drawn layer got, by item id.
+    /// The presented frame index each drawn layer got, by item id (a blended clip's: the
+    /// earlier of its two frames, or the one frame it drew alone).
     pub chosen: Vec<(String, usize)>,
     /// Microseconds spent getting each source picture (decoding, or the reader's cache), with
     /// the decoder's backend: one entry per drawn layer.
@@ -75,59 +72,6 @@ pub struct Sources<'a> {
     pub notices: Vec<LookNotice>,
     /// The earlier frame of the last blended pair, copied out of its reader (module docs).
     held: Option<DecodedFrame>,
-}
-
-/// The frames a layer draws: `a` and `b` (the same index unless blended) and `b`'s weight.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Pick {
-    a: usize,
-    b: usize,
-    w: f32,
-}
-
-impl Pick {
-    /// The nearest frame at `time` on `table`, or (`blend`) the pair around it.
-    fn at(table: &SampleTable, time: Rational, blend: bool) -> Pick {
-        if blend {
-            let p = frame_pair_at(table, time);
-            Pick {
-                a: p.a,
-                b: p.b,
-                w: p.weight(),
-            }
-        } else {
-            let a = frame_at(table, time).index;
-            Pick { a, b: a, w: 0.0 }
-        }
-    }
-}
-
-/// Decodes `pick`'s frames from `reader` (`a` first), `a` copied into `held` when there are
-/// two; the decode time is added to `micros`.
-fn decode<'r>(
-    reader: &'r mut FrameReader<File>,
-    held: &'r mut Option<DecodedFrame>,
-    pick: Pick,
-    micros: &mut u64,
-) -> Result<(&'r DecodedFrame, &'r DecodedFrame), fin_core::CoreError> {
-    let started = Instant::now();
-    if pick.a == pick.b {
-        let f = reader.frame(pick.a);
-        *micros += micros_since(started);
-        let f = f?;
-        return Ok((f, f));
-    }
-    let a = reader.frame(pick.a).cloned();
-    let a = match a {
-        Ok(a) => held.insert(a),
-        Err(e) => {
-            *micros += micros_since(started);
-            return Err(e);
-        }
-    };
-    let b = reader.frame(pick.b);
-    *micros += micros_since(started);
-    Ok((a, b?))
 }
 
 /// The original of a layer whose asset lists a proxy, as the layer asks for it.
@@ -225,7 +169,6 @@ impl<'a> Sources<'a> {
 
     /// The proxy frames `pick` of the entry [`pick_proxy`](Self::pick_proxy) just opened.
     fn proxy_frames(&mut self, item: &str, pick: Pick) -> Result<FramePair<'_>, LayerIssue> {
-        self.chosen.push((item.to_owned(), pick.a));
         self.proxied += 1;
         let (reader, side) = self
             .cache
@@ -238,9 +181,15 @@ impl<'a> Sources<'a> {
             .ok_or_else(|| missing(item, "noVideo", None))?;
         let backend = reader.backend().0;
         let mut micros = 0;
+        // `pick_proxy` decoded these frames: they come from the reader's cache (which keeps
+        // `FRAME_BUDGET / 4`, several frames at any size the decoder accepts), not decoded
+        // again (measured at 1080p, debug build: about 1 µs a lookup against 14 ms for the
+        // check's decode; the copy of `a` about 1 ms).
         let got = decode(reader, &mut self.held, pick, &mut micros);
         self.decodes.push((backend, micros));
-        let (a, b) = got.map_err(|e| decode_issue(item, e))?;
+        let drawn = got.as_ref().map_or(pick.a, |g| g.2.a);
+        self.chosen.push((item.to_owned(), drawn));
+        let (a, b, pick) = got.map_err(|e| decode_issue(item, e))?;
         self.first_decode.get_or_insert((video.codec, backend));
         // The proxy is tagged BT.709 SDR (tone mapped when it was made); the original's
         // rotation and pixel aspect are applied from the entry (not baked into the pixels),
@@ -303,12 +252,13 @@ impl<'a> Sources<'a> {
             .clone()
             .ok_or_else(|| missing(&s.asset, "noVideo", None))?;
         let pick = Pick::at(reader.table(), s.time, blend);
-        self.chosen.push((l.item.clone(), pick.a));
         let backend = reader.backend().0;
         let mut micros = 0;
         let got = decode(reader, &mut self.held, pick, &mut micros);
         self.decodes.push((backend, micros));
-        let (a, b) = got.map_err(|e| decode_issue(&s.asset, e))?;
+        let drawn = got.as_ref().map_or(pick.a, |g| g.2.a);
+        self.chosen.push((l.item.clone(), drawn));
+        let (a, b, pick) = got.map_err(|e| decode_issue(&s.asset, e))?;
         self.first_decode.get_or_insert((video.codec, backend));
         // An OS-tone-mapped frame keeps its BT.709 SDR tags and drops the HDR metadata.
         let [a, b] = [a, b].map(|f| {
