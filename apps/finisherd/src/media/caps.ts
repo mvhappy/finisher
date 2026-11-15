@@ -1,9 +1,10 @@
 // `media.capabilities` (6A plan Task 13; v2, 6B-1 Task 8): what this machine's media worker can
 // decode, encode and draw on (the capability probe's report), answered by a warm
 // `media.capabilities` job once per server run and kept.
-// A failure is not kept: the next call asks again. A **provisional** answer (an encoder
-// `excluded` as `hung`: its test clip passed `ENCODER_HUNG`'s deadline, which a starved machine
-// can cause) is kept and answered, and asked for again in the background after each of
+// A failure is not kept: the next call asks again. A **provisional** answer (`provisional:
+// true`: a timeout left something out, an encoder's clip or intra-only clip hung or a decoder's
+// fixture timed out, which a starved machine can cause; an answer from before the flag is
+// provisional when an encoder is `excluded` as `hung`) is kept and answered, and asked for again in the background after each of
 // `REPROBE_AFTER_MS` (three more probes at most per run, until one is not provisional); each
 // answer replaces the last (6B-1 Task 8 review S2). Each answer sizes the `hwenc` pool (6B-1
 // Task 9, Decision 18): the smallest session limit the probe counted on a hardware encoder, else
@@ -24,10 +25,12 @@ export const HWENC_DEFAULT = 2;
 /** When a provisional answer is asked for again: after the first answer, then after each re-probe that was provisional too. */
 export const REPROBE_AFTER_MS: ReadonlyArray<number> = [60_000, 5 * 60_000, 15 * 60_000];
 
-/** Whether an answer is provisional: an encoder left out because its test clip hung (perhaps the machine's load, not the encoder). */
+/** Whether an answer is provisional: its `provisional` flag, or (an answer from before it) an encoder left out because its test clip hung. */
 export function provisional(answer: unknown): boolean {
-  const excluded = typeof answer === "object" && answer !== null ? (answer as { excluded?: unknown }).excluded : undefined;
-  return Array.isArray(excluded) && excluded.some((x: { reason?: unknown } | null) => x?.reason === "hung");
+  if (typeof answer !== "object" || answer === null) return false;
+  const a = answer as { provisional?: unknown; excluded?: unknown };
+  if (a.provisional === true) return true;
+  return Array.isArray(a.excluded) && a.excluded.some((x: { reason?: unknown } | null) => x?.reason === "hung");
 }
 
 /** The `hwenc` pool size a report asks for: the smallest counted limit of a hardware encoder

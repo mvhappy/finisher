@@ -291,10 +291,24 @@ pub struct ExcludedEncoder {
     pub code: String,
 }
 
+/// A platform decoder the probe dropped from every row of a codec: its one-frame fixture did
+/// not decode (`failed`: it did not open, erred or gave no frame) or passed the decode deadline
+/// (`hung`). Names only (owner decision 7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DroppedDecoder {
+    pub backend: String,
+    pub class: VendorClass,
+    pub codec: VideoCodec,
+    /// `failed` or `hung` (a decoder that did not open is `failed`).
+    pub reason: ExclusionReason,
+}
+
 /// What `media.capabilities` v2 answers: per codec, profile and bit depth what this machine
 /// decodes and encodes and through which backend (with guidance for every gap), the audio
-/// codecs, the encoders that passed their test clip (and those left out), the GPU a render
-/// would use and the worker.
+/// codecs, the encoders that passed their test clip (and those left out), the decoders the
+/// probe dropped, whether a timeout made the answer provisional, the GPU a render would use and
+/// the worker.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaCapabilities {
@@ -304,6 +318,14 @@ pub struct MediaCapabilities {
     /// Hardware encoders that failed their test clip (absent when none did).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub excluded: Vec<ExcludedEncoder>,
+    /// Platform decoders whose fixture failed or timed out (absent when none did).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dropped: Vec<DroppedDecoder>,
+    /// A timeout left something out (an encoder's clip or intra-only clip hung, a decoder's
+    /// fixture passed its deadline): perhaps the machine's load, so `finisherd` asks again
+    /// later. Absent when the answer is final.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub provisional: bool,
     pub gpu: Option<GpuAdapter>,
     pub worker: WorkerInfo,
 }

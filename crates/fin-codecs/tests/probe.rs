@@ -309,6 +309,11 @@ fn failed_intra_clip_keeps_the_session_limit() {
         let e = &r.encoders[0];
         assert_eq!((e.intra_only, e.intra_fps), (false, None), "{intra:?}");
         assert_eq!(e.session_limit, Some(limit), "{intra:?}");
+        // A hung intra-only clip may be the machine's load, as a hung clip is: the report is
+        // provisional, so all-intra proxies are not off for the run (review round 2, 4). A
+        // failed one is the encoder's: final.
+        let hung = matches!(intra, EncodeBehaviour::HangAfter(_));
+        assert_eq!(r.provisional, hung, "{intra:?}");
     }
 }
 
@@ -353,6 +358,19 @@ fn failed_platform_decoder_dropped() {
             assert_eq!(row.decode, CapLevel::Sw);
         }
         assert!(!r.provisional, "{bad:?}");
+        let dropped: Vec<_> = (r.dropped.iter())
+            .map(|d| (d.backend.as_str(), d.class, d.codec, d.reason))
+            .collect();
+        assert_eq!(
+            dropped,
+            [(
+                "videotoolbox",
+                VendorClass::Os,
+                Av1,
+                ExclusionReason::Failed
+            )],
+            "{bad:?}"
+        );
         // The host plans the key with the class of the report's first decoder (software); a
         // worker opening by that class tries dav1d first, never the dropped decoder (S1).
         let class = rows(&r, Av1)[0].backends[0].class;
@@ -382,6 +400,10 @@ fn hung_platform_decoder_dropped_in_time() {
     }
     assert!(r.provisional);
     assert!(r.excluded.is_empty());
+    let dropped: Vec<_> = (r.dropped.iter())
+        .map(|d| (d.backend.as_str(), d.reason))
+        .collect();
+    assert_eq!(dropped, [("videotoolbox", ExclusionReason::Hung)]);
 }
 
 #[test]
@@ -416,6 +438,8 @@ fn answer(r: &probe::Report) -> fin_media::jobs::MediaCapabilities {
         audio: r.audio.clone(),
         encoders: r.encoders.clone(),
         excluded: r.excluded.clone(),
+        dropped: r.dropped.clone(),
+        provisional: r.provisional,
         gpu: None,
         worker: fin_media::jobs::WorkerInfo {
             version: "test".into(),

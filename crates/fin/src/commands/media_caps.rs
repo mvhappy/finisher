@@ -2,9 +2,10 @@
 //! on this machine, from `media.capabilities` v2 (the capability probe's report): `{codecs:
 //! [{codec, profile, bitDepth, decode, encode, backends: [{name, class, direction, hw}],
 //! guidance?}], audio: [...], encoders: [{backend, class, codec, hw, intraOnly, intraFps?,
-//! sessionLimit?, adapter?}], excluded?: [{backend, class, codec, reason, code}], gpu, worker}`,
-//! plus `guidance`: one line per gap (`"<codec> <profile> <depth>-bit: <code>[ <batch>]:
-//! <fix>"`) and per encoder the probe left out. `decode` and `encode` are `hw`, `sw` or `none`;
+//! sessionLimit?, adapter?}], excluded?: [{backend, class, codec, reason, code}], dropped?:
+//! [{backend, class, codec, reason}], provisional?, gpu, worker}`, plus `guidance`: one line
+//! per gap (`"<codec> <profile> <depth>-bit: <code>[ <batch>]: <fix>"`) and per encoder and
+//! decoder the probe left out (no job opens those: the server hands each job the list). `decode` and `encode` are `hw`, `sw` or `none`;
 //! `gpu: null` means no adapter (not even a software one) can be opened, so nothing renders. The
 //! server asks a warm worker once and keeps the answer for its run.
 
@@ -68,8 +69,8 @@ fn text(v: &Value) -> &str {
     v.as_str().unwrap_or("?")
 }
 
-/// One line per guidance entry of the report's video and audio rows, and per encoder the probe
-/// left out (6B-1 Task 8: every gap has its fix).
+/// One line per guidance entry of the report's video and audio rows, and per encoder and
+/// decoder the probe left out (6B-1 Task 8: every gap has its fix).
 pub fn guidance_lines(doc: &Value) -> Vec<String> {
     let mut out = Vec::new();
     let rows = |k: &str| doc[k].as_array().cloned().unwrap_or_default();
@@ -103,6 +104,14 @@ pub fn guidance_lines(doc: &Value) -> Vec<String> {
             text(&x["code"])
         ));
     }
+    for d in rows("dropped") {
+        out.push(format!(
+            "{} {} decoder left out: {}",
+            text(&d["backend"]),
+            text(&d["codec"]),
+            text(&d["reason"])
+        ));
+    }
     out
 }
 
@@ -120,7 +129,8 @@ mod tests {
                 { "codec": "av1", "profile": "main", "bitDepth": 8, "decode": "sw" }
             ],
             "audio": [{ "codec": "aac", "guidance": [{ "code": "laterBatch", "batch": "6C", "fix": "OS AAC" }] }],
-            "excluded": [{ "backend": "mf-hw", "class": "gpu", "codec": "h264", "reason": "hung", "code": "ENCODER_HUNG" }]
+            "excluded": [{ "backend": "mf-hw", "class": "gpu", "codec": "h264", "reason": "hung", "code": "ENCODER_HUNG" }],
+            "dropped": [{ "backend": "videotoolbox", "class": "os", "codec": "av1", "reason": "failed" }]
         });
         assert_eq!(
             guidance_lines(&doc),
@@ -129,6 +139,7 @@ mod tests {
                 "h264 high 8-bit: codecPlugin: the plugin exports it",
                 "aac: laterBatch 6C: OS AAC",
                 "mf-hw h264 encoder left out: hung (ENCODER_HUNG)",
+                "videotoolbox av1 decoder left out: failed",
             ]
         );
         assert!(guidance_lines(&json!({})).is_empty());

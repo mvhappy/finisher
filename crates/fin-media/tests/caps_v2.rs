@@ -2,9 +2,9 @@
 
 use fin_media::backend::VendorClass;
 use fin_media::jobs::{
-    AdapterId, AudioCodecCaps, Batch, CapBackend, CapLevel, CodecCaps, Direction, EncoderCaps,
-    ExcludedEncoder, ExclusionReason, Guidance, GuidanceCode, MediaCapabilities, Profile,
-    WorkerInfo, WorkerSandbox,
+    AdapterId, AudioCodecCaps, Batch, CapBackend, CapLevel, CodecCaps, Direction, DroppedDecoder,
+    EncoderCaps, ExcludedEncoder, ExclusionReason, Guidance, GuidanceCode, MediaCapabilities,
+    Profile, WorkerInfo, WorkerSandbox,
 };
 use fin_media::{AudioCodec, VideoCodec};
 use serde_json::json;
@@ -76,6 +76,13 @@ fn report() -> MediaCapabilities {
             reason: ExclusionReason::Hung,
             code: "ENCODER_HUNG".into(),
         }],
+        dropped: vec![DroppedDecoder {
+            backend: "videotoolbox".into(),
+            class: VendorClass::Os,
+            codec: VideoCodec::Av1,
+            reason: ExclusionReason::Failed,
+        }],
+        provisional: true,
         gpu: None,
         worker: WorkerInfo {
             version: "0.0.0".into(),
@@ -113,6 +120,11 @@ fn v2_round_trips_with_camel_case_wire_names() {
         json!({"backend": "mf-hw", "class": "gpu", "codec": "h264", "reason": "hung", "code": "ENCODER_HUNG"})
     );
     assert_eq!(
+        v["dropped"][0],
+        json!({"backend": "videotoolbox", "class": "os", "codec": "av1", "reason": "failed"})
+    );
+    assert_eq!(v["provisional"], true);
+    assert_eq!(
         serde_json::to_value(Profile::Main422_10).unwrap(),
         "main422_10"
     );
@@ -126,9 +138,13 @@ fn empty_guidance_is_left_out_and_reads_back() {
     let mut r = report();
     r.codecs[0].guidance.clear();
     r.excluded.clear();
+    r.dropped.clear();
+    r.provisional = false;
     let v = serde_json::to_value(&r).unwrap();
     assert!(v["codecs"][0].get("guidance").is_none());
-    assert!(v.get("excluded").is_none());
+    for absent in ["excluded", "dropped", "provisional"] {
+        assert!(v.get(absent).is_none(), "{absent}");
+    }
     assert_eq!(serde_json::from_value::<MediaCapabilities>(v).unwrap(), r);
 }
 

@@ -1,7 +1,10 @@
 // 6B-1 Task 9: the 5C asks of sub-project 6 spec §3.2, met through 5C's interfaces: `hwenc` is
 // sized from the capability report's encoder session limit (2 where unknown, plan Decision 18),
 // and the batch media kinds take a RAM-scaled memory rule.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { FinError, JobView } from "@finisher/contracts";
+import type { MediaCapabilities } from "@finisher/core-types";
 import { resolveMemoryRule } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
@@ -151,6 +154,22 @@ describe("a provisional answer (an encoder's test clip hung)", () => {
   });
 
   const pools = (s: { pools: ReturnType<typeof defaultPools> }) => ({ hwenc: s.pools.size("hwenc") });
+
+  // Review round 2, finding 1: a decoder's fixture that timed out leaves no `hung` exclusion;
+  // the answer's own `provisional` says so. The file is the worker's wire form: fin-workers'
+  // `a_decoder_timeout_answers_provisional` checks its answer serialises to it.
+  test("a decoder timeout's answer, as the worker serialises it, is asked again", async () => {
+    const wire = JSON.parse(readFileSync(join(import.meta.dirname, "../../../crates/fin-workers/tests/fixtures/caps-decoder-hung.json"), "utf8")) as MediaCapabilities;
+    expect(wire.excluded ?? []).toEqual([]);
+    expect(wire.dropped).toEqual([{ backend: "videotoolbox", class: "os", codec: "av1", reason: "hung" }]);
+    expect(provisional(wire)).toBe(true);
+    const s = scripted([wire, good]);
+    const caps = mediaCapabilities({ engine: s.engine, schedule: s.schedule });
+    expect(await Effect.runPromise(caps(OWNER))).toBe(wire);
+    expect(await s.next()).toBe(REPROBE_AFTER_MS[0]);
+    expect(caps.current()).toBe(good);
+    expect(provisional({ ...wire, provisional: false })).toBe(false);
+  });
 });
 
 describe("batch media memory", () => {

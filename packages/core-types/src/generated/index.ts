@@ -1499,6 +1499,13 @@ export type ProjectPolicy = "default" | "never" | "unknown";
  */
 export type JournalState = "off" | "on" | "suspended";
 /**
+ * Why the probe left a hardware encoder out (plan 6B-1 Decision 19).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ExclusionReason".
+ */
+export type ExclusionReason = "openFailed" | "failed" | "hung";
+/**
  * What an effect kind processes: pictures (on items of video tracks) or sound (on clips of
  * audio tracks).
  *
@@ -1831,13 +1838,6 @@ export type EventPayload =
       kv: 0;
       payload: RenderSample;
     };
-/**
- * Why the probe left a hardware encoder out (plan 6B-1 Decision 19).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "ExclusionReason".
- */
-export type ExclusionReason = "openFailed" | "failed" | "hung";
 /**
  * A catalog file's state in this server (Decision 34).
  *
@@ -6350,6 +6350,23 @@ export interface DropReq {
   undrops?: string[];
 }
 /**
+ * A platform decoder the probe dropped from every row of a codec: its one-frame fixture did
+ * not decode (`failed`: it did not open, erred or gave no frame) or passed the decode deadline
+ * (`hung`). Names only (owner decision 7).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "DroppedDecoder".
+ */
+export interface DroppedDecoder {
+  backend: string;
+  class: VendorClass;
+  codec: VideoCodec;
+  /**
+   * `failed` or `hung` (a decoder that did not open is `failed`).
+   */
+  reason: ExclusionReason;
+}
+/**
  * One enabled effect with its parameters resolved at the plan's time. `params` holds the
  * effect's stored and keyframed parameters (the registry's defaults fill the rest).
  *
@@ -8892,8 +8909,9 @@ export interface ManifestPcm {
 /**
  * What `media.capabilities` v2 answers: per codec, profile and bit depth what this machine
  * decodes and encodes and through which backend (with guidance for every gap), the audio
- * codecs, the encoders that passed their test clip (and those left out), the GPU a render
- * would use and the worker.
+ * codecs, the encoders that passed their test clip (and those left out), the decoders the
+ * probe dropped, whether a timeout made the answer provisional, the GPU a render would use and
+ * the worker.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "MediaCapabilities".
@@ -8901,12 +8919,22 @@ export interface ManifestPcm {
 export interface MediaCapabilities {
   audio: AudioCodecCaps[];
   codecs: CodecCaps[];
+  /**
+   * Platform decoders whose fixture failed or timed out (absent when none did).
+   */
+  dropped?: DroppedDecoder[];
   encoders: EncoderCaps[];
   /**
    * Hardware encoders that failed their test clip (absent when none did).
    */
   excluded?: ExcludedEncoder[];
   gpu?: GpuAdapter | null;
+  /**
+   * A timeout left something out (an encoder's clip or intra-only clip hung, a decoder's
+   * fixture passed its deadline): perhaps the machine's load, so `finisherd` asks again
+   * later. Absent when the answer is final.
+   */
+  provisional?: boolean;
   worker: WorkerInfo;
 }
 /**

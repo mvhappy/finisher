@@ -2,10 +2,11 @@
 //! capability probe's report (`fin_codecs::probe`: per codec, profile and bit depth what this
 //! machine decodes and encodes and through which backend, with guidance for every gap; the
 //! encoders that passed their test clip, with intra-only speed and session limit; those left
-//! out), the GPU a render would use and the worker's versions and confinement. A warm worker
-//! probes once and answers from what it holds, unless the report is provisional (a timeout
-//! left something out, perhaps for the machine's load: it probes again next time); the server
-//! keeps the answer for its run, asking again after a provisional one (`caps.ts`);
+//! out, and the decoders it dropped), the GPU a render would use and the worker's versions and
+//! confinement. A warm worker probes once and answers from what it holds, unless the report is
+//! provisional (a timeout left something out, perhaps for the machine's load: it probes again
+//! next time, and the answer says `provisional`); the server keeps the answer for its run,
+//! asking again after a provisional one (`caps.ts`);
 //! the GPU is the one `media.look` opens (made here when no look ran yet, and kept for the next
 //! job). A machine with no adapter, not even a software one, answers `gpu: null`; any other GPU
 //! error is the job's.
@@ -48,6 +49,9 @@ pub(crate) fn answer(
         audio: report.audio.clone(),
         encoders: report.encoders.clone(),
         excluded: report.excluded.clone(),
+        dropped: report.dropped.clone(),
+        // The host re-probes on it (`caps.ts`): a decoder's timeout has no `hung` exclusion.
+        provisional: report.provisional,
         gpu,
         worker: WorkerInfo {
             version: env!("CARGO_PKG_VERSION").to_string(),
@@ -127,6 +131,33 @@ mod tests {
         }
         assert_eq!(probes, 3, "a final report is kept");
         assert!(slot.is_some());
+    }
+
+    /// The wire form of a decoder timeout's answer, as the host reads it
+    /// (`apps/finisherd/test/media-pools.test.ts` feeds the same file to the host's re-probe).
+    const DECODER_HUNG: &str = include_str!("../../tests/fixtures/caps-decoder-hung.json");
+
+    #[test]
+    fn a_decoder_timeout_answers_provisional() {
+        use fin_codecs::testing::fake::{DecodeBehaviour, FakeDecoderBackend};
+        use std::sync::Arc;
+        // VideoToolbox's AV1 decoder times out on its fixture; dav1d and SVT-AV1 pass; no
+        // encoder is left out. Only the answer's own flag says the answer is provisional.
+        let vt = (FakeDecoderBackend::new("videotoolbox", true, &[fin_media::VideoCodec::Av1]))
+            .behaving(DecodeBehaviour::Hang);
+        let backends = ProbeResult::new(
+            vec![vt.arc(), Arc::new(fin_codecs::av1::Dav1dBackend)],
+            vec![Arc::new(fin_codecs::av1::SvtBackend)],
+        );
+        let report = probe::probe(&backends);
+        assert!(report.provisional && report.excluded.is_empty());
+        let wire = serde_json::to_value(answer(&report, None, WorkerSandbox::None)).unwrap();
+        let fixture: Value = serde_json::from_str(DECODER_HUNG).unwrap();
+        for key in ["provisional", "dropped", "excluded", "encoders"] {
+            assert_eq!(wire.get(key), fixture.get(key), "{key}: {wire}");
+        }
+        // The fixture is a whole answer, as the host keeps it.
+        serde_json::from_value::<MediaCapabilities>(fixture).unwrap();
     }
 
     #[test]
