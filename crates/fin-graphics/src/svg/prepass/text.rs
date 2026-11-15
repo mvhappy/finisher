@@ -22,7 +22,7 @@
 //! no more chunk starts, than usvg's.
 
 /// The most weighted characters (see the module doc) all text may lay out.
-pub const MAX_TEXT_CHARS: u64 = 40_000;
+pub const MAX_TEXT_CHARS: u64 = 200_000;
 /// What each element inside a text adds to [`MAX_TEXT_CHARS`].
 pub const TEXT_SPAN_WEIGHT: u64 = 1;
 /// What each absolutely positioned character adds to [`MAX_TEXT_CHARS`].
@@ -139,8 +139,8 @@ impl Layout {
 
 /// `node` and its descendants in document order, each opened (`true`) and closed (`false`).
 fn traverse<'a, 'i>(
-    node: roxmltree::Node<'a, 'i>,
-) -> impl Iterator<Item = (bool, roxmltree::Node<'a, 'i>)> {
+    node: usvg::roxmltree::Node<'a, 'i>,
+) -> impl Iterator<Item = (bool, usvg::roxmltree::Node<'a, 'i>)> {
     let mut next = Some((true, node));
     std::iter::from_fn(move || {
         let item = next?;
@@ -162,9 +162,9 @@ fn traverse<'a, 'i>(
 /// What laying out `text` (a `<text>` element) costs. `sub_chars[i]` is the characters inside
 /// node `i` (a `tref`'s target text included) and `tref_chars(node)` a `tref`'s text.
 pub(crate) fn text_cost(
-    text: roxmltree::Node,
+    text: usvg::roxmltree::Node,
     sub_chars: &[u64],
-    tref_chars: &dyn Fn(roxmltree::Node) -> u64,
+    tref_chars: &dyn Fn(usvg::roxmltree::Node) -> u64,
 ) -> TextCost {
     let mut l = Layout::default();
     // The end (in characters) of the run that `x`/`y` lists cover, for each open element.

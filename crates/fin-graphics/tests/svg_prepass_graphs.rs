@@ -2,10 +2,12 @@
 //! made, from its generators (`gen.py`, `gen2.py`), is refused or converts safely. Each runs on
 //! a thread with a time limit, so a hang fails the test instead of stalling it.
 
+#![cfg(feature = "svg")]
+
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use fin_probe::svg::{
+use fin_graphics::svg::{
     MAX_SELECTOR_COMBINATORS, MAX_TEXT_CHARS, MAX_TEXT_SHAPING, MAX_TREF_SCAN,
     POSITIONED_CHAR_WEIGHT, SvgFacts, TEXT_SPAN_WEIGHT, sanitise,
 };
@@ -275,7 +277,13 @@ fn text_characters_are_bounded() {
     };
     assert!(refused("text_1.1m", text(1_100_000)).contains("characters of text"));
     assert!(refused("text_cap", text(CAP + 1)).contains("characters of text"));
-    run(text(CAP * 3 / 4)).unwrap();
+    // Under the cap in short texts (one long chunk is the shaping bound's: chars²/256).
+    run(doc(&format!(
+        r#"<text font-family="X">{}</text>"#,
+        "a".repeat(100)
+    )
+    .repeat(CAP * 3 / 4 / 101)))
+    .unwrap();
     // A `<use>` of a text counts it again.
     let used = doc(&format!(
         r##"<defs><text id="t" font-family="X">{}</text></defs>{}"##,
@@ -492,7 +500,7 @@ fn selector_matching_cost_is_bounded() {
 /// a scan of the document.
 #[test]
 fn tref_text_and_lookups_are_bounded() {
-    let big = "A".repeat(60_000);
+    let big = "A".repeat(CAP / 2 + 10_000);
     for (name, target) in [
         ("tref_g", format!(r#"<g id="d"><title>{big}</title></g>"#)),
         ("tref_desc", format!(r#"<desc id="d">{big}</desc>"#)),

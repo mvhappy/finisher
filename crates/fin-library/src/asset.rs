@@ -48,10 +48,10 @@ pub fn probe_asset(file: &FileRef<'_>) -> Result<Probe, CoreError> {
     probe_asset_svg(file, None)
 }
 
-/// [`probe_asset`] that keeps an SVG's bytes in `keep` (`fin_probe::probe_with_svg`).
+/// [`probe_asset`] that copies an SVG's bytes to `stage` (`fin_probe::probe_with_svg`).
 pub fn probe_asset_svg(
     file: &FileRef<'_>,
-    keep: Option<&mut Option<Vec<u8>>>,
+    stage: fin_probe::svg::Stage<'_>,
 ) -> Result<Probe, CoreError> {
     let refused: Cell<Option<CoreError>> = Cell::new(None);
     let probed = fin_probe::probe_with_svg(
@@ -64,7 +64,7 @@ pub fn probe_asset_svg(
                 Err(io::Error::other("the opener refused the file"))
             }
         },
-        keep,
+        stage,
     );
     match refused.take() {
         Some(e) => Err(e),

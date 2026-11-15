@@ -19,7 +19,7 @@ impl fin_text::FontBytes for NoFonts {
 
 fuzz_target!(|data: &[u8]| {
     let text = String::from_utf8_lossy(data);
-    let Ok(facts) = fin_probe::svg::sanitise(&text) else {
+    let Ok(facts) = fin_graphics::svg::sanitise(&text) else {
         return;
     };
     // At most 64 px a side: the fuzzer is after the parse and render paths, not big rasters.

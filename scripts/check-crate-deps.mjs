@@ -19,7 +19,8 @@
 //   any crate that opens it (`fin-node`, `fin-registry`, `fin-store`, …).
 // - `fin-graphics` and `fin-captions` are linked only by `fin-workers` and `fin-wasm`, `fin-thorvg-sys`
 //   only by `fin-graphics`; `fin-captions` links only `fin-core` and `fin-text`; `fin-node` links
-//   neither crate and `fin-probe` never `usvg`, `resvg` or `tiny-skia` (6D Tasks 1, 14).
+//   neither crate, and neither `fin-node` nor `fin-probe` links `usvg`, `resvg`, `tiny-skia`,
+//   `roxmltree` or `simplecss` (6D Tasks 1, 14: fin-node parses no SVG).
 // - the plugin SDK (`fin-plugin-sdk`, sp8b Task 1) links only `fin-core`, `fin-jobs`,
 //   `fin-plugin-api` and `fin-shm` of the workspace, and never wgpu: a plugin built on it carries
 //   nothing of the server (`fin-node`, `fin-registry`) or the media engine (`fin-codecs`);
@@ -33,16 +34,20 @@ import { report, rootArg } from "./walk.mjs";
 
 export const MEDIA = ["fin-media", "fin-container", "fin-codecs", "fin-compositor", "fin-shm", "fin-graphics", "fin-audio", "fin-captions"];
 export const PLUGIN_TOOLING = ["fin-plugin-sdk", "fin-plugin-test"];
+/** What parses or draws SVG (6D Decision 13): only workers link it. */
+export const SVG_PARSERS = ["usvg", "resvg", "tiny-skia", "roxmltree", "simplecss"];
 export const RULES = [
   { from: "fin", forbid: MEDIA, why: "fin links no media crate" },
   { from: "fin-node", forbid: ["fin-codecs", "fin-compositor", "fin-graphics", "fin-captions", "wgpu"], why: "fin-node never links codecs, the compositor or wgpu" },
   { from: "fin", forbid: PLUGIN_TOOLING, why: "fin links neither the plugin SDK nor its harness" },
   { from: "fin-node", forbid: PLUGIN_TOOLING, why: "fin-node links neither the plugin SDK nor its harness" },
   { from: "fin-plugin-sdk", forbid: ["wgpu"], why: "a plugin built on the SDK carries no GPU stack" },
-  // 6D Decision 13 (owner decision 2026-11-15): the probe's SVG sanitiser is a pre-pass over
-  // roxmltree; usvg's conversion and resvg's raster run only in `media.svgCheck`'s single-use worker
-  // and in looks, so neither fin-probe nor (through it) fin-node links usvg at all.
-  { from: "fin-probe", forbid: ["usvg", "resvg", "tiny-skia"], why: "fin-probe runs the SVG pre-pass only: usvg converts in media.svgCheck's worker" },
+  // 6D Decision 13 (owner decision 2026-11-15, Task 14 review of 34c18953 B1): fin-node parses no
+  // SVG at all. The probe only sniffs a leading `<`; the pre-pass (roxmltree, simplecss, the
+  // reference graph) and usvg's conversion run only in `media.svgCheck`'s single-use worker (and
+  // in looks), so neither fin-node nor fin-probe links an XML, CSS or SVG crate.
+  { from: "fin-node", forbid: SVG_PARSERS, why: "fin-node parses no SVG: the pre-pass and usvg run in media.svgCheck's worker" },
+  { from: "fin-probe", forbid: SVG_PARSERS, why: "fin-probe only sniffs an SVG: the pre-pass and usvg run in media.svgCheck's worker" },
 ];
 /** Members whose closure may hold no other workspace member than the listed ones. */
 export const CONFINED = [

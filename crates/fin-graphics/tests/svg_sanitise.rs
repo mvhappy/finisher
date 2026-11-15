@@ -1,13 +1,14 @@
-//! The SVG sanitiser's pre-pass (6D Decision 13): one function, `fin_probe::svg::sanitise`, used
-//! at add and again by the worker. What it refuses is `SVG_UNSAFE {reason}`; what does not parse
+//! The SVG sanitiser's pre-pass (6D Decision 13): one function, `fin_graphics::svg::sanitise`, run
+//! only in workers (`media.svgCheck`, then the look); fin-node parses no SVG. What it refuses is `SVG_UNSAFE {reason}`; what does not parse
 //! is `SVG_INVALID {reason}`. It never converts: the conversion's own refusals (an embedded
 //! image's bytes) and the font families are `fin-graphics`' (`tests/svg_convert.rs`), run only in
 //! `media.svgCheck`'s worker.
 
+#![cfg(feature = "svg")]
+
 use fin_core::CoreError;
-use fin_probe::fixtures::write_png;
-use fin_probe::probe;
-use fin_probe::svg::{SvgFacts, sanitise};
+use fin_graphics::image::testing::{Meta, png};
+use fin_graphics::svg::{SvgFacts, sanitise};
 
 const NS: &str = r#"xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink""#;
 
@@ -47,10 +48,7 @@ fn base64(bytes: &[u8]) -> String {
 }
 
 fn png_bytes(w: u32, h: u32) -> Vec<u8> {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("a.png");
-    write_png(&path, w, h);
-    std::fs::read(&path).unwrap()
+    png(w, h, &vec![255; (w * h * 4) as usize], &Meta::default())
 }
 
 #[test]
@@ -177,9 +175,13 @@ fn node_and_depth_limits() {
     // 256 is fine.
     let ok = format!("{}{}", "<g>".repeat(250), "</g>".repeat(250));
     sanitise(&svg(&ok)).unwrap();
-    // More than 1,000,000 nodes.
-    let many = "<g/>".repeat(1_000_001);
-    assert!(unsafe_reason(&svg(&many)).contains("1000000 nodes"));
+    // More than `NODES_LIMIT` nodes.
+    let many = "<g/>".repeat(fin_graphics::svg::NODES_LIMIT as usize + 1);
+    let why = unsafe_reason(&svg(&many));
+    assert!(
+        why.contains(&format!("{} nodes", fin_graphics::svg::NODES_LIMIT)),
+        "{why}"
+    );
     // `<use>` fan-out that would expand past the node limit (a billion laughs without
     // entities): ten uses of ten uses of ... six levels deep.
     let mut body = String::from(r#"<defs><rect id="l0" width="1" height="1"/>"#);
@@ -208,30 +210,6 @@ fn malformed_invalid() {
         let e = refused(text);
         assert_eq!(e.code, "SVG_INVALID", "{text}: {e:?}");
     }
-}
-
-#[test]
-fn probe_reports_no_fonts() {
-    // The in-process probe never converts, so it never knows the families: `finisherd` fills
-    // `svgFonts` from `media.svgCheck`'s answer.
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("t.svg");
-    std::fs::write(&path, svg(r#"<text font-family="Inter">a</text>"#)).unwrap();
-    let v = serde_json::to_value(probe(&path).unwrap()).unwrap();
-    assert!(v.get("svgFonts").is_none(), "{v}");
-    assert_eq!(v["kind"], "svg");
-}
-
-#[test]
-fn probe_refuses_what_the_sanitiser_refuses() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("s.svg");
-    std::fs::write(&path, svg("<script>x</script>")).unwrap();
-    let e = probe(&path).unwrap_err();
-    assert_eq!(e.code, "SVG_UNSAFE");
-    assert!(e.details["reason"].as_str().unwrap().contains("script"));
-    assert!(e.details["path"].is_string());
-    assert!(e.fix.is_some());
 }
 
 /// `n` paint servers or masks, each holding `d` nested `<g>` around a reference to the one
@@ -317,4 +295,89 @@ fn url_references_match_in_any_case() {
         r##"<defs><pattern id="a" width="2" height="2"><rect width="1" height="1" fill="URL(#b)"/></pattern><pattern id="b" width="2" height="2"><rect width="1" height="1" fill="Url(#a)"/></pattern></defs><rect width="4" height="4" fill="url(#a)"/>"##,
     ));
     assert!(r.contains("cycle"), "{r}");
+}
+
+fn size_of(text: &str) -> (u32, u32) {
+    let f = sanitise(text).unwrap_or_else(|e| panic!("{text}: {e:?}"));
+    (f.size.width, f.size.height)
+}
+
+fn invalid_reason(text: &str) -> String {
+    let e = refused(text);
+    assert_eq!(e.code, "SVG_INVALID", "{text}: {e:?}");
+    e.details["reason"].as_str().unwrap().to_string()
+}
+
+/// The size in px (moved from fin-probe with the pre-pass: fin-node parses no SVG).
+#[test]
+fn sizes_come_from_width_height_and_view_box() {
+    let ns = r#"xmlns="http://www.w3.org/2000/svg""#;
+    for (attrs, size) in [
+        (r#"width="320" height="180""#, (320, 180)),
+        (r#"width="100px" height="50.4""#, (100, 50)),
+        (r#"viewBox="0 0 640,360""#, (640, 360)),
+        (r#"width="200" viewBox="0 0 400 100""#, (200, 50)),
+        (r#"height="30" viewBox="-5 -5 40 10""#, (120, 30)),
+        (
+            r#"width="100%" height="100%" viewBox="0 0 640 360""#,
+            (640, 360),
+        ),
+        (r#"width="50%" viewBox="0 0 640 360""#, (640, 360)),
+        (
+            r#"width="100%" height="90" viewBox="0 0 640 360""#,
+            (160, 90),
+        ),
+        (r#"width="32768" height="32768""#, (32_768, 32_768)),
+    ] {
+        assert_eq!(
+            size_of(&format!("\u{feff}<!-- c -->\n<svg {ns} {attrs}/>")),
+            size,
+            "{attrs}"
+        );
+    }
+    // DOCTYPE allowed; no namespace is still an <svg> root.
+    let doctype = "<?xml version=\"1.0\"?>\n<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \
+                   \"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd\">\n<svg width=\"8\" height=\"9\"/>";
+    assert_eq!(size_of(doctype), (8, 9));
+}
+
+#[test]
+fn sizes_not_in_px_are_invalid() {
+    let ns = r#"xmlns="http://www.w3.org/2000/svg""#;
+    for (attrs, reason) in [
+        (r#"width="10cm" height="5cm""#, "not in px"),
+        (r#"width="100%" height="100%""#, "not in px"),
+        (r#"width="-4" height="5""#, "not in px"),
+        (r#"viewBox="0 0 0 10""#, "viewBox"),
+        ("", "no width and height or viewBox"),
+        (r#"width="0.2" height="9""#, "no pixels"),
+        (r#"width="100%" height="5""#, "no viewBox"),
+        (r#"width="40000" height="8""#, "at most 32768 px"),
+    ] {
+        let why = invalid_reason(&format!("<svg {ns} {attrs}/>"));
+        assert!(why.contains(reason), "{attrs}: {why}");
+    }
+    assert_eq!(
+        invalid_reason("<html><body/></html>"),
+        "the XML root is not <svg>"
+    );
+    assert_eq!(
+        invalid_reason(r#"<svg xmlns="urn:x" width="1" height="1"/>"#),
+        "the XML root is not <svg>"
+    );
+}
+
+/// An `<!ENTITY` is refused before any expansion (or any scan): this 30 KB file expands to 150 MB.
+#[test]
+fn entities_are_refused_before_expansion() {
+    let ns = r#"xmlns="http://www.w3.org/2000/svg""#;
+    let entity = "a".repeat(30_000);
+    let refs = "&a;".repeat(5_000);
+    let bomb = format!(
+        "<?xml version=\"1.0\"?>\n<!DOCTYPE svg [<!ENTITY a \"{entity}\">]>\n\
+         <svg {ns} width=\"8\" height=\"8\"><text>{refs}</text></svg>"
+    );
+    let started = std::time::Instant::now();
+    assert!(unsafe_reason(&bomb).contains("entities"));
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
 }

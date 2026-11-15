@@ -43,9 +43,6 @@ fin-fonts = { path = "../fin-fonts", default-features = false }
 # Layer rasters (6D): images (Task 13: PNG, JPEG and WebP decoding) and SVG (Task 14).
 fin-graphics = { path = "../fin-graphics" }
 fin-media = { path = "../fin-media" }
-# The SVG sanitiser (6D Decision 13): the worker re-runs `fin_probe::svg::sanitise`, the one
-# function `asset.add` runs, before it rasterises.
-fin-probe = { path = "../fin-probe" }
 fin-shm = { path = "../fin-shm" }
 fin-text = { path = "../fin-text" }
 png = "0.18"

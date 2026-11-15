@@ -53,17 +53,16 @@ status: planned
 ## thorvg (MIT)
 status: planned
 
-## resvg (Apache-2.0 OR MIT) — `fin-graphics` (SVG rasters) and `fin-probe` (the SVG sanitiser)
+## resvg (Apache-2.0 OR MIT) — `fin-graphics` (SVG rasters and the SVG sanitiser's pre-pass)
 status: used (sub-project 6D, Task 14), as Cargo dependencies, unmodified; no code is copied.
+Linked only by the workers (`media.svgCheck` and looks): fin-node and fin-probe parse no SVG.
 - `resvg` 0.49.0 and `usvg` 0.49.0 (Apache-2.0 OR MIT), `default-features = false`: `fin-graphics`
-  takes `text` and `raster-images` (no `system-fonts`, no `memmap-fonts`); `fin-probe` takes
-  `usvg` with `text` only (an empty font database: it records the families text asks for and
-  never shapes; never `resvg` or `tiny-skia`);
+  takes `text` and `raster-images` (no `system-fonts`, no `memmap-fonts`);
 - `tiny-skia` and `tiny-skia-path` 0.12.0 (BSD-3-Clause), with `tiny-skia`'s default `simd`
   (6D Decision 25: SVG rasters are hashed per architecture); `arrayref` 0.3.9 (BSD-2-Clause),
   `strict-num` 0.1.1 and `float-cmp` 0.9.0 (MIT), `bytemuck` (listed below);
-- `roxmltree` (listed under `fin-probe`), `simplecss` 0.2.2 and `svgtypes` 0.16.2 (Apache-2.0 OR
-  MIT), `kurbo` (listed below), `data-url` 0.3.2 and `siphasher` 1.0.4 (MIT OR Apache-2.0),
+- `roxmltree` 0.21.2 (MIT OR Apache-2.0) and `simplecss` 0.2.2 (Apache-2.0 OR MIT), also the
+  pre-pass's XML and CSS parsers, `svgtypes` 0.16.2 (Apache-2.0 OR MIT), `kurbo` (listed below), `data-url` 0.3.2 and `siphasher` 1.0.4 (MIT OR Apache-2.0),
   `xmlwriter` 0.1.0 and `pico-args` 0.5.0 (MIT), `unicode-vo` 0.1.0 (MIT OR Apache-2.0);
 - text: `fontdb` 0.24.0 and `harfrust` 0.12.0 (MIT) and `skrifa` 0.44 (MIT OR Apache-2.0), second
   versions beside `fin-text`'s `fontdb` 0.23, `harfrust` 0.5 and `skrifa` 0.40;
@@ -827,10 +826,10 @@ Not used: `webpki-roots`/`webpki-root-certs` (CDLA-Permissive-2.0; only wasm32 a
 would pull them, which `deny.toml` `[graph] targets` leaves out). `aws-lc-rs` is used since
 sub-project 8A (`fin-registry`, below).
 
-## imagesize and roxmltree — `fin-probe` (image and SVG sizes)
+## imagesize — `fin-probe` (image sizes)
 status: used (sub-project 4C), as Cargo dependencies; no code is copied.
-- `imagesize` 0.15 (MIT): PNG, JPEG and WebP sizes from the header;
-- `roxmltree` 0.21 (MIT OR Apache-2.0): the SVG root's size attributes.
+- `imagesize` 0.15 (MIT): PNG, JPEG and WebP sizes from the header (an SVG's size is
+  `media.svgCheck`'s: its `roxmltree` is listed under resvg above).
 
 dotLottie archives use the `zip` and `flate2` stack listed under `fin-fonts`.
 

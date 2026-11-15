@@ -1,5 +1,6 @@
-//! SVG rasters (6D Decision 13; spec §11.2). The worker sanitises a file first
-//! (`fin_probe::svg::sanitise`, the one sanitiser, also run at add); [`load`] then parses it into
+//! SVG rasters (6D Decision 13; spec §11.2). The worker sanitises a file first ([`sanitise`],
+//! the one pre-pass, `prepass/`: only ever in a worker, fin-node parses no SVG); [`load`] then
+//! parses it into
 //! a `usvg` tree whose text uses **only the project's pinned faces** ([`font_db`]: never a
 //! system font, never a fallback face), and [`raster`] draws it with `resvg` on `tiny-skia` at
 //! a size from the raster ladder ([`raster_size`]).
@@ -23,17 +24,22 @@ use serde_json::json;
 use usvg::fontdb;
 
 mod convert;
+pub mod prepass;
 mod raster;
 
 pub use convert::{
     CONVERT_STACK, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, is_generic_family, on_convert_stack,
 };
+pub use prepass::{
+    MAX_DEPTH, MAX_DRAWN_ELEMENTS, MAX_ELEMENTS, MAX_NESTING, MAX_REFERENCE_EDGES,
+    MAX_SELECTOR_COMBINATORS, MAX_STYLE_MATCHES, MAX_TEXT_CHARS, MAX_TEXT_SHAPING, MAX_TREF_SCAN,
+    NODES_LIMIT, POSITIONED_CHAR_WEIGHT, REFERENCE_COST, SvgFacts, TEXT_SPAN_WEIGHT, sanitise,
+    scan, xml_options,
+};
 pub use raster::{MAX_RASTER_SIDE, largest_raster, raster, raster_size};
 
 /// usvg's family for text that names none: generic, so nothing pins it.
 pub const DEFAULT_FAMILY: &str = "serif";
-/// Element, text and attribute nodes a parse takes at most (as the sanitiser's).
-const NODES_LIMIT: u32 = 1_000_000;
 
 pub(crate) fn invalid(reason: &str) -> CoreError {
     CoreError::new("SVG_INVALID", format!("the SVG cannot be read: {reason}"))

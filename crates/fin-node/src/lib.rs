@@ -189,9 +189,10 @@ pub fn end_credential(credential: String) -> Result<()> {
 }
 
 /// Probes a file of any asset kind; resolves to `Probe` JSON (`{kind, duration?, video?,
-/// audio?, image?, lottie?, font?, lut?, fingerprint, size}`). Never blocks on a FIFO. With
-/// `stage`, an SVG the sanitiser's pre-pass accepts has the bytes it read written there
-/// (`svg_stage.rs`: `media.svgCheck`'s input); nothing is written for another kind.
+/// audio?, image?, lottie?, font?, lut?, fingerprint, size}`). Never blocks on a FIFO. An SVG is
+/// only sniffed (a leading `<`; no size: fin-node parses no SVG, 6D Decision 13). With `stage`,
+/// an SVG's bytes are copied there (`svg_stage.rs`: `media.svgCheck`'s input); nothing is kept
+/// for another kind.
 #[napi(catch_unwind)]
 pub fn probe(path: String, stage: Option<String>) -> AsyncTask<ProbeTask> {
     AsyncTask::new(ProbeTask {
@@ -246,11 +247,15 @@ impl Task for ProbeTask {
         guarded(
             // `Probe`'s serde form: the `Probe` type of `@finisher/core-types`.
             || {
-                let mut kept = None;
-                let probed = fin_probe::probe_svg(root, path, stage.map(|_| &mut kept));
+                let mut staging = stage
+                    .map(svg_stage::Staging::open)
+                    .transpose()
+                    .map_err(reject)?;
+                let probed = fin_probe::probe_svg(root, path, staging.as_mut().map(|s| s.writer()));
                 let probed = probed.map_err(reject)?;
-                if let (Some(stage), Some(bytes)) = (stage, kept) {
-                    svg_stage::write(stage, &bytes).map_err(reject)?;
+                if let Some(s) = staging {
+                    s.keep(probed.kind == fin_core::AssetKind::Svg)
+                        .map_err(reject)?;
                 }
                 encode(&probed)
             },

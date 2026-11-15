@@ -358,7 +358,7 @@ fn random_reference_graphs_are_refused_or_render_on_a_small_stack() {
         };
         let probe = text.clone();
         let facts = within(Duration::from_secs(10), move || {
-            fin_probe::svg::sanitise(&probe)
+            fin_graphics::svg::sanitise(&probe)
         })
         .unwrap_or_else(|| panic!("case {case}: the sanitiser hung:\n{text}"));
         if let Err(e) = facts {

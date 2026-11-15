@@ -11,7 +11,7 @@
 //!
 //! The manifest's file is opened by the no-follow opener (checked against its recorded size and
 //! mtime: a changed file is `ORIGINALS_MISSING {reason: changed}`), **sanitised again** by the
-//! one pre-pass (`fin_probe::svg::sanitise`: defence in depth), converted by
+//! one pre-pass (`fin_graphics::svg::sanitise`: defence in depth), converted by
 //! `fin-graphics::svg` with the project's pinned faces only, and rasterised at the ladder size
 //! of its effective scale (`fit` base box × transform scale × `out / timeline`; Decision 3).
 //! Rasters are cached by (checked BLAKE3, raster size) in [`State`]; the parsed tree is not
@@ -100,7 +100,7 @@ fn read(asset: &ManifestAsset, ctx: &Ctx<'_>) -> Result<Vec<u8>, LayerIssue> {
 }
 
 /// The pre-pass's facts of `bytes` (`SVG_UNSAFE`, `SVG_INVALID`).
-pub(super) fn sanitise(bytes: &[u8]) -> Result<fin_probe::svg::SvgFacts, CoreError> {
+pub(super) fn sanitise(bytes: &[u8]) -> Result<fin_graphics::svg::SvgFacts, CoreError> {
     let text = std::str::from_utf8(bytes).map_err(|_| {
         CoreError::new(
             "SVG_INVALID",
@@ -108,7 +108,7 @@ pub(super) fn sanitise(bytes: &[u8]) -> Result<fin_probe::svg::SvgFacts, CoreErr
         )
         .with_details(json!({ "reason": "the SVG is not UTF-8" }))
     })?;
-    fin_probe::svg::sanitise(text)
+    fin_graphics::svg::sanitise(text)
 }
 
 /// **The one conversion and raster** of an SVG the pre-pass accepted, used by `media.svgCheck`

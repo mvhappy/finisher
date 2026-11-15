@@ -1,10 +1,11 @@
-# `cargo fuzz` targets for fin-probe (plan 6D Task 14): the SVG sanitiser (`svg`), and what the
-# worker does with what it accepts (`svg_raster`: fin-graphics' load and raster). Not a workspace
+# `cargo fuzz` targets for fin-graphics' SVG (plan 6D Task 14; moved from fin-probe with the
+# pre-pass: fin-node parses no SVG): the sanitiser's pre-pass (`svg`), and what the worker does
+# with what it accepts (`svg_raster`: the conversion and raster). Not a workspace
 # member (it has a workspace table of its own): run with `cargo fuzz run svg corpus/svg seeds/svg`
 # from this directory (nightly, or `RUSTC_BOOTSTRAP=1 ... -s none` on stable). `seeds/` holds
 # the generated nesting chains of the Task 14 review (B1).
 [package]
-name = "fin-probe-fuzz"
+name = "fin-graphics-fuzz"
 version = "0.0.0"
 edition = "2024"
 license = "MIT"
@@ -14,9 +15,8 @@ publish = false
 cargo-fuzz = true
 
 [dependencies]
-fin-graphics = { path = "../../fin-graphics", default-features = false, features = ["svg"] }
+fin-graphics = { path = "..", default-features = false, features = ["svg"] }
 fin-media = { path = "../../fin-media" }
-fin-probe = { path = ".." }
 fin-text = { path = "../../fin-text" }
 libfuzzer-sys = "0.4"
 

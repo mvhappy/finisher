@@ -22,10 +22,6 @@ mod lottie;
 mod lut;
 mod open;
 pub mod svg;
-mod svg_css;
-mod svg_graph;
-mod svg_sanitise;
-mod svg_text;
 mod wav;
 
 use fin_container::{Demuxer, Limits};
@@ -43,8 +39,9 @@ use serde_json::json;
 /// whenever probe output changes** for the same bytes: a new kind or field, a changed
 /// decision (sub-project 6 does, from 6A-2 on). 2: WebM/Matroska probes as media (6B-1
 /// Task 12; refused before). 3: SVGs are sanitised (`SVG_UNSAFE`, `SVG_INVALID`) and report
-/// `svgFonts` (6D Task 14).
-pub const PROBE_VERSION: u32 = 3;
+/// `svgFonts` (6D Task 14). 4: an SVG is only sniffed (a leading `<`): no size, no sanitiser
+/// (6D Decision 13: the pre-pass and the size are `media.svgCheck`'s).
+pub const PROBE_VERSION: u32 = 4;
 
 const SAMPLE: u64 = 64 * 1024;
 /// Files smaller than this are hashed whole instead of as head/middle/tail samples.
@@ -223,24 +220,25 @@ pub(crate) fn read_all<R: Read + Seek>(
     Ok(all)
 }
 
-/// SVG when the text's first markup is an element, else `.cube` when its first keyword is
-/// one; anything else is not a kind.
+/// SVG when the text's first markup is `<` (a sniff: `svg.rs`), else `.cube` when its first
+/// keyword is one; anything else is not a kind.
 fn probe_text<R: Read + Seek>(
     file: &mut R,
     size: u64,
     path: &Path,
-    keep: Option<&mut Option<Vec<u8>>>,
+    stage: svg::Stage<'_>,
 ) -> Result<Probe, CoreError> {
+    // Before the sniff: a text file of white space past the limit is never read to its end.
+    if size > READ_LIMIT {
+        return Err(unsupported(path, "file too large"));
+    }
+    if svg::is_svg(file, path)? {
+        return svg::probe(file, size, path, stage);
+    }
     let bytes = read_all(file, size, path)?;
     let text = std::str::from_utf8(&bytes).map_err(|_| unsupported(path, "text is not UTF-8"))?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    if text.trim_start().starts_with('<') {
-        let probed = svg::probe(text, path)?;
-        if let Some(keep) = keep {
-            *keep = Some(bytes);
-        }
-        Ok(probed)
-    } else if lut::is_cube(text) {
+    if lut::is_cube(text) {
         lut::probe(text, path)
     } else {
         Err(unsupported(path, "unknown file type"))
@@ -318,31 +316,31 @@ pub fn probe_with(
     probe_with_svg(path, open, None)
 }
 
-/// [`probe_with`] that also keeps an SVG's bytes in `keep`: exactly the bytes the sanitiser's
-/// pre-pass accepted, which `finisherd` hands to `media.svgCheck` (6D Decision 13). Nothing is
-/// kept for another kind or a refused SVG.
+/// [`probe_with`] that also copies an SVG's bytes to `stage`: exactly the bytes of the handle the
+/// fingerprint read, which `finisherd` hands to `media.svgCheck` (6D Decision 13). Nothing is
+/// written for another kind.
 pub fn probe_with_svg(
     path: &Path,
     open: impl FnOnce(&Path) -> io::Result<File>,
-    keep: Option<&mut Option<Vec<u8>>>,
+    stage: svg::Stage<'_>,
 ) -> Result<Probe, CoreError> {
     let mut file = open(path).map_err(|e| io_error(path, &e))?;
     let meta = file.metadata().map_err(|e| io_error(path, &e))?;
-    probe_reader_keeping(&mut file, FileMeta::of(&meta), path, keep).probe
+    probe_reader_keeping(&mut file, FileMeta::of(&meta), path, stage).probe
 }
 
-/// [`probe`] (no `root`) or [`probe_beneath`] (`root`) keeping an SVG's bytes in `keep`, as
+/// [`probe`] (no `root`) or [`probe_beneath`] (`root`) copying an SVG's bytes to `stage`, as
 /// [`probe_with_svg`].
 pub fn probe_svg(
     root: Option<&Path>,
     path: &Path,
-    keep: Option<&mut Option<Vec<u8>>>,
+    stage: svg::Stage<'_>,
 ) -> Result<Probe, CoreError> {
     let (mut file, meta) = match root {
         Some(root) => open::open_beneath(root, path).map_err(|r| r.into_core(path, Some(root)))?,
         None => open::open(path).map_err(|r| r.into_core(path, None))?,
     };
-    probe_reader_keeping(&mut file, FileMeta::of(&meta), path, keep).probe
+    probe_reader_keeping(&mut file, FileMeta::of(&meta), path, stage).probe
 }
 
 /// [`probe`] over any reader of `meta.size` bytes. The fingerprint is computed first and
@@ -356,10 +354,10 @@ fn probe_reader_keeping<R: Read + Seek>(
     mut r: R,
     meta: FileMeta,
     path: &Path,
-    keep: Option<&mut Option<Vec<u8>>>,
+    stage: svg::Stage<'_>,
 ) -> ProbeOutcome {
     let fp = fingerprint_reader(&mut r, meta);
-    let parsed = probe_kind(&mut r, meta.size, path, keep);
+    let parsed = probe_kind(&mut r, meta.size, path, stage);
     let probe = match (parsed, &fp) {
         (Err(e), _) => Err(e),
         (Ok(_), Err(e)) => Err(io_error(path, e)),
@@ -380,7 +378,7 @@ fn probe_kind<R: Read + Seek>(
     file: &mut R,
     size: u64,
     path: &Path,
-    keep: Option<&mut Option<Vec<u8>>>,
+    stage: svg::Stage<'_>,
 ) -> Result<Probe, CoreError> {
     let mut head = Vec::with_capacity(16);
     file.seek(SeekFrom::Start(0))
@@ -403,7 +401,7 @@ fn probe_kind<R: Read + Seek>(
         Sniffed::Zip => lottie::probe(file, size, path),
         Sniffed::Font(format) => font::probe(file, size, format, path),
         Sniffed::Woff => Err(unsupported(path, "WOFF and WOFF2 fonts are not supported")),
-        Sniffed::Text => probe_text(file, size, path, keep),
+        Sniffed::Text => probe_text(file, size, path, stage),
         Sniffed::Unknown => Err(unsupported(path, "unknown file type")),
     }
 }

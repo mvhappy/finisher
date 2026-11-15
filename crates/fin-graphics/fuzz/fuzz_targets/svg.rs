@@ -1,9 +1,9 @@
 //! Any text is sanitised or refused with `SVG_UNSAFE` / `SVG_INVALID {reason}` (6D Decision 13);
-//! a sanitised SVG has a size within the probe's bounds. The pre-pass never converts: it must
-//! answer quickly on any input (`-timeout=10` in the nightly run).
+//! a sanitised SVG has a size within the image bounds. The pre-pass (only ever in a worker) never
+//! converts: it must answer quickly on any input (`-timeout=10` in the nightly run).
 #![no_main]
 
-use fin_probe::svg::sanitise;
+use fin_graphics::svg::sanitise;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

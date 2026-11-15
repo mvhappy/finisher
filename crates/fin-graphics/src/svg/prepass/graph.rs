@@ -21,24 +21,36 @@
 //!
 //! On that graph (iterative, so no input exhausts the stack) `SVG_UNSAFE` refuses:
 //! - a cycle (usvg breaks only some 1- and 2-cycles);
-//! - an expansion past [`NODES_LIMIT`] elements;
+//! - an expansion past [`MAX_ELEMENTS`](super::MAX_ELEMENTS) elements;
 //! - a weighted depth past [`MAX_NESTING`] (an element counts 1, a reference
 //!   [`REFERENCE_COST`]);
-//! - text past [`MAX_TEXT_CHARS`] weighted characters ([`TEXT_SPAN_WEIGHT`](crate::svg_text::TEXT_SPAN_WEIGHT),
-//!   [`POSITIONED_CHAR_WEIGHT`](crate::svg_text::POSITIONED_CHAR_WEIGHT)) or [`MAX_TEXT_SHAPING`](crate::svg_text::MAX_TEXT_SHAPING) shaping steps, a `tref` counting all
+//! - text past [`MAX_TEXT_CHARS`] weighted characters ([`TEXT_SPAN_WEIGHT`](super::text::TEXT_SPAN_WEIGHT),
+//!   [`POSITIONED_CHAR_WEIGHT`](super::text::POSITIONED_CHAR_WEIGHT)) or [`MAX_TEXT_SHAPING`](super::text::MAX_TEXT_SHAPING) shaping steps, a `tref` counting all
 //!   the text of its target, and `tref` lookups past [`MAX_TREF_SCAN`] (`svg_text.rs`);
-//! - a selector past [`MAX_SELECTOR_COMBINATORS`](crate::svg_css::MAX_SELECTOR_COMBINATORS) combinators, and style sheets past
+//! - a selector past [`MAX_SELECTOR_COMBINATORS`](super::css::MAX_SELECTOR_COMBINATORS) combinators, and style sheets past
 //!   [`MAX_STYLE_MATCHES`] selector-matching steps, over the document before any rule is
 //!   matched and over the `<use>`-expanded tree after (`svg_css.rs`).
 
 use std::collections::HashMap;
 
-use crate::svg_css::{self, Shape, XmlNode};
-use crate::svg_sanitise::{MAX_NESTING, NODES_LIMIT, REFERENCE_COST, local_urls};
-use crate::svg_text::{self, MAX_TREF_SCAN, TEXT_ELEMENTS};
+use super::css::{self, Shape, XmlNode};
 
-pub use crate::svg_css::MAX_STYLE_MATCHES;
-pub use crate::svg_text::MAX_TEXT_CHARS;
+mod inherit;
+mod walk;
+use super::text::{self, MAX_TREF_SCAN, TEXT_ELEMENTS};
+use super::{MAX_NESTING, REFERENCE_COST, local_urls};
+
+pub use super::css::{MAX_STYLE_COPY_BYTES, MAX_STYLE_MATCHES};
+pub use super::text::MAX_TEXT_CHARS;
+
+/// The most reference edges (and inherited-paint ids) the graph builds: past it the SVG is
+/// refused as the edges are made, before they take memory (Task 14 review of 34c18953: 20,000
+/// elements sharing an id × 20,000 `<use>`s made 400M edges, one rule with 10,000 `url(#a)`
+/// matched on 10,000 elements 100M). Children are not counted (at most `NODES_LIMIT`).
+pub const MAX_REFERENCE_EDGES: u64 = 1_000_000;
+/// Bytes of an attribute value one selector-matching step reads (a longer `class` or attribute
+/// value counts a step per this many bytes: simplecss's `~=` splits the whole value).
+const VALUE_STEP: u64 = 64;
 
 const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
 /// The namespaces usvg reads presentation attributes in.
@@ -97,6 +109,8 @@ struct Own {
     shaping: u64,
     style: u64,
     trefs: u64,
+    /// Bytes usvg copies into the element: matched rules' and its `style`'s declarations.
+    copy: u64,
 }
 
 struct Graph<'a> {
@@ -108,12 +122,29 @@ struct Graph<'a> {
     sets: Vec<u16>,
     /// The `url(#…)` ids each (element, [`PAINT`] index) sets.
     paint: HashMap<(usize, u8), Vec<&'a str>>,
+    /// Reference edges and paint ids made so far ([`MAX_REFERENCE_EDGES`]).
+    made: u64,
 }
 
 impl<'a> Graph<'a> {
+    /// Whether [`MAX_REFERENCE_EDGES`] is passed: nothing more is built.
+    fn full(&self) -> bool {
+        self.made > MAX_REFERENCE_EDGES
+    }
+
     /// Edges from `from` to every element `id` may name.
     fn refer(&mut self, from: usize, id: &str, hop: u64, flags: u8) {
         let [a, b] = keys(id);
+        let n = self.ids.get(a).map_or(0, Vec::len)
+            + if b != a {
+                self.ids.get(b).map_or(0, Vec::len)
+            } else {
+                0
+            };
+        self.made = self.made.saturating_add(n as u64);
+        if self.full() {
+            return;
+        }
         let mut targets: Vec<usize> = self.ids.get(a).cloned().unwrap_or_default();
         if b != a {
             targets.extend(self.ids.get(b).into_iter().flatten());
@@ -130,9 +161,16 @@ impl<'a> Graph<'a> {
 
     /// A declaration `name: value` on element `e` (an attribute, a `style` entry or a rule's).
     fn declare(&mut self, e: usize, name: &str, value: &'a str, sets: bool) {
+        if self.full() {
+            return;
+        }
         let bits = paint_bits(name);
         let urls = local_urls(value);
         if bits != 0 && sets {
+            self.made = self.made.saturating_add(urls.len() as u64);
+            if self.full() {
+                return;
+            }
             let inherit = value.trim().eq_ignore_ascii_case("inherit");
             self.sets[e] |= u16::from(bits) | if inherit { u16::from(bits) << 8 } else { 0 };
             for p in (0..5u8).filter(|p| bits & (1 << p) != 0) {
@@ -145,7 +183,7 @@ impl<'a> Graph<'a> {
         }
     }
 
-    fn element(&mut self, node: roxmltree::Node<'a, '_>) {
+    fn element(&mut self, node: usvg::roxmltree::Node<'a, '_>) {
         let i = node.id().get_usize();
         let name = node.tag_name().name();
         for a in node.attributes() {
@@ -165,7 +203,8 @@ impl<'a> Graph<'a> {
                 }
                 // usvg splits only an unprefixed `style`.
                 "style" if a.namespace().is_none() => {
-                    let mut painted = Vec::new();
+                    self.own[i].copy = self.own[i].copy.saturating_add(css::declaration_bytes(v));
+                    let mut painted = std::collections::HashSet::new();
                     for d in simplecss::DeclarationTokenizer::from(v) {
                         if paint_bits(d.name) != 0 {
                             painted.extend(local_urls(d.value));
@@ -174,7 +213,7 @@ impl<'a> Graph<'a> {
                     }
                     // Every other `url(#…)` in it, as an edge of its own.
                     for id in local_urls(v) {
-                        if !painted.contains(&id) {
+                        if !painted.contains(id) {
                             self.refer(i, id, REFERENCE_COST, TEXT);
                         }
                     }
@@ -188,10 +227,11 @@ impl<'a> Graph<'a> {
 
 /// Refuses what usvg would recurse, loop, allocate or spin past its bounds on (see the module
 /// doc).
-pub(crate) fn check(doc: &roxmltree::Document) -> Result<(), String> {
-    let nodes: Vec<roxmltree::Node> = doc.descendants().collect();
+pub(crate) fn check(doc: &usvg::roxmltree::Document) -> Result<(), String> {
+    let nodes: Vec<usvg::roxmltree::Node> = doc.descendants().collect();
     let n = nodes.len() + 1;
-    let elements: Vec<roxmltree::Node> = nodes.iter().copied().filter(|e| e.is_element()).collect();
+    let elements: Vec<usvg::roxmltree::Node> =
+        nodes.iter().copied().filter(|e| e.is_element()).collect();
     let mut g = Graph {
         ids: HashMap::new(),
         edges: vec![Vec::new(); n],
@@ -199,6 +239,7 @@ pub(crate) fn check(doc: &roxmltree::Document) -> Result<(), String> {
         target: vec![false; n],
         sets: vec![0; n],
         paint: HashMap::new(),
+        made: 0,
     };
     for e in &elements {
         for id in [e.attribute("id"), e.attribute((XML_NS, "id"))]
@@ -208,8 +249,8 @@ pub(crate) fn check(doc: &roxmltree::Document) -> Result<(), String> {
             g.ids.entry(id.trim()).or_default().push(e.id().get_usize());
         }
     }
-    let idx = |node: roxmltree::Node| node.id().get_usize();
-    let parent = |node: roxmltree::Node| node.parent_element().map(idx);
+    let idx = |node: usvg::roxmltree::Node| node.id().get_usize();
+    let parent = |node: usvg::roxmltree::Node| node.parent_element().map(idx);
     // Depth (ancestors) and the text each node holds: all of it, and as laid out in a text.
     let mut ancestors = vec![0u64; n];
     for e in &elements {
@@ -225,7 +266,7 @@ pub(crate) fn check(doc: &roxmltree::Document) -> Result<(), String> {
         }
     }
     // usvg reads `xlink:href`, else `href`: the most text any of them names.
-    let tref_chars = |node: roxmltree::Node| -> u64 {
+    let tref_chars = |node: usvg::roxmltree::Node| -> u64 {
         node.attributes()
             .filter(|a| a.name() == "href")
             .filter_map(|a| a.value().trim_start().strip_prefix('#'))
@@ -254,7 +295,7 @@ pub(crate) fn check(doc: &roxmltree::Document) -> Result<(), String> {
         let outer = parent(*e).is_some_and(|p| in_text[p]);
         in_text[i] = TEXT_ELEMENTS.contains(&name) || outer;
         if name == "text" && !outer {
-            let c = svg_text::text_cost(*e, &sub_chars, &tref_chars);
+            let c = text::text_cost(*e, &sub_chars, &tref_chars);
             (g.own[i].chars, g.own[i].shaping) = (c.chars, c.shaping);
         }
         if name == "tref" && outer {
@@ -262,7 +303,7 @@ pub(crate) fn check(doc: &roxmltree::Document) -> Result<(), String> {
         }
     }
     // Style sheets: each rule's shape, then its cost on every element, before any matching.
-    let texts = svg_css::sheets(doc);
+    let texts = css::sheets(doc);
     let parsed: Vec<simplecss::StyleSheet> = texts
         .iter()
         .map(|t| simplecss::StyleSheet::parse(t))
@@ -270,19 +311,46 @@ pub(crate) fn check(doc: &roxmltree::Document) -> Result<(), String> {
     let too_costly = || {
         format!(
             "the style sheets take more than {MAX_STYLE_MATCHES} selector-matching steps (a \
-             rule against an element is one step; descendant combinators multiply them)"
+             simple selector against an element is one step; descendant combinators multiply \
+             them)"
         )
     };
-    let count: usize = parsed.iter().map(|s| s.rules.len()).sum();
-    if (count as u64).saturating_mul(elements.len() as u64) > MAX_STYLE_MATCHES {
-        return Err(too_costly());
-    }
     let rules: Vec<(&simplecss::Rule, Shape)> = parsed
         .iter()
         .flat_map(|s| s.rules.iter())
         .map(|r| Shape::of(&r.selector).map(|s| (r, s)))
         .collect::<Result<_, _>>()?;
-    let simple = rules.iter().filter(|(_, s)| s.is_simple()).count() as u64;
+    // A step reads at most the longest value of an attribute some selector reads.
+    let reads: std::collections::HashSet<&str> = rules
+        .iter()
+        .flat_map(|(_, s)| s.reads().iter().map(String::as_str))
+        .collect();
+    let longest = if reads.is_empty() {
+        0
+    } else {
+        elements
+            .iter()
+            .flat_map(|e| e.attributes())
+            .filter(|a| reads.contains("") || (a.namespace().is_none() && reads.contains(a.name())))
+            .map(|a| a.value().len() as u64)
+            .max()
+            .unwrap_or(0)
+    };
+    let weight = 1 + longest / VALUE_STEP;
+    let all: u64 = rules
+        .iter()
+        .fold(0u64, |n, (_, s)| n.saturating_add(s.simples()));
+    if all
+        .saturating_mul(elements.len() as u64)
+        .saturating_mul(weight)
+        > MAX_STYLE_MATCHES
+    {
+        return Err(too_costly());
+    }
+    let simple = rules
+        .iter()
+        .filter(|(_, s)| s.is_simple())
+        .fold(0u64, |n, (_, s)| n.saturating_add(s.last_len()));
     let mut style_total = 0u64;
     for e in &elements {
         let mut w = simple;
@@ -290,13 +358,23 @@ pub(crate) fn check(doc: &roxmltree::Document) -> Result<(), String> {
             w = w.saturating_add(if s.last_matches(*e) {
                 s.steps(ancestors[idx(*e)])
             } else {
-                1
+                s.last_len()
             });
         }
+        let w = w.saturating_mul(weight);
         g.own[idx(*e)].style = w;
         style_total = style_total.saturating_add(w);
         if style_total > MAX_STYLE_MATCHES {
             return Err(too_costly());
+        }
+    }
+    // What usvg copies: each matched rule's declarations, per element (before the `<use>`s).
+    let mut copied = 0u64;
+    for (e, c) in elements.iter().zip(css::copies(&rules, &elements)) {
+        g.own[idx(*e)].copy = c;
+        copied = copied.saturating_add(c);
+        if copied > MAX_STYLE_COPY_BYTES {
+            return Err(too_much_copied());
         }
     }
     // Children, then each element's own references, then the rules that reference or inherit.
@@ -311,6 +389,9 @@ pub(crate) fn check(doc: &roxmltree::Document) -> Result<(), String> {
     }
     for e in &elements {
         g.element(*e);
+        if g.full() {
+            return Err(too_many_edges());
+        }
     }
     let relevant = |r: &simplecss::Rule| {
         r.declarations.iter().any(|d| {
@@ -325,12 +406,21 @@ pub(crate) fn check(doc: &roxmltree::Document) -> Result<(), String> {
                     g.declare(idx(*e), d.name, d.value, true);
                 }
             }
+            if g.full() {
+                return Err(too_many_edges());
+            }
         }
     }
-    inherit(&mut g, &elements);
-    let total = walk(idx(doc.root_element()), &g.edges, &g.own, n)?;
+    inherit::inherit(&mut g, &elements);
+    if g.full() {
+        return Err(too_many_edges());
+    }
+    let total = walk::walk(idx(doc.root_element()), &g.edges, &g.own, n)?;
     if total.style > MAX_STYLE_MATCHES {
         return Err(too_costly());
+    }
+    if total.copy > MAX_STYLE_COPY_BYTES {
+        return Err(too_much_copied());
     }
     if total.trefs.saturating_mul(nodes.len() as u64) > MAX_TREF_SCAN {
         return Err(format!(
@@ -343,182 +433,16 @@ pub(crate) fn check(doc: &roxmltree::Document) -> Result<(), String> {
     Ok(())
 }
 
-/// The inherited-paint edges (see the module doc): from each referenced element to a node
-/// standing for the paint its nearest ancestor that sets the property names, and from there
-/// through `inherit` to the next.
-fn inherit(g: &mut Graph, elements: &[roxmltree::Node]) {
-    let idx = |node: roxmltree::Node| node.id().get_usize();
-    let n = g.edges.len();
-    // The nearest ancestor-or-self that sets each property.
-    let mut up = vec![[NONE; 5]; n];
-    for e in elements {
-        let i = idx(*e);
-        let from = e.parent_element().map_or([NONE; 5], |p| up[idx(p)]);
-        for p in 0..5 {
-            up[i][p] = if g.sets[i] & (1 << p) != 0 {
-                i as u32
-            } else {
-                from[p]
-            };
-        }
-    }
-    let parent: Vec<u32> = {
-        let mut v = vec![NONE; n];
-        for e in elements {
-            v[idx(*e)] = e.parent_element().map_or(NONE, |p| idx(p) as u32);
-        }
-        v
-    };
-    let inherits = |g: &Graph, a: usize, p: usize| g.sets[a] & (1 << (p + 8)) != 0;
-    let above = |a: usize, p: usize| match parent[a] {
-        NONE => NONE,
-        q => up[q as usize][p],
-    };
-    let targets: Vec<usize> = elements
-        .iter()
-        .filter(|t| g.target[idx(**t)] && !UNPAINTED.contains(&t.tag_name().name()))
-        .map(|t| idx(*t))
-        .collect();
-    let mut nodes: HashMap<(usize, usize), Option<usize>> = HashMap::new();
-    for t in targets {
-        for p in 0..5 {
-            let start = match up[t][p] {
-                s if s as usize == t && inherits(g, t, p) => above(t, p),
-                s if s as usize == t => NONE,
-                s => s,
-            };
-            if start == NONE {
-                continue;
-            }
-            // The chain of ancestors that set the property, through `inherit`, top first.
-            let mut chain = vec![start as usize];
-            while let Some(&a) = chain.last() {
-                if nodes.contains_key(&(a, p)) || !inherits(g, a, p) {
-                    break;
-                }
-                match above(a, p) {
-                    NONE => break,
-                    b => chain.push(b as usize),
-                }
-            }
-            for &a in chain.iter().rev() {
-                if nodes.contains_key(&(a, p)) {
-                    continue;
-                }
-                let next = match above(a, p) {
-                    b if b != NONE && inherits(g, a, p) => {
-                        nodes.get(&(b as usize, p)).copied().flatten()
-                    }
-                    _ => None,
-                };
-                let urls = g.paint.get(&(a, p as u8)).cloned().unwrap_or_default();
-                let v = (!urls.is_empty() || next.is_some()).then(|| {
-                    let v = g.edges.len();
-                    g.edges.push(Vec::new());
-                    g.own.push(Own::default());
-                    g.target.push(false);
-                    for id in urls {
-                        g.refer(v, id, REFERENCE_COST, TEXT);
-                    }
-                    if let Some(next) = next {
-                        g.edges[v].push(Edge {
-                            to: next as u32,
-                            hop: 0,
-                            flags: TEXT,
-                        });
-                    }
-                    v
-                });
-                nodes.insert((a, p), v);
-            }
-            if let Some(v) = nodes[&(start as usize, p)] {
-                g.edges[t].push(Edge {
-                    to: v as u32,
-                    hop: 0,
-                    flags: BOTTOM | TEXT,
-                });
-            }
-        }
-    }
+fn too_much_copied() -> String {
+    format!(
+        "style declarations copy more than {MAX_STYLE_COPY_BYTES} bytes into the elements they \
+         apply to (each matched rule and `style` attribute, again for each `<use>` of them)"
+    )
 }
 
-/// The depth-first walk over `edges` from `root`: cycles, expansion, depth and text per node,
-/// and the totals at the root. Nodes from `elements` on stand for inherited paint (no element
-/// of their own).
-fn walk(root: usize, edges: &[Vec<Edge>], own: &[Own], elements: usize) -> Result<Own, String> {
-    let n = edges.len();
-    let limit = u64::from(NODES_LIMIT);
-    let mut mark = vec![0u8; n];
-    let (mut cost, mut depth) = (vec![0u64; n], vec![0u64; n]);
-    let mut sum = vec![Own::default(); n];
-    let mut stack = vec![(root, false)];
-    while let Some((i, exit)) = stack.pop() {
-        if exit {
-            let real = u64::from(i < elements);
-            let (mut total, mut base, mut s) = (real, real, own[i]);
-            for e in &edges[i] {
-                let (t, hop) = (e.to as usize, u64::from(e.hop));
-                total = total.saturating_add(cost[t]);
-                if e.flags & BOTTOM == 0 {
-                    base = base.max(depth[t].saturating_add(hop));
-                }
-                if e.flags & TEXT != 0 {
-                    s.chars = s.chars.saturating_add(sum[t].chars);
-                    s.shaping = s.shaping.saturating_add(sum[t].shaping);
-                }
-                if e.flags & TREE != 0 {
-                    s.style = s.style.saturating_add(sum[t].style);
-                    s.trefs = s.trefs.saturating_add(sum[t].trefs);
-                }
-            }
-            // A paint is used at the bottom of what holds it.
-            let mut deepest = base;
-            for e in edges[i].iter().filter(|e| e.flags & BOTTOM != 0) {
-                let at = base.saturating_sub(1).saturating_add(u64::from(e.hop));
-                deepest = deepest.max(at.saturating_add(depth[e.to as usize]));
-            }
-            if total > limit {
-                return Err(format!(
-                    "the SVG expands to more than {NODES_LIMIT} elements through references"
-                ));
-            }
-            if deepest > MAX_NESTING {
-                return Err(format!(
-                    "elements and references nest deeper than {MAX_NESTING} (an element counts \
-                     1, a reference {REFERENCE_COST})"
-                ));
-            }
-            if s.chars > MAX_TEXT_CHARS {
-                return Err(format!(
-                    "the SVG lays out more than {} characters of text (weighted: an element in \
-                     a text counts {} more, a positioned character {} more)",
-                    MAX_TEXT_CHARS,
-                    svg_text::TEXT_SPAN_WEIGHT,
-                    svg_text::POSITIONED_CHAR_WEIGHT
-                ));
-            }
-            if s.shaping > svg_text::MAX_TEXT_SHAPING {
-                return Err(format!(
-                    "the SVG's text takes more than {} steps to shape (a text chunk's characters \
-                     times its spans)",
-                    svg_text::MAX_TEXT_SHAPING
-                ));
-            }
-            (cost[i], depth[i], sum[i], mark[i]) = (total, deepest, s, 2);
-            continue;
-        }
-        if mark[i] != 0 {
-            continue;
-        }
-        mark[i] = 1;
-        stack.push((i, true));
-        for e in &edges[i] {
-            match mark[e.to as usize] {
-                1 => return Err("references form a cycle".into()),
-                2 => {}
-                _ => stack.push((e.to as usize, false)),
-            }
-        }
-    }
-    Ok(sum[root])
+fn too_many_edges() -> String {
+    format!(
+        "references make more than {MAX_REFERENCE_EDGES} edges (an id several elements carry \
+         is an edge to each)"
+    )
 }

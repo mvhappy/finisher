@@ -52,11 +52,17 @@ impl Task for LibraryProbeFileTask {
                     hydrate: self.hydrate,
                     display: &self.display,
                 };
-                let mut kept = None;
-                let stage = self.stage.as_deref();
-                let probed = probe_asset_svg(&file, stage.map(|_| &mut kept)).map_err(reject)?;
-                if let (Some(stage), Some(bytes)) = (stage, kept) {
-                    crate::svg_stage::write(stage, &bytes).map_err(reject)?;
+                let mut staging = self
+                    .stage
+                    .as_deref()
+                    .map(crate::svg_stage::Staging::open)
+                    .transpose()
+                    .map_err(reject)?;
+                let probed =
+                    probe_asset_svg(&file, staging.as_mut().map(|s| s.writer())).map_err(reject)?;
+                if let Some(s) = staging {
+                    s.keep(probed.kind == fin_core::AssetKind::Svg)
+                        .map_err(reject)?;
                 }
                 encode(&probed)
             },
