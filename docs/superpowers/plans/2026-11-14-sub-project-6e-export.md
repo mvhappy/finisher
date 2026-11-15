@@ -356,6 +356,8 @@ media.render { projectId, timeline?, branch, from?, to?, template?, purpose?: "e
 
 - [ ] Tests → FAIL; implement; `rtk cargo test -p fin-workers` (listen's suites included) → PASS. **Commit** `feat(media): export audio in two passes with loudness verification`.
 
+**As built (2026-11-15, `sp6e-t9`; review fixes `d9d0b9d2`):** `render_audio.rs` `export_audio` (Decision 12: two mixes in 1 s blocks from `audio_sample_at(from + k)`, `normalise` then gain + limiter, `verify` binds, `mixDigest`, spill to `out/audio.pkt`; a pass-2 mix that differs from pass 1 before the gain is `INTERNAL {reason: mixDiffers}`); `mix_sources.rs` (the decoder pool moved out of `listen.rs`, `Mode {Listen, Render}`; Render reads originals only, never `pcm48`); tests in `src/media/render_audio_test.rs` (fin-workers is a binary crate; Task 13/17 add the job-level test). **Every audio skip goes through `severity`:** an effect kind the engine does not know refuses **`AUDIO_EFFECT_UNAVAILABLE {items: [{item, effect, kind}]}`**; a stretch outside ¼–4× (listen's `stretch_extreme`) warns **`AUDIO_STRETCH_EXTREME {item, speed}`**; a source the mixer lacks is `ORIGINALS_MISSING {reason: notInManifest}` (Task 14 maps, Task 23 records both new codes). A loudness target without `truePeak` uses a 0 dBTP ceiling, shown in the report's new `loudness.ceiling`. **6C fix:** vo-aacenc's priming is **1600** samples (`BLOCK_SWITCHING_OFFSET`), not 1024: every Linux AAC track decoded 12 ms late (`e18b4714`; spec 6 §27 decision 12 corrected).
+
 ### Task 10: Export video frames: originals only, frame fit, NV12 — tier: opus — C (parallel with 9)
 
 **Depends on:** Tasks 3, 6; **6D Task 3 if merged** (else the clip-only `sources.rs`; Coordination).
