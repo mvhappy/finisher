@@ -25,7 +25,13 @@
 //    the home but that the CLI does not expand (`$HOME`, `${HOME}`, `%USERPROFILE%`, `~\`,
 //    `~user`: treated as reaching the home), names `~` while no CLI home is known, or cannot be
 //    resolved (a loop, a dangling link, `EACCES`, a file in the middle, `..` past a missing
-//    component). **On Windows** (review 7D-3 S2), where sessions run `direct` and this check is
+//    component). **A per-process path** (review 7D-4): anything under `/proc` (`/proc/self/…`,
+//    `/proc/thread-self/…`, `/proc/<pid>/…`), `/dev/fd/…` or `/dev/std*`, as the CLI spells it, as
+//    the kernel resolves it, or as any link on the way names it (`readlink`), resolves in the
+//    process that opens it: this check runs in `finisherd`, whose cwd, fds and threads are not
+//    the CLI's, so it would judge another target than the CLI opens (2.1.321's Read even rewrites
+//    `/proc/self/cwd/` to its own cwd and lets `/proc/self/fd/N` and `/dev/fd/N` through).
+//    **On Windows** (review 7D-3 S2), where sessions run `direct` and this check is
 //    the only guard: UNC and device paths (`\\server\…`, `\\localhost\c$\…`, `\\?\`, `\\.\`),
 //    drive-relative ones (`C:foo`), a component ending in a dot or a space, NTFS stream syntax
 //    (`:` past the drive: `::$DATA`, `:stream`) and 8.3 short names (`~<digit>`). **On a
@@ -56,7 +62,7 @@
 // shell has no `readOnlyHint`, so the CLI runs it serially, and the launcher kills its
 // descendants when the command ends.
 // Only `realpath`/`lstat` are called (never an open or a read): `test/support/cli-home-spy.ts`.
-import { lstatSync, realpathSync } from "node:fs";
+import { lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { type PlatformPath, posix, win32 } from "node:path";
 import type { CliHomeRule } from "./cli-home.ts";
 
@@ -73,6 +79,8 @@ export interface PathEnv {
   realpath(p: string): string;
   /** `fs.lstatSync`: throws with `code` where nothing is there. */
   lstat(p: string): { isSymbolicLink(): boolean };
+  /** `fs.readlinkSync`: a link's own text (its target is never opened). */
+  readlink(p: string): string;
 }
 
 /** The platform whose path functions resolve against this host's file system. */
@@ -80,7 +88,7 @@ const hostOf = (platform: NodeJS.Platform): NodeJS.Platform => ((platform === "w
 
 /** This host's file system, folding and spelling as `platform`'s (production: always this host's). */
 export function hostEnv(platform: NodeJS.Platform = process.platform): PathEnv {
-  return { platform, path: pathOf(hostOf(platform)), realpath: (p) => realpathSync.native(p), lstat: (p) => lstatSync(p) };
+  return { platform, path: pathOf(hostOf(platform)), realpath: (p) => realpathSync.native(p), lstat: (p) => lstatSync(p), readlink: (p) => readlinkSync(p) };
 }
 
 const envOf = (e: NodeJS.Platform | PathEnv | undefined): PathEnv => (e === undefined || typeof e === "string" ? hostEnv(e) : e);
@@ -127,6 +135,54 @@ export function foldsOddly(s: string): boolean {
 }
 
 const caseInsensitive = (platform: NodeJS.Platform) => platform === "darwin" || platform === "win32";
+
+/** A path that resolves per process (module docs, point 2): under `/proc`, `/dev/fd`, or `/dev/std*`. */
+export function perProcess(p: string, env: PathEnv): boolean {
+  if (env.platform === "win32") return false;
+  const n = posix.normalize(p);
+  return /^\/(proc|dev\/fd)(\/|$)/.test(n) || /^\/dev\/std(in|out|err)(\/|$)/.test(n);
+}
+
+/**
+ * Whether walking `text` (absolute, `..` taken after each link as the kernel takes it) passes
+ * through a per-process path: itself, or any link's target on the way (each read with
+ * `readlink`); null where it cannot be walked (a loop, any error but a missing component).
+ */
+export function throughPerProcess(text: string, env: PathEnv, hops = 0): boolean | null {
+  if (env.platform === "win32") return false;
+  if (hops > 40) return null;
+  if (perProcess(text, env)) return true;
+  const comps = text.split("/").filter((c) => c !== "");
+  let cur = "/";
+  for (let i = 0; i < comps.length; i++) {
+    const c = comps[i]!;
+    if (c === ".") continue;
+    if (c === "..") {
+      cur = posix.dirname(cur);
+      continue;
+    }
+    const next = posix.join(cur, c);
+    let link: boolean;
+    try {
+      link = env.lstat(next).isSymbolicLink();
+    } catch (e) {
+      return (e as { code?: unknown }).code === "ENOENT" ? false : null;
+    }
+    if (link) {
+      let t: string;
+      try {
+        t = env.readlink(next);
+      } catch {
+        return null;
+      }
+      const target = posix.isAbsolute(t) ? t : posix.join(cur, t);
+      if (perProcess(target, env)) return true;
+      return throughPerProcess([target, ...comps.slice(i + 1)].join("/"), env, hops + 1);
+    }
+    cur = next;
+  }
+  return false;
+}
 
 /**
  * The kernel's view of `p` (absolute, already normalised): the `realpath` of its longest existing
@@ -217,11 +273,14 @@ export function spell(raw: unknown, cwd: string, home: string | undefined, platf
   if (caseInsensitive(env.platform) && foldsOddly(t)) return null;
   const cli = cliResolve(raw, cwd, home ?? "", env);
   if (cli === null || cli.length > PATH_MAX) return null;
+  // Per-process paths resolve in the CLI, not here (module docs, point 2).
+  if (throughPerProcess(cli, env) !== false) return null;
   const real = kernelPath(cli, env);
   if (real === null) return null;
   // The text as written (trimmed, `~` expanded), walked by the kernel where it holds `..`.
   const text = t === "~" ? (home ?? "") : t.startsWith("~/") ? env.path.join(home ?? "", t.slice(2)) : t;
   if (!/(^|[\\/])\.\.([\\/]|$)/.test(text)) return { cli, real };
+  if (env.platform !== "win32" && throughPerProcess(env.path.isAbsolute(text) ? text : `${cwd}/${text}`, env) !== false) return null;
   const walked = kernelWalk(text, cwd, env);
   return walked === null ? null : { cli, real, walked };
 }
@@ -309,11 +368,12 @@ export function cliHomeVerdict(rule: CliHomeRule, workspace: string, tool: strin
   const prefixes = rule.prefixes ?? [];
   const inHome = (p: string) => rule.roots.some((r) => within(p, r, env)) || prefixes.some((x) => prefixed(p, x, env));
   const exceptions = (use: Use) => (use === "write" ? rule.write : [...rule.read, ...rule.write]);
-  const excepted = (p: string, use: Use) => exceptions(use).some((a) => within(p, a, env));
+  const excepted = (p: string, use: Use) => exceptions(use).some((a) => within(p, a, env)) && !(rule.readExcluded ?? []).some((x) => within(p, x, env));
   const judge = (s: Spelled | null, use: Use): CliHomeVerdict => {
     if (s === null) return "unresolvable";
     const views = s.walked === undefined ? [s.cli, s.real] : [s.cli, s.real, s.walked];
-    if (use === "search" && views.some((v) => [...rule.roots, ...prefixes].some((r) => within(r, v, env)))) return "home";
+    // A search above a root, or above a folder the exceptions leave out (`plugins/data/`), walks into it.
+    if (use === "search" && views.some((v) => [...rule.roots, ...prefixes, ...(rule.readExcluded ?? [])].some((r) => within(r, v, env)))) return "home";
     if (!views.some(inHome)) return false;
     if (excepted(s.real, use) && (s.walked === undefined || excepted(s.walked, use))) return false;
     // A path spelled inside an exception whose target leaves it (module docs, point 3).

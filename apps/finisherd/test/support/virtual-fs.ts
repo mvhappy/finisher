@@ -47,6 +47,13 @@ export function virtualFs(platform: "win32" | "darwin" | "linux", entries: Recor
     platform,
     path,
     realpath: (p) => resolve(p, 0),
+    readlink: (p) => {
+      const n = path.normalize(p);
+      const e = map.get(fold(path.join(resolve(path.dirname(n), 0), path.basename(n))));
+      if (e === undefined) throw err("ENOENT");
+      if (e.kind !== "link") throw err("EINVAL");
+      return e.target;
+    },
     lstat: (p) => {
       const n = path.normalize(p);
       const parent = resolve(path.dirname(n), 0);

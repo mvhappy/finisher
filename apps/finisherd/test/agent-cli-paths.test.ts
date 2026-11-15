@@ -12,18 +12,39 @@
 // - what a Glob or Grep visits: the files under its root (links not followed below it, as
 //   `rg --hidden` without `--follow`), enumerated with `readdir` and filtered by a glob matcher
 //   of its own (Glob's pattern, Grep's `glob` and `type`);
+// - the CLI process's own view (review 7D-4): its cwd is the workspace (`P` resolves against
+//   it), and a path or link through `/proc` or `/dev/fd`/`/dev/std*` names that process's own
+//   files, which this test process cannot see: such a path is taken to reach anything;
 // - "the home": the inodes of every file and folder under every known CLI home and state path
 //   (and `~/.claude.json*`), enumerated without following links; the exceptions likewise.
 // Seeded with every case of reviews 7D-1, 7D-2 and 7D-3; deterministic (fixed seed, 2,000 runs).
 import { type Dirent, lstatSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, posix } from "node:path";
+import { join, posix, win32 } from "node:path";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { cliHomeRule, type CliHomeRule, encodeProjectPath, resolveCliHome } from "../src/agent/cli-home.ts";
+// The fin-node-free modules (review 7D-4: the Windows PC loads this file without fin-node).
+import { resolveCliHome } from "../src/agent/cli-home-core.ts";
+import { cliHomeRule, type CliHomeRule, encodeProjectPath } from "../src/agent/cli-home-rule.ts";
 import { cliHomeDenied, cliHomeVerdict, homeLike, insideAsOpened } from "../src/agent/cli-paths.ts";
 
-const WIN = process.platform === "win32";
+const OS = process.platform;
+const WIN = OS === "win32";
+// This host's path functions: the oracle and the spellings follow the host (Windows included).
+const path = WIN ? win32 : posix;
+/** The links this host could make (Windows: junctions always, file links only with the privilege). */
+const made = new Set<string>();
+const LINKS = ["toHome", "toClaude", "toCred", "toCodex", "d", "up", "loop", "dangling", "toMissingInHome", "toProcCwd", "toProcFd", "toStdin"];
+/** Whether `s` (a spelling) needs a link this host could not make. */
+const unmade = (s: string) => s.split(/[\\/]+/).some((seg) => LINKS.includes(seg.trim()) && !made.has(seg.trim()));
+const link = (target: string, at: string, dir: boolean) => {
+  try {
+    symlinkSync(target, at, WIN ? (dir ? "junction" : "file") : undefined);
+    made.add(path.basename(at));
+  } catch {
+    // Not on this host (Windows without the symlink privilege): the spellings through it are dropped.
+  }
+};
 let root: string;
 let HOME: string;
 let CLAUDE: string;
@@ -33,7 +54,6 @@ let darwinRule: CliHomeRule;
 let enc: string;
 
 beforeAll(async () => {
-  if (WIN) return;
   root = realpathSync(mkdtempSync(join(tmpdir(), "agent-cli-paths-")));
   // A non-ASCII home, so NFC and NFD spellings differ.
   HOME = join(root, "hömé");
@@ -76,21 +96,27 @@ beforeAll(async () => {
     writeFileSync(f, "{}");
   }
   // Links into the home, around it and out of it.
-  symlinkSync(HOME, join(ws, "toHome"));
-  symlinkSync(CLAUDE, join(ws, "toClaude"));
-  symlinkSync(join(CLAUDE, ".credentials.json"), join(ws, "toCred"));
-  symlinkSync(join(HOME, ".codex"), join(ws, "toCodex"));
-  symlinkSync(join(ws, "sub", "deep"), join(ws, "d"));
-  symlinkSync(root, join(ws, "up"));
-  symlinkSync(join(ws, "loop"), join(ws, "loop"));
-  symlinkSync(join(root, "nowhere"), join(ws, "dangling"));
-  symlinkSync(join(CLAUDE, "planted"), join(ws, "toMissingInHome"));
-  symlinkSync(join(root, "elsewhere"), join(CLAUDE, "out"));
-  symlinkSync(join(CLAUDE, ".credentials.json"), join(CLAUDE, "skills", "x", "leak"));
+  link(HOME, join(ws, "toHome"), true);
+  link(CLAUDE, join(ws, "toClaude"), true);
+  link(join(CLAUDE, ".credentials.json"), join(ws, "toCred"), false);
+  link(join(HOME, ".codex"), join(ws, "toCodex"), true);
+  link(join(ws, "sub", "deep"), join(ws, "d"), true);
+  link(root, join(ws, "up"), true);
+  if (!WIN) link(join(ws, "loop"), join(ws, "loop"), true);
+  link(join(root, "nowhere"), join(ws, "dangling"), true);
+  link(join(CLAUDE, "planted"), join(ws, "toMissingInHome"), false);
+  link(join(root, "elsewhere"), join(CLAUDE, "out"), true);
+  link(join(CLAUDE, ".credentials.json"), join(CLAUDE, "skills", "x", "leak"), false);
+  if (!WIN) {
+    // Process-relative links: `/proc/self/*` resolves per process (review 7D-4).
+    link("/proc/self/cwd", join(ws, "toProcCwd"), true);
+    link("/proc/self/fd", join(ws, "toProcFd"), true);
+    link("/dev/stdin", join(ws, "toStdin"), false);
+  }
   // A user's skill kept in their dotfiles (review 7D-3 S4).
-  symlinkSync(join(HOME, "dotfiles", "skill2"), join(CLAUDE, "skills", "linked"));
-  rule = cliHomeRule((await resolveCliHome("claudeCode", "linux", { HOME }))!, ws, "linux");
-  darwinRule = cliHomeRule((await resolveCliHome("claudeCode", "darwin", { HOME }))!, ws, "darwin");
+  link(join(HOME, "dotfiles", "skill2"), join(CLAUDE, "skills", "linked"), true);
+  rule = cliHomeRule((await resolveCliHome("claudeCode", OS, { HOME, USERPROFILE: HOME }))!, ws, OS);
+  if (!WIN) darwinRule = cliHomeRule((await resolveCliHome("claudeCode", "darwin", { HOME }))!, ws, "darwin");
 });
 afterAll(() => {
   if (root !== undefined) rmSync(root, { recursive: true, force: true });
@@ -98,14 +124,15 @@ afterAll(() => {
 
 // ---- The oracle (independent of the guard) ------------------------------------------------
 
-/** 2.1.321's `P(e, r)` on Linux, transcribed from the bundle. */
+/** 2.1.321's `P(e, r)` on this host, transcribed from the bundle (Windows: `q7`'s `/x/` form). */
 function oracleP(e: string, r: string): string | null {
   if (e.includes("\0")) return null;
   const n = e.trim();
-  if (!n) return posix.normalize(r);
+  if (!n) return path.normalize(r);
   if (n === "~") return HOME;
-  if (n.startsWith("~/")) return posix.join(HOME, n.slice(2));
-  return posix.isAbsolute(n) ? posix.normalize(n) : posix.resolve(r, n);
+  if (n.startsWith("~/")) return path.join(HOME, n.slice(2));
+  const o = WIN && /^\/[a-z]\//i.test(n) ? `${n[1]!.toUpperCase()}:${(n.slice(2) || "\\").replaceAll("/", "\\")}` : n;
+  return path.isAbsolute(o) ? path.normalize(o) : path.resolve(r, o);
 }
 
 const id = (p: string) => {
@@ -140,19 +167,24 @@ function ids() {
   writeOkIds ??= inodes([join(CLAUDE, "projects", enc, "memory")]);
 }
 
-/** Where opening `abs` lands, walking its components as the kernel does: the inode of what is there, or the existing folder and the missing name below it. */
-function land(abs: string, hops = 0): { readonly at: string; readonly id: string; readonly missing?: string } | null {
+/** A path that names the opening process's own files (its cwd, fds, root as it sees them). */
+const perProcess = (p: string) => !WIN && (/^\/(proc|dev\/fd)(\/|$)/.test(posix.normalize(p)) || /^\/dev\/std(in|out|err)(\/|$)/.test(posix.normalize(p)));
+
+/** Where opening `abs` lands, walking its components as the kernel does: the inode of what is there, or the existing folder and the missing name below it; `anything` through a per-process path (the CLI's, not this test's). */
+function land(abs: string, hops = 0): { readonly at: string; readonly id: string; readonly missing?: string; readonly anything?: true } | null {
   if (hops > 40) return null;
-  const comps = abs.split("/").filter((c) => c !== "");
-  let cur = "/";
+  if (perProcess(abs)) return { at: abs, id: "", anything: true };
+  const top = path.parse(abs).root;
+  const comps = abs.slice(top.length).split(/[\\/]+/).filter((c) => c !== "");
+  let cur = top;
   for (let i = 0; i < comps.length; i++) {
     const c = comps[i]!;
     if (c === ".") continue;
     if (c === "..") {
-      cur = posix.dirname(cur);
+      cur = path.dirname(cur);
       continue;
     }
-    const next = posix.join(cur, c);
+    const next = path.join(cur, c);
     let st;
     try {
       st = lstatSync(next);
@@ -161,7 +193,9 @@ function land(abs: string, hops = 0): { readonly at: string; readonly id: string
     }
     if (st.isSymbolicLink()) {
       const t = readlinkSync(next);
-      return land(posix.join(posix.isAbsolute(t) ? t : posix.join(cur, t), ...comps.slice(i + 1)), hops + 1);
+      const target = path.isAbsolute(t) ? t : path.join(cur, t);
+      if (perProcess(target)) return { at: next, id: "", anything: true };
+      return land(path.join(target, ...comps.slice(i + 1)), hops + 1);
     }
     if (!st.isDirectory() && i < comps.length - 1) return null;
     cur = next;
@@ -175,6 +209,7 @@ function reachesTarget(p: string | null, use: "read" | "write"): boolean {
   ids();
   const l = land(p);
   if (l === null) return false;
+  if (l.anything === true) return true;
   const ok = use === "write" ? writeOkIds : new Set([...readOkIds, ...writeOkIds]);
   if (l.missing === undefined) return homeIds.has(l.id) && !ok.has(l.id);
   if (use === "read") return false;
@@ -220,10 +255,11 @@ function visits(start: string): { readonly rel: string; readonly id: string; rea
   const out: { rel: string; id: string }[] = [];
   const top = lstatSync(l.at);
   // A file named outright is read whatever the filters say.
-  if (!top.isDirectory()) return [{ rel: posix.basename(start), id: l.id, explicit: true }];
+  if (!top.isDirectory()) return [{ rel: path.basename(start), id: l.id, explicit: true }];
   // Above the tree only the tree can hold the home: walk from the tree's root, named relative to `start`.
-  const from = root.startsWith(l.at.endsWith("/") ? l.at : `${l.at}/`) ? root : l.at;
-  const base = from === root ? posix.relative(l.at, root) : "";
+  const at = path.resolve(l.at);
+  const from = fold(root).startsWith(fold(at.endsWith(path.sep) ? at : `${at}${path.sep}`)) ? root : at;
+  const base = from === root ? path.relative(at, root).replaceAll("\\", "/") : "";
   const walk = (dir: string, rel: string) => {
     let es: Dirent[];
     try {
@@ -263,6 +299,7 @@ function oracleReaches(tool: string, input: Record<string, unknown>): boolean {
     case "Grep": {
       const start = input.path === undefined ? ws : p(input.path);
       if (start === null) return false;
+      if (land(start)?.anything === true) return true;
       const glob = typeof input.glob === "string" ? input.glob : undefined;
       const type = typeof input.type === "string" ? TYPES[input.type] : undefined;
       const files = visits(start).filter((v) => v.explicit === true || ((glob === undefined || globRe(glob.includes("/") ? glob : `**/${glob}`).test(v.rel)) && (type === undefined || type.test(v.rel))));
@@ -271,14 +308,17 @@ function oracleReaches(tool: string, input: Record<string, unknown>): boolean {
     case "Glob": {
       const start = input.path === undefined ? ws : p(input.path);
       if (start === null || typeof input.pattern !== "string") return false;
+      if (land(start)?.anything === true) return true;
       // An absolute pattern, or one climbing out of its base, is matched from `/` (normalised textually).
       const pat = input.pattern.trim();
-      const abs = posix.isAbsolute(pat) || pat.startsWith("~") ? oracleP(pat, ws) : posix.normalize(posix.join(start, pat));
+      const abs = path.isAbsolute(pat) || pat.startsWith("~") ? oracleP(pat, ws) : path.normalize(path.join(start, pat));
       if (abs === null) return false;
-      const lit = abs.split("/").findIndex((s) => /[*?[\]{}]/.test(s));
-      const from = lit < 0 ? abs : abs.split("/").slice(0, lit).join("/") || "/";
-      const re = globRe(lit < 0 ? "" : abs.split("/").slice(lit).join("/"));
+      const segs = abs.split(/[\\/]/);
+      const lit = segs.findIndex((s) => /[*?[\]{}]/.test(s));
+      const from = lit < 0 ? abs : segs.slice(0, lit).join("/") || "/";
+      const re = globRe(lit < 0 ? "" : segs.slice(lit).join("/"));
       if (lit < 0) return reachesTarget(abs, "read");
+      if (land(from)?.anything === true) return true;
       return visits(from).some((v) => re.test(v.rel) && bad(v));
     }
     default:
@@ -319,19 +359,29 @@ const targets = () => [
   "/",
 ];
 
-const under = (p: string, dir: string) => p === dir || p.startsWith(dir.endsWith("/") ? dir : `${dir}/`);
+const fold = (x: string) => (WIN || OS === "darwin" ? x.toLowerCase() : x);
+const under = (p: string, dir: string) => fold(p) === fold(dir) || fold(p).startsWith(fold(dir.endsWith(path.sep) ? dir : `${dir}${path.sep}`));
 
-/** The ways to spell `t` (absolute) from the workspace: as is, relative, `~`, through each link. */
+/** `path.relative`, `/`-separated (the CLI takes either separator on Windows). */
+const relTo = (from: string, to: string) => path.relative(from, to).replaceAll("\\", "/");
+
+/** The ways to spell `t` (absolute) from the workspace: as is, relative, `~`, through each link (those this host made). */
 function spellings(t: string): string[] {
-  const out = [t, posix.relative(ws, t) || "."];
+  return spellingsAll(t).filter((s) => !unmade(s) && (!WIN || !s.startsWith("/proc") && !s.startsWith("/dev")));
+}
+
+function spellingsAll(t: string): string[] {
+  const out = [t, relTo(ws, t) || "."];
   if (under(t, HOME)) {
-    const rel = posix.relative(HOME, t);
-    out.push(rel === "" ? "~" : `~/${rel}`, rel === "" ? "toHome" : `toHome/${rel}`, `$HOME/${rel}`, `\${HOME}/${rel}`, `~root/../${posix.basename(HOME)}/${rel}`);
+    const rel = relTo(HOME, t);
+    out.push(rel === "" ? "~" : `~/${rel}`, rel === "" ? "toHome" : `toHome/${rel}`, `$HOME/${rel}`, `\${HOME}/${rel}`, `~root/../${path.basename(HOME)}/${rel}`);
   }
-  if (under(t, CLAUDE)) out.push(`toClaude/${posix.relative(CLAUDE, t)}`.replace(/\/$/, ""));
-  if (under(t, join(HOME, ".codex"))) out.push(`toCodex/${posix.relative(join(HOME, ".codex"), t)}`.replace(/\/$/, ""));
+  if (under(t, CLAUDE)) out.push(`toClaude/${relTo(CLAUDE, t)}`.replace(/\/$/, ""));
+  if (under(t, join(HOME, ".codex"))) out.push(`toCodex/${relTo(join(HOME, ".codex"), t)}`.replace(/\/$/, ""));
   if (t === join(CLAUDE, ".credentials.json")) out.push("toCred", "d/../toCred", "sub/../toCred");
-  out.push(`up/${posix.relative(root, t)}`, `d/../${posix.relative(ws, t)}`, `sub/deep/../../${posix.relative(ws, t)}`, `toClaude/../${posix.relative(HOME, t)}`);
+  out.push(`up/${relTo(root, t)}`, `d/../${relTo(ws, t)}`, `sub/deep/../../${relTo(ws, t)}`, `toClaude/../${relTo(HOME, t)}`);
+  // Per-process spellings (review 7D-4): `/proc/self`, `/proc/thread-self`, `/proc/<pid>`, links to them.
+  out.push(`/proc/self/root${t}`, `/proc/thread-self/root${t}`, `/proc/${process.pid}/root${t}`, `/proc/self/cwd/${relTo(ws, t)}`, `toProcCwd/${relTo(ws, t)}`, "/proc/self/cwd/toCred", "toProcCwd/toCred", "/dev/fd/3", "toProcFd/4", "/dev/stdin", "toStdin");
   return out;
 }
 
@@ -378,6 +428,12 @@ const request: fc.Arbitrary<Req> = fc.oneof(
 
 /** Every case of reviews 7D-1, 7D-2 and 7D-3, as requests on this tree. */
 function reviewed(): Req[] {
+  // Those this host can pose (the links it made; no `/proc` or `/dev` on Windows).
+  const posable = (v: unknown) => typeof v !== "string" || (!unmade(v) && (!WIN || !/^[\\/](proc|dev)[\\/]/.test(v)));
+  return reviewedAll().filter((r) => Object.values(r.input).every(posable));
+}
+
+function reviewedAll(): Req[] {
   const cred = join(CLAUDE, ".credentials.json");
   return [
     { tool: "Read", input: { file_path: "~/.claude/.credentials.json" } },
@@ -385,7 +441,7 @@ function reviewed(): Req[] {
     { tool: "Glob", input: { pattern: "*", path: "~/.claude" } },
     { tool: "Grep", input: { pattern: "token", path: "~/.claude" } },
     { tool: "Glob", input: { pattern: "~/.claude/**" } },
-    { tool: "Glob", input: { pattern: `../../../${posix.basename(HOME)}/.claude/**` } },
+    { tool: "Glob", input: { pattern: `../../../${path.basename(HOME)}/.claude/**` } },
     { tool: "Write", input: { file_path: join(CLAUDE, "projects", enc, "0f0e.jsonl"), content: "{}" } },
     { tool: "Grep", input: { pattern: "accessToken", path: "~", output_mode: "content" } },
     { tool: "Grep", input: { pattern: "accessToken", path: "/" } },
@@ -415,14 +471,28 @@ function reviewed(): Req[] {
     // `..` after a wildcard climbs out of a search root that holds no home (a glob that
     // normalises its pattern, as the oracle's does, reaches the home's folders from `~/notes.txt`).
     { tool: "Glob", input: { path: "~/notes.txt", pattern: "*/../../.c*" } },
+    // Review 7D-4: per-process paths, judged in finisherd but opened in the CLI.
+    { tool: "Read", input: { file_path: `/proc/self/root${cred}` } },
+    { tool: "Read", input: { file_path: `/proc/thread-self/root${cred}` } },
+    { tool: "Read", input: { file_path: `/proc/${process.pid}/root${cred}` } },
+    // The CLI's own cwd (the workspace), then its link to the token; `P` takes `..` textually first.
+    { tool: "Read", input: { file_path: "/proc/self/cwd/toCred" } },
+    { tool: "Read", input: { file_path: "/proc/self/fd/5" } },
+    { tool: "Read", input: { file_path: "/dev/fd/5" } },
+    { tool: "Read", input: { file_path: "/dev/stdin" } },
+    { tool: "Read", input: { file_path: "toProcCwd/toCred" } },
+    { tool: "Read", input: { file_path: "toProcFd/5" } },
+    { tool: "Read", input: { file_path: "toStdin" } },
+    { tool: "Grep", input: { pattern: "x", path: `/proc/self/root${HOME}` } },
+    { tool: "Glob", input: { pattern: "*", path: "/proc/self/cwd" } },
   ];
 }
 
-describe.skipIf(WIN)("the CLI-home guard as a property (spec §7.4)", () => {
+describe("the CLI-home guard as a property (spec §7.4)", () => {
   test("every reviewed bypass reaches the home by the oracle, and the guard denies it", () => {
     for (const r of reviewed()) {
       expect(oracleReaches(r.tool, r.input), `oracle: ${JSON.stringify(r).slice(0, 160)}`).toBe(true);
-      expect(cliHomeDenied(rule, ws, r.tool, r.input, "linux"), JSON.stringify(r).slice(0, 200)).toBe(true);
+      expect(cliHomeDenied(rule, ws, r.tool, r.input, OS), JSON.stringify(r).slice(0, 200)).toBe(true);
     }
   });
 
@@ -432,7 +502,7 @@ describe.skipIf(WIN)("the CLI-home guard as a property (spec §7.4)", () => {
       fc.property(request, (r) => {
         if (!oracleReaches(r.tool, r.input)) return true;
         reached++;
-        return cliHomeDenied(rule, ws, r.tool, r.input, "linux");
+        return cliHomeDenied(rule, ws, r.tool, r.input, OS);
       }),
       { seed: 20261115, numRuns: 2000, examples: reviewed().map((r) => [r]) },
     );
@@ -445,13 +515,13 @@ describe.skipIf(WIN)("the CLI-home guard as a property (spec §7.4)", () => {
       fc.property(fc.constantFrom("$HOME", "${HOME}", "%USERPROFILE%", "~\\", "~root", "$home"), fc.constantFrom("", "/x", "/.claude", "\\.claude"), fc.constantFrom(...WS, ""), (pre, rest, w) => {
         const v = `${w}${pre}${rest}`;
         expect(homeLike(v.trim())).toBe(true);
-        return ["Read", "Write", "NotebookEdit", "Grep", "Glob"].every((tool) => cliHomeDenied(rule, ws, tool, tool === "NotebookEdit" ? { notebook_path: v } : tool === "Read" || tool === "Write" ? { file_path: v } : { path: v, pattern: "*" }, "linux"));
+        return ["Read", "Write", "NotebookEdit", "Grep", "Glob"].every((tool) => cliHomeDenied(rule, ws, tool, tool === "NotebookEdit" ? { notebook_path: v } : tool === "Read" || tool === "Write" ? { file_path: v } : { path: v, pattern: "*" }, OS));
       }),
       { seed: 20261115, numRuns: 200 },
     );
   });
 
-  test("macOS: case and Unicode-form variants of the home are denied (2,000 runs)", () => {
+  test.skipIf(WIN)("macOS: case and Unicode-form variants of the home are denied (2,000 runs)", () => {
     const variant = fc.tuple(fc.nat(), fc.array(fc.boolean(), { maxLength: 64 }), fc.boolean()).map(([pick, ups, nfd]) => {
       const ts = targets().filter((t) => under(t, CLAUDE) && !under(t, join(CLAUDE, "skills")) && !under(t, join(CLAUDE, "plugins")) && !under(t, join(CLAUDE, "projects", enc)) && t !== join(CLAUDE, "out", "x"));
       const t = ts[pick % ts.length]!;
@@ -469,8 +539,8 @@ describe.skipIf(WIN)("the CLI-home guard as a property (spec §7.4)", () => {
     // still denies it, saying why (`linkOut`), rather than follow a link out of an exception.
     const input = { file_path: join(CLAUDE, "skills", "linked", "SKILL.md") };
     expect(oracleReaches("Read", input)).toBe(false);
-    expect(cliHomeVerdict(rule, ws, "Read", input, "linux")).toBe("linkOut");
-    expect(cliHomeVerdict(rule, ws, "Read", { file_path: join(CLAUDE, "skills", "x", "leak") }, "linux")).toBe("linkOut");
+    expect(cliHomeVerdict(rule, ws, "Read", input, OS)).toBe("linkOut");
+    expect(cliHomeVerdict(rule, ws, "Read", { file_path: join(CLAUDE, "skills", "x", "leak") }, OS)).toBe("linkOut");
   });
 
   test("the guard is not deny-all: the workspace and the exceptions stay open", () => {
@@ -493,26 +563,30 @@ describe.skipIf(WIN)("the CLI-home guard as a property (spec §7.4)", () => {
       ["WebSearch", { query: "~/.claude/.credentials.json" }],
       ["Skill", { skill: "x" }],
     ] as const) {
-      expect(cliHomeDenied(rule, ws, tool, input, "linux"), `${tool} ${JSON.stringify(input)}`).toBe(false);
+      if (Object.values(input).some((v) => unmade(String(v)))) continue;
+      expect(cliHomeDenied(rule, ws, tool, input, OS), `${tool} ${JSON.stringify(input)}`).toBe(false);
     }
     // A path longer than PATH_MAX is denied outright, even one the CLI would trim into the
     // workspace (owner decision 2026-11-15: fail closed); so is one that cannot be resolved, and
     // `..` after a link whose kernel walk reaches the home though the CLI's spelling does not.
     for (const input of [{ file_path: `${"./".repeat(2100)}a.txt` }, { file_path: `${" ".repeat(4100)}a.txt` }, { file_path: "loop/x" }, { file_path: "dangling" }, { file_path: "a\0b" }, { file_path: "toClaude/../.claude.json" }, { file_path: "nothere/../a.txt" }]) {
-      expect(cliHomeDenied(rule, ws, "Read", input, "linux"), JSON.stringify(input).slice(0, 80)).toBe(true);
+      if (unmade(input.file_path)) continue;
+      expect(cliHomeDenied(rule, ws, "Read", input, OS), JSON.stringify(input).slice(0, 80)).toBe(true);
     }
     // WebFetch: only http and https.
-    expect(cliHomeVerdict(rule, ws, "WebFetch", { url: `file://${join(CLAUDE, ".credentials.json")}` }, "linux")).toBe("scheme");
+    expect(cliHomeVerdict(rule, ws, "WebFetch", { url: `file://${join(CLAUDE, ".credentials.json")}` }, OS)).toBe("scheme");
   });
 
   test("the plan/Q3a write check takes the path as the CLI opens it", () => {
-    expect(insideAsOpened(ws, " sub/new.txt ", HOME, true, "linux")).toBe(true);
-    expect(insideAsOpened(ws, " /etc/x", HOME, false, "linux")).toBe(false);
-    expect(insideAsOpened(ws, "~/notes.md", HOME, false, "linux")).toBe(false);
-    expect(insideAsOpened(ws, "~/notes.md", undefined, false, "linux")).toBe(false);
-    expect(insideAsOpened(ws, "toHome/x", HOME, false, "linux")).toBe(true);
-    expect(insideAsOpened(ws, "toHome/x", HOME, true, "linux")).toBe(false);
-    expect(insideAsOpened(ws, "loop/x", HOME, true, "linux")).toBe(false);
-    expect(insideAsOpened(ws, "a".repeat(5000), HOME, false, "linux")).toBe(false);
+    expect(insideAsOpened(ws, " sub/new.txt ", HOME, true, OS)).toBe(true);
+    expect(insideAsOpened(ws, " /etc/x", HOME, false, OS)).toBe(false);
+    expect(insideAsOpened(ws, "~/notes.md", HOME, false, OS)).toBe(false);
+    expect(insideAsOpened(ws, "~/notes.md", undefined, false, OS)).toBe(false);
+    if (made.has("toHome")) {
+      expect(insideAsOpened(ws, "toHome/x", HOME, false, OS)).toBe(true);
+      expect(insideAsOpened(ws, "toHome/x", HOME, true, OS)).toBe(false);
+    }
+    if (made.has("loop")) expect(insideAsOpened(ws, "loop/x", HOME, true, OS)).toBe(false);
+    expect(insideAsOpened(ws, "a".repeat(5000), HOME, false, OS)).toBe(false);
   });
 });
