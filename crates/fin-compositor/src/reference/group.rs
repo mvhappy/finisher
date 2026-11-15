@@ -47,14 +47,14 @@ pub(crate) fn push(cur: &mut Level, parents: &mut Vec<Level>, g: &Group) {
 }
 
 /// Closes the current group, drawn as layer `l` with `chain` onto its parent's accumulations
-/// `onto` names; the parent is current again.
+/// `onto` names (`None`: dropped undrawn, its draw refused); the parent is current again.
 pub(crate) fn pop(
     cur: &mut Level,
     parents: &mut Vec<Level>,
     l: &Layer,
     g: &Group,
     chain: &StageChain,
-    onto: Onto,
+    onto: Option<Onto>,
 ) {
     let parent = parents.pop().expect("a group closes after it opens");
     let done = std::mem::replace(cur, parent);
@@ -66,6 +66,9 @@ pub(crate) fn pop(
         width: g.size.width as usize,
         height: g.size.height as usize,
         px: done.acc,
+    };
+    let Some(onto) = onto else {
+        return;
     };
     let (out, frame) = (cur.out, cur.frame);
     for acc in cur.targets(onto) {

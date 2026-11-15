@@ -24,7 +24,7 @@ impl Compositor {
         device: &wgpu::Device,
         width: u32,
         height: u32,
-    ) -> wgpu::Texture {
+    ) -> Result<wgpu::Texture, CoreError> {
         self.pool.acquire(device, level_key(width, height))
     }
 
@@ -75,22 +75,40 @@ impl Compositor {
             }
         }
         let size_of = |t: &wgpu::Texture| Size::new(t.width(), t.height());
-        Ok(execute(
+        // A pass whose target the pool refuses stops the chain: the error is the answer (the
+        // frame is not submitted), the input stands in for the pictures not made.
+        let mut failed = None;
+        let done = execute(
             &chain.stages,
             input,
             chain.context.processed,
             size_of,
-            |step| self.run_pass(f, step),
-        ))
+            |step| {
+                if failed.is_some() {
+                    return step.src.clone();
+                }
+                let src = step.src.clone();
+                self.run_pass(f, step).unwrap_or_else(|e| {
+                    failed = Some(e);
+                    src
+                })
+            },
+        );
+        failed.map_or(Ok(done), Err)
     }
 
-    fn run_pass(&mut self, f: &mut Frame<'_>, step: Step<'_, wgpu::Texture>) -> wgpu::Texture {
+    /// One pass into a new target (the pool may refuse it).
+    fn run_pass(
+        &mut self,
+        f: &mut Frame<'_>,
+        step: Step<'_, wgpu::Texture>,
+    ) -> Result<wgpu::Texture, CoreError> {
         let (device, queue) = (f.gpu.device(), f.gpu.queue());
-        let target = self.scratch(device, step.size.width, step.size.height);
+        let target = self.scratch(device, step.size.width, step.size.height)?;
         let shader = match step.pass.op {
             PassOp::BoxDown => {
                 self.box_into(f, step.src, &target);
-                return target;
+                return Ok(target);
             }
             PassOp::Shader(s) => s,
         };
@@ -126,6 +144,6 @@ impl Compositor {
             &g,
             None,
         );
-        target
+        Ok(target)
     }
 }

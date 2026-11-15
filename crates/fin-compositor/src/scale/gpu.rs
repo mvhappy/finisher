@@ -52,7 +52,7 @@ impl Compositor {
         out: Size,
     ) -> Result<Nv12Frame, CoreError> {
         self.check_scale(gpu, src, out)?;
-        let buffers = self.scoped(gpu, |c| c.encode_scale(gpu, src, out, Planes::Nv12))?;
+        let buffers = self.scoped(gpu, out, |c| c.encode_scale(gpu, src, out, Planes::Nv12))?;
         let (cw, ch) = (out.width.div_ceil(2), out.height.div_ceil(2));
         let y = readback::read_bytes(gpu, &buffers[0], out.width, out.height, 1)?;
         let uv = readback::read_bytes(gpu, &buffers[1], cw, ch, 2)?;
@@ -70,7 +70,7 @@ impl Compositor {
         out: Size,
     ) -> Result<Vec<u8>, CoreError> {
         self.check_scale(gpu, src, out)?;
-        let buffers = self.scoped(gpu, |c| c.encode_scale(gpu, src, out, Planes::Rgba))?;
+        let buffers = self.scoped(gpu, out, |c| c.encode_scale(gpu, src, out, Planes::Rgba))?;
         let raw = readback::read_bytes(gpu, &buffers[0], out.width, out.height, 16)?;
         Ok(raw
             .as_chunks::<4>()
@@ -119,13 +119,13 @@ impl Compositor {
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
         // Ingest into level 0, then the box levels down to ⌊L⌋.
-        let planes = ingest::upload(device, queue, &mut self.pool, src);
+        let planes = ingest::upload(device, queue, &mut self.pool, src)?;
         let level = scale_level(src.size, out).floor();
         let sizes = chain_sizes(src.size.width, src.size.height, level);
         let levels: Vec<wgpu::Texture> = sizes
             .iter()
             .map(|&(w, h)| self.pool.acquire(device, level_key(w, h)))
-            .collect();
+            .collect::<Result<_, _>>()?;
         let pi = self.pipelines.get(device, ingest::stage(src.format));
         let ub = uniform(gpu, &ingest::uniforms(src));
         let pv: Vec<_> = planes.iter().map(view).collect();
@@ -161,7 +161,7 @@ impl Compositor {
                 SCALED,
                 target | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
             ),
-        );
+        )?;
         let ps = self.pipelines.get(device, Stage::Scale);
         let ub = uniform(
             gpu,
@@ -195,8 +195,8 @@ impl Compositor {
         let copy = target | wgpu::TextureUsages::COPY_SRC;
         let luma = self
             .pool
-            .acquire(device, key(out.width, out.height, LUMA, copy));
-        let chroma = self.pool.acquire(device, key(cw, ch, CHROMA, copy));
+            .acquire(device, key(out.width, out.height, LUMA, copy))?;
+        let chroma = self.pool.acquire(device, key(cw, ch, CHROMA, copy))?;
         let sv = view(&scaled);
         for (stage, plane) in [(Stage::Luma, &luma), (Stage::Chroma, &chroma)] {
             let p = self.pipelines.get(device, stage);

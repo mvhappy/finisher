@@ -26,6 +26,7 @@ mod ingest;
 #[cfg(not(target_os = "wasi"))]
 mod layer;
 pub mod lut_cube;
+pub mod memory;
 #[cfg(not(target_os = "wasi"))]
 mod mipgen;
 pub mod mips;

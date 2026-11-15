@@ -7,6 +7,7 @@
 //! Each layout has its own fetch prefix (`ingest_*.wgsl`) in front of the shared body, so every
 //! format reaches the conversion as code values, in the reference's order of operations.
 
+use fin_core::CoreError;
 use fin_media::colour::convert::{IDENTITY, gamut_to_709, luma_coefficients};
 use fin_media::colour::tonemap::{Conversion, Eetf, Hdr};
 use fin_media::{ChromaSiting, PixelFormat, Primaries, Range};
@@ -153,7 +154,7 @@ pub(crate) fn upload(
     queue: &wgpu::Queue,
     pool: &mut Pool,
     src: &SourceFrame,
-) -> Vec<wgpu::Texture> {
+) -> Result<Vec<wgpu::Texture>, CoreError> {
     let (w, h) = (src.size.width, src.size.height);
     let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
     layout(src.format)
@@ -170,7 +171,7 @@ pub(crate) fn upload(
                     usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                     mips: 1,
                 },
-            );
+            )?;
             let stride = src.strides[k];
             let len = stride * (ph as usize - 1) + (pw * texel) as usize;
             queue.write_texture(
@@ -192,7 +193,7 @@ pub(crate) fn upload(
                     depth_or_array_layers: 1,
                 },
             );
-            t
+            Ok(t)
         })
         .collect()
 }
@@ -237,7 +238,7 @@ pub(crate) fn upload_rgba(
     queue: &wgpu::Queue,
     pool: &mut Pool,
     pic: &RgbaPicture,
-) -> wgpu::Texture {
+) -> Result<wgpu::Texture, CoreError> {
     let (w, h) = (pic.size.width, pic.size.height);
     let t = pool.acquire(
         device,
@@ -248,7 +249,7 @@ pub(crate) fn upload_rgba(
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             mips: 1,
         },
-    );
+    )?;
     queue.write_texture(
         wgpu::TexelCopyTextureInfo {
             texture: &t,
@@ -268,7 +269,7 @@ pub(crate) fn upload_rgba(
             depth_or_array_layers: 1,
         },
     );
-    t
+    Ok(t)
 }
 
 /// The source texture key for a level of `width × height`.

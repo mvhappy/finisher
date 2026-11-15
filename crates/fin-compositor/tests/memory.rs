@@ -1,0 +1,391 @@
+//! The compositor's memory policy (6D Decision 11, Task 15 re-check, `fin_compositor::memory`):
+//! the walk charges an upper bound of the frame's working set (accumulations, groups, uploads,
+//! one draw's intermediates) before anything is allocated and refuses a draw past the frame cap
+//! (`MEDIA_LIMIT {limit: gpuMemory}`) identically in both compositors; the GPU returns a
+//! draw's intermediates to its pool once recorded, its pool refuses an allocation past the
+//! frame cap (a backstop) and keeps at most the retained cap between frames, least recently
+//! used evicted first; the provider is back in the root's frame after a panic inside a group.
+
+mod common;
+
+use std::collections::BTreeMap;
+
+use common::pictures::{Rasters, gradient, image_layer, opaque_ramp, plan, solid};
+use fin_compositor::memory::testing::with_caps;
+use fin_compositor::memory::{
+    FRAME_CAP_4K, OUT_TEXEL, RETAINED_CAP_4K, chain_bytes, frame_cap, pair_bytes, px, retained_cap,
+    upload_bytes,
+};
+use fin_compositor::{LayerIssue, Picture, PictureProvider, RenderOutput, RgbaColour, reference};
+use fin_core::eval::{EffectPlan, FramePlan, ItemKind, Layer};
+use fin_core::{BlendMode, Resolution};
+use fin_media::Size;
+use serde_json::json;
+
+const OUT: Size = Size {
+    width: 64,
+    height: 64,
+};
+
+fn group(item: &str, side: u32, children: Vec<Layer>) -> Layer {
+    let mut l: Layer = serde_json::from_value(json!({
+        "item": item, "kind": "nested", "track": "V2", "local": "0",
+        "transform": { "position": [0, 0], "scale": [1, 1], "rotation": 0, "anchor": [0.5, 0.5] },
+        "crop": { "left": 0, "right": 0, "top": 0, "bottom": 0 },
+        "opacity": 1.0, "blend": "normal",
+        "nested": { "timeline": format!("tl-{item}"), "time": "0",
+                    "resolution": { "width": side, "height": side } },
+        "children": []
+    }))
+    .unwrap();
+    l.children = Some(children);
+    l
+}
+
+fn clip(item: &str, asset: &str, scale: f64, blend: BlendMode) -> Layer {
+    let mut l = image_layer(item, asset, blend, 1.0, scale, [0.0, 0.0]);
+    l.kind = ItemKind::Clip;
+    l
+}
+
+fn pictures() -> Rasters {
+    let mut r = Rasters(BTreeMap::new());
+    r.0.insert(
+        "red".into(),
+        solid(32, 32, [210, 40, 30, 255], RgbaColour::Rec709Encoded),
+    );
+    r.0.insert("ramp".into(), opaque_ramp(64, 64));
+    r.0.insert("g".into(), gradient(256, 256, 3));
+    r
+}
+
+/// The caps: 2 GiB a frame and 512 MiB kept between frames up to 4K output, scaled with the
+/// output's area above it.
+#[test]
+fn caps_scale_with_the_output_above_4k() {
+    assert_eq!(FRAME_CAP_4K, 2 << 30);
+    assert_eq!(RETAINED_CAP_4K, 512 << 20);
+    for out in [OUT, Size::new(1920, 1080), Size::new(3840, 2160)] {
+        assert_eq!(
+            (frame_cap(out), retained_cap(out)),
+            (FRAME_CAP_4K, RETAINED_CAP_4K)
+        );
+    }
+    let uhd8 = Size::new(7680, 4320);
+    assert_eq!((frame_cap(uhd8), retained_cap(uhd8)), (8 << 30, 2 << 30));
+}
+
+/// `MEDIA_LIMIT {limit: gpuMemory}` for `item`, not drawn.
+fn is_over(r: &RenderOutput, item: &str) -> bool {
+    r.skipped.iter().any(|k| {
+        k.item == item && k.code == "MEDIA_LIMIT" && k.details["limit"] == "gpuMemory" && !k.drawn
+    })
+}
+
+/// A layer whose draw would pass the frame cap is refused before anything is allocated, in the
+/// reference as on the GPU, with the bytes it would reach and the cap; the rest of the frame
+/// draws.
+#[test]
+fn a_draw_past_the_cap_is_refused() {
+    let blur = EffectPlan {
+        id: "fx".into(),
+        kind: "blur".into(),
+        params: BTreeMap::from([("radius".into(), serde_json::from_value(json!(3.0)).unwrap())]),
+    };
+    let mut big = image_layer("big", "g", BlendMode::Normal, 1.0, 4.0, [0.0, 0.0]);
+    big.effects = vec![blur];
+    let p = plan(
+        64,
+        64,
+        vec![clip("base", "ramp", 1.0, BlendMode::Normal), big],
+    );
+    let cap = 1 << 20;
+    let r = with_caps(cap, cap, || reference::render(&p, &mut pictures(), OUT));
+    assert_eq!(r.skipped.len(), 1, "{:?}", r.skipped);
+    assert!(is_over(&r, "big"), "{:?}", r.skipped);
+    assert_eq!(r.skipped[0].details["budget"], cap);
+    assert!(r.skipped[0].details["bytes"].as_u64().unwrap() > cap);
+    let base = reference::render(
+        &plan(64, 64, vec![p.layers[0].clone()]),
+        &mut pictures(),
+        OUT,
+    );
+    assert_eq!(r.rgba8, base.rgba8);
+    // Under the measured caps it draws.
+    let r = reference::render(&p, &mut pictures(), OUT);
+    assert!(r.skipped.is_empty(), "{:?}", r.skipped);
+}
+
+/// `n` sibling groups of 256² in a 64² root, each holding a small multiply-blended clip.
+fn siblings(n: usize) -> FramePlan {
+    let layers = (0..n)
+        .map(|k| {
+            group(
+                &format!("n{k}"),
+                256,
+                vec![clip(&format!("c{k}"), "red", 0.3, BlendMode::Multiply)],
+            )
+        })
+        .collect();
+    plan(64, 64, layers)
+}
+
+/// The cap that holds `siblings`' frame, one open group (its pair, and room for its own draw)
+/// and `k` children's uploads: the frame's pair and output, the group's pair, its draw (its
+/// levels and a blend scratch of the frame), `k` uploads of the small clip.
+fn sibling_cap(k: u64) -> u64 {
+    let g = Size::new(256, 256);
+    let frame = pair_bytes(OUT) + px(OUT) * OUT_TEXEL;
+    let pop = chain_bytes(g) + px(OUT) * 8;
+    frame + pair_bytes(g) + pop + k * upload_bytes(Size::new(32, 32))
+}
+
+/// Sibling groups charge their children's uploads cumulatively and every draw's intermediates
+/// one draw at a time: with a cap that holds eight children's uploads, the ninth group is drawn
+/// up to its own draw (refused at its pop, after its child's upload) and every later one is
+/// refused before it is entered, the same way in both compositors.
+#[test]
+fn sibling_uploads_are_charged_and_refused_past_the_cap() {
+    let cap = sibling_cap(8);
+    let p = siblings(32);
+    let r = with_caps(cap, cap, || reference::render(&p, &mut pictures(), OUT));
+    let over: Vec<&str> = r.skipped.iter().map(|k| k.item.as_str()).collect();
+    let want: Vec<String> = (8..32).map(|k| format!("n{k}")).collect();
+    assert_eq!(over, want, "{:?}", r.skipped);
+    assert!((8..32).all(|k| is_over(&r, &format!("n{k}"))));
+    let r = reference::render(&p, &mut pictures(), OUT);
+    assert!(r.skipped.is_empty(), "{:?}", r.skipped);
+}
+
+/// Records the provider's frames and panics fetching the picture of `boom`.
+#[derive(Default)]
+struct Panicky {
+    rasters: Rasters,
+    nests: Vec<(Resolution, Size)>,
+}
+
+impl PictureProvider for Panicky {
+    fn picture(&mut self, l: &Layer) -> Result<Picture<'_>, LayerIssue> {
+        assert!(l.item != "boom", "the provider fails");
+        self.rasters.picture(l)
+    }
+
+    fn nest(&mut self, frame: Resolution, out: Size) {
+        self.nests.push((frame, out));
+    }
+}
+
+/// A panic inside a group (the provider's own) unwinds through the walk, which puts the
+/// provider back in the root's frame on the way out.
+#[test]
+fn provider_back_in_the_root_frame_after_a_panic() {
+    let inner = group("n1", 128, vec![clip("boom", "red", 1.0, BlendMode::Normal)]);
+    let p = plan(
+        64,
+        64,
+        vec![clip("base", "ramp", 1.0, BlendMode::Normal), inner],
+    );
+    let mut src = Panicky {
+        rasters: pictures(),
+        ..Panicky::default()
+    };
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        reference::render(&p, &mut src, OUT)
+    }));
+    assert!(caught.is_err());
+    let root = (
+        Resolution {
+            width: 64,
+            height: 64,
+        },
+        OUT,
+    );
+    let group = (
+        Resolution {
+            width: 128,
+            height: 128,
+        },
+        Size::new(128, 128),
+    );
+    assert_eq!(src.nests, [group, root]);
+}
+
+// The GPU (`FIN_GPU`, as `gpu.rs`).
+
+#[cfg(not(target_os = "wasi"))]
+fn gpu() -> Option<fin_compositor::Gpu> {
+    use fin_compositor::{AdapterChoice, Gpu};
+    let choice = AdapterChoice::from_env().expect("FIN_GPU");
+    match Gpu::new(choice) {
+        Ok(g) => Some(g),
+        Err(e) => {
+            assert!(
+                std::env::var("FIN_REQUIRE_GPU").as_deref() != Ok("1"),
+                "FIN_REQUIRE_GPU=1 but there is no adapter for {choice:?}: {e}"
+            );
+            eprintln!("notice: no GPU adapter for {choice:?}, skipping ({e})");
+            None
+        }
+    }
+}
+
+/// The GPU refuses the same draws as the reference (the walk decides), and what its pool
+/// hands out at once stays under the cap.
+#[cfg(not(target_os = "wasi"))]
+#[test]
+fn the_gpu_refuses_the_same_draws() {
+    use fin_compositor::Compositor;
+    use fin_compositor::compare::{passes, t1};
+
+    let Some(gpu) = gpu() else { return };
+    let cap = sibling_cap(8);
+    let p = siblings(32);
+    let (want, got, peak) = with_caps(cap, cap, || {
+        let want = reference::render(&p, &mut pictures(), OUT);
+        let mut c = Compositor::new(&gpu);
+        let got = c.render(&gpu, &p, &mut pictures(), OUT).unwrap();
+        (want, got, c.pool_stats().peak)
+    });
+    assert_eq!(got.skipped, want.skipped);
+    assert_eq!(got.skipped.len(), 24);
+    assert!(peak <= cap, "{peak} > {cap}");
+    assert!(passes(&t1(&want.rgba8, &got.rgba8)));
+}
+
+/// A draw's levels, stage passes and blend scratch go back to the pool once it is recorded:
+/// 1, 8 and 32 sibling groups hand out at most one draw's intermediates at once, plus their
+/// uploads (the review's probe: 1.8, 6.7 and 23.5 MB before).
+#[cfg(not(target_os = "wasi"))]
+#[test]
+fn sibling_intermediates_go_back_to_the_pool() {
+    use fin_compositor::Compositor;
+
+    let Some(gpu) = gpu() else { return };
+    let peak = |n: usize| {
+        let mut c = Compositor::new(&gpu);
+        let r = c.render(&gpu, &siblings(n), &mut pictures(), OUT).unwrap();
+        assert!(r.skipped.is_empty(), "{:?}", r.skipped);
+        c.pool_stats()
+    };
+    let one = peak(1);
+    for n in [8, 32] {
+        let s = peak(n);
+        let uploads = (n as u64 - 1) * 32 * 32 * 4;
+        assert!(s.peak <= one.peak + uploads, "{n}: {s:?} against {one:?}");
+    }
+}
+
+/// Frames whose group changes size every time keep the pool under the retained cap (least
+/// recently used evicted when each frame ends), where it grew with every size before.
+#[cfg(not(target_os = "wasi"))]
+#[test]
+fn retained_bytes_stay_under_the_cap_across_changing_sizes() {
+    use fin_compositor::Compositor;
+
+    let Some(gpu) = gpu() else { return };
+    let retained = 1 << 20;
+    let mut c = Compositor::new(&gpu);
+    with_caps(FRAME_CAP_4K, retained, || {
+        for side in 128..144 {
+            let p = plan(
+                64,
+                64,
+                vec![group(
+                    "n1",
+                    side,
+                    vec![clip("c", "red", 0.5, BlendMode::Normal)],
+                )],
+            );
+            let r = c.render(&gpu, &p, &mut pictures(), OUT).unwrap();
+            assert!(r.skipped.is_empty());
+            let s = c.pool_stats();
+            assert!(s.bytes <= retained, "side {side}: {s:?}");
+        }
+    });
+    // Under the measured cap too (the same sequence keeps far less than 512 MiB).
+    let mut c = Compositor::new(&gpu);
+    for side in 128..144 {
+        let p = plan(64, 64, vec![group("n1", side, vec![])]);
+        c.render(&gpu, &p, &mut pictures(), OUT).unwrap();
+        assert!(c.pool_stats().bytes <= RETAINED_CAP_4K);
+    }
+}
+
+/// Eviction keeps reuse working: a steady frame allocates nothing after its first, and two
+/// frames taking turns allocate nothing after one of each, while both fit the retained cap;
+/// with a cap that holds only one of them, each frame evicts the other's and stays under it.
+#[cfg(not(target_os = "wasi"))]
+#[test]
+fn eviction_keeps_reuse_working() {
+    use fin_compositor::Compositor;
+
+    let Some(gpu) = gpu() else { return };
+    let a = siblings(2);
+    let b = plan(
+        64,
+        64,
+        vec![group(
+            "n1",
+            200,
+            vec![clip("c", "red", 0.4, BlendMode::Screen)],
+        )],
+    );
+    let mut c = Compositor::new(&gpu);
+    c.render(&gpu, &a, &mut pictures(), OUT).unwrap();
+    let after_a = c.pool_stats();
+    for _ in 0..3 {
+        c.render(&gpu, &a, &mut pictures(), OUT).unwrap();
+    }
+    assert_eq!(c.pool_stats().created, after_a.created, "steady");
+    c.render(&gpu, &b, &mut pictures(), OUT).unwrap();
+    let both = c.pool_stats();
+    for _ in 0..3 {
+        c.render(&gpu, &a, &mut pictures(), OUT).unwrap();
+        c.render(&gpu, &b, &mut pictures(), OUT).unwrap();
+    }
+    assert_eq!(c.pool_stats().created, both.created, "taking turns");
+
+    let retained = after_a.bytes;
+    let mut c = Compositor::new(&gpu);
+    with_caps(FRAME_CAP_4K, retained, || {
+        for _ in 0..3 {
+            c.render(&gpu, &a, &mut pictures(), OUT).unwrap();
+            assert!(c.pool_stats().bytes <= retained);
+            c.render(&gpu, &b, &mut pictures(), OUT).unwrap();
+            assert!(c.pool_stats().bytes <= retained);
+        }
+    });
+}
+
+/// The pool's own cap is a backstop for what the walk does not plan (a scale): an allocation
+/// past it fails `MEDIA_LIMIT {limit: gpuMemory}` before it is made.
+#[cfg(not(target_os = "wasi"))]
+#[test]
+fn the_pool_refuses_past_the_frame_cap() {
+    use fin_compositor::{Compositor, SourceFrame};
+    use fin_media::testing::pattern;
+    use fin_media::{ColourTags, PixelFormat, Rotation};
+
+    let Some(gpu) = gpu() else { return };
+    let f = pattern(1, 320, 180, 9);
+    let src = SourceFrame {
+        format: PixelFormat::I420,
+        size: Size::new(320, 180),
+        planes: [&f.y, &f.u, &f.v],
+        strides: [320, 160, 160],
+        colour: ColourTags::BT709.resolve_defaults(180),
+        hdr: None,
+        rotation: Rotation::R0,
+        pixel_aspect: fin_core::Rational::from_int(1),
+        display: None,
+    };
+    let mut c = Compositor::new(&gpu);
+    let e = with_caps(64 << 10, 64 << 10, || {
+        c.scale_rgba8(&gpu, &src, Size::new(160, 90))
+    })
+    .unwrap_err();
+    assert_eq!(e.code, "MEDIA_LIMIT");
+    assert_eq!(e.details["limit"], "gpuMemory", "{e:?}");
+    assert!(c.pool_stats().bytes <= 64 << 10);
+    assert!(c.scale_rgba8(&gpu, &src, Size::new(160, 90)).is_ok());
+}

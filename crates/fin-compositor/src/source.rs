@@ -5,11 +5,15 @@ use fin_core::{Rational, Resolution};
 use fin_media::{ColourTags, HdrInfo, PixelFormat, Rotation, Size};
 use serde_json::{Value, json};
 
+use self::enter::{Nesting, enter};
 use crate::adjust::{self, Adjustment};
-use crate::group::{Budget, GROUP_BUDGET, Group, MAX_DEPTH};
+use crate::group::{Budget, Group};
+use crate::memory::{Ledger, draw_bytes, pair_bytes, stage_bytes, upload_bytes};
 use crate::output::Skipped;
 use crate::picture::{Picture, PictureProvider, picture_readable};
 use crate::placement::{axis_scale, never_placed, place};
+
+mod enter;
 use crate::stages::{ChainIssue, Part, Resources, StageChain, StageContext};
 use crate::transition::{Close, Onto, Step, schedule};
 
@@ -179,8 +183,9 @@ pub(crate) enum Draw<'a, 'p> {
     Push(&'a Group),
     /// The group closes: its accumulation, a premultiplied picture of the group's size shown
     /// at its display size, is drawn as layer `l` with its stage chain onto the parent's
-    /// accumulations [`Onto`] names, and dropped; the parent's is current again.
-    Pop(&'a Layer, &'a Group, &'a StageChain, Onto),
+    /// accumulations [`Onto`] names (none: its draw was refused, it is dropped undrawn), and
+    /// dropped; the parent's is current again.
+    Pop(&'a Layer, &'a Group, &'a StageChain, Option<Onto>),
 }
 
 /// A group being walked: its layer and what drawing it needs once its children are done.
@@ -192,6 +197,10 @@ struct Opened<'a> {
     step: Step,
     /// The accumulations charged to the frame's [`Budget`] (0 when walked for skips alone).
     charged: u32,
+    /// The bytes held in the frame's [`Ledger`] while it is open (its pairs), and its own
+    /// draw's intermediates.
+    held: u64,
+    pop: u64,
 }
 
 /// One level of the walk's explicit stack: a timeline's layers (the plan's, or a group's
@@ -208,6 +217,8 @@ struct Level<'a> {
     drawing: bool,
     /// The group whose children this is (`None` at the top).
     group: Option<Opened<'a>>,
+    /// Whether a transition is open in it.
+    open: bool,
 }
 
 impl<'a> Level<'a> {
@@ -220,6 +231,7 @@ impl<'a> Level<'a> {
             out,
             drawing,
             group: None,
+            open: false,
         }
     }
 }
@@ -253,28 +265,40 @@ pub(crate) fn walk<E>(
     src: &mut dyn PictureProvider,
     out: Size,
     mut draw: impl FnMut(Draw<'_, '_>) -> Result<(), E>,
-) -> Result<Vec<Skipped>, E> {
-    let mut skips = Vec::new();
+) -> Result<(Vec<Skipped>, u64), E> {
+    let mut st = State {
+        nesting: Nesting {
+            src,
+            root: (plan.resolution, out),
+            away: false,
+        },
+        skips: Vec::new(),
+        budget: Budget::default(),
+        ledger: Ledger::new(out),
+    };
     let mut stack = vec![Level::new(&plan.layers, plan.resolution, out, true)];
-    let walked = levels(plan, src, out, &mut stack, &mut skips, &mut draw);
-    // A draw that failed inside a group leaves the provider in the root's frame (every other
-    // exit has told it already).
-    if walked.is_err() && stack.len() > 1 {
-        src.nest(plan.resolution, out);
-    }
-    walked.map(|()| skips)
+    levels(plan, out, &mut stack, &mut st, &mut draw)?;
+    Ok((std::mem::take(&mut st.skips), st.ledger.peak()))
+}
+
+/// What the walk carries across levels.
+struct State<'s> {
+    nesting: Nesting<'s>,
+    skips: Vec<Skipped>,
+    /// The groups' accumulations ([`Budget`]: the cheap early refusal from the plan).
+    budget: Budget,
+    /// The frame's working set ([`Ledger`]: every texture, the cap that bounds the frame).
+    ledger: Ledger,
 }
 
 /// The walk's loop over its explicit `stack` of levels (see [`walk`]).
 fn levels<'a, E>(
     plan: &'a FramePlan,
-    src: &mut dyn PictureProvider,
     out: Size,
     stack: &mut Vec<Level<'a>>,
-    skips: &mut Vec<Skipped>,
+    st: &mut State<'_>,
     draw: &mut impl FnMut(Draw<'_, '_>) -> Result<(), E>,
 ) -> Result<(), E> {
-    let mut budget = Budget::default();
     while let Some(level) = stack.last_mut() {
         let layers = level.layers;
         let Some(l) = layers.get(level.next) else {
@@ -284,13 +308,23 @@ fn levels<'a, E>(
                 break;
             };
             let parent = stack.last().expect("a group has a parent level");
-            src.nest(parent.frame, parent.out);
+            st.nesting.nest(parent.frame, parent.out);
             if let (true, Some(onto)) = (done.drawing, g.step.onto) {
+                // Its children's uploads may have taken the room its draw had at its push.
+                let onto = match st.ledger.take(0, g.pop) {
+                    Ok(()) => Some(onto),
+                    Err(bytes) => {
+                        let cap = st.ledger.cap();
+                        st.skips.push(over_memory(g.layer, bytes, cap));
+                        None
+                    }
+                };
                 draw(Draw::Pop(g.layer, &g.group, &g.chain, onto))?;
             }
-            budget.give(g.group.size, g.charged);
+            st.budget.give(g.group.size, g.charged);
+            st.ledger.free(g.held);
             if let (true, Some(c)) = (parent.drawing, g.step.close) {
-                draw(Draw::Close(c))?;
+                close(stack, st, c, draw)?;
             }
             continue;
         };
@@ -302,145 +336,130 @@ fn levels<'a, E>(
         );
         level.next += 1;
         if step.open && drawing {
+            level.open = true;
+            if stack.len() == 1 {
+                // The root's upper pair, until its close (a group's is in its own charge).
+                st.ledger.force(pair_bytes(out));
+            }
             draw(Draw::Open)?;
         }
+        let open = stack.last().is_some_and(|v| v.open);
         if l.kind == ItemKind::Nested {
             let at_level = At {
                 step,
                 drawing,
+                open,
                 depth: stack.len(),
                 frame,
                 out: at,
             };
-            if let Some(next) = enter(l, at_level, plan, out, src, &mut budget, skips) {
+            if let Some(next) = enter(l, at_level, plan, out, st) {
                 let opened = next.group.as_ref().expect("a group level");
                 if next.drawing {
                     draw(Draw::Push(&opened.group))?;
                 }
-                src.nest(opened.group.frame, opened.group.size);
+                st.nesting.nest(opened.group.frame, opened.group.size);
                 stack.push(next);
                 // Its close comes after its children.
                 continue;
             }
         } else {
-            layer(l, step, drawing, frame, at, src, skips, draw)?;
+            let at_level = At {
+                step,
+                drawing,
+                open,
+                depth: stack.len(),
+                frame,
+                out: at,
+            };
+            layer(l, at_level, st, draw)?;
         }
         if let (true, Some(c)) = (drawing, step.close) {
-            draw(Draw::Close(c))?;
+            close(stack, st, c, draw)?;
         }
     }
     Ok(())
 }
 
-/// Where a group layer is met: its step, whether its level draws, the level's depth (the root
-/// is 1), frame and accumulation size.
+/// Closes the innermost level's open transition.
+fn close<E>(
+    stack: &mut [Level<'_>],
+    st: &mut State<'_>,
+    c: Close,
+    draw: &mut impl FnMut(Draw<'_, '_>) -> Result<(), E>,
+) -> Result<(), E> {
+    let root = stack.len() == 1;
+    let level = stack.last_mut().expect("a level");
+    if level.open && root {
+        st.ledger.free(pair_bytes(level.out));
+    }
+    level.open = false;
+    draw(Draw::Close(c))
+}
+
+/// Where a layer is met: its step, whether its level draws and has a transition open, the
+/// level's depth (the root is 1), frame and accumulation size.
 #[derive(Clone, Copy)]
 struct At {
     step: Step,
     drawing: bool,
+    open: bool,
     depth: usize,
     frame: Resolution,
     out: Size,
 }
 
-/// The level of group `l` met `at` (in a top-level plan `plan` drawn at `out`), or `None` when
-/// it is not walked: it lands nowhere, or it is skipped (no children; too deep; past the
-/// frame's group [`Budget`], checked before anything is allocated).
-fn enter<'a>(
-    l: &'a Layer,
-    at: At,
-    plan: &FramePlan,
-    out: Size,
-    src: &mut dyn PictureProvider,
-    budget: &mut Budget,
-    skips: &mut Vec<Skipped>,
-) -> Option<Level<'a>> {
-    let (Some(nested), Some(children)) = (&l.nested, &l.children) else {
-        skips.push(skipped(
-            l,
-            "LAYER_UNAVAILABLE",
-            json!({ "reason": "noSource" }),
-        ));
-        return None;
-    };
-    if never_placed(l) {
-        return None;
+impl At {
+    /// How many times a layer drawn here is drawn: twice onto both accumulations of an open
+    /// transition.
+    fn draws(&self) -> u64 {
+        if self.open && self.step.onto == Some(Onto::All) {
+            2
+        } else {
+            1
+        }
     }
-    if at.depth >= MAX_DEPTH {
-        skips.push(skipped(
-            l,
-            "NESTED_CYCLE",
-            json!({ "timeline": nested.timeline, "maxDepth": MAX_DEPTH }),
-        ));
-        return None;
-    }
-    let group = Group::new(nested.resolution, plan.resolution, out);
-    let drawing = at.drawing && at.step.onto.is_some();
-    let mut next = Level::new(children, group.frame, group.size, drawing);
-    // Its own accumulation, and the upper side's when a transition opens inside it.
-    let charged = if drawing {
-        1 + u32::from(next.steps.iter().any(|s| s.open))
-    } else {
-        0
-    };
-    if let Err(bytes) = budget.take(group.size, charged) {
-        skips.push(skipped(
-            l,
-            "MEDIA_LIMIT",
-            json!({
-                "limit": "groupMemory",
-                "timeline": nested.timeline,
-                "bytes": bytes,
-                "budget": GROUP_BUDGET,
-            }),
-        ));
-        return None;
-    }
-    let res = Resources::fetch(l, src);
-    let Some(context) = context(l, group.size, group.display, Rotation::R0, at.frame, at.out)
-    else {
-        budget.give(group.size, charged);
-        return None;
-    };
-    let (chain, issues) = StageChain::build(l, context, &res);
-    skips.extend(issues.into_iter().map(|c| part_skipped(l, c)));
-    next.group = Some(Opened {
-        layer: l,
-        group,
-        chain,
-        step: at.step,
-        charged,
-    });
-    Some(next)
 }
 
-/// One layer that is not a group, at its step in a level of `frame` resolution drawn at `at`
-/// pixels (`drawing` or walked for its skips alone).
-#[allow(clippy::too_many_arguments, reason = "the walk's state at one layer")]
+/// `MEDIA_LIMIT {limit: gpuMemory, bytes, budget}`: past the frame's memory cap.
+fn over_memory(l: &Layer, bytes: u64, cap: u64) -> Skipped {
+    skipped(
+        l,
+        "MEDIA_LIMIT",
+        json!({ "limit": "gpuMemory", "bytes": bytes, "budget": cap }),
+    )
+}
+
+/// One layer that is not a group, met `at` (drawn, or walked for its skips alone). A draw that
+/// would take the frame past its memory cap is not drawn (`MEDIA_LIMIT {limit: gpuMemory}`).
 fn layer<E>(
     l: &Layer,
-    step: Step,
-    drawing: bool,
-    frame: Resolution,
-    at: Size,
-    src: &mut dyn PictureProvider,
-    skips: &mut Vec<Skipped>,
+    at: At,
+    st: &mut State<'_>,
     draw: &mut impl FnMut(Draw<'_, '_>) -> Result<(), E>,
 ) -> Result<(), E> {
-    let onto = step.onto.filter(|_| drawing);
+    let onto = at.step.onto.filter(|_| at.drawing);
+    let src = &mut *st.nesting.src;
     if l.kind == ItemKind::Adjustment {
         let res = Resources::fetch(l, src);
-        let (adjustment, issues) = adjust::build(l, frame, at, &res);
-        // Drawn (if invisibly): its parts left out are reported.
-        skips.extend(issues.into_iter().map(|c| part_skipped(l, c)));
-        if let (Some(a), Some(onto)) = (adjustment, onto) {
-            draw(Draw::Adjust(&a, onto))?;
+        let (adjustment, issues) = adjust::build(l, at.frame, at.out, &res);
+        if let (Some(a), Some(onto)) = (&adjustment, onto) {
+            if let Err(bytes) = st.ledger.take(0, stage_bytes(&a.chain)) {
+                st.skips.push(over_memory(l, bytes, st.ledger.cap()));
+                return Ok(());
+            }
+            // Drawn (if invisibly): its parts left out are reported.
+            st.skips
+                .extend(issues.into_iter().map(|c| part_skipped(l, c)));
+            return draw(Draw::Adjust(a, onto));
         }
+        st.skips
+            .extend(issues.into_iter().map(|c| part_skipped(l, c)));
         return Ok(());
     }
     let drawable = matches!(l.kind, ItemKind::Clip | ItemKind::Image);
     if !drawable || l.children.is_some() {
-        skips.push(skipped(
+        st.skips.push(skipped(
             l,
             "LAYER_UNAVAILABLE",
             json!({ "reason": "notYet" }),
@@ -448,7 +467,7 @@ fn layer<E>(
         return Ok(());
     }
     if l.source.is_none() {
-        skips.push(skipped(
+        st.skips.push(skipped(
             l,
             "LAYER_UNAVAILABLE",
             json!({ "reason": "noSource" }),
@@ -465,20 +484,31 @@ fn layer<E>(
     let pic = match src.picture(l) {
         Ok(pic) => pic,
         Err(issue) => {
-            skips.push(skipped(l, &issue.code, issue.details));
+            st.skips.push(skipped(l, &issue.code, issue.details));
             return Ok(());
         }
     };
     if let Err(details) = picture_readable(&pic) {
-        skips.push(skipped(l, "UNSUPPORTED_PIXEL_FORMAT", details));
+        st.skips
+            .push(skipped(l, "UNSUPPORTED_PIXEL_FORMAT", details));
         return Ok(());
     }
-    let Some(context) = context(l, pic.size(), pic.display(), pic.rotation(), frame, at) else {
+    let size = pic.size();
+    let Some(context) = context(l, size, pic.display(), pic.rotation(), at.frame, at.out) else {
         return Ok(());
     };
     let (chain, issues) = StageChain::build(l, context, &res);
+    if onto.is_some() {
+        // Its uploads stay for the frame; its intermediates for the draw.
+        let uploads = at.draws() * upload_bytes(size);
+        if let Err(bytes) = st.ledger.take(uploads, draw_bytes(size, &chain, at.out)) {
+            st.skips.push(over_memory(l, bytes, st.ledger.cap()));
+            return Ok(());
+        }
+    }
     // Only a drawn layer reports what of it is left out.
-    skips.extend(issues.into_iter().map(|c| part_skipped(l, c)));
+    st.skips
+        .extend(issues.into_iter().map(|c| part_skipped(l, c)));
     if let Some(onto) = onto {
         draw(Draw::Layer(l, &pic, &chain, onto))?;
     }

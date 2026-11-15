@@ -65,7 +65,7 @@ pub fn render_with(
     };
     // The levels below the innermost open group (6D Decision 11): an explicit stack.
     let mut parents: Vec<Level> = Vec::new();
-    let skipped = walk(plan, src, out, |d| {
+    let (skipped, _) = walk(plan, src, out, |d| {
         let (at, frame) = (cur.out, cur.frame);
         match d {
             Draw::Layer(l, pic, chain, onto) => {

@@ -28,8 +28,8 @@ impl Compositor {
             ..f.acc_key
         };
         let acc = [
-            self.pool.acquire(device, key),
-            self.pool.acquire(device, key),
+            self.pool.acquire(device, key)?,
+            self.pool.acquire(device, key)?,
         ];
         clear(&mut f.enc, &acc[0], wgpu::Color::TRANSPARENT);
         let parent = Parent {
@@ -45,14 +45,15 @@ impl Compositor {
     }
 
     /// Closes the current group: the parent is current again and the group is drawn as layer
-    /// `l` with `chain` onto the accumulations `onto` names; its pair goes back to the pool.
+    /// `l` with `chain` onto the accumulations `onto` names (`None`: not drawn, its draw
+    /// refused); its pair goes back to the pool.
     pub(crate) fn pop(
         &mut self,
         f: &mut Frame<'_>,
         l: &Layer,
         g: &Group,
         chain: &StageChain,
-        onto: Onto,
+        onto: Option<Onto>,
     ) -> Result<(), CoreError> {
         let Some(p) = f.parents.pop() else {
             debug_assert!(false, "a group closes after it opens");
@@ -66,9 +67,12 @@ impl Compositor {
         f.resolution = p.resolution;
         f.out = p.out;
         let picture = &acc[cur];
-        let drawn = self.onto(f, onto, |c, f| {
-            c.draw(f, l, Source::Group(picture, g.display), chain)
-        });
+        let drawn = match onto {
+            Some(onto) => self.onto(f, onto, |c, f| {
+                c.draw(f, l, Source::Group(picture, g.display), chain)
+            }),
+            None => Ok(()),
+        };
         // The layer passes above were the pair's last reads.
         for t in &acc {
             self.pool.release(t);

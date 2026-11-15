@@ -31,7 +31,10 @@
 //!   compositors make it the same way. 1 GiB holds eight open full-frame groups at 4K output
 //!   (133 MB each), one with a transition inside at 8K (1.06 GB), 32 at 1080p; eval's deepest
 //!   chain (15 groups) of full frames fits up to about 2.8K output (2816 × 1584); 15 open 8192² groups
-//!   (15 GiB on each side, the review's case) are refused from the second.
+//!   (15 GiB on each side, the review's case) are refused from the second. This is the cheap
+//!   early refusal; the real bound on everything the compositor allocates (groups, levels,
+//!   stage passes, scratch, uploads, and what its pool keeps between frames) is
+//!   [`crate::memory`].
 //! - **Limitation.** `k` is the output's horizontal scale: an output squeezed horizontally more
 //!   than vertically (a non-uniform output size) draws the group with fewer rows than the
 //!   output shows it at, so it is vertically undersampled (the layer pass magnifies it); a

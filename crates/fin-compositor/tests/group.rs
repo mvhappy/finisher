@@ -1191,9 +1191,10 @@ fn sixteen_deep_ok_pool_bounded() {
         .render(&gpu, &siblings(8), &mut pictures(), OUT)
         .unwrap();
     assert!(r.skipped.is_empty());
+    let owned = |s: fin_compositor::PoolStats| (s.textures, s.bytes, s.created);
     assert_eq!(
-        eight.pool_stats(),
-        one.pool_stats(),
+        owned(eight.pool_stats()),
+        owned(one.pool_stats()),
         "groups go back to the pool"
     );
 }

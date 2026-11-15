@@ -10,7 +10,15 @@ use crate::gpu::{Compositor, Stage, bind, pass, uniform, view};
 use crate::gpu_pass::Frame;
 
 impl Compositor {
+    /// The chain's pass targets go back to the pool once the mix is recorded.
     pub(crate) fn adjust(&mut self, f: &mut Frame<'_>, a: &Adjustment) -> Result<(), CoreError> {
+        let mark = self.pool.mark();
+        let done = self.adjust_once(f, a);
+        self.pool.release_since(mark);
+        done
+    }
+
+    fn adjust_once(&mut self, f: &mut Frame<'_>, a: &Adjustment) -> Result<(), CoreError> {
         let below = f.acc[f.cur].clone();
         let (adjusted, delta) = self.run_stages(f, below, &a.chain)?;
         let device = f.gpu.device();
