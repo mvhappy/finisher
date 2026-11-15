@@ -447,6 +447,40 @@ describe("the cliHome rule (spec §7.4)", () => {
     expect(cliHomeDenied(rule, ws, "Read", { file_path: join(tmp, "JOS\u00c9", ".CLAUDE", ".credentials.json") }, "darwin")).toBe(true);
   });
 
+  test.skipIf(WIN)("unconfined_reads_of_deny_read_keys_and_sessions_are_refused (owner 2026-11-15, review 7D opt2 S2)", async () => {
+    const { sandboxSensitiveHome } = await import("@finisher/fin-node");
+    const home = join(tmp, "u");
+    const serverData = join(tmp, "data");
+    const project = join(tmp, "P");
+    const ws = join(project, "workspace", "S1");
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    mkdirSync(join(home, ".ssh"), { recursive: true });
+    mkdirSync(join(serverData, "auth"), { recursive: true });
+    mkdirSync(join(serverData, "agents", "OTHER"), { recursive: true });
+    mkdirSync(ws, { recursive: true });
+    writeFileSync(join(home, ".ssh", "id_ed25519"), "k");
+    writeFileSync(join(serverData, "auth", "local.key"), "k");
+    // The deny-read list comes from fin-sandbox's own source (one source): it names ~/.ssh.
+    const sensitive = sandboxSensitiveHome("linux", home);
+    expect(sensitive, "the napi list is non-empty and names ~/.ssh (owner 2026-11-15, no copy)").toContain(join(home, ".ssh"));
+    const h = (await resolveCliHome("claudeCode", "linux", { HOME: home }))!;
+    const rule = cliHomeRule(h, ws, "linux", { roots: [...sensitive, serverData], dirs: [{ dir: join(serverData, "auth"), depth: 1 }] });
+    const perms = providerPermissions({ rules: source([allowAll]), dirOf: () => project, platform: "linux" });
+    const read = (input: unknown, unconfined: true | "cli" | undefined) =>
+      Effect.runPromise(perms.explain(session("draft"), { tool: "Read", input, cliHome: rule, ...(unconfined === undefined ? {} : { unconfined }) }));
+    for (const uc of [true, "cli"] as const) {
+      for (const file_path of [join(home, ".ssh", "id_ed25519"), join(serverData, "auth", "local.key"), join(serverData, "projects", "x", "project.fdb"), join(serverData, "agents", "OTHER", "credential.json")]) {
+        expect((await read({ file_path }, uc)), `${uc} ${file_path}`).toMatchObject({ decision: "deny", reason: "cliHome" });
+      }
+      const alias = join(ws, `keyalias-${uc}`);
+      linkSync(join(serverData, "auth", "local.key"), alias);
+      expect((await read({ file_path: alias }, uc)).decision, `${uc} key alias`).toBe("deny");
+    }
+    // Confined (the launcher bounds these): the guard does not add them, and the workspace is readable.
+    expect((await read({ file_path: join(ws, "a.txt") }, undefined)).decision).toBe("allow");
+    expect((await read({ file_path: join(ws, "a.txt") }, true)).decision).toBe("allow");
+  });
+
   test.skipIf(WIN)("an unknown project folder denies a CLI file tool (review 7D opt2 S3)", async () => {
     const home = join(tmp, "u");
     mkdirSync(join(home, ".claude"), { recursive: true });

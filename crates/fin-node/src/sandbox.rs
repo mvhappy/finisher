@@ -42,6 +42,22 @@ pub fn sandbox_toolchain_base() -> Vec<String> {
     list
 }
 
+/// The sandbox `agent` profile's sensitive-home deny-read list for `home` on `os` (`"linux"`,
+/// `"macos"`, `"windows"`), as absolute paths. Finisher's guard reads exactly what the profile
+/// enforces (owner 2026-11-15; `apps/finisherd/src/agent/cli-paths.ts`), so the two cannot drift.
+#[napi]
+pub fn sandbox_sensitive_home(os: String, home: String) -> Vec<String> {
+    let os = match os.as_str() {
+        "macos" | "darwin" => fin_sandbox::Os::Macos,
+        "windows" | "win32" => fin_sandbox::Os::Windows,
+        _ => fin_sandbox::Os::Linux,
+    };
+    fin_sandbox::profile::sensitive_home(os, std::path::Path::new(&home))
+        .into_iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect()
+}
+
 /// Checks an `agent` profile input (`AgentInput` JSON) the way the launcher will: `null` when
 /// `fin_sandbox::profile::agent` builds a policy from it, else the reason it does not. So a
 /// session whose input is wrong fails when its sandbox opens, not at each process it starts.

@@ -19,6 +19,10 @@ export function sandboxToolchainBase() {
   return native.sandboxToolchainBase();
 }
 
+export function sandboxSensitiveHome(os, home) {
+  return native.sandboxSensitiveHome(os, home);
+}
+
 export function sandboxAgentCheck(input) {
   return native.sandboxAgentCheck(JSON.stringify(input)) ?? null;
 }

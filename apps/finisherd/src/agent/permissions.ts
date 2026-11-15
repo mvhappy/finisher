@@ -181,19 +181,22 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       const o = new RuleSet(big ? naming(layered.rules, req.tool) : layered.rules).decide(names, s, NOTHING_RESOLVED);
       const command = o.command ?? names[0]!;
       if (o.effect === "deny") return { decision: "deny", reason: "rule", rule: o.rule.id, layer: o.layer, command } satisfies Explained;
+      const unconfined = req.unconfined === true || req.unconfined === "cli";
       if (req.cliHome !== undefined && CLI_HOME_TOOLS.has(req.tool)) {
         const dir = d.dirOf(s.projectId);
         // An unknown project folder would judge the path against `/` and fail open (review 7D opt2
         // S3): deny instead, since the CLI still resolves against its workspace.
         if (dir === undefined) return { decision: "deny", reason: "cliHome", rule: `${CLI_HOME_RULE}.unresolvable`, layer: "managed", command } satisfies Explained;
-        const verdict = cliHomeVerdict(req.cliHome, join(dir, "workspace", s.id), req.tool, req.input, d.platform);
+        // Unconfined, the CLI process is not in the OS sandbox: the guard also refuses the deny-read
+        // list, the server-data keys and other sessions (owner 2026-11-15, review 7D opt2 S2).
+        const rule = unconfined ? { ...req.cliHome, roots: [...req.cliHome.roots, ...(req.cliHome.unconfinedRoots ?? [])], credentialDirs: [...req.cliHome.credentialDirs, ...(req.cliHome.unconfinedDirs ?? [])] } : req.cliHome;
+        const verdict = cliHomeVerdict(rule, join(dir, "workspace", s.id), req.tool, req.input, d.platform);
         if (verdict !== false) return { decision: "deny", reason: "cliHome", rule: verdict === "home" ? CLI_HOME_RULE : `${CLI_HOME_RULE}.${verdict}`, layer: "managed", command } satisfies Explained;
       }
       // `plan`: the path as the CLI opens it (`insideAsOpened`), textually (7C's sandbox is the
       // real bound). Unconfined (either way, the CLI process holds its file tools' writes to the
       // workspace): its kernel path too, since nothing else stops a link. A shell command is
       // asked only where Finisher's shell is unconfined too.
-      const unconfined = req.unconfined === true || req.unconfined === "cli";
       if ((s.mode === "plan" || unconfined) && WRITE_TOOLS.has(req.tool)) {
         const dir = d.dirOf(s.projectId);
         const written = PATH_FIELDS.map((k) => field(req.input, k)).find((v) => v !== undefined && v !== null && v !== "");

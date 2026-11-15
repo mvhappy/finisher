@@ -57,7 +57,7 @@ import { join } from "node:path";
 import { PassThrough, type Readable } from "node:stream";
 import type { FinError, Harness, Session } from "@finisher/contracts";
 import type { AgentInput } from "@finisher/core-types";
-import { sandboxAgentGrants, sandboxContainerSid, sandboxProjectContainer, sandboxToolchainBase } from "@finisher/fin-node";
+import { sandboxAgentGrants, sandboxContainerSid, sandboxProjectContainer, sandboxSensitiveHome, sandboxToolchainBase } from "@finisher/fin-node";
 import { Effect, type Scope } from "effect";
 import { finError, toFinError } from "../errors.ts";
 import { grantTable, sessionOwner } from "../sandbox/broker.ts";
@@ -331,7 +331,14 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
       const launcher = mode === "launcher" ? (deps.launcher ?? resolveSandboxExecPath)() : "";
       // A profile that confines nothing anyway keeps its own warning (it says more).
       const warning = unconfinable !== undefined && status.agent.kind === "enforced" ? cliHomeWarning(status.os, unconfinable) : profileWarning("agent", status.os, status.agent);
-      const rule = home === undefined ? undefined : cliHomeRule(home, workspace, platform);
+      // While the session is unconfined (O5, direct, Windows), the CLI's file tools are refused the
+      // deny-read list the sandbox profile would enforce, the server-data keys and other sessions,
+      // by path and identity (owner 2026-11-15). One source: fin-sandbox's own `sensitive_home`.
+      const unconfinedGuard = () => ({
+        roots: [...sandboxSensitiveHome(status.os, home!.home), deps.serverData],
+        dirs: [{ dir: join(deps.serverData, "auth"), depth: 1 }],
+      });
+      const rule = home === undefined ? undefined : cliHomeRule(home, workspace, platform, unconfinedGuard());
       return {
         env,
         status: status.agent,

@@ -201,6 +201,15 @@ export interface CliHomeRule {
   readonly credentials: readonly string[];
   /** The small credential directories the guard enumerates for alias identities (`CliHome.credentialDirs`). */
   readonly credentialDirs: readonly { readonly dir: string; readonly depth: number; readonly prefix?: string }[];
+  /**
+   * Extra roots refused only while the session is **unconfined** (owner 2026-11-15, review 7D
+   * opt2 S2 fixed): the sandbox profile's deny-read list (`~/.ssh`, keychains, …), the
+   * server-data keys and other sessions. `permissions.ts` folds them into `roots` when the
+   * request carries `unconfined`, since the CLI process is not in the OS sandbox then.
+   */
+  readonly unconfinedRoots?: readonly string[];
+  /** Credential directories enumerated for identity only while unconfined (`<server-data>/auth`). */
+  readonly unconfinedDirs?: readonly { readonly dir: string; readonly depth: number; readonly prefix?: string }[];
 }
 
 /**
@@ -213,7 +222,7 @@ export function encodeProjectPath(p: string): string {
 }
 
 /** The `cliHome` rule of an instance whose workspace (resolved, as the CLI sees its cwd) is `workspace`. */
-export function cliHomeRule(h: CliHome, workspace: string, platform: NodeJS.Platform = process.platform): CliHomeRule {
+export function cliHomeRule(h: CliHome, workspace: string, platform: NodeJS.Platform = process.platform, unconfined?: { roots: readonly string[]; dirs: readonly { dir: string; depth: number }[] }): CliHomeRule {
   const { join } = pathOf(platform);
   const dirs = [...new Set([h.dir, h.real[0]!])];
   // A relative store variable as the CLI takes it: inside its cwd, the workspace (review 7D
@@ -226,7 +235,8 @@ export function cliHomeRule(h: CliHome, workspace: string, platform: NodeJS.Plat
   const credentials = h.credentials ?? [];
   const seen = new Set((h.credentialDirs ?? []).map((d) => d.dir));
   const credentialDirs = [...(h.credentialDirs ?? []), ...wsDirs.filter((d) => !seen.has(d.dir))];
-  if (h.harness !== "claudeCode") return { home: h.home, roots, prefixes, credentials, credentialDirs, read: [], write: [] };
+  const uc = unconfined === undefined ? {} : { unconfinedRoots: unconfined.roots, unconfinedDirs: unconfined.dirs };
+  if (h.harness !== "claudeCode") return { home: h.home, roots, prefixes, credentials, credentialDirs, read: [], write: [], ...uc };
   const project = dirs.map((d) => join(d, "projects", encodeProjectPath(workspace)));
   return {
     home: h.home,
@@ -237,5 +247,6 @@ export function cliHomeRule(h: CliHome, workspace: string, platform: NodeJS.Plat
     read: [...dirs.flatMap((d) => [join(d, "skills"), join(d, "plugins")]), ...project],
     readExcluded: dirs.flatMap((d) => [join(d, "plugins", "data"), join(d, "plugins", "marketplaces")]),
     write: project.map((d) => join(d, "memory")),
+    ...uc,
   };
 }

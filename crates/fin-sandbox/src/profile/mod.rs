@@ -126,7 +126,7 @@ const PERSONAL_MACOS: &[&str] = &[
     "Library/Application Support/AddressBook",
 ];
 
-pub(crate) fn sensitive_home(os: Os, home: &Path) -> Vec<PathBuf> {
+pub fn sensitive_home(os: Os, home: &Path) -> Vec<PathBuf> {
     let lists: &[&[&str]] = match os {
         Os::Linux => &[SENSITIVE_UNIX, SENSITIVE_LINUX],
         Os::Macos => &[SENSITIVE_UNIX, SENSITIVE_MACOS],
