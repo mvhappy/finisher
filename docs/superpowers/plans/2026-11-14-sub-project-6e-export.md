@@ -268,6 +268,8 @@ media.render { projectId, timeline?, branch, from?, to?, template?, purpose?: "e
 
 - [ ] Tests → FAIL; implement; `rtk cargo test -p fin-codecs --features testing --test av1` → PASS. **Commit** `feat(codecs): SVT-AV1 at a target bitrate for exports`.
 
+**As built (2026-11-15, `sp6e-t4`; review fix `16c7af10`):** `Av1Rc {Crf(u8), Vbr {kbps}}`; VBR is SVT-AV1's `rc=1`, `tbr=<kbps>`, one pass, no shim change. **The bitrate bound is −30 % … +15 %** (`svt_vbr_within_target_bounds`), not ±15 %: v4.3.0's one-pass VBR never corrects an undershoot (`pass2_strategy.c`: `rc_factor_min = RC_FACTOR_MIN_1P_VBR = 1`), measured −17 % … −25 % at 1080p 6 Mb/s across settings; quality holds (lowest 41.3 dB / 0.976). Two-pass VBR (the stats buffer through the shim) is the follow-up if accuracy matters: **owner question**. The test content is the frame-id pattern with a panning texture and cross-fades (the plain pattern bottoms out near 1.5 Mb/s); `svt_crf_unchanged` uses CRF 35, the pinned `encode.json` setting; the tests retry `ENCODER_HUNG` up to 3 times on a loaded host. `lp 1` and `lp 8` outputs differ, both within T5 (Decision 14). **For Task 11:** the encoder's 4 s open/call deadline can trip for 1080p SVT-AV1 on a loaded host; give exports a longer one.
+
 ## Batch B: the range, the job's inputs and preflight
 
 ### Task 5: `eval::range::references` — tier: opus — B (runs now, beside Batch A)
