@@ -106,6 +106,10 @@ pub fn encoders_for(
     os: Os,
     purpose: EncodePurpose,
 ) -> Result<ExportEncoders, CoreError> {
+    debug_assert!(
+        matches!(purpose, EncodePurpose::Export | EncodePurpose::QaRender),
+        "the export choice is for Export or QaRender, not {purpose:?}"
+    );
     let video = video(t, caps, os, purpose);
     let audio = audio(t.audio.codec, caps, os, purpose);
     match (video, audio) {
@@ -171,7 +175,7 @@ fn refusal(t: &FormatTemplate, missing: Vec<Missing>) -> CoreError {
     if offer {
         details["offer"] = json!("av1-web");
     }
-    CoreError::new(
+    let e = CoreError::new(
         "EXPORT_TEMPLATE_UNSUPPORTED",
         format!(
             "{} cannot be exported on this machine: no allowed encoder for {}",
@@ -179,8 +183,12 @@ fn refusal(t: &FormatTemplate, missing: Vec<Missing>) -> CoreError {
             codecs.join(" and ")
         ),
     )
-    .with_details(details)
-    .with_fix(fixes.join("; "))
+    .with_details(details);
+    if fixes.is_empty() {
+        e
+    } else {
+        e.with_fix(fixes.join("; "))
+    }
 }
 
 fn reason_name(r: PolicyReason) -> &'static str {

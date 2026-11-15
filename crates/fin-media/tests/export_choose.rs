@@ -156,6 +156,21 @@ fn bitrate_per_pixel_clamped() {
 }
 
 #[test]
+fn bitrate_unvalidated_min_above_max_does_not_panic() {
+    // A template deserialised without `validate` (a worker reading params) may have min > max.
+    let mut bad = t("av1-web").clone();
+    if let fin_media::export::template::RcRule::VbrPerPixel {
+        min_bps, max_bps, ..
+    } = &mut bad.video.rc
+    {
+        (*min_bps, *max_bps) = (9_000_000, 3_000_000);
+    } else {
+        panic!("av1-web is per-pixel");
+    }
+    assert_eq!(fit::bitrate(&bad, size(1920, 1080), r(30, 1)), 3_000_000);
+}
+
+#[test]
 fn h264_level_table() {
     let level = |w, h, rate, bps| fit::h264_level(size(w, h), rate, bps);
     let ok = |w, h, rate, bps| level(w, h, rate, bps).unwrap().to_string();
@@ -169,6 +184,9 @@ fn h264_level_table() {
     // The bitrate alone moves the level: 4.0 allows 25 Mb/s for High (20,000 × 1250).
     assert_eq!(ok(1920, 1080, r(30, 1), 25_000_000), "4.0");
     assert_eq!(ok(1920, 1080, r(30, 1), 25_000_001), "4.1");
+    // A.3.1's side limit alone: 8192×64 is 2,048 macroblocks (MaxFS from 3.1), but its 512-
+    // macroblock width needs 8 · MaxFS ≥ 262,144, first met by 5.1's 36,864.
+    assert_eq!(ok(8192, 64, r(24, 1), 1_000_000), "5.1");
     // Small frames start at 1.
     assert_eq!(ok(176, 144, r(15, 1), 64_000), "1.0");
     // 29.97 is exact: 1080p at 30000/1001 fits 4.0's 245,760 macroblocks a second.
