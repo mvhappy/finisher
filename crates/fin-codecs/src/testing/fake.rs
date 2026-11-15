@@ -135,6 +135,7 @@ impl VideoDecoder for FakeDecoder {
                 planes: [plane(16, 16), plane(8, 8), plane(8, 8)],
                 colour: ColourTags::BT709,
                 hw: self.hw,
+                tone_mapped: None,
             }
         }))
     }
@@ -174,6 +175,8 @@ pub struct FakeEncoderBackend {
     pub hw: bool,
     pub codecs: Vec<VideoCodec>,
     pub behaviour: EncodeBehaviour,
+    /// What an open session says of its hardware (`VideoEncoder::hardware`).
+    pub session_hw: Option<bool>,
     /// Sessions opened.
     pub opened: AtomicU32,
 }
@@ -185,8 +188,16 @@ impl FakeEncoderBackend {
             hw,
             codecs: codecs.to_vec(),
             behaviour: EncodeBehaviour::Correct,
+            session_hw: None,
             opened: AtomicU32::new(0),
         }
+    }
+
+    /// Its sessions report `hw` as what they run on (a hardware backend that fell back to
+    /// software, say).
+    pub fn reporting_hw(mut self, hw: Option<bool>) -> Self {
+        self.session_hw = hw;
+        self
     }
 
     pub fn behaving(mut self, b: EncodeBehaviour) -> Self {
@@ -225,6 +236,7 @@ impl EncoderBackend for FakeEncoderBackend {
         self.opened.fetch_add(1, Ordering::SeqCst);
         Ok(Box::new(FakeEncoder {
             behaviour: self.behaviour,
+            hw: self.session_hw,
             sent: 0,
             out: VecDeque::new(),
         }))
@@ -233,6 +245,7 @@ impl EncoderBackend for FakeEncoderBackend {
 
 struct FakeEncoder {
     behaviour: EncodeBehaviour,
+    hw: Option<bool>,
     sent: u32,
     out: VecDeque<EncodedPacket>,
 }
@@ -267,5 +280,9 @@ impl VideoEncoder for FakeEncoder {
 
     fn config(&self) -> CodecConfig {
         CodecConfig::Other { fourcc: *b"fake" }
+    }
+
+    fn hardware(&self) -> Option<bool> {
+        self.hw
     }
 }

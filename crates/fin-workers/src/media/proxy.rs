@@ -322,6 +322,7 @@ fn make(
             key_every_frames: every,
             closed: true,
             intra_only,
+            b_frames: false,
         },
         rc: RateControl::Crf(match p.tier {
             fin_media::jobs::ProxyTier::Scrub => CRF_540,
@@ -550,8 +551,7 @@ impl Frames for Source<'_, '_> {
                 .record(RenderPhase::Decode, decoder, micros_since(started));
         }
         self.decode_hw.get_or_insert(f.hw);
-        let colour = scale::colour_of(f, self.video);
-        if let Some(t) = scale::tone_mapped(&colour, self.video) {
+        if let Some(t) = scale::tone_mapped(f, self.video) {
             *self.tone_mapped = Some(t);
         }
         let g = look::gpu(self.warm).map_err(|e| CoreError {

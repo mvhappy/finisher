@@ -64,6 +64,7 @@ fn cfg(codec: VideoCodec, purpose: EncodePurpose) -> EncoderConfig {
             key_every_frames: 7,
             closed: true,
             intra_only: false,
+            b_frames: false,
         },
         rc: RateControl::Crf(30),
         purpose,
