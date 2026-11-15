@@ -808,6 +808,47 @@ fn large_choke_matches_brute_force_min() {
     }
 }
 
+/// A choke's pass targets go back to the pool as soon as the next pass has read them: on a
+/// 3840 × 8 masked image the pool's peak with any choke (1 to 3000 px: one contiguous pass up
+/// to several strided ones) is at most one single-value target over the peak without one.
+#[cfg(not(target_os = "wasi"))]
+#[test]
+fn choke_targets_go_back_to_the_pool() {
+    let Some(gpu) = fin_compositor::AdapterChoice::from_env()
+        .ok()
+        .and_then(|c| fin_compositor::Gpu::new(c).ok())
+    else {
+        assert!(
+            std::env::var("FIN_REQUIRE_GPU").as_deref() != Ok("1"),
+            "FIN_REQUIRE_GPU=1 but there is no adapter"
+        );
+        return;
+    };
+    let (w, h) = (3840u32, 8u32);
+    let src = provider(vec![("w", white(w, h))], vec![("m1", speckled(w, h))]);
+    let peak = |choke: f64| {
+        let p = plan(
+            w,
+            h,
+            vec![masked(image("w"), mask_of("m1", choke, 0.0, false))],
+        );
+        let mut c = fin_compositor::Compositor::new(&gpu);
+        c.render(&gpu, &p, &mut src.clone(), Size::new(w, h))
+            .unwrap();
+        c.pool_stats().peak
+    };
+    let base = peak(0.0);
+    // A single-value (`r16float`) target of the picture's size.
+    let one = u64::from(w * h) * 2;
+    for choke in [1.0, 64.0, 700.0, 3000.0] {
+        let p = peak(choke);
+        assert!(
+            p <= base + one,
+            "choke {choke}: peak {p}, {base} without one"
+        );
+    }
+}
+
 /// A choke of 1000 timeline px on a 4K picture (3840 × 2160 processed 1:1, a 4K matte) fits
 /// the frame cap with room to spare: the walk's bound of the frame with that draw.
 #[test]
