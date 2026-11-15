@@ -14,6 +14,9 @@ use crate::stages::StageShader;
 
 const COMMON: &str = include_str!("shaders/common.wgsl");
 
+/// A single-value pass target (a mask's alpha, choke and feather).
+pub(crate) const SINGLE: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
+
 /// A pipeline's identity: one per (stage, blend mode); every target format is fixed by stage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Stage {
@@ -46,6 +49,10 @@ pub enum Stage {
     /// A layer stage's pass (6D Decision 5): its WGSL module and entry
     /// ([`crate::stages::StageShader`]), writing the processed `rgba16float` picture.
     Effect(StageShader),
+    /// The same pass writing a single value (`r16float`, [`crate::stages::PassFormat::Single`]).
+    EffectSingle(StageShader),
+    /// The 2×2 box into a single-value target (a mask's large feather).
+    MipSingle,
 }
 
 pub(crate) struct Pipelines {
@@ -111,6 +118,7 @@ impl Pipelines {
             Stage::IngestRgba => (&self.rgba, "fs_main", ACC, None, &[]),
             Stage::BlendFrames => (&self.blend_frames, "fs_blend_frames", ACC, None, &[]),
             Stage::Mip => (&self.mip, "fs_main", ACC, None, &[]),
+            Stage::MipSingle => (&self.mip, "fs_main", SINGLE, None, &[]),
             Stage::Layer(fused) => (
                 &self.layer,
                 "fs_main",
@@ -132,7 +140,7 @@ impl Pipelines {
             Stage::Scale => (&self.scale, "fs_scale", scale::SCALED, None, &[]),
             Stage::Luma => (&self.scale, "fs_luma", scale::LUMA, None, &[]),
             Stage::Chroma => (&self.scale, "fs_chroma", scale::CHROMA, None, &[]),
-            Stage::Effect(s) => {
+            Stage::Effect(s) | Stage::EffectSingle(s) => {
                 let (source, m) = self
                     .stages
                     .entry(s.module)
@@ -142,7 +150,12 @@ impl Pipelines {
                     "two stage shader modules are named {:?}",
                     s.module
                 );
-                (&*m, s.entry, ACC, None, &[])
+                let format = if matches!(stage, Stage::EffectSingle(_)) {
+                    SINGLE
+                } else {
+                    ACC
+                };
+                (&*m, s.entry, format, None, &[])
             }
         };
         let p = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {

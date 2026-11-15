@@ -264,3 +264,69 @@ fn matte_missing_reasons() {
         }
     });
 }
+
+/// A one-row frame of `format` whose luma words are `words` (`stride` = the row's bytes).
+fn frame10(format: PixelFormat, words: &[u16]) -> fin_codecs::DecodedFrame {
+    let data: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+    let plane = |data: Vec<u8>| fin_codecs::Plane {
+        stride: data.len(),
+        data,
+        width: words.len() as u32,
+        height: 1,
+    };
+    fin_codecs::DecodedFrame {
+        pts: 0,
+        format,
+        size: Size::new(words.len() as u32, 1),
+        planes: [plane(data), plane(Vec::new()), plane(Vec::new())],
+        colour: Default::default(),
+        hw: false,
+        tone_mapped: None,
+    }
+}
+
+/// 10-bit luma rounds to 8 bits the same way whatever the layout (review O1): P010's value in a
+/// word's high bits as the planar formats' in its low bits, `(v + 2) >> 2` clamped to 255.
+#[test]
+fn ten_bit_luma_rounds_alike_in_every_layout() {
+    let values: [u16; 6] = [0, 1, 2, 513, 1021, 1023];
+    let want = [0u8, 0, 1, 128, 255, 255];
+    let planar = luma_of(&frame10(PixelFormat::I420p10, &values)).unwrap();
+    let high: Vec<u16> = values.iter().map(|v| v << 6).collect();
+    let p010 = luma_of(&frame10(PixelFormat::P010, &high)).unwrap();
+    assert_eq!(planar, want);
+    assert_eq!(p010, want);
+}
+
+/// The cache keeps at most [`MAX_CACHED`] frames and [`MAX_CACHED_BYTES`] of luma (review
+/// O4), most recent kept; a frame larger than the bound alone is still handed over (and kept
+/// alone).
+#[test]
+fn matte_cache_is_bounded_by_bytes() {
+    let big = |side: u32| {
+        Arc::new(MattePicture {
+            size: Size::new(side, side),
+            luma: vec![0; (side * side) as usize],
+            range: Range::Full,
+        })
+    };
+    let key = |i: usize| ("fp".to_string(), "p".to_string(), i);
+    let mut s = State::default();
+    for i in 0..20 {
+        s.put(key(i), big(4096));
+        assert!(
+            s.bytes() <= MAX_CACHED_BYTES || s.len() == 1,
+            "{i}: {}",
+            s.bytes()
+        );
+        assert!(s.len() <= MAX_CACHED);
+        assert!(s.get(&key(i)).is_some(), "the newest is kept");
+    }
+    let mut s = State::default();
+    for i in 0..20 {
+        s.put(key(i), big(16));
+    }
+    assert_eq!(s.len(), MAX_CACHED);
+    s.put(key(99), big(9000));
+    assert_eq!(s.len(), 1, "alone past the bound");
+}

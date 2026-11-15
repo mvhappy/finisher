@@ -172,9 +172,9 @@ fn plan(size: Size, layers: Vec<Value>) -> FramePlan {
 /// and `blend.wgsl` for them); a transition between two clips (its closing mix, `fs_mix`); an
 /// image (the RGBA ingest) with every effect stage (`colorAdjust`, `lut`, `blur`'s two
 /// passes), then masked too (the matte stage: its alpha, choke and apply passes); an adjustment
-/// layer (its effect on the accumulation, `adjust.wgsl`), then masked (`fs_adjust_masked`); a
-/// nested group (its target sampled by the layer pass); a blended clip (its frames' mix,
-/// `blend_frames.wgsl`).
+/// layer (its effect on the accumulation, `adjust.wgsl`), then masked with a wide feather
+/// (`fs_adjust_masked`; the single-value box of the alpha's mip); a nested group (its target
+/// sampled by the layer pass); a blended clip (its frames' mix, `blend_frames.wgsl`).
 fn plans(size: Size) -> Vec<FramePlan> {
     let plan = |layers| plan(size, layers);
     let mut out: Vec<FramePlan> = FORMATS
@@ -213,7 +213,10 @@ fn plans(size: Size) -> Vec<FramePlan> {
         o.remove("source");
     }
     out.push(plan(vec![base.clone(), adjustment.clone()]));
-    adjustment["mask"] = mask;
+    // A feather wide enough to run on the alpha's box mip (the single-value box).
+    let mut wide = mask;
+    wide["feather"] = json!(400.0);
+    adjustment["mask"] = wide;
     out.push(plan(vec![base.clone(), adjustment]));
     let mut nested = layer(2, "i420", json!("normal"), 1.0, None);
     nested["kind"] = json!("nested");

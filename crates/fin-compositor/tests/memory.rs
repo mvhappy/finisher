@@ -493,6 +493,34 @@ fn both_sides() -> FramePlan {
 }
 
 /// The provider of the parity plans (with the corpus LUT for `lut1`).
+/// Masks (Task 16): a masked clip (choke 2, feather 3), a masked group with a wide feather
+/// (its alpha's box mip), and a masked adjustment layer with a strided choke (70) and a
+/// feather, over a base; the staged provider's matte for every mask.
+fn masks() -> FramePlan {
+    let mask = |choke: f64, feather: f64, invert: bool| {
+        Some(fin_core::eval::MaskPlan {
+            choke,
+            feather,
+            invert,
+            ..common::chains::mask("m1")
+        })
+    };
+    let mut c = clip("mc", "g", 0.4, BlendMode::Normal);
+    c.mask = mask(2.0, 3.0, false);
+    let mut g = group("mg", 96, vec![clip("gc", "ramp", 1.0, BlendMode::Normal)]);
+    g.mask = mask(0.0, 60.0, true);
+    let mut a = clip("ma", "g", 1.0, BlendMode::Normal);
+    a.kind = ItemKind::Adjustment;
+    a.source = None;
+    a.effects = vec![blur(1.0)];
+    a.mask = mask(70.0, 4.0, false);
+    plan(
+        64,
+        64,
+        vec![clip("base", "ramp", 1.0, BlendMode::Normal), c, g, a],
+    )
+}
+
 fn staged() -> common::chains::Staged {
     common::chains::Staged::new(pictures())
 }
@@ -597,6 +625,7 @@ fn gpu_and_reference_refuse_alike_at_every_cap() {
         ("repro", root_transition_after_uploads().0),
         ("complex", complex()),
         ("both-sides", both_sides()),
+        ("masks", masks()),
         ("frame-blend", frame_blend()),
     ];
     let mut bad = Vec::new();

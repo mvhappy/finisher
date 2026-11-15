@@ -22,15 +22,16 @@
 //!   the same layers (checked by the parity sweep in `tests/memory.rs`). Below that (test caps
 //!   only) the GPU cannot make the frame and answers `MEDIA_LIMIT`, while the reference
 //!   renders it with every layer refused. A draw's stage inputs (a mask's matte, `r8unorm`; a
-//!   LUT, `rgba16float` 3D) are uploads from the same pool, held for the frame and charged
-//!   with the picture's ([`input_bytes`]); a mask's alpha, choke and feather passes are stage
-//!   passes like any other ([`stage_bytes`]), an adjustment layer's mask chain charged beside
-//!   its effects'. A blended clip (6D Decision 26) uploads its second frame too (held for the
-//!   frame, [`upload_bytes`]), and its mix reads two ingested frames ([`blend_bytes`], one
-//!   draw's intermediates; the mix's output is the draw's level 0). Not charged, and small:
-//!   the staging memory `queue.write_texture` holds for an upload until the frame is submitted
-//!   (about once more each upload; the 4:2:0 charge covers it, the RGBA one does not), the
-//!   readback buffer the compositor keeps, and each pass's uniform buffer.
+//!   LUT, `rgba16float` 3D; one per `Arc`, `stage_inputs`) are uploads from the same pool, held
+//!   for the frame and charged with the picture's ([`input_bytes`]); a mask's alpha, choke and
+//!   feather passes are stage passes like any other, at their format's bytes ([`stage_bytes`]),
+//!   an adjustment layer's mask chain charged beside its effects'. A blended clip (6D Decision
+//!   26) uploads its second frame too (held for the frame, [`upload_bytes`]), and its mix reads
+//!   two ingested frames ([`blend_bytes`], one draw's intermediates; the mix's output is the
+//!   draw's level 0). Not charged, and small: the staging memory `queue.write_texture` holds
+//!   for an upload until the frame is submitted (about once more each upload; the 4:2:0 charge
+//!   covers it, the RGBA one does not), the readback buffer the compositor keeps, and each
+//!   pass's uniform buffer.
 //! - **What a pool keeps between frames** ([`retained_cap`]): when a frame ends the pool evicts
 //!   its least recently used textures until what it keeps is under the cap, so a sequence of
 //!   frames with changing sizes cannot grow it; a steady sequence under the cap allocates
@@ -131,13 +132,19 @@ pub fn draw_bytes(size: Size, chain: &StageChain, target: Size) -> u64 {
     chain_bytes(size) + stage_bytes(chain) + px(target) * ACC_TEXEL
 }
 
-/// A bound of `chain`'s pass targets and the processed picture's levels.
+/// A bound of `chain`'s pass targets (each at most the processed size, at its format's bytes a
+/// texel) and the processed picture's levels.
 pub fn stage_bytes(chain: &StageChain) -> u64 {
     if chain.is_empty() {
         return 0;
     }
-    let passes: u64 = chain.stages.iter().map(|s| s.passes.len() as u64).sum();
-    passes * px(chain.context.processed) * ACC_TEXEL + chain_bytes(chain.context.processed)
+    let passes: u64 = chain
+        .stages
+        .iter()
+        .flat_map(|s| &s.passes)
+        .map(|p| p.format.texel_bytes())
+        .sum();
+    passes * px(chain.context.processed) + chain_bytes(chain.context.processed)
 }
 
 /// A bound of the stage inputs `chain`'s passes upload (each `Arc` once): a matte's luma at a

@@ -1,12 +1,13 @@
 //! The reference's matte stage (6D Task 16, Decision 9, `stages/matte.rs`): `matte.wgsl`'s and
-//! `choke.wgsl`'s passes on the premultiplied `f32` picture, from the uniforms Rust built once
-//! (the feather's passes are the blur's own, `reference/blur.rs`). Render float rules: scalar
+//! `choke.wgsl`'s passes (a choke's taps `stride` apart) on the premultiplied `f32` picture,
+//! from the uniforms Rust built once (the feather's passes are the blur's own,
+//! `reference/blur.rs`). Render float rules: scalar
 //! `f32`, fixed order, no fused multiply-add.
 
 use super::blur;
 use super::mipchain::Image;
 use super::stages::Pass;
-use crate::stages::matte::{MattePicture, alpha_params, apply_params, choke_pass_radius};
+use crate::stages::matte::{MattePicture, alpha_params, apply_params, choke_pass_taps};
 use crate::stages::pass::Bound;
 
 pub(crate) fn pass(step: &Pass<'_>) -> Image {
@@ -76,13 +77,14 @@ fn alpha(step: &Pass<'_>) -> Image {
 fn choke(step: &Pass<'_>, horizontal: bool) -> Image {
     let src = step.src;
     let (w, h) = (src.width, src.height);
-    let n = choke_pass_radius(&step.pass.uniforms);
+    let (n, stride) = choke_pass_taps(&step.pass.uniforms);
+    let (n, stride) = (n as usize, stride as usize);
     let at = |x: usize, y: usize| src.px[y * w + x];
     let mut px = Vec::with_capacity(w * h);
     for y in 0..h {
         for x in 0..w {
             let mut acc = at(x, y);
-            for i in 1..=n {
+            for i in (1..=n).map(|i| i * stride) {
                 let (a, b) = if horizontal {
                     (at(x.saturating_sub(i), y), at((x + i).min(w - 1), y))
                 } else {

@@ -14,8 +14,9 @@
 //! 2. **Choke** (`choke.wgsl`): a separable **min filter** of radius [`choke_radius`] per axis
 //!    (`choke` timeline px over the stage input's texel size in timeline px, rounded to whole
 //!    texels, at most the axis's length − 1), samples clamped to the edge; a radius above
-//!    [`MAX_CHOKE_PASS`] runs as consecutive passes whose radii add up to it (the min of mins
-//!    is the min over the summed window, exactly). An axis of radius 0 has no pass.
+//!    [`MAX_CHOKE_PASS`] runs as a contiguous pass, a strided one and the rest (the min of
+//!    mins is the min over the composed window, exactly; at most 4 passes a side up to a radius
+//!    of 8448, `choke_passes`). An axis of radius 0 has no pass.
 //! 3. **Feather**: Decision 8's Gaussian (`blur::axis_kernels` with `σ = feather / 3`
 //!    timeline px), the blur's own passes on the alpha picture; a large one on its box mip `k`
 //!    levels below.
@@ -25,6 +26,10 @@
 //!    **inverted** (`1 − m`) when the mask says so; then for a layer the input's premultiplied
 //!    texel times `m` (alpha and colour), for an adjustment layer `m` itself in every channel:
 //!    the weight its mix multiplies ([`crate::adjust`]).
+//!
+//! The alpha, choke and feather passes (and an adjustment layer's weight) write a single value
+//! ([`super::PassFormat::Single`], `r16float`: a quarter of an RGBA target); the apply pass of a
+//! layer writes its premultiplied picture.
 //!
 //! The stage is the last of a layer's chain, after its effects and before the layer pass's crop
 //! and coverage (Decision 9's recorded deviation from §11.3's order: the product is the same
@@ -43,7 +48,8 @@ use super::{Resources, Stage, StageChain, StageContext, StageKind, StageShader};
 use crate::placement::{frame_matte_mapping, matte_mapping};
 use crate::source::LayerIssue;
 
-/// The largest choke radius one pass runs (129 taps); a larger radius runs as several.
+/// The most taps a side one choke pass reads (129 in all); a larger radius runs as several,
+/// strided (`choke_passes`).
 pub const MAX_CHOKE_PASS: u32 = 64;
 
 /// A matte frame as the provider hands it over (owned, so it is held beside the layer's
@@ -162,22 +168,36 @@ pub(crate) fn apply_params(u: &[f32]) -> ApplyParams {
     }
 }
 
-/// A choke pass's radius (`[radius, 0, 0, 0]`).
-#[cfg_attr(not(feature = "reference"), allow(dead_code))]
-pub(crate) fn choke_pass_radius(u: &[f32]) -> usize {
-    u[0] as usize
+/// A choke pass's taps a side and their stride (`[taps, stride, 0, 0]`).
+#[cfg_attr(not(any(feature = "reference", test)), allow(dead_code))]
+pub(crate) fn choke_pass_taps(u: &[f32]) -> (u32, u32) {
+    (u[0] as u32, (u[1] as u32).max(1))
 }
 
-/// One axis's choke passes: radii of at most [`MAX_CHOKE_PASS`] adding up to `radius`.
+/// One axis's choke passes for `radius` (each at most [`MAX_CHOKE_PASS`] taps a side, `[taps,
+/// stride, 0, 0]`): a min filter of radius `R` composed with one of `n` taps `s` apart, where
+/// `s ≤ 2R + 1`, is the min filter of radius `R + n·s` (the windows tile without a gap), so
+/// the radius grows from `a = min(r, 64)` (contiguous) by a pass strided `2a + 1`, then by
+/// contiguous passes for what is left: at most 4 passes for `r ≤ 8448`, a few more beyond
+/// (each strided pass multiplies the reach by up to 129). Reads clamp to the edge, which keeps
+/// it exact: a clamped read stands for a window that lies inside the full one (the min over
+/// `[x − r, x + r]` within the picture, `choke_passes_are_bounded_and_exact`).
 fn choke_passes(radius: u32, shader: StageShader) -> impl Iterator<Item = StagePass> {
-    let mut left = radius;
+    let mut reach = 0u32;
     std::iter::from_fn(move || {
-        if left == 0 {
+        if reach >= radius {
             return None;
         }
-        let r = left.min(MAX_CHOKE_PASS);
-        left -= r;
-        Some(StagePass::new(shader, vec![r as f32, 0.0, 0.0, 0.0]))
+        let left = radius - reach;
+        let stride = 2 * reach + 1;
+        let strided = left / stride;
+        let (taps, stride) = if reach > 0 && strided > 0 {
+            (strided.min(MAX_CHOKE_PASS), stride)
+        } else {
+            (left.min(MAX_CHOKE_PASS), 1)
+        };
+        reach += taps * stride;
+        Some(StagePass::new(shader, vec![taps as f32, stride as f32, 0.0, 0.0]).single())
     })
 }
 
@@ -194,7 +214,8 @@ fn passes(
     let mut out = vec![
         StagePass::new(MATTE, alpha_uniforms(&sampling, matte.range))
             .reading(PassInput::StageInput)
-            .with(StageInput::Matte(matte.clone())),
+            .with(StageInput::Matte(matte.clone()))
+            .single(),
     ];
     let radius = |k: usize, len: u32| {
         choke_radius(m.choke, c.axis_scale[k] * texel).min(len.saturating_sub(1))
@@ -204,10 +225,10 @@ fn passes(
     let mut level = 0;
     if let Some([x, y]) = axis_kernels(m.feather, c) {
         level = x.level;
-        out.extend((0..level).map(|_| StagePass::box_down()));
+        out.extend((0..level).map(|_| StagePass::box_down().single()));
         for (k, shader) in [(x, blur::H_SHADER), (y, blur::V_SHADER)] {
             if k.taps.len() > 1 {
-                out.push(StagePass::new(shader, blur::uniforms(&k)));
+                out.push(StagePass::new(shader, blur::uniforms(&k)).single());
             }
         }
     }
@@ -223,6 +244,11 @@ fn passes(
         .reading(PassInput::StageInput)
         .with(StageInput::Picture(PassInput::Previous)),
     );
+    if weight_only {
+        // The weight is one value too (the adjustment mix reads `.r`).
+        let last = out.pop().expect("the apply pass");
+        out.push(last.single());
+    }
     out
 }
 
@@ -290,11 +316,61 @@ mod tests {
         assert_eq!(choke_radius(1.0, 0.0), 0);
     }
 
-    /// A radius above one pass's runs as passes adding up to it.
+    /// One axis's choke passes run on `v` as the shaders do: each texel the min over `n` taps
+    /// either side `stride` apart (and itself), reads clamped to the edge.
+    fn run(passes: &[StagePass], v: &[u8]) -> Vec<u8> {
+        let last = v.len() as i64 - 1;
+        let mut cur = v.to_vec();
+        for p in passes {
+            let (n, stride) = choke_pass_taps(&p.uniforms);
+            cur = (0..=last)
+                .map(|x| {
+                    let mut m = cur[x as usize];
+                    for i in 1..=i64::from(n) {
+                        let d = i * i64::from(stride);
+                        m = m
+                            .min(cur[(x - d).clamp(0, last) as usize])
+                            .min(cur[(x + d).clamp(0, last) as usize]);
+                    }
+                    m
+                })
+                .collect();
+        }
+        cur
+    }
+
+    /// The choke of radius `r` is exactly the min over `[x − r, x + r]` within the picture
+    /// (the brute-force min), whatever `r` and the length, in at most 4 passes for
+    /// `r ≤ 8448` (a contiguous pass of `a = min(r, 64)`, one strided by `2a + 1`, one or two
+    /// contiguous for the rest), each of at most 64 taps a side.
     #[test]
-    fn large_chokes_split_into_passes() {
-        let radii: Vec<f32> = choke_passes(150, CHOKE_H).map(|p| p.uniforms[0]).collect();
-        assert_eq!(radii, [64.0, 64.0, 22.0]);
+    fn choke_passes_are_bounded_and_exact() {
+        let mut seed = 0x9e37_79b9_u32;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed % 251) as u8
+        };
+        for len in [1usize, 2, 7, 130, 1000, 3001] {
+            let v: Vec<u8> = (0..len).map(|_| next()).collect();
+            for r in (0..=300).chain([511, 999, 1000, 2999, 3000, 8320]) {
+                let passes: Vec<StagePass> = choke_passes(r, CHOKE_H).collect();
+                let want: Vec<u8> = (0..len as i64)
+                    .map(|x| {
+                        let lo = (x - i64::from(r)).max(0) as usize;
+                        let hi = (x + i64::from(r)).min(len as i64 - 1) as usize;
+                        *v[lo..=hi].iter().min().unwrap()
+                    })
+                    .collect();
+                assert_eq!(run(&passes, &v), want, "len {len} r {r}");
+            }
+        }
+        for r in [1, 64, 65, 200, 1000, 8320, 8448] {
+            let passes: Vec<StagePass> = choke_passes(r, CHOKE_H).collect();
+            assert!(passes.len() <= 4, "r {r}: {} passes", passes.len());
+            assert!(passes.iter().all(|p| choke_pass_taps(&p.uniforms).0 <= 64));
+        }
         assert_eq!(choke_passes(0, CHOKE_H).count(), 0);
     }
 }
