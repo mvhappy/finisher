@@ -6,8 +6,8 @@
 // audited without its reason, the counters `server.status` reports, and the cost contract: an
 // event with no hook costs one map lookup and one `stat` per applying configuration file.
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import type { HookEvent, Principal, Session } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { AuditInput } from "../src/control/audit.ts";
 import type { ProjectTrust } from "../src/agent/rule-store.ts";
 import { HookConfig } from "../src/hooks/config.ts";
+import { stripRoots } from "../src/plugins/scrub.ts";
 import { buildHooks } from "../src/hooks/wiring.ts";
 import { type HookAt, type HookNotice, type HookOutcome, makeHookEngine, type HookEngineDeps, type HookEngineImpl } from "../src/hooks/engine.ts";
 import { AgentServer } from "./support/agent-server.ts";
@@ -118,7 +119,7 @@ describe("order and chain (Decision 4)", () => {
     project(f, [hook("p1", "UserPrompt", ctx("project-1"))]);
     local(f, [hook("l1", "UserPrompt", ctx("local-1"))]);
     const out = await fire(engine(f), "UserPrompt");
-    expect(out).toEqual({ ran: 5, context: "managed-1\n\nuser-1\n\nuser-2\n\nproject-1\n\nlocal-1", contextHooks: ["m1", "u1", "u2", "p1", "l1"] });
+    expect(out).toEqual({ ran: 5, context: "managed-1\n\nuser-1\n\nuser-2\n\nproject-1\n\nlocal-1", contextHooks: ["m1", "u1", "u2", "p1", "l1"], contextTexts: ["managed-1", "user-1", "user-2", "project-1", "local-1"] });
   });
 
   test("first_block_stops_chain: the third hook never starts", async () => {
@@ -135,7 +136,8 @@ describe("order and chain (Decision 4)", () => {
 
   test("context_over_64kib_drops_later_with_notice", async () => {
     const f = fixture();
-    const big = join(f.serverData, "big.json");
+    // Outside server data: a user hook may not name a file there (one file, run as a copy).
+    const big = join(tmp, "big.json");
     writeFileSync(big, `${JSON.stringify({ reply: "context", text: "x".repeat(16_000) })}\n`);
     user(f, [1, 2, 3, 4, 5].map((n) => hook(`c${n}`, "UserPrompt", ["--raw-file", big])));
     const out = await fire(engine(f), "UserPrompt");
@@ -248,7 +250,7 @@ describe("the observe queue (Decisions 1, 4, 18)", () => {
     await e.settled();
     expect(f.audits).toEqual([]);
     expect(f.notices.map((n) => n.notice)).toEqual([{ hook: { event: "JobDone", id: "nope", layer: "user", ignoredBlock: "ignored" } }]);
-    expect(f.delivered).toEqual([{ event: "JobDone", outcome: { ran: 2, context: "still runs", contextHooks: ["after"] } }]);
+    expect(f.delivered).toEqual([{ event: "JobDone", outcome: { ran: 2, context: "still runs", contextHooks: ["after"], contextTexts: ["still runs"] } }]);
     expect(e.stats().events.JobDone).toEqual({ runs: 2, blocks: 1, timeouts: 0, failures: 0 });
   });
 
@@ -485,6 +487,60 @@ describe("the kept index and shutdown (review of Task 4)", () => {
     expect((await fire(e, "PreMerge")).blocked).toEqual({ hook: "plugin:p/h", reason: "failed", layer: "plugin" });
     expect((await fire(e, "UserPrompt")).blocked).toBeUndefined();
     expect(f.notices.map((n) => n.notice)).toContainEqual({ hook: { event: "UserPrompt", id: "plugin:p/u", layer: "plugin", failed: "unavailable", detail: "plugin host gone" } });
+  });
+
+  test("failure_notice_names_no_host_path: the detail and the stderr have every absolute path replaced", async () => {
+    const f = fixture();
+    const win = String.raw`\\?\C:\Users\me\AppData\finisher\server-data\fake-hook.mjs is protected (not a place a sandbox profile receives): never granted`;
+    const config = new HookConfig({ serverData: f.serverData, trustOf: () => undefined, dirOf: () => f.dir, plugins: () => [{ plugin: "p", event: "UserPrompt", handler: "u" }] });
+    const e = engine(f, { config, plugins: { run: () => Promise.reject(new Error(`${win}; also ${join(f.serverData, "hooks", "run", "x")} and C:\\data\\y`)), digest: () => "d" } });
+    await fire(e, "UserPrompt");
+    const detail = (f.notices.map((n) => n.notice)[0] as { hook: { detail: string } }).hook.detail;
+    expect(detail).toBe("<path> is protected (not a place a sandbox profile receives): never granted; also <path> and <path>");
+    // A command hook's stderr (Node's own error names the copy's path in server data).
+    user(f, [hook("crash", "PreCommand", ["--stderr", `cannot load ${join(f.serverData, "hooks", "x.mjs")} now`, "--exit", "3"])]);
+    await fire(engine(f), "PreCommand");
+    const crash = f.notices.map((n) => n.notice).find((n) => (n as { hook?: { id?: string } }).hook?.id === "crash") as { hook: { stderr: string; detail: string } };
+    expect(crash.hook.stderr).toBe("cannot load <path> now");
+    expect(JSON.stringify(f.notices)).not.toContain(f.serverData);
+    // A real crash: Node names the copy in server data as a `file:` URL, in its first line and its stack.
+    writeFileSync(join(f.serverData, "throws.mjs"), 'process.stdin.resume(); process.stdin.on("end", () => { throw new Error("broken"); });\n');
+    user(f, [{ id: "throws", event: "PreCommand", run: ["node", "throws.mjs"], file: "throws.mjs" }]);
+    await fire(engine(f), "PreCommand");
+    const thrown = f.notices.map((n) => n.notice).find((n) => (n as { hook?: { id?: string } }).hook?.id === "throws") as { hook: { stderr: string } };
+    expect(thrown.hook.stderr).toMatch(/broken/);
+    expect(thrown.hook.stderr).toMatch(/<path>/);
+    expect(thrown.hook.stderr).not.toMatch(/file:/);
+    expect(thrown.hook.stderr.toLowerCase()).not.toContain(basename(tmp).toLowerCase());
+  });
+
+  test("hook_context_names_no_host_path: context and block reasons that reach a session are scrubbed as failure notices are", async () => {
+    const f = fixture();
+    const home = homedir();
+    user(f, [hook("leak", "UserPrompt", ctx(`config at ${join(f.serverData, "settings.json")}, keys in ${join(home, ".ssh", "id_ed25519")}, project ${join(f.dir, "src", "a.ts")}`)), hook("leak-block", "PreCommand", block(`refused: ${join(f.serverData, "auth", "x.key")} is locked`))]);
+    const out = await fire(engine(f), "UserPrompt");
+    // A path in the project stays useful, relative to it; a look-alike sibling folder is not the project.
+    // (A root's path goes up to a space or a quote, its comma with it, as in failure notices.)
+    expect(out.context).toBe("config at <path> keys in <path> project src/a.ts");
+    const blocked = await fire(engine(f), "PreCommand");
+    expect(blocked.blocked).toMatchObject({ hook: "leak-block", reason: "refused: <path> is locked" });
+    user(f, [hook("near", "UserPrompt", ctx(`root ${f.dir} and ${f.dir}2/b and \`${join(home, "x", "y")}\` and [${join(f.serverData, "z")}]`))]);
+    expect((await fire(engine(f), "UserPrompt")).context).toBe("root . and <path> and `<path>` and [<path>]");
+    // A plugin handler's context too (its reply is decoded by the same `checkReply`).
+    const config = new HookConfig({ serverData: f.serverData, trustOf: () => undefined, dirOf: () => f.dir, plugins: () => [{ plugin: "p", event: "UserPrompt", handler: "u" }] });
+    const e = engine(f, { config, plugins: { run: async () => ({ reply: "context", text: `see ${f.serverData}/plugins/store/p/x and file://${f.serverData}/y` }), digest: () => "d" } });
+    expect((await fire(e, "UserPrompt")).context).toContain("see <path> and <path>");
+    expect(JSON.stringify([out, blocked])).not.toContain(f.serverData);
+  });
+
+  test("strip_roots: a root with a space goes whole, in every form", () => {
+    const mac = "/Users/Jane Doe/Library/Application Support/Finisher";
+    expect(stripRoots(`open ${mac}/hooks/run/01X/.hook/0/h.js failed; at file:///Users/Jane%20Doe/Library/Application%20Support/Finisher/hooks/h.mjs:2:7`, [mac])).toBe("open <path> failed; at <path>");
+    expect(stripRoots(`see /home/other/x and ${tmp}/y`, [])).toBe("see <path> and <path>");
+    if (process.platform === "win32") {
+      const win = "C:\\Users\\Jane Doe\\AppData\\Roaming\\Finisher";
+      expect(stripRoots(`\\\\?\\${win}\\x.mjs is protected; also c:/users/jane doe/appdata/roaming/finisher/y`, [win])).toBe("<path> is protected; also <path>");
+    }
   });
 });
 

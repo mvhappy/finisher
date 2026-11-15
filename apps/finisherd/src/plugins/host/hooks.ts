@@ -3,7 +3,12 @@
 //
 // - **Rows:** every enabled, active code plugin's `contributes.hooks`, read from the installed
 //   rows at each resolution (an enable, a disable, a crash loop, a revocation or an update shows at
-//   the next event: `digest` is one read of the plugin rows, called at every dispatch). A
+//   the next event: `digest` is one read of the plugin rows and their states, called at every
+//   dispatch). An enabled plugin that is not active (`crashLoop`, `revoked`) keeps its
+//   `blockingBefore` handlers, which fail closed (`hooks/plugin-closed.ts`): a crash loop an agent
+//   can cause never switches a guard off; only a person's disable or removal does. An enabled
+//   plugin whose manifest cannot be read stands as `plugin:<id>/.manifest` on every blocking event
+//   its grants name, blocking `unreadable` (Decision 8), until the manifest reads again. A
 //   version's manifest is read once (the store is fixed per version; `program.ts` reads it the
 //   same way to start the process; install validated it). The engine orders them by plugin id,
 //   then manifest order (`config.ts`).
@@ -53,6 +58,9 @@ export const MAX_HOOK_TIMEOUT_S = 60;
  */
 export const PLUGIN_HOOK_PAYLOAD_BYTES = 384 * 1024;
 const HANDLER = /^[a-z][a-z0-9-]{0,63}$/;
+/** The synthetic handler of a plugin whose manifest cannot be read (no manifest handler can be named so: `HANDLER`). */
+export const UNREADABLE = ".manifest";
+const BLOCKING = (Object.keys(HOOK_CLASSES) as HookEvent[]).filter((e) => HOOK_CLASSES[e] === "blockingBefore");
 
 export interface PluginHooksDeps {
   /** Links resolved. */
@@ -85,7 +93,7 @@ function hooksOfManifest(raw: unknown): readonly HookContribution[] {
 const timeoutOfEntry = (c: HookContribution): number => Math.min(MAX_HOOK_TIMEOUT_S, c.timeoutS ?? DEFAULT_HOOK_TIMEOUT_S);
 
 /** The failure a job error comes to, by its code (Decision 3); never the plugin's text. */
-function jobFailure(e: { readonly code: string; readonly details?: unknown }): HookFailure {
+export function jobFailure(e: { readonly code: string; readonly details?: unknown }): HookFailure {
   const reason = (e.details as { reason?: unknown } | null | undefined)?.reason;
   const detail = typeof reason === "string" && /^[A-Za-z][A-Za-z0-9]{0,63}$/.test(reason) ? `${e.code} ${reason}` : e.code;
   switch (e.code) {
@@ -94,6 +102,11 @@ function jobFailure(e: { readonly code: string; readonly details?: unknown }): H
       return failure("timeout", detail);
     case "PLUGIN_CRASHED":
       return failure("exit", detail);
+    // The plugin entered a crash loop or was revoked while the job waited: as an inactive plugin's handler.
+    case "PLUGIN_CRASH_LOOP":
+      return { ...failure("unavailable", detail), closed: "crashLoop" };
+    case "PLUGIN_REVOKED":
+      return { ...failure("unavailable", detail), closed: "revoked" };
     case "PLUGIN_PROTOCOL":
     case "PLUGIN_COMMAND_FAILED":
       return failure("invalid", detail, true);
@@ -113,9 +126,24 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
   /** Each installed version's hooks (`<id>@<version>` and its folder), read once. */
   const manifests = new Map<string, readonly HookContribution[]>();
 
-  const enabled = () => d.tables.installed().filter((r) => r.kind === "code" && r.enabled && r.state === "active");
+  /** Enabled code plugins, active or not (an inactive one's blocking handlers stand: `hooks/plugin-closed.ts`). */
+  const enabled = () => d.tables.installed().filter((r) => r.kind === "code" && r.enabled);
+  const closedState = (state: InstalledFull["state"]): HookFailure["closed"] => (state === "crashLoop" || state === "revoked" ? state : undefined);
+  /**
+   * The handlers of `row` that apply now: all of an active plugin's; only the blocking ones of an
+   * enabled plugin that is not; and, for a manifest that cannot be read now, one synthetic
+   * `UNREADABLE` handler on every blocking event (Decision 8's `<layer>.unreadable` for a plugin).
+   */
+  const applying = (row: InstalledFull, hooks: readonly HookContribution[] | undefined): readonly HookContribution[] => {
+    if (hooks === undefined) return BLOCKING.map((event) => ({ event, handler: UNREADABLE }));
+    if (row.state === "active") return hooks;
+    return closedState(row.state) === undefined ? [] : hooks.filter((c) => HOOK_CLASSES[c.event as HookEvent] === "blockingBefore");
+  };
+  /** Versions (`<id>@<version>`) whose manifest could not be read at its last read. */
+  const failed = new Set<string>();
 
-  const hooksOf = (row: InstalledFull): readonly HookContribution[] => {
+  /** A version's hooks; `undefined` while its manifest cannot be read (read again at each digest). */
+  const hooksOf = (row: InstalledFull): readonly HookContribution[] | undefined => {
     const key = `${row.id}@${row.version}\0${row.dir}`;
     const kept = manifests.get(key);
     if (kept !== undefined) return kept;
@@ -123,18 +151,25 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
     try {
       hooks = hooksOfManifest(JSON.parse(readFileSync(join(storeDirOf(d.serverData, row), MANIFEST_FILE), "utf8")));
     } catch {
-      // Unreadable now: no hooks, read again at the next resolution.
-      return [];
+      failed.add(`${row.id}@${row.version}`);
+      return undefined;
     }
+    failed.delete(`${row.id}@${row.version}`);
     manifests.set(key, hooks);
     return hooks;
+  };
+  /** `:unreadable` while `r`'s manifest still cannot be read (tried again here, so a recovery re-resolves). */
+  const readability = (r: { readonly id: string; readonly version: string }): string => {
+    if (!failed.has(`${r.id}@${r.version}`)) return "";
+    const full = d.tables.installedFull(r.id);
+    return full === undefined || hooksOf(full) === undefined ? ":unreadable" : "";
   };
 
   const rowsOf = (): Array<{ readonly row: InstalledFull; readonly hooks: readonly HookContribution[] }> =>
     enabled()
       .map((r) => d.tables.installedFull(r.id))
-      .filter((r): r is InstalledFull => r !== undefined && r.kind === "code" && r.enabled === true && r.state === "active")
-      .map((row) => ({ row, hooks: hooksOf(row) }));
+      .filter((r): r is InstalledFull => r !== undefined && r.kind === "code" && r.enabled === true)
+      .map((row) => ({ row, hooks: applying(row, hooksOf(row)) }));
 
   /** Whether `at`'s event reaches `row`'s handlers under `rights` (see the module docs). */
   const receives = (row: InstalledFull, at: HookAt, rights: JobRights): string | undefined => {
@@ -185,26 +220,31 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
     },
     digest: () =>
       enabled()
-        .map((r) => `${r.id}@${r.version}:${r.source}`)
+        .map((r) => `${r.id}@${r.version}:${r.source}:${r.state}${readability(r)}`)
         .join("\n"),
     rows: (): PluginHookRow[] => rowsOf().flatMap(({ row, hooks }) => hooks.map((c) => ({ plugin: row.id, event: c.event as HookEvent, handler: c.handler, timeoutS: timeoutOfEntry(c) }))),
     timeoutOf: (plugin, event, handler) => {
       const at = plugin.lastIndexOf("@");
       const row = at <= 0 ? undefined : d.tables.installedFull(plugin.slice(0, at));
-      const c = row === undefined || `${row.id}@${row.version}` !== plugin ? undefined : hooksOf(row).find((x) => x.event === event && x.handler === handler);
+      const c = row === undefined || `${row.id}@${row.version}` !== plugin ? undefined : hooksOf(row)?.find((x) => x.event === event && x.handler === handler);
       return c === undefined ? MAX_HOOK_TIMEOUT_S : timeoutOfEntry(c);
     },
     run: async (h, req, at, signal) => {
       const id = h.plugin;
       const row = id === undefined ? undefined : d.tables.installedFull(id);
-      if (row === undefined || row.kind !== "code" || row.enabled !== true || row.state !== "active") return notReceived("the plugin is not enabled");
-      const entry = hooksOf(row).find((c) => c.event === h.event && c.handler === h.id);
+      if (row === undefined || row.kind !== "code" || row.enabled !== true) return notReceived("the plugin is not enabled");
+      const hooks = hooksOf(row);
+      const closed = hooks === undefined ? "unreadable" : closedState(row.state);
+      if (row.state !== "active" && closed === undefined) return notReceived("the plugin is not enabled");
+      const entry = applying(row, hooks).find((c) => c.event === h.event && c.handler === h.id);
       if (entry === undefined) return notReceived("the plugin does not declare this handler");
       const grants = d.tables.grants(row.id).map((g) => JSON.parse(g) as Permission);
       if (!grants.some((g) => g.perm === "hooks:observe" && g.hooks.includes(h.event))) return notReceived("hooks:observe for the event is not granted");
       const rights = d.rightsOf(at.principal, grants, at.principal.kind === "agent" ? at.session?.rootBranch : undefined);
       const refused = receives(row, at, rights);
       if (refused !== undefined) return notReceived(refused);
+      // Not active: a handler that would receive the event blocks instead of running (fails closed).
+      if (closed !== undefined) return { ...failure("unavailable", `the plugin is ${closed}`), closed };
       if (engine === undefined) return failure("unavailable", "the job engine is not running");
       return runJob(engine, h, row, timeoutOfEntry(entry), req, at, rights, signal);
     },

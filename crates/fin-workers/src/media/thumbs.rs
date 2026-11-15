@@ -262,8 +262,7 @@ impl Maker<'_> {
                 .record(RenderPhase::Decode, decoder, micros_since(started));
         }
         self.decode_hw.get_or_insert(f.hw);
-        let colour = scale::colour_of(f, &self.src.ingest);
-        if let Some(t) = scale::tone_mapped(&colour, &self.src.ingest) {
+        if let Some(t) = scale::tone_mapped(f, &self.src.ingest) {
             self.src.tone_mapped = Some(t);
         }
         let g = look::gpu(warm).map_err(|e| CoreError {

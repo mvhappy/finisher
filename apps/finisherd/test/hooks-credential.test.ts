@@ -147,8 +147,9 @@ describe("the credential's rights (Decision 11)", () => {
     expect(cred).toMatchObject({ kind: "agent", label: "hook user:reader", projects: [r.projectId], branches: ["main"], idleExpiryS: HOOK_CREDENTIAL_IDLE_S, createdBy: HOOK_CREDENTIAL_MAKER, status: "live" });
     expect(cred!.absoluteExpiryAt).toBe(cred!.createdAt + HOOK_CREDENTIAL_ABSOLUTE_S * 1000);
     expect([...cred!.scopes].sort()).toEqual(["agent.read", "diagnostics.read", "diagnostics.record", "jobs.read", "library.read", "project.read", "server.read"]);
-    // Its file is private, in server data.
-    expect(s.env.FIN_CREDENTIAL).toMatch(new RegExp(`^${realpathSync(r.serverData).replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}[\\\\/]hooks[\\\\/]creds[\\\\/][0-9a-f]+\\.json$`));
+    // Its file is private, in server data; the hook's context names no host path, so its path reaches the session as `<path>`.
+    expect(s.env.FIN_CREDENTIAL).toBe("<path>");
+    expect(readdirSync(join(realpathSync(r.serverData), "hooks", "creds")).filter((f) => /^[0-9a-f]+\.json$/.test(f)).length).toBeGreaterThan(0);
   });
 
   test("fin_hook_cannot_write: a write is SCOPE_DENIED", { timeout: 60_000 }, async () => {
