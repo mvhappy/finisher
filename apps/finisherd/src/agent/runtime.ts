@@ -27,7 +27,7 @@ import { Cause, Effect, Exit, Option, type Stream } from "effect";
 import type { CallMeta } from "../diagnostics.ts";
 import { finError, toFinError } from "../errors.ts";
 import { DEFAULT_BUDGET } from "./budget.ts";
-import { approvalRefusal, cardRefusal } from "./budget-card.ts";
+import { cardRefusal, raiseWithRoom } from "./budget-card.ts";
 import { childCarve } from "./carve.ts";
 import { interruptReason, resumeDenied, resumePrompt } from "./child-resume.ts";
 import { CommandOrder, HookContexts, type HookContextItem, type Prompted } from "./hook-context.ts";
@@ -535,10 +535,7 @@ export class Runtime extends RuntimeEngine {
             throw e;
           }
           if (b !== undefined) {
-            b.raiseAll({ tokens: add.tokens, money: add.moneyMicros, wallMs: add.wallMs });
-            // Still no room (owner answer 2026-11-15): refused, the raise and the answer rolled back.
-            const refused = approvalRefusal(found, b, add, this.clock.now());
-            if (refused !== null) throw refused;
+            raiseWithRoom(found, b, add, this.clock.now());
             this.store.consumeApproval(approvalId);
           }
           return { answered };

@@ -169,3 +169,14 @@ export function approvalRefusal(card: Approval, b: Budget, add: Amounts, now: nu
     fix,
   );
 }
+
+/**
+ * `Runtime.approve`'s raise of an allowed budget `card` (in the answer's transaction): `add`
+ * raised, then refused with `approvalRefusal`'s error while the budget still has no room, which
+ * rolls the raise and the answer back (owner answer 2026-11-15).
+ */
+export function raiseWithRoom(card: Approval, b: Budget, add: Amounts, now: number): void {
+  b.raiseAll({ tokens: add.tokens, money: add.moneyMicros, wallMs: add.wallMs });
+  const refused = approvalRefusal(card, b, add, now);
+  if (refused !== null) throw refused;
+}
