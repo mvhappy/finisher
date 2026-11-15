@@ -1212,6 +1212,11 @@ export type PlanValue =
 export type ShapeKind = "fadeIn" | "fadeOut" | "crossIn" | "crossOut";
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "VideoCodec".
+ */
+export type VideoCodec = ("av1" | "h264" | "hevc" | "vp9" | "vp8" | "proRes") | "other";
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "BranchState".
  */
 export type BranchState = "active" | "archived" | "merged";
@@ -1312,11 +1317,6 @@ export type Chroma = "mono" | "yuv420" | "yuv422" | "yuv444";
  * via the `definition` "ChromaSiting".
  */
 export type ChromaSiting = "unknown" | "left" | "center" | "topLeft";
-/**
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "VideoCodec".
- */
-export type VideoCodec = ("av1" | "h264" | "hevc" | "vp9" | "vp8" | "proRes") | "other";
 /**
  * A codec profile a capability row is about (absent: the codec as a whole).
  *
@@ -5346,6 +5346,31 @@ export interface AudioTrackInfo {
    */
   priming: number;
   sampleRate: number;
+}
+/**
+ * The backends a media job must not open (6B-1 Task 8 review round 2): what the capability
+ * report the host planned with left out (its `dropped` decoders and `excluded` encoders). The
+ * kinds' `prepare` hands it to the worker as `start.job.extra.avoid`; the worker opens
+ * decoders and encoders from the rest without probing again (a cold worker's probe costs about
+ * 0.5 s and, under load, could answer otherwise). Absent or empty: the worker's full set (no
+ * report yet).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "BackendAvoid".
+ */
+export interface BackendAvoid {
+  decoders?: BackendRef[];
+  encoders?: BackendRef[];
+}
+/**
+ * A backend, by its `fin_media::backend` name, for one codec.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "BackendRef".
+ */
+export interface BackendRef {
+  backend: string;
+  codec: VideoCodec;
 }
 /**
  * The answer of [`Store::create_branch`](crate::Store::create_branch): the new branch and

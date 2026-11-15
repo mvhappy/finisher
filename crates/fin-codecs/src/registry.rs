@@ -12,7 +12,7 @@ use fin_container::CodecConfig;
 use fin_core::CoreError;
 use fin_media::VideoCodec;
 use fin_media::backend::{BackendEntry, VendorClass, backend, encoder_allowed};
-use fin_media::jobs::Profile;
+use fin_media::jobs::{BackendAvoid, Profile};
 use serde_json::json;
 
 use crate::config::{AdapterBinding, DecoderConfig, EncoderConfig, StreamDesc};
@@ -74,6 +74,8 @@ pub struct ProbeResult {
     encoders: Vec<Arc<dyn EncoderBackend>>,
     /// The decoder class tried first ([`ProbeResult::preferring`]).
     prefer: Option<VendorClass>,
+    /// The decoders and encoders never opened ([`ProbeResult::avoiding`]).
+    avoid: BackendAvoid,
 }
 
 impl std::fmt::Debug for ProbeResult {
@@ -111,6 +113,7 @@ impl ProbeResult {
             decoders,
             encoders,
             prefer: None,
+            avoid: BackendAvoid::default(),
         }
     }
 
@@ -125,6 +128,20 @@ impl ProbeResult {
     pub fn preferring(&self, class: VendorClass) -> ProbeResult {
         ProbeResult {
             prefer: Some(class),
+            ..self.clone()
+        }
+    }
+
+    /// These backends without the decoders and encoders `avoid` names for a codec: what the
+    /// capability report the host planned with left out (`fin_media::jobs::BackendAvoid`: its
+    /// dropped decoders and excluded encoders; plan 6B-1 Task 8 review round 2). Every media
+    /// job opens from this, so a backend the probe found failing or hung is never opened for a
+    /// job the host planned without it, whichever path decodes (an original, a proxy) or
+    /// encodes. Unlike [`Self::preferring`] it removes rather than reorders: an avoided backend
+    /// is no candidate at all. It replaces any earlier avoid set.
+    pub fn avoiding(&self, avoid: &BackendAvoid) -> ProbeResult {
+        ProbeResult {
+            avoid: avoid.clone(),
             ..self.clone()
         }
     }
@@ -154,9 +171,10 @@ impl ProbeResult {
     }
 
     /// The decoders that decode `s` (on `adapter`, when one is named and the decoder is bound
-    /// to a GPU), in the order they are tried: the [`Self::preferring`] class first, when there
-    /// is one; then hardware first (the compositor's adapter's hardware MFT before Microsoft's
-    /// software decoder, arch §27.3), then by class (OS, GPU, software, plugin), then as probed.
+    /// to a GPU) and are not avoided ([`Self::avoiding`]), in the order they are tried: the
+    /// [`Self::preferring`] class first, when there is one; then hardware first (the
+    /// compositor's adapter's hardware MFT before Microsoft's software decoder, arch §27.3),
+    /// then by class (OS, GPU, software, plugin), then as probed.
     pub fn decoder_candidates(
         &self,
         s: &StreamDesc,
@@ -164,6 +182,7 @@ impl ProbeResult {
     ) -> Vec<Arc<dyn DecoderBackend>> {
         let mut v: Vec<_> = (self.decoders.iter())
             .filter(|d| d.decodes(s) && on(d.adapter(), adapter))
+            .filter(|d| !self.avoid.decoder(d.entry().name, s.codec))
             .cloned()
             .collect();
         let other = |d: &Arc<dyn DecoderBackend>| self.prefer.is_some_and(|c| c != d.entry().class);
@@ -171,9 +190,9 @@ impl ProbeResult {
         v
     }
 
-    /// The encoders that encode `codec` at `profile`, in the order they are tried: hardware
-    /// first (a proxy takes the fastest; spec §7.1), then by class, then as probed. The policy
-    /// is applied by [`open_encoder`], not here.
+    /// The encoders that encode `codec` at `profile` and are not avoided ([`Self::avoiding`]),
+    /// in the order they are tried: hardware first (a proxy takes the fastest; spec §7.1), then
+    /// by class, then as probed. The policy is applied by [`open_encoder`], not here.
     pub fn encoder_candidates(
         &self,
         codec: VideoCodec,
@@ -183,6 +202,7 @@ impl ProbeResult {
         let mut v: Vec<_> = (self.encoders.iter())
             .filter(|e| e.entry().encode.contains(&codec) && e.encodes(codec, profile))
             .filter(|e| on(e.adapter(), adapter))
+            .filter(|e| !self.avoid.encoder(e.entry().name, codec))
             .cloned()
             .collect();
         v.sort_by_key(|e| (!e.hw(), rank(e.entry().class)));

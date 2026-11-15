@@ -2,7 +2,8 @@
 // The worker is `fin-workers media` (Task 11). Around it:
 // - `prepare` makes the job's `in/`, then asks the project's engine to write `snapshot.json`,
 //   `manifest.json` and `params.json` there (`Engine.prepareMediaJob`), and passes the plan
-//   hashes it computed to the worker as `extra.planSamples`;
+//   hashes it computed to the worker as `extra.planSamples`, and the backends the capability
+//   report left out as `extra.avoid` (`media/avoid.ts`);
 // - `onSucceeded` puts each `out/<outName>-<i>.png` in its final place with `commitJobOutput`
 //   (`fin-shm::commit_output_copy`) one file at a time, before 5C deletes the job directory.
 //   The worker is warm: it has answered and is idle, but it is alive and may hold the file
@@ -24,6 +25,7 @@ import type { ProjectRegistryShape } from "../../projects.ts";
 import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
 import { type KindRegistry, type KindSpec, type MemoryRule, projectOfJob } from "../kinds.ts";
+import { avoidExtra } from "../../media/avoid.ts";
 import { type ShaderCache, mediaShaderCacheKind } from "../../media/shader-cache.ts";
 import { mediaCapabilitiesKind } from "./media.capabilities.ts";
 import { mediaJournal } from "./media.journal.ts";
@@ -335,7 +337,9 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
         const cache = p.originals === true ? undefined : deps.proxy?.cache();
         const proxyFiles = cache === undefined ? [] : yield* Effect.tryPromise({ try: () => cache.attachProxies(join(dirs.job, "in"), `job:${ctx.job.id}`, [projectId]), catch: toFinError });
         const reads = yield* Effect.promise(() => canonicalReads([...(done.sources ?? []), ...proxyFiles, join(deps.serverData, "fonts")]));
-        return { extra: { planSamples: done.planSamples, rev: done.rev, reads } };
+        // What the capability report left out, which the worker must not open (6B-1 Task 8
+        // review round 2): for originals and proxies alike.
+        return { extra: { planSamples: done.planSamples, rev: done.rev, reads, ...avoidExtra(deps.proxy?.report()) } };
       }),
     // The sources and the font cache, granted to the worker per file (plan 7C Task 7).
     reads: readsOf,
@@ -423,9 +427,10 @@ export function registerMediaKinds(registry: KindRegistry, deps: MediaKindDeps):
   registry.registerKind(mediaCapabilitiesKind());
   if (deps.shaderCache !== undefined) registry.registerKind(mediaShaderCacheKind(deps.shaderCache, deps.jobsRoot ?? join(deps.serverData, "jobs")));
   const { onBranch } = deps.projects;
-  if (onBranch !== undefined) registry.registerKind(mediaProbeDeepKind({ ...deps, projects: { onBranch } }));
+  const report = deps.proxy === undefined ? {} : { report: deps.proxy.report };
+  if (onBranch !== undefined) registry.registerKind(mediaProbeDeepKind({ ...deps, ...report, projects: { onBranch } }));
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaProxyKind({ ...deps, ...deps.proxy, projects: { onBranch } }));
-  if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaThumbsKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));
+  if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaThumbsKind({ ...deps, ...report, cache: deps.proxy.cache, projects: { onBranch } }));
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaPcmKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaWaveformKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaListenKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));

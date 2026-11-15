@@ -16,6 +16,9 @@
 //   and a poisoned item fails the job `POISON_ITEM`, which `rememberPoison` keeps); otherwise the
 //   entry `out/<key>/` is committed by `MediaCache.commit` (rename, then insert) for the project
 //   that asked. Other projects with the same content reach it through `serve` on their lookup.
+// - `prepare` hands the worker what the capability report left out (`extra.avoid`,
+//   `media/avoid.ts`): it decodes and encodes with neither a dropped decoder nor an excluded
+//   encoder (the host refuses a codec with no encoder left, `encodeRefusal`).
 import { lstat, realpath } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import type { FinError } from "@finisher/contracts";
@@ -23,6 +26,7 @@ import type { ProxyParams } from "@finisher/core-types";
 import type { MediaCache } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError, toFinError } from "../../errors.ts";
+import { avoidExtra } from "../../media/avoid.ts";
 import { mediaBatchMemory } from "../../media/memory.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
 import { currentSandboxStatus } from "../../sandbox/status.ts";
@@ -129,8 +133,10 @@ export function withGuidance(e: FinError, report: unknown, codec: string): FinEr
 /**
  * An asked-for proxy codec the report has no encoder for (v2 `encoders[]`: those that passed
  * their test clip, and the software ones): `CODEC_UNAVAILABLE {codec, direction: encode}` with
- * the codec rows' guidance, before any job, so the worker is never asked to open an encoder the
- * probe left out (6B-1 Task 8 review S1). `undefined` when it has one, or for a v1 answer.
+ * the codec rows' guidance, before any job (6B-1 Task 8 review S1). `undefined` when it has
+ * one, or for a v1 answer. An encoder the probe left out beside another of the codec that
+ * passed is not refused here: the job's `extra.avoid` keeps the worker from opening it
+ * (`media/avoid.ts`).
  */
 export function encodeRefusal(report: unknown, codec: string): FinError | undefined {
   if (!isObj(report) || !Array.isArray(report.encoders)) return undefined;
@@ -293,7 +299,7 @@ export function mediaProxyKind(deps: ProxyKindDeps): KindSpec<ProxyParams, unkno
         if (p.file != null) {
           if (unnameable(p.file.rel) && (deps.workerConfined ?? workerConfined)()) return yield* Effect.fail(unnameableError());
           const reads = yield* Effect.promise(() => libraryFileReads(p.file!));
-          return { extra: { reads } };
+          return { extra: { reads, ...avoidExtra(deps.report()) } };
         }
         if (p.projectId == null) return yield* Effect.fail(invalid("projectId", "required for an asset"));
         if (p.asset == null) return yield* Effect.fail(invalid("asset", "required"));
@@ -306,7 +312,7 @@ export function mediaProxyKind(deps: ProxyKindDeps): KindSpec<ProxyParams, unkno
           return yield* Effect.fail(finError("ASSET_CHANGED", `asset ${p.asset} changed since the proxy was asked for`, { asset: p.asset, reason: "fingerprint" }, "ask for the proxy again"));
         }
         const reads = yield* Effect.promise(() => canonical(done.sources));
-        return { extra: { rev: done.rev, reads } };
+        return { extra: { rev: done.rev, reads, ...avoidExtra(deps.report()) } };
       }),
     reads: readsOf,
     onSucceeded: (ctx) =>

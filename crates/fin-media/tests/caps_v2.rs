@@ -2,9 +2,9 @@
 
 use fin_media::backend::VendorClass;
 use fin_media::jobs::{
-    AdapterId, AudioCodecCaps, Batch, CapBackend, CapLevel, CodecCaps, Direction, DroppedDecoder,
-    EncoderCaps, ExcludedEncoder, ExclusionReason, Guidance, GuidanceCode, MediaCapabilities,
-    Profile, WorkerInfo, WorkerSandbox,
+    AdapterId, AudioCodecCaps, BackendAvoid, BackendRef, Batch, CapBackend, CapLevel, CodecCaps,
+    Direction, DroppedDecoder, EncoderCaps, ExcludedEncoder, ExclusionReason, Guidance,
+    GuidanceCode, MediaCapabilities, Profile, WorkerInfo, WorkerSandbox,
 };
 use fin_media::{AudioCodec, VideoCodec};
 use serde_json::json;
@@ -211,4 +211,31 @@ fn profiles_from_stream_numbers() {
         Some(Profile::ProRes422)
     );
     assert_eq!(of(VideoCodec::H264, b"avc1", None, 8, Yuv420), None);
+}
+
+#[test]
+fn the_avoid_set_is_the_dropped_decoders_and_the_excluded_encoders() {
+    let a = report().avoid();
+    let r = |backend: &str, codec| BackendRef {
+        backend: backend.into(),
+        codec,
+    };
+    assert_eq!(a.decoders, [r("videotoolbox", VideoCodec::Av1)]);
+    assert_eq!(a.encoders, [r("mf-hw", VideoCodec::H264)]);
+    assert!(a.decoder("videotoolbox", VideoCodec::Av1));
+    assert!(!a.decoder("videotoolbox", VideoCodec::H264));
+    assert!(a.encoder("mf-hw", VideoCodec::H264));
+    assert!(!a.encoder("videotoolbox", VideoCodec::H264));
+    // The wire form `extra.avoid` carries; empty lists are left out, unknown fields refused.
+    assert_eq!(
+        serde_json::to_value(&a).unwrap(),
+        json!({"decoders": [{"backend": "videotoolbox", "codec": "av1"}],
+               "encoders": [{"backend": "mf-hw", "codec": "h264"}]})
+    );
+    assert_eq!(
+        serde_json::to_value(BackendAvoid::default()).unwrap(),
+        json!({})
+    );
+    assert!(BackendAvoid::default().is_empty());
+    assert!(serde_json::from_value::<BackendAvoid>(json!({"decoder": []})).is_err());
 }

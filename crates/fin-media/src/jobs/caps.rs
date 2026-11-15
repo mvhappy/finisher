@@ -335,4 +335,60 @@ impl MediaCapabilities {
     pub fn rows(&self, codec: VideoCodec) -> impl Iterator<Item = &CodecCaps> {
         self.codecs.iter().filter(move |c| c.codec == codec)
     }
+
+    /// The backends a job planned from this answer must not open: the dropped decoders and the
+    /// excluded encoders (`finisherd` builds the same from the wire form: `avoidOf`).
+    pub fn avoid(&self) -> BackendAvoid {
+        let to = |backend: &str, codec| BackendRef {
+            backend: backend.to_string(),
+            codec,
+        };
+        BackendAvoid {
+            decoders: (self.dropped.iter())
+                .map(|d| to(&d.backend, d.codec))
+                .collect(),
+            encoders: (self.excluded.iter())
+                .map(|x| to(&x.backend, x.codec))
+                .collect(),
+        }
+    }
+}
+
+/// A backend, by its `fin_media::backend` name, for one codec.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BackendRef {
+    pub backend: String,
+    pub codec: VideoCodec,
+}
+
+/// The backends a media job must not open (6B-1 Task 8 review round 2): what the capability
+/// report the host planned with left out (its `dropped` decoders and `excluded` encoders). The
+/// kinds' `prepare` hands it to the worker as `start.job.extra.avoid`; the worker opens
+/// decoders and encoders from the rest without probing again (a cold worker's probe costs about
+/// 0.5 s and, under load, could answer otherwise). Absent or empty: the worker's full set (no
+/// report yet).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BackendAvoid {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decoders: Vec<BackendRef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub encoders: Vec<BackendRef>,
+}
+
+impl BackendAvoid {
+    pub fn is_empty(&self) -> bool {
+        self.decoders.is_empty() && self.encoders.is_empty()
+    }
+
+    /// Whether the decoder `backend` is left out for `codec`.
+    pub fn decoder(&self, backend: &str, codec: VideoCodec) -> bool {
+        (self.decoders.iter()).any(|r| r.backend == backend && r.codec == codec)
+    }
+
+    /// Whether the encoder `backend` is left out for `codec`.
+    pub fn encoder(&self, backend: &str, codec: VideoCodec) -> bool {
+        (self.encoders.iter()).any(|r| r.backend == backend && r.codec == codec)
+    }
 }

@@ -131,7 +131,7 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
             .effective_size(Size::new(plan.resolution.width, plan.resolution.height))
             .map_err(job_error)?;
         let mut pics = Pictures::new(
-            Sources::new(&manifest, &mut warm.sources, &warm.probe),
+            Sources::new(&manifest, &mut warm.sources, &warm.backends),
             &warm.fonts,
             &mut warm.pictures,
             size,
@@ -210,7 +210,8 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
         );
         frames.push(frame);
     }
-    let hw = first_decode.is_some_and(|(codec, _)| diag::decodes_in_hardware(&warm.probe, codec));
+    let hw =
+        first_decode.is_some_and(|(codec, _)| diag::decodes_in_hardware(&warm.backends, codec));
     if diagnostics {
         stats.media = Some(diag::job_media(&JobFacts {
             frames: &frames,

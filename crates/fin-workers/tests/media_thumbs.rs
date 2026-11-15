@@ -813,3 +813,41 @@ fn hdr_source_is_tone_mapped() {
     assert_eq!(items(&run).len(), 1, "{:?}", run.end);
     assert_eq!(meta(&job, &p.key).tone_mapped, Some(hdr_mapping()));
 }
+
+#[test]
+fn a_proxy_is_not_decoded_with_an_avoided_decoder() {
+    if !gpu_or_skip("a_proxy_is_not_decoded_with_an_avoided_decoder") {
+        return;
+    }
+    // The proxy (AV1) is made by an ordinary worker; the thumbnails' worker has a
+    // VideoToolbox-named AV1 decoder first that fails every packet (`FIN_TEST_FAKE_DECODER`),
+    // which the report would have dropped (review round 2, 3).
+    let c = clip(&spec(12, Size::new(640, 360)));
+    let (proxy_job, key) = made_proxy(&c);
+    let filed = file_proxy(&proxy_job, &key);
+    let p = params(FP, times_mode(vec![r(0, 1)], 256));
+    let run = |extra: Option<Value>| {
+        let mut env = worker_env();
+        env.push(("FIN_TEST_FAKE_DECODER", "videotoolbox:av1".into()));
+        let mut w: Proc = spawn_with(&["media"], &env);
+        w.hello();
+        // The original is not on this machine: only the proxy can answer.
+        let job = job_with(FP, None, Some(&filed));
+        let mut start = job.start(
+            "media.thumbs",
+            serde_json::to_value(&p).unwrap(),
+            &["in/manifest.json", "out/"],
+        );
+        start.job.extra = extra;
+        w.send(&HostMsg::Start(start));
+        w.drive(no_calls)
+    };
+    // Without the avoid set the fake opens the proxy and the item fails.
+    let plain = run(None);
+    assert!(!failed(&plain).is_empty(), "{:?}", plain.events);
+    let avoid = json!({ "avoid": { "decoders": [{ "backend": "videotoolbox", "codec": "av1" }] } });
+    let told = run(Some(avoid));
+    assert!(failed(&told).is_empty(), "{:?}", told.events);
+    let r = result(&told);
+    assert_eq!((r.source.as_str(), r.made), ("proxy", 1), "{:?}", told.end);
+}

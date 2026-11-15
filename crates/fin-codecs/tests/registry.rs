@@ -439,3 +439,60 @@ fn b_frames_only_for_test_fixtures() {
     c.gop.b_frames = true;
     assert!(open_encoder(&c, &p).is_ok());
 }
+
+#[test]
+fn avoided_backends_are_never_candidates() {
+    use fin_media::jobs::{BackendAvoid, BackendRef};
+    // The report dropped VideoToolbox's AV1 decoder and left `mf-ms`'s H.264 encoder out: a job
+    // handed that avoid set opens the rest only, whatever class it prefers (review round 2, 3).
+    let vt = FakeDecoderBackend::new("videotoolbox", true, &[Av1, H264]).arc();
+    let caps = probe(
+        vec![vt, Arc::new(fin_codecs::av1::Dav1dBackend)],
+        vec![
+            FakeEncoderBackend::new("mf-hw", true, &[H264]).arc(),
+            FakeEncoderBackend::new("mf-ms", true, &[H264]).arc(),
+        ],
+    );
+    let r = |backend: &str, codec| BackendRef {
+        backend: backend.into(),
+        codec,
+    };
+    let avoid = BackendAvoid {
+        decoders: vec![r("videotoolbox", Av1)],
+        encoders: vec![r("mf-ms", H264)],
+    };
+    let s = |codec| StreamDesc {
+        codec,
+        profile: None,
+        bit_depth: 8,
+        chroma: Chroma::Yuv420,
+    };
+    let decoders = |p: &ProbeResult, codec| -> Vec<&'static str> {
+        (p.decoder_candidates(&s(codec), None).iter())
+            .map(|d| d.entry().name)
+            .collect()
+    };
+    let encoders = |p: &ProbeResult| -> Vec<&'static str> {
+        (p.encoder_candidates(H264, None, None).iter())
+            .map(|e| e.entry().name)
+            .collect()
+    };
+    assert_eq!(decoders(&caps, Av1), ["videotoolbox", "dav1d"]);
+    let avoiding = caps.avoiding(&avoid);
+    assert_eq!(decoders(&avoiding, Av1), ["dav1d"]);
+    // Another codec of the same decoder is not avoided.
+    assert_eq!(decoders(&avoiding, H264), ["videotoolbox"]);
+    let preferring = avoiding.preferring(fin_media::backend::VendorClass::Os);
+    assert_eq!(decoders(&preferring, Av1), ["dav1d"]);
+    assert_eq!(encoders(&caps), ["mf-ms", "mf-hw"]);
+    assert_eq!(encoders(&avoiding), ["mf-hw"]);
+    // `open_encoder` takes its candidates from the same list.
+    let session = open_encoder(&cfg(H264, EncodePurpose::Proxy), &avoiding).unwrap();
+    assert_eq!(session.entry().name, "mf-hw");
+    // Every decoder of a codec avoided: nothing decodes it (`CODEC_UNAVAILABLE`).
+    let none = avoiding.avoiding(&BackendAvoid {
+        decoders: vec![r("videotoolbox", Av1), r("dav1d", Av1)],
+        encoders: vec![],
+    });
+    assert!(decoders(&none, Av1).is_empty());
+}

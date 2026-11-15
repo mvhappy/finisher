@@ -239,7 +239,7 @@ fn make(
     let mut reader = FrameReader::open_with_limit(
         file,
         &Limits::default(),
-        &warm.probe.preferring(p.decoder_class),
+        &warm.backends.preferring(p.decoder_class),
         DecodeThreads::default(),
         WORKER_MAX_PIXELS,
     )?;
@@ -340,7 +340,7 @@ fn make(
     fin_shm::create_output_dir(&out)
         .map_err(|e| inputs::relative_refusal(&dir, e))
         .map_err(Fail::Job)?;
-    let caps = warm.probe.clone();
+    let caps = warm.backends.clone();
     let mut tone_mapped = None;
     let diagnostics = ctx.diagnostics();
     let mut decode_hw = None;

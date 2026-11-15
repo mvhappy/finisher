@@ -5,8 +5,9 @@
 //! - **Backends** (plan 6B-1 Task 8): every kind opens its decoders and encoders from
 //!   `fin_codecs::probe::backends()` (VideoToolbox before dav1d and SVT-AV1 on macOS; the
 //!   software pair on Linux and, until its Media Foundation probe lands, Windows), the set the
-//!   capability report is made of, so a key the host plans from the report names the decoder
-//!   class the worker opens.
+//!   capability report is made of, less the backends that report left out (`extra.avoid`,
+//!   `backends.rs`), so a key the host plans from the report names the decoder class the
+//!   worker opens and no job opens a decoder or encoder the probe dropped.
 //!
 //! - **Inputs** come from the job directory only (`start.files`, opened with `fin-shm`'s
 //!   no-follow [`checked_open`](fin_shm::checked_open) below the [`JobDir`](fin_shm::JobDir)),
@@ -39,9 +40,11 @@ use fin_codecs::probe::Report;
 use fin_compositor::{Compositor, Gpu};
 use fin_jobs::worker::{Family, JobCtx};
 use fin_jobs::{JobError, KindVersion, Retry, StartJob};
+use fin_media::jobs::BackendAvoid;
 use serde_json::Value;
 
 mod audio_src;
+mod backends;
 mod caps;
 mod captions_src;
 mod diag;
@@ -100,8 +103,13 @@ pub(crate) struct Warm {
     pub fonts: fonts::Fonts,
     /// The picture sources' own states (6D Decision 23: one per source module).
     pub pictures: pictures::States,
-    /// The backends this machine has (`fin_codecs::probe::backends`, 6B-1 Task 8).
+    /// The backends this machine has (`fin_codecs::probe::backends`, 6B-1 Task 8): what
+    /// `media.capabilities` probes.
     pub probe: ProbeResult,
+    /// What the job running opens from: [`Self::probe`] less its `extra.avoid` (`backends.rs`).
+    pub backends: ProbeResult,
+    /// The avoid set of the last job: a new one closes the open sources (opened from others).
+    pub avoid: BackendAvoid,
     /// The capability probe's report, once `media.capabilities` ran on this worker.
     pub report: Option<Report>,
     /// Jobs started on this worker.
@@ -112,6 +120,18 @@ pub(crate) struct Warm {
     pub replay: bool,
 }
 
+impl Warm {
+    /// The job's backends: [`Self::probe`] less `avoid`. A warm worker's sources opened under
+    /// another avoid set are closed (their decoder may be one this job must not use).
+    fn use_avoid(&mut self, avoid: BackendAvoid) {
+        if avoid != self.avoid {
+            self.sources.close_all();
+            self.avoid = avoid;
+        }
+        self.backends = self.probe.avoiding(&self.avoid);
+    }
+}
+
 /// The `media` family.
 pub struct MediaFamily {
     warm: bool,
@@ -120,6 +140,7 @@ pub struct MediaFamily {
 
 impl MediaFamily {
     pub fn new(warm: bool) -> Self {
+        let probe = backends::machine();
         Self {
             warm,
             state: Warm {
@@ -127,7 +148,9 @@ impl MediaFamily {
                 sources: open_cache::OpenCache::default(),
                 fonts: fonts::Fonts::new(),
                 pictures: pictures::States::default(),
-                probe: fin_codecs::probe::backends(),
+                backends: probe.clone(),
+                probe,
+                avoid: BackendAvoid::default(),
                 report: None,
                 jobs: 0,
                 render_stats: diag::RenderBook::default(),
@@ -161,6 +184,12 @@ impl Family for MediaFamily {
 
     fn run(&mut self, job: &StartJob, ctx: &mut JobCtx<'_>) -> Result<Value, JobError> {
         self.state.jobs += 1;
+        // `media.capabilities` probes the full set and opens no source: it leaves a warm look
+        // worker's sources (and their avoid set) as they are.
+        let avoid = backends::avoid_of(job)?;
+        if job.kind != "media.capabilities" {
+            self.state.use_avoid(avoid);
+        }
         let out = match (job.kind.as_str(), job.kind_version) {
             ("media.look", 1) => look::run(job, ctx, &mut self.state),
             ("media.capabilities", 2) => caps::run(job, ctx, &mut self.state),

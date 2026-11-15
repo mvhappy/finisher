@@ -1442,6 +1442,25 @@
       ],
       "type": "object"
     },
+    "BackendAvoid": {
+      "additionalProperties": false,
+      "description": "The backends a media job must not open (6B-1 Task 8 review round 2): what the capability\nreport the host planned with left out (its `dropped` decoders and `excluded` encoders). The\nkinds' `prepare` hands it to the worker as `start.job.extra.avoid`; the worker opens\ndecoders and encoders from the rest without probing again (a cold worker's probe costs about\n0.5 s and, under load, could answer otherwise). Absent or empty: the worker's full set (no\nreport yet).",
+      "properties": {
+        "decoders": {
+          "items": {
+            "$ref": "#/$defs/BackendRef"
+          },
+          "type": "array"
+        },
+        "encoders": {
+          "items": {
+            "$ref": "#/$defs/BackendRef"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "BackendClass": {
       "description": "Who provides a backend (spec §6.1): the export-encoder policy and the capability report key\non it.",
       "oneOf": [
@@ -1482,6 +1501,23 @@
         "class",
         "direction",
         "hw"
+      ],
+      "type": "object"
+    },
+    "BackendRef": {
+      "additionalProperties": false,
+      "description": "A backend, by its `fin_media::backend` name, for one codec.",
+      "properties": {
+        "backend": {
+          "type": "string"
+        },
+        "codec": {
+          "$ref": "#/$defs/VideoCodec"
+        }
+      },
+      "required": [
+        "backend",
+        "codec"
       ],
       "type": "object"
     },

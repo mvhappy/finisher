@@ -100,6 +100,8 @@ fn main() {
         g.subschema_for::<fin_media::jobs::LookResult>();
         g.subschema_for::<fin_media::jobs::CapabilitiesParams>();
         g.subschema_for::<fin_media::jobs::MediaCapabilities>();
+        // What a media job must not open (`start.job.extra.avoid`, 6B-1 Task 8 review round 2).
+        g.subschema_for::<fin_media::jobs::BackendAvoid>();
         g.subschema_for::<fin_media::jobs::ShaderCacheParams>();
         g.subschema_for::<fin_media::jobs::ShaderCacheResult>();
         g.subschema_for::<fin_media::jobs::JobSnapshot>();

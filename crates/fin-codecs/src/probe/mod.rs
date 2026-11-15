@@ -19,9 +19,11 @@
 //! - **Decoders:** a platform decoder (any class but `software`) of an 8-bit 4:2:0 row decodes
 //!   a one-frame fixture made in memory (the first frame of a hardware encoder's clip for
 //!   H.264; one SVT-AV1 frame for AV1) within [`clip::DECODE_DEADLINE`]; one that fails or
-//!   times out is dropped from every row of the codec and listed in `dropped`. A worker that
-//!   keys a job on a decoder class opens that class first (`ProbeResult::preferring`), so it
-//!   never opens a dropped decoder for a key the host planned without it.
+//!   times out is dropped from every row of the codec and listed in `dropped`. The host hands
+//!   every media job the report's dropped decoders and excluded encoders
+//!   (`fin_media::jobs::BackendAvoid`), and the worker opens from the rest
+//!   (`ProbeResult::avoiding`); a worker that keys a job on a decoder class also opens that
+//!   class first (`ProbeResult::preferring`).
 //!   Rows without a fixture (HEVC, whose only encoder is for test fixtures; 10-bit; VP9;
 //!   ProRes) ask the OS (`VTIsHardwareDecodeSupported`). Software decoders (dav1d) are ours
 //!   and listed as they are.
