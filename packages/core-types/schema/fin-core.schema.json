@@ -6279,6 +6279,10 @@
         "deviceType": {
           "type": "string"
         },
+        "driverId": {
+          "description": "The driver's identity: 16 hex digits of a digest of its name and full version text, so\na driver update shows (the GPU shader cache's key, sp6 §26.7 answer 8) without the text.\nAn answer from before it has none.",
+          "type": "string"
+        },
         "driverMajor": {
           "description": "The driver's major version, when its version text has a number (the text itself is\nnot kept).",
           "format": "uint32",
@@ -9792,6 +9796,10 @@
           "$ref": "#/$defs/WorkerSandbox",
           "default": "none",
           "description": "The OS confinement the worker applied to itself (spec §3.5.1, plan 6B-1 Task 18); an\nanswer from before it has none: `none`."
+        },
+        "shaderDigest": {
+          "description": "The compositor's pipeline set (`fin_compositor::shader_digest`: its WGSL and pipeline\ncode, 16 hex digits): part of the GPU shader cache's key (sp6 §26.7 answer 8). An answer\nfrom before it has none.",
+          "type": "string"
         },
         "version": {
           "description": "The `fin-workers` crate's version.",
@@ -18726,6 +18734,51 @@
       ],
       "type": "string"
     },
+    "ShaderCacheParams": {
+      "additionalProperties": false,
+      "description": "`media.shaderCache` v1 takes no params, by design: what it writes is native code every\nconfined media worker loads, so nothing a client says may shape it (it is only ever\nsubmitted by `finisherd`, as the `system` owner).",
+      "type": "object"
+    },
+    "ShaderCacheResult": {
+      "description": "What the warm-up drew on: the pipelines it built, the adapter (with its driver's identity)\nand the worker's build. `finisherd` keys the published cache on the adapter, the driver and\nthe build, and warms again only when one of them changes.",
+      "properties": {
+        "adapter": {
+          "$ref": "#/$defs/GpuAdapter"
+        },
+        "mesa": {
+          "description": "A Mesa driver: it keeps a Fossilize cache, so an empty `out/` is a failure to keep the\ncurrent cache over, not a driver without one.",
+          "type": "boolean"
+        },
+        "pipelines": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "renderVersion": {
+          "description": "[`RENDER_VERSION`](crate::RENDER_VERSION).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "shaderDigest": {
+          "description": "The compositor's pipeline set (`fin_compositor::shader_digest`), as `media.capabilities`\nreports it in `worker.shaderDigest`.",
+          "type": "string"
+        },
+        "workerVersion": {
+          "description": "The `fin-workers` crate's version.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "pipelines",
+        "adapter",
+        "mesa",
+        "workerVersion",
+        "renderVersion",
+        "shaderDigest"
+      ],
+      "type": "object"
+    },
     "Shape": {
       "description": "A fade or crossfade side over a segment: `p` is its progress at the segment's ends (0 → 1\nacross the whole fade). Its amplitude factor is `curve(p)` for `fadeIn`/`crossIn` and\n`curve(1 − p)` for `fadeOut`/`crossOut` (`linear`: `x`; `equalPower`: `sqrt(x)`-shaped, as\nthe mixer defines it).",
       "properties": {
@@ -21811,6 +21864,10 @@
         },
         "sandbox": {
           "$ref": "#/$defs/WorkerSandbox"
+        },
+        "shaderDigest": {
+          "description": "The compositor's pipeline set (`fin_compositor::shader_digest`: its WGSL and pipeline\ncode, 16 hex digits): part of the GPU shader cache's key (sp6 §26.7 answer 8). An answer\nfrom before it has none.",
+          "type": "string"
         },
         "version": {
           "description": "The `fin-workers` crate's version.",
