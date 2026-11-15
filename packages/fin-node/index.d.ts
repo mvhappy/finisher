@@ -7,18 +7,8 @@ export interface FinNodeError extends Error {
   finNode: true;
 }
 
-/** The optional inputs of `Engine.prepareMediaJob`. */
-export interface PrepareMediaOptions {
-  /** The server's font cache root, recorded in the manifest. */
-  fontCache?: string | null;
-  /** The job's `LookParams` as JSON: `params.json` is these with `planSamples` filled in. */
-  paramsJson?: string | null;
-}
-
-/** The optional inputs of `Engine.renderFacts`: `rev`, the rev to read (the head when absent). */
-export interface RenderFactsOptions {
-  rev?: number | null;
-}
+import type { PrepareMediaOptions, RenderFactsOptions } from "./media-options.js"; // types only
+export type * from "./media-options.js";
 
 /**
  * @internal Where a test tick stops or panics in its folder I/O: an import's read, an export's
