@@ -7195,7 +7195,9 @@ export interface FormatTemplate {
   audio: AudioSpec;
   container: Container;
   /**
-   * `null` (or absent): no gain, no limiter; the loudness is measured and reported.
+   * `null`: no gain, no limiter; the loudness is measured and reported. The key must be
+   * present ([`parse`] refuses a template without it), so a pack author cannot drop the
+   * loudness contract by omission.
    */
   loudness?: LoudnessTarget | null;
   /**
@@ -10128,7 +10130,7 @@ export interface PurgeReport {
   removed: number;
 }
 /**
- * The range and its frame and sample counts ([`RenderRange`]), with the timeline's end.
+ * The range and its frame and sample counts (`jobs::RenderRange`), with the timeline's end.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "RangeFacts".

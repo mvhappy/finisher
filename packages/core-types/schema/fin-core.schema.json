@@ -6405,7 +6405,7 @@
             }
           ],
           "default": null,
-          "description": "`null` (or absent): no gain, no limiter; the loudness is measured and reported."
+          "description": "`null`: no gain, no limiter; the loudness is measured and reported. The key must be\npresent ([`parse`] refuses a template without it), so a pack author cannot drop the\nloudness contract by omission."
         },
         "name": {
           "description": "`[a-z0-9][a-z0-9-]{0,63}`; a first-party name is bare, a pack's is addressed\n`@<pub>/<pack>:<name>` (Task 2b).",
@@ -17298,7 +17298,7 @@
       ]
     },
     "RangeFacts": {
-      "description": "The range and its frame and sample counts ([`RenderRange`]), with the timeline's end.",
+      "description": "The range and its frame and sample counts (`jobs::RenderRange`), with the timeline's end.",
       "properties": {
         "end": {
           "allOf": [
