@@ -7161,7 +7161,9 @@ export interface FormatTemplate {
   audio: AudioSpec;
   container: Container;
   /**
-   * `null` (or absent): no gain, no limiter; the loudness is measured and reported.
+   * `null`: no gain, no limiter; the loudness is measured and reported. The key must be
+   * present ([`parse`] refuses a template without it), so a pack author cannot drop the
+   * loudness contract by omission.
    */
   loudness?: LoudnessTarget | null;
   /**
