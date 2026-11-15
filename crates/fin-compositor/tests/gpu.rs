@@ -783,6 +783,24 @@ fn warm_reaches_every_pipeline() {
     // The shader modes (multiply, overlay, darken, lighten); the fused ones never reach
     // blend.wgsl outside `set_shader_blends`.
     want.extend([1, 3, 5, 6].map(Stage::Blend));
+    // 6D: the RGBA ingest, the adjustment mix and each effect stage's passes (keyed by module
+    // and entry).
+    want.extend([Stage::IngestRgba, Stage::Adjust]);
+    want.extend(
+        [
+            ("stage colour adjust", "fs_colour_adjust"),
+            ("stage lut", "fs_lut"),
+            ("stage blur", "fs_blur_h"),
+            ("stage blur", "fs_blur_v"),
+        ]
+        .map(|(module, entry)| {
+            Stage::Effect(fin_compositor::stages::StageShader {
+                module,
+                source: "",
+                entry,
+            })
+        }),
+    );
     let stages = c.pipeline_stages();
     for s in &want {
         assert!(stages.contains(s), "{s:?} in {stages:?}");

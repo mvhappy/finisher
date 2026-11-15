@@ -20,6 +20,7 @@ pub mod geometry;
 mod gpu;
 #[cfg(not(target_os = "wasi"))]
 mod gpu_pass;
+pub mod group;
 #[cfg(not(target_os = "wasi"))]
 mod ingest;
 #[cfg(not(target_os = "wasi"))]

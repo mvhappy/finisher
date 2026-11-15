@@ -11,6 +11,7 @@
 
 use std::sync::Arc;
 
+use fin_core::Resolution;
 use fin_core::eval::{ItemKind, Layer, MaskPlan};
 use fin_media::{Rotation, Size, display_size};
 use serde_json::{Value, json};
@@ -97,6 +98,11 @@ pub trait PictureProvider {
     fn lut(&mut self, _asset: &str) -> Result<Arc<Lut3d>, LayerIssue> {
         Err(not_yet())
     }
+
+    /// The layers that follow are drawn in a frame of `frame` (timeline) resolution at `out`
+    /// pixels: a nested group's timeline and target (6D Decision 11) on entering it, the
+    /// parent's again after its last child.
+    fn nest(&mut self, _frame: Resolution, _out: Size) {}
 }
 
 /// `LAYER_UNAVAILABLE {reason: notYet}`: a kind this build does not draw yet.

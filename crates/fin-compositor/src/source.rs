@@ -6,11 +6,12 @@ use fin_media::{ColourTags, HdrInfo, PixelFormat, Rotation, Size};
 use serde_json::{Value, json};
 
 use crate::adjust::{self, Adjustment};
+use crate::group::{Group, MAX_DEPTH};
 use crate::output::Skipped;
 use crate::picture::{Picture, PictureProvider, picture_readable};
 use crate::placement::{axis_scale, never_placed, place};
 use crate::stages::{ChainIssue, Part, Resources, StageChain, StageContext};
-use crate::transition::{Close, Onto, schedule};
+use crate::transition::{Close, Onto, Step, schedule};
 
 /// A decoded source picture as a compositor reads it: coded orientation, planes with strides
 /// (in bytes).
@@ -131,9 +132,16 @@ fn part_skipped(l: &Layer, c: ChainIssue) -> Skipped {
 /// What `l`'s stages are built for: its picture's processed level and size and the axis
 /// scale (6D Decision 5); level 0 at the picture's size when the layer has no stage to build
 /// (no effect, no mask: not placed twice). `None` when a layer with stages lands nowhere: it
-/// is not drawn, so it has no chain and no part of it is reported.
-fn context(l: &Layer, pic: &Picture, frame: Resolution, out: Size) -> Option<StageContext> {
-    let coded = pic.size();
+/// is not drawn, so it has no chain and no part of it is reported. A group is a picture of its
+/// target's size shown at the nested resolution, display-oriented.
+fn context(
+    l: &Layer,
+    coded: Size,
+    display: Size,
+    rotation: Rotation,
+    frame: Resolution,
+    out: Size,
+) -> Option<StageContext> {
     if l.effects.is_empty() && l.mask.is_none() {
         return Some(StageContext {
             level: 0,
@@ -142,7 +150,7 @@ fn context(l: &Layer, pic: &Picture, frame: Resolution, out: Size) -> Option<Sta
             input_level: 0,
         });
     }
-    let p = place(l, coded, pic.display(), pic.rotation(), frame, out)?;
+    let p = place(l, coded, display, rotation, frame, out)?;
     let (level, processed) = StageChain::processed_size(coded, p.level);
     Some(StageContext {
         level,
@@ -152,38 +160,90 @@ fn context(l: &Layer, pic: &Picture, frame: Resolution, out: Size) -> Option<Sta
     })
 }
 
-/// What the walk hands a compositor to draw, bottom layer first.
+/// What the walk hands a compositor to draw, bottom layer first. Every draw is onto the
+/// current accumulation: the frame's, or the innermost open group's.
 pub(crate) enum Draw<'a, 'p> {
     /// A clip or image layer with a readable picture and its stage chain, onto the
     /// accumulations [`Onto`] names.
     Layer(&'a Layer, &'a Picture<'p>, &'a StageChain, Onto),
     /// An adjustment layer's effects on the accumulation so far (6D Decision 10).
     Adjust(&'a Adjustment, Onto),
-    /// A transition opens: a second accumulation starts as a copy of the frame's (`below`,
+    /// A transition opens: a second accumulation starts as a copy of the current one (`below`,
     /// [`crate::transition`]).
     Open,
-    /// It closes: the frame's accumulation (the lower side's composite) mixed with the second
+    /// It closes: the current accumulation (the lower side's composite) mixed with the second
     /// (the upper side's), which is dropped.
     Close(Close),
+    /// A nested group opens (6D Decision 11): a transparent accumulation of the group's size
+    /// becomes the current one, its frame the group's; the parent's is kept as it is.
+    Push(&'a Group),
+    /// The group closes: its accumulation, a premultiplied picture of the group's size shown
+    /// at its display size, is drawn as layer `l` with its stage chain onto the parent's
+    /// accumulations [`Onto`] names, and dropped; the parent's is current again.
+    Pop(&'a Layer, &'a Group, &'a StageChain, Onto),
+}
+
+/// A group being walked: its layer and what drawing it needs once its children are done.
+struct Opened<'a> {
+    layer: &'a Layer,
+    group: Group,
+    chain: StageChain,
+    /// The group layer's step in its parent's schedule.
+    step: Step,
+}
+
+/// One level of the walk's explicit stack: a timeline's layers (the plan's, or a group's
+/// children) and where the walk is in them.
+struct Level<'a> {
+    layers: &'a [Layer],
+    steps: Vec<Step>,
+    next: usize,
+    /// The level's frame (timeline) resolution and accumulation size.
+    frame: Resolution,
+    out: Size,
+    /// Whether its layers are drawn: a group whose side weighs 0 (or inside one) is walked
+    /// for its skips alone, as such a layer's picture is still fetched.
+    drawing: bool,
+    /// The group whose children this is (`None` at the top).
+    group: Option<Opened<'a>>,
+}
+
+impl<'a> Level<'a> {
+    fn new(layers: &'a [Layer], frame: Resolution, out: Size, drawing: bool) -> Level<'a> {
+        Level {
+            layers,
+            steps: schedule(layers),
+            next: 0,
+            frame,
+            out,
+            drawing,
+            group: None,
+        }
+    }
 }
 
 /// The layer walk both compositors share (spec §2.7): bottom layer first, `draw` is called for
 /// each clip and image layer with a readable picture and its stage chain (effects, then the
-/// mask, 6D Decision 5), and for each adjustment layer that changes something
-/// ([`adjust::build`], built for the accumulation's frame and size: inside a group, the
-/// group's); everything left out is returned in order. Transitions follow
-/// [`crate::transition::schedule`]: `Open` before a transition's lower layer, `Close` after its
-/// upper one (whether or not either is drawn), each layer onto the accumulations its step
-/// names, and a side whose weight is 0 not drawn (its picture is still fetched and its skips
-/// reported). Layers this build cannot draw (other kinds, nested `children`) are
-/// `LAYER_UNAVAILABLE` (`reason: notYet`); a layer without a source is `noSource`; the
-/// provider's issues keep their codes; unreadable pictures are `UNSUPPORTED_PIXEL_FORMAT`. A
-/// layer that is not drawn gets exactly one skip, `drawn` false; the effects and mask the
-/// chain of a drawn layer leaves out (kinds whose stage has not landed: `notYet` with the
-/// effect's kind) are each reported with `drawn: true`. A layer that lands nowhere (its
-/// placement is `None`) is not drawn and has no skip at all: it is not in the frame, and its
-/// LUTs and matte are not fetched when that is known before its picture (a provider's issue
-/// with its picture is still its one skip).
+/// mask, 6D Decision 5), for each adjustment layer that changes something ([`adjust::build`],
+/// built for the current accumulation's frame and size: inside a group, the group's), and
+/// around each nested group's children (`Push`, then `Pop` with the group's chain, 6D
+/// Decision 11, [`crate::group`]); everything left out is returned in order. Groups nest
+/// through an explicit stack of levels, never Rust recursion; the provider is told each
+/// level's frame and size as the walk enters and leaves it ([`PictureProvider::nest`]).
+/// Transitions follow [`crate::transition::schedule`], per level: `Open` before a
+/// transition's lower layer, `Close` after its upper one (whether or not either is drawn),
+/// each layer onto the accumulations its step names, and a side whose weight is 0 not drawn
+/// (its picture is still fetched and its skips reported; a group's children are walked for
+/// theirs). Layers this build cannot draw (other kinds) are `LAYER_UNAVAILABLE` (`reason:
+/// notYet`); a layer without a source (a group without children) is `noSource`; a group past
+/// [`MAX_DEPTH`] timelines is `NESTED_CYCLE`; the provider's issues keep their codes;
+/// unreadable pictures are `UNSUPPORTED_PIXEL_FORMAT`. A layer that is not drawn gets exactly
+/// one skip, `drawn` false; the effects and mask the chain of a drawn layer leaves out (kinds
+/// whose stage has not landed: `notYet` with the effect's kind) are each reported with
+/// `drawn: true`. A layer that lands nowhere (its placement is `None`) is not drawn and has no
+/// skip at all: it is not in the frame, and its LUTs and matte are not fetched when that is
+/// known before its picture (a provider's issue with its picture is still its one skip); a
+/// group that lands nowhere is not walked.
 pub(crate) fn walk<E>(
     plan: &FramePlan,
     src: &mut dyn PictureProvider,
@@ -191,69 +251,181 @@ pub(crate) fn walk<E>(
     mut draw: impl FnMut(Draw<'_, '_>) -> Result<(), E>,
 ) -> Result<Vec<Skipped>, E> {
     let mut skips = Vec::new();
-    for (l, step) in plan.layers.iter().zip(schedule(&plan.layers)) {
-        if step.open {
+    let mut stack = vec![Level::new(&plan.layers, plan.resolution, out, true)];
+    while let Some(level) = stack.last_mut() {
+        let layers = level.layers;
+        let Some(l) = layers.get(level.next) else {
+            // The level is done: a group is drawn onto its parent.
+            let done = stack.pop().expect("the level just read");
+            let Some(g) = done.group else {
+                break;
+            };
+            let parent = stack.last().expect("a group has a parent level");
+            src.nest(parent.frame, parent.out);
+            if let (true, Some(onto)) = (done.drawing, g.step.onto) {
+                draw(Draw::Pop(g.layer, &g.group, &g.chain, onto))?;
+            }
+            if let (true, Some(c)) = (parent.drawing, g.step.close) {
+                draw(Draw::Close(c))?;
+            }
+            continue;
+        };
+        let (step, drawing, frame, at) = (
+            level.steps[level.next],
+            level.drawing,
+            level.frame,
+            level.out,
+        );
+        level.next += 1;
+        if step.open && drawing {
             draw(Draw::Open)?;
         }
-        'layer: {
-            if l.kind == ItemKind::Adjustment {
-                let res = Resources::fetch(l, src);
-                let (adjustment, issues) = adjust::build(l, plan.resolution, out, &res);
-                // Drawn (if invisibly): its parts left out are reported.
-                skips.extend(issues.into_iter().map(|c| part_skipped(l, c)));
-                if let (Some(a), Some(onto)) = (adjustment, step.onto) {
-                    draw(Draw::Adjust(&a, onto))?;
+        if l.kind == ItemKind::Nested {
+            let depth = stack.len();
+            if let Some(next) = enter(
+                l, step, drawing, depth, frame, at, plan, out, src, &mut skips,
+            ) {
+                let opened = next.group.as_ref().expect("a group level");
+                if next.drawing {
+                    draw(Draw::Push(&opened.group))?;
                 }
-                break 'layer;
+                src.nest(opened.group.frame, opened.group.size);
+                stack.push(next);
+                // Its close comes after its children.
+                continue;
             }
-            let drawable = matches!(l.kind, ItemKind::Clip | ItemKind::Image);
-            if !drawable || l.children.is_some() {
-                skips.push(skipped(
-                    l,
-                    "LAYER_UNAVAILABLE",
-                    json!({ "reason": "notYet" }),
-                ));
-                break 'layer;
-            }
-            if l.source.is_none() {
-                skips.push(skipped(
-                    l,
-                    "LAYER_UNAVAILABLE",
-                    json!({ "reason": "noSource" }),
-                ));
-                break 'layer;
-            }
-            // Before the picture, which holds the provider; none for a layer that lands
-            // nowhere (its picture's issues are still reported).
-            let res = if never_placed(l) {
-                Resources::default()
-            } else {
-                Resources::fetch(l, src)
-            };
-            let pic = match src.picture(l) {
-                Ok(pic) => pic,
-                Err(issue) => {
-                    skips.push(skipped(l, &issue.code, issue.details));
-                    break 'layer;
-                }
-            };
-            if let Err(details) = picture_readable(&pic) {
-                skips.push(skipped(l, "UNSUPPORTED_PIXEL_FORMAT", details));
-                break 'layer;
-            }
-            let Some(context) = context(l, &pic, plan.resolution, out) else {
-                break 'layer;
-            };
-            let (chain, issues) = StageChain::build(l, context, &res);
-            // Only a drawn layer reports what of it is left out.
-            skips.extend(issues.into_iter().map(|c| part_skipped(l, c)));
-            if let Some(onto) = step.onto {
-                draw(Draw::Layer(l, &pic, &chain, onto))?;
-            }
+        } else {
+            layer(l, step, drawing, frame, at, src, &mut skips, &mut draw)?;
         }
-        if let Some(c) = step.close {
+        if let (true, Some(c)) = (drawing, step.close) {
             draw(Draw::Close(c))?;
         }
     }
     Ok(skips)
+}
+
+/// The level of group `l` (its step `step` in a level at `depth` of `frame` resolution drawn
+/// at `at` pixels, `drawing` or not), or `None` when it is not walked: it lands nowhere, or it
+/// is skipped (no children; too deep).
+#[allow(clippy::too_many_arguments, reason = "the walk's state at one layer")]
+fn enter<'a>(
+    l: &'a Layer,
+    step: Step,
+    drawing: bool,
+    depth: usize,
+    frame: Resolution,
+    at: Size,
+    plan: &FramePlan,
+    out: Size,
+    src: &mut dyn PictureProvider,
+    skips: &mut Vec<Skipped>,
+) -> Option<Level<'a>> {
+    let (Some(nested), Some(children)) = (&l.nested, &l.children) else {
+        skips.push(skipped(
+            l,
+            "LAYER_UNAVAILABLE",
+            json!({ "reason": "noSource" }),
+        ));
+        return None;
+    };
+    if never_placed(l) {
+        return None;
+    }
+    if depth >= MAX_DEPTH {
+        skips.push(skipped(
+            l,
+            "NESTED_CYCLE",
+            json!({ "timeline": nested.timeline, "maxDepth": MAX_DEPTH }),
+        ));
+        return None;
+    }
+    let group = Group::new(nested.resolution, plan.resolution, out);
+    let res = Resources::fetch(l, src);
+    let context = context(l, group.size, group.display, Rotation::R0, frame, at)?;
+    let (chain, issues) = StageChain::build(l, context, &res);
+    skips.extend(issues.into_iter().map(|c| part_skipped(l, c)));
+    let mut next = Level::new(
+        children,
+        group.frame,
+        group.size,
+        drawing && step.onto.is_some(),
+    );
+    next.group = Some(Opened {
+        layer: l,
+        group,
+        chain,
+        step,
+    });
+    Some(next)
+}
+
+/// One layer that is not a group, at its step in a level of `frame` resolution drawn at `at`
+/// pixels (`drawing` or walked for its skips alone).
+#[allow(clippy::too_many_arguments, reason = "the walk's state at one layer")]
+fn layer<E>(
+    l: &Layer,
+    step: Step,
+    drawing: bool,
+    frame: Resolution,
+    at: Size,
+    src: &mut dyn PictureProvider,
+    skips: &mut Vec<Skipped>,
+    draw: &mut impl FnMut(Draw<'_, '_>) -> Result<(), E>,
+) -> Result<(), E> {
+    let onto = step.onto.filter(|_| drawing);
+    if l.kind == ItemKind::Adjustment {
+        let res = Resources::fetch(l, src);
+        let (adjustment, issues) = adjust::build(l, frame, at, &res);
+        // Drawn (if invisibly): its parts left out are reported.
+        skips.extend(issues.into_iter().map(|c| part_skipped(l, c)));
+        if let (Some(a), Some(onto)) = (adjustment, onto) {
+            draw(Draw::Adjust(&a, onto))?;
+        }
+        return Ok(());
+    }
+    let drawable = matches!(l.kind, ItemKind::Clip | ItemKind::Image);
+    if !drawable || l.children.is_some() {
+        skips.push(skipped(
+            l,
+            "LAYER_UNAVAILABLE",
+            json!({ "reason": "notYet" }),
+        ));
+        return Ok(());
+    }
+    if l.source.is_none() {
+        skips.push(skipped(
+            l,
+            "LAYER_UNAVAILABLE",
+            json!({ "reason": "noSource" }),
+        ));
+        return Ok(());
+    }
+    // Before the picture, which holds the provider; none for a layer that lands nowhere (its
+    // picture's issues are still reported).
+    let res = if never_placed(l) {
+        Resources::default()
+    } else {
+        Resources::fetch(l, src)
+    };
+    let pic = match src.picture(l) {
+        Ok(pic) => pic,
+        Err(issue) => {
+            skips.push(skipped(l, &issue.code, issue.details));
+            return Ok(());
+        }
+    };
+    if let Err(details) = picture_readable(&pic) {
+        skips.push(skipped(l, "UNSUPPORTED_PIXEL_FORMAT", details));
+        return Ok(());
+    }
+    let Some(context) = context(l, pic.size(), pic.display(), pic.rotation(), frame, at) else {
+        return Ok(());
+    };
+    let (chain, issues) = StageChain::build(l, context, &res);
+    // Only a drawn layer reports what of it is left out.
+    skips.extend(issues.into_iter().map(|c| part_skipped(l, c)));
+    if let Some(onto) = onto {
+        draw(Draw::Layer(l, &pic, &chain, onto))?;
+    }
+    Ok(())
 }

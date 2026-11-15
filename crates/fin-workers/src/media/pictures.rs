@@ -5,7 +5,9 @@
 //! (`captions_src.rs`), mattes (`mattes.rs`) and LUTs (`luts.rs`) each fill their own module
 //! as their 6D task lands, answering `LAYER_UNAVAILABLE {reason: notYet}` until then.
 //! Adjustment and nested layers have no picture a provider gives (the compositor makes groups
-//! itself, 6D Decision 3).
+//! itself, 6D Decision 3): a nested group's children come through this same provider, which
+//! the walk tells the group's frame and target size while it draws them ([`Ctx::frame`],
+//! [`Ctx::out`]).
 //!
 //! Each module keeps its own `State` (its caches), held by the warm worker in [`States`] and
 //! lent to the frame's `Pictures`; a module's picture borrows from its state. What every
@@ -61,10 +63,12 @@ pub(super) struct Ctx<'a> {
     pub reads: LayerReads,
     /// The passing `media.svgCheck`s (`in/svg-checks.json`): an SVG draws only with one.
     pub svg_checks: &'a SvgChecks,
-    /// The output size (the job's effective size): with `frame`, the `out / timeline` factor
-    /// of a picture's raster size (Decision 13's ladder, `fin_media::raster::ladder_size`).
+    /// The output size (the job's effective size; inside a nested group, the group target's):
+    /// with `frame`, the `out / timeline` factor of a picture's raster size (Decision 13's
+    /// ladder, `fin_media::raster::ladder_size`).
     pub out: Size,
-    /// The frame's (timeline) resolution: the space layer boxes and caption zones are in.
+    /// The frame's (timeline) resolution, inside a nested group its timeline's: the space
+    /// layer boxes and caption zones are in.
     pub frame: Resolution,
 }
 
@@ -138,8 +142,16 @@ impl PictureProvider for Pictures<'_> {
             }
             ItemKind::Graphic => lotties::picture(&mut s.lotties, &ctx, l),
             ItemKind::Caption => captions_src::picture(&mut s.captions, &ctx, l),
+            // Never asked: the compositor draws both itself (6D Decisions 10 and 11).
             ItemKind::Adjustment | ItemKind::Nested => Err(not_yet()),
         }
+    }
+
+    /// A nested group's children are drawn in its timeline's frame at its target's size (6D
+    /// Decision 11): the source modules size their rasters and place caption zones by them.
+    fn nest(&mut self, frame: Resolution, out: Size) {
+        self.frame = frame;
+        self.out = out;
     }
 
     fn matte(&mut self, l: &Layer, mask: &MaskPlan) -> Result<Arc<MattePicture>, LayerIssue> {

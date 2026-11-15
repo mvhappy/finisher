@@ -19,7 +19,7 @@
 
 use fin_core::CoreError;
 use fin_core::eval::{FramePlan, Layer};
-use fin_media::Size;
+use fin_media::{Rotation, Size};
 
 use crate::accum::Start;
 use crate::blend;
@@ -39,6 +39,37 @@ use crate::readback::{self, Readback};
 use crate::source::{Draw, walk};
 use crate::stage_inputs::InputCache;
 use crate::stages::StageChain;
+
+/// What a layer pass samples: a provider's picture (ingested into level 0), or a group's
+/// accumulation (level 0 as it is, shown at its display size; 6D Decision 11).
+#[derive(Clone, Copy)]
+pub(crate) enum Source<'a, 'p> {
+    Picture(&'a Picture<'p>),
+    Group(&'a wgpu::Texture, Size),
+}
+
+impl Source<'_, '_> {
+    fn size(&self) -> Size {
+        match self {
+            Source::Picture(p) => p.size(),
+            Source::Group(t, _) => Size::new(t.width(), t.height()),
+        }
+    }
+
+    fn display(&self) -> Size {
+        match self {
+            Source::Picture(p) => p.display(),
+            Source::Group(_, d) => *d,
+        }
+    }
+
+    fn rotation(&self) -> Rotation {
+        match self {
+            Source::Picture(p) => p.rotation(),
+            Source::Group(..) => Rotation::R0,
+        }
+    }
+}
 
 /// The GPU compositor: pipelines, the texture pool, the sampler and the readback buffer.
 pub struct Compositor {
@@ -227,6 +258,7 @@ impl Compositor {
             acc_key,
             resolution: plan.resolution,
             out,
+            parents: Vec::new(),
         };
         let colour = match start {
             Start::OpaqueBlack => wgpu::Color::BLACK,
@@ -234,9 +266,9 @@ impl Compositor {
         };
         clear(&mut f.enc, &f.acc[0], colour);
         let skipped = walk(plan, src, out, |d| match d {
-            Draw::Layer(l, frame, chain, onto) => {
-                self.onto(&mut f, onto, |c, f| c.draw(f, l, frame, chain))
-            }
+            Draw::Layer(l, pic, chain, onto) => self.onto(&mut f, onto, |c, f| {
+                c.draw(f, l, Source::Picture(pic), chain)
+            }),
             Draw::Adjust(a, onto) => self.onto(&mut f, onto, |c, f| c.adjust(f, a)),
             Draw::Open => {
                 self.open(&mut f);
@@ -246,7 +278,10 @@ impl Compositor {
                 self.close(&mut f, c);
                 Ok(())
             }
+            Draw::Push(g) => self.push(&mut f, g),
+            Draw::Pop(l, g, chain, onto) => self.pop(&mut f, l, g, chain, onto),
         })?;
+        debug_assert!(f.parents.is_empty(), "every group closed");
         let target = self.pool.acquire(
             device,
             Key {
@@ -311,15 +346,17 @@ impl Compositor {
         );
     }
 
-    fn draw(
+    /// Draws layer `l` from `src` (a picture, ingested; or a group's accumulation, sampled as
+    /// it is) with its stage chain onto the current accumulation.
+    pub(crate) fn draw(
         &mut self,
         f: &mut Frame<'_>,
         l: &Layer,
-        pic: &Picture,
+        src: Source<'_, '_>,
         chain: &StageChain,
     ) -> Result<(), CoreError> {
-        let size = pic.size();
-        let Some(p) = place(l, size, pic.display(), pic.rotation(), f.resolution, f.out) else {
+        let size = src.size();
+        let Some(p) = place(l, size, src.display(), src.rotation(), f.resolution, f.out) else {
             return Ok(());
         };
         let Some(edges) = layer::edges(&p.quad) else {
@@ -333,20 +370,27 @@ impl Compositor {
         if size.width > max || size.height > max {
             return Err(too_large("source picture", size, max));
         }
-        // Ingest into level 0, then the levels the sample needs; with stages, the levels down
-        // to the processed one, the stages, and the processed picture's own levels, sampled at
-        // `L − ℓ − level_delta` (6D Decision 5).
+        // Ingest into level 0 (a group's accumulation is level 0), then the levels the sample
+        // needs; with stages, the levels down to the processed one, the stages, and the
+        // processed picture's own levels, sampled at `L − ℓ − level_delta` (6D Decision 5).
         let to = if chain.is_empty() {
             p.level
         } else {
             f64::from(chain.context.level)
         };
         let sizes = chain_sizes(size.width, size.height, to);
-        let mut levels: Vec<wgpu::Texture> = sizes
-            .iter()
-            .map(|&(w, h)| self.scratch(device, w, h))
-            .collect();
-        self.ingest(f, pic, &levels[0]);
+        let mut levels: Vec<wgpu::Texture> = Vec::with_capacity(sizes.len());
+        match src {
+            Source::Picture(pic) => {
+                let level0 = self.scratch(device, size.width, size.height);
+                self.ingest(f, pic, &level0);
+                levels.push(level0);
+            }
+            Source::Group(t, _) => levels.push(t.clone()),
+        }
+        for &(w, h) in &sizes[1..] {
+            levels.push(self.scratch(device, w, h));
+        }
         self.box_levels(f, &levels);
         let mut level = p.level;
         if !chain.is_empty() {
