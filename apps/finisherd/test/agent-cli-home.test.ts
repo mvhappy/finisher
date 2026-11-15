@@ -218,7 +218,8 @@ describe("the cliHome rule (spec §7.4)", () => {
         // session's own `projects/<encoded workspace>/` (saved tool results, auto memory).
         for (const [tool, input] of [
           ["Read", { file_path: join(home, "skills", "x", "SKILL.md") }],
-          ["Glob", { pattern: `${home}/plugins/**` }],
+          // A plugin's own folder; `plugins/` as a whole holds `plugins/data/` (review 7D-4: denied).
+          ["Glob", { pattern: `${home}/plugins/cache/**` }],
           ["Read", { file_path: join(home, "projects", encodeProjectPath(ws), "tool-results", "x") }],
         ] as const) {
           expect((await decide(mode, tool, input, unconfined)).reason, `${mode} ${tool}`).not.toBe("cliHome");
@@ -300,6 +301,35 @@ describe("the cliHome rule (spec §7.4)", () => {
       expect(cliHomeDenied(rule, ws, "Read", { file_path: join(home, "notes.txt") }, "linux")).toBe(false);
       expect(cliHomeDenied(rule, ws, "Read", { file_path: join(home, ".claude.jso") }, "linux")).toBe(false);
     }
+  });
+
+  test.skipIf(WIN)("relative_home_variables: the session's own refuses the start, another CLI's is guarded both ways", async () => {
+    // Review 7D-4: a relative `CLAUDE_CONFIG_DIR`/`CODEX_HOME` is the CLI's cwd's (the workspace,
+    // which the agent writes) to the CLI, and `finisherd`'s cwd's to `finisherd`.
+    const home = join(tmp, "u");
+    const ws = join(tmp, "P", "workspace", "S1");
+    mkdirSync(ws, { recursive: true });
+    await expect(resolveCliHome("claudeCode", "linux", { HOME: home, CLAUDE_CONFIG_DIR: "cfg" })).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "relativeHome", name: "CLAUDE_CONFIG_DIR" } });
+    await expect(resolveCliHome("codex", "linux", { HOME: home, CODEX_HOME: "./cdx" })).rejects.toMatchObject({ details: { reason: "relativeHome" } });
+    const h = (await resolveCliHome("claudeCode", "linux", { HOME: home, CODEX_HOME: "cdx" }, undefined, join(tmp, "server-cwd")))!;
+    const rule = cliHomeRule(h, ws, "linux");
+    for (const file_path of [join(ws, "cdx", "auth.json"), join("cdx", "auth.json"), join(tmp, "server-cwd", "cdx", "auth.json")]) {
+      expect(cliHomeDenied(rule, ws, "Read", { file_path }, "linux"), file_path).toBe(true);
+    }
+  });
+
+  test.skipIf(WIN)("plugin_data_is_not_read: the plugins/ exception leaves out each plugin's persistent data", async () => {
+    // Review 7D-4: `${CLAUDE_PLUGIN_DATA}` is `~/.claude/plugins/data/{id}/` (2.1.321), which may
+    // hold a plugin's secrets; the plugins themselves stay readable.
+    const home = join(tmp, "u");
+    const ws = join(tmp, "P", "workspace", "S1");
+    mkdirSync(join(home, ".claude", "plugins", "data", "p"), { recursive: true });
+    mkdirSync(ws, { recursive: true });
+    const rule = cliHomeRule((await resolveCliHome("claudeCode", "linux", { HOME: home }))!, ws, "linux");
+    expect(cliHomeDenied(rule, ws, "Read", { file_path: join(home, ".claude", "plugins", "data", "p", "token") }, "linux")).toBe(true);
+    expect(cliHomeDenied(rule, ws, "Glob", { pattern: "**", path: join(home, ".claude", "plugins", "data") }, "linux")).toBe(true);
+    expect(cliHomeDenied(rule, ws, "Grep", { pattern: "token", path: join(home, ".claude", "plugins") }, "linux")).toBe(true);
+    expect(cliHomeDenied(rule, ws, "Read", { file_path: join(home, ".claude", "plugins", "cache", "p", "plugin.json") }, "linux")).toBe(false);
   });
 
   test("paths_spelled_as_the_cli_opens_them", () => {

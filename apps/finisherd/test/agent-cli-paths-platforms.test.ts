@@ -2,7 +2,9 @@
 // with that OS's path functions (review 7D-3 S2; `support/virtual-fs.ts`). Real probes on a
 // Windows PC and a Mac are `agent-cli-paths-native.test.ts`'s (owed: plan 7C Task 15, 7D Task 20).
 import { describe, expect, test } from "vitest";
-import { cliHomeRule, resolveCliHome } from "../src/agent/cli-home.ts";
+// The fin-node-free modules (review 7D-4: the Windows PC loads this file without fin-node).
+import { resolveCliHome } from "../src/agent/cli-home-core.ts";
+import { cliHomeRule } from "../src/agent/cli-home-rule.ts";
 import { cliHomeVerdict, foldsOddly, insideAsOpened, type PathEnv, within, windowsRefused } from "../src/agent/cli-paths.ts";
 import { virtualFs } from "./support/virtual-fs.ts";
 

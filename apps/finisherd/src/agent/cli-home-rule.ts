@@ -29,6 +29,8 @@ export interface CliHome {
   readonly guarded: readonly string[];
   /** Paths guarded by name prefix (`~/.claude.json`, also its `.tmp.<pid>.<hex>` staging file), as written and resolved. */
   readonly prefixes: readonly string[];
+  /** The home variables `finisherd`'s environment sets to a relative path (another CLI's; this one's refuses the start). */
+  readonly relativeHomes?: readonly string[];
   /** Set where the session runs `direct` instead of granting the home (module docs). */
   readonly unconfinable?: Unconfinable;
 }
@@ -39,9 +41,10 @@ export interface CliHome {
  * `CODEX_HOME` name in `finisherd`'s environment. A session of one CLI reaches another's
  * credentials through its file tools as easily as its own (`~/.claude.json` is a prefix, `prefixes`).
  */
-export function knownHomes(home: string, platform: NodeJS.Platform, parent: NodeJS.ProcessEnv): string[] {
-  const { join } = pathOf(platform);
-  const named = [parent.CLAUDE_CONFIG_DIR, parent.CODEX_HOME].filter((v): v is string => v !== undefined && v !== "");
+export function knownHomes(home: string, platform: NodeJS.Platform, parent: NodeJS.ProcessEnv, cwd: string = process.cwd()): string[] {
+  const { join, resolve } = pathOf(platform);
+  // A relative one as `finisherd` would take it; `cliHomeRule` adds the workspace's reading (the CLI's).
+  const named = [parent.CLAUDE_CONFIG_DIR, parent.CODEX_HOME].filter((v): v is string => v !== undefined && v !== "").map((v) => resolve(cwd, v));
   return [join(home, ".claude"), join(home, ".codex"), join(home, ".cache", "claude-cli-nodejs"), join(home, ".local", "state", "claude"), ...named];
 }
 
@@ -55,6 +58,11 @@ export interface CliHomeRule {
   readonly prefixes: readonly string[];
   /** Read: Claude Code's `skills/`, `plugins/` and `projects/<this session's encoded workspace>/`. */
   readonly read: readonly string[];
+  /**
+   * Never read, though inside `read`: `plugins/data/` (`${CLAUDE_PLUGIN_DATA}`, each plugin's
+   * persistent data, which may hold its secrets; 2.1.321: `~/.claude/plugins/data/{id}/`).
+   */
+  readonly readExcluded?: readonly string[];
   /** Read and write: that `projects/` folder's `memory/` (auto memory). */
   readonly write: readonly string[];
 }
@@ -72,7 +80,9 @@ export function encodeProjectPath(p: string): string {
 export function cliHomeRule(h: CliHome, workspace: string, platform: NodeJS.Platform = process.platform): CliHomeRule {
   const { join } = pathOf(platform);
   const dirs = [...new Set([h.dir, h.real[0]!])];
-  const roots = [...new Set([...h.roots, ...h.real, ...h.guarded])];
+  // A home variable set to a relative path, as the CLI takes it: inside its cwd, the workspace.
+  const relative = (h.relativeHomes ?? []).map((v) => pathOf(platform).resolve(workspace, v));
+  const roots = [...new Set([...h.roots, ...h.real, ...h.guarded, ...relative])];
   const prefixes = h.prefixes;
   if (h.harness !== "claudeCode") return { home: h.home, roots, prefixes, read: [], write: [] };
   const project = dirs.map((d) => join(d, "projects", encodeProjectPath(workspace)));
@@ -81,6 +91,7 @@ export function cliHomeRule(h: CliHome, workspace: string, platform: NodeJS.Plat
     roots,
     prefixes,
     read: [...dirs.flatMap((d) => [join(d, "skills"), join(d, "plugins")]), ...project],
+    readExcluded: dirs.map((d) => join(d, "plugins", "data")),
     write: project.map((d) => join(d, "memory")),
   };
 }
