@@ -840,6 +840,45 @@ status: used (sub-project 6A, Task 11), as Cargo dependencies; no code is copied
 - `fdeflate` 0.3 (MIT OR Apache-2.0): `png`'s fast deflate; the rest of its stack (`flate2`,
   `crc32fast`, `miniz_oxide`) is listed under `fin-fonts` and "Other Cargo dependencies".
 
+## zune-jpeg, image-webp and kamadak-exif — `fin-graphics` (image layers)
+status: used (sub-project 6D, Task 13), as Cargo dependencies; no code is copied. `png` (above)
+also decodes PNG image layers.
+- `zune-jpeg` 0.5.15 and `zune-core` 0.5.3 (MIT OR Apache-2.0 OR Zlib): JPEG decoding, baseline
+  and progressive, with its default features (its `x86`/`neon` SIMD IDCT);
+- `image-webp` 0.2.4 (MIT OR Apache-2.0): WebP decoding (lossy, lossless, alpha), with
+  `byteorder-lite` 0.1.0 (Unlicense OR MIT) and `quick-error` 2.0.1 (MIT/Apache-2.0);
+- `kamadak-exif` 0.6.2 (BSD-2-Clause, Copyright (c) 2016-2023 KAMADA Ken'ichi) and its
+  `mutate_once` 0.1.2 (BSD-2-Clause, Copyright (c) 2019 KAMADA Ken'ichi): the EXIF orientation
+  tag. Both under these terms:
+
+```text
+Copyright (c) 2016-2023 KAMADA Ken'ichi.
+Copyright (c) 2019 KAMADA Ken'ichi.
+All rights reserved.
+
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+SUCH DAMAGE.
+```
+
 ## ebur128 — `fin-audio` (BS.1770 loudness measurement)
 status: used (sub-project 6C, Task 10), as Cargo dependencies; no code is copied.
 - `ebur128` 0.1.11 (MIT): integrated loudness, loudness range, sample and true peak, built with
