@@ -930,10 +930,11 @@ fn idat(png: &[u8]) -> std::ops::Range<usize> {
     at + 4..at + 4 + len
 }
 
-/// The PNG's checks run to the end: every bit flipped in its (last) `IDAT` data is refused
-/// (its CRC, or the zlib checksum), so is a bad zlib checksum under a good CRC, a bad CRC, and
-/// a missing `IEND`; a cut anywhere in the trailer (checksum, CRC, `IEND`) is `truncated`, but
-/// for one that only drops `IEND`'s CRC.
+/// The PNG's checks run to the end of its image data: every bit flipped in its (last) `IDAT`
+/// data is refused (its CRC, or the zlib checksum), so is a bad zlib checksum under a good CRC,
+/// a bad CRC, and a missing `IEND`; a cut anywhere from the checksum to `IEND`'s type is
+/// `truncated`. Chunks after the image data are not read: the four cuts into `IEND`'s CRC
+/// decode to the whole picture.
 #[test]
 fn png_checksums_checked() {
     let rgba: Vec<u8> = (0..16 * 9 * 4).map(|i| (i * 31 % 251) as u8).collect();
@@ -962,14 +963,18 @@ fn png_checksums_checked() {
     crc[data.end + 2] ^= 0x10;
     assert_eq!(corrupt(&crc, "IDAT CRC"), "format");
     assert_eq!(corrupt(&png[..png.len() - 12], "no IEND"), "truncated");
-    // Up to `IEND`'s own CRC, which `png` does not wait for: once `IEND` is seen, every byte of
-    // image data has been checked.
+    // Up to `IEND`'s type: `png` stops at the header of the chunk after the image data, so
+    // nothing after it is read. Every `IDAT` CRC and the Adler-32 are checked by then.
     for cut in data.end - 6..png.len() - 4 {
         assert_eq!(
             corrupt(&png[..cut], &format!("cut at {cut}")),
             "truncated",
             "cut at {cut}"
         );
+    }
+    let whole = ok(&png);
+    for cut in png.len() - 4..png.len() {
+        assert_eq!(ok(&png[..cut]), whole, "cut at {cut}, in IEND's CRC");
     }
 }
 

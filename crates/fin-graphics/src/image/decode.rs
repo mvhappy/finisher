@@ -218,7 +218,7 @@ fn jpeg(bytes: &[u8], limits: &ImageLimits) -> Result<Raw, CoreError> {
     // evidence (not proof) that the decoder needed nothing past the end. A cut whose few
     // missing bits happen to decode alike under the plain paddings has been seen; the
     // alternating ones tell it apart. Each picture but the last is hashed and dropped, so only
-    // one picture and the padded copy add to the working set.
+    // one picture and the padded copy add to the working set; the CPU is four decodes'.
     let refuse = |e: CoreError| {
         if e.code == "MEDIA_CORRUPT" {
             truncated()

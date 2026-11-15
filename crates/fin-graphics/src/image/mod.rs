@@ -22,9 +22,13 @@
 //!   decoder, strict, would otherwise fill a cut file's last rows of blocks). A JPEG that ends
 //!   inside its last scan without `EOI` is decoded four times, padded with zero, one and
 //!   alternating bits, and accepted only when all agree: evidence, not proof, that the decoder
-//!   needed nothing past the end. A WebP is `truncated` when a chunk runs past its end.
-//! - **A PNG** is read to the end of its image data, its chunk CRCs and its zlib stream's
-//!   Adler-32 checked (`png` skips the Adler-32 by default).
+//!   needed nothing past the end. It costs about four decodes' CPU (memory stays bounded by
+//!   `max_bytes`), and a crafted file can always cause it. A WebP is `truncated` when a chunk
+//!   runs past its end.
+//! - **A PNG** is read to the end of its image data: every `IDAT` CRC and the zlib stream's
+//!   Adler-32 are checked (`png` skips the Adler-32 by default); chunks after the image data are
+//!   not read (`png` stops at the next chunk's header), so damage past it goes unseen, with the
+//!   pixels still exact.
 //! - **Strict JPEG decoding** (`zune-jpeg` strict mode) refuses `MEDIA_CORRUPT {format}` what
 //!   lenient decoding would draw with grey or guessed blocks: corrupt entropy-coded data, stray
 //!   bytes between header segments, unexpected markers, and a frame whose component count
