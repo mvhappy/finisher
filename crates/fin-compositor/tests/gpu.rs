@@ -790,7 +790,12 @@ fn warm_reaches_every_pipeline() {
     want.extend([1, 3, 5, 6].map(Stage::Blend));
     // 6D: the RGBA ingest, the adjustment mix and each effect stage's passes (keyed by module
     // and entry).
-    want.extend([Stage::IngestRgba, Stage::Adjust, Stage::AdjustMasked]);
+    want.extend([
+        Stage::IngestRgba,
+        Stage::Adjust,
+        Stage::AdjustMasked,
+        Stage::BlendFrames,
+    ]);
     want.extend(
         [
             ("stage colour adjust", "fs_colour_adjust"),

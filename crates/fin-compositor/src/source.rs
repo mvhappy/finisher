@@ -7,10 +7,11 @@ use serde_json::{Value, json};
 
 use self::enter::{Nesting, enter};
 use crate::adjust::{self, Adjustment};
+use crate::blend_frames;
 use crate::group::{Budget, Group};
 use crate::memory::{Ledger, draw_bytes, input_bytes, pair_bytes, stage_bytes, upload_bytes};
 use crate::output::Skipped;
-use crate::picture::{Picture, PictureProvider, picture_readable};
+use crate::picture::{FramePair, PictureProvider};
 use crate::placement::{axis_scale, never_placed, place};
 
 mod enter;
@@ -169,9 +170,9 @@ fn context(
 /// What the walk hands a compositor to draw, bottom layer first. Every draw is onto the
 /// current accumulation: the frame's, or the innermost open group's.
 pub(crate) enum Draw<'a, 'p> {
-    /// A clip or image layer with a readable picture and its stage chain, onto the
-    /// accumulations [`Onto`] names.
-    Layer(&'a Layer, &'a Picture<'p>, &'a StageChain, Onto),
+    /// A clip or image layer with a readable picture (a blended clip's two frames, settled by
+    /// [`blend_frames::settle`]) and its stage chain, onto the accumulations [`Onto`] names.
+    Layer(&'a Layer, &'a FramePair<'p>, &'a StageChain, Onto),
     /// An adjustment layer's effects on the accumulation so far (6D Decision 10).
     Adjust(&'a Adjustment, Onto),
     /// A transition opens: a second accumulation starts as a copy of the current one (`below`,
@@ -255,7 +256,9 @@ impl<'a> Level<'a> {
 /// [`MAX_DEPTH`] timelines is `NESTED_CYCLE`, and one past the frame's group budget
 /// ([`crate::group::Budget`], checked before anything is allocated) `MEDIA_LIMIT {limit:
 /// groupMemory}`; the provider's issues keep their codes;
-/// unreadable pictures are `UNSUPPORTED_PIXEL_FORMAT`. A layer that is not drawn gets exactly
+/// unreadable pictures are `UNSUPPORTED_PIXEL_FORMAT`. A clip with `frame_blend: Blend` is
+/// drawn from its two frames around its source time ([`blend_frames`], 6D Decision 26), both
+/// charged. A layer that is not drawn gets exactly
 /// one skip, `drawn` false; the effects and mask the chain of a drawn layer leaves out (kinds
 /// no stage knows: `notYet` with the effect's kind; a LUT or matte the provider could not
 /// give: `LUT_INVALID`, `MATTE_MISSING`, with the mask's matte) are each reported with
@@ -489,27 +492,35 @@ fn layer<E>(
     } else {
         Resources::fetch(l, src)
     };
-    let pic = match src.picture(l) {
-        Ok(pic) => pic,
+    // One picture, or a blended clip's two frames (6D Decision 26, [`blend_frames`]).
+    let pair = match blend_frames::fetch(l, src) {
+        Ok(pair) => pair,
         Err(issue) => {
             st.skips.push(skipped(l, &issue.code, issue.details));
             return Ok(());
         }
     };
-    if let Err(details) = picture_readable(&pic) {
-        st.skips
-            .push(skipped(l, "UNSUPPORTED_PIXEL_FORMAT", details));
-        return Ok(());
-    }
+    let pair = match blend_frames::settle(pair) {
+        Ok(pair) => pair,
+        Err(details) => {
+            st.skips
+                .push(skipped(l, "UNSUPPORTED_PIXEL_FORMAT", details));
+            return Ok(());
+        }
+    };
+    let pic = &pair.a;
     let size = pic.size();
     let Some(context) = context(l, size, pic.display(), pic.rotation(), at.frame, at.out) else {
         return Ok(());
     };
     let (chain, issues) = StageChain::build(l, context, &res);
     if onto.is_some() {
-        // Its uploads stay for the frame; its intermediates for the draw.
-        let uploads = at.draws() * (upload_bytes(size) + input_bytes(&chain));
-        if let Err(bytes) = st.ledger.take(uploads, draw_bytes(size, &chain, at.out)) {
+        // Its uploads (a blended clip's second frame too) stay for the frame; its
+        // intermediates (and the mix's) for the draw.
+        let uploads = upload_bytes(size) + blend_frames::upload_bytes(&pair);
+        let uploads = at.draws() * (uploads + input_bytes(&chain));
+        let draw = draw_bytes(size, &chain, at.out) + blend_frames::transient_bytes(&pair);
+        if let Err(bytes) = st.ledger.take(uploads, draw) {
             st.skips.push(over_memory(l, bytes, st.ledger.cap()));
             return Ok(());
         }
@@ -518,7 +529,7 @@ fn layer<E>(
     st.skips
         .extend(issues.into_iter().map(|c| part_skipped(l, c)));
     if let Some(onto) = onto {
-        draw(Draw::Layer(l, &pic, &chain, onto))?;
+        draw(Draw::Layer(l, &pair, &chain, onto))?;
     }
     Ok(())
 }

@@ -23,6 +23,8 @@ pub enum Stage {
     IngestP010,
     /// Ingest of a premultiplied RGBA8 picture (`rgba_ingest.wgsl`).
     IngestRgba,
+    /// A blended clip's mix of its two ingested frames (`blend_frames.wgsl`, 6D Decision 26).
+    BlendFrames,
     Mip,
     /// The layer pass, fused with the blend of mode `Some(index)`, or to a scratch target.
     Layer(Option<u32>),
@@ -54,6 +56,7 @@ pub(crate) struct Pipelines {
     layer: wgpu::ShaderModule,
     blend: wgpu::ShaderModule,
     adjust: wgpu::ShaderModule,
+    blend_frames: wgpu::ShaderModule,
     scale: wgpu::ShaderModule,
     /// Stage modules by name with their source, made on first use (each stage task adds only
     /// its own module).
@@ -84,6 +87,11 @@ impl Pipelines {
             layer: module(device, "layer", include_str!("shaders/layer.wgsl")),
             blend: module(device, "blend", include_str!("shaders/blend.wgsl")),
             adjust: module(device, "adjust", include_str!("shaders/adjust.wgsl")),
+            blend_frames: module(
+                device,
+                "blend frames",
+                include_str!("shaders/blend_frames.wgsl"),
+            ),
             scale: module(device, "scale", include_str!("shaders/scale.wgsl")),
             stages: HashMap::new(),
             map: HashMap::new(),
@@ -101,6 +109,7 @@ impl Pipelines {
                 (m, "fs_main", ACC, None, &[])
             }
             Stage::IngestRgba => (&self.rgba, "fs_main", ACC, None, &[]),
+            Stage::BlendFrames => (&self.blend_frames, "fs_blend_frames", ACC, None, &[]),
             Stage::Mip => (&self.mip, "fs_main", ACC, None, &[]),
             Stage::Layer(fused) => (
                 &self.layer,

@@ -11,7 +11,8 @@
 //!   size the asset's image or Lottie info gives, halved likewise (else 48 × 32);
 //! - `lut`: a 5³ identity LUT with a red tint (`r + 1/16`, clamped to 1); every value is exact
 //!   in `f16`. A LUT that is not a `lut` asset is `LUT_INVALID {reason: missing}`;
-//! - the matte: the pattern's luma (tight: the pattern's width is its stride), limited range.
+//! - the matte: the pattern's luma (tight: the pattern's width is its stride), limited range;
+//! - a blended media clip's pair (6D Decision 26): `frame_pair_at` on the same CFR table.
 //!
 //! Seeds are FNV-1a of the asset id, so the same project gives the same bytes on every
 //! machine.
@@ -20,12 +21,13 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use fin_compositor::{
-    LayerIssue, Lut3d, MattePicture, Picture, PictureProvider, RgbaColour, RgbaPicture, SourceFrame,
+    FramePair, LayerIssue, Lut3d, MattePicture, Picture, PictureProvider, RgbaColour, RgbaPicture,
+    SourceFrame,
 };
 use fin_core::eval::{Layer, MaskPlan};
 use fin_core::{AssetKind, Project, Rational};
 use fin_media::testing::{Yuv420, pattern};
-use fin_media::{ColourTags, PixelFormat, Rotation, Size, frame_at};
+use fin_media::{ColourTags, PixelFormat, Rotation, Size, frame_at, frame_pair_at};
 use serde_json::json;
 
 use super::pictures::{Raster, gradient};
@@ -130,12 +132,22 @@ impl Corpus {
     fn pattern(&mut self, asset: &str, time: Rational) -> Result<SourceFrame<'_>, LayerIssue> {
         let a = *self.assets.get(asset).ok_or_else(|| missing(asset))?;
         let index = frame_at(&table(a.rate), time).index as u32;
+        self.ensure(asset, a, index);
+        Ok(self.frame(asset, a, index))
+    }
+
+    fn ensure(&mut self, asset: &str, a: CorpusAsset, index: u32) {
         let (w, h) = (a.size.width, a.size.height);
-        let p = self
-            .frames
+        self.frames
             .entry((asset.to_string(), index))
             .or_insert_with(|| pattern(index, w, h, seed(asset)));
-        Ok(SourceFrame {
+    }
+
+    /// Frame `index` of `asset` ([`Corpus::ensure`]d).
+    fn frame(&self, asset: &str, a: CorpusAsset, index: u32) -> SourceFrame<'_> {
+        let (w, h) = (a.size.width, a.size.height);
+        let p = &self.frames[&(asset.to_string(), index)];
+        SourceFrame {
             format: PixelFormat::I420,
             size: a.size,
             planes: [&p.y, &p.u, &p.v],
@@ -145,7 +157,7 @@ impl Corpus {
             rotation: Rotation::R0,
             pixel_aspect: Rational::from_int(1),
             display: None,
-        })
+        }
     }
 }
 
@@ -176,6 +188,26 @@ impl PictureProvider for Corpus {
             }
             _ => Err(missing(&asset)),
         }
+    }
+
+    /// A media clip's two frames around its source time (6D Decision 26) on the same CFR
+    /// table; any other picture alone.
+    fn frame_pair(&mut self, l: &Layer) -> Result<FramePair<'_>, LayerIssue> {
+        let media = l.source.as_ref().and_then(|s| {
+            let a = *self.assets.get(&s.asset)?;
+            (a.kind == AssetKind::Media).then(|| (s.asset.clone(), s.time, a))
+        });
+        let Some((asset, time, a)) = media else {
+            return self.picture(l).map(FramePair::single);
+        };
+        let p = frame_pair_at(&table(a.rate), time);
+        self.ensure(&asset, a, p.a as u32);
+        self.ensure(&asset, a, p.b as u32);
+        Ok(FramePair {
+            a: Picture::Yuv(self.frame(&asset, a, p.a as u32)),
+            b: Picture::Yuv(self.frame(&asset, a, p.b as u32)),
+            w: p.weight(),
+        })
     }
 
     fn matte(&mut self, l: &Layer, mask: &MaskPlan) -> Result<Arc<MattePicture>, LayerIssue> {

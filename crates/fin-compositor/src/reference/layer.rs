@@ -8,18 +8,19 @@ use fin_core::Resolution;
 use fin_core::eval::Layer;
 use fin_media::{Rotation, Size};
 
+use super::blend_frames;
 use super::mipchain::{Image, chain, sample};
-use super::{ingest, rgba};
 use crate::accum::{composite, unpremultiply};
 use crate::coverage::coverage;
 use crate::geometry::transform_point;
-use crate::picture::Picture;
+use crate::picture::FramePair;
 use crate::placement::place;
 use crate::stages::StageChain;
 
-/// What a layer samples: a provider's picture, or a group's accumulation (6D Decision 11).
+/// What a layer samples: a provider's picture (a blended clip's two frames, 6D Decision 26), or
+/// a group's accumulation (6D Decision 11).
 pub(crate) enum Source<'a, 'p> {
-    Picture(&'a Picture<'p>),
+    Picture(&'a FramePair<'p>),
     /// Already premultiplied R′G′B′A at its target's size, shown at `display`.
     Group(&'a Image, Size),
 }
@@ -28,29 +29,28 @@ impl Source<'_, '_> {
     /// The source as premultiplied R′G′B′A at level 0.
     fn level0(&self) -> Image {
         match self {
-            Source::Picture(Picture::Yuv(f)) => ingest::ingest(f),
-            Source::Picture(Picture::Rgba(r)) => rgba::ingest(r),
+            Source::Picture(pair) => blend_frames::level0(pair),
             Source::Group(image, _) => (*image).clone(),
         }
     }
 
     fn size(&self) -> Size {
         match self {
-            Source::Picture(p) => p.size(),
+            Source::Picture(p) => p.a.size(),
             Source::Group(image, _) => Size::new(image.width as u32, image.height as u32),
         }
     }
 
     fn display(&self) -> Size {
         match self {
-            Source::Picture(p) => p.display(),
+            Source::Picture(p) => p.a.display(),
             Source::Group(_, display) => *display,
         }
     }
 
     fn rotation(&self) -> Rotation {
         match self {
-            Source::Picture(p) => p.rotation(),
+            Source::Picture(p) => p.a.rotation(),
             Source::Group(..) => Rotation::R0,
         }
     }

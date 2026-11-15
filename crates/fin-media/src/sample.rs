@@ -1,5 +1,6 @@
 //! The sample table and the sampling rule (spec §10.2): one function, [`frame_at`], decides
-//! which source frame every consumer (preview, `fin look`, QA, export) shows at a source time.
+//! which source frame every consumer (preview, `fin look`, QA, export) shows at a source time;
+//! [`frame_pair_at`], beside it, the two frames a blended clip mixes (6D Decision 26).
 
 use std::cmp::Ordering;
 
@@ -172,6 +173,85 @@ pub fn frame_at(table: &SampleTable, s: Rational) -> FrameAt {
     FrameAt {
         index: lo,
         out_of_range: before || after,
+    }
+}
+
+/// The two frames around a source time (6D Decision 26, frame blending): `a` the last frame
+/// with `pts ≤ s`, `b` the next, `w = (s − pts(a)) / (pts(b) − pts(a))` exactly. One frame
+/// alone (`a = b`, `w = 0`) when `s` is exactly a frame's pts, at or past the last frame's pts,
+/// or before the first: then `a` is the frame [`frame_at`] shows, so drawing it is drawing
+/// without blending. Whenever `a ≠ b`, [`frame_at`]'s frame is one of the two.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FramePairAt {
+    /// Indices into [`SampleTable::frames`]; `b` is `a` or `a + 1`.
+    pub a: usize,
+    pub b: usize,
+    /// `b`'s weight, in `[0, 1)`: 0 when `a = b`.
+    pub w: Rational,
+    /// As [`FrameAt::out_of_range`].
+    pub out_of_range: bool,
+}
+
+impl FramePairAt {
+    /// The weight as the compositors take it, converted once from the exact `w`
+    /// ([`Rational::to_f64`], then rounded to `f32`; IEEE-754 steps, the same on every
+    /// platform).
+    pub fn weight(&self) -> f32 {
+        self.w.to_f64() as f32
+    }
+}
+
+fn gcd(mut a: u128, mut b: u128) -> u128 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+/// `num / den` (`0 < num < den`) as a reduced [`Rational`]; when the reduced parts pass 64
+/// bits (a time with a denominator near `i64::MAX` on a 90 kHz track), both are shifted right
+/// together until they fit: off by less than 2⁻⁶⁰ relative, far below the `f32` it becomes.
+fn ratio(num: u128, den: u128) -> Rational {
+    let g = gcd(num, den).max(1);
+    let (mut n, mut d) = (num / g, den / g);
+    while d > i64::MAX as u128 {
+        n >>= 1;
+        d >>= 1;
+    }
+    Rational::new(n as i64, d.max(1) as i64).expect("a positive denominator")
+}
+
+/// The pair of frames around source time `s` (see [`FramePairAt`]); every comparison is exact
+/// (`s·timescale` against `pts` in 128-bit integers). O(log n).
+pub fn frame_pair_at(table: &SampleTable, s: Rational) -> FramePairAt {
+    let frames = &table.frames;
+    let ts = table.timescale as i128;
+    let den = s.den() as i128;
+    // s in ticks × den.
+    let scaled = s.num() as i128 * ts;
+    let at = |i: usize| frames[i].pts as i128 * den;
+    // The number of frames with pts ≤ s.
+    let k = frames.partition_point(|f| f.pts as i128 * den <= scaled);
+    let out_of_range = frame_at(table, s).out_of_range;
+    let single = |i: usize| FramePairAt {
+        a: i,
+        b: i,
+        w: Rational::zero(),
+        out_of_range,
+    };
+    if k == 0 {
+        return single(0);
+    }
+    let a = k - 1;
+    if a + 1 == frames.len() || at(a) == scaled {
+        return single(a);
+    }
+    let (num, span) = (scaled - at(a), at(a + 1) - at(a));
+    FramePairAt {
+        a,
+        b: a + 1,
+        w: ratio(num as u128, span as u128),
+        out_of_range,
     }
 }
 

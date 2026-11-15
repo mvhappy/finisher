@@ -4,7 +4,7 @@
 use fin_core::Rational;
 use fin_media::{
     ChromaSiting, ColourTags, FrameEntry, Matrix, Primaries, Rotation, SampleTable, Size,
-    SyncPoint, Transfer, decode_start, display_size, frame_at,
+    SyncPoint, Transfer, decode_start, display_size, frame_at, frame_pair_at,
 };
 use proptest::prelude::*;
 
@@ -403,6 +403,144 @@ fn display_size_for_each_rotation_and_a_4_3_pixel_aspect() {
     // Serialised as degrees.
     assert_eq!(serde_json::to_string(&Rotation::R270).unwrap(), "270");
     assert!(serde_json::from_str::<Rotation>("45").is_err());
+}
+
+/// The pair's frames and weight as `(a, b, w)`.
+fn pair(t: &SampleTable, s: Rational) -> (usize, usize, Rational) {
+    let p = frame_pair_at(t, s);
+    (p.a, p.b, p.w)
+}
+
+/// A 24 fps source on a 30 fps timeline (6D Decision 26): the source time of timeline frame
+/// `k` is `k/30`; `a` is the last frame at or before it, `b` the next, and `w` the exact
+/// fraction of the way from `a` to `b`: 0, 4/5, 3/5, 2/5, 1/5, then 0 again on frame 4.
+#[test]
+fn pair_weights_exact() {
+    let t = cfr(24, 1, 100, 0);
+    let got: Vec<_> = (0..6).map(|k| pair(&t, r(k, 30))).collect();
+    let want = vec![
+        (0, 0, r(0, 1)),
+        (0, 1, r(4, 5)),
+        (1, 2, r(3, 5)),
+        (2, 3, r(2, 5)),
+        (3, 4, r(1, 5)),
+        (4, 4, r(0, 1)),
+    ];
+    assert_eq!(got, want);
+    // The same on a 90 kHz timescale (a 24 fps track of 3,750-tick frames).
+    let t = cfr(90_000, 3_750, 100, 0);
+    assert_eq!(pair(&t, r(1, 30)), (0, 1, r(4, 5)));
+    // `f32` once, from the exact weight.
+    assert_eq!(frame_pair_at(&t, r(1, 30)).weight(), 0.8f32);
+    assert_eq!(frame_pair_at(&t, r(0, 1)).weight(), 0.0);
+}
+
+/// A time exactly at a frame's pts is that frame alone (`w` 0, `a = b`), the frame `frame_at`
+/// chooses: drawing it is drawing without blending.
+#[test]
+fn pair_at_frame_pts_is_single() {
+    let t = cfr(30_000, 1_001, 50, 0);
+    for i in 0..50 {
+        let s = t.pts_seconds(i);
+        assert_eq!(pair(&t, s), (i, i, Rational::zero()), "frame {i}");
+        assert_eq!(frame_at(&t, s).index, i);
+    }
+}
+
+/// At or past the last frame's pts, and before the first, one frame is drawn (the one
+/// `frame_at` shows), `out_of_range` as `frame_at` says.
+#[test]
+fn pair_past_last_frame_single() {
+    // 10 frames of 40 ticks from −2: the last at 358, ending at 398.
+    let t = cfr(1_000, 40, 10, -2);
+    for (s, want, out) in [
+        (r(358, 1_000), 9, false),
+        (r(380, 1_000), 9, false),
+        (r(397, 1_000), 9, false),
+        (r(398, 1_000), 9, true),
+        (r(1_000_000, 1), 9, true),
+        (r(-3, 1_000), 0, true),
+        (r(-1_000_000, 1), 0, true),
+    ] {
+        let p = frame_pair_at(&t, s);
+        assert_eq!((p.a, p.b, p.w), (want, want, Rational::zero()), "s = {s}");
+        assert_eq!(p.out_of_range, out, "s = {s}");
+        assert_eq!(frame_at(&t, s).index, want, "s = {s}");
+        assert_eq!(frame_at(&t, s).out_of_range, out, "s = {s}");
+    }
+    // The first frame's interval blends the first two.
+    assert_eq!(pair(&t, r(18, 1_000)), (0, 1, r(1, 2)));
+    // A one-frame table: always that frame.
+    let one = cfr(24, 1, 1, 0);
+    assert_eq!(pair(&one, r(1, 48)), (0, 0, Rational::zero()));
+}
+
+/// Variable frame rate: the weight is measured between the two frames' own pts, however far
+/// apart they are; the pair always holds the frame `frame_at` shows.
+#[test]
+fn vfr_pair_weights() {
+    // Frames at 0, 10, 40 and 41 ticks (of 1/100 s), the last 9 long.
+    let t = table_from_durations(100, 0, &[10, 30, 1, 9]);
+    assert_eq!(pair(&t, r(5, 100)), (0, 1, r(1, 2)));
+    assert_eq!(pair(&t, r(13, 100)), (1, 2, r(1, 10)));
+    assert_eq!(pair(&t, r(39, 100)), (1, 2, r(29, 30)));
+    assert_eq!(pair(&t, r(81, 200)), (2, 3, r(1, 2)));
+    assert_eq!(pair(&t, r(45, 100)), (3, 3, Rational::zero()));
+    let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+    let durations: Vec<u32> = (0..200)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            1 + (x % 97) as u32
+        })
+        .collect();
+    let t = table_from_durations(90_000, 0, &durations);
+    for k in (-20..(t.end_ticks() + 20)).step_by(7) {
+        let s = r(k, 90_000);
+        let (a, b, w) = pair(&t, s);
+        let nearest = frame_at(&t, s).index;
+        assert!(nearest == a || nearest == b, "tick {k}");
+        if a == b {
+            assert!(w.is_zero());
+            continue;
+        }
+        assert_eq!(b, a + 1, "tick {k}");
+        // s = pts(a) + w·(pts(b) − pts(a)), exactly.
+        let span = sub(t.pts_seconds(b), t.pts_seconds(a));
+        assert_eq!(add(t.pts_seconds(a), w.checked_mul(span).unwrap()), s);
+        assert!(w.is_positive() && w < Rational::from_int(1), "tick {k}");
+    }
+}
+
+/// A slowed clip (speed 1/4 at 24 fps on a 30 fps timeline: source time `k/120`) blends the
+/// frames it steps between with weights that rise across each frame; a reversed one walks the
+/// same pairs back with the same weights.
+#[test]
+fn slow_and_reversed_pairs() {
+    let t = cfr(24, 1, 100, 0);
+    let forward: Vec<_> = (0..=10).map(|k| pair(&t, r(k, 120))).collect();
+    assert_eq!(
+        forward,
+        vec![
+            (0, 0, r(0, 1)),
+            (0, 1, r(1, 5)),
+            (0, 1, r(2, 5)),
+            (0, 1, r(3, 5)),
+            (0, 1, r(4, 5)),
+            (1, 1, r(0, 1)),
+            (1, 2, r(1, 5)),
+            (1, 2, r(2, 5)),
+            (1, 2, r(3, 5)),
+            (1, 2, r(4, 5)),
+            (2, 2, r(0, 1)),
+        ]
+    );
+    // Reversed from 10/120 down to 0: the same pairs in reverse order.
+    let reversed: Vec<_> = (0..=10).map(|k| pair(&t, r(10 - k, 120))).collect();
+    let mut back = forward.clone();
+    back.reverse();
+    assert_eq!(reversed, back);
 }
 
 fn cases(default: u32) -> ProptestConfig {
