@@ -41,7 +41,7 @@ const BUILD = { version: "0.1.0", renderVersion: 2, shaderDigest: "00112233aabbc
 /** A `media.capabilities` answer: the adapter a render would use and the worker's build. */
 const report = (gpu: object | null = LAVAPIPE, worker: { version: string; renderVersion: number; shaderDigest: string } = BUILD) => ({ codecs: { video: [] }, gpu, worker: { ...worker, sandbox: "landlock" } });
 /** A `media.shaderCache` answer. */
-const result = (adapter: object = LAVAPIPE, mesa = true, worker = BUILD) => ({ pipelines: 19, adapter, mesa, workerVersion: worker.version, renderVersion: worker.renderVersion, shaderDigest: worker.shaderDigest });
+const result = (adapter: object = LAVAPIPE, mesa = true, worker = BUILD) => ({ pipelines: 17, adapter, mesa, workerVersion: worker.version, renderVersion: worker.renderVersion, shaderDigest: worker.shaderDigest });
 
 /** A cache bound to a recording engine and a fixed capability answer (`undefined`: the probe fails). */
 function bound(o: ShaderCacheOptions, answer: object | undefined) {

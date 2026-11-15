@@ -850,6 +850,50 @@ fn a_proxy_that_does_not_belong_falls_back_with_its_reason() {
     assert_eq!(res.frames[0].proxy_fallbacks[0].reason, "invalid");
 }
 
+/// Sets `fit` and `scale` on every item of the fixture's timeline.
+fn fit_all(fx: &mut Fixture, fit: fin_core::Fit, scale: f64) {
+    for track in &mut fx.project.timelines[0].tracks {
+        for item in &mut track.items {
+            item.common.fit = fit;
+            item.common.transform.scale = [scale, scale];
+        }
+    }
+}
+
+/// `fit: none` is one display pixel of the original per frame pixel, also from a proxy: the
+/// proxy's base box is the entry's original display size (its `meta.json` media), not the
+/// decoded proxy's. The entry here says the original shows at 640 × 360 (twice the 320 × 180
+/// the proxy decodes at), so the proxy look matches the original's 320 × 180 picture drawn at
+/// scale 2 (within the proxy's T5 floors), not at scale 1.
+#[test]
+fn fit_none_from_a_proxy_is_the_originals_size() {
+    if !gpu_or_skip("fit_none_from_a_proxy_is_the_originals_size") {
+        return;
+    }
+    let mut fx = Fixture::new();
+    let proxy = make_proxy(&fx);
+    let meta_path = proxy.dir.join("meta.json");
+    let mut meta: Value = serde_json::from_slice(&std::fs::read(&meta_path).unwrap()).unwrap();
+    let display = &mut meta["media"]["video"]["display"];
+    assert_eq!(*display, serde_json::json!({ "width": 320, "height": 180 }));
+    *display = serde_json::json!({ "width": 640, "height": 360 });
+    std::fs::write(&meta_path, serde_json::to_vec(&meta).unwrap()).unwrap();
+    let at = [fin_core::Rational::zero()];
+    fit_all(&mut fx, fin_core::Fit::None, 1.0);
+    let (from_proxy, a) = look_at(&fx, &fx.manifest_with(&proxy), false, &at);
+    assert_eq!(from_proxy.frames[0].source, LookSource::Proxy);
+    assert!(from_proxy.skipped.is_empty(), "{:?}", from_proxy.skipped);
+    fit_all(&mut fx, fin_core::Fit::None, 2.0);
+    let (from_original, b) = look_at(&fx, &fx.manifest(), false, &at);
+    assert_eq!(from_original.frames[0].source, LookSource::Original);
+    let db = psnr_rgb(&a[0], &b[0]);
+    let ssim = ssim_luma(&a[0], &b[0], OUT.width);
+    assert!(
+        db >= PROXY_FLOOR_DB && ssim >= PROXY_FLOOR_SSIM,
+        "{db:.2} dB, SSIM {ssim:.4}"
+    );
+}
+
 /// The notice a frame carries for each asset a proxy stood in for (owner answer 4, spec §26.7).
 fn offline_notice(asset: &str) -> serde_json::Value {
     serde_json::json!([{

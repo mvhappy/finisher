@@ -1,0 +1,148 @@
+//! The compositor's picture provider for `media.look` (6D Decision 23): one source module per
+//! picture kind behind one [`PictureProvider`], dispatched by the layer's kind (and, for image
+//! layers, the manifest's asset kind). Clip layers read their frames through [`Sources`] as in
+//! 6A; images (`images.rs`), SVG (`svgs.rs`), Lottie templates (`lotties.rs`), captions
+//! (`captions_src.rs`), mattes (`mattes.rs`) and LUTs (`luts.rs`) each fill their own module
+//! as their 6D task lands, answering `LAYER_UNAVAILABLE {reason: notYet}` until then.
+//! Adjustment and nested layers have no picture a provider gives (the compositor makes groups
+//! itself, 6D Decision 3).
+//!
+//! Each module keeps its own `State` (its caches), held by the warm worker in [`States`] and
+//! lent to the frame's `Pictures`; a module's picture borrows from its state. What every
+//! module reads besides its state is the frame's [`Ctx`].
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use fin_compositor::{LayerIssue, Lut3d, MattePicture, Picture, PictureProvider, SourceProvider};
+use fin_core::AssetKind;
+use fin_core::eval::{ItemKind, Layer, MaskPlan};
+use fin_core::model::Resolution;
+use fin_media::Size;
+use fin_media::jobs::{LayerReads, RenderManifest};
+use serde_json::json;
+
+use super::fonts::Fonts;
+use super::sources::Sources;
+use super::{captions_src, images, lotties, luts, mattes, svgs};
+
+/// `LAYER_UNAVAILABLE {reason: notYet}`: a picture kind whose source module has not landed.
+pub(super) fn not_yet() -> LayerIssue {
+    LayerIssue {
+        code: "LAYER_UNAVAILABLE".into(),
+        details: json!({ "reason": "notYet" }),
+    }
+}
+
+/// Every source module's state, kept by the warm worker between jobs.
+#[derive(Default)]
+pub(crate) struct States {
+    pub images: images::State,
+    pub svgs: svgs::State,
+    pub lotties: lotties::State,
+    pub captions: captions_src::State,
+    pub mattes: mattes::State,
+    pub luts: luts::State,
+}
+
+/// What a source module reads besides its own state.
+#[allow(
+    dead_code,
+    reason = "each field is read as the source modules' tasks land"
+)]
+pub(super) struct Ctx<'a> {
+    /// The job's manifest: every asset's originals.
+    pub manifest: &'a RenderManifest,
+    /// Where originals must lie (`--replay`; `None`: anywhere), for `open_original_in`.
+    pub confine: Option<&'a Path>,
+    /// The project's fonts (the measurer and the pinned faces).
+    pub fonts: &'a Fonts,
+    /// Whether a layer may read a proxy (`--originals`: never).
+    pub reads: LayerReads,
+    /// The output size (the job's effective size): with `frame`, the `out / timeline` factor
+    /// of a picture's raster size (Decision 13's ladder, `fin_media::raster::ladder_size`).
+    pub out: Size,
+    /// The frame's (timeline) resolution: the space layer boxes and caption zones are in.
+    pub frame: Resolution,
+}
+
+/// One frame's pictures: the clip sources and the other kinds' modules.
+pub struct Pictures<'a> {
+    pub sources: Sources<'a>,
+    fonts: &'a Fonts,
+    states: &'a mut States,
+    confine: Option<PathBuf>,
+    out: Size,
+    frame: Resolution,
+}
+
+impl<'a> Pictures<'a> {
+    /// One frame's pictures, rendered at `out` for a frame of `frame` (timeline) resolution.
+    pub(crate) fn new(
+        sources: Sources<'a>,
+        fonts: &'a Fonts,
+        states: &'a mut States,
+        out: Size,
+        frame: Resolution,
+    ) -> Self {
+        let confine = sources.cache.confined().map(Path::to_path_buf);
+        Pictures {
+            sources,
+            fonts,
+            states,
+            confine,
+            out,
+            frame,
+        }
+    }
+}
+
+/// The frame's context, borrowing only the fields it names (so a module's state and the clip
+/// sources stay free to borrow mutably beside it).
+macro_rules! ctx {
+    ($p:expr) => {
+        Ctx {
+            manifest: $p.sources.manifest,
+            confine: $p.confine.as_deref(),
+            fonts: $p.fonts,
+            reads: $p.sources.reads,
+            out: $p.out,
+            frame: $p.frame,
+        }
+    };
+}
+
+impl PictureProvider for Pictures<'_> {
+    fn picture(&mut self, l: &Layer) -> Result<Picture<'_>, LayerIssue> {
+        let ctx = ctx!(self);
+        let s = &mut *self.states;
+        match l.kind {
+            ItemKind::Clip => self.sources.frame(l).map(Picture::Yuv),
+            ItemKind::Image => {
+                let kind = l
+                    .source
+                    .as_ref()
+                    .and_then(|s| ctx.manifest.asset(&s.asset))
+                    .map(|a| a.kind);
+                if kind == Some(AssetKind::Svg) {
+                    svgs::picture(&mut s.svgs, &ctx, l)
+                } else {
+                    images::picture(&mut s.images, &ctx, l)
+                }
+            }
+            ItemKind::Graphic => lotties::picture(&mut s.lotties, &ctx, l),
+            ItemKind::Caption => captions_src::picture(&mut s.captions, &ctx, l),
+            ItemKind::Adjustment | ItemKind::Nested => Err(not_yet()),
+        }
+    }
+
+    fn matte(&mut self, l: &Layer, mask: &MaskPlan) -> Result<Arc<MattePicture>, LayerIssue> {
+        let ctx = ctx!(self);
+        mattes::matte(&mut self.states.mattes, &ctx, &mut self.sources, l, mask)
+    }
+
+    fn lut(&mut self, asset: &str) -> Result<Arc<Lut3d>, LayerIssue> {
+        let ctx = ctx!(self);
+        luts::lut(&mut self.states.luts, &ctx, asset)
+    }
+}

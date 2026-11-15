@@ -11,7 +11,7 @@ use serde_json::json;
 
 use crate::error::CoreError;
 use crate::layout::Align;
-use crate::model::{Anchor, CaptionBox, CaptionStyle, ParamValue, Stroke};
+use crate::model::{Anchor, CaptionAnimation, CaptionBox, CaptionStyle, ParamValue, Stroke};
 use crate::params::access::{boolean, number, rational, text, time, wrong};
 use crate::params::{DefaultValue, ParamSpec, ParamType, Scope};
 use crate::time::Rational;
@@ -206,7 +206,27 @@ pub(super) const STYLE: &[ParamSpec] = &[
         Some("s"),
         "use a duration of at least {min} {unit}",
     ),
+    spec(
+        "animation",
+        ParamType::Enum { values: ANIMATIONS },
+        DefaultValue::Text("none"),
+        None,
+        "use none, pop, karaoke, fade or slideUp",
+    ),
 ];
+
+/// The caption animation presets (schema 7, plan 6D Decision 19), by wire name.
+const ANIMATIONS: &[&str] = &["none", "pop", "karaoke", "fade", "slideUp"];
+
+fn animation_name(a: CaptionAnimation) -> &'static str {
+    match a {
+        CaptionAnimation::None => "none",
+        CaptionAnimation::Pop => "pop",
+        CaptionAnimation::Karaoke => "karaoke",
+        CaptionAnimation::Fade => "fade",
+        CaptionAnimation::SlideUp => "slideUp",
+    }
+}
 
 fn unknown(path: &str) -> CoreError {
     CoreError::new("PARAM_UNKNOWN", format!("a style has no parameter {path}"))
@@ -270,6 +290,9 @@ pub fn get_style(style: &CaptionStyle, path: &str) -> Result<Option<ParamValue>,
         "maxLines" => n(f64::from(style.max_lines)),
         "gap" => Some(time(style.gap)),
         "maxDuration" => style.max_duration.map(time),
+        "animation" => Some(text_value(animation_name(
+            style.animation.unwrap_or_default(),
+        ))),
         _ => return Err(unknown(path)),
     })
 }
@@ -362,6 +385,17 @@ pub fn set_style(
             style.max_duration = match v {
                 None => None,
                 Some(_) => Some(rational(path, v, Rational::zero())?),
+            }
+        }
+        // `none` is stored as absent, so a set of it is the exact inverse of a reset.
+        "animation" => {
+            style.animation = match text(path, v)?.as_deref() {
+                None | Some("none") => None,
+                Some("pop") => Some(CaptionAnimation::Pop),
+                Some("karaoke") => Some(CaptionAnimation::Karaoke),
+                Some("fade") => Some(CaptionAnimation::Fade),
+                Some("slideUp") => Some(CaptionAnimation::SlideUp),
+                Some(other) => return Err(wrong(path, "animation", &text_value(other))),
             }
         }
         _ => return Err(unknown(path)),

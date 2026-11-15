@@ -370,8 +370,8 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "asset.add",
         group: "asset",
-        args: "<path>",
-        summary: "probe a file (media, image, SVG, dotLottie, font, LUT) and add it; binds $asset",
+        args: "<path> [--matte]",
+        summary: "probe a file (media, image, SVG, dotLottie, font, LUT; a video as a matte) and add it; binds $asset",
         write: true,
         schema: || schema_of::<asset::AddArgs>("asset.add"),
     },

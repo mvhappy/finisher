@@ -9,7 +9,9 @@
 //! fin-probe's [`Probe`]; fin-fonts' [`FontCatalog`], [`FileState`], [`FontsStatus`],
 //! [`FontsPlan`]). `FramePlan`, `AudioPlan` (with its items' `AudioEffectPlan` and
 //! `ParamSegment`, plan 6C Decision 15), `TextLayout`, `ParamSpec` and `EffectDomain` (an
-//! effect kind's domain, plan 6C Decision 13) come from fin-core, and
+//! effect kind's domain, plan 6C Decision 13) come from fin-core, as do the schema 7 model
+//! enums `Fit`, `FrameBlend` and `CaptionAnimation` (plan 6D Tasks 4 and 4b, named even where a
+//! field inlines them), and
 //! so do the diagnostics event types (`events::Envelope`, `AnyPayload`, the kind-keyed
 //! `EventPayload` and every payload type, by `events::kinds::register_schemas`), and the
 //! journal's (`fin-journal`: `PrivacySettings`, `ConsentState`, `JournalStatus`, `Filter`,
@@ -70,6 +72,9 @@ fn main() {
         g.subschema_for::<Probe>();
         g.subschema_for::<fin_core::TextLayout>();
         g.subschema_for::<fin_core::params::EffectDomain>();
+        g.subschema_for::<fin_core::Fit>();
+        g.subschema_for::<fin_core::FrameBlend>();
+        g.subschema_for::<fin_core::CaptionAnimation>();
         g.subschema_for::<fin_core::eval::AudioEffectPlan>();
         g.subschema_for::<fin_core::eval::ParamSegment>();
         g.subschema_for::<FontCatalog>();
