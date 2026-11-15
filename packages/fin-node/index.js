@@ -167,6 +167,14 @@ export class Engine {
     return call(this.#native.prepareAssetJob(branch, asset, inputDir));
   }
 
+  matteSource(branch, source) {
+    return call(this.#native.matteSource(branch, source));
+  }
+
+  prepareMatteJob(branch, paramsJson, stagedDir, inputDir) {
+    return call(this.#native.prepareMatteJob(branch, paramsJson, stagedDir, inputDir));
+  }
+
   prepareListenJob(branch, timeline, from, to, inputDir, paramsJson, rev) {
     return call(this.#native.prepareListenJob(branch, timeline, from, to, inputDir, paramsJson ?? null, rev ?? null));
   }

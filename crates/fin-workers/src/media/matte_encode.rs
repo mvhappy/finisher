@@ -28,8 +28,8 @@ use fin_jobs::{JobError, ProgressUnit, StartJob};
 use fin_media::backend::EncodePurpose;
 use fin_media::colour::Range;
 use fin_media::jobs::{
-    ALPHA_HEADER_BYTES, AlphaChunkHeader, MATTE_CRF, MATTE_OUTPUT, MATTE_PRESET,
-    MATTE_TABLE_INPUT, MatteEncodeParams, MatteEncodeResult, chunk_frames, chunk_header,
+    ALPHA_HEADER_BYTES, AlphaChunkHeader, MATTE_CRF, MATTE_OUTPUT, MATTE_PRESET, MATTE_TABLE_INPUT,
+    MatteEncodeParams, MatteEncodeResult, chunk_frames, chunk_header,
 };
 use fin_media::{ColourTags, SampleTable, Size, VideoCodec, table_bin};
 use fin_shm::JobDir;
@@ -263,7 +263,12 @@ impl Frames for Source<'_, '_> {
         let size = self.chunks.size;
         let y = self.chunks.frame(i as u32, &mut read, &name)?.to_vec();
         let chroma = (size.width.div_ceil(2) * size.height.div_ceil(2)) as usize;
-        Ok(RawFrame::i420(size, y, vec![128; chroma], vec![128; chroma]))
+        Ok(RawFrame::i420(
+            size,
+            y,
+            vec![128; chroma],
+            vec![128; chroma],
+        ))
     }
 
     fn between(&mut self, done: u64) -> Result<(), CoreError> {

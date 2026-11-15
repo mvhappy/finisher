@@ -48,6 +48,8 @@ import { look as mediaLook } from "./media/look.ts";
 import { probeDeep } from "./media/probe-deep.ts";
 import { MediaProxyTag, type ProxyService } from "./media/proxy.ts";
 import { reprobe } from "./media/reprobe.ts";
+import { matteEncode } from "./media/matte.ts";
+import { testHooks } from "@finisher/fin-node";
 import { requireAbsolute, requireAbsoluteOpt } from "./paths.ts";
 import { dropPayload, metaJson } from "./history.ts";
 import { LibraryServiceTag } from "./library/layer.ts";
@@ -477,6 +479,8 @@ export const HandlersLive = FinRpcs.toLayer(
         guard("media.waveform", mediaProxy?.wave === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "waveforms are not served here", { feature: "mediaWaveform" })) : mediaProxy.wave.request(ownerOf(options), req)),
       // 6C Task 21: `fin listen`'s measurements of a range.
       "media.listen": (req, options) => guard("media.listen", mediaListen(mediaDeps, ownerOf(options), req)),
+      // 6D Task 17: a matte asset for a video asset (a producer, then `media.matteEncode`).
+      "media.matte.encode": (req, options) => guard("media.matte.encode", matteEncode(mediaDeps, ownerOf(options), req, testHooks !== undefined)),
       "asset.reprobe": (req, options) =>
         guard(
           "asset.reprobe",

@@ -1,0 +1,102 @@
+// `media.matte.encode` (6D Task 17, Decision 22): a `matte` asset made for a video asset. The
+// RPC reads what the matte must be (`matteSource`: the source's frame count and display size),
+// runs a matte producer, then `media.matteEncode` over its staged chunks, whose `onSucceeded`
+// copies the file into the project's `assets/` and commits one `asset.add` of kind `matte` under
+// the caller's `txId` (`jobs/kinds/media.matteEncode.ts`). In 6D the producer is the test-hooks
+// `media.testMatteProducer` (a moving circle); sub-project 8's matte producers (plugins, pl
+// §10.3) take its place, so a build without test hooks has none (`MATTE_PRODUCER_UNAVAILABLE`,
+// a `jobs` failure of the missing kind). A `txId` already in the log is answered from its record
+// before anything runs.
+import type { FinError, JobOwner, JobView } from "@finisher/contracts";
+import type { CommittedTx, MatteEncodeParams, TestMatteProducerParams } from "@finisher/core-types";
+import { Effect } from "effect";
+import { finError } from "../errors.ts";
+import { MEDIA_MATTE_ENCODE, MEDIA_TEST_MATTE_PRODUCER, TX_ID, mattePath } from "../jobs/kinds/media.matteEncode.ts";
+import type { ProjectRegistryShape } from "../projects.ts";
+import type { MediaRpcDeps } from "./look.ts";
+
+/** How long the RPC waits for each job. */
+export const MATTE_WAIT_MS = 600_000;
+/** The test producer's matte side: the source's display size fitted into this, even. */
+export const TEST_MATTE_MAX_SIDE = 256;
+
+export interface MatteEncodeRequest {
+  readonly projectId: string;
+  readonly source: string;
+  readonly branch: string;
+  readonly txId: string;
+  readonly author: string;
+}
+
+export interface MatteDeps extends MediaRpcDeps {
+  readonly registry: MediaRpcDeps["registry"] & Pick<ProjectRegistryShape, "onBranch" | "txGet">;
+}
+
+interface MatteSource {
+  readonly frames: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** `display` fitted into `max` × `max`, each side even and at least 64. */
+export function matteSize(width: number, height: number, max = TEST_MATTE_MAX_SIDE): { width: number; height: number } {
+  const k = Math.min(1, max / Math.max(width, height, 1));
+  const side = (v: number) => Math.max(64, 2 * Math.round((v * k) / 2));
+  return { width: side(width), height: side(height) };
+}
+
+function resultOf(job: JobView, what: string): Effect.Effect<unknown, FinError> {
+  if (job.state === "succeeded") return Effect.succeed(job.result);
+  const e = job.error;
+  return Effect.fail(e === undefined ? finError("JOB_FAILED", `the ${what} ended ${job.state}`, { job: job.id, state: job.state }) : finError(e.code, e.message, e.details, e.fix));
+}
+
+function waitFor(deps: MatteDeps, job: JobView, what: string): Effect.Effect<unknown, FinError> {
+  return deps.engine.wait([job.id], { timeoutMs: MATTE_WAIT_MS }).pipe(
+    Effect.mapError((e) => (e.code === "WAIT_TIMEOUT" ? finError(e.code, e.message, { ...(e.details as object), job: job.id }, `the ${what} keeps running: ask for its result with its job id`) : e)),
+    Effect.flatMap(([done]) => resultOf(done as JobView, what)),
+  );
+}
+
+/** The answer of the record committed under `txId`, or `undefined` when there is none. */
+function fromLog(found: unknown, req: MatteEncodeRequest): Effect.Effect<unknown, FinError> | undefined {
+  const c = found as Partial<CommittedTx> | null;
+  if (c === null || typeof c !== "object" || c.tx === undefined || typeof c.rev !== "number") return undefined;
+  const op = (c.tx.ops?.[0] ?? {}) as { op?: string; kind?: string; path?: string };
+  if (c.tx.ops?.length !== 1 || op.op !== "asset.add" || op.kind !== "matte" || op.path !== mattePath(req.txId)) {
+    return Effect.fail(finError("IDEM_KEY_REUSED", `transaction ${req.txId} was committed by another command`, { txId: req.txId }, "make the matte with a new transaction id"));
+  }
+  const added = c.diff?.changes?.find((ch) => ch.kind === "asset" && ch.change === "added");
+  return Effect.succeed({ asset: added?.id ?? null, path: op.path, rev: c.rev, txId: c.tx.txId });
+}
+
+/**
+ * `media.matte.encode`. Errors: `JOB_PARAMS_INVALID` (a `txId` that is not plain), `PROJECT_NOT_FOUND`,
+ * `BRANCH_NOT_FOUND`, `ASSET_NOT_FOUND`, `ASSET_TYPE_UNSUPPORTED` (not a video asset),
+ * `ASSET_CHANGED`, `MATTE_PRODUCER_UNAVAILABLE`, `IDEM_KEY_REUSED`, `WAIT_TIMEOUT`, then the jobs'
+ * own (`SHM_REFUSED`, `JOB_INPUT_INVALID`, `CODEC_UNAVAILABLE`, …). Answers `{asset, path, rev,
+ * txId, frames, width, height, codec, backend}` (only the first four for a `txId` answered from
+ * the log).
+ */
+export function matteEncode(deps: MatteDeps, owner: JobOwner, req: MatteEncodeRequest, hasProducer: boolean): Effect.Effect<unknown, FinError> {
+  return Effect.gen(function* () {
+    if (!TX_ID.test(req.txId)) return yield* Effect.fail(finError("JOB_PARAMS_INVALID", "txId: letters, digits, _ and - only", { field: "txId" }));
+    yield* deps.registry.ensure(req.projectId);
+    const logged = fromLog(yield* deps.registry.txGet(req.projectId, req.txId), req);
+    if (logged !== undefined) return yield* logged;
+    const branch = yield* deps.registry.resolveBranch(req.projectId, req.branch);
+    const src = yield* deps.registry.onBranch<MatteSource>(req.projectId, branch, (engine, b) => engine.matteSource(b, req.source));
+    if (!hasProducer) {
+      return yield* Effect.fail(
+        finError("MATTE_PRODUCER_UNAVAILABLE", "no matte producer runs on this server", { source: req.source }, "matte producers come with plugins; add a matte video with fin asset add --matte"),
+      );
+    }
+    const size = matteSize(src.width, src.height);
+    const produce: TestMatteProducerParams = { frames: src.frames, ...size };
+    const producer = yield* deps.engine.submit(owner, { kind: MEDIA_TEST_MATTE_PRODUCER, params: produce, project: req.projectId });
+    yield* waitFor(deps, producer, "matte producer");
+    const params: MatteEncodeParams = { projectId: req.projectId, source: req.source, branch, txId: req.txId, author: req.author, producer: producer.id, frames: src.frames, ...size };
+    const job = yield* deps.engine.submit(owner, { kind: MEDIA_MATTE_ENCODE, params, project: req.projectId });
+    return yield* waitFor(deps, job, "matte encode");
+  });
+}

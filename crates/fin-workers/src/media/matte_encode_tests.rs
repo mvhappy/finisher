@@ -68,12 +68,22 @@ fn short_and_misplaced_chunks_are_typed() {
         b.truncate(b.len() - 1);
         Ok(b)
     };
-    let e = Chunks::new(size, 70).frame(0, &mut short, &name).unwrap_err();
-    assert_eq!((e.code.as_str(), &e.details["reason"]), ("SHM_REFUSED", &json!("truncated")));
+    let e = Chunks::new(size, 70)
+        .frame(0, &mut short, &name)
+        .unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), &e.details["reason"]),
+        ("SHM_REFUSED", &json!("truncated"))
+    );
     assert_eq!(e.details["file"], "in/alpha-000000.bin");
     let mut swapped = |k: u32, _| Ok(files[&(1 - k)].clone());
-    let e = Chunks::new(size, 70).frame(0, &mut swapped, &name).unwrap_err();
-    assert_eq!((e.code.as_str(), &e.details["reason"]), ("JOB_INPUT_INVALID", &json!("header")));
+    let e = Chunks::new(size, 70)
+        .frame(0, &mut swapped, &name)
+        .unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), &e.details["reason"]),
+        ("JOB_INPUT_INVALID", &json!("header"))
+    );
 }
 
 struct Gray {
@@ -83,7 +93,12 @@ struct Gray {
 impl Frames for Gray {
     fn frame(&mut self, _: u64) -> Result<RawFrame, CoreError> {
         let size = Size::new(64, 64);
-        Ok(RawFrame::i420(size, vec![200; 64 * 64], vec![128; 32 * 32], vec![128; 32 * 32]))
+        Ok(RawFrame::i420(
+            size,
+            vec![200; 64 * 64],
+            vec![128; 32 * 32],
+            vec![128; 32 * 32],
+        ))
     }
 
     fn between(&mut self, _: u64) -> Result<(), CoreError> {
@@ -130,7 +145,10 @@ fn encoder_policy_matte_purpose() {
         table: Some(&t),
     };
     let av1 = matte_config(Size::new(64, 64), nominal_rate(&t));
-    assert_eq!((av1.purpose, av1.codec), (EncodePurpose::Matte, VideoCodec::Av1));
+    assert_eq!(
+        (av1.purpose, av1.codec),
+        (EncodePurpose::Matte, VideoCodec::Av1)
+    );
     let cfg = EncoderConfig {
         codec: VideoCodec::H264,
         ..av1
@@ -139,8 +157,8 @@ fn encoder_policy_matte_purpose() {
     let mut src = Gray {
         dir: tempfile::tempdir().unwrap(),
     };
-    let e = encode_pipeline::encode(&probe(vec![gpu.clone()]), &cfg, &track, 4, &mut src)
-        .unwrap_err();
+    let e =
+        encode_pipeline::encode(&probe(vec![gpu.clone()]), &cfg, &track, 4, &mut src).unwrap_err();
     assert_eq!(e.code, "CODEC_UNAVAILABLE");
     assert_eq!(e.details["reason"], "gpuForDistributed", "{e:?}");
     let os = FakeEncoderBackend::new("mf-ms", false, &[VideoCodec::H264]).arc();

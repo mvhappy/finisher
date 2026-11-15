@@ -203,6 +203,20 @@ export declare class Engine {
    */
   prepareAssetJob(branch: string, asset: string, inputDir: string): Promise<string>;
   /**
+   * The frames and display size a matte of video asset `source` on `branch` must have (6D Task
+   * 17): `{rev, fingerprint, frames, width, height}` JSON. Rejects `ASSET_NOT_FOUND`,
+   * `ASSET_TYPE_UNSUPPORTED` (not a video asset), `ASSET_CHANGED` and the probe's errors.
+   */
+  matteSource(branch: string, source: string): Promise<string>;
+  /**
+   * Writes `table.bin` (the source's sample table) and the chunks staged in `stagedDir` into
+   * `inputDir` (the job's `in/`, which must exist) for a `media.matteEncode` with `paramsJson`,
+   * each chunk checked against the shape; resolves to `{rev, fingerprint, frames, chunks}` JSON.
+   * Rejects as `matteSource`, `JOB_PARAMS_INVALID` and `MEDIA_LIMIT` for the shape,
+   * `JOB_INPUT_INVALID {reason: framesOverSource | header}` and `SHM_REFUSED` (`truncated`, the checked open's).
+   */
+  prepareMatteJob(branch: string, paramsJson: string, stagedDir: string, inputDir: string): Promise<string>;
+  /**
    * Prepares a `media.listen` (6C Task 21): writes `snapshot.json`, `manifest.json` (the assets
    * the audio plan of `[from, to)` references) and, with `paramsJson` (the job's `ListenParams`),
    * `params.json` with the plan samples filled into `inputDir` (the job's existing `in/`).

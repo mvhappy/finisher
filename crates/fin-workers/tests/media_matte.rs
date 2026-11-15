@@ -70,6 +70,7 @@ fn params(frames: u32) -> MatteEncodeParams {
         branch: None,
         tx_id: None,
         producer: None,
+        author: None,
     }
 }
 
@@ -153,7 +154,11 @@ fn chunks_encoded_one_frame_per_source_frame() {
         // Every source time maps to the same frame index in the matte (the nearest-frame rule).
         for k in 0..140 {
             let t = Rational::new(k, 60).unwrap();
-            assert_eq!(frame_at(m, t).index, frame_at(s, t).index, "t {t}, vfr {vfr}");
+            assert_eq!(
+                frame_at(m, t).index,
+                frame_at(s, t).index,
+                "t {t}, vfr {vfr}"
+            );
         }
     }
 }
@@ -222,14 +227,22 @@ fn chunk_short_refused() {
         .unwrap();
     let res = run(&job, &p);
     let (code, d) = refusal(&res);
-    assert_eq!((code, d["reason"].as_str()), ("SHM_REFUSED", Some("truncated")), "{d}");
+    assert_eq!(
+        (code, d["reason"].as_str()),
+        ("SHM_REFUSED", Some("truncated")),
+        "{d}"
+    );
     assert_eq!(d["file"], names[1].as_str());
 
     let job = matte_job(&src.table, 70);
     std::fs::remove_file(job.path(&names[0])).unwrap();
     let res = run(&job, &p);
     let (code, d) = refusal(&res);
-    assert_eq!((code, d["reason"].as_str()), ("SHM_REFUSED", Some("missing")), "{d}");
+    assert_eq!(
+        (code, d["reason"].as_str()),
+        ("SHM_REFUSED", Some("missing")),
+        "{d}"
+    );
 
     // Chunk 1's header claims to start at frame 0.
     let job = matte_job(&src.table, 70);
@@ -239,7 +252,11 @@ fn chunk_short_refused() {
     std::fs::write(&path, bytes).unwrap();
     let res = run(&job, &p);
     let (code, d) = refusal(&res);
-    assert_eq!((code, d["file"].as_str()), ("JOB_INPUT_INVALID", Some(names[1].as_str())), "{d}");
+    assert_eq!(
+        (code, d["file"].as_str()),
+        ("JOB_INPUT_INVALID", Some(names[1].as_str())),
+        "{d}"
+    );
 }
 
 /// More alpha frames than the source presents: refused before anything is encoded.
@@ -252,8 +269,15 @@ fn chunk_count_over_source_refused() {
     let job = matte_job(&src.table, 31);
     let res = run(&job, &params(31));
     let (code, d) = refusal(&res);
-    assert_eq!((code, d["reason"].as_str()), ("JOB_INPUT_INVALID", Some("framesOverSource")), "{d}");
-    assert_eq!((d["frames"].as_u64(), d["sourceFrames"].as_u64()), (Some(31), Some(30)));
+    assert_eq!(
+        (code, d["reason"].as_str()),
+        ("JOB_INPUT_INVALID", Some("framesOverSource")),
+        "{d}"
+    );
+    assert_eq!(
+        (d["frames"].as_u64(), d["sourceFrames"].as_u64()),
+        (Some(31), Some(30))
+    );
     assert!(!job.path(MATTE_OUTPUT).exists());
     // Fewer is fine: the matte covers the source's first frames.
     let job = matte_job(&src.table, 20);

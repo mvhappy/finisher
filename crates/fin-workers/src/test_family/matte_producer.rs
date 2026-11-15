@@ -9,7 +9,9 @@ use std::io::Write;
 use fin_jobs::worker::JobCtx;
 use fin_jobs::{JobError, StartJob};
 use fin_media::Size;
-use fin_media::jobs::{TestMatteProducerParams, TestMatteProducerResult, chunk_count, chunk_file, chunk_header};
+use fin_media::jobs::{
+    TestMatteProducerParams, TestMatteProducerResult, chunk_count, chunk_file, chunk_header,
+};
 use fin_media::testing::moving_circle;
 use fin_shm::JobDir;
 use serde_json::Value;

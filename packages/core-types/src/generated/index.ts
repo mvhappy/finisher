@@ -9002,6 +9002,54 @@ export interface ManifestPcm {
   key: string;
 }
 /**
+ * `media.matteEncode` v1: encode the chunks in `in/` against `in/table.bin`. `source` is the
+ * asset whose frames the alpha follows; the host's fields (`branch`, `txId`, `producer`, `author`) say
+ * where the result is committed and whose chunks `prepare` copies; the worker reads only
+ * `frames`, `width` and `height`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MatteEncodeParams".
+ */
+export interface MatteEncodeParams {
+  /**
+   * The author of the commit (the caller's, as a `tx.commit`'s).
+   */
+  author?: string;
+  branch?: string;
+  frames: number;
+  height: number;
+  /**
+   * The finished producer job whose chunks the host staged (`prepare` copies them into `in/`).
+   */
+  producer?: string;
+  projectId: string;
+  /**
+   * The source asset (kind `media`, with video).
+   */
+  source: string;
+  /**
+   * The transaction the host commits the matte's `asset.add` under.
+   */
+  txId?: string;
+  width: number;
+}
+/**
+ * What a `media.matteEncode` answers.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MatteEncodeResult".
+ */
+export interface MatteEncodeResult {
+  /**
+   * The encoder that made it (`svt-av1`).
+   */
+  backend: string;
+  codec: VideoCodec;
+  frames: number;
+  height: number;
+  width: number;
+}
+/**
  * What `media.capabilities` v2 answers: per codec, profile and bit depth what this machine
  * decodes and encodes and through which backend (with guidance for every gap), the audio
  * codecs, the encoders that passed their test clip, the GPU a render would use and the worker.
@@ -10807,6 +10855,30 @@ export interface TestHelperParams {
  */
 export interface TestHelperResult {
   helpers: string[];
+}
+/**
+ * `media.testMatteProducer` v1 (test-hooks builds only): a moving circle's alpha as chunks in
+ * the job's `out/`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TestMatteProducerParams".
+ */
+export interface TestMatteProducerParams {
+  frames: number;
+  height: number;
+  width: number;
+}
+/**
+ * What the test producer answers.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TestMatteProducerResult".
+ */
+export interface TestMatteProducerResult {
+  chunks: number;
+  frames: number;
+  height: number;
+  width: number;
 }
 /**
  * `test.oom`: allocates and touches `mib` MiB, maps `mapFile` (if given) read-only and

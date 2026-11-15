@@ -478,12 +478,29 @@ fn delay_start_writes_an_empty_edit() {
         bytes: bytes.clone(),
     }
     .moov();
-    let elst = &moov.trak[0].edts.as_ref().unwrap().elst.as_ref().unwrap().entries;
+    let elst = &moov.trak[0]
+        .edts
+        .as_ref()
+        .unwrap()
+        .elst
+        .as_ref()
+        .unwrap()
+        .entries;
     assert_eq!((elst[0].segment_duration, elst[0].media_time), (3003, None));
-    assert_eq!((elst[1].segment_duration, elst[1].media_time), (3003, Some(0)));
+    assert_eq!(
+        (elst[1].segment_duration, elst[1].media_time),
+        (3003, Some(0))
+    );
     let d = fin_container::Demuxer::open(Cursor::new(bytes), &fin_container::Limits::default())
         .unwrap();
-    let pts: Vec<i64> = d.video().unwrap().table.frames().iter().map(|f| f.pts).collect();
+    let pts: Vec<i64> = d
+        .video()
+        .unwrap()
+        .table
+        .frames()
+        .iter()
+        .map(|f| f.pts)
+        .collect();
     assert_eq!(pts, [3003, 4004, 5005]);
 }
 

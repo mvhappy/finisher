@@ -55,7 +55,7 @@ pub const MATTE_PRESET: u8 = 6;
 pub const MATTE_CRF: u8 = 12;
 
 /// `media.matteEncode` v1: encode the chunks in `in/` against `in/table.bin`. `source` is the
-/// asset whose frames the alpha follows; the host's fields (`branch`, `txId`, `producer`) say
+/// asset whose frames the alpha follows; the host's fields (`branch`, `txId`, `producer`, `author`) say
 /// where the result is committed and whose chunks `prepare` copies; the worker reads only
 /// `frames`, `width` and `height`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -75,6 +75,9 @@ pub struct MatteEncodeParams {
     /// The finished producer job whose chunks the host staged (`prepare` copies them into `in/`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub producer: Option<String>,
+    /// The author of the commit (the caller's, as a `tx.commit`'s).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
 }
 
 impl MatteEncodeParams {
@@ -255,6 +258,7 @@ mod tests {
             branch: None,
             tx_id: None,
             producer: None,
+            author: None,
         }
     }
 
@@ -265,7 +269,11 @@ mod tests {
         assert_eq!(chunk_count(130, small), 3);
         assert_eq!(
             params(130, 160, 96).chunk_names(),
-            ["in/alpha-000000.bin", "in/alpha-000001.bin", "in/alpha-000002.bin"]
+            [
+                "in/alpha-000000.bin",
+                "in/alpha-000001.bin",
+                "in/alpha-000002.bin"
+            ]
         );
         let last = chunk_header(2, 130, small);
         assert_eq!((last.first, last.count), (128, 2));
@@ -299,10 +307,19 @@ mod tests {
     fn shape_is_bounded() {
         assert!(params(10, 160, 96).check().is_ok());
         let e = params(u32::MAX, 4096, 4096).check().unwrap_err();
-        assert_eq!((e.code.as_str(), e.details["limit"].as_str()), ("MEDIA_LIMIT", Some("matteBytes")));
+        assert_eq!(
+            (e.code.as_str(), e.details["limit"].as_str()),
+            ("MEDIA_LIMIT", Some("matteBytes"))
+        );
         for (w, h) in [(161, 96), (32, 96), (8192, 96)] {
-            assert_eq!(params(1, w, h).check().unwrap_err().code, "JOB_PARAMS_INVALID");
+            assert_eq!(
+                params(1, w, h).check().unwrap_err().code,
+                "JOB_PARAMS_INVALID"
+            );
         }
-        assert_eq!(params(0, 160, 96).check().unwrap_err().code, "JOB_PARAMS_INVALID");
+        assert_eq!(
+            params(0, 160, 96).check().unwrap_err().code,
+            "JOB_PARAMS_INVALID"
+        );
     }
 }

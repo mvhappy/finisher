@@ -51,9 +51,9 @@ impl Track<'_> {
             return Ok((at, self.tick));
         };
         let frames = table.frames();
-        let f = frames.get(i as usize).ok_or_else(|| {
-            encode_failed(format!("frame {i} is past the source's table"), entry)
-        })?;
+        let f = frames
+            .get(i as usize)
+            .ok_or_else(|| encode_failed(format!("frame {i} is past the source's table"), entry))?;
         let duration = match frames.get(i as usize + 1) {
             Some(next) => u32::try_from(next.pts - f.pts)
                 .map_err(|_| encode_failed("a source frame lasts too long", entry))?,
