@@ -9,7 +9,8 @@
 // `agents.finPath` resolves to: `CARGO_TARGET_DIR`'s or the checkout's `release/fin`, then
 // `debug/fin`) through `fake-hook.mjs --fin`. Only `pnpm e2e` and CI build one: without it the
 // cases whose hook must run `fin` skip with a notice (`cargo build -p fin` runs them), and under
-// `CI`, which builds it first, a missing `fin` fails `fin_is_built_under_ci`.
+// `CI` (which builds it first) or `FIN_REQUIRE_SERVER=1`, a missing `fin` fails
+// `fin_is_built_when_required`.
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { DatabaseSync } from "node:sqlite";
@@ -41,12 +42,13 @@ const DIRECT = () => ({ ...sandboxStatus(), hook: { kind: "disabled" as const, r
 const saved = process.env.FIN_TEST_SANDBOX_READY;
 const FIN = resolveFinPath({ models: [] } as unknown as Parameters<typeof resolveFinPath>[0]);
 const CI = process.env.CI !== undefined && process.env.CI !== "" && process.env.CI !== "false";
-const NO_FIN = !existsSync(FIN) && !CI;
-/** A case whose hook must run `fin`: skipped where none is built, except under `CI`. */
+const REQUIRED = CI || process.env.FIN_REQUIRE_SERVER === "1";
+const NO_FIN = !existsSync(FIN) && !REQUIRED;
+/** A case whose hook must run `fin`: skipped where none is built, except under `CI` or `FIN_REQUIRE_SERVER=1`. */
 const withFin = test.skipIf(NO_FIN);
 if (NO_FIN) console.warn(`hooks-credential: no fin at ${FIN} (cargo build -p fin): the cases that run it skip`);
 
-test.runIf(CI)("fin_is_built_under_ci", () => {
+test.runIf(REQUIRED)("fin_is_built_when_required", () => {
   expect(existsSync(FIN), FIN).toBe(true);
 });
 

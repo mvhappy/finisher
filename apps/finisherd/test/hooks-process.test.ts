@@ -795,7 +795,8 @@ describe("the hook profile under the real launcher (Linux and macOS)", () => {
     process.env.SECRET_X = "s3cret";
     try {
       const env = seen(await run(userHook(f, ["--report", "env"]), request(f), launched(f))).env as Record<string, string>;
-      expect(passedEnvNames(env)).toEqual(["FIN_HOOK_EVENT", "HOME", "LANG", "PATH", "TEMP", "TMP", "TMPDIR"]);
+      // Exact: under the launcher CoreFoundation sets no `__CF_USER_TEXT_ENCODING` (macOS 27).
+      expect(Object.keys(env).sort()).toEqual(["FIN_HOOK_EVENT", "HOME", "LANG", "PATH", "TEMP", "TMP", "TMPDIR"]);
     } finally {
       delete process.env.SECRET_X;
     }
