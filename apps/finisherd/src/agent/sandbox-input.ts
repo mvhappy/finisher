@@ -13,7 +13,7 @@ import { finError } from "../errors.ts";
 import type { AclBroker } from "../sandbox/broker.ts";
 import type { SandboxedChild } from "../sandbox/launch.ts";
 import type { SandboxMechanism, SandboxStatus, SandboxWarning } from "../sandbox/status.ts";
-import type { CliHomeRule } from "./cli-home.ts";
+import type { CliHomeRule, Unconfinable } from "./cli-home.ts";
 
 export { type ChildExit, LAUNCHER_UNAVAILABLE, REAP_GRACE_MS, type SandboxedChild } from "../sandbox/launch.ts";
 
@@ -51,9 +51,16 @@ export interface SessionSandbox {
    * `FIN_*` connection, project, credential or sign-in store variable (`hostEnv`).
    */
   readonly env: Readonly<Record<string, string>>;
-  /** The `agent` profile's status when the sandbox opened. */
+  /** The `agent` profile's status when the sandbox opened (the mechanism's, whatever `mode` is). */
   readonly status: SandboxMechanism;
+  /** How its processes start; under the launcher, the CLI process alone may start `direct` (`cliUnconfined`). */
   readonly mode: SandboxMode;
+  /**
+   * Set when the sandbox runs under the launcher but its CLI process starts `direct`, because
+   * the CLI's home cannot be granted to it alone (owner question O5, `cli-home.ts`): every other
+   * process (Finisher's shell) stays under the launcher with the home denied.
+   */
+  readonly cliUnconfined?: Unconfinable;
   /** The `agent` profile's persistent warning (`SANDBOX_DISABLED` where it runs unconfined). */
   readonly warning?: SandboxWarning;
   /** `workspace/<sessionId>/`, the session's working directory (a host sandbox's own). */
@@ -64,6 +71,18 @@ export interface SessionSandbox {
    */
   readonly cliHome?: CliHomeRule;
   spawn(argv: readonly string[], opts: SpawnOptions): Effect.Effect<SandboxedChild, FinError>;
+}
+
+/**
+ * What a provider request of `sb`'s session is told about confinement (`permissions.ts`, owner
+ * Q3a): `true` where nothing confines its processes (`direct`, or a launcher that confines
+ * nothing), `"cli"` where only the CLI process runs unconfined (its file tools' writes are held
+ * to the workspace; Finisher's shell is confined), else `false`.
+ */
+export function unconfinedOf(sb: Pick<SessionSandbox, "mode" | "status" | "cliUnconfined"> | undefined): boolean | "cli" {
+  if (sb === undefined) return false;
+  if (sb.mode === "direct" || sb.status.kind !== "enforced") return true;
+  return sb.cliUnconfined === undefined ? false : "cli";
 }
 
 /** What the launcher observed (spec §8.8): no path, only the root kind. */

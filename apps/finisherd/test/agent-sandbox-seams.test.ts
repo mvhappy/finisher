@@ -12,7 +12,7 @@ import type { Harness, Session } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { assertSessionEnv, openHostSandbox, openSessionSandbox, type SandboxedChild, type SessionSandbox, type SessionSandboxDeps } from "../src/agent/sandbox.ts";
+import { assertSessionEnv, openHostSandbox, openSessionSandbox, type SandboxedChild, type SessionSandbox, type SessionSandboxDeps, unconfinedOf } from "../src/agent/sandbox.ts";
 import { assertSpawnEnv, CLAUDE_CODE_ENV, harnessExtra, NEVER_IN_SESSION, sessionKeys } from "../src/agent/sandbox-env.ts";
 import { ensureHostDirs, hostProjectDir, removeHostDirs, sweepHostSandboxes } from "../src/agent/session-dirs.ts";
 import { resolveSandboxExecPath } from "../src/sandbox/exec.ts";
@@ -486,15 +486,26 @@ describe("the host sandbox (detection and the probe)", () => {
     });
     // Without `CLAUDE_CONFIG_DIR` (`~/.claude` + `~/.claude.json`): no grant is written on Linux
     // or macOS (owner question O5: the CLI rewrites `~/.claude.json` by rename in `$HOME`), so
-    // the sandbox opens `direct` with the warning naming why.
+    // the CLI process alone starts `direct`; every other process stays under the launcher with
+    // the home denied (review 7D-1 S1), and the warning names why.
     const { CLAUDE_CONFIG_DIR: _c, ...noVar } = parent();
     await within(openHostSandbox("detect", "claudeCode", deps({ status: ENFORCED_STUB, launcher: () => stub, parent: noVar })), async (box) => {
-      expect(box.mode).toBe("direct");
-      expect(box.status.kind).not.toBe("enforced");
-      expect(box.warning).toMatchObject({ code: "SANDBOX_DISABLED", details: { profile: "agent", cliHome: "notGranted", question: "O5" } });
+      expect(box.mode).toBe("launcher");
+      expect(box.status.kind).toBe("enforced");
+      expect(box.cliUnconfined).toBe("O5");
+      expect(unconfinedOf(box)).toBe("cli");
+      expect(box.warning).toMatchObject({ code: "SANDBOX_DISABLED", details: { profile: "agent", reason: "cliHomeNotGranted", cliHome: "notGranted", question: "O5" } });
+      expect(box.warning?.fix).not.toMatch(/CLAUDE_CONFIG_DIR for finisherd and sign/);
       expect(box.cliHome?.roots).toEqual(["/home/u/.claude", "/home/u/.claude.json"]);
+      rmSync(request, { force: true });
       const cli = await collect(await Effect.runPromise(box.spawn(printEnv("HOME", "CLAUDE_CONFIG_DIR"), { cwd: box.workspace, stdio: "pipe", cliHome: true })));
       expect(lines(cli.stdout)).toEqual({ HOME: "/home/u", CLAUDE_CONFIG_DIR: "-" });
+      // Started without the launcher: no policy request was written for it.
+      expect(existsSync(request)).toBe(false);
+      const other = await run(box, printEnv("HOME"));
+      expect(lines(other.stdout)).toEqual({ HOME: box.env.HOME });
+      const req = JSON.parse(readFileSync(request, "utf8")) as { input: Record<string, unknown> };
+      expect(req.input.cliHome).toBeUndefined();
     });
     // Codex: its own home, and the same CLI-only rule.
     await within(openHostSandbox("detect", "codex", deps({ status: ENFORCED_STUB, launcher: () => stub })), async (box) => {

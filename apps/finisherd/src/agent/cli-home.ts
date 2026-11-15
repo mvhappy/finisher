@@ -13,7 +13,8 @@
 // - **The grant** (`grant`) is the CLI process's alone (`SpawnOptions.cliHome`): the home roots
 //   and Claude Code's state paths under `HOME` (`~/.cache/claude-cli-nodejs`,
 //   `~/.local/state/claude`; 7D Task 19 Step 0).
-// - **Where no grant can be written** the session runs `direct` (`unconfinable`):
+// - **Where no grant can be written** (`unconfinable`) the CLI runs without one: the whole
+//   session `direct` on Windows, the CLI process alone `direct` under O5 (`sandbox.ts`):
 //   - Windows (owner question O10): a CLI-only capability means the ACL broker walks the home
 //     and rewrites the DACL of every object in it, the credential files included;
 //   - Claude Code on `~/.claude` + `~/.claude.json` off Windows (owner question O5): verified on
@@ -21,7 +22,8 @@
 //     `$HOME` with a lock directory beside it, which Landlock cannot grant without `$HOME`
 //     itself. With `CLAUDE_CONFIG_DIR` the file is `$CLAUDE_CONFIG_DIR/.claude.json` and the
 //     directory grant covers it. macOS is built the same way until Task 18 validates
-//     Seatbelt's sibling-name rule (O5(a) would grant it there).
+//     Seatbelt's sibling-name rule (O5(a) would grant it there). TODO(owner O5): the CLI
+//     process alone `direct`, the agent's commands under the launcher (review 7D-1 S1).
 // - **The `cliHome` rule** (`cliHomeRule`, `permissions.ts`): a CLI file tool's path in the home
 //   is denied in every mode, except Claude Code's reads under `skills/`, `plugins/` and
 //   `projects/<this session's encoded workspace>/`, and writes only under that folder's

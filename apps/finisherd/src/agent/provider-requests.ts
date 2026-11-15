@@ -28,8 +28,9 @@
 //   card is refused (it is expired) and reaches no one.
 // - **Deny messages.** Every deny carries the server's reason (`denyMessage`), which a provider
 //   shows its model (Claude Code's `deny.message`).
-// - **Unconfined.** `RequestContext.unconfined` (the session sandbox's `agent` profile is not
-//   enforced) is handed to `permissions.ts`, whose managed rule then applies (owner Q3a).
+// - **Unconfined.** `RequestContext.unconfined` (`unconfinedOf`: `true` where the session
+//   sandbox's `agent` profile confines nothing, `"cli"` where only the CLI process runs outside
+//   it, owner question O5) is handed to `permissions.ts`, whose managed rule then applies (owner Q3a).
 // - **Gone.** Requests waiting here are the live instance's: a restart loses them with the
 //   instance (the provider is gone too); an answer then reaches no one and is still recorded.
 // - **Allowed shell calls** (7D Task 12): every allow, by policy or by a person, first opens the
@@ -54,8 +55,8 @@ export interface RequestContext {
   /** Answers the provider's request (the error it refused the answer with, if any). */
   readonly respond: (a: RuntimeAnswer) => Promise<FinError | null | undefined>;
   readonly log: (message: string, details: Record<string, unknown>) => void;
-  /** The session's sandbox does not enforce the `agent` profile (`permissions.ts`, owner Q3a). */
-  readonly unconfined?: boolean;
+  /** What of the session confines nothing (`unconfinedOf`; `permissions.ts`, owner Q3a). */
+  readonly unconfined?: boolean | "cli";
   /** The instance's CLI home (`permissions.ts`'s `cliHome` rule, plan 7D Task 19). */
   readonly cliHome?: CliHomeRule | undefined;
   /** The Finisher call the request asks about (`request.providerId`'s), when announced. */
@@ -188,7 +189,7 @@ export class ProviderRequests {
       const err = await ctx.respond(allow ? { kind: "approval", allow, ...callOf(ctx) } : { kind: "approval", allow, message: denyMessage(node) });
       if (err) ctx.log("agent runtime: the provider refused an answer", { code: err.code });
     };
-    const decided = await run(this.#d.permissions.explain(ctx.session, { tool, input, ...(ctx.unconfined === true ? { unconfined: true } : {}), ...(ctx.cliHome === undefined ? {} : { cliHome: ctx.cliHome }) }));
+    const decided = await run(this.#d.permissions.explain(ctx.session, { tool, input, ...(ctx.unconfined === true || ctx.unconfined === "cli" ? { unconfined: ctx.unconfined } : {}), ...(ctx.cliHome === undefined ? {} : { cliHome: ctx.cliHome }) }));
     if (Exit.isFailure(decided)) return answer(false, { reason: "rulesUnreadable" });
     const x = decided.value;
     const why = { reason: x.reason, ...(x.rule === undefined ? {} : { rule: x.rule }), ...(x.layer === undefined ? {} : { layer: x.layer }) };

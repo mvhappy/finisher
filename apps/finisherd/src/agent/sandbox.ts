@@ -16,9 +16,12 @@
 // **The CLI's own home** (spec §8.6.3): only the process spawned with `SpawnOptions.cliHome` (the
 // CLI itself) gets `finisherd`'s `HOME`, `SHELL` and home variable and, under the launcher, the
 // grant on the home (`AgentInput.cliHome`); every other process keeps `HOME` = `tmp/home` and
-// the home denied. Where the grant cannot be written (Windows, owner question O10; Claude Code
-// on `~/.claude.json` off Windows, O5) the sandbox opens `direct` with `SANDBOX_DISABLED`
-// (`details.cliHome: "notGranted"`). The sandbox carries the instance's `cliHome` rule
+// the home denied. Where the grant cannot be written the CLI runs without it, with
+// `SANDBOX_DISABLED` (`details: {reason: "cliHomeNotGranted", cliHome: "notGranted", question}`):
+// on Windows (owner question O10) the whole sandbox opens `direct`; for Claude Code on
+// `~/.claude.json` off Windows (O5) only the CLI process starts `direct` (`cliUnconfined`), and
+// every other process, Finisher's shell among them, stays under the launcher with the home
+// denied (review 7D-1 S1). The status stays the mechanism's. The sandbox carries the instance's `cliHome` rule
 // (`SessionSandbox.cliHome`, `permissions.ts`), its roots resolved once here.
 // Every process starts in a process group of its own and the whole group is killed when its
 // leader exits or the scope closes (session end, or the instance replaced). On Linux and
@@ -60,7 +63,7 @@ import { finError, toFinError } from "../errors.ts";
 import { grantTable, sessionOwner } from "../sandbox/broker.ts";
 import { resolveSandboxExecPath } from "../sandbox/exec.ts";
 import { killAll, startProcess } from "../sandbox/launch.ts";
-import { currentSandboxStatus, profileWarning, type SandboxMechanism, type SandboxWarning } from "../sandbox/status.ts";
+import { currentSandboxStatus, profileWarning, type SandboxWarning } from "../sandbox/status.ts";
 import { type CliHome, cliEnv, cliHomeRule, resolveCliHome, type Unconfinable } from "./cli-home.ts";
 import { assertSessionEnv, assertSpawnEnv, harnessExtra, hostEnv, sessionEnv } from "./sandbox-env.ts";
 import {
@@ -92,6 +95,7 @@ export {
   type SessionSandbox,
   type SessionSandboxDeps,
   type SpawnOptions,
+  unconfinedOf,
 } from "./sandbox-input.ts";
 
 /** What opening a sandbox prepared: its environment, working roots and profile input. */
@@ -300,10 +304,11 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
       if (typeof first !== "string") throw first;
       // The CLI's home, each root resolved once (`realpath` only, never anything under it).
       const home: CliHome | undefined = b.cliHome ? await resolveCliHome(b.harness, platform, parent) : undefined;
-      // Where the CLI's home cannot be granted to the CLI alone, the session runs `direct` (module docs).
+      // Where the CLI's home cannot be granted to the CLI alone (module docs): on Windows (O10)
+      // the session runs `direct`; under O5 only the CLI process does (`cliDirect`).
       const unconfinable = first === "launcher" && home?.unconfinable !== undefined ? home.unconfinable : undefined;
-      const mode: SandboxMode = unconfinable === undefined ? first : "direct";
-      const agentStatus: SandboxMechanism = unconfinable === undefined ? status.agent : { kind: "disabled", reason: "profileNotReady" };
+      const mode: SandboxMode = unconfinable === "O10" ? "direct" : first;
+      const cliDirect = unconfinable === "O5";
       const p = await b.prepare(mode, status.os);
       const { env, workspace, input: base } = p;
       if (mode === "launcher") {
@@ -319,12 +324,14 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
         await grant(base);
       }
       const launcher = mode === "launcher" ? (deps.launcher ?? resolveSandboxExecPath)() : "";
-      const warning = unconfinable === undefined ? profileWarning("agent", status.os, status.agent) : cliHomeWarning(status.os, unconfinable);
+      // A profile that confines nothing anyway keeps its own warning (it says more).
+      const warning = unconfinable !== undefined && status.agent.kind === "enforced" ? cliHomeWarning(status.os, unconfinable) : profileWarning("agent", status.os, status.agent);
       const rule = home === undefined ? undefined : cliHomeRule(home, workspace, platform);
       return {
         env,
-        status: agentStatus,
+        status: status.agent,
         mode,
+        ...(cliDirect ? { cliUnconfined: unconfinable } : {}),
         ...(warning === undefined ? {} : { warning }),
         workspace,
         ...(rule === undefined ? {} : { cliHome: rule }),
@@ -350,22 +357,24 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
                 assertSessionEnv(childEnv, s, { expect: env, extra: harnessExtra(b.harness), host: b.host, platform, ...(cli === undefined ? {} : { cli }) });
               }
               let input = base;
+              // The CLI process without a grant it can have (O5) starts `direct`, it alone.
+              const launched = mode === "launcher" && !(cli !== undefined && cliDirect);
               // Its grant on the home, under the launcher only, never on Windows (O10).
-              if (cli !== undefined && home !== undefined && mode === "launcher" && platform !== "win32") {
+              if (cli !== undefined && home !== undefined && launched && platform !== "win32") {
                 input = { ...input, cliHome: [...home.grant] };
                 checkInput(input, status.os);
               }
               if (opts.extraRead !== undefined && opts.extraRead.length > 0) {
                 const extra = await Promise.all(opts.extraRead.map(canonical));
                 input = { ...input, toolchains: [...input.toolchains!, ...extra] };
-                if (mode === "launcher") {
+                if (launched) {
                   checkInput(input, status.os);
                   // The session's own (revoked with it), never static toolchain grants.
                   await grant(input, extra);
                 }
               }
               if (closed.v) throw finError("SESSION_INTERRUPTED", "the session's sandbox is closed", { sessionId: b.id });
-              const child = await startProcess(mode === "launcher" ? { launcher, request: { profile: "agent", input } } : undefined, argv, cwd, childEnv, platform, (exit, launcherFailed) => {
+              const child = await startProcess(launched ? { launcher, request: { profile: "agent", input } } : undefined, argv, cwd, childEnv, platform, (exit, launcherFailed) => {
                 if (launcherFailed && exit.code === LAUNCHER_UNAVAILABLE) deps.onViolation?.({ sessionId: b.id, op: "apply", profile: "agent", rootKind: "none" });
               });
               const kept = keepOutput(child);
@@ -396,11 +405,18 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
 /** The warning of a sandbox opened `direct` because the CLI's home cannot be granted (module docs). */
 function cliHomeWarning(os: string, q: Unconfinable): SandboxWarning {
   const base = profileWarning("agent", os, { kind: "disabled", reason: "profileNotReady" })!;
-  const fix =
+  // Neither text presumes the owner's answer (review 7D-1 nit).
+  const [message, fix] =
     q === "O10"
-      ? "On Windows the CLI's own home is not granted to the sandbox until owner question O10 is answered (spec §8.6.5), so CLI sessions run without it."
-      : "Claude Code rewrites ~/.claude.json beside your home's other files, which the sandbox cannot grant to it alone (owner question O5, spec §8.6.5). To keep the sandbox on, set CLAUDE_CONFIG_DIR for finisherd and sign Claude Code in there.";
-  return { ...base, details: { ...base.details, cliHome: "notGranted", question: q }, fix };
+      ? [
+          "the agent sandbox is off for CLI sessions on Windows: the CLI's own home cannot be granted to the CLI alone yet",
+          "This stays so until owner question O10 is answered (spec §8.6.5).",
+        ]
+      : [
+          "Claude Code itself runs outside the agent sandbox on its default home (~/.claude with ~/.claude.json); Finisher's shell stays in it",
+          "This stays so until owner question O5 is answered (spec §8.6.5). A home named by CLAUDE_CONFIG_DIR is granted to the CLI instead.",
+        ];
+  return { ...base, message, details: { ...base.details, reason: "cliHomeNotGranted", cliHome: "notGranted", question: q }, fix };
 }
 
 /** The runtime's view of session sandboxes (one per server; `wiring.ts` builds it). */

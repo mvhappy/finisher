@@ -17,7 +17,7 @@ import { type CliLine, decodeLine } from "../src/agent/claude/protocol.ts";
 import { cliEnv, cliHomeHarness, cliHomeRule, encodeProjectPath, resolveCliHome } from "../src/agent/cli-home.ts";
 import { CLI_HOME_RULE, providerPermissions } from "../src/agent/permissions.ts";
 import type { RuleSource } from "../src/agent/rules.ts";
-import { openSessionSandbox, type SessionSandboxDeps } from "../src/agent/sandbox.ts";
+import { openSessionSandbox, type SessionSandboxDeps, unconfinedOf } from "../src/agent/sandbox.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
 
 const WIN = process.platform === "win32";
@@ -101,9 +101,12 @@ describe("which home, and how it is resolved (spec §8.6.1)", () => {
       const scope = await Effect.runPromise(Scope.make());
       try {
         const box = await Effect.runPromise(Scope.provide(scope)(openSessionSandbox(s, harness, deps)));
+        // The whole session runs `direct` (no grant to the broker); the status stays the
+        // mechanism's and the warning names why (review 7D-1 nit: not `profileNotReady`).
         expect(box.mode, harness).toBe("direct");
-        expect(box.status.kind).not.toBe("enforced");
-        expect(box.warning).toMatchObject({ code: "SANDBOX_DISABLED", details: { cliHome: "notGranted", question: "O10" } });
+        expect(box.status.kind).toBe("enforced");
+        expect(unconfinedOf(box)).toBe(true);
+        expect(box.warning).toMatchObject({ code: "SANDBOX_DISABLED", details: { reason: "cliHomeNotGranted", cliHome: "notGranted", question: "O10" } });
         // The rule still applies: Finisher's permission checks are what stands there.
         expect(box.cliHome?.roots.length).toBeGreaterThan(0);
       } finally {
@@ -198,6 +201,12 @@ describe("the cliHome rule (spec §7.4)", () => {
       expect((await Effect.runPromise(perms.explain(session("plan"), { tool: "Write", input: { file_path, content: "x" } }))).decision, file_path).toBe("deny");
       expect((await Effect.runPromise(perms.explain(session("draft"), { tool: "Write", input: { file_path, content: "x" }, unconfined: true }))).decision, file_path).toBe("deny");
     }
+    // Only the CLI process unconfined (O5, review 7D-1 S1): its file tools' writes are held to the
+    // workspace as Q3a holds them, while Finisher's shell, still under the launcher, is not asked.
+    const cliOnly = (tool: string, input: unknown) => Effect.runPromise(perms.explain(session("draft"), { tool, input, unconfined: "cli" }));
+    expect(await cliOnly("Write", { file_path: join(tmp, "elsewhere", "x"), content: "x" })).toMatchObject({ decision: "deny", reason: "unconfined" });
+    expect(await cliOnly("mcp__finisher__shell", { command: "ls" })).toMatchObject({ decision: "allow" });
+    expect(await Effect.runPromise(perms.explain(session("draft"), { tool: "mcp__finisher__shell", input: { command: "ls" }, unconfined: true }))).toMatchObject({ decision: "ask", reason: "unconfined" });
     // A folder named `~` written as `./~` is the workspace's.
     expect((await decide("plan", "Write", { file_path: "./~/notes.md", content: "x" })).decision).toBe("allow");
     // A file tool outside the home is not this rule's; neither is a tool that is not a file tool.

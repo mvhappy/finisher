@@ -21,7 +21,9 @@
 //   `mcp__finisher__shell` are one shell, so a request of either is evaluated under both tool
 //   names: a rule written for `tool:Bash(...)` holds for the brokered shell and the reverse.
 // - **While the `agent` profile is not enforced** (owner Q3a, 2026-11-12; the request's
-//   `unconfined`: its session sandbox runs `direct`, or under a launcher that confines nothing),
+//   `unconfined`: its session sandbox runs `direct`, or under a launcher that confines nothing;
+//   `"cli"` when only the CLI process starts `direct`, owner question O5, and then only the
+//   write check below applies, since Finisher's shell is still confined),
 //   a managed-layer rule applies: a write tool's path outside `workspace/<session>/` is denied in
 //   every mode (as `plan` denies it always), and a shell command is asked (`UNCONFINED_SHELL_RULE`,
 //   layer `managed`: no remembered allow lifts it), so a person sees every shell command until
@@ -94,11 +96,14 @@ export const OVERSIZED_RULE = "tool.oversized";
 
 export type ProviderDecision = "allow" | "deny" | { readonly ask: string };
 
-/** One provider request: its tool, input, and whether its session's `agent` profile confines nothing (module docs). */
+/**
+ * One provider request: its tool, input, and what of its session the `agent` profile does not
+ * confine (module docs): `true` nothing, `"cli"` the CLI process alone (owner question O5).
+ */
 export interface ProviderRequest {
   readonly tool: string;
   readonly input: unknown;
-  readonly unconfined?: boolean;
+  readonly unconfined?: boolean | "cli";
   /** The instance's CLI home (`cli-home.ts`): a file tool's path in it is denied (module docs). */
   readonly cliHome?: CliHomeRule;
 }
@@ -289,7 +294,9 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       // workspace (a link there to a file outside passes), and compares paths with the case they
       // are given (on a case-insensitive file system `Workspace/S1` names the same folder and is
       // refused; a differently cased path into another folder could pass).
-      const unconfined = req.unconfined === true;
+      // The CLI process unconfined (either way) holds its file tools' writes to the workspace;
+      // a shell command is asked only where Finisher's shell is unconfined too.
+      const unconfined = req.unconfined === true || req.unconfined === "cli";
       if ((s.mode === "plan" || unconfined) && WRITE_TOOLS.has(req.tool)) {
         const dir = d.dirOf(s.projectId);
         const written = PATH_FIELDS.map((k) => field(req.input, k)).find((v): v is string => typeof v === "string" && v !== "");
@@ -303,7 +310,7 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       }
       if (o.effect === "ask") return { decision: "ask", reason: "rule", rule: o.rule.id, layer: o.layer, command } satisfies Explained;
       if (big) return { decision: "ask", reason: "size", rule: OVERSIZED_RULE, layer: "managed", command } satisfies Explained;
-      if (unconfined && SHELL_TOOLS.includes(req.tool)) return { decision: "ask", reason: "unconfined", rule: UNCONFINED_SHELL_RULE, layer: "managed", command } satisfies Explained;
+      if (req.unconfined === true && SHELL_TOOLS.includes(req.tool)) return { decision: "ask", reason: "unconfined", rule: UNCONFINED_SHELL_RULE, layer: "managed", command } satisfies Explained;
       return { decision: "allow", reason: "sandbox", command } satisfies Explained;
     });
   return {
