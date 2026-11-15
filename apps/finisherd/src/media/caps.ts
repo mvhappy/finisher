@@ -1,18 +1,19 @@
 // `media.capabilities` (6A plan Task 13): what this machine's media worker can decode, encode
 // and draw on, answered by a warm `media.capabilities` job once per server run and kept.
-// A failure is not kept: the next call asks again. The first answer sizes the `hwenc` pool
-// (6B-1 Task 9, Decision 18): the smallest session limit the probe counted on a hardware
-// encoder, else 2 (the pool's default, which a failed or v1 answer leaves as it is). It also pins
-// the media GPU adapter (6D): the answer's adapter, which the worker's probe chose as the best of
-// up to three enumerations, becomes the family's `FIN_GPU_ADAPTER`, and the warm media workers
-// spawned before it are renewed. An operator's own `FIN_GPU_ADAPTER` (`none` turns pinning off)
-// wins; a software adapter is never pinned. Unless `FIN_GPU=software`, a look waits for that
-// answer before it is submitted (`pinFirst`, 6D review S1), and a pin that stays missing through
-// a media job's retries is dropped with the cached answer, so the next answer pins again (O4).
+// Concurrent calls share one ask, so the answer's effects run once (6D re-check O-a). A failure
+// is kept for [`FAILED_KEEP_MS`] (O-c), then the next call asks again. The first answer sizes the
+// `hwenc` pool (6B-1 Task 9, Decision 18): the smallest session limit the probe counted on a
+// hardware encoder, else 2 (the pool's default, which a failed or v1 answer leaves as it is). It
+// also pins the media GPU adapter (6D): the answer's adapter, which the worker's probe chose as
+// the best of up to three enumerations, becomes the family's `FIN_GPU_ADAPTER`, and the warm
+// media workers spawned before it are renewed. An operator's own `FIN_GPU_ADAPTER` (`none` turns
+// pinning off) wins; a software adapter is never pinned. Unless `FIN_GPU=software`, a look waits
+// for that answer before it is submitted (`pinFirst`, 6D review S1). A pin that stays missing
+// through a media job's retries gets a notice and stays (re-check SF1): never dropped for the run.
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 // v1 until the worker answers v2 (6B-1 Task 8).
 import type { LegacyMediaCapabilities as MediaCapabilities } from "@finisher/core-types";
-import { Effect } from "effect";
+import { Effect, Exit } from "effect";
 import { finError } from "../errors.ts";
 import { MEDIA_CAPABILITIES } from "../jobs/kinds/media.capabilities.ts";
 import { MEDIA_FAMILY } from "../jobs/kinds/media.look.ts";
@@ -20,6 +21,9 @@ import type { JobEngine } from "../jobs/api.ts";
 import type { MediaRpcDeps } from "./look.ts";
 
 const WAIT_MS = 60_000;
+
+/** How long a failed ask is kept: a call within it fails at once with the same error (O-c). */
+export const FAILED_KEEP_MS = 30_000;
 
 /** `hwenc` when the report counts no session limit on a hardware encoder. */
 export const HWENC_DEFAULT = 2;
@@ -73,9 +77,9 @@ export function adapterMissingOf(job: JobView): string | undefined {
 export type CapabilitiesCache = ((owner: JobOwner) => Effect.Effect<MediaCapabilities, FinError>) & {
   readonly current: () => MediaCapabilities | undefined;
   /**
-   * A media job failed with pinned adapter `wanted` missing after its retries (O4). The host's
-   * own pin goes with a notice, and so does the cached answer and the workers spawned with it:
-   * the next ask probes again. An operator's pin (or another, earlier one) gets a notice only.
+   * A media job failed with pinned adapter `wanted` missing after its retries (O4). A notice,
+   * once a run, for the host's pin as for an operator's; nothing is dropped (re-check SF1): an
+   * unpinned worker could draw on another GPU, and a probe under the same load could pin one.
    */
   readonly adapterMissing: (wanted: string) => void;
 };
@@ -85,50 +89,63 @@ export function mediaCapabilities(deps: {
   readonly engine: MediaRpcDeps["engine"] & Partial<Pick<JobEngine, "definePool" | "kinds" | "retireWarm">>;
   /** Called once, with the first answer (6B-1 Task 14: the `proxy540` stage registers then). */
   readonly onAnswer?: (answer: MediaCapabilities) => void;
-  /** Notices (a dropped pin). */
+  /** Notices (a pin missing through a job's retries). */
   readonly log?: (message: string) => void;
+  /** The clock of the failure's keep ([`FAILED_KEEP_MS`]); `Date.now` by default. */
+  readonly now?: () => number;
 }): CapabilitiesCache {
+  const now = deps.now ?? Date.now;
   let cached: MediaCapabilities | undefined;
-  let answered = false;
+  /** The last ask's failure, and when (kept for `FAILED_KEEP_MS`). */
+  let failed: { readonly error: FinError; readonly at: number } | undefined;
+  /** The ask in flight: its waiters share it (it runs on, whichever of them is interrupted). */
+  let inflight: Promise<Exit.Exit<MediaCapabilities, FinError>> | undefined;
   /** The pin this cache set (`undefined`: none, or the operator's). */
   let hostPin: string | undefined;
+  /** The pins already noticed missing (one notice each a run). */
+  const noticed = new Set<string>();
+  const answered = (answer: MediaCapabilities): MediaCapabilities => {
+    const first = cached === undefined;
+    cached = answer;
+    failed = undefined;
+    const size = hwencSize(answer);
+    if (size !== HWENC_DEFAULT) deps.engine.definePool?.("hwenc", size);
+    const pin = process.env.FIN_GPU_ADAPTER === undefined ? adapterPin(answer) : undefined;
+    // Only a pin that changes renews the workers (O-a).
+    if (pin !== undefined && pin !== hostPin && deps.engine.kinds !== undefined) {
+      hostPin = pin;
+      deps.engine.kinds.setFamilyEnv(MEDIA_FAMILY, "FIN_GPU_ADAPTER", pin);
+      deps.engine.retireWarm?.(MEDIA_FAMILY, () => true);
+    }
+    if (first) deps.onAnswer?.(answer);
+    return answer;
+  };
+  const probe = (owner: JobOwner): Effect.Effect<MediaCapabilities, FinError> =>
+    Effect.gen(function* () {
+      const job = yield* deps.engine.submit(owner, { kind: MEDIA_CAPABILITIES, params: {} });
+      const [done] = yield* deps.engine.wait([job.id], { timeoutMs: WAIT_MS });
+      if (done?.state !== "succeeded") {
+        const e = done?.error;
+        return yield* Effect.fail(e === undefined ? finError("JOB_FAILED", `media.capabilities ended ${done?.state ?? "unknown"}`, { job: job.id }) : finError(e.code, e.message, e.details, e.fix));
+      }
+      return answered(done.result as MediaCapabilities);
+    }).pipe(Effect.tapError((error) => Effect.sync(() => (failed = { error, at: now() }))));
   const ask = (owner: JobOwner): Effect.Effect<MediaCapabilities, FinError> =>
     Effect.suspend(() => {
       if (cached !== undefined) return Effect.succeed(cached);
-      return Effect.gen(function* () {
-        const job = yield* deps.engine.submit(owner, { kind: MEDIA_CAPABILITIES, params: {} });
-        const [done] = yield* deps.engine.wait([job.id], { timeoutMs: WAIT_MS });
-        if (done?.state !== "succeeded") {
-          const e = done?.error;
-          return yield* Effect.fail(e === undefined ? finError("JOB_FAILED", `media.capabilities ended ${done?.state ?? "unknown"}`, { job: job.id }) : finError(e.code, e.message, e.details, e.fix));
-        }
-        cached = done.result as MediaCapabilities;
-        const size = hwencSize(cached);
-        if (size !== HWENC_DEFAULT) deps.engine.definePool?.("hwenc", size);
-        const pin = process.env.FIN_GPU_ADAPTER === undefined ? adapterPin(cached) : undefined;
-        if (pin !== undefined && deps.engine.kinds !== undefined) {
-          hostPin = pin;
-          deps.engine.kinds.setFamilyEnv(MEDIA_FAMILY, "FIN_GPU_ADAPTER", pin);
-          deps.engine.retireWarm?.(MEDIA_FAMILY, () => true);
-        }
-        if (!answered) {
-          answered = true;
-          deps.onAnswer?.(cached);
-        }
-        return cached;
-      });
+      if (failed !== undefined && now() - failed.at < FAILED_KEEP_MS) return Effect.fail(failed.error);
+      const shared = (inflight ??= Effect.runPromiseExit(probe(owner)).finally(() => (inflight = undefined)));
+      return Effect.promise(() => shared).pipe(Effect.flatMap((exit) => (Exit.isSuccess(exit) ? Effect.succeed(exit.value) : Effect.failCause(exit.cause))));
     });
   const adapterMissing = (wanted: string): void => {
-    if (hostPin === undefined) {
-      if (process.env.FIN_GPU_ADAPTER !== undefined) deps.log?.(`finisherd: the media GPU adapter ${wanted} that FIN_GPU_ADAPTER names stayed missing through a job's retries; set FIN_GPU_ADAPTER to another adapter, or to none`);
-      return;
-    }
-    if (wanted !== hostPin) return;
-    deps.log?.(`finisherd: the media GPU adapter ${hostPin} pinned from the capability answer stayed missing through a job's retries; the pin is dropped, and the next capability answer pins again`);
-    hostPin = undefined;
-    cached = undefined;
-    deps.engine.kinds?.setFamilyEnv(MEDIA_FAMILY, "FIN_GPU_ADAPTER", undefined);
-    deps.engine.retireWarm?.(MEDIA_FAMILY, () => true);
+    const operator = process.env.FIN_GPU_ADAPTER !== undefined;
+    if ((!operator && wanted !== hostPin) || noticed.has(wanted)) return;
+    noticed.add(wanted);
+    deps.log?.(
+      operator
+        ? `finisherd: the media GPU adapter ${wanted} that FIN_GPU_ADAPTER names stayed missing through a job's retries; set FIN_GPU_ADAPTER to another adapter, or to none`
+        : `finisherd: the media GPU adapter ${wanted} pinned from the capability answer stayed missing through a job's retries; the pin stays for this run (media jobs fail rather than draw on another GPU, and draw on it again once it is back); to draw elsewhere, restart finisherd with FIN_GPU_ADAPTER set to another adapter, or to none`,
+    );
   };
   return Object.assign(ask, { current: () => cached, adapterMissing });
 }

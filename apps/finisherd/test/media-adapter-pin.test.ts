@@ -10,7 +10,7 @@ import { FAMILY_ENV, type KindRegistry, type KindSpec, makeKindRegistry } from "
 import { MEDIA_CAPABILITIES, mediaCapabilitiesKind } from "../src/jobs/kinds/media.capabilities.ts";
 import { MEDIA_FAMILY, MEDIA_LOOK, registerMediaFamily } from "../src/jobs/kinds/media.look.ts";
 import { spawnRequest, type Worker } from "../src/jobs/warm-worker.ts";
-import { adapterMissingOf, adapterPin, mediaCapabilities, pinFirst } from "../src/media/caps.ts";
+import { adapterMissingOf, adapterPin, FAILED_KEEP_MS, mediaCapabilities, pinFirst } from "../src/media/caps.ts";
 import { look, type MediaRpcDeps } from "../src/media/look.ts";
 import { probeAtStart } from "../src/media/wiring.ts";
 import { FakeHost } from "./support/fake-host.ts";
@@ -79,8 +79,8 @@ const registry = {
 const LOOK = { projectId: "p1", at: ["0"] } as const;
 
 /** A warm `media` kind without files or a `prepare`: what the scripted workers below serve. */
-const scripted = (kind: string): KindSpec =>
-  ({ kind, version: 1, family: MEDIA_FAMILY, scopes: [], resources: [], warm: true, defaultPriority: "interactive", qos: "normal", timeoutS: 60, stallS: 30, maxAttempts: 1 }) as unknown as KindSpec;
+const scripted = (kind: string, maxAttempts = 1): KindSpec =>
+  ({ kind, version: 1, family: MEDIA_FAMILY, scopes: [], resources: [], warm: true, defaultPriority: "interactive", qos: "normal", timeoutS: 60, stallS: 30, maxAttempts }) as unknown as KindSpec;
 /** The early job: a warm media kind with a params type (the job host checks every kind's). */
 const SLOW = "media.probeDeep";
 
@@ -89,7 +89,7 @@ const SLOW = "media.probeDeep";
  * look with the `FIN_GPU_ADAPTER` it was spawned with, and holds a `media.probeDeep` job (any
  * media job started before the answer) until the test releases it.
  */
-function mediaWorkers(slots = 1) {
+function mediaWorkers(slots = 1, opts: { readonly missing?: boolean } = {}) {
   const pins = new Map<number, string | undefined>();
   const held: Array<() => void> = [];
   const fake = new FakeHost((host, proc, req: JobSpawnRequest) => {
@@ -99,7 +99,17 @@ function mediaWorkers(slots = 1) {
   });
   fake.onSend = (host, proc, msg) => {
     if (msg.t !== "start") return;
-    const value = msg.job.kind === MEDIA_CAPABILITIES ? answer(gpu()) : { pin: pins.get(proc) ?? null };
+    const pin = pins.get(proc);
+    if (opts.missing === true && msg.job.kind === MEDIA_LOOK && pin !== undefined) {
+      // The pinned adapter stays missing: `adapterMissing`, `retry: fresh`, and the worker exits,
+      // so each attempt spawns another (a worker spawned without the pin would draw, on whatever
+      // adapter it enumerated).
+      const details = { reason: "adapterMissing", wanted: pin, seen: [], attempts: 5 };
+      host.emit({ type: "message", proc, msg: { t: "error", job: msg.job.id, error: { code: "GPU_UNAVAILABLE", message: "pinned adapter missing", retry: "fresh", details } } });
+      host.exit(proc, { reason: "exited", code: 0 });
+      return;
+    }
+    const value = msg.job.kind === MEDIA_CAPABILITIES ? answer(gpu()) : { pin: pin ?? null };
     const done = () => {
       host.emit({ type: "message", proc, msg: { t: "result", job: msg.job.id, value } });
       host.emit({ type: "message", proc, msg: { t: "ready" } });
@@ -110,7 +120,8 @@ function mediaWorkers(slots = 1) {
   const register = (r: KindRegistry) => {
     registerMediaFamily({ ...r, registerFamily: (f) => r.registerFamily(slots === 1 ? f : { ...f, warm: { slots } }) });
     r.registerKind(mediaCapabilitiesKind());
-    r.registerKind(scripted(MEDIA_LOOK));
+    // As `media.look`: two attempts, the second on a fresh worker after `retry: fresh`.
+    r.registerKind(scripted(MEDIA_LOOK, 2));
     r.registerKind(scripted(SLOW));
   };
   return { fake, pins, held, register };
@@ -233,9 +244,10 @@ describe("the media adapter pin", () => {
     });
   }
 
-  // 6D review O4: a pin that stays missing through a job's retries is dropped, with a notice,
-  // and so is the cached answer: the next capability answer pins again.
-  test("a pinned adapter missing through a job's retries drops the pin and the cached answer", async () => {
+  // 6D re-check SF1: a pin that stays missing through a job's retries is a notice only, for the
+  // host's pin as for an operator's. Dropping it sent queued jobs to unpinned workers, and a
+  // re-probe under the same load could pin the iGPU for the run.
+  test("a pinned adapter missing through a job's retries is a notice only: the pin, the answer and the workers stay", async () => {
     delete process.env.FIN_GPU_ADAPTER;
     const { kinds, engine, retired } = setup(answer(gpu()));
     let asked = 0;
@@ -243,17 +255,17 @@ describe("the media adapter pin", () => {
     const logs: string[] = [];
     const caps = mediaCapabilities({ engine: counted, log: (m) => logs.push(m) });
     await Effect.runPromise(caps(OWNER));
-    // Another adapter than the host's pin (a job of an earlier pin): nothing changes.
+    // Another adapter than the host's pin (no pin of this run): nothing, not even a notice.
     caps.adapterMissing("vulkan:10de:2684");
+    expect(logs).toEqual([]);
+    for (let i = 0; i < 3; i++) caps.adapterMissing("dx12:1002:7550");
     expect(kinds.familyEnv(MEDIA_FAMILY)).toEqual({ FIN_GPU_ADAPTER: "dx12:1002:7550" });
-    caps.adapterMissing("dx12:1002:7550");
-    expect(kinds.familyEnv(MEDIA_FAMILY)).toEqual({});
-    expect(caps.current()).toBeUndefined();
-    expect(retired).toEqual([MEDIA_FAMILY, MEDIA_FAMILY]);
-    expect(logs).toEqual([expect.stringMatching(/dx12:1002:7550.*missing/)]);
+    expect(caps.current()).toBeDefined();
+    expect(retired).toEqual([MEDIA_FAMILY]);
+    // One notice a run, however many jobs fail.
+    expect(logs).toEqual([expect.stringMatching(/dx12:1002:7550.*missing.*stays/)]);
     await Effect.runPromise(caps(OWNER));
-    expect(asked).toBe(2);
-    expect(kinds.familyEnv(MEDIA_FAMILY)).toEqual({ FIN_GPU_ADAPTER: "dx12:1002:7550" });
+    expect(asked).toBe(1);
     // An operator's pin is theirs: a notice, nothing dropped.
     process.env.FIN_GPU_ADAPTER = "dx12:1002:7550";
     const own = setup(answer(gpu({ pinSource: "env" })));
@@ -264,6 +276,111 @@ describe("the media adapter pin", () => {
     expect(ownCaps.current()).toBeDefined();
     expect(own.retired).toEqual([]);
     expect(ownLogs).toEqual([expect.stringMatching(/FIN_GPU_ADAPTER/)]);
+  });
+
+  // SF1 through the engine: looks whose pinned adapter stays missing (each fails after its fresh
+  // retry, and the server hears of it as `wiring.ts` wires it) never send a job to a worker
+  // spawned without the pin.
+  test("a persistent adapterMissing never results in an unpinned spawn", async () => {
+    delete process.env.FIN_GPU;
+    delete process.env.FIN_GPU_ADAPTER;
+    const m = mediaWorkers(1, { missing: true });
+    const t = await testEngine({ jobHost: m.fake.factory, register: m.register });
+    const logs: string[] = [];
+    const capabilities = mediaCapabilities({ engine: t.engine, log: (s) => logs.push(s) });
+    t.engine.onDone((job) => {
+      const missing = adapterMissingOf(job);
+      if (missing !== undefined) capabilities.adapterMissing(missing);
+    });
+    const deps = { registry, engine: t.engine, capabilities };
+    for (let i = 0; i < 3; i++) {
+      const e = await Effect.runPromise(Effect.flip(look(deps, OWNER, LOOK)));
+      expect(e).toMatchObject({ code: "GPU_UNAVAILABLE", details: { reason: "adapterMissing", wanted: "dx12:1002:7550" } });
+    }
+    // Queued and later looks alike: three more submitted at once.
+    const queued = await Promise.all([0, 1, 2].map(() => Effect.runPromise(Effect.flip(look(deps, OWNER, LOOK)))));
+    expect(queued.map((e) => e.code)).toEqual(["GPU_UNAVAILABLE", "GPU_UNAVAILABLE", "GPU_UNAVAILABLE"]);
+    const pins = m.fake.spawns.map((s) => s.env?.FIN_GPU_ADAPTER);
+    // The probe's worker is the only one spawned before the pin; each fresh retry got the pin too.
+    expect(pins[0]).toBeUndefined();
+    expect(pins.slice(1)).toEqual(pins.slice(1).map(() => "dx12:1002:7550"));
+    expect(pins.length).toBeGreaterThanOrEqual(1 + 6 * 2);
+    expect(t.engine.list({}).jobs.filter((j) => j.kind === MEDIA_CAPABILITIES)).toHaveLength(1);
+    expect(t.engine.kinds.familyEnv(MEDIA_FAMILY)).toEqual({ FIN_GPU_ADAPTER: "dx12:1002:7550" });
+    expect(logs).toEqual([expect.stringMatching(/dx12:1002:7550/)]);
+  });
+
+  // 6D re-check O-a: concurrent first asks share one ask, so the answer's side effects (the
+  // family env, the `hwenc` pool, the retire) run once.
+  test("concurrent first asks share one ask: one job, one pin, one retire", async () => {
+    delete process.env.FIN_GPU_ADAPTER;
+    const { kinds, engine, retired } = setup(answer({ ...gpu() }));
+    let submits = 0;
+    let envSets = 0;
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const slow = {
+      ...engine,
+      kinds: Object.assign(Object.create(kinds) as typeof kinds, { setFamilyEnv: (...a: Parameters<typeof kinds.setFamilyEnv>) => (envSets++, kinds.setFamilyEnv(...a)) }),
+      submit: (...a: Parameters<typeof engine.submit>) => (submits++, engine.submit(...a)),
+      wait: (...a: Parameters<typeof engine.wait>) => Effect.promise(() => gate).pipe(Effect.flatMap(() => engine.wait(...a))),
+    };
+    const caps = mediaCapabilities({ engine: slow });
+    const asks = [0, 1, 2, 3, 4].map(() => Effect.runPromise(caps(OWNER)));
+    await new Promise((r) => setTimeout(r, 10));
+    release();
+    const answers = await Promise.all(asks);
+    expect(new Set(answers).size).toBe(1);
+    expect(submits).toBe(1);
+    expect(envSets).toBe(1);
+    expect(retired).toEqual([MEDIA_FAMILY]);
+  });
+
+  // O-a through the engine: N looks before the first answer retire the early workers once, and
+  // no worker spawned with the pin is killed.
+  test("concurrent early looks retire once and kill no pinned worker", async () => {
+    delete process.env.FIN_GPU;
+    delete process.env.FIN_GPU_ADAPTER;
+    const m = mediaWorkers(2);
+    const t = await testEngine({ jobHost: m.fake.factory, register: m.register });
+    let retires = 0;
+    const engine = new Proxy(t.engine, {
+      get: (target, prop) => {
+        if (prop === "retireWarm") return (...a: Parameters<typeof t.engine.retireWarm>) => (retires++, target.retireWarm(...a));
+        const v: unknown = Reflect.get(target, prop);
+        return typeof v === "function" ? v.bind(target) : v;
+      },
+    });
+    const capabilities = mediaCapabilities({ engine });
+    const deps = { registry, engine, capabilities };
+    const looks = await Promise.all([0, 1, 2, 3, 4, 5].map(() => Effect.runPromise(look(deps, OWNER, LOOK))));
+    expect(looks).toEqual(looks.map(() => ({ pin: "dx12:1002:7550" })));
+    expect(retires).toBe(1);
+    const pinned = [...m.pins].filter(([, pin]) => pin !== undefined).map(([proc]) => proc);
+    expect(pinned.length).toBeGreaterThan(0);
+    expect(pinned.filter((p) => !m.fake.alive(p))).toEqual([]);
+  });
+
+  // 6D re-check O-c: a failed ask is kept for a short while, so each look does not pay a failed
+  // `media.capabilities` job; after it the next call asks again.
+  test("a failed ask is kept for 30 s, then asked again", async () => {
+    delete process.env.FIN_GPU_ADAPTER;
+    let clock = 1_000_000;
+    let submits = 0;
+    const failing = {
+      submit: () => (submits++, Effect.succeed({ id: "j1" } as JobView)),
+      wait: () => Effect.succeed([{ id: "j1", state: "failed", error: { code: "GPU_UNAVAILABLE", message: "missing", details: { reason: "adapterMissing" } } } as unknown as JobView]),
+    };
+    const caps = mediaCapabilities({ engine: failing, now: () => clock });
+    const code = async () => (await Effect.runPromise(Effect.flip(caps(OWNER)))).code;
+    expect(await code()).toBe("GPU_UNAVAILABLE");
+    clock += FAILED_KEEP_MS - 1;
+    expect(await code()).toBe("GPU_UNAVAILABLE");
+    expect(submits).toBe(1);
+    clock += 1;
+    expect(await code()).toBe("GPU_UNAVAILABLE");
+    expect(submits).toBe(2);
+    expect(FAILED_KEEP_MS).toBe(30_000);
   });
 
   test("adapterMissingOf reads a media job that failed with its pinned adapter missing", () => {

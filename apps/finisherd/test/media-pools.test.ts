@@ -6,7 +6,7 @@ import { resolveMemoryRule } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import { defaultPools } from "../src/jobs/pools.ts";
-import { hwencSize, mediaCapabilities } from "../src/media/caps.ts";
+import { FAILED_KEEP_MS, hwencSize, mediaCapabilities } from "../src/media/caps.ts";
 import { BATCH_MEMORY, BATCH_MEMORY_LARGE, mediaBatchMemory } from "../src/media/memory.ts";
 import { closeTestEngines, testEngine } from "./support/jobs.ts";
 
@@ -54,9 +54,12 @@ describe("hwenc", () => {
       },
       definePool: (name: string, size: number) => pools.define(name, size),
     };
-    const caps = mediaCapabilities({ engine });
+    let clock = 0;
+    const caps = mediaCapabilities({ engine, now: () => clock });
     await Effect.runPromise(Effect.flip(caps(OWNER)));
     expect(pools.size("hwenc")).toBe(2);
+    // Asked again once the failure is no longer kept (6D re-check O-c).
+    clock += FAILED_KEEP_MS;
     await Effect.runPromise(caps(OWNER));
     expect(pools.size("hwenc")).toBe(4);
   });

@@ -5,7 +5,7 @@
 // kind's view of the cache and the report; and the `proxy540` stage, registered with the first
 // capability answer (which a server asks for at start when it has libraries, or when the answer
 // may pin a GPU: `probeAtStart`, 6D review S1). A media job that failed with its pinned adapter
-// missing drops the pin (`CapabilitiesCache.adapterMissing`, O4). Also the capability
+// missing gets a notice; the pin stays (`CapabilitiesCache.adapterMissing`, re-check SF1). Also the capability
 // URLs of Task 17: the tokens (dropped with their principal's tickets) and each listener's
 // media route. 6C Task 18: the PCM service, its first-use hook (an asset on an audio track gets a
 // background pcm48) and the pcm16m stage, registered at start (it needs no capability report).
