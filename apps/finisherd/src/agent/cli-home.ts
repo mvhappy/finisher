@@ -28,7 +28,7 @@
 //   is denied in every mode, except Claude Code's reads under `skills/`, `plugins/` and
 //   `projects/<this session's encoded workspace>/`, and writes only under that folder's
 //   `memory/` (its transcript, which `--resume` loads, is the CLI's to write, never a tool's;
-//   spec §7.4). A leading `~` is the CLI's to expand, against its own `HOME` (`expandHome`).
+//   spec §7.4). A leading `~` is the CLI's to expand, against its own `HOME` (`cli-paths.ts`).
 import { realpath as fsRealpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
@@ -148,7 +148,7 @@ export async function resolveCliHome(
 
 /** The `cliHome` rule's paths for one instance (spec §7.4), each as written and as resolved. */
 export interface CliHomeRule {
-  /** The CLI process's `HOME`, which a leading `~` names (`expandHome`). */
+  /** The CLI process's `HOME`, which a leading `~` names (`cli-paths.ts` `cliResolve`). */
   readonly home: string;
   /** The home's roots: a path inside one is denied unless an exception below takes it. */
   readonly roots: readonly string[];
@@ -158,18 +158,6 @@ export interface CliHomeRule {
   readonly write: readonly string[];
 }
 
-/**
- * `p` with a leading `~` expanded as the CLI expands it (2.1.321's path helper: `~` and `~/…`
- * against `homedir()`, `~\…` too on Windows), else `p`. `~user` is no home of the CLI's.
- */
-export function expandHome(p: string, home: string, platform: NodeJS.Platform = process.platform): string {
-  if (p === "~") return home;
-  if (p.startsWith("~/") || (platform === "win32" && p.startsWith("~\\"))) return pathOf(platform).join(home, p.slice(2));
-  return p;
-}
-
-/** Whether `p` starts with the `~` a CLI expands (`expandHome`). */
-export const namesHome = (p: string, platform: NodeJS.Platform = process.platform): boolean => expandHome(p, "\0", platform) !== p;
 
 /**
  * How Claude Code names a project folder under `projects/` (verified on 2.1.321, Task 19 Step 0:

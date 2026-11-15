@@ -15,7 +15,8 @@ import { LineMapper } from "../src/agent/claude/map.ts";
 import { claudePermissions } from "../src/agent/claude/permissions.ts";
 import { type CliLine, decodeLine } from "../src/agent/claude/protocol.ts";
 import { cliEnv, cliHomeHarness, cliHomeRule, encodeProjectPath, resolveCliHome } from "../src/agent/cli-home.ts";
-import { CLI_HOME_RULE, cliOpened, inCliHome, providerPermissions } from "../src/agent/permissions.ts";
+import { cliHomeDenied, cliResolve, homeLike, kernelPath } from "../src/agent/cli-paths.ts";
+import { CLI_HOME_RULE, providerPermissions } from "../src/agent/permissions.ts";
 import type { RuleSource } from "../src/agent/rules.ts";
 import { openSessionSandbox, type SessionSandboxDeps, unconfinedOf } from "../src/agent/sandbox.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
@@ -253,10 +254,10 @@ describe("the cliHome rule (spec §7.4)", () => {
     // A file tool outside the home is not this rule's; neither is a tool that is not a file tool.
     expect((await decide("draft", "Read", { file_path: join(ws, "a.txt") })).decision).toBe("allow");
     expect((await decide("draft", "WebFetch", { url: `file://${home}/.credentials.json` })).reason).not.toBe("cliHome");
-    // A path past PATH_MAX is checked by its text alone, never resolved component by component
-    // (a 1 MiB input would take minutes of `lstat`s): fast, and not this rule's outside the home.
+    // A path past PATH_MAX is denied outright, never resolved component by component (a 1 MiB
+    // input would take minutes of `lstat`s): fast, and fail closed (owner decision 2026-11-15).
     const t0 = Date.now();
-    expect((await decide("draft", "Read", { file_path: "a/".repeat(300_000) })).reason).not.toBe("cliHome");
+    expect(await decide("draft", "Read", { file_path: "a/".repeat(300_000) })).toMatchObject({ decision: "deny", reason: "cliHome" });
     expect(await decide("draft", "Read", { file_path: `${home}/${"a/".repeat(300_000)}` })).toMatchObject({ decision: "deny", reason: "cliHome" });
     expect(Date.now() - t0).toBeLessThan(5_000);
         // An unresolvable target (a dangling link) is denied, failing closed.
@@ -265,14 +266,28 @@ describe("the cliHome rule (spec §7.4)", () => {
   });
 
   test("paths_spelled_as_the_cli_opens_them", () => {
-    // 2.1.321's path helper (review 7D-2 K2): trimmed, `~` expanded, Windows' `/c/…` as `C:\…`,
-    // resolved textually against the workspace's real path.
-    expect(cliOpened("  ~/.claude/x ", "/w", "/home/u", "linux")).toBe("/home/u/.claude/x");
-    expect(cliOpened("d/../e", "/w", "/home/u", "linux")).toBe("/w/e");
-    expect(cliOpened("/c/Users/u/.claude", "C:\\w", "C:\\Users\\u", "win32")).toBe("C:\\Users\\u\\.claude");
-    expect(cliOpened("/c", "C:\\w", "C:\\Users\\u", "win32")).toBe("C:\\");
-    expect(cliOpened("~/x", "/w", undefined, "linux")).toBeUndefined();
-    expect(cliOpened("$HOME/x", "/w", "/home/u", "linux")).toBe("/w/$HOME/x");
+    // 2.1.321's `P(e, r)`, ported from the bundle (`cli-paths.ts`): trimmed, `~` and `~/` only,
+    // Windows' `/x/…` as `X:\…` (only with the slash after the letter), `normalize` or `resolve`.
+    expect(cliResolve("  ~/.claude/x ", "/w", "/home/u", "linux")).toBe("/home/u/.claude/x");
+    expect(cliResolve("~", "/w", "/home/u", "linux")).toBe("/home/u");
+    expect(cliResolve("d/../e", "/w", "/home/u", "linux")).toBe("/w/e");
+    expect(cliResolve("", "/w/", "/home/u", "linux")).toBe("/w/");
+    expect(cliResolve("//a/./b/", "/w", "/home/u", "linux")).toBe("/a/b/");
+    expect(cliResolve("a\0b", "/w", "/home/u", "linux")).toBeNull();
+    expect(cliResolve("/c/Users/u/.claude", "C:\\w", "C:\\Users\\u", "win32")).toBe("C:\\Users\\u\\.claude");
+    expect(cliResolve("/c", "C:\\w", "C:\\Users\\u", "win32")).toBe("\\c");
+    // `~\` is not expanded by the CLI (a name in the cwd), nor `$HOME`: both read as the home here.
+    expect(cliResolve("~\\x", "C:\\w", "C:\\Users\\u", "win32")).toBe("C:\\w\\~\\x");
+    expect(cliResolve("$HOME/x", "/w", "/home/u", "linux")).toBe("/w/$HOME/x");
+    for (const t of ["$HOME/x", "${HOME}", "%USERPROFILE%\\x", "~\\x", "~root/x", "~~"]) expect(homeLike(t), t).toBe(true);
+    for (const t of ["~", "~/x", "a/$HOME", "x~"]) expect(homeLike(t), t).toBe(false);
+    // The kernel's view: links of the longest existing prefix followed; a dangling link, null.
+    const real = join(tmp, "real");
+    mkdirSync(real);
+    symlinkSync(real, join(tmp, "link"));
+    symlinkSync(join(tmp, "nowhere"), join(tmp, "dangling"));
+    expect(kernelPath(join(tmp, "link", "missing", "x"))).toBe(join(real, "missing", "x"));
+    expect(kernelPath(join(tmp, "dangling", "x"))).toBeNull();
   });
 
   test.skipIf(WIN)("unicode_forms_fold_on_macos", async () => {
@@ -283,7 +298,8 @@ describe("the cliHome rule (spec §7.4)", () => {
     const ws = join(tmp, "P", "workspace", "S1");
     mkdirSync(ws, { recursive: true });
     const rule = cliHomeRule(h, ws, "darwin");
-    expect(inCliHome(rule, ws, "Read", { file_path: join(tmp, "Jose\u0301", ".claude", ".credentials.json") }, "darwin")).toBe(true);
+    expect(cliHomeDenied(rule, ws, "Read", { file_path: join(tmp, "Jose\u0301", ".claude", ".credentials.json") }, "darwin")).toBe(true);
+    expect(cliHomeDenied(rule, ws, "Read", { file_path: join(tmp, "JOS\u00c9", ".CLAUDE", ".credentials.json") }, "darwin")).toBe(true);
   });
 
   test("encoded_workspace_as_the_cli_names_it", () => {

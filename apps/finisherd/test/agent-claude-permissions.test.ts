@@ -658,7 +658,9 @@ describe("through the runtime", () => {
   });
 
   withFake("oversized_input_never_allowed: a command past 1 MiB is asked (tool.oversized)", async () => {
-    const r = await claudeServer(asks({ tool: "Read", input: { file_path: `${"a/".repeat(600_000)}x` } }));
+    // Not a file tool: a file tool's path past PATH_MAX is denied by the `cliHome` guard before
+    // any size rule (owner decision 2026-11-15, `agent-cli-paths.test.ts`).
+    const r = await claudeServer(asks({ tool: "WebFetch", input: { url: `https://example.com/${"a".repeat(1_200_000)}`, prompt: "read" } }));
     const s = await start(r);
     const card = await openCard(s.id);
     expect(card.subject).toMatchObject({ rule: "tool.oversized", layer: "managed" });
