@@ -32,7 +32,7 @@ use fin_media::jobs::{
     audio_plan_hash,
 };
 use fin_store::{MAIN, Store};
-use render_inputs::{Prepared, prepare, sample_frames};
+use render_inputs::{Prepared, prepare};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -218,23 +218,12 @@ fn plan_samples_first_last_every_10s() {
         let plan = eval_frame(&rd.project, "tl1", s.at, Some(&m)).unwrap();
         assert_eq!(s.blake3, inputs::plan_hash(&plan), "at {}", s.at);
     }
-    assert_eq!(sample_frames(750, secs(30)).unwrap(), [0, 300, 600, 749]);
+    let range = RenderRange::of(secs(0), secs(25), secs(30), secs(25)).unwrap();
+    assert_eq!(range.sample_frames(), [0, 300, 600, 749]);
 }
 
 #[test]
 fn plan_samples_on_the_frame_grid() {
-    // 29.97 has no frame at 10 s: the sample is the frame showing at each 10 s mark.
-    assert_eq!(
-        sample_frames(900, r("30000/1001")).unwrap(),
-        [0, 299, 599, 899]
-    );
-    // Below 0.1 fps two marks share a frame: listed once.
-    assert_eq!(sample_frames(5, r("1/20")).unwrap(), [0, 1, 2, 3, 4]);
-    assert_eq!(sample_frames(1, secs(30)).unwrap(), [0]);
-    assert_eq!(sample_frames(2, secs(30)).unwrap(), [0, 1]);
-    // A mark that lands on the last frame is sampled once.
-    assert_eq!(sample_frames(301, secs(30)).unwrap(), [0, 300]);
-    assert!(sample_frames(0, secs(30)).is_err());
     // What prepare writes satisfies the worker's rule at awkward rates and starts.
     let cases = [
         (secs(30), secs(0), secs(25)),
@@ -242,6 +231,8 @@ fn plan_samples_on_the_frame_grid() {
         (secs(24), r("1/3"), secs(2)),
         (r("24000/1001"), secs(5), r("5001/1000")),
         (secs(25), secs(0), r("1/50")),
+        // Below 0.1 fps: a frame every 20 s.
+        (r("1/20"), secs(0), secs(40)),
     ];
     for (rate, from, to) in cases {
         let tmp = TempDir::new().unwrap();
@@ -260,7 +251,7 @@ fn plan_samples_on_the_frame_grid() {
                 n.num() as u64
             })
             .collect();
-        assert_eq!(frames, sample_frames(range.frames, rate).unwrap());
+        assert_eq!(frames, range.sample_frames());
         let written: RenderParams = serde_json::from_value(json_of(&dir, "params.json")).unwrap();
         satisfies_worker_rule(&range, &written.plan_samples);
         assert_eq!(written.plan_samples, got.plan_samples);

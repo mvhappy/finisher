@@ -14,10 +14,10 @@
 //!    asset the range reaches, not what sampled plans show) with **no proxy**, whatever the
 //!    cache holds: an export never reads one (owner answer 4) and never sets A4's look-only
 //!    substitution opt-in;
-//! 3. samples the plans at frames `0`, `N − 1` and the frame at every 10 s of output
-//!    ([`sample_frames`]): exactly on the frame grid, `from + n / rate`, so the worker's rule
-//!    (exactly these frames, the first and last among them, none off the grid) holds; and hashes
-//!    the audio plan of the whole range (`audio_plan_hash`);
+//! 3. samples the plans at exactly `RenderRange::sample_frames` (frame `0`, every 10 s of
+//!    output, `N − 1`: the one definition, which the worker requires), each at
+//!    `frame_time(n) = from + n / rate`, so every sample is on the frame grid; and hashes the
+//!    audio plan of the whole range (`audio_plan_hash`);
 //! 4. only then writes `snapshot.json` (the project at the rev), `manifest.json` and
 //!    `params.json` (the params with `planSamples` and `audioPlan` filled) into the job's `in/`:
 //!    a refused prepare writes nothing.
@@ -35,9 +35,6 @@ use serde_json::json;
 
 use super::facts::{self, Read};
 use super::inputs;
-
-/// Output seconds between plan samples (spec §3.3).
-pub const SAMPLE_EVERY_SECS: i64 = 10;
 
 /// What `prepareRenderJob` resolves to.
 #[derive(Debug, Serialize)]
@@ -64,37 +61,6 @@ struct Snapshot<'a> {
 
 fn params_invalid(field: &str, message: String) -> CoreError {
     CoreError::new("JOB_PARAMS_INVALID", message).with_details(json!({ "field": field }))
-}
-
-/// The frames whose plans are sampled in a range of `frames` frames at `rate`: `0`, then
-/// `⌊k · 10 · rate⌋` for `k = 1, 2, …` while it is below the last frame (every
-/// [`SAMPLE_EVERY_SECS`] of output, exact; below 0.1 fps two `k` share a frame, listed once),
-/// then the last, `N − 1`; ascending. The worker (Task 10, `RenderRange::sample_frames` on
-/// `sp6e-t10`) requires exactly these frames: the two must stay one rule. `INVALID_RANGE` for
-/// no frames.
-pub fn sample_frames(frames: u64, rate: Rational) -> Result<Vec<u64>, CoreError> {
-    let Some(last) = frames.checked_sub(1) else {
-        return Err(CoreError::new("INVALID_RANGE", "the range has no frame")
-            .with_details(json!({ "reason": "empty" })));
-    };
-    fin_core::frame_duration(rate)?;
-    let (num, den) = (i128::from(rate.num()), i128::from(rate.den()));
-    let every = i128::from(SAMPLE_EVERY_SECS);
-    let mut out = vec![0];
-    for k in 1i128.. {
-        match u64::try_from((every * k * num).div_euclid(den)) {
-            Ok(n) if n < last => {
-                if n > out[out.len() - 1] {
-                    out.push(n);
-                }
-            }
-            _ => break,
-        }
-    }
-    if last > 0 {
-        out.push(last);
-    }
-    Ok(out)
 }
 
 /// 6A's reason for an original in `state` (`ORIGINALS_MISSING {assets: [{asset, reason}]}`).
@@ -246,7 +212,8 @@ pub fn prepare(
         first_sample: f.range.first_sample,
         samples: f.range.samples,
     };
-    let plan_samples = sample_frames(range.frames, range.rate)?
+    let plan_samples = range
+        .sample_frames()
         .into_iter()
         .map(|n| {
             let at = range.frame_time(n)?;
