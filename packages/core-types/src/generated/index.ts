@@ -1370,6 +1370,11 @@ export type Switch = "on" | "off";
  */
 export type TrainingState = "on" | "off" | "undecided";
 /**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Container".
+ */
+export type Container = "mp4";
+/**
  * The container family, from `ftyp`'s brands or the EBML `DocType`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -1828,6 +1833,41 @@ export type FileState =
  */
 export type PixelFormat =
   ("rgba8" | "rgba16f") | "nv12" | "p010" | "i420" | "i420p10" | "i422" | "i422p10" | "i444" | "i444p10";
+/**
+ * Rate control: a VBR target (100 kb/s – 400 Mb/s), or one from the output's pixels a second
+ * (`bppMilli / 1000 × width × height × rate`) clamped to `[minBps, maxBps]`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RcRule".
+ */
+export type RcRule =
+  | {
+      vbr: {
+        bps: number;
+      };
+    }
+  | {
+      vbrPerPixel: {
+        bppMilli: number;
+        maxBps: number;
+        minBps: number;
+      };
+    };
+/**
+ * The template frame: a fixed even size (64–8192 each way), or the timeline's resolution
+ * rounded down to even (`export/fit.rs`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SizeRule".
+ */
+export type SizeRule =
+  | "timeline"
+  | {
+      fixed: {
+        height: number;
+        width: number;
+      };
+    };
 /**
  * The item kinds, as they appear in plans.
  *
@@ -5255,6 +5295,18 @@ export interface AudioPlan {
   to: Rational;
 }
 /**
+ * AAC-LC (32–320 kb/s) or Opus (6–510 kb/s), stereo at 48 kHz.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AudioSpec".
+ */
+export interface AudioSpec {
+  bitrate: number;
+  channels: number;
+  codec: AudioCodec;
+  rate: number;
+}
+/**
  * The first audio track.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -6809,6 +6861,77 @@ export interface FontsStatus {
     message: string;
   };
   files: FontFileStatus[];
+}
+/**
+ * A format template (spec §9.2).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FormatTemplate".
+ */
+export interface FormatTemplate {
+  audio: AudioSpec;
+  container: Container;
+  /**
+   * `null` (or absent): no gain, no limiter; the loudness is measured and reported.
+   */
+  loudness?: LoudnessTarget | null;
+  /**
+   * `[a-z0-9][a-z0-9-]{0,63}`; a first-party name is bare, a pack's is addressed
+   * `@<pub>/<pack>:<name>` (Task 2b).
+   */
+  name: string;
+  /**
+   * A caption safe-zone preset (`fin_core::captions::safe_zones`).
+   */
+  safeZone?: string;
+  /**
+   * 1–120 characters, no control characters.
+   */
+  title: string;
+  /**
+   * ≥ 1.
+   */
+  version: number;
+  video: VideoSpec;
+}
+/**
+ * The integrated loudness target (−40…0 LUFS) and the true-peak ceiling (−9…0 dBTP); at least
+ * one is given. Only a ceiling (the masters): no gain, the limiter runs only above it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "LoudnessTarget".
+ */
+export interface LoudnessTarget {
+  integrated?: number;
+  truePeak?: number;
+}
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "VideoSpec".
+ */
+export interface VideoSpec {
+  /**
+   * Parsed: H.264, AV1, HEVC; produced: H.264 and AV1 (HEVC only with the codec plugin).
+   */
+  codec: VideoCodec;
+  gop: GopRule;
+  /**
+   * The encoder's speed preset where it has one (SVT-AV1: 0–13; `av1-web` runs at 8).
+   */
+  preset?: number;
+  profile: Profile;
+  rc: RcRule;
+  size: SizeRule;
+}
+/**
+ * A keyframe every `secondsMilli / 1000` s (0.1–10 s); GOPs are always closed.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "GopRule".
+ */
+export interface GopRule {
+  closed: boolean;
+  secondsMilli: number;
 }
 /**
  * The layers of one timeline at `t`, bottom first.

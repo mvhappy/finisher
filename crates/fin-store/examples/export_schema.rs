@@ -129,6 +129,8 @@ fn main() {
         // `media.listen` (6C Task 21): params and result.
         g.subschema_for::<fin_media::jobs::ListenParams>();
         g.subschema_for::<fin_media::jobs::ListenResult>();
+        // Format templates as data (6E Task 2): first-party and, from Task 2b, content packs.
+        g.subschema_for::<fin_media::export::FormatTemplate>();
         g.subschema_for::<fin_library::RawRel>();
         g.subschema_for::<fin_library::Expect>();
         g.subschema_for::<fin_library::ScanEntry>();

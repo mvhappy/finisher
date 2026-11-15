@@ -10,3 +10,8 @@
 //!   only (Decisions 3, 7; `scripts/check-eval-floats.mjs` holds it);
 //! - `choose`: the export encoder choice over the capability answer (Decision 5);
 //! - `preflight`: one pure function over the pre-submit facts (Decision 9).
+
+pub mod severity;
+pub mod template;
+
+pub use template::FormatTemplate;
