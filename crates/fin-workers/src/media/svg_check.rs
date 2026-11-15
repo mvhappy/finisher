@@ -105,7 +105,8 @@ mod hooks {
 
     /// The marker's action: `crash` aborts, `hang` sleeps for good, `grow` touches 8 MiB every
     /// 10 ms up to 2 GiB (the host's memory limit ends it), `burst` lowers the address-space
-    /// limit to 512 MiB and allocates past it at once.
+    /// limit to 512 MiB and allocates past it at once, `peak<N>` touches N MiB, holds it for
+    /// 300 ms and frees it, then the check goes on (a brief peak near the resident cap).
     pub fn run(bytes: &[u8]) -> Result<(), JobError> {
         let Some(at) = bytes.windows(MARK.len()).position(|w| w == MARK) else {
             return Ok(());
@@ -140,7 +141,23 @@ mod hooks {
                     held.push(std::hint::black_box(chunk));
                 }
             }
-            _ => Ok(()),
+            _ => match action.strip_prefix(b"peak") {
+                Some(n) => {
+                    let mib: usize = std::str::from_utf8(n)
+                        .ok()
+                        .and_then(|n| n.parse().ok())
+                        .unwrap_or(0);
+                    let mut held = vec![0u8; mib << 20];
+                    for i in (0..held.len()).step_by(4096) {
+                        held[i] = 1;
+                    }
+                    std::hint::black_box(&mut held);
+                    std::thread::sleep(Duration::from_millis(300));
+                    drop(held);
+                    Ok(())
+                }
+                None => Ok(()),
+            },
         }
     }
 }

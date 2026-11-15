@@ -7,7 +7,7 @@
 // `SVG_INVALID {reason: hung}` and `SVG_UNSAFE {reason: memory}`; a server with no media checks
 // answers `SVG_UNCHECKED`. A look lists only passing verdicts in `in/svg-checks.json` and starts
 // checks for the SVGs it meets without one.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError, JobView, Principal } from "@finisher/contracts";
@@ -21,7 +21,7 @@ import { finError } from "../src/errors.ts";
 import { assetProbe } from "../src/handlers-asset.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
 import { MEDIA_SVG_CHECK, mediaSvgCheckKind, SVG_CHECK_MEMORY, SVG_CHECK_TIMEOUT_S } from "../src/jobs/kinds/media.svgCheck.ts";
-import type { MemoryRule } from "../src/jobs/kinds.ts";
+import { hostMemoryRule, type MemoryRule } from "../src/jobs/kinds.ts";
 import { makeSvgChecks, type SvgChecks, verdictOf, writeLookSvgChecks } from "../src/media/svg-check.ts";
 import { closeTestEngines, type TestEngine, testEngine } from "./support/jobs.ts";
 
@@ -45,7 +45,7 @@ const write = (text: string) => {
 };
 
 /** A test engine whose media family runs `media.svgCheck`, and the server's checks over it. */
-async function setup(opts: { timeoutS?: number; memory?: MemoryRule; rssSampleMs?: number; serverData?: string; hungBackoffMs?: number; keep?: number } = {}) {
+async function setup(opts: { timeoutS?: number; memory?: MemoryRule; rssSampleMs?: number; serverData?: string; hungBackoffMs?: number; keep?: number; cgroups?: "auto" | "off" } = {}) {
   const serverData = opts.serverData ?? mkdtempSync(join(work, "sd-"));
   let engine: TestEngine | undefined;
   const checks = makeSvgChecks({
@@ -57,6 +57,7 @@ async function setup(opts: { timeoutS?: number; memory?: MemoryRule; rssSampleMs
   const t = await testEngine({
     serverData,
     keepData: true,
+    ...(opts.cgroups === undefined ? {} : { cgroups: opts.cgroups }),
     ...(opts.rssSampleMs === undefined ? {} : { timing: { rssSampleMs: opts.rssSampleMs } }),
     register: (r) =>
       registerMediaKinds(r, {
@@ -76,7 +77,7 @@ async function setup(opts: { timeoutS?: number; memory?: MemoryRule; rssSampleMs
 }
 
 describe("the kind", () => {
-  test("cold, cpu, one attempt, 10 s and 512 MiB, one check per fingerprint", () => {
+  test("cold, cpu, one attempt, 10 s and 512 MiB (768 MiB where memory is only sampled), one check per fingerprint", () => {
     const k = mediaSvgCheckKind({ staged: () => undefined });
     expect(k).toMatchObject({
       kind: MEDIA_SVG_CHECK,
@@ -88,10 +89,14 @@ describe("the kind", () => {
       timeoutS: 10,
       maxAttempts: 1,
       files: [{ name: "in/svg.svg", mode: "read" }],
-      memory: { fixedMiB: 512 },
+      memory: { fixedMiB: 512, sampledMiB: 768 },
     });
     expect(SVG_CHECK_TIMEOUT_S).toBe(10);
-    expect(SVG_CHECK_MEMORY).toEqual({ fixedMiB: 512 });
+    expect(SVG_CHECK_MEMORY).toEqual({ fixedMiB: 512, sampledMiB: 768 });
+    // The kernel's limit where it has one; else the sampler's backstop, above the worst accepted mapping.
+    expect(hostMemoryRule(SVG_CHECK_MEMORY, true)).toEqual({ fixedMiB: 512 });
+    expect(hostMemoryRule(SVG_CHECK_MEMORY, false)).toEqual({ fixedMiB: 768 });
+    expect(hostMemoryRule({ ramFraction: 0.5, capMiB: 4096 }, false)).toEqual({ ramFraction: 0.5, capMiB: 4096 });
     expect(k.dedupe?.({ fingerprint: "fp1:a" })).toBe(JSON.stringify([MEDIA_SVG_CHECK, "fp1:a"]));
     expect(validateJobParams(MEDIA_SVG_CHECK, 1, { fingerprint: "fp1:a" })).toMatchObject({ ok: true });
     // No path or anything else a submitter could point elsewhere.
@@ -114,6 +119,9 @@ describe("verdictOf", () => {
     expect(reason(verdictOf(job("failed", { code: "WORKER_CRASHED", details: { signal: "segv" } }), "f"))).toEqual(["SVG_INVALID", "crashed", true]);
     expect(reason(verdictOf(job("failed", { code: "WORKER_CRASHED", details: { signal: "abrt", stderrTail: "memory allocation of 67108864 bytes failed\n" } }), "f"))).toEqual(["SVG_UNSAFE", "memory", true]);
     expect(reason(verdictOf(job("failed", { code: "WORKER_OOM" }), "f"))).toEqual(["SVG_UNSAFE", "memory", true]);
+    // A sampler's kill (no cgroups or job object) depends on when it sampled: not kept, backed off.
+    const sampled = verdictOf(job("failed", { code: "WORKER_OOM", details: { sampled: true } }), "f");
+    expect([reason(sampled), sampled.backoff]).toEqual([["SVG_UNSAFE", "memory", false], true]);
     for (const code of ["WORKER_HUNG", "JOB_TIMEOUT", "JOB_STALLED"]) expect(reason(verdictOf(job("failed", { code }), "f"))).toEqual(["SVG_INVALID", "hung", false]);
     expect(reason(verdictOf(job("failed", { code: "SVG_UNSAFE", details: { reason: "a <script> element" } }), "f"))).toEqual(["SVG_UNSAFE", "a <script> element", true]);
     const u = verdictOf(job("failed", { code: "WORKER_UNAVAILABLE" }), "f");
@@ -125,10 +133,22 @@ describe("verdictOf", () => {
   // Task 14 review of 34c18953 S1: an SVG can abort or overflow its stack (`abrt`, `segv`), never
   // SIGKILL itself; a kill from outside, a disk fault or an abandoned process says nothing about the file.
   test("only a content fault is kept as crashed; an end from outside is SVG_UNCHECKED, not kept", () => {
-    for (const details of [{ signal: "kill" }, { signal: "kill", killed: "memory" }, { exitCode: 1 }, { signal: "bus", resourceFault: true }, { resourceFault: true }, { abandoned: true }, { protocol: "badFrame" }, { signal: "term" }]) {
+    for (const details of [{ signal: "kill" }, { signal: "kill", killed: "memory" }, { exitCode: 1 }, { exitCode: 137 }, { exitCode: 0xc000013a }, { signal: "bus", resourceFault: true }, { resourceFault: true }, { abandoned: true }, { protocol: "badFrame" }, { signal: "term" }]) {
       const v = verdictOf(job("failed", { code: "WORKER_CRASHED", details }), "f");
-      expect("unchecked" in v && [v.unchecked.code, (v.unchecked.details as { reason: string }).reason], JSON.stringify(details)).toEqual(["SVG_UNCHECKED", "interrupted"]);
+      expect("unchecked" in v && [v.unchecked.code, (v.unchecked.details as { reason: string }).reason, v.backoff], JSON.stringify(details)).toEqual(["SVG_UNCHECKED", "interrupted", true]);
     }
+  });
+
+  // Task 14 re-review of fd583fd4 S3: Windows reports no signal, only the NTSTATUS exit code.
+  test("a Windows abort, stack overflow or access violation is a content crash", () => {
+    for (const exitCode of [0xc0000409, 0xc00000fd, 0xc0000005, 0xc0000409 - 2 ** 32]) {
+      expect(reason(verdictOf(job("failed", { code: "WORKER_CRASHED", details: { exitCode } }), "f")), String(exitCode)).toEqual(["SVG_INVALID", "crashed", true]);
+    }
+    const oom = { exitCode: 0xc0000409, stderrTail: "memory allocation of 1073741824 bytes failed\r\n" };
+    expect(reason(verdictOf(job("failed", { code: "WORKER_CRASHED", details: oom }), "f"))).toEqual(["SVG_UNSAFE", "memory", true]);
+    // Killed or abandoned from outside, whatever the code.
+    const outside = verdictOf(job("failed", { code: "WORKER_CRASHED", details: { exitCode: 0xc0000409, killed: "memory" } }), "f");
+    expect("unchecked" in outside).toBe(true);
   });
 });
 
@@ -150,7 +170,8 @@ describe("the check in a real worker", () => {
     await closeTestEngines();
     const again = await setup({ serverData: s.serverData });
     const pass = await again.checks.passing(JSON.parse(await (await import("@finisher/fin-node")).probe(path)).fingerprint);
-    expect(pass?.raster).toEqual({ width: 4096, height: 4096 });
+    // The longer side at 4096, the aspect kept (64 × 32).
+    expect(pass?.raster).toEqual({ width: 4096, height: 2048 });
     expect(again.submitted()).toBe(0);
   }, 60_000);
 
@@ -172,7 +193,9 @@ describe("the check in a real worker", () => {
     expect((await s.fail(path)).code).toBe("SVG_UNSAFE");
     expect(s.submitted()).toBe(1);
     // Not an SVG after all: the check says so.
-    expect((await s.fail(write("<html><body/></html>"))).code).toBe("SVG_INVALID");
+    expect((await s.fail(write("<html><body><svg/></body></html>"))).code).toBe("SVG_INVALID");
+    // Markup with no `<svg` is no SVG at all: never checked (S4).
+    expect((await s.fail(write("<html><body/></html>"))).code).toBe("UNSUPPORTED_CONTAINER");
     // An embedded image's bytes are seen only by the conversion, in the worker.
     const e = await s.fail(write(svg('<image width="4" height="2" href="data:image/png;base64,bm90IGEgcG5n"/>')));
     expect(e.code).toBe("SVG_UNSAFE");
@@ -195,11 +218,43 @@ describe("the check in a real worker", () => {
     expect(s.submitted()).toBe(2);
   }, 60_000);
 
-  test("the host's memory limit is SVG_UNSAFE {reason: memory}", async () => {
+  test("the sampler's limit is SVG_UNSAFE {reason: memory}, not kept (S2)", async () => {
     const s = await setup({ memory: { fixedMiB: 96 }, rssSampleMs: 50, timeoutS: 20 });
-    const e = await s.fail(write(svg("<!--fin-test:svgCheck:grow-->")));
+    const path = write(svg("<!--fin-test:svgCheck:grow-->"));
+    const e = await s.fail(path);
     expect([e.code, (e.details as { reason: string; cause: string }).reason, (e.details as { cause: string }).cause], JSON.stringify(e)).toEqual(["SVG_UNSAFE", "memory", "WORKER_OOM"]);
+    // When the sampler looked decides it: an add checks again, a look backs off.
+    expect((await s.fail(path)).code).toBe("SVG_UNSAFE");
+    expect(s.submitted()).toBe(2);
+    await s.checks.ensure(await fingerprintOf(path), path);
+    expect(s.submitted()).toBe(2);
   }, 60_000);
+
+  // S2: on a host that only samples memory, the address-space limit is the policy and the sampler
+  // a backstop above every accepted input, so a brief peak past 512 MiB is no longer a coin toss.
+  test("a brief peak past 512 MiB passes where memory is sampled, every time", async () => {
+    const s = await setup({ rssSampleMs: 50 });
+    const p = await s.probe(write(svg("<!--fin-test:svgCheck:peak600-->")));
+    expect(p.kind).toBe("svg");
+  }, 60_000);
+
+  test("byte-identical near-cap files get the same kept verdict", async () => {
+    const s = await setup();
+    const body = svg("<!--fin-test:svgCheck:peak600-->");
+    // Only the mtime differs (so each is its own fingerprint), as the review's `fp4/ink_*`.
+    const paths = Array.from({ length: 8 }, (_, i) => {
+      const path = write(body);
+      utimesSync(path, 1_700_000_000 + i, 1_700_000_000 + i);
+      return path;
+    });
+    for (const path of paths) await s.probe(path).catch(() => undefined);
+    const dir = join(s.serverData, "media", "svg-checks");
+    const kept = readdirSync(dir).map((f) => {
+      const v = (JSON.parse(readFileSync(join(dir, f), "utf8")) as { verdict: { ok: boolean; error?: { code: string; details: { reason: string } } } }).verdict;
+      return v.ok ? "accepted" : `${v.error?.code} ${v.error?.details.reason}`;
+    });
+    expect(kept).toEqual(Array(8).fill("accepted"));
+  }, 120_000);
 
   test.runIf(process.platform === "linux")("the worker's address-space limit is SVG_UNSAFE {reason: memory}", async () => {
     const s = await setup();
@@ -247,7 +302,8 @@ describe("a look's background check (ensure)", () => {
     await Promise.all([s.checks.ensure(fp, path), s.checks.ensure(fp, path)]);
     expect(s.submitted()).toBe(1);
     const pass = await s.checks.passing(fp);
-    expect(pass?.raster).toEqual({ width: 4096, height: 4096 });
+    // The longer side at 4096, the aspect kept (64 × 32).
+    expect(pass?.raster).toEqual({ width: 4096, height: 2048 });
     expect(pass?.blake3).toMatch(/^[0-9a-f]{64}$/);
     // Kept: a later look starts nothing.
     await s.checks.ensure(fp, path);
@@ -266,6 +322,52 @@ describe("a look's background check (ensure)", () => {
     expect((await s.fail(path)).code).toBe("SVG_UNSAFE");
     expect(s.submitted()).toBe(1);
   }, 60_000);
+
+  test("an interrupted check backs off for looks too (S3)", async () => {
+    const serverData = mkdtempSync(join(work, "sd-"));
+    let submits = 0;
+    const checks = makeSvgChecks({
+      serverData,
+      hungBackoffMs: 300,
+      engine: () => ({
+        submit: () => Effect.sync(() => ({ id: `j${++submits}` }) as JobView),
+        wait: () => Effect.succeed([{ id: "j", state: "failed", error: { code: "WORKER_CRASHED", message: "killed", details: { signal: "kill" } } } as unknown as JobView]),
+      }),
+    });
+    const path = write(svg('<rect width="4" height="4"/>'));
+    const fp = await fingerprintOf(path);
+    await checks.ensure(fp, path);
+    await checks.ensure(fp, path);
+    expect(submits).toBe(1);
+    await new Promise((r) => setTimeout(r, 400));
+    await checks.ensure(fp, path);
+    expect(submits).toBe(2);
+  });
+
+  // Optional item of the re-review of fd583fd4: a look meeting many unchecked SVGs stages them
+  // one at a time, so whole-file copies never take every libuv pool thread at once.
+  test("looks stage one SVG at a time", async () => {
+    const serverData = mkdtempSync(join(work, "sd-"));
+    let running = 0;
+    let most = 0;
+    const checks = makeSvgChecks({
+      serverData,
+      engine: () => ({
+        submit: () => Effect.succeed({ id: "j1" } as JobView),
+        wait: () => Effect.succeed([{ id: "j1", state: "failed", error: { code: "SVG_UNSAFE", message: "no", details: { reason: "x" } } } as unknown as JobView]),
+      }),
+      stage: async (path, stage) => {
+        running += 1;
+        most = Math.max(most, running);
+        await new Promise((r) => setTimeout(r, 30));
+        running -= 1;
+        return (await import("@finisher/fin-node")).probe(path, stage);
+      },
+    });
+    const files = Array.from({ length: 4 }, (_, i) => write(svg(`<rect width="${i + 1}" height="4"/>`)));
+    await Promise.all(files.map(async (f) => checks.ensure(await fingerprintOf(f), f)));
+    expect(most).toBe(1);
+  });
 
   test("a hang backs off for a while: looks do not re-run it, a re-add does", async () => {
     const s = await setup({ timeoutS: 1, hungBackoffMs: 1500 });
