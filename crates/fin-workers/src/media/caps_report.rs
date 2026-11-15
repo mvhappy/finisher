@@ -197,6 +197,10 @@ mod tests {
             device: 0,
             driver_major: Some(25),
             software: true,
+            adapters_seen: 3,
+            pick: fin_core::events::payloads::AdapterPick::Software,
+            pinned: false,
+            pin_source: fin_core::events::payloads::AdapterPinSource::None,
             driver_id: Some("0123456789abcdef".into()),
         };
         let mut r = report(
@@ -225,5 +229,12 @@ mod tests {
         }
         assert!(text.contains(r#""sandbox":"landlock""#), "{text}");
         assert!(text.contains(r#""code":"gpuDriver""#), "{text}");
+        // How the adapter was chosen and pinned: a count, closed enums and a flag.
+        assert!(
+            text.contains(
+                r#""adaptersSeen":3,"pick":"software","pinned":false,"pinSource":"none""#
+            ),
+            "{text}"
+        );
     }
 }

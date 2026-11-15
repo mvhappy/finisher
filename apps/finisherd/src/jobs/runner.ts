@@ -245,7 +245,7 @@ class ColdAttempt extends AttemptBase {
       family: family.family,
       program: "path" in program ? { path: program.path } : { bundled: program.binary },
       args: [...program.args],
-      env: own?.env ?? { ...childEnv(), ...passEnv(family.env), ...extras.env, TMPDIR: dirs.tmp, TEMP: dirs.tmp, TMP: dirs.tmp },
+      env: own?.env ?? { ...childEnv(), ...env.registry.familyEnv(family.family), ...passEnv(family.env), ...extras.env, TMPDIR: dirs.tmp, TEMP: dirs.tmp, TMP: dirs.tmp },
       cwd: own?.cwd ?? dirs.job,
       // `tmp/` read-write and each mapped file at its own mode (9a review H1); not the job
       // directory itself, which holds the helpers' own directories (9b review L4).

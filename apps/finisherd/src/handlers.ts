@@ -452,7 +452,7 @@ export const HandlersLive = FinRpcs.toLayer(
         guard("eval.frame", registry.evalFrame(projectId, branch ?? "main", timeline, at, rev)),
       "eval.audio": ({ projectId, branch, timeline, from, to, rev }) =>
         guard("eval.audio", registry.evalAudio(projectId, branch ?? "main", timeline, from, to, rev)),
-      "media.look": (req, options) => guard("media.look", mediaLook(mediaDeps, ownerOf(options), req)),
+      "media.look": (req, options) => guard("media.look", mediaLook({ ...mediaDeps, capabilities: capabilitiesOf }, ownerOf(options), req)),
       "media.capabilities": (_, options) => guard("media.capabilities", capabilitiesOf(ownerOf(options))),
       // The media cache (6B-1 Task 13): its state, and an eviction down to the cap or `toGiB`.
       "media.cache.status": () => guard("media.cache.status", mediaCache.status()),

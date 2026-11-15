@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use fin_codecs::FrameReader;
 use fin_codecs::fixture::{ClipSpec, pattern_clip};
-use fin_compositor::{AdapterChoice, Gpu, LayerIssue, SourceFrame, SourceProvider};
+use fin_compositor::{Gpu, LayerIssue, SourceFrame, SourceProvider};
 use fin_container::{CodecConfig, Limits, Mp4Options, Mp4Writer, VideoTrackConfig};
 use fin_core::eval::{FramePlan, Layer, eval_frame};
 use fin_core::{
@@ -43,7 +43,7 @@ pub fn r(s: &str) -> Rational {
 /// Whether the GPU tests run: an adapter `FIN_GPU` names exists, else a notice and `false`
 /// (`FIN_REQUIRE_GPU=1` fails instead).
 pub fn gpu_or_skip(test: &str) -> bool {
-    match AdapterChoice::from_env().and_then(Gpu::new) {
+    match Gpu::from_env(false) {
         Ok(_) => true,
         Err(e) if std::env::var("FIN_REQUIRE_GPU").as_deref() == Ok("1") => {
             panic!("{test}: FIN_REQUIRE_GPU=1 but {e}")
@@ -55,11 +55,13 @@ pub fn gpu_or_skip(test: &str) -> bool {
     }
 }
 
-/// The environment a host would give the worker: `FIN_GPU` when set, and the Vulkan loader's
-/// ICD variables when the test run names a driver (a software one on a host without a GPU).
+/// The environment a host would give the worker: `FIN_GPU` and `FIN_GPU_ADAPTER` when set, and
+/// the Vulkan loader's ICD variables when the test run names a driver (a software one on a host
+/// without a GPU).
 pub fn worker_env() -> Vec<(&'static str, String)> {
     [
         "FIN_GPU",
+        "FIN_GPU_ADAPTER",
         "VK_ICD_FILENAMES",
         "VK_DRIVER_FILES",
         "VK_ADD_DRIVER_FILES",

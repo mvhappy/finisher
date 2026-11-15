@@ -39,8 +39,24 @@ fn look(p: &mut Proc, job: &Job, params: &fin_media::jobs::LookParams) -> Run {
     p.drive(no_calls)
 }
 
+/// The look's result. Each one prints its adapter (`--nocapture`): the Windows validation of
+/// the adapter pin reads the device, `adaptersSeen` and `pinned` of every look from it, and
+/// counts the lines per test (libtest names each test's thread after it).
 fn result(run: &Run) -> LookResult {
-    serde_json::from_value(run.result().clone()).unwrap()
+    let res: LookResult = serde_json::from_value(run.result().clone()).unwrap();
+    let a = &res.adapter;
+    eprintln!(
+        "look adapter: backend={} device=0x{:x} vendor=0x{:x} adaptersSeen={} pick={:?} pinned={} pinSource={:?} test={}",
+        a.backend,
+        a.device,
+        a.vendor,
+        a.adapters_seen,
+        a.pick,
+        a.pinned,
+        a.pin_source,
+        std::thread::current().name().unwrap_or("?")
+    );
+    res
 }
 
 #[test]
@@ -403,6 +419,111 @@ fn bad_inputs_are_typed_errors() {
     let start = job.start("media.look", params, &["in/snapshot.json", "out/"]);
     p.send(&HostMsg::Start(start));
     assert_eq!(p.drive(no_calls).error().code, "JOB_INPUT_INVALID");
+}
+
+/// The worker environment with `FIN_GPU` and `FIN_GPU_ADAPTER` replaced.
+fn pinned_env(gpu: &str, pin: &str) -> Vec<(&'static str, String)> {
+    let mut env: Vec<_> = worker_env()
+        .into_iter()
+        .filter(|(k, _)| *k != "FIN_GPU" && *k != "FIN_GPU_ADAPTER")
+        .collect();
+    env.push(("FIN_GPU", gpu.into()));
+    env.push(("FIN_GPU_ADAPTER", pin.into()));
+    env
+}
+
+/// `FIN_GPU_ADAPTER` names the adapter a look draws on: the run's own pin, else the one the
+/// capability probe chooses here, pinned by its identity, is drawn on and reported `pinned`.
+#[test]
+fn a_pinned_adapter_is_drawn_on() {
+    if !gpu_or_skip("a_pinned_adapter_is_drawn_on") {
+        return;
+    }
+    let found = fin_compositor::Gpu::from_env(true).unwrap().info();
+    let pin = format!("{}:{:x}:{:x}", found.backend, found.vendor, found.device);
+    let fx = Fixture::new();
+    let job = fx.job(None);
+    // `software` ignores a pin: name the backend instead.
+    let mut p = spawn_with(&["media", "--warm"], &pinned_env(&found.backend, &pin));
+    p.hello();
+    let res = result(&look(&mut p, &job, &fx.params(&[r("1")])));
+    let a = &res.adapter;
+    assert_eq!(
+        (a.backend.as_str(), a.vendor, a.device),
+        (found.backend.as_str(), found.vendor, found.device)
+    );
+    assert!(a.pinned, "{a:?}");
+    assert_eq!(
+        a.pin_source,
+        fin_core::events::payloads::AdapterPinSource::Env
+    );
+    assert_eq!(a.pick, fin_core::events::payloads::AdapterPick::Pinned);
+}
+
+/// A pinned adapter that is not there (after 100, 200, 400 and 800 ms) fails the look
+/// `GPU_UNAVAILABLE {reason: adapterMissing}`, retried on a fresh worker like a lost device;
+/// it never draws on another adapter. Runs without any GPU (the enumeration is just empty).
+#[test]
+fn a_missing_pinned_adapter_fails_and_is_retried_fresh() {
+    let fx = Fixture::new();
+    let job = fx.job(None);
+    let mut p = spawn_with(
+        &["media", "--warm"],
+        &pinned_env("vulkan", "vulkan:dead:beef"),
+    );
+    p.hello();
+    let run = look(&mut p, &job, &fx.params(&[r("1")]));
+    let e = run.error();
+    assert_eq!(e.code, "GPU_UNAVAILABLE", "{e:?}");
+    assert_eq!(e.details["reason"], "adapterMissing");
+    assert_eq!(e.details["wanted"], "vulkan:dead:beef");
+    assert_eq!(e.details["attempts"], 5);
+    assert!(e.details["seen"].is_array(), "{e:?}");
+    assert_eq!(e.retry, fin_jobs::Retry::Fresh);
+    // Capabilities refuse too: no `gpu: null` that would hide the missing adapter.
+    let start = job.start("media.capabilities", serde_json::json!({}), &[]);
+    p.send(&HostMsg::Start(start));
+    assert_eq!(
+        p.drive(no_calls).error().details["reason"],
+        "adapterMissing"
+    );
+}
+
+/// Starts a `media.shaderCache` warm-up on a cold worker with `env`.
+fn shader_cache(fx: &Fixture, env: &[(&'static str, String)]) -> Run {
+    let job = fx.job(None);
+    let mut p = spawn_with(&["media"], env);
+    p.hello();
+    let start = job.start("media.shaderCache", serde_json::json!({}), &["out/"]);
+    p.send(&HostMsg::Start(start));
+    p.drive(no_calls)
+}
+
+/// `media.shaderCache` opens its own fresh adapter (never the warm worker's), and that one
+/// honours the pin too: a missing pinned adapter fails it the same way, and a present one is
+/// the one it warms (and reports `pinned`), so the published cache is the pinned GPU's.
+#[test]
+fn the_shader_cache_warm_up_opens_the_pinned_adapter() {
+    let fx = Fixture::new();
+    let run = shader_cache(&fx, &pinned_env("vulkan", "vulkan:dead:beef"));
+    let e = run.error();
+    assert_eq!(e.code, "GPU_UNAVAILABLE", "{e:?}");
+    assert_eq!(e.details["reason"], "adapterMissing", "{e:?}");
+    assert_eq!(e.retry, fin_jobs::Retry::Fresh);
+    if !gpu_or_skip("the_shader_cache_warm_up_opens_the_pinned_adapter") {
+        return;
+    }
+    let found = fin_compositor::Gpu::from_env(true).unwrap().info();
+    let pin = format!("{}:{:x}:{:x}", found.backend, found.vendor, found.device);
+    let run = shader_cache(&fx, &pinned_env(&found.backend, &pin));
+    let a = &run.result()["adapter"];
+    assert_eq!(
+        (a["vendor"].as_u64(), a["device"].as_u64()),
+        (Some(found.vendor.into()), Some(found.device.into())),
+        "{a}"
+    );
+    assert_eq!(a["pinned"], true, "{a}");
+    assert_eq!(a["pinSource"], "env", "{a}");
 }
 
 /// Every `.rs` file below `dir`.

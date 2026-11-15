@@ -183,11 +183,27 @@ impl Family for MediaFamily {
     }
 }
 
+/// A `GPU_UNAVAILABLE` of the adapter pin (`FIN_GPU_ADAPTER`): missing, malformed or outside
+/// `FIN_GPU`'s backends.
+pub(crate) fn pin_failure(e: &JobError) -> bool {
+    matches!(
+        e.details["reason"].as_str(),
+        Some("adapterMissing" | "badAdapterPin" | "pinOutsideChoice")
+    )
+}
+
 /// A `CoreError` as the job's error: `GPU_DEVICE_LOST` is retried once on a fresh worker
-/// (Decision 31), `GPU_OUT_OF_MEMORY` with backoff, everything else never.
+/// (Decision 31), and so is a pinned adapter missing from every enumeration (6D: the next
+/// process enumerates anew; wgpu-hal drops an adapter whose device creation failed), and a
+/// pinned adapter that gave no device (review O1: no other adapter may be drawn on);
+/// `GPU_OUT_OF_MEMORY` with backoff, everything else never.
 pub(crate) fn job_error(e: fin_core::CoreError) -> JobError {
     let retry = match e.code.as_str() {
         "GPU_DEVICE_LOST" => Retry::Fresh,
+        "GPU_UNAVAILABLE" if e.details["reason"] == "adapterMissing" => Retry::Fresh,
+        "GPU_UNAVAILABLE" if e.details["reason"] == "noDevice" && e.details["pinned"] == true => {
+            Retry::Fresh
+        }
         "GPU_OUT_OF_MEMORY" => Retry::Backoff,
         _ => Retry::Never,
     };
@@ -200,4 +216,41 @@ pub(crate) fn job_error(e: fin_core::CoreError) -> JobError {
     JobError::new(e.code, e.message)
         .with_details(details)
         .with_retry(retry)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// A pinned adapter missing from every enumeration is retried on a fresh worker, as a lost
+    /// device is (Decision 31): the next process enumerates anew. A bad pin is not.
+    #[test]
+    fn a_missing_pinned_adapter_is_retried_like_a_lost_device() {
+        let lost = fin_core::CoreError::new("GPU_DEVICE_LOST", "gone");
+        let missing = fin_core::CoreError::new("GPU_UNAVAILABLE", "missing")
+            .with_details(json!({ "reason": "adapterMissing", "wanted": "dx12:1002:7550" }));
+        assert_eq!(job_error(lost).retry, Retry::Fresh);
+        assert_eq!(job_error(missing).retry, Retry::Fresh);
+        for reason in ["noAdapter", "badAdapterPin", "pinOutsideChoice"] {
+            let e = fin_core::CoreError::new("GPU_UNAVAILABLE", "x")
+                .with_details(json!({ "reason": reason }));
+            assert_eq!(job_error(e).retry, Retry::Never, "{reason}");
+        }
+    }
+
+    /// 6D review O1: a pinned adapter that gave no device is retried on a fresh worker (no other
+    /// adapter may be drawn on); an unpinned one is not (its process chose what it could).
+    #[test]
+    fn a_pinned_adapter_without_a_device_is_retried_fresh() {
+        let no_device = |pinned: bool| {
+            fin_core::CoreError::new("GPU_UNAVAILABLE", "no device")
+                .with_details(json!({ "reason": "noDevice", "pinned": pinned }))
+        };
+        assert_eq!(job_error(no_device(true)).retry, Retry::Fresh);
+        assert_eq!(job_error(no_device(false)).retry, Retry::Never);
+        let unmarked = fin_core::CoreError::new("GPU_UNAVAILABLE", "no device")
+            .with_details(json!({ "reason": "noDevice" }));
+        assert_eq!(job_error(unmarked).retry, Retry::Never);
+    }
 }
