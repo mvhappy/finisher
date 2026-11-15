@@ -824,6 +824,10 @@ fn blend_memory_is_charged() {
     );
 }
 
+/// A fresh provider for each render.
+#[cfg(not(target_os = "wasi"))]
+type Provider = Box<dyn Fn() -> Box<dyn PictureProvider>>;
+
 /// The GPU within T1 of the reference on every blend case, and at `w = 0` bit-exact to its own
 /// unblended render.
 #[cfg(not(target_os = "wasi"))]
@@ -846,12 +850,7 @@ fn blend_within_t1() {
     };
     let mut c = Compositor::new(&gpu);
     let mut failed = Vec::new();
-    let mut cases: Vec<(
-        String,
-        FramePlan,
-        Box<dyn Fn() -> Box<dyn PictureProvider>>,
-        Size,
-    )> = Vec::new();
+    let mut cases: Vec<(String, FramePlan, Provider, Size)> = Vec::new();
     for (name, p) in pattern_cases() {
         let make = || Box::new(pattern_clips()) as Box<dyn PictureProvider>;
         cases.push((name, p, Box::new(make), PAT));

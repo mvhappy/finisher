@@ -117,7 +117,7 @@ fn decode<'r>(
         let f = f?;
         return Ok((f, f));
     }
-    let a = reader.frame(pick.a).map(Clone::clone);
+    let a = reader.frame(pick.a).cloned();
     let a = match a {
         Ok(a) => held.insert(a),
         Err(e) => {
