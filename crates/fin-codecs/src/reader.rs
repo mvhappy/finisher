@@ -25,6 +25,18 @@ fn frame_bytes(f: &DecodedFrame) -> usize {
     f.planes.iter().map(|p| p.data.len()).sum()
 }
 
+/// A decoder's error for presented frame `index`: its details (the OS status of a platform
+/// decoder) kept, with `backend` and `frame` set.
+fn at(e: CoreError, backend: &str, index: usize) -> CoreError {
+    let mut d = match e.details {
+        serde_json::Value::Object(ref m) => m.clone(),
+        _ => serde_json::Map::new(),
+    };
+    d.insert("backend".into(), json!(backend));
+    d.insert("frame".into(), json!(index));
+    e.with_details(serde_json::Value::Object(d))
+}
+
 /// A demuxer, a decoder and the track's tables.
 pub struct FrameReader<R: Read + Seek> {
     demux: Demuxer<R>,
@@ -171,7 +183,8 @@ impl<R: Read + Seek> FrameReader<R> {
         }
         let total = self.track.sample_count();
         loop {
-            while let Some(frame) = self.decoder.receive()? {
+            let backend = self.decoder.backend().0;
+            while let Some(frame) = self.decoder.receive().map_err(|e| at(e, backend, index))? {
                 if let Some(k) = self.in_flight.iter().position(|&p| p == frame.pts) {
                     self.in_flight.remove(k);
                 }
@@ -205,9 +218,7 @@ impl<R: Read + Seek> FrameReader<R> {
             self.in_flight.push_back(s.cts);
             if let Err(e) = self.decoder.send(&self.buf, s.cts) {
                 self.run = None;
-                return Err(
-                    e.with_details(json!({ "backend": self.decoder.backend().0, "frame": index }))
-                );
+                return Err(at(e, self.decoder.backend().0, index));
             }
         }
     }

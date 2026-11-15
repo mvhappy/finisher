@@ -196,6 +196,7 @@ fn copy_picture(p: &sys::FinDav1dPicture) -> Result<DecodedFrame, CoreError> {
         planes: [plane(0, w, h), plane(1, cw, ch), plane(2, cw, ch)],
         colour: colour(p),
         hw: false,
+        tone_mapped: None,
     })
 }
 
@@ -210,6 +211,8 @@ pub(crate) struct SequenceInfo {
     pub monochrome: bool,
     pub subsampling: (bool, bool),
     pub chroma_position: u8,
+    /// `color_config`'s colour (untagged fields when it has no colour description) and range.
+    pub colour: ColourTags,
 }
 
 /// Parses a sequence header OBU with dav1d's parser.
@@ -235,6 +238,12 @@ pub(crate) fn parse_sequence_header(obus: &[u8]) -> Option<SequenceInfo> {
         monochrome: layout == sys::LAYOUT_I400,
         subsampling: (ssx, ssy),
         chroma_position: s.chroma_position,
+        colour: ColourTags::from_cicp(
+            s.primaries as u16,
+            s.transfer as u16,
+            s.matrix as u16,
+            s.full_range != 0,
+        ),
     })
 }
 

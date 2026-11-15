@@ -67,7 +67,9 @@ impl<'a> DecoderConfig<'a> {
     }
 }
 
-/// Keyframe placement. No B-frames anywhere in 6B-1 (frame-accurate seeks, Decision 8).
+/// Keyframe placement. No B-frames in anything 6B-1 ships (frame-accurate seeks, Decision 8):
+/// only test fixtures set `b_frames`, to give decoders a stream whose decode order differs
+/// from its presentation order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Gop {
     /// Frames between keyframes (1 with `intra_only`).
@@ -76,6 +78,9 @@ pub struct Gop {
     pub closed: bool,
     /// Every frame a keyframe.
     pub intra_only: bool,
+    /// Frame reordering (B-frames). Encoders that cannot reorder ignore it (SVT-AV1's output
+    /// is in presentation order either way).
+    pub b_frames: bool,
 }
 
 impl Gop {

@@ -36,8 +36,13 @@ use serde_json::json;
 
 use crate::config::EncoderConfig;
 use crate::frame::{EncodedPacket, RawFrame};
-use crate::registry::{EncoderBackend, OpenToken};
+use crate::registry::{Allowed, EncoderBackend};
 use crate::traits::VideoEncoder;
+
+/// What only the session's thread (`serve`) can make (the field is private to this module):
+/// an encoder backend's `open` takes one, so no code, in this crate or outside it, opens an
+/// encoder except through `open_encoder` and the policy (`scripts/check-encoder-call-sites.mjs`).
+pub struct OpenToken(());
 
 /// Frames an encoder may hold without producing a packet (lookahead included) before it
 /// counts as hung.
@@ -91,7 +96,8 @@ enum Cmd {
 }
 
 enum Evt {
-    Opened,
+    /// Open, and whether on hardware when the encoder can tell.
+    Opened(Option<bool>),
     Packet(EncodedPacket),
     Failed(CoreError),
     End,
@@ -148,7 +154,7 @@ fn serve(
             return;
         }
     };
-    if events.send(Evt::Opened).is_err() {
+    if events.send(Evt::Opened(enc.hardware())).is_err() {
         return;
     }
     for cmd in cmds {
@@ -188,7 +194,8 @@ fn serve(
 
 /// How starting a candidate went.
 enum Start {
-    Ready(Runner),
+    /// Open, with what the encoder said of its hardware.
+    Ready(Runner, Option<bool>),
     Failed(CoreError),
     /// Opening it passed the deadline; its thread is abandoned.
     Hung,
@@ -210,7 +217,7 @@ impl Runner {
             ));
         }
         match rx.recv_timeout(deadline) {
-            Ok(Evt::Opened) => Start::Ready(Runner { tx, rx, shared }),
+            Ok(Evt::Opened(hw)) => Start::Ready(Runner { tx, rx, shared }, hw),
             Ok(Evt::Failed(e)) => Start::Failed(e),
             Ok(_) | Err(RecvTimeoutError::Disconnected) => {
                 Start::Failed(CoreError::new("ENCODE_FAILED", "the encoder did not open"))
@@ -241,11 +248,13 @@ pub struct EncoderSession {
 }
 
 impl EncoderSession {
-    /// Opens the first of `candidates` that opens (the policy has filtered them).
+    /// Opens the first of `candidates` that opens: only `open_encoder` has an [`Allowed`],
+    /// the candidates the policy let through.
     pub(crate) fn start(
         cfg: EncoderConfig,
-        mut candidates: VecDeque<Arc<dyn EncoderBackend>>,
+        candidates: Allowed,
     ) -> Result<EncoderSession, CoreError> {
+        let mut candidates = candidates.into_inner();
         let deadline = cfg.hang_deadline();
         let mut notes = Vec::new();
         let mut hangs = 0;
@@ -287,6 +296,9 @@ impl EncoderSession {
         self.entry
     }
 
+    /// The encoder now in use runs on hardware: what the open encoder reported
+    /// ([`VideoEncoder::hardware`]: VideoToolbox's `UsingHardwareAcceleratedVideoEncoder`), else
+    /// its backend's [`EncoderBackend::hw`]. What a job records (`JobMedia.encoder.hw`).
     pub fn hw(&self) -> bool {
         self.hw
     }
@@ -373,7 +385,7 @@ impl EncoderSession {
                     self.ended = true;
                     return Ok(Output::End);
                 }
-                Some(Evt::Opened) => {}
+                Some(Evt::Opened(_)) => {}
                 None => {
                     let stalled = self.finished && self.progress.elapsed() > self.deadline;
                     if stalled || self.runner.shared.busy_for() > self.deadline {
@@ -480,7 +492,7 @@ fn open_next(
     while let Some(c) = candidates.pop_front() {
         let name = c.entry().name;
         match Runner::start(c.clone(), cfg, deadline) {
-            Start::Ready(runner) => {
+            Start::Ready(runner, hw) => {
                 for (from, reason) in passed {
                     notes.push(FallbackNote {
                         from,
@@ -488,7 +500,7 @@ fn open_next(
                         reason,
                     });
                 }
-                return Ok((c.entry(), c.hw(), runner));
+                return Ok((c.entry(), hw.unwrap_or(c.hw()), runner));
             }
             Start::Failed(e) => {
                 passed.push((name, FallbackReason::OpenFailed));
