@@ -87,12 +87,33 @@ export interface CliHome {
   readonly dir: string;
   /** Every root of the home as written: `dir`, and Claude Code's `~/.claude.json` without the variable. */
   readonly roots: readonly string[];
-  /** `roots` resolved (`realpath`; a missing root as written): what the grant and the rule compare. */
+  /** `roots` resolved (`realpath`; a missing one by its nearest existing ancestor): what the grant and the rule compare. */
   readonly real: readonly string[];
-  /** The CLI process's grant: `real` and the CLI's state paths under `HOME`. */
+  /** The CLI process's grant: `real` and the CLI's state paths under `HOME`, resolved the same way. */
   readonly grant: readonly string[];
   /** Set where the session runs `direct` instead of granting the home (module docs). */
   readonly unconfinable?: Unconfinable;
+}
+
+/**
+ * `p` resolved as far as it exists: its nearest existing ancestor's `realpath`, the components
+ * past it as written (a grant through a link is refused by Landlock, `ELOOP`; review 7D-1 S6).
+ * Only `realpath` is called, on `p` and its ancestors.
+ */
+async function resolveNearest(p: string, realpath: (p: string) => Promise<string>, platform: NodeJS.Platform): Promise<string> {
+  const { dirname, join } = pathOf(platform);
+  const rest: string[] = [];
+  let cur = p;
+  for (;;) {
+    try {
+      return join(await realpath(cur), ...rest.reverse());
+    } catch {
+      const up = dirname(cur);
+      if (up === cur) return p;
+      rest.push(cur.slice(up.length).replace(/^[\\/]+/, ""));
+      cur = up;
+    }
+  }
 }
 
 /**
@@ -113,8 +134,9 @@ export async function resolveCliHome(
   const set = parent[name] !== undefined && parent[name] !== "" ? parent[name] : undefined;
   const dir = set ?? join(home, harness === "codex" ? ".codex" : harness === "claudeCode" ? ".claude" : ".fake");
   const roots = harness === "claudeCode" && set === undefined ? [dir, join(home, ".claude.json")] : [dir];
-  const real = await Promise.all(roots.map((r) => realpath(r).catch(() => r)));
-  const state = harness === "claudeCode" && platform !== "win32" ? [join(home, ".cache", "claude-cli-nodejs"), join(home, ".local", "state", "claude")] : [];
+  const real = await Promise.all(roots.map((r) => resolveNearest(r, realpath, platform)));
+  const stateAt = harness === "claudeCode" && platform !== "win32" ? [join(home, ".cache", "claude-cli-nodejs"), join(home, ".local", "state", "claude")] : [];
+  const state = await Promise.all(stateAt.map((p) => resolveNearest(p, realpath, platform)));
   const unconfinable: Unconfinable | undefined =
     platform === "win32" && harness !== "fake" ? "O10" : harness === "claudeCode" && set === undefined && platform !== "win32" ? "O5" : undefined;
   return { harness, home, dir, roots, real, grant: [...real, ...state], ...(unconfinable === undefined ? {} : { unconfinable }) };

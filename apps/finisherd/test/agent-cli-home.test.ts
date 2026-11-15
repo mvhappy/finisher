@@ -59,6 +59,17 @@ describe("which home, and how it is resolved (spec §8.6.1)", () => {
     expect((await resolveCliHome("claudeCode", "linux", { HOME: home, CLAUDE_CONFIG_DIR: link }))!.real).toEqual([cfg]);
     expect((await resolveCliHome("codex", "linux", { HOME: join(tmp, "nobody") }))!.real).toEqual([join(tmp, "nobody", ".codex")]);
     expect((await resolveCliHome("codex", "linux", { HOME: home, CODEX_HOME: cfg }))!.roots).toEqual([cfg]);
+    // A `HOME` reached through a link (Fedora Silverblue's `/home -> var/home`): the grant names
+    // only resolved paths, the state paths and a missing root by their nearest existing ancestor
+    // (Landlock refuses a path through a link; review 7D-1 S6).
+    const realHome = join(tmp, "var", "home", "u");
+    mkdirSync(join(realHome, ".cache"), { recursive: true });
+    mkdirSync(join(realHome, "cfg"));
+    symlinkSync(join(tmp, "var", "home"), join(tmp, "linked"));
+    const viaLink = (await resolveCliHome("claudeCode", "linux", { HOME: join(tmp, "linked", "u"), CLAUDE_CONFIG_DIR: join(tmp, "linked", "u", "cfg") }))!;
+    expect(viaLink.grant).toEqual([join(realHome, "cfg"), join(realHome, ".cache", "claude-cli-nodejs"), join(realHome, ".local", "state", "claude")]);
+    const plainLinked = (await resolveCliHome("claudeCode", "linux", { HOME: join(tmp, "linked", "u") }))!;
+    expect(plainLinked.real).toEqual([join(realHome, ".claude"), join(realHome, ".claude.json")]);
     // Windows: never granted until O10, for both CLIs.
     expect((await resolveCliHome("claudeCode", "win32", { USERPROFILE: "C:\\Users\\u", CLAUDE_CONFIG_DIR: "C:\\cfg" }, async (p) => p))!.unconfinable).toBe("O10");
     expect((await resolveCliHome("codex", "win32", { USERPROFILE: "C:\\Users\\u" }, async (p) => p))!.unconfinable).toBe("O10");
