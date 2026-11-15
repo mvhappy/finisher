@@ -9,7 +9,7 @@ use serde_json::json;
 
 use super::{At, Level, Opened, State, context, part_skipped, skipped};
 use crate::group::{GROUP_BUDGET, Group, MAX_DEPTH};
-use crate::memory::{draw_bytes, pair_bytes};
+use crate::memory::{draw_bytes, input_bytes, pair_bytes};
 use crate::picture::PictureProvider;
 use crate::placement::never_placed;
 use crate::stages::{Resources, StageChain};
@@ -109,7 +109,10 @@ pub(super) fn enter<'a>(
     } else {
         (0, 0)
     };
-    if let Err(bytes) = st.ledger.take(held, pop) {
+    // Its stage inputs (the mask's matte, LUTs) are uploaded at its pop and stay for the frame:
+    // charged now, beside its pairs, and not freed with them.
+    let inputs = if drawing { input_bytes(&chain) } else { 0 };
+    if let Err(bytes) = st.ledger.take(held + inputs, pop) {
         st.budget.give(group.size, charged);
         st.skips.push(super::over_memory(l, bytes, st.ledger.cap()));
         return None;

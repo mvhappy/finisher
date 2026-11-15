@@ -11,9 +11,10 @@
 //! one copy of the accumulation below them, and the two composites mixed by the weights
 //! `1 − s` and `s` (`crossfade` display-encoded, `dissolve` in linear light). An adjustment
 //! layer runs its effects on a copy of the accumulation and mixes the result back by its
-//! opacity ([`crate::adjust`]). A nested group is drawn into its own transparent accumulation
-//! (a level of an explicit stack), then sampled as a premultiplied picture onto its parent's
-//! ([`crate::group`]).
+//! opacity (times its mask's weight, its matte contain-fitted to the frame). A layer's mask is
+//! the last stage of its chain ([`crate::stages::matte`]). A nested group is drawn into its own
+//! transparent accumulation (a level of an explicit stack), then sampled as a premultiplied
+//! picture onto its parent's ([`crate::group`]).
 
 mod adjust;
 mod blur;

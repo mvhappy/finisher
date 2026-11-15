@@ -7,10 +7,10 @@
 #[cfg(test)]
 use fin_core::TransitionKind;
 use fin_core::eval::{Layer, Role, TransitionState};
-use fin_core::{Curve, Resolution};
+use fin_core::{Curve, Fit, Resolution};
 use fin_media::{Rotation, Size};
 
-use crate::geometry::{base_box, crop_quad, invert, layer_matrix};
+use crate::geometry::{base_box, crop_quad, invert, layer_matrix, orientation};
 use crate::mips::mip_level;
 
 /// One layer's geometry in output pixels.
@@ -117,6 +117,52 @@ pub fn axis_scale(p: &Placement, processed: Size) -> [f64; 2] {
         (m[0] * m[0] + m[3] * m[3]).sqrt() / w,
         (m[1] * m[1] + m[4] * m[4]).sqrt() / h,
     ]
+}
+
+/// Where a layer's matte stage reads its matte (6D Decision 9): the affine map `[a, b, c, d, e,
+/// f]` from a texel centre `(x + ½, y + ½)` of the picture the stage writes (`size` texels, in
+/// the source's **coded** orientation) to the matte's pixel coordinates (`mx = a·x + b·y + c`,
+/// `my = d·x + e·y + f`, texel centres at `i + ½`), for a source shown with display `rotation`
+/// and a matte of `matte` pixels in the **display** orientation. The texel's coded-normalised
+/// coordinates go through the layer matrix's own coded → display map (`geometry`'s orientation,
+/// the inverse of the rotation the matte's producer saw undone) onto the display box, which
+/// the matte is stretched over. The pixel aspect stretches the display box along one axis
+/// only, so in display-normalised coordinates it cancels: a matte drawn for the displayed
+/// picture (2:1 pixels shown twice as wide) lands on it without a term of its own. One
+/// function for both compositors (the shader takes it as uniforms).
+pub fn matte_mapping(rotation: Rotation, size: Size, matte: Size) -> [f64; 6] {
+    let o = orientation(rotation);
+    let (sw, sh) = (f64::from(size.width.max(1)), f64::from(size.height.max(1)));
+    let (mw, mh) = (
+        f64::from(matte.width.max(1)),
+        f64::from(matte.height.max(1)),
+    );
+    // diag(mw, mh) · O · diag(1 / sw, 1 / sh).
+    [
+        mw * o[0] / sw,
+        mw * o[1] / sh,
+        mw * o[2],
+        mh * o[3] / sw,
+        mh * o[4] / sh,
+        mh * o[5],
+    ]
+}
+
+/// An adjustment layer's matte in frame space (6D Decision 10): the affine map from a target
+/// pixel centre (an accumulation of `target` pixels for a frame of `frame`) to the matte's
+/// pixel coordinates, the matte contain-fitted to the frame ([`base_box`] of its size). Pixels
+/// outside that box read 0.
+pub fn frame_matte_mapping(frame: Resolution, target: Size, matte: Size) -> [f64; 6] {
+    let b = base_box(matte, frame, Fit::Contain);
+    let (fx, fy) = (
+        f64::from(frame.width.max(1)) / f64::from(target.width.max(1)),
+        f64::from(frame.height.max(1)) / f64::from(target.height.max(1)),
+    );
+    let (sx, sy) = (
+        f64::from(matte.width.max(1)) / b.width,
+        f64::from(matte.height.max(1)) / b.height,
+    );
+    [sx * fx, 0.0, -b.x * sx, 0.0, sy * fy, -b.y * sy]
 }
 
 impl Placement {

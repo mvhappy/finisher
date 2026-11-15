@@ -35,6 +35,8 @@ pub enum Stage {
     /// An adjustment layer's mix of its adjusted copy into the accumulation (`adjust.wgsl`,
     /// 6D Decision 10).
     Adjust,
+    /// The same mix weighted by the layer's mask (`fs_adjust_masked`, 6D Task 16).
+    AdjustMasked,
     /// Proxies and thumbnails (`scale.wgsl`): bilinear from one box level, then NV12's planes.
     Scale,
     Luma,
@@ -117,6 +119,7 @@ impl Pipelines {
             Stage::Output => (&self.blend, "fs_output", OUT, None, &[]),
             Stage::Mix => (&self.blend, "fs_mix", ACC, None, &[]),
             Stage::Adjust => (&self.adjust, "fs_adjust", ACC, None, &[]),
+            Stage::AdjustMasked => (&self.adjust, "fs_adjust_masked", ACC, None, &[]),
             Stage::Scale => (&self.scale, "fs_scale", scale::SCALED, None, &[]),
             Stage::Luma => (&self.scale, "fs_luma", scale::LUMA, None, &[]),
             Stage::Chroma => (&self.scale, "fs_chroma", scale::CHROMA, None, &[]),

@@ -135,7 +135,7 @@ impl Compositor {
     }
 
     /// How many stage inputs (LUT and matte textures) were uploaded since the compositor was
-    /// made: once per `Arc` while consecutive frames use it.
+    /// made: once per `Arc` a frame (pooled uploads, `stage_inputs.rs`).
     pub fn stage_inputs_uploaded(&self) -> usize {
         self.inputs.uploaded
     }
@@ -247,6 +247,7 @@ impl Compositor {
                 .union(wgpu::TextureUsages::COPY_SRC)
                 .union(wgpu::TextureUsages::COPY_DST),
             mips: 1,
+            depth: 1,
         };
         let acc = [
             self.pool.acquire(device, acc_key)?,
@@ -290,6 +291,7 @@ impl Compositor {
                 format: OUT,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
                 mips: 1,
+                depth: 1,
             },
         )?;
         // The walk's bound holds what the pool handed out (`memory::Ledger`).

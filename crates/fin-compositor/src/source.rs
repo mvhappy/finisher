@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use self::enter::{Nesting, enter};
 use crate::adjust::{self, Adjustment};
 use crate::group::{Budget, Group};
-use crate::memory::{Ledger, draw_bytes, pair_bytes, stage_bytes, upload_bytes};
+use crate::memory::{Ledger, draw_bytes, input_bytes, pair_bytes, stage_bytes, upload_bytes};
 use crate::output::Skipped;
 use crate::picture::{Picture, PictureProvider, picture_readable};
 use crate::placement::{axis_scale, never_placed, place};
@@ -152,6 +152,7 @@ fn context(
             processed: coded,
             axis_scale: [1.0, 1.0],
             input_level: 0,
+            rotation,
         });
     }
     let p = place(l, coded, display, rotation, frame, out)?;
@@ -161,6 +162,7 @@ fn context(
         processed,
         axis_scale: axis_scale(&p, processed),
         input_level: 0,
+        rotation,
     })
 }
 
@@ -255,7 +257,8 @@ impl<'a> Level<'a> {
 /// groupMemory}`; the provider's issues keep their codes;
 /// unreadable pictures are `UNSUPPORTED_PIXEL_FORMAT`. A layer that is not drawn gets exactly
 /// one skip, `drawn` false; the effects and mask the chain of a drawn layer leaves out (kinds
-/// whose stage has not landed: `notYet` with the effect's kind) are each reported with
+/// no stage knows: `notYet` with the effect's kind; a LUT or matte the provider could not
+/// give: `LUT_INVALID`, `MATTE_MISSING`, with the mask's matte) are each reported with
 /// `drawn: true`. A layer that lands nowhere (its placement is `None`) is not drawn and has no
 /// skip at all: it is not in the frame, and its LUTs and matte are not fetched when that is
 /// known before its picture (a provider's issue with its picture is still its one skip); a
@@ -444,7 +447,12 @@ fn layer<E>(
         let res = Resources::fetch(l, src);
         let (adjustment, issues) = adjust::build(l, at.frame, at.out, &res);
         if let (Some(a), Some(onto)) = (&adjustment, onto) {
-            if let Err(bytes) = st.ledger.take(0, stage_bytes(&a.chain)) {
+            // Its stage inputs (LUTs, the mask's matte) stay for the frame; its effect and
+            // mask chains' passes for the draw.
+            let mask = a.mask.as_ref();
+            let uploads = at.draws() * (input_bytes(&a.chain) + mask.map_or(0, input_bytes));
+            let passes = stage_bytes(&a.chain) + mask.map_or(0, stage_bytes);
+            if let Err(bytes) = st.ledger.take(uploads, passes) {
                 st.skips.push(over_memory(l, bytes, st.ledger.cap()));
                 return Ok(());
             }
@@ -500,7 +508,7 @@ fn layer<E>(
     let (chain, issues) = StageChain::build(l, context, &res);
     if onto.is_some() {
         // Its uploads stay for the frame; its intermediates for the draw.
-        let uploads = at.draws() * upload_bytes(size);
+        let uploads = at.draws() * (upload_bytes(size) + input_bytes(&chain));
         if let Err(bytes) = st.ledger.take(uploads, draw_bytes(size, &chain, at.out)) {
             st.skips.push(over_memory(l, bytes, st.ledger.cap()));
             return Ok(());

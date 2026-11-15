@@ -14,8 +14,11 @@
 //!   {limit: gpuMemory, bytes, budget}` (`drawn: false`). The decision depends on the plan and
 //!   the output size alone, so the GPU and the reference refuse the same layers. The GPU's
 //!   texture pool enforces the same cap on what it really hands out (a backstop the walk's
-//!   bound keeps from firing; a debug assertion checks the bound holds). LUT and matte
-//!   textures (`stage_inputs`, one per asset) are not pooled and not charged.
+//!   bound keeps from firing; a debug assertion checks the bound holds). A draw's stage inputs
+//!   (a mask's matte, `r8unorm`; a LUT, `rgba16float` 3D) are uploads from the same pool, held
+//!   for the frame and charged with the picture's ([`input_bytes`]); a mask's alpha, choke and
+//!   feather passes are stage passes like any other ([`stage_bytes`]), an adjustment layer's
+//!   mask chain charged beside its effects'.
 //! - **What a pool keeps between frames** ([`retained_cap`]): when a frame ends the pool evicts
 //!   its least recently used textures until what it keeps is under the cap, so a sequence of
 //!   frames with changing sizes cannot grow it; a steady sequence under the cap allocates
@@ -36,7 +39,9 @@
 
 use fin_media::Size;
 
-use crate::stages::StageChain;
+use std::sync::Arc;
+
+use crate::stages::{StageChain, StageInput};
 
 /// The frame cap at or below 3840 × 2160 output.
 pub const FRAME_CAP_4K: u64 = 2 << 30;
@@ -115,6 +120,33 @@ pub fn stage_bytes(chain: &StageChain) -> u64 {
     }
     let passes: u64 = chain.stages.iter().map(|s| s.passes.len() as u64).sum();
     passes * px(chain.context.processed) * ACC_TEXEL + chain_bytes(chain.context.processed)
+}
+
+/// A bound of the stage inputs `chain`'s passes upload (each `Arc` once): a matte's luma at a
+/// byte a texel, a LUT's `size³` `rgba16float` texels.
+pub fn input_bytes(chain: &StageChain) -> u64 {
+    let mut seen: Vec<*const ()> = Vec::new();
+    let mut total = 0;
+    for i in chain
+        .stages
+        .iter()
+        .flat_map(|s| &s.passes)
+        .flat_map(|p| &p.inputs)
+    {
+        let (ptr, bytes) = match i {
+            StageInput::Matte(m) => (Arc::as_ptr(m).cast::<()>(), px(m.size)),
+            StageInput::Lut3d(l) => (
+                Arc::as_ptr(l).cast::<()>(),
+                u64::from(l.size).pow(3) * ACC_TEXEL,
+            ),
+            StageInput::Picture(_) => continue,
+        };
+        if !seen.contains(&ptr) {
+            seen.push(ptr);
+            total += bytes;
+        }
+    }
+    total
 }
 
 /// An accumulation pair of `size`.

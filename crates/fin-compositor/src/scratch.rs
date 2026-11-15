@@ -4,7 +4,8 @@
 //! pass), reading the picture and the inputs its [`StagePass`](crate::stages::StagePass)
 //! names, and the result gets its own box chain for the layer pass. The pool recycles the
 //! targets when the frame ends, so a steady sequence of frames allocates nothing after its
-//! first; the stage inputs are uploaded once per `Arc` (`stage_inputs.rs`).
+//! first; the stage inputs are uploaded once per `Arc` a frame, from the pool too
+//! (`stage_inputs.rs`).
 
 use fin_core::CoreError;
 use fin_media::Size;
@@ -116,8 +117,8 @@ impl Compositor {
         let mut textures = vec![step.src.clone()];
         for i in &step.inputs {
             textures.push(match i {
-                Bound::Lut3d(l) => self.inputs.lut(device, queue, l),
-                Bound::Matte(m) => self.inputs.matte(device, queue, m),
+                Bound::Lut3d(l) => self.inputs.lut(device, queue, &mut self.pool, l)?,
+                Bound::Matte(m) => self.inputs.matte(device, queue, &mut self.pool, m)?,
                 Bound::Picture(t) => (*t).clone(),
             });
         }

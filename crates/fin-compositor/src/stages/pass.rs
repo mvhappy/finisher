@@ -146,8 +146,8 @@ pub fn level_size(processed: Size, k: u32) -> Size {
 pub(crate) enum Bound<'a, T> {
     Lut3d(&'a Arc<Lut3d>),
     Matte(&'a Arc<MattePicture>),
-    /// Read by the GPU; no reference twin reads another picture yet.
-    #[cfg_attr(target_os = "wasi", allow(dead_code))]
+    /// Another picture of the chain (the matte stage's alpha, read by its apply pass).
+    #[cfg_attr(all(target_os = "wasi", not(feature = "reference")), allow(dead_code))]
     Picture(&'a T),
 }
 

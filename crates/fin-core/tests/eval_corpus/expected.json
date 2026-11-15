@@ -82,42 +82,42 @@
   {
     "case": "03-bezier-mask",
     "t": "0",
-    "blake3": "ff7dc238c480227a83ef198cd582db352fb1e53d12e2124004883dcac2942d4c"
+    "blake3": "fdeb4d89ab6e6963117fa6f0d2fc5c53312735551bf96bf968807bfac952ed3a"
   },
   {
     "case": "03-bezier-mask",
     "t": "2/3",
-    "blake3": "319041e81859be3f7bca138d48e45642ccc8716508d7f0ba8245c79a0c6cc003"
+    "blake3": "890030a1c8822f5460e7f8e600b523fbbf175473b9032e951fb01ada1ac73ca4"
   },
   {
     "case": "03-bezier-mask",
     "t": "3/2",
-    "blake3": "a07ad51055a039fc398b28ce0f7dcacf9c581c7c404242443b77347d6cad6912"
+    "blake3": "d1fa2c55cea7e9dd64a8bc57402e9fe201400ba0c4c8ca8105fc10dcf78a880d"
   },
   {
     "case": "03-bezier-mask",
     "t": "3",
-    "blake3": "d61dba1912398fe76253bdcde976f46614ece2467b29cfcd7d7e8f8d9b31ba29"
+    "blake3": "19ca9c17baaf7f1e6bd519bef17d126265e36a2c79dd342f7f6568fea7997e2c"
   },
   {
     "case": "03-bezier-mask",
     "t": "17/4",
-    "blake3": "07de6701b2daf3d3a81726e757f362f8f581be900c7c12f16f2435c3bbdb1063"
+    "blake3": "49b6d04728dc0cc0db06a367b5273729ead007aa2d12e3a6a13ca2cb70e4d76c"
   },
   {
     "case": "03-bezier-mask",
     "t": "59/10",
-    "blake3": "3da5a30f36e3f721adb91767109c3fbcaebf42281aa6c09e9ca493a88f5f706b"
+    "blake3": "f72dc27f54e2e81895476828e87efddf33126c8d6ea0d3f9d83047e79f912c23"
   },
   {
     "case": "03-bezier-mask",
     "t": "6",
-    "blake3": "8d64d0a313ff2d5f984f853c874aeac92ae112bc3f5a7a43a2a159fe56250b97"
+    "blake3": "dbd282b1e182e8812b0b18019a97da015fc75f440daf71e933d9b8ef1b7de4a3"
   },
   {
     "case": "03-bezier-mask",
     "t": "19/2",
-    "blake3": "2b5eec54439f7ba30dcee52c4da2fa4ada095c604d25dd8a7327b29faa95bbd8"
+    "blake3": "b3dc4082812ad1038a00a8b84f41870ec9d861169926e8d8ed9e3b000b504d91"
   },
   {
     "case": "04-bezier-color-adjust",

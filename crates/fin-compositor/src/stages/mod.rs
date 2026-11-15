@@ -19,10 +19,11 @@
 //!   fetched from the provider before the picture as owned data ([`Resources`]) and carried in
 //!   the pass, so both compositors read the same values.
 //!
-//! The stage table has a row per built-in kind (`colorAdjust`, `lut`, `blur`) and the mask's
-//! `matte` stage; a row whose task has not landed answers `LAYER_UNAVAILABLE {reason:
-//! notYet}`, as does a kind no row knows (a plugin kind before 8H), and the walk reports it on
-//! the drawn layer.
+//! The stage table has a row per built-in kind (`colorAdjust`, `lut`, `blur`); the mask is the
+//! chain's last stage ([`matte`], 6D Task 16). A kind no row knows (a plugin kind before 8H)
+//! answers `LAYER_UNAVAILABLE {reason: notYet}`, a stage whose input the provider could not
+//! give its issue (`LUT_INVALID`, `MATTE_MISSING`), and the walk reports it on the drawn
+//! layer.
 //!
 //! **Stage ABI** (pl §10.4, as the built-ins share it): a pass is a fragment entry of a module
 //! that `common.wgsl` is prepended to; binding 0 is its uniform block (absent when it has no
@@ -45,11 +46,11 @@ use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use fin_core::eval::{EffectPlan, ItemKind, Layer, PlanValue};
-use fin_media::Size;
+use fin_core::eval::{EffectPlan, Layer, PlanValue};
+use fin_media::{Rotation, Size};
 
 pub use lut::Lut3d;
-pub use matte::MattePicture;
+pub use matte::{MattePicture, choke_radius};
 pub use pass::{PassInput, PassOp, PassSize, StageInput, StagePass, level_size};
 
 use crate::f16::f16_round;
@@ -125,6 +126,10 @@ pub struct StageContext {
     /// The levels below `ℓ` the stage's input lies (the earlier stages' level delta), so it
     /// is [`level_size`]`(processed, input_level)` texels.
     pub input_level: u32,
+    /// The picture's display rotation (it is processed in its coded orientation): the matte
+    /// stage samples its display-oriented matte through it ([`crate::placement::matte_mapping`]).
+    /// `R0` for rasters, groups and adjustment layers.
+    pub rotation: Rotation,
 }
 
 /// The effect kinds whose `asset` param names a `lut` asset the provider is asked for.
@@ -160,12 +165,10 @@ impl Resources {
                 v.insert(got);
             }
         }
-        // Task 16: an adjustment layer's matte weights its mix; until then it is unused, so it
-        // is not fetched (decoded).
+        // A layer's matte multiplies its picture; an adjustment layer's weights its mix.
         let matte = l
             .mask
             .as_ref()
-            .filter(|_| l.kind != ItemKind::Adjustment)
             .map(|m| src.matte(l, m).and_then(matte_checked));
         Resources { luts, matte }
     }

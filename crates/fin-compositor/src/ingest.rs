@@ -170,6 +170,7 @@ pub(crate) fn upload(
                     format,
                     usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                     mips: 1,
+                    depth: 1,
                 },
             )?;
             let stride = src.strides[k];
@@ -248,6 +249,7 @@ pub(crate) fn upload_rgba(
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             mips: 1,
+            depth: 1,
         },
     )?;
     queue.write_texture(
@@ -280,5 +282,6 @@ pub(crate) fn level_key(width: u32, height: u32) -> Key {
         format: SOURCE_FORMAT,
         usage: SOURCE_USAGE,
         mips: 1,
+        depth: 1,
     }
 }

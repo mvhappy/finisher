@@ -427,7 +427,8 @@ fn mask_values_resolved() {
             matte: "art1".into(),
             feather: 5.0,
             choke: 0.5,
-            invert: true
+            invert: true,
+            time: r("1"),
         }
     );
     assert_eq!(mask("9").feather, 10.0);
@@ -441,6 +442,60 @@ fn mask_values_resolved() {
         )],
     )]);
     assert!(one(&bare, "0").mask.is_none());
+}
+
+/// The matte time per layer kind (plan 6D Decision 9, `MaskPlan.time`): a clip at half speed
+/// reads its matte at its source time (`sourceIn + local × ½`), an image and an adjustment
+/// layer at their `local` time, so the image's matte advances although its source time stays 0.
+#[test]
+fn matte_time_per_kind() {
+    let mask = || Mask {
+        matte: "m1".into(),
+        feather: 0.0,
+        choke: 0.0,
+        invert: false,
+    };
+    let mut c = with_speed(clip("c1", secs(2), secs(10), secs(8)), r("1/2"));
+    c.common.mask = Some(mask());
+    let mut img = Item::new(
+        "img1",
+        secs(1),
+        secs(9),
+        ItemBody::Image { asset: "a2".into() },
+    );
+    img.common.mask = Some(mask());
+    let mut adj = Item::new("adj1", secs(0), secs(10), ItemBody::Adjustment {});
+    adj.common.mask = Some(mask());
+    let p = project_with(vec![timeline(
+        "tl1",
+        vec![
+            track("t1", TrackKind::Video, vec![c]),
+            track("t2", TrackKind::Video, vec![img]),
+            track("t3", TrackKind::Video, vec![adj]),
+        ],
+    )]);
+    let time = |l: &Layer| serde_json::to_value(l.mask.as_ref().unwrap()).unwrap()["time"].clone();
+    for (t, clip_time, image_local, adj_local) in [
+        ("3", "21/2", "2", "3"),
+        ("31/10", "211/20", "21/10", "31/10"),
+        ("6", "12", "5", "6"),
+    ] {
+        let layers = frame(&p, t);
+        let by = |id: &str| layers.iter().find(|l| l.item == id).unwrap();
+        assert_eq!(by("c1").source, source("a1", clip_time), "at {t}");
+        assert_eq!(time(by("c1")), serde_json::json!(clip_time), "clip at {t}");
+        assert_eq!(by("img1").source, source("a2", "0"));
+        assert_eq!(
+            time(by("img1")),
+            serde_json::json!(image_local),
+            "image at {t}"
+        );
+        assert_eq!(
+            time(by("adj1")),
+            serde_json::json!(adj_local),
+            "adjustment at {t}"
+        );
+    }
 }
 
 #[test]

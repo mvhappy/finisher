@@ -85,6 +85,64 @@ mod tests {
         assert!(referenced_assets(&[]).is_empty());
     }
 
+    /// A mask's matte is a referenced asset (plan 6D Task 16, Decision 23): in the manifest
+    /// with its kind and original (so 7C's `reads` grant its file), through nested layers too;
+    /// a free string that names no asset is not listed.
+    #[test]
+    fn manifest_lists_mask_matte() {
+        let mask = |matte: &str| fin_core::eval::MaskPlan {
+            matte: matte.into(),
+            feather: 0.0,
+            choke: 0.0,
+            invert: false,
+            time: Rational::zero(),
+        };
+        let mut top = layer(Some("a1"));
+        top.mask = Some(mask("m1"));
+        let mut child = layer(Some("a1"));
+        child.mask = Some(mask("m2"));
+        let mut nested = layer(None);
+        nested.children = Some(vec![child]);
+        let mut free = layer(Some("a1"));
+        free.mask = Some(mask("not-an-asset"));
+        let plans = [plan(vec![top, nested, free])];
+        assert_eq!(
+            referenced_assets(&plans).into_iter().collect::<Vec<_>>(),
+            ["a1", "m1", "m2", "not-an-asset"]
+        );
+        let dir = tempfile::tempdir().unwrap();
+        for f in ["a1.mp4", "m1.mp4", "m2.mp4"] {
+            fs::write(dir.path().join(f), b"x").unwrap();
+        }
+        let asset = |id: &str, kind: &str| -> fin_core::Asset {
+            serde_json::from_value(json!({
+                "id": id, "kind": kind, "path": format!("{id}.mp4"), "fingerprint": format!("fp-{id}"),
+                "duration": "1", "video": { "width": 16, "height": 9, "rate": "30" }
+            }))
+            .unwrap()
+        };
+        let mut project =
+            fin_core::new_project("p1".into(), "P".into(), Rational::from_int(30)).unwrap();
+        project.assets.insert("a1".into(), asset("a1", "media"));
+        project.assets.insert("m1".into(), asset("m1", "matte"));
+        project.assets.insert("m2".into(), asset("m2", "matte"));
+        let m = build_manifest(&project, dir.path(), &plans, None);
+        let listed: Vec<_> = m
+            .assets
+            .iter()
+            .map(|a| (a.asset.as_str(), a.kind, a.original.is_some()))
+            .collect();
+        use fin_core::AssetKind::{Matte, Media};
+        assert_eq!(
+            listed,
+            [
+                ("a1", Media, true),
+                ("m1", Matte, true),
+                ("m2", Matte, true)
+            ]
+        );
+    }
+
     #[test]
     fn writes_are_atomic_and_replace_a_link() {
         let dir = tempfile::tempdir().unwrap();

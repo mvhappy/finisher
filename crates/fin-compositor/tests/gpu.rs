@@ -671,27 +671,32 @@ fn identity_stage_bit_exact_gpu() {
 }
 
 /// The stage inputs on the GPU (6D Task 3): the inputs stage's LUT (an `rgba16float` 3D
-/// texture) and matte (`r8unorm`) at bindings 2 and 3, uploaded once per frame and reused by
-/// the next, within T1 of the reference.
+/// texture) and matte (`r8unorm`) at bindings 2 and 3, within T1 of the reference; each is an
+/// upload from the texture pool (Task 16: the frame cap counts it), once per frame however many
+/// passes read it (the matte: the inputs stage and the mask's alpha pass), and the pool makes
+/// nothing new after the first frame.
 #[test]
 fn stage_inputs_within_t1() {
     let Some(gpu) = gpu() else { return };
     let mut c = Compositor::new(&gpu);
     let (plan, src, out, _) = inputs_case();
     let want = reference::render(&plan, &mut src.clone(), out);
+    let mut created = Vec::new();
     for _ in 0..3 {
         let got = c.render(&gpu, &plan, &mut src.clone(), out).unwrap();
         assert_eq!(got.skipped, want.skipped);
         let m = t1(&want.rgba8, &got.rgba8);
         assert!(passes(&m), "outside T1 on {:?}: {m:?}", gpu.info());
+        created.push(c.pool_stats().created);
     }
+    assert_eq!(created[0], created[2], "nothing new after the first frame");
     assert!(
         c.pipeline_stages()
             .iter()
             .any(|s| matches!(s, Stage::Effect(sh) if sh.entry == "fs_inputs"))
     );
-    // The same LUT and matte across frames: uploaded once, and nothing more is allocated.
-    assert_eq!(c.stage_inputs_uploaded(), 2);
+    // The LUT and the matte, once each a frame.
+    assert_eq!(c.stage_inputs_uploaded(), 6);
 }
 
 /// Passes of other sizes on the GPU (6D Decision 8): a box-down pass, a pass at `Level(1)` and
@@ -785,13 +790,17 @@ fn warm_reaches_every_pipeline() {
     want.extend([1, 3, 5, 6].map(Stage::Blend));
     // 6D: the RGBA ingest, the adjustment mix and each effect stage's passes (keyed by module
     // and entry).
-    want.extend([Stage::IngestRgba, Stage::Adjust]);
+    want.extend([Stage::IngestRgba, Stage::Adjust, Stage::AdjustMasked]);
     want.extend(
         [
             ("stage colour adjust", "fs_colour_adjust"),
             ("stage lut", "fs_lut"),
             ("stage blur", "fs_blur_h"),
             ("stage blur", "fs_blur_v"),
+            ("stage matte", "fs_matte"),
+            ("stage matte", "fs_matte_apply"),
+            ("stage choke", "fs_choke_h"),
+            ("stage choke", "fs_choke_v"),
         ]
         .map(|(module, entry)| {
             Stage::Effect(fin_compositor::stages::StageShader {

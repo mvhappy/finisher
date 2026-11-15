@@ -23,6 +23,8 @@ pub(crate) struct Key {
     pub format: wgpu::TextureFormat,
     pub usage: wgpu::TextureUsages,
     pub mips: u32,
+    /// The layers of a 3D texture (a LUT, `stage_inputs.rs`); 1 for every 2D one.
+    pub depth: u32,
 }
 
 /// The textures the pool owns now and their bytes (base level ×4/3 for mipped ones), how many
@@ -50,7 +52,7 @@ pub(crate) struct Pool {
 
 fn bytes(k: &Key) -> u64 {
     let texel = k.format.block_copy_size(None).unwrap_or(4) as u64;
-    let base = u64::from(k.width) * u64::from(k.height) * texel;
+    let base = u64::from(k.width) * u64::from(k.height) * u64::from(k.depth.max(1)) * texel;
     if k.mips > 1 { base * 4 / 3 } else { base }
 }
 
@@ -85,11 +87,15 @@ impl Pool {
                     size: wgpu::Extent3d {
                         width: key.width,
                         height: key.height,
-                        depth_or_array_layers: 1,
+                        depth_or_array_layers: key.depth.max(1),
                     },
                     mip_level_count: key.mips,
                     sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
+                    dimension: if key.depth > 1 {
+                        wgpu::TextureDimension::D3
+                    } else {
+                        wgpu::TextureDimension::D2
+                    },
                     format: key.format,
                     usage: key.usage,
                     view_formats: &[],

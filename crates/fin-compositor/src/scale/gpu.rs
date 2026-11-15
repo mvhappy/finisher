@@ -38,6 +38,7 @@ fn key(width: u32, height: u32, format: wgpu::TextureFormat, usage: wgpu::Textur
         format,
         usage,
         mips: 1,
+        depth: 1,
     }
 }
 

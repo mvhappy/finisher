@@ -860,7 +860,7 @@ impl PictureProvider for Recording {
 /// The provider is told each group's frame and target size before its children's pictures and
 /// the parent's again after them (a source module sizes its rasters by them); a group that
 /// lands nowhere fetches nothing and reports nothing; one without children is `noSource`; a
-/// group's mask is reported until masks land (Task 16).
+/// group's mask whose matte the provider cannot give is reported on the drawn group.
 #[test]
 fn provider_follows_groups() {
     let inner = group("n2", 32, 16, vec![clip("c2", "blue", 1.0, [0.0, 0.0])]);
@@ -913,7 +913,7 @@ fn provider_follows_groups() {
 
     let mut masked = outer;
     masked.mask = serde_json::from_value(
-        json!({ "matte": "m1", "invert": false, "feather": 0.0, "choke": 0.0 }),
+        json!({ "matte": "m1", "invert": false, "feather": 0.0, "choke": 0.0, "time": "0" }),
     )
     .unwrap();
     let r = reference::render(&plan(64, 64, vec![masked]), &mut pictures(), OUT);

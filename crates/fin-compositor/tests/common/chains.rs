@@ -87,6 +87,7 @@ pub fn mask(matte: &str) -> MaskPlan {
         feather: 0.0,
         choke: 0.0,
         invert: false,
+        time: fin_core::Rational::zero(),
     }
 }
 

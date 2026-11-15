@@ -1,0 +1,957 @@
+//! Masks (6D Task 16, Decision 9; spec §11.3): a layer's alpha is multiplied by its `matte`
+//! asset's range-expanded luma, sampled through the inverse of the source's display rotation
+//! (and pixel aspect) onto the picture, choked (a min filter), feathered (a Gaussian) and
+//! inverted, after the layer's effects and before crop and coverage; an adjustment layer's
+//! matte is contain-fitted to the frame and multiplies its mix weight (Decision 10); a nested
+//! group is masked like any picture. A missing matte draws the layer unmasked with a drawn
+//! `MATTE_MISSING` skip. The GPU is within T1 of the reference (`FIN_GPU`, as `gpu.rs`).
+
+mod common;
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use common::chains::effect;
+use common::corpus::Corpus;
+use common::pictures::{Raster, Rasters, image_layer, opaque_ramp, plan, solid};
+use fin_compositor::stages::blur::gauss;
+use fin_compositor::{
+    LayerIssue, MattePicture, Picture, PictureProvider, RenderOutput, RgbaColour, SourceFrame,
+    Start, reference,
+};
+use fin_core::eval::{EffectPlan, FramePlan, ItemKind, Layer, MaskPlan, PlanValue, eval_frame};
+use fin_core::{BlendMode, Rational, upcast_snapshot};
+use fin_media::{ColourTags, PixelFormat, RENDER_VERSION, Range, Rotation, Size};
+use serde::Deserialize;
+use serde_json::json;
+
+const CORPUS_03: &str =
+    include_str!("../../fin-core/tests/eval_corpus/projects/03-bezier-mask.json");
+
+const GOLDEN: &str = include_str!("golden/mask.json");
+
+/// The output corpus project 03 (a 1080 × 1920 timeline) renders at.
+const CORPUS_OUT: Size = Size {
+    width: 108,
+    height: 192,
+};
+
+/// A flat white limited-range I420 picture, with its display rotation and pixel aspect.
+#[derive(Clone)]
+struct Flat {
+    size: Size,
+    y: Vec<u8>,
+    c: Vec<u8>,
+    rotation: Rotation,
+    pixel_aspect: Rational,
+}
+
+impl Flat {
+    fn new(w: u32, h: u32, rotation: Rotation, pixel_aspect: Rational) -> Flat {
+        let n = (w.div_ceil(2) * h.div_ceil(2)) as usize;
+        Flat {
+            size: Size::new(w, h),
+            y: vec![235; (w * h) as usize],
+            c: vec![128; n],
+            rotation,
+            pixel_aspect,
+        }
+    }
+}
+
+/// Rasters for image layers, flat pictures for clip layers, mattes by asset id (any other
+/// matte is `MATTE_MISSING {item, matte}`).
+#[derive(Clone, Default)]
+struct Masks {
+    rasters: Rasters,
+    clips: BTreeMap<String, Flat>,
+    mattes: BTreeMap<String, Arc<MattePicture>>,
+}
+
+impl PictureProvider for Masks {
+    fn picture(&mut self, l: &Layer) -> Result<Picture<'_>, LayerIssue> {
+        if l.kind == ItemKind::Clip {
+            let f = &self.clips[&l.source.as_ref().unwrap().asset];
+            let cw = f.size.width.div_ceil(2) as usize;
+            return Ok(Picture::Yuv(SourceFrame {
+                format: PixelFormat::I420,
+                size: f.size,
+                planes: [&f.y, &f.c, &f.c],
+                strides: [f.size.width as usize, cw, cw],
+                colour: ColourTags::BT709.resolve_defaults(f.size.height),
+                hdr: None,
+                rotation: f.rotation,
+                pixel_aspect: f.pixel_aspect,
+                display: None,
+            }));
+        }
+        self.rasters.picture(l)
+    }
+
+    fn matte(&mut self, l: &Layer, m: &MaskPlan) -> Result<Arc<MattePicture>, LayerIssue> {
+        self.mattes
+            .get(&m.matte)
+            .cloned()
+            .ok_or_else(|| LayerIssue {
+                code: "MATTE_MISSING".into(),
+                details: json!({ "item": l.item, "matte": m.matte }),
+            })
+    }
+}
+
+/// A matte of `w × h` whose texel `(x, y)` is `f(x, y)`.
+fn matte(w: u32, h: u32, range: Range, f: impl Fn(u32, u32) -> u8) -> Arc<MattePicture> {
+    let mut luma = Vec::with_capacity((w * h) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            luma.push(f(x, y));
+        }
+    }
+    Arc::new(MattePicture {
+        size: Size::new(w, h),
+        luma,
+        range,
+    })
+}
+
+fn mask_of(matte: &str, choke: f64, feather: f64, invert: bool) -> MaskPlan {
+    MaskPlan {
+        matte: matte.into(),
+        feather,
+        choke,
+        invert,
+        time: Rational::zero(),
+    }
+}
+
+fn masked(mut l: Layer, m: MaskPlan) -> Layer {
+    l.mask = Some(m);
+    l
+}
+
+/// An image layer of `asset` drawn 1:1 in the frame.
+fn image(asset: &str) -> Layer {
+    image_layer("i1", asset, BlendMode::Normal, 1.0, 1.0, [0.0, 0.0])
+}
+
+/// A clip layer of `asset` filling the frame.
+fn clip(asset: &str) -> Layer {
+    let mut l = image(asset);
+    l.item = "c1".into();
+    l.kind = ItemKind::Clip;
+    l
+}
+
+fn white(w: u32, h: u32) -> Raster {
+    solid(w, h, [255; 4], RgbaColour::Rec709Encoded)
+}
+
+fn provider(rasters: Vec<(&str, Raster)>, mattes: Vec<(&str, Arc<MattePicture>)>) -> Masks {
+    Masks {
+        rasters: Rasters(
+            rasters
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
+        ),
+        mattes: mattes
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect(),
+        ..Masks::default()
+    }
+}
+
+/// The reference from a transparent start (so alpha reads back as the mask), with no skip.
+fn render_alpha(p: &FramePlan, src: &Masks, out: Size) -> RenderOutput {
+    let r = reference::render_with(p, &mut src.clone(), out, Start::Transparent);
+    assert!(r.skipped.is_empty(), "{:?}", r.skipped);
+    r
+}
+
+fn alpha(r: &RenderOutput, x: u32, y: u32) -> u8 {
+    r.rgba8[(4 * (y * r.size.width + x) + 3) as usize]
+}
+
+/// Limited-range luma is expanded (`(Y − 16) / 219`, clamped to 0…1), full range is `Y / 255`.
+#[test]
+fn matte_luma_range_expanded() {
+    let lumas = [16u8, 235, 126, 0, 255, 70, 200, 128];
+    for (range, want) in [
+        (Range::Limited, [0u8, 255, 128, 0, 255, 63, 214, 130]),
+        (Range::Full, lumas),
+    ] {
+        let src = provider(
+            vec![("w", white(8, 2))],
+            vec![("m1", matte(8, 2, range, |x, _| lumas[x as usize]))],
+        );
+        let p = plan(
+            8,
+            2,
+            vec![masked(image("w"), mask_of("m1", 0.0, 0.0, false))],
+        );
+        let r = render_alpha(&p, &src, Size::new(8, 2));
+        for (x, w) in want.iter().enumerate() {
+            let got = alpha(&r, x as u32, 1);
+            assert!(got.abs_diff(*w) <= 1, "{range:?} x = {x}: {got} for {w}");
+        }
+    }
+}
+
+/// `choke` is a min filter of `choke` timeline px rounded to whole processed px: at scale 1,
+/// choke 1 removes a 1-px line and takes a pixel off each side of a 5-px band; the same choke
+/// is the same on screen at twice the output size.
+#[test]
+fn choke_min_filter_radius() {
+    let line = |x: u32, _| {
+        if x == 5 || (9..14).contains(&x) {
+            255
+        } else {
+            0
+        }
+    };
+    let src = provider(
+        vec![("w", white(16, 4))],
+        vec![("m1", matte(16, 4, Range::Full, line))],
+    );
+    for (choke, out, want) in [
+        (0.0, 1, vec![5, 9, 10, 11, 12, 13]),
+        (1.0, 1, vec![10, 11, 12]),
+        (1.0, 2, vec![10, 11, 12]),
+        (2.0, 1, vec![11]),
+        (3.0, 1, vec![]),
+    ] {
+        let p = plan(
+            16,
+            4,
+            vec![masked(image("w"), mask_of("m1", choke, 0.0, false))],
+        );
+        let r = render_alpha(&p, &src, Size::new(16 * out, 4 * out));
+        let lit: Vec<u32> = (0..16)
+            .filter(|&x| alpha(&r, x * out + out / 2, 2 * out) > 127)
+            .collect();
+        assert_eq!(lit, want, "choke {choke} at ×{out}");
+    }
+}
+
+/// `feather` is the Gaussian of `σ = feather / 3` timeline px (Decision 8's taps): across a
+/// hard edge the mask is the step convolved with the taps, samples clamped to the edge.
+#[test]
+fn feather_gaussian_sigma() {
+    let src = provider(
+        vec![("w", white(32, 2))],
+        vec![(
+            "m1",
+            matte(32, 2, Range::Full, |x, _| if x < 16 { 255 } else { 0 }),
+        )],
+    );
+    let p = plan(
+        32,
+        2,
+        vec![masked(image("w"), mask_of("m1", 0.0, 6.0, false))],
+    );
+    let r = render_alpha(&p, &src, Size::new(32, 2));
+    let taps = gauss(2.0).taps;
+    assert_eq!(taps.len(), 7);
+    let step = |i: i64| f64::from(u8::from(i.clamp(0, 31) < 16));
+    for x in 0..32i64 {
+        let mut want = step(x) * f64::from(taps[0]);
+        for (i, t) in taps.iter().enumerate().skip(1) {
+            want += (step(x - i as i64) + step(x + i as i64)) * f64::from(*t);
+        }
+        let want = (want * 255.0).round() as u8;
+        let got = alpha(&r, x as u32, 1);
+        assert!(got.abs_diff(want) <= 1, "x = {x}: {got} for {want}");
+    }
+    assert!(
+        alpha(&r, 14, 1) < 255 && alpha(&r, 17, 1) > 0,
+        "the edge is soft"
+    );
+}
+
+/// `invert` flips the mask: a mask and its inverse add up to opaque.
+#[test]
+fn invert_flips() {
+    let ramp = |x: u32, y: u32| (x * 30 + y * 7) as u8;
+    let src = provider(
+        vec![("w", white(8, 4))],
+        vec![("m1", matte(8, 4, Range::Full, ramp))],
+    );
+    let render = |invert| {
+        let p = plan(
+            8,
+            4,
+            vec![masked(image("w"), mask_of("m1", 0.0, 0.0, invert))],
+        );
+        render_alpha(&p, &src, Size::new(8, 4))
+    };
+    let (plain, inverted) = (render(false), render(true));
+    for y in 0..4 {
+        for x in 0..8 {
+            let sum = u32::from(alpha(&plain, x, y)) + u32::from(alpha(&inverted, x, y));
+            assert!(sum.abs_diff(255) <= 1, "({x}, {y}): {sum}");
+            assert!(u32::from(alpha(&plain, x, y)).abs_diff(ramp(x, y).into()) <= 1);
+        }
+    }
+}
+
+/// A matte is in display orientation: on a source shown rotated (coded 16 × 8, rotated 90°,
+/// 180° or 270°) a matte whose top half is white masks the displayed top half; on a source
+/// with 2:1 pixels (coded 8 × 16 shown 16 × 16) a matte whose left half is white masks the
+/// displayed left half.
+#[test]
+fn matte_display_orientation() {
+    let top = matte(8, 16, Range::Full, |_, y| if y < 8 { 255 } else { 0 });
+    for rotation in [Rotation::R90, Rotation::R180, Rotation::R270] {
+        let (w, h) = if rotation == Rotation::R180 {
+            (8, 16)
+        } else {
+            (16, 8)
+        };
+        let mut src = provider(vec![], vec![("m1", top.clone())]);
+        src.clips
+            .insert("v".into(), Flat::new(w, h, rotation, Rational::from_int(1)));
+        let p = plan(
+            8,
+            16,
+            vec![masked(clip("v"), mask_of("m1", 0.0, 0.0, false))],
+        );
+        let r = render_alpha(&p, &src, Size::new(8, 16));
+        for (x, y) in [(1, 1), (6, 2), (2, 6), (5, 7)] {
+            assert_eq!(alpha(&r, x, y), 255, "{rotation:?} ({x}, {y})");
+        }
+        for (x, y) in [(1, 9), (6, 10), (2, 14), (5, 15)] {
+            assert_eq!(alpha(&r, x, y), 0, "{rotation:?} ({x}, {y})");
+        }
+    }
+    let left = matte(16, 16, Range::Full, |x, _| if x < 8 { 255 } else { 0 });
+    let mut src = provider(vec![], vec![("m1", left)]);
+    src.clips.insert(
+        "v".into(),
+        Flat::new(8, 16, Rotation::R0, Rational::from_int(2)),
+    );
+    let p = plan(
+        16,
+        16,
+        vec![masked(clip("v"), mask_of("m1", 0.0, 0.0, false))],
+    );
+    let r = render_alpha(&p, &src, Size::new(16, 16));
+    for y in [0, 7, 15] {
+        assert_eq!(alpha(&r, 2, y), 255, "pixel aspect, left at {y}");
+        assert_eq!(alpha(&r, 6, y), 255, "pixel aspect, left at {y}");
+        assert_eq!(alpha(&r, 9, y), 0, "pixel aspect, right at {y}");
+        assert_eq!(alpha(&r, 14, y), 0, "pixel aspect, right at {y}");
+    }
+}
+
+fn blur(radius: f64) -> EffectPlan {
+    EffectPlan {
+        params: BTreeMap::from([("radius".into(), PlanValue::Number(radius))]),
+        ..effect("fxBlur", "blur")
+    }
+}
+
+/// An opaque picture, white on the left half and black on the right.
+fn halves(w: u32, h: u32) -> Raster {
+    let mut data = Vec::new();
+    for _ in 0..h {
+        for x in 0..w {
+            data.extend(if x < w / 2 { [255; 4] } else { [0, 0, 0, 255] });
+        }
+    }
+    Raster {
+        size: Size::new(w, h),
+        data,
+        colour: RgbaColour::Rec709Encoded,
+    }
+}
+
+/// The matte runs after the effects (a blurred layer's mask edge stays hard while its picture
+/// is soft) and before crop and coverage (a crop still cuts the masked picture).
+#[test]
+fn mask_after_effects_before_crop() {
+    let src = provider(
+        vec![("p", halves(32, 32))],
+        vec![(
+            "m1",
+            matte(32, 32, Range::Full, |_, y| if y < 16 { 255 } else { 0 }),
+        )],
+    );
+    let mut l = masked(image("p"), mask_of("m1", 0.0, 0.0, false));
+    l.effects = vec![blur(6.0)];
+    let r = render_alpha(&plan(32, 32, vec![l.clone()]), &src, Size::new(32, 32));
+    for x in 0..32 {
+        assert_eq!(alpha(&r, x, 15), 255, "x = {x}: above the mask edge");
+        assert_eq!(alpha(&r, x, 16), 0, "x = {x}: below it");
+    }
+    let red = |x: u32| r.rgba8[(4 * (8 * 32 + x)) as usize];
+    assert!(red(13) < 255 && red(18) > 0, "the picture is blurred");
+    l.crop.right = 0.25;
+    let r = render_alpha(&plan(32, 32, vec![l]), &src, Size::new(32, 32));
+    assert_eq!(alpha(&r, 23, 4), 255, "inside the crop");
+    assert_eq!(alpha(&r, 24, 4), 0, "the crop cuts the masked picture");
+    assert_eq!(alpha(&r, 10, 20), 0, "masked inside the crop");
+}
+
+/// A matte the provider cannot give draws the layer unmasked, reported as a drawn part skip.
+#[test]
+fn matte_missing_draws_unmasked() {
+    let src = provider(vec![("w", white(8, 4))], vec![]);
+    let p = plan(
+        8,
+        4,
+        vec![masked(image("w"), mask_of("gone", 0.0, 2.0, true))],
+    );
+    let r = reference::render_with(&p, &mut src.clone(), Size::new(8, 4), Start::Transparent);
+    let plain = render_alpha(&plan(8, 4, vec![image("w")]), &src, Size::new(8, 4));
+    assert_eq!(r.rgba8, plain.rgba8, "unmasked");
+    let skips: Vec<_> = r
+        .skipped
+        .iter()
+        .map(|s| (s.item.as_str(), s.code.as_str(), &s.details, s.drawn))
+        .collect();
+    assert_eq!(
+        skips,
+        [(
+            "i1",
+            "MATTE_MISSING",
+            &json!({ "item": "i1", "matte": "gone", "mask": "gone" }),
+            true
+        )]
+    );
+}
+
+fn corpus_case() -> (fin_core::Project, String, Vec<Rational>) {
+    let case: serde_json::Value = serde_json::from_str(CORPUS_03).unwrap();
+    let project = upcast_snapshot(case["project"].clone()).unwrap();
+    let timeline = case["timeline"].as_str().unwrap().to_string();
+    let frames = serde_json::from_value(case["frames"].clone()).unwrap();
+    (project, timeline, frames)
+}
+
+/// A mask whose matte names an asset that is not a `matte` (an old free string, or another
+/// kind) is `MATTE_MISSING {reason: notAMatte}`: the layer draws unmasked.
+#[test]
+fn old_free_string_matte_not_a_matte() {
+    let (project, timeline, _) = corpus_case();
+    for name in ["a2", "matte-of-4b"] {
+        let mut plan = eval_frame(&project, &timeline, Rational::from_int(1), None).unwrap();
+        plan.layers[0].mask.as_mut().unwrap().matte = name.into();
+        let r = reference::render(&plan, &mut Corpus::new(&project), CORPUS_OUT);
+        let mut bare = plan.clone();
+        bare.layers[0].mask = None;
+        let b = reference::render(&bare, &mut Corpus::new(&project), CORPUS_OUT);
+        assert_eq!(r.rgba8, b.rgba8, "{name}: unmasked");
+        assert_eq!(r.skipped.len(), 1, "{name}: {:?}", r.skipped);
+        let s = &r.skipped[0];
+        assert_eq!((s.code.as_str(), s.drawn), ("MATTE_MISSING", true));
+        assert_eq!(
+            s.details,
+            json!({ "item": "c1", "matte": name, "reason": "notAMatte", "mask": name })
+        );
+    }
+}
+
+fn desaturate() -> EffectPlan {
+    EffectPlan {
+        params: serde_json::from_value(json!({ "saturation": 0.0 })).unwrap(),
+        ..effect("fxColour", "colorAdjust")
+    }
+}
+
+fn adjustment(opacity: f64, mask: Option<MaskPlan>) -> Layer {
+    let mut l: Layer = serde_json::from_value(json!({
+        "item": "ad1",
+        "kind": "adjustment",
+        "track": "V9",
+        "local": "0",
+        "transform": { "position": [0, 0], "scale": [1, 1], "rotation": 0, "anchor": [0.5, 0.5] },
+        "crop": { "left": 0, "right": 0, "top": 0, "bottom": 0 },
+        "opacity": opacity,
+        "blend": "normal"
+    }))
+    .unwrap();
+    l.effects = vec![desaturate()];
+    l.mask = mask;
+    l
+}
+
+/// The adjustment layer cases: a ramp under a desaturating adjustment layer whose 8 × 8 matte
+/// (left half white) is contain-fitted to the 16 × 8 frame (columns 4 to 12).
+fn adjustment_src() -> Masks {
+    provider(
+        vec![("ramp", opaque_ramp(16, 8))],
+        vec![(
+            "m1",
+            matte(8, 8, Range::Full, |x, _| if x < 4 { 255 } else { 0 }),
+        )],
+    )
+}
+
+/// An adjustment layer's mask is in frame space (Decision 10): its matte contain-fitted to the
+/// frame multiplies the mix weight, 0 outside the matte's box (1 when inverted).
+#[test]
+fn adjustment_mask_frame_space() {
+    let src = adjustment_src();
+    let out = Size::new(16, 8);
+    let render = |layers: Vec<Layer>| {
+        let r = reference::render(&plan(16, 8, layers), &mut src.clone(), out);
+        assert!(r.skipped.is_empty(), "{:?}", r.skipped);
+        r
+    };
+    let base = || image("ramp");
+    let none = render(vec![base()]);
+    let full = render(vec![base(), adjustment(1.0, None)]);
+    let half = render(vec![base(), adjustment(0.5, None)]);
+    let px =
+        |r: &RenderOutput, x: u32, y: u32| r.rgba8[(4 * (y * 16 + x)) as usize..][..4].to_vec();
+    for (invert, opacity) in [(false, 1.0), (true, 1.0), (false, 0.5)] {
+        let m = mask_of("m1", 0.0, 0.0, invert);
+        let got = render(vec![base(), adjustment(opacity, Some(m))]);
+        let adjusted = if opacity < 1.0 { &half } else { &full };
+        for y in 0..8 {
+            for x in 0..16 {
+                let inside = (4..8).contains(&x);
+                let want = if inside != invert { adjusted } else { &none };
+                assert_eq!(
+                    px(&got, x, y),
+                    px(want, x, y),
+                    "invert {invert} opacity {opacity} at ({x}, {y})"
+                );
+            }
+        }
+    }
+}
+
+/// A 16 × 8 nested group drawn 1:1 in a 16 × 8 frame, of `children`.
+fn group(children: Vec<Layer>) -> Layer {
+    let mut g: Layer = serde_json::from_value(json!({
+        "item": "n1",
+        "kind": "nested",
+        "track": "V2",
+        "local": "0",
+        "transform": { "position": [0, 0], "scale": [1, 1], "rotation": 0, "anchor": [0.5, 0.5] },
+        "crop": { "left": 0, "right": 0, "top": 0, "bottom": 0 },
+        "opacity": 1,
+        "blend": "normal",
+        "nested": { "timeline": "tl2", "time": "0", "resolution": { "width": 16, "height": 8 } }
+    }))
+    .unwrap();
+    g.children = Some(children);
+    g
+}
+
+/// A nested group is masked as a whole, like any picture (Task 15's groups).
+#[test]
+fn masked_group() {
+    let src = provider(
+        vec![("w", white(16, 8)), ("ramp", opaque_ramp(16, 8))],
+        vec![(
+            "m1",
+            matte(16, 8, Range::Full, |x, _| if x < 8 { 255 } else { 0 }),
+        )],
+    );
+    let group = group(vec![image("w")]);
+    let g = masked(group, mask_of("m1", 0.0, 0.0, false));
+    let r = reference::render(
+        &plan(16, 8, vec![image("ramp"), g]),
+        &mut src.clone(),
+        Size::new(16, 8),
+    );
+    assert!(r.skipped.is_empty(), "{:?}", r.skipped);
+    let base = reference::render(
+        &plan(16, 8, vec![image("ramp")]),
+        &mut src.clone(),
+        Size::new(16, 8),
+    );
+    for y in 0..8u32 {
+        for x in 0..16u32 {
+            let i = (4 * (y * 16 + x)) as usize;
+            if x < 8 {
+                assert_eq!(&r.rgba8[i..i + 4], [255; 4], "({x}, {y}): the group");
+            } else {
+                assert_eq!(
+                    &r.rgba8[i..i + 4],
+                    &base.rgba8[i..i + 4],
+                    "({x}, {y}): below"
+                );
+            }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Golden {
+    render_version: u32,
+    hashes: BTreeMap<String, String>,
+}
+
+fn corpus_plans() -> Vec<(String, FramePlan, fin_core::Project)> {
+    let (project, timeline, frames) = corpus_case();
+    frames
+        .into_iter()
+        .map(|t| {
+            let plan = eval_frame(&project, &timeline, t, None).unwrap();
+            (format!("03-bezier-mask@{t}"), plan, project.clone())
+        })
+        .collect()
+}
+
+/// Corpus project 03 (a clip masked with keyed feather and choke, inverted; an image masked
+/// with a choke) renders through the corpus provider with its matte assets and no skips; every
+/// frame's T0 hash is `golden/mask.json`'s (`FIN_BLESS_T0` re-blesses it).
+#[test]
+fn corpus_bezier_mask_t0() {
+    let mut got = BTreeMap::new();
+    let mut masked = 0;
+    for (name, plan, project) in corpus_plans() {
+        let r = reference::render(&plan, &mut Corpus::new(&project), CORPUS_OUT);
+        assert!(r.skipped.is_empty(), "{name}: {:?}", r.skipped);
+        let mut bare = plan.clone();
+        bare.layers.iter_mut().for_each(|l| l.mask = None);
+        let b = reference::render(&bare, &mut Corpus::new(&project), CORPUS_OUT);
+        masked += usize::from(b.rgba8 != r.rgba8);
+        if let Ok(dir) = std::env::var("FIN_REFERENCE_PNG") {
+            common::write_png(&dir, &name, CORPUS_OUT, &r.rgba8);
+        }
+        got.insert(name, blake3::hash(&r.rgba8).to_hex().to_string());
+    }
+    assert!(masked >= 6, "the masks show ({masked} frames)");
+    if matches!(
+        std::env::var("FIN_BLESS_T0").as_deref(),
+        Ok("1" | "same-version")
+    ) {
+        let doc = json!({ "renderVersion": RENDER_VERSION, "hashes": got });
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/mask.json");
+        std::fs::write(path, serde_json::to_string_pretty(&doc).unwrap() + "\n").unwrap();
+        return;
+    }
+    let golden: Golden = serde_json::from_str(GOLDEN).unwrap();
+    assert_eq!(
+        golden.hashes, got,
+        "T0 hashes moved: bump RENDER_VERSION and re-bless with FIN_BLESS_T0=1"
+    );
+    assert_eq!(
+        golden.render_version, RENDER_VERSION,
+        "re-bless after a bump"
+    );
+}
+
+/// The memory cases (Task 16 with Task 15's policy): a 32 × 32 image masked by a 512 × 512
+/// matte (choke 3, feather 9: several stage passes) in a 32 × 32 frame, and a masked
+/// adjustment layer over it; the bound the walk charges for each, from `fin_compositor::memory`.
+fn memory_cases() -> Vec<(&'static str, FramePlan, Masks, u64)> {
+    use fin_compositor::memory::{
+        OUT_TEXEL, draw_bytes, input_bytes, pair_bytes, px, stage_bytes, upload_bytes,
+    };
+    use fin_compositor::stages::{Resources, StageChain, StageContext};
+    let out = Size::new(32, 32);
+    let big = matte(512, 512, Range::Full, |x, y| ((x ^ y) & 0xff) as u8);
+    let src = provider(
+        vec![("w", white(32, 32)), ("ramp", opaque_ramp(32, 32))],
+        vec![("m1", big.clone())],
+    );
+    let m = mask_of("m1", 3.0, 9.0, false);
+    let res = Resources {
+        luts: BTreeMap::new(),
+        matte: Some(Ok(big)),
+    };
+    let frame = pair_bytes(out) + px(out) * OUT_TEXEL;
+    let layer = masked(image("w"), m.clone());
+    let context = StageContext {
+        level: 0,
+        processed: out,
+        axis_scale: [1.0, 1.0],
+        input_level: 0,
+        rotation: Rotation::R0,
+    };
+    let (chain, issues) = StageChain::build(&layer, context, &res);
+    assert!(issues.is_empty() && chain.stages[0].passes.len() > 4);
+    let image_bound =
+        frame + upload_bytes(out) + input_bytes(&chain) + draw_bytes(out, &chain, out);
+    let adj = adjustment(1.0, Some(m));
+    let frame_res = fin_core::Resolution {
+        width: 32,
+        height: 32,
+    };
+    let (a, _) = fin_compositor::adjust::build(&adj, frame_res, out, &res);
+    let a = a.expect("an adjustment");
+    let weight = a.mask.as_ref().expect("its mask chain");
+    // The base image's upload stays for the frame; its draw's intermediates are gone by then.
+    let base = upload_bytes(out);
+    let base_peak = frame
+        + base
+        + draw_bytes(
+            out,
+            &StageChain::effects(&image("ramp"), context, &res).0,
+            out,
+        );
+    let adj_bound = frame
+        + base
+        + input_bytes(&a.chain)
+        + input_bytes(weight)
+        + stage_bytes(&a.chain)
+        + stage_bytes(weight);
+    assert!(adj_bound > base_peak, "the adjustment is the frame's peak");
+    vec![
+        ("image", plan(32, 32, vec![layer]), src.clone(), image_bound),
+        (
+            "adjustment",
+            plan(32, 32, vec![image("ramp"), adj]),
+            src,
+            adj_bound,
+        ),
+    ]
+}
+
+/// A mask's textures are charged in the walk's bound (its matte an upload held for the frame,
+/// its alpha, choke, feather and apply passes stage passes): at exactly the bound the layer is
+/// drawn, a byte under it is refused `MEDIA_LIMIT {limit: gpuMemory}` (not drawn) before
+/// anything is allocated, in the reference as on the GPU, whose pool hands out at most the cap.
+#[test]
+fn mask_textures_are_charged_and_refused_past_the_cap() {
+    use fin_compositor::memory::testing::with_caps;
+    let out = Size::new(32, 32);
+    #[cfg(not(target_os = "wasi"))]
+    let gpu = fin_compositor::AdapterChoice::from_env()
+        .ok()
+        .and_then(|c| fin_compositor::Gpu::new(c).ok());
+    for (name, p, src, bound) in memory_cases() {
+        for (cap, refused) in [(bound, false), (bound - 1, true)] {
+            let r = with_caps(cap, cap, || reference::render(&p, &mut src.clone(), out));
+            let over: Vec<_> = r
+                .skipped
+                .iter()
+                .filter(|k| k.code == "MEDIA_LIMIT" && k.details["limit"] == "gpuMemory")
+                .map(|k| (k.item.as_str(), k.drawn))
+                .collect();
+            let item = if name == "image" { "i1" } else { "ad1" };
+            let want = if refused { vec![(item, false)] } else { vec![] };
+            assert_eq!(over, want, "{name} at cap {cap}: {:?}", r.skipped);
+            assert_eq!(r.skipped.len(), want.len(), "{name}: {:?}", r.skipped);
+            #[cfg(not(target_os = "wasi"))]
+            if let Some(gpu) = &gpu {
+                let (got, peak) = with_caps(cap, cap, || {
+                    let mut c = fin_compositor::Compositor::new(gpu);
+                    let got = c.render(gpu, &p, &mut src.clone(), out).unwrap();
+                    (got, c.pool_stats().peak)
+                });
+                assert_eq!(got.skipped, r.skipped, "{name} at cap {cap}: the GPU");
+                assert!(peak <= cap, "{name}: {peak} > {cap}");
+                let m = fin_compositor::compare::t1(&r.rgba8, &got.rgba8);
+                assert!(fin_compositor::compare::passes(&m), "{name}: {m:?}");
+            }
+        }
+    }
+    #[cfg(not(target_os = "wasi"))]
+    assert!(
+        gpu.is_some() || std::env::var("FIN_REQUIRE_GPU").as_deref() != Ok("1"),
+        "FIN_REQUIRE_GPU=1 but there is no adapter"
+    );
+}
+
+/// A fresh provider for each render.
+#[cfg(not(target_os = "wasi"))]
+type Provider = Box<dyn Fn() -> Box<dyn PictureProvider>>;
+
+/// Every case both compositors render: name, plan, provider, output and start.
+#[cfg(not(target_os = "wasi"))]
+fn t1_cases() -> Vec<(String, FramePlan, Provider, Size, Start)> {
+    let mut out: Vec<(String, FramePlan, Provider, Size, Start)> = Vec::new();
+    let mut add = |name: &str, p: FramePlan, src: Masks, size: Size, start: Start| {
+        let make = move || Box::new(src.clone()) as Box<dyn PictureProvider>;
+        out.push((name.into(), p, Box::new(make), size, start));
+    };
+    let lumas = |x: u32, y: u32| ((x * 37 + y * 11) % 256) as u8;
+    for range in [Range::Limited, Range::Full] {
+        let src = provider(
+            vec![("w", white(24, 12))],
+            vec![("m1", matte(10, 7, range, lumas))],
+        );
+        let mut l = image_layer("i1", "w", BlendMode::Normal, 0.9, 1.3, [1.5, -2.0]);
+        l.transform.rotation = 21.0;
+        l.mask = Some(mask_of("m1", 1.0, 3.0, false));
+        add(
+            &format!("stretched-{range:?}"),
+            plan(24, 12, vec![l]),
+            src,
+            Size::new(48, 24),
+            Start::Transparent,
+        );
+    }
+    let line = |x: u32, _| {
+        if x == 5 || (9..14).contains(&x) {
+            255
+        } else {
+            0
+        }
+    };
+    let src = provider(
+        vec![("w", white(16, 4))],
+        vec![("m1", matte(16, 4, Range::Full, line))],
+    );
+    for choke in [1.0, 2.0, 70.0] {
+        let p = plan(
+            16,
+            4,
+            vec![masked(image("w"), mask_of("m1", choke, 0.0, true))],
+        );
+        add(
+            &format!("choke-{choke}"),
+            p,
+            src.clone(),
+            Size::new(16, 4),
+            Start::OpaqueBlack,
+        );
+    }
+    let edge = provider(
+        vec![("p", halves(32, 32))],
+        vec![(
+            "m1",
+            matte(32, 32, Range::Full, |x, y| if x + y < 32 { 255 } else { 0 }),
+        )],
+    );
+    for feather in [6.0, 600.0] {
+        let mut l = masked(image("p"), mask_of("m1", 0.0, feather, false));
+        l.effects = vec![blur(4.0)];
+        l.crop.right = 0.2;
+        add(
+            &format!("feather-{feather}"),
+            plan(32, 32, vec![l]),
+            edge.clone(),
+            Size::new(32, 32),
+            Start::Transparent,
+        );
+    }
+    let top = matte(8, 16, Range::Full, |_, y| if y < 8 { 255 } else { 0 });
+    for rotation in [Rotation::R90, Rotation::R180, Rotation::R270] {
+        let (w, h) = if rotation == Rotation::R180 {
+            (8, 16)
+        } else {
+            (16, 8)
+        };
+        let mut src = provider(vec![], vec![("m1", top.clone())]);
+        src.clips
+            .insert("v".into(), Flat::new(w, h, rotation, Rational::from_int(1)));
+        let p = plan(
+            8,
+            16,
+            vec![masked(clip("v"), mask_of("m1", 0.0, 1.5, false))],
+        );
+        add(
+            &format!("rotation-{rotation:?}"),
+            p,
+            src,
+            Size::new(8, 16),
+            Start::OpaqueBlack,
+        );
+    }
+    let mut src = provider(vec![], vec![("m1", matte(16, 16, Range::Full, lumas))]);
+    src.clips.insert(
+        "v".into(),
+        Flat::new(8, 16, Rotation::R0, Rational::from_int(2)),
+    );
+    let p = plan(
+        16,
+        16,
+        vec![masked(clip("v"), mask_of("m1", 0.0, 0.0, false))],
+    );
+    add(
+        "pixel-aspect",
+        p,
+        src,
+        Size::new(16, 16),
+        Start::OpaqueBlack,
+    );
+    let src = provider(vec![("w", white(8, 4))], vec![]);
+    let p = plan(
+        8,
+        4,
+        vec![masked(image("w"), mask_of("gone", 0.0, 2.0, true))],
+    );
+    add("missing", p, src, Size::new(8, 4), Start::Transparent);
+    for (invert, opacity, feather) in [(false, 1.0, 0.0), (true, 1.0, 0.0), (false, 0.5, 3.0)] {
+        let m = mask_of("m1", 1.0, feather, invert);
+        let p = plan(16, 8, vec![image("ramp"), adjustment(opacity, Some(m))]);
+        add(
+            &format!("adjustment-{invert}-{opacity}"),
+            p,
+            adjustment_src(),
+            Size::new(32, 16),
+            Start::OpaqueBlack,
+        );
+    }
+    let src = provider(
+        vec![("w", white(16, 8)), ("ramp", opaque_ramp(16, 8))],
+        vec![("m1", matte(16, 8, Range::Full, lumas))],
+    );
+    let mut g = masked(group(vec![image("w")]), mask_of("m1", 1.0, 2.0, false));
+    g.transform.rotation = 12.0;
+    let p = plan(16, 8, vec![image("ramp"), g]);
+    add(
+        "group",
+        p,
+        src.clone(),
+        Size::new(32, 16),
+        Start::OpaqueBlack,
+    );
+    let inner = adjustment(0.8, Some(mask_of("m1", 0.0, 1.0, true)));
+    let p = plan(16, 8, vec![group(vec![image("ramp"), inner])]);
+    add(
+        "adjustment-in-group",
+        p,
+        src,
+        Size::new(16, 8),
+        Start::OpaqueBlack,
+    );
+    for (name, p, project) in corpus_plans() {
+        let make = move || Box::new(Corpus::new(&project)) as Box<dyn PictureProvider>;
+        out.push((name, p, Box::new(make), CORPUS_OUT, Start::OpaqueBlack));
+    }
+    out
+}
+
+/// The GPU within T1 of the reference on every mask case (`FIN_GPU`; `FIN_REQUIRE_GPU=1`
+/// fails without an adapter).
+#[cfg(not(target_os = "wasi"))]
+#[test]
+fn mask_within_t1() {
+    use fin_compositor::compare::{passes, t1};
+    use fin_compositor::{AdapterChoice, Compositor, Gpu};
+
+    let choice = AdapterChoice::from_env().expect("FIN_GPU");
+    let gpu = match Gpu::new(choice) {
+        Ok(g) => g,
+        Err(e) => {
+            assert!(
+                std::env::var("FIN_REQUIRE_GPU").as_deref() != Ok("1"),
+                "FIN_REQUIRE_GPU=1 but there is no adapter for {choice:?}: {e}"
+            );
+            eprintln!("notice: no GPU adapter for {choice:?}, skipping ({e})");
+            return;
+        }
+    };
+    let mut c = Compositor::new(&gpu);
+    let mut failed = Vec::new();
+    for (name, p, provider, out, start) in t1_cases() {
+        let want = reference::render_with(&p, &mut *provider(), out, start);
+        let got = c
+            .render_with(&gpu, &p, &mut *provider(), out, start)
+            .unwrap();
+        assert_eq!(got.skipped, want.skipped, "{name}");
+        let m = t1(&want.rgba8, &got.rgba8);
+        eprintln!(
+            "{name:<32} psnr {:>7.2} dB  max {:>2}  over2 {:.5}",
+            m.psnr, m.max_abs, m.over_2
+        );
+        if !passes(&m) {
+            failed.push((name, m));
+        }
+    }
+    assert!(
+        failed.is_empty(),
+        "outside T1 on {:?}: {failed:?}",
+        gpu.info()
+    );
+}

@@ -1,16 +1,17 @@
 //! `Compositor::warm` (sp6 §26.7 answer 8): a few tiny synthetic renders and scales that build
 //! and draw with every pipeline a look, a proxy or a thumbnail reaches with the default (fused)
 //! blends: the video and RGBA ingests, the blend modes, a transition, the effect stages
-//! (`colorAdjust`, `lut`, `blur`), an adjustment layer and a nested group (6D). `media.shaderCache` runs it with Mesa's single-file shader cache pointed at its job's
+//! (`colorAdjust`, `lut`, `blur`), masks (the matte stage), an adjustment layer (masked too) and
+//! a nested group (6D). `media.shaderCache` runs it with Mesa's single-file shader cache pointed at its job's
 //! `out/`, so the driver's compiled pipelines (and the draw-time variants a software rasteriser
 //! such as llvmpipe compiles) land in a Fossilize database `finisherd` shares, read-only, with
 //! confined workers. Nothing it draws is kept.
 
 use std::sync::Arc;
 
-use fin_core::eval::{FramePlan, ItemKind, Layer};
+use fin_core::eval::{FramePlan, ItemKind, Layer, MaskPlan};
 use fin_core::{CoreError, Rational};
-use fin_media::{ColourTags, PixelFormat, Rotation, Size};
+use fin_media::{ColourTags, PixelFormat, Range, Rotation, Size};
 use serde_json::{Value, json};
 
 use crate::blend;
@@ -18,7 +19,7 @@ use crate::device::Gpu;
 use crate::gpu::Compositor;
 use crate::picture::{Picture, PictureProvider, RgbaColour, RgbaPicture};
 use crate::source::{LayerIssue, SourceFrame};
-use crate::stages::Lut3d;
+use crate::stages::{Lut3d, MattePicture};
 
 /// The synthetic pictures' sizes. A software rasteriser (llvmpipe) keys some of the code it
 /// compiles at draw time on the sizes of what it samples and draws into, so the warm draws at
@@ -46,6 +47,8 @@ struct Pictures {
     /// Premultiplied RGBA8, half transparent.
     rgba: Vec<u8>,
     lut: Arc<Lut3d>,
+    /// A matte of the picture's size, a horizontal ramp.
+    matte: Arc<MattePicture>,
 }
 
 impl Pictures {
@@ -69,6 +72,13 @@ impl Pictures {
                 table: (0..8)
                     .map(|i| [0, 1, 2].map(|k| ((i >> k) & 1) as f32))
                     .collect(),
+            }),
+            matte: Arc::new(MattePicture {
+                size,
+                luma: (0..h)
+                    .flat_map(|_| (0..w).map(|x| (x * 255 / w.max(1)) as u8))
+                    .collect(),
+                range: Range::Full,
             }),
         }
     }
@@ -116,6 +126,10 @@ impl PictureProvider for Pictures {
     fn lut(&mut self, _asset: &str) -> Result<Arc<Lut3d>, LayerIssue> {
         Ok(self.lut.clone())
     }
+
+    fn matte(&mut self, _: &Layer, _: &MaskPlan) -> Result<Arc<MattePicture>, LayerIssue> {
+        Ok(self.matte.clone())
+    }
 }
 
 /// A full-frame clip layer of `asset`.
@@ -151,8 +165,9 @@ fn plan(size: Size, layers: Vec<Value>) -> FramePlan {
 /// output); each blend mode over a base (the shader modes: the layer pass to a scratch target
 /// and `blend.wgsl` for them); a transition between two clips (its closing mix, `fs_mix`); an
 /// image (the RGBA ingest) with every effect stage (`colorAdjust`, `lut`, `blur`'s two
-/// passes); an adjustment layer (its effect on the accumulation, `adjust.wgsl`); a nested group
-/// (its target sampled by the layer pass).
+/// passes), then masked too (the matte stage: its alpha, choke and apply passes); an adjustment
+/// layer (its effect on the accumulation, `adjust.wgsl`), then masked (`fs_adjust_masked`); a
+/// nested group (its target sampled by the layer pass).
 fn plans(size: Size) -> Vec<FramePlan> {
     let plan = |layers| plan(size, layers);
     let mut out: Vec<FramePlan> = FORMATS
@@ -176,9 +191,13 @@ fn plans(size: Size) -> Vec<FramePlan> {
         { "id": "fx2", "kind": "lut", "params": { "asset": { "asset": "lut" }, "intensity": 0.9 } },
         { "id": "fx3", "kind": "blur", "params": { "radius": 2.0 } },
     ]);
+    let mask =
+        json!({ "matte": "matte", "feather": 3.0, "choke": 1.0, "invert": false, "time": "0" });
     let mut image = layer(2, "rgba", json!("normal"), 1.0, None);
     image["kind"] = json!("image");
     image["effects"] = effects.clone();
+    out.push(plan(vec![base.clone(), image.clone()]));
+    image["mask"] = mask.clone();
     out.push(plan(vec![base.clone(), image]));
     let mut adjustment = layer(2, "i420", json!("normal"), 0.8, None);
     adjustment["kind"] = json!("adjustment");
@@ -186,6 +205,8 @@ fn plans(size: Size) -> Vec<FramePlan> {
     if let Some(o) = adjustment.as_object_mut() {
         o.remove("source");
     }
+    out.push(plan(vec![base.clone(), adjustment.clone()]));
+    adjustment["mask"] = mask;
     out.push(plan(vec![base.clone(), adjustment]));
     let mut nested = layer(2, "i420", json!("normal"), 1.0, None);
     nested["kind"] = json!("nested");

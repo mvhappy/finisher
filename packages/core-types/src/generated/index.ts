@@ -7102,7 +7102,8 @@ export interface GraphicPlan {
   time: Rational;
 }
 /**
- * The mask with its values resolved (`feather` and `choke` at least 0).
+ * The mask with its values resolved (`feather` and `choke` at least 0) and the time its matte
+ * is read at.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "MaskPlan".
@@ -7111,7 +7112,20 @@ export interface MaskPlan {
   choke: number;
   feather: number;
   invert: boolean;
+  /**
+   * The `matte` asset whose luma is the mask's alpha (sub-project 6 spec §11.3).
+   */
   matte: string;
+  /**
+   * **The matte time** (plan 6D Decision 9): the time on the matte's own sample table its
+   * frame is read at, by the nearest-frame rule (`frame_at`). Per layer kind: a **`clip`**
+   * reads it at its source time (`source.time`: a producer writes one matte frame per
+   * source frame, so a speed change or a slip follows the source); **every other kind**
+   * (`image`, `caption`, `graphic`, `nested`, `adjustment`) at its `local` time (an image's
+   * source time is always 0 and a graphic's is its template time, neither of which a
+   * producer's frames follow). The engine reads it from the plan, never choosing itself.
+   */
+  time: Rational;
 }
 /**
  * The nested timeline of a group layer, the time evaluated on it (`sourceIn + local`) and
