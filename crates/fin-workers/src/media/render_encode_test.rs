@@ -1,0 +1,743 @@
+//! The export's encode pipeline (plan 6E Task 11) over synthetic frames: SVT-AV1 for real (the
+//! file's structure, `moov` first, the interleave, frame ids after a restart) and
+//! `fin-codecs`' fakes for what a real encoder cannot be made to do (hang, run on a GPU,
+//! reorder, be slow).
+// Fixtures are written and opened by path (`scripts/clippy-allow.json`: `fin-workers/src` tests).
+#![allow(clippy::disallowed_methods)]
+
+use std::collections::BTreeMap;
+use std::io::Cursor;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use fin_audio::PcmSource;
+use fin_codecs::audio::{AudioLimits, AudioReader};
+use fin_codecs::av1::SvtBackend;
+use fin_codecs::testing::fake::{EncodeBehaviour, FakeEncoderBackend};
+use fin_codecs::{DecoderBackend, EncoderBackend, FrameReader};
+use fin_compositor::Nv12Frame;
+use fin_container::{Demuxer, Limits};
+use fin_core::eval::AudioPlan;
+use fin_jobs::JobError;
+use fin_media::VideoCodec;
+use fin_media::colour::{Matrix, Primaries, Range, Transfer};
+use fin_media::export::template::find;
+use fin_media::jobs::render::RenderRange;
+use fin_media::testing::{pattern, read_id_y};
+use fin_shm::JobDir;
+
+use super::*;
+use crate::media::encode_pipeline::timing;
+use crate::media::job_error;
+use crate::media::mix_sources::MixSources;
+use crate::media::render_audio::{AudioCtl, AudioPhase, ExportAudio, export_audio};
+use crate::media::render_pipeline::{FrameSource, QUEUE, VideoCtl, VideoOut, run};
+
+// ---------------------------------------------------------------------------------------------
+// Fixtures
+
+struct Job {
+    _dir: tempfile::TempDir,
+    job: JobDir,
+}
+
+fn job() -> Job {
+    let dir = tempfile::tempdir().unwrap();
+    let job = JobDir::resolve(&std::fs::canonicalize(dir.path()).unwrap().join("j")).unwrap();
+    std::fs::create_dir_all(job.output()).unwrap();
+    Job { _dir: dir, job }
+}
+
+/// `[0, secs)` of a 30 fps timeline.
+fn range(secs: i64) -> RenderRange {
+    let to = Rational::from_int(secs);
+    RenderRange::of(Rational::zero(), to, Rational::from_int(30), to).unwrap()
+}
+
+/// A silent timeline's audio for `range`, encoded as `t` says (Task 9's path).
+fn audio(j: &JobDir, t: &FormatTemplate, range: &RenderRange) -> AudioPackets {
+    struct Silent;
+    impl MixSources for Silent {
+        fn open(
+            &mut self,
+            plan: &AudioPlan,
+        ) -> Result<(AudioPlan, BTreeMap<String, Box<dyn PcmSource>>), CoreError> {
+            Ok((plan.clone(), BTreeMap::new()))
+        }
+    }
+    struct Quiet;
+    impl AudioCtl for Quiet {
+        fn cancelled(&mut self) -> bool {
+            false
+        }
+        fn progress(&mut self, _: AudioPhase, _: u64, _: u64) {}
+    }
+    let plan = AudioPlan {
+        timeline: "tl1".into(),
+        from: range.from,
+        to: range.to,
+        items: vec![],
+    };
+    let a = ExportAudio {
+        plan: &plan,
+        range,
+        template: t,
+        purpose: RenderPurpose::Export,
+    };
+    export_audio(&a, &mut Silent, j, &mut Quiet)
+        .unwrap()
+        .packets
+}
+
+fn mux<'a>(j: &JobDir, range: &RenderRange, audio: Option<&'a AudioPackets>) -> ExportMux<'a> {
+    let (timescale, tick) = timing(range.rate).unwrap();
+    ExportMux {
+        path: j.output().join("export.mp4"),
+        track: Track {
+            timescale,
+            tick,
+            colour: ColourTags::BT709,
+        },
+        reserve: ExportMux::reserve_for(range.frames, audio),
+        audio,
+    }
+}
+
+/// Frame-id pattern frames (or one constant frame, `flat`), counted.
+struct Pattern {
+    size: Size,
+    n: u64,
+    flat: bool,
+    rendered: Vec<u64>,
+    restarts: u32,
+}
+
+impl Pattern {
+    fn new(size: Size, n: u64) -> Pattern {
+        Pattern {
+            size,
+            n,
+            flat: false,
+            rendered: Vec::new(),
+            restarts: 0,
+        }
+    }
+}
+
+fn nv12(n: u64, size: Size) -> Nv12Frame {
+    let p = pattern(n as u32, size.width, size.height, 7);
+    let uv = p.u.iter().zip(&p.v).flat_map(|(u, v)| [*u, *v]).collect();
+    Nv12Frame { size, y: p.y, uv }
+}
+
+impl FrameSource for Pattern {
+    fn frames(&self) -> u64 {
+        self.n
+    }
+
+    fn render(&mut self, n: u64) -> Result<Nv12Frame, JobError> {
+        self.rendered.push(n);
+        if self.flat {
+            let (w, h) = (self.size.width as usize, self.size.height as usize);
+            return Ok(Nv12Frame {
+                size: self.size,
+                y: vec![16; w * h],
+                uv: vec![128; w * h / 2],
+            });
+        }
+        Ok(nv12(n, self.size))
+    }
+
+    fn restart(&mut self) {
+        self.restarts += 1;
+    }
+}
+
+#[derive(Default)]
+struct Ctl {
+    reports: Vec<(u64, u64, Instant)>,
+    cancel: Option<Arc<AtomicBool>>,
+}
+
+impl VideoCtl for Ctl {
+    fn cancelled(&mut self) -> bool {
+        self.cancel
+            .as_ref()
+            .is_some_and(|c| c.load(Ordering::SeqCst))
+    }
+
+    fn progress(&mut self, done: u64, total: u64) {
+        self.reports.push((done, total, Instant::now()));
+    }
+}
+
+fn probe(encoders: Vec<Arc<dyn EncoderBackend>>) -> ProbeResult {
+    ProbeResult::new(Vec::<Arc<dyn DecoderBackend>>::new(), encoders)
+}
+
+/// Opens the export's encoder (`deadline`: a shorter `ENCODER_HUNG` deadline, for the fakes)
+/// and runs the pipeline.
+fn export(
+    caps: &ProbeResult,
+    cfg: &EncoderConfig,
+    mux: &ExportMux<'_>,
+    src: &mut Pattern,
+    ctl: &mut Ctl,
+    deadline: Option<Duration>,
+) -> Result<VideoOut, JobError> {
+    let mut s = open(cfg, caps).map_err(job_error)?;
+    if let Some(d) = deadline {
+        s = s.with_hang_deadline(d);
+    }
+    run(src, s, cfg, mux, ctl)
+}
+
+/// The top-level boxes of an MP4, in file order.
+fn top_boxes(bytes: &[u8]) -> Vec<String> {
+    let mut at = 0usize;
+    let mut out = Vec::new();
+    while at + 8 <= bytes.len() {
+        let size = u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        out.push(String::from_utf8_lossy(&bytes[at + 4..at + 8]).into_owned());
+        let size = if size == 1 {
+            u64::from_be_bytes(bytes[at + 8..at + 16].try_into().unwrap()) as usize
+        } else {
+            size
+        };
+        assert!(size >= 8, "a box of {size} bytes");
+        at += size;
+    }
+    out
+}
+
+fn moov_first(bytes: &[u8]) {
+    let top = top_boxes(bytes);
+    assert_eq!(top[0], "ftyp", "{top:?}");
+    let moov = top.iter().position(|b| b == "moov").expect("a moov");
+    let mdat = top.iter().position(|b| b == "mdat").expect("an mdat");
+    assert!(moov < mdat, "moov before mdat: {top:?}");
+    assert_eq!(top.iter().filter(|b| *b == "moov").count(), 1, "{top:?}");
+}
+
+/// The decoded frame ids, in presentation order.
+fn frame_ids(bytes: &[u8]) -> Vec<Option<u32>> {
+    let mut r = FrameReader::open(
+        Cursor::new(bytes.to_vec()),
+        &Limits::default(),
+        &ProbeResult::software_only(),
+    )
+    .unwrap();
+    let n = r.table().len();
+    (0..n)
+        .map(|i| {
+            let f = r.frame(i).unwrap();
+            let p = &f.planes[0];
+            let y: Vec<u8> = (0..p.height as usize)
+                .flat_map(|row| p.data[row * p.stride..row * p.stride + p.width as usize].to_vec())
+                .collect();
+            read_id_y(&y, p.width, p.height)
+        })
+        .collect()
+}
+
+/// Decoded interleaved samples of the file's audio track (its edit list applied).
+fn decoded_audio(bytes: &[u8]) -> usize {
+    let mut rd = AudioReader::open(Cursor::new(bytes.to_vec()), &AudioLimits::default()).unwrap();
+    let mut n = 0;
+    while let Some(d) = rd.next().unwrap() {
+        assert_eq!(d.layout.channels(), 2);
+        n += d.interleaved.len();
+    }
+    n
+}
+
+const SMALL: Size = Size {
+    width: 256,
+    height: 144,
+};
+
+// ---------------------------------------------------------------------------------------------
+// The configuration
+
+#[test]
+fn export_config_is_the_templates() {
+    let t = find("av1-web").unwrap();
+    let c = export_config(t, SMALL, Rational::from_int(30), RenderPurpose::Export).unwrap();
+    assert_eq!(c.codec, VideoCodec::Av1);
+    assert_eq!(c.purpose, EncodePurpose::Export);
+    assert_eq!(c.gop.key_every_frames, 60, "2 s at 30 fps");
+    assert!(c.gop.closed && !c.gop.b_frames && !c.gop.intra_only);
+    assert_eq!(
+        c.rc,
+        RateControl::Vbr {
+            bps: fit::bitrate(t, SMALL, Rational::from_int(30))
+        }
+    );
+    assert_eq!(c.preset, Some(EXPORT_PRESET));
+    assert_eq!(c.colour, ColourTags::BT709);
+    assert!(c.threads >= 1);
+    let q = export_config(t, SMALL, Rational::from_int(30), RenderPurpose::QaRender).unwrap();
+    assert_eq!(q.purpose, EncodePurpose::QaRender);
+    // A longer deadline than a proxy's (Task 4: 4 s at 30 fps trips under load).
+    assert_eq!(c.hang_deadline(), fin_codecs::EXPORT_HANG_FLOOR);
+    // round(seconds × rate), halves up, at least 1.
+    let ntsc = Rational::new(30_000, 1_001).unwrap();
+    assert_eq!(gop_frames(1000, ntsc).unwrap(), 30);
+    assert_eq!(gop_frames(2000, ntsc).unwrap(), 60);
+    assert_eq!(gop_frames(500, Rational::from_int(25)).unwrap(), 13);
+    assert_eq!(gop_frames(1, Rational::from_int(24)).unwrap(), 1);
+}
+
+// ---------------------------------------------------------------------------------------------
+// SVT-AV1
+
+fn av1_export(
+    template: &str,
+    reserve: Option<u64>,
+    threads: Option<u32>,
+    secs: i64,
+) -> (Vec<u8>, u64, u64) {
+    let j = job();
+    let t = find(template).unwrap();
+    let rg = range(secs);
+    let a = audio(&j.job, t, &rg);
+    let mut cfg = export_config(t, SMALL, rg.rate, RenderPurpose::Export).unwrap();
+    if let Some(n) = threads {
+        cfg.threads = n;
+    }
+    let mut m = mux(&j.job, &rg, Some(&a));
+    if let Some(r) = reserve {
+        m.reserve = r;
+    }
+    let mut src = Pattern::new(SMALL, rg.frames);
+    let out = export(
+        &ProbeResult::software_only(),
+        &cfg,
+        &m,
+        &mut src,
+        &mut Ctl::default(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(out.encoded.entry.name, "svt-av1");
+    assert!(out.encoded.fell_back.is_empty());
+    assert_eq!(out.encoded.passes, 1);
+    assert_eq!(out.encoded.frames, rg.frames);
+    // The first and last frames sent are kept for verification (Task 12).
+    assert_eq!(out.first, nv12(0, SMALL));
+    assert_eq!(out.last, nv12(rg.frames - 1, SMALL));
+    (std::fs::read(&m.path).unwrap(), rg.frames, rg.samples)
+}
+
+fn structure(template: &str) {
+    let (bytes, n, samples) = av1_export(template, None, None, 1);
+    moov_first(&bytes);
+    let d = Demuxer::open(Cursor::new(bytes.clone()), &Limits::default()).unwrap();
+    let v = d.video().unwrap();
+    assert_eq!(v.params.codec, VideoCodec::Av1);
+    assert_eq!(v.coded, SMALL);
+    assert_eq!(v.table.len() as u64, n);
+    assert!(
+        v.table
+            .frames()
+            .iter()
+            .enumerate()
+            .all(|(i, f)| f.pts == i as i64 * 1000),
+        "frame i at i / rate"
+    );
+    let c = v.colour;
+    assert_eq!(
+        (c.primaries, c.transfer, c.matrix, c.range),
+        (
+            Primaries::Bt709,
+            Transfer::Bt709,
+            Matrix::Bt709,
+            Range::Limited
+        ),
+        "colr nclx 1/1/1, limited"
+    );
+    assert_eq!(d.audio().unwrap().timescale, 48_000);
+    // The edit list presents exactly the range's samples after the priming.
+    assert_eq!(decoded_audio(&bytes) as u64, 2 * samples);
+    let ids = frame_ids(&bytes);
+    assert_eq!(ids, (0..n as u32).map(Some).collect::<Vec<_>>());
+}
+
+#[test]
+fn export_av1_opus_mp4_structure() {
+    structure("av1-web");
+}
+
+/// The Linux AAC path (`test-av1-aac`, Decision 4) muxes the same way.
+#[test]
+fn export_av1_aac_mp4_structure() {
+    structure("test-av1-aac");
+}
+
+#[test]
+fn moov_reserve_overflow_moves_media() {
+    // One thread: SVT-AV1's output then depends on its input only, so the two files carry the
+    // same samples.
+    let (roomy, ..) = av1_export("av1-web", None, Some(1), 1);
+    let (tight, ..) = av1_export("av1-web", Some(64), Some(1), 1);
+    moov_first(&tight);
+    let samples = |bytes: &[u8]| {
+        let mut d = Demuxer::open(Cursor::new(bytes.to_vec()), &Limits::default()).unwrap();
+        let (v, a) = (d.video().unwrap().clone(), d.audio().unwrap().clone());
+        let mut out = Vec::new();
+        let mut buf = Vec::new();
+        for i in 0..v.table.len() as u32 {
+            d.read_sample(v.track, i, &mut buf).unwrap();
+            out.push(buf.clone());
+        }
+        for i in 0..a.sample_count() as u32 {
+            d.read_sample(a.track, i, &mut buf).unwrap();
+            out.push(buf.clone());
+        }
+        out
+    };
+    assert_eq!(samples(&roomy), samples(&tight));
+}
+
+/// The packets reach the muxer interleaved by time (each audio packet once the video has
+/// reached its start, `AudioMux`), and the muxer writes one chunk a second per track (spec
+/// §6.1, unchanged: proxies stay byte-identical), so in file order an audio packet is never
+/// further than one chunk and one video frame from the video before it.
+#[test]
+fn interleave_by_time() {
+    let (bytes, n, _) = av1_export("av1-web", None, None, 3);
+    let d = Demuxer::open(Cursor::new(bytes), &Limits::default()).unwrap();
+    let v = d.video().unwrap();
+    let a = d.audio().unwrap();
+    let offsets: Vec<u64> = (0..v.sample_count())
+        .map(|i| v.sample(i).unwrap().offset)
+        .collect();
+    // In 48 kHz samples: a video frame is 1600, a chunk 48,000.
+    let (frame, chunk) = (1600i64, 48_000i64);
+    let mut chunks_seen = std::collections::BTreeSet::new();
+    for k in 0..a.sample_count() {
+        let s = a.sample(k).unwrap();
+        if s.dts >= n as i64 * frame {
+            continue; // the tail after the last frame
+        }
+        let before = offsets.iter().filter(|o| **o < s.offset).count() as i64;
+        chunks_seen.insert(before);
+        let lead = before * frame - s.dts;
+        assert!(
+            (-frame..=chunk + frame + i64::from(s.duration)).contains(&lead),
+            "audio packet {k} at {} sits after {before} video frames",
+            s.dts
+        );
+    }
+    // Three seconds: the audio is in three places between the video, not all at the end.
+    assert!(chunks_seen.len() >= 3, "{chunks_seen:?}");
+}
+
+/// A fake **AV1** encoder that hangs, tried first (as a hardware one), then SVT-AV1: the
+/// render starts over and the file is SVT-AV1's alone. `fin_media::backend::BACKENDS` lists no
+/// `os` AV1 encoder, so the fake takes SVT-AV1's entry (software) and ranks first as hardware.
+/// An H.264 encoder in the probe is never a fallback for AV1.
+#[test]
+fn hang_restarts_from_zero_with_next_candidate() {
+    let j = job();
+    let t = find("av1-web").unwrap();
+    let rg = range(1);
+    let a = audio(&j.job, t, &rg);
+    let cfg = export_config(t, SMALL, rg.rate, RenderPurpose::Export).unwrap();
+    let hung = FakeEncoderBackend::new("svt-av1", true, &[VideoCodec::Av1])
+        .behaving(EncodeBehaviour::HangAfter(5))
+        .arc();
+    let h264 = FakeEncoderBackend::new("mf-ms", false, &[VideoCodec::H264]).arc();
+    let caps = probe(vec![h264.clone(), Arc::new(SvtBackend), hung.clone()]);
+    let m = mux(&j.job, &rg, Some(&a));
+    let mut src = Pattern::new(SMALL, rg.frames);
+    let out = export(
+        &caps,
+        &cfg,
+        &m,
+        &mut src,
+        &mut Ctl::default(),
+        Some(Duration::from_secs(5)),
+    )
+    .unwrap();
+    assert_eq!(hung.opened.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        h264.opened.load(Ordering::SeqCst),
+        0,
+        "never crosses codecs"
+    );
+    assert_eq!(out.encoded.entry.name, "svt-av1");
+    assert!(!out.encoded.hw, "the real SVT-AV1 wrote the file");
+    assert_eq!(
+        out.encoded.fell_back,
+        vec![FellBack {
+            from: "svt-av1".into(),
+            to: "svt-av1".into(),
+            code: "ENCODER_HUNG".into(),
+        }]
+    );
+    assert_eq!(out.encoded.passes, 2);
+    assert_eq!(src.restarts, 1);
+    let n = rg.frames;
+    assert_eq!(
+        src.rendered[src.rendered.len() - n as usize..],
+        (0..n).collect::<Vec<_>>()[..],
+        "rendered again from frame 0"
+    );
+    let bytes = std::fs::read(&m.path).unwrap();
+    moov_first(&bytes);
+    let d = Demuxer::open(Cursor::new(bytes.clone()), &Limits::default()).unwrap();
+    assert_eq!(d.video().unwrap().params.codec, VideoCodec::Av1);
+    assert_eq!(d.audio().unwrap().sample_count(), a.len(), "the audio once");
+    assert_eq!(decoded_audio(&bytes) as u64, 2 * rg.samples);
+    assert_eq!(
+        frame_ids(&bytes),
+        (0..n as u32).map(Some).collect::<Vec<_>>()
+    );
+}
+
+/// The same move between two H.264 encoders (fakes): `fellBack` names both.
+#[test]
+fn hang_falls_back_within_h264() {
+    let j = job();
+    let t = find("social-9x16-1080p").unwrap();
+    let rg = range(1);
+    let size = Size::new(64, 64);
+    let cfg = export_config(t, size, rg.rate, RenderPurpose::Export).unwrap();
+    let vt = FakeEncoderBackend::new("videotoolbox", true, &[VideoCodec::H264])
+        .behaving(EncodeBehaviour::HangAfter(3))
+        .arc();
+    let ms = FakeEncoderBackend::new("mf-ms", false, &[VideoCodec::H264]).arc();
+    let caps = probe(vec![ms, vt]);
+    let m = mux(&j.job, &rg, None);
+    let mut src = Pattern::new(size, rg.frames);
+    src.flat = true;
+    let out = export(
+        &caps,
+        &cfg,
+        &m,
+        &mut src,
+        &mut Ctl::default(),
+        Some(Duration::from_secs(2)),
+    )
+    .unwrap();
+    assert_eq!(out.encoded.entry.name, "mf-ms");
+    assert_eq!(out.encoded.fell_back[0].from, "videotoolbox");
+    assert_eq!(out.encoded.fell_back[0].to, "mf-ms");
+    assert_eq!(out.encoded.fell_back[0].code, "ENCODER_HUNG");
+    let d = Demuxer::open(
+        Cursor::new(std::fs::read(&m.path).unwrap()),
+        &Limits::default(),
+    )
+    .unwrap();
+    assert_eq!(d.video().unwrap().table.len() as u64, rg.frames);
+}
+
+#[test]
+fn hang_without_candidate_fails_encoder_hung() {
+    let j = job();
+    let t = find("av1-web").unwrap();
+    let rg = range(1);
+    let cfg = export_config(t, SMALL, rg.rate, RenderPurpose::Export).unwrap();
+    let hung = FakeEncoderBackend::new("svt-av1", true, &[VideoCodec::Av1])
+        .behaving(EncodeBehaviour::HangAfter(5))
+        .arc();
+    let m = mux(&j.job, &rg, None);
+    let mut src = Pattern::new(SMALL, rg.frames);
+    let e = export(
+        &probe(vec![hung]),
+        &cfg,
+        &m,
+        &mut src,
+        &mut Ctl::default(),
+        Some(Duration::from_secs(2)),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "ENCODER_HUNG");
+    assert_eq!(e.details["backend"], "svt-av1");
+    assert!(!m.path.exists(), "no partial export left in out/");
+}
+
+// ---------------------------------------------------------------------------------------------
+// The policy, the order, memory, cancel and progress (fakes)
+
+fn h264(size: Size, purpose: RenderPurpose) -> EncoderConfig {
+    export_config(
+        find("social-9x16-1080p").unwrap(),
+        size,
+        Rational::from_int(30),
+        purpose,
+    )
+    .unwrap()
+}
+
+#[test]
+fn gpu_candidate_never_opened_for_export() {
+    for purpose in [RenderPurpose::Export, RenderPurpose::QaRender] {
+        let gpu = FakeEncoderBackend::new("mf-hw", true, &[VideoCodec::H264]).arc();
+        let ms = FakeEncoderBackend::new("mf-ms", false, &[VideoCodec::H264]).arc();
+        let j = job();
+        let rg = range(1);
+        let size = Size::new(64, 64);
+        let cfg = h264(size, purpose);
+        let m = mux(&j.job, &rg, None);
+        let mut src = Pattern::new(size, rg.frames);
+        src.flat = true;
+        let caps = probe(vec![gpu.clone(), ms]);
+        let out = export(&caps, &cfg, &m, &mut src, &mut Ctl::default(), None).unwrap();
+        assert_eq!(out.encoded.entry.name, "mf-ms");
+        assert_eq!(
+            gpu.opened.load(Ordering::SeqCst),
+            0,
+            "the gpu encoder is never opened"
+        );
+        let e = open(&cfg, &probe(vec![gpu.clone()])).err().unwrap();
+        assert_eq!(e.code, "CODEC_UNAVAILABLE");
+        assert_eq!(e.details["reason"], "gpuForDistributed");
+        assert_eq!(gpu.opened.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[test]
+fn only_export_purposes_and_no_b_frames_open() {
+    let ms = FakeEncoderBackend::new("mf-ms", false, &[VideoCodec::H264]).arc();
+    let caps = probe(vec![ms.clone()]);
+    let mut c = h264(Size::new(64, 64), RenderPurpose::Export);
+    c.gop.b_frames = true;
+    assert_eq!(open(&c, &caps).err().unwrap().code, "INTERNAL");
+    let mut c = h264(Size::new(64, 64), RenderPurpose::Export);
+    c.purpose = EncodePurpose::Matte;
+    assert_eq!(open(&c, &caps).err().unwrap().code, "INTERNAL");
+    assert_eq!(ms.opened.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn reordered_packet_fails() {
+    let j = job();
+    let rg = range(1);
+    let size = Size::new(64, 64);
+    let cfg = h264(size, RenderPurpose::Export);
+    let caps = probe(vec![
+        FakeEncoderBackend::new("mf-ms", false, &[VideoCodec::H264])
+            .behaving(EncodeBehaviour::Reorder)
+            .arc(),
+    ]);
+    let m = mux(&j.job, &rg, None);
+    let mut src = Pattern::new(size, rg.frames);
+    src.flat = true;
+    let e = export(&caps, &cfg, &m, &mut src, &mut Ctl::default(), None).unwrap_err();
+    assert_eq!(e.code, "ENCODE_FAILED");
+    assert_eq!(e.details["backend"], "mf-ms");
+    assert!(!m.path.exists(), "no partial export left in out/");
+}
+
+/// Resident memory in bytes (Linux), else `None`.
+fn rss() -> Option<u64> {
+    let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
+    let pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
+    Some(pages * 4096)
+}
+
+#[test]
+fn pipeline_memory_bounded() {
+    let j = job();
+    let size = Size::new(1280, 720);
+    let rg = range(20); // 600 frames, 1.4 MB each: 830 MB if nothing held them back
+    let cfg = h264(size, RenderPurpose::Export);
+    let caps = probe(vec![
+        FakeEncoderBackend::new("mf-ms", false, &[VideoCodec::H264])
+            .behaving(EncodeBehaviour::Slow(2))
+            .arc(),
+    ]);
+    let m = mux(&j.job, &rg, None);
+    let mut src = Pattern::new(size, rg.frames);
+    src.flat = true;
+    let before = rss();
+    let out = export(&caps, &cfg, &m, &mut src, &mut Ctl::default(), None).unwrap();
+    assert_eq!(out.encoded.frames, 600);
+    // At most `QUEUE` frames in the channel, plus the one being rendered and the one being
+    // handed to the encoder.
+    assert!(
+        out.max_in_flight <= QUEUE + 2,
+        "{} frames in flight",
+        out.max_in_flight
+    );
+    if let (Some(b), Some(a)) = (before, rss()) {
+        assert!(
+            a.saturating_sub(b) < 300 << 20,
+            "RSS grew by {} MB",
+            a.saturating_sub(b) >> 20
+        );
+    }
+}
+
+#[test]
+fn cancel_within_2s() {
+    let j = job();
+    let size = Size::new(64, 64);
+    let rg = range(20);
+    let cfg = h264(size, RenderPurpose::Export);
+    let caps = probe(vec![
+        FakeEncoderBackend::new("mf-ms", false, &[VideoCodec::H264])
+            .behaving(EncodeBehaviour::Slow(20))
+            .arc(),
+    ]);
+    let m = mux(&j.job, &rg, None);
+    let mut src = Pattern::new(size, rg.frames);
+    src.flat = true;
+    let flag = Arc::new(AtomicBool::new(false));
+    let mut ctl = Ctl {
+        cancel: Some(flag.clone()),
+        ..Ctl::default()
+    };
+    let set = std::thread::spawn({
+        let flag = flag.clone();
+        move || {
+            std::thread::sleep(Duration::from_millis(400));
+            flag.store(true, Ordering::SeqCst);
+            Instant::now()
+        }
+    });
+    let e = export(&caps, &cfg, &m, &mut src, &mut ctl, None).unwrap_err();
+    let ended = Instant::now();
+    let at = set.join().unwrap();
+    assert_eq!(e.code, "JOB_CANCELLED");
+    assert!(!m.path.exists(), "no partial export left in out/");
+    assert!(
+        ended.duration_since(at) < Duration::from_secs(2),
+        "cancelled after {:?}",
+        ended.duration_since(at)
+    );
+    assert!((src.rendered.len() as u64) < rg.frames);
+}
+
+#[test]
+fn progress_throttled() {
+    let j = job();
+    let size = Size::new(64, 64);
+    let rg = range(10); // 300 frames at 5 ms: 1.5 s
+    let cfg = h264(size, RenderPurpose::Export);
+    let caps = probe(vec![
+        FakeEncoderBackend::new("mf-ms", false, &[VideoCodec::H264])
+            .behaving(EncodeBehaviour::Slow(5))
+            .arc(),
+    ]);
+    let m = mux(&j.job, &rg, None);
+    let mut src = Pattern::new(size, rg.frames);
+    src.flat = true;
+    let mut ctl = Ctl::default();
+    export(&caps, &cfg, &m, &mut src, &mut ctl, None).unwrap();
+    let r = &ctl.reports;
+    assert!(r.len() >= 3, "{} reports", r.len());
+    assert!(r.iter().all(|(_, total, _)| *total == rg.frames));
+    assert_eq!(r.last().unwrap().0, rg.frames, "ends at done = total");
+    for w in r.windows(2) {
+        assert!(w[1].0 >= w[0].0, "monotonic: {} then {}", w[0].0, w[1].0);
+    }
+    // At most every 250 ms (the closing report at done = total aside).
+    for w in r[..r.len() - 1].windows(2) {
+        let gap = w[1].2.duration_since(w[0].2);
+        assert!(gap >= Duration::from_millis(249), "{gap:?} between reports");
+    }
+}

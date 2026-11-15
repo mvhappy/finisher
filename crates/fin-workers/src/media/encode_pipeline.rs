@@ -25,7 +25,8 @@ use fin_media::jobs::ProxyFallback;
 use fin_media::{ColourTags, Rotation};
 use serde_json::json;
 
-use super::proxy_audio::{AudioPackets, PacketReader};
+use super::mux_audio::AudioMux;
+use super::proxy_audio::AudioPackets;
 
 /// Where and how the frames are muxed.
 pub struct Track {
@@ -91,46 +92,8 @@ fn micros(started: Instant) -> u64 {
 }
 
 /// The bytes the `moov` of `frames` samples may need, reserved after `ftyp`.
-fn moov_reserve(frames: u64) -> u64 {
+pub fn moov_reserve(frames: u64) -> u64 {
     (64 << 10) + frames.saturating_mul(24)
-}
-
-/// The audio track being muxed beside the video: its packets and the next one due.
-struct AudioMux<'a> {
-    a: &'a AudioPackets,
-    r: PacketReader<'a>,
-    track: TrackRef,
-    next: usize,
-}
-
-impl AudioMux<'_> {
-    /// Writes the packets that start before video frame `frames` (`frames × tick` in the video
-    /// timescale), or all of them (`None`).
-    fn up_to(
-        &mut self,
-        w: &mut Mp4Writer<File>,
-        t: &Track,
-        frames: Option<u64>,
-    ) -> Result<(), CoreError> {
-        let rate = self.a.track.sample_rate as u128;
-        while self.next < self.a.len() {
-            let start = self.next as u64 * self.a.frame as u64;
-            // start / rate < frames × tick / timescale, exactly.
-            if let Some(f) = frames
-                && start as u128 * t.timescale as u128 >= f as u128 * t.tick as u128 * rate
-            {
-                break;
-            }
-            let at = i64::try_from(start).map_err(|_| {
-                CoreError::new("ENCODE_FAILED", "the audio track's time overflows")
-                    .with_details(json!({ "backend": "libopus" }))
-            })?;
-            let packet = self.r.next(self.next)?;
-            w.write(self.track, packet, at, at, self.a.frame, true)?;
-            self.next += 1;
-        }
-        Ok(())
-    }
 }
 
 /// Writes one packet; `next` is the frame index the packet must carry.
@@ -184,12 +147,7 @@ fn start<'a>(
         hdr: None,
     })?;
     let audio = match audio {
-        Some(a) => Some(AudioMux {
-            a,
-            r: a.reader()?,
-            track: w.add_audio(a.track.clone())?,
-            next: 0,
-        }),
+        Some(a) => Some(AudioMux::new(a, &mut w)?),
         None => None,
     };
     Ok((w, track, audio))

@@ -32,7 +32,9 @@ pub use audio::{
 };
 pub use av1::{DEFAULT_PRESET, DecodeThreads};
 pub use caps::{Capabilities, CodecSupport, Support, capabilities};
-pub use config::{AdapterBinding, DecoderConfig, EncoderConfig, Gop, RateControl, StreamDesc};
+pub use config::{
+    AdapterBinding, DecoderConfig, EXPORT_HANG_FLOOR, EncoderConfig, Gop, RateControl, StreamDesc,
+};
 pub use frame::{DecodedFrame, EncodedPacket, Plane, RawFrame};
 pub use hung::{EncoderSession, FallbackNote, FallbackReason, Fed, HUNG_FRAMES, Output};
 pub use reader::FrameReader;
