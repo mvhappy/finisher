@@ -7,16 +7,17 @@
 // `SVG_INVALID {reason: hung}` and `SVG_UNSAFE {reason: memory}`; a server with no media checks
 // answers `SVG_UNCHECKED`. A look lists only passing verdicts in `in/svg-checks.json` and starts
 // checks for the SVGs it meets without one.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError, JobView, Principal } from "@finisher/contracts";
 import type { SvgChecks as SvgChecksFile } from "@finisher/core-types";
-import { validateJobParams } from "@finisher/fin-node";
+import { mediaVersions, validateJobParams } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import type { ChainProjects } from "../src/chain/resolve.ts";
 import { exitCodeOf } from "../src/console/exit-codes.ts";
+import { finError } from "../src/errors.ts";
 import { assetProbe } from "../src/handlers-asset.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
 import { MEDIA_SVG_CHECK, mediaSvgCheckKind, SVG_CHECK_MEMORY, SVG_CHECK_TIMEOUT_S } from "../src/jobs/kinds/media.svgCheck.ts";
@@ -44,10 +45,15 @@ const write = (text: string) => {
 };
 
 /** A test engine whose media family runs `media.svgCheck`, and the server's checks over it. */
-async function setup(opts: { timeoutS?: number; memory?: MemoryRule; rssSampleMs?: number; serverData?: string } = {}) {
+async function setup(opts: { timeoutS?: number; memory?: MemoryRule; rssSampleMs?: number; serverData?: string; hungBackoffMs?: number; keep?: number } = {}) {
   const serverData = opts.serverData ?? mkdtempSync(join(work, "sd-"));
   let engine: TestEngine | undefined;
-  const checks = makeSvgChecks({ serverData, engine: () => engine?.engine });
+  const checks = makeSvgChecks({
+    serverData,
+    engine: () => engine?.engine,
+    ...(opts.hungBackoffMs === undefined ? {} : { hungBackoffMs: opts.hungBackoffMs }),
+    ...(opts.keep === undefined ? {} : { keep: opts.keep }),
+  });
   const t = await testEngine({
     serverData,
     keepData: true,
@@ -70,7 +76,7 @@ async function setup(opts: { timeoutS?: number; memory?: MemoryRule; rssSampleMs
 }
 
 describe("the kind", () => {
-  test("cold, cpu, one attempt, 5 s and 1 GiB, one check per fingerprint", () => {
+  test("cold, cpu, one attempt, 10 s and 512 MiB, one check per fingerprint", () => {
     const k = mediaSvgCheckKind({ staged: () => undefined });
     expect(k).toMatchObject({
       kind: MEDIA_SVG_CHECK,
@@ -79,13 +85,13 @@ describe("the kind", () => {
       resources: ["cpu"],
       warm: false,
       defaultPriority: "normal",
-      timeoutS: 5,
+      timeoutS: 10,
       maxAttempts: 1,
       files: [{ name: "in/svg.svg", mode: "read" }],
-      memory: { fixedMiB: 1024 },
+      memory: { fixedMiB: 512 },
     });
-    expect(SVG_CHECK_TIMEOUT_S).toBe(5);
-    expect(SVG_CHECK_MEMORY).toEqual({ fixedMiB: 1024 });
+    expect(SVG_CHECK_TIMEOUT_S).toBe(10);
+    expect(SVG_CHECK_MEMORY).toEqual({ fixedMiB: 512 });
     expect(k.dedupe?.({ fingerprint: "fp1:a" })).toBe(JSON.stringify([MEDIA_SVG_CHECK, "fp1:a"]));
     expect(validateJobParams(MEDIA_SVG_CHECK, 1, { fingerprint: "fp1:a" })).toMatchObject({ ok: true });
     // No path or anything else a submitter could point elsewhere.
@@ -105,7 +111,8 @@ describe("verdictOf", () => {
   const reason = (v: ReturnType<typeof verdictOf>) => ("verdict" in v && !v.verdict.ok ? [v.verdict.error.code, (v.verdict.error.details as { reason: string }).reason, v.keep] : v);
   test("each end of the worker is a verdict", () => {
     expect(reason(verdictOf(job("failed", { code: "WORKER_CRASHED", details: { signal: "abrt", stderrTail: "thread 'svg-convert' has overflowed its stack" } }), "f"))).toEqual(["SVG_INVALID", "crashed", true]);
-    expect(reason(verdictOf(job("failed", { code: "WORKER_CRASHED", details: { stderrTail: "memory allocation of 67108864 bytes failed\n" } }), "f"))).toEqual(["SVG_UNSAFE", "memory", true]);
+    expect(reason(verdictOf(job("failed", { code: "WORKER_CRASHED", details: { signal: "segv" } }), "f"))).toEqual(["SVG_INVALID", "crashed", true]);
+    expect(reason(verdictOf(job("failed", { code: "WORKER_CRASHED", details: { signal: "abrt", stderrTail: "memory allocation of 67108864 bytes failed\n" } }), "f"))).toEqual(["SVG_UNSAFE", "memory", true]);
     expect(reason(verdictOf(job("failed", { code: "WORKER_OOM" }), "f"))).toEqual(["SVG_UNSAFE", "memory", true]);
     for (const code of ["WORKER_HUNG", "JOB_TIMEOUT", "JOB_STALLED"]) expect(reason(verdictOf(job("failed", { code }), "f"))).toEqual(["SVG_INVALID", "hung", false]);
     expect(reason(verdictOf(job("failed", { code: "SVG_UNSAFE", details: { reason: "a <script> element" } }), "f"))).toEqual(["SVG_UNSAFE", "a <script> element", true]);
@@ -113,6 +120,15 @@ describe("verdictOf", () => {
     expect("unchecked" in u && [u.unchecked.code, (u.unchecked.details as { reason: string }).reason]).toEqual(["SVG_UNCHECKED", "workerUnavailable"]);
     const c = verdictOf(job("cancelled"), "f");
     expect("unchecked" in c && (c.unchecked.details as { reason: string }).reason).toBe("cancelled");
+  });
+
+  // Task 14 review of 34c18953 S1: an SVG can abort or overflow its stack (`abrt`, `segv`), never
+  // SIGKILL itself; a kill from outside, a disk fault or an abandoned process says nothing about the file.
+  test("only a content fault is kept as crashed; an end from outside is SVG_UNCHECKED, not kept", () => {
+    for (const details of [{ signal: "kill" }, { signal: "kill", killed: "memory" }, { exitCode: 1 }, { signal: "bus", resourceFault: true }, { resourceFault: true }, { abandoned: true }, { protocol: "badFrame" }, { signal: "term" }]) {
+      const v = verdictOf(job("failed", { code: "WORKER_CRASHED", details }), "f");
+      expect("unchecked" in v && [v.unchecked.code, (v.unchecked.details as { reason: string }).reason], JSON.stringify(details)).toEqual(["SVG_UNCHECKED", "interrupted"]);
+    }
   });
 });
 
@@ -138,22 +154,29 @@ describe("the check in a real worker", () => {
     expect(again.submitted()).toBe(0);
   }, 60_000);
 
-  test("a plain SVG passes and answers no fonts", async () => {
+  test("a plain SVG passes, its size from the check, and answers no fonts", async () => {
     const s = await setup();
     const p = await s.probe(write(svg('<rect width="4" height="4" fill="#f00"/>')));
     expect(p.kind).toBe("svg");
+    // fin-node parses no SVG: the size is the check's answer.
+    expect(p.image).toEqual({ width: 64, height: 32 });
     expect(p.svgFonts).toBeUndefined();
   }, 60_000);
 
   test("what the worker refuses is the probe's error", async () => {
     const s = await setup();
-    // The pre-pass refuses in-process: no job.
-    expect((await s.fail(write(svg("<script>x</script>")))).code).toBe("SVG_UNSAFE");
-    expect(s.submitted()).toBe(0);
+    // The pre-pass runs only in the worker (fin-node parses no SVG): one job, its refusal kept.
+    const path = write(svg("<script>x</script>"));
+    expect((await s.fail(path)).code).toBe("SVG_UNSAFE");
+    expect(s.submitted()).toBe(1);
+    expect((await s.fail(path)).code).toBe("SVG_UNSAFE");
+    expect(s.submitted()).toBe(1);
+    // Not an SVG after all: the check says so.
+    expect((await s.fail(write("<html><body/></html>"))).code).toBe("SVG_INVALID");
     // An embedded image's bytes are seen only by the conversion, in the worker.
     const e = await s.fail(write(svg('<image width="4" height="2" href="data:image/png;base64,bm90IGEgcG5n"/>')));
     expect(e.code).toBe("SVG_UNSAFE");
-    expect(s.submitted()).toBe(1);
+    expect(s.submitted()).toBe(3);
   }, 60_000);
 
   test("a crash is SVG_INVALID {reason: crashed}", async () => {
@@ -201,7 +224,7 @@ describe("a look's svg-checks.json", () => {
     const ensured: string[] = [];
     const checks: Pick<SvgChecks, "passing" | "ensure"> = {
       passing: async (fp) => (fp === "fp-pass" ? { fingerprint: fp, blake3: "b".repeat(64), raster: { width: 4096, height: 4096 } } : undefined),
-      ensure: (fp, path) => void ensured.push(`${fp} ${path}`),
+      ensure: async (fp, path) => void ensured.push(`${fp} ${path}`),
     };
     await writeLookSvgChecks(inDir, checks);
     const file = JSON.parse(readFileSync(join(inDir, "svg-checks.json"), "utf8")) as SvgChecksFile;
@@ -210,5 +233,147 @@ describe("a look's svg-checks.json", () => {
     // A server with no checks lists none: no SVG is drawn.
     await writeLookSvgChecks(inDir, undefined);
     expect(JSON.parse(readFileSync(join(inDir, "svg-checks.json"), "utf8"))).toEqual({ version: 1, checks: [] });
+  });
+});
+
+const fingerprintOf = async (path: string) => (JSON.parse(await (await import("@finisher/fin-node")).probe(path)) as { fingerprint: string }).fingerprint;
+
+// Task 14 review of 34c18953 S2 and S3: the look-time path (`ensure`), through a real worker.
+describe("a look's background check (ensure)", () => {
+  test("stages, checks and keeps the verdict; two looks at once make one job", async () => {
+    const s = await setup();
+    const path = write(svg('<rect width="4" height="4" fill="#0f0"/>'));
+    const fp = await fingerprintOf(path);
+    await Promise.all([s.checks.ensure(fp, path), s.checks.ensure(fp, path)]);
+    expect(s.submitted()).toBe(1);
+    const pass = await s.checks.passing(fp);
+    expect(pass?.raster).toEqual({ width: 4096, height: 4096 });
+    expect(pass?.blake3).toMatch(/^[0-9a-f]{64}$/);
+    // Kept: a later look starts nothing.
+    await s.checks.ensure(fp, path);
+    expect(s.submitted()).toBe(1);
+    expect(readdirSync(join(s.serverData, "tmp", "svg-check"))).toEqual([]);
+  }, 60_000);
+
+  test("a refusal is kept by fingerprint: looks do not check it again", async () => {
+    const s = await setup();
+    const path = write(svg("<g onclick='x()'/>"));
+    const fp = await fingerprintOf(path);
+    await s.checks.ensure(fp, path);
+    await s.checks.ensure(fp, path);
+    expect(s.submitted()).toBe(1);
+    expect(await s.checks.passing(fp)).toBeUndefined();
+    expect((await s.fail(path)).code).toBe("SVG_UNSAFE");
+    expect(s.submitted()).toBe(1);
+  }, 60_000);
+
+  test("a hang backs off for a while: looks do not re-run it, a re-add does", async () => {
+    const s = await setup({ timeoutS: 1, hungBackoffMs: 1500 });
+    const path = write(svg("<!--fin-test:svgCheck:hang-->"));
+    const fp = await fingerprintOf(path);
+    await s.checks.ensure(fp, path);
+    expect(s.submitted()).toBe(1);
+    await s.checks.ensure(fp, path);
+    expect(s.submitted()).toBe(1);
+    // An explicit add checks again (a loaded machine may have been to blame).
+    expect((await s.fail(path)).code).toBe("SVG_INVALID");
+    expect(s.submitted()).toBe(2);
+    // After the back-off, a look checks again.
+    await new Promise((r) => setTimeout(r, 1600));
+    await s.checks.ensure(fp, path);
+    expect(s.submitted()).toBe(3);
+  }, 60_000);
+});
+
+describe("the verdict store", () => {
+  test("the key names the kind's and the pre-pass's versions", async () => {
+    const s = await setup();
+    await s.probe(write(svg('<rect width="4" height="4" fill="#00f"/>')));
+    const dir = join(s.serverData, "media", "svg-checks");
+    const [file] = readdirSync(dir);
+    const key = JSON.parse((JSON.parse(readFileSync(join(dir, file as string), "utf8")) as { key: string }).key) as unknown[];
+    const v = mediaVersions();
+    expect(key.slice(1)).toEqual([v.renderVersion, v.svgStack, MEDIA_SVG_CHECK, 1, v.svgPrepass]);
+    expect(v.svgPrepass).toBeGreaterThanOrEqual(2);
+  }, 60_000);
+
+  test("stale stages are swept at start and the store is pruned to its bound", async () => {
+    const serverData = mkdtempSync(join(work, "sd-"));
+    mkdirSync(join(serverData, "tmp", "svg-check"), { recursive: true });
+    writeFileSync(join(serverData, "tmp", "svg-check", "left-by-a-crash.svg"), "<svg/>");
+    const s = await setup({ serverData, keep: 2 });
+    expect(existsSync(join(serverData, "tmp", "svg-check", "left-by-a-crash.svg"))).toBe(false);
+    for (const c of ["#100", "#200", "#300", "#400"]) await s.probe(write(svg(`<rect width="4" height="4" fill="${c}"/>`)));
+    await s.checks.settled();
+    expect(readdirSync(join(serverData, "media", "svg-checks")).length).toBeLessThanOrEqual(2);
+  }, 60_000);
+
+  test("without server data there is no store and no staging: every SVG is SVG_UNCHECKED", async () => {
+    const checks = makeSvgChecks({});
+    expect(checks.stagePath()).toBeUndefined();
+    const deps = { registry: { ensure: () => Effect.void, snapshot: () => Effect.succeed({ rev: 1, project: {} }) }, projects, svgChecks: checks };
+    const e = (await Effect.runPromise(Effect.flip(assetProbe(deps, LOCAL, "p1", write(svg("")))))) as FinError;
+    expect([e.code, (e.details as { reason: string }).reason]).toEqual(["SVG_UNCHECKED", "workerUnavailable"]);
+  });
+});
+
+// Task 14 review of 34c18953 (optional): a second probe that joins a deduped job whose first owner
+// stopped waiting (and released its staging) gets the job's verdict, not `SVG_UNCHECKED {failed}`.
+describe("a deduped check's staging", () => {
+  test("a joined check uses its own staged bytes when the first owner is gone", async () => {
+    const serverData = mkdtempSync(join(work, "sd-"));
+    const gate = () => {
+      let open: () => void = () => {};
+      const p = new Promise<void>((r) => {
+        open = r;
+      });
+      return { p, open: () => open() };
+    };
+    const aWaits = gate();
+    const bWaits = gate();
+    const timeoutA = gate();
+    const release = gate();
+    let calls = 0;
+    const views: JobView[] = [];
+    const checks: SvgChecks = makeSvgChecks({
+      serverData,
+      engine: () => ({
+        // One job for the fingerprint (the kind's `dedupe`): both owners wait on it.
+        submit: () => Effect.succeed({ id: "j1" } as JobView),
+        wait: () =>
+          Effect.suspend(() => {
+            calls += 1;
+            if (calls === 1) {
+              aWaits.open();
+              return Effect.flatMap(Effect.promise(() => timeoutA.p), () => Effect.fail(finError("WAIT_TIMEOUT", "gave up", {})));
+            }
+            bWaits.open();
+            return Effect.promise(async () => {
+              await release.p;
+              // The kind's `prepare` reads the staging when the job starts, after the first owner left.
+              const staged = checks.staged("fp1:x");
+              const v = (staged === undefined
+                ? { id: "j1", state: "failed", error: { code: "JOB_INPUT_INVALID", message: "the SVG to check is no longer staged", details: {} } }
+                : { id: "j1", state: "succeeded", result: { fingerprint: "fp1:x", blake3: "b".repeat(64), size: { width: 1, height: 1 }, fonts: [], raster: { width: 1, height: 1 }, millis: 1 } }) as unknown as JobView;
+              views.push(v);
+              return [v];
+            });
+          }),
+      }),
+    });
+    const a = checks.stagePath() as string;
+    const b = checks.stagePath() as string;
+    writeFileSync(a, "<svg/>");
+    writeFileSync(b, "<svg/>");
+    const pa = Effect.runPromise(Effect.flip(checks.check("fp1:x", a)));
+    await aWaits.p;
+    const pb = Effect.runPromise(checks.check("fp1:x", b));
+    await bWaits.p;
+    timeoutA.open();
+    const ea = await pa;
+    expect([ea.code, (ea.details as { reason: string }).reason]).toEqual(["SVG_UNCHECKED", "timeout"]);
+    release.open();
+    expect((await pb).blake3).toBe("b".repeat(64));
+    expect(views.map((v) => v.state)).toEqual(["succeeded"]);
   });
 });

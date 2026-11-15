@@ -84,10 +84,10 @@ pub fn media_proxy_plan(request_json: String) -> Result<String> {
     encode(&plan(&req).map_err(reject)?)
 }
 
-/// `{renderVersion, audioVersion, svgStack, recipes: {<name>: <version>}}` JSON: this build's
-/// `RENDER_VERSION`, `AUDIO_VERSION` (6C Task 18), the SVG stack a `media.svgCheck` verdict holds
-/// for (`fin_media::jobs::SVG_STACK`, 6D) and cache recipes (a library stage's version is
-/// made of them, 6B-1 Task 14).
+/// `{renderVersion, audioVersion, svgStack, svgPrepass, recipes: {<name>: <version>}}` JSON: this
+/// build's `RENDER_VERSION`, `AUDIO_VERSION` (6C Task 18), the SVG stack and pre-pass version a
+/// `media.svgCheck` verdict holds for (`fin_media::jobs::{SVG_STACK, SVG_PREPASS_VERSION}`, 6D) and
+/// cache recipes (a library stage's version is made of them, 6B-1 Task 14).
 #[napi(catch_unwind)]
 pub fn media_versions() -> Result<String> {
     let recipes: serde_json::Map<String, serde_json::Value> = fin_media::cache::RECIPES
@@ -98,6 +98,7 @@ pub fn media_versions() -> Result<String> {
         "renderVersion": fin_media::RENDER_VERSION,
         "audioVersion": fin_media::AUDIO_VERSION,
         "svgStack": fin_media::jobs::SVG_STACK,
+        "svgPrepass": fin_media::jobs::SVG_PREPASS_VERSION,
         "recipes": recipes,
     }))
 }

@@ -15,8 +15,6 @@
 // 6D Decision 13: `media.svgCheck`'s verdicts (`svg-check.ts`), bound to the engine by `start`.
 import type { CommittedTx } from "@finisher/core-types";
 import { testHooks } from "@finisher/fin-node";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { Effect } from "effect";
 import type { Tickets } from "../auth/tickets.ts";
 import type { ListenerPolicy } from "../http/policy.ts";
@@ -65,7 +63,9 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
   const setting = process.env.FIN_SHADER_CACHE;
   const shaderCache = serverData === undefined ? undefined : new ShaderCache({ serverData, enabled: setting !== "off", warm: testHooks === undefined ? setting !== "off" : setting === "on", log });
   tickets.onDrop((pred) => capTokens.dropWhere(pred));
-  const svgChecks = makeSvgChecks({ serverData: serverData ?? join(tmpdir(), "finisherd-svg-checks"), log });
+  // No shared fallback dir (another local user could plant a verdict there): without server data
+  // nothing is staged or kept, and every SVG is `SVG_UNCHECKED`.
+  const svgChecks = makeSvgChecks({ ...(serverData === undefined ? {} : { serverData }), log });
   let caps: CapabilitiesCache | undefined;
   let proxies: ProxyService | undefined;
   // 6C Task 18: the pcm48 of an asset first used on an audio track, beside the proxy hook.

@@ -1,5 +1,5 @@
 //! `media.svgCheck` v1 (6D Decision 13, owner decision 2026-11-15): the SVG in `in/svg.svg`
-//! sanitised again (the pre-pass), converted by usvg and drawn by resvg once at the largest
+//! sanitised (the pre-pass: only ever in a worker, fin-node parses no SVG), converted by usvg and drawn by resvg once at the largest
 //! raster any look can ask for (`fin_graphics::svg::largest_raster`), through the very function
 //! the look draws with (`svgs::draw`), and its font families scanned. **Cold and single-use:** a
 //! worker started for it serves this one job and exits (a warm worker refuses it), so a
@@ -27,12 +27,14 @@ use serde_json::Value;
 
 use super::{inputs, job_error, svgs};
 
-/// The address space a check may map (Linux `RLIMIT_AS`): its resident-memory limit (the kind's
-/// 1 GiB, enforced by the host) plus room for what is mapped but never touched (the binary and
-/// its libraries, the 16 MiB conversion stack, the allocator's per-thread arenas). An idle cold
-/// media worker maps 164 MiB (7 MiB resident); a 4096² raster with a blur filter peaked at
-/// 193 MB resident. So a burst stops at about the resident limit even between the host's samples.
-pub const ADDRESS_SPACE: u64 = 3 << 29;
+/// The address space a check may map (Linux `RLIMIT_AS`): twice its resident-memory limit (the
+/// kind's 512 MiB, enforced by the host), for what is mapped but never touched: the binary and
+/// its libraries (an idle cold media worker maps 164 MiB, 7 MiB resident), the 16 MiB conversion
+/// stack, the allocator's arenas, and resvg's layers (zeroed and touched only where drawn: 8
+/// nested full-frame opacity groups at 4096² mapped 665 MB for 133 MB resident). The worst
+/// accepted inputs measured mapped at most 705 MB. So a burst stops at about 1 GiB even between
+/// the host's samples (plan 6D Decision 13).
+pub const ADDRESS_SPACE: u64 = 1 << 30;
 
 pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: bool) -> Result<Value, JobError> {
     let started = Instant::now();

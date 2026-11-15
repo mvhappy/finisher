@@ -99,7 +99,7 @@ describe("asset.probe and SVG fonts", () => {
 
   test("asset_probe_unpinned_svg_font_refused", async () => {
     const path = write("title.svg", svg('<text font-family="Inter, sans-serif">Hi</text><text font-family="Roboto Mono">x</text>'));
-    // Probed alone (the in-process pre-pass), the SVG reports no families: only the check knows them.
+    // Probed alone (the in-process sniff), the SVG reports no families: only the check knows them.
     expect((await run(path)).svgFonts).toBeUndefined();
     // With a project that pins one of them: refused, naming the other, with the pin fix.
     const e = await failWith(pins("Inter"), path);
@@ -143,8 +143,12 @@ describe("asset.probe and SVG fonts", () => {
     expect(decode({ projectId: "p", path: "/m/a.svg", branch: 3 })).toBe("Failure");
   });
 
-  test("an unsafe SVG is refused at the probe", async () => {
-    const e = await fail(write("bad.svg", svg("<script>alert(1)</script>")));
+  test("an unsafe SVG is refused by its check, never parsed in-process", async () => {
+    const path = write("bad.svg", svg("<script>alert(1)</script>"));
+    // fin-node only sniffs it (6D Decision 13): no size, no refusal.
+    const sniffed = await run(path);
+    expect([sniffed.kind, sniffed.image]).toEqual(["svg", undefined]);
+    const e = await failWith({}, path);
     expect(e.code).toBe("SVG_UNSAFE");
     expect((e.details as { reason: string }).reason).toContain("script");
   });

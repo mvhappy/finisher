@@ -1,11 +1,12 @@
 // `asset.probe` (split from `handlers.ts`, 6D Task 14). Protocol 2: the probe is for `projectId`
 // (opened on demand, `PROJECT_NOT_FOUND` otherwise). For a principal with roots the file is opened
 // beneath its project's folder, through no symlink (`probe.ts`). `as: "matte"` probes a video file
-// as a matte asset (6D Decision 22). An SVG (6D Decision 13, owner decision 2026-11-15) passes the
-// in-process pre-pass, then `media.svgCheck` converts it in a cold, single-use worker (the verdict
-// cached by fingerprint, so a re-add is instant): a crash, hang or memory blow-up there is
-// `SVG_INVALID`/`SVG_UNSAFE`, a check that cannot run `SVG_UNCHECKED`; the check's font families
-// are the answer's `svgFonts`, and one the project does not pin is refused, `FONT_UNPINNED`: the
+// as a matte asset (6D Decision 22). An SVG (6D Decision 13, owner decision 2026-11-15) is only
+// sniffed and staged in-process (fin-node parses no SVG); `media.svgCheck` sanitises, converts and
+// draws it in a cold, single-use worker (the verdict cached by fingerprint, so a re-add is
+// instant): a refusal, crash, hang or memory blow-up there is `SVG_UNSAFE`/`SVG_INVALID`, a check
+// that cannot run `SVG_UNCHECKED`. The check's size is the answer's `image` and its font families
+// the answer's `svgFonts`; a family the project does not pin is refused, `FONT_UNPINNED`: the
 // worker draws SVG text with pinned faces only.
 import type { FinError, Principal, Probe } from "@finisher/contracts";
 import { Effect } from "effect";
@@ -67,7 +68,11 @@ export function assetProbe(
   const checked = (probed: Probe): Effect.Effect<Probe, FinError> => {
     if (probed.kind !== "svg") return Effect.succeed(probed);
     if (checks === undefined || stage === undefined) return Effect.fail(noChecks(probed.fingerprint));
-    return Effect.map(checks.check(probed.fingerprint, stage), (r) => (r.fonts.length === 0 ? probed : { ...probed, svgFonts: r.fonts }));
+    return Effect.map(checks.check(probed.fingerprint, stage), (r) => ({
+      ...probed,
+      image: { width: r.size.width, height: r.size.height },
+      ...(r.fonts.length === 0 ? {} : { svgFonts: r.fonts }),
+    }));
   };
   const probed = Effect.andThen(
     deps.registry.ensure(projectId),

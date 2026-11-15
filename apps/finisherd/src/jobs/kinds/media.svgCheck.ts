@@ -1,18 +1,21 @@
-// The `media.svgCheck` kind (6D Decision 13, owner decision 2026-11-15): an SVG converted by usvg,
-// its font families scanned and its largest raster drawn in `fin-workers media`, **cold**: a cold
-// spawn runs one job and exits, and the worker refuses the kind when warm, so every check has a
-// process of its own that nothing else ever reuses (the throwaway worker of spec §11.1). The
-// worker's sandbox profile applies as to every cold media job (its grant is the job's `in/svg.svg`,
-// nothing else).
-// - `prepare` copies the bytes `asset.probe` staged (`media/svg-check.ts`: the bytes its
-//   pre-pass read) into `in/svg.svg`; a check whose staging is gone fails `JOB_INPUT_INVALID`
-//   (the caller answers `SVG_UNCHECKED`).
-// - Limits: **5 s** (`timeoutS`; the heaviest benign file measured, a blur filter at the 4096²
-//   raster, took 0.29 s in release, 17× under it; a hang costs one CPU for 5 s) and **1 GiB**
-//   resident (`fixedMiB`, enforced by the job host: cgroup `memory.max` where it has cgroups, a
-//   Windows job object, else its RSS sampler; 5× the 193 MB that file peaked at). On Linux the
-//   worker also caps its own address space at 1.5 GiB (`RLIMIT_AS`; an idle cold worker maps 164 MiB),
-//   which a burst between samples cannot outrun. One attempt: a crash is the verdict, not a reason to retry.
+// The `media.svgCheck` kind (6D Decision 13, owner decision 2026-11-15): an SVG parsed and
+// sanitised (the pre-pass: fin-node parses no SVG), converted by usvg, its font families scanned
+// and its largest raster drawn in `fin-workers media`, **cold**: a cold spawn runs one job and
+// exits, and the worker refuses the kind when warm, so every check has a process of its own that
+// nothing else ever reuses (the throwaway worker of spec §11.1). The worker's sandbox profile
+// applies as to every cold media job (its grant is the job's `in/svg.svg`, nothing else).
+// - `prepare` copies the bytes `asset.probe` staged (`media/svg-check.ts`: the bytes its sniff
+//   copied) into `in/svg.svg`; a check whose staging is gone fails `JOB_INPUT_INVALID` (the caller
+//   answers the joined verdict, or checks once more).
+// - Limits, set from measurements at the 4096² raster in release (plan 6D Decision 13): **10 s**
+//   (`timeoutS`; the heaviest benign files measured took 2.4 s of CPU (a full-frame blur) and
+//   3.5 s (a full-frame drop shadow) on a loaded 12-core machine; a hang costs one CPU for 10 s,
+//   and looks back off for 10 min) and **512 MiB** resident (`fixedMiB`, enforced by the job host:
+//   cgroup `memory.max` where it has cgroups, a Windows job object, else its RSS sampler; the
+//   worst accepted inputs measured peaked at 313 MB (a 64 Mpx embedded PNG), 266 MB (a full-frame
+//   blur) and 254 MB (240,000 paths)). On Linux the worker also caps its own address space at
+//   1 GiB (`RLIMIT_AS`; an idle cold worker maps 164 MiB, and resvg maps untouched layers), which
+//   a burst between samples cannot outrun. One attempt: a crash is the verdict, not a reason to retry.
 // - Identity (`dedupe`): the fingerprint, so concurrent probes of one file share one check.
 import { open } from "node:fs/promises";
 import type { SvgCheckParams, SvgCheckResult } from "@finisher/core-types";
@@ -22,10 +25,12 @@ import type { KindSpec, MemoryRule } from "../kinds.ts";
 import { mediaJournal } from "./media.journal.ts";
 
 export const MEDIA_SVG_CHECK = "media.svgCheck";
+/** The kind's version: part of a verdict's key (`media/svg-check.ts`). */
+export const MEDIA_SVG_CHECK_VERSION = 1;
 /** The check's time limit (s). */
-export const SVG_CHECK_TIMEOUT_S = 5;
+export const SVG_CHECK_TIMEOUT_S = 10;
 /** The check's resident-memory limit. */
-export const SVG_CHECK_MEMORY: MemoryRule = { fixedMiB: 1024 };
+export const SVG_CHECK_MEMORY: MemoryRule = { fixedMiB: 512 };
 /** The largest SVG staged (the probe's whole-file limit). */
 const MAX_BYTES = 256 * 1024 * 1024;
 
@@ -41,7 +46,7 @@ export interface SvgCheckKindDeps {
 export function mediaSvgCheckKind(deps: SvgCheckKindDeps): KindSpec<SvgCheckParams, SvgCheckResult> {
   return {
     kind: MEDIA_SVG_CHECK,
-    version: 1,
+    version: MEDIA_SVG_CHECK_VERSION,
     family: "media",
     scopes: ["project.read"],
     resources: ["cpu"],

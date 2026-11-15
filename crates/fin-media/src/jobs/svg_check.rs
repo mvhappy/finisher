@@ -19,6 +19,13 @@ use crate::Size;
 /// the verdict's key with the fingerprint and `RENDER_VERSION`.
 pub const SVG_STACK: &str = "usvg 0.49.0, resvg 0.49.0";
 
+/// The version of the pre-pass a verdict holds for (`fin_graphics::svg::sanitise`: its rules and
+/// limits). Part of the verdict's key: **bump it whenever a rule or a limit changes**, so verdicts
+/// of the old rules are not reused. 1: Task 14 as of 34c18953; 2: the streaming bounds, the edge
+/// and copy budgets, weighted selector steps, 500,000 nodes, 250,000 expanded elements, 200,000
+/// weighted text characters (owner decision 2026-11-15).
+pub const SVG_PREPASS_VERSION: u32 = 2;
+
 /// The job's one input file (in `in/`).
 pub const SVG_CHECK_INPUT: &str = "in/svg.svg";
 /// The look's list of passing checks (in `in/`), written by `finisherd`'s `prepare`.
