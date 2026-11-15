@@ -23,7 +23,10 @@
 //   (`none` turns pinning off) wins; a software adapter is never pinned. A re-probe's answer
 //   never re-pins (spec 6 §5.2, 6D note: the probe's choice is pinned for the run): it runs on a
 //   worker spawned with the pin, and a re-pin under the load that made the first answer
-//   provisional is the race re-check SF1 removed. Unless `FIN_GPU=software`, a look waits for
+//   provisional is the race re-check SF1 removed. Only while the run has no pin (the first answer
+//   had nothing pinnable, e.g. a software GPU under load) does a re-probe's answer pin, as the
+//   run's first pin (6D merge review S1). Re-probes are the server's own jobs (`system`/`media`).
+//   Unless `FIN_GPU=software`, a look waits for
 //   the first answer before it is submitted (`pinFirst`, 6D review S1). A pin that stays missing
 //   through a media job's retries gets a notice and stays (SF1): never dropped for the run.
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
@@ -36,6 +39,8 @@ import type { JobEngine } from "../jobs/api.ts";
 import type { MediaRpcDeps } from "./look.ts";
 
 const WAIT_MS = 60_000;
+/** Whose a re-probe is: the server's own (review O2), as `proxy.ts`'s `MEDIA_SYSTEM_OWNER`. */
+const REPROBE_OWNER: JobOwner = { kind: "system", id: "media" };
 
 /** How long a failed ask is kept: a call within it fails at once with the same error (O-c). */
 export const FAILED_KEEP_MS = 30_000;
@@ -176,7 +181,7 @@ export function mediaCapabilities(deps: {
     deps.engine.retireWarm?.(MEDIA_FAMILY, () => true);
   };
   /** Probe `seq`'s answer, applied once however many callers wait on it. */
-  const apply = (answer: MediaCapabilities, seq: number, owner: JobOwner): void => {
+  const apply = (answer: MediaCapabilities, seq: number): void => {
     if (!accept(kept, seq)) return;
     const final = !provisional(answer);
     const first = cached === undefined;
@@ -186,12 +191,10 @@ export function mediaCapabilities(deps: {
     const size = hwencSize(answer);
     if (size !== sized) deps.engine.definePool?.("hwenc", size);
     sized = size;
-    if (first) {
-      // A re-probe's answer keeps the run's pin (see the header).
-      pin(answer);
-      deps.onAnswer?.(answer);
-    }
-    if (!final) later(owner);
+    // A re-probe's answer keeps the run's pin; it pins only while the run has none (see the header).
+    if (hostPin === undefined) pin(answer);
+    if (first) deps.onAnswer?.(answer);
+    if (!final) later();
   };
   /** The probe in flight, else a new one. */
   const probe = (owner: JobOwner): Promise<Exit.Exit<MediaCapabilities, FinError>> => {
@@ -199,23 +202,23 @@ export function mediaCapabilities(deps: {
     const seq = ++started;
     const run = Effect.runPromiseExit(job(owner)).then((exit) => {
       inflight = undefined;
-      if (Exit.isSuccess(exit)) apply(exit.value, seq, owner);
+      if (Exit.isSuccess(exit)) apply(exit.value, seq);
       // A failed re-probe of a provisional answer counts: the next one is scheduled.
-      else if (kept !== undefined && !kept.final) later(owner);
+      else if (kept !== undefined && !kept.final) later();
       return exit;
     });
     inflight = run;
     return run;
   };
   /** The next re-probe of a provisional answer, while any is left and none is pending (one chain). */
-  const later = (owner: JobOwner): void => {
+  const later = (): void => {
     if (disposed || cancel !== undefined) return;
     const ms = REPROBE_AFTER_MS[reprobes];
     if (ms === undefined) return;
     reprobes++;
     cancel = schedule(() => {
       cancel = undefined;
-      if (!disposed) void probe(owner);
+      if (!disposed) void probe(REPROBE_OWNER);
     }, ms);
   };
   const ask = (owner: JobOwner): Effect.Effect<MediaCapabilities, FinError> =>

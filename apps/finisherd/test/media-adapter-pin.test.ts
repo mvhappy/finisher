@@ -415,6 +415,34 @@ describe("the media adapter pin", () => {
     expect(timers).toHaveLength(0);
   });
 
+  // Review of the 6D merge S1: a provisional first answer with nothing to pin (a software GPU:
+  // every hardware adapter lost under load) leaves the run unpinned; the re-probe that finds the
+  // hardware GPU pins it, as the run's first pin (no pin is dropped or replaced).
+  test("a re-probe pins when the first answer had nothing to pin", async () => {
+    delete process.env.FIN_GPU_ADAPTER;
+    const { kinds, engine, retired } = setup(undefined);
+    const answers = [answer(gpu({ backend: "vulkan", deviceType: "Cpu", software: true }), true), answer(gpu())];
+    let asked = 0;
+    const owners: unknown[] = [];
+    const scripted = {
+      ...engine,
+      submit: (owner: unknown) => (owners.push(owner), engine.submit()),
+      wait: () => Effect.succeed([{ id: "j1", state: "succeeded", result: answers[asked++] } as unknown as JobView]),
+    };
+    const timers: Array<() => void> = [];
+    const caps = mediaCapabilities({ engine: scripted, schedule: (f) => (timers.push(f), () => undefined) });
+    await Effect.runPromise(caps(OWNER));
+    expect(kinds.familyEnv(MEDIA_FAMILY)).toEqual({});
+    expect(retired).toEqual([]);
+    timers.shift()!();
+    await until(() => asked === 2);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(kinds.familyEnv(MEDIA_FAMILY)).toEqual({ FIN_GPU_ADAPTER: "dx12:1002:7550" });
+    expect(retired).toEqual([MEDIA_FAMILY]);
+    // Review O2: the re-probe is the server's own job, not the first caller's.
+    expect(owners).toEqual([OWNER, { kind: "system", id: "media" }]);
+  });
+
   test("adapterMissingOf reads a media job that failed with its pinned adapter missing", () => {
     const failed = (over: Record<string, unknown>) =>
       ({ id: "j1", kind: MEDIA_LOOK, state: "failed", error: { code: "GPU_UNAVAILABLE", message: "x", details: { reason: "adapterMissing", wanted: "dx12:1002:7550" } }, ...over }) as unknown as JobView;
