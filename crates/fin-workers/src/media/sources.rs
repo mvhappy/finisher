@@ -20,17 +20,31 @@
 //! drawing a possibly stale proxy over them would hide the fault. Telling these apart opens the
 //! original's path once per frame through the no-follow opener (no decode, no caching); a proxy's
 //! frames are planned from its `table.bin` alone.
+//!
+//! **Frame blending** (6D Decision 26): a clip with `frameBlend: blend` gets the two frames
+//! around its source time ([`Sources::frame_pair`], `frame_pair_at` on the same table the
+//! nearest frame comes from), both decoded through the same open reader (the earlier first, so
+//! a run decodes forward); the earlier is copied out of the reader's cache for the frame, since
+//! the compositor holds both at once. A proxy keeps one frame per original frame (spec §7.1), so
+//! it blends the same pair with the same weight; a proxy is used only when both its frames
+//! decode.
 
 use std::time::Instant;
 
-use fin_codecs::ProbeResult;
-use fin_compositor::{LayerIssue, SourceFrame, SourceProvider};
+use std::fs::File;
+
+use fin_codecs::{DecodedFrame, FrameReader, ProbeResult};
+use fin_compositor::{FramePair, LayerIssue, Picture, SourceFrame, SourceProvider};
+use fin_core::Rational;
 use fin_core::eval::Layer;
 use fin_media::jobs::{
     LayerReads, LookNotice, LookProxyFallback, LookSource, ManifestAsset, ManifestProxy,
     RenderManifest,
 };
-use fin_media::{ChromaSiting, ColourTags, Matrix, Primaries, Transfer, VideoCodec, frame_at};
+use fin_media::{
+    ChromaSiting, ColourTags, Matrix, Primaries, SampleTable, Transfer, VideoCodec, frame_at,
+    frame_pair_at,
+};
 use serde_json::json;
 
 use super::open_cache::{Entry, Got, OpenCache, missing, open_original_in};
@@ -59,6 +73,61 @@ pub struct Sources<'a> {
     pub fallbacks: Vec<LookProxyFallback>,
     /// Assets whose proxy stood in for an original that is gone, once each, in the order met.
     pub notices: Vec<LookNotice>,
+    /// The earlier frame of the last blended pair, copied out of its reader (module docs).
+    held: Option<DecodedFrame>,
+}
+
+/// The frames a layer draws: `a` and `b` (the same index unless blended) and `b`'s weight.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Pick {
+    a: usize,
+    b: usize,
+    w: f32,
+}
+
+impl Pick {
+    /// The nearest frame at `time` on `table`, or (`blend`) the pair around it.
+    fn at(table: &SampleTable, time: Rational, blend: bool) -> Pick {
+        if blend {
+            let p = frame_pair_at(table, time);
+            Pick {
+                a: p.a,
+                b: p.b,
+                w: p.weight(),
+            }
+        } else {
+            let a = frame_at(table, time).index;
+            Pick { a, b: a, w: 0.0 }
+        }
+    }
+}
+
+/// Decodes `pick`'s frames from `reader` (`a` first), `a` copied into `held` when there are
+/// two; the decode time is added to `micros`.
+fn decode<'r>(
+    reader: &'r mut FrameReader<File>,
+    held: &'r mut Option<DecodedFrame>,
+    pick: Pick,
+    micros: &mut u64,
+) -> Result<(&'r DecodedFrame, &'r DecodedFrame), fin_core::CoreError> {
+    let started = Instant::now();
+    if pick.a == pick.b {
+        let f = reader.frame(pick.a);
+        *micros += micros_since(started);
+        let f = f?;
+        return Ok((f, f));
+    }
+    let a = reader.frame(pick.a).map(Clone::clone);
+    let a = match a {
+        Ok(a) => held.insert(a),
+        Err(e) => {
+            *micros += micros_since(started);
+            return Err(e);
+        }
+    };
+    let b = reader.frame(pick.b);
+    *micros += micros_since(started);
+    Ok((a, b?))
 }
 
 /// The original of a layer whose asset lists a proxy, as the layer asks for it.
@@ -92,6 +161,7 @@ impl<'a> Sources<'a> {
             proxied: 0,
             fallbacks: Vec::new(),
             notices: Vec::new(),
+            held: None,
         }
     }
 
@@ -118,14 +188,16 @@ impl<'a> Sources<'a> {
         }
     }
 
-    /// Opens the `1080` proxy of `asset` and checks that frame `at` of it decodes; the frame
-    /// index it reads. `Err`: the reason the layer reads the original (recorded once).
+    /// Opens the `1080` proxy of `asset` and checks that the frames `time` picks on it decode
+    /// (the pair around it when `blend`); the frames it reads. `None`: the layer reads the
+    /// original (the reason recorded once).
     fn pick_proxy(
         &mut self,
         asset: &ManifestAsset,
         p: &ManifestProxy,
-        time: fin_core::Rational,
-    ) -> Option<usize> {
+        time: Rational,
+        blend: bool,
+    ) -> Option<Pick> {
         let refused = |this: &mut Self, r: Refusal| {
             if !this.fallbacks.iter().any(|f| f.asset == asset.asset) {
                 this.fallbacks.push(LookProxyFallback {
@@ -141,17 +213,19 @@ impl<'a> Sources<'a> {
             Err(r) => return refused(self, r),
         }
         let (reader, side) = self.cache.last_proxy()?;
-        let index = frame_at(&side.table, time).index;
+        let pick = Pick::at(&side.table, time, blend);
         // A proxy frame that does not decode is not worth a layer: the original is read.
-        match reader.frame(index) {
-            Ok(_) => Some(index),
-            Err(_) => refused(self, Refusal::Decode),
+        let mut decodes = |i: usize| reader.frame(i).is_ok();
+        if decodes(pick.a) && (pick.b == pick.a || decodes(pick.b)) {
+            Some(pick)
+        } else {
+            refused(self, Refusal::Decode)
         }
     }
 
-    /// The proxy frame `index` of the entry [`pick_proxy`](Self::pick_proxy) just opened.
-    fn proxy_frame(&mut self, item: &str, index: usize) -> Result<SourceFrame<'_>, LayerIssue> {
-        self.chosen.push((item.to_owned(), index));
+    /// The proxy frames `pick` of the entry [`pick_proxy`](Self::pick_proxy) just opened.
+    fn proxy_frames(&mut self, item: &str, pick: Pick) -> Result<FramePair<'_>, LayerIssue> {
+        self.chosen.push((item.to_owned(), pick.a));
         self.proxied += 1;
         let (reader, side) = self
             .cache
@@ -163,27 +237,110 @@ impl<'a> Sources<'a> {
             .clone()
             .ok_or_else(|| missing(item, "noVideo", None))?;
         let backend = reader.backend().0;
-        let started = Instant::now();
-        let f = reader.frame(index);
-        self.decodes.push((backend, micros_since(started)));
-        let f = f.map_err(|e| decode_issue(item, e))?;
+        let mut micros = 0;
+        let got = decode(reader, &mut self.held, pick, &mut micros);
+        self.decodes.push((backend, micros));
+        let (a, b) = got.map_err(|e| decode_issue(item, e))?;
         self.first_decode.get_or_insert((video.codec, backend));
         // The proxy is tagged BT.709 SDR (tone mapped when it was made); the original's
         // rotation and pixel aspect are applied from the entry (not baked into the pixels),
         // and its display size is the base box (a smaller proxy lands where the original
         // does, `fit: none` included).
-        let colour = merge(video.colour, f.colour).resolve_defaults(f.size.height);
-        Ok(SourceFrame {
-            format: f.format,
-            size: f.size,
-            planes: [&f.planes[0].data, &f.planes[1].data, &f.planes[2].data],
-            strides: [f.planes[0].stride, f.planes[1].stride, f.planes[2].stride],
-            colour,
-            hdr: None,
-            rotation: side.rotation,
-            pixel_aspect: side.pixel_aspect,
-            display: Some(side.display),
-        })
+        let [a, b] = [a, b].map(|f| {
+            let colour = merge(video.colour, f.colour).resolve_defaults(f.size.height);
+            Picture::Yuv(SourceFrame {
+                hdr: None,
+                rotation: side.rotation,
+                pixel_aspect: side.pixel_aspect,
+                display: Some(side.display),
+                ..planes(f, colour)
+            })
+        });
+        Ok(FramePair { a, b, w: pick.w })
+    }
+
+    /// The frames of clip layer `l`: its nearest frame, or (`blend`) the pair around its source
+    /// time (module docs), from the proxy a look may read or from the original.
+    fn frames(&mut self, l: &Layer, blend: bool) -> Result<FramePair<'_>, LayerIssue> {
+        let s = l
+            .source
+            .as_ref()
+            .ok_or_else(|| missing(&l.item, "noSource", None))?;
+        let asset = self
+            .manifest
+            .asset(&s.asset)
+            .ok_or_else(|| missing(&s.asset, "notInManifest", None))?;
+        if let Some(p) = asset.proxy_for(self.reads, LOOK_TIER) {
+            let original = self.original(asset);
+            if original != Original::Changed
+                && let Some(pick) = self.pick_proxy(asset, p, s.time, blend)
+            {
+                if original == Original::Gone
+                    && !self.notices.iter().any(|n| n.asset == asset.asset)
+                {
+                    self.notices
+                        .push(LookNotice::original_offline(&asset.asset));
+                }
+                return self.proxy_frames(&l.item, pick);
+            }
+        }
+        let original = asset
+            .original
+            .as_ref()
+            .ok_or_else(|| missing(&s.asset, "missing", None))?;
+        let (entry, got) = self.cache.get(asset, original, self.caps);
+        match got {
+            Got::Opened => self.opened += 1,
+            Got::Reused => self.reused += 1,
+        }
+        let reader = match entry {
+            Entry::Failed(issue) => return Err(issue.clone()),
+            Entry::Open(o) => &mut o.reader,
+        };
+        let video = reader
+            .info()
+            .video
+            .clone()
+            .ok_or_else(|| missing(&s.asset, "noVideo", None))?;
+        let pick = Pick::at(reader.table(), s.time, blend);
+        self.chosen.push((l.item.clone(), pick.a));
+        let backend = reader.backend().0;
+        let mut micros = 0;
+        let got = decode(reader, &mut self.held, pick, &mut micros);
+        self.decodes.push((backend, micros));
+        let (a, b) = got.map_err(|e| decode_issue(&s.asset, e))?;
+        self.first_decode.get_or_insert((video.codec, backend));
+        // An OS-tone-mapped frame keeps its BT.709 SDR tags and drops the HDR metadata.
+        let [a, b] = [a, b].map(|f| {
+            Picture::Yuv(SourceFrame {
+                hdr: super::scale::hdr_of(f, &video),
+                rotation: video.rotation,
+                pixel_aspect: video.pixel_aspect,
+                display: None,
+                ..planes(f, super::scale::colour_of(f, &video))
+            })
+        });
+        Ok(FramePair { a, b, w: pick.w })
+    }
+
+    /// A blended clip's two frames around its source time (6D Decision 26, module docs).
+    pub fn frame_pair(&mut self, l: &Layer) -> Result<FramePair<'_>, LayerIssue> {
+        self.frames(l, true)
+    }
+}
+
+/// `f`'s planes with colour `colour`, unrotated, square pixels, no HDR metadata.
+fn planes(f: &DecodedFrame, colour: ColourTags) -> SourceFrame<'_> {
+    SourceFrame {
+        format: f.format,
+        size: f.size,
+        planes: [&f.planes[0].data, &f.planes[1].data, &f.planes[2].data],
+        strides: [f.planes[0].stride, f.planes[1].stride, f.planes[2].stride],
+        colour,
+        hdr: None,
+        rotation: fin_media::Rotation::R0,
+        pixel_aspect: Rational::from_int(1),
+        display: None,
     }
 }
 
@@ -242,74 +399,16 @@ fn decode_issue(asset: &str, e: fin_core::CoreError) -> LayerIssue {
 
 impl SourceProvider for Sources<'_> {
     fn frame(&mut self, l: &Layer) -> Result<SourceFrame<'_>, LayerIssue> {
-        let s = l
-            .source
-            .as_ref()
-            .ok_or_else(|| missing(&l.item, "noSource", None))?;
-        let asset = self
-            .manifest
-            .asset(&s.asset)
-            .ok_or_else(|| missing(&s.asset, "notInManifest", None))?;
-        if let Some(p) = asset.proxy_for(self.reads, LOOK_TIER) {
-            let original = self.original(asset);
-            if original != Original::Changed
-                && let Some(index) = self.pick_proxy(asset, p, s.time)
-            {
-                if original == Original::Gone
-                    && !self.notices.iter().any(|n| n.asset == asset.asset)
-                {
-                    self.notices
-                        .push(LookNotice::original_offline(&asset.asset));
-                }
-                return self.proxy_frame(&l.item, index);
-            }
+        match self.frames(l, false)?.a {
+            Picture::Yuv(f) => Ok(f),
+            Picture::Rgba(_) => unreachable!("clip frames are decoded video"),
         }
-        let original = asset
-            .original
-            .as_ref()
-            .ok_or_else(|| missing(&s.asset, "missing", None))?;
-        let (entry, got) = self.cache.get(asset, original, self.caps);
-        match got {
-            Got::Opened => self.opened += 1,
-            Got::Reused => self.reused += 1,
-        }
-        let reader = match entry {
-            Entry::Failed(issue) => return Err(issue.clone()),
-            Entry::Open(o) => &mut o.reader,
-        };
-        let video = reader
-            .info()
-            .video
-            .clone()
-            .ok_or_else(|| missing(&s.asset, "noVideo", None))?;
-        let at = frame_at(reader.table(), s.time);
-        self.chosen.push((l.item.clone(), at.index));
-        let backend = reader.backend().0;
-        let started = Instant::now();
-        let f = reader.frame(at.index);
-        self.decodes.push((backend, micros_since(started)));
-        let f = f.map_err(|e| decode_issue(&s.asset, e))?;
-        self.first_decode.get_or_insert((video.codec, backend));
-        // An OS-tone-mapped frame keeps its BT.709 SDR tags and drops the HDR metadata.
-        let colour = super::scale::colour_of(f, &video);
-        Ok(SourceFrame {
-            format: f.format,
-            size: f.size,
-            planes: [&f.planes[0].data, &f.planes[1].data, &f.planes[2].data],
-            strides: [f.planes[0].stride, f.planes[1].stride, f.planes[2].stride],
-            colour,
-            hdr: super::scale::hdr_of(f, &video),
-            rotation: video.rotation,
-            pixel_aspect: video.pixel_aspect,
-            display: None,
-        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fin_core::Rational;
     use fin_core::eval::{ItemKind, SourceRef};
     use fin_media::Range;
     use fin_media::jobs::{MANIFEST_VERSION, ProxyCodec, ProxyTier};

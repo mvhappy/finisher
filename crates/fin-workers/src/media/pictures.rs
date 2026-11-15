@@ -1,7 +1,7 @@
 //! The compositor's picture provider for `media.look` (6D Decision 23): one source module per
 //! picture kind behind one [`PictureProvider`], dispatched by the layer's kind (and, for image
 //! layers, the manifest's asset kind). Clip layers read their frames through [`Sources`] as in
-//! 6A; images (`images.rs`), SVG (`svgs.rs`), Lottie templates (`lotties.rs`), captions
+//! 6A (a blended clip's pair too, 6D Decision 26); images (`images.rs`), SVG (`svgs.rs`), Lottie templates (`lotties.rs`), captions
 //! (`captions_src.rs`), mattes (`mattes.rs`) and LUTs (`luts.rs`) each fill their own module
 //! as their 6D task lands, answering `LAYER_UNAVAILABLE {reason: notYet}` until then.
 //! Adjustment and nested layers have no picture a provider gives (the compositor makes groups
@@ -16,7 +16,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use fin_compositor::{LayerIssue, Lut3d, MattePicture, Picture, PictureProvider, SourceProvider};
+use fin_compositor::{
+    FramePair, LayerIssue, Lut3d, MattePicture, Picture, PictureProvider, SourceProvider,
+};
 use fin_core::AssetKind;
 use fin_core::eval::{ItemKind, Layer, MaskPlan};
 use fin_core::model::Resolution;
@@ -145,6 +147,15 @@ impl PictureProvider for Pictures<'_> {
             // Never asked: the compositor draws both itself (6D Decisions 10 and 11).
             ItemKind::Adjustment | ItemKind::Nested => Err(not_yet()),
         }
+    }
+
+    /// A blended clip's two frames (6D Decision 26) through [`Sources::frame_pair`]; any other
+    /// kind is never asked (the walk asks clips only), and answers its one picture.
+    fn frame_pair(&mut self, l: &Layer) -> Result<FramePair<'_>, LayerIssue> {
+        if l.kind == ItemKind::Clip {
+            return self.sources.frame_pair(l);
+        }
+        self.picture(l).map(FramePair::single)
     }
 
     /// A nested group's children are drawn in its timeline's frame at its target's size (6D
