@@ -15,6 +15,11 @@ export interface PrepareMediaOptions {
   paramsJson?: string | null;
 }
 
+/** The optional inputs of `Engine.renderFacts`: `rev`, the rev to read (the head when absent). */
+export interface RenderFactsOptions {
+  rev?: number | null;
+}
+
 /**
  * @internal Where a test tick stops or panics in its folder I/O: an import's read, an export's
  * write, or the automatic compaction step's `compaction/` listing, fresh read, pack write or
@@ -210,6 +215,13 @@ export declare class Engine {
    * `INVALID_RANGE` past the timeline's end or over a day; `rev` is the one the caller read.
    */
   prepareListenJob(branch: string, timeline: string, from: string, to: string, inputDir: string, paramsJson?: string | null, rev?: number | null): Promise<string>;
+  /**
+   * Resolves to the `RenderFacts` JSON (6E Task 7a) of `[from, to)` (rational seconds; `[0, end)`
+   * by default) of `timeline` on `branch`, at the head or `options.rev`: the range, what it
+   * reaches, each original's state and fast fingerprint, the media originals' codecs. Writes
+   * nothing. Rejects `NOT_FOUND`, `INVALID_RANGE`, `INVALID_TIME`, `REV_UNAVAILABLE`.
+   */
+  renderFacts(branch: string, timeline: string, from?: string | null, to?: string | null, options?: RenderFactsOptions | null): Promise<string>;
   /**
    * Resolves to the `AudioPlan` JSON of `timeline` on `branch` over `[from, to)`. `rev` as
    * `evalFrame`'s.

@@ -1197,6 +1197,17 @@
       ],
       "type": "object"
     },
+    "AudioCodecFact": {
+      "properties": {
+        "codec": {
+          "$ref": "#/$defs/AudioCodec"
+        }
+      },
+      "required": [
+        "codec"
+      ],
+      "type": "object"
+    },
     "AudioEffectPlan": {
       "description": "One effect of an audio item: `numbers` cover the item's span `[from, to)` without gaps, in\norder; `values` are the params that do not move (enums, bools, text).",
       "properties": {
@@ -2757,6 +2768,28 @@
         "decode",
         "encode",
         "backends"
+      ],
+      "type": "object"
+    },
+    "CodecFact": {
+      "description": "What an opened media original holds (its shallow probe's `media`).",
+      "properties": {
+        "asset": {
+          "type": "string"
+        },
+        "audio": {
+          "$ref": "#/$defs/AudioCodecFact"
+        },
+        "container": {
+          "$ref": "#/$defs/ContainerKind"
+        },
+        "video": {
+          "$ref": "#/$defs/VideoCodecFact"
+        }
+      },
+      "required": [
+        "asset",
+        "container"
       ],
       "type": "object"
     },
@@ -13620,6 +13653,42 @@
       "description": "`https://host[:port]`.",
       "type": "string"
     },
+    "OriginalFact": {
+      "description": "One original of the range.",
+      "properties": {
+        "asset": {
+          "type": "string"
+        },
+        "fingerprint": {
+          "description": "The file's fast fingerprint now (`ok` only).",
+          "type": "string"
+        },
+        "fingerprintMatches": {
+          "description": "Whether `fingerprint` is the model's (`ok` only): `false` is `ASSET_CHANGED`.",
+          "type": "boolean"
+        },
+        "kind": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/AssetKind"
+            }
+          ],
+          "description": "Absent for an asset id the project does not have."
+        },
+        "probeError": {
+          "description": "The shallow probe's error code for a media original that opened but does not parse\n(`ok` only; the source cannot be decoded).",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/OriginalState"
+        }
+      },
+      "required": [
+        "asset",
+        "state"
+      ],
+      "type": "object"
+    },
     "OriginalFile": {
       "description": "A file a worker opens, with what it looked like when the manifest was written.\n\n`path` may be absolute anywhere on the machine (the model stores the path the user gave:\nplan 6A Decision 5) and the directories above the file may be links: **by design** only the\nfile itself is opened no-follow and checked against these facts. The manifest is the host's,\nwritten from the project's own model, never from anything a worker or a client sent in the\njob; `--replay` of a directory that is not the caller's own is the exception, and confines\noriginals to the directory (`--originals-anywhere` lifts that). The worker\nopens it through `fin-library`'s no-follow opener, which refuses it once its size, mtime or\nfile id changed (`ORIGINALS_MISSING {reason: changed}`); `mtimeNs` and `fileId` are\nencoded as `fin-library`'s `Expect` encodes them (a decimal string; standard base64).",
       "properties": {
@@ -13645,6 +13714,46 @@
         "mtimeNs"
       ],
       "type": "object"
+    },
+    "OriginalState": {
+      "description": "The state of an asset's original file, as the worker's opener would find it.",
+      "oneOf": [
+        {
+          "const": "ok",
+          "description": "A regular file opened without following a link; `fingerprint` is set.",
+          "type": "string"
+        },
+        {
+          "const": "missing",
+          "description": "No file there (or not a regular file), or an asset id the project does not have.",
+          "type": "string"
+        },
+        {
+          "const": "link",
+          "description": "A symbolic link (or another name surrogate): never followed.",
+          "type": "string"
+        },
+        {
+          "const": "cloudOnly",
+          "description": "A cloud placeholder whose data is not on this machine, or an original in a placeholder\ndirectory: never read.",
+          "type": "string"
+        },
+        {
+          "const": "escapes",
+          "description": "A stored relative path that leaves the project folder.",
+          "type": "string"
+        },
+        {
+          "const": "changed",
+          "description": "The file changed between its stat and its open (6A's `changed`): read again.",
+          "type": "string"
+        },
+        {
+          "const": "io",
+          "description": "The file could not be stat'ed, opened or read.",
+          "type": "string"
+        }
+      ]
     },
     "OsFamily": {
       "enum": [
@@ -17201,6 +17310,121 @@
         }
       ]
     },
+    "RangeFacts": {
+      "description": "The range and its frame and sample counts (`jobs::RenderRange`), with the timeline's end.",
+      "properties": {
+        "end": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Rational"
+            }
+          ],
+          "description": "The timeline's end."
+        },
+        "firstSample": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "frames": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "from": {
+          "$ref": "#/$defs/Rational"
+        },
+        "rate": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Rational"
+            }
+          ],
+          "description": "The timeline's rate (every template's, spec §9.2)."
+        },
+        "samples": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "to": {
+          "$ref": "#/$defs/Rational"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "rate",
+        "end",
+        "frames",
+        "firstSample",
+        "samples"
+      ],
+      "type": "object"
+    },
+    "RangeItem": {
+      "description": "An item the range reaches, with the assets it reaches itself, sorted.",
+      "properties": {
+        "assets": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "item": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ItemKind"
+        }
+      },
+      "required": [
+        "item",
+        "kind",
+        "assets"
+      ],
+      "type": "object"
+    },
+    "RangeRefs": {
+      "description": "What `[from, to)` of a timeline reaches (see the module doc).",
+      "properties": {
+        "assets": {
+          "description": "Every asset an item in the range draws or sounds, through nested timelines.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "fonts": {
+          "description": "The sha256s of the faces the range's caption blocks are measured and drawn with.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/RangeItem"
+          },
+          "type": "array"
+        },
+        "unmeasured": {
+          "description": "The caption blocks in the range that do not measure, in the order met.",
+          "items": {
+            "$ref": "#/$defs/UnmeasuredCaption"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "assets",
+        "fonts",
+        "unmeasured",
+        "items"
+      ],
+      "type": "object"
+    },
     "Rational": {
       "description": "Exact rational seconds in canonical form: \"n/d\" in lowest terms with d > 1, or \"n\" when d is 1; no leading zeros, no \"+\", no \"-0\". The pattern checks the shape; lowest terms is checked by the parser.",
       "pattern": "^(0|-?[1-9]\\d*(/([2-9]\\d*|1\\d+))?)$",
@@ -17864,6 +18088,55 @@
         "plugins",
         "advisories",
         "maxStaleDays"
+      ],
+      "type": "object"
+    },
+    "RenderFacts": {
+      "description": "What `renderFacts` answers for `[from, to)` of a timeline at `rev`.",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "codecs": {
+          "items": {
+            "$ref": "#/$defs/CodecFact"
+          },
+          "type": "array"
+        },
+        "originals": {
+          "items": {
+            "$ref": "#/$defs/OriginalFact"
+          },
+          "type": "array"
+        },
+        "range": {
+          "$ref": "#/$defs/RangeFacts"
+        },
+        "refs": {
+          "$ref": "#/$defs/RangeRefs"
+        },
+        "rev": {
+          "description": "The rev the facts were read at: the head when none was asked for.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "timeline": {
+          "type": "string"
+        },
+        "txHash": {
+          "description": "The `txHash` of the record at `rev` (absent at rev 0): the rev alone does not name a\nstate, since an import rewind can give the same seq to another record (4B).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "branch",
+        "rev",
+        "timeline",
+        "range",
+        "refs",
+        "originals",
+        "codecs"
       ],
       "type": "object"
     },
@@ -21980,6 +22253,29 @@
       ],
       "type": "object"
     },
+    "UnmeasuredCaption": {
+      "description": "A caption block in the range without a layout: why, and the font keys concerned.",
+      "properties": {
+        "item": {
+          "type": "string"
+        },
+        "keys": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "$ref": "#/$defs/UnmeasuredReason"
+        }
+      },
+      "required": [
+        "item",
+        "reason",
+        "keys"
+      ],
+      "type": "object"
+    },
     "UnmeasuredReason": {
       "enum": [
         "fontMissing",
@@ -22215,6 +22511,23 @@
           "type": "string"
         }
       ]
+    },
+    "VideoCodecFact": {
+      "properties": {
+        "codec": {
+          "$ref": "#/$defs/VideoCodec"
+        },
+        "profile": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "codec"
+      ],
+      "type": "object"
     },
     "VideoInfo": {
       "properties": {

@@ -171,6 +171,10 @@ export class Engine {
     return call(this.#native.prepareListenJob(branch, timeline, from, to, inputDir, paramsJson ?? null, rev ?? null));
   }
 
+  renderFacts(branch, timeline, from, to, options) {
+    return call(this.#native.renderFacts(branch, timeline, from ?? null, to ?? null, options ?? null));
+  }
+
   setCollect(collect, metaJson) {
     return call(this.#native.setCollect(collect, metaJson));
   }

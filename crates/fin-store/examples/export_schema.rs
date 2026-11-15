@@ -135,6 +135,8 @@ fn main() {
         g.subschema_for::<fin_media::jobs::RenderParams>();
         g.subschema_for::<fin_media::jobs::RenderResult>();
         g.subschema_for::<fin_media::jobs::ExportReport>();
+        // An export's pre-submit facts (6E Task 7a: `renderFacts`, with fin-core's `RangeRefs`).
+        g.subschema_for::<fin_media::export::facts::RenderFacts>();
         g.subschema_for::<fin_library::RawRel>();
         g.subschema_for::<fin_library::Expect>();
         g.subschema_for::<fin_library::ScanEntry>();
