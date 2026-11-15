@@ -1,5 +1,6 @@
 //! Frames and packets.
 
+use fin_media::jobs::ToneMapped;
 use fin_media::{ColourTags, PixelFormat, Size};
 
 /// One plane: `height` rows of `stride` bytes, the first `width` samples of each in use
@@ -32,6 +33,11 @@ pub struct DecodedFrame {
     pub colour: ColourTags,
     /// Decoded on hardware.
     pub hw: bool,
+    /// An HDR source already brought to SDR by the decoder (VideoToolbox's pixel transfer,
+    /// `Os`): `colour` is then BT.709 SDR and is what a reader uses, over the container's tags,
+    /// so the compositor does not tone-map it again (spec §10.1, §26.6). `None` for every frame
+    /// as decoded.
+    pub tone_mapped: Option<ToneMapped>,
 }
 
 /// A picture for an encoder: 8-bit 4:2:0 as `I420` (three planes) or `Nv12` (Y, then

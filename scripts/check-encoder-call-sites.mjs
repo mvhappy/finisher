@@ -2,7 +2,8 @@
 // policy"): one function, `fin_media::backend::encoder_allowed`, decides which encoder a purpose
 // may use, and `fin_codecs::registry::open_encoder` is the only way to open one. So:
 // - each backend's encoder primitives appear only in that backend's files (`PRIMITIVES`):
-//   `VTCompressionSessionCreate` in `apple/encode.rs`; Microsoft's H.264 encoder MFT, the video
+//   `VTCompressionSessionCreate` (or objc2's `VTCompressionSession::create`) in `apple/encode.rs`
+//   (and, until Task 5, the test fixture encoder `fin-codecs/tests/apple_support/mod.rs`); Microsoft's H.264 encoder MFT, the video
 //   encoder MFT category and the encoder `CODECAPI_AVEnc*` properties in `mf/encode.rs` and
 //   `mf/codecapi.rs`; SVT-AV1's bindings (`fin_svt_sys`) in `av1/svt_ffi.rs`, and its safe
 //   wrapper (`svt_ffi`) in `av1/svt.rs` (the `fin-svt-sys` crate itself is not scanned), and
@@ -26,7 +27,9 @@ import { report, rootArg, walk } from "./walk.mjs";
 
 const CODECS = "crates/fin-codecs/src/";
 export const PRIMITIVES = [
-  { name: "VTCompressionSessionCreate", re: /\bVTCompressionSessionCreate\b/, files: [`${CODECS}apple/encode.rs`] },
+  // objc2's binding names it `VTCompressionSession::create`. The test-only fixture encoder
+  // (6B-1 Task 4) stands in for Task 5's `apple/encode.rs` until Task 5 replaces it.
+  { name: "VTCompressionSessionCreate", re: /\bVTCompressionSessionCreate\b|\bVTCompressionSession\s*::\s*create\b/, files: [`${CODECS}apple/encode.rs`, "crates/fin-codecs/tests/apple_support/mod.rs"] },
   { name: "Microsoft's H.264 encoder MFT", re: /\bCLSID_MSH264EncoderMFT\b/, files: [`${CODECS}mf/encode.rs`] },
   { name: "the video encoder MFT category", re: /\bMFT_CATEGORY_VIDEO_ENCODER\b/, files: [`${CODECS}mf/encode.rs`] },
   { name: "an encoder CODECAPI property", re: /\bCODECAPI_AVEnc\w*/, files: [`${CODECS}mf/encode.rs`, `${CODECS}mf/codecapi.rs`] },

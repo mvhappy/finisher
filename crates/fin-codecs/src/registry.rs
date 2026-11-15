@@ -106,6 +106,18 @@ impl ProbeResult {
         )
     }
 
+    /// This OS's decoders before 6A's software pair: VideoToolbox on macOS (Task 4), dav1d
+    /// staying AV1's fallback; the encoder is SVT-AV1. The capability probe (Task 8) replaces
+    /// it and moves the workers onto it.
+    pub fn platform() -> ProbeResult {
+        let decoders: Vec<Arc<dyn DecoderBackend>> = vec![
+            #[cfg(target_os = "macos")]
+            Arc::new(crate::apple::VideoToolboxBackend),
+            Arc::new(crate::av1::Dav1dBackend),
+        ];
+        ProbeResult::new(decoders, vec![Arc::new(crate::av1::SvtBackend)])
+    }
+
     pub fn decoders(&self) -> &[Arc<dyn DecoderBackend>] {
         &self.decoders
     }

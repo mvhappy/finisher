@@ -13,6 +13,18 @@ test("a bare VTCompressionSessionCreate in fin-workers is one failure", () => {
   assert.match(r.out, /ENCODER_CALL_SITE crates\/fin-workers\/src\/media\/proxy\.rs:2: VTCompressionSessionCreate/);
 });
 
+test("objc2's VTCompressionSession::create is the same primitive; the test fixture encoder may use it", () => {
+  const bad = fixtureRoot({ "crates/fin-codecs/src/apple/decode.rs": "fn f() {\n    unsafe { VTCompressionSession::create(None, w, h) };\n}\n" });
+  const r = gate(bad);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /ENCODER_CALL_SITE crates\/fin-codecs\/src\/apple\/decode\.rs:2: VTCompressionSessionCreate/);
+  const ok = fixtureRoot({
+    "crates/fin-codecs/src/apple/encode.rs": "fn f() { VTCompressionSession::create(None, w, h); }\n",
+    "crates/fin-codecs/tests/apple_support/mod.rs": "fn f() { VTCompressionSession::create(None, w, h); }\n",
+  });
+  assert.equal(gate(ok).code, 0, gate(ok).out);
+});
+
 test("each encoder primitive is allowed only in its backend's file", () => {
   const ok = fixtureRoot({
     "crates/fin-codecs/src/apple/encode.rs": "fn f() { VTCompressionSessionCreate(a); }\n",

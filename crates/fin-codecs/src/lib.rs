@@ -2,9 +2,15 @@
 //! backend (dav1d decode, SVT-AV1 encode) in 6A, platform backends from 6B, backend choice
 //! under the encoder policy (`registry`), encoder sessions with `ENCODER_HUNG` (`hung`), the
 //! capability probe and `FrameReader` (random access by presentation index). Linked only by
-//! `fin-workers`. `unsafe` lives only in `av1/dav1d_ffi.rs`, `av1/svt_ffi.rs` and
-//! `audio/opus.rs`.
+//! `fin-workers`. `unsafe` lives only in `av1/dav1d_ffi.rs`, `av1/svt_ffi.rs`,
+//! `audio/opus.rs` and `apple/sys.rs` (macOS): `unsafe_code` is denied elsewhere, and every
+//! `unsafe` block carries a `// SAFETY:` comment (`clippy::undocumented_unsafe_blocks`).
 
+#![deny(unsafe_code)]
+#![deny(clippy::undocumented_unsafe_blocks)]
+
+#[cfg(target_os = "macos")]
+pub mod apple;
 pub mod audio;
 pub mod av1;
 mod caps;

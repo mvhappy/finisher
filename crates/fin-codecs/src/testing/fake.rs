@@ -135,6 +135,7 @@ impl VideoDecoder for FakeDecoder {
                 planes: [plane(16, 16), plane(8, 8), plane(8, 8)],
                 colour: ColourTags::BT709,
                 hw: self.hw,
+                tone_mapped: None,
             }
         }))
     }

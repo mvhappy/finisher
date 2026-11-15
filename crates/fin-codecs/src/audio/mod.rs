@@ -12,6 +12,7 @@ mod aac_config;
 mod aac_linux;
 mod mp4;
 mod ogg_opus;
+#[allow(unsafe_code)]
 mod opus;
 mod opus_head;
 mod reader;
