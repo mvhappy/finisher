@@ -517,10 +517,12 @@ describe("params, rules and paths", () => {
   test("media_look_params_are_checked_as_the_worker_checks_them", () => {
     const look = { timeline: "tl1", at: ["1/2"], outName: "look" };
     expect(jobKindVersions()).toContainEqual({ kind: "media.look", version: 1 });
-    expect(jobKindVersions()).toContainEqual({ kind: "media.capabilities", version: 1 });
+    // `media.capabilities` is v2 (6B-1 Task 8): params unchanged, the answer is the probe's report.
+    expect(jobKindVersions()).toContainEqual({ kind: "media.capabilities", version: 2 });
+    expect(jobKindVersions()).not.toContainEqual({ kind: "media.capabilities", version: 1 });
     expect(validateJobParams("media.look", 1, look)).toEqual({ ok: true, params: { ...look, planSamples: [] } });
-    expect(validateJobParams("media.capabilities", 1, {})).toEqual({ ok: true, params: {} });
-    expect(validateJobParams("media.capabilities", 1, { gpu: "x" })).toMatchObject({ ok: false });
+    expect(validateJobParams("media.capabilities", 2, {})).toEqual({ ok: true, params: {} });
+    expect(validateJobParams("media.capabilities", 2, { gpu: "x" })).toMatchObject({ ok: false });
     const name = validateJobParams("media.look", 1, { ...look, outName: "../x" });
     expect(!name.ok && name.errors.join(" ")).toMatch(/outName/);
     const none = validateJobParams("media.look", 1, { ...look, at: [] });

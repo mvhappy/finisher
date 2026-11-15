@@ -7,8 +7,9 @@
 //!    manifest and 6A's no-follow opener (`ORIGINALS_MISSING {reason}`). A proxy that cannot be read is replaced by the original
 //!    and the run says why (`proxyFailed`: the refusal's reason).
 //! 2. **The key** (Decision 11) is recomputed from the original's decoder class (the decoder
-//!    opened, or the one a proxy's `meta.json` records): another class than the host expected
-//!    is `PLAN_MISMATCH {reason: cacheKey}`; a filmstrip's sprite count is checked against the
+//!    opened, the planned class's first when it has one, `ProbeResult::preferring`; or the one
+//!    a proxy's `meta.json` records): another class than the host expected is
+//!    `PLAN_MISMATCH {reason: cacheKey}`; a filmstrip's sprite count is checked against the
 //!    source's duration (`reason: sprites`). Either fails every item before anything is written.
 //! 3. **Each item** in order: `begin`, the frame (`frame_at` on the original's table), the GPU
 //!    scale to the display size (tone-mapped like a proxy), stood upright, the PNG in
@@ -79,7 +80,7 @@ fn open(
         }
     }
     let file = open_asset(ctx, dir, warm, &p.asset, &p.fingerprint)?;
-    Ok((Source::original(file, warm)?, proxy_failed))
+    Ok((Source::original(file, warm, p.decoder_class)?, proxy_failed))
 }
 
 /// What this run needs to make one picture.

@@ -7,10 +7,13 @@
 //!
 //! - **HDR:** the sample entry's `mdcv`/`clli`/`dvcC` (`hdrSource: container`), else the
 //!   H.264/HEVC SEI of the first sample (`hdrSource: sei`, `fin_container::demux::in_band_hdr`);
-//! - **decode:** the first presented frame through `fin_codecs::open_decoder` with the
-//!   worker's `ProbeResult` (6A's software pair until Task 8's probe). Its backend, the
-//!   backend's vendor class (`fin_media::backend`), whether it ran on hardware and the
-//!   picture's size and format are reported. A codec no decoder here takes, or a bitstream the
+//! - **decode:** the first presented frame through `fin_codecs::open_decoder` with the job's
+//!   backends (`Warm::backends`: the capability probe's set, VideoToolbox before dav1d on
+//!   macOS, less the decoders the host's report dropped, `extra.avoid`; `backends.rs`), so it
+//!   reports what the other jobs decode the asset with, not a decoder the probe found failing
+//!   or hung (`fin media caps` says why one was dropped). Its backend, the backend's vendor
+//!   class (`fin_media::backend`), whether it ran on hardware and the picture's size and
+//!   format are reported. A codec no decoder here takes, or a bitstream the
 //!   decoder refuses, is `decodable: false` with the error as `failure`: the probe itself
 //!   succeeded. A container that does not parse fails the job.
 //!
@@ -128,7 +131,7 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
     let decoded = FrameReader::open_with_limit(
         decode_handle,
         &limits,
-        &warm.probe,
+        &warm.backends,
         DecodeThreads::default(),
         WORKER_MAX_PIXELS,
     )

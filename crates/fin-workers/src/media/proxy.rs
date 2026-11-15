@@ -6,9 +6,9 @@
 //!    asked for: `ASSET_CHANGED`) and 6A's no-follow opener (`ORIGINALS_MISSING {reason}`), or a
 //!    library file through `fin-library`'s opener with the catalogue's raw chain and `Expect`
 //!    (`FILE_CHANGED`, `FILE_NOT_FOUND`, `FILE_CLOUD_ONLY`: the stage rescans it).
-//! 2. **The key** (Decision 11) is recomputed from the decoder `open_decoder` picked: another
-//!    class than the host expected is `PLAN_MISMATCH {reason: cacheKey}`, before anything is
-//!    written.
+//! 2. **The key** (Decision 11) is recomputed from the decoder opened, the planned class's first
+//!    (`ProbeResult::preferring`): another class is `PLAN_MISMATCH {reason: cacheKey}`, before
+//!    anything is written.
 //! 3. **Every presented frame** in presentation order (`FrameReader`, so edit lists and VFR are
 //!    the original's table), scaled and tone-mapped on the GPU into NV12 (`scale.rs`), encoded
 //!    under `EncodePurpose::Proxy` with Decision 8's GOP (`encode_pipeline.rs`), muxed CFR at
@@ -239,7 +239,7 @@ fn make(
     let mut reader = FrameReader::open_with_limit(
         file,
         &Limits::default(),
-        &warm.probe,
+        &warm.backends.preferring(p.decoder_class),
         DecodeThreads::default(),
         WORKER_MAX_PIXELS,
     )?;
@@ -247,6 +247,16 @@ fn make(
     let decoder_class = backend(decoder)
         .map(|b| b.class)
         .ok_or_else(|| CoreError::new("INTERNAL", format!("{decoder} is not a known backend")))?;
+    // Before the key: DV 5 is refused whichever decoder took it (VideoToolbox refuses it first).
+    let info: MediaInfo = reader.info().clone();
+    let video: VideoTrackInfo = info.video.clone().ok_or_else(|| {
+        item(
+            "NOT_FOUND",
+            "the file has no video track".into(),
+            json!({ "kind": "videoTrack" }),
+        )
+    })?;
+    refuse_dolby_vision_5(&video)?;
     // What this build reads of the audio is in the key too (Task 20 review), from the file.
     let audio_key = source_audio(
         reader.info().container,
@@ -263,15 +273,6 @@ fn make(
             }),
         ));
     }
-    let info: MediaInfo = reader.info().clone();
-    let video: VideoTrackInfo = info.video.clone().ok_or_else(|| {
-        item(
-            "NOT_FOUND",
-            "the file has no video track".into(),
-            json!({ "kind": "videoTrack" }),
-        )
-    })?;
-    refuse_dolby_vision_5(&video)?;
     let table = reader.table().clone();
     let frames = table.len() as u64;
     // A source that presents no frame has nothing to proxy: typed, never an empty proxy.
@@ -339,7 +340,7 @@ fn make(
     fin_shm::create_output_dir(&out)
         .map_err(|e| inputs::relative_refusal(&dir, e))
         .map_err(Fail::Job)?;
-    let caps = warm.probe.clone();
+    let caps = warm.backends.clone();
     let mut tone_mapped = None;
     let diagnostics = ctx.diagnostics();
     let mut decode_hw = None;

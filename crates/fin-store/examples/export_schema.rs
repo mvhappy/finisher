@@ -99,8 +99,9 @@ fn main() {
         g.subschema_for::<fin_media::jobs::LookParams>();
         g.subschema_for::<fin_media::jobs::LookResult>();
         g.subschema_for::<fin_media::jobs::CapabilitiesParams>();
-        g.subschema_for::<fin_media::jobs::LegacyMediaCapabilities>();
         g.subschema_for::<fin_media::jobs::MediaCapabilities>();
+        // What a media job must not open (`start.job.extra.avoid`, 6B-1 Task 8 review round 2).
+        g.subschema_for::<fin_media::jobs::BackendAvoid>();
         g.subschema_for::<fin_media::jobs::ShaderCacheParams>();
         g.subschema_for::<fin_media::jobs::ShaderCacheResult>();
         // `media.svgCheck` (6D Task 14): params, result, and the look's `in/svg-checks.json`.
