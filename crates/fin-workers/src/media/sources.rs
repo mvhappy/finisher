@@ -382,14 +382,14 @@ mod tests {
     }
 
     #[test]
-    // The fixture is made and probed here, not opened as a library file.
-    #[allow(clippy::disallowed_methods)]
     fn an_unreadable_original_is_not_served_from_its_proxy() {
+        use std::io::Write;
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("clip.mp4");
-        std::fs::write(&path, b"not read").unwrap();
-        let m = std::fs::metadata(&path).unwrap();
+        let mut file = std::fs::File::create(&path).unwrap();
+        file.write_all(b"not read").unwrap();
+        let m = file.metadata().unwrap();
         let ns = m.modified().unwrap().duration_since(std::time::UNIX_EPOCH);
         let mut manifest = offline_manifest();
         manifest.assets[0].original = Some(fin_media::jobs::OriginalFile {
@@ -399,8 +399,9 @@ mod tests {
             file_id: None,
         });
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
-        if std::fs::File::open(&path).is_ok() {
-            eprintln!("skipped: this user reads a mode-000 file (root), so no EACCES");
+        // SAFETY: `geteuid` has no preconditions.
+        if unsafe { libc::geteuid() } == 0 {
+            eprintln!("skipped: root reads a mode-000 file, so no EACCES");
             return;
         }
         let caps = ProbeResult::software_only();
