@@ -13,7 +13,8 @@
 // - `media.matteEncode` `prepare`: fin-node's `prepareMatteJob` writes `in/table.bin` from the
 //   source's file (refusing a source whose file changed, `ASSET_CHANGED`) and copies the staged
 //   chunks into `in/` with `fin_shm::write_input`, each checked against the shape; the staging is
-//   removed once copied. `onSucceeded`: `out/matte.mp4` into `assets/matte-<txId>.mp4` (a new
+//   removed once copied. `producer` must be a plain job id (`JOB_PARAMS_INVALID` otherwise), so
+//   the folder read and removed is always below `<server-data>/media/mattes/`. `onSucceeded`: `out/matte.mp4` into `assets/matte-<txId>.mp4` (a new
 //   file, never replaced: a rerun finds its own copy by content), probed as a matte, then one
 //   `asset.add` committed at the branch head under `txId`, or the record already there answered.
 // - Pools: SVT-AV1 is a software encoder, so `cpu` (spec §3.3's `gpu, hwenc` is for the OS matte
@@ -38,7 +39,7 @@ export const MEDIA_TEST_MATTE_PRODUCER = "media.testMatteProducer";
 const HEADER_BYTES = 32;
 const CHUNK_FRAMES = 64;
 const CHUNK_MAX_BYTES = 256 * 1024 * 1024;
-/** A `txId` names the asset's file: plain characters only. */
+/** A `txId` names the asset's file and a producer's job id its staging folder: plain characters only. */
 export const TX_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** The frames every chunk but the last holds (fin-media's `chunk_frames`). */
@@ -215,7 +216,8 @@ export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeP
     prepare: (ctx) =>
       Effect.gen(function* () {
         const p = ctx.job.params;
-        if (p.producer == null) return yield* Effect.fail(invalid("producer", "required"));
+        // The producer's id names the staging folder that is read, then removed: never a path.
+        if (p.producer == null || !TX_ID.test(p.producer)) return yield* Effect.fail(invalid("producer", "required: a job id"));
         if (p.txId == null || !TX_ID.test(p.txId)) return yield* Effect.fail(invalid("txId", "required: letters, digits, _ and -"));
         const staged = matteStaging(deps.serverData, p.producer);
         const dirs = jobDirs(root, ctx.job.id);

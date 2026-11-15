@@ -4,7 +4,7 @@
 // copied into the matte job's `in/` beside the source's table, encoded, copied into the project's
 // `assets/` and committed as an `asset.add` of kind `matte` (with `video`); the same `txId` again
 // answers its record; a truncated staged chunk is refused before any worker runs.
-import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, truncateSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, truncateSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
@@ -12,6 +12,7 @@ import type { MatteEncodeParams } from "@finisher/core-types";
 import { Engine, probe, validateJobParams } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import { exitCodeOf } from "../src/console/exit-codes.ts";
 import { toFinError } from "../src/errors.ts";
 import { makeKindRegistry } from "../src/jobs/kinds.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
@@ -151,6 +152,7 @@ describe("the job", () => {
     const { t, encode } = await setup();
     const e = (await encode("txm3", false).catch((x: unknown) => x)) as FinError;
     expect(e.code).toBe("MATTE_PRODUCER_UNAVAILABLE");
+    expect(exitCodeOf(e.code), "unavailable, as fin's output_codes_media.rs").toBe(5);
     expect(t.engine.list({}).jobs).toHaveLength(0);
   }, 120_000);
 
@@ -166,5 +168,18 @@ describe("the job", () => {
     expect(v.state).toBe("failed");
     expect(v.error).toMatchObject({ code: "SHM_REFUSED", details: { reason: "truncated", file: "in/alpha-000001.bin" } });
     expect(existsSync(join(p.dir, "assets"))).toBe(false);
+  }, 300_000);
+
+  test("a producer that is not a plain job id is refused by prepare: no path outside the staging is read or removed", async () => {
+    const { p, t, serverData } = await setup();
+    const produced = await t.runJob(MEDIA_TEST_MATTE_PRODUCER, { frames: FRAMES, width: 160, height: 90 }, { project: p.projectId });
+    expect(produced.state, JSON.stringify(produced.error)).toBe("succeeded");
+    // A valid staging beside the mattes' folder, named through `..`.
+    const outside = join(serverData, "media", "outside");
+    renameSync(matteStaging(serverData, produced.id), outside);
+    const v = await t.runJob(MEDIA_MATTE_ENCODE, params({ projectId: p.projectId, width: 160, height: 90, producer: "../outside", txId: "txm5", branch: "main" }), { project: p.projectId });
+    expect(v.state).toBe("failed");
+    expect(v.error).toMatchObject({ code: "JOB_PARAMS_INVALID", details: { field: "producer" } });
+    expect(readdirSync(outside)).toEqual(["alpha-000000.bin", "alpha-000001.bin"]);
   }, 300_000);
 });
