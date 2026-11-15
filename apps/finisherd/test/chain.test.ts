@@ -596,12 +596,14 @@ describe("review of Task 5", () => {
     expect(JSON.stringify(error(swapped))).not.toContain("fp1:");
     expect(JSON.stringify(error(swapped))).not.toContain(secret);
     // What the swap would have read with a plain probe.
-    expect((JSON.parse(await probe(link)) as Probe).fingerprint).toMatch(/^fp1:/);
-    // Unrestricted principals keep the plain probe, which follows a symlink.
+    const secretFp = (JSON.parse(await probe(link)) as Probe).fingerprint;
+    expect(secretFp).toMatch(/^fp1:/);
+    // Unrestricted principals keep the plain probe, which follows a symlink (to the secret's
+    // bytes: its fingerprint; an SVG's size comes from `media.svgCheck`, not the probe, 6D Task 14).
     swap = () => {};
     const local = harness(LOCAL, {}, real);
     const followed = await local.call("asset.probe", { projectId: A, path: link });
-    expect(Exit.isSuccess(followed) && (followed.value as Probe).image).toEqual({ width: 12, height: 8 });
+    expect(Exit.isSuccess(followed) && (followed.value as Probe).fingerprint).toBe(secretFp);
   });
 
   test("M3: finisher.project.json is read only as a small regular file", async () => {
