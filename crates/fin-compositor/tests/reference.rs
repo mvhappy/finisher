@@ -391,12 +391,26 @@ fn unreadable_pictures_are_skipped_not_a_panic() {
 const PICTURES: &str = include_str!("golden/pictures.json");
 
 /// 6A's T0 hashes, frozen: `golden/t0.json` as it was before 6D (render version 2), never
-/// re-blessed. Premultiplied accumulation over the opaque frame keeps every one of them.
+/// re-blessed. Premultiplied accumulation over the opaque frame keeps every one of them except
+/// [`MOVED_FROM_6A`].
 const FROZEN_6A_T0: &str = include_str!("golden/t0-6a-frozen.json");
+
+/// The 6A cases 6D moves on purpose, with the hashes they move to, and why. Every other case
+/// keeps its frozen 6A hash: the window's ends (`*-0.0`, `*-1.0`) draw one side alone, and two
+/// opaque clips under a linear curve (`crossfade-0.5`, `dissolve-0.5`) are the lerp 6A drew
+/// (for an opaque full-frame incoming clip the pro dissolve is 6A's mix, to the bit).
+const MOVED_FROM_6A: [(&str, &str, &str); 1] = [(
+    "crossfade-equal-power",
+    "020c8efca37c86eb099945a290342c9425ed6930865987f9e38b85fe5beae06f",
+    PRO_DISSOLVE,
+)];
+
+const PRO_DISSOLVE: &str =
+    "6D owner decision 2026-11-15: pro dissolve (shared backdrop, weights sum to 1, ease)";
 
 /// Every existing T0 golden, re-rendered through the premultiplied RGBA accumulator from an
 /// opaque black start: the same bytes (the opaque-backdrop branch keeps 6A's operation order),
-/// with no golden re-blessed.
+/// and every 6A hash kept but the ones [`MOVED_FROM_6A`] pins.
 #[test]
 fn opaque_backdrop_hashes_unchanged() {
     let golden: Golden = serde_json::from_str(GOLDEN).unwrap();
@@ -408,12 +422,21 @@ fn opaque_backdrop_hashes_unchanged() {
         let hash = blake3::hash(&a).to_hex().to_string();
         assert_eq!(golden.hashes.get(&c.name), Some(&hash), "{}", c.name);
     }
-    // Re-blessing `t0.json` cannot hide a change: its hashes are 6A's, only the version moved.
+    // Re-blessing `t0.json` cannot hide a change: its hashes are 6A's, the version moved, and
+    // only the cases pinned here (each with its reason) moved with it.
     let frozen: Golden = serde_json::from_str(FROZEN_6A_T0).unwrap();
     assert_eq!(frozen.render_version, 2);
+    let mut want = frozen.hashes.clone();
+    for (name, hash, why) in MOVED_FROM_6A {
+        let was = want.insert(name.to_string(), hash.to_string());
+        assert!(
+            was.is_some_and(|w| w != hash),
+            "{name}: a 6A case whose hash moved ({why})"
+        );
+    }
     assert_eq!(
-        golden.hashes, frozen.hashes,
-        "t0.json differs from 6A's frozen hashes"
+        golden.hashes, want,
+        "t0.json differs from 6A's frozen hashes and the moves pinned in MOVED_FROM_6A"
     );
 }
 
@@ -766,5 +789,103 @@ fn fit_cover_reference_t0() {
             Some(&blake3::hash(&r.rgba8).to_hex().to_string()),
             "{name}"
         );
+    }
+}
+
+// 6D owner decision 2026-11-15: the pro dissolve (both sides over one backdrop, weights that
+// sum to 1, an eased curve).
+
+/// The video weights: the incoming side `s(p)`, `p` linear and smoothstep `3p² − 2p³` under
+/// `equalPower` (true equal power is audio's only), the outgoing side `1 − s(p)`; they sum to 1,
+/// `s` is 0 at 0, ½ at ½, 1 at 1, and never decreases.
+#[test]
+fn transition_weights_sum_to_one_and_ease() {
+    use common::transitions::{CURVES, ease, transition};
+    use fin_compositor::placement::weight;
+
+    let w = |curve, p, role| f64::from(weight(&transition("crossfade", curve, p, role)));
+    for curve in CURVES {
+        assert_eq!(w(curve, 0.0, "in"), 0.0, "{curve}: s(0)");
+        assert_eq!(w(curve, 0.5, "in"), 0.5, "{curve}: s(0.5)");
+        assert_eq!(w(curve, 1.0, "in"), 1.0, "{curve}: s(1)");
+        assert_eq!(w(curve, 0.0, "out"), 1.0, "{curve}: 1 − s(0)");
+        assert_eq!(w(curve, 1.0, "out"), 0.0, "{curve}: 1 − s(1)");
+        let mut last = 0.0;
+        for k in 0..=1000 {
+            let p = f64::from(k) / 1000.0;
+            let (o, i) = (w(curve, p, "out"), w(curve, p, "in"));
+            assert!((i - ease(curve, p)).abs() < 1e-6, "{curve} at {p}: {i}");
+            assert!((o + i - 1.0).abs() < 1e-6, "{curve} at {p}: {o} + {i}");
+            assert!(i >= last, "{curve} at {p}: monotone");
+            last = i;
+        }
+    }
+}
+
+/// Two opaque clips never dip: at `p = 0.5` under both curves the frame is the mean of A and B
+/// (the weights sum to 1), and at every `p` inside the window it is the lerp
+/// `(1 − s)·A + s·B`, encoded for `crossfade`, in linear light for `dissolve`. The window's
+/// start is A alone, bit-exact, its end within T1 of B alone.
+#[test]
+fn opaque_clips_never_dip() {
+    use common::transitions::{CURVES, END, KINDS, MID, SIZE, a_to_b, every_pixel, expected};
+    use common::transitions::{only, rasters};
+    use fin_compositor::compare::{passes, t1};
+
+    let render = |p: &fin_core::eval::FramePlan| {
+        let r = reference::render(p, &mut rasters(), SIZE);
+        assert!(r.skipped.is_empty(), "{:?}", r.skipped);
+        r.rgba8
+    };
+    let (a, b) = (render(&only("a")), render(&only("b")));
+    for kind in KINDS {
+        let half = expected(kind, "linear", 0.5);
+        for curve in CURVES {
+            let case = format!("{kind} {curve}");
+            assert_eq!(render(&a_to_b(kind, curve, 0.0)), a, "{case}: A at 0");
+            let m = t1(&render(&a_to_b(kind, curve, END)), &b);
+            assert!(passes(&m), "{case}: B at the end: {m:?}");
+            if let Err(got) = every_pixel(&render(&a_to_b(kind, curve, 0.5)), half, 1) {
+                panic!("{case} at 0.5: {got:?}, want the mean {half:?} (no dip)");
+            }
+            for p in MID {
+                let want = expected(kind, curve, p);
+                if let Err(got) = every_pixel(&render(&a_to_b(kind, curve, p)), want, 1) {
+                    panic!("{case} at {p}: {got:?}, want {want:?}");
+                }
+            }
+        }
+    }
+}
+
+/// Every stack (partly transparent and small sides over a non-black backdrop, a layer between
+/// the two sides, the incoming side below the outgoing one, a lone side) is
+/// `(1 − s)·A′ + s·B′`, `A′` the frame without the incoming side and `B′` the frame without the
+/// outgoing one; at progress 0 and 1 it is `A′` and `B′` bit-exact.
+#[test]
+fn transitions_mix_both_sides_over_one_backdrop() {
+    use common::transitions::{SIZE, first_off, mix, pro_cases, rasters};
+
+    let render = |p: &fin_core::eval::FramePlan| {
+        let r = reference::render(p, &mut rasters(), SIZE);
+        assert!(r.skipped.is_empty(), "{:?}", r.skipped);
+        r.rgba8
+    };
+    for c in pro_cases(&[0.0, 0.25, 0.5, 0.75, 1.0]) {
+        let (got, a, b) = (render(&c.plan), render(&c.a), render(&c.b));
+        match c.p {
+            0.0 => assert_eq!(got, a, "{}: A′ at 0", c.name),
+            1.0 => assert_eq!(got, b, "{}: B′ at 1", c.name),
+            _ => {
+                let want = mix(c.kind, &a, &b, c.w());
+                let tol = if c.kind == "dissolve" { 2 } else { 1 };
+                if let Some(off) = first_off(&got, &want, tol) {
+                    panic!(
+                        "{}: texel {} is {:?}, want {:?}",
+                        c.name, off.0, off.1, off.2
+                    );
+                }
+            }
+        }
     }
 }

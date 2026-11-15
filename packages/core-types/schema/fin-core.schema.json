@@ -21230,7 +21230,7 @@
       "type": "object"
     },
     "TransitionKind": {
-      "description": "How a transition mixes its two items (sub-project 6 spec §4.3): both mix by\n`curve(progress)`; they differ in the space they mix in.",
+      "description": "How a transition mixes its two items (sub-project 6 spec §4.3): video mixes by an ease of\n`progress` (`linear`: `p`, `equalPower`: `3p² − 2p³`), audio by `curve(progress)`; the two\nkinds differ in the space they mix in.",
       "oneOf": [
         {
           "const": "crossfade",
@@ -21293,7 +21293,7 @@
       "type": "object"
     },
     "TransitionState": {
-      "description": "A layer inside a transition window `[cut − d/2, cut + d/2)`: `progress` runs 0 → 1 over it.\n\n**Looks** (sub-project 6 spec §4.3, §5.1): the outgoing layer is drawn as it is; the incoming\none is drawn over it and mixed with what is below by `curve(progress)` (`linear`: the\nprogress; `equalPower`: its square root). `crossfade` mixes display-encoded values,\n`dissolve` linear light.",
+      "description": "A layer inside a transition window `[cut − d/2, cut + d/2)`: `progress` runs 0 → 1 over it.\n\n**Looks** (sub-project 6 spec §4.3, §5.1): a dissolve as professional editors draw it. Both\nsides are composited over the same backdrop (the frame below the lower of the two), each as\nit would be with no transition, and the two composites are mixed by `1 − s` (outgoing) and\n`s` (incoming), which always sum to 1, so opaque clips never dip. `s` is the curve's ease of\n`progress`: `linear` is `p`; `equalPower` is, for video, the smoothstep ease `3p² − 2p³`\n(true equal power, `√p`, is audio's only). `crossfade` mixes display-encoded values,\n`dissolve` linear light.",
       "properties": {
         "curve": {
           "$ref": "#/$defs/Curve"

@@ -120,29 +120,26 @@ fn plan(size: Size, layers: Vec<Value>) -> FramePlan {
 }
 
 /// Every plan the warm renders: each layout alone (ingest, mip, the fused normal layer,
-/// output); each blend mode over a base; each fused mode under a dissolve (the layer pass to a
-/// scratch target and `blend.wgsl` for it).
+/// output); each blend mode over a base (the shader modes: the layer pass to a scratch target
+/// and `blend.wgsl` for them); a transition between two clips (its closing mix, `fs_mix`).
 fn plans(size: Size) -> Vec<FramePlan> {
     let plan = |layers| plan(size, layers);
     let mut out: Vec<FramePlan> = FORMATS
         .iter()
         .map(|(asset, _)| plan(vec![layer(1, asset, json!("normal"), 1.0, None)]))
         .collect();
-    let dissolve =
-        json!({ "id": "t1", "kind": "dissolve", "curve": "linear", "progress": 0.5, "role": "in" });
+    let base = layer(1, "i420", json!("normal"), 1.0, None);
     for mode in blend::MODES {
-        let base = layer(1, "i420", json!("normal"), 1.0, None);
         out.push(plan(vec![
             base.clone(),
             layer(2, "i420", json!(mode), 0.5, None),
         ]));
-        if blend::fused(mode).is_some() {
-            out.push(plan(vec![
-                base,
-                layer(2, "i420", json!(mode), 1.0, Some(dissolve.clone())),
-            ]));
-        }
     }
+    let side = |role: &str| json!({ "id": "t1", "kind": "dissolve", "curve": "linear", "progress": 0.5, "role": role });
+    out.push(plan(vec![
+        layer(1, "i420", json!("normal"), 1.0, Some(side("out"))),
+        layer(2, "nv12", json!("normal"), 1.0, Some(side("in"))),
+    ]));
     out
 }
 

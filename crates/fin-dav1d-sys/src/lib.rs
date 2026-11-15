@@ -35,7 +35,8 @@ pub struct FinDav1dPicture {
     pub raw: *mut c_void,
 }
 
-/// What `av1C` needs from a sequence header OBU.
+/// What `av1C` needs from a sequence header OBU, and its `color_config` (H.273 code points;
+/// 2, "unspecified", when the header has no colour description).
 #[repr(C)]
 #[derive(Debug, Default, Clone, Copy)]
 pub struct FinDav1dSequence {
@@ -47,6 +48,10 @@ pub struct FinDav1dSequence {
     pub hbd: u8,
     pub layout: u8,
     pub chroma_position: u8,
+    pub primaries: u8,
+    pub transfer: u8,
+    pub matrix: u8,
+    pub full_range: u8,
 }
 
 /// The shim's "call the other one first" result (dav1d's `-EAGAIN`, which differs by OS).

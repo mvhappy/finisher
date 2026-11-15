@@ -244,7 +244,7 @@ fn pipelines_are_created_once_per_stage_and_mode() {
     let stages = c.pipeline_stages();
     assert_eq!(created, stages.len(), "no stage was built twice");
     // Ingest, mip, output, the layer pass fused with normal/screen/add or to a scratch
-    // target, and blend.wgsl for the seven modes (dissolves of normal included).
+    // target, blend.wgsl for the seven modes, and a transition's closing mix.
     assert!(created <= 14, "{stages:?}");
     for s in [
         Stage::Ingest,
@@ -287,6 +287,70 @@ fn the_texture_pool_does_not_grow_over_100_frames() {
             c.pool_stats(),
             stats,
             "{name}: the pool kept its first frame's set"
+        );
+    }
+}
+
+/// A transition's upper pair goes back to the pool when it closes (6D Task 12 review O1): k
+/// transitions in one frame (one per track, opened and closed one after another) hold one
+/// extra pair of full-frame targets, not k.
+#[test]
+fn transitions_in_one_frame_share_one_upper_pair() {
+    use common::pictures::{Rasters, gradient, image_layer, opaque_ramp, plan};
+    use common::transitions::transition_id;
+    use fin_core::BlendMode;
+
+    let Some(gpu) = gpu() else { return };
+    let (w, h) = (64, 48);
+    let rasters = || {
+        let mut r = Rasters(Default::default());
+        r.0.insert("ramp".into(), opaque_ramp(w, h));
+        for i in 0..6 {
+            r.0.insert(format!("g{i}"), gradient(40 + i * 3, 30 + i, i + 1));
+        }
+        r
+    };
+    let layers = |k: u32, with: bool| {
+        let mut out = vec![image_layer(
+            "base",
+            "ramp",
+            BlendMode::Normal,
+            1.0,
+            1.0,
+            [0.0, 0.0],
+        )];
+        for i in 0..k {
+            for (j, role) in ["out", "in"].into_iter().enumerate() {
+                let n = 2 * i + j as u32;
+                let mut l = image_layer(
+                    &format!("c{n}"),
+                    &format!("g{n}"),
+                    BlendMode::Normal,
+                    0.9,
+                    1.1,
+                    [f64::from(n), -f64::from(n)],
+                );
+                l.transition =
+                    with.then(|| transition_id(&format!("t{i}"), "dissolve", "linear", 0.4, role));
+                out.push(l);
+            }
+        }
+        out
+    };
+    let stats = |k, with| {
+        let mut c = Compositor::new(&gpu);
+        let p = plan(w, h, layers(k, with));
+        c.render(&gpu, &p, &mut rasters(), fin_media::Size::new(w, h))
+            .unwrap();
+        c.pool_stats()
+    };
+    let pair = 2 * u64::from(w * h) * 8;
+    for k in 1..=3 {
+        let (t, plain) = (stats(k, true), stats(k, false));
+        assert_eq!(
+            (t.textures - plain.textures, t.bytes - plain.bytes),
+            (2, pair),
+            "{k} transitions: one upper pair ({t:?} against {plain:?})"
         );
     }
 }
@@ -647,8 +711,11 @@ fn warm_reaches_every_pipeline() {
         Stage::Scale,
         Stage::Luma,
         Stage::Chroma,
+        Stage::Mix,
     ];
-    want.extend((0..7).map(Stage::Blend));
+    // The shader modes (multiply, overlay, darken, lighten); the fused ones never reach
+    // blend.wgsl outside `set_shader_blends`.
+    want.extend([1, 3, 5, 6].map(Stage::Blend));
     let stages = c.pipeline_stages();
     for s in &want {
         assert!(stages.contains(s), "{s:?} in {stages:?}");
@@ -660,5 +727,117 @@ fn warm_reaches_every_pipeline() {
         c.pipelines_created(),
         want.len(),
         "a second warm builds nothing"
+    );
+}
+
+/// 6D owner decision 2026-11-15 on the GPU: two opaque clips never dip (the mean at 0.5 under
+/// both curves, the lerp inside the window, A alone at 0 and B alone at the end), and every
+/// pro-dissolve stack is within T1 of the reference and of `(1 − s)·A′ + s·B′`. Against the
+/// GPU's own renders and the reference the check is strict T1, on gradient rasters for the
+/// reference. Against the 8-bit oracles (`expected`, `mix`, built from flat 8-bit renders of
+/// the sides) one LSB off everywhere is below T1's PSNR floor and unavoidable, so within 1 of
+/// the want on every channel of every pixel counts as within T1 there.
+#[test]
+fn transitions_mix_both_sides_over_one_backdrop_gpu() {
+    use common::transitions::{CURVES, END, KINDS, MID, SIZE, a_to_b, expected, mix, only};
+    use common::transitions::{gradient_rasters, pro_cases, rasters};
+
+    let Some(gpu) = gpu() else { return };
+    let mut c = Compositor::new(&gpu);
+    let mut render = |p: &fin_core::eval::FramePlan, gradients: bool| {
+        let mut r = if gradients {
+            gradient_rasters()
+        } else {
+            rasters()
+        };
+        c.render(&gpu, p, &mut r, SIZE).unwrap().rgba8
+    };
+    let mut failed = Vec::new();
+    let mut check = |what: String, got: &[u8], want: &[u8], oracle8: bool| {
+        let m = t1(want, got);
+        if !passes(&m) && !(oracle8 && m.max_abs <= 1) {
+            failed.push((what, m));
+        }
+    };
+    let (a, b) = (render(&only("a"), false), render(&only("b"), false));
+    let n = (SIZE.width * SIZE.height) as usize;
+    for kind in KINDS {
+        for curve in CURVES {
+            let case = format!("{kind} {curve}");
+            let at = |p| a_to_b(kind, curve, p);
+            check(format!("{case} at 0"), &render(&at(0.0), false), &a, false);
+            check(
+                format!("{case} at the end"),
+                &render(&at(END), false),
+                &b,
+                false,
+            );
+            let mean = expected(kind, "linear", 0.5).repeat(n);
+            let half = render(&at(0.5), false);
+            check(format!("{case} at 0.5: no dip"), &half, &mean, true);
+            for p in MID {
+                let want = expected(kind, curve, p).repeat(n);
+                check(
+                    format!("{case} at {p}"),
+                    &render(&at(p), false),
+                    &want,
+                    true,
+                );
+            }
+        }
+    }
+    for p in pro_cases(&[0.0, 0.25, 0.5, 0.75, 1.0]) {
+        let oracle = reference::render(&p.plan, &mut gradient_rasters(), SIZE).rgba8;
+        let got = render(&p.plan, true);
+        check(format!("{} (reference)", p.name), &got, &oracle, false);
+        let got = render(&p.plan, false);
+        let (sa, sb) = (render(&p.a, false), render(&p.b, false));
+        let want = mix(p.kind, &sa, &sb, p.w());
+        check(format!("{} (mix)", p.name), &got, &want, true);
+    }
+    assert!(
+        failed.is_empty(),
+        "outside T1 on {:?}: {failed:?}",
+        gpu.info()
+    );
+}
+
+/// The pro rule on the GPU within strict T1 of the reference on the stacks `pro_cases` leaves
+/// out (6D Task 12 review O3): two tracks' transitions open in one frame, sides blending with
+/// `multiply`, `screen`, `overlay`, `add` and `lighten`, and both sides adjustment layers, from
+/// an opaque and a transparent start, under both kinds and both curves.
+#[test]
+fn transition_blend_stacks_within_t1_gpu() {
+    use common::transitions::{CURVES, KINDS, STACK_SIZE, blend_stacks, stack_rasters};
+    use fin_compositor::Start;
+
+    let Some(gpu) = gpu() else { return };
+    let mut c = Compositor::new(&gpu);
+    let mut failed = Vec::new();
+    for kind in KINDS {
+        for curve in CURVES {
+            for p in [0.0, 0.1, 0.3, 0.5, 0.8, 1.0] {
+                for (name, plan) in blend_stacks(kind, curve, p) {
+                    for start in [Start::OpaqueBlack, Start::Transparent] {
+                        let want =
+                            reference::render_with(&plan, &mut stack_rasters(), STACK_SIZE, start);
+                        assert!(want.skipped.is_empty(), "{name}: {:?}", want.skipped);
+                        let got = c
+                            .render_with(&gpu, &plan, &mut stack_rasters(), STACK_SIZE, start)
+                            .unwrap();
+                        assert_eq!(got.skipped, want.skipped, "{name}");
+                        let m = t1(&want.rgba8, &got.rgba8);
+                        if !passes(&m) {
+                            failed.push(format!("{name} {kind} {curve} at {p} {start:?}: {m:?}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        failed.is_empty(),
+        "outside T1 on {:?}: {failed:#?}",
+        gpu.info()
     );
 }

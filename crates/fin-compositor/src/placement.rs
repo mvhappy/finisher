@@ -1,9 +1,12 @@
 //! Where one clip layer lands in the output (spec §5.1), shared by both compositors so they take
 //! the same samples: the cropped quad, the inverse matrix, the explicit sampling level, the
-//! pixels it may touch and the transition weight. All `f64` (`f32` for the weight), computed
-//! once per layer in Rust; the GPU path only converts them to `f32` uniforms.
+//! pixels it may touch and the transition weight ([`weight`], [`ease`]). All `f64` (`f32` for
+//! the weight), computed once per layer in Rust; the GPU path only converts them to `f32`
+//! uniforms.
 
-use fin_core::eval::Layer;
+#[cfg(test)]
+use fin_core::TransitionKind;
+use fin_core::eval::{Layer, Role, TransitionState};
 use fin_core::{Curve, Resolution};
 use fin_media::{Rotation, Size};
 
@@ -123,11 +126,74 @@ impl Placement {
     }
 }
 
-/// A transition's incoming layer weight `curve(progress)`: linear, or equal power (`sqrt`).
-pub fn weight(curve: Curve, progress: f64) -> f32 {
-    let p = progress.clamp(0.0, 1.0);
-    (match curve {
+/// The video ease of a transition at progress `p` (owner decision 2026-11-15): `linear` is
+/// `p`; `equalPower` is smoothstep `3p² − 2p³` (true equal power, `√p`, is audio's only: on
+/// pixels it brightens the middle of the window). `p` is clamped to 0…1; `s(0) = 0`,
+/// `s(½) = ½` and `s(1) = 1` exactly, and `s` never decreases.
+pub fn ease(curve: Curve, p: f64) -> f64 {
+    let p = p.clamp(0.0, 1.0);
+    match curve {
         Curve::Linear => p,
-        Curve::EqualPower => p.sqrt(),
+        Curve::EqualPower => p * p * (3.0 - 2.0 * p),
+    }
+}
+
+/// A side's weight in its transition (spec §5.1 step 8; 6D Decisions 4 and 10, owner decision
+/// 2026-11-15): the incoming side `s(p)` ([`ease`]), the outgoing side `1 − s(p)`, so the two
+/// always sum to 1. The frame is `(1 − s)·A′ + s·B′` with both sides composited over the same
+/// backdrop ([`crate::transition`]).
+pub fn weight(t: &TransitionState) -> f32 {
+    let s = ease(t.curve, t.progress);
+    (match t.role {
+        Role::In => s,
+        Role::Out => 1.0 - s,
     }) as f32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(curve: Curve, progress: f64, role: Role) -> TransitionState {
+        TransitionState {
+            id: "tr1".into(),
+            kind: TransitionKind::Crossfade,
+            curve,
+            progress,
+            role,
+        }
+    }
+
+    /// The two sides sum to 1 under both curves; the ease is smoothstep, exact at 0, ½ and 1,
+    /// monotone; out-of-range progress is clamped.
+    #[test]
+    fn sides_sum_to_one_and_the_ease_is_smoothstep() {
+        let mut last = 0.0;
+        for k in 0..=200 {
+            let p = f64::from(k) / 200.0;
+            for c in [Curve::Linear, Curve::EqualPower] {
+                let (o, i) = (
+                    weight(&state(c, p, Role::Out)),
+                    weight(&state(c, p, Role::In)),
+                );
+                assert!(
+                    (f64::from(o) + f64::from(i) - 1.0).abs() < 1e-6,
+                    "{c:?} at {p}"
+                );
+            }
+            let s = ease(Curve::EqualPower, p);
+            assert!((s - (3.0 * p * p - 2.0 * p * p * p)).abs() < 1e-12);
+            assert!(s >= last, "monotone at {p}");
+            last = s;
+        }
+        for c in [Curve::Linear, Curve::EqualPower] {
+            assert_eq!(ease(c, 0.0), 0.0);
+            assert_eq!(ease(c, 0.5), 0.5);
+            assert_eq!(ease(c, 1.0), 1.0);
+            assert_eq!(ease(c, -1.0), 0.0);
+            assert_eq!(ease(c, 2.0), 1.0);
+        }
+        assert_eq!(weight(&state(Curve::Linear, 0.25, Role::Out)), 0.75);
+        assert_eq!(weight(&state(Curve::EqualPower, 0.25, Role::In)), 0.15625);
+    }
 }

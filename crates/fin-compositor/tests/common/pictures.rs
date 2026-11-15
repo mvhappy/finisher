@@ -265,8 +265,9 @@ pub fn picture_cases() -> Vec<PictureCase> {
             start: Start::Transparent,
         });
     }
-    // A transition over a non-opaque backdrop: the incoming layer at progress 0.4 over the
-    // half-transparent outgoing one, in a transparent start (a group's crossfade or dissolve).
+    // A transition over a non-opaque backdrop: the half-transparent outgoing layer and the
+    // partly transparent incoming one, each over the same transparent start (a group's), mixed
+    // at progress 0.4 by the crossfade or the dissolve.
     for kind in ["dissolve", "crossfade"] {
         let transition = |role: &str| {
             serde_json::from_value(json!({

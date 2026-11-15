@@ -47,6 +47,19 @@ fn header_len(body: &[u8], video: bool) -> usize {
     }
 }
 
+/// ProRes has no configuration record: its sample entry type names the family, which fixes the
+/// depth and chroma (Apple ProRes white paper: the 422 family is 10-bit 4:2:2, 4444 and
+/// 4444 XQ are up to 12-bit 4:4:4). Other entries are left as they are.
+pub(crate) fn prores_info(e: &mut Entry) {
+    let (depth, chroma) = match &e.fourcc {
+        b"apco" | b"apcs" | b"apcn" | b"apch" => (10, Chroma::Yuv422),
+        b"ap4h" | b"ap4x" => (12, Chroma::Yuv444),
+        _ => return,
+    };
+    e.bit_depth = depth;
+    e.chroma = chroma;
+}
+
 pub(crate) fn config_info(e: &mut Entry, kind: &[u8; 4], b: &[u8]) {
     match kind {
         b"av1C" if b.len() >= 4 => {
@@ -198,5 +211,6 @@ pub(crate) fn entry<R: Read + Seek>(
         }
         config_info(&mut e, &c.kind, &b);
     }
+    prores_info(&mut e);
     Ok(e)
 }

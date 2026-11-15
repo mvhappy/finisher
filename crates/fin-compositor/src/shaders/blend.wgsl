@@ -1,21 +1,24 @@
-// Shader blends (spec §5.1 step 6, step 8; 6D Decision 4, `accum.rs`): `multiply`, `overlay`,
-// `darken`, `lighten`, and any mode under a dissolve, read the accumulation and the layer's
+// Shader blends (spec §5.1 step 6; 6D Decision 4, `accum.rs`): `multiply`, `overlay`, `darken`
+// and `lighten` (every mode under `set_shader_blends`) read the accumulation and the layer's
 // scratch target (both premultiplied RGBA) and write the other ping-pong target. Over an opaque
 // backdrop: cb·(1 − a) + a·B(cb, cs), `add` as cb + a·cs, alpha 1; otherwise the W3C general
 // formula a·(1 − ab)·cs + a·ab·B(Cb, cs) + (1 − a)·cb (`add`: a·cs + cb), alpha a + ab·(1 − a).
-// A dissolve then mixes with the backdrop in linear light on straight colour, premultiplied by
-// the mixed alpha. `fs_output` converts the accumulation for the 8-bit output target.
+// `fs_mix` closes a transition (spec §5.1 step 8, `transition.rs`): the lower side's composite
+// (`acc`) and the upper side's (`layer`), both over the same backdrop, mixed by the upper
+// side's weight, display-encoded under a crossfade and in linear light (straight colour,
+// premultiplied by the mixed alpha) under a dissolve. `fs_output` converts the accumulation
+// for the 8-bit output target.
 
 // The blend mode, per pipeline: 0 normal, 1 multiply, 2 screen, 3 overlay, 4 add, 5 darken,
 // 6 lighten.
 override MODE: u32 = 0u;
 
-struct Blend {
-    // The dissolve weight, and 1 under a dissolve.
+struct Mix {
+    // The upper side's weight, and 1 under a dissolve.
     params: vec4f,
 }
 
-@group(0) @binding(0) var<uniform> u: Blend;
+@group(0) @binding(0) var<uniform> u: Mix;
 @group(0) @binding(1) var acc: texture_2d<f32>;
 @group(0) @binding(2) var layer: texture_2d<f32>;
 
@@ -90,15 +93,23 @@ fn fs_blend(@builtin(position) pos: vec4f) -> @location(0) vec4f {
         }
         out = vec4f(rgb, a + ab * (1.0 - a));
     }
-    if u.params.y > 0.5 {
-        let w = u.params.x;
-        let am = dst.a + w * (out.a - dst.a);
-        let d = straight(dst);
-        let o = straight(out);
-        let c = vec3f(mix_linear(d.r, o.r, w), mix_linear(d.g, o.g, w), mix_linear(d.b, o.b, w));
-        out = vec4f(c * am, am);
-    }
     return out;
+}
+
+@fragment
+fn fs_mix(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+    let ip = vec2i(floor(pos.xy));
+    let lo = textureLoad(acc, ip, 0);
+    let up = textureLoad(layer, ip, 0);
+    let w = u.params.x;
+    if u.params.y > 0.5 {
+        let am = lo.a + w * (up.a - lo.a);
+        let d = straight(lo);
+        let o = straight(up);
+        let c = vec3f(mix_linear(d.r, o.r, w), mix_linear(d.g, o.g, w), mix_linear(d.b, o.b, w));
+        return vec4f(c * am, am);
+    }
+    return lo + w * (up - lo);
 }
 
 @fragment

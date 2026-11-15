@@ -298,6 +298,38 @@ fn nested_cycle_is_refused() {
     assert_eq!(frame(&p, "9")[0].item, "c1");
 }
 
+/// An adjustment layer is mixed by opacity alone, never blended (6D Decision 10): eval resets
+/// its `blend` to normal, as it resets its transform and crop, so a model `blend` on it cannot
+/// silently render as something it is not.
+#[test]
+fn adjustment_layer_blend_reset() {
+    let mut adj = Item::new("adj1", secs(0), secs(10), ItemBody::Adjustment {});
+    adj.common.blend = BlendMode::Multiply;
+    let mut img = Item::new(
+        "img1",
+        secs(0),
+        secs(10),
+        ItemBody::Image { asset: "a2".into() },
+    );
+    img.common.blend = BlendMode::Multiply;
+    let p = project_with(vec![timeline(
+        "tl1",
+        vec![
+            track("t1", TrackKind::Video, vec![img]),
+            track("t2", TrackKind::Video, vec![adj]),
+        ],
+    )]);
+    let layers = frame(&p, "1");
+    let blends: Vec<(ItemKind, BlendMode)> = layers.iter().map(|l| (l.kind, l.blend)).collect();
+    assert_eq!(
+        blends,
+        [
+            (ItemKind::Image, BlendMode::Multiply),
+            (ItemKind::Adjustment, BlendMode::Normal)
+        ]
+    );
+}
+
 #[test]
 fn adjustment_layer_has_effects_only() {
     let mut adj = Item::new("adj1", secs(0), secs(10), ItemBody::Adjustment {});

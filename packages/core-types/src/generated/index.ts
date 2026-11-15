@@ -618,8 +618,9 @@ export type DeleteMode = "ripple" | "lift";
  */
 export type Curve = "linear" | "equalPower";
 /**
- * How a transition mixes its two items (sub-project 6 spec §4.3): both mix by
- * `curve(progress)`; they differ in the space they mix in.
+ * How a transition mixes its two items (sub-project 6 spec §4.3): video mixes by an ease of
+ * `progress` (`linear`: `p`, `equalPower`: `3p² − 2p³`), audio by `curve(progress)`; the two
+ * kinds differ in the space they mix in.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "TransitionKind".
@@ -7144,9 +7145,12 @@ export interface PlanTransform {
 /**
  * A layer inside a transition window `[cut − d/2, cut + d/2)`: `progress` runs 0 → 1 over it.
  *
- * **Looks** (sub-project 6 spec §4.3, §5.1): the outgoing layer is drawn as it is; the incoming
- * one is drawn over it and mixed with what is below by `curve(progress)` (`linear`: the
- * progress; `equalPower`: its square root). `crossfade` mixes display-encoded values,
+ * **Looks** (sub-project 6 spec §4.3, §5.1): a dissolve as professional editors draw it. Both
+ * sides are composited over the same backdrop (the frame below the lower of the two), each as
+ * it would be with no transition, and the two composites are mixed by `1 − s` (outgoing) and
+ * `s` (incoming), which always sum to 1, so opaque clips never dip. `s` is the curve's ease of
+ * `progress`: `linear` is `p`; `equalPower` is, for video, the smoothstep ease `3p² − 2p³`
+ * (true equal power, `√p`, is audio's only). `crossfade` mixes display-encoded values,
  * `dissolve` linear light.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema

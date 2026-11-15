@@ -45,7 +45,7 @@ use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use fin_core::eval::{EffectPlan, Layer, PlanValue};
+use fin_core::eval::{EffectPlan, ItemKind, Layer, PlanValue};
 use fin_media::Size;
 
 pub use lut::Lut3d;
@@ -160,9 +160,12 @@ impl Resources {
                 v.insert(got);
             }
         }
+        // Task 16: an adjustment layer's matte weights its mix; until then it is unused, so it
+        // is not fetched (decoded).
         let matte = l
             .mask
             .as_ref()
+            .filter(|_| l.kind != ItemKind::Adjustment)
             .map(|m| src.matte(l, m).and_then(matte_checked));
         Resources { luts, matte }
     }
@@ -292,6 +295,36 @@ impl StageChain {
         context: StageContext,
         res: &Resources,
     ) -> (StageChain, Vec<ChainIssue>) {
+        let (mut chain, mut issues) = StageChain::effects(l, context, res);
+        if let Some(m) = &l.mask {
+            let at = StageContext {
+                input_level: if chain.is_empty() {
+                    context.input_level
+                } else {
+                    chain.level_delta()
+                },
+                ..context
+            };
+            match matte::build(l, m, &at, res) {
+                Ok(s) => chain.stages.push(s),
+                Err(issue) => issues.push(ChainIssue {
+                    part: Part::Mask {
+                        matte: m.matte.clone(),
+                    },
+                    issue,
+                }),
+            }
+        }
+        (chain, issues)
+    }
+
+    /// The chain of `l`'s effects alone (no mask stage: an adjustment layer's mask weights its
+    /// mix in frame space instead, 6D Decision 10), and the effects it left out.
+    pub fn effects(
+        l: &Layer,
+        context: StageContext,
+        res: &Resources,
+    ) -> (StageChain, Vec<ChainIssue>) {
         let mut stages = Vec::new();
         let mut issues = Vec::new();
         let mut at = context;
@@ -309,17 +342,6 @@ impl StageChain {
                     part: Part::Effect {
                         id: e.id.clone(),
                         kind: e.kind.clone(),
-                    },
-                    issue,
-                }),
-            }
-        }
-        if let Some(m) = &l.mask {
-            match matte::build(l, m, &at, res) {
-                Ok(s) => stages.push(s),
-                Err(issue) => issues.push(ChainIssue {
-                    part: Part::Mask {
-                        matte: m.matte.clone(),
                     },
                     issue,
                 }),

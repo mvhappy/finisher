@@ -3,10 +3,10 @@
 //! src + dst·(1 − αs), `screen` src + dst·(1 − src), `add` src + dst, which are the general
 //! formula's results over any backdrop alpha; alpha is αs + αb·(1 − αs) for all three (`add`
 //! included: a group's alpha never exceeds 1), so the opaque frame stays opaque. `multiply`,
-//! `overlay`, `darken` and `lighten`, and every mode under a dissolve (which needs the backdrop
-//! in linear light), go through `blend.wgsl` and a ping-pong target. A crossfade folds its
-//! weight into the layer's alpha: the composite is linear in αs, so `dst + w·(blended − dst)`
-//! is the blend at alpha `w·a`.
+//! `overlay`, `darken` and `lighten` go through `blend.wgsl` and a ping-pong target. A
+//! transition weights no layer here: each side blends at its own opacity onto its own copy of
+//! the backdrop, and the two composites are mixed when the transition closes (`fs_mix`,
+//! [`crate::transition`]), so a side's mode is the same pass with or without a transition.
 
 use fin_core::BlendMode;
 

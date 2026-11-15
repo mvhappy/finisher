@@ -154,6 +154,7 @@ test("the tone mapping and soft clip are render modules, and must stay where the
       "crates/fin-media/src/colour/mod.rs": "pub mod softclip;\npub mod tonemap;\n",
       "crates/fin-media/src/colour/tonemap.rs": "fn pq(x: f32) -> f32 { x.powf(78.84) + libm::powf(x, 0.1593) }\n",
       "crates/fin-media/src/colour/softclip.rs": "fn s(t: f32) -> f32 { libm::sqrtf(1.0 + t * t) + f32::exp(t) }\n",
+      "crates/fin-media/src/raster.rs": "fn r(x: f32) -> f32 { libm::sqrtf(x) }\n",
     }),
   );
   assert.equal(r.code, 1);
@@ -166,6 +167,7 @@ test("the tone mapping and soft clip are render modules, and must stay where the
       "crates/fin-media/src/colour/mod.rs": "pub mod softclip;\n",
       "crates/fin-media/src/colour/softclip.rs": "fn s(t: f32) -> f32 { libm::sqrtf(t) }\n",
       "crates/fin-media/src/hdr.rs": "fn pq(x: f32) -> f32 { x.powf(78.84) }\n",
+      "crates/fin-media/src/raster.rs": "fn r(x: f32) -> f32 { libm::sqrtf(x) }\n",
     }),
   );
   assert.equal(moved.code, 1);
@@ -220,6 +222,22 @@ test("captions_render_rules: a fin-captions file and the new compositor stage mo
   assert.equal(lines.length, 6, r.out);
   assert.match(r.out, /fin-captions\/src\/raster\.rs:1: calls \.sin\(\) \(render floats/);
   assert.match(r.out, /stages\/blur\.rs:1: calls \.exp\(\)/);
+});
+
+test("transition_render_rules: the compositor's transition schedule and mix and the placement ease and weight take libm::, not platform floats (6D Task 12)", () => {
+  const r = gate(
+    fixtureRoot({
+      "crates/fin-compositor/src/transition.rs": "fn m(x: f32) -> f32 { x.powf(2.0) + libm::powf(x, 2.0) }\n",
+      "crates/fin-compositor/src/placement.rs": "fn e(p: f64) -> f64 { p.sin() + libm::sin(p) }\n",
+      "crates/fin-compositor/src/transition/gpu.rs": "fn g(x: f32) -> f32 { libm::sqrtf(x) }\n",
+    }),
+  );
+  assert.equal(r.code, 1);
+  const lines = r.out.trim().split("\n");
+  // The GPU half (`transition/gpu.rs`) is not hashed and stays outside the rules.
+  assert.equal(lines.length, 2, r.out);
+  assert.match(r.out, /src\/transition\.rs:1: calls \.powf\(\) \(render floats/);
+  assert.match(r.out, /src\/placement\.rs:1: calls \.sin\(\) \(render floats/);
 });
 
 test("caption_animate_render_rules: fin-core's caption animation curves take libm::, not platform floats; the rest of eval still refuses libm (6D Task 7)", () => {

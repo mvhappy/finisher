@@ -1,6 +1,8 @@
 //! The texture pool (spec §5.1): intermediates keyed by (size, format, usage, mip levels),
 //! handed out at most once per frame and recycled when the frame ends, so a steady sequence of
-//! frames allocates nothing after its first.
+//! frames allocates nothing after its first. A texture no later pass of the frame reads may go
+//! back early ([`Pool::release`]); the next `acquire` may hand it out again, and the passes
+//! keep their order in the frame's one encoder.
 
 use std::collections::HashMap;
 
@@ -60,6 +62,16 @@ impl Pool {
         };
         self.in_use.push((key, t.clone()));
         t
+    }
+
+    /// Returns `t` before the frame ends: no later pass of the frame may read it.
+    pub fn release(&mut self, t: &wgpu::Texture) {
+        if let Some(i) = self.in_use.iter().position(|(_, u)| u == t) {
+            let (k, t) = self.in_use.swap_remove(i);
+            self.free.entry(k).or_default().push(t);
+        } else {
+            debug_assert!(false, "released a texture the pool did not hand out");
+        }
     }
 
     /// Returns every texture handed out since the last call.

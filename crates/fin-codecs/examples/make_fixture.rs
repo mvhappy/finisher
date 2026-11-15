@@ -1,14 +1,21 @@
-//! Writes a frame-id pattern clip as AV1 in MP4:
+//! Writes a frame-id pattern clip in MP4:
 //! `cargo run -p fin-codecs --features testing --example make_fixture -- <out.mp4>
-//! [--frames N] [--size WxH] [--rate N[/D]] [--vfr] [--rotate 0|90|180|270] [--keyint N]
-//! [--crf N] [--preset N] [--seed N] [--edits FRAMES:FROM|-,…]`.
+//! [--codec av1|h264|hevc] [--main10] [--b-frames] [--frames N] [--size WxH] [--rate N[/D]]
+//! [--vfr] [--rotate 0|90|180|270] [--keyint N] [--crf N] [--preset N] [--seed N]
+//! [--edits FRAMES:FROM|-,…]`.
+//!
+//! `--codec` is AV1 (SVT-AV1, the default) or H.264/HEVC from the OS encoder (VideoToolbox on
+//! macOS, through `EncodePurpose::TestFixture`; elsewhere `CODEC_UNAVAILABLE` until the OS
+//! encoders of Task 7 and 6B-2). `--main10` makes HEVC Main 10; `--b-frames` lets H.264 and
+//! HEVC reorder frames.
 //!
 //! `--edits` writes that edit list in place of the computed one, in frame lengths: `5:-,10:5`
 //! is 5 frames of nothing, then 10 frames of the media from its frame 5.
 
 use fin_codecs::fixture::{ClipSpec, pattern_clip, timing};
 use fin_core::Rational;
-use fin_media::{Rotation, Size};
+use fin_media::jobs::Profile;
+use fin_media::{Rotation, Size, VideoCodec};
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -21,6 +28,16 @@ fn main() {
     };
     while let Some(a) = args.next() {
         match a.as_str() {
+            "--codec" => {
+                spec.codec = match args.next().as_deref() {
+                    Some("av1") => VideoCodec::Av1,
+                    Some("h264") => VideoCodec::H264,
+                    Some("hevc") => VideoCodec::Hevc,
+                    other => panic!("--codec takes av1, h264 or hevc, not {other:?}"),
+                }
+            }
+            "--main10" => spec.profile = Some(Profile::Main10),
+            "--b-frames" => spec.b_frames = true,
             "--frames" => spec.frames = num(args.next(), "--frames") as u32,
             "--size" => {
                 let v = args.next().expect("--size WxH");

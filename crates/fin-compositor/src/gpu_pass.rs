@@ -131,6 +131,8 @@ pub(crate) struct Frame<'a> {
     pub(crate) enc: wgpu::CommandEncoder,
     pub(crate) acc: [wgpu::Texture; 2],
     pub(crate) cur: usize,
+    /// The open transition's upper accumulation (a ping-pong pair and its current target).
+    pub(crate) upper: Option<([wgpu::Texture; 2], usize)>,
     pub(crate) acc_key: Key,
     pub(crate) resolution: Resolution,
     pub(crate) out: Size,

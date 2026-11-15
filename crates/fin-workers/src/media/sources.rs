@@ -290,14 +290,15 @@ impl SourceProvider for Sources<'_> {
         self.decodes.push((backend, micros_since(started)));
         let f = f.map_err(|e| decode_issue(&s.asset, e))?;
         self.first_decode.get_or_insert((video.codec, backend));
-        let colour = merge(video.colour, f.colour).resolve_defaults(f.size.height);
+        // An OS-tone-mapped frame keeps its BT.709 SDR tags and drops the HDR metadata.
+        let colour = super::scale::colour_of(f, &video);
         Ok(SourceFrame {
             format: f.format,
             size: f.size,
             planes: [&f.planes[0].data, &f.planes[1].data, &f.planes[2].data],
             strides: [f.planes[0].stride, f.planes[1].stride, f.planes[2].stride],
             colour,
-            hdr: video.hdr,
+            hdr: super::scale::hdr_of(f, &video),
             rotation: video.rotation,
             pixel_aspect: video.pixel_aspect,
             display: None,
