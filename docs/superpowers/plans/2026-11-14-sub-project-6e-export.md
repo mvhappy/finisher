@@ -276,6 +276,8 @@ media.render { projectId, timeline?, branch, from?, to?, template?, purpose?: "e
 
 - [ ] Tests → FAIL; implement; `rtk cargo test -p fin-core` and the wasm32 run → PASS. **Commit** `feat(core): the assets, fonts and captions a range reaches`.
 
+**As built (2026-11-15, `sp6e-t5`):** `references` also covers what the range **plays** (`eval_audio` over the range, mute and solo applied), so `refs.assets`/`refs.items` already include audio-only clips and Tasks 7a/7b need no second walk for the mix; a walk meeting more than `MAX_RANGE_VISITS` (1,000,000) items inside nested timelines is the existing 4C code `NESTED_TOO_LARGE {timelines, max}` (no new code); `references` does not check "past the end" (Decision 6): a range past the timeline's end answers empty refs, and Task 6's `RenderRange::of`/Task 7a refuse it `INVALID_RANGE`. `eval_range` runs on wasm32 in CI beside `eval_corpus`.
+
 ### Task 6: Render job types and the range arithmetic — tier: opus — B
 
 **Depends on:** Tasks 2, 5.
