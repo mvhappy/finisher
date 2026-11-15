@@ -46,7 +46,9 @@ pub struct FormatTemplate {
     pub container: Container,
     pub video: VideoSpec,
     pub audio: AudioSpec,
-    /// `null` (or absent): no gain, no limiter; the loudness is measured and reported.
+    /// `null`: no gain, no limiter; the loudness is measured and reported. The key must be
+    /// present ([`parse`] refuses a template without it), so a pack author cannot drop the
+    /// loudness contract by omission.
     #[serde(default)]
     pub loudness: Option<LoudnessTarget>,
     /// A caption safe-zone preset (`fin_core::captions::safe_zones`).
@@ -182,20 +184,71 @@ pub fn parse_bytes(bytes: &[u8]) -> Result<FormatTemplate, CoreError> {
     }
 }
 
+/// At most `MAX_ECHO` characters of untrusted text go into a message.
+const MAX_ECHO: usize = 64;
+
+/// `s` cut to [`MAX_ECHO`] characters (`…` when cut), for messages.
+fn short(s: &str) -> String {
+    let mut out: String = s.chars().take(MAX_ECHO).collect();
+    if s.chars().nth(MAX_ECHO).is_some() {
+        out.push('…');
+    }
+    out
+}
+
+fn shape(e: &serde_json::Error) -> CoreError {
+    let text = e.to_string();
+    let text: String = if text.chars().count() > 4 * MAX_ECHO {
+        text.chars().take(4 * MAX_ECHO).chain(['…']).collect()
+    } else {
+        text
+    };
+    CoreError::new(
+        "FORMAT_TEMPLATE_INVALID",
+        format!("not a format template: {text}"),
+    )
+    .with_details(json!({
+        "path": "",
+        "reason": "shape",
+        "line": e.line(),
+        "column": e.column(),
+    }))
+}
+
+/// The JSON pointer of the first array in `v`: no template field is an array, and serde's
+/// derived structs would otherwise take a positional array for an object (`[1920, 1080]` for
+/// `{width, height}`), a form the schema refuses and no pack may come to rely on.
+fn first_array(v: &Value, at: &str) -> Option<String> {
+    match v {
+        Value::Array(_) => Some(if at.is_empty() { "/".into() } else { at.into() }),
+        Value::Object(m) => m.iter().find_map(|(k, x)| {
+            let k = k.replace('~', "~0").replace('/', "~1");
+            first_array(x, &format!("{at}/{k}"))
+        }),
+        _ => None,
+    }
+}
+
 /// Parses and validates one template. Pure; the error names the field at fault.
 pub fn parse(json: &str) -> Result<FormatTemplate, CoreError> {
-    let t: FormatTemplate = serde_json::from_str(json).map_err(|e| {
-        CoreError::new(
-            "FORMAT_TEMPLATE_INVALID",
-            format!("not a format template: {e}"),
-        )
-        .with_details(json!({
-            "path": "",
-            "reason": "shape",
-            "line": e.line(),
-            "column": e.column(),
-        }))
-    })?;
+    // Shape first, as a plain JSON value (serde_json's nesting limit bounds the walk): objects
+    // only, and `loudness` written out.
+    let raw: Value = serde_json::from_str(json).map_err(|e| shape(&e))?;
+    if let Some(at) = first_array(&raw, "") {
+        return Err(invalid(
+            &at,
+            "shape",
+            "an array is not allowed here: write an object with named fields".into(),
+        ));
+    }
+    if raw.as_object().is_some_and(|o| !o.contains_key("loudness")) {
+        return Err(invalid(
+            "/loudness",
+            "loudness",
+            "required: an object, or null for no loudness processing".into(),
+        ));
+    }
+    let t: FormatTemplate = serde_json::from_str(json).map_err(|e| shape(&e))?;
     validate(&t).map_err(|e| {
         let mut e = e;
         if name_ok(&t.name)
@@ -227,9 +280,15 @@ fn unsupported_codec(path: &str, codec: Value, kind: &str) -> CoreError {
         "missing": [{ "codec": codec, "direction": "encode", "reason": "codec" }],
     }))
     .with_fix(match kind {
-        "video" => "name H.264, AV1 or HEVC (for example the first-party `av1-web`)",
+        "video" => "name H.264 or AV1 (for example the first-party `av1-web`); HEVC only with the codec plugin",
         _ => "name AAC-LC (`aac`) or Opus (`opus`)",
     })
+}
+
+/// The Unicode bidirectional controls (embeddings, overrides, isolates and the marks), which
+/// would let a pack's title display as something else in `fin render --list-templates`.
+fn bidi(c: char) -> bool {
+    matches!(c, '\u{200E}' | '\u{200F}' | '\u{061C}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
 fn name_ok(name: &str) -> bool {
@@ -259,7 +318,7 @@ fn validate(t: &FormatTemplate) -> Result<(), CoreError> {
     check(name_ok(&t.name), "/name", "name", || {
         format!(
             "{:?} is not a template name [a-z0-9][a-z0-9-]{{0,63}}",
-            t.name
+            short(&t.name)
         )
     })?;
     check(t.version >= 1, "/version", "version", || {
@@ -267,10 +326,10 @@ fn validate(t: &FormatTemplate) -> Result<(), CoreError> {
     })?;
     let title_len = t.title.chars().count();
     check(
-        (1..=120).contains(&title_len) && !t.title.chars().any(char::is_control),
+        (1..=120).contains(&title_len) && !t.title.chars().any(|c| c.is_control() || bidi(c)),
         "/title",
         "title",
-        || "1–120 characters, no control characters".into(),
+        || "1–120 characters, no control or bidirectional-control characters".into(),
     )?;
     video(&t.video)?;
     audio(&t.audio)?;
@@ -282,7 +341,7 @@ fn validate(t: &FormatTemplate) -> Result<(), CoreError> {
             fin_core::captions::safe_zone(zone).is_some(),
             "/safeZone",
             "safeZone",
-            || format!("{zone:?} is not a safe-zone preset"),
+            || format!("{:?} is not a safe-zone preset", short(zone)),
         )?;
     }
     Ok(())
