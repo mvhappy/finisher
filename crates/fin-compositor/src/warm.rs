@@ -1,0 +1,170 @@
+//! `Compositor::warm` (sp6 §26.7 answer 8): a few tiny synthetic renders and scales that build
+//! and draw with every pipeline a look, a proxy or a thumbnail reaches with the default (fused)
+//! blends. `media.shaderCache` runs it with Mesa's single-file shader cache pointed at its job's
+//! `out/`, so the driver's compiled pipelines (and the draw-time variants a software rasteriser
+//! such as llvmpipe compiles) land in a Fossilize database `finisherd` shares, read-only, with
+//! confined workers. Nothing it draws is kept.
+
+use fin_core::eval::{FramePlan, Layer};
+use fin_core::{CoreError, Rational};
+use fin_media::{ColourTags, PixelFormat, Rotation, Size};
+use serde_json::{Value, json};
+
+use crate::blend;
+use crate::device::Gpu;
+use crate::gpu::Compositor;
+use crate::source::{LayerIssue, SourceFrame, SourceProvider};
+
+/// The synthetic pictures' sizes. A software rasteriser (llvmpipe) keys some of the code it
+/// compiles at draw time on the sizes of what it samples and draws into, so the warm draws at
+/// the sizes the product does: a small source, and a 1080p one (originals and `1080` proxies).
+const SRCS: [Size; 2] = [Size::new(320, 180), Size::new(1920, 1080)];
+/// The renders' outputs: a thumbnail-sized one (the mip levels are built and sampled), a
+/// preview's and a full-size look's.
+const OUTS: [Size; 3] = [Size::new(16, 9), Size::new(640, 360), Size::new(1920, 1080)];
+/// The scales' outputs (even, as NV12 wants): a thumbnail's and the `540` proxy's.
+const SCALED: [Size; 2] = [Size::new(256, 144), Size::new(960, 540)];
+
+/// The three 4:2:0 layouts the compositor ingests, by asset name.
+const FORMATS: [(&str, PixelFormat); 3] = [
+    ("i420", PixelFormat::I420),
+    ("nv12", PixelFormat::Nv12),
+    ("p010", PixelFormat::P010),
+];
+
+/// Flat mid-grey planes of one size in each layout.
+struct Pictures {
+    size: Size,
+    i420: [Vec<u8>; 3],
+    nv12: [Vec<u8>; 2],
+    p010: [Vec<u8>; 2],
+}
+
+impl Pictures {
+    fn new(size: Size) -> Pictures {
+        let (w, h) = (size.width as usize, size.height as usize);
+        let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+        // 10-bit codes in the high bits of little-endian words (P010).
+        let word = |code: u16| (code << 6).to_le_bytes();
+        Pictures {
+            size,
+            i420: [vec![126; w * h], vec![128; cw * ch], vec![128; cw * ch]],
+            nv12: [vec![126; w * h], vec![128; 2 * cw * ch]],
+            p010: [
+                word(502).repeat(w * h),
+                [word(512), word(512)].concat().repeat(cw * ch),
+            ],
+        }
+    }
+
+    fn picture(&self, format: PixelFormat) -> SourceFrame<'_> {
+        let w = self.size.width as usize;
+        let cw = w.div_ceil(2);
+        let (planes, strides): ([&[u8]; 3], [usize; 3]) = match format {
+            PixelFormat::Nv12 => ([&self.nv12[0], &self.nv12[1], &[]], [w, 2 * cw, 0]),
+            PixelFormat::P010 => ([&self.p010[0], &self.p010[1], &[]], [2 * w, 4 * cw, 0]),
+            _ => ([&self.i420[0], &self.i420[1], &self.i420[2]], [w, cw, cw]),
+        };
+        SourceFrame {
+            format,
+            size: self.size,
+            planes,
+            strides,
+            colour: ColourTags::BT709,
+            hdr: None,
+            rotation: Rotation::R0,
+            pixel_aspect: Rational::from_int(1),
+            display: None,
+        }
+    }
+}
+
+impl SourceProvider for Pictures {
+    fn frame(&mut self, layer: &Layer) -> Result<SourceFrame<'_>, LayerIssue> {
+        let asset = layer.source.as_ref().map(|s| s.asset.as_str());
+        let format = FORMATS
+            .iter()
+            .find(|(name, _)| Some(*name) == asset)
+            .map_or(PixelFormat::I420, |(_, f)| *f);
+        Ok(self.picture(format))
+    }
+}
+
+/// A full-frame clip layer of `asset`.
+fn layer(n: usize, asset: &str, blend: Value, opacity: f64, transition: Option<Value>) -> Value {
+    let mut l = json!({
+        "item": format!("c{n}"),
+        "kind": "clip",
+        "track": format!("V{n}"),
+        "local": "0",
+        "source": { "asset": asset, "time": "0" },
+        "transform": { "position": [0, 0], "scale": [1, 1], "rotation": 0, "anchor": [0.5, 0.5] },
+        "crop": { "left": 0, "right": 0, "top": 0, "bottom": 0 },
+        "opacity": opacity,
+        "blend": blend,
+    });
+    if let Some(t) = transition {
+        l["transition"] = t;
+    }
+    l
+}
+
+fn plan(size: Size, layers: Vec<Value>) -> FramePlan {
+    serde_json::from_value(json!({
+        "timeline": "warm",
+        "t": "0",
+        "resolution": { "width": size.width, "height": size.height },
+        "layers": layers,
+    }))
+    .expect("the warm plans are well formed")
+}
+
+/// Every plan the warm renders: each layout alone (ingest, mip, the fused normal layer,
+/// output); each blend mode over a base; each fused mode under a dissolve (the layer pass to a
+/// scratch target and `blend.wgsl` for it).
+fn plans(size: Size) -> Vec<FramePlan> {
+    let plan = |layers| plan(size, layers);
+    let mut out: Vec<FramePlan> = FORMATS
+        .iter()
+        .map(|(asset, _)| plan(vec![layer(1, asset, json!("normal"), 1.0, None)]))
+        .collect();
+    let dissolve =
+        json!({ "id": "t1", "kind": "dissolve", "curve": "linear", "progress": 0.5, "role": "in" });
+    for mode in blend::MODES {
+        let base = layer(1, "i420", json!("normal"), 1.0, None);
+        out.push(plan(vec![
+            base.clone(),
+            layer(2, "i420", json!(mode), 0.5, None),
+        ]));
+        if blend::fused(mode).is_some() {
+            out.push(plan(vec![
+                base,
+                layer(2, "i420", json!(mode), 1.0, Some(dissolve.clone())),
+            ]));
+        }
+    }
+    out
+}
+
+impl Compositor {
+    /// Renders and scales the synthetic set above; the number of pipelines built so far. The
+    /// GPU's errors as [`Compositor::render`] maps them.
+    pub fn warm(&mut self, gpu: &Gpu) -> Result<usize, CoreError> {
+        for size in SRCS {
+            let mut pictures = Pictures::new(size);
+            for p in plans(size) {
+                for out in OUTS {
+                    self.render(gpu, &p, &mut pictures, out)?;
+                }
+            }
+            for (_, format) in FORMATS {
+                let src = pictures.picture(format);
+                for out in SCALED {
+                    self.scale_nv12(gpu, &src, out)?;
+                    self.scale_rgba8(gpu, &src, out)?;
+                }
+            }
+        }
+        Ok(self.pipelines_created())
+    }
+}

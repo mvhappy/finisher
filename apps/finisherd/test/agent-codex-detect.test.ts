@@ -1,6 +1,6 @@
 // Codex's detection, its `agent.providers` line and the sign-in commands (plan 7E Task 6,
 // Decisions 1, 8, 11, 20, 21; Owner Q7(a)). Everything runs `fake-codex` (no real CLI, no sign-in).
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { AgentProvidersSuccess, type FinError, type ProviderInfo } from "@finisher/contracts";
@@ -17,10 +17,10 @@ import type { SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import { readAgentSettings } from "../src/agent/settings.ts";
 import { runConsole } from "../src/console/main.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
-import { debugBin } from "./support/debug-bin.ts";
+import { FAKE_CODEX, installFakeCodex } from "./support/fake-codex.ts";
 
 const WIN = process.platform === "win32";
-const FAKE = debugBin("fake-codex");
+const FAKE = FAKE_CODEX;
 /** CI (`FIN_REQUIRE_SERVER=1`): a missing fake fails instead of skipping. */
 const NO_FAKE = !existsSync(FAKE) && process.env.FIN_REQUIRE_SERVER !== "1";
 const PIN = pinnedCodexVersion();
@@ -65,12 +65,9 @@ function signIn(d: SessionSandboxDeps, account?: Record<string, unknown>): void 
 function installFake(name: string, o: { version?: string; script?: Record<string, unknown> } = {}): { bin: string; observed: string } {
   const dir = join(tmp, name);
   mkdirSync(dir, { recursive: true });
-  const bin = join(dir, WIN ? "codex.exe" : "codex");
-  copyFileSync(FAKE, bin);
-  chmodSync(bin, 0o755);
   const observed = join(dir, "observed.json");
   if (o.script !== undefined) writeFileSync(join(dir, "script.json"), JSON.stringify(o.script));
-  writeFileSync(join(dir, "fake-codex.json"), JSON.stringify({ observed, version: o.version ?? PIN, ...(o.script === undefined ? {} : { script: "script.json" }) }));
+  const bin = installFakeCodex(dir, tmp, { observed, version: o.version ?? PIN, ...(o.script === undefined ? {} : { script: "script.json" }) });
   return { bin, observed };
 }
 

@@ -44,6 +44,7 @@
 import { mkdir, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough, type Readable } from "node:stream";
 import type { FinError, Harness, Session } from "@finisher/contracts";
 import type { AgentInput } from "@finisher/core-types";
 import { sandboxAgentGrants, sandboxContainerSid, sandboxProjectContainer, sandboxToolchainBase } from "@finisher/fin-node";
@@ -235,6 +236,37 @@ export function openHostSandbox(purpose: "detect" | "probe", harness: Harness, d
   });
 }
 
+/**
+ * The child's output kept from its spawn on, until the caller reads it. Node drains a child's
+ * stdout and stderr that nobody listens to at its exit (`child_process` `flushStdio`), and a
+ * caller's first listener comes after its own async steps: a CLI that exits at once (Claude
+ * Code on an unknown `--resume`) could be gone by then, its lines with it (the lost transcript
+ * read as an exit, on a loaded server). Piped here, in the spawn's own turn, nothing is lost.
+ * While the child runs the pipe's backpressure holds it; once it has exited (its group is
+ * killed then, so what is left is bounded) the rest is taken in whole, so a child nobody reads
+ * still reaches its end and its pipe closes. Each side's early close tears the other down (by
+ * hand, not `pipeline`: its premature-close error would reach readers with no error listener).
+ */
+function keepOutput(child: SandboxedChild): SandboxedChild {
+  const keep = (from: Readable) => {
+    const to = new PassThrough();
+    from.on("error", (e) => to.destroy(e));
+    from.once("close", () => {
+      if (!from.readableEnded) to.destroy();
+    });
+    to.once("close", () => from.destroy());
+    void child.exited.then(() => {
+      if (from.readableEnded || to.destroyed) return;
+      from.unpipe(to);
+      from.on("data", (b: Buffer) => void to.write(b));
+      from.once("end", () => to.end());
+      from.resume();
+    });
+    return from.pipe(to);
+  };
+  return { ...child, stdout: keep(child.stdout), stderr: keep(child.stderr) };
+}
+
 /** The sandbox of `b` in the current scope: the mode, the grants, `spawn` and the kill at close. */
 function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSandbox, FinError, Scope.Scope> {
   const platform = deps.platform ?? process.platform;
@@ -319,13 +351,14 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
               const child = await startProcess(mode === "launcher" ? { launcher, request: { profile: "agent", input } } : undefined, argv, cwd, childEnv, platform, (exit, launcherFailed) => {
                 if (launcherFailed && exit.code === LAUNCHER_UNAVAILABLE) deps.onViolation?.({ sessionId: b.id, op: "apply", profile: "agent", rootKind: "none" });
               });
-              children.add(child);
-              void child.exited.then(() => children.delete(child));
+              const kept = keepOutput(child);
+              children.add(kept);
+              void kept.exited.then(() => children.delete(kept));
               if (closed.v) {
-                child.kill("SIGKILL");
+                kept.kill("SIGKILL");
                 throw finError("SESSION_INTERRUPTED", "the session's sandbox closed while the process started", { sessionId: b.id });
               }
-              return child;
+              return kept;
             },
             catch: toFinError,
           }),

@@ -12,6 +12,8 @@ pub mod compare;
 pub mod coverage;
 #[cfg(not(target_os = "wasi"))]
 mod device;
+#[cfg(not(target_os = "wasi"))]
+mod digest;
 pub mod f16;
 pub mod geometry;
 #[cfg(not(target_os = "wasi"))]
@@ -45,9 +47,13 @@ mod source;
 #[cfg(not(target_os = "wasi"))]
 mod stage_inputs;
 pub mod stages;
+#[cfg(not(target_os = "wasi"))]
+mod warm;
 
 #[cfg(not(target_os = "wasi"))]
-pub use device::{AdapterChoice, AdapterSummary, Gpu, driver_major, map_error};
+pub use device::{AdapterChoice, AdapterSummary, Gpu, driver_id, driver_major, is_mesa, map_error};
+#[cfg(not(target_os = "wasi"))]
+pub use digest::shader_digest;
 #[cfg(not(target_os = "wasi"))]
 pub use gpu::{Compositor, Stage};
 #[cfg(not(target_os = "wasi"))]

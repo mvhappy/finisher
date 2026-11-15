@@ -86,6 +86,11 @@ export interface KindSpec<P = unknown, R = unknown> {
    * sources and caches (plan 7C Task 7). Canonical absolute paths.
    */
   readonly reads?: (extra: unknown, params: P) => ReadonlyArray<string>;
+  /**
+   * The variables this kind's (cold) processes get in place of the family's `spawnExtras`, from
+   * the job's directory (`media.shaderCache`: Mesa's cache pointed at its `out/`).
+   */
+  readonly spawnEnv?: (dirs: { readonly job: string; readonly tmp: string }) => Readonly<Record<string, string>>;
   /** At least once; must be idempotent (Decision 40). */
   readonly onSucceeded?: (ctx: SucceededCtx<P, R>) => Effect.Effect<R | void, FinError>;
   readonly hookTimeoutS?: number;
@@ -204,6 +209,13 @@ export interface FamilySpec {
    */
   readonly env?: ReadonlyArray<string>;
   /**
+   * What the family adds to each process it spawns, from the process's private temp: variables
+   * and read grants (`media`: the GPU shader cache `finisherd` warms, spec 6 §26.7 answer 8). A
+   * kind's `spawnEnv` replaces it for that kind's processes. Not applied to a plugin family's
+   * own processes.
+   */
+  readonly spawnExtras?: (tmp: string) => SpawnExtras;
+  /**
    * The code a failed job of this family ends with, from the engine's own (sp8b Task 4: the
    * `plugin` family names `PLUGIN_CRASHED`, `PLUGIN_TIMEOUT`, `PLUGIN_PROTOCOL`). Applied when
    * the job ends `failed`, after the retry policy read the engine's code.
@@ -216,6 +228,15 @@ export interface FamilySpec {
    */
   readonly workerError?: (e: JobErrorMsg) => JobErrorMsg;
 }
+
+/** Variables and read grants a family adds to a process at spawn (`FamilySpec.spawnExtras`). */
+export interface SpawnExtras {
+  readonly env: Readonly<Record<string, string>>;
+  /** Canonical absolute paths, each a `read` grant. */
+  readonly reads: ReadonlyArray<string>;
+}
+
+export const NO_EXTRAS: SpawnExtras = { env: {}, reads: [] };
 
 export interface HelperProgram {
   readonly kind: "codec" | "plugin";
