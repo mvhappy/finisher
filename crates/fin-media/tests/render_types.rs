@@ -395,6 +395,7 @@ fn report() -> ExportReport {
                 after: measured(Some(-14.0)),
                 gain_db: 6.5,
                 limited: true,
+                ceiling: Some(-1.0),
             },
         },
         av_offset_samples: 0.0,
