@@ -997,14 +997,15 @@
       "type": "object"
     },
     "AssetKind": {
-      "description": "What an asset is: `media` (video and/or audio; every pre-4C asset), `image`, `svg`,\n`lottieTemplate` (a dotLottie template with replaceable slots), `font`, or `lut` (a `.cube`\ncolour lookup table).",
+      "description": "What an asset is: `media` (video and/or audio; every pre-4C asset), `image`, `svg`,\n`lottieTemplate` (a dotLottie template with replaceable slots), `font`, `lut` (a `.cube`\ncolour lookup table), or `matte` (schema 7: a greyscale video whose luma is a mask's alpha,\ncarrying `duration` and `video` like `media`; sub-project 6 spec §11.3).",
       "enum": [
         "media",
         "image",
         "svg",
         "lottieTemplate",
         "font",
-        "lut"
+        "lut",
+        "matte"
       ],
       "type": "string"
     },
@@ -2012,6 +2013,17 @@
       ],
       "description": "A capability answer, either shape (`choose::CapsView`)."
     },
+    "CaptionAnimation": {
+      "description": "How a caption's words animate (schema 7, plan 6D Decision 19): `none`, `pop` (the spoken\nword bumps in scale), `karaoke` (spoken words take the highlight), `fade` (each word fades\nin as it is spoken) or `slideUp` (the block rises in). A style stores `none` as absent.",
+      "enum": [
+        "none",
+        "pop",
+        "karaoke",
+        "fade",
+        "slideUp"
+      ],
+      "type": "string"
+    },
     "CaptionBox": {
       "description": "A box behind the block. One equal to the default (transparent, no padding) is no box.",
       "properties": {
@@ -2050,8 +2062,53 @@
       ],
       "type": "object"
     },
+    "CaptionPaint": {
+      "description": "What a caption is painted with: the text colour, the optional stroke, background box and\nhighlight (the spoken word's colour), and the layout's top-left in frame px.",
+      "properties": {
+        "background": {
+          "$ref": "#/$defs/PaintBox"
+        },
+        "color": {
+          "description": "sRGB `[r, g, b, a]` in 0…1.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "highlight": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "origin": {
+          "description": "The layout's top-left, px from the frame's top-left.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "stroke": {
+          "$ref": "#/$defs/PaintStroke"
+        }
+      },
+      "required": [
+        "color",
+        "origin"
+      ],
+      "type": "object"
+    },
     "CaptionPlan": {
-      "description": "A caption's words at the plan's time, and its layout when it was measured. `layout` is\n`null` when it was not, and `unmeasured` says why (plan 4C Decision 36).",
+      "description": "A caption's words at the plan's time, its paint, and its layout when it was measured.\n`layout` is `null` when it was not, and `unmeasured` says why (plan 4C Decision 36).",
       "properties": {
         "layout": {
           "anyOf": [
@@ -2062,6 +2119,14 @@
               "type": "null"
             }
           ]
+        },
+        "paint": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/CaptionPaint"
+            }
+          ],
+          "description": "Colours from the effective style and the layout's origin (plan 6D Decision 19)."
         },
         "style": {
           "type": "string"
@@ -2080,6 +2145,7 @@
       "required": [
         "words",
         "style",
+        "paint",
         "layout"
       ],
       "type": "object"
@@ -2212,8 +2278,11 @@
       "type": "object"
     },
     "CaptionStyle": {
-      "description": "A caption style: a built-in preset (`preset:<name>`, `fin_core::captions::presets`) or a\nproject style (`st<n>`, made by `style.add`). Lengths are px at the timeline resolution.\n\n- `text` names the face (**family, weight, italic**: it resolves to a font pin, Decision\n  29) and how lines are set;\n- `stroke`, `background` and `highlight` (the spoken word's colour) are optional;\n- `position` places the block inside the safe zone `safeZone` (a name from\n  `fin_core::captions::safe_zones`);\n- `maxChars` (per line), `maxLines`, `gap` (a pause at least this long starts a new block;\n  0 never does) and `maxDuration` are the block-splitting rule (`captions::blocks`).",
+      "description": "A caption style: a built-in preset (`preset:<name>`, `fin_core::captions::presets`) or a\nproject style (`st<n>`, made by `style.add`). Lengths are px at the timeline resolution.\n\n- `text` names the face (**family, weight, italic**: it resolves to a font pin, Decision\n  29) and how lines are set;\n- `stroke`, `background` and `highlight` (the spoken word's colour) are optional;\n- `position` places the block inside the safe zone `safeZone` (a name from\n  `fin_core::captions::safe_zones`);\n- `maxChars` (per line), `maxLines`, `gap` (a pause at least this long starts a new block;\n  0 never does) and `maxDuration` are the block-splitting rule (`captions::blocks`);\n- `animation` (schema 7) is the words' animation preset; absent is `none`.",
       "properties": {
+        "animation": {
+          "$ref": "#/$defs/CaptionAnimation"
+        },
         "background": {
           "$ref": "#/$defs/CaptionBox"
         },
@@ -5905,6 +5974,15 @@
       ],
       "type": "object"
     },
+    "Fit": {
+      "description": "How a visual item's picture is sized into the frame before its transform (schema 7, plan 6D\nDecision 21): `contain` fits it whole (the 4C behaviour), `cover` fills the frame (cropped\nby it), `none` shows it at one source pixel per frame pixel; each centred.",
+      "enum": [
+        "contain",
+        "cover",
+        "none"
+      ],
+      "type": "string"
+    },
     "FontCatalog": {
       "additionalProperties": false,
       "properties": {
@@ -6517,6 +6595,14 @@
         "audio"
       ],
       "type": "object"
+    },
+    "FrameBlend": {
+      "description": "How a clip's source time is sampled (schema 7, plan 6D Decision 26): `none` draws the\nnearest frame (the 4C behaviour), `blend` mixes the two frames around the source time by\nits position between them.",
+      "enum": [
+        "none",
+        "blend"
+      ],
+      "type": "string"
     },
     "FramePlan": {
       "description": "The layers of one timeline at `t`, bottom first.",
@@ -8118,6 +8204,22 @@
             "$ref": "#/$defs/Effect"
           },
           "type": "array"
+        },
+        "fit": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Fit"
+            }
+          ],
+          "description": "How the picture fills the frame (schema 7, plan 6D Decision 21); absent is `contain`."
+        },
+        "frameBlend": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/FrameBlend"
+            }
+          ],
+          "description": "How a clip samples between its source frames (schema 7, plan 6D Decision 26); absent is\n`none`. Only a clip's is set (the registry scopes the param to clips)."
         },
         "id": {
           "type": "string"
@@ -9993,6 +10095,22 @@
           },
           "type": "array"
         },
+        "fit": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Fit"
+            }
+          ],
+          "description": "How the source's display size is fitted to the frame (the base box); absent (and read\nas `contain`) in plans of items without a fit, so their hashes keep their bytes."
+        },
+        "frameBlend": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/FrameBlend"
+            }
+          ],
+          "description": "How a clip's source time is sampled (plan 6D Decision 26): `blend` mixes the two frames\naround it. Set for clips only; absent (and read as `none`) otherwise, so plans without\nit keep their bytes."
+        },
         "graphic": {
           "$ref": "#/$defs/GraphicPlan"
         },
@@ -11722,6 +11840,10 @@
           "type": "string"
         },
         "details": true,
+        "drawn": {
+          "description": "Whether the layer itself is in the frame: `true` for every part a drawn layer is drawn\nwithout (an effect or mask not drawn yet, `LUT_INVALID`, `MATTE_MISSING`,\n`COLOUR_PROFILE_UNSUPPORTED`, …); absent (`false`) when the layer is missing from the\nframe.",
+          "type": "boolean"
+        },
         "item": {
           "type": "string"
         },
@@ -12157,7 +12279,7 @@
       "type": "object"
     },
     "Mask": {
-      "description": "A matte (an artifact reference) that masks the item.",
+      "description": "A matte that masks the item.",
       "properties": {
         "choke": {
           "format": "double",
@@ -12171,6 +12293,7 @@
           "type": "boolean"
         },
         "matte": {
+          "description": "A `matte` asset id (schema 7). An older free string that names no asset stays as it is\nand renders `MATTE_MISSING` until relinked (plan 6D Decision 2).",
           "type": "string"
         }
       },
@@ -12202,6 +12325,43 @@
         "feather",
         "choke",
         "invert"
+      ],
+      "type": "object"
+    },
+    "MaskRemove": {
+      "description": "`mask.remove`: takes the mask of `item` off.",
+      "properties": {
+        "item": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "item"
+      ],
+      "type": "object"
+    },
+    "MaskSet": {
+      "description": "`mask.set`: `mask` on `item`, replacing any mask it had.",
+      "properties": {
+        "item": {
+          "type": "string"
+        },
+        "keyframes": {
+          "additionalProperties": {
+            "items": {
+              "$ref": "#/$defs/Keyframe"
+            },
+            "type": "array"
+          },
+          "type": "object"
+        },
+        "mask": {
+          "$ref": "#/$defs/Mask"
+        }
+      },
+      "required": [
+        "item",
+        "mask"
       ],
       "type": "object"
     },
@@ -13664,6 +13824,46 @@
           "description": "Gives a caption another style, and optionally new overrides."
         },
         {
+          "allOf": [
+            {
+              "$ref": "#/$defs/MaskSet"
+            },
+            {
+              "properties": {
+                "op": {
+                  "const": "mask.set",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            }
+          ],
+          "description": "Sets or replaces an item's whole mask (its matte, feather, choke and invert)."
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/MaskRemove"
+            },
+            {
+              "properties": {
+                "op": {
+                  "const": "mask.remove",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            }
+          ],
+          "description": "Takes an item's mask (and the keyframes of its params) off."
+        },
+        {
           "description": "Client alias of `item.insert` of a clip in ripple mode.",
           "properties": {
             "asset": {
@@ -13867,6 +14067,57 @@
         "other"
       ],
       "type": "string"
+    },
+    "PaintBox": {
+      "description": "The box behind each line: its colour, its padding around the line's ink box and its corner\nradius, in px.",
+      "properties": {
+        "color": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "padding": {
+          "format": "double",
+          "type": "number"
+        },
+        "radius": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "color",
+        "padding",
+        "radius"
+      ],
+      "type": "object"
+    },
+    "PaintStroke": {
+      "description": "The glyphs' outline: its colour and width in px (drawn under the fill).",
+      "properties": {
+        "color": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "width": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "color",
+        "width"
+      ],
+      "type": "object"
     },
     "PairOutcome": {
       "description": "A pairing step.",
@@ -15005,7 +15256,7 @@
       "type": "object"
     },
     "PlanTransform": {
-      "description": "A layer's transform, resolved at the plan's time: every field is present (the model's\n`Transform` leaves defaults out).\n\n**The base box** (sub-project 6 spec §5.1, owner question 4: \"contain\"): a source's display\nsize (after its rotation and pixel aspect) fitted inside the timeline frame and centred.\nThe item is that box with item-normalised coordinates 0…1; its `anchor` point is placed at\nthe frame centre plus `position`, and the item is scaled by `scale` and rotated `rotation`\ndegrees clockwise about it. The defaults leave the base box where it is. `crop` cuts\nfractions of the base box from each side without moving the rest.",
+      "description": "A layer's transform, resolved at the plan's time: every field is present (the model's\n`Transform` leaves defaults out).\n\n**The base box** (sub-project 6 spec §5.1): a source's display size (after its rotation and\npixel aspect; a proxy's is its original's) fitted to the timeline frame and centred, by the\nlayer's `fit` (`contain` by default; `cover`; `none` = 1 display px per frame px).\nThe item is that box with item-normalised coordinates 0…1; its `anchor` point is placed at\nthe frame centre plus `position`, and the item is scaled by `scale` and rotated `rotation`\ndegrees clockwise about it. The defaults leave the base box where it is. `crop` cuts\nfractions of the base box from each side without moving the rest.",
       "properties": {
         "anchor": {
           "description": "Item-normalised.",
@@ -22138,7 +22389,7 @@
       "type": "object"
     },
     "TransitionKind": {
-      "description": "How a transition mixes its two items (sub-project 6 spec §4.3): both mix by\n`curve(progress)`; they differ in the space they mix in.",
+      "description": "How a transition mixes its two items (sub-project 6 spec §4.3): video mixes by an ease of\n`progress` (`linear`: `p`, `equalPower`: `3p² − 2p³`), audio by `curve(progress)`; the two\nkinds differ in the space they mix in.",
       "oneOf": [
         {
           "const": "crossfade",
@@ -22201,7 +22452,7 @@
       "type": "object"
     },
     "TransitionState": {
-      "description": "A layer inside a transition window `[cut − d/2, cut + d/2)`: `progress` runs 0 → 1 over it.\n\n**Looks** (sub-project 6 spec §4.3, §5.1): the outgoing layer is drawn as it is; the incoming\none is drawn over it and mixed with what is below by `curve(progress)` (`linear`: the\nprogress; `equalPower`: its square root). `crossfade` mixes display-encoded values,\n`dissolve` linear light.",
+      "description": "A layer inside a transition window `[cut − d/2, cut + d/2)`: `progress` runs 0 → 1 over it.\n\n**Looks** (sub-project 6 spec §4.3, §5.1): a dissolve as professional editors draw it. Both\nsides are composited over the same backdrop (the frame below the lower of the two), each as\nit would be with no transition, and the two composites are mixed by `1 − s` (outgoing) and\n`s` (incoming), which always sum to 1, so opaque clips never dip. `s` is the curve's ease of\n`progress`: `linear` is `p`; `equalPower` is, for video, the smoothstep ease `3p² − 2p³`\n(true equal power, `√p`, is audio's only). `crossfade` mixes display-encoded values,\n`dissolve` linear light.",
       "properties": {
         "curve": {
           "$ref": "#/$defs/Curve"
@@ -23138,13 +23389,42 @@
       "type": "object"
     },
     "WordPlan": {
-      "description": "One word: item-relative times clamped to the item, and whether it is spoken at the plan's\ntime (`start ≤ local < end`).",
+      "description": "One word: item-relative times clamped to the item, whether it is spoken at the plan's\ntime (`start ≤ local < end`), and its animation state (plan 6D Decision 19): `scale` about\nits box's centre, `offset` in frame px, `opacity`, and `color` (absent: the paint's colour,\nor its highlight while the word is active). Each is left out at its default (1, `[0, 0]`,\n1, absent), so a caption without animation has none of them.",
       "properties": {
         "active": {
           "type": "boolean"
         },
+        "color": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
         "end": {
           "$ref": "#/$defs/Rational"
+        },
+        "offset": {
+          "description": "Offset in frame px (absent = [0, 0]).",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "opacity": {
+          "description": "Opacity, 0…1 (absent = 1).",
+          "format": "double",
+          "type": "number"
+        },
+        "scale": {
+          "description": "Scale about the word's box centre (absent = 1).",
+          "format": "double",
+          "type": "number"
         },
         "start": {
           "$ref": "#/$defs/Rational"

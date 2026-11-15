@@ -13,6 +13,7 @@ use super::fonts::{self, FontEdit};
 use super::item::{self, ItemCmd};
 use super::keyframe::{self, KeyframeCmd};
 use super::marker::{self, MarkerCmd};
+use super::mask::{self, MaskCmd};
 use super::media::{self, GraphicCmd, ImageCmd};
 use super::param::{self, ParamCmd};
 use super::style::{self, StyleCmd};
@@ -35,6 +36,8 @@ pub enum Edit {
     Param(ParamCmd),
     Keyframe(KeyframeCmd),
     Effect(EffectCmd),
+    /// Plan 6D Task 5: an item's mask.
+    Mask(MaskCmd),
     Caption(CaptionCmd),
     Style(StyleCmd),
     Font(FontEdit),
@@ -56,6 +59,7 @@ impl Edit {
             Edit::Param(c) => param::name(c),
             Edit::Keyframe(c) => keyframe::name(c),
             Edit::Effect(c) => effect::name(c),
+            Edit::Mask(c) => mask::name(c),
             Edit::Caption(c) => caption::name(c),
             Edit::Style(c) => style::name(c),
             Edit::Font(c) => fonts::edit_name(c),
@@ -77,6 +81,7 @@ impl Edit {
             Edit::Param(c) => json!(c),
             Edit::Keyframe(c) => json!(c),
             Edit::Effect(c) => json!(c),
+            Edit::Mask(c) => json!(c),
             Edit::Caption(c) => caption::args(c),
             Edit::Style(c) => json!(c),
             Edit::Font(c) => json!(c),
@@ -98,6 +103,7 @@ impl Edit {
             Edit::Param(c) => param::plan(b, c),
             Edit::Keyframe(c) => keyframe::plan(b, c),
             Edit::Effect(c) => effect::plan(b, c, suffix),
+            Edit::Mask(c) => mask::plan(b, c),
             Edit::Caption(c) => caption::plan(b, c, suffix),
             Edit::Style(c) => style::plan(b, c, suffix),
             Edit::Font(c) => fonts::plan(b, c),

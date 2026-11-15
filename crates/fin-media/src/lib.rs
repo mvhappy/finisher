@@ -15,6 +15,7 @@ pub mod format;
 pub mod info;
 pub mod jobs;
 pub mod quality;
+pub mod raster;
 pub mod sample;
 pub mod table_bin;
 #[cfg(feature = "testing")]

@@ -5,6 +5,8 @@
 //! for WASI, where only the reference runs. An export's frame (6E): `export_nv12` (CPU NV12 of
 //! a render) and `letterbox` (the picture in the template's frame on black).
 
+pub mod accum;
+pub mod adjust;
 #[cfg(not(target_os = "wasi"))]
 mod blend;
 pub mod compare;
@@ -14,19 +16,24 @@ mod device;
 #[cfg(not(target_os = "wasi"))]
 mod digest;
 pub mod export_nv12;
+pub mod f16;
 pub mod geometry;
 #[cfg(not(target_os = "wasi"))]
 mod gpu;
+#[cfg(not(target_os = "wasi"))]
+mod gpu_pass;
 #[cfg(not(target_os = "wasi"))]
 mod ingest;
 #[cfg(not(target_os = "wasi"))]
 mod layer;
 pub mod letterbox;
+pub mod lut_cube;
 #[cfg(not(target_os = "wasi"))]
 mod mipgen;
 pub mod mips;
 pub mod nv12;
 mod output;
+mod picture;
 #[cfg(not(target_os = "wasi"))]
 mod pipelines;
 pub mod placement;
@@ -37,7 +44,13 @@ mod readback;
 #[cfg(feature = "reference")]
 pub mod reference;
 pub mod scale;
+#[cfg(not(target_os = "wasi"))]
+mod scratch;
 mod source;
+#[cfg(not(target_os = "wasi"))]
+mod stage_inputs;
+pub mod stages;
+pub mod transition;
 #[cfg(not(target_os = "wasi"))]
 mod warm;
 
@@ -50,10 +63,13 @@ pub use gpu::{Compositor, Stage};
 #[cfg(not(target_os = "wasi"))]
 pub use pool::PoolStats;
 
+pub use accum::Start;
 pub use coverage::coverage;
 pub use geometry::{RectF64, base_box, crop_quad, invert, layer_matrix, transform_point};
 pub use mips::mip_level;
 pub use nv12::Nv12Frame;
 pub use output::{RenderOutput, Skipped};
+pub use picture::{Picture, PictureProvider, RgbaColour, RgbaPicture};
 pub use scale::scale_level;
 pub use source::{LayerIssue, SourceFrame, SourceProvider};
+pub use stages::{Lut3d, MattePicture};

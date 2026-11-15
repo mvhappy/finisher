@@ -655,7 +655,7 @@ fn track_restore_onto_other_domain_refused() {
 }
 
 /// `av()` with a nested item `n1` (on `[20, 30)`, a second timeline `tl2`) on the audio track:
-/// built literally, as `item.insert` cannot insert nested items yet.
+/// built literally, as `item.insert` puts nested items on video tracks only.
 fn with_nested() -> Project {
     let mut p = av();
     let mut inner = p.timelines[0].clone();

@@ -13,28 +13,16 @@ use std::collections::BTreeSet;
 
 use serde_json::json;
 
-use crate::captions::{LayoutInputs, resolve_style, safe_box, safe_zone, shown_words, to_check_at};
+use crate::captions::{LayoutInputs, resolve_style, shown_words, to_check_at};
 use crate::error::CoreError;
-use crate::eval::{Unmeasured, UnmeasuredReason};
+use crate::eval::{Unmeasured, UnmeasuredReason, layout_width};
 use crate::layout::{Measured, TextLayout, TextMeasurer, TextRequest, faces_for};
-use crate::model::{CaptionBlock, CaptionStyle, ItemBody, Project, Resolution};
+use crate::model::{CaptionBlock, ItemBody, Project, Resolution};
 use crate::time::Rational;
 use crate::tx::Diff;
 
 fn unmeasured(reason: UnmeasuredReason, keys: Vec<String>) -> Unmeasured {
     Unmeasured { reason, keys }
-}
-
-/// The layout box width of `style` on a frame of `resolution`, in timeline pixels (the
-/// timeline's resolution, as every style length is): the safe zone's width less the
-/// background's padding on both sides (`safeZoneWidth − 2 × background.padding`, no
-/// background being no padding), floored at 0. The stroke is not counted (a stroked glyph
-/// may reach past the box by the stroke's width). `None` for an unknown zone (no width
-/// limit).
-fn box_width(style: &CaptionStyle, resolution: Resolution) -> Option<f64> {
-    let zone = safe_zone(&style.safe_zone)?;
-    let padding = style.background.as_ref().map_or(0.0, |b| b.padding);
-    Some((safe_box(zone, resolution)[2] - 2.0 * padding).max(0.0))
 }
 
 /// The request that measures `block` (of an item `duration` long, whose shown words are
@@ -53,7 +41,7 @@ pub fn caption_request(
         .map_err(|keys| unmeasured(UnmeasuredReason::FontUnpinned, keys))?;
     Ok(TextRequest {
         words: shown.into_iter().map(|w| w.text).collect(),
-        max_width: box_width(&style, resolution),
+        max_width: layout_width(&style, resolution),
         max_lines: Some(style.max_lines),
         style: style.text,
         faces,
@@ -120,7 +108,7 @@ pub fn check_overflow(
             continue;
         }
         let style = resolve_style(project, block)?;
-        let max_width = box_width(&style, resolution);
+        let max_width = layout_width(&style, resolution);
         return Err(CoreError::new(
             "CAPTION_OVERFLOW",
             format!(

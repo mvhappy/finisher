@@ -1,0 +1,36 @@
+[package]
+name = "fin-graphics"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Layer rasters for the compositor: still images, SVG and (native only, off by default) Lottie, each made once per layer as a premultiplied RGBA picture."
+
+[features]
+# `image` (PNG, JPEG, WebP) and `svg` are pure Rust and build for wasm32; `lottie` is thorvg
+# (C++, native only, never in fin-wasm) and off unless a build asks for it.
+default = ["image", "svg"]
+image = ["dep:fin-core", "dep:png", "dep:zune-jpeg", "dep:image-webp", "dep:kamadak-exif", "dep:serde_json"]
+svg = []
+lottie = []
+# The fixture writers of `image::testing` (PNG, WebP lossless, a baseline and progressive JPEG
+# and ICC/EXIF blocks), for tests.
+testing = ["image"]
+
+[dependencies]
+# Errors and the image side limit (`MAX_IMAGE_DIMENSION`).
+fin-core = { path = "../fin-core", optional = true }
+# PNG (and APNG's first frame); its default `simd-adler32` checksum is integer.
+png = { version = "0.18.1", optional = true }
+# JPEG, baseline and progressive. Defaults kept (Decision 25: its SIMD IDCT is on through
+# resvg's `raster-images` anyway), so JPEG rasters are hashed per architecture only.
+zune-jpeg = { version = "0.5.15", optional = true }
+# WebP, lossy and lossless (and alpha); its lossless encoder writes the test fixtures.
+image-webp = { version = "0.2.4", optional = true }
+# EXIF orientation only.
+kamadak-exif = { version = "0.6.2", optional = true }
+serde_json = { version = "1", optional = true }
+
+[dev-dependencies]
+fin-graphics = { path = ".", features = ["testing"] }

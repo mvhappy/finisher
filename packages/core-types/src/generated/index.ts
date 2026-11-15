@@ -462,6 +462,12 @@ export type Op =
   | (CaptionSetStyle & {
       op: "caption.setStyle";
     })
+  | (MaskSet & {
+      op: "mask.set";
+    })
+  | (MaskRemove & {
+      op: "mask.remove";
+    })
   | {
       asset: string;
       at: Rational;
@@ -612,8 +618,9 @@ export type DeleteMode = "ripple" | "lift";
  */
 export type Curve = "linear" | "equalPower";
 /**
- * How a transition mixes its two items (sub-project 6 spec §4.3): both mix by
- * `curve(progress)`; they differ in the space they mix in.
+ * How a transition mixes its two items (sub-project 6 spec §4.3): video mixes by an ease of
+ * `progress` (`linear`: `p`, `equalPower`: `3p² − 2p³`), audio by `curve(progress)`; the two
+ * kinds differ in the space they mix in.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "TransitionKind".
@@ -637,6 +644,15 @@ export type Item = {
   crop?: Crop;
   duration: Rational;
   effects?: Effect[];
+  /**
+   * How the picture fills the frame (schema 7, plan 6D Decision 21); absent is `contain`.
+   */
+  fit?: Fit;
+  /**
+   * How a clip samples between its source frames (schema 7, plan 6D Decision 26); absent is
+   * `none`. Only a clip's is set (the registry scopes the param to clips).
+   */
+  frameBlend?: FrameBlend;
   id: string;
   /**
    * Keyframes by registry path, each list sorted by `at`.
@@ -658,6 +674,24 @@ export type Item = {
  * via the `definition` "BlendMode".
  */
 export type BlendMode = "normal" | "multiply" | "screen" | "overlay" | "add" | "darken" | "lighten";
+/**
+ * How a visual item's picture is sized into the frame before its transform (schema 7, plan 6D
+ * Decision 21): `contain` fits it whole (the 4C behaviour), `cover` fills the frame (cropped
+ * by it), `none` shows it at one source pixel per frame pixel; each centred.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Fit".
+ */
+export type Fit = "contain" | "cover" | "none";
+/**
+ * How a clip's source time is sampled (schema 7, plan 6D Decision 26): `none` draws the
+ * nearest frame (the 4C behaviour), `blend` mixes the two frames around the source time by
+ * its position between them.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FrameBlend".
+ */
+export type FrameBlend = "none" | "blend";
 /**
  * How a keyframe's value moves to the next one.
  *
@@ -1081,13 +1115,23 @@ export type EntityKind =
   "asset" | "track" | "timeline" | "item" | "transition" | "link" | "marker" | "bin" | "effect" | "style" | "font";
 /**
  * What an asset is: `media` (video and/or audio; every pre-4C asset), `image`, `svg`,
- * `lottieTemplate` (a dotLottie template with replaceable slots), `font`, or `lut` (a `.cube`
- * colour lookup table).
+ * `lottieTemplate` (a dotLottie template with replaceable slots), `font`, `lut` (a `.cube`
+ * colour lookup table), or `matte` (schema 7: a greyscale video whose luma is a mask's alpha,
+ * carrying `duration` and `video` like `media`; sub-project 6 spec §11.3).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AssetKind".
  */
-export type AssetKind = "media" | "image" | "svg" | "lottieTemplate" | "font" | "lut";
+export type AssetKind = "media" | "image" | "svg" | "lottieTemplate" | "font" | "lut" | "matte";
+/**
+ * How a caption's words animate (schema 7, plan 6D Decision 19): `none`, `pop` (the spoken
+ * word bumps in scale), `karaoke` (spoken words take the highlight), `fade` (each word fades
+ * in as it is spoken) or `slideUp` (the block rises in). A style stores `none` as absent.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CaptionAnimation".
+ */
+export type CaptionAnimation = "none" | "pop" | "karaoke" | "fade" | "slideUp";
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ArchiveFormat".
@@ -3263,7 +3307,7 @@ export interface AssetAdd {
   /**
    * `media` when absent: a sub-project 4B (schema 1) `asset.add` names no kind.
    */
-  kind?: "media" | "image" | "svg" | "lottieTemplate" | "font" | "lut";
+  kind?: "media" | "image" | "svg" | "lottieTemplate" | "font" | "lut" | "matte";
   lottie?: LottieInfo;
   lut?: LutInfo;
   path: string;
@@ -3805,7 +3849,7 @@ export interface Keyframe {
   value: ParamValue;
 }
 /**
- * A matte (an artifact reference) that masks the item.
+ * A matte that masks the item.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "Mask".
@@ -3814,6 +3858,10 @@ export interface Mask {
   choke?: number;
   feather?: number;
   invert?: boolean;
+  /**
+   * A `matte` asset id (schema 7). An older free string that names no asset stays as it is
+   * and renders `MATTE_MISSING` until relinked (plan 6D Decision 2).
+   */
   matte: string;
 }
 /**
@@ -4183,6 +4231,28 @@ export interface CaptionSetStyle {
     [k: string]: ParamValue;
   };
   style: string;
+}
+/**
+ * `mask.set`: `mask` on `item`, replacing any mask it had.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MaskSet".
+ */
+export interface MaskSet {
+  item: string;
+  keyframes?: {
+    [k: string]: Keyframe[];
+  };
+  mask: Mask;
+}
+/**
+ * `mask.remove`: takes the mask of `item` off.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MaskRemove".
+ */
+export interface MaskRemove {
+  item: string;
 }
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -4997,12 +5067,14 @@ export interface Fonts {
  * - `position` places the block inside the safe zone `safeZone` (a name from
  *   `fin_core::captions::safe_zones`);
  * - `maxChars` (per line), `maxLines`, `gap` (a pause at least this long starts a new block;
- *   0 never does) and `maxDuration` are the block-splitting rule (`captions::blocks`).
+ *   0 never does) and `maxDuration` are the block-splitting rule (`captions::blocks`);
+ * - `animation` (schema 7) is the words' animation preset; absent is `none`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "CaptionStyle".
  */
 export interface CaptionStyle {
+  animation?: CaptionAnimation;
   background?: CaptionBox;
   color: string;
   gap: Rational;
@@ -5751,14 +5823,78 @@ export interface LegacyWorkerInfo {
   version: string;
 }
 /**
- * A caption's words at the plan's time, and its layout when it was measured. `layout` is
- * `null` when it was not, and `unmeasured` says why (plan 4C Decision 36).
+ * What a caption is painted with: the text colour, the optional stroke, background box and
+ * highlight (the spoken word's colour), and the layout's top-left in frame px.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CaptionPaint".
+ */
+export interface CaptionPaint {
+  background?: PaintBox;
+  /**
+   * sRGB `[r, g, b, a]` in 0…1.
+   *
+   * @minItems 4
+   * @maxItems 4
+   */
+  color: [number, number, number, number];
+  /**
+   * @minItems 4
+   * @maxItems 4
+   */
+  highlight?: [number, number, number, number];
+  /**
+   * The layout's top-left, px from the frame's top-left.
+   *
+   * @minItems 2
+   * @maxItems 2
+   */
+  origin: [number, number];
+  stroke?: PaintStroke;
+}
+/**
+ * The box behind each line: its colour, its padding around the line's ink box and its corner
+ * radius, in px.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PaintBox".
+ */
+export interface PaintBox {
+  /**
+   * @minItems 4
+   * @maxItems 4
+   */
+  color: [number, number, number, number];
+  padding: number;
+  radius: number;
+}
+/**
+ * The glyphs' outline: its colour and width in px (drawn under the fill).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PaintStroke".
+ */
+export interface PaintStroke {
+  /**
+   * @minItems 4
+   * @maxItems 4
+   */
+  color: [number, number, number, number];
+  width: number;
+}
+/**
+ * A caption's words at the plan's time, its paint, and its layout when it was measured.
+ * `layout` is `null` when it was not, and `unmeasured` says why (plan 4C Decision 36).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "CaptionPlan".
  */
 export interface CaptionPlan {
   layout: TextLayout | null;
+  /**
+   * Colours from the effective style and the layout's origin (plan 6D Decision 19).
+   */
+  paint: CaptionPaint;
   style: string;
   unmeasured?: Unmeasured;
   /**
@@ -5831,15 +5967,38 @@ export interface Unmeasured {
   reason: UnmeasuredReason;
 }
 /**
- * One word: item-relative times clamped to the item, and whether it is spoken at the plan's
- * time (`start ≤ local < end`).
+ * One word: item-relative times clamped to the item, whether it is spoken at the plan's
+ * time (`start ≤ local < end`), and its animation state (plan 6D Decision 19): `scale` about
+ * its box's centre, `offset` in frame px, `opacity`, and `color` (absent: the paint's colour,
+ * or its highlight while the word is active). Each is left out at its default (1, `[0, 0]`,
+ * 1, absent), so a caption without animation has none of them.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "WordPlan".
  */
 export interface WordPlan {
   active: boolean;
+  /**
+   * @minItems 4
+   * @maxItems 4
+   */
+  color?: [number, number, number, number];
   end: Rational;
+  /**
+   * Offset in frame px (absent = [0, 0]).
+   *
+   * @minItems 2
+   * @maxItems 2
+   */
+  offset?: [number, number];
+  /**
+   * Opacity, 0…1 (absent = 1).
+   */
+  opacity?: number;
+  /**
+   * Scale about the word's box centre (absent = 1).
+   */
+  scale?: number;
   start: Rational;
   text: string;
 }
@@ -7440,6 +7599,17 @@ export interface Layer {
    * Enabled effects, in order.
    */
   effects?: EffectPlan[];
+  /**
+   * How the source's display size is fitted to the frame (the base box); absent (and read
+   * as `contain`) in plans of items without a fit, so their hashes keep their bytes.
+   */
+  fit?: Fit;
+  /**
+   * How a clip's source time is sampled (plan 6D Decision 26): `blend` mixes the two frames
+   * around it. Set for clips only; absent (and read as `none`) otherwise, so plans without
+   * it keep their bytes.
+   */
+  frameBlend?: FrameBlend;
   graphic?: GraphicPlan;
   item: string;
   kind: ItemKind;
@@ -7524,8 +7694,9 @@ export interface SourceRef {
  * A layer's transform, resolved at the plan's time: every field is present (the model's
  * `Transform` leaves defaults out).
  *
- * **The base box** (sub-project 6 spec §5.1, owner question 4: "contain"): a source's display
- * size (after its rotation and pixel aspect) fitted inside the timeline frame and centred.
+ * **The base box** (sub-project 6 spec §5.1): a source's display size (after its rotation and
+ * pixel aspect; a proxy's is its original's) fitted to the timeline frame and centred, by the
+ * layer's `fit` (`contain` by default; `cover`; `none` = 1 display px per frame px).
  * The item is that box with item-normalised coordinates 0…1; its `anchor` point is placed at
  * the frame centre plus `position`, and the item is scaled by `scale` and rotated `rotation`
  * degrees clockwise about it. The defaults leave the base box where it is. `crop` cuts
@@ -7562,9 +7733,12 @@ export interface PlanTransform {
 /**
  * A layer inside a transition window `[cut − d/2, cut + d/2)`: `progress` runs 0 → 1 over it.
  *
- * **Looks** (sub-project 6 spec §4.3, §5.1): the outgoing layer is drawn as it is; the incoming
- * one is drawn over it and mixed with what is below by `curve(progress)` (`linear`: the
- * progress; `equalPower`: its square root). `crossfade` mixes display-encoded values,
+ * **Looks** (sub-project 6 spec §4.3, §5.1): a dissolve as professional editors draw it. Both
+ * sides are composited over the same backdrop (the frame below the lower of the two), each as
+ * it would be with no transition, and the two composites are mixed by `1 − s` (outgoing) and
+ * `s` (incoming), which always sum to 1, so opaque clips never dip. `s` is the curve's ease of
+ * `progress`: `linear` is `p`; `equalPower` is, for video, the smoothstep ease `3p² − 2p³`
+ * (true equal power, `√p`, is audio's only). `crossfade` mixes display-encoded values,
  * `dissolve` linear light.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -9110,6 +9284,13 @@ export interface LookSkipped {
    */
   code: string;
   details: unknown;
+  /**
+   * Whether the layer itself is in the frame: `true` for every part a drawn layer is drawn
+   * without (an effect or mask not drawn yet, `LUT_INVALID`, `MATTE_MISSING`,
+   * `COLOUR_PROFILE_UNSUPPORTED`, …); absent (`false`) when the layer is missing from the
+   * frame.
+   */
+  drawn?: boolean;
   item: string;
   kind: ItemKind;
 }

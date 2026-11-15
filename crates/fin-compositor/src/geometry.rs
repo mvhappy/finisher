@@ -1,15 +1,16 @@
 //! Where a source lands in the frame (spec §5.1), in `f64`, `libm` for `sin`/`cos`; shared by
 //! both compositors so they take the same samples.
 //!
-//! - **Base box:** the source's display size fitted inside the frame, centred ("contain").
+//! - **Base box:** the source's display size fitted to the frame, centred: `contain` inside it,
+//!   `cover` filling it (overflowing one axis), `none` at one display pixel per frame pixel.
 //! - **Transform:** the item is the base box with item-normalised coordinates `(u, v)` in
 //!   0…1. Its `anchor` point is placed at the frame centre plus `position` (pixels), and the
 //!   item is scaled by `scale` and rotated `rotation` degrees clockwise about that point. The
 //!   defaults (anchor ½, ½) leave the base box where it is.
 //! - **Matrices** are row-major 3×3 affine, frame pixels with the origin top-left, y down.
 
-use fin_core::Resolution;
 use fin_core::eval::{PlanCrop, PlanTransform};
+use fin_core::{Fit, Resolution};
 use fin_media::{Rotation, Size};
 
 /// A rectangle in frame pixels.
@@ -21,11 +22,16 @@ pub struct RectF64 {
     pub height: f64,
 }
 
-/// Spec §5.1: the source's display size fitted inside the frame, centred ("contain").
-pub fn base_box(display: Size, frame: Resolution) -> RectF64 {
+/// Spec §5.1: the source's display size fitted to the frame, centred, by `fit` (6D Decision
+/// 21): `contain` with the smaller scale, `cover` with the larger, `none` unscaled.
+pub fn base_box(display: Size, frame: Resolution, fit: Fit) -> RectF64 {
     let (dw, dh) = (display.width.max(1) as f64, display.height.max(1) as f64);
     let (fw, fh) = (frame.width as f64, frame.height as f64);
-    let s = (fw / dw).min(fh / dh);
+    let s = match fit {
+        Fit::Contain => (fw / dw).min(fh / dh),
+        Fit::Cover => (fw / dw).max(fh / dh),
+        Fit::None => 1.0,
+    };
     let (w, h) = (dw * s, dh * s);
     RectF64 {
         x: (fw - w) / 2.0,

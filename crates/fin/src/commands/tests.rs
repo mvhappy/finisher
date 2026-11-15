@@ -336,6 +336,7 @@ fn args_hash_uses_the_canonical_media_path() {
     let add = |p: &Path| {
         input(&Write::AssetAdd(asset::AddArgs {
             path: p.display().to_string(),
+            matte: false,
         }))
     };
     let direct = add(&media.join("a.mov"));
@@ -356,7 +357,18 @@ fn args_hash_uses_the_canonical_media_path() {
     }
     // A missing file still hashes (by its absolute path).
     let missing = add(&media.join("gone.mov"));
-    assert_ne!(args_hash(&[direct]), args_hash(&[missing]));
+    assert_ne!(
+        args_hash(std::slice::from_ref(&direct)),
+        args_hash(&[missing])
+    );
+    // `--matte` (plan 6D Task 4) is another command input; without it the input is as before.
+    let matte = input(&Write::AssetAdd(asset::AddArgs {
+        path: media.join("a.mov").display().to_string(),
+        matte: true,
+    }));
+    assert_eq!(matte["args"]["matte"], true);
+    assert!(direct["args"].get("matte").is_none());
+    assert_ne!(args_hash(&[direct]), args_hash(&[matte]));
 }
 
 /// Decision 7: the `argsHash` of a 4B `fin clip insert|trim|delete` is unchanged, so a retry
