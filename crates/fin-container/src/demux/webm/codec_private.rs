@@ -8,7 +8,7 @@ use fin_media::{Chroma, ChromaSiting, ColourTags, ContentLight, HdrInfo, Masteri
 
 use super::segment::{ColourDesc, TrackDesc};
 use crate::CodecConfig;
-use crate::demux::codec_config::{Entry, config_info};
+use crate::demux::codec_config::{Entry, config_info, prores_info};
 use crate::demux::colour::ColrInfo;
 use crate::error::{corrupt, unsupported_projection};
 
@@ -66,10 +66,12 @@ pub(super) fn video(t: &TrackDesc) -> Result<Entry, CoreError> {
         "V_VP8" => empty(*b"vp08"),
         "V_PRORES" => {
             let fourcc: [u8; 4] = private.try_into().unwrap_or(*b"apcn");
-            match fin_media::VideoCodec::from_fourcc(&fourcc) {
+            let mut e = match fin_media::VideoCodec::from_fourcc(&fourcc) {
                 fin_media::VideoCodec::ProRes => empty(fourcc),
                 _ => empty(*b"apcn"),
-            }
+            };
+            prores_info(&mut e);
+            e
         }
         _ => empty(*b"mkvv"),
     };
