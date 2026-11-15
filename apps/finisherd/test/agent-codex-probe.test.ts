@@ -9,7 +9,7 @@
 // and the `off` features are checked. Processes are
 // `fake-codex` through a host sandbox (`direct`); `real_binary_passes_predicate` runs the pinned
 // binary unsigned when `.cache/codex` holds it.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,7 +32,8 @@ import {
   probeLaunch,
   readCodexProbeCache,
 } from "../src/agent/codex/probe.ts";
-import { agentRoots, checkAgentRoots, checkConfig, checkInitialize, checkInstance, checkRequirements, checkThread, effectiveServiceTier, expectedConfig, recheckSkills } from "../src/agent/codex/probe-check.ts";
+import { resolveCliHome } from "../src/agent/cli-home.ts";
+import { agentRoots, checkAgentRoots, codexHomeSpellings, checkConfig, checkInitialize, checkInstance, checkRequirements, checkThread, effectiveServiceTier, expectedConfig, recheckSkills } from "../src/agent/codex/probe-check.ts";
 import { ALLOWED_METHODS, type CodexRpc, codexRpc, type ServerNotification } from "../src/agent/codex/rpc.ts";
 import { openHostSandbox, type SandboxedChild, type SessionSandbox, type SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
@@ -292,7 +293,7 @@ describe("the probe", () => {
     rmSync(codexProbeCachePath(data()));
     await run(probeCodex(probeDeps(binary)));
     const bad = clone(facts);
-    bad.skills.data[0]!.skills.push({ name: "x", description: "planted", enabled: true, scope: "repo", path: join(plan.startParams.cwd!, ".agents", "skills", "x", "SKILL.md") });
+    (bad.skills.data[0]!.skills as unknown[]).push({ name: "x", description: "planted", enabled: true, scope: "repo", path: join(plan.startParams.cwd!, ".agents", "skills", "x", "SKILL.md") });
     expect(await failure(completeProbe(data(), key, bad, plan))).toMatchObject({ code: "PROVIDER_VERSION", missing: "isolation", item: "agentLayer" });
     expect((await readCodexProbeCache(data()))[0]!.result.initPending).toBe(true);
   });
@@ -593,7 +594,7 @@ describe("requirements, lists, thread", () => {
     const entry = facts.skills.data[0]!;
     const skillAt = (path: string) => ({ data: [{ ...entry, skills: [{ name: "s", description: "", enabled: true, scope: "repo" as const, path }] }] });
     const hook0 = facts.hooks.data[0]!.hooks[0]!;
-    const hookAt = (sourcePath: string) => ({ data: [{ ...facts.hooks.data[0]!, hooks: [{ ...hook0, sourcePath }] }] });
+    const hookAt = (sourcePath: string) => ({ data: [{ ...facts.hooks.data[0]!, hooks: [{ ...hook0, sourcePath }] }] }) as InstanceFacts["hooks"];
     const none = { data: [] };
     for (const at of [join(ws, ".agents", "skills", "s", "SKILL.md"), join(ws, "..", "shared", "s", "SKILL.md")]) {
       expect(verdictOf(checkAgentRoots(skillAt(at), none, roots)), at).toMatchObject({ missing: "isolation", item: "agentLayer", kind: "skill" });
@@ -800,6 +801,16 @@ describe("review fixes", () => {
     expect(checkInitialize(facts.initialize, PIN, ["/as/written/.codex", home])).toBeNull();
     expect(verdictOf(checkInitialize(facts.initialize, PIN, ["/as/written/.codex"]))).toMatchObject({ item: "codexHome" });
     expect(verdictOf(checkInitialize(facts.initialize, PIN, []))).toMatchObject({ item: "codexHome" });
+    // The spellings of a home `resolveCliHome` resolved: `finisherd`'s `CODEX_HOME` through a link.
+    if (!WIN) {
+      const real = join(tmp, "real-codex");
+      mkdirSync(real);
+      symlinkSync(real, join(tmp, "linked-codex"));
+      const h = await resolveCliHome("codex", OS, { HOME: tmp, CODEX_HOME: join(tmp, "linked-codex") });
+      expect(codexHomeSpellings(h!)).toEqual([join(tmp, "linked-codex"), real]);
+      const plainHome = await resolveCliHome("codex", OS, { HOME: tmp });
+      expect(codexHomeSpellings(plainHome!)).toEqual([join(tmp, ".codex")]);
+    }
   });
 
   withFake("skills_recheck_before_turn", async () => {

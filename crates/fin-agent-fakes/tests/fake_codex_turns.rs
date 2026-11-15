@@ -783,12 +783,8 @@ fn fake_script_emits_user_extension_items() {
     // mapping tests can drive `mcpToolCall` and `hookPrompt` without a model.
     let dir = Dir::new("extension-items");
     dir.write("codex-home/auth.json", "{}");
-    let at = |method: &str, item: Value| {
-        json!({"method": method, "params": {"item": item, "threadId": "$threadId", "turnId": "$turnId", "startedAtMs": 1}})
-    };
-    let done = |item: Value| {
-        json!({"method": "item/completed", "params": {"item": item, "threadId": "$threadId", "turnId": "$turnId", "completedAtMs": 2}})
-    };
+    let at = |method: &str, item: Value| json!({"method": method, "params": {"item": item, "threadId": "$threadId", "turnId": "$turnId", "startedAtMs": 1}});
+    let done = |item: Value| json!({"method": "item/completed", "params": {"item": item, "threadId": "$threadId", "turnId": "$turnId", "completedAtMs": 2}});
     let mcp = |status: &str| {
         json!({"type": "mcpToolCall", "id": "mcp-1", "server": "docs", "tool": "search",
             "arguments": {"q": "x"}, "status": status})
@@ -806,17 +802,18 @@ fn fake_script_emits_user_extension_items() {
     let t = tid(&c.start_thread(&dir, json!({})));
     let turn = c.start_turn(&t, "go");
     let lines = c.turn_lines();
-    assert_eq!(
-        item_types(&lines, "item/started")[..2],
-        ["mcpToolCall", "hookPrompt"]
-    );
-    assert_eq!(
-        item_types(&lines, "item/completed")[..2],
-        ["mcpToolCall", "hookPrompt"]
-    );
+    // The turn's own `userMessage` item comes first, the closing `agentMessage` last.
+    let ext = |m: &str| -> Vec<String> {
+        item_types(&lines, m)
+            .into_iter()
+            .filter(|t| t == "mcpToolCall" || t == "hookPrompt")
+            .collect()
+    };
+    assert_eq!(ext("item/started"), ["mcpToolCall", "hookPrompt"]);
+    assert_eq!(ext("item/completed"), ["mcpToolCall", "hookPrompt"]);
     let started = lines
         .iter()
-        .find(|l| l["method"] == "item/started")
+        .find(|l| l["method"] == "item/started" && l["params"]["item"]["type"] == "mcpToolCall")
         .unwrap();
     assert_eq!(started["params"]["threadId"], t.as_str());
     assert_eq!(started["params"]["turnId"], turn.as_str());
