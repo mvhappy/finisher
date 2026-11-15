@@ -9,8 +9,8 @@ use std::fmt::Debug;
 
 use fin_plugin_api::content_ref::{ContentRef, ContentRefError};
 use fin_plugin_api::protocol::{
-    CallLimits, CommandOut, CommandRun, HookEvent, HostMethod, JobRights, PluginContext,
-    PluginDirs, PluginError, PluginRefFull, PluginScope, Reach, calls,
+    CallLimits, CommandOut, CommandRun, HookEvent, HookOnTimeout, HostMethod, JobRights,
+    PluginContext, PluginDirs, PluginError, PluginRefFull, PluginScope, Reach, calls,
 };
 use fin_plugin_api::{
     CommandContribution, ContributionKind, HOST_API, HookContribution, IdError, SourceClass,
@@ -251,6 +251,19 @@ fn contributions_round_trip() {
     let h = json!({ "event": "PostCommand", "handler": "on-post" });
     round::<HookContribution>(h.clone());
     round::<HookContribution>(json!({ "event": "PreMerge", "handler": "gate", "timeoutS": 60 }));
+    // An advisory handler opts out of failing closed (owner, 2026-11-15).
+    let t: HookContribution =
+        round(json!({ "event": "PreCommand", "handler": "lint", "onTimeout": "allow" }));
+    assert_eq!(t.on_timeout, Some(HookOnTimeout::Allow));
+    round::<HookContribution>(
+        json!({ "event": "PostCommand", "handler": "audit", "onTimeout": "block" }),
+    );
+    assert!(
+        serde_json::from_value::<HookContribution>(
+            json!({ "event": "PreCommand", "handler": "lint", "onTimeout": "ask" })
+        )
+        .is_err()
+    );
     refuses_extra::<HookContribution>(h);
 }
 

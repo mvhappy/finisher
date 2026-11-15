@@ -12,7 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
 use crate::contribution::ContributionKind;
-use crate::protocol::HookEvent;
+use crate::protocol::{HookEvent, HookOnTimeout};
 use crate::schema_subset::SchemaSubset;
 
 /// A font catalog file (`fin_fonts::FontCatalog` JSON) whose entries join the server's
@@ -66,10 +66,14 @@ pub struct HookContribution {
     /// `[a-z][a-z0-9-]{0,63}`: the name the SDK dispatches on (`HookRun.handler`); one plugin
     /// lists each `(event, handler)` once.
     pub handler: String,
-    /// Seconds, 1 to 60; 10 when absent. A failure or timeout follows the event's default
-    /// `onTimeout` (a plugin cannot loosen `PreMerge`).
+    /// Seconds, 1 to 60; 10 when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_s: Option<u16>,
+    /// What a timeout or other failure of the handler answers. Absent: `block` on every
+    /// blocking-before event (owner, 2026-11-15: an agent must not get a call through by
+    /// crashing a plugin's guard), else `allow`; `allow` marks an advisory handler.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_timeout: Option<HookOnTimeout>,
 }
 
 /// The typed contributions, plus the names of keys this crate does not type.

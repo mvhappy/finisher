@@ -30,8 +30,9 @@
 // - **The answer** is size-checked as a command hook's stdout (at most 64 KiB of JSON as sent,
 //   before control characters are stripped: `tooLarge`), then decoded and checked as its reply
 //   (`checkReply`: no `modify`);
-//   a job error is a failure under Decision 3 by its code, never its text: `PLUGIN_TIMEOUT` a
-//   `timeout`, `PLUGIN_CRASHED` an `exit`, the plugin's own answers (`PLUGIN_PROTOCOL
+//   a job error is a failure by its code, never its text (on a blocking event it blocks unless
+//   the manifest's `onTimeout` is `allow`: `hooks/engine.ts` `failsClosed`, owner 2026-11-15):
+//   `PLUGIN_TIMEOUT` a `timeout`, `PLUGIN_CRASHED` an `exit`, the plugin's own answers (`PLUGIN_PROTOCOL
 //   {unknownHook | badReply}`, its own error) `invalid`, anything else (not runnable, refused,
 //   cancelled) `unavailable`.
 import { readFileSync } from "node:fs";
@@ -85,6 +86,7 @@ function hooksOfManifest(raw: unknown): readonly HookContribution[] {
   const ok = hooks.every((h: Partial<HookContribution> | null) => {
     if (h === null || typeof h !== "object" || typeof h.event !== "string" || !Object.hasOwn(HOOK_CLASSES, h.event)) return false;
     if (typeof h.handler !== "string" || !HANDLER.test(h.handler)) return false;
+    if (h.onTimeout !== undefined && h.onTimeout !== "allow" && h.onTimeout !== "block") return false;
     return h.timeoutS === undefined || (Number.isInteger(h.timeoutS) && h.timeoutS >= 1 && h.timeoutS <= MAX_HOOK_TIMEOUT_S);
   });
   return ok ? (hooks as HookContribution[]) : [];
@@ -222,7 +224,7 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
       enabled()
         .map((r) => `${r.id}@${r.version}:${r.source}:${r.state}${readability(r)}`)
         .join("\n"),
-    rows: (): PluginHookRow[] => rowsOf().flatMap(({ row, hooks }) => hooks.map((c) => ({ plugin: row.id, event: c.event as HookEvent, handler: c.handler, timeoutS: timeoutOfEntry(c) }))),
+    rows: (): PluginHookRow[] => rowsOf().flatMap(({ row, hooks }) => hooks.map((c) => ({ plugin: row.id, event: c.event as HookEvent, handler: c.handler, timeoutS: timeoutOfEntry(c), ...(c.onTimeout === undefined ? {} : { onTimeout: c.onTimeout }) }))),
     timeoutOf: (plugin, event, handler) => {
       const at = plugin.lastIndexOf("@");
       const row = at <= 0 ? undefined : d.tables.installedFull(plugin.slice(0, at));

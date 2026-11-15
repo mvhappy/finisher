@@ -1461,6 +1461,15 @@ export type HookEvent =
   | "Approval"
   | "Notification";
 /**
+ * What a hook's timeout or other failure answers (Decision 3; `HookSpec.onTimeout` in
+ * `@finisher/contracts` for a command hook, `HookContribution.onTimeout` for a
+ * plugin handler).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "HookOnTimeout".
+ */
+export type HookOnTimeout = "allow" | "block";
+/**
  * Every key of spec §4.2, consumed or not.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -6427,8 +6436,13 @@ export interface HookContribution {
    */
   handler: string;
   /**
-   * Seconds, 1 to 60; 10 when absent. A failure or timeout follows the event's default
-   * `onTimeout` (a plugin cannot loosen `PreMerge`).
+   * What a timeout or other failure of the handler answers. Absent: `block` on every
+   * blocking-before event (owner, 2026-11-15: an agent must not get a call through by
+   * crashing a plugin's guard), else `allow`; `allow` marks an advisory handler.
+   */
+  onTimeout?: HookOnTimeout;
+  /**
+   * Seconds, 1 to 60; 10 when absent.
    */
   timeoutS?: number;
 }
