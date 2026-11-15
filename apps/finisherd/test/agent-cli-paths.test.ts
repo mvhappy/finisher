@@ -400,9 +400,17 @@ const mutation = fc.oneof(
   fc.integer({ min: 4080, max: 4110 }).map((n) => (s: string) => " ".repeat(n) + s),
 );
 
+/**
+ * The targets this host can spell, each with its spellings (a target only reachable through a
+ * link the host could not make has none and is left out: the Windows PC, non-elevated at
+ * 437de613, had `skills/x/leak`'s spellings all through the missing file link).
+ */
+let posed: { readonly target: string; readonly forms: readonly string[] }[] | undefined;
+const posable = () => (posed ??= targets().map((target) => ({ target, forms: spellings(target) })).filter((t) => t.forms.length > 0));
+
 const pathArb = fc.tuple(fc.nat(), fc.nat(), fc.array(mutation, { maxLength: 3 })).map(([p, a, m]) => {
-  const ts = targets();
-  const forms = spellings(ts[p % ts.length]!);
+  const ts = posable();
+  const { forms } = ts[p % ts.length]!;
   return m.reduce((s, f) => f(s), forms[a % forms.length]!);
 });
 const text = fc.oneof(fc.string({ maxLength: 12 }), pathArb);
@@ -513,6 +521,10 @@ describe("the CLI-home guard as a property (spec §7.4)", () => {
   });
 
   test("whenever the CLI would reach the home, the guard denies (2,000 fuzzed requests, every field of every tool)", () => {
+    // Enough to pose on this host, links or not: a host that can pose little fails here, loudly.
+    const ts = posable();
+    expect(ts.length, `targets this host can spell: ${ts.length} of ${targets().length}`).toBeGreaterThanOrEqual(20);
+    expect(ts.reduce((n, t) => n + t.forms.length, 0)).toBeGreaterThanOrEqual(200);
     let reached = 0;
     fc.assert(
       fc.property(request, (r) => {
