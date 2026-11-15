@@ -113,8 +113,9 @@ export async function resolveCliHome(
   const knownReal = await Promise.all(known.map((p) => resolveNearest(p, realpath, platform)));
   const prefix = join(home, ".claude.json");
   const prefixes = [...new Set([prefix, await resolveNearest(prefix, realpath, platform)])];
+  // The as-written credential paths (not resolved: the guard stats them for identity, and
+  // `stat` follows symlinks, so resolving here only adds a touch under the home during detection).
   const creds = protectedFiles(home, platform, parent, cwd);
-  const credReal = await Promise.all(creds.map((p) => resolveNearest(p, realpath, platform)));
   return {
     harness,
     home,
@@ -124,7 +125,7 @@ export async function resolveCliHome(
     grant: [...real, ...state],
     guarded: [...new Set([...roots, ...real, ...known, ...knownReal])],
     prefixes,
-    credentials: [...new Set([...creds, ...credReal])],
+    credentials: creds,
     relativeHomes: relativeHomes(platform, parent),
     ...(unconfinable === undefined ? {} : { unconfinable }),
   };

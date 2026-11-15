@@ -497,7 +497,7 @@ describe("the host sandbox (detection and the probe)", () => {
       expect(box.warning).toMatchObject({ code: "SANDBOX_DISABLED", details: { profile: "agent", reason: "cliHomeNotGranted", cliHome: "notGranted", question: "O5" } });
       expect(box.warning?.fix).not.toMatch(/CLAUDE_CONFIG_DIR for finisherd and sign/);
       // The rule guards every known CLI home and state path, the session's own first (review 7D-3 S1).
-      expect(box.cliHome?.roots).toEqual(["/home/u/.claude", "/home/u/.claude.json", "/home/u/.codex", "/home/u/.cache/claude-cli-nodejs", "/home/u/.local/state/claude"]);
+      expect(box.cliHome?.roots).toEqual(["/home/u/.claude", "/home/u/.claude.json", "/home/u/.codex", "/home/u/.config/anthropic", "/home/u/.cache/claude-cli-nodejs", "/home/u/.local/state/claude"]);
       expect(box.cliHome?.prefixes).toEqual(["/home/u/.claude.json"]);
       rmSync(request, { force: true });
       const cli = await collect(await Effect.runPromise(box.spawn(printEnv("HOME", "CLAUDE_CONFIG_DIR"), { cwd: box.workspace, stdio: "pipe", cliHome: true })));
