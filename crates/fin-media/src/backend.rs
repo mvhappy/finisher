@@ -229,6 +229,41 @@ pub static BACKENDS: &[BackendEntry] = &[
     },
 ];
 
+/// An OS a build targets: what a build has code for differs by OS (6E plan Task 3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+pub enum Os {
+    #[serde(rename = "linux")]
+    Linux,
+    #[serde(rename = "macos")]
+    MacOs,
+    #[serde(rename = "windows")]
+    Windows,
+}
+
+impl Os {
+    pub const ALL: [Os; 3] = [Os::Linux, Os::MacOs, Os::Windows];
+
+    /// The OS this build targets (any other target counts as Linux).
+    pub fn current() -> Os {
+        if cfg!(target_os = "macos") {
+            Os::MacOs
+        } else if cfg!(windows) {
+            Os::Windows
+        } else {
+            Os::Linux
+        }
+    }
+}
+
+impl BackendEntry {
+    /// Whether a build for `os` has this backend's code (the export's encoder choice with no
+    /// capability answer, `CapsView::Static`). Only the software codecs today: VideoToolbox
+    /// and Media Foundation arrive with 6B-1 Tasks 4–7, which turn their rows on here.
+    pub fn has_code_on(&self, _os: Os) -> bool {
+        matches!(self.name, "dav1d" | "svt-av1")
+    }
+}
+
 /// The backend called `name`.
 pub fn backend(name: &str) -> Option<&'static BackendEntry> {
     BACKENDS.iter().find(|b| b.name == name)

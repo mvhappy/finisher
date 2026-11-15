@@ -15,6 +15,10 @@
 // use the pinned `libm::` for transcendentals, so `libm::sin` and the float constants pass there.
 // `fin-audio`'s mixer, resampler, stretcher, effects and limiter (sub-project 6C) follow the same
 // rules, all of `crates/fin-audio/src` except `loudness/meter.rs` and `testing/analyse.rs` (the signal generators feed the hashed A0 corpus).
+//
+// Export frame fit (sub-project 6E plan Task 1, Decision 7): `fin-media/src/export/fit.rs` (sizes,
+// the letterbox viewport, bitrates, H.264 levels) is integer maths only: no `f32`/`f64` at all.
+// `fin-core/src/eval/range.rs` (exact rationals) is under the eval rules above, as all of fin-core.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { report, rootArg, walk } from "./walk.mjs";
@@ -25,6 +29,9 @@ const RENDER =
 // The audio crate (6C Task 1): every file but the loudness meter (`ebur128` is the oracle there,
 // not a hashed path) and the analysis helpers (never hashed) is a render module: `libm::` for transcendentals.
 const AUDIO = /^crates\/fin-audio\/src\/(?!loudness\/meter\.rs$|testing\/analyse\.rs$).*\.rs$/;
+const INTEGER = /^crates\/fin-media\/src\/export\/fit\.rs$/;
+// One finding a line: the first float type named on it.
+const INTEGER_RULES = [[/^.*?\b(f32|f64)\b/gm, (m) => `uses ${m[1]}`]];
 // Render modules that must exist: a rename out of the scope above fails instead of escaping it.
 const REQUIRED = ["crates/fin-media/src/colour/tonemap.rs", "crates/fin-media/src/colour/softclip.rs"];
 const FNS =
@@ -107,7 +114,8 @@ const paths = [...walk(root)];
 // Checked where `fin-media`'s colour module exists (fixture trees without it skip the check).
 if (paths.includes("crates/fin-media/src/colour/mod.rs")) for (const r of REQUIRED) if (!paths.includes(r)) found.push(`${r}: missing (a hashed render module; render floats)`);
 for (const path of paths) {
-  if (SCOPE.test(path)) found.push(...violations(path, readFileSync(join(root, path), "utf8")));
+  if (INTEGER.test(path)) found.push(...violations(path, readFileSync(join(root, path), "utf8"), INTEGER_RULES, "export fit: integer maths only"));
+  else if (SCOPE.test(path)) found.push(...violations(path, readFileSync(join(root, path), "utf8")));
   else if (RENDER.test(path) || AUDIO.test(path)) found.push(...violations(path, readFileSync(join(root, path), "utf8"), RENDER_RULES, "render floats: libm:: for transcendentals"));
 }
 report(found);

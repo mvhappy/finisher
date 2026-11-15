@@ -1364,6 +1364,38 @@
       ],
       "type": "object"
     },
+    "AudioSpec": {
+      "additionalProperties": false,
+      "description": "AAC-LC (32–320 kb/s) or Opus (6–510 kb/s), stereo at 48 kHz.",
+      "properties": {
+        "bitrate": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "channels": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "codec": {
+          "$ref": "#/$defs/AudioCodec"
+        },
+        "rate": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "codec",
+        "bitrate",
+        "channels",
+        "rate"
+      ],
+      "type": "object"
+    },
     "AudioTrackInfo": {
       "description": "The first audio track.",
       "properties": {
@@ -3204,6 +3236,12 @@
         "doNotTrack"
       ],
       "type": "object"
+    },
+    "Container": {
+      "enum": [
+        "mp4"
+      ],
+      "type": "string"
     },
     "ContainerKind": {
       "description": "The container family, from `ftyp`'s brands or the EBML `DocType`.",
@@ -6140,6 +6178,60 @@
       ],
       "type": "object"
     },
+    "FormatTemplate": {
+      "additionalProperties": false,
+      "description": "A format template (spec §9.2).",
+      "properties": {
+        "audio": {
+          "$ref": "#/$defs/AudioSpec"
+        },
+        "container": {
+          "$ref": "#/$defs/Container"
+        },
+        "loudness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LoudnessTarget"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "`null` (or absent): no gain, no limiter; the loudness is measured and reported."
+        },
+        "name": {
+          "description": "`[a-z0-9][a-z0-9-]{0,63}`; a first-party name is bare, a pack's is addressed\n`@<pub>/<pack>:<name>` (Task 2b).",
+          "type": "string"
+        },
+        "safeZone": {
+          "description": "A caption safe-zone preset (`fin_core::captions::safe_zones`).",
+          "type": "string"
+        },
+        "title": {
+          "description": "1–120 characters, no control characters.",
+          "type": "string"
+        },
+        "version": {
+          "description": "≥ 1.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "video": {
+          "$ref": "#/$defs/VideoSpec"
+        }
+      },
+      "required": [
+        "name",
+        "version",
+        "title",
+        "container",
+        "video",
+        "audio"
+      ],
+      "type": "object"
+    },
     "FramePlan": {
       "description": "The layers of one timeline at `t`, bottom first.",
       "properties": {
@@ -6262,6 +6354,25 @@
       "required": [
         "incarnation",
         "n"
+      ],
+      "type": "object"
+    },
+    "GopRule": {
+      "additionalProperties": false,
+      "description": "A keyframe every `secondsMilli / 1000` s (0.1–10 s); GOPs are always closed.",
+      "properties": {
+        "closed": {
+          "type": "boolean"
+        },
+        "secondsMilli": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "secondsMilli",
+        "closed"
       ],
       "type": "object"
     },
@@ -11389,6 +11500,21 @@
         "rate",
         "duration"
       ],
+      "type": "object"
+    },
+    "LoudnessTarget": {
+      "additionalProperties": false,
+      "description": "The integrated loudness target (−40…0 LUFS) and the true-peak ceiling (−9…0 dBTP); at least\none is given. Only a ceiling (the masters): no gain, the limiter runs only above it.",
+      "properties": {
+        "integrated": {
+          "format": "double",
+          "type": "number"
+        },
+        "truePeak": {
+          "format": "double",
+          "type": "number"
+        }
+      },
       "type": "object"
     },
     "LutInfo": {
@@ -16868,6 +16994,69 @@
       ],
       "type": "object"
     },
+    "RcRule": {
+      "description": "Rate control: a VBR target (100 kb/s – 400 Mb/s), or one from the output's pixels a second\n(`bppMilli / 1000 × width × height × rate`) clamped to `[minBps, maxBps]`.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "vbr": {
+              "additionalProperties": false,
+              "properties": {
+                "bps": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "bps"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "vbr"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "vbrPerPixel": {
+              "additionalProperties": false,
+              "properties": {
+                "bppMilli": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "maxBps": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "minBps": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "bppMilli",
+                "minBps",
+                "maxBps"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "vbrPerPixel"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "Reach": {
       "anyOf": [
         {
@@ -18909,6 +19098,46 @@
         "height"
       ],
       "type": "object"
+    },
+    "SizeRule": {
+      "description": "The template frame: a fixed even size (64–8192 each way), or the timeline's resolution\nrounded down to even (`export/fit.rs`).",
+      "oneOf": [
+        {
+          "enum": [
+            "timeline"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "fixed": {
+              "additionalProperties": false,
+              "properties": {
+                "height": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "width": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "width",
+                "height"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "fixed"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "SkippedFile": {
       "additionalProperties": false,
@@ -21444,6 +21673,46 @@
         "width",
         "height",
         "rate"
+      ],
+      "type": "object"
+    },
+    "VideoSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "codec": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/VideoCodec"
+            }
+          ],
+          "description": "Parsed: H.264, AV1, HEVC; produced: H.264 and AV1 (HEVC only with the codec plugin)."
+        },
+        "gop": {
+          "$ref": "#/$defs/GopRule"
+        },
+        "preset": {
+          "description": "The encoder's speed preset where it has one (SVT-AV1: 0–13; `av1-web` runs at 8).",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "profile": {
+          "$ref": "#/$defs/Profile"
+        },
+        "rc": {
+          "$ref": "#/$defs/RcRule"
+        },
+        "size": {
+          "$ref": "#/$defs/SizeRule"
+        }
+      },
+      "required": [
+        "codec",
+        "profile",
+        "size",
+        "rc",
+        "gop"
       ],
       "type": "object"
     },

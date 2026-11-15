@@ -489,65 +489,8 @@ impl Fixture {
     }
 }
 
-/// PSNR in dB over the colour channels of two RGBA8 images (infinite when equal).
-pub fn psnr_rgb(a: &[u8], b: &[u8]) -> f64 {
-    assert_eq!(a.len(), b.len());
-    let (mut sq, mut n) = (0f64, 0f64);
-    // Every fourth byte is alpha.
-    for (i, (x, y)) in a.iter().zip(b).enumerate() {
-        if i % 4 != 3 {
-            sq += (f64::from(*x) - f64::from(*y)).powi(2);
-            n += 1.0;
-        }
-    }
-    if sq == 0.0 {
-        f64::INFINITY
-    } else {
-        10.0 * (255.0 * 255.0 / (sq / n)).log10()
-    }
-}
-
-/// Mean SSIM over the luma (BT.709 weights) of two RGBA8 images of `width`, in 8×8 windows
-/// stepped by 4 (Wang et al. 2004, uniform window, `K1` 0.01, `K2` 0.03, `L` 255).
-pub fn ssim_luma(a: &[u8], b: &[u8], width: u32) -> f64 {
-    assert_eq!(a.len(), b.len());
-    let luma = |p: &[u8]| -> Vec<f64> {
-        p.as_chunks::<4>()
-            .0
-            .iter()
-            .map(|px| {
-                0.2126 * f64::from(px[0]) + 0.7152 * f64::from(px[1]) + 0.0722 * f64::from(px[2])
-            })
-            .collect()
-    };
-    let (x, y) = (luma(a), luma(b));
-    let w = width as usize;
-    let h = x.len() / w;
-    let (c1, c2) = ((0.01f64 * 255.0).powi(2), (0.03f64 * 255.0).powi(2));
-    const WIN: usize = 8;
-    let (mut total, mut windows) = (0f64, 0u32);
-    for top in (0..=h - WIN).step_by(4) {
-        for left in (0..=w - WIN).step_by(4) {
-            let (mut sx, mut sy, mut sxx, mut syy, mut sxy) = (0f64, 0f64, 0f64, 0f64, 0f64);
-            for r in top..top + WIN {
-                for c in left..left + WIN {
-                    let (p, q) = (x[r * w + c], y[r * w + c]);
-                    sx += p;
-                    sy += q;
-                    sxx += p * p;
-                    syy += q * q;
-                    sxy += p * q;
-                }
-            }
-            let n = (WIN * WIN) as f64;
-            let (mx, my) = (sx / n, sy / n);
-            let vx = sxx / n - mx * mx;
-            let vy = syy / n - my * my;
-            let cov = sxy / n - mx * my;
-            total += ((2.0 * mx * my + c1) * (2.0 * cov + c2))
-                / ((mx * mx + my * my + c1) * (vx + vy + c2));
-            windows += 1;
-        }
-    }
-    total / f64::from(windows)
-}
+// The PSNR and SSIM moved to `fin_media::quality` (6E plan Task 1), so the export's own
+// verification and these tests share one definition.
+// Not every test binary that loads this module uses them.
+#[allow(unused_imports)]
+pub use fin_media::quality::{psnr_rgb, ssim_luma};
