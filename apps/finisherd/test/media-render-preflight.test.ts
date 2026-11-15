@@ -179,8 +179,8 @@ describe("the start-up sweep (Decision 16)", () => {
   });
 });
 
-describe("layer verdicts before 6D", () => {
-  test("every item kind but a clip is LAYER_UNAVAILABLE {reason: notYet}", () => {
+describe("layer verdicts before export moves onto Pictures (Task 19)", () => {
+  test("captions, graphics, images and nested items are LAYER_UNAVAILABLE {reason: notYet}; clips and adjustment layers are drawn", () => {
     const refs: RangeRefs = {
       assets: ["a1", "g1"],
       fonts: [],
@@ -195,7 +195,7 @@ describe("layer verdicts before 6D", () => {
       ],
     };
     expect(layerFacts(refs)).toEqual(
-      ["n1", "cap1", "g1", "i1", "adj1"].map((item, i) => ({ code: "LAYER_UNAVAILABLE", item, details: { reason: "notYet", kind: ["nested", "caption", "graphic", "image", "adjustment"][i] } })),
+      ["n1", "cap1", "g1", "i1"].map((item, i) => ({ code: "LAYER_UNAVAILABLE", item, details: { reason: "notYet", kind: ["nested", "caption", "graphic", "image"][i] } })),
     );
   });
 });
@@ -321,11 +321,25 @@ describe("the facts gathered (Decision 9)", () => {
   test("layer verdicts reach the report; renderFacts' own refusals fail typed", async () => {
     const s = await setup();
     const snap = JSON.parse(await s.engine.snapshot("main")) as { rev: number };
+    // An adjustment layer (drawn on the export path) over the range: no verdict.
     await s.engine.commit(tx("t3", snap.rev, [{ op: "item.insert", id: "$adj", track: "t1", at: "0", duration: "1/2", mode: "overwrite", kind: "adjustment" }]));
     const deps = { serverData: s.serverData, projects: s.projects, freeBytes: async () => 1e12 };
-    const r = await run(exportPreflightOf(deps, { projectId: s.pid, branch: "main", timeline: "tl1", template: av1Web(), purpose: "export" }));
-    expect(r.facts.layers).toEqual([{ code: "LAYER_UNAVAILABLE", item: expect.any(String), details: { reason: "notYet", kind: "adjustment" } }]);
-    expect(r.report.refusals.map((e) => e.code)).toEqual(["LAYER_UNAVAILABLE"]);
+    const req = { projectId: s.pid, branch: "main", timeline: "tl1", template: av1Web(), purpose: "export" } as const;
+    const adjusted = await run(exportPreflightOf(deps, req));
+    expect(adjusted.facts.layers ?? []).toEqual([]);
+    expect(adjusted.report.refusals).toEqual([]);
+    // An image (not drawn on the export path yet) on another video track: refused before submit.
+    const snap2 = JSON.parse(await s.engine.snapshot("main")) as { rev: number };
+    await s.engine.commit(
+      tx("t4", snap2.rev, [
+        { op: "track.add", id: "$v2", timeline: "tl1", kind: "video" },
+        { op: "asset.add", id: "$img", kind: "image", path: join(work, "gone.png"), fingerprint: "fp1:x", image: { width: 4, height: 3 } },
+        { op: "item.insert", id: "$im", track: "$v2", at: "0", duration: "1/2", mode: "overwrite", kind: "image", asset: "$img" },
+      ]),
+    );
+    const r = await run(exportPreflightOf(deps, req));
+    expect(r.facts.layers).toEqual([{ code: "LAYER_UNAVAILABLE", item: expect.any(String), details: { reason: "notYet", kind: "image" } }]);
+    expect(r.report.refusals.map((e) => e.code)).toEqual(["ORIGINALS_MISSING", "LAYER_UNAVAILABLE"]);
     const past = await Effect.runPromise(Effect.flip(exportPreflightOf(deps, { projectId: s.pid, branch: "main", timeline: "tl1", from: "0", to: "9", template: av1Web(), purpose: "export" })));
     expect(past.code).toBe("INVALID_RANGE");
   });

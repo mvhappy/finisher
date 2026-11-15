@@ -11,7 +11,7 @@
 // `templateFind`), `@pub/pack:name` a content pack's (`content.templateByRef`, Task 2b). Which
 // template a request without one takes is the RPC's (Task 14, owner question 12).
 import type { FinError } from "@finisher/contracts";
-import type { CapsAnswer, FormatTemplate, LayerFact, PreflightFacts, PreflightReport, RangeRefs, RenderFacts, RenderPurpose } from "@finisher/core-types";
+import type { CapsAnswer, FormatTemplate, ItemKind, LayerFact, PreflightFacts, PreflightReport, RangeRefs, RenderFacts, RenderPurpose } from "@finisher/core-types";
 import { exportPreflight, templateFind } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { dirname } from "node:path";
@@ -21,17 +21,25 @@ import { type ExportDestination, exportDestination } from "./destination.ts";
 import { freeBytes } from "./space.ts";
 
 /**
- * The layer verdicts of a range before 6D, from its items' kinds (`RangeRefs.items`): the
- * worker draws clips only (`fin-compositor` `source.rs` `walk`), so every other kind (caption,
- * graphic, image, adjustment, nested) is `LAYER_UNAVAILABLE {reason: notYet, kind}` and the
- * export is refused before it is submitted, as the worker would refuse it on its first frame.
- * What the kinds cannot show (an effect or a mask on a drawn clip, also `notYet` in the worker
- * today) is left to the worker's backstop (`export::severity` on every frame's skips).
- * **Task 19 replaces this rule after 6D** with the verdicts of what 6D draws (its template-check
- * cache, mattes, LUTs).
+ * The item kinds the export path cannot draw yet: an export renders through `fin-workers`'
+ * `Sources` (`SourceMode::Render`, originals only), a clips-only `SourceProvider`, not 6D's
+ * `Pictures` that looks use. Through it `fin-compositor`'s layer walk (`source.rs` `walk`) draws
+ * - `clip`: its frame from the original;
+ * - `adjustment`: its effects whose stage has landed (`adjust::build` asks the provider for
+ *   nothing else);
+ * and leaves out, `LAYER_UNAVAILABLE {reason: notYet}` on every frame they are in:
+ * - `image`: the `SourceProvider` adapter has no picture but a clip's (`picture.rs`);
+ * - `caption`, `graphic`: not drawable kinds in the walk;
+ * - `nested`: a group layer (`children`), not drawn by the walk.
+ * What the kinds cannot show (a LUT, a matte, or an effect whose stage has not landed, on a
+ * drawn clip or adjustment layer) is left to the worker's backstop (`export::severity` on every
+ * frame's skips). **Task 19 replaces this list** when export moves onto `Pictures` after 6D.
  */
+export const EXPORT_UNDRAWN_KINDS: ReadonlyArray<ItemKind> = ["caption", "graphic", "image", "nested"];
+
+/** The layer verdicts of a range (`RangeRefs.items`): each item of a kind in [`EXPORT_UNDRAWN_KINDS`], so the export is refused before it is submitted, as the worker would refuse it on its first frame. */
 export function layerFacts(refs: RangeRefs): LayerFact[] {
-  return refs.items.filter((i) => i.kind !== "clip").map((i) => ({ code: "LAYER_UNAVAILABLE", item: i.item, details: { reason: "notYet", kind: i.kind } }));
+  return refs.items.filter((i) => EXPORT_UNDRAWN_KINDS.includes(i.kind)).map((i) => ({ code: "LAYER_UNAVAILABLE", item: i.item, details: { reason: "notYet", kind: i.kind } }));
 }
 
 /** A pack template reference's resolver (`content.templateByRef`, Task 2b). */
