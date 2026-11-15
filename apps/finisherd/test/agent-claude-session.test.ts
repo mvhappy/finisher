@@ -3,7 +3,7 @@
 // `direct` mode (the `agent` profile not ready) and, where Landlock enforces it, in `launcher`
 // mode. Adapter-level cases (the interrupt's order, a replaced instance, the spawn's options)
 // wrap the sandbox's `spawn` to see every signal and option.
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -222,6 +222,32 @@ describe("a turn through the runtime", () => {
   withFake("prompt_to_nodes (launcher)", async () => {
     if (!enforced()) return;
     await promptToNodes(withAgent(sandboxStatus().agent));
+  });
+
+  withFake("o5_session_warns: on the default home the CLI's own process runs unconfined, and the session says so (review 7D-2 S-a)", async () => {
+    if (!enforced()) return;
+    const prev = { HOME: process.env.HOME, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR };
+    try {
+      const r = await claudeServer({ steps: [{ expect: "user", cumulativeUsage: { inputTokens: 1, outputTokens: 1 } }] }, { status: withAgent(sandboxStatus().agent) });
+      // `~/.claude` with `~/.claude.json` under a temporary `HOME`, never the user's own.
+      const home = join(tmp, "home");
+      const signed = signInClaude(r.serverData, undefined, join(home, ".claude"));
+      renameSync(join(signed, ".claude.json"), join(home, ".claude.json"));
+      delete process.env.CLAUDE_CONFIG_DIR;
+      process.env.HOME = home;
+      const answer = ok<{ session: Session; warnings: { code: string; details: Record<string, unknown> }[] }>(
+        await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", prompt: "go" }),
+      );
+      expect((await settle(r, answer.session.id)).status).toBe("idle");
+      const o5 = expect.objectContaining({ reason: "cliHomeNotGranted", question: "O5" });
+      expect(answer.warnings).toContainEqual(expect.objectContaining({ code: "SANDBOX_DISABLED", details: o5 }));
+      expect(notices(nodes(answer.session.id), "sandbox")).toContainEqual(o5);
+    } finally {
+      for (const [k, v] of Object.entries(prev)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
   });
 
   // Verified on 2.1.321 (7D Task 0, s1b/s1d): a steer never joins the running turn, whose

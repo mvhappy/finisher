@@ -43,7 +43,7 @@ import { DEFAULT_LIMITS } from "./settings.ts";
 import type { Appended, Applied, NewNode, Recovery } from "./store.ts";
 import { type ChildOpen, Subagents } from "./subagents.ts";
 import { conversationOps, type RollbackResult, type Rollbacks } from "./rollback.ts";
-import { agentWarnings } from "./warnings.ts";
+import { sessionWarnings } from "./warnings.ts";
 
 export type { RuntimeDeps } from "./runtime-engine.ts";
 
@@ -293,7 +293,7 @@ export class Runtime extends RuntimeEngine {
         if (child !== undefined) await this.subagents.adopt(child.parent, id);
         await this.deps.hooks?.sessionStart(this.session(id), by, pre);
         const run = req.prompt === undefined ? undefined : await this.promptIn(id, req.prompt, "prompt", req.attachments);
-        return { session: this.session(id), ...(run === undefined ? {} : { run }), warnings: agentWarnings() };
+        return { session: this.session(id), ...(run === undefined ? {} : { run }), warnings: sessionWarnings(this.lives.get(id)?.sandbox) };
       });
     });
   }
@@ -358,12 +358,13 @@ export class Runtime extends RuntimeEngine {
 
   /**
    * Once per opened instance of a sandboxed session: a `notice` per persistent warning of the
-   * `agent` profile (F2: `SANDBOX_DISABLED`, spec §8.9), so a person sees it on the session.
+   * `agent` profile (F2: `SANDBOX_DISABLED`, spec §8.9) and of its own sandbox (the CLI's home
+   * not granted, O5), so a person sees it on the session.
    */
   async #sandboxNotices(live: Live, runId: string): Promise<void> {
     if (live.sandbox === undefined || live.noticed) return;
     live.noticed = true;
-    for (const w of agentWarnings()) {
+    for (const w of sessionWarnings(live.sandbox)) {
       await this.append({ sessionId: live.sessionId, runId, kind: "notice", payload: { sandbox: { code: w.code, ...w.details } } });
     }
   }
