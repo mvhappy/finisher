@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,6 +11,10 @@ const strict = process.env.FIN_STRICT_TIMING === "1";
 // (`scripts/e2e/lib.mjs` `scenarioTmp`). `/tmp` is a link too, so resolved paths still differ.
 const shortTmp = process.platform === "darwin" && Buffer.byteLength(tmpdir()) > 40 && existsSync("/tmp");
 
+// The CLIs' homes of this run (plan 7D Task 19): one fresh pair per run, never shared between
+// runs or worktrees, removed at the run's end (`apps/finisherd/test/support/cli-homes.ts`).
+const cliHomes = process.env.FIN_TEST_CLI_HOMES ?? (process.env.FIN_TEST_CLI_HOMES = mkdtempSync(join(tmpdir(), "fin-test-cli-homes-")));
+
 export default defineConfig({
   test: {
     // Every test starts a process, a database or a server somewhere (many spawn `finisherd`); at
@@ -20,7 +24,7 @@ export default defineConfig({
     testTimeout: strict ? 5_000 : 30_000,
     hookTimeout: strict ? 10_000 : 60_000,
     include: ["packages/*/src/**/*.test.ts", "packages/*/test/**/*.test.ts", "apps/*/test/**/*.test.ts"],
-    globalSetup: ["packages/fin-node/test/build.ts"],
+    globalSetup: ["packages/fin-node/test/build.ts", "apps/finisherd/test/support/cli-homes.ts"],
     env: {
       // fin-node tests load the `test-hooks` build, never the production binary.
       FIN_NODE_BINARY_DIR: fileURLToPath(new URL("packages/fin-node/test/native/", import.meta.url)),
@@ -30,8 +34,8 @@ export default defineConfig({
       // Agent CLIs run on the CLI's own home (plan 7D Task 19): a test never reaches the user's
       // real `~/.claude`, `~/.claude.json` or `~/.codex`. A test that signs a CLI in names its own
       // temporary home (`test/support/claude-sign-in.ts`).
-      CLAUDE_CONFIG_DIR: join(tmpdir(), "fin-test-no-claude-home"),
-      CODEX_HOME: join(tmpdir(), "fin-test-no-codex-home"),
+      CLAUDE_CONFIG_DIR: join(cliHomes, "claude"),
+      CODEX_HOME: join(cliHomes, "codex"),
     },
   },
 });
