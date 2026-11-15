@@ -432,8 +432,9 @@ fn test_template_only_with_testing() {
     );
 }
 
-/// Decision 11: every skip refuses an export but a source time past its asset and an
-/// unsupported colour profile, which warn; an unknown code refuses.
+/// Decision 11: every skip refuses an export but a source time past its asset, an
+/// unsupported colour profile and an extreme audio stretch, which warn; an unknown code
+/// (and an audio effect the engine does not know) refuses.
 #[test]
 fn severity_table() {
     for code in [
@@ -446,12 +447,17 @@ fn severity_table() {
         "TEMPLATE_INVALID",
         "FONT_UNPINNED",
         "UNSUPPORTED_PIXEL_FORMAT",
+        "AUDIO_EFFECT_UNAVAILABLE",
         "SOMETHING_NEW",
         "",
     ] {
         assert_eq!(severity::of(code), Severity::Refuse, "{code}");
     }
-    for code in ["SOURCE_OUT_OF_RANGE", "COLOUR_PROFILE_UNSUPPORTED"] {
+    for code in [
+        "SOURCE_OUT_OF_RANGE",
+        "COLOUR_PROFILE_UNSUPPORTED",
+        "AUDIO_STRETCH_EXTREME",
+    ] {
         assert_eq!(severity::of(code), Severity::Warn, "{code}");
     }
     // A look that drew the layer anyway (6D's `LookSkipped.drawn`: a missing matte drawn
@@ -459,8 +465,13 @@ fn severity_table() {
     assert_eq!(severity::of("MATTE_MISSING"), Severity::Refuse);
     assert_eq!(
         severity::WARN,
-        ["SOURCE_OUT_OF_RANGE", "COLOUR_PROFILE_UNSUPPORTED"]
+        [
+            "SOURCE_OUT_OF_RANGE",
+            "COLOUR_PROFILE_UNSUPPORTED",
+            "AUDIO_STRETCH_EXTREME"
+        ]
     );
+    assert!(severity::REFUSE.contains(&"AUDIO_EFFECT_UNAVAILABLE"));
 }
 
 /// serde would take a positional array for any object; no template field is an array.

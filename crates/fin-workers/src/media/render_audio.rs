@@ -9,7 +9,7 @@
 //!    `fin_audio::loudness::normalise` under the ceiling (`truePeak`, 0 dBTP when the template
 //!    gives none, so a gain never clips); a ceiling alone (the masters) applies no gain and runs
 //!    the limiter only when the measured true peak is above it; `loudness: null` measures and
-//!    reports only.
+//!    reports only. The report names the effective ceiling (`loudness.ceiling`).
 //! 3. **Pass 2** (`mixEncode`) mixes again (A0: the same samples; their digest must equal pass
 //!    1's, else `INTERNAL {reason: mixDiffers}`), applies the static gain and the true-peak
 //!    `Limiter`, meters the result, digests it (`mixDigest`: BLAKE3 over the interleaved
@@ -19,17 +19,24 @@
 //!    check** (6C Decision 18): a miss is the warning `LOUDNESS_TARGET_UNREACHABLE`, never a
 //!    failure, and silence with a target is reported with it and no gain.
 //!
+//! **What the mix would skip refuses or warns** (Decision 11, by [`severity::of`]), checked
+//! when each pass opens its mixer, before any block: an effect the engine does not know
+//! (`AUDIO_EFFECT_UNAVAILABLE`), an asset the sources gave nothing for (`ORIGINALS_MISSING`)
+//! and an item stretched beyond what WSOLA does well (the warning `AUDIO_STRETCH_EXTREME`).
+//!
 //! Nothing but one block is held in memory. Cancel is checked before every block and progress
-//! (`{phase, done, total}` in samples) is sent at each phase's start and then at most every
-//! 250 ms. Sources come from [`MixSources`]: for an export, `mix_sources::Mode::Render`
-//! (originals only, no cache entry, an asset that cannot be read fails the export). A timeline
-//! with no audio item gives a silent track of the range's length. A failure removes the
-//! scratch file.
+//! (`{phase, done, total}` in samples) is sent at each phase's start, then at most every
+//! 250 ms, and once at `done = total` when it ends. Sources come from [`MixSources`]: for an
+//! export, `mix_sources::Mode::Render` (originals only, no cache entry, an asset that cannot be
+//! read fails the export). A timeline with no audio item gives a silent track of the range's
+//! length. A failure removes the scratch file.
 // `media.render`'s kind (Task 13) is the caller; until then the tests are.
 #![cfg_attr(not(test), allow(dead_code))]
 
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
+use fin_audio::listen::stretch_extreme;
 use fin_audio::loudness::{Limiter, Measured, Meter, normalise, verify};
 use fin_audio::{GainDecision, Mixer, Stereo};
 use fin_codecs::audio::{AudioEncoder, AudioEncoderConfig, open_audio_encoder};
@@ -37,6 +44,7 @@ use fin_container::AudioTrackConfig;
 use fin_core::eval::AudioPlan;
 use fin_core::{CoreError, Rational};
 use fin_media::backend::EncodePurpose;
+use fin_media::export::severity::{self, Severity};
 use fin_media::export::template::{FormatTemplate, LoudnessTarget};
 use fin_media::jobs::render::{
     LoudnessMeasured, RENDER_AUDIO_RATE, RenderPurpose, RenderRange, ReportAudio, ReportLoudness,
@@ -139,9 +147,13 @@ fn measured(m: &Measured) -> LoudnessMeasured {
     }
 }
 
+/// A target's ceiling when the template gives no `truePeak`: 0 dBTP, so the gain never clips
+/// (a true peak above full scale clips in the encoder and every later lossy encode).
+const DEFAULT_CEILING_DBTP: f64 = 0.0;
+
 /// The second pass's gain and limiter from pass 1 (module docs, step 2): the decision and the
-/// ceiling the limiter holds.
-fn decide(target: Option<&LoudnessTarget>, m: &Measured) -> (GainDecision, f64) {
+/// ceiling the limiter holds (`None` for `loudness: null`: no limiter).
+fn decide(target: Option<&LoudnessTarget>, m: &Measured) -> (GainDecision, Option<f64>) {
     let none = GainDecision {
         gain_db: 0.0,
         limit: false,
@@ -152,8 +164,8 @@ fn decide(target: Option<&LoudnessTarget>, m: &Measured) -> (GainDecision, f64) 
             integrated: Some(i),
             true_peak,
         }) => {
-            let ceiling = true_peak.unwrap_or(0.0);
-            (normalise(m, *i, ceiling), ceiling)
+            let ceiling = true_peak.unwrap_or(DEFAULT_CEILING_DBTP);
+            (normalise(m, *i, ceiling), Some(ceiling))
         }
         Some(LoudnessTarget {
             integrated: None,
@@ -163,9 +175,76 @@ fn decide(target: Option<&LoudnessTarget>, m: &Measured) -> (GainDecision, f64) 
                 limit: m.true_peak.is_some_and(|tp| tp > *c),
                 ..none
             },
-            *c,
+            Some(*c),
         ),
-        _ => (none, 0.0),
+        _ => (none, None),
+    }
+}
+
+/// What a mix of `plan` on `mixer` would skip (module docs), as Decision 11's codes: the
+/// warnings, or the first that refuses.
+fn skips(plan: &AudioPlan, mixer: &Mixer) -> Result<Vec<CoreError>, CoreError> {
+    let mut all = Vec::new();
+    // An export's sources answer an asset they cannot read as an error, so one they leave out
+    // was never in the manifest. Pooled sources are keyed `<asset>\0<k>`.
+    let missing: BTreeSet<&str> = mixer
+        .missing()
+        .iter()
+        .map(|a| a.split('\0').next().unwrap_or(a))
+        .collect();
+    if !missing.is_empty() {
+        let assets: Vec<_> = missing
+            .iter()
+            .map(|a| json!({ "asset": a, "reason": "notInManifest" }))
+            .collect();
+        all.push(
+            CoreError::new(
+                "ORIGINALS_MISSING",
+                "the export has no original of an asset the audio plays",
+            )
+            .with_details(json!({ "assets": assets })),
+        );
+    }
+    let fx = mixer.skipped_effects();
+    if !fx.is_empty() {
+        let items: Vec<_> = fx
+            .iter()
+            .map(|s| json!({ "item": s.item, "effect": s.effect, "kind": s.kind }))
+            .collect();
+        all.push(
+            CoreError::new(
+                "AUDIO_EFFECT_UNAVAILABLE",
+                format!(
+                    "this build does not know the audio effect kind {:?}",
+                    fx[0].kind
+                ),
+            )
+            .with_details(json!({ "items": items }))
+            .with_fix("update finisher, or remove or disable the effect"),
+        );
+    }
+    let mut seen = BTreeSet::new();
+    for it in &plan.items {
+        if stretch_extreme(it.speed) && seen.insert(&it.item) {
+            all.push(
+                CoreError::new(
+                    "AUDIO_STRETCH_EXTREME",
+                    format!(
+                        "item {} plays at speed {}: the time stretch does well only from 1/4 to \
+                         4, so it sounds worse",
+                        it.item, it.speed
+                    ),
+                )
+                .with_details(json!({ "item": it.item, "speed": it.speed })),
+            );
+        }
+    }
+    let (refuse, warn): (Vec<_>, Vec<_>) = all
+        .into_iter()
+        .partition(|e| severity::of(&e.code) == Severity::Refuse);
+    match refuse.into_iter().next() {
+        Some(e) => Err(e),
+        None => Ok(warn),
     }
 }
 
@@ -180,20 +259,21 @@ fn digest_into(h: &mut blake3::Hasher, b: &Stereo, bytes: &mut Vec<u8>) {
 }
 
 /// One mix of the range, block by block (module docs): `each` gets every block; answers the
-/// digest of the mix.
+/// digest of the mix and what it skipped that warns.
 fn pass(
     a: &ExportAudio<'_>,
     sources: &mut dyn MixSources,
     ctl: &mut dyn AudioCtl,
     phase: AudioPhase,
     each: &mut dyn FnMut(&Stereo) -> Result<(), CoreError>,
-) -> Result<String, CoreError> {
+) -> Result<(String, Vec<CoreError>), CoreError> {
     let (plan, srcs) = sources.open(a.plan)?;
     let mut mixer = Mixer::new(&plan, srcs)?;
+    let warnings = skips(&plan, &mixer)?;
     let total = a.range.samples;
     let mut h = blake3::Hasher::new();
     let (mut buf, mut bytes) = (Stereo::default(), Vec::new());
-    let mut done = 0u64;
+    let (mut done, mut reported) = (0u64, 0u64);
     ctl.progress(phase, 0, total);
     let mut last = ctl.now();
     let mut k = 0u64;
@@ -217,7 +297,7 @@ fn pass(
         let now = ctl.now();
         if now.saturating_duration_since(last) >= PROGRESS_EVERY {
             ctl.progress(phase, done, total);
-            last = now;
+            (last, reported) = (now, done);
         }
     }
     if done != total {
@@ -226,7 +306,10 @@ fn pass(
             json!({ "done": done, "total": total }),
         ));
     }
-    Ok(h.finalize().to_hex().to_string())
+    if reported != total {
+        ctl.progress(phase, total, total);
+    }
+    Ok((h.finalize().to_hex().to_string(), warnings))
 }
 
 /// Pass 2's output: metered, digested, encoded and spilled.
@@ -284,7 +367,7 @@ pub fn export_audio(
     }
     // Pass 1: measure.
     let mut before = Meter::new(CHANNELS);
-    let source = pass(a, sources, ctl, AudioPhase::MixMeasure, &mut |b| {
+    let (source, mut warnings) = pass(a, sources, ctl, AudioPhase::MixMeasure, &mut |b| {
         before.push(b);
         Ok(())
     })?;
@@ -322,10 +405,9 @@ pub fn export_audio(
         }
     };
     let after = sink_meter.measured();
-    let warnings = match a.template.loudness.and_then(|t| t.integrated) {
-        Some(target) => verify(&after, target).into_iter().collect(),
-        None => Vec::new(),
-    };
+    if let Some(target) = a.template.loudness.and_then(|t| t.integrated) {
+        warnings.extend(verify(&after, target));
+    }
     let report = ReportAudio {
         codec: spec.codec,
         encoder: enc.backend().0.to_string(),
@@ -339,6 +421,7 @@ pub fn export_audio(
             after: measured(&after),
             gain_db: decision.gain_db,
             limited: decision.limit,
+            ceiling,
         },
     };
     Ok(AudioOut {
@@ -357,12 +440,14 @@ fn second_pass(
     sources: &mut dyn MixSources,
     ctl: &mut dyn AudioCtl,
     decision: &GainDecision,
-    ceiling: f64,
+    ceiling: Option<f64>,
     enc: &mut dyn AudioEncoder,
     spill: &mut Spill<'_>,
 ) -> Result<(Meter, String, u64, String), CoreError> {
     let gain = decision.linear();
-    let mut limiter = decision.limit.then(|| Limiter::new(ceiling));
+    let mut limiter = decision
+        .limit
+        .then(|| Limiter::new(ceiling.unwrap_or(DEFAULT_CEILING_DBTP)));
     let mut sink = Sink {
         enc,
         spill,
@@ -373,7 +458,7 @@ fn second_pass(
         sent: 0,
     };
     let mut out = Stereo::default();
-    let source = pass(a, sources, ctl, AudioPhase::MixEncode, &mut |b| {
+    let (source, _) = pass(a, sources, ctl, AudioPhase::MixEncode, &mut |b| {
         out.clone_from(b);
         if gain != 1.0 {
             for v in out.l.iter_mut().chain(out.r.iter_mut()) {

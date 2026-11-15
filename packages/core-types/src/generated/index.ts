@@ -7167,6 +7167,11 @@ export interface ReportAudio {
 export interface ReportLoudness {
   after: LoudnessMeasured;
   before: LoudnessMeasured;
+  /**
+   * The ceiling the limiter holds, in dBTP: the template's `truePeak`, or 0 dBTP for a
+   * target without one (a gain never clips); absent for `loudness: null` (no limiter).
+   */
+  ceiling?: number;
   gainDb: number;
   /**
    * The true-peak limiter ran.

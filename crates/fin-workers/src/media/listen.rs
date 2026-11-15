@@ -190,12 +190,12 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
     let plan = eval_audio(project, &p.timeline, p.from, p.to).map_err(job_error)?;
     let tracks = tracks_of(project, &p.timeline, &plan);
     let mut opener = Opener::new(&manifest, warm.sources.confined(), Mode::Listen);
-    let (mix_plan, mix_sources) = opener.sources(&plan);
+    let (mix_plan, mix_sources) = opener.sources(&plan).map_err(job_error)?;
     let mut mix = Pass::new(&mix_plan, mix_sources).map_err(job_error)?;
     let mut passes = Vec::with_capacity(tracks.len());
     for t in &tracks {
         let only = filter_plan(&plan, |i| &outer_track(project, &p.timeline, i) == t);
-        let (only, sources) = opener.sources(&only);
+        let (only, sources) = opener.sources(&only).map_err(job_error)?;
         passes.push(Pass::new(&only, sources).map_err(job_error)?);
     }
     let (start, end) = range(&plan).map_err(job_error)?;

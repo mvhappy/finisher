@@ -21,7 +21,7 @@ use fin_audio::{PcmSource, SourceLayout, Stereo};
 use fin_codecs::audio::testing::wav::{WavFormat, wav};
 use fin_codecs::audio::{AudioLimits, AudioReader};
 use fin_container::{AudioTrackConfig, CodecConfig, Mp4Options, Mp4Writer};
-use fin_core::eval::{AudioItem, GainSegment, PanSegment};
+use fin_core::eval::{AudioEffectPlan, AudioItem, GainSegment, PanSegment};
 use fin_core::{Interp, Rational};
 use fin_media::export::template::{FormatTemplate, LoudnessTarget, find};
 use fin_media::jobs::render::audio_sample_at;
@@ -226,16 +226,22 @@ struct Ctl {
     reports: Vec<(AudioPhase, u64, u64, std::time::Instant)>,
     cancel: Option<Arc<AtomicBool>>,
     clock: Option<Rc<Cell<std::time::Instant>>>,
+    /// Cancel at this phase's first progress report.
+    cancel_in: Option<AudioPhase>,
+    cancelling: bool,
 }
 
 impl AudioCtl for Ctl {
     fn cancelled(&mut self) -> bool {
-        self.cancel
-            .as_ref()
-            .is_some_and(|c| c.load(Ordering::SeqCst))
+        self.cancelling
+            || self
+                .cancel
+                .as_ref()
+                .is_some_and(|c| c.load(Ordering::SeqCst))
     }
 
     fn progress(&mut self, phase: AudioPhase, done: u64, total: u64) {
+        self.cancelling |= self.cancel_in == Some(phase);
         let now = self.now();
         self.reports.push((phase, done, total, now));
     }
@@ -392,12 +398,11 @@ fn two_passes_bit_identical_mix() {
     );
 }
 
-#[test]
-fn gain_and_limiter_then_verify() {
-    // A 1 kHz tone at about −23 LUFS with a short burst every four seconds that the +9 dB gain
-    // takes above the ceiling: the limiter holds the bursts, the loudness is the tone's.
+/// A 1 kHz tone at about −23 LUFS with a short burst every four seconds, peaking near
+/// −9 dBTP: a +9 dB gain takes the bursts above −1 dBTP, +10 dB above full scale.
+fn tone_with_bursts() -> Signal {
     let tone = sine(1000.0, 0.0708);
-    let sig: Signal = Rc::new(move |i| {
+    Rc::new(move |i| {
         let [l, r] = tone(i);
         // 10 ms of 3 kHz under a Hann window, band-limited (the meter misreads content near
         // Nyquist, 6C's `limiter_holds_ceiling`).
@@ -410,9 +415,14 @@ fn gain_and_limiter_then_verify() {
         } else {
             [l, r]
         }
-    });
+    })
+}
+
+#[test]
+fn gain_and_limiter_then_verify() {
+    // To −14 LUFS: the limiter holds the bursts, the loudness is the tone's.
     let p = one(s(0), s(12));
-    let (_j, out) = ok(&p, &template("av1-web"), &mut Synth::of(sig));
+    let (_j, out) = ok(&p, &template("av1-web"), &mut Synth::of(tone_with_bursts()));
     let l = &out.report.loudness;
     let before = l.before.integrated.unwrap();
     assert!((before + 23.0).abs() < 1.0, "before {before}");
@@ -430,6 +440,7 @@ fn gain_and_limiter_then_verify() {
     assert!(l.after.true_peak.unwrap() <= -0.9, "{:?}", l.after);
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
     assert_eq!(l.target, template("av1-web").loudness);
+    assert_eq!(l.ceiling, Some(-1.0));
     assert_eq!(
         (out.report.codec, out.report.encoder.as_str()),
         (fin_media::AudioCodec::Opus, "libopus")
@@ -500,6 +511,7 @@ fn peak_only_template_limits_without_gain() {
     let l = &out.report.loudness;
     assert_eq!(l.gain_db, 0.0);
     assert!(l.limited);
+    assert_eq!(l.ceiling, Some(-1.0));
     assert!(l.before.true_peak.unwrap() > 0.0, "{:?}", l.before);
     assert!(l.after.true_peak.unwrap() <= -0.9, "{:?}", l.after);
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
@@ -519,10 +531,113 @@ fn no_loudness_template_measures_only() {
     let (_j, out) = ok(&one(s(0), s(5)), &t, &mut Synth::of(sine(440.0, 1.2)));
     let l = &out.report.loudness;
     assert_eq!((l.target, l.gain_db, l.limited), (None, 0.0, false));
+    assert_eq!(l.ceiling, None, "no limiter: no ceiling");
     assert!(l.before.integrated.is_some());
     assert_eq!(l.before, l.after);
     assert_eq!(out.mix_digest, out.source_digest);
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+}
+
+#[test]
+fn target_without_peak_ceiling_is_0_dbtp() {
+    // A target with no `truePeak`: the gain may not clip, so the limiter holds 0 dBTP, and the
+    // report says so. The bursts peak near −9 dBTP: +10 dB takes them above full scale.
+    let t = with_loudness(
+        template("av1-web"),
+        Some(LoudnessTarget {
+            integrated: Some(-13.0),
+            true_peak: None,
+        }),
+    );
+    let (_j, out) = ok(&one(s(0), s(12)), &t, &mut Synth::of(tone_with_bursts()));
+    let l = &out.report.loudness;
+    assert_eq!(l.ceiling, Some(0.0));
+    assert!(l.limited, "{l:?}");
+    let peak = l.after.true_peak.unwrap();
+    assert!(
+        peak <= 0.1 && peak > -0.9,
+        "held at 0 dBTP, not −1: {:?}",
+        l.after
+    );
+    let wire = serde_json::to_value(l).unwrap();
+    assert_eq!(wire["ceiling"], 0.0);
+}
+
+// ---------------------------------------------------------------------------------------------
+// What the mixer would skip (Decision 11: every skip refuses or warns)
+
+#[test]
+fn unknown_effect_refuses() {
+    let mut it = item("a1", s(0), s(2));
+    it.effects = vec![AudioEffectPlan {
+        id: "fx1".into(),
+        kind: "futureReverb".into(),
+        numbers: BTreeMap::new(),
+        values: BTreeMap::new(),
+    }];
+    let p = plan(vec![it], s(0), s(2));
+    let rg = range(p.from, p.to);
+    let mut src = Synth::of(sine(440.0, 0.1));
+    let (j, e) = export(&p, &rg, &template("av1-web"), &mut src, &mut Ctl::default());
+    let e = e.unwrap_err();
+    assert_eq!(e.code, "AUDIO_EFFECT_UNAVAILABLE", "{e:?}");
+    assert_eq!(
+        e.details,
+        serde_json::json!({ "items": [{ "item": "i-a1", "effect": "fx1", "kind": "futureReverb" }] })
+    );
+    assert_eq!(src.opens, 1, "refused before anything was mixed twice");
+    assert!(!j.job.output().join(SCRATCH).exists());
+}
+
+#[test]
+fn extreme_stretch_warns() {
+    let mut fast = item("a1", s(0), s(2));
+    fast.speed = s(8);
+    let mut slow = item("a1", s(2), s(4));
+    (slow.item, slow.speed) = ("i-slow".into(), r(1, 8));
+    let mut fine = item("a1", s(4), s(6));
+    (fine.item, fine.speed) = ("i-fine".into(), s(4));
+    let p = plan(vec![fast, slow, fine], s(0), s(6));
+    let t = with_loudness(template("av1-web"), None);
+    let (_j, out) = ok(&p, &t, &mut Synth::of(sine(440.0, 0.1)));
+    let got: Vec<_> = out
+        .warnings
+        .iter()
+        .map(|w| (w.code.as_str(), w.details.clone()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (
+                "AUDIO_STRETCH_EXTREME",
+                serde_json::json!({ "item": "i-a1", "speed": s(8) })
+            ),
+            (
+                "AUDIO_STRETCH_EXTREME",
+                serde_json::json!({ "item": "i-slow", "speed": r(1, 8) })
+            ),
+        ]
+    );
+}
+
+#[test]
+fn missing_source_refuses() {
+    // A source the mixer is not given would be silent: an export refuses it.
+    let p = plan(
+        vec![item("a1", s(0), s(2)), item("a2", s(0), s(2))],
+        s(0),
+        s(2),
+    );
+    let rg = range(p.from, p.to);
+    let mut src = Synth::of(sine(440.0, 0.1));
+    let (j, e) = export(&p, &rg, &template("av1-web"), &mut src, &mut Ctl::default());
+    let e = e.unwrap_err();
+    assert_eq!(e.code, "ORIGINALS_MISSING", "{e:?}");
+    assert_eq!(
+        e.details,
+        serde_json::json!({ "assets": [{ "asset": "a2", "reason": "notInManifest" }] })
+    );
+    assert!(!j.job.output().join(SCRATCH).exists());
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -530,13 +645,14 @@ fn no_loudness_template_measures_only() {
 
 #[test]
 fn audio_phases_report_progress() {
-    // Two minutes on a mixer whose every read takes 70 ms of a fake clock (120 blocks a pass,
-    // about 30 reports each; longer programmes only add reports, and cost minutes in a debug
-    // build).
+    // Two minutes on a mixer whose every read takes 70 ms of a fake clock (121 blocks a pass,
+    // about 30 reports each, one every four blocks: 121 is no multiple of four, so the report
+    // at the end is the phase's own; longer programmes only add reports, and cost minutes in a
+    // debug build).
     let clock = Rc::new(Cell::new(std::time::Instant::now()));
     let mut src = Synth::of(sine(440.0, 0.1));
     src.clock = Some((clock.clone(), Duration::from_millis(70)));
-    let p = one(s(0), s(120));
+    let p = one(s(0), s(121));
     let rg = range(p.from, p.to);
     let mut ctl = Ctl {
         clock: Some(clock),
@@ -552,10 +668,19 @@ fn audio_phases_report_progress() {
         let rs: Vec<_> = ctl.reports.iter().filter(|r| r.0 == phase).collect();
         assert!(rs.len() > 10, "{phase:?}: {} reports", rs.len());
         assert_eq!(rs[0].1, 0, "{phase:?} reports at its start");
-        for w in rs.windows(2) {
+        let last = rs.last().unwrap();
+        assert_eq!(last.1, rg.samples, "{phase:?} reports its end");
+        assert_eq!(
+            rs.iter().filter(|r| r.1 == rg.samples).count(),
+            1,
+            "{phase:?}: one report at done = total"
+        );
+        for (k, w) in rs.windows(2).enumerate() {
             let gap = w[1].3 - w[0].3;
+            // The end's report comes whenever the phase ends.
+            let at_end = k + 2 == rs.len();
             assert!(
-                gap >= Duration::from_millis(250) && gap <= Duration::from_secs(1),
+                (at_end || gap >= Duration::from_millis(250)) && gap <= Duration::from_secs(1),
                 "{phase:?}: {gap:?} between reports"
             );
             assert!(w[1].1 >= w[0].1, "{phase:?}: done went back");
@@ -608,6 +733,26 @@ fn cancel_between_blocks_within_2s() {
         !j.job.output().join(SCRATCH).exists(),
         "nothing left behind"
     );
+}
+
+#[test]
+fn cancel_in_second_pass_removes_scratch() {
+    // Cancelled at pass 2's first report: the scratch file is open by then.
+    let p = one(s(0), s(10));
+    let rg = range(p.from, p.to);
+    let mut ctl = Ctl {
+        cancel_in: Some(AudioPhase::MixEncode),
+        ..Ctl::default()
+    };
+    let t = template("av1-web");
+    let (j, out) = export(&p, &rg, &t, &mut Synth::of(sine(440.0, 0.1)), &mut ctl);
+    assert_eq!(out.unwrap_err().code, "JOB_CANCELLED");
+    assert!(ctl.reports.iter().any(|r| r.0 == AudioPhase::MixEncode));
+    assert!(
+        !j.job.output().join(SCRATCH).exists(),
+        "nothing left behind"
+    );
+    assert_eq!(std::fs::read_dir(j.job.output()).unwrap().count(), 0);
 }
 
 #[test]
@@ -816,7 +961,7 @@ fn render_mode_reads_no_cache() {
     let p = one(s(0), s(5));
     // A listen reads the (silent) entry: the fixture is a valid one.
     let mut listen = Opener::new(&m, None, Mode::Listen);
-    let _ = listen.sources(&p);
+    listen.sources(&p).unwrap();
     assert_eq!((listen.count(true), listen.count(false)), (1, 0));
     // An export ignores it and decodes the original.
     let mut render = Opener::new(&m, None, Mode::Render);
@@ -834,8 +979,61 @@ fn render_mode_reads_no_cache() {
     let (_j, e) = export(&p, &rg, &t, &mut render, &mut Ctl::default());
     let e = e.unwrap_err();
     assert_eq!(e.code, "ORIGINALS_MISSING");
-    assert_eq!(e.details["assets"][0]["asset"], "a1");
-    assert_eq!(e.details["assets"][0]["reason"], "notFound");
+    assert_eq!(
+        e.details,
+        serde_json::json!({ "assets": [{ "asset": "a1", "reason": "notFound" }] }),
+        "Global Constraints' shape, no stray top-level asset"
+    );
+    // `sources` answers the error in an export too, never a silent mix.
+    let mut render = Opener::new(&m, None, Mode::Render);
+    let e = render.sources(&p).err().expect("an error");
+    assert_eq!(e.code, "ORIGINALS_MISSING");
+}
+
+/// The mix's sources from `inner`, then `then` run (between the open and the first read).
+struct Then<'a, F: FnMut()> {
+    inner: Opener<'a>,
+    then: F,
+}
+
+impl<F: FnMut()> MixSources for Then<'_, F> {
+    fn open(
+        &mut self,
+        plan: &AudioPlan,
+    ) -> Result<(AudioPlan, BTreeMap<String, Box<dyn PcmSource>>), CoreError> {
+        let v = self.inner.open(plan)?;
+        (self.then)();
+        Ok(v)
+    }
+}
+
+#[test]
+fn decoder_failing_mid_mix_names_asset() {
+    // The original decodes when the asset is decided, and is damaged (same size, mtime and
+    // file) before the item's decoder opens at its first read: the decoder's code, naming it.
+    let tmp = tempfile::tempdir().unwrap();
+    let o = original_file(tmp.path(), "tone.wav", &tone_wav());
+    let path = std::path::PathBuf::from(&o.path);
+    let m = manifest(o, None);
+    let p = one(s(0), s(2));
+    let rg = range(p.from, p.to);
+    let damage = || {
+        use std::io::{Seek, SeekFrom, Write};
+        let mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
+        let mut f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        f.seek(SeekFrom::Start(0)).unwrap();
+        f.write_all(&[0xA5; 64]).unwrap();
+        f.set_modified(mtime).unwrap();
+    };
+    let mut src = Then {
+        inner: Opener::new(&m, None, Mode::Render),
+        then: damage,
+    };
+    let (j, e) = export(&p, &rg, &template("av1-web"), &mut src, &mut Ctl::default());
+    let e = e.unwrap_err();
+    assert_ne!(e.code, "ORIGINALS_MISSING", "{e:?}");
+    assert_eq!(e.details["asset"], "a1", "{e:?}");
+    assert!(!j.job.output().join(SCRATCH).exists());
 }
 
 #[test]
@@ -861,7 +1059,7 @@ fn undecodable_audio_refuses() {
     let p = one(s(0), s(1));
     // A listen plays it silent and notes it.
     let mut listen = Opener::new(&m, None, Mode::Listen);
-    let _ = listen.sources(&p);
+    listen.sources(&p).unwrap();
     assert_eq!(
         listen.missing().get("a1").map(String::as_str),
         Some("CODEC_UNAVAILABLE")

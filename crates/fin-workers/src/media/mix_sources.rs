@@ -105,7 +105,11 @@ fn originals_missing(mode: Mode, asset: &str, reason: &str, message: String) -> 
 }
 
 /// A decoder's refusal in an export: its own code and details, with the asset named.
+/// `ORIGINALS_MISSING` names it already (`{assets: [{asset, reason}]}`) and is kept as is.
 fn refused(asset: &str, mut e: CoreError) -> CoreError {
+    if e.code == "ORIGINALS_MISSING" {
+        return e;
+    }
     match &mut e.details {
         Value::Object(m) => {
             m.insert("asset".into(), json!(asset));
@@ -116,6 +120,14 @@ fn refused(asset: &str, mut e: CoreError) -> CoreError {
 }
 
 impl Pool {
+    /// A failure to open a decoder: an export's names the asset ([`refused`]).
+    fn failed(&self, e: CoreError) -> CoreError {
+        match self.mode {
+            Mode::Listen => e,
+            Mode::Render => refused(&self.asset, e),
+        }
+    }
+
     /// A decoder for a first read at `at`, marked held.
     fn take(&mut self, at: i64) -> Result<usize, CoreError> {
         let at = at.max(0);
@@ -127,17 +139,20 @@ impl Pool {
             None => {
                 let file = open_original_in(&self.original, self.confine.as_deref())
                     .map_err(|r| originals_missing(self.mode, &self.asset, r.reason, r.message))?;
-                let src = DecodedSource::open(file, PcmRecipe::Pcm48)?;
+                let src =
+                    DecodedSource::open(file, PcmRecipe::Pcm48).map_err(|e| self.failed(e))?;
                 if src.feed_layout() != self.layout {
                     let during = match self.mode {
                         Mode::Listen => "the listen",
                         Mode::Render => "the export",
                     };
-                    return Err(CoreError::new(
-                        "MEDIA_CORRUPT",
-                        format!("the original's channel layout changed during {during}"),
-                    )
-                    .with_details(json!({ "reason": "channelsChange" })));
+                    return Err(self.failed(
+                        CoreError::new(
+                            "MEDIA_CORRUPT",
+                            format!("the original's channel layout changed during {during}"),
+                        )
+                        .with_details(json!({ "reason": "channelsChange" })),
+                    ));
                 }
                 self.counters.opened.set(self.counters.opened.get() + 1);
                 self.decoders.push(Pooled {
@@ -363,17 +378,23 @@ impl<'a> Opener<'a> {
         Ok((plan, out))
     }
 
-    /// A listen's sources ([`Mode::Listen`]: an asset that cannot be read is silent, never an
-    /// error).
+    /// `plan`'s sources. A listen's never fail ([`Mode::Listen`]: every failure is a verdict,
+    /// and an asset that cannot be read is silent); an export's answer the failure.
+    #[allow(clippy::type_complexity)]
     pub(super) fn sources(
         &mut self,
         plan: &AudioPlan,
-    ) -> (AudioPlan, BTreeMap<String, Box<dyn PcmSource>>) {
-        debug_assert_eq!(self.mode, Mode::Listen);
+    ) -> Result<(AudioPlan, BTreeMap<String, Box<dyn PcmSource>>), CoreError> {
         match self.build(plan) {
-            Ok(v) => v,
-            // A listen records every failure as a verdict; only the plan's own clone is left.
-            Err(_) => (plan.clone(), BTreeMap::new()),
+            Ok(v) => Ok(v),
+            Err(e) if self.mode == Mode::Render => Err(e),
+            Err(e) => {
+                if cfg!(debug_assertions) {
+                    unreachable!("a listen's sources failed: {e:?}");
+                }
+                // Release builds: the listen goes on, every asset silent.
+                Ok((plan.clone(), BTreeMap::new()))
+            }
         }
     }
 

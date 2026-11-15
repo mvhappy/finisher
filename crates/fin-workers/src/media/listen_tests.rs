@@ -112,7 +112,7 @@ fn cuts(n: i64, len: Rational) -> AudioPlan {
 }
 
 fn run_pass(opener: &mut Opener<'_>, plan: &AudioPlan) -> fin_media::jobs::ListenStats {
-    let (plan, sources) = opener.sources(plan);
+    let (plan, sources) = opener.sources(plan).unwrap();
     let mut pass = Pass::new(&plan, sources).unwrap();
     let (start, end) = range(&plan).unwrap();
     let mut at = start;

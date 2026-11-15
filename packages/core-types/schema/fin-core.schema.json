@@ -18869,6 +18869,11 @@
         "before": {
           "$ref": "#/$defs/LoudnessMeasured"
         },
+        "ceiling": {
+          "description": "The ceiling the limiter holds, in dBTP: the template's `truePeak`, or 0 dBTP for a\ntarget without one (a gain never clips); absent for `loudness: null` (no limiter).",
+          "format": "double",
+          "type": "number"
+        },
         "gainDb": {
           "format": "double",
           "type": "number"
