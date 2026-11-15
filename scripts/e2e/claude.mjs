@@ -224,14 +224,19 @@ async function scenario(mode, env) {
     const procsBefore = records().length;
     const carried = consoleCli(sd, ["agent", "prompt", A.id, PROMPTS.carryOn, "--json"]);
     assertEqual(carried.status, 0, `agent prompt after the restart (${carried.stderr})`);
-    // Finisher's shell is the CLI's MCP call into finisherd (plan 7D Task 19): when the server died
-    // the CLI's call failed with it and went into its transcript as an error, so the resumed CLI
-    // finds nothing open to ask again and the credits marker can never be committed twice.
+    // Finisher's shell is the CLI's MCP call into finisherd (plan 7D Task 19). Direct, the CLI
+    // outlives the server: its call failed with it and went into its transcript as an error, so
+    // the resumed CLI finds nothing open. Under the launcher the CLI dies with it (the reaper's
+    // parent-death signal) before it can write that: the call stays open, the resumed CLI asks it
+    // again and the runtime refuses it. Either way the credits marker is never committed twice.
     const resumed = await until("the resumed CLI process", () => (records().length > procsBefore ? records().at(-1) : undefined), 60_000);
     assertEqual(resumed.argv.some((a) => a.startsWith("--resume")), true, "the new process resumed the CLI's transcript");
-    assertEqual([resumed.resume.found, resumed.resume.dangling], [true, []], "the CLI's shell call ended with the server: nothing left open");
-    assertEqual([resumed.reran, resumed.rerunDenied], [undefined, undefined], "nothing asked again");
+    const leftOpen = direct ? [] : ["toolu_crash_1"];
+    assertEqual([resumed.resume.found, resumed.resume.dangling], [true, leftOpen], direct ? "the CLI's shell call ended with the server: nothing left open" : "the CLI died with the launcher: only its shell call left open");
     await waitSession(server, A.id, ["idle", "interrupted"]).then((s) => assertEqual([s.status, s.statusReason ?? null], ["idle", null], "A after the resumed turn"));
+    // The re-ask happens at the turn's start, after the record first appears: read it once the turn ended.
+    const turned = records().at(-1);
+    assertEqual([turned.reran, turned.rerunDenied], [undefined, direct ? undefined : leftOpen], direct ? "nothing asked again" : "the CLI asked the open call again and the runtime refused it");
     assertEqual((records().at(-1).spawned ?? []).length, 0, "the refused call ran nothing");
     assertEqual(txsOf(sd, A.id).map((t) => t.txId), commits, "no repeated commit in session_txs after the resume");
     assertEqual(await branchLog(root), historyA, "no repeated commit on the session branch after the resume");
