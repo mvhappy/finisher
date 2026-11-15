@@ -138,4 +138,133 @@ mod tests {
             assert!(original_file(&link).is_none());
         }
     }
+
+    // ---- font files: only pinned faces whose bytes hash to the pin, inside the project ------
+
+    fn font_asset(id: &str, path: &str, sha256: &str) -> fin_core::Asset {
+        fin_core::Asset {
+            id: id.into(),
+            kind: fin_core::AssetKind::Font,
+            path: path.into(),
+            fingerprint: format!("fp1:{id}"),
+            bin: None,
+            duration: None,
+            video: None,
+            audio: None,
+            image: None,
+            lottie: None,
+            font: Some(fin_core::FontFile {
+                sha256: sha256.into(),
+                size: 4,
+                format: fin_core::FontFormat::Ttf,
+                faces: Vec::new(),
+            }),
+            lut: None,
+        }
+    }
+
+    fn pin(sha256: &str) -> fin_core::FontPin {
+        fin_core::FontPin {
+            family: "Inter".into(),
+            weight: 400,
+            italic: false,
+            face: 0,
+            sha256: sha256.into(),
+            size: 4,
+            format: fin_core::FontFormat::Ttf,
+            scripts: vec!["Latn".into()],
+            source: fin_core::FontSource::Catalog {
+                entry: "inter".into(),
+                style: "400".into(),
+                catalog: "2026.11.1".into(),
+            },
+        }
+    }
+
+    /// `p/fonts/good.ttf` (pinned), `p/fonts/other.ttf` (a valid font no pin names), `x.ttf`
+    /// beside the project (pinned, its bytes right, its stored path climbing out) and a file
+    /// whose bytes are not its pin's (a crafted asset naming a cached face's sha256).
+    fn font_project(tmp: &std::path::Path) -> (fin_core::Project, std::path::PathBuf) {
+        let dir = tmp.join("p");
+        fs::create_dir_all(dir.join("fonts")).unwrap();
+        let sha = |b: &[u8]| fin_fonts::sha256_hex(b);
+        fs::write(dir.join("fonts/good.ttf"), b"good").unwrap();
+        fs::write(dir.join("fonts/other.ttf"), b"othr").unwrap();
+        fs::write(tmp.join("x.ttf"), b"outs").unwrap();
+        let secret = tmp.join("id_rsa");
+        fs::write(&secret, b"PRIVATE KEY").unwrap();
+        let mut p =
+            fin_core::new_project("p1".into(), "Fonts".into(), Rational::from_int(30)).unwrap();
+        let assets = [
+            font_asset("f1", "fonts/good.ttf", &sha(b"good")),
+            font_asset("f2", "fonts/other.ttf", &sha(b"othr")),
+            font_asset("f3", "../x.ttf", &sha(b"outs")),
+            font_asset("f4", secret.to_str().unwrap(), &sha(b"cached face")),
+        ];
+        p.assets = assets.into_iter().map(|a| (a.id.clone(), a)).collect();
+        for (k, s) in [
+            ("k1", sha(b"good")),
+            ("k3", sha(b"outs")),
+            ("k4", sha(b"cached face")),
+        ] {
+            p.fonts.pins.insert(k.into(), pin(&s));
+        }
+        (p, dir)
+    }
+
+    #[test]
+    fn look_fonts_are_pinned_inside_and_hash_to_their_pin() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tmp = fs::canonicalize(tmp.path()).unwrap();
+        let (p, dir) = font_project(&tmp);
+        let m = build_manifest(&p, &dir, &[plan(vec![])], None);
+        let good = dir.join("fonts").join("good.ttf");
+        let files: Vec<(&str, &str)> = m
+            .fonts
+            .files
+            .iter()
+            .map(|f| (f.sha256.as_str(), f.original.path.as_str()))
+            .collect();
+        assert_eq!(
+            files,
+            [(
+                fin_fonts::sha256_hex(b"good").as_str(),
+                good.to_str().unwrap()
+            )]
+        );
+        assert_eq!(source_files(&m), [good.to_str().unwrap()]);
+    }
+
+    #[test]
+    fn look_never_grants_an_original_whose_path_escapes() {
+        // `../../outside.mp4` from `<tmp>/a/p` is `<tmp>/outside.mp4`: a file is there, but a
+        // stored relative path may not leave the project folder (the originals' rule).
+        let tmp = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(tmp.path()).unwrap();
+        let dir = base.join("a").join("p");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(base.join("outside.mp4"), b"not yours").unwrap();
+        fs::write(dir.join("in.mp4"), b"mine").unwrap();
+        let mut p =
+            fin_core::new_project("p1".into(), "Esc".into(), Rational::from_int(30)).unwrap();
+        for (id, path) in [("a1", "../../outside.mp4"), ("a2", "in.mp4")] {
+            let mut a = font_asset(id, path, "x");
+            a.kind = fin_core::AssetKind::Media;
+            a.font = None;
+            p.assets.insert(id.into(), a);
+        }
+        let m = build_manifest(
+            &p,
+            &dir,
+            &[plan(vec![layer(Some("a1")), layer(Some("a2"))])],
+            None,
+        );
+        let got: Vec<(&str, bool, Option<&str>)> = m
+            .assets
+            .iter()
+            .map(|a| (a.asset.as_str(), a.original.is_some(), a.refused.as_deref()))
+            .collect();
+        assert_eq!(got, [("a1", false, Some("escapes")), ("a2", true, None)]);
+        assert_eq!(source_files(&m), [dir.join("in.mp4").to_str().unwrap()]);
+    }
 }

@@ -72,6 +72,7 @@ fn job_for(asset: &str, fp: &str, path: &std::path::Path) -> Job {
             fingerprint: fp.into(),
             original: Some(original(path)),
             proxies: Vec::new(),
+            refused: None,
         }],
         fonts: ManifestFonts::default(),
         pcm: Default::default(),

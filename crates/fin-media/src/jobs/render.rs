@@ -470,6 +470,10 @@ pub struct ReportLoudness {
     pub gain_db: f64,
     /// The true-peak limiter ran.
     pub limited: bool,
+    /// The ceiling the limiter holds, in dBTP: the template's `truePeak`, or 0 dBTP for a
+    /// target without one (a gain never clips); absent for `loudness: null` (no limiter).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ceiling: Option<f64>,
 }
 
 /// The audio track and the encoder that made it.

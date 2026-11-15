@@ -159,10 +159,10 @@ fn corr(a: &[f32], b: &[f32], lag: i64) -> f64 {
 #[test]
 fn aac_lc_round_trip() {
     // 1 kHz at −6 dBFS, 192 kb/s stereo (6E's template rate): level ±0.3 dB, the residual after
-    // aligning by `priming` (1,024) at most −20 dB.
+    // aligning by `priming` (1,600) at most −20 dB.
     let src = stereo_sine(1000.0, -6.0, RATE as usize);
     let enc = encode(&src, 2, 192_000);
-    assert_eq!(enc.len.priming, 1024);
+    assert_eq!(enc.len.priming, 1600);
     assert_eq!(enc.len.valid, RATE as u64);
     let CodecConfig::Aac { .. } = &enc.config else {
         panic!("an esds record")
@@ -215,6 +215,29 @@ fn aac_mono_round_trip() {
     assert!(level.abs() <= 0.3, "mono level {level:.3} dB");
 }
 
+/// The priming is the encoder's whole delay for broadband content too (6E Task 9): an impulse
+/// train decodes, aligned by `priming`, with every impulse at its input sample. (A 1 kHz sine
+/// repeats every 48 samples, so it cannot tell a delay of 576 from none.)
+#[test]
+fn aac_priming_is_the_whole_delay_for_impulses() {
+    let n = RATE as usize;
+    let src: Vec<f32> = (0..n)
+        .flat_map(|i| {
+            let v = if i % 4_800 == 2_000 { 0.5 } else { 0.0 };
+            [v, v]
+        })
+        .collect();
+    let enc = encode(&src, 2, 192_000);
+    let out = aligned(&enc, 2);
+    let left = channel(&out, 2, 0);
+    for (w, win) in left.chunks(4_800).enumerate() {
+        let peak = (0..win.len())
+            .max_by(|&a, &b| win[a].abs().total_cmp(&win[b].abs()))
+            .unwrap();
+        assert_eq!(peak, 2_000, "impulse {w}");
+    }
+}
+
 #[test]
 fn aac_gapless_lengths() {
     for n in [1usize, 1_023, 1_024, 1_025, 48_000, 48_001] {
@@ -226,7 +249,7 @@ fn aac_gapless_lengths() {
             padding,
         } = enc.len;
         assert_eq!(valid, n as u64, "valid is the samples sent");
-        assert_eq!(priming, 1024, "{n}");
+        assert_eq!(priming, 1600, "{n}");
         assert!(padding < FRAME, "{n}: {:?}", enc.len);
         let (all, _) = decode_all(&enc, 2);
         assert_eq!(
@@ -239,7 +262,7 @@ fn aac_gapless_lengths() {
         let a = d.info().audio.clone().unwrap();
         assert_eq!(
             (a.priming, a.padding),
-            (1024, padding),
+            (1600, padding),
             "{n}: the edit's media time and the demuxer's padding"
         );
         let (_, pcm, _) = read(bytes).unwrap();

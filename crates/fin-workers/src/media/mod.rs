@@ -53,6 +53,7 @@ mod look;
 mod lotties;
 mod luts;
 mod mattes;
+mod mix_sources;
 mod open_cache;
 mod pcm;
 mod pictures;
@@ -61,6 +62,7 @@ mod probe_deep;
 mod proxy;
 mod proxy_audio;
 mod proxy_source;
+mod render_audio;
 #[cfg(feature = "test-hooks")]
 mod render_probe;
 mod render_video;

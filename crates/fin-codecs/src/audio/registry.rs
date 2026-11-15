@@ -181,6 +181,9 @@ mod tests {
         fn frame_size(&self) -> u32 {
             1024
         }
+        fn backend(&self) -> crate::traits::BackendId {
+            crate::traits::BackendId("hypothetical-gpu")
+        }
     }
 
     impl AudioEncoderBackend for Fake {

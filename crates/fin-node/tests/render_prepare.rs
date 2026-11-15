@@ -1,0 +1,738 @@
+//! The inputs of a `media.render` job (plan 6E Task 7b, Decisions 8, 9, 10; review focus 1):
+//! the snapshot at the rev preflight checked, the facts read again there and compared, a
+//! whole-range manifest with no proxies, the plan samples on the frame grid and the audio plan's
+//! hash. The crate is a napi `cdylib`, so this includes the napi-free modules
+//! (`src/media/render_inputs.rs` over `facts.rs` and `inputs.rs`).
+
+#![allow(dead_code)]
+// Tests build and inspect temporary trees by path; none is a library reader.
+#![allow(clippy::disallowed_methods)]
+
+#[path = "../src/media/facts.rs"]
+mod facts;
+#[path = "../src/media/inputs.rs"]
+mod inputs;
+#[path = "../src/media/render_inputs.rs"]
+mod render_inputs;
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use facts::{Read, read};
+use fin_core::eval::{eval_audio, eval_frame};
+use fin_core::layout::testing::FakeMeasurer;
+use fin_core::{
+    Asset, AssetKind, Item, ItemBody, Op, Project, Rational, SCHEMA_VERSION, Timeline, Track,
+    TrackKind, Tx, VideoInfo,
+};
+use fin_media::export::template;
+use fin_media::jobs::{
+    JobSnapshot, PlanSample, RenderManifest, RenderParams, RenderPurpose, RenderRange,
+    audio_plan_hash,
+};
+use fin_store::{MAIN, Store};
+use render_inputs::{Prepared, agrees, prepare};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+fn secs(n: i64) -> Rational {
+    Rational::from_int(n)
+}
+
+fn r(s: &str) -> Rational {
+    s.parse().unwrap()
+}
+
+/// `n` bytes of a pattern seeded by `seed` (over 192 KiB: head, middle and tail are sampled).
+fn bytes(seed: u8, n: usize) -> Vec<u8> {
+    (0..n).map(|i| (i as u8).wrapping_mul(31) ^ seed).collect()
+}
+
+/// A 16-bit stereo 48 kHz WAV of 300 KiB (its samples `bytes(seed)`): a source the shallow
+/// probe reads and this build decodes.
+fn wav(seed: u8) -> Vec<u8> {
+    let data = bytes(seed, (300 << 10) - 44);
+    let mut w = Vec::with_capacity(300 << 10);
+    w.extend_from_slice(b"RIFF");
+    w.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+    w.extend_from_slice(b"WAVEfmt ");
+    w.extend_from_slice(&16u32.to_le_bytes());
+    for v in [1u16, 2] {
+        w.extend_from_slice(&v.to_le_bytes());
+    }
+    w.extend_from_slice(&48_000u32.to_le_bytes());
+    w.extend_from_slice(&192_000u32.to_le_bytes());
+    for v in [4u16, 16] {
+        w.extend_from_slice(&v.to_le_bytes());
+    }
+    w.extend_from_slice(b"data");
+    w.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    w.extend_from_slice(&data);
+    w
+}
+
+/// Writes `rel` below `dir` (a 300 KiB WAV) and answers its fast fingerprint.
+fn write(dir: &Path, rel: &str, seed: u8) -> String {
+    write_bytes(dir, rel, &wav(seed))
+}
+
+fn write_bytes(dir: &Path, rel: &str, b: &[u8]) -> String {
+    let p = dir.join(rel);
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    fs::write(&p, b).unwrap();
+    fin_probe::fingerprint(&p).unwrap()
+}
+
+fn media(id: &str, path: &str, fp: &str) -> Asset {
+    Asset {
+        id: id.into(),
+        kind: AssetKind::Media,
+        path: path.into(),
+        fingerprint: fp.into(),
+        bin: None,
+        duration: Some(secs(7200)),
+        video: Some(VideoInfo::coded(1920, 1080, secs(30))),
+        audio: None,
+        image: None,
+        lottie: None,
+        font: None,
+        lut: None,
+    }
+}
+
+fn track(id: &str, kind: TrackKind, items: Vec<Item>) -> Track {
+    let mut t = Track::new(id, kind, id.to_uppercase());
+    t.items = items;
+    t
+}
+
+/// A project of one timeline `tl1` at `rate` holding `tracks`.
+fn project(rate: Rational, assets: Vec<Asset>, tracks: Vec<Track>) -> Project {
+    let mut p = fin_core::new_project("p1".into(), "Render".into(), rate).unwrap();
+    p.timelines = vec![Timeline {
+        id: "tl1".into(),
+        name: "tl1".into(),
+        rate,
+        resolution: fin_core::Resolution {
+            width: 1920,
+            height: 1080,
+        },
+        markers: Vec::new(),
+        tracks,
+    }];
+    p.assets = assets.into_iter().map(|a| (a.id.clone(), a)).collect();
+    p
+}
+
+/// `a1` (`media/a1.mov`) as one clip of `len` seconds at `rate`, in `dir`.
+fn one_clip(dir: &Path, rate: Rational, len: Rational) -> Read {
+    let fp = write(dir, "media/a1.mov", 1);
+    let p = project(
+        rate,
+        vec![media("a1", "media/a1.mov", &fp)],
+        vec![track(
+            "v1",
+            TrackKind::Video,
+            vec![Item::clip("c1", "a1", secs(0), secs(0), len)],
+        )],
+    );
+    Read {
+        branch: MAIN.into(),
+        rev: 7,
+        tx_hash: None,
+        project: p,
+        project_dir: dir.to_path_buf(),
+    }
+}
+
+/// The params a submitter sends after a preflight of `r` over `[from, to)` passed: the facts'
+/// digest, no plan samples.
+fn params(r: &Read, from: Rational, to: Rational) -> RenderParams {
+    let f = facts::facts(
+        r,
+        "tl1",
+        Some(from),
+        Some(to),
+        Some(&FakeMeasurer::default()),
+    )
+    .unwrap();
+    RenderParams {
+        project_id: "p1".into(),
+        branch: r.branch.clone(),
+        rev: r.rev,
+        facts_digest: f.digest(),
+        timeline: "tl1".into(),
+        from,
+        to,
+        template: template::find("av1-web").unwrap().clone(),
+        pack: None,
+        purpose: RenderPurpose::Export,
+        out_name: "export.mp4".into(),
+        plan_samples: Vec::new(),
+        audio_plan: None,
+    }
+}
+
+/// A job's `in/` directory (inside its job directory, as `write_json` expects).
+fn job_in(tmp: &TempDir) -> PathBuf {
+    let base = fs::canonicalize(tmp.path()).unwrap();
+    let dir = base.join("jobs").join("j1").join("in");
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn run(r: &Read, p: &RenderParams, dir: &Path) -> Result<Prepared, fin_core::CoreError> {
+    prepare(r, p, dir, None, None, Some(&FakeMeasurer::default()))
+}
+
+fn json_of(dir: &Path, name: &str) -> Value {
+    serde_json::from_slice(&fs::read(dir.join(name)).unwrap()).unwrap()
+}
+
+fn manifest(dir: &Path) -> RenderManifest {
+    serde_json::from_value(json_of(dir, "manifest.json")).unwrap()
+}
+
+// ---- plan samples ---------------------------------------------------------------------------
+
+/// Task 10's rule: the first and last frame are sampled, and every sample's `at` is exactly
+/// `from + n / rate` for a frame `0 <= n < N` (otherwise `PLAN_MISMATCH {reason: noSample}`).
+fn satisfies_worker_rule(range: &RenderRange, samples: &[PlanSample]) {
+    let frames: Vec<u64> = samples
+        .iter()
+        .map(|s| {
+            let n =
+                s.at.checked_sub(range.from)
+                    .unwrap()
+                    .checked_mul(range.rate)
+                    .unwrap();
+            assert_eq!(n.den(), 1, "sample at {} is off the frame grid", s.at);
+            let n = u64::try_from(n.num()).expect("a sample before the range");
+            assert!(
+                n < range.frames,
+                "sample at {} is past the last frame",
+                s.at
+            );
+            assert_eq!(range.frame_time(n).unwrap(), s.at);
+            n
+        })
+        .collect();
+    assert_eq!(frames.first(), Some(&0), "the first frame is not sampled");
+    assert_eq!(
+        frames.last(),
+        Some(&(range.frames - 1)),
+        "the last frame is not sampled"
+    );
+    assert!(
+        frames.windows(2).all(|w| w[0] < w[1]),
+        "{frames:?} not increasing"
+    );
+}
+
+#[test]
+fn plan_samples_first_last_every_10s() {
+    let tmp = TempDir::new().unwrap();
+    let rd = one_clip(tmp.path(), secs(30), secs(25));
+    let p = params(&rd, secs(0), secs(25));
+    let dir = job_in(&tmp);
+    let got = run(&rd, &p, &dir).unwrap();
+    let at: Vec<Rational> = got.plan_samples.iter().map(|s| s.at).collect();
+    assert_eq!(at, [secs(0), secs(10), secs(20), r("749/30")]);
+    // Each hash is the plan the worker evaluates at that frame.
+    let m = FakeMeasurer::default();
+    for s in &got.plan_samples {
+        let plan = eval_frame(&rd.project, "tl1", s.at, Some(&m)).unwrap();
+        assert_eq!(s.blake3, inputs::plan_hash(&plan), "at {}", s.at);
+    }
+    let range = RenderRange::of(secs(0), secs(25), secs(30), secs(25)).unwrap();
+    assert_eq!(range.sample_frames(), [0, 300, 600, 749]);
+}
+
+#[test]
+fn plan_samples_on_the_frame_grid() {
+    // What prepare writes satisfies the worker's rule at awkward rates and starts.
+    let cases = [
+        (secs(30), secs(0), secs(25)),
+        (r("30000/1001"), r("1/3"), secs(31)),
+        (secs(24), r("1/3"), secs(2)),
+        (r("24000/1001"), secs(5), r("5001/1000")),
+        (secs(25), secs(0), r("1/50")),
+        // Below 0.1 fps: a frame every 20 s.
+        (r("1/20"), secs(0), secs(40)),
+    ];
+    for (rate, from, to) in cases {
+        let tmp = TempDir::new().unwrap();
+        let rd = one_clip(tmp.path(), rate, secs(40));
+        let p = params(&rd, from, to);
+        let dir = job_in(&tmp);
+        let got = run(&rd, &p, &dir).unwrap();
+        let range = RenderRange::of(from, to, rate, secs(40)).unwrap();
+        satisfies_worker_rule(&range, &got.plan_samples);
+        // Exactly the frames the worker requires, no more.
+        let frames: Vec<u64> = got
+            .plan_samples
+            .iter()
+            .map(|s| {
+                let n = s.at.checked_sub(from).unwrap().checked_mul(rate).unwrap();
+                n.num() as u64
+            })
+            .collect();
+        assert_eq!(frames, range.sample_frames());
+        let written: RenderParams = serde_json::from_value(json_of(&dir, "params.json")).unwrap();
+        satisfies_worker_rule(&range, &written.plan_samples);
+        assert_eq!(written.plan_samples, got.plan_samples);
+    }
+}
+
+#[test]
+fn audio_plan_hash_written() {
+    let tmp = TempDir::new().unwrap();
+    let rd = one_clip(tmp.path(), secs(30), secs(25));
+    let p = params(&rd, r("1/3"), secs(12));
+    let dir = job_in(&tmp);
+    let got = run(&rd, &p, &dir).unwrap();
+    let want = audio_plan_hash(&eval_audio(&rd.project, "tl1", r("1/3"), secs(12)).unwrap());
+    assert_eq!(got.audio_plan, want);
+    let written: RenderParams = serde_json::from_value(json_of(&dir, "params.json")).unwrap();
+    assert_eq!(written.audio_plan.as_deref(), Some(want.as_str()));
+    assert_eq!(written.plan_samples, got.plan_samples);
+    // Everything else in params.json is what the submitter sent.
+    let mut again = written.clone();
+    again.plan_samples = Vec::new();
+    again.audio_plan = None;
+    assert_eq!(again, p);
+}
+
+// ---- the manifest ---------------------------------------------------------------------------
+
+#[test]
+fn render_manifest_has_no_proxies() {
+    let tmp = TempDir::new().unwrap();
+    let rd = one_clip(tmp.path(), secs(30), secs(25));
+    let p = params(&rd, secs(0), secs(25));
+    let dir = job_in(&tmp);
+    let got = run(&rd, &p, &dir).unwrap();
+    let m = manifest(&dir);
+    assert_eq!(m.assets.len(), 1);
+    assert!(m.assets.iter().all(|a| a.proxies.is_empty()));
+    assert!(m.pcm.is_empty(), "export reads no cache entry");
+    assert!(got.sources.iter().all(|s| !s.contains("cache")));
+    // The render path never asks the cache for a proxy (owner answer 4; A4's opt-in is a look's).
+    for file in ["render.rs", "render_inputs.rs"] {
+        let src = fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("src/media")
+                .join(file),
+        )
+        .unwrap();
+        for word in [
+            "with_proxies",
+            "proxies_for",
+            "attachProxies",
+            "proxy_files",
+        ] {
+            assert!(!src.contains(word), "{file} names {word}");
+        }
+    }
+}
+
+#[test]
+fn manifest_covers_the_whole_range() {
+    // Samples at 0, 10, 20 and 24 29/30 s see only `a1`; `a2` lies wholly between two.
+    let tmp = TempDir::new().unwrap();
+    let fp1 = write(tmp.path(), "media/a1.mov", 1);
+    let fp2 = write(tmp.path(), "media/a2.mov", 2);
+    let p = project(
+        secs(30),
+        vec![
+            media("a1", "media/a1.mov", &fp1),
+            media("a2", "media/a2.mov", &fp2),
+        ],
+        vec![
+            track(
+                "v1",
+                TrackKind::Video,
+                vec![Item::clip("c1", "a1", secs(0), secs(0), secs(25))],
+            ),
+            track(
+                "v2",
+                TrackKind::Video,
+                vec![Item::clip("c2", "a2", secs(12), secs(0), r("1/2"))],
+            ),
+        ],
+    );
+    let rd = Read {
+        branch: MAIN.into(),
+        rev: 3,
+        tx_hash: None,
+        project: p,
+        project_dir: tmp.path().to_path_buf(),
+    };
+    let dir = job_in(&tmp);
+    run(&rd, &params(&rd, secs(0), secs(25)), &dir).unwrap();
+    let ids: Vec<String> = manifest(&dir).assets.into_iter().map(|a| a.asset).collect();
+    assert_eq!(ids, ["a1", "a2"]);
+}
+
+#[test]
+fn missing_original_in_manifest_as_null() {
+    let tmp = TempDir::new().unwrap();
+    let fp = write(tmp.path(), "media/a1.mov", 1);
+    let p = project(
+        secs(30),
+        vec![
+            media("a1", "media/a1.mov", &fp),
+            media("a2", "media/gone.mov", "fp1:x"),
+            media("a3", "media/unused.mov", "fp1:y"),
+        ],
+        Vec::new(),
+    );
+    let ids = BTreeSet::from(["a1".to_string(), "a2".to_string(), "nope".to_string()]);
+    let m = inputs::build_manifest_for(&p, tmp.path(), &ids, &BTreeSet::new(), None);
+    let got: Vec<(&str, bool)> = m
+        .assets
+        .iter()
+        .map(|a| (a.asset.as_str(), a.original.is_some()))
+        .collect();
+    // Listed with no original, never dropped; an id the project lacks has nothing to list; an
+    // asset outside the set is not listed.
+    assert_eq!(got, [("a1", true), ("a2", false)]);
+    assert!(m.assets.iter().all(|a| a.proxies.is_empty()));
+    let wire = serde_json::to_value(&m).unwrap();
+    assert_eq!(wire["assets"][1]["original"], Value::Null);
+}
+
+#[test]
+fn sources_are_originals_and_fonts_only() {
+    let tmp = TempDir::new().unwrap();
+    let rd = one_clip(tmp.path(), secs(30), secs(25));
+    let p = params(&rd, secs(0), secs(25));
+    let dir = job_in(&tmp);
+    let cache = tmp.path().join("server-data").join("fonts");
+    let got = prepare(
+        &rd,
+        &p,
+        &dir,
+        Some(&cache),
+        None,
+        Some(&FakeMeasurer::default()),
+    )
+    .unwrap();
+    let original = tmp.path().join("media").join("a1.mov");
+    assert_eq!(got.sources, [original.to_str().unwrap()]);
+    // The font cache is the manifest's to name, never a source to grant.
+    let m = manifest(&dir);
+    assert_eq!(m.fonts.cache.as_deref(), cache.to_str());
+    assert_eq!(
+        m.assets[0].original.as_ref().unwrap().path,
+        original.to_str().unwrap()
+    );
+}
+
+// ---- the facts at the checked rev -----------------------------------------------------------
+
+struct Env {
+    _tmp: TempDir,
+    data: PathBuf,
+    dir: PathBuf,
+    jobs: TempDir,
+}
+
+fn env() -> Env {
+    let tmp = TempDir::new().unwrap();
+    Env {
+        data: tmp.path().join("server-data"),
+        dir: tmp.path().join("p"),
+        _tmp: tmp,
+        jobs: TempDir::new().unwrap(),
+    }
+}
+
+fn tx(id: &str, base_rev: u64, ops: Vec<Op>) -> Tx {
+    Tx {
+        tx_id: id.into(),
+        author: "test".into(),
+        branch: MAIN.into(),
+        base_rev,
+        schema_version: SCHEMA_VERSION,
+        args_hash: None,
+        via: None,
+        ops,
+    }
+}
+
+fn add(id: &str, path: &Path, fp: &str) -> Op {
+    fin_core::AssetAdd::media(
+        id,
+        path.to_str().unwrap(),
+        secs(60),
+        Some(VideoInfo::coded(1920, 1080, secs(30))),
+        None,
+        fp,
+    )
+    .into()
+}
+
+fn insert(id: &str, asset: &str, at: i64) -> Op {
+    fin_core::ItemInsert {
+        id: id.into(),
+        track: "t1".into(),
+        at: secs(at),
+        duration: secs(2),
+        mode: fin_core::InsertMode::Overwrite,
+        body: ItemBody::Clip {
+            asset: asset.into(),
+            source_in: secs(0),
+            speed: secs(1),
+        },
+    }
+    .into()
+}
+
+/// `a1` and a clip of it (rev 2), an original that exists, in a store.
+fn stored(e: &Env) -> Store {
+    let mut s = Store::create(&e.data, &e.dir, "Render", secs(30), None).unwrap();
+    let file = e.dir.join("media").join("a.mov");
+    let fp = write(&e.dir, "media/a.mov", 1);
+    s.commit(tx("m1", 0, vec![add("$a", &file, &fp)])).unwrap();
+    s.commit(tx("m2", 1, vec![insert("$c", "a1", 0)])).unwrap();
+    s
+}
+
+/// The params of a preflight that passed at the head of `s` over `[0, 2)`.
+fn checked(s: &Store) -> RenderParams {
+    params(&read(s, MAIN, None).unwrap(), secs(0), secs(2))
+}
+
+fn is_empty(dir: &Path) -> bool {
+    fs::read_dir(dir).unwrap().next().is_none()
+}
+
+#[test]
+fn prepare_snapshots_at_checked_rev() {
+    let e = env();
+    let mut s = stored(&e);
+    let p = checked(&s);
+    assert_eq!(p.rev, 2);
+    let at_r = read(&s, MAIN, Some(2)).unwrap();
+    // A commit lands between the preflight at 2 and prepare: a second original under the clip.
+    let file = e.dir.join("media").join("b.mov");
+    let fp = write(&e.dir, "media/b.mov", 2);
+    s.commit(tx("m3", 2, vec![add("$b", &file, &fp)])).unwrap();
+    s.commit(tx("m4", 3, vec![insert("$d", "a2", 0)])).unwrap();
+    let dir = job_in(&e.jobs);
+    let got = run(&read(&s, MAIN, Some(p.rev)).unwrap(), &p, &dir).unwrap();
+    assert_eq!(got.rev, 2);
+    let snap: JobSnapshot = serde_json::from_value(json_of(&dir, "snapshot.json")).unwrap();
+    assert_eq!((snap.rev, &snap.project), (2, &at_r.project));
+    let ids: Vec<String> = manifest(&dir).assets.into_iter().map(|a| a.asset).collect();
+    assert_eq!(ids, ["a1"]);
+    let m = FakeMeasurer::default();
+    for sample in &got.plan_samples {
+        let plan = eval_frame(&at_r.project, "tl1", sample.at, Some(&m)).unwrap();
+        assert_eq!(sample.blake3, inputs::plan_hash(&plan));
+    }
+    // At the head the same samples differ: the clip on top is another asset.
+    let head = read(&s, MAIN, None).unwrap();
+    let plan = eval_frame(&head.project, "tl1", secs(0), Some(&m)).unwrap();
+    assert_ne!(got.plan_samples[0].blake3, inputs::plan_hash(&plan));
+}
+
+#[test]
+fn prepare_refuses_changed_fact() {
+    let e = env();
+    let s = stored(&e);
+    let p = checked(&s);
+    fs::remove_file(e.dir.join("media").join("a.mov")).unwrap();
+    let dir = job_in(&e.jobs);
+    let err = run(&read(&s, MAIN, Some(p.rev)).unwrap(), &p, &dir).unwrap_err();
+    assert_eq!(err.code, "ORIGINALS_MISSING");
+    assert_eq!(
+        err.details,
+        json!({ "assets": [{ "asset": "a1", "reason": "missing" }] })
+    );
+    assert!(is_empty(&dir), "a refused prepare wrote job inputs");
+}
+
+#[test]
+fn prepare_refuses_digest_mismatch() {
+    use std::io::{Seek, SeekFrom, Write};
+    let e = env();
+    let s = stored(&e);
+    let p = checked(&s);
+    let file = e.dir.join("media").join("a.mov");
+    // Bytes the fast fingerprint does not sample change, size and mtime kept: nothing moved.
+    let mtime = fs::metadata(&file).unwrap().modified().unwrap();
+    let mut f = fs::OpenOptions::new().write(true).open(&file).unwrap();
+    f.seek(SeekFrom::Start(100 << 10)).unwrap();
+    f.write_all(b"unsampled").unwrap();
+    f.set_modified(mtime).unwrap();
+    drop(f);
+    let dir = job_in(&e.jobs);
+    run(&read(&s, MAIN, Some(p.rev)).unwrap(), &p, &dir).unwrap();
+    // Facts that differ from the checked ones without a refusal of their own.
+    let mut q = p.clone();
+    q.facts_digest = "0".repeat(64);
+    let tmp = TempDir::new().unwrap();
+    let dir = job_in(&tmp);
+    let err = run(&read(&s, MAIN, Some(q.rev)).unwrap(), &q, &dir).unwrap_err();
+    assert_eq!(err.code, "PLAN_MISMATCH");
+    assert_eq!(err.details["reason"], json!("hash"));
+    assert!(is_empty(&dir));
+    // The file is rewritten: its fingerprint moved.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    fs::write(&file, bytes(9, 300 << 10)).unwrap();
+    let tmp = TempDir::new().unwrap();
+    let dir = job_in(&tmp);
+    let err = run(&read(&s, MAIN, Some(p.rev)).unwrap(), &p, &dir).unwrap_err();
+    assert_eq!(err.code, "ASSET_CHANGED");
+    assert_eq!(err.details["asset"], json!("a1"));
+    assert!(is_empty(&dir));
+}
+
+#[test]
+fn prepare_rev_unavailable_typed() {
+    let e = env();
+    let s = stored(&e);
+    let err = read(&s, MAIN, Some(9)).err().unwrap();
+    assert_eq!(err.code, "REV_UNAVAILABLE");
+    assert_eq!(err.details["rev"], json!(9));
+}
+
+#[test]
+fn prepare_refuses_params_that_do_not_agree() {
+    let tmp = TempDir::new().unwrap();
+    let rd = one_clip(tmp.path(), secs(30), secs(25));
+    let dir = job_in(&tmp);
+    // The snapshot is of another rev, or another branch, than the params name.
+    let field = |e: fin_core::CoreError| (e.code, e.details["field"].as_str().unwrap().to_owned());
+    let mut p = params(&rd, secs(0), secs(25));
+    p.rev = 6;
+    assert_eq!(
+        field(run(&rd, &p, &dir).unwrap_err()),
+        ("JOB_PARAMS_INVALID".into(), "rev".into())
+    );
+    let mut p = params(&rd, secs(0), secs(25));
+    p.branch = "other".into();
+    assert_eq!(
+        field(run(&rd, &p, &dir).unwrap_err()),
+        ("JOB_PARAMS_INVALID".into(), "branch".into())
+    );
+    // The arguments are checked against the params before the store is read.
+    let p = params(&rd, secs(0), secs(25));
+    let ok = |b: &str, rev: u64, tl: &str, from: Rational, to: Rational| {
+        agrees(&p, b, rev, tl, from, to)
+    };
+    assert!(ok(MAIN, 7, "tl1", secs(0), secs(25)).is_ok());
+    for (e, want) in [
+        (ok("other", 7, "tl1", secs(0), secs(25)), "branch"),
+        (ok(MAIN, 8, "tl1", secs(0), secs(25)), "rev"),
+        (ok(MAIN, 7, "tl2", secs(0), secs(25)), "timeline"),
+        (ok(MAIN, 7, "tl1", secs(1), secs(25)), "from"),
+        (ok(MAIN, 7, "tl1", secs(0), secs(24)), "to"),
+    ] {
+        assert_eq!(field(e.unwrap_err()).1, want);
+    }
+    // Params serde cannot refuse: a digest that is not one.
+    let mut p = params(&rd, secs(0), secs(25));
+    p.facts_digest = "x".into();
+    assert_eq!(run(&rd, &p, &dir).unwrap_err().code, "JOB_PARAMS_INVALID");
+    assert!(is_empty(&dir));
+}
+
+// ---- the preflight at R ---------------------------------------------------------------------
+
+#[test]
+fn prepare_refuses_an_undecodable_source() {
+    // The original is there and is the model's file, but nothing here decodes it.
+    let tmp = TempDir::new().unwrap();
+    let mut rd = one_clip(tmp.path(), secs(30), secs(25));
+    let fp = write_bytes(tmp.path(), "media/a1.mov", &bytes(3, 300 << 10));
+    rd.project.assets.get_mut("a1").unwrap().fingerprint = fp;
+    let p = params(&rd, secs(0), secs(25));
+    let dir = job_in(&tmp);
+    let err = run(&rd, &p, &dir).unwrap_err();
+    assert_eq!(err.code, "CODEC_UNAVAILABLE");
+    assert_eq!(err.details["asset"], json!("a1"));
+    assert!(is_empty(&dir));
+}
+
+#[test]
+fn prepare_refuses_a_template_this_build_cannot_produce() {
+    // H.264 has no encoder on this build (Linux: the codec plugin, or av1-web).
+    let tmp = TempDir::new().unwrap();
+    let rd = one_clip(tmp.path(), secs(30), secs(25));
+    let mut p = params(&rd, secs(0), secs(25));
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    p.template = template::find("master-16x9-1080p").unwrap().clone();
+    let dir = job_in(&tmp);
+    assert_eq!(
+        run(&rd, &p, &dir).unwrap_err().code,
+        "EXPORT_TEMPLATE_UNSUPPORTED"
+    );
+    assert!(is_empty(&dir));
+}
+
+// ---- font files in the render manifest ------------------------------------------------------
+
+fn font_asset(id: &str, path: &str, sha256: &str) -> Asset {
+    Asset {
+        id: id.into(),
+        kind: AssetKind::Font,
+        path: path.into(),
+        fingerprint: format!("fp1:{id}"),
+        bin: None,
+        duration: None,
+        video: None,
+        audio: None,
+        image: None,
+        lottie: None,
+        font: Some(fin_core::FontFile {
+            sha256: sha256.into(),
+            size: 4,
+            format: fin_core::FontFormat::Ttf,
+            faces: Vec::new(),
+        }),
+        lut: None,
+    }
+}
+
+#[test]
+fn render_fonts_are_the_ranges_inside_and_hash_to_their_pin() {
+    // The range's captions use `good`, `x` (stored as `../x.ttf`, out of the project) and a
+    // face whose asset names a cached face's sha256 over a file that is not it; `other` is a
+    // valid font the range does not use. Only `good` is listed, and only it is a source.
+    let tmp = TempDir::new().unwrap();
+    let base = fs::canonicalize(tmp.path()).unwrap();
+    let dir = base.join("p");
+    fs::create_dir_all(dir.join("fonts")).unwrap();
+    let sha = |b: &[u8]| fin_fonts::sha256_hex(b);
+    fs::write(dir.join("fonts/good.ttf"), b"good").unwrap();
+    fs::write(dir.join("fonts/other.ttf"), b"othr").unwrap();
+    fs::write(base.join("x.ttf"), b"outs").unwrap();
+    let secret = base.join("id_rsa");
+    fs::write(&secret, b"PRIVATE KEY").unwrap();
+    let mut p = project(secs(30), Vec::new(), Vec::new());
+    for a in [
+        font_asset("f1", "fonts/good.ttf", &sha(b"good")),
+        font_asset("f2", "fonts/other.ttf", &sha(b"othr")),
+        font_asset("f3", "../x.ttf", &sha(b"outs")),
+        font_asset("f4", secret.to_str().unwrap(), &sha(b"cached face")),
+    ] {
+        p.assets.insert(a.id.clone(), a);
+    }
+    let used = BTreeSet::from([sha(b"good"), sha(b"outs"), sha(b"cached face")]);
+    let m = inputs::build_manifest_for(&p, &dir, &BTreeSet::new(), &used, None);
+    let good = dir.join("fonts").join("good.ttf");
+    let files: Vec<(&str, &str)> = m
+        .fonts
+        .files
+        .iter()
+        .map(|f| (f.sha256.as_str(), f.original.path.as_str()))
+        .collect();
+    assert_eq!(files, [(sha(b"good").as_str(), good.to_str().unwrap())]);
+    assert_eq!(inputs::source_files(&m), [good.to_str().unwrap()]);
+}

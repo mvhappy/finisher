@@ -426,7 +426,7 @@ fn make(
         tone_mapped,
         fell_back: encoded.fell_back,
         audio: audio.map(|a| {
-            let r = a.result.clone();
+            let r = a.proxy_result();
             a.remove();
             r
         }),

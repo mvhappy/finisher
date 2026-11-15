@@ -12,9 +12,9 @@
 //   samples (`p.at[i]`, `extra.planSamples[i]`), never from what the worker's answer says
 //   (review B2).
 import { realpathSync } from "node:fs";
-import { mkdir, realpath, stat } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { FinError, type JobView } from "@finisher/contracts";
+import { realpath, stat } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import type { FinError, JobView } from "@finisher/contracts";
 import type { LookFrame, LookParams, LookResult, LookSource } from "@finisher/core-types";
 import { commitJobOutput } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -24,6 +24,7 @@ import type { ProjectRegistryShape } from "../../projects.ts";
 import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
 import { type KindRegistry, type KindSpec, type MemoryRule, projectOfJob } from "../kinds.ts";
+import { inside, lookDestination } from "../../media/destination.ts";
 import { type ShaderCache, mediaShaderCacheKind } from "../../media/shader-cache.ts";
 import { mediaCapabilitiesKind } from "./media.capabilities.ts";
 import { mediaJournal } from "./media.journal.ts";
@@ -36,6 +37,9 @@ import { mediaWaveformKind } from "./media.waveform.ts";
 
 export const MEDIA_FAMILY = "media";
 export const MEDIA_LOOK = "media.look";
+
+// Moved to `media/destination.ts` (6E Task 8b, shared with exports); kept here for importers.
+export { LOOK_DIR, lookDestination } from "../../media/destination.ts";
 
 /**
  * The `interactive:media` group's limit (kept by 6B-1, Decision 18: a deviation from
@@ -50,12 +54,6 @@ export const LOOK_MAX_SIDE = 8192;
 
 /** The largest PNG `onSucceeded` moves: 8192 × 8192 RGBA8, uncompressed. */
 export const MAX_FRAME_BYTES = LOOK_MAX_SIDE * LOOK_MAX_SIDE * 4 + (1 << 20);
-
-/** Where a look's frames go when the request names no directory (Decision 7). */
-export const LOOK_DIR = ["workspace", "shared", "look"] as const;
-
-/** Directories of a project folder that no look or export may write into (spec §17). */
-const PROTECTED_DIRS = [".finisher", "assets"] as const;
 
 export interface MediaKindDeps {
   /** Notes each project a look was prepared for (`retireClosedLooks`). */
@@ -103,97 +101,6 @@ export function finalName(timeline: string, at: string, size: { readonly width: 
   const [n, d] = at.split("/");
   const safe = timeline.replace(/[^A-Za-z0-9_-]/g, "_");
   return `${safe}-${n}_${d ?? "1"}-${size.width}x${size.height}-${plan.slice(0, 8)}${source === "proxy" ? "-proxy" : ""}.png`;
-}
-
-const FOLD = process.platform === "win32" || process.platform === "darwin";
-const fold = (p: string): string => (FOLD ? p.toLowerCase() : p);
-
-/** Whether `path` is `dir` or below it (both absolute, the same spelling of the volume). */
-function inside(path: string, dir: string): boolean {
-  const rel = relative(fold(dir), fold(path));
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
-}
-
-const exportDestination = (dir: string, why: string): FinError =>
-  finError("EXPORT_DESTINATION", `cannot write frames to ${dir}: ${why}`, { dir, reason: why }, "name a folder of the project's workspace, outside .finisher/ and assets/");
-
-/** The deepest ancestor of `path` that exists, resolved through links, with the rest appended. */
-async function resolveThroughLinks(path: string): Promise<string> {
-  const rest: string[] = [];
-  let cur = path;
-  for (;;) {
-    try {
-      return join(await realpath(cur), ...rest.reverse());
-    } catch (e) {
-      const parent = resolve(cur, "..");
-      if ((e as { code?: unknown }).code !== "ENOENT" || parent === cur) throw e;
-      rest.push(basename(cur));
-      cur = parent;
-    }
-  }
-}
-
-/** `dev:ino` of `path` (not following a final link), or `undefined` when it does not exist. */
-async function identity(path: string): Promise<string | undefined> {
-  try {
-    const st = await stat(path, { bigint: true });
-    return `${st.dev}:${st.ino}`;
-  } catch (e) {
-    if ((e as { code?: unknown }).code === "ENOENT" || (e as { code?: unknown }).code === "ENOTDIR") return undefined;
-    throw e;
-  }
-}
-
-/** `dir` and every directory above it, nearest first. */
-function ancestors(dir: string): string[] {
-  const out: string[] = [];
-  for (let cur = dir; ; cur = resolve(cur, "..")) {
-    out.push(cur);
-    if (resolve(cur, "..") === cur) return out;
-  }
-}
-
-/**
- * Where a look's frames go: `outDir` (absolute, or relative to the project folder), else
- * `workspace/shared/look/`; created if need be. Refused (`EXPORT_DESTINATION`) when:
- * - it lies inside `.finisher/` or `assets/` of the project, spelled or resolved through links
- *   (compared by name, and by `(dev, ino)` against the protected folders and **every ancestor** of
- *   the resolved destination, so a case-folded name on a case-insensitive volume, an 8.3 name, a
- *   junction or a bind mount cannot get around the names);
- * - any ancestor of the resolved destination is named `.finisher` (case-folded, whatever the
- *   volume), or is one of `protect` (the server's data);
- * - it cannot be made (review M1).
- */
-export async function lookDestination(projectDir: string, outDir: string | null | undefined, protect: ReadonlyArray<string> = []): Promise<string> {
-  const base = outDir == null ? join(projectDir, ...LOOK_DIR) : resolve(projectDir, outDir);
-  const check = async (): Promise<string> => {
-    const root = await realpath(projectDir);
-    const real = await resolveThroughLinks(base);
-    for (const name of PROTECTED_DIRS) {
-      if (inside(base, join(projectDir, name)) || inside(real, join(root, name))) throw exportDestination(base, `inside ${name}/`);
-    }
-    const guarded = new Map<string, string>();
-    for (const [what, dir] of [...PROTECTED_DIRS.map((n) => [`${n}/`, join(root, n)] as const), ...protect.map((p) => ["the server's data", p] as const)]) {
-      const id = await identity(dir);
-      if (id !== undefined) guarded.set(id, what);
-    }
-    for (const a of ancestors(real)) {
-      if (basename(a).toLowerCase() === ".finisher") throw exportDestination(base, "inside a .finisher folder");
-      const id = await identity(a);
-      const what = id === undefined ? undefined : guarded.get(id);
-      if (what !== undefined) throw exportDestination(base, `inside ${what}`);
-    }
-    return real;
-  };
-  try {
-    await check();
-    await mkdir(base, { recursive: true });
-    return await check();
-  } catch (e) {
-    if (e instanceof FinError) throw e;
-    const cause = (e as { code?: unknown }).code;
-    throw exportDestination(base, typeof cause === "string" ? cause : "not writable");
-  }
 }
 
 /** A file `fin-shm` refused, with the job directory's absolute path made job-relative. */

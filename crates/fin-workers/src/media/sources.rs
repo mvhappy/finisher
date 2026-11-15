@@ -144,6 +144,11 @@ impl<'a> Sources<'a> {
     /// original is gone; otherwise the opener decides: only not found and cloud-only are gone,
     /// anything else (changed facts, a link, a path outside `--replay`, an I/O error) is changed.
     fn original(&self, asset: &ManifestAsset) -> Original {
+        // An original the host refused (its stored path leaves the project folder) is never
+        // stood in for: what a proxy of it holds is that file's too.
+        if asset.refused.is_some() {
+            return Original::Changed;
+        }
         let Some(o) = &asset.original else {
             return Original::Gone;
         };
@@ -309,10 +314,10 @@ impl SourceProvider for Sources<'_> {
                 return self.proxy_frame(&l.item, index);
             }
         }
-        let original = asset
-            .original
-            .as_ref()
-            .ok_or_else(|| missing(&s.asset, "missing", None))?;
+        let original = asset.original.as_ref().ok_or_else(|| {
+            let why = asset.refused.as_deref().unwrap_or("missing");
+            missing(&s.asset, why, None)
+        })?;
         let (entry, got) = self.cache.get(asset, original, self.caps);
         match got {
             Got::Opened => self.opened += 1,
@@ -399,6 +404,7 @@ mod tests {
                 kind: fin_core::AssetKind::Media,
                 fingerprint: "fp".into(),
                 original: None,
+                refused: None,
                 proxies: vec![ManifestProxy {
                     tier: ProxyTier::Preview,
                     dir: format!("/nowhere/{}/{key}", &key[..2]),
@@ -409,6 +415,26 @@ mod tests {
             fonts: Default::default(),
             pcm: Default::default(),
         }
+    }
+
+    #[test]
+    fn a_refused_original_says_why_and_no_proxy_stands_in() {
+        // The host refused the stored path (it leaves the project folder): the issue carries
+        // its reason, and not even a look that prefers proxies draws the asset from one.
+        let mut manifest = offline_manifest();
+        manifest.assets[0].refused = Some("escapes".into());
+        let caps = ProbeResult::software_only();
+        let mut cache = OpenCache::default();
+        let mut src = Sources::new(&manifest, &mut cache, &caps);
+        src.reads = LayerReads::ProxyFirst;
+        let Err(e) = src.frame(&layer("a1")) else {
+            panic!("a refused original: ORIGINALS_MISSING");
+        };
+        assert_eq!(
+            (e.code.as_str(), &e.details["reason"]),
+            ("ORIGINALS_MISSING", &json!("escapes"))
+        );
+        assert!(src.fallbacks.is_empty() && src.notices.is_empty());
     }
 
     #[test]
