@@ -14,13 +14,14 @@ use common::chains::effect;
 use common::corpus::Corpus;
 use common::pictures::{Raster, Rasters, gradient, image_layer, opaque_ramp, plan, solid};
 use common::transitions::transition;
-use fin_compositor::group::{MAX_SIDE, target_size};
+use fin_compositor::group::{BYTES_PER_TEXEL, Budget, GROUP_BUDGET, MAX_SIDE, target_size};
 use fin_compositor::{
-    LayerIssue, Picture, PictureProvider, RenderOutput, RgbaColour, Start, reference,
+    LayerIssue, Picture, PictureProvider, RenderOutput, RgbaColour, SourceFrame, Start, reference,
 };
 use fin_core::eval::{EffectPlan, FramePlan, ItemKind, Layer, MAX_NESTING, eval_frame};
 use fin_core::{BlendMode, Rational, Resolution, upcast_snapshot};
-use fin_media::{RENDER_VERSION, Size};
+use fin_media::testing::{Yuv420, pattern};
+use fin_media::{ColourTags, PixelFormat, RENDER_VERSION, Rotation, Size};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -661,6 +662,182 @@ fn sixteen_deep_ok() {
     }
 }
 
+/// The size rule's corners: `k` is the output's horizontal scale, so an output squeezed
+/// vertically keeps the nested timeline's full height and one squeezed horizontally draws the
+/// group at `k` on both axes (vertically undersampled, Decision 11's documented limitation);
+/// each axis rounds up on its own.
+#[test]
+fn group_size_rules_asymmetric_and_rounded() {
+    let r = |w, h| Resolution {
+        width: w,
+        height: h,
+    };
+    let square = r(64, 64);
+    assert_eq!(
+        target_size(square, square, Size::new(64, 32)),
+        Size::new(64, 64)
+    );
+    assert_eq!(
+        target_size(square, square, Size::new(32, 64)),
+        Size::new(32, 32)
+    );
+    assert_eq!(
+        target_size(r(1001, 999), r(1920, 1080), Size::new(1280, 720)),
+        Size::new(668, 666)
+    );
+    assert_eq!(
+        target_size(r(7, 5), r(3, 3), Size::new(2, 2)),
+        Size::new(5, 4)
+    );
+    assert_eq!(
+        target_size(r(1, 1), r(1920, 1080), Size::new(640, 360)),
+        Size::new(1, 1)
+    );
+    // (Both asymmetric outputs are rendered by both compositors in `t1_cases`.)
+}
+
+/// A provider of `pictures()` that also gives clip `turned` a 90°-rotated video frame with
+/// 2:1 pixels.
+struct Turned {
+    rasters: Rasters,
+    frame: Yuv420,
+}
+
+impl Turned {
+    fn new() -> Turned {
+        Turned {
+            rasters: pictures(),
+            frame: pattern(3, 160, 96, 7),
+        }
+    }
+}
+
+impl PictureProvider for Turned {
+    fn picture(&mut self, l: &Layer) -> Result<Picture<'_>, LayerIssue> {
+        if l.source.as_ref().map(|s| s.asset.as_str()) != Some("turned") {
+            return self.rasters.picture(l);
+        }
+        let (w, h) = (160u32, 96u32);
+        Ok(Picture::Yuv(SourceFrame {
+            format: PixelFormat::I420,
+            size: Size::new(w, h),
+            planes: [&self.frame.y, &self.frame.u, &self.frame.v],
+            strides: [w as usize, w.div_ceil(2) as usize, w.div_ceil(2) as usize],
+            colour: ColourTags::BT709.resolve_defaults(h),
+            hdr: None,
+            rotation: Rotation::R90,
+            pixel_aspect: Rational::new(2, 1).unwrap(),
+            display: None,
+        }))
+    }
+}
+
+/// A rotated child with non-square pixels draws in a group as it does in the frame (within
+/// rounding): the group is display-oriented, its child's rotation and pixel aspect are the
+/// child's own.
+#[test]
+fn rotated_non_square_child_in_group() {
+    let mut child = clip("c1", "turned", 0.9, [2.0, 1.0]);
+    child.transform.rotation = 7.0;
+    for out in [OUT, Size::new(32, 32)] {
+        let grouped = plan(64, 64, vec![group("n1", 64, 64, vec![child.clone()])]);
+        let direct = plan(64, 64, vec![child.clone()]);
+        let g = reference::render(&grouped, &mut Turned::new(), out);
+        let d = reference::render(&direct, &mut Turned::new(), out);
+        assert!(g.skipped.is_empty(), "{:?}", g.skipped);
+        assert!(
+            max_diff(&g.rgba8, &d.rgba8) <= 1,
+            "{out:?}: {}",
+            max_diff(&g.rgba8, &d.rgba8)
+        );
+    }
+}
+
+/// The group budget (one definition for both compositors): a frame's group accumulations
+/// (16 bytes a texel: a GPU `rgba16float` ping-pong pair, or the reference's `f32` RGBA), those
+/// open and those the pool keeps for reuse, never pass `GROUP_BUDGET`; a target of a size
+/// freed earlier in the frame is reused, not charged again; a refusal takes nothing.
+#[test]
+fn budget_accounts_active_and_retained_targets() {
+    assert_eq!(BYTES_PER_TEXEL, 16);
+    assert_eq!(GROUP_BUDGET, 1 << 30);
+    let uhd = Size::new(3840, 2160);
+    assert_eq!(Budget::bytes(uhd, 1), 3840 * 2160 * 16);
+    let mut b = Budget::default();
+    b.take(uhd, 2).unwrap();
+    assert_eq!(b.used(), Budget::bytes(uhd, 2));
+    b.give(uhd, 2);
+    b.take(uhd, 1).unwrap();
+    assert_eq!(b.used(), Budget::bytes(uhd, 2), "reused, not charged");
+    // Open 4K groups: eight fit (the two freed and six more); a ninth does not.
+    b.take(uhd, 7).unwrap();
+    assert_eq!(b.used(), Budget::bytes(uhd, 8));
+    let before = b.used();
+    let e = b.take(uhd, 1).unwrap_err();
+    assert_eq!(e, Budget::bytes(uhd, 9));
+    assert_eq!(b.used(), before, "a refusal takes nothing");
+    // Freed targets of another size are still held: they count.
+    let mut b = Budget::default();
+    b.take(Size::new(4096, 4096), 1).unwrap();
+    b.give(Size::new(4096, 4096), 1);
+    b.take(Size::new(4096, 4095), 1).unwrap();
+    b.give(Size::new(4096, 4095), 1);
+    assert_eq!(
+        b.used(),
+        Budget::bytes(Size::new(4096, 4096), 1) + Budget::bytes(Size::new(4096, 4095), 1)
+    );
+    // 256 MiB each: two more of a third size reach 1 GiB less a few rows, a third passes it.
+    assert!(b.take(Size::new(4096, 4094), 3).is_err());
+    b.take(Size::new(4096, 4094), 2).unwrap();
+    assert!(b.used() <= GROUP_BUDGET);
+    // 8K: one group with a transition inside fits; an 8192² one with a transition does not.
+    assert!(Budget::default().take(Size::new(7680, 4320), 2).is_ok());
+    assert!(Budget::default().take(Size::new(8192, 8192), 2).is_err());
+}
+
+/// A small root nesting a timeline whose group (with a transition inside: two accumulations)
+/// would pass the budget is refused before anything is allocated: the group is skipped
+/// `MEDIA_LIMIT {limit: groupMemory}` (not drawn), its children are not walked, and the frame
+/// is the one without it.
+fn over_budget() -> (FramePlan, FramePlan) {
+    let mut a = clip("a", "red", 0.001, [0.0, 0.0]);
+    a.transition = Some(transition("crossfade", "linear", 0.5, "out"));
+    let mut b = clip("b", "blue", 0.001, [0.0, 0.0]);
+    b.transition = Some(transition("crossfade", "linear", 0.5, "in"));
+    let base = clip("base", "ramp", 1.0, [0.0, 0.0]);
+    let huge = group("n1", 8192, 8192, vec![a, b]);
+    (
+        plan(64, 64, vec![base.clone(), huge]),
+        plan(64, 64, vec![base]),
+    )
+}
+
+fn assert_over_budget(r: &RenderOutput, without: &RenderOutput) {
+    assert_eq!(r.skipped.len(), 1, "{:?}", r.skipped);
+    let k = &r.skipped[0];
+    assert_eq!(
+        (k.item.as_str(), k.code.as_str(), k.drawn),
+        ("n1", "MEDIA_LIMIT", false)
+    );
+    assert_eq!(
+        k.details,
+        json!({
+            "limit": "groupMemory",
+            "timeline": "tl-n1",
+            "bytes": Budget::bytes(Size::new(8192, 8192), 2),
+            "budget": GROUP_BUDGET,
+        })
+    );
+    assert_eq!(r.rgba8, without.rgba8);
+}
+
+#[test]
+fn group_memory_refused_before_allocating() {
+    let (p, without) = over_budget();
+    let r = reference::render(&p, &mut pictures(), OUT);
+    assert_over_budget(&r, &reference::render(&without, &mut pictures(), OUT));
+}
+
 /// Records what the walk tells the provider.
 #[derive(Default)]
 struct Recording {
@@ -881,6 +1058,15 @@ fn t1_cases() -> Vec<(String, FramePlan, Provider, Size, Start)> {
     ));
     let deep = plan(64, 64, vec![base(), chain(MAX_NESTING)]);
     cases.push(("sixteen-deep".into(), deep, OUT, Start::OpaqueBlack));
+    let asym = plan(64, 64, vec![base(), group("n1", 64, 64, children())]);
+    for out in [Size::new(64, 32), Size::new(32, 64)] {
+        cases.push((
+            format!("asymmetric-{}x{}", out.width, out.height),
+            asym.clone(),
+            out,
+            Start::OpaqueBlack,
+        ));
+    }
     let transparent = plan(64, 64, vec![group("n1", 64, 64, children())]);
     cases.push((
         "transparent-start".into(),
@@ -892,6 +1078,17 @@ fn t1_cases() -> Vec<(String, FramePlan, Provider, Size, Start)> {
         .into_iter()
         .map(|(n, p, s, st)| (n, p, Box::new(pics) as Provider, s, st))
         .collect();
+    let mut turned = clip("c1", "turned", 0.9, [2.0, 1.0]);
+    turned.transform.rotation = 7.0;
+    let turned = plan(64, 64, vec![base(), group("n1", 96, 64, vec![turned])]);
+    let provider = || Box::new(Turned::new()) as Box<dyn PictureProvider>;
+    out.push((
+        "rotated-non-square".into(),
+        turned,
+        Box::new(provider),
+        OUT,
+        Start::OpaqueBlack,
+    ));
     for (name, p, project) in corpus_plans() {
         let provider = move || Box::new(Corpus::new(&project)) as Box<dyn PictureProvider>;
         out.push((name, p, Box::new(provider), CORPUS_OUT, Start::OpaqueBlack));
@@ -999,4 +1196,60 @@ fn sixteen_deep_ok_pool_bounded() {
         one.pool_stats(),
         "groups go back to the pool"
     );
+}
+
+/// The budget's refusal on the GPU: the same skip, nothing allocated for the group (the pool
+/// holds what the frame without it holds).
+#[cfg(not(target_os = "wasi"))]
+#[test]
+fn group_memory_refused_before_allocating_gpu() {
+    use fin_compositor::Compositor;
+
+    let Some(gpu) = gpu() else { return };
+    let (p, without) = over_budget();
+    let mut c = Compositor::new(&gpu);
+    let r = c.render(&gpu, &p, &mut pictures(), OUT).unwrap();
+    let mut bare = Compositor::new(&gpu);
+    let w = bare.render(&gpu, &without, &mut pictures(), OUT).unwrap();
+    assert_over_budget(&r, &w);
+    assert_eq!(c.pool_stats(), bare.pool_stats());
+}
+
+/// A draw that fails inside a group (a picture past the GPU's texture limit) still leaves the
+/// provider in the root's frame and size: the walk restores it on every exit.
+#[cfg(not(target_os = "wasi"))]
+#[test]
+fn provider_context_restored_on_error_gpu() {
+    use fin_compositor::Compositor;
+
+    let Some(gpu) = gpu() else { return };
+    let mut rasters = pictures();
+    rasters.0.insert(
+        "wide".into(),
+        solid(65536, 1, [10, 20, 30, 255], RgbaColour::Rec709Encoded),
+    );
+    let mut rec = Recording {
+        rasters,
+        ..Recording::default()
+    };
+    let inner = group("n1", 128, 64, vec![clip("w", "wide", 1.0, [0.0, 0.0])]);
+    let p = plan(64, 64, vec![clip("base", "ramp", 1.0, [0.0, 0.0]), inner]);
+    let mut c = Compositor::new(&gpu);
+    let e = c.render(&gpu, &p, &mut rec, OUT).unwrap_err();
+    assert_eq!(e.code, "MEDIA_LIMIT", "{e:?}");
+    let res = Resolution {
+        width: 64,
+        height: 64,
+    };
+    assert_eq!(
+        rec.nests.first(),
+        Some(&(
+            Resolution {
+                width: 128,
+                height: 64
+            },
+            Size::new(128, 64)
+        ))
+    );
+    assert_eq!(rec.nests.last(), Some(&(res, OUT)), "{:?}", rec.nests);
 }

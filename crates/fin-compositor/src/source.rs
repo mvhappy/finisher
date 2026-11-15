@@ -6,7 +6,7 @@ use fin_media::{ColourTags, HdrInfo, PixelFormat, Rotation, Size};
 use serde_json::{Value, json};
 
 use crate::adjust::{self, Adjustment};
-use crate::group::{Group, MAX_DEPTH};
+use crate::group::{Budget, GROUP_BUDGET, Group, MAX_DEPTH};
 use crate::output::Skipped;
 use crate::picture::{Picture, PictureProvider, picture_readable};
 use crate::placement::{axis_scale, never_placed, place};
@@ -190,6 +190,8 @@ struct Opened<'a> {
     chain: StageChain,
     /// The group layer's step in its parent's schedule.
     step: Step,
+    /// The accumulations charged to the frame's [`Budget`] (0 when walked for skips alone).
+    charged: u32,
 }
 
 /// One level of the walk's explicit stack: a timeline's layers (the plan's, or a group's
@@ -236,7 +238,9 @@ impl<'a> Level<'a> {
 /// (its picture is still fetched and its skips reported; a group's children are walked for
 /// theirs). Layers this build cannot draw (other kinds) are `LAYER_UNAVAILABLE` (`reason:
 /// notYet`); a layer without a source (a group without children) is `noSource`; a group past
-/// [`MAX_DEPTH`] timelines is `NESTED_CYCLE`; the provider's issues keep their codes;
+/// [`MAX_DEPTH`] timelines is `NESTED_CYCLE`, and one past the frame's group budget
+/// ([`crate::group::Budget`], checked before anything is allocated) `MEDIA_LIMIT {limit:
+/// groupMemory}`; the provider's issues keep their codes;
 /// unreadable pictures are `UNSUPPORTED_PIXEL_FORMAT`. A layer that is not drawn gets exactly
 /// one skip, `drawn` false; the effects and mask the chain of a drawn layer leaves out (kinds
 /// whose stage has not landed: `notYet` with the effect's kind) are each reported with
@@ -252,6 +256,25 @@ pub(crate) fn walk<E>(
 ) -> Result<Vec<Skipped>, E> {
     let mut skips = Vec::new();
     let mut stack = vec![Level::new(&plan.layers, plan.resolution, out, true)];
+    let walked = levels(plan, src, out, &mut stack, &mut skips, &mut draw);
+    // A draw that failed inside a group leaves the provider in the root's frame (every other
+    // exit has told it already).
+    if walked.is_err() && stack.len() > 1 {
+        src.nest(plan.resolution, out);
+    }
+    walked.map(|()| skips)
+}
+
+/// The walk's loop over its explicit `stack` of levels (see [`walk`]).
+fn levels<'a, E>(
+    plan: &'a FramePlan,
+    src: &mut dyn PictureProvider,
+    out: Size,
+    stack: &mut Vec<Level<'a>>,
+    skips: &mut Vec<Skipped>,
+    draw: &mut impl FnMut(Draw<'_, '_>) -> Result<(), E>,
+) -> Result<(), E> {
+    let mut budget = Budget::default();
     while let Some(level) = stack.last_mut() {
         let layers = level.layers;
         let Some(l) = layers.get(level.next) else {
@@ -265,6 +288,7 @@ pub(crate) fn walk<E>(
             if let (true, Some(onto)) = (done.drawing, g.step.onto) {
                 draw(Draw::Pop(g.layer, &g.group, &g.chain, onto))?;
             }
+            budget.give(g.group.size, g.charged);
             if let (true, Some(c)) = (parent.drawing, g.step.close) {
                 draw(Draw::Close(c))?;
             }
@@ -281,10 +305,14 @@ pub(crate) fn walk<E>(
             draw(Draw::Open)?;
         }
         if l.kind == ItemKind::Nested {
-            let depth = stack.len();
-            if let Some(next) = enter(
-                l, step, drawing, depth, frame, at, plan, out, src, &mut skips,
-            ) {
+            let at_level = At {
+                step,
+                drawing,
+                depth: stack.len(),
+                frame,
+                out: at,
+            };
+            if let Some(next) = enter(l, at_level, plan, out, src, &mut budget, skips) {
                 let opened = next.group.as_ref().expect("a group level");
                 if next.drawing {
                     draw(Draw::Push(&opened.group))?;
@@ -295,29 +323,36 @@ pub(crate) fn walk<E>(
                 continue;
             }
         } else {
-            layer(l, step, drawing, frame, at, src, &mut skips, &mut draw)?;
+            layer(l, step, drawing, frame, at, src, skips, draw)?;
         }
         if let (true, Some(c)) = (drawing, step.close) {
             draw(Draw::Close(c))?;
         }
     }
-    Ok(skips)
+    Ok(())
 }
 
-/// The level of group `l` (its step `step` in a level at `depth` of `frame` resolution drawn
-/// at `at` pixels, `drawing` or not), or `None` when it is not walked: it lands nowhere, or it
-/// is skipped (no children; too deep).
-#[allow(clippy::too_many_arguments, reason = "the walk's state at one layer")]
-fn enter<'a>(
-    l: &'a Layer,
+/// Where a group layer is met: its step, whether its level draws, the level's depth (the root
+/// is 1), frame and accumulation size.
+#[derive(Clone, Copy)]
+struct At {
     step: Step,
     drawing: bool,
     depth: usize,
     frame: Resolution,
-    at: Size,
+    out: Size,
+}
+
+/// The level of group `l` met `at` (in a top-level plan `plan` drawn at `out`), or `None` when
+/// it is not walked: it lands nowhere, or it is skipped (no children; too deep; past the
+/// frame's group [`Budget`], checked before anything is allocated).
+fn enter<'a>(
+    l: &'a Layer,
+    at: At,
     plan: &FramePlan,
     out: Size,
     src: &mut dyn PictureProvider,
+    budget: &mut Budget,
     skips: &mut Vec<Skipped>,
 ) -> Option<Level<'a>> {
     let (Some(nested), Some(children)) = (&l.nested, &l.children) else {
@@ -331,7 +366,7 @@ fn enter<'a>(
     if never_placed(l) {
         return None;
     }
-    if depth >= MAX_DEPTH {
+    if at.depth >= MAX_DEPTH {
         skips.push(skipped(
             l,
             "NESTED_CYCLE",
@@ -340,21 +375,41 @@ fn enter<'a>(
         return None;
     }
     let group = Group::new(nested.resolution, plan.resolution, out);
+    let drawing = at.drawing && at.step.onto.is_some();
+    let mut next = Level::new(children, group.frame, group.size, drawing);
+    // Its own accumulation, and the upper side's when a transition opens inside it.
+    let charged = if drawing {
+        1 + u32::from(next.steps.iter().any(|s| s.open))
+    } else {
+        0
+    };
+    if let Err(bytes) = budget.take(group.size, charged) {
+        skips.push(skipped(
+            l,
+            "MEDIA_LIMIT",
+            json!({
+                "limit": "groupMemory",
+                "timeline": nested.timeline,
+                "bytes": bytes,
+                "budget": GROUP_BUDGET,
+            }),
+        ));
+        return None;
+    }
     let res = Resources::fetch(l, src);
-    let context = context(l, group.size, group.display, Rotation::R0, frame, at)?;
+    let Some(context) = context(l, group.size, group.display, Rotation::R0, at.frame, at.out)
+    else {
+        budget.give(group.size, charged);
+        return None;
+    };
     let (chain, issues) = StageChain::build(l, context, &res);
     skips.extend(issues.into_iter().map(|c| part_skipped(l, c)));
-    let mut next = Level::new(
-        children,
-        group.frame,
-        group.size,
-        drawing && step.onto.is_some(),
-    );
     next.group = Some(Opened {
         layer: l,
         group,
         chain,
-        step,
+        step: at.step,
+        charged,
     });
     Some(next)
 }

@@ -20,6 +20,25 @@
 //!   accumulation (a GPU ping-pong pair from the texture pool, returned once the group is
 //!   drawn), so a frame holds at most `MAX_NESTING` of them at once, however many groups it
 //!   has.
+//! - **Memory** ([`Budget`]). Each group accumulation costs [`BYTES_PER_TEXEL`] (16) bytes a
+//!   texel in both compositors: a GPU `rgba16float` ping-pong pair, or the reference's one
+//!   `f32` RGBA buffer; a group with a transition inside holds two (the upper side's). The walk
+//!   charges a frame's group accumulations against [`GROUP_BUDGET`] (1 GiB) before anything is
+//!   allocated: those open, and those the texture pool keeps once a group is drawn (a later
+//!   group of a size freed earlier in the frame reuses one and is not charged again). A group
+//!   that would pass it is not drawn, its children not walked: `MEDIA_LIMIT {limit:
+//!   groupMemory, timeline, bytes, budget}`. The decision depends on the plan alone, so both
+//!   compositors make it the same way. 1 GiB holds eight open full-frame groups at 4K output
+//!   (133 MB each), one with a transition inside at 8K (1.06 GB), 32 at 1080p; eval's deepest
+//!   chain (15 groups) of full frames fits up to about 2.8K output (2816 × 1584); 15 open 8192² groups
+//!   (15 GiB on each side, the review's case) are refused from the second.
+//! - **Limitation.** `k` is the output's horizontal scale: an output squeezed horizontally more
+//!   than vertically (a non-uniform output size) draws the group with fewer rows than the
+//!   output shows it at, so it is vertically undersampled (the layer pass magnifies it); a
+//!   group whose own transform scales it up is likewise drawn at `k`, not at its on-screen
+//!   size. Products render at the timeline's aspect, where the two scales agree.
+
+use std::collections::BTreeMap;
 
 use fin_core::Resolution;
 use fin_core::eval::MAX_NESTING;
@@ -72,5 +91,55 @@ impl Group {
             display: Size::new(nested.width.max(1), nested.height.max(1)),
             frame: nested,
         }
+    }
+}
+
+/// Bytes a group accumulation costs a texel, in both compositors: a GPU `rgba16float`
+/// ping-pong pair (2 × 8), or the reference's `f32` RGBA buffer (16).
+pub const BYTES_PER_TEXEL: u64 = 16;
+
+/// The most a frame's group accumulations may hold (see the module docs).
+pub const GROUP_BUDGET: u64 = 1 << 30;
+
+/// The accounting of a frame's group accumulations against [`GROUP_BUDGET`]: the bytes made
+/// so far (open, or kept for reuse) and the free ones by size, as the GPU's texture pool keeps
+/// them. One definition: the walk asks it, so both compositors refuse the same groups.
+#[derive(Debug, Clone, Default)]
+pub struct Budget {
+    used: u64,
+    free: BTreeMap<(u32, u32), u32>,
+}
+
+impl Budget {
+    /// What `n` accumulations of `size` cost.
+    pub fn bytes(size: Size, n: u32) -> u64 {
+        u64::from(size.width) * u64::from(size.height) * BYTES_PER_TEXEL * u64::from(n)
+    }
+
+    /// Takes `n` accumulations of `size`: free ones first, the rest made and charged. When the
+    /// charge would pass [`GROUP_BUDGET`] nothing is taken and the bytes the frame would then
+    /// hold are the error.
+    pub fn take(&mut self, size: Size, n: u32) -> Result<(), u64> {
+        let key = (size.width, size.height);
+        let reused = self.free.get(&key).copied().unwrap_or(0).min(n);
+        let total = self.used + Budget::bytes(size, n - reused);
+        if total > GROUP_BUDGET {
+            return Err(total);
+        }
+        if reused > 0 {
+            *self.free.entry(key).or_default() -= reused;
+        }
+        self.used = total;
+        Ok(())
+    }
+
+    /// Gives back `n` accumulations of `size` (kept for reuse: still counted).
+    pub fn give(&mut self, size: Size, n: u32) {
+        *self.free.entry((size.width, size.height)).or_default() += n;
+    }
+
+    /// The bytes the frame's group accumulations hold.
+    pub fn used(&self) -> u64 {
+        self.used
     }
 }
