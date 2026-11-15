@@ -308,7 +308,8 @@ A contribution kind is accepted only once a batch consumes it; until then a mani
 | `providers` | §9 | per permissions | 8G |
 | `codecBackends`, `matteProducers`, `audioProcessors` | §10 | per permissions | 8H |
 | `luts`, `effects`, `transitions` | §10.4 | low | 8H |
-| `lottieTemplates`, `formatTemplates`, `exportPresets`, `qaProfiles`, `duckingRules`, `editPresets` | sub-projects 6, 10, 11 | low | when consumed |
+| `formatTemplates` | `fin render --template @pub/pack:<name>` (6E; copied into the job's params) | low | 6E Task 2b (host API 1.3.0) |
+| `lottieTemplates`, `exportPresets`, `qaProfiles`, `duckingRules`, `editPresets` | sub-projects 6, 10, 11 | low | when consumed |
 | `ui`, `agentProviders` | sub-project 9; after v1 | — | — |
 | `slots`, `importers`, `embedders` | — | — | cut from v1 |
 
@@ -318,6 +319,8 @@ A contribution kind is accepted only once a batch consumes it; until then a mani
 - Agent-facing kinds (`skills`, `prompts`, `roles`, `rubrics`) have no consumer yet. The rule that they never auto-update is implemented (`InstallPlan.agentFacing`) and tested with a test-only kind flag.
 
 **As built (8B).** `commands` is consumable from host API 1.1 (`consumable(1.1)` = `fontCatalogs`, `captionStyles`, `commands`). A command is `{name [a-z0-9][a-z0-9-]{0,63}, title (an `en` message key), args (the schema subset, §3.4 and §18.1), writes, timeoutS (1-60)}`; `validate` refuses a schema outside the subset (`argsSchema {at, problem}`), a duplicate name, a timeout outside 1-60, and a content pack that contributes commands. `hooks` is typed and refused by presence (`PLUGIN_CONTRIBUTION_UNSUPPORTED`) until Task 17.
+
+**As built (6E Task 2b).** `formatTemplates` is consumable from host API 1.3.0 (`consumable(1.3)` adds it; a manifest naming it under 1.2 is still `PLUGIN_CONTRIBUTION_UNSUPPORTED`, even empty). `contributes.formatTemplates` is a list of package paths; each file is exactly a first-party template (6E Decision 2), at most 64 KiB, parsed at install by the host's own `fin_media::export::template::parse` (`PLUGIN_MANIFEST_INVALID {path: /contributes/formatTemplates/<i>, reason: formatTemplate, file}`, the parser's code and JSON pointer in the message; `formatTemplateSize`; `duplicateTemplate` for one `name` twice). A template is named by its file's own `name` and addressed `@<pub>/<pack>:<name>` (`fin_plugin_api::content_ref`, which `fin` links and `finisherd` reaches through `Registry.parseContentRef`); a bare name is never a reference, so a pack cannot shadow a first-party template. `plugin.content.get {id, kind: formatTemplate, name}` answers `{id, version, kind, name, ref, template}` with 8A's codes; `fin-plugin validate` runs the same parser.
 
 ### 4.3 Permission risks shown to people
 

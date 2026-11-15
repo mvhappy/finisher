@@ -45,7 +45,8 @@ typedef struct FinDav1dPicture {
     void*          raw;
 } FinDav1dPicture;
 
-/* What av1C needs from a sequence header OBU. */
+/* What av1C needs from a sequence header OBU, and its colour_config (H.273 code points; 2,
+ * "unspecified", when color_description_present_flag is 0). */
 typedef struct FinDav1dSequence {
     uint8_t profile;
     uint8_t major_level;
@@ -54,6 +55,10 @@ typedef struct FinDav1dSequence {
     uint8_t hbd;
     uint8_t layout;
     uint8_t chroma_position;
+    uint8_t primaries;
+    uint8_t transfer;
+    uint8_t matrix;
+    uint8_t full_range;
 } FinDav1dSequence;
 
 static int32_t status(int r) {
@@ -181,5 +186,9 @@ int32_t fin_dav1d_parse_sequence_header(const uint8_t* bytes, size_t len,
     out->hbd = (uint8_t)s.hbd;
     out->layout = (uint8_t)s.layout;
     out->chroma_position = (uint8_t)s.chr;
+    out->primaries = (uint8_t)s.pri;
+    out->transfer = (uint8_t)s.trc;
+    out->matrix = (uint8_t)s.mtrx;
+    out->full_range = (uint8_t)s.color_range;
     return 0;
 }
