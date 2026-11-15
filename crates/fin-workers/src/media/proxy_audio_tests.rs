@@ -239,6 +239,7 @@ fn muxed_beside_the_frames_by_time_also_after_a_restart() {
         timescale: 30_000,
         tick: 1000,
         colour: ColourTags::BT709,
+        table: None,
     };
     let s = scratch();
     let audio = encoded(3 * 48_000 - 77, 2, 48_000, &s);

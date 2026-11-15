@@ -42,7 +42,6 @@ const MATTE: Size = Size::new(160, 96);
 /// A pattern clip in a fresh directory, and its sample table.
 struct Source {
     _dir: tempfile::TempDir,
-    path: PathBuf,
     table: SampleTable,
 }
 
@@ -52,7 +51,6 @@ fn source(spec: &ClipSpec) -> Source {
     std::fs::write(&path, pattern_clip(spec).unwrap()).unwrap();
     Source {
         table: table_of(&path),
-        path,
         _dir: dir,
     }
 }

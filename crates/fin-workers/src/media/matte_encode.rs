@@ -97,7 +97,7 @@ pub fn run(
     };
     let caps = warm.probe.clone();
     let encoded = encode_pipeline::encode(&caps, &cfg, &track, u64::from(p.frames), &mut src)
-        .map_err(|e| job_error(inputs::relative(&dir, e)))?;
+        .map_err(job_error)?;
     let result = MatteEncodeResult {
         frames: p.frames,
         width: p.width,

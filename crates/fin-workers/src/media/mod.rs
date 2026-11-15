@@ -29,6 +29,10 @@
 //! - `media.svgCheck` v1 (6D Decision 13, cold and single-use): an SVG converted and drawn once
 //!   at its largest raster under the host's time and memory limits, so a look may draw it
 //!   (`svg_check.rs`; the conversion is `svgs::draw`, the look's own).
+//! - `media.matteEncode` v1 (6D Task 17, cold and single-use): a producer's alpha chunks encoded
+//!   as a full-range luma AV1 at the source's sample table (`matte_encode.rs`); test-hooks
+//!   builds add `media.testMatteProducer`, the producer that writes such chunks
+//!   (`test_family/matte_producer.rs`).
 
 use fin_codecs::{Capabilities, ProbeResult};
 use fin_compositor::{Compositor, Gpu};
@@ -51,6 +55,7 @@ mod listen;
 mod look;
 mod lotties;
 mod luts;
+mod matte_encode;
 mod mattes;
 mod open_cache;
 mod pcm;
@@ -83,6 +88,9 @@ static KINDS: &[KindVersion] = &[
     KindVersion::new("media.listen", 1),
     KindVersion::new("media.shaderCache", 1),
     KindVersion::new("media.svgCheck", 1),
+    KindVersion::new("media.matteEncode", 1),
+    #[cfg(feature = "test-hooks")]
+    KindVersion::new("media.testMatteProducer", 1),
 ];
 
 /// The GPU state a warm worker keeps.
@@ -172,6 +180,11 @@ impl Family for MediaFamily {
             ("media.listen", 1) => listen::run(job, ctx, &mut self.state),
             ("media.shaderCache", 1) => shader_cache::run(job),
             ("media.svgCheck", 1) => svg_check::run(job, ctx, self.warm),
+            ("media.matteEncode", 1) => matte_encode::run(job, ctx, self.warm, &mut self.state),
+            #[cfg(feature = "test-hooks")]
+            (crate::test_family::matte_producer::KIND, 1) => {
+                crate::test_family::matte_producer::run(job, ctx, self.warm)
+            }
             (kind, version) => Err(JobError::new(
                 "JOB_KIND_UNKNOWN",
                 format!("family media has no kind {kind} v{version}"),
