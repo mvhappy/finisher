@@ -71,6 +71,22 @@ fn granted(ctx: &JobCtx<'_>, dir: &JobDir, name: &str) -> Result<PathBuf, JobErr
     Ok(path)
 }
 
+/// Grant `name` (a file under `in/`), at most `cap` bytes.
+pub fn read_bytes(
+    ctx: &JobCtx<'_>,
+    dir: &JobDir,
+    name: &str,
+    cap: u64,
+) -> Result<Vec<u8>, JobError> {
+    let path = granted(ctx, dir, name)?;
+    let file = fin_shm::checked_open(&path, cap).map_err(|e| relative_refusal(dir, e))?;
+    let mut bytes = Vec::new();
+    file.take(cap)
+        .read_to_end(&mut bytes)
+        .map_err(|e| input_invalid(name, e))?;
+    Ok(bytes)
+}
+
 /// Grant `name` (a JSON file under `in/`) decoded as `T`, at most `cap` bytes.
 pub fn read_json<T: DeserializeOwned>(
     ctx: &JobCtx<'_>,
@@ -78,13 +94,21 @@ pub fn read_json<T: DeserializeOwned>(
     name: &str,
     cap: u64,
 ) -> Result<T, JobError> {
-    let path = granted(ctx, dir, name)?;
-    let file = fin_shm::checked_open(&path, cap).map_err(|e| relative_refusal(dir, e))?;
-    let mut text = Vec::new();
-    file.take(cap)
-        .read_to_end(&mut text)
-        .map_err(|e| input_invalid(name, e))?;
+    let text = read_bytes(ctx, dir, name, cap)?;
     serde_json::from_slice(&text).map_err(|e| input_invalid(name, e))
+}
+
+/// [`read_json`] of a grant the job may not have: `None` without it.
+pub fn read_json_if_granted<T: DeserializeOwned>(
+    ctx: &JobCtx<'_>,
+    dir: &JobDir,
+    name: &str,
+    cap: u64,
+) -> Result<Option<T>, JobError> {
+    if ctx.file(name).is_none() {
+        return Ok(None);
+    }
+    read_json(ctx, dir, name, cap).map(Some)
 }
 
 /// The `out/` grant must exist. The directory itself is checked when a file is created in it

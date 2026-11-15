@@ -15839,6 +15839,13 @@
           "minimum": 0,
           "type": "integer"
         },
+        "svgFonts": {
+          "description": "`svg`: the font families its text uses, as usvg resolves them. Never filled here: the\nprobe only runs the sanitiser's pre-pass, and `finisherd` fills it from `media.svgCheck`'s\nanswer (the conversion runs only in that throwaway worker, 6D Decision 13). In the\n`asset.probe` answer only, never stored: `asset.probe` with a project refuses an SVG\nwhose families the project does not all pin (`FONT_UNPINNED`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "video": {
           "$ref": "#/$defs/VideoInfo"
         }
@@ -19581,6 +19588,117 @@
         "none"
       ],
       "type": "string"
+    },
+    "SvgCheckParams": {
+      "additionalProperties": false,
+      "description": "`media.svgCheck` v1: check the SVG in `in/svg.svg`, whose probe fingerprint is\n`fingerprint` (the identity the host caches the verdict under; the worker answers the\nbytes' BLAKE3 beside it).",
+      "properties": {
+        "fingerprint": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "fingerprint"
+      ],
+      "type": "object"
+    },
+    "SvgCheckResult": {
+      "description": "What a passing check answers.",
+      "properties": {
+        "blake3": {
+          "description": "BLAKE3 of the bytes checked (hex): a look draws only these bytes.",
+          "type": "string"
+        },
+        "fingerprint": {
+          "type": "string"
+        },
+        "fonts": {
+          "description": "The font families usvg asked for (`svgFonts`), sorted.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "millis": {
+          "description": "Wall time of the check inside the worker (read, pre-pass, conversion, raster).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "raster": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Size"
+            }
+          ],
+          "description": "The raster drawn: the largest any look can ask for (`fin_graphics::svg::largest_raster`)."
+        },
+        "size": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Size"
+            }
+          ],
+          "description": "The root's size in px."
+        }
+      },
+      "required": [
+        "fingerprint",
+        "blake3",
+        "size",
+        "fonts",
+        "raster",
+        "millis"
+      ],
+      "type": "object"
+    },
+    "SvgChecked": {
+      "additionalProperties": false,
+      "description": "One passing check, as the look needs it.",
+      "properties": {
+        "blake3": {
+          "type": "string"
+        },
+        "fingerprint": {
+          "type": "string"
+        },
+        "raster": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Size"
+            }
+          ],
+          "description": "The raster the check drew: a look's raster is at most this on each axis."
+        }
+      },
+      "required": [
+        "fingerprint",
+        "blake3",
+        "raster"
+      ],
+      "type": "object"
+    },
+    "SvgChecks": {
+      "additionalProperties": false,
+      "description": "`in/svg-checks.json` of a `media.look`: the passing checks of the manifest's SVG assets.\nAn SVG asset whose fingerprint is not listed (or whose bytes' BLAKE3 differs) is skipped\n`LAYER_UNAVAILABLE {reason: svgUnchecked}`. A missing file lists nothing.",
+      "properties": {
+        "checks": {
+          "items": {
+            "$ref": "#/$defs/SvgChecked"
+          },
+          "type": "array"
+        },
+        "version": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "checks"
+      ],
+      "type": "object"
     },
     "Switch": {
       "description": "One purpose's switch.",

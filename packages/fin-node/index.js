@@ -515,12 +515,12 @@ export function endCredential(credential) {
   sync(() => native.endCredential(credential));
 }
 
-export function probe(path) {
-  return call(native.probe(path));
+export function probe(path, stage) {
+  return call(native.probe(path, stage ?? null));
 }
 
-export function probeBeneath(root, path) {
-  return call(native.probeBeneath(root, path));
+export function probeBeneath(root, path, stage) {
+  return call(native.probeBeneath(root, path, stage ?? null));
 }
 
 /** `Probe` JSON of a video file as a `matte` asset (6D Decision 22); see `index.d.ts`. */

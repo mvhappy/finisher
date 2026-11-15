@@ -8323,6 +8323,14 @@ export interface Probe {
    */
   media?: MediaInfo;
   size: number;
+  /**
+   * `svg`: the font families its text uses, as usvg resolves them. Never filled here: the
+   * probe only runs the sanitiser's pre-pass, and `finisherd` fills it from `media.svgCheck`'s
+   * answer (the conversion runs only in that throwaway worker, 6D Decision 13). In the
+   * `asset.probe` answer only, never stored: `asset.probe` with a project refuses an SVG
+   * whose families the project does not all pin (`FONT_UNPINNED`).
+   */
+  svgFonts?: string[];
   video?: VideoInfo;
 }
 /**
@@ -10441,6 +10449,72 @@ export interface StripSprite {
 export interface StripTile {
   at: Rational;
   frame: number;
+}
+/**
+ * `media.svgCheck` v1: check the SVG in `in/svg.svg`, whose probe fingerprint is
+ * `fingerprint` (the identity the host caches the verdict under; the worker answers the
+ * bytes' BLAKE3 beside it).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SvgCheckParams".
+ */
+export interface SvgCheckParams {
+  fingerprint: string;
+}
+/**
+ * What a passing check answers.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SvgCheckResult".
+ */
+export interface SvgCheckResult {
+  /**
+   * BLAKE3 of the bytes checked (hex): a look draws only these bytes.
+   */
+  blake3: string;
+  fingerprint: string;
+  /**
+   * The font families usvg asked for (`svgFonts`), sorted.
+   */
+  fonts: string[];
+  /**
+   * Wall time of the check inside the worker (read, pre-pass, conversion, raster).
+   */
+  millis: number;
+  /**
+   * The raster drawn: the largest any look can ask for (`fin_graphics::svg::largest_raster`).
+   */
+  raster: Size;
+  /**
+   * The root's size in px.
+   */
+  size: Size;
+}
+/**
+ * One passing check, as the look needs it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SvgChecked".
+ */
+export interface SvgChecked {
+  blake3: string;
+  fingerprint: string;
+  /**
+   * The raster the check drew: a look's raster is at most this on each axis.
+   */
+  raster: Size;
+}
+/**
+ * `in/svg-checks.json` of a `media.look`: the passing checks of the manifest's SVG assets.
+ * An SVG asset whose fingerprint is not listed (or whose bytes' BLAKE3 differs) is skipped
+ * `LAYER_UNAVAILABLE {reason: svgUnchecked}`. A missing file lists nothing.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SvgChecks".
+ */
+export interface SvgChecks {
+  checks: SvgChecked[];
+  version: number;
 }
 /**
  * A package target's signed custom metadata (`custom` in its publisher's delegated role): one

@@ -14,7 +14,7 @@ use fin_jobs::{JobError, StartJob};
 use fin_media::Size;
 use fin_media::jobs::{
     GpuAdapter, JobSnapshot, LayerReads, LookFrame, LookParams, LookResult, LookSkipped, LookStats,
-    MANIFEST_VERSION, RenderManifest,
+    MANIFEST_VERSION, RenderManifest, SVG_CHECKS_FILE, SvgChecks,
 };
 use serde_json::{Value, json};
 
@@ -87,6 +87,10 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
         )
         .with_details(json!({ "file": "in/manifest.json", "version": manifest.version })));
     }
+    // The passing `media.svgCheck`s of the manifest's SVG assets (6D Decision 13): none
+    // listed, none drawn.
+    let svg_checks: SvgChecks =
+        inputs::read_json_if_granted(ctx, &dir, SVG_CHECKS_FILE, MANIFEST_CAP)?.unwrap_or_default();
     inputs::out_dir(ctx, &dir)?;
     warm.fonts.set(&manifest.fonts);
     warm.sources.forget_failures();
@@ -134,6 +138,7 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
             Sources::new(&manifest, &mut warm.sources, &warm.probe),
             &warm.fonts,
             &mut warm.pictures,
+            &svg_checks,
             size,
             plan.resolution,
         );

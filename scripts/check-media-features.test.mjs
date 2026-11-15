@@ -110,3 +110,22 @@ test("collect: runs the tree per existing root and worker package, skipping a mi
   assert.ok(calls.every((a) => a.includes("--target") && a[a.indexOf("--target") + 1] === "all"));
   assert.ok(!calls.some((a) => a.includes("fin-wasm")));
 });
+
+test("probe_system_fonts_refused: usvg and fontdb never reach system fonts in fin-node or fin-probe (6D Task 14)", () => {
+  const node = tree(
+    [0, "fin-node v0.0.0 (/w/crates/fin-node)"],
+    [1, 'usvg feature "text"'],
+    [2, "usvg v0.49.0"],
+    [1, 'usvg feature "system-fonts"'],
+    [1, 'fontdb feature "fs"'],
+    [1, 'fontdb feature "fontconfig"'],
+    [2, "fontdb v0.24.0"],
+  );
+  assert.deepEqual(check({ "fin-node": node }), [
+    'MEDIA_FEATURE: fontdb feature "fontconfig" is in the closure of fin-node (the SVG sanitiser lays text out against an empty font database: no system fonts, no font files)',
+    'MEDIA_FEATURE: fontdb feature "fs" is in the closure of fin-node (the SVG sanitiser lays text out against an empty font database: no system fonts, no font files)',
+    'MEDIA_FEATURE: usvg feature "system-fonts" is in the closure of fin-node (the SVG sanitiser lays text out against an empty font database: no system fonts, no font files)',
+  ]);
+  // `text` alone (an empty database, no face ever selected) passes.
+  assert.deepEqual(check({ "fin-probe": tree([0, "fin-probe v0.0.0"], [1, 'usvg feature "text"'], [2, "usvg v0.49.0"]) }), []);
+});

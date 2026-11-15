@@ -26,6 +26,9 @@
 //! - `media.shaderCache` v1 (sp6 §26.7 answer 8, cold): draws every compositor pipeline once on
 //!   a fresh adapter, so the driver's shader cache `finisherd` points at `out/` fills
 //!   (`shader_cache.rs`).
+//! - `media.svgCheck` v1 (6D Decision 13, cold and single-use): an SVG converted and drawn once
+//!   at its largest raster under the host's time and memory limits, so a look may draw it
+//!   (`svg_check.rs`; the conversion is `svgs::draw`, the look's own).
 
 use fin_codecs::{Capabilities, ProbeResult};
 use fin_compositor::{Compositor, Gpu};
@@ -61,6 +64,7 @@ pub mod replay;
 mod scale;
 mod shader_cache;
 mod sources;
+mod svg_check;
 mod svgs;
 mod thumbs;
 mod thumbs_source;
@@ -78,6 +82,7 @@ static KINDS: &[KindVersion] = &[
     KindVersion::new("media.waveform", 1),
     KindVersion::new("media.listen", 1),
     KindVersion::new("media.shaderCache", 1),
+    KindVersion::new("media.svgCheck", 1),
 ];
 
 /// The GPU state a warm worker keeps.
@@ -166,6 +171,7 @@ impl Family for MediaFamily {
             ("media.waveform", 1) => wave::run(job, ctx, &mut self.state),
             ("media.listen", 1) => listen::run(job, ctx, &mut self.state),
             ("media.shaderCache", 1) => shader_cache::run(job),
+            ("media.svgCheck", 1) => svg_check::run(job, ctx, self.warm),
             (kind, version) => Err(JobError::new(
                 "JOB_KIND_UNKNOWN",
                 format!("family media has no kind {kind} v{version}"),

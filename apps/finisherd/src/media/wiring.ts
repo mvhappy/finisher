@@ -12,6 +12,7 @@
 // first media spawn against the capability answer and warmed when its key changed
 // (`FIN_SHADER_CACHE=off` turns the cache off: nothing read, nothing warmed; the test-hooks build
 // warms only with `FIN_SHADER_CACHE=on`, so test servers do not each run one).
+// 6D Decision 13: `media.svgCheck`'s verdicts (`svg-check.ts`), bound to the engine by `start`.
 import type { CommittedTx } from "@finisher/core-types";
 import { testHooks } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -34,6 +35,7 @@ import { type ThumbsService, makeThumbsService } from "./thumbs.ts";
 import { type WaveService, makeWaveService } from "./wave.ts";
 import { proxy540Stage } from "./stages.ts";
 import { ShaderCache } from "./shader-cache.ts";
+import { makeSvgChecks, type SvgChecks } from "./svg-check.ts";
 
 export interface MediaWiring {
   /** The capability URL tokens (Task 17), dropped with their principal. */
@@ -46,6 +48,8 @@ export interface MediaWiring {
   readonly kindDeps: Pick<ProxyKindDeps, "cache" | "report">;
   /** For `registerMediaKinds`' `shaderCache` (bound to the engine by `start`); given `serverData`. */
   readonly shaderCache: ShaderCache | undefined;
+  /** For `registerMediaKinds`' `svgChecks` and `asset.probe` (bound to the engine by `start`). */
+  readonly svgChecks: SvgChecks;
   /** Makes the cache and the service once the engine and the library service run. */
   readonly start: (
     engine: JobEngine,
@@ -59,6 +63,9 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
   const setting = process.env.FIN_SHADER_CACHE;
   const shaderCache = serverData === undefined ? undefined : new ShaderCache({ serverData, enabled: setting !== "off", warm: testHooks === undefined ? setting !== "off" : setting === "on", log });
   tickets.onDrop((pred) => capTokens.dropWhere(pred));
+  // No shared fallback dir (another local user could plant a verdict there): without server data
+  // nothing is staged or kept, and every SVG is `SVG_UNCHECKED`.
+  const svgChecks = makeSvgChecks({ ...(serverData === undefined ? {} : { serverData }), log });
   let caps: CapabilitiesCache | undefined;
   let proxies: ProxyService | undefined;
   // 6C Task 18: the pcm48 of an asset first used on an audio track, beside the proxy hook.
@@ -86,7 +93,9 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
     },
     kindDeps: { cache: () => mediaCache.cache, report: () => caps?.current() },
     shaderCache,
+    svgChecks,
     start(engine, library, projects) {
+      svgChecks.bind(engine);
       let staged = false;
       const capabilities = mediaCapabilities({
         engine,

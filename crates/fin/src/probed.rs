@@ -4,6 +4,7 @@ use fin_core::{
     AssetKind, AudioInfo, FontFile, ImageInfo, LottieInfo, LutInfo, Rational, VideoInfo,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 /// What the server's probe reports about a file: its kind and that kind's `asset.add`
 /// fields (`fin-probe`'s `Probe`, less its size).
@@ -49,4 +50,22 @@ impl Probed {
             bin: None,
         }
     }
+}
+
+/// The `asset.probe` payload: `as` a kind and the add's `branch` (whose font pins an SVG's
+/// text must be in, 6D Task 14) when given.
+pub(crate) fn probe_payload(
+    project_id: &str,
+    path: &str,
+    as_kind: Option<&str>,
+    branch: Option<&str>,
+) -> Value {
+    let mut payload = json!({ "projectId": project_id, "path": path });
+    if let Some(kind) = as_kind {
+        payload["as"] = json!(kind);
+    }
+    if let Some(b) = branch {
+        payload["branch"] = json!(b);
+    }
+    payload
 }
