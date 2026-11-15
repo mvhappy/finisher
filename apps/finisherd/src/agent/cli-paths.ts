@@ -1,7 +1,7 @@
 // The one guard on the paths a CLI's own file tools name (spec §7.4, §8.6.2; plan 7D Task 19;
 // owner decision 2026-11-15: Claude Code keeps its own file tools, and until the sandbox profile
 // is validated the CLI's home is guarded by this check, not by the OS). It replaced the
-// bypass-by-bypass fixes of reviews 7D-1 and 7D-2 with one design:
+// bypass-by-bypass fixes of reviews 7D-1 and 7D-2 with one design (review 7D-3 widened it):
 //
 // 1. **Normalise exactly as Claude Code 2.1.321 does, before any check** (`cliResolve`, ported
 //    read-only from the installed bundle): its path helper `P(e, r)`:
@@ -25,17 +25,31 @@
 //    the home but that the CLI does not expand (`$HOME`, `${HOME}`, `%USERPROFILE%`, `~\`,
 //    `~user`: treated as reaching the home), names `~` while no CLI home is known, or cannot be
 //    resolved (a loop, a dangling link, `EACCES`, a file in the middle, `..` past a missing
-//    component).
-// 3. **Containment both ways** (`cliHomeDenied`): a target inside a root of the CLI's home is
-//    denied, by its CLI spelling and by its kernel path; a search or list root (Glob's and Grep's
-//    `path`, LS's, Glob's own pattern root) that is an **ancestor** of a root is denied too
-//    (`rg --hidden` walks into it). A Glob pattern's root is its literal prefix (resolved against
-//    its base); one with `..` at or after its first wildcard segment can reach anywhere and is
-//    denied. The explicit exceptions (`CliHomeRule.read`: `skills/`, `plugins/`,
-//    `projects/<encoded workspace>/`; `.write`: that folder's `memory/`) are an allow-list
-//    applied **after** resolution, to the kernel path only.
-// 4. Comparisons fold case on macOS and Windows and, on macOS, Unicode to NFC (APFS opens either).
-// The plan/Q3a write checks use the same normalisation (`insideAsOpened`).
+//    component). **On Windows** (review 7D-3 S2), where sessions run `direct` and this check is
+//    the only guard: UNC and device paths (`\\server\…`, `\\localhost\c$\…`, `\\?\`, `\\.\`),
+//    drive-relative ones (`C:foo`), a component ending in a dot or a space, NTFS stream syntax
+//    (`:` past the drive: `::$DATA`, `:stream`) and 8.3 short names (`~<digit>`). **On a
+//    case-insensitive file system** (macOS, Windows): a character whose case folds outside
+//    simple lower-casing (`ß`, the Kelvin sign, `ſ`, `ς`, `İ`), since the file system's own
+//    folding may equate it with another name; every other comparison folds case
+//    (`toLowerCase`) and, on macOS, Unicode to NFC (APFS opens either form).
+// 3. **Containment both ways** (`cliHomeVerdict`): a target inside a guarded root is denied, by
+//    its CLI spelling and by its kernel path; so is a search or list root (Glob's and Grep's
+//    `path`, LS's, Glob's own pattern root) that is an **ancestor** of a root (`rg --hidden`
+//    walks into it). A Glob pattern's root is its literal prefix (resolved against its base);
+//    one with `..` at or after its first wildcard segment can reach anywhere and is denied. The
+//    roots are **every known CLI home**, whatever the session's harness (review 7D-3 S1,
+//    `cli-home.ts` `knownHomes`), with `~/.claude.json` matched as a name prefix (its
+//    `.tmp.<pid>.<hex>` staging file). The explicit exceptions (`CliHomeRule.read`: `skills/`,
+//    `plugins/`, `projects/<encoded workspace>/`; `.write`: that folder's `memory/`) are an
+//    allow-list applied **after** resolution, to the kernel path only: a link inside an
+//    exception that leads out of it is denied (`linkOut`, review 7D-3 S4: the safe option, an
+//    accepted trade-off of spec §8.6.4; the deny message says so).
+// 4. WebFetch takes a URL, not a path: 2.1.321 refuses one whose host has no dot (`kDr`), so a
+//    `file:` URL never reads a local file; this guard also denies any scheme but http and https
+//    (`scheme`). Skill takes a name from the CLI's own catalog, never a path: not guarded.
+// The plan/Q3a write checks use the same normalisation (`insideAsOpened`). Path and file-system
+// functions are injectable (`PathEnv`), so the Windows and macOS branches are tested on Linux.
 // **What remains** (spec §8.6.3, §8.6.4): a link swapped between this decision and the CLI's
 // open (a TOCTOU race); under `unconfined: "cli"` (O5) the agent's confined shell is no longer
 // asked for each command, so it may plant or swap a workspace link unasked. Narrow: Finisher's
@@ -43,27 +57,48 @@
 // descendants when the command ends.
 // Only `realpath`/`lstat` are called (never an open or a read): `test/support/cli-home-spy.ts`.
 import { lstatSync, realpathSync } from "node:fs";
-import { posix, win32 } from "node:path";
+import { type PlatformPath, posix, win32 } from "node:path";
 import type { CliHomeRule } from "./cli-home.ts";
 
 /** The longest path a request may name, raw or normalised (Linux's `PATH_MAX`; the CLI's `KT` limit). */
 export const PATH_MAX = 4096;
 
-const pathOf = (platform: NodeJS.Platform) => (platform === "win32" ? win32 : posix);
+const pathOf = (platform: NodeJS.Platform): PlatformPath => (platform === "win32" ? win32 : posix);
+
+/** The OS the CLI runs on (its spelling and folding rules) and the functions that resolve paths there. */
+export interface PathEnv {
+  readonly platform: NodeJS.Platform;
+  readonly path: PlatformPath;
+  /** `fs.realpathSync.native`: throws with `code` where it cannot resolve. */
+  realpath(p: string): string;
+  /** `fs.lstatSync`: throws with `code` where nothing is there. */
+  lstat(p: string): { isSymbolicLink(): boolean };
+}
+
+/** The platform whose path functions resolve against this host's file system. */
+const hostOf = (platform: NodeJS.Platform): NodeJS.Platform => ((platform === "win32") === (process.platform === "win32") ? platform : process.platform);
+
+/** This host's file system, folding and spelling as `platform`'s (production: always this host's). */
+export function hostEnv(platform: NodeJS.Platform = process.platform): PathEnv {
+  return { platform, path: pathOf(hostOf(platform)), realpath: (p) => realpathSync.native(p), lstat: (p) => lstatSync(p) };
+}
+
+const envOf = (e: NodeJS.Platform | PathEnv | undefined): PathEnv => (e === undefined || typeof e === "string" ? hostEnv(e) : e);
 
 /**
  * 2.1.321's `P(e, r)` (module docs, point 1) against `cwd` with `homedir()` = `home`: the path
  * the CLI opens, or null where `P` throws (a NUL byte).
  */
-export function cliResolve(raw: string, cwd: string, home: string, platform: NodeJS.Platform = process.platform): string | null {
+export function cliResolve(raw: string, cwd: string, home: string, platform: NodeJS.Platform | PathEnv = process.platform): string | null {
   if (raw.includes("\0")) return null;
-  const path = pathOf(platform);
+  const env = typeof platform === "string" ? { platform, path: pathOf(platform) } : platform;
+  const { path } = env;
   const n = raw.trim();
   if (n === "") return path.normalize(cwd);
   if (n === "~") return home;
   if (n.startsWith("~/")) return path.join(home, n.slice(2));
   // `q7`: `o + ":" + (s || "\\").replaceAll("/", "\\")` with `s = e.slice(2)`.
-  const o = platform === "win32" && /^\/[a-z]\//i.test(n) ? `${n[1]!.toUpperCase()}:${(n.slice(2) || "\\").replaceAll("/", "\\")}` : n;
+  const o = env.platform === "win32" && /^\/[a-z]\//i.test(n) ? `${n[1]!.toUpperCase()}:${(n.slice(2) || "\\").replaceAll("/", "\\")}` : n;
   if (path.isAbsolute(o)) return path.normalize(o);
   return path.resolve(cwd, o);
 }
@@ -73,23 +108,44 @@ export function homeLike(trimmed: string): boolean {
   return /^(\$\{?HOME\}?|%(USERPROFILE|HOMEPATH|HOMEDRIVE|HOME)%|~(?!\/|$))/i.test(trimmed);
 }
 
+/** A Windows spelling refused outright (module docs, point 2): UNC/device, drive-relative, trailing dot or space, streams, 8.3 names. */
+export function windowsRefused(trimmed: string): boolean {
+  if (/^[\\/]{2}/.test(trimmed) || /^[A-Za-z]:(?![\\/])/.test(trimmed)) return true;
+  if (trimmed.slice(/^[A-Za-z]:/.test(trimmed) ? 2 : 0).includes(":")) return true;
+  return trimmed.split(/[\\/]+/).some((c) => (c !== "." && c !== ".." && /[. ]$/.test(c)) || /~\d/.test(c));
+}
+
+/** A character whose case folds outside simple lower-casing (module docs, point 2). */
+export function foldsOddly(s: string): boolean {
+  for (const c of s) {
+    if (c.charCodeAt(0) < 0x80) continue;
+    const lower = c.toLowerCase();
+    const full = c.toUpperCase().toLowerCase();
+    if (lower !== full || [...lower].length !== 1 || /[\x00-\x7f]/.test(lower)) return true;
+  }
+  return false;
+}
+
+const caseInsensitive = (platform: NodeJS.Platform) => platform === "darwin" || platform === "win32";
+
 /**
  * The kernel's view of `p` (absolute, already normalised): the `realpath` of its longest existing
  * prefix, the rest as written; null where it cannot be resolved (module docs, point 2): any error
  * but a missing component, or a component that exists only as a dangling link.
  */
-export function kernelPath(p: string, platform: NodeJS.Platform = process.platform): string | null {
-  const path = pathOf(platform);
+export function kernelPath(p: string, platform: NodeJS.Platform | PathEnv = process.platform): string | null {
+  const env = envOf(platform);
+  const { path } = env;
   const rest: string[] = [];
   let cur = p;
   for (;;) {
     try {
-      const real = realpathSync.native(cur);
+      const real = env.realpath(cur);
       return rest.length === 0 ? real : path.join(real, ...rest.reverse());
     } catch (e) {
       if ((e as { code?: unknown }).code !== "ENOENT") return null;
       try {
-        lstatSync(cur);
+        env.lstat(cur);
         return null;
       } catch {
         // Missing: its parent decides.
@@ -108,13 +164,14 @@ export function kernelPath(p: string, platform: NodeJS.Platform = process.platfo
  * deepest existing one as written; null where it cannot be (a loop, a dangling link, `..` past a
  * missing component, any other error).
  */
-export function kernelWalk(text: string, cwd: string, platform: NodeJS.Platform = process.platform): string | null {
-  const path = pathOf(platform);
+export function kernelWalk(text: string, cwd: string, platform: NodeJS.Platform | PathEnv = process.platform): string | null {
+  const env = envOf(platform);
+  const { path } = env;
   try {
     const rootLen = path.isAbsolute(text) ? path.parse(text).root.length : 0;
-    let cur = realpathSync.native(rootLen > 0 ? text.slice(0, rootLen) : cwd);
+    let cur = env.realpath(rootLen > 0 ? text.slice(0, rootLen) : cwd);
     let missing = false;
-    for (const c of text.slice(rootLen).split(platform === "win32" ? /[\\/]+/ : /\/+/)) {
+    for (const c of text.slice(rootLen).split(env.platform === "win32" ? /[\\/]+/ : /\/+/)) {
       if (c === "" || c === ".") continue;
       if (c === "..") {
         if (missing) return null;
@@ -128,14 +185,14 @@ export function kernelWalk(text: string, cwd: string, platform: NodeJS.Platform 
       }
       let link: boolean;
       try {
-        link = lstatSync(next).isSymbolicLink();
+        link = env.lstat(next).isSymbolicLink();
       } catch (e) {
         if ((e as { code?: unknown }).code !== "ENOENT") return null;
         missing = true;
         cur = next;
         continue;
       }
-      cur = link ? realpathSync.native(next) : next;
+      cur = link ? env.realpath(next) : next;
     }
     return cur;
   } catch {
@@ -150,53 +207,56 @@ export interface Spelled {
   readonly walked?: string;
 }
 
-/**
- * The platform whose path functions resolve against this host's file system: `platform` where
- * it is this host's family (always, outside tests that stub it for folding), else the host's.
- */
-const hostOf = (platform: NodeJS.Platform): NodeJS.Platform => ((platform === "win32") === (process.platform === "win32") ? platform : process.platform);
-
 /** `raw` normalised (module docs, points 1 and 2), or null: deny. `home` is the CLI process's `HOME`, if known. */
-export function spell(raw: unknown, cwd: string, home: string | undefined, platform: NodeJS.Platform = process.platform): Spelled | null {
+export function spell(raw: unknown, cwd: string, home: string | undefined, platform: NodeJS.Platform | PathEnv = process.platform): Spelled | null {
+  const env = envOf(platform);
   if (typeof raw !== "string" || raw.length > PATH_MAX) return null;
   const t = raw.trim();
   if (homeLike(t) || (home === undefined && (t === "~" || t.startsWith("~/")))) return null;
-  const host = hostOf(platform);
-  const cli = cliResolve(raw, cwd, home ?? "", host);
+  if (env.platform === "win32" && windowsRefused(t)) return null;
+  if (caseInsensitive(env.platform) && foldsOddly(t)) return null;
+  const cli = cliResolve(raw, cwd, home ?? "", env);
   if (cli === null || cli.length > PATH_MAX) return null;
-  const real = kernelPath(cli, host);
+  const real = kernelPath(cli, env);
   if (real === null) return null;
   // The text as written (trimmed, `~` expanded), walked by the kernel where it holds `..`.
-  const text = t === "~" ? (home ?? "") : t.startsWith("~/") ? pathOf(host).join(home ?? "", t.slice(2)) : t;
+  const text = t === "~" ? (home ?? "") : t.startsWith("~/") ? env.path.join(home ?? "", t.slice(2)) : t;
   if (!/(^|[\\/])\.\.([\\/]|$)/.test(text)) return { cli, real };
-  const walked = kernelWalk(text, cwd, host);
+  const walked = kernelWalk(text, cwd, env);
   return walked === null ? null : { cli, real, walked };
 }
 
-const fold = (platform: NodeJS.Platform) =>
-  platform === "darwin" ? (x: string) => x.normalize("NFC").toLowerCase() : platform === "win32" ? (x: string) => x.toLowerCase() : (x: string) => x;
+const fold = (platform: NodeJS.Platform) => (platform === "darwin" ? (x: string) => x.normalize("NFC").toLowerCase() : platform === "win32" ? (x: string) => x.toLowerCase() : (x: string) => x);
 
-/** `p` is `dir` or inside it, both absolute (folded as `fold`; this host's path functions). */
-export function within(p: string, dir: string, platform: NodeJS.Platform = process.platform): boolean {
-  const path = pathOf(hostOf(platform));
-  const f = fold(platform);
-  const rel = path.relative(f(dir), f(p));
-  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+/** `p` is `dir` or inside it, both absolute (folded as `fold`), by whole segments (`..x` is a child). */
+export function within(p: string, dir: string, platform: NodeJS.Platform | PathEnv = process.platform): boolean {
+  const env = envOf(platform);
+  const f = fold(env.platform);
+  const rel = env.path.relative(f(dir), f(p));
+  return rel === "" || (!/^\.\.(?:[\\/]|$)/.test(rel) && !env.path.isAbsolute(rel));
+}
+
+/** `p` lies in `prefix`'s folder under a name starting with `prefix`'s (`.claude.json*`), or below one. */
+function prefixed(p: string, prefix: string, env: PathEnv): boolean {
+  const f = fold(env.platform);
+  const rel = env.path.relative(f(env.path.dirname(prefix)), f(p));
+  const first = rel.split(/[\\/]/)[0] ?? "";
+  return rel !== "" && !/^\.\.(?:[\\/]|$)/.test(rel) && !env.path.isAbsolute(rel) && first.startsWith(f(env.path.basename(prefix)));
 }
 
 /** The workspace as the CLI's cwd: its real path (the sandbox starts the CLI there), else as written. */
-export function realCwd(workspace: string): string {
+export function realCwd(workspace: string, platform: NodeJS.Platform | PathEnv = process.platform): string {
   try {
-    return realpathSync.native(workspace);
+    return envOf(platform).realpath(workspace);
   } catch {
     return workspace;
   }
 }
 
-/** How a guarded tool uses each of its path fields. */
-type Use = "read" | "write" | "search";
+/** How a guarded tool uses each of its fields. */
+type Use = "read" | "write" | "search" | "url";
 
-/** The guarded tools (`permissions.ts` `CLI_HOME_TOOLS`) and their fields (module docs, point 3). */
+/** The guarded tools (`permissions.ts` `CLI_HOME_TOOLS`) and their fields (module docs, points 3 and 4). */
 const FIELDS: Readonly<Record<string, Readonly<Record<string, Use>>>> = {
   Read: { file_path: "read" },
   Edit: { file_path: "write" },
@@ -206,12 +266,13 @@ const FIELDS: Readonly<Record<string, Readonly<Record<string, Use>>>> = {
   Glob: { path: "search" },
   Grep: { path: "search" },
   LS: { path: "search" },
+  WebFetch: { url: "url" },
 };
 
 /** The tools whose search root defaults to the cwd (Glob's and Grep's `getPath`). */
 const SEARCHES_CWD = new Set(["Glob", "Grep"]);
 
-/** Whether a guarded `tool`'s path fields are in this module's table. */
+/** Whether `tool`'s fields are in this module's table. */
 export const guarded = (tool: string): boolean => Object.hasOwn(FIELDS, tool);
 
 const field = (input: unknown, key: string): unknown => (input !== null && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>)[key] : undefined);
@@ -221,50 +282,74 @@ const field = (input: unknown, key: string): unknown => (input !== null && typeo
  * wildcard segment), absolute or resolved against `base`, spelled as a path; null where it
  * cannot be bounded (`..` at or after a wildcard segment, a NUL) or does not normalise: deny.
  */
-function globRoot(pattern: string, base: string, cwd: string, home: string | undefined, platform: NodeJS.Platform): Spelled | null {
+function globRoot(pattern: string, base: string, cwd: string, home: string | undefined, env: PathEnv): Spelled | null {
   const t = pattern.trim();
-  if (t === "") return spell(base, cwd, home, platform);
-  const segments = t.split(hostOf(platform) === "win32" ? /[\\/]+/ : /\/+/);
+  if (t === "") return spell(base, cwd, home, env);
+  const segments = t.split(env.platform === "win32" ? /[\\/]+/ : /\/+/);
   const first = segments.findIndex((s) => /[*?[\]{}]/.test(s));
   if (first >= 0 && segments.slice(first).some((s) => s.includes(".."))) return null;
   const literal = first < 0 ? t : segments.slice(0, first).join("/") || (t.startsWith("/") ? "/" : ".");
-  const path = pathOf(hostOf(platform));
   // A pattern starting with the home's spelling is read as the home (fail closed, `spell`).
-  if (path.isAbsolute(literal) || literal === "~" || literal.startsWith("~") || homeLike(literal)) return spell(literal, cwd, home, platform);
-  return spell(path.join(base, literal), cwd, home, platform);
+  if (env.path.isAbsolute(literal) || literal.startsWith("~") || homeLike(literal)) return spell(literal, cwd, home, env);
+  return spell(env.path.join(base, literal), cwd, home, env);
 }
 
+/** Why a request is denied (`cliHomeVerdict`), or false. */
+export type CliHomeVerdict = false | "home" | "linkOut" | "unresolvable" | "scheme";
+
 /**
- * Whether the request of guarded `tool` with `input` reaches the CLI's home outside its
- * exceptions (module docs, point 3): every path field and Glob's pattern, normalised once.
+ * Whether the request of guarded `tool` with `input` reaches a guarded root outside its
+ * exceptions (module docs, points 3 and 4), and why: every field and Glob's pattern, normalised once.
  */
-export function cliHomeDenied(rule: CliHomeRule, workspace: string, tool: string, input: unknown, platform: NodeJS.Platform = process.platform): boolean {
+export function cliHomeVerdict(rule: CliHomeRule, workspace: string, tool: string, input: unknown, platform: NodeJS.Platform | PathEnv = process.platform): CliHomeVerdict {
   const fields = FIELDS[tool];
   if (fields === undefined) return false;
-  const cwd = realCwd(workspace);
-  const inHome = (p: string) => rule.roots.some((r) => within(p, r, platform));
-  const above = (p: string) => rule.roots.some((r) => within(r, p, platform));
-  const excepted = (real: string, use: Use) => (use === "write" ? rule.write : [...rule.read, ...rule.write]).some((a) => within(real, a, platform));
-  const denies = (s: Spelled | null, use: Use) => {
-    if (s === null) return true;
+  const env = envOf(platform);
+  const cwd = realCwd(workspace, env);
+  const prefixes = rule.prefixes ?? [];
+  const inHome = (p: string) => rule.roots.some((r) => within(p, r, env)) || prefixes.some((x) => prefixed(p, x, env));
+  const exceptions = (use: Use) => (use === "write" ? rule.write : [...rule.read, ...rule.write]);
+  const excepted = (p: string, use: Use) => exceptions(use).some((a) => within(p, a, env));
+  const judge = (s: Spelled | null, use: Use): CliHomeVerdict => {
+    if (s === null) return "unresolvable";
     const views = s.walked === undefined ? [s.cli, s.real] : [s.cli, s.real, s.walked];
-    if (use === "search" && views.some(above)) return true;
-    return views.some(inHome) && !(excepted(s.real, use) && (s.walked === undefined || excepted(s.walked, use)));
+    if (use === "search" && views.some((v) => [...rule.roots, ...prefixes].some((r) => within(r, v, env)))) return "home";
+    if (!views.some(inHome)) return false;
+    if (excepted(s.real, use) && (s.walked === undefined || excepted(s.walked, use))) return false;
+    // A path spelled inside an exception whose target leaves it (module docs, point 3).
+    return excepted(s.cli, use) ? "linkOut" : "home";
   };
   let searchBase: string | undefined = SEARCHES_CWD.has(tool) ? cwd : undefined;
   for (const [key, use] of Object.entries(fields)) {
     const v = field(input, key);
     if (v === undefined || v === null) continue;
-    const s = spell(v, cwd, rule.home, platform);
-    if (denies(s, use)) return true;
+    if (use === "url") {
+      if (typeof v !== "string" || !/^https?:\/\//i.test(v.trim())) return "scheme";
+      continue;
+    }
+    const s = spell(v, cwd, rule.home, env);
+    const verdict = judge(s, use);
+    if (verdict !== false) return verdict;
     if (use === "search") searchBase = s!.cli;
   }
-  if (searchBase !== undefined && denies(spell(searchBase, cwd, rule.home, platform), "search")) return true;
+  if (searchBase !== undefined) {
+    const verdict = judge(spell(searchBase, cwd, rule.home, env), "search");
+    if (verdict !== false) return verdict;
+  }
   if (tool === "Glob") {
     const pattern = field(input, "pattern");
-    if (pattern !== undefined && (typeof pattern !== "string" || denies(globRoot(pattern, searchBase ?? cwd, cwd, rule.home, platform), "search"))) return true;
+    if (pattern !== undefined) {
+      if (typeof pattern !== "string") return "unresolvable";
+      const verdict = judge(globRoot(pattern, searchBase ?? cwd, cwd, rule.home, env), "search");
+      if (verdict !== false) return verdict;
+    }
   }
   return false;
+}
+
+/** `cliHomeVerdict` as a yes or no. */
+export function cliHomeDenied(rule: CliHomeRule, workspace: string, tool: string, input: unknown, platform: NodeJS.Platform | PathEnv = process.platform): boolean {
+  return cliHomeVerdict(rule, workspace, tool, input, platform) !== false;
 }
 
 /**
@@ -272,15 +357,16 @@ export function cliHomeDenied(rule: CliHomeRule, workspace: string, tool: string
  * `workspace` (its real path), and with `resolved` by its kernel path too; false where it does not
  * normalise (`spell`).
  */
-export function insideAsOpened(workspace: string, raw: unknown, home: string | undefined, resolved: boolean, platform: NodeJS.Platform = process.platform): boolean {
+export function insideAsOpened(workspace: string, raw: unknown, home: string | undefined, resolved: boolean, platform: NodeJS.Platform | PathEnv = process.platform): boolean {
+  const env = envOf(platform);
   let cwd: string;
   try {
-    cwd = realpathSync.native(workspace);
+    cwd = env.realpath(workspace);
   } catch {
     // A workspace that cannot be resolved: textually as written, never by its kernel path.
     if (resolved) return false;
     cwd = workspace;
   }
-  const s = spell(raw, cwd, home, platform);
-  return s !== null && within(s.cli, cwd, platform) && (!resolved || (within(s.real, cwd, platform) && (s.walked === undefined || within(s.walked, cwd, platform))));
+  const s = spell(raw, cwd, home, env);
+  return s !== null && within(s.cli, cwd, env) && (!resolved || (within(s.real, cwd, env) && (s.walked === undefined || within(s.walked, cwd, env))));
 }

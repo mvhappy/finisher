@@ -97,7 +97,11 @@ export function denyMessage(why: { readonly reason: string; readonly rule?: stri
     case "unconfined":
       return "The agent sandbox is not enforced on this host: Finisher refuses a write outside the session's workspace.";
     case "cliHome":
-      return "Finisher refuses a file tool on the CLI's own configuration and sign-in folder. Do not retry it.";
+      // Review 7D-3 S4: a link inside the CLI's skills, plugins or project folder that leads out of it.
+      if (why.rule === "cliHome.linkOut") return "Finisher refuses this path: it is a link inside the CLI's own skills, plugins or project folder that leads outside that folder, which Finisher does not follow (spec §8.6.4). Copy the file into the workspace instead. Do not retry it.";
+      if (why.rule === "cliHome.scheme") return "Finisher refuses a WebFetch URL that is not http or https. Do not retry it.";
+      if (why.rule === "cliHome.unresolvable") return "Finisher refuses a path it cannot resolve as the CLI would open it (too long, a loop, a dangling link, or a spelling it does not accept). Do not retry it.";
+      return "Finisher refuses a file tool on a CLI's own configuration and sign-in folder. Do not retry it.";
     case "expired":
       return "No one answered this request in time: it is denied.";
     case "user":

@@ -161,7 +161,8 @@ describe("the cliHome rule (spec §7.4)", () => {
 
   test.skipIf(WIN)("cli_home_paths_denied_every_mode", async () => {
     const { home, ws, project, decide } = await world();
-    const denied = { decision: "deny", reason: "cliHome", rule: CLI_HOME_RULE, layer: "managed" };
+    // The managed rule `cliHome`, or one of its finer names (`cliHome.unresolvable`, `.linkOut`).
+    const denied = { decision: "deny", reason: "cliHome", rule: expect.stringMatching(new RegExp(`^${CLI_HOME_RULE}(\\.|$)`)), layer: "managed" };
     for (const mode of ["plan", "draft", "auto"] as const) {
       for (const unconfined of [false, true]) {
         // Directly, by the text, and through a link in the workspace, by the resolved target;
@@ -253,7 +254,10 @@ describe("the cliHome rule (spec §7.4)", () => {
     expect((await decide("draft", "Glob", { pattern: "**/*.ts" })).decision).toBe("allow");
     // A file tool outside the home is not this rule's; neither is a tool that is not a file tool.
     expect((await decide("draft", "Read", { file_path: join(ws, "a.txt") })).decision).toBe("allow");
-    expect((await decide("draft", "WebFetch", { url: `file://${home}/.credentials.json` })).reason).not.toBe("cliHome");
+    // WebFetch: 2.1.321 refuses a host without a dot, so `file:` reads nothing; denied here all
+    // the same (review 7D-3), any scheme but http and https. An https URL is not this rule's.
+    expect(await decide("draft", "WebFetch", { url: `file://${home}/.credentials.json` })).toMatchObject({ decision: "deny", rule: "cliHome.scheme" });
+    expect((await decide("draft", "WebFetch", { url: "https://example.com/x" })).reason).not.toBe("cliHome");
     // A path past PATH_MAX is denied outright, never resolved component by component (a 1 MiB
     // input would take minutes of `lstat`s): fast, and fail closed (owner decision 2026-11-15).
     const t0 = Date.now();
@@ -263,6 +267,39 @@ describe("the cliHome rule (spec §7.4)", () => {
         // An unresolvable target (a dangling link) is denied, failing closed.
     symlinkSync(join(tmp, "nowhere", "x"), join(ws, "dangling"));
     expect(await decide("draft", "Read", { file_path: "dangling/y" })).toMatchObject({ decision: "deny", reason: "cliHome" });
+  });
+
+  test.skipIf(WIN)("every_known_cli_home_guarded_whatever_the_harness", async () => {
+    // Review 7D-3 S1: a Claude Code session read `~/.codex/auth.json`, the state paths and the
+    // CLI's `.claude.json` staging file; a Codex session `~/.claude`. Every session's rule covers
+    // every known CLI home (and one a variable names), its state paths and `.claude.json*`.
+    const home = join(tmp, "u");
+    const ws = join(tmp, "P", "workspace", "S1");
+    mkdirSync(ws, { recursive: true });
+    for (const d of [".claude", ".codex", ".cache/claude-cli-nodejs", ".local/state/claude"]) mkdirSync(join(home, d), { recursive: true });
+    const cfg = join(tmp, "cfg-claude");
+    const cdx = join(tmp, "cfg-codex");
+    for (const [harness, parent] of [
+      ["claudeCode", { HOME: home, CODEX_HOME: cdx }],
+      ["codex", { HOME: home, CLAUDE_CONFIG_DIR: cfg }],
+    ] as const) {
+      const rule = cliHomeRule((await resolveCliHome(harness, "linux", parent))!, ws, "linux");
+      for (const file_path of [
+        join(home, ".codex", "auth.json"),
+        "~/.codex/auth.json",
+        join(home, ".claude", ".credentials.json"),
+        join(home, ".claude.json"),
+        join(home, ".claude.json.tmp.4242.9f3a"),
+        join(home, ".cache", "claude-cli-nodejs", "x"),
+        join(home, ".local", "state", "claude", "x"),
+        join(harness === "claudeCode" ? cdx : cfg, "auth.json"),
+      ]) {
+        expect(cliHomeDenied(rule, ws, "Read", { file_path }, "linux"), `${harness} ${file_path}`).toBe(true);
+      }
+      // Not a CLI home: the rest of `HOME` is the sandbox's to bound, and a near name is not `.claude.json`.
+      expect(cliHomeDenied(rule, ws, "Read", { file_path: join(home, "notes.txt") }, "linux")).toBe(false);
+      expect(cliHomeDenied(rule, ws, "Read", { file_path: join(home, ".claude.jso") }, "linux")).toBe(false);
+    }
   });
 
   test("paths_spelled_as_the_cli_opens_them", () => {

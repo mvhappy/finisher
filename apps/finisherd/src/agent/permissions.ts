@@ -55,7 +55,7 @@ import { Effect } from "effect";
 import { finError } from "../errors.ts";
 import { canonicalJson } from "./approvals.ts";
 import type { CliHomeRule } from "./cli-home.ts";
-import { cliHomeDenied, insideAsOpened } from "./cli-paths.ts";
+import { cliHomeVerdict, insideAsOpened } from "./cli-paths.ts";
 import { globMatch } from "./glob.ts";
 import { type Layer, NOTHING_RESOLVED, type RuleSource, RuleSet } from "./rules.ts";
 
@@ -75,7 +75,7 @@ export function shellToolsOf(harness: Harness): ReadonlySet<string> {
 const CLI_SHELL_TOOLS: Partial<Record<Harness, ReadonlySet<string>>> = { claudeCode: new Set(["Bash"]), codex: new Set(["shell"]) };
 const NO_TOOLS: ReadonlySet<string> = new Set();
 /** The CLI file tools the `cliHome` rule governs (module docs; Codex's `apply_patch` joins in 7E Task 11). */
-export const CLI_HOME_TOOLS: ReadonlySet<string> = new Set(["Read", "Glob", "Grep", "LS", "Edit", "Write", "MultiEdit", "NotebookEdit"]);
+export const CLI_HOME_TOOLS: ReadonlySet<string> = new Set(["Read", "Glob", "Grep", "LS", "Edit", "Write", "MultiEdit", "NotebookEdit", "WebFetch"]);
 /** The managed rule a CLI file tool in the CLI's home is denied under (module docs). */
 export const CLI_HOME_RULE = "cliHome";
 /** The managed rule a shell command asks under while the `agent` profile is not enforced (module docs). */
@@ -184,7 +184,8 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       if (req.cliHome !== undefined && CLI_HOME_TOOLS.has(req.tool)) {
         const dir = d.dirOf(s.projectId);
         const ws = dir === undefined ? parse(process.cwd()).root : join(dir, "workspace", s.id);
-        if (cliHomeDenied(req.cliHome, ws, req.tool, req.input, d.platform)) return { decision: "deny", reason: "cliHome", rule: CLI_HOME_RULE, layer: "managed", command } satisfies Explained;
+        const verdict = cliHomeVerdict(req.cliHome, ws, req.tool, req.input, d.platform);
+        if (verdict !== false) return { decision: "deny", reason: "cliHome", rule: verdict === "home" ? CLI_HOME_RULE : `${CLI_HOME_RULE}.${verdict}`, layer: "managed", command } satisfies Explained;
       }
       // `plan`: the path as the CLI opens it (`insideAsOpened`), textually (7C's sandbox is the
       // real bound). Unconfined (either way, the CLI process holds its file tools' writes to the

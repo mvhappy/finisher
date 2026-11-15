@@ -34,6 +34,9 @@ import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
 import type { Harness } from "@finisher/contracts";
 import { testHooks } from "@finisher/fin-node";
+import { type CliHome, knownHomes, type Unconfinable } from "./cli-home-rule.ts";
+
+export { type CliHome, type CliHomeRule, cliHomeRule, encodeProjectPath, knownHomes, type Unconfinable } from "./cli-home-rule.ts";
 
 /** The variable naming each CLI harness's home when the user set it (spec §8.6.1). */
 export const CLI_HOME_ENV: Readonly<Partial<Record<Harness, string>>> = {
@@ -76,25 +79,6 @@ export function cliEnv(harness: Harness, platform: NodeJS.Platform = process.pla
   const v = name === undefined ? undefined : parent[name];
   if (name !== undefined && v !== undefined && v !== "") env[name] = v;
   return env;
-}
-
-/** Why a session of this harness cannot grant the CLI its home on this OS (module docs). */
-export type Unconfinable = "O5" | "O10";
-
-export interface CliHome {
-  readonly harness: Harness;
-  /** The CLI process's `HOME` (`cliEnv`): what a leading `~` in a tool's path names. */
-  readonly home: string;
-  /** The configuration directory (`~/.claude`, `$CLAUDE_CONFIG_DIR`, `~/.codex`, …), as written. */
-  readonly dir: string;
-  /** Every root of the home as written: `dir`, and Claude Code's `~/.claude.json` without the variable. */
-  readonly roots: readonly string[];
-  /** `roots` resolved (`realpath`; a missing one by its nearest existing ancestor): what the grant and the rule compare. */
-  readonly real: readonly string[];
-  /** The CLI process's grant: `real` and the CLI's state paths under `HOME`, resolved the same way. */
-  readonly grant: readonly string[];
-  /** Set where the session runs `direct` instead of granting the home (module docs). */
-  readonly unconfinable?: Unconfinable;
 }
 
 /**
@@ -143,42 +127,20 @@ export async function resolveCliHome(
   // TODO(owner O10): Windows grants no CLI home (the whole session `direct`).
   const unconfinable: Unconfinable | undefined =
     platform === "win32" && harness !== "fake" ? "O10" : harness === "claudeCode" && set === undefined && platform !== "win32" ? "O5" : undefined;
-  return { harness, home, dir, roots, real, grant: [...real, ...state], ...(unconfinable === undefined ? {} : { unconfinable }) };
-}
-
-/** The `cliHome` rule's paths for one instance (spec §7.4), each as written and as resolved. */
-export interface CliHomeRule {
-  /** The CLI process's `HOME`, which a leading `~` names (`cli-paths.ts` `cliResolve`). */
-  readonly home: string;
-  /** The home's roots: a path inside one is denied unless an exception below takes it. */
-  readonly roots: readonly string[];
-  /** Read: Claude Code's `skills/`, `plugins/` and `projects/<this session's encoded workspace>/`. */
-  readonly read: readonly string[];
-  /** Read and write: that `projects/` folder's `memory/` (auto memory). */
-  readonly write: readonly string[];
-}
-
-
-/**
- * How Claude Code names a project folder under `projects/` (verified on 2.1.321, Task 19 Step 0:
- * every character but `[A-Za-z0-9]` becomes `-`). TODO(7D Task 18): a path whose name passes the
- * CLI's length limit is shortened by the CLI; the exception then matches nothing (denied).
- */
-export function encodeProjectPath(p: string): string {
-  return p.replace(/[^A-Za-z0-9]/g, "-");
-}
-
-/** The `cliHome` rule of an instance whose workspace (resolved, as the CLI sees its cwd) is `workspace`. */
-export function cliHomeRule(h: CliHome, workspace: string, platform: NodeJS.Platform = process.platform): CliHomeRule {
-  const { join } = pathOf(platform);
-  const dirs = [...new Set([h.dir, h.real[0]!])];
-  const roots = [...new Set([...h.roots, ...h.real])];
-  if (h.harness !== "claudeCode") return { home: h.home, roots, read: [], write: [] };
-  const project = dirs.map((d) => join(d, "projects", encodeProjectPath(workspace)));
+  const known = knownHomes(home, platform, parent);
+  const knownReal = await Promise.all(known.map((p) => resolveNearest(p, realpath, platform)));
+  const prefix = join(home, ".claude.json");
+  const prefixes = [...new Set([prefix, await resolveNearest(prefix, realpath, platform)])];
   return {
-    home: h.home,
+    harness,
+    home,
+    dir,
     roots,
-    read: [...dirs.flatMap((d) => [join(d, "skills"), join(d, "plugins")]), ...project],
-    write: project.map((d) => join(d, "memory")),
+    real,
+    grant: [...real, ...state],
+    guarded: [...new Set([...roots, ...real, ...known, ...knownReal])],
+    prefixes,
+    ...(unconfinable === undefined ? {} : { unconfinable }),
   };
 }
+

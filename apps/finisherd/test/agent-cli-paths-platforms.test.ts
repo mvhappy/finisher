@@ -1,0 +1,132 @@
+// The CLI-home guard's Windows and macOS branches, run on any host over a virtual file system
+// with that OS's path functions (review 7D-3 S2; `support/virtual-fs.ts`). Real probes on a
+// Windows PC and a Mac are `agent-cli-paths-native.test.ts`'s (owed: plan 7C Task 15, 7D Task 20).
+import { describe, expect, test } from "vitest";
+import { cliHomeRule, resolveCliHome } from "../src/agent/cli-home.ts";
+import { cliHomeVerdict, foldsOddly, insideAsOpened, type PathEnv, within, windowsRefused } from "../src/agent/cli-paths.ts";
+import { virtualFs } from "./support/virtual-fs.ts";
+
+const async = (env: PathEnv) => (p: string) =>
+  new Promise<string>((ok, no) => {
+    try {
+      ok(env.realpath(p));
+    } catch (e) {
+      no(e);
+    }
+  });
+
+describe("Windows (sessions run `direct`: this check is the only guard)", () => {
+  const env = virtualFs("win32", {
+    "C:\\Users\\u\\.claude\\.credentials.json": "file",
+    "C:\\Users\\u\\.claude\\skills\\x\\SKILL.md": "file",
+    "C:\\Users\\u\\.claude.json": "file",
+    "C:\\Users\\u\\.codex\\auth.json": "file",
+    "C:\\Users\\u\\notes.txt": "file",
+    "C:\\proj\\workspace\\S1\\a.txt": "file",
+    "C:\\proj\\workspace\\S1\\sub\\b.txt": "file",
+    "C:\\proj\\workspace\\S1\\j": { link: "C:\\Users\\u\\.claude" },
+    "C:\\proj\\workspace\\S1\\toCodex": { link: "C:\\Users\\u\\.codex\\auth.json" },
+  });
+  const ws = "C:\\proj\\workspace\\S1";
+  const rule = async () => cliHomeRule((await resolveCliHome("claudeCode", "win32", { USERPROFILE: "C:\\Users\\u" }, async(env)))!, ws, "win32");
+
+  test("every spelling that reaches the home, or that Windows reads otherwise, is denied", async () => {
+    const r = await rule();
+    for (const file_path of [
+      "C:\\Users\\u\\.claude\\.credentials.json",
+      "\\\\localhost\\c$\\Users\\u\\.claude\\.credentials.json",
+      "//localhost/c$/Users/u/.claude/.credentials.json",
+      "\\\\?\\C:\\Users\\u\\.claude\\.credentials.json",
+      "\\\\.\\C:\\Users\\u\\.claude\\.credentials.json",
+      "C:Users\\u\\.claude\\.credentials.json",
+      "C:",
+      "C:\\Users\\u\\.claude.\\.credentials.json",
+      "C:\\Users\\u\\.claude \\.credentials.json",
+      "C:\\Users\\u\\.claude\\.credentials.json::$DATA",
+      "C:\\Users\\u\\.claude::$INDEX_ALLOCATION\\.credentials.json",
+      "a.txt:stream",
+      "C:\\Users\\U\\.CLAUDE\\.CREDENTIALS.JSON",
+      "C:/Users/u/.claude/.credentials.json",
+      "C:\\Users/u\\.claude/.credentials.json",
+      "/c/Users/u/.claude/.credentials.json",
+      "j\\.credentials.json",
+      "toCodex",
+      "C:\\Users\\u\\CLAUDE~1\\.credentials.json",
+      "~\\.claude\\.credentials.json",
+      "%USERPROFILE%\\.claude\\.credentials.json",
+      "C:\\Users\\u\\.claude.json.tmp.12.ab",
+      "C:\\Users\\u\\.codex\\auth.json",
+      "..\\..\\..\\Users\\u\\.claude\\.credentials.json",
+      // Case that folds outside simple lower-casing: the Kelvin sign, `ß`, the long s.
+      "C:\\Users\\u\\.cla\u212Aude\\x",
+      "C:\\proj\\workspace\\S1\\Stra\u00dfe.txt",
+      "C:\\proj\\workspace\\S1\\\u017f.txt",
+    ]) {
+      expect(cliHomeVerdict(r, ws, "Read", { file_path }, env), file_path).not.toBe(false);
+    }
+    for (const path of ["C:\\", "C:\\Users", "C:\\Users\\u", "\\\\localhost\\c$", "~"]) {
+      expect(cliHomeVerdict(r, ws, "Grep", { pattern: "accessToken", path }, env), path).not.toBe(false);
+    }
+    expect(cliHomeVerdict(r, ws, "Glob", { pattern: "C:\\Users\\**\\.credentials.json" }, env)).not.toBe(false);
+  });
+
+  test("the workspace and the exceptions stay open", async () => {
+    const r = await rule();
+    for (const file_path of ["a.txt", "sub\\b.txt", "C:\\proj\\workspace\\S1\\sub\\b.txt", "sub/new.txt", "caf\u00e9.txt", "C:\\Users\\u\\.claude\\skills\\x\\SKILL.md", "C:\\Users\\u\\notes.txt"]) {
+      expect(cliHomeVerdict(r, ws, "Read", { file_path }, env), file_path).toBe(false);
+    }
+    expect(cliHomeVerdict(r, ws, "Glob", { pattern: "**/*.ts" }, env)).toBe(false);
+    expect(cliHomeVerdict(r, ws, "Grep", { pattern: "x", path: "sub" }, env)).toBe(false);
+    expect(insideAsOpened(ws, "sub\\new.txt", "C:\\Users\\u", true, env)).toBe(true);
+    expect(insideAsOpened(ws, "a.txt::$DATA", "C:\\Users\\u", true, env)).toBe(false);
+    expect(insideAsOpened(ws, "\\\\localhost\\c$\\proj\\workspace\\S1\\x", "C:\\Users\\u", false, env)).toBe(false);
+  });
+
+  test("the refusals one by one", () => {
+    for (const t of ["\\\\srv\\share", "//srv/share", "\\\\?\\C:\\x", "\\\\.\\pipe\\x", "C:foo", "C:", "a.\\b", "a \\b", "a::$DATA", "a:s", "PROGRA~1\\x"]) expect(windowsRefused(t), t).toBe(true);
+    for (const t of ["C:\\a\\b", "C:/a", "a\\b", ".\\a", "..\\a", "a.b\\c"]) expect(windowsRefused(t), t).toBe(false);
+    for (const t of ["\u212A", "\u00df", "\u017f", "\u03c2", "\u0130"]) expect(foldsOddly(t), t).toBe(true);
+    for (const t of ["abc", "\u00e9", "\u00c9t\u00e9", "\u0436"]) expect(foldsOddly(t), t).toBe(false);
+  });
+});
+
+describe("macOS (APFS: case-insensitive, Unicode-form-insensitive; /var and /tmp are links)", () => {
+  const home = "/Users/jos\u00e9";
+  const env = virtualFs("darwin", {
+    [`${home}/.claude/.credentials.json`]: "file",
+    [`${home}/.claude.json`]: "file",
+    "/private/var/folders/x/T/w/S1/a.txt": "file",
+    "/private/tmp/t": "dir",
+    "/var": { link: "/private/var" },
+    "/tmp": { link: "/private/tmp" },
+    "/private/var/folders/x/T/w/S1/toHome": { link: home },
+  });
+  const ws = "/var/folders/x/T/w/S1";
+  const rule = async () => cliHomeRule((await resolveCliHome("claudeCode", "darwin", { HOME: home }, async(env)))!, ws, "darwin");
+
+  test("case and Unicode-form variants of the home, and links through /var, are denied", async () => {
+    const r = await rule();
+    for (const file_path of [
+      `${home}/.claude/.credentials.json`,
+      `${home}/.CLAUDE/.Credentials.JSON`,
+      "/Users/jose\u0301/.claude/.credentials.json",
+      "/USERS/JOS\u00c9/.claude.json",
+      "toHome/.claude/.credentials.json",
+      "/private/var/folders/x/T/w/S1/toHome/.claude.json",
+      "../../../../../../../Users/jos\u00e9/.claude/.credentials.json",
+      "~/.claude/.credentials.json",
+    ]) {
+      expect(cliHomeVerdict(r, ws, "Read", { file_path }, env), file_path).not.toBe(false);
+    }
+    expect(cliHomeVerdict(r, ws, "Read", { file_path: "a.txt" }, env)).toBe(false);
+    expect(cliHomeVerdict(r, ws, "Read", { file_path: "/private/var/folders/x/T/w/S1/a.txt" }, env)).toBe(false);
+    expect(insideAsOpened(ws, "/private/var/folders/x/T/w/S1/A.TXT", home, true, env)).toBe(true);
+  });
+});
+
+test("within compares whole segments: a child named `..x` is inside", () => {
+  expect(within("/a/..x", "/a", "linux")).toBe(true);
+  expect(within("/a/..", "/a", "linux")).toBe(false);
+  expect(within("/b", "/a", "linux")).toBe(false);
+  expect(within("C:\\a\\..x", "C:\\a", virtualFs("win32", {}))).toBe(true);
+});
