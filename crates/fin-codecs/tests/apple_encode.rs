@@ -23,7 +23,7 @@ use fin_core::{CoreError, Rational};
 use fin_media::backend::{EncodePurpose, VendorClass, encoder_allowed};
 use fin_media::jobs::Profile;
 use fin_media::testing::{pattern, read_id_y};
-use fin_media::{ColourTags, PixelFormat, Rotation, Size, VideoCodec};
+use fin_media::{ColourTags, Matrix, PixelFormat, Primaries, Rotation, Size, Transfer, VideoCodec};
 
 /// A platform feature this machine lacks: a notice, or a failure on validation hosts.
 fn skip(what: &str) {
@@ -97,6 +97,16 @@ fn encode(s: &mut EncoderSession, frames: &[RawFrame]) -> (Vec<EncodedPacket>, D
 
 /// The packets as a CFR MP4 (in output order, which is presentation order without B-frames).
 fn mux(config: CodecConfig, size: Size, packets: &[EncodedPacket]) -> Vec<u8> {
+    mux_tagged(config, size, packets, ColourTags::BT709)
+}
+
+/// [`mux`] with `colour` in the `colr` box (none when unknown).
+fn mux_tagged(
+    config: CodecConfig,
+    size: Size,
+    packets: &[EncodedPacket],
+    colour: ColourTags,
+) -> Vec<u8> {
     let (timescale, tick) = timing(Rational::from_int(30));
     let mut w = Mp4Writer::new(Cursor::new(Vec::new()), Mp4Options::default()).unwrap();
     let track = w
@@ -106,7 +116,7 @@ fn mux(config: CodecConfig, size: Size, packets: &[EncodedPacket]) -> Vec<u8> {
             timescale,
             rotation: Rotation::R0,
             pixel_aspect: Rational::from_int(1),
-            colour: ColourTags::BT709,
+            colour,
             hdr: None,
         })
         .unwrap();
@@ -196,18 +206,12 @@ fn nal_types(data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Encodes the pattern at `size` and `bps`, decodes it with VideoToolbox (Task 4) and checks
-/// T5 (spec §13.2): every frame back with its id, PSNR ≥ 38 dB over Y, U and V, SSIM ≥ 0.97
-/// over Y. Returns (PSNR, SSIM, encode fps).
-fn round_trip(size: Size, bps: u32, frames: u32) -> Option<(f64, f64, f64)> {
-    let c = cfg(
-        VideoCodec::H264,
-        size,
-        gop(15),
-        RateControl::Vbr { bps },
-        EncodePurpose::Proxy,
-    );
-    let mut s = open(&c)?;
+/// Encodes the pattern under `c` (H.264), decodes it with VideoToolbox (Task 4), checks every
+/// frame comes back with its id and returns (bytes, worst PSNR over Y, U and V, worst SSIM over
+/// Y, encode fps).
+fn measure(c: &EncoderConfig, frames: u32) -> Option<(usize, f64, f64, f64)> {
+    let size = c.size;
+    let mut s = open(c)?;
     let input = nv12_frames(size, frames);
     let (packets, took) = encode(&mut s, &input);
     assert_eq!(packets.len(), frames as usize, "one packet a frame");
@@ -216,6 +220,7 @@ fn round_trip(size: Size, bps: u32, frames: u32) -> Option<(f64, f64, f64)> {
         panic!("avcC, got {before:?}")
     };
     assert_eq!(avcc[1], 100, "H.264 High (profile_idc 100)");
+    let bytes = packets.iter().map(|p| p.data.len()).sum();
     let file = mux(before, size, &packets);
     let mut r = reader(file);
     assert_eq!(r.backend().0, "videotoolbox");
@@ -246,6 +251,20 @@ fn round_trip(size: Size, bps: u32, frames: u32) -> Option<(f64, f64, f64)> {
         }
     }
     let fps = f64::from(frames) / took.as_secs_f64();
+    Some((bytes, worst_psnr, worst_ssim, fps))
+}
+
+/// Encodes the pattern at `size` and `bps` and checks T5 (spec §13.2): every frame back with
+/// its id, PSNR ≥ 38 dB over Y, U and V, SSIM ≥ 0.97 over Y. Returns (PSNR, SSIM, encode fps).
+fn round_trip(size: Size, bps: u32, frames: u32) -> Option<(f64, f64, f64)> {
+    let c = cfg(
+        VideoCodec::H264,
+        size,
+        gop(15),
+        RateControl::Vbr { bps },
+        EncodePurpose::Proxy,
+    );
+    let (_, worst_psnr, worst_ssim, fps) = measure(&c, frames)?;
     eprintln!(
         "H.264 {}×{} at {} Mb/s: worst PSNR {worst_psnr:.2} dB, worst SSIM {worst_ssim:.4}, \
          encode {fps:.0} fps ({:.1}× real time at 30 fps)",
@@ -570,6 +589,97 @@ fn bad_config_is_typed() {
     assert_failed(&e.expect_err("refused"), "frame");
 }
 
+/// `Crf` is VideoToolbox's `Quality`: a lower CRF is a bigger, better stream. The curve is
+/// printed: VideoToolbox's sizes flatten towards CRF 63 (Quality near 0), so only the ends are
+/// compared; the 540p proxy's `Crf(38)` stays above the proxy floor (PSNR ≥ 32 dB, SSIM ≥ 0.90).
+#[test]
+fn crf_orders_size_and_quality() {
+    let size = Size::new(960, 540);
+    let mut at = Vec::new();
+    for q in [10, 20, 30, 38, 40, 45, 55, 63] {
+        let c = cfg(
+            VideoCodec::H264,
+            size,
+            gop(15),
+            RateControl::Crf(q),
+            EncodePurpose::Proxy,
+        );
+        let Some((bytes, p, ss, _)) = measure(&c, 30) else {
+            return;
+        };
+        eprintln!("H.264 960×540 Crf({q}): {bytes} bytes, worst PSNR {p:.2} dB, SSIM {ss:.4}");
+        at.push((q, bytes, p, ss));
+    }
+    let get = |q| *at.iter().find(|e| e.0 == q).unwrap();
+    let (lo, mid, hi) = (get(10), get(20), get(40));
+    assert!(
+        lo.1 > hi.1 && mid.1 > hi.1,
+        "CRF 10/20 bigger than 40: {at:?}"
+    );
+    assert!(lo.2 > hi.2, "CRF 10 better than 40: {at:?}");
+    let proxy = get(38);
+    assert!(
+        proxy.2 >= 32.0 && proxy.3 >= 0.90,
+        "the proxy floor: {proxy:?}"
+    );
+}
+
+/// `Cqp(q)` bounds every frame's QP to `q`: a lower QP is a bigger, better stream, every frame
+/// back with its id.
+#[test]
+fn cqp_bounds_the_quantiser() {
+    let size = Size::new(640, 360);
+    let mut at = Vec::new();
+    for q in [18, 30, 42] {
+        let c = cfg(
+            VideoCodec::H264,
+            size,
+            gop(15),
+            RateControl::Cqp(q),
+            EncodePurpose::Proxy,
+        );
+        let Some((bytes, p, _, _)) = measure(&c, 30) else {
+            return;
+        };
+        eprintln!("H.264 640×360 Cqp({q}): {bytes} bytes, worst PSNR {p:.2} dB");
+        at.push((bytes, p));
+    }
+    assert!(
+        at.windows(2).all(|w| w[0].0 > w[1].0 && w[0].1 > w[1].1),
+        "QP 18 > 30 > 42 in size and PSNR: {at:?}"
+    );
+}
+
+/// Colour tags reach the VUI where H.264 has a code for them, sRGB's transfer included: with no
+/// `colr` box, VideoToolbox's decoder reads them back from the stream.
+#[test]
+fn srgb_transfer_is_tagged() {
+    let size = Size::new(320, 180);
+    let c = EncoderConfig {
+        colour: ColourTags {
+            transfer: Transfer::Srgb,
+            ..ColourTags::BT709
+        },
+        ..cfg(
+            VideoCodec::H264,
+            size,
+            gop(15),
+            RateControl::Crf(30),
+            EncodePurpose::Proxy,
+        )
+    };
+    let Some(mut s) = open(&c) else { return };
+    let (packets, _) = encode(&mut s, &nv12_frames(size, 3));
+    let file = mux_tagged(s.config().unwrap(), size, &packets, ColourTags::default());
+    let mut r = reader(file);
+    let f = r.frame(2).unwrap();
+    assert_eq!(read_id_y(&f.planes[0].data, 320, 180), Some(2));
+    assert_eq!(
+        (f.colour.primaries, f.colour.transfer, f.colour.matrix),
+        (Primaries::Bt709, Transfer::Srgb, Matrix::Bt709)
+    );
+}
+
 /// `ENCODER_HUNG` with VideoToolbox as the next candidate: an OS-class hardware encoder that
 /// stops after 3 frames is abandoned and the encode restarts on VideoToolbox, every frame out.
 #[test]
@@ -591,7 +701,8 @@ fn hung_encoder_falls_back_to_videotoolbox() {
     let p = ProbeResult::new(vec![], vec![hanging, Arc::new(VideoToolboxEncoderBackend)]);
     let mut s = open_encoder(&c, &p)
         .unwrap()
-        .with_hang_deadline(Duration::from_millis(500));
+        // Past VideoToolbox's first open in a process (~440 ms) on a loaded machine.
+        .with_hang_deadline(Duration::from_secs(2));
     assert_eq!(s.entry().name, "mf-ms");
     let (packets, _) = encode(&mut s, &nv12_frames(size, 30));
     assert_eq!(s.entry().name, "videotoolbox");

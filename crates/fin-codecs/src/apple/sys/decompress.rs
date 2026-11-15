@@ -23,8 +23,8 @@ use objc2_video_toolbox::{
 };
 
 use super::{
-    CvColour, CvMatrix, CvPrimaries, CvTransfer, FormatDesc, Image, Status, bool_property, boolean,
-    dict, matrix_value, number, primaries_value, string, transfer_value,
+    CvColour, CvMatrix, CvPrimaries, CvTransfer, FormatDesc, Image, Status, answers, bool_property,
+    boolean, dict, matrix_value, number, primaries_value, string, transfer_value,
 };
 
 /// The attachment a decoder adds when the stream carried no colour and it chose one itself.
@@ -210,13 +210,17 @@ impl Decompressor {
                 NonNull::from(&mut out),
             )
         };
-        match NonNull::new(out) {
-            Some(p) if status == 0 => Ok(Decompressor {
-                // SAFETY: returned at +1.
-                session: unsafe { CFRetained::from_raw(p) },
-                sink,
-            }),
-            _ => Err(if status == 0 { -12902 } else { status }),
+        // SAFETY: a session given back is at +1, whatever the status.
+        let session = NonNull::new(out).map(|p| unsafe { CFRetained::from_raw(p) });
+        match session {
+            Some(session) if status == 0 => Ok(Decompressor { session, sink }),
+            Some(session) => {
+                // Given back with an error: released, and invalidated before its sink is freed.
+                // SAFETY: a valid session; invalidating it is always allowed.
+                unsafe { session.invalidate() };
+                Err(status)
+            }
+            None => Err(if status == 0 { -12902 } else { status }),
         }
     }
 
@@ -321,6 +325,14 @@ impl Decompressor {
         // SAFETY: VideoToolbox's constant key.
         let key = unsafe { kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder };
         bool_property(&self.session, key)
+    }
+
+    /// Whether the session still answers (a property read succeeds): one the OS tore down
+    /// does not, one that refused bad data does.
+    pub(crate) fn answers(&self) -> bool {
+        // SAFETY: VideoToolbox's constant key.
+        let key = unsafe { kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder };
+        answers(&self.session, key)
     }
 
     #[cfg(feature = "testing")]

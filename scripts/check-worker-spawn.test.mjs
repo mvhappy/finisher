@@ -57,6 +57,17 @@ test("ignores comments, strings and clone() that is not clone(2)", () => {
   assert.equal(r.code, 0, r.out);
 });
 
+test("byte and C raw strings end where they end (a backslash escapes nothing in them)", () => {
+  for (const prefix of ["br", "cr", "r"]) {
+    const src = `fn f() { let a = ${prefix}"\\"; let _ = Command::new("sh"); let b = ""; }\n`;
+    const r = gate(fixtureRoot({ "crates/fin-jobs/src/a.rs": src }));
+    assert.equal(r.code, 1, `${prefix}: ${r.out}`);
+    assert.match(r.out, /WORKER_SPAWN crates\/fin-jobs\/src\/a\.rs:1: std::process::Command/, prefix);
+  }
+  const ok = 'const A: &[u8] = br#"fork() \" Command::new"#; const C: &CStr = cr"execve(";\nfn g(rb: u8, cr: u8) -> u8 { rb + cr }\n';
+  assert.equal(gate(fixtureRoot({ "crates/fin-jobs/src/a.rs": ok })).code, 0);
+});
+
 test("reports the line", () => {
   const r = gate(fixtureRoot({ "crates/fin-jobs/src/a.rs": "// one\n\nfn f() { unsafe { libc::fork() }; }\n" }));
   assert.match(r.out, /WORKER_SPAWN crates\/fin-jobs\/src\/a\.rs:3: fork/);

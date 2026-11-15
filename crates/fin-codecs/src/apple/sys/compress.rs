@@ -27,15 +27,17 @@ use objc2_video_toolbox::{
     kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration,
     kVTCompressionPropertyKey_MinAllowedFrameQP, kVTCompressionPropertyKey_ProfileLevel,
     kVTCompressionPropertyKey_Quality, kVTCompressionPropertyKey_RealTime,
-    kVTCompressionPropertyKey_TransferFunction, kVTCompressionPropertyKey_YCbCrMatrix,
-    kVTEncodeFrameOptionKey_ForceKeyFrame, kVTProfileLevel_H264_High_AutoLevel,
-    kVTProfileLevel_HEVC_Main_AutoLevel, kVTProfileLevel_HEVC_Main10_AutoLevel,
+    kVTCompressionPropertyKey_TransferFunction,
+    kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder,
+    kVTCompressionPropertyKey_YCbCrMatrix, kVTEncodeFrameOptionKey_ForceKeyFrame,
+    kVTProfileLevel_H264_High_AutoLevel, kVTProfileLevel_HEVC_Main_AutoLevel,
+    kVTProfileLevel_HEVC_Main10_AutoLevel,
     kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder,
 };
 
 use super::{
-    CvColour, Image, Status, boolean, dict, matrix_value, number, primaries_value, set_property,
-    string, transfer_value,
+    CvColour, Image, Status, bool_property, boolean, dict, matrix_value, number, primaries_value,
+    set_property, string, transfer_value,
 };
 
 /// One sample a compression session gave back.
@@ -47,6 +49,8 @@ pub(crate) struct Encoded {
     pub tag: u64,
     /// The sample's bytes: length-prefixed NAL units.
     pub data: Vec<u8>,
+    /// A sample whose bytes could not be read (`status` is 0: no OS status says so).
+    pub unreadable: bool,
     /// A sync sample (no `NotSync` attachment).
     pub key: bool,
     /// The decode time stamp as `(value, timescale)`, when the sample has one.
@@ -126,6 +130,7 @@ unsafe extern "C-unwind" fn on_encoded(
         dropped: flags.contains(VTEncodeInfoFlags::FrameDropped) || sample.is_none(),
         tag: tag as u64,
         data: Vec::new(),
+        unreadable: false,
         key: false,
         dts: None,
         config: None,
@@ -133,7 +138,7 @@ unsafe extern "C-unwind" fn on_encoded(
     if let Some(sample) = sample.filter(|_| status == 0) {
         match copy_out(sample) {
             Some(d) => out.data = d,
-            None => out.status = -12902, // kVTParameterErr: no readable data
+            None => out.unreadable = true,
         }
         out.key = is_sync(sample);
         // SAFETY: a valid sample buffer.
@@ -332,17 +337,34 @@ impl VtCompressor {
                 NonNull::from(&mut out),
             )
         };
-        match NonNull::new(out) {
-            Some(p) if status == 0 => Ok(VtCompressor {
-                // SAFETY: returned at +1.
-                session: unsafe { CFRetained::from_raw(p) },
+        // SAFETY: a session given back is at +1, whatever the status.
+        let session = NonNull::new(out).map(|p| unsafe { CFRetained::from_raw(p) });
+        match session {
+            Some(session) if status == 0 => Ok(VtCompressor {
+                session,
                 sink,
                 width,
                 height,
                 pixel_format,
             }),
-            _ => Err(if status == 0 { -12902 } else { status }),
+            Some(session) => {
+                // A session given back with an error is still ours to release, and invalidated
+                // before its sink is freed (no callback may run after this function returns).
+                // SAFETY: a valid session; invalidating it is always allowed.
+                unsafe { session.invalidate() };
+                Err(status)
+            }
+            None => Err(if status == 0 { -12902 } else { status }),
         }
+    }
+
+    /// Whether the session encodes on hardware (`UsingHardwareAcceleratedVideoEncoder`; asked
+    /// for hardware, VideoToolbox may still give a software encoder). `None` when the session
+    /// does not answer.
+    pub(crate) fn hardware(&self) -> Option<bool> {
+        // SAFETY: VideoToolbox's constant key.
+        let key = unsafe { kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder };
+        bool_property(&self.session, key)
     }
 
     /// Sets a property; the error names it.

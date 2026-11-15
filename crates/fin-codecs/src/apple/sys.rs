@@ -490,15 +490,26 @@ pub(crate) fn set_property(
     }
 }
 
-/// A boolean session property (`None` when the session does not answer it).
-pub(crate) fn bool_property(session: &VTSession, key: &CFString) -> Option<bool> {
+/// A session property: the status of the read and the value, if one came back.
+fn copy_property(session: &VTSession, key: &CFString) -> (Status, Option<CFRetained<CFType>>) {
     let mut out: *const CFType = ptr::null();
     // SAFETY: `out` receives a +1 CF object or stays null.
     let status = unsafe { VTSessionCopyProperty(session, key, None, (&raw mut out).cast()) };
     // SAFETY: returned at +1 by a Copy function.
-    let v = NonNull::new(out.cast_mut()).map(|p| unsafe { CFRetained::<CFType>::from_raw(p) })?;
-    let b = v.downcast::<CFBoolean>().ok()?;
+    let v = NonNull::new(out.cast_mut()).map(|p| unsafe { CFRetained::<CFType>::from_raw(p) });
+    (status, v)
+}
+
+/// A boolean session property (`None` when the session does not answer it).
+pub(crate) fn bool_property(session: &VTSession, key: &CFString) -> Option<bool> {
+    let (status, v) = copy_property(session, key);
+    let b = v?.downcast::<CFBoolean>().ok()?;
     (status == 0).then(|| b.as_bool())
+}
+
+/// Whether `session` still answers a read of `key` (one the OS tore down does not).
+pub(crate) fn answers(session: &VTSession, key: &CFString) -> bool {
+    copy_property(session, key).0 == 0
 }
 
 /// Registers the supplemental VP9 decoder (once per process; spec §6.2).

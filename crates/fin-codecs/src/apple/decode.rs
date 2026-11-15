@@ -8,7 +8,8 @@
 //! - **A seek** (`flush`) makes a new session: no reference picture from before it survives,
 //!   so an open-GOP leading picture after it is never decoded against the wrong frames.
 //! - **A lost session** (the OS tore it down: a GPU change, sleep), whether `decode_frame` or
-//!   the output callback says so, is rebuilt (at most once a `session::REBUILD_WINDOW`) and the
+//!   the output callback says so (`Session::lost`: a malfunction counts only from a session
+//!   that no longer answers, since bad AV1 data gives one too), is rebuilt (at most once a `session::REBUILD_WINDOW`) and the
 //!   packets since the last keyframe are sent again: those whose frames were delivered under
 //!   fresh tags (dropped), those still awaited under their own. A loss with no keyframe to
 //!   restart from, or one too soon after the last rebuild, is `DECODE_FAILED`.
@@ -27,9 +28,7 @@ use fin_media::VideoCodec;
 use serde_json::json;
 
 use super::format::{self, StreamColour};
-use super::session::{
-    BACKEND, Session, decode_failed, layout_failed, lost, open_failed, unavailable,
-};
+use super::session::{BACKEND, Session, decode_failed, layout_failed, open_failed, unavailable};
 use super::sys::{Image, Status};
 use super::transfer::{Converter, Fail};
 use crate::config::DecoderConfig;
@@ -255,7 +254,7 @@ impl VtDecoder {
             let Some(&(pts, frame)) = self.in_flight.get(&out.tag) else {
                 continue; // a replayed packet's frame, delivered before
             };
-            if lost(out.status) {
+            if self.session.lost(out.status) {
                 self.lost.get_or_insert((out.status, frame));
                 continue;
             }
@@ -285,7 +284,7 @@ impl VtDecoder {
         let Err(s) = self.session.decode(data, tag) else {
             return Ok(());
         };
-        if !lost(s) {
+        if !self.session.lost(s) {
             self.in_flight.remove(&tag);
             return Err(decode_failed(s, frame));
         }
@@ -409,7 +408,7 @@ impl VideoDecoder for VtDecoder {
         // `send`, and the new session finished in turn; the rebuild window bounds the loop.
         loop {
             match self.session.finish() {
-                Err(s) if lost(s) => self.recover(s, self.sent)?,
+                Err(s) if self.session.lost(s) => self.recover(s, self.sent)?,
                 Err(s) => {
                     self.collect();
                     return Err(decode_failed(s, self.sent));

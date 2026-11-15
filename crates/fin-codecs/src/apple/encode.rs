@@ -4,13 +4,16 @@
 //! The policy is not decided here: [`VideoToolboxEncoderBackend::encodes`] claims HEVC for
 //! every purpose and `open_encoder` refuses it through `fin_media::backend::encoder_allowed`
 //! for anything but `EncodePurpose::TestFixture`; only `open_encoder`'s session can call
-//! `open` (`OpenToken`), and this file is the only caller of [`VtCompressor::new`]
-//! (`scripts/check-encoder-call-sites.mjs`).
+//! `open` (`OpenToken`), and this file is the only caller of [`VtCompressor::new`] and the only
+//! one to name [`VtEncoder`], whose `open` is private (`scripts/check-encoder-call-sites.mjs`).
 //!
-//! - No frame reordering (B-frames) unless the GOP asks (test fixtures only, Decision 8); real
-//!   time off; keyframes at most every `gop.interval()` frames and its duration; intra-only by
-//!   a keyframe interval of 1 with temporal compression off (Decision 8); closed GOPs (HEVC's
-//!   `AllowOpenGOP` off; H.264 keyframes are IDR).
+//! - Hardware is asked for, not required: [`VideoToolboxEncoderBackend::hw`] is that preference
+//!   (candidate order), and the session reports what it got (`UsingHardwareAcceleratedVideo
+//!   Encoder`, read after the primer) through `VideoEncoder::hardware` to `EncoderSession::hw`.
+//! - No frame reordering (B-frames) unless the GOP asks (`open_encoder` refuses that outside
+//!   test fixtures, Decision 8); real time off; keyframes at most every `gop.interval()` frames
+//!   and its duration; intra-only by a keyframe interval of 1 with temporal compression off
+//!   (Decision 8); closed GOPs (HEVC's `AllowOpenGOP` off; H.264 keyframes are IDR).
 //! - Rate: `Vbr {bps}` is `AverageBitRate`; `Crf(q)` is `Quality` `1 − q/63` (SVT-AV1's scale
 //!   onto VideoToolbox's, linearly); `Cqp(q)` bounds every frame's QP to `q`.
 //! - The `avcC`/`hvcC` record is known before the first frame (muxers write the track first):
@@ -18,7 +21,12 @@
 //!   drops its sample; the first real picture is forced to a keyframe (IDR), and every later
 //!   sample's record must equal it (`ENCODE_FAILED {reason: configChanged}` otherwise).
 //! - Every packet carries the pts its picture was sent with; one packet per picture (a dropped
-//!   frame is `ENCODE_FAILED {reason: dropped}`). `ENCODER_HUNG` is the session's (`hung.rs`).
+//!   frame is `ENCODE_FAILED {reason: dropped}`, a sample for no picture `unknownFrame`, one
+//!   whose bytes cannot be read `unreadable`). Without reordering `dts == pts`; with it (test
+//!   fixtures), `dts` is VideoToolbox's decode time counted in frames back from `pts`, so it is
+//!   in `pts`'s units only when `pts` counts frames (0, 1, 2 …, as `fixture::pattern_clip`
+//!   sends them; the muxer there takes decode times from its own table). `ENCODER_HUNG` is the
+//!   session's (`hung.rs`).
 
 use std::collections::{HashMap, VecDeque};
 
@@ -40,7 +48,7 @@ use crate::frame::{EncodedPacket, RawFrame};
 use crate::registry::{EncoderBackend, OpenToken, codec_name, entry, unavailable};
 use crate::traits::VideoEncoder;
 
-/// VideoToolbox as a registry encoder: hardware, class `os`.
+/// VideoToolbox as a registry encoder: hardware preferred, class `os`.
 pub struct VideoToolboxEncoderBackend;
 
 impl EncoderBackend for VideoToolboxEncoderBackend {
@@ -48,6 +56,8 @@ impl EncoderBackend for VideoToolboxEncoderBackend {
         entry("videotoolbox")
     }
 
+    /// Hardware is what VideoToolbox is asked for (candidate order); an open session reports
+    /// whether it got it (`EncoderSession::hw`).
     fn hw(&self) -> bool {
         true
     }
@@ -114,7 +124,8 @@ fn vui(c: &ColourTags) -> CvColour {
             Transfer::Bt709 => Some(CvTransfer::Bt709),
             Transfer::Pq => Some(CvTransfer::Pq),
             Transfer::Hlg => Some(CvTransfer::Hlg),
-            Transfer::Srgb | Transfer::Linear | Transfer::Unknown => None,
+            Transfer::Srgb => Some(CvTransfer::Srgb),
+            Transfer::Linear | Transfer::Unknown => None,
         },
         matrix: match c.matrix {
             Matrix::Bt709 => Some(CvMatrix::Bt709),
@@ -125,9 +136,11 @@ fn vui(c: &ColourTags) -> CvColour {
     }
 }
 
-/// One VideoToolbox compression session.
-pub(crate) struct VtEncoder {
+/// One VideoToolbox compression session (made only by [`VideoToolboxEncoderBackend::open`]).
+struct VtEncoder {
     c: VtCompressor,
+    /// The session encodes on hardware, when it says.
+    hw: Option<bool>,
     size: Size,
     /// 10-bit pictures (P010 buffers).
     deep: bool,
@@ -144,7 +157,7 @@ pub(crate) struct VtEncoder {
 }
 
 impl VtEncoder {
-    pub(crate) fn open(cfg: &EncoderConfig) -> Result<VtEncoder, CoreError> {
+    fn open(cfg: &EncoderConfig) -> Result<VtEncoder, CoreError> {
         let codec = codec_name(cfg.codec);
         let (fourcc, level) = match (cfg.codec, cfg.profile) {
             (VideoCodec::H264, None | Some(Profile::High)) => (*b"avc1", ProfileLevel::H264High),
@@ -223,6 +236,7 @@ impl VtEncoder {
         }
         let mut enc = VtEncoder {
             c,
+            hw: None,
             size: cfg.size,
             deep,
             tick: (den, timescale),
@@ -234,6 +248,8 @@ impl VtEncoder {
             out: VecDeque::new(),
         };
         enc.prime(cfg.codec)?;
+        // After a frame: the encoder is chosen by then.
+        enc.hw = enc.c.hardware();
         Ok(enc)
     }
 
@@ -307,6 +323,12 @@ impl VtEncoder {
                 Some(pts),
             ));
         }
+        if e.unreadable {
+            return Err(failed(
+                "gave a sample whose bytes could not be read",
+                json!({ "reason": "unreadable", "frame": pts }),
+            ));
+        }
         if e.dropped {
             return Err(failed(
                 "dropped a frame",
@@ -320,7 +342,9 @@ impl VtEncoder {
             ));
         }
         let dts = match e.dts {
-            // A decode time in ticks of the session's timeline, back in the caller's frames.
+            // A decode time in ticks of the session's timeline (picture `tag` at `tag` ticks),
+            // as frames back from `pts`: in `pts`'s units only when `pts` counts frames (module
+            // docs; reordering is for test fixtures only).
             Some((v, ts)) if self.reorder && ts > 0 => {
                 let ticks = (v as i128 * i128::from(self.tick.1))
                     .div_euclid(i128::from(ts) * i128::from(self.tick.0));
@@ -458,5 +482,9 @@ impl VideoEncoder for VtEncoder {
 
     fn config(&self) -> CodecConfig {
         self.config.clone()
+    }
+
+    fn hardware(&self) -> Option<bool> {
+        self.hw
     }
 }

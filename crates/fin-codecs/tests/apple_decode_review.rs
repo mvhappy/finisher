@@ -498,3 +498,49 @@ fn unavailable_keeps_its_os() {
         (&"h264".into(), &"decode".into())
     );
 }
+
+/// A corrupt AV1 packet is `DECODE_FAILED` without a rebuild: VideoToolbox answers bad AV1 data
+/// with `kVTVideoDecoderMalfunctionErr` (-12911), the status a broken session also gives, but
+/// the session still answers, so it was not lost and the rebuild window is not spent on it. A
+/// session torn down afterwards is still rebuilt.
+#[test]
+fn corrupt_av1_is_not_a_lost_session() {
+    let Some(file) = av1(ColourTags::BT709) else {
+        return;
+    };
+    let (mut d, t) = track(&file);
+    let mut buf = Vec::new();
+    d.read_sample(t.track, 0, &mut buf).unwrap();
+    let mut vt = fin_codecs::apple::testing::open(&DecoderConfig::new(&t)).unwrap();
+    let flipped: Vec<u8> = (buf.iter().enumerate())
+        .map(|(i, &b)| if i % 7 == 3 { !b } else { b })
+        .collect();
+    let (mut made, mut errors) = (vt.sessions_made(), 0);
+    for (name, data) in [
+        ("half", buf[..buf.len() / 2].to_vec()),
+        ("bit-flipped", flipped),
+        ("3 bytes", buf[..3].to_vec()),
+    ] {
+        vt.decoder().flush().unwrap();
+        made += 1;
+        let dec = vt.decoder();
+        let r = dec.send(&data, 0).and_then(|_| dec.finish()).and_then(|_| {
+            while dec.receive()?.is_some() {}
+            Ok(())
+        });
+        eprintln!("AV1 {name}: {r:?}");
+        if let Err(e) = r {
+            assert_eq!(e.code, "DECODE_FAILED", "{name}: {e:?}");
+            errors += 1;
+        }
+        assert_eq!(vt.sessions_made(), made, "{name}: no rebuild");
+    }
+    assert!(errors >= 1, "no corrupt packet was refused");
+    vt.decoder().flush().unwrap();
+    vt.invalidate_session();
+    let dec = vt.decoder();
+    dec.send(&buf, 0).unwrap();
+    dec.finish().unwrap();
+    assert_eq!(id(&dec.receive().unwrap().expect("frame 0")), Some(0));
+    assert_eq!(vt.sessions_made(), made + 2, "the flush, then the rebuild");
+}

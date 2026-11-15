@@ -18,7 +18,9 @@ pub(crate) const BACKEND: BackendId = BackendId("videotoolbox");
 /// `kVTVideoDecoderNotAvailableNowErr`: no decoder for this stream here.
 const NO_DECODER: [Status; 3] = [-12906, -12910, -12913];
 
-/// The OS tore the session down: rebuild it (once).
+/// A status a session the OS tore down gives (`kVTInvalidSessionErr`, or
+/// `kVTVideoDecoderMalfunctionErr`). The decoder rebuilds only on [`Session::lost`], which
+/// checks a malfunction against the session; the encoder reports it (`details.lost`).
 pub(crate) fn lost(status: Status) -> bool {
     status == INVALID_SESSION || status == MALFUNCTION
 }
@@ -134,6 +136,14 @@ impl Session {
 
     pub(crate) fn take(&self) -> Vec<Output> {
         self.live.take()
+    }
+
+    /// The live session was torn down: `kVTInvalidSessionErr`, or a malfunction from a session
+    /// that no longer answers. VideoToolbox also answers bad AV1 data with
+    /// `kVTVideoDecoderMalfunctionErr`, from a session that still works: that is the packet's
+    /// `DECODE_FAILED`, not a rebuild (which would replay it and spend the window).
+    pub(crate) fn lost(&self, status: Status) -> bool {
+        status == INVALID_SESSION || (status == MALFUNCTION && !self.live.answers())
     }
 
     /// The session decodes on hardware (`UsingHardwareAcceleratedVideoDecoder`).

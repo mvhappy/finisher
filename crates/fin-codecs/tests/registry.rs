@@ -391,3 +391,50 @@ fn a_session_bound_to_an_adapter_takes_only_backends_on_it() {
     c.adapter = Some(gpu(7));
     assert_eq!(open_encoder(&c, &p).unwrap().entry().name, "mf-hw");
 }
+
+/// A session's `hw` is what the open encoder reported (VideoToolbox can fall back to software),
+/// not its backend's preference; the backend's still orders the candidates and stands when the
+/// encoder says nothing.
+#[test]
+fn session_hw_is_what_the_encoder_reported() {
+    let soft = FakeEncoderBackend::new("mf-hw", true, &[H264])
+        .reporting_hw(Some(false))
+        .arc();
+    let s = open_encoder(&cfg(H264, EncodePurpose::Proxy), &probe(vec![], vec![soft])).unwrap();
+    assert_eq!((s.entry().name, s.hw()), ("mf-hw", false));
+    let silent = FakeEncoderBackend::new("mf-hw", true, &[H264]).arc();
+    let s = open_encoder(
+        &cfg(H264, EncodePurpose::Proxy),
+        &probe(vec![], vec![silent]),
+    )
+    .unwrap();
+    assert!(s.hw());
+}
+
+/// B-frames only for test fixtures (Decision 8: proxies and exports seek frame-accurately):
+/// any other purpose is a typed refusal before an encoder is opened.
+#[test]
+fn b_frames_only_for_test_fixtures() {
+    let fake = FakeEncoderBackend::new("mf-ms", false, &[H264]).arc();
+    let p = probe(vec![], vec![fake.clone()]);
+    for purpose in [
+        EncodePurpose::Export,
+        EncodePurpose::QaRender,
+        EncodePurpose::Matte,
+        EncodePurpose::Proxy,
+    ] {
+        let mut c = cfg(H264, purpose);
+        c.gop.b_frames = true;
+        let e = open_encoder(&c, &p).err().expect("refused");
+        assert_eq!(
+            (e.code.as_str(), &e.details["reason"]),
+            ("ENCODE_FAILED", &"bFrames".into()),
+            "{purpose:?}"
+        );
+        assert_eq!(e.details["purpose"], serde_json::json!(purpose));
+    }
+    assert_eq!(fake.opened.load(Ordering::SeqCst), 0, "nothing opened");
+    let mut c = cfg(H264, EncodePurpose::TestFixture);
+    c.gop.b_frames = true;
+    assert!(open_encoder(&c, &p).is_ok());
+}
