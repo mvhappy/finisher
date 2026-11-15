@@ -232,4 +232,37 @@ mod tests {
         );
         assert_eq!(source_files(&m), [good.to_str().unwrap()]);
     }
+
+    #[test]
+    fn look_never_grants_an_original_whose_path_escapes() {
+        // `../../outside.mp4` from `<tmp>/a/p` is `<tmp>/outside.mp4`: a file is there, but a
+        // stored relative path may not leave the project folder (the originals' rule).
+        let tmp = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(tmp.path()).unwrap();
+        let dir = base.join("a").join("p");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(base.join("outside.mp4"), b"not yours").unwrap();
+        fs::write(dir.join("in.mp4"), b"mine").unwrap();
+        let mut p =
+            fin_core::new_project("p1".into(), "Esc".into(), Rational::from_int(30)).unwrap();
+        for (id, path) in [("a1", "../../outside.mp4"), ("a2", "in.mp4")] {
+            let mut a = font_asset(id, path, "x");
+            a.kind = fin_core::AssetKind::Media;
+            a.font = None;
+            p.assets.insert(id.into(), a);
+        }
+        let m = build_manifest(
+            &p,
+            &dir,
+            &[plan(vec![layer(Some("a1")), layer(Some("a2"))])],
+            None,
+        );
+        let got: Vec<(&str, bool, Option<&str>)> = m
+            .assets
+            .iter()
+            .map(|a| (a.asset.as_str(), a.original.is_some(), a.refused.as_deref()))
+            .collect();
+        assert_eq!(got, [("a1", false, Some("escapes")), ("a2", true, None)]);
+        assert_eq!(source_files(&m), [dir.join("in.mp4").to_str().unwrap()]);
+    }
 }

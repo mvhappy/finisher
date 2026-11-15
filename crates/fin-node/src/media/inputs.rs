@@ -7,7 +7,8 @@
 //! - **The manifest** lists the assets the plans reference and no others. `original` is the
 //!   file the model's stored path names (relative to the project folder when it is relative)
 //!   with the facts the worker's opener checks (size, mtime, file id), or `null` when no
-//!   regular file is there (Decision 5). Those facts come from the library walker's own
+//!   regular file is there (Decision 5), or when its stored relative path leaves the project
+//!   folder (`refused: escapes`, never granted). Those facts come from the library walker's own
 //!   `Source`, serialised as [`fin_library::Expect`] so the encodings are the opener's.
 //! - **Font files** are a face the job may use (a pinned face for a look, the range's faces for
 //!   a render) whose asset's path stays in the project folder and whose bytes hash to the face's
@@ -121,6 +122,20 @@ fn stat(path: &Path) -> Option<(Expect, OriginalFile)> {
     Some((expect, serde_json::from_value(wire).ok()?))
 }
 
+/// The original of an asset stored at `stored`, as a manifest lists it: `(original, refused)`.
+/// A stored relative path that escapes the project folder is refused (`escapes`) whatever is
+/// there, so no worker is ever granted it; otherwise [`original_file`] (`null` when nothing
+/// regular is there).
+pub fn manifest_original(
+    project_dir: &Path,
+    stored: &str,
+) -> (Option<OriginalFile>, Option<String>) {
+    if escapes(Path::new(stored)) {
+        return (None, Some("escapes".to_owned()));
+    }
+    (original_file(&resolve(project_dir, stored)), None)
+}
+
 /// Whether a stored relative path climbs above the folder it is relative to (an absolute path
 /// does not: the user added the file from where it is). The rule for every original.
 pub fn escapes(stored: &Path) -> bool {
@@ -228,12 +243,14 @@ fn manifest_of(
         .iter()
         .filter_map(|id| {
             let a = project.assets.get(id)?;
+            let (original, refused) = manifest_original(project_dir, &a.path);
             Some(ManifestAsset {
                 asset: id.clone(),
                 kind: a.kind,
                 fingerprint: a.fingerprint.clone(),
-                original: original_file(&resolve(project_dir, &a.path)),
+                original,
                 proxies: Vec::new(),
+                refused,
             })
         })
         .collect();
@@ -367,6 +384,7 @@ mod tests {
             fingerprint: fp.into(),
             original: None,
             proxies: Vec::new(),
+            refused: None,
         }
     }
 

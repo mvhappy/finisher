@@ -58,6 +58,7 @@ fn manifest(o: OriginalFile, pcm: Option<ManifestPcm>) -> RenderManifest {
             fingerprint: "fp".into(),
             original: Some(o),
             proxies: Vec::new(),
+            refused: None,
         }],
         fonts: ManifestFonts::default(),
         pcm: pcm.into_iter().map(|p| ("a1".to_string(), p)).collect(),
