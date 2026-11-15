@@ -330,13 +330,13 @@ export class AgentStore {
   /**
    * Answers an open approval (`by`: `kind:id` of the principal, or `policy`); else
    * `INVALID_REQUEST`. One past its `expiresAt` is expired (and leaves the session's open list)
-   * instead, and the answer is `APPROVAL_EXPIRED`.
+   * instead, and the answer is `APPROVAL_EXPIRED`; never a budget card its session waits on.
    */
   answerApproval(id: string, decision: ApprovalDecision, by: string): { approval: Approval; session: Session } {
     const answered = this.#cs.tx(() => {
       const a = this.approval(id) ?? invalid("no such approval", { id });
       const now = this.#clock.now();
-      if (a.status === "open" && a.expiresAt <= now) {
+      if (a.status === "open" && a.expiresAt <= now && this.#s.heldBudget!.get(id) === undefined) {
         this.#expireIn(a.id, a.sessionId);
         return null;
       }

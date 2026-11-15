@@ -208,13 +208,98 @@ describe("agent sessions from the console", () => {
     expect(daily.code).toBe(2);
     expect(daily.err).toContain("clears at 00:00 UTC");
     expect(server.core.store.approval(card.id)).toMatchObject({ status: "open" });
-    // `--add 2.50` with `--kind money` is USD (not 2 tokens), and raises money only.
+    // `--add 2.50` with `--kind money` is USD (not 2 tokens), and raises money only: the tokens are
+    // still used up, so the server refuses it (owner answer 2026-11-15), raising nothing, and the
+    // fix is the whole command with both kinds.
     const owner = person();
     const r = await run(["agent", "approve", card.id, "allow", "--kind", "money", "--add", "2.50"], owner);
-    expect(r.code, r.err).toBe(0);
+    expect(r.code, r.err).toBe(7);
     expect(owner.shown[0]).toContain("raising its money budget by 2.50, and resumes the session");
-    expect(ledger.read(session.id, "money").limit).toBe(before.money + 2_500_000);
+    expect(r.err).toContain("BUDGET_EXCEEDED");
+    expect(r.err).toMatch(new RegExp(`finisherd agent approve ${card.id} allow --kind tokens --add \\d+ --kind money --add 2\\.5\\b`));
+    expect(ledger.read(session.id, "money").limit).toBe(before.money);
     expect(ledger.read(session.id, "tokens").limit).toBe(before.tokens);
+    expect(server.core.store.approval(card.id)).toMatchObject({ status: "open" });
+    // Both kinds in one approval, as repeated pairs, each in its own unit.
+    const both = person();
+    const ok2 = await run(["agent", "approve", card.id, "allow", "--kind", "tokens", "--add", "1m", "--kind", "money", "--add", "2.50"], both);
+    expect(ok2.code, ok2.err).toBe(0);
+    expect(both.shown[0]).toContain("raising its tokens budget by 1m and its money budget by 2.50, and resumes the session");
+    expect(ledger.read(session.id, "money").limit).toBe(before.money + 2_500_000);
+    expect(ledger.read(session.id, "tokens").limit).toBe(before.tokens! + 1_000_000);
+    expect(server.core.store.approval(card.id)).toMatchObject({ status: "answered", decision: "allow" });
+    expect((await until(local, session.id, "idle")).status).toBe("idle");
+  });
+
+  test("repeated --kind/--add pairs: each --kind takes one --add, each kind once, a bare --add alone", async () => {
+    const local = await server.local();
+    const p = await project(local);
+    const started = await run(["agent", "start", "--project", p.id, "--harness", "fake", "--budget-tokens", "500", "--prompt", "one", "--json"]);
+    const { session } = JSON.parse(started.out) as { session: Session };
+    await until(local, session.id, "idle");
+    expect((await run(["agent", "prompt", session.id, "spend", "it"])).code).toBe(0);
+    await until(local, session.id, "interrupted");
+    const card = server.core.store.approvals(session.id).find((a) => a.kind === "budget" && a.status === "open")!;
+    const refused: [string[], RegExp][] = [
+      [["--kind", "tokens", "--add", "5", "--kind", "money"], /each --kind takes one --add/],
+      [["--kind", "tokens", "--add", "5", "--add", "6"], /each --kind takes one --add/],
+      [["--add", "5", "--add", "6"], /a bare --add raises the card's own kind, once/],
+      [["--kind", "tokens", "--add", "5", "--kind", "tokens", "--add", "6"], /--kind tokens is given twice/],
+      [["--kind", "coins", "--add", "5", "--kind", "tokens", "--add", "6"], /--kind is tokens, money, wallMs/],
+      [["--kind", "tokens", "--add", "5", "--kind", "dailyMoney", "--add", "6"], /clears at 00:00 UTC/],
+      [["--kind", "tokens", "--add", "5", "--kind", "money", "--add", "five"], /amount in USD/],
+    ];
+    for (const [argv, why] of refused) {
+      const asked = person();
+      const r = await run(["agent", "approve", card.id, "allow", ...argv], asked);
+      expect(r.code, `${argv.join(" ")}: ${r.err}`).toBe(2);
+      expect(r.err).toMatch(why);
+      expect(asked.asked).toEqual([]);
+    }
+    const deny = await run(["agent", "approve", card.id, "deny", "--kind", "tokens", "--add", "5"], person());
+    expect(deny.code).toBe(2);
+    expect(deny.err).toContain("--add goes with allow");
+    expect(server.core.store.approval(card.id)).toMatchObject({ status: "open" });
+  });
+
+  test("--kind wallMs --add 30m is a duration, raised in ms; a short raise's fix names whole seconds", async () => {
+    const local = await server.local();
+    const p = await project(local);
+    const started = await run(["agent", "start", "--project", p.id, "--harness", "fake", "--prompt", "one", "--json"]);
+    const { session } = JSON.parse(started.out) as { session: Session };
+    await until(local, session.id, "idle");
+    expect((await run(["agent", "interrupt", session.id])).code).toBe(0);
+    await until(local, session.id, "interrupted");
+    // The session's wall clock used up 20 minutes past its limit, and its card.
+    const ledger = server.core.store.ledger();
+    const limit = ledger.read(session.id, "wallMs").limit!;
+    ledger.add(session.id, "wallMs", { used: limit + 1_200_000 - ledger.read(session.id, "wallMs").used });
+    const subject = { kind: "wallMs", used: limit + 1_200_000, limit };
+    const { approval: card } = server.core.store.openApproval({ sessionId: session.id, kind: "budget", subject, argsHash: "budget:wallMs", expiresAt: server.time.now() + 60_000 });
+    // Not a duration: refused before anything is asked.
+    const bad = person();
+    const typo = await run(["agent", "approve", card.id, "allow", "--kind", "wallMs", "--add", "30x"], bad);
+    expect(typo.code).toBe(2);
+    expect(typo.err).toContain("needs a duration");
+    expect(bad.asked).toEqual([]);
+    // 10m is 600 000 ms: 600 001 ms short of room, so refused, raising nothing; the fix is the
+    // whole raise in seconds, rounded up (1 200 001 ms: 1201s).
+    const short = person();
+    const r = await run(["agent", "approve", card.id, "allow", "--kind", "wallMs", "--add", "10m"], short);
+    expect(r.code, r.err).toBe(7);
+    expect(short.shown[0]).toContain("raising its wallMs budget by 10m, and resumes the session");
+    expect(r.err).toContain('"needed":{"wallMs":600001}');
+    expect(r.err).toContain(`finisherd agent approve ${card.id} allow --kind wallMs --add 1201s`);
+    expect(ledger.read(session.id, "wallMs").limit).toBe(limit);
+    expect(server.core.store.approval(card.id)).toMatchObject({ status: "open" });
+    // 30m: 1 800 000 ms raised, past what was used, and the session resumes.
+    const owner = person();
+    const ok = await run(["agent", "approve", card.id, "allow", "--kind", "wallMs", "--add", "30m"], owner);
+    expect(ok.code, ok.err).toBe(0);
+    expect(owner.shown[0]).toContain("raising its wallMs budget by 30m, and resumes the session");
+    expect(ledger.read(session.id, "wallMs").limit).toBe(limit + 1_800_000);
+    expect(server.core.store.approval(card.id)).toMatchObject({ status: "answered", decision: "allow" });
+    expect((await until(local, session.id, "idle")).status).toBe("idle");
   });
 
   test("a daily money card: --add needs another --kind; show and watch name the next UTC day, not allow|deny", async () => {
