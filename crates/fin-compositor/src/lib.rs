@@ -2,7 +2,8 @@
 //! compositors), the CPU reference compositor (`reference`, the oracle, feature `reference`)
 //! and the wgpu render graph (`Gpu`, `Compositor`), checked against the reference within T1
 //! (`compare`). Linked only by `fin-workers` (and `fin-wasm` later). The wgpu half is not built
-//! for WASI, where only the reference runs.
+//! for WASI, where only the reference runs. An export's frame (6E): `export_nv12` (CPU NV12 of
+//! a render) and `letterbox` (the picture in the template's frame on black).
 
 #[cfg(not(target_os = "wasi"))]
 mod blend;
@@ -12,6 +13,7 @@ pub mod coverage;
 mod device;
 #[cfg(not(target_os = "wasi"))]
 mod digest;
+pub mod export_nv12;
 pub mod geometry;
 #[cfg(not(target_os = "wasi"))]
 mod gpu;
@@ -19,6 +21,7 @@ mod gpu;
 mod ingest;
 #[cfg(not(target_os = "wasi"))]
 mod layer;
+pub mod letterbox;
 #[cfg(not(target_os = "wasi"))]
 mod mipgen;
 pub mod mips;
