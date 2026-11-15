@@ -10,10 +10,12 @@
 //!   A chain that ends below the target's size (a large blur's box mip) is sampled back
 //!   bilinearly at each pixel centre; otherwise each pixel reads its own texel.
 //! - **The mix:** [`mix`]: `below + w·(adjusted − below)` per premultiplied, display-encoded
-//!   channel (alpha included), `w` = [`weight`] = opacity × the transition weight clips take
-//!   ([`crate::placement::weight`]: `curve(p)` incoming, `curve(1 − p)` outgoing, `1 − p`
-//!   linear and `√(1 − p)` equal power), display-encoded under both transition kinds
-//!   (Decision 10; a clip's `dissolve` mixes in linear light, Decision 4).
+//!   channel (alpha included), `w` = [`weight`], the layer's opacity.
+//! - **In a transition** it is a side like a clip (owner decision 2026-11-15,
+//!   [`crate::transition`]): its composite `B′ = below + opacity·(E(below) − below)` is mixed
+//!   with the other side's composite over the same `below` by the transition's weights, in the
+//!   transition's space. The effect runs on `below` only, never on the other side, so a clip
+//!   going out under an incoming adjustment layer fades over the whole window.
 //! - **Transform and crop** are the defaults (eval resets them), so the layer covers the frame.
 //! - **Identity:** no effects, effects that are pass-throughs, or a weight of 0 give no
 //!   [`Adjustment`]: the walk draws nothing, bit-exact.
@@ -27,7 +29,6 @@ use fin_media::Size;
 
 use crate::accum::mix_encoded;
 use crate::picture::not_yet;
-use crate::placement::weight as transition_weight;
 use crate::stages::{ChainIssue, Part, Resources, StageChain, StageContext};
 
 #[cfg(not(target_os = "wasi"))]
@@ -61,16 +62,10 @@ pub fn context(frame: Resolution, target: Size) -> StageContext {
     }
 }
 
-/// The mix weight of `l`: its opacity (clamped to 0…1) times its transition's
-/// [`crate::placement::weight`], the rule clips take too (`curve(p)` incoming, the mirror
-/// `curve(1 − p)` outgoing), so a transition out of an adjustment layer fades its look out
-/// instead of dropping it when the window ends.
+/// The mix weight of `l`: its opacity, clamped to 0…1. A transition does not change it: the
+/// walk mixes the layer's whole composite with the other side's ([`crate::transition`]).
 pub fn weight(l: &Layer) -> f32 {
-    let opacity = l.opacity.clamp(0.0, 1.0) as f32;
-    match &l.transition {
-        None => opacity,
-        Some(t) => opacity * transition_weight(t),
-    }
+    l.opacity.clamp(0.0, 1.0) as f32
 }
 
 /// The adjusted texel mixed with the one below by `w`, premultiplied and display-encoded

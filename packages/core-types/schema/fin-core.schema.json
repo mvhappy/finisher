@@ -21175,7 +21175,7 @@
       "type": "object"
     },
     "TransitionState": {
-      "description": "A layer inside a transition window `[cut − d/2, cut + d/2)`: `progress` runs 0 → 1 over it.\n\n**Looks** (sub-project 6 spec §4.3, §5.1): each side is drawn and mixed with what is below\nit by its weight, the outgoing layer first and the incoming one over it: incoming\n`curve(progress)`, outgoing the mirror `curve(1 − progress)` (`linear`: `p` and `1 − p`;\n`equalPower`: `√p` and `√(1 − p)`). `crossfade` mixes display-encoded values, `dissolve`\nlinear light (an adjustment layer mixes display-encoded under both).",
+      "description": "A layer inside a transition window `[cut − d/2, cut + d/2)`: `progress` runs 0 → 1 over it.\n\n**Looks** (sub-project 6 spec §4.3, §5.1): a dissolve as professional editors draw it. Both\nsides are composited over the same backdrop (the frame below the lower of the two), each as\nit would be with no transition, and the two composites are mixed by `1 − s` (outgoing) and\n`s` (incoming), which always sum to 1, so opaque clips never dip. `s` is the curve's ease of\n`progress`: `linear` is `p`; `equalPower` is, for video, the smoothstep ease `3p² − 2p³`\n(true equal power, `√p`, is audio's only). `crossfade` mixes display-encoded values,\n`dissolve` linear light.",
       "properties": {
         "curve": {
           "$ref": "#/$defs/Curve"

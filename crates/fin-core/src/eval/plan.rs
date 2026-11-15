@@ -198,11 +198,13 @@ pub enum Role {
 
 /// A layer inside a transition window `[cut − d/2, cut + d/2)`: `progress` runs 0 → 1 over it.
 ///
-/// **Looks** (sub-project 6 spec §4.3, §5.1): each side is drawn and mixed with what is below
-/// it by its weight, the outgoing layer first and the incoming one over it: incoming
-/// `curve(progress)`, outgoing the mirror `curve(1 − progress)` (`linear`: `p` and `1 − p`;
-/// `equalPower`: `√p` and `√(1 − p)`). `crossfade` mixes display-encoded values, `dissolve`
-/// linear light (an adjustment layer mixes display-encoded under both).
+/// **Looks** (sub-project 6 spec §4.3, §5.1): a dissolve as professional editors draw it. Both
+/// sides are composited over the same backdrop (the frame below the lower of the two), each as
+/// it would be with no transition, and the two composites are mixed by `1 − s` (outgoing) and
+/// `s` (incoming), which always sum to 1, so opaque clips never dip. `s` is the curve's ease of
+/// `progress`: `linear` is `p`; `equalPower` is, for video, the smoothstep ease `3p² − 2p³`
+/// (true equal power, `√p`, is audio's only). `crossfade` mixes display-encoded values,
+/// `dissolve` linear light.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TransitionState {

@@ -47,6 +47,7 @@ mod source;
 #[cfg(not(target_os = "wasi"))]
 mod stage_inputs;
 pub mod stages;
+pub mod transition;
 #[cfg(not(target_os = "wasi"))]
 mod warm;
 

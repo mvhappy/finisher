@@ -8,15 +8,17 @@
 //! processed level, run through its stage passes in scratch targets and boxed again before the
 //! layer pass (6D Decision 5, `scratch.rs`). An adjustment layer runs its effects on the
 //! accumulation and `adjust.wgsl` mixes the result into the other ping-pong target (6D
-//! Decision 10, `adjust/gpu.rs`). The output pass converts to `rgba8unorm`, read
-//! back with 256-byte rows.
+//! Decision 10, `adjust/gpu.rs`). A transition draws its two sides onto two accumulations
+//! started from one copy of `below` and mixes them in `blend.wgsl`'s `fs_mix` (the pro
+//! dissolve, `transition/gpu.rs`). The output pass converts to `rgba8unorm`, read back with
+//! 256-byte rows.
 //!
 //! Pipelines are made once per (stage, mode) on first use; intermediates come from the texture
 //! pool. Each frame runs inside out-of-memory, internal and validation error scopes. After
 //! `GPU_DEVICE_LOST`, make a new [`Gpu`] and a new `Compositor`.
 
+use fin_core::CoreError;
 use fin_core::eval::{FramePlan, Layer};
-use fin_core::{CoreError, TransitionKind};
 use fin_media::Size;
 
 use crate::accum::Start;
@@ -31,7 +33,7 @@ use crate::output::RenderOutput;
 use crate::picture::{Picture, PictureProvider};
 use crate::pipelines::Pipelines;
 pub use crate::pipelines::Stage;
-use crate::placement::{Mix, mix, place};
+use crate::placement::place;
 use crate::pool::{Key, Pool, PoolStats};
 use crate::readback::{self, Readback};
 use crate::source::{Draw, walk};
@@ -206,7 +208,10 @@ impl Compositor {
             width: out.width,
             height: out.height,
             format: ACC,
-            usage: ingest::SOURCE_USAGE,
+            // Copied from when a transition opens (`transition/gpu.rs`).
+            usage: ingest::SOURCE_USAGE
+                .union(wgpu::TextureUsages::COPY_SRC)
+                .union(wgpu::TextureUsages::COPY_DST),
             mips: 1,
         };
         let acc = [
@@ -218,6 +223,7 @@ impl Compositor {
             enc: device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
             acc,
             cur: 0,
+            upper: None,
             acc_key,
             resolution: plan.resolution,
             out,
@@ -228,8 +234,18 @@ impl Compositor {
         };
         clear(&mut f.enc, &f.acc[0], colour);
         let skipped = walk(plan, src, out, |d| match d {
-            Draw::Layer(l, frame, chain) => self.draw(&mut f, l, frame, chain),
-            Draw::Adjust(a) => self.adjust(&mut f, a),
+            Draw::Layer(l, frame, chain, onto) => {
+                self.onto(&mut f, onto, |c, f| c.draw(f, l, frame, chain))
+            }
+            Draw::Adjust(a, onto) => self.onto(&mut f, onto, |c, f| c.adjust(f, a)),
+            Draw::Open => {
+                self.open(&mut f);
+                Ok(())
+            }
+            Draw::Close(c) => {
+                self.close(&mut f, c);
+                Ok(())
+            }
         })?;
         let target = self.pool.acquire(
             device,
@@ -302,10 +318,6 @@ impl Compositor {
         pic: &Picture,
         chain: &StageChain,
     ) -> Result<(), CoreError> {
-        let mix = mix(l.transition.as_ref());
-        if mix == Mix::Hidden {
-            return Ok(());
-        }
         let size = pic.size();
         let Some(p) = place(l, size, pic.display(), pic.rotation(), f.resolution, f.out) else {
             return Ok(());
@@ -350,17 +362,9 @@ impl Compositor {
             self.box_levels(f, &levels);
         }
         let (lo, hi, frac) = pick(levels.len(), level);
-        // Alpha, and whether a dissolve needs the backdrop.
-        let opacity = l.opacity.clamp(0.0, 1.0) as f32;
-        let (alpha, dissolve) = match mix {
-            Mix::Hidden | Mix::Plain => (opacity, None),
-            Mix::Weighted { kind, weight } => match kind {
-                TransitionKind::Crossfade => (opacity * weight, None),
-                TransitionKind::Dissolve => (opacity, Some(weight)),
-            },
-        };
-        let fused = match (self.shader_blends, dissolve, blend::fused(l.blend)) {
-            (false, None, Some(_)) => Some(blend::index(l.blend)),
+        let alpha = l.opacity.clamp(0.0, 1.0) as f32;
+        let fused = match (self.shader_blends, blend::fused(l.blend)) {
+            (false, Some(_)) => Some(blend::index(l.blend)),
             _ => None,
         };
         let pl = self.pipelines.get(device, Stage::Layer(fused));
@@ -395,21 +399,13 @@ impl Compositor {
         let pb = self
             .pipelines
             .get(device, Stage::Blend(blend::index(l.blend)));
-        let ub = uniform(
-            f.gpu,
-            &[
-                dissolve.unwrap_or(0.0),
-                if dissolve.is_some() { 1.0 } else { 0.0 },
-                0.0,
-                0.0,
-            ],
-        );
         let (av, sv) = (view(&f.acc[f.cur]), view(&scratch));
-        let g = bind(
+        // `fs_blend` reads `acc` and `layer` only (bindings 1 and 2 of blend.wgsl).
+        let g = bind_from(
             device,
             &pb,
+            1,
             vec![
-                ub.as_entire_binding(),
                 wgpu::BindingResource::TextureView(&av),
                 wgpu::BindingResource::TextureView(&sv),
             ],

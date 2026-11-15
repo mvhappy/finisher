@@ -10,6 +10,7 @@ use crate::output::Skipped;
 use crate::picture::{Picture, PictureProvider, picture_readable};
 use crate::placement::{axis_scale, never_placed, place};
 use crate::stages::{ChainIssue, Part, Resources, StageChain, StageContext};
+use crate::transition::{Close, Onto, schedule};
 
 /// A decoded source picture as a compositor reads it: coded orientation, planes with strides
 /// (in bytes).
@@ -153,25 +154,36 @@ fn context(l: &Layer, pic: &Picture, frame: Resolution, out: Size) -> Option<Sta
 
 /// What the walk hands a compositor to draw, bottom layer first.
 pub(crate) enum Draw<'a, 'p> {
-    /// A clip or image layer with a readable picture and its stage chain.
-    Layer(&'a Layer, &'a Picture<'p>, &'a StageChain),
+    /// A clip or image layer with a readable picture and its stage chain, onto the
+    /// accumulations [`Onto`] names.
+    Layer(&'a Layer, &'a Picture<'p>, &'a StageChain, Onto),
     /// An adjustment layer's effects on the accumulation so far (6D Decision 10).
-    Adjust(&'a Adjustment),
+    Adjust(&'a Adjustment, Onto),
+    /// A transition opens: a second accumulation starts as a copy of the frame's (`below`,
+    /// [`crate::transition`]).
+    Open,
+    /// It closes: the frame's accumulation (the lower side's composite) mixed with the second
+    /// (the upper side's), which is dropped.
+    Close(Close),
 }
 
 /// The layer walk both compositors share (spec §2.7): bottom layer first, `draw` is called for
 /// each clip and image layer with a readable picture and its stage chain (effects, then the
 /// mask, 6D Decision 5), and for each adjustment layer that changes something
 /// ([`adjust::build`], built for the accumulation's frame and size: inside a group, the
-/// group's); everything left out is returned in order. Layers this build cannot
-/// draw (other kinds, nested `children`) are `LAYER_UNAVAILABLE` (`reason: notYet`); a layer
-/// without a source is `noSource`; the provider's issues keep their codes; unreadable pictures
-/// are `UNSUPPORTED_PIXEL_FORMAT`. A layer that is not drawn gets exactly one skip, `drawn`
-/// false; the effects and mask the chain of a drawn layer leaves out (kinds whose stage has
-/// not landed: `notYet` with the effect's kind) are each reported with `drawn: true`. A layer
-/// that lands nowhere (its placement is `None`) is not drawn and has no skip at all: it is not
-/// in the frame, and its LUTs and matte are not fetched when that is known before its picture
-/// (a provider's issue with its picture is still its one skip).
+/// group's); everything left out is returned in order. Transitions follow
+/// [`crate::transition::schedule`]: `Open` before a transition's lower layer, `Close` after its
+/// upper one (whether or not either is drawn), each layer onto the accumulations its step
+/// names, and a side whose weight is 0 not drawn (its picture is still fetched and its skips
+/// reported). Layers this build cannot draw (other kinds, nested `children`) are
+/// `LAYER_UNAVAILABLE` (`reason: notYet`); a layer without a source is `noSource`; the
+/// provider's issues keep their codes; unreadable pictures are `UNSUPPORTED_PIXEL_FORMAT`. A
+/// layer that is not drawn gets exactly one skip, `drawn` false; the effects and mask the
+/// chain of a drawn layer leaves out (kinds whose stage has not landed: `notYet` with the
+/// effect's kind) are each reported with `drawn: true`. A layer that lands nowhere (its
+/// placement is `None`) is not drawn and has no skip at all: it is not in the frame, and its
+/// LUTs and matte are not fetched when that is known before its picture (a provider's issue
+/// with its picture is still its one skip).
 pub(crate) fn walk<E>(
     plan: &FramePlan,
     src: &mut dyn PictureProvider,
@@ -179,59 +191,69 @@ pub(crate) fn walk<E>(
     mut draw: impl FnMut(Draw<'_, '_>) -> Result<(), E>,
 ) -> Result<Vec<Skipped>, E> {
     let mut skips = Vec::new();
-    for l in &plan.layers {
-        if l.kind == ItemKind::Adjustment {
-            let res = Resources::fetch(l, src);
-            let (adjustment, issues) = adjust::build(l, plan.resolution, out, &res);
-            // Drawn (if invisibly): its parts left out are reported.
+    for (l, step) in plan.layers.iter().zip(schedule(&plan.layers)) {
+        if step.open {
+            draw(Draw::Open)?;
+        }
+        'layer: {
+            if l.kind == ItemKind::Adjustment {
+                let res = Resources::fetch(l, src);
+                let (adjustment, issues) = adjust::build(l, plan.resolution, out, &res);
+                // Drawn (if invisibly): its parts left out are reported.
+                skips.extend(issues.into_iter().map(|c| part_skipped(l, c)));
+                if let (Some(a), Some(onto)) = (adjustment, step.onto) {
+                    draw(Draw::Adjust(&a, onto))?;
+                }
+                break 'layer;
+            }
+            let drawable = matches!(l.kind, ItemKind::Clip | ItemKind::Image);
+            if !drawable || l.children.is_some() {
+                skips.push(skipped(
+                    l,
+                    "LAYER_UNAVAILABLE",
+                    json!({ "reason": "notYet" }),
+                ));
+                break 'layer;
+            }
+            if l.source.is_none() {
+                skips.push(skipped(
+                    l,
+                    "LAYER_UNAVAILABLE",
+                    json!({ "reason": "noSource" }),
+                ));
+                break 'layer;
+            }
+            // Before the picture, which holds the provider; none for a layer that lands
+            // nowhere (its picture's issues are still reported).
+            let res = if never_placed(l) {
+                Resources::default()
+            } else {
+                Resources::fetch(l, src)
+            };
+            let pic = match src.picture(l) {
+                Ok(pic) => pic,
+                Err(issue) => {
+                    skips.push(skipped(l, &issue.code, issue.details));
+                    break 'layer;
+                }
+            };
+            if let Err(details) = picture_readable(&pic) {
+                skips.push(skipped(l, "UNSUPPORTED_PIXEL_FORMAT", details));
+                break 'layer;
+            }
+            let Some(context) = context(l, &pic, plan.resolution, out) else {
+                break 'layer;
+            };
+            let (chain, issues) = StageChain::build(l, context, &res);
+            // Only a drawn layer reports what of it is left out.
             skips.extend(issues.into_iter().map(|c| part_skipped(l, c)));
-            if let Some(a) = adjustment {
-                draw(Draw::Adjust(&a))?;
+            if let Some(onto) = step.onto {
+                draw(Draw::Layer(l, &pic, &chain, onto))?;
             }
-            continue;
         }
-        let drawable = matches!(l.kind, ItemKind::Clip | ItemKind::Image);
-        if !drawable || l.children.is_some() {
-            skips.push(skipped(
-                l,
-                "LAYER_UNAVAILABLE",
-                json!({ "reason": "notYet" }),
-            ));
-            continue;
+        if let Some(c) = step.close {
+            draw(Draw::Close(c))?;
         }
-        if l.source.is_none() {
-            skips.push(skipped(
-                l,
-                "LAYER_UNAVAILABLE",
-                json!({ "reason": "noSource" }),
-            ));
-            continue;
-        }
-        // Before the picture, which holds the provider; none for a layer that lands nowhere
-        // (its picture's issues are still reported).
-        let res = if never_placed(l) {
-            Resources::default()
-        } else {
-            Resources::fetch(l, src)
-        };
-        let pic = match src.picture(l) {
-            Ok(pic) => pic,
-            Err(issue) => {
-                skips.push(skipped(l, &issue.code, issue.details));
-                continue;
-            }
-        };
-        if let Err(details) = picture_readable(&pic) {
-            skips.push(skipped(l, "UNSUPPORTED_PIXEL_FORMAT", details));
-            continue;
-        }
-        let Some(context) = context(l, &pic, plan.resolution, out) else {
-            continue;
-        };
-        let (chain, issues) = StageChain::build(l, context, &res);
-        // Only a drawn layer reports what of it is left out.
-        skips.extend(issues.into_iter().map(|c| part_skipped(l, c)));
-        draw(Draw::Layer(l, &pic, &chain))?;
     }
     Ok(skips)
 }

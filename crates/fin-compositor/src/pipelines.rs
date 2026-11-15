@@ -28,6 +28,9 @@ pub enum Stage {
     Layer(Option<u32>),
     /// `blend.wgsl` for mode `index` (`blend::index`).
     Blend(u32),
+    /// A transition's closing mix of its two composites (`blend.wgsl`'s `fs_mix`,
+    /// `transition.rs`).
+    Mix,
     Output,
     /// An adjustment layer's mix of its adjusted copy into the accumulation (`adjust.wgsl`,
     /// 6D Decision 10).
@@ -112,6 +115,7 @@ impl Pipelines {
                 &[("MODE", f64::from(m))],
             ),
             Stage::Output => (&self.blend, "fs_output", OUT, None, &[]),
+            Stage::Mix => (&self.blend, "fs_mix", ACC, None, &[]),
             Stage::Adjust => (&self.adjust, "fs_adjust", ACC, None, &[]),
             Stage::Scale => (&self.scale, "fs_scale", scale::SCALED, None, &[]),
             Stage::Luma => (&self.scale, "fs_luma", scale::LUMA, None, &[]),

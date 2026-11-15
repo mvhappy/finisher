@@ -1,20 +1,19 @@
 //! One layer (spec §5.1 steps 4–8): crop, matrix, explicit-level sample of the premultiplied
 //! picture, coverage, opacity × the picture's alpha, the blend onto the premultiplied
-//! accumulation ([`crate::accum`]), the transition weight ([`crate::placement::mix`]: either
-//! side mixed with what is below it, `crossfade` encoded, `dissolve` in linear light).
+//! accumulation ([`crate::accum`]). A transition's side is drawn plainly onto its own
+//! accumulation; the walk mixes the two ([`crate::transition`]).
 
 use fin_core::Resolution;
-use fin_core::TransitionKind;
 use fin_core::eval::Layer;
 use fin_media::Size;
 
 use super::mipchain::{Image, chain, sample};
 use super::{ingest, rgba};
-use crate::accum::{composite, mix_encoded, mix_linear, unpremultiply};
+use crate::accum::{composite, unpremultiply};
 use crate::coverage::coverage;
 use crate::geometry::transform_point;
 use crate::picture::Picture;
-use crate::placement::{Mix, mix, place};
+use crate::placement::place;
 use crate::stages::StageChain;
 
 /// The picture as premultiplied R′G′B′A at level 0.
@@ -52,10 +51,6 @@ pub(crate) fn draw(
     pic: &Picture,
     stages: &StageChain,
 ) {
-    let mix = mix(l.transition.as_ref());
-    if mix == Mix::Hidden {
-        return;
-    }
     let Some(p) = place(l, pic.size(), pic.display(), pic.rotation(), frame, out) else {
         return;
     };
@@ -75,15 +70,7 @@ pub(crate) fn draw(
             let cs = [0, 1, 2].map(|k| unpremultiply(s[k], s[3]));
             let a = cov * opacity * s[3];
             let i = (y * w + x) as usize;
-            let dst = acc[i];
-            let blended = composite(l.blend, dst, cs, a);
-            acc[i] = match mix {
-                Mix::Hidden | Mix::Plain => blended,
-                Mix::Weighted { kind, weight } => match kind {
-                    TransitionKind::Crossfade => mix_encoded(dst, blended, weight),
-                    TransitionKind::Dissolve => mix_linear(dst, blended, weight),
-                },
-            };
+            acc[i] = composite(l.blend, acc[i], cs, a);
         }
     }
 }

@@ -244,7 +244,7 @@ fn pipelines_are_created_once_per_stage_and_mode() {
     let stages = c.pipeline_stages();
     assert_eq!(created, stages.len(), "no stage was built twice");
     // Ingest, mip, output, the layer pass fused with normal/screen/add or to a scratch
-    // target, and blend.wgsl for the seven modes (dissolves of normal included).
+    // target, blend.wgsl for the seven modes, and a transition's closing mix.
     assert!(created <= 14, "{stages:?}");
     for s in [
         Stage::Ingest,
@@ -647,8 +647,11 @@ fn warm_reaches_every_pipeline() {
         Stage::Scale,
         Stage::Luma,
         Stage::Chroma,
+        Stage::Mix,
     ];
-    want.extend((0..7).map(Stage::Blend));
+    // The shader modes (multiply, overlay, darken, lighten); the fused ones never reach
+    // blend.wgsl outside `set_shader_blends`.
+    want.extend([1, 3, 5, 6].map(Stage::Blend));
     let stages = c.pipeline_stages();
     for s in &want {
         assert!(stages.contains(s), "{s:?} in {stages:?}");
@@ -663,12 +666,15 @@ fn warm_reaches_every_pipeline() {
     );
 }
 
-/// 6D owner answer 2026-11-14 on the GPU: clip A into clip B, both kinds and both curves, at
-/// the window's ends and inside it, within T1 of the frames the mirrored weights give (A alone
-/// at 0, B alone at the end, `(1 − wi)·wo·A + wi·B` between) and of the reference.
+/// 6D owner decision 2026-11-15 on the GPU: two opaque clips never dip (the mean at 0.5 under
+/// both curves, the lerp inside the window, A alone at 0 and B alone at the end), and every
+/// pro-dissolve stack is within T1 of the reference and of `(1 − s)·A′ + s·B′`. The frames are
+/// flat solids, where one LSB off everywhere is below T1's PSNR floor, so within 1 of the want
+/// on every channel of every pixel counts as within T1 too.
 #[test]
-fn clip_transitions_mirror_the_outgoing_weight_gpu() {
-    use common::transitions::{CURVES, END, KINDS, MID, SIZE, a_to_b, expected, only, rasters};
+fn transitions_mix_both_sides_over_one_backdrop_gpu() {
+    use common::transitions::{CURVES, END, KINDS, MID, SIZE, a_to_b, expected, mix, only};
+    use common::transitions::{pro_cases, rasters};
 
     let Some(gpu) = gpu() else { return };
     let mut c = Compositor::new(&gpu);
@@ -676,33 +682,52 @@ fn clip_transitions_mirror_the_outgoing_weight_gpu() {
         |p: &fin_core::eval::FramePlan| c.render(&gpu, p, &mut rasters(), SIZE).unwrap().rgba8;
     let (a, b) = (render(&only("a")), render(&only("b")));
     let mut failed = Vec::new();
+    let mut check = |what: String, got: &[u8], want: &[u8]| {
+        let m = t1(want, got);
+        if !passes(&m) && m.max_abs > 1 {
+            failed.push((what, m));
+        }
+    };
+    let n = (SIZE.width * SIZE.height) as usize;
     for kind in KINDS {
         for curve in CURVES {
-            let mut check = |what: String, got: &[u8], want: &[u8]| {
-                let m = t1(want, got);
-                if !passes(&m) {
-                    failed.push((what, m));
-                }
-            };
+            let case = format!("{kind} {curve}");
             check(
-                format!("{kind} {curve} at 0"),
+                format!("{case} at 0"),
                 &render(&a_to_b(kind, curve, 0.0)),
                 &a,
             );
             check(
-                format!("{kind} {curve} at the end"),
+                format!("{case} at the end"),
                 &render(&a_to_b(kind, curve, END)),
                 &b,
             );
+            let mean = expected(kind, "linear", 0.5).repeat(n);
+            check(
+                format!("{case} at 0.5: no dip"),
+                &render(&a_to_b(kind, curve, 0.5)),
+                &mean,
+            );
             for p in MID {
-                let plan = a_to_b(kind, curve, p);
-                let got = render(&plan);
-                let want = expected(kind, curve, p).repeat((SIZE.width * SIZE.height) as usize);
-                check(format!("{kind} {curve} at {p}"), &got, &want);
-                let oracle = reference::render(&plan, &mut rasters(), SIZE).rgba8;
-                check(format!("{kind} {curve} at {p} (reference)"), &got, &oracle);
+                let want = expected(kind, curve, p).repeat(n);
+                check(
+                    format!("{case} at {p}"),
+                    &render(&a_to_b(kind, curve, p)),
+                    &want,
+                );
             }
         }
+    }
+    for p in pro_cases(&[0.0, 0.25, 0.5, 0.75, 1.0]) {
+        let got = render(&p.plan);
+        let oracle = reference::render(&p.plan, &mut rasters(), SIZE).rgba8;
+        check(format!("{} (reference)", p.name), &got, &oracle);
+        let (sa, sb) = (render(&p.a), render(&p.b));
+        check(
+            format!("{} (mix)", p.name),
+            &got,
+            &mix(p.kind, &sa, &sb, p.w()),
+        );
     }
     assert!(
         failed.is_empty(),

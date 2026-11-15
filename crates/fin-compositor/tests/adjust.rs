@@ -1,8 +1,9 @@
 //! Adjustment layers (6D Task 12, Decision 10; spec §5.1 step 7): their effects run on a copy
 //! of the accumulation below them in output pixels, lengths scaled by `out / timeline`, and the
-//! result is mixed with the unadjusted composite by `opacity × transition weight` in
-//! display-encoded premultiplied values. Layers above are untouched; no effects is the
-//! identity, bit-exact. The GPU is within T1 of the reference (`FIN_GPU`, as `gpu.rs`).
+//! result is mixed with the unadjusted composite by `opacity` in display-encoded
+//! premultiplied values; in a transition that composite is one side of the pro dissolve.
+//! Layers above are untouched; no effects is the identity, bit-exact. The GPU is within T1 of
+//! the reference (`FIN_GPU`, as `gpu.rs`).
 
 mod common;
 
@@ -181,42 +182,52 @@ fn adjustment_opacity_half_mix() {
     assert_eq!(adjust::weight(&adjustment("ad1", -0.2, vec![])), 0.0);
 }
 
-/// An incoming adjustment layer is weighted by `opacity × curve(progress)`, in encoded values
-/// under either transition kind (the same bytes as that opacity alone); an outgoing one by
-/// `opacity × curve(1 − progress)`.
+/// A lone adjustment side (its other side not in the plan) mixes its frame with the frame
+/// below by its side's weight (6D owner decision 2026-11-15): incoming `s(p)`, outgoing
+/// `1 − s(p)`, so an incoming one at weight `s` is `(1 − s)·below + s·B′` with
+/// `B′ = below + opacity·(E(below) − below)`: under `crossfade` (encoded) the same frame as
+/// opacity × `s` within 8-bit rounding, under `dissolve` that mix in linear light. Its own
+/// weight is its opacity only.
 #[test]
 fn adjustment_in_transition_weighted() {
-    let mut fade = adjustment("ad1", 0.5, vec![desaturate()]);
-    fade.transition = Some(transition("crossfade", "linear", 0.4, "in"));
-    assert_eq!(adjust::weight(&fade), 0.5 * 0.4f32);
-    let mut dissolve = fade.clone();
-    dissolve.transition = Some(transition("dissolve", "linear", 0.4, "in"));
-    let mut out = fade.clone();
-    out.transition = Some(transition("crossfade", "linear", 0.4, "out"));
-    let mut power = fade.clone();
-    power.transition = Some(transition("crossfade", "equalPower", 0.25, "in"));
-    assert_eq!(adjust::weight(&power), 0.25);
-
+    use common::transitions::{first_off, mix};
     let at = |opacity: f64| render(vec![base(), adjustment("ad1", opacity, vec![desaturate()])]);
-    let faded = render(vec![base(), fade]);
-    assert_eq!(faded.rgba8, at(0.2).rgba8, "crossfade: opacity × weight");
-    assert_ne!(faded.rgba8, at(0.5).rgba8);
-    assert_eq!(
-        render(vec![base(), dissolve]).rgba8,
-        faded.rgba8,
-        "dissolve: encoded too"
-    );
-    assert_eq!(adjust::weight(&out), 0.5 * (1.0 - 0.4f32));
-    assert_eq!(
-        render(vec![base(), out]).rgba8,
-        at(0.3).rgba8,
-        "outgoing: opacity × (1 − p)"
-    );
-    assert_eq!(
-        render(vec![base(), power]).rgba8,
-        at(0.25).rgba8,
-        "equal power"
-    );
+    let below = render(vec![base()]);
+    let b = at(0.5);
+    let cases = [
+        ("crossfade", "linear", 0.4, "in", 0.4),
+        ("crossfade", "equalPower", 0.25, "in", 0.15625),
+        ("crossfade", "linear", 0.4, "out", 0.6),
+        ("dissolve", "linear", 0.4, "in", 0.4),
+        ("dissolve", "equalPower", 0.75, "out", 0.15625),
+    ];
+    for (kind, curve, p, role, w) in cases {
+        let l = with_transition(
+            adjustment("ad1", 0.5, vec![desaturate()]),
+            kind,
+            curve,
+            p,
+            role,
+        );
+        assert_eq!(
+            adjust::weight(&l),
+            0.5,
+            "the layer's own weight is its opacity"
+        );
+        let got = render(vec![base(), l]);
+        let want = mix(kind, &below.rgba8, &b.rgba8, w);
+        let tol = if kind == "dissolve" { 2 } else { 1 };
+        if let Some(off) = first_off(&got.rgba8, &want, tol) {
+            panic!("{kind} {curve} {role} at {p}: {off:?}");
+        }
+        if kind == "crossfade" {
+            let opacity = at(0.5 * w);
+            assert!(
+                first_off(&got.rgba8, &opacity.rgba8, 1).is_none(),
+                "{kind}: × opacity"
+            );
+        }
+    }
 }
 
 fn brighten() -> EffectPlan {
@@ -234,8 +245,7 @@ fn within_t1(a: &RenderOutput, b: &RenderOutput) -> bool {
     passes(&t1(&a.rgba8, &b.rgba8))
 }
 
-/// An outgoing adjustment layer fades out by `opacity × curve(1 − progress)` (`1 − p` linear,
-/// `√(1 − p)` equal power), so a
+/// An outgoing adjustment layer fades out by `1 − s(p)` (6D owner decision 2026-11-15), so a
 /// transition out of one has no jump at either end of its window: adjustment A into B starts
 /// at A(below) and ends within T1 of B(below); A into a clip that covers part of the frame
 /// starts at A(below) and ends within T1 of the clip over the unadjusted base.
@@ -279,9 +289,6 @@ fn adjustment_out_transition_fades_out() {
             );
         }
     }
-    let mut power = with_transition(a(), "crossfade", "equalPower", 0.75, "out");
-    power.opacity = 0.5;
-    assert_eq!(adjust::weight(&power), 0.25, "0.5 × √(1 − 0.75)");
 }
 
 /// Clip A going out under adjustment B coming in (6D owner answer 2026-11-14): the plans at
@@ -304,58 +311,150 @@ fn clip_into_adjustment(kind: &str, curve: &str, p: f64) -> FramePlan {
     )
 }
 
-/// A clip going out under an incoming adjustment layer fades out by the mirrored curve
-/// (`1 − p` linear, `√(1 − p)` equal power), so it does not vanish in one frame: at progress 0
-/// the frame is the clip over the base, bit-exact; at the window's end it is within T1 of the
-/// adjustment over the base without the clip.
+/// Adjustment B going out into clip A coming in: the plan at `p`.
+fn adjustment_into_clip(kind: &str, curve: &str, p: f64) -> FramePlan {
+    plan(
+        64,
+        64,
+        vec![
+            base(),
+            with_transition(
+                adjustment("ad1", 1.0, vec![desaturate()]),
+                kind,
+                curve,
+                p,
+                "out",
+            ),
+            with_transition(top(), kind, curve, p, "in"),
+        ],
+    )
+}
+
+/// The largest channel difference between `a` and `b`, display-encoded for `crossfade`, in
+/// linear light for `dissolve`.
+fn largest_step(kind: &str, a: &[u8], b: &[u8]) -> f64 {
+    use fin_media::colour::convert::to_linear;
+    let at = |v: u8| {
+        let v = f32::from(v) / 255.0;
+        f64::from(if kind == "dissolve" { to_linear(v) } else { v })
+    };
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| (at(*x) - at(*y)).abs())
+        .fold(0.0, f64::max)
+}
+
+/// Clip → adjustment and adjustment → clip are pro dissolves (6D owner decision 2026-11-15):
+/// with `A′` the outgoing side over the base and `B′` the incoming one over the same base (the
+/// adjustment's effect on the base alone, never on the clip), every frame of a 25-frame window
+/// is `(1 − s)·A′ + s·B′`; progress 0 is `A′` and 1 is `B′`, bit-exact; and no step between two
+/// frames is larger than that step's weight change times the largest `|A′ − B′|`, plus
+/// rounding (in linear light for `dissolve`): the outgoing clip fades over the whole window
+/// and never vanishes in one frame (owner answer 1 of 2026-11-14).
 #[test]
 fn clip_out_into_adjustment_fades_out() {
-    use common::transitions::{CURVES, END, KINDS};
+    use common::transitions::{CURVES, KINDS, ease, first_off, mix};
     let with_clip = render(vec![base(), top()]);
-    let without = render(vec![base(), adjustment("ad1", 1.0, vec![desaturate()])]);
-    assert!(!within_t1(&with_clip, &without));
-    let at = |kind, curve, p| {
-        let r = reference::render(&clip_into_adjustment(kind, curve, p), &mut pictures(), OUT);
-        assert!(r.skipped.is_empty(), "{:?}", r.skipped);
-        r
-    };
-    for kind in KINDS {
-        for curve in CURVES {
-            let case = format!("{kind} {curve}");
-            assert_eq!(at(kind, curve, 0.0).rgba8, with_clip.rgba8, "{case}: at 0");
-            assert!(
-                within_t1(&at(kind, curve, END), &without),
-                "{case}: the clip is gone at the end"
-            );
+    let adjusted = render(vec![base(), adjustment("ad1", 1.0, vec![desaturate()])]);
+    assert!(!within_t1(&with_clip, &adjusted));
+    let frames = 25;
+    for (name, make, a, b) in [
+        (
+            "clip → adjustment",
+            clip_into_adjustment as fn(&str, &str, f64) -> FramePlan,
+            &with_clip,
+            &adjusted,
+        ),
+        (
+            "adjustment → clip",
+            adjustment_into_clip,
+            &adjusted,
+            &with_clip,
+        ),
+    ] {
+        for kind in KINDS {
+            for curve in CURVES {
+                let case = format!("{name} {kind} {curve}");
+                let at = |p| {
+                    let r = reference::render(&make(kind, curve, p), &mut pictures(), OUT);
+                    assert!(r.skipped.is_empty(), "{:?}", r.skipped);
+                    r
+                };
+                assert_eq!(at(0.0).rgba8, a.rgba8, "{case}: A′ at 0");
+                assert_eq!(at(1.0).rgba8, b.rgba8, "{case}: B′ at 1");
+                let mut last = a.rgba8.clone();
+                for k in 1..=frames {
+                    let p = f64::from(k) / f64::from(frames);
+                    let s = ease(curve, p);
+                    let ds = s - ease(curve, f64::from(k - 1) / f64::from(frames));
+                    let got = at(p).rgba8;
+                    let want = mix(kind, &a.rgba8, &b.rgba8, s);
+                    let tol = if kind == "dissolve" { 2 } else { 1 };
+                    if let Some(off) = first_off(&got, &want, tol) {
+                        panic!("{case} at {p}: {off:?}");
+                    }
+                    // In the kind's own space: a dissolve moves evenly in linear light.
+                    let step = largest_step(kind, &got, &last);
+                    let bound = ds * largest_step(kind, &a.rgba8, &b.rgba8) + 2.5 / 255.0;
+                    assert!(
+                        step <= bound,
+                        "{case} at {p}: a step of {step} (bound {bound})"
+                    );
+                    last = got;
+                }
+            }
         }
     }
 }
 
 /// The same on the GPU, within T1: the clip over the base at progress 0, the adjustment over
-/// the base alone at the window's end.
+/// the base alone at the window's end, and the pro mix between.
 #[cfg(not(target_os = "wasi"))]
 #[test]
 fn clip_out_into_adjustment_fades_out_gpu() {
-    use common::transitions::{CURVES, END, KINDS};
+    use common::transitions::{CURVES, END, KINDS, MID, ease, mix};
     let Some(gpu) = gpu() else { return };
     let mut c = fin_compositor::Compositor::new(&gpu);
     let mut render = |p: &FramePlan| c.render(&gpu, p, &mut pictures(), OUT).unwrap();
     let with_clip = render(&plan(64, 64, vec![base(), top()]));
-    let without = render(&plan(
+    let adjusted = render(&plan(
         64,
         64,
         vec![base(), adjustment("ad1", 1.0, vec![desaturate()])],
     ));
-    for kind in KINDS {
-        for curve in CURVES {
-            let case = format!("{kind} {curve}");
-            let start = render(&clip_into_adjustment(kind, curve, 0.0));
-            assert!(within_t1(&start, &with_clip), "{case}: at 0");
-            let end = render(&clip_into_adjustment(kind, curve, END));
-            assert!(
-                within_t1(&end, &without),
-                "{case}: the clip is gone at the end"
-            );
+    for (name, make, a, b) in [
+        (
+            "clip → adjustment",
+            clip_into_adjustment as fn(&str, &str, f64) -> FramePlan,
+            &with_clip,
+            &adjusted,
+        ),
+        (
+            "adjustment → clip",
+            adjustment_into_clip,
+            &adjusted,
+            &with_clip,
+        ),
+    ] {
+        for kind in KINDS {
+            for curve in CURVES {
+                let case = format!("{name} {kind} {curve}");
+                let start = render(&make(kind, curve, 0.0));
+                assert!(within_t1(&start, a), "{case}: at 0");
+                let end = render(&make(kind, curve, END));
+                assert!(within_t1(&end, b), "{case}: B′ at the end");
+                for p in MID {
+                    let plan = make(kind, curve, p);
+                    let got = render(&plan);
+                    let want = RenderOutput {
+                        rgba8: mix(kind, &a.rgba8, &b.rgba8, ease(curve, p)),
+                        ..got.clone()
+                    };
+                    assert!(within_t1(&got, &want), "{case} at {p}: the pro mix");
+                    let oracle = reference::render(&plan, &mut pictures(), OUT);
+                    assert!(within_t1(&got, &oracle), "{case} at {p}: the reference");
+                }
+            }
         }
     }
 }
@@ -671,8 +770,12 @@ fn t1_cases() -> Vec<T1Case> {
         "out",
     );
     let clip_out = clip_into_adjustment("crossfade", "equalPower", 0.6).layers;
-    let local: [(&str, Vec<Layer>, Start); 7] = [
+    let clip_out_dissolve = clip_into_adjustment("dissolve", "linear", 0.3).layers;
+    let clip_in = adjustment_into_clip("dissolve", "equalPower", 0.45).layers;
+    let local: [(&str, Vec<Layer>, Start); 9] = [
         ("clip-out", clip_out, Start::OpaqueBlack),
+        ("clip-out-dissolve", clip_out_dissolve, Start::OpaqueBlack),
+        ("clip-in", clip_in, Start::OpaqueBlack),
         (
             "fade-out",
             vec![base(), fade_out, top(), fade.clone()],

@@ -1,22 +1,25 @@
-//! Clip transitions (spec §5.1 step 8; 6D Decisions 4 and 10, owner answer 2026-11-14): two
-//! opaque full-frame solid clips, A going out and B coming in over the opaque black frame, and
-//! the frame the mirrored weights give. The outgoing clip is weighted by `1 − p` (linear) or
-//! `√(1 − p)` (equal power), the incoming one by `p` or `√p`; each is mixed with what is below
-//! it, `crossfade` in display-encoded values and `dissolve` in linear light.
+//! Clip transitions (spec §5.1 step 8; 6D Decisions 4 and 10, owner decision 2026-11-15): the
+//! pro dissolve. With `below` the accumulation under the lower of the two sides, `A′` the
+//! outgoing layer over `below` as it would be with no transition and `B′` the incoming one
+//! over the same `below` (layers between the two sides are part of both), the frame is
+//! `(1 − s)·A′ + s·B′`, `s = p` (`linear`) or the ease `3p² − 2p³` (`equalPower`, video only),
+//! `crossfade` in display-encoded premultiplied values and `dissolve` in linear light.
 
 use fin_compositor::RgbaColour;
 use fin_core::BlendMode;
-use fin_core::eval::{FramePlan, ItemKind, Layer, TransitionState};
+use fin_core::eval::{FramePlan, ItemKind, Layer, Role, TransitionState};
 use fin_media::Size;
 use fin_media::colour::convert::{from_linear, to_linear};
 use serde_json::json;
 
-use super::pictures::{Rasters, image_layer, plan, solid};
+use super::pictures::{Rasters, image_layer, plan, premultiply, solid, square};
 
 /// Clip A's colour (opaque, Rec.709 encoded).
 pub const A: [u8; 4] = [200, 60, 20, 255];
 /// Clip B's colour.
 pub const B: [u8; 4] = [30, 120, 220, 255];
+/// The non-black backdrop's colour.
+pub const BELOW: [u8; 4] = [90, 140, 60, 255];
 /// The frame and output size.
 pub const SIZE: Size = Size {
     width: 16,
@@ -40,7 +43,7 @@ pub fn transition(kind: &str, curve: &str, progress: f64, role: &str) -> Transit
     .unwrap()
 }
 
-/// A full-frame clip of `asset` (a solid raster through the picture provider), in `t`.
+/// A full-frame clip of `asset` (a raster through the picture provider), in `t`.
 pub fn clip(item: &str, asset: &str, t: Option<TransitionState>) -> Layer {
     let mut l = image_layer(item, asset, BlendMode::Normal, 1.0, 1.0, [0.0, 0.0]);
     l.kind = ItemKind::Clip;
@@ -48,10 +51,35 @@ pub fn clip(item: &str, asset: &str, t: Option<TransitionState>) -> Layer {
     l
 }
 
-/// The solid rasters `a` and `b`.
+/// `c` at straight alpha `a`, premultiplied.
+fn translucent(c: [u8; 4], a: u8) -> [u8; 4] {
+    [
+        premultiply(c[0], a),
+        premultiply(c[1], a),
+        premultiply(c[2], a),
+        a,
+    ]
+}
+
+/// The rasters: `a` and `b` opaque, `ah` and `bh` partly transparent, `as` a partly
+/// transparent small square of A, `m` an opaque small square (a layer between the two sides),
+/// `below` the opaque non-black backdrop.
 pub fn rasters() -> Rasters {
     let s = |c| solid(SIZE.width, SIZE.height, c, RgbaColour::Rec709Encoded);
-    Rasters([("a".to_string(), s(A)), ("b".to_string(), s(B))].into())
+    let w = SIZE.width;
+    Rasters(
+        [
+            ("a", s(A)),
+            ("b", s(B)),
+            ("ah", s(translucent(A, 160))),
+            ("bh", s(translucent(B, 100))),
+            ("as", square(w, 3, 11, translucent(A, 200))),
+            ("m", square(w, 6, 14, [250, 240, 30, 255])),
+            ("below", s(BELOW)),
+        ]
+        .map(|(k, v)| (k.to_string(), v))
+        .into(),
+    )
 }
 
 /// Clip A going out and clip B coming in, at `p`.
@@ -71,36 +99,171 @@ pub fn only(asset: &str) -> FramePlan {
     plan(SIZE.width, SIZE.height, vec![clip("c1", asset, None)])
 }
 
-/// The owner's weights at `p`: (outgoing, incoming).
-pub fn weights(curve: &str, p: f64) -> (f64, f64) {
+/// The ease the owner chose for video (2026-11-15): `p` linear, smoothstep `3p² − 2p³`
+/// equal power (true equal power stays audio's).
+pub fn ease(curve: &str, p: f64) -> f64 {
     match curve {
-        "linear" => (1.0 - p, p),
-        "equalPower" => ((1.0 - p).sqrt(), p.sqrt()),
+        "linear" => p,
+        "equalPower" => 3.0 * p * p - 2.0 * p * p * p,
         _ => unreachable!("{curve}"),
     }
 }
 
-/// The texel A → B gives at `p` over the opaque black frame: A mixed with black by `wo`, then
-/// B mixed with that by `wi`, so `(1 − wi)·wo·A + wi·B`, display-encoded for `crossfade`, in
-/// linear light for `dissolve`.
+/// The weights at `p`: (outgoing, incoming), always summing to 1.
+pub fn weights(curve: &str, p: f64) -> (f64, f64) {
+    let s = ease(curve, p);
+    (1.0 - s, s)
+}
+
+/// The texel A → B gives at `p` over the opaque black frame: `(1 − s)·A + s·B`,
+/// display-encoded for `crossfade`, in linear light for `dissolve`.
 pub fn expected(kind: &str, curve: &str, p: f64) -> [u8; 4] {
     let (wo, wi) = weights(curve, p);
     let [r, g, b] = [0, 1, 2].map(|k| {
         let (a, b) = (f64::from(A[k]) / 255.0, f64::from(B[k]) / 255.0);
         let v = match kind {
-            "crossfade" => (1.0 - wi) * wo * a + wi * b,
+            "crossfade" => wo * a + wi * b,
             "dissolve" => {
                 let (a, b) = (
                     f64::from(to_linear(a as f32)),
                     f64::from(to_linear(b as f32)),
                 );
-                f64::from(from_linear(((1.0 - wi) * wo * a + wi * b) as f32))
+                f64::from(from_linear((wo * a + wi * b) as f32))
             }
             _ => unreachable!("{kind}"),
         };
         (v.clamp(0.0, 1.0) * 255.0).round() as u8
     });
     [r, g, b, 255]
+}
+
+/// `(1 − w)·a + w·b` per premultiplied 8-bit texel: encoded for `crossfade`; for `dissolve`
+/// the straight colours in linear light, premultiplied by the mixed alpha.
+pub fn mix(kind: &str, a: &[u8], b: &[u8], w: f64) -> Vec<u8> {
+    let mut out = Vec::with_capacity(a.len());
+    for (pa, pb) in a.chunks(4).zip(b.chunks(4)) {
+        let f = |v: u8| f64::from(v) / 255.0;
+        let alpha = (1.0 - w) * f(pa[3]) + w * f(pb[3]);
+        for k in 0..3 {
+            let v = match kind {
+                "crossfade" => (1.0 - w) * f(pa[k]) + w * f(pb[k]),
+                "dissolve" => {
+                    let straight = |p: &[u8]| {
+                        let a = f(p[3]);
+                        if a > 0.0 { f(p[k]) / a } else { 0.0 }
+                    };
+                    let lin = |c: f64| f64::from(to_linear(c as f32));
+                    let m = (1.0 - w) * lin(straight(pa)) + w * lin(straight(pb));
+                    f64::from(from_linear(m as f32)) * alpha
+                }
+                _ => unreachable!("{kind}"),
+            };
+            out.push((v.clamp(0.0, 1.0) * 255.0).round() as u8);
+        }
+        out.push((alpha.clamp(0.0, 1.0) * 255.0).round() as u8);
+    }
+    out
+}
+
+/// A transition case: the plan, and the two plans whose frames it mixes, `A′` (without the
+/// incoming side) and `B′` (without the outgoing side), each with no transition.
+pub struct Pro {
+    pub name: String,
+    pub kind: &'static str,
+    pub curve: &'static str,
+    pub p: f64,
+    pub plan: FramePlan,
+    pub a: FramePlan,
+    pub b: FramePlan,
+}
+
+impl Pro {
+    /// The incoming weight `s(p)`.
+    pub fn w(&self) -> f64 {
+        weights(self.curve, self.p).1
+    }
+}
+
+/// `layers` without the side `drop`, and with no transition left.
+pub fn side(layers: &[Layer], drop: Role) -> FramePlan {
+    let kept = layers
+        .iter()
+        .filter(|l| l.transition.as_ref().is_none_or(|t| t.role != drop))
+        .map(|l| Layer {
+            transition: None,
+            ..l.clone()
+        })
+        .collect();
+    plan(SIZE.width, SIZE.height, kept)
+}
+
+/// A stack: its name and its layers bottom first, each an asset and its side (`None`: not in
+/// the transition).
+type Stack = (&'static str, Vec<(&'static str, Option<&'static str>)>);
+
+/// The stacks the pro rule is checked on.
+fn stacks() -> Vec<Stack> {
+    vec![
+        ("opaque", vec![("a", Some("out")), ("b", Some("in"))]),
+        (
+            "transparent-out",
+            vec![("below", None), ("ah", Some("out")), ("b", Some("in"))],
+        ),
+        (
+            "transparent-in",
+            vec![("below", None), ("a", Some("out")), ("bh", Some("in"))],
+        ),
+        (
+            "both-transparent-small",
+            vec![("below", None), ("as", Some("out")), ("bh", Some("in"))],
+        ),
+        (
+            "between",
+            vec![
+                ("below", None),
+                ("ah", Some("out")),
+                ("m", None),
+                ("bh", Some("in")),
+            ],
+        ),
+        (
+            "in-below-out",
+            vec![("below", None), ("bh", Some("in")), ("ah", Some("out"))],
+        ),
+        ("fade-in", vec![("below", None), ("bh", Some("in"))]),
+        ("fade-out", vec![("below", None), ("ah", Some("out"))]),
+    ]
+}
+
+/// Every stack under both kinds and both curves at each progress of `ps`.
+pub fn pro_cases(ps: &[f64]) -> Vec<Pro> {
+    let mut out = Vec::new();
+    for (name, stack) in stacks() {
+        for kind in KINDS {
+            for curve in CURVES {
+                for &p in ps {
+                    let layers: Vec<Layer> = stack
+                        .iter()
+                        .enumerate()
+                        .map(|(i, (asset, role))| {
+                            let t = role.map(|r| transition(kind, curve, p, r));
+                            clip(&format!("c{i}"), asset, t)
+                        })
+                        .collect();
+                    out.push(Pro {
+                        name: format!("{name} {kind} {curve} at {p}"),
+                        kind,
+                        curve,
+                        p,
+                        a: side(&layers, Role::In),
+                        b: side(&layers, Role::Out),
+                        plan: plan(SIZE.width, SIZE.height, layers),
+                    });
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Whether every pixel of `rgba8` is within `tol` of `want` on each channel; the first pixel
@@ -112,4 +275,13 @@ pub fn every_pixel(rgba8: &[u8], want: [u8; 4], tol: u8) -> Result<(), [u8; 4]> 
         }
     }
     Ok(())
+}
+
+/// The first texel where `got` and `want` differ by more than `tol`: (index, got, want).
+pub fn first_off(got: &[u8], want: &[u8], tol: u8) -> Option<(usize, Vec<u8>, Vec<u8>)> {
+    got.chunks(4)
+        .zip(want.chunks(4))
+        .enumerate()
+        .find(|(_, (g, w))| (0..4).any(|k| g[k].abs_diff(w[k]) > tol))
+        .map(|(i, (g, w))| (i, g.to_vec(), w.to_vec()))
 }
