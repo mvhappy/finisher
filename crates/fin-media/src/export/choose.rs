@@ -1,0 +1,381 @@
+//! The export encoder choice (6E plan Decision 5; spec §6.2, §9.2; owner decisions 1 and 9).
+//!
+//! [`encoders`] answers, for a template on this machine, the template's own codecs and the
+//! encoders that may produce them, in the order they are tried: the encoders the capability
+//! answer lists that the policy (`encoder_allowed`, `audio_encoder_allowed`) accepts for an
+//! export. Preflight asks it, and the worker opens through `open_encoder` with the same purpose,
+//! so a mismatch fails typed there too. **It never switches template or codec**: a template
+//! that cannot be produced is `EXPORT_TEMPLATE_UNSUPPORTED {reason: encoder, missing}`, each
+//! missing codec with its reason (`noEncoder`, `gpuForDistributed`, `hevcBuiltIn`) and the
+//! guidance codes that apply; for H.264 and HEVC the fix names the codec plugin and offers
+//! `av1-web` (`details.offer`).
+//!
+//! The capability answer comes in three shapes ([`CapsView`]):
+//! - `V2`: the encoder rows (`encoders`) and the audio rows; a missing audio row (before 6C
+//!   Task 17) falls back to the static tables;
+//! - `V1` (until 6B-1 Task 8): a row's `encode` support, the candidates being the row's
+//!   backends whose `BACKENDS` entry encodes the codec (v1 lists decoders first); the v1 answer
+//!   has no audio rows, so audio comes from the static tables. The worker built that answer from
+//!   the backends in its binary, so a macOS build before 6B-1 Task 5 answers H.264
+//!   `encode: none` although `BACKENDS` lists VideoToolbox;
+//! - `Static` (no answer): the backends with code in every build for the OS: SVT-AV1; libopus,
+//!   and vo-aacenc on Linux.
+//!
+//! The H.264 level depends on the output size and rate, so [`ExportEncoders`]' `level` is
+//! left to the caller, which knows them (`fit::h264_level`).
+
+use fin_core::CoreError;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::fit::H264Level;
+use super::template::FormatTemplate;
+pub use crate::backend::Os;
+use crate::backend::{BACKENDS, EncodePurpose, PolicyReason, VendorClass, encoder_allowed};
+use crate::backend_audio::audio_encoder_allowed;
+use crate::jobs::{
+    Batch, CapLevel, CapSupport, Direction, GuidanceCode, LegacyMediaCapabilities,
+    MediaCapabilities, Profile,
+};
+use crate::{AudioCodec, VideoCodec};
+
+/// The capability answer the choice reads.
+#[derive(Debug, Clone, Copy)]
+pub enum CapsView<'a> {
+    V2(&'a MediaCapabilities),
+    /// v1 rows ∩ `BACKENDS` classes (until 6B-1 Task 8 removes the `Legacy*` types).
+    V1(&'a LegacyMediaCapabilities),
+    /// No answer: the backends with code in every build.
+    Static,
+}
+
+/// One encoder that may be tried, by its `fin_media::backend` name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Candidate {
+    pub backend: String,
+    pub class: VendorClass,
+    /// Runs on hardware: the job takes the `hwenc` pool (Decision 1).
+    pub hw: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoEncoders {
+    pub codec: VideoCodec,
+    pub profile: Profile,
+    /// H.264 only, set by the caller from the output size, rate and bitrate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<H264Level>,
+    /// In the order tried; `ENCODER_HUNG` moves to the next (Decision 5).
+    pub candidates: Vec<Candidate>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioEncoders {
+    pub codec: AudioCodec,
+    pub candidates: Vec<Candidate>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportEncoders {
+    pub video: VideoEncoders,
+    pub audio: AudioEncoders,
+}
+
+/// The audio encoders with code in every build of an OS (`CapsView::Static`), whatever the
+/// target this crate is built for (`AUDIO_BACKENDS` is the current target's; a unit test holds
+/// the two together): libopus everywhere, vo-aacenc on Linux only (6C Decision 9).
+const STATIC_AUDIO: &[(&str, AudioCodec, &[Os])] = &[
+    ("libopus", AudioCodec::Opus, &Os::ALL),
+    ("vo-aacenc", AudioCodec::Aac, &[Os::Linux]),
+];
+
+/// [`encoders_for`] an export.
+pub fn encoders(t: &FormatTemplate, caps: &CapsView, os: Os) -> Result<ExportEncoders, CoreError> {
+    encoders_for(t, caps, os, EncodePurpose::Export)
+}
+
+/// The encoders for `t` under `purpose` (`Export` or `QaRender`: a QA render follows export so
+/// the QA gate checks the encoder that ships, spec §6.2).
+pub fn encoders_for(
+    t: &FormatTemplate,
+    caps: &CapsView,
+    os: Os,
+    purpose: EncodePurpose,
+) -> Result<ExportEncoders, CoreError> {
+    let video = video(t, caps, os, purpose);
+    let audio = audio(t.audio.codec, caps, os, purpose);
+    match (video, audio) {
+        (Ok(video), Ok(audio)) => Ok(ExportEncoders { video, audio }),
+        (v, a) => Err(refusal(
+            t,
+            [v.err(), a.err()].into_iter().flatten().collect(),
+        )),
+    }
+}
+
+/// One codec no allowed encoder produces here.
+struct Missing {
+    item: Value,
+    fixes: Vec<String>,
+    offer: bool,
+}
+
+impl Missing {
+    fn new(
+        codec: Value,
+        profile: Option<Profile>,
+        reason: &str,
+        guidance: Vec<(GuidanceCode, Option<Batch>, String)>,
+    ) -> Missing {
+        let mut item = json!({ "codec": codec, "direction": "encode", "reason": reason });
+        if let Some(p) = profile {
+            item["profile"] = json!(p);
+        }
+        item["guidance"] = json!(guidance.iter().map(|g| g.0).collect::<Vec<_>>());
+        if let Some(b) = guidance.iter().find_map(|g| g.1) {
+            item["batch"] = json!(b);
+        }
+        let offer = guidance.iter().any(|g| g.0 == GuidanceCode::CodecPlugin);
+        Missing {
+            item,
+            fixes: guidance.into_iter().map(|g| g.2).collect(),
+            offer,
+        }
+    }
+}
+
+fn refusal(t: &FormatTemplate, missing: Vec<Missing>) -> CoreError {
+    let codecs: Vec<String> = missing
+        .iter()
+        .map(|m| m.item["codec"].as_str().unwrap_or("?").to_string())
+        .collect();
+    let offer = missing.iter().any(|m| m.offer);
+    let mut fixes: Vec<String> = Vec::new();
+    for f in missing.iter().flat_map(|m| m.fixes.iter()) {
+        if !fixes.contains(f) {
+            fixes.push(f.clone());
+        }
+    }
+    if offer {
+        fixes.push("or export with `av1-web` (AV1 + Opus, produced on every machine)".into());
+    }
+    let mut details = json!({
+        "reason": "encoder",
+        "template": t.name,
+        "missing": missing.iter().map(|m| m.item.clone()).collect::<Vec<_>>(),
+    });
+    if offer {
+        details["offer"] = json!("av1-web");
+    }
+    CoreError::new(
+        "EXPORT_TEMPLATE_UNSUPPORTED",
+        format!(
+            "{} cannot be exported on this machine: no allowed encoder for {}",
+            t.name,
+            codecs.join(" and ")
+        ),
+    )
+    .with_details(details)
+    .with_fix(fixes.join("; "))
+}
+
+fn reason_name(r: PolicyReason) -> &'static str {
+    match r {
+        PolicyReason::GpuForDistributed => "gpuForDistributed",
+        PolicyReason::HevcBuiltIn => "hevcBuiltIn",
+    }
+}
+
+const PLUGIN_FIX: &str = "install the codec plugin";
+
+fn video(
+    t: &FormatTemplate,
+    caps: &CapsView,
+    os: Os,
+    purpose: EncodePurpose,
+) -> Result<VideoEncoders, Missing> {
+    let codec = t.video.codec;
+    // (backend, class, hw), as listed; the policy filters below.
+    let (listed, mut guidance): (Vec<(String, VendorClass, bool)>, Vec<_>) = match caps {
+        CapsView::V2(c) => (
+            c.encoders
+                .iter()
+                .filter(|e| e.codec == codec)
+                .map(|e| (e.backend.clone(), e.class, e.hw))
+                .collect(),
+            c.rows(codec)
+                .flat_map(|r| r.guidance.iter())
+                .map(|g| (g.code, g.batch, g.fix.clone()))
+                .collect(),
+        ),
+        CapsView::V1(c) => {
+            let row = c.codecs.video.iter().find(|r| r.codec == codec);
+            let listed = row
+                .filter(|r| r.encode != CapSupport::None)
+                .map(|r| {
+                    r.backends
+                        .iter()
+                        .filter_map(|name| crate::backend::backend(name))
+                        .filter(|b| b.encode.contains(&codec))
+                        .map(|b| {
+                            let hw = b.class != VendorClass::Software
+                                && r.encode == CapSupport::Hardware;
+                            (b.name.to_string(), b.class, hw)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            (listed, vec![])
+        }
+        CapsView::Static => (
+            BACKENDS
+                .iter()
+                .filter(|b| b.encode.contains(&codec) && b.has_code_on(os))
+                .map(|b| (b.name.to_string(), b.class, false))
+                .collect(),
+            vec![],
+        ),
+    };
+    let mut refused = None;
+    let candidates: Vec<Candidate> = listed
+        .into_iter()
+        .filter(
+            |(_, class, _)| match encoder_allowed(*class, codec, purpose) {
+                Ok(()) => true,
+                Err(r) => {
+                    refused.get_or_insert(r.reason);
+                    false
+                }
+            },
+        )
+        .map(|(backend, class, hw)| Candidate { backend, class, hw })
+        .collect();
+    if !candidates.is_empty() {
+        return Ok(VideoEncoders {
+            codec,
+            profile: t.video.profile,
+            level: None,
+            candidates,
+        });
+    }
+    let reason = match (refused, codec) {
+        (Some(r), _) => reason_name(r),
+        (None, VideoCodec::Hevc) => "hevcBuiltIn",
+        (None, _) => "noEncoder",
+    };
+    if matches!(codec, VideoCodec::H264 | VideoCodec::Hevc)
+        && !guidance.iter().any(|g| g.0 == GuidanceCode::CodecPlugin)
+    {
+        let name = if codec == VideoCodec::H264 {
+            "H.264"
+        } else {
+            "HEVC"
+        };
+        guidance.push((
+            GuidanceCode::CodecPlugin,
+            None,
+            format!("{PLUGIN_FIX} for {name} encoding"),
+        ));
+    }
+    Err(Missing::new(
+        json!(codec),
+        Some(t.video.profile),
+        reason,
+        guidance,
+    ))
+}
+
+fn audio(
+    codec: AudioCodec,
+    caps: &CapsView,
+    os: Os,
+    purpose: EncodePurpose,
+) -> Result<AudioEncoders, Missing> {
+    let row = match caps {
+        CapsView::V2(c) => c.audio.iter().find(|r| r.codec == codec),
+        _ => None,
+    };
+    let (listed, guidance): (Vec<(String, VendorClass, bool)>, Vec<_>) = match row {
+        Some(r) => (
+            r.backends
+                .iter()
+                .filter(|b| b.direction == Direction::Encode && r.encode != CapLevel::None)
+                .map(|b| (b.name.clone(), b.class, b.hw))
+                .collect(),
+            r.guidance
+                .iter()
+                .map(|g| (g.code, g.batch, g.fix.clone()))
+                .collect(),
+        ),
+        None => {
+            let listed: Vec<_> = STATIC_AUDIO
+                .iter()
+                .filter(|(_, c, oses)| *c == codec && oses.contains(&os))
+                .map(|(name, _, _)| (name.to_string(), VendorClass::Software, false))
+                .collect();
+            let later = codec == AudioCodec::Aac && os != Os::Linux;
+            let guidance = if later {
+                vec![(
+                    GuidanceCode::LaterBatch,
+                    Some(Batch::B6c),
+                    "AAC-LC encoding on macOS and Windows arrives with sub-project 6C (the OS encoders)".to_string(),
+                )]
+            } else {
+                vec![]
+            };
+            (listed, guidance)
+        }
+    };
+    let mut refused = None;
+    let candidates: Vec<Candidate> = listed
+        .into_iter()
+        .filter(
+            |(_, class, _)| match audio_encoder_allowed(*class, codec, purpose) {
+                Ok(()) => true,
+                Err(r) => {
+                    refused.get_or_insert(r.reason);
+                    false
+                }
+            },
+        )
+        .map(|(backend, class, hw)| Candidate { backend, class, hw })
+        .collect();
+    if !candidates.is_empty() {
+        return Ok(AudioEncoders { codec, candidates });
+    }
+    let reason = refused.map_or("noEncoder", reason_name);
+    Err(Missing::new(json!(codec), None, reason, guidance))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The static audio table agrees with this target's `AUDIO_BACKENDS`.
+    #[test]
+    fn static_audio_matches_this_target() {
+        let os = Os::current();
+        for b in crate::backend_audio::AUDIO_BACKENDS {
+            for codec in b.encode {
+                assert!(
+                    STATIC_AUDIO
+                        .iter()
+                        .any(|(n, c, oses)| *n == b.name && c == codec && oses.contains(&os)),
+                    "{} encodes {codec:?} on {os:?} but the static table does not say so",
+                    b.name
+                );
+            }
+        }
+        for (name, codec, oses) in STATIC_AUDIO {
+            if oses.contains(&os) {
+                let b = crate::backend_audio::audio_backend(name).expect("built for this target");
+                assert!(b.encode.contains(codec), "{name}");
+                assert_eq!(b.class, VendorClass::Software, "{name}");
+            }
+        }
+    }
+}
