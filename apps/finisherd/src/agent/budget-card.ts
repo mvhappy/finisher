@@ -176,7 +176,13 @@ export function approvalRefusal(card: Approval, b: Budget, add: Amounts, now: nu
  * rolls the raise and the answer back (owner answer 2026-11-15).
  */
 export function raiseWithRoom(card: Approval, b: Budget, add: Amounts, now: number): void {
+  const noticed = b.noticedKinds();
   b.raiseAll({ tokens: add.tokens, money: add.moneyMicros, wallMs: add.wallMs });
   const refused = approvalRefusal(card, b, add, now);
-  if (refused !== null) throw refused;
+  if (refused !== null) {
+    // The ledger rolls back with the transaction; the in-memory notices go back by hand, so a
+    // refused raise does not let an 80 % notice fire twice.
+    b.restoreNoticed(noticed);
+    throw refused;
+  }
 }

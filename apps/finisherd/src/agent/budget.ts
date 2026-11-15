@@ -225,6 +225,16 @@ export class Budget {
     for (const kind of BUDGET_KINDS) if ((add[kind] ?? 0) > 0) this.noticed.delete(kind);
   }
 
+  /** The kinds whose 80 % notice was given: kept by a raise that is then rolled back. */
+  noticedKinds(): ReadonlySet<LimitKind> {
+    return new Set(this.noticed);
+  }
+
+  /** Puts back the notices a rolled-back raise cleared (`raiseWithRoom`'s refusal). */
+  restoreNoticed(kinds: ReadonlySet<LimitKind>): void {
+    for (const k of kinds) this.noticed.add(k);
+  }
+
   /**
    * The first budget used up, counting what is held (`reserved`: calls in flight, live
    * children's carve-outs): a session kind, or the server's money for today. Null while every
