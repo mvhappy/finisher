@@ -72,6 +72,8 @@ pub trait EncoderBackend: Send + Sync {
 pub struct ProbeResult {
     decoders: Vec<Arc<dyn DecoderBackend>>,
     encoders: Vec<Arc<dyn EncoderBackend>>,
+    /// The decoder class tried first ([`ProbeResult::preferring`]).
+    prefer: Option<VendorClass>,
 }
 
 impl std::fmt::Debug for ProbeResult {
@@ -105,7 +107,26 @@ impl ProbeResult {
         decoders: Vec<Arc<dyn DecoderBackend>>,
         encoders: Vec<Arc<dyn EncoderBackend>>,
     ) -> ProbeResult {
-        ProbeResult { decoders, encoders }
+        ProbeResult {
+            decoders,
+            encoders,
+            prefer: None,
+        }
+    }
+
+    /// These backends with decoders of `class` tried before every other (then as
+    /// [`Self::decoder_candidates`] orders them). A job whose cache key the host planned with a
+    /// decoder class (`media.proxy`, `media.thumbs`) opens from this, so it decodes with the
+    /// class the host planned from the capability report: a platform decoder the probe dropped
+    /// (its fixture failed or timed out) is not the report's first, so the host planned another
+    /// class, and the worker opens that one rather than the dropped decoder (plan 6B-1 Task 8
+    /// review S1). A class nothing here decodes the stream with leaves the usual order (and the
+    /// key check refuses the job: `PLAN_MISMATCH`).
+    pub fn preferring(&self, class: VendorClass) -> ProbeResult {
+        ProbeResult {
+            prefer: Some(class),
+            ..self.clone()
+        }
     }
 
     /// 6A's backends: dav1d (AV1 decode) and SVT-AV1 (AV1 encode), in software.
@@ -133,9 +154,9 @@ impl ProbeResult {
     }
 
     /// The decoders that decode `s` (on `adapter`, when one is named and the decoder is bound
-    /// to a GPU), in the order they are tried: hardware first (the compositor's adapter's
-    /// hardware MFT before Microsoft's software decoder, arch §27.3), then by class (OS, GPU,
-    /// software, plugin), then as probed.
+    /// to a GPU), in the order they are tried: the [`Self::preferring`] class first, when there
+    /// is one; then hardware first (the compositor's adapter's hardware MFT before Microsoft's
+    /// software decoder, arch §27.3), then by class (OS, GPU, software, plugin), then as probed.
     pub fn decoder_candidates(
         &self,
         s: &StreamDesc,
@@ -145,7 +166,8 @@ impl ProbeResult {
             .filter(|d| d.decodes(s) && on(d.adapter(), adapter))
             .cloned()
             .collect();
-        v.sort_by_key(|d| (!d.hw(), rank(d.entry().class)));
+        let other = |d: &Arc<dyn DecoderBackend>| self.prefer.is_some_and(|c| c != d.entry().class);
+        v.sort_by_key(|d| (other(d), !d.hw(), rank(d.entry().class)));
         v
     }
 

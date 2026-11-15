@@ -4,13 +4,20 @@
 //! `FIN_REQUIRE_PLATFORM_CODECS=1` fails them instead.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use fin_codecs::probe::{self, AUDIO_ROWS, GAPS, Gap, MAX_SESSIONS, ROWS, guidance};
-use fin_codecs::testing::fake::{EncodeBehaviour, FakeEncoderBackend};
-use fin_codecs::{DecoderBackend, EncoderBackend, ProbeResult};
-use fin_media::AudioCodec;
+use fin_codecs::probe::{
+    self, AUDIO_ROWS, DECODE_DEADLINE, GAPS, Gap, MAX_SESSIONS, ROWS, guidance,
+};
+use fin_codecs::testing::fake::{
+    DecodeBehaviour, EncodeBehaviour, FakeDecoderBackend, FakeEncoderBackend,
+};
+use fin_codecs::{DecoderBackend, EncoderBackend, ProbeResult, StreamDesc};
 use fin_media::VideoCodec::{self, Av1, H264, Hevc, ProRes, Vp9};
+use fin_media::backend::VendorClass;
+use fin_media::jobs::Profile;
 use fin_media::jobs::{Batch, CapLevel, CodecCaps, Direction, ExclusionReason, GuidanceCode};
+use fin_media::{AudioCodec, Chroma};
 
 fn rows(r: &probe::Report, codec: VideoCodec) -> Vec<&CodecCaps> {
     r.codecs.iter().filter(|c| c.codec == codec).collect()
@@ -199,6 +206,19 @@ fn failed_encoder_left_out() {
         codes(h264).contains(&(GuidanceCode::GpuDriver, None)),
         "{h264:?}"
     );
+    // A hang may be the machine's load: the report is provisional (not kept for good).
+    assert!(r.provisional);
+    let gpu_driver: Vec<_> = (h264.guidance.iter())
+        .filter(|g| g.code == GuidanceCode::GpuDriver)
+        .map(|g| g.fix.as_str())
+        .collect();
+    assert_eq!(
+        gpu_driver,
+        [
+            guidance::row(Gap::EncoderFailedClip).fix,
+            guidance::row(Gap::EncoderHungClip).fix
+        ]
+    );
     // The fake's clip has one keyframe: no intra-only claim, no speed.
     let e = &r.encoders[0];
     assert_eq!((e.hw, e.intra_only, e.intra_fps), (true, false, None));
@@ -211,6 +231,14 @@ fn failed_encoder_left_out() {
     let r = probe_of(vec![fails]);
     assert!(r.encoders.is_empty());
     assert_eq!(rows(&r, H264)[0].encode, CapLevel::None);
+    // A clip that failed is the backend's, not the load's: final.
+    assert!(!r.provisional);
+    let h264 = rows(&r, H264)[0];
+    assert!(!codes(h264).is_empty());
+    assert!(
+        (h264.guidance.iter()).all(|g| g.fix != guidance::row(Gap::EncoderHungClip).fix),
+        "{h264:?}"
+    );
 }
 
 #[test]
@@ -243,9 +271,13 @@ fn session_limit_counted() {
 #[test]
 fn intra_only_measured_even_with_one_session() {
     // An encoder that honours intra-only (every packet a keyframe) is timed at it, also when it
-    // takes one session at a time: the clip's session is closed before the intra-only one opens.
+    // takes one session at a time: the clip's session is closed before the intra-only one opens,
+    // and closing waits until the encoder is gone (its session slot takes 300 ms to free here:
+    // a close that did not wait would find the slot still taken and measure nothing).
     for (limit, sessions) in [(None, MAX_SESSIONS), (Some(1), 1)] {
-        let mut fake = FakeEncoderBackend::new("mf-hw", true, &[H264]).honouring_intra();
+        let mut fake = (FakeEncoderBackend::new("mf-hw", true, &[H264]))
+            .honouring_intra()
+            .slow_release(Duration::from_millis(300));
         if let Some(n) = limit {
             fake = fake.session_limit(n);
         }
@@ -256,6 +288,124 @@ fn intra_only_measured_even_with_one_session() {
         assert!(e.intra_fps.is_some_and(|f| f > 0), "{limit:?}: {e:?}");
         assert_eq!(e.session_limit, Some(sessions), "{limit:?}");
     }
+}
+
+#[test]
+fn failed_intra_clip_keeps_the_session_limit() {
+    // The intra-only clip fails (frame 2 errs) or hangs (frame 2 blocks) after the clip passed.
+    // A failed session is closed before the sessions are counted (its slot takes 300 ms to
+    // free), and a hung one still holds its slot: either way the limit is the backend's.
+    for (intra, limit) in [
+        (EncodeBehaviour::FailAfter(2), 2),
+        (EncodeBehaviour::HangAfter(2), 3),
+    ] {
+        let fake = (FakeEncoderBackend::new("mf-hw", true, &[H264]))
+            .honouring_intra()
+            .intra_behaving(intra)
+            .session_limit(limit)
+            .slow_release(Duration::from_millis(300));
+        let r = probe_of(vec![fake.arc()]);
+        assert!(r.excluded.is_empty(), "{intra:?}: {:?}", r.excluded);
+        let e = &r.encoders[0];
+        assert_eq!((e.intra_only, e.intra_fps), (false, None), "{intra:?}");
+        assert_eq!(e.session_limit, Some(limit), "{intra:?}");
+    }
+}
+
+/// A fake AV1 platform decoder (VideoToolbox's name and class) beside dav1d, and SVT-AV1 to
+/// make the AV1 fixture.
+fn av1_platform(behaviour: DecodeBehaviour) -> ProbeResult {
+    let vt = (FakeDecoderBackend::new("videotoolbox", true, &[Av1])).behaving(behaviour);
+    ProbeResult::new(
+        vec![vt.arc(), Arc::new(fin_codecs::av1::Dav1dBackend)],
+        vec![Arc::new(fin_codecs::av1::SvtBackend)],
+    )
+}
+
+fn av1_8bit() -> StreamDesc {
+    StreamDesc {
+        codec: Av1,
+        profile: Some(Profile::Main),
+        bit_depth: 8,
+        chroma: Chroma::Yuv420,
+    }
+}
+
+#[test]
+fn failed_platform_decoder_dropped() {
+    // A platform decoder that decodes its fixture is listed first, on hardware.
+    let backends = av1_platform(DecodeBehaviour::Correct);
+    let r = probe::probe(&backends);
+    for row in rows(&r, Av1) {
+        assert_eq!(
+            names(row, Direction::Decode),
+            ["videotoolbox", "dav1d"],
+            "{row:?}"
+        );
+    }
+    assert_eq!(rows(&r, Av1)[0].decode, CapLevel::Hw);
+    // One whose fixture fails is dropped from every AV1 row (10-bit, with no fixture, too).
+    for bad in [DecodeBehaviour::Corrupt, DecodeBehaviour::FailOpen] {
+        let backends = av1_platform(bad);
+        let r = probe::probe(&backends);
+        for row in rows(&r, Av1) {
+            assert_eq!(names(row, Direction::Decode), ["dav1d"], "{bad:?}: {row:?}");
+            assert_eq!(row.decode, CapLevel::Sw);
+        }
+        assert!(!r.provisional, "{bad:?}");
+        // The host plans the key with the class of the report's first decoder (software); a
+        // worker opening by that class tries dav1d first, never the dropped decoder (S1).
+        let class = rows(&r, Av1)[0].backends[0].class;
+        assert_eq!(class, VendorClass::Software);
+        let first = backends
+            .preferring(class)
+            .decoder_candidates(&av1_8bit(), None)[0]
+            .clone();
+        assert_eq!(first.entry().name, "dav1d", "{bad:?}");
+        // Without the plan the dropped one would come first (hardware, OS class).
+        let unplanned = backends.decoder_candidates(&av1_8bit(), None)[0].clone();
+        assert_eq!(unplanned.entry().name, "videotoolbox");
+    }
+}
+
+#[test]
+fn hung_platform_decoder_dropped_in_time() {
+    // A wedged platform decoder cannot hold up `media.capabilities`: its fixture's decode is
+    // abandoned at the deadline, the decoder dropped, and the report provisional.
+    let started = Instant::now();
+    let r = probe::probe(&av1_platform(DecodeBehaviour::Hang));
+    let took = started.elapsed();
+    assert!(took >= DECODE_DEADLINE, "{took:?}");
+    assert!(took < DECODE_DEADLINE * 4, "{took:?}");
+    for row in rows(&r, Av1) {
+        assert_eq!(names(row, Direction::Decode), ["dav1d"], "{row:?}");
+    }
+    assert!(r.provisional);
+    assert!(r.excluded.is_empty());
+}
+
+#[test]
+fn preferred_class_comes_first() {
+    let backends = av1_platform(DecodeBehaviour::Correct);
+    let order = |p: &ProbeResult| -> Vec<&'static str> {
+        (p.decoder_candidates(&av1_8bit(), None).iter())
+            .map(|d| d.entry().name)
+            .collect()
+    };
+    assert_eq!(order(&backends), ["videotoolbox", "dav1d"]);
+    assert_eq!(
+        order(&backends.preferring(VendorClass::Os)),
+        ["videotoolbox", "dav1d"]
+    );
+    assert_eq!(
+        order(&backends.preferring(VendorClass::Software)),
+        ["dav1d", "videotoolbox"]
+    );
+    // A class nothing here decodes with leaves the usual order (the key check refuses it).
+    assert_eq!(
+        order(&backends.preferring(VendorClass::Gpu)),
+        ["videotoolbox", "dav1d"]
+    );
 }
 
 /// The report of this machine, as the worker answers it (no GPU here).
@@ -287,7 +437,21 @@ fn skip(what: &str) {
 #[cfg(target_os = "macos")]
 #[test]
 fn report_matches_this_machine() {
-    let r = probe::capabilities();
+    // Strict: nothing may be left out. A timeout may be the machine's load (other builds), so a
+    // provisional report is probed again, as finisherd does (up to three probes here); a
+    // failure that is not a timeout fails at once.
+    let mut r = probe::capabilities();
+    for _ in 1..3 {
+        let hung_only = (r.excluded.iter()).all(|x| x.reason == ExclusionReason::Hung);
+        if !r.provisional || !hung_only {
+            break;
+        }
+        eprintln!(
+            "NOTICE: provisional report (a timeout; machine load?), probing again: {:?}",
+            r.excluded
+        );
+        r = probe::capabilities();
+    }
     let summary: Vec<String> = (r.codecs.iter())
         .map(|c| {
             let g: Vec<String> = codes(c)
@@ -328,6 +492,7 @@ fn report_matches_this_machine() {
         assert_eq!(names(rows(&r, Av1)[0], Direction::Decode), ["dav1d"]);
     }
     assert!(r.excluded.is_empty(), "{:?}", r.excluded);
+    assert!(!r.provisional, "a decoder's fixture timed out");
     let vt = (r.encoders.iter())
         .find(|e| e.backend == "videotoolbox" && e.codec == H264)
         .expect("VideoToolbox's H.264 encoder passed its test clip");

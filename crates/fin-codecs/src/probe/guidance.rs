@@ -25,8 +25,12 @@ pub enum Gap {
     LtscStoreCodecs,
     /// The GPU has a hardware decoder for the codec but none was found (Windows).
     GpuDriverDecode,
-    /// A hardware encoder failed the probe's test clip and is left out (every OS).
+    /// A hardware encoder failed the probe's test clip (did not open, erred, came out
+    /// malformed) and is left out (every OS).
     EncoderFailedClip,
+    /// A hardware encoder did not finish the probe's test clip in time and is left out until
+    /// the probe runs again (a busy machine can cause it; every OS).
+    EncoderHungClip,
     /// ProRes decode where the OS has none (off macOS).
     ProResPlugin,
     /// HEVC export: Finisher has no built-in HEVC encoder anywhere (owner decision 9).
@@ -48,6 +52,7 @@ pub const GAPS: &[Gap] = &[
     Gap::LtscStoreCodecs,
     Gap::GpuDriverDecode,
     Gap::EncoderFailedClip,
+    Gap::EncoderHungClip,
     Gap::ProResPlugin,
     Gap::HevcExportPlugin,
     Gap::H264ExportPluginLinux,
@@ -104,7 +109,15 @@ pub const fn row(gap: Gap) -> GuidanceRow {
             C::GpuDriver,
             None,
             "the hardware encoder failed the capability probe's test clip and is not used \
-             (proxies are made in AV1): update the OS or the GPU driver, then restart finisherd",
+             (this codec's proxies take another encoder or codec): update the OS or the GPU \
+             driver, then restart finisherd",
+        ),
+        Gap::EncoderHungClip => r(
+            C::GpuDriver,
+            None,
+            "the hardware encoder did not finish the capability probe's test clip in time and \
+             is not used for now (a busy machine can cause this; the server probes again \
+             shortly): if it stays out, update the OS or the GPU driver, then restart finisherd",
         ),
         Gap::ProResPlugin => r(
             C::CodecPlugin,

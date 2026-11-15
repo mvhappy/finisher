@@ -9,6 +9,7 @@
 
 use std::io::Cursor;
 use std::sync::Arc;
+use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 use fin_container::{CodecConfig, Demuxer, Limits, Mp4Options, Mp4Writer, VideoTrackConfig};
@@ -33,6 +34,9 @@ pub const CLIP_RATE: i64 = 30;
 pub const MAX_SESSIONS: u32 = 4;
 /// Keyframe spacing of the test clip (the `540` tier's 0.25 s at 30 fps, rounded up).
 const KEY_EVERY: u32 = 8;
+/// How long a decoder may take over its one-frame fixture: `ENCODER_HUNG`'s deadline at the
+/// clip's rate (Decision 20, `max(2 s, 120 frames)` at 30 fps), the encoders' own.
+pub const DECODE_DEADLINE: Duration = Duration::from_secs(4);
 
 /// The test clip: frame `i` is a luma ramp with a bright block moving across it, so every
 /// frame differs from the last (an encoder cannot skip it) and the clip is the same each run.
@@ -109,11 +113,15 @@ pub struct Encoded {
 pub struct Failure {
     pub reason: ExclusionReason,
     pub code: String,
+    /// The session hung after it opened: its abandoned thread still holds the encoder (and so
+    /// one of the backend's sessions, which [`count_sessions`] counts as taken).
+    pub wedged: bool,
 }
 
 impl Failure {
     fn of(e: &CoreError, opening: bool) -> Failure {
-        let reason = if e.code == "ENCODER_HUNG" {
+        let hung = e.code == "ENCODER_HUNG";
+        let reason = if hung {
             ExclusionReason::Hung
         } else if opening {
             ExclusionReason::OpenFailed
@@ -123,6 +131,7 @@ impl Failure {
         Failure {
             reason,
             code: e.code.clone(),
+            wedged: hung && !opening,
         }
     }
 
@@ -131,7 +140,20 @@ impl Failure {
         Failure {
             reason: ExclusionReason::Failed,
             code: "ENCODE_FAILED".into(),
+            wedged: false,
         }
+    }
+
+    /// This failure, once `session` is ended: closed, so the encoder is dropped and its session
+    /// counts free again before the next is opened (plan 6B-1 Task 8 review O2), unless it is
+    /// wedged (its thread is abandoned, never waited for).
+    fn ending(self, session: EncoderSession) -> Failure {
+        if self.wedged {
+            drop(session);
+        } else {
+            session.close();
+        }
+        self
     }
 }
 
@@ -157,15 +179,21 @@ pub fn encode(
     let size = frames.first().map_or(CLIP_SIZE, |f| f.size);
     let mut session = open(backend, codec, size, intra).map_err(|e| Failure::of(&e, true))?;
     let started = Instant::now();
-    let packets = drive(&mut session, frames).map_err(|e| Failure::of(&e, false))?;
+    let packets = match drive(&mut session, frames) {
+        Ok(p) => p,
+        Err(e) => return Err(Failure::of(&e, false).ending(session)),
+    };
     let took = started.elapsed();
     let mut seen: Vec<i64> = packets.iter().map(|p| p.pts).collect();
     seen.sort_unstable();
     let whole = seen.iter().copied().eq(0..frames.len() as i64);
     if !whole || !packets.first().is_some_and(|p| p.keyframe) {
-        return Err(Failure::malformed());
+        return Err(Failure::malformed().ending(session));
     }
-    let config = session.config().map_err(|e| Failure::of(&e, false))?;
+    let config = match session.config() {
+        Ok(c) => c,
+        Err(e) => return Err(Failure::of(&e, false).ending(session)),
+    };
     Ok(Encoded {
         session,
         packets,
@@ -204,20 +232,22 @@ fn drive(s: &mut EncoderSession, frames: &[RawFrame]) -> Result<Vec<EncodedPacke
     }
 }
 
-/// Opens sessions of `backend` beside the `held` ones until one fails or [`MAX_SESSIONS`] are
-/// open: the session limit.
+/// Opens sessions of `backend` beside the `held` ones and the `wedged` ones (a hung clip's,
+/// still holding its encoder) until one fails or [`MAX_SESSIONS`] are taken: the session limit.
 pub fn count_sessions(
     backend: &Arc<dyn EncoderBackend>,
     codec: VideoCodec,
     mut held: Vec<EncoderSession>,
+    wedged: u32,
 ) -> u32 {
-    while (held.len() as u32) < MAX_SESSIONS {
+    let taken = |held: &Vec<EncoderSession>| held.len() as u32 + wedged;
+    while taken(&held) < MAX_SESSIONS {
         match open(backend, codec, CLIP_SIZE, false) {
             Ok(s) => held.push(s),
             Err(_) => break,
         }
     }
-    held.len() as u32
+    taken(&held).min(MAX_SESSIONS)
 }
 
 /// `packets` (in decode order, one per frame, no reordering) in an MP4 in memory; `None` when
@@ -247,9 +277,40 @@ pub fn mux(config: &CodecConfig, size: Size, packets: &[EncodedPacket]) -> Optio
     }
 }
 
-/// Decodes the fixture `mp4` with `decoder` alone: `Ok(hw)` (whether its first frame was
-/// decoded on hardware) when a frame came out, else the error.
-pub fn decode(decoder: &Arc<dyn DecoderBackend>, mp4: &[u8]) -> Result<bool, CoreError> {
+/// How a decoder took its fixture.
+#[derive(Debug)]
+pub enum Decoded {
+    /// A frame came out: whether the first was decoded on hardware.
+    Frame(bool),
+    /// It did not open, erred, or gave no frame.
+    Failed,
+    /// Nothing within [`DECODE_DEADLINE`]: the decoding thread is abandoned (as a hung
+    /// encoder's is, `hung.rs`), so a wedged decoder cannot hold up `media.capabilities`.
+    Hung,
+}
+
+/// Decodes the fixture `mp4` with `decoder` alone, on a thread of its own, within
+/// [`DECODE_DEADLINE`].
+pub fn decode(decoder: &Arc<dyn DecoderBackend>, mp4: &[u8]) -> Decoded {
+    let (tx, rx) = channel();
+    let (d, bytes) = (decoder.clone(), mp4.to_vec());
+    let spawned = std::thread::Builder::new()
+        .name("fin-probe-decode".into())
+        .spawn(move || {
+            let _ = tx.send(decode_here(&d, &bytes));
+        });
+    if spawned.is_err() {
+        return Decoded::Failed;
+    }
+    match rx.recv_timeout(DECODE_DEADLINE) {
+        Ok(Ok(hw)) => Decoded::Frame(hw),
+        Ok(Err(_)) | Err(RecvTimeoutError::Disconnected) => Decoded::Failed,
+        Err(RecvTimeoutError::Timeout) => Decoded::Hung,
+    }
+}
+
+/// [`decode`] on the calling thread: `Ok(hw)` when a frame came out, else the error.
+fn decode_here(decoder: &Arc<dyn DecoderBackend>, mp4: &[u8]) -> Result<bool, CoreError> {
     let mut d = Demuxer::open(Cursor::new(mp4), &Limits::default())?;
     let track = d
         .video()

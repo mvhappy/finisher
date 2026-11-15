@@ -13,16 +13,24 @@
 //!   codec's rows). A passing one encodes the clip again intra-only, timed (`intraFps`,
 //!   Decision 8; alone, after the clip's session closes, when it takes one session at a
 //!   time), and its concurrent sessions are counted up to [`MAX_SESSIONS`]
-//!   (`sessionLimit`, which sizes `hwenc`). Software encoders (SVT-AV1, ours) are listed as
-//!   they are: no clip, no speed, no limit.
+//!   (`sessionLimit`, which sizes `hwenc`; a failed intra-only session is closed first, a hung
+//!   one counts as taken). Software encoders (SVT-AV1, ours) are listed as they are: no
+//!   clip, no speed, no limit.
 //! - **Decoders:** a platform decoder (any class but `software`) of an 8-bit 4:2:0 row decodes
 //!   a one-frame fixture made in memory (the first frame of a hardware encoder's clip for
-//!   H.264; one SVT-AV1 frame for AV1); one that fails is dropped from every row of the codec.
+//!   H.264; one SVT-AV1 frame for AV1) within [`clip::DECODE_DEADLINE`]; one that fails or
+//!   times out is dropped from every row of the codec. A worker that keys a job on a decoder
+//!   class opens that class first (`ProbeResult::preferring`), so it never opens a dropped
+//!   decoder for a key the host planned without it.
 //!   Rows without a fixture (HEVC, whose only encoder is for test fixtures; 10-bit; VP9;
 //!   ProRes) ask the OS (`VTIsHardwareDecodeSupported`). Software decoders (dav1d) are ours
 //!   and listed as they are.
 //! - **Guidance:** one closed table (`guidance.rs`); the OS-neutral gaps here (HEVC export,
 //!   ProRes off macOS, an encoder left out), the OS's own in its module.
+//! - **Provisional reports** ([`Report::provisional`]): a timeout (an encoder's clip hung, a
+//!   decoder's fixture timed out) may be the machine's load rather than the backend, so such a
+//!   report is not kept: the worker probes again at the next `media.capabilities`, and
+//!   `finisherd` asks again a bounded number of times (`apps/finisherd/src/media/caps.ts`).
 //!
 //! Per OS: `apple.rs` (macOS), `linux.rs` (Linux: 6A's software pair; VA-API is 6B-2), and
 //! `owed.rs` on every other target (Windows): **the Media Foundation probe (`mf.rs`) is owed
@@ -56,7 +64,7 @@ use fin_media::jobs::{
 };
 use fin_media::{AudioCodec, Chroma, Size, VideoCodec};
 
-pub use clip::{CLIP_FRAMES, CLIP_RATE, CLIP_SIZE, MAX_SESSIONS};
+pub use clip::{CLIP_FRAMES, CLIP_RATE, CLIP_SIZE, DECODE_DEADLINE, MAX_SESSIONS};
 pub use guidance::{GAPS, Gap, GuidanceRow};
 
 use crate::config::StreamDesc;
@@ -97,6 +105,9 @@ pub struct Report {
     pub audio: Vec<AudioCodecCaps>,
     pub encoders: Vec<EncoderCaps>,
     pub excluded: Vec<ExcludedEncoder>,
+    /// Something was left out for a timeout (an `excluded` encoder `hung`, a decoder whose
+    /// fixture passed [`DECODE_DEADLINE`]): possibly the machine's load, so not kept for good.
+    pub provisional: bool,
     /// How long the probe took.
     pub took: Duration,
 }
@@ -154,7 +165,7 @@ pub fn probe(backends: &ProbeResult) -> Report {
     {
         fixtures.push((VideoCodec::Av1, f));
     }
-    let mut dropped: Vec<(&'static str, VideoCodec)> = Vec::new();
+    let mut dropped = Dropped::default();
     let codecs = ROWS
         .iter()
         .map(|r| {
@@ -167,11 +178,13 @@ pub fn probe(backends: &ProbeResult) -> Report {
             row(&found, &mut dropped, *r)
         })
         .collect();
+    let hung = excluded.iter().any(|x| x.reason == ExclusionReason::Hung);
     Report {
         codecs,
         audio: AUDIO_ROWS.iter().map(|c| audio_row(*c)).collect(),
         encoders,
         excluded,
+        provisional: hung || dropped.timed_out,
         took: started.elapsed(),
     }
 }
@@ -218,15 +231,20 @@ fn test_encoder(
         }
         r => r,
     };
+    // A failed intra-only session was closed (`clip::encode`); a hung one still holds its own.
+    let mut wedged = 0;
     let (intra_only, intra_fps) = match intra {
         Ok(i) => {
             let every = i.packets.iter().all(|p| p.keyframe);
             held.push(i.session);
             (every, every.then(|| fps(frames.len(), i.took)))
         }
-        Err(_) => (false, None),
+        Err(f) => {
+            wedged = u32::from(f.wedged);
+            (false, None)
+        }
     };
-    let session_limit = clip::count_sessions(e, codec, held);
+    let session_limit = clip::count_sessions(e, codec, held, wedged);
     let caps = EncoderCaps {
         backend: e.entry().name.to_string(),
         class: e.entry().class,
@@ -261,6 +279,14 @@ fn av1_fixture(backends: &ProbeResult) -> Option<Vec<u8>> {
     clip::mux(&c.config, AV1_FIXTURE, &c.packets)
 }
 
+/// The decoders that failed (or timed out on) a codec's fixture, left out of its later rows.
+#[derive(Default)]
+struct Dropped {
+    decoders: Vec<(&'static str, VideoCodec)>,
+    /// One of them timed out ([`Report::provisional`]).
+    timed_out: bool,
+}
+
 /// What the rows are made from.
 struct Found<'a> {
     backends: &'a ProbeResult,
@@ -282,7 +308,7 @@ fn level(hw: Option<bool>) -> CapLevel {
 /// to its later rows.
 fn row(
     f: &Found<'_>,
-    dropped: &mut Vec<(&'static str, VideoCodec)>,
+    dropped: &mut Dropped,
     (codec, profile, depth, chroma): (VideoCodec, Profile, u8, Chroma),
 ) -> CodecCaps {
     let s = StreamDesc {
@@ -297,16 +323,17 @@ fn row(
     let mut backends = Vec::new();
     for d in f.backends.decoder_candidates(&s, None) {
         let entry = d.entry();
-        if dropped.contains(&(entry.name, codec)) {
+        if dropped.decoders.contains(&(entry.name, codec)) {
             continue;
         }
         let hw = if entry.class == VendorClass::Software {
             d.hw()
         } else if let Some(mp4) = fixture {
             match clip::decode(&d, mp4) {
-                Ok(hw) => hw,
-                Err(_) => {
-                    dropped.push((entry.name, codec));
+                clip::Decoded::Frame(hw) => hw,
+                failed => {
+                    dropped.timed_out |= matches!(failed, clip::Decoded::Hung);
+                    dropped.decoders.push((entry.name, codec));
                     continue;
                 }
             }
@@ -336,8 +363,14 @@ fn row(
     }
     let encode = level(enc_hw);
     let mut gaps = Vec::new();
-    if f.excluded.iter().any(|x| x.codec == codec) {
+    let out = |hung: bool| {
+        (f.excluded.iter()).any(|x| x.codec == codec && (x.reason == ExclusionReason::Hung) == hung)
+    };
+    if out(false) {
         gaps.push(Gap::EncoderFailedClip);
+    }
+    if out(true) {
+        gaps.push(Gap::EncoderHungClip);
     }
     if codec == VideoCodec::ProRes && decode == CapLevel::None {
         gaps.push(Gap::ProResPlugin);
