@@ -716,6 +716,8 @@ fn look_from_proxy_same_frame_ids() {
     for (i, f) in res.frames.iter().enumerate() {
         assert_eq!(f.source, LookSource::Proxy, "frame {i}");
         assert!(f.proxy_fallbacks.is_empty());
+        // The original is there: no notice.
+        assert!(f.notices.is_empty(), "frame {i}: {:?}", f.notices);
         assert_eq!(frame_id(&pixels[i]), Some(expected[i]), "frame id at {i}");
     }
 }
@@ -847,6 +849,15 @@ fn a_proxy_that_does_not_belong_falls_back_with_its_reason() {
     assert_eq!(res.frames[0].proxy_fallbacks[0].reason, "invalid");
 }
 
+/// The notice a frame carries for each asset a proxy stood in for (owner answer 4, spec §26.7).
+fn offline_notice(asset: &str) -> serde_json::Value {
+    serde_json::json!([{
+        "asset": asset,
+        "reason": "originalOffline",
+        "message": "original offline, using proxy",
+    }])
+}
+
 #[test]
 fn a_listed_proxy_serves_a_layer_whose_original_is_gone() {
     if !gpu_or_skip("a_listed_proxy_serves_a_layer_whose_original_is_gone") {
@@ -854,16 +865,132 @@ fn a_listed_proxy_serves_a_layer_whose_original_is_gone() {
     }
     let fx = Fixture::new();
     let proxy = make_proxy(&fx);
-    let mut manifest = fx.manifest_with(&proxy);
-    manifest.assets[0].original = None;
-    // The proxy and its table are enough: the look still draws the clip.
-    let (res, pixels) = look_with(&fx, &manifest, false);
+    let expected: Vec<u32> = times().iter().map(|&t| fx.expected_frame(t)).collect();
+    // Gone when the host wrote the manifest (`original: null`), and gone after it (the file
+    // deleted once the proxy was made, the manifest still naming it): the worker plans from the
+    // proxy's table alone, never opening the original.
+    let mut unlisted = fx.manifest_with(&proxy);
+    unlisted.assets[0].original = None;
+    let listed = fx.manifest_with(&proxy);
+    std::fs::remove_file(&fx.av1).unwrap();
+    for (what, manifest) in [("unlisted", &unlisted), ("deleted", &listed)] {
+        let (res, pixels) = look_with(&fx, manifest, false);
+        assert!(res.skipped.is_empty(), "{what}: {:?}", res.skipped);
+        for (i, f) in res.frames.iter().enumerate() {
+            assert_eq!(f.source, LookSource::Proxy, "{what} {i}");
+            assert!(f.proxy_fallbacks.is_empty(), "{what} {i}");
+            // Proxy frame i is original frame i: the ids are exact.
+            assert_eq!(frame_id(&pixels[i]), Some(expected[i]), "{what} {i}");
+            assert_eq!(
+                serde_json::to_value(&f.notices).unwrap(),
+                offline_notice(&fx.av1_id),
+                "{what} {i}"
+            );
+        }
+        let text = serde_json::to_string(&res).unwrap();
+        assert!(!text.contains(fx.av1.to_str().unwrap()), "{what}: {text}");
+    }
+    // `--originals`: the same manifests (each still listing the valid proxy) read originals
+    // only, and there is none to read: the layer is skipped as before, with no notice.
+    for manifest in [&unlisted, &listed] {
+        let (res, _) = look_with(&fx, manifest, true);
+        assert!(
+            res.skipped.iter().any(|s| s.code == "ORIGINALS_MISSING"),
+            "{:?}",
+            res.skipped
+        );
+        assert!(res.frames.iter().all(|f| f.source == LookSource::Original));
+        assert!(res.frames.iter().all(|f| f.notices.is_empty()));
+    }
+}
+
+#[test]
+fn a_changed_original_is_not_drawn_from_its_proxy() {
+    if !gpu_or_skip("a_changed_original_is_not_drawn_from_its_proxy") {
+        return;
+    }
+    let fx = Fixture::new();
+    let proxy = make_proxy(&fx);
+    let at = [r("1/2")];
+    // The file changed after the manifest was written (its size is not the listed one): the
+    // proxy is of the content the model names, not of this file, so neither is drawn.
+    let mut changed = fx.manifest_with(&proxy);
+    changed.assets[0].original.as_mut().unwrap().size += 1;
+    let (res, _) = look_at(&fx, &changed, false, &at);
+    let f = &res.frames[0];
+    assert_eq!(f.source, LookSource::Original);
+    assert!(f.notices.is_empty(), "{:?}", f.notices);
+    assert_eq!(res.skipped[0].code, "ORIGINALS_MISSING");
+    assert_eq!(res.skipped[0].details["reason"], "changed");
+    // The fingerprint moved (the asset is other content now) and the file is gone: the listed
+    // entry is of the old content and stands in for nothing.
+    let mut moved = fx.manifest_with(&proxy);
+    moved.assets[0].fingerprint = "fp-av1-new".into();
+    moved.assets[0].original = None;
+    let (res, _) = look_at(&fx, &moved, false, &at);
+    let f = &res.frames[0];
+    assert_eq!(f.source, LookSource::Original);
+    assert!(f.notices.is_empty(), "{:?}", f.notices);
+    assert_eq!(f.proxy_fallbacks[0].reason, "invalid");
+    assert_eq!(res.skipped[0].code, "ORIGINALS_MISSING");
+    assert_eq!(res.skipped[0].details["reason"], "missing");
+}
+
+/// The opener's answer for the original decides (owner answer 4, spec §26.7): only an original
+/// not on this machine (not found, or a cloud stub in its place) lets the proxy stand in; an
+/// unreadable one or a link is skipped with its own reason, the proxy not tried.
+#[cfg(unix)]
+#[test]
+fn only_a_missing_or_cloud_only_original_lets_its_proxy_stand_in() {
+    use std::os::unix::fs::PermissionsExt;
+    if !gpu_or_skip("only_a_missing_or_cloud_only_original_lets_its_proxy_stand_in") {
+        return;
+    }
+    let fx = Fixture::new();
+    let proxy = make_proxy(&fx);
+    let manifest = fx.manifest_with(&proxy);
+    let at = [r("1/2")];
+    let skipped_for = |what: &str, reason: &str| {
+        let (res, _) = look_at(&fx, &manifest, false, &at);
+        let f = &res.frames[0];
+        assert_eq!(f.source, LookSource::Original, "{what}");
+        assert!(f.notices.is_empty(), "{what}: {:?}", f.notices);
+        assert!(
+            f.proxy_fallbacks.is_empty(),
+            "{what}: {:?}",
+            f.proxy_fallbacks
+        );
+        assert_eq!(res.skipped[0].code, "ORIGINALS_MISSING", "{what}");
+        assert_eq!(res.skipped[0].details["reason"], reason, "{what}");
+    };
+    // Unreadable (`EACCES`, as a save by rename under per-inode grants answers): `io`.
+    let mode = |m| std::fs::set_permissions(&fx.av1, std::fs::Permissions::from_mode(m));
+    mode(0o000).unwrap();
+    if std::fs::File::open(&fx.av1).is_ok() {
+        eprintln!("skipped the unreadable case: this user reads a mode-000 file (root)");
+    } else {
+        skipped_for("unreadable", "io");
+    }
+    mode(0o644).unwrap();
+    // Cloud-only: a Nextcloud stub in place of the file. The proxy stands in, with the notice.
+    let expected = fx.expected_frame(at[0]);
+    let copy = fx.dir.path().join("elsewhere.mp4");
+    std::fs::rename(&fx.av1, &copy).unwrap();
+    let stub = format!("{}.nextcloud", fx.av1.display());
+    std::fs::write(&stub, b"").unwrap();
+    let (res, pixels) = look_at(&fx, &manifest, false, &at);
     assert!(res.skipped.is_empty(), "{:?}", res.skipped);
-    assert_eq!(frame_id(&pixels[3]), Some(4));
-    assert!(res.frames.iter().all(|f| f.source == LookSource::Proxy));
-    // `--originals` has nothing to read: the layer is skipped as before.
-    let (res, _) = look_with(&fx, &manifest, true);
-    assert!(res.skipped.iter().any(|s| s.code == "ORIGINALS_MISSING"));
+    let f = &res.frames[0];
+    assert_eq!(f.source, LookSource::Proxy);
+    assert_eq!(frame_id(&pixels[0]), Some(expected));
+    assert_eq!(
+        serde_json::to_value(&f.notices).unwrap(),
+        offline_notice(&fx.av1_id)
+    );
+    std::fs::remove_file(&stub).unwrap();
+    // A link to the same bytes in its place: `link`, not served from the proxy.
+    std::os::unix::fs::symlink(&copy, &fx.av1).unwrap();
+    skipped_for("link", "link");
 }
 
 #[test]
