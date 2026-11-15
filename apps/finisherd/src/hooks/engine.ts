@@ -12,7 +12,11 @@
 //   block, audited `{after: true}`, its reason a notice and handed to `SessionNotices.deliver`
 //   (the command stands); `awaited` and `observe` ignore a block with an `ignoredBlock` notice,
 //   counted, and go on. `context` texts join with a blank line, at most 64 KiB in all; a later
-//   one that does not fit is dropped with a `contextDropped` notice.
+//   one that does not fit is dropped with a `contextDropped` notice. Each text (and each block
+//   reason) has its host paths replaced by `<path>` as a failure's notice does (`#scrub`), and is
+//   kept per hook (`contextTexts`) so the session labels it with its source.
+// - **A plugin that is not active** (enabled, `crashLoop` or `revoked`): its `blockingBefore`
+//   handlers answer `closed` and block with the state as reason (`plugin-closed.ts`).
 // - **Failures** (Decision 3): a timeout or any other failure follows the hook's `onTimeout`
 //   (default `allow`, `block` for `PreMerge`): `block` answers `reason: "timeout" | "failed"`.
 //   A timeout writes a `HOOK_TIMEOUT` notice, any other failure a `failed` notice with the
@@ -76,6 +80,7 @@ import type { Invoker } from "../plugins/host/rights.ts";
 import { stripRoots } from "../plugins/scrub.ts";
 import type { ConfiguredHook, HookConfig } from "./config.ts";
 import type { HookCredentialPort } from "./credential.ts";
+import { type PluginBlockState, pluginBlockedError } from "./plugin-closed.ts";
 import { type HookFailure, type HookFailureKind, type HookProcessDeps, type HookRun, HookSlots, isCommandHook, isNotRun, runCommandHook } from "./process.ts";
 
 /**
@@ -99,6 +104,8 @@ export interface HookBlock {
   readonly hook: string;
   readonly reason: string;
   readonly layer: HookLayer;
+  /** A plugin's handler that stands as a blocker because the plugin is not active (`reason` is its state). */
+  readonly plugin?: { readonly id: string; readonly state: PluginBlockState };
 }
 
 export interface HookOutcome {
@@ -106,6 +113,8 @@ export interface HookOutcome {
   readonly context?: string;
   /** The hooks whose context is in `context`, in order. */
   readonly contextHooks?: readonly string[];
+  /** Each of those hooks' own text, parallel to `contextHooks` (`context` joins them). */
+  readonly contextTexts?: readonly string[];
   /** Hooks that started (`HookStats.runs`). */
   readonly ran: number;
 }
@@ -203,11 +212,25 @@ const MEMO_MAX = 1024;
 
 /** `HOOK_BLOCKED {hook, reason}` (exit 7) for a block that refuses the action. */
 export function hookBlockedError(event: HookEvent, b: HookBlock): FinError {
+  if (b.plugin !== undefined) return pluginBlockedError(event, b, b.plugin);
   return finError("HOOK_BLOCKED", `the ${event} hook ${b.hook} blocked this: ${b.reason}`, { hook: b.hook, reason: b.reason, event, layer: b.layer }, "see the hook's reason; a person changes or removes the hook");
 }
 
 /** Whether a failure answers `block` (Decision 3): the hook's `onTimeout`, else `PreMerge`'s default. */
 const failsClosed = (h: ConfiguredHook, event: HookEvent) => (h.spec?.onTimeout ?? (event === "PreMerge" ? "block" : "allow")) === "block";
+
+/** `t` with `dir` and the paths below it (either separator) relative to it: a lint hook's file names stay useful. */
+const relativeTo = (t: string, dir: string): string => {
+  let out = t;
+  for (const d of new Set([dir, dir.replaceAll("\\", "/")])) {
+    if (d.length < 2) continue;
+    const e = d.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    // A separator after it: `/`, and on Windows a `\` that does not escape a quote (`\"` in JSON text).
+    const sep = process.platform === "win32" ? `(?:/|\\\\(?!["']))` : "/";
+    out = out.replace(new RegExp(`${e}${sep}`, "g"), "").replace(new RegExp(`${e}(?![\\w.@~+-])`, "g"), ".");
+  }
+  return out;
+};
 
 const sessionOf = (s: Session): HookSession => ({ id: s.id, role: s.role, mode: s.mode, harness: s.harness, ...(s.rootBranch === undefined ? {} : { rootBranch: s.rootBranch }) });
 
@@ -380,11 +403,12 @@ class Engine implements HookEngineImpl {
     const outcome = (blocked?: HookBlock): HookOutcome => ({
       ran,
       ...(blocked === undefined ? {} : { blocked }),
-      ...(texts.length === 0 ? {} : { context: texts.join("\n\n"), contextHooks: [...ids] }),
+      ...(texts.length === 0 ? {} : { context: texts.join("\n\n"), contextHooks: [...ids], contextTexts: [...texts] }),
     });
     for (const h of hooks) {
       const tag = { event, id: hookName(h), layer: h.layer };
       let reason: string;
+      let plugin: HookBlock["plugin"];
       if (h.unreadable === true) {
         reason = "unreadable";
       } else {
@@ -394,23 +418,29 @@ class Engine implements HookEngineImpl {
           ran += 1;
           counters.runs += 1;
         }
-        if ("kind" in r) {
-          this.#failed(h, at, r, tag);
+        if ("kind" in r && r.closed !== undefined && cls === "blockingBefore" && h.plugin !== undefined) {
+          // A plugin that is not active: its blocking handler stands as a blocker (`plugin-closed.ts`).
+          reason = r.closed;
+          plugin = { id: h.plugin, state: r.closed };
+        } else if ("kind" in r) {
+          this.#failed(h, at, r, tag, dir);
           if (!failsClosed(h, event)) continue;
           reason = r.kind === "timeout" ? "timeout" : "failed";
         } else if (r.reply === "context") {
-          const size = Buffer.byteLength(r.text);
+          // No host path reaches the model (as a failure's notice, `#failed`).
+          const text = this.#scrub(r.text, dir);
+          const size = Buffer.byteLength(text);
           const sep = texts.length === 0 ? 0 : 2;
           if (bytes + sep + size > HOOK_LIMITS.contextBytes) {
             this.#d.notices?.notice(at, { hook: { ...tag, contextDropped: size } });
             continue;
           }
           bytes += sep + size;
-          texts.push(r.text);
+          texts.push(text);
           ids.push(tag.id);
           continue;
         } else if (r.reply === "block") {
-          reason = r.reason;
+          reason = this.#scrub(r.reason, dir);
         } else {
           continue;
         }
@@ -422,7 +452,7 @@ class Engine implements HookEngineImpl {
       }
       this.#audit(h, at, event, cls === "blockingAfter");
       if (cls === "blockingAfter") this.#d.notices?.notice(at, { hook: { ...tag, blocked: reason } });
-      return outcome({ hook: tag.id, reason, layer: h.layer });
+      return outcome({ hook: tag.id, reason, layer: h.layer, ...(plugin === undefined ? {} : { plugin }) });
     }
     return outcome();
   }
@@ -467,7 +497,7 @@ class Engine implements HookEngineImpl {
     );
   }
 
-  #failed(h: ConfiguredHook, at: HookAt, r: HookFailure, tag: { event: HookEvent; id: string; layer: HookLayer }): void {
+  #failed(h: ConfiguredHook, at: HookAt, r: HookFailure, tag: { event: HookEvent; id: string; layer: HookLayer }, dir?: string): void {
     const counters = this.#counters[tag.event];
     if (r.kind === "timeout") {
       counters.timeouts += 1;
@@ -476,9 +506,14 @@ class Engine implements HookEngineImpl {
     }
     counters.failures += 1;
     // No host path reaches the session (arch §21.1 `scrubbed`): server data, the home and every other absolute path are `<path>`.
-    const scrub = (t: string) => stripRoots(t, this.#roots());
+    const scrub = (t: string) => this.#scrub(t, dir);
     const stderr = r.stderr === undefined ? "" : Buffer.from(scrub(r.stderr.replace(CONTROL, ""))).subarray(0, STDERR_BYTES).toString("utf8").replace(/�$/, "");
     this.#d.notices?.notice(at, { hook: { ...tag, failed: r.kind, detail: scrub(r.detail), ...(stderr === "" ? {} : { stderr }) } });
+  }
+
+  /** `t` with paths in the project's folder (`dir`) made relative to it, then server data, the home and every other absolute path as `<path>`. */
+  #scrub(t: string, dir?: string): string {
+    return stripRoots(dir === undefined ? t : relativeTo(t, dir), this.#roots());
   }
 
   /** The folders a notice never names: server data (as given and resolved) and the home. */

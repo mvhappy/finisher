@@ -18,8 +18,8 @@ use std::io::{Read, Seek, SeekFrom};
 
 use fin_core::{CoreError, Rational};
 use fin_media::{
-    AudioCodec, AudioTrackInfo, Chroma, ColourTags, ContainerKind, IgnoredTrack, MediaInfo,
-    Rotation, SampleTable, VideoCodec, VideoTrackInfo, display_size,
+    AudioCodec, AudioTrackInfo, Chroma, ColourTags, ContainerKind, HdrInfo, IgnoredTrack,
+    MediaInfo, Rotation, SampleTable, Size, VideoCodec, VideoTrackInfo, display_size,
 };
 use mp4_atom::{Ftyp, Mdhd, Mvhd, Tkhd};
 use serde_json::json;
@@ -70,6 +70,11 @@ pub struct VideoTrack {
     /// What the sample entry and its record say (6B-1 Task 3: a backend is chosen by codec,
     /// profile and bit depth).
     pub params: CodecParams,
+    /// The coded size, colour tags (`colr`, else the record's VUI) and HDR boxes of the sample
+    /// entry: what a stateful OS decoder is configured with (6B-1 Task 4).
+    pub coded: Size,
+    pub colour: ColourTags,
+    pub hdr: Option<HdrInfo>,
     samples: Vec<Sample>,
 }
 
@@ -455,6 +460,9 @@ fn parse<R: Read + Seek>(r: &mut R, limits: Limits) -> Result<Parsed, CoreError>
                 bit_depth: e.bit_depth,
                 chroma: e.chroma,
             },
+            coded,
+            colour: tags,
+            hdr: (!e.hdr.is_empty()).then_some(e.hdr),
             samples,
         });
     }

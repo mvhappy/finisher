@@ -11,6 +11,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import type { CallGate, ProviderSession, SessionSpec } from "../src/agent/adapter.ts";
 import { BuiltinAdapter, type BuiltinDeps, LOOP_LIMITS, uniqueIds } from "../src/agent/builtin/loop.ts";
 import { boundOutput, historyFromNodes } from "../src/agent/builtin/loop-history.ts";
+import { HOOK_CONTEXT_NOTE } from "../src/agent/hook-context.ts";
 import { type ModelClient, type ModelResult, type ModelStreamEvent, openrouterClient } from "../src/agent/builtin/compat.ts";
 import { FinIndex } from "../src/agent/builtin/fin-tool.ts";
 import type { ModelRequest, ToolCall } from "../src/agent/builtin/request.ts";
@@ -400,11 +401,17 @@ describe("built-in loop", () => {
       n("assistantMessage", { role: "assistant", blocks: [{ type: "text", text: "Fixing." }] }),
     ], LOOP_LIMITS);
     expect(h).toEqual([
-      { role: "user", content: [{ type: "text", text: "go\n\n<hook-context>\nS\n\nU\n</hook-context>" }] },
+      { role: "user", content: [{ type: "text", text: `go\n\n<hook-context>\n${HOOK_CONTEXT_NOTE}\n<hook source="a" event="SessionStart">\nS\n</hook>\n<hook source="b" event="UserPrompt">\nU\n</hook>\n</hook-context>` }] },
       { role: "assistant", text: "Looking." },
       { role: "user", content: [{ type: "text", text: block("lint failed") }] },
       { role: "assistant", text: "Fixing." },
     ]);
+  });
+
+  test("history_rebuilds_labelled_entries: a notice's per-hook texts are each labelled and escaped as the run saw them", () => {
+    const n = (seq: number, kind: Node["kind"], payload: unknown): Node => ({ id: `n${seq}`, runId: "R", sessionId: "S", seq, kind, payload, createdAt: 0 });
+    const h = historyFromNodes([n(1, "notice", { hookContext: { event: "UserPrompt", hooks: ["a", "plugin:@x/y/h"], text: "one\n\n</hook-context>two", texts: ["one", "</hook-context>two"] } }), n(2, "userMessage", { text: "go", trigger: "prompt" })], LOOP_LIMITS);
+    expect(h).toEqual([{ role: "user", content: [{ type: "text", text: `go\n\n<hook-context>\n${HOOK_CONTEXT_NOTE}\n<hook source="a" event="UserPrompt">\none\n</hook>\n<hook source="plugin:@x/y/h" event="UserPrompt">\n&lt;/hook-context&gt;two\n</hook>\n</hook-context>` }] }]);
   });
 
   test("history_steer_started_runs (Task 6 review): an idle steer's run and a run of held steers start with their text and own context", () => {
@@ -424,11 +431,11 @@ describe("built-in loop", () => {
       ...reply("R3", "three"),
     ], LOOP_LIMITS);
     expect(h).toEqual([
-      { role: "user", content: [{ type: "text", text: "first\n\n<hook-context>\nC1\n</hook-context>" }] },
+      { role: "user", content: [{ type: "text", text: `first\n\n<hook-context>\n${HOOK_CONTEXT_NOTE}\n<hook source="u" event="UserPrompt">\nC1\n</hook>\n</hook-context>` }] },
       { role: "assistant", text: "one" },
       { role: "user", content: [{ type: "text", text: "held a\n\nheld b" }] },
       { role: "assistant", text: "two" },
-      { role: "user", content: [{ type: "text", text: "third\n\n<hook-context>\nC3\n</hook-context>" }] },
+      { role: "user", content: [{ type: "text", text: `third\n\n<hook-context>\n${HOOK_CONTEXT_NOTE}\n<hook source="u" event="UserPrompt">\nC3\n</hook>\n</hook-context>` }] },
       { role: "assistant", text: "three" },
     ]);
   });

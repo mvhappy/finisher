@@ -453,4 +453,17 @@ fn video_track_params_name_codec_profile_and_depth() {
         (prores.codec, prores.fourcc, prores.profile),
         (VideoCodec::ProRes, *b"apch", None)
     );
+    // ProRes has no record: its family sets the depth and chroma (the 422 family is 10-bit
+    // 4:2:2, 4444 and 4444 XQ are 12-bit 4:4:4), so a decoder keeps 10 bits (spec §10.1).
+    for (fourcc, depth, chroma) in [
+        (*b"apco", 10, fin_media::Chroma::Yuv422),
+        (*b"apcs", 10, fin_media::Chroma::Yuv422),
+        (*b"apcn", 10, fin_media::Chroma::Yuv422),
+        (*b"apch", 10, fin_media::Chroma::Yuv422),
+        (*b"ap4h", 12, fin_media::Chroma::Yuv444),
+        (*b"ap4x", 12, fin_media::Chroma::Yuv444),
+    ] {
+        let p = one(CodecConfig::Other { fourcc });
+        assert_eq!((p.bit_depth, p.chroma), (depth, chroma), "{fourcc:?}");
+    }
 }
