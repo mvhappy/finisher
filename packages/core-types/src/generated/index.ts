@@ -1300,6 +1300,13 @@ export type Profile =
   | "proRes4444"
   | "other";
 /**
+ * The container family, from `ftyp`'s brands or the EBML `DocType`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ContainerKind".
+ */
+export type ContainerKind = "mp4" | "mov" | "webm" | "matroska";
+/**
  * A project's collection policy (Decision 13): `finisher.project.json` `collect`, read by
  * `fin-store` and fed to the journal. `never` binds every collaborator's server: no entry of
  * the project is recorded, and setting it purges the project's entries. A project whose
@@ -1374,13 +1381,6 @@ export type TrainingState = "on" | "off" | "undecided";
  * via the `definition` "Container".
  */
 export type Container = "mp4";
-/**
- * The container family, from `ftyp`'s brands or the EBML `DocType`.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "ContainerKind".
- */
-export type ContainerKind = "mp4" | "mov" | "webm" | "matroska";
 /**
  * An event a hook can subscribe to (arch §10 without `PreOp`/`PostOp`, spec §9.1).
  * `PreRender` and `PostRender` are accepted and inert until a render job kind exists.
@@ -2440,6 +2440,13 @@ export type ProxyTier = "540" | "1080";
  * via the `definition` "WorkerSandbox".
  */
 export type WorkerSandbox = "none" | "landlock" | "worker";
+/**
+ * The state of an asset's original file, as the worker's opener would find it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "OriginalState".
+ */
+export type OriginalState = "ok" | "missing" | "link" | "cloudOnly" | "escapes" | "changed" | "io";
 /**
  * Where a parameter lives. An effect's paths are `<kind>.<param>`; on an item they are
  * addressed as `effects.<fx>.<param>`.
@@ -5161,6 +5168,13 @@ export interface Guidance {
   fix: string;
 }
 /**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AudioCodecFact".
+ */
+export interface AudioCodecFact {
+  codec: AudioCodec;
+}
+/**
  * One effect of an audio item: `numbers` cover the item's span `[from, to)` without gaps, in
  * order; `values` are the params that do not move (enums, bools, text).
  *
@@ -5836,6 +5850,26 @@ export interface CodecCaps {
   profile?: Profile;
 }
 /**
+ * What an opened media original holds (its shallow probe's `media`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CodecFact".
+ */
+export interface CodecFact {
+  asset: string;
+  audio?: AudioCodecFact;
+  container: ContainerKind;
+  video?: VideoCodecFact;
+}
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "VideoCodecFact".
+ */
+export interface VideoCodecFact {
+  codec: VideoCodec;
+  profile?: number;
+}
+/**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ColourTags".
  */
@@ -6046,6 +6080,10 @@ export interface Contributes {
   captionStyles?: CaptionStyleContribution[];
   commands?: CommandContribution[];
   fontCatalogs?: FontCatalogContribution[];
+  /**
+   * Format template files (package paths), from host API 1.3.
+   */
+  formatTemplates?: string[];
   hooks?: HookContribution[];
 }
 /**
@@ -7161,7 +7199,9 @@ export interface FormatTemplate {
   audio: AudioSpec;
   container: Container;
   /**
-   * `null` (or absent): no gain, no limiter; the loudness is measured and reported.
+   * `null`: no gain, no limiter; the loudness is measured and reported. The key must be
+   * present ([`parse`] refuses a template without it), so a pack author cannot drop the
+   * loudness contract by omission.
    */
   loudness?: LoudnessTarget | null;
   /**
@@ -9272,6 +9312,33 @@ export interface NetReadPage {
   eof: boolean;
 }
 /**
+ * One original of the range.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "OriginalFact".
+ */
+export interface OriginalFact {
+  asset: string;
+  /**
+   * The file's fast fingerprint now (`ok` only).
+   */
+  fingerprint?: string;
+  /**
+   * Whether `fingerprint` is the model's (`ok` only): `false` is `ASSET_CHANGED`.
+   */
+  fingerprintMatches?: boolean;
+  /**
+   * Absent for an asset id the project does not have.
+   */
+  kind?: AssetKind;
+  /**
+   * The shallow probe's error code for a media original that opened but does not parse
+   * (`ok` only; the source cannot be decoded).
+   */
+  probeError?: string;
+  state: OriginalState;
+}
+/**
  * One parameter: its path in its scope, type, whether keyframes may animate it, default, unit
  * and fix text (`{min}`, `{max}`, `{unit}` and `{path}` are filled in errors).
  *
@@ -10067,6 +10134,70 @@ export interface PurgeReport {
   removed: number;
 }
 /**
+ * The range and its frame and sample counts (`jobs::RenderRange`), with the timeline's end.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RangeFacts".
+ */
+export interface RangeFacts {
+  /**
+   * The timeline's end.
+   */
+  end: Rational;
+  firstSample: number;
+  frames: number;
+  from: Rational;
+  /**
+   * The timeline's rate (every template's, spec §9.2).
+   */
+  rate: Rational;
+  samples: number;
+  to: Rational;
+}
+/**
+ * An item the range reaches, with the assets it reaches itself, sorted.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RangeItem".
+ */
+export interface RangeItem {
+  assets: string[];
+  item: string;
+  kind: ItemKind;
+}
+/**
+ * What `[from, to)` of a timeline reaches (see the module doc).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RangeRefs".
+ */
+export interface RangeRefs {
+  /**
+   * Every asset an item in the range draws or sounds, through nested timelines.
+   */
+  assets: string[];
+  /**
+   * The sha256s of the faces the range's caption blocks are measured and drawn with.
+   */
+  fonts: string[];
+  items: RangeItem[];
+  /**
+   * The caption blocks in the range that do not measure, in the order met.
+   */
+  unmeasured: UnmeasuredCaption[];
+}
+/**
+ * A caption block in the range without a layout: why, and the font keys concerned.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UnmeasuredCaption".
+ */
+export interface UnmeasuredCaption {
+  item: string;
+  keys: string[];
+  reason: UnmeasuredReason;
+}
+/**
  * What a rebuild did.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -10336,6 +10467,29 @@ export interface TrustedVersions {
   snapshot?: number;
   targets?: number;
   timestamp?: number;
+}
+/**
+ * What `renderFacts` answers for `[from, to)` of a timeline at `rev`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RenderFacts".
+ */
+export interface RenderFacts {
+  branch: string;
+  codecs: CodecFact[];
+  originals: OriginalFact[];
+  range: RangeFacts;
+  refs: RangeRefs;
+  /**
+   * The rev the facts were read at: the head when none was asked for.
+   */
+  rev: number;
+  timeline: string;
+  /**
+   * The `txHash` of the record at `rev` (absent at rev 0): the rev alone does not name a
+   * state, since an import rewind can give the same seq to another record (4B).
+   */
+  txHash?: string;
 }
 /**
  * `in/manifest.json` (spec §4.2): built by `fin-node` from the snapshot's asset table,

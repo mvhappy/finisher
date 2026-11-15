@@ -17,7 +17,7 @@ import type { KindSpec } from "../src/jobs/kinds.ts";
 import { buildJobEngine } from "../src/jobs/layer.ts";
 import { CRASH_LOOP_WINDOW_MS, makeCrashLoop } from "../src/plugins/host/crash-loop.ts";
 import { keyTmpDir } from "../src/plugins/host/keys.ts";
-import { makePluginHost, type PluginHost } from "../src/plugins/host/processes.ts";
+import { makePluginHost, PLUGIN_HOST_API, type PluginHost } from "../src/plugins/host/processes.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
 import { advisory, as, code, CONSOLE, codeOf, failure, NET, plugins, run } from "./support/plugins-fixture.ts";
 import { rightsFor } from "../src/plugins/host/rights.ts";
@@ -201,7 +201,7 @@ describe("enable and disable", () => {
     writeFileSync(join(dir, "messages", "en.json"), JSON.stringify({ "plugin.model.purpose": "A test model" }));
     writeFileSync(join(dir, "finisher-plugin.json"), JSON.stringify({ ...manifest, messages: "messages", locales: ["en"], models: [model] }));
     const e = await failure(r.s.h["plugin.enable"]({ id: ID }, as(CONSOLE)));
-    expect(e).toMatchObject({ code: "PLUGIN_CONTRIBUTION_UNSUPPORTED", details: { kind: "models", hostApi: "1.2.0" } });
+    expect(e).toMatchObject({ code: "PLUGIN_CONTRIBUTION_UNSUPPORTED", details: { kind: "models", hostApi: PLUGIN_HOST_API } });
     const other = process.platform === "win32" ? "linux-x64" : "win32-x64";
     writeFileSync(join(dir, "finisher-plugin.json"), JSON.stringify({ ...manifest, platforms: [other] }));
     expect(await codeOf(r.s.h["plugin.enable"]({ id: ID }, as(CONSOLE)))).toBe("PLUGIN_PLATFORM");

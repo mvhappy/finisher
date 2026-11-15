@@ -52,9 +52,9 @@ import { type Invoker, rightsFor } from "./rights.ts";
 
 /**
  * The host API a code plugin must accept to be enabled (sp8b Decision 14): 1.2 consumes hooks
- * (7F Decision 20), in step with `fin_plugin_api::HOST_API`.
+ * (7F Decision 20), 1.3 format templates (6E Task 2b), in step with `fin_plugin_api::HOST_API`.
  */
-export const PLUGIN_HOST_API = "1.2.0";
+export const PLUGIN_HOST_API = "1.3.0";
 
 /** What the lifecycle asks of the plugin processes. */
 export interface PluginHostHooks {

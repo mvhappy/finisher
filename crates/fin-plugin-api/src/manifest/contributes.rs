@@ -81,6 +81,10 @@ pub struct Contributes {
     /// `Some` whenever the key is present, even empty: an unconsumable kind is refused by
     /// its presence.
     pub hooks: Option<Vec<HookContribution>>,
+    /// Format template files (6E Task 2b, host API 1.3): package paths, each exactly a
+    /// first-party template (`fin_media::export::template::parse`), named by its own `name`.
+    /// `Some` whenever the key is present, as `hooks`.
+    pub format_templates: Option<Vec<String>>,
     unsupported: Vec<String>,
 }
 
@@ -105,6 +109,9 @@ impl Contributes {
         if self.hooks.is_some() {
             v.push(ContributionKind::Hooks);
         }
+        if self.format_templates.is_some() {
+            v.push(ContributionKind::FormatTemplates);
+        }
         v
     }
 
@@ -127,6 +134,9 @@ impl Serialize for Contributes {
         }
         if let Some(hooks) = &self.hooks {
             m.serialize_entry(ContributionKind::Hooks.key(), hooks)?;
+        }
+        if let Some(t) = &self.format_templates {
+            m.serialize_entry(ContributionKind::FormatTemplates.key(), t)?;
         }
         m.end()
     }
@@ -157,6 +167,12 @@ impl<'de> Deserialize<'de> for Contributes {
                             .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
                     );
                 }
+                "formatTemplates" => {
+                    c.format_templates = Some(
+                        serde_json::from_value(value)
+                            .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
+                    );
+                }
                 _ => c.unsupported.push(key),
             }
         }
@@ -179,6 +195,9 @@ struct ContributesSchema {
     commands: Vec<CommandContribution>,
     #[serde(default)]
     hooks: Vec<HookContribution>,
+    /// Format template files (package paths), from host API 1.3.
+    #[serde(default)]
+    format_templates: Vec<String>,
 }
 
 impl JsonSchema for Contributes {
