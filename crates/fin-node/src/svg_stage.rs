@@ -1,0 +1,90 @@
+//! An SVG's bytes, as the probe read them, staged for `media.svgCheck` (6D Decision 13, owner
+//! decision 2026-11-15): `probe`, `probeBeneath` and `libraryProbeFile` take an optional `stage`
+//! path, and when the file is an SVG (a sniff: fin-node parses no SVG) they copy its bytes there,
+//! from the handle the fingerprint read, into a private file made beside it (`create_new`, no
+//! link followed) and renamed over it. `finisherd` copies it into the check's `in/svg.svg`.
+// The staging file is under the server's data, never a library path (`scripts/clippy-allow.json`).
+#![allow(clippy::disallowed_methods)]
+
+use std::fs::{File, OpenOptions};
+use std::io::{BufWriter, Write};
+use std::path::{Path, PathBuf};
+
+use fin_core::CoreError;
+use serde_json::json;
+
+/// A stage being written: its private temporary file, renamed over the stage by [`Staging::keep`]
+/// and removed otherwise (also when dropped).
+pub struct Staging {
+    stage: PathBuf,
+    tmp: PathBuf,
+    file: Option<BufWriter<File>>,
+}
+
+fn fail(stage: &Path, e: &std::io::Error) -> CoreError {
+    CoreError::new(
+        "IO_ERROR",
+        format!("the SVG could not be staged for its check: {e}"),
+    )
+    .with_details(json!({ "path": stage.to_string_lossy() }))
+}
+
+impl Staging {
+    /// A fresh temporary file beside `stage` (a path `finisherd` chose under its own data).
+    pub fn open(stage: &Path) -> Result<Staging, CoreError> {
+        let name = stage
+            .file_name()
+            .ok_or_else(|| fail(stage, &std::io::Error::other("no file name")))?;
+        let tmp = stage.with_file_name(format!(
+            ".{}.{}-{}.tmp",
+            name.to_string_lossy(),
+            std::process::id(),
+            crate::now_ms()
+        ));
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+        let file = opts.open(&tmp).map_err(|e| fail(stage, &e))?;
+        Ok(Staging {
+            stage: stage.to_path_buf(),
+            tmp,
+            file: Some(BufWriter::with_capacity(1 << 20, file)),
+        })
+    }
+
+    /// Where the probe copies an SVG's bytes.
+    pub fn writer(&mut self) -> &mut dyn Write {
+        self.file.as_mut().expect("open until kept or dropped")
+    }
+
+    /// The bytes written are the stage (`svg`: the probe found an SVG), else nothing is kept.
+    pub fn keep(mut self, svg: bool) -> Result<(), CoreError> {
+        let Some(file) = self.file.take() else {
+            return Ok(());
+        };
+        if !svg {
+            drop(file);
+            let _ = std::fs::remove_file(&self.tmp);
+            return Ok(());
+        }
+        let done = file
+            .into_inner()
+            .map_err(|e| e.into_error())
+            .and_then(|f| f.sync_all())
+            .and_then(|()| std::fs::rename(&self.tmp, &self.stage));
+        if let Err(e) = done {
+            let _ = std::fs::remove_file(&self.tmp);
+            return Err(fail(&self.stage, &e));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Staging {
+    fn drop(&mut self) {
+        if self.file.take().is_some() {
+            let _ = std::fs::remove_file(&self.tmp);
+        }
+    }
+}

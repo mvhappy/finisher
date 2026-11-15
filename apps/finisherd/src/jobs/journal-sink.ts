@@ -22,10 +22,11 @@ let known: ReadonlySet<string> | undefined;
 
 /**
  * The `kv` a worker's `diag` of each kind is recorded at (fin-core's registry; the envelope's
- * `diag` carries no version): a kind not listed is `kv` 1. `media.capabilities` is 2 (6B-1 Task
- * 19); a bump in the registry without one here is refused by the journal and logged.
+ * `diag` carries no version): a kind not listed is `kv` 1. `media.capabilities` is 3 (6D: the GPU's
+ * choice and pin; 2 was 6B-1 Task 19's); a bump in the registry without one here is refused by the
+ * journal and logged.
  */
-export const DIAG_KV: Readonly<Record<string, number>> = { "media.capabilities": 2 };
+export const DIAG_KV: Readonly<Record<string, number>> = { "media.capabilities": 3 };
 
 /**
  * `job.done` `kv` 2: the engine's fields and, from a kind's `journal(job)` extras, the `media`

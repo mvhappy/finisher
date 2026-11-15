@@ -16,7 +16,8 @@ use common::pictures::{PictureCase, picture_cases};
 use common::{COLOUR_CASES, Case, cases, write_png};
 use fin_compositor::compare::{diff_image, passes, t1};
 use fin_compositor::stages::testing::{BOXED, IDENTITY, NEAREST, ORIGINAL};
-use fin_compositor::{AdapterChoice, Compositor, Gpu, Stage, reference};
+use fin_compositor::{AdapterChoice, Compositor, Gpu, GpuRequest, Stage, reference};
+use fin_core::events::payloads::AdapterPick;
 
 fn gpu() -> Option<Gpu> {
     let choice = AdapterChoice::from_env().expect("FIN_GPU");
@@ -219,6 +220,72 @@ fn every_blend_mode_builds_on_this_backend() {
             "Blend({m}) in {stages:?}"
         );
     }
+}
+
+/// The adapter is chosen from the enumerated list by a total order, so every open on one
+/// machine lands on the same adapter (spec §5.2), and the report says how it was chosen.
+#[test]
+fn the_adapter_choice_is_stable() {
+    let Some(first) = gpu() else { return };
+    let choice = AdapterChoice::from_env().expect("FIN_GPU");
+    let info = first.info();
+    assert!(info.adapters_seen >= 1, "{info:?}");
+    match choice {
+        AdapterChoice::Software => {
+            assert!(info.software, "{info:?}");
+            assert_eq!(info.pick, AdapterPick::Software);
+        }
+        AdapterChoice::Backend(_) => assert_eq!(info.pick, AdapterPick::Forced),
+        AdapterChoice::Auto if info.adapters_seen == 1 => {
+            assert_eq!(info.pick, AdapterPick::OnlyOne)
+        }
+        AdapterChoice::Auto => {}
+    }
+    for _ in 0..3 {
+        assert_eq!(Gpu::new(choice).expect("opened once").info(), info);
+    }
+}
+
+/// Eight opens at once from parallel threads, as twenty parallel looks open their workers'
+/// devices: every one lands on the same (backend, vendor, device) and enumerated the same
+/// adapters. Trivial on one adapter; on the reported Windows PC (an RX 9070 XT and a Radeon
+/// iGPU) it is the check that no open lost the dGPU, with `FIN_REQUIRE_GPU=1` and
+/// `FIN_GPU_ADAPTER` set or unset (`FIN_GPU_ADAPTER` is honoured as a worker honours it).
+#[test]
+fn parallel_opens_land_on_one_adapter() {
+    let request = match GpuRequest::from_env() {
+        Ok(r) => r,
+        Err(e) => panic!("FIN_GPU / FIN_GPU_ADAPTER: {e}"),
+    };
+    if gpu().is_none() {
+        return;
+    }
+    let opens: Vec<_> = std::thread::scope(|s| {
+        let handles: Vec<_> = (0..8)
+            .map(|_| s.spawn(move || Gpu::open(request, false).map(|g| g.info())))
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().expect("no panic"))
+            .collect()
+    });
+    let infos: Vec<_> = opens
+        .into_iter()
+        .map(|r| r.expect("every parallel open finds its adapter"))
+        .collect();
+    for info in &infos {
+        eprintln!(
+            "open: {} {:x}:{:x} adaptersSeen {} pick {:?} pinned {}",
+            info.backend, info.vendor, info.device, info.adapters_seen, info.pick, info.pinned
+        );
+    }
+    let id = |i: &fin_compositor::AdapterSummary| {
+        (i.backend.clone(), i.vendor, i.device, i.adapters_seen)
+    };
+    for info in &infos[1..] {
+        assert_eq!(id(info), id(&infos[0]), "{infos:#?}");
+    }
+    assert_eq!(infos[0].pinned, request.pin.is_some());
 }
 
 /// `FIN_GPU=auto` on Windows renders on D3D12, not on Vulkan (spec §5.2).

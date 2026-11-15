@@ -1,4 +1,4 @@
-//! `media.capabilities` v2 (plan 6B-1 Task 8; the journal's event is v2 too, Task 19): the
+//! `media.capabilities` v2 (plan 6B-1 Task 8; its journal event is `kv` 3 since 6D): the
 //! capability probe's report (`fin_codecs::probe`: per codec, profile and bit depth what this
 //! machine decodes and encodes and through which backend, with guidance for every gap; the
 //! encoders that passed their test clip, with intra-only speed and session limit; those left
@@ -7,9 +7,9 @@
 //! provisional (a timeout left something out, perhaps for the machine's load: it probes again
 //! next time, and the answer says `provisional`); the server keeps the answer for its run,
 //! asking again after a provisional one (`caps.ts`);
-//! the GPU is the one `media.look` opens (made here when no look ran yet, and kept for the next
-//! job). A machine with no adapter, not even a software one, answers `gpu: null`; any other GPU
-//! error is the job's.
+//! the GPU is the probe's (6D: the best of up to three enumerations, kept for the next job; one a
+//! look opened without a pin is replaced). A machine with no adapter, not even a software one,
+//! answers `gpu: null`; any other GPU error, a missing pinned adapter included, is the job's.
 
 use fin_codecs::probe::{self, Report};
 use fin_jobs::worker::JobCtx;
@@ -21,7 +21,8 @@ use fin_media::jobs::{
 use serde_json::Value;
 
 use super::diag;
-use super::look::{adapter, gpu};
+use super::look::{adapter, open_gpu};
+use super::pin_failure;
 use super::{Warm, job_error};
 
 /// The sandbox in force (sp6 §3.5.1, §15): `landlock` once the worker profile's Landlock phase
@@ -65,9 +66,12 @@ pub(crate) fn answer(
 pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Value, JobError> {
     serde_json::from_value::<CapabilitiesParams>(job.params.clone())
         .map_err(|e| JobError::new("JOB_PARAMS_INVALID", format!("params: {e}")))?;
-    let gpu = match gpu(warm) {
+    // The probe's GPU (6D): the best of up to three enumerations, the identity `finisherd`
+    // pins. No adapter at all is `gpu: null`; a pin that is missing or malformed is the job's
+    // error, never a null that would hide it.
+    let gpu = match open_gpu(warm, true) {
         Ok(state) => Some(adapter(state.gpu.info())),
-        Err(e) if e.code == "GPU_UNAVAILABLE" => None,
+        Err(e) if e.code == "GPU_UNAVAILABLE" && !pin_failure(&e) => None,
         Err(e) => return Err(e),
     };
     // The probe runs once per worker (the server asks once per run, again after a provisional
@@ -171,6 +175,10 @@ mod tests {
             device: 0,
             driver_major: Some(25),
             software: true,
+            adapters_seen: 3,
+            pick: fin_core::events::payloads::AdapterPick::Software,
+            pinned: false,
+            pin_source: fin_core::events::payloads::AdapterPinSource::None,
             driver_id: Some("0123456789abcdef".into()),
         };
         let report = probe::probe(&ProbeResult::software_only());
@@ -196,5 +204,12 @@ mod tests {
         }
         assert!(text.contains(r#""sandbox":"landlock""#), "{text}");
         assert!(text.contains(r#""code":"gpuDriver""#), "{text}");
+        // How the adapter was chosen and pinned: a count, closed enums and a flag.
+        assert!(
+            text.contains(
+                r#""adaptersSeen":3,"pick":"software","pinned":false,"pinSource":"none""#
+            ),
+            "{text}"
+        );
     }
 }

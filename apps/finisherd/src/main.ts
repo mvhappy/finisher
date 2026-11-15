@@ -61,6 +61,7 @@ import { CapTokensTag } from "./media/cap-tokens.ts";
 import { layerPlugins } from "./plugins/registries.ts";
 import { makePluginHost } from "./plugins/host/processes.ts";
 import { PluginCommandsTag, serverPluginCommands } from "./plugins/host/command-rpc.ts";
+import { SvgChecksTag } from "./media/svg-check.ts";
 import { pluginCallDeps } from "./plugins/host/serve.ts";
 import { PluginTables } from "./plugins/tables.ts";
 import { devPluginForRun } from "./plugins/host/dev.ts";
@@ -193,7 +194,7 @@ export const serve = ({
       const register = (r: Parameters<typeof libraries.register>[0]) => {
         pluginHost.register(r);
         r.registerKind(pluginCommands.kind);
-        registerMediaKinds(r, { serverData, projects, libraryRoots: () => libraryRoots(), proxy: media.kindDeps, looked, ...(media.shaderCache === undefined ? {} : { shaderCache: media.shaderCache }) });
+        registerMediaKinds(r, { serverData, projects, libraryRoots: () => libraryRoots(), proxy: media.kindDeps, looked, svgChecks: media.svgChecks, ...(media.shaderCache === undefined ? {} : { shaderCache: media.shaderCache }) });
         jobOptions?.register?.(r);
         libraries.register(r);
       };
@@ -210,16 +211,14 @@ export const serve = ({
       yield* Effect.logInfo(
         `finisherd job engine: killTree=${caps.killTree} watchdog=${caps.watchdog} cgroupMemory=${caps.cgroupMemory} leafLimits=${caps.leafLimits} sandbox=${caps.sandbox} sandboxed=${caps.sandboxed}`,
       );
-
       const library = yield* Effect.acquireRelease(
         Effect.tryPromise({ try: () => libraries.start(engine), catch: startFailure }),
         (s) => Effect.sync(() => s.close()),
       );
       libraryHold = (paths) => library.use(librariesHolding(library.registry, paths));
       libraryRoots = () => library.registry.list().map((l) => l.root);
-      const mediaProxy = media.start(engine, library, projects);
       // The capability cache's pending re-probe of a provisional answer ends with the server.
-      yield* Effect.addFinalizer(() => Effect.sync(() => mediaProxy.capabilities.dispose()));
+      const mediaProxy = yield* Effect.acquireRelease(Effect.sync(() => media.start(engine, library, projects)), (m) => Effect.sync(() => m.capabilities.dispose()));
 
       const audit = Context.get(control, AuditTag);
       // Windows: the native pipe listener (Task 11); a client of another user is refused
@@ -459,6 +458,7 @@ export const serve = ({
           Layer.succeedContext(control),
           Layer.succeedContext(jobsContext),
           Layer.succeed(PluginCommandsTag, pluginCommands.service(engine)),
+          Layer.succeed(SvgChecksTag, media.svgChecks),
           Layer.succeed(LibrariesTag, library),
           Layer.succeed(LibraryServiceTag, library),
           Layer.succeed(MediaCacheTag, mediaCache),

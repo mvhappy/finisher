@@ -41,7 +41,7 @@ fin-compositor = { path = "../fin-compositor" }
 fin-container = { path = "../fin-container" }
 fin-core = { path = "../fin-core" }
 fin-fonts = { path = "../fin-fonts", default-features = false }
-# Image layers' pictures (6D Task 13): PNG, JPEG and WebP decoding.
+# Layer rasters (6D): images (Task 13: PNG, JPEG and WebP decoding) and SVG (Task 14).
 fin-graphics = { path = "../fin-graphics" }
 fin-media = { path = "../fin-media" }
 fin-shm = { path = "../fin-shm" }

@@ -11,7 +11,7 @@ import { blake3Hex, MediaCache } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { readMediaSettings } from "../src/config.ts";
-import { UNAVAILABLE_CODES } from "../src/console/exit-codes.ts";
+import { MEDIA_UNAVAILABLE_CODES } from "../src/console/exit-codes.ts";
 import { runConsole } from "../src/console/main.ts";
 import { capFromSettings, GIB, makeMediaCache, type MediaCacheService } from "../src/media/cache.ts";
 import { connectProved, type Exit as RpcExit, ok, type RunningServer, startServer } from "./support/ndjson-client.ts";
@@ -147,7 +147,7 @@ describe("MediaCache over napi", () => {
     await cache.setFaultsForTest({ freeBytes: 4096 });
     const e = await cache.commit(out, key, []).catch((x: unknown) => x as { code: string; details: Record<string, unknown> });
     expect(e).toMatchObject({ code: "CACHE_IO", details: { reason: "full", freeBytes: 4096 } });
-    expect(UNAVAILABLE_CODES).toContain("CACHE_IO");
+    expect(MEDIA_UNAVAILABLE_CODES).toContain("CACHE_IO");
     expect(readFileSync(join(out, key, "proxy.mp4"), "utf8")).toBe("mp4");
     expect((await cache.status()).entries).toBe(0);
   });

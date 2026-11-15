@@ -46,7 +46,9 @@ export function writeTree(root: string, shape: TreeShape): number {
       const dir = join(root, topName(t), subName(d));
       mkdirSync(dir, { recursive: true });
       for (const name of leafNames(shape, t, d)) {
-        writeFileSync(join(dir, name), Buffer.alloc(16 + (n % 64), n % 251));
+        // Never all `<`: that sniffs as an SVG (6D Decision 13), and the probe pass waits for every
+        // file to be refused.
+        writeFileSync(join(dir, name), Buffer.alloc(16 + (n % 64), n % 251 === 0x3c ? 0 : n % 251));
         n++;
       }
     }

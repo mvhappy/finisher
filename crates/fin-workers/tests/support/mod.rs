@@ -277,6 +277,12 @@ impl Proc {
         }
     }
 
+    /// The exit status, if the process has exited.
+    #[allow(dead_code, reason = "not every test binary polls")]
+    pub fn try_wait(&mut self) -> Option<ExitStatus> {
+        self.child.try_wait().unwrap()
+    }
+
     pub fn wait(&mut self) -> ExitStatus {
         let until = Instant::now() + WAIT;
         loop {

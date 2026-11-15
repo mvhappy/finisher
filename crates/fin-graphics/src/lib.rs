@@ -10,10 +10,9 @@
 #[forbid(unsafe_code)]
 pub mod image;
 
-/// SVG sanitising and rasterisation (6D Task 14).
 #[cfg(feature = "svg")]
 #[forbid(unsafe_code)]
-pub mod svg {}
+pub mod svg;
 
 /// Lottie frames through thorvg (6D Task 22); native only.
 #[cfg(feature = "lottie")]
