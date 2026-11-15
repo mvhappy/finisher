@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { pathForPlatform as pathOf } from "./platform-path.ts";
 import type { Harness } from "@finisher/contracts";
 import { finError } from "../errors.ts";
-import { type CliHome, knownHomes, protectedFiles, type Unconfinable } from "./cli-home-rule.ts";
+import { type CliHome, credentialScanDirs, knownHomes, protectedFiles, type Unconfinable } from "./cli-home-rule.ts";
 
 // Whether this is a test-hooks build: `cli-home.ts` sets it from fin-node, so the guard modules
 // and their tests load without fin-node (review 7D-4: the Windows PC run).
@@ -116,6 +116,7 @@ export async function resolveCliHome(
   // The as-written credential paths (not resolved: the guard stats them for identity, and
   // `stat` follows symlinks, so resolving here only adds a touch under the home during detection).
   const creds = protectedFiles(home, platform, parent, cwd);
+  const credDirs = credentialScanDirs(home, platform, parent, cwd);
   return {
     harness,
     home,
@@ -126,12 +127,23 @@ export async function resolveCliHome(
     guarded: [...new Set([...roots, ...real, ...known, ...knownReal])],
     prefixes,
     credentials: creds,
-    relativeHomes: relativeHomes(platform, parent),
+    credentialDirs: credDirs,
+    relativeEnv: relativeEnv(platform, parent),
     ...(unconfinable === undefined ? {} : { unconfinable }),
   };
 }
 
-/** The home variables `finisherd`'s environment sets to a relative path (`CliHome.relativeHomes`). */
-function relativeHomes(platform: NodeJS.Platform, parent: NodeJS.ProcessEnv): string[] {
-  return [parent.CLAUDE_CONFIG_DIR, parent.CODEX_HOME].filter((v): v is string => v !== undefined && v !== "" && !pathOf(platform).isAbsolute(v));
+/**
+ * The store variables `finisherd`'s environment sets to a **relative** path (review 7D codexo-2
+ * G2): the CLI would take each inside its own cwd, the workspace, so `cliHomeRule` re-resolves
+ * them there. Trimmed, as the CLI reads them (bundle `M`).
+ */
+const STORE_VARS = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "ANTHROPIC_CONFIG_DIR", "XDG_CONFIG_HOME", "CLAUDE_CODE_FEDERATION_CACHE_DIR", "APPDATA", "LOCALAPPDATA"] as const;
+function relativeEnv(platform: NodeJS.Platform, parent: NodeJS.ProcessEnv): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const k of STORE_VARS) {
+    const t = parent[k]?.trim();
+    if (t !== undefined && t !== "" && !pathOf(platform).isAbsolute(t)) out[k] = t;
+  }
+  return out;
 }

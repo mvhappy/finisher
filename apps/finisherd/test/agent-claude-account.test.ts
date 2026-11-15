@@ -933,8 +933,9 @@ describe("the CLI's own home", () => {
     // The spy's own rule: an inspection of the home or a target is allowed, anything else not.
     const h = "/x/home";
     const t = (fn: string, path: string) => ({ fn, path });
-    expect(forbiddenTouches([h], [t("realpath", h), t("lstatSync", `${h}/a`), t("statSync", h), t("native", h), t("readFileSync", "/x/other")])).toEqual([]);
-    for (const fn of ["readFileSync", "openSync", "readdirSync", "chmodSync", "copyFileSync", "writeFile", "rm", "spawn.cwd", "existsSync"]) {
+    // Directory enumeration (`readdir`, `opendir`) is an inspection too (review 7D codexo-2 G1).
+    expect(forbiddenTouches([h], [t("realpath", h), t("lstatSync", `${h}/a`), t("statSync", h), t("native", h), t("readdirSync", h), t("opendirSync", h), t("readFileSync", "/x/other")])).toEqual([]);
+    for (const fn of ["readFileSync", "openSync", "chmodSync", "copyFileSync", "writeFile", "rm", "spawn.cwd", "existsSync"]) {
       expect(forbiddenTouches([h], [t(fn, `${h}/.credentials.json`)]), fn).toHaveLength(1);
     }
     expect(forbiddenTouches([h], [t("readFileSync", "/x/home2/a")])).toEqual([]);

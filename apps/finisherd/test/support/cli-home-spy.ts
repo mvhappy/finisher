@@ -23,8 +23,11 @@ export interface Touch {
   readonly path: string;
 }
 
-/** Calls that only inspect a path's metadata or resolve it (a link's own text included): what the `cliHome` rule may make. */
-const INSPECT = new Set(["stat", "statSync", "lstat", "lstatSync", "realpath", "realpathSync", "native", "readlink", "readlinkSync"]);
+/** Calls that only inspect a path's metadata, resolve it, or enumerate a directory: what the `cliHome` rule may make. */
+// Directory enumeration (`readdir`, `opendir`) is metadata, never a content read: the guard
+// enumerates the small credential directories to find a hardlink alias by inode (review 7D
+// codexo-2 G1). Finisher still never opens, reads, writes, copies, chmods or removes a file there.
+const INSPECT = new Set(["stat", "statSync", "lstat", "lstatSync", "realpath", "realpathSync", "native", "readlink", "readlinkSync", "readdir", "readdirSync", "opendir", "opendirSync"]);
 
 export interface CliHomeSpy {
   readonly touched: Touch[];

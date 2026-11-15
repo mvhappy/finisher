@@ -74,7 +74,7 @@
 // shell has no `readOnlyHint`, so the CLI runs it serially, and the launcher kills its
 // descendants when the command ends.
 // Only `realpath`/`lstat` are called (never an open or a read): `test/support/cli-home-spy.ts`.
-import { lstatSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, opendirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { type PlatformPath, posix, win32 } from "node:path";
 import { pathForPlatform as pathOf } from "./platform-path.ts";
 import type { CliHomeRule } from "./cli-home.ts";
@@ -95,8 +95,12 @@ export interface PathEnv {
   readlink(p: string): string;
   /** `fs.statSync(…, {bigint})`: a file's identity (volume + inode), link count and kind; null on any error. */
   fileId(p: string): { readonly key: string; readonly nlink: number; readonly isFile: boolean } | null;
-  /** `fs.readdirSync(…, {withFileTypes})`: a directory's entries (the search scan); null on any error. */
-  readdir(p: string): { readonly name: string; readonly isDir: boolean; readonly isSymbolicLink: boolean }[] | null;
+  /**
+   * A directory's entries, read lazily so a consumer that stops early allocates no more (review
+   * 7D codexo-2 N1). `null` when the path is not a directory or cannot be opened. The entries
+   * never follow a link (`rg --hidden`'s walk).
+   */
+  readdir(p: string): Iterable<{ readonly name: string; readonly isDir: boolean; readonly isSymbolicLink: boolean }> | null;
 }
 
 /** The platform whose path functions resolve against this host's file system. */
@@ -122,11 +126,19 @@ export function hostEnv(platform: NodeJS.Platform = process.platform): PathEnv {
       }
     },
     readdir: (p) => {
+      let dir: ReturnType<typeof opendirSync>;
       try {
-        return readdirSync(p, { withFileTypes: true }).map((e) => ({ name: e.name, isDir: e.isDirectory(), isSymbolicLink: e.isSymbolicLink() }));
+        dir = opendirSync(p);
       } catch {
         return null;
       }
+      return (function* () {
+        try {
+          for (let e = dir.readSync(); e !== null; e = dir.readSync()) yield { name: e.name, isDir: e.isDirectory(), isSymbolicLink: e.isSymbolicLink() };
+        } finally {
+          dir.closeSync();
+        }
+      })();
     },
   };
 }
@@ -396,38 +408,75 @@ function globRoot(pattern: string, base: string, cwd: string, home: string | und
 }
 
 /** The identities of the protected credential files that have an alias (nlink > 1): a regular file sharing one is a hardlink alias (`CliHomeRule.credentials`, review 7D codex-o S1). */
-function protectedIds(rule: CliHomeRule, env: PathEnv): Set<string> {
-  const out = new Set<string>();
-  for (const f of rule.credentials ?? []) {
-    const id = env.fileId(f);
-    if (id !== null && id.isFile && id.nlink > 1) out.add(id.key);
-  }
-  return out;
-}
-
-/** The most entries `scanForAlias` reads before it gives up and denies (fails closed past the bound). */
+/** The most entries the credential-store and search scans read before failing closed (review 7D codexo-2 N1). */
 const SCAN_BUDGET = 50_000;
 
+/** The protected-identity inventory and whether it could be built in full (`complete`). */
+interface Inventory {
+  readonly ids: Set<string>;
+  readonly complete: boolean;
+}
+
 /**
- * Whether a bounded walk of `root` (links not followed, as `rg --hidden` walks) finds a regular
- * file with a protected identity (a hardlink alias), or runs past `SCAN_BUDGET` (fails closed).
+ * The identities (`nlink > 1`) of the credential files to protect (review 7D codexo-2 G1): the
+ * fixed-name files, and every regular file in the small credential directories (bounded,
+ * `complete: false` when a directory cannot be read in full). Only `stat`/`readdir`, never an open.
  */
-function scanForAlias(root: string, ids: Set<string>, env: PathEnv, budget: { n: number } = { n: SCAN_BUDGET }): boolean {
+function protectedIds(rule: CliHomeRule, env: PathEnv): Inventory {
+  const ids = new Set<string>();
+  let complete = true;
+  const add = (p: string) => {
+    const id = env.fileId(p);
+    if (id !== null && id.isFile && id.nlink > 1) ids.add(id.key);
+  };
+  for (const f of rule.credentials ?? []) add(f);
+  const budget = { n: SCAN_BUDGET };
+  const walk = (dir: string, depth: number, prefix?: string): void => {
+    const entries = env.readdir(dir);
+    if (entries === null) {
+      const id = env.fileId(dir);
+      if (id !== null && !id.isFile) complete = false;
+      return;
+    }
+    for (const e of entries) {
+      if (budget.n-- <= 0) {
+        complete = false;
+        return;
+      }
+      // A prefix (HOME's `.claude.json*`) limits a directory's enumeration to those names.
+      if (prefix !== undefined && !e.name.startsWith(prefix)) continue;
+      if (e.isSymbolicLink) continue;
+      const child = env.path.join(dir, e.name);
+      if (e.isDir) {
+        if (depth > 1) walk(child, depth - 1);
+      } else add(child);
+    }
+  };
+  for (const { dir, depth, prefix } of rule.credentialDirs ?? []) walk(dir, depth, prefix);
+  return { ids, complete };
+}
+
+/**
+ * Whether a bounded walk of `root` (links not followed, as `rg --hidden` walks) finds a hardlink
+ * alias. A regular file matches when its identity is in `inv.ids`, or — the inventory being
+ * incomplete — when it merely has `nlink > 1` (fail closed, review 7D codexo-2 G1). A directory
+ * that cannot be read, or a walk past `SCAN_BUDGET`, denies (fail closed, review 7D codexo-2 S4).
+ */
+function scanForAlias(root: string, inv: Inventory, env: PathEnv, budget: { n: number } = { n: SCAN_BUDGET }): boolean {
+  const hit = (id: { nlink: number; isFile: boolean; key: string } | null): boolean => id !== null && id.isFile && id.nlink > 1 && (inv.ids.has(id.key) || !inv.complete);
   const entries = env.readdir(root);
   if (entries === null) {
     const id = env.fileId(root);
-    return id !== null && id.isFile && id.nlink > 1 && ids.has(id.key);
+    // A regular file: match by identity. A directory (or an unknowable kind) we cannot enumerate: deny.
+    return id === null || !id.isFile ? true : hit(id);
   }
   for (const e of entries) {
     if (budget.n-- <= 0) return true;
     if (e.isSymbolicLink) continue;
     const child = env.path.join(root, e.name);
     if (e.isDir) {
-      if (scanForAlias(child, ids, env, budget)) return true;
-    } else {
-      const id = env.fileId(child);
-      if (id !== null && id.isFile && id.nlink > 1 && ids.has(id.key)) return true;
-    }
+      if (scanForAlias(child, inv, env, budget)) return true;
+    } else if (hit(env.fileId(child))) return true;
   }
   return false;
 }
@@ -447,11 +496,13 @@ export function cliHomeVerdict(rule: CliHomeRule, workspace: string, tool: strin
   const prefixes = rule.prefixes ?? [];
   // The identities of the protected credential files that actually have an alias (nlink > 1): a
   // regular file sharing one is a hardlink alias, wherever its path lies (review 7D codex-o S1).
-  const ids = protectedIds(rule, env);
+  const inv = protectedIds(rule, env);
+  // A target that is a regular file with `nlink > 1` and a protected identity — or, the inventory
+  // being incomplete, any such file — is a hardlink alias (review 7D codexo-2 G1, fail closed).
   const aliasHit = (p: string): boolean => {
-    if (ids.size === 0) return false;
+    if (inv.ids.size === 0 && inv.complete) return false;
     const id = env.fileId(p);
-    return id !== null && id.isFile && id.nlink > 1 && ids.has(id.key);
+    return id !== null && id.isFile && id.nlink > 1 && (inv.ids.has(id.key) || !inv.complete);
   };
   const inHome = (p: string) => rule.roots.some((r) => within(p, r, env)) || prefixes.some((x) => prefixed(p, x, env));
   const exceptions = (use: Use) => (use === "write" ? rule.write : [...rule.read, ...rule.write]);
@@ -464,7 +515,7 @@ export function cliHomeVerdict(rule: CliHomeRule, workspace: string, tool: strin
     // A search above a root, or above a folder the exceptions leave out (`plugins/data/`), walks into it.
     if (use === "search" && views.some((v) => [...rule.roots, ...prefixes, ...(rule.readExcluded ?? [])].some((r) => within(r, v, env)))) return "home";
     // A search whose folder holds a hardlink alias to a protected inode, at any depth (bounded, fails closed).
-    if (use === "search" && ids.size !== 0 && scanForAlias(s.real, ids, env)) return "aliased";
+    if (use === "search" && (inv.ids.size !== 0 || !inv.complete) && scanForAlias(s.real, inv, env)) return "aliased";
     if (!views.some(inHome)) return false;
     if (excepted(s.real, use) && (s.walked === undefined || excepted(s.walked, use))) return false;
     // A path spelled inside an exception whose target leaves it (module docs, point 3).
