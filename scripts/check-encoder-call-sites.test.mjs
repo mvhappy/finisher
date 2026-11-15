@@ -100,6 +100,85 @@ test("comments and strings are ignored", () => {
   assert.equal(r.code, 0, r.out);
 });
 
+// The distributed purposes (6E plan Task 1): a non-test source file that opens an encoder for
+// `Export`, `QaRender` or `Matte` is one of `DISTRIBUTED_CALLERS`; a `render_*.rs` never names `Proxy`.
+const MEDIA = "crates/fin-workers/src/media/";
+const openFor = (p) => `fn f() {\n    open_encoder(&EncoderConfig { purpose: EncodePurpose::${p} }, &caps);\n}\n`;
+const openAudioFor = (p) => `fn f() {\n    open_audio_encoder(&cfg, EncodePurpose::${p});\n}\n`;
+
+test("render_encode_may_open_for_export", () => {
+  const r = gate(
+    fixtureRoot({
+      [`${MEDIA}render_encode.rs`]: openFor("Export") + "fn g() { let p = EncodePurpose::QaRender; }\n",
+      [`${MEDIA}render_audio.rs`]: openAudioFor("Export"),
+    }),
+  );
+  assert.equal(r.code, 0, r.out);
+});
+
+test("render_may_not_open_for_proxy", () => {
+  const r = gate(fixtureRoot({ [`${MEDIA}render_encode.rs`]: openFor("Proxy") }));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /ENCODER_CALL_SITE crates\/fin-workers\/src\/media\/render_encode\.rs:2: EncodePurpose::Proxy in a render file/);
+  // Any render file, opener or not; the proxy pipeline keeps naming Proxy.
+  const other = gate(
+    fixtureRoot({
+      [`${MEDIA}render_video.rs`]: "fn f() {\n    let p = EncodePurpose::Proxy;\n}\n",
+      [`${MEDIA}encode_pipeline.rs`]: openFor("Proxy"),
+    }),
+  );
+  assert.equal(other.code, 1, other.out);
+  assert.equal(other.out.trim().split("\n").filter((l) => l.startsWith("ENCODER_CALL_SITE")).length, 1, other.out);
+  assert.match(other.out, /render_video\.rs:2: EncodePurpose::Proxy in a render file/);
+});
+
+test("export_call_outside_listed_files_refused", () => {
+  const r = gate(
+    fixtureRoot({
+      [`${MEDIA}other.rs`]: openFor("Export"),
+      "crates/fin-workers/src/qa.rs": openAudioFor("QaRender"),
+      "apps/finisherd/native/src/matte.rs": openFor("Matte"),
+      // Naming the purpose without opening is not a call site (the policy's own tables).
+      "crates/fin-media/src/backend.rs": "const P: [EncodePurpose; 1] = [EncodePurpose::Export];\n",
+    }),
+  );
+  assert.equal(r.code, 1, r.out);
+  const lines = r.out.trim().split("\n").filter((l) => l.startsWith("ENCODER_CALL_SITE"));
+  assert.equal(lines.length, 3, r.out);
+  assert.match(r.out, /media\/other\.rs:2: open_encoder for EncodePurpose::Export outside /);
+  assert.match(r.out, /fin-workers\/src\/qa\.rs:2: open_audio_encoder for EncodePurpose::QaRender outside /);
+  assert.match(r.out, /native\/src\/matte\.rs:2: open_encoder for EncodePurpose::Matte outside /);
+});
+
+test("export_in_tests_and_fakes_allowed", () => {
+  const inline = `fn real() {}\n#[cfg(test)]\nmod tests {\n    fn t() {\n        ${openFor("Export").replace(/\n/g, " ")}\n    }\n}\n`;
+  const r = gate(
+    fixtureRoot({
+      "crates/fin-codecs/tests/export.rs": openFor("Export"),
+      "crates/fin-codecs/src/testing/fake.rs": openAudioFor("Export"),
+      "crates/fin-codecs/examples/fixture.rs": openFor("QaRender"),
+      "crates/fin-codecs/benches/encode.rs": openFor("Matte"),
+      [`${MEDIA}inline.rs`]: inline,
+      // A `#[cfg(test)]` module in its own file, by its default path and by `#[path]`.
+      [`${MEDIA}pipe.rs`]: '#[cfg(test)]\n#[path = "pipe_tests.rs"]\nmod tests;\n#[cfg(test)]\nmod more;\n',
+      [`${MEDIA}pipe_tests.rs`]: openFor("Export"),
+      [`${MEDIA}pipe/more.rs`]: openFor("Export"),
+    }),
+  );
+  assert.equal(r.code, 0, r.out);
+  // Outside the test module the same file is checked.
+  const leak = gate(fixtureRoot({ [`${MEDIA}inline.rs`]: openFor("Export") + inline.replace("fn real() {}\n", "") }));
+  assert.equal(leak.code, 1, leak.out);
+  assert.match(leak.out, /media\/inline\.rs:2: open_encoder for EncodePurpose::Export outside /);
+});
+
+test("matte_caller_listed", async () => {
+  const { DISTRIBUTED_CALLERS } = await import("./check-encoder-call-sites.mjs");
+  assert.deepEqual(DISTRIBUTED_CALLERS, [`${MEDIA}render_encode.rs`, `${MEDIA}render_audio.rs`, `${MEDIA}matte_encode.rs`]);
+  const r = gate(fixtureRoot({ [`${MEDIA}matte_encode.rs`]: openFor("Matte") }));
+  assert.equal(r.code, 0, r.out);
+});
+
 test("passes on the real tree", () => {
   const r = gate(repo);
   assert.equal(r.code, 0, r.out);
