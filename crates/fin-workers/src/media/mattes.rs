@@ -5,8 +5,9 @@
 //! table at the plan's matte time (`MaskPlan.time`: a clip's source time, any other layer's
 //! local time, chosen by eval), and handed to the compositor as owned luma.
 //!
-//! - **Luma:** the decoded Y plane, tight, 8-bit (10-bit words rounded to 8 bits; P010's high
-//!   bits), with the range the container and stream tag (the compositor expands limited range).
+//! - **Luma:** the decoded Y plane, tight, 8-bit (10-bit values rounded to 8 bits, `(v + 2) >>
+//!   2`, whether a layout keeps them in a word's high bits, P010, or low bits), with the range
+//!   the container and stream tag (the compositor expands limited range).
 //! - **Orientation:** the matte file's own rotation tag is applied to the luma, so the picture
 //!   is in the matte's display orientation (a producer writes display-oriented frames, pl
 //!   §10.3); its pixel aspect is not (the compositor stretches the matte over the masked
@@ -17,9 +18,10 @@
 //!   cannot open (`open`: its code, with its details); `noVideo`; `decode` (with the decoder's
 //!   code and message); `format` for a picture with no luma plane. The layer is drawn unmasked
 //!   and the skip says so (`drawn: true`; export refuses it, 6E).
-//! - **Cache:** the last [`MAX_CACHED`] frames by (fingerprint, frame index, the opened file),
-//!   so consecutive frames on one matte frame (a still matte, a slowed clip) hand over the same
-//!   `Arc` (the compositor uploads it once a frame, however many passes read it).
+//! - **Cache:** the last [`MAX_CACHED`] frames, at most [`MAX_CACHED_BYTES`] of luma together,
+//!   by (fingerprint, frame index, the opened file), so consecutive frames on one matte frame (a
+//!   still matte, a slowed clip) hand over the same `Arc` (the compositor uploads it once a
+//!   frame, however many passes read it).
 
 use std::sync::Arc;
 
@@ -36,6 +38,10 @@ use super::sources::Sources;
 /// Matte frames kept between frames (a 1080p matte is 2 MB).
 pub const MAX_CACHED: usize = 8;
 
+/// The most luma the kept frames hold together (eight 1080p mattes, two at 4K; a larger
+/// frame is kept alone).
+pub const MAX_CACHED_BYTES: usize = 32 << 20;
+
 /// The recent matte frames: (fingerprint, path, frame index) → the picture, most recent last.
 #[derive(Default)]
 pub(crate) struct State {
@@ -51,9 +57,25 @@ impl State {
         Some(got)
     }
 
+    #[cfg(test)]
+    pub(super) fn bytes(&self) -> usize {
+        self.recent.iter().map(|(_, m)| m.luma.len()).sum()
+    }
+
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.recent.len()
+    }
+
+    /// Keeps `m` as the most recent, dropping the oldest until at most [`MAX_CACHED`] frames
+    /// and [`MAX_CACHED_BYTES`] of luma are kept (`m` alone when it is larger).
     fn put(&mut self, key: (String, String, usize), m: Arc<MattePicture>) {
-        if self.recent.len() >= MAX_CACHED {
-            drop(self.recent.remove(0));
+        let mut held: usize = self.recent.iter().map(|(_, m)| m.luma.len()).sum();
+        while !self.recent.is_empty()
+            && (self.recent.len() >= MAX_CACHED || held + m.luma.len() > MAX_CACHED_BYTES)
+        {
+            let (_, old) = self.recent.remove(0);
+            held -= old.luma.len();
         }
         self.recent.push((key, m));
     }
@@ -138,16 +160,17 @@ fn luma_of(f: &fin_codecs::DecodedFrame) -> Option<Vec<u8>> {
             PixelFormat::I420 | PixelFormat::Nv12 | PixelFormat::I422 | PixelFormat::I444 => {
                 out.extend_from_slice(r.get(..w)?);
             }
-            // The 10-bit value in a word's high bits: its top 8.
-            PixelFormat::P010 => {
-                let words = r.get(..2 * w)?;
-                out.extend(words.as_chunks::<2>().0.iter().map(|b| b[1]));
-            }
-            // The 10-bit value in a word's low bits, rounded to 8.
-            PixelFormat::I420p10 | PixelFormat::I422p10 | PixelFormat::I444p10 => {
+            // The 10-bit value in a word's high bits (P010) or low bits (planar), rounded to 8
+            // bits the same way.
+            PixelFormat::P010
+            | PixelFormat::I420p10
+            | PixelFormat::I422p10
+            | PixelFormat::I444p10 => {
+                let high = f.format == PixelFormat::P010;
                 let words = r.get(..2 * w)?;
                 out.extend(words.as_chunks::<2>().0.iter().map(|b| {
-                    let v = u32::from(u16::from_le_bytes([b[0], b[1]]) & 0x3ff);
+                    let word = u16::from_le_bytes([b[0], b[1]]);
+                    let v = u32::from(if high { word >> 6 } else { word & 0x3ff });
                     ((v + 2) >> 2).min(255) as u8
                 }));
             }

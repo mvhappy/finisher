@@ -151,7 +151,10 @@ pub fn matte_mapping(rotation: Rotation, size: Size, matte: Size) -> [f64; 6] {
 /// An adjustment layer's matte in frame space (6D Decision 10): the affine map from a target
 /// pixel centre (an accumulation of `target` pixels for a frame of `frame`) to the matte's
 /// pixel coordinates, the matte contain-fitted to the frame ([`base_box`] of its size). Pixels
-/// outside that box read 0.
+/// outside that box read 0. The matte's pixel aspect is not applied (here or by the worker,
+/// which hands over its luma as stored): its pixels are taken as square, as a producer's
+/// display-oriented frames are; a matte file with non-square pixels is fitted by its stored
+/// size.
 pub fn frame_matte_mapping(frame: Resolution, target: Size, matte: Size) -> [f64; 6] {
     let b = base_box(matte, frame, Fit::Contain);
     let (fx, fy) = (

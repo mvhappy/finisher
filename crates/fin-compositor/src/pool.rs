@@ -118,7 +118,11 @@ impl Pool {
         }
     }
 
-    /// How many textures are handed out: a mark for [`Pool::release_since`].
+    /// How many textures are handed out: a mark for [`Pool::release_since`]. **Invariant:** a
+    /// mark is a position in the handed-out list, so nothing may be released between a mark and
+    /// its `release_since` (a draw's; group pops and transition closes release between draws,
+    /// never inside one). A release there would shift the list and leave some of the draw's
+    /// textures out until the frame ends: too little released, never a live texture.
     pub fn mark(&self) -> usize {
         self.in_use.len()
     }
