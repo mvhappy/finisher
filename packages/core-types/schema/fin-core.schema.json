@@ -21112,7 +21112,7 @@
       "type": "object"
     },
     "TransitionKind": {
-      "description": "How a transition mixes its two items (sub-project 6 spec §4.3): both mix by\n`curve(progress)`; they differ in the space they mix in.",
+      "description": "How a transition mixes its two items (sub-project 6 spec §4.3): video mixes by an ease of\n`progress` (`linear`: `p`, `equalPower`: `3p² − 2p³`), audio by `curve(progress)`; the two\nkinds differ in the space they mix in.",
       "oneOf": [
         {
           "const": "crossfade",

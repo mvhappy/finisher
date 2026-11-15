@@ -1,7 +1,8 @@
 //! Transitions on the GPU ([`crate::transition`]): opening one copies the accumulation into a
 //! second ping-pong pair (`below`); a layer draws onto the frame's pair, the second one or
 //! both by swapping the pair into the frame; closing mixes the two in `blend.wgsl`'s `fs_mix`
-//! into the frame's other target.
+//! into the frame's other target and returns the pair to the pool, so the frame holds one
+//! extra pair however many transitions it has (they open and close one after another).
 
 use fin_core::{CoreError, TransitionKind};
 
@@ -54,7 +55,7 @@ impl Compositor {
     }
 
     /// Closes it: the lower composite (the frame's) mixed with the upper one by the upper
-    /// side's weight, into the frame's other target.
+    /// side's weight, into the frame's other target; the upper pair goes back to the pool.
     pub(crate) fn close(&mut self, f: &mut Frame<'_>, c: Close) {
         let Some((upper, cur)) = f.upper.take() else {
             debug_assert!(false, "a transition closes after it opens");
@@ -87,5 +88,9 @@ impl Compositor {
             None,
         );
         f.cur = next;
+        // The mix was the pair's last read: the next transition of the frame reuses it.
+        for t in &upper {
+            self.pool.release(t);
+        }
     }
 }

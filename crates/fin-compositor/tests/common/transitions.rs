@@ -5,14 +5,19 @@
 //! `(1 − s)·A′ + s·B′`, `s = p` (`linear`) or the ease `3p² − 2p³` (`equalPower`, video only),
 //! `crossfade` in display-encoded premultiplied values and `dissolve` in linear light.
 
+use std::collections::BTreeMap;
+
 use fin_compositor::RgbaColour;
 use fin_core::BlendMode;
-use fin_core::eval::{FramePlan, ItemKind, Layer, Role, TransitionState};
+use fin_core::eval::{EffectPlan, FramePlan, ItemKind, Layer, PlanValue, Role, TransitionState};
 use fin_media::Size;
 use fin_media::colour::convert::{from_linear, to_linear};
 use serde_json::json;
 
-use super::pictures::{Rasters, image_layer, plan, premultiply, solid, square};
+use super::chains::effect;
+use super::pictures::{
+    Raster, Rasters, gradient, image_layer, opaque_ramp, plan, premultiply, solid, square,
+};
 
 /// Clip A's colour (opaque, Rec.709 encoded).
 pub const A: [u8; 4] = [200, 60, 20, 255];
@@ -33,8 +38,19 @@ pub const MID: [f64; 3] = [0.25, 0.5, 0.75];
 pub const END: f64 = 1.0 - 1e-6;
 
 pub fn transition(kind: &str, curve: &str, progress: f64, role: &str) -> TransitionState {
+    transition_id("tr1", kind, curve, progress, role)
+}
+
+/// [`transition`] with the id `id` (one per track when several are open in a frame).
+pub fn transition_id(
+    id: &str,
+    kind: &str,
+    curve: &str,
+    progress: f64,
+    role: &str,
+) -> TransitionState {
     serde_json::from_value(json!({
-        "id": "tr1",
+        "id": id,
         "kind": kind,
         "curve": curve,
         "progress": progress,
@@ -80,6 +96,221 @@ pub fn rasters() -> Rasters {
         .map(|(k, v)| (k.to_string(), v))
         .into(),
     )
+}
+
+/// [`rasters`]' names with gradients instead of flat colours (the same opacity layout: `a`,
+/// `b`, `m` and `below` opaque, `ah` and `bh` partly transparent with alpha ramps, `as` and
+/// `m` squares in a transparent raster), so a one-LSB rounding offset shows on only some
+/// pixels and strict T1 holds against the reference. The straight colours are even, so the
+/// crossfade of two opaque sides at 0.5 lands on whole values rather than on rounding ties.
+pub fn gradient_rasters() -> Rasters {
+    let n = SIZE.width;
+    let raster = |seed: u32, alpha: &dyn Fn(u32, u32) -> u8| {
+        let mut data = Vec::with_capacity((n * n * 4) as usize);
+        for y in 0..n {
+            for x in 0..n {
+                let a = alpha(x, y);
+                let c = [
+                    ((x * 15 + seed * 31) % 256) as u8 & !1,
+                    ((y * 13 + seed * 17) % 256) as u8 & !1,
+                    (((x + y) * 7 + seed * 11) % 256) as u8 & !1,
+                ];
+                data.extend(c.map(|c| premultiply(c, a)));
+                data.push(a);
+            }
+        }
+        Raster {
+            size: SIZE,
+            data,
+            colour: RgbaColour::Rec709Encoded,
+        }
+    };
+    let inside = |lo: u32, hi: u32, a: u8| {
+        move |x: u32, y: u32| {
+            if (lo..hi).contains(&x) && (lo..hi).contains(&y) {
+                a
+            } else {
+                0
+            }
+        }
+    };
+    Rasters(
+        [
+            ("a", raster(1, &|_, _| 255)),
+            ("b", raster(2, &|_, _| 255)),
+            ("ah", raster(3, &|x, _| (60 + x * 12) as u8)),
+            ("bh", raster(4, &|_, y| (40 + y * 13) as u8)),
+            ("as", raster(5, &inside(3, 11, 200))),
+            ("m", raster(6, &inside(6, 14, 255))),
+            ("below", raster(7, &|_, _| 255)),
+        ]
+        .map(|(k, v)| (k.to_string(), v))
+        .into(),
+    )
+}
+
+/// An adjustment layer at `opacity` applying `effects`.
+pub fn adjustment(item: &str, opacity: f64, effects: Vec<EffectPlan>) -> Layer {
+    let mut l: Layer = serde_json::from_value(json!({
+        "item": item, "kind": "adjustment", "track": "V9", "local": "0",
+        "transform": {"position": [0, 0], "scale": [1, 1], "rotation": 0, "anchor": [0.5, 0.5]},
+        "crop": {"left": 0, "right": 0, "top": 0, "bottom": 0},
+        "opacity": opacity, "blend": "normal"
+    }))
+    .unwrap();
+    l.effects = effects;
+    l
+}
+
+/// The output size of [`blend_stacks`].
+pub const STACK_SIZE: Size = Size {
+    width: 64,
+    height: 48,
+};
+
+/// [`blend_stacks`]' rasters: an opaque ramp under gradients with alpha ramps.
+pub fn stack_rasters() -> Rasters {
+    Rasters(
+        [
+            ("ramp", opaque_ramp(64, 48)),
+            ("g1", gradient(40, 30, 1)),
+            ("g2", gradient(50, 36, 2)),
+            ("g3", gradient(64, 48, 3)),
+            ("g4", gradient(30, 40, 4)),
+        ]
+        .map(|(k, v)| (k.to_string(), v))
+        .into(),
+    )
+}
+
+/// Stacks the pro rule must hold on beyond [`pro_cases`] (6D Task 12 review O3), at `p`: two
+/// tracks' transitions in one frame, sides with `multiply`, `screen`, `overlay`, `add` and
+/// `lighten`, and both sides adjustment layers.
+pub fn blend_stacks(kind: &str, curve: &str, p: f64) -> Vec<(&'static str, FramePlan)> {
+    let il = |i: &str,
+              a: &str,
+              b: BlendMode,
+              o: f64,
+              s: f64,
+              pos: [f64; 2],
+              t: Option<(&str, f64, &str)>| {
+        let mut l = image_layer(i, a, b, o, s, pos);
+        l.transition = t.map(|(id, p, role)| transition_id(id, kind, curve, p, role));
+        l
+    };
+    let with = |mut l: Layer, role: &str| {
+        l.transition = Some(transition_id("t1", kind, curve, p, role));
+        l
+    };
+    let desat = EffectPlan {
+        params: BTreeMap::from([("saturation".into(), PlanValue::Number(0.0))]),
+        ..effect("fxColour", "colorAdjust")
+    };
+    let blur = EffectPlan {
+        params: BTreeMap::from([("radius".into(), PlanValue::Number(6.0))]),
+        ..effect("fxBlur", "blur")
+    };
+    let base = || {
+        il(
+            "base",
+            "ramp",
+            BlendMode::Normal,
+            1.0,
+            1.0,
+            [0.0, 0.0],
+            None,
+        )
+    };
+    let (w, h) = (STACK_SIZE.width, STACK_SIZE.height);
+    vec![
+        (
+            "two-tracks",
+            plan(
+                w,
+                h,
+                vec![
+                    base(),
+                    il(
+                        "a1",
+                        "g1",
+                        BlendMode::Normal,
+                        0.8,
+                        1.2,
+                        [-5.0, 3.0],
+                        Some(("t1", p, "out")),
+                    ),
+                    il(
+                        "b1",
+                        "g2",
+                        BlendMode::Multiply,
+                        0.9,
+                        1.0,
+                        [6.0, -2.0],
+                        Some(("t1", p, "in")),
+                    ),
+                    il(
+                        "a2",
+                        "g3",
+                        BlendMode::Screen,
+                        0.7,
+                        0.9,
+                        [0.0, 0.0],
+                        Some(("t2", 1.0 - p, "out")),
+                    ),
+                    il(
+                        "b2",
+                        "g4",
+                        BlendMode::Overlay,
+                        1.0,
+                        1.1,
+                        [3.0, 4.0],
+                        Some(("t2", 1.0 - p, "in")),
+                    ),
+                ],
+            ),
+        ),
+        (
+            "both-adjustments",
+            plan(
+                w,
+                h,
+                vec![
+                    base(),
+                    il("mid", "g1", BlendMode::Normal, 1.0, 1.3, [0.0, 0.0], None),
+                    with(adjustment("x1", 0.8, vec![desat]), "out"),
+                    with(adjustment("x2", 1.0, vec![blur]), "in"),
+                ],
+            ),
+        ),
+        (
+            "add-side-and-lighten",
+            plan(
+                w,
+                h,
+                vec![
+                    base(),
+                    il(
+                        "a1",
+                        "g3",
+                        BlendMode::Add,
+                        0.6,
+                        1.0,
+                        [0.0, 0.0],
+                        Some(("t1", p, "out")),
+                    ),
+                    il(
+                        "b1",
+                        "g2",
+                        BlendMode::Lighten,
+                        0.9,
+                        1.0,
+                        [6.0, -2.0],
+                        Some(("t1", p, "in")),
+                    ),
+                ],
+            ),
+        ),
+    ]
 }
 
 /// Clip A going out and clip B coming in, at `p`.
