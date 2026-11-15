@@ -167,7 +167,7 @@ pub(super) struct Chunks {
     per: u32,
     /// The chunk held: its index and bytes (header included).
     current: Option<(u32, Vec<u8>)>,
-    /// The most bytes held at once (tests).
+    /// The most chunk bytes held at once, the chunk just read included (tests).
     #[cfg(test)]
     pub peak: usize,
 }
@@ -201,7 +201,9 @@ impl Chunks {
             check_chunk(&bytes, &want, &name(k))?;
             #[cfg(test)]
             {
-                self.peak = self.peak.max(bytes.len());
+                // What is held once the new chunk is in: the old one too, had it not gone first.
+                let held = self.current.as_ref().map_or(0, |(_, b)| b.len());
+                self.peak = self.peak.max(held + bytes.len());
             }
             self.current = Some((k, bytes));
         }

@@ -27,9 +27,9 @@ fn chunks_of(frames: u32, size: Size) -> HashMap<u32, Vec<u8>> {
         .collect()
 }
 
-/// Reading every frame in order holds one chunk at a time (the peak is one chunk's file, never
-/// two, however many chunks), reads each chunk once, and a restart from frame 0 (an encoder
-/// fallback) reads chunk 0 again.
+/// Reading every frame in order holds one chunk at a time (the peak, counted when a chunk has been
+/// read with whatever was still held, is one chunk's file, never two, however many chunks), reads
+/// each chunk once, and a restart from frame 0 (an encoder fallback) reads chunk 0 again.
 #[test]
 fn memory_bounded_one_chunk() {
     let size = Size::new(64, 64);
