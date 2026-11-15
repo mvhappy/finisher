@@ -172,6 +172,37 @@ test("export_in_tests_and_fakes_allowed", () => {
   assert.match(leak.out, /media\/inline\.rs:2: open_encoder for EncodePurpose::Export outside /);
 });
 
+test("export_purpose_by_import_or_alias_refused", () => {
+  const open = "fn f(c: &Caps) {\n    let _ = open_encoder(&EncoderConfig { purpose: Export }, c);\n    let _ = EncodePurpose::Proxy;\n}\n";
+  const forms = [
+    "use fin_media::backend::EncodePurpose::*;\n",
+    "use fin_media::backend::EncodePurpose::{Export};\n",
+    "use fin_media::backend::EncodePurpose as P;\n",
+    "type P = fin_media::backend::EncodePurpose;\n",
+    "impl EncodePurpose { fn x() -> Self { Self::Export } }\n",
+  ];
+  for (const form of forms) {
+    const r = gate(fixtureRoot({ [`${MEDIA}x.rs`]: form + open }));
+    assert.equal(r.code, 1, `${form}: ${r.out}`);
+    assert.match(r.out, /media\/x\.rs:1: EncodePurpose imported, renamed or aliased/, form);
+  }
+  // A render file importing the variants to hide `Proxy` is caught the same way.
+  const r = gate(fixtureRoot({ [`${MEDIA}render_encode.rs`]: forms[0] + "fn g(c: &Caps) { let _ = EncodePurpose::Export; open_encoder(&EncoderConfig { purpose: Proxy }, c); }\n" }));
+  assert.equal(r.code, 1, r.out);
+  // The policy's own file names the type without opening: not a call site.
+  assert.equal(gate(fixtureRoot({ "crates/fin-media/src/backend.rs": forms[4] })).code, 0);
+});
+
+test("tests_dir_inside_src_is_checked", () => {
+  const r = gate(fixtureRoot({ "crates/fin-workers/src/tests/real.rs": openFor("Export"), [`${MEDIA}examples/real.rs`]: openFor("Export") }));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /src\/tests\/real\.rs:2: open_encoder for EncodePurpose::Export outside /);
+  assert.match(r.out, /media\/examples\/real\.rs:2: open_encoder for EncodePurpose::Export outside /);
+  // Loaded by a `#[cfg(test)] mod tests;` it is test code again.
+  const ok = gate(fixtureRoot({ "crates/fin-workers/src/lib.rs": "#[cfg(test)]\nmod tests;\n", "crates/fin-workers/src/tests/mod.rs": openFor("Export") }));
+  assert.equal(ok.code, 0, ok.out);
+});
+
 test("matte_caller_listed", async () => {
   const { DISTRIBUTED_CALLERS } = await import("./check-encoder-call-sites.mjs");
   assert.deepEqual(DISTRIBUTED_CALLERS, [`${MEDIA}render_encode.rs`, `${MEDIA}render_audio.rs`, `${MEDIA}matte_encode.rs`]);

@@ -53,6 +53,12 @@ export const DISTRIBUTED_CALLERS = [
 const DISTRIBUTED = /\bEncodePurpose\s*::\s*(Export|QaRender|Matte)\b/;
 const RENDER_FILE = /(^|\/)render_[^/]*\.rs$/;
 const PROXY = /\bEncodePurpose\s*::\s*Proxy\b/;
+// Ways to name a purpose without writing `EncodePurpose::<Variant>`: importing the variants
+// (`use …::EncodePurpose::*` / `::{Export}`), renaming the type (`as`, `type X = EncodePurpose`) or
+// `Self::` inside `impl EncodePurpose`. Refused in a file that opens an encoder, so the two purpose
+// rules below always see the literal variant. A purpose passed in a variable or deserialised is
+// out of a text gate's reach: `encoder_allowed` is the run-time backstop.
+const INDIRECT = /\bEncodePurpose\s*::\s*(?:\*|\{)|\bEncodePurpose\s+as\b|\btype\s+\w+\s*=\s*(?:[\w:]+::)?EncodePurpose\b|\bimpl\s+EncodePurpose\b/;
 const CFG_TEST_MOD = /#\[\s*cfg\s*\(\s*test\s*\)\s*\]\s*((?:#\[[^\]]*\]\s*)*)(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+(\w+)\s*([;{])/g;
 const PURPOSE = /\bEncodePurpose\s*::\s*\w+/;
 const DEFAULT = /#\[derive\([^)]*\bDefault\b[^)]*\)\]\s*(?:#\[[^\]]*\]\s*)*pub\s+struct\s+EncoderConfig\b|\bimpl\s+Default\s+for\s+EncoderConfig\b/;
@@ -62,10 +68,11 @@ export function scanned(path) {
   return path.endsWith(".rs") && /^(crates|apps)\//.test(path) && !path.startsWith("crates/fin-svt-sys/") && !path.includes("/target/");
 }
 
-/** Whether `path` is test-only by where it lives: `tests/`, `benches/`, `examples/`, not under a
- * `src/`, or `fin-codecs`' `testing/` fakes. */
+/** Whether `path` is test-only by where it lives: not under a `src/` (a crate's `tests/`,
+ * `benches/`, `examples/`), or `fin-codecs`' `testing/` fakes. A `tests/` directory inside `src/`
+ * is ordinary code unless a `#[cfg(test)] mod` loads it (`testModules`). */
 function testPath(path) {
-  return !/^(crates|apps)\/(.+\/)?src\//.test(path) || /\/(tests|benches|examples)\//.test(path) || path.startsWith(`${CODECS}testing/`);
+  return !/^(crates|apps)\/(.+\/)?src\//.test(path) || path.startsWith(`${CODECS}testing/`);
 }
 
 /** `body` (comments and strings blanked) with its inline `#[cfg(test)]` modules blanked too, and
@@ -122,6 +129,10 @@ export function findings(path, text, testOnly = false) {
   if (at !== -1) out.push(`ENCODER_CALL_SITE ${path}:${lineOf(at)}: EncoderConfig with a Default (its purpose must be written out)`);
   if (testOnly || testPath(path)) return out;
   const live = testModules(path, text, body).body;
+  if (OPENERS.some((name) => new RegExp(`(?<!fn\\s+)\\b${name}\\s*\\(`).test(live))) {
+    const ind = live.search(INDIRECT);
+    if (ind !== -1) out.push(`ENCODER_CALL_SITE ${path}:${lineOf(ind)}: EncodePurpose imported, renamed or aliased in a file that opens an encoder (write EncodePurpose::<Variant>)`);
+  }
   if (RENDER_FILE.test(path)) {
     const p = live.search(PROXY);
     if (p !== -1) out.push(`ENCODER_CALL_SITE ${path}:${lineOf(p)}: EncodePurpose::Proxy in a render file (export opens for Export or QaRender)`);
