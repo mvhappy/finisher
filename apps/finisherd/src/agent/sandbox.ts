@@ -242,10 +242,15 @@ export function openHostSandbox(purpose: "detect" | "probe", harness: Harness, d
  * caller's first listener comes after its own async steps: a CLI that exits at once (Claude
  * Code on an unknown `--resume`) could be gone by then, its lines with it (the lost transcript
  * read as an exit, on a loaded server). Piped here, in the spawn's own turn, nothing is lost.
- * While the child runs the pipe's backpressure holds it; once it has exited (its group is
- * killed then, so what is left is bounded) the rest is taken in whole, so a child nobody reads
- * still reaches its end and its pipe closes. Each side's early close tears the other down (by
- * hand, not `pipeline`: its premature-close error would reach readers with no error listener).
+ * While the child runs the pipe's backpressure holds it; once it has exited the rest is taken
+ * in whole, so a child nobody reads still reaches its end and its pipe closes. What is left is
+ * bounded only where nothing else can still write to the pipe: off Windows the group is killed
+ * at the leader's exit (`startProcess`), and a Windows launcher start runs in a job killed with
+ * the launcher. A Windows direct start kills the child alone: a grandchild that inherited its
+ * stdout or stderr keeps the pipe open and is forwarded without backpressure, unbounded
+ * (TODO(7E Task 15): kill the tree there, or cap the forward after exit). Each side's early
+ * close tears the other down (by hand, not `pipeline`: its premature-close error would reach
+ * readers with no error listener).
  */
 function keepOutput(child: SandboxedChild): SandboxedChild {
   const keep = (from: Readable) => {
