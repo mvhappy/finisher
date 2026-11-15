@@ -6,7 +6,7 @@
 // audited without its reason, the counters `server.status` reports, and the cost contract: an
 // event with no hook costs one map lookup and one `stat` per applying configuration file.
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { HookEvent, Principal, Session } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
@@ -119,7 +119,7 @@ describe("order and chain (Decision 4)", () => {
     project(f, [hook("p1", "UserPrompt", ctx("project-1"))]);
     local(f, [hook("l1", "UserPrompt", ctx("local-1"))]);
     const out = await fire(engine(f), "UserPrompt");
-    expect(out).toEqual({ ran: 5, context: "managed-1\n\nuser-1\n\nuser-2\n\nproject-1\n\nlocal-1", contextHooks: ["m1", "u1", "u2", "p1", "l1"] });
+    expect(out).toEqual({ ran: 5, context: "managed-1\n\nuser-1\n\nuser-2\n\nproject-1\n\nlocal-1", contextHooks: ["m1", "u1", "u2", "p1", "l1"], contextTexts: ["managed-1", "user-1", "user-2", "project-1", "local-1"] });
   });
 
   test("first_block_stops_chain: the third hook never starts", async () => {
@@ -250,7 +250,7 @@ describe("the observe queue (Decisions 1, 4, 18)", () => {
     await e.settled();
     expect(f.audits).toEqual([]);
     expect(f.notices.map((n) => n.notice)).toEqual([{ hook: { event: "JobDone", id: "nope", layer: "user", ignoredBlock: "ignored" } }]);
-    expect(f.delivered).toEqual([{ event: "JobDone", outcome: { ran: 2, context: "still runs", contextHooks: ["after"] } }]);
+    expect(f.delivered).toEqual([{ event: "JobDone", outcome: { ran: 2, context: "still runs", contextHooks: ["after"], contextTexts: ["still runs"] } }]);
     expect(e.stats().events.JobDone).toEqual({ runs: 2, blocks: 1, timeouts: 0, failures: 0 });
   });
 
@@ -512,6 +512,25 @@ describe("the kept index and shutdown (review of Task 4)", () => {
     expect(thrown.hook.stderr).toMatch(/<path>/);
     expect(thrown.hook.stderr).not.toMatch(/file:/);
     expect(thrown.hook.stderr.toLowerCase()).not.toContain(basename(tmp).toLowerCase());
+  });
+
+  test("hook_context_names_no_host_path: context and block reasons that reach a session are scrubbed as failure notices are", async () => {
+    const f = fixture();
+    const home = homedir();
+    user(f, [hook("leak", "UserPrompt", ctx(`config at ${join(f.serverData, "settings.json")}, keys in ${join(home, ".ssh", "id_ed25519")}, project ${join(f.dir, "src", "a.ts")}`)), hook("leak-block", "PreCommand", block(`refused: ${join(f.serverData, "auth", "x.key")} is locked`))]);
+    const out = await fire(engine(f), "UserPrompt");
+    // A path in the project stays useful, relative to it; a look-alike sibling folder is not the project.
+    // (A root's path goes up to a space or a quote, its comma with it, as in failure notices.)
+    expect(out.context).toBe("config at <path> keys in <path> project src/a.ts");
+    const blocked = await fire(engine(f), "PreCommand");
+    expect(blocked.blocked).toMatchObject({ hook: "leak-block", reason: "refused: <path> is locked" });
+    user(f, [hook("near", "UserPrompt", ctx(`root ${f.dir} and ${f.dir}2/b and \`${join(home, "x", "y")}\` and [${join(f.serverData, "z")}]`))]);
+    expect((await fire(engine(f), "UserPrompt")).context).toBe("root . and <path> and `<path>` and [<path>]");
+    // A plugin handler's context too (its reply is decoded by the same `checkReply`).
+    const config = new HookConfig({ serverData: f.serverData, trustOf: () => undefined, dirOf: () => f.dir, plugins: () => [{ plugin: "p", event: "UserPrompt", handler: "u" }] });
+    const e = engine(f, { config, plugins: { run: async () => ({ reply: "context", text: `see ${f.serverData}/plugins/store/p/x and file://${f.serverData}/y` }), digest: () => "d" } });
+    expect((await fire(e, "UserPrompt")).context).toContain("see <path> and <path>");
+    expect(JSON.stringify([out, blocked])).not.toContain(f.serverData);
   });
 
   test("strip_roots: a root with a space goes whole, in every form", () => {

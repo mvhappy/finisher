@@ -6080,6 +6080,10 @@ export interface Contributes {
   captionStyles?: CaptionStyleContribution[];
   commands?: CommandContribution[];
   fontCatalogs?: FontCatalogContribution[];
+  /**
+   * Format template files (package paths), from host API 1.3.
+   */
+  formatTemplates?: string[];
   hooks?: HookContribution[];
 }
 /**
