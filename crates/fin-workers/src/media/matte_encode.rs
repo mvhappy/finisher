@@ -138,10 +138,10 @@ pub(super) fn nominal_rate(table: &SampleTable) -> Rational {
     let frames = table.frames();
     let span = table.end_ticks() - frames[0].pts;
     let n = frames.len() as i64 * i64::from(table.timescale());
-    let r = Rational::new(n, span).unwrap_or_else(|_| Rational::from_int(30));
     if span <= 0 {
         return Rational::from_int(30);
     }
+    let r = Rational::new(n, span).unwrap_or_else(|_| Rational::from_int(30));
     if r.num() <= 1 << 30 && r.den() <= 1 << 30 {
         return r;
     }

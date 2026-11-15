@@ -56,7 +56,8 @@ describe("the kinds", () => {
     const files = k.files as (p: MatteEncodeParams) => ReadonlyArray<{ name: string; mode: string }>;
     expect(files(params()).map((f) => f.name)).toEqual(["in/table.bin", "in/alpha-000000.bin", "in/alpha-000001.bin", "out/"]);
     expect(k.dedupe!(params())).toBe(JSON.stringify([MEDIA_MATTE_ENCODE, "p1", "tx1"]));
-    expect(k.dedupe!(params({ txId: null }))).toBeUndefined();
+    const { txId: _, ...noTx } = params();
+    expect(k.dedupe!(noTx)).toBeUndefined();
   });
 
   test("the chunk layout is fin-media's (64 frames a chunk, at most 256 MiB)", () => {

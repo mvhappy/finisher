@@ -202,19 +202,9 @@ export declare class Engine {
    * for an asset that is not `media`.
    */
   prepareAssetJob(branch: string, asset: string, inputDir: string): Promise<string>;
-  /**
-   * The frames and display size a matte of video asset `source` on `branch` must have (6D Task
-   * 17): `{rev, fingerprint, frames, width, height}` JSON. Rejects `ASSET_NOT_FOUND`,
-   * `ASSET_TYPE_UNSUPPORTED` (not a video asset), `ASSET_CHANGED` and the probe's errors.
-   */
+  /** 6D Task 17 (`matte_job.rs`): a video asset's matte shape, `{rev, fingerprint, frames, width, height}` JSON. */
   matteSource(branch: string, source: string): Promise<string>;
-  /**
-   * Writes `table.bin` (the source's sample table) and the chunks staged in `stagedDir` into
-   * `inputDir` (the job's `in/`, which must exist) for a `media.matteEncode` with `paramsJson`,
-   * each chunk checked against the shape; resolves to `{rev, fingerprint, frames, chunks}` JSON.
-   * Rejects as `matteSource`, `JOB_PARAMS_INVALID` and `MEDIA_LIMIT` for the shape,
-   * `JOB_INPUT_INVALID {reason: framesOverSource | header}` and `SHM_REFUSED` (`truncated`, the checked open's).
-   */
+  /** A `media.matteEncode`'s `in/`: `table.bin` and the staged chunks, checked; `{rev, fingerprint, frames, chunks}` JSON. */
   prepareMatteJob(branch: string, paramsJson: string, stagedDir: string, inputDir: string): Promise<string>;
   /**
    * Prepares a `media.listen` (6C Task 21): writes `snapshot.json`, `manifest.json` (the assets
@@ -556,15 +546,13 @@ export * from "./library.js";
 export * from "./media-cache.js";
 // Thumbnail and filmstrip plans (`media-thumbs.js`, 6B-1 Task 15).
 export * from "./media-thumbs.js";
-// PCM feed plans (`media-pcm.js`, 6C Task 18).
+// PCM feed plans (`media-pcm.js`, 6C Task 18); proxy plans and the build's versions (`media-proxy.js`, 6B-1 Task 14).
 export * from "./media-pcm.js";
-// Proxy plans and the build's versions (`media-proxy.js`, 6B-1 Task 14).
 export * from "./media-proxy.js";
 // The native Windows pipe listener (`pipe.js`).
 export * from "./pipe.js";
-// The vault and the identity key (`vault.js`, 5B).
+// The vault and the identity key (`vault.js`, 5B); self-signed certificates and QR codes (`tls.js`, 5B).
 export * from "./vault.js";
-// Self-signed certificates and QR codes (`tls.js`, 5B).
 export * from "./tls.js";
 // The plugin store and registries (`registry.js`).
 export { Registry } from "./registry.js";
