@@ -51,7 +51,7 @@ use fin_media::{Rotation, Size};
 
 pub use lut::Lut3d;
 pub use matte::{MattePicture, choke_radius};
-pub use pass::{PassInput, PassOp, PassSize, StageInput, StagePass, level_size};
+pub use pass::{PassFormat, PassInput, PassOp, PassSize, StageInput, StagePass, level_size};
 
 use crate::f16::f16_round;
 use crate::picture::{PictureProvider, not_yet};

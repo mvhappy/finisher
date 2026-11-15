@@ -100,7 +100,7 @@ impl PictureProvider for Masks {
 }
 
 /// A matte of `w × h` whose texel `(x, y)` is `f(x, y)`.
-fn matte(w: u32, h: u32, range: Range, f: impl Fn(u32, u32) -> u8) -> Arc<MattePicture> {
+fn matte(w: u32, h: u32, range: Range, mut f: impl FnMut(u32, u32) -> u8) -> Arc<MattePicture> {
     let mut luma = Vec::with_capacity((w * h) as usize);
     for y in 0..h {
         for x in 0..w {
@@ -749,6 +749,100 @@ fn mask_textures_are_charged_and_refused_past_the_cap() {
         gpu.is_some() || std::env::var("FIN_REQUIRE_GPU").as_deref() != Ok("1"),
         "FIN_REQUIRE_GPU=1 but there is no adapter"
     );
+}
+
+/// A random full-range matte of `w × h` (seeded), most texels high, some low.
+fn speckled(w: u32, h: u32) -> Arc<MattePicture> {
+    let mut seed = 0x2545_f491_u32;
+    matte(w, h, Range::Full, move |_, _| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        if seed % 97 == 0 {
+            (seed % 200) as u8
+        } else {
+            200 + (seed % 56) as u8
+        }
+    })
+}
+
+/// A large choke (radius 700 along a 3840-texel axis; across 8 rows, the whole column) is the
+/// brute-force min over the clamped window, texel for texel (min is exact, the matte drawn
+/// 1:1), in the reference and within T1 on the GPU.
+#[test]
+fn large_choke_matches_brute_force_min() {
+    let (w, h) = (3840u32, 8u32);
+    let m = speckled(w, h);
+    let src = provider(vec![("w", white(w, h))], vec![("m1", m.clone())]);
+    let p = plan(
+        w,
+        h,
+        vec![masked(image("w"), mask_of("m1", 700.0, 0.0, false))],
+    );
+    let out = Size::new(w, h);
+    let r = render_alpha(&p, &src, out);
+    let luma = |x: i64, y: i64| m.luma[(y * i64::from(w) + x) as usize];
+    for y in 0..i64::from(h) {
+        // The horizontal min of each row's window, then the vertical min of those.
+        for x in (0..i64::from(w)).step_by(37) {
+            let mut want = 255u8;
+            for yy in 0..i64::from(h) {
+                for xx in (x - 700).max(0)..=(x + 700).min(i64::from(w) - 1) {
+                    want = want.min(luma(xx, yy));
+                }
+            }
+            assert_eq!(alpha(&r, x as u32, y as u32), want, "({x}, {y})");
+        }
+    }
+    #[cfg(not(target_os = "wasi"))]
+    if let Some(gpu) = fin_compositor::AdapterChoice::from_env()
+        .ok()
+        .and_then(|c| fin_compositor::Gpu::new(c).ok())
+    {
+        let mut c = fin_compositor::Compositor::new(&gpu);
+        let got = c
+            .render_with(&gpu, &p, &mut src.clone(), out, Start::Transparent)
+            .unwrap();
+        let m = fin_compositor::compare::t1(&r.rgba8, &got.rgba8);
+        assert!(fin_compositor::compare::passes(&m), "{m:?}");
+    }
+}
+
+/// A choke of 1000 timeline px on a 4K picture (3840 × 2160 processed 1:1, a 4K matte) fits
+/// the frame cap with room to spare: the walk's bound of the frame with that draw.
+#[test]
+fn choke_1000_at_4k_fits_the_frame_cap() {
+    use fin_compositor::memory::{
+        OUT_TEXEL, draw_bytes, frame_cap, input_bytes, pair_bytes, px, upload_bytes,
+    };
+    use fin_compositor::stages::{Resources, StageChain, StageContext};
+    let out = Size::new(3840, 2160);
+    let res = Resources {
+        luts: BTreeMap::new(),
+        matte: Some(Ok(Arc::new(MattePicture {
+            size: out,
+            luma: vec![255; px(out) as usize],
+            range: Range::Full,
+        }))),
+    };
+    let l = masked(image("w"), mask_of("m1", 1000.0, 0.0, false));
+    let context = StageContext {
+        level: 0,
+        processed: out,
+        axis_scale: [1.0, 1.0],
+        input_level: 0,
+        rotation: Rotation::R0,
+    };
+    let (chain, issues) = StageChain::build(&l, context, &res);
+    assert!(issues.is_empty());
+    let passes = chain.stages[0].passes.len();
+    assert!(passes <= 10, "{passes} passes");
+    let bound = pair_bytes(out)
+        + px(out) * OUT_TEXEL
+        + upload_bytes(out)
+        + input_bytes(&chain)
+        + draw_bytes(out, &chain, out);
+    assert!(bound < frame_cap(out), "{bound} ≥ {}", frame_cap(out));
 }
 
 /// A fresh provider for each render.

@@ -2,7 +2,8 @@
 //! down to its processed level `ℓ`, each stage pass then renders into a fresh premultiplied
 //! `rgba16float` target of its size from the texture pool (a box-down pass through the mip
 //! pass), reading the picture and the inputs its [`StagePass`](crate::stages::StagePass)
-//! names, and the result gets its own box chain for the layer pass. The pool recycles the
+//! names (a pass's target goes back to the pool once the last pass of its stage that reads it
+//! has run), and the result gets its own box chain for the layer pass. The pool recycles the
 //! targets when the frame ends, so a steady sequence of frames allocates nothing after its
 //! first; the stage inputs are uploaded once per `Arc` a frame, from the pool too
 //! (`stage_inputs.rs`).
@@ -13,9 +14,42 @@ use fin_media::Size;
 use crate::gpu::Compositor;
 use crate::gpu_pass::{Frame, bind, bind_from, pass, too_large, uniform, view};
 use crate::ingest::level_key;
+use crate::pipelines::SINGLE;
 use crate::pipelines::Stage;
 use crate::stages::pass::{Bound, Step, execute};
-use crate::stages::{PassOp, StageChain, StageInput};
+use crate::stages::{
+    PassFormat, PassInput, PassOp, Stage as ChainStage, StageChain, StageInput, StagePass,
+};
+
+/// The index of `pass` in `stage`.
+fn pass_index(stage: &ChainStage, pass: &StagePass) -> usize {
+    stage
+        .passes
+        .iter()
+        .position(|p| std::ptr::eq(p, pass))
+        .expect("a pass of its stage")
+}
+
+/// For each pass of `stage`, the last pass of the stage that reads its target (`None`: none
+/// does; the stage's last target is its output, read after it).
+fn last_reads(stage: &ChainStage) -> Vec<Option<usize>> {
+    let mut last = vec![None; stage.passes.len()];
+    for (j, p) in stage.passes.iter().enumerate() {
+        let reads = std::iter::once(p.input).chain(p.inputs.iter().filter_map(|i| match i {
+            StageInput::Picture(sel) => Some(*sel),
+            _ => None,
+        }));
+        for sel in reads {
+            let k = match sel {
+                PassInput::Previous if j > 0 => j - 1,
+                PassInput::Pass(n) => n,
+                _ => continue,
+            };
+            last[k] = Some(j);
+        }
+    }
+    last
+}
 
 impl Compositor {
     /// A scratch picture of `width × height` texels (premultiplied `rgba16float`, rendered to
@@ -32,7 +66,12 @@ impl Compositor {
     /// `to` as the exact 2×2 box of `above` (`mip.wgsl`).
     fn box_into(&mut self, f: &mut Frame<'_>, above: &wgpu::Texture, to: &wgpu::Texture) {
         let device = f.gpu.device();
-        let pm = self.pipelines.get(device, Stage::Mip);
+        let stage = if to.format() == SINGLE {
+            Stage::MipSingle
+        } else {
+            Stage::Mip
+        };
+        let pm = self.pipelines.get(device, stage);
         let av = view(above);
         let g = bind(device, &pm, vec![wgpu::BindingResource::TextureView(&av)]);
         pass(
@@ -79,6 +118,9 @@ impl Compositor {
         // A pass whose target the pool refuses stops the chain: the error is the answer (the
         // frame is not submitted), the input stands in for the pictures not made.
         let mut failed = None;
+        // The stage being run and the targets its passes made so far (released once their
+        // last reader in the stage has run).
+        let mut current: Option<(*const ChainStage, Vec<Option<wgpu::Texture>>)> = None;
         let done = execute(
             &chain.stages,
             input,
@@ -89,10 +131,29 @@ impl Compositor {
                     return step.src.clone();
                 }
                 let src = step.src.clone();
-                self.run_pass(f, step).unwrap_or_else(|e| {
+                let (stage, j) = (step.stage, pass_index(step.stage, step.pass));
+                let out = self.run_pass(f, step).unwrap_or_else(|e| {
                     failed = Some(e);
-                    src
-                })
+                    src.clone()
+                });
+                if current
+                    .as_ref()
+                    .is_none_or(|(s, _)| !std::ptr::eq(*s, stage))
+                {
+                    current = Some((stage, Vec::new()));
+                }
+                let (_, made) = current.as_mut().expect("just set");
+                made.push(Some(out.clone()));
+                for (k, last) in last_reads(stage).into_iter().enumerate() {
+                    if last == Some(j)
+                        && k + 1 < stage.passes.len()
+                        && let Some(t) = made.get_mut(k).and_then(Option::take)
+                        && t != src
+                    {
+                        self.pool.release(&t);
+                    }
+                }
+                out
             },
         );
         failed.map_or(Ok(done), Err)
@@ -105,7 +166,11 @@ impl Compositor {
         step: Step<'_, wgpu::Texture>,
     ) -> Result<wgpu::Texture, CoreError> {
         let (device, queue) = (f.gpu.device(), f.gpu.queue());
-        let target = self.scratch(device, step.size.width, step.size.height)?;
+        let mut key = level_key(step.size.width, step.size.height);
+        if step.pass.format == PassFormat::Single {
+            key.format = SINGLE;
+        }
+        let target = self.pool.acquire(device, key)?;
         let shader = match step.pass.op {
             PassOp::BoxDown => {
                 self.box_into(f, step.src, &target);
@@ -113,7 +178,11 @@ impl Compositor {
             }
             PassOp::Shader(s) => s,
         };
-        let pl = self.pipelines.get(device, Stage::Effect(shader));
+        let stage = match step.pass.format {
+            PassFormat::Rgba => Stage::Effect(shader),
+            PassFormat::Single => Stage::EffectSingle(shader),
+        };
+        let pl = self.pipelines.get(device, stage);
         let mut textures = vec![step.src.clone()];
         for i in &step.inputs {
             textures.push(match i {

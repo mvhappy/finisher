@@ -790,25 +790,39 @@ fn warm_reaches_every_pipeline() {
     want.extend([1, 3, 5, 6].map(Stage::Blend));
     // 6D: the RGBA ingest, the adjustment mix and each effect stage's passes (keyed by module
     // and entry).
-    want.extend([Stage::IngestRgba, Stage::Adjust, Stage::AdjustMasked]);
+    want.extend([
+        Stage::IngestRgba,
+        Stage::Adjust,
+        Stage::AdjustMasked,
+        Stage::MipSingle,
+    ]);
+    let shader = |module, entry| fin_compositor::stages::StageShader {
+        module,
+        source: "",
+        entry,
+    };
     want.extend(
         [
             ("stage colour adjust", "fs_colour_adjust"),
             ("stage lut", "fs_lut"),
             ("stage blur", "fs_blur_h"),
             ("stage blur", "fs_blur_v"),
+            ("stage matte", "fs_matte_apply"),
+        ]
+        .map(|(module, entry)| Stage::Effect(shader(module, entry))),
+    );
+    // A mask's single-value passes (Task 16 review O2): its alpha, choke, feather and an
+    // adjustment layer's weight.
+    want.extend(
+        [
             ("stage matte", "fs_matte"),
             ("stage matte", "fs_matte_apply"),
             ("stage choke", "fs_choke_h"),
             ("stage choke", "fs_choke_v"),
+            ("stage blur", "fs_blur_h"),
+            ("stage blur", "fs_blur_v"),
         ]
-        .map(|(module, entry)| {
-            Stage::Effect(fin_compositor::stages::StageShader {
-                module,
-                source: "",
-                entry,
-            })
-        }),
+        .map(|(module, entry)| Stage::EffectSingle(shader(module, entry))),
     );
     let stages = c.pipeline_stages();
     for s in &want {
