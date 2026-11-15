@@ -188,7 +188,10 @@ fn project_at_hash_names_the_record() {
     let e = env();
     let (mut s, states) = store(&e, 3);
     // Rev 0 has no record; every later rev names the one at its seq, the head's included.
-    assert_eq!(s.project_and_hash_at(MAIN, 0).unwrap(), (states[0].clone(), None));
+    assert_eq!(
+        s.project_and_hash_at(MAIN, 0).unwrap(),
+        (states[0].clone(), None)
+    );
     let (p2, h2) = s.project_and_hash_at(MAIN, 2).unwrap();
     assert_eq!(p2, states[2]);
     let (p3, h3) = s.project_and_hash_at(MAIN, 3).unwrap();

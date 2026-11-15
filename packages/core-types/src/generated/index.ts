@@ -2446,7 +2446,7 @@ export type WorkerSandbox = "none" | "landlock" | "worker";
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "OriginalState".
  */
-export type OriginalState = "ok" | "missing" | "link" | "cloudOnly" | "escapes" | "io";
+export type OriginalState = "ok" | "missing" | "link" | "cloudOnly" | "escapes" | "changed" | "io";
 /**
  * Where a parameter lives. An effect's paths are `<kind>.<param>`; on an item they are
  * addressed as `effects.<fx>.<param>`.
@@ -10481,6 +10481,11 @@ export interface RenderFacts {
    */
   rev: number;
   timeline: string;
+  /**
+   * The `txHash` of the record at `rev` (absent at rev 0): the rev alone does not name a
+   * state, since an import rewind can give the same seq to another record (4B).
+   */
+  txHash?: string;
 }
 /**
  * `in/manifest.json` (spec §4.2): built by `fin-node` from the snapshot's asset table,

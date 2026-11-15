@@ -13727,12 +13727,17 @@
         },
         {
           "const": "cloudOnly",
-          "description": "A cloud placeholder whose data is not on this machine: never read.",
+          "description": "A cloud placeholder whose data is not on this machine, or an original in a placeholder\ndirectory: never read.",
           "type": "string"
         },
         {
           "const": "escapes",
           "description": "A stored relative path that leaves the project folder.",
+          "type": "string"
+        },
+        {
+          "const": "changed",
+          "description": "The file changed between its stat and its open (6A's `changed`): read again.",
           "type": "string"
         },
         {
@@ -18109,6 +18114,10 @@
           "type": "integer"
         },
         "timeline": {
+          "type": "string"
+        },
+        "txHash": {
+          "description": "The `txHash` of the record at `rev` (absent at rev 0): the rev alone does not name a\nstate, since an import rewind can give the same seq to another record (4B).",
           "type": "string"
         }
       },

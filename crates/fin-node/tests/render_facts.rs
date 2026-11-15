@@ -601,7 +601,12 @@ fn digest_pins_the_record_at_rev() {
     let mut s = stored(&e);
     s.commit(tx("m3", 2, vec![marker("first")])).unwrap();
     let before = facts(&read(&s, MAIN, Some(3)).unwrap(), "tl1", None, None, None).unwrap();
-    assert!(before.tx_hash.as_deref().is_some_and(|h| h.starts_with("blake3:")));
+    assert!(
+        before
+            .tx_hash
+            .as_deref()
+            .is_some_and(|h| h.starts_with("blake3:"))
+    );
     let conn = rusqlite::Connection::open(s.db_path()).unwrap();
     for table in ["txs", "snapshots"] {
         conn.execute(
@@ -666,13 +671,20 @@ fn a_placeholder_parent_is_cloud_only_and_never_opened() {
         "openLog": log,
         "paths": { "cloud": { "placeholder": "dataless" } },
     });
-    fs::write(tmp.path().join(fin_library::overlay::FILE), spec.to_string()).unwrap();
+    fs::write(
+        tmp.path().join(fin_library::overlay::FILE),
+        spec.to_string(),
+    )
+    .unwrap();
     let p = one_clip(vec![media("a1", "cloud/a.mov", &fp)]);
     let f = facts(&at(p, tmp.path()), "tl1", None, None, None).unwrap();
     assert_eq!(state(&f, "a1"), OriginalState::CloudOnly);
     assert_eq!(f.originals[0].fingerprint, None);
     let opens = fs::read_to_string(&log).unwrap_or_default();
-    assert!(!opens.contains("cloud"), "the placeholder directory was opened: {opens}");
+    assert!(
+        !opens.contains("cloud"),
+        "the placeholder directory was opened: {opens}"
+    );
 }
 
 // ---- size -----------------------------------------------------------------------------------
