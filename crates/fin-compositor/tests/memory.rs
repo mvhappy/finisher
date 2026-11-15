@@ -389,3 +389,227 @@ fn the_pool_refuses_past_the_frame_cap() {
     assert!(c.pool_stats().bytes <= 64 << 10);
     assert!(c.scale_rgba8(&gpu, &src, Size::new(160, 90)).is_ok());
 }
+
+// GPU and reference parity under the frame cap (Task 15 second re-check): the walk refuses,
+// the pool's backstop never fires, for root and nested transitions, adjustment layers and
+// layers drawn onto both sides of an open transition.
+
+/// A transition's side.
+fn side(mut l: Layer, kind: &str, role: &str) -> Layer {
+    l.transition = Some(common::transitions::transition(kind, "linear", 0.4, role));
+    l
+}
+
+fn blur(radius: f64) -> EffectPlan {
+    EffectPlan {
+        id: "fxb".into(),
+        kind: "blur".into(),
+        params: BTreeMap::from([(
+            "radius".into(),
+            serde_json::from_value(json!(radius)).unwrap(),
+        )]),
+    }
+}
+
+/// The review's repro: eight small images (uploads held to the frame's end), then a root
+/// dissolve; the cap holds the frame, the eight uploads and one draw.
+fn root_transition_after_uploads() -> (FramePlan, u64) {
+    let small = |item: &str| image_layer(item, "red", BlendMode::Multiply, 1.0, 0.3, [0.0, 0.0]);
+    let mut layers: Vec<Layer> = (0..8).map(|k| small(&format!("s{k}"))).collect();
+    layers.push(side(small("a"), "crossfade", "out"));
+    layers.push(side(small("b"), "crossfade", "in"));
+    let frame = pair_bytes(OUT) + px(OUT) * OUT_TEXEL;
+    let red = Size::new(32, 32);
+    let cap = frame + 8 * upload_bytes(red) + chain_bytes(red) + px(OUT) * 8;
+    assert_eq!(cap, 160_456);
+    (plan(64, 64, layers), cap)
+}
+
+/// The review's sweep plan: a root dissolve whose incoming side is a blurred group holding a
+/// blurred, LUT-graded child, an adjustment layer and a transition into a blurred nested
+/// group; a root adjustment layer, small images and several blend modes.
+fn complex() -> FramePlan {
+    use common::chains::asset_effect;
+    let img = |item: &str, asset: &str, scale: f64, blend: BlendMode| {
+        let mut l = image_layer(item, asset, blend, 0.9, scale, [1.0, 2.0]);
+        l.kind = ItemKind::Clip;
+        l
+    };
+    let mut x = img("x", "g", 0.5, BlendMode::Screen);
+    x.effects = vec![blur(2.0), asset_effect("fxl", "lut", "lut1")];
+    let mut inner = group("g2", 64, vec![img("y", "g", 0.7, BlendMode::Multiply)]);
+    inner.effects = vec![blur(1.5)];
+    let mut g1 = group(
+        "g1",
+        128,
+        vec![
+            x,
+            common::transitions::adjustment("adj", 0.7, vec![blur(1.0)]),
+            side(img("t1", "red", 1.0, BlendMode::Normal), "dissolve", "out"),
+            side(inner, "dissolve", "in"),
+            img("z", "red", 0.4, BlendMode::Overlay),
+        ],
+    );
+    g1.effects = vec![blur(1.0)];
+    let mut layers = vec![img("base", "ramp", 1.0, BlendMode::Normal)];
+    for k in 0..4 {
+        layers.push(img(&format!("s{k}"), "red", 0.3, BlendMode::Multiply));
+    }
+    layers.push(side(
+        img("ra", "g", 0.8, BlendMode::Normal),
+        "dissolve",
+        "out",
+    ));
+    layers.push(side(g1, "dissolve", "in"));
+    layers.push(common::transitions::adjustment(
+        "adj2",
+        0.5,
+        vec![blur(2.0)],
+    ));
+    layers.push(img("top", "red", 0.5, BlendMode::Add));
+    plan(64, 64, layers)
+}
+
+/// Layers drawn onto both sides of an open root transition (between its sides: a picture with
+/// a blur, a group, small images), an adjustment layer as the incoming side.
+fn both_sides() -> FramePlan {
+    let mut between = image_layer("m", "g", BlendMode::Overlay, 0.8, 0.6, [-3.0, 2.0]);
+    between.effects = vec![blur(1.5)];
+    let mut layers = vec![
+        clip("base", "ramp", 1.0, BlendMode::Normal),
+        side(clip("a", "red", 0.9, BlendMode::Normal), "crossfade", "out"),
+        between,
+        group("n1", 96, vec![clip("c", "red", 0.5, BlendMode::Screen)]),
+    ];
+    for k in 0..3 {
+        layers.push(clip(&format!("s{k}"), "red", 0.2, BlendMode::Multiply));
+    }
+    layers.push(side(
+        common::transitions::adjustment("adj", 0.8, vec![blur(2.0)]),
+        "crossfade",
+        "in",
+    ));
+    plan(64, 64, layers)
+}
+
+/// The provider of the parity plans (with the corpus LUT for `lut1`).
+/// Masks (Task 16): a masked clip (choke 2, feather 3), a masked group with a wide feather
+/// (its alpha's box mip), and a masked adjustment layer with a strided choke (70) and a
+/// feather, over a base; the staged provider's matte for every mask.
+fn masks() -> FramePlan {
+    let mask = |choke: f64, feather: f64, invert: bool| {
+        Some(fin_core::eval::MaskPlan {
+            choke,
+            feather,
+            invert,
+            ..common::chains::mask("m1")
+        })
+    };
+    let mut c = clip("mc", "g", 0.4, BlendMode::Normal);
+    c.mask = mask(2.0, 3.0, false);
+    let mut g = group("mg", 96, vec![clip("gc", "ramp", 1.0, BlendMode::Normal)]);
+    g.mask = mask(0.0, 60.0, true);
+    let mut a = clip("ma", "g", 1.0, BlendMode::Normal);
+    a.kind = ItemKind::Adjustment;
+    a.source = None;
+    a.effects = vec![blur(1.0)];
+    a.mask = mask(70.0, 4.0, false);
+    plan(
+        64,
+        64,
+        vec![clip("base", "ramp", 1.0, BlendMode::Normal), c, g, a],
+    )
+}
+
+fn staged() -> common::chains::Staged {
+    common::chains::Staged::new(pictures())
+}
+
+/// The smallest cap that holds the frame itself: its pair, its output and a root
+/// transition's upper pair. (At the real caps it always fits, `root_fits_the_real_caps`.)
+fn root_floor() -> u64 {
+    2 * pair_bytes(OUT) + px(OUT) * OUT_TEXEL
+}
+
+/// The frame's own accumulations, output and a root transition's upper pair fit the real
+/// caps at every output size the GPU can make (up to 8192²).
+#[test]
+fn root_fits_the_real_caps() {
+    for side in [64, 1080, 2160, 4096, 7680, 8192] {
+        let out = Size::new(side, side);
+        let root = 2 * pair_bytes(out) + px(out) * OUT_TEXEL;
+        assert!(
+            root <= frame_cap(out),
+            "{out:?}: {root} > {}",
+            frame_cap(out)
+        );
+    }
+}
+
+/// The review's repro: the reference skips the transition's sides; the GPU must render the
+/// same frame, not fail it in the pool.
+#[cfg(not(target_os = "wasi"))]
+#[test]
+fn root_transition_after_uploads_parity() {
+    use fin_compositor::Compositor;
+
+    let Some(gpu) = gpu() else { return };
+    let (p, cap) = root_transition_after_uploads();
+    let (want, got) = with_caps(cap, cap, || {
+        let want = reference::render(&p, &mut pictures(), OUT);
+        let mut c = Compositor::new(&gpu);
+        (want, c.render(&gpu, &p, &mut pictures(), OUT))
+    });
+    let got = got.expect("the GPU renders the frame the reference renders");
+    assert_eq!(got.skipped, want.skipped);
+    assert!(!want.skipped.is_empty(), "the cap refuses something");
+}
+
+/// Caps from the frame's floor up in 24 KB steps, until the reference refuses nothing (the
+/// review swept to 8 MB in 6 KB steps; past that cap nothing changes): at every cap the GPU
+/// renders each parity plan with the reference's skips (none unlimited), never failing in the
+/// pool, and what its pool hands out stays under the cap.
+#[cfg(not(target_os = "wasi"))]
+#[test]
+fn gpu_and_reference_refuse_alike_at_every_cap() {
+    use fin_compositor::Compositor;
+
+    let Some(gpu) = gpu() else { return };
+    let plans = [
+        ("repro", root_transition_after_uploads().0),
+        ("complex", complex()),
+        ("both-sides", both_sides()),
+        ("masks", masks()),
+    ];
+    let mut bad = Vec::new();
+    for (name, p) in &plans {
+        let full = reference::render(p, &mut staged(), OUT);
+        assert!(full.skipped.is_empty(), "{name}: {:?}", full.skipped);
+        let mut refused = 0;
+        let mut cap = root_floor();
+        while cap < 8_000_000 {
+            let (want, got, peak) = with_caps(cap, cap, || {
+                let want = reference::render(p, &mut staged(), OUT);
+                let mut c = Compositor::new(&gpu);
+                let got = c.render(&gpu, p, &mut staged(), OUT);
+                (want, got, c.pool_stats().peak)
+            });
+            let done = want.skipped.is_empty();
+            refused += usize::from(!done);
+            match got {
+                Err(e) => bad.push(format!("{name} at {cap}: {} {}", e.code, e.details)),
+                Ok(r) if r.skipped != want.skipped => {
+                    bad.push(format!("{name} at {cap}: skips differ"));
+                }
+                Ok(_) if peak > cap => bad.push(format!("{name} at {cap}: peak {peak}")),
+                Ok(_) => {}
+            }
+            if done {
+                break;
+            }
+            cap += 24 << 10;
+        }
+        assert!(refused > 0, "{name}: the sweep refuses something");
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}

@@ -1,6 +1,7 @@
 //! Scratch targets in source space (6D Decision 5): a layer with stages is ingested and boxed
-//! down to its processed level `ℓ`, each stage pass then renders into a fresh premultiplied
-//! `rgba16float` target of its size from the texture pool (a box-down pass through the mip
+//! down to its processed level `ℓ`, each stage pass then renders into a fresh target of its size
+//! and format from the texture pool (premultiplied `rgba16float`, or `r16float` for a mask's
+//! single-value passes) (a box-down pass through the mip
 //! pass), reading the picture and the inputs its [`StagePass`](crate::stages::StagePass)
 //! names (a pass's target goes back to the pool once the last pass of its stage that reads it
 //! has run), and the result gets its own box chain for the layer pass. The pool recycles the

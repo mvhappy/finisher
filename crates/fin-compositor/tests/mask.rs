@@ -758,7 +758,7 @@ fn speckled(w: u32, h: u32) -> Arc<MattePicture> {
         seed ^= seed << 13;
         seed ^= seed >> 17;
         seed ^= seed << 5;
-        if seed % 97 == 0 {
+        if seed.is_multiple_of(97) {
             (seed % 200) as u8
         } else {
             200 + (seed % 56) as u8
