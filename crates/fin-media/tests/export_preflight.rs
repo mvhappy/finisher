@@ -522,7 +522,7 @@ fn preflight_layers_group_by_code_and_severity() {
     let l = &r.refusals[0];
     assert_eq!(
         l.details["items"],
-        json!([{ "item": "g1", "reason": "notYet" }, { "item": "g2", "reason": "notYet" }])
+        json!([{ "code": "LAYER_UNAVAILABLE", "item": "g1", "reason": "notYet" }, { "code": "LAYER_UNAVAILABLE", "item": "g2", "reason": "notYet" }])
     );
     // A singular-shaped code keeps its spec fields (the first entry) and lists every entry.
     let m = &r.refusals[1];
@@ -600,4 +600,38 @@ fn preflight_types_generated() {
             "{t} is not in the generated types"
         );
     }
+}
+
+/// An asset the range reaches with no original row is `notInManifest`, never a silent pass.
+#[test]
+fn preflight_ref_without_original_row_refuses() {
+    let mut f = base();
+    f["render"]["refs"]["assets"] = json!(["a1", "a2"]);
+    let r = check(&f);
+    assert_eq!(
+        codes(&r.refusals),
+        ["ORIGINALS_MISSING"],
+        "{:#?}",
+        r.refusals
+    );
+    assert_eq!(
+        r.refusals[0].details["assets"],
+        json!([{ "asset": "a2", "reason": "notInManifest" }])
+    );
+}
+
+/// A layer verdict whose code an earlier check raised joins that refusal: each code once.
+#[test]
+fn preflight_layer_code_merges_with_earlier_refusal() {
+    let mut f = base();
+    add_asset(&mut f, "c2", "a2", state("a2", "missing"), None);
+    f["layers"] = json!([{ "code": "ORIGINALS_MISSING", "item": "m1", "asset": "matte1" }]);
+    let r = check(&f);
+    assert_eq!(
+        codes(&r.refusals),
+        ["ORIGINALS_MISSING"],
+        "{:#?}",
+        r.refusals
+    );
+    assert_eq!(listed(&r.refusals[0], "assets", "asset"), ["a2", "matte1"]);
 }

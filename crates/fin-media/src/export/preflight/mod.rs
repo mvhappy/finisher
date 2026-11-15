@@ -164,7 +164,32 @@ pub fn check(f: &PreflightFacts) -> PreflightReport {
     let (refuse, warn) = items::layers(f);
     r.refusals.extend(refuse);
     r.warnings.extend(warn);
+    merge_same_code(&mut r.refusals);
+    merge_same_code(&mut r.warnings);
     r
+}
+
+/// Each code once: a layer verdict whose code an earlier check already raised (say finisherd
+/// reports `ORIGINALS_MISSING` for a matte) joins that refusal's `assets`/`items` list.
+fn merge_same_code(list: &mut Vec<CoreError>) {
+    let mut out: Vec<CoreError> = Vec::with_capacity(list.len());
+    for e in list.drain(..) {
+        match out.iter_mut().find(|o| o.code == e.code) {
+            Some(first) => {
+                for key in ["assets", "items"] {
+                    if let Some(more) = e.details.get(key).and_then(|v| v.as_array()).cloned() {
+                        let d = &mut first.details;
+                        match d.get_mut(key).and_then(|v| v.as_array_mut()) {
+                            Some(rows) => rows.extend(more),
+                            None => d[key] = serde_json::Value::Array(more),
+                        }
+                    }
+                }
+            }
+            None => out.push(e),
+        }
+    }
+    *list = out;
 }
 
 /// The largest file an export of `frames` at `rate` and `bps` (video and audio, bits a second)

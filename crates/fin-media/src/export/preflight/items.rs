@@ -46,28 +46,35 @@ fn state_name(s: OriginalState) -> &'static str {
 /// `ORIGINALS_MISSING {assets: [{asset, reason, proxy?}]}`: every original that cannot be read,
 /// whether or not a proxy of it exists (owner answer 4).
 pub(super) fn originals(f: &PreflightFacts) -> Option<CoreError> {
-    let gone: Vec<_> = f
+    let mut gone: Vec<(&str, &str)> = f
         .render
         .originals
         .iter()
         .filter(|o| o.state != OriginalState::Ok)
+        .map(|o| (o.asset.as_str(), state_name(o.state)))
         .collect();
+    // An asset the range reaches with no row at all is never a silent pass (Decision 8).
+    for a in &f.render.refs.assets {
+        if !f.render.originals.iter().any(|o| &o.asset == a) {
+            gone.push((a.as_str(), "notInManifest"));
+        }
+    }
     if gone.is_empty() {
         return None;
     }
     let mut proxied = false;
     let rows: Vec<Value> = gone
         .iter()
-        .map(|o| {
-            let mut row = json!({ "asset": o.asset, "reason": state_name(o.state) });
-            if f.proxies.contains(&o.asset) {
+        .map(|(asset, reason)| {
+            let mut row = json!({ "asset": asset, "reason": reason });
+            if f.proxies.iter().any(|p| p.as_str() == *asset) {
                 row["proxy"] = json!(true);
                 proxied = true;
             }
             row
         })
         .collect();
-    let listed = names(gone.iter().map(|o| o.asset.as_str()));
+    let listed = names(gone.iter().map(|(a, _)| *a));
     let mut message = format!(
         "{} original file{} the range needs cannot be read: {listed}",
         gone.len(),
@@ -237,6 +244,8 @@ pub(super) fn layers(f: &PreflightFacts) -> (Vec<CoreError>, Vec<CoreError>) {
     let mut groups: Vec<(&str, Vec<Value>)> = Vec::new();
     for l in &f.layers {
         let mut row = Map::new();
+        // Spec 6 §17: `LAYER_UNAVAILABLE {items: [{item, code}]}`; every row names its code.
+        row.insert("code".into(), json!(l.code));
         if let Some(i) = &l.item {
             row.insert("item".into(), json!(i));
         }
@@ -271,7 +280,16 @@ pub(super) fn layers(f: &PreflightFacts) -> (Vec<CoreError>, Vec<CoreError>) {
 }
 
 fn layer_error(code: &str, rows: Vec<Value>) -> CoreError {
-    let by_asset = matches!(code, "LUT_INVALID" | "TEMPLATE_INVALID");
+    // Codes the other checks list by asset are listed by asset here too, so a layer verdict
+    // merges into the same list (`merge_same_code`).
+    let by_asset = matches!(
+        code,
+        "LUT_INVALID"
+            | "TEMPLATE_INVALID"
+            | "ORIGINALS_MISSING"
+            | "ASSET_CHANGED"
+            | "CODEC_UNAVAILABLE"
+    );
     let (key, id) = if by_asset {
         ("assets", "asset")
     } else {
