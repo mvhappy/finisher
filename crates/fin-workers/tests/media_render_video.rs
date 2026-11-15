@@ -18,7 +18,9 @@ use fin_container::Limits;
 use fin_core::{ItemBody, Rational, Resolution};
 use fin_jobs::HostMsg;
 use fin_media::export::template;
-use fin_media::jobs::{LookResult, LookSource, PlanSample, RenderParams, RenderPurpose};
+use fin_media::jobs::{
+    LookResult, LookSource, PlanSample, RenderParams, RenderPurpose, RenderRange,
+};
 use fin_media::testing::read_id_y;
 use fin_media::{Size, frame_at};
 use media_support::{Fixture, gpu_or_skip, make_proxy, plan_hash, r, worker_env};
@@ -78,14 +80,16 @@ fn times(from: Rational, to: Rational) -> Vec<Rational> {
     }
 }
 
-/// `media.render` params for `[from, to)` with the samples the host would send (frames `0`
-/// and `N − 1`; ranges here are under 10 s).
+/// `media.render` params for `[from, to)` with the samples the host sends: those of
+/// `RenderRange::sample_frames` (ranges here are under 10 s: frames `0` and `N − 1`).
 fn params(fx: &Fixture, from: Rational, to: Rational, fixed: Option<[u32; 2]>) -> RenderParams {
-    let ts = times(from, to);
-    let mut at = vec![ts[0]];
-    if ts.len() > 1 {
-        at.push(*ts.last().unwrap());
-    }
+    let range = RenderRange::of(from, to, Rational::from_int(30), to).unwrap();
+    let at: Vec<Rational> = range
+        .sample_frames()
+        .into_iter()
+        .map(|n| range.frame_time(n).unwrap())
+        .collect();
+    assert_eq!(at.first(), times(from, to).first(), "frame 0's time");
     RenderParams {
         project_id: "p1".into(),
         branch: "main".into(),
@@ -319,7 +323,8 @@ fn plan_sample_mismatch_fails() {
     let mut short = good.clone();
     short.plan_samples.pop();
     assert_eq!(refused(&short).details["reason"], "noSample");
-    // A sample at a time no frame of the range is at.
+    // A sample at a time no sampled frame is at (`samples_are_exactly_the_contract` in
+    // `render_video.rs` covers missing 10 s samples and duplicates without a GPU).
     let mut off = good.clone();
     off.plan_samples.push(PlanSample {
         at: r("1/60"),
@@ -328,8 +333,12 @@ fn plan_sample_mismatch_fails() {
     let e = refused(&off);
     assert_eq!(
         (e.details["reason"].as_str(), &e.details["at"]),
-        (Some("noSample"), &json!(r("1/60")))
+        (Some("extraSample"), &json!(r("1/60")))
     );
+    // A second sample on frame 0.
+    let mut twice = good.clone();
+    twice.plan_samples.push(good.plan_samples[0].clone());
+    assert_eq!(refused(&twice).details["reason"], "extraSample");
     // The good samples pass.
     let job = fx.job(None);
     assert_eq!(run(&job, &good).result()["frames"], 30);
