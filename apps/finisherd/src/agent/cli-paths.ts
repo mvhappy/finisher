@@ -1,7 +1,8 @@
 // The one guard on the paths a CLI's own file tools name (spec §7.4, §8.6.2; plan 7D Task 19;
-// owner decision 2026-11-15: Claude Code keeps its own file tools, and until the sandbox profile
-// is validated the CLI's home is guarded by this check, not by the OS). It replaced the
-// bypass-by-bypass fixes of reviews 7D-1 and 7D-2 with one design (review 7D-3 widened it):
+// final owner decision 2026-11-15: Claude Code keeps its own file tools, protected by two layers —
+// the OS sandbox for everything outside the workspace and the CLI home, and this guard inside the
+// granted home; where the session runs unconfined this guard is the only protection, point 3c).
+// It replaced the bypass-by-bypass fixes of reviews 7D-1 and 7D-2 with one design:
 //
 // 1. **Normalise exactly as Claude Code 2.1.321 does, before any check** (`cliResolve`, ported
 //    read-only from the installed bundle): its path helper `P(e, r)`:
@@ -63,6 +64,13 @@
 // 3b. **Unconfined** (owner decision 2026-11-15, `CliHomeRule.protected`): the `agent` profile's
 //    deny-read list, as written and resolved, less the session's own folders, is judged like a root
 //    (`protected`), and `<server-data>/auth/` joins the inventory.
+// 3c. **Confined** (final owner decision 2026-11-15, `cli-home-rule.ts` `ruleFor`): with the CLI
+//    process under the launcher and its grant, the OS refuses every other home, store and folder,
+//    so the roots are the CLI home's own (`OwnScope`: its roots, its state paths on this OS, the
+//    Anthropic store it resolves) and identities are judged only inside them (`identityWithin`): a
+//    workspace alias is readable by the agent's own confined shell anyway. The roots of point 3 —
+//    every known home, every OS's state paths, the credential variables — and point 3b apply
+//    while unconfined (Windows, O5's CLI process, `direct`).
 //    The explicit exceptions (`CliHomeRule.read`: `skills/`,
 //    `plugins/`, `projects/<encoded workspace>/`; `.write`: that folder's `memory/`) are an
 //    allow-list applied **after** resolution, to the kernel path only: a link inside an
@@ -463,12 +471,16 @@ export function cliHomeVerdict(rule: CliHomeRule, workspace: string, tool: strin
     if (views.some(inHome) && !(excepted(s.real, use) && ok(s.walked, excepted))) return excepted(s.cli, use) ? "linkOut" : "home";
     if (views.some(inGuard) && !(guardExcepted(s.real, use) && ok(s.walked, guardExcepted))) return "protected";
     // Then identities: a hardlink alias of a secret is refused even inside a read exception (a skill
-    // file), and a search whose folder holds one, at any depth.
+    // file), and a search whose folder holds one, at any depth. Confined, only inside the home
+    // (`identityWithin`, point 3c): elsewhere the OS and the agent's own shell read alike.
+    const scope = rule.identityWithin;
+    const inScope = (p: string) => scope === undefined || scope.some((r) => within(p, r, env));
     for (const v of views) {
+      if (!inScope(v)) continue;
       const a = aliasOf(ids(), env, v);
       if (a !== false) return a;
     }
-    if (use === "search" && guards(ids())) {
+    if (use === "search" && inScope(s.real) && guards(ids())) {
       const a = scanForAlias(s.real, ids(), env);
       if (a !== false) return a;
     }

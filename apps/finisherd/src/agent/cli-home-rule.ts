@@ -36,6 +36,37 @@ export interface CliHome {
   readonly relativeEnv?: Readonly<Record<string, string>>;
   /** Set where the session runs `direct` instead of granting the home (module docs). */
   readonly unconfinable?: Unconfinable;
+  /** What the guard covers while the CLI process is confined (`OwnScope`, `ruleFor`). */
+  readonly own?: OwnScope;
+}
+
+/**
+ * The guard's scope while the CLI process runs under the launcher (owner decision 2026-11-15, two
+ * layers; spec §8.6.2): the OS refuses everything outside the workspace and the CLI's grant, so the
+ * guard covers only what that grant opens — this home's roots, its state paths on this OS and the
+ * Anthropic store it resolves (`roots`, as written and resolved), `~/.claude.json*` on the default
+ * home (`prefixes`), and the identities of this home's own secrets (`credentials`, `credentialDirs`).
+ */
+export interface OwnScope {
+  readonly roots: readonly string[];
+  readonly prefixes: readonly string[];
+  readonly credentials: readonly string[];
+  readonly credentialDirs: readonly ScanDir[];
+}
+
+/**
+ * This home's own secret files and folders (`OwnScope`): Claude Code's `.credentials.json` and its
+ * state file (`$CLAUDE_CONFIG_DIR/.claude.json` with the variable, else `~/.claude.json`) and the
+ * granted Anthropic store's `credentials/`; Codex's `CODEX_SECRETS`.
+ */
+export function ownSecrets(harness: Harness, home: string, dir: string, dirSet: boolean, anthropic: readonly string[], platform: NodeJS.Platform): { credentials: string[]; credentialDirs: ScanDir[] } {
+  const { join } = pathOf(platform);
+  if (harness === "codex") return { credentials: CODEX_SECRETS.map((f) => join(dir, f)), credentialDirs: [] };
+  if (harness !== "claudeCode") return { credentials: [], credentialDirs: [] };
+  return {
+    credentials: [join(dir, ".credentials.json"), dirSet ? join(dir, ".claude.json") : join(home, ".claude.json")], // GUARD-STAT-ONLY (identity, never opened)
+    credentialDirs: anthropic.map((a) => ({ dir: join(a, "credentials"), depth: 2 })),
+  };
 }
 
 /** A directory the guard lists for credential identities: every regular file in it (to `depth`; only names starting with `prefix`) is a secret. */
@@ -194,8 +225,8 @@ const CODEX_SECRETS = ["auth.json", ".credentials.json", "mcp-auth.json", ".env"
 
 /**
  * The fixed-name secret files whose **identity** the guard protects (review 7D codex-o S1, codexo-2
- * G1, opus-r3 S3/S5): `~/.claude.json`, `.credentials.json` under the default and any configured
- * Claude dir, Codex's secrets (`CODEX_SECRETS`) under the default and any configured Codex home, and
+ * G1, opus-r3 S3/S5): `~/.claude.json` (and `$CLAUDE_CONFIG_DIR/.claude.json`), `.credentials.json`
+ * under the default and any configured Claude dir, Codex's secrets (`CODEX_SECRETS`) under the default and any configured Codex home, and
  * the files the credential variables name. Only secrets: `settings.json` and `CLAUDE.md` are guarded
  * by path alone. Names finisherd cannot know are listed instead (`credentialScanDirs`).
  */
@@ -203,6 +234,9 @@ export function protectedFiles(home: string, platform: NodeJS.Platform, parent: 
   const { join } = pathOf(platform);
   const out = new Set<string>([join(home, ".claude.json")]);
   for (const d of [join(home, ".claude"), configured(parent.CLAUDE_CONFIG_DIR, platform, cwd)]) if (d !== undefined) out.add(join(d, ".credentials.json")); // GUARD-STAT-ONLY (identity, never opened)
+  // The state file lives in the config dir when the variable is set (2.1.321: `join(CLAUDE_CONFIG_DIR || homedir(), ".claude.json")`).
+  const cfg = configured(parent.CLAUDE_CONFIG_DIR, platform, cwd);
+  if (cfg !== undefined) out.add(join(cfg, ".claude.json"));
   for (const d of [join(home, ".codex"), configured(parent.CODEX_HOME, platform, cwd)]) if (d !== undefined) for (const f of CODEX_SECRETS) out.add(join(d, f));
   for (const v of CREDENTIAL_FILE_VARS) {
     const f = configured(parent[v], platform, cwd);
@@ -250,8 +284,42 @@ export interface CliHomeRule {
   readonly credentialDirs: readonly ScanDir[];
   /** Refused besides, only while the session is unconfined (`UnconfinedGuard`; `permissions.ts` sets `protected` from it then). */
   readonly unconfined?: UnconfinedGuard;
-  /** The unconfined guard in force for this request (`permissions.ts`), judged as `protected` (`cli-paths.ts`). */
+  /** The unconfined guard in force for this request (`ruleFor`), judged as `protected` (`cli-paths.ts`). */
   readonly protected?: UnconfinedGuard;
+  /** The confined scope (`CliHome.own`); `ruleFor(rule, false)` narrows to it. */
+  readonly own?: OwnScope;
+  /** Set on a confined rule (`ruleFor`): identities are judged only for paths inside these. */
+  readonly identityWithin?: readonly string[];
+}
+
+const confinedOf = new WeakMap<CliHomeRule, CliHomeRule>();
+const unconfinedOf = new WeakMap<CliHomeRule, CliHomeRule>();
+
+/**
+ * The rule a request is judged by (owner decision 2026-11-15: two layers; spec §8.6.2), one object
+ * per rule and mode so the inventory's cache holds:
+ * - **unconfined** (`direct`, Windows, O5's CLI process): the whole guard — every known CLI home and
+ *   store, every OS's state paths, the credential variables, identities everywhere — and the
+ *   profile's deny-read list (`protected`). It is the only protection there.
+ * - **confined** (the CLI process under the launcher with its grant): the OS refuses everything
+ *   outside the workspace and the grant, the agent's shell reads the workspace as the CLI does,
+ *   so the guard is the CLI home's alone (`OwnScope`): its roots and exceptions, and identities only
+ *   for paths inside the home (an alias in a read exception). A rule built without `own` (a test's
+ *   hand-made one) stays as it is.
+ */
+export function ruleFor(rule: CliHomeRule, unconfined: boolean): CliHomeRule {
+  const cache = unconfined ? unconfinedOf : confinedOf;
+  let r = cache.get(rule);
+  if (r !== undefined) return r;
+  if (unconfined) r = rule.unconfined === undefined ? rule : { ...rule, protected: rule.unconfined };
+  else if (rule.own === undefined) r = rule;
+  else {
+    const { own } = rule;
+    const { unconfined: _u, protected: _p, ...kept } = rule;
+    r = { ...kept, roots: own.roots, prefixes: own.prefixes, credentials: own.credentials, credentialDirs: own.credentialDirs, identityWithin: own.roots };
+  }
+  cache.set(rule, r);
+  return r;
 }
 
 /**
@@ -276,7 +344,7 @@ export function cliHomeRule(h: CliHome, workspace: string, platform: NodeJS.Plat
   const credentials = [...new Set([...(h.credentials ?? []), ...(some ? protectedFiles(h.home, platform, rel, workspace) : [])])];
   const seen = new Set((h.credentialDirs ?? []).map((d) => d.dir));
   const credentialDirs = [...(h.credentialDirs ?? []), ...(some ? credentialScanDirs(h.home, platform, rel, workspace) : []).filter((d) => !seen.has(d.dir))];
-  const uc = unconfined === undefined ? {} : { unconfined };
+  const uc = { ...(unconfined === undefined ? {} : { unconfined }), ...(h.own === undefined ? {} : { own: h.own }) };
   if (h.harness !== "claudeCode") return { home: h.home, roots, prefixes, credentials, credentialDirs, read: [], write: [], ...uc };
   const project = dirs.map((d) => join(d, "projects", encodeProjectPath(workspace)));
   return {

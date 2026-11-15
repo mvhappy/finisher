@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { pathForPlatform as pathOf } from "./platform-path.ts";
 import type { Harness } from "@finisher/contracts";
 import { finError } from "../errors.ts";
-import { anthropicGrantDirs, type CliHome, credentialScanDirs, knownHomes, protectedFiles, STORE_VARS, type Unconfinable } from "./cli-home-rule.ts";
+import { anthropicGrantDirs, type CliHome, credentialScanDirs, knownHomes, ownSecrets, protectedFiles, STORE_VARS, type Unconfinable } from "./cli-home-rule.ts";
 
 // Whether this is a test-hooks build: `cli-home.ts` sets it from fin-node, so the guard modules
 // and their tests load without fin-node (review 7D-4: the Windows PC run).
@@ -128,6 +128,13 @@ export async function resolveCliHome(
   // 2026-11-15, review 7D opus-r3 S1); the agent's file tools stay refused by the guard.
   const anthropicAt = harness === "claudeCode" ? anthropicGrantDirs(home, platform) : [];
   const anthropic = await Promise.all(anthropicAt.map((a: string) => resolveNearest(a, realpath, platform)));
+  // Confined, the guard covers what the grant opens, as written and resolved (owner 2026-11-15).
+  const mine = ownSecrets(harness, home, dir, set !== undefined, anthropicAt, platform);
+  const own = {
+    roots: [...new Set([...roots, ...real, ...stateAt, ...state, ...anthropicAt, ...anthropic])],
+    prefixes: harness === "claudeCode" && set === undefined ? prefixes : [],
+    ...mine,
+  };
   return {
     harness,
     home,
@@ -141,6 +148,7 @@ export async function resolveCliHome(
     credentialDirs: credDirs,
     relativeEnv: relativeEnv(platform, parent),
     ...(unconfinable === undefined ? {} : { unconfinable }),
+    own,
   };
 }
 

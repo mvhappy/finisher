@@ -4,7 +4,7 @@
 import { describe, expect, test } from "vitest";
 // The fin-node-free modules (review 7D-4: the Windows PC loads this file without fin-node).
 import { resolveCliHome } from "../src/agent/cli-home-core.ts";
-import { cliHomeRule } from "../src/agent/cli-home-rule.ts";
+import { cliHomeRule, ruleFor } from "../src/agent/cli-home-rule.ts";
 import { cliHomeVerdict, foldsOddly, insideAsOpened, type PathEnv, within, windowsRefused } from "../src/agent/cli-paths.ts";
 import { virtualFs } from "./support/virtual-fs.ts";
 
@@ -219,5 +219,63 @@ describe("the Anthropic stores and credential variables (review 7D opus-r3 B2, S
     expect(mac.grant).toEqual(["/Users/u/.claude", "/Users/u/.claude.json", "/Users/u/Library/Caches/claude-cli-nodejs", "/Users/u/Library/Logs/claude-cli-nodejs", "/Users/u/.local/state/claude", "/Users/u/.config/anthropic"]);
     const codex = (await resolveCliHome("codex", "linux", { HOME: "/home/u", ...vars }, async (p) => p))!;
     expect(codex.grant).toEqual(["/home/u/.codex"]);
+  });
+});
+
+describe("two layers (owner, 2026-11-15): confined, the guard is the CLI home's; unconfined, the whole list", () => {
+  // Under the launcher the CLI process is granted only the workspace and its own home, so the OS
+  // refuses every other home and store; the guard then covers what the grant opens: the home's
+  // roots, its state paths on this OS and the Anthropic store it resolves. Unconfined (Windows,
+  // O5, `direct`) it stays the whole list: every known home, every OS's state paths, the
+  // credential variables.
+  const cases = [
+    { platform: "linux" as const, home: "/home/u", ws: "/proj/workspace/S1", state: ["/home/u/.cache/claude-cli-nodejs/log", "/home/u/.local/state/claude/x"], other: ["/home/u/Library/Caches/claude-cli-nodejs/x", "/home/u/AppData/Local/claude-cli-nodejs/Log/x"] },
+    { platform: "darwin" as const, home: "/Users/u", ws: "/proj/workspace/S1", state: ["/Users/u/Library/Caches/claude-cli-nodejs/x", "/Users/u/Library/Logs/claude-cli-nodejs/x", "/Users/u/.local/state/claude/x"], other: ["/Users/u/.cache/claude-cli-nodejs/log", "/Users/u/AppData/Local/claude-cli-nodejs/Log/x"] },
+  ];
+  for (const c of cases) {
+    test(`${c.platform}: confined, only the granted home is the guard's; unconfined, everything`, async () => {
+      const env = virtualFs(c.platform, { [c.ws]: "dir" });
+      const cfg = `${c.home}/.claude-work`;
+      const parent = { HOME: c.home, CLAUDE_CONFIG_DIR: cfg, XDG_CONFIG_HOME: "/x/xdg", ANTHROPIC_IDENTITY_TOKEN_FILE: "/srv/id.token", CODEX_HOME: "/srv/codex" };
+      const h = (await resolveCliHome("claudeCode", c.platform, parent, async(env)))!;
+      const base = cliHomeRule(h, c.ws, c.platform);
+      const confined = ruleFor(base, false);
+      const unconfined = ruleFor(base, true);
+      // One object per rule and mode (the inventory's cache is per rule).
+      expect(ruleFor(base, false)).toBe(confined);
+      expect(ruleFor(base, true)).toBe(unconfined);
+      const own = [`${cfg}/.credentials.json`, `${cfg}/.claude.json`, `${cfg}/settings.json`, ...c.state, `${c.home}/.config/anthropic/credentials/default.json`];
+      const osBounded = [`${c.home}/.claude/.credentials.json`, `${c.home}/.claude.json`, `${c.home}/.codex/auth.json`, "/srv/codex/auth.json", "/x/xdg/anthropic/credentials/w.json", `${c.home}/AppData/Roaming/Anthropic/credentials/w.json`, "/srv/id.token", ...c.other];
+      for (const file_path of own) {
+        expect(cliHomeVerdict(confined, c.ws, "Read", { file_path }, env), `confined ${file_path}`).not.toBe(false);
+        expect(cliHomeVerdict(unconfined, c.ws, "Read", { file_path }, env), `unconfined ${file_path}`).not.toBe(false);
+      }
+      for (const file_path of osBounded) {
+        expect(cliHomeVerdict(confined, c.ws, "Read", { file_path }, env), `confined ${file_path}`).toBe(false);
+        expect(cliHomeVerdict(unconfined, c.ws, "Read", { file_path }, env), `unconfined ${file_path}`).not.toBe(false);
+      }
+      // A search above the granted home still walks into it, confined too.
+      for (const path of [c.home, `${c.home}/.config`, "/"]) expect(cliHomeVerdict(confined, c.ws, "Grep", { pattern: "x", path }, env), path).not.toBe(false);
+      expect(cliHomeVerdict(confined, c.ws, "Grep", { pattern: "x", path: "/srv" }, env)).toBe(false);
+      expect(cliHomeVerdict(unconfined, c.ws, "Grep", { pattern: "x", path: "/srv" }, env)).not.toBe(false);
+      // The exceptions hold either way.
+      for (const r of [confined, unconfined]) expect(cliHomeVerdict(r, c.ws, "Read", { file_path: `${cfg}/skills/x/SKILL.md` }, env)).toBe(false);
+    });
+  }
+
+  test("confined, the identity scope is the granted home; unconfined, everywhere", async () => {
+    const ws = "/proj/workspace/S1";
+    const env = virtualFs("linux", { [ws]: "dir" });
+    const h = (await resolveCliHome("claudeCode", "linux", { HOME: "/home/u", CLAUDE_CONFIG_DIR: "/home/u/.claude-work" }, async(env)))!;
+    const base = cliHomeRule(h, ws, "linux");
+    const confined = ruleFor(base, false);
+    // The home's own fixed-name secrets and the granted Anthropic store's `credentials/`, only.
+    expect(confined.credentials).toEqual(expect.arrayContaining(["/home/u/.claude-work/.credentials.json", "/home/u/.claude-work/.claude.json"]));
+    expect(confined.credentials).not.toContain("/home/u/.codex/auth.json");
+    expect(confined.credentialDirs.map((d) => d.dir)).toEqual(["/home/u/.config/anthropic/credentials"]);
+    expect(confined.identityWithin).toEqual(confined.roots);
+    expect(ruleFor(base, true).identityWithin).toBeUndefined();
+    // The state file under `CLAUDE_CONFIG_DIR` is a fixed-name identity too.
+    expect(h.credentials).toContain("/home/u/.claude-work/.claude.json");
   });
 });

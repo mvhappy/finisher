@@ -439,6 +439,32 @@ describe("the host sandbox (detection and the probe)", () => {
     expect(hostDirs(d)).toEqual([]);
   });
 
+  test.skipIf(WIN)("the_cli_process_is_granted_only_its_home_beyond_the_shells (owner 2026-11-15, two layers)", async () => {
+    // Layer 1: under the launcher a session's Claude Code process gets the input every process of
+    // the session gets, plus its CLI home (the config dir, its state paths on this OS, the
+    // Anthropic store the child resolves), and nothing else; Finisher's shell gets no home.
+    const stub = join(tmp, "launcher.sh");
+    const request = join(tmp, "request.json");
+    writeFileSync(stub, `#!/bin/sh\ncat <&3 > '${request}'\nshift 3\nexec "$@"\n`, { mode: 0o755 });
+    const read = () => (JSON.parse(readFileSync(request, "utf8")) as { profile: string; input: Record<string, unknown> });
+    await within(openSessionSandbox(session("claudeCode"), "claudeCode", deps({ status: ENFORCED_STUB, launcher: () => stub, agentListener: async () => "tcp:127.0.0.1:9" })), async (box) => {
+      expect(box.mode).toBe("launcher");
+      expect(unconfinedOf(box)).toBe(false);
+      await collect(await Effect.runPromise(box.spawn(["/bin/true"], { cwd: box.workspace, stdio: "pipe", cliHome: true })));
+      const cli = read();
+      await run(box, ["/bin/true"]);
+      const shell = read();
+      expect(cli.profile).toBe("agent");
+      expect(shell.input.cliHome).toBeUndefined();
+      const { cliHome: granted, ...rest } = cli.input;
+      expect(rest).toEqual(shell.input);
+      const state = process.platform === "darwin" ? ["/home/u/Library/Caches/claude-cli-nodejs", "/home/u/Library/Logs/claude-cli-nodejs", "/home/u/.local/state/claude"] : ["/home/u/.cache/claude-cli-nodejs", "/home/u/.local/state/claude"];
+      expect(granted).toEqual([cliHome(), ...state, "/home/u/.config/anthropic"]);
+      // Confined, the guard is the home's own: its roots are the grant's, as written and resolved.
+      expect(box.cliHome?.own?.roots).toEqual(expect.arrayContaining(granted as string[]));
+    });
+  });
+
   test.skipIf(WIN)("probe_host_sandbox_never_has_store", async () => {
     const stub = join(tmp, "launcher.sh");
     const request = join(tmp, "request.json");

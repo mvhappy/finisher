@@ -32,10 +32,13 @@
 //   `projects/<this session's encoded workspace>/`, and writes only under that folder's
 //   `memory/` (its transcript, which `--resume` loads, is the CLI's to write, never a tool's;
 //   spec §7.4). A leading `~` is the CLI's to expand, against its own `HOME` (`cli-paths.ts`).
+//   Two layers (final owner decision 2026-11-15): with the CLI process under the launcher the
+//   rule covers only its own home (`CliHome.own`); unconfined it covers every known home and the
+//   profile's deny-read list besides (`cli-home-rule.ts` `ruleFor`).
 import { testHooks } from "@finisher/fin-node";
 import { setTestHooksProbe } from "./cli-home-core.ts";
 
 setTestHooksProbe(() => testHooks !== undefined);
 
 export { CLI_HOME_ENV, cliEnv, cliHomeHarness, ownHome, resolveCliHome, resolveNearest } from "./cli-home-core.ts";
-export { type CliHome, type CliHomeRule, cliHomeRule, encodeProjectPath, knownHomes, type Unconfinable, type UnconfinedGuard } from "./cli-home-rule.ts";
+export { type CliHome, type CliHomeRule, cliHomeRule, encodeProjectPath, knownHomes, type OwnScope, ruleFor, type Unconfinable, type UnconfinedGuard } from "./cli-home-rule.ts";

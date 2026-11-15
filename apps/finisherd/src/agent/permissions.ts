@@ -37,8 +37,9 @@
 //   normal order above applies.
 // - **The CLI's own home** (spec §7.4 as amended 2026-11-14, plan 7D Task 19; the request's
 //   `cliHome`, `cli-home.ts`): the CLI process may read and write its home, so the OS sandbox no
-//   longer stops a CLI file tool there (owner decision 2026-11-15: until the profile is
-//   validated, this check is the guard). A file tool (`CLI_HOME_TOOLS`) reaching the home is
+//   longer stops a CLI file tool there (final owner decision 2026-11-15, two layers: confined, the
+//   OS bounds everything else and this check is the home's; unconfined, it is the only bound,
+//   `ruleFor`). A file tool (`CLI_HOME_TOOLS`) reaching the home is
 //   denied in every mode, as the managed rule `cliHome` that no allow rule or remembered allow
 //   lifts, right after a `deny` rule. One function decides it for every tool and field
 //   (`cli-paths.ts` `cliHomeDenied`, whose module docs give the design): each path normalised
@@ -54,7 +55,7 @@ import type { FinError, Harness, Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
 import { canonicalJson } from "./approvals.ts";
-import type { CliHomeRule } from "./cli-home.ts";
+import { type CliHomeRule, ruleFor } from "./cli-home-rule.ts";
 import { cliHomeVerdict, insideAsOpened } from "./cli-paths.ts";
 import { globMatch } from "./glob.ts";
 import { type Layer, NOTHING_RESOLVED, type RuleSource, RuleSet } from "./rules.ts";
@@ -79,14 +80,6 @@ export const CLI_HOME_TOOLS: ReadonlySet<string> = new Set(["Read", "Glob", "Gre
 /** The managed rule a CLI file tool in the CLI's home is denied under (module docs). */
 export const CLI_HOME_RULE = "cliHome";
 
-/** The rule with its unconfined set in force (`CliHomeRule.protected`); one object per rule, so the guard's inventory cache holds. */
-const withGuard = new WeakMap<CliHomeRule, CliHomeRule>();
-function guarded(rule: CliHomeRule): CliHomeRule {
-  if (rule.unconfined === undefined) return rule;
-  let r = withGuard.get(rule);
-  if (r === undefined) withGuard.set(rule, (r = { ...rule, protected: rule.unconfined }));
-  return r;
-}
 /** The managed rule a shell command asks under while the `agent` profile is not enforced (module docs). */
 export const UNCONFINED_SHELL_RULE = "sandbox.notEnforced";
 /** The input fields that hold a request's text, in order. */
@@ -196,9 +189,10 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
         // An unknown project folder would judge the path against `/` and fail open (review 7D opt2
         // S3): deny instead, since the CLI still resolves against its workspace.
         if (dir === undefined) return { decision: "deny", reason: "cliHome", rule: `${CLI_HOME_RULE}.unresolvable`, layer: "managed", command } satisfies Explained;
-        // Unconfined, the CLI process is not in the OS sandbox: the guard also refuses the profile's
-        // deny-read list (owner 2026-11-15, spec §8.6.4 trade-off 9; `CliHomeRule.unconfined`).
-        const rule = unconfined ? guarded(req.cliHome) : req.cliHome;
+        // Two layers (owner 2026-11-15, spec §8.6.2): confined, the OS bounds the CLI process and the
+        // guard is its home's alone; unconfined, the guard is the only bound and also refuses the
+        // profile's deny-read list (`ruleFor`, spec §8.6.4 trade-off 9).
+        const rule = ruleFor(req.cliHome, unconfined);
         const verdict = cliHomeVerdict(rule, join(dir, "workspace", s.id), req.tool, req.input, d.platform);
         if (verdict !== false) return { decision: "deny", reason: "cliHome", rule: verdict === "home" ? CLI_HOME_RULE : `${CLI_HOME_RULE}.${verdict}`, layer: "managed", command } satisfies Explained;
       }

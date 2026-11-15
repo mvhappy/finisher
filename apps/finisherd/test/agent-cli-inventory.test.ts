@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { resolveCliHome } from "../src/agent/cli-home-core.ts";
-import { type CliHomeRule, cliHomeRule } from "../src/agent/cli-home-rule.ts";
+import { type CliHomeRule, cliHomeRule, ruleFor } from "../src/agent/cli-home-rule.ts";
 import { cliHomeVerdict, hostEnv, type PathEnv } from "../src/agent/cli-paths.ts";
 
 const HOST = process.platform;
@@ -115,4 +115,43 @@ test("the inventory is cached, and rebuilt when a credential folder or file chan
   // A fixed-name secret that gains a link: its own stamp changed.
   linkSync(cred, join(ws, "b.txt"));
   expect(cliHomeVerdict(rule, ws, "Read", { file_path: join(ws, "b.txt") }, env)).toBe("aliased");
+});
+
+test("confined (owner, 2026-11-15): identities are judged inside the granted home only; unconfined, everywhere", async () => {
+  // Under the launcher the agent's own shell reads the workspace as the CLI does, so an alias there
+  // is the OS's to bound (and the user's own link); inside the home only the CLI process reaches,
+  // an alias in a read exception is still the guard's.
+  const cfg = join(home, ".claude-work");
+  const secret = put(join(cfg, ".credentials.json"));
+  const base = cliHomeRule((await resolveCliHome("claudeCode", HOST, { ...homeVar(home), CLAUDE_CONFIG_DIR: cfg }))!, ws, HOST);
+  linkSync(secret, join(ws, "alias.txt"));
+  linkSync(secret, put(join(cfg, "skills", "x", "SKILL.md")) + ".alias");
+  const skills = join(cfg, "skills", "x");
+  const confined = ruleFor(base, false);
+  const unconfined = ruleFor(base, true);
+  const c = listing();
+  expect(cliHomeVerdict(confined, ws, "Read", { file_path: join(ws, "alias.txt") }, c.env)).toBe(false);
+  expect(cliHomeVerdict(confined, ws, "Grep", { pattern: "x", path: ws }, c.env)).toBe(false);
+  expect(c.listed.some((p) => under(p, ws)), "a confined search outside the home is not scanned").toBe(false);
+  // The confined inventory lists only the granted store's folders.
+  for (const p of c.listed) expect(confined.credentialDirs.some((d) => under(p, d.dir)), p).toBe(true);
+  expect(cliHomeVerdict(confined, ws, "Read", { file_path: join(skills, "SKILL.md.alias") }, c.env)).toBe("aliased");
+  expect(cliHomeVerdict(confined, ws, "Grep", { pattern: "x", path: skills }, c.env)).toBe("aliased");
+  const u = listing();
+  expect(cliHomeVerdict(unconfined, ws, "Read", { file_path: join(ws, "alias.txt") }, u.env)).toBe("aliased");
+  expect(cliHomeVerdict(unconfined, ws, "Grep", { pattern: "x", path: ws }, u.env)).toBe("aliased");
+  expect(cliHomeVerdict(unconfined, ws, "Read", { file_path: join(skills, "SKILL.md.alias") }, u.env)).toBe("aliased");
+});
+
+test("confined: an incomplete inventory refuses only inside the granted home", async () => {
+  const cfg = join(home, ".claude-work");
+  put(join(cfg, ".credentials.json"));
+  const credentials = join(home, ".config", "anthropic", "credentials");
+  put(join(credentials, "work.json"));
+  const base = cliHomeRule((await resolveCliHome("claudeCode", HOST, { ...homeVar(home), CLAUDE_CONFIG_DIR: cfg }))!, ws, HOST);
+  const pkg = put(join(ws, "node_modules", ".pnpm", "x", "index.js"));
+  linkSync(pkg, join(root, "store-index.js"));
+  const { env } = listing({}, (p) => p === credentials);
+  expect(cliHomeVerdict(ruleFor(base, false), ws, "Read", { file_path: pkg }, env)).toBe(false);
+  expect(cliHomeVerdict(ruleFor(base, true), ws, "Read", { file_path: pkg }, env)).toBe("incomplete");
 });

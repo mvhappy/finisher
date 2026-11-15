@@ -72,7 +72,8 @@ test.each(["ANTHROPIC_CONFIG_DIR", "XDG_CONFIG_HOME"])("G2 a padded %s store is 
 });
 
 test.each(["ANTHROPIC_CONFIG_DIR", "XDG_CONFIG_HOME"])("a linked %s store is guarded by both spellings", async (name) => {
-  const dir = join(root, "store"), alias = join(root, "store-link"); mkdirSync(dir); symlinkSync(dir, alias);
+  // A junction on Windows: a directory link without the symlink privilege (the PC run, non-elevated).
+  const dir = join(root, "store"), alias = join(root, "store-link"); mkdirSync(dir); symlinkSync(dir, alias, process.platform === "win32" ? "junction" : "dir");
   const suffix = name === "XDG_CONFIG_HOME" ? "anthropic/credentials/default.json" : "credentials/default.json";
   const source = put(join(dir, suffix)); rule = await rules({ [name]: alias });
   for (const p of [source, join(alias, suffix)]) expect(verdict("Read", { file_path: p })).not.toBe(false);

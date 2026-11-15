@@ -572,6 +572,32 @@ describe("the cliHome rule (spec §7.4)", () => {
     }
   });
 
+  test("two layers (owner 2026-11-15): confined, the guard is the CLI home's; unconfined, the whole list", async () => {
+    // With `CLAUDE_CONFIG_DIR` the CLI process runs under the launcher with its grant, so another
+    // CLI's home, a store it does not resolve and a workspace alias are the OS's to bound (the
+    // agent's own shell reads the workspace as the CLI does); unconfined, the guard refuses them.
+    const home = join(tmp, "u");
+    const cfg = join(home, ".claude-work");
+    const project = join(tmp, "P");
+    const ws = join(project, "workspace", "S1");
+    for (const d of [join(cfg, "skills", "x"), join(home, ".codex"), ws]) mkdirSync(d, { recursive: true });
+    const cred = join(cfg, ".credentials.json");
+    writeFileSync(cred, "{}");
+    writeFileSync(join(home, ".codex", "auth.json"), "{}");
+    linkSync(cred, join(ws, "alias.json"));
+    const rule = cliHomeRule((await resolveCliHome("claudeCode", HOST, { ...homeVar(home), CLAUDE_CONFIG_DIR: cfg }))!, ws, HOST);
+    const perms = providerPermissions({ rules: source([allowAll]), dirOf: () => project, platform: HOST });
+    const ask = (input: unknown, unconfined?: true | "cli") => Effect.runPromise(perms.explain(session("draft"), { tool: "Read", input, cliHome: rule, ...(unconfined === undefined ? {} : { unconfined }) }));
+    for (const file_path of [join(home, ".codex", "auth.json"), join(ws, "alias.json"), join(home, "AppData", "Roaming", "Anthropic", "credentials", "w.json")]) {
+      expect((await ask({ file_path })).decision, `confined ${file_path}`).toBe("allow");
+      for (const uc of [true, "cli"] as const) expect(await ask({ file_path }, uc), `${uc} ${file_path}`).toMatchObject({ decision: "deny", reason: "cliHome" });
+    }
+    for (const uc of [undefined, true, "cli"] as const) {
+      expect(await ask({ file_path: cred }, uc), `${uc}`).toMatchObject({ decision: "deny", reason: "cliHome" });
+      expect((await ask({ file_path: join(cfg, "skills", "x", "SKILL.md") }, uc)).decision).toBe("allow");
+    }
+  });
+
   test("an unknown project folder denies a CLI file tool (review 7D opt2 S3)", async () => {
     const home = join(tmp, "u");
     mkdirSync(join(home, ".claude"), { recursive: true });
