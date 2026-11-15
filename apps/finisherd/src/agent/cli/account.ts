@@ -399,6 +399,24 @@ export function accountProblem(serverData: string, harness: CliHarness = "claude
 }
 
 /**
+ * One instance's account check: the hash, the refusal, and `switched` when a running session's
+ * process (a respawn, a resume) runs on an account other than the recorded one (the user signed
+ * the CLI in to another account in their own terminal: the home is theirs). The default
+ * continues with a notice, as 7D did; TODO(owner O12): or refuse until confirmed (spec §8.6.5).
+ */
+export interface InstanceAccount {
+  readonly hash?: string;
+  readonly refused: FinError | null;
+  readonly switched?: true;
+}
+
+const checked = (seen: Observation, newSession: boolean, harness: CliHarness): InstanceAccount => ({
+  hash: seen.hash,
+  refused: seen.changed && newSession ? accountChanged(seen.hash, harness) : null,
+  ...(seen.changed && !newSession ? { switched: true as const } : {}),
+});
+
+/**
  * The session layer's check at each instance's start (the adapter calls it with what the
  * instance names, else detection's): records the account and answers its hash (for the model
  * cache) and, for a **new** session while a change waits (or the record cannot be read),
@@ -408,7 +426,7 @@ export function accountProblem(serverData: string, harness: CliHarness = "claude
  * nothing recorded; a new session is refused only by a change that already waits (or a record
  * that cannot be read). `accounts` defaults to Claude Code's record.
  */
-export function instanceAccount(serverData: string, status: AuthStatus, o: { readonly newSession: boolean; readonly accounts?: CliAccounts }): { hash?: string; refused: FinError | null } {
+export function instanceAccount(serverData: string, status: AuthStatus, o: { readonly newSession: boolean; readonly accounts?: CliAccounts }): InstanceAccount {
   if (!status.signedIn) return { refused: null };
   const accounts = o.accounts ?? accountsOf(serverData, "claudeCode");
   if (!accounts.identified(status)) {
@@ -421,8 +439,7 @@ export function instanceAccount(serverData: string, status: AuthStatus, o: { rea
     }
   }
   try {
-    const seen = accounts.observe(status, accountKey(serverData));
-    return { hash: seen.hash, refused: seen.changed && o.newSession ? accountChanged(seen.hash, accounts.harness) : null };
+    return checked(accounts.observe(status, accountKey(serverData)), o.newSession, accounts.harness);
   } catch (e) {
     return { refused: o.newSession ? (e as FinError) : null };
   }
@@ -438,11 +455,10 @@ export function instanceAccountHash(
   hash: string,
   authMethod: string | undefined,
   o: { readonly newSession: boolean; readonly accounts?: CliAccounts; readonly readAt?: number },
-): { hash?: string; refused: FinError | null } {
+): InstanceAccount {
   const accounts = o.accounts ?? accountsOf(serverData, "claudeCode");
   try {
-    const seen = accounts.record(hash, authMethod, o.readAt === undefined ? {} : { readAt: o.readAt });
-    return { hash: seen.hash, refused: seen.changed && o.newSession ? accountChanged(seen.hash, accounts.harness) : null };
+    return checked(accounts.record(hash, authMethod, o.readAt === undefined ? {} : { readAt: o.readAt }), o.newSession, accounts.harness);
   } catch (e) {
     return { refused: o.newSession ? (e as FinError) : null };
   }

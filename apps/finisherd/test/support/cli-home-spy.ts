@@ -4,14 +4,18 @@
 // can show that finisherd never opens, reads, writes, copies, lists (`readdir`), chmods or
 // removes anything under the CLI's home: only the CLI does. A `stat`/`lstat`/`realpath` of the
 // home root (resolved once per sandbox) or of a tool call's target (the `cliHome` rule) is
-// allowed; every other call naming a path under the home is a finding. A spawn's `cwd` is
-// recorded too (a process started inside the home).
+// allowed; every other call naming a path under the home is a finding. A path is recorded as a
+// string, a `URL` or a `Buffer`, a relative one resolved against the cwd; a spawn's `cwd`, its
+// program and its arguments are recorded too (a process started inside the home, or handed a
+// path in it).
 //
 // Use it from `vi.hoisted` (it must exist before the mocks):
 //   const spy = await vi.hoisted(async () => (await import("./support/cli-home-spy.ts")).cliHomeSpy());
 //   vi.mock("node:fs", async (orig) => spy.mockFs(await orig()));
 //   vi.mock("node:fs/promises", async (orig) => spy.mockFs(await orig()));
 //   vi.mock("node:child_process", async (orig) => spy.mockSpawns(await orig()));
+
+import { isAbsolute, resolve } from "node:path";
 
 /** One recorded call: the function's name and one path argument. */
 export interface Touch {
@@ -32,8 +36,14 @@ export interface CliHomeSpy {
 
 export function cliHomeSpy(): CliHomeSpy {
   const touched: Touch[] = [];
+  const asPath = (a: string) => (isAbsolute(a) ? a : resolve(a));
   const record = (fn: string, args: unknown[]) => {
-    for (const a of args.slice(0, 2)) if (typeof a === "string" || a instanceof URL) touched.push({ fn, path: a instanceof URL ? a.pathname : a });
+    args.slice(0, 2).forEach((a, i) => {
+      // A `Buffer` names a path only first (a second one is data: `writeFile`'s, `appendFile`'s).
+      if (typeof a === "string") touched.push({ fn, path: asPath(a) });
+      else if (a instanceof URL) touched.push({ fn, path: a.pathname });
+      else if (i === 0 && Buffer.isBuffer(a)) touched.push({ fn, path: asPath(a.toString("utf8")) });
+    });
   };
   const wrap = <T extends object>(m: T): T => {
     const out: Record<string, unknown> = { ...(m as Record<string, unknown>) };
@@ -55,6 +65,10 @@ export function cliHomeSpy(): CliHomeSpy {
       const f = (m as Record<string, unknown>)[k];
       if (typeof f !== "function") continue;
       out[k] = Object.assign((...args: unknown[]) => {
+        // The program and its arguments (`exec`'s one command string, word by word).
+        const [cmd, list] = args;
+        const argv = [...(typeof cmd === "string" ? (k === "exec" || k === "execSync" ? cmd.split(/\s+/) : [cmd]) : []), ...(Array.isArray(list) ? list : [])];
+        for (const a of argv) if (typeof a === "string" && a !== "") touched.push({ fn: `${k}.argv`, path: a });
         for (const a of args) {
           const cwd = a !== null && typeof a === "object" && !Array.isArray(a) ? (a as { cwd?: unknown }).cwd : undefined;
           if (typeof cwd === "string" || cwd instanceof URL) touched.push({ fn: `${k}.cwd`, path: String(cwd) });

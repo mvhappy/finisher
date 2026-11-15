@@ -28,7 +28,7 @@ import { claudeCodeSettings } from "../settings.ts";
 import { CLAUDE_CAPABILITIES, type ClaudeDetection, detectClaude, noAccount } from "./detect.ts";
 import { launchPlan, SHELL_TOOL, sessionUuid, writeLaunchFiles } from "./launch.ts";
 import { labelOf } from "./account.ts";
-import { instanceAccount, instanceAccountHash } from "../cli/account.ts";
+import { type InstanceAccount, instanceAccount, instanceAccountHash } from "../cli/account.ts";
 import type { ClaudeModelCache } from "./models.ts";
 import { completeProbe, probe, probeFlagsHash } from "./probe.ts";
 import { signInIgnored, untestedVersionNotices } from "./probe-check.ts";
@@ -273,6 +273,8 @@ export function ClaudeCodeAdapter(deps: ClaudeDeps): ProviderAdapter {
           // A new session (no provider reference) may be refused; a resumed process never is.
           const seen = sessionAccount(deps.sandbox.serverData, d, account, spec.providerRef === null && !resume);
           if (seen.refused !== null) return yield* refuse(seen.refused);
+          // The user switched the CLI's account under a running session (owner question O12).
+          if (seen.switched === true) i.notice({ type: "notice", name: "accountChanged", details: { harness: "claudeCode", question: "O12" } });
           try {
             const models = parseClaudeInitialize(body);
             // Before Task 11's hash exists (signed out, or no account named) the version's own list.
@@ -353,7 +355,7 @@ export const UNKNOWN_ACCOUNT = "unknown";
  * session's config dir (a resumed process; a first start only when the profile fetch wins), so on
  * a first start detection's hash names it.
  */
-function sessionAccount(serverData: string, d: ClaudeDetection, account: unknown, newSession: boolean): { hash?: string; refused: FinError | null } {
+function sessionAccount(serverData: string, d: ClaudeDetection, account: unknown, newSession: boolean): InstanceAccount {
   const label = labelOf(account);
   if (label === undefined && d.accountHash !== undefined) return instanceAccountHash(serverData, d.accountHash, d.authMethod, { newSession, ...(d.readAt === undefined ? {} : { readAt: d.readAt }) });
   const r = instanceAccount(serverData, { signedIn: d.signedIn === true, ...(d.authMethod === undefined ? {} : { authMethod: d.authMethod }), ...(label === undefined ? {} : { label }) }, { newSession });

@@ -35,7 +35,7 @@ import { AgentServer } from "./support/agent-server.ts";
 import { chainHarness, codeOf, errorOf } from "./support/chain-harness.ts";
 import { addAsset, commit, ok, tx } from "./support/ndjson-client.ts";
 import { person } from "./support/person.ts";
-import { forbiddenTouches } from "./support/cli-home-spy.ts";
+import { cliHomeSpy, forbiddenTouches } from "./support/cli-home-spy.ts";
 import { PEOPLE } from "./support/runtime-doubles.ts";
 import { debugBin } from "./support/debug-bin.ts";
 
@@ -368,6 +368,45 @@ describe("an account change", () => {
       ok(await local.call("agent.session.prompt", { sessionId: running.id, text: "second" }));
       await idle(running.id);
       expect(server.core.store.nodes(running.id, 1, 1000).filter((n) => n.kind === "usage")).toHaveLength(2);
+    } finally {
+      await server.stop();
+      setSandboxStatusSource(restore);
+    }
+  });
+
+  withFake("account_switch_under_a_running_session_is_noticed: its next process (a resume) says so and runs on (owner question O12)", async () => {
+    // The home is the user's (plan 7D Task 19): a `claude auth login` to another account in their
+    // own terminal moves a running session to it at its next process. Review 7D-1 S5: a notice
+    // at least; the default continues, as 7D does (TODO(owner O12)).
+    const restore = setSandboxStatusSource(NOT_READY);
+    const cli = installFake("cli", { account: LABEL_A, script: { steps: [{ expect: "user", cumulativeUsage: { inputTokens: 1, outputTokens: 1 } }] } });
+    const serverData = join(tmp, "server-data");
+    mkdirSync(serverData, { recursive: true, mode: 0o700 });
+    writeFileSync(join(serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { enabled: true, path: cli.bin } } }));
+    const server = new AgentServer(serverData);
+    await server.start();
+    try {
+      const local = await server.local();
+      const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
+      ok(await commit(local, projectId, tx("01aaaaaaaaaaaaaaaaaaaaaaaP", 0, [addAsset()])));
+      const { session } = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "claudeCode", prompt: "go" }));
+      const settled = async (want: string) => {
+        for (const end = Date.now() + 20_000; Date.now() < end; await new Promise((r) => setTimeout(r, 20))) {
+          const s = server.core.store.get(session.id)!;
+          if (s.status === want && server.core.store.runs(session.id).at(-1)?.status !== "running") return s;
+        }
+        throw new Error(`not ${want}`);
+      };
+      const switched = () => server.core.store.nodes(session.id).filter((n) => n.kind === "notice" && Object.hasOwn(n.payload as object, "accountChanged"));
+      await settled("idle");
+      expect(switched()).toEqual([]);
+      setAccount(cli.dir, LABEL_B);
+      ok(await local.call("agent.session.interrupt", { sessionId: session.id }));
+      await settled("interrupted");
+      ok(await local.call("agent.session.resume", { sessionId: session.id, prompt: "again" }));
+      expect(await settled("idle")).toMatchObject({ status: "idle" });
+      expect(switched().map((n) => (n.payload as { accountChanged: unknown }).accountChanged)).toEqual([{ harness: "claudeCode", question: "O12" }]);
+      expect(server.core.store.nodes(session.id).filter((n) => n.kind === "error")).toEqual([]);
     } finally {
       await server.stop();
       setSandboxStatusSource(restore);
@@ -885,5 +924,23 @@ describe("the CLI's own home", () => {
       expect(forbiddenTouches([h], [t(fn, `${h}/.credentials.json`)]), fn).toHaveLength(1);
     }
     expect(forbiddenTouches([h], [t("readFileSync", "/x/home2/a")])).toEqual([]);
+    // What the spy records (review 7D-1 nit): a `Buffer` path, a relative one (resolved against
+    // the cwd), and a spawned program's path and arguments, not only its `cwd`.
+    const own = cliHomeSpy();
+    const fs = own.mockFs({ readFileSync: (..._a: unknown[]) => "", promises: {} });
+    const cp = own.mockSpawns({ spawn: (..._a: unknown[]) => undefined, execFile: (..._a: unknown[]) => undefined });
+    fs.readFileSync(Buffer.from(`${h}/.credentials.json`));
+    fs.readFileSync("rel/a.json");
+    cp.spawn("/bin/cat", [`${h}/.credentials.json`], { cwd: "/tmp" });
+    cp.execFile(`${h}/bin/tool`, ["--x"]);
+    expect(own.touched).toEqual(
+      expect.arrayContaining([
+        t("readFileSync", `${h}/.credentials.json`),
+        t("readFileSync", join(process.cwd(), "rel/a.json")),
+        t("spawn.argv", `${h}/.credentials.json`),
+        t("execFile.argv", `${h}/bin/tool`),
+      ]),
+    );
+    expect(forbiddenTouches([h], own.touched).map((x) => x.fn).sort()).toEqual(["execFile.argv", "readFileSync", "spawn.argv"]);
   });
 });
