@@ -61,7 +61,7 @@ pub mod overlay;
 #[cfg(feature = "test-hooks")]
 pub mod params_test;
 
-pub use asset::probe_asset;
+pub use asset::{probe_asset, probe_asset_svg};
 pub use budget::{BudgetedReader, Throttle};
 pub use collide::{Collision, collisions};
 pub use exclude::{ExcludeSpec, Excludes};

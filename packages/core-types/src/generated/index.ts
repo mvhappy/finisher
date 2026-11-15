@@ -38,6 +38,24 @@ export type IdRef = string;
  */
 export type ActorKind = "user" | "agent" | "plugin" | "system" | "unknown";
 /**
+ * How the compositor chose its GPU adapter among those it enumerated (spec §5.2): the choice
+ * is deterministic, so the same machine always draws on the same adapter.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AdapterPick".
+ */
+export type AdapterPick = "onlyOne" | "preferredType" | "tieBreak" | "software" | "forced" | "pinned";
+/**
+ * Where the adapter's identity came from (6D): `none` when the worker chose by [`AdapterPick`]
+ * alone, `env` when `FIN_GPU_ADAPTER` named it (set by `finisherd` from the first capability
+ * answer, or by whoever started it), `probe` when the capability probe chose it as the best
+ * of up to three enumerations (the identity `finisherd` then pins).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AdapterPinSource".
+ */
+export type AdapterPinSource = "none" | "env" | "probe";
+/**
  * A GPU adapter's type (`wgpu::DeviceType`).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -1820,7 +1838,7 @@ export type EventPayload =
     }
   | {
       kind: "media.capabilities";
-      kv: 2;
+      kv: 3;
       payload: MediaCapabilitiesEvent;
     }
   | {
@@ -4697,10 +4715,11 @@ export interface ReviewVerdict {
   via?: VerdictVia;
 }
 /**
- * `media.capabilities` (`kv` 2, 6B-1 plan Decision 19): once per server run, what the media
+ * `media.capabilities` (`kv` 3, 6B-1 plan Decision 19; 6D): once per server run, what the media
  * worker can decode and encode per codec, profile and bit depth (with the guidance codes of
  * every gap), its audio rows, the encoders that passed their test clip with their session
- * limits and adapters, the GPU it draws on and the sandbox it runs in. `kv` 1 (6A) is gone, as
+ * limits and adapters, the GPU it draws on (with how it was chosen and whether it was pinned)
+ * and the sandbox it runs in. `kv` 1 (6A) and 2 (6B-1, no choice or pin) are gone, as
  * `job.done` 1 went: no upcaster.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -4803,6 +4822,11 @@ export interface EncoderEntry {
  */
 export interface GpuEntry {
   adapterType: AdapterType;
+  /**
+   * The adapters the compositor enumerated: the backend sets it read until one had a GPU,
+   * or the pinned adapter's backend at the last attempt.
+   */
+  adaptersSeen: number;
   backend: Name;
   /**
    * The PCI device id.
@@ -4812,6 +4836,15 @@ export interface GpuEntry {
    * The driver's major version, when its version string has one.
    */
   driverMajor?: number;
+  /**
+   * Why this adapter was chosen.
+   */
+  pick: AdapterPick;
+  pinSource: AdapterPinSource;
+  /**
+   * Whether the adapter was opened by its identity (its `pinSource` is not `none`).
+   */
+  pinned: boolean;
   /**
    * A CPU adapter (lavapipe, WARP).
    */
@@ -7178,6 +7211,11 @@ export interface Generation {
  * via the `definition` "GpuAdapter".
  */
 export interface GpuAdapter {
+  /**
+   * The adapters the compositor enumerated (the backend sets read until one had a GPU, or
+   * the pinned backend's).
+   */
+  adaptersSeen: number;
   backend: string;
   device: number;
   deviceType: string;
@@ -7193,6 +7231,13 @@ export interface GpuAdapter {
    */
   driverMajor?: number;
   name: string;
+  pick: AdapterPick;
+  pinSource: AdapterPinSource;
+  /**
+   * Opened by identity: `FIN_GPU_ADAPTER` (`pinSource: env`) or the capability probe
+   * (`probe`).
+   */
+  pinned: boolean;
   /**
    * A CPU adapter (lavapipe, WARP).
    */
@@ -8320,6 +8365,14 @@ export interface Probe {
    */
   media?: MediaInfo;
   size: number;
+  /**
+   * `svg`: the font families its text uses, as usvg resolves them. Never filled here: the
+   * probe only runs the sanitiser's pre-pass, and `finisherd` fills it from `media.svgCheck`'s
+   * answer (the conversion runs only in that throwaway worker, 6D Decision 13). In the
+   * `asset.probe` answer only, never stored: `asset.probe` with a project refuses an SVG
+   * whose families the project does not all pin (`FONT_UNPINNED`).
+   */
+  svgFonts?: string[];
   video?: VideoInfo;
 }
 /**
@@ -10438,6 +10491,72 @@ export interface StripSprite {
 export interface StripTile {
   at: Rational;
   frame: number;
+}
+/**
+ * `media.svgCheck` v1: check the SVG in `in/svg.svg`, whose probe fingerprint is
+ * `fingerprint` (the identity the host caches the verdict under; the worker answers the
+ * bytes' BLAKE3 beside it).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SvgCheckParams".
+ */
+export interface SvgCheckParams {
+  fingerprint: string;
+}
+/**
+ * What a passing check answers.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SvgCheckResult".
+ */
+export interface SvgCheckResult {
+  /**
+   * BLAKE3 of the bytes checked (hex): a look draws only these bytes.
+   */
+  blake3: string;
+  fingerprint: string;
+  /**
+   * The font families usvg asked for (`svgFonts`), sorted.
+   */
+  fonts: string[];
+  /**
+   * Wall time of the check inside the worker (read, pre-pass, conversion, raster).
+   */
+  millis: number;
+  /**
+   * The raster drawn: the largest any look can ask for (`fin_graphics::svg::largest_raster`).
+   */
+  raster: Size;
+  /**
+   * The root's size in px.
+   */
+  size: Size;
+}
+/**
+ * One passing check, as the look needs it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SvgChecked".
+ */
+export interface SvgChecked {
+  blake3: string;
+  fingerprint: string;
+  /**
+   * The raster the check drew: a look's raster is at most this on each axis.
+   */
+  raster: Size;
+}
+/**
+ * `in/svg-checks.json` of a `media.look`: the passing checks of the manifest's SVG assets.
+ * An SVG asset whose fingerprint is not listed (or whose bytes' BLAKE3 differs) is skipped
+ * `LAYER_UNAVAILABLE {reason: svgUnchecked}`. A missing file lists nothing.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SvgChecks".
+ */
+export interface SvgChecks {
+  checks: SvgChecked[];
+  version: number;
 }
 /**
  * A package target's signed custom metadata (`custom` in its publisher's delegated role): one

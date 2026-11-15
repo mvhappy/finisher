@@ -1,8 +1,9 @@
 //! `media.capabilities` v1 (plan 6A Task 13; the journal's event is v2, 6B-1 Task 19): what this machine decodes and encodes, the GPU a
 //! render would use and the worker's versions. A warm worker answers from what it already
-//! holds: the codec table is fixed per build and the GPU is the one `media.look` opens (made
-//! here when no look ran yet, and kept for the next job). A machine with no adapter, not even
-//! a software one, answers `gpu: null`; any other GPU error is the job's.
+//! holds: the codec table is fixed per build and the GPU is the probe's (6D: the best of up to
+//! three enumerations, kept for the next job; one a look opened without a pin is replaced). A
+//! machine with no adapter, not even a software one, answers `gpu: null`; any other GPU error,
+//! a missing pinned adapter included, is the job's.
 
 use fin_codecs::{CodecSupport, Support};
 use fin_jobs::worker::JobCtx;
@@ -14,7 +15,8 @@ use fin_media::jobs::{
 };
 use serde_json::Value;
 
-use super::look::{adapter, gpu};
+use super::look::{adapter, open_gpu};
+use super::pin_failure;
 use super::{Warm, job_error};
 use super::{caps_report, diag};
 
@@ -52,9 +54,12 @@ pub(crate) fn sandbox() -> WorkerSandbox {
 pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Value, JobError> {
     serde_json::from_value::<CapabilitiesParams>(job.params.clone())
         .map_err(|e| JobError::new("JOB_PARAMS_INVALID", format!("params: {e}")))?;
-    let gpu = match gpu(warm) {
+    // The probe's GPU (6D): the best of up to three enumerations, the identity `finisherd`
+    // pins. No adapter at all is `gpu: null`; a pin that is missing or malformed is the job's
+    // error, never a null that would hide it.
+    let gpu = match open_gpu(warm, true) {
         Ok(state) => Some(adapter(state.gpu.info())),
-        Err(e) if e.code == "GPU_UNAVAILABLE" => None,
+        Err(e) if e.code == "GPU_UNAVAILABLE" && !pin_failure(&e) => None,
         Err(e) => return Err(e),
     };
     let result = LegacyMediaCapabilities {

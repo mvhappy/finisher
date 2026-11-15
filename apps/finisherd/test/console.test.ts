@@ -12,7 +12,18 @@ import { answerChallenge, issueChallenge } from "../src/auth/challenges.ts";
 import { authDir } from "../src/auth/keys.ts";
 import { connectConsole } from "../src/console/client.ts";
 import { CONFIRM_TRIES } from "../src/console/confirm.ts";
-import { CONFLICT_CODES, DENIED_CODES, exitCodeOf, JOB_RESULT_CODES, PENDING_CODES, UNAVAILABLE_CODES, USAGE_CODES, VALIDATION_CODES } from "../src/console/exit-codes.ts";
+import {
+  CONFLICT_CODES,
+  DENIED_CODES,
+  exitCodeOf,
+  JOB_RESULT_CODES,
+  MEDIA_UNAVAILABLE_CODES,
+  MEDIA_VALIDATION_CODES,
+  PENDING_CODES,
+  UNAVAILABLE_CODES,
+  USAGE_CODES,
+  VALIDATION_CODES,
+} from "../src/console/exit-codes.ts";
 import { isServeCommand, runConsole } from "../src/console/main.ts";
 import type { Prompt } from "../src/console/prompt.ts";
 import { person } from "./support/person.ts";
@@ -143,7 +154,7 @@ describe("dispatch and connection", () => {
   });
 
   test("exit codes mirror fin's (crates/fin/src/output_codes.rs)", () => {
-    const rs = readFileSync(join(REPO, "crates/fin/src/output_codes.rs"), "utf8");
+    const rs = readFileSync(join(REPO, "crates/fin/src/output_codes.rs"), "utf8") + readFileSync(join(REPO, "crates/fin/src/output_codes_media.rs"), "utf8");
     const list = (name: string) => {
       const body = new RegExp(`const ${name}: &\\[&str\\] = &\\[([\\s\\S]*?)\\];`).exec(rs)![1]!.replace(/\/\/.*$/gm, "");
       return [...body.matchAll(/"([A-Z0-9_]+)"/g)].map((m) => m[1]);
@@ -155,6 +166,8 @@ describe("dispatch and connection", () => {
     expect(JOB_RESULT_CODES).toEqual(list("JOB_RESULT_CODES"));
     expect(UNAVAILABLE_CODES).toEqual(list("UNAVAILABLE_CODES"));
     expect(VALIDATION_CODES).toEqual(list("VALIDATION_CODES"));
+    expect(MEDIA_VALIDATION_CODES).toEqual(list("MEDIA_VALIDATION_CODES"));
+    expect(MEDIA_UNAVAILABLE_CODES).toEqual(list("MEDIA_UNAVAILABLE_CODES"));
   });
 
   test("6B-1's codes exit as the plan says (Task 19)", () => {
@@ -162,6 +175,10 @@ describe("dispatch and connection", () => {
     expect(exitCodeOf("ASSET_CHANGED")).toBe(3);
     // 7C's exit: the job host or the platform could not confine a worker.
     expect(exitCodeOf("SANDBOX_UNAVAILABLE")).toBe(5);
+  });
+
+  test("6D's SVG refusals are validation (Task 14)", () => {
+    for (const code of ["SVG_UNSAFE", "SVG_INVALID"]) expect(exitCodeOf(code), code).toBe(3);
   });
 });
 

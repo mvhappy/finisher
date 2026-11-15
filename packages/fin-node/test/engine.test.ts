@@ -234,8 +234,9 @@ describe("probe", () => {
       expect(p.image).toEqual({ width: 64, height: 48 });
       expect(p).not.toHaveProperty("duration");
     }
+    // An SVG is only sniffed (6D Decision 13): its size is `media.svgCheck`'s answer.
     const svg = await probed("svg");
-    expect([svg.kind, svg.image]).toEqual(["svg", { width: 640, height: 360 }]);
+    expect([svg.kind, svg.image]).toEqual(["svg", undefined]);
 
     const lottie = await probed("dotlottie");
     expect(lottie.kind).toBe("lottieTemplate");

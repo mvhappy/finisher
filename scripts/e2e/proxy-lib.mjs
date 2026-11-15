@@ -180,15 +180,15 @@ export function presentDiagnostics(entries, { proxyJobs }) {
 
 /**
  * The assertions 6B-1 Task 19 makes true (plan Task 19 and 20): `media.capabilities` is kind
- * version 2 with per-codec rows, their guidance codes and the sandbox state; each succeeded
+ * version 2 or later (6D's adapter pin made it 3, a superset) with per-codec rows, their guidance codes and the sandbox state; each succeeded
  * `media.proxy` and `media.thumbs` `job.done` carries `media {codec, backend, hw, resolution,
  * frames, rtFactorMilli, cacheHit, copyPath}`; on Linux the H.264 row carries `laterBatch` 6B-2.
  * `proxyFrames`: the presented frame count of each AV1 proxy source (90 and 60 here).
  */
 export function task19Diagnostics(entries, { platform = process.platform, proxyFrames }) {
   const caps = entries.filter((e) => e.kind === "media.capabilities");
-  if (!caps.some((e) => e.kv === 2)) throw new Error(`no media.capabilities v2 entry (versions ${JSON.stringify(caps.map((e) => e.kv))})`);
-  const v2 = caps.filter((e) => e.kv === 2).at(-1).payload;
+  if (!caps.some((e) => e.kv >= 2)) throw new Error(`no media.capabilities v2 (or later) entry (versions ${JSON.stringify(caps.map((e) => e.kv))})`);
+  const v2 = caps.filter((e) => e.kv >= 2).at(-1).payload;
   if (!Array.isArray(v2.codecs) || v2.codecs.length === 0) throw new Error(`media.capabilities v2 without codec rows: ${JSON.stringify(v2).slice(0, 300)}`);
   if (typeof v2.sandbox !== "string" && !isObj(v2.sandbox)) throw new Error("media.capabilities v2 without its sandbox state");
   if (platform === "linux") {

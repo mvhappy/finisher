@@ -12,7 +12,7 @@ import { Effect, Exit } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { toFinError } from "../src/errors.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
-import { mediaCapabilities } from "../src/media/caps.ts";
+import { FAILED_KEEP_MS, mediaCapabilities } from "../src/media/caps.ts";
 import { LOOK_MAX_SIDE, look, type LookRequest, type MediaRpcDeps } from "../src/media/look.ts";
 import type { JobEngineOptions } from "../src/jobs/layer.ts";
 import { closeTestEngines, OWNER, type TestEngine, testEngine, until } from "./support/jobs.ts";
@@ -202,7 +202,7 @@ describe("media.capabilities", () => {
     expect(s.t.engine.list({}).jobs.filter((j) => j.kind === "media.capabilities").length).toBe(jobs);
   });
 
-  test("a failed ask is not kept", async () => {
+  test("a failed ask is kept for a while, then asked again", async () => {
     let calls = 0;
     const failing = {
       submit: () => {
@@ -211,8 +211,13 @@ describe("media.capabilities", () => {
       },
       wait: () => Effect.die("unreachable"),
     };
-    const caps = mediaCapabilities({ engine: failing });
+    let clock = 0;
+    const caps = mediaCapabilities({ engine: failing, now: () => clock });
     expect((await failure(caps(OWNER))).code).toBe("JOB_QUEUE_FULL");
+    // Within the keep (6D re-check O-c) the failure is answered at once.
+    expect((await failure(caps(OWNER))).code).toBe("JOB_QUEUE_FULL");
+    expect(calls).toBe(1);
+    clock += FAILED_KEEP_MS;
     expect((await failure(caps(OWNER))).code).toBe("JOB_QUEUE_FULL");
     expect(calls).toBe(2);
   });

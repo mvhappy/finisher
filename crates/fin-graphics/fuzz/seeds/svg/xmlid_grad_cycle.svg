@@ -1,0 +1,1 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="10" height="10"><linearGradient id="a" href="#b"/><linearGradient xml:id="b" href="#c"/><linearGradient xml:id="c" href="#b"/><rect width="10" height="10" fill="url(#a)"/></svg>

@@ -260,7 +260,7 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
     escalate: (p, facts) => [...(facts.attached === true ? [] : (["project.write"] as const)), ...(p.relocate === true ? (["project.confirm"] as const) : [])],
   },
   // Protocol 2: the probe is for `projectId`; an agent or MCP principal probes only inside its folder.
-  "asset.probe": { scopes: ["project.write"], resolve: ["project", "probePath"] },
+  "asset.probe": { scopes: ["project.write"], resolve: ["project", "branch", "probePath"] },
   "tx.commit": { scopes: ["project.write"], resolve: BRANCH, writes: ["tx.branch"] },
   "snapshot.get": { scopes: ["project.read"], resolve: BRANCH },
   "ops.subscribe": { scopes: ["project.read"], resolve: BRANCH },
