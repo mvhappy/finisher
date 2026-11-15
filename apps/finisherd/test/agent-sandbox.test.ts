@@ -710,6 +710,14 @@ describe("the sandbox's scope", () => {
     // Review of `keepOutput`: a child killed with more output than the kept stream's buffer
     // (here more than a pipe holds) and never read. Once it has exited its output is taken in
     // whole, so the pipe reaches its end and closes; a late reader still gets every byte.
+    // The child fills both streams with `fs.write`, each on a thread-pool thread of its own:
+    // on Windows Node writes `process.stdout` and `process.stderr` to a pipe synchronously
+    // (`net.Socket` makes fd 1 and 2 blocking there), so `process.stdout.write` then
+    // `process.stderr.write` sits in the first write, held by the kept stream's backpressure,
+    // until the kill, and never writes stderr at all (a late reader got 0 bytes there). On
+    // Windows nothing of a killed writer's output is left in the pipe (the parent has read all
+    // that arrived) and the paused source still sees its end, so there this checks that nothing
+    // is lost; the hold it guards against is Linux's and macOS's (the kernel's pipe buffer).
     const data = join(tmp, "data");
     const dir = join(tmp, "P");
     mkdirSync(dir, { recursive: true });
@@ -719,7 +727,7 @@ describe("the sandbox's scope", () => {
       Effect.scoped(
         Effect.flatMap(openSessionSandbox(s, "fake", { serverData: data, projectDirOf: () => dir, finPath: "/bin/sh", localEndpoint: join(data, "run", "fin.sock"), status: NOT_READY, killGraceMs: 2000 }), (box) =>
           Effect.promise(async () => {
-            const script = "process.stdout.write('x'.repeat(300000)); process.stderr.write('y'.repeat(300000)); setInterval(() => {}, 60000)";
+            const script = "const fs = require('fs'); fs.write(1, Buffer.alloc(300000, 'x'), () => {}); fs.write(2, Buffer.alloc(300000, 'y'), () => {}); setInterval(() => {}, 60000)";
             const c = await Effect.runPromise(box.spawn([process.execPath, "-e", script], { cwd: box.workspace, stdio: "pipe" }));
             await new Promise((r) => setTimeout(r, 500));
             c.kill("SIGKILL");
