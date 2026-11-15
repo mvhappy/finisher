@@ -121,12 +121,49 @@ pub fn build_manifest(
     plans: &[FramePlan],
     font_cache: Option<&Path>,
 ) -> RenderManifest {
-    let assets = referenced_assets(plans)
-        .into_iter()
+    manifest_of(
+        project,
+        project_dir,
+        &referenced_assets(plans),
+        |_| true,
+        font_cache,
+    )
+}
+
+/// The manifest of a render over a whole range (plan 6E Decision 8): exactly `assets` (what
+/// `eval::range::references` found, not what sampled plans show), once each in id order, an
+/// asset whose original is not a regular file listed with `original: null` (never dropped), and
+/// the font files of the faces in `fonts` (their SHA-256s). It never lists a proxy: a render
+/// reads originals only (owner answer 4).
+pub fn build_manifest_for(
+    project: &Project,
+    project_dir: &Path,
+    assets: &BTreeSet<String>,
+    fonts: &BTreeSet<String>,
+    font_cache: Option<&Path>,
+) -> RenderManifest {
+    manifest_of(
+        project,
+        project_dir,
+        assets,
+        |sha| fonts.contains(sha),
+        font_cache,
+    )
+}
+
+fn manifest_of(
+    project: &Project,
+    project_dir: &Path,
+    ids: &BTreeSet<String>,
+    font: impl Fn(&str) -> bool,
+    font_cache: Option<&Path>,
+) -> RenderManifest {
+    let assets = ids
+        .iter()
         .filter_map(|id| {
-            let a = project.assets.get(&id)?;
+            let a = project.assets.get(id)?;
             Some(ManifestAsset {
-                asset: id,
+                asset: id.clone(),
                 kind: a.kind,
                 fingerprint: a.fingerprint.clone(),
                 original: original_file(&resolve(project_dir, &a.path)),
@@ -139,8 +176,12 @@ pub fn build_manifest(
         .values()
         .filter(|a| a.kind == AssetKind::Font)
         .filter_map(|a| {
+            let sha256 = &a.font.as_ref()?.sha256;
+            if !font(sha256) {
+                return None;
+            }
             Some(FontFileRef {
-                sha256: a.font.as_ref()?.sha256.clone(),
+                sha256: sha256.clone(),
                 original: original_file(&resolve(project_dir, &a.path))?,
             })
         })
@@ -155,6 +196,20 @@ pub fn build_manifest(
         },
         pcm: Default::default(),
     }
+}
+
+/// The files a worker opens from `manifest` (the assets' originals and the font files), sorted,
+/// once each: the job's `sources`, which the kind grants.
+pub fn source_files(manifest: &RenderManifest) -> Vec<String> {
+    let mut out: Vec<String> = manifest
+        .assets
+        .iter()
+        .filter_map(|a| a.original.as_ref().map(|o| o.path.clone()))
+        .chain(manifest.fonts.files.iter().map(|f| f.original.path.clone()))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// `manifest` with each asset's `proxies` set from `found` (by fingerprint; an asset with no
