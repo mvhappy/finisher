@@ -57,7 +57,7 @@ pub struct CommandContribution {
 }
 
 /// A hook handler (agent §9; 7F Decision 20), run through a `plugin.hook` v1 job in the
-/// hook engine's `plugin` layer. Consumed from host API 1.2.
+/// hook engine's `plugin` layer. Consumed from host API 1.2; `onTimeout` needs host API 1.3.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HookContribution {

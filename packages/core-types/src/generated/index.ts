@@ -6420,7 +6420,7 @@ export interface FontCatalogContribution {
 }
 /**
  * A hook handler (agent §9; 7F Decision 20), run through a `plugin.hook` v1 job in the
- * hook engine's `plugin` layer. Consumed from host API 1.2.
+ * hook engine's `plugin` layer. Consumed from host API 1.2; `onTimeout` needs host API 1.3.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "HookContribution".

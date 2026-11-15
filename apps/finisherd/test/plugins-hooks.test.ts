@@ -107,7 +107,7 @@ function installProbe(spec: ProbeSpec, plugin = PLUGIN): void {
   const events = [...new Set(spec.hooks.map((h) => h.event))];
   const commands = spec.commands?.map((c) => ({ ...c, title: `cmd.${c.name}` }));
   const messages = commands === undefined ? {} : { messages: "messages", locales: ["en"] };
-  writeFileSync(join(full, "finisher-plugin.json"), JSON.stringify({ ...manifest, id: plugin, hostApi: "^1.2", ...messages, permissions: [{ perm: "project:read" }, observe(...events)], contributes: { hooks: spec.hooks, ...(commands === undefined ? {} : { commands }) } }));
+  writeFileSync(join(full, "finisher-plugin.json"), JSON.stringify({ ...manifest, id: plugin, hostApi: "^1.3", ...messages, permissions: [{ perm: "project:read" }, observe(...events)], contributes: { hooks: spec.hooks, ...(commands === undefined ? {} : { commands }) } }));
   if (commands !== undefined) {
     mkdirSync(join(full, "messages"));
     writeFileSync(join(full, "messages", "en.json"), JSON.stringify(Object.fromEntries(commands.map((c) => [c.title, c.name]))));
@@ -592,6 +592,25 @@ describe("a plugin that is not active keeps its blocking hooks (fail closed)", (
     ok(await merge(b));
   });
 
+  test("schema_invalid_hooks_keep_guards: a store-edited hooks list that does not decode (a bad onTimeout, an unknown event) blocks as an unreadable manifest", { timeout: 30_000 }, async () => {
+    const b = await boot(spec);
+    const { commands: _commands, ...hooksOnly } = spec;
+    // A version's manifest is read once (`plugins/host/hooks.ts`): one plugin per broken list.
+    for (const [i, bad] of [{ event: "PreMerge", handler: "gate", onTimeout: "sometimes" }, { event: "PreOp", handler: "gate" }].entries()) {
+      const BROKEN = `@test/broken-${i}`;
+      installProbe(hooksOnly, BROKEN);
+      const manifest = join(storeDir(BROKEN), "finisher-plugin.json");
+      const good = readFileSync(manifest, "utf8");
+      const parsed = JSON.parse(good) as { contributes: { hooks: unknown[] } };
+      // Every guard of the list, the valid ones too, would otherwise be dropped silently.
+      writeFileSync(manifest, JSON.stringify({ ...parsed, contributes: { hooks: [...parsed.contributes.hooks, bad] } }));
+      const e = await merge(b);
+      expect(details(e), JSON.stringify(bad)).toMatchObject({ hook: `plugin:${BROKEN}/.manifest`, reason: "unreadable", event: "PreMerge", layer: "plugin", plugin: BROKEN, pluginState: "unreadable" });
+      writeFileSync(manifest, good);
+      ok(await merge(b));
+    }
+  });
+
   test("in_flight_crash_loop_or_revocation_fails_closed: a hook job that fails PLUGIN_CRASH_LOOP or PLUGIN_REVOKED blocks; PLUGIN_DISABLED does not", () => {
     expect(jobFailure({ code: "PLUGIN_CRASH_LOOP" })).toMatchObject({ kind: "unavailable", closed: "crashLoop" });
     expect(jobFailure({ code: "PLUGIN_REVOKED" })).toMatchObject({ kind: "unavailable", closed: "revoked" });
@@ -660,6 +679,36 @@ describe("a plugin's failing guard blocks (fail closed)", () => {
       expect(e.ok ? "" : e.error.message).toContain("gave a bad reply");
     }
     expect(await head(b.local, b.projectId, root)).toBe(before);
+  });
+
+  test("cancelled_hook_job_fails_closed: the agent cannot cancel its own guard's job; a person's cancel blocks the call", { timeout: 60_000 }, async () => {
+    const b = await boot({ hooks: [{ event: "PreCommand", handler: "guard", timeoutS: 30 }], grants: [observe("PreCommand")], handlers: { guard: { sleepMs: 8000 } } });
+    const { session, a } = await started(b);
+    const root = session.rootBranch!;
+    const before = await head(b.local, b.projectId, root);
+    // A second connection with the same agent credential.
+    const a2 = await srv().agent(credentialPath(srv().core.store.root, session.id));
+    const running = async () => (await hookJobs(b)).find((j) => j.state === "running" || j.state === "queued");
+
+    // The agent's own cancel is refused: the job is the agent's, but cancelling needs `jobs.submit`.
+    const first = edit(a, b.projectId, root);
+    const job = await until(running, "the guard's job");
+    expect(job.owner).toMatchObject({ kind: "agent" });
+    const refused = await a2.call("jobs.cancel", { job: job.id });
+    expect(refused.ok).toBe(false);
+    expect(code(refused)).toBe("SCOPE_DENIED");
+    // The guard then answers `allow` and the commit lands.
+    ok(await first);
+    expect(await head(b.local, b.projectId, root)).toBe(before + 1);
+
+    // A cancelled guard's job (here a person's cancel) fails closed: nothing is committed.
+    const second = edit(a, b.projectId, root);
+    const next = await until(async () => (await hookJobs(b)).find((j) => j.id !== job.id && (j.state === "running" || j.state === "queued")), "the second guard's job");
+    ok(await b.local.call("jobs.cancel", { job: next.id }));
+    const blocked = await second;
+    expect(code(blocked)).toBe("HOOK_BLOCKED");
+    expect(details(blocked)).toMatchObject({ hook: name("guard"), reason: "failed", plugin: PLUGIN, handler: "guard", failure: "unavailable" });
+    expect(await head(b.local, b.projectId, root)).toBe(before + 1);
   });
 
   test("advisory_guard_with_on_timeout_allow_lets_the_crafted_command_through_with_the_notice", { timeout: 30_000 }, async () => {

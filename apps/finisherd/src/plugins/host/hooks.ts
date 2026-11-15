@@ -7,8 +7,8 @@
 //   dispatch). An enabled plugin that is not active (`crashLoop`, `revoked`) keeps its
 //   `blockingBefore` handlers, which fail closed (`hooks/plugin-closed.ts`): a crash loop an agent
 //   can cause never switches a guard off; only a person's disable or removal does. An enabled
-//   plugin whose manifest cannot be read stands as `plugin:<id>/.manifest` on every blocking event
-//   its grants name, blocking `unreadable` (Decision 8), until the manifest reads again. A
+//   plugin whose manifest cannot be read (or whose `hooks` list does not decode) stands as
+//   `plugin:<id>/.manifest` on every blocking event its grants name, blocking `unreadable` (Decision 8), until the manifest reads again. A
 //   version's manifest is read once (the store is fixed per version; `program.ts` reads it the
 //   same way to start the process; install validated it). The engine orders them by plugin id,
 //   then manifest order (`config.ts`).
@@ -79,17 +79,22 @@ export interface PluginHooks extends PluginHookSource {
 const notReceived = (detail: string): HookRun => ({ notRun: "notReceived", detail });
 const failure = (kind: HookFailureKind, detail: string, started = false): HookFailure => ({ kind, detail, ...(started ? { started: true as const } : {}) });
 
-/** A manifest's hooks as validated at install; anything else there contributes none. */
-function hooksOfManifest(raw: unknown): readonly HookContribution[] {
+/**
+ * A manifest's hooks as validated at install; none when it names no `hooks`. A `hooks` list that
+ * does not decode (an entry with a bad `onTimeout`, an unknown event, ...: the store was edited)
+ * is `undefined`, as an unreadable manifest: its guards must not drop silently (Decision 8).
+ */
+function hooksOfManifest(raw: unknown): readonly HookContribution[] | undefined {
   const hooks = (raw as { contributes?: { hooks?: unknown } } | null)?.contributes?.hooks;
-  if (!Array.isArray(hooks)) return [];
+  if (hooks === undefined) return [];
+  if (!Array.isArray(hooks)) return undefined;
   const ok = hooks.every((h: Partial<HookContribution> | null) => {
     if (h === null || typeof h !== "object" || typeof h.event !== "string" || !Object.hasOwn(HOOK_CLASSES, h.event)) return false;
     if (typeof h.handler !== "string" || !HANDLER.test(h.handler)) return false;
     if (h.onTimeout !== undefined && h.onTimeout !== "allow" && h.onTimeout !== "block") return false;
     return h.timeoutS === undefined || (Number.isInteger(h.timeoutS) && h.timeoutS >= 1 && h.timeoutS <= MAX_HOOK_TIMEOUT_S);
   });
-  return ok ? (hooks as HookContribution[]) : [];
+  return ok ? (hooks as HookContribution[]) : undefined;
 }
 
 const timeoutOfEntry = (c: HookContribution): number => Math.min(MAX_HOOK_TIMEOUT_S, c.timeoutS ?? DEFAULT_HOOK_TIMEOUT_S);
@@ -149,10 +154,13 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
     const key = `${row.id}@${row.version}\0${row.dir}`;
     const kept = manifests.get(key);
     if (kept !== undefined) return kept;
-    let hooks: readonly HookContribution[];
+    let hooks: readonly HookContribution[] | undefined;
     try {
       hooks = hooksOfManifest(JSON.parse(readFileSync(join(storeDirOf(d.serverData, row), MANIFEST_FILE), "utf8")));
     } catch {
+      hooks = undefined;
+    }
+    if (hooks === undefined) {
       failed.add(`${row.id}@${row.version}`);
       return undefined;
     }
