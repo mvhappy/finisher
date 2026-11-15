@@ -13,9 +13,9 @@
 import { randomBytes } from "node:crypto";
 import { chmod, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
-import { FinError } from "@finisher/contracts";
 import { finError } from "../../errors.ts";
 import type { ToolOutcome } from "../runtime-deps.ts";
+import { pathFree } from "./path-free.ts";
 
 export const WORKSPACE_TOOLS = ["workspace_read", "workspace_write", "workspace_list"] as const;
 export type WorkspaceToolName = (typeof WORKSPACE_TOOLS)[number];
@@ -217,14 +217,6 @@ export async function workspaceTool(name: WorkspaceToolName, args: unknown, root
         return await list(a, root, limits);
     }
   } catch (e) {
-    if (e instanceof FinError) throw e;
-    const { code, syscall } = typeof e === "object" && e !== null ? (e as NodeJS.ErrnoException) : {};
-    const kind = e instanceof Error ? e.name : typeof e;
-    const cause = typeof code === "string" ? code : "unknown";
-    throw finError("INTERNAL", `${name} failed: ${cause}${typeof syscall === "string" ? ` (${syscall})` : ""}`, {
-      cause,
-      ...(typeof syscall === "string" ? { syscall } : {}),
-      ...(typeof code === "string" ? {} : { name: kind }),
-    });
+    throw pathFree(name, e);
   }
 }

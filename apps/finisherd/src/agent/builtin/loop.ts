@@ -35,6 +35,7 @@ import { type AttemptCost, type KeySource, type ModelClient, type ModelResult, n
 import { captureOf, compact } from "./compact.ts";
 import type { FinIndex } from "./fin-tool.ts";
 import { boundOutput, historyFromNodes, INTERRUPTED_RESULT, renderResult } from "./loop-history.ts";
+import { causeOf, pathFree } from "./path-free.ts";
 import type { ModelMessage, ModelRequest, Preset, ToolCall } from "./request.ts";
 import { FIN_TOOL, isWrite, TOOL_DEFS, TOOL_NAMES } from "./tools.ts";
 
@@ -115,7 +116,7 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
       if (!info.capabilities.tools) {
         return yield* Effect.fail(finError("MODEL_UNKNOWN", `${spec.model} does not take tools, which the built-in agent needs`, { model: spec.model, reason: "noTools" }, "choose a model with tool support"));
       }
-      const client = yield* Effect.try({ try: () => deps.client(preset), catch: (e) => (e instanceof FinError ? e : finError("PROVIDER_UNAVAILABLE", String(e), { provider: preset })) });
+      const client = yield* Effect.try({ try: () => deps.client(preset), catch: (e) => (e instanceof FinError ? e : finError("PROVIDER_UNAVAILABLE", "the model client cannot be made", { provider: preset, ...causeOf(e) })) });
       const instance = `builtin-${++opened}`;
       const queue: EventQueue = yield* Queue.unbounded<BoundEvent, Cause.Done>();
       const emit = (event: ProviderEvent) => void Effect.runSync(Queue.offer(queue, { instance, event }));
@@ -128,7 +129,7 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
       const rebuild = (starting?: string) =>
         Effect.tryPromise({
           try: async () => (deps.nodes ? historyFromNodes((await deps.nodes(spec.sessionId)).filter((n) => n.runId !== starting), limits) : []),
-          catch: (e) => (e instanceof FinError ? e : finError("INTERNAL", `the conversation could not be rebuilt: ${String(e)}`, {})),
+          catch: (e) => pathFree("rebuilding the conversation", e),
         });
       const history: ModelMessage[] = [];
       /** Rebuilt at the first turn (resume), which knows its own run. */
@@ -381,7 +382,8 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
           }
         } catch (e) {
           if (e instanceof Stopped || signal.aborted) return emit({ type: "turnCompleted", stopReason: "interrupted" });
-          const err = e instanceof FinError ? e : finError("INTERNAL", e instanceof Error ? e.message : String(e), {});
+          // Not a `FinError`: by its code only (its message may name host paths; the session sees it).
+          const err = pathFree("the turn", e);
           emit({ type: "turnFailed", error: { code: err.code, message: err.message, details: err.details ?? {}, ...(err.fix === undefined ? {} : { fix: err.fix }) } });
         }
       }
@@ -458,7 +460,7 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
           const installed = await stat(deps.finPath).then((s) => s.isFile(), () => false);
           return { installed, version: "builtin-1", supported: "builtin-1", signedIn: true, capabilities: BUILTIN_CAPABILITIES };
         },
-        catch: (e) => finError("INTERNAL", String(e), {}),
+        catch: (e) => pathFree("detecting the built-in agent", e),
       }),
     open: (spec) => open(spec) as Effect.Effect<ProviderSession, FinError, Scope.Scope>,
   };
