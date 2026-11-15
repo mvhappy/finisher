@@ -157,7 +157,8 @@ pub(crate) fn mp3_exact<R: Read + Seek>(r: &mut R) -> Result<bool, CoreError> {
         at += 10 + size + if id3[5] & 0x10 != 0 { 10 } else { 0 };
     }
     let mut f = [0u8; 64];
-    if !read_exact_at(r, at, &mut f)? || f[0] != 0xFF || f[1] & 0xE0 != 0xE0 {
+    // symphonia reads a tag only from a Layer III frame.
+    if !read_exact_at(r, at, &mut f)? || f[0] != 0xFF || f[1] & 0xE6 != 0xE2 {
         return Ok(false);
     }
     let mpeg1 = f[1] & 0x18 == 0x18;
@@ -169,8 +170,13 @@ pub(crate) fn mp3_exact<R: Read + Seek>(r: &mut R) -> Result<bool, CoreError> {
         (false, false) => 17,
     };
     let x = 4 + side;
+    // As symphonia's checks: the bytes between the header (and its CRC) and the tag are zero,
+    // and a VBRI tag is version 1.
+    let crc = if f[1] & 1 == 0 { 2 } else { 0 };
+    let zero = |end: usize| f[4 + crc..end].iter().all(|&b| b == 0);
     let xing = (&f[x..x + 4] == b"Xing" || &f[x..x + 4] == b"Info") && f[x + 7] & 1 != 0;
-    Ok(xing || &f[36..40] == b"VBRI")
+    let vbri = &f[36..40] == b"VBRI" && f[40..42] == [0, 1];
+    Ok((xing && zero(x)) || (vbri && zero(36)))
 }
 
 /// Whether `tail` (the file's last bytes) ends with a complete Ogg page carrying the
@@ -212,5 +218,31 @@ mod tests {
         assert_eq!(sniff(&[0xFF, 0xFB, 0x90]), Kind::Mp3);
         assert_eq!(sniff(b"hello"), Kind::Unknown);
         assert_eq!(sniff(b""), Kind::Unknown);
+    }
+
+    /// A stereo MPEG-1 Layer III frame (no CRC) with `tag` at `at`.
+    fn tagged(at: usize, tag: &[u8]) -> Vec<u8> {
+        let mut f = vec![0xFF, 0xFB, 0x94, 0x00];
+        f.resize(384, 0);
+        f[at..at + tag.len()].copy_from_slice(tag);
+        f
+    }
+
+    fn exact(f: &[u8]) -> bool {
+        mp3_exact(&mut std::io::Cursor::new(f)).unwrap()
+    }
+
+    #[test]
+    fn mp3_exact_mirrors_symphonia() {
+        let xing = tagged(36, b"Xing\0\0\0\x01");
+        assert!(exact(&xing));
+        let mut side = xing.clone();
+        side[10] = 1;
+        assert!(!exact(&side), "side information not zero");
+        let mut layer2 = xing.clone();
+        layer2[1] = 0xFD;
+        assert!(!exact(&layer2), "Layer II");
+        assert!(exact(&tagged(36, b"VBRI\0\x01")));
+        assert!(!exact(&tagged(36, b"VBRI\0\x02")), "VBRI version 2");
     }
 }

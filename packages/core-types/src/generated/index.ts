@@ -2321,6 +2321,13 @@ export type ListenNote =
  */
 export type LogLevel = "debug" | "info" | "warn" | "error";
 /**
+ * Why a frame carries a [`LookNotice`].
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "LookNoticeReason".
+ */
+export type LookNoticeReason = "originalOffline";
+/**
  * What a look frame's pictures were read from (plan 6B-1 Task 16).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -4448,8 +4455,9 @@ export interface JobDone {
  * The `media` object of `job.done` `kv` 2: what a media job did. `codec`, `backend` and `hw`
  * describe the decode that served the job (the first source it decoded; `none` when it
  * decoded nothing). Kinds (6B-1 Task 19): `media.look`; `media.proxy` (frames encoded, the
- * proxy's size; its encoder is in `render.stats`' `encode` rows); `media.thumbs` (thumbnails or
- * sprites made, from the proxy or the original it decoded); `media.probeDeep` (its first frame).
+ * proxy's size; its encoder is in `encoder` and in `render.stats`' `encode` rows);
+ * `media.thumbs` (thumbnails or sprites made, from the proxy or the original it decoded);
+ * `media.probeDeep` (its first frame).
  * The audio kinds (6C plan Task 22: `media.pcm`, `media.waveform`, `media.listen`) name the
  * audio codec they decoded, with `hw` false, `resolution` `sd` and `frames` samples ÷ 1,024.
  *
@@ -4464,6 +4472,12 @@ export interface JobMedia {
   cacheHit: boolean;
   codec: Name;
   copyPath: CopyPath;
+  /**
+   * The encode that made the job's output (owner answer 6, 2026-11-14; spec 6 §26.7):
+   * `media.proxy`'s video encoder. Absent for the kinds that encode nothing and on entries
+   * written before the field (additive, no `kv` bump).
+   */
+  encoder?: JobEncoder;
   /**
    * Frames the job produced.
    */
@@ -4481,6 +4495,17 @@ export interface JobMedia {
    * that do not play media through (`media.thumbs`, `media.probeDeep`).
    */
   rtFactorMilli: number;
+}
+/**
+ * `job.done.media.encoder`: the encoder's codec, backend and whether it ran on hardware.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "JobEncoder".
+ */
+export interface JobEncoder {
+  backend: Name;
+  codec: Name;
+  hw: boolean;
 }
 /**
  * `worker.exit` (`kv` 2: `plugin` is a [`PluginRef`], Decision 22 of sp8b; `kv` 1 had a
@@ -6986,6 +7011,12 @@ export interface GpuAdapter {
   device: number;
   deviceType: string;
   /**
+   * The driver's identity: 16 hex digits of a digest of its name and full version text, so
+   * a driver update shows (the GPU shader cache's key, sp6 §26.7 answer 8) without the text.
+   * An answer from before it has none.
+   */
+  driverId?: string;
+  /**
    * The driver's major version, when its version text has a number (the text itself is
    * not kept).
    */
@@ -7941,6 +7972,12 @@ export interface LegacyWorkerInfo {
    */
   sandbox?: "none" | "landlock" | "worker";
   /**
+   * The compositor's pipeline set (`fin_compositor::shader_digest`: its WGSL and pipeline
+   * code, 16 hex digits): part of the GPU shader cache's key (sp6 §26.7 answer 8). An answer
+   * from before it has none.
+   */
+  shaderDigest?: string;
+  /**
    * The `fin-workers` crate's version.
    */
   version: string;
@@ -8410,6 +8447,11 @@ export interface LookFrame {
   file: string;
   height: number;
   /**
+   * One per asset whose proxy stood in for an original that is gone
+   * ([`LookNoticeReason::OriginalOffline`]); absent when none.
+   */
+  notices?: LookNotice[];
+  /**
    * The plan's BLAKE3 (lowercase hex).
    */
   plan: string;
@@ -8423,6 +8465,21 @@ export interface LookFrame {
    */
   source: LookSource;
   width: number;
+}
+/**
+ * Something a frame's reader wants said that is not a fallback or a skipped layer: one per
+ * asset and reason.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "LookNotice".
+ */
+export interface LookNotice {
+  asset: string;
+  /**
+   * For people: [`ORIGINAL_OFFLINE`] for `originalOffline`.
+   */
+  message: string;
+  reason: LookNoticeReason;
 }
 /**
  * Why a layer that had a proxy read its original instead (`LookFrame.proxyFallbacks`): the
@@ -8640,8 +8697,8 @@ export interface ManifestAsset {
   /**
    * The proxies the media cache holds for this asset's fingerprint when the manifest was
    * written (spec §4.2 "from 6B"; plan 6B-1 Task 16), pinned for the job's life by the host.
-   * A layer reads the `1080` one when `media.look` does not ask for originals
-   * ([`ManifestAsset::proxy`]).
+   * A layer reads the `1080` one only under [`LayerReads::ProxyFirst`] (a `media.look` that
+   * does not ask for originals; [`ManifestAsset::proxy_for`]).
    */
   proxies?: ManifestProxy[];
 }
@@ -8723,6 +8780,12 @@ export interface WorkerInfo {
    */
   renderVersion: number;
   sandbox: WorkerSandbox;
+  /**
+   * The compositor's pipeline set (`fin_compositor::shader_digest`: its WGSL and pipeline
+   * code, 16 hex digits): part of the GPU shader cache's key (sp6 §26.7 answer 8). An answer
+   * from before it has none.
+   */
+  shaderDigest?: string;
   /**
    * The `fin-workers` crate's version.
    */
@@ -10085,6 +10148,45 @@ export interface SetAside {
   origin: string;
   reason: string;
   txId: string;
+}
+/**
+ * `media.shaderCache` v1 takes no params, by design: what it writes is native code every
+ * confined media worker loads, so nothing a client says may shape it (it is only ever
+ * submitted by `finisherd`, as the `system` owner).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ShaderCacheParams".
+ */
+export interface ShaderCacheParams {}
+/**
+ * What the warm-up drew on: the pipelines it built, the adapter (with its driver's identity)
+ * and the worker's build. `finisherd` keys the published cache on the adapter, the driver and
+ * the build, and warms again only when one of them changes.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ShaderCacheResult".
+ */
+export interface ShaderCacheResult {
+  adapter: GpuAdapter;
+  /**
+   * A Mesa driver: it keeps a Fossilize cache, so an empty `out/` is a failure to keep the
+   * current cache over, not a driver without one.
+   */
+  mesa: boolean;
+  pipelines: number;
+  /**
+   * [`RENDER_VERSION`](crate::RENDER_VERSION).
+   */
+  renderVersion: number;
+  /**
+   * The compositor's pipeline set (`fin_compositor::shader_digest`), as `media.capabilities`
+   * reports it in `worker.shaderDigest`.
+   */
+  shaderDigest: string;
+  /**
+   * The `fin-workers` crate's version.
+   */
+  workerVersion: string;
 }
 /**
  * An author's undo and redo stacks on a branch, bottom first (the top is the last entry).
