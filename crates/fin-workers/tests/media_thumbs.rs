@@ -729,6 +729,25 @@ fn dolby_vision_profile_5_is_codec_unavailable() {
 }
 
 #[test]
+fn the_planned_decoder_class_is_the_one_opened() {
+    // The key was planned for dav1d (`software`: the report's first AV1 decoder once the probe
+    // dropped a platform one, 6B-1 Task 8 review S1): the worker decodes with dav1d for it, not
+    // with the platform decoder it would try first (VideoToolbox on an M3 or later).
+    if !gpu_or_skip("the_planned_decoder_class_is_the_one_opened") {
+        return;
+    }
+    let c = clip(&spec(8, Size::new(320, 180)));
+    let mut p = params(FP, times_mode(vec![r(0, 1)], 256));
+    p.decoder_class = VendorClass::Software;
+    p.key = thumbs_key(FP, &p.mode, VendorClass::Software).to_string();
+    let job = job_for(FP, Some(&c.path));
+    let run = go(&job, &p);
+    assert!(failed(&run).is_empty(), "{:?}", run.events);
+    assert_eq!(items(&run).len(), 1, "{:?}", run.events);
+    assert_eq!(meta(&job, &p.key).decoder_class, VendorClass::Software);
+}
+
+#[test]
 fn typed_refusals() {
     if !gpu_or_skip("typed_refusals") {
         return;

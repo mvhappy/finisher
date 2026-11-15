@@ -3,7 +3,9 @@
 //! machine decodes and encodes and through which backend, with guidance for every gap; the
 //! encoders that passed their test clip, with intra-only speed and session limit; those left
 //! out), the GPU a render would use and the worker's versions and confinement. A warm worker
-//! probes once and answers from what it holds (the server also caches the answer for its run);
+//! probes once and answers from what it holds, unless the report is provisional (a timeout
+//! left something out, perhaps for the machine's load: it probes again next time); the server
+//! keeps the answer for its run, asking again after a provisional one (`caps.ts`);
 //! the GPU is the one `media.look` opens (made here when no look ran yet, and kept for the next
 //! job). A machine with no adapter, not even a software one, answers `gpu: null`; any other GPU
 //! error is the job's.
@@ -64,10 +66,10 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
         Err(e) if e.code == "GPU_UNAVAILABLE" => None,
         Err(e) => return Err(e),
     };
-    // The probe runs once per worker (the server asks once per run): its encoders' test clips
-    // and session counts take a few hundred milliseconds.
-    let report = warm.report.get_or_insert_with(|| probe::probe(&warm.probe));
-    let result = answer(report, gpu, sandbox());
+    // The probe runs once per worker (the server asks once per run, again after a provisional
+    // answer): its encoders' test clips and session counts take a few hundred milliseconds.
+    let report = kept(&mut warm.report, || probe::probe(&warm.probe));
+    let result = answer(&report, gpu, sandbox());
     // Built only when diagnostics are on (journal kind v2, Task 19).
     if ctx.diagnostics() {
         let event = diag::capabilities_event(&result);
@@ -80,11 +82,52 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
         .map_err(|e| job_error(fin_core::CoreError::new("INTERNAL", e.to_string())))
 }
 
+/// The report `slot` holds, else a fresh one from `probe`, kept in `slot` unless it is
+/// provisional ([`Report::provisional`]).
+fn kept(slot: &mut Option<Report>, probe: impl FnOnce() -> Report) -> Report {
+    if let Some(r) = slot {
+        return r.clone();
+    }
+    let r = probe();
+    if !r.provisional {
+        *slot = Some(r.clone());
+    }
+    r
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use fin_codecs::ProbeResult;
     use fin_media::jobs::{Guidance, GuidanceCode};
+
+    #[test]
+    fn a_provisional_report_is_probed_again() {
+        let fresh = |provisional| {
+            let mut r = probe::probe(&ProbeResult::software_only());
+            r.provisional = provisional;
+            r
+        };
+        let mut slot = None;
+        let mut probes = 0;
+        for _ in 0..2 {
+            let r = kept(&mut slot, || {
+                probes += 1;
+                fresh(true)
+            });
+            assert!(r.provisional);
+        }
+        assert_eq!(probes, 2, "a provisional report is not kept");
+        assert!(slot.is_none());
+        for _ in 0..2 {
+            kept(&mut slot, || {
+                probes += 1;
+                fresh(false)
+            });
+        }
+        assert_eq!(probes, 3, "a final report is kept");
+        assert!(slot.is_some());
+    }
 
     #[test]
     fn the_event_holds_no_name_or_path_of_the_report() {

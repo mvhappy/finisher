@@ -65,12 +65,13 @@ pub struct Source {
 }
 
 impl Source {
-    /// An open original (Dolby Vision profile 5 refused).
-    pub fn original(file: File, warm: &Warm) -> Result<Source, Fail> {
+    /// An open original (Dolby Vision profile 5 refused), decoded by the `planned` class's
+    /// first decoder when it has one (the key's class: `ProbeResult::preferring`).
+    pub fn original(file: File, warm: &Warm, planned: VendorClass) -> Result<Source, Fail> {
         let reader = FrameReader::open_with_limit(
             file,
             &Limits::default(),
-            &warm.probe,
+            &warm.probe.preferring(planned),
             DecodeThreads::default(),
             WORKER_MAX_PIXELS,
         )?;

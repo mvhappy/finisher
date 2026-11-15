@@ -6,9 +6,9 @@
 //!    asked for: `ASSET_CHANGED`) and 6A's no-follow opener (`ORIGINALS_MISSING {reason}`), or a
 //!    library file through `fin-library`'s opener with the catalogue's raw chain and `Expect`
 //!    (`FILE_CHANGED`, `FILE_NOT_FOUND`, `FILE_CLOUD_ONLY`: the stage rescans it).
-//! 2. **The key** (Decision 11) is recomputed from the decoder `open_decoder` picked: another
-//!    class than the host expected is `PLAN_MISMATCH {reason: cacheKey}`, before anything is
-//!    written.
+//! 2. **The key** (Decision 11) is recomputed from the decoder opened, the planned class's first
+//!    (`ProbeResult::preferring`): another class is `PLAN_MISMATCH {reason: cacheKey}`, before
+//!    anything is written.
 //! 3. **Every presented frame** in presentation order (`FrameReader`, so edit lists and VFR are
 //!    the original's table), scaled and tone-mapped on the GPU into NV12 (`scale.rs`), encoded
 //!    under `EncodePurpose::Proxy` with Decision 8's GOP (`encode_pipeline.rs`), muxed CFR at
@@ -239,7 +239,7 @@ fn make(
     let mut reader = FrameReader::open_with_limit(
         file,
         &Limits::default(),
-        &warm.probe,
+        &warm.probe.preferring(p.decoder_class),
         DecodeThreads::default(),
         WORKER_MAX_PIXELS,
     )?;

@@ -392,6 +392,38 @@ fn cache_key_mismatch_is_plan_mismatch() {
 }
 
 #[test]
+fn the_planned_decoder_class_is_the_one_opened() {
+    // The host plans the key from the capability report's first decoder of the codec. When the
+    // probe dropped a platform AV1 decoder (its fixture failed or timed out), that is dav1d, so
+    // the key says `software`: the worker opens dav1d for it, never the dropped decoder (6B-1
+    // Task 8 review S1). On a machine whose first AV1 decoder is dav1d this is the usual plan.
+    if !gpu_or_skip("the_planned_decoder_class_is_the_one_opened") {
+        return;
+    }
+    if av1_decoder().1 == VendorClass::Software {
+        eprintln!("NOTICE: dav1d is the first AV1 decoder here: the usual plan");
+    }
+    let c = clip(&spec(2, Size::new(320, 180)));
+    let job = job_for("fp", &c.path);
+    let mut p = params("fp", ProxyTier::Scrub);
+    p.decoder_class = VendorClass::Software;
+    p.key = proxy_key(
+        "fp",
+        ProxyTier::Scrub,
+        ProxyCodec::Av1,
+        VendorClass::Software,
+        NO_AUDIO,
+    )
+    .to_string();
+    let r = outcome(&run(&job, &p), "fp").expect("a proxy decoded by dav1d");
+    assert_eq!(
+        (r.key.as_str(), r.decoder.as_str()),
+        (p.key.as_str(), "dav1d")
+    );
+    assert_eq!(meta(&job, &p.key).decoder_class, VendorClass::Software);
+}
+
+#[test]
 fn h264_without_a_hardware_encoder_is_codec_unavailable() {
     // Linux has no H.264 encoder until 6B-2 (D13: Finisher ships none of its own).
     if cfg!(not(target_os = "linux")) {
