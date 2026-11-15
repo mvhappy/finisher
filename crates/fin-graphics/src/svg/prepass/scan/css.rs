@@ -60,7 +60,7 @@ impl Cost {
             match b {
                 b'\n' => self.line = at(i + 1),
                 b':' | b'{' => self.error(at(i)),
-                b'@' if !matches!(ident(t, i + 1), Ok(_)) => self.error(at(i + 1)),
+                b'@' if ident(t, i + 1).is_err() => self.error(at(i + 1)),
                 _ => {}
             }
             if matches!(b, b')' | b';' | b'{' | b'}') {
