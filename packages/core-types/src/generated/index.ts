@@ -1800,6 +1800,14 @@ export type EventPayload =
       payload: RenderSample;
     };
 /**
+ * Why a render runs (Decision 1): the policy purpose, the default destination
+ * (`workspace/shared/exports/` or `workspace/shared/qa/`) and the journal.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RenderPurpose".
+ */
+export type RenderPurpose = "export" | "qaRender";
+/**
  * A catalog file's state in this server (Decision 34).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -6710,6 +6718,24 @@ export interface Expect {
   size: number;
 }
 /**
+ * Where the export was written (Decision 17): inside the project by its project-relative
+ * path, outside it by the file name only (never a path).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ExportFile".
+ */
+export interface ExportFile {
+  external: boolean;
+  /**
+   * The file name, when `external`.
+   */
+  name?: string;
+  /**
+   * The project-relative path, when not `external`.
+   */
+  path?: string;
+}
+/**
  * One page of `diagnostics.export`, oldest first. `next` is an opaque position: pass it as
  * the next request's `cursor`; absent on the last page. `redacted`: content fields (and the
  * blob references inside them) were removed, as for a caller that is not a person (5A
@@ -6722,6 +6748,269 @@ export interface ExportPage {
   lines: Envelope[];
   next?: string;
   redacted?: boolean;
+}
+/**
+ * The export report (spec §9.3, Decision 20): the job's result, printed by `fin render`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ExportReport".
+ */
+export interface ExportReport {
+  audio: ReportAudio;
+  audioVersion: number;
+  /**
+   * `|sample_at(from) − from × 48000|`, at most 0.5.
+   */
+  avOffsetSamples: number;
+  /**
+   * BLAKE3 of the file, lowercase hex (the commit's idempotence check, Decision 16).
+   */
+  blake3: string;
+  branch: string;
+  bytes: number;
+  digests: ReportDigests;
+  /**
+   * The video's duration, `frames / rate`.
+   */
+  duration: Rational;
+  fellBack: FellBack[];
+  file: ExportFile;
+  frames: number;
+  planSamples: PlanSample[];
+  purpose: RenderPurpose;
+  range: ReportRange;
+  rate: Rational;
+  renderVersion: number;
+  rev: number;
+  /**
+   * The encoded frame.
+   */
+  size: Size;
+  template: TemplateRef;
+  /**
+   * The text measurer's fingerprint, when captions were measured.
+   */
+  textEngine?: string;
+  verify: ReportVerify;
+  video: ReportVideo;
+  /**
+   * `EXPORT_ASPECT_FIT`, `LOUDNESS_TARGET_UNREACHABLE`, `EXPORT_QUALITY_LOW`,
+   * `SOURCE_OUT_OF_RANGE`, …
+   */
+  warnings: CoreError[];
+}
+/**
+ * The audio track and the encoder that made it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ReportAudio".
+ */
+export interface ReportAudio {
+  bitrate: number;
+  channels: number;
+  codec: AudioCodec;
+  encoder: string;
+  loudness: ReportLoudness;
+  /**
+   * The encoder's priming samples, cut by the edit list.
+   */
+  priming: number;
+  rate: number;
+}
+/**
+ * The two-pass loudness of Decision 12: pass 1's measurement, the gain and limiter decided,
+ * and pass 2's measurement after them.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ReportLoudness".
+ */
+export interface ReportLoudness {
+  after: LoudnessMeasured;
+  before: LoudnessMeasured;
+  gainDb: number;
+  /**
+   * The true-peak limiter ran.
+   */
+  limited: boolean;
+  /**
+   * The template's target; absent for `loudness: null` (measured and reported only).
+   */
+  target?: LoudnessTarget;
+}
+/**
+ * A loudness measurement (`fin_audio::loudness::Measured`); levels that are minus infinity
+ * (silence) are absent, never NaN.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "LoudnessMeasured".
+ */
+export interface LoudnessMeasured {
+  /**
+   * Integrated loudness, LUFS.
+   */
+  integrated?: number;
+  /**
+   * Loudness range, LU.
+   */
+  range: number;
+  /**
+   * dBFS.
+   */
+  samplePeak?: number;
+  /**
+   * dBTP.
+   */
+  truePeak?: number;
+}
+/**
+ * The integrated loudness target (−40…0 LUFS) and the true-peak ceiling (−9…0 dBTP); at least
+ * one is given. Only a ceiling (the masters): no gain, the limiter runs only above it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "LoudnessTarget".
+ */
+export interface LoudnessTarget {
+  integrated?: number;
+  truePeak?: number;
+}
+/**
+ * The three digests of Decision 14, BLAKE3 lowercase hex.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ReportDigests".
+ */
+export interface ReportDigests {
+  /**
+   * Over the post-limiter `f32` samples handed to the audio encoder.
+   */
+  mix: string;
+  /**
+   * Over the plan samples.
+   */
+  plan: string;
+  /**
+   * Over the NV12 planes handed to the encoder, in frame order.
+   */
+  render: string;
+}
+/**
+ * One `ENCODER_HUNG` fallback (Decision 5): the render restarted from frame 0 on `to`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FellBack".
+ */
+export interface FellBack {
+  code: string;
+  from: string;
+  to: string;
+}
+/**
+ * The BLAKE3 of a frame plan at one time (plan 6A Decision 4): lowercase hex of the plan's
+ * compact JSON, as `fin-core`'s eval corpus hashes it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PlanSample".
+ */
+export interface PlanSample {
+  at: Rational;
+  blake3: string;
+}
+/**
+ * The range rendered, `[from, to)`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ReportRange".
+ */
+export interface ReportRange {
+  from: Rational;
+  to: Rational;
+}
+/**
+ * The template a render used, as the report names it: a first-party name bare, a pack's
+ * `@<pub>/<pack>:<name>` with the pack beside it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TemplateRef".
+ */
+export interface TemplateRef {
+  name: string;
+  pack?: TemplatePack;
+  version: number;
+}
+/**
+ * The content pack a template came from (Decision 2 as amended 2026-11-15).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TemplatePack".
+ */
+export interface TemplatePack {
+  /**
+   * `@<pub>/<pack>`.
+   */
+  id: string;
+  /**
+   * The installed pack's version.
+   */
+  version: string;
+}
+/**
+ * The worker's verification of the file it wrote (Decision 15).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ReportVerify".
+ */
+export interface ReportVerify {
+  first: FrameQuality;
+  /**
+   * Video frames in the file (`N`).
+   */
+  frames: number;
+  last: FrameQuality;
+  /**
+   * The decoded audio's integrated loudness minus pass 2's, LU; absent for silence.
+   */
+  loudnessLu?: number;
+  /**
+   * Audio samples the edit list presents.
+   */
+  samples: number;
+}
+/**
+ * A decoded frame against the one sent to the encoder.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FrameQuality".
+ */
+export interface FrameQuality {
+  /**
+   * dB; absent when infinite (the frames are identical).
+   */
+  psnr?: number;
+  ssim: number;
+}
+/**
+ * The video track and the encoder that made it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ReportVideo".
+ */
+export interface ReportVideo {
+  /**
+   * The target bitrate, bit/s.
+   */
+  bitrate: number;
+  class: VendorClass;
+  codec: VideoCodec;
+  /**
+   * The `fin_media::backend` name of the encoder that wrote the file.
+   */
+  encoder: string;
+  hw: boolean;
+  /**
+   * H.264 only: `level_idc` (10 × the level: 42 is 4.2).
+   */
+  level?: number;
+  profile: Profile;
 }
 /**
  * Which entries to read. Empty fields match everything.
@@ -6897,17 +7186,6 @@ export interface FormatTemplate {
    */
   version: number;
   video: VideoSpec;
-}
-/**
- * The integrated loudness target (−40…0 LUFS) and the true-peak ceiling (−9…0 dBTP); at least
- * one is given. Only a ceiling (the masters): no gain, the limiter runs only above it.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "LoudnessTarget".
- */
-export interface LoudnessTarget {
-  integrated?: number;
-  truePeak?: number;
 }
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -8438,17 +8716,6 @@ export interface ListenParams {
   rev?: number;
   timeline: string;
   to: Rational;
-}
-/**
- * The BLAKE3 of a frame plan at one time (plan 6A Decision 4): lowercase hex of the plan's
- * compact JSON, as `fin-core`'s eval corpus hashes it.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "PlanSample".
- */
-export interface PlanSample {
-  at: Rational;
-  blake3: string;
 }
 /**
  * What `media.listen` v1 answers.
@@ -10110,6 +10377,63 @@ export interface ManifestFonts1 {
    */
   cache?: string;
   files?: FontFileRef[];
+}
+/**
+ * `media.render` v1: render `[from, to)` of `timeline` at `rev` with `template`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RenderParams".
+ */
+export interface RenderParams {
+  /**
+   * The audio plan's hash over the range (`audio_plan_hash`), filled as `plan_samples` is.
+   */
+  audioPlan?: string;
+  /**
+   * The branch of the snapshot (an id, a name or `<name>#<id>`).
+   */
+  branch: string;
+  /**
+   * BLAKE3 (lowercase hex) of the preflight facts' canonical JSON; `prepare` recomputes the
+   * facts at `rev` and refuses when they moved.
+   */
+  factsDigest: string;
+  from: Rational;
+  /**
+   * The file the worker writes in `out/` (`export.mp4`).
+   */
+  outName: string;
+  /**
+   * The content pack `template` came from; absent for a first-party template.
+   */
+  pack?: TemplatePack;
+  /**
+   * The plan samples of Decision 8. A submitter leaves them out: the kind's `prepare`
+   * computes them from the snapshot it writes and hands them to the worker as
+   * `start.job.extra.planSamples` (and in `in/params.json` for `--replay`).
+   */
+  planSamples?: PlanSample[];
+  projectId: string;
+  purpose: RenderPurpose;
+  /**
+   * The rev preflight checked; the kind's `prepare` snapshots the branch at it (Decision 9).
+   */
+  rev: number;
+  /**
+   * The resolved template, copied in.
+   */
+  template: FormatTemplate;
+  timeline: string;
+  to: Rational;
+}
+/**
+ * What `media.render` v1 answers.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RenderResult".
+ */
+export interface RenderResult {
+  report: ExportReport;
 }
 /**
  * One entry of a review plan: a source record (`tx_id` on `branch` at `seq`) and its origin

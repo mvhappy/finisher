@@ -21,6 +21,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { NEVER_PASSED } from "../../env.ts";
 import { finError } from "../../errors.ts";
+import { causeOf } from "./path-free.ts";
 import type { ToolOutcome } from "../runtime-deps.ts";
 
 export const TOOL_TIMEOUT_MS = 120_000;
@@ -340,7 +341,7 @@ export async function runFinTool(call: { callId: string; argv: string[]; stdin?:
   }
   if (env.roots !== undefined) {
     // Never run a call unchecked: without the index there is nothing to check it with.
-    if (env.index === undefined) throw finError("PROVIDER_UNAVAILABLE", "the fin tool has no command index (`fin schema commands` failed)", { finPath: env.finPath }, "check agents.finPath; the next call tries again");
+    if (env.index === undefined) throw finError("PROVIDER_UNAVAILABLE", "the fin tool has no command index (`fin schema commands` failed)", {}, "check agents.finPath; the next call tries again");
     const fold = env.fold ?? (process.platform === "win32" || process.platform === "darwin");
     const parsed = env.index.parse(argv);
     await checkProject(parsed.project, env.cwd, env.roots[1], fold);
@@ -396,7 +397,7 @@ export async function runFinTool(call: { callId: string; argv: string[]; stdin?:
     child.on("error", (e) => {
       clearTimeout(timer);
       env.signal?.removeEventListener("abort", onAbort);
-      fail(finError("PROVIDER_UNAVAILABLE", `cannot run fin: ${e.message}`, { finPath: env.finPath }, "check agents.finPath"));
+      fail(finError("PROVIDER_UNAVAILABLE", "cannot run fin", causeOf(e), "check agents.finPath"));
     });
     child.on("close", (code, signal) => {
       clearTimeout(timer);

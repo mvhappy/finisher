@@ -214,7 +214,7 @@ fn aac_bitrate_bound_320() {
 }
 
 /// The loudness target and the true-peak ceiling are separate fields; either may be absent and
-/// `loudness` may be null (spec §9.2).
+/// `loudness` may be null, but not missing (spec §9.2).
 #[test]
 fn peak_only_loudness_parses() {
     let t = parse(&with("/loudness", Some(json!({ "truePeak": -1.0 })))).unwrap();
@@ -227,7 +227,12 @@ fn peak_only_loudness_parses() {
             .loudness,
         None
     );
-    assert_eq!(parse(&with("/loudness", None)).unwrap().loudness, None);
+    // Absent is refused: `null` says "no loudness processing" on purpose.
+    let e = parse(&with("/loudness", None)).unwrap_err();
+    assert_eq!(
+        (e.details["path"].as_str(), e.details["reason"].as_str()),
+        (Some("/loudness"), Some("loudness"))
+    );
     // An empty object says nothing: null is the way to ask for no loudness processing.
     let e = parse(&with("/loudness", Some(json!({})))).unwrap_err();
     assert_eq!(e.details["reason"], "loudness");
@@ -456,4 +461,55 @@ fn severity_table() {
         severity::WARN,
         ["SOURCE_OUT_OF_RANGE", "COLOUR_PROFILE_UNSUPPORTED"]
     );
+}
+
+/// serde would take a positional array for any object; no template field is an array.
+#[test]
+fn positional_arrays_refused() {
+    let whole = json!(["arr", 1, "Array", "mp4",
+        ["h264", "high", { "fixed": [1080, 1920] }, { "vbr": [12_000_000] }, [2000, true]],
+        ["aac", 192_000, 2, 48_000], [-14.0, -1.0]]);
+    let e = parse(&whole).unwrap_err();
+    assert_eq!(
+        (e.details["path"].as_str(), e.details["reason"].as_str()),
+        (Some("/"), Some("shape"))
+    );
+    for (at, value) in [
+        ("/video/gop", json!([2000, true])),
+        ("/loudness", json!([-14.0])),
+        ("/video/size", json!({ "fixed": [1080, 1920] })),
+    ] {
+        let e = parse(&with(at, Some(value.clone()))).unwrap_err();
+        assert_eq!(e.code, "FORMAT_TEMPLATE_INVALID", "{at}");
+        assert_eq!(e.details["reason"], "shape", "{at}");
+        assert!(
+            e.details["path"].as_str().unwrap().starts_with(at),
+            "{at}: {e:?}"
+        );
+    }
+}
+
+/// Untrusted text is echoed short; bidi controls are refused in a title; the bounds the list
+/// test does not reach.
+#[test]
+fn untrusted_text_and_remaining_bounds() {
+    let long = "x".repeat(1_000_000);
+    for (at, value) in [
+        ("/name", json!(long)),
+        ("/safeZone", json!(long)),
+        ("/video/codec", json!(long)),
+    ] {
+        let e = parse(&with(at, Some(value))).unwrap_err();
+        assert!(e.message.len() < 1_000, "{at}: {} bytes", e.message.len());
+    }
+    let e = parse(&with("/title", Some(json!("Reel \u{202E}4pm.exe")))).unwrap_err();
+    assert_eq!(e.details["reason"], "title");
+    // AV1 is Main only.
+    let mut v = base();
+    v["video"]["codec"] = json!("av1");
+    v["video"]["profile"] = json!("high");
+    assert_eq!(parse(&v).unwrap_err().details["reason"], "profile");
+    // 10 bits a pixel a frame at most.
+    let e = parse(&with("/video/rc", Some(json!({ "vbrPerPixel": { "bppMilli": 10_001, "minBps": 2_000_000, "maxBps": 16_000_000 } })))).unwrap_err();
+    assert_eq!(e.details["reason"], "bitrate");
 }

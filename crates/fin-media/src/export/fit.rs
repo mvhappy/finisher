@@ -140,7 +140,9 @@ pub fn bitrate(t: &FormatTemplate, size: Size, rate: Rational) -> u32 {
             let (num, den) = rate_parts(rate);
             let pixels = u128::from(size.width) * u128::from(size.height);
             let bps = u128::from(bpp_milli) * pixels * num / (1000 * den);
-            let clamped = bps.clamp(u128::from(min_bps), u128::from(max_bps));
+            // `max(min).min(max)`, not `clamp`: a template that skipped `validate` (deserialised in a
+            // worker) may have `min > max`, and `clamp` panics on it.
+            let clamped = bps.max(u128::from(min_bps)).min(u128::from(max_bps));
             u32::try_from(clamped).unwrap_or(max_bps)
         }
     }
