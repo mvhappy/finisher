@@ -190,7 +190,16 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
   const GIT_CONFIGS = new Set(["config", "config.worktree"]);
   const gitWalk = (g: string): void => {
     const budget = { n: SCAN_BUDGET };
+    const walked = new Set<string>();
     const walk = (dir: string): void => {
+      // A folder reached through a link is walked at its real place, once (review 7D codexo-10 B).
+      const real = resolved(env, dir);
+      if (real === undefined) {
+        incomplete.push(`${dir}: it cannot be resolved`);
+        return;
+      }
+      if (walked.has(real)) return;
+      walked.add(real);
       try {
         const entries = env.readdir(dir);
         if (entries === null) {
@@ -203,8 +212,17 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
             return;
           }
           const child = env.path.join(dir, e.name);
-          if (e.isDir && !e.isSymbolicLink) {
-            if (e.name !== "objects") walk(child);
+          let isDir = e.isDir;
+          if (e.isSymbolicLink) {
+            const id = idOf(env, child);
+            if (id === "error") {
+              incomplete.push(`${child}: it cannot be read`);
+              continue;
+            }
+            isDir = id !== null && !id.isFile;
+          }
+          if (isDir) {
+            if (byName(e.name) !== "objects") walk(child);
           } else if (GIT_CONFIGS.has(byName(e.name))) count(child);
         }
       } catch (e) {

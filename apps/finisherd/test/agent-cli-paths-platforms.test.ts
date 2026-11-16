@@ -5,7 +5,7 @@ import { describe, expect, test } from "vitest";
 // The fin-node-free modules (review 7D-4: the Windows PC loads this file without fin-node).
 import { resolveCliHome } from "../src/agent/cli-home-core.ts";
 import { cliHomeRule, ruleFor } from "../src/agent/cli-home-rule.ts";
-import { cliHomeVerdict, foldsOddly, insideAsOpened, type PathEnv, within, windowsRefused } from "../src/agent/cli-paths.ts";
+import { cliHomeVerdict, foldsOddly, insideAsOpened, type PathEnv, traversal, within, windowsRefused } from "../src/agent/cli-paths.ts";
 import { virtualFs } from "./support/virtual-fs.ts";
 
 const async = (env: PathEnv) => (p: string) =>
@@ -337,4 +337,28 @@ test("win32 confined: the scope covers the Anthropic store the CLI uses, $HOME\\
   expect(confined.identityWithin).toEqual(expect.arrayContaining(["C:\\Users\\u\\.config\\anthropic"]));
   // The grant (never applied on Windows, O10) gains nothing from it.
   expect(h.grant).not.toContain("C:\\Users\\u\\.config\\anthropic");
+});
+
+describe("win32: a link target's `..` is resolved textually, as Windows does (PC run at b5da40eb)", () => {
+  // The direction that matters: Windows' textual resolution lands in the CLI home where POSIX order
+  // (the link first, then `..`) would not. The guard judges by Windows' semantics there and denies.
+  const ws = "C:\\r\\ws";
+  const env = virtualFs("win32", {
+    [`${ws}\\x\\y\\z`]: "dir",
+    "C:\\r\\home\\.claude\\.credentials.json": "file",
+    [`${ws}\\bridge`]: { link: `${ws}\\x\\y\\z` },
+    [`${ws}\\alias`]: { link: "bridge\\..\\..\\home\\.claude\\.credentials.json" },
+    [`${ws}\\a.txt`]: "file",
+  });
+  test("the walk goes on from the textually resolved target, and the read is refused", async () => {
+    const rule = cliHomeRule((await resolveCliHome("claudeCode", "win32", { USERPROFILE: "C:\\r\\home" }, async(env)))!, ws, "win32");
+    const walk = traversal(`${ws}\\alias`, env)!;
+    expect(walk).toContain("C:\\r\\home\\.claude\\.credentials.json");
+    // POSIX order would have gone through `bridge` to `x\y\z` first, and stayed in the workspace.
+    expect(walk).not.toContain(`${ws}\\x\\y\\z`);
+    for (const r of [ruleFor(rule, false), ruleFor(rule, true)]) {
+      for (const tool of ["Read", "Write"]) expect(cliHomeVerdict(r, ws, tool, { file_path: "alias", content: "x" }, env), tool).not.toBe(false);
+      expect(cliHomeVerdict(r, ws, "Read", { file_path: "a.txt" }, env)).toBe(false);
+    }
+  });
 });

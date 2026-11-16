@@ -122,12 +122,15 @@ for (const mode of [false,true]) {
   const r=await rule(mode);
   expect(realpathSync.native(alias)).toBe(join(ws,"file"));
   expect(insideAsOpened(ws,alias,home,true)).toBe(true);
-  // The kernel reaches `skills/out` before the `..`: a read leaves the exception, a write passes the home.
-  expect(cliHomeVerdict(r,ws,"Read",{file_path:alias})).toBe("linkOut");
-  for(const tool of ["Write","Edit"])expect(cliHomeVerdict(r,ws,tool,{file_path:alias})).toBe("home");
+  // POSIX: the kernel reaches `skills/out` before the `..`: a read leaves the exception, a write
+  // passes the home. Windows resolves the target's `..` textually first and goes straight to
+  // `<ws>/file` (PC run at b5da40eb), never through the home: allowed there.
+  const WIN=process.platform==="win32";
+  expect(cliHomeVerdict(r,ws,"Read",{file_path:alias})).toBe(WIN?false:"linkOut");
+  for(const tool of ["Write","Edit"])expect(cliHomeVerdict(r,ws,tool,{file_path:alias})).toBe(WIN?false:"home");
   // A relative target with the same `..` too.
   const rel=join(ws,"rel-alias");linkOrSkip("bridge/../file",rel);
-  expect(cliHomeVerdict(r,ws,"Write",{file_path:rel})).toBe("home");
+  expect(cliHomeVerdict(r,ws,"Write",{file_path:rel})).toBe(WIN?false:"home");
   // Literal dotdot in the request itself is normalized by the CLI before open.
   expect(cliHomeVerdict(r,ws,"Write",{file_path:`${ws}/bridge/../file`})).toBe(false);
  });

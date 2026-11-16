@@ -167,8 +167,13 @@ export function spell(raw: unknown, cwd: string, home: string | undefined, platf
   if (caseInsensitive(env.platform) && foldsOddly(t)) return null;
   const cli = cliResolve(raw, cwd, home ?? "", env);
   if (cli === null || cli.length > PATH_MAX) return null;
-  // Per-process paths resolve in the CLI, not here (module docs, point 2).
+  // Per-process paths resolve in the CLI, not here (module docs, point 2): anywhere on the kernel's
+  // walk, a link target's `..` applied after the links before it (review 7D codexo-10 A).
   if (throughPerProcess(cli, env) !== false) return null;
+  if (env.platform !== "win32") {
+    const walk = traversal(cli, env);
+    if (walk === null || walk.some((p) => perProcess(p, env))) return null;
+  }
   const real = kernelPath(cli, env);
   if (real === null) return null;
   // The text as written (trimmed, `~` expanded), walked by the kernel where it holds `..`.

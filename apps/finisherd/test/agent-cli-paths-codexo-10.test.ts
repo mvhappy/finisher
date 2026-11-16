@@ -1,9 +1,13 @@
-// Review 10: fake homes only. GAP tests characterize findings, not must-deny success.
-import { mkdirSync, mkdtempSync, writeFileSync, rmSync, realpathSync, linkSync, readFileSync, symlinkSync, openSync, closeSync } from "node:fs";
+// The codex-o probing re-check 7D codexo-10 (at b5da40eb, `home/review-7d-guard-codexo-10`): its GAP
+// characterisations are now must-deny regressions; fake homes only. A: a per-process path anywhere
+// on the kernel's walk (a link target's `..` applied after the links before it) is refused. B: a
+// linked folder under a found `.git` is walked at its real place, bounded and fail-closed.
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync, realpathSync, linkSync, readFileSync, openSync, closeSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join, dirname } from "node:path";
+import { join, dirname, isAbsolute } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { linkOrSkip } from "./support/link-or-skip.ts";
 import { resolveCliHome } from "../src/agent/cli-home-core.ts";
 import { cliHomeRule, ruleFor } from "../src/agent/cli-home-rule.ts";
 import { cliHomeVerdict, hostEnv, traversal, throughPerProcess } from "../src/agent/cli-paths.ts";
@@ -11,7 +15,8 @@ import { inventory, SCAN_BUDGET } from "../src/agent/cli-inventory.ts";
 let root:string, home:string, cfg:string, ws:string;
 const dummy="DUMMY-REVIEW-10";
 function put(p:string,v=dummy){mkdirSync(dirname(p),{recursive:true});writeFileSync(p,v);return p;}
-function link(t:string,p:string){mkdirSync(dirname(p),{recursive:true});symlinkSync(t,p);}
+/** A link through the shared helper (a junction for a Windows folder; a file link the host may not make skips the test). */
+function link(t:string,p:string){let dir=false;try{dir=statSync(isAbsolute(t)?t:join(dirname(p),t)).isDirectory();}catch{}linkOrSkip(t,p,dir);}
 beforeEach(()=>{root=realpathSync.native(mkdtempSync(join(tmpdir(),"fin-review10-")));home=join(root,"home");cfg=join(home,".claude");ws=join(root,"workspace");mkdirSync(cfg,{recursive:true});mkdirSync(ws);});
 afterEach(()=>rmSync(root,{recursive:true,force:true}));
 async function rule(mode:boolean){const h=(await resolveCliHome("claudeCode",process.platform,{HOME:home,USERPROFILE:home}))!;return ruleFor(cliHomeRule(h,ws,process.platform),mode);}
@@ -21,13 +26,13 @@ for(const mode of [false,true]) {
   const r=await rule(mode);expect(inventory(r,hostEnv()).incomplete).toEqual([]);
   expect(cliHomeVerdict(r,ws,"Read",{file_path:alias})).toBe("aliased");
  });
- for(const part of ["modules","modules/outer/modules","worktrees"])test(`GAP B linked git directory ${part} (${mode})`,async()=>{
+ for(const part of ["modules","modules/outer/modules","worktrees"])test(`B a linked ${part} under a .git is walked at its real place (${mode})`,async()=>{
   const g=join(cfg,"plugins/cache/m/p/1/.git");mkdirSync(g,{recursive:true});const backing=join(cfg,"skills","metadata");const secret=put(join(backing,"child","config"),'[remote "origin"]\n url = https://dummy:DUMMY-REVIEW-10@example.invalid/repo.git\n');
   link(backing,join(g,part));const alias=join(cfg,"skills","alias");linkSync(secret,alias);const r=await rule(mode);
   expect(cliHomeVerdict(r,ws,"Read",{file_path:join(g,part,"child","config")})).toBe("home");
   expect(inventory(r,hostEnv()).incomplete).toEqual([]);
-  expect(cliHomeVerdict(r,ws,"Read",{file_path:alias})).toBe(false);
-  expect(cliHomeVerdict(r,ws,"Grep",{path:backing,pattern:dummy})).toBe(false);
+  expect(cliHomeVerdict(r,ws,"Read",{file_path:alias})).toBe("aliased");
+  expect(cliHomeVerdict(r,ws,"Grep",{path:backing,pattern:dummy})).not.toBe(false);
   expect(readFileSync(alias,"utf8")).toContain(dummy);
  });
  for(const fault of ["null","throw","partial","stat","resolve"])test(`nested git failure ${fault} (${mode})`,async()=>{
@@ -46,23 +51,24 @@ for(const mode of [false,true]) {
   const target=`${absolute?ws+"/":""}bridge/${"../".repeat(dots)}plain`;const alias=join(ws,"alias");link(target,alias);expect(realpathSync.native(alias)).toBe(join(ws,"plain"));
   const r=await rule(mode);expect(cliHomeVerdict(r,ws,"Read",{file_path:alias})).toBe("linkOut");expect(cliHomeVerdict(r,ws,"Write",{file_path:alias})).toBe("home");
  });
- test.skipIf(process.platform!=="linux")(`GAP C relative dotdot erases per-process passage (${mode})`,async()=>{
+ test.skipIf(process.platform!=="linux")(`A a relative target's dotdot no longer hides a per-process passage (${mode})`,async()=>{
   const dir=join(ws,"dir");mkdirSync(dir);const plain=put(join(ws,"plain"));const fd=openSync(dir,"r");
   try{link(`/proc/self/fd/${fd}`,join(ws,"bridge"));link("bridge/../plain",join(ws,"alias"));const alias=join(ws,"alias");
    expect(realpathSync.native(alias)).toBe(plain);expect(readFileSync(alias,"utf8")).toBe(dummy);
    expect(throughPerProcess(alias,hostEnv())).toBe(false);
    expect(traversal(alias,hostEnv())!.some(p=>p.startsWith("/proc/"))).toBe(true);
-   expect(cliHomeVerdict(await rule(mode),ws,"Read",{file_path:alias})).toBe(false);
+   expect(cliHomeVerdict(await rule(mode),ws,"Read",{file_path:alias})).toBe("unresolvable");
    // Absolute stored target retains the components: same endpoint, now correctly refused.
    link(`${ws}/bridge/../plain`,join(ws,"absolute"));expect(cliHomeVerdict(await rule(mode),ws,"Read",{file_path:join(ws,"absolute")})).toBe("unresolvable");
   }finally{closeSync(fd);}
  });
- test.skipIf(process.platform!=="linux")(`GAP A per-process alias resolves to dummy sign-in in another process (${mode})`,async()=>{
+ test.skipIf(process.platform!=="linux")(`A a per-process alias another process resolves to a sign-in is refused (${mode})`,async()=>{
   const safeDir=join(ws,"dir"),secretDir=join(cfg,"dir");mkdirSync(safeDir);mkdirSync(secretDir);
   put(join(ws,".credentials.json"),"ordinary workspace fixture");const secret=put(join(cfg,".credentials.json"),"DUMMY-OAUTH-REVIEW-10");
   const fd=openSync(safeDir,"r"),other=openSync(secretDir,"r");
   try {link(`/proc/self/fd/${fd}`,join(ws,"bridge"));const alias=join(ws,"alias");link("bridge/../.credentials.json",alias);
-   const r=await rule(mode);expect(cliHomeVerdict(r,ws,"Read",{file_path:secret})).toBe("home");expect(cliHomeVerdict(r,ws,"Read",{file_path:alias})).toBe(false);
+   const r=await rule(mode);expect(cliHomeVerdict(r,ws,"Read",{file_path:secret})).toBe("home");expect(cliHomeVerdict(r,ws,"Read",{file_path:alias})).toBe("unresolvable");
+   for(const tool of ["Write","Edit","Glob","Grep"])expect(cliHomeVerdict(r,ws,tool,{file_path:alias,path:alias,pattern:"x"}),tool).not.toBe(false);
    expect(readFileSync(alias,"utf8")).toBe("ordinary workspace fixture");
    const stdio:any[]=Array(Math.max(fd,2)+1).fill("ignore");stdio[1]="pipe";stdio[2]="pipe";stdio[fd]=other;
    // A plain unsigned Node child, not Claude/Codex: demonstrates kernel resolution only.

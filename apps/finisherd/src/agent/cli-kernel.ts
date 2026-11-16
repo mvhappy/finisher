@@ -134,8 +134,9 @@ export function throughPerProcess(text: string, env: PathEnv, hops = 0): boolean
 /**
  * Every place the kernel's walk of `text` (absolute) passes through (Windows PC run at a5ca841a;
  * review 7D codexo-9 S1): each component as reached, and at a link the link itself and then its
- * target's components, **unnormalised**, ahead of the rest, so a `..` in a target is applied only
- * after the links before it, as the kernel does. Null where it cannot be walked (a loop, a read error).
+ * target's components ahead of the rest — on POSIX **unnormalised**, so a `..` in a target is
+ * applied only after the links before it, as the kernel does; on Windows resolved textually first,
+ * as Windows does (PC run at b5da40eb). Null where it cannot be walked (a loop, a read error).
  */
 export function traversal(text: string, env: PathEnv): string[] | null {
   const { path } = env;
@@ -179,7 +180,15 @@ export function traversal(text: string, env: PathEnv): string[] | null {
     } catch {
       return null;
     }
-    // The target's components go first; an absolute one restarts at its root.
+    if (env.platform === "win32") {
+      // Windows resolves a link's target textually, `..` included, before following any of its
+      // components (Windows PC run at b5da40eb): the walk goes on from the target so resolved.
+      const at = path.isAbsolute(t) ? path.normalize(t) : path.join(cur, t);
+      cur = path.parse(at).root;
+      queue.unshift(...split(at));
+      continue;
+    }
+    // POSIX: the target's components go first, unnormalised; an absolute one restarts at its root.
     if (path.isAbsolute(t)) cur = path.parse(t).root;
     queue.unshift(...split(t));
   }
