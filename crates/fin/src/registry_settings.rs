@@ -67,7 +67,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
     cmd(
         "effect.add",
         "effect",
-        "<i> <colorAdjust|lut|blur|eq|compressor|gate|deEsser> [--at <n>] [--set p=v]...",
+        "<i> <colorAdjust|lut|blur|eq|compressor|gate|deEsser> [--index <n>] [--set p=v]...",
         "add an effect to an item; binds $fx",
         true,
         || schema_of::<effect::AddArgs>("effect.add"),
@@ -83,7 +83,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
     cmd(
         "effect.move",
         "effect",
-        "<i> <fxN> --to <n>",
+        "<i> <fxN> --index <n>",
         "reorder an item's effects",
         true,
         || schema_of::<effect::MoveArgs>("effect.move"),

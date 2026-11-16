@@ -84,9 +84,9 @@ const SAMPLES: &[&str] = &[
     "param set c1 opacity 50%",
     "keyframe set c1 opacity --at 1s 0.5 --interp easeOut",
     "keyframe remove c1 opacity --at 1s",
-    "effect add c1 blur --at 0 --set radius=4",
+    "effect add c1 blur --index 0 --set radius=4",
     "effect remove c1 fx1",
-    "effect move c1 fx1 --to 0",
+    "effect move c1 fx1 --index 0",
     "mask set c1 --matte a4 --feather 2 --choke -1 --invert",
     "mask remove c1",
     "caption import --track t3 --srt s.srt --style preset:bold --at 2s",
@@ -322,4 +322,16 @@ fn every_command_refuses_the_global_flags_it_cannot_honour() {
     assert!(flag_guard::check(&cli.globals, name.as_deref()).is_ok());
     let e = run(args("--idem-key k1 render")).expect_err("render takes no key");
     assert_eq!(e.code, "USAGE");
+}
+
+/// CLI-8: `--help` is the help of what it follows, exit 0, never `USAGE`.
+#[test]
+fn help_flags_answer_the_help_of_their_command() {
+    let doc = run(args("clip insert --help")).unwrap();
+    assert_eq!(doc["commands"][0]["name"], "clip.insert", "{doc}");
+    let doc = run(args("--project d job -h")).unwrap();
+    assert_eq!(doc["group"], "job", "{doc}");
+    assert!(run(args("--help")).unwrap()["commands"].is_array());
+    // After `--` it is an argument, not a flag.
+    assert!(help_for(&args("caption set-text cap1 -- --help")).is_none());
 }

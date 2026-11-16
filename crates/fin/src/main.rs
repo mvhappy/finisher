@@ -288,6 +288,11 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
         let backend = backend::select(inv.project.as_deref())?;
         return commands::plugin_cmd::run(backend.as_ref(), &inv);
     }
+    // `--help` (or `-h`) anywhere before `--`: the help of the command or group it follows
+    // (CLI-8), never a USAGE error.
+    if let Some(help) = help_for(&args) {
+        return help;
+    }
     let (mut cli, name) = parse_named(args)?;
     // `--dry-run` and `--idem-key` only where the command honours them (D3, CLI-1).
     flag_guard::check(&cli.globals, name.as_deref())?;
@@ -417,6 +422,37 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
             commands::batch(backend()?.as_ref(), g, &input)
         }
     }
+}
+
+/// `fin … --help`: `fin help <command or group>` for the longest run of words naming one (the
+/// map when none does). `None` without `--help`/`-h` before `--`.
+fn help_for(args: &[OsString]) -> Option<Result<Value, CoreError>> {
+    let words: Vec<&str> = args
+        .iter()
+        .skip(1)
+        .filter_map(|a| a.to_str())
+        .take_while(|a| *a != "--")
+        .collect();
+    if !words.iter().any(|w| *w == "--help" || *w == "-h") {
+        return None;
+    }
+    let plain: Vec<&str> = words
+        .iter()
+        .copied()
+        .filter(|w| !w.starts_with('-'))
+        .collect();
+    let named = (0..plain.len()).find_map(|start| {
+        (start + 1..=plain.len()).rev().find_map(|end| {
+            let topic = plain[start..end].join(" ");
+            let dotted = topic.replace(' ', ".");
+            (registry::find(&dotted).is_some() || registry::groups().contains(&dotted.as_str()))
+                .then_some(topic)
+        })
+    });
+    Some(match named {
+        Some(topic) => commands::schema::help(&topic),
+        None => Ok(map::map()),
+    })
 }
 
 /// Runs one 4C edit command.
