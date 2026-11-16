@@ -9,7 +9,7 @@
 mod emoji;
 mod shaped;
 
-pub use emoji::{EMOJI, EmojiStrike, emoji_glyph_id, test_emoji};
+pub use emoji::{EMOJI, EmojiStrike, emoji_glyph_id, test_emoji, test_emoji_strikes};
 
 pub use shaped::{ARABIC, KERN, KERN_PAIR, KERN_VALUE, glyph_id, test_arabic, test_kerned};
 

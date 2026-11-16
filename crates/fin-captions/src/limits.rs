@@ -11,7 +11,7 @@
 //! plane while a layer is composited or the output while it is quantised (4 B/px; a plane is
 //! dropped before quantising): at most `20 × MAX_RASTER_PIXELS + MAX_MASK_PIXELS` bytes =
 //! 192 MiB, plus the glyph outlines and, while one emoji is decoded (before the accumulation
-//! exists), at most 28 MiB of its scratch (`emoji`). A mask's box is planned from zeno's own
+//! exists), at most 8 MiB of its scratch (`emoji`). A mask's box is planned from zeno's own
 //! bounds of its styled path, so the masks drawn lie inside the plan; `raster::draw` checks
 //! the drawn union again before it
 //! allocates the accumulation.

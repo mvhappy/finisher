@@ -9,11 +9,13 @@ use super::{Spec, assemble_with};
 /// The code point whose glyph carries the bitmap.
 pub const EMOJI: char = '\u{1F600}';
 
-/// The one strike of [`test_emoji`]: `ppem` pixels per em, and the glyph's `SmallGlyphMetrics`
-/// (the bitmap's size, its left bearing, and its top above the baseline, in strike pixels).
+/// One strike of [`test_emoji_strikes`]: `ppem_x` and `ppem_y` pixels per em, and the glyph's
+/// `SmallGlyphMetrics` (the bitmap's size, its left bearing, and its top above the baseline,
+/// in strike pixels).
 #[derive(Clone, Copy, Debug)]
 pub struct EmojiStrike {
-    pub ppem: u8,
+    pub ppem_x: u8,
+    pub ppem_y: u8,
     pub width: u8,
     pub height: u8,
     pub bearing_x: i8,
@@ -38,64 +40,63 @@ pub fn emoji_glyph_id() -> u16 {
     super::glyph_id(&SPEC, EMOJI).expect("the emoji is mapped")
 }
 
-/// The font: `png` is the emoji glyph's bitmap at `strike`.
+/// The font with one strike: `png` is the emoji glyph's bitmap at `strike`.
 pub fn test_emoji(png: &[u8], strike: EmojiStrike) -> Vec<u8> {
-    let gid = emoji_glyph_id();
+    test_emoji_strikes(&[(png, strike)])
+}
+
+/// The font with one strike per `(png, strike)`, in the order given.
+pub fn test_emoji_strikes(strikes: &[(&[u8], EmojiStrike)]) -> Vec<u8> {
     fn put16(out: &mut Vec<u8>, vs: &[u16]) {
         vs.iter().for_each(|v| out.extend(v.to_be_bytes()));
     }
     fn put32(out: &mut Vec<u8>, vs: &[u32]) {
         vs.iter().for_each(|v| out.extend(v.to_be_bytes()));
     }
+    let gid = emoji_glyph_id();
 
-    // CBDT: version 3.0, then the glyph: SmallGlyphMetrics, the data length, the PNG.
+    // CBDT: version 3.0, then each strike's glyph: SmallGlyphMetrics, the data length, the PNG.
     let mut cbdt = Vec::new();
     put16(&mut cbdt, &[3, 0]);
-    let record_at = cbdt.len() as u32;
-    cbdt.extend([
-        strike.height,
-        strike.width,
-        strike.bearing_x as u8,
-        strike.bearing_y as u8,
-        strike.width,
-    ]);
-    put32(&mut cbdt, &[png.len() as u32]);
-    cbdt.extend(png);
-    let record_len = cbdt.len() as u32 - record_at;
+    let mut records = Vec::new();
+    for (png, st) in strikes {
+        let at = cbdt.len() as u32;
+        cbdt.extend([
+            st.height,
+            st.width,
+            st.bearing_x as u8,
+            st.bearing_y as u8,
+            st.width,
+        ]);
+        put32(&mut cbdt, &[png.len() as u32]);
+        cbdt.extend(*png);
+        records.push((at, cbdt.len() as u32 - at));
+    }
 
-    // CBLC: version 3.0, one BitmapSize, its index subtable array, one format 1 subtable.
-    let array_at = 8 + 48u32;
-    let subtable_len = 8 + 8;
+    // CBLC: version 3.0, the BitmapSize records, then each strike's index subtable array and
+    // one format 1 subtable (24 bytes).
     let mut cblc = Vec::new();
     put16(&mut cblc, &[3, 0]);
-    put32(&mut cblc, &[1]);
-    put32(&mut cblc, &[array_at, 8 + subtable_len, 1, 0]);
-    // Horizontal then vertical SbitLineMetrics (12 bytes each).
-    let line = [
-        strike.bearing_y as u8,
-        0,
-        strike.width,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-    ];
-    cblc.extend(line);
-    cblc.extend(line);
-    put16(&mut cblc, &[gid, gid]);
-    // ppemX, ppemY, bit depth (32: colour), flags (horizontal).
-    cblc.extend([strike.ppem, strike.ppem, 32, 1]);
-    // IndexSubTableArray: first and last glyph, the subtable's offset from the array.
-    put16(&mut cblc, &[gid, gid]);
-    put32(&mut cblc, &[8]);
-    // IndexSubTable 1: format, image format 17, the image data's offset in `CBDT`, the offsets.
-    put16(&mut cblc, &[1, 17]);
-    put32(&mut cblc, &[record_at, 0, record_len]);
+    put32(&mut cblc, &[strikes.len() as u32]);
+    let arrays_at = 8 + 48 * strikes.len() as u32;
+    for (i, (_, st)) in strikes.iter().enumerate() {
+        put32(&mut cblc, &[arrays_at + 24 * i as u32, 24, 1, 0]);
+        // Horizontal then vertical SbitLineMetrics (12 bytes each).
+        let line = [st.bearing_y as u8, 0, st.width, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        cblc.extend(line);
+        cblc.extend(line);
+        put16(&mut cblc, &[gid, gid]);
+        // ppemX, ppemY, bit depth (32: colour), flags (horizontal).
+        cblc.extend([st.ppem_x, st.ppem_y, 32, 1]);
+    }
+    for &(at, len) in &records {
+        // IndexSubTableArray: first and last glyph, the subtable's offset from the array.
+        put16(&mut cblc, &[gid, gid]);
+        put32(&mut cblc, &[8]);
+        // IndexSubTable 1: format, image format 17, the image data's offset in `CBDT`, offsets.
+        put16(&mut cblc, &[1, 17]);
+        put32(&mut cblc, &[at, 0, len]);
+    }
 
     assemble_with(&SPEC, None, None, &[(b"CBLC", &cblc), (b"CBDT", &cbdt)])
 }

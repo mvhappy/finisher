@@ -10,19 +10,25 @@
 //! are not (a glyph with such a bitmap draws nothing), and a font with no strike for a glyph
 //! (COLR-only fonts, ordinary text) is drawn from its outline as always.
 //!
-//! **Draw.** The PNG is decoded with `png` to 8-bit, premultiplied, scaled to
-//! `round(source × size / strike ppem)` by area (down: the box filter, each destination pixel
-//! the exact average of the source it covers, which is the box mip chain's result at any
-//! ratio) or linearly (up), in `f32` in a fixed order, quantised to RGBA8, placed at the
-//! pixel nearest its pen position, and composited over the word's fill. The image's own
+//! **Draw.** The PNG is decoded with `png` to 8-bit, premultiplied (so transparent texels
+//! never darken an edge), and scaled to `round(width × size / ppem_x) × round(height × size /
+//! ppem_y)` (a strike's two ppems scale their own axes) by the **box mip chain of spec §5.1**,
+//! as the compositor's reference does it (`fin-compositor::reference::mipchain`, mirrored here
+//! because `fin-captions` links no compositor): levels of exact 2×2 averages (`⌈w/2⌉ × ⌈h/2⌉`,
+//! an odd last row or column averaged with itself, down to 1×1), the explicit level
+//! `L = max(0, log2(1/s))` for `s` the smaller axis scale in output px per source px (`libm`),
+//! and each destination pixel centre sampled bilinearly (texel centres at `(i + ½)/n`, clamped
+//! to the edge) in levels `⌊L⌋` and `⌈L⌉`, mixed by the fraction of `L`. Magnification is
+//! the same sampling at level 0. All `f32`, in a fixed order, quantised to RGBA8 and placed at
+//! the pixel nearest its pen position, then composited over the word's fill. The image's own
 //! colours are kept; only the word's visibility (its fill) gates it. A strike that does not
 //! decode, or is past the limits, draws nothing: the glyph is skipped, never an error.
 //!
 //! **Limits.** The destination box is planned with the masks before anything is decoded
 //! (`limits`; 4 B per pixel against the mask budget), and the source is at most
-//! [`MAX_SOURCE_SIDE`] px a side, so a decode holds at most 1 MiB of samples, 4 MiB as `f32`,
-//! and one intermediate of at most the smaller of `tw × sh` and `sw × th` pixels (16 B each,
-//! ≤ 23 MiB under the raster's limits).
+//! [`MAX_SOURCE_SIDE`] px a side, so a decode holds at most 1 MiB of samples and the chain
+//! 5.4 MiB as `f32` (no intermediate image: each destination pixel samples the chain). Only
+//! the bytes the PNG header implies are inflated, whatever the stream holds.
 
 use std::io::Cursor;
 
@@ -50,8 +56,9 @@ pub(crate) struct Strike<'a> {
     /// The PNG header's size, in strike px.
     width: u32,
     height: u32,
-    /// The strike's pixels per em.
-    ppem: f32,
+    /// The strike's pixels per em, across and down.
+    ppem_x: f32,
+    ppem_y: f32,
     /// The bitmap's left edge from the pen, and its top above the baseline, in strike px.
     bearing_x: f32,
     bearing_y: f32,
@@ -79,13 +86,15 @@ impl<'a> Strikes<'a> {
                 png,
                 width,
                 height,
-                ppem: g.ppem_y,
+                ppem_x: g.ppem_x,
+                ppem_y: g.ppem_y,
                 bearing_x: g.inner_bearing_x,
                 bearing_y: g.inner_bearing_y,
             },
             _ => return Some(Found::Unusable),
         };
         let usable = g.placement_origin == Origin::TopLeft
+            && g.ppem_x > 0.0
             && g.ppem_y > 0.0
             && strike.bearing_x.is_finite()
             && strike.bearing_y.is_finite();
@@ -122,11 +131,14 @@ pub(crate) fn place<'a>(
     ppem: f64,
     plan: &mut Plan,
 ) -> Result<Planned<'a>, CoreError> {
-    let s = ppem / f64::from(strike.ppem);
-    let left = (x + f64::from(strike.bearing_x) * s + 0.5).floor();
-    let top = (y - f64::from(strike.bearing_y) * s + 0.5).floor();
-    let width = (f64::from(strike.width) * s + 0.5).floor().max(1.0);
-    let height = (f64::from(strike.height) * s + 0.5).floor().max(1.0);
+    let (sx, sy) = (
+        ppem / f64::from(strike.ppem_x),
+        ppem / f64::from(strike.ppem_y),
+    );
+    let left = (x + f64::from(strike.bearing_x) * sx + 0.5).floor();
+    let top = (y - f64::from(strike.bearing_y) * sy + 0.5).floor();
+    let width = (f64::from(strike.width) * sx + 0.5).floor().max(1.0);
+    let height = (f64::from(strike.height) * sy + 0.5).floor().max(1.0);
     // 4 bytes a pixel, where a mask is 1 and the planned box is checked before it is cast.
     plan.add_weighted("emoji", [left, top, left + width, top + height], 4.0)?;
     Ok(Planned {
@@ -162,7 +174,7 @@ impl Planned<'_> {
     /// The decoded, scaled image; `None` when the PNG does not decode (as its header said).
     pub(crate) fn render(&self) -> Option<Image> {
         let (src, sw, sh) = decode(self.png)?;
-        let rgba8 = resample(&src, (sw, sh), (self.width, self.height));
+        let rgba8 = resample(src, (sw, sh), (self.width, self.height));
         Some(Image {
             left: self.left,
             top: self.top,
@@ -175,7 +187,7 @@ impl Planned<'_> {
 
 /// `png` premultiplied: `[r, g, b, a]` 0…255 as `f32`, `width × height` px; `None` for any
 /// decoding error or a size the header did not promise.
-fn decode(png: &[u8]) -> Option<(Vec<f32>, u32, u32)> {
+fn decode(png: &[u8]) -> Option<(Vec<[f32; 4]>, u32, u32)> {
     let limits = png::Limits {
         bytes: 4 * MAX_SOURCE_SIDE as usize * MAX_SOURCE_SIDE as usize,
     };
@@ -202,7 +214,7 @@ fn decode(png: &[u8]) -> Option<(Vec<f32>, u32, u32)> {
         png::ColorType::Indexed => return None,
     };
     let rows = &buf[..out.buffer_size()];
-    let mut px = Vec::with_capacity(w as usize * h as usize * 4);
+    let mut px = Vec::with_capacity(w as usize * h as usize);
     for p in rows.chunks_exact(channels) {
         let (rgb, a) = match channels {
             1 => ([p[0]; 3], 255),
@@ -211,110 +223,109 @@ fn decode(png: &[u8]) -> Option<(Vec<f32>, u32, u32)> {
             _ => ([p[0], p[1], p[2]], p[3]),
         };
         let a = f32::from(a);
-        px.extend(rgb.map(|c| f32::from(c) * a / 255.0));
-        px.push(a);
+        let [r, g, b] = rgb.map(|c| f32::from(c) * a / 255.0);
+        px.push([r, g, b, a]);
     }
-    (px.len() == w as usize * h as usize * 4).then_some((px, w, h))
+    (px.len() == w as usize * h as usize).then_some((px, w, h))
 }
 
-/// Source index `j` of a destination pixel and its weight.
-type Taps = Vec<(usize, f32)>;
-
-/// For each of `dst` pixels, the `src` pixels it takes and their weights (summing to 1), in
-/// order: by area when shrinking or keeping the size (integer edges, so the weights are exact
-/// ratios), linearly between pixel centres when growing.
-fn taps(src: u32, dst: u32) -> Vec<Taps> {
-    let (n, m) = (u64::from(src), u64::from(dst));
-    (0..m)
-        .map(|i| {
-            if m <= n {
-                // Destination `i` spans [i·n, (i+1)·n) in units of 1/m source px.
-                let (a, b) = (i * n, (i + 1) * n);
-                (a / m..=(b - 1) / m)
-                    .map(|j| {
-                        let overlap = b.min((j + 1) * m) - a.max(j * m);
-                        (j as usize, overlap as f32 / n as f32)
-                    })
-                    .collect()
-            } else {
-                // The source coordinate of the centre is ((2i+1)·n − m) / 2m.
-                let num = ((2 * i + 1) * n).saturating_sub(m);
-                let j0 = (num / (2 * m)).min(n - 1);
-                let t = (num - j0 * 2 * m) as f32 / (2 * m) as f32;
-                let j1 = (j0 + 1).min(n - 1);
-                if t <= 0.0 || j1 == j0 {
-                    vec![(j0 as usize, 1.0)]
-                } else {
-                    vec![(j0 as usize, 1.0 - t), (j1 as usize, t)]
-                }
-            }
-        })
-        .collect()
+/// A premultiplied RGBA `f32` image (0…255 per channel): a level of the mip chain.
+struct Level {
+    width: usize,
+    height: usize,
+    px: Vec<[f32; 4]>,
 }
 
-/// One pass of `src` (`w × h` px, 4 channels) along `x` (columns) or `y` (rows): each output
-/// pixel the weighted sum of its taps, accumulated in tap order.
-fn pass(src: &[f32], (w, h): (usize, usize), taps: &[Taps], along_x: bool) -> Vec<f32> {
-    let (ow, oh) = if along_x {
-        (taps.len(), h)
-    } else {
-        (w, taps.len())
-    };
-    let mut out = vec![0.0f32; ow * oh * 4];
-    for y in 0..oh {
-        for x in 0..ow {
-            let mut acc = [0.0f32; 4];
-            for &(j, wt) in &taps[if along_x { x } else { y }] {
-                let at = if along_x { y * w + j } else { j * w + x } * 4;
-                for (a, s) in acc.iter_mut().zip(&src[at..at + 4]) {
-                    *a += s * wt;
-                }
+impl Level {
+    fn get(&self, x: isize, y: isize) -> [f32; 4] {
+        let x = x.clamp(0, self.width as isize - 1) as usize;
+        let y = y.clamp(0, self.height as isize - 1) as usize;
+        self.px[y * self.width + x]
+    }
+
+    /// Bilinear at normalised `(u, v)`: texel centres at `(i + ½) / width`, clamped to edge.
+    fn sample(&self, u: f64, v: f64) -> [f32; 4] {
+        let x = (u * self.width as f64 - 0.5) as f32;
+        let y = (v * self.height as f64 - 0.5) as f32;
+        let (x0, y0) = (x.floor(), y.floor());
+        let (tx, ty) = (x - x0, y - y0);
+        let (xi, yi) = (x0 as isize, y0 as isize);
+        let (a, b) = (self.get(xi, yi), self.get(xi + 1, yi));
+        let (c, d) = (self.get(xi, yi + 1), self.get(xi + 1, yi + 1));
+        let mut out = [0.0; 4];
+        for k in 0..4 {
+            let top = a[k] + (b[k] - a[k]) * tx;
+            let bottom = c[k] + (d[k] - c[k]) * tx;
+            out[k] = top + (bottom - top) * ty;
+        }
+        out
+    }
+
+    /// The next level: `⌈w/2⌉ × ⌈h/2⌉`, each texel the mean of its 2×2 block.
+    fn half(&self) -> Level {
+        let (w, h) = (self.width.div_ceil(2), self.height.div_ceil(2));
+        let mut px = Vec::with_capacity(w * h);
+        for y in 0..h {
+            let (y0, y1) = (2 * y, (2 * y + 1).min(self.height - 1));
+            for x in 0..w {
+                let (x0, x1) = (2 * x, (2 * x + 1).min(self.width - 1));
+                let (a, b) = (self.px[y0 * self.width + x0], self.px[y0 * self.width + x1]);
+                let (c, d) = (self.px[y1 * self.width + x0], self.px[y1 * self.width + x1]);
+                px.push([0, 1, 2, 3].map(|k| ((a[k] + b[k]) + (c[k] + d[k])) * 0.25));
             }
-            out[(y * ow + x) * 4..][..4].copy_from_slice(&acc);
+        }
+        Level {
+            width: w,
+            height: h,
+            px,
         }
     }
-    out
 }
 
-/// `src` (`sw × sh`) scaled to `dw × dh` as premultiplied RGBA8, `round(v)`, colour never
-/// above alpha. The axis that makes the smaller intermediate goes first.
-fn resample(src: &[f32], (sw, sh): (u32, u32), (dw, dh): (u32, u32)) -> Vec<u8> {
-    let (tx, ty) = (taps(sw, dw), taps(sh, dh));
-    let dims = (sw as usize, sh as usize);
-    let horizontal_first = u64::from(dw) * u64::from(sh) <= u64::from(sw) * u64::from(dh);
-    let (mid, mid_dims) = if horizontal_first {
-        (pass(src, dims, &tx, true), (dw as usize, sh as usize))
+/// `src` (`sw × sh`) at `(dw, dh)` as premultiplied RGBA8: the explicit-level box mip sampling
+/// of the module docs; `round(v)`, colour never above alpha.
+fn resample(src: Vec<[f32; 4]>, (sw, sh): (u32, u32), (dw, dh): (u32, u32)) -> Vec<u8> {
+    let s = (f64::from(dw) / f64::from(sw)).min(f64::from(dh) / f64::from(sh));
+    let level = if s.is_finite() && s > 0.0 {
+        libm::log2(1.0 / s).max(0.0)
     } else {
-        (pass(src, dims, &ty, false), (sw as usize, dh as usize))
+        0.0
     };
-    // The second pass is quantised as it goes: no `f32` image of the destination.
-    let (second, along_x) = if horizontal_first {
-        (&ty, false)
-    } else {
-        (&tx, true)
-    };
-    let (ow, oh) = (dw as usize, dh as usize);
-    let mut out = vec![0u8; ow * oh * 4];
-    for y in 0..oh {
-        for x in 0..ow {
-            let mut acc = [0.0f32; 4];
-            for &(j, wt) in &second[if along_x { x } else { y }] {
-                let at = if along_x {
-                    y * mid_dims.0 + j
-                } else {
-                    j * mid_dims.0 + x
-                } * 4;
-                for (a, s) in acc.iter_mut().zip(&mid[at..at + 4]) {
-                    *a += s * wt;
-                }
-            }
-            let q = |v: f32| (v.clamp(0.0, 255.0) + 0.5) as u32 as u8;
-            let a = q(acc[3]);
-            out[(y * ow + x) * 4..][..4].copy_from_slice(&[
-                q(acc[0]).min(a),
-                q(acc[1]).min(a),
-                q(acc[2]).min(a),
-                a,
+    let mut chain = vec![Level {
+        width: sw as usize,
+        height: sh as usize,
+        px: src,
+    }];
+    while chain.len() <= level.ceil() as usize {
+        let last = chain.last().expect("level 0");
+        if last.width == 1 && last.height == 1 {
+            break;
+        }
+        let next = last.half();
+        chain.push(next);
+    }
+    let lo = (level.floor() as usize).min(chain.len() - 1);
+    let hi = (level.ceil() as usize).min(chain.len() - 1);
+    let t = (level - level.floor()) as f32;
+    let q = |v: f32| (v.clamp(0.0, 255.0) + 0.5) as u32 as u8;
+    let mut out = Vec::with_capacity(dw as usize * dh as usize * 4);
+    for y in 0..dh {
+        let v = (f64::from(y) + 0.5) / f64::from(dh);
+        for x in 0..dw {
+            let u = (f64::from(x) + 0.5) / f64::from(dw);
+            let a = chain[lo].sample(u, v);
+            let p = if hi == lo {
+                a
+            } else {
+                let b = chain[hi].sample(u, v);
+                [0, 1, 2, 3].map(|k| a[k] + (b[k] - a[k]) * t)
+            };
+            let alpha = q(p[3]);
+            out.extend([
+                q(p[0]).min(alpha),
+                q(p[1]).min(alpha),
+                q(p[2]).min(alpha),
+                alpha,
             ]);
         }
     }
@@ -325,26 +336,51 @@ fn resample(src: &[f32], (sw, sh): (u32, u32), (dw, dh): (u32, u32)) -> Vec<u8> 
 mod tests {
     use super::*;
 
-    #[test]
-    fn taps_are_exact_ratios() {
-        // 8 → 4: each destination pixel is two source pixels at half weight.
-        assert_eq!(taps(8, 4)[1], vec![(2, 0.5), (3, 0.5)]);
-        // 3 → 2: a destination pixel spans 1.5 source pixels: 2/3 + 1/3 of the middle one.
-        let t = taps(3, 2);
-        assert_eq!(t[0], vec![(0, 2.0 / 3.0), (1, 1.0 / 3.0)]);
-        assert_eq!(t[1], vec![(1, 1.0 / 3.0), (2, 2.0 / 3.0)]);
-        // 1 → 4: one pixel, every tap on it.
-        assert!(taps(1, 4).iter().all(|t| t == &vec![(0, 1.0)]));
-        // 2 → 4: centres at −¼ (clamped), ¼, ¾, 1¼ (clamped).
-        let t = taps(2, 4);
-        assert_eq!(t[0], vec![(0, 1.0)]);
-        assert_eq!(t[1], vec![(0, 0.75), (1, 0.25)]);
-        assert_eq!(t[3], vec![(1, 1.0)]);
-        for (s, d) in [(136, 48), (136, 300), (7, 13), (128, 1)] {
-            for t in taps(s, d) {
-                let sum: f32 = t.iter().map(|&(_, w)| w).sum();
-                assert!((sum - 1.0).abs() < 1e-5, "{s}→{d}: {sum}");
-            }
+    fn grey(w: usize, h: usize, v: &[f32]) -> Level {
+        Level {
+            width: w,
+            height: h,
+            px: v.iter().map(|&g| [g, g, g, 255.0]).collect(),
         }
+    }
+
+    /// An odd last column or row is averaged with itself, and the chain's sizes round up.
+    #[test]
+    fn half_rounds_up_and_repeats_the_edge() {
+        let l = grey(3, 3, &[0., 4., 8., 12., 16., 20., 24., 28., 32.]);
+        let h = l.half();
+        assert_eq!((h.width, h.height), (2, 2));
+        let v: Vec<f32> = h.px.iter().map(|p| p[0]).collect();
+        // [(0+4+12+16)/4, (8+8+20+20)/4, (24+28+24+28)/4, (32+32+32+32)/4]
+        assert_eq!(v, [8.0, 14.0, 26.0, 32.0]);
+    }
+
+    /// Sampling at texel centres returns the texels; between them, the mean; off the edge,
+    /// the edge.
+    #[test]
+    fn bilinear_clamps_to_the_edge() {
+        let l = grey(2, 1, &[0.0, 100.0]);
+        assert_eq!(l.sample(0.25, 0.5)[0], 0.0);
+        assert_eq!(l.sample(0.75, 0.5)[0], 100.0);
+        assert_eq!(l.sample(0.5, 0.5)[0], 50.0);
+        assert_eq!(l.sample(0.0, 0.5)[0], 0.0);
+        assert_eq!(l.sample(1.0, 0.5)[0], 100.0);
+    }
+
+    /// Same size is the identity; a halving is the 2×2 mean exactly (level 1 at its centres).
+    #[test]
+    fn identity_and_halving() {
+        let px: Vec<[f32; 4]> = (0..16).map(|i| [i as f32, 0.0, 0.0, 255.0]).collect();
+        let same = resample(px.clone(), (4, 4), (4, 4));
+        assert!(
+            same.chunks(4)
+                .enumerate()
+                .all(|(i, p)| p == [i as u8, 0, 0, 255])
+        );
+        let half = resample(px, (4, 4), (2, 2));
+        // The mean of 0,1,4,5 is 2.5 → 3; of 2,3,6,7 4.5 → 5; of 8,9,12,13 10.5 → 11.
+        assert_eq!(half[0], 3);
+        assert_eq!(half[4], 5);
+        assert_eq!(half[8], 11);
     }
 }

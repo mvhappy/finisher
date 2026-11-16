@@ -142,7 +142,8 @@ fn claims(w: u32, h: u32) -> Vec<u8> {
 
 /// The 8×8 strike at 8 ppem: the bitmap spans one em wide and rises 7 px above the baseline.
 const STRIKE: EmojiStrike = EmojiStrike {
-    ppem: 8,
+    ppem_x: 8,
+    ppem_y: 8,
     width: 8,
     height: 8,
     bearing_x: 0,
@@ -466,8 +467,9 @@ fn emoji_planned_before_drawing() {
     assert_eq!(e.details["limit"], "captionRaster");
 }
 
-/// 16-bit, palette and grey-alpha PNGs decode too (the real fonts use RGBA, but the format
-/// allows them): a grey-alpha pixel is premultiplied like an RGBA one.
+/// 16-bit RGBA and 8-bit grey-alpha PNGs decode too (the real fonts use 8-bit RGBA; palette
+/// and low-bit grey are `indexed_with_trns_decodes` and `low_bit_grey_with_trns_decodes`): a
+/// grey-alpha pixel is premultiplied like an RGBA one.
 #[test]
 fn png_colour_types_decode() {
     let mut px16 = Vec::new();
@@ -494,6 +496,330 @@ fn png_colour_types_decode() {
         assert_eq!((r.size.width, r.size.height), (8, 8), "{name}");
         assert_eq!(px(&r, 3, 3), want, "{name}");
     }
+}
+
+// ---- The scaling filter (spec §5.1's box mip chain) ----------------------------------
+
+fn strike(ppem_x: u8, ppem_y: u8, width: u8, height: u8) -> EmojiStrike {
+    EmojiStrike {
+        ppem_x,
+        ppem_y,
+        width,
+        height,
+        bearing_x: 0,
+        bearing_y: height as i8 - 1,
+    }
+}
+
+fn draw_png(png: &[u8], strike: EmojiStrike, size: f64) -> CaptionRaster {
+    let font = fin_testfonts::test_emoji(png, strike);
+    draw(&case(font, emoji_word(), size)).0
+}
+
+/// 4×4 opaque grey: every row `[0, 255, 0, 0]` (`by_row`: every column).
+fn stripes(by_row: bool) -> Vec<u8> {
+    let v = [0u8, 255, 0, 0];
+    let px: Vec<u8> = (0..16)
+        .map(|i| if by_row { v[i % 4] } else { v[i / 4] })
+        .collect();
+    encode(4, 4, png::ColorType::Grayscale, &px)
+}
+
+/// 4 → 3 px is the ratio 0.75: level `L = log2(4/3) = 0.41504`, so each pixel is the bilinear
+/// sample of level 0 and of level 1 (2×2 box averages, `[127.5, 0]`), mixed by the fraction
+/// 0.41504. By hand, for the pixels' centres at `u = 1/6, 1/2, 5/6`:
+///   level 0 at x = 0.1667, 1.5, 2.8333:   42.5, 127.5, 0
+///   level 1 at x = −0.1667, 0.5, 1.1667: 127.5,  63.75, 0   (edge-clamped)
+///   mixed: 42.5 + 85·t = 77.78 → 78; 127.5 − 63.75·t = 101.04 → 101; 0.
+/// (Integrating the footprint directly, as the first version did, gives 64 for the first.)
+#[test]
+fn downscale_is_the_box_mip_chain_at_non_power_of_two_ratios() {
+    for by_row in [true, false] {
+        let r = draw_png(&stripes(by_row), strike(4, 4, 4, 4), 3.0);
+        assert_eq!((r.size.width, r.size.height), (3, 3));
+        for y in 0..3u32 {
+            for x in 0..3u32 {
+                let want = [78u8, 101, 0][(if by_row { x } else { y }) as usize];
+                assert_eq!(px(&r, x, y), [want, want, want, 255], "({x}, {y}) {by_row}");
+            }
+        }
+    }
+}
+
+/// Past the level the chain has (a 1×1 last level), more shrinking reads that last level: a
+/// 4×4 checkerboard drawn at 1 px is the mean of all of it.
+#[test]
+fn downscale_to_one_pixel_is_the_mean() {
+    let px: Vec<u8> = (0..16)
+        .map(|i| if (i % 4 + i / 4) % 2 == 0 { 0 } else { 200 })
+        .collect();
+    let png = encode(4, 4, png::ColorType::Grayscale, &px);
+    let r = draw_png(&png, strike(4, 4, 4, 4), 1.0);
+    assert_eq!((r.size.width, r.size.height), (1, 1));
+    assert_eq!(px_of(&r), [100, 100, 100, 255]);
+}
+
+fn px_of(r: &CaptionRaster) -> [u8; 4] {
+    px(r, 0, 0)
+}
+
+// ---- Strikes ---------------------------------------------------------------------------
+
+/// A strike's `ppem_x` and `ppem_y` scale its bitmap separately: 16 × 8 px at ppem 16 × 8 is a
+/// whole em wide and tall, so size 8 draws it 8 × 8 (not 16 × 8), and its bearings scale by
+/// their own axis too.
+#[test]
+fn strike_ppem_x_and_y_scale_separately() {
+    let mut data = Vec::new();
+    for _ in 0..8 {
+        data.extend([RED; 8].concat());
+        data.extend([GREEN; 8].concat());
+    }
+    let png = encode(16, 8, png::ColorType::Rgba, &data);
+    let mut s = strike(16, 8, 16, 8);
+    s.bearing_x = 8;
+    s.bearing_y = 6;
+    let r = draw_png(&png, s, 8.0);
+    assert_eq!(
+        (r.size.width, r.size.height),
+        (8, 8),
+        "16 px at 16 ppem, 8 px at 8"
+    );
+    assert_eq!(px(&r, 1, 4), RED);
+    assert_eq!(px(&r, 6, 4), GREEN);
+    // Size 16: ×1 across, ×2 down.
+    let r16 = draw_png(&png, s, 16.0);
+    assert_eq!((r16.size.width, r16.size.height), (16, 16));
+    // The bearings: 8 strike px across at ppem_x 16 is 4 px at size 8; 6 up at ppem_y 8 is 6.
+    let flat = draw_png(&png, strike(16, 8, 16, 8), 8.0);
+    assert_eq!(flat.origin[0] + 4.0, r.origin[0]);
+    // 6 up instead of 7 (the default `height − 1`): one px lower.
+    assert_eq!(r.origin[1] - flat.origin[1], 1.0);
+}
+
+/// Nonzero and negative left bearings move the bitmap by the bearing × size / ppem_x.
+#[test]
+fn horizontal_bearings_place_the_bitmap() {
+    let at = |bx: i8| {
+        let mut s = STRIKE;
+        s.bearing_x = bx;
+        draw_png(&quadrants(), s, 16.0)
+    };
+    let (zero, right, left) = (at(0), at(4), at(-4));
+    assert_eq!(right.origin[0] - zero.origin[0], 8.0, "+4 px × 2");
+    assert_eq!(left.origin[0] - zero.origin[0], -8.0, "−4 px × 2");
+    assert_eq!(right.rgba8, zero.rgba8);
+    assert_eq!(left.size, zero.size);
+}
+
+/// Several strikes: the exact size, else the nearest larger, else the largest (the nearest
+/// smaller for a size above them all). Each strike's bitmap is one solid colour.
+#[test]
+fn nearest_strike_is_chosen() {
+    let solid = |c: [u8; 4]| encode(8, 8, png::ColorType::Rgba, &c.repeat(64));
+    let (a, b, c) = (solid(RED), solid(GREEN), solid(MAGENTA));
+    let at = |ppem: u8| strike(ppem, ppem, 8, 8);
+    let font = fin_testfonts::test_emoji_strikes(&[(&a, at(8)), (&b, at(16)), (&c, at(32))]);
+    let colour = |size: f64| {
+        let r = draw(&case(font.clone(), emoji_word(), size)).0;
+        px(&r, r.size.width / 2, r.size.height / 2)
+    };
+    assert_eq!(colour(8.0), RED, "exact");
+    assert_eq!(colour(16.0), GREEN, "exact");
+    assert_eq!(colour(12.0), GREEN, "between 8 and 16: the larger");
+    assert_eq!(colour(20.0), MAGENTA, "between 16 and 32: the larger");
+    assert_eq!(colour(4.0), RED, "below all: the smallest");
+    assert_eq!(colour(100.0), MAGENTA, "above all: the largest");
+}
+
+// ---- PNG decoding ----------------------------------------------------------------------
+
+fn chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut out = (data.len() as u32).to_be_bytes().to_vec();
+    let body = [kind.as_slice(), data].concat();
+    out.extend(&body);
+    out.extend(crc32(&body).to_be_bytes());
+    out
+}
+
+fn adler32(len: usize) -> u32 {
+    // The Adler-32 of `len` zero bytes: a stays 1, b grows by 1 per byte.
+    (((len as u64) % 65_521) as u32) << 16 | 1
+}
+
+/// A zlib stream of `n` zero bytes in fixed-Huffman blocks (a 258-byte match at distance 1
+/// costs 13 bits: about 160 : 1).
+fn deflate_zeros(n: usize) -> Vec<u8> {
+    struct Bits(Vec<u8>, u32);
+    impl Bits {
+        fn put(&mut self, v: u32, n: u32, msb_first: bool) {
+            for i in 0..n {
+                let bit = if msb_first {
+                    (v >> (n - 1 - i)) & 1
+                } else {
+                    (v >> i) & 1
+                };
+                if self.1.is_multiple_of(8) {
+                    self.0.push(0);
+                }
+                *self.0.last_mut().unwrap() |= (bit as u8) << (self.1 % 8);
+                self.1 += 1;
+            }
+        }
+    }
+    let mut b = Bits(vec![0x78, 0x01], 16);
+    b.put(1, 1, false); // final block
+    b.put(1, 2, false); // fixed Huffman
+    b.put(0b0011_0000, 8, true); // literal 0
+    let mut left = n - 1;
+    while left >= 258 {
+        b.put(0b1100_0101, 8, true); // length 258 (symbol 285)
+        b.put(0, 5, true); // distance 1
+        left -= 258;
+    }
+    for _ in 0..left {
+        b.put(0b0011_0000, 8, true);
+    }
+    b.put(0, 7, true); // end of block
+    let mut out = b.0;
+    out.extend(adler32(n).to_be_bytes());
+    out
+}
+
+/// A zlib stream of `data` in stored blocks.
+fn stored(data: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x78, 0x01];
+    let mut chunks = data.chunks(65_535).peekable();
+    while let Some(c) = chunks.next() {
+        out.push(u8::from(chunks.peek().is_none()));
+        out.extend((c.len() as u16).to_le_bytes());
+        out.extend((!(c.len() as u16)).to_le_bytes());
+        out.extend(c);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for &v in data {
+        a = (a + u32::from(v)) % 65_521;
+        b = (b + a) % 65_521;
+    }
+    out.extend(((b << 16) | a).to_be_bytes());
+    out
+}
+
+fn png_from(
+    w: u32,
+    h: u32,
+    colour: u8,
+    depth: u8,
+    interlace: u8,
+    extra: &[Vec<u8>],
+    idat: &[u8],
+) -> Vec<u8> {
+    let mut ihdr = w.to_be_bytes().to_vec();
+    ihdr.extend(h.to_be_bytes());
+    ihdr.extend([depth, colour, 0, 0, interlace]);
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    out.extend(chunk(b"IHDR", &ihdr));
+    for e in extra {
+        out.extend(e);
+    }
+    out.extend(chunk(b"IDAT", idat));
+    out.extend(chunk(b"IEND", &[]));
+    out
+}
+
+fn first_px(png: &[u8]) -> CaptionRaster {
+    // A 2×2 bitmap at 2 ppem, drawn at 8: ×4.
+    draw_png(png, strike(2, 2, 2, 2), 8.0)
+}
+
+/// Palette PNGs with a `tRNS` chunk: each index's alpha, premultiplied.
+#[test]
+fn indexed_with_trns_decodes() {
+    let mut out = Vec::new();
+    let mut enc = png::Encoder::new(&mut out, 2, 2);
+    enc.set_color(png::ColorType::Indexed);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.set_palette(vec![255, 0, 0, 0, 255, 0]);
+    enc.set_trns(vec![255, 128]);
+    let mut w = enc.write_header().unwrap();
+    w.write_image_data(&[0, 1, 1, 0]).unwrap();
+    w.finish().unwrap();
+    let r = first_px(&out);
+    assert_eq!((r.size.width, r.size.height), (8, 8));
+    // Four 4×4 blocks (×4 up): red opaque, green at alpha 128 → [0, 128, 0, 128].
+    assert_eq!(px(&r, 1, 1), RED);
+    assert_eq!(px(&r, 6, 1), [0, 128, 0, 128]);
+    assert_eq!(px(&r, 1, 6), [0, 128, 0, 128]);
+}
+
+/// A 1-bit grey PNG with a transparent grey value: expanded to 8 bits, that value clear.
+#[test]
+fn low_bit_grey_with_trns_decodes() {
+    let mut out = Vec::new();
+    let mut enc = png::Encoder::new(&mut out, 2, 2);
+    enc.set_color(png::ColorType::Grayscale);
+    enc.set_depth(png::BitDepth::One);
+    enc.set_trns(vec![0, 0]); // grey 0 is transparent
+    let mut w = enc.write_header().unwrap();
+    // Two rows of two bits, each row padded to a byte: [0, 1] and [1, 0].
+    w.write_image_data(&[0b0100_0000, 0b1000_0000]).unwrap();
+    w.finish().unwrap();
+    let r = first_px(&out);
+    assert_eq!(px(&r, 1, 1), [0; 4], "grey 0: transparent");
+    assert_eq!(px(&r, 6, 1), [255; 4], "grey 1: white, opaque");
+    assert_eq!(px(&r, 1, 6), [255; 4]);
+}
+
+/// An Adam7 interlaced PNG (built here: one stored block) decodes to its image.
+#[test]
+fn adam7_interlaced_decodes() {
+    let value = |x: usize, y: usize| (x * 30 + y * 7) as u8;
+    let passes: [(usize, usize, usize, usize); 7] = [
+        (0, 0, 8, 8),
+        (4, 0, 8, 8),
+        (0, 4, 4, 8),
+        (2, 0, 4, 4),
+        (0, 2, 2, 4),
+        (1, 0, 2, 2),
+        (0, 1, 1, 2),
+    ];
+    let mut raw = Vec::new();
+    for (x0, y0, dx, dy) in passes {
+        let (w, h) = ((8 - x0).div_ceil(dx), (8 - y0).div_ceil(dy));
+        if w == 0 || h == 0 {
+            continue;
+        }
+        for j in 0..h {
+            raw.push(0);
+            raw.extend((0..w).map(|i| value(x0 + i * dx, y0 + j * dy)));
+        }
+    }
+    let png = png_from(8, 8, 0, 8, 1, &[], &stored(&raw));
+    let r = draw_png(&png, strike(8, 8, 8, 8), 8.0);
+    assert_eq!((r.size.width, r.size.height), (8, 8));
+    for y in 0..8 {
+        for x in 0..8 {
+            let v = value(x as usize, y as usize);
+            assert_eq!(px(&r, x, y), [v, v, v, 255], "({x}, {y})");
+        }
+    }
+}
+
+/// An 8×8 header whose data inflates to 64 MiB (a ~160 : 1 stream of 400 KB): only the 72
+/// bytes the header implies are ever inflated, so the work and the memory are bounded by the
+/// header (and its 512 px limit), whatever the stream holds; the glyph is drawn from them.
+#[test]
+fn inflation_past_the_header_is_bounded() {
+    let n = 64 * 1024 * 1024;
+    let bomb = deflate_zeros(n);
+    assert!(bomb.len() < 600_000, "{} bytes", bomb.len());
+    let png = png_from(8, 8, 0, 8, 0, &[], &bomb);
+    let r = draw_png(&png, strike(8, 8, 8, 8), 8.0);
+    assert_eq!((r.size.width, r.size.height), (8, 8), "the header's 8 × 8");
+    assert!(
+        r.rgba8.chunks(4).all(|p| p == [0, 0, 0, 255]),
+        "the zeros it holds"
+    );
 }
 
 // ---- The catalog's font ----------------------------------------------------------------
