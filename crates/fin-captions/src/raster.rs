@@ -102,7 +102,7 @@ fn invalid(path: &str, message: &str) -> CoreError {
 
 /// `CAPTIONS_UNMEASURED {reason: fontMissing, keys}`: the plan was measured with font files
 /// this worker cannot provide now, so the caption cannot be drawn (as an unmeasured one).
-fn font_missing(keys: Vec<String>) -> CoreError {
+pub(crate) fn font_missing(keys: Vec<String>) -> CoreError {
     CoreError::new(
         "CAPTIONS_UNMEASURED",
         "the caption's font files are not all available",
@@ -144,13 +144,11 @@ fn font_bytes(shaped: &ShapedText, fonts: &dyn FontBytes) -> Result<Vec<FontFile
     }
 }
 
-/// The variation location glyph `g` is drawn at: the one the shaper measured it at, so a
-/// variable face (one file serving Regular and Bold) draws the weight its box was measured
-/// with. **Gap (Task 18 review):** `fin_text::Glyph` does not carry its weight yet, so this is
-/// the face's default instance until it does (`bold_variable_face_t0` is ignored until then);
-/// static faces, every face the 6D tests hash, are unaffected.
-fn location(_g: &Glyph) -> Vec<(swash::Tag, f32)> {
-    Vec::new()
+/// The variation location glyph `g` is drawn at: the `wght` the shaper measured it at (the
+/// only axis a request drives), so a variable face (one file serving Regular and Bold) draws
+/// the weight its box was measured with. A face without a `wght` axis ignores it.
+fn location(g: &Glyph) -> [(swash::Tag, f32); 1] {
+    [(swash::tag_from_bytes(b"wght"), f32::from(g.weight))]
 }
 
 /// The masks of one word: its fills and its strokes.
@@ -244,7 +242,7 @@ fn glyph_masks(
                     g.font != first.font
                         || g.face != first.face
                         || g.size != first.size
-                        || location(g) != coords
+                        || g.weight != first.weight
                 })
                 .map_or(word.glyphs.len(), |n| at + n);
             let file = fonts

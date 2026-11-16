@@ -35,7 +35,7 @@ use fin_core::eval::CaptionPlan;
 
 pub use boxes::check_plan;
 pub use cache::{CACHE_BYTES, RasterCache};
-pub use fin_text::{FontBytes, ShapedText};
+pub use fin_text::{FontBytes, Shaped, ShapedText};
 
 /// The largest output scale a raster is drawn at (output px per frame px).
 pub const MAX_SCALE: f64 = 16.0;
@@ -87,4 +87,14 @@ pub fn raster(
     scale: f64,
 ) -> Result<CaptionRaster, CoreError> {
     raster::draw(plan, shaped, fonts, scale)
+}
+
+/// The glyphs of `fin-text::Measurer::shape`'s answer: `Unavailable` (font files the measurer
+/// lacks) is `CAPTIONS_UNMEASURED {reason: fontMissing, keys}` with its SHA-256s, the caption
+/// is not drawn (as one the plan left unmeasured).
+pub fn shaped_text(shaped: Shaped) -> Result<ShapedText, CoreError> {
+    match shaped {
+        Shaped::Text(t) => Ok(t),
+        Shaped::Unavailable { missing } => Err(raster::font_missing(missing)),
+    }
 }

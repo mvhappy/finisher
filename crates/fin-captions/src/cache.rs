@@ -1,5 +1,6 @@
 //! The warm worker's caption bitmaps (plan 6D Decision 18): kept by everything a raster is a
-//! function of (the plan's layout, paint and word states, the shaped glyphs and boxes, and the
+//! function of (the plan's layout, paint and word states, the shaped glyphs (weights included)
+//! and boxes, and the
 //! scale), least recently used out first past a byte budget. The key is that input itself,
 //! in a canonical byte form, so two different inputs never share an entry.
 
@@ -44,6 +45,7 @@ fn key(plan: &CaptionPlan, shaped: &ShapedText, scale: f64) -> Vec<u8> {
             k.push(0);
             k.extend_from_slice(&g.face.to_le_bytes());
             k.extend_from_slice(&g.id.to_le_bytes());
+            k.extend_from_slice(&g.weight.to_le_bytes());
             for v in [g.x, g.y, g.size] {
                 k.extend_from_slice(&v.to_bits().to_le_bytes());
             }

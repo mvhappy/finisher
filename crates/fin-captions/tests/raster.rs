@@ -172,6 +172,7 @@ fn cases() -> Vec<(&'static str, Case)> {
         ("highlight-active-word", generated(false, false, true, 1.0)),
         ("scale-two", generated(true, true, true, 2.0)),
         ("real-two-lines-1080", real_two_lines()),
+        ("real-bold-variable", bold_variable()),
     ]
 }
 
@@ -216,7 +217,7 @@ fn prepare(case: &Case) -> Option<(CaptionPlan, ShapedText, MapBytes)> {
     let Measured::Layout(layout) = m.measure(&req).unwrap() else {
         panic!("the font is present")
     };
-    let shaped = m.shape(&req).unwrap();
+    let shaped = fin_captions::shaped_text(m.shape(&req).unwrap()).unwrap();
     let words = case
         .words
         .iter()
@@ -472,7 +473,6 @@ fn bold_variable() -> Case {
 /// word box (to the snapping of either edge). Drawn at the default instance (`wght` 400), the
 /// Regular outlines inside Bold advances are about 7 px narrower than the box (973 px against 979.73 at 96 px).
 #[test]
-#[ignore = "fin_text::Glyph carries no weight yet (Task 18 review); un-ignore and bless when it does"]
 fn bold_variable_face_t0() {
     let Some((r, plan, _)) = draw(&bold_variable()) else {
         return;
@@ -611,6 +611,27 @@ fn cache_keeps_rasters_by_input() {
     moved.layout.as_mut().unwrap().words[0].x += 64;
     assert!(cache.get(&moved, &shaped, &fonts, 1.0).is_err());
     assert_eq!(cache.len(), 3);
+    // Glyphs shaped at another weight are another input.
+    let mut heavier = shaped.clone();
+    for g in heavier.words.iter_mut().flat_map(|w| &mut w.glyphs) {
+        g.weight = 700;
+    }
+    let e = cache.get(&plan, &heavier, &fonts, 1.0).unwrap();
+    assert!(!Arc::ptr_eq(&a, &e), "another weight");
+    assert_eq!(cache.len(), 4);
+}
+
+/// `shape`'s `Unavailable` (the font files are not all here) is an unmeasured caption.
+#[test]
+fn unavailable_shape_is_unmeasured() {
+    let missing = vec!["ab".repeat(32)];
+    let shaped = fin_text::Shaped::Unavailable {
+        missing: missing.clone(),
+    };
+    let e = fin_captions::shaped_text(shaped).unwrap_err();
+    assert_eq!(e.code, "CAPTIONS_UNMEASURED", "{e:?}");
+    assert_eq!(e.details["reason"], "fontMissing");
+    assert_eq!(e.details["keys"], serde_json::json!(missing));
 }
 
 /// Every case's hash against the golden: on `wasm32-wasip1` this proves the raster equals the
@@ -644,6 +665,12 @@ fn wasm32_hashes_identical() {
 /// Two lines at 1080p (Noto Sans when the cache has it, else the test font) with stroke, box
 /// and highlight: ≤ 2 ms a raster in release. Informational unless `FIN_STRICT_TIMING=1`
 /// (and never in debug).
+///
+/// Measured 2026-11-16 on the shared 10-core Linux host under load 25–48 (swap full): release
+/// median 3.2–3.4 ms (identical runs 2.9–4.7 ms), of which zeno's per-glyph stroker (round
+/// joins, the plan's definition) is 1.4–1.7 ms, fills 0.2–0.3 ms, outlines 0.05 ms,
+/// compositing and quantising the 826 × 180 bitmap the rest; 1.1 ms without a stroke. Accepted
+/// as informational there; Task 26 re-measures on an idle host.
 #[test]
 fn budget_two_lines_1080() {
     let case = if noto().is_some() {
