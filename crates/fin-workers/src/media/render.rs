@@ -218,7 +218,9 @@ fn render(
         p.purpose,
     )
     .map_err(job_error)?;
-    let session = render_encode::open(&cfg, &warm.probe).map_err(job_error)?;
+    // The encoder and every decoder open from what the capability report kept (`extra.avoid`,
+    // `warm.backends`), never from the whole machine (`warm.probe`).
+    let session = render_encode::open(&cfg, &warm.backends).map_err(job_error)?;
     let (timescale, tick) = timing(frames.range.rate).map_err(job_error)?;
     let mux = ExportMux {
         path: path.clone(),
@@ -266,7 +268,7 @@ fn render(
         &path,
         dir,
         &expected,
-        &warm.probe,
+        &warm.backends,
         &mut VerifyJob(&mut *ctx),
     )
     .map_err(job_error)?;

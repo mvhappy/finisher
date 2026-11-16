@@ -271,7 +271,19 @@ impl Fixture {
 
 /// Runs the kind once on a fresh worker, `faults` as `start.job.extra.testFaults`.
 fn render(job: &Job, params: &RenderParams, faults: Option<Value>) -> Run {
-    let mut p = spawn_with(&["media"], &worker_env());
+    render_with(job, params, faults.map(|f| json!({ "testFaults": f })), &[])
+}
+
+/// Runs the kind once on a fresh worker with `extra` and `env` added to the worker's own.
+fn render_with(
+    job: &Job,
+    params: &RenderParams,
+    extra: Option<Value>,
+    env: &[(&'static str, String)],
+) -> Run {
+    let mut worker_env = worker_env();
+    worker_env.extend_from_slice(env);
+    let mut p = spawn_with(&["media"], &worker_env);
     let hello = p.hello();
     assert!(
         hello.kinds.iter().any(|k| k.kind == KIND && k.version == 1),
@@ -279,7 +291,7 @@ fn render(job: &Job, params: &RenderParams, faults: Option<Value>) -> Run {
         hello.kinds
     );
     let mut start = job.start(KIND, serde_json::to_value(params).unwrap(), &FILES);
-    start.job.extra = faults.map(|f| json!({ "testFaults": f }));
+    start.job.extra = extra;
     p.send(&HostMsg::Start(start));
     p.drive(no_calls)
 }
@@ -598,4 +610,30 @@ fn replay_reproduces_digests() {
         .output()
         .unwrap();
     assert_eq!(again.status.code(), Some(1));
+}
+
+/// Every decoder and the encoder open from what the capability report kept (`warm.backends`,
+/// `start.job.extra.avoid`), never the whole machine (`warm.probe`): a worker with a
+/// VideoToolbox-named AV1 decoder first that fails every packet (`FIN_TEST_FAKE_DECODER`, as
+/// `tests/media_avoid.rs`) renders and verifies with dav1d when told to avoid it; the control,
+/// not told, fails on the fake.
+#[test]
+fn render_opens_from_the_reports_backends() {
+    if !gpu_or_skip("render_opens_from_the_reports_backends") {
+        return;
+    }
+    let fx = fixture();
+    let params = fx.params(s(0), s(1), RenderPurpose::Export);
+    let fake = [("FIN_TEST_FAKE_DECODER", "videotoolbox:av1".to_string())];
+    let avoid = json!({ "avoid": { "decoders": [{ "backend": "videotoolbox", "codec": "av1" }] } });
+    let job = fx.job();
+    let run = render_with(&job, &params, Some(avoid), &fake);
+    let r = report(&run);
+    assert_eq!(r.frames, 30);
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    // The control: the fake decodes the sources (or the verification) and fails.
+    let job = fx.job();
+    let run = render_with(&job, &params, None, &fake);
+    assert!(matches!(run.end, support::End::Error(_)), "{:?}", run.end);
+    assert!(out_files(&job).is_empty(), "{:?}", out_files(&job));
 }
