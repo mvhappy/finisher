@@ -13,14 +13,14 @@ import type { ExportReport, FormatTemplate, RenderParams, RenderResult } from "@
 import { CommitCancel, Engine, exportCommitBound, exportFileMatches, probe, renderFactsDigest, templateFind, testHooks, validateJobParams } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
-import { toFinError } from "../src/errors.ts";
+import { finError, toFinError } from "../src/errors.ts";
 import { DEFAULT_HOOK_TIMEOUT_S, hookTimeoutOf, runHook } from "../src/jobs/hooks.ts";
 import { type KindSpec, makeKindRegistry } from "../src/jobs/kinds.ts";
 import { registerMediaFamily, registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
 import { COMMIT_BASE_S, COMMIT_FLOOR_BYTES_PER_S, MEDIA_RENDER, mediaRenderKind, RENDER_STALL_S, RENDER_TIMEOUT_S, renderDedupe, renderHookTimeoutS, type RenderKindDeps } from "../src/jobs/kinds/media.render.ts";
 import type { RunnerEnv } from "../src/jobs/runner.ts";
 import { BATCH_MEMORY, BATCH_MEMORY_LARGE } from "../src/media/memory.ts";
-import { EXPORTS_RECORD, MAX_EXPORT_RECORDS, readExportRecord, recordExport, sweepExportTemporaries } from "../src/media/destination.ts";
+import { EXPORTS_RECORD, exportRecordSettler, MAX_EXPORT_RECORDS, readExportRecord, recordExport, settleExports, sweepExportTemporaries } from "../src/media/destination.ts";
 import { exportPreflightOf } from "../src/media/preflight.ts";
 import { RenderHooks } from "../src/media/render-hooks.ts";
 import type { ProjectRegistryShape } from "../src/projects.ts";
@@ -759,6 +759,21 @@ describe("the commit (onSucceeded)", () => {
     expect(c.observed.calls).toEqual([]);
   });
 
+  test("post_render_once_after_many_newer_exports (Task 13 delayed review)", { timeout: 600_000 }, async () => {
+    const f = await realExport();
+    if (f === undefined) return;
+    const c = commitRig(f);
+    const s = stage(f.serverData, f.file);
+    expect((await commit(c.k, ctxOf(s, c.params, f.report, f.sizeCap))).ok).toBe(true);
+    // Newer exports, settled, past the cap: the first job's marker is kept while it may rerun.
+    for (let i = 0; i < MAX_EXPORT_RECORDS + 1; i++) {
+      await recordExport(f.serverData, { job: `newer-${i}`, path: join(f.p.dir, `n${i}.mp4`), host: hostname(), pid: process.pid });
+      await settleExports(f.serverData, (job) => job === `newer-${i}`);
+    }
+    expect((await commit(c.k, ctxOf(s, c.params, f.report, f.sizeCap, true))).ok).toBe(true);
+    expect(c.observed.calls).toHaveLength(1);
+  });
+
   test("post_render_once_across_restart", { timeout: 600_000 }, async () => {
     const f = await realExport();
     if (f === undefined) return;
@@ -871,13 +886,55 @@ describe("review fixes", () => {
 });
 
 describe("the export record", () => {
-  test("record_prunes_the_oldest", async () => {
+  test("record_prunes_only_settled_entries, the oldest first", async () => {
     const sd = realpathSync(mkdtempSync(join(work, "rec-")));
     for (let i = 0; i < MAX_EXPORT_RECORDS + 5; i++) await recordExport(sd, { job: `j${i}`, path: join(sd, `${i}.mp4`), host: "h", pid: 1 });
+    // Nothing settled yet (each job may still commit or rerun its hook): nothing dropped.
+    expect(await readExportRecord(sd)).toHaveLength(MAX_EXPORT_RECORDS + 5);
+    // Settled ones go, the oldest first, down to the cap; an unsettled old one stays.
+    await settleExports(sd, (job) => job !== "j0");
+    await recordExport(sd, { job: "new", path: join(sd, "new.mp4"), host: "h", pid: 1 });
     const entries = await readExportRecord(sd);
     expect(entries).toHaveLength(MAX_EXPORT_RECORDS);
-    expect(entries[0]?.job).toBe("j5");
+    expect(entries.map((e) => e.job).slice(0, 2)).toEqual(["j0", "j7"]);
+    expect(entries.at(-1)).toEqual({ job: "new", path: join(sd, "new.mp4"), host: "h", pid: 1 });
+    expect(entries.find((e) => e.job === "j0")).not.toHaveProperty("settled");
     expect(existsSync(join(sd, ...EXPORTS_RECORD))).toBe(true);
+  });
+
+  test("an unfinished copy's record outlives newer jobs: its temporary is swept after a restart", async () => {
+    const sd = realpathSync(mkdtempSync(join(work, "rec-")));
+    const dir = realpathSync(mkdtempSync(join(work, "dest-")));
+    const deadPid = 2 ** 22 + 7;
+    await recordExport(sd, { job: "copying", path: join(dir, "reel.mp4"), host: hostname(), pid: deadPid });
+    writeFileSync(join(dir, `.reel.mp4.fin-shm-${deadPid}-1.tmp`), "half");
+    for (let i = 0; i < MAX_EXPORT_RECORDS + 1; i++) {
+      await recordExport(sd, { job: `n${i}`, path: join(sd, `${i}.mp4`), host: "h", pid: 1 });
+      await settleExports(sd, (job) => job === `n${i}`);
+    }
+    expect((await readExportRecord(sd)).some((e) => e.job === "copying")).toBe(true);
+    expect(await sweepExportTemporaries(sd, () => false)).toEqual([join(dir, `.reel.mp4.fin-shm-${deadPid}-1.tmp`)]);
+  });
+
+  test("export_record_settler: a finished render's entry settles on onDone, and at start for jobs already finished or gone", async () => {
+    const sd = realpathSync(mkdtempSync(join(work, "rec-")));
+    for (const job of ["done", "running", "gone", "fresh"]) await recordExport(sd, { job, path: join(sd, `${job}.mp4`), host: "h", pid: 1 });
+    let listener: ((job: JobView) => void) | undefined;
+    const states: Record<string, JobView["state"]> = { done: "succeeded", running: "running", fresh: "running" };
+    const engine = {
+      onDone: (l: (job: JobView) => void) => {
+        listener = l;
+        return () => undefined;
+      },
+      get: (id: string) => (states[id] === undefined ? Effect.fail(finError("JOB_NOT_FOUND", `no job ${id}`, { job: id })) : Effect.succeed({ id, state: states[id] } as JobView)),
+    };
+    await exportRecordSettler(sd, engine);
+    const settled = async () => (await readExportRecord(sd)).filter((e) => e.settled === true).map((e) => e.job);
+    expect(await settled()).toEqual(["done", "gone"]);
+    listener!({ id: "fresh", kind: MEDIA_RENDER, state: "succeeded" } as JobView);
+    listener!({ id: "running", kind: "media.look", state: "succeeded" } as JobView);
+    for (let t0 = Date.now(); !(await settled()).includes("fresh") && Date.now() - t0 < 5_000; ) await new Promise((r) => setTimeout(r, 20));
+    expect(await settled()).toEqual(["done", "gone", "fresh"]);
   });
 
   test("a truncated output is refused before anything is recorded", { timeout: 600_000 }, async () => {
