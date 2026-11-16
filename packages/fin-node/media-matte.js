@@ -6,7 +6,7 @@ export function probeAsMatte(probe, path) {
   return sync(() => native.probeAsMatte(probe, path));
 }
 
-/** Moves a finished file into place without ever replacing one; see `media-matte.d.ts`. */
-export function placeFileOnce(from, to) {
-  return call(native.placeFileOnce(from, to));
+/** Moves a finished file into a folder under its content's name, never replacing one; see `media-matte.d.ts`. */
+export async function placeContentOnce(from, dir, prefix, ext) {
+  return JSON.parse(await call(native.placeContentOnce(from, dir, prefix, ext)));
 }

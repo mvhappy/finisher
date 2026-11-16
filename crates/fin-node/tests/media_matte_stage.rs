@@ -91,6 +91,36 @@ fn a_linked_staging_is_refused() {
     let e = stage_inputs(&table(), &params(), &mattes.join("j3"), &input).unwrap_err();
     assert_eq!(e.code, fin_shm::SHM_REFUSED, "{e:?}");
     assert_eq!(e.details["reason"], "link", "{e:?}");
+    // Named as staged, with its producer, as the chunk checks' own refusals (review S6).
+    assert_eq!(
+        (&e.details["file"], &e.details["producer"]),
+        (
+            &serde_json::json!("staged/alpha-000000.bin"),
+            &serde_json::json!("j3")
+        ),
+        "{e:?}"
+    );
+}
+
+/// The checked open's refusals name the staged chunk too, keeping their reason (review S6).
+#[test]
+fn a_missing_staged_chunk_is_named_as_staged() {
+    let tmp = tempfile::tempdir().unwrap();
+    layout(tmp.path(), 0);
+    let staged = tmp.path().join("media").join("mattes").join("j1");
+    fs::remove_file(staged.join(chunk_file(0))).unwrap();
+    let input = tmp.path().join("jobs").join("j2").join("in");
+    let e = stage_inputs(&table(), &params(), &staged, &input).unwrap_err();
+    assert_eq!(e.code, fin_shm::SHM_REFUSED, "{e:?}");
+    assert_eq!(e.details["reason"], "missing", "{e:?}");
+    assert_eq!(
+        (&e.details["file"], &e.details["producer"]),
+        (
+            &serde_json::json!("staged/alpha-000000.bin"),
+            &serde_json::json!("j1")
+        ),
+        "{e:?}"
+    );
 }
 
 /// A short staged chunk names itself as staged, with its producer (it is not in `in/` yet).
