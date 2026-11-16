@@ -75,7 +75,8 @@ int fin_tvg_set_slots(FinTvgAnim* a, const char* json);
 int fin_tvg_clear_slots(FinTvgAnim* a);
 
 /* Draws frame `frame` (0-based, < info.frames) scaled to w x h on a transparent canvas in
- * `order`, and writes w * h premultiplied RGBA8 pixels to out (out_len must be w * h * 4). */
+ * `order`, and writes w * h premultiplied RGBA8 pixels to out (out_len must be w * h * 4).
+ * Slots set or cleared since the last render are drawn, on the same frame too. */
 int fin_tvg_render(FinTvgAnim* a, uint32_t frame, uint32_t w, uint32_t h, uint32_t order,
                    uint8_t* out, size_t out_len);
 

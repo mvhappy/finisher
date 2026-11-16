@@ -506,3 +506,29 @@ fn json_check_differs_from_serde_json_where_documented() {
     let mut a = load(&l, &t).expect("a template nesting 256 deep loads");
     assert_eq!(px(&a.render(0, 30, 10), 30, 2, 5), RED);
 }
+
+/// A slot applied after a render is drawn on the very next render of the same frame: thorvg
+/// skips a frame it is already on, which would keep a layer transform built before the slot.
+#[test]
+fn slot_change_redraws_the_same_frame() {
+    let l = lock();
+    let layer = square(150, "[1,0,0,1]", 100, "").replacen(
+        "\"p\":{\"a\":0,\"k\":[150,50,0]}",
+        "\"p\":{\"a\":0,\"k\":[150,50,0],\"sid\":\"pos\"}",
+        1,
+    );
+    assert!(layer.contains("\"sid\":\"pos\""), "{layer}");
+    let mut a = load(&l, &comp(&[layer])).unwrap();
+    let (w, h) = (30, 10);
+    assert_eq!(px(&a.render(0, w, h), w, 15, 5), RED);
+    assert_eq!(
+        a.set_slots(r#"{"pos":{"p":{"a":0,"k":[50,50,0]}}}"#),
+        sys::OK
+    );
+    let moved = a.render(0, w, h);
+    assert_eq!(px(&moved, w, 5, 5), RED, "the slot's position is drawn");
+    assert_eq!(px(&moved, w, 15, 5), CLEAR);
+    // And back: clearing is drawn on the same frame too.
+    assert_eq!(a.clear_slots(), sys::OK);
+    assert_eq!(px(&a.render(0, w, h), w, 15, 5), RED);
+}

@@ -23,6 +23,8 @@ struct FinTvgAnim {
     uint32_t w, h, order;
     /* The applied slot, 0 for none. */
     uint32_t slot;
+    /* Slots changed since the last render: the next one must rebuild its frame. */
+    int stale;
     /* The composition's size (Lottie w, h), read at load: the picture's size is the last render's. */
     float comp_w, comp_h;
 };
@@ -314,6 +316,7 @@ int fin_tvg_set_slots(FinTvgAnim* a, const char* json) {
         return r;
     }
     a->slot = id;
+    a->stale = 1;
     return TVG_RESULT_SUCCESS;
 }
 
@@ -323,6 +326,7 @@ int fin_tvg_clear_slots(FinTvgAnim* a) {
     if (r != TVG_RESULT_SUCCESS) return r;
     if (a->slot) tvg_lottie_animation_del_slot(a->anim, a->slot);
     a->slot = 0;
+    a->stale = 1;
     return TVG_RESULT_SUCCESS;
 }
 
@@ -361,6 +365,14 @@ int fin_tvg_render(FinTvgAnim* a, uint32_t frame, uint32_t w, uint32_t h, uint32
     if (r != TVG_RESULT_SUCCESS) return r;
     r = tvg_picture_set_size(a->picture, (float)w, (float)h);
     if (r != TVG_RESULT_SUCCESS) return r;
+    if (a->stale) {
+        /* thorvg skips a frame it is already on, so a slot applied since (a layer's position)
+         * would not be built: step off the frame first, half a frame either way (total >= 1,
+         * so one of the two is inside [0, total)). */
+        const float off = (float)frame + 0.5f < total ? (float)frame + 0.5f : (float)frame - 0.5f;
+        tvg_animation_set_frame(a->anim, off);
+        a->stale = 0;
+    }
     r = tvg_animation_set_frame(a->anim, (float)frame);
     if (r == TVG_RESULT_INSUFFICIENT_CONDITION) {
         /* thorvg answers this when the frame is already the current one. */
