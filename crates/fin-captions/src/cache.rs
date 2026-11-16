@@ -29,12 +29,37 @@ pub struct RasterCache {
     entries: HashMap<Vec<u8>, Entry>,
 }
 
-/// The canonical bytes of a raster's input.
-fn key(plan: &CaptionPlan, shaped: &ShapedText, scale: f64) -> Vec<u8> {
-    // Every plan field (`f64`s in shortest round-trip form), then the glyphs bit for bit.
-    let mut k = serde_json::to_vec(plan).unwrap_or_default();
+fn bits(k: &mut Vec<u8>, values: impl IntoIterator<Item = f64>) {
+    for v in values {
+        k.extend_from_slice(&v.to_bits().to_le_bytes());
+    }
+}
+
+/// The canonical bytes of a raster's input: every plan field (JSON), then every `f64` of the
+/// paint and the words bit for bit (JSON writes NaN and the infinities alike as `null`, and the
+/// raster does not have to treat them alike), then the glyphs bit for bit.
+fn key(plan: &CaptionPlan, shaped: &ShapedText, scale: f64) -> Result<Vec<u8>, CoreError> {
+    let mut k = serde_json::to_vec(plan).map_err(|e| {
+        CoreError::new(
+            "INTERNAL",
+            format!("a caption plan does not serialise: {e}"),
+        )
+    })?;
     k.push(0);
-    k.extend_from_slice(&scale.to_bits().to_le_bytes());
+    let p = &plan.paint;
+    bits(&mut k, p.color.into_iter().chain(p.origin));
+    if let Some(s) = &p.stroke {
+        bits(&mut k, s.color.into_iter().chain([s.width]));
+    }
+    if let Some(b) = &p.background {
+        bits(&mut k, b.color.into_iter().chain([b.padding, b.radius]));
+    }
+    bits(&mut k, p.highlight.into_iter().flatten());
+    for w in &plan.words {
+        bits(&mut k, [w.scale, w.opacity].into_iter().chain(w.offset));
+        bits(&mut k, w.color.into_iter().flatten());
+    }
+    bits(&mut k, [scale]);
     for w in &shaped.words {
         for v in [w.word_box.line as i32, w.word_box.x, w.word_box.width] {
             k.extend_from_slice(&v.to_le_bytes());
@@ -51,7 +76,7 @@ fn key(plan: &CaptionPlan, shaped: &ShapedText, scale: f64) -> Vec<u8> {
             }
         }
     }
-    k
+    Ok(k)
 }
 
 impl RasterCache {
@@ -74,7 +99,7 @@ impl RasterCache {
         fonts: &dyn FontBytes,
         scale: f64,
     ) -> Result<Arc<CaptionRaster>, CoreError> {
-        let k = key(plan, shaped, scale);
+        let k = key(plan, shaped, scale)?;
         self.tick += 1;
         if let Some(e) = self.entries.get_mut(&k) {
             e.used = self.tick;

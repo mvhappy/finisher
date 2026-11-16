@@ -173,6 +173,8 @@ fn cases() -> Vec<(&'static str, Case)> {
         ("scale-two", generated(true, true, true, 2.0)),
         ("real-two-lines-1080", real_two_lines()),
         ("real-bold-variable", bold_variable()),
+        ("pill-box", pill()),
+        ("one-glyph-one-line", one_glyph()),
     ]
 }
 
@@ -454,6 +456,21 @@ fn scale_two_t0() {
     assert_t0("scale-two", &r);
 }
 
+/// The test-font block with a box radius past half the line's height: a pill.
+fn pill() -> Case {
+    let mut c = generated(false, true, false, 1.0);
+    c.paint.background.as_mut().unwrap().radius = 500.0;
+    c
+}
+
+/// One glyph on one line, stroked and boxed: each layer is one mask (the direct path).
+fn one_glyph() -> Case {
+    Case {
+        words: &["W"],
+        ..generated(true, true, false, 1.0)
+    }
+}
+
 /// One wide word of Inter Variable at `wght` 700, fill only.
 fn bold_variable() -> Case {
     let mut p = paint(false, false, false);
@@ -548,6 +565,57 @@ fn glyph_boxes_match_plan() {
         (e.code.as_str(), &e.details["limit"]),
         ("MEDIA_LIMIT", &"captionRaster".into())
     );
+    // Spec §17: `MEDIA_LIMIT {limit, value}`, the value in pixels.
+    let value = e.details["value"].as_f64().expect("a value");
+    assert!(value > fin_captions::MAX_RASTER_PIXELS as f64, "{e:?}");
+    // An origin whose output position f32 cannot hold to a fraction of a pixel.
+    let mut far = plan.clone();
+    far.paint.origin = [1.0e9, 0.0];
+    let e = raster(&far, &shaped, &fonts, 1.0).unwrap_err();
+    assert_eq!(e.code, "INVALID_RANGE", "{e:?}");
+}
+
+/// A radius past half a line box's height rounds each end into a half disc (radius = h/2 on
+/// both axes), not an ellipse.
+#[test]
+fn pill_box_radius_clamped_t0() {
+    let (r, plan, _) = draw(&pill()).unwrap();
+    let line = &layout(&plan).lines[0];
+    let [ox, oy] = plan.paint.origin;
+    let (left, top) = (
+        ox + f64::from(line.x) / 64.0 - 10.0,
+        oy + f64::from(line.top) / 64.0 - 10.0,
+    );
+    let h = f64::from(line.height) / 64.0 + 20.0;
+    // Just right of where the half disc meets the top edge, the box is full; an ellipse
+    // (rx = half the width) would still be curving away there.
+    assert_eq!(
+        at(&r, 1.0, left + h / 2.0 + 2.0, top + 0.5),
+        premul(BOX),
+        "top edge"
+    );
+    assert_eq!(
+        at(&r, 1.0, left + 1.5, top + 1.5),
+        [0; 4],
+        "the end is round"
+    );
+    assert_eq!(
+        at(&r, 1.0, left + 1.5, top + h / 2.0),
+        premul(BOX),
+        "the end's middle"
+    );
+    assert_t0("pill-box", &r);
+}
+
+/// One glyph on one line: the box, the stroke and the fill each composite one mask directly.
+#[test]
+fn one_glyph_one_line_t0() {
+    let (r, plan, shaped) = draw(&one_glyph()).unwrap();
+    assert_eq!(layout(&plan).lines.len(), 1);
+    assert_eq!(shaped.words[0].glyphs.len(), 1);
+    let (x, y) = glyph_centre(&plan, &shaped, 0, 0, 800.0);
+    assert_eq!(at(&r, 1.0, x, y), premul(FILL), "inside W");
+    assert_t0("one-glyph-one-line", &r);
 }
 
 #[test]
@@ -619,6 +687,14 @@ fn cache_keeps_rasters_by_input() {
     let e = cache.get(&plan, &heavier, &fonts, 1.0).unwrap();
     assert!(!Arc::ptr_eq(&a, &e), "another weight");
     assert_eq!(cache.len(), 4);
+    // Non-finite values are keyed by their bits: NaN and infinity are two inputs.
+    let mut nan = plan.clone();
+    nan.paint.color[0] = f64::NAN;
+    let mut inf = plan.clone();
+    inf.paint.color[0] = f64::INFINITY;
+    cache.get(&nan, &shaped, &fonts, 1.0).unwrap();
+    cache.get(&inf, &shaped, &fonts, 1.0).unwrap();
+    assert_eq!(cache.len(), 6);
 }
 
 /// `shape`'s `Unavailable` (the font files are not all here) is an unmeasured caption.

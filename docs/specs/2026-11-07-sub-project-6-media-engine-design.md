@@ -796,7 +796,7 @@ All errors use the one shape `{code, message, details, fix?}` (arch §19). Job-l
 | `UNSUPPORTED_CONTAINER` | (exists) a container `fin-container` cannot read | `format`; fix: the codec plugin |
 | `UNSUPPORTED_TRANSFORM` | a track matrix other than a multiple of 90° | |
 | `MEDIA_CORRUPT` | a structurally broken file or sample | `asset`, `at` (byte offset or frame) |
-| `MEDIA_LIMIT` | a file exceeds a container limit (boxes, samples, box bytes) | `limit`, `value` |
+| `MEDIA_LIMIT` | a file exceeds a container limit (boxes, samples, box bytes), or a raster a size limit (`limit: captionRaster`: a caption bitmap, glyph or box past 16,384 px a side or 8 Mi px, or its masks past 32 Mi px; 6D) | `limit`, `value` |
 | `CODEC_UNAVAILABLE` | no decoder or encoder for codec/profile/bit depth on this machine | `codec`, `profile`, `os`, `direction`; fix: the capability report's advice |
 | `DECODE_FAILED`, `ENCODE_FAILED` | the backend reported an error | `backend`, `frame` |
 | `ENCODER_HUNG` | a hardware encoder produced no output within its deadline (arch §27.3) | `backend`, `adapter`; the job falls back to the next backend |

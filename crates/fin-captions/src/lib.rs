@@ -26,6 +26,7 @@
 
 mod boxes;
 mod cache;
+mod limits;
 mod paint;
 mod raster;
 mod stroke;
@@ -41,8 +42,13 @@ pub use fin_text::{FontBytes, Shaped, ShapedText};
 pub const MAX_SCALE: f64 = 16.0;
 /// The largest side of a raster, and of any one glyph or box drawn into it, in output px.
 pub const MAX_RASTER_SIDE: u32 = 16_384;
-/// The largest raster, in pixels (64 Mpx: 256 MiB of RGBA8).
-pub const MAX_RASTER_PIXELS: u64 = 64 * 1024 * 1024;
+/// The largest raster, and any one mask in it, in pixels: 8 Mi px (7680 × 1092; a two-line
+/// block on an 8K frame needs about 3 Mpx). Checked before anything is drawn; an accepted
+/// raster peaks at `24 B × MAX_RASTER_PIXELS + MAX_MASK_PIXELS` = 224 MiB (`limits`).
+pub const MAX_RASTER_PIXELS: u64 = 8 * 1024 * 1024;
+/// The largest sum of the pixels of every mask a raster draws (overlapping glyphs count each
+/// time): 32 Mi px, 1 B each.
+pub const MAX_MASK_PIXELS: u64 = 4 * MAX_RASTER_PIXELS;
 
 /// A raster's size in output px.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -77,9 +83,10 @@ impl CaptionRaster {
 /// files `fonts` lacks (`reason: fontMissing`, `keys` their SHA-256s): it is not drawn;
 /// `PLAN_MISMATCH {reason: glyphs, word? | font?}` when the shaped word boxes are not the
 /// plan's ([`check_plan`]) or a font file does not read as its face (the caller adds `at`);
-/// `INVALID_RANGE` for a scale outside `(0, MAX_SCALE]` or a non-finite origin; `MEDIA_LIMIT
-/// {limit: captionRaster}` for a raster, glyph or box past [`MAX_RASTER_SIDE`] or
-/// [`MAX_RASTER_PIXELS`].
+/// `INVALID_RANGE` for a scale outside `(0, MAX_SCALE]`, a non-finite origin, or a block
+/// placed past ±2¹⁹ output px; `MEDIA_LIMIT {limit: captionRaster, value}` (`value` the
+/// pixels asked for) for a raster, glyph or box past [`MAX_RASTER_SIDE`] or
+/// [`MAX_RASTER_PIXELS`], or masks past [`MAX_MASK_PIXELS`], refused before anything is drawn.
 pub fn raster(
     plan: &CaptionPlan,
     shaped: &ShapedText,
