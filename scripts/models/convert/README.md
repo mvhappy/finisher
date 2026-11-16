@@ -11,11 +11,14 @@ SHA-256 pinned in `resources/plugins/bundled/speech/models.lock.json`.
 | `parakeet-tdt-0.6b-v2` | `nvidia/parakeet-tdt-0.6b-v2` @ `ae9ad070…` (`.nemo`) | converted (NeMo export) | CC-BY-4.0 | `encoder.onnx`, `encoder.onnx.data`, `decoder_joint.onnx`, `tokenizer.vocab`, `model_config.yaml` |
 | `wav2vec2-base-960h` | `facebook/wav2vec2-base-960h` @ `22aad52d…` (safetensors) | converted (`torch.onnx`) | Apache-2.0 | `model.onnx`, `vocab.json`, `config.json`, `preprocessor_config.json` |
 | `whisper-large-v3-turbo` | `openai/whisper-large-v3-turbo` @ `41f01f3f…` (fp16 safetensors) | converted (`torch.onnx`, own KV-cache decoder) | MIT | `encoder.onnx`, `encoder.onnx.data`, `decoder.onnx` and the tokenizer files unchanged (`vocab.json`, `added_tokens.json`, `merges.txt`, `special_tokens_map.json`, `tokenizer_config.json`, `generation_config.json`, `config.json`, `preprocessor_config.json`) |
-| `silero-vad` | `snakers4/silero-vad` @ `5cd79456…` (tag v6.2.3), `src/silero_vad/data/silero_vad.onnx` | upstream ONNX, unchanged | MIT | `silero_vad.onnx` |
+| `silero-vad` | `snakers4/silero-vad` @ `5cd79456…` (tag v6.2.3), `src/silero_vad/data/silero_vad.onnx` | upstream ONNX, unchanged (I/O recorded, one window run) | MIT | `silero_vad.onnx` |
 
 Every upstream file is fetched from its commit-pinned URL and refused unless its size and
 SHA-256 equal the values pinned in `convert.py` (`MODELS`), read from the Hugging Face tree API
 and the GitHub contents API on 2026-11-16 (LFS ids for the weights, git blob ids for the rest).
+A download lands in `<file>.part` (resumed with a `Range` request) and is renamed to its name
+only after its size and SHA-256 match, so a name in the upstream cache is always a verified file;
+a `.part` that fails the check is deleted.
 
 ## Graphs
 
@@ -24,8 +27,17 @@ TorchScript exporter (`dynamo=False`), constant folding on, seed 0, one PyTorch 
 whose initializers exceed 2 GiB keeps them in **one** external-data file `<graph>.data` beside
 it, referenced by that relative name inside the graph (ONNX Runtime resolves it from the
 graph's directory). Each export is run once in ONNX Runtime (CPU, 4 intra-op threads,
-sequential) against the PyTorch module on a seeded input, and the largest absolute difference
-is recorded in `conversion.json` (`selfCheck`).
+sequential) against the PyTorch module on a seeded input. `conversion.json`'s `selfCheck` records,
+per output, the largest absolute difference (`maxAbsDiff`), the reference's largest magnitude
+(`maxAbsRef`) and the `limit`; **the run fails** above it: 1e-3 for logits, encoder outputs and
+LSTM states, 1e-2 for whisper's cross-attention keys and values (32 encoder layers deep). Shapes
+are asserted too (Parakeet's joint width is the vocabulary + blank + one per duration).
+Silero's upstream graph is opened in ONNX Runtime and run on one 576-sample window (64 of
+context + 512), failing the run on an error or an out-of-range probability. `graphs` is ONNX
+Runtime's own `[name, type, shape]` of every input and output of every session, not prose;
+`meta` carries what the graphs cannot say (feature layout, joint layout, decoding notes).
+Parakeet's `durations`, `maxSymbolsPerStep`, `encoderFrameMs` (window stride × subsampling)
+and `melBins` are read from the `.nemo`'s own config.
 
 - **Parakeet-TDT** (NeMo's own export, `ASRModel.export`): `encoder.onnx`
   `audio_signal f32 [B, 128, T]` (log-mel, **128 bins**, NeMo `per_feature` normalisation; see
@@ -45,11 +57,13 @@ is recorded in `conversion.json` (`selfCheck`).
   1, P, 1280]` (the cache; P = 0 to start), `cross_k`, `cross_v` → `logits f32 [1, n, 51866]`,
   `new_self_k`, `new_self_v [4, 1, P + n, 1280]`. Greedy decoding with a forced language
   feeds `<|startoftranscript|> <|lang|> <|transcribe|> <|notimestamps|>` (50258, …, 50360,
-  50364) once, then one token at a time. The decoder is our own module over transformers'
+  50364) once, then one token at a time, applying `generation_config.json`'s `suppress_tokens`
+  at every step and its `begin_suppress_tokens` at the first generated step (the graph returns
+  raw logits). The decoder is our own module over transformers'
   weights (`convert.py`, `Decoder`); the check compares it with transformers' own forward.
 
-`conversion.json` (beside the set, not part of it) records every upstream file with URL,
-SHA-256 and size, the script's path, commit and SHA-256 and the lock's SHA-256, every tool
+`conversion.json` (`schema: 2`; beside the set, not part of it) records every upstream file with URL,
+SHA-256 and size, the script's path, commit, `dirty` (`null` when git could not say) and SHA-256 and the lock's SHA-256, every tool
 version, the export settings, each graph's inputs and outputs, the self-check, and every
 output's name, SHA-256 and size with the **set digest** (plan 8C Decision 10: SHA-256 of the
 canonical JSON `[{"bytes":…,"name":…,"sha256":…}]` sorted by name; a one-file model's id is
@@ -69,10 +83,16 @@ VIRTUAL_ENV=~/models-cache/venv-8c uv --no-config pip sync --require-hashes --to
   --upstream ~/models-cache/upstream --out ~/models-cache/out [--store <model store>]
 ```
 
-`--store DIR` installs each set as `DIR/<sha256>/` with every file at its name, `model.json`
-(`{id, sha256, bytes, files, licence, attribution, provenance, source, plugin, fetchedAt}`)
-and a copy of `conversion.json`, the layout of `<server-data>/plugins/models/` (Decision 10).
-Point `FIN_MODELS_DIR` at such a store for the ONNX tests.
+`--store DIR` installs each set as `DIR/<sha256>/` holding only the set's files at their names and
+`model.json` (`{id, sha256, bytes, files, licence, attribution, provenance, source, plugin,
+fetchedAt}`), files 0444 in a 0555 directory: the layout of `<server-data>/plugins/models/`
+(Decision 10). The full `conversion.json` goes beside the store, `DIR/.provenance/<sha256>.json`.
+Installing again replaces a set over its read-only modes. Point `FIN_MODELS_DIR` at such a store
+for the ONNX tests.
+
+The script's own plumbing (verified downloads, HTTP 416, self-check limits, the read-only store,
+the stand-ins) has offline tests: `~/models-cache/venv-8c/bin/python -I
+scripts/models/convert/convert_test.py`.
 
 ## The lock
 
@@ -91,8 +111,12 @@ uv --no-config pip compile requirements.in --excludes excludes.txt --python-vers
 
 `--no-config` keeps a machine's own index settings out, so the lock resolves against public
 PyPI and download.pytorch.org. `node scripts/check-dep-age.mjs` (and `check-pypi-age.mjs` on
-its own) checks every pinned version against its PyPI upload time; a `+cpu` build is dated by
-its public release.
+its own) checks every pinned file against PyPI: each `--hash` must match one of the release's
+files (`digests.sha256`), the release is dated by the **latest** upload among the pinned files,
+and a yanked release or pinned file fails. A `+cpu` build is the one exception to the hash match
+(its wheels are on download.pytorch.org, not PyPI): it is dated by its public release's latest
+upload and fails if that release is yanked. A missing lock fails; option lines (`-e`,
+`--find-links`) are reported as not checked.
 
 **Excluded:** `soxr` (LGPL-2.1-or-later, with the libsoxr it bundles) and `soundfile` (BSD-3-Clause,
 but its wheels bundle libsndfile, LGPL-2.1-or-later). They decode and resample audio, which
@@ -112,14 +136,25 @@ Points to note:
   repository's own allow-list for shipped crates (`deny.toml`), so it is accepted here. Both
   are hard dependencies of the stack (requests, NeMo).
 - **text-unidecode** (Artistic-1.0 OR GPL-2.0-or-later): taken under **Artistic-1.0**.
-- **Bundled GCC runtime libraries:** the `numpy` and `scipy` wheels bundle libgfortran
-  (GPL-3.0-or-later WITH GCC-exception-3.1) and **libquadmath (LGPL-2.1-or-later)**;
-  `scikit-learn`, `sentencepiece` and `torch` bundle libgomp (GPL-3.0-or-later WITH
-  GCC-exception-3.1). These are dynamically linked runtime libraries, not the packages'
-  licences, and every NumPy-based stack carries them on Linux; nothing of them reaches an
-  output file. Recorded for the owner.
-- **cuda-bindings** is a hard Linux dependency of nemo-toolkit 3.0.0; it is Apache-2.0 at
-  13.5.0, brings no `nvidia-*` wheel and is unused on the CPU.
+- **Copyleft libraries bundled in wheels, one rule:** a package is refused when the copyleft
+  library *is* its function, and kept when the library is a compiler runtime it was built
+  against. So `soundfile` is excluded: it is a binding whose whole job is the libsndfile it
+  bundles (LGPL-2.1-or-later), and `soxr` likewise for libsoxr. The `numpy` and `scipy` wheels
+  are kept although they bundle libgfortran (GPL-3.0-or-later WITH GCC-exception-3.1) and
+  **libquadmath (LGPL-2.1-or-later)**, as are `scikit-learn`, `sentencepiece` and `torch`,
+  which bundle libgomp (GPL-3.0-or-later WITH GCC-exception-3.1): these are GCC's dynamically
+  linked runtime libraries, not what the packages do, every NumPy-based stack carries them on
+  Linux, and nothing of them reaches an output file. Recorded for the owner.
+- **torch** is BSD-3-Clause (its own `LICENSE`); the wheel's `License-Expression` (Apache-2.0
+  AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND BSL-1.0 AND MIT)
+  also covers the third-party components it bundles (its `third_party/` licence files).
+- **cuda-bindings** is a hard Linux dependency of nemo-toolkit 3.0.0. Read from the 13.5.0
+  wheel's own metadata on 2026-11-16: `License-Expression: Apache-2.0`, and its `LICENSE` is the
+  Apache License 2.0 text (the licence was checked for this version, as older releases had a
+  different one). It brings
+  no `nvidia-*` wheel and is unused on the CPU.
+- **optimum** is not used: the plan names it, but the exports need only `torch.onnx` and NeMo's
+  own export, so it is not in the lock.
 
 | Package | Version | Licence (SPDX) | Note |
 |---|---|---|---|
@@ -140,7 +175,7 @@ Points to note:
 | `click` | 8.5.1 | BSD-3-Clause |  |
 | `cloudpickle` | 3.1.2 | BSD-3-Clause |  |
 | `colorama` | 0.4.6 | BSD-3-Clause |  |
-| `cuda-bindings` | 13.5.0 | Apache-2.0 | required by nemo-toolkit on Linux; Apache-2.0 since 12.x/13.x, pulls no `nvidia-*` wheel; unused on CPU |
+| `cuda-bindings` | 13.5.0 | Apache-2.0 | required by nemo-toolkit on Linux; licence read from the 13.5.0 wheel's metadata and `LICENSE`; pulls no `nvidia-*` wheel; unused on CPU |
 | `cuda-pathfinder` | 1.8.6 | Apache-2.0 |  |
 | `cwevals` | 0.0.1b1 | Apache-2.0 |  |
 | `cytoolz` | 1.2.0 | BSD-3-Clause |  |
@@ -248,7 +283,7 @@ Points to note:
 | `tokenizers` | 0.23.3 | Apache-2.0 |  |
 | `toml` | 0.10.2 | MIT |  |
 | `toolz` | 1.2.0 | BSD-3-Clause |  |
-| `torch` | 2.13.0+cpu | Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND BSL-1.0 AND MIT | CPU-only wheel (`+cpu`, download.pytorch.org/whl/cpu); bundles libgomp as scikit-learn; no `nvidia-*` or `triton` package |
+| `torch` | 2.13.0+cpu | BSD-3-Clause | bundled components: Apache-2.0, Apache-2.0 WITH LLVM-exception, BSD-2-Clause, BSL-1.0, MIT (wheel `License-Expression`); CPU-only wheel (`+cpu`, download.pytorch.org/whl/cpu); bundles libgomp as scikit-learn; no `nvidia-*` or `triton` package |
 | `torchmetrics` | 1.9.0 | Apache-2.0 |  |
 | `tqdm` | 4.70.1 | MPL-2.0 AND MIT | MPL-2.0 for most files, MIT for the rest; as certifi |
 | `transformers` | 5.22.2 | Apache-2.0 |  |

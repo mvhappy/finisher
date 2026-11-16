@@ -1,25 +1,22 @@
 #!/usr/bin/env python3
 """Reproducible fp32 ONNX conversion of the models Finisher's `@finisher/speech` plugin runs.
+Tooling only: never shipped, never run by the product; README.md has the environment, licences
+and commands.  python convert.py MODEL... --upstream DIR --out DIR [--store DIR] [--min-free-gib N]
 
-Tooling only: never shipped, never run by the product. See README.md for the environment
-(requirements.lock), the licences of every package and the exact commands.
-
-    python convert.py MODEL... --upstream DIR --out DIR [--store DIR] [--min-free-gib N]
-
-MODEL is one of parakeet-tdt-0.6b-v2, wav2vec2-base-960h, whisper-large-v3-turbo (converted) or
-silero-vad (upstream ONNX, placed as it is). Each upstream file is fetched at its pinned commit
-into --upstream and checked against its pinned SHA-256 and size before use. Each model lands in
-<out>/<model>/ as a file set plus conversion.json (inputs, tool versions, settings, outputs, set
-digest). --store also copies the set into <store>/<set sha256>/ with model.json (plan 8C,
-Decision 10). Exports run one at a time; before each, MemAvailable must reach --min-free-gib.
+Each upstream file is fetched at its pinned commit into --upstream and verified (size, SHA-256).
+Each model lands in <out>/<model>/ as a file set plus conversion.json; every export is checked in
+ONNX Runtime against PyTorch and the run fails above the limits. --store installs each set as
+<store>/<set sha256>/ with model.json (plan 8C, Decision 10).
 """
 import argparse, gc, hashlib, importlib.machinery, json, os, platform, resource, shutil, subprocess, sys, time, types
-import urllib.request
+import urllib.error, urllib.request
 from datetime import datetime, timezone
 
 OPSET = 17  # fixed for every graph
 EXTERNAL_DATA_ABOVE = 2 * 1024**3  # protobuf's 2 GiB limit: larger weights go to <graph>.data
 SEED = 0
+LIMIT_ABS = 1e-3  # self-check: ONNX Runtime vs PyTorch, fp32 logits, encoder outputs and states
+LIMIT_CROSS = 1e-2  # self-check: whisper's cross-attention keys and values, 32 encoder layers deep
 SCRIPT = os.path.abspath(__file__)
 HF = "https://huggingface.co/{repo}/resolve/{commit}/{name}"
 GH = "https://raw.githubusercontent.com/{repo}/{commit}/{path}"
@@ -74,11 +71,7 @@ MODELS = {
     },
 }
 # Upstream files copied into a set unchanged (whisper's tokenizer, wav2vec2's CTC vocabulary).
-COPIED = {
-    "wav2vec2-base-960h": ["config.json", "preprocessor_config.json", "vocab.json"],
-    "whisper-large-v3-turbo": ["added_tokens.json", "config.json", "generation_config.json", "merges.txt",
-                               "preprocessor_config.json", "special_tokens_map.json", "tokenizer_config.json", "vocab.json"],
-}
+COPIED = {m: [n for n, _, _ in MODELS[m]["files"] if n != "model.safetensors"] for m in ("wav2vec2-base-960h", "whisper-large-v3-turbo")}
 EXCLUDED_MODULES = ("soundfile", "soxr")  # licence (README.md); unused by the export
 
 
@@ -109,25 +102,44 @@ def upstream_url(spec, name):
     return pattern.format(repo=spec["repo"], commit=spec["commit"], name=name, path=name)
 
 
+def verify(path, size, digest, what):
+    """None when `path` has the pinned size and SHA-256, else the mismatch as a message."""
+    got_size = os.path.getsize(path)
+    got = sha256_file(path) if got_size == size else None
+    return None if got == digest else f"{what}: got {got_size} bytes sha256 {got}, pinned {size} {digest}"
+
+
 def fetch(model, upstream):
-    """Every pinned upstream file of `model`, downloaded (resumable) and verified. -> {name: path}"""
+    """Every pinned upstream file of `model`, downloaded (resumable) into `<file>.part`, verified
+    there and only then renamed to its name, so a name in the cache is always a verified file.
+    -> {name: path}"""
     spec, out = MODELS[model], {}
     for name, size, digest in spec["files"]:
         path = os.path.join(upstream, spec["repo"], spec["commit"], name)
+        what = f"upstream {spec['repo']} {name}"
         if not os.path.exists(path):
             os.makedirs(os.path.dirname(path), exist_ok=True)
             part = path + ".part"
+            if os.path.exists(part) and os.path.getsize(part) > size:  # longer than the pinned file: not a prefix of it
+                os.remove(part)
             have = os.path.getsize(part) if os.path.exists(part) else 0
-            req = urllib.request.Request(upstream_url(spec, name), headers={"User-Agent": "finisher-model-convert"})
-            if have:
-                req.add_header("Range", f"bytes={have}-")
-            log(f"fetch {spec['repo']}@{spec['commit'][:8]} {name} ({size} bytes, from {have})")
-            with urllib.request.urlopen(req, timeout=60) as res, open(part, "ab" if have and res.status == 206 else "wb") as f:
-                shutil.copyfileobj(res, f, 1 << 22)
+            if have < size:
+                req = urllib.request.Request(upstream_url(spec, name), headers={"User-Agent": "finisher-model-convert"})
+                if have:
+                    req.add_header("Range", f"bytes={have}-")
+                log(f"fetch {spec['repo']}@{spec['commit'][:8]} {name} ({size} bytes, from {have})")
+                try:
+                    with urllib.request.urlopen(req, timeout=60) as res, open(part, "ab" if have and res.status == 206 else "wb") as f:
+                        shutil.copyfileobj(res, f, 1 << 22)
+                except urllib.error.HTTPError as e:
+                    if e.code != 416:  # 416: nothing left past `have`; the hash below decides
+                        raise
+            if err := verify(part, size, digest, what):
+                os.remove(part)  # a wrong prefix would otherwise be resumed forever
+                sys.exit(err)
             os.replace(part, path)
-        got_size, got = os.path.getsize(path), sha256_file(path)
-        if got_size != size or got != digest:
-            sys.exit(f"upstream {spec['repo']} {name}: got {got_size} bytes sha256 {got}, pinned {size} {digest}")
+        if err := verify(path, size, digest, what):
+            sys.exit(err)
         out[name] = path
     return out
 
@@ -144,8 +156,8 @@ def wait_for_memory(min_gib):
 
 
 def stand_in_excluded_modules():
-    """lhotse and NeMo import soundfile, and transformers soxr (with librosa present), at module load; the export never decodes audio, so an
-    inert module stands in for each excluded package and refuses any call."""
+    """lhotse and NeMo import soundfile, and transformers soxr (librosa present), at load; the
+    export never decodes audio, so an inert module stands in for each and refuses any call."""
     def refused(qual):
         def fail(*_a, **_k):
             raise RuntimeError(f"{qual}: excluded from the conversion environment for licence reasons")
@@ -181,14 +193,13 @@ def save_graph(proto_or_path, out_dir, name):
     for p in (target, data):
         if os.path.exists(p):
             os.remove(p)  # onnx appends to an existing data file
+    written = [name]
     if weights > EXTERNAL_DATA_ABOVE:
         convert_model_to_external_data(proto, all_tensors_to_one_file=True, location=name + ".data", size_threshold=1024)
-        onnx.save_model(proto, target)
-        onnx.checker.check_model(target)
-        return [name, name + ".data"]
+        written.append(name + ".data")
     onnx.save_model(proto, target)
     onnx.checker.check_model(target)
-    return [name]
+    return written
 
 
 def ort_session(path):
@@ -199,9 +210,28 @@ def ort_session(path):
     return ort.InferenceSession(path, opts, providers=["CPUExecutionProvider"])
 
 
-def max_diff(a, b):
+def compare(got, ref, limit=LIMIT_ABS):
+    """One self-check row: the largest absolute difference, the reference's largest magnitude and
+    the limit the run is held to (`enforce`)."""
     import numpy as np
-    return float(np.max(np.abs(np.asarray(a, dtype=np.float64) - np.asarray(b, dtype=np.float64))))
+    got, ref = np.asarray(got, dtype=np.float64), np.asarray(ref, dtype=np.float64)
+    return {"maxAbsDiff": float(np.max(np.abs(got - ref))), "maxAbsRef": float(np.max(np.abs(ref))), "limit": limit}
+
+
+def enforce(model, check):
+    """Fail the run when a self-check row exceeds its limit (NaN fails too)."""
+    bad = [f"{k} {v['maxAbsDiff']:.3g} > {v['limit']:g}" for k, v in check.items() if "limit" in v and not v["maxAbsDiff"] <= v["limit"]]
+    require(not bad, f"{model}: " + ", ".join(bad))
+
+
+def require(ok, msg):
+    if not ok:
+        sys.exit(f"self-check failed: {msg}")
+
+
+def session_io(session):
+    """ONNX Runtime's own view of a graph: [name, type, shape] of every input and output."""
+    return {k: [[x.name, x.type, x.shape] for x in xs] for k, xs in (("inputs", session.get_inputs()), ("outputs", session.get_outputs()))}
 
 
 # ---------------------------------------------------------------- Parakeet-TDT (NeMo)
@@ -221,52 +251,53 @@ def export_parakeet(src, out, work):
     model = nemo_asr.models.ASRModel.restore_from(nemo, map_location="cpu")
     model.eval()
     model.joint.log_softmax = False  # raw logits: [vocab 1024 + blank | 5 durations], split by the analyzer
+    cfg = model.cfg  # the .nemo's own model_config.yaml
+    durations = [int(d) for d in cfg.model_defaults.tdt_durations]
+    mel, hidden = int(cfg.preprocessor.features), int(cfg.model_defaults.pred_hidden)
+    frame_ms = round(float(cfg.preprocessor.window_stride) * int(cfg.encoder.subsampling_factor) * 1000)
+    meta = {"vocabSize": model.tokenizer.vocab_size, "blankId": model.tokenizer.vocab_size, "durations": durations,
+            "maxSymbolsPerStep": int(cfg.decoding.greedy.max_symbols), "encoderFrameMs": frame_ms, "melBins": mel,
+            "features": f"log-mel, {mel} bins, NeMo {cfg.preprocessor.normalize} normalisation (model_config.yaml preprocessor)",
+            "jointOutputs": "raw logits: [0, vocabSize] tokens then blank, then one per duration; previous token = blank at the start",
+            "tokenizer": "tokenizer.vocab (SentencePiece pieces in id order)"}
     model.export(os.path.join(work, "model.onnx"), onnx_opset_version=OPSET, check_trace=False, do_constant_folding=True)
     # Reference outputs for the runtime check, from the same modules in PyTorch.
-    feats = torch.randn(1, 128, 400, generator=torch.Generator().manual_seed(SEED))
+    feats = torch.randn(1, mel, 400, generator=torch.Generator().manual_seed(SEED))
     lengths = torch.tensor([400], dtype=torch.int64)
     with torch.inference_mode():
         enc, enc_len = model.encoder(audio_signal=feats, length=lengths)
         frame = enc[:, :, :1]
         target = torch.tensor([[17]], dtype=torch.int64)
-        h = torch.zeros(2, 1, 640)
+        h = torch.zeros(2, 1, hidden)
         dec, _, (h1, c1) = model.decoder(targets=target, target_length=torch.tensor([1]), states=(h, h.clone()))
         joint = model.joint.joint(frame.transpose(1, 2), dec.transpose(1, 2))  # the unfused joint the export traces
     ref = {"enc": enc.numpy(), "enc_len": enc_len.numpy(), "joint": joint.numpy(), "h1": h1.numpy(), "c1": c1.numpy()}
     feats_np, frame_np = feats.numpy(), frame.numpy()
-    vocab = model.tokenizer.vocab_size
+    width = meta["vocabSize"] + 1 + len(durations)
+    require(ref["joint"].shape[-1] == width, f"PyTorch joint width {ref['joint'].shape[-1]} != vocab + blank + durations {width}")
     del model, enc, dec, joint
     gc.collect()
     names = save_graph(os.path.join(work, "encoder-model.onnx"), out, "encoder.onnx")
     names += save_graph(os.path.join(work, "decoder_joint-model.onnx"), out, "decoder_joint.onnx")
     import numpy as np
-    def feed(session, values):  # integer inputs take the dtype the graph declares
+    def feed(session, values):  # integer inputs take the dtype the graph declares (recorded in graphs)
         types = {i.name: i.type for i in session.get_inputs()}
         return {k: v.astype(np.int32 if types[k] == "tensor(int32)" else np.int64) if v.dtype.kind == "i" else v for k, v in values.items()}
 
     s = ort_session(os.path.join(out, "encoder.onnx"))
     e, el = s.run(None, feed(s, {"audio_signal": feats_np, "length": np.array([400])}))
-    io = {"encoder.onnx": [(i.name, i.type, i.shape) for i in s.get_inputs() + s.get_outputs()]}
+    graphs = {"encoder.onnx": session_io(s)}
     del s
     s = ort_session(os.path.join(out, "decoder_joint.onnx"))
-    z = np.zeros((2, 1, 640), dtype=np.float32)
+    z = np.zeros((2, 1, hidden), dtype=np.float32)
     j, _, o1, o2 = s.run(None, feed(s, {"encoder_outputs": frame_np, "targets": np.array([[17]]), "target_length": np.array([1]),
                                         "input_states_1": z, "input_states_2": z}))
-    io["decoder_joint.onnx"] = [(i.name, i.type, i.shape) for i in s.get_inputs() + s.get_outputs()]
-    log(f"parakeet graph I/O: {io}")
-    assert e.shape == ref["enc"].shape and (el == ref["enc_len"]).all()
-    check = {"encoderMaxAbsDiff": max_diff(e, ref["enc"]), "jointMaxAbsDiff": max_diff(j, ref["joint"]),
-             "stateMaxAbsDiff": max(max_diff(o1, ref["h1"]), max_diff(o2, ref["c1"]))}
-    graphs = {
-        "encoder.onnx": {"inputs": {"audio_signal": "float32 [B, 128, T] log-mel (NeMo per_feature normalised)", "length": "int64 [B]"},
-                         "outputs": {"outputs": "float32 [B, 1024, ceil(T/8)]", "encoded_lengths": "int64 [B]"}},
-        "decoder_joint.onnx": {"inputs": {"encoder_outputs": "float32 [B, 1024, 1]", "targets": "int32 [B, 1] previous token (blank = 1024 at start)",
-                                          "target_length": "int32 [B]", "input_states_1": "float32 [2, B, 640]", "input_states_2": "float32 [2, B, 640]"},
-                               "outputs": {"outputs": "float32 [B, 1, 1, 1030] raw logits: [0, 1025) tokens + blank, [1025, 1030) durations",
-                                           "prednet_lengths": "int32 [B]", "output_states_1": "float32 [2, B, 640]", "output_states_2": "float32 [2, B, 640]"}},
-    }
-    meta = {"vocabSize": vocab, "blankId": vocab, "durations": [0, 1, 2, 3, 4], "maxSymbolsPerStep": 10,
-            "encoderFrameMs": 80, "melBins": 128, "tokenizer": "tokenizer.vocab (SentencePiece pieces in id order)"}
+    graphs["decoder_joint.onnx"] = session_io(s)
+    log(f"parakeet graph I/O: {graphs}")
+    require(e.shape == ref["enc"].shape and (el == ref["enc_len"]).all(), f"encoder shape {e.shape} or lengths {el} differ")
+    require(j.shape[-1] == width, f"ONNX joint width {j.shape[-1]} != {width}")
+    check = {"encoder": compare(e, ref["enc"]), "joint": compare(j, ref["joint"]),
+             "stateH": compare(o1, ref["h1"]), "stateC": compare(o2, ref["c1"])}
     return names + ["tokenizer.vocab", "model_config.yaml"], graphs, check, meta
 
 
@@ -301,11 +332,11 @@ def export_wav2vec2(src, out, work):
     names = save_graph(path, out, "model.onnx")
     s = ort_session(os.path.join(out, "model.onnx"))
     (got,) = s.run(None, {"input_values": x.numpy()})
-    assert got.shape == ref.shape == (1, 149, 32), got.shape
-    graphs = {"model.onnx": {"inputs": {"input_values": "float32 [1, S] 16 kHz mono, zero-mean unit-variance per input (preprocessor_config.json do_normalize)"},
-                             "outputs": {"logits": "float32 [1, F, 32] CTC logits over vocab.json, 50 frames/s (20 ms)"}}}
-    meta = {"frameRateHz": 50, "blankId": 0, "vocabulary": "vocab.json"}
-    return names + COPIED["wav2vec2-base-960h"], graphs, {"logitsMaxAbsDiff": max_diff(got, ref)}, meta
+    require(got.shape == ref.shape == (1, 149, 32), f"logits shape {got.shape}, PyTorch {ref.shape}")
+    graphs = {"model.onnx": session_io(s)}
+    meta = {"frameRateHz": 50, "blankId": 0, "vocabulary": "vocab.json (CTC logits over it)",
+            "input": "16 kHz mono, zero-mean unit-variance per input (preprocessor_config.json do_normalize)"}
+    return names + COPIED["wav2vec2-base-960h"], graphs, {"logits": compare(got, ref)}, meta
 
 
 # ---------------------------------------------------------------- whisper large-v3-turbo
@@ -377,8 +408,8 @@ def export_whisper(src, out, work):
         l1, k1, v1 = dec(prompt, empty, empty, ck, cv)
         l2, _, _ = dec(nxt, k1, v1, ck, cv)
         hf = model(input_features=feats, decoder_input_ids=torch.cat([prompt, nxt], 1)).logits
-    ref = {"ck": ck.numpy(), "l1": l1.numpy(), "l2": l2.numpy()}
-    wrapper_vs_hf = max_diff(torch.cat([l1, l2], 1).numpy(), hf.numpy())
+    ref = {"ck": ck.numpy(), "cv": cv.numpy(), "l1": l1.numpy(), "l2": l2.numpy()}
+    wrapper_vs_hf = compare(torch.cat([l1, l2], 1).numpy(), hf.numpy())  # our Decoder vs transformers' own forward
     with torch.inference_mode():
         torch.onnx.export(enc, (feats,), os.path.join(work, "encoder.onnx"), input_names=["input_features"],
                           output_names=["cross_k", "cross_v"], opset_version=OPSET, do_constant_folding=True, dynamo=False)
@@ -395,24 +426,38 @@ def export_whisper(src, out, work):
     import numpy as np
     s = ort_session(os.path.join(out, "encoder.onnx"))
     gk, gv = s.run(None, {"input_features": feats_np})
+    graphs = {"encoder.onnx": session_io(s)}
     del s
     s = ort_session(os.path.join(out, "decoder.onnx"))
     e = np.zeros((L, 1, 0, D), dtype=np.float32)
     g1, gk1, gv1 = s.run(None, {"tokens": prompt.numpy(), "self_k": e, "self_v": e, "cross_k": ck_np, "cross_v": cv_np})
-    g2, _, _ = s.run(None, {"tokens": nxt.numpy(), "self_k": gk1, "self_v": gv1, "cross_k": ck_np, "cross_v": cv_np})
-    check = {"wrapperVsTransformersMaxAbsDiff": wrapper_vs_hf, "crossKMaxAbsDiff": max_diff(gk, ref["ck"]),
-             "promptLogitsMaxAbsDiff": max_diff(g1, ref["l1"]), "cachedStepLogitsMaxAbsDiff": max_diff(g2, ref["l2"])}
-    graphs = {
-        "encoder.onnx": {"inputs": {"input_features": "float32 [1, 128, 3000] whisper log-mel (30 s, padded)"},
-                         "outputs": {"cross_k": f"float32 [{L}, 1, 1500, {D}]", "cross_v": f"float32 [{L}, 1, 1500, {D}]"}},
-        "decoder.onnx": {"inputs": {"tokens": "int64 [1, n] new tokens", "self_k": f"float32 [{L}, 1, P, {D}] cache (P = 0 at the start)",
-                                    "self_v": f"float32 [{L}, 1, P, {D}]", "cross_k": "from encoder.onnx", "cross_v": "from encoder.onnx"},
-                         "outputs": {"logits": f"float32 [1, n, {cfg.vocab_size}]", "new_self_k": f"float32 [{L}, 1, P + n, {D}]",
-                                     "new_self_v": f"float32 [{L}, 1, P + n, {D}]"}},
-    }
+    g2, gk2, _ = s.run(None, {"tokens": nxt.numpy(), "self_k": gk1, "self_v": gv1, "cross_k": ck_np, "cross_v": cv_np})
+    graphs["decoder.onnx"] = session_io(s)
+    require(gk.shape == (L, 1, 1500, D) and g1.shape == (1, 4, cfg.vocab_size) and gk2.shape == (L, 1, 5, D),
+            f"shapes cross_k {gk.shape}, prompt logits {g1.shape}, grown cache {gk2.shape}")
+    check = {"wrapperVsTransformers": wrapper_vs_hf, "crossK": compare(gk, ref["ck"], LIMIT_CROSS), "crossV": compare(gv, ref["cv"], LIMIT_CROSS),
+             "promptLogits": compare(g1, ref["l1"]), "cachedStepLogits": compare(g2, ref["l2"])}
     meta = {"vocabSize": cfg.vocab_size, "maxTargetPositions": cfg.max_target_positions, "decoderLayers": L, "dModel": D,
-            "forcedPrompt": "<|startoftranscript|> <|lang|> <|transcribe|> <|notimestamps|> (ids in added_tokens.json, generation_config.json)"}
+            "input": "input_features: whisper log-mel, 128 bins x 3000 frames (30 s, padded)",
+            "cache": "self_k/self_v [layers, 1, P, dModel], P = 0 at the start; new_self_* = P + n; cross_k/cross_v from encoder.onnx",
+            "forcedPrompt": "<|startoftranscript|> <|lang|> <|transcribe|> <|notimestamps|> (ids in added_tokens.json, generation_config.json)",
+            "suppression": "decoding must apply generation_config.json's suppress_tokens at every step and its begin_suppress_tokens "
+            "at the first generated step (the graph returns raw logits)"}
     return names + COPIED["whisper-large-v3-turbo"], graphs, check, meta
+
+
+def check_silero(path):
+    """The upstream graph, unchanged: open it in ONNX Runtime, record its I/O and run one window
+    (64 samples of context + 512 new ones at 16 kHz, as silero-vad's own wrapper feeds it)."""
+    import numpy as np
+    s = ort_session(path)
+    x = (np.random.default_rng(SEED).standard_normal((1, 576)) * 0.1).astype(np.float32)
+    prob, state = s.run(None, {"input": x, "state": np.zeros((2, 1, 128), dtype=np.float32), "sr": np.array(16000, dtype=np.int64)})
+    require(prob.shape == (1, 1) and 0.0 <= float(prob[0, 0]) <= 1.0 and state.shape == (2, 1, 128) and np.isfinite(state).all(),
+            f"silero window: probability {prob!r} shape {prob.shape}, state {state.shape}")
+    meta = {"file": "the upstream file, unchanged", "window": "input [B, 576] = 64 samples of context + 512 new ones (16 kHz)",
+            "state": "[2, B, 128], zeros at the start, then stateN", "sr": "int64 scalar, 16000"}
+    return {"silero_vad.onnx": session_io(s)}, {"smokeWindow": {"samples": 576, "speechProbability": float(prob[0, 0])}}, meta
 
 
 EXPORTS = {"parakeet-tdt-0.6b-v2": export_parakeet, "wav2vec2-base-960h": export_wav2vec2, "whisper-large-v3-turbo": export_whisper}
@@ -420,26 +465,22 @@ EXPORTS = {"parakeet-tdt-0.6b-v2": export_parakeet, "wav2vec2-base-960h": export
 
 def tool_versions():
     from importlib import metadata
-    names = ["torch", "onnx", "onnxruntime", "numpy", "transformers", "safetensors", "nemo-toolkit", "sentencepiece"]
-    out = {"python": platform.python_version(), "platform": f"{platform.system()}-{platform.machine()}"}
-    for n in names:
-        try:
-            out[n] = metadata.version(n)
-        except metadata.PackageNotFoundError:
-            pass
-    return out
+    names = ("torch", "onnx", "onnxruntime", "numpy", "transformers", "safetensors", "nemo-toolkit", "sentencepiece")
+    installed = {d.metadata["Name"].lower().replace("_", "-"): d.version for d in metadata.distributions()}
+    return {"python": platform.python_version(), "platform": f"{platform.system()}-{platform.machine()}",
+            **{n: installed[n] for n in names if n in installed}}
 
 
 def script_record():
     rec = {"path": "scripts/models/convert/convert.py", "sha256": sha256_file(SCRIPT),
-           "lockSha256": sha256_file(os.path.join(os.path.dirname(SCRIPT), "requirements.lock"))}
+           "lockSha256": sha256_file(os.path.join(os.path.dirname(SCRIPT), "requirements.lock")), "commit": None, "dirty": None}
     try:
         cwd = os.path.dirname(SCRIPT)
         rec["commit"] = subprocess.run(["git", "rev-parse", "HEAD"], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
         dirty = subprocess.run(["git", "status", "--porcelain", "--", "."], cwd=cwd, capture_output=True, text=True, check=True).stdout
         rec["dirty"] = bool(dirty.strip())
     except (OSError, subprocess.CalledProcessError):
-        rec["commit"] = None
+        rec["commit"], rec["dirty"] = None, None  # unknown, recorded as such
     return rec
 
 
@@ -454,7 +495,8 @@ def convert(model, args):
     if model == "silero-vad":
         (path,) = src.values()
         shutil.copyfile(path, os.path.join(out, "silero_vad.onnx"))
-        names, graphs, check, meta, settings = ["silero_vad.onnx"], {}, {}, {"file": "the upstream file, unchanged"}, None
+        graphs, check, meta = check_silero(os.path.join(out, "silero_vad.onnx"))
+        names, settings = ["silero_vad.onnx"], None
     else:
         wait_for_memory(args.min_free_gib)
         os.environ["TMPDIR"] = work  # NeMo unpacks the .nemo there; keep it off a RAM-backed /tmp
@@ -464,6 +506,8 @@ def convert(model, args):
             shutil.copyfile(src[name], os.path.join(out, name))
         t0 = time.time()
         names, graphs, check, meta = EXPORTS[model](src, out, work)
+        log(f"{model}: self-check {json.dumps(check, sort_keys=True)}")
+        enforce(model, check)
         log(f"{model}: exported in {time.time() - t0:.0f} s, peak RSS {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024**2:.2f} GiB")
         settings = {"dtype": "float32", "opset": OPSET, "exporter": "torch.onnx.export (TorchScript, dynamo=False)",
                     "doConstantFolding": True, "seed": SEED, "torchThreads": 1, "externalDataAboveBytes": EXTERNAL_DATA_ABOVE,
@@ -474,7 +518,7 @@ def convert(model, args):
     if len(files) == 1:  # a one-file model is identified by its file (Decision 10)
         digest = files[0]["sha256"]
     record = {
-        "schema": 1, "model": model, "source": "upstream" if model == "silero-vad" else "converted",
+        "schema": 2, "model": model, "source": "upstream" if model == "silero-vad" else "converted",
         "upstream": {"repo": spec["repo"], "commit": spec["commit"],
                      "files": [{"name": n, "url": upstream_url(spec, n), "sha256": h, "bytes": b} for n, b, h in spec["files"]]},
         "licence": spec["licence"], "attribution": spec["attribution"],
@@ -489,11 +533,22 @@ def convert(model, args):
     return record
 
 
+def make_writable(path):
+    """Undo the store's read-only modes (0444 files, 0555 directories) so `path` can be replaced."""
+    for root, _dirs, files in os.walk(path):  # top-down: a directory is opened before its children
+        os.chmod(root, 0o755)
+        for f in files:
+            os.chmod(os.path.join(root, f), 0o644)
+
+
 def install(record, out, store):
-    """<store>/<set sha256>/ with every file at its name and model.json (Decision 10)."""
+    """<store>/<set sha256>/ with every file at its name and model.json, files 0444 in a 0555
+    directory (Decision 10); conversion.json goes beside the store, <store>/.provenance/<sha256>.json."""
     files = record["outputs"]
     sha = record["set"]["sha256"]
     final, tmp = os.path.join(store, sha), os.path.join(store, ".tmp-" + sha)
+    for d in (tmp, final):  # a re-install over the read-only layout
+        make_writable(d)
     shutil.rmtree(tmp, ignore_errors=True)
     os.makedirs(tmp)
     for f in files:
@@ -510,10 +565,14 @@ def install(record, out, store):
     }
     with open(os.path.join(tmp, "model.json"), "w") as f:
         f.write(json.dumps(model_json, indent=2, sort_keys=True) + "\n")
-    shutil.copyfile(os.path.join(out, "conversion.json"), os.path.join(tmp, "conversion.json"))
+    for name in os.listdir(tmp):
+        os.chmod(os.path.join(tmp, name), 0o444)
+    os.chmod(tmp, 0o555)
     shutil.rmtree(final, ignore_errors=True)
     os.replace(tmp, final)
-    log(f"{record['model']}: installed {final}")
+    os.makedirs(prov := os.path.join(store, ".provenance"), exist_ok=True)
+    shutil.copyfile(os.path.join(out, "conversion.json"), os.path.join(prov, sha + ".json"))
+    log(f"{record['model']}: installed {final} (conversion record {prov}/{sha}.json)")
 
 
 def main(argv=None):
