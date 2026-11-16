@@ -142,33 +142,70 @@ export function refuseWritableInventory(rule: CliHomeRule, writable: readonly st
  * The server-wide roots besides any session's workspace (`overlapOf`'s structural rule): the
  * server's session folders and the CLI home's `projects/` (every session's `memory/`).
  */
-export function serverWideRoots(serverData: string, home: CliHome, projectDirs: readonly string[] = [], env: PathEnv = hostEnv()): string[] {
+export function serverWideRoots(serverData: string, home: CliHome, projectDirs: readonly string[] = [], env: PathEnv = hostEnv(), sessionRoots?: readonly string[]): string[] {
   const { join } = pathForPlatform(/^[A-Za-z]:[\\/]/.test(home.home) ? "win32" : "linux");
   const projects = home.harness === "claudeCode" ? [...new Set([home.dir, ...home.real.slice(0, 1)])].map((d) => join(d, "projects")) : [];
-  return [join(serverData, "agents"), ...projects, ...workspaceRoots(projectDirs, env)];
+  return [join(serverData, "agents"), ...projects, ...workspaceRoots(projectDirs, env, sessionRoots)];
+}
+
+/** The most entries a project's `workspace/` listing reads when no session metadata is given. */
+export const WORKSPACE_LISTING_BOUND = 10_000;
+
+/** A `workspace/` listing that could not be read in full: refused, never a partial list taken as complete (review 7D codexo-15 S2). */
+export function workspaceUnlisted(folder: string, why: string) {
+  return finError(
+    "PROVIDER_UNAVAILABLE",
+    `the session folders in ${folder} could not be listed in full (${why}), so Finisher cannot tell whether a CLI home reaches one; the session is not started`,
+    { reason: "workspaceUnlisted", folder },
+    `Remove the folders in ${folder} that are no session's, or fix what keeps it from being listed, then start the session again.`,
+  );
 }
 
 /**
- * The authoritative session roots (review 7D codexo-14 S1): each known project's `workspace/` and,
- * each listed, every session's workspace in it (`shared/` included) — a relocated `workspace/` or a
- * session folder linked elsewhere is then covered by its real place (`bothSpellings`). Read at each
- * call, so the answer follows a project's open, close or move. Bounded per project.
+ * The authoritative session roots (reviews 7D codexo-14 S1, codexo-15 S2): each known project's
+ * `workspace/` and `workspace/shared/`, and every session folder an agent can write — a relocated
+ * `workspace/` or a session folder linked elsewhere is then covered by its real place
+ * (`bothSpellings`). The session folders come from the server's own metadata (`sessionRoots`:
+ * every session that has not ended, the sessions the server grants), so nothing truncates. With
+ * none given (a caller outside the server), each `workspace/` is listed **in full or refused**:
+ * past `WORKSPACE_LISTING_BOUND` entries, or on a listing error, `workspaceUnlisted` is thrown.
+ * Read at each call, so the answer follows a project's open, close or move and a session's start.
  */
-export function workspaceRoots(projectDirs: readonly string[], env: PathEnv = hostEnv()): string[] {
+export function workspaceRoots(projectDirs: readonly string[], env: PathEnv = hostEnv(), sessionRoots?: readonly string[]): string[] {
   const out: string[] = [];
   for (const dir of projectDirs) {
     const ws = env.path.join(dir, "workspace");
-    out.push(ws);
+    out.push(ws, env.path.join(ws, "shared"));
+  }
+  if (sessionRoots !== undefined) return [...out, ...sessionRoots];
+  for (const dir of projectDirs) {
+    const ws = env.path.join(dir, "workspace");
+    let entries: ReturnType<PathEnv["readdir"]>;
     try {
-      const entries = env.readdir(ws);
-      if (entries === null) continue;
-      let n = 10_000;
+      entries = env.readdir(ws);
+    } catch (e) {
+      throw workspaceUnlisted(ws, `listing it failed: ${(e as { code?: unknown }).code ?? "error"}`);
+    }
+    if (entries === null) {
+      // Not there (or no folder): no session folder to list. A folder it cannot open is refused.
+      let id;
+      try {
+        id = env.fileId(ws);
+      } catch {
+        throw workspaceUnlisted(ws, "it cannot be read");
+      }
+      if (id !== null && !id.isFile) throw workspaceUnlisted(ws, "it cannot be opened");
+      continue;
+    }
+    let n = 0;
+    try {
       for (const e of entries) {
-        if (n-- <= 0) break;
+        if (++n > WORKSPACE_LISTING_BOUND) throw workspaceUnlisted(ws, `more than ${WORKSPACE_LISTING_BOUND} entries`);
         out.push(env.path.join(ws, e.name));
       }
-    } catch {
-      // Unlisted: the workspace root itself stands.
+    } catch (e) {
+      if ((e as { details?: { reason?: unknown } }).details?.reason === "workspaceUnlisted") throw e;
+      throw workspaceUnlisted(ws, `listing it failed: ${(e as { code?: unknown }).code ?? "error"}`);
     }
   }
   return out;
@@ -178,11 +215,26 @@ export function workspaceRoots(projectDirs: readonly string[], env: PathEnv = ho
  * The `agent.providers` line's check (review 7D codexo-13): whether `harness`'s CLI home has an
  * inventory source in any session's writable area. Undefined when it has none, or no home.
  */
-export async function homeOverlapProblem(harness: Harness, serverData: string, platform: NodeJS.Platform, parent: NodeJS.ProcessEnv, projectDirs: readonly string[] = []): Promise<ReturnType<typeof overlapError> | undefined> {
+export async function homeOverlapProblem(
+  harness: Harness,
+  serverData: string,
+  platform: NodeJS.Platform,
+  parent: NodeJS.ProcessEnv,
+  projectDirs: readonly string[] = [],
+  sessionRoots?: readonly string[],
+): Promise<ReturnType<typeof overlapError> | undefined> {
   const home = await resolveCliHome(harness, platform, parent);
   if (home === undefined) return undefined;
   const rule = cliHomeRule(home, home.home, platform);
   const env = hostEnv(platform);
-  const o = serverWideOverlap(rule, serverWideRoots(serverData, home, projectDirs, env), env);
+  let roots: string[];
+  try {
+    roots = serverWideRoots(serverData, home, projectDirs, env, sessionRoots);
+  } catch (e) {
+    // A workspace that cannot be listed in full is a problem on the line too (review 7D codexo-15 S2).
+    if ((e as { details?: { reason?: unknown } }).details?.reason === "workspaceUnlisted") return e as ReturnType<typeof overlapError>;
+    throw e;
+  }
+  const o = serverWideOverlap(rule, roots, env);
   return o === undefined ? undefined : overlapError(o, harness);
 }

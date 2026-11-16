@@ -271,6 +271,12 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
       projectDirOf: d.registry.dirOf,
       // Every project folder the server knows, read at each check (review 7D codexo-14).
       projectDirs: () => d.registry.knownDirs?.() ?? [],
+      // Every session folder an agent can write, from the server's own metadata (review 7D codexo-15 S2).
+      sessionRoots: () =>
+        core.store.tree.live().flatMap(({ id, projectId }) => {
+          const dir = d.registry.dirOf(projectId) ?? d.registry.indexedDirOf?.(projectId);
+          return dir === undefined ? [] : [join(dir, "workspace", id)];
+        }),
       finPath,
       localEndpoint: d.endpoint,
       ...(d.agentListener === undefined ? {} : { agentListener: d.agentListener }),

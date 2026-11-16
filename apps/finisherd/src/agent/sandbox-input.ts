@@ -102,6 +102,8 @@ export interface SessionSandboxDeps {
    * their workspaces are every session's writable area (review 7D codexo-14, `cli-overlap.ts`).
    */
   readonly projectDirs?: () => readonly string[];
+  /** Every session folder an agent can write (each session that has not ended: `<project>/workspace/<id>`), from the server's metadata (review 7D codexo-15 S2). */
+  readonly sessionRoots?: () => readonly string[];
   /** Our own `fin`, readable inside the sandbox. */
   readonly finPath: string;
   /** The local socket (or the pipe on Windows): `FIN_SERVER` where no listener is used. */

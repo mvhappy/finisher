@@ -344,7 +344,7 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
       const writableNow = () =>
         built === undefined || home === undefined
           ? []
-          : bothSpellings([...p.roots, join(base.sessionDir, "tmp"), join(base.sessionDir, "provider"), ...built.write, ...serverWideRoots(deps.serverData, home, deps.projectDirs?.() ?? [], guardFs(platform))], guardFs(platform));
+          : bothSpellings([...p.roots, join(base.sessionDir, "tmp"), join(base.sessionDir, "provider"), ...built.write, ...serverWideRoots(deps.serverData, home, deps.projectDirs?.() ?? [], guardFs(platform), deps.sessionRoots?.())], guardFs(platform));
       if (built !== undefined && !b.host) refuseWritableInventory(built, writableNow(), b.harness, guardFs(platform));
       const rule = built === undefined || b.host ? built : { ...built, writableNow };
       return {

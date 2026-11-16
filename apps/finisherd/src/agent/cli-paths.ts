@@ -257,7 +257,7 @@ function globRoot(pattern: string, base: string, cwd: string, home: string | und
 }
 
 /** Why a request is denied (`cliHomeVerdict`), or false. */
-export type CliHomeVerdict = false | "home" | "protected" | "linkOut" | "unresolvable" | "scheme" | "aliased" | "incomplete" | "unscannable" | "inventoryWritable";
+export type CliHomeVerdict = false | "home" | "protected" | "linkOut" | "unresolvable" | "scheme" | "aliased" | "incomplete" | "unscannable" | "inventoryWritable" | "drift";
 
 /**
  * Whether the request of guarded `tool` with `input` reaches a guarded root outside its
@@ -363,7 +363,14 @@ function verdictOf(rule: CliHomeRule, workspace: string, tool: string, input: un
     // An inventory source where a session can write refuses every in-scope decision by name, before
     // any `incomplete` (review 7D codexo-13): it must not poison the inventory silently.
     if ((rule.writableNow !== undefined || rule.writable !== undefined) && views.some(inScope)) {
-      const writable = rule.writableNow?.() ?? rule.writable ?? [];
+      let writable: readonly string[];
+      try {
+        writable = rule.writableNow?.() ?? rule.writable ?? [];
+      } catch {
+        // The writable roots could not be enumerated in full (`workspaceUnlisted`, review 7D
+        // codexo-15 S2): never a partial list taken as complete.
+        return "incomplete";
+      }
       if (overlapOf(ids(), writable, env, true) !== undefined) return "inventoryWritable";
     }
     // An inventory that may have missed a secret fails every in-scope decision closed (point 3d).
@@ -397,6 +404,13 @@ function verdictOf(rule: CliHomeRule, workspace: string, tool: string, input: un
     if (cli === s.cli && real === s.real && walked === s.walked) return false;
     return judge({ ...s, cli: cli!, real: real!, ...(walked === undefined ? {} : { walked }) }, use);
   };
+  // Each allowed spelling, with how to spell it again (`settled`, below).
+  const allowed: { readonly s: Spelled; readonly again: (on: PathEnv, at: string) => Spelled | null }[] = [];
+  const judged = (s: Spelled | null, use: Use, again: (on: PathEnv, at: string) => Spelled | null): CliHomeVerdict => {
+    const v = judgeAll(s, use);
+    if (v === false && s !== null) allowed.push({ s, again });
+    return v;
+  };
   let searchBase: string | undefined = SEARCHES_CWD.has(tool) ? cwd : undefined;
   for (const [key, use] of Object.entries(fields)) {
     const v = field(input, key);
@@ -406,23 +420,46 @@ function verdictOf(rule: CliHomeRule, workspace: string, tool: string, input: un
       continue;
     }
     const s = spell(v, cwd, rule.home, env);
-    const verdict = judgeAll(s, use);
+    const verdict = judged(s, use, (on, at) => spell(v, at, rule.home, on));
     if (verdict !== false) return verdict;
     if (use === "search") searchBase = s!.cli;
   }
   if (searchBase !== undefined) {
-    const verdict = judgeAll(spell(searchBase, cwd, rule.home, env), "search");
+    const base = searchBase;
+    const verdict = judged(spell(base, cwd, rule.home, env), "search", (on, at) => spell(base, at, rule.home, on));
     if (verdict !== false) return verdict;
   }
   if (tool === "Glob") {
     const pattern = field(input, "pattern");
     if (pattern !== undefined) {
       if (typeof pattern !== "string") return "unresolvable";
-      const verdict = judgeAll(globRoot(pattern, searchBase ?? cwd, cwd, rule.home, env), "search");
+      const base = searchBase;
+      const verdict = judged(globRoot(pattern, base ?? cwd, cwd, rule.home, env), "search", (on, at) => globRoot(pattern, base ?? at, at, rule.home, on));
       if (verdict !== false) return verdict;
     }
   }
-  return false;
+  return settled(allowed, workspace, cwd, envOf(platform), env) ? false : "drift";
+}
+
+/**
+ * Before an allow (review 7D codexo-15 S1): each allowed request path spelled and walked again on
+ * fresh metadata — `realpath`, `lstat` and `readlink` read anew, never the check's shared answers
+ * (`oneCheck`, which serve the inventory) — and compared with what the decision judged; any
+ * difference (the workspace, a folder on the way swapped for a link while the check ran) refuses
+ * it (`drift`). Only the request's own components are read again, not the inventory. A swap after
+ * this point stays the race of spec §8.6.4 trade-off 8.
+ */
+function settled(allowed: readonly { readonly s: Spelled; readonly again: (on: PathEnv, at: string) => Spelled | null }[], workspace: string, cwd: string, fresh: PathEnv, shared: PathEnv): boolean {
+  if (allowed.length === 0) return true;
+  const at = realCwd(workspace, fresh);
+  if (at !== cwd) return false;
+  const same = (a: readonly string[] | null, b: readonly string[] | null) => a !== null && b !== null && a.length === b.length && a.every((x, i) => x === b[i]);
+  for (const { s, again } of allowed) {
+    const t = again(fresh, at);
+    if (t === null || t.cli !== s.cli || t.real !== s.real || t.walked !== s.walked) return false;
+    for (const p of [s.cli, ...(s.walked === undefined ? [] : [s.walked])]) if (!same(traversal(p, fresh), traversal(p, shared))) return false;
+  }
+  return true;
 }
 
 /** `cliHomeVerdict` as a yes or no. */
