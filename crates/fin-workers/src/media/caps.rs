@@ -9,8 +9,9 @@
 //! asking again after a provisional one (`caps.ts`);
 //! the GPU is the probe's (6D: the best of up to three enumerations, kept for the next job; one a
 //! look opened without a pin is replaced). A machine with no adapter, not even a software one,
-//! answers `gpu: null`; any other GPU error, a missing pinned adapter or one that gave no device
-//! included, is the job's (a pinned one's retried on a fresh worker, review O1).
+//! answers `gpu: null`, and so does an unpinned adapter that gave no device or an unknown
+//! `FIN_GPU`; a failed **pin** (missing, malformed, outside `FIN_GPU`'s backends, or a pinned
+//! adapter that gave no device, retried on a fresh worker, review O1) is the job's error.
 
 use fin_codecs::probe::{self, Report};
 use fin_jobs::worker::JobCtx;
@@ -68,8 +69,8 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
     serde_json::from_value::<CapabilitiesParams>(job.params.clone())
         .map_err(|e| JobError::new("JOB_PARAMS_INVALID", format!("params: {e}")))?;
     // The probe's GPU (6D): the best of up to three enumerations, the identity `finisherd`
-    // pins. No adapter at all is `gpu: null`; a pin that is missing or malformed, or an adapter
-    // that gave no device, is the job's error, never a null the host would keep as final.
+    // pins. No usable GPU is `gpu: null`; a failed pin is the job's error (`no_adapter`), never a
+    // null the host would keep as final.
     let gpu = gpu_of(open_gpu(warm, true).map(|state| adapter(state.gpu.info())))?;
     // The probe runs once per worker (the server asks once per run, again after a provisional
     // answer): its encoders' test clips and session counts take a few hundred milliseconds.
@@ -115,9 +116,9 @@ mod tests {
     use fin_codecs::ProbeResult;
     use fin_media::jobs::{Guidance, GuidanceCode};
 
-    /// 6D review O1 through the capability handler (codex-o review of 6B-1 Task 8): only a
-    /// machine without an adapter answers `gpu: null`; a pinned adapter that gave no device is
-    /// the job's error, retried on a fresh worker, never a final answer without a GPU.
+    /// 6D review O1 through the capability handler (codex-o review of 6B-1 Task 8): a failed pin
+    /// is the job's error (a pinned adapter that gave no device retried on a fresh worker), never
+    /// a final answer without a GPU; no usable GPU and nothing pinned answers `gpu: null`.
     #[test]
     fn only_a_failed_pin_is_the_jobs_error() {
         use fin_jobs::Retry;

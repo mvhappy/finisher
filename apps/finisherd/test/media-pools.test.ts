@@ -354,6 +354,38 @@ describe("concurrent asks", () => {
     expect(w.owners).toEqual(["p1"]);
   });
 
+  // codex-o re-check (optional): two timeouts, callers of several owners joining, then a
+  // provisional answer: one job, its answer applied once, one re-probe scheduled.
+  test("repeated timeouts with several joining owners: one job, one answer, one re-probe", async () => {
+    const w = waited();
+    let clock = 1_000_000;
+    let answered = 0;
+    const timers: Array<() => void> = [];
+    const caps = mediaCapabilities({ engine: w.engine, now: () => clock, schedule: (f) => (timers.push(f), () => undefined), onAnswer: () => answered++ });
+    const first = Effect.runPromise(Effect.flip(caps(OWNER)));
+    await w.tick();
+    w.waits[0]!.end("timeout");
+    expect((await first).code).toBe("WAIT_TIMEOUT");
+    clock += FAILED_KEEP_MS;
+    const joined = ["p2", "p3"].map((id) => Effect.runPromise(Effect.flip(caps({ kind: "person", id }))));
+    await w.tick();
+    w.waits.at(-1)!.end("timeout");
+    for (const j of joined) expect((await j).code).toBe("WAIT_TIMEOUT");
+    clock += FAILED_KEEP_MS;
+    const late = ["p4", "p5"].map((id) => Effect.runPromise(caps({ kind: "person", id })));
+    await w.tick();
+    expect(w.owners).toEqual(["p1"]);
+    expect(new Set(w.waits.map((x) => x.id))).toEqual(new Set(["j0"]));
+    const provisionalAnswer = { ...(good as object), provisional: true };
+    w.waits.at(-1)!.end({ result: provisionalAnswer });
+    for (const l of late) expect(await l).toBe(provisionalAnswer);
+    await w.tick();
+    expect(answered).toBe(1);
+    expect(w.resized()).toBe(1);
+    expect(timers).toHaveLength(1);
+    expect(w.owners).toEqual(["p1"]);
+  });
+
   test("a timed-out job that then fails ends the probe: the next call past the keep submits anew", async () => {
     const w = waited();
     let clock = 1_000_000;
