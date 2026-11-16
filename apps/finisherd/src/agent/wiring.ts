@@ -60,6 +60,7 @@ import { RuleStore } from "./rule-store.ts";
 import type { AclBroker } from "../sandbox/broker.ts";
 import { ClaudeCodeAdapter } from "./claude/adapter.ts";
 import { claudeProviderInfo } from "./claude/detect.ts";
+import { CLAUDE_CODE_RESIDUALS, type ClaudeCodeResidual, residualStartWarnings } from "./claude/residuals.ts";
 import { codexProviderInfo } from "./codex/detect.ts";
 import { type CodexAccess, CodexModelCache, codexAccess, withCodexPricing } from "./codex/models.ts";
 import { remainingIn } from "./claude/usage.ts";
@@ -98,6 +99,8 @@ export interface AgentServeOptions {
   readonly autoMerge?: AutoMergeTriggerOptions;
   /** Tests (7F Task 4): the hook processes' sandbox status or launcher. */
   readonly hooks?: HookServeOptions;
+  /** Tests: the Claude Code residuals to warn about (default `CLAUDE_CODE_RESIDUALS`, spec §8.6.4). */
+  readonly claudeResiduals?: readonly ClaudeCodeResidual[];
 }
 
 /** What the handlers and the console RPCs use. */
@@ -287,7 +290,8 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
       onViolation: (v) =>
         d.audit.append({ kind: "sandbox.violation", principal: { kind: "agent", id: v.sessionId }, outcome: "denied", details: { session: v.sessionId, op: v.op, profile: v.profile, rootKind: v.rootKind } }),
     };
-    const claudeInfo = () => claudeProviderInfo({ sandbox: sandboxDeps });
+    const residuals = d.options?.claudeResiduals ?? CLAUDE_CODE_RESIDUALS;
+    const claudeInfo = () => claudeProviderInfo({ sandbox: sandboxDeps, residuals });
     const codexInfo = () => codexProviderInfo({ sandbox: sandboxDeps });
     const codex = codexWiring(() => Effect.runPromise(codexInfo()), serverData);
     const admin = new AgentAdmin({
@@ -396,6 +400,8 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const runtime = new Runtime({
       core,
       requests,
+      // The documented residuals on each start on Claude Code, logged once (spec §8.6.4).
+      startWarnings: residualStartWarnings(residuals, log),
       registry: d.registry,
       rollbacks: new Rollbacks({ store: core.store, registry: d.registry, outcomes: core.outcomes, ids: core.ids }),
       adapters: [...adapters.values()],

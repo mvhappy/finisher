@@ -293,7 +293,7 @@ export class Runtime extends RuntimeEngine {
         if (child !== undefined) await this.subagents.adopt(child.parent, id);
         await this.deps.hooks?.sessionStart(this.session(id), by, pre);
         const run = req.prompt === undefined ? undefined : await this.promptIn(id, req.prompt, "prompt", req.attachments);
-        return { session: this.session(id), ...(run === undefined ? {} : { run }), warnings: sessionWarnings(this.lives.get(id)?.sandbox) };
+        return { session: this.session(id), ...(run === undefined ? {} : { run }), warnings: [...sessionWarnings(this.lives.get(id)?.sandbox), ...(this.deps.startWarnings?.(plan.harness) ?? [])] };
       });
     });
   }

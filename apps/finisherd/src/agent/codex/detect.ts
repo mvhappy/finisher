@@ -327,8 +327,8 @@ export function detectCodex(deps: CodexDetectDeps): Effect.Effect<CodexDetection
 /**
  * Codex's line in `agent.providers`: what detection found, the pin, whether it is signed in and
  * how (one word), the plan type, the account's keyed hash and whether sessions may start on it.
- * Never a label or token. Off (`agents.codex.enabled`, the default): the binary is looked for but
- * not run. Each fresh answer is recorded (`cli/account.ts`; a cached one is not): an account
+ * Never a label or token. Off (`agents.codex.enabled: false`; on by default, owner 2026-11-16):
+ * the binary is looked for but not run. Each fresh answer is recorded (`cli/account.ts`; a cached one is not): an account
  * other than the recorded one, unconfirmed, is the problem `PROVIDER_ACCOUNT_CHANGED`.
  */
 export function codexProviderInfo(deps: CodexDetectDeps): Effect.Effect<ProviderInfo> {
