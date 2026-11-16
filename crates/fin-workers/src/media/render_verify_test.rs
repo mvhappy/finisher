@@ -207,6 +207,11 @@ impl Written {
         self.j.job.output().join("export.mp4")
     }
 
+    /// The video track's `(timescale, ticks per frame)`.
+    fn timing(&self) -> (u32, u32) {
+        timing(self.rg.rate).unwrap()
+    }
+
     /// What the render expects of its file.
     fn expected(&self) -> Expected<'_> {
         Expected {
@@ -214,6 +219,8 @@ impl Written {
             audio: self.t.audio.codec,
             frames: self.rg.frames,
             size: SMALL,
+            timescale: self.timing().0,
+            tick: self.timing().1,
             samples: self.rg.samples,
             priming: self.audio.report.priming,
             first: &self.video.first,
@@ -285,8 +292,10 @@ fn web(secs: i64) -> Written {
 
 #[derive(Default)]
 struct Ctl {
-    reports: Vec<(u64, u64)>,
+    reports: Vec<(VerifyUnit, u64, u64)>,
     cancel: bool,
+    /// Cancel at the first progress report of the hash.
+    cancel_in_hash: bool,
 }
 
 impl VerifyCtl for Ctl {
@@ -294,8 +303,19 @@ impl VerifyCtl for Ctl {
         self.cancel
     }
 
-    fn progress(&mut self, done: u64, total: u64) {
-        self.reports.push((done, total));
+    fn progress(&mut self, unit: VerifyUnit, done: u64, total: u64) {
+        self.cancel |= self.cancel_in_hash && unit == VerifyUnit::Bytes;
+        self.reports.push((unit, done, total));
+    }
+}
+
+impl Ctl {
+    fn of(&self, unit: VerifyUnit) -> Vec<(u64, u64)> {
+        self.reports
+            .iter()
+            .filter(|r| r.0 == unit)
+            .map(|r| (r.1, r.2))
+            .collect()
     }
 }
 
@@ -344,10 +364,26 @@ fn verify_counts_and_tags() {
     let bytes = std::fs::read(w.path()).unwrap();
     assert_eq!(v.bytes, bytes.len() as u64);
     assert_eq!(v.blake3, blake3::hash(&bytes).to_hex().to_string());
-    // Progress in samples of the decoded audio, monotonic, ending at the total.
-    assert!(!ctl.reports.is_empty());
-    assert!(ctl.reports.windows(2).all(|p| p[1].0 >= p[0].0));
-    assert_eq!(ctl.reports.last(), Some(&(96_000, 96_000)));
+    // Progress: the hash in bytes, then the decoded audio in samples, each monotonic and
+    // ending at its total.
+    let n = bytes.len() as u64;
+    for (unit, end) in [(VerifyUnit::Bytes, n), (VerifyUnit::Samples, 96_000)] {
+        let r = ctl.of(unit);
+        assert!(!r.is_empty(), "{unit:?}");
+        assert!(r.windows(2).all(|p| p[1].0 >= p[0].0), "{unit:?}: {r:?}");
+        assert_eq!(r.last(), Some(&(end, end)), "{unit:?}");
+    }
+    let first_samples = ctl
+        .reports
+        .iter()
+        .position(|r| r.0 == VerifyUnit::Samples)
+        .unwrap();
+    assert!(
+        ctl.reports[first_samples..]
+            .iter()
+            .all(|r| r.0 == VerifyUnit::Samples),
+        "the hash comes first"
+    );
 }
 
 #[cfg(target_os = "linux")]
@@ -545,6 +581,139 @@ fn verify_cancel_is_typed() {
     )
     .unwrap_err();
     assert_eq!(e.code, "JOB_CANCELLED");
+}
+
+/// A cancel while the whole file is hashed lands at the next chunk (1 MiB): nothing is decoded.
+#[test]
+fn verify_cancel_during_hash() {
+    let w = web(1);
+    let mut ctl = Ctl {
+        cancel_in_hash: true,
+        ..Ctl::default()
+    };
+    let e = verify(
+        &w.path(),
+        &w.j.job,
+        &w.expected(),
+        &ProbeResult::software_only(),
+        &mut ctl,
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "JOB_CANCELLED");
+    assert!(ctl.of(VerifyUnit::Samples).is_empty(), "{:?}", ctl.reports);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Presentation timing and edit lists
+
+/// The good file `w` muxed again, sample for sample, with `video`/`audio` knobs and every
+/// video sample `stretch` ticks long; `moov` first.
+fn remux(
+    w: &Written,
+    video: fin_container::mux::knobs::TrackKnobs,
+    audio: fin_container::mux::knobs::TrackKnobs,
+    stretch: u32,
+) {
+    use fin_container::{
+        AudioTrackConfig, Demuxer, Limits, Mp4Options, Mp4Writer, VideoTrackConfig,
+    };
+    let bytes = std::fs::read(w.path()).unwrap();
+    let mut d = Demuxer::open(std::io::Cursor::new(bytes), &Limits::default()).unwrap();
+    let (timescale, tick) = w.timing();
+    let vt = d.video().unwrap().clone();
+    let at = d.audio().unwrap().clone();
+    let opts = Mp4Options {
+        moov_reserve: 1 << 16,
+        ..Mp4Options::default()
+    };
+    let mut out = Mp4Writer::new(std::io::Cursor::new(Vec::new()), opts).unwrap();
+    let v = out
+        .add_video(VideoTrackConfig {
+            config: vt.config.clone(),
+            coded: SMALL,
+            timescale,
+            rotation: fin_media::Rotation::R0,
+            pixel_aspect: Rational::from_int(1),
+            colour: ColourTags::BT709,
+            hdr: None,
+        })
+        .unwrap();
+    let a = out
+        .add_audio(AudioTrackConfig {
+            config: at.config.clone(),
+            sample_rate: 48_000,
+            channels: 2,
+            priming: w.audio.report.priming,
+            presented: Some(w.rg.samples),
+        })
+        .unwrap();
+    out.set_knobs(v, video);
+    out.set_knobs(a, audio);
+    let mut buf = Vec::new();
+    let step = i64::from(tick) * i64::from(stretch);
+    for i in 0..vt.sample_count() {
+        let s = vt.sample(i).unwrap();
+        d.read_sample(vt.track, i as u32, &mut buf).unwrap();
+        let t = i as i64 * step;
+        out.write(v, &buf, t, t, tick * stretch, s.keyframe)
+            .unwrap();
+    }
+    for i in 0..at.sample_count() {
+        let s = at.sample(i).unwrap();
+        d.read_sample(at.track, i as u32, &mut buf).unwrap();
+        out.write(a, &buf, s.dts, s.dts, s.duration, true).unwrap();
+    }
+    std::fs::write(w.path(), out.finish().unwrap().into_inner()).unwrap();
+}
+
+#[test]
+fn verify_remux_unchanged_passes() {
+    // The control: the same samples muxed again with no knob verify.
+    let w = web(1);
+    remux(&w, Default::default(), Default::default(), 1);
+    check(&w, &w.expected()).unwrap();
+}
+
+#[test]
+fn verify_empty_edit_before_video_fails() {
+    // A 1 s empty edit before the video keeps every count but starts the picture 1 s late.
+    let w = web(1);
+    let (timescale, _) = w.timing();
+    let movie = timescale as u64 / gcd(timescale as u64, 48_000) * 48_000;
+    let late = fin_container::mux::knobs::TrackKnobs {
+        empty_edit: Some(movie),
+        ..Default::default()
+    };
+    remux(&w, late, Default::default(), 1);
+    mismatch(check(&w, &w.expected()), "editList");
+}
+
+#[test]
+fn verify_empty_edit_before_audio_fails() {
+    let w = web(1);
+    let (timescale, _) = w.timing();
+    let movie = timescale as u64 / gcd(timescale as u64, 48_000) * 48_000;
+    let late = fin_container::mux::knobs::TrackKnobs {
+        empty_edit: Some(movie),
+        ..Default::default()
+    };
+    remux(&w, Default::default(), late, 1);
+    mismatch(check(&w, &w.expected()), "editList");
+}
+
+#[test]
+fn verify_frame_timing_fails() {
+    // Every frame twice as long: the counts and the edit lists hold, the timing does not.
+    let w = web(1);
+    remux(&w, Default::default(), Default::default(), 2);
+    mismatch(check(&w, &w.expected()), "frameTiming");
+}
+
+fn gcd(mut a: u64, mut b: u64) -> u64 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
 }
 
 #[test]

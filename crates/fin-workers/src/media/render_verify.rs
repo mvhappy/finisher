@@ -3,15 +3,20 @@
 //!
 //! 1. **The bytes:** the file is read once through `fin-shm`'s no-follow opener for its size and
 //!    BLAKE3 (the report's `bytes` and `blake3`, which `finisherd`'s commit checks, Decision 16),
-//!    and its top-level boxes: `ftyp` first, one `moov`, before the first `mdat`.
+//!    cancel checked and progress (`Bytes`) sent between 1 MiB chunks, and its top-level boxes:
+//!    `ftyp` first, one `moov`, before the first `mdat`.
 //! 2. **The structure**, demuxed with `fin-container`: exactly one video and one audio track and
 //!    nothing else; the codecs; the coded size; `N` video frames presented (after the edit
 //!    list) and `N` samples; `colr` BT.709/BT.709/BT.709, limited; the audio at 48 kHz stereo,
-//!    its edit list cutting exactly the encoder's priming, and exactly the range's samples
-//!    presented. Any difference is **`ENCODE_FAILED {reason: verify, what}`** (`what`:
-//!    `container`, `boxes`, `tracks`, `videoCodec`, `audioCodec`, `size`, `frames`, `colr`,
-//!    `audioFormat`, `editList`, `samples`, `decode`), never retried: the encoder or the muxer
-//!    wrote something else than asked.
+//!    its priming cut, and exactly the range's samples presented. **Presentation timing:** each
+//!    track's `elst`, read from the boxes (`render_verify_edits.rs`) and checked exactly (the
+//!    video from media time 0 with no edit before it, the audio in one edit from its priming
+//!    spanning the range's samples: an empty edit delaying either track keeps every count), and
+//!    video frame `n` presented at `n × tick` for one tick. Any difference is
+//!    **`ENCODE_FAILED {reason: verify, what}`** (`what`: `container`, `boxes`, `tracks`,
+//!    `videoCodec`, `audioCodec`, `size`, `frames`, `colr`, `audioFormat`, `editList`,
+//!    `frameTiming`, `samples`, `decode`), never retried: the encoder or the muxer wrote
+//!    something else than asked.
 //! 3. **The first and last frames** are decoded and compared with the NV12 frames the pipeline
 //!    sent (`render_pipeline::VideoOut`): PSNR over Y, U and V (`fin_media::quality::psnr_nv12`)
 //!    and SSIM over the luma (`ssim_luma` on the Y plane as grey). Below T5 (PSNR 38 dB, SSIM
@@ -24,7 +29,7 @@
 //!    retry would repeat a deterministic miss). Cancel is checked and progress (`done / total`
 //!    samples) sent between decoded packets, at most every 250 ms, and at the end.
 
-use std::io::{BufReader, Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -43,6 +48,7 @@ use serde_json::json;
 
 use super::inputs;
 use super::proxy_audio::Throttle;
+use super::render_verify_edits::{self, Edit};
 
 /// T5's floor for a frame (spec §13.2, owner answer 1): PSNR in dB.
 pub const T5_PSNR: f64 = 38.0;
@@ -62,6 +68,9 @@ pub struct Expected<'a> {
     pub frames: u64,
     /// The template's frame.
     pub size: Size,
+    /// The video track's timescale and ticks per frame.
+    pub timescale: u32,
+    pub tick: u32,
     /// The range's samples, presented after the priming.
     pub samples: u64,
     /// The audio encoder's priming, which the edit list cuts.
@@ -73,11 +82,20 @@ pub struct Expected<'a> {
     pub loudness: Option<f64>,
 }
 
-/// Cancel and progress while the audio is decoded.
+/// What a verify progress report counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VerifyUnit {
+    /// Bytes of the file hashed.
+    Bytes,
+    /// Samples of the audio decoded.
+    Samples,
+}
+
+/// Cancel and progress while the file is hashed and the audio decoded.
 pub trait VerifyCtl {
     fn cancelled(&mut self) -> bool;
-    /// `done` of `total` samples decoded.
-    fn progress(&mut self, done: u64, total: u64);
+    /// `done` of `total` (`unit`).
+    fn progress(&mut self, unit: VerifyUnit, done: u64, total: u64);
 }
 
 /// The verification's answer.
@@ -124,14 +142,13 @@ pub fn verify(
     ctl: &mut dyn VerifyCtl,
 ) -> Result<Verified, CoreError> {
     let open = || fin_shm::checked_open(path, u64::MAX).map_err(|x| inputs::relative(job, x));
-    let (bytes, blake3) = digest(&mut open()?)?;
-    if ctl.cancelled() {
-        return Err(cancelled());
-    }
+    let (bytes, blake3) = digest(&mut open()?, ctl)?;
     boxes(&mut open()?)?;
     let demux =
         Demuxer::open(open()?, &Limits::default()).map_err(|x| unreadable("container", &x))?;
     structure(&demux, e)?;
+    edit_lists(&mut open()?, e)?;
+    frame_timing(&demux, e)?;
     let mut warnings = Vec::new();
     let mut reader = FrameReader::open(open()?, &Limits::default(), probe)
         .map_err(|x| unreadable("decode", &x))?;
@@ -180,20 +197,124 @@ pub fn verify(
     })
 }
 
-/// The file's size and BLAKE3.
-fn digest(f: &mut std::fs::File) -> Result<(u64, String), CoreError> {
+/// The file's size and BLAKE3, read in 1 MiB chunks with cancel checked before each and
+/// progress (`Bytes`) sent at most every 250 ms and at the end: hashing a long export takes
+/// seconds, so it neither outlasts a cancel nor trips the stall timer.
+fn digest(f: &mut std::fs::File, ctl: &mut dyn VerifyCtl) -> Result<(u64, String), CoreError> {
+    let total = f.metadata().map_err(|x| io("read", &x))?.len();
     let mut h = blake3::Hasher::new();
-    let mut r = BufReader::with_capacity(1 << 20, f);
+    let mut throttle = Throttle::new(PROGRESS_EVERY);
     let mut buf = vec![0u8; 1 << 20];
     let mut n = 0u64;
     loop {
-        let k = r.read(&mut buf).map_err(|x| io("read", &x))?;
+        if ctl.cancelled() {
+            return Err(cancelled());
+        }
+        if throttle.due(Instant::now()) {
+            ctl.progress(VerifyUnit::Bytes, n.min(total), total);
+        }
+        let k = f.read(&mut buf).map_err(|x| io("read", &x))?;
         if k == 0 {
+            ctl.progress(VerifyUnit::Bytes, n, n.max(total));
             return Ok((n, h.finalize().to_hex().to_string()));
         }
         h.update(&buf[..k]);
         n += k as u64;
     }
+}
+
+/// `ticks` at `from` per second in `to` per second, halves up (the muxer's rounding).
+fn rescale(ticks: u64, from: u32, to: u32) -> u64 {
+    ((u128::from(ticks) * u128::from(to) + u128::from(from) / 2) / u128::from(from.max(1))) as u64
+}
+
+/// Each track's edit list exactly (module docs, step 2): the video presented from media time 0
+/// with no edit before it (no `edts`, or one edit from 0 spanning the `N` frames), the audio in
+/// one edit from its priming spanning exactly the range's samples. An empty edit anywhere (a
+/// track started late) or any other shape is `editList`.
+fn edit_lists(f: &mut std::fs::File, e: &Expected<'_>) -> Result<(), CoreError> {
+    let movie = render_verify_edits::read(f).ok_or_else(|| {
+        mismatch(
+            "boxes",
+            "the moov's track boxes cannot be read".into(),
+            json!({}),
+        )
+    })?;
+    let track = |h: &[u8; 4]| movie.tracks.iter().find(|t| &t.handler == h);
+    let one = |at: i64, d: u64| Edit {
+        duration: d,
+        media_time: Some(at),
+        rate_one: true,
+    };
+    let frames = e.frames.saturating_mul(u64::from(e.tick));
+    let video_ok = track(b"vide").is_some_and(|t| {
+        t.edits.is_empty() || t.edits == [one(0, rescale(frames, e.timescale, movie.timescale))]
+    });
+    let shown = rescale(e.samples, RENDER_AUDIO_RATE as u32, movie.timescale);
+    let audio_ok = track(b"soun").is_some_and(|t| {
+        let edit = one(i64::from(e.priming), shown);
+        let closed = Edit {
+            duration: 0,
+            media_time: None,
+            rate_one: true,
+        };
+        // Nothing presented: the muxer closes the edit with an empty one (ISO/IEC 14496-12).
+        t.edits == [edit] || (e.samples == 0 && t.edits == [edit, closed])
+    });
+    if video_ok && audio_ok {
+        return Ok(());
+    }
+    let show = |h: &[u8; 4]| track(h).map(|t| format!("{:?}", t.edits));
+    Err(mismatch(
+        "editList",
+        format!(
+            "the edit lists are video {:?}, audio {:?}; the video starts at 0 and the audio's one \
+             edit starts at its priming ({}) and spans {} samples",
+            show(b"vide"),
+            show(b"soun"),
+            e.priming,
+            e.samples
+        ),
+        json!({
+            "movieTimescale": movie.timescale,
+            "video": show(b"vide"),
+            "audio": show(b"soun"),
+        }),
+    ))
+}
+
+/// Video frame `n` is presented at `n × tick` for one tick, in the track's timescale.
+fn frame_timing<R: Read + Seek>(d: &Demuxer<R>, e: &Expected<'_>) -> Result<(), CoreError> {
+    let Some(v) = d.video() else {
+        return Ok(()); // `structure` refused it
+    };
+    let table = &v.table;
+    let tick = i64::from(e.tick);
+    let bad = (table.timescale() != e.timescale).then_some(0).or_else(|| {
+        table
+            .frames()
+            .iter()
+            .enumerate()
+            .position(|(n, f)| f.pts != n as i64 * tick || f.duration != e.tick)
+    });
+    let Some(n) = bad else {
+        return Ok(());
+    };
+    let f = table.frames().get(n);
+    Err(mismatch(
+        "frameTiming",
+        format!(
+            "frame {n} is presented at {:?} for {:?} ticks of {}; {} for {} of {} was written",
+            f.map(|f| f.pts),
+            f.map(|f| f.duration),
+            table.timescale(),
+            n as i64 * tick,
+            e.tick,
+            e.timescale
+        ),
+        json!({ "frame": n, "pts": f.map(|f| f.pts), "duration": f.map(|f| f.duration),
+                "timescale": table.timescale() }),
+    ))
 }
 
 fn io(what: &str, e: &std::io::Error) -> CoreError {
@@ -410,7 +531,7 @@ fn audio(
             return Err(cancelled());
         }
         if throttle.due(Instant::now()) {
-            ctl.progress(done.min(e.samples), e.samples);
+            ctl.progress(VerifyUnit::Samples, done.min(e.samples), e.samples);
         }
         let Some(d) = rd.next().map_err(|x| unreadable("decode", &x))? else {
             break;
@@ -438,7 +559,7 @@ fn audio(
             json!({ "got": done, "want": e.samples }),
         ));
     }
-    ctl.progress(done, e.samples);
+    ctl.progress(VerifyUnit::Samples, done, e.samples);
     Ok(meter.measured().integrated)
 }
 

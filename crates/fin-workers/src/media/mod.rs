@@ -87,6 +87,7 @@ mod render_pipeline;
 #[cfg(feature = "test-hooks")]
 mod render_probe;
 mod render_verify;
+mod render_verify_edits;
 mod render_video;
 pub mod replay;
 mod scale;

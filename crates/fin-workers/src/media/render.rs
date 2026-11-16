@@ -48,7 +48,7 @@ use super::mix_sources::{Mode, Opener};
 use super::render_audio::{self, AudioCtl, AudioOut, AudioPhase, ExportAudio, export_audio};
 use super::render_encode::{self, ExportMux, export_config};
 use super::render_pipeline::{self, JobCtl, Rendered, VideoOut};
-use super::render_verify::{self, Expected, Verified, VerifyCtl};
+use super::render_verify::{self, Expected, Verified, VerifyCtl, VerifyUnit};
 use super::render_video::RenderFrames;
 use super::{Warm, job_error};
 
@@ -80,9 +80,13 @@ impl VerifyCtl for VerifyJob<'_, '_> {
         self.0.cancelled().is_some()
     }
 
-    fn progress(&mut self, done: u64, total: u64) {
+    fn progress(&mut self, unit: VerifyUnit, done: u64, total: u64) {
+        let unit = match unit {
+            VerifyUnit::Bytes => ProgressUnit::Bytes,
+            VerifyUnit::Samples => ProgressUnit::Frames,
+        };
         self.0.progress(
-            Progress::new(done as f64, ProgressUnit::Frames)
+            Progress::new(done as f64, unit)
                 .of(total as f64)
                 .phase("verify"),
         );
@@ -253,6 +257,8 @@ fn render(
         audio: p.template.audio.codec,
         frames: frames.frames,
         size: frames.viewport.frame,
+        timescale,
+        tick,
         samples: frames.range.samples,
         priming: audio_report.priming,
         first: &video.first,
