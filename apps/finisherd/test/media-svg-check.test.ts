@@ -422,7 +422,7 @@ describe("the verdict store", () => {
     const policy = process.platform === "linux" ? "addressSpace" : process.platform === "win32" ? "jobObject" : "sampled";
     expect(key.slice(1)).toEqual([v.renderVersion, v.svgStack, MEDIA_SVG_CHECK, 1, v.svgPrepass, policy]);
     // 4: the follow-up review of 6b3cffbb's rules (bare `@`, prefixed `style` and `id`, the cost model).
-    expect(v.svgPrepass).toBeGreaterThanOrEqual(4);
+    expect(v.svgPrepass).toBeGreaterThanOrEqual(5);
   }, 60_000);
 
   test("the memory policy is the host's: cgroups, a job object, the address space, or a sampler", () => {
