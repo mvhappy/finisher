@@ -34,8 +34,9 @@ test("main_build_instantiates", async (t) => {
   const wasm = await loadMain();
   assert.equal(typeof wasm.version(), "string");
   assert.match(wasm.version(), /^\d+\.\d+\.\d+/);
-  // The placeholder is the only export the main build is asserted to have here.
-  assert.deepEqual(Object.keys(wasm).filter((k) => typeof wasm[k] === "function" && !/^(initSync|default|__wbg)/.test(k)).sort(), ["version"]);
+  // The placeholder is the one export asserted here; each binding task asserts its own beside it
+  // (the session's: crates/fin-wasm/tests/node/t0.mjs `node_session_exports_present`).
+  assert.ok(Object.keys(wasm).includes("version"));
 });
 
 test("moduleImports_sees_an_import", () => {
