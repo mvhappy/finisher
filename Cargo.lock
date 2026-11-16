@@ -1191,6 +1191,20 @@ dependencies = [
 [[package]]
 name = "fin-captions"
 version = "0.0.0"
+dependencies = [
+ "blake3",
+ "fin-core",
+ "fin-testfonts",
+ "fin-text",
+ "libm",
+ "png",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "skrifa 0.44.0",
+ "swash",
+ "zeno",
+]
 
 [[package]]
 name = "fin-codecs"
