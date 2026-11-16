@@ -1,0 +1,5 @@
+/**
+ * `@finisher/preview`: the in-browser preview engine (sub-project 6F). Model types come from
+ * `@finisher/core-types` only; the engine itself lands task by task.
+ */
+export const PREVIEW_PACKAGE = "@finisher/preview";

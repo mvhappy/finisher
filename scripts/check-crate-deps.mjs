@@ -25,6 +25,10 @@
 //   `fin-plugin-api` and `fin-shm` of the workspace, and never wgpu: a plugin built on it carries
 //   nothing of the server (`fin-node`, `fin-registry`) or the media engine (`fin-codecs`);
 // - `fin` and `fin-node` link neither the SDK nor the harness (`fin-plugin-test`).
+// - `fin-wasm` (the browser's engine, 6F Task 1) links `fin-core`, `fin-text`, `fin-media`,
+//   `fin-container`, `fin-compositor`, `fin-audio`, `fin-captions` and `fin-graphics` (features
+//   `image` and `svg` only) and nothing else of the workspace: never `fin-codecs`, `fin-shm`,
+//   `fin-store`, `fin-node`, `fin-fonts` (its fetcher), `fin-thorvg-sys` or `fin-graphics/lottie`.
 // Each breach is CRATE_DEPENDENCY naming the path's two ends.
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
@@ -49,12 +53,19 @@ export const RULES = [
   { from: "fin-node", forbid: SVG_PARSERS, why: "fin-node parses no SVG: the pre-pass and usvg run in media.svgCheck's worker" },
   { from: "fin-probe", forbid: SVG_PARSERS, why: "fin-probe only sniffs an SVG: the pre-pass and usvg run in media.svgCheck's worker" },
 ];
+/** Why `fin-wasm` is confined; the crates it may reach (6F Global Constraints). */
+export const WASM_WHY = "fin-wasm runs in the browser: it links fin-core, fin-text, fin-media, fin-container, fin-compositor, fin-audio, fin-captions and fin-graphics (image, svg) only (6F)";
+export const WASM_MAY = ["fin-core", "fin-text", "fin-media", "fin-container", "fin-compositor", "fin-audio", "fin-captions", "fin-graphics"];
 /** Members whose closure may hold no other workspace member than the listed ones. */
 export const CONFINED = [
   { crate: "fin-dataset-inputs", may: ["fin-core"], why: "the dataset builder reads the journal's files only, never control.db" },
   { crate: "fin-audio", may: ["fin-core", "fin-media"], why: "the audio crate is pure: it links fin-core and fin-media only" },
   { crate: "fin-captions", may: ["fin-core", "fin-text"], why: "the caption raster is pure: it links fin-core and fin-text only" },
   { crate: "fin-plugin-sdk", may: ["fin-core", "fin-jobs", "fin-plugin-api", "fin-shm"], why: "a plugin built on the SDK carries nothing of the server or the media engine" },
+  // fin-thorvg-sys is tolerated in the closure only because `cargo metadata` unifies features
+  // across the workspace (the workers' `lottie` shows on fin-graphics' node); fin-wasm declaring
+  // it or fin-graphics' `lottie` feature is checked on its own declarations below.
+  { crate: "fin-wasm", may: [...WASM_MAY, "fin-thorvg-sys"], why: WASM_WHY },
 ];
 /** Crates only the listed members may link. */
 export const ONLY = [
@@ -141,6 +152,14 @@ export function check(doc) {
   }
   for (const b of BANNED)
     for (const id of g.members) if (reach(g.name(id)).has(b.name)) breach(g.name(id), b.name, b.why);
+  // fin-graphics' `lottie` feature is thorvg (C++, native only): never in fin-wasm, which uses
+  // dotlottie-web in the browser (6F Decision 21). Declared features only: `cargo metadata` has
+  // no per-target unification the gate could rely on.
+  for (const d of g.packages.get(g.member("fin-wasm"))?.dependencies ?? []) {
+    if (d.name === "fin-thorvg-sys" && d.kind !== "dev") breach("fin-wasm", d.name, WASM_WHY);
+    if (d.name === "fin-graphics" && d.kind !== "dev" && (d.features ?? []).includes("lottie"))
+      out.push("CRATE_DEPENDENCY: fin-wasm takes fin-graphics with its lottie feature (thorvg is C++ and native only: the browser's Lottie is dotlottie-web)");
+  }
   const workers = g.packages.get(g.member("fin-workers"));
   for (const d of workers?.dependencies ?? []) {
     if (d.name !== "fin-fonts" || d.kind === "dev") continue;

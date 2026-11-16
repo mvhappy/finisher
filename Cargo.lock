@@ -1670,6 +1670,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "fin-wasm"
+version = "0.0.0"
+dependencies = [
+ "fin-audio",
+ "fin-captions",
+ "fin-compositor",
+ "fin-container",
+ "fin-core",
+ "fin-graphics",
+ "fin-media",
+ "fin-text",
+ "js-sys",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
 name = "fin-workers"
 version = "0.0.0"
 dependencies = [
