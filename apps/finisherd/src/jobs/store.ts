@@ -21,14 +21,17 @@ import { jobs0001 } from "../control/migrations/jobs/0001.ts";
 import { jobs0002 } from "../control/migrations/jobs/0002.ts";
 import { jobs0003 } from "../control/migrations/jobs/0003.ts";
 import { jobs0004 } from "../control/migrations/jobs/0004.ts";
+import { jobs0005 } from "../control/migrations/jobs/0005.ts";
 import { ulid } from "../control/ulid.ts";
+import { EngineStateStore } from "./engine-state.ts";
 import type { ItemOutcome } from "./kinds.ts";
 
 // 0002 only adds a column an older reader ignores and 0003 only indexes. 0004's `host` must not be
 // ignored: a reader before it would replay a recovered matte job's `onSucceeded` without the
 // caller's guard, and job kinds are looked up by name alone (no reader refuses a kind version), so
-// only the chain fences it: readers before 4 refuse the database (6D Task 17 review B4).
-registerChain("jobs", [jobs0001, jobs0002, jobs0003, jobs0004], { formatVersion: 4, minReaderVersion: 4 });
+// only the chain fences it: readers before 4 refuse the database (6D Task 17 review B4). 0005 only
+// adds tables an older reader ignores (it then dispatches at start, as before CTRL-J6).
+registerChain("jobs", [jobs0001, jobs0002, jobs0003, jobs0004, jobs0005], { formatVersion: 5, minReaderVersion: 4 });
 
 const DAY_MS = 86_400_000;
 export const RETENTION_MAX_AGE_MS = 7 * DAY_MS;
@@ -233,12 +236,15 @@ export const DEDUPE_SQL = {
 export class JobStore {
   readonly #store: ControlStore;
   readonly #clock: () => number;
+  /** The engine's persisted control state: `pause {all}` and holds (jobs 0005, CTRL-J6). */
+  readonly engineState: EngineStateStore;
   readonly #s: Record<string, StatementSync>;
   readonly #lists = new Map<string, StatementSync>();
 
   constructor(store: ControlStore, clock: () => number = Date.now) {
     this.#store = store;
     this.#clock = clock;
+    this.engineState = new EngineStateStore(store);
     const db = store.db;
     const p = (sql: string): StatementSync => db.prepare(sql);
     this.#s = {

@@ -21,6 +21,12 @@ export const RETENTION_EVERY_MS = 60 * 60_000;
 export const CLOSE_GRACE_MS = 2000;
 const SHUTDOWN_GRACE_MS = 2000;
 const CRASH_WAIT_MS = 5000;
+/**
+ * How long after a start a queued row whose kind is not registered waits for it (a plugin's
+ * kind registered late) before it fails `JOB_KIND_UNKNOWN` (readiness audit CTRL-J6). Counted
+ * from the start, on the engine's clock.
+ */
+export const UNKNOWN_KIND_GRACE_MS = 5 * 60_000;
 
 /** A batch kind's items not yet acknowledged in `job_items`. */
 function itemsLeft(store: JobStore, row: JobRow, kind: KindSpec): ReadonlyArray<string> | undefined {
@@ -78,15 +84,34 @@ export async function recover(e: Engine): Promise<void> {
     }
     await interruptRow(e, row, kind);
   }
+  let unknown = 0;
   for (const j of store.queued()) {
     const kind = e.kinds.kind(j.kind);
     if (kind === undefined) {
-      log("warning", `job ${j.id}: its kind ${j.kind} is not registered; it stays queued`);
+      unknown++;
+      log("warning", `job ${j.id}: its kind ${j.kind} is not registered; it fails in ${UNKNOWN_KIND_GRACE_MS / 1000} s unless the kind registers`);
       continue;
     }
     e.enqueue(j, kind);
   }
+  if (unknown > 0) e.stopKindGrace = e.d.timers.after(UNKNOWN_KIND_GRACE_MS, () => settleUnknownKinds(e));
   retention(e, false);
+}
+
+/**
+ * `UNKNOWN_KIND_GRACE_MS` after the start: each queued row the engine never indexed is queued
+ * now when its kind has registered since, else fails `JOB_KIND_UNKNOWN`.
+ */
+function settleUnknownKinds(e: Engine): void {
+  e.stopKindGrace = undefined;
+  if (e.closing || e.crashed) return;
+  for (const j of e.d.store.queued()) {
+    if (e.resources.has(j.id)) continue; // indexed (or held) already
+    const kind = e.kinds.kind(j.kind);
+    if (kind !== undefined) e.enqueue(j, kind);
+    else e.track(e.end(j.id, "failed", { error: data(finError("JOB_KIND_UNKNOWN", `no kind ${j.kind}`, { kind: j.kind })) }));
+  }
+  e.pump();
 }
 
 /**
@@ -114,6 +139,7 @@ function retention(e: Engine, leftovers: boolean): void {
 function stopTimers(e: Engine): void {
   e.closing = true;
   e.stopRetention?.();
+  e.stopKindGrace?.();
   e.cancelWake();
 }
 
