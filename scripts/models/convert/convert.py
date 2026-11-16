@@ -150,9 +150,13 @@ def stand_in_excluded_modules():
         def fail(*_a, **_k):
             raise RuntimeError(f"{qual}: excluded from the conversion environment for licence reasons")
         return fail
+    def lookup(attr, _n):
+        if attr.startswith("__"):  # module protocol (__file__, __path__, …): absent, as inspect and importlib expect
+            raise AttributeError(attr)
+        return refused(f"{_n}.{attr}")
     for name in EXCLUDED_MODULES:
         mod = types.ModuleType(name)
-        mod.__getattr__ = lambda attr, _n=name: refused(f"{_n}.{attr}")
+        mod.__getattr__ = lambda attr, _n=name: lookup(attr, _n)
         sys.modules[name] = mod
     sys.modules["soundfile"].available_formats = lambda: {}
 
