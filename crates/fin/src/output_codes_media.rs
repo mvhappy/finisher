@@ -12,6 +12,9 @@ pub(super) const MEDIA_VALIDATION_CODES: &[&str] = &[
     // memory (6D Decision 13), at `asset.probe`.
     "SVG_UNSAFE",
     "SVG_INVALID",
+    // A Lottie template whose `media.templateCheck` failed: thorvg refused it, or it crashed,
+    // hung or ran out of memory (6D Decisions 17 and 27), at `asset.probe` and at commit.
+    "TEMPLATE_INVALID",
     // An asset's content changed between a request and the job that serves it (6B-1 Task 11:
     // `media.probeDeep`'s fingerprint check).
     "ASSET_CHANGED",
@@ -46,6 +49,9 @@ pub(super) const MEDIA_UNAVAILABLE_CODES: &[&str] = &[
     // An SVG's `media.svgCheck` could not run (6D Task 14: no media worker, the queue full,
     // cancelled, a staging failure), at `asset.probe`: `details.reason`; retry later.
     "SVG_UNCHECKED",
+    // A Lottie template's `media.templateCheck` could not run (6D Decision 27: no media worker,
+    // the queue full, cancelled, the wait out), at `asset.probe` or at commit: retry later.
+    "TEMPLATE_UNCHECKED",
     // No matte producer runs on this server (6D Task 17, `media.matte.encode`): sub-project 8's
     // plugins bring them; a test-hooks build has its own.
     "MATTE_PRODUCER_UNAVAILABLE",

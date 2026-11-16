@@ -101,12 +101,12 @@ export const VALIDATION_CODES: ReadonlyArray<string> = [
 
 /** The media engine's (sub-project 6 spec §17; `output_codes_media.rs`): exit 3. */
 export const MEDIA_VALIDATION_CODES: ReadonlyArray<string> = [
-  "UNSUPPORTED_TRANSFORM", "MEDIA_CORRUPT", "MEDIA_LIMIT", "SVG_UNSAFE", "SVG_INVALID", "ASSET_CHANGED", "EXPORT_DESTINATION",
+  "UNSUPPORTED_TRANSFORM", "MEDIA_CORRUPT", "MEDIA_LIMIT", "SVG_UNSAFE", "SVG_INVALID", "TEMPLATE_INVALID", "ASSET_CHANGED", "EXPORT_DESTINATION",
 ];
 
 /** The media engine's (`output_codes_media.rs`): exit 5. */
 export const MEDIA_UNAVAILABLE_CODES: ReadonlyArray<string> = [
-  "GPU_UNAVAILABLE", "GPU_DEVICE_LOST", "GPU_OUT_OF_MEMORY", "CODEC_UNAVAILABLE", "ENCODER_HUNG", "CACHE_IO", "PROXY_UNAVAILABLE", "SHM_REFUSED", "SVG_UNCHECKED", "MATTE_PRODUCER_UNAVAILABLE",
+  "GPU_UNAVAILABLE", "GPU_DEVICE_LOST", "GPU_OUT_OF_MEMORY", "CODEC_UNAVAILABLE", "ENCODER_HUNG", "CACHE_IO", "PROXY_UNAVAILABLE", "SHM_REFUSED", "SVG_UNCHECKED", "TEMPLATE_UNCHECKED", "MATTE_PRODUCER_UNAVAILABLE",
 ];
 
 /** The exit code of an error code, in `fin`'s order: denied, pending, usage, conflict, unavailable, validation, else 6. */

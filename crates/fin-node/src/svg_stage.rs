@@ -13,6 +13,12 @@ use std::path::{Path, PathBuf};
 use fin_core::CoreError;
 use serde_json::json;
 
+/// Whether a probe of `kind` stages its bytes: an SVG (`media.svgCheck`) and a Lottie template
+/// (`media.templateCheck`, 6D Task 24: the probe copies the whole dotLottie it read).
+pub fn stages(kind: fin_core::AssetKind) -> bool {
+    matches!(kind, fin_core::AssetKind::Svg | fin_core::AssetKind::LottieTemplate)
+}
+
 /// A stage being written: its private temporary file, renamed over the stage by [`Staging::keep`]
 /// and removed otherwise (also when dropped).
 pub struct Staging {
@@ -58,7 +64,8 @@ impl Staging {
         self.file.as_mut().expect("open until kept or dropped")
     }
 
-    /// The bytes written are the stage (`svg`: the probe found an SVG), else nothing is kept.
+    /// The bytes written are the stage (`svg`: the probe found a kind it stages, [`stages`]),
+    /// else nothing is kept.
     pub fn keep(mut self, svg: bool) -> Result<(), CoreError> {
         let Some(file) = self.file.take() else {
             return Ok(());

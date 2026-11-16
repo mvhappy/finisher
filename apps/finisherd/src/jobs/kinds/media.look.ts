@@ -34,6 +34,7 @@ import { mediaJournal } from "./media.journal.ts";
 import { mediaListenKind } from "./media.listen.ts";
 import { type MatteKindDeps, mediaMatteEncodeKind, mediaTestMatteProducerKind } from "./media.matteEncode.ts";
 import { type SvgCheckKindDeps, mediaSvgCheckKind } from "./media.svgCheck.ts";
+import { type TemplateCheckKindDeps, mediaTemplateCheckKind } from "./media.templateCheck.ts";
 import { mediaPcmKind } from "./media.pcm.ts";
 import { mediaProbeDeepKind } from "./media.probeDeep.ts";
 import { type ProxyKindDeps, mediaProxyKind } from "./media.proxy.ts";
@@ -81,6 +82,10 @@ export interface MediaKindDeps {
   readonly svgChecks?: Pick<SvgChecks, "staged" | "passing" | "ensure">;
   /** Tests shorten `media.svgCheck`'s limits. */
   readonly svgCheckLimits?: Pick<SvgCheckKindDeps, "timeoutS" | "memory">;
+  /** `media.templateCheck`'s staged inputs (6D Decisions 17 and 27); absent: no `media.templateCheck`. */
+  readonly templateChecks?: { readonly staged: (fingerprint: string) => string | undefined };
+  /** Tests shorten `media.templateCheck`'s limits. */
+  readonly templateCheckLimits?: Pick<TemplateCheckKindDeps, "timeoutS" | "memory">;
 }
 
 /** The job's params as the kind reads them: `LookParams`, whose pins the submitter must set. */
@@ -347,6 +352,7 @@ export function registerMediaKinds(registry: KindRegistry, deps: MediaKindDeps):
   registry.registerKind(mediaCapabilitiesKind());
   if (deps.shaderCache !== undefined) registry.registerKind(mediaShaderCacheKind(deps.shaderCache, deps.jobsRoot ?? join(deps.serverData, "jobs")));
   if (deps.svgChecks !== undefined) registry.registerKind(mediaSvgCheckKind({ staged: deps.svgChecks.staged, ...deps.svgCheckLimits }));
+  if (deps.templateChecks !== undefined) registry.registerKind(mediaTemplateCheckKind({ staged: deps.templateChecks.staged, ...deps.templateCheckLimits }));
   const { onBranch } = deps.projects;
   const report = deps.proxy === undefined ? {} : { report: deps.proxy.report };
   if (onBranch !== undefined) registry.registerKind(mediaProbeDeepKind({ ...deps, ...report, projects: { onBranch } }));

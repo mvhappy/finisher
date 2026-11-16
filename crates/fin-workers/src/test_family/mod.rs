@@ -20,6 +20,7 @@ mod batch;
 pub mod helper;
 mod kinds;
 pub mod matte_producer;
+pub mod template_hooks;
 #[cfg(windows)]
 mod windows;
 

@@ -156,6 +156,8 @@ export interface RegistryOptions {
   readonly onOpened?: (projectId: string) => void; // 5E Decision 22: a project was loaded (re-derived reviews)
   /** A transaction was committed through `commit` (6B-1 Task 14: assets used for the first time get a 1080 proxy). */
   readonly onCommitted?: (projectId: string, committed: CommittedTx) => void;
+  /** Asked before `commit` takes the commit lock; a failure commits nothing (6D Decision 27: `media/template-gate.ts`). */
+  readonly commitGate?: (projectId: string, dir: string, tx: unknown) => Effect.Effect<void, FinError>;
 }
 
 /** 10 minutes. */
@@ -166,7 +168,7 @@ const MAIN = "main";
 
 export function makeProjectRegistry(
   serverData: string,
-  { hubCapacity = DEFAULT_HUB_CAPACITY, libraryUse, idleCloseMs = DEFAULT_IDLE_CLOSE_MS, onOpened, onCommitted }: RegistryOptions = {},
+  { hubCapacity = DEFAULT_HUB_CAPACITY, libraryUse, idleCloseMs = DEFAULT_IDLE_CLOSE_MS, onOpened, onCommitted, commitGate }: RegistryOptions = {},
 ): Effect.Effect<ProjectRegistryShape, never, Scope.Scope> {
   return Effect.gen(function* () {
     const index = yield* Effect.acquireRelease(
@@ -514,7 +516,7 @@ export function makeProjectRegistry(
 
       commit: (projectId, tx, generation, meta) =>
         withOpen(projectId, (p) =>
-          using(p, p.commitLock.withPermits(1)(
+          using(p, Effect.andThen(commitGate?.(projectId, p.dir, tx) ?? Effect.void, p.commitLock.withPermits(1)(
             Effect.uninterruptible(
               Effect.tap(
                 call<CommittedTx>(p, (e) =>
@@ -527,7 +529,7 @@ export function makeProjectRegistry(
                   }),
               ),
             ),
-          )),
+          ))),
         ),
 
       snapshot: (projectId, requested) =>

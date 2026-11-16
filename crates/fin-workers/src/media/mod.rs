@@ -45,6 +45,9 @@
 //! - `media.svgCheck` v1 (6D Decision 13, cold and single-use): an SVG converted and drawn once
 //!   at its largest raster under the host's time and memory limits, so a look may draw it
 //!   (`svg_check.rs`; the conversion is `svgs::draw`, the look's own).
+//! - `media.templateCheck` v1 (6D Decisions 17 and 27, cold and single-use): a Lottie template
+//!   loaded by thorvg and four frames drawn at 256 px under the same limits, before `asset.probe`
+//!   or a client's commit accepts it (`template_check.rs`).
 //! - `media.matteEncode` v1 (6D Task 17, cold and single-use): a producer's alpha chunks encoded
 //!   as a full-range luma AV1 at the source's sample table (`matte_encode.rs`); test-hooks
 //!   builds add `media.testMatteProducer`, the producer that writes such chunks
@@ -101,6 +104,9 @@ mod shader_cache;
 mod sources;
 mod svg_check;
 mod svgs;
+mod template_check;
+#[cfg(feature = "test-hooks")]
+pub(crate) use svg_check::limit_address_space;
 #[cfg(feature = "test-hooks")]
 mod test_faults;
 mod thumbs;
@@ -121,6 +127,7 @@ static KINDS: &[KindVersion] = &[
     KindVersion::new("media.listen", 1),
     KindVersion::new("media.shaderCache", 1),
     KindVersion::new("media.svgCheck", 1),
+    KindVersion::new("media.templateCheck", 1),
     KindVersion::new("media.matteEncode", 1),
     #[cfg(feature = "test-hooks")]
     KindVersion::new("media.testMatteProducer", 1),
@@ -242,6 +249,7 @@ impl Family for MediaFamily {
             ("media.listen", 1) => listen::run(job, ctx, &mut self.state),
             ("media.shaderCache", 1) => shader_cache::run(job),
             ("media.svgCheck", 1) => svg_check::run(job, ctx, self.warm),
+            ("media.templateCheck", 1) => template_check::run(job, ctx, self.warm),
             ("media.matteEncode", 1) => matte_encode::run(job, ctx, self.warm, &mut self.state),
             #[cfg(feature = "test-hooks")]
             (crate::test_family::matte_producer::KIND, 1) => {
