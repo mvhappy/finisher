@@ -389,6 +389,22 @@ fn linux_static_h264_refused_with_plugin_fix() {
     }
 }
 
+/// No cached answer: VideoToolbox's encoder is answer-only (its decoder is in the static table
+/// on macOS), so H.264 export on macOS waits for an answer that lists it.
+#[test]
+fn macos_static_h264_encode_refused() {
+    let mut social = t("social-9x16-1080p").clone();
+    social.audio.codec = AudioCodec::Opus;
+    social.audio.bitrate = 160_000;
+    let e = choose::encoders(&social, &CapsView::Static, Os::MacOs).unwrap_err();
+    let m = missing(&e);
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert_eq!(
+        (m[0]["codec"].clone(), m[0]["reason"].clone()),
+        (json!("h264"), json!("noEncoder"))
+    );
+}
+
 #[test]
 fn static_av1_opus_supported_everywhere() {
     for os in [Os::Linux, Os::MacOs, Os::Windows] {
@@ -649,6 +665,35 @@ fn hevc_template_with_plugin_encoder() {
     let e = choose::encoders(&hevc(), &CapsView::V2(&caps), Os::Linux).unwrap();
     assert_eq!(backends(&e), (vec!["codec-plugin"], vec!["vo-aacenc"]));
     assert_eq!(e.video.candidates[0].class, VendorClass::Plugin);
+}
+
+/// HEVC Main 10 is encoded under the 10-bit row (the depth comes from the profile).
+#[test]
+fn hevc_main10_picks_the_10_bit_row() {
+    let mut h = hevc();
+    h.video.profile = Profile::Main10;
+    let caps = v2(
+        vec![
+            CodecCaps {
+                bit_depth: Some(10),
+                ..row(
+                    VideoCodec::Hevc,
+                    Profile::Main10,
+                    vec![encoder("codec-plugin", VendorClass::Plugin)],
+                    vec![],
+                )
+            },
+            row(
+                VideoCodec::Hevc,
+                Profile::Main10,
+                vec![encoder("eight-bit-only", VendorClass::Plugin)],
+                vec![],
+            ),
+        ],
+        vec![vo_aacenc()],
+    );
+    let e = choose::encoders(&h, &CapsView::V2(&caps), Os::Linux).unwrap();
+    assert_eq!(backends(&e).0, vec!["codec-plugin"]);
 }
 
 /// AAC-LC from vo-aacenc on Linux only; macOS and Windows wait for 6C Tasks 15–16.

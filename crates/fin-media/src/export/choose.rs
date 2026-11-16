@@ -18,7 +18,8 @@
 //!   `BACKENDS` lists VideoToolbox). A refusal passes on those rows' guidance about encoding
 //!   (or about both directions) only. Audio comes from the audio rows the same way; a missing
 //!   audio row (before 6C Task 17) falls back to the static tables;
-//! - `Static` (no answer cached): the backends with code in every build for the OS: SVT-AV1;
+//! - `Static` (no answer cached): the encoders every build for the OS serves without asking
+//!   (`BackendEntry::serves_without_answer`: SVT-AV1; an OS encoder only from an answer);
 //!   libopus, and vo-aacenc on Linux.
 //!
 //! The H.264 level depends on the output size and rate, so [`ExportEncoders`]' `level` is
@@ -255,7 +256,7 @@ fn video(
         CapsView::Static => (
             BACKENDS
                 .iter()
-                .filter(|b| b.encode.contains(&codec) && b.has_code_on(os))
+                .filter(|b| b.serves_without_answer(os, Direction::Encode, codec))
                 .map(|b| (b.name.to_string(), b.class, false))
                 .collect(),
             vec![],
