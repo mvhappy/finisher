@@ -345,6 +345,11 @@ export interface CliHomeRule {
   readonly own?: OwnScope;
   /** Set on a confined rule (`ruleFor`): identities are judged only for paths inside these. */
   readonly identityWithin?: readonly string[];
+  /**
+   * What this session may write, as given and resolved (`sandbox.ts`; review 7D codexo-13): no
+   * inventory source may lie there, nor in any session's workspace, at any check (`cli-overlap.ts`).
+   */
+  readonly writable?: readonly string[];
 }
 
 const confinedOf = new WeakMap<CliHomeRule, CliHomeRule>();

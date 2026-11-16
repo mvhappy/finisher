@@ -58,7 +58,10 @@ for(const mode of [false,true]) {
  });
  for(const fault of ["EACCES","EIO","ELOOP"]) test(`source walk lstat ${fault} fails closed (${mode})`,async()=>{
   const r=await rule(mode), env=hostEnv(), source=join(cfg,".credentials.json"), ordinary=put(join(cfg,"skills/ordinary"));
-  const injected:PathEnv={...env,lstat:p=>{if(p===source) throw Object.assign(Error("injected"),{code:fault}); return env.lstat(p);}};
+  // Into both calls a platform's source walk makes (Windows PC run at db5d6921: on win32 the inventory
+  // made no `lstat` before the walk ran there too; `fileId` is the stat every platform makes).
+  const fail=(p:string)=>{if(p===source) throw Object.assign(Error("injected"),{code:fault});};
+  const injected:PathEnv={...env,lstat:p=>{fail(p); return env.lstat(p);},fileId:p=>{fail(p); return env.fileId(p);}};
   expect(inventory(r,injected).incomplete.length).toBeGreaterThan(0);
   expect(cliHomeVerdict(r,ws,"Read",{file_path:ordinary},injected)).toBe("incomplete");
  });

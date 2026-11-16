@@ -19,6 +19,7 @@
 // `SpawnOptions.cliHome`, plan 7D Task 19), `--version` on the throwaway `HOME`. **Finisher opens
 // nothing in the CLI's home**: only the CLI reads it; the sign-in commands are printed for a
 // person (TODO(7E Task 9R): they still name the revision 3–11 sign-in home).
+import { homeOverlapProblem } from "../cli-overlap.ts";
 import { realpathSync, statSync } from "node:fs";
 import { posix, win32 } from "node:path";
 import type { FinError, ProviderInfo } from "@finisher/contracts";
@@ -379,6 +380,15 @@ export function codexProviderInfo(deps: CodexDetectDeps): Effect.Effect<Provider
           ...(problem === undefined ? {} : { problem: problemOf(problem) }),
         };
       }),
+      // The server-wide overlap (review 7D codexo-13): a CLI-home inventory source in any session's
+      // writable area is the user's layout, so the line says so with the fix, for every session alike.
+      Effect.flatMap((info) =>
+        info.problem !== undefined
+          ? Effect.succeed(info)
+          : Effect.promise(() => homeOverlapProblem("codex", deps.sandbox.serverData, deps.sandbox.platform ?? process.platform, deps.sandbox.parent ?? process.env).catch(() => undefined)).pipe(
+              Effect.map((o): ProviderInfo => (o === undefined ? info : { ...info, problem: { code: o.code, message: o.message, ...(o.fix === undefined ? {} : { fix: o.fix }) } })),
+            ),
+      ),
       Effect.catch((e: FinError) => {
         const version = (e.details as { version?: unknown } | null)?.version;
         const detected = e.code === "PROVIDER_VERSION" || e.code === "PROVIDER_PROTOCOL";

@@ -88,7 +88,7 @@ export interface Expiry {
 }
 
 /** Why the runtime denied a request, in words for the provider's model. */
-export function denyMessage(why: { readonly reason: string; readonly rule?: string; readonly layer?: string }): string {
+export function denyMessage(why: { readonly reason: string; readonly rule?: string; readonly layer?: string; readonly folder?: string }): string {
   switch (why.reason) {
     case "rule":
       return `Finisher's rule ${why.rule ?? "?"} (${why.layer ?? "?"} layer) denies this call. Do not retry it.`;
@@ -105,6 +105,7 @@ export function denyMessage(why: { readonly reason: string; readonly rule?: stri
       if (why.rule === "cliHome.aliased") return "Finisher refuses this file, or a search over a folder holding it: it is a hard link to a CLI's sign-in or key file. Do not retry it.";
       if (why.rule === "cliHome.incomplete") return "Finisher refuses this file tool for now: it could not read, resolve or list a CLI's credential folder in full (unreadable, a link loop, or too many entries), so it cannot tell whether this path leads to a credential. Fix that folder, then retry.";
       if (why.rule === "cliHome.unscannable") return "Finisher refuses this search: it could not check every folder under it for a link to a sign-in file (a folder it cannot read, or more than 50,000 entries). Search a smaller folder.";
+      if (why.rule === "cliHome.inventoryWritable") return `Finisher refuses this file tool: the CLI home's ${why.folder ?? "folder"} reaches where a Finisher session can write, so the guard cannot rely on it (review 7D codexo-13). A person must move or unlink that folder; do not retry until then.`;
       if (why.rule === "cliHome.unresolvable") return "Finisher refuses a path it cannot resolve as the CLI would open it (too long, a loop, a dangling link, or a spelling it does not accept). Do not retry it.";
       return "Finisher refuses a file tool on a CLI's own configuration and sign-in folder. Do not retry it.";
     case "expired":
@@ -192,17 +193,19 @@ export class ProviderRequests {
     const tool = e.tool ?? "unknown";
     const input = e.input ?? null;
     const base = { requestId: e.id, kind: "provider", tool, input };
-    const answer = async (allow: boolean, node: { readonly reason: string; readonly rule?: string; readonly layer?: string }) => {
+    const answer = async (allow: boolean, node: { readonly reason: string; readonly rule?: string; readonly layer?: string }, folder?: string) => {
       await ctx.node({ ...base, decision: allow ? "allow" : "deny", by: "policy", ...node });
       if (allow) await this.#opened(ctx, tool, input);
-      const err = await ctx.respond(allow ? { kind: "approval", allow, ...callOf(ctx) } : { kind: "approval", allow, message: denyMessage(node) });
+      const err = await ctx.respond(allow ? { kind: "approval", allow, ...callOf(ctx) } : { kind: "approval", allow, message: denyMessage(folder === undefined ? node : { ...node, folder }) });
       if (err) ctx.log("agent runtime: the provider refused an answer", { code: err.code });
     };
     const decided = await run(this.#d.permissions.explain(ctx.session, { tool, input, ...(ctx.unconfined === true || ctx.unconfined === "cli" ? { unconfined: ctx.unconfined } : {}), ...(ctx.cliHome === undefined ? {} : { cliHome: ctx.cliHome }) }));
     if (Exit.isFailure(decided)) return answer(false, { reason: "rulesUnreadable" });
     const x = decided.value;
     const why = { reason: x.reason, ...(x.rule === undefined ? {} : { rule: x.rule }), ...(x.layer === undefined ? {} : { layer: x.layer }) };
-    if (x.decision !== "ask") return answer(x.decision === "allow", why);
+    // The folder an overlap names, for the person who must fix it (review 7D codexo-13).
+    if (x.folder !== undefined) ctx.log("agent runtime: a CLI-home folder reaches where a session can write", { folder: x.folder, rule: x.rule });
+    if (x.decision !== "ask") return answer(x.decision === "allow", why, x.folder);
     const approvals = this.#d.approvals();
     if (approvals === undefined || x.rule === undefined || x.layer === undefined) return answer(false, { reason: "approvalsUnavailable" });
     const subject = subjectOf({ command: x.command, tag: "provider.request", payload: input, rule: x.rule, layer: x.layer });

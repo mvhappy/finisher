@@ -63,6 +63,13 @@ export interface Inventory {
    * which `sandbox.ts` checks when a session opens).
    */
   readonly walked: readonly { readonly dir: string; readonly real: string; readonly whole: boolean }[];
+  /**
+   * Every potential source it considered, found or not (review 7D codexo-13): a credential file, a
+   * folder it walks or lists (git discovery's listings included), each with every place its walk
+   * passes (`traversal`; a missing target's prospective place included). `whole` when what lies
+   * below it counts too. The overlap rule (`cli-overlap.ts`) holds for every one, at every check.
+   */
+  readonly sources: readonly { readonly path: string; readonly passes: readonly string[]; readonly whole: boolean }[];
 }
 
 /** Why an identity check refuses, or false. */
@@ -75,17 +82,6 @@ export function idOf(env: PathEnv, p: string): FileId | null | "error" {
   } catch {
     return "error";
   }
-}
-
-/**
- * Whether `p`'s kernel walk (every link hop, `..` as the platform applies it) passes a per-process
- * path (`/proc`, `/dev/fd`, `/dev/std*`), or cannot be walked (review 7D codexo-11): such a source
- * resolves in the CLI's process, not here, so it is never resolved in finisherd and trusted.
- */
-function processRelative(env: PathEnv, p: string): boolean {
-  if (env.platform === "win32") return false;
-  const walk = traversal(p, env);
-  return walk === null || walk.some((x) => perProcess(x, env));
 }
 
 /** `p` resolved through every link on the way (`realpath`), or undefined where it cannot be. */
@@ -116,10 +112,26 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
   const targets = new Set<string>();
   const incomplete: string[] = [];
   const walkedAt: { dir: string; real: string; whole: boolean }[] = [];
+  const sources: { path: string; passes: string[]; whole: boolean }[] = [];
+  /**
+   * Records `p` as a potential source and answers whether its kernel walk (every link hop, `..` as
+   * the platform applies it) passes a per-process path (`/proc`, `/dev/fd`, `/dev/std*`) or cannot
+   * be walked (review 7D codexo-11): such a source resolves in the CLI's process, not here, so it is
+   * never resolved in finisherd and trusted.
+   */
+  // On every platform the walk is `traversal` (each component's `lstat`, each link's `readlink`,
+  // Windows' textual target semantics on win32), so a link hop is seen there too, besides the final
+  // `realpath` that records a source's real place (Windows PC run at db5d6921: win32 used to rely
+  // on `realpath` alone). Per-process paths exist only off Windows.
+  const checked = (p: string, whole: boolean): boolean => {
+    const walk = traversal(p, env);
+    sources.push({ path: p, passes: walk ?? [p], whole });
+    return walk === null || walk.some((x) => perProcess(x, env));
+  };
   // `known`: the real path when the caller has it (a plain entry of a resolved folder): no `realpath`.
   const count = (p: string, known?: string) => {
     // A source through a per-process path: what it names is the CLI process's, unknown here.
-    if (known === undefined && processRelative(env, p)) {
+    if (known === undefined && checked(p, false)) {
       incomplete.push(`${p}: it resolves through a per-process path`);
       return;
     }
@@ -146,7 +158,7 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
     const pathOnly = d.pathOnly === undefined ? undefined : new Set(d.pathOnly.map(f));
     const counts = (name: string) => (prefixes === undefined || prefixes.some((x) => f(name).startsWith(x))) && !except.has(f(name));
     const walk = (dir: string, top: boolean, known?: string): void => {
-      if (known === undefined && processRelative(env, dir)) {
+      if (known === undefined && checked(dir, d.top !== true)) {
         incomplete.push(`${dir}: it resolves through a per-process path`);
         return;
       }
@@ -221,7 +233,7 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
     const budget = { n: SCAN_BUDGET };
     const walked = new Set<string>();
     const walk = (dir: string): void => {
-      if (processRelative(env, dir)) {
+      if (checked(dir, true)) {
         incomplete.push(`${dir}: it resolves through a per-process path`);
         return;
       }
@@ -277,7 +289,7 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
         }
         // The per-process rule before any skip (review 7D codexo-12 B): a candidate the daemon sees
         // as missing or as a file may still be the CLI process's folder.
-        if (processRelative(env, at)) {
+        if (checked(at, true)) {
           incomplete.push(`${at}: it resolves through a per-process path`);
           continue;
         }
@@ -308,7 +320,7 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
   const gitDirs = (home: string): string[] =>
     [...expand(home, [".git"]), ...expand(home, ["plugins", "marketplaces", "*", ".git"]), ...expand(home, ["plugins", "cache", "*", "*", "*", ".git"])].filter((g) => {
       // The per-process rule before the folder test (review 7D codexo-12 B).
-      if (processRelative(env, g)) {
+      if (checked(g, true)) {
         incomplete.push(`${g}: it resolves through a per-process path`);
         return false;
       }
@@ -323,7 +335,7 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
   // submodules' gitdirs (`modules/**`, any depth: `yVs` clones with --recurse-submodules) and
   // worktrees included, by a bounded walk that never enters an object store and fails closed.
   for (const d of dirs) if (d.top === true && d.pathOnly !== undefined) for (const g of gitDirs(d.dir)) gitWalk(g);
-  return { ids, targets, incomplete, walked: walkedAt };
+  return { ids, targets, incomplete, walked: walkedAt, sources };
 }
 
 /** The rule's inventory on `env`, built afresh (`build`): no decision uses another's. */

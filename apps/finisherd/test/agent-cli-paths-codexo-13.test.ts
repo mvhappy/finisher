@@ -1,4 +1,8 @@
-// Review-only characterizations at db5d6921. Fake homes/dummy files only; no real CLI.
+// The codex-o probing re-check 7D codexo-13 (at db5d6921, `home/review-7d-guard-codexo-13`): its GAP
+// characterisations are now must-refuse regressions; fake homes and dummy files only. The overlap
+// rule holds for every potential inventory source — git-discovery listings, missing folder targets
+// and fixed credential files included, by every place their walk passes — at session start and at
+// every check (`inventoryWritable`, naming the folder, before any `incomplete`).
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -21,32 +25,31 @@ for(const name of ["workspace","shared","tmp","provider","memory"]) for(const sh
  const awaitRule=await rule();
  expect(()=>refuseWritableInventory(awaitRule,[shape==="linked-root"?alias:writable],"claudeCode")).toThrow();
 });
-for(const mode of [false,true]) for(const layout of ["plugins/marketplaces","plugins/cache"]) test.skipIf(process.platform!=="linux")(`GAP C late git link poisons shared inventory ${layout} ${mode}`,async()=>{
+for(const mode of [false,true]) for(const layout of ["plugins/marketplaces","plugins/cache"]) test.skipIf(process.platform!=="linux")(`S1 a git-discovery listing in a writable root is refused at start and at every check, not poisoned (${layout} ${mode})`,async()=>{
  const backing=dir(join(ws,"store"));dir(join(cfg,dirname(layout)));symlinkSync(backing,join(cfg,layout));
  const ordinary=put(join(cfg,"skills/ordinary")), r=await rule();
- expect(()=>refuseWritableInventory(r,[ws],"claudeCode")).not.toThrow();
- expect(inventory(ruleFor(r,mode),hostEnv()).walked.some(f=>f.real===backing)).toBe(false);
- expect(cliHomeVerdict(ruleFor(r,mode),ws,"Read",{file_path:ordinary})).toBe(false);
+ expect(()=>refuseWritableInventory(r,[ws],"claudeCode")).toThrow(/session is not started/);
+ // At every check, with the session's own writable roots: refused by name, before any `incomplete`.
+ const own={...r,writable:[ws]};
+ expect(cliHomeVerdict(ruleFor(own,mode),ws,"Read",{file_path:ordinary})).toBe("inventoryWritable");
  const clone=dir(join(backing,layout.endsWith("cache")?"m/p/1":"m"));symlinkSync("/proc/self/fd/222",join(clone,".git"));
- expect(cliHomeVerdict(ruleFor(r,mode),ws,"Read",{file_path:ordinary})).toBe("incomplete");
- const other=dir(join(root,"other-workspace"));
- expect(cliHomeVerdict(ruleFor(r,mode),other,"Read",{file_path:ordinary})).toBe("incomplete");
- unlinkSync(join(clone,".git"));expect(cliHomeVerdict(ruleFor(r,mode),ws,"Read",{file_path:ordinary})).toBe(false);
+ expect(cliHomeVerdict(ruleFor(own,mode),ws,"Read",{file_path:ordinary})).toBe("inventoryWritable");
+ unlinkSync(join(clone,".git"));
 });
-for(const layout of ["plugins/marketplaces","plugins/cache"]) test(`GAP C later session startup refusal ${layout}`,async()=>{
+for(const layout of ["plugins/marketplaces","plugins/cache"]) test(`S1 a git-discovery listing in a shared writable root refuses every session alike, whatever the agent does in it (${layout})`,async()=>{
  const shared=dir(join(root,"shared"));dir(join(cfg,dirname(layout)));symlinkSync(shared,join(cfg,layout));const r=await rule();
- expect(()=>refuseWritableInventory(r,[ws,shared],"claudeCode")).not.toThrow();
+ // Refused from the start, before any `.git` exists: no agent can toggle it by adding or removing one.
+ expect(()=>refuseWritableInventory(r,[ws,shared],"claudeCode")).toThrow(/session is not started/);
  const git=dir(join(shared,layout.endsWith("cache")?"m/p/1/.git":"m/.git"));put(join(git,"config"));
  expect(()=>refuseWritableInventory(r,[dir(join(root,"other")),shared],"claudeCode")).toThrow(/session is not started/);
- rmSync(git,{recursive:true});expect(()=>refuseWritableInventory(r,[ws,shared],"claudeCode")).not.toThrow();
+ rmSync(git,{recursive:true});expect(()=>refuseWritableInventory(r,[ws,shared],"claudeCode")).toThrow(/session is not started/);
 });
-test.skipIf(process.platform!=="linux")("GAP C absent walked target becomes folder after startup",async()=>{
+test.skipIf(process.platform!=="linux")("S2 a missing walked target in a writable root is refused at start (its prospective place) and at every check",async()=>{
  const late=join(ws,"later");symlinkSync(late,join(cfg,"unknown-folder"));const r=await rule();
- expect(()=>refuseWritableInventory(r,[ws],"claudeCode")).not.toThrow();
+ expect(()=>refuseWritableInventory(r,[ws],"claudeCode")).toThrow(/unknown-folder/);
  dir(late);symlinkSync("/proc/self/fd/222",join(late,"plant"));
  const ordinary=put(join(cfg,"skills/ordinary"));
- expect(cliHomeVerdict(ruleFor(r,false),ws,"Read",{file_path:ordinary})).toBe("incomplete");
- expect(()=>refuseWritableInventory(r,[ws],"claudeCode")).toThrow();
+ expect(cliHomeVerdict(ruleFor({...r,writable:[ws]},false),ws,"Read",{file_path:ordinary})).toBe("inventoryWritable");
 });
 test("held read-only-now folder is refused before later chmod",async()=>{
  const backing=dir(join(ws,"store"));symlinkSync(backing,join(cfg,"unknown-folder"));chmodSync(backing,0o500);
@@ -82,14 +85,13 @@ for(const name of ["workspace","shared","tmp","provider","memory"])test(`held se
  symlinkSync(writable,join(cfg,"unknown-folder"));const later=await open();
  expect(Exit.isFailure(later)).toBe(true);expect(JSON.stringify(later)).toContain("inventoryWritable");
 });
-test("GAP C real sandbox-open accepts writable git discovery then refuses a later session",async()=>{
+test("S1 a real sandbox open refuses a writable git-discovery layout from the first session on",async()=>{
  const {open,project,Exit}=await sessionFixture(), shared=dir(join(project,"workspace","shared"));
  dir(join(cfg,"plugins"));symlinkSync(shared,join(cfg,"plugins","marketplaces"));
- expect(Exit.isSuccess(await open())).toBe(true);
+ const first=await open();expect(Exit.isFailure(first)).toBe(true);expect(JSON.stringify(first)).toContain("inventoryWritable");
  const git=dir(join(shared,"m/.git"));put(join(git,"config"));
- const later=await open("01S0000000000000000000000E");expect(Exit.isFailure(later)).toBe(true);
- expect(JSON.stringify(later)).toContain("inventoryWritable");
- rmSync(git,{recursive:true});expect(Exit.isSuccess(await open("01S0000000000000000000000E"))).toBe(true);
+ expect(Exit.isFailure(await open("01S0000000000000000000000E"))).toBe(true);
+ rmSync(git,{recursive:true});expect(Exit.isFailure(await open("01S0000000000000000000000E"))).toBe(true);
 });
 
 for(const mode of [false,true])for(const candidate of ["plugins","plugins/marketplaces","plugins/marketplaces/m","plugins/cache","plugins/cache/m","plugins/cache/m/p","plugins/cache/m/p/1"])test.skipIf(process.platform!=="linux")(`held per-process discovery candidate ${candidate} ${mode}`,async()=>{
@@ -99,11 +101,27 @@ for(const mode of [false,true])for(const candidate of ["plugins","plugins/market
  expect(cliHomeVerdict(r,ws,"Read",{file_path:ordinary})).toBe("incomplete");
 });
 
-for(const mode of [false,true])test.skipIf(process.platform!=="linux")(`GAP C fixed credential file target can be replaced in writable parent ${mode}`,async()=>{
+for(const mode of [false,true])test.skipIf(process.platform!=="linux")(`S2 a fixed credential file whose target lies in a writable root is refused at start and at every check (${mode})`,async()=>{
  const token=put(join(ws,"dummy-token"));symlinkSync(token,join(cfg,".credentials.json"));
  const ordinary=put(join(cfg,"skills/ordinary")),r=await rule();
- expect(()=>refuseWritableInventory(r,[ws],"claudeCode")).not.toThrow();
- expect(cliHomeVerdict(ruleFor(r,mode),ws,"Read",{file_path:ordinary})).toBe(false);
+ expect(()=>refuseWritableInventory(r,[ws],"claudeCode")).toThrow(/credentials\.json/);
  unlinkSync(token);symlinkSync("/proc/self/fd/222",token);
- expect(cliHomeVerdict(ruleFor(r,mode),ws,"Read",{file_path:ordinary})).toBe("incomplete");
+ expect(cliHomeVerdict(ruleFor({...r,writable:[ws]},mode),ws,"Read",{file_path:ordinary})).toBe("inventoryWritable");
+});
+
+// Cross-session: a CLI home path that resolves into ANY Finisher session's workspace is a server-wide
+// unsafe configuration (any `<project>/workspace/…` holding `finisher.project.json` above it), so one
+// session's agent cannot make another session refuse or deny by what it does in its own workspace.
+test("cross-session: a home folder in another session's workspace refuses this session too, and agent.providers names it", async () => {
+  const project = dir(join(root, "proj")); put(join(project, "finisher.project.json"));
+  const other = dir(join(project, "workspace", "S-OTHER", "store"));
+  symlinkSync(other, join(cfg, "unknown-folder"));
+  const r = await rule();
+  // This session's own writable roots do not hold it; the structural rule still refuses it.
+  expect(() => refuseWritableInventory(r, [ws], "claudeCode")).toThrow(/unknown-folder/);
+  const { serverWideOverlap } = await import("../src/agent/cli-overlap.ts");
+  expect(serverWideOverlap(r, [])?.folder).toBe(join(cfg, "unknown-folder"));
+  // An ordinary home is no problem.
+  rmSync(join(cfg, "unknown-folder"));
+  expect(serverWideOverlap(await rule(), [])).toBeUndefined();
 });

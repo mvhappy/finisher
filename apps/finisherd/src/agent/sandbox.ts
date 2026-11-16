@@ -66,7 +66,7 @@ import { killAll, startProcess } from "../sandbox/launch.ts";
 import { currentSandboxStatus, profileWarning, type SandboxWarning } from "../sandbox/status.ts";
 import { type CliHome, cliEnv, cliHomeRule, ownHome, resolveCliHome, type Unconfinable } from "./cli-home.ts";
 import { unconfinedGuard } from "./cli-unconfined.ts";
-import { refuseWritableInventory } from "./cli-overlap.ts";
+import { bothSpellings, refuseWritableInventory, serverWideRoots } from "./cli-overlap.ts";
 import { hostEnv as guardFs } from "./cli-paths.ts";
 import { assertSessionEnv, assertSpawnEnv, harnessExtra, hostEnv, sessionEnv } from "./sandbox-env.ts";
 import {
@@ -336,10 +336,13 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
       const warning = unconfinable !== undefined && status.agent.kind === "enforced" ? cliHomeWarning(status.os, unconfinable) : profileWarning("agent", status.os, status.agent);
       // Refused besides while the session is unconfined (O5, direct, Windows): the profile's own
       // deny-read list, resolved, less the session's own folders (`cli-unconfined.ts`).
-      const rule = home === undefined ? undefined : cliHomeRule(home, workspace, platform, await unconfinedGuard(base, status.os, home, platform, deps.agentDenyRead));
-      // No folder the guard's inventory walks may lie where the session can write (review 7D codexo-12 C).
-      // A session's only: a host sandbox runs no agent and no file tool (detection's `auth status`).
-      if (rule !== undefined && !b.host) refuseWritableInventory(rule, [...p.roots, join(base.sessionDir, "tmp"), join(base.sessionDir, "provider"), ...rule.write], b.harness, guardFs(platform));
+      const built = home === undefined ? undefined : cliHomeRule(home, workspace, platform, await unconfinedGuard(base, status.os, home, platform, deps.agentDenyRead));
+      // No inventory source may lie where a session can write (reviews 7D codexo-12 C, codexo-13):
+      // this session's own roots and the server-wide ones (`cli-overlap.ts`), at the start (a clear
+      // refusal) and at every check (`CliHomeRule.writable`). A host sandbox runs no agent: no check.
+      const writable = built === undefined || home === undefined ? [] : [...p.roots, join(base.sessionDir, "tmp"), join(base.sessionDir, "provider"), ...built.write, ...serverWideRoots(deps.serverData, home)];
+      if (built !== undefined && !b.host) refuseWritableInventory(built, writable, b.harness, guardFs(platform));
+      const rule = built === undefined || b.host ? built : { ...built, writable: bothSpellings(writable, guardFs(platform)) };
       return {
         env,
         status: status.agent,

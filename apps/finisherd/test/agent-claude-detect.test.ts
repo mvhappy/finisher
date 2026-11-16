@@ -4,7 +4,7 @@
 // for `loggedIn` and a one-word method only, `auth status` on the CLI's own home (plan 7D Task
 // 19) with nothing opened in it by finisherd, and the plain CLI's sign-in commands printed, never
 // run. Everything runs `fake-claude` (no real CLI).
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { symlinkSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir, userInfo } from "node:os";
 import { delimiter, join, sep } from "node:path";
 import { AgentProvidersSuccess, type FinError, type ProviderInfo } from "@finisher/contracts";
@@ -290,6 +290,24 @@ describe("detection", () => {
     invalidateClaudeDetection();
     await Effect.runPromise(detectClaude(d));
     expect(runs()).toEqual(["--version", "auth", "auth", "--version", "auth"]);
+  });
+
+  test.skipIf(NO_FAKE)("providers_line_names_a_home_folder_in_a_sessions_workspace (review 7D codexo-13)", async () => {
+    // A CLI-home folder linked into any Finisher session's workspace is a server-wide problem on
+    // `agent.providers`, with the fix naming it; an ordinary home has none.
+    needFake();
+    const dir = installFake("overlap", { auth: { email: "overlap.7d@example.invalid" } });
+    invalidateClaudeDetection();
+    const ok = await Effect.runPromise(claudeProviderInfo(deps(dir)));
+    expect(ok.problem).toBeUndefined();
+    const project = join(tmp, "proj");
+    mkdirSync(join(project, "workspace", "S-ANY"), { recursive: true });
+    writeFileSync(join(project, "finisher.project.json"), "{}");
+    symlinkSync(join(project, "workspace", "S-ANY"), join(cliHome(), "unknown-folder"), WIN ? "junction" : "dir");
+    invalidateClaudeDetection();
+    const bad = await Effect.runPromise(claudeProviderInfo(deps(dir)));
+    expect(bad.problem).toMatchObject({ code: "PROVIDER_UNAVAILABLE" });
+    expect(bad.problem?.fix).toContain("unknown-folder");
   });
 
   test.skipIf(NO_FAKE || WIN)("cache_invalidated_by_binary_change", async () => {

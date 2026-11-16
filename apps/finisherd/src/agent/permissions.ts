@@ -56,7 +56,9 @@ import { Effect } from "effect";
 import { finError } from "../errors.ts";
 import { canonicalJson } from "./approvals.ts";
 import { type CliHomeRule, ruleFor } from "./cli-home-rule.ts";
-import { cliHomeVerdict, insideAsOpened } from "./cli-paths.ts";
+import { cliHomeVerdict, hostEnv, insideAsOpened } from "./cli-paths.ts";
+import { inventory } from "./cli-inventory.ts";
+import { overlapOf } from "./cli-overlap.ts";
 import { globMatch } from "./glob.ts";
 import { type Layer, NOTHING_RESOLVED, type RuleSource, RuleSet } from "./rules.ts";
 
@@ -113,6 +115,8 @@ export interface Explained {
   readonly layer?: Layer;
   /** The name the rules decided on (`tool:<Tool>…`), for a card. */
   readonly command: string;
+  /** `cliHome.inventoryWritable`: the CLI-home folder that reaches where a session can write (review 7D codexo-13). */
+  readonly folder?: string;
 }
 
 const field = (input: unknown, key: string): unknown => (input !== null && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>)[key] : undefined);
@@ -194,6 +198,10 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
         // profile's deny-read list (`ruleFor`, spec §8.6.4 trade-off 9).
         const rule = ruleFor(req.cliHome, unconfined);
         const verdict = cliHomeVerdict(rule, join(dir, "workspace", s.id), req.tool, req.input, d.platform);
+        if (verdict === "inventoryWritable") {
+          const o = rule.writable === undefined ? undefined : overlapOf(inventory(rule, hostEnv(d.platform)), rule.writable, hostEnv(d.platform), true);
+          return { decision: "deny", reason: "cliHome", rule: `${CLI_HOME_RULE}.inventoryWritable`, layer: "managed", command, ...(o === undefined ? {} : { folder: o.folder }) } satisfies Explained;
+        }
         if (verdict !== false) return { decision: "deny", reason: "cliHome", rule: verdict === "home" ? CLI_HOME_RULE : `${CLI_HOME_RULE}.${verdict}`, layer: "managed", command } satisfies Explained;
       }
       // `plan`: the path as the CLI opens it (`insideAsOpened`), textually (7C's sandbox is the

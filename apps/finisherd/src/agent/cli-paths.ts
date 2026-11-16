@@ -98,6 +98,7 @@ import { type PlatformPath, posix, win32 } from "node:path";
 import { envOf, hostEnv, kernelPath, kernelWalk, type PathEnv, perProcess, throughPerProcess, traversal } from "./cli-kernel.ts";
 import { aliasOf, type FileId, foldOf, guards, type Inventory, inventory, scanForAlias, scanForNames } from "./cli-inventory.ts";
 import { byName, credentialComponent } from "./cli-secrets.ts";
+import { overlapOf } from "./cli-overlap.ts";
 import { pathForPlatform as pathOf } from "./platform-path.ts";
 import type { CliHomeRule } from "./cli-home.ts";
 
@@ -255,7 +256,7 @@ function globRoot(pattern: string, base: string, cwd: string, home: string | und
 }
 
 /** Why a request is denied (`cliHomeVerdict`), or false. */
-export type CliHomeVerdict = false | "home" | "protected" | "linkOut" | "unresolvable" | "scheme" | "aliased" | "incomplete" | "unscannable";
+export type CliHomeVerdict = false | "home" | "protected" | "linkOut" | "unresolvable" | "scheme" | "aliased" | "incomplete" | "unscannable" | "inventoryWritable";
 
 /**
  * Whether the request of guarded `tool` with `input` reaches a guarded root outside its
@@ -358,6 +359,9 @@ function verdictOf(rule: CliHomeRule, workspace: string, tool: string, input: un
     const inScope = (p: string) => scope === undefined || scope.some((r) => within(p, r, env));
     // A secret's symlink target, whatever its link count, before any exception (review 7D codexo-3
     // B1): the file itself, or a search above it.
+    // An inventory source where a session can write refuses every in-scope decision by name, before
+    // any `incomplete` (review 7D codexo-13): it must not poison the inventory silently.
+    if (rule.writable !== undefined && views.some(inScope) && overlapOf(ids(), rule.writable, env, true) !== undefined) return "inventoryWritable";
     // An inventory that may have missed a secret fails every in-scope decision closed (point 3d).
     if (ids().incomplete.length > 0 && views.some(inScope)) return "incomplete";
     const targets = [...ids().targets].filter(inScope);
