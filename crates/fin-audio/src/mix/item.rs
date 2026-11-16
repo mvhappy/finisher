@@ -15,6 +15,7 @@ use crate::effects::Chain;
 use crate::mix::curves::{Control, Gain, Pan, gain_at, gain_curve, interval, pan_at, pan_curve};
 use crate::mix::pan::sides;
 use crate::mix::{PcmSource, SourceLayout};
+use crate::stretch::{FRAME, HOP};
 use crate::time::range_end;
 use crate::{Stereo, Wsola, sample_at};
 
@@ -37,6 +38,29 @@ fn check_read(buf: &Canonical, layout: SourceLayout, frames: usize) -> Result<()
         ))
     }
 }
+
+/// `buf` in `layout` with room for `frames` frames, keeping what it holds when the layout
+/// matches.
+fn reserve_canonical(buf: &mut Canonical, layout: SourceLayout, frames: usize) {
+    match (layout, &mut *buf) {
+        (SourceLayout::Mono, Canonical::Mono(m)) => m.reserve(frames.saturating_sub(m.len())),
+        (SourceLayout::Stereo, Canonical::Stereo(s)) => {
+            s.l.reserve(frames.saturating_sub(s.l.len()));
+            s.r.reserve(frames.saturating_sub(s.r.len()));
+        }
+        (SourceLayout::Mono, _) => *buf = Canonical::Mono(Vec::with_capacity(frames)),
+        (SourceLayout::Stereo, _) => {
+            *buf = Canonical::Stereo(Stereo {
+                l: Vec::with_capacity(frames),
+                r: Vec::with_capacity(frames),
+            })
+        }
+    }
+}
+
+/// The source frames a stretch pushes through WSOLA at a time: a long read (a catch-up) is
+/// fed in pieces, its unplayed output dropped between them.
+const FEED: usize = 4_096;
 
 /// The first source frame of a read of `frames` frames at `rel` frames past `anchor`;
 /// `TIME_OVERFLOW` unless the whole range's exclusive end fits an `i64`.
@@ -70,9 +94,86 @@ impl Stretch {
         }
     }
 
-    /// Item output frames `[rel, rel + n)` into `buf` (in the source's layout). Calls come in
-    /// order; frames before `rel` not yet played are made and dropped (an item is always run
-    /// from its first output frame).
+    /// Pre-sizes the read buffer, the WSOLA history and the pending output (see
+    /// [`ItemMix::reserve`]).
+    fn reserve(&mut self, layout: SourceLayout, block: usize, limit: usize) {
+        // A render's read: what the block's end needs past what its start needed, which grows
+        // by about HOP × speed per region crossed, plus a frame's slack (the first read).
+        let per_region = self.w.input_needed(2 * HOP as u64) - self.w.input_needed(HOP as u64);
+        let render = self.w.input_needed(block as u64) as usize
+            + (block / HOP + 2) * (per_region as usize + 1)
+            + FRAME;
+        reserve_canonical(&mut self.feed, layout, render.max(limit));
+        self.feed_st.l.reserve(FEED);
+        self.feed_st.r.reserve(FEED);
+        // A block, the HOP − 1 frames emitted past it, and one FEED's worth of output.
+        let pending = block + 3 * HOP + self.w.output_len(FEED as u64) as usize;
+        self.pending
+            .l
+            .reserve(pending.saturating_sub(self.pending.l.len()));
+        self.pending
+            .r
+            .reserve(pending.saturating_sub(self.pending.r.len()));
+        self.w.reserve(FEED);
+    }
+
+    /// Pushes source frames `[pushed, upto)` (one read at `anchor + pushed`) through WSOLA in
+    /// chunks of at most [`FEED`] frames, dropping the output frames before item frame `keep`
+    /// as they come (they are never played), so the pending output stays short whatever the
+    /// read's length. WSOLA's output does not depend on how its input is chunked, so neither
+    /// the chunking nor the dropping changes a sample.
+    fn push(
+        &mut self,
+        src: &mut dyn PcmSource,
+        anchor: i64,
+        layout: SourceLayout,
+        upto: u64,
+        keep: u64,
+    ) -> Result<(), CoreError> {
+        if upto <= self.pushed {
+            return Ok(());
+        }
+        let k = usize::try_from(upto - self.pushed)
+            .map_err(|_| internal("a stretch read does not fit memory"))?;
+        src.read(read_at(anchor, self.pushed, k)?, k, &mut self.feed)?;
+        check_read(&self.feed, layout, k)?;
+        let mut i = 0;
+        while i < k {
+            let j = k.min(i + FEED);
+            self.feed_st.clear();
+            match &self.feed {
+                // A mono source is stretched as both channels and read from `l` (Wsola docs).
+                Canonical::Mono(m) => {
+                    self.feed_st.l.extend_from_slice(&m[i..j]);
+                    self.feed_st.r.extend_from_slice(&m[i..j]);
+                }
+                Canonical::Stereo(s) => {
+                    self.feed_st.l.extend_from_slice(&s.l[i..j]);
+                    self.feed_st.r.extend_from_slice(&s.r[i..j]);
+                }
+            }
+            self.w.process(&self.feed_st, &mut self.pending);
+            self.drop_before(keep);
+            i = j;
+        }
+        self.pushed = upto;
+        Ok(())
+    }
+
+    /// Forgets pending output frames before item frame `keep`.
+    fn drop_before(&mut self, keep: u64) {
+        let ahead = usize::try_from(keep.saturating_sub(self.base)).unwrap_or(usize::MAX);
+        let n = ahead.min(self.pending.len());
+        if n > 0 {
+            self.pending.l.drain(..n);
+            self.pending.r.drain(..n);
+            self.base += n as u64;
+        }
+    }
+
+    /// Item output frames `[rel, rel + n)` into `buf` (in the source's layout, reusing its
+    /// allocation). Calls come in order; frames before `rel` not yet played are made and
+    /// dropped (an item is always run from its first output frame).
     fn take(
         &mut self,
         src: &mut dyn PcmSource,
@@ -83,55 +184,46 @@ impl Stretch {
         buf: &mut Canonical,
     ) -> Result<(), CoreError> {
         let need = self.w.input_needed(rel + n as u64);
-        if need > self.pushed {
-            let k = usize::try_from(need - self.pushed)
-                .map_err(|_| internal("a stretch read does not fit memory"))?;
-            src.read(read_at(anchor, self.pushed, k)?, k, &mut self.feed)?;
-            check_read(&self.feed, layout, k)?;
-            self.feed_st.clear();
-            match &self.feed {
-                // A mono source is stretched as both channels and read from `l` (Wsola docs).
-                Canonical::Mono(m) => {
-                    self.feed_st.l.extend_from_slice(m);
-                    self.feed_st.r.extend_from_slice(m);
-                }
-                Canonical::Stereo(s) => {
-                    self.feed_st.l.extend_from_slice(&s.l);
-                    self.feed_st.r.extend_from_slice(&s.r);
-                }
-            }
-            self.w.process(&self.feed_st, &mut self.pending);
-            self.pushed = need;
-        }
+        self.push(src, anchor, layout, need, rel)?;
         assert!(rel >= self.base, "stretch reads come in order");
-        let skip = usize::try_from(rel - self.base).expect("pending fits memory");
+        self.drop_before(rel);
         assert!(
-            self.pending.len() >= skip + n,
+            self.base == rel && self.pending.len() >= n,
             "WSOLA emitted what input_needed promised"
         );
-        let (l, r) = (
-            &self.pending.l[skip..skip + n],
-            &self.pending.r[skip..skip + n],
-        );
-        match layout {
-            SourceLayout::Mono => *buf = Canonical::Mono(l.to_vec()),
-            SourceLayout::Stereo => {
-                *buf = Canonical::Stereo(Stereo {
-                    l: l.to_vec(),
-                    r: r.to_vec(),
-                })
+        let (l, r) = (&self.pending.l[..n], &self.pending.r[..n]);
+        reserve_canonical(buf, layout, n);
+        match buf {
+            Canonical::Mono(m) => {
+                m.clear();
+                m.extend_from_slice(l);
+            }
+            Canonical::Stereo(s) => {
+                s.clear();
+                s.l.extend_from_slice(l);
+                s.r.extend_from_slice(r);
             }
         }
-        self.pending.l.drain(..skip + n);
-        self.pending.r.drain(..skip + n);
-        self.base = rel + n as u64;
+        self.drop_before(rel + n as u64);
         Ok(())
+    }
+
+    /// The source read the next `take` of item frames up to `rel_end` makes: `(first source
+    /// frame relative to the anchor, frames)`.
+    fn read_for(&self, rel_end: u64) -> (u64, u64) {
+        let need = self.w.input_needed(rel_end);
+        (self.pushed, need.saturating_sub(self.pushed))
     }
 }
 
 /// An item's mixing state.
 pub(crate) struct ItemMix {
     pub asset: String,
+    /// The index of the item's source among the mixer's sources (sorted by asset), when it
+    /// has one.
+    pub source: Option<usize>,
+    /// The read cursor of its source the item reads through (`Mixer::prepare`).
+    pub cursor: usize,
     /// `None` when the asset has no source (silent; reported by `Mixer::missing`).
     layout: Option<SourceLayout>,
     pub start: i64,
@@ -153,6 +245,8 @@ impl ItemMix {
         let unity = item.speed == Rational::from_int(1);
         Ok(ItemMix {
             asset: item.asset.clone(),
+            source: None,
+            cursor: 0,
             layout,
             start,
             end,
@@ -182,6 +276,77 @@ impl ItemMix {
             // The stretcher's own window and history count as one frame.
             st.pending.l.capacity() + st.feed_st.l.capacity() + 1
         })
+    }
+
+    /// The source read the next render of the block `[b0, b1)` makes: `(at, frames)` (`frames`
+    /// may be 0 for a stretched item whose pending output covers the block); `None` when the
+    /// item does not sound in the block or has no source.
+    pub fn read(&self, b0: i64, b1: i64) -> Option<(i64, usize)> {
+        self.layout?;
+        let (s, e) = (self.start.max(b0), self.end.min(b1));
+        if s >= e {
+            return None;
+        }
+        let (rel, n) = ((s - self.start) as u64, (e - s) as u64);
+        let (from, k) = match &self.stretch {
+            None => (rel, n),
+            Some(st) => st.read_for(rel + n),
+        };
+        let k = usize::try_from(k).ok()?;
+        Some((read_at(self.anchor, from, k).ok()?, k))
+    }
+
+    /// The source read of the next priming step for the block `[b0, b1)`: a stretched item
+    /// entered mid-way whose render would read more than `limit` frames reads its catch-up
+    /// (the source from its last pushed frame up to what the block's first frame needs) in
+    /// steps of at most `limit` frames. `None` when it needs no priming.
+    pub fn prime_read(&self, b0: i64, b1: i64, limit: usize) -> Option<(i64, usize)> {
+        self.layout?;
+        let st = self.stretch.as_ref()?;
+        let (s, e) = (self.start.max(b0), self.end.min(b1));
+        if s >= e {
+            return None;
+        }
+        let target = st.w.input_needed((s - self.start) as u64);
+        let (_, full) = st.read_for((e - self.start) as u64);
+        if st.pushed >= target || full <= limit as u64 {
+            return None;
+        }
+        let k = (target - st.pushed).min(limit as u64) as usize;
+        Some((read_at(self.anchor, st.pushed, k).ok()?, k))
+    }
+
+    /// One priming step (see [`ItemMix::prime_read`]): the stretcher consumes the read and
+    /// drops its output before the block, which it would have dropped in the render anyway.
+    pub fn prime(
+        &mut self,
+        src: &mut dyn PcmSource,
+        b0: i64,
+        b1: i64,
+        limit: usize,
+    ) -> Result<(), CoreError> {
+        let (Some((_, k)), Some(layout)) = (self.prime_read(b0, b1, limit), self.layout) else {
+            return Ok(());
+        };
+        let keep = (self.start.max(b0) - self.start) as u64;
+        let (anchor, st) = (
+            self.anchor,
+            self.stretch.as_mut().expect("primed items stretch"),
+        );
+        let upto = st.pushed + k as u64;
+        st.push(src, anchor, layout, upto, keep)
+    }
+
+    /// Pre-sizes the item's buffers for renders of up to `block` frames and priming reads of
+    /// up to `limit` frames, so neither allocates (6F Decision 14). Nothing it plays changes.
+    pub fn reserve(&mut self, block: usize, limit: usize) {
+        let Some(layout) = self.layout else {
+            return;
+        };
+        reserve_canonical(&mut self.buf, layout, block);
+        if let Some(st) = &mut self.stretch {
+            st.reserve(layout, block, limit);
+        }
     }
 
     /// The item's effects the chain skipped (unknown kinds).

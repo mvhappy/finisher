@@ -21,7 +21,7 @@ pub mod time;
 
 pub use buf::Stereo;
 pub use loudness::{GainDecision, Limiter, Measured, Meter, normalise};
-pub use mix::{Mixer, PcmSource, SourceLayout};
+pub use mix::{Mixer, PcmSource, SourceLayout, Want};
 pub use peaks::{Peaks, peaks};
 pub use resample::{Resampler, resampled_len};
 pub use stretch::Wsola;

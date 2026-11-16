@@ -1675,6 +1675,7 @@ dependencies = [
 name = "fin-wasm"
 version = "0.0.0"
 dependencies = [
+ "blake3",
  "fin-audio",
  "fin-captions",
  "fin-compositor",
@@ -1684,6 +1685,7 @@ dependencies = [
  "fin-media",
  "fin-text",
  "js-sys",
+ "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

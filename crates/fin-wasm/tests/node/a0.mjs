@@ -1,12 +1,23 @@
-// Node loader for the worklet build: the A0 corpus runs of Task 7 extend this. The module imports
-// nothing, so it instantiates with no import object, as an AudioWorkletGlobalScope would.
-// Usage: `import { loadWorklet } from "./a0.mjs"`; run directly, it instantiates and prints the exports.
-import { readFileSync } from "node:fs";
+// Node loader and A0 run of the worklet build (6F Tasks 3 and 7). The module imports nothing, so
+// it instantiates with no import object, as an AudioWorkletGlobalScope would.
+// Usage: `import { loadWorklet, Mixer } from "./a0.mjs"`.
+//
+// Run directly, it runs `a0_equal_in_wasm_worklet_build` (the 11 A0 plans through the worklet
+// `.wasm`: wants → JS copies from a SharedArrayBuffer ring into the span slots → render; the
+// output is checked against the committed A0 hashes by the native `a0_corpus verify`, which also
+// applies the export-only limiter), `plan_swap_cost_recorded` and `quantum_cost_recorded`
+// (microseconds per quantum for 0, 1, 4, 8 stretched items of 8, printed, not gated). `--exports`
+// only lists the exports. Needs the built module (`node scripts/build-wasm.mjs`) and cargo for the
+// corpus example; `FIN_A0_CORPUS=<dir>` reuses a dump written by `a0_corpus sources <dir>`.
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-export const wasmDir = () => process.env.FIN_WASM_DIR ?? resolve(here, "../../../../packages/preview/dist/wasm");
+const root = resolve(here, "../../../..");
+export const wasmDir = () => process.env.FIN_WASM_DIR ?? join(root, "packages/preview/dist/wasm");
 
 export function loadWorklet(dir = wasmDir()) {
   const module = new WebAssembly.Module(readFileSync(join(dir, "fin_wasm_worklet.wasm")));
@@ -16,6 +27,190 @@ export function loadWorklet(dir = wasmDir()) {
   return { module, instance, exports: instance.exports };
 }
 
+export const QUANTUM = 128;
+const STATS = ["quanta", "priming", "underrunFrames", "underrunReads", "cursorStalls", "stalledItem", "refusedWindows", "positionLo", "positionHi", "missing", "skippedEffects", "words"];
+
+/** One asset's PCM in a SharedArrayBuffer (planar `f32`), as the feeder's ring holds it. */
+export function ring(channels, frames, bytes) {
+  const planes = new Float32Array(new SharedArrayBuffer(channels * frames * 4));
+  if (bytes) planes.set(new Float32Array(bytes.buffer, bytes.byteOffset, channels * frames));
+  return { channels, frames, planes };
+}
+
+/** A worklet instance driven the way the AudioWorklet does it. */
+export class Mixer {
+  constructor(exports = loadWorklet().exports) {
+    this.x = exports;
+  }
+  get memory() {
+    return this.x.memory.buffer;
+  }
+  bytes(u8) {
+    const ptr = this.x.fin_arena_alloc(u8.length);
+    new Uint8Array(this.memory, ptr, u8.length).set(u8);
+    return ptr;
+  }
+  error() {
+    const ptr = this.x.fin_arena_alloc(1024);
+    const n = this.x.fin_mix_error(ptr, 1024);
+    return new TextDecoder().decode(new Uint8Array(this.memory, ptr, Math.min(n, 1024)));
+  }
+  check(r, what) {
+    if (r < 0) throw new Error(`${what}: ${r} ${r === -3 ? this.error() : ""}`);
+    return r;
+  }
+  /** A plan (JSON text) and its sources (`{asset: ring}`); allocates (a plan change). */
+  load(planJson, rings) {
+    const x = this.x;
+    x.fin_arena_reset();
+    const plan = new TextEncoder().encode(planJson);
+    this.check(x.fin_mix_new(this.bytes(plan), plan.length), "fin_mix_new");
+    this.rings = [];
+    for (const [asset, r] of Object.entries(rings)) {
+      const a = new TextEncoder().encode(asset);
+      const id = this.check(x.fin_mix_source(this.bytes(a), a.length, r.channels), "fin_mix_source");
+      this.rings[id] = r;
+    }
+    this.cap = 64;
+    this.wantsPtr = x.fin_arena_alloc(this.cap * 20);
+    this.outL = x.fin_arena_alloc(QUANTUM * 4);
+    this.outR = x.fin_arena_alloc(QUANTUM * 4);
+    this.statsPtr = x.fin_arena_alloc(STATS.length * 4);
+  }
+  /** wants → window copies → render: the rendered channels, or null while priming. */
+  quantum(frames = QUANTUM) {
+    const x = this.x;
+    const n = this.check(x.fin_mix_wants(this.wantsPtr, this.cap), "fin_mix_wants");
+    if (n > this.cap) throw new Error(`${n} wants, more than ${this.cap}`);
+    const w = new Int32Array(this.memory, this.wantsPtr, n * 5);
+    for (let i = 0; i < n; i++) {
+      const [source, cursor, lo, hi, count] = w.subarray(5 * i, 5 * i + 5);
+      if (count === 0) continue;
+      const ptr = x.fin_mix_window(source, cursor, lo >>> 0, hi, count);
+      if (ptr === 0) continue; // refused (a 17th cursor): counted by the mixer
+      const r = this.rings[source];
+      const at = hi * 2 ** 32 + (lo >>> 0);
+      const dst = new Float32Array(this.memory, ptr, r.channels * count);
+      dst.fill(0);
+      const from = Math.max(0, at);
+      const to = Math.min(r.frames, at + count);
+      for (let c = 0; c < r.channels && from < to; c++) {
+        dst.set(r.planes.subarray(c * r.frames + from, c * r.frames + to), c * count + (from - at));
+      }
+    }
+    const st = this.check(x.fin_mix_render(this.outL, this.outR, frames), "fin_mix_render");
+    if (st === 1) return null;
+    return [new Float32Array(this.memory, this.outL, frames), new Float32Array(this.memory, this.outR, frames)];
+  }
+  stats() {
+    this.x.fin_mix_stats(this.statsPtr);
+    const v = new Uint32Array(this.memory, this.statsPtr, STATS.length);
+    return Object.fromEntries(STATS.map((k, i) => [k, v[i]]));
+  }
+}
+
+function corpusExample(mode, dir) {
+  const args = ["run", "-q", "--locked", "-p", "fin-wasm", "--no-default-features", "--features", "worklet", "--example", "a0_corpus", "--", mode, dir];
+  const r = spawnSync("cargo", args, { cwd: root, stdio: ["ignore", "pipe", "inherit"], encoding: "utf8" });
+  return { ok: r.status === 0, out: r.stdout ?? "" };
+}
+
+/** Renders every A0 plan of the dump in `dir` through the worklet, writing `<name>.out.f32`. */
+export function renderCorpus(dir, mixer = new Mixer()) {
+  const index = JSON.parse(readFileSync(join(dir, "index.json"), "utf8"));
+  const stats = {};
+  for (const c of index.cases) {
+    const rings = {};
+    for (const s of c.sources) rings[s.asset] = ring(s.channels, s.frames, readFileSync(join(dir, `${c.name}.${s.asset}.f32`)));
+    mixer.load(readFileSync(join(dir, `${c.name}.plan.json`), "utf8"), rings);
+    const out = new Float32Array(2 * c.frames);
+    let done = 0;
+    while (done < c.frames) {
+      const n = Math.min(QUANTUM, c.frames - done);
+      const q = mixer.quantum(n);
+      if (!q) continue;
+      out.set(q[0], done);
+      out.set(q[1], c.frames + done);
+      done += n;
+    }
+    writeFileSync(join(dir, `${c.name}.out.f32`), new Uint8Array(out.buffer));
+    stats[c.name] = mixer.stats();
+  }
+  return stats;
+}
+
+/** The 05-chain item (all four effects over [0, 4)) eight times, `stretched` of them at 3/2. */
+export function costPlan(stretched) {
+  const chain = JSON.parse(readFileSync(join(root, "crates/fin-audio/tests/a0/plans/05-chain.json"), "utf8"));
+  const base = chain.plan.items[0];
+  const items = Array.from({ length: 8 }, (_, i) => ({ ...base, item: `c${i}`, sourceFrom: `${i}/2`, speed: i < stretched ? "3/2" : "1" }));
+  return { ...chain.plan, items };
+}
+
+const percentile = (sorted, p) => sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
+
+async function main() {
+  const { test } = await import("node:test");
+  const assert = (await import("node:assert/strict")).default;
+  const own = !process.env.FIN_A0_CORPUS;
+  const dir = process.env.FIN_A0_CORPUS ?? mkdtempSync(join(tmpdir(), "fin-wasm-a0-"));
+  const a4 = () => {
+    const bytes = readFileSync(join(dir, "05-chain.a4.f32"));
+    return ring(2, bytes.length / 8, bytes);
+  };
+
+  test("a0_equal_in_wasm_worklet_build", () => {
+    if (own) assert.ok(corpusExample("sources", dir).ok, "a0_corpus sources");
+    const stats = renderCorpus(dir);
+    for (const [name, s] of Object.entries(stats)) {
+      assert.equal(s.underrunFrames, 0, `${name}: underruns`);
+      assert.equal(s.refusedWindows, 0, `${name}: refused windows`);
+    }
+    const v = corpusExample("verify", dir);
+    process.stdout.write(v.out);
+    assert.ok(v.ok, "the worklet's A0 outputs equal the committed hashes");
+  });
+
+  test("plan_swap_cost_recorded", () => {
+    const mixer = new Mixer();
+    const json = JSON.stringify(costPlan(8));
+    const rings = { a4: a4() };
+    const us = [];
+    for (let i = 0; i < 20; i++) {
+      const t = performance.now();
+      mixer.load(json, rings);
+      us.push((performance.now() - t) * 1000);
+    }
+    us.sort((a, b) => a - b);
+    console.log(`plan_swap_cost_recorded (wasm, Node ${process.version}): 8 items × 4 effects, 8 stretched: fin_mix_new + fin_mix_source median ${percentile(us, 0.5).toFixed(0)} µs, max ${us.at(-1).toFixed(0)} µs`);
+  });
+
+  test("quantum_cost_recorded", () => {
+    const mixer = new Mixer();
+    const rings = { a4: a4() };
+    const rows = [];
+    for (const k of [0, 1, 4, 8]) {
+      mixer.load(JSON.stringify(costPlan(k)), rings);
+      const quanta = (4 * 48000) / QUANTUM;
+      const us = [];
+      while (us.length < quanta) {
+        const t = performance.now();
+        const out = mixer.quantum();
+        const dt = (performance.now() - t) * 1000;
+        if (out) us.push(dt);
+      }
+      assert.equal(mixer.stats().underrunFrames, 0);
+      us.sort((a, b) => a - b);
+      const mean = us.reduce((s, v) => s + v, 0) / us.length;
+      rows.push({ stretched: k, of: 8, quanta, meanUs: +mean.toFixed(1), p50Us: +percentile(us, 0.5).toFixed(1), p99Us: +percentile(us, 0.99).toFixed(1), maxUs: +us.at(-1).toFixed(1) });
+    }
+    console.log(`quantum_cost_recorded (wasm, Node ${process.version}; 8 items × eq+compressor+gate+de-esser over 4 s; wants + copies + render):`);
+    console.table(rows);
+    if (own) rmSync(dir, { recursive: true, force: true });
+  });
+}
+
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  console.log(`fin-wasm worklet: ${Object.keys(loadWorklet().exports).sort().join(", ")}`);
+  if (process.argv.includes("--exports")) console.log(`fin-wasm worklet: ${Object.keys(loadWorklet().exports).sort().join(", ")}`);
+  else await main();
 }

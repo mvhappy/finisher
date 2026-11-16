@@ -1,0 +1,720 @@
+//! The worklet build's mixer (6F Task 7, Decision 14), natively: the A0 corpus through span
+//! slots, the wants contract, cursors, underruns, seeks and the allocation-free quantum.
+//!
+//! Run with `cargo test -p fin-wasm --no-default-features --features worklet`.
+#![cfg(feature = "worklet")]
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use fin_audio::channels::Canonical;
+use fin_audio::testing::a0;
+use fin_audio::testing::signals::{noise, pink, sine};
+use fin_audio::testing::source::MemSource;
+use fin_audio::{Limiter, Mixer, PcmSource, Stereo, Want, peaks, sample_at};
+use fin_core::eval::AudioPlan;
+use fin_core::{CoreError, Rational};
+use fin_wasm::worklet::window::{SLOT_FRAMES, SLOTS};
+use fin_wasm::worklet::{QUANTUM, Rendered, Stats, Worklet};
+use serde_json::{Value, json};
+
+// ---- a counting allocator (armed per thread, so parallel tests do not count) ----
+
+struct Counting;
+
+thread_local! {
+    static ARMED: Cell<bool> = const { Cell::new(false) };
+    static ALLOCS: Cell<u64> = const { Cell::new(0) };
+    static BYTES: Cell<u64> = const { Cell::new(0) };
+}
+
+fn count(bytes: usize) {
+    let _ = ARMED.try_with(|a| {
+        if a.get() {
+            let _ = ALLOCS.try_with(|c| c.set(c.get() + 1));
+            let _ = BYTES.try_with(|c| c.set(c.get() + bytes as u64));
+        }
+    });
+}
+
+// SAFETY: every call forwards to `System` unchanged; the counters are thread-local `Cell`s with
+// const initialisers, which never allocate.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        count(layout.size());
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        count(layout.size());
+        unsafe { System.alloc_zeroed(layout) }
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        count(new_size);
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static GLOBAL: Counting = Counting;
+
+/// `f`'s allocations on this thread: (count, bytes).
+fn counted<T>(f: impl FnOnce() -> T) -> (T, u64, u64) {
+    ALLOCS.with(|c| c.set(0));
+    BYTES.with(|c| c.set(0));
+    ARMED.with(|a| a.set(true));
+    let v = f();
+    ARMED.with(|a| a.set(false));
+    (v, ALLOCS.with(Cell::get), BYTES.with(Cell::get))
+}
+
+// ---- plans and sources ----
+
+fn a0_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fin-audio/tests/a0")
+}
+
+fn read_json(path: PathBuf) -> Value {
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    serde_json::from_str(&text).unwrap()
+}
+
+/// Every A0 corpus file, sorted by name.
+fn corpus() -> Vec<(String, Value)> {
+    let dir = a0_dir().join("plans");
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.ends_with(".json"))
+        .collect();
+    names.sort();
+    names
+        .into_iter()
+        .map(|n| {
+            (
+                n.trim_end_matches(".json").to_string(),
+                read_json(dir.join(&n)),
+            )
+        })
+        .collect()
+}
+
+fn corpus_file(name: &str) -> Value {
+    read_json(a0_dir().join("plans").join(format!("{name}.json")))
+}
+
+/// A gain and pan of 0 dB / centre over `[from, to)`; optionally the 05-chain item's four
+/// effects (eq, compressor, gate, de-esser) with their first segment's values over the span.
+fn item(
+    id: &str,
+    asset: &str,
+    span: (&str, &str),
+    source_from: &str,
+    speed: &str,
+    fx: bool,
+) -> Value {
+    let (from, to) = span;
+    let seg = |k: &str| json!({"from": from, "to": to, k: [0.0, 0.0], "interp": {"type": "hold"}, "u": [0.0, 1.0]});
+    let mut v = json!({"item": id, "track": "t1", "asset": asset, "from": from, "to": to,
+        "sourceFrom": source_from, "speed": speed, "gain": [seg("db")], "pan": [seg("pan")]});
+    if fx {
+        let mut effects = corpus_file("05-chain")["plan"]["items"][0]["effects"].clone();
+        for e in effects.as_array_mut().unwrap() {
+            if let Some(nums) = e.get_mut("numbers").and_then(Value::as_object_mut) {
+                for segs in nums.values_mut() {
+                    let mut s = segs[0].clone();
+                    s["from"] = json!(from);
+                    s["to"] = json!(to);
+                    *segs = json!([s]);
+                }
+            }
+        }
+        v["effects"] = effects;
+    }
+    v
+}
+
+fn plan(from: &str, to: &str, items: Vec<Value>) -> AudioPlan {
+    serde_json::from_value(json!({"timeline": "tl1", "from": from, "to": to, "items": items}))
+        .unwrap()
+}
+
+fn stereo_signal(secs: f64, seed: u64) -> Canonical {
+    let (a, b) = (
+        pink(seed, secs, 48_000),
+        sine(220.0 + seed as f64, -12.0, secs, 48_000),
+    );
+    let n = noise(seed + 100, secs, 48_000);
+    Canonical::Stereo(Stereo {
+        l: a.iter().zip(&b).map(|(x, y)| 0.5 * x + y).collect(),
+        r: a.iter().zip(&n).map(|(x, y)| 0.5 * x + 0.1 * y).collect(),
+    })
+}
+
+fn mono_signal(secs: f64, seed: u64) -> Canonical {
+    let (a, b) = (pink(seed, secs, 48_000), sine(330.0, -9.0, secs, 48_000));
+    Canonical::Mono(a.iter().zip(&b).map(|(x, y)| 0.5 * x + y).collect())
+}
+
+fn layout_of(c: &Canonical) -> fin_audio::SourceLayout {
+    match c {
+        Canonical::Mono(_) => fin_audio::SourceLayout::Mono,
+        Canonical::Stereo(_) => fin_audio::SourceLayout::Stereo,
+    }
+}
+
+/// A worklet over `plan` with `sources` registered in their (sorted) order; source id `i` is
+/// the `i`-th asset.
+fn worklet(plan: &AudioPlan, sources: &BTreeMap<String, Canonical>) -> Worklet {
+    let mut w = Worklet::new(&serde_json::to_vec(plan).unwrap()).unwrap();
+    for (i, (asset, c)) in sources.iter().enumerate() {
+        assert_eq!(w.source(asset, layout_of(c)).unwrap(), i);
+    }
+    w
+}
+
+/// Copies source frames `[at, at + dst.len())` of `ch` into `dst`, zeros outside the source.
+fn copy_at(ch: &[f32], at: i64, dst: &mut [f32]) {
+    fin_audio::testing::source::copy_at(ch, at, dst);
+}
+
+/// What JS does before a quantum: every want's frames into its cursor's slot. `skip` leaves a
+/// want unfilled; `shift` fills it from another offset.
+fn fill_one(w: &mut Worklet, src: &Canonical, want: &Want, shift: i64) -> bool {
+    let Some(mut region) = w.window(want.source, want.cursor, want.at + shift, want.frames) else {
+        return false;
+    };
+    let n = want.frames;
+    match src {
+        Canonical::Mono(m) => copy_at(m, want.at + shift, &mut region[..n]),
+        Canonical::Stereo(s) => {
+            let (l, r) = region.split_at_mut(n);
+            copy_at(&s.l, want.at + shift, l);
+            copy_at(&s.r, want.at + shift, r);
+        }
+    }
+    true
+}
+
+/// Drives `w` for `frames` output frames (priming renders give none), filling every window.
+fn play(w: &mut Worklet, srcs: &[&Canonical], frames: usize) -> Stereo {
+    play_with(w, srcs, frames, |_, _| 0)
+}
+
+/// As [`play`], with `shift(quantum, want)` the offset each window is filled from (`i64::MAX`:
+/// left unfilled).
+fn play_with(
+    w: &mut Worklet,
+    srcs: &[&Canonical],
+    frames: usize,
+    mut shift: impl FnMut(usize, &Want) -> i64,
+) -> Stereo {
+    let mut out = Stereo::default();
+    let (mut l, mut r) = ([0f32; QUANTUM], [0f32; QUANTUM]);
+    let mut wants = Vec::new();
+    let mut q = 0;
+    while out.len() < frames {
+        wants.clear();
+        wants.extend_from_slice(w.wants());
+        for want in &wants {
+            let s = shift(q, want);
+            if s != i64::MAX {
+                fill_one(w, srcs[want.source], want, s);
+            }
+        }
+        let n = QUANTUM.min(frames - out.len());
+        if w.render(&mut l[..n], &mut r[..n]).unwrap() == Rendered::Mixed {
+            out.l.extend_from_slice(&l[..n]);
+            out.r.extend_from_slice(&r[..n]);
+            q += 1;
+        }
+    }
+    out
+}
+
+/// The native mixer over in-memory sources from `plan.from`, in blocks of `block`.
+fn native(
+    plan: &AudioPlan,
+    sources: &BTreeMap<String, Canonical>,
+    frames: usize,
+    block: usize,
+) -> Stereo {
+    let map = sources
+        .iter()
+        .map(|(a, c)| (a.clone(), MemSource::boxed(c.clone())))
+        .collect();
+    let mut m = Mixer::new(plan, map).unwrap();
+    let mut out = Stereo::default();
+    let mut b = Stereo::default();
+    while out.len() < frames {
+        b.l.resize(block.min(frames - out.len()), 0.0);
+        m.render(&mut b).unwrap();
+        out.l.extend_from_slice(&b.l);
+        out.r.extend_from_slice(&b.r);
+    }
+    out
+}
+
+fn assert_bits_eq(what: &str, want: &Stereo, got: &Stereo) {
+    assert_eq!(want.len(), got.len(), "{what}: lengths");
+    for (c, (a, b)) in [("L", (&want.l, &got.l)), ("R", (&want.r, &got.r))] {
+        if let Some(i) = a
+            .iter()
+            .zip(b.iter())
+            .position(|(x, y)| x.to_bits() != y.to_bits())
+        {
+            panic!(
+                "{what}: first difference at frame {i} ({c}): native {:e}, worklet {:e}",
+                a[i], b[i]
+            );
+        }
+    }
+}
+
+fn hash_interleaved(s: &Stereo) -> String {
+    let bytes: Vec<u8> =
+        s.l.iter()
+            .zip(&s.r)
+            .flat_map(|(l, r)| [l.to_le_bytes(), r.to_le_bytes()])
+            .flatten()
+            .collect();
+    blake3::hash(&bytes).to_hex().to_string()
+}
+
+fn non_silent(s: &Stereo) -> bool {
+    s.l.iter().chain(&s.r).any(|&v| v != 0.0)
+}
+
+// ---- the tests ----
+
+/// The 11 A0 plans, fed only through wants → window copies in 128-frame quanta, give the
+/// committed A0 hashes (and peaks), with no underrun.
+#[test]
+fn a0_corpus_equal_through_windows() {
+    let expected = read_json(a0_dir().join("expected.json"));
+    let cases = corpus();
+    assert_eq!(cases.len(), 11, "the A0 corpus has 11 plans");
+    for (name, file) in cases {
+        let plan: AudioPlan = serde_json::from_value(file["plan"].clone()).unwrap();
+        let srcs = a0::sources(&file["sources"], 1_000);
+        let total = (sample_at(plan.to).unwrap() - sample_at(plan.from).unwrap()) as usize;
+        let mut w = worklet(&plan, &srcs);
+        let list: Vec<&Canonical> = srcs.values().collect();
+        let mut out = play(&mut w, &list, total);
+        let stats = w.stats();
+        assert_eq!(stats.underrun_frames, 0, "{name}: underruns {stats:?}");
+        assert_eq!(stats.refused_windows, 0, "{name}: refused windows");
+        if let Some(db) = file["master"]["limiterDbtp"].as_f64() {
+            let mut lim = Limiter::new(db);
+            let mut done = Stereo::default();
+            for i in (0..total).step_by(QUANTUM) {
+                let j = (i + QUANTUM).min(total);
+                let mut b = Stereo {
+                    l: out.l[i..j].to_vec(),
+                    r: out.r[i..j].to_vec(),
+                };
+                lim.process(&mut b);
+                done.l.extend_from_slice(&b.l);
+                done.r.extend_from_slice(&b.r);
+            }
+            lim.finish(&mut done);
+            out = done;
+        }
+        let want = &expected["plans"][&name];
+        assert_eq!(
+            want["blake3"].as_str(),
+            Some(hash_interleaved(&out).as_str()),
+            "{name}: A0 hash"
+        );
+        if file["master"]["peaks"].as_bool() == Some(true) {
+            let p = blake3::hash(&peaks(&out).to_bytes()).to_hex().to_string();
+            assert_eq!(want["peaks"].as_str(), Some(p.as_str()), "{name}: A0 peaks");
+        }
+    }
+}
+
+/// A source that records every read the mixer makes (source index, at, frames).
+struct Recording {
+    inner: MemSource,
+    index: usize,
+    log: Rc<RefCell<Vec<(usize, i64, usize)>>>,
+}
+
+impl PcmSource for Recording {
+    fn layout(&self) -> fin_audio::SourceLayout {
+        self.inner.layout()
+    }
+    fn read(&mut self, at: i64, frames: usize, out: &mut Canonical) -> Result<(), CoreError> {
+        self.log.borrow_mut().push((self.index, at, frames));
+        self.inner.read(at, frames, out)
+    }
+}
+
+/// Drives a native mixer as the worklet does (prime while primes are wanted, else render) and
+/// checks that its reads are exactly the wants: every read was asked for, every non-empty want
+/// was read, and no two wants of one quantum share a cursor.
+fn check_wants(what: &str, plan: &AudioPlan, sources: &BTreeMap<String, Canonical>, frames: usize) {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let map = sources
+        .iter()
+        .enumerate()
+        .map(|(i, (a, c))| {
+            let s: Box<dyn PcmSource> = Box::new(Recording {
+                inner: MemSource::new(c.clone()),
+                index: i,
+                log: Rc::clone(&log),
+            });
+            (a.clone(), s)
+        })
+        .collect();
+    let mut m = Mixer::new(plan, map).unwrap();
+    m.prepare(QUANTUM, SLOT_FRAMES);
+    let mut buf = vec![Want::default(); plan.items.len()];
+    let (mut done, mut b, mut reads, mut primes) = (0, Stereo::default(), 0, 0);
+    while done < frames {
+        let n = QUANTUM.min(frames - done);
+        log.borrow_mut().clear();
+        let k = m.prime_wants_into(n, SLOT_FRAMES, &mut buf);
+        let priming = k > 0;
+        let k = if priming {
+            k
+        } else {
+            m.wants_into(n, &mut buf)
+        };
+        assert!(k <= buf.len(), "{what}: more wants than items");
+        let wants = &buf[..k];
+        for (i, a) in wants.iter().enumerate() {
+            assert!(
+                a.frames <= SLOT_FRAMES,
+                "{what}: a want larger than a slot: {a:?}"
+            );
+            for c in &wants[i + 1..] {
+                assert!(
+                    (a.source, a.cursor) != (c.source, c.cursor),
+                    "{what} at {done}: two wants on one cursor: {a:?} {c:?}"
+                );
+            }
+        }
+        if priming {
+            m.prime(n, SLOT_FRAMES).unwrap();
+            primes += 1;
+        } else {
+            b.l.resize(n, 0.0);
+            m.render(&mut b).unwrap();
+            done += n;
+        }
+        let mut got: Vec<(usize, i64, usize)> =
+            log.borrow().iter().copied().filter(|r| r.2 > 0).collect();
+        let mut asked: Vec<(usize, i64, usize)> = wants
+            .iter()
+            .filter(|w| w.frames > 0)
+            .map(|w| (w.source, w.at, w.frames))
+            .collect();
+        got.sort_unstable();
+        asked.sort_unstable();
+        assert_eq!(
+            got, asked,
+            "{what}: the reads at sample {done} (priming: {priming}) are not the wants"
+        );
+        reads += got.len();
+    }
+    assert!(reads > 0, "{what}: nothing was read");
+    eprintln!("{what}: {reads} reads, {primes} priming steps");
+}
+
+/// A mixer reading outside what it asked for fails: speeds 0.5–2, crossfades, mono and stereo,
+/// from the plan's start and from inside stretched items (priming).
+#[test]
+fn wants_cover_every_read() {
+    for name in ["06-fades-crossfades", "08-speeds", "05-chain"] {
+        let file = corpus_file(name);
+        let plan: AudioPlan = serde_json::from_value(file["plan"].clone()).unwrap();
+        let srcs = a0::sources(&file["sources"], 1_000);
+        let total = (sample_at(plan.to).unwrap() - sample_at(plan.from).unwrap()) as usize;
+        check_wants(name, &plan, &srcs, total);
+    }
+    let srcs: BTreeMap<String, Canonical> = [
+        ("m".to_string(), mono_signal(14.0, 3)),
+        ("s".to_string(), stereo_signal(14.0, 4)),
+    ]
+    .into();
+    let items = vec![
+        item("i1", "s", ("0", "3"), "0", "1/2", false),
+        item("i2", "s", ("2", "5"), "1", "2/3", true),
+        item("i3", "m", ("5/2", "6"), "0", "1", false),
+        item("i4", "m", ("4", "7"), "2", "1001/1000", false),
+        item("i5", "s", ("9/2", "8"), "3", "3/2", false),
+        item("i6", "m", ("6", "9"), "1/3", "2", true),
+        item("i7", "s", ("7", "9"), "5", "1", false),
+    ];
+    let p = plan("0", "9", items.clone());
+    check_wants("speeds", &p, &srcs, 9 * 48_000);
+    // From inside stretched items: their catch-up is primed in reads of at most a slot.
+    let p = plan("13/2", "9", items);
+    check_wants("speeds from 6.5 s", &p, &srcs, (5 * 48_000) / 2);
+}
+
+/// Two items of one asset at source 0 s and 60 s, overlapping on the timeline (and a stretched
+/// pair), read through two cursors: A0-equal to the native mix.
+#[test]
+fn overlapping_uses_far_apart_offsets() {
+    let srcs: BTreeMap<String, Canonical> = [("a".to_string(), stereo_signal(70.0, 7))].into();
+    let p = plan(
+        "0",
+        "5",
+        vec![
+            item("near", "a", ("0", "3"), "0", "1", false),
+            item("far", "a", ("1", "4"), "60", "1", true),
+            item("mid", "a", ("1/2", "5"), "30", "3/2", false),
+            item("late", "a", ("2", "5"), "45", "1/2", false),
+        ],
+    );
+    let total = 5 * 48_000;
+    let mut w = worklet(&p, &srcs);
+    let list: Vec<&Canonical> = srcs.values().collect();
+    let mut got = play(&mut w, &list, 60_000);
+    // At 1.25 s: "near" at source 1.25 s, "mid" (stretched) and "far" at 60.25 s, one cursor
+    // each.
+    let wants = w.wants().to_vec();
+    let mut cursors: Vec<usize> = wants.iter().map(|x| x.cursor).collect();
+    cursors.sort_unstable();
+    assert_eq!(cursors, [0, 1, 2], "{wants:?}");
+    assert_eq!(
+        (wants[0].at, wants[1].at),
+        (60_000, 60 * 48_000 + 12_000),
+        "{wants:?}"
+    );
+    let rest = play(&mut w, &list, total - 60_000);
+    got.l.extend_from_slice(&rest.l);
+    got.r.extend_from_slice(&rest.r);
+    assert_eq!(w.stats().underrun_frames, 0);
+    let want = native(&p, &srcs, total, QUANTUM);
+    assert!(non_silent(&want));
+    assert_bits_eq("far apart offsets", &want, &got);
+}
+
+/// A 17th concurrent cursor on one asset gets no slot: that item reads zeros and is reported;
+/// the other sixteen play exactly.
+#[test]
+fn seventeenth_cursor_stalls_that_item() {
+    let srcs: BTreeMap<String, Canonical> = [("a".to_string(), mono_signal(36.0, 5))].into();
+    let items: Vec<Value> = (0..17)
+        .map(|i| {
+            item(
+                &format!("i{i}"),
+                "a",
+                ("0", "1"),
+                &(2 * i).to_string(),
+                "1",
+                false,
+            )
+        })
+        .collect();
+    let p = plan("0", "1", items.clone());
+    let mut w = worklet(&p, &srcs);
+    let wants = w.wants().to_vec();
+    assert_eq!(wants.len(), 17);
+    let late = wants
+        .iter()
+        .find(|x| x.cursor >= SLOTS)
+        .expect("a 17th cursor");
+    assert_eq!(
+        late.item, 16,
+        "the 17th item (in plan order) is the one past the slots"
+    );
+    assert!(
+        w.window(late.source, late.cursor, late.at, late.frames)
+            .is_none(),
+        "no 17th slot"
+    );
+    let list: Vec<&Canonical> = srcs.values().collect();
+    let got = play(&mut w, &list, 48_000);
+    let s = w.stats();
+    assert!(s.cursor_stalls > 0 && s.stalled_item == Some(16), "{s:?}");
+    assert_eq!(
+        s.underrun_frames, 48_000,
+        "the stalled item's every frame is counted"
+    );
+    let want = native(
+        &plan("0", "1", items[..16].to_vec()),
+        &srcs,
+        48_000,
+        QUANTUM,
+    );
+    assert_bits_eq("sixteen cursors", &want, &got);
+}
+
+/// Frames no slot holds are zeros, counted, and nothing else changes.
+#[test]
+fn window_outside_is_zero_and_counted() {
+    let srcs: BTreeMap<String, Canonical> = [("a".to_string(), stereo_signal(2.0, 9))].into();
+    let p = plan("0", "1", vec![item("i", "a", ("0", "1"), "0", "1", false)]);
+    let mut w = worklet(&p, &srcs);
+    let list: Vec<&Canonical> = srcs.values().collect();
+    // Quanta 100..110 left unfilled; quantum 200 filled 64 frames late.
+    let got = play_with(&mut w, &list, 48_000, |q, _| match q {
+        100..110 => i64::MAX,
+        200 => 64,
+        _ => 0,
+    });
+    let s = w.stats();
+    assert_eq!(s.underrun_frames, 10 * 128 + 64, "{s:?}");
+    assert_eq!(s.underrun_reads, 11);
+    let mut want = native(&p, &srcs, 48_000, QUANTUM);
+    let Canonical::Stereo(src) = &srcs["a"] else {
+        unreachable!()
+    };
+    want.l[100 * 128..110 * 128].fill(0.0);
+    want.r[100 * 128..110 * 128].fill(0.0);
+    // The late window holds source frames [at + 64, at + 192): the read's first 64 frames are
+    // missing, and its last 64 come from the window (the same source frames).
+    want.l[200 * 128..200 * 128 + 64].fill(0.0);
+    want.r[200 * 128..200 * 128 + 64].fill(0.0);
+    assert_eq!(want.l[200 * 128 + 64], src.l[200 * 128 + 64]);
+    assert_bits_eq("outside the windows", &want, &got);
+}
+
+fn seek_plan() -> (AudioPlan, BTreeMap<String, Canonical>) {
+    let srcs: BTreeMap<String, Canonical> = [
+        ("m".to_string(), mono_signal(16.0, 11)),
+        ("s".to_string(), stereo_signal(16.0, 12)),
+    ]
+    .into();
+    let p = plan(
+        "0",
+        "8",
+        vec![
+            item("a", "s", ("0", "6"), "0", "3/2", true),
+            item("b", "s", ("1", "5"), "2", "1", true),
+            item("c", "m", ("2", "8"), "1", "1/2", false),
+            item("d", "m", ("3", "7"), "0", "2", true),
+        ],
+    );
+    (p, srcs)
+}
+
+/// A seek to sample `s` equals a fresh mixer from `s` (stretched items mid-way primed from
+/// their first frame), forwards and back.
+#[test]
+fn seek_restarts_items_exactly() {
+    let (p, srcs) = seek_plan();
+    let list: Vec<&Canonical> = srcs.values().collect();
+    let mut w = worklet(&p, &srcs);
+    play(&mut w, &list, 24_000);
+    for s in [153_611i64, 4_801, 288_000] {
+        w.seek(s).unwrap();
+        let before = w.stats().priming;
+        let frames = (sample_at(p.to).unwrap() - s).min(96_000) as usize;
+        let got = play(&mut w, &list, frames);
+        let mut fresh = p.clone();
+        fresh.from = Rational::new(s, 48_000).unwrap();
+        let want = native(&fresh, &srcs, frames, 1_000);
+        assert!(non_silent(&want));
+        assert_bits_eq(&format!("seek to {s}"), &want, &got);
+        let primed = w.stats().priming - before;
+        eprintln!("seek to {s}: {primed} priming renders");
+        if s == 153_611 {
+            assert!(primed > 0, "a seek into stretched items primes them");
+        }
+        assert_eq!(w.stats().underrun_frames, 0);
+    }
+}
+
+/// The 10 s plan of the allocation and cost tests: stretched items (0.5–2, mono and stereo),
+/// all four effects, items starting and ending inside the run.
+fn busy_plan() -> (AudioPlan, BTreeMap<String, Canonical>) {
+    let srcs: BTreeMap<String, Canonical> = [
+        ("m".to_string(), mono_signal(22.0, 21)),
+        ("s".to_string(), stereo_signal(22.0, 22)),
+    ]
+    .into();
+    let p = plan(
+        "0",
+        "10",
+        vec![
+            item("i1", "s", ("0", "4"), "0", "1", true),
+            item("i2", "s", ("1", "5"), "1", "3/2", true),
+            item("i3", "m", ("5/2", "7"), "0", "1/2", true),
+            item("i4", "s", ("5", "10"), "2", "2", true),
+            item("i5", "m", ("6", "19/2"), "3", "1001/1000", true),
+            item("i6", "m", ("3", "10"), "4", "1", true),
+            item("i7", "s", ("7", "10"), "6", "2/3", false),
+            item("i8", "s", ("15/2", "10"), "10", "1", true),
+        ],
+    );
+    (p, srcs)
+}
+
+/// No allocation inside wants, windows and renders once the sources are registered: stretched
+/// items, all four effects, 10 s of quanta (and a seek's priming after).
+#[test]
+fn render_never_allocates() {
+    let (p, srcs) = busy_plan();
+    let list: Vec<&Canonical> = srcs.values().collect();
+    let mut w = worklet(&p, &srcs);
+    let mut wants: Vec<Want> = Vec::with_capacity(p.items.len());
+    let (mut l, mut r) = ([0f32; QUANTUM], [0f32; QUANTUM]);
+    let mut run = |w: &mut Worklet, quanta: usize| -> (u64, u64, bool) {
+        let mut sound = false;
+        let ((), n, bytes) = counted(|| {
+            let mut q = 0;
+            while q < quanta {
+                wants.clear();
+                wants.extend_from_slice(w.wants());
+                for want in &wants {
+                    assert!(fill_one(w, list[want.source], want, 0));
+                }
+                if w.render(&mut l, &mut r).unwrap() == Rendered::Mixed {
+                    sound |= l.iter().chain(&r).any(|&v| v != 0.0);
+                    q += 1;
+                }
+            }
+        });
+        (n, bytes, sound)
+    };
+    let (n, bytes, sound) = run(&mut w, 10 * 48_000 / QUANTUM);
+    assert!(sound, "the run is not silent");
+    assert_eq!((n, bytes), (0, 0), "allocations in 10 s of quanta");
+    assert_eq!(w.stats().underrun_frames, 0);
+    // After a seek (which may allocate), priming and playing allocate nothing either.
+    w.seek(3 * 48_000 + 77).unwrap();
+    let (n, bytes, _) = run(&mut w, 2 * 48_000 / QUANTUM);
+    assert!(w.stats().priming > 0);
+    assert_eq!((n, bytes), (0, 0), "allocations while priming after a seek");
+}
+
+/// A plan change (new mixer and sources) may allocate: its cost is measured and printed.
+#[test]
+fn plan_swap_cost_recorded() {
+    let (p, srcs) = busy_plan();
+    let json = serde_json::to_vec(&p).unwrap();
+    let start = std::time::Instant::now();
+    let (w, n, bytes) = counted(|| {
+        let mut w = Worklet::new(&json).unwrap();
+        for (asset, c) in &srcs {
+            w.source(asset, layout_of(c)).unwrap();
+        }
+        w
+    });
+    let took = start.elapsed();
+    let mut w = w;
+    let t = std::time::Instant::now();
+    let ((), sn, sbytes) = counted(|| w.seek(4 * 48_000).unwrap());
+    let seek = t.elapsed();
+    eprintln!(
+        "plan_swap_cost_recorded (native, debug={}): {} items, {} sources: new + sources {:.0} µs, {n} allocations, {bytes} B; seek {:.0} µs, {sn} allocations, {sbytes} B",
+        cfg!(debug_assertions),
+        p.items.len(),
+        srcs.len(),
+        took.as_secs_f64() * 1e6,
+        seek.as_secs_f64() * 1e6
+    );
+    assert!(n > 0, "a plan change builds a mixer");
+    let s: Stats = w.stats();
+    assert_eq!((s.missing, s.skipped_effects), (0, 0));
+}

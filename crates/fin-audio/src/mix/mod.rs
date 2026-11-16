@@ -28,6 +28,13 @@
 //!   item's state starts at its first sample.
 //! - **Memory:** an item frees its buffers once it has ended, and a source is dropped (closed)
 //!   once every item reading it has ended, so a long plan holds only what is still to play.
+//! - **Driven by its wants (6F Decision 14).** The preview's worklet holds no source PCM, only
+//!   short windows of it: [`Mixer::prepare`] gives every item a read cursor of its source and
+//!   pre-sizes the item buffers, [`Mixer::wants_into`] answers the exact source reads the next
+//!   block makes (one per cursor), and the block's renders then allocate nothing. A stretched
+//!   item entered mid-way (a mixer started inside it) catches its WSOLA up from the item's
+//!   first frame; [`Mixer::prime`] does that in bounded reads before the block, bit-identical
+//!   to the one long read a render would make. `render` itself is unchanged.
 //! - A source missing from the map is silent and listed by [`Mixer::missing`]; an effect of a
 //!   kind the engine does not know is skipped and listed by [`Mixer::skipped_effects`].
 
@@ -63,6 +70,19 @@ pub trait PcmSource {
     fn read(&mut self, at: i64, frames: usize, out: &mut Canonical) -> Result<(), CoreError>;
 }
 
+/// One read cursor's source read for the next block (6F Decision 14): `frames` source frames
+/// from `at` of the source at index `source` (the sorted position of its asset among the
+/// sources given to [`Mixer::new`]), read by plan item `item` through cursor `cursor` (see
+/// [`Mixer::prepare`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Want {
+    pub source: usize,
+    pub cursor: usize,
+    pub item: usize,
+    pub at: i64,
+    pub frames: usize,
+}
+
 /// Renders an [`AudioPlan`] block by block from its `from`.
 pub struct Mixer {
     items: Vec<ItemMix>,
@@ -72,6 +92,39 @@ pub struct Mixer {
     position: i64,
     /// The last end of the items reading each source: past it the source is closed.
     last_end: BTreeMap<String, i64>,
+    /// The read cursors each source needs (by source index, [`Mixer::prepare`]).
+    cursors: Vec<usize>,
+}
+
+/// Gives each item still to sound after `position` the lowest read cursor of its source that
+/// no item it may share a block of `block` frames with holds: two items `[s₁, e₁)` and
+/// `[s₂, e₂)` with `e₁ ≤ s₂` are both active in some block exactly when `s₂ − e₁ < block − 1`.
+/// Greedy in start order (then plan order), which uses the fewest cursors. Answers the cursor
+/// count per source.
+fn assign_cursors(items: &mut [ItemMix], position: i64, block: usize) -> Vec<usize> {
+    let gap = i64::try_from(block.max(1) - 1).unwrap_or(i64::MAX);
+    let mut order: Vec<usize> = (0..items.len())
+        .filter(|&i| items[i].source.is_some() && items[i].end > position)
+        .collect();
+    order.sort_by_key(|&i| (items[i].start, i));
+    // Per source, each cursor's last end.
+    let mut ends: Vec<Vec<i64>> = Vec::new();
+    for i in order {
+        let (start, end) = (items[i].start, items[i].end);
+        let src = items[i].source.expect("filtered above");
+        if ends.len() <= src {
+            ends.resize(src + 1, Vec::new());
+        }
+        let cursors = &mut ends[src];
+        let free = cursors.iter().position(|&e| e.saturating_add(gap) <= start);
+        let c = free.unwrap_or_else(|| {
+            cursors.push(i64::MIN);
+            cursors.len() - 1
+        });
+        cursors[c] = cursors[c].max(end);
+        items[i].cursor = c;
+    }
+    ends.iter().map(Vec::len).collect()
 }
 
 impl Mixer {
@@ -86,24 +139,33 @@ impl Mixer {
         let mut items = Vec::with_capacity(plan.items.len());
         let mut skipped = Vec::new();
         let mut last_end = BTreeMap::new();
+        let index: BTreeMap<&str, usize> = sources
+            .keys()
+            .enumerate()
+            .map(|(i, a)| (a.as_str(), i))
+            .collect();
         for it in &plan.items {
             let layout = sources.get(&it.asset).map(|s| s.layout());
             if layout.is_none() {
                 missing.insert(it.asset.clone());
             }
-            let item = ItemMix::new(it, layout)?;
+            let mut item = ItemMix::new(it, layout)?;
+            item.source = index.get(it.asset.as_str()).copied();
             let end = last_end.entry(it.asset.clone()).or_insert(item.end);
             *end = (*end).max(item.end);
             skipped.extend_from_slice(item.skipped_effects());
             items.push(item);
         }
+        let position = sample_at(plan.from)?;
+        let cursors = assign_cursors(&mut items, position, 1);
         Ok(Mixer {
             items,
             sources,
             missing: missing.into_iter().collect(),
             skipped,
-            position: sample_at(plan.from)?,
+            position,
             last_end,
+            cursors,
         })
     }
 
@@ -135,6 +197,94 @@ impl Mixer {
             .retain(|asset, _| self.last_end.get(asset).is_some_and(|&e| e > b1));
         self.position = b1;
         Ok(())
+    }
+
+    /// Prepares the mixer to be driven through [`Mixer::wants_into`] in blocks of at most
+    /// `block` frames (6F Decision 14): assigns each item a read cursor of its source, so that
+    /// no two items one block can reach share one, and pre-sizes every item's buffers so that
+    /// renders of up to `block` frames and [`Mixer::prime`] steps of up to `read_limit` frames
+    /// never allocate. Nothing it plays changes.
+    pub fn prepare(&mut self, block: usize, read_limit: usize) {
+        self.cursors = assign_cursors(&mut self.items, self.position, block);
+        for item in self.items.iter_mut().filter(|i| i.end > self.position) {
+            item.reserve(block, read_limit);
+        }
+    }
+
+    /// The read cursors source `source` (its index among the sources by asset) needs: the
+    /// most items reading it that one block can reach at once.
+    pub fn cursors(&self, source: usize) -> usize {
+        self.cursors.get(source).copied().unwrap_or(0)
+    }
+
+    /// The source reads the next [`Mixer::render`] of `frames` frames makes, one per active
+    /// read cursor (an item, or a stretched item's input), in plan order, into `out`: answers
+    /// how many there are and writes the first `out.len()` (nothing is allocated). Every read
+    /// of that render is exactly one of them (`wants_cover_every_read`); a stretched item's
+    /// want may be empty (its pending output covers the block).
+    pub fn wants_into(&self, frames: usize, out: &mut [Want]) -> usize {
+        self.collect(frames, out, |item, b0, b1| item.read(b0, b1))
+    }
+
+    /// The source reads the next [`Mixer::prime`] makes (as [`Mixer::wants_into`]): the
+    /// catch-up of each stretched item entered mid-way whose render would read more than
+    /// `read_limit` frames, at most `read_limit` each. 0 when the next render needs no priming.
+    pub fn prime_wants_into(&self, frames: usize, read_limit: usize, out: &mut [Want]) -> usize {
+        self.collect(frames, out, |item, b0, b1| {
+            item.prime_read(b0, b1, read_limit)
+        })
+    }
+
+    /// One priming step for the next render of `frames` frames: each stretched item entered
+    /// mid-way whose render would read more than `read_limit` source frames consumes the next
+    /// `read_limit` frames of its catch-up (its WSOLA runs from the item's first frame, Wsola
+    /// docs) and drops the output before the block. The position does not move, and the
+    /// render after the last step is bit-identical to one without priming. Answers whether
+    /// another step is needed.
+    pub fn prime(&mut self, frames: usize, read_limit: usize) -> Result<bool, CoreError> {
+        let b0 = self.position;
+        let b1 = range_end(b0, frames as u64)?;
+        for item in &mut self.items {
+            if item.end <= b0 || item.start >= b1 {
+                continue;
+            }
+            if let Some(src) = self.sources.get_mut(&item.asset) {
+                item.prime(src.as_mut(), b0, b1, read_limit)?;
+            }
+        }
+        Ok(self.prime_wants_into(frames, read_limit, &mut []) > 0)
+    }
+
+    fn collect(
+        &self,
+        frames: usize,
+        out: &mut [Want],
+        read: impl Fn(&ItemMix, i64, i64) -> Option<(i64, usize)>,
+    ) -> usize {
+        let b0 = self.position;
+        let Ok(b1) = range_end(b0, frames as u64) else {
+            return 0;
+        };
+        let mut n = 0;
+        for (i, item) in self.items.iter().enumerate() {
+            if item.end <= b0 || item.start >= b1 {
+                continue;
+            }
+            let (Some(source), Some((at, frames))) = (item.source, read(item, b0, b1)) else {
+                continue;
+            };
+            if let Some(w) = out.get_mut(n) {
+                *w = Want {
+                    source,
+                    cursor: item.cursor,
+                    item: i,
+                    at,
+                    frames,
+                };
+            }
+            n += 1;
+        }
+        n
     }
 
     /// The frames the items hold allocated (their read and stretch buffers): an item that has

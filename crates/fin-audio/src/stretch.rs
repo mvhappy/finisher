@@ -163,6 +163,25 @@ impl Wsola {
         }
     }
 
+    /// Pre-sizes the source history so that `process` calls of up to `chunk` frames never
+    /// allocate (6F Decision 14: the worklet's quantum). The history holds at most the frames
+    /// from the drop point `c_j − HOP − SEARCH` to the pushed end (`< HOP·speed + 2·FRAME` once
+    /// a call's regions are emitted), plus the `8·FRAME` batch [`Held::drop_before`] keeps or
+    /// as much again (it drains only when at least half the history goes), plus one call's
+    /// input. Nothing it emits changes.
+    pub fn reserve(&mut self, chunk: usize) {
+        if self.bypass() {
+            return;
+        }
+        let hop_speed = usize::try_from((i128::from(HOP_I) * self.p + self.q - 1) / self.q)
+            .expect("a stretch speed's hop fits memory");
+        let cap = 8 * FRAME + 3 * (hop_speed + 4 * FRAME + chunk);
+        let h = &mut self.held;
+        for v in [&mut h.l, &mut h.r, &mut h.a] {
+            v.reserve(cap.saturating_sub(v.len()));
+        }
+    }
+
     pub fn speed(&self) -> Rational {
         self.speed
     }
