@@ -24369,5 +24369,6 @@
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "FinCore"
+  "title": "FinCore",
+  "x-schemaVersion": 7
 }

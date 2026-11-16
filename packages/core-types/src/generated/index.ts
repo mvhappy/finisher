@@ -12106,3 +12106,8 @@ export interface WriteGuard {
    */
   denyBranches?: string[];
 }
+
+/**
+ * The schema version of the model and ops (fin-core's `SCHEMA_VERSION`): a client's `Tx.schemaVersion`.
+ */
+export const SCHEMA_VERSION = 7;

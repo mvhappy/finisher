@@ -57,12 +57,16 @@ if (cargo.status !== 0) {
 const banner =
   "/* eslint-disable */\n/**\n * Generated from schema/fin-core.schema.json by scripts/generate.mjs.\n * Do not edit by hand: change the Rust types and run `pnpm --filter @finisher/core-types generate`.\n */";
 const schema = JSON.parse(cargo.stdout);
-const ts = await compile(forTypeScript(schema), "FinCore", {
-  bannerComment: banner,
-  unreachableDefinitions: true,
-  additionalProperties: false,
-  cwd: pkg,
-});
+const version = schema["x-schemaVersion"];
+if (!Number.isInteger(version)) throw new Error("the schema names no x-schemaVersion");
+const ts =
+  (await compile(forTypeScript(schema), "FinCore", {
+    bannerComment: banner,
+    unreachableDefinitions: true,
+    additionalProperties: false,
+    cwd: pkg,
+  })) +
+  `\n/**\n * The schema version of the model and ops (fin-core's \`SCHEMA_VERSION\`): a client's \`Tx.schemaVersion\`.\n */\nexport const SCHEMA_VERSION = ${version};\n`;
 const effect = effectSchemas(schema, {
   roots: ROOTS,
   opaque: OPAQUE,
