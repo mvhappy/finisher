@@ -484,6 +484,8 @@ media.render { projectId, timeline?, branch, from?, to?, template?, purpose?: "e
 
 - [ ] Tests → FAIL; implement; `FIN_GPU=software rtk cargo test -p fin-workers`, `rtk pnpm e2e render reel layers` → PASS. **Commit** `feat(media): export renders every layer kind`.
 
+**As built, early (2026-11-16, `sp6e-blend`):** frame blending (6D Decision 26) in export landed ahead of this task: `render_video.rs` renders through `Clips`, a provider over the originals-only `Sources` whose `frame_pair` is `Sources::frame_pair` (the call `media.look`'s `Pictures` makes, clamped to the clip's source range by the same `frame_pair_at`); before it, the blanket `SourceProvider` impl answered the nearest frame alone and a blended clip exported unblended with no warning. A pair reads a second frame of the original the clip already reads, so no grant or fact changes. Tests `tests/media_render_blend.rs` (T5 per frame against the blended reference at 2/5 speed; the first and last frames stay inside the source range). Swapping `Clips` for `Pictures` here keeps it.
+
 ## Batch G: OS H.264 export (hosts; not built blind)
 
 ### Task 20: H.264 export on macOS (VideoToolbox, AudioToolbox) — tier: opus (macOS arm64 host)
