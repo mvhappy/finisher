@@ -8,7 +8,7 @@
 #[cfg(feature = "test-hooks")]
 mod imp {
     use std::cell::RefCell;
-    use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
     use std::time::Duration;
 
     #[derive(Default)]
@@ -16,6 +16,7 @@ mod imp {
         maps: u64,
         force_copy: bool,
         force_link: bool,
+        no_links: bool,
         before_rename: Option<Box<dyn FnMut()>>,
         on_chunk: Option<Box<dyn FnMut(u64)>>,
     }
@@ -27,6 +28,25 @@ mod imp {
 
     /// The OS error every copy's writes fail with (0: none), on every thread.
     static WRITE_FAULT: AtomicI32 = AtomicI32::new(0);
+
+    /// Every no-replace rename and every hard link fails as on a file system with neither.
+    static NO_LINKS: AtomicBool = AtomicBool::new(false);
+
+    /// From now on, on every thread, a no-replace rename answers `EINVAL` and a hard link
+    /// `EPERM`, as on a volume that has neither (some SMB and FAT ones).
+    pub fn simulate_no_links(on: bool) {
+        NO_LINKS.store(on, Ordering::Relaxed);
+    }
+
+    /// [`simulate_no_links`] on this thread only (parallel tests).
+    pub fn simulate_no_links_here(on: bool) {
+        STATE.with(|s| s.borrow_mut().no_links = on);
+    }
+
+    #[cfg_attr(windows, allow(dead_code))]
+    pub(crate) fn no_links() -> bool {
+        NO_LINKS.load(Ordering::Relaxed) || STATE.with(|s| s.borrow().no_links)
+    }
 
     /// The `mmap` calls this thread made so far (writers' and sealed readers').
     pub fn mmap_calls() -> u64 {
@@ -136,6 +156,11 @@ mod imp {
 
     pub(crate) fn write_fault() -> Option<std::io::Error> {
         None
+    }
+
+    #[cfg_attr(windows, allow(dead_code))]
+    pub(crate) fn no_links() -> bool {
+        false
     }
 }
 

@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{PlanSample, invalid};
+use crate::Size;
 use crate::backend::EncodePurpose;
 use crate::export::template::{self, FormatTemplate};
 
@@ -137,6 +138,11 @@ pub struct RenderParams {
     /// refuses one atomically (`EXPORT_DESTINATION {reason: exists}`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub overwrite: bool,
+    /// The timeline's resolution at `rev` (the preflight facts' `resolution`), when the submitter
+    /// names it: `finisherd` sizes the job's memory by the frame a `size: timeline` template
+    /// renders; `prepare` refuses one that is not the timeline's (`JOB_PARAMS_INVALID`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution: Option<Size>,
     /// The plan samples of Decision 8. A submitter leaves them out: the kind's `prepare`
     /// computes them from the snapshot it writes and hands them to the worker as
     /// `start.job.extra.planSamples` (and in `in/params.json` for `--replay`).
@@ -146,6 +152,9 @@ pub struct RenderParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio_plan: Option<String>,
 }
+
+/// The longest side a named timeline resolution may have.
+const MAX_RESOLUTION: u32 = 16_384;
 
 fn hex_digest(s: &str) -> bool {
     s.len() == 64
@@ -204,6 +213,18 @@ impl RenderParams {
             return Err(invalid(
                 "out",
                 "a file path of at most 4096 bytes, without a NUL".into(),
+            ));
+        }
+        if let Some(r) = self.resolution
+            && (!(1..=MAX_RESOLUTION).contains(&r.width)
+                || !(1..=MAX_RESOLUTION).contains(&r.height))
+        {
+            return Err(invalid(
+                "resolution",
+                format!(
+                    "{}x{} is not a frame of 1 to {MAX_RESOLUTION} pixels a side",
+                    r.width, r.height
+                ),
             ));
         }
         if let Some(pack) = &self.pack

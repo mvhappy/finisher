@@ -35,6 +35,9 @@ pub enum Reason {
     Busy,
     /// The destination's volume is full (`ENOSPC`, `EDQUOT`; Windows `ERROR_DISK_FULL`).
     NoSpace,
+    /// The destination's file system has neither a no-replace rename nor hard links, so a commit
+    /// that must not replace a file cannot be made there atomically (and is not made at all).
+    Unsupported,
     /// The commit's `CommitCancel` was set: the copy stopped, its temporary was removed and
     /// nothing was renamed.
     Cancelled,
@@ -62,6 +65,7 @@ impl Reason {
             Reason::Busy => "busy",
             Reason::NoSpace => "noSpace",
             Reason::Cancelled => "cancelled",
+            Reason::Unsupported => "unsupported",
             Reason::Io => "io",
         }
     }

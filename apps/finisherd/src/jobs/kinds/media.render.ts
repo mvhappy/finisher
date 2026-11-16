@@ -1,8 +1,9 @@
 // The `media.render` kind (6E plan Task 13; Decisions 1, 13, 16–19; sub-project 6 spec §9):
 // an export or a QA render of a range of a timeline, rendered by `fin-workers media`, cold.
 // - Priority and QoS `normal`; pools `gpu` and `hwenc` when the export's first video encoder is
-//   hardware, else `gpu` and `cpu` (`exportVideoHardware`, Decision 1); memory by the template's
-//   frame (`mediaBatchMemory`); 12 h overall, a stall after 600 s without progress (every phase
+//   hardware, else `gpu` and `cpu` (`exportVideoHardware`, Decision 1); memory by the frame
+//   rendered (`renderMemory`: a fixed template's, else `params.resolution`, else the larger
+//   rule); 12 h overall, a stall after 600 s without progress (every phase
 //   reports it, Decision 12); two attempts, **not resumable** (Owner question 3): a crash restarts
 //   from frame 0 in an emptied `out/`, a server stop ends the job `JOB_INTERRUPTED`, and a pause
 //   lets a running export finish. Identity (`dedupe`): the project, branch, rev, timeline, range,
@@ -18,8 +19,10 @@
 //   against the report (`checkExportOutput`: `PLAN_MISMATCH {reason: exportReport}`), the
 //   destination recorded for the temporaries sweep (`<server-data>/media/exports.json`), and the
 //   file renamed into place, or copied when `out/` and the destination are on two devices, never
-//   over an existing file unless `overwrite`, landing `0644 & !umask`. The copy is cancelled
-//   when the hook is interrupted (`CommitCancel`). Its bound scales with the file: 60 s plus the
+//   over an existing file unless `overwrite`, landing `0644 & !umask`. A volume with neither a
+//   no-replace rename nor hard links is `EXPORT_DESTINATION {reason: notWritable}` (never a
+//   check-then-rename). The idempotence hash and the copy stop when the hook is interrupted
+//   (one `CommitCancel`). Its bound scales with the file: 60 s plus the
 //   size cap at 10 MB/s (`hookTimeoutS`). `PostRender` fires once per job (`media/render-hooks.ts`).
 //   The report answered names the destination as Decision 17 does (`{external, name|path}`).
 import { realpath, stat, unlink } from "node:fs/promises";
@@ -32,12 +35,12 @@ import { Effect } from "effect";
 import { finError, toFinError } from "../../errors.ts";
 import { exportDestination, inside, readExportRecord, recordExport } from "../../media/destination.ts";
 import { avoidExtra } from "../../media/avoid.ts";
-import { mediaBatchMemory } from "../../media/memory.ts";
+import { BATCH_MEMORY_LARGE, mediaBatchMemory } from "../../media/memory.ts";
 import type { RenderHooks } from "../../media/render-hooks.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
 import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
-import type { KindSpec, PoolName } from "../kinds.ts";
+import type { KindSpec, MemoryRule, PoolName } from "../kinds.ts";
 import { mediaJournal } from "./media.journal.ts";
 
 export const MEDIA_RENDER = "media.render";
@@ -81,6 +84,16 @@ export function renderDedupe(p: RenderParams): string | undefined {
 /** The template's frame, when it fixes one (`size: timeline` takes the timeline's, unknown here). */
 export function templateFrame(t: FormatTemplate): { readonly width: number; readonly height: number } | undefined {
   return typeof t.video.size === "object" ? t.video.size.fixed : undefined;
+}
+
+/**
+ * The job's memory rule (6B-1 Decision 18's shapes, by the frame rendered): a fixed template's
+ * frame, else the timeline's resolution the params carry (a `size: timeline` template renders
+ * it); with neither known, the larger rule (a 4K timeline must not get the smaller one).
+ */
+export function renderMemory(p: RenderParams): MemoryRule {
+  const frame = templateFrame(p.template) ?? p.resolution ?? undefined;
+  return frame === undefined ? BATCH_MEMORY_LARGE : mediaBatchMemory(frame);
 }
 
 /**
@@ -150,6 +163,14 @@ function commitError(e: unknown, jobDir: string, file: ExportReport["file"]): Fi
   if (err.code === "SHM_REFUSED" && d.reason === "exists") {
     return finError("EXPORT_DESTINATION", "a file appeared at the export's destination; it is not replaced", { reason: "exists", file }, "choose another --out, or pass --overwrite");
   }
+  if (err.code === "SHM_REFUSED" && d.reason === "unsupported") {
+    return finError(
+      "EXPORT_DESTINATION",
+      "the destination's file system can neither rename without replacing nor make hard links, so the export cannot be committed there without risking a file that appears meanwhile",
+      { reason: "notWritable", file },
+      "export to a local folder, or pass --overwrite to replace whatever is there",
+    );
+  }
   if (err.code === "SHM_REFUSED" && d.reason === "noSpace") {
     return finError("EXPORT_DESTINATION", "the destination's volume is full", { reason: "space", file }, "free space where the export goes, or choose another --out");
   }
@@ -181,7 +202,7 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
     timeoutS: RENDER_TIMEOUT_S,
     stallS: RENDER_STALL_S,
     maxAttempts: 2,
-    memory: (p) => mediaBatchMemory(templateFrame(p.template)),
+    memory: renderMemory,
     files: [
       { name: "in/snapshot.json", mode: "read" },
       { name: "in/manifest.json", mode: "read" },
@@ -234,7 +255,11 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
         const from = join(jobDir, "out", p.outName);
         const answer: RenderResult = { report: { ...report, file: dest.file } };
         // Idempotence (Decision 16): the reported file already at the destination, whatever `out/` holds.
-        const committed = yield* Effect.tryPromise({ try: () => exportFileMatches(dest.path, report.bytes, report.blake3), catch: toFinError });
+        // The hash and the copy stop on the hook's interruption (its bound, a stop): one flag.
+        const cancel = new CommitCancel();
+        const committed = yield* Effect.tryPromise({ try: () => exportFileMatches(dest.path, report.bytes, report.blake3, cancel), catch: toFinError }).pipe(
+          Effect.onInterrupt(() => Effect.sync(() => cancel.cancel())),
+        );
         if (committed) {
           yield* Effect.promise(() => unlink(from).catch(() => undefined));
           yield* Effect.promise(() => postRenderOnce(deps, ctx.job, dest.path, answer.report));
@@ -250,7 +275,6 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
           catch: toFinError,
         });
         const copy = yield* Effect.tryPromise({ try: async () => (await devOf(dirname(from))) !== (await devOf(dirname(dest.path))), catch: toFinError });
-        const cancel = new CommitCancel();
         yield* Effect.tryPromise({
           try: () => commitJobOutput(from, dest.path, extra.sizeCap, copy, { noReplace: !p.overwrite, publicMode: true }, cancel),
           catch: (e) => commitError(e, jobDir, dest.file),

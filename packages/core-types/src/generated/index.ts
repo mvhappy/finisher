@@ -10957,6 +10957,12 @@ export interface RenderParams {
   projectId: string;
   purpose: RenderPurpose;
   /**
+   * The timeline's resolution at `rev` (the preflight facts' `resolution`), when the submitter
+   * names it: `finisherd` sizes the job's memory by the frame a `size: timeline` template
+   * renders; `prepare` refuses one that is not the timeline's (`JOB_PARAMS_INVALID`).
+   */
+  resolution?: Size;
+  /**
    * The rev preflight checked; the kind's `prepare` snapshots the branch at it (Decision 9).
    */
   rev: number;

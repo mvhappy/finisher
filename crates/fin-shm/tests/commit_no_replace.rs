@@ -247,3 +247,67 @@ fn a_rename_is_not_cancellable_once_it_started_but_a_set_flag_stops_it_first() {
     assert!(!to.exists());
     assert!(from.exists());
 }
+
+/// The `link` + `unlink` fallback never gives the job's own file a second name (review 2): on the
+/// rename path it copies into a temporary beside the destination and links that, so a crash
+/// between the link and the unlink leaves a temporary the start-up sweep removes, never an
+/// `out/export.mp4` with two links that 5C's tree check would refuse on the rerun.
+#[test]
+fn the_link_fallback_links_a_copy_never_the_jobs_file() {
+    let (_t, root) = tmp();
+    let (from, to) = (root.join("out/export.mp4"), root.join("dest/a.mp4"));
+    output(&from, b"movie");
+    let copied = std::rc::Rc::new(std::cell::Cell::new(false));
+    let c = copied.clone();
+    hooks::on_copy_chunk(move |_| c.set(true));
+    with(false, true, || {
+        commit_output_no_replace(&from, &to, CAP, false, &CommitCancel::new())
+    })
+    .unwrap();
+    hooks::on_copy_chunk(|_| {});
+    assert!(copied.get(), "the fallback copies");
+    assert_eq!(std::fs::read(&to).unwrap(), b"movie");
+    assert!(!from.exists());
+    // A replacing commit keeps its plain rename.
+    let from2 = root.join("out/again.mp4");
+    output(&from2, b"again");
+    let flag = std::rc::Rc::new(std::cell::Cell::new(false));
+    let f = flag.clone();
+    hooks::on_copy_chunk(move |_| f.set(true));
+    let opts = CommitOptions {
+        copy: false,
+        replace: true,
+        public_mode: true,
+        cancel: None,
+    };
+    with(false, true, || commit_output_with(&from2, &to, CAP, &opts)).unwrap();
+    hooks::on_copy_chunk(|_| {});
+    assert!(!flag.get(), "a replacing rename does not copy");
+}
+
+/// A file system with neither a no-replace rename nor hard links (some SMB and FAT volumes):
+/// `unsupported`, on both paths, the destination untouched and no temporary left; a replacing
+/// commit still works there. Never a non-atomic check-then-rename.
+#[cfg(unix)]
+#[test]
+fn no_links_and_no_noreplace_is_unsupported() {
+    for copy in [false, true] {
+        let (_t, root) = tmp();
+        let (from, to) = (root.join("out/export.mp4"), root.join("dest/a.mp4"));
+        output(&from, b"movie");
+        hooks::simulate_no_links_here(true);
+        let e = commit_output_no_replace(&from, &to, CAP, copy, &CommitCancel::new()).unwrap_err();
+        let opts = CommitOptions {
+            copy,
+            replace: true,
+            public_mode: true,
+            cancel: None,
+        };
+        let replaced = commit_output_with(&from, &to, CAP, &opts);
+        hooks::simulate_no_links_here(false);
+        assert_eq!(reason(&e), "unsupported", "copy {copy}");
+        replaced.unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"movie");
+        assert_eq!(names(&root.join("dest")), ["a.mp4"], "copy {copy}");
+    }
+}

@@ -5,12 +5,12 @@
 // the params, read by every hook), and whole jobs through a real `fin-workers media` (lavapipe with
 // `FIN_GPU=software`; without an adapter the worker tests skip unless `FIN_REQUIRE_GPU=1`): a
 // retry after a crash, cancel, a server stop, pause, dedupe.
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { FinError, JobView } from "@finisher/contracts";
 import type { ExportReport, FormatTemplate, RenderParams, RenderResult } from "@finisher/core-types";
-import { Engine, exportCommitBound, probe, renderFactsDigest, templateFind, testHooks, validateJobParams } from "@finisher/fin-node";
+import { CommitCancel, Engine, exportCommitBound, exportFileMatches, probe, renderFactsDigest, templateFind, testHooks, validateJobParams } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { toFinError } from "../src/errors.ts";
@@ -48,6 +48,7 @@ beforeAll(() => {
 afterEach(async () => {
   hooks.commitThrottle(0);
   hooks.commitFail(0);
+  hooks.commitNoLinks(false);
   await closeTestEngines();
   for (const e of engines.splice(0)) await e.close();
 });
@@ -118,6 +119,7 @@ async function paramsFor(serverData: string, p: Project, over: Partial<RenderPar
     timeline: "tl1",
     from: r.range.from,
     to: r.range.to,
+    resolution: { width: r.resolution.width, height: r.resolution.height },
     template,
     purpose: "export",
     outName: "export.mp4",
@@ -285,12 +287,17 @@ describe("the kind", () => {
     const p = { template: av1Web(), purpose: "export", from: "0", to: "10" } as unknown as RenderParams;
     // No hardware AV1 export encoder exists (SVT-AV1 is software): the cpu pool, beside the gpu.
     expect(typeof k.resources === "function" ? k.resources(p) : k.resources).toEqual(["gpu", "cpu"]);
-    // Memory by the template's frame: a fixed 1080 × 1920 is the smaller rule, 3840 × 2160 the larger.
+    // Memory by the frame rendered (review 1): a fixed template's, else the timeline's resolution
+    // the params carry; unknown, the larger rule. 1080 × 1920 is the smaller, 3840 × 2160 the larger.
     const memory = k.memory as (p: RenderParams) => unknown;
-    expect(memory(p)).toEqual(BATCH_MEMORY);
+    expect(memory(p)).toEqual(BATCH_MEMORY_LARGE);
+    expect(memory({ ...p, resolution: { width: 1920, height: 1080 } })).toEqual(BATCH_MEMORY);
+    expect(memory({ ...p, resolution: { width: 3840, height: 2160 } })).toEqual(BATCH_MEMORY_LARGE);
     const fixed = (width: number, height: number) => ({ ...p, template: { ...p.template, video: { ...p.template.video, size: { fixed: { width, height } } } } });
     expect(memory(fixed(1080, 1920))).toEqual(BATCH_MEMORY);
     expect(memory(fixed(3840, 2160))).toEqual(BATCH_MEMORY_LARGE);
+    // A fixed frame wins over the timeline's (the frame is the template's).
+    expect(memory({ ...fixed(1080, 1920), resolution: { width: 3840, height: 2160 } })).toEqual(BATCH_MEMORY);
     // Not registered without the engine reads it needs.
     const bare = makeKindRegistry();
     registerMediaKinds(bare, { serverData: "/sd", projects: { prepareMediaJob: () => Effect.die("unused"), dirOf: () => undefined } as never });
@@ -346,12 +353,14 @@ describe("hookTimeoutS as a function of the params (5C, Coordination)", () => {
     // Through the engine: `prepare` and `onSucceeded` each run under the value the params give,
     // for a kind with a number and one with a function.
     const sleepy = Effect.sleep("2 seconds");
-    for (const hookTimeoutS of [0.3, (p: Record<string, unknown>) => (p.value === 1 || Object.keys(p).length === 0 ? 0.3 : 60)]) {
+    const healthyLate = () => sleepy.pipe(Effect.as(true));
+    for (const hookTimeoutS of [0.3, (p: object | null) => (p === null ? 60 : 0.3)]) {
       const t = await testEngine({
         testKinds: {
           overrides: {
             "test.files": { prepare: () => sleepy, hookTimeoutS: hookTimeoutS as never },
             "test.echo": { onSucceeded: () => sleepy, hookTimeoutS: hookTimeoutS as never },
+            "test.crash": { resourceHealthy: healthyLate, hookTimeoutS: hookTimeoutS as never },
           },
         },
       });
@@ -359,6 +368,9 @@ describe("hookTimeoutS as a function of the params (5C, Coordination)", () => {
       expect(prepared, "prepare").toMatchObject({ state: "failed", error: { code: "JOB_TIMEOUT", details: { hook: "prepare", timeoutS: 0.3 } } });
       const succeeded = await t.runJob("test.echo", { value: 1 });
       expect(succeeded, "onSucceeded").toMatchObject({ state: "failed", error: { code: "JOB_TIMEOUT", details: { hook: "onSucceeded", timeoutS: 0.3 } } });
+      // `resourceHealthy` past its bound counts as unhealthy: nothing is poisoned on a doubt.
+      const crashed = await t.runJob("test.crash", { items: ["a", "b"], poison: ["b"], how: "abort" }, { maxAttempts: 1 });
+      expect(crashed, "resourceHealthy").toMatchObject({ state: "failed", error: { code: "WORKER_CRASHED", details: { resourceHealthy: false } } });
       await t.close();
     }
   }, 60_000);
@@ -728,6 +740,80 @@ describe("the commit (onSucceeded)", () => {
     const ext = await commit(e.k, ctxOf(s2, { ...e.params, out: outside }, f.report, f.sizeCap));
     expect(ext).toMatchObject({ ok: true, value: { report: { file: { external: true, name: "cut.mp4" } } } });
     expect(JSON.stringify(e.observed.calls[0]?.payload)).not.toContain(dirname(outside));
+  });
+});
+
+describe("review fixes", () => {
+  test("render_prepare_hands_the_worker_the_avoid_set", async () => {
+    const sd = realpathSync(mkdtempSync(join(work, "avoid-")));
+    mkdirSync(join(sd, "jobs", "01AVOID"), { recursive: true });
+    const prepared = { rev: 1, planSamples: [], audioPlan: "0".repeat(64), sources: [clip], sizeCap: 1 << 20 };
+    const projects = { onBranch: () => Effect.succeed(prepared), dirOf: () => undefined } as never;
+    const report = { dropped: [{ backend: "dav1d", class: "software", codec: "av1", reason: "failed" }], excluded: [{ backend: "svt-av1", class: "software", codec: "av1", reason: "hung", code: "ENCODER_HUNG" }] };
+    const k = mediaRenderKind({ serverData: sd, projects, report: () => report }) as Kind;
+    const job = { id: "01AVOID", params: { projectId: "p1", branch: "main", rev: 1, timeline: "tl1", from: "0", to: "1" } } as never;
+    const out = (await Effect.runPromise((k.prepare as NonNullable<Kind["prepare"]>)({ job, attempt: 1, open: () => Promise.reject(new Error("no")) } as never))) as { extra: Record<string, unknown> };
+    expect(out.extra.avoid).toEqual({ decoders: [{ backend: "dav1d", codec: "av1" }], encoders: [{ backend: "svt-av1", codec: "av1" }] });
+    expect(out.extra.reads).toEqual([realpathSync(clip)]);
+    // A report that leaves nothing out sends no avoid set.
+    const plain = mediaRenderKind({ serverData: sd, projects, report: () => ({ dropped: [], excluded: [] }) }) as Kind;
+    const quiet = (await Effect.runPromise((plain.prepare as NonNullable<Kind["prepare"]>)({ job, attempt: 1, open: () => Promise.reject(new Error("no")) } as never))) as { extra: Record<string, unknown> };
+    expect(quiet.extra.avoid).toBeUndefined();
+  });
+
+  test("render_commit_unsupported_fs_typed", { timeout: 600_000 }, async () => {
+    const f = await realExport();
+    if (f === undefined) return;
+    hooks.commitNoLinks(true);
+    for (const cross of [false, true]) {
+      let n = 0n;
+      const c = commitRig(f, cross ? { devOf: async () => ++n } : {});
+      const s = stage(f.serverData, f.file);
+      const out = await commit(c.k, ctxOf(s, c.params, f.report, f.sizeCap));
+      expect(out, `cross ${cross}`).toMatchObject({ ok: false, error: { code: "EXPORT_DESTINATION", details: { reason: "notWritable", file: { external: false, path: c.params.out } } } });
+      expect((out as { error: FinError }).error.fix).toMatch(/local folder.*--overwrite/);
+      expect(existsSync(c.dest)).toBe(false);
+      expect(leftovers(dirname(c.dest))).toEqual([]);
+      expect(existsSync(s.out)).toBe(true);
+    }
+    // With --overwrite the replacing rename needs neither.
+    const c = commitRig(f);
+    const s = stage(f.serverData, f.file);
+    expect((await commit(c.k, ctxOf(s, { ...c.params, overwrite: true }, f.report, f.sizeCap))).ok).toBe(true);
+    expect(readFileSync(c.dest).equals(readFileSync(f.file))).toBe(true);
+  });
+
+  test("render_commit_crash_in_the_link_fallback", { timeout: 600_000 }, async () => {
+    const f = await realExport();
+    if (f === undefined) return;
+    // The fallback links a copy into place, so a crash between its link and its unlink leaves the
+    // destination and a temporary sharing an inode, and the job's `out/export.mp4` untouched (one
+    // link, so 5C's tree check passes the rerun).
+    const c = commitRig(f);
+    mkdirSync(dirname(c.dest), { recursive: true });
+    copyFileSync(f.file, c.dest);
+    const deadPid = 2 ** 22 + 11;
+    const temp = join(dirname(c.dest), `.final.mp4.fin-shm-${deadPid}-3.tmp`);
+    linkSync(c.dest, temp);
+    const s = stage(f.serverData, f.file);
+    await recordExport(f.serverData, { job: s.id, path: c.dest, host: hostname(), pid: deadPid });
+    expect(statSync(s.out).nlink).toBe(1);
+    // The next start sweeps the temporary; the rerun answers the report and removes the output.
+    expect(await sweepExportTemporaries(f.serverData)).toContain(temp);
+    const out = await commit(c.k, ctxOf(s, c.params, f.report, f.sizeCap, true));
+    expect(out).toMatchObject({ ok: true, value: { report: { file: { external: false, path: c.params.out } } } });
+    expect(existsSync(s.out)).toBe(false);
+    expect(statSync(c.dest).nlink).toBe(1);
+    expect(readFileSync(c.dest).equals(readFileSync(f.file))).toBe(true);
+  });
+
+  test("export_file_matches_is_cancellable", { timeout: 600_000 }, async () => {
+    const f = await realExport();
+    if (f === undefined) return;
+    expect(await exportFileMatches(f.file, f.report.bytes, f.report.blake3)).toBe(true);
+    const cancel = new CommitCancel();
+    cancel.cancel();
+    await expect(exportFileMatches(f.file, f.report.bytes, f.report.blake3, cancel)).rejects.toMatchObject({ code: "SHM_REFUSED", details: { reason: "cancelled" } });
   });
 });
 

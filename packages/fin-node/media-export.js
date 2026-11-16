@@ -25,8 +25,8 @@ export function checkExportOutput(path, report, maxBytes) {
 }
 
 /** Whether a destination holds the reported file; see `media-export.d.ts`. */
-export function exportFileMatches(path, bytes, blake3) {
-  return call(native.exportFileMatches(path, bytes, blake3));
+export function exportFileMatches(path, bytes, blake3, cancel) {
+  return call(native.exportFileMatches(path, bytes, blake3, cancel ?? null));
 }
 
 /** An upper bound of an export's size cap from its params; see `media-export.d.ts`. */

@@ -275,6 +275,13 @@ impl CommitCancel {
     }
 }
 
+impl CommitCancel {
+    /// The shared flag (`exportFileMatches` checks the same one as the copy).
+    pub(crate) fn flag(&self) -> fin_shm::CommitCancel {
+        self.inner.clone()
+    }
+}
+
 /// How `commitJobOutput` commits, beside `copy`.
 #[napi(object)]
 pub struct CommitJobOptions {

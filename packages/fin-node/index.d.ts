@@ -581,6 +581,8 @@ export declare const testHooks:
       commitThrottle(bytesPerSecond: number): void;
       /** Every commit copy's writes fail with OS error `errno` (0: none), process-wide: a full disk (6E Task 13). */
       commitFail(errno: number): void;
+      /** Every no-replace rename and hard link fails, process-wide, as on a volume with neither (6E Task 13 review). */
+      commitNoLinks(on: boolean): void;
       buildRegistry(dir: string, keysDir: string, specJson: string): string;
       /** Publishes more packages, yanks and advisories (the same spec) to a built registry. */
       publishToRegistry(dir: string, keysDir: string, specJson: string): void;

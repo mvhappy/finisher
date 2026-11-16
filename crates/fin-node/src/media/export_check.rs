@@ -102,11 +102,17 @@ pub fn check(path: &std::path::Path, report: &ExportReport, cap: u64) -> Res<()>
 }
 
 /// Whether `path` is a regular file of `bytes` bytes whose BLAKE3 is `blake3` (lowercase hex). A
-/// missing file is `false`; a link or a folder is `false`; read errors are `IO_ERROR`.
+/// missing file is `false`; a link or a folder is `false`; read errors are `IO_ERROR`; a set
+/// `cancel` (checked between 1 MiB reads) is `SHM_REFUSED {reason: cancelled}`.
 // An export's destination is the host's own folder (a project's workspace or `--out`), never a
 // library file the walker lists.
 #[allow(clippy::disallowed_methods)]
-pub fn matches(path: &std::path::Path, bytes: u64, blake3: &str) -> Res<bool> {
+pub fn matches(
+    path: &std::path::Path,
+    bytes: u64,
+    blake3: &str,
+    cancel: Option<&fin_shm::CommitCancel>,
+) -> Res<bool> {
     let io = |e: std::io::Error| {
         CoreError::new("IO_ERROR", e.to_string()).with_details(json!({ "reason": "read" }))
     };
@@ -123,6 +129,13 @@ pub fn matches(path: &std::path::Path, bytes: u64, blake3: &str) -> Res<bool> {
     let mut buf = vec![0u8; 1 << 20];
     let mut seen = 0u64;
     loop {
+        if cancel.is_some_and(fin_shm::CommitCancel::is_cancelled) {
+            return Err(CoreError::new(
+                fin_shm::SHM_REFUSED,
+                "the idempotence check was cancelled",
+            )
+            .with_details(json!({ "file": path.display().to_string(), "reason": "cancelled" })));
+        }
         let n = f.read(&mut buf).map_err(io)?;
         if n == 0 {
             break;
@@ -208,6 +221,7 @@ pub struct ExportMatchTask {
     path: PathBuf,
     bytes: u64,
     blake3: String,
+    cancel: Option<fin_shm::CommitCancel>,
 }
 
 impl Task for ExportMatchTask {
@@ -216,7 +230,7 @@ impl Task for ExportMatchTask {
 
     fn compute(&mut self) -> Result<bool> {
         guarded(
-            || matches(&self.path, self.bytes, &self.blake3).map_err(reject),
+            || matches(&self.path, self.bytes, &self.blake3, self.cancel.as_ref()).map_err(reject),
             || {},
         )
     }
@@ -229,11 +243,17 @@ impl Task for ExportMatchTask {
 /// Whether the file at `path` is a regular file of `bytes` bytes with BLAKE3 `blake3`.
 #[cfg_attr(test, allow(dead_code))] // called from JS only
 #[napi(catch_unwind)]
-pub fn export_file_matches(path: String, bytes: f64, blake3: String) -> AsyncTask<ExportMatchTask> {
+pub fn export_file_matches(
+    path: String,
+    bytes: f64,
+    blake3: String,
+    cancel: Option<&super::CommitCancel>,
+) -> AsyncTask<ExportMatchTask> {
     AsyncTask::new(ExportMatchTask {
         path: path.into(),
         bytes: cap_of(bytes),
         blake3,
+        cancel: cancel.map(super::CommitCancel::flag),
     })
 }
 
@@ -327,4 +347,13 @@ pub fn commit_throttle_for_test(bytes_per_second: f64) {
 #[napi(catch_unwind)]
 pub fn commit_fail_for_test(errno: i32) {
     fin_shm::hooks::fail_copy_writes(errno);
+}
+
+/// `fin_shm`'s no-links hook (test hooks): every no-replace rename and hard link fails, process
+/// wide, as on a volume with neither (some SMB and FAT ones).
+#[cfg(feature = "test-hooks")]
+#[cfg_attr(test, allow(dead_code))] // called from JS only
+#[napi(catch_unwind)]
+pub fn commit_no_links_for_test(on: bool) {
+    fin_shm::hooks::simulate_no_links(on);
 }
