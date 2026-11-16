@@ -34,8 +34,14 @@ type Case = (&'static str, Vec<u8>);
 fn cases() -> Vec<Case> {
     vec![
         ("00-libm-sine-table", libm_sine_table()),
-        ("10-features-whisper-mel-tone-sweep", features::a0_whisper_mel_tone_sweep()),
-        ("11-features-parakeet-mel-speechlike", features::a0_parakeet_mel_speechlike()),
+        (
+            "10-features-whisper-mel-tone-sweep",
+            features::a0_whisper_mel_tone_sweep(),
+        ),
+        (
+            "11-features-parakeet-mel-speechlike",
+            features::a0_parakeet_mel_speechlike(),
+        ),
     ]
 }
 

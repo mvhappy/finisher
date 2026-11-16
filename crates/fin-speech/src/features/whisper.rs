@@ -45,7 +45,13 @@ pub fn frames(n: usize) -> usize {
 /// The 128-bin Slaney bank over 0–8 kHz for a 400-point DFT.
 #[must_use]
 pub fn filterbank() -> MelBank {
-    MelBank::slaney(f64::from(SAMPLE_RATE), N_FFT, N_MELS, 0.0, f64::from(SAMPLE_RATE) / 2.0)
+    MelBank::slaney(
+        f64::from(SAMPLE_RATE),
+        N_FFT,
+        N_MELS,
+        0.0,
+        f64::from(SAMPLE_RATE) / 2.0,
+    )
 }
 
 /// `x = max(x, max − 8)`, then `x = (x + 4) / 4`, over `log10` values; the maximum is taken in
@@ -78,14 +84,22 @@ impl FrontEnd {
     /// Builds the DFT tables, the window and the filterbank.
     #[must_use]
     pub fn new() -> Self {
-        Self { dft: RealDft::new(N_FFT), bank: filterbank(), window: hann_periodic(N_FFT) }
+        Self {
+            dft: RealDft::new(N_FFT),
+            bank: filterbank(),
+            window: hann_periodic(N_FFT),
+        }
     }
 
     /// The model input for one chunk: the samples padded with zeros or cut to 30 s
     /// (`pad_or_trim`), then [`Self::log_mel`]: always `128 × 3000`.
     #[must_use]
     pub fn log_mel_chunk(&self, samples: &[f32]) -> LogMel {
-        let mut x: Vec<f64> = samples.iter().take(N_SAMPLES).map(|s| f64::from(*s)).collect();
+        let mut x: Vec<f64> = samples
+            .iter()
+            .take(N_SAMPLES)
+            .map(|s| f64::from(*s))
+            .collect();
         x.resize(N_SAMPLES, 0.0);
         self.log_mel_f64(&x)
     }
@@ -101,7 +115,11 @@ impl FrontEnd {
     fn log_mel_f64(&self, x: &[f64]) -> LogMel {
         let n_frames = frames(x.len());
         if n_frames == 0 {
-            return LogMel { n_mels: N_MELS, n_frames: 0, data: Vec::new() };
+            return LogMel {
+                n_mels: N_MELS,
+                n_frames: 0,
+                data: Vec::new(),
+            };
         }
         let mut v = mel_energies(x, n_frames, HOP_LENGTH, &self.window, &self.dft, &self.bank);
         for e in &mut v {

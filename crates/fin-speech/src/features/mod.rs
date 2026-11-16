@@ -57,7 +57,11 @@ impl LogMel {
                 data[m * n_frames + t] = frames[t * n_mels + m] as f32;
             }
         }
-        Self { n_mels, n_frames, data }
+        Self {
+            n_mels,
+            n_frames,
+            data,
+        }
     }
 }
 
@@ -125,7 +129,10 @@ pub(crate) fn mel_energies(
             *f = reflect(x, start + j as i64) * window[j];
         }
         dft.power(&frame, &mut power);
-        bank.apply(&power, &mut mels[t * bank.n_mels()..(t + 1) * bank.n_mels()]);
+        bank.apply(
+            &power,
+            &mut mels[t * bank.n_mels()..(t + 1) * bank.n_mels()],
+        );
     }
     mels
 }

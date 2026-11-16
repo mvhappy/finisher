@@ -2,6 +2,12 @@
   "cases": {
     "00-libm-sine-table": {
       "hash": "0dd43ec26a4e2d03ed0688e31b1939d21bf4c73324c6748b9beb03a8f79e16dc"
+    },
+    "10-features-whisper-mel-tone-sweep": {
+      "hash": "080e63af6efb85579a216fd7b2cce23bd73d01ee4d04cc5ccb3e059cf542706f"
+    },
+    "11-features-parakeet-mel-speechlike": {
+      "hash": "49d99487bd172ea5d2a44d21d03be3c955880eb4a2fd56f5c7851c1697a837cf"
     }
   },
   "speechVersion": 1

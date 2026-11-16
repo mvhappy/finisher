@@ -29,7 +29,9 @@ impl Lcg {
 
 fn tone(freq_hz: f64, amplitude: f64, samples: usize) -> Vec<f32> {
     (0..samples)
-        .map(|n| (amplitude * libm::sin(std::f64::consts::TAU * freq_hz * n as f64 / 16_000.0)) as f32)
+        .map(|n| {
+            (amplitude * libm::sin(std::f64::consts::TAU * freq_hz * n as f64 / 16_000.0)) as f32
+        })
         .collect()
 }
 
@@ -67,10 +69,21 @@ fn dft_matches_direct_sum_f64() {
                     nr += x * a.cos();
                     ni += x * a.sin();
                 }
-                assert!((re[k] - nr).abs() <= 1e-12, "n {n} bin {k}: re {} vs {nr}", re[k]);
-                assert!((im[k] - ni).abs() <= 1e-12, "n {n} bin {k}: im {} vs {ni}", im[k]);
+                assert!(
+                    (re[k] - nr).abs() <= 1e-12,
+                    "n {n} bin {k}: re {} vs {nr}",
+                    re[k]
+                );
+                assert!(
+                    (im[k] - ni).abs() <= 1e-12,
+                    "n {n} bin {k}: im {} vs {ni}",
+                    im[k]
+                );
                 let np = nr * nr + ni * ni;
-                assert!((power[k] - np).abs() <= 1e-10 * np.max(1.0), "n {n} bin {k}: power");
+                assert!(
+                    (power[k] - np).abs() <= 1e-10 * np.max(1.0),
+                    "n {n} bin {k}: power"
+                );
             }
         }
     }
@@ -101,7 +114,11 @@ fn dft_of_tone_peaks_at_bin() {
         let mut p = vec![0.0; dft.bins()];
         dft.power(&frame, &mut p);
         let want = (0.5 * n as f64 / 2.0).powi(2);
-        assert!((p[k] - want).abs() < 1e-9 * want, "n {n}: bin {k} = {} want {want}", p[k]);
+        assert!(
+            (p[k] - want).abs() < 1e-9 * want,
+            "n {n}: bin {k} = {} want {want}",
+            p[k]
+        );
         for (b, v) in p.iter().enumerate() {
             if b != k {
                 assert!(*v < 1e-18 * want, "n {n}: leakage at bin {b}: {v}");
@@ -159,7 +176,9 @@ fn check_bank(
             "row {m}: sum {sum:e} vs reference {:e}",
             sums[m]
         );
-        let peak = (0..row.len()).max_by(|&a, &b| row[a].total_cmp(&row[b])).unwrap();
+        let peak = (0..row.len())
+            .max_by(|&a, &b| row[a].total_cmp(&row[b]))
+            .unwrap();
         assert_eq!(peak, peaks[m], "row {m}: peak bin");
         let first = row.iter().position(|w| *w != 0.0).unwrap();
         let last = row.iter().rposition(|w| *w != 0.0).unwrap();
@@ -168,7 +187,10 @@ fn check_bank(
     }
     for &(m, k, w) in spots {
         let got = bank.weight(m, k);
-        assert!((got - w).abs() <= 1e-7 * w, "weight ({m}, {k}): {got:e} vs {w:e}");
+        assert!(
+            (got - w).abs() <= 1e-7 * w,
+            "weight ({m}, {k}): {got:e} vs {w:e}"
+        );
     }
 }
 
@@ -270,9 +292,16 @@ fn whisper_log_mel_clamp_and_scale() {
         top * (m + 1) as f64 / 129.0
     };
     let nearest = (0..128)
-        .min_by(|&a, &b| (centre(a) - 15.0).abs().total_cmp(&(centre(b) - 15.0).abs()))
+        .min_by(|&a, &b| {
+            (centre(a) - 15.0)
+                .abs()
+                .total_cmp(&(centre(b) - 15.0).abs())
+        })
         .unwrap();
-    assert!(best.abs_diff(nearest) <= 1, "peak row {best}, expected near {nearest}");
+    assert!(
+        best.abs_diff(nearest) <= 1,
+        "peak row {best}, expected near {nearest}"
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -284,7 +313,10 @@ fn whisper_log_mel_clamp_and_scale() {
 /// pre-emphasis 0.97, `ln(x + 2⁻²⁴)`, per-feature normalisation over the frames.
 #[test]
 fn parakeet_window_hop_and_normalisation() {
-    assert_eq!((parakeet::N_FFT, parakeet::WIN_LENGTH, parakeet::HOP_LENGTH), (512, 400, 160));
+    assert_eq!(
+        (parakeet::N_FFT, parakeet::WIN_LENGTH, parakeet::HOP_LENGTH),
+        (512, 400, 160)
+    );
     assert_eq!(parakeet::N_MELS, 128);
     assert_eq!(parakeet::PREEMPH, 0.97);
     assert_eq!(parakeet::LOG_GUARD, 2f64.powi(-24));
@@ -311,7 +343,8 @@ fn parakeet_window_hop_and_normalisation() {
     let silent = libm::log(parakeet::LOG_GUARD) as f32;
     for t in 0..raw.n_frames {
         let start = t as i64 * 160 - 200;
-        let covers = (start + 1..start + 399).contains(&4_000) || (start + 1..start + 399).contains(&4_001);
+        let covers =
+            (start + 1..start + 399).contains(&4_000) || (start + 1..start + 399).contains(&4_001);
         let any = (0..128).any(|m| raw.get(m, t) != silent);
         assert_eq!(any, covers, "frame {t} (window {start}..{})", start + 400);
     }
@@ -324,12 +357,18 @@ fn parakeet_window_hop_and_normalisation() {
     let mel = fe.log_mel(&noise);
     assert_eq!(mel.n_frames, 151);
     for m in 0..128 {
-        let row: Vec<f64> = (0..mel.n_frames).map(|t| f64::from(mel.get(m, t))).collect();
+        let row: Vec<f64> = (0..mel.n_frames)
+            .map(|t| f64::from(mel.get(m, t)))
+            .collect();
         let n = row.len() as f64;
         let mean = row.iter().sum::<f64>() / n;
         let var = row.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / (n - 1.0);
         assert!(mean.abs() < 1e-5, "mel {m}: mean {mean}");
-        assert!((var.sqrt() - 1.0).abs() < 1e-3, "mel {m}: std {}", var.sqrt());
+        assert!(
+            (var.sqrt() - 1.0).abs() < 1e-3,
+            "mel {m}: std {}",
+            var.sqrt()
+        );
     }
 }
 
@@ -341,7 +380,10 @@ fn features_zero_input_defined() {
     for len in [0usize, 1, 400, 16_000] {
         let mel = w.log_mel_chunk(&vec![0.0; len]);
         assert_finite(&mel);
-        assert!(mel.data.iter().all(|v| *v == -1.5), "whisper chunk len {len}");
+        assert!(
+            mel.data.iter().all(|v| *v == -1.5),
+            "whisper chunk len {len}"
+        );
         let free = w.log_mel(&vec![0.0; len]);
         assert_eq!(free.n_frames, len / 160);
         assert_finite(&free);
@@ -352,14 +394,19 @@ fn features_zero_input_defined() {
         assert_eq!(mel.n_frames, parakeet::frames(len), "len {len}");
         assert_finite(&mel);
         // Constant rows normalise to ~0 (the mean of equal values carries one rounding).
-        assert!(mel.data.iter().all(|v| v.abs() < 1e-6), "parakeet len {len}");
+        assert!(
+            mel.data.iter().all(|v| v.abs() < 1e-6),
+            "parakeet len {len}"
+        );
     }
     // One non-zero sample (a single frame: the std is undefined, taken as 0).
     let one = p.log_mel(&[0.25]);
     assert_eq!(one.n_frames, 1);
     assert_finite(&one);
     // A full-scale square wave stays finite too.
-    let loud: Vec<f32> = (0..16_000).map(|n| if n % 40 < 20 { 1.0 } else { -1.0 }).collect();
+    let loud: Vec<f32> = (0..16_000)
+        .map(|n| if n % 40 < 20 { 1.0 } else { -1.0 })
+        .collect();
     assert_finite(&w.log_mel_chunk(&loud));
     assert_finite(&p.log_mel(&loud));
 }

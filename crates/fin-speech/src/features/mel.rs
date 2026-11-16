@@ -66,7 +66,13 @@ impl MelBank {
         let points = n_mels + 2;
         let step = (hi - lo) / idx(points - 1);
         let mel_hz: Vec<f64> = (0..points)
-            .map(|i| if i + 1 == points { hi } else { idx(i) * step + lo })
+            .map(|i| {
+                if i + 1 == points {
+                    hi
+                } else {
+                    idx(i) * step + lo
+                }
+            })
             .map(mel_to_hz)
             .collect();
         let rows = (0..n_mels)
@@ -82,7 +88,10 @@ impl MelBank {
                     })
                     .collect();
                 let first = weights.iter().position(|w| *w > 0.0).unwrap_or(0);
-                let last = weights.iter().rposition(|w| *w > 0.0).map_or(first, |l| l + 1);
+                let last = weights
+                    .iter()
+                    .rposition(|w| *w > 0.0)
+                    .map_or(first, |l| l + 1);
                 (first, weights[first..last].to_vec())
             })
             .collect();

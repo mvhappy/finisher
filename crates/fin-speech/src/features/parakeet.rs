@@ -123,7 +123,14 @@ impl FrontEnd {
             return Vec::new();
         }
         let x = preemphasis(samples);
-        let mut v = mel_energies(&x, n_frames, HOP_LENGTH, &self.window, &self.dft, &self.bank);
+        let mut v = mel_energies(
+            &x,
+            n_frames,
+            HOP_LENGTH,
+            &self.window,
+            &self.dft,
+            &self.bank,
+        );
         for e in &mut v {
             *e = libm::log(*e + LOG_GUARD);
         }

@@ -43,7 +43,10 @@ pub fn a0_parakeet_mel_speechlike() -> Vec<u8> {
         let f0 = 110.0 + 80.0 * t / 4.0;
         phase += core::f64::consts::TAU * f0 / SR;
         // Harmonics 1..=24 below 8 kHz, weighted by two formant bumps.
-        let (fa, fb) = (500.0 + 300.0 * libm::sin(t * 3.1), 1_500.0 + 700.0 * libm::cos(t * 2.3));
+        let (fa, fb) = (
+            500.0 + 300.0 * libm::sin(t * 3.1),
+            1_500.0 + 700.0 * libm::cos(t * 2.3),
+        );
         let mut voiced = 0.0f64;
         for h in 1..=24u32 {
             let fh = f0 * f64::from(h);
@@ -55,7 +58,11 @@ pub fn a0_parakeet_mel_speechlike() -> Vec<u8> {
             voiced += (ga + gb + 0.02) * libm::sin(phase * f64::from(h));
         }
         let env = libm::sin(core::f64::consts::PI * 4.0 * t);
-        let (v, f) = if env > 0.0 { (env * 0.12, 0.0) } else { (0.0, -env * 0.03) };
+        let (v, f) = if env > 0.0 {
+            (env * 0.12, 0.0)
+        } else {
+            (0.0, -env * 0.03)
+        };
         x.push((v * voiced + f * noise()) as f32);
     }
     parakeet::FrontEnd::new().log_mel(&x).to_le_bytes()
