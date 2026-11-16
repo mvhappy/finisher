@@ -66,7 +66,7 @@
     "licence": "LGPL-2.1-or-later",
     "licenceSource": "the library's embedded FFmpeg licence strings (libavcodec, libavformat, libavutil: 'LGPL version 2.1 or later'); the zip holds the library only, no licence file",
     "ffmpegVersion": "git-2026-08-25-e5441fe421",
-    "codecs": "to verify in Task 20 (loaded library): codec names are present in FFmpeg's descriptor tables for every codec, so strings cannot prove H.264/AAC are absent; H.264- and AAC-decoder-specific messages are absent from the linux-x64 library",
+    "codecs": {"proprietaryCodecs": false, "ffmpegBranding": "Chromium", "evidence": "electron v45.2.3 builds the ffmpeg-v<version>-<platform>-<arch>.zip asset with `e init ... --import ffmpeg` then `e build --target electron:electron_ffmpeg_zip` (.github/actions/build-electron/action.yml lines 342-348 at tag v45.2.3), i.e. with build/args/ffmpeg.gn at that tag: ffmpeg_branding = \"Chromium\", proprietary_codecs = false, so no H.264 or AAC decoder is compiled in. Sources (read 2026-11-16 CET): https://raw.githubusercontent.com/electron/electron/v45.2.3/build/args/ffmpeg.gn, https://raw.githubusercontent.com/electron/electron/v45.2.3/.github/actions/build-electron/action.yml. Supporting: H.264- and AAC-decoder-specific messages are absent from the linux-x64 library (codec names alone prove nothing: FFmpeg's descriptor tables list every codec)", "runtimeCheck": "Task 20 electron_open_codecs_swapped: the loaded library's SHA-256 equals librarySha256; codec answers recorded as hints"},
     "linux-x64": {
       "asset": "ffmpeg-v45.2.3-linux-x64.zip",
       "archiveSha256": "4aad7c8c2ec6d7b227d3191ae9bd6f2fd736bd0a4990d1b1d17602d4e6894b61",
