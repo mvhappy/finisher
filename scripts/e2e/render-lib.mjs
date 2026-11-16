@@ -29,7 +29,9 @@ export function blessing(env = process.env) {
  */
 export function reportView(r) {
   const loud = (m) => ({ integrated: m.integrated ?? null, range: m.range, truePeak: m.truePeak ?? null, samplePeak: m.samplePeak ?? null });
-  const quality = (q) => ({ psnr: q.psnr ?? null, ssim: q.ssim });
+  // PSNR past 60 dB (or infinite, absent: a flat frame decoded exactly) is 60: past that the
+  // number says nothing more, and one run's infinity is another's 75 dB.
+  const quality = (q) => ({ psnr: Math.min(q.psnr ?? Infinity, PSNR_CAP), ssim: q.ssim });
   const l = r.audio.loudness;
   return {
     bytes: r.bytes,
@@ -60,6 +62,9 @@ export function reportView(r) {
     branch: r.branch,
   };
 }
+
+/** The PSNR a report view records at most (dB). */
+export const PSNR_CAP = 60;
 
 /**
  * How far a number of the view may move between runs, by path (`*` matches one key): what the
@@ -255,4 +260,44 @@ export function platformTemplateMode(platform, env = process.env) {
 export function namesPluginAndAv1Web(error) {
   const text = `${error?.message ?? ""} ${error?.fix ?? ""} ${JSON.stringify(error?.details ?? {})}`;
   return error?.code === "EXPORT_TEMPLATE_UNSUPPORTED" && /plugin/i.test(text) && text.includes("av1-web");
+}
+
+/**
+ * The two source frames a `frameBlend: blend` clip mixes at its output frame `k`, and `b`'s
+ * weight, by the rule of 6D Decision 26 written out here (never `frame_pair_at`): over a CFR
+ * source of `fps` frames a second, a clip starting at source frame `inFrame` at speed `p/q` on
+ * a timeline of `rate` frames a second shows source time `x = inFrame + k·p·fps/(rate·q)`
+ * frames; `a = ⌊x⌋`, `b = a + 1`, `w = x − a`. On a frame exactly (`w = 0`) it is `a` alone;
+ * so is a pair whose `b` is at or past the clip's source range's end (`inFrame` plus the
+ * clip's `durFrames` output frames of source), so nothing past the range ghosts into it.
+ */
+export function blendPair(k, { fps, rate, speed: [p, q], inFrame, durFrames }) {
+  const den = rate * q;
+  const num = inFrame * den + k * p * fps;
+  const a = Math.floor(num / den);
+  const rest = num - a * den;
+  const outNum = inFrame * den + durFrames * p * fps;
+  if (rest === 0 || (a + 1) * den >= outNum) return { a, b: a, w: 0 };
+  return { a, b: a + 1, w: rest / den };
+}
+
+/** The luma of frame `i` of a `make_fixture --grey BASE,STEP` clip. */
+export const greyLuma = (i, base, step) => Math.min(235, Math.max(16, base + step * i));
+
+/** The mean luma a blended frame of a grey clip shows: `(1 − w)·Y(a) + w·Y(b)` (a mix of greys stays grey, and Y is affine in R′G′B′). */
+export const blendedLuma = ({ a, b, w }, base, step) => (1 - w) * greyLuma(a, base, step) + w * greyLuma(b, base, step);
+
+/** PSNR (dB) over the RGB of two RGBA8 pictures of one size (`readPng`'s); `Infinity` when equal. */
+export function psnrRgb(x, y) {
+  if (x.width !== y.width || x.height !== y.height) throw new Error(`${x.width}x${x.height} against ${y.width}x${y.height}`);
+  let sum = 0;
+  let n = 0;
+  for (let i = 0; i < x.rgba.length; i += 4) {
+    for (let c = 0; c < 3; c++) {
+      const d = x.rgba[i + c] - y.rgba[i + c];
+      sum += d * d;
+      n++;
+    }
+  }
+  return sum === 0 ? Infinity : 10 * Math.log10((255 * 255 * n) / sum);
 }

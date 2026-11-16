@@ -2,16 +2,19 @@
 // `media.render` worker. A 640×360 30 fps project of generated AV1 clips (a CFR clip with three
 // flash frames, and a portrait-coded VFR clip tagged 90° that fills the frame), a 1 kHz beep WAV
 // aligned to the flashes, a dissolve, a `multiply` overlay and a retimed `frameBlend: blend`
-// clip is checked (`--check`), then exported with `av1-web`: the report against
+// clip of a grey-ramp clip (each frame a known flat luma) is checked (`--check`), then exported with `av1-web`: the report against
 // `render-golden/` (`plans.json` exactly, `report.json` within tolerances: SVT-AV1 is not
 // bit-exact run to run, Decision 14), and the file decoded by `fin-workers`' `reference_render
 // --export` over a copy of the job's `in/`: T5 on every frame, the frame ids against the
-// nearest-frame rule re-derived here, and the A/V offset of each flash/beep pair (≤ 1 ms). Then
+// nearest-frame rule re-derived here, each blended frame's luma against the pair and weight the
+// blend rule (6D Decision 26, written out in `render-lib.mjs`) gives, and the A/V offset of each
+// flash/beep pair (≤ 1 ms). Then
 // the refusals: the H.264 template on this OS (`EXPORT_TEMPLATE_UNSUPPORTED`), `--out` into
 // `.finisher/`, a trusted project `PreRender` hook that blocks (`HOOK_BLOCKED`); a long render
 // cancelled with `fin job cancel` (no file at the destination); a proxied clip's original moved
 // away (`ORIGINALS_MISSING` from `--check` and from `fin render`, exit 3, while `fin look` still
-// draws it from the proxy with an `originalOffline` notice) and restored with a new mtime
+// draws it from the proxy with an `originalOffline` notice, skipping nothing and matching the
+// look of the original) and restored with a new mtime
 // (`ASSET_CHANGED`); and the journal's `job.done` (`media.encoder` names `svt-av1`) with the leak
 // grep over `events/`. `E2E_RENDER_BLESS=1` rewrites the goldens (refused under CI). Needs a GPU
 // adapter (`FIN_GPU`); without one the scenario is skipped, unless `FIN_REQUIRE_GPU=1`.
@@ -20,8 +23,8 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameS
 import { join } from "node:path";
 import { ROOT, assertEqual, fin, finRaw, live, log, removeTmp, scenarioTmp, startServer, stopServer, waitFor } from "./lib.mjs";
 import { trustProject } from "./hooks-lib.mjs";
-import { copyJobAside, finAsync, machineClass, nearestFrame, vfrPts } from "./look-lib.mjs";
-import { AV_MAX_S, avOffsets, beepOnsets, beepWav, checkRenderGolden, flashFrames, namesPluginAndAv1Web, platformTemplateMode, readF32, t5Failures, t5Worst } from "./render-lib.mjs";
+import { copyJobAside, finAsync, machineClass, nearestFrame, readPng, vfrPts } from "./look-lib.mjs";
+import { AV_MAX_S, avOffsets, beepOnsets, beepWav, blendPair, blendedLuma, checkRenderGolden, flashFrames, namesPluginAndAv1Web, platformTemplateMode, psnrRgb, readF32, t5Failures, t5Worst } from "./render-lib.mjs";
 
 const HOOK = join(ROOT, "scripts", "e2e", "fixtures", "hooks", "hook.mjs");
 /** The CFR clip's flash frames: timeline frames too (it starts the timeline from its frame 0), clear of the dissolve. */
@@ -32,6 +35,17 @@ const FRAMES = 120;
 /** Frames whose picture mixes two sources: the dissolve around the cut at frame 60, then the blended clip from 3 s. */
 const DISSOLVE = [54, 66];
 const BLENDED = 90;
+/**
+ * The blended clip: `c.mp4` (`make_fixture --grey 20,12`: frame i flat at luma 20 + 12i) from
+ * its frame 6 at 2/5 speed for the last 30 frames. A blended frame's mean luma is then the pair's
+ * mix, quantised to whole codes by the pipeline (two roundings: RGB8, then Y): within 1 code. A
+ * pair shifted by a frame moves it 12 codes, a flipped weight (w for 1 − w) 2.4 or 7.2, the
+ * nearest frame for the pair 2.4 or 4.8.
+ */
+const GREY = [20, 12];
+const BLEND_CLIP = { fps: 30, rate: 30, speed: [2, 5], inFrame: 6, durFrames: FRAMES - BLENDED };
+/** How far a blended frame's decoded mean luma may sit from the mix (codes). */
+const BLEND_TOL = 1;
 
 const need = (ok, what) => {
   if (!ok) throw new Error(what);
@@ -46,10 +60,11 @@ function cargo(args) {
 
 const makeFixture = (out, ...opts) => cargo(["run", "-q", "--release", "-p", "fin-codecs", "--features", "testing", "--example", "make_fixture", "--", out, ...opts]);
 
-/** `a.mp4` (640×360 CFR, 90 frames, flashes), `b.mp4` (360×640 VFR tagged 90°, 60 frames) and `beeps.wav` (4 s). */
+/** `a.mp4` (640×360 CFR, 90 frames, flashes), `b.mp4` (360×640 VFR tagged 90°, 60 frames), `c.mp4` (640×360 grey ramp, 40 frames: enough for the 1 s insert at speed 1 before the retime) and `beeps.wav` (4 s). */
 function makeFixtures(dir) {
   makeFixture(join(dir, "a.mp4"), "--size", "640x360", "--rate", "30", "--frames", "90", "--seed", "1", "--flash", FLASHES.join(","));
   makeFixture(join(dir, "b.mp4"), "--size", "360x640", "--rate", "30", "--frames", "60", "--vfr", "--rotate", "90", "--seed", "2");
+  makeFixture(join(dir, "c.mp4"), "--size", "640x360", "--rate", "30", "--frames", "40", "--grey", GREY.join(","));
   // Each beep starts on its flash frame's first sample: frame n at n/30 s is sample 1600 n.
   writeFileSync(join(dir, "beeps.wav"), beepWav(4, FLASHES.map((n) => n * 1600)));
 }
@@ -111,12 +126,12 @@ export async function run() {
       const created = fin(sd, tmp, ["project", "create", project, "--name", "Film"]);
       makeFixtures(project);
       f(["timeline", "set", "tl1", "resolution", "640x360"]);
-      assertEqual(["a.mp4", "b.mp4", "beeps.wav"].map((n) => f(["asset", "add", n]).resolved.kind), ["media", "media", "media"], "asset kinds");
+      assertEqual(["a.mp4", "b.mp4", "beeps.wav", "c.mp4"].map((n) => f(["asset", "add", n]).resolved.kind), ["media", "media", "media", "media"], "asset kinds");
       f(["clip", "insert", "--track", "t1", "--asset", "a1", "--at", "0", "--dur", "2s"]);
       f(["clip", "insert", "--track", "t1", "--asset", "a2", "--at", "2s", "--in", "1s", "--dur", "1s"]);
       assertEqual(f(["transition", "set", "--between", "c1", "c2", "--kind", "dissolve", "--dur", "0.2s"]).bindings.$transition, "tr1", "the dissolve");
-      // 1 s of the CFR clip from 2 s (past its last flash) at 2/5 speed, each output frame a blend of the two source frames around it.
-      assertEqual(f(["clip", "insert", "--track", "t1", "--asset", "a1", "--at", "3s", "--in", "2s", "--dur", "1s"]).bindings.$clip, "c3", "the blended clip");
+      // 1 s of the grey ramp from its frame 6 (0.2 s) at 2/5 speed, each output frame a blend of the two source frames around it.
+      assertEqual(f(["clip", "insert", "--track", "t1", "--asset", "a4", "--at", "3s", "--in", "0.2s", "--dur", "1s"]).bindings.$clip, "c3", "the blended clip");
       f(["param", "set", "c3", "speed", "2/5"]);
       f(["param", "set", "c3", "frameBlend", "blend"]);
       const v2 = f(["track", "add", "--kind", "video"]).bindings.$track;
@@ -156,7 +171,7 @@ export async function run() {
     need(!report.file.external && existsSync(file) && statSync(file).size === report.bytes, `the export at ${file}: ${JSON.stringify(report.file)}`);
     assertEqual([report.frames, report.verify.frames, report.template.name, report.video.encoder, report.audio.encoder], [FRAMES, FRAMES, "av1-web", "svt-av1", "libopus"], "the report");
     need(report.avOffsetSamples <= 0.5, `avOffsetSamples ${report.avOffsetSamples}`);
-    log(`report: ${report.bytes} bytes, verify PSNR ${report.verify.first.psnr?.toFixed(2)}/${report.verify.last.psnr?.toFixed(2)} dB, loudness Δ ${report.verify.loudnessLu?.toFixed(4)} LU, mix ${report.digests.mix.slice(0, 12)}…, render ${report.digests.render.slice(0, 12)}…`);
+    log(`report: ${report.bytes} bytes, verify PSNR ${report.verify.first.psnr?.toFixed(2) ?? "∞"}/${report.verify.last.psnr?.toFixed(2) ?? "∞"} dB, loudness Δ ${report.verify.loudnessLu?.toFixed(4)} LU, mix ${report.digests.mix.slice(0, 12)}…, render ${report.digests.render.slice(0, 12)}…`);
     checkRenderGolden(report, machineClass(), { note: log });
 
     await timed(4, "the file decoded against the CPU reference: T5 per frame, frame ids, A/V offset", () => {
@@ -176,7 +191,22 @@ export async function run() {
         checked++;
       }
       log(`frame ids: ${checked} frames equal the nearest-frame rule`);
-      const flashes = flashFrames(o.frames.map((x) => x.meanY));
+      // The blended clip, judged without the code under test: the pair and weight of the rule, the ramp's known lumas.
+      let worstBlend = [0, -1];
+      let mixed = 0;
+      for (const fr of o.frames.filter((x) => x.n >= BLENDED)) {
+        const pair = blendPair(fr.n - BLENDED, BLEND_CLIP);
+        const want = blendedLuma(pair, ...GREY);
+        const d = Math.abs(fr.meanY - want);
+        need(d <= BLEND_TOL, `blended frame ${fr.n}: mean luma ${fr.meanY.toFixed(3)}, the mix of source frames ${pair.a} and ${pair.b} at ${pair.w.toFixed(3)} is ${want.toFixed(3)} (± ${BLEND_TOL})`);
+        if (d > worstBlend[0]) worstBlend = [d, fr.n];
+        if (pair.w > 0) mixed++;
+      }
+      need(mixed >= 20, `only ${mixed} blended frames mix two sources`);
+      log(`blended frames: ${FRAMES - BLENDED} lumas equal the rule's mix (${mixed} mix two frames), worst Δ ${worstBlend[0].toFixed(3)} at frame ${worstBlend[1]}`);
+      log(`blended Δ: ${o.frames.filter((x) => x.n >= BLENDED).map((x) => { const p = blendPair(x.n - BLENDED, BLEND_CLIP); return `${p.w.toFixed(1)}:${(x.meanY - blendedLuma(p, ...GREY)).toFixed(2)}`; }).join(" ")}`);
+      // Before the blended clip: its ramp frames are judged above, and the brightest pass 200.
+      const flashes = flashFrames(o.frames.filter((x) => x.n < BLENDED).map((x) => x.meanY));
       assertEqual(flashes, FLASHES, "flash frames");
       const left = readF32(audioOut);
       assertEqual(left.length, report.verify.samples, "decoded samples");
@@ -223,15 +253,23 @@ export async function run() {
     await timed(9, "a proxied clip's original moved away: ORIGINALS_MISSING (exit 3) while fin look draws from the proxy", () => {
       const made = f(["media", "proxy", "a2", "--tier", "1080"]);
       assertEqual(made.state, "ready", "the proxy of a2");
+      // At 2.5 s only c2 (the VFR clip, a2) is in the frame: the look of the original first.
+      const online = f(["look", "--at", "2.5s", "--originals", "--out", join(tmp, "look-online")]);
+      assertEqual([online.frames[0].source, online.skipped], ["original", []], "the look of the original");
       renameSync(join(project, "b.mp4"), join(tmp, "b-away.mp4"));
       // `--overwrite`: the first export's default destination exists (its refusal would come first).
       for (const args of [["render", "--check", "--template", "av1-web", "--overwrite"], ["render", "--template", "av1-web", "--overwrite"]]) {
         const e = refused(fr(args), 3, "ORIGINALS_MISSING", `fin ${args.join(" ")}`);
         need(assetsOf(e).includes("a2"), `ORIGINALS_MISSING does not list a2: ${JSON.stringify(e)}`);
       }
-      const look = f(["look", "--at", "2.5s"]);
+      const look = f(["look", "--at", "2.5s", "--out", join(tmp, "look-offline")]);
       const notices = look.frames[0].notices ?? [];
       need(notices.some((n) => n.asset === "a2" && n.reason === "originalOffline"), `fin look did not draw a2 from its proxy: ${JSON.stringify(look.frames[0])}`);
+      // The notice is said before the proxy is decoded: the layer must also be drawn, and be the clip.
+      assertEqual([look.frames[0].source, look.skipped], ["proxy", []], "the offline look: from the proxy, nothing skipped");
+      const psnr = psnrRgb(readPng(look.frames[0].file), readPng(online.frames[0].file));
+      need(psnr >= 30, `the offline look is not the clip: ${psnr.toFixed(2)} dB against the original's look (≥ 30)`);
+      log(`the offline look against the original's: ${psnr.toFixed(2)} dB`);
     });
 
     await timed(10, "the original restored with a new mtime: ASSET_CHANGED", () => {
@@ -254,32 +292,45 @@ export async function run() {
   }
 }
 
-/** A 1280×720 timeline of ten copies of the CFR clip (30 s, 900 frames), rendered and cancelled once it runs. */
+/**
+ * A 1280×720 timeline of twenty copies of the CFR clip (60 s, 1800 frames), rendered and
+ * cancelled once the worker reports 30 video frames. A render that ends before the cancel lands
+ * (a fast machine) is tried again, to a new file, up to three times; one never cancelled fails.
+ */
 async function longCancelled(sd, project, f, fr) {
   const tl = f(["timeline", "add", "--name", "Long", "--resolution", "1280x720"]).bindings.$timeline;
   const lf = (args) => f(["--timeline", tl, ...args]);
   // A new timeline has no tracks; a track id names its timeline.
   const track = lf(["track", "add", "--kind", "video"]).bindings.$track;
-  for (let k = 0; k < 10; k++) lf(["clip", "insert", "--track", track, "--asset", "a1", "--at", k === 0 ? "0" : "end", "--dur", "3s"]);
-  const dest = join(project, "exports", "long.mp4");
-  const sub = fr(["--timeline", tl, "render", "--template", "av1-web", "--out", "exports/long.mp4", "--no-wait"]);
-  need(sub.status === 0, `the long render was not submitted: ${sub.text} ${sub.stderr}`);
-  const job = sub.json?.job?.id ?? sub.json?.job;
-  need(typeof job === "string", `no job id: ${sub.text}`);
-  const show = () => f(["job", "show", job]);
-  // Cancelled mid-encode: once the worker reports 30 video frames done (the audio passes come first).
-  const running = await waitFor("the long render's first video frames", () => {
-    const v = show();
-    if (["succeeded", "failed", "cancelled"].includes(v.state)) throw new Error(`the long render ended before it could be cancelled: ${JSON.stringify(v)}`);
-    return v.state === "running" && v.progress?.phase === "video" && v.progress.done >= 30 ? v : undefined;
-  }, 120_000, () => "", 100);
-  log(`running: ${JSON.stringify(running.progress)}`);
-  const cancelled = f(["job", "cancel", job]);
-  assertEqual(cancelled.state, "cancelled", "the cancelled job");
-  need(cancelled.progress === undefined || cancelled.progress.done < cancelled.progress.total, `the long render finished before the cancel: ${JSON.stringify(cancelled.progress)}`);
-  need(!existsSync(dest), "a file reached the destination of the cancelled render");
-  const left = existsSync(join(project, "exports")) ? readdirSync(join(project, "exports")) : [];
-  assertEqual(left, [], "files left in exports/");
+  for (let k = 0; k < 20; k++) lf(["clip", "insert", "--track", track, "--asset", "a1", "--at", k === 0 ? "0" : "end", "--dur", "3s"]);
+  const exportsDir = join(project, "exports");
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const out = `exports/long-${attempt}.mp4`;
+    const sub = fr(["--timeline", tl, "render", "--template", "av1-web", "--out", out, "--no-wait"]);
+    need(sub.status === 0, `the long render was not submitted: ${sub.text} ${sub.stderr}`);
+    const job = sub.json?.job?.id;
+    need(typeof job === "string", `no job id: ${sub.text}`);
+    const show = () => f(["job", "show", job]);
+    const v = await waitFor("the long render's first video frames, or its end", () => {
+      const x = show();
+      return ["succeeded", "failed", "cancelled"].includes(x.state) || (x.state === "running" && x.progress?.phase === "video" && x.progress.done >= 30) ? x : undefined;
+    }, 120_000, () => "", 100);
+    need(v.state !== "failed" && v.state !== "cancelled", `the long render ended ${v.state} by itself: ${JSON.stringify(v.error ?? v)}`);
+    const cancelled = v.state === "running" ? f(["job", "cancel", job]) : v;
+    if (cancelled.state === "succeeded") {
+      log(`attempt ${attempt}: the long render finished before the cancel; again`);
+      rmSync(join(project, out), { force: true });
+      continue;
+    }
+    log(`attempt ${attempt}: cancelled at ${JSON.stringify(v.progress)}`);
+    assertEqual(cancelled.state, "cancelled", "the cancelled job");
+    need(cancelled.progress === undefined || cancelled.progress.done < cancelled.progress.total, `the long render finished before the cancel: ${JSON.stringify(cancelled.progress)}`);
+    need(!existsSync(join(project, out)), "a file reached the destination of the cancelled render");
+    const left = existsSync(exportsDir) ? readdirSync(exportsDir) : [];
+    assertEqual(left, [], "files left in exports/");
+    return;
+  }
+  throw new Error("the long render finished before the cancel in 3 attempts: nothing was cancelled");
 }
 
 /** Every file under `dir`, as `[path, bytes]`. */
@@ -307,7 +358,7 @@ async function journal(sd, tmp, project, report) {
   assertEqual(ok?.encoder, { codec: "av1", backend: "svt-av1", hw: false }, "job.done.media.encoder");
   assertEqual([ok.codec, ok.frames, ok.cacheHit], ["av1", FRAMES, false], "job.done.media");
   const name = report.file.path.split("/").pop();
-  const secrets = [tmp, project, "a.mp4", "b.mp4", "beeps.wav", "b-away", "long.mp4", name, report.file.path];
+  const secrets = [tmp, project, "a.mp4", "b.mp4", "c.mp4", "beeps.wav", "b-away", "long-", "look-online", "look-offline", name, report.file.path];
   const files = filesUnder(join(sd, "events")).filter(([p]) => !p.endsWith(`${join("/", "key")}`));
   need(files.length > 0, "no events/ files");
   for (const [p, bytes] of files) {

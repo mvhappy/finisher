@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { avOffsets, beepOnsets, beepWav, blessing, checkRenderGolden, compareReport, flashFrames, namesPluginAndAv1Web, platformTemplateMode, readF32, reportView, t5Failures, t5Worst } from "./render-lib.mjs";
+import { avOffsets, beepOnsets, beepWav, blendedLuma, blendPair, blessing, greyLuma, psnrRgb, checkRenderGolden, compareReport, flashFrames, namesPluginAndAv1Web, platformTemplateMode, readF32, reportView, t5Failures, t5Worst } from "./render-lib.mjs";
 
 /** A canned export report, as `fin render --json` prints it. */
 const report = (over = {}) => ({
@@ -46,6 +46,9 @@ test("the report view leaves out the file, its hash and the encoded digests", ()
   assert.equal(v.blake3, undefined);
   assert.deepEqual(v.digests, { plan: "11".repeat(32) });
   assert.deepEqual(v.warnings, ["LOUDNESS_TARGET_UNREACHABLE"]);
+  // An infinite PSNR (absent) and one past the cap read the same; below it, as it is.
+  const exact = reportView(report({ verify: { ...report().verify, first: { ssim: 1 }, last: { psnr: 75.5, ssim: 1 } } }));
+  assert.deepEqual([exact.verify.first.psnr, exact.verify.last.psnr, v.verify.first.psnr], [60, 60, 45.2]);
   assert.deepEqual(compareReport(v, reportView(report({ blake3: "cd".repeat(32), file: { external: true, name: "y.mp4" } }))), []);
 });
 
@@ -146,4 +149,54 @@ test("the platform template rule", () => {
   assert.equal(namesPluginAndAv1Web(refusal), true);
   assert.equal(namesPluginAndAv1Web({ ...refusal, fix: "export with `av1-web`" }), false);
   assert.equal(namesPluginAndAv1Web({ ...refusal, code: "CODEC_UNAVAILABLE" }), false);
+});
+
+test("the blend rule: pairs and weights from the clip's speed and source start", () => {
+  // 30 fps source from its frame 6 at 2/5 speed on a 30 fps timeline, 30 output frames (12 source frames).
+  const clip = { fps: 30, rate: 30, speed: [2, 5], inFrame: 6, durFrames: 30 };
+  const pairs = Array.from({ length: 30 }, (_, k) => blendPair(k, clip));
+  assert.deepEqual(pairs.slice(0, 6), [
+    { a: 6, b: 6, w: 0 },
+    { a: 6, b: 7, w: 0.4 },
+    { a: 6, b: 7, w: 0.8 },
+    { a: 7, b: 8, w: 0.2 },
+    { a: 7, b: 8, w: 0.6 },
+    { a: 8, b: 8, w: 0 },
+  ]);
+  // The range ends at source frame 18: a pair reaching it draws its first frame alone.
+  assert.deepEqual(pairs.slice(26), [{ a: 16, b: 17, w: 0.4 }, { a: 16, b: 17, w: 0.8 }, { a: 17, b: 17, w: 0 }, { a: 17, b: 17, w: 0 }]);
+  // 1/2 speed at 25 fps into 30: x = 3 + k·25/60.
+  assert.deepEqual(blendPair(5, { fps: 25, rate: 30, speed: [1, 2], inFrame: 3, durFrames: 60 }), { a: 5, b: 6, w: 1 / 12 });
+});
+
+test("a blended grey frame's luma tells a shifted pair or another weight apart", () => {
+  const [base, step] = [30, 8];
+  assert.equal(greyLuma(6, base, step), 78);
+  assert.equal(greyLuma(40, base, step), 235);
+  assert.equal(blendedLuma({ a: 6, b: 7, w: 0.4 }, base, step), 0.6 * 78 + 0.4 * 86);
+  const clip = { fps: 30, rate: 30, speed: [2, 5], inFrame: 6, durFrames: 30 };
+  const want = (k) => blendedLuma(blendPair(k, clip), base, step);
+  // The checks hold within 1 luma code; each mutation of the rule moves some frame by more.
+  const shifted = (k) => blendedLuma(blendPair(k, { ...clip, inFrame: 7 }), base, step);
+  const flipped = (k) => {
+    const p = blendPair(k, clip);
+    return blendedLuma({ ...p, w: p.w === 0 ? 0 : 1 - p.w }, base, step);
+  };
+  const nearest = (k) => {
+    const p = blendPair(k, clip);
+    return greyLuma(p.w > 0.5 ? p.b : p.a, base, step);
+  };
+  for (const mutant of [shifted, flipped, nearest]) {
+    const worst = Math.max(...Array.from({ length: 30 }, (_, k) => Math.abs(mutant(k) - want(k))));
+    assert.ok(worst > 1.5, `${mutant.name}: ${worst}`);
+  }
+});
+
+test("PSNR over RGB", () => {
+  const pic = (f) => ({ width: 2, height: 1, rgba: Buffer.from([f(0), f(1), f(2), 255, f(3), f(4), f(5), 255]) });
+  const a = pic((i) => 40 * i);
+  assert.equal(psnrRgb(a, a), Infinity);
+  assert.ok(Math.abs(psnrRgb(a, pic((i) => 40 * i + 1)) - 10 * Math.log10(255 * 255)) < 1e-9);
+  assert.ok(psnrRgb(a, pic(() => 0)) < 10);
+  assert.throws(() => psnrRgb(a, { width: 1, height: 1, rgba: Buffer.alloc(4) }), /2x1 against 1x1/);
 });

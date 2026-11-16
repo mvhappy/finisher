@@ -1,7 +1,7 @@
 {
   "note": "The e2e render scenario's export report (6E Task 18): `report` is reportView() of the report, compared within render-lib.mjs TOLERANCES (the encoders are not bit-exact run to run, Decision 14); `mix` is digests.mix per machine class (the mix before the audio encoder is A0-exact for these WAV sources). E2E_RENDER_BLESS=1 rewrites it (refused under CI).",
   "report": {
-    "bytes": 404226,
+    "bytes": 242008,
     "duration": "4",
     "frames": 120,
     "rate": "30",
@@ -65,13 +65,13 @@
         "ssim": 0.9964514379190753
       },
       "last": {
-        "psnr": 53.501843262334425,
-        "ssim": 0.9968307062699061
+        "psnr": 60,
+        "ssim": 1
       },
       "loudnessLu": 0.013413762075423108
     },
     "digests": {
-      "plan": "f48cfaee68a94744998dd8ed09af2e510952985e8d91fa309198d972e253a782"
+      "plan": "0174c075dfe1414004daf68348672838ac9bf5b6f95a40693b1c02f708aea6a2"
     },
     "warnings": [],
     "renderVersion": 3,
