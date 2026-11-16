@@ -2,7 +2,9 @@ name: ci
 
 on:
   push:
-    branches: [main, bootstrap, spike]
+    # sp4c-edit-breadth is the integration branch every sub-project merges into (readiness
+    # audit XCUT-1); `main` stays until it is fast-forwarded to integration (owner decision D7).
+    branches: [main, bootstrap, spike, sp4c-edit-breadth]
   pull_request:
 
 permissions:
