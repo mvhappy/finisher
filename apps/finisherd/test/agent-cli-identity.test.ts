@@ -14,6 +14,7 @@ import { resolveCliHome } from "../src/agent/cli-home-core.ts";
 import { type CliHomeRule, cliHomeRule, ruleFor } from "../src/agent/cli-home-rule.ts";
 import { cliHomeVerdict, hostEnv, type PathEnv, within } from "../src/agent/cli-paths.ts";
 import { aliasMount } from "./support/alias-mount.ts";
+import { mountPointsOf } from "../src/agent/cli-kernel.ts";
 
 const HOST = process.platform;
 const homeVar = (home: string): NodeJS.ProcessEnv => (HOST === "win32" ? { USERPROFILE: home } : { HOME: home });
@@ -201,4 +202,74 @@ test("a target file without a stable file id (inode 0) is refused", () => {
   };
   expect(read(ruleFor(rule, true), f.plain, env)).toBe("unscannable");
   expect(asked).toBeGreaterThan(0);
+});
+
+// Review 7D codexo-16 A1: a search crosses every mount inside its tree (Claude Code's ripgrep runs
+// without `--one-file-system`), so a mount there of a protected folder, of an ancestor of one, or of
+// a protected file refuses the search, whatever the file's link count. Linux reads the mount table
+// (`/proc/self/mountinfo`; `aliasMount` puts its mount in it); darwin scans the tree's folders.
+for (const mode of [false, true]) {
+  test(`a search over a tree holding a mount of a protected folder, ancestor or file is refused (${mode})`, (ctx) => {
+    if (HOST === "win32") return ctx.skip("Windows: ripgrep enters no junction or volume mount point (name-surrogate reparse points)");
+    const r = ruleFor(rule, mode), f = files();
+    const cases: Array<[string, string]> = [[cfg, "folder"], [home, "ancestor"], [root, "ancestor"], [join(cfg, "ide"), "walked folder"], [join(cfg, "projects"), "path-only folder"], [f.cred, "file"], [f.lock, "file"]];
+    for (const [to, what] of cases) {
+      const at = join(ws, "sub", what === "file" ? "mounted.json" : "mounted");
+      mkdirSync(join(ws, "sub"), { recursive: true });
+      const env = aliasMount(hostEnv(), at, to);
+      for (const [tool, input] of [["Grep", { pattern: "DUMMY", path: ws, output_mode: "content" }], ["Glob", { pattern: "**/*", path: ws }], ["Grep", { pattern: "DUMMY" }]] as const) {
+        expect(cliHomeVerdict(r, ws, tool, input, env), `${what} ${to} ${tool}`).not.toBe(false);
+      }
+    }
+  });
+
+  test(`a search over a tree holding a mount of an ordinary folder, or one inside a VCS folder, stays allowed (${mode})`, (ctx) => {
+    if (HOST === "win32") return ctx.skip("Windows: no mount table walk");
+    const r = ruleFor(rule, mode);
+    const ordinary = join(root, "data");
+    put(join(ordinary, "x.txt"));
+    for (const [at, to] of [[join(ws, "data"), ordinary], [join(ws, ".git", "mounted"), cfg]] as const) {
+      const env = aliasMount(hostEnv(), at, to);
+      expect(cliHomeVerdict(r, ws, "Grep", { pattern: "x", path: ws }, env), at).toBe(false);
+    }
+  });
+
+  test(`an unreadable mount table refuses a search (${mode})`, (ctx) => {
+    if (HOST !== "linux") return ctx.skip("Linux's mount table");
+    let asked = 0;
+    const env: PathEnv = { ...hostEnv(), mounts: () => { asked++; throw Object.assign(new Error("injected EACCES"), { code: "EACCES" }); } };
+    expect(cliHomeVerdict(ruleFor(rule, mode), ws, "Grep", { pattern: "x", path: ws }, env)).toBe("unscannable");
+    expect(asked).toBeGreaterThan(0);
+    // A read needs no mount table.
+    expect(read(ruleFor(rule, mode), files().plain, env)).toBe(false);
+  });
+
+  test(`darwin (no mount table): the search's folders are judged by identity, bounded (${mode}, emulated)`, async (ctx) => {
+    if (HOST === "win32") return ctx.skip("darwin emulation needs a POSIX host file system");
+    const r = ruleFor(cliHomeRule((await resolveCliHome("claudeCode", "darwin", { HOME: home }))!, ws, "darwin"), mode);
+    const darwin = (e: PathEnv): PathEnv => ({ ...e, platform: "darwin", mounts: undefined as never });
+    // A mount point is a folder in its parent's listing.
+    const at = join(ws, "sub", "mounted");
+    mkdirSync(at, { recursive: true });
+    expect(cliHomeVerdict(r, ws, "Grep", { pattern: "DUMMY", path: ws }, darwin(aliasMount(hostEnv(), at, cfg)))).not.toBe(false);
+    expect(cliHomeVerdict(r, ws, "Grep", { pattern: "DUMMY", path: ws }, darwin(aliasMount(hostEnv(), at, join(root, "P"))))).toBe(false);
+  });
+}
+
+test("the mount table's mount points, octal escapes decoded (Linux `mountinfo` field 5)", () => {
+  const text = "36 35 98:0 /mnt1 /mnt/with\\040space rw,noatime master:1 - ext3 /dev/root rw\n37 35 98:0 / /home/u/ws/b rw - ext4 /dev/sda1 rw\n";
+  expect(mountPointsOf(text)).toEqual(["/mnt/with space", "/home/u/ws/b"]);
+  if (HOST === "linux") expect(hostEnv().mounts!()).toContain("/");
+});
+
+test("darwin (no mount table): a search past 50,000 folders fails closed (emulated)", async (ctx) => {
+  if (HOST === "win32") return ctx.skip("darwin emulation needs a POSIX host file system");
+  const r = ruleFor(cliHomeRule((await resolveCliHome("claudeCode", "darwin", { HOME: home }))!, ws, "darwin"), true);
+  const native = hostEnv();
+  const env: PathEnv = {
+    ...native,
+    platform: "darwin",
+    readdir: (p) => (p === ws ? (function* () { for (let i = 0; i <= 50_000; i++) yield { name: `d${i}`, isDir: true, isSymbolicLink: false }; })() : native.readdir(p)),
+  };
+  expect(cliHomeVerdict(r, ws, "Grep", { pattern: "x", path: ws }, env)).toBe("unscannable");
 });

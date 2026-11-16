@@ -2,7 +2,7 @@
 // file system as the guard sees it (`PathEnv`, `hostEnv`) and how the kernel resolves and walks a
 // path (`kernelPath`, `kernelWalk`, `traversal`, the per-process paths). Split from `cli-paths.ts`
 // to keep it within the file-size limit; fin-node-free.
-import { lstatSync, opendirSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, opendirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { type PlatformPath, posix } from "node:path";
 import type { FileId } from "./cli-inventory.ts";
 import { pathForPlatform as pathOf } from "./platform-path.ts";
@@ -33,6 +33,12 @@ export interface PathEnv {
    * never follow a link (`rg --hidden`'s walk).
    */
   readdir(p: string): Iterable<{ readonly name: string; readonly isDir: boolean; readonly isSymbolicLink: boolean }> | null;
+  /**
+   * The mount points (Linux: `/proc/self/mountinfo`'s, review 7D codexo-16 A1); throws where the
+   * table cannot be read. Absent where the platform keeps no table the guard can read (darwin,
+   * Windows) or the env models none (a virtual file system).
+   */
+  readonly mounts?: () => readonly string[];
 }
 
 /** The platform whose path functions resolve against this host's file system. */
@@ -46,8 +52,20 @@ export function hostEnv(platform: NodeJS.Platform = process.platform): PathEnv {
   return e;
 }
 
+/** The mount points of a `/proc/<pid>/mountinfo` text (field 5, octal escapes decoded). */
+export function mountPointsOf(text: string): string[] {
+  const out: string[] = [];
+  for (const line of text.split("\n")) {
+    const at = line.split(" ")[4];
+    if (at !== undefined && at !== "") out.push(at.replace(/\\([0-7]{3})/g, (_, o: string) => String.fromCharCode(Number.parseInt(o, 8))));
+  }
+  return out;
+}
+
 function makeHostEnv(platform: NodeJS.Platform): PathEnv {
   return {
+    // Linux keeps a mount table a process can read; this host's, read afresh each call.
+    ...(platform === "linux" && process.platform === "linux" ? { mounts: () => mountPointsOf(readFileSync("/proc/self/mountinfo", "utf8")) } : {}),
     platform,
     path: pathOf(hostOf(platform)),
     realpath: (p) => realpathSync.native(p),
@@ -132,7 +150,26 @@ export function oneCheck(env: PathEnv): PathEnv {
       return r.v;
     };
   };
-  return { ...env, lstat: memo((p) => env.lstat(p)), readlink: memo((p) => env.readlink(p)), [ONE_CHECK]: env } as PathEnv;
+  const table = env.mounts;
+  let mounts: { v: readonly string[] } | { e: unknown } | undefined;
+  const once =
+    table === undefined
+      ? {}
+      : {
+          mounts: () => {
+            if (mounts === undefined) {
+              try {
+                mounts = { v: table() };
+              } catch (e) {
+                mounts = { e };
+              }
+            }
+            if ("e" in mounts) throw mounts.e;
+            return mounts.v;
+          },
+        };
+  const shared: PathEnv = { ...env, ...once, lstat: memo((p) => env.lstat(p)), readlink: memo((p) => env.readlink(p)) };
+  return Object.assign(shared, { [ONE_CHECK]: env });
 }
 
 /** `env` without a check's shared answers: the env `oneCheck` was given (review 7D codexo-15 S1's fresh pass). */

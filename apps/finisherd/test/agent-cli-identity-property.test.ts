@@ -253,6 +253,29 @@ for (const mode of [false, true]) {
   });
 }
 
+for (const mode of [false, true]) test(`property: a search over a tree holding a mount of a protected folder, ancestor or file is refused (${mode ? "unconfined" : "confined"})`, (ctx) => {
+  if (HOST === "win32") return ctx.skip("Windows: ripgrep enters no junction or volume mount point");
+  const r = ruleFor(rule, mode);
+  const sources = [...fixture.protectedFiles.filter((f) => !f.includes(`${sep}projects${sep}`)), cfg, home, root, join(cfg, "ide")];
+  let checked = 0;
+  fc.assert(
+    fc.property(fc.nat(sources.length - 1), fc.nat(3), fc.constantFrom("Grep", "Glob"), (si, depth, tool) => {
+      const to = sources[si]!;
+      if (!mode && to.startsWith(join(home, ".codex"))) return;
+      const at = join(ws, ...Array.from({ length: depth }, (_, i) => `d${i}`), `m${n++}`);
+      mkdirSync(dirname(at), { recursive: true });
+      const env = aliasMount(hostEnv(), at, to);
+      const roots = [ws, dirname(ws), ...Array.from({ length: depth }, (_, i) => join(ws, ...Array.from({ length: i + 1 }, (_, j) => `d${j}`)))];
+      for (const path of roots) {
+        checked++;
+        expect(cliHomeVerdict(r, ws, tool, tool === "Grep" ? { pattern: "DUMMY", path, output_mode: "content" } : { pattern: "**/*", path }, env), `${tool} ${path} over ${at} -> ${to}`).not.toBe(false);
+      }
+    }),
+    { seed: SEED, numRuns: 120 },
+  );
+  expect(checked).toBeGreaterThan(100);
+});
+
 test("a real bind mount (Linux, unprivileged user and mount namespace)", (ctx) => {
   if (HOST !== "linux") return ctx.skip("Linux only");
   const probe = spawnSync("unshare", ["-rm", "true"], { encoding: "utf8" });

@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { resolveCliHome } from "../src/agent/cli-home-core.ts";
 import { cliHomeRule, ruleFor } from "../src/agent/cli-home-rule.ts";
-import { cliHomeVerdict, hostEnv } from "../src/agent/cli-paths.ts";
+import { cliHomeVerdict, hostEnv, type PathEnv } from "../src/agent/cli-paths.ts";
 import { workspaceRoots, serverWideRoots, bothSpellings } from "../src/agent/cli-overlap.ts";
 import { rebase } from "../src/agent/cli-identity.ts";
 import { oneCheck, withoutShared, traversal } from "../src/agent/cli-kernel.ts";
@@ -18,12 +18,13 @@ afterEach(() => rmSync(root,{recursive:true,force:true}));
 async function rule(mode=true) {return ruleFor(cliHomeRule((await resolveCliHome("claudeCode",process.platform,{HOME:home,USERPROFILE:home}))!,ws),mode);}
 
 // Findings assert actual behavior, so passing does not imply absence of findings.
-for (const tool of ["Grep","Glob"] as const) test(`A1 nested mount of a single-link credential folder: ${tool} ALLOWs`,async()=>{
+for (const tool of ["Grep","Glob"] as const) test(`A1 nested mount of a single-link credential folder: ${tool} is refused`,async()=>{
  const cred=put(join(cfg,".credentials.json"),"DUMMY-TOKEN-16");
  const mount=dir(join(ws,"mounted-home")); const env=aliasMount(hostEnv(),mount,cfg); const r={...await rule(), writableNow:()=>bothSpellings([ws,dirname(ws)],env)};
  expect(hostEnv().fileId(cred)!.nlink).toBe(1);
  expect(cliHomeVerdict(r,ws,"Read",{file_path:join(mount,".credentials.json")},env)).not.toBe(false);
- expect(cliHomeVerdict(r,ws,tool,{path:ws,output_mode:"content",pattern:tool==="Glob"?"**/*":"DUMMY"},env)).toBe(false);
+ // A search crossing the mount is refused, whatever the credential's link count (review 7D codexo-16 A1).
+ expect(cliHomeVerdict(r,ws,tool,{path:ws,output_mode:"content",pattern:tool==="Glob"?"**/*":"DUMMY"},env)).not.toBe(false);
  // Directory entry is a folder (not a link); a recursive search crosses it.
  expect([...env.readdir(ws)!].find(e=>e.name==="mounted-home")!.isSymbolicLink).toBe(false);
  expect(env.fileId(join(mount,".credentials.json"))!.key).toBe(hostEnv().fileId(cred)!.key);
@@ -54,7 +55,7 @@ for (const mode of [false,true]) {
  test(`folder inode/dev zero fail closed (${mode})`,async()=>{
   const plain=put(join(ws,"a")),native=hostEnv(),r=await rule(mode);
   for(const field of ["dev","ino"]){const env={...native,lstat:(p:string)=>{const s=native.lstat(p);return p===ws?{...s,isSymbolicLink:()=>false,dev:s.dev,ino:s.ino,[field]:0n}:s;}};
-   expect(cliHomeVerdict(r,ws,"Read",{file_path:plain},env)).not.toBe(false);}
+   expect(cliHomeVerdict(r,ws,"Read",{file_path:plain},env as PathEnv)).not.toBe(false);}
  });
  test(`same target link rewrite stays usable (${mode})`,async()=>{
   const plain=put(join(ws,"a")),link=join(ws,"link");symlinkSync(plain,link);

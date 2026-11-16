@@ -97,7 +97,7 @@
 import { type PlatformPath, posix, win32 } from "node:path";
 import { envOf, foldFor, hostEnv, kernelPath, kernelWalk, oneCheck, withoutShared, type PathEnv, perProcess, throughPerProcess, traversal } from "./cli-kernel.ts";
 import { aliasOf, type FileId, foldOf, guards, type Inventory, inventory, scanForAlias, scanForNames } from "./cli-inventory.ts";
-import { rebase } from "./cli-identity.ts";
+import { rebase, searchCrossing } from "./cli-identity.ts";
 import { byName, credentialComponent } from "./cli-secrets.ts";
 import { overlapOf } from "./cli-overlap.ts";
 import { pathForPlatform as pathOf } from "./platform-path.ts";
@@ -397,6 +397,18 @@ function verdictOf(rule: CliHomeRule, workspace: string, tool: string, input: un
   const judgeAll = (s: Spelled | null, use: Use): CliHomeVerdict => {
     const first = judge(s, use);
     if (first !== false || s === null) return first;
+    const v = rebased(s, use);
+    if (v !== false || use !== "search") return v;
+    // A search crosses every mount in its tree (review 7D codexo-16 A1); one answer per root a check.
+    let c = crossings.get(s.real);
+    if (c === undefined) {
+      const inv = ids();
+      crossings.set(s.real, (c = searchCrossing(s.real, inv.folders, (key) => inv.ids.has(key), env)));
+    }
+    return c;
+  };
+  const crossings = new Map<string, CliHomeVerdict>();
+  const rebased = (s: Spelled, use: Use): CliHomeVerdict => {
     const folders = ids().folders;
     const views = [s.cli, s.real, ...(s.walked === undefined ? [] : [s.walked])].map((v) => rebase(v, folders, env));
     if (views.some((v) => v === "error")) return "unscannable";

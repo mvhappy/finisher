@@ -23,5 +23,7 @@ export function aliasMount(env: PathEnv, at: string, to: string): PathEnv {
     readlink: (p) => env.readlink(map(p)),
     fileId: (p) => env.fileId(map(p)),
     readdir: (p) => env.readdir(map(p)),
+    // A mount is in the mount table (Linux `/proc/self/mountinfo`), as a bind mount would be.
+    mounts: () => [...(env.mounts?.() ?? []), at],
   };
 }
