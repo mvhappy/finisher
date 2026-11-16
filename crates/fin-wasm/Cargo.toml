@@ -15,7 +15,7 @@ default = ["main"]
 # The render-worker build (`wasm-bindgen --target web`): the evaluator, the compositor on
 # WebGPU (fin-compositor enables wgpu's `webgpu` backend on wasm32 itself), captions and the
 # image and SVG rasters, and the JS bindings.
-main = ["dep:fin-compositor", "dep:fin-container", "dep:fin-text", "dep:fin-captions", "dep:fin-graphics", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys"]
+main = ["dep:fin-compositor", "dep:fin-container", "dep:fin-text", "dep:fin-captions", "dep:fin-graphics", "dep:serde_json", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys"]
 # The audio-worklet build (`--no-default-features --features worklet`): `extern "C"` functions
 # over a bump arena that import nothing (an AudioWorkletGlobalScope has no TextDecoder or fetch).
 worklet = []
@@ -33,6 +33,9 @@ fin-captions = { path = "../fin-captions", optional = true }
 # Image and SVG rasters only: never `lottie` (thorvg is C++ and native only; the browser's
 # Lottie is dotlottie-web, Decision 21).
 fin-graphics = { path = "../fin-graphics", optional = true, default-features = false, features = ["image", "svg"] }
+# Error details (`CoreError.details` is a `serde_json::Value`); already in the tree through
+# fin-core, the same version.
+serde_json = { version = "1", optional = true }
 
 # The JS bindings exist on wasm32 only; native builds (the `core` tests) carry none of them.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -40,3 +43,9 @@ wasm-bindgen = { version = "=0.2.129", optional = true }
 wasm-bindgen-futures = { version = "=0.4.79", optional = true }
 js-sys = { version = "=0.3.106", optional = true }
 web-sys = { version = "=0.3.106", optional = true }
+
+# Test fixtures only (dev-dependencies are free under check-crate-deps): SVT-AV1 pattern
+# clips, dav1d to decode them back and libopus for the recipe v2 audio. Native only: fin-codecs
+# builds C libraries and never reaches a wasm build.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+fin-codecs = { path = "../fin-codecs", features = ["testing"] }

@@ -1677,6 +1677,7 @@ version = "0.0.0"
 dependencies = [
  "fin-audio",
  "fin-captions",
+ "fin-codecs",
  "fin-compositor",
  "fin-container",
  "fin-core",
@@ -1684,6 +1685,7 @@ dependencies = [
  "fin-media",
  "fin-text",
  "js-sys",
+ "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

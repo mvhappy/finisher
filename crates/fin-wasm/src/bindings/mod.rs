@@ -11,3 +11,6 @@ mod version {
         env!("CARGO_PKG_VERSION").to_owned()
     }
 }
+
+/// The proxy demux and the sampling rule (Task 6).
+pub mod demux;
