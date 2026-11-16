@@ -71,11 +71,11 @@ async function identity(path: string): Promise<string | undefined> {
  * id, as Node's `stat` gives them). Never by comparing spellings, which a case-folding rule gets
  * wrong on a case-sensitive volume (`Project` beside `project`).
  */
-async function withinByIdentity(real: string, root: string): Promise<boolean> {
+async function withinByIdentity(real: string, root: string): Promise<{ readonly at: string; readonly id: string } | undefined> {
   const want = await identity(root);
-  if (want === undefined) return false;
-  for (const a of ancestors(real)) if ((await identity(a)) === want) return true;
-  return false;
+  if (want === undefined) return undefined;
+  for (const a of ancestors(real)) if ((await identity(a)) === want) return { at: a, id: want };
+  return undefined;
 }
 
 /** `dir` and every directory above it, nearest first. */
@@ -149,6 +149,13 @@ export interface ExportDestination {
   readonly file: ExportFile;
   /** What stands in the way, when anything does (`EXPORT_DESTINATION`'s reason). */
   readonly problem?: DestinationProblem;
+  /**
+   * A confined destination's commit (an agent's export, Task 14 review): the project's real
+   * `root`, its identity (`"<dev>:<ino>"`) and the file's `path` below it, rebuilt from the
+   * ancestor that has the root's identity (so another spelling of the folder on a
+   * case-insensitive volume still walks from the root). fin-shm walks from `root` to it.
+   */
+  readonly confined?: { readonly root: string; readonly rootId: string; readonly path: string };
 }
 
 /** C0 and C1 controls, DEL, and the bidirectional controls (a name that reads other than it is). */
@@ -240,12 +247,15 @@ export async function exportDestination(
   const nameOk = exportNameOk(file) && (out == null ? !/[/\\]/u.test(name) : outSpellingOk(out));
   if (!nameOk) return { path: asked, file: lexical, problem: "name" };
   const dir = dirname(asked);
-  const check = async (): Promise<ExportDestination | { readonly real: string; readonly root: string }> => {
+  type Checked = { readonly real: string; readonly root: string; readonly within?: { readonly at: string; readonly id: string } };
+  const check = async (): Promise<ExportDestination | Checked> => {
     const g = await guard(projectDir, dir, protect);
-    if ("why" in g || (opts.confine === true && !(await withinByIdentity(g.real, g.root)))) return { path: asked, file: lexical, problem: "protected" };
-    return g;
+    if ("why" in g) return { path: asked, file: lexical, problem: "protected" };
+    if (opts.confine !== true) return g;
+    const within = await withinByIdentity(g.real, g.root);
+    return within === undefined ? { path: asked, file: lexical, problem: "protected" } : { ...g, within };
   };
-  let at: { readonly real: string; readonly root: string };
+  let at: Checked;
   try {
     const first = await check();
     if (!("real" in first)) return first;
@@ -260,7 +270,8 @@ export async function exportDestination(
     return { path: asked, file: lexical, problem: "notWritable" };
   }
   const path = join(at.real, file);
-  const found = { path, file: reported(path, at.root) };
+  const confined = at.within === undefined ? undefined : { root: at.root, rootId: at.within.id, path: join(at.root, relative(at.within.at, at.real), file) };
+  const found = { path, file: reported(path, at.root), ...(confined === undefined ? {} : { confined }) };
   if (!(await writable(at.real))) return { ...found, problem: "notWritable" };
   try {
     const st = await lstat(path);

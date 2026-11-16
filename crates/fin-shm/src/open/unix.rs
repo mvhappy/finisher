@@ -305,7 +305,11 @@ fn sync_dir(dir: &OwnedFd) {
 
 pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(), Fail> {
     let (dir, name, os_name) = match plan.confine {
-        Some(root) => confined::open_dest_dir(root, to)?,
+        Some(root) => {
+            let walked = confined::open_dest_dir(root, plan.confine_id, to)?;
+            crate::hooks::run_after_confined_walk();
+            walked
+        }
         None => open_dest_dir(to)?,
     };
     if !plan.copy {

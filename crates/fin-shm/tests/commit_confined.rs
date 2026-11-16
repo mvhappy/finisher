@@ -64,6 +64,7 @@ fn commit(from: &Path, to: &Path, root: Option<&Path>, copy: bool) -> Result<(),
         public_mode: true,
         cancel: Some(&cancel),
         confine: root,
+        confine_id: None,
     };
     commit_output_with(from, to, CAP, &opts)
 }
@@ -168,4 +169,70 @@ fn unconfined_commit_still_follows_links() {
     std::os::unix::fs::symlink(&t.outside, t.root.join("cuts")).unwrap();
     commit(&from, &t.root.join("cuts").join("ok.mp4"), None, false).unwrap();
     assert_eq!(names(&t.outside), ["ok.mp4"]);
+}
+
+#[test]
+fn a_swap_after_the_walk_still_lands_in_the_folder_walked() {
+    // The walk has opened `cuts`; it is then renamed and a link out put in its place (the test
+    // hook between the walk and the move). The move is relative to the folder handle walked, so
+    // the file lands in that folder (now `cuts2`), never outside.
+    for copy in [false, true] {
+        let t = tree();
+        let from = output(&t, b"frames");
+        std::fs::create_dir(t.root.join("cuts")).unwrap();
+        let (root, outside) = (t.root.clone(), t.outside.clone());
+        fin_shm::hooks::after_confined_walk(move || {
+            std::fs::rename(root.join("cuts"), root.join("cuts2")).unwrap();
+            std::os::unix::fs::symlink(&outside, root.join("cuts")).unwrap();
+        });
+        commit(
+            &from,
+            &t.root.join("cuts").join("e.mp4"),
+            Some(&t.root),
+            copy,
+        )
+        .unwrap();
+        assert!(
+            names(&t.outside).is_empty(),
+            "nothing outside (copy {copy})"
+        );
+        assert_eq!(
+            std::fs::read(t.root.join("cuts2").join("e.mp4")).unwrap(),
+            b"frames",
+            "copy {copy}"
+        );
+    }
+}
+
+#[test]
+fn the_root_must_be_the_folder_checked_and_no_link() {
+    use std::os::unix::fs::MetadataExt;
+    let t = tree();
+    let from = output(&t, b"frames");
+    let meta = std::fs::metadata(&t.root).unwrap();
+    let run = |root: &Path, id: Option<(u64, u64)>| {
+        let opts = CommitOptions {
+            copy: false,
+            replace: false,
+            public_mode: true,
+            cancel: None,
+            confine: Some(root),
+            confine_id: id,
+        };
+        commit_output_with(&from, &root.join("a.mp4"), CAP, &opts)
+    };
+    // Another folder's identity: the root was swapped since the checks.
+    let other = std::fs::metadata(&t.outside).unwrap();
+    assert_eq!(
+        reason(&run(&t.root, Some((other.dev(), other.ino()))).unwrap_err()),
+        "escapes"
+    );
+    // The root itself a link: refused, whatever it points at.
+    let alias = t.out.parent().unwrap().join("alias");
+    std::os::unix::fs::symlink(&t.root, &alias).unwrap();
+    assert_eq!(reason(&run(&alias, None).unwrap_err()), "escapes");
+    assert!(from.exists() && names(&t.root).is_empty());
+    // The folder checked: committed.
+    run(&t.root, Some((meta.dev(), meta.ino()))).unwrap();
+    assert_eq!(names(&t.root), ["a.mp4"]);
 }

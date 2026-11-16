@@ -292,9 +292,12 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
           catch: toFinError,
         });
         const copy = yield* Effect.tryPromise({ try: async () => (await devOf(dirname(from))) !== (await devOf(dirname(dest.path))), catch: toFinError });
-        const confineRoot = confined ? yield* Effect.tryPromise({ try: () => realpath(dir), catch: toFinError }) : undefined;
+        // Confined: from the real root the checks saw (its identity too), to the file below it.
+        const c = dest.confined;
+        if (confined && c === undefined) return yield* Effect.fail(finError("INTERNAL", "a confined destination came back without its root", {}));
+        const target = c?.path ?? dest.path;
         yield* Effect.tryPromise({
-          try: () => commitJobOutput(from, dest.path, extra.sizeCap, copy, { noReplace: !p.overwrite, publicMode: true, ...(confineRoot === undefined ? {} : { confineRoot }) }, cancel),
+          try: () => commitJobOutput(from, target, extra.sizeCap, copy, { noReplace: !p.overwrite, publicMode: true, ...(c === undefined ? {} : { confineRoot: c.root, confineRootId: c.rootId }) }, cancel),
           catch: (e) => commitError(e, jobDir, dest.file),
         }).pipe(Effect.onInterrupt(() => Effect.sync(() => cancel.cancel())));
         yield* Effect.promise(() => postRenderOnce(deps, ctx.job, dest.path, answer.report));

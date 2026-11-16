@@ -1,9 +1,13 @@
 //! The Windows opener: every segment from the volume root down is opened with
 //! `FILE_FLAG_OPEN_REPARSE_POINT` (so a junction, symlink or other reparse point is seen, not
-//! followed) and refused if it is one; directories are held open without `FILE_SHARE_DELETE`
-//! until the file is open, so no ancestor can be renamed or replaced during the walk; the
-//! file must be a disk file (`GetFileType`), not a directory, device or reparse point, and its
-//! final path (`GetFinalPathNameByHandleW`) must be the walked one.
+//! followed) and refused if it is one; the walk's directory handles have attribute access only,
+//! which Windows does not check against share modes, so holding them does **not** stop an
+//! ancestor being renamed or replaced meanwhile: what catches a redirected open is the last
+//! check, the file's final path (`GetFinalPathNameByHandleW`), which must be the walked one. The
+//! file must be a disk file (`GetFileType`), not a directory, device or reparse point. A
+//! confined commit's folders (`confined::hold`) are opened with traverse and list access, so
+//! leaving out `FILE_SHARE_DELETE` there does stop a rename, and the moved file's final path is
+//! checked against the root's as a backstop.
 //!
 //! The refusal tests for junctions and reparse points are `#[cfg(windows)]` and need a Windows
 //! run (`tests/refusals.rs`).
@@ -12,12 +16,13 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Component, Path, Prefix};
 
 use windows_sys::Win32::Foundation::{
-    ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_NOT_SAME_DEVICE, ERROR_PATH_NOT_FOUND,
-    ERROR_SHARING_VIOLATION, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
+    ERROR_ALREADY_EXISTS, ERROR_NOT_SAME_DEVICE, ERROR_SHARING_VIOLATION, GENERIC_READ,
+    GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, CREATE_NEW, CreateDirectoryW, CreateFileW, DELETE,
@@ -30,6 +35,8 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 
 use super::{Mode, Opened, Plan, copy_exact, temp_name};
+
+mod confined;
 use crate::checks::{Facts, Fail, Kind, Reason, check_file};
 
 /// Nothing: a Windows move works on the checked handle itself.
@@ -164,7 +171,9 @@ fn join(base: &[u16], seg: &[u16]) -> Vec<u16> {
 }
 
 /// Opens the volume root and every directory segment without following a reparse point and
-/// without `FILE_SHARE_DELETE`; answers the held handles and the file's full verbatim path.
+/// without `FILE_SHARE_DELETE`; answers the held handles and the file's full verbatim path. The
+/// handles have attribute access only, which is not share-checked: they do not stop a rename;
+/// the caller's final-path check (`check_final_path`) catches a redirected open.
 fn walk(path: &Path) -> Result<(Vec<OwnedHandle>, Vec<u16>), Fail> {
     let (root, mut segments) = split(path)?;
     let name = segments
@@ -210,6 +219,19 @@ fn walk(path: &Path) -> Result<(Vec<OwnedHandle>, Vec<u16>), Fail> {
 /// The handle's final path must be the walked one (case-insensitively): nothing redirected
 /// the open.
 fn check_final_path(h: &OwnedHandle, walked: &[u16]) -> Result<(), Fail> {
+    let buf = final_path(h)?;
+    let lower = |w: &[u16]| OsString::from_wide(w).to_string_lossy().to_lowercase();
+    if lower(&buf) != lower(walked) {
+        return Err(Fail::new(
+            Reason::Link,
+            "the open was redirected away from the walked path",
+        ));
+    }
+    Ok(())
+}
+
+/// The handle's final path (`GetFinalPathNameByHandleW`, normalised, with the DOS volume name).
+fn final_path(h: &impl AsRawHandle) -> Result<Vec<u16>, Fail> {
     let mut buf = vec![0u16; 512];
     loop {
         // SAFETY: a valid handle and a buffer of `buf.len()` u16s; flags 0 = normalised, DOS volume name.
@@ -230,14 +252,7 @@ fn check_final_path(h: &OwnedHandle, walked: &[u16]) -> Result<(), Fail> {
         }
         buf.resize(n as usize + 1, 0);
     }
-    let lower = |w: &[u16]| OsString::from_wide(w).to_string_lossy().to_lowercase();
-    if lower(&buf) != lower(walked) {
-        return Err(Fail::new(
-            Reason::Link,
-            "the open was redirected away from the walked path",
-        ));
-    }
-    Ok(())
+    Ok(buf)
 }
 
 fn finish(h: OwnedHandle, walked: &[u16], held: Vec<OwnedHandle>) -> Result<Opened, Fail> {
@@ -419,92 +434,20 @@ fn move_fail(e: io::Error) -> Fail {
     Fail::io(e)
 }
 
-/// A confined commit's destination folder (plan 6E Task 14 review): `root`, then each folder
-/// from it to `to`'s, opened with `FILE_FLAG_OPEN_REPARSE_POINT` (a junction or a symlink is
-/// seen, never followed, and is `Escapes`) and held without `FILE_SHARE_DELETE` (none of them can
-/// be renamed or replaced while the commit runs, so the move below lands in the folders walked);
-/// a missing folder is made below its held parent. A destination not below `root` is `Escapes`.
-fn hold_confined(root: &Path, to: &Path) -> Result<Vec<OwnedHandle>, Fail> {
-    let escapes = |m: String| Fail::new(Reason::Escapes, m);
-    let dir = to.parent().ok_or_else(|| {
-        Fail::new(
-            Reason::NotAbsolute,
-            "the destination needs a directory and a name",
-        )
-    })?;
-    let rel = dir.strip_prefix(root).map_err(|_| {
-        escapes("the destination is not inside the folder the commit is confined to".into())
-    })?;
-    let (volume, segments) = split(root)?;
-    let mut cur = volume;
-    for s in &segments {
-        cur = join(&cur, s);
-    }
-    let mut steps = vec![None];
-    for c in rel.components() {
-        let Component::Normal(seg) = c else {
-            return Err(escapes(
-                "the destination's folder has a `.` or `..` segment".into(),
-            ));
-        };
-        steps.push(Some(seg.encode_wide().collect::<Vec<u16>>()));
-    }
-    let mut held = Vec::with_capacity(steps.len());
-    let flags = FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT;
-    let share = FILE_SHARE_READ | FILE_SHARE_WRITE;
-    for step in steps {
-        if let Some(seg) = step {
-            cur = join(&cur, &seg);
-        }
-        let opened = match create_file(&cur, FILE_READ_ATTRIBUTES, share, OPEN_EXISTING, flags) {
-            Err(f)
-                if matches!(
-                    f.cause.as_ref().and_then(io::Error::raw_os_error),
-                    Some(c) if c == ERROR_FILE_NOT_FOUND as i32 || c == ERROR_PATH_NOT_FOUND as i32
-                ) =>
-            {
-                let p = wide(&cur);
-                // SAFETY: a NUL-terminated wide string; default security attributes. Its parent
-                // is held (walked, not a reparse point, not renameable meanwhile).
-                if unsafe { CreateDirectoryW(p.as_ptr(), std::ptr::null()) } == 0 {
-                    let e = io::Error::last_os_error();
-                    if e.raw_os_error() != Some(ERROR_ALREADY_EXISTS as i32) {
-                        return Err(Fail::io(e));
-                    }
-                }
-                create_file(&cur, FILE_READ_ATTRIBUTES, share, OPEN_EXISTING, flags)?
-            }
-            other => other?,
-        };
-        let shown = OsString::from_wide(&cur).to_string_lossy().into_owned();
-        match info(&opened)?.kind {
-            Kind::Dir => {}
-            Kind::Link => {
-                return Err(escapes(format!(
-                    "the folder `{shown}` on the way to the destination is a reparse point"
-                )));
-            }
-            _ => {
-                return Err(Fail::new(
-                    Reason::NotRegular,
-                    format!("`{shown}` on the way to the destination is not a folder"),
-                ));
-            }
-        }
-        held.push(opened);
-    }
-    Ok(held)
-}
-
 pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(), Fail> {
-    // Held until the move is done: the folders walked cannot be swapped under it.
-    let _held = match plan.confine {
-        Some(root) => hold_confined(root, to)?,
+    // Held until the move is done: the folders walked cannot be renamed under it.
+    let held = match plan.confine {
+        Some(root) => {
+            let held = confined::hold(root, plan.confine_id, to)?;
+            crate::hooks::run_after_confined_walk();
+            held
+        }
         None => Vec::new(),
     };
     if !plan.copy {
         match rename_handle(&src.file, to, plan.replace) {
             Ok(()) => {
+                confined::backstop(&src.file, &held)?;
                 // No other handle can write it (no `FILE_SHARE_WRITE`), but a hard link may
                 // have been made since the checks.
                 let verdict = info(&src.file).and_then(|now| check_file(&now, cap));
@@ -525,23 +468,31 @@ pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(
     };
     plan.check_cancel()?;
     let tmp = dir.join(temp_name(name));
+    // Kept open through the move (`FILE_SHARE_DELETE` lets it be renamed; `DELETE` access lets the
+    // backstop remove it), so the backstop reads where the file itself landed.
     let mut out = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
+        .access_mode(GENERIC_WRITE | DELETE)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
         .open(&tmp)
         .map_err(Fail::io)?;
-    let done = copy_exact(&src.file, src.facts.size, &mut out, plan).and_then(|()| {
-        drop(out);
-        if plan.replace {
-            std::fs::rename(&tmp, to).map_err(Fail::io)
-        } else {
-            move_no_replace(&tmp, to).map_err(move_fail)
-        }
-    });
+    let done = copy_exact(&src.file, src.facts.size, &mut out, plan)
+        .and_then(|()| out.sync_all().map_err(Fail::io))
+        .and_then(|()| {
+            if plan.replace {
+                std::fs::rename(&tmp, to).map_err(Fail::io)
+            } else {
+                move_no_replace(&tmp, to).map_err(move_fail)
+            }
+        });
     if let Err(f) = done {
+        drop(out);
         let _ = std::fs::remove_file(&tmp);
         return Err(f);
     }
+    confined::backstop(&out, &held)?;
+    drop(out);
     delete_on_close(&src.file);
     Ok(())
 }

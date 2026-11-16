@@ -420,6 +420,8 @@ export interface CommitJobOptions {
    * `SHM_REFUSED {reason: escapes}` otherwise.
    */
   confineRoot?: string | null;
+  /** With `confineRoot`: its identity when checked, `"<dev>:<ino>"` (`stat` with `bigint`); another folder there is `escapes`. */
+  confineRootId?: string | null;
   /** The file lands `0644 & !umask` (Windows: the destination folder's ACL) instead of 0600. */
   publicMode?: boolean | null;
 }

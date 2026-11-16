@@ -190,6 +190,10 @@ pub struct CommitOptions<'a> {
     /// link after the caller's checks cannot redirect it (`escapes`). Absent: the folder is
     /// opened by its path, following links (a person's export).
     pub confine: Option<&'a Path>,
+    /// With `confine`: the confining folder's identity the caller's checks saw (`(dev, ino)`;
+    /// Windows: the volume serial and the file id); a root that is another folder by then is
+    /// `escapes`.
+    pub confine_id: Option<(u64, u64)>,
 }
 
 /// [`commit_output`] with [`CommitOptions`]; see each option. Refusals as [`commit_output`]'s,
@@ -212,6 +216,7 @@ pub fn commit_output_with(
         },
         cancel: opts.cancel,
         confine: opts.confine,
+        confine_id: opts.confine_id,
     };
     commit(from, to, cap, &plan)
 }
@@ -231,6 +236,7 @@ pub fn commit_output_no_replace(
         public_mode: true,
         cancel: Some(cancel),
         confine: None,
+        confine_id: None,
     };
     commit_output_with(from, to, cap, &opts)
 }
@@ -245,6 +251,8 @@ pub(crate) struct Plan<'a> {
     pub cancel: Option<&'a CommitCancel>,
     /// [`CommitOptions::confine`].
     pub confine: Option<&'a Path>,
+    /// [`CommitOptions::confine_id`].
+    pub confine_id: Option<(u64, u64)>,
 }
 
 impl Plan<'_> {
@@ -255,6 +263,7 @@ impl Plan<'_> {
             mode: None,
             cancel: None,
             confine: None,
+            confine_id: None,
         }
     }
 

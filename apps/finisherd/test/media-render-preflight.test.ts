@@ -209,7 +209,12 @@ describe("confinement by file identity (Task 14 review)", () => {
       expect(folded.inside(join(sibling, "x.mp4"), dir)).toBe(true);
       // ...but a confined destination there is refused, and one inside still passes.
       expect((await folded.exportDestination(dir, join(sibling, "x.mp4"), "export", "x", false, [], { confine: true })).problem).toBe("protected");
-      expect((await folded.exportDestination(dir, join(dir, "cuts", "x.mp4"), "export", "x", false, [], { confine: true })).problem).toBeUndefined();
+      const ok = await folded.exportDestination(dir, join(dir, "cuts", "x.mp4"), "export", "x", false, [], { confine: true });
+      expect(ok.problem).toBeUndefined();
+      // What the confined commit takes: the real root, its identity, and the file below it.
+      const st = statSync(dir, { bigint: true });
+      expect(ok.confined).toEqual({ root: realpathSync(dir), rootId: `${st.dev}:${st.ino}`, path: join(realpathSync(dir), "cuts", "x.mp4") });
+      expect((await folded.exportDestination(dir, join(dir, "cuts", "x.mp4"), "export", "x", false)).confined).toBeUndefined();
       // A person's export may go there (Decision 17).
       expect((await folded.exportDestination(dir, join(sibling, "x.mp4"), "export", "x", false)).problem).toBeUndefined();
     } finally {

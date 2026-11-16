@@ -9,7 +9,7 @@ use std::path::{Component, Path};
 
 use libc::c_int;
 
-use super::{cname, openat, stat_nofollow};
+use super::{cname, openat, stat_fd, stat_nofollow};
 use crate::checks::{Fail, Reason};
 
 fn escapes(message: impl Into<String>) -> Fail {
@@ -20,9 +20,12 @@ fn escapes(message: impl Into<String>) -> Fail {
 /// each folder from it to `to`'s, opened `O_NOFOLLOW | O_DIRECTORY` relative to the one before
 /// (made with `mkdirat` when missing), so the folder handle answered is inside `root` however
 /// the names were swapped meanwhile; a link on the way (live or dangling) is `Escapes`, and so
-/// is a destination that is not below `root` or names a `.`/`..` segment.
+/// is a destination that is not below `root` or names a `.`/`..` segment. `root` itself is
+/// opened `O_NOFOLLOW`, and, with `root_id`, must be the folder of that `(dev, ino)`: the one
+/// the caller's checks saw (`Escapes` otherwise).
 pub(super) fn open_dest_dir<'p>(
     root: &Path,
+    root_id: Option<(u64, u64)>,
     to: &'p Path,
 ) -> Result<(OwnedFd, CString, &'p OsStr), Fail> {
     let (Some(dir), Some(name)) = (to.parent(), to.file_name()) else {
@@ -38,10 +41,25 @@ pub(super) fn open_dest_dir<'p>(
     let mut cur = openat(
         libc::AT_FDCWD,
         &croot,
-        libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+        libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
         0,
     )
-    .map_err(Fail::io)?;
+    .map_err(|e| match e.raw_os_error() {
+        Some(libc::ELOOP) | Some(libc::ENOTDIR) => {
+            escapes("the folder the commit is confined to is a link")
+        }
+        _ => Fail::io(e),
+    })?;
+    if let Some(want) = root_id {
+        let st = stat_fd(cur.as_raw_fd()).map_err(Fail::io)?;
+        #[allow(clippy::unnecessary_cast, clippy::useless_conversion)]
+        let got = (st.st_dev as u64, st.st_ino as u64);
+        if got != want {
+            return Err(escapes(
+                "the folder the commit is confined to is not the one that was checked",
+            ));
+        }
+    }
     for c in rel.components() {
         let Component::Normal(seg) = c else {
             return Err(escapes(

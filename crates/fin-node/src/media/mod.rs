@@ -216,6 +216,7 @@ pub struct CommitTask {
     public_mode: bool,
     cancel: Option<fin_shm::CommitCancel>,
     confine: Option<PathBuf>,
+    confine_id: Option<(u64, u64)>,
 }
 
 impl Task for CommitTask {
@@ -229,6 +230,7 @@ impl Task for CommitTask {
             public_mode: self.public_mode,
             cancel: self.cancel.as_ref(),
             confine: self.confine.as_deref(),
+            confine_id: self.confine_id,
         };
         let (from, to, cap): (&Path, &Path, u64) = (&self.from, &self.to, self.cap);
         guarded(
@@ -297,6 +299,10 @@ pub struct CommitJobOptions {
     /// handle without following a link, missing folders made there, and the file renamed or
     /// copied relative to the folder walked (`SHM_REFUSED {reason: escapes}` otherwise).
     pub confine_root: Option<String>,
+    /// With `confineRoot`: its identity when the export was checked, `"<dev>:<ino>"` (Node's
+    /// `stat` with `bigint`; Windows: the volume serial and the file id); another folder there by
+    /// the commit is `SHM_REFUSED {reason: escapes}`.
+    pub confine_root_id: Option<String>,
 }
 
 /// Moves the finished file `from` (inside a job directory, absolute) to `to` (absolute; its
@@ -318,13 +324,15 @@ pub fn commit_job_output(
     options: Option<CommitJobOptions>,
     cancel: Option<&CommitCancel>,
 ) -> AsyncTask<CommitTask> {
-    let (no_replace, public_mode, confine) = options.map_or((false, false, None), |o| {
-        (
-            o.no_replace.unwrap_or(false),
-            o.public_mode.unwrap_or(false),
-            o.confine_root.map(PathBuf::from),
-        )
-    });
+    let (no_replace, public_mode, confine, confine_id) =
+        options.map_or((false, false, None, None), |o| {
+            (
+                o.no_replace.unwrap_or(false),
+                o.public_mode.unwrap_or(false),
+                o.confine_root.map(PathBuf::from),
+                o.confine_root_id.as_deref().and_then(parse_id),
+            )
+        });
     AsyncTask::new(CommitTask {
         from: from.into(),
         to: to.into(),
@@ -338,5 +346,12 @@ pub fn commit_job_output(
         public_mode,
         cancel: cancel.map(|c| c.inner.clone()),
         confine,
+        confine_id,
     })
+}
+
+/// `"<dev>:<ino>"` as two integers; anything else is no identity (the walk still confines).
+fn parse_id(s: &str) -> Option<(u64, u64)> {
+    let (dev, ino) = s.split_once(':')?;
+    Some((dev.parse().ok()?, ino.parse().ok()?))
 }
