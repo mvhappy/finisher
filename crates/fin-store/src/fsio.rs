@@ -16,8 +16,13 @@ use std::time::Duration;
 
 use crate::names;
 
+mod place;
 mod placeholder;
 mod transient;
+
+pub use place::place_once;
+#[cfg(any(test, feature = "test-hooks"))]
+pub use place::refuse_next_links_for_test;
 
 pub(crate) use placeholder::hydrating;
 pub use placeholder::is_placeholder;
@@ -233,7 +238,7 @@ pub(crate) fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
                 .contains(&code)
             })
     };
-    match fs::hard_link(from, to) {
+    match place::hard_link(from, to) {
         Ok(()) => {
             // The target is complete; a leftover temp is removed as a crash leftover later.
             let _ = fs::remove_file(from);
