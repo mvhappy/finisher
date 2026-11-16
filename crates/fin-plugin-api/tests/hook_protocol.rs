@@ -126,11 +126,24 @@ fn classes_are_decision_1() {
 }
 
 #[test]
-fn pre_merge_defaults_to_block() {
+fn pre_merge_and_pre_render_default_to_block() {
+    // `PreRender` too (owner, 2026-11-15; 6E owner question 10): a command hook's default.
     for e in HookEvent::ALL {
         assert_eq!(
             e.default_on_timeout_blocks(),
-            e == HookEvent::PreMerge,
+            e == HookEvent::PreMerge || e == HookEvent::PreRender,
+            "{e:?}"
+        );
+    }
+}
+
+#[test]
+fn plugin_handlers_fail_closed_on_every_blocking_event() {
+    // A plugin handler's default (owner, 2026-11-15): every `BlockingBefore` event blocks.
+    for e in HookEvent::ALL {
+        assert_eq!(
+            e.plugin_default_on_timeout_blocks(),
+            e.class() == HookClass::BlockingBefore,
             "{e:?}"
         );
     }

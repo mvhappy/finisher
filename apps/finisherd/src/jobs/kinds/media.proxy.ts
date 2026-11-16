@@ -103,13 +103,18 @@ export function intraOk(report: unknown, codec: string): boolean {
   return first !== undefined && first.intraOnly === true && typeof first.intraFps === "number" && first.intraFps >= INTRA_MIN_FPS;
 }
 
-/** The guidance lines (`{code, batch?, fix}`) of the report's rows of `codec`, each once. */
-export function codecGuidance(report: unknown, codec: string): ReadonlyArray<{ code: string; batch?: string; fix: string }> {
+/**
+ * The guidance lines (`{code, batch?, fix}`) of the report's rows of `codec` about `direction`,
+ * each once: a line names the direction its gap is about (absent: both, as in an answer from
+ * before the field), so a decode refusal never shows an encode gap and the other way round.
+ */
+export function codecGuidance(report: unknown, codec: string, direction: "decode" | "encode"): ReadonlyArray<{ code: string; batch?: string; fix: string }> {
   const out: { code: string; batch?: string; fix: string }[] = [];
   for (const r of codecRows(report)) {
     if (r.codec !== codec || !Array.isArray((r as { guidance?: unknown }).guidance)) continue;
     for (const g of (r as { guidance: ReadonlyArray<unknown> }).guidance) {
       if (!isObj(g) || typeof g.code !== "string" || typeof g.fix !== "string") continue;
+      if (g.direction !== undefined && g.direction !== direction) continue;
       if (out.some((o) => o.code === g.code && o.fix === g.fix)) continue;
       out.push({ code: g.code, ...(typeof g.batch === "string" ? { batch: g.batch } : {}), fix: g.fix });
     }
@@ -119,13 +124,13 @@ export function codecGuidance(report: unknown, codec: string): ReadonlyArray<{ c
 
 /**
  * A planning refusal with the report's guidance: `CODEC_UNAVAILABLE {direction: decode}` (no
- * decoder here for the source's codec) gains `details.guidance` (the codec's lines) and their
+ * decoder here for the source's codec) gains `details.guidance` (the codec's decode lines) and their
  * first fix (spec §6.2: gaps get guidance).
  */
 export function withGuidance(e: FinError, report: unknown, codec: string): FinError {
   const details = isObj(e.details) ? e.details : {};
   if (e.code !== "CODEC_UNAVAILABLE" || details.direction !== "decode") return e;
-  const guidance = codecGuidance(report, codec);
+  const guidance = codecGuidance(report, codec, "decode");
   if (guidance.length === 0) return e;
   return finError(e.code, e.message, { ...details, guidance }, guidance[0]!.fix);
 }
@@ -137,14 +142,14 @@ export const WORKER_OS: string = ({ darwin: "macos", win32: "windows" } as Recor
  * An asked-for proxy codec the report has no encoder for (v2 `encoders[]`: those that passed
  * their test clip, and the software ones): `CODEC_UNAVAILABLE {codec, direction: encode, os}`
  * (spec §17, as the worker's own refusal; a proxy asks for no profile) with the codec rows'
- * guidance, before any job (6B-1 Task 8 review S1). `undefined` when it has one, or for a v1
+ * encode guidance, before any job (6B-1 Task 8 review S1). `undefined` when it has one, or for a v1
  * answer. An encoder the probe left out beside another of the codec that passed is not refused
  * here: the job's `extra.avoid` keeps the worker from opening it (`media/avoid.ts`).
  */
 export function encodeRefusal(report: unknown, codec: string): FinError | undefined {
   if (!isObj(report) || !Array.isArray(report.encoders)) return undefined;
   if (report.encoders.some((e: unknown) => isObj(e) && e.codec === codec)) return undefined;
-  const guidance = codecGuidance(report, codec);
+  const guidance = codecGuidance(report, codec, "encode");
   const fix = guidance[0]?.fix ?? "see `fin media caps` for what this machine encodes; the codec plugin adds more";
   return finError("CODEC_UNAVAILABLE", `no ${codec} encoder on this machine`, { codec, direction: "encode", os: WORKER_OS, ...(guidance.length === 0 ? {} : { guidance }) }, fix);
 }

@@ -54,11 +54,12 @@ export async function runHook<A>(
 }
 
 /** What a kind's hooks get: the job (params typed), `open` for its mapped files, the attempt. */
-export function hookCtx(view: JobView, dirs: JobDirs, files: ReadonlyArray<MappedFile>, attempt: number) {
+export function hookCtx(row: JobRow, dirs: JobDirs, files: ReadonlyArray<MappedFile>, attempt: number) {
   return {
-    job: view as JobView & { params: never },
+    job: (row as JobView) as JobView & { params: never },
     open: (name: string, how?: "r" | "w" | "rw") => openMapped(dirs.job, files, name, how),
     attempt,
+    host: row.host,
   };
 }
 

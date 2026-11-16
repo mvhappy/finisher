@@ -59,6 +59,8 @@ fn exit_codes_follow_the_contract() {
         // 6B-1 (plan Task 19): the proxy a consumer needs is being made; 7C's sandbox code.
         "PROXY_UNAVAILABLE",
         "SANDBOX_UNAVAILABLE",
+        // 6D Task 17: `media.matte.encode` on a server with no matte producer.
+        "MATTE_PRODUCER_UNAVAILABLE",
     ] {
         assert_eq!(exit_code(code), 5, "{code}");
     }

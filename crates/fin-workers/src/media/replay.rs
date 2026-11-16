@@ -1,9 +1,11 @@
 //! `fin-workers media --replay <jobdir> [--params <file>]` (spec §3.3): runs a
-//! `media.look` job directory without a host, for bug reports and tests. The params are
-//! `--params <file>`, else `<jobdir>/in/params.json`; the inputs are the directory's
-//! `in/snapshot.json` and `in/manifest.json`, the PNGs go to its `out/`. The family runs over
-//! an in-memory envelope exactly as under a host; the job's answer is printed as one JSON line,
-//! `{"result": …}` (exit 0) or `{"error": …}` (exit 1). Exit 2 for usage errors.
+//! `media.look` or a `media.render` job directory without a host, for bug reports and tests.
+//! The params are `--params <file>`, else `<jobdir>/in/params.json` (a render's, as its
+//! `prepare` writes them, carry a `template`: 6E plan Task 12); the inputs are the directory's
+//! `in/snapshot.json` and `in/manifest.json`, the PNGs or the export go to its `out/`. The
+//! family runs over an in-memory envelope exactly as under a host; the job's answer is printed
+//! as one JSON line, `{"result": …}` (exit 0) or `{"error": …}` (exit 1). Exit 2 for usage
+//! errors.
 //!
 //! A replay trusts nothing in the directory it is pointed at (review B3): `out/` must be a real
 //! directory, never a link; an output already there is refused, never overwritten; and
@@ -75,6 +77,15 @@ fn absolute(p: &str) -> PathBuf {
     }
 }
 
+/// The kind a job directory's params are for: a render's carry its `template`.
+fn kind_of(params: &Value) -> &'static str {
+    if params.get("template").is_some() {
+        "media.render"
+    } else {
+        "media.look"
+    }
+}
+
 /// The `start` a host would send for `params` over the directory `root`.
 pub fn start(root: &Path, params: Value) -> Start {
     let grant = |name: &str, mode| FileGrant {
@@ -86,7 +97,7 @@ pub fn start(root: &Path, params: Value) -> Start {
     Start {
         job: StartJob {
             id: "replay".into(),
-            kind: "media.look".into(),
+            kind: kind_of(&params).into(),
             kind_version: 1,
             params,
             checkpoint: None,

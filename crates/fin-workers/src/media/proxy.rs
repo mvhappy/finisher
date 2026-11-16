@@ -52,7 +52,7 @@ use serde_json::{Value, json};
 use super::diag::{self, RunFacts};
 use super::encode_pipeline::{self, Frames, Track};
 use super::inputs::{self, MANIFEST_CAP};
-use super::open_cache::{WORKER_MAX_PIXELS, open_original_in};
+use super::open_cache::{WORKER_MAX_PIXELS, absent, open_original_in};
 use super::sources::micros_since;
 use super::{Warm, job_error, look, proxy_audio, scale};
 
@@ -152,8 +152,7 @@ fn open_source(p: &ProxyParams, ctx: &JobCtx<'_>, dir: &JobDir, warm: &Warm) -> 
     )
 }
 
-/// The manifest's entry for `asset`, whose fingerprint must be `fingerprint` (else
-/// `ASSET_CHANGED`).
+/// The manifest's entry for `asset`; its fingerprint must be `fingerprint` (else `ASSET_CHANGED`).
 pub(super) fn manifest_asset(
     ctx: &JobCtx<'_>,
     dir: &JobDir,
@@ -207,10 +206,8 @@ pub(super) fn open_asset(
         )
     };
     let original = a.original.as_ref().ok_or_else(|| {
-        missing(
-            "notFound",
-            format!("asset {asset}'s file is not on this machine"),
-        )
+        let (message, details) = absent(&a);
+        item("ORIGINALS_MISSING", message, details)
     })?;
     open_original_in(original, warm.sources.confined()).map_err(|r| missing(r.reason, r.message))
 }
@@ -367,6 +364,7 @@ fn make(
             timescale,
             tick,
             colour: ColourTags::BT709,
+            table: None,
         },
         frames,
         &mut src,
@@ -427,7 +425,7 @@ fn make(
         tone_mapped,
         fell_back: encoded.fell_back,
         audio: audio.map(|a| {
-            let r = a.result.clone();
+            let r = a.proxy_result();
             a.remove();
             r
         }),

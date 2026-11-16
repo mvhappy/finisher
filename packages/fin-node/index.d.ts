@@ -1,3 +1,5 @@
+import type { EngineMediaJobs } from "./media-jobs.js";
+
 /** A rejected fin-node call: `message` is the core message; `code` is a stable SCREAMING_SNAKE code. */
 export interface FinNodeError extends Error {
   code: string;
@@ -7,20 +9,15 @@ export interface FinNodeError extends Error {
   finNode: true;
 }
 
-/** The optional inputs of `Engine.prepareMediaJob`. */
-export interface PrepareMediaOptions {
-  /** The server's font cache root, recorded in the manifest. */
-  fontCache?: string | null;
-  /** The job's `LookParams` as JSON: `params.json` is these with `planSamples` filled in. */
-  paramsJson?: string | null;
-}
-
 /**
  * @internal Where a test tick stops or panics in its folder I/O: an import's read, an export's
  * write, or the automatic compaction step's `compaction/` listing, fresh read, pack write or
  * delete.
  */
 export type TickPoint = "import" | "export" | "compactList" | "compactRead" | "compactWrite" | "compactDelete";
+
+/** `Engine`'s media job calls, declared in `media-jobs.d.ts` (merged into the class). */
+export interface Engine extends EngineMediaJobs {}
 
 /**
  * One project's op log. Short calls run on the libuv thread pool; long calls (`create`,
@@ -174,42 +171,6 @@ export declare class Engine {
    * another timeline. Missing at `rev` (or with no `rev`): `NOT_FOUND`.
    */
   evalFrame(branch: string, timeline: string | null | undefined, at: string, rev?: number | null): Promise<string>;
-  /**
-   * Prepares a `media.look` job's inputs (plan 6A Task 12): evaluates the plan of `timeline` on
-   * `branch`'s head at every time of `at` (rational seconds), and writes `snapshot.json`
-   * (`JobSnapshot`), `manifest.json` (`RenderManifest`: the assets the plans reference, once
-   * each, with the facts the worker's opener checks, or `original: null` for a file that is
-   * missing; the font cache root `options.fontCache` and the project's font asset files) and,
-   * given `options.paramsJson` (the job's `LookParams`), `params.json` (the same with `planSamples` filled)
-   * into `inputDir` (the job's `in/` directory, which must exist). Resolves to
-   * `{ rev, planSamples: [{ at, blake3 }] }` as JSON: the rev snapshotted and the BLAKE3 of the
-   * plan's compact JSON (what `evalFrame` returns) at each time. Rejects as `evalFrame` does
-   * (`INVALID_RANGE` past the timeline's end, `NOT_FOUND` for an unknown timeline).
-   */
-  prepareMediaJob(
-    branch: string,
-    timeline: string,
-    at: string[],
-    inputDir: string,
-    options?: PrepareMediaOptions | null,
-  ): Promise<string>;
-  /**
-   * Prepares a job about one asset (plan 6B-1 Task 11: `media.probeDeep`): writes
-   * `manifest.json` (`RenderManifest` naming only `asset` of `branch`'s head, `original: null`
-   * when its file is missing) into `inputDir` (the job's existing `in/`). Resolves to
-   * `{ rev, fingerprint, sources }` as JSON: the rev read, the asset's fingerprint there and the
-   * original's path (none when missing). Rejects `ASSET_NOT_FOUND`, and `ASSET_TYPE_UNSUPPORTED`
-   * for an asset that is not `media`.
-   */
-  prepareAssetJob(branch: string, asset: string, inputDir: string): Promise<string>;
-  /**
-   * Prepares a `media.listen` (6C Task 21): writes `snapshot.json`, `manifest.json` (the assets
-   * the audio plan of `[from, to)` references) and, with `paramsJson` (the job's `ListenParams`),
-   * `params.json` with the plan samples filled into `inputDir` (the job's existing `in/`).
-   * Resolves to `{ rev, planSamples, sources }` as JSON: one sample per 10 s window of the range.
-   * `INVALID_RANGE` past the timeline's end or over a day; `rev` is the one the caller read.
-   */
-  prepareListenJob(branch: string, timeline: string, from: string, to: string, inputDir: string, paramsJson?: string | null, rev?: number | null): Promise<string>;
   /**
    * Resolves to the `AudioPlan` JSON of `timeline` on `branch` over `[from, to)`. `rev` as
    * `evalFrame`'s.
@@ -466,8 +427,9 @@ export declare function commitJobOutput(from: string, to: string, maxBytes: numb
  * (TTF/OTF/TTC) or `.cube` LUT; resolves to `Probe` JSON (`{ kind, duration?, video?, audio?,
  * image?, lottie?, font?, lut?, fingerprint, size }`). Never blocks: anything but a regular file
  * (a folder, FIFO, socket or device) rejects with `ASSET_UNREADABLE`, `details.reason: "NotAFile"`.
- * With `stage` (6D Decision 13), an SVG the sanitiser's pre-pass accepts has the bytes it read
- * written to that path (`media.svgCheck`'s input); nothing is written for another kind.
+ * An SVG is only sniffed (6D Decision 13: markup first, `<svg` in the first 64 KiB; fin-node
+ * parses no SVG, so no size): with `stage`, its exact bytes are copied to that path from the
+ * probe's own handle (`media.svgCheck`'s input); nothing is written for another kind.
  */
 export declare function probe(path: string, stage?: string): Promise<string>;
 
@@ -479,14 +441,6 @@ export declare function probe(path: string, stage?: string): Promise<string>;
  * `PATH_NOT_ALLOWED` (`details.reason`: `outsideRoot` or `symlink`). `stage` as `probe`'s.
  */
 export declare function probeBeneath(root: string, path: string, stage?: string): Promise<string>;
-
-/**
- * A `probe` answer (`Probe` JSON) of the file at `path` as a `matte` asset (6D Decision 22,
- * `asset.probe {as: "matte"}`): kind `matte` with the file's video stream and duration, its
- * audio ignored. A file with no video stream throws `UNSUPPORTED_CONTAINER` (`details.reason`
- * "a matte is a video file").
- */
-export declare function probeAsMatte(probe: string, path: string): string;
 
 /**
  * Resolves a library root for `library.add` (plan 5D Decision 3), on a thread of its own:
@@ -542,15 +496,19 @@ export * from "./library.js";
 export * from "./media-cache.js";
 // Thumbnail and filmstrip plans (`media-thumbs.js`, 6B-1 Task 15).
 export * from "./media-thumbs.js";
-// PCM feed plans (`media-pcm.js`, 6C Task 18).
+// PCM feed plans (`media-pcm.js`, 6C Task 18); proxy plans and the build's versions (`media-proxy.js`, 6B-1 Task 14).
 export * from "./media-pcm.js";
-// Proxy plans and the build's versions (`media-proxy.js`, 6B-1 Task 14).
+// Matte assets: the matte probe and the write-once placement (`media-matte.js`, 6D Task 17).
+export * from "./media-matte.js";
 export * from "./media-proxy.js";
+// The export preflight and the first-party templates (`media-export.js`, 6E Task 8a).
+export * from "./media-export.js";
+// The media job inputs `Engine` prepares (`media-jobs.d.ts`: types only).
+export type * from "./media-jobs.js";
 // The native Windows pipe listener (`pipe.js`).
 export * from "./pipe.js";
-// The vault and the identity key (`vault.js`, 5B).
+// The vault and the identity key (`vault.js`, 5B); self-signed certificates and QR codes (`tls.js`, 5B).
 export * from "./vault.js";
-// Self-signed certificates and QR codes (`tls.js`, 5B).
 export * from "./tls.js";
 // The plugin store and registries (`registry.js`).
 export { Registry } from "./registry.js";

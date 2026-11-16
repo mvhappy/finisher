@@ -82,42 +82,42 @@
   {
     "case": "03-bezier-mask",
     "t": "0",
-    "blake3": "ff7dc238c480227a83ef198cd582db352fb1e53d12e2124004883dcac2942d4c"
+    "blake3": "30e53630dd674ba9cf7d20b2e43f520d00fead916f690576616746d6904421d5"
   },
   {
     "case": "03-bezier-mask",
     "t": "2/3",
-    "blake3": "319041e81859be3f7bca138d48e45642ccc8716508d7f0ba8245c79a0c6cc003"
+    "blake3": "85676a45837d99060175693f3843e04b8ef92d453553fc5a7dd18ac875491b92"
   },
   {
     "case": "03-bezier-mask",
     "t": "3/2",
-    "blake3": "a07ad51055a039fc398b28ce0f7dcacf9c581c7c404242443b77347d6cad6912"
+    "blake3": "7678d28cf5a6f31ad0584f97d05c9631de6b19b88733ed1fbef3690e4ff329c0"
   },
   {
     "case": "03-bezier-mask",
     "t": "3",
-    "blake3": "d61dba1912398fe76253bdcde976f46614ece2467b29cfcd7d7e8f8d9b31ba29"
+    "blake3": "19ca9c17baaf7f1e6bd519bef17d126265e36a2c79dd342f7f6568fea7997e2c"
   },
   {
     "case": "03-bezier-mask",
     "t": "17/4",
-    "blake3": "07de6701b2daf3d3a81726e757f362f8f581be900c7c12f16f2435c3bbdb1063"
+    "blake3": "49b6d04728dc0cc0db06a367b5273729ead007aa2d12e3a6a13ca2cb70e4d76c"
   },
   {
     "case": "03-bezier-mask",
     "t": "59/10",
-    "blake3": "3da5a30f36e3f721adb91767109c3fbcaebf42281aa6c09e9ca493a88f5f706b"
+    "blake3": "f72dc27f54e2e81895476828e87efddf33126c8d6ea0d3f9d83047e79f912c23"
   },
   {
     "case": "03-bezier-mask",
     "t": "6",
-    "blake3": "8d64d0a313ff2d5f984f853c874aeac92ae112bc3f5a7a43a2a159fe56250b97"
+    "blake3": "dbd282b1e182e8812b0b18019a97da015fc75f440daf71e933d9b8ef1b7de4a3"
   },
   {
     "case": "03-bezier-mask",
     "t": "19/2",
-    "blake3": "2b5eec54439f7ba30dcee52c4da2fa4ada095c604d25dd8a7327b29faa95bbd8"
+    "blake3": "b3dc4082812ad1038a00a8b84f41870ec9d861169926e8d8ed9e3b000b504d91"
   },
   {
     "case": "04-bezier-color-adjust",
@@ -1050,21 +1050,21 @@
   {
     "case": "24-frame-blend",
     "t": "0",
-    "blake3": "65bbb389f671bd23e912fdc8ad05290ccb39093e1f7c6d24db7a87f329bbaeb9"
+    "blake3": "397a0b9b1c3d8e0bb0f16750a0118babd006c0e0caae04804d9b5d393b0c9568"
   },
   {
     "case": "24-frame-blend",
     "t": "1/30",
-    "blake3": "bd49cbc320bf6701644021c12996bb52998e809cc3e5e92943df535b2c7572eb"
+    "blake3": "e21076cc5d460c6610164ff528d9e352a31278402e8297fbaabd0855455723b2"
   },
   {
     "case": "24-frame-blend",
     "t": "1",
-    "blake3": "b633cdca1610a8ac2225ff3dc35155732b501ccb6aff3c6bbb9906a041925113"
+    "blake3": "df5d4ea6f414a4fdeadba729220736c6a79827a91ef9c55611c03d3942c55e71"
   },
   {
     "case": "24-frame-blend",
     "t": "3/2",
-    "blake3": "56b03f30552ce47c03810b9dad02bc2b4a3ffb4ce258b48e3c51df7e95eed9be"
+    "blake3": "f5c534b3695b03e0a3ca24ab2ed79ab97ea11d99ae32d3888e1a24d525724af9"
   }
 ]

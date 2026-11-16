@@ -41,7 +41,21 @@ pub use raster::{MAX_RASTER_SIDE, largest_raster, raster, raster_size};
 /// usvg's family for text that names none: generic, so nothing pins it.
 pub const DEFAULT_FAMILY: &str = "serif";
 
+/// The most characters of a refusal's reason: a reason may quote the file (a `url(…)`, an
+/// attribute name, a size, an `href`), and the worker's answer must stay small (a 20 MB `url(`
+/// once made it past the job result's limit: `SVG_UNCHECKED {failed}`).
+const MAX_REASON_CHARS: usize = 200;
+
+/// `reason`, cut to [`MAX_REASON_CHARS`] characters.
+pub(crate) fn short_reason(reason: &str) -> std::borrow::Cow<'_, str> {
+    match reason.char_indices().nth(MAX_REASON_CHARS) {
+        Some((at, _)) => format!("{}…", &reason[..at]).into(),
+        None => reason.into(),
+    }
+}
+
 pub(crate) fn invalid(reason: &str) -> CoreError {
+    let reason = &*short_reason(reason);
     CoreError::new("SVG_INVALID", format!("the SVG cannot be read: {reason}"))
         .with_details(json!({ "reason": reason }))
         .with_fix("export the SVG again from its editor (plain SVG, sizes in px)")

@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::format::VideoCodec;
+use crate::jobs::Direction;
 
 /// Who provides a backend (spec §6.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -230,6 +231,58 @@ pub static BACKENDS: &[BackendEntry] = &[
         encode: &[Av1],
     },
 ];
+
+/// An OS a build targets: what a build has code for differs by OS (6E plan Task 3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+pub enum Os {
+    #[serde(rename = "linux")]
+    Linux,
+    #[serde(rename = "macos")]
+    MacOs,
+    #[serde(rename = "windows")]
+    Windows,
+}
+
+impl Os {
+    pub const ALL: [Os; 3] = [Os::Linux, Os::MacOs, Os::Windows];
+
+    /// The OS this build targets (any other target counts as Linux).
+    pub fn current() -> Os {
+        if cfg!(target_os = "macos") {
+            Os::MacOs
+        } else if cfg!(windows) {
+            Os::Windows
+        } else {
+            Os::Linux
+        }
+    }
+}
+
+impl BackendEntry {
+    /// Whether every build for `os` serves `codec` in `direction` through this backend, without
+    /// asking the machine: what the export's encoder choice and the preflight assume with no
+    /// capability answer (`CapsView::Static`). The software pair everywhere. VideoToolbox
+    /// (6B-1 Tasks 4–5) **decodes** H.264, HEVC and ProRes on every Mac (VP9 and AV1 depend on
+    /// the hardware); its encoder is answer-only, since the probe's test clip decides whether
+    /// it is used, so no answer refuses H.264 export on macOS. Media Foundation waits for 6B-1
+    /// Tasks 6–7 (Windows).
+    pub fn serves_without_answer(&self, os: Os, direction: Direction, codec: VideoCodec) -> bool {
+        let listed = match direction {
+            Direction::Decode => self.decode.contains(&codec),
+            Direction::Encode => self.encode.contains(&codec),
+        };
+        listed
+            && match self.name {
+                "dav1d" | "svt-av1" => true,
+                "videotoolbox" => {
+                    os == Os::MacOs
+                        && direction == Direction::Decode
+                        && matches!(codec, H264 | Hevc | ProRes)
+                }
+                _ => false,
+            }
+    }
+}
 
 /// The backend called `name`.
 pub fn backend(name: &str) -> Option<&'static BackendEntry> {

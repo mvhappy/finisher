@@ -78,6 +78,7 @@ import { ensurePrivateDir } from "../config.ts";
 import type { ControlStore } from "../control/db.ts";
 import { finError, toFinError } from "../errors.ts";
 import { KEY_BYTES } from "../auth/crypto.ts";
+import { heldBudgetCard } from "./budget-card.ts";
 import type { Clock } from "./clock.ts";
 import type { AgentStore } from "./store.ts";
 import { approvalNotFound } from "./session-access.ts";
@@ -310,7 +311,7 @@ export class AgentApprovals implements Approvals {
     const a = this.#d.store.approval(id);
     if (a === undefined) throw approvalNotFound(id);
     if (a.status === "answered") return a.decision ?? "deny";
-    if (a.status === "expired" || a.expiresAt <= now) return "expired";
+    if (a.status === "expired" || (a.expiresAt <= now && !heldBudgetCard(a, this.#d.store.get(a.sessionId)))) return "expired";
     return "pending";
   }
 
