@@ -17,6 +17,10 @@
 //!   the same function): a missing one is `PLAN_MISMATCH {reason: noSample}`, a sample on any
 //!   other time or a second on one frame `{reason: extraSample}`; a sampled frame whose plan
 //!   hashes differently is `{reason: hash}`.
+//! - **Frame blending** (6D Decision 26): a clip with `frameBlend: blend` draws the two frames
+//!   around its source time through [`Sources::frame_pair`], the call `media.look`'s
+//!   `Pictures` makes, kept inside the clip's source range by the same `frame_pair_at`. Both
+//!   frames come from the original the clip already reads, so no input is added.
 //! - **The frame fit** (Decision 7): the plan is rendered by the unchanged
 //!   `Compositor::render` at the viewport's size and placed in the template's frame by
 //!   `letterbox::frame_nv12` (padded in RGBA, then converted: the T5 oracle's own frame
@@ -34,8 +38,10 @@
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use fin_compositor::{Nv12Frame, Skipped, letterbox};
-use fin_core::eval::eval_frame;
+use fin_compositor::{
+    FramePair, LayerIssue, Nv12Frame, Picture, PictureProvider, Skipped, letterbox,
+};
+use fin_core::eval::{ItemKind, Layer, eval_frame};
 use fin_core::events::payloads::RenderPhase;
 use fin_core::view::timeline_end;
 use fin_core::{CoreError, Project, Rational};
@@ -76,6 +82,25 @@ pub(super) fn check_manifest(m: &RenderManifest) -> Result<(), JobError> {
         ),
         json!({ "assets": assets }),
     ))
+}
+
+/// An export's pictures: clip frames from the originals-only [`Sources`], a blended clip's pair
+/// (6D Decision 26) through [`Sources::frame_pair`] as a look's `Pictures` asks it; every other
+/// kind answers as 6A's `SourceProvider` does (`LAYER_UNAVAILABLE {reason: notYet}`) until
+/// Task 19 renders them through `Pictures`.
+struct Clips<'s, 'a>(&'s mut Sources<'a>);
+
+impl PictureProvider for Clips<'_, '_> {
+    fn picture(&mut self, l: &Layer) -> Result<Picture<'_>, LayerIssue> {
+        PictureProvider::picture(&mut *self.0, l)
+    }
+
+    fn frame_pair(&mut self, l: &Layer) -> Result<FramePair<'_>, LayerIssue> {
+        if l.kind == ItemKind::Clip {
+            return self.0.frame_pair(l);
+        }
+        self.picture(l).map(FramePair::single)
+    }
 }
 
 /// What the frames' sources did, over the whole range.
@@ -219,7 +244,7 @@ impl<'a> RenderFrames<'a> {
         let started = Instant::now();
         let rendered = state
             .compositor
-            .render(&state.gpu, &plan, &mut src, picture);
+            .render(&state.gpu, &plan, &mut Clips(&mut src), picture);
         let readback = state.compositor.last_readback_micros();
         self.stats.opened += src.opened;
         self.stats.reused += src.reused;
