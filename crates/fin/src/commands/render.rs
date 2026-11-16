@@ -12,6 +12,9 @@
 //!   it took and why (`picked`, and a line on stderr).
 //! - Times are typed as anywhere else (`12.4s`, `00:12.4`, `f300`, `62/5`); the range defaults to
 //!   the whole timeline (`--timeline`, the global flag, picks it: default the first).
+//! - Scopes are the server's (`media.render`'s rule in `scopes.ts`): `project.read` and
+//!   `jobs.submit`, plus `project.write` when `--out` or `--overwrite` is given; `fin` sends the
+//!   flags and asks for nothing itself. An agent's destination is confined server-side.
 //! - `--check` answers the preflight without submitting (`{preflight, lines}`); a refusal fails
 //!   with the first refusal's code (its exit code) and every refused asset or item listed one
 //!   per line in `details.lines`. `--no-wait` answers `{job, next}` at once (`fin wait`).
