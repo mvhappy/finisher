@@ -115,6 +115,8 @@ export interface PrepareCtx<P> {
    */
   open(name: string, how?: "r" | "w" | "rw"): Promise<FileHandle>;
   readonly attempt: number;
+  /** What the submitter left for the hooks (`SubmitSpec.host`; persisted, never a worker's). */
+  readonly host?: unknown;
 }
 
 export interface SucceededCtx<P, R> extends PrepareCtx<P> {

@@ -45,7 +45,7 @@ const meta = (s: ControlStore, key: string): string | undefined =>
 
 describe("job store", () => {
   test("jobs_chain_registers_and_migrates", async () => {
-    expect(CONTROL_CHAINS.get("jobs")?.formatVersion).toBe(3);
+    expect(CONTROL_CHAINS.get("jobs")?.formatVersion).toBe(4);
     // An existing database with `core` only gains the `jobs` chain at the next open.
     const coreOnly = new ChainRegistry();
     const core = CONTROL_CHAINS.get("core")!;
@@ -55,7 +55,7 @@ describe("job store", () => {
     await old.close();
     open.splice(0);
     const s = control();
-    expect(meta(s, "formatVersion.jobs")).toBe("3");
+    expect(meta(s, "formatVersion.jobs")).toBe("4");
     expect(meta(s, "minReaderVersion.jobs")).toBe("1");
     const tables = (s.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((t) => t.name);
     expect(tables).toEqual(expect.arrayContaining(["jobs", "job_items"]));
@@ -72,7 +72,7 @@ describe("job store", () => {
     // A fresh database gets both chains at once.
     rmSync(dir, { recursive: true, force: true });
     dir = mkdtempSync(join(tmpdir(), "jobs-store-"));
-    expect(meta(control(), "formatVersion.jobs")).toBe("3");
+    expect(meta(control(), "formatVersion.jobs")).toBe("4");
   });
 
   test("list_reads_its_order_from_an_index", () => {
@@ -185,6 +185,17 @@ describe("job store", () => {
     const r = s.row(id)!;
     expect("checkpoint" in r || "isolation" in r).toBe(false);
     expect(r.extra).toEqual({ e: 1 });
+  });
+
+  test("host_is_kept_with_the_row_and_never_in_a_view", () => {
+    const s = jobs();
+    const host = { meta: { actor: { kind: "agent", session: "s1" }, guard: { denyBranches: ["b1"], credential: "agent:s1" } } };
+    const id = s.insert(row({ host })).id;
+    s.transition(id, "running", { extra: { e: 1 } });
+    expect(s.row(id)?.host).toEqual(host);
+    expect("host" in s.get(id)!).toBe(false);
+    expect(s.list({}).jobs.some((j) => "host" in j)).toBe(false);
+    expect("host" in s.row(s.insert(row()).id)!).toBe(false);
   });
 
   test("idem_per_owner", () => {
