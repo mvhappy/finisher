@@ -1,0 +1,135 @@
+//! The raster's size limits, checked **before anything is drawn** (6D Task 19 review): every
+//! mask the raster will render is planned first as a pixel box (a glyph's outline bounds, out
+//! by the stroke's reach and a pixel of antialiasing; a background box's rectangle), and the
+//! boxes, their sum and their union are checked against [`MAX_RASTER_SIDE`],
+//! [`MAX_RASTER_PIXELS`] and [`MAX_MASK_PIXELS`]. Only then are masks rendered, so a style the
+//! model allows (a 1000 px size at scale 16, a 500 px padding at scale 8) is refused having
+//! allocated next to nothing.
+//!
+//! **Peak memory** of an accepted raster: the masks (1 B/px each, at most [`MAX_MASK_PIXELS`]
+//! together), the accumulation (16 B/px), and either one coverage plane while a layer is
+//! composited or the output while it is quantised (4 B/px; a plane is dropped before
+//! quantising): at most `20 × MAX_RASTER_PIXELS + MAX_MASK_PIXELS` bytes = 192 MiB, plus the
+//! glyph outlines. A mask's box is planned from zeno's own bounds of its styled path, so the
+//! masks drawn lie inside the plan; `raster::draw` checks the drawn union again before it
+//! allocates the accumulation.
+
+use fin_core::CoreError;
+use serde_json::json;
+
+use crate::{MAX_MASK_PIXELS, MAX_RASTER_PIXELS, MAX_RASTER_SIDE};
+
+/// Output-px coordinates past ±2¹⁹ are refused (`INVALID_RANGE`): `f32`, which places the
+/// outlines, still holds them to 1/16 px, and every pixel position fits an `i32`.
+pub(crate) const MAX_COORD: f64 = 524_288.0;
+
+/// `MEDIA_LIMIT {limit: captionRaster, value}` (spec §17): `value` is the pixels asked for.
+pub(crate) fn too_large(what: &str, width: f64, height: f64) -> CoreError {
+    let value = width * height;
+    CoreError::new(
+        "MEDIA_LIMIT",
+        format!("a caption's {what} is too large to draw ({width:.0} × {height:.0} px)"),
+    )
+    .with_details(json!({
+        "limit": "captionRaster",
+        "value": value,
+        "what": what,
+        "width": width,
+        "height": height,
+        "maxSide": MAX_RASTER_SIDE,
+        "maxPixels": MAX_RASTER_PIXELS,
+    }))
+    .with_fix("lower the caption's size, stroke, padding or the output scale")
+}
+
+fn out_of_range(what: &str) -> CoreError {
+    CoreError::new(
+        "INVALID_RANGE",
+        format!("a caption's {what} lies too far from the frame to draw"),
+    )
+    .with_details(json!({ "path": "paint.origin", "what": what, "max": MAX_COORD }))
+}
+
+/// The pixel boxes of the masks a raster will render, in output px.
+#[derive(Default)]
+pub(crate) struct Plan {
+    union: Option<[f64; 4]>,
+    pixels: f64,
+    /// Every planned box `[left, top, right, bottom]`, in planning order (tests compare them
+    /// with the masks drawn).
+    #[cfg(test)]
+    pub(crate) boxes: Vec<[f64; 4]>,
+}
+
+impl Plan {
+    /// Plans a mask over `[x0, x1) × [y0, y1)` output px (snapped out to whole pixels):
+    /// `MEDIA_LIMIT` past a side or the pixel bounds (non-finite included), `INVALID_RANGE`
+    /// past [`MAX_COORD`].
+    pub(crate) fn add(
+        &mut self,
+        what: &str,
+        x0: f64,
+        y0: f64,
+        x1: f64,
+        y1: f64,
+    ) -> Result<(), CoreError> {
+        let (l, t, r, b) = (x0.floor(), y0.floor(), x1.ceil(), y1.ceil());
+        let (w, h) = (r - l, b - t);
+        check(what, w, h)?;
+        if [l, t, r, b].iter().any(|v| v.abs() > MAX_COORD) {
+            return Err(out_of_range(what));
+        }
+        #[cfg(test)]
+        self.boxes.push([l, t, r, b]);
+        self.pixels += w * h;
+        if self.pixels > MAX_MASK_PIXELS as f64 {
+            return Err(too_large("masks", self.pixels, 1.0));
+        }
+        let u = self.union.get_or_insert([l, t, r, b]);
+        *u = [u[0].min(l), u[1].min(t), u[2].max(r), u[3].max(b)];
+        let [ul, ut, ur, ub] = *u;
+        check("raster", ur - ul, ub - ut)
+    }
+}
+
+/// Refuses a `width × height` px extent past [`MAX_RASTER_SIDE`] or [`MAX_RASTER_PIXELS`]
+/// (non-finite included).
+pub(crate) fn check(what: &str, width: f64, height: f64) -> Result<(), CoreError> {
+    let side = f64::from(MAX_RASTER_SIDE);
+    let fits = width.is_finite()
+        && height.is_finite()
+        && width <= side
+        && height <= side
+        && width * height <= MAX_RASTER_PIXELS as f64;
+    if fits {
+        Ok(())
+    } else {
+        Err(too_large(what, width, height))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plans_refuse_before_drawing() {
+        let mut p = Plan::default();
+        p.add("glyph", 0.5, 0.5, 100.2, 50.0).unwrap();
+        assert_eq!(p.pixels, 101.0 * 50.0);
+        let e = p.add("glyph", 0.0, 0.0, 4000.0, 4000.0).unwrap_err();
+        assert_eq!(
+            (e.code.as_str(), &e.details["value"]),
+            ("MEDIA_LIMIT", &json!(16.0e6))
+        );
+        let e = p.add("glyph", 0.0, 0.0, f64::NAN, 1.0).unwrap_err();
+        assert_eq!(e.code, "MEDIA_LIMIT");
+        let e = p.add("glyph", 1.0e6, 0.0, 1.0e6 + 10.0, 10.0).unwrap_err();
+        assert_eq!(e.code, "INVALID_RANGE");
+        // Two boxes far apart: each fits, their union does not.
+        let mut p = Plan::default();
+        p.add("box", 0.0, 0.0, 10.0, 10.0).unwrap();
+        let e = p.add("box", 16_000.0, 0.0, 16_400.0, 10.0).unwrap_err();
+        assert_eq!(e.details["what"], "raster");
+    }
+}

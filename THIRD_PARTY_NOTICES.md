@@ -1537,6 +1537,14 @@ OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
 SUCH DAMAGE.
 ```
 
+## swash and zeno — `fin-captions` (the caption raster)
+status: used (sub-project 6D, Task 19), as Cargo dependencies; no code is copied.
+- `swash` 0.2.10 (Apache-2.0 OR MIT): glyph outlines through its scaler, unhinted, built
+  without `std` (features `scale`, `render`, `libm`), over `skrifa` 0.40 (above);
+- `zeno` 0.3.3 (Apache-2.0 OR MIT): path rasterising and stroking, without `std` (its
+  transcendentals are `libm`'s);
+- `yazi` 0.2.1 (Apache-2.0 OR MIT): swash's inflate, for PNG bitmap glyphs.
+
 ## ebur128 — `fin-audio` (BS.1770 loudness measurement)
 status: used (sub-project 6C, Task 10), as Cargo dependencies; no code is copied.
 - `ebur128` 0.1.11 (MIT): integrated loudness, loudness range, sample and true peak, built with
