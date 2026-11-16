@@ -33,7 +33,7 @@ use serde_json::{Value, json};
 
 use super::diag::{self, RunFacts};
 use super::inputs::{self, MANIFEST_CAP};
-use super::open_cache::{WORKER_MAX_PIXELS, open_original_in};
+use super::open_cache::{WORKER_MAX_PIXELS, absent, open_original_in};
 use super::sources::micros_since;
 use super::{Warm, job_error};
 
@@ -84,10 +84,8 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
             .with_details(json!({ "asset": p.asset, "reason": reason }))
     };
     let original = asset.original.as_ref().ok_or_else(|| {
-        missing(
-            "notFound",
-            format!("asset {}'s file is not on this machine", p.asset),
-        )
+        let (message, details) = absent(asset);
+        JobError::new("ORIGINALS_MISSING", message).with_details(details)
     })?;
     let file = open_original_in(original, warm.sources.confined())
         .map_err(|r| missing(r.reason, r.message))?;

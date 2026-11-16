@@ -10,7 +10,8 @@
 // - The plugin layer runs last; a handler's identity is `plugin:<id>/<handler>`; a block is
 //   `HOOK_BLOCKED` and a `hook.block` row with `layer: plugin` and the plugin's id.
 // - No `modify` (Decision 19): a `modify` answer is a failure, with or without `hooks:modify`.
-// - The manifest's `timeoutS`, then the event's default `onTimeout` (`PreMerge` blocks).
+// - The manifest's `timeoutS`, then the handler's `onTimeout`, else the plugin default: every
+//   blocking event fails closed (owner, 2026-11-15), so a crafted crash never lets a call through.
 // - The job's rights are the event's principal ∩ the plugin's grants.
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -106,7 +107,7 @@ function installProbe(spec: ProbeSpec, plugin = PLUGIN): void {
   const events = [...new Set(spec.hooks.map((h) => h.event))];
   const commands = spec.commands?.map((c) => ({ ...c, title: `cmd.${c.name}` }));
   const messages = commands === undefined ? {} : { messages: "messages", locales: ["en"] };
-  writeFileSync(join(full, "finisher-plugin.json"), JSON.stringify({ ...manifest, id: plugin, hostApi: "^1.2", ...messages, permissions: [{ perm: "project:read" }, observe(...events)], contributes: { hooks: spec.hooks, ...(commands === undefined ? {} : { commands }) } }));
+  writeFileSync(join(full, "finisher-plugin.json"), JSON.stringify({ ...manifest, id: plugin, hostApi: "^1.3", ...messages, permissions: [{ perm: "project:read" }, observe(...events)], contributes: { hooks: spec.hooks, ...(commands === undefined ? {} : { commands }) } }));
   if (commands !== undefined) {
     mkdirSync(join(full, "messages"));
     writeFileSync(join(full, "messages", "en.json"), JSON.stringify(Object.fromEntries(commands.map((c) => [c.title, c.name]))));
@@ -320,7 +321,7 @@ describe("receiving events (Decision 20)", () => {
 });
 
 describe("no modify (Decision 19)", () => {
-  test("oversized_reply_is_too_large: a reply over 64 KiB as sent fails before control characters are stripped; PreCommand passes, PreMerge blocks", { timeout: 30_000 }, async () => {
+  test("oversized_reply_is_too_large: a reply over 64 KiB as sent fails before control characters are stripped; PreCommand and PreMerge block", { timeout: 30_000 }, async () => {
     // 72 KB of JSON (`\u0000` is six bytes escaped) whose reason is four bytes once stripped.
     const big = { reply: { reply: "block", reason: `${"\u0000".repeat(12_000)}stop` } };
     const b = await boot({ hooks: [{ event: "PreCommand", handler: "loud" }, { event: "PreMerge", handler: "loud-merge" }], grants: [observe("PreCommand", "PreMerge")], handlers: { loud: big, "loud-merge": big } });
@@ -328,8 +329,11 @@ describe("no modify (Decision 19)", () => {
     const { session, a } = await started(b);
     const root = session.rootBranch!;
     const before = await head(b.local, b.projectId, root);
-    ok(await edit(a, b.projectId, root));
-    expect(await head(b.local, b.projectId, root)).toBe(before + 1);
+    const blocked = await edit(a, b.projectId, root);
+    expect(code(blocked)).toBe("HOOK_BLOCKED");
+    expect(details(blocked)).toMatchObject({ hook: name("loud"), reason: "failed", plugin: PLUGIN, handler: "loud", failure: "tooLarge" });
+    expect(blocked.ok ? "" : blocked.error.message).toContain("gave a reply over 64 KiB");
+    expect(await head(b.local, b.projectId, root)).toBe(before);
     await until(() => hookNotices(session.id).find((h) => h.failed !== undefined), "the failed notice");
     expect(hookNotices(session.id)).toContainEqual(expect.objectContaining({ event: "PreCommand", id: name("loud"), failed: "tooLarge" }));
     const e = await merge(b);
@@ -338,9 +342,9 @@ describe("no modify (Decision 19)", () => {
     expect(stats().PreMerge).toMatchObject({ failures: 1 });
   });
 
-  test("modify_reply_is_a_failure: a modify answer fails; PreCommand passes with a failed notice, PreMerge blocks", { timeout: 30_000 }, async () => {
+  test("modify_reply_is_a_failure: a modify answer fails; an advisory PreCommand handler passes with a failed notice, PreMerge blocks", { timeout: 30_000 }, async () => {
     const modify = { reply: { reply: "modify", payload: { rewritten: true } } };
-    const b = await boot({ hooks: [{ event: "PreCommand", handler: "rewrite" }, { event: "PreMerge", handler: "gate" }], grants: [observe("PreCommand", "PreMerge")], handlers: { rewrite: modify, gate: modify } });
+    const b = await boot({ hooks: [{ event: "PreCommand", handler: "rewrite", onTimeout: "allow" }, { event: "PreMerge", handler: "gate" }], grants: [observe("PreCommand", "PreMerge")], handlers: { rewrite: modify, gate: modify } });
     const { session, a } = await started(b);
     const root = session.rootBranch!;
     const before = await head(b.local, b.projectId, root);
@@ -349,7 +353,7 @@ describe("no modify (Decision 19)", () => {
     await until(() => hookNotices(session.id).find((h) => h.failed !== undefined), "the failed notice");
     expect(hookNotices(session.id)).toContainEqual(expect.objectContaining({ event: "PreCommand", id: name("rewrite"), layer: "plugin", failed: "invalid" }));
     expect(stats().PreCommand).toMatchObject({ runs: 1, failures: 1, blocks: 0 });
-    // PreMerge fails closed (Decision 3).
+    // PreMerge fails closed (a plugin's blocking handler, owner 2026-11-15).
     const e = await merge(b);
     expect(code(e)).toBe("HOOK_BLOCKED");
     expect(details(e)).toMatchObject({ hook: name("gate"), reason: "failed", event: "PreMerge", layer: "plugin" });
@@ -357,7 +361,8 @@ describe("no modify (Decision 19)", () => {
 
   test("hooks_modify_grants_nothing: with hooks:modify granted a modify answer is still a failure; no rewrite, no hook.modify row", async () => {
     const b = await boot({
-      hooks: [{ event: "PreCommand", handler: "rewrite" }],
+      // Advisory, so the call lands and shows it was not rewritten.
+      hooks: [{ event: "PreCommand", handler: "rewrite", onTimeout: "allow" }],
       grants: [observe("PreCommand"), { perm: "hooks:modify", hooks: ["PreCommand"] }],
       handlers: { rewrite: { reply: { reply: "modify", payload: { projectId: "elsewhere" } } } },
     });
@@ -373,7 +378,7 @@ describe("no modify (Decision 19)", () => {
 });
 
 describe("timeouts and rights", () => {
-  test("hook_timeout_ordering: the manifest's timeoutS, then the event's default onTimeout; PreMerge blocks", { timeout: 40_000 }, async () => {
+  test("hook_timeout_ordering: the manifest's timeoutS, then the plugin default: PreCommand and PreMerge block", { timeout: 40_000 }, async () => {
     const b = await boot({
       hooks: [{ event: "PreCommand", handler: "slow", timeoutS: 1 }, { event: "PreMerge", handler: "slow-merge", timeoutS: 1 }],
       grants: [observe("PreCommand", "PreMerge")],
@@ -382,9 +387,11 @@ describe("timeouts and rights", () => {
     const { session, a } = await started(b);
     const root = session.rootBranch!;
     const t0 = Date.now();
-    ok(await edit(a, b.projectId, root));
-    // Cut at the manifest's 1 s, not the 10 s default nor the kind's 60 s.
+    const cut = await edit(a, b.projectId, root);
+    // Cut at the manifest's 1 s, not the 10 s default nor the kind's 60 s; and blocked.
     expect(Date.now() - t0).toBeLessThan(3500);
+    expect(details(cut)).toMatchObject({ hook: name("slow"), reason: "timeout", plugin: PLUGIN, handler: "slow", failure: "timeout", timeoutS: 1 });
+    expect(cut.ok ? "" : cut.error.message).toContain("did not answer within 1 s");
     await until(() => hookNotices(session.id).find((h) => h.code === "HOOK_TIMEOUT"), "the timeout notice");
     expect(hookNotices(session.id)).toContainEqual(expect.objectContaining({ event: "PreCommand", id: name("slow"), layer: "plugin", code: "HOOK_TIMEOUT", timeoutS: 1 }));
     expect(stats().PreCommand.timeouts).toBe(1);
@@ -585,6 +592,25 @@ describe("a plugin that is not active keeps its blocking hooks (fail closed)", (
     ok(await merge(b));
   });
 
+  test("schema_invalid_hooks_keep_guards: a store-edited hooks list that does not decode (a bad onTimeout, an unknown event) blocks as an unreadable manifest", { timeout: 30_000 }, async () => {
+    const b = await boot(spec);
+    const { commands: _commands, ...hooksOnly } = spec;
+    // A version's manifest is read once (`plugins/host/hooks.ts`): one plugin per broken list.
+    for (const [i, bad] of [{ event: "PreMerge", handler: "gate", onTimeout: "sometimes" }, { event: "PreOp", handler: "gate" }].entries()) {
+      const BROKEN = `@test/broken-${i}`;
+      installProbe(hooksOnly, BROKEN);
+      const manifest = join(storeDir(BROKEN), "finisher-plugin.json");
+      const good = readFileSync(manifest, "utf8");
+      const parsed = JSON.parse(good) as { contributes: { hooks: unknown[] } };
+      // Every guard of the list, the valid ones too, would otherwise be dropped silently.
+      writeFileSync(manifest, JSON.stringify({ ...parsed, contributes: { hooks: [...parsed.contributes.hooks, bad] } }));
+      const e = await merge(b);
+      expect(details(e), JSON.stringify(bad)).toMatchObject({ hook: `plugin:${BROKEN}/.manifest`, reason: "unreadable", event: "PreMerge", layer: "plugin", plugin: BROKEN, pluginState: "unreadable" });
+      writeFileSync(manifest, good);
+      ok(await merge(b));
+    }
+  });
+
   test("in_flight_crash_loop_or_revocation_fails_closed: a hook job that fails PLUGIN_CRASH_LOOP or PLUGIN_REVOKED blocks; PLUGIN_DISABLED does not", () => {
     expect(jobFailure({ code: "PLUGIN_CRASH_LOOP" })).toMatchObject({ kind: "unavailable", closed: "crashLoop" });
     expect(jobFailure({ code: "PLUGIN_REVOKED" })).toMatchObject({ kind: "unavailable", closed: "revoked" });
@@ -599,5 +625,102 @@ describe("a plugin that is not active keeps its blocking hooks (fail closed)", (
     ok(await merge(b));
     const { session, a } = await started(b);
     expect(details(await edit(a, b.projectId, session.rootBranch!))).toMatchObject({ hook: name("guard"), reason: "crashLoop" });
+  });
+});
+
+// A plugin's failing guard fails closed (owner, 2026-11-15; reverses 7F Decision 3's `allow` for
+// plugin handlers): an agent could otherwise craft a command that crashes a `PreCommand` guard,
+// or makes it answer garbage, and get the command through as often as it liked. Now it is
+// `HOOK_BLOCKED` naming the plugin, the handler and why, every time; only a handler the manifest
+// marks `onTimeout: allow` (advisory) lets the call through, with the failure's notice.
+describe("a plugin's failing guard blocks (fail closed)", () => {
+  const CRAFTED = "crash-me";
+  /** The agent's commit whose author is the text that crashes the guard. */
+  const crafted = async (c: NdjsonClient, projectId: string, on: string) => {
+    const generation = await generationOf(srvLocal!, projectId, on);
+    return c.call("tx.commit", { projectId, tx: { ...tx(id(), 1, [insert(0)]), author: CRAFTED, branch: on }, generation });
+  };
+  const state = () => withTables((t) => t.installedOne(PLUGIN)?.state);
+
+  test("crafted_crash_of_a_pre_command_guard_is_blocked_and_stays_blocked", { timeout: 60_000 }, async () => {
+    const b = await boot({ hooks: [{ event: "PreCommand", handler: "guard" }], grants: [observe("PreCommand")], handlers: { guard: { crashOn: CRAFTED } } });
+    const { session, a } = await started(b);
+    const root = session.rootBranch!;
+    // An ordinary edit passes the guard.
+    ok(await edit(a, b.projectId, root));
+    const before = await head(b.local, b.projectId, root);
+    // Each crafted call crashes the handler and is blocked: nothing lands.
+    for (let i = 0; i < 3; i++) {
+      const e = await crafted(a, b.projectId, root);
+      expect(code(e)).toBe("HOOK_BLOCKED");
+      expect(details(e)).toMatchObject({ hook: name("guard"), reason: "failed", event: "PreCommand", layer: "plugin", plugin: PLUGIN, handler: "guard", failure: "exit" });
+      expect(e.ok ? "" : e.error.message).toContain(`the plugin ${PLUGIN}'s handler guard crashed`);
+      expect(e.ok ? "" : e.error.fix).toContain(`finisherd plugin disable ${PLUGIN}`);
+      expect(e.ok ? "" : e.error.fix).toContain('"onTimeout": "allow"');
+    }
+    expect(await head(b.local, b.projectId, root)).toBe(before);
+    // Three crashes make a crash loop: the guard still stands (`plugin-closed.ts`), for any call.
+    await until(() => state() === "crashLoop", "the crash loop");
+    expect(details(await crafted(a, b.projectId, root))).toMatchObject({ hook: name("guard"), reason: "crashLoop" });
+    expect(details(await edit(a, b.projectId, root))).toMatchObject({ hook: name("guard"), reason: "crashLoop" });
+    expect(await head(b.local, b.projectId, root)).toBe(before);
+    expect(stats().PreCommand).toMatchObject({ failures: 3, blocks: 5 });
+    expect(auditRows("hook.block")).toHaveLength(5);
+  });
+
+  test("garbage_reply_of_a_pre_command_guard_is_blocked", { timeout: 30_000 }, async () => {
+    const b = await boot({ hooks: [{ event: "PreCommand", handler: "guard" }], grants: [observe("PreCommand")], handlers: { guard: { reply: "not a reply" } } });
+    const { session, a } = await started(b);
+    const root = session.rootBranch!;
+    const before = await head(b.local, b.projectId, root);
+    for (let i = 0; i < 2; i++) {
+      const e = await edit(a, b.projectId, root);
+      expect(details(e)).toMatchObject({ hook: name("guard"), reason: "failed", plugin: PLUGIN, handler: "guard", failure: "invalid" });
+      expect(e.ok ? "" : e.error.message).toContain("gave a bad reply");
+    }
+    expect(await head(b.local, b.projectId, root)).toBe(before);
+  });
+
+  test("cancelled_hook_job_fails_closed: the agent cannot cancel its own guard's job; a person's cancel blocks the call", { timeout: 60_000 }, async () => {
+    const b = await boot({ hooks: [{ event: "PreCommand", handler: "guard", timeoutS: 30 }], grants: [observe("PreCommand")], handlers: { guard: { sleepMs: 8000 } } });
+    const { session, a } = await started(b);
+    const root = session.rootBranch!;
+    const before = await head(b.local, b.projectId, root);
+    // A second connection with the same agent credential.
+    const a2 = await srv().agent(credentialPath(srv().core.store.root, session.id));
+    const running = async () => (await hookJobs(b)).find((j) => j.state === "running" || j.state === "queued");
+
+    // The agent's own cancel is refused: the job is the agent's, but cancelling needs `jobs.submit`.
+    const first = edit(a, b.projectId, root);
+    const job = await until(running, "the guard's job");
+    expect(job.owner).toMatchObject({ kind: "agent" });
+    const refused = await a2.call("jobs.cancel", { job: job.id });
+    expect(refused.ok).toBe(false);
+    expect(code(refused)).toBe("SCOPE_DENIED");
+    // The guard then answers `allow` and the commit lands.
+    ok(await first);
+    expect(await head(b.local, b.projectId, root)).toBe(before + 1);
+
+    // A cancelled guard's job (here a person's cancel) fails closed: nothing is committed.
+    const second = edit(a, b.projectId, root);
+    const next = await until(async () => (await hookJobs(b)).find((j) => j.id !== job.id && (j.state === "running" || j.state === "queued")), "the second guard's job");
+    ok(await b.local.call("jobs.cancel", { job: next.id }));
+    const blocked = await second;
+    expect(code(blocked)).toBe("HOOK_BLOCKED");
+    expect(details(blocked)).toMatchObject({ hook: name("guard"), reason: "failed", plugin: PLUGIN, handler: "guard", failure: "unavailable" });
+    expect(await head(b.local, b.projectId, root)).toBe(before + 1);
+  });
+
+  test("advisory_guard_with_on_timeout_allow_lets_the_crafted_command_through_with_the_notice", { timeout: 30_000 }, async () => {
+    const b = await boot({ hooks: [{ event: "PreCommand", handler: "guard", onTimeout: "allow" }], grants: [observe("PreCommand")], handlers: { guard: { crashOn: CRAFTED } } });
+    const { session, a } = await started(b);
+    const root = session.rootBranch!;
+    const before = await head(b.local, b.projectId, root);
+    ok(await crafted(a, b.projectId, root));
+    expect(await head(b.local, b.projectId, root)).toBe(before + 1);
+    await until(() => hookNotices(session.id).find((h) => h.failed !== undefined), "the failed notice");
+    expect(hookNotices(session.id)).toContainEqual(expect.objectContaining({ event: "PreCommand", id: name("guard"), layer: "plugin", failed: "exit" }));
+    expect(stats().PreCommand).toMatchObject({ failures: 1, blocks: 0 });
+    expect(auditRows("hook.block")).toEqual([]);
   });
 });

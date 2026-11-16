@@ -126,11 +126,14 @@ describe("1. a revocation is never lost", () => {
 });
 
 describe("2. approvals expire", () => {
-  async function interruptedWithApproval(expiresIn: number) {
+  // A `rule` card: a `budget` card its interrupted session waits on has no TTL (owner answer
+  // 2026-11-15, §7.3; `agent-budget-card.test.ts`), which the sweep test checks beside it.
+  async function interruptedWithApproval(expiresIn: number, kind: "rule" | "budget" = "rule") {
     const s = await store.createSession(newSession());
     store.apply(s.id, { kind: "ready" });
     store.apply(s.id, { kind: "interrupted", reason: "BUDGET_EXCEEDED" });
-    const { approval } = store.openApproval({ sessionId: s.id, kind: "budget", subject: {}, argsHash: "budget:money", expiresAt: clock.now() + expiresIn });
+    const subject = kind === "rule" ? { command: "branch.delete" } : {};
+    const { approval } = store.openApproval({ sessionId: s.id, kind, subject, argsHash: `${kind}:x`, expiresAt: clock.now() + expiresIn });
     expect(openList(s.id)).toEqual([approval.id]);
     return { s, approval };
   }
@@ -150,9 +153,12 @@ describe("2. approvals expire", () => {
     await h.runtime.boot();
     const overdue = await interruptedWithApproval(DAY);
     const fresh = await interruptedWithApproval(3 * DAY);
+    const held = await interruptedWithApproval(DAY, "budget");
     clock.advance(2 * DAY);
     await h.runtime.sweep();
     expect(store.approval(overdue.approval.id)!.status).toBe("expired");
+    expect(store.approval(held.approval.id)!.status).toBe("open");
+    expect(openList(held.s.id)).toEqual([held.approval.id]);
     expect(openList(overdue.s.id)).toEqual([]);
     expect(store.approval(fresh.approval.id)!.status).toBe("open");
     expect(openList(fresh.s.id)).toEqual([fresh.approval.id]);

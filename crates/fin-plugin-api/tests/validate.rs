@@ -212,11 +212,11 @@ fn unconsumable_kind_refused() {
         assert_eq!(errs.len(), 1, "{}: {errs:?}", kind.key());
         assert_eq!(errs[0].code, "PLUGIN_CONTRIBUTION_UNSUPPORTED");
         assert_eq!(errs[0].details["kind"], json!(kind.key()));
-        assert_eq!(errs[0].details["hostApi"], json!("1.2.0"));
+        assert_eq!(errs[0].details["hostApi"], json!("1.3.0"));
     }
-    // Host API 1.2 consumes font catalogs, caption styles, commands (8B Decision 14) and hooks
-    // (7F Decision 20).
-    assert_eq!(refused, ContributionKind::ALL.len() - 4);
+    // Host API 1.3 consumes font catalogs, caption styles, commands (8B Decision 14), hooks
+    // (7F Decision 20) and format templates (6E Task 2b).
+    assert_eq!(refused, ContributionKind::ALL.len() - 5);
     // A misspelt kind is refused the same way, never ignored.
     let v = set(
         fixture("content-pack"),
@@ -247,6 +247,7 @@ fn unconsumable_kind_refused() {
 struct Recorder {
     fonts: RefCell<Vec<Vec<u8>>>,
     styles: RefCell<Vec<Vec<u8>>>,
+    templates: RefCell<Vec<Vec<u8>>>,
 }
 
 impl ContentChecks for Recorder {
@@ -257,6 +258,11 @@ impl ContentChecks for Recorder {
 
     fn caption_style(&self, bytes: &[u8]) -> Result<(), String> {
         self.styles.borrow_mut().push(bytes.to_vec());
+        refuse_bad(bytes)
+    }
+
+    fn format_template(&self, bytes: &[u8]) -> Result<(), String> {
+        self.templates.borrow_mut().push(bytes.to_vec());
         refuse_bad(bytes)
     }
 }
@@ -321,7 +327,7 @@ fn compatibility_with_the_running_host() {
     let errs = check(&v).unwrap_err();
     assert_eq!(errs[0].code, "PLUGIN_HOST_API");
     assert_eq!(errs[0].details["range"], json!("^2.0"));
-    assert_eq!(errs[0].details["host"], json!("1.2.0"));
+    assert_eq!(errs[0].details["host"], json!("1.3.0"));
     let mut c: ValidateCtx = ctx(SourceClass::Registry);
     c.platform = Some(Platform::Win32Arm64);
     c.node = Some(Version::new(24, 21, 0));
@@ -441,4 +447,119 @@ fn licences_refused_by_source() {
         json!("http://acme.example.org"),
     );
     assert_eq!(reasons(check(&v)), ["https"]);
+}
+
+/// The content pack fixture contributing `formatTemplates` only, and its files.
+fn template_pack(list: Value) -> Value {
+    set(
+        fixture("content-pack"),
+        "/contributes",
+        json!({ "formatTemplates": list }),
+    )
+}
+
+fn template_files() -> MemFiles {
+    MemFiles::full()
+        .with("templates/reel.json", br#"{"name": "reel", "version": 1}"#)
+        .with(
+            "templates/master.json",
+            br#"{"name": "master", "version": 1}"#,
+        )
+        .with(
+            "templates/reel-again.json",
+            br#"{"name": "reel", "version": 2}"#,
+        )
+}
+
+#[test]
+fn format_template_contribution_uses_injected_check() {
+    let rec = Recorder::default();
+    let c = ctx_with(SourceClass::Registry, &rec);
+    let list = json!(["templates/reel.json", "templates/master.json"]);
+    assert!(check_with(&template_pack(list.clone()), &template_files(), &c).is_ok());
+    assert_eq!(
+        *rec.templates.borrow(),
+        [
+            br#"{"name": "reel", "version": 1}"#.to_vec(),
+            br#"{"name": "master", "version": 1}"#.to_vec()
+        ]
+    );
+    // The injected check's refusal names the entry, the file and why.
+    let files = template_files().with("templates/master.json", b"bad template");
+    let errs = check_with(&template_pack(list), &files, &c).unwrap_err();
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].code, "PLUGIN_MANIFEST_INVALID");
+    assert_eq!(errs[0].reason(), Some("formatTemplate"));
+    assert_eq!(errs[0].path(), Some("/contributes/formatTemplates/1"));
+    assert_eq!(errs[0].details["file"], json!("templates/master.json"));
+    assert!(
+        errs[0].message.starts_with("templates/master.json: ")
+            && errs[0].message.contains("marked bad"),
+        "{}",
+        errs[0].message
+    );
+}
+
+#[test]
+fn format_template_files_are_package_paths_unique_and_small() {
+    let check_list = |list: Value, files: &MemFiles| {
+        reasons(check_with(
+            &template_pack(list),
+            files,
+            &ctx(SourceClass::Registry),
+        ))
+    };
+    let files = template_files();
+    // Unsafe or absent files are refused as any referenced file is.
+    assert_eq!(
+        check_list(json!(["../templates/reel.json", "/abs.json"]), &files),
+        ["path", "path"]
+    );
+    assert_eq!(
+        check_list(json!(["templates/none.json"]), &files),
+        ["fileMissing"]
+    );
+    // A template name is the file's own `name`: two files of one name, or one file listed
+    // twice, are one pack template twice.
+    assert_eq!(
+        check_list(
+            json!(["templates/reel.json", "templates/reel-again.json"]),
+            &files
+        ),
+        ["duplicateTemplate"]
+    );
+    assert_eq!(
+        check_list(
+            json!(["templates/reel.json", "templates/reel.json"]),
+            &files
+        ),
+        ["duplicateTemplate"]
+    );
+    // Without the injected check, a file that is not a JSON object still fails.
+    let files = template_files().with("templates/reel.json", b"[1]");
+    assert_eq!(
+        check_list(json!(["templates/reel.json"]), &files),
+        ["formatTemplate"]
+    );
+    // A template is a few hundred bytes; a file over the cap is refused unread.
+    let max = fin_plugin_api::validate::MAX_FORMAT_TEMPLATE_BYTES;
+    assert_eq!(max, 64 * 1024);
+    let mut big = br#"{"name": "reel", "title": ""#.to_vec();
+    big.resize(max + 1 - 2, b'a');
+    big.extend_from_slice(b"\"}");
+    assert_eq!(big.len(), max + 1);
+    let rec = Recorder::default();
+    let c = ctx_with(SourceClass::Registry, &rec);
+    let files = template_files().with("templates/reel.json", &big);
+    let errs = check_with(&template_pack(json!(["templates/reel.json"])), &files, &c).unwrap_err();
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].reason(), Some("formatTemplateSize"));
+    assert_eq!(errs[0].details["bytes"], json!(max + 1));
+    assert_eq!(errs[0].details["max"], json!(max));
+    assert!(rec.templates.borrow().is_empty());
+    // At the cap is fine.
+    big.truncate(max - 2);
+    big.extend_from_slice(b"\"}");
+    let files = template_files().with("templates/reel.json", &big);
+    assert!(check_with(&template_pack(json!(["templates/reel.json"])), &files, &c).is_ok());
 }

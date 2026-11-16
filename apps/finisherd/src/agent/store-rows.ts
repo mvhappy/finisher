@@ -371,6 +371,13 @@ export function approvalExpired(id: string): FinError {
   return finError("APPROVAL_EXPIRED", "the approval expired before it was answered", { id }, "Ask for it again: repeat the request, or resume the session.");
 }
 
+/**
+ * Open budget card `a` whose session is still there and `interrupted`, waiting on it (`budget-card.ts`
+ * `heldBudgetCard`). Such a card has no TTL; it ends with its answer or with the session.
+ */
+const HELD_BUDGET =
+  "a.kind = 'budget' AND a.status = 'open' AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = a.sessionId AND s.status = 'interrupted')";
+
 /** Every statement `AgentStore` prepares, once, by name. */
 export const STORE_SQL: Readonly<Record<string, string>> = {
   insertSession: `INSERT INTO sessions (${SESSION_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, '[]', ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)`,
@@ -402,7 +409,9 @@ export const STORE_SQL: Readonly<Record<string, string>> = {
   approval: `SELECT ${APPROVAL_COLUMNS} FROM approvals WHERE id = ?`,
   approvalsOf: `SELECT ${APPROVAL_COLUMNS} FROM approvals WHERE sessionId = ? ORDER BY requestedAt, id`,
   expireApproval: "UPDATE approvals SET status = 'expired' WHERE id = ? AND status = 'open'",
-  overdueApprovals: "SELECT id, sessionId FROM approvals WHERE status = 'open' AND expiresAt <= ? ORDER BY expiresAt, id LIMIT ?",
+  // A budget card never expires while its session is held by it (owner answer 2026-11-15, Q2 (a)).
+  overdueApprovals: `SELECT id, sessionId FROM approvals a WHERE status = 'open' AND expiresAt <= ? AND NOT (${HELD_BUDGET}) ORDER BY expiresAt, id LIMIT ?`,
+  heldBudget: `SELECT 1 AS x FROM approvals a WHERE a.id = ? AND ${HELD_BUDGET}`,
   markReady: "UPDATE sessions SET readyAt = ? WHERE id = ? AND readyAt IS NULL",
   readyAt: "SELECT readyAt FROM sessions WHERE id = ?",
   answerApproval: "UPDATE approvals SET status = 'answered', decision = ?, by = ?, answeredAt = ? WHERE id = ? AND status = 'open'",

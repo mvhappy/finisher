@@ -26,7 +26,7 @@ import { makeProjectRegistry } from "../src/projects.ts";
 import { PROXY540_STAGE, proxy540Stage } from "../src/media/stages.ts";
 import type { StageFile } from "../src/library/api.ts";
 import { closeTestEngines, testEngine, until } from "./support/jobs.ts";
-import { makeAv1Fixture } from "./support/media.ts";
+import { inProject, makeAv1Fixture } from "./support/media.ts";
 import { libraryExpect } from "./support/library-expect.ts";
 import { closeCaches, openCache } from "./support/media-caches.ts";
 
@@ -134,17 +134,36 @@ describe("the kind", () => {
       ],
       encoders: [],
     };
-    expect(codecGuidance(linux, "h264")).toEqual([
+    // Lines without a direction (an answer from before it) count for both.
+    expect(codecGuidance(linux, "h264", "decode")).toEqual([
       { code: "laterBatch", batch: "6B-2", fix: "Linux decodes this codec from 6B-2" },
       { code: "codecPlugin", fix: "the codec plugin exports H.264" },
     ]);
     const refused = { code: "CODEC_UNAVAILABLE", message: "no decoder", details: { codec: "h264", direction: "decode" } } as unknown as FinError;
     const e = withGuidance(refused, linux, "h264");
-    expect(e).toMatchObject({ code: "CODEC_UNAVAILABLE", details: { codec: "h264", direction: "decode", guidance: codecGuidance(linux, "h264") }, fix: "Linux decodes this codec from 6B-2" });
+    expect(e).toMatchObject({ code: "CODEC_UNAVAILABLE", details: { codec: "h264", direction: "decode", guidance: codecGuidance(linux, "h264", "decode") }, fix: "Linux decodes this codec from 6B-2" });
     // Another code, an encode refusal or a row without guidance: unchanged.
     const encode = { ...refused, details: { codec: "h264", direction: "encode" } } as unknown as FinError;
     expect(withGuidance(encode, linux, "h264")).toBe(encode);
     expect(withGuidance(refused, V1, "h264")).toBe(refused);
+  });
+
+  test("a refusal takes its own direction's guidance (and lines about both)", () => {
+    // Linux H.264 as the probe reports it: a decode gap (6B-2) and an encode gap (the plugin).
+    const decodeLater = { code: "laterBatch", batch: "6B-2", direction: "decode", fix: "Linux decodes this codec from sub-project 6B-2" };
+    const plugin = { code: "codecPlugin", direction: "encode", fix: "Linux has no OS H.264 encoder: the codec plugin exports H.264" };
+    const both = { code: "mediaFeaturePack", fix: "add the Media Feature Pack" };
+    const linux = {
+      codecs: [{ codec: "h264", profile: "high", bitDepth: 8, decode: "none", encode: "none", backends: [], guidance: [decodeLater, plugin, both] }],
+      encoders: [{ backend: "svt-av1", class: "software", codec: "av1", hw: false, intraOnly: false }],
+    };
+    const strip = ({ direction: _d, ...g }: { direction?: string; code: string; fix: string }) => g;
+    expect(codecGuidance(linux, "h264", "encode")).toEqual([strip(plugin), both]);
+    expect(codecGuidance(linux, "h264", "decode")).toEqual([strip(decodeLater), both]);
+    const enc = encodeRefusal(linux, "h264");
+    expect(enc).toMatchObject({ code: "CODEC_UNAVAILABLE", details: { codec: "h264", direction: "encode", guidance: [strip(plugin), both] }, fix: plugin.fix });
+    const refused = { code: "CODEC_UNAVAILABLE", message: "no decoder", details: { codec: "h264", direction: "decode" } } as unknown as FinError;
+    expect(withGuidance(refused, linux, "h264")).toMatchObject({ details: { guidance: [strip(decodeLater), both] }, fix: decodeLater.fix });
   });
 
   test("an explicit codec the report has no encoder for is refused with its guidance (an excluded encoder)", () => {
@@ -231,30 +250,32 @@ describe("the kind", () => {
 const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops });
 
 /** A project with asset `a1` (fingerprint `fp`) on the clip, and `a2` audio-only. */
-async function project(serverData: string, fp: string): Promise<Engine> {
+// The clip is copied into the project folder: a relative original is granted whatever its
+// made-up (or `test-crash-*`) fingerprint (6E Task 7b re-check).
+async function project(serverData: string, fp: string): Promise<{ engine: Engine; dir: string }> {
   const dir = join(mkdtempSync(join(work, "proj-")), "p");
   const engine = await Engine.create(serverData, dir, "Proxy", "30");
   engines.push(engine);
   await engine.commit(
     tx("t1", 0, [
-      { op: "asset.add", id: "$a1", path: media, duration: "2/5", video: { width: 160, height: 90, rate: "30" }, fingerprint: fp },
-      { op: "asset.add", id: "$a2", path: join(work, "sound.wav"), duration: "1", audio: { sampleRate: 48000, channels: 2 }, fingerprint: "fp-sound" },
+      { op: "asset.add", id: "$a1", path: inProject(dir, media), duration: "2/5", video: { width: 160, height: 90, rate: "30" }, fingerprint: fp },
+      { op: "asset.add", id: "$a2", path: inProject(dir, join(work, "sound.wav")), duration: "1", audio: { sampleRate: 48000, channels: 2 }, fingerprint: "fp-sound" },
     ]),
   );
-  return engine;
+  return { engine, dir };
 }
 
 /** A real engine with the media kinds, the cache and the proxy service over one project. */
 async function setup(fp = "fp-a1", engineOpts: { diagnostics?: () => boolean } = {}) {
   const serverData = realpathSync(mkdtempSync(join(work, "sd-")));
-  const engine = await project(serverData, fp);
+  const { engine, dir } = await project(serverData, fp);
   const cache = await openCache(serverData);
   let caps: ReturnType<typeof mediaCapabilities> | undefined;
   const projects = {
     onBranch: <A>(projectId: string, branch: string, f: (e: Engine, b: string) => Promise<string>) =>
       projectId !== engine.projectId ? Effect.fail(toFinError(new Error("unknown project"))) : Effect.tryPromise({ try: async () => JSON.parse(await f(engine, branch)) as A, catch: toFinError }),
     prepareMediaJob: () => Effect.die("unused"),
-    dirOf: (projectId: string) => (projectId === engine.projectId ? dirname(media) : undefined),
+    dirOf: (projectId: string) => (projectId === engine.projectId ? dir : undefined),
   };
   const t = await testEngine({
     serverData,

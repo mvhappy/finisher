@@ -5,7 +5,7 @@
 // adapter skips (`FIN_REQUIRE_GPU=1` fails instead).
 import { copyFileSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import type { EntryMeta, RenderManifest, StripIndex, ThumbsMode, ThumbsParams } from "@finisher/core-types";
 import { Engine, mediaThumbsPlan, validateJobParams } from "@finisher/fin-node";
@@ -23,7 +23,7 @@ import { makeThumbsService } from "../src/media/thumbs.ts";
 import { mediaWiring } from "../src/media/wiring.ts";
 import { jobDirs } from "../src/jobs/files.ts";
 import { closeTestEngines, testEngine, until } from "./support/jobs.ts";
-import { makeAv1Fixture } from "./support/media.ts";
+import { inProject, makeAv1Fixture } from "./support/media.ts";
 import { closeCaches, openCache } from "./support/media-caches.ts";
 
 const GPU_REQUIRED = process.env.FIN_REQUIRE_GPU === "1";
@@ -131,31 +131,35 @@ describe("the kind", () => {
 
 const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops });
 
-/** A project with asset `a1` (fingerprint `fp`) on the clip at `clip`, and `a2` audio-only. */
-async function project(serverData: string, fp: string, clip = media): Promise<Engine> {
+/**
+ * A project with asset `a1` (fingerprint `fp`) on a copy of the clip at `clip` inside the project
+ * folder, and `a2` audio-only: relative originals, granted whatever their made-up fingerprints.
+ */
+async function project(serverData: string, fp: string, clip = media): Promise<{ engine: Engine; dir: string; original: string }> {
   const dir = join(mkdtempSync(join(work, "proj-")), "p");
   const engine = await Engine.create(serverData, dir, "Thumbs", "30");
   engines.push(engine);
+  const a1 = inProject(dir, clip);
   await engine.commit(
     tx("t1", 0, [
-      { op: "asset.add", id: "$a1", path: clip, duration: "2/5", video: { width: 160, height: 90, rate: "30" }, fingerprint: fp },
-      { op: "asset.add", id: "$a2", path: join(work, "sound.wav"), duration: "1", audio: { sampleRate: 48000, channels: 2 }, fingerprint: "fp-sound" },
+      { op: "asset.add", id: "$a1", path: a1, duration: "2/5", video: { width: 160, height: 90, rate: "30" }, fingerprint: fp },
+      { op: "asset.add", id: "$a2", path: inProject(dir, join(work, "sound.wav")), duration: "1", audio: { sampleRate: 48000, channels: 2 }, fingerprint: "fp-sound" },
     ]),
   );
-  return engine;
+  return { engine, dir, original: join(dir, a1) };
 }
 
 /** A real engine with the media kinds, the cache and the proxy and thumbs services over one project (its clip `clip`). */
 async function setup(fp = "fp-a1", clip = media, engineOpts: { diagnostics?: () => boolean } = {}) {
   const serverData = realpathSync(mkdtempSync(join(work, "sd-")));
-  const engine = await project(serverData, fp, clip);
+  const { engine, dir, original } = await project(serverData, fp, clip);
   const cache = await openCache(serverData);
   let caps: ReturnType<typeof mediaCapabilities> | undefined;
   const projects = {
     onBranch: <A>(projectId: string, branch: string, f: (e: Engine, b: string) => Promise<string>) =>
       projectId !== engine.projectId ? Effect.fail(toFinError(new Error("unknown project"))) : Effect.tryPromise({ try: async () => JSON.parse(await f(engine, branch)) as A, catch: toFinError }),
     prepareMediaJob: () => Effect.die("unused"),
-    dirOf: (projectId: string) => (projectId === engine.projectId ? dirname(media) : undefined),
+    dirOf: (projectId: string) => (projectId === engine.projectId ? dir : undefined),
   };
   const t = await testEngine({
     serverData,
@@ -175,7 +179,7 @@ async function setup(fp = "fp-a1", clip = media, engineOpts: { diagnostics?: () 
   };
   // The live report, asked once: the plans follow it.
   const report: unknown = await Effect.runPromise(caps(OWNER));
-  return { t, cache, engine, registry, services, ...services(), report, serverData, pid: engine.projectId };
+  return { t, cache, engine, registry, services, ...services(), report, serverData, pid: engine.projectId, original };
 }
 
 const run = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(e);
@@ -293,7 +297,7 @@ describe("the job and the RPC", () => {
     const made = await run(s.thumbs.request(OWNER, req));
     expect(made.state).toBe("ready");
     // A restart (services with nothing remembered), the library offline.
-    renameSync(clip, `${clip}.away`);
+    renameSync(s.original, `${s.original}.away`);
     const after = s.services();
     const hit = await run(after.thumbs.request(OWNER, req));
     expect(hit).toEqual({ ...made, cached: true, job: undefined, files: made.files });
@@ -311,7 +315,7 @@ describe("the job and the RPC", () => {
     await s.cache.gc(0);
     expect(await s.cache.lookup(proxy.success.key)).toBeNull();
     const e = await fail(s.services().thumbs.request(OWNER, { ...req, at: ["1/3"] }));
-    expect(JSON.stringify({ message: e.message, details: e.details, fix: e.fix })).not.toContain(clip);
+    expect(JSON.stringify({ message: e.message, details: e.details, fix: e.fix })).not.toContain(s.original);
     expect(e.details).toMatchObject({ asset: "a1" });
   }, 300_000);
 

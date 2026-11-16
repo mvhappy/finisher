@@ -225,21 +225,37 @@ export class Budget {
     for (const kind of BUDGET_KINDS) if ((add[kind] ?? 0) > 0) this.noticed.delete(kind);
   }
 
+  /** The kinds whose 80 % notice was given: kept by a raise that is then rolled back. */
+  noticedKinds(): ReadonlySet<LimitKind> {
+    return new Set(this.noticed);
+  }
+
+  /** Puts back the notices a rolled-back raise cleared (`raiseWithRoom`'s refusal). */
+  restoreNoticed(kinds: ReadonlySet<LimitKind>): void {
+    for (const k of kinds) this.noticed.add(k);
+  }
+
   /**
    * The first budget used up, counting what is held (`reserved`: calls in flight, live
    * children's carve-outs): a session kind, or the server's money for today. Null while every
    * one has room. The `auto` merge trigger's "within budget" (7B Task 12).
    */
   spent(): Reading | null {
+    return this.spentAll()[0] ?? null;
+  }
+
+  /** Every budget used up, in `spent`'s order (the session's kinds, then the server's day). */
+  spentAll(): Reading[] {
     this.tick();
+    const out: Reading[] = [];
     for (const kind of BUDGET_KINDS) {
       const l = this.ledger.read(this.sessionId, kind);
       const limit = l.limit ?? this.limits[LIMIT_OF[kind]];
-      if (l.used + l.reserved >= limit) return { kind, used: l.used + l.reserved, limit };
+      if (l.used + l.reserved >= limit) out.push({ kind, used: l.used + l.reserved, limit });
     }
     const d = this.ledger.daily(utcDay(this.clock.now()));
-    if (d.used + d.reserved >= this.limits.dailyMoneyMicros) return { kind: "dailyMoney", used: d.used + d.reserved, limit: this.limits.dailyMoneyMicros };
-    return null;
+    if (d.used + d.reserved >= this.limits.dailyMoneyMicros) out.push({ kind: "dailyMoney", used: d.used + d.reserved, limit: this.limits.dailyMoneyMicros });
+    return out;
   }
 
   /** Every reading (money as spent, not held), for the budget facts at the head of a run. */

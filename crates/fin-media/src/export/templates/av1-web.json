@@ -1,0 +1,16 @@
+{
+  "name": "av1-web",
+  "version": 1,
+  "title": "Web AV1 (AV1 + Opus at the timeline's size, -14 LUFS)",
+  "container": "mp4",
+  "video": {
+    "codec": "av1",
+    "profile": "main",
+    "size": "timeline",
+    "rc": { "vbrPerPixel": { "bppMilli": 100, "minBps": 2000000, "maxBps": 16000000 } },
+    "gop": { "secondsMilli": 2000, "closed": true },
+    "preset": 8
+  },
+  "audio": { "codec": "opus", "bitrate": 160000, "channels": 2, "rate": 48000 },
+  "loudness": { "integrated": -14.0, "truePeak": -1.0 }
+}

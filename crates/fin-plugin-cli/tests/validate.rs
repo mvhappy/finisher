@@ -225,3 +225,35 @@ fn font_catalogs_must_merge_into_the_built_in_one() {
         assert_eq!(d["file"], format!("fonts/{index}.json"), "{name}");
     }
 }
+
+/// 6E Task 2b: a pack's format templates get the host's own parser (`template::parse`), not the
+/// structural check: a backend name is an unknown field, refused before publishing.
+#[test]
+fn format_templates_get_the_hosts_parser() {
+    let tmp = tempfile::tempdir().unwrap();
+    let first_party: Value = serde_json::from_str(include_str!(
+        "../../fin-media/src/export/templates/av1-web.json"
+    ))
+    .unwrap();
+    let pack = |name: &str, template: &Value| {
+        let dir = scaffold(tmp.path(), name);
+        let mut m = manifest(&dir);
+        m["contributes"]["formatTemplates"] = json!(["templates/web.json"]);
+        write_json(&dir, "finisher-plugin.json", &m);
+        write_json(&dir, "templates/web.json", template);
+        validate(&dir)
+    };
+    let mut fine = first_party.clone();
+    fine["name"] = json!("web");
+    let (code, doc) = pack("fine", &fine);
+    assert_eq!(code, 0, "{doc}");
+    let mut backend = fine.clone();
+    backend["video"]["backend"] = json!("svt-av1");
+    let (code, doc) = pack("backend", &backend);
+    assert_eq!(code, 3, "{doc}");
+    let d = problem(&doc);
+    assert_eq!(d["reason"], "formatTemplate", "{doc}");
+    assert_eq!(d["path"], "/contributes/formatTemplates/0", "{doc}");
+    let message = doc["details"]["problems"][0]["message"].as_str().unwrap();
+    assert!(message.contains("unknown field `backend`"), "{message}");
+}

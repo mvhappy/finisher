@@ -60,6 +60,22 @@ export function defineRegistry({ native, call, toFinError }) {
       return call(this.#native.packStyle(dir, name));
     }
 
+    packTemplates(dir) {
+      return call(this.#native.packTemplates(dir));
+    }
+
+    packTemplate(dir, name) {
+      return call(this.#native.packTemplate(dir, name));
+    }
+
+    static parseContentRef(text) {
+      try {
+        return native.Registry.parseContentRef(text);
+      } catch (e) {
+        throw toFinError(e);
+      }
+    }
+
     bundledList() {
       try {
         return this.#native.bundledList();

@@ -1460,6 +1460,7 @@ version = "0.0.0"
 dependencies = [
  "fin-core",
  "fin-fonts",
+ "fin-media",
  "fin-plugin-api",
  "fin-plugin-test",
  "fin-registry",

@@ -176,6 +176,7 @@ impl Fixture {
             fingerprint: fp.into(),
             original: (!missing.contains(&k)).then(|| original(&self.paths[k])),
             proxies: Vec::new(),
+            refused: None,
         };
         RenderManifest {
             version: MANIFEST_VERSION,
