@@ -995,6 +995,17 @@ Spec: `docs/specs/2026-11-07-sub-project-6-media-engine-design.md` (§24 maps th
 - [ ] 6E: export. Plan landed 2026-11-14 (`docs/superpowers/plans/2026-11-14-sub-project-6e-export.md`, 13 owner questions with (a) defaults); not to be built until the owner confirms.
 - [ ] 6F: preview engine. Plan landed 2026-11-15: `docs/superpowers/plans/2026-11-15-sub-project-6f-preview.md` (27 tasks in batches A–H; branch `sp6f-preview` from integration; reviewed by codex-o with two re-checks, all findings resolved). Batch C follows 6D Task 20, Batch E follows 6D Tasks 22–23. It measures native thorvg (6D pin) against the shipped dotlottie-web for T2 (≥ 60 dB PSNR on every frame, locked in `third_party/lottie-pair.json`); browser Lottie stays off until that passes. 12 owner questions with (a) defaults at the plan's end.
   - **Owner answers (owner, 2026-11-15):** Q1–Q12 all (a), as recommended; recorded in the plan's Owner questions (no Decision or Task changes: the plan already used each default). Ready to build.
+  - **Build (started 2026-11-16, pc-worker-ubuntu):** 6F integration branch `sp6f` (from `home/sp4c-edit-breadth`; the plan's `sp6f-preview`), one task branch `sp6f-t<N>` per task, each in its own worktree and `CARGO_TARGET_DIR=/home/runner/targets/sp6f-t<N>`. Reviewer per task: a fresh codex-o (gpt-6.1-sol, high), else a fresh Claude Opus 5.5 (recorded per task). After each batch: merge integration, full set, fast-forward integration.
+  - Waits on 6D: Batch C (Tasks 8–10) after 6D Task 20 (end of 6D's core-file chain 15 → 16 → 28 → 20; not landed 2026-11-16); Batch E (17–18) after 6D Tasks 22–23; Task 10's caption half after 6D Tasks 19–20; Task 16's compositor provider after Task 9.
+  - Batch A: [ ] 1 tracker, scaffolds, gates [ ] 2 pins, ages, licences, Lottie pair read [ ] 3 wasm builds
+  - Batch B: [ ] 4 session [ ] 5 fonts [ ] 6 demux and GOP planner [ ] 7 worklet mixer [ ] 12 graphic asset URLs and the harness route [ ] 20 harness page and Playwright runner
+  - Batch C (after 6D Task 20): [ ] 8 async driver [ ] 9 canvas output, texture picture [ ] 10 rasters
+  - Batch D: [ ] 11 client session and cap URLs [ ] 13 decoder pool [ ] 14 audio [ ] 15 scheduler [ ] 16 player core
+  - Batch E (after 6D Tasks 22–23): [ ] 17 dotlottie-web [ ] 18 T2 and the pair lock
+  - Batch F: [ ] 19 `media.previewFrames`
+  - Batch G: [ ] 21 browser parity [ ] 22 latency and budgets [ ] 23 e2e `preview` and CI
+  - Batch H (hosts): [ ] 24 macOS [ ] 25 Windows [ ] 26 Linux real desktop [ ] 27 spec as built
+  - Coordination merge points (plan "Coordination"): 6F Tasks 8 → 9 append to 6D's core-file chain after 6D Task 20; `media/wiring.ts` order 5 → 12 → (10, 19); `fin-audio/src/mix/{item,mod}.rs` Task 7 only (re-run 6E Task 9's audio tests if 6E lands first); `fin-media::quality` shared with 6E Task 1; `main.ts` gets no 6F line.
 - [ ] 6G: hardening (zero-copy, NVIDIA on Linux, sandbox, fuzzing, validation matrix)
 
 ## Sub-project 8: plugins and registry (designed 2026-11-07, revision 2)
