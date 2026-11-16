@@ -1,10 +1,11 @@
-// Combined supply-chain age gate: runs the crate check (Cargo.lock) and the npm check
-// (pnpm-lock.yaml) one after the other and fails if either does. Network access required;
+// Combined supply-chain age gate: runs the crate check (Cargo.lock), the npm check
+// (pnpm-lock.yaml) and the PyPI check (the conversion tooling's requirements.lock) one after the other and fails if either does. Network access required;
 // not part of `pnpm gates`. Flags are passed to both (`--days`, `--delay-ms`, `--root`); the
 // registry-specific ones stay on the individual scripts.
 import { fileURLToPath } from "node:url";
 import { main as crateAge } from "./check-crate-age.mjs";
 import { main as npmAge } from "./check-npm-age.mjs";
+import { main as pypiAge } from "./check-pypi-age.mjs";
 
 /** Exit code of running `checks` in order: the worst (highest) one, so an infrastructure error
  * (2) outranks a policy violation (1). Every check runs even if an earlier one failed. */
@@ -28,6 +29,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     [
       ["crate-age", crateAge],
       ["npm-age", npmAge],
+      ["pypi-age", pypiAge],
     ],
     process.argv.slice(2),
     process.env,
