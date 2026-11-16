@@ -597,7 +597,7 @@ fn golden_hash() {
         }
         got.push((kind, h.finalize().to_hex().to_string()));
     }
-    assert_eq!(fin_audio::AUDIO_VERSION, 2);
+    assert_eq!(fin_audio::AUDIO_VERSION, 3);
     for ((kind, h), (_, w)) in got.iter().zip(want) {
         assert_eq!(h, w, "{kind}");
     }

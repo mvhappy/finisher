@@ -67,6 +67,10 @@ impl Compressor {
 }
 
 impl Effect for Compressor {
+    fn flush(&mut self) {
+        self.gain.flush();
+    }
+
     fn update(&mut self, n: i64) {
         let [t, r, k, a, rl, m] = &self.curves;
         let p = [
