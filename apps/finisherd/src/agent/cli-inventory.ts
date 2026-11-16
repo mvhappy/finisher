@@ -6,7 +6,8 @@
 //   ones are `stat`ed; only folders whose secret names cannot be known are listed (HOME's
 //   `.claude.json*`, the Anthropic `credentials/`, the federation cache, the secure-storage folder;
 //   while unconfined `<server-data>/auth/`). A file counts when it is regular and `nlink > 1`: a
-//   file with one link has no alias.
+//   file with one link has no alias. A secret that is a symlink (or a link in a listed folder)
+//   also records its file target (`targets`, review 7D codexo-3 B1), whatever its link count.
 // - **Incomplete**: a listed folder that exists but cannot be read, a walk past `SCAN_BUDGET`, or a
 //   `stat` failing other than "not there" (`EACCES`) leaves the inventory incomplete for that
 //   folder's device (`*` when the device is unknown either). Then any `nlink > 1` regular file on
@@ -38,6 +39,12 @@ export interface FileId {
 export interface Inventory {
   /** The protected identities (`dev:ino`). */
   readonly ids: ReadonlySet<string>;
+  /**
+   * Where a secret reached through a symlink really is (review 7D codexo-3 B1): the regular-file
+   * target of a fixed-name secret or of a link in a listed folder, whatever its link count. It is
+   * refused by path, before any exception (a credential linked into `skills/`).
+   */
+  readonly targets: ReadonlySet<string>;
   /** The devices of folders that could not be read in full (`*`: one whose device is unknown too). */
   readonly unknown: ReadonlySet<string>;
 }
@@ -67,8 +74,19 @@ const stampOf = (env: PathEnv, p: string): string => {
   return id === null ? "-" : id === "error" ? "!" : id.stamp;
 };
 
+/** A symlink's regular-file target (`realpath`), or undefined: not a link, dangling, or not a file. */
+function linkTarget(env: PathEnv, p: string, id: FileId | null | "error"): string | undefined {
+  if (id === null || id === "error" || !id.isFile) return undefined;
+  try {
+    return env.lstat(p).isSymbolicLink() ? env.realpath(p) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function build(rule: CliHomeRule, env: PathEnv): Entry {
   const ids = new Set<string>();
+  const targets = new Set<string>();
   const unknown = new Set<string>();
   const seen = new Map<string, string>();
   const count = (p: string) => {
@@ -80,6 +98,8 @@ function build(rule: CliHomeRule, env: PathEnv): Entry {
     }
     seen.set(p, id === null ? "-" : id.stamp);
     if (id !== null && id.isFile && id.nlink > 1) ids.add(id.key);
+    const t = linkTarget(env, p, id);
+    if (t !== undefined) targets.add(t);
   };
   for (const f of rule.credentials) count(f);
   const budget = { n: SCAN_BUDGET };
@@ -102,16 +122,17 @@ function build(rule: CliHomeRule, env: PathEnv): Entry {
         return;
       }
       if (prefix !== undefined && !e.name.startsWith(prefix)) continue;
-      if (e.isSymbolicLink) continue;
       const child = env.path.join(dir, e.name);
-      if (e.isDir) {
+      // A link is never followed as a folder; a link to a file is a secret by its target (B1).
+      if (e.isSymbolicLink) count(child);
+      else if (e.isDir) {
         if (depth > 1) walk(child, depth - 1, undefined);
       } else count(child);
     }
   };
   const dirs: readonly ScanDir[] = [...rule.credentialDirs, ...(rule.protected?.dirs ?? [])];
   for (const d of dirs) walk(d.dir, d.depth, d.prefix);
-  return { inv: { ids, unknown }, seen };
+  return { inv: { ids, targets, unknown }, seen };
 }
 
 /** The rule's inventory on `env`: cached, rebuilt when anything it was built from changed. */

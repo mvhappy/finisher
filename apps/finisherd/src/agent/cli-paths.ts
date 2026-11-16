@@ -53,7 +53,10 @@
 //    (`ANTHROPIC_CONFIG_DIR`/`$XDG_CONFIG_HOME/anthropic`/`~/.config/anthropic`), the per-OS
 //    state paths, and the homes `CLAUDE_CONFIG_DIR`/`CODEX_HOME` name, with `~/.claude.json`
 //    matched as a name prefix (its `.tmp.<pid>.<hex>` staging file).
-// 3a. **Identities too** (review 7D-5, codex-o S1; codexo-2 G1; opus-r3 S4/S5; `cli-inventory.ts`):
+// 3a. **Identities too** (review 7D-5, codex-o S1; codexo-2 G1; opus-r3 S4/S5; codexo-3 B1/S1;
+//    `cli-inventory.ts`). A secret that is a symlink is refused at its target too, whatever that
+//    file's link count, before the exceptions; and a guarded name whose link leads into an
+//    exception is refused by that name (every spelling in a root must be excepted):
 //    a hardlink alias has a secret file's inode but a path outside every root. The guard knows the
 //    inodes (`nlink > 1`) of the secret files — the fixed-name ones and those in the few folders
 //    whose names it cannot know — and refuses a regular file sharing one, wherever it lies (inside
@@ -468,13 +471,21 @@ export function cliHomeVerdict(rule: CliHomeRule, workspace: string, tool: strin
     // exceptions leave out (`plugins/data/`), walks into it; a path in a root outside its exceptions.
     if (use === "search" && views.some(above)) return "home";
     if (use === "search" && views.some(aboveGuard)) return "protected";
-    if (views.some(inHome) && !(excepted(s.real, use) && ok(s.walked, excepted))) return excepted(s.cli, use) ? "linkOut" : "home";
+    // Every spelling inside a root must be excepted, not only the kernel path (review 7D codexo-3
+    // B1): a guarded name (`.credentials.json`) that is a link into `skills/` is refused by its name.
+    if (views.some(inHome) && !(excepted(s.real, use) && ok(s.walked, excepted) && views.every((v) => !inHome(v) || excepted(v, use)))) {
+      return excepted(s.cli, use) && !excepted(s.real, use) ? "linkOut" : "home";
+    }
     if (views.some(inGuard) && !(guardExcepted(s.real, use) && ok(s.walked, guardExcepted))) return "protected";
     // Then identities: a hardlink alias of a secret is refused even inside a read exception (a skill
     // file), and a search whose folder holds one, at any depth. Confined, only inside the home
     // (`identityWithin`, point 3c): elsewhere the OS and the agent's own shell read alike.
     const scope = rule.identityWithin;
     const inScope = (p: string) => scope === undefined || scope.some((r) => within(p, r, env));
+    // A secret's symlink target, whatever its link count, before any exception (review 7D codexo-3
+    // B1): the file itself, or a search above it.
+    const targets = [...ids().targets].filter(inScope);
+    if (targets.some((t) => views.some((v) => within(v, t, env) || (use === "search" && within(t, v, env))))) return "aliased";
     for (const v of views) {
       if (!inScope(v)) continue;
       const a = aliasOf(ids(), env, v);

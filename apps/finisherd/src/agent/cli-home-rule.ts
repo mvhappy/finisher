@@ -55,17 +55,19 @@ export interface OwnScope {
 }
 
 /**
- * This home's own secret files and folders (`OwnScope`): Claude Code's `.credentials.json` and its
- * state file (`$CLAUDE_CONFIG_DIR/.claude.json` with the variable, else `~/.claude.json`) and the
- * granted Anthropic store's `credentials/`; Codex's `CODEX_SECRETS`.
+ * This home's own secret files and folders (`OwnScope`): Claude Code's `.credentials.json`, the
+ * legacy `.config.json`, its state file (`$CLAUDE_CONFIG_DIR/.claude.json` with the variable, else
+ * `~/.claude.json`) with its staging siblings, and the granted Anthropic store's `credentials/`;
+ * Codex's `CODEX_SECRETS`.
  */
 export function ownSecrets(harness: Harness, home: string, dir: string, dirSet: boolean, anthropic: readonly string[], platform: NodeJS.Platform): { credentials: string[]; credentialDirs: ScanDir[] } {
   const { join } = pathOf(platform);
   if (harness === "codex") return { credentials: CODEX_SECRETS.map((f) => join(dir, f)), credentialDirs: [] };
   if (harness !== "claudeCode") return { credentials: [], credentialDirs: [] };
   return {
-    credentials: [join(dir, ".credentials.json"), dirSet ? join(dir, ".claude.json") : join(home, ".claude.json")], // GUARD-STAT-ONLY (identity, never opened)
-    credentialDirs: anthropic.map((a) => ({ dir: join(a, "credentials"), depth: 2 })),
+    credentials: [join(dir, ".credentials.json"), join(dir, ".config.json"), dirSet ? join(dir, ".claude.json") : join(home, ".claude.json")], // GUARD-STAT-ONLY (identity, never opened)
+    // The state file's staging siblings: in the config dir with the variable, else in HOME (review 7D codexo-3 S1).
+    credentialDirs: [{ dir: dirSet ? dir : home, depth: 1, prefix: ".claude.json" }, ...anthropic.map((a) => ({ dir: join(a, "credentials"), depth: 2 }))],
   };
 }
 
@@ -173,6 +175,8 @@ export function credentialScanDirs(home: string, platform: NodeJS.Platform, pare
     out.set(dir, keep === undefined ? { dir, depth: d } : { dir, depth: d, prefix: keep });
   };
   at(home, 1, ".claude.json");
+  // The custom home's state file and its `.tmp.<pid>.<hex>` staging siblings (review 7D codexo-3 S1).
+  at(configured(parent.CLAUDE_CONFIG_DIR, platform, cwd), 1, ".claude.json");
   for (const a of anthropicStores(home, platform, parent, cwd)) at(join(a, "credentials"), 2);
   at(configured(parent.CLAUDE_CODE_FEDERATION_CACHE_DIR, platform, cwd), 1);
   for (const v of CREDENTIAL_DIR_VARS) at(configured(parent[v], platform, cwd), 1);
@@ -233,7 +237,12 @@ const CODEX_SECRETS = ["auth.json", ".credentials.json", "mcp-auth.json", ".env"
 export function protectedFiles(home: string, platform: NodeJS.Platform, parent: NodeJS.ProcessEnv, cwd: string = process.cwd()): string[] {
   const { join } = pathOf(platform);
   const out = new Set<string>([join(home, ".claude.json")]);
-  for (const d of [join(home, ".claude"), configured(parent.CLAUDE_CONFIG_DIR, platform, cwd)]) if (d !== undefined) out.add(join(d, ".credentials.json")); // GUARD-STAT-ONLY (identity, never opened)
+  for (const d of [join(home, ".claude"), configured(parent.CLAUDE_CONFIG_DIR, platform, cwd)]) {
+    if (d === undefined) continue;
+    out.add(join(d, ".credentials.json")); // GUARD-STAT-ONLY (identity, never opened)
+    // The legacy global state file 2.1.321 may still select (`Q_`: `<config dir>/.config.json`; review 7D codexo-3 S1).
+    out.add(join(d, ".config.json"));
+  }
   // The state file lives in the config dir when the variable is set (2.1.321: `join(CLAUDE_CONFIG_DIR || homedir(), ".claude.json")`).
   const cfg = configured(parent.CLAUDE_CONFIG_DIR, platform, cwd);
   if (cfg !== undefined) out.add(join(cfg, ".claude.json"));
