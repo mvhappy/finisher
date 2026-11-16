@@ -8,7 +8,7 @@ import type { FinError, JobView } from "@finisher/contracts";
 import { Effect } from "effect";
 import { finError, toFinError } from "../errors.ts";
 import { data, type Engine } from "./engine.ts";
-import { DEFAULT_HOOK_TIMEOUT_S, runHook } from "./hooks.ts";
+import { hookTimeoutOf, runHook } from "./hooks.ts";
 import { afterRun, backoffMs, classify, type IsolationState, nextRun, nextStep, startIsolation, withoutDone } from "./isolation.ts";
 import { crashRestartable, type ItemOutcome, type KindSpec } from "./kinds.ts";
 import type { AttemptOutcome } from "./runner.ts";
@@ -85,7 +85,7 @@ function requeue(e: Engine, row: JobRow, kind: KindSpec, o: { error: FinError | 
 async function healthy(e: Engine, row: JobRow, kind: KindSpec): Promise<boolean> {
   const ask = kind.resourceHealthy;
   if (ask === undefined) return true;
-  const out = await runHook(e.env, "resourceHealthy", Effect.suspend(() => ask(viewOf(row) as JobView & { params: never })), kind.hookTimeoutS ?? DEFAULT_HOOK_TIMEOUT_S);
+  const out = await runHook(e.env, "resourceHealthy", Effect.suspend(() => ask(viewOf(row) as JobView & { params: never })), hookTimeoutOf(kind, row.params));
   return out.ok && out.value;
 }
 

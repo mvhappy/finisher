@@ -33,6 +33,14 @@ pub enum Reason {
     Exists,
     /// On Windows: another handle can still write the file (a sharing violation).
     Busy,
+    /// The destination's volume is full (`ENOSPC`, `EDQUOT`; Windows `ERROR_DISK_FULL`).
+    NoSpace,
+    /// The destination's file system has neither a no-replace rename nor hard links, so a commit
+    /// that must not replace a file cannot be made there atomically (and is not made at all).
+    Unsupported,
+    /// The commit's `CommitCancel` was set: the copy stopped, its temporary was removed and
+    /// nothing was renamed.
+    Cancelled,
     /// Any other I/O failure (`details.cause` has the OS error).
     Io,
 }
@@ -55,6 +63,9 @@ impl Reason {
             Reason::Missing => "missing",
             Reason::Exists => "exists",
             Reason::Busy => "busy",
+            Reason::NoSpace => "noSpace",
+            Reason::Cancelled => "cancelled",
+            Reason::Unsupported => "unsupported",
             Reason::Io => "io",
         }
     }
@@ -100,6 +111,7 @@ impl Fail {
         let reason = match e.kind() {
             std::io::ErrorKind::NotFound => Reason::Missing,
             std::io::ErrorKind::AlreadyExists => Reason::Exists,
+            std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded => Reason::NoSpace,
             _ => Reason::Io,
         };
         Fail {
@@ -168,5 +180,25 @@ mod tests {
         assert_eq!(r(facts(Kind::File, 2, 0), 9), Reason::HardLinked);
         assert_eq!(r(facts(Kind::File, 0, 0), 9), Reason::HardLinked);
         assert_eq!(r(facts(Kind::File, 1, 10), 9), Reason::OverCap);
+    }
+
+    #[test]
+    fn a_full_volume_is_no_space() {
+        use std::io::{Error, ErrorKind};
+        assert_eq!(
+            Fail::io(Error::from(ErrorKind::StorageFull)).reason,
+            Reason::NoSpace
+        );
+        assert_eq!(
+            Fail::io(Error::from(ErrorKind::QuotaExceeded)).reason,
+            Reason::NoSpace
+        );
+        #[cfg(unix)]
+        assert_eq!(
+            Fail::io(Error::from_raw_os_error(28)).reason,
+            Reason::NoSpace
+        );
+        assert_eq!(Reason::NoSpace.as_str(), "noSpace");
+        assert_eq!(Reason::Cancelled.as_str(), "cancelled");
     }
 }

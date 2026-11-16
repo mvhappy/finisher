@@ -18792,9 +18792,17 @@
         "from": {
           "$ref": "#/$defs/Rational"
         },
+        "out": {
+          "description": "Where `finisherd` commits the file (`--out`, Decision 17): absolute, or relative to the\nproject folder; absent: `workspace/shared/exports/<timeline>-<template>.mp4` (QA renders:\n`workspace/shared/qa/`). Never read by the worker, which writes `out/` only.",
+          "type": "string"
+        },
         "outName": {
           "description": "The file the worker writes in `out/` (`export.mp4`).",
           "type": "string"
+        },
+        "overwrite": {
+          "description": "Replace an existing file at the destination (Owner question 9); without it the commit\nrefuses one atomically (`EXPORT_DESTINATION {reason: exists}`).",
+          "type": "boolean"
         },
         "pack": {
           "allOf": [
@@ -18816,6 +18824,14 @@
         },
         "purpose": {
           "$ref": "#/$defs/RenderPurpose"
+        },
+        "resolution": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Size"
+            }
+          ],
+          "description": "The timeline's resolution at `rev` (the preflight facts' `resolution`), when the submitter\nnames it: `finisherd` sizes the job's memory by the frame a `size: timeline` template\nrenders; `prepare` refuses one that is not the timeline's (`JOB_PARAMS_INVALID`)."
         },
         "rev": {
           "description": "The rev preflight checked; the kind's `prepare` snapshots the branch at it (Decision 9).",

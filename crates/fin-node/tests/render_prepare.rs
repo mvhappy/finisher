@@ -171,6 +171,9 @@ fn params(r: &Read, from: Rational, to: Rational) -> RenderParams {
         pack: None,
         purpose: RenderPurpose::Export,
         out_name: "export.mp4".into(),
+        out: None,
+        overwrite: false,
+        resolution: None,
         plan_samples: Vec::new(),
         audio_plan: None,
     }
@@ -249,6 +252,46 @@ fn plan_samples_first_last_every_10s() {
     }
     let range = RenderRange::of(secs(0), secs(25), secs(30), secs(25)).unwrap();
     assert_eq!(range.sample_frames(), [0, 300, 600, 749]);
+}
+
+#[test]
+fn prepare_answers_the_commit_size_cap() {
+    // Task 13: the commit's cap is Decision 16's, at the output size, the range's frames and rate.
+    use fin_media::Size;
+    use fin_media::export::{fit, preflight};
+    let tmp = TempDir::new().unwrap();
+    let rd = one_clip(tmp.path(), secs(30), secs(25));
+    let p = params(&rd, secs(0), secs(25));
+    let got = run(&rd, &p, &job_in(&tmp)).unwrap();
+    let res = rd.project.timelines[0].resolution;
+    let out = fit::output_size(&p.template, Size::new(res.width, res.height)).unwrap();
+    let bps =
+        u64::from(fit::bitrate(&p.template, out, secs(30))) + u64::from(p.template.audio.bitrate);
+    assert_eq!(got.size_cap, preflight::size_cap(bps, 750, secs(30)));
+    assert!(got.size_cap > 64 << 20);
+}
+
+#[test]
+fn prepare_checks_the_named_resolution() {
+    // Review 1: the params may carry the timeline's resolution (the kind's memory rule); it must
+    // be the one at the checked rev.
+    let tmp = TempDir::new().unwrap();
+    let rd = one_clip(tmp.path(), secs(30), secs(5));
+    let res = rd.project.timelines[0].resolution;
+    let mut p = params(&rd, secs(0), secs(5));
+    p.resolution = Some(fin_media::Size::new(res.width, res.height));
+    run(&rd, &p, &job_in(&tmp)).unwrap();
+    p.resolution = Some(fin_media::Size::new(res.width + 2, res.height));
+    let tmp2 = TempDir::new().unwrap();
+    let e = run(&rd, &p, &job_in(&tmp2)).unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), e.details["field"].as_str()),
+        ("JOB_PARAMS_INVALID", Some("resolution"))
+    );
+    assert!(
+        fs::read_dir(job_in(&tmp2)).unwrap().next().is_none(),
+        "a refused prepare writes nothing"
+    );
 }
 
 #[test]
