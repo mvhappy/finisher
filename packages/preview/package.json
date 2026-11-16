@@ -14,6 +14,8 @@
     "node": ">=24.22"
   },
   "scripts": {
-    "test": "vitest run --root ../.. packages/preview"
+    "build": "node ../../scripts/build-wasm.mjs && node ../../scripts/build-preview.mjs",
+    "test": "vitest run --root ../.. packages/preview",
+    "harness": "node -e \"console.log('harness: no specs yet (6F Task 20)')\""
   }
 }
