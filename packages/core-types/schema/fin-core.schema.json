@@ -3630,6 +3630,38 @@
       ],
       "type": "string"
     },
+    "CurveTerm": {
+      "description": "A curve added to a segment's own value, read like it over the same progress `x`:\n`lerp(v[0], v[1], ease(lerp(u[0], u[1], x)))` with `ease` from `interp`. A nested item's\nkeyframed gain (dB) or pan over its contents: one `interp`/`u` cannot hold two eased curves,\nso their sum is kept exact as terms.",
+      "properties": {
+        "interp": {
+          "$ref": "#/$defs/Interp"
+        },
+        "u": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "v": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": [
+        "v",
+        "interp",
+        "u"
+      ],
+      "type": "object"
+    },
     "DecidedBy": {
       "description": "Who decided an approval.",
       "enum": [
@@ -6801,8 +6833,15 @@
       ]
     },
     "GainSegment": {
-      "description": "Gain over `[from, to)` in dB: `db` are the end values of the keyframe span the segment\nlies in, `u` the segment's progress range through that span, so the dB at progress `x` of\nthe segment is `lerp(db[0], db[1], ease(lerp(u[0], u[1], x)))` with `ease` from `interp`\n(`hold`: `db[0]` throughout). The `shapes` multiply the amplitude.",
+      "description": "Gain over `[from, to)` in dB: `db` are the end values of the keyframe span the segment\nlies in, `u` the segment's progress range through that span, so the dB at progress `x` of\nthe segment is `lerp(db[0], db[1], ease(lerp(u[0], u[1], x)))` with `ease` from `interp`\n(`hold`: `db[0]` throughout), plus each of the `add` terms at `x`. The `shapes` multiply\nthe amplitude.",
       "properties": {
+        "add": {
+          "description": "The keyframed gains of the nested items the segment sounds through, innermost first\n(audit RENDER-1); absent when none, so other plans hash as before.",
+          "items": {
+            "$ref": "#/$defs/CurveTerm"
+          },
+          "type": "array"
+        },
         "db": {
           "items": {
             "format": "double",
@@ -14400,8 +14439,15 @@
       "type": "string"
     },
     "PanSegment": {
-      "description": "Pan over `[from, to)` (−1 left … 1 right; the mixer clamps), read like [`GainSegment`].",
+      "description": "Pan over `[from, to)` (−1 left … 1 right; the mixer clamps the sum with the `add` terms),\nread like [`GainSegment`].",
       "properties": {
+        "add": {
+          "description": "The keyframed pans of the nested items the segment sounds through, innermost first.",
+          "items": {
+            "$ref": "#/$defs/CurveTerm"
+          },
+          "type": "array"
+        },
         "from": {
           "$ref": "#/$defs/Rational"
         },
