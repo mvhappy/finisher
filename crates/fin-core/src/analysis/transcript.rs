@@ -6,8 +6,8 @@
 //! rule and `at` a JSON pointer to the offending entry.
 
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Value, json};
 
 use crate::error::CoreError;
 
@@ -46,8 +46,15 @@ pub struct TWord {
     /// Confidence in [0, 1].
     pub conf: f64,
     pub timing: WordTiming,
-    /// Reserved for diarization (cut from v1, pl §1.3): always absent in kv 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Reserved for diarization (cut from v1, pl §1.3): always absent in kv 1. A present key
+    /// reads as `Some` whatever it holds (`null` included), so [`Transcript::validate`]
+    /// refuses it and a stored artifact never carries the key.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    #[schemars(with = "Option<String>")]
     pub speaker: Option<String>,
     /// From the closed per-language filler list (`fin-speech`'s assembler).
     pub filler: bool,
@@ -93,6 +100,47 @@ pub struct Transcript {
     pub silences: Vec<Span>,
 }
 
+/// A present `speaker` key, whatever its value: a string as itself, anything else (`null`
+/// included) as its JSON text.
+fn present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(Some(match Value::deserialize(d)? {
+        Value::String(s) => s,
+        other => other.to_string(),
+    }))
+}
+
+/// The bounds [`Transcript::validate`] applies; the crate's tests reduce them.
+struct Limits {
+    words: usize,
+    json_bytes: usize,
+}
+
+const LIMITS: Limits = Limits {
+    words: MAX_WORDS,
+    json_bytes: MAX_JSON_BYTES,
+};
+
+/// Counts the bytes `serde_json` writes, failing as soon as they pass `cap` (so an oversized
+/// transcript is never written out in full).
+struct Counter {
+    bytes: usize,
+    cap: usize,
+}
+
+impl std::io::Write for Counter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.bytes = self.bytes.saturating_add(buf.len());
+        if self.bytes > self.cap {
+            return Err(std::io::Error::other("over the cap"));
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 fn invalid(rule: &str, at: Option<String>, message: impl Into<String>) -> CoreError {
     let mut details = json!({"reason": "schema", "rule": rule});
     if let Some(at) = at {
@@ -127,11 +175,11 @@ fn bcp47(s: &str) -> bool {
 }
 
 fn check_text(s: &str, field: &str, at: &str) -> Result<(), CoreError> {
-    if s.is_empty() {
+    if s.trim().is_empty() {
         return Err(invalid(
             "wordEmpty",
             Some(at.into()),
-            format!("{field} is empty"),
+            format!("{field} is empty or whitespace"),
         ));
     }
     if s.len() > MAX_WORD_BYTES {
@@ -188,14 +236,21 @@ impl Transcript {
         Ok(t)
     }
 
-    /// Decision 2's rules, in this order: the language; the word count; per word its text and
-    /// spoken form (non-empty, ≤ 256 bytes, no control or bidi character), `conf` in [0, 1],
-    /// no `speaker`, `startMs ≤ endMs ≤ duration`; words in order and non-overlapping
-    /// (`endMs ≤` the next `startMs`); per segment its span, a non-empty word range within the
-    /// words after the previous segment's (`[first, end)`, `first ≥` the previous `end`, its
-    /// span after the previous one's) and covering its words' times; per silence its span,
-    /// silences in order and disjoint, and none overlapping an **aligned** word.
+    /// Decision 2's rules, in this order: the language; the word count (≤ 2²⁰); per word its
+    /// text and spoken form (not empty or whitespace alone, ≤ 256 bytes, no control or bidi
+    /// character), `conf` in [0, 1], no `speaker`, `startMs ≤ endMs ≤ duration`; words in
+    /// order and non-overlapping (`endMs ≤` the next `startMs`); segments: each with its span
+    /// and a non-empty word range `[first, end)` whose span covers its words' times, in order
+    /// (`segmentOrder`: a range or span before the previous one's end) and contiguous, together
+    /// covering every word `[0, n)` (`segmentGap`: a gap, an uncovered head or tail, or words
+    /// with no segment); per silence its span, silences in order and disjoint, none
+    /// overlapping an **aligned** word; last, the serialised JSON is at most 64 MiB
+    /// (`jsonSize`, measured with a counting writer, nothing kept).
     pub fn validate(&self, duration_ms: u64) -> Result<(), CoreError> {
+        self.check(duration_ms, &LIMITS)
+    }
+
+    fn check(&self, duration_ms: u64, limits: &Limits) -> Result<(), CoreError> {
         if !bcp47(&self.language) {
             return Err(invalid(
                 "language",
@@ -203,11 +258,11 @@ impl Transcript {
                 format!("{:?} is not a BCP 47 language tag", self.language),
             ));
         }
-        if self.words.len() > MAX_WORDS {
+        if self.words.len() > limits.words {
             return Err(invalid(
                 "wordCount",
                 Some("/words".into()),
-                format!("{} words, over {MAX_WORDS}", self.words.len()),
+                format!("{} words, over {}", self.words.len(), limits.words),
             ));
         }
         let mut prev_end = 0u64;
@@ -245,7 +300,22 @@ impl Transcript {
             prev_end = w.end_ms;
         }
         self.validate_segments(duration_ms)?;
-        self.validate_silences(duration_ms)
+        self.validate_silences(duration_ms)?;
+        let mut counter = Counter {
+            bytes: 0,
+            cap: limits.json_bytes,
+        };
+        if serde_json::to_writer(&mut counter, self).is_err() {
+            return Err(invalid(
+                "jsonSize",
+                None,
+                format!(
+                    "the transcript serialises to over {} bytes",
+                    limits.json_bytes
+                ),
+            ));
+        }
+        Ok(())
     }
 
     fn validate_segments(&self, duration_ms: u64) -> Result<(), CoreError> {
@@ -269,6 +339,13 @@ impl Transcript {
                     "the segment overlaps or precedes the previous one",
                 ));
             }
+            if first != prev_word {
+                return Err(invalid(
+                    "segmentGap",
+                    Some(at),
+                    format!("words [{prev_word}, {first}) are in no segment"),
+                ));
+            }
             let (a, b) = (&self.words[first as usize], &self.words[end as usize - 1]);
             if s.start_ms > a.start_ms || s.end_ms < b.end_ms {
                 return Err(invalid(
@@ -278,6 +355,13 @@ impl Transcript {
                 ));
             }
             (prev_word, prev_end) = (end, s.end_ms);
+        }
+        if prev_word != n {
+            return Err(invalid(
+                "segmentGap",
+                Some("/segments".into()),
+                format!("words [{prev_word}, {n}) are in no segment"),
+            ));
         }
         Ok(())
     }
@@ -321,5 +405,74 @@ fn overlaps(start: u64, end: u64, s: &Span) -> bool {
         s.start_ms < start && start < s.end_ms
     } else {
         start < s.end_ms && s.start_ms < end
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn word(i: u64) -> TWord {
+        TWord {
+            text: "a".into(),
+            spoken: None,
+            start_ms: i,
+            end_ms: i,
+            conf: 1.0,
+            timing: WordTiming::Asr,
+            speaker: None,
+            filler: false,
+        }
+    }
+
+    fn of(n: u64) -> Transcript {
+        Transcript {
+            language: "en".into(),
+            models: TranscriptModels {
+                asr: "a".into(),
+                aligner: "b".into(),
+                corrector: "c".into(),
+            },
+            words: (0..n).map(word).collect(),
+            segments: vec![Segment {
+                start_ms: 0,
+                end_ms: n,
+                words: [0, n as u32],
+            }],
+            silences: Vec::new(),
+        }
+    }
+
+    fn rule(r: Result<(), CoreError>) -> String {
+        r.unwrap_err().details["rule"].as_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn word_count_boundary_on_a_reduced_limit() {
+        let limits = Limits {
+            words: 4,
+            json_bytes: MAX_JSON_BYTES,
+        };
+        of(4).check(10, &limits).expect("exactly the limit passes");
+        assert_eq!(rule(of(5).check(10, &limits)), "wordCount");
+    }
+
+    #[test]
+    fn json_size_boundary_on_a_reduced_limit() {
+        let t = of(3);
+        let len = serde_json::to_vec(&t).unwrap().len();
+        let at = |json_bytes| Limits {
+            words: MAX_WORDS,
+            json_bytes,
+        };
+        t.check(10, &at(len)).expect("exactly the limit passes");
+        assert_eq!(rule(t.check(10, &at(len - 1))), "jsonSize");
+        assert_eq!(rule(t.check(10, &at(0))), "jsonSize");
+    }
+
+    #[test]
+    fn the_real_limits_are_decision_2s() {
+        assert_eq!(LIMITS.words, 1 << 20);
+        assert_eq!(LIMITS.json_bytes, 64 * 1024 * 1024);
     }
 }

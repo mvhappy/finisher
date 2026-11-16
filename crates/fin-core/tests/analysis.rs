@@ -421,9 +421,24 @@ fn transcript_validate_rules() {
     case(&|t| t.segments[1].words = [4, 7], "segmentRange");
     case(&|t| t.segments[1].words = [4, 4], "segmentRange");
     case(&|t| t.segments[1].words = [3, 6], "segmentOrder");
-    case(&|t| t.segments.swap(0, 1), "segmentOrder");
+    case(&|t| t.segments[1].start_ms = 1000, "segmentOrder");
+    // Swapped, the first segment no longer starts at word 0.
+    case(&|t| t.segments.swap(0, 1), "segmentGap");
     case(&|t| t.segments[0].start_ms = 150, "segmentCover");
     case(&|t| t.segments[1].end_ms = 2800, "segmentCover");
+    // Segments are contiguous and together cover every word, [0, n): no gap, no uncovered
+    // head or tail, and words need at least one segment.
+    case(&|t| t.segments[0].words = [1, 4], "segmentGap");
+    case(&|t| t.segments[1].words = [5, 6], "segmentGap");
+    case(&|t| t.segments[1].words = [4, 5], "segmentGap");
+    case(&|t| t.segments.clear(), "segmentGap");
+    case(
+        &|t| {
+            t.words.clear();
+            t.segments.clear();
+        },
+        "valid",
+    );
     // Silences ordered, and disjoint from aligned words (an interpolated word may sit in one).
     case(&|t| t.silences[0].start_ms = 1000, "silenceOverlapsWord");
     case(
@@ -463,6 +478,11 @@ fn transcript_validate_rules() {
     case(&|t| t.words[0].spoken = Some("a".repeat(257)), "wordBytes");
     case(&|t| t.words[0].text = String::new(), "wordEmpty");
     case(&|t| t.words[0].spoken = Some(String::new()), "wordEmpty");
+    // Whitespace alone is empty too.
+    for blank in [" ", "\u{3000}", "\u{a0} "] {
+        case(&|t| t.words[0].text = blank.into(), "wordEmpty");
+        case(&|t| t.words[0].spoken = Some(blank.into()), "wordEmpty");
+    }
     // No control or bidi characters.
     for bad in [
         "a\nb",
@@ -484,18 +504,49 @@ fn transcript_validate_rules() {
     // At most 2²⁰ words (checked before anything per word).
     let mut big = transcript();
     big.words = (0..(1u64 << 20) + 1).map(|i| word("a", i, i)).collect();
-    big.segments.clear();
+    big.segments = vec![Segment {
+        start_ms: 0,
+        end_ms: 1 << 20,
+        words: [0, (1 << 20) + 1],
+    }];
     big.silences.clear();
     assert_eq!(
         big.validate(u64::MAX).unwrap_err().details["rule"],
         "wordCount"
     );
-    big.words.pop();
-    big.validate(u64::MAX).expect("exactly 2^20 words is fine");
+    drop(big);
+    // (Exactly 2²⁰ words always pass 64 MiB of JSON, so the boundary is tested in the crate's
+    // unit tests on reduced limits.)
 
-    // At most 64 MiB of JSON.
+    // At most 64 MiB of JSON: of the file read, and of the transcript itself (`validate`
+    // measures its serialised length), whatever its word count.
     let e = Transcript::from_json(&vec![b' '; (64 << 20) + 1], DURATION).unwrap_err();
     assert_eq!(e.details["rule"], "jsonSize");
+    let mut fat = transcript();
+    let n = 220_000u64;
+    fat.words = (0..n)
+        .map(|i| word(&"x".repeat(255), i * 10, i * 10 + 5))
+        .collect();
+    fat.segments = vec![Segment {
+        start_ms: 0,
+        end_ms: n * 10,
+        words: [0, n as u32],
+    }];
+    fat.silences.clear();
+    assert!(serde_json::to_vec(&fat).unwrap().len() > 64 << 20);
+    assert_eq!(
+        fat.validate(u64::MAX).unwrap_err().details["rule"],
+        "jsonSize"
+    );
+    fat.words.truncate(150_000);
+    fat.segments[0] = Segment {
+        start_ms: 0,
+        end_ms: 1_500_000,
+        words: [0, 150_000],
+    };
+    assert!(serde_json::to_vec(&fat).unwrap().len() < 64 << 20);
+    fat.validate(u64::MAX).expect("under 64 MiB");
+    drop(fat);
     // The error names where the rule broke.
     let mut t = transcript();
     t.words[4].conf = 2.0;
@@ -515,6 +566,15 @@ fn transcript_refuses_speaker_in_v1() {
             .details["rule"],
         "speaker"
     );
+    // A present key is refused whatever it holds, `null` included: a stored kv 1 artifact
+    // never carries `speaker`.
+    let mut v = serde_json::to_value(transcript()).unwrap();
+    for held in [json!(null), json!(1), json!({}), json!("")] {
+        v["words"][2]["speaker"] = held.clone();
+        let e = Transcript::from_json(&serde_json::to_vec(&v).unwrap(), DURATION).unwrap_err();
+        assert_eq!(e.code, "PLUGIN_OUTPUT_INVALID");
+        assert_eq!(e.details["rule"], "speaker", "{held}");
+    }
 }
 
 #[test]
@@ -599,7 +659,11 @@ fn marks_window_and_decimation() {
     // Decimation: k = ⌈n / max⌉, every k-th mark, first and last kept, never more than max.
     let mut long = transcript();
     long.words = (0..10u64).map(|i| word("w", i * 10, i * 10 + 5)).collect();
-    long.segments.clear();
+    long.segments = vec![Segment {
+        start_ms: 0,
+        end_ms: 95,
+        words: [0, 10],
+    }];
     long.silences.clear();
     long.validate(DURATION).unwrap();
     let d = |max| marks(&long, MarkSet::Words, 0, DURATION, max);
@@ -650,6 +714,39 @@ fn marks_reserved_sets_refused() {
 // ---------------------------------------------------------------------------------------------
 // The model and the build
 // ---------------------------------------------------------------------------------------------
+
+#[test]
+fn artifact_ref_schema_names_every_kind() {
+    let schema = fin_core::json_schema_with(|g| fin_core::analysis::register_schemas(g));
+    let pattern = schema["$defs"]["ArtifactRef"]["pattern"].as_str().unwrap();
+    let kinds = pattern
+        .strip_prefix("^ar:(")
+        .and_then(|p| p.split_once("):"))
+        .map(|(k, rest)| {
+            assert_eq!(rest, "[0-9a-f]{16}$");
+            k.split('|').collect::<Vec<_>>()
+        })
+        .unwrap();
+    let all: Vec<&str> = ArtifactKind::ALL.iter().map(|k| k.as_str()).collect();
+    assert_eq!(kinds, all);
+    // And the enum's own schema lists the same names.
+    let names: Vec<&str> = schema["$defs"]["ArtifactKind"]["enum"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert_eq!(names, all);
+}
+
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "check() first")]
+fn recipe_id_of_an_unchecked_recipe_is_a_debug_assertion() {
+    let mut r = recipe();
+    r.spec.params = json!({"threshold": 0.5});
+    let _ = r.artifact_ref(ArtifactKind::Transcript);
+}
 
 #[test]
 fn caption_source_serialisation_unchanged() {
