@@ -7,10 +7,10 @@
 // `exportScopes`. A real project engine over an AV1 fixture; whole jobs through a real
 // `fin-workers media` (lavapipe with `FIN_GPU=software`; skipped without an adapter unless
 // `FIN_REQUIRE_GPU=1`).
-import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type FinError, type JobView, type Principal, requiredScopes } from "@finisher/contracts";
+import { type FinError, type JobView, type Principal, requiredScopes, type Session } from "@finisher/contracts";
 import type { FormatTemplate, PreflightReport, RenderParams, RenderResult } from "@finisher/core-types";
 import { Engine, probe, templateFind } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -28,6 +28,8 @@ import { makeAv1Fixture } from "./support/media.ts";
 
 const GPU_REQUIRED = process.env.FIN_REQUIRE_GPU === "1";
 const LOCAL = { kind: "local", id: "local", human: true, scopes: [] } as unknown as Principal;
+const AGENT = { kind: "agent", id: "s1", human: false, scopes: [], projects: "*", branches: "*" } as unknown as Principal;
+const SESSION = { id: "s1", projectId: "p1", harness: "fake", role: "editor", mode: "draft", rootBranch: "b1" } as unknown as Session;
 
 let work: string;
 let clip: string;
@@ -60,6 +62,8 @@ interface Project {
   readonly dir: string;
   readonly id: string;
   readonly media: string;
+  /** The model's fingerprint of `a1`. */
+  readonly fingerprint: string;
 }
 
 /** A project whose `tl1` (`size`, 30 fps) holds its own copy of the AV1 clip (outside the folder) over `[0, 1/2)`. */
@@ -78,7 +82,7 @@ async function project(serverData: string, o: { size?: [number, number] } = {}):
     { op: "clip.insert", id: "$c1", track: "t1", at: "0", asset: "a1", sourceIn: "0", duration: "1/2" },
   ];
   await engine.commit(tx("t1", 0, ops));
-  return { engine, dir, id: engine.projectId, media };
+  return { engine, dir, id: engine.projectId, media, fingerprint };
 }
 
 interface Fired {
@@ -88,8 +92,10 @@ interface Fired {
 }
 
 /** The RPC's deps over `p`, a job engine, hooks answering `outcome`, and the proxies `proxied` names. */
-function depsOf(serverData: string, p: Project, engine: RenderRpcDeps["engine"], o: { outcome?: HookOutcome; proxied?: string[]; packs?: RenderRpcDeps["packs"] } = {}) {
+function depsOf(serverData: string, p: Project, engine: RenderRpcDeps["engine"], o: { outcome?: HookOutcome; proxied?: boolean; packs?: RenderRpcDeps["packs"]; caps?: RenderRpcDeps["caps"] } = {}) {
   const fired: Fired[] = [];
+  /** The fingerprints the media cache was asked about. */
+  const asked: string[] = [];
   const delivered: Array<{ at: HookAt; outcome: HookOutcome }> = [];
   const deps: RenderRpcDeps = {
     serverData,
@@ -111,11 +117,21 @@ function depsOf(serverData: string, p: Project, engine: RenderRpcDeps["engine"],
           }),
       },
       notices: { deliver: (at, _event, outcome) => void delivered.push({ at, outcome }) },
+      sessions: { get: (id) => (id === SESSION.id ? SESSION : undefined) },
     },
-    ...(o.proxied === undefined ? {} : { proxies: (_projectId: string, _branch: string, assets: ReadonlyArray<string>) => Effect.succeed(assets.filter((a) => o.proxied!.includes(a))) }),
+    ...(o.proxied === undefined
+      ? {}
+      : {
+          proxyOf: (_projectId: string, fingerprint: string) =>
+            Effect.sync(() => {
+              asked.push(fingerprint);
+              return o.proxied === true;
+            }),
+        }),
     ...(o.packs === undefined ? {} : { packs: o.packs }),
+    ...(o.caps === undefined ? {} : { caps: o.caps }),
   };
-  return { deps, fired, delivered };
+  return { deps, fired, delivered, asked };
 }
 
 /** A job engine that records submits and never runs them. */
@@ -133,8 +149,9 @@ function recordingEngine() {
 }
 
 const caller = { owner: OWNER, principal: LOCAL };
+const agent = { owner: { kind: "agent", id: "s1" } as const, principal: AGENT };
 
-async function setup(o: { size?: [number, number]; outcome?: HookOutcome; proxied?: string[]; packs?: RenderRpcDeps["packs"] } = {}) {
+async function setup(o: { size?: [number, number]; outcome?: HookOutcome; proxied?: boolean; packs?: RenderRpcDeps["packs"]; caps?: RenderRpcDeps["caps"] } = {}) {
   const serverData = realpathSync(mkdtempSync(join(work, "sd-")));
   const p = await project(serverData, o);
   const rec = recordingEngine();
@@ -165,6 +182,8 @@ describe("the request", () => {
     expect(p.factsDigest).toMatch(/^[0-9a-f]{64}$/);
     // The timeline's size at the checked rev (the facts'), which `prepare` holds against the timeline.
     expect(p.resolution).toEqual({ width: 160, height: 90 });
+    // And its rate, which the commit hook's bound counts the range's frames at.
+    expect(p.rate).toBe("30");
     expect(p).not.toHaveProperty("pack");
     expect(p).not.toHaveProperty("out");
     // `--out`, `--overwrite` and `--qa` reach the params.
@@ -183,7 +202,7 @@ describe("the request", () => {
 
 describe("refusals (Decision 9)", () => {
   test("render_rpc_refusals_typed: each refusal with its list, the first's code, nothing submitted", async () => {
-    const s = await setup({ proxied: ["a1"] });
+    const s = await setup({ proxied: true });
     // A template this machine cannot produce is refused, never switched (Decision 5).
     const h264 = await failure(render(s.deps, caller, { projectId: s.p.id, template: "master-16x9-1080p" }));
     expect(h264.code).toBe("EXPORT_TEMPLATE_UNSUPPORTED");
@@ -198,6 +217,8 @@ describe("refusals (Decision 9)", () => {
     expect(all.map((r) => r.code)).toEqual(["EXPORT_DESTINATION", "ORIGINALS_MISSING"]);
     expect(all[1]!.details).toMatchObject({ assets: [{ asset: "a1", reason: "missing", proxy: true }] });
     expect(all[1]!.message).toContain("never uses a proxy");
+    // O4: the cache is asked by the fingerprint the model holds at the rev the facts were read at.
+    expect(s.asked).toEqual([s.p.fingerprint]);
     expect(s.submitted).toEqual([]);
     expect(s.fired).toEqual([]);
   });
@@ -222,6 +243,30 @@ describe("templates (owner answers 6 (b) and 12)", () => {
     const t = (await run(render(tall.deps, caller, { projectId: tall.p.id, dryRun: true }))) as { preflight: PreflightReport; picked: { template: string; wanted: string } };
     expect(t.picked).toMatchObject({ template: "av1-web", wanted: "social-9x16-1080p" });
     expect(t.preflight.refusals).toEqual([]);
+  });
+
+  test("render_default_template_by_aspect_when_supported: the aspect's template, said so (a v2 answer with an OS H.264 encoder)", async () => {
+    const backends = (name: string, cls: string, hw: boolean) => [
+      { name, class: cls, direction: "decode", hw },
+      { name, class: cls, direction: "encode", hw },
+    ];
+    const caps = {
+      codecs: [
+        { codec: "av1", profile: "main", bitDepth: 8, decode: "sw", encode: "sw", backends: [{ name: "dav1d", class: "software", direction: "decode", hw: false }, { name: "svt-av1", class: "software", direction: "encode", hw: false }] },
+        { codec: "h264", profile: "high", bitDepth: 8, decode: "hw", encode: "hw", backends: backends("videotoolbox", "os", true) },
+      ],
+      audio: [
+        { codec: "aac", decode: "sw", encode: "hw", backends: [{ name: "audiotoolbox", class: "os", direction: "encode", hw: true }] },
+        { codec: "opus", decode: "sw", encode: "sw", backends: [{ name: "libopus", class: "software", direction: "decode", hw: false }] },
+      ],
+      encoders: [{ backend: "videotoolbox", class: "os", codec: "h264", hw: true, intraOnly: true }],
+      gpu: null,
+      worker: { version: "0", renderVersion: 2, sandbox: "none" },
+    } as unknown as NonNullable<ReturnType<NonNullable<RenderRpcDeps["caps"]>>>;
+    const s = await setup({ caps: () => caps });
+    const out = (await run(render(s.deps, caller, { projectId: s.p.id, dryRun: true }))) as { preflight: PreflightReport; picked: { template: string; wanted: string; reason: string } };
+    expect(out.picked).toMatchObject({ template: "master-16x9-1080p", wanted: "master-16x9-1080p", reason: "aspect" });
+    expect(out.preflight.refusals.map((r) => r.code)).not.toContain("EXPORT_TEMPLATE_UNSUPPORTED");
   });
 
   test("render_rpc_pack_template: the pack's template is copied in with its pack; 8A's codes otherwise", async () => {
@@ -254,12 +299,14 @@ describe("PreRender (Decision 19)", () => {
 
   test("pre_render_context_reaches_session, and the payload of Decision 19", async () => {
     const s = await setup({ outcome: { ran: 1, context: "upload after 6pm", contextHooks: ["note"], contextTexts: ["upload after 6pm"] } });
-    await run(render(s.deps, caller, { projectId: s.p.id, template: "av1-web", wait: false }));
+    await run(render(s.deps, agent, { projectId: s.p.id, template: "av1-web", wait: false }));
     expect(s.delivered).toHaveLength(1);
     expect(s.delivered[0]!.outcome.context).toBe("upload after 6pm");
+    // The agent's own session: where the context is steered.
+    expect(s.delivered[0]!.at.session).toBe(SESSION);
     expect(s.fired).toHaveLength(1);
     expect(s.fired[0]!.event).toBe("PreRender");
-    expect(s.fired[0]!.at).toMatchObject({ projectId: s.p.id, principal: LOCAL, names: [MEDIA_RENDER] });
+    expect(s.fired[0]!.at).toMatchObject({ projectId: s.p.id, principal: AGENT, session: SESSION, names: [MEDIA_RENDER] });
     expect(s.fired[0]!.payload).toEqual({
       projectId: s.p.id,
       timeline: "tl1",
@@ -315,6 +362,75 @@ describe("scopes", () => {
     expect(requiredScopes("media.render", { projectId: "p" })).toEqual([...exportScopes(undefined)]);
     expect(requiredScopes("media.render", { projectId: "p", out: "cuts/a.mp4" })).toEqual([...exportScopes("cuts/a.mp4")]);
     expect(requiredScopes("media.render", { projectId: "p", out: "/abs/a.mp4" })).toContain("project.write");
+  });
+
+  test("render_rpc_overwrite_needs_project_write (review S1): replacing a file writes too", () => {
+    expect(requiredScopes("media.render", { projectId: "p" })).not.toContain("project.write");
+    expect(requiredScopes("media.render", { projectId: "p", overwrite: false })).not.toContain("project.write");
+    expect(requiredScopes("media.render", { projectId: "p", overwrite: true })).toEqual([...exportScopes(undefined, true)]);
+    expect(exportScopes(undefined, true)).toContain("project.write");
+    expect(requiredScopes("media.render", { projectId: "p", out: "x.mp4", overwrite: true })).toEqual([...exportScopes("x.mp4", true)]);
+  });
+});
+
+describe("confinement (review B1)", () => {
+  const destinationRefusal = (e: FinError) => (e.details as { refusals: FinError[] }).refusals.find((r) => r.code === "EXPORT_DESTINATION");
+
+  test("an agent's export stays inside its project: its params say so, a person's do not", async () => {
+    const s = await setup();
+    await run(render(s.deps, agent, { projectId: s.p.id, template: "av1-web", wait: false }));
+    expect(s.submitted[0]!.params.confine).toBe("project");
+    await run(render(s.deps, agent, { projectId: s.p.id, template: "av1-web", wait: false, out: "cuts/inside.mp4" }));
+    expect(s.submitted[1]!.params).toMatchObject({ confine: "project", out: "cuts/inside.mp4" });
+    await run(render(s.deps, caller, { projectId: s.p.id, template: "av1-web", wait: false }));
+    expect(s.submitted[2]!.params).not.toHaveProperty("confine");
+  });
+
+  test.skipIf(process.platform === "win32")("confined_default_destination_through_a_link: refused for an agent, a person's goes there", async () => {
+    const s = await setup();
+    const documents = realpathSync(mkdtempSync(join(work, "Documents-")));
+    mkdirSync(join(s.p.dir, "workspace", "shared"), { recursive: true });
+    symlinkSync(documents, join(s.p.dir, "workspace", "shared", "exports"));
+    const e = await failure(render(s.deps, agent, { projectId: s.p.id, template: "av1-web" }));
+    expect(e.code).toBe("EXPORT_DESTINATION");
+    expect(destinationRefusal(e)?.details).toMatchObject({ reason: "protected" });
+    const dry = (await run(render(s.deps, agent, { projectId: s.p.id, template: "av1-web", dryRun: true }))) as { preflight: PreflightReport };
+    expect(dry.preflight.refusals.map((r) => [r.code, (r.details as { reason?: string }).reason])).toEqual([["EXPORT_DESTINATION", "protected"]]);
+    expect(s.submitted).toEqual([]);
+    expect(s.fired).toEqual([]);
+    // A person keeps Decision 17's freedom: the link is followed.
+    await run(render(s.deps, caller, { projectId: s.p.id, template: "av1-web", wait: false }));
+    expect(s.submitted).toHaveLength(1);
+  });
+
+  test.skipIf(process.platform === "win32")("confined_dangling_links: an out folder, the default folder and the QA folder dangling out are refused for an agent", async () => {
+    const s = await setup();
+    const missing = join(realpathSync(mkdtempSync(join(work, "outside-"))), "missing");
+    symlinkSync(missing, join(s.p.dir, "cuts"));
+    const e = await failure(render(s.deps, agent, { projectId: s.p.id, template: "av1-web", out: "cuts/final.mp4" }));
+    expect(destinationRefusal(e)?.details).toMatchObject({ reason: "protected" });
+    mkdirSync(join(s.p.dir, "workspace", "shared"), { recursive: true });
+    symlinkSync(missing, join(s.p.dir, "workspace", "shared", "exports"));
+    symlinkSync(missing, join(s.p.dir, "workspace", "shared", "qa"));
+    for (const purpose of ["export", "qaRender"] as const) {
+      const d = await failure(render(s.deps, agent, { projectId: s.p.id, template: "av1-web", purpose }));
+      expect(destinationRefusal(d)?.details, purpose).toMatchObject({ reason: "protected" });
+    }
+    expect(s.submitted).toEqual([]);
+    expect(existsSync(missing)).toBe(false);
+  });
+
+  test("confined_out_outside_the_project: a library root or any other folder, refused for an agent; a person's absolute --out works", async () => {
+    const s = await setup();
+    const library = realpathSync(mkdtempSync(join(work, "library-")));
+    for (const out of [join(library, "x.mp4"), "../next-door/x.mp4"]) {
+      const e = await failure(render(s.deps, agent, { projectId: s.p.id, template: "av1-web", out }));
+      expect(destinationRefusal(e)?.details, out).toMatchObject({ reason: "protected" });
+    }
+    expect(s.submitted).toEqual([]);
+    await run(render(s.deps, caller, { projectId: s.p.id, template: "av1-web", wait: false, out: join(library, "x.mp4") }));
+    expect(s.submitted[0]!.params).toMatchObject({ out: join(library, "x.mp4") });
+    expect(s.submitted[0]!.params).not.toHaveProperty("confine");
   });
 });
 

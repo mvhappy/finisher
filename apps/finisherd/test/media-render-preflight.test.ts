@@ -9,7 +9,7 @@ import type { FinError } from "@finisher/contracts";
 import type { FormatTemplate, RangeRefs } from "@finisher/core-types";
 import { blake3Hex, Engine, templateFind } from "@finisher/fin-node";
 import { Effect } from "effect";
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { toFinError } from "../src/errors.ts";
 import { lookDestination as lookFromKind } from "../src/jobs/kinds/media.look.ts";
 import { mediaCapabilities } from "../src/media/caps.ts";
@@ -187,6 +187,41 @@ describe("export destinations (Decision 17)", () => {
   test("export_destination_out_needs_project_write", () => {
     expect(exportScopes(undefined)).toEqual(["project.read", "jobs.submit"]);
     expect(exportScopes("x.mp4")).toEqual(["project.read", "jobs.submit", "project.write"]);
+  });
+});
+
+describe("confinement by file identity (Task 14 review)", () => {
+  // macOS and Windows fold names when comparing paths (`inside`); on a case-sensitive volume
+  // `Project` and `project` are two folders. Confinement asks the file system instead.
+  test.skipIf(process.platform === "win32")("confined_case_sibling_refused_under_case_folding: `Project` beside `project` is outside", async () => {
+    const base = realpathSync(mkdtempSync(join(work, "case-")));
+    const dir = join(base, "project");
+    const sibling = join(base, "Project");
+    mkdirSync(dir);
+    mkdirSync(sibling);
+    if (statSync(dir).ino === statSync(sibling).ino) return; // a case-insensitive volume: one folder
+    const before = process.env.FIN_TEST_FOLD_PATHS;
+    process.env.FIN_TEST_FOLD_PATHS = "1";
+    vi.resetModules();
+    try {
+      const folded = await import("../src/media/destination.ts");
+      // The simulated macOS branch folds names: the sibling reads as the project...
+      expect(folded.inside(join(sibling, "x.mp4"), dir)).toBe(true);
+      // ...but a confined destination there is refused, and one inside still passes.
+      expect((await folded.exportDestination(dir, join(sibling, "x.mp4"), "export", "x", false, [], { confine: true })).problem).toBe("protected");
+      const ok = await folded.exportDestination(dir, join(dir, "cuts", "x.mp4"), "export", "x", false, [], { confine: true });
+      expect(ok.problem).toBeUndefined();
+      // What the confined commit takes: the real root, its identity, and the file below it.
+      const st = statSync(dir, { bigint: true });
+      expect(ok.confined).toEqual({ root: realpathSync(dir), rootId: `${st.dev}:${st.ino}`, path: join(realpathSync(dir), "cuts", "x.mp4") });
+      expect((await folded.exportDestination(dir, join(dir, "cuts", "x.mp4"), "export", "x", false)).confined).toBeUndefined();
+      // A person's export may go there (Decision 17).
+      expect((await folded.exportDestination(dir, join(sibling, "x.mp4"), "export", "x", false)).problem).toBeUndefined();
+    } finally {
+      if (before === undefined) delete process.env.FIN_TEST_FOLD_PATHS;
+      else process.env.FIN_TEST_FOLD_PATHS = before;
+      vi.resetModules();
+    }
   });
 });
 

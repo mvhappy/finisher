@@ -34,11 +34,13 @@ export declare function exportFileMatches(path: string, bytes: number, blake3: s
 
 /**
  * An upper bound of the size cap (Decision 16) of an export of `[from, to)` with `template`, from
- * the params alone: the template's highest video bitrate plus its audio bitrate over the range
- * rounded up to whole seconds plus one (a last frame of a rate of at least 1 fps). The kind's
- * hook timeout reads it before `prepare` knows the timeline's size and rate.
+ * the params alone: the template's highest video bitrate plus its audio bitrate over the range's
+ * frames at `rate` (the timeline's, `params.rate`: `⌈(to − from) × rate⌉` frames), so it holds at
+ * every rate; without a rate, whole seconds plus one at 1 fps (an upper bound at 1 fps or more
+ * only: `prepare` refuses params without a rate below that). The kind's hook timeout reads it
+ * before `prepare` knows the timeline's size.
  */
-export declare function exportCommitBound(template: FormatTemplate, from: Rational | string, to: Rational | string): number;
+export declare function exportCommitBound(template: FormatTemplate, from: Rational | string, to: Rational | string, rate?: Rational | string | null): number;
 
 /** `RenderFacts::digest`: the `factsDigest` of a `media.render`'s params for facts `renderFacts` answered. */
 export declare function renderFactsDigest(facts: RenderFacts): string;

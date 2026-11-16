@@ -28,8 +28,8 @@ use fin_container::Limits;
 use fin_container::demux::Demuxer;
 use fin_core::{CoreError, Rational};
 use fin_media::export::facts::RenderFacts;
-use fin_media::export::preflight::size_cap;
-use fin_media::export::template::{FormatTemplate, RcRule};
+use fin_media::export::preflight::commit_bound;
+use fin_media::export::template::FormatTemplate;
 use fin_media::jobs::ExportReport;
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
@@ -148,21 +148,6 @@ pub fn matches(
     Ok(seen == bytes && h.finalize().to_hex().as_str() == blake3)
 }
 
-/// The size cap bound of `exportCommitBound` (module docs).
-pub fn commit_bound(t: &FormatTemplate, from: Rational, to: Rational) -> u64 {
-    let video = match t.video.rc {
-        RcRule::Vbr { bps } => bps,
-        RcRule::VbrPerPixel { max_bps, .. } => max_bps,
-    };
-    let bps = u64::from(video) + u64::from(t.audio.bitrate);
-    // Whole seconds at 1 fps: at least the range plus the one partial frame any rate ≥ 1 adds.
-    let span = to.checked_sub(from).unwrap_or_else(|_| Rational::zero());
-    let secs = u64::try_from(span.num().max(0))
-        .unwrap_or(0)
-        .div_ceil(u64::try_from(span.den()).unwrap_or(1).max(1));
-    size_cap(bps, secs.saturating_add(1), Rational::from_int(1))
-}
-
 pub struct ExportCheckTask {
     path: PathBuf,
     report_json: String,
@@ -268,17 +253,24 @@ fn rational(field: &str, s: &str) -> Result<Rational> {
     })
 }
 
-/// An upper bound of the size cap of an export of `[from, to)` with `templateJson`, in bytes.
+/// An upper bound of the size cap of an export of `[from, to)` with `templateJson` at the
+/// timeline's `rate` (absent: the 1 fps bound), in bytes (`preflight::commit_bound`).
 #[cfg_attr(test, allow(dead_code))] // called from JS only
 #[napi(catch_unwind)]
-pub fn export_commit_bound(template_json: String, from: String, to: String) -> Result<f64> {
+pub fn export_commit_bound(
+    template_json: String,
+    from: String,
+    to: String,
+    rate: Option<String>,
+) -> Result<f64> {
     let t: FormatTemplate = serde_json::from_str(&template_json).map_err(|e| {
         reject(
             CoreError::new("INVALID_REQUEST", format!("template: {e}"))
                 .with_details(json!({ "field": "template" })),
         )
     })?;
-    let bound = commit_bound(&t, rational("from", &from)?, rational("to", &to)?);
+    let rate = rate.map(|r| rational("rate", &r)).transpose()?;
+    let bound = commit_bound(&t, rational("from", &from)?, rational("to", &to)?, rate);
     Ok(bound as f64)
 }
 

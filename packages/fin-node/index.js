@@ -537,8 +537,9 @@ export function probeAsMatte(probe, path) {
   return sync(() => native.probeAsMatte(probe, path));
 }
 
-export function commitJobOutput(from, to, maxBytes, copy, options, cancel) {
-  return call(native.commitJobOutput(from, to, maxBytes, copy ?? null, options ?? null, cancel ?? null));
+export async function commitJobOutput(from, to, maxBytes, copy, options, cancel) {
+  // Options it refuses (a malformed `confineRootId`) throw before the task starts: a rejection too.
+  return call(sync(() => native.commitJobOutput(from, to, maxBytes, copy ?? null, options ?? null, cancel ?? null)));
 }
 
 /** A commit's cancel flag (6E Task 13); see `index.d.ts`. */

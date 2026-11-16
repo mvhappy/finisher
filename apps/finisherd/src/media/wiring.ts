@@ -16,7 +16,9 @@
 // warms only with `FIN_SHADER_CACHE=on`, so test servers do not each run one).
 // 6D Decision 13: `media.svgCheck`'s verdicts (`svg-check.ts`), bound to the engine by `start`.
 // 6E Task 13: `media.render`'s `PostRender` binder (bound by `startAgentReviews`) and the sweep
-// of export commit temporaries a killed server left, started here, before any job runs.
+// of export commit temporaries a killed server left, started here, before any job runs; once the
+// engine runs, the export record's entries settle as their jobs end (and at start for those that
+// ended meanwhile), so only settled ones are ever pruned (Task 13 delayed review).
 import type { CommittedTx } from "@finisher/core-types";
 import { testHooks } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -40,7 +42,8 @@ import { type WaveService, makeWaveService } from "./wave.ts";
 import { proxy540Stage } from "./stages.ts";
 import { ShaderCache } from "./shader-cache.ts";
 import { makeSvgChecks, type SvgChecks } from "./svg-check.ts";
-import { sweepExportTemporaries } from "./destination.ts";
+import { exportRecordSettler, sweepExportTemporaries } from "./destination.ts";
+import { MEDIA_RENDER } from "../jobs/kinds/media.render.ts";
 import { RenderHooks } from "./render-hooks.ts";
 
 export interface MediaWiring {
@@ -125,6 +128,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
     exportsSwept,
     start(engine, library, projects) {
       svgChecks.bind(engine);
+      if (serverData !== undefined) void exportRecordSettler(serverData, engine, MEDIA_RENDER).catch((e: unknown) => log(`finisherd: the export record could not be settled: ${e instanceof Error ? e.message : String(e)}`));
       let staged = false;
       const capabilities = mediaCapabilities({
         engine,

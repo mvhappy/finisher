@@ -10,17 +10,17 @@ import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { FinError, JobView } from "@finisher/contracts";
 import type { ExportReport, FormatTemplate, RenderParams, RenderResult } from "@finisher/core-types";
-import { CommitCancel, Engine, exportCommitBound, exportFileMatches, probe, renderFactsDigest, templateFind, testHooks, validateJobParams } from "@finisher/fin-node";
+import { CommitCancel, commitJobOutput, Engine, exportCommitBound, exportFileMatches, probe, renderFactsDigest, templateFind, testHooks, validateJobParams } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
-import { toFinError } from "../src/errors.ts";
+import { finError, toFinError } from "../src/errors.ts";
 import { DEFAULT_HOOK_TIMEOUT_S, hookTimeoutOf, runHook } from "../src/jobs/hooks.ts";
 import { type KindSpec, makeKindRegistry } from "../src/jobs/kinds.ts";
 import { registerMediaFamily, registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
-import { COMMIT_BASE_S, COMMIT_FLOOR_BYTES_PER_S, MEDIA_RENDER, mediaRenderKind, RENDER_STALL_S, RENDER_TIMEOUT_S, renderDedupe, renderHookTimeoutS, type RenderKindDeps } from "../src/jobs/kinds/media.render.ts";
+import { COMMIT_BASE_S, COMMIT_FLOOR_BYTES_PER_S, commitError, MEDIA_RENDER, mediaRenderKind, RENDER_STALL_S, RENDER_TIMEOUT_S, renderDedupe, renderHookTimeoutS, type RenderKindDeps } from "../src/jobs/kinds/media.render.ts";
 import type { RunnerEnv } from "../src/jobs/runner.ts";
 import { BATCH_MEMORY, BATCH_MEMORY_LARGE } from "../src/media/memory.ts";
-import { EXPORTS_RECORD, MAX_EXPORT_RECORDS, readExportRecord, recordExport, sweepExportTemporaries } from "../src/media/destination.ts";
+import { EXPORTS_RECORD, exportRecordSettler, MAX_EXPORT_RECORDS, readExportRecord, recordExport, settleExports, sweepExportTemporaries } from "../src/media/destination.ts";
 import { exportPreflightOf } from "../src/media/preflight.ts";
 import { RenderHooks } from "../src/media/render-hooks.ts";
 import type { ProjectRegistryShape } from "../src/projects.ts";
@@ -391,6 +391,21 @@ describe("hookTimeoutS as a function of the params (5C, Coordination)", () => {
     expect(renderHookTimeoutS({ ...p, to: String(10 * 24 * 3600) })).toBe(RENDER_TIMEOUT_S);
   });
 
+  test("render_hook_bound_counts_the_rate_below_one_fps (Task 13 delayed review)", () => {
+    // One frame of 100 s for [0, 1) at 1/100 fps: the file lasts 100 s, not the 2 s a 1 fps
+    // count gives. With the params' rate the bound covers it; at 30 fps the rate changes little.
+    const slow = { template: av1Web(), from: "0", to: "1", rate: "1/100" } as unknown as RenderParams;
+    const perSecond = (16_000_000 + av1Web().audio.bitrate) / 8;
+    expect(exportCommitBound(slow.template, slow.from, slow.to, slow.rate)).toBeGreaterThanOrEqual(Math.ceil(perSecond * 100 * 1.5));
+    expect(exportCommitBound(slow.template, slow.from, slow.to)).toBeLessThan(perSecond * 100 * 1.5);
+    expect(renderHookTimeoutS(slow)).toBeGreaterThan(renderHookTimeoutS({ ...slow, rate: undefined } as unknown as RenderParams));
+    for (const [rate, to] of [["1/7", "3"], ["1001/30000", "7"], ["30000/1001", "7"], ["30", "25"]] as const) {
+      const frames = Math.ceil(Number(to) * (Number(rate.split("/")[0]) / Number(rate.split("/")[1] ?? 1)));
+      const seconds = frames / (Number(rate.split("/")[0]) / Number(rate.split("/")[1] ?? 1));
+      expect(exportCommitBound(av1Web(), "0", to, rate), rate).toBeGreaterThanOrEqual(Math.floor(perSecond * seconds * 1.5));
+    }
+  });
+
   test("audio_phase_survives_short_stall", async () => {
     // The stall timer resets on progress only (fin-jobhost); a render reports progress from every
     // phase, the audio ones too (Task 9's cadence), so a short `stallS` holds while it does.
@@ -685,6 +700,119 @@ describe("the commit (onSucceeded)", () => {
     expect(readFileSync(c.dest).equals(readFileSync(f.file))).toBe(true);
   });
 
+  test.skipIf(process.platform === "win32")("render_commit_confined_refuses_outside_the_project (review B1)", { timeout: 600_000 }, async () => {
+    const f = await realExport();
+    if (f === undefined) return;
+    const outside = realpathSync(mkdtempSync(join(work, "outside-")));
+    const refused = async (params: RenderParams, what: string) => {
+      const c = commitRig(f);
+      const s = stage(f.serverData, f.file);
+      const out = await commit(c.k, ctxOf(s, params, f.report, f.sizeCap));
+      expect(out, what).toMatchObject({ ok: false, error: { code: "EXPORT_DESTINATION", details: { reason: "protected" } } });
+      expect(readdirSync(outside), what).toEqual([]);
+      expect(existsSync(s.out), what).toBe(true);
+      expect(c.observed.calls, what).toEqual([]);
+    };
+    // A folder that was real at the preflight, swapped for a link out before the commit.
+    const c = commitRig(f);
+    const folder = dirname(c.dest);
+    mkdirSync(folder, { recursive: true });
+    rmSync(folder, { recursive: true });
+    symlinkSync(outside, folder);
+    await refused({ ...c.params, confine: "project" }, "swapped out folder");
+    // An absolute `out` outside the project (a library root, say).
+    await refused({ ...f.params, out: join(outside, "x.mp4"), confine: "project" }, "library-root out");
+    // The default destination's folder made a link out (QA renders' folder, so the other tests' exports stay put).
+    const qa = join(f.p.dir, "workspace", "shared", "qa");
+    mkdirSync(dirname(qa), { recursive: true });
+    symlinkSync(outside, qa);
+    try {
+      await refused({ ...f.params, purpose: "qaRender", confine: "project" }, "linked default folder");
+    } finally {
+      rmSync(qa);
+    }
+    // A folder dangling out of the project (its target missing: the writer would make it).
+    const missing = join(outside, "missing");
+    const dangling = commitRig(f);
+    mkdirSync(dirname(dirname(dangling.dest)), { recursive: true });
+    symlinkSync(missing, dirname(dangling.dest));
+    await refused({ ...dangling.params, confine: "project" }, "dangling out folder");
+    const qaDangling = join(f.p.dir, "workspace", "shared", "qa");
+    symlinkSync(missing, qaDangling);
+    try {
+      await refused({ ...f.params, purpose: "qaRender", confine: "project" }, "dangling default folder");
+    } finally {
+      rmSync(qaDangling);
+    }
+    expect(existsSync(missing)).toBe(false);
+    // A person's absolute --out outside the project still commits there (Decision 17).
+    const person = commitRig(f);
+    const s = stage(f.serverData, f.file);
+    const out = await commit(person.k, ctxOf(s, { ...f.params, out: join(outside, "final.mp4") }, f.report, f.sizeCap));
+    expect(out).toMatchObject({ ok: true, value: { report: { file: { external: true, name: "final.mp4" } } } });
+    expect(readFileSync(join(outside, "final.mp4")).equals(readFileSync(f.file))).toBe(true);
+  });
+
+  test.skipIf(process.platform === "win32")("render_commit_confined_swap_after_validation_is_refused (review: handle-relative commit)", { timeout: 600_000 }, async () => {
+    const f = await realExport();
+    if (f === undefined) return;
+    const outside = realpathSync(mkdtempSync(join(work, "swap-out-")));
+    for (const cross of [false, true]) {
+      let n = 0n;
+      let folder = "";
+      // The folder is real when the kind checks it; it becomes a link out just before the move.
+      const c = commitRig(f, {
+        devOf: async (path) => {
+          if (path === folder && !lstatSync(folder).isSymbolicLink()) {
+            rmSync(folder, { recursive: true });
+            symlinkSync(outside, folder);
+          }
+          return cross ? ++n : 1n;
+        },
+      });
+      folder = dirname(c.dest);
+      mkdirSync(folder, { recursive: true });
+      const s = stage(f.serverData, f.file);
+      const out = await commit(c.k, ctxOf(s, { ...c.params, confine: "project" }, f.report, f.sizeCap));
+      expect(out, `cross ${cross}`).toMatchObject({ ok: false, error: { code: "EXPORT_DESTINATION", details: { reason: "protected" } } });
+      expect(readdirSync(outside), `cross ${cross}`).toEqual([]);
+      expect(existsSync(s.out), `cross ${cross}`).toBe(true);
+      expect(c.observed.calls).toEqual([]);
+    }
+    // A confined commit into folders that do not exist yet makes them inside the project.
+    const c = commitRig(f);
+    const s = stage(f.serverData, f.file);
+    const ok = await commit(c.k, ctxOf(s, { ...c.params, confine: "project" }, f.report, f.sizeCap));
+    expect(ok).toMatchObject({ ok: true });
+    expect(readFileSync(c.dest).equals(readFileSync(f.file))).toBe(true);
+  });
+
+  test("a malformed confineRootId is refused, never a skipped identity check", async () => {
+    const sd = realpathSync(mkdtempSync(join(work, "id-")));
+    const out = join(sd, "out.mp4");
+    writeFileSync(out, "x");
+    for (const confineRootId of ["bogus", "1:", ":2", "1:2:3", "-1:2"]) {
+      await expect(commitJobOutput(out, join(sd, "dest", "a.mp4"), 1 << 20, false, { noReplace: true, confineRoot: sd, confineRootId }), confineRootId).rejects.toMatchObject({ code: "INVALID_REQUEST" });
+    }
+    expect(existsSync(out)).toBe(true);
+  });
+
+  test("a confined export with --overwrite on Windows fails fast when a file is there (until Batch G)", { timeout: 600_000 }, async () => {
+    const f = await realExport();
+    if (f === undefined) return;
+    const c = commitRig(f, { platform: "win32" });
+    mkdirSync(dirname(c.dest), { recursive: true });
+    writeFileSync(c.dest, "old");
+    const s = stage(f.serverData, f.file);
+    const out = await commit(c.k, ctxOf(s, { ...c.params, confine: "project", overwrite: true }, f.report, f.sizeCap));
+    expect(out).toMatchObject({ ok: false, error: { code: "EXPORT_DESTINATION", details: { reason: "exists" }, fix: "remove the existing file or export under a new name" } });
+    expect(readFileSync(c.dest, "utf8")).toBe("old");
+    expect(existsSync(s.out)).toBe(true);
+    // fin-shm's own refusal (the race past this check) maps the same way.
+    const mapped = commitError(finError("SHM_REFUSED", "no replace", { reason: "replaceUnsupported" }), s.jobDir, { external: false, path: "cuts/x.mp4" });
+    expect(mapped).toMatchObject({ code: "EXPORT_DESTINATION", details: { reason: "exists", file: { external: false, path: "cuts/x.mp4" } }, fix: "remove the existing file or export under a new name" });
+  });
+
   test("render_commit_timeout_cancels_copy", { timeout: 600_000 }, async () => {
     const f = await realExport();
     if (f === undefined) return;
@@ -704,6 +832,21 @@ describe("the commit (onSucceeded)", () => {
     expect(existsSync(c.dest)).toBe(false);
     expect(leftovers(dirname(c.dest))).toEqual([]);
     expect(c.observed.calls).toEqual([]);
+  });
+
+  test("post_render_once_after_many_newer_exports (Task 13 delayed review)", { timeout: 600_000 }, async () => {
+    const f = await realExport();
+    if (f === undefined) return;
+    const c = commitRig(f);
+    const s = stage(f.serverData, f.file);
+    expect((await commit(c.k, ctxOf(s, c.params, f.report, f.sizeCap))).ok).toBe(true);
+    // Newer exports, settled, past the cap: the first job's marker is kept while it may rerun.
+    for (let i = 0; i < MAX_EXPORT_RECORDS + 1; i++) {
+      await recordExport(f.serverData, { job: `newer-${i}`, path: join(f.p.dir, `n${i}.mp4`), host: hostname(), pid: process.pid });
+      await settleExports(f.serverData, (job) => job === `newer-${i}`);
+    }
+    expect((await commit(c.k, ctxOf(s, c.params, f.report, f.sizeCap, true))).ok).toBe(true);
+    expect(c.observed.calls).toHaveLength(1);
   });
 
   test("post_render_once_across_restart", { timeout: 600_000 }, async () => {
@@ -818,13 +961,55 @@ describe("review fixes", () => {
 });
 
 describe("the export record", () => {
-  test("record_prunes_the_oldest", async () => {
+  test("record_prunes_only_settled_entries, the oldest first", async () => {
     const sd = realpathSync(mkdtempSync(join(work, "rec-")));
     for (let i = 0; i < MAX_EXPORT_RECORDS + 5; i++) await recordExport(sd, { job: `j${i}`, path: join(sd, `${i}.mp4`), host: "h", pid: 1 });
+    // Nothing settled yet (each job may still commit or rerun its hook): nothing dropped.
+    expect(await readExportRecord(sd)).toHaveLength(MAX_EXPORT_RECORDS + 5);
+    // Settled ones go, the oldest first, down to the cap; an unsettled old one stays.
+    await settleExports(sd, (job) => job !== "j0");
+    await recordExport(sd, { job: "new", path: join(sd, "new.mp4"), host: "h", pid: 1 });
     const entries = await readExportRecord(sd);
     expect(entries).toHaveLength(MAX_EXPORT_RECORDS);
-    expect(entries[0]?.job).toBe("j5");
+    expect(entries.map((e) => e.job).slice(0, 2)).toEqual(["j0", "j7"]);
+    expect(entries.at(-1)).toEqual({ job: "new", path: join(sd, "new.mp4"), host: "h", pid: 1 });
+    expect(entries.find((e) => e.job === "j0")).not.toHaveProperty("settled");
     expect(existsSync(join(sd, ...EXPORTS_RECORD))).toBe(true);
+  });
+
+  test("an unfinished copy's record outlives newer jobs: its temporary is swept after a restart", async () => {
+    const sd = realpathSync(mkdtempSync(join(work, "rec-")));
+    const dir = realpathSync(mkdtempSync(join(work, "dest-")));
+    const deadPid = 2 ** 22 + 7;
+    await recordExport(sd, { job: "copying", path: join(dir, "reel.mp4"), host: hostname(), pid: deadPid });
+    writeFileSync(join(dir, `.reel.mp4.fin-shm-${deadPid}-1.tmp`), "half");
+    for (let i = 0; i < MAX_EXPORT_RECORDS + 1; i++) {
+      await recordExport(sd, { job: `n${i}`, path: join(sd, `${i}.mp4`), host: "h", pid: 1 });
+      await settleExports(sd, (job) => job === `n${i}`);
+    }
+    expect((await readExportRecord(sd)).some((e) => e.job === "copying")).toBe(true);
+    expect(await sweepExportTemporaries(sd, () => false)).toEqual([join(dir, `.reel.mp4.fin-shm-${deadPid}-1.tmp`)]);
+  });
+
+  test("export_record_settler: a finished render's entry settles on onDone, and at start for jobs already finished or gone", async () => {
+    const sd = realpathSync(mkdtempSync(join(work, "rec-")));
+    for (const job of ["done", "running", "gone", "fresh"]) await recordExport(sd, { job, path: join(sd, `${job}.mp4`), host: "h", pid: 1 });
+    let listener: ((job: JobView) => void) | undefined;
+    const states: Record<string, JobView["state"]> = { done: "succeeded", running: "running", fresh: "running" };
+    const engine = {
+      onDone: (l: (job: JobView) => void) => {
+        listener = l;
+        return () => undefined;
+      },
+      get: (id: string) => (states[id] === undefined ? Effect.fail(finError("JOB_NOT_FOUND", `no job ${id}`, { job: id })) : Effect.succeed({ id, state: states[id] } as JobView)),
+    };
+    await exportRecordSettler(sd, engine);
+    const settled = async () => (await readExportRecord(sd)).filter((e) => e.settled === true).map((e) => e.job);
+    expect(await settled()).toEqual(["done", "gone"]);
+    listener!({ id: "fresh", kind: MEDIA_RENDER, state: "succeeded" } as JobView);
+    listener!({ id: "running", kind: "media.look", state: "succeeded" } as JobView);
+    for (let t0 = Date.now(); !(await settled()).includes("fresh") && Date.now() - t0 < 5_000; ) await new Promise((r) => setTimeout(r, 20));
+    expect(await settled()).toEqual(["done", "gone", "fresh"]);
   });
 
   test("a truncated output is refused before anything is recorded", { timeout: 600_000 }, async () => {

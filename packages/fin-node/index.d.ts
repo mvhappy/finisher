@@ -413,6 +413,15 @@ export declare function endCredential(credential: string): void;
 export interface CommitJobOptions {
   /** Refuse an existing destination atomically (`SHM_REFUSED {reason: exists}`) instead of replacing it. */
   noReplace?: boolean | null;
+  /**
+   * Confine the commit to this folder (absolute: the project's real root; an agent's export, 6E
+   * Task 14 review): the destination's folder is walked from its handle without following a link
+   * (missing folders made there) and the file moved relative to the folder walked;
+   * `SHM_REFUSED {reason: escapes}` otherwise.
+   */
+  confineRoot?: string | null;
+  /** With `confineRoot`: its identity when checked, `"<dev>:<ino>"` (`stat` with `bigint`); another folder there is `escapes`. */
+  confineRootId?: string | null;
   /** The file lands `0644 & !umask` (Windows: the destination folder's ACL) instead of 0600. */
   publicMode?: boolean | null;
 }

@@ -327,6 +327,13 @@ describe("the chain", () => {
     if (!WIN) {
       symlinkSync(tmp, join(dirA, "workspace", "renderlink"));
       expect(code(await h.call("media.render", render({ out: join(dirA, "workspace", "renderlink", "x.mp4") })))).toBe("PATH_NOT_ALLOWED");
+      // A dangling link counts as its target (review addendum): the writer would follow it.
+      symlinkSync(join(tmp, "outside", "missing"), join(dirA, "workspace", "dangling"));
+      expect(code(await h.call("media.render", render({ out: "workspace/dangling/final.mp4" })))).toBe("PATH_NOT_ALLOWED");
+      expect(code(await h.call("media.render", render({ out: join(dirA, "workspace", "dangling", "final.mp4") })))).toBe("PATH_NOT_ALLOWED");
+      // One that dangles inside the project stays inside.
+      symlinkSync(join(dirA, "workspace", "later"), join(dirA, "workspace", "soon"));
+      expect(code(await h.call("media.render", render({ out: "workspace/soon/final.mp4" })))).toBeUndefined();
     }
     // Naming `out` takes `project.write`; a person may export anywhere.
     const readOnly = harness(agent({ scopes: MINT.filter((s) => s !== "project.write") }));

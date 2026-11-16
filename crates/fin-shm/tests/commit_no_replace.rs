@@ -179,6 +179,8 @@ fn replace_with_overwrite_and_public_mode() {
             replace: true,
             public_mode: true,
             cancel: None,
+            confine: None,
+            confine_id: None,
         };
         with(copy, false, || commit_output_with(&from, &to, CAP, &opts)).unwrap();
         assert_eq!(std::fs::read(&to).unwrap(), b"new movie");
@@ -279,6 +281,8 @@ fn the_link_fallback_links_a_copy_never_the_jobs_file() {
         replace: true,
         public_mode: true,
         cancel: None,
+        confine: None,
+        confine_id: None,
     };
     with(false, true, || commit_output_with(&from2, &to, CAP, &opts)).unwrap();
     hooks::on_copy_chunk(|_| {});
@@ -302,6 +306,8 @@ fn no_links_and_no_noreplace_is_unsupported() {
             replace: true,
             public_mode: true,
             cancel: None,
+            confine: None,
+            confine_id: None,
         };
         let replaced = commit_output_with(&from, &to, CAP, &opts);
         hooks::simulate_no_links_here(false);

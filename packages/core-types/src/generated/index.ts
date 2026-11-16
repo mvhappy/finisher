@@ -1878,6 +1878,16 @@ export type EventPayload =
       payload: RenderSample;
     };
 /**
+ * Where an export may be committed (6E Task 14 review B1): set for an agent's or an MCP
+ * principal's export, whose destination's real folder must lie inside the project's real
+ * folder (no library root, no link out), at preflight and again at the commit; absent: a
+ * person's, anywhere but the protected folders (Decision 17).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ExportConfine".
+ */
+export type ExportConfine = "project";
+/**
  * Why a render runs (Decision 1): the policy purpose, the default destination
  * (`workspace/shared/exports/` or `workspace/shared/qa/`) and the journal.
  *
@@ -10924,6 +10934,11 @@ export interface RenderParams {
    */
   branch: string;
   /**
+   * The destination's confinement (`project` for an agent's or an MCP principal's export);
+   * read by `finisherd` only, at preflight and at the commit.
+   */
+  confine?: ExportConfine;
+  /**
    * BLAKE3 (lowercase hex) of the preflight facts' canonical JSON; `prepare` recomputes the
    * facts at `rev` and refuses when they moved.
    */
@@ -10956,6 +10971,13 @@ export interface RenderParams {
   planSamples?: PlanSample[];
   projectId: string;
   purpose: RenderPurpose;
+  /**
+   * The timeline's rate at `rev` (the preflight facts' `range.rate`), when the submitter names
+   * it: the commit hook's bound counts the range's frames at it (`preflight::commit_bound`),
+   * so it holds below 1 fps; `prepare` refuses one that is not the timeline's, and params
+   * without one when the timeline runs below 1 fps (`JOB_PARAMS_INVALID {field: rate}`).
+   */
+  rate?: Rational;
   /**
    * The timeline's resolution at `rev` (the preflight facts' `resolution`), when the submitter
    * names it: `finisherd` sizes the job's memory by the frame a `size: timeline` template
