@@ -101,6 +101,111 @@ describe("CTRL-J6: persisted pause {all} and holds", () => {
   });
 });
 
+/** A job held by an abandoned process of its first attempt, across a restart on `clock`: the second engine and its host. */
+async function heldAcrossRestart(clock: Awaited<ReturnType<typeof testClock>>) {
+  const data = serverData();
+  const first = await testEngine({ serverData: data, clock: clock.clock, jobHost: abandonedThenOk("test.echo").factory });
+  const v = await first.submit("test.echo", { value: 1 });
+  await until(() => first.jobs.get(v.id)?.state === "queued");
+  await first.close();
+  const fake = scripted("test.echo", succeeds);
+  const second = await testEngine({ serverData: data, clock: clock.clock, jobHost: fake.factory });
+  return { v, fake, second };
+}
+const stuck = { state: "failed", error: { code: "RESOURCE_STUCK", details: { reason: "abandoned" } } };
+
+describe("Batch S review: a hold lasts through pause, resume, expiry and close", () => {
+  test("a_restored_hold_survives_pause_and_resume", async () => {
+    const clock = await testClock();
+    const { v, fake, second } = await heldAcrossRestart(clock);
+    await run(second.engine.pause({ job: v.id }));
+    await run(second.engine.resume({ job: v.id }));
+    await settle();
+    expect(fake.spawns).toHaveLength(0);
+    expect(second.jobs.get(v.id)?.state).toBe("queued");
+    expect([...new EngineStateStore(second.control).holds().keys()]).toEqual([v.id]);
+    await clock.adjust(ABANDONED_HOLD_MS);
+    await until(() => second.jobs.get(v.id)?.state === "failed", 5000);
+    expect(second.jobs.get(v.id)).toMatchObject(stuck);
+    expect(fake.spawns).toHaveLength(0);
+    await second.close();
+    await clock.close();
+  });
+
+  test("a_live_hold_keeps_its_deadline_through_pause_and_resume", async () => {
+    const clock = await testClock();
+    const t = await testEngine({ clock: clock.clock, jobHost: abandonedThenOk("test.echo").factory });
+    const v = await t.submit("test.echo", { value: 1 });
+    await until(() => t.jobs.get(v.id)?.state === "queued");
+    await clock.adjust(ABANDONED_HOLD_MS / 2);
+    await run(t.engine.pause({ job: v.id }));
+    await run(t.engine.resume({ job: v.id }));
+    await clock.adjust(ABANDONED_HOLD_MS / 2);
+    await until(() => t.jobs.get(v.id)?.state === "failed", 5000);
+    expect(t.jobs.get(v.id)).toMatchObject(stuck);
+    await t.close();
+    await clock.close();
+  });
+
+  test("a_hold_that_expires_while_paused_fails_the_job_at_its_resume", async () => {
+    const clock = await testClock();
+    const { v, fake, second } = await heldAcrossRestart(clock);
+    await run(second.engine.pause({ job: v.id }));
+    await clock.adjust(ABANDONED_HOLD_MS);
+    await settle();
+    expect(second.jobs.get(v.id)?.state).toBe("paused");
+    expect([...new EngineStateStore(second.control).holds().keys()]).toEqual([v.id]);
+    await run(second.engine.resume({ job: v.id }));
+    await clock.adjust(1);
+    await until(() => second.jobs.get(v.id)?.state === "failed", 5000);
+    expect(second.jobs.get(v.id)).toMatchObject(stuck);
+    expect(fake.spawns).toHaveLength(0);
+    await second.close();
+    await clock.close();
+  });
+
+  test("a_crash_as_a_hold_expires_keeps_the_hold", async () => {
+    const data = serverData();
+    const clock = await testClock();
+    const first = await testEngine({ serverData: data, clock: clock.clock, jobHost: abandonedThenOk("test.echo").factory });
+    const v = await first.submit("test.echo", { value: 1 });
+    await until(() => first.jobs.get(v.id)?.state === "queued");
+    // The process dies at the job's terminal write (the fault between the hold's end and the job's).
+    const real = JobStore.prototype.transition;
+    const spy = vi.spyOn(JobStore.prototype, "transition").mockImplementation(function (this: JobStore, id, to, patch) {
+      if (id === v.id && to === "failed") throw new Error("injected crash");
+      return real.call(this, id, to, patch);
+    });
+    await clock.adjust(ABANDONED_HOLD_MS);
+    await settle();
+    await first.crash();
+    spy.mockRestore();
+    const fake = scripted("test.echo", succeeds);
+    const second = await testEngine({ serverData: data, clock: clock.clock, jobHost: fake.factory });
+    await clock.adjust(1);
+    await until(() => second.jobs.get(v.id)?.state === "failed", 5000);
+    expect(second.jobs.get(v.id)).toMatchObject(stuck);
+    expect(fake.spawns).toHaveLength(0);
+    expect(new EngineStateStore(second.control).holds().size).toBe(0);
+    await second.close();
+    await clock.close();
+  });
+
+  test("close_cancels_the_hold_timers_and_keeps_their_rows", async () => {
+    const clock = await testClock();
+    const t = await testEngine({ clock: clock.clock, jobHost: abandonedThenOk("test.echo").factory });
+    const v = await t.submit("test.echo", { value: 1 });
+    await until(() => t.jobs.get(v.id)?.state === "queued");
+    await run(t.engine.close());
+    await clock.adjust(ABANDONED_HOLD_MS);
+    await settle();
+    expect(t.jobs.get(v.id)?.state).toBe("queued");
+    expect([...new EngineStateStore(t.control).holds().keys()]).toEqual([v.id]);
+    await t.close();
+    await clock.close();
+  });
+});
+
 describe("CTRL-J6: queued rows of an unknown kind", () => {
   test("fail_after_the_grace_unless_their_kind_registers", async () => {
     const data = serverData();

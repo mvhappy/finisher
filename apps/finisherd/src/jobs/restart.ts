@@ -140,6 +140,7 @@ function stopTimers(e: Engine): void {
   e.closing = true;
   e.stopRetention?.();
   e.stopKindGrace?.();
+  e.held.stop();
   e.cancelWake();
 }
 
