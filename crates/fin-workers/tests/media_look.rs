@@ -80,7 +80,8 @@ fn hello_lists_the_media_kinds() {
             "media.waveform",
             "media.listen",
             "media.shaderCache",
-            "media.svgCheck"
+            "media.svgCheck",
+            "media.render"
         ]
     );
     assert!(WORKER_FAMILIES.get("media").is_some());

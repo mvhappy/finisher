@@ -21,9 +21,6 @@
 //!
 //! Memory: at most `QUEUE` frames wait in the channel, one is being rendered and one handed to
 //! the session (which queues two more of its own, `fin_codecs::hung`), whatever the length.
-// `media.render`'s kind (Task 12) is the caller; until then the tests and the `test-hooks`
-// probe (`render_probe.rs`, `encode: true`) are.
-#![cfg_attr(not(test), allow(dead_code))]
 
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -113,7 +110,8 @@ pub struct VideoOut {
     /// Frame 0 and frame `N − 1` as sent to the encoder (of the pass that made the file).
     pub first: Nv12Frame,
     pub last: Nv12Frame,
-    /// The most frames rendered and not yet handed to the encoder at once.
+    /// The most frames rendered and not yet handed to the encoder at once; the tests read it.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub max_in_flight: usize,
 }
 

@@ -27,10 +27,6 @@
 //!
 //! [`render`]: RenderFrames::render
 
-// The kind (Task 12) and the pipeline (Task 11) take these; until then only the `test-hooks`
-// probe (`render_probe.rs`) does.
-#![cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
-
 use std::collections::BTreeMap;
 
 use fin_compositor::{Nv12Frame, Skipped, letterbox};

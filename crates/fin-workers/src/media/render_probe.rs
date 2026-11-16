@@ -1,14 +1,13 @@
 //! `media.testRenderVideo` (`test-hooks` builds only; 6E plan Task 10): runs
 //! [`RenderFrames`](super::render_video::RenderFrames) over a `media.render` job's range in a
-//! real worker process, so `tests/media_render_video.rs` checks the export's frames before the
-//! encoder (Task 11) and the kind (Task 12) exist. Only when every frame rendered does it write
-//! each NV12 frame to `out/frame-<n>.nv12` (Y then UV); on any failure `out/` stays empty.
-//! `checkManifest: false` skips the manifest's proxy check, so the provider's own guard
-//! (`SourceMode::Render`) is tested under a manifest that lists a proxy; `restartAfter: k`
-//! renders frames `0..=k`, restarts (as an encoder `Restart` does, Task 11) and renders the
-//! whole range again. `encode: true` (Task 11) hands the frames to the export's encode
-//! pipeline instead (`render_pipeline::run`, video only, the worker's own encoders) and writes
-//! `out/<outName>`; no frame files.
+//! real worker process and, only when every frame rendered, writes each NV12 frame to
+//! `out/frame-<n>.nv12` (Y then UV); on any failure `out/` stays empty. The kind itself
+//! (`media.render`, `render.rs`) encodes the same frames and answers no frame bytes, so
+//! `tests/media_render_video.rs` keeps this probe for what only the frames show: their exact
+//! NV12 bytes and digest, `checkManifest: false` (the manifest's proxy check skipped, so the
+//! provider's own guard, `SourceMode::Render`, is tested under a manifest that lists a proxy)
+//! and `restartAfter: k` (frames `0..=k` rendered, a restart as an encoder `Restart` does, then
+//! the whole range again).
 
 use std::io::Write;
 
@@ -18,10 +17,7 @@ use fin_media::jobs::{JobSnapshot, MANIFEST_VERSION, RenderManifest, RenderParam
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::encode_pipeline::{Track, timing};
 use super::inputs::{self, MANIFEST_CAP, SNAPSHOT_CAP};
-use super::render_encode::{self, ExportMux, export_config};
-use super::render_pipeline::{self, JobCtl, Rendered};
 use super::render_video::RenderFrames;
 use super::{Warm, job_error};
 
@@ -36,8 +32,6 @@ struct ProbeParams {
     check_manifest: bool,
     #[serde(default)]
     restart_after: Option<u64>,
-    #[serde(default)]
-    encode: bool,
 }
 
 fn yes() -> bool {
@@ -68,44 +62,6 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
             frames.render(n, warm)?;
         }
         frames.restart();
-    }
-    if p.encode {
-        let r = &p.render;
-        let cfg = export_config(
-            &r.template,
-            frames.viewport.frame,
-            frames.range.rate,
-            r.purpose,
-        )
-        .map_err(job_error)?;
-        // From what the capability report kept (`extra.avoid`), as the decoders.
-        let session = render_encode::open(&cfg, &warm.backends).map_err(job_error)?;
-        let (timescale, tick) = timing(frames.range.rate).map_err(job_error)?;
-        let mux = ExportMux {
-            path: dir.output().join(&r.out_name),
-            track: Track {
-                timescale,
-                tick,
-                colour: cfg.colour,
-            },
-            reserve: ExportMux::reserve_for(frames.frames, None),
-            audio: None,
-        };
-        let mut src = Rendered {
-            frames: &mut frames,
-            warm,
-        };
-        let v = render_pipeline::run(&mut src, session, &cfg, &mux, &mut JobCtl(ctx))?;
-        return Ok(json!({
-            "frames": v.encoded.frames,
-            "encoder": v.encoded.entry.name,
-            "hw": v.encoded.hw,
-            "passes": v.encoded.passes,
-            "fellBack": v.encoded.fell_back,
-            "maxInFlight": v.max_in_flight,
-            "digest": frames.digest(),
-            "warnings": frames.warnings(),
-        }));
     }
     let mut out = Vec::new();
     for n in 0..frames.frames {
