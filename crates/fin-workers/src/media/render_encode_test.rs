@@ -369,7 +369,10 @@ fn export_av1_opus_mp4_structure() {
     structure("av1-web");
 }
 
-/// The Linux AAC path (`test-av1-aac`, Decision 4) muxes the same way.
+/// The Linux AAC path (`test-av1-aac`, Decision 4) muxes the same way. Linux only: vo-aacenc
+/// is in no other build (macOS and Windows encode AAC through the OS, 6C Tasks 15–17), as
+/// `fin-codecs/tests/audio_aac_linux.rs` is.
+#[cfg(target_os = "linux")]
 #[test]
 fn export_av1_aac_mp4_structure() {
     structure("test-av1-aac");
