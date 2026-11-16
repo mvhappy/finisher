@@ -350,9 +350,11 @@ export function sandboxNeed(stderrTail: string): string {
  * The verdict for a process's exit. `ended`: the job already has its answer (`result` or
  * `error`), so a clean exit is `done`; otherwise the exit is the job's failure (Decision 31's
  * causes, classified by Task 10). A crash's `error.details` carry the exit code or signal and
- * `stderrTail` (stored in control.db only, never the journal).
+ * `stderrTail` (stored in control.db only, never the journal). `kernelMemory` (the host's
+ * `caps().cgroupMemory`, when the caller knows it): `false` marks an OOM as the sampler's
+ * (`details.sampled`), whose timing decided it (6D Task 14).
  */
-export function exitVerdict(info: JobHostExitInfo, ended: boolean): ExitVerdict {
+export function exitVerdict(info: JobHostExitInfo, ended: boolean, kernelMemory?: boolean): ExitVerdict {
   const facts: Record<string, unknown> = {};
   if (info.code !== undefined) facts.exitCode = info.code;
   if (info.signal !== undefined) facts.signal = info.signal;
@@ -384,6 +386,7 @@ export function exitVerdict(info: JobHostExitInfo, ended: boolean): ExitVerdict 
         error: finError("WORKER_OOM", "the job's processes passed their memory limit", {
           ...facts,
           ...(info.memoryPeak === undefined ? {} : { used: info.memoryPeak }),
+          ...(kernelMemory === false ? { sampled: true } : {}),
         }),
       };
     case "noHello":

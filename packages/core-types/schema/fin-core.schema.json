@@ -19714,6 +19714,12 @@
           "minimum": 0,
           "type": "integer"
         },
+        "peakRssBytes": {
+          "description": "The worker's own resident high-water mark when it answered (`getrusage`'s `ru_maxrss`:\nevery peak, also one the job host's 1 s sampler misses); none on Windows. Where memory is\nonly sampled (macOS), finisherd keeps a pass only when this is at most half the sampler's\nlimit (second review of 455bb558, B; `apps/finisherd/src/media/svg-check.ts`).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "raster": {
           "allOf": [
             {

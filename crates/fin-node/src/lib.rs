@@ -190,7 +190,8 @@ pub fn end_credential(credential: String) -> Result<()> {
 
 /// Probes a file of any asset kind; resolves to `Probe` JSON (`{kind, duration?, video?,
 /// audio?, image?, lottie?, font?, lut?, fingerprint, size}`). Never blocks on a FIFO. An SVG is
-/// only sniffed (a leading `<`; no size: fin-node parses no SVG, 6D Decision 13). With `stage`,
+/// only sniffed (markup first and `<svg` in the first 64 KiB; no size: fin-node parses no SVG,
+/// 6D Decision 13). With `stage`,
 /// an SVG's bytes are copied there (`svg_stage.rs`: `media.svgCheck`'s input); nothing is kept
 /// for another kind.
 #[napi(catch_unwind)]

@@ -53,8 +53,15 @@ fn check_converts_and_draws_the_largest_raster() {
         r.raster,
         fin_graphics::svg::largest_raster(Size::new(64, 32))
     );
-    assert_eq!(r.raster, Size::new(4096, 4096));
+    assert_eq!(r.raster, Size::new(4096, 2048));
     assert_eq!(r.blake3, blake3::hash(text.as_bytes()).to_hex().as_str());
+    // The worker's own resident high-water mark (second review of 455bb558, B; the raster's
+    // untouched zeroed pages are not resident, so it is less than its 32 MiB: 27 MiB here).
+    // Windows reports none (its job object's limit is exact).
+    if cfg!(unix) {
+        let peak = r.peak_rss_bytes.expect("a peak on unix");
+        assert!(peak > 1 << 20, "{peak}");
+    }
     // A cold worker serves one job and exits.
     assert!(p.wait().success());
 }
@@ -98,6 +105,17 @@ mod hooks {
         let _job = start(&mut p, &svg("<!--fin-test:svgCheck:crash-->"));
         let status = p.wait();
         assert_eq!(status.signal(), Some(libc::SIGABRT), "{status:?}");
+    }
+
+    /// A peak the job host's 1 s sampler would miss (300 ms) is in the reported peak.
+    #[test]
+    fn a_brief_peak_is_in_the_reported_peak() {
+        let mut p = cold();
+        let _job = start(&mut p, &svg("<!--fin-test:svgCheck:peak200-->"));
+        let run = p.drive(no_calls);
+        let r: SvgCheckResult = serde_json::from_value(run.result().clone()).unwrap();
+        let peak = r.peak_rss_bytes.expect("a peak on unix");
+        assert!(peak >= 200 << 20, "{peak}");
     }
 
     #[cfg(target_os = "linux")]
