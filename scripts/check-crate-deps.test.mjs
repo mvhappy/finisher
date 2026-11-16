@@ -265,11 +265,16 @@ test("fin-graphics is linked by fin-workers and fin-wasm only; fin-thorvg-sys on
   ]);
 });
 
-test("fin_probe_may_not_link_resvg: the SVG sanitiser parses with usvg, never rasterises (6D Task 1)", () => {
+test("fin_node_parses_no_svg: neither fin-node nor fin-probe links an XML, CSS or SVG crate; the pre-pass and usvg run only in media.svgCheck's worker (6D Task 14)", () => {
   const members = [...MEMBERS, "fin-probe"];
-  assert.deepEqual(check(graph(members, { "fin-node": [["fin-probe"]], "fin-probe": [["usvg"]] })), []);
-  assert.deepEqual(check(graph(members, { "fin-node": [["fin-probe"]], "fin-probe": [["usvg"], ["resvg"], ["tiny-skia"]] })), [
-    "CRATE_DEPENDENCY: fin-probe reaches resvg (fin-probe may parse SVG but never rasterises it)",
-    "CRATE_DEPENDENCY: fin-probe reaches tiny-skia (fin-probe may parse SVG but never rasterises it)",
-  ]);
+  const svg = ["usvg", "resvg", "tiny-skia", "roxmltree", "simplecss"];
+  assert.deepEqual(check(graph(members, { "fin-node": [["fin-probe"]], "fin-probe": [["zip"]] })), []);
+  const whyProbe = "fin-probe only sniffs an SVG: the pre-pass and usvg run in media.svgCheck's worker";
+  const whyNode = "fin-node parses no SVG: the pre-pass and usvg run in media.svgCheck's worker";
+  assert.deepEqual(
+    check(graph(members, { "fin-node": [["fin-probe"]], "fin-probe": svg.map((c) => [c]) })),
+    [...svg.map((c) => `CRATE_DEPENDENCY: fin-node reaches ${c} (${whyNode})`), ...svg.map((c) => `CRATE_DEPENDENCY: fin-probe reaches ${c} (${whyProbe})`)],
+  );
+  // Directly too, not only through fin-probe.
+  assert.deepEqual(check(graph(members, { "fin-node": [["simplecss"]] })), [`CRATE_DEPENDENCY: fin-node reaches simplecss (${whyNode})`]);
 });

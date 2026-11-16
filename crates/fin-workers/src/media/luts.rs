@@ -150,11 +150,13 @@ mod tests {
             pcm: Default::default(),
         };
         let fonts = Fonts::new();
+        let svg_checks = Default::default();
         let ctx = Ctx {
             manifest: &manifest,
             confine: None,
             fonts: &fonts,
             reads: LayerReads::ProxyFirst,
+            svg_checks: &svg_checks,
             out: Size::new(64, 36),
             frame: Resolution {
                 width: 64,

@@ -11,7 +11,7 @@
 // `templateFind`), `@pub/pack:name` a content pack's (`content.templateByRef`, Task 2b). Which
 // template a request without one takes is the RPC's (Task 14, owner question 12).
 import type { FinError } from "@finisher/contracts";
-import type { CapsAnswer, FormatTemplate, ItemKind, LayerFact, PreflightFacts, PreflightReport, RangeRefs, RenderFacts, RenderPurpose } from "@finisher/core-types";
+import type { FormatTemplate, ItemKind, LayerFact, MediaCapabilities, PreflightFacts, PreflightReport, RangeRefs, RenderFacts, RenderPurpose } from "@finisher/core-types";
 import { exportPreflight, templateFind } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { dirname } from "node:path";
@@ -71,7 +71,7 @@ export interface ExportPreflightDeps {
   readonly serverData: string;
   readonly projects: Pick<ProjectRegistryShape, "onBranch" | "dirOf">;
   /** The capability answer cached so far (`CapabilitiesCache.current`); never asked for here. */
-  readonly caps?: () => CapsAnswer | undefined;
+  readonly caps?: () => MediaCapabilities | undefined;
   /** Free bytes on a path's volume (`space.ts` `freeBytes`; tests stub it). */
   readonly freeBytes?: (path: string) => Promise<number>;
 }

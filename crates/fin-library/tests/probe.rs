@@ -131,14 +131,13 @@ fn hash_is_whole_file_blake3() {
 #[test]
 fn budget_limits_probe_reads() {
     let t = Tree::new();
-    // An SVG is read whole: a megabyte of comment inside the root element.
+    // A `.cube` is read whole: a megabyte of comment before its table (an SVG no longer is: it
+    // is only sniffed, 6D Decision 13).
     let pad = "x".repeat(1024 * 1024 - 100);
+    let table = "0 0 0\n".repeat(8);
     t.put(
         "big.svg",
-        format!(
-            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"9\" height=\"9\"><!--{pad}--></svg>"
-        )
-        .as_bytes(),
+        format!("# {pad}\nLUT_3D_SIZE 2\n{table}").as_bytes(),
     );
     let rate = 100_000u64;
     let clock = Arc::new(Fake::default());

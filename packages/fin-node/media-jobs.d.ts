@@ -25,7 +25,7 @@ export interface PrepareRenderOptions {
    * `params.json` is these with `planSamples` and `audioPlan` filled in.
    */
   paramsJson: string;
-  /** The cached `media.capabilities` answer (v2 or v1) as JSON; the static tables when absent. */
+  /** The cached `media.capabilities` answer (v2) as JSON; the static tables when absent. */
   capsJson?: string | null;
 }
 

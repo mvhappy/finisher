@@ -407,6 +407,7 @@ export const ProbeSchema = Schema.Struct({
   lut: Schema.optionalKey(LutInfoSchema),
   media: Schema.optionalKey(MediaInfoSchema),
   size: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  svgFonts: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
   video: Schema.optionalKey(VideoInfoSchema),
 });
 export const probeMatches: Same<typeof ProbeSchema.Type, T.Probe> = true;

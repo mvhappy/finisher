@@ -8,8 +8,7 @@
 use std::path::PathBuf;
 
 use fin_core::{CoreError, Rational};
-use fin_media::export::preflight::CapsAnswer;
-use fin_media::jobs::RenderParams;
+use fin_media::jobs::{MediaCapabilities, RenderParams};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 use serde_json::json;
@@ -27,7 +26,7 @@ pub struct PrepareRenderOptions {
     /// `params.json` is these with `planSamples` and `audioPlan` filled in. Required; its
     /// `branch`, `rev`, `timeline`, `from` and `to` must equal the call's arguments.
     pub params_json: String,
-    /// The cached `media.capabilities` answer (v2 or v1) the preflight checked against; the
+    /// The cached `media.capabilities` answer (v2) the preflight checked against; the
     /// static tables when absent.
     pub caps_json: Option<String>,
 }
@@ -92,7 +91,7 @@ impl PrepareRenderTask {
             .caps_json
             .as_deref()
             .map(|j| {
-                serde_json::from_str::<CapsAnswer>(j).map_err(|e| {
+                serde_json::from_str::<MediaCapabilities>(j).map_err(|e| {
                     CoreError::new("INVALID_REQUEST", format!("caps: {e}"))
                         .with_details(json!({ "field": "caps", "reason": e.to_string() }))
                 })

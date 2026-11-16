@@ -331,6 +331,11 @@ impl OpenCache {
         }
     }
 
+    /// Closes every entry (a new avoid set: `Warm::use_avoid`).
+    pub fn close_all(&mut self) {
+        self.entries.clear();
+    }
+
     /// Forgets the failed entries (a failure that may pass, such as an I/O error, is
     /// asked again by the next job).
     pub fn forget_failures(&mut self) {

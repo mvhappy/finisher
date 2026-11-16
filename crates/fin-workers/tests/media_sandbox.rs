@@ -25,7 +25,6 @@ use std::path::{Path, PathBuf};
 use fin_jobhost::spawner::{PathGrant, Profile, Program, Qos, Role, SpawnRequest};
 use fin_jobs::sandbox::{ENV, NONE, SelfSandbox};
 use fin_jobs::{EXIT_SELF_SANDBOX, FileMode, HostMsg};
-use fin_media::backend::VendorClass;
 use fin_media::jobs::{
     ManifestProxy, ProxyCodec, ProxyParams, ProxySourceAudio, ProxyTier, RenderManifest,
     ThumbsMode, ThumbsParams, proxy_key, thumbs_key,
@@ -34,7 +33,7 @@ use fin_sandbox::WorkerInput;
 use fin_sandbox::linux::landlock::{Support, query};
 use fin_sandbox::spawner::grants::worker_input;
 use fin_sandbox::status::TEST_ENV;
-use media_support::{Fixture, gpu_or_skip, make_proxy, r, worker_env};
+use media_support::{Fixture, av1_decoder, gpu_or_skip, make_proxy, r, worker_env};
 use serde_json::{Value, json};
 use support::{End, Job, Proc, Run, no_calls, spawn_with};
 
@@ -561,13 +560,13 @@ fn look_proxy_and_thumbs_run_under_the_profile_with_identical_bytes() {
         fingerprint: fp.clone(),
         tier,
         codec: ProxyCodec::Av1,
-        decoder_class: VendorClass::Software,
+        decoder_class: av1_decoder().1,
         audio: ProxySourceAudio::None,
         key: proxy_key(
             &fp,
             tier,
             ProxyCodec::Av1,
-            VendorClass::Software,
+            av1_decoder().1,
             ProxySourceAudio::None,
         )
         .to_string(),
@@ -601,9 +600,9 @@ fn look_proxy_and_thumbs_run_under_the_profile_with_identical_bytes() {
         let t = ThumbsParams {
             fingerprint: fp.clone(),
             asset: fx.av1_id.clone(),
-            key: thumbs_key(&fp, &mode, VendorClass::Software).to_string(),
+            key: thumbs_key(&fp, &mode, av1_decoder().1).to_string(),
             mode,
-            decoder_class: VendorClass::Software,
+            decoder_class: av1_decoder().1,
             only: None,
             project_id: None,
             branch: None,

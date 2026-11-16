@@ -7,9 +7,8 @@ use fin_media::export::choose::{self, CapsView, ExportEncoders, Os};
 use fin_media::export::fit::{self, Viewport};
 use fin_media::export::template::{self, FormatTemplate};
 use fin_media::jobs::{
-    AudioCodecCaps, CapBackend, CapLevel, CapSupport, CodecCapabilities, CodecCaps, Direction,
-    EncoderCaps, Guidance, GuidanceCode, LegacyCodecCaps, LegacyMediaCapabilities,
-    LegacyWorkerInfo, MediaCapabilities, WorkerInfo, WorkerSandbox,
+    AudioCodecCaps, Batch, CapBackend, CapLevel, CodecCaps, Direction, EncoderCaps, Guidance,
+    GuidanceCode, MediaCapabilities, Profile, WorkerInfo, WorkerSandbox,
 };
 use fin_media::{AudioCodec, Size, VideoCodec};
 use serde_json::json;
@@ -204,41 +203,94 @@ fn h264_level_table() {
 
 // ---- choose ----
 
-fn worker_v1() -> LegacyWorkerInfo {
-    LegacyWorkerInfo {
-        version: "0.0.0".into(),
-        render_version: 2,
-        sandbox: WorkerSandbox::None,
-        shader_digest: None,
+fn be(name: &str, class: VendorClass, direction: Direction, hw: bool) -> CapBackend {
+    CapBackend {
+        name: name.into(),
+        class,
+        direction,
+        hw,
     }
 }
 
-fn v1(rows: Vec<LegacyCodecCaps>) -> LegacyMediaCapabilities {
-    LegacyMediaCapabilities {
-        codecs: CodecCapabilities { video: rows },
-        gpu: None,
-        worker: worker_v1(),
+/// An encoder backend of a row (`hw` when its class is not `software` or `plugin`).
+fn encoder(name: &str, class: VendorClass) -> CapBackend {
+    let hw = !matches!(class, VendorClass::Software | VendorClass::Plugin);
+    be(name, class, Direction::Encode, hw)
+}
+
+fn g(
+    code: GuidanceCode,
+    batch: Option<Batch>,
+    direction: Option<Direction>,
+    fix: &str,
+) -> Guidance {
+    Guidance {
+        code,
+        batch,
+        direction,
+        fix: fix.into(),
     }
 }
 
-fn v1_row(codec: VideoCodec, encode: CapSupport, backends: &[&str]) -> LegacyCodecCaps {
-    LegacyCodecCaps {
+fn level(hw: Option<bool>) -> CapLevel {
+    match hw {
+        Some(true) => CapLevel::Hw,
+        Some(false) => CapLevel::Sw,
+        None => CapLevel::None,
+    }
+}
+
+/// An 8-bit row of `codec` at `profile`, its levels from its backends (as the probe makes them).
+fn row(
+    codec: VideoCodec,
+    profile: Profile,
+    backends: Vec<CapBackend>,
+    guidance: Vec<Guidance>,
+) -> CodecCaps {
+    let of = |d: Direction| {
+        level(
+            backends
+                .iter()
+                .filter(|b| b.direction == d)
+                .map(|b| b.hw)
+                .max(),
+        )
+    };
+    CodecCaps {
         codec,
-        decode: CapSupport::Hardware,
-        encode,
-        backends: backends.iter().map(|b| b.to_string()).collect(),
+        profile: Some(profile),
+        bit_depth: Some(8),
+        decode: of(Direction::Decode),
+        encode: of(Direction::Encode),
+        backends,
+        guidance,
     }
 }
 
-fn v2(
-    encoders: Vec<EncoderCaps>,
-    codecs: Vec<CodecCaps>,
-    audio: Vec<AudioCodecCaps>,
-) -> MediaCapabilities {
+/// A v2 answer: its `encoders` are the rows' encode backends (the probe lists the same).
+fn v2(codecs: Vec<CodecCaps>, audio: Vec<AudioCodecCaps>) -> MediaCapabilities {
+    let mut encoders: Vec<EncoderCaps> = Vec::new();
+    for r in &codecs {
+        for b in r
+            .backends
+            .iter()
+            .filter(|b| b.direction == Direction::Encode)
+        {
+            if !encoders
+                .iter()
+                .any(|x| x.backend == b.name && x.codec == r.codec)
+            {
+                encoders.push(enc(&b.name, b.class, r.codec, b.hw));
+            }
+        }
+    }
     MediaCapabilities {
         codecs,
         audio,
         encoders,
+        excluded: vec![],
+        dropped: vec![],
+        provisional: false,
         gpu: None,
         worker: WorkerInfo {
             version: "0.0.0".into(),
@@ -269,15 +321,27 @@ fn aac_row(encode: CapLevel, backends: &[(&str, VendorClass)]) -> AudioCodecCaps
         encode,
         backends: backends
             .iter()
-            .map(|(name, class)| CapBackend {
-                name: name.to_string(),
-                class: *class,
-                direction: Direction::Encode,
-                hw: false,
-            })
+            .map(|(name, class)| be(name, *class, Direction::Encode, false))
             .collect(),
         guidance: vec![],
     }
+}
+
+fn vo_aacenc() -> AudioCodecCaps {
+    aac_row(CapLevel::Sw, &[("vo-aacenc", VendorClass::Software)])
+}
+
+/// AV1 Main: dav1d decodes, SVT-AV1 encodes (every machine).
+fn av1_row() -> CodecCaps {
+    row(
+        VideoCodec::Av1,
+        Profile::Main,
+        vec![
+            be("dav1d", VendorClass::Software, Direction::Decode, false),
+            encoder("svt-av1", VendorClass::Software),
+        ],
+        vec![],
+    )
 }
 
 fn backends(e: &ExportEncoders) -> (Vec<&str>, Vec<&str>) {
@@ -338,70 +402,227 @@ fn static_av1_opus_supported_everywhere() {
     }
 }
 
-/// A macOS v1 answer before 6B-1 Task 5 says H.264 `encode: none` although `BACKENDS` lists
-/// VideoToolbox as encoding H.264: the answer wins.
+/// A macOS answer whose H.264 row decodes through VideoToolbox but encodes with nothing (before
+/// 6B-1 Task 5, or VideoToolbox's encoder left out by the probe) refuses H.264 although
+/// `BACKENDS` lists VideoToolbox as encoding it: the answer wins.
 #[test]
-fn macos_v1_answer_refuses_h264() {
-    let caps = v1(vec![
-        v1_row(VideoCodec::H264, CapSupport::None, &["videotoolbox"]),
-        v1_row(VideoCodec::Av1, CapSupport::Software, &["dav1d", "svt-av1"]),
-    ]);
-    let e = choose::encoders(t("social-9x16-1080p"), &CapsView::V1(&caps), Os::MacOs).unwrap_err();
-    // AAC on macOS waits for 6C too: both are listed, video first.
+fn macos_answer_without_videotoolbox_encode_refuses_h264() {
+    let caps = v2(
+        vec![
+            row(
+                VideoCodec::H264,
+                Profile::High,
+                vec![be("videotoolbox", VendorClass::Os, Direction::Decode, true)],
+                vec![],
+            ),
+            av1_row(),
+        ],
+        vec![],
+    );
+    let e = choose::encoders(t("social-9x16-1080p"), &CapsView::V2(&caps), Os::MacOs).unwrap_err();
+    // AAC on macOS waits for 6C too (no audio row: the static tables): both are listed, video
+    // first.
     let m = missing(&e);
     assert_eq!(m[0]["codec"], "h264");
+    assert_eq!(m[0]["reason"], "noEncoder");
+    assert_eq!(m[0]["guidance"], json!(["codecPlugin"]));
     assert_eq!(m[1]["codec"], "aac");
     // AV1 from the same answer: its encode backends only, decoders dropped.
-    let ok = choose::encoders(t("av1-web"), &CapsView::V1(&caps), Os::MacOs).unwrap();
+    let ok = choose::encoders(t("av1-web"), &CapsView::V2(&caps), Os::MacOs).unwrap();
     assert_eq!(backends(&ok), (vec!["svt-av1"], vec!["libopus"]));
 }
 
-/// After 6B-1 Task 5 but before Task 8: the v1 row says H.264 encodes in hardware.
+/// After 6B-1 Task 5: the row encodes H.264 through VideoToolbox, in hardware.
 #[test]
-fn v1_answer_with_h264_encode_accepted() {
-    let caps = v1(vec![
-        v1_row(VideoCodec::H264, CapSupport::Hardware, &["videotoolbox"]),
-        v1_row(VideoCodec::Av1, CapSupport::Software, &["svt-av1"]),
-    ]);
-    let e = choose::encoders(t("test-av1-aac"), &CapsView::V1(&caps), Os::Linux).unwrap();
+fn answer_with_videotoolbox_h264_encode_accepted() {
+    let caps = v2(
+        vec![
+            row(
+                VideoCodec::H264,
+                Profile::High,
+                vec![
+                    be("videotoolbox", VendorClass::Os, Direction::Decode, true),
+                    encoder("videotoolbox", VendorClass::Os),
+                ],
+                vec![],
+            ),
+            av1_row(),
+        ],
+        vec![],
+    );
+    // No audio row: the static tables (vo-aacenc on Linux).
+    let e = choose::encoders(t("test-av1-aac"), &CapsView::V2(&caps), Os::Linux).unwrap();
     assert_eq!(backends(&e).1, vec!["vo-aacenc"]);
     let mut social = t("social-9x16-1080p").clone();
     social.audio.codec = AudioCodec::Opus;
     social.audio.bitrate = 160_000;
-    let e = choose::encoders(&social, &CapsView::V1(&caps), Os::MacOs).unwrap();
+    let e = choose::encoders(&social, &CapsView::V2(&caps), Os::MacOs).unwrap();
     assert_eq!(backends(&e), (vec!["videotoolbox"], vec!["libopus"]));
     assert_eq!(e.video.candidates[0].class, VendorClass::Os);
     assert!(e.video.candidates[0].hw);
-    // A v1 row listing a GPU vendor's MFT only: the policy drops it.
-    let gpu = v1(vec![v1_row(
-        VideoCodec::H264,
-        CapSupport::Hardware,
-        &["mf-hw"],
-    )]);
-    let e = choose::encoders(&social, &CapsView::V1(&gpu), Os::Windows).unwrap_err();
-    assert_eq!(missing(&e)[0]["reason"], "gpuForDistributed");
+}
+
+/// The template's profile and 8-bit depth pick the rows: an encoder of another profile or
+/// depth (listed in `encoders`, which has no profile) is not a candidate.
+#[test]
+fn encoders_come_from_the_templates_profile_row() {
+    let caps = v2(
+        vec![
+            row(
+                VideoCodec::H264,
+                Profile::Main,
+                vec![encoder("videotoolbox", VendorClass::Os)],
+                vec![],
+            ),
+            row(VideoCodec::H264, Profile::High, vec![], vec![]),
+            av1_row(),
+            CodecCaps {
+                bit_depth: Some(10),
+                ..row(
+                    VideoCodec::Av1,
+                    Profile::Main,
+                    vec![encoder("av1-10bit-only", VendorClass::Os)],
+                    vec![],
+                )
+            },
+        ],
+        vec![vo_aacenc()],
+    );
+    assert_eq!(
+        caps.encoders
+            .iter()
+            .filter(|x| x.codec == VideoCodec::H264)
+            .count(),
+        1,
+        "VideoToolbox is in `encoders`"
+    );
+    let social = t("social-9x16-1080p");
+    assert_eq!(social.video.profile, Profile::High);
+    let e = choose::encoders(social, &CapsView::V2(&caps), Os::MacOs).unwrap_err();
+    let m = missing(&e);
+    assert_eq!(
+        (m[0]["codec"].clone(), m[0]["profile"].clone()),
+        (json!("h264"), json!("high"))
+    );
+    assert_eq!(m[0]["reason"], "noEncoder");
+    let mut main = social.clone();
+    main.video.profile = Profile::Main;
+    let e = choose::encoders(&main, &CapsView::V2(&caps), Os::MacOs).unwrap();
+    assert_eq!(backends(&e).0, vec!["videotoolbox"]);
+    // AV1: the 8-bit row's SVT-AV1, not the 10-bit row's encoder.
+    let e = choose::encoders(t("av1-web"), &CapsView::V2(&caps), Os::MacOs).unwrap();
+    assert_eq!(backends(&e).0, vec!["svt-av1"]);
+}
+
+/// An encode refusal passes on the guidance of the template's profile row about encoding (or
+/// about both directions) only: not a decode gap of the same row, nor another profile's.
+#[test]
+fn encode_refusal_takes_encode_guidance_only() {
+    use Direction::{Decode, Encode};
+    let plugin = "Linux has no OS H.264 encoder: the codec plugin exports H.264";
+    let decode_later = "Linux decodes this codec from sub-project 6B-2";
+    let driver = "update the GPU driver";
+    let caps = v2(
+        vec![
+            row(
+                VideoCodec::H264,
+                Profile::High,
+                vec![],
+                vec![
+                    g(
+                        GuidanceCode::LaterBatch,
+                        Some(Batch::B6b2),
+                        Some(Decode),
+                        decode_later,
+                    ),
+                    g(GuidanceCode::CodecPlugin, None, Some(Encode), plugin),
+                ],
+            ),
+            row(
+                VideoCodec::H264,
+                Profile::Main,
+                vec![],
+                vec![g(GuidanceCode::GpuDriver, None, Some(Encode), driver)],
+            ),
+            av1_row(),
+        ],
+        vec![AudioCodecCaps {
+            guidance: vec![
+                g(
+                    GuidanceCode::LaterBatch,
+                    Some(Batch::B6c),
+                    Some(Decode),
+                    "aac decode later",
+                ),
+                g(
+                    GuidanceCode::LaterBatch,
+                    Some(Batch::B6c),
+                    Some(Encode),
+                    "aac encode later",
+                ),
+            ],
+            ..aac_row(CapLevel::None, &[])
+        }],
+    );
+    let e = choose::encoders(t("social-9x16-1080p"), &CapsView::V2(&caps), Os::Linux).unwrap_err();
+    let m = missing(&e);
+    assert_eq!(m[0]["codec"], "h264");
+    assert_eq!(m[0]["guidance"], json!(["codecPlugin"]));
+    assert!(m[0].get("batch").is_none(), "{m:?}");
+    assert_eq!(m[1]["codec"], "aac");
+    assert_eq!(m[1]["guidance"], json!(["laterBatch"]));
+    let fix = e.fix.as_deref().unwrap();
+    assert!(
+        fix.contains(plugin) && fix.contains("aac encode later"),
+        "{fix}"
+    );
+    for not in [decode_later, driver, "aac decode later"] {
+        assert!(!fix.contains(not), "{not}: {fix}");
+    }
+    // A line about both directions counts (Windows N: no Media Foundation codecs at all).
+    let both = "add the Media Feature Pack";
+    let n = v2(
+        vec![
+            row(
+                VideoCodec::H264,
+                Profile::High,
+                vec![],
+                vec![g(GuidanceCode::MediaFeaturePack, None, None, both)],
+            ),
+            av1_row(),
+        ],
+        vec![vo_aacenc()],
+    );
+    let e = choose::encoders(t("social-9x16-1080p"), &CapsView::V2(&n), Os::Windows).unwrap_err();
+    assert_eq!(
+        missing(&e)[0]["guidance"],
+        json!(["mediaFeaturePack", "codecPlugin"])
+    );
+    assert!(e.fix.as_deref().unwrap().contains(both));
 }
 
 fn hevc() -> FormatTemplate {
     let mut h = t("master-16x9-1080p").clone();
     h.name = "hevc-master".into();
     h.video.codec = VideoCodec::Hevc;
-    h.video.profile = fin_media::jobs::Profile::Main;
+    h.video.profile = Profile::Main;
     h
 }
 
 #[test]
 fn hevc_template_refused_without_plugin() {
     let h = hevc();
-    for caps in [
-        CapsView::Static,
-        // An OS encoder that lists HEVC (VideoToolbox makes test fixtures with it) is refused.
-        CapsView::V2(&v2(
-            vec![enc("videotoolbox", VendorClass::Os, VideoCodec::Hevc, true)],
+    // An OS encoder that lists HEVC (VideoToolbox makes test fixtures with it) is refused.
+    let vt = v2(
+        vec![row(
+            VideoCodec::Hevc,
+            Profile::Main,
+            vec![encoder("videotoolbox", VendorClass::Os)],
             vec![],
-            vec![],
-        )),
-    ] {
+        )],
+        vec![],
+    );
+    for caps in [CapsView::Static, CapsView::V2(&vt)] {
         let e = choose::encoders(&h, &caps, Os::Linux).unwrap_err();
         let m = missing(&e);
         assert_eq!(m[0]["codec"], "hevc");
@@ -414,15 +635,16 @@ fn hevc_template_refused_without_plugin() {
 #[test]
 fn hevc_template_with_plugin_encoder() {
     let caps = v2(
-        vec![
-            enc("videotoolbox", VendorClass::Os, VideoCodec::Hevc, true),
-            enc("codec-plugin", VendorClass::Plugin, VideoCodec::Hevc, false),
-        ],
-        vec![],
-        vec![aac_row(
-            CapLevel::Sw,
-            &[("vo-aacenc", VendorClass::Software)],
+        vec![row(
+            VideoCodec::Hevc,
+            Profile::Main,
+            vec![
+                encoder("videotoolbox", VendorClass::Os),
+                encoder("codec-plugin", VendorClass::Plugin),
+            ],
+            vec![],
         )],
+        vec![vo_aacenc()],
     );
     let e = choose::encoders(&hevc(), &CapsView::V2(&caps), Os::Linux).unwrap();
     assert_eq!(backends(&e), (vec!["codec-plugin"], vec!["vo-aacenc"]));
@@ -446,33 +668,41 @@ fn static_aac_linux_only() {
     }
 }
 
+fn h264_row(encoders: Vec<CapBackend>) -> CodecCaps {
+    row(VideoCodec::H264, Profile::High, encoders, vec![])
+}
+
 #[test]
 fn gpu_encoder_never_chosen_for_export() {
     let social = t("social-9x16-1080p");
-    let aac = aac_row(CapLevel::Sw, &[("vo-aacenc", VendorClass::Software)]);
     let both = v2(
         vec![
-            enc("mf-hw", VendorClass::Gpu, VideoCodec::H264, true),
-            enc("mf-ms", VendorClass::Os, VideoCodec::H264, false),
-            enc("svt-av1", VendorClass::Software, VideoCodec::Av1, false),
+            h264_row(vec![
+                encoder("mf-hw", VendorClass::Gpu),
+                be("mf-ms", VendorClass::Os, Direction::Encode, false),
+            ]),
+            av1_row(),
         ],
-        vec![],
-        vec![aac.clone()],
+        vec![vo_aacenc()],
     );
     let e = choose::encoders(social, &CapsView::V2(&both), Os::Windows).unwrap();
     assert_eq!(backends(&e).0, vec!["mf-ms"]);
+    assert!(!e.video.candidates[0].hw);
     let gpu_only = v2(
-        vec![enc("mf-hw", VendorClass::Gpu, VideoCodec::H264, true)],
-        vec![],
-        vec![aac.clone()],
+        vec![h264_row(vec![encoder("mf-hw", VendorClass::Gpu)])],
+        vec![vo_aacenc()],
     );
     let e = choose::encoders(social, &CapsView::V2(&gpu_only), Os::Windows).unwrap_err();
     let m = missing(&e);
     assert_eq!(m[0]["reason"], "gpuForDistributed");
     // A GPU audio encoder is refused the same way.
     let gpu_audio = v2(
-        vec![enc("mf-ms", VendorClass::Os, VideoCodec::H264, false)],
-        vec![],
+        vec![h264_row(vec![be(
+            "mf-ms",
+            VendorClass::Os,
+            Direction::Encode,
+            false,
+        )])],
         vec![aac_row(CapLevel::Hw, &[("gpu-aac", VendorClass::Gpu)])],
     );
     let e = choose::encoders(social, &CapsView::V2(&gpu_audio), Os::Windows).unwrap_err();
@@ -487,14 +717,13 @@ fn gpu_encoder_never_chosen_for_export() {
 fn qa_render_follows_export() {
     let caps = v2(
         vec![
-            enc("mf-hw", VendorClass::Gpu, VideoCodec::H264, true),
-            enc("mf-ms", VendorClass::Os, VideoCodec::H264, false),
+            h264_row(vec![
+                encoder("mf-hw", VendorClass::Gpu),
+                be("mf-ms", VendorClass::Os, Direction::Encode, false),
+            ]),
+            av1_row(),
         ],
-        vec![],
-        vec![aac_row(
-            CapLevel::Sw,
-            &[("vo-aacenc", VendorClass::Software)],
-        )],
+        vec![vo_aacenc()],
     );
     let views = [CapsView::Static, CapsView::V2(&caps)];
     for name in ["social-9x16-1080p", "av1-web", "test-av1-aac"] {
@@ -509,31 +738,24 @@ fn qa_render_follows_export() {
     }
 }
 
-/// Windows N without the Media Feature Pack: Microsoft's H.264 MFT is absent and the v2 row
-/// carries that guidance, which the refusal passes on.
+/// Windows N without the Media Feature Pack: Microsoft's H.264 MFT is absent and the codec's
+/// row (here one for the codec as a whole) carries that guidance, which the refusal passes on.
 #[test]
 fn v2_answer_without_ms_mft_n_edition() {
     let fix = "install the Media Feature Pack (Settings › Apps › Optional features)";
     let caps = v2(
-        vec![enc(
-            "svt-av1",
-            VendorClass::Software,
-            VideoCodec::Av1,
-            false,
-        )],
-        vec![CodecCaps {
-            codec: VideoCodec::H264,
-            profile: None,
-            bit_depth: None,
-            decode: CapLevel::None,
-            encode: CapLevel::None,
-            backends: vec![],
-            guidance: vec![Guidance {
-                code: GuidanceCode::MediaFeaturePack,
-                batch: None,
-                fix: fix.into(),
-            }],
-        }],
+        vec![
+            CodecCaps {
+                codec: VideoCodec::H264,
+                profile: None,
+                bit_depth: None,
+                decode: CapLevel::None,
+                encode: CapLevel::None,
+                backends: vec![],
+                guidance: vec![g(GuidanceCode::MediaFeaturePack, None, None, fix)],
+            },
+            av1_row(),
+        ],
         vec![],
     );
     let e =

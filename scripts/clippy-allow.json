@@ -48,6 +48,10 @@
     "reason": "Opens the job's own in/*.ndjson grants, paths the host handed the process; never a library path."
   },
   {
+    "path": "crates/fin-node/src/svg_stage.rs",
+    "reason": "Writes the SVG bytes a probe read to a staging file under the server's own data (finisherd's tmp/svg-check/), never a library path."
+  },
+  {
     "path": "crates/fin-node/src/test_hooks.rs",
     "reason": "Reads a test plugin's manifest to pack it (test-hooks builds only)."
   },
@@ -102,6 +106,10 @@
   {
     "path": "crates/fin-node/tests/media_inputs.rs",
     "reason": "Tests build and inspect temporary trees by path; none is a library reader."
+  },
+  {
+    "path": "crates/fin-node/tests/render_prepare.rs",
+    "reason": "Tests build and inspect temporary trees and job input folders by path; prepareRenderJob opens originals only through fin-library's no-follow opener."
   },
   {
     "path": "crates/fin-node/tests/render_facts.rs",
@@ -170,5 +178,9 @@
   {
     "path": "crates/fin-workers/src/media/render_audio_test.rs",
     "reason": "Unit tests write fixture originals and a pcm48 entry into temporary directories, stat and remove them by path, and check the export's scratch file; never a library path."
+  },
+  {
+    "path": "crates/fin-workers/src/media/render_encode_test.rs",
+    "reason": "Unit tests read the export's MP4 back from a temporary job directory by path; never a library path."
   }
 ]

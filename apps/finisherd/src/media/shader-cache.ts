@@ -45,7 +45,7 @@ import { lstat, mkdir, open, readdir, rename, rm, writeFile } from "node:fs/prom
 import { join, relative, sep } from "node:path";
 import { randomBytes } from "node:crypto";
 import type { FinError, JobOwner } from "@finisher/contracts";
-import type { GpuAdapter, LegacyWorkerInfo, ShaderCacheResult } from "@finisher/core-types";
+import type { GpuAdapter, ShaderCacheResult, WorkerInfo } from "@finisher/core-types";
 import { Effect } from "effect";
 import { finError, toFinError } from "../errors.ts";
 import { type KindSpec, NO_EXTRAS, type SpawnExtras } from "../jobs/kinds.ts";
@@ -94,10 +94,10 @@ export interface ShaderCacheKey extends ShaderCacheBuild {
   readonly adapter: { readonly backend: string; readonly vendor: number; readonly device: number; readonly name: string; readonly driverId: string };
 }
 
-/** The part of a `media.capabilities` answer (v1 or v2) the check reads. */
+/** The part of a `media.capabilities` answer the check reads. */
 export interface ShaderCacheProbe {
   readonly gpu?: Pick<GpuAdapter, "backend" | "vendor" | "device" | "name" | "driverId"> | null;
-  readonly worker: Pick<LegacyWorkerInfo, "version" | "renderVersion" | "shaderDigest">;
+  readonly worker: Pick<WorkerInfo, "version" | "renderVersion" | "shaderDigest">;
 }
 
 /** This run's check: none yet (or off), warmed, already current, or why not. */

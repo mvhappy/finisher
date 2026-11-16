@@ -38,6 +38,24 @@ export type IdRef = string;
  */
 export type ActorKind = "user" | "agent" | "plugin" | "system" | "unknown";
 /**
+ * How the compositor chose its GPU adapter among those it enumerated (spec §5.2): the choice
+ * is deterministic, so the same machine always draws on the same adapter.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AdapterPick".
+ */
+export type AdapterPick = "onlyOne" | "preferredType" | "tieBreak" | "software" | "forced" | "pinned";
+/**
+ * Where the adapter's identity came from (6D): `none` when the worker chose by [`AdapterPick`]
+ * alone, `env` when `FIN_GPU_ADAPTER` named it (set by `finisherd` from the first capability
+ * answer, or by whoever started it), `probe` when the capability probe chose it as the best
+ * of up to three enumerations (the identity `finisherd` then pins).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AdapterPinSource".
+ */
+export type AdapterPinSource = "none" | "env" | "probe";
+/**
  * A GPU adapter's type (`wgpu::DeviceType`).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -1212,6 +1230,11 @@ export type PlanValue =
 export type ShapeKind = "fadeIn" | "fadeOut" | "crossIn" | "crossOut";
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "VideoCodec".
+ */
+export type VideoCodec = ("av1" | "h264" | "hevc" | "vp9" | "vp8" | "proRes") | "other";
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "BranchState".
  */
 export type BranchState = "active" | "archived" | "merged";
@@ -1287,51 +1310,6 @@ export type Link =
  */
 export type CancelReason = "cancel" | "pause";
 /**
- * How a codec direction is served on this machine (spec §6.2).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "CapSupport".
- */
-export type CapSupport = "hardware" | "software" | "none";
-/**
- * A capability answer, either shape (`choose::CapsView`).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "CapsAnswer".
- */
-export type CapsAnswer = MediaCapabilities | LegacyMediaCapabilities;
-/**
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "VideoCodec".
- */
-export type VideoCodec = ("av1" | "h264" | "hevc" | "vp9" | "vp8" | "proRes") | "other";
-/**
- * A codec profile a capability row is about (absent: the codec as a whole).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "Profile".
- */
-export type Profile =
-  | "baseline"
-  | "main"
-  | "high"
-  | "main10"
-  | "profile0"
-  | "profile2"
-  | "high10"
-  | "high422"
-  | "main422_10"
-  | "proRes422"
-  | "proRes4444"
-  | "other";
-/**
- * The OS confinement the worker applied to itself (spec §3.5.1).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "WorkerSandbox".
- */
-export type WorkerSandbox = "none" | "landlock" | "worker";
-/**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "UnmeasuredReason".
  */
@@ -1357,6 +1335,25 @@ export type Chroma = "mono" | "yuv420" | "yuv422" | "yuv444";
  * via the `definition` "ChromaSiting".
  */
 export type ChromaSiting = "unknown" | "left" | "center" | "topLeft";
+/**
+ * A codec profile a capability row is about (absent: the codec as a whole).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Profile".
+ */
+export type Profile =
+  | "baseline"
+  | "main"
+  | "high"
+  | "main10"
+  | "profile0"
+  | "profile2"
+  | "high10"
+  | "high422"
+  | "main422_10"
+  | "proRes422"
+  | "proRes4444"
+  | "other";
 /**
  * The container family, from `ftyp`'s brands or the EBML `DocType`.
  *
@@ -1540,6 +1537,13 @@ export type ProjectPolicy = "default" | "never" | "unknown";
  * via the `definition` "JournalState".
  */
 export type JournalState = "off" | "on" | "suspended";
+/**
+ * Why the probe left a hardware encoder out (plan 6B-1 Decision 19).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ExclusionReason".
+ */
+export type ExclusionReason = "openFailed" | "failed" | "hung";
 /**
  * What an effect kind processes: pictures (on items of video tracks) or sound (on clips of
  * audio tracks).
@@ -1855,7 +1859,7 @@ export type EventPayload =
     }
   | {
       kind: "media.capabilities";
-      kv: 2;
+      kv: 3;
       payload: MediaCapabilitiesEvent;
     }
   | {
@@ -2507,6 +2511,13 @@ export type ProxyCodec = "h264" | "av1";
  * via the `definition` "ProxyTier".
  */
 export type ProxyTier = "540" | "1080";
+/**
+ * The OS confinement the worker applied to itself (spec §3.5.1).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "WorkerSandbox".
+ */
+export type WorkerSandbox = "none" | "landlock" | "worker";
 /**
  * The state of an asset's original file, as the worker's opener would find it.
  *
@@ -4785,10 +4796,11 @@ export interface ReviewVerdict {
   via?: VerdictVia;
 }
 /**
- * `media.capabilities` (`kv` 2, 6B-1 plan Decision 19): once per server run, what the media
+ * `media.capabilities` (`kv` 3, 6B-1 plan Decision 19; 6D): once per server run, what the media
  * worker can decode and encode per codec, profile and bit depth (with the guidance codes of
  * every gap), its audio rows, the encoders that passed their test clip with their session
- * limits and adapters, the GPU it draws on and the sandbox it runs in. `kv` 1 (6A) is gone, as
+ * limits and adapters, the GPU it draws on (with how it was chosen and whether it was pinned)
+ * and the sandbox it runs in. `kv` 1 (6A) and 2 (6B-1, no choice or pin) are gone, as
  * `job.done` 1 went: no upcaster.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -4891,6 +4903,11 @@ export interface EncoderEntry {
  */
 export interface GpuEntry {
   adapterType: AdapterType;
+  /**
+   * The adapters the compositor enumerated: the backend sets it read until one had a GPU,
+   * or the pinned adapter's backend at the last attempt.
+   */
+  adaptersSeen: number;
   backend: Name;
   /**
    * The PCI device id.
@@ -4900,6 +4917,15 @@ export interface GpuEntry {
    * The driver's major version, when its version string has one.
    */
   driverMajor?: number;
+  /**
+   * Why this adapter was chosen.
+   */
+  pick: AdapterPick;
+  pinSource: AdapterPinSource;
+  /**
+   * Whether the adapter was opened by its identity (its `pinSource` is not `none`).
+   */
+  pinned: boolean;
   /**
    * A CPU adapter (lavapipe, WARP).
    */
@@ -5230,8 +5256,8 @@ export interface AudioBackendEntry {
   name: string;
 }
 /**
- * One audio codec on this machine (none decode or encode before 6C; the rows carry the
- * guidance, plan 6B-1 Decision 1).
+ * One audio codec on this machine: the build's audio backends (6C) that serve it, with
+ * guidance for a gap (OS AAC on macOS and Windows: 6C Tasks 15–17).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AudioCodecCaps".
@@ -5267,6 +5293,11 @@ export interface CapBackend {
 export interface Guidance {
   batch?: Batch;
   code: GuidanceCode;
+  /**
+   * The direction the gap is about (absent: both), so a refusal of one direction passes on
+   * its own lines only (6E: an export's encode refusal never shows a decode gap).
+   */
+  direction?: Direction;
   fix: string;
 }
 /**
@@ -5450,6 +5481,31 @@ export interface AudioTrackInfo {
    */
   priming: number;
   sampleRate: number;
+}
+/**
+ * The backends a media job must not open (6B-1 Task 8 review round 2): what the capability
+ * report the host planned with left out (its `dropped` decoders and `excluded` encoders). The
+ * kinds' `prepare` hands it to the worker as `start.job.extra.avoid`; the worker opens
+ * decoders and encoders from the rest without probing again (a cold worker's probe costs about
+ * 0.5 s and, under load, could answer otherwise). Absent or empty: the worker's full set (no
+ * report yet).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "BackendAvoid".
+ */
+export interface BackendAvoid {
+  decoders?: BackendRef[];
+  encoders?: BackendRef[];
+}
+/**
+ * A backend, by its `fin_media::backend` name, for one codec.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "BackendRef".
+ */
+export interface BackendRef {
+  backend: string;
+  codec: VideoCodec;
 }
 /**
  * The answer of [`Store::create_branch`](crate::Store::create_branch): the new branch and
@@ -5650,187 +5706,12 @@ export interface CallLimits {
   timeoutS: number;
 }
 /**
- * `media.capabilities` v1 takes no params.
+ * `media.capabilities` takes no params (v1 and v2 alike).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "CapabilitiesParams".
  */
 export interface CapabilitiesParams {}
-/**
- * What `media.capabilities` v2 answers: per codec, profile and bit depth what this machine
- * decodes and encodes and through which backend (with guidance for every gap), the audio
- * codecs, the encoders that passed their test clip, the GPU a render would use and the worker.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "MediaCapabilities".
- */
-export interface MediaCapabilities {
-  audio: AudioCodecCaps[];
-  codecs: CodecCaps[];
-  encoders: EncoderCaps[];
-  gpu?: GpuAdapter | null;
-  worker: WorkerInfo;
-}
-/**
- * One codec (and profile and bit depth, when the row is about one) on this machine.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "CodecCaps".
- */
-export interface CodecCaps {
-  /**
-   * The backends that would serve it, decode first, in the order they are tried.
-   */
-  backends: CapBackend[];
-  bitDepth?: number;
-  codec: VideoCodec;
-  decode: CapLevel;
-  encode: CapLevel;
-  guidance?: Guidance[];
-  profile?: Profile;
-}
-/**
- * An encoder that encoded the capability probe's test clip (plan 6B-1 Decision 19).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "EncoderCaps".
- */
-export interface EncoderCaps {
-  adapter?: AdapterId;
-  backend: string;
-  class: VendorClass;
-  codec: VideoCodec;
-  /**
-   * Runs on hardware (VideoToolbox, a hardware MFT, Microsoft's own hardware MFT); the
-   * `hwenc` pool and the proxy kind's resources key on it (Tasks 9, 14).
-   */
-  hw: boolean;
-  /**
-   * Intra-only frames per second at 540p, measured on the test clip (Decision 8).
-   */
-  intraFps?: number;
-  /**
-   * Can encode every frame as a keyframe.
-   */
-  intraOnly: boolean;
-  /**
-   * Concurrent sessions that opened, up to 4; absent when not counted.
-   */
-  sessionLimit?: number;
-}
-/**
- * The GPU adapter frames were composited on (numeric ids, spec §21 decision 7).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "GpuAdapter".
- */
-export interface GpuAdapter {
-  backend: string;
-  device: number;
-  deviceType: string;
-  /**
-   * The driver's identity: 16 hex digits of a digest of its name and full version text, so
-   * a driver update shows (the GPU shader cache's key, sp6 §26.7 answer 8) without the text.
-   * An answer from before it has none.
-   */
-  driverId?: string;
-  /**
-   * The driver's major version, when its version text has a number (the text itself is
-   * not kept).
-   */
-  driverMajor?: number;
-  name: string;
-  /**
-   * A CPU adapter (lavapipe, WARP).
-   */
-  software: boolean;
-  vendor: number;
-}
-/**
- * The worker binary's versions and confinement (v2).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "WorkerInfo".
- */
-export interface WorkerInfo {
-  /**
-   * [`RENDER_VERSION`](crate::RENDER_VERSION): part of every cache key (spec §2.5).
-   */
-  renderVersion: number;
-  sandbox: WorkerSandbox;
-  /**
-   * The compositor's pipeline set (`fin_compositor::shader_digest`: its WGSL and pipeline
-   * code, 16 hex digits): part of the GPU shader cache's key (sp6 §26.7 answer 8). An answer
-   * from before it has none.
-   */
-  shaderDigest?: string;
-  /**
-   * The `fin-workers` crate's version.
-   */
-  version: string;
-}
-/**
- * What `media.capabilities` v1 answers (plan 6A Task 13): codecs, the GPU a render would use
- * (`null` when no adapter, not even a software one, can be opened) and the worker's versions.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "LegacyMediaCapabilities".
- */
-export interface LegacyMediaCapabilities {
-  codecs: CodecCapabilities;
-  gpu?: GpuAdapter | null;
-  worker: LegacyWorkerInfo;
-}
-/**
- * What this machine can decode and encode: the shape of `fin-codecs`' `Capabilities`.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "CodecCapabilities".
- */
-export interface CodecCapabilities {
-  video: LegacyCodecCaps[];
-}
-/**
- * v1: one codec's support, the shape of `fin-codecs`' `CodecSupport`.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "LegacyCodecCaps".
- */
-export interface LegacyCodecCaps {
-  /**
-   * The backends that would be used, decode first.
-   */
-  backends: string[];
-  codec: VideoCodec;
-  decode: CapSupport;
-  encode: CapSupport;
-}
-/**
- * v1: the worker binary's versions.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "LegacyWorkerInfo".
- */
-export interface LegacyWorkerInfo {
-  /**
-   * [`RENDER_VERSION`](crate::RENDER_VERSION): part of every cache key (spec §2.5).
-   */
-  renderVersion: number;
-  /**
-   * The OS confinement the worker applied to itself (spec §3.5.1).
-   */
-  sandbox?: "none" | "landlock" | "worker";
-  /**
-   * The compositor's pipeline set (`fin_compositor::shader_digest`: its WGSL and pipeline
-   * code, 16 hex digits): part of the GPU shader cache's key (sp6 §26.7 answer 8). An answer
-   * from before it has none.
-   */
-  shaderDigest?: string;
-  /**
-   * The `fin-workers` crate's version.
-   */
-  version: string;
-}
 /**
  * What a caption is painted with: the text colour, the optional stroke, background box and
  * highlight (the spoken word's colour), and the layout's top-left in frame px.
@@ -6170,6 +6051,24 @@ export interface Check {
   details: unknown;
   name: string;
   ok: boolean;
+}
+/**
+ * One codec (and profile and bit depth, when the row is about one) on this machine.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CodecCaps".
+ */
+export interface CodecCaps {
+  /**
+   * The backends that would serve it, decode first, in the order they are tried.
+   */
+  backends: CapBackend[];
+  bitDepth?: number;
+  codec: VideoCodec;
+  decode: CapLevel;
+  encode: CapLevel;
+  guidance?: Guidance[];
+  profile?: Profile;
 }
 /**
  * What an opened media original holds (its shallow probe's `media`).
@@ -6680,6 +6579,23 @@ export interface DropReq {
   undrops?: string[];
 }
 /**
+ * A platform decoder the probe dropped from every row of a codec: its one-frame fixture did
+ * not decode (`failed`: it did not open, erred or gave no frame) or passed the decode deadline
+ * (`hung`). Names only (owner decision 7).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "DroppedDecoder".
+ */
+export interface DroppedDecoder {
+  backend: string;
+  class: VendorClass;
+  codec: VideoCodec;
+  /**
+   * `failed` or `hung` (a decoder that did not open is `failed`).
+   */
+  reason: ExclusionReason;
+}
+/**
  * One enabled effect with its parameters resolved at the plan's time. `params` holds the
  * effect's stored and keyframed parameters (the registry's defaults fill the rest).
  *
@@ -6692,6 +6608,35 @@ export interface EffectPlan {
   params?: {
     [k: string]: PlanValue;
   };
+}
+/**
+ * An encoder that encoded the capability probe's test clip (plan 6B-1 Decision 19).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "EncoderCaps".
+ */
+export interface EncoderCaps {
+  adapter?: AdapterId;
+  backend: string;
+  class: VendorClass;
+  codec: VideoCodec;
+  /**
+   * Runs on hardware (VideoToolbox, a hardware MFT, Microsoft's own hardware MFT); the
+   * `hwenc` pool and the proxy kind's resources key on it (Tasks 9, 14).
+   */
+  hw: boolean;
+  /**
+   * Intra-only frames per second at 540p, measured on the test clip (Decision 8).
+   */
+  intraFps?: number;
+  /**
+   * Can encode every frame as a keyframe.
+   */
+  intraOnly: boolean;
+  /**
+   * Concurrent sessions that opened, up to 4; absent when not counted.
+   */
+  sessionLimit?: number;
 }
 /**
  * A project's status as fin-node serves it (`status()`, `takeover()` and the `status` event:
@@ -7070,6 +7015,24 @@ export interface ExcludeSpec {
   caseSensitive: boolean;
   exclude?: string[];
   include?: string[];
+}
+/**
+ * A hardware encoder the probe found but left out: it failed its test clip, so neither the
+ * proxy codec choice nor `hwenc` counts it. Names and the error's code only (owner decision
+ * 7: no OS string).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ExcludedEncoder".
+ */
+export interface ExcludedEncoder {
+  backend: string;
+  class: VendorClass;
+  /**
+   * The error's code (`ENCODE_FAILED`, `ENCODER_HUNG`, `CODEC_UNAVAILABLE`, …).
+   */
+  code: string;
+  codec: VideoCodec;
+  reason: ExclusionReason;
 }
 /**
  * What an open must find (Decision 19 step 3): the catalogued size, mtime and, when the
@@ -7780,6 +7743,46 @@ export interface TransitionState {
 export interface Generation {
   incarnation: string;
   n: number;
+}
+/**
+ * The GPU adapter frames were composited on (numeric ids, spec §21 decision 7).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "GpuAdapter".
+ */
+export interface GpuAdapter {
+  /**
+   * The adapters the compositor enumerated (the backend sets read until one had a GPU, or
+   * the pinned backend's).
+   */
+  adaptersSeen: number;
+  backend: string;
+  device: number;
+  deviceType: string;
+  /**
+   * The driver's identity: 16 hex digits of a digest of its name and full version text, so
+   * a driver update shows (the GPU shader cache's key, sp6 §26.7 answer 8) without the text.
+   * An answer from before it has none.
+   */
+  driverId?: string;
+  /**
+   * The driver's major version, when its version text has a number (the text itself is
+   * not kept).
+   */
+  driverMajor?: number;
+  name: string;
+  pick: AdapterPick;
+  pinSource: AdapterPinSource;
+  /**
+   * Opened by identity: `FIN_GPU_ADAPTER` (`pinSource: env`) or the capability probe
+   * (`probe`).
+   */
+  pinned: boolean;
+  /**
+   * A CPU adapter (lavapipe, WARP).
+   */
+  software: boolean;
+  vendor: number;
 }
 /**
  * What the `library.hash` kind reports for one file; `hash` is `blake3:<hex>`.
@@ -8880,6 +8883,14 @@ export interface Probe {
    */
   media?: MediaInfo;
   size: number;
+  /**
+   * `svg`: the font families its text uses, as usvg resolves them. Never filled here: the
+   * probe only runs the sanitiser's pre-pass, and `finisherd` fills it from `media.svgCheck`'s
+   * answer (the conversion runs only in that throwaway worker, 6D Decision 13). In the
+   * `asset.probe` answer only, never stored: `asset.probe` with a project refuses an SVG
+   * whose families the project does not all pin (`FONT_UNPINNED`).
+   */
+  svgFonts?: string[];
   video?: VideoInfo;
 }
 /**
@@ -9487,6 +9498,60 @@ export interface ManifestPcm {
   key: string;
 }
 /**
+ * What `media.capabilities` v2 answers: per codec, profile and bit depth what this machine
+ * decodes and encodes and through which backend (with guidance for every gap), the audio
+ * codecs, the encoders that passed their test clip (and those left out), the decoders the
+ * probe dropped, whether a timeout made the answer provisional, the GPU a render would use and
+ * the worker.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MediaCapabilities".
+ */
+export interface MediaCapabilities {
+  audio: AudioCodecCaps[];
+  codecs: CodecCaps[];
+  /**
+   * Platform decoders whose fixture failed or timed out (absent when none did).
+   */
+  dropped?: DroppedDecoder[];
+  encoders: EncoderCaps[];
+  /**
+   * Hardware encoders that failed their test clip (absent when none did).
+   */
+  excluded?: ExcludedEncoder[];
+  gpu?: GpuAdapter | null;
+  /**
+   * A timeout left something out (an encoder's clip or intra-only clip hung, a decoder's
+   * fixture passed its deadline): perhaps the machine's load, so `finisherd` asks again
+   * later. Absent when the answer is final.
+   */
+  provisional?: boolean;
+  worker: WorkerInfo;
+}
+/**
+ * The worker binary's versions and confinement (v2).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "WorkerInfo".
+ */
+export interface WorkerInfo {
+  /**
+   * [`RENDER_VERSION`](crate::RENDER_VERSION): part of every cache key (spec §2.5).
+   */
+  renderVersion: number;
+  sandbox: WorkerSandbox;
+  /**
+   * The compositor's pipeline set (`fin_compositor::shader_digest`: its WGSL and pipeline
+   * code, 16 hex digits): part of the GPU shader cache's key (sp6 §26.7 answer 8). An answer
+   * from before it has none.
+   */
+  shaderDigest?: string;
+  /**
+   * The `fin-workers` crate's version.
+   */
+  version: string;
+}
+/**
  * The answer of [`Store::merge`](crate::Store::merge): merge group `merge_id`'s records on
  * the target, in order (or planned and rolled back, `dry_run`); `merged`: the source txIds
  * they copy; `skipped`: the candidates that conflict and were left on the source (with
@@ -10012,9 +10077,9 @@ export interface PluginInput {
  */
 export interface PreflightFacts {
   /**
-   * The cached `media.capabilities` answer, v2 or v1; absent: the static tables.
+   * The cached `media.capabilities` answer (v2); absent: the static tables.
    */
-  caps?: CapsAnswer;
+  caps?: MediaCapabilities;
   destination: DestinationFact;
   /**
    * What `finisherd` knows about the range's layers without rendering (6D's template-check
@@ -11176,6 +11241,72 @@ export interface StripSprite {
 export interface StripTile {
   at: Rational;
   frame: number;
+}
+/**
+ * `media.svgCheck` v1: check the SVG in `in/svg.svg`, whose probe fingerprint is
+ * `fingerprint` (the identity the host caches the verdict under; the worker answers the
+ * bytes' BLAKE3 beside it).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SvgCheckParams".
+ */
+export interface SvgCheckParams {
+  fingerprint: string;
+}
+/**
+ * What a passing check answers.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SvgCheckResult".
+ */
+export interface SvgCheckResult {
+  /**
+   * BLAKE3 of the bytes checked (hex): a look draws only these bytes.
+   */
+  blake3: string;
+  fingerprint: string;
+  /**
+   * The font families usvg asked for (`svgFonts`), sorted.
+   */
+  fonts: string[];
+  /**
+   * Wall time of the check inside the worker (read, pre-pass, conversion, raster).
+   */
+  millis: number;
+  /**
+   * The raster drawn: the largest any look can ask for (`fin_graphics::svg::largest_raster`).
+   */
+  raster: Size;
+  /**
+   * The root's size in px.
+   */
+  size: Size;
+}
+/**
+ * One passing check, as the look needs it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SvgChecked".
+ */
+export interface SvgChecked {
+  blake3: string;
+  fingerprint: string;
+  /**
+   * The raster the check drew: a look's raster is at most this on each axis.
+   */
+  raster: Size;
+}
+/**
+ * `in/svg-checks.json` of a `media.look`: the passing checks of the manifest's SVG assets.
+ * An SVG asset whose fingerprint is not listed (or whose bytes' BLAKE3 differs) is skipped
+ * `LAYER_UNAVAILABLE {reason: svgUnchecked}`. A missing file lists nothing.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SvgChecks".
+ */
+export interface SvgChecks {
+  checks: SvgChecked[];
+  version: number;
 }
 /**
  * A package target's signed custom metadata (`custom` in its publisher's delegated role): one

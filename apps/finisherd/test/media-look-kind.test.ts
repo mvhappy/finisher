@@ -113,12 +113,13 @@ describe("the kind", () => {
       files: [
         { name: "in/snapshot.json", mode: "read" },
         { name: "in/manifest.json", mode: "read" },
+        { name: "in/svg-checks.json", mode: "read" },
         { name: "out/", mode: "write" },
       ],
     });
     const r = makeKindRegistry();
     registerMediaKinds(r, { serverData: "/sd", projects: { prepareMediaJob: () => fail(0), dirOf: () => undefined } });
-    expect(r.family("media")).toMatchObject({ profile: "worker", env: ["FIN_GPU", "VK_ICD_FILENAMES", "VK_DRIVER_FILES", "VK_ADD_DRIVER_FILES"] });
+    expect(r.family("media")).toMatchObject({ profile: "worker", env: ["FIN_GPU", "FIN_GPU_ADAPTER", "VK_ICD_FILENAMES", "VK_DRIVER_FILES", "VK_ADD_DRIVER_FILES"] });
     expect(r.program("media", { params: {} } as never, "warm")).toEqual({ binary: "fin-workers", args: ["media", "--warm"] });
     expect(r.program("media", { params: {} } as never, "cold")).toEqual({ binary: "fin-workers", args: ["media"] });
   });

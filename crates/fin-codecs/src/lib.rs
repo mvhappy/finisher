@@ -14,12 +14,12 @@
 pub mod apple;
 pub mod audio;
 pub mod av1;
-mod caps;
 mod config;
 #[cfg(feature = "testing")]
 pub mod fixture;
 mod frame;
 mod hung;
+pub mod probe;
 mod reader;
 mod registry;
 #[cfg(feature = "testing")]
@@ -31,8 +31,9 @@ pub use audio::{
     DecodedAudio, EncodedLength, open_audio_decoder, open_audio_encoder,
 };
 pub use av1::{DEFAULT_PRESET, DecodeThreads};
-pub use caps::{Capabilities, CodecSupport, Support, capabilities};
-pub use config::{AdapterBinding, DecoderConfig, EncoderConfig, Gop, RateControl, StreamDesc};
+pub use config::{
+    AdapterBinding, DecoderConfig, EXPORT_HANG_FLOOR, EncoderConfig, Gop, RateControl, StreamDesc,
+};
 pub use frame::{DecodedFrame, EncodedPacket, Plane, RawFrame};
 pub use hung::{EncoderSession, FallbackNote, FallbackReason, Fed, HUNG_FRAMES, Output};
 pub use reader::FrameReader;

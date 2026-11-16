@@ -19,7 +19,7 @@ use fin_media::jobs::{
     ProbeDeepParams, ProbeDeepResult, RenderManifest,
 };
 use fin_media::{ColourTags, PixelFormat, Rotation, Size, VideoCodec};
-use media_support::{CLIP_SIZE, Fixture};
+use media_support::{CLIP_SIZE, Fixture, av1_decoder};
 use serde_json::Value;
 use support::{Job, Proc, Run, expect_of, no_calls, spawn_with};
 
@@ -95,16 +95,22 @@ fn probe_deep_reports_backend_and_class() {
     assert_eq!(r.fingerprint, "fp-av1");
     assert_eq!(r.codec, VideoCodec::Av1);
     assert!(r.decodable, "{:?}", r.failure);
-    // 6A's software pair until 6B-1 Task 8's probe: dav1d, a `software` backend.
-    assert_eq!(r.backend.as_deref(), Some("dav1d"));
-    assert_eq!(r.class, Some(VendorClass::Software));
-    assert_eq!(r.hw, Some(false));
+    // The worker's first AV1 decoder (6B-1 Task 8): VideoToolbox on an M3 or later, else dav1d.
+    let (name, class, hw) = av1_decoder();
+    assert_eq!(r.backend.as_deref(), Some(name));
+    assert_eq!(r.class, Some(class));
+    assert_eq!(r.hw, Some(hw));
     assert_eq!(
         r.first_frame,
         Some(FirstFrame {
             width: CLIP_SIZE.width,
             height: CLIP_SIZE.height,
-            format: PixelFormat::I420,
+            // VideoToolbox gives NV12, dav1d I420.
+            format: if class == VendorClass::Os {
+                PixelFormat::Nv12
+            } else {
+                PixelFormat::I420
+            },
         })
     );
     assert_eq!((r.hdr, r.hdr_source, r.failure), (None, None, None));

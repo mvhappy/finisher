@@ -7,8 +7,9 @@
 //   report's decoders for it and `mediaProxyPlan` (fin-media's `plan_key`). The worker computes
 //   it again from the decoder it opens.
 // - **The codec** (Decision 5): `codec` when asked for, else H.264 where the report names a
-//   hardware H.264 encoder, else AV1. An H.264 proxy on a machine without one fails in the
-//   worker, typed: `CODEC_UNAVAILABLE` with `open_encoder`'s guidance.
+//   hardware H.264 encoder, else AV1. An asked-for codec the report has no encoder for (none,
+//   or the probe left it out) is refused before any job: `CODEC_UNAVAILABLE {direction:
+//   encode}` with the codec rows' guidance (`encodeRefusal`).
 // - **A cache hit** answers at once (`serve` records that the entry serves the project and pins
 //   it while the project is open); otherwise a job is submitted (dedupe: the key) and, unless
 //   `wait: false`, waited for. An explicit request, and a consumer's `ensure`, run at `normal`
@@ -29,7 +30,7 @@ import { type MediaCache, mediaProxyPlan, probe as probeFile } from "@finisher/f
 import { Context, Effect } from "effect";
 import { attempt, finError } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
-import { MEDIA_PROXY, decodersOf, proxyCodec } from "../jobs/kinds/media.proxy.ts";
+import { MEDIA_PROXY, decodersOf, encodeRefusal, intraOk, proxyCodec, withGuidance } from "../jobs/kinds/media.proxy.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import type { CapabilitiesCache } from "./caps.ts";
 import { isMaking, joinedView, systemJobs } from "./join.ts";
@@ -283,11 +284,14 @@ export function makeProxyService(deps: ProxyServiceDeps): ProxyService {
 
   const plan = (report: unknown, src: Source, tier: ProxyTier, asked: ProxyCodec | undefined): Effect.Effect<Planned, FinError> =>
     Effect.map(
-      attempt(async () => {
-        const codec = asked ?? proxyCodec(report);
-        const p = mediaProxyPlan({ fingerprint: src.fingerprint, tier, codec, sourceCodec: src.sourceCodec, decoders: decodersOf(report, src.sourceCodec), ...(src.sourceAudio === undefined ? {} : { sourceAudio: src.sourceAudio }) });
-        return { codec, p };
-      }),
+      Effect.mapError(
+        attempt(async () => {
+          const codec = asked ?? proxyCodec(report);
+          const p = mediaProxyPlan({ fingerprint: src.fingerprint, tier, codec, sourceCodec: src.sourceCodec, decoders: decodersOf(report, src.sourceCodec), ...(src.sourceAudio === undefined ? {} : { sourceAudio: src.sourceAudio }) });
+          return { codec, p };
+        }),
+        (e) => withGuidance(e, report, src.sourceCodec),
+      ),
       ({ codec, p }): Planned => ({
         codec,
         key: p.key,
@@ -302,6 +306,7 @@ export function makeProxyService(deps: ProxyServiceDeps): ProxyService {
           projectId: src.projectId,
           branch: src.branch,
           ...(src.display === undefined ? {} : { display: src.display }),
+          ...(tier === "540" && intraOk(report, codec) ? { intraOk: true } : {}),
         },
       }),
     );
@@ -350,6 +355,8 @@ export function makeProxyService(deps: ProxyServiceDeps): ProxyService {
       const report = yield* deps.capabilities(owner);
       const tier = req.tier ?? "540";
       const planned = yield* plan(report, src, tier, req.codec);
+      const refused = req.codec === undefined ? undefined : encodeRefusal(report, req.codec);
+      if (refused !== undefined) return yield* Effect.fail(refused);
       const base = { asset: req.asset, tier, codec: planned.codec, key: planned.key };
       if ((yield* hit(planned.key, req.projectId)) !== undefined) return { ...base, state: "ready", cached: true };
       const joined = yield* system.join(planned.key, { wait: req.wait !== false, timeoutMs: PROXY_WAIT_MS, fix: "the proxy is still being made: fin media status <asset>", inCache: inCache(planned.key, req.projectId) });

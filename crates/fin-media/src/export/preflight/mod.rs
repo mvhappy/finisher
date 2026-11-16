@@ -37,9 +37,7 @@ use super::facts::RenderFacts;
 use super::fit;
 use super::template::FormatTemplate;
 use crate::backend::Os;
-use crate::jobs::{
-    ExportFile, LegacyMediaCapabilities, MediaCapabilities, RenderPurpose, RenderRange,
-};
+use crate::jobs::{ExportFile, MediaCapabilities, RenderPurpose, RenderRange};
 use crate::{Size, VideoCodec};
 
 mod items;
@@ -54,9 +52,9 @@ pub struct PreflightFacts {
     /// The OS the export runs on (this build's when absent): what the static tables hold.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os: Option<Os>,
-    /// The cached `media.capabilities` answer, v2 or v1; absent: the static tables.
+    /// The cached `media.capabilities` answer (v2); absent: the static tables.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub caps: Option<CapsAnswer>,
+    pub caps: Option<MediaCapabilities>,
     /// `renderFacts` at the rev the job will render.
     pub render: RenderFacts,
     pub destination: DestinationFact,
@@ -69,20 +67,10 @@ pub struct PreflightFacts {
     pub layers: Vec<LayerFact>,
 }
 
-/// A capability answer, either shape (`choose::CapsView`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged)]
-pub enum CapsAnswer {
-    V2(MediaCapabilities),
-    V1(LegacyMediaCapabilities),
-}
-
-impl CapsAnswer {
-    pub fn view(&self) -> CapsView<'_> {
-        match self {
-            CapsAnswer::V2(c) => CapsView::V2(c),
-            CapsAnswer::V1(c) => CapsView::V1(c),
-        }
+impl PreflightFacts {
+    /// The capability answer as the encoder choice reads it.
+    pub fn caps_view(&self) -> CapsView<'_> {
+        self.caps.as_ref().map_or(CapsView::Static, CapsView::V2)
     }
 }
 
@@ -216,7 +204,7 @@ struct Shape {
 fn template(f: &PreflightFacts, r: &mut PreflightReport) -> Option<Shape> {
     let t = &f.template;
     let os = f.os.unwrap_or_else(Os::current);
-    let view = f.caps.as_ref().map_or(CapsView::Static, CapsAnswer::view);
+    let view = f.caps_view();
     let mut errs = Vec::new();
     if let Err(e) = choose::encoders_for(t, &view, os, f.purpose.encode_purpose()) {
         errs.push(e);

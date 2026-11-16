@@ -277,6 +277,12 @@ impl Proc {
         }
     }
 
+    /// The exit status, if the process has exited.
+    #[allow(dead_code, reason = "not every test binary polls")]
+    pub fn try_wait(&mut self) -> Option<ExitStatus> {
+        self.child.try_wait().unwrap()
+    }
+
     pub fn wait(&mut self) -> ExitStatus {
         let until = Instant::now() + WAIT;
         loop {
@@ -340,7 +346,8 @@ impl Job {
             job: StartJob {
                 id: "j1".into(),
                 kind: kind.into(),
-                kind_version: 1,
+                // `media.capabilities` is v2 (6B-1 Task 8); every other kind here is v1.
+                kind_version: if kind == "media.capabilities" { 2 } else { 1 },
                 params,
                 checkpoint: None,
                 attempt: 1,
