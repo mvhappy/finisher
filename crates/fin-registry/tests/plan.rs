@@ -189,6 +189,34 @@ fn plan_flags_copyleft_and_refuses_noncommercial() {
     assert_eq!(e.reason(), Some("licenceNonCommercial"));
 }
 
+/// The model licence gate's registry half (plan 8C Decision 9): a model off pl §18.2's list is
+/// a `modelLicence` warning in the plan, not a refusal.
+#[test]
+fn plan_warns_for_models_off_the_licence_list() {
+    let fx = Fx::new();
+    let mut files = default_files();
+    files.push(("i18n/en.json", br#"{"model.tiny": "Finds things"}"#.to_vec()));
+    let models = |license: &str| {
+        json!([{ "id": "tiny", "url": "https://models.example.org/tiny.onnx", "sha256": "0".repeat(64),
+                 "bytes": 1, "license": license, "purpose": "model.tiny" }])
+    };
+    let mut m = code("@acme/tool", "1.0.0", json!([]));
+    m["messages"] = json!("i18n");
+    m["locales"] = json!(["en"]);
+    m["models"] = models("OpenRAIL-M");
+    let plan = fx.plan_target(fx.target(&m, &files)).unwrap();
+    let w = plan
+        .warnings
+        .iter()
+        .find(|w| w.code == "modelLicence")
+        .expect("warned");
+    assert_eq!(w.details["model"], json!("tiny"));
+    assert_eq!(w.details["license"], json!("OpenRAIL-M"));
+    m["models"] = models("Apache-2.0");
+    let plan = fx.plan_target(fx.target(&m, &files)).unwrap();
+    assert!(!codes(&plan).contains(&"modelLicence"), "{:?}", codes(&plan));
+}
+
 #[test]
 fn plan_refuses_incompatible_host_api_platform_and_node() {
     let fx = Fx::new();

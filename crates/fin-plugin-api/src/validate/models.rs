@@ -1,0 +1,179 @@
+//! Models (pl §4.1, §8.2, §18.2; plan 8C Decisions 9 and 10).
+//!
+//! - **The model licence gate** ([`licence_ok`]) accepts exactly pl §18.2's list. Its one
+//!   source-dependent consequence sits in `validate`'s licence family, the existing licence-class
+//!   row of fc §2.3: a bundled manifest with a model off the list is refused
+//!   (`MODEL_LICENCE_REFUSED`); a registry or dev manifest is valid and its plan shows
+//!   [`licence_warnings`] (`modelLicence {model, license}`). Non-commercial weights are refused
+//!   from every source, as before.
+//! - **A model is one file (`url`) or a file set (`files`)**, exactly one of them. A set's
+//!   `sha256` is [`set_digest`] of its files and `bytes` their total, so a recipe's model hashes
+//!   cover every file; each file is a plain, unique name (the name an ONNX graph references
+//!   for its external data) with its own URL, SHA-256 and size.
+
+use std::collections::BTreeSet;
+
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use super::Invalid;
+use super::kind::{hex64, https_url};
+use crate::manifest::{Manifest, ModelFile, RESERVED_DEVICE_NAMES};
+
+/// Pl §18.2's model weight licences: anything else is refused for bundled plugins and flagged
+/// elsewhere (OpenRAIL-style use clauses, Llama-style AUPs, NC, ND and SA terms are off it).
+pub const MODEL_LICENCES: [&str; 6] = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    "CC-BY-4.0",
+];
+
+/// Whether a model's licence is on the list: one SPDX id, exactly (no expression).
+pub fn licence_ok(spdx: &str) -> bool {
+    MODEL_LICENCES.contains(&spdx)
+}
+
+/// A plan warning for a model off the list (registry and dev sources).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelLicenceWarning {
+    /// `modelLicence`.
+    pub code: &'static str,
+    /// `{model, license}`.
+    pub details: Value,
+}
+
+/// One `modelLicence {model, license}` per model whose licence is off the list, in manifest
+/// order. Source-free: a bundled manifest with one never validates.
+pub fn licence_warnings(m: &Manifest) -> Vec<ModelLicenceWarning> {
+    m.models
+        .iter()
+        .filter(|x| !licence_ok(&x.license))
+        .map(|x| ModelLicenceWarning {
+            code: "modelLicence",
+            details: json!({ "model": x.id, "license": x.license }),
+        })
+        .collect()
+}
+
+/// A file set's `(sha256, bytes)`: the SHA-256 (lower-case hex) of the canonical JSON of
+/// `[{name, sha256, bytes}]` sorted by name (keys sorted, no whitespace), and the files' total
+/// size; a set of one file is that file's own SHA-256. The same rule as the model lock's gate
+/// (`scripts/check-model-pins.mjs`), so a manifest and its lock agree on every digest.
+pub fn set_digest(files: &[ModelFile]) -> (String, u64) {
+    if let [one] = files {
+        return (one.sha256.clone(), one.bytes);
+    }
+    let mut sorted: Vec<&ModelFile> = files.iter().collect();
+    sorted.sort_by(|a, b| a.name.as_bytes().cmp(b.name.as_bytes()));
+    let entries: Vec<Value> = sorted
+        .iter()
+        .map(|f| json!({ "bytes": f.bytes, "name": f.name, "sha256": f.sha256 }))
+        .collect();
+    // Keys sorted by fin-core's canonical writer, whatever serde_json's map order.
+    let canonical = fin_core::analysis::canonical_json(&Value::Array(entries))
+        .expect("names, hashes and sizes are canonical JSON");
+    let hex = Sha256::digest(canonical.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let total = sorted.iter().fold(0u64, |t, f| t.saturating_add(f.bytes));
+    (hex, total)
+}
+
+/// `[A-Za-z0-9][A-Za-z0-9._-]{0,127}`, not a Windows device name (with or without an
+/// extension) and not ending in `.`: a name every OS stores as written.
+pub fn file_name_ok(s: &str) -> bool {
+    let b = s.as_bytes();
+    let stem = s.split('.').next().unwrap_or("");
+    !b.is_empty()
+        && b.len() <= 128
+        && b[0].is_ascii_alphanumeric()
+        && b.iter().all(|&c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+        && !s.ends_with('.')
+        && !RESERVED_DEVICE_NAMES.iter().any(|d| d.eq_ignore_ascii_case(stem))
+}
+
+/// Each model's source (`url` xor `files`) and, for a set, its files and digest.
+pub(super) fn check(m: &Manifest, out: &mut Vec<Invalid>) {
+    for (i, model) in m.models.iter().enumerate() {
+        let path = format!("/models/{i}");
+        match (&model.url, &model.files) {
+            (Some(url), None) => {
+                if !https_url(url) {
+                    out.push(bad(&path, "url", &model.id, "the URL is not https"));
+                }
+            }
+            (None, Some(files)) => set(&path, &model.id, files, model, out),
+            _ => out.push(Invalid::manifest(
+                &path,
+                "modelSource",
+                format!("model {}: name exactly one of url and files", model.id),
+            )),
+        }
+    }
+}
+
+fn bad(path: &str, field: &str, id: &str, why: &str) -> Invalid {
+    Invalid::manifest(&format!("{path}/{field}"), "model", format!("model {id}: {why}"))
+}
+
+fn set(
+    path: &str,
+    id: &str,
+    files: &[ModelFile],
+    model: &crate::manifest::ModelRef,
+    out: &mut Vec<Invalid>,
+) {
+    if files.is_empty() {
+        out.push(Invalid::manifest(
+            &format!("{path}/files"),
+            "modelFiles",
+            format!("model {id}: a file set has at least one file"),
+        ));
+        return;
+    }
+    let mut names = BTreeSet::new();
+    for (j, f) in files.iter().enumerate() {
+        let fp = format!("{path}/files/{j}");
+        if !file_name_ok(&f.name) {
+            out.push(Invalid::manifest(
+                &format!("{fp}/name"),
+                "modelFileName",
+                format!("model {id}: {:?} is not a plain file name", f.name),
+            ));
+        } else if !names.insert(f.name.to_ascii_lowercase()) {
+            // Case-folded: two names that differ only in case are one file on macOS and Windows.
+            out.push(Invalid::manifest(
+                &format!("{fp}/name"),
+                "duplicateModelFile",
+                format!("model {id}: file {} is listed twice", f.name),
+            ));
+        }
+        if !https_url(&f.url) {
+            out.push(bad(&fp, "url", id, "the URL is not https"));
+        }
+        if !hex64(&f.sha256) {
+            out.push(bad(&fp, "sha256", id, "sha256 is 64 lowercase hex digits"));
+        }
+        if f.bytes == 0 {
+            out.push(bad(&fp, "bytes", id, "bytes is the file's size"));
+        }
+    }
+    let (sha256, bytes) = set_digest(files);
+    if model.sha256 != sha256 || model.bytes != bytes {
+        out.push(
+            Invalid::manifest(
+                path,
+                "modelSetDigest",
+                format!(
+                    "model {id}: a file set's sha256 is the SHA-256 of its files' canonical list and bytes their total"
+                ),
+            )
+            .with("sha256", sha256)
+            .with("bytes", bytes),
+        );
+    }
+}

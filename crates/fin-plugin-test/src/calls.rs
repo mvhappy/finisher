@@ -134,8 +134,20 @@ impl Calls {
         // Plugin text echoed in a reply is clipped, so the reply always fits one line.
         let method = clip(raw_method);
         let method = method.as_str();
-        let Some(m) = HostMethod::from_name(raw_method) else {
-            let e = match reserved_method(method) {
+        // The 8C methods are typed but not served by this harness until its `analyzer`
+        // profile (8C Task 26): answered as a later batch's, as the host does before Task 16.
+        let pending = matches!(
+            HostMethod::from_name(raw_method),
+            Some(
+                HostMethod::MediaPcm
+                    | HostMethod::AnalysisGet
+                    | HostMethod::AnalysisFind
+                    | HostMethod::JobSubmit
+            )
+        );
+        let Some(m) = HostMethod::from_name(raw_method).filter(|_| !pending) else {
+            let reserved = if pending { Some("8C") } else { reserved_method(method) };
+            let e = match reserved {
                 Some(batch) => err(
                     "INVALID_REQUEST",
                     format!("{method} is not part of host API 1.1"),
@@ -173,6 +185,10 @@ impl Calls {
             HostMethod::ProjectSnapshot | HostMethod::ProjectView => Some("project:read"),
             HostMethod::NetFetch | HostMethod::NetRead => Some("net"),
             HostMethod::Log => None,
+            HostMethod::MediaPcm
+            | HostMethod::AnalysisGet
+            | HostMethod::AnalysisFind
+            | HostMethod::JobSubmit => unreachable!("answered above"),
         };
         if let Some(perm) = perm
             && !self.grants.iter().any(|g| g.key() == perm)
@@ -219,6 +235,10 @@ impl Calls {
                 let p: NetRead = serde_json::from_value(params).expect("decoded");
                 self.read(&p)
             }
+            HostMethod::MediaPcm
+            | HostMethod::AnalysisGet
+            | HostMethod::AnalysisFind
+            | HostMethod::JobSubmit => unreachable!("answered above"),
         }
     }
 

@@ -114,6 +114,7 @@ pub struct PlanModel {
 
 /// A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the
 /// registry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,
+/// `modelLicence {model, license}` (a model off pl §18.2's list),
 /// `registryStale {days}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
