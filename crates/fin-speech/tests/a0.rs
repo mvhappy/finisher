@@ -22,6 +22,9 @@ use std::path::Path;
 use fin_speech::SPEECH_VERSION;
 use serde_json::{Map, Value, json};
 
+#[path = "a0/features.rs"]
+mod features;
+
 const EXPECTED: &str = "tests/a0/expected.json";
 
 /// One corpus case: a name (sorted, numbered by stage) and the bytes it hashes.
@@ -29,7 +32,11 @@ type Case = (&'static str, Vec<u8>);
 
 /// Every case, in name order. Inputs are generated in code (no media files).
 fn cases() -> Vec<Case> {
-    vec![("00-libm-sine-table", libm_sine_table())]
+    vec![
+        ("00-libm-sine-table", libm_sine_table()),
+        ("10-features-whisper-mel-tone-sweep", features::a0_whisper_mel_tone_sweep()),
+        ("11-features-parakeet-mel-speechlike", features::a0_parakeet_mel_speechlike()),
+    ]
 }
 
 /// The seed case: the pinned `libm` transcendentals over a fixed grid, as little-endian `f64`
