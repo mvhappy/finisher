@@ -2,7 +2,7 @@
 //! `cargo run -p fin-codecs --features testing --example make_fixture -- <out.mp4>
 //! [--codec av1|h264|hevc] [--main10] [--b-frames] [--frames N] [--size WxH] [--rate N[/D]]
 //! [--vfr] [--rotate 0|90|180|270] [--keyint N] [--crf N] [--preset N] [--seed N]
-//! [--edits FRAMES:FROM|-,…]`.
+//! [--edits FRAMES:FROM|-,…] [--flash I,J,…]`.
 //!
 //! `--codec` is AV1 (SVT-AV1, the default) or H.264/HEVC from the OS encoder (VideoToolbox on
 //! macOS, through `EncodePurpose::TestFixture`; elsewhere `CODEC_UNAVAILABLE` until the OS
@@ -11,10 +11,15 @@
 //!
 //! `--edits` writes that edit list in place of the computed one, in frame lengths: `5:-,10:5`
 //! is 5 frames of nothing, then 10 frames of the media from its frame 5.
+//!
+//! `--flash` makes those frames sync flashes (`fin_media::testing::sync`: a whole frame of
+//! limited-range white, no frame-id code) in place of their patterns (8-bit clips only).
 
-use fin_codecs::fixture::{ClipSpec, pattern_clip, timing};
+use fin_codecs::RawFrame;
+use fin_codecs::fixture::{ClipSpec, pattern_clip_with, pattern_frame, timing};
 use fin_core::Rational;
 use fin_media::jobs::Profile;
+use fin_media::testing::sync::sync_picture;
 use fin_media::{Rotation, Size, VideoCodec};
 
 fn main() {
@@ -22,6 +27,7 @@ fn main() {
     let mut out = None;
     let mut spec = ClipSpec::default();
     let mut edits = None;
+    let mut flash: Vec<u32> = Vec::new();
     let num = |v: Option<String>, what: &str| -> u64 {
         v.and_then(|v| v.parse().ok())
             .unwrap_or_else(|| panic!("{what} takes a number"))
@@ -61,6 +67,11 @@ fn main() {
             "--preset" => spec.preset = num(args.next(), "--preset") as u8,
             "--seed" => spec.seed = num(args.next(), "--seed"),
             "--edits" => edits = Some(args.next().expect("--edits FRAMES:FROM|-,…")),
+            "--flash" => {
+                flash = (args.next().expect("--flash I,J,…").split(','))
+                    .map(|v| v.parse().expect("--flash takes frame indices"))
+                    .collect()
+            }
             path if out.is_none() && !path.starts_with("--") => out = Some(path.to_string()),
             other => panic!("unknown argument {other}"),
         }
@@ -79,7 +90,18 @@ fn main() {
                 .collect(),
         );
     }
-    let bytes = pattern_clip(&spec).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        flash.is_empty() || spec.profile != Some(Profile::Main10),
+        "--flash makes 8-bit clips only"
+    );
+    let bytes = pattern_clip_with(&spec, |i| {
+        if !flash.contains(&i) {
+            return pattern_frame(&spec, i);
+        }
+        let p = sync_picture(spec.size.width, spec.size.height, true);
+        RawFrame::i420(spec.size, p.y, p.u, p.v)
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
     std::fs::write(&out, bytes).unwrap_or_else(|e| panic!("{out}: {e}"));
     println!("{out}");
 }

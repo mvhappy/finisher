@@ -1,0 +1,149 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { avOffsets, beepOnsets, beepWav, blessing, checkRenderGolden, compareReport, flashFrames, namesPluginAndAv1Web, platformTemplateMode, readF32, reportView, t5Failures, t5Worst } from "./render-lib.mjs";
+
+/** A canned export report, as `fin render --json` prints it. */
+const report = (over = {}) => ({
+  file: { external: false, path: "workspace/shared/exports/x.mp4" },
+  bytes: 1_000_000,
+  blake3: "ab".repeat(32),
+  duration: "4",
+  frames: 120,
+  rate: "30",
+  size: { width: 640, height: 360 },
+  range: { from: "0", to: "4" },
+  template: { name: "av1-web", version: 1 },
+  purpose: "export",
+  video: { codec: "av1", profile: "main", encoder: "svt-av1", class: "software", hw: false, bitrate: 2_000_000 },
+  audio: {
+    codec: "opus",
+    encoder: "libopus",
+    rate: 48_000,
+    channels: 2,
+    bitrate: 160_000,
+    priming: 312,
+    loudness: { target: { integrated: -14, truePeak: -1 }, before: { integrated: -20.5, range: 0, truePeak: -12, samplePeak: -12 }, after: { integrated: -14, range: 0, truePeak: -5.5, samplePeak: -5.5 }, gainDb: 6.5, limited: false, ceiling: -1 },
+  },
+  avOffsetSamples: 0,
+  fellBack: [],
+  verify: { frames: 120, samples: 192_000, first: { psnr: 45.2, ssim: 0.991 }, last: { psnr: 44.1, ssim: 0.99 }, loudnessLu: 0.01 },
+  digests: { plan: "11".repeat(32), render: "22".repeat(32), mix: "33".repeat(32) },
+  warnings: [{ code: "LOUDNESS_TARGET_UNREACHABLE" }],
+  renderVersion: 3,
+  audioVersion: 2,
+  planSamples: [{ at: "0", blake3: "44".repeat(32) }],
+  rev: 12,
+  branch: "main",
+  ...over,
+});
+
+test("the report view leaves out the file, its hash and the encoded digests", () => {
+  const v = reportView(report());
+  assert.equal(v.file, undefined);
+  assert.equal(v.blake3, undefined);
+  assert.deepEqual(v.digests, { plan: "11".repeat(32) });
+  assert.deepEqual(v.warnings, ["LOUDNESS_TARGET_UNREACHABLE"]);
+  assert.deepEqual(compareReport(v, reportView(report({ blake3: "cd".repeat(32), file: { external: true, name: "y.mp4" } }))), []);
+});
+
+test("the report comparison: exact fields, and numbers within their tolerance", () => {
+  const golden = reportView(report());
+  // What the encoder decides moves within its bound.
+  const moved = reportView(report({ bytes: 1_200_000, verify: { frames: 120, samples: 192_000, first: { psnr: 43.0, ssim: 0.98 }, last: { psnr: 46, ssim: 0.995 }, loudnessLu: -0.05 } }));
+  assert.deepEqual(compareReport(moved, golden), []);
+  // Past it, each difference is named with its path and bound.
+  const far = reportView(report({ bytes: 1_300_000, verify: { frames: 120, samples: 192_000, first: { psnr: 41.0, ssim: 0.991 }, last: { psnr: 44.1, ssim: 0.99 }, loudnessLu: 0.2 } }));
+  assert.deepEqual(compareReport(far, golden), ["bytes: got 1300000, expected 1000000 ± 250000", "verify.first.psnr: got 41, expected 45.2 ± 3", "verify.loudnessLu: got 0.2, expected 0.01 ± 0.1"]);
+  // Everything else is exact: a frame more, another encoder, another plan digest, a warning.
+  const other = reportView(report({ frames: 121, video: { ...report().video, encoder: "x" }, digests: { plan: "55".repeat(32), render: "", mix: "" }, warnings: [] }));
+  assert.deepEqual(compareReport(other, golden), [
+    "frames: got 121, expected 120",
+    'video.encoder: got "x", expected "svt-av1"',
+    `digests.plan: got "${"55".repeat(32)}", expected "${"11".repeat(32)}"`,
+    "warnings.0: missing",
+  ]);
+  // The mix's loudness is exact up to formatting.
+  const louder = reportView(report());
+  louder.audio.loudness.gainDb += 0.01;
+  assert.deepEqual(compareReport(louder, golden), [`audio.loudness.gainDb: got ${6.5 + 0.01}, expected 6.5 ± 0.001`]);
+  // A field the golden lacks, or one the report lost.
+  assert.deepEqual(compareReport({ ...golden, extra: 1 }, golden), ["extra: not in the golden"]);
+  const { rate, ...lost } = golden;
+  assert.equal(rate, "30");
+  assert.deepEqual(compareReport(lost, golden), ["rate: missing"]);
+});
+
+test("the goldens: blessing writes them, a later run compares, the mix is per machine class", () => {
+  const dir = mkdtempSync(join(tmpdir(), "render-lib-"));
+  try {
+    const notes = [];
+    const note = (m) => notes.push(m);
+    checkRenderGolden(report(), "linux-x86_64", { dir, bless: true, note });
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, "plans.json"), "utf8")), report().planSamples);
+    assert.equal(JSON.parse(readFileSync(join(dir, "report.json"), "utf8")).mix["linux-x86_64"], "33".repeat(32));
+    checkRenderGolden(report({ bytes: 1_100_000 }), "linux-x86_64", { dir, bless: false, note });
+    checkRenderGolden(report({ digests: { plan: "11".repeat(32), render: "", mix: "99".repeat(32) } }), "macos-aarch64", { dir, bless: false, note });
+    assert.match(notes.at(-1), /none recorded for macos-aarch64/);
+    assert.throws(() => checkRenderGolden(report({ digests: { plan: "11".repeat(32), render: "", mix: "99".repeat(32) } }), "linux-x86_64", { dir, bless: false, note }), /mixDigest/);
+    assert.throws(() => checkRenderGolden(report({ planSamples: [] }), "linux-x86_64", { dir, bless: false, note }), /plans\.json/);
+    assert.throws(() => checkRenderGolden(report({ frames: 119 }), "linux-x86_64", { dir, bless: false, note }), /frames: got 119/);
+    assert.throws(() => checkRenderGolden(report(), "x", { dir: join(dir, "none"), bless: false, note }), /E2E_RENDER_BLESS=1/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("blessing is refused under CI", () => {
+  assert.equal(blessing({}), false);
+  assert.equal(blessing({ E2E_RENDER_BLESS: "1" }), true);
+  assert.throws(() => blessing({ E2E_RENDER_BLESS: "1", CI: "true" }), /refused under CI/);
+});
+
+test("T5's floors and the worst frame", () => {
+  const frames = [{ n: 0, psnr: 45, ssim: 0.99 }, { n: 1, psnr: null, ssim: 1 }, { n: 2, psnr: 37.9, ssim: 0.98 }, { n: 3, psnr: 40, ssim: 0.969 }];
+  assert.deepEqual(t5Failures(frames).map((f) => f.n), [2, 3]);
+  assert.deepEqual(t5Worst(frames), { psnr: [37.9, 2], ssim: [0.969, 3] });
+});
+
+test("the offset detector: flashes, beeps and their pairs", () => {
+  // A flash under a small overlay still reads bright; a run counts once; pattern frames are mid-grey.
+  assert.deepEqual(flashFrames([125, 128, 221, 230, 124, 126, 219, 120]), [2, 6]);
+  // The beeps of a WAV this lib writes: onsets at full amplitude, found at their first sample.
+  const dir = mkdtempSync(join(tmpdir(), "render-lib-"));
+  try {
+    const wav = beepWav(2, [9_600, 48_000, 81_600]);
+    assert.equal(wav.length, 44 + 2 * 48_000 * 2 * 4);
+    const left = new Float32Array(wav.buffer.slice(wav.byteOffset + 44, wav.byteOffset + wav.length)).filter((_, i) => i % 2 === 0);
+    assert.equal(left[9_600], 0.25);
+    assert.equal(left[9_599], 0);
+    writeFileSync(join(dir, "left.f32"), Buffer.from(left.buffer));
+    const read = readF32(join(dir, "left.f32"));
+    assert.equal(read.length, 2 * 48_000);
+    const onsets = beepOnsets(read, 2_400);
+    assert.deepEqual(onsets, [9_600, 48_000, 81_600]);
+    // Frames 6, 30 and 51 at 30 fps start at those samples: offsets 0.
+    assert.deepEqual(avOffsets([6, 30, 51], onsets, [30, 1]).map((p) => p.offset), [0, 0, 0]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  // A beep 48 samples late is 1 ms; at 29.97 fps frame 13 starts at 13 × 1001/30000 s.
+  assert.ok(Math.abs(avOffsets([6], [9_648], [30, 1])[0].offset - 0.001) < 1e-12);
+  assert.ok(Math.abs(avOffsets([13], [20_821], [30_000, 1001])[0].offset - (20_821 / 48_000 - 13_013 / 30_000)) < 1e-12);
+  // A smeared onset still reads as one; silence has none; a missing beep is an error.
+  assert.deepEqual(beepOnsets(Float32Array.from([0, 0.1, 0.3, -0.4, 0.4, 0, 0, 0, 0.4]), 2), [2, 8]);
+  assert.deepEqual(beepOnsets(new Float32Array(16), 4), []);
+  assert.throws(() => avOffsets([6, 30], [9_600], [30, 1]), /2 flashes but 1 beeps/);
+});
+
+test("the platform template rule", () => {
+  assert.equal(platformTemplateMode("linux", { FIN_REQUIRE_PLATFORM_CODECS: "1" }), "refuse");
+  assert.equal(platformTemplateMode("darwin", {}), "either");
+  assert.equal(platformTemplateMode("win32", { FIN_REQUIRE_PLATFORM_CODECS: "1" }), "export");
+  const refusal = { code: "EXPORT_TEMPLATE_UNSUPPORTED", message: "social-9x16-1080p needs H.264", fix: "install the codec plugin, or export with `av1-web`", details: { offer: "av1-web" } };
+  assert.equal(namesPluginAndAv1Web(refusal), true);
+  assert.equal(namesPluginAndAv1Web({ ...refusal, fix: "export with `av1-web`" }), false);
+  assert.equal(namesPluginAndAv1Web({ ...refusal, code: "CODEC_UNAVAILABLE" }), false);
+});

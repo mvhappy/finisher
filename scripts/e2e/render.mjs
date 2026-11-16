@@ -1,0 +1,317 @@
+// The "render" scenario (6E Task 18, spec §9): `fin render` end to end through finisherd's real
+// `media.render` worker. A 640×360 30 fps project of generated AV1 clips (a CFR clip with three
+// flash frames, and a portrait-coded VFR clip tagged 90° that fills the frame), a 1 kHz beep WAV
+// aligned to the flashes, a dissolve, a `multiply` overlay and a retimed `frameBlend: blend`
+// clip is checked (`--check`), then exported with `av1-web`: the report against
+// `render-golden/` (`plans.json` exactly, `report.json` within tolerances: SVT-AV1 is not
+// bit-exact run to run, Decision 14), and the file decoded by `fin-workers`' `reference_render
+// --export` over a copy of the job's `in/`: T5 on every frame, the frame ids against the
+// nearest-frame rule re-derived here, and the A/V offset of each flash/beep pair (≤ 1 ms). Then
+// the refusals: the H.264 template on this OS (`EXPORT_TEMPLATE_UNSUPPORTED`), `--out` into
+// `.finisher/`, a trusted project `PreRender` hook that blocks (`HOOK_BLOCKED`); a long render
+// cancelled with `fin job cancel` (no file at the destination); a proxied clip's original moved
+// away (`ORIGINALS_MISSING` from `--check` and from `fin render`, exit 3, while `fin look` still
+// draws it from the proxy with an `originalOffline` notice) and restored with a new mtime
+// (`ASSET_CHANGED`); and the journal's `job.done` (`media.encoder` names `svt-av1`) with the leak
+// grep over `events/`. `E2E_RENDER_BLESS=1` rewrites the goldens (refused under CI). Needs a GPU
+// adapter (`FIN_GPU`); without one the scenario is skipped, unless `FIN_REQUIRE_GPU=1`.
+import { spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { ROOT, assertEqual, fin, finRaw, live, log, removeTmp, scenarioTmp, startServer, stopServer, waitFor } from "./lib.mjs";
+import { trustProject } from "./hooks-lib.mjs";
+import { copyJobAside, finAsync, machineClass, nearestFrame, vfrPts } from "./look-lib.mjs";
+import { AV_MAX_S, avOffsets, beepOnsets, beepWav, checkRenderGolden, flashFrames, namesPluginAndAv1Web, platformTemplateMode, readF32, t5Failures, t5Worst } from "./render-lib.mjs";
+
+const HOOK = join(ROOT, "scripts", "e2e", "fixtures", "hooks", "hook.mjs");
+/** The CFR clip's flash frames: timeline frames too (it starts the timeline from its frame 0), clear of the dissolve. */
+const FLASHES = [6, 30, 51];
+/** The timeline: 640×360 at 30 fps, 4 s. */
+const RATE = [30, 1];
+const FRAMES = 120;
+/** Frames whose picture mixes two sources: the dissolve around the cut at frame 60, then the blended clip from 3 s. */
+const DISSOLVE = [54, 66];
+const BLENDED = 90;
+
+const need = (ok, what) => {
+  if (!ok) throw new Error(what);
+};
+
+/** Runs a `cargo` command in the repository (the examples the e2e built); throws with its output on failure. */
+function cargo(args) {
+  const r = spawnSync("cargo", args, { cwd: ROOT, encoding: "utf8", maxBuffer: 256 << 20 });
+  if (r.status !== 0) throw new Error(`cargo ${args.join(" ")} failed (exit ${r.status}): ${r.stderr}`);
+  return r.stdout;
+}
+
+const makeFixture = (out, ...opts) => cargo(["run", "-q", "--release", "-p", "fin-codecs", "--features", "testing", "--example", "make_fixture", "--", out, ...opts]);
+
+/** `a.mp4` (640×360 CFR, 90 frames, flashes), `b.mp4` (360×640 VFR tagged 90°, 60 frames) and `beeps.wav` (4 s). */
+function makeFixtures(dir) {
+  makeFixture(join(dir, "a.mp4"), "--size", "640x360", "--rate", "30", "--frames", "90", "--seed", "1", "--flash", FLASHES.join(","));
+  makeFixture(join(dir, "b.mp4"), "--size", "360x640", "--rate", "30", "--frames", "60", "--vfr", "--rotate", "90", "--seed", "2");
+  // Each beep starts on its flash frame's first sample: frame n at n/30 s is sample 1600 n.
+  writeFileSync(join(dir, "beeps.wav"), beepWav(4, FLASHES.map((n) => n * 1600)));
+}
+
+/** A `fin` refusal: exit `status` with `code`; answers the error. */
+function refused(r, status, code, what) {
+  const e = r.json?.error;
+  need(r.status === status && e?.code === code, `${what}: expected ${code} (exit ${status}), got exit ${r.status}: ${r.text} ${r.stderr}`);
+  return e;
+}
+
+/** The assets a refusal lists: `details.assets[].asset`, or its `details.refusals`' ones. */
+const assetsOf = (e) => [...(e.details?.assets ?? []), ...(e.details?.refusals ?? []).flatMap((x) => x.details?.assets ?? [])].map((a) => a.asset);
+
+/** The CPU oracle over a job directory and the file it exported. */
+function oracle(jobDir, file, audioOut) {
+  const out = cargo(["run", "-q", "--release", "-p", "fin-workers", "--example", "reference_render", "--", jobDir, "--export", file, "--audio-out", audioOut]);
+  return JSON.parse(out.trim().split("\n").pop()).export;
+}
+
+/** The frame id the nearest-frame rule picks at timeline frame `n`, or `undefined` where none is readable (flash, dissolve, blend). */
+function expectedId(n) {
+  if (FLASHES.includes(n) || (n >= DISSOLVE[0] && n <= DISSOLVE[1]) || n >= BLENDED) return undefined;
+  // c1: the CFR clip from 0, its frame n. c2: the VFR clip at 2 s from 1 s (tick 30) into the file.
+  if (n < 60) return { field: "id", want: nearestFrame(Array.from({ length: 90 }, (_, i) => i), n) };
+  return { field: "idTurned", want: nearestFrame(vfrPts(60), 30 + (n - 60)) };
+}
+
+const timed = async (n, text, work) => {
+  const t = Date.now();
+  log(`step ${n}: ${text}`);
+  const value = await work();
+  log(`step ${n}: ${((Date.now() - t) / 1000).toFixed(1)}s`);
+  return value;
+};
+
+export async function run() {
+  const started = Date.now();
+  const tmp = scenarioTmp("finisher-e2e-rend-");
+  live.tmp = tmp;
+  const sd = join(tmp, "server");
+  const project = join(tmp, "film");
+  const jobs = join(sd, "jobs");
+  let server;
+  try {
+    mkdirSync(sd, { recursive: true });
+    writeFileSync(join(sd, "settings.json"), JSON.stringify({ fonts: { autoFetch: false } }));
+    server = await startServer(sd);
+    const caps = fin(sd, tmp, ["media", "caps"]);
+    if (!caps.gpu) {
+      if (process.env.FIN_REQUIRE_GPU === "1") throw new Error("FIN_REQUIRE_GPU=1 but the media worker opened no GPU adapter");
+      log("SKIP render: no GPU adapter (set FIN_GPU, or FIN_REQUIRE_GPU=1 to fail)");
+      return;
+    }
+    const f = (args) => fin(sd, project, args);
+    const fr = (args) => finRaw(sd, project, args);
+
+    const created = await timed(1, "project: two generated AV1 clips, a beep WAV, a dissolve, a multiply overlay, a blended retimed clip", () => {
+      const created = fin(sd, tmp, ["project", "create", project, "--name", "Film"]);
+      makeFixtures(project);
+      f(["timeline", "set", "tl1", "resolution", "640x360"]);
+      assertEqual(["a.mp4", "b.mp4", "beeps.wav"].map((n) => f(["asset", "add", n]).resolved.kind), ["media", "media", "media"], "asset kinds");
+      f(["clip", "insert", "--track", "t1", "--asset", "a1", "--at", "0", "--dur", "2s"]);
+      f(["clip", "insert", "--track", "t1", "--asset", "a2", "--at", "2s", "--in", "1s", "--dur", "1s"]);
+      assertEqual(f(["transition", "set", "--between", "c1", "c2", "--kind", "dissolve", "--dur", "0.2s"]).bindings.$transition, "tr1", "the dissolve");
+      // 1 s of the CFR clip from 2 s (past its last flash) at 2/5 speed, each output frame a blend of the two source frames around it.
+      assertEqual(f(["clip", "insert", "--track", "t1", "--asset", "a1", "--at", "3s", "--in", "2s", "--dur", "1s"]).bindings.$clip, "c3", "the blended clip");
+      f(["param", "set", "c3", "speed", "2/5"]);
+      f(["param", "set", "c3", "frameBlend", "blend"]);
+      const v2 = f(["track", "add", "--kind", "video"]).bindings.$track;
+      const over = f(["clip", "insert", "--track", v2, "--asset", "a2", "--at", "0.5s", "--in", "0", "--dur", "1.5s"]).bindings.$clip;
+      f(["param", "set", over, "blend", "multiply"]);
+      // Small and centred: clear of the frame-id corners and of most of a flash.
+      f(["param", "set", over, "transform.scale", "0.3,0.3"]);
+      const a1 = f(["track", "add", "--kind", "audio"]).bindings.$track;
+      f(["clip", "insert", "--track", a1, "--asset", "a3", "--at", "0", "--dur", "4s"]);
+      assertEqual(f(["status"]).timelines.map((tl) => tl.end), ["4"], "timeline length");
+      return created;
+    });
+
+    await timed(2, "fin render --check with every original present: clean", () => {
+      const r = fr(["render", "--check", "--template", "av1-web"]);
+      need(r.status === 0, `--check refused: ${r.text} ${r.stderr}`);
+      const refusals = r.json?.preflight?.refusals ?? r.json?.refusals ?? [];
+      assertEqual(refusals, [], "preflight refusals");
+    });
+
+    const { report, aside } = await timed(3, "fin render --template av1-web --json: the report against render-golden/", async () => {
+      const asideDir = join(tmp, "aside");
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        rmSync(asideDir, { recursive: true, force: true });
+        let done = false;
+        const args = ["render", "--template", "av1-web", "--json", ...(attempt > 1 ? ["--overwrite"] : [])];
+        const pending = finAsync(sd, project, args).finally(() => (done = true));
+        const jobDir = await copyJobAside(jobs, asideDir, () => done);
+        const r = await pending;
+        need(r.status === 0, `fin render exited ${r.status}: ${r.text} ${r.stderr}`);
+        if (jobDir) return { report: r.json, aside: asideDir };
+        log(`attempt ${attempt}: the render ended before its job directory could be copied; again`);
+      }
+      throw new Error("could not copy the render's job directory aside in 3 attempts");
+    });
+    const file = join(project, report.file.path);
+    need(!report.file.external && existsSync(file) && statSync(file).size === report.bytes, `the export at ${file}: ${JSON.stringify(report.file)}`);
+    assertEqual([report.frames, report.verify.frames, report.template.name, report.video.encoder, report.audio.encoder], [FRAMES, FRAMES, "av1-web", "svt-av1", "libopus"], "the report");
+    need(report.avOffsetSamples <= 0.5, `avOffsetSamples ${report.avOffsetSamples}`);
+    log(`report: ${report.bytes} bytes, verify PSNR ${report.verify.first.psnr?.toFixed(2)}/${report.verify.last.psnr?.toFixed(2)} dB, loudness Δ ${report.verify.loudnessLu?.toFixed(4)} LU, mix ${report.digests.mix.slice(0, 12)}…, render ${report.digests.render.slice(0, 12)}…`);
+    checkRenderGolden(report, machineClass(), { note: log });
+
+    await timed(4, "the file decoded against the CPU reference: T5 per frame, frame ids, A/V offset", () => {
+      const audioOut = join(tmp, "left.f32");
+      const o = oracle(aside, file, audioOut);
+      assertEqual([o.frames.length, o.rangeFrames, o.size], [FRAMES, FRAMES, [640, 360]], "decoded frames");
+      assertEqual(o.skipped, [], "layers the reference skipped");
+      const bad = t5Failures(o.frames);
+      need(bad.length === 0, `T5 fails on ${bad.length} frames: ${JSON.stringify(bad.slice(0, 5))}`);
+      const worst = t5Worst(o.frames);
+      log(`T5 worst: PSNR ${worst.psnr[0].toFixed(2)} dB (frame ${worst.psnr[1]}), SSIM ${worst.ssim[0].toFixed(4)} (frame ${worst.ssim[1]})`);
+      let checked = 0;
+      for (const fr of o.frames) {
+        const e = expectedId(fr.n);
+        if (!e) continue;
+        assertEqual(fr[e.field], e.want, `frame id at frame ${fr.n} (${e.field})`);
+        checked++;
+      }
+      log(`frame ids: ${checked} frames equal the nearest-frame rule`);
+      const flashes = flashFrames(o.frames.map((x) => x.meanY));
+      assertEqual(flashes, FLASHES, "flash frames");
+      const left = readF32(audioOut);
+      assertEqual(left.length, report.verify.samples, "decoded samples");
+      const pairs = avOffsets(flashes, beepOnsets(left, 2400), RATE);
+      for (const p of pairs) need(Math.abs(p.offset) <= AV_MAX_S, `A/V offset at frame ${p.frame}: ${(p.offset * 1e3).toFixed(4)} ms (≤ 1 ms)`);
+      log(`A/V offsets: ${pairs.map((p) => `${(p.offset * 1e3).toFixed(4)} ms`).join(", ")}`);
+    });
+
+    await timed(5, "fin render --template social-9x16-1080p: the H.264 template on this OS", () => {
+      const mode = platformTemplateMode(process.platform);
+      const r = fr(["render", "--template", "social-9x16-1080p", "--check"]);
+      if (mode === "export" || (mode === "either" && r.status === 0)) {
+        need(r.status === 0, `FIN_REQUIRE_PLATFORM_CODECS=1: the H.264 export (Batch G) is refused here: ${r.text}`);
+        log("the H.264 template is supported here");
+        return;
+      }
+      const e = refused(r, 5, "EXPORT_TEMPLATE_UNSUPPORTED", "the H.264 template");
+      need(namesPluginAndAv1Web(e), `the refusal names neither the codec plugin nor av1-web: ${JSON.stringify(e)}`);
+      // The real submission is refused the same way, and nothing is submitted.
+      refused(fr(["render", "--template", "social-9x16-1080p"]), 5, "EXPORT_TEMPLATE_UNSUPPORTED", "the H.264 render");
+    });
+
+    await timed(6, "--out into .finisher/ is refused", () => {
+      const e = refused(fr(["render", "--template", "av1-web", "--out", ".finisher/x.mp4"]), 3, "EXPORT_DESTINATION", "--out .finisher/x.mp4");
+      need(["protected", "name"].includes(e.details?.reason), `EXPORT_DESTINATION reason: ${JSON.stringify(e.details)}`);
+      need(!existsSync(join(project, ".finisher", "x.mp4")), "a file landed in .finisher/");
+    });
+
+    await timed(7, "a long render cancelled with fin job cancel: no file at the destination", () => longCancelled(sd, project, f, fr));
+
+    await timed(8, "a trusted project PreRender hook that blocks: HOOK_BLOCKED, no job", async () => {
+      copyFileSync(HOOK, join(project, "hook.mjs"));
+      const hooksFile = join(project, "finisher.hooks.json");
+      writeFileSync(hooksFile, `${JSON.stringify({ hooks: [{ id: "no-export", event: "PreRender", run: ["node", "hook.mjs", "--reply", "block:exports are frozen"], file: "hook.mjs" }] }, null, 2)}\n`);
+      const { trusted } = await trustProject(server, created.project.projectId);
+      need(typeof trusted.hooksHash === "string" && trusted.hooksHash !== "none", `trust answered ${JSON.stringify(trusted)}`);
+      const before = f(["job", "ls", "--kind", "media.render"]).jobs.length;
+      const e = refused(fr(["render", "--template", "av1-web", "--overwrite"]), 7, "HOOK_BLOCKED", "the blocked render");
+      assertEqual([e.details?.hook, e.details?.event], ["no-export", "PreRender"], "the blocking hook");
+      assertEqual(f(["job", "ls", "--kind", "media.render"]).jobs.length, before, "no job submitted");
+      rmSync(hooksFile);
+    });
+
+    await timed(9, "a proxied clip's original moved away: ORIGINALS_MISSING (exit 3) while fin look draws from the proxy", () => {
+      const made = f(["media", "proxy", "a2", "--tier", "1080"]);
+      assertEqual(made.state, "ready", "the proxy of a2");
+      renameSync(join(project, "b.mp4"), join(tmp, "b-away.mp4"));
+      // `--overwrite`: the first export's default destination exists (its refusal would come first).
+      for (const args of [["render", "--check", "--template", "av1-web", "--overwrite"], ["render", "--template", "av1-web", "--overwrite"]]) {
+        const e = refused(fr(args), 3, "ORIGINALS_MISSING", `fin ${args.join(" ")}`);
+        need(assetsOf(e).includes("a2"), `ORIGINALS_MISSING does not list a2: ${JSON.stringify(e)}`);
+      }
+      const look = f(["look", "--at", "2.5s"]);
+      const notices = look.frames[0].notices ?? [];
+      need(notices.some((n) => n.asset === "a2" && n.reason === "originalOffline"), `fin look did not draw a2 from its proxy: ${JSON.stringify(look.frames[0])}`);
+    });
+
+    await timed(10, "the original restored with a new mtime: ASSET_CHANGED", () => {
+      renameSync(join(tmp, "b-away.mp4"), join(project, "b.mp4"));
+      const later = new Date(Date.now() + 60_000);
+      utimesSync(join(project, "b.mp4"), later, later);
+      const e = refused(fr(["render", "--check", "--template", "av1-web", "--overwrite"]), 3, "ASSET_CHANGED", "the touched original");
+      need(e.details?.asset === "a2" || assetsOf(e).includes("a2"), `ASSET_CHANGED does not name a2: ${JSON.stringify(e)}`);
+    });
+
+    await timed(11, "the journal: job.done of the render names svt-av1; no path anywhere in events/", () => journal(sd, tmp, project, report));
+
+    log(`PASS render in ${((Date.now() - started) / 1000).toFixed(1)}s`);
+  } finally {
+    try {
+      if (server) await stopServer(server);
+    } finally {
+      removeTmp(tmp);
+    }
+  }
+}
+
+/** A 1280×720 timeline of ten copies of the CFR clip (30 s, 900 frames), rendered and cancelled once it runs. */
+async function longCancelled(sd, project, f, fr) {
+  const tl = f(["timeline", "add", "--name", "Long", "--resolution", "1280x720"]).bindings.$timeline;
+  const lf = (args) => f(["--timeline", tl, ...args]);
+  // A new timeline has no tracks; a track id names its timeline.
+  const track = lf(["track", "add", "--kind", "video"]).bindings.$track;
+  for (let k = 0; k < 10; k++) lf(["clip", "insert", "--track", track, "--asset", "a1", "--at", k === 0 ? "0" : "end", "--dur", "3s"]);
+  const dest = join(project, "exports", "long.mp4");
+  const sub = fr(["--timeline", tl, "render", "--template", "av1-web", "--out", "exports/long.mp4", "--no-wait"]);
+  need(sub.status === 0, `the long render was not submitted: ${sub.text} ${sub.stderr}`);
+  const job = sub.json?.job?.id ?? sub.json?.job;
+  need(typeof job === "string", `no job id: ${sub.text}`);
+  const show = () => f(["job", "show", job]);
+  // Cancelled mid-encode: once the worker reports 30 video frames done (the audio passes come first).
+  const running = await waitFor("the long render's first video frames", () => {
+    const v = show();
+    if (["succeeded", "failed", "cancelled"].includes(v.state)) throw new Error(`the long render ended before it could be cancelled: ${JSON.stringify(v)}`);
+    return v.state === "running" && v.progress?.phase === "video" && v.progress.done >= 30 ? v : undefined;
+  }, 120_000, () => "", 100);
+  log(`running: ${JSON.stringify(running.progress)}`);
+  const cancelled = f(["job", "cancel", job]);
+  assertEqual(cancelled.state, "cancelled", "the cancelled job");
+  need(cancelled.progress === undefined || cancelled.progress.done < cancelled.progress.total, `the long render finished before the cancel: ${JSON.stringify(cancelled.progress)}`);
+  need(!existsSync(dest), "a file reached the destination of the cancelled render");
+  const left = existsSync(join(project, "exports")) ? readdirSync(join(project, "exports")) : [];
+  assertEqual(left, [], "files left in exports/");
+}
+
+/** Every file under `dir`, as `[path, bytes]`. */
+function filesUnder(dir) {
+  const out = [];
+  for (const e of existsSync(dir) ? readdirSync(dir, { withFileTypes: true }) : []) {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) out.push(...filesUnder(p));
+    else out.push([p, readFileSync(p)]);
+  }
+  return out;
+}
+
+/** `job.done` of the export names its video encoder; no path, folder or file name of the run is in `events/`. */
+async function journal(sd, tmp, project, report) {
+  const entries = () => {
+    const r = finRaw(sd, tmp, ["diagnostics", "export", "--kind", "job.done"]);
+    return r.text.split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.payload?.kind === "media.render");
+  };
+  const done = await waitFor("the renders' job.done entries", () => {
+    const e = entries();
+    return e.filter((x) => x.payload.outcome === "succeeded").length >= 1 && e.some((x) => x.payload.outcome === "cancelled") ? e : undefined;
+  }, 60_000, () => `: ${JSON.stringify(entries().map((e) => e.payload.outcome))}`, 100);
+  const ok = done.find((e) => e.payload.outcome === "succeeded").payload.media;
+  assertEqual(ok?.encoder, { codec: "av1", backend: "svt-av1", hw: false }, "job.done.media.encoder");
+  assertEqual([ok.codec, ok.frames, ok.cacheHit], ["av1", FRAMES, false], "job.done.media");
+  const name = report.file.path.split("/").pop();
+  const secrets = [tmp, project, "a.mp4", "b.mp4", "beeps.wav", "b-away", "long.mp4", name, report.file.path];
+  const files = filesUnder(join(sd, "events")).filter(([p]) => !p.endsWith(`${join("/", "key")}`));
+  need(files.length > 0, "no events/ files");
+  for (const [p, bytes] of files) {
+    for (const s of secrets) need(!bytes.includes(Buffer.from(s)), `${JSON.stringify(s)} in ${p}`);
+  }
+  log(`leak grep: ${files.length} events/ files, ${secrets.length} names, none found`);
+}
