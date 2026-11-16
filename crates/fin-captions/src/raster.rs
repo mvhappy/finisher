@@ -19,7 +19,7 @@ use swash::scale::{ScaleContext, Scaler};
 use zeno::{Fill, PathData, Scratch, Style, Transform};
 
 use crate::emoji::{self, Found, Strikes};
-use crate::limits::Plan;
+use crate::limits::{self, Plan};
 use crate::paint::{Accum, Plane, length, premultiply, word_colour};
 use crate::{CaptionRaster, FontBytes, MAX_SCALE, ShapedText, Size, boxes, stroke};
 
@@ -187,6 +187,7 @@ fn place(
     pen: &Pen,
     fill: bool,
     plan: &mut Plan,
+    scratch: &mut Scratch,
 ) -> Result<Option<Outline>, CoreError> {
     let (x, y) = pen_at(g, pen)?;
     let Some(mut outline) = scaler.scale_outline(g.id) else {
@@ -197,17 +198,18 @@ fn place(
     }
     // Font units are y up: flip about the baseline, then move to the pen.
     outline.transform(&Transform::new(1.0, 0.0, 0.0, -1.0, x as f32, y as f32));
-    // The points' bounds hold the curves; a stroke reaches half its width out (round joins),
-    // and a pixel more for its antialiasing.
-    let b = outline.bounds();
-    let (x0, y0) = (f64::from(b.min.x), f64::from(b.min.y));
-    let (x1, y1) = (f64::from(b.max.x), f64::from(b.max.y));
+    // The boxes zeno will give the masks: its own bounds of the styled path (the stroker runs,
+    // nothing is rasterised), which `Mask::render` snaps out exactly as `Plan::add` does.
+    let mut planned = |what: &str, style: Style| -> Result<(), CoreError> {
+        let b = scratch.bounds(outline.path(), style, None);
+        let (x0, y0) = (f64::from(b.min.x), f64::from(b.min.y));
+        plan.add(what, x0, y0, f64::from(b.max.x), f64::from(b.max.y))
+    };
     if pen.stroke > 0.0 {
-        let r = f64::from(pen.stroke) / 2.0 + 1.0;
-        plan.add("glyph stroke", x0 - r, y0 - r, x1 + r, y1 + r)?;
+        planned("glyph stroke", Style::Stroke(stroke::style(pen.stroke)))?;
     }
     if fill {
-        plan.add("glyph", x0, y0, x1, y1)?;
+        planned("glyph", Style::Fill(Fill::NonZero))?;
     }
     Ok(Some(outline))
 }
@@ -219,6 +221,7 @@ fn outlines<'a>(
     fonts: &'a [FontFile],
     pen: &Pen,
     plan: &mut Plan,
+    scratch: &mut Scratch,
 ) -> Result<Vec<WordOutlines<'a>>, CoreError> {
     // One `FontRef` per (file, face), so swash's caches see one font each, and its `CBDT`
     // strikes (a font without any has `None`).
@@ -279,7 +282,7 @@ fn outlines<'a>(
                     }
                     Some(Found::Unusable) => {}
                     None => {
-                        if let Some(o) = place(&mut scaler, g, pen, fill, plan)? {
+                        if let Some(o) = place(&mut scaler, g, pen, fill, plan, scratch)? {
                             out.outlines.push(o);
                         }
                     }
@@ -320,12 +323,18 @@ fn layer<'a>(acc: &mut Accum, masks: impl IntoIterator<Item = &'a Mask>, colour:
     }
 }
 
-pub(crate) fn draw(
-    caption: &CaptionPlan,
-    shaped: &ShapedText,
-    fonts: &dyn FontBytes,
-    scale: f64,
-) -> Result<CaptionRaster, CoreError> {
+/// Everything a raster draws, planned and checked (phase 1); nothing drawn yet.
+struct Prepared<'a> {
+    pen: Pen,
+    rects: Vec<boxes::RoundRect>,
+    words: Vec<WordOutlines<'a>>,
+    #[cfg_attr(not(test), allow(dead_code))]
+    plan: Plan,
+}
+
+/// The checks before any font file is read: the scale, the origin, a measured plan, and the
+/// plan's boxes equal to the shaped ones (the errors' order is part of the contract).
+fn validate(caption: &CaptionPlan, shaped: &ShapedText, scale: f64) -> Result<(), CoreError> {
     if !(scale.is_finite() && scale > 0.0 && scale <= MAX_SCALE) {
         return Err(invalid(
             "scale",
@@ -336,11 +345,22 @@ pub(crate) fn draw(
     if !(origin[0].is_finite() && origin[1].is_finite()) {
         return Err(invalid("paint.origin", "a caption's origin must be finite"));
     }
-    let Some(layout) = caption.layout.as_ref() else {
+    if caption.layout.is_none() {
         return Err(unmeasured(caption));
-    };
-    crate::check_plan(caption, shaped)?;
-    let bytes = font_bytes(shaped, fonts)?;
+    }
+    crate::check_plan(caption, shaped)
+}
+
+/// Phase 1 for validated input and the font files its glyphs use (`fonts`, borrowed by the
+/// emoji it plans).
+fn prepare<'a>(
+    caption: &CaptionPlan,
+    shaped: &ShapedText,
+    fonts: &'a [FontFile],
+    scale: f64,
+) -> Result<Prepared<'a>, CoreError> {
+    let origin = caption.paint.origin;
+    let layout = caption.layout.as_ref().ok_or_else(|| unmeasured(caption))?;
     let stroke = caption
         .paint
         .stroke
@@ -352,37 +372,53 @@ pub(crate) fn draw(
         scale,
         stroke: (2.0 * stroke * scale) as f32,
     };
-    // Phase 1: everything planned and checked; nothing drawn yet.
     let mut plan = Plan::default();
     let rects = boxes::line_boxes(layout, &caption.paint, scale, &mut plan)?;
-    let words = outlines(shaped, caption, &bytes, &pen, &mut plan)?;
-    // Phase 2: the masks, then the bitmap.
-    let mut scratch = Scratch::new();
-    let backs: Vec<Mask> = rects
-        .iter()
-        .map(|r| boxes::render(r, &mut scratch))
-        .collect();
-    let style = Style::Stroke(stroke::style(pen.stroke));
+    let words = outlines(shaped, caption, fonts, &pen, &mut plan, &mut Scratch::new())?;
+    Ok(Prepared {
+        pen,
+        rects,
+        words,
+        plan,
+    })
+}
+
+/// The masks of `p` (phase 2): the boxes, every glyph's stroke, and each word's fills.
+fn render(p: &Prepared, scratch: &mut Scratch) -> (Vec<Mask>, Vec<Mask>, Vec<Vec<Mask>>) {
+    let backs: Vec<Mask> = p.rects.iter().map(|r| boxes::render(r, scratch)).collect();
+    let style = Style::Stroke(stroke::style(p.pen.stroke));
     let mut strokes = Vec::new();
-    let mut fills: Vec<Vec<Mask>> = Vec::with_capacity(words.len());
-    for w in &words {
+    let mut fills: Vec<Vec<Mask>> = Vec::with_capacity(p.words.len());
+    for w in &p.words {
         let mut fill = Vec::new();
         for o in &w.outlines {
-            if pen.stroke > 0.0 {
-                strokes.push(Mask::render(o.path(), style, &mut scratch));
+            if p.pen.stroke > 0.0 {
+                strokes.push(Mask::render(o.path(), style, scratch));
             }
             if w.fill {
-                fill.push(Mask::render(
-                    o.path(),
-                    Style::Fill(Fill::NonZero),
-                    &mut scratch,
-                ));
+                fill.push(Mask::render(o.path(), Style::Fill(Fill::NonZero), scratch));
             }
         }
         fills.push(fill);
     }
-    // The emoji, decoded and scaled: one that does not decode draws nothing.
-    let images: Vec<Vec<emoji::Image>> = words
+    (backs, strokes, fills)
+}
+
+pub(crate) fn draw(
+    caption: &CaptionPlan,
+    shaped: &ShapedText,
+    fonts: &dyn FontBytes,
+    scale: f64,
+) -> Result<CaptionRaster, CoreError> {
+    validate(caption, shaped, scale)?;
+    let bytes = font_bytes(shaped, fonts)?;
+    let prepared = prepare(caption, shaped, &bytes, scale)?;
+    let mut scratch = Scratch::new();
+    let (backs, strokes, fills) = render(&prepared, &mut scratch);
+    // The emoji, decoded and scaled into their planned boxes: one that does not decode
+    // draws nothing.
+    let images: Vec<Vec<emoji::Image>> = prepared
+        .words
         .iter()
         .map(|w| w.emoji.iter().filter_map(emoji::Planned::render).collect())
         .collect();
@@ -407,12 +443,14 @@ pub(crate) fn draw(
                 width: 0,
                 height: 0,
             },
-            origin,
+            origin: caption.paint.origin,
             rgba8: Vec::new(),
         });
     };
-    // Inside the planned union, which `limits` bounded.
+    // Inside the planned union, which `limits` bounded; checked again on what was drawn
+    // (a backstop: zeno and the plan agree on every mask's box, tested below).
     let (width, height) = ((right - left) as usize, (bottom - top) as usize);
+    limits::check("raster", width as f64, height as f64)?;
     let mut acc = Accum::new(left, top, width, height);
     if let Some(b) = &caption.paint.background {
         layer(&mut acc, &backs, premultiply(b.color));
@@ -439,50 +477,4 @@ pub(crate) fn draw(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The outline points of `ch` in `font` from `scaler`.
-    fn points(scaler: &mut Scaler<'_>, font: FontRef<'_>, ch: char) -> Vec<(f32, f32)> {
-        let gid = font.charmap().map(ch);
-        let outline = scaler.scale_outline(gid).expect("an outline");
-        outline.points().iter().map(|p| (p.x, p.y)).collect()
-    }
-
-    /// One `ScaleContext` serves every face of a block: a face scaled after another must not
-    /// inherit its variation coordinates. `TestVar` has `wght` only; Inter has `opsz` then
-    /// `wght`, so a stale first coordinate would move Inter's optical size.
-    #[test]
-    fn faces_do_not_inherit_variation_coords() {
-        let Some(dir) = std::env::var_os("FIN_FONT_CACHE") else {
-            assert!(
-                std::env::var("FIN_REQUIRE_FONTS").as_deref() != Ok("1"),
-                "no font cache"
-            );
-            eprintln!("skipped: FIN_FONT_CACHE is not set");
-            return;
-        };
-        let inter = std::fs::read(
-            std::path::Path::new(&dir)
-                .join("4989b125924991b90d05b2d16e0e388c48f7d5bb8b30539bbf9c755278d0ccaf"),
-        )
-        .expect("Inter Variable is in the cache");
-        let var = fin_testfonts::test_variable();
-        let inter_ref = FontRef::from_index(&inter, 0).unwrap();
-        let var_ref = FontRef::from_index(&var, 0).unwrap();
-        let mut fresh = ScaleContext::new();
-        let want = points(
-            &mut scaler(&mut fresh, inter_ref, 64.0, 400),
-            inter_ref,
-            'H',
-        );
-        let mut shared = ScaleContext::new();
-        let _ = points(&mut scaler(&mut shared, var_ref, 64.0, 900), var_ref, 'H');
-        let got = points(
-            &mut scaler(&mut shared, inter_ref, 64.0, 400),
-            inter_ref,
-            'H',
-        );
-        assert_eq!(got, want, "Inter after TestVar at wght 900");
-    }
-}
+mod tests;

@@ -100,7 +100,11 @@ pub(crate) fn line_boxes(
         let y = (oy + f64::from(line.top) / 64.0 - pad) * scale;
         let w = (f64::from(line.width) / 64.0 + 2.0 * pad) * scale;
         let h = (f64::from(line.height) / 64.0 + 2.0 * pad) * scale;
-        plan.add("background box", x, y, x + w, y + h)?;
+        // Planned in the `f32`s zeno draws with (`add_round_rect`: right = x + w), so a sum
+        // that rounds up a column is planned too.
+        let (fx, fy, fw, fh) = (x as f32, y as f32, w as f32, h as f32);
+        let (x1, y1) = (f64::from(fx + fw), f64::from(fy + fh));
+        plan.add("background box", f64::from(fx), f64::from(fy), x1, y1)?;
         let r = (radius * scale).min(w / 2.0).min(h / 2.0);
         out.push(RoundRect { x, y, w, h, r });
     }

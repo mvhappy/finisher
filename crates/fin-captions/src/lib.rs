@@ -50,7 +50,7 @@ pub const MAX_SCALE: f64 = 16.0;
 pub const MAX_RASTER_SIDE: u32 = 16_384;
 /// The largest raster, and any one mask in it, in pixels: 8 Mi px (7680 × 1092; a two-line
 /// block on an 8K frame needs about 3 Mpx). Checked before anything is drawn; an accepted
-/// raster peaks at `24 B × MAX_RASTER_PIXELS + MAX_MASK_PIXELS` = 224 MiB (`limits`).
+/// raster peaks at `20 B × MAX_RASTER_PIXELS + MAX_MASK_PIXELS` = 192 MiB (`limits`).
 pub const MAX_RASTER_PIXELS: u64 = 8 * 1024 * 1024;
 /// The largest sum of the pixels of every mask a raster draws (overlapping glyphs count each
 /// time): 32 Mi px, 1 B each.
