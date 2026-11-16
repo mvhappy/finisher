@@ -11,13 +11,16 @@
 //! - **Every handle is verified by its final path** (`GetFinalPathNameByHandleW`): each folder's
 //!   must be its parent's plus its name, the temporary's its folder's plus its name, before
 //!   anything is written (a folder or temporary made by path through a reparse point set in place
-//!   is refused `Escapes` and removed). A folder the commit makes is opened with `DELETE` only
-//!   until it is verified, then reopened with the hold's access (`ReOpenFile`) so the move's own
-//!   open of it is not refused; on any refusal before that it is removed through that handle (or
-//!   by path when it could not be opened), best effort, and the error says whether it was.
-//! - **Removal** is `FileDispositionInfoEx` (delete, POSIX semantics, ignore read-only), falling
-//!   back to `FileDispositionInfo` where the volume does not take it (FAT32, exFAT, some SMB); a
-//!   removal that fails is reported with where the file or folder may remain.
+//!   is refused `Escapes` and removed). A folder the commit makes is opened, like every held
+//!   folder, with exactly the hold's access and share and never with `DELETE` (a `DELETE` handle
+//!   beside the hold, which does not share delete, would make the hold's and the move's own opens
+//!   fail); on a refusal its handle is closed and it is removed by path (`RemoveDirectoryW`, an
+//!   empty folder only; through a reparse point set in place, the empty folder made where it
+//!   leads), best effort, and the error says whether it was.
+//! - **Removal** of a file (the moved file, the temporary) is by its handle:
+//!   `FileDispositionInfoEx` (delete, POSIX semantics, ignore read-only), falling back to
+//!   `FileDispositionInfo` where the volume does not take it (FAT32, exFAT, some SMB); a removal
+//!   that fails is reported with where the file may remain.
 //! - **The move is relative to the held folder's handle** (`FILE_RENAME_INFO.RootDirectory`, the
 //!   bare name), for the job's file and for the copy's temporary (moved by its own handle, which
 //!   shares nothing), and **never replaces**: a confined commit asked to replace is refused
@@ -31,13 +34,12 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
-use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::path::{Component, Path};
 
 use windows_sys::Win32::Foundation::{
     ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_INVALID_PARAMETER,
     ERROR_NOT_SAME_DEVICE, ERROR_NOT_SUPPORTED, ERROR_PATH_NOT_FOUND, GENERIC_WRITE, HANDLE,
-    INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CREATE_NEW, CreateDirectoryW, DELETE, FILE_ATTRIBUTE_NORMAL, FILE_DISPOSITION_FLAG_DELETE,
@@ -45,7 +47,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX, FILE_FLAG_BACKUP_SEMANTICS,
     FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
     FILE_SHARE_WRITE, FILE_TRAVERSE, FileDispositionInfo, FileDispositionInfoEx, OPEN_EXISTING,
-    ReOpenFile, RemoveDirectoryW, SetFileInformationByHandle,
+    RemoveDirectoryW, SetFileInformationByHandle,
 };
 
 use super::{
@@ -78,7 +80,7 @@ fn shown(w: &[u16]) -> String {
     OsString::from_wide(w).to_string_lossy().into_owned()
 }
 
-/// Deletes the file or empty folder behind `h` (opened with `DELETE`): at once with POSIX
+/// Deletes the file behind `h` (opened with `DELETE`): at once with POSIX
 /// semantics, ignoring the read-only attribute (`FileDispositionInfoEx`); where the volume does
 /// not take that (`ERROR_INVALID_PARAMETER`, `ERROR_NOT_SUPPORTED`: FAT32, exFAT, some SMB), the
 /// plain `FileDispositionInfo` (gone when its last handle closes), as Rust's std does. The
@@ -252,23 +254,12 @@ fn hold(root: &Path, root_id: Option<(u64, u64)>, to: &Path) -> Result<Held, Fai
         })();
         let here = match checked {
             Ok(here) => here,
-            // A folder made here and refused is removed by the handle that made it.
+            // A folder made here and refused: its handle closed, then removed by path.
             Err(f) if made => {
-                return Err(with_removal(
-                    f,
-                    &opened,
-                    "the folder made there",
-                    &shown(&cur),
-                ));
+                drop(opened);
+                return Err(remove_made(f, &cur));
             }
             Err(f) => return Err(f),
-        };
-        // A folder made here was opened with `DELETE` (for that removal); it is held without it,
-        // like every other, so the move's own open of the folder is not refused by the hold.
-        let opened = if made {
-            reopen_held(opened, access, share, flags, &cur)?
-        } else {
-            opened
         };
         if folders.is_empty() {
             root_path = here.clone();
@@ -284,10 +275,33 @@ fn hold(root: &Path, root_id: Option<(u64, u64)>, to: &Path) -> Result<Held, Fai
     })
 }
 
-/// Opens the folder `cur` for the hold; when it is missing and `may_make`, makes it (by path:
-/// [`hold`] checks where it landed) and opens it with `DELETE` too. Answers whether it was made.
-/// A folder made whose open fails is removed by path, best effort (`RemoveDirectoryW` removes
-/// only an empty folder).
+/// `f` after removing the folder `cur` the commit made (no handle of the commit is open on it):
+/// by path, best effort. `RemoveDirectoryW` removes only an empty folder; made through a reparse
+/// point set in place, it removes the empty folder made where that leads. The error says whether
+/// the folder was removed.
+fn remove_made(f: Fail, cur: &[u16]) -> Fail {
+    let p = wide(cur);
+    // SAFETY: a NUL-terminated wide string.
+    let note = if unsafe { RemoveDirectoryW(p.as_ptr()) } != 0 {
+        "; the folder made there was removed".to_owned()
+    } else {
+        let e = io::Error::last_os_error();
+        format!(
+            "; the folder made there could not be removed ({e}); it may remain at {}",
+            shown(cur)
+        )
+    };
+    Fail {
+        message: format!("{}{note}", f.message),
+        ..f
+    }
+}
+
+/// Opens the folder `cur` for the hold, with exactly the hold's access and share (never
+/// `DELETE`: a handle with it beside the hold, which does not share delete, would refuse the
+/// hold's own opens and the move's); when it is missing and `may_make`, makes it first (by path:
+/// [`hold`] checks where it landed). Answers whether it was made; a folder made whose open fails
+/// is removed by path ([`remove_made`]).
 fn open_or_make(
     cur: &[u16],
     may_make: bool,
@@ -314,41 +328,9 @@ fn open_or_make(
         }
         return create_file(cur, access, share, OPEN_EXISTING, flags).map(|h| (h, false));
     }
-    match create_file(cur, access | DELETE, share, OPEN_EXISTING, flags) {
-        Ok(h) => Ok((h, true)),
-        Err(f) => {
-            // SAFETY: the NUL-terminated wide string above.
-            let removed = unsafe { RemoveDirectoryW(p.as_ptr()) } != 0;
-            let note = if removed {
-                "; the folder made there was removed".to_owned()
-            } else {
-                format!("; the folder made there may remain at {}", shown(cur))
-            };
-            Err(Fail {
-                message: format!("{}{note}", f.message),
-                ..f
-            })
-        }
-    }
-}
-
-/// The handle `made` (with `DELETE`) reopened with the hold's access and share (`ReOpenFile`),
-/// the `DELETE` one closed; if that fails, the folder is removed through `made`.
-fn reopen_held(
-    made: OwnedHandle,
-    access: u32,
-    share: u32,
-    flags: u32,
-    cur: &[u16],
-) -> Result<OwnedHandle, Fail> {
-    // SAFETY: a valid handle; the flags are a directory's open flags.
-    let h = unsafe { ReOpenFile(made.as_raw_handle() as HANDLE, access, share, flags) };
-    if h == INVALID_HANDLE_VALUE {
-        let f = Fail::io(io::Error::last_os_error());
-        return Err(with_removal(f, &made, "the folder made there", &shown(cur)));
-    }
-    // SAFETY: `ReOpenFile` returned a new handle that we own.
-    Ok(unsafe { OwnedHandle::from_raw_handle(h as _) })
+    create_file(cur, access, share, OPEN_EXISTING, flags)
+        .map(|h| (h, true))
+        .map_err(|f| remove_made(f, cur))
 }
 
 /// Moves the file behind `h` to `name` in the held folder `dir`, relative to its handle and

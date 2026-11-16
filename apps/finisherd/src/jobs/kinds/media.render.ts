@@ -186,11 +186,11 @@ export function commitError(e: unknown, jobDir: string, file: ExportReport["file
   return finError(err.code, err.message.split(d.file).join(rel), { ...(err.details as object), file: rel }, err.fix);
 }
 
-/** The device of `path`, or of its nearest existing ancestor (a confined commit's folder is made by fin-shm, after this). */
 /** Windows, an agent's export with `--overwrite` and a file there: refused until Batch G runs the confined commit on a host. */
 const REPLACE_UNSUPPORTED = (file: ExportReport["file"]): FinError =>
   finError("EXPORT_DESTINATION", "an agent's export does not replace a file on Windows yet", { reason: "exists", file }, "remove the existing file or export under a new name");
 
+/** The device of `path`, or of its nearest existing ancestor (a confined commit's folder is made by fin-shm, after this). */
 const defaultDevOf = async (path: string): Promise<bigint> => {
   for (let cur = path; ; cur = dirname(cur)) {
     try {
