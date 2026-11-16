@@ -1,7 +1,9 @@
 //! The sample table and the sampling rule (spec §10.2): one function, [`frame_at`], decides
-//! which source frame every consumer (preview, `fin look`, QA, export) shows at a source time.
+//! which source frame every consumer (preview, `fin look`, QA, export) shows at a source time;
+//! [`frame_pair_at`], beside it, the two frames a blended clip mixes (6D Decision 26).
 
 use std::cmp::Ordering;
+use std::ops::Range;
 
 use fin_core::{CoreError, Rational};
 use serde_json::json;
@@ -175,6 +177,119 @@ pub fn frame_at(table: &SampleTable, s: Rational) -> FrameAt {
     }
 }
 
+/// The two frames around a source time (6D Decision 26, frame blending): `a` the last frame
+/// with `pts ≤ s`, `b` the next, `w = (s − pts(a)) / (pts(b) − pts(a))` exactly. One frame
+/// alone (`a = b`, `w = 0`) when `s` is exactly a frame's pts, at or past the last frame's pts,
+/// or before the first: then `a` is the frame [`frame_at`] shows, so drawing it is drawing
+/// without blending. Whenever `a ≠ b`, [`frame_at`]'s frame is one of the two. With a clip's
+/// source range `[in, out)` ([`frame_pair_at`]'s `range`) and `s` inside it, also one frame
+/// when the pair would reach outside it: `a` (the last frame inside, which [`frame_at`] shows
+/// only up to the midpoint) when `b`'s pts is at or past `out`; `b` (the first frame inside,
+/// which [`frame_at`] shows only past the midpoint) when `a`'s pts is before `in`; and
+/// [`frame_at`]'s frame when both are outside (no frame's pts falls in the range).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FramePairAt {
+    /// Indices into [`SampleTable::frames`]; `b` is `a` or `a + 1`.
+    pub a: usize,
+    pub b: usize,
+    /// `b`'s weight, in `[0, 1)`: 0 when `a = b`.
+    pub w: Rational,
+    /// As [`FrameAt::out_of_range`].
+    pub out_of_range: bool,
+}
+
+impl FramePairAt {
+    /// The weight as the compositors take it, converted once from the exact `w`
+    /// ([`Rational::to_f64`], then rounded to `f32`; IEEE-754 steps, the same on every
+    /// platform).
+    pub fn weight(&self) -> f32 {
+        self.w.to_f64() as f32
+    }
+}
+
+fn gcd(mut a: u128, mut b: u128) -> u128 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+/// `num / den` (`0 < num < den`) as a reduced [`Rational`]; when the reduced parts pass 64
+/// bits (a time with a denominator near `i64::MAX` on a 90 kHz track), both are shifted right
+/// together until they fit, and the numerator is then clamped to `1 … d − 1`, so the weight
+/// stays strictly between 0 and 1 (a pair always mixes, never collapses to `b` or to a weight
+/// of 0 with `a ≠ b`): off by less than 2⁻⁶⁰ relative, far below the `f32` it becomes.
+fn ratio(num: u128, den: u128) -> Rational {
+    let g = gcd(num, den).max(1);
+    let (mut n, mut d) = (num / g, den / g);
+    while d > i64::MAX as u128 {
+        n >>= 1;
+        d >>= 1;
+    }
+    let d = d.max(2);
+    let n = n.clamp(1, d - 1);
+    Rational::new(n as i64, d as i64).expect("a positive denominator")
+}
+
+/// The pair of frames around source time `s` (see [`FramePairAt`]), kept inside the clip's
+/// source range `[in, out)` when there is one (6D Decision 26, owner amendment 2026-11-15 and
+/// Owner question 14: `Layer.source.in` / `.out`): while `s` is in the range, a pair reaching
+/// a frame before `in` or at or past `out` draws the frame inside alone, so a cut in the
+/// source just outside the range never ghosts into the clip's first or last frames. Outside
+/// the range (a transition's handles: past `out` on the outgoing side, before `in` on the
+/// incoming one) the pair is the unbounded one, since handle footage is shown deliberately.
+/// Every comparison is exact (`s·timescale` against `pts` in 128-bit integers). O(log n).
+pub fn frame_pair_at(
+    table: &SampleTable,
+    s: Rational,
+    range: Option<Range<Rational>>,
+) -> FramePairAt {
+    let frames = &table.frames;
+    let ts = table.timescale as i128;
+    let den = s.den() as i128;
+    // s in ticks × den.
+    let scaled = s.num() as i128 * ts;
+    let at = |i: usize| frames[i].pts as i128 * den;
+    // The number of frames with pts ≤ s.
+    let k = frames.partition_point(|f| f.pts as i128 * den <= scaled);
+    let nearest = frame_at(table, s);
+    let out_of_range = nearest.out_of_range;
+    let single = |i: usize| FramePairAt {
+        a: i,
+        b: i,
+        w: Rational::zero(),
+        out_of_range,
+    };
+    if k == 0 {
+        return single(0);
+    }
+    let a = k - 1;
+    if a + 1 == frames.len() || at(a) == scaled {
+        return single(a);
+    }
+    // pts(i) against a bound `x`: pts(i)·x.den against x.num·timescale (x.den > 0).
+    let cmp = |i: usize, x: Rational| {
+        (frames[i].pts as i128 * x.den() as i128).cmp(&(x.num() as i128 * ts))
+    };
+    if let Some(r) = range.filter(|r| r.contains(&s)) {
+        let before = cmp(a, r.start) == Ordering::Less;
+        let past = cmp(a + 1, r.end) != Ordering::Less;
+        match (before, past) {
+            (true, true) => return single(nearest.index),
+            (true, false) => return single(a + 1),
+            (false, true) => return single(a),
+            (false, false) => {}
+        }
+    }
+    let (num, span) = (scaled - at(a), at(a + 1) - at(a));
+    FramePairAt {
+        a,
+        b: a + 1,
+        w: ratio(num as u128, span as u128),
+        out_of_range,
+    }
+}
+
 /// The decode index of the sync sample a decoder must start from to output presented frame
 /// `i`: the last sync sample at or before the frame in decode order, or the one before it
 /// when the frame is a leading picture of an open GOP (it precedes that sync sample in
@@ -197,4 +312,28 @@ pub fn decode_start(table: &SampleTable, i: usize) -> usize {
         };
     }
     at.decode_index as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `ratio` keeps `0 < w < 1` (so `a ≠ b` always has a weight and never `b` alone) even when
+    /// the reduced parts pass 64 bits and are shifted: `2⁶³ / (2⁶³ + 1)` would shift to 1, and
+    /// `1 / (2⁶⁴ + 1)` to 0.
+    #[test]
+    fn ratio_stays_inside_the_open_interval() {
+        let one = Rational::from_int(1);
+        for (num, den) in [
+            (1u128 << 63, (1u128 << 63) + 1),
+            (1, (1u128 << 64) + 1),
+            ((1u128 << 90) - 1, 1u128 << 90),
+            (1, 3),
+            (2, 4),
+        ] {
+            let w = ratio(num, den);
+            assert!(w.is_positive() && w < one, "{num}/{den}: {w}");
+        }
+        assert_eq!(ratio(2, 4), Rational::new(1, 2).unwrap());
+    }
 }

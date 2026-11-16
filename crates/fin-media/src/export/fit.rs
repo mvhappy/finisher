@@ -1,0 +1,255 @@
+//! The export's output size, the frame fit, bitrates and H.264 levels (6E plan Decisions 3, 7).
+//!
+//! Integer maths only (`scripts/check-eval-floats.mjs` refuses any float type here): sizes and
+//! offsets are exact, so the letterbox and the T5 oracle place the picture identically.
+//!
+//! - [`fit_inside`]: the timeline is drawn at the largest even size of its own aspect inside the
+//!   template's frame (each side the nearest even number to the exact scaled length), centred,
+//!   with even offsets so the NV12 chroma sites align. Equal aspects, to within one pixel after
+//!   rounding, have no bars.
+//! - [`aspect_fit_warning`]: `EXPORT_ASPECT_FIT` for a fit with bars, in one shape.
+//! - [`output_size`]: a fixed template's size, or the timeline's rounded down to even; 64–8192
+//!   each way (AV1 needs even sizes of at least 64).
+//! - [`bitrate`]: a VBR target, or `bppMilli / 1000 × width × height × rate` clamped.
+//! - [`h264_level`]: the smallest level of ITU-T H.264 Table A-1 whose MaxFS, MaxMBPS and MaxBR
+//!   (High: `cpbBrVclFactor` 1250) admit the frame, its macroblock rate and the bitrate.
+
+use fin_core::{CoreError, Rational};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use super::template::{FormatTemplate, RcRule, SizeRule};
+use crate::Size;
+
+/// Where the rendered picture sits in the template's frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Viewport {
+    /// The template's frame (the encoded size).
+    pub frame: Size,
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Viewport {
+    /// Whether black bars surround the picture (`EXPORT_ASPECT_FIT`).
+    pub fn has_bars(&self) -> bool {
+        (self.width, self.height) != (self.frame.width, self.frame.height)
+    }
+
+    /// The picture's size (what the plan is rendered at).
+    pub fn picture(&self) -> Size {
+        Size {
+            width: self.width,
+            height: self.height,
+        }
+    }
+}
+
+/// The even number nearest to `num / den` (halves round up), at least 2.
+fn nearest_even(num: u64, den: u64) -> u32 {
+    // round(num / (2·den)) · 2.
+    let halves = (num + den) / (2 * den);
+    u32::try_from((halves * 2).max(2)).unwrap_or(u32::MAX - 1)
+}
+
+/// The largest even picture of `timeline`'s aspect inside `frame`, centred with even offsets.
+/// `frame` is even (a template size); a degenerate timeline (a zero side) fills the frame.
+pub fn fit_inside(timeline: Size, frame: Size) -> Viewport {
+    let (tw, th) = (u64::from(timeline.width), u64::from(timeline.height));
+    let (fw, fh) = (u64::from(frame.width), u64::from(frame.height));
+    let (width, height) = if tw == 0 || th == 0 {
+        (frame.width, frame.height)
+    } else if tw * fh >= th * fw {
+        // As wide as the frame or wider: full width.
+        (frame.width, nearest_even(fw * th, tw).min(frame.height))
+    } else {
+        (nearest_even(fh * tw, th).min(frame.width), frame.height)
+    };
+    let centre = |outer: u32, inner: u32| ((outer - inner) / 2) & !1;
+    Viewport {
+        frame,
+        x: centre(frame.width, width),
+        y: centre(frame.height, height),
+        width,
+        height,
+    }
+}
+
+/// The warning `EXPORT_ASPECT_FIT {timeline: [w, h], frame: [w, h], template, viewport}` when
+/// `vp` (the fit of `timeline` into `template`'s frame) has bars; the one constructor, so the
+/// worker's report and the preflight say it alike.
+pub fn aspect_fit_warning(timeline: Size, vp: &Viewport, template: &str) -> Option<CoreError> {
+    let f = vp.frame;
+    vp.has_bars().then(|| {
+        CoreError::new(
+            "EXPORT_ASPECT_FIT",
+            format!(
+                "the {}x{} timeline is fitted into {template}'s {}x{} frame on black bars",
+                timeline.width, timeline.height, f.width, f.height
+            ),
+        )
+        .with_details(json!({
+            "timeline": [timeline.width, timeline.height],
+            "frame": [f.width, f.height],
+            "template": template,
+            "viewport": { "x": vp.x, "y": vp.y, "width": vp.width, "height": vp.height },
+        }))
+    })
+}
+
+const MIN_SIDE: u32 = 64;
+const MAX_SIDE: u32 = 8192;
+
+/// `EXPORT_TEMPLATE_UNSUPPORTED` for one reason, with the template's name and its video codec.
+fn unsupported(
+    t: Option<&FormatTemplate>,
+    reason: &str,
+    message: String,
+    extra: serde_json::Value,
+) -> CoreError {
+    let codec = t.map_or(json!("h264"), |t| json!(t.video.codec));
+    let mut details = json!({
+        "reason": reason,
+        "missing": [{ "codec": codec, "direction": "encode", "reason": reason }],
+    });
+    if let Some(t) = t {
+        details["template"] = json!(t.name);
+    }
+    if let (Some(d), Some(x)) = (details.as_object_mut(), extra.as_object()) {
+        d.extend(x.clone());
+    }
+    CoreError::new("EXPORT_TEMPLATE_UNSUPPORTED", message).with_details(details)
+}
+
+/// The encoded size: the template's fixed size, or the timeline's rounded down to even.
+pub fn output_size(t: &FormatTemplate, timeline: Size) -> Result<Size, CoreError> {
+    let size = match t.video.size {
+        SizeRule::Fixed { width, height } => Size { width, height },
+        SizeRule::Timeline => Size {
+            width: timeline.width & !1,
+            height: timeline.height & !1,
+        },
+    };
+    let side = MIN_SIDE..=MAX_SIDE;
+    if !side.contains(&size.width) || !side.contains(&size.height) {
+        return Err(unsupported(
+            Some(t),
+            "size",
+            format!(
+                "{} cannot export {}x{}: each side must be an even {MIN_SIDE}–{MAX_SIDE}",
+                t.name, size.width, size.height
+            ),
+            json!({ "size": [size.width, size.height] }),
+        )
+        .with_fix(
+            "export a timeline of at least 64 × 64 pixels, or a template with a fixed size",
+        ));
+    }
+    Ok(size)
+}
+
+/// The video bitrate for `size` at `rate` (b/s).
+pub fn bitrate(t: &FormatTemplate, size: Size, rate: Rational) -> u32 {
+    match t.video.rc {
+        RcRule::Vbr { bps } => bps,
+        RcRule::VbrPerPixel {
+            bpp_milli,
+            min_bps,
+            max_bps,
+        } => {
+            let (num, den) = rate_parts(rate);
+            let pixels = u128::from(size.width) * u128::from(size.height);
+            let bps = u128::from(bpp_milli) * pixels * num / (1000 * den);
+            // `max(min).min(max)`, not `clamp`: a template that skipped `validate` (deserialised in a
+            // worker) may have `min > max`, and `clamp` panics on it.
+            let clamped = bps.max(u128::from(min_bps)).min(u128::from(max_bps));
+            u32::try_from(clamped).unwrap_or(max_bps)
+        }
+    }
+}
+
+/// A positive rate as `(num, den)`; a non-positive rate counts as 0 frames a second.
+fn rate_parts(rate: Rational) -> (u128, u128) {
+    match (u128::try_from(rate.num()), u128::try_from(rate.den())) {
+        (Ok(n), Ok(d)) if d > 0 => (n, d),
+        _ => (0, 1),
+    }
+}
+
+/// An H.264 level as its `level_idc` (10 × the level: 40 is 4.0, 42 is 4.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct H264Level {
+    pub idc: u8,
+}
+
+impl std::fmt::Display for H264Level {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}", self.idc / 10, self.idc % 10)
+    }
+}
+
+/// ITU-T H.264 Table A-1: `(level_idc, MaxMBPS, MaxFS, MaxBR in cpbBrVclFactor bit/s units)`.
+/// Level 1b is left out (the next row, 1.1, admits everything it does for High).
+const LEVELS: [(u8, u64, u64, u64); 19] = [
+    (10, 1_485, 99, 64),
+    (11, 3_000, 396, 192),
+    (12, 6_000, 396, 384),
+    (13, 11_880, 396, 768),
+    (20, 11_880, 396, 2_000),
+    (21, 19_800, 792, 4_000),
+    (22, 20_250, 1_620, 4_000),
+    (30, 40_500, 1_620, 10_000),
+    (31, 108_000, 3_600, 14_000),
+    (32, 216_000, 5_120, 20_000),
+    (40, 245_760, 8_192, 20_000),
+    (41, 245_760, 8_192, 50_000),
+    (42, 522_240, 8_704, 50_000),
+    (50, 589_824, 22_080, 135_000),
+    (51, 983_040, 36_864, 240_000),
+    (52, 2_073_600, 36_864, 240_000),
+    (60, 4_177_920, 139_264, 240_000),
+    (61, 8_355_840, 139_264, 480_000),
+    (62, 16_711_680, 139_264, 800_000),
+];
+
+/// High profile's `cpbBrVclFactor` (Table A-2): MaxBR counts in units of 1250 bit/s.
+const HIGH_BR_FACTOR: u64 = 1250;
+
+/// The smallest H.264 level (High profile) for `size` at `rate` and `bps`.
+pub fn h264_level(size: Size, rate: Rational, bps: u32) -> Result<H264Level, CoreError> {
+    let (w_mb, h_mb) = (
+        u64::from(size.width.div_ceil(16)),
+        u64::from(size.height.div_ceil(16)),
+    );
+    let fs = w_mb * h_mb;
+    let (num, den) = rate_parts(rate);
+    for (idc, max_mbps, max_fs, max_br) in LEVELS {
+        // A.3.1: the frame within MaxFS, each side within √(8 · MaxFS) macroblocks, the
+        // macroblock rate within MaxMBPS (exact: fs · rate ≤ MaxMBPS), the bitrate within MaxBR.
+        let fits = fs <= max_fs
+            && w_mb * w_mb <= 8 * max_fs
+            && h_mb * h_mb <= 8 * max_fs
+            && u128::from(fs) * num <= u128::from(max_mbps) * den
+            && u64::from(bps) <= max_br * HIGH_BR_FACTOR;
+        if fits {
+            return Ok(H264Level { idc });
+        }
+    }
+    Err(unsupported(
+        None,
+        "level",
+        format!(
+            "no H.264 level admits {}x{} at {}/{} fps and {bps} b/s (level 6.2 is the highest)",
+            size.width,
+            size.height,
+            rate.num(),
+            rate.den()
+        ),
+        json!({ "size": [size.width, size.height], "bps": bps }),
+    )
+    .with_fix("export a smaller size, a lower rate or bitrate, or with `av1-web`"))
+}

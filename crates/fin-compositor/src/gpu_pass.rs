@@ -125,13 +125,26 @@ pub(crate) fn too_large(what: &str, size: Size, max: u32) -> CoreError {
     .with_details(json!({ "what": what, "width": size.width, "height": size.height, "limit": max }))
 }
 
-/// The per-frame state the layer passes share.
+/// The per-frame state the layer passes share: the current accumulation (the frame's or the
+/// innermost open group's), its frame and size.
 pub(crate) struct Frame<'a> {
     pub(crate) gpu: &'a Gpu,
     pub(crate) enc: wgpu::CommandEncoder,
     pub(crate) acc: [wgpu::Texture; 2],
     pub(crate) cur: usize,
     /// The open transition's upper accumulation (a ping-pong pair and its current target).
+    pub(crate) upper: Option<([wgpu::Texture; 2], usize)>,
+    pub(crate) acc_key: Key,
+    pub(crate) resolution: Resolution,
+    pub(crate) out: Size,
+    /// The levels below the innermost open group (6D Decision 11): an explicit stack.
+    pub(crate) parents: Vec<Parent>,
+}
+
+/// What a group keeps of its parent's level while it is open (`group/gpu.rs`).
+pub(crate) struct Parent {
+    pub(crate) acc: [wgpu::Texture; 2],
+    pub(crate) cur: usize,
     pub(crate) upper: Option<([wgpu::Texture; 2], usize)>,
     pub(crate) acc_key: Key,
     pub(crate) resolution: Resolution,

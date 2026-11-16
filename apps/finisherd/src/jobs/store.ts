@@ -20,11 +20,15 @@ import { registerChain } from "../control/migrations.ts";
 import { jobs0001 } from "../control/migrations/jobs/0001.ts";
 import { jobs0002 } from "../control/migrations/jobs/0002.ts";
 import { jobs0003 } from "../control/migrations/jobs/0003.ts";
+import { jobs0004 } from "../control/migrations/jobs/0004.ts";
 import { ulid } from "../control/ulid.ts";
 import type { ItemOutcome } from "./kinds.ts";
 
-// 0002 only adds a column an older reader ignores, 0003 only indexes: it still reads the chain.
-registerChain("jobs", [jobs0001, jobs0002, jobs0003], { formatVersion: 3, minReaderVersion: 1 });
+// 0002 only adds a column an older reader ignores and 0003 only indexes. 0004's `host` must not be
+// ignored: a reader before it would replay a recovered matte job's `onSucceeded` without the
+// caller's guard, and job kinds are looked up by name alone (no reader refuses a kind version), so
+// only the chain fences it: readers before 4 refuse the database (6D Task 17 review B4).
+registerChain("jobs", [jobs0001, jobs0002, jobs0003, jobs0004], { formatVersion: 4, minReaderVersion: 4 });
 
 const DAY_MS = 86_400_000;
 export const RETENTION_MAX_AGE_MS = 7 * DAY_MS;
@@ -41,6 +45,8 @@ export interface NewJobRow {
   readonly owner: JobOwner;
   readonly via?: JobVia;
   readonly rights?: unknown;
+  /** The submitter's state for the kind's hooks (`SubmitSpec.host`): never in a view. */
+  readonly host?: unknown;
   readonly project?: string;
   readonly library?: string;
   readonly parent?: string;
@@ -83,6 +89,7 @@ export type JobRow = JobView & {
   readonly phase: JobPhase;
   readonly checkpoint?: unknown;
   readonly extra?: unknown;
+  readonly host?: unknown;
   readonly isolation?: unknown;
   readonly stats?: unknown;
   readonly pausedFrom?: JobState;
@@ -139,6 +146,7 @@ interface Row {
   dedupeKey: string | null;
   checkpoint: string | null;
   extra: string | null;
+  host: string | null;
   result: string | null;
   error: string | null;
   isolation: string | null;
@@ -187,6 +195,7 @@ function toRow(r: Row, itemErrors: ReadonlyArray<JobItemError>): JobRow {
   opt("error", parse(r.error));
   opt("checkpoint", parse(r.checkpoint));
   opt("extra", parse(r.extra));
+  opt("host", parse(r.host));
   opt("isolation", parse(r.isolation));
   opt("stats", parse(r.stats));
   opt("pausedFrom", r.pausedFrom);
@@ -199,13 +208,13 @@ function toRow(r: Row, itemErrors: ReadonlyArray<JobItemError>): JobRow {
 
 /** The public view of a row (the engine's own columns removed). */
 export function viewOf(row: JobRow): JobView {
-  const { phase: _p, checkpoint: _c, extra: _e, isolation: _i, stats: _s, pausedFrom: _f, ...view } = row;
+  const { phase: _p, checkpoint: _c, extra: _e, host: _h, isolation: _i, stats: _s, pausedFrom: _f, ...view } = row;
   return view;
 }
 
 const COLUMNS =
   "id, kind, kindVersion, family, params, ownerKind, ownerId, via, rights, project, library, parent, priority, state, phase, " +
-  "pausedFrom, warm, attempts, maxAttempts, idemKey, dedupeKey, checkpoint, extra, result, error, isolation, stats, createdAt, " +
+  "pausedFrom, warm, attempts, maxAttempts, idemKey, dedupeKey, checkpoint, extra, host, result, error, isolation, stats, createdAt, " +
   "startedAt, finishedAt, nextRunAt";
 
 /**
@@ -234,9 +243,9 @@ export class JobStore {
     const p = (sql: string): StatementSync => db.prepare(sql);
     this.#s = {
       insert: p(
-        `INSERT INTO jobs (id, kind, kindVersion, family, params, ownerKind, ownerId, via, rights, project, library, parent, ` +
+        `INSERT INTO jobs (id, kind, kindVersion, family, params, ownerKind, ownerId, via, rights, host, project, library, parent, ` +
           `priority, state, warm, maxAttempts, idemKey, dedupeKey, createdAt) ` +
-          `VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)`,
+          `VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)`,
       ),
       get: p(`SELECT ${COLUMNS} FROM jobs WHERE id = ?`),
       itemErrors: p("SELECT item, error FROM job_items WHERE jobId = ? AND error IS NOT NULL ORDER BY item"),
@@ -308,6 +317,7 @@ export class JobStore {
       row.owner.id,
       json(row.via),
       json(row.rights),
+      json(row.host),
       row.project ?? null,
       row.library ?? null,
       row.parent ?? null,

@@ -460,14 +460,16 @@ fn digest<'a>(rows: impl Iterator<Item = &'a Entry>, cases: &BTreeSet<String>) -
 
 /// The plan rows of every case without captions, as they were before plan 6D Task 7 grew the
 /// caption plan: those plans hold no caption, so their bytes must not move.
-const NON_CAPTION_DIGEST: &str = "d16d638f2fb93e2854e211b5bed4ce230a5feed4a1ab68492e4a35df9501ff04";
+const NON_CAPTION_DIGEST: &str = "d9b5c0dff0da45735ffbdb25de22c0f56173442bd0800a8de34e75ac46c79cca";
 
 /// The cases [`NON_CAPTION_DIGEST`] covers: every case without captions when it was taken.
-/// Cases added since are pinned by `corpus_plans_match_expected` and left out of it.
-const NON_CAPTION_CASES: [&str; 19] = [
+/// Cases added since are pinned by `corpus_plans_match_expected` and left out of it, as is
+/// `03-bezier-mask`, whose plans moved on purpose in plan 6D Task 16 (each mask gained its
+/// matte time, `MaskPlan.time`, and its mattes became `matte` assets): the digest is the other
+/// 18 cases' rows, unchanged.
+const NON_CAPTION_CASES: [&str; 18] = [
     "01-bezier-transform",
     "02-bezier-crop-opacity",
-    "03-bezier-mask",
     "04-bezier-color-adjust",
     "05-bezier-lut-blur",
     "06-graphic-slots",
@@ -566,9 +568,14 @@ fn corpus_22_hash() {
     );
 }
 
-/// The plan rows of cases 01 to 23, as they were before plan 6D Task 4b added `frameBlend`.
+/// The plan rows of cases 01 to 23 but [`MOVED_IN_6D_TASK_16`], as they were before plan 6D
+/// Task 4b added `frameBlend`.
 const PRE_FRAME_BLEND_DIGEST: &str =
-    "71c0797f542eed7b702e6f7b8ea8dff88ddfb8cd21d95413bde0ce95a0e0f623";
+    "ab2a725544f2f83fc2618cb21a0c89cefbb66013c5f185cbe3412dd81371bf06";
+
+/// The case whose plans plan 6D Task 16 moved on purpose (each mask's matte time,
+/// `MaskPlan.time`); the digests below leave it out and it stays pinned row by row.
+const MOVED_IN_6D_TASK_16: &str = "03-bezier-mask";
 
 /// Plan 6D Task 4b (Decision 26): `frameBlend` is skipped at `none` in the model and the plan,
 /// so every case older than it keeps its bytes: no project file or plan names it, and their
@@ -579,9 +586,9 @@ fn frame_blend_absent_bytes_unchanged() {
     let older: BTreeSet<String> = cases()
         .into_iter()
         .map(|(id, ..)| id)
-        .filter(|id| id.as_str() < "24")
+        .filter(|id| id.as_str() < "24" && id.as_str() != MOVED_IN_6D_TASK_16)
         .collect();
-    assert_eq!(older.len(), 23, "{older:?}");
+    assert_eq!(older.len(), 22, "{older:?}");
     for (id, _, project) in cases().iter().filter(|(id, ..)| older.contains(id)) {
         // The parsed model re-serialised, so a field written at its default would show.
         let text = serde_json::to_string(project).unwrap();
@@ -612,7 +619,9 @@ fn frame_blend_absent_bytes_unchanged() {
 
 /// Plan 6D Task 4b: the frame-blend case is pinned (one row per frame in `expected.json`,
 /// compared by [`corpus_plans_match_expected`]) and its plans carry what it is for: `blend` on
-/// the clips that set it, nested ones included, and nothing on the others or the image.
+/// the clips that set it, nested ones included, and nothing on the others or the image; the
+/// blended clips' source range, `source.in` (`sourceIn`) and `source.out` (their out-point),
+/// and neither anywhere else.
 #[test]
 fn corpus_24_rows() {
     const CASE: &str = "24-frame-blend";
@@ -652,6 +661,26 @@ fn corpus_24_rows() {
                 l.get("frameBlend").cloned().unwrap_or(Value::Null),
                 want,
                 "t={t} {item}"
+            );
+            // The blended clips carry their source range, `sourceIn` to `sourceIn + duration ×
+            // speed` (Decision 26, owner amendment 2026-11-15 and Owner question 14); nothing
+            // else does.
+            let range = match item {
+                "c2" => [Value::from("0"), Value::from("2")],
+                "c3" => [Value::from("1"), Value::from("3/2")],
+                "c4" => [Value::from("1/3"), Value::from("7/3")],
+                _ => [Value::Null, Value::Null],
+            };
+            let bound = |k: &str| {
+                l.get("source")
+                    .and_then(|s| s.get(k))
+                    .cloned()
+                    .unwrap_or(Value::Null)
+            };
+            assert_eq!(
+                [bound("in"), bound("out")],
+                range,
+                "t={t} {item}: source range"
             );
             seen.insert(item.to_owned());
         }

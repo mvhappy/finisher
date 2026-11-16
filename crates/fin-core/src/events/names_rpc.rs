@@ -15,7 +15,7 @@ use super::names::NameTable;
 /// `settings.write` RPCs, the review RPCs with `history.drop`
 /// (5E Task 4), `history.log` (review batch L), 6B-1's `media.cache.status|gc`,
 /// `asset.reprobe`, `media.proxy`, `media.proxy.status`, `media.thumbs` and `media.url`, 6C's
-/// `media.pcm`, `media.waveform` and `media.listen`, and
+/// `media.pcm`, `media.waveform` and `media.listen`, 6D's `media.matte.encode`, and
 /// `agent.hooks.list` (7F Task 2).
 pub static RPC_METHODS: NameTable = NameTable::new(
     "RPC_METHODS",
@@ -127,6 +127,7 @@ pub static RPC_METHODS: NameTable = NameTable::new(
         "media.capabilities",
         "media.listen",
         "media.look",
+        "media.matte.encode",
         "media.pcm",
         "media.probeDeep",
         "media.proxy",

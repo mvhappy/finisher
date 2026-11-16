@@ -208,6 +208,7 @@ mod tests {
             fingerprint: fp.into(),
             original,
             proxies: Vec::new(),
+            refused: None,
         }
     }
 

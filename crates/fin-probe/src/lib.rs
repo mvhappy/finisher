@@ -22,6 +22,7 @@ pub mod lottie;
 mod lut;
 mod open;
 pub mod svg;
+mod table;
 mod wav;
 
 use fin_container::{Demuxer, Limits};
@@ -33,6 +34,7 @@ use fin_media::MediaInfo;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+pub use table::video_table;
 
 /// The version of what [`probe_reader`] puts in a [`Probe`] (plan 5D Decision 35). The library
 /// catalog stores it per file; a higher number re-queues only the probe stage. **Bump it
@@ -40,8 +42,12 @@ use serde_json::json;
 /// decision (sub-project 6 does, from 6A-2 on). 2: WebM/Matroska probes as media (6B-1
 /// Task 12; refused before). 3: SVGs are sanitised (`SVG_UNSAFE`, `SVG_INVALID`) and report
 /// `svgFonts` (6D Task 14). 4: an SVG is only sniffed (a leading `<`): no size, no sanitiser
-/// (6D Decision 13: the pre-pass and the size are `media.svgCheck`'s).
-pub const PROBE_VERSION: u32 = 4;
+/// (6D Decision 13: the pre-pass and the size are `media.svgCheck`'s). 5: the sniff also needs
+/// `<svg` in the first 64 KiB, so XML, HTML and XMP files are refused again (Task 14 re-review
+/// of fd583fd4, S4). 6: the first element after the prolog must be `<svg` or `<PREFIX:svg` (an
+/// HTML page with an inline icon is no SVG, `<s:svg>` is; follow-up review of 6b3cffbb). Each
+/// bump re-probes every catalogued file of every kind once.
+pub const PROBE_VERSION: u32 = 6;
 
 const SAMPLE: u64 = 64 * 1024;
 /// Files smaller than this are hashed whole instead of as head/middle/tail samples.
@@ -220,8 +226,9 @@ pub(crate) fn read_all<R: Read + Seek>(
     Ok(all)
 }
 
-/// SVG when the text's first markup is `<` (a sniff: `svg.rs`), else `.cube` when its first
-/// keyword is one; anything else is not a kind.
+/// SVG when the text's first markup is `<` and its first 64 KiB hold `<svg` (a sniff:
+/// `svg.rs`), else `.cube` when its first keyword is one; anything else is not a kind (other
+/// markup is refused unread: a `.cube` never starts with `<`).
 fn probe_text<R: Read + Seek>(
     file: &mut R,
     size: u64,
@@ -232,8 +239,10 @@ fn probe_text<R: Read + Seek>(
     if size > READ_LIMIT {
         return Err(unsupported(path, "file too large"));
     }
-    if svg::is_svg(file, path)? {
-        return svg::probe(file, size, path, stage);
+    match svg::markup(file, path)? {
+        svg::Markup::Svg => return svg::probe(file, size, path, stage),
+        svg::Markup::Other => return Err(unsupported(path, "unknown file type")),
+        svg::Markup::None => {}
     }
     let bytes = read_all(file, size, path)?;
     let text = std::str::from_utf8(&bytes).map_err(|_| unsupported(path, "text is not UTF-8"))?;

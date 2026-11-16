@@ -1323,6 +1323,7 @@ dependencies = [
  "image-webp",
  "imagesize",
  "kamadak-exif",
+ "memchr",
  "png",
  "resvg",
  "serde",
@@ -1475,6 +1476,7 @@ version = "0.0.0"
 dependencies = [
  "fin-core",
  "fin-fonts",
+ "fin-media",
  "fin-plugin-api",
  "fin-plugin-test",
  "fin-registry",

@@ -46,4 +46,7 @@ pub(super) const MEDIA_UNAVAILABLE_CODES: &[&str] = &[
     // An SVG's `media.svgCheck` could not run (6D Task 14: no media worker, the queue full,
     // cancelled, a staging failure), at `asset.probe`: `details.reason`; retry later.
     "SVG_UNCHECKED",
+    // No matte producer runs on this server (6D Task 17, `media.matte.encode`): sub-project 8's
+    // plugins bring them; a test-hooks build has its own.
+    "MATTE_PRODUCER_UNAVAILABLE",
 ];

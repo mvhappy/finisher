@@ -104,8 +104,24 @@
     "reason": "Unit tests write fixture clips and stat them by path; the module itself opens originals only through fin-library's no-follow opener."
   },
   {
+    "path": "crates/fin-workers/src/media/pairs.rs",
+    "reason": "Unit tests write a fixture clip and open it by path; the module decodes through readers the open cache opened."
+  },
+  {
     "path": "crates/fin-node/tests/media_inputs.rs",
     "reason": "Tests build and inspect temporary trees by path; none is a library reader."
+  },
+  {
+    "path": "crates/fin-node/tests/media_matte_stage.rs",
+    "reason": "Tests build and inspect temporary trees by path; none is a library reader."
+  },
+  {
+    "path": "crates/fin-node/tests/render_prepare.rs",
+    "reason": "Tests build and inspect temporary trees and job input folders by path; prepareRenderJob opens originals only through fin-library's no-follow opener."
+  },
+  {
+    "path": "crates/fin-node/tests/render_facts.rs",
+    "reason": "Tests build and inspect temporary trees by path; the facts under test open originals only through fin-library's no-follow opener."
   },
   {
     "path": "crates/fin-node/src/vault/file.rs",
@@ -130,6 +146,10 @@
   {
     "path": "crates/fin-node/src/media/cache",
     "reason": "The media cache lists, moves and removes its own entry directories under server data (cache/media/); never a library path. Entry files are opened through fin-shm's checked open."
+  },
+  {
+    "path": "crates/fin-node/src/media/locate.rs",
+    "reason": "Resolves an absolute media or font original (the user's file wherever it is, host links such as macOS /var included); the file is then opened through fin_library::open_for_read and its fingerprint or SHA-256 checked through that handle. Never a library path."
   },
   {
     "path": "crates/fin-node/tests/media_cache.rs",
@@ -162,5 +182,17 @@
   {
     "path": "crates/fin-workers/src/media/listen_tests.rs",
     "reason": "Unit tests write a fixture WAV into a temporary directory and stat it by path; never a library path."
+  },
+  {
+    "path": "crates/fin-workers/src/media/render_audio_test.rs",
+    "reason": "Unit tests write fixture originals and a pcm48 entry into temporary directories, stat and remove them by path, and check the export's scratch file; never a library path."
+  },
+  {
+    "path": "crates/fin-workers/src/media/render_encode_test.rs",
+    "reason": "Unit tests read the export's MP4 back from a temporary job directory by path; never a library path."
+  },
+  {
+    "path": "crates/fin-workers/src/media/render_verify_test.rs",
+    "reason": "Unit tests write an export into a temporary job directory, read it back and overwrite it by path; never a library path."
   }
 ]

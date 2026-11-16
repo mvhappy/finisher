@@ -170,6 +170,8 @@ pub(crate) struct Track {
     pending: Vec<u8>,
     pending_from: usize,
     pending_ticks: u64,
+    /// Ticks of an empty edit before the media ([`Mp4Writer::delay_start`]).
+    pub delay: u64,
     #[cfg(feature = "testing")]
     pub knobs: knobs::TrackKnobs,
 }
@@ -184,6 +186,7 @@ impl Track {
             pending: Vec::new(),
             pending_from: 0,
             pending_ticks: 0,
+            delay: 0,
             #[cfg(feature = "testing")]
             knobs: Default::default(),
         }
@@ -252,6 +255,24 @@ impl<W: Read + Write + Seek> Mp4Writer<W> {
         }
         let ts = t.sample_rate;
         self.add(TrackKind::Audio(t), ts)
+    }
+
+    /// Presents `track`'s first sample `ticks` (the track's timescale) after the movie's start,
+    /// with an empty edit before the media (a matte at a source table whose first frame is not at
+    /// 0, 6D Decision 22). Before the first sample; fragmented output has no edit list.
+    pub fn delay_start(&mut self, track: TrackRef, ticks: u64) -> Result<(), CoreError> {
+        if self.started {
+            return Err(invalid(
+                "a track's start is set before the first sample",
+                json!({}),
+            ));
+        }
+        let t = self
+            .tracks
+            .get_mut(track.0 as usize)
+            .ok_or_else(|| invalid("unknown track", json!({ "track": track.0 })))?;
+        t.delay = ticks;
+        Ok(())
     }
 
     /// Sets a track's test-only knobs.

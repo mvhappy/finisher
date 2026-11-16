@@ -2,8 +2,9 @@
 
 use fin_media::backend::VendorClass;
 use fin_media::jobs::{
-    AdapterId, AudioCodecCaps, Batch, CapBackend, CapLevel, CodecCaps, Direction, EncoderCaps,
-    Guidance, GuidanceCode, MediaCapabilities, Profile, WorkerInfo, WorkerSandbox,
+    AdapterId, AudioCodecCaps, BackendAvoid, BackendRef, Batch, CapBackend, CapLevel, CodecCaps,
+    Direction, DroppedDecoder, EncoderCaps, ExcludedEncoder, ExclusionReason, Guidance,
+    GuidanceCode, MediaCapabilities, Profile, WorkerInfo, WorkerSandbox,
 };
 use fin_media::{AudioCodec, VideoCodec};
 use serde_json::json;
@@ -26,6 +27,7 @@ fn report() -> MediaCapabilities {
                 guidance: vec![Guidance {
                     code: GuidanceCode::CodecPlugin,
                     batch: None,
+                    direction: None,
                     fix: "install the codec plugin".into(),
                 }],
             },
@@ -39,6 +41,7 @@ fn report() -> MediaCapabilities {
                 guidance: vec![Guidance {
                     code: GuidanceCode::LaterBatch,
                     batch: Some(Batch::B6b2),
+                    direction: None,
                     fix: "arrives with VA-API".into(),
                 }],
             },
@@ -51,6 +54,7 @@ fn report() -> MediaCapabilities {
             guidance: vec![Guidance {
                 code: GuidanceCode::LaterBatch,
                 batch: Some(Batch::B6c),
+                direction: None,
                 fix: "arrives with the audio batch".into(),
             }],
         }],
@@ -68,6 +72,20 @@ fn report() -> MediaCapabilities {
                 driver_major: Some(32),
             }),
         }],
+        excluded: vec![ExcludedEncoder {
+            backend: "mf-hw".into(),
+            class: VendorClass::Gpu,
+            codec: VideoCodec::H264,
+            reason: ExclusionReason::Hung,
+            code: "ENCODER_HUNG".into(),
+        }],
+        dropped: vec![DroppedDecoder {
+            backend: "videotoolbox".into(),
+            class: VendorClass::Os,
+            codec: VideoCodec::Av1,
+            reason: ExclusionReason::Failed,
+        }],
+        provisional: true,
         gpu: None,
         worker: WorkerInfo {
             version: "0.0.0".into(),
@@ -101,6 +119,15 @@ fn v2_round_trips_with_camel_case_wire_names() {
     assert_eq!(v["audio"][0]["guidance"][0]["batch"], "6C");
     assert_eq!(v["encoders"][0]["hw"], true);
     assert_eq!(
+        v["excluded"][0],
+        json!({"backend": "mf-hw", "class": "gpu", "codec": "h264", "reason": "hung", "code": "ENCODER_HUNG"})
+    );
+    assert_eq!(
+        v["dropped"][0],
+        json!({"backend": "videotoolbox", "class": "os", "codec": "av1", "reason": "failed"})
+    );
+    assert_eq!(v["provisional"], true);
+    assert_eq!(
         serde_json::to_value(Profile::Main422_10).unwrap(),
         "main422_10"
     );
@@ -113,8 +140,14 @@ fn v2_round_trips_with_camel_case_wire_names() {
 fn empty_guidance_is_left_out_and_reads_back() {
     let mut r = report();
     r.codecs[0].guidance.clear();
+    r.excluded.clear();
+    r.dropped.clear();
+    r.provisional = false;
     let v = serde_json::to_value(&r).unwrap();
     assert!(v["codecs"][0].get("guidance").is_none());
+    for absent in ["excluded", "dropped", "provisional"] {
+        assert!(v.get(absent).is_none(), "{absent}");
+    }
     assert_eq!(serde_json::from_value::<MediaCapabilities>(v).unwrap(), r);
 }
 
@@ -181,4 +214,49 @@ fn profiles_from_stream_numbers() {
         Some(Profile::ProRes422)
     );
     assert_eq!(of(VideoCodec::H264, b"avc1", None, 8, Yuv420), None);
+}
+
+#[test]
+fn the_avoid_set_is_the_dropped_decoders_and_the_excluded_encoders() {
+    let a = report().avoid();
+    let r = |backend: &str, codec| BackendRef {
+        backend: backend.into(),
+        codec,
+    };
+    assert_eq!(a.decoders, [r("videotoolbox", VideoCodec::Av1)]);
+    assert_eq!(a.encoders, [r("mf-hw", VideoCodec::H264)]);
+    assert!(a.decoder("videotoolbox", VideoCodec::Av1));
+    assert!(!a.decoder("videotoolbox", VideoCodec::H264));
+    assert!(a.encoder("mf-hw", VideoCodec::H264));
+    assert!(!a.encoder("videotoolbox", VideoCodec::H264));
+    // The wire form `extra.avoid` carries; empty lists are left out, unknown fields refused.
+    assert_eq!(
+        serde_json::to_value(&a).unwrap(),
+        json!({"decoders": [{"backend": "videotoolbox", "codec": "av1"}],
+               "encoders": [{"backend": "mf-hw", "codec": "h264"}]})
+    );
+    assert_eq!(
+        serde_json::to_value(BackendAvoid::default()).unwrap(),
+        json!({})
+    );
+    assert!(BackendAvoid::default().is_empty());
+    assert!(serde_json::from_value::<BackendAvoid>(json!({"decoder": []})).is_err());
+}
+
+/// A guidance line from before `direction` (an answer cached by an older worker) reads as one
+/// about both directions.
+#[test]
+fn guidance_without_direction_is_about_both() {
+    let g: Guidance = serde_json::from_value(serde_json::json!({
+        "code": "codecPlugin",
+        "fix": "install the codec plugin"
+    }))
+    .unwrap();
+    assert_eq!(g.direction, None);
+    assert!(g.about(Direction::Decode) && g.about(Direction::Encode));
+    let enc: Guidance = serde_json::from_value(serde_json::json!({
+        "code": "codecPlugin", "direction": "encode", "fix": "x"
+    }))
+    .unwrap();
+    assert!(enc.about(Direction::Encode) && !enc.about(Direction::Decode));
 }

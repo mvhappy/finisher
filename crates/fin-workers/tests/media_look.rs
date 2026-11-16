@@ -80,7 +80,11 @@ fn hello_lists_the_media_kinds() {
             "media.waveform",
             "media.listen",
             "media.shaderCache",
-            "media.svgCheck"
+            "media.svgCheck",
+            "media.matteEncode",
+            // Test-hooks builds only (these tests' self dev-dependency enables the feature).
+            "media.testMatteProducer",
+            "media.render"
         ]
     );
     assert!(WORKER_FAMILIES.get("media").is_some());
@@ -243,7 +247,21 @@ fn an_h264_asset_is_skipped_as_codec_unavailable() {
     assert_eq!(res.frames.len(), 1);
     assert_eq!(res.skipped.len(), 1, "{:?}", res.skipped);
     let s = &res.skipped[0];
-    assert_eq!((s.code.as_str(), s.at), ("CODEC_UNAVAILABLE", r("5/2")));
+    // Where the OS decodes H.264 (VideoToolbox, 6B-1 Task 8) the fixture's one-sample stub is
+    // read and refused as corrupt; elsewhere no decoder reads it.
+    let h264 = fin_codecs::StreamDesc {
+        codec: fin_media::VideoCodec::H264,
+        profile: None,
+        bit_depth: 8,
+        chroma: fin_media::Chroma::Yuv420,
+    };
+    let decodes = !(fin_codecs::probe::backends().decoder_candidates(&h264, None)).is_empty();
+    let want = if decodes {
+        "MEDIA_CORRUPT"
+    } else {
+        "CODEC_UNAVAILABLE"
+    };
+    assert_eq!((s.code.as_str(), s.at), (want, r("5/2")));
     assert_eq!(s.details["asset"], fx.h264_id.as_str());
 }
 

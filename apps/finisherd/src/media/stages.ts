@@ -10,11 +10,12 @@
 //   (adopted entries included): another recipe or render version, decoder class or source audio
 //   (6C Task 20) is made again.
 // - `params`: the file as the catalogue knows it (raw chain and `Expect`), the codec of
-//   Decision 5 and the key planned from the report (`mediaProxyPlan`).
+//   Decision 5, the key planned from the report (`mediaProxyPlan`) and `intraOk` (Decision 8:
+//   the report's encoder made the probe's clip intra-only fast enough).
 import type { ProxyParams } from "@finisher/core-types";
 import { type MediaCache, mediaProxyPlan, mediaVersions } from "@finisher/fin-node";
 import { Effect } from "effect";
-import { MEDIA_PROXY, decodersOf, proxyCodec } from "../jobs/kinds/media.proxy.ts";
+import { MEDIA_PROXY, decodersOf, intraOk, proxyCodec } from "../jobs/kinds/media.proxy.ts";
 import type { StageFile, StageSpec } from "../library/api.ts";
 import { sourceAudioOf } from "./proxy.ts";
 
@@ -55,6 +56,7 @@ function paramsOf(report: unknown, f: StageFile): ProxyParams {
     key: plan.key,
     file: { library: f.library, root: f.root, rel: f.rel, expect: f.expect, hydrate: f.hydrate },
     ...(video.display === undefined ? {} : { display: video.display }),
+    ...(intraOk(report, codec) ? { intraOk: true } : {}),
   };
 }
 

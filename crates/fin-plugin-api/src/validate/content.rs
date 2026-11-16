@@ -1,13 +1,14 @@
 //! Contributions: a kind this host does not consume is `PLUGIN_CONTRIBUTION_UNSUPPORTED
 //! {kind, hostApi}` (8A Decision 4); font catalogs and caption styles are checked through the
 //! injected [`ContentChecks`]; commands' names, timeouts and argument schemas here (8B
-//! Task 2); hooks' handler names, timeouts, duplicates and `hooks:observe` (7F Task 9).
+//! Task 2); hooks' handler names, timeouts, duplicates and `hooks:observe` (7F Task 9); format
+//! templates' size cap, the injected check and unique names (6E Task 2b).
 
 use std::collections::BTreeSet;
 
 use serde_json::json;
 
-use super::{ContentChecks, Invalid, PackageFiles, ValidateCtx};
+use super::{ContentChecks, Invalid, MAX_FORMAT_TEMPLATE_BYTES, PackageFiles, ValidateCtx};
 use crate::contribution::{ContributionKind, consumable};
 use crate::manifest::Manifest;
 use crate::permission::Permission;
@@ -26,12 +27,7 @@ fn unsupported(kind: &str, ctx: &ValidateCtx) -> Invalid {
 
 /// `[a-z0-9][a-z0-9-]{0,63}`.
 fn style_name_ok(s: &str) -> bool {
-    let b = s.as_bytes();
-    !b.is_empty()
-        && b.len() <= 64
-        && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
-        && b.iter()
-            .all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+    crate::content_ref::is_content_name(s)
 }
 
 pub(super) fn check(
@@ -70,6 +66,66 @@ pub(super) fn check(
     }
     if eaten.contains(&ContributionKind::Hooks) {
         hooks(m, out);
+    }
+    if eaten.contains(&ContributionKind::FormatTemplates) {
+        templates(m, files, ctx.content_checks, out);
+    }
+}
+
+/// Each format template file: at most [`MAX_FORMAT_TEMPLATE_BYTES`], through the injected
+/// check (the host's `template::parse`), and its own `name` once in the pack (a file listed
+/// twice is its name twice). A missing or unsafe file is reported by `files`.
+fn templates(
+    m: &Manifest,
+    files: &dyn PackageFiles,
+    checks: &dyn ContentChecks,
+    out: &mut Vec<Invalid>,
+) {
+    let mut names = BTreeSet::new();
+    for (i, file) in m.contributes.format_templates.iter().flatten().enumerate() {
+        let path = format!("/contributes/formatTemplates/{i}");
+        let Some(bytes) = files.read(file) else {
+            continue;
+        };
+        if bytes.len() > MAX_FORMAT_TEMPLATE_BYTES {
+            out.push(
+                Invalid::manifest(
+                    &path,
+                    "formatTemplateSize",
+                    format!(
+                        "{file}: {} bytes; a format template is at most {MAX_FORMAT_TEMPLATE_BYTES}",
+                        bytes.len()
+                    ),
+                )
+                .with("file", file.clone())
+                .with("bytes", bytes.len())
+                .with("max", MAX_FORMAT_TEMPLATE_BYTES),
+            );
+            continue;
+        }
+        if let Err(why) = checks.format_template(&bytes) {
+            out.push(
+                Invalid::manifest(&path, "formatTemplate", format!("{file}: {why}"))
+                    .with("file", file.clone()),
+            );
+            continue;
+        }
+        let name = serde_json::from_slice::<serde_json::Value>(&bytes)
+            .ok()
+            .and_then(|v| v.get("name")?.as_str().map(str::to_string));
+        if let Some(name) = name
+            && !names.insert(name.clone())
+        {
+            out.push(
+                Invalid::manifest(
+                    &path,
+                    "duplicateTemplate",
+                    format!("{file}: template {name} is listed twice"),
+                )
+                .with("file", file.clone())
+                .with("name", name),
+            );
+        }
     }
 }
 

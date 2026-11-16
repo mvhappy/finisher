@@ -1,10 +1,13 @@
 // The `media.probeDeep` kind (6B-1 plan Task 11; sub-project 6 spec §3.3, §6.3): the
 // decode-level probe of one asset by `fin-workers media`, cold. The worker decodes the first
-// frame with the decoder its probe picks and reads in-band HDR SEI when the container has none;
+// frame with the first of its backends the report did not drop, and reads in-band HDR SEI when
+// the container has none;
 // the answer is a `ProbeDeepResult` and nothing is written to the project.
 // - `prepare` writes `in/manifest.json` naming only the asset (`Engine.prepareAssetJob`) and
 //   fails `ASSET_CHANGED` when the asset's fingerprint at the branch head is no longer the one
-//   the job was submitted for; the original is granted to the worker per file (7C Task 7).
+//   the job was submitted for; the original is granted to the worker per file (7C Task 7). The
+//   decoders the capability report dropped go as `extra.avoid` (`media/avoid.ts`): the probe
+//   decodes with what the other jobs use.
 // - Identity (`dedupe`): the project, the asset, its fingerprint, the worker's `RENDER_VERSION`
 //   and a digest of its capability report, so one asset on the same decoders is probed once at a
 //   time and a new decoder set probes again. Without the host fields the job does not coalesce.
@@ -15,6 +18,7 @@ import type { FinError } from "@finisher/contracts";
 import type { ProbeDeepParams, ProbeDeepResult } from "@finisher/core-types";
 import { Effect } from "effect";
 import { finError, toFinError } from "../../errors.ts";
+import { avoidExtra } from "../../media/avoid.ts";
 import { mediaBatchMemory } from "../../media/memory.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
 import { jobDirs } from "../files.ts";
@@ -29,6 +33,8 @@ export interface ProbeDeepKindDeps {
   readonly projects: Pick<ProjectRegistryShape, "onBranch">;
   /** `<server-data>/jobs` (default: `join(serverData, "jobs")`). */
   readonly jobsRoot?: string;
+  /** The cached `media.capabilities` answer: what it left out goes to the worker as `extra.avoid`. */
+  readonly report?: () => unknown;
 }
 
 /** What `Engine.prepareAssetJob` resolves to. */
@@ -111,7 +117,7 @@ export function mediaProbeDeepKind(deps: ProbeDeepKindDeps): KindSpec<ProbeDeepP
           );
         }
         const reads = yield* Effect.promise(() => canonical(done.sources));
-        return { extra: { rev: done.rev, reads } };
+        return { extra: { rev: done.rev, reads, ...avoidExtra(deps.report?.()) } };
       }),
     reads: readsOf,
   };

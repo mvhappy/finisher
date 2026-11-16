@@ -481,18 +481,30 @@ impl fin_compositor::PictureProvider for CountMattes {
     }
 }
 
-/// An adjustment layer's matte is not fetched (decoded) while it is unused (Task 16).
+/// An adjustment layer's matte is fetched once per render (Task 16); a provider that has none
+/// leaves the layer adjusting unmasked, its mask reported on the drawn layer with the
+/// provider's issue.
 #[test]
-fn adjustment_matte_not_fetched() {
+fn adjustment_matte_fetched_once() {
     let mut l = adjustment("ad1", 1.0, vec![desaturate()]);
     l.mask = Some(
-        serde_json::from_value(json!({ "matte": "m1", "invert": false, "choke": 0, "feather": 0 }))
-            .unwrap(),
+        serde_json::from_value(
+            json!({ "matte": "m1", "invert": false, "choke": 0, "feather": 0, "time": "0" }),
+        )
+        .unwrap(),
     );
     let mut src = CountMattes(pictures(), 0);
     let r = reference::render(&plan(64, 64, vec![base(), l]), &mut src, OUT);
+    assert_eq!(src.1, 1, "matte fetches");
+    let unmasked = render(vec![base(), adjustment("ad1", 1.0, vec![desaturate()])]);
+    assert_eq!(r.rgba8, unmasked.rgba8);
     assert_eq!(r.skipped.len(), 1, "{:?}", r.skipped);
-    assert_eq!(src.1, 0, "matte fetches");
+    let s = &r.skipped[0];
+    assert_eq!(
+        (s.item.as_str(), s.kind, s.drawn),
+        ("ad1", ItemKind::Adjustment, true)
+    );
+    assert_eq!(s.details, json!({ "reason": "notYet", "mask": "m1" }));
 }
 
 /// The same blur on both layer kinds: a full-frame opaque image blurred by r timeline px, and
@@ -656,27 +668,6 @@ fn adjustment_blur_scales_with_output() {
         (2 * narrow).abs_diff(wide) <= 2,
         "edge {wide} px at 1:1, {narrow} px at ½"
     );
-}
-
-/// The mask of an adjustment layer is Task 16's: until then the layer adjusts unmasked and
-/// its mask is reported on the drawn layer.
-#[test]
-fn adjustment_mask_not_yet() {
-    let mut l = adjustment("ad1", 1.0, vec![desaturate()]);
-    l.mask = Some(
-        serde_json::from_value(json!({ "matte": "m1", "invert": false, "choke": 0, "feather": 0 }))
-            .unwrap(),
-    );
-    let r = reference::render(&plan(64, 64, vec![base(), l]), &mut pictures(), OUT);
-    let unmasked = render(vec![base(), adjustment("ad1", 1.0, vec![desaturate()])]);
-    assert_eq!(r.rgba8, unmasked.rgba8);
-    assert_eq!(r.skipped.len(), 1, "{:?}", r.skipped);
-    let s = &r.skipped[0];
-    assert_eq!(
-        (s.item.as_str(), s.kind, s.drawn),
-        ("ad1", ItemKind::Adjustment, true)
-    );
-    assert_eq!(s.details, json!({ "reason": "notYet", "mask": "m1" }));
 }
 
 #[derive(Deserialize)]

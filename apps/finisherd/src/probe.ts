@@ -21,8 +21,8 @@ const TAG = "asset.probe";
  * `Probe::matte`: its video stream, audio ignored; a file with no video is
  * `UNSUPPORTED_CONTAINER`).
  *
- * `stage` (6D Decision 13): where an SVG the pre-pass accepts has the bytes it read written, for
- * `media.svgCheck` (the same handle as the probe's, so the check sees exactly what was probed).
+ * `stage` (6D Decision 13): where a sniffed SVG's bytes are copied, for `media.svgCheck` (from the
+ * probe's own handle, so the check sees exactly what was probed; fin-node parses no SVG).
  */
 export function probeFor(
   principal: Principal | undefined,

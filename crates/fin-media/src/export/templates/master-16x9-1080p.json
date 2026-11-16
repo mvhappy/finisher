@@ -1,0 +1,16 @@
+{
+  "name": "master-16x9-1080p",
+  "version": 1,
+  "title": "Master 16:9 1080p (H.264 + AAC-LC, programme loudness)",
+  "container": "mp4",
+  "video": {
+    "codec": "h264",
+    "profile": "high",
+    "size": { "fixed": { "width": 1920, "height": 1080 } },
+    "rc": { "vbr": { "bps": 20000000 } },
+    "gop": { "secondsMilli": 1000, "closed": true }
+  },
+  "audio": { "codec": "aac", "bitrate": 320000, "channels": 2, "rate": 48000 },
+  "loudness": { "truePeak": -1.0 },
+  "safeZone": "generic-16x9"
+}

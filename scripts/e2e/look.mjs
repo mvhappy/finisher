@@ -183,7 +183,7 @@ export async function run() {
     await killedLook(sd, project, tmp, jobs);
 
     step(10, "diagnostics: job.done carries the media object; media.capabilities and render.stats name no adapter");
-    await diagnostics(server);
+    await diagnostics(server, caps);
 
     step(11, "fin look reads the 1080 proxies through the originals' tables: same frame ids at the CFR times and the VFR midpoints, named for their source");
     await proxyLook(f, result, cfr0());
@@ -264,8 +264,19 @@ function proxyLookEdits(sd, tmp) {
   assertEqual(ids(proxied), EDITS_IDS, "the proxy's frame ids across the cut and the repeat");
 }
 
+/**
+ * The decoder this machine's report lists first for 8-bit AV1 (6B-1 Task 8: the worker opens the
+ * same backends, so VideoToolbox on an Apple M3 or later, else dav1d): `{name, hw}`.
+ */
+function av1Decoder(caps) {
+  const row = (Array.isArray(caps?.codecs) ? caps.codecs : []).find((r) => r?.codec === "av1" && r?.bitDepth === 8);
+  const first = (row?.backends ?? []).find((b) => b?.direction === "decode");
+  if (typeof first?.name !== "string") throw new Error(`fin media caps lists no AV1 decoder: ${JSON.stringify(row)}`);
+  return { name: first.name, hw: first.hw === true };
+}
+
 /** The journal's `job.done` of the two `media.look` jobs (the 7-frame look; the killed 64-frame one, run twice), and the media kinds. */
-async function diagnostics(server) {
+async function diagnostics(server, caps) {
   const lookDone = async () => {
     const done = (await storedEntries(server, { kinds: ["job.done"] })).filter((e) => e.payload.kind === "media.look");
     return done.length >= 2 ? done : undefined;
@@ -279,7 +290,8 @@ async function diagnostics(server) {
   const [first, killed] = done.slice(-2);
   assertEqual([first.kv, first.payload.outcome, first.payload.attempts], [2, "succeeded", 1], "the first look's job.done");
   const m = first.payload.media;
-  assertEqual([m.codec, m.backend, m.hw, m.frames, m.cacheHit, m.copyPath, typeof m.resolution], ["av1", "dav1d", false, AT.length, false, "copy", "string"], "job.done.media");
+  const decoder = av1Decoder(caps);
+  assertEqual([m.codec, m.backend, m.hw, m.frames, m.cacheHit, m.copyPath, typeof m.resolution], ["av1", decoder.name, decoder.hw, AT.length, false, "copy", "string"], "job.done.media");
   if (!Number.isInteger(m.rtFactorMilli) || m.rtFactorMilli <= 0) throw new Error(`job.done.media.rtFactorMilli: ${m.rtFactorMilli}`);
   assertEqual([killed.payload.outcome, killed.payload.attempts, killed.payload.media?.frames], ["succeeded", 2, 64], "the killed look's job.done: two attempts");
   const kinds = await storedEntries(server, { kinds: ["media.capabilities", "render.stats"] });

@@ -1,4 +1,5 @@
-//! What `media.svgCheck` and the look do with an SVG the pre-pass accepts (6D Task 14):
+//! What `media.svgCheck` and the look do with an SVG once the pre-pass (`sanitise`) has run on
+//! it in the same worker (6D Task 14):
 //! `fin-graphics` converts it (no fonts) and rasterises it on the conversion's large stack at a
 //! small ladder size, without a panic, with a premultiplied raster of that size and its font
 //! families sorted and distinct.
