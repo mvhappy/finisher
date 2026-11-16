@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 pub mod fixtures;
 mod font;
 mod image;
-mod lottie;
+pub mod lottie;
 mod lut;
 mod open;
 pub mod svg;

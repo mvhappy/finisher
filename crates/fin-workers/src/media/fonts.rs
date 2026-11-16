@@ -142,6 +142,11 @@ impl Fonts {
     pub fn measurer(&self) -> &fin_text::Measurer {
         &self.measurer
     }
+
+    /// The bytes the measurer reads (the job's font sources), for the rasters drawn with them.
+    pub fn bytes(&self) -> &dyn FontBytes {
+        &*self.provider
+    }
 }
 
 #[cfg(test)]

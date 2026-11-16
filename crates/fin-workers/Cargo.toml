@@ -40,8 +40,13 @@ fin-compositor = { path = "../fin-compositor" }
 fin-container = { path = "../fin-container" }
 fin-core = { path = "../fin-core" }
 fin-fonts = { path = "../fin-fonts", default-features = false }
-# Layer rasters (6D): images (Task 13: PNG, JPEG and WebP decoding) and SVG (Task 14).
-fin-graphics = { path = "../fin-graphics" }
+# Layer rasters (6D): images (Task 13: PNG, JPEG and WebP decoding), SVG (Task 14) and Lottie
+# templates through thorvg (Task 23).
+fin-graphics = { path = "../fin-graphics", features = ["lottie"] }
+# Lottie text slots are drawn by the caption raster (6D Decision 16).
+fin-captions = { path = "../fin-captions" }
+# The dotLottie archive's bounded reader (6D Task 23).
+fin-probe = { path = "../fin-probe" }
 fin-media = { path = "../fin-media" }
 fin-shm = { path = "../fin-shm" }
 fin-text = { path = "../fin-text" }

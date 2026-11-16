@@ -1,0 +1,342 @@
+//! Graphic (Lottie template) layers in `media.look` (6D Task 23): the worker reads the
+//! dotLottie's animation with fin-probe's bounded reader, applies the plan's slots, renders
+//! the frame at the ladder size with thorvg and hands it to the compositor; the GPU composite
+//! is within T1 of the CPU reference over the same thorvg raster (the raster itself is not
+//! T0-pinned: thorvg is C++, Decision 25). A template naming a family the project does not pin
+//! is the layer's `FONT_UNPINNED` skip.
+// Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
+#![allow(clippy::disallowed_methods)]
+
+mod media_support;
+mod support;
+
+use std::collections::BTreeMap;
+use std::time::Instant;
+
+use fin_compositor::{LayerIssue, Picture, PictureProvider, RgbaColour, RgbaPicture, compare};
+use fin_core::eval::{FramePlan, Layer, PlanValue, eval_frame};
+use fin_core::{
+    AssetAdd, AssetKind, InsertMode, ItemBody, ItemInsert, LottieInfo, MemIds, Op, ParamValue,
+    Project, Rational, Resolution, SCHEMA_VERSION, SlotSpec, Tx, apply_tx, new_project,
+};
+use fin_graphics::lottie::{self, SlotValue, Template};
+use fin_jobs::HostMsg;
+use fin_media::Size;
+use fin_media::jobs::{
+    JobSnapshot, LookParams, LookResult, MANIFEST_VERSION, ManifestAsset, ManifestFonts,
+    OriginalFile, PlanSample, RenderManifest,
+};
+use media_support::{OUT, gpu_or_skip, plan_hash, read_png, worker_env};
+use serde_json::{Value, json};
+use support::{Job, expect_of, no_calls, spawn_with};
+
+/// A 100 × 100 square centred on `(cx, cy)` in `colour`; `fill` is spliced into its colour.
+fn square(cx: u32, cy: u32, colour: &str, fill: &str) -> Value {
+    let text = format!(
+        r#"{{"ty":4,"ip":0,"op":30,"st":0,"sr":1,
+          "ks":{{"o":{{"a":0,"k":100}},"r":{{"a":0,"k":0}},"p":{{"a":0,"k":[{cx},{cy},0]}},
+                "a":{{"a":0,"k":[0,0,0]}},"s":{{"a":0,"k":[100,100,100]}}}},
+          "shapes":[{{"ty":"gr","it":[
+            {{"ty":"rc","d":1,"p":{{"a":0,"k":[0,0]}},"s":{{"a":0,"k":[100,100]}},"r":{{"a":0,"k":20}}}},
+            {{"ty":"fl","c":{{"a":0,"k":{colour}{fill}}},"o":{{"a":0,"k":100}},"r":1}},
+            {{"ty":"tr","p":{{"a":0,"k":[0,0]}},"a":{{"a":0,"k":[0,0]}},"s":{{"a":0,"k":[100,100]}},
+              "r":{{"a":0,"k":0}},"o":{{"a":0,"k":100}}}}]}}]}}"#
+    );
+    serde_json::from_str(&text).unwrap()
+}
+
+/// A 300 × 100, 30 fps, 30-frame template: a red square on the left whose colour is the slot
+/// `fill`, a blue one on the right; `fonts` names those families.
+fn template(fonts: &[&str]) -> Value {
+    let list: Vec<Value> = fonts
+        .iter()
+        .map(|f| json!({ "fName": format!("{f}-Regular"), "fFamily": f, "fStyle": "Regular" }))
+        .collect();
+    json!({
+        "v": "5.7.0", "fr": 30, "ip": 0, "op": 30, "w": 300, "h": 100, "assets": [],
+        "fonts": { "list": list },
+        "slots": { "fill": { "p": { "a": 0, "k": [1, 0, 0] } } },
+        "layers": [
+            square(60, 50, "[1,0,0,1]", r#","sid":"fill""#),
+            square(230, 50, "[0,0,1,1]", ""),
+        ],
+    })
+}
+
+struct Graphic {
+    dir: tempfile::TempDir,
+    project: Project,
+    asset: String,
+    animation: Value,
+}
+
+impl Graphic {
+    fn new(animation: Value) -> Graphic {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("title.lottie");
+        fin_probe::fixtures::write_dotlottie(&path, &animation, true);
+        let ops: Vec<Op> = vec![
+            AssetAdd {
+                id: "$g".into(),
+                kind: AssetKind::LottieTemplate,
+                path: path.to_str().unwrap().into(),
+                fingerprint: "fp-lottie".into(),
+                duration: Some(Rational::from_int(1)),
+                video: None,
+                audio: None,
+                image: None,
+                lottie: Some(LottieInfo {
+                    width: 300,
+                    height: 100,
+                    rate: Rational::from_int(30),
+                    duration: Rational::from_int(1),
+                    slots: vec![SlotSpec {
+                        id: "fill".into(),
+                        kind: "color".into(),
+                    }],
+                    fonts: Vec::new(),
+                }),
+                font: None,
+                lut: None,
+                bin: None,
+            }
+            .into(),
+            ItemInsert {
+                id: "$i".into(),
+                track: "t1".into(),
+                at: Rational::zero(),
+                duration: Rational::from_int(1),
+                mode: InsertMode::Ripple,
+                body: ItemBody::Graphic {
+                    asset: "$g".into(),
+                    slots: BTreeMap::from([(
+                        "fill".to_string(),
+                        ParamValue::Text("#00ff00".into()),
+                    )]),
+                    source_in: Rational::zero(),
+                },
+            }
+            .into(),
+        ];
+        let mut p = new_project("p1".into(), "Lottie".into(), Rational::from_int(30)).unwrap();
+        p.timelines[0].resolution = Resolution {
+            width: 1920,
+            height: 1080,
+        };
+        let tx = Tx {
+            tx_id: "tx-lottie".into(),
+            author: "test".into(),
+            branch: "main".into(),
+            base_rev: 0,
+            schema_version: SCHEMA_VERSION,
+            args_hash: None,
+            via: None,
+            ops,
+        };
+        let project = apply_tx(&p, &tx, &mut MemIds::after(&p)).unwrap().project;
+        let asset = project.assets.values().next().unwrap().id.clone();
+        Graphic {
+            dir,
+            project,
+            asset,
+            animation,
+        }
+    }
+
+    fn path(&self) -> std::path::PathBuf {
+        self.dir.path().join("title.lottie")
+    }
+
+    fn plan(&self, at: Rational) -> FramePlan {
+        eval_frame(&self.project, "tl1", at, None).unwrap()
+    }
+
+    fn job(&self) -> Job {
+        let job = Job::new();
+        let snapshot = JobSnapshot {
+            branch: "main".into(),
+            rev: 1,
+            project: self.project.clone(),
+        };
+        std::fs::write(
+            job.path("in/snapshot.json"),
+            serde_json::to_vec(&snapshot).unwrap(),
+        )
+        .unwrap();
+        let e = serde_json::to_value(expect_of(&self.path())).unwrap();
+        let manifest = RenderManifest {
+            version: MANIFEST_VERSION,
+            assets: vec![ManifestAsset {
+                asset: self.asset.clone(),
+                kind: AssetKind::LottieTemplate,
+                fingerprint: "fp-lottie".into(),
+                original: Some(OriginalFile {
+                    path: self.path().to_str().unwrap().into(),
+                    size: e["size"].as_u64().unwrap(),
+                    mtime_ns: e["mtimeNs"].as_str().unwrap().into(),
+                    file_id: e.get("fileId").and_then(Value::as_str).map(str::to_owned),
+                }),
+                proxies: Vec::new(),
+            }],
+            fonts: ManifestFonts::default(),
+            pcm: Default::default(),
+        };
+        std::fs::write(
+            job.path("in/manifest.json"),
+            serde_json::to_vec(&manifest).unwrap(),
+        )
+        .unwrap();
+        job
+    }
+
+    fn params(&self, at: Rational) -> LookParams {
+        LookParams {
+            timeline: "tl1".into(),
+            at: vec![at],
+            size: Some(OUT),
+            plan_samples: vec![PlanSample {
+                at,
+                blake3: plan_hash(&self.plan(at)),
+            }],
+            out_name: "look".into(),
+            project_id: None,
+            branch: None,
+            rev: None,
+            out_dir: None,
+            originals: false,
+        }
+    }
+}
+
+fn look(job: &Job, params: &LookParams) -> (LookResult, Vec<u8>) {
+    let mut p = spawn_with(&["media", "--warm"], &worker_env());
+    p.hello();
+    let start = job.start(
+        "media.look",
+        serde_json::to_value(params).unwrap(),
+        &["in/snapshot.json", "in/manifest.json", "out/"],
+    );
+    p.send(&HostMsg::Start(start));
+    let run = p.drive(no_calls);
+    let res: LookResult = serde_json::from_value(run.result().clone()).unwrap();
+    let (size, rgba) = read_png(&job.out().join(&res.frames[0].file));
+    assert_eq!(size, OUT);
+    (res, rgba)
+}
+
+/// The reference's provider: the same thorvg raster the worker must draw.
+struct Raster(Vec<u8>, Size);
+
+impl PictureProvider for Raster {
+    fn picture(&mut self, _: &Layer) -> Result<Picture<'_>, LayerIssue> {
+        Ok(Picture::Rgba(RgbaPicture {
+            size: self.1,
+            data: &self.0,
+            colour: RgbaColour::Rec709Encoded,
+            display: Size::new(300, 100),
+        }))
+    }
+}
+
+#[test]
+#[ignore = "fin-compositor/src/source.rs draws only clip and image layers: graphic layers reach the picture provider once its core-file owner adds ItemKind::Graphic (6D Task 23 report)"]
+fn look_draws_graphic() {
+    if !gpu_or_skip("look_draws_graphic") {
+        return;
+    }
+    let fx = Graphic::new(template(&[]));
+    // Half a second in: frame 15 of the template.
+    let at = Rational::new(1, 2).unwrap();
+    let plan = fx.plan(at);
+    let g = plan.layers[0].graphic.as_ref().unwrap();
+    assert_eq!(g.slots["fill"], PlanValue::Color([0.0, 1.0, 0.0, 1.0]));
+    let job = fx.job();
+    let (res, rgba) = look(&job, &fx.params(at));
+    assert!(res.skipped.is_empty(), "{:?}", res.skipped);
+    // Contain-fitted 300×100 in a 1920×1080 frame is 6.4×; a 640×360 output is a third of
+    // that: 2.133…, whose ladder step is 1.1⁸ ≈ 2.144 (644 × 215).
+    let size = fin_media::raster::ladder_size(Size::new(300, 100), 6.4 / 3.0, 8192);
+    assert_eq!(size, Size::new(644, 215));
+    let mut t = Template::load(&serde_json::to_vec(&fx.animation).unwrap()).unwrap();
+    let values = BTreeMap::from([("fill".to_string(), SlotValue::Colour([0.0, 1.0, 0.0, 1.0]))]);
+    let doc = lottie::slots_json(&values, &["fill".to_string()])
+        .unwrap()
+        .unwrap();
+    t.set_slots(&doc).unwrap();
+    let frame = lottie::frame_index(at, Rational::from_int(30), 0, 30) as u32;
+    assert_eq!(frame, 15);
+    let mut src = Raster(t.render(frame, size).unwrap(), size);
+    let reference = fin_compositor::reference::render(&plan, &mut src, OUT).rgba8;
+    let t1 = compare::t1(&rgba, &reference);
+    assert!(compare::passes(&t1), "T1: {t1:?}");
+    // The slot's green is drawn on the left, the template's blue on the right.
+    let at_px = |x: u32, y: u32| {
+        let i = ((y * OUT.width + x) * 4) as usize;
+        [rgba[i], rgba[i + 1], rgba[i + 2]]
+    };
+    let left = at_px(OUT.width / 2 - 72, OUT.height / 2);
+    let right = at_px(OUT.width / 2 + 109, OUT.height / 2);
+    assert!(left[1] > 200 && left[0] < 40 && left[2] < 40, "{left:?}");
+    assert!(
+        right[2] > 200 && right[0] < 40 && right[1] < 40,
+        "{right:?}"
+    );
+}
+
+#[test]
+#[ignore = "fin-compositor/src/source.rs draws only clip and image layers: graphic layers reach the picture provider once its core-file owner adds ItemKind::Graphic (6D Task 23 report)"]
+fn unpinned_template_font_skipped_at_look() {
+    if !gpu_or_skip("unpinned_template_font_skipped_at_look") {
+        return;
+    }
+    let fx = Graphic::new(template(&["Nope Sans"]));
+    let at = Rational::zero();
+    let job = fx.job();
+    let (res, rgba) = look(&job, &fx.params(at));
+    let skip = serde_json::to_value(&res.skipped).unwrap();
+    assert_eq!(skip[0]["code"], "FONT_UNPINNED", "{skip}");
+    assert_eq!(
+        skip[0]["details"]["families"],
+        json!(["Nope Sans"]),
+        "{skip}"
+    );
+    assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[..3] == [0, 0, 0]));
+}
+
+/// A 1080p template of 40 rounded squares (half of them in the slot's colour): one frame,
+/// rendered by thorvg at 1920 × 1080. At most 5 ms in a release build under
+/// `FIN_STRICT_TIMING=1`; otherwise measured and printed.
+#[test]
+fn budget_frame_1080() {
+    let mut layers = Vec::new();
+    for i in 0..40u32 {
+        let (cx, cy) = (100 + (i % 10) * 190, 150 + (i / 10) * 260);
+        let fill = if i % 2 == 0 { r#","sid":"fill""# } else { "" };
+        layers.push(square(cx, cy, "[0.9,0.4,0.1,1]", fill));
+    }
+    let anim = json!({
+        "v": "5.7.0", "fr": 30, "ip": 0, "op": 30, "w": 1920, "h": 1080, "assets": [],
+        "slots": { "fill": { "p": { "a": 0, "k": [1, 0, 0] } } }, "layers": layers,
+    });
+    let mut t = Template::load(&serde_json::to_vec(&anim).unwrap()).unwrap();
+    t.set_slots(r#"{"fill":{"p":{"a":0,"k":[0,1,0]}}}"#)
+        .unwrap();
+    let size = Size::new(1920, 1080);
+    t.render(0, size).unwrap();
+    let mut times = Vec::new();
+    for f in 0..9 {
+        let start = Instant::now();
+        t.render(f + 1, size).unwrap();
+        times.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    times.sort_by(f64::total_cmp);
+    let median = times[times.len() / 2];
+    eprintln!(
+        "budget_frame_1080: median {median:.2} ms (min {:.2}, max {:.2})",
+        times[0], times[8]
+    );
+    let strict = std::env::var("FIN_STRICT_TIMING").is_ok_and(|v| v == "1");
+    if strict && !cfg!(debug_assertions) {
+        assert!(median <= 5.0, "a 1080p frame took {median:.2} ms");
+    }
+}

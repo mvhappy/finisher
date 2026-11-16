@@ -15,9 +15,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use fin_compositor::{LayerIssue, Lut3d, MattePicture, Picture, PictureProvider, SourceProvider};
-use fin_core::AssetKind;
 use fin_core::eval::{ItemKind, Layer, MaskPlan};
 use fin_core::model::Resolution;
+use fin_core::{AssetKind, Fonts as FontPins};
 use fin_media::Size;
 use fin_media::jobs::{LayerReads, RenderManifest, SvgChecks};
 use serde_json::json;
@@ -57,6 +57,8 @@ pub(super) struct Ctx<'a> {
     pub confine: Option<&'a Path>,
     /// The project's fonts (the measurer and the pinned faces).
     pub fonts: &'a Fonts,
+    /// The project's font pins (the snapshot's): the only faces text is drawn with.
+    pub pins: &'a FontPins,
     /// Whether a layer may read a proxy (`--originals`: never).
     pub reads: LayerReads,
     /// The passing `media.svgCheck`s (`in/svg-checks.json`): an SVG draws only with one.
@@ -72,6 +74,7 @@ pub(super) struct Ctx<'a> {
 pub struct Pictures<'a> {
     pub sources: Sources<'a>,
     fonts: &'a Fonts,
+    pins: &'a FontPins,
     states: &'a mut States,
     svg_checks: &'a SvgChecks,
     confine: Option<PathBuf>,
@@ -93,12 +96,27 @@ impl<'a> Pictures<'a> {
         Pictures {
             sources,
             fonts,
+            pins: &NO_PINS,
             states,
             svg_checks,
             confine,
             out,
             frame,
         }
+    }
+}
+
+/// No pins: what a frame's pictures draw text with until [`Pictures::with_pins`] names some.
+pub(crate) static NO_PINS: FontPins = FontPins {
+    pins: std::collections::BTreeMap::new(),
+    fallback: Vec::new(),
+};
+
+impl<'a> Pictures<'a> {
+    /// Text (a Lottie text slot) is drawn with the project's pins `pins` only.
+    pub(crate) fn with_pins(mut self, pins: &'a FontPins) -> Self {
+        self.pins = pins;
+        self
     }
 }
 
@@ -110,6 +128,7 @@ macro_rules! ctx {
             manifest: $p.sources.manifest,
             confine: $p.confine.as_deref(),
             fonts: $p.fonts,
+            pins: $p.pins,
             reads: $p.sources.reads,
             svg_checks: $p.svg_checks,
             out: $p.out,

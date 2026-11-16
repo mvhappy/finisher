@@ -224,6 +224,7 @@ mod tests {
             manifest: &manifest,
             confine: None,
             fonts: &fonts,
+            pins: &crate::media::pictures::NO_PINS,
             svg_checks: &svg_checks,
             reads: LayerReads::Originals,
             out: Size::new(64, 36),

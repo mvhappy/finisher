@@ -1313,16 +1313,19 @@ name = "fin-graphics"
 version = "0.0.0"
 dependencies = [
  "blake3",
+ "fin-captions",
  "fin-core",
  "fin-graphics",
  "fin-media",
  "fin-testfonts",
  "fin-text",
+ "fin-thorvg-sys",
  "image-webp",
  "imagesize",
  "kamadak-exif",
  "png",
  "resvg",
+ "serde",
  "serde_json",
  "sha2 0.11.1",
  "simplecss",
@@ -1696,6 +1699,7 @@ version = "0.0.0"
 dependencies = [
  "blake3",
  "fin-audio",
+ "fin-captions",
  "fin-codecs",
  "fin-compositor",
  "fin-container",

@@ -158,7 +158,8 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
             &svg_checks,
             size,
             plan.resolution,
-        );
+        )
+        .with_pins(&snapshot.project.fonts);
         pics.sources.reads = LayerReads::look(params.originals);
         let state = warm.gpu.as_mut().expect("made above");
         let started = Instant::now();

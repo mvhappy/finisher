@@ -154,6 +154,7 @@ mod tests {
             manifest: &manifest,
             confine: None,
             fonts: &fonts,
+            pins: &crate::media::pictures::NO_PINS,
             reads: LayerReads::ProxyFirst,
             svg_checks: &svg_checks,
             out: Size::new(64, 36),
