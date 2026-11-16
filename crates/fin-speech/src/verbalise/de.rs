@@ -128,7 +128,7 @@ fn below1000(n: u64, end: bool) -> String {
         s.push_str(unit_in(n / 100));
         s.push_str("hundert");
     }
-    if n % 100 > 0 {
+    if !n.is_multiple_of(100) {
         s.push_str(&below100(n % 100, end));
     }
     s
@@ -155,7 +155,7 @@ fn cardinal(n: u64, end: bool) -> String {
         low.push_str(&below1000(rem / 1000, false));
         low.push_str("tausend");
     }
-    if rem % 1000 > 0 {
+    if !rem.is_multiple_of(1000) {
         low.push_str(&below1000(rem % 1000, end));
     }
     if !low.is_empty() {

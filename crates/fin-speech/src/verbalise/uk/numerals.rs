@@ -284,7 +284,7 @@ fn below1000(n: u64, g: Gender, c: Case) -> Vec<&'static str> {
     let r = n % 100;
     if r >= 20 {
         out.push(TENS[(r / 10 - 2) as usize][ci(c)]);
-        if r % 10 > 0 {
+        if !r.is_multiple_of(10) {
             out.push(small(r % 10, g, c));
         }
     } else if r > 0 {

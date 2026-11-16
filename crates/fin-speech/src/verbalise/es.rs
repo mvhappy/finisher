@@ -175,7 +175,7 @@ fn below1000(n: u64, f: Form) -> String {
         (2.., Form::Fem) => format!("{}as", HUNDREDS[h].trim_end_matches("os")),
         _ => HUNDREDS[h].to_string(),
     };
-    let rest = if n % 100 > 0 {
+    let rest = if !n.is_multiple_of(100) {
         below100(n % 100, f)
     } else {
         String::new()
@@ -253,7 +253,7 @@ fn ordinal_words(n: u64) -> Option<String> {
             if r >= 10 {
                 parts.push(ORD_TENS[r / 10].to_string());
             }
-            if r % 10 > 0 {
+            if !r.is_multiple_of(10) {
                 parts.push(ORD_UNITS[r % 10].to_string());
             }
         }

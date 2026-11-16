@@ -133,7 +133,7 @@ fn cardinal(n: u64, fem: bool) -> String {
         1 => parts.push("mille".to_string()),
         t => parts.push(format!("{} mille", below1000(t, fem, false))),
     }
-    if rem % 1000 > 0 {
+    if !rem.is_multiple_of(1000) {
         parts.push(below1000(rem % 1000, fem, true));
     }
     parts.join(" ")

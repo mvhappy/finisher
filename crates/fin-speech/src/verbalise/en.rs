@@ -88,7 +88,7 @@ fn below1000(n: u64) -> String {
     } else {
         String::new()
     };
-    let rest = if n % 100 > 0 {
+    let rest = if !n.is_multiple_of(100) {
         below100(n % 100)
     } else {
         String::new()

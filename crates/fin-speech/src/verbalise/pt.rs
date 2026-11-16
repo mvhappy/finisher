@@ -171,7 +171,7 @@ fn cardinal(n: u64, fem: bool) -> String {
         1 => parts.push((1, "mil".to_string())),
         t => parts.push((t, format!("{} mil", below1000(t, fem)))),
     }
-    if rem % 1000 > 0 {
+    if !rem.is_multiple_of(1000) {
         parts.push((rem % 1000, below1000(rem % 1000, fem)));
     }
     let last = parts.len().saturating_sub(1);
