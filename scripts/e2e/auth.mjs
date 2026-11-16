@@ -254,7 +254,10 @@ export async function run() {
       assertEqual(local(["job", "pause", "--all"]), {}, "local pauses dispatch");
       const queued = local(["look", "--at", "0", "--size", "17x17", "--no-wait"]).job.id;
       assertEqual(local(["job", "ls", "--state", "queued"]).jobs.map((j) => j.id), [queued], "the queued look");
-      refused(finRaw(sd, project, ["wait", queued, "--timeout", "1"], tempEnv), "WAIT_TIMEOUT", "a wait that times out", 5);
+      // D4: a wait that runs out names the re-run (unlike a refusal's fix).
+      const timedOut = finRaw(sd, project, ["wait", queued, "--timeout", "1"], tempEnv);
+      assertEqual([timedOut.status, timedOut.json?.error?.code, timedOut.json?.error?.details?.jobs], [5, "WAIT_TIMEOUT", [queued]], "a wait that times out");
+      assertEqual(timedOut.json.error.fix.includes(`fin wait ${queued}`), true, `a wait that times out names its re-run: ${timedOut.json.error.fix}`);
       refused(as(jobber.path, ["job", "show", queued]), "JOB_NOT_FOUND", "an agent reads local's job", 3);
       refused(as(jobber.path, ["job", "cancel", queued]), "JOB_NOT_FOUND", "an agent cancels local's job", 3);
       refused(as(jobber.path, ["wait", queued, "--timeout", "1"]), "JOB_NOT_FOUND", "an agent waits on local's job", 3);
