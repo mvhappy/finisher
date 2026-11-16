@@ -76,12 +76,22 @@ test("with a lock, an absent native file, thorvg entry, dependency, pnpm entry o
   assert.match(msgs(repo({ t2: null })), /crates\/fin-graphics\/src\/lottie\/t2\.rs does not exist/);
 });
 
-test("the corpus constant must match exactly once, at a line start, not in a comment", () => {
+test("the corpus constant must match exactly once, outside comments", () => {
   assert.match(msgs(repo({ t2: "//! no constant here\npub const OTHER: u32 = 3;\n" })), /holds 0 `pub const T2_CORPUS_VERSION`/);
   assert.match(msgs(repo({ t2: "// pub const T2_CORPUS_VERSION: u32 = 3;\n" })), /holds 0 `pub const T2_CORPUS_VERSION`/);
   assert.match(msgs(repo({ t2: "pub const T2_CORPUS_VERSION: u32 = 3;\npub const T2_CORPUS_VERSION: u32 = 3;\n" })), /holds 2 `pub const T2_CORPUS_VERSION`/);
   // A commented-out stale value next to the live one is not a second declaration.
   assert.deepEqual(check(repo({ t2: "// pub const T2_CORPUS_VERSION: u32 = 2;\npub const T2_CORPUS_VERSION: u32 = 3;\n" })), []);
+});
+
+test("block comments are not declarations, and an indented live one is", () => {
+  // The re-check's bypass: a stale value inside /* */ matched, the live (indented) one did not.
+  const t2 = "/*\npub const T2_CORPUS_VERSION: u32 = 3;\n*/\n pub const T2_CORPUS_VERSION: u32 = 4;\n";
+  assert.match(msgs(repo({ t2 })), /T2_CORPUS_VERSION is 4, the lock measured 3/);
+  // Nested block comments (Rust allows them) and a `//` inside a block hide nothing live.
+  assert.deepEqual(check(repo({ t2: "/* a /* nested */ pub const T2_CORPUS_VERSION: u32 = 9; */\n    pub const T2_CORPUS_VERSION: u32 = 3;\n" })), []);
+  // A declaration after code on the same line still counts once.
+  assert.match(msgs(repo({ t2: "pub const T2_CORPUS_VERSION: u32 = 3; pub const T2_CORPUS_VERSION: u32 = 3;\n" })), /holds 2 `pub const T2_CORPUS_VERSION`/);
 });
 
 test("the native commit is compared as well as the tag", () => {

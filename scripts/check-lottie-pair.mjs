@@ -15,7 +15,7 @@
 //   is not exactly the locked `x.y.z`, or `pnpm-lock.yaml`'s `packages/preview` importer resolves
 //   another version (so `pnpm.overrides` cannot move it);
 // - the lock exists and `crates/fin-graphics/src/lottie/t2.rs` is missing or does not hold exactly one
-//   `pub const T2_CORPUS_VERSION` (at a line start, not in a comment) equal to the measured one.
+//   a live `pub const T2_CORPUS_VERSION` (comments stripped, so a commented-out value never counts) equal to the measured one.
 // So neither side, nor the corpus, moves without a new T2 run. With a lock every one of them must
 // exist: a missing file fails loudly rather than passing as "nothing moved".
 import { existsSync, readFileSync } from "node:fs";
@@ -47,10 +47,38 @@ const json = (root, rel) => {
   }
 };
 
-/** Every `pub const T2_CORPUS_VERSION` of Rust source (a line start, so never in a comment), as strings. */
+// Rust source with line comments and (nested) block comments removed; string literals are kept.
+export function stripRustComments(src) {
+  let out = "";
+  for (let i = 0; i < src.length; ) {
+    const c = src[i];
+    if (c === "/" && src[i + 1] === "/") {
+      while (i < src.length && src[i] !== "\n") i++;
+    } else if (c === "/" && src[i + 1] === "*") {
+      let depth = 0;
+      do {
+        if (src[i] === "/" && src[i + 1] === "*") (depth++, (i += 2));
+        else if (src[i] === "*" && src[i + 1] === "/") (depth--, (i += 2));
+        else i++;
+      } while (depth > 0 && i < src.length);
+      out += " ";
+    } else if (c === '"') {
+      let j = i + 1;
+      while (j < src.length && src[j] !== '"') j += src[j] === "\\" ? 2 : 1;
+      out += src.slice(i, j + 1);
+      i = j + 1;
+    } else {
+      out += c;
+      i++;
+    }
+  }
+  return out;
+}
+
+/** Every live `pub const T2_CORPUS_VERSION` of Rust source (comments ignored, any indentation), as strings. */
 export function corpusVersions(source) {
-  const re = /^pub const T2_CORPUS_VERSION\s*:[^=;]+=\s*"?([^";\s]+)"?\s*;/gm;
-  return [...(source ?? "").matchAll(re)].map((m) => m[1]);
+  const re = /(?<![\w:])pub\s+const\s+T2_CORPUS_VERSION\s*:[^=;]+=\s*"?([^";\s]+)"?\s*;/g;
+  return [...stripRustComments(source ?? "").matchAll(re)].map((m) => m[1]);
 }
 
 /** The version `pnpm-lock.yaml` resolves `pkg` to in the importer `importer` (peer suffix dropped), or null. */
@@ -128,7 +156,7 @@ export function check(root, paths = PATHS) {
   if (source === null) fail(`${paths.corpus} does not exist: it holds T2_CORPUS_VERSION, the lock measured ${lock.measured.corpusVersion}`);
   else {
     const found = corpusVersions(source);
-    if (found.length !== 1) fail(`${paths.corpus} holds ${found.length} \`pub const T2_CORPUS_VERSION\` declarations (at a line start), exactly one is required`);
+    if (found.length !== 1) fail(`${paths.corpus} holds ${found.length} \`pub const T2_CORPUS_VERSION\` declarations (outside comments), exactly one is required`);
     else if (found[0] !== String(lock.measured.corpusVersion))
       fail(`T2_CORPUS_VERSION is ${found[0]}, the lock measured ${lock.measured.corpusVersion}: ${rewrite}`);
   }
