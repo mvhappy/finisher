@@ -98,3 +98,12 @@ for(const mode of [false,true])for(const candidate of ["plugins","plugins/market
  expect(inventory(r,hostEnv()).incomplete.length).toBeGreaterThan(0);
  expect(cliHomeVerdict(r,ws,"Read",{file_path:ordinary})).toBe("incomplete");
 });
+
+for(const mode of [false,true])test.skipIf(process.platform!=="linux")(`GAP C fixed credential file target can be replaced in writable parent ${mode}`,async()=>{
+ const token=put(join(ws,"dummy-token"));symlinkSync(token,join(cfg,".credentials.json"));
+ const ordinary=put(join(cfg,"skills/ordinary")),r=await rule();
+ expect(()=>refuseWritableInventory(r,[ws],"claudeCode")).not.toThrow();
+ expect(cliHomeVerdict(ruleFor(r,mode),ws,"Read",{file_path:ordinary})).toBe(false);
+ unlinkSync(token);symlinkSync("/proc/self/fd/222",token);
+ expect(cliHomeVerdict(ruleFor(r,mode),ws,"Read",{file_path:ordinary})).toBe("incomplete");
+});
