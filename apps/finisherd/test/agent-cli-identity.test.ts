@@ -247,7 +247,7 @@ for (const mode of [false, true]) {
   test(`darwin (no mount table): the search's folders are judged by identity, bounded (${mode}, emulated)`, async (ctx) => {
     if (HOST === "win32") return ctx.skip("darwin emulation needs a POSIX host file system");
     const r = ruleFor(cliHomeRule((await resolveCliHome("claudeCode", "darwin", { HOME: home }))!, ws, "darwin"), mode);
-    const darwin = (e: PathEnv): PathEnv => ({ ...e, platform: "darwin", mounts: undefined as never });
+    const darwin = (e: PathEnv): PathEnv => ({ ...e, platform: "darwin", mounts: undefined });
     // A mount point is a folder in its parent's listing.
     const at = join(ws, "sub", "mounted");
     mkdirSync(at, { recursive: true });
@@ -262,14 +262,38 @@ test("the mount table's mount points, octal escapes decoded (Linux `mountinfo` f
   if (HOST === "linux") expect(hostEnv().mounts!()).toContain("/");
 });
 
-test("darwin (no mount table): a search past 50,000 folders fails closed (emulated)", async (ctx) => {
+test("darwin without a mount table (no fin-node): a search past 50,000 folders fails closed (emulated)", async (ctx) => {
   if (HOST === "win32") return ctx.skip("darwin emulation needs a POSIX host file system");
   const r = ruleFor(cliHomeRule((await resolveCliHome("claudeCode", "darwin", { HOME: home }))!, ws, "darwin"), true);
   const native = hostEnv();
   const env: PathEnv = {
     ...native,
     platform: "darwin",
+    mounts: undefined,
     readdir: (p) => (p === ws ? (function* () { for (let i = 0; i <= 50_000; i++) yield { name: `d${i}`, isDir: true, isSymbolicLink: false }; })() : native.readdir(p)),
   };
   expect(cliHomeVerdict(r, ws, "Grep", { pattern: "x", path: ws }, env)).toBe("unscannable");
+});
+
+// darwin in production reads fin-node's mount table (`getfsstat`, `cli-home.ts`); emulated here
+// with an injected list: O(mounts), no folder scan.
+for (const mode of [false, true]) test(`darwin with a mount table: a mount inside the root refuses, one outside does not, and no folder is listed (${mode}, emulated)`, async (ctx) => {
+  if (HOST === "win32") return ctx.skip("darwin emulation needs a POSIX host file system");
+  const r = ruleFor(cliHomeRule((await resolveCliHome("claudeCode", "darwin", { HOME: home }))!, ws, "darwin"), mode);
+  const outside = join(root, "elsewhere", "mounted");
+  mkdirSync(outside, { recursive: true });
+  let listed = 0;
+  const base = (extra: readonly string[]): PathEnv => {
+    const native = hostEnv();
+    return { ...native, platform: "darwin", mounts: () => ["/", ...extra], readdir: (p) => (listed++, native.readdir(p)) };
+  };
+  const inside = join(ws, "sub", "mounted");
+  mkdirSync(inside, { recursive: true });
+  expect(cliHomeVerdict(r, ws, "Grep", { pattern: "DUMMY", path: ws }, aliasMount(base([outside]), inside, cfg))).not.toBe(false);
+  listed = 0;
+  expect(cliHomeVerdict(r, ws, "Grep", { pattern: "DUMMY", path: ws }, aliasMount(base([]), outside, cfg))).toBe(false);
+  // Only the inventory's own listings; nothing under the searched tree.
+  expect(listed).toBeLessThan(20);
+  const broken: PathEnv = { ...hostEnv(), platform: "darwin", mounts: () => { throw Object.assign(new Error("injected"), { code: "EIO" }); } };
+  expect(cliHomeVerdict(r, ws, "Grep", { pattern: "DUMMY", path: ws }, broken)).toBe("unscannable");
 });

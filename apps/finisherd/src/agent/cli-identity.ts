@@ -134,9 +134,11 @@ const FOLDER_BUDGET = 50_000;
  * (`isProtectedFile`) refuses the search, whatever the file's link count.
  * - **Linux:** the mount table (`/proc/self/mountinfo`, once per check): every mount point inside
  *   `root` is judged by its own identity, O(mounts); an unreadable table fails closed.
- * - **darwin:** no table Node can read without a process, so the search's folders are read
- *   (directories only, links and version-control folders skipped, at most 50,000) and each is
- *   judged by identity; past the budget or on a read failure it fails closed.
+ * - **darwin:** the mount table fin-node reads (`getfsstat`, set by `cli-home.ts`), judged as on
+ *   Linux, O(mounts); a table that cannot be read fails closed. Only where none is set (the guard
+ *   loaded without fin-node: its tests, a guard-only load) are the search's folders read instead
+ *   (directories only, links and version-control folders skipped, at most 50,000), each judged by
+ *   identity; past the budget or on a read failure it fails closed.
  * - **Windows:** ripgrep enters no junction or volume mount point (Rust's `FileType::is_symlink`
  *   is true for every name-surrogate reparse point, and the walk follows no link): nothing to cross.
  * Hard links of a protected file in the tree are the inventory's `linked` scan's.
@@ -155,7 +157,7 @@ export function searchCrossing(
   };
   const fold = foldFor(env.platform);
   const inVcs = (rel: string) => rel.split(/[\\/]/).some((c) => VCS.has(fold(c)));
-  if (env.platform === "linux") {
+  if (env.platform === "linux" || (env.platform === "darwin" && env.mounts !== undefined)) {
     if (env.mounts === undefined) return false;
     let table: readonly string[];
     try {
