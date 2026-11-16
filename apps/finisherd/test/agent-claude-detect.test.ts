@@ -25,6 +25,8 @@ import {
   signinCommands,
 } from "../src/agent/claude/detect.ts";
 import { accountCheck, accountKey } from "../src/agent/cli/account.ts";
+import type { ClaudeCodeResidual } from "../src/agent/claude/residuals.ts";
+import { providerLine } from "../src/agent/console.ts";
 import type { SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import { readAgentSettings } from "../src/agent/settings.ts";
 import { runConsole } from "../src/console/main.ts";
@@ -145,6 +147,9 @@ const thrown = (f: () => unknown): FinError => {
   }
   throw new Error("expected a throw");
 };
+
+/** A residual injected for the tests (the shipped list is never edited by a test). */
+const RESIDUAL: ClaudeCodeResidual = { id: "codexo-17-A1", class: "A", summary: "a probe still let through", spec: "§8.6.4" };
 
 const hashOf = (d: ClaudeDetectDeps, label: string) => accountCheck({ signedIn: true, authMethod: "claude.ai", label }, accountKey(d.sandbox.serverData), null).hash;
 
@@ -418,24 +423,69 @@ describe("detection", () => {
     expect(() => Schema.decodeUnknownSync(AgentProvidersSuccess)({ ...answer, providers: [{ ...line, accountHash: "0a1b2c3d" }] })).not.toThrow();
   });
 
-  test("disabled_by_default", async () => {
+  test("enabled_by_default_explicit_false_turns_it_off", async () => {
     const d = sandboxDeps();
-    // No settings, and an unusable value: off.
+    const settings = (v: unknown) => writeFileSync(join(d.serverData, "settings.json"), JSON.stringify(v));
+    // Owner 2026-11-16 "ship": on when nothing says otherwise.
+    expect(readAgentSettings(d.serverData).settings.claudeCode).toEqual({ enabled: true });
+    settings({ agents: { claudeCode: {} } });
+    expect(readAgentSettings(d.serverData).settings.claudeCode).toEqual({ enabled: true });
+    settings({ agents: { claudeCode: { enabled: true, path: "/opt/claude/bin/claude" } } });
+    expect(readAgentSettings(d.serverData).settings.claudeCode).toEqual({ enabled: true, path: "/opt/claude/bin/claude" });
+    settings({ agents: { claudeCode: { enabled: false } } });
     expect(readAgentSettings(d.serverData).settings.claudeCode).toEqual({ enabled: false });
-    writeFileSync(join(d.serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { enabled: "yes", path: "" } } }));
+    // An unusable value is reported and fails closed: a mistyped `"false"` never turns it on.
+    settings({ agents: { claudeCode: { enabled: "false", path: "" } } });
     const bad = readAgentSettings(d.serverData);
     expect(bad.settings.claudeCode).toEqual({ enabled: false });
     expect(bad.error).toMatch(/agents\.claudeCode\.path.*agents\.claudeCode\.enabled/);
-    writeFileSync(join(d.serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { enabled: true, path: "/opt/claude/bin/claude" } } }));
-    expect(readAgentSettings(d.serverData).settings.claudeCode).toEqual({ enabled: true, path: "/opt/claude/bin/claude" });
-    rmSync(join(d.serverData, "settings.json"));
+    settings({ agents: { claudeCode: "off" } });
+    expect(readAgentSettings(d.serverData).settings.claudeCode).toEqual({ enabled: false });
+    writeFileSync(join(d.serverData, "settings.json"), "{ not json");
+    expect(readAgentSettings(d.serverData).settings.claudeCode).toEqual({ enabled: false });
     if (WIN) return;
-    // Off, the line says so, and the CLI is looked for but never run.
+    // Explicitly off: the line says so, and the CLI is looked for but never run.
+    settings({ agents: { claudeCode: { enabled: false } } });
     const { dir, marker } = installMarker("off");
     const info = await Effect.runPromise(claudeProviderInfo({ sandbox: d, pathEnv: dir }));
-    expect(info).toMatchObject({ harness: "claudeCode", detected: true, enabled: false, floor: CLAUDE_FLOOR, problem: { code: "PROVIDER_UNAVAILABLE", fix: expect.stringMatching(/agents\.claudeCode\.enabled/) } });
+    expect(info).toMatchObject({
+      harness: "claudeCode",
+      detected: true,
+      enabled: false,
+      floor: CLAUDE_FLOOR,
+      problem: { code: "PROVIDER_UNAVAILABLE", message: "Claude Code is off on this server", fix: "set agents.claudeCode.enabled to true in settings.json" },
+    });
     expect(info.version).toBeUndefined();
+    expect(info.warnings).toBeUndefined();
+    // Off with residuals: the fix names them; the list itself turned nothing off.
+    const listed = await Effect.runPromise(claudeProviderInfo({ sandbox: d, pathEnv: dir, residuals: [RESIDUAL] }));
+    expect(listed.problem?.fix).toMatch(/^set agents\.claudeCode\.enabled to true in settings\.json.*codexo-17-A1 \(class A\)/);
     expect(existsSync(marker)).toBe(false);
+    // Not off by the list: with no setting the CLI is run (the marker answers nothing usable).
+    rmSync(join(d.serverData, "settings.json"));
+    const on = await Effect.runPromise(claudeProviderInfo({ sandbox: d, pathEnv: dir, residuals: [RESIDUAL] }));
+    expect(on).toMatchObject({ enabled: true, detected: true, problem: { code: "PROVIDER_PROTOCOL" } });
+    expect(existsSync(marker)).toBe(true);
+    expect(on.warnings?.map((w) => w.code)).toEqual(["claudeCodeResiduals"]);
+  });
+
+  test.skipIf(NO_FAKE)("residuals_warn_on_the_line_only_when_listed", async () => {
+    needFake();
+    const dir = installFake("residuals", { auth: { email: "owner-res@example.invalid", authMethod: "claude.ai" } });
+    // On with an empty list: the line is today's, no warning.
+    const clean = await Effect.runPromise(claudeProviderInfo(deps(dir, { residuals: [] })));
+    expect(clean).toMatchObject({ enabled: true, detected: true, signedIn: true });
+    expect(clean.problem).toBeUndefined();
+    expect(clean.warnings).toBeUndefined();
+    // On with residuals (the owner left it on): one warning listing each, nothing else changed.
+    invalidateClaudeDetection();
+    const listed = await Effect.runPromise(claudeProviderInfo(deps(dir, { residuals: [RESIDUAL, { id: "codexo-17-C1", class: "C", summary: "another", spec: "§28.7" }] })));
+    expect({ ...listed, warnings: undefined }).toEqual({ ...clean, warnings: undefined });
+    expect(listed.warnings).toEqual([expect.objectContaining({ code: "claudeCodeResiduals", message: expect.stringMatching(/codexo-17-A1 \(class A\).*codexo-17-C1 \(class C\)/) })]);
+    const wire = JSON.stringify(Schema.encodeUnknownSync(AgentProvidersSuccess)({ providers: [listed], local: { configured: false }, openrouter: { keySet: false } }));
+    expect(wire).toContain("codexo-17-A1");
+    // The console line shows it.
+    expect(providerLine(listed).join("\n")).toContain("codexo-17-A1 (class A)");
   });
 });
 
@@ -501,14 +551,14 @@ describe("the sign-in commands", () => {
     if (!WIN) {
       const q = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
       // The plain CLI's own sign-in (plan 7D Task 19): no variable, no folder.
-      expect(lines).toEqual([
-        "# Run in sh, bash or zsh on this server, as the account that runs finisherd.",
-        "# Claude Code is off on this server: sessions start on it once agents.claudeCode.enabled is true in settings.json.",
-        "# The CLI is the one agents.claudeCode.path names.",
-        home,
-        `${q(path)} auth login`,
-        "# Or run /login inside an interactive claude.",
-      ]);
+      // On by default (owner 2026-11-16 "ship"): no "off" line.
+      expect(lines).toEqual(["# Run in sh, bash or zsh on this server, as the account that runs finisherd.", "# The CLI is the one agents.claudeCode.path names.", home, `${q(path)} auth login`, "# Or run /login inside an interactive claude."]);
+      // Explicitly off: the commands say how it is turned on.
+      writeFileSync(join(data, "settings.json"), JSON.stringify({ agents: { claudeCode: { path, enabled: false } } }));
+      lines.length = 0;
+      expect(await runConsole(["provider", "signin", "claudeCode", "--server-data", data], { output })).toBe(0);
+      expect(lines[1]).toBe("# Claude Code is off on this server: sessions start on it once agents.claudeCode.enabled is true in settings.json.");
+      writeFileSync(join(data, "settings.json"), JSON.stringify({ agents: { claudeCode: { path } } }));
       expect(text).not.toMatch(/CLAUDE_SECURESTORAGE_CONFIG_DIR|CLAUDE_CONFIG_DIR=|umask|mkdir/);
       lines.length = 0;
       expect(await runConsole(["provider", "signout", "claudeCode", "--server-data", data], { output })).toBe(0);

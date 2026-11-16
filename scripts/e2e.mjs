@@ -137,6 +137,9 @@
 // the server is killed and the script exits non-zero. Test hooks (scripts/e2e.test.mjs):
 // E2E_SERVER_CMD (a JSON array, `{serverData}` substituted) replaces the finisherd command,
 // and E2E_START_TIMEOUT_MS bounds the wait for its `finisherd.json` (default 30 s).
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { assertNoTestHooks, build, live, removeTmp } from "./e2e/lib.mjs";
 import { checkRevs, run as runBasic } from "./e2e/basic.mjs";
@@ -161,6 +164,18 @@ import { run as runProxy } from "./e2e/proxy.mjs";
 
 // The servers of every scenario keep their secrets in files, never in the OS keychain (5B Decision 4).
 process.env.FIN_SECRETS ??= "file";
+
+// Both agent CLIs are on by default (owner 2026-11-16 "ship"), so a scenario's `agent.providers`
+// runs a `claude` or `codex` it finds. Each scenario gets fresh CLI homes of its own, as the unit
+// tests do (`vitest.config.ts`): never the user's `~/.claude`, `~/.claude.json` or `~/.codex`.
+const cliHomes = mkdtempSync(join(tmpdir(), "fin-e2e-cli-homes-"));
+process.on("exit", () => rmSync(cliHomes, { recursive: true, force: true }));
+function freshCliHomes(name) {
+  for (const [key, dir] of [["CLAUDE_CONFIG_DIR", "claude"], ["CODEX_HOME", "codex"]]) {
+    process.env[key] = join(cliHomes, name, dir);
+    mkdirSync(process.env[key], { recursive: true, mode: 0o700 });
+  }
+}
 
 export { parseFrames } from "./e2e/lib.mjs";
 export { checkRevs };
@@ -195,6 +210,7 @@ async function main(argv) {
   // The deadline is per scenario: the sum of the scenarios outgrew one budget (review made it 12).
   for (const name of names.length > 0 ? names : Object.keys(SCENARIOS)) {
     process.stdout.write(`e2e: scenario ${name}\n`);
+    freshCliHomes(name);
     // The claude scenario runs twice (direct, then under the launcher): twice the budget.
     await withDeadline(SCENARIOS[name](), name === "claude" ? 2 * DEADLINE_MS : DEADLINE_MS);
   }
