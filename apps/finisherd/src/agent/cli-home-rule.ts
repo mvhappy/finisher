@@ -68,16 +68,19 @@ export function ownSecrets(harness: Harness, home: string, dir: string, dirSet: 
     credentials: [join(dir, ".credentials.json"), join(dir, ".config.json"), dirSet ? join(dir, ".claude.json") : join(home, ".claude.json")], // GUARD-STAT-ONLY (identity, never opened)
     // The state file's staging siblings: in the config dir with the variable, else in HOME (review 7D codexo-3 S1).
     credentialDirs: [
-      ...(dirSet ? [{ dir, depth: 1, prefixes: [".claude.json", ".config.json"] }] : [{ dir: home, depth: 1, prefixes: [".claude.json"] }, { dir, depth: 1, prefixes: [".config.json"] }]),
-      ...anthropic.map((a) => ({ dir: join(a, "credentials"), depth: 2 })),
+      ...(dirSet ? [{ dir, prefixes: [".claude.json", ".config.json"] }] : [{ dir: home, prefixes: [".claude.json"] }, { dir, prefixes: [".config.json"] }]),
+      ...anthropic.map((a) => ({ dir: join(a, "credentials") })),
     ],
   };
 }
 
-/** A directory the guard lists for credential identities: every regular file in it (to `depth`; at its top only names starting with one of `prefixes`) is a secret. */
+/**
+ * A directory the guard lists for credential identities: every regular file in it, at any depth, is
+ * a secret; at its top only names starting with one of `prefixes`, when given (an entry that passes
+ * and is a folder is a secret folder, whole). Review 7D codexo-5: no depth limit, its own budget.
+ */
 export interface ScanDir {
   readonly dir: string;
-  readonly depth: number;
   readonly prefixes?: readonly string[];
 }
 
@@ -161,7 +164,7 @@ export function anthropicGrantDirs(home: string, platform: NodeJS.Platform): str
 /**
  * The directories the guard lists for credential identities (review 7D codexo-2 G1, opus-r3 S5):
  * only those whose secret files have names it cannot know — HOME's `.claude.json*` (the staging
- * file), each Anthropic store's `credentials/` (profile files, and `federation/` at depth 2), the
+ * file), each Anthropic store's `credentials/` (profile files and `federation/`, at any depth), the
  * explicit federation cache and the secure-storage folder; and the top of Claude's config dirs only
  * for the state files' staging names (`.claude.json*` with the variable, `.config.json*`; reviews
  * 7D codexo-3 S1, codexo-4 S2). Claude's and Codex's other credential files have fixed names
@@ -171,22 +174,21 @@ export function anthropicGrantDirs(home: string, platform: NodeJS.Platform): str
 export function credentialScanDirs(home: string, platform: NodeJS.Platform, parent: NodeJS.ProcessEnv, cwd: string = process.cwd()): ScanDir[] {
   const { join } = pathOf(platform);
   const out = new Map<string, ScanDir>();
-  const at = (dir: string | undefined, depth: number, prefixes?: readonly string[]) => {
+  const at = (dir: string | undefined, prefixes?: readonly string[]) => {
     if (dir === undefined) return;
     const prev = out.get(dir);
     // Two claims of one folder: their prefixes' union; a claim without prefixes widens it to all.
     const keep = prev === undefined ? prefixes : prev.prefixes !== undefined && prefixes !== undefined ? [...new Set([...prev.prefixes, ...prefixes])] : undefined;
-    const d = Math.max(prev?.depth ?? 0, depth);
-    out.set(dir, keep === undefined ? { dir, depth: d } : { dir, depth: d, prefixes: keep });
+    out.set(dir, keep === undefined ? { dir } : { dir, prefixes: keep });
   };
-  at(home, 1, [".claude.json"]);
+  at(home, [".claude.json"]);
   // The state files' `.tmp.<pid>.<hex>` staging siblings: the custom home's `.claude.json*` (review
   // 7D codexo-3 S1), and the legacy `.config.json*` of the default and the custom dir (codexo-4 S2).
-  at(join(home, ".claude"), 1, [".config.json"]);
-  at(configured(parent.CLAUDE_CONFIG_DIR, platform, cwd), 1, [".claude.json", ".config.json"]);
-  for (const a of anthropicStores(home, platform, parent, cwd)) at(join(a, "credentials"), 2);
-  at(configured(parent.CLAUDE_CODE_FEDERATION_CACHE_DIR, platform, cwd), 1);
-  for (const v of CREDENTIAL_DIR_VARS) at(configured(parent[v], platform, cwd), 1);
+  at(join(home, ".claude"), [".config.json"]);
+  at(configured(parent.CLAUDE_CONFIG_DIR, platform, cwd), [".claude.json", ".config.json"]);
+  for (const a of anthropicStores(home, platform, parent, cwd)) at(join(a, "credentials"));
+  at(configured(parent.CLAUDE_CODE_FEDERATION_CACHE_DIR, platform, cwd));
+  for (const v of CREDENTIAL_DIR_VARS) at(configured(parent[v], platform, cwd));
   return [...out.values()];
 }
 

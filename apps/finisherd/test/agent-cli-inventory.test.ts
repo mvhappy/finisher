@@ -69,27 +69,19 @@ test("a search inside the home is refused before anything under it is listed (S4
   expect(listed.filter((p) => under(p, join(home, ".claude")))).toEqual([]);
 });
 
-test("an incomplete inventory refuses nlink > 1 files on that folder's device, with its own verdict (S5, S6)", () => {
+test("an incomplete inventory fails every in-scope decision closed, with its own verdict (review 7D codexo-5)", () => {
   const credentials = join(home, ".config", "anthropic", "credentials");
   put(join(credentials, "work.json"));
-  // A pnpm-style store: the workspace's file shares its inode with one outside.
+  // A pnpm-style store and a plain file: what an unread credential folder might hold is unknown (a
+  // hardlink, or a link to any file), so neither is judged safe until the folder can be read.
   const pkg = put(join(ws, "node_modules", ".pnpm", "x", "index.js"));
   linkSync(pkg, join(root, "store-index.js"));
-  put(join(ws, "plain.txt"));
+  const plain = put(join(ws, "plain.txt"));
   const { env } = listing({}, (p) => p === credentials);
-  expect(cliHomeVerdict(rule, ws, "Read", { file_path: pkg }, env)).toBe("incomplete");
+  for (const file_path of [pkg, plain]) expect(cliHomeVerdict(rule, ws, "Read", { file_path }, env), file_path).toBe("incomplete");
   expect(cliHomeVerdict(rule, ws, "Grep", { pattern: "x", path: ws }, env)).toBe("incomplete");
-  // One link only: no alias possible.
-  expect(cliHomeVerdict(rule, ws, "Read", { file_path: join(ws, "plain.txt") }, env)).toBe(false);
-  // The same file on another device: no credential folder there was left unread.
-  const native = hostEnv();
-  const elsewhere: PathEnv = { ...env, fileId: (p) => {
-    const id = native.fileId(p);
-    return id !== null && p === pkg ? { ...id, dev: "other", key: `other:${id.key}` } : id;
-  } };
-  expect(cliHomeVerdict(rule, ws, "Read", { file_path: pkg }, elsewhere)).toBe(false);
-  // Readable again: complete, and the hardlinked package is no secret.
-  expect(cliHomeVerdict(rule, ws, "Read", { file_path: pkg }, listing().env)).toBe(false);
+  // Readable again: complete, and neither is a secret.
+  for (const file_path of [pkg, plain]) expect(cliHomeVerdict(rule, ws, "Read", { file_path }, listing().env), file_path).toBe(false);
 });
 
 test("a stat that fails other than 'not there' (EACCES) leaves the inventory incomplete (nit)", () => {

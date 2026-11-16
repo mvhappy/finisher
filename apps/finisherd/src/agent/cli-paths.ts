@@ -61,9 +61,13 @@
 //    inodes (`nlink > 1`) of the secret files — the fixed-name ones and those in the few folders
 //    whose names it cannot know — and refuses a regular file sharing one, wherever it lies (inside
 //    a read exception included); a search the path check allows scans its root (links not
-//    followed, bounded) for one. Fail closed: an inventory it could not build in full refuses any
-//    `nlink > 1` file on that folder's device (`incomplete`). A swap after the decision is the race
-//    of spec §8.6.4 trade-off 8.
+//    followed, bounded) for one. Fail closed: an inventory it could not build in full refuses
+//    every in-scope decision (point 3d). A swap after the decision is the race of spec §8.6.4
+//    trade-off 8.
+// 3d. **Incomplete fails closed** (review 7D codexo-5, `cli-inventory.ts`): an inventory that could
+//    not read, resolve or list a credential folder or secret in full (unreadable, a link loop, a
+//    folder past its own budget, a `stat` error) refuses every decision with a path in scope
+//    (`incomplete`): whatever it missed could be a hardlink, a link to any file, or a folder of them.
 // 3b. **Unconfined** (owner decision 2026-11-15, `CliHomeRule.protected`): the `agent` profile's
 //    deny-read list, as written and resolved, less the session's own folders, is judged like a root
 //    (`protected`), and `<server-data>/auth/` joins the inventory.
@@ -484,6 +488,8 @@ export function cliHomeVerdict(rule: CliHomeRule, workspace: string, tool: strin
     const inScope = (p: string) => scope === undefined || scope.some((r) => within(p, r, env));
     // A secret's symlink target, whatever its link count, before any exception (review 7D codexo-3
     // B1): the file itself, or a search above it.
+    // An inventory that may have missed a secret fails every in-scope decision closed (point 3d).
+    if (ids().incomplete.length > 0 && views.some(inScope)) return "incomplete";
     const targets = [...ids().targets].filter(inScope);
     if (targets.some((t) => views.some((v) => within(v, t, env) || (use === "search" && within(t, v, env))))) return "aliased";
     for (const v of views) {

@@ -273,7 +273,7 @@ describe("two layers (owner, 2026-11-15): confined, the guard is the CLI home's;
     expect(confined.credentials).toEqual(expect.arrayContaining(["/home/u/.claude-work/.credentials.json", "/home/u/.claude-work/.claude.json"]));
     expect(confined.credentials).not.toContain("/home/u/.codex/auth.json");
     // The config dir is listed only for its state files' staging siblings (reviews 7D codexo-3 S1, codexo-4 S2).
-    expect(confined.credentialDirs).toEqual([{ dir: "/home/u/.claude-work", depth: 1, prefixes: [".claude.json", ".config.json"] }, { dir: "/home/u/.config/anthropic/credentials", depth: 2 }]);
+    expect(confined.credentialDirs).toEqual([{ dir: "/home/u/.claude-work", prefixes: [".claude.json", ".config.json"] }, { dir: "/home/u/.config/anthropic/credentials" }]);
     expect(confined.credentials).toContain("/home/u/.claude-work/.config.json");
     expect(confined.identityWithin).toEqual(confined.roots);
     expect(ruleFor(base, true).identityWithin).toBeUndefined();

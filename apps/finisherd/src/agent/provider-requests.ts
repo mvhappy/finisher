@@ -103,7 +103,7 @@ export function denyMessage(why: { readonly reason: string; readonly rule?: stri
       // Review 7D opus-r3 S5: each refusal says what it is.
       if (why.rule === "cliHome.protected") return "Finisher refuses this path: this session runs outside the OS sandbox, so its file tools are kept off what the sandbox would deny (credentials, keys, browser profiles, Finisher's own data). Do not retry it.";
       if (why.rule === "cliHome.aliased") return "Finisher refuses this file, or a search over a folder holding it: it is a hard link to a CLI's sign-in or key file. Do not retry it.";
-      if (why.rule === "cliHome.incomplete") return "Finisher refuses this file, or a search over a folder holding it: it has several hard links, and Finisher could not read a CLI's credential folder to tell whether it is one of them. Do not retry it.";
+      if (why.rule === "cliHome.incomplete") return "Finisher refuses this file tool for now: it could not read, resolve or list a CLI's credential folder in full (unreadable, a link loop, or too many entries), so it cannot tell whether this path leads to a credential. Fix that folder, then retry.";
       if (why.rule === "cliHome.unscannable") return "Finisher refuses this search: it could not check every folder under it for a link to a sign-in file (a folder it cannot read, or more than 50,000 entries). Search a smaller folder.";
       if (why.rule === "cliHome.unresolvable") return "Finisher refuses a path it cannot resolve as the CLI would open it (too long, a loop, a dangling link, or a spelling it does not accept). Do not retry it.";
       return "Finisher refuses a file tool on a CLI's own configuration and sign-in folder. Do not retry it.";

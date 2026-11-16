@@ -9,12 +9,13 @@
 //   file with one link has no alias. A secret reached through a link (the file, or a folder on its
 //   way, a listed folder or a linked child folder) also records where it really is (`targets`,
 //   reviews 7D codexo-3 B1, codexo-4 B1), whatever its link count.
-// - **Incomplete**: a listed folder that exists but cannot be read, a walk past `SCAN_BUDGET`, or a
-//   `stat` failing other than "not there" (`EACCES`) leaves the inventory incomplete for that
-//   folder's device (`*` when the device is unknown either). Then any `nlink > 1` regular file on
-//   that device is refused (`incomplete`, with its own deny message): fail closed, but a hardlinked
-//   `node_modules` on another device stays readable, and the case needs an unreadable credential
-//   folder of the user's own.
+// - **Incomplete** (review 7D codexo-5; spec §7.4 point 3d): a listed folder or secret that could
+//   not be read, resolved or listed in full (unreadable, a link loop, a folder past its own
+//   `SCAN_BUDGET`, a `stat` failing other than "not there"). What it missed could be a hardlink, a
+//   link to any file or a folder of secrets, so the check then **fails closed for every in-scope
+//   decision** (`cli-paths.ts`, verdict `incomplete`, with its own deny message): any target or
+//   search, single-link or not. Each listed folder has its own budget and its own walk, so neither
+//   a large folder nor a prefix-only walk can stand in for or starve another.
 // - **Recomputed on every check** (reviews 7D codexo-4 B1/S1, the PC run at f5d0799d): no cache
 //   that could go stale (NTFS does not reliably bump a folder's mtime; a same-inode move or a
 //   repointed link left old targets). Each secret path and listed folder is resolved through every
@@ -47,8 +48,13 @@ export interface Inventory {
    * exception (a credential, or the credential folder, linked into `skills/`).
    */
   readonly targets: ReadonlySet<string>;
-  /** The devices of folders that could not be read in full (`*`: one whose device is unknown too). */
-  readonly unknown: ReadonlySet<string>;
+  /**
+   * Why it may have missed a secret, if it may (review 7D codexo-5, spec §7.4 point 3d): a listed
+   * folder or secret that could not be read, resolved or listed in full. Non-empty fails every
+   * in-scope decision closed (`cli-paths.ts`): what it missed could be a hardlink, a link to any
+   * file, or a folder of secrets.
+   */
+  readonly incomplete: readonly string[];
 }
 
 /** Why an identity check refuses, or false. */
@@ -77,76 +83,88 @@ const named = (name: string, prefixes: readonly string[] | undefined) => prefixe
 
 /**
  * The inventory, **recomputed on every check** (reviews 7D codexo-4 B1/S1 and the PC run at
- * f5d0799d: a cache trusted folder stamps NTFS does not bump, and kept targets that a same-inode
- * move or a repointed link had made stale). The folders are few and small; nothing is kept between
- * decisions. Each secret path and listed folder is resolved through every link on the way, file or
- * directory (`realpath`): where it lands elsewhere, that place is a target — the file, or for a
- * whole-folder secret (no name prefix) the folder's subtree.
+ * f5d0799d): nothing is kept between decisions. Each secret path and listed folder is resolved
+ * through every link on the way (`realpath`); where it lands elsewhere that place is a target —
+ * the file, or a whole-folder secret's real subtree. **Each listed folder is its own walk**
+ * (review 7D codexo-5 B1/B2): its own entry budget, so one large folder cannot starve another, and
+ * its own record of what it walked, so a prefix-only walk never stands in for a whole one. A
+ * whole-folder secret is walked to every depth (S1: no silent depth limit), following linked
+ * child folders, each real folder once per walk. Whatever it could not read, resolve or list in
+ * full makes it `incomplete`.
  */
 function build(rule: CliHomeRule, env: PathEnv): Inventory {
   const ids = new Set<string>();
   const targets = new Set<string>();
-  const unknown = new Set<string>();
+  const incomplete: string[] = [];
   const count = (p: string) => {
     const id = idOf(env, p);
     if (id === "error") {
-      unknown.add("*");
+      incomplete.push(`${p}: its identity cannot be read`);
       return;
     }
     if (id === null || !id.isFile) return;
     if (id.nlink > 1) ids.add(id.key);
     // Reached through a link anywhere on its path (the file or a folder above it): its real place.
     const real = resolved(env, p);
-    if (real === undefined) unknown.add(id.dev);
+    if (real === undefined) incomplete.push(`${p}: it cannot be resolved`);
     else if (real !== p) targets.add(real);
   };
   for (const f of rule.credentials) count(f);
-  const budget = { n: SCAN_BUDGET };
-  const visited = new Set<string>();
-  const walk = (dir: string, depth: number, prefixes: readonly string[] | undefined): void => {
-    const self = idOf(env, dir);
-    if (self === null || (self !== "error" && self.isFile)) return;
-    if (self === "error") {
-      unknown.add("*");
-      return;
-    }
-    const real = resolved(env, dir);
-    if (real === undefined) {
-      unknown.add(self.dev);
-      return;
-    }
-    // A link cycle, or a folder met twice: once is enough.
-    if (visited.has(real)) return;
-    visited.add(real);
-    // A whole-folder secret reached through a link: its real subtree is the secret's.
-    if (prefixes === undefined && real !== dir) targets.add(real);
-    const entries = env.readdir(dir);
-    if (entries === null) {
-      unknown.add(self.dev);
-      return;
-    }
-    for (const e of entries) {
-      if (budget.n-- <= 0) {
-        unknown.add(self.dev);
+  /** One listed folder: `prefixes` filter its top only; what passes is a secret, a folder whole. */
+  const walkRoot = (root: string, prefixes: readonly string[] | undefined): void => {
+    const budget = { n: SCAN_BUDGET };
+    const walked = new Set<string>();
+    const walk = (dir: string, top: boolean): void => {
+      const self = idOf(env, dir);
+      if (self === null || (self !== "error" && self.isFile)) return;
+      if (self === "error") {
+        incomplete.push(`${dir}: it cannot be read`);
         return;
       }
-      if (!named(e.name, prefixes)) continue;
-      const child = env.path.join(dir, e.name);
-      if (e.isSymbolicLink) {
-        // Its kind is its target's: a folder is walked (bounded, cycle-free), a file counted.
-        const id = idOf(env, child);
-        if (id === "error") unknown.add("*");
-        else if (id !== null && !id.isFile) {
-          if (depth > 1) walk(child, depth - 1, undefined);
-        } else count(child);
-      } else if (e.isDir) {
-        if (depth > 1) walk(child, depth - 1, undefined);
-      } else count(child);
-    }
+      const real = resolved(env, dir);
+      if (real === undefined) {
+        incomplete.push(`${dir}: it cannot be resolved`);
+        return;
+      }
+      const whole = !top || prefixes === undefined;
+      // A whole folder of secrets reached through a link: its real subtree is the secret's (before
+      // any de-duplication, review 7D codexo-5 B2).
+      if (whole && real !== dir) targets.add(real);
+      // This walk has been here, with the same or wider coverage (a link cycle, a folder met twice).
+      const key = `${whole ? "*" : "prefix"}:${real}`;
+      if (walked.has(key) || (!whole && walked.has(`*:${real}`))) return;
+      walked.add(key);
+      const entries = env.readdir(dir);
+      if (entries === null) {
+        incomplete.push(`${dir}: it cannot be listed`);
+        return;
+      }
+      for (const e of entries) {
+        if (budget.n-- <= 0) {
+          incomplete.push(`${root}: more than ${SCAN_BUDGET} entries`);
+          return;
+        }
+        if (!whole && !named(e.name, prefixes)) continue;
+        const child = env.path.join(dir, e.name);
+        // A link's kind is its target's (a Windows junction included): a folder is walked whole.
+        const isDir = e.isSymbolicLink ? (() => {
+          const id = idOf(env, child);
+          if (id === "error") {
+            incomplete.push(`${child}: it cannot be read`);
+            return undefined;
+          }
+          return id !== null && !id.isFile;
+        })() : e.isDir;
+        if (isDir === undefined) continue;
+        if (isDir) walk(child, false);
+        else count(child);
+      }
+    };
+    walk(root, true);
   };
   const dirs: readonly ScanDir[] = [...rule.credentialDirs, ...(rule.protected?.dirs ?? [])];
-  for (const d of dirs) walk(d.dir, d.depth, d.prefixes);
-  return { ids, targets, unknown };
+  for (const d of dirs) walkRoot(d.dir, d.prefixes);
+  return { ids, targets, incomplete };
 }
 
 /** The rule's inventory on `env`, built afresh (`build`): no decision uses another's. */
@@ -154,16 +172,15 @@ export function inventory(rule: CliHomeRule, env: PathEnv): Inventory {
   return build(rule, env);
 }
 
-/** Whether the inventory protects anything at all (else no target needs a `stat`). */
-export const guards = (inv: Inventory): boolean => inv.ids.size !== 0 || inv.unknown.size !== 0;
+/** Whether the inventory protects any identity (else no target needs a `stat`, no search a scan). */
+export const guards = (inv: Inventory): boolean => inv.ids.size !== 0;
 
-/** Why a file with this identity is refused: it shares a protected inode, or may (the inventory incomplete on its device). */
+/** Why a file with this identity is refused: it shares a protected inode (or cannot be identified). */
 function judgeId(inv: Inventory, id: FileId | null | "error"): AliasVerdict {
   if (id === null) return false;
   if (id === "error") return "incomplete";
   if (!id.isFile || id.nlink < 2) return false;
-  if (inv.ids.has(id.key)) return "aliased";
-  return inv.unknown.has("*") || inv.unknown.has(id.dev) ? "incomplete" : false;
+  return inv.ids.has(id.key) ? "aliased" : false;
 }
 
 /** A target that is a hardlink alias of a protected file (or may be one). */

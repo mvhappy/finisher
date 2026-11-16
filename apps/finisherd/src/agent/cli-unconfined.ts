@@ -35,5 +35,5 @@ export async function unconfinedGuard(input: AgentInput, os: string, home: CliHo
   const roots = listed.filter((r) => !cliOwn.some((c) => within(r, c, env)));
   const own = (names: readonly string[]) => both(names.map((n) => join(input.sessionDir, n)));
   const auth = await both([join(input.serverData, "auth")]);
-  return { roots, read: await own(SESSION_READ), write: await own(SESSION_WRITE), dirs: auth.map((dir) => ({ dir, depth: 1 })) };
+  return { roots, read: await own(SESSION_READ), write: await own(SESSION_WRITE), dirs: auth.map((dir) => ({ dir })) };
 }
