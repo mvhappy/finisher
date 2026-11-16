@@ -1,0 +1,100 @@
+// Review-only characterizations at 1b27c258. GAP tests assert observed unsafe behavior.
+// All files/links are dummy fixtures under a temporary fake home; never invokes a CLI.
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync, realpathSync, linkSync, readFileSync, renameSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { performance } from "node:perf_hooks";
+import { beforeEach, afterEach, expect, test } from "vitest";
+import { linkOrSkip } from "./support/link-or-skip.ts";
+import { resolveCliHome } from "../src/agent/cli-home-core.ts";
+import { cliHomeRule, ruleFor, encodeProjectPath } from "../src/agent/cli-home-rule.ts";
+import { cliHomeVerdict, hostEnv, guarded } from "../src/agent/cli-paths.ts";
+import { inventory, SCAN_BUDGET } from "../src/agent/cli-inventory.ts";
+import { TOP_LEVEL_ALLOWED } from "../src/agent/cli-secrets.ts";
+let root: string, home: string, cfg: string, ws: string;
+const dummy = JSON.stringify({ authToken: "DUMMY-IDE-TOKEN", transport: "ws", pid: 123, workspaceFolders: [] });
+function put(p: string) { mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, dummy); return p; }
+beforeEach(() => { root = realpathSync.native(mkdtempSync(join(tmpdir(), "fin-codexo-7-"))); home = join(root, "home"); cfg = join(home, ".claude"); ws = join(root, "workspace"); mkdirSync(cfg, {recursive:true}); mkdirSync(ws); });
+afterEach(() => rmSync(root, {recursive:true, force:true}));
+async function rule(mode: boolean, parent: NodeJS.ProcessEnv = {}, harness: "claudeCode" | "codex" = "claudeCode") {
+ const h = (await resolveCliHome(harness, process.platform, { HOME:home, USERPROFILE:home, ...parent }))!;
+ return ruleFor(cliHomeRule(h, ws, process.platform), mode);
+}
+for (const mode of [false, true]) {
+ for (const name of TOP_LEVEL_ALLOWED) for (const kind of ["hardlink", "symlink"]) test(`allow-list ${name} ${kind} of known secret still denied (${mode})`, async () => {
+  const secret=put(join(cfg,".credentials.json")); const allowed=join(cfg,name);
+  if(kind==="hardlink") linkSync(secret,allowed); else linkOrSkip(secret,allowed);
+  const alias=join(cfg,"skills","alias"); mkdirSync(dirname(alias)); linkSync(allowed,alias);
+  const r=await rule(mode);
+  expect(cliHomeVerdict(r,ws,"Read",{file_path:alias})).not.toBe(false);
+  expect(cliHomeVerdict(r,ws,"Read",{file_path:allowed})).not.toBe(false);
+ });
+ test(`ordinary allow-list aliases remain path-only (${mode})`,async()=>{
+  const source=put(join(cfg,"settings.json")); const alias=join(cfg,"skills","plain");mkdirSync(dirname(alias));linkSync(source,alias);
+  expect(cliHomeVerdict(await rule(mode),ws,"Read",{file_path:alias})).toBe(false);
+ });
+ for (const custom of [false,true]) for (const kind of ["hardlink","symlink"]) test(`GAP IDE authToken ${kind}, configured=${custom} (${mode})`,async()=>{
+  const dir=custom?join(home,"custom-claude"):cfg; const alias=join(dir,"skills","alias");
+  const secret=join(dir,"ide","12345.lock");
+  if(kind==="hardlink") {put(secret);mkdirSync(dirname(alias),{recursive:true});linkSync(secret,alias);}
+  else {put(alias);mkdirSync(dirname(secret),{recursive:true});linkOrSkip(alias,secret);}
+  const r=await rule(mode,custom?{CLAUDE_CONFIG_DIR:dir}:{});
+  expect(cliHomeVerdict(r,ws,"Read",{file_path:secret})).not.toBe(false);
+  expect(inventory(r,hostEnv()).incomplete).toEqual([]);
+  expect(cliHomeVerdict(r,ws,"Read",{file_path:alias})).toBe(false);
+  expect(cliHomeVerdict(r,ws,"Grep",{path:dirname(alias),pattern:"authToken"})).toBe(false);
+  expect(JSON.parse(readFileSync(alias,"utf8")).authToken).toBe("DUMMY-IDE-TOKEN");
+ });
+ test(`statsig and Codex session subfolders are intentionally not identities (${mode})`,async()=>{
+  const r=await rule(mode);const env=hostEnv();const visited:string[]=[];
+  put(join(cfg,"statsig","cache.json"));put(join(home,".codex","sessions","auth.json"));
+  inventory(r,{...env,readdir:(p:string)=>{visited.push(p);return env.readdir(p);}});
+  expect(visited.some(p=>p.includes("statsig")||p.includes(join(".codex","sessions")))).toBe(false);
+ });
+ for(const name of ["auth.json","auth.json.tmp.abcdef12",".credentials.json","AUTH.JSON"]) test(`Codex top-level ${name} identity (${mode})`,async()=>{
+  const source=put(join(home,".codex",name));const alias=join(ws,"alias");linkSync(source,alias);
+  expect(cliHomeVerdict(await rule(mode,{},"codex"),ws,"Read",{file_path:alias})).toBe(mode?"aliased":false);
+ });
+ test(`listed memory overlap denies new leaf and recursive mkdir/write (${mode})`,async()=>{
+  const memory=join(cfg,"projects",encodeProjectPath(ws),"memory");mkdirSync(memory,{recursive:true});
+  const r=await rule(mode,{CLAUDE_SECURESTORAGE_CONFIG_DIR:memory});
+  for(const p of [join(memory,"leaf"),join(memory,"new-dir","leaf")]) expect(cliHomeVerdict(r,ws,"Write",{file_path:p})).toBe(mode?"home":false);
+  // A separately authorized mkdir does not make a top-level write acceptable.
+  mkdirSync(join(memory,"created-by-owner"));
+  expect(cliHomeVerdict(r,ws,"Write",{file_path:join(memory,"created-by-owner","leaf")})).toBe(false);
+  // That existing child can grow; the inventory never descends, so its budget does not grow.
+  put(join(memory,"created-by-owner","leaf"));
+  expect(inventory(r,hostEnv()).incomplete).toEqual([]);
+ });
+ test(`rename publication remains protected; rename/mkdir are not native file tools (${mode})`,async()=>{
+  const source=put(join(ws,"staging")); const dest=join(cfg,"published-token"); const r=await rule(mode);
+  expect(cliHomeVerdict(r,ws,"Write",{file_path:dest})).not.toBe(false);
+  expect(guarded("Rename")).toBe(false); expect(guarded("Mkdir")).toBe(false);
+  // Fixture rename models a CLI/user publication, not an approved agent tool.
+  renameSync(source,dest);const alias=join(cfg,"skills","alias");mkdirSync(dirname(alias));linkSync(dest,alias);
+  expect(cliHomeVerdict(r,ws,"Read",{file_path:alias})).toBe("aliased");
+ });
+ test(`dangling secret link becomes protected when its target is created (${mode})`,async()=>{
+  const backing=join(cfg,"skills","missing");const source=join(cfg,"unknown-token");mkdirSync(dirname(backing));linkOrSkip(backing,source);
+  const r=await rule(mode);
+  // No ability to create a symlink through a native file tool is asserted.
+  expect(cliHomeVerdict(r,ws,"Read",{file_path:put(join(cfg,"skills","plain"))})).toBe(false);
+  expect(cliHomeVerdict(r,ws,"Write",{file_path:backing})).toBe("home");
+  put(backing);
+  expect(cliHomeVerdict(r,ws,"Read",{file_path:backing})).toBe("aliased");
+ });
+}
+for(const platform of ["linux","darwin","win32"] as const) test(`allow-list folds under ${platform} policy`,async()=>{
+ const source=put(join(cfg,"SeTtInGs.JsOn"));const alias=join(cfg,"skills","alias");mkdirSync(dirname(alias));linkSync(source,alias);
+ const r=await rule(true); const inv=inventory(r,{...hostEnv(),platform});
+ expect(inv.ids.has(hostEnv().fileId(source)!.key)).toBe(platform==="linux");
+});
+test("large top-level inventory: timings and fail-closed boundary",async()=>{
+ for(let i=0;i<5000;i++)put(join(cfg,`unknown-${i}`));
+ const r=await rule(true);const plain=put(join(ws,"plain"));
+ const timings:number[]=[];
+ for(let i=0;i<5;i++){const t=performance.now();expect(cliHomeVerdict(r,ws,"Read",{file_path:plain})).toBe(false);timings.push(performance.now()-t);}
+ console.log("PERF 5000 top-level files ms:",timings);
+ for(let i=5000;i<=SCAN_BUDGET;i++)put(join(cfg,`unknown-${i}`));
+ expect(cliHomeVerdict(r,ws,"Read",{file_path:plain})).toBe("incomplete");
+},60000);
