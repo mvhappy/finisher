@@ -282,6 +282,10 @@ pub(crate) fn open(path: &Path, mode: Mode) -> Result<Opened, Fail> {
         ),
         // No `FILE_SHARE_WRITE`: a file another handle can still write is `Busy`.
         Mode::Commit => (GENERIC_READ | DELETE, FILE_SHARE_READ),
+        Mode::CopyOut => (
+            GENERIC_READ | DELETE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        ),
     };
     let flags = FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS;
     let h = create_file(&full, access, share, OPEN_EXISTING, flags)?;

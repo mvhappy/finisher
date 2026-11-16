@@ -71,6 +71,8 @@ export interface RenderKindDeps {
   readonly swept?: Promise<unknown>;
   /** A path's device (tests stub it to take the copy path on one volume). */
   readonly devOf?: (path: string) => Promise<bigint>;
+  /** The OS the commit runs on (`process.platform`; tests take Windows' rules on Linux). */
+  readonly platform?: NodeJS.Platform;
 }
 
 const invalid = (field: string, why: string): FinError => finError("JOB_PARAMS_INVALID", `params.${field}: ${why}`, { field }, "submit a media.render through fin render");
@@ -158,7 +160,7 @@ function reportOf(result: unknown): ExportReport {
 }
 
 /** A refusal of the commit as the export's (`EXPORT_DESTINATION` for what the destination did), the job directory made job-relative. */
-function commitError(e: unknown, jobDir: string, file: ExportReport["file"]): FinError {
+export function commitError(e: unknown, jobDir: string, file: ExportReport["file"]): FinError {
   const err = toFinError(e);
   const d = (err.details ?? {}) as { reason?: unknown; file?: unknown };
   if (err.code === "SHM_REFUSED" && d.reason === "exists") {
@@ -172,10 +174,7 @@ function commitError(e: unknown, jobDir: string, file: ExportReport["file"]): Fi
       "export to a local folder, or pass --overwrite to replace whatever is there",
     );
   }
-  if (err.code === "SHM_REFUSED" && d.reason === "replaceUnsupported") {
-    // Windows, an agent's export with --overwrite: refused until Batch G runs it on a host.
-    return finError("EXPORT_DESTINATION", "an agent's export does not replace a file on Windows yet", { reason: "exists", file }, "remove the existing file or export under a new name");
-  }
+  if (err.code === "SHM_REFUSED" && d.reason === "replaceUnsupported") return REPLACE_UNSUPPORTED(file);
   if (err.code === "SHM_REFUSED" && d.reason === "escapes") {
     return finError("EXPORT_DESTINATION", "the export's folder left the project (a link in its place) after its checks; nothing was written", { reason: "protected", file }, "export to a folder of the project");
   }
@@ -188,6 +187,10 @@ function commitError(e: unknown, jobDir: string, file: ExportReport["file"]): Fi
 }
 
 /** The device of `path`, or of its nearest existing ancestor (a confined commit's folder is made by fin-shm, after this). */
+/** Windows, an agent's export with `--overwrite` and a file there: refused until Batch G runs the confined commit on a host. */
+const REPLACE_UNSUPPORTED = (file: ExportReport["file"]): FinError =>
+  finError("EXPORT_DESTINATION", "an agent's export does not replace a file on Windows yet", { reason: "exists", file }, "remove the existing file or export under a new name");
+
 const defaultDevOf = async (path: string): Promise<bigint> => {
   for (let cur = path; ; cur = dirname(cur)) {
     try {
@@ -288,6 +291,11 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
         }
         if (!p.overwrite && (yield* Effect.promise(() => present(dest.path)))) {
           return yield* Effect.fail(finError("EXPORT_DESTINATION", "a file is at the export's destination; it is not replaced", { reason: "exists", file: dest.file }, "choose another --out, or pass --overwrite"));
+        }
+        // An agent's export on Windows never replaces (fin-shm's confined commit refuses it until
+        // Batch G runs it on a host): fail fast, before a temporary is written.
+        if (confined && p.overwrite && (deps.platform ?? process.platform) === "win32" && (yield* Effect.promise(() => present(dest.path)))) {
+          return yield* Effect.fail(REPLACE_UNSUPPORTED(dest.file));
         }
         yield* Effect.tryPromise({ try: () => checkExportOutput(from, report, extra.sizeCap), catch: (e) => commitError(e, jobDir, dest.file) });
         const prior = (yield* Effect.promise(() => readExportRecord(deps.serverData))).find((e) => e.job === ctx.job.id);

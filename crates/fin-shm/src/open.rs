@@ -34,6 +34,9 @@ pub(crate) enum Mode {
     /// Read-only, for the move out of `out/` (Windows: with `DELETE`, refusing a file another
     /// handle can still write).
     Commit,
+    /// Read-only, for a confined commit's copy out of `out/`: shares writes as `Read` does, with
+    /// `DELETE` on Windows so the source can be removed after the copy.
+    CopyOut,
 }
 
 /// An opened, checked file and what the OS needs to move it.
@@ -281,7 +284,11 @@ impl Plan<'_> {
 
 fn commit(from: &Path, to: &Path, cap: u64, plan: &Plan) -> Result<(), CoreError> {
     // A copy reads a file a writer may hold open (Windows: `Commit` refuses that as `busy`).
-    let mode = if plan.copy { Mode::Read } else { Mode::Commit };
+    let mode = match (plan.copy, plan.confine.is_some()) {
+        (true, true) => Mode::CopyOut,
+        (true, false) => Mode::Read,
+        (false, _) => Mode::Commit,
+    };
     let src = open_checked(from, cap, mode)?;
     let (Some(_), Some(_)) = (to.parent(), to.file_name()) else {
         return Err(refusal(

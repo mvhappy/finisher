@@ -11,7 +11,13 @@
 //! - **Every handle is verified by its final path** (`GetFinalPathNameByHandleW`): each folder's
 //!   must be its parent's plus its name, the temporary's its folder's plus its name, before
 //!   anything is written (a folder or temporary made by path through a reparse point set in place
-//!   is refused `Escapes` and removed).
+//!   is refused `Escapes` and removed). A folder the commit makes is opened with `DELETE` only
+//!   until it is verified, then reopened with the hold's access (`ReOpenFile`) so the move's own
+//!   open of it is not refused; on any refusal before that it is removed through that handle (or
+//!   by path when it could not be opened), best effort, and the error says whether it was.
+//! - **Removal** is `FileDispositionInfoEx` (delete, POSIX semantics, ignore read-only), falling
+//!   back to `FileDispositionInfo` where the volume does not take it (FAT32, exFAT, some SMB); a
+//!   removal that fails is reported with where the file or folder may remain.
 //! - **The move is relative to the held folder's handle** (`FILE_RENAME_INFO.RootDirectory`, the
 //!   bare name), for the job's file and for the copy's temporary (moved by its own handle, which
 //!   shares nothing), and **never replaces**: a confined commit asked to replace is refused
@@ -25,19 +31,21 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
-use std::os::windows::io::{AsRawHandle, OwnedHandle};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Component, Path};
 
 use windows_sys::Win32::Foundation::{
-    ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_NOT_SAME_DEVICE,
-    ERROR_PATH_NOT_FOUND, GENERIC_WRITE, HANDLE,
+    ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_INVALID_PARAMETER,
+    ERROR_NOT_SAME_DEVICE, ERROR_NOT_SUPPORTED, ERROR_PATH_NOT_FOUND, GENERIC_WRITE, HANDLE,
+    INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CREATE_NEW, CreateDirectoryW, DELETE, FILE_ATTRIBUTE_NORMAL, FILE_DISPOSITION_FLAG_DELETE,
     FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
-    FILE_DISPOSITION_INFO_EX, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE,
-    FileDispositionInfoEx, OPEN_EXISTING, SetFileInformationByHandle,
+    FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, FILE_TRAVERSE, FileDispositionInfo, FileDispositionInfoEx, OPEN_EXISTING,
+    ReOpenFile, RemoveDirectoryW, SetFileInformationByHandle,
 };
 
 use super::{
@@ -70,9 +78,13 @@ fn shown(w: &[u16]) -> String {
     OsString::from_wide(w).to_string_lossy().into_owned()
 }
 
-/// Deletes the file or empty folder behind `h` (opened with `DELETE`) now: POSIX semantics (its
-/// name goes at once), ignoring the read-only attribute. The result is the OS's.
+/// Deletes the file or empty folder behind `h` (opened with `DELETE`): at once with POSIX
+/// semantics, ignoring the read-only attribute (`FileDispositionInfoEx`); where the volume does
+/// not take that (`ERROR_INVALID_PARAMETER`, `ERROR_NOT_SUPPORTED`: FAT32, exFAT, some SMB), the
+/// plain `FileDispositionInfo` (gone when its last handle closes), as Rust's std does. The
+/// result is the OS's.
 fn delete_now(h: &impl AsRawHandle) -> io::Result<()> {
+    let raw = h.as_raw_handle() as HANDLE;
     let info = FILE_DISPOSITION_INFO_EX {
         Flags: FILE_DISPOSITION_FLAG_DELETE
             | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS
@@ -81,16 +93,49 @@ fn delete_now(h: &impl AsRawHandle) -> io::Result<()> {
     // SAFETY: a valid handle and a FILE_DISPOSITION_INFO_EX of its size.
     let ok = unsafe {
         SetFileInformationByHandle(
-            h.as_raw_handle() as HANDLE,
+            raw,
             FileDispositionInfoEx,
             (&raw const info).cast(),
             size_of::<FILE_DISPOSITION_INFO_EX>() as u32,
+        )
+    };
+    if ok != 0 {
+        return Ok(());
+    }
+    let e = io::Error::last_os_error();
+    let unsupported = matches!(
+        e.raw_os_error(),
+        Some(c) if c == ERROR_INVALID_PARAMETER as i32 || c == ERROR_NOT_SUPPORTED as i32
+    );
+    if !unsupported {
+        return Err(e);
+    }
+    let plain = FILE_DISPOSITION_INFO { DeleteFile: true };
+    // SAFETY: a valid handle and a FILE_DISPOSITION_INFO of its size.
+    let ok = unsafe {
+        SetFileInformationByHandle(
+            raw,
+            FileDispositionInfo,
+            (&raw const plain).cast(),
+            size_of::<FILE_DISPOSITION_INFO>() as u32,
         )
     };
     if ok == 0 {
         Err(io::Error::last_os_error())
     } else {
         Ok(())
+    }
+}
+
+/// `f` with what became of something the commit made: removed, or where it may remain.
+fn with_removal(f: Fail, h: &impl AsRawHandle, what: &str, at: &str) -> Fail {
+    let note = match delete_now(h) {
+        Ok(()) => format!("; {what} was removed"),
+        Err(e) => format!("; {what} could not be removed ({e}); it may remain at {at}"),
+    };
+    Fail {
+        message: format!("{}{note}", f.message),
+        ..f
     }
 }
 
@@ -167,72 +212,64 @@ fn hold(root: &Path, root_id: Option<(u64, u64)>, to: &Path) -> Result<Held, Fai
         if let Some(seg) = &step {
             cur = join(&cur, seg);
         }
-        let mut made = false;
-        let opened = match create_file(&cur, access, share, OPEN_EXISTING, flags) {
-            Err(f)
-                if step.is_some()
-                    && matches!(
-                        f.cause.as_ref().and_then(io::Error::raw_os_error),
-                        Some(c) if c == ERROR_FILE_NOT_FOUND as i32 || c == ERROR_PATH_NOT_FOUND as i32
-                    ) =>
-            {
-                let p = wide(&cur);
-                // SAFETY: a NUL-terminated wide string; default security attributes. Made by
-                // path: its final path is checked below.
-                if unsafe { CreateDirectoryW(p.as_ptr(), std::ptr::null()) } == 0 {
-                    let e = io::Error::last_os_error();
-                    if e.raw_os_error() != Some(ERROR_ALREADY_EXISTS as i32) {
-                        return Err(Fail::io(e));
-                    }
-                } else {
-                    made = true;
-                }
-                // `DELETE` too for a folder made here, so a wrong one can be removed.
-                let access = if made { access | DELETE } else { access };
-                create_file(&cur, access, share, OPEN_EXISTING, flags)?
+        let (opened, made) = open_or_make(&cur, step.is_some(), access, share, flags)?;
+        let first = folders.is_empty();
+        let checked = (|| -> Result<Vec<u16>, Fail> {
+            let facts = info(&opened)?;
+            if first && root_id.is_some_and(|id| id != facts.id) {
+                return Err(escapes(
+                    "the folder the commit is confined to is not the one that was checked",
+                ));
             }
-            other => other?,
-        };
-        let facts = info(&opened)?;
-        if folders.is_empty() && root_id.is_some_and(|id| id != facts.id) {
-            return Err(escapes(
-                "the folder the commit is confined to is not the one that was checked",
-            ));
-        }
-        match facts.kind {
-            Kind::Dir => {}
-            Kind::Link => {
+            match facts.kind {
+                Kind::Dir => {}
+                Kind::Link => {
+                    return Err(escapes(format!(
+                        "the folder `{}` on the way to the destination is a reparse point",
+                        shown(&cur)
+                    )));
+                }
+                _ => {
+                    return Err(Fail::new(
+                        Reason::NotRegular,
+                        format!(
+                            "`{}` on the way to the destination is not a folder",
+                            shown(&cur)
+                        ),
+                    ));
+                }
+            }
+            let here = final_path(&opened)?;
+            if let (Some(p), Some(seg)) = (&prev, &step)
+                && here != child_of(p, seg)
+            {
                 return Err(escapes(format!(
-                    "the folder `{}` on the way to the destination is a reparse point",
-                    shown(&cur)
+                    "the folder `{}` on the way to the destination is not where it was walked",
+                    shown(&here)
                 )));
             }
-            _ => {
-                return Err(Fail::new(
-                    Reason::NotRegular,
-                    format!(
-                        "`{}` on the way to the destination is not a folder",
-                        shown(&cur)
-                    ),
-                ));
-            }
-        }
-        let here = final_path(&opened)?;
-        if let (Some(p), Some(seg)) = (&prev, &step)
-            && here != child_of(p, seg)
-        {
-            if made {
-                return Err(escaped_and_removed(
+            Ok(here)
+        })();
+        let here = match checked {
+            Ok(here) => here,
+            // A folder made here and refused is removed by the handle that made it.
+            Err(f) if made => {
+                return Err(with_removal(
+                    f,
                     &opened,
-                    "a folder made on the way",
-                    &shown(&here),
+                    "the folder made there",
+                    &shown(&cur),
                 ));
             }
-            return Err(escapes(format!(
-                "the folder `{}` on the way to the destination is not where it was walked",
-                shown(&here)
-            )));
-        }
+            Err(f) => return Err(f),
+        };
+        // A folder made here was opened with `DELETE` (for that removal); it is held without it,
+        // like every other, so the move's own open of the folder is not refused by the hold.
+        let opened = if made {
+            reopen_held(opened, access, share, flags, &cur)?
+        } else {
+            opened
+        };
         if folders.is_empty() {
             root_path = here.clone();
         }
@@ -245,6 +282,73 @@ fn hold(root: &Path, root_id: Option<(u64, u64)>, to: &Path) -> Result<Held, Fai
         root_path,
         last_path,
     })
+}
+
+/// Opens the folder `cur` for the hold; when it is missing and `may_make`, makes it (by path:
+/// [`hold`] checks where it landed) and opens it with `DELETE` too. Answers whether it was made.
+/// A folder made whose open fails is removed by path, best effort (`RemoveDirectoryW` removes
+/// only an empty folder).
+fn open_or_make(
+    cur: &[u16],
+    may_make: bool,
+    access: u32,
+    share: u32,
+    flags: u32,
+) -> Result<(OwnedHandle, bool), Fail> {
+    let missing = |f: &Fail| {
+        matches!(
+            f.cause.as_ref().and_then(io::Error::raw_os_error),
+            Some(c) if c == ERROR_FILE_NOT_FOUND as i32 || c == ERROR_PATH_NOT_FOUND as i32
+        )
+    };
+    match create_file(cur, access, share, OPEN_EXISTING, flags) {
+        Err(f) if may_make && missing(&f) => {}
+        other => return other.map(|h| (h, false)),
+    }
+    let p = wide(cur);
+    // SAFETY: a NUL-terminated wide string; default security attributes.
+    if unsafe { CreateDirectoryW(p.as_ptr(), std::ptr::null()) } == 0 {
+        let e = io::Error::last_os_error();
+        if e.raw_os_error() != Some(ERROR_ALREADY_EXISTS as i32) {
+            return Err(Fail::io(e));
+        }
+        return create_file(cur, access, share, OPEN_EXISTING, flags).map(|h| (h, false));
+    }
+    match create_file(cur, access | DELETE, share, OPEN_EXISTING, flags) {
+        Ok(h) => Ok((h, true)),
+        Err(f) => {
+            // SAFETY: the NUL-terminated wide string above.
+            let removed = unsafe { RemoveDirectoryW(p.as_ptr()) } != 0;
+            let note = if removed {
+                "; the folder made there was removed".to_owned()
+            } else {
+                format!("; the folder made there may remain at {}", shown(cur))
+            };
+            Err(Fail {
+                message: format!("{}{note}", f.message),
+                ..f
+            })
+        }
+    }
+}
+
+/// The handle `made` (with `DELETE`) reopened with the hold's access and share (`ReOpenFile`),
+/// the `DELETE` one closed; if that fails, the folder is removed through `made`.
+fn reopen_held(
+    made: OwnedHandle,
+    access: u32,
+    share: u32,
+    flags: u32,
+    cur: &[u16],
+) -> Result<OwnedHandle, Fail> {
+    // SAFETY: a valid handle; the flags are a directory's open flags.
+    let h = unsafe { ReOpenFile(made.as_raw_handle() as HANDLE, access, share, flags) };
+    if h == INVALID_HANDLE_VALUE {
+        let f = Fail::io(io::Error::last_os_error());
+        return Err(with_removal(f, &made, "the folder made there", &shown(cur)));
+    }
+    // SAFETY: `ReOpenFile` returned a new handle that we own.
+    Ok(unsafe { OwnedHandle::from_raw_handle(h as _) })
 }
 
 /// Moves the file behind `h` to `name` in the held folder `dir`, relative to its handle and
@@ -345,11 +449,18 @@ pub(super) fn commit(
         .and_then(|()| out.sync_all().map_err(Fail::io))
         .and_then(|()| move_into(&out, dir, &name).map_err(|e| move_refusal(e, plan)));
     if let Err(f) = done {
-        let _ = delete_now(&out);
-        return Err(f);
+        return Err(with_removal(
+            f,
+            &out,
+            "the copy's temporary",
+            &shown(&tmp_path),
+        ));
     }
     backstop(&out, &held.root_path, to)?;
     drop(out);
+    // The source was opened with `DELETE` for this (`Mode::CopyOut`). A failure leaves the job's
+    // output beside a committed export, which the caller's rerun removes (Decision 16): not an
+    // error of the commit.
     let _ = delete_now(&src.file);
     Ok(())
 }

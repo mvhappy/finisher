@@ -30,6 +30,7 @@ use windows_sys::Win32::System::IO::DeviceIoControl;
 const CAP: u64 = 64 << 20;
 const ERROR_SHARING_VIOLATION: i32 = 32;
 const FSCTL_SET_REPARSE_POINT: u32 = 0x0009_00A4;
+const FSCTL_DELETE_REPARSE_POINT: u32 = 0x0009_00AC;
 const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
 
 struct Tree {
@@ -168,6 +169,52 @@ fn mount_in_place(dir: &Path, target: &Path) -> bool {
     ok != 0
 }
 
+/// Removes the mount point `mount_in_place` set (`FSCTL_DELETE_REPARSE_POINT`), so the folder's
+/// own contents can be read again.
+fn unmount(dir: &Path) {
+    let f = std::fs::OpenOptions::new()
+        .write(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(dir)
+        .unwrap();
+    let mut data: Vec<u8> = IO_REPARSE_TAG_MOUNT_POINT.to_le_bytes().to_vec();
+    data.extend_from_slice(&[0, 0, 0, 0]);
+    let mut ret = 0u32;
+    // SAFETY: a valid handle; `data` is a REPARSE_DATA_BUFFER header of its length.
+    let ok = unsafe {
+        DeviceIoControl(
+            f.as_raw_handle() as HANDLE,
+            FSCTL_DELETE_REPARSE_POINT,
+            data.as_ptr().cast(),
+            data.len() as u32,
+            std::ptr::null_mut(),
+            0,
+            &mut ret,
+            std::ptr::null_mut(),
+        )
+    };
+    assert_ne!(ok, 0, "the mount point is removed");
+}
+
+#[test]
+fn a_commit_into_missing_folders_makes_them_and_moves_into_them() {
+    // The folders made are held without `DELETE` by the move, so its own open of them succeeds.
+    for copy in [false, true] {
+        let t = tree();
+        let from = output(&t);
+        let to = t.root.join("cuts").join("new").join("deeper").join("e.mp4");
+        commit(&from, &to, &t.root, copy, false, None).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"frames", "copy {copy}");
+        assert_eq!(
+            names(to.parent().unwrap()),
+            ["e.mp4"],
+            "no temporary left (copy {copy})"
+        );
+        assert!(!from.exists(), "the job's output is gone (copy {copy})");
+    }
+}
+
 #[test]
 fn a_held_folder_cannot_be_renamed_while_the_commit_holds_it() {
     for copy in [false, true] {
@@ -245,11 +292,23 @@ fn a_mount_point_set_in_place_on_a_held_folder_never_takes_the_file_outside() {
             b"someone else's",
             "{what}"
         );
-        if let Err(e) = &result {
-            assert!(
+        match &result {
+            Err(e) => assert!(
                 ["escapes", "replaceUnsupported", "exists", "io"].contains(&reason(e)),
                 "{what}: {e:?}"
-            );
+            ),
+            // Committed: the file is in the held folder itself, under `cuts`, not where the mount
+            // point leads.
+            Ok(()) => {
+                if *mounted.borrow() {
+                    unmount(&t.root.join("cuts"));
+                }
+                assert_eq!(
+                    std::fs::read(t.root.join("cuts").join("e.mp4")).unwrap(),
+                    b"frames",
+                    "{what}"
+                );
+            }
         }
     }
 }

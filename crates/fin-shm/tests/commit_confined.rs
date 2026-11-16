@@ -236,3 +236,14 @@ fn the_root_must_be_the_folder_checked_and_no_link() {
     run(&t.root, Some((meta.dev(), meta.ino()))).unwrap();
     assert_eq!(names(&t.root), ["a.mp4"]);
 }
+
+#[test]
+fn a_root_that_is_a_file_is_not_a_folder() {
+    let t = tree();
+    let from = output(&t, b"frames");
+    let file = t.out.parent().unwrap().join("plain");
+    std::fs::write(&file, b"x").unwrap();
+    let e = commit(&from, &file.join("a.mp4"), Some(&file), false).unwrap_err();
+    assert_eq!(reason(&e), "notRegular", "{e:?}");
+    assert!(from.exists());
+}

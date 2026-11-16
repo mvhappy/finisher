@@ -17,7 +17,7 @@ import { finError, toFinError } from "../src/errors.ts";
 import { DEFAULT_HOOK_TIMEOUT_S, hookTimeoutOf, runHook } from "../src/jobs/hooks.ts";
 import { type KindSpec, makeKindRegistry } from "../src/jobs/kinds.ts";
 import { registerMediaFamily, registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
-import { COMMIT_BASE_S, COMMIT_FLOOR_BYTES_PER_S, MEDIA_RENDER, mediaRenderKind, RENDER_STALL_S, RENDER_TIMEOUT_S, renderDedupe, renderHookTimeoutS, type RenderKindDeps } from "../src/jobs/kinds/media.render.ts";
+import { COMMIT_BASE_S, COMMIT_FLOOR_BYTES_PER_S, commitError, MEDIA_RENDER, mediaRenderKind, RENDER_STALL_S, RENDER_TIMEOUT_S, renderDedupe, renderHookTimeoutS, type RenderKindDeps } from "../src/jobs/kinds/media.render.ts";
 import type { RunnerEnv } from "../src/jobs/runner.ts";
 import { BATCH_MEMORY, BATCH_MEMORY_LARGE } from "../src/media/memory.ts";
 import { EXPORTS_RECORD, exportRecordSettler, MAX_EXPORT_RECORDS, readExportRecord, recordExport, settleExports, sweepExportTemporaries } from "../src/media/destination.ts";
@@ -795,6 +795,22 @@ describe("the commit (onSucceeded)", () => {
       await expect(commitJobOutput(out, join(sd, "dest", "a.mp4"), 1 << 20, false, { noReplace: true, confineRoot: sd, confineRootId }), confineRootId).rejects.toMatchObject({ code: "INVALID_REQUEST" });
     }
     expect(existsSync(out)).toBe(true);
+  });
+
+  test("a confined export with --overwrite on Windows fails fast when a file is there (until Batch G)", { timeout: 600_000 }, async () => {
+    const f = await realExport();
+    if (f === undefined) return;
+    const c = commitRig(f, { platform: "win32" });
+    mkdirSync(dirname(c.dest), { recursive: true });
+    writeFileSync(c.dest, "old");
+    const s = stage(f.serverData, f.file);
+    const out = await commit(c.k, ctxOf(s, { ...c.params, confine: "project", overwrite: true }, f.report, f.sizeCap));
+    expect(out).toMatchObject({ ok: false, error: { code: "EXPORT_DESTINATION", details: { reason: "exists" }, fix: "remove the existing file or export under a new name" } });
+    expect(readFileSync(c.dest, "utf8")).toBe("old");
+    expect(existsSync(s.out)).toBe(true);
+    // fin-shm's own refusal (the race past this check) maps the same way.
+    const mapped = commitError(finError("SHM_REFUSED", "no replace", { reason: "replaceUnsupported" }), s.jobDir, { external: false, path: "cuts/x.mp4" });
+    expect(mapped).toMatchObject({ code: "EXPORT_DESTINATION", details: { reason: "exists", file: { external: false, path: "cuts/x.mp4" } }, fix: "remove the existing file or export under a new name" });
   });
 
   test("render_commit_timeout_cancels_copy", { timeout: 600_000 }, async () => {

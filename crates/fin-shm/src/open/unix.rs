@@ -175,7 +175,7 @@ pub(crate) fn open(path: &Path, mode: Mode) -> Result<Opened, Fail> {
         check_file(&before, u64::MAX)?;
     }
     let access = match mode {
-        Mode::Read | Mode::Commit => libc::O_RDONLY,
+        Mode::Read | Mode::Commit | Mode::CopyOut => libc::O_RDONLY,
         Mode::ReadWrite => libc::O_RDWR,
     };
     let flags = access | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_CLOEXEC;
