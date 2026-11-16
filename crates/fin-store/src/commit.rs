@@ -28,7 +28,10 @@ impl Store {
     /// - A `txId` that is already committed returns that `CommittedTx` unchanged (idempotent
     ///   retries); the head does not move. When both carry an `argsHash` and they differ, the
     ///   key was reused for another command: `IDEM_KEY_REUSED` (`details {txId, rev,
-    ///   committedOps}`). A malformed `argsHash` (not `blake3:<64 hex>`) is `INVALID_OP`.
+    ///   committedOps}`). The same txId sent to another branch (a reference that resolves to
+    ///   another branch id) is `IDEM_KEY_REUSED` too, hash or not (`details {txId, rev,
+    ///   branch, requestedBranch}`, D3). A malformed `argsHash` (not `blake3:<64 hex>`) is
+    ///   `INVALID_OP`.
     ///   A new txId that is the id of a merge group is `IDEM_KEY_REUSED` too.
     /// - `baseRev` behind the head: the tx is rebased over the txs committed since, in the
     ///   frame of the state at `baseRev` (`fin_core::rebase_tx`); a conflict is `CONFLICT` with
@@ -93,7 +96,7 @@ impl Store {
             Err(e) => match db::find_tx(&self.conn, &tx.tx_id)? {
                 Some(existing) => {
                     self.write_outcome = Some(crate::WriteOutcome::Deduped);
-                    return same_args(&tx, existing);
+                    return same_args(&self.conn, &tx, existing);
                 }
                 None => return Err(e.into()),
             },
@@ -107,7 +110,7 @@ impl Store {
             // Deduped: answer with the committed tx. Gone again (rewound by an import between
             // the two reads): it is not committed any more, so the commit runs again.
             if let Some(existing) = db::find_tx(&self.conn, &tx.tx_id)? {
-                return same_args(&tx, existing);
+                return same_args(&self.conn, &tx, existing);
             }
         }
     }
@@ -187,9 +190,47 @@ fn with_tx_id(mut e: CoreError, tx_id: &str) -> CoreError {
     e
 }
 
-/// `existing`, the commit `tx`'s id names, unless both hold an `argsHash` and they differ.
-fn same_args(tx: &Tx, existing: CommittedTx) -> Result<CommittedTx, StoreError> {
-    same_args_hash(tx.args_hash.as_deref(), existing)
+/// `existing`, the commit `tx`'s id names, unless both hold an `argsHash` and they differ,
+/// or `tx` names another branch (D3, readiness audit NODE-7).
+fn same_args(
+    conn: &rusqlite::Connection,
+    tx: &Tx,
+    existing: CommittedTx,
+) -> Result<CommittedTx, StoreError> {
+    let existing = same_args_hash(tx.args_hash.as_deref(), existing)?;
+    same_branch(conn, &tx.branch, existing)
+}
+
+/// `existing`, unless the branch reference `r` resolves to another branch than the one its
+/// key committed to: `IDEM_KEY_REUSED` (`details {txId, rev, branch, requestedBranch}`). A
+/// reference that names no branch now (renamed or archived since) leaves the key's own
+/// branch standing: the retry is answered from the log.
+fn same_branch(
+    conn: &rusqlite::Connection,
+    r: &str,
+    existing: CommittedTx,
+) -> Result<CommittedTx, StoreError> {
+    if r == existing.tx.branch {
+        return Ok(existing);
+    }
+    match crate::branch::index::resolve(conn, r) {
+        Ok(info) if info.id != existing.tx.branch => Err(CoreError::new(
+            "IDEM_KEY_REUSED",
+            format!(
+                "txId {} already committed to branch {} at rev {}, not to {}",
+                existing.tx.tx_id, existing.tx.branch, existing.rev, info.id
+            ),
+        )
+        .with_details(json!({
+            "txId": existing.tx.tx_id,
+            "rev": existing.rev,
+            "branch": existing.tx.branch,
+            "requestedBranch": info.id,
+        }))
+        .with_fix("use a new idempotency key (txId) for a commit to another branch")
+        .into()),
+        _ => Ok(existing),
+    }
 }
 
 /// `existing` (the record a request's idempotency key names), unless the request and the
