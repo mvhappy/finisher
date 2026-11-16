@@ -8,6 +8,7 @@ import type { MediaCapabilities } from "@finisher/core-types";
 import { resolveMemoryRule } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
+import { finError } from "../src/errors.ts";
 import { defaultPools } from "../src/jobs/pools.ts";
 import { FAILED_KEEP_MS, REPROBE_AFTER_MS, accept, hwencSize, mediaCapabilities, provisional } from "../src/media/caps.ts";
 import { BATCH_MEMORY, BATCH_MEMORY_LARGE, mediaBatchMemory } from "../src/media/memory.ts";
@@ -275,6 +276,104 @@ describe("concurrent asks", () => {
     expect(accept({ seq: 2, final: false }, 2)).toBe(false);
     expect(accept({ seq: 2, final: false }, 3)).toBe(true);
     expect(accept(undefined, 1)).toBe(true);
+  });
+
+  /** An engine whose every wait the test ends: `timeout` (`WAIT_TIMEOUT`, the job runs on) or with the job's `result`. */
+  function waited() {
+    const pools = defaultPools(8);
+    const owners: string[] = [];
+    const waits: Array<{ readonly id: string; readonly end: (r: "timeout" | { readonly result: unknown } | { readonly failed: string }) => void }> = [];
+    let resized = 0;
+    const engine = {
+      submit: (owner: { id: string }) => (owners.push(owner.id), Effect.succeed({ id: `j${owners.length - 1}` } as JobView)),
+      wait: ([id]: ReadonlyArray<string>, opts: { readonly timeoutMs: number }) =>
+        Effect.callback<ReadonlyArray<JobView>, FinError>((resume) => {
+          waits.push({
+            id: id!,
+            end: (r) =>
+              resume(
+                r === "timeout"
+                  ? Effect.fail(finError("WAIT_TIMEOUT", `the jobs did not finish within ${opts.timeoutMs} ms`, { jobs: [id], timeoutMs: opts.timeoutMs }))
+                  : Effect.succeed(["result" in r ? { id, state: "succeeded", result: r.result } : { id, state: "failed", error: { code: r.failed, message: "x", details: {} } }] as unknown as JobView[]),
+              ),
+          });
+        }),
+      definePool: (name: string, size: number) => (resized++, pools.define(name, size)),
+    };
+    const tick = () => new Promise((r) => setTimeout(r, 0));
+    return { engine, pools, owners, waits, tick, resized: () => resized };
+  }
+
+  // codex-o review of Task 8 with 6D: a wait that times out leaves the job running; it stays the
+  // probe in flight, so a later call (another owner's, past the failure keep) waits on it rather
+  // than submitting a second job, and its answer is applied once.
+  test("a timed-out wait keeps its job: a later call waits on it, and its answer is applied once", async () => {
+    const w = waited();
+    let clock = 1_000_000;
+    let answered = 0;
+    const caps = mediaCapabilities({ engine: w.engine, now: () => clock, schedule: () => () => undefined, onAnswer: () => answered++ });
+    const first = Effect.runPromise(Effect.flip(caps(OWNER)));
+    await w.tick();
+    w.waits[0]!.end("timeout");
+    expect((await first).code).toBe("WAIT_TIMEOUT");
+    // Within the keep a call fails at once with the timeout; past it, another owner's call waits on the same job.
+    clock += FAILED_KEEP_MS - 1;
+    expect((await Effect.runPromise(Effect.flip(caps({ kind: "person", id: "p2" })))).code).toBe("WAIT_TIMEOUT");
+    clock += 1;
+    const second = Effect.runPromise(caps({ kind: "person", id: "p2" }));
+    await w.tick();
+    expect(w.owners).toEqual(["p1"]);
+    expect(w.waits.map((x) => x.id)).toEqual(["j0", "j0"]);
+    w.waits[1]!.end({ result: good });
+    expect(await second).toBe(good);
+    expect(caps.current()).toBe(good);
+    expect(answered).toBe(1);
+    expect(w.resized()).toBe(1);
+    expect(w.pools.size("hwenc")).toBe(4);
+    expect(await Effect.runPromise(caps(OWNER))).toBe(good);
+    expect(w.owners).toEqual(["p1"]);
+    expect(w.waits).toHaveLength(2);
+  });
+
+  test("a timed-out job's late answer is applied though no one waits on it", async () => {
+    const w = waited();
+    let answered = 0;
+    const caps = mediaCapabilities({ engine: w.engine, schedule: () => () => undefined, onAnswer: () => answered++ });
+    const first = Effect.runPromise(Effect.flip(caps(OWNER)));
+    await w.tick();
+    w.waits[0]!.end("timeout");
+    expect((await first).code).toBe("WAIT_TIMEOUT");
+    await w.tick();
+    expect(w.waits.map((x) => x.id)).toEqual(["j0", "j0"]);
+    w.waits[1]!.end({ result: good });
+    await w.tick();
+    expect(caps.current()).toBe(good);
+    expect(answered).toBe(1);
+    expect(w.pools.size("hwenc")).toBe(4);
+    expect(await Effect.runPromise(caps({ kind: "person", id: "p2" }))).toBe(good);
+    expect(w.owners).toEqual(["p1"]);
+  });
+
+  test("a timed-out job that then fails ends the probe: the next call past the keep submits anew", async () => {
+    const w = waited();
+    let clock = 1_000_000;
+    const caps = mediaCapabilities({ engine: w.engine, now: () => clock, schedule: () => () => undefined });
+    const first = Effect.runPromise(Effect.flip(caps(OWNER)));
+    await w.tick();
+    w.waits[0]!.end("timeout");
+    await first;
+    await w.tick();
+    clock += FAILED_KEEP_MS;
+    w.waits[1]!.end({ failed: "WORKER_CRASHED" });
+    await w.tick();
+    // The job's own failure is now the one kept.
+    expect((await Effect.runPromise(Effect.flip(caps(OWNER)))).code).toBe("WORKER_CRASHED");
+    clock += FAILED_KEEP_MS;
+    const again = Effect.runPromise(caps({ kind: "person", id: "p2" }));
+    await w.tick();
+    expect(w.owners).toEqual(["p1", "p2"]);
+    w.waits[2]!.end({ result: good });
+    expect(await again).toBe(good);
   });
 });
 
