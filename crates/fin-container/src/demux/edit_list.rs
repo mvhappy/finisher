@@ -85,18 +85,20 @@ enum Visit {
 
 /// The candidate samples of one edit in composition order: binary search over `order`
 /// (sample indices sorted by composition time) for those starting in
-/// `[edit start − longest duration, edit end)`.
+/// `[edit start − longest composition length, edit end)`. `ends` holds each sample's composition
+/// end (by sample index).
 fn shown<'a>(
     samples: &'a [Sample],
     order: &'a [u32],
+    ends: &'a [i64],
     longest: i64,
     (at, mt, end): (i64, i64, i64),
 ) -> impl Iterator<Item = Visit> + 'a {
     let lo = order.partition_point(|&i| samples[i as usize].ct() < mt.saturating_sub(longest));
     let hi = order.partition_point(|&i| samples[i as usize].ct() < end);
     order[lo..hi.max(lo)].iter().map(move |&i| {
-        let s = &samples[i as usize];
-        if s.ce() <= mt {
+        let (s, ce) = (&samples[i as usize], ends[i as usize]);
+        if ce <= mt {
             return Visit::Before;
         }
         let pts = s
@@ -104,8 +106,7 @@ fn shown<'a>(
             .max(mt)
             .checked_sub(mt)
             .and_then(|d| at.checked_add(d));
-        let stop = s
-            .ce()
+        let stop = ce
             .min(end)
             .checked_sub(mt)
             .and_then(|d| at.checked_add(d));
@@ -136,15 +137,25 @@ pub(crate) fn present(
     };
     let mut order: Vec<u32> = (0..samples.len() as u32).collect();
     order.sort_by_key(|&i| (samples[i as usize].ct(), i));
-    let longest = samples
+    // A frame ends where the next one in composition order starts (MEDIAIO-3: with VFR and
+    // B-frames its decode duration is not its composition length), the last after its duration.
+    let mut ends = vec![0i64; samples.len()];
+    for (k, &i) in order.iter().enumerate() {
+        let s = &samples[i as usize];
+        ends[i as usize] = match order.get(k + 1) {
+            Some(&j) => samples[j as usize].ct(),
+            None => s.ct() + i64::from(s.duration),
+        };
+    }
+    let longest = order
         .iter()
-        .map(|s| i64::from(s.duration))
+        .map(|&i| ends[i as usize].saturating_sub(samples[i as usize].ct()))
         .max()
         .unwrap_or(0);
     let overflow = || corrupt("an edit list moves a frame past the time range", 0, "elst");
     let (mut count, mut work) = (0u64, 0u64);
     for &span in &spans {
-        for v in shown(samples, &order, longest, span) {
+        for v in shown(samples, &order, &ends, longest, span) {
             work += 1;
             if work > max.saturating_mul(2) {
                 return Err(limit("maxEditWork", work, max.saturating_mul(2)));
@@ -163,7 +174,7 @@ pub(crate) fn present(
     }
     let mut frames: Vec<(FrameEntry, i64)> = Vec::with_capacity(count as usize);
     for &span in &spans {
-        for v in shown(samples, &order, longest, span) {
+        for v in shown(samples, &order, &ends, longest, span) {
             let Visit::Frame(i, pts, stop) = v else {
                 continue;
             };

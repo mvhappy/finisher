@@ -577,6 +577,8 @@ Chunked parallel export (GOP-aligned segments encoded on several workers and con
 
 ## 11. Captions, Lottie, SVG and masks
 
+- *As built (readiness audit MEDIAIO-3, 2026-11-16):* under an edit list, **a frame's composition end is the next composition time in composition order** (the last frame's own duration ends it), not its composition time plus its decode duration. With VFR and B-frames the two differ, and an edit that starts after the first frame then presented a frame that had already ended beside the one really shown, so a valid file read as `MEDIA_CORRUPT` (two frames sharing a pts). This end decides whether a frame comes before an edit, and where the edit's last frame stops. The candidate window widens by the longest composition length. Files without B-frames, or with constant durations, are unchanged.
+
 ### 11.1 Lottie templates (`fin-graphics::lottie`)
 
 - **Native:** thorvg's C API through a small FFI, built from source at the version inside the shipped dotlottie-web (v1.1.x; arch §27.10), with only its Lottie loader (plus the PNG/JPEG loaders templates embed) and the software raster engine. Frames render to premultiplied RGBA at the layer's pixel size and are uploaded as textures. A golden checks native thorvg against dotlottie-web (pixel-identical at v1.1.1 vs dotlottie-web 0.81.0, arch §27.10).
