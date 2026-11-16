@@ -999,30 +999,81 @@ fn large_negative_choke_matches_brute_force_max() {
     }
 }
 
-/// A negative choke needing all 4 passes a side (radius 8385: contiguous, strided by 129,
-/// contiguous, contiguous; an 8448-texel axis) is the brute-force max in the reference (the
-/// plan's choke past the ±1000 px domain, as a picture processed at 8.4 px per timeline px
-/// would make it).
-#[test]
-fn four_pass_negative_choke_matches_brute_force_max() {
-    let (w, h, r) = (8448u32, 2u32, 8385i64);
-    let m = sparse(w, h);
-    let src = provider(vec![("w", white(w, h))], vec![("m1", m.clone())]);
-    let p = plan(
-        w,
-        h,
-        vec![masked(image("w"), mask_of("m1", -(r as f64), 0.0, false))],
-    );
-    let got = render_alpha(&p, &src, Size::new(w, h));
-    for x in (0..i64::from(w))
-        .step_by(97)
-        .chain([62, 63, 64, 8384, 8385, 8447])
-    {
-        let want = brute_max(&m, x, r);
-        for y in 0..h {
-            assert_eq!(alpha(&got, x as u32, y), want, "({x}, {y})");
+/// The brute-force min or max (`grow`) over `[x − r, x + r] × all rows` of `m` at column `x`.
+fn brute_filter(m: &MattePicture, x: i64, r: i64, grow: bool) -> u8 {
+    if grow {
+        return brute_max(m, x, r);
+    }
+    let w = i64::from(m.size.width);
+    let mut want = 255u8;
+    for yy in 0..i64::from(m.size.height) {
+        for xx in (x - r).max(0)..=(x + r).min(w - 1) {
+            want = want.min(m.luma[(yy * w + xx) as usize]);
         }
     }
+    want
+}
+
+/// A choke at the reach boundary of its passes, on an 8448-texel axis: one isolated impulse (255
+/// on 0 for a growing choke, 0 on 255 for a shrinking one; row 0 only, the vertical passes carry
+/// it to the other row) sits 50 texels from one end, so on the far side its reach ends inside
+/// the picture, with texels past it. A texel at distance `r` is changed, one
+/// at `r + 1` is not, and every texel around the boundary is the brute-force filter: a choke that
+/// drops its last pass (radii 8320, 8384 and 8385 need 2, 3 and 4 passes a side: contiguous,
+/// strided by 129, contiguous, contiguous) falls short by the texels that pass reached.
+fn assert_choke_reach_boundary(grow: bool) {
+    let (w, h) = (8448u32, 2u32);
+    let (bg, hit) = if grow { (0u8, 255u8) } else { (255u8, 0u8) };
+    for r in [8320i64, 8384, 8385] {
+        // An impulse near each end: the choke reaches across to its far side and stops.
+        for p in [50, i64::from(w) - 1 - 50] {
+            let m = matte(w, h, Range::Full, |x, y| {
+                if y == 0 && i64::from(x) == p { hit } else { bg }
+            });
+            let src = provider(vec![("w", white(w, h))], vec![("m1", m.clone())]);
+            let signed = if grow { -(r as f64) } else { r as f64 };
+            let plan = plan(
+                w,
+                h,
+                vec![masked(image("w"), mask_of("m1", signed, 0.0, false))],
+            );
+            let got = render_alpha(&plan, &src, Size::new(w, h));
+            // The far side of the impulse from the picture's nearer edge.
+            let dir = if p < i64::from(w) / 2 { 1 } else { -1 };
+            let last = p + dir * r;
+            for x in (last - 3 * dir..=last + 3 * dir).chain([p, 0, i64::from(w) - 1]) {
+                if !(0..i64::from(w)).contains(&x) {
+                    continue;
+                }
+                let want = brute_filter(&m, x, r, grow);
+                for y in 0..h {
+                    assert_eq!(alpha(&got, x as u32, y), want, "r {r} p {p} ({x}, {y})");
+                }
+                // The brute force itself puts the boundary exactly at distance r.
+                assert_eq!(want == hit, (x - p).abs() <= r, "r {r} p {p} x {x}");
+            }
+            assert_eq!(
+                alpha(&got, last as u32, 1),
+                hit,
+                "r {r} p {p}: last reached"
+            );
+            assert_eq!(alpha(&got, (last + dir) as u32, 1), bg, "r {r} p {p}: next");
+        }
+    }
+}
+
+/// A negative choke needing all 4 passes a side (radius 8385; an 8448-texel axis) grows an
+/// isolated impulse by exactly the radius in the reference (the plan's choke past the ±1000 px
+/// domain, as a picture processed at 8.4 px per timeline px would make it).
+#[test]
+fn four_pass_negative_choke_reaches_exactly_the_radius() {
+    assert_choke_reach_boundary(true);
+}
+
+/// The same for a positive choke: an isolated hole in a full matte grows by exactly the radius.
+#[test]
+fn four_pass_choke_reaches_exactly_the_radius() {
+    assert_choke_reach_boundary(false);
 }
 
 /// A choke's pass targets go back to the pool as soon as the next pass has read them: on a
