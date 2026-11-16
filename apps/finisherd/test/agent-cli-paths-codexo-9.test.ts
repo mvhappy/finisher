@@ -1,9 +1,15 @@
+// The codex-o probing re-check 7D codexo-9 (at 72e992e5, `home/review-7d-guard-codexo-9`): its GAP
+// characterisations are now must-deny regressions. B1: every git `config` and `config.worktree`
+// under a protected `.git`, `modules/**` at any depth, is an identity (a bounded walk that skips
+// object stores and fails closed). S1: a link target's `..` is applied after the links before it,
+// as the kernel does. S2: a failure while finding git metadata makes the inventory incomplete.
 // Re-check 9: only temporary fake homes and dummy credentials; no real CLI invocation.
-import { mkdirSync, mkdtempSync, writeFileSync, rmSync, realpathSync, linkSync, symlinkSync, readFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync, realpathSync, linkSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { performance } from "node:perf_hooks";
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { linkOrSkip } from "./support/link-or-skip.ts";
 import { resolveCliHome } from "../src/agent/cli-home-core.ts";
 import { cliHomeRule, ruleFor, encodeProjectPath } from "../src/agent/cli-home-rule.ts";
 import { cliHomeVerdict, hostEnv, insideAsOpened, guarded } from "../src/agent/cli-paths.ts";
@@ -41,10 +47,9 @@ for(const mode of [false,true]) {
   const alias=join(cfg,"skills","alias");mkdirSync(dirname(alias),{recursive:true});linkSync(p,alias);
   const r=await rule(mode);expect(inventory(r,hostEnv()).incomplete).toEqual([]);
   expect(cliHomeVerdict(r,ws,"Read",{file_path:p})).toBe("home");
-  const gap=layout.includes("libs/sub")||layout.includes("outer/modules");
-  // GAP characterization: these supported submodule gitdirs are missed by the one-level glob.
-  expect(cliHomeVerdict(r,ws,"Read",{file_path:alias})).toBe(gap?false:"aliased");
-  expect(cliHomeVerdict(r,ws,"Grep",{path:dirname(alias),pattern:dummy,output_mode:"content"})).toBe(gap?false:"aliased");
+  // B1: nested and slash-named submodule gitdirs too (`yVs` clones with --recurse-submodules).
+  expect(cliHomeVerdict(r,ws,"Read",{file_path:alias})).toBe("aliased");
+  expect(cliHomeVerdict(r,ws,"Grep",{path:dirname(alias),pattern:dummy,output_mode:"content"})).toBe("aliased");
   expect(readFileSync(alias,"utf8")).toContain(dummy);
  });
  test(`gitdir file and GIT_DIR-style relocated metadata (${mode})`,async()=>{
@@ -58,7 +63,7 @@ for(const mode of [false,true]) {
  test(`writes Edit mkdir-through-Write and symlink targets (${mode})`,async()=>{
   ws=root;const memory=join(cfg,"projects",encodeProjectPath(ws),"memory");
   const walked=join(cfg,"scratch","existing");const existing=put(join(walked,"old"));
-  const alias=join(memory,"to-walked");mkdirSync(memory,{recursive:true});symlinkSync(walked,alias,"dir");
+  const alias=join(memory,"to-walked");mkdirSync(memory,{recursive:true});linkOrSkip(walked,alias,true);
   const r=await rule(mode);
   for(const tool of ["Write","Edit","MultiEdit","NotebookEdit"])for(const dest of [existing,join(walked,"new","deep","file"),join(alias,"new"),join(cfg,"new-top","deep","file")]) {
    expect(insideAsOpened(ws,dest,home,true)).toBe(true);
@@ -71,7 +76,7 @@ for(const mode of [false,true]) {
   for(const name of ["Rename","Mkdir","Symlink"]) expect(guarded(name)).toBe(false);
  });
  test(`symlink search does not follow outbound directory (${mode})`,async()=>{
-  const base=join(cfg,"skills","s");mkdirSync(base,{recursive:true});const external=join(root,"external");put(join(external,".env"));symlinkSync(external,join(base,"out"),"dir");
+  const base=join(cfg,"skills","s");mkdirSync(base,{recursive:true});const external=join(root,"external");put(join(external,".env"));linkOrSkip(external,join(base,"out"),true);
   expect(cliHomeVerdict(await rule(mode),ws,"Grep",{path:base,pattern:dummy})).toBe(false);
  });
  test(`new name scan overflow is local and fails closed (${mode})`,async()=>{
@@ -97,39 +102,57 @@ test.skipIf(process.platform!=="win32")("NTFS .git short name in read exception"
 for (const mode of [false,true]) {
  test(`traversal chain denies write through read-only skills (${mode})`,async()=>{
   const dest=put(join(ws,"dest"));
-  symlinkSync(ws,join(cfg,"skills"),"dir");
-  symlinkSync(cfg,join(ws,"home-link"),"dir");
-  symlinkSync(join(ws,"home-link","skills"),join(ws,"chain"),"dir");
+  linkOrSkip(ws,join(cfg,"skills"),true);
+  linkOrSkip(cfg,join(ws,"home-link"),true);
+  linkOrSkip(join(ws,"home-link","skills"),join(ws,"chain"),true);
   const r=await rule(mode);
   for(const tool of ["Read","Write","Edit"])expect(cliHomeVerdict(r,ws,tool,{file_path:join(ws,"chain","dest")})).not.toBe(false);
  });
  test(`legitimate read traverses linked home into skills (${mode})`,async()=>{
-  const dest=put(join(cfg,"skills","s","note.md"));symlinkSync(cfg,join(ws,"home-link"),"dir");
+  const dest=put(join(cfg,"skills","s","note.md"));linkOrSkip(cfg,join(ws,"home-link"),true);
   const r=await rule(mode);
   expect(cliHomeVerdict(r,ws,"Read",{file_path:join(ws,"home-link","skills","s","note.md")})).toBe(false);
   expect(cliHomeVerdict(r,ws,"Read",{file_path:dest})).toBe(false);
  });
- test(`GAP dotdot in symlink target hides home traversal (${mode})`,async()=>{
+ test(`S1 a dotdot in a link target is applied after the links before it: the home passage is seen (${mode})`,async()=>{
   put(join(ws,"file"));mkdirSync(join(ws,"dir"));mkdirSync(join(cfg,"skills"));
-  symlinkSync(join(ws,"dir"),join(cfg,"skills","out"),"dir");
-  symlinkSync(join(cfg,"skills","out"),join(ws,"bridge"),"dir");
-  const alias=join(ws,"alias");symlinkSync(`${ws}/bridge/../file`,alias);
+  linkOrSkip(join(ws,"dir"),join(cfg,"skills","out"),true);
+  linkOrSkip(join(cfg,"skills","out"),join(ws,"bridge"),true);
+  const alias=join(ws,"alias");linkOrSkip(`${ws}/bridge/../file`,alias);
   const r=await rule(mode);
   expect(realpathSync.native(alias)).toBe(join(ws,"file"));
   expect(insideAsOpened(ws,alias,home,true)).toBe(true);
-  // GAP: path.join in traversal removes bridge/.. before walking the link target.
-  for(const tool of ["Read","Write","Edit"])expect(cliHomeVerdict(r,ws,tool,{file_path:alias})).toBe(false);
+  // The kernel reaches `skills/out` before the `..`: a read leaves the exception, a write passes the home.
+  expect(cliHomeVerdict(r,ws,"Read",{file_path:alias})).toBe("linkOut");
+  for(const tool of ["Write","Edit"])expect(cliHomeVerdict(r,ws,tool,{file_path:alias})).toBe("home");
+  // A relative target with the same `..` too.
+  const rel=join(ws,"rel-alias");linkOrSkip("bridge/../file",rel);
+  expect(cliHomeVerdict(r,ws,"Write",{file_path:rel})).toBe("home");
   // Literal dotdot in the request itself is normalized by the CLI before open.
   expect(cliHomeVerdict(r,ws,"Write",{file_path:`${ws}/bridge/../file`})).toBe(false);
  });
 }
 
-for(const mode of [false,true])for(const fault of ["stat-error","listing-null"])test(`GAP git expansion failure silently skips identities ${fault} (${mode})`,async()=>{
+for(const mode of [false,true])for(const fault of ["stat-error","listing-null"])test(`S2 a failure while finding git metadata, ${fault}, makes the inventory incomplete (${mode})`,async()=>{
  const cache=join(cfg,"plugins","cache");const secret=put(join(cache,"m","p","1",".git","config"));
  const alias=join(cfg,"skills","alias");mkdirSync(dirname(alias),{recursive:true});linkSync(secret,alias);
  const r=await rule(mode),env=hostEnv();
  expect(cliHomeVerdict(r,ws,"Read",{file_path:alias})).toBe("aliased");
  const bad={...env,fileId:(p:string)=>{if(fault==="stat-error"&&p===cache)throw Object.assign(new Error("dummy denied"),{code:"EACCES"});return env.fileId(p);},readdir:(p:string)=>fault==="listing-null"&&p===cache?null:env.readdir(p)};
- expect(inventory(r,bad).incomplete).toEqual([]);
- expect(cliHomeVerdict(r,ws,"Read",{file_path:alias},bad)).toBe(false);
+ expect(inventory(r,bad).incomplete.length).toBeGreaterThan(0);
+ expect(cliHomeVerdict(r,ws,"Read",{file_path:alias},bad)).toBe("incomplete");
+});
+
+// B1: worktree configs and a bounded walk that fails closed and never enters an object store.
+for(const mode of [false,true]) test(`B1 a .git walk finds config.worktree, skips objects/, and fails closed past its budget (${mode})`,async()=>{
+  const g=join(cfg,"plugins","cache","m","p","1",".git");
+  const wt=put(join(g,"worktrees","child","config.worktree"));
+  const alias=join(cfg,"skills","alias");mkdirSync(dirname(alias),{recursive:true});linkSync(wt,alias);
+  put(join(g,"objects","ab","cdef"));
+  const r=await rule(mode),env=hostEnv();const listed:string[]=[];
+  const tracking={...env,readdir:(p:string)=>{listed.push(p);return env.readdir(p);}};
+  expect(cliHomeVerdict(r,ws,"Read",{file_path:alias},tracking)).toBe("aliased");
+  expect(listed.some((p)=>p.includes(join(".git","objects")))).toBe(false);
+  const big={...env,readdir:(p:string)=>p===join(g,"worktrees")?(function*(){for(let i=0;i<=SCAN_BUDGET;i++)yield {name:`w${i}`,isDir:false,isSymbolicLink:false};})():env.readdir(p)};
+  expect(cliHomeVerdict(r,ws,"Read",{file_path:put(join(ws,"plain"))},big)).toBe(mode?"incomplete":false);
 });

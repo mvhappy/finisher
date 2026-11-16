@@ -180,9 +180,38 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
     walk(d.dir, true);
   };
   const subRoots: ScanDir[] = [];
+  // A folder, or not one; a failure to tell is incomplete (review 7D codexo-9 S2).
   const isFolder = (p: string) => {
     const id = idOf(env, p);
+    if (id === "error") incomplete.push(`${p}: its identity cannot be read`);
     return id !== null && id !== "error" && !id.isFile;
+  };
+  /** Every git `config` and `config.worktree` under `g`, `objects/` never entered; bounded, fail-closed. */
+  const GIT_CONFIGS = new Set(["config", "config.worktree"]);
+  const gitWalk = (g: string): void => {
+    const budget = { n: SCAN_BUDGET };
+    const walk = (dir: string): void => {
+      try {
+        const entries = env.readdir(dir);
+        if (entries === null) {
+          incomplete.push(`${dir}: it cannot be listed`);
+          return;
+        }
+        for (const e of entries) {
+          if (budget.n-- <= 0) {
+            incomplete.push(`${g}: more than ${SCAN_BUDGET} entries`);
+            return;
+          }
+          const child = env.path.join(dir, e.name);
+          if (e.isDir && !e.isSymbolicLink) {
+            if (e.name !== "objects") walk(child);
+          } else if (GIT_CONFIGS.has(byName(e.name))) count(child);
+        }
+      } catch (e) {
+        incomplete.push(`${dir}: listing it failed (${(e as { code?: unknown }).code ?? "error"})`);
+      }
+    };
+    walk(g);
   };
   /** `base` joined with `parts`, each `*` one listed level (folders only), bounded; a failure is incomplete. */
   const expand = (base: string, parts: readonly string[]): string[] => {
@@ -197,7 +226,11 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
         if (!isFolder(at)) continue;
         try {
           const entries = env.readdir(at);
-          if (entries === null) continue;
+          // A folder known to exist that cannot be listed: incomplete (review 7D codexo-9 S2).
+          if (entries === null) {
+            incomplete.push(`${at}: it cannot be listed`);
+            continue;
+          }
           let n = SCAN_BUDGET;
           for (const e of entries) {
             if (n-- <= 0) {
@@ -220,13 +253,11 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
   for (const d of dirs) walkRoot(d);
   // The home subfolders the top-level listings found to walk, each under its own budget.
   for (let i = 0; i < subRoots.length; i++) walkRoot(subRoots[i]!);
-  // The git metadata of the home itself and of every plugin and marketplace clone (review 7D
-  // codexo-8 B1): its `config` keeps the remote URL, userinfo and all. Bounded, named globs only;
-  // the object stores are never walked (a residual, trade-off 10).
-  for (const d of dirs) if (d.top === true && d.pathOnly !== undefined) for (const g of gitDirs(d.dir)) {
-    count(env.path.join(g, "config"));
-    for (const m of expand(env.path.join(g, "modules"), ["*"])) count(env.path.join(m, "config"));
-  }
+  // The git metadata of the home itself and of every plugin and marketplace clone (reviews 7D
+  // codexo-8 B1, codexo-9 B1): every `config` and `config.worktree` under each `.git`, its
+  // submodules' gitdirs (`modules/**`, any depth: `yVs` clones with --recurse-submodules) and
+  // worktrees included, by a bounded walk that never enters an object store and fails closed.
+  for (const d of dirs) if (d.top === true && d.pathOnly !== undefined) for (const g of gitDirs(d.dir)) gitWalk(g);
   return { ids, targets, incomplete };
 }
 

@@ -132,19 +132,21 @@ export function throughPerProcess(text: string, env: PathEnv, hops = 0): boolean
 }
 
 /**
- * Every place the kernel's walk of `text` (absolute) passes through (Windows PC run at a5ca841a):
- * each component as reached, and at a link both the link itself and each hop of its target, so a
- * path that goes through a CLI home on its way somewhere else is seen there. Null where it cannot be
- * walked (a loop, a read error).
+ * Every place the kernel's walk of `text` (absolute) passes through (Windows PC run at a5ca841a;
+ * review 7D codexo-9 S1): each component as reached, and at a link the link itself and then its
+ * target's components, **unnormalised**, ahead of the rest, so a `..` in a target is applied only
+ * after the links before it, as the kernel does. Null where it cannot be walked (a loop, a read error).
  */
-export function traversal(text: string, env: PathEnv, hops = 0, out: string[] = []): string[] | null {
-  if (hops > 40) return null;
+export function traversal(text: string, env: PathEnv): string[] | null {
   const { path } = env;
-  const root = path.parse(text).root;
-  const comps = text.slice(root.length).split(env.platform === "win32" ? /[\\/]+/ : /\/+/).filter((c) => c !== "" && c !== ".");
-  let cur = root;
-  for (let i = 0; i < comps.length; i++) {
-    const c = comps[i]!;
+  const split = (t: string) => t.slice(path.parse(t).root.length).split(env.platform === "win32" ? /[\\/]+/ : /\/+/).filter((c) => c !== "" && c !== ".");
+  const out: string[] = [];
+  let cur = path.parse(text).root;
+  const queue = split(text);
+  let hops = 0;
+  let missing = false;
+  while (queue.length > 0) {
+    const c = queue.shift()!;
     if (c === "..") {
       cur = path.dirname(cur);
       out.push(cur);
@@ -152,26 +154,34 @@ export function traversal(text: string, env: PathEnv, hops = 0, out: string[] = 
     }
     const next = path.join(cur, c);
     out.push(next);
+    if (missing) {
+      cur = next;
+      continue;
+    }
     let link: boolean;
     try {
       link = env.lstat(next).isSymbolicLink();
     } catch (e) {
       if ((e as { code?: unknown }).code !== "ENOENT") return null;
-      // Missing: the rest lies under it, as written.
-      for (const rest of comps.slice(i + 1)) out.push(path.join(out[out.length - 1]!, rest));
-      return out;
+      // Missing: the rest lies under it, taken as written.
+      missing = true;
+      cur = next;
+      continue;
     }
-    if (link) {
-      let t: string;
-      try {
-        t = env.readlink(next);
-      } catch {
-        return null;
-      }
-      const target = path.isAbsolute(t) ? t : path.join(cur, t);
-      return traversal(path.join(target, ...comps.slice(i + 1)), env, hops + 1, out);
+    if (!link) {
+      cur = next;
+      continue;
     }
-    cur = next;
+    if (++hops > 40) return null;
+    let t: string;
+    try {
+      t = env.readlink(next);
+    } catch {
+      return null;
+    }
+    // The target's components go first; an absolute one restarts at its root.
+    if (path.isAbsolute(t)) cur = path.parse(t).root;
+    queue.unshift(...split(t));
   }
   return out;
 }
