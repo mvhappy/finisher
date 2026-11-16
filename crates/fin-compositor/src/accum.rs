@@ -83,22 +83,34 @@ pub fn mix_encoded(dst: [f32; 4], blended: [f32; 4], w: f32) -> [f32; 4] {
     [0, 1, 2, 3].map(|k| dst[k] + w * (blended[k] - dst[k]))
 }
 
-/// A dissolve's mix: the straight colours mixed in linear light (BT.1886) and re-encoded, then
-/// premultiplied by the mixed alpha. Two opaque values mix as 6A's did (alpha 1).
+/// A dissolve's mix in premultiplied linear light (BT.1886): `L = (1 − w)·αd·lin(Cd) +
+/// w·αb·lin(Cb)`, `αm = αd + w·(αb − αd)`, the texel `from_linear(L / αm)·αm` (0 where `αm` is 0),
+/// so a side weighs by its alpha and transparency never darkens the mix (RENDER-5). As a lerp
+/// of the straight linear colours by `w·αb / αm`, which is `w` when the alphas are equal: then
+/// (and for two opaque values, 6A's mix with alpha 1) the operation order is the plain lerp's.
 pub fn mix_linear(dst: [f32; 4], blended: [f32; 4], w: f32) -> [f32; 4] {
-    let lerp = |d: f32, b: f32| {
+    let lerp = |d: f32, b: f32, w: f32| {
         let (d, b) = (to_linear(d), to_linear(b));
         from_linear(d + w * (b - d))
     };
     if dst[3] == 1.0 && blended[3] == 1.0 {
-        let [r, g, b] = [0, 1, 2].map(|k| lerp(dst[k], blended[k]));
+        let [r, g, b] = [0, 1, 2].map(|k| lerp(dst[k], blended[k], w));
         return [r, g, b, 1.0];
     }
     let a = dst[3] + w * (blended[3] - dst[3]);
+    if a <= 0.0 {
+        return [0.0; 4];
+    }
+    let wc = if dst[3] == blended[3] {
+        w
+    } else {
+        w * blended[3] / a
+    };
     let [r, g, b] = [0, 1, 2].map(|k| {
         let c = lerp(
             unpremultiply(dst[k], dst[3]),
             unpremultiply(blended[k], blended[3]),
+            wc,
         );
         c * a
     });
@@ -119,5 +131,55 @@ mod tests {
         let half = mix_linear([0.0; 4], [0.5, 0.25, 0.0, 0.5], 0.5);
         assert_eq!(half[3], 0.25);
         assert!(half.iter().all(|v| v.is_finite()));
+    }
+
+    /// The straight colour of a dissolve's mix is the alpha-weighted average in linear light
+    /// (RENDER-5): opaque red into transparent keeps its red at half alpha, and a half-alpha
+    /// side weighs half as much as an opaque one. Two transparent sides mix to transparent.
+    #[test]
+    fn dissolve_weights_colour_by_alpha() {
+        let red_into_clear = mix_linear([1.0, 0.0, 0.0, 1.0], [0.0; 4], 0.5);
+        let want = [0.5, 0.0, 0.0, 0.5];
+        assert!(
+            red_into_clear
+                .iter()
+                .zip(want)
+                .all(|(g, w)| (g - w).abs() < 1e-6),
+            "{red_into_clear:?}"
+        );
+        assert_eq!(mix_linear([0.0; 4], [0.0; 4], 0.5), [0.0; 4]);
+        let (lo, up, w) = ([0.2, 0.5, 0.9, 1.0], [0.4, 0.1, 0.0, 0.5], 0.5);
+        let got = mix_linear(lo, up, w);
+        let am = 0.75_f32;
+        assert_eq!(got[3], am);
+        for k in 0..3 {
+            let (l, u) = (to_linear(lo[k]), to_linear(up[k] / up[3]));
+            let want = from_linear(((1.0 - w) * 1.0 * l + w * up[3] * u) / am);
+            assert!((got[k] / am - want).abs() < 1e-6, "{k}: {got:?} vs {want}");
+        }
+    }
+
+    /// Sides of equal alpha mix as before RENDER-5, to the bit: straight colours lerped in
+    /// linear light by `w`, premultiplied by the shared alpha.
+    #[test]
+    fn dissolve_of_equal_alpha_unchanged() {
+        for (d, b, w) in [
+            ([0.1, 0.3, 0.2, 0.6], [0.5, 0.0, 0.25, 0.6], 0.3),
+            ([0.2, 0.4, 0.6, 1.0], [0.9, 0.1, 0.5, 1.0], 0.7),
+            ([0.0, 0.05, 0.1, 0.2], [0.2, 0.1, 0.0, 0.2], 0.5),
+        ] {
+            let a = d[3];
+            let lerp = |x: f32, y: f32| {
+                let (x, y) = (to_linear(x), to_linear(y));
+                from_linear(x + w * (y - x))
+            };
+            let want: [f32; 4] = if a == 1.0 {
+                [lerp(d[0], b[0]), lerp(d[1], b[1]), lerp(d[2], b[2]), 1.0]
+            } else {
+                let c = |k: usize| lerp(unpremultiply(d[k], a), unpremultiply(b[k], a)) * a;
+                [c(0), c(1), c(2), a]
+            };
+            assert_eq!(mix_linear(d, b, w), want, "{d:?} {b:?} {w}");
+        }
     }
 }
