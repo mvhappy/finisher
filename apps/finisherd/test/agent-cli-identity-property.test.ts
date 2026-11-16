@@ -30,13 +30,17 @@ let shortNames: Map<string, string> | undefined;
 /**
  * Every path's short name through `Scripting.FileSystemObject` (Windows PC run at f206c76a: `cmd`'s
  * `for … %~sI` got Node's argument quoting and echoed the long name, so the case skipped silently).
- * The paths go in by environment, never through a command line.
+ * The paths go in by environment, never through a command line. The parsed array is
+ * parenthesised: Windows PowerShell 5.1 otherwise pipes it as one object (PC run at 231732dc), and
+ * the run fails on any error, a stderr line or a count that differs from the paths'.
  */
 function shortNamesOf(paths: readonly string[]): string[] {
-  const script = "$fso = New-Object -ComObject Scripting.FileSystemObject; $env:FIN_PATHS | ConvertFrom-Json | ForEach-Object { if (Test-Path -LiteralPath $_ -PathType Leaf) { $fso.GetFile($_).ShortPath } else { $fso.GetFolder($_).ShortPath } }";
+  const script = "$ErrorActionPreference = 'Stop'; $fso = New-Object -ComObject Scripting.FileSystemObject; ($env:FIN_PATHS | ConvertFrom-Json) | ForEach-Object { if (Test-Path -LiteralPath $_ -PathType Leaf) { $fso.GetFile($_).ShortPath } else { $fso.GetFolder($_).ShortPath } }";
   const r = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", env: { ...process.env, FIN_PATHS: JSON.stringify(paths) } });
-  if (r.status !== 0) throw new Error(`short names: ${r.stderr}`);
-  return r.stdout.split(/\r?\n/).filter((l) => l !== "");
+  if (r.status !== 0 || r.stderr.trim() !== "") throw new Error(`short names (exit ${r.status}): ${r.stderr}`);
+  const out = r.stdout.split(/\r?\n/).filter((l) => l !== "");
+  if (out.length !== paths.length) throw new Error(`short names: ${out.length} lines for ${paths.length} paths`);
+  return out;
 }
 const put = (p: string) => (mkdirSync(dirname(p), { recursive: true }), writeFileSync(p, "DUMMY-PROP"), p);
 const fixture: { protectedFiles: string[]; allowed: string[]; folders: string[]; searches: string[] } = { protectedFiles: [], allowed: [], folders: [], searches: [] };
