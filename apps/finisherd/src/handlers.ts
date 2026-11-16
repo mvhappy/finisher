@@ -44,6 +44,7 @@ import { MediaCacheTag } from "./media/cache.ts";
 import { CapTokensTag, mediaUrl } from "./media/cap-tokens.ts";
 import { mediaCapabilities } from "./media/caps.ts";
 import { listen as mediaListen } from "./media/listen.ts";
+import { cacheProxies, render as mediaRender } from "./media/render.ts";
 import { look as mediaLook } from "./media/look.ts";
 import { probeDeep } from "./media/probe-deep.ts";
 import { MediaProxyTag, type ProxyService } from "./media/proxy.ts";
@@ -477,6 +478,9 @@ export const HandlersLive = FinRpcs.toLayer(
         guard("media.waveform", mediaProxy?.wave === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "waveforms are not served here", { feature: "mediaWaveform" })) : mediaProxy.wave.request(ownerOf(options), req)),
       // 6C Task 21: `fin listen`'s measurements of a range.
       "media.listen": (req, options) => guard("media.listen", mediaListen(mediaDeps, ownerOf(options), req)),
+      // 6E Task 14: an export, after its preflight and `PreRender`; server data holds its commit record.
+      "media.render": (req, options) =>
+        guard("media.render", admin.control.serverData === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "exports need the server's data folder", { feature: "mediaRender" })) : mediaRender({ serverData: admin.control.serverData, registry, engine, caps: () => mediaProxy?.capabilities.current(), packs: plugins.content.templateByRef, proxies: cacheProxies(registry, () => mediaCache.cache), hooks: { engine: agentRuntime.hookWiring.engine, notices: agentRuntime.hookWiring.notices, sessions: agents.store } }, { owner: ownerOf(options), principal: principalOf(options) }, req)),
       "asset.reprobe": (req, options) =>
         guard(
           "asset.reprobe",

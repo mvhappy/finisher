@@ -274,7 +274,7 @@ describe("templates", () => {
     const noPacks = await Effect.runPromise(Effect.flip(resolveTemplate("@acme/pack:reel")));
     expect(noPacks.code).toBe("NOT_FOUND");
     const reel = { ...av1Web(), name: "reel" };
-    const viaPack = await Effect.runPromise(resolveTemplate("@acme/pack:reel", (ref) => (ref === "@acme/pack:reel" ? Effect.succeed({ template: reel }) : Effect.die(ref))));
+    const viaPack = await Effect.runPromise(resolveTemplate("@acme/pack:reel", (ref) => (ref === "@acme/pack:reel" ? Effect.succeed({ id: "@acme/pack", version: "1.0.0", template: reel }) : Effect.die(ref))));
     expect(viaPack).toBe(reel);
   });
 });

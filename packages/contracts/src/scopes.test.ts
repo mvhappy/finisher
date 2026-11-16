@@ -48,7 +48,8 @@ test("rpc_scopes_cover_every_rpc", () => {
     const rpc = FinRpcs.requests.get(tag) as unknown as { payloadSchema: { fields?: Record<string, unknown> } };
     const fields = Object.keys(rpc.payloadSchema.fields ?? {});
     for (const f of fields) {
-      const need = f === "dir" ? (tag === "project.create" ? "createDir" : "openDir") : NEEDS[f];
+      // An export's `out` is a file, maybe relative to the project's folder (6E Task 14).
+      const need = f === "dir" ? (tag === "project.create" ? "createDir" : "openDir") : f === "out" && tag === "media.render" ? "outFile" : NEEDS[f];
       // `library.file`'s `path` and `library.files`' `dir` are relative to a library root, not a filesystem path to resolve;
       // `settings.write`'s `path` names a settings section (5B Decision 27).
       const notAFile = (tag.startsWith("library.") && (f === "path" || f === "dir")) || (tag === "settings.write" && f === "path");

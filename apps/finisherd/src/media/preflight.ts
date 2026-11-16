@@ -9,9 +9,11 @@
 //
 // The template comes resolved: a bare name is a first-party template (`resolveTemplate` over
 // `templateFind`), `@pub/pack:name` a content pack's (`content.templateByRef`, Task 2b). Which
-// template a request without one takes is the RPC's (Task 14, owner question 12).
+// template a request without one takes is the RPC's (`media/render.ts`, owner question 12). The
+// assets whose original is gone are asked of the media cache (`proxies`, Task 14), so their
+// `ORIGINALS_MISSING` rows say where a proxy exists: an export never uses one (owner answer 4).
 import type { FinError } from "@finisher/contracts";
-import type { FormatTemplate, ItemKind, LayerFact, MediaCapabilities, PreflightFacts, PreflightReport, RangeRefs, RenderFacts, RenderPurpose } from "@finisher/core-types";
+import type { FormatTemplate, ItemKind, LayerFact, MediaCapabilities, PreflightFacts, PreflightReport, RangeRefs, RenderFacts, RenderPurpose, TemplatePack } from "@finisher/core-types";
 import { exportPreflight, templateFind } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { dirname } from "node:path";
@@ -42,22 +44,38 @@ export function layerFacts(refs: RangeRefs): LayerFact[] {
   return refs.items.filter((i) => EXPORT_UNDRAWN_KINDS.includes(i.kind)).map((i) => ({ code: "LAYER_UNAVAILABLE", item: i.item, details: { reason: "notYet", kind: i.kind } }));
 }
 
+/** A content pack's template (`content.templateByRef`'s answer, Task 2b): the pack's id and version beside it. */
+export interface PackTemplate {
+  readonly id: string;
+  readonly version: string;
+  readonly template: FormatTemplate;
+}
+
 /** A pack template reference's resolver (`content.templateByRef`, Task 2b). */
-export type PackTemplates = (ref: string) => Effect.Effect<{ readonly template: FormatTemplate }, FinError>;
+export type PackTemplates = (ref: string) => Effect.Effect<PackTemplate, FinError>;
+
+/** A template as a render takes it: the template, and the pack it came from (none: first-party). */
+export interface ResolvedTemplate {
+  readonly template: FormatTemplate;
+  readonly pack?: TemplatePack;
+}
 
 /**
- * The template `name` names: `@pub/pack:name` through `packs` (8A's codes: `PLUGIN_DISABLED`,
- * `PLUGIN_NOT_INSTALLED`, `NOT_FOUND`), any other name a first-party one (a pack never shadows
- * it), else `NOT_FOUND {template}`.
+ * The template `name` names, with its pack: `@pub/pack:name` through `packs` (8A's codes:
+ * `PLUGIN_DISABLED`, `PLUGIN_NOT_INSTALLED`, `NOT_FOUND`), any other name a first-party one (a
+ * pack never shadows it), else `NOT_FOUND {template}`.
  */
-export function resolveTemplate(name: string, packs?: PackTemplates): Effect.Effect<FormatTemplate, FinError> {
+export function resolveTemplateRef(name: string, packs?: PackTemplates): Effect.Effect<ResolvedTemplate, FinError> {
   const notFound = (): FinError => finError("NOT_FOUND", `no format template ${name}`, { template: name }, "list the templates with fin render --list-templates");
-  if (name.startsWith("@")) return packs === undefined ? Effect.fail(notFound()) : Effect.map(packs(name), (t) => t.template);
+  if (name.startsWith("@")) return packs === undefined ? Effect.fail(notFound()) : Effect.map(packs(name), (t) => ({ template: t.template, pack: { id: t.id, version: t.version } }));
   return Effect.suspend(() => {
     const t = templateFind(name);
-    return t === null ? Effect.fail(notFound()) : Effect.succeed(t);
+    return t === null ? Effect.fail(notFound()) : Effect.succeed({ template: t });
   });
 }
+
+/** [`resolveTemplateRef`]'s template alone. */
+export const resolveTemplate = (name: string, packs?: PackTemplates): Effect.Effect<FormatTemplate, FinError> => Effect.map(resolveTemplateRef(name, packs), (r) => r.template);
 
 /**
  * The free bytes the facts carry when the room is unknown (a destination already refused, or a
@@ -74,6 +92,16 @@ export interface ExportPreflightDeps {
   readonly caps?: () => MediaCapabilities | undefined;
   /** Free bytes on a path's volume (`space.ts` `freeBytes`; tests stub it). */
   readonly freeBytes?: (path: string) => Promise<number>;
+  /** Which of `assets` (of `projectId` on `branch`) have a proxy in the media cache; absent: none known. */
+  readonly proxies?: (projectId: string, branch: string, assets: ReadonlyArray<string>) => Effect.Effect<ReadonlyArray<string>, FinError>;
+}
+
+/** The assets the range reaches whose original cannot be read (or has no row): the ones an `ORIGINALS_MISSING` row names. */
+export function goneAssets(render: RenderFacts): string[] {
+  const rows = new Set(render.originals.map((o) => o.asset));
+  const gone = new Set(render.originals.filter((o) => o.state !== "ok").map((o) => o.asset));
+  for (const a of render.refs.assets) if (!rows.has(a)) gone.add(a);
+  return [...gone].sort();
 }
 
 export interface ExportPreflightRequest {
@@ -120,6 +148,9 @@ export function exportPreflightOf(deps: ExportPreflightDeps, req: ExportPrefligh
     const [free, serverDataFree] = yield* attempt(() => Promise.all([destination.problem === undefined ? measure(dirname(destination.path)) : Promise.resolve(UNKNOWN_FREE_BYTES), measure(deps.serverData)]));
     const caps = deps.caps?.();
     const layers = layerFacts(render.refs);
+    // A proxy is only named in the refusal, never used; a lookup that fails names none.
+    const gone = goneAssets(render);
+    const proxies = gone.length === 0 || deps.proxies === undefined ? [] : yield* deps.proxies(req.projectId, req.branch, gone).pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
     const facts: PreflightFacts = {
       template: req.template,
       purpose: req.purpose,
@@ -131,6 +162,7 @@ export function exportPreflightOf(deps: ExportPreflightDeps, req: ExportPrefligh
         freeBytes: free,
         serverDataFreeBytes: serverDataFree,
       },
+      ...(proxies.length === 0 ? {} : { proxies: [...new Set(proxies)].sort() }),
       ...(layers.length === 0 ? {} : { layers }),
     };
     const report = yield* Effect.try({ try: () => exportPreflight(facts), catch: toFinError });

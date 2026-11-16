@@ -1,0 +1,236 @@
+// `media.render` (6E plan Task 14; Decisions 9, 17, 19, 21; owner answers 6 (b), 10, 12): the RPC
+// behind `fin render`. It reads the branch head once (the rev and the timelines), resolves
+// - the timeline: the named one, else the project's first (its main timeline, as looks and
+//   listens take it); a time that is not a rational is `INVALID_TIME`;
+// - the template: a first-party name, or a content pack's `@pub/pack:name` (`content.templateByRef`,
+//   copied into the params with its pack, so the job replays without the pack); with none named,
+//   the timeline's aspect picks (9:16 → `social-9x16-1080p`, else `master-16x9-1080p`) and, when
+//   this machine cannot produce that one (`EXPORT_TEMPLATE_UNSUPPORTED`), `av1-web`; the answer
+//   says which it took and why (`picked`). A named template is never switched (Decision 5);
+// then runs the preflight at that rev (`media/preflight.ts`, the media cache naming the proxies
+// of the missing originals). A dry run answers `{preflight}` and fires nothing. A refusal fails
+// with the first refusal's code (its exit code) and every refusal in `details.refusals`. Else
+// `PreRender` fires (blocking; for every principal; `names: ["media.render"]`): a block, or a
+// hook that times out or fails (it fails closed, `hooks/engine.ts`), is `HOOK_BLOCKED` and no job
+// is submitted; its context reaches the caller's session. Then the job is submitted with the rev
+// and the facts' digest the preflight checked (the kind's `prepare` re-checks them there), and
+// the RPC answers `{job}` (`wait: false`, how `fin render` follows it) or waits for the export
+// report. `PostRender` is the kind's (`jobs/kinds/media.render.ts`).
+import type { FinError, JobOwner, JobView, Principal, Session } from "@finisher/contracts";
+import type { FormatTemplate, PreflightReport, RenderParams, RenderPurpose } from "@finisher/core-types";
+import { renderFactsDigest, templateFind } from "@finisher/fin-node";
+import { Effect } from "effect";
+import { finError } from "../errors.ts";
+import { type HookAt, type HookEngine, hookBlockedError, type SessionNotices } from "../hooks/engine.ts";
+import type { JobEngine } from "../jobs/api.ts";
+import { MEDIA_RENDER } from "../jobs/kinds/media.render.ts";
+import type { ProjectRegistryShape } from "../projects.ts";
+import { type ExportPreflight, type ExportPreflightDeps, exportPreflightOf, type PackTemplates, type ResolvedTemplate, resolveTemplateRef } from "./preflight.ts";
+import { rational } from "./look.ts";
+
+export type { PackTemplate } from "./preflight.ts";
+
+/** How long a waiting call waits for the export (`fin render` does not wait: it follows the job). */
+export const RENDER_WAIT_MS = 30 * 60_000;
+
+/** The templates a bare `fin render` picks from (owner answer 12). */
+export const PICK_TALL = "social-9x16-1080p";
+export const PICK_WIDE = "master-16x9-1080p";
+export const PICK_FALLBACK = "av1-web";
+
+export interface RenderRequest {
+  readonly projectId: string;
+  readonly branch?: string | undefined;
+  readonly timeline?: string | undefined;
+  readonly from?: string | undefined;
+  readonly to?: string | undefined;
+  readonly template?: string | undefined;
+  readonly purpose?: RenderPurpose | undefined;
+  readonly out?: string | undefined;
+  readonly overwrite?: boolean | undefined;
+  readonly dryRun?: boolean | undefined;
+  readonly wait?: boolean | undefined;
+}
+
+/** `PreRender`'s side: the hook engine, the session port its context goes to, the agent sessions. */
+export interface RenderHookPort {
+  readonly engine: Pick<HookEngine, "fire">;
+  readonly notices?: Pick<SessionNotices, "deliver">;
+  readonly sessions?: { get(id: string): Session | undefined };
+}
+
+export interface RenderRpcDeps extends Omit<ExportPreflightDeps, "projects"> {
+  readonly registry: Pick<ProjectRegistryShape, "ensure" | "resolveBranch" | "snapshot" | "onBranch" | "dirOf">;
+  readonly engine: Pick<JobEngine, "submit" | "wait">;
+  /** `@pub/pack:name` templates (`content.templateByRef`); absent: none. */
+  readonly packs?: PackTemplates;
+  /** Absent: no hooks (a server without the agent runtime). */
+  readonly hooks?: RenderHookPort;
+}
+
+export interface RenderCaller {
+  readonly owner: JobOwner;
+  readonly principal: Principal;
+}
+
+/** Which template a request that named none took, and why (owner answer 12). */
+export interface TemplatePick {
+  readonly template: string;
+  /** The aspect's template. */
+  readonly wanted: string;
+  /** `aspect`: the aspect's template is produced here; `unsupported`: it is not, so `av1-web`. */
+  readonly reason: "aspect" | "unsupported";
+  readonly aspect: "9:16" | "other";
+  readonly why: string;
+}
+
+interface TimelineJson {
+  readonly id: string;
+  readonly resolution?: { readonly width: number; readonly height: number } | readonly [number, number];
+}
+
+/** A timeline's size, as either spelling of the model's `resolution`. */
+function sizeOf(tl: TimelineJson): { width: number; height: number } | undefined {
+  const r = tl.resolution;
+  if (r === undefined) return undefined;
+  return Array.isArray(r) ? { width: r[0] as number, height: r[1] as number } : (r as { width: number; height: number });
+}
+
+/** 9:16 to within one pixel (`|w − h·9/16| ≤ 1`), as the frame fit counts equal aspects. */
+export const isTall = (s: { width: number; height: number } | undefined): boolean => s !== undefined && Math.abs(16 * s.width - 9 * s.height) <= 16;
+
+const firstParty = (name: string): FormatTemplate => {
+  const t = templateFind(name);
+  if (t === null) throw new Error(`${name} is a first-party template`);
+  return t;
+};
+
+/** The template as the report and the hooks name it: a pack's `@pub/pack:name`. */
+export const templateName = (r: ResolvedTemplate): string => (r.pack === undefined ? r.template.name : `${r.pack.id}:${r.template.name}`);
+
+/** Every refusal of `report` as one error: the first's code, message and fix, all of them listed. */
+export function refusalError(report: PreflightReport): FinError {
+  const [first, ...rest] = report.refusals;
+  if (first === undefined) return finError("INTERNAL", "a preflight refusal without a refusal", {});
+  const more = rest.length === 0 ? "" : ` (and ${rest.length} more: ${rest.map((r) => r.code).join(", ")})`;
+  const details = typeof first.details === "object" && first.details !== null ? first.details : {};
+  return finError(first.code, `${first.message}${more}`, { ...details, refusals: report.refusals, warnings: report.warnings }, first.fix);
+}
+
+/** The media cache's side of the preflight's `proxies` (Task 14): an asset's current `1080` proxy, by its fingerprint at the branch head. */
+export function cacheProxies(
+  registry: Pick<ProjectRegistryShape, "snapshot">,
+  cache: () => { currentProxy(fingerprint: string, projects: ReadonlyArray<string>): Promise<unknown> } | undefined,
+): NonNullable<ExportPreflightDeps["proxies"]> {
+  return (projectId, branch, assets) =>
+    Effect.gen(function* () {
+      const c = cache();
+      if (c === undefined) return [];
+      const snap = yield* registry.snapshot(projectId, branch);
+      const all = ((snap.project as { assets?: Record<string, { fingerprint?: string }> } | null)?.assets ?? {}) as Record<string, { fingerprint?: string }>;
+      const found: string[] = [];
+      for (const a of assets) {
+        const fp = all[a]?.fingerprint;
+        if (fp !== undefined && (yield* Effect.promise(() => c.currentProxy(fp, [projectId]).catch(() => null))) != null) found.push(a);
+      }
+      return found;
+    });
+}
+
+function resultOf(job: JobView): Effect.Effect<unknown, FinError> {
+  if (job.state === "succeeded") return Effect.succeed(job.result);
+  const e = job.error;
+  return Effect.fail(e == null ? finError("JOB_FAILED", `the export ended ${job.state}`, { job: job.id, state: job.state }) : finError(e.code, e.message, e.details, e.fix));
+}
+
+/**
+ * `media.render`. Errors: `PROJECT_NOT_FOUND`, `BRANCH_NOT_FOUND`, `NOT_FOUND` (the timeline, the
+ * template), 8A's pack codes, `INVALID_TIME`, `INVALID_RANGE`, `REV_UNAVAILABLE`, any refusal of
+ * the preflight (with `details.refusals`), `HOOK_BLOCKED`, then the job's own.
+ */
+export function render(deps: RenderRpcDeps, caller: RenderCaller, req: RenderRequest): Effect.Effect<unknown, FinError> {
+  return Effect.gen(function* () {
+    yield* deps.registry.ensure(req.projectId);
+    const branch = yield* deps.registry.resolveBranch(req.projectId, req.branch ?? "main");
+    const snap = yield* deps.registry.snapshot(req.projectId, branch);
+    const timelines = ((snap.project as { timelines?: ReadonlyArray<TimelineJson> } | null)?.timelines ?? []) as ReadonlyArray<TimelineJson>;
+    const tl = req.timeline === undefined ? timelines[0] : timelines.find((t) => t.id === req.timeline);
+    if (tl === undefined) {
+      const what = req.timeline ?? "(first)";
+      return yield* Effect.fail(finError("NOT_FOUND", `timeline ${what} does not exist`, { id: what, kind: "timeline", known: timelines.map((t) => t.id) }, "use the id of an existing timeline"));
+    }
+    for (const [field, v] of [["from", req.from], ["to", req.to]] as const) {
+      if (v !== undefined && rational(v) === undefined) {
+        return yield* Effect.fail(finError("INVALID_TIME", `${field} ${JSON.stringify(v)} is not a rational number of seconds`, { field, value: v }, 'send seconds as "12" or "1001/30000"'));
+      }
+    }
+    const purpose: RenderPurpose = req.purpose ?? "export";
+    const preflightOf = (template: FormatTemplate): Effect.Effect<ExportPreflight, FinError> =>
+      exportPreflightOf(
+        { ...deps, projects: deps.registry },
+        { projectId: req.projectId, branch, timeline: tl.id, from: req.from, to: req.to, rev: snap.rev, template, purpose, out: req.out, overwrite: req.overwrite },
+      );
+
+    // The template (owner answers 6 (b) and 12).
+    let resolved: ResolvedTemplate;
+    let pf: ExportPreflight;
+    let picked: TemplatePick | undefined;
+    if (req.template !== undefined) {
+      resolved = yield* resolveTemplateRef(req.template, deps.packs);
+      pf = yield* preflightOf(resolved.template);
+    } else {
+      const tall = isTall(sizeOf(tl));
+      const wanted = tall ? PICK_TALL : PICK_WIDE;
+      const aspect = tall ? "9:16" : "other";
+      const named = tall ? "9:16" : "not 9:16";
+      resolved = { template: firstParty(wanted) };
+      pf = yield* preflightOf(resolved.template);
+      const unsupported = pf.report.refusals.some((r) => r.code === "EXPORT_TEMPLATE_UNSUPPORTED");
+      if (unsupported) {
+        resolved = { template: firstParty(PICK_FALLBACK) };
+        pf = yield* preflightOf(resolved.template);
+      }
+      picked = unsupported
+        ? { template: PICK_FALLBACK, wanted, reason: "unsupported", aspect, why: `no template named: timeline ${tl.id} is ${named}, so ${wanted}, which this machine cannot produce (it needs the codec plugin), so ${PICK_FALLBACK}` }
+        : { template: wanted, wanted, reason: "aspect", aspect, why: `no template named: timeline ${tl.id} is ${named}, so ${wanted}` };
+    }
+    const said = picked === undefined ? {} : { picked };
+    if (req.dryRun === true) return { preflight: pf.report, ...said };
+    if (pf.report.refusals.length > 0) return yield* Effect.fail(refusalError(pf.report));
+
+    const facts = pf.facts.render;
+    const name = templateName(resolved);
+    // `PreRender` (Decision 19): after the preflight passed, before anything is submitted.
+    if (deps.hooks !== undefined) {
+      const p = caller.principal;
+      const session = p.kind === "agent" ? deps.hooks.sessions?.get(p.id) : undefined;
+      const at: HookAt = { projectId: req.projectId, principal: p, ...(session === undefined ? {} : { session }), names: [MEDIA_RENDER] };
+      const payload = { projectId: req.projectId, timeline: facts.timeline, branch, rev: facts.rev, range: { from: facts.range.from, to: facts.range.to }, template: name, purpose, destination: pf.destination.file, dryRun: false };
+      const out = yield* deps.hooks.engine.fire("PreRender", at, payload);
+      if (out.blocked !== undefined) return yield* Effect.fail(hookBlockedError("PreRender", out.blocked));
+      if (out.context !== undefined) deps.hooks.notices?.deliver(at, "PreRender", out);
+    }
+    const params: RenderParams = {
+      projectId: req.projectId,
+      branch,
+      rev: facts.rev,
+      factsDigest: renderFactsDigest(facts),
+      timeline: facts.timeline,
+      from: facts.range.from,
+      to: facts.range.to,
+      template: resolved.template,
+      ...(resolved.pack === undefined ? {} : { pack: resolved.pack }),
+      purpose,
+      outName: "export.mp4",
+      ...(req.out === undefined ? {} : { out: req.out }),
+      ...(req.overwrite === true ? { overwrite: true } : {}),
+    };
+    const job = yield* deps.engine.submit(caller.owner, { kind: MEDIA_RENDER, params, project: req.projectId });
+    if (req.wait === false) return { job, ...said };
+    const [done] = yield* deps.engine.wait([job.id], { timeoutMs: RENDER_WAIT_MS }).pipe(
+      Effect.mapError((e) => (e.code === "WAIT_TIMEOUT" ? finError(e.code, e.message, { ...(e.details as object), job: job.id }, "the export keeps running: fin job wait <job>") : e)),
+    );
+    const result = yield* resultOf(done as JobView);
+    return { ...(result as object), ...said };
+  });
+}

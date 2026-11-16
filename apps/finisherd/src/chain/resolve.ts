@@ -263,6 +263,22 @@ export function resolve(
         if (typeof out.projectId === "string") pathsIn = out.projectId;
       }
     }
+    if (want.has("outFile")) {
+      // An export's `out` (6E Task 14): a file, absolute or relative to its project's folder, that
+      // need not exist yet. Its canonical path is checked for reach (an agent or MCP principal:
+      // inside the project's folder; a device: the allowed roots); the handler gets it as sent,
+      // and the destination rules (`media/destination.ts`) resolve and report it themselves.
+      const file = out.out;
+      if (typeof file === "string") {
+        const pid = typeof out.projectId === "string" ? out.projectId : undefined;
+        const dir = pid === undefined ? undefined : (deps.dirOf(pid) ?? deps.indexedDirOf?.(pid));
+        if (!isAbsolute(file) && dir === undefined) {
+          return yield* Effect.fail(finError("INVALID_PATH", "out is relative to the project's folder, which is not known here", { field: "out", path: file }, "send an absolute path, or open the project first"));
+        }
+        paths.push(yield* canonical(isAbsolute(file) ? file : join(dir as string, file)));
+        if (pid !== undefined) pathsIn = pid;
+      }
+    }
     // `library.add`'s root is checked, never rewritten: the library canonicalises it natively
     // (a network share's form). A relative one stays as given: it is inside no root.
     const checkOnly = (p: unknown) => (typeof p !== "string" ? Effect.void : Effect.map(isAbsolute(p) ? canonical(p) : Effect.succeed(p), (c) => void paths.push(c)));

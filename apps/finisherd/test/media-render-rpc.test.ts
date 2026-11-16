@@ -1,0 +1,341 @@
+// The `media.render` RPC (6E plan Task 14; Decisions 9, 17, 19; owner answers 6 (b), 10, 12):
+// the timeline (the first when none is named), the template (a first-party name, a content
+// pack's `@pub/pack:name`, or picked by the timeline's aspect among the templates this machine
+// supports), the preflight (a dry run answers it; a refusal fails with every refusal listed, a
+// missing original's row saying where a proxy exists), then `PreRender` and the submit (`{job}`
+// with `wait: false`, else the export report). The scopes row and its parity with
+// `exportScopes`. A real project engine over an AV1 fixture; whole jobs through a real
+// `fin-workers media` (lavapipe with `FIN_GPU=software`; skipped without an adapter unless
+// `FIN_REQUIRE_GPU=1`).
+import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type FinError, type JobView, type Principal, requiredScopes } from "@finisher/contracts";
+import type { FormatTemplate, PreflightReport, RenderParams, RenderResult } from "@finisher/core-types";
+import { Engine, probe, templateFind } from "@finisher/fin-node";
+import { Effect } from "effect";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import { toFinError } from "../src/errors.ts";
+import { HookConfig } from "../src/hooks/config.ts";
+import { type HookAt, type HookOutcome, makeHookEngine } from "../src/hooks/engine.ts";
+import { sandboxStatus } from "@finisher/fin-node";
+import { registerMediaFamily } from "../src/jobs/kinds/media.look.ts";
+import { MEDIA_RENDER, mediaRenderKind } from "../src/jobs/kinds/media.render.ts";
+import { exportScopes } from "../src/media/destination.ts";
+import { type PackTemplate, render, type RenderRpcDeps } from "../src/media/render.ts";
+import { closeTestEngines, failure, OWNER, run, testEngine } from "./support/jobs.ts";
+import { makeAv1Fixture } from "./support/media.ts";
+
+const GPU_REQUIRED = process.env.FIN_REQUIRE_GPU === "1";
+const LOCAL = { kind: "local", id: "local", human: true, scopes: [] } as unknown as Principal;
+
+let work: string;
+let clip: string;
+const engines: Engine[] = [];
+
+beforeAll(() => {
+  process.env.FIN_GPU ??= "software";
+  work = realpathSync(mkdtempSync(join(tmpdir(), "fin-render-rpc-")));
+  clip = join(work, "clip.mp4");
+  makeAv1Fixture(clip, 15);
+}, 600_000);
+
+afterEach(async () => {
+  await closeTestEngines();
+  for (const e of engines.splice(0)) await e.close();
+});
+
+afterAll(() => rmSync(work, { recursive: true, force: true }));
+
+const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops });
+
+const first = (name: string): FormatTemplate => {
+  const t = templateFind(name);
+  if (t === null) throw new Error(`${name} is first-party`);
+  return t;
+};
+
+interface Project {
+  readonly engine: Engine;
+  readonly dir: string;
+  readonly id: string;
+  readonly media: string;
+}
+
+/** A project whose `tl1` (`size`, 30 fps) holds its own copy of the AV1 clip (outside the folder) over `[0, 1/2)`. */
+async function project(serverData: string, o: { size?: [number, number] } = {}): Promise<Project> {
+  const parent = realpathSync(mkdtempSync(join(work, "proj-")));
+  const dir = join(parent, "p");
+  mkdirSync(dir);
+  const media = join(parent, "clip.mp4");
+  copyFileSync(clip, media);
+  const engine = await Engine.create(serverData, dir, "Render", "30");
+  engines.push(engine);
+  const fingerprint = (JSON.parse(await probe(media)) as { fingerprint: string }).fingerprint;
+  const ops: unknown[] = [
+    { op: "timeline.set", timeline: "tl1", path: "resolution", value: o.size ?? [160, 90] },
+    { op: "asset.add", id: "$a1", path: media, duration: "1/2", video: { width: 160, height: 90, rate: "30" }, fingerprint },
+    { op: "clip.insert", id: "$c1", track: "t1", at: "0", asset: "a1", sourceIn: "0", duration: "1/2" },
+  ];
+  await engine.commit(tx("t1", 0, ops));
+  return { engine, dir, id: engine.projectId, media };
+}
+
+interface Fired {
+  readonly event: string;
+  readonly at: HookAt;
+  readonly payload: Record<string, unknown>;
+}
+
+/** The RPC's deps over `p`, a job engine, hooks answering `outcome`, and the proxies `proxied` names. */
+function depsOf(serverData: string, p: Project, engine: RenderRpcDeps["engine"], o: { outcome?: HookOutcome; proxied?: string[]; packs?: RenderRpcDeps["packs"] } = {}) {
+  const fired: Fired[] = [];
+  const delivered: Array<{ at: HookAt; outcome: HookOutcome }> = [];
+  const deps: RenderRpcDeps = {
+    serverData,
+    registry: {
+      ensure: (id) => (id === p.id ? Effect.void : Effect.fail(toFinError(new Error("unknown project")))),
+      resolveBranch: (_id, b) => Effect.succeed(b),
+      snapshot: (_id, b) => Effect.promise(async () => JSON.parse(await p.engine.snapshot(b)) as { rev: number; project: unknown }),
+      onBranch: <A>(projectId: string, branch: string, f: (engine: Engine, branch: string) => Promise<string>) =>
+        projectId !== p.id ? Effect.fail(toFinError(new Error("unknown project"))) : Effect.tryPromise({ try: async () => JSON.parse(await f(p.engine, branch)) as A, catch: toFinError }),
+      dirOf: (id) => (id === p.id ? p.dir : undefined),
+    },
+    engine,
+    hooks: {
+      engine: {
+        fire: (event, at, payload) =>
+          Effect.sync(() => {
+            fired.push({ event, at, payload: payload as Record<string, unknown> });
+            return o.outcome ?? { ran: 0 };
+          }),
+      },
+      notices: { deliver: (at, _event, outcome) => void delivered.push({ at, outcome }) },
+    },
+    ...(o.proxied === undefined ? {} : { proxies: (_projectId: string, _branch: string, assets: ReadonlyArray<string>) => Effect.succeed(assets.filter((a) => o.proxied!.includes(a))) }),
+    ...(o.packs === undefined ? {} : { packs: o.packs }),
+  };
+  return { deps, fired, delivered };
+}
+
+/** A job engine that records submits and never runs them. */
+function recordingEngine() {
+  const submitted: Array<{ kind: string; params: RenderParams }> = [];
+  const engine: RenderRpcDeps["engine"] = {
+    submit: (_owner, spec) =>
+      Effect.sync(() => {
+        submitted.push({ kind: spec.kind, params: spec.params as RenderParams });
+        return { id: `job-${submitted.length}`, kind: spec.kind, state: "queued" } as unknown as JobView;
+      }),
+    wait: () => Effect.die("unused"),
+  };
+  return { engine, submitted };
+}
+
+const caller = { owner: OWNER, principal: LOCAL };
+
+async function setup(o: { size?: [number, number]; outcome?: HookOutcome; proxied?: string[]; packs?: RenderRpcDeps["packs"] } = {}) {
+  const serverData = realpathSync(mkdtempSync(join(work, "sd-")));
+  const p = await project(serverData, o);
+  const rec = recordingEngine();
+  return { serverData, p, ...rec, ...depsOf(serverData, p, rec.engine, o) };
+}
+
+describe("the request", () => {
+  test("render_rpc_dry_run_answers_preflight: nothing submitted, no hook fired", async () => {
+    const s = await setup();
+    const out = (await run(render(s.deps, caller, { projectId: s.p.id, template: "av1-web", dryRun: true }))) as { preflight: PreflightReport };
+    expect(out.preflight).toEqual({ refusals: [], warnings: expect.any(Array) });
+    expect(s.submitted).toEqual([]);
+    expect(s.fired).toEqual([]);
+    // A dry run with a refusal answers it too, as the report.
+    const h264 = (await run(render(s.deps, caller, { projectId: s.p.id, template: "master-16x9-1080p", dryRun: true }))) as { preflight: PreflightReport };
+    expect(h264.preflight.refusals.map((r) => r.code)).toEqual(["EXPORT_TEMPLATE_UNSUPPORTED"]);
+    expect(s.fired).toEqual([]);
+  });
+
+  test("render_rpc_no_wait_answers_job: the params hold the checked rev, the digest and the template's copy", async () => {
+    const s = await setup();
+    const out = (await run(render(s.deps, caller, { projectId: s.p.id, template: "av1-web", wait: false }))) as { job: JobView };
+    expect(out.job.id).toBe("job-1");
+    expect(s.submitted).toHaveLength(1);
+    const p = s.submitted[0]!.params;
+    expect(s.submitted[0]!.kind).toBe(MEDIA_RENDER);
+    expect(p).toMatchObject({ projectId: s.p.id, branch: "main", rev: 1, timeline: "tl1", from: "0", to: "1/2", purpose: "export", outName: "export.mp4", template: first("av1-web") });
+    expect(p.factsDigest).toMatch(/^[0-9a-f]{64}$/);
+    expect(p).not.toHaveProperty("pack");
+    expect(p).not.toHaveProperty("out");
+    // `--out`, `--overwrite` and `--qa` reach the params.
+    await run(render(s.deps, caller, { projectId: s.p.id, template: "av1-web", wait: false, out: "cuts/a.mp4", overwrite: true, purpose: "qaRender", from: "0", to: "1/3" }));
+    expect(s.submitted[1]!.params).toMatchObject({ out: "cuts/a.mp4", overwrite: true, purpose: "qaRender", from: "0", to: "1/3" });
+  });
+
+  test("an unknown timeline, a time that is not a rational, a range past the end", async () => {
+    const s = await setup();
+    expect((await failure(render(s.deps, caller, { projectId: s.p.id, timeline: "nope", template: "av1-web" }))).code).toBe("NOT_FOUND");
+    expect((await failure(render(s.deps, caller, { projectId: s.p.id, from: "half", template: "av1-web" }))).code).toBe("INVALID_TIME");
+    expect((await failure(render(s.deps, caller, { projectId: s.p.id, from: "1", to: "2", template: "av1-web" }))).code).toBe("INVALID_RANGE");
+    expect(s.submitted).toEqual([]);
+  });
+});
+
+describe("refusals (Decision 9)", () => {
+  test("render_rpc_refusals_typed: each refusal with its list, the first's code, nothing submitted", async () => {
+    const s = await setup({ proxied: ["a1"] });
+    // A template this machine cannot produce is refused, never switched (Decision 5).
+    const h264 = await failure(render(s.deps, caller, { projectId: s.p.id, template: "master-16x9-1080p" }));
+    expect(h264.code).toBe("EXPORT_TEMPLATE_UNSUPPORTED");
+    expect((h264.details as { refusals: FinError[] }).refusals.map((r) => r.code)).toEqual(["EXPORT_TEMPLATE_UNSUPPORTED"]);
+    // An existing destination and a missing original (whose proxy is in the cache) together.
+    mkdirSync(join(s.p.dir, "cuts"));
+    writeFileSync(join(s.p.dir, "cuts", "a.mp4"), "someone's");
+    unlinkSync(s.p.media);
+    const both = await failure(render(s.deps, caller, { projectId: s.p.id, template: "av1-web", out: "cuts/a.mp4" }));
+    expect(both.code).toBe("EXPORT_DESTINATION");
+    const all = (both.details as { refusals: FinError[] }).refusals;
+    expect(all.map((r) => r.code)).toEqual(["EXPORT_DESTINATION", "ORIGINALS_MISSING"]);
+    expect(all[1]!.details).toMatchObject({ assets: [{ asset: "a1", reason: "missing", proxy: true }] });
+    expect(all[1]!.message).toContain("never uses a proxy");
+    expect(s.submitted).toEqual([]);
+    expect(s.fired).toEqual([]);
+  });
+
+  test("a file touched since it was added is ASSET_CHANGED, listed apart from the missing", async () => {
+    const s = await setup();
+    appendFileSync(s.p.media, Buffer.alloc(16));
+    const e = await failure(render(s.deps, caller, { projectId: s.p.id, template: "av1-web" }));
+    expect(e.code).toBe("ASSET_CHANGED");
+    expect((e.details as { refusals: FinError[] }).refusals.map((r) => r.code)).toEqual(["ASSET_CHANGED"]);
+    expect(s.submitted).toEqual([]);
+  });
+});
+
+describe("templates (owner answers 6 (b) and 12)", () => {
+  test("render_default_template_by_aspect: 16:9 and 9:16 fall back to av1-web where H.264 is not supported, and say so", async () => {
+    const wide = await setup();
+    const out = (await run(render(wide.deps, caller, { projectId: wide.p.id, wait: false }))) as { job: JobView; picked: { template: string; wanted: string; reason: string } };
+    expect(out.picked).toMatchObject({ template: "av1-web", wanted: "master-16x9-1080p", reason: "unsupported" });
+    expect(wide.submitted[0]!.params.template.name).toBe("av1-web");
+    const tall = await setup({ size: [90, 160] });
+    const t = (await run(render(tall.deps, caller, { projectId: tall.p.id, dryRun: true }))) as { preflight: PreflightReport; picked: { template: string; wanted: string } };
+    expect(t.picked).toMatchObject({ template: "av1-web", wanted: "social-9x16-1080p" });
+    expect(t.preflight.refusals).toEqual([]);
+  });
+
+  test("render_rpc_pack_template: the pack's template is copied in with its pack; 8A's codes otherwise", async () => {
+    const reel: FormatTemplate = { ...first("av1-web"), name: "reel", title: "Reel" };
+    const packs = (ref: string): Effect.Effect<PackTemplate, FinError> => {
+      if (ref === "@acme/pack:reel") return Effect.succeed({ id: "@acme/pack", version: "1.2.0", template: reel });
+      if (ref.startsWith("@acme/off:")) return Effect.fail({ code: "PLUGIN_DISABLED", message: "@acme/off is disabled", details: {} } as FinError);
+      return Effect.fail({ code: "NOT_FOUND", message: `no ${ref}`, details: {} } as FinError);
+    };
+    const s = await setup({ packs });
+    await run(render(s.deps, caller, { projectId: s.p.id, template: "@acme/pack:reel", wait: false }));
+    expect(s.submitted[0]!.params).toMatchObject({ template: reel, pack: { id: "@acme/pack", version: "1.2.0" } });
+    // The hook sees the template as the report names it.
+    expect(s.fired[0]!.payload.template).toBe("@acme/pack:reel");
+    expect((await failure(render(s.deps, caller, { projectId: s.p.id, template: "@acme/pack:nope" }))).code).toBe("NOT_FOUND");
+    expect((await failure(render(s.deps, caller, { projectId: s.p.id, template: "@acme/off:reel" }))).code).toBe("PLUGIN_DISABLED");
+    // A bare name is a first-party one: a pack never shadows it.
+    expect((await failure(render(s.deps, caller, { projectId: s.p.id, template: "reel" }))).code).toBe("NOT_FOUND");
+    expect(s.submitted).toHaveLength(1);
+  });
+});
+
+describe("PreRender (Decision 19)", () => {
+  test("pre_render_block_refuses: HOOK_BLOCKED, no job", async () => {
+    const s = await setup({ outcome: { ran: 1, blocked: { hook: "gate", reason: "not today", layer: "project" } } });
+    const e = await failure(render(s.deps, caller, { projectId: s.p.id, template: "av1-web" }));
+    expect(e).toMatchObject({ code: "HOOK_BLOCKED", details: { hook: "gate", event: "PreRender", reason: "not today" } });
+    expect(s.submitted).toEqual([]);
+  });
+
+  test("pre_render_context_reaches_session, and the payload of Decision 19", async () => {
+    const s = await setup({ outcome: { ran: 1, context: "upload after 6pm", contextHooks: ["note"], contextTexts: ["upload after 6pm"] } });
+    await run(render(s.deps, caller, { projectId: s.p.id, template: "av1-web", wait: false }));
+    expect(s.delivered).toHaveLength(1);
+    expect(s.delivered[0]!.outcome.context).toBe("upload after 6pm");
+    expect(s.fired).toHaveLength(1);
+    expect(s.fired[0]!.event).toBe("PreRender");
+    expect(s.fired[0]!.at).toMatchObject({ projectId: s.p.id, principal: LOCAL, names: [MEDIA_RENDER] });
+    expect(s.fired[0]!.payload).toEqual({
+      projectId: s.p.id,
+      timeline: "tl1",
+      branch: "main",
+      rev: 1,
+      range: { from: "0", to: "1/2" },
+      template: "av1-web",
+      purpose: "export",
+      destination: { external: false, path: "workspace/shared/exports/tl1-av1-web.mp4" },
+      dryRun: false,
+    });
+    expect(s.submitted).toHaveLength(1);
+  });
+
+  test("pre_render_payload_destination_form: an external --out names the file only", async () => {
+    const s = await setup();
+    const outside = realpathSync(mkdtempSync(join(work, "elsewhere-")));
+    await run(render(s.deps, caller, { projectId: s.p.id, template: "av1-web", wait: false, out: join(outside, "final.mp4") }));
+    expect(s.fired[0]!.payload.destination).toEqual({ external: true, name: "final.mp4" });
+    expect(JSON.stringify(s.fired[0]!.payload)).not.toContain(outside);
+  });
+
+  test("pre_render_not_run_is_skipped: a HookNotRun is no failure, the render proceeds", async () => {
+    const s = await setup();
+    const config = new HookConfig({ serverData: s.serverData, trustOf: () => undefined, dirOf: () => undefined, plugins: () => [{ plugin: "@x/p", event: "PreRender", handler: "h" }] });
+    let runs = 0;
+    const hooks = makeHookEngine({
+      config,
+      serverData: s.serverData,
+      audit: { append: () => undefined },
+      notices: { notice: () => undefined, deliver: () => undefined },
+      process: { status: () => ({ ...sandboxStatus(), hook: { kind: "disabled" as const, reason: "profileNotReady" as const } }) },
+      plugins: {
+        run: async () => {
+          runs++;
+          return { notRun: "changed", detail: "the hooks file changed" };
+        },
+        digest: () => "d",
+      },
+    });
+    try {
+      await run(render({ ...s.deps, hooks: { engine: hooks } }, caller, { projectId: s.p.id, template: "av1-web", wait: false }));
+      expect(runs).toBe(1);
+      expect(s.submitted).toHaveLength(1);
+    } finally {
+      await hooks.close();
+    }
+  });
+});
+
+describe("scopes", () => {
+  test("render_rpc_out_needs_project_write, and the row answers what exportScopes does", () => {
+    expect(requiredScopes("media.render", { projectId: "p" })).toEqual([...exportScopes(undefined)]);
+    expect(requiredScopes("media.render", { projectId: "p", out: "cuts/a.mp4" })).toEqual([...exportScopes("cuts/a.mp4")]);
+    expect(requiredScopes("media.render", { projectId: "p", out: "/abs/a.mp4" })).toContain("project.write");
+  });
+});
+
+describe("a whole render", () => {
+  test("render_rpc_waits_and_answers_report", async () => {
+    const serverData = realpathSync(mkdtempSync(join(work, "sd-")));
+    const p = await project(serverData);
+    const registry = depsOf(serverData, p, { submit: () => Effect.die(0), wait: () => Effect.die(0) }).deps.registry;
+    const t = await testEngine({
+      serverData,
+      register: (r) => {
+        registerMediaFamily(r);
+        r.registerKind(mediaRenderKind({ serverData, projects: registry }));
+      },
+    });
+    const s = depsOf(serverData, p, t.engine);
+    const got = await Effect.runPromise(Effect.result(render(s.deps, caller, { projectId: p.id, template: "av1-web" })));
+    if (got._tag === "Failure") {
+      if (got.failure.code === "GPU_UNAVAILABLE" && !GPU_REQUIRED) return void console.warn("media.render: no GPU adapter here; set FIN_REQUIRE_GPU=1 to fail instead");
+      throw new Error(`the render failed: ${JSON.stringify(got.failure)}`);
+    }
+    const out = got.success as RenderResult;
+    expect(out.report).toMatchObject({ frames: 15, template: { name: "av1-web" }, file: { external: false, path: "workspace/shared/exports/tl1-av1-web.mp4" } });
+    expect(s.fired.map((f) => f.event)).toEqual(["PreRender"]);
+  }, 300_000);
+});

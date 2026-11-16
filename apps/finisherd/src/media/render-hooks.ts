@@ -3,8 +3,7 @@
 // first, so a rerun of `onSucceeded` (also after a restart) does not fire it again. The hook
 // engine is made after the job kinds are registered (`agent/wiring.ts`), so the kind holds this
 // binder and `startAgentReviews` binds it; before that, or in a server without hooks, nothing
-// fires. `PostRender` stays listed `inert` until Task 14 removes the marker; observing it here is
-// the source that marker waits for.
+// fires. `PreRender` is the RPC's (`media/render.ts`, Task 14).
 import type { JobOwner, JobView } from "@finisher/contracts";
 import type { HookEngine } from "../hooks/engine.ts";
 import { type Invoker, type LiveInvoker, systemInvoker } from "../plugins/host/rights.ts";
