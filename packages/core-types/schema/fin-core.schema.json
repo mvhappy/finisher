@@ -944,6 +944,24 @@
       ],
       "type": "string"
     },
+    "ArtifactKind": {
+      "description": "What an artifact is. A closed enum: `transcript` is made in 8C; the others are reserved by\nname for 8D–8F (they parse, and the host refuses them `ANALYZER_NOT_FOUND` until their batch).",
+      "enum": [
+        "transcript",
+        "scenes",
+        "loudness",
+        "audioClasses",
+        "beats",
+        "tracks",
+        "cropPath"
+      ],
+      "type": "string"
+    },
+    "ArtifactRef": {
+      "description": "An analysis artifact: `ar:<kind>:<hex16>`, the hex being the first 16 lower-case hex digits of BLAKE3 over the recipe's canonical JSON.",
+      "pattern": "^ar:(transcript|scenes|loudness|audioClasses|beats|tracks|cropPath):[0-9a-f]{16}$",
+      "type": "string"
+    },
     "Asset": {
       "properties": {
         "audio": {
@@ -2250,7 +2268,7 @@
       "type": "object"
     },
     "CaptionSource": {
-      "description": "The transcript artifact a caption came from, and its word range (`[first, end)`).",
+      "description": "The transcript artifact a caption came from, and its word range (`[first, end)`).\n\n`artifact` is a plain `String` (pl §3.9: the serialised model does not change) holding an\n[`crate::analysis::ArtifactRef`]'s text, `ar:<kind>:<hex16>` (`ar:transcript:` and 16\nlower-case hex digits of the recipe's BLAKE3). It is not parsed on read: values written\nbefore 8C (free strings) load unchanged; code that resolves it parses it with\n`ArtifactRef::parse`.",
       "properties": {
         "artifact": {
           "type": "string"
@@ -5533,6 +5551,41 @@
       },
       "required": [
         "lines"
+      ],
+      "type": "object"
+    },
+    "FeedRef": {
+      "additionalProperties": false,
+      "description": "The audio (or frame) feed the analyzer read: 6C's `pcm16m` key and stage versions\n(media §7.2: stage version `<recipe>.<RENDER_VERSION>.<AUDIO_VERSION>`) and the decoder\nclass that produced the samples. Shared with `fin-plugin-api`'s host calls.",
+      "properties": {
+        "audioVersion": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "decoderClass": {
+          "type": "string"
+        },
+        "recipe": {
+          "type": "string"
+        },
+        "recipeVersion": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "renderVersion": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "recipe",
+        "recipeVersion",
+        "renderVersion",
+        "audioVersion",
+        "decoderClass"
       ],
       "type": "object"
     },
@@ -11805,6 +11858,46 @@
       ],
       "type": "object"
     },
+    "Mark": {
+      "additionalProperties": false,
+      "description": "One mark: the index of its word, segment or silence in the transcript, its span, and for\nwords and fillers the word's display text.",
+      "properties": {
+        "endMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "index": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "startMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "index",
+        "startMs",
+        "endMs"
+      ],
+      "type": "object"
+    },
+    "MarkSet": {
+      "description": "The mark sets of a transcript. 8D reserves [`RESERVED_MARK_SETS`] for its artifacts.",
+      "enum": [
+        "words",
+        "segments",
+        "silences",
+        "fillers"
+      ],
+      "type": "string"
+    },
     "Marker": {
       "properties": {
         "at": {
@@ -11888,6 +11981,51 @@
       "required": [
         "marker",
         "path"
+      ],
+      "type": "object"
+    },
+    "Marks": {
+      "additionalProperties": false,
+      "description": "The marks of one set in `[fromMs, toMs)`: `total` marks are in the window; every `step`-th\nis kept (with the first and the last), at most the caller's `max`.",
+      "properties": {
+        "fromMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "marks": {
+          "items": {
+            "$ref": "#/$defs/Mark"
+          },
+          "type": "array"
+        },
+        "set": {
+          "$ref": "#/$defs/MarkSet"
+        },
+        "step": {
+          "description": "`k = ⌈total / max⌉` (1 when nothing is dropped, 0 when `max` is 0).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "toMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "total": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "set",
+        "fromMs",
+        "toMs",
+        "total",
+        "step",
+        "marks"
       ],
       "type": "object"
     },
@@ -12302,6 +12440,27 @@
         "bytes",
         "license",
         "purpose"
+      ],
+      "type": "object"
+    },
+    "MsSpan": {
+      "additionalProperties": false,
+      "description": "A span of source time, `[startMs, endMs]`.",
+      "properties": {
+        "endMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "startMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "startMs",
+        "endMs"
       ],
       "type": "object"
     },
@@ -17407,6 +17566,83 @@
       ],
       "type": "object"
     },
+    "Recipe": {
+      "additionalProperties": false,
+      "description": "Everything that can change an artifact's content (pl §8.1).",
+      "properties": {
+        "input": {
+          "$ref": "#/$defs/RecipeInput"
+        },
+        "runtime": {
+          "$ref": "#/$defs/RuntimeClass"
+        },
+        "spec": {
+          "$ref": "#/$defs/RecipeSpec"
+        }
+      },
+      "required": [
+        "spec",
+        "input",
+        "runtime"
+      ],
+      "type": "object"
+    },
+    "RecipeInput": {
+      "additionalProperties": false,
+      "description": "Where the analyzed input came from on this machine.",
+      "properties": {
+        "feed": {
+          "$ref": "#/$defs/FeedRef"
+        },
+        "fingerprint": {
+          "description": "The source's content fingerprint.",
+          "type": "string"
+        },
+        "stream": {
+          "description": "The stream index within the source.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "fingerprint",
+        "stream",
+        "feed"
+      ],
+      "type": "object"
+    },
+    "RecipeSpec": {
+      "additionalProperties": false,
+      "description": "The portable part of a recipe: no fingerprint, no runtime class. fc §3.3's effect ABI 2\n`artifact` mode stores it as an item's input; each machine re-derives the full recipe.",
+      "properties": {
+        "analyzer": {
+          "description": "The analyzer contribution's id.",
+          "type": "string"
+        },
+        "analyzerVersion": {
+          "description": "The manifest's analyzer version (for `@finisher/speech`, `<semver>+s<SPEECH_VERSION>`).",
+          "type": "string"
+        },
+        "models": {
+          "description": "The models' SHA-256s (64 lower-case hex digits each); a set: the canonical form sorts it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "params": {
+          "description": "The resolved params, defaults included: an object of integers, strings, booleans,\narrays and objects (no floats)."
+        }
+      },
+      "required": [
+        "analyzer",
+        "analyzerVersion",
+        "models",
+        "params"
+      ],
+      "type": "object"
+    },
     "RecipeUsage": {
       "description": "One recipe's share of the cache.",
       "properties": {
@@ -18445,6 +18681,32 @@
           "type": "object"
         }
       ]
+    },
+    "RuntimeClass": {
+      "additionalProperties": false,
+      "description": "The inference runtime that ran the models.",
+      "properties": {
+        "ort": {
+          "description": "The ONNX Runtime version loaded.",
+          "type": "string"
+        },
+        "provider": {
+          "$ref": "#/$defs/RuntimeProvider"
+        }
+      },
+      "required": [
+        "ort",
+        "provider"
+      ],
+      "type": "object"
+    },
+    "RuntimeProvider": {
+      "description": "The runtime's provider class: part of the recipe, since GPU results differ (pl §8.1).",
+      "enum": [
+        "cpu",
+        "gpu"
+      ],
+      "type": "string"
     },
     "SampleEntry": {
       "additionalProperties": false,
@@ -21244,6 +21506,145 @@
       ],
       "type": "string"
     },
+    "Transcript": {
+      "additionalProperties": false,
+      "description": "The transcript artifact (kv [`TRANSCRIPT_KV`]).",
+      "properties": {
+        "language": {
+          "description": "BCP 47 (`en`, `pt-BR`).",
+          "type": "string"
+        },
+        "models": {
+          "$ref": "#/$defs/TranscriptModels"
+        },
+        "segments": {
+          "items": {
+            "$ref": "#/$defs/TranscriptSegment"
+          },
+          "type": "array"
+        },
+        "silences": {
+          "items": {
+            "$ref": "#/$defs/MsSpan"
+          },
+          "type": "array"
+        },
+        "words": {
+          "items": {
+            "$ref": "#/$defs/TranscriptWord"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "language",
+        "models",
+        "words",
+        "segments",
+        "silences"
+      ],
+      "type": "object"
+    },
+    "TranscriptModels": {
+      "additionalProperties": false,
+      "description": "The models that made the transcript (ids from the analyzer's manifest).",
+      "properties": {
+        "aligner": {
+          "type": "string"
+        },
+        "asr": {
+          "type": "string"
+        },
+        "corrector": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "asr",
+        "aligner",
+        "corrector"
+      ],
+      "type": "object"
+    },
+    "TranscriptSegment": {
+      "additionalProperties": false,
+      "description": "A segment (a sentence or a phrase): its time span and its word range `[first, end)`.",
+      "properties": {
+        "endMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "startMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "words": {
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": [
+        "startMs",
+        "endMs",
+        "words"
+      ],
+      "type": "object"
+    },
+    "TranscriptWord": {
+      "additionalProperties": false,
+      "description": "One word: display `text`, its `spoken` form when number verbalisation changed it.",
+      "properties": {
+        "conf": {
+          "description": "Confidence in [0, 1].",
+          "format": "double",
+          "type": "number"
+        },
+        "endMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "filler": {
+          "description": "From the closed per-language filler list (`fin-speech`'s assembler).",
+          "type": "boolean"
+        },
+        "speaker": {
+          "description": "Reserved for diarization (cut from v1, pl §1.3): always absent in kv 1.",
+          "type": "string"
+        },
+        "spoken": {
+          "type": "string"
+        },
+        "startMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        },
+        "timing": {
+          "$ref": "#/$defs/WordTiming"
+        }
+      },
+      "required": [
+        "text",
+        "startMs",
+        "endMs",
+        "conf",
+        "timing",
+        "filler"
+      ],
+      "type": "object"
+    },
     "Transfer": {
       "oneOf": [
         {
@@ -22315,6 +22716,26 @@
         "active"
       ],
       "type": "object"
+    },
+    "WordTiming": {
+      "description": "How a word's times were found.",
+      "oneOf": [
+        {
+          "const": "aligned",
+          "description": "From the aligner's word span (with the start correction).",
+          "type": "string"
+        },
+        {
+          "const": "interpolated",
+          "description": "Interpolated between aligned neighbours (the aligner gave no span).",
+          "type": "string"
+        },
+        {
+          "const": "asr",
+          "description": "The recogniser's own timing (no aligner for the language).",
+          "type": "string"
+        }
+      ]
     },
     "WorkerExit": {
       "description": "`worker.exit` (`kv` 2: `plugin` is a [`PluginRef`], Decision 22 of sp8b; `kv` 1 had a\n`Hashed` that nothing ever filled).",
