@@ -13,8 +13,12 @@ export interface PathEnv {
   readonly path: PlatformPath;
   /** `fs.realpathSync.native`: throws with `code` where it cannot resolve. */
   realpath(p: string): string;
-  /** `fs.lstatSync`: throws with `code` where nothing is there. */
-  lstat(p: string): { isSymbolicLink(): boolean };
+  /**
+   * `fs.lstatSync(…, {bigint})`: throws with `code` where nothing is there. `dev`/`ino` are the
+   * entry's own identity (the guard's identity layer, `cli-identity.ts`); absent where the env
+   * models none (a virtual file system), which leaves that layer to the path rules.
+   */
+  lstat(p: string): { isSymbolicLink(): boolean; readonly dev?: bigint | number; readonly ino?: bigint | number };
   /** `fs.readlinkSync`: a link's own text (its target is never opened). */
   readlink(p: string): string;
   /**
@@ -47,7 +51,7 @@ function makeHostEnv(platform: NodeJS.Platform): PathEnv {
     platform,
     path: pathOf(hostOf(platform)),
     realpath: (p) => realpathSync.native(p),
-    lstat: (p) => lstatSync(p),
+    lstat: (p) => lstatSync(p, { bigint: true }),
     readlink: (p) => readlinkSync(p),
     fileId: (p) => {
       try {
@@ -80,6 +84,22 @@ function makeHostEnv(platform: NodeJS.Platform): PathEnv {
     },
   };
 }
+
+/**
+ * How `platform` compares names and paths: Windows by case, darwin by case and Unicode form, and
+ * on darwin a leading `/System/Volumes/Data` folded away (owner, 2026-11-16; Mac run at f5d0799d):
+ * the data volume's firmlinks (`/Users`, `/private`, `/Volumes`, `/opt`, …) name the same folders
+ * there, so both sides of every comparison fold alike. Folding only merges spellings.
+ */
+export const foldFor = (platform: NodeJS.Platform): ((x: string) => string) =>
+  platform === "darwin"
+    ? (x) => {
+        const f = x.normalize("NFC").toLowerCase();
+        return /^\/system\/volumes\/data(\/|$)/.test(f) ? f.slice("/system/volumes/data".length) || "/" : f;
+      }
+    : platform === "win32"
+      ? (x) => x.toLowerCase()
+      : (x) => x;
 
 export const envOf = (e: NodeJS.Platform | PathEnv | undefined): PathEnv => (e === undefined || typeof e === "string" ? hostEnv(e) : e);
 
@@ -115,10 +135,13 @@ export function oneCheck(env: PathEnv): PathEnv {
   return { ...env, lstat: memo((p) => env.lstat(p)), readlink: memo((p) => env.readlink(p)), [ONE_CHECK]: true } as PathEnv;
 }
 
-/** A path that resolves per process (module docs, point 2): under `/proc`, `/dev/fd`, or `/dev/std*`. */
+/** A path that resolves per process or names an inode (module docs, point 2): under `/proc`, `/dev/fd`, `/dev/std*`, and on darwin `/.vol`, `/.resolve`, `/.nofollow`. */
 export function perProcess(p: string, env: PathEnv): boolean {
   if (env.platform === "win32") return false;
   const n = posix.normalize(p);
+  // darwin's kernel names any path or inode by these (owner, 2026-11-16; Mac run at f5d0799d):
+  // `/.vol/<dev>/<ino>` (any file, a path-only folder's included), `/.resolve/<n>/…`, `/.nofollow/…`.
+  if (env.platform === "darwin" && /^\/\.(vol|resolve|nofollow)(\/|$)/i.test(n)) return true;
   return /^\/(proc|dev\/fd)(\/|$)/.test(n) || /^\/dev\/std(in|out|err)(\/|$)/.test(n);
 }
 

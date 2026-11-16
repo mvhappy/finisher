@@ -510,7 +510,8 @@ describe("a CLI session's processes (the fake harness's spawn step)", () => {
   test.skipIf(WIN)("finisherd_never_opens_the_cli_home", async () => {
     // A spy on every call that opens, reads, lists, copies or inspects a path, over the whole
     // session: start, the CLI process's run, a plain child's and the end. Only `realpath` of the
-    // home root itself (once per sandbox) is allowed (spec §8.6.1).
+    // home root itself (once per sandbox) and its identity (a `stat`, metadata only: the guard's
+    // identity layer, owner 2026-11-16) are allowed (spec §8.6.1).
     const home = fakeHome();
     const seen: string[] = [];
     const names = ["open", "openSync", "readFile", "readFileSync", "createReadStream", "stat", "statSync", "access", "accessSync", "existsSync", "opendir", "opendirSync", "readdir", "readdirSync", "realpath", "realpathSync", "copyFile", "copyFileSync", "cp", "cpSync", "readlink", "readlinkSync", "lstat", "lstatSync", "chmod", "chmodSync", "writeFile", "writeFileSync", "rm", "rmSync", "unlink", "unlinkSync"] as const;
@@ -541,7 +542,7 @@ describe("a CLI session's processes (the fake harness's spawn step)", () => {
       syncBuiltinESMExports();
     }
     expect(r.children.map((c) => c.stdout)).toEqual(["cli-only\n", "done\n"]);
-    expect(seen.filter((x) => x !== `realpath ${home}`)).toEqual([]);
+    expect(seen.filter((x) => x !== `realpath ${home}` && x !== `statSync ${home}` && x !== `stat ${home}`)).toEqual([]);
   });
 
   test.skipIf(WIN)("a_leaders_group_goes_with_it", async () => {

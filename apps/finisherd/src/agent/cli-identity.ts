@@ -1,0 +1,103 @@
+// The guard's identity layer (owner, 2026-11-16: the alias class; spec §7.4, §8.6.4 trade-off 10).
+// Every exposure found so far was another name for a protected file — a hard link, a symbolic
+// link, `/proc`, a firmlink, `/.vol/<dev>/<ino>`, a bind mount, a case or Unicode variant, a
+// Windows short name or device path — and matching text keeps losing to new names. So file
+// identity (`dev`+`ino` on Unix; volume serial + file id on Windows, the bigint `stat`) comes
+// first and the path rules are the second layer:
+// - **Files** (`cli-inventory.ts`): every file the inventory walks is protected by identity,
+//   whatever its link count; a request whose target has one is refused, by any spelling.
+// - **Folders** (`protectedFolders`): each guarded root (the CLI homes, the Anthropic store, the
+//   unconfined deny-read roots), each top-level folder of a CLI home (path-only or walked), each
+//   walked folder, and every ancestor of a root up to the file-system root, each mapped to its own
+//   path. `rebase` walks a request's path up to the first ancestor whose identity is one of them
+//   and answers that folder's path with the rest appended: a bind mount or firmlink of a home (or
+//   of an ancestor, for a search) is then judged by the path rules at the home's own path, so the
+//   read exceptions stay allowed by any spelling and everything else is refused.
+// - **Fail closed:** an identity that cannot be read (any `lstat` failure but a missing entry, or
+//   an inode or device number of 0: a file system without stable file ids) refuses the request
+//   (`unscannable`).
+// Residuals (spec §8.6.4 trade-off 10): a folder below a home's top level inside a path-only
+// folder (or below a deny-read root) reached by a bind mount or firmlink of its own (walked files
+// are still protected by identity); a hard link of a file in a path-only folder or deny-read root
+// (not walked, so no identity); an APFS clone (a copy with its own identity, out of scope as any
+// copy); a network file system's identities are the server's file ids (0 fails closed); on ReFS
+// Node reports a 64-bit index of the 128-bit id, so a truncation can only make two files share a
+// key (a spurious refusal), never miss an alias (owed: the PC's check on a ReFS volume); a file
+// swapped after the check (approval time against open time, trade-off 8). fin-node-free.
+import type { PathEnv } from "./cli-kernel.ts";
+
+/** `p`'s own identity (`lstat`: a link's own, not its target's): null where nothing is there, `"error"` where it cannot be read, undefined where the env models none. */
+export function ownId(env: PathEnv, p: string): string | null | "error" | undefined {
+  let st: ReturnType<PathEnv["lstat"]>;
+  try {
+    st = env.lstat(p);
+  } catch (e) {
+    const code = (e as { code?: unknown }).code;
+    return code === "ENOENT" || code === "ENOTDIR" ? null : "error";
+  }
+  if (st.dev === undefined || st.ino === undefined) return undefined;
+  const dev = BigInt(st.dev), ino = BigInt(st.ino);
+  return ino === 0n || dev === 0n ? "error" : `${dev}:${ino}`;
+}
+
+/** Each ancestor of `p`, from `p` itself up to the root. */
+function* upFrom(p: string, env: PathEnv): Generator<string> {
+  for (let cur = p; ; cur = env.path.dirname(cur)) {
+    yield cur;
+    if (env.path.dirname(cur) === cur) return;
+  }
+}
+
+/**
+ * The protected folders' identities, each mapped to its own path: `roots` (the rule lists each as
+ * written and as resolved), `known` (a home's top-level folders and every walked one, as the
+ * inventory found them), then every ancestor of a root. Where an identity cannot be read, `unreadable` names it.
+ */
+export function protectedFolders(roots: readonly string[], known: Iterable<readonly [string, string]>, env: PathEnv): { readonly at: Map<string, string>; readonly unreadable: string[] } {
+  const at = new Map<string, string>();
+  const unreadable: string[] = [];
+  const add = (p: string, own: boolean) => {
+    let key: string | null | "error" | undefined;
+    if (own) {
+      // A root may be a link: its folder is what it names.
+      try {
+        const id = env.fileId(p);
+        key = id === null ? null : id.isFile ? null : id.key.endsWith(":0") ? "error" : id.key;
+      } catch {
+        key = "error";
+      }
+    } else key = ownId(env, p);
+    if (key === "error") unreadable.push(p);
+    else if (key !== null && key !== undefined && !at.has(key)) at.set(key, p);
+  };
+  for (const r of roots) add(r, true);
+  for (const [key, p] of known) if (!at.has(key)) at.set(key, p);
+  // The rule lists each root as written and as resolved (`cliHomeRule`), so both ancestries are here.
+  const seen = new Set<string>();
+  for (const r of roots) {
+    for (const a of upFrom(env.path.dirname(r), env)) {
+      if (seen.has(a)) break;
+      seen.add(a);
+      add(a, false);
+    }
+  }
+  return { at, unreadable };
+}
+
+/**
+ * `p` judged at a protected folder's own path: the deepest ancestor of `p` (itself included) whose
+ * identity is a protected folder's, with the rest of `p` appended; `p` itself where none is;
+ * `"error"` where an identity on the way cannot be read.
+ */
+export function rebase(p: string, folders: ReadonlyMap<string, string>, env: PathEnv): string | "error" {
+  if (folders.size === 0) return p;
+  for (const a of upFrom(p, env)) {
+    const key = ownId(env, a);
+    if (key === "error") return "error";
+    if (key === undefined) return p;
+    if (key === null) continue;
+    const own = folders.get(key);
+    if (own !== undefined) return a === p ? own : env.path.join(own, env.path.relative(a, p));
+  }
+  return p;
+}

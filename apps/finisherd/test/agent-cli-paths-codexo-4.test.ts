@@ -135,6 +135,7 @@ for (const mode of [false, true]) {
   test(`B1 a linked credential folder's whole subtree is the secret's, past the listing depth (${mode})`, async () => {
     const deep = put(join(cfg, "skills", "store", "a", "b", "c.json"));
     link(join(cfg, "skills", "store"), join(home, ".config", "anthropic", "credentials"), true);
-    expect(cliHomeVerdict(await rule(mode), ws, "Read", { file_path: deep })).toBe("aliased");
+    // Refused as the secret's real subtree, or (identity first, owner 2026-11-16) at the credential folder's own path.
+    expect(cliHomeVerdict(await rule(mode), ws, "Read", { file_path: deep })).toMatch(/^(aliased|home)$/);
   });
 }

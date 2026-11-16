@@ -26,7 +26,8 @@
 import type { CliHomeRule, ScanDir } from "./cli-home-rule.ts";
 import type { PathEnv } from "./cli-paths.ts";
 import { byName, credentialComponent } from "./cli-secrets.ts";
-import { oneCheck, perProcess, traversal } from "./cli-kernel.ts";
+import { protectedFolders } from "./cli-identity.ts";
+import { foldFor, oneCheck, perProcess, traversal } from "./cli-kernel.ts";
 
 /** The most entries an inventory walk or a search scan reads before failing closed (review 7D codexo-2 N1). */
 export const SCAN_BUDGET = 50_000;
@@ -42,8 +43,12 @@ export interface FileId {
 }
 
 export interface Inventory {
-  /** The protected identities (`dev:ino`). */
+  /** The protected identities (`dev:ino`): every file it walked, whatever its link count (owner, 2026-11-16). */
   readonly ids: ReadonlySet<string>;
+  /** Those with more than one link: only they can have another entry a search would meet. */
+  readonly linked: ReadonlySet<string>;
+  /** The protected folders by identity, each to its own path (`cli-identity.ts` `protectedFolders`). */
+  readonly folders: ReadonlyMap<string, string>;
   /**
    * Where a secret reached through a link really is (reviews 7D codexo-3 B1, codexo-4 B1): the file
    * (any link count), or a whole-folder secret's real subtree. Refused by path, before any
@@ -94,7 +99,7 @@ function resolved(env: PathEnv, p: string): string | undefined {
 }
 
 /** How the platform's file system compares names (review 7D codexo-6 S1): case and NFC on macOS, case on Windows. */
-export const foldOf = (platform: NodeJS.Platform) => (platform === "darwin" ? (x: string) => x.normalize("NFC").toLowerCase() : platform === "win32" ? (x: string) => x.toLowerCase() : (x: string) => x);
+export const foldOf = foldFor;
 
 /**
  * The inventory, **recomputed on every check** (reviews 7D codexo-4 B1/S1 and the PC run at
@@ -109,6 +114,9 @@ export const foldOf = (platform: NodeJS.Platform) => (platform === "darwin" ? (x
  */
 function build(rule: CliHomeRule, env: PathEnv): Inventory {
   const ids = new Set<string>();
+  const linked = new Set<string>();
+  // The folders the walk met (a home's top-level folders, every walked one), by identity.
+  const folderIds = new Map<string, string>();
   const targets = new Set<string>();
   const incomplete: string[] = [];
   const walkedAt: { dir: string; real: string; whole: boolean }[] = [];
@@ -144,7 +152,10 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
       return;
     }
     if (id === null || !id.isFile) return;
-    if (id.nlink > 1) ids.add(id.key);
+    // Every walked file, whatever its link count (owner, 2026-11-16): a firmlink, a bind mount or
+    // `/.vol` names a file with one link as well as a hard link does.
+    ids.add(id.key);
+    if (id.nlink > 1) linked.add(id.key);
     // Reached through a link anywhere on its path (the file or a folder above it): its real place.
     const real = known ?? resolved(env, p);
     if (real === undefined) incomplete.push(`${p}: it cannot be resolved`);
@@ -178,6 +189,7 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
       }
       const whole = d.top !== true;
       walkedAt.push({ dir, real, whole });
+      if (!folderIds.has(self.key)) folderIds.set(self.key, dir);
       // A whole folder of secrets reached through a link: its real subtree is the secret's (before
       // any de-duplication, review 7D codexo-5 B2).
       if (whole && real !== dir) targets.add(real);
@@ -217,6 +229,12 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
           if (isDir) {
             if (whole) walk(child, false, e.isSymbolicLink ? undefined : env.path.join(real, e.name), linkId);
             else if (top && pathOnly !== undefined && !pathOnly.has(f(e.name))) subRoots.push({ dir: child });
+            else if (top && pathOnly !== undefined) {
+              // A path-only folder is not walked, but its identity is a protected folder's.
+              const id = linkId ?? idOf(env, child);
+              if (id === "error") incomplete.push(`${child}: its identity cannot be read`);
+              else if (id !== null && !folderIds.has(id.key)) folderIds.set(id.key, child);
+            }
           } else count(child, e.isSymbolicLink ? undefined : env.path.join(real, e.name), linkId);
         }
       } catch (e) {
@@ -340,7 +358,9 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
   // submodules' gitdirs (`modules/**`, any depth: `yVs` clones with --recurse-submodules) and
   // worktrees included, by a bounded walk that never enters an object store and fails closed.
   for (const d of dirs) if (d.top === true && d.pathOnly !== undefined) for (const g of gitDirs(d.dir)) gitWalk(g);
-  return { ids, targets, incomplete, walked: walkedAt, sources };
+  const folders = protectedFolders([...rule.roots, ...(rule.protected?.roots ?? [])], folderIds, env);
+  for (const u of folders.unreadable) incomplete.push(`${u}: its identity cannot be read`);
+  return { ids, linked, folders: folders.at, targets, incomplete, walked: walkedAt, sources };
 }
 
 /** The rule's inventory on `env`, built afresh (`build`): no decision uses another's. */
@@ -348,20 +368,22 @@ export function inventory(rule: CliHomeRule, env: PathEnv): Inventory {
   return build(rule, oneCheck(env));
 }
 
-/** Whether the inventory protects any identity (else no target needs a `stat`, no search a scan). */
-export const guards = (inv: Inventory): boolean => inv.ids.size !== 0;
+/** Whether a protected file has another hard link somewhere (else no search needs an identity scan: a file with one link has no other entry to find). */
+export const guards = (inv: Inventory): boolean => inv.linked.size !== 0;
 
 /** Why a file with this identity is refused: it shares a protected inode (or cannot be identified). */
 function judgeId(inv: Inventory, id: FileId | null | "error"): AliasVerdict {
   if (id === null) return false;
   if (id === "error") return "incomplete";
-  if (!id.isFile || id.nlink < 2) return false;
+  if (!id.isFile) return false;
+  // No stable file id (an inode or device number of 0): it cannot be told apart, so it is refused.
+  if (id.key.endsWith(":0") || id.dev === "0") return "unscannable";
   return inv.ids.has(id.key) ? "aliased" : false;
 }
 
-/** A target that is a hardlink alias of a protected file (or may be one). */
+/** A target that is a protected file by identity, whatever its spelling or link count (or may be one). */
 export function aliasOf(inv: Inventory, env: PathEnv, p: string): AliasVerdict {
-  return guards(inv) ? judgeId(inv, idOf(env, p)) : false;
+  return inv.ids.size !== 0 ? judgeId(inv, idOf(env, p)) : false;
 }
 
 /**

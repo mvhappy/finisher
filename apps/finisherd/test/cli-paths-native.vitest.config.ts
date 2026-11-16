@@ -10,7 +10,7 @@ export default defineConfig({
   test: {
     // The guard's tests that need no fin-node: the native probes, the property test (on the host
     // OS), the stubbed Windows/macOS branches (review 7D-4) and the inventory (real files, this host).
-    include: ["apps/finisherd/test/agent-cli-paths-native.test.ts", "apps/finisherd/test/agent-cli-paths.test.ts", "apps/finisherd/test/agent-cli-paths-platforms.test.ts", "apps/finisherd/test/agent-cli-inventory.test.ts"],
+    include: ["apps/finisherd/test/agent-cli-identity.test.ts", "apps/finisherd/test/agent-cli-identity-property.test.ts", "apps/finisherd/test/agent-cli-paths-native.test.ts", "apps/finisherd/test/agent-cli-paths.test.ts", "apps/finisherd/test/agent-cli-paths-platforms.test.ts", "apps/finisherd/test/agent-cli-inventory.test.ts"],
     testTimeout: 60_000,
   },
 });

@@ -95,8 +95,9 @@
 // descendants when the command ends.
 // Only `realpath`/`lstat` are called (never an open or a read): `test/support/cli-home-spy.ts`.
 import { type PlatformPath, posix, win32 } from "node:path";
-import { envOf, hostEnv, kernelPath, kernelWalk, oneCheck, type PathEnv, perProcess, throughPerProcess, traversal } from "./cli-kernel.ts";
+import { envOf, foldFor, hostEnv, kernelPath, kernelWalk, oneCheck, type PathEnv, perProcess, throughPerProcess, traversal } from "./cli-kernel.ts";
 import { aliasOf, type FileId, foldOf, guards, type Inventory, inventory, scanForAlias, scanForNames } from "./cli-inventory.ts";
+import { rebase } from "./cli-identity.ts";
 import { byName, credentialComponent } from "./cli-secrets.ts";
 import { overlapOf } from "./cli-overlap.ts";
 import { pathForPlatform as pathOf } from "./platform-path.ts";
@@ -185,7 +186,7 @@ export function spell(raw: unknown, cwd: string, home: string | undefined, platf
   return walked === null ? null : { cli, real, walked };
 }
 
-const fold = (platform: NodeJS.Platform) => (platform === "darwin" ? (x: string) => x.normalize("NFC").toLowerCase() : platform === "win32" ? (x: string) => x.toLowerCase() : (x: string) => x);
+const fold = foldFor;
 
 /** `p` is `dir` or inside it, both absolute (folded as `fold`), by whole segments (`..x` is a child). */
 export function within(p: string, dir: string, platform: NodeJS.Platform | PathEnv = process.platform): boolean {
@@ -380,6 +381,22 @@ function verdictOf(rule: CliHomeRule, workspace: string, tool: string, input: un
     }
     return false;
   };
+  // Identity first (owner, 2026-11-16; `cli-identity.ts`): a request whose path meets a protected
+  // folder by identity — a bind mount, a firmlink, any other spelling — is judged at that folder's
+  // own path too, so the read exceptions stay allowed and everything else is refused by any name;
+  // an identity on the way that cannot be read refuses it.
+  // As written first: what the path rules refuse needs no identity (nothing under a home is listed
+  // for it, review 7D opus-r3 S4); what they allow is judged again at its protected folder's path.
+  const judgeAll = (s: Spelled | null, use: Use): CliHomeVerdict => {
+    const first = judge(s, use);
+    if (first !== false || s === null) return first;
+    const folders = ids().folders;
+    const views = [s.cli, s.real, ...(s.walked === undefined ? [] : [s.walked])].map((v) => rebase(v, folders, env));
+    if (views.some((v) => v === "error")) return "unscannable";
+    const [cli, real, walked] = views as string[];
+    if (cli === s.cli && real === s.real && walked === s.walked) return false;
+    return judge({ ...s, cli: cli!, real: real!, ...(walked === undefined ? {} : { walked }) }, use);
+  };
   let searchBase: string | undefined = SEARCHES_CWD.has(tool) ? cwd : undefined;
   for (const [key, use] of Object.entries(fields)) {
     const v = field(input, key);
@@ -389,19 +406,19 @@ function verdictOf(rule: CliHomeRule, workspace: string, tool: string, input: un
       continue;
     }
     const s = spell(v, cwd, rule.home, env);
-    const verdict = judge(s, use);
+    const verdict = judgeAll(s, use);
     if (verdict !== false) return verdict;
     if (use === "search") searchBase = s!.cli;
   }
   if (searchBase !== undefined) {
-    const verdict = judge(spell(searchBase, cwd, rule.home, env), "search");
+    const verdict = judgeAll(spell(searchBase, cwd, rule.home, env), "search");
     if (verdict !== false) return verdict;
   }
   if (tool === "Glob") {
     const pattern = field(input, "pattern");
     if (pattern !== undefined) {
       if (typeof pattern !== "string") return "unresolvable";
-      const verdict = judge(globRoot(pattern, searchBase ?? cwd, cwd, rule.home, env), "search");
+      const verdict = judgeAll(globRoot(pattern, searchBase ?? cwd, cwd, rule.home, env), "search");
       if (verdict !== false) return verdict;
     }
   }

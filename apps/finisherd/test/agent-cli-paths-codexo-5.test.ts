@@ -144,7 +144,9 @@ for (const mode of [false, true]) {
     expect(elapsed).toBeLessThan(10_000);
     console.log(JSON.stringify({ mode, links: 2000, readMs: elapsed }));
     // No alias identities: recursive workspace symlinks aren't followed by scanForAlias.
-    expect(cliHomeVerdict(r, ws, "Grep", { path: tree, pattern: "DUMMY" })).toBe(mode ? "home" : false);
+    // The tree is the credential folder by identity (the home links it), so a search of it is one of
+    // that folder in both modes (identity first, owner 2026-11-16); confined it used to be allowed.
+    expect(cliHomeVerdict(r, ws, "Grep", { path: tree, pattern: "DUMMY" })).toBe("home");
   });
 }
 

@@ -49,7 +49,9 @@ for(const mode of [false,true]) {
   symlinkSync(external,join(cfg,"unknown-folder")); const r=await rule(mode);
   expect(cliHomeVerdict(r,ws,"Read",{file_path:ordinary})).toBe(false);
   const planted=join(external,"plant");
-  expect(cliHomeVerdict(r,ws,"Write",{file_path:planted})).toBe(mode ? "aliased" : false);
+  // `store` is the walked folder by identity: a write into it is one into that folder, refused in both
+  // modes (identity first, owner 2026-11-16); confined it used to be allowed.
+  expect(cliHomeVerdict(r,ws,"Write",{file_path:planted})).toBe(mode ? "aliased" : "home");
   symlinkSync("/proc/self/fd/222",planted);
   expect(cliHomeVerdict(r,ws,"Read",{file_path:ordinary})).toBe("incomplete");
   const other=join(root,"another-workspace"); mkdirSync(other);
