@@ -11,13 +11,17 @@ import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
-import type { MatteEncodeParams } from "@finisher/core-types";
-import { Engine, endCredential, Journal, probe, validateJobParams } from "@finisher/fin-node";
-import { Effect } from "effect";
+import type { BranchView, MatteEncodeParams } from "@finisher/core-types";
+import { blake3Hex, Engine, endCredential, Journal, probe, validateJobParams } from "@finisher/fin-node";
+import { Effect, Exit, Scope } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { exitCodeOf } from "../src/console/exit-codes.ts";
 import type { CallMeta } from "../src/diagnostics.ts";
+import { Credentials } from "../src/auth/credentials.ts";
+import { Audit } from "../src/control/audit.ts";
+import { openControlStore } from "../src/control/db.ts";
 import { toFinError } from "../src/errors.ts";
+import { CONSOLE } from "../src/principal.ts";
 import { makeKindRegistry } from "../src/jobs/kinds.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
 import {
@@ -32,11 +36,14 @@ import {
 } from "../src/jobs/kinds/media.matteEncode.ts";
 import { matteEncode, matteSize } from "../src/media/matte.ts";
 import { type MatteStagings, matteStagings } from "../src/media/matte-staging.ts";
-import { closeTestEngines, testEngine } from "./support/jobs.ts";
+import { makeProjectRegistry, type ProjectRegistryShape } from "../src/projects.ts";
+import { closeTestEngines, type TestEngine, testEngine } from "./support/jobs.ts";
 import { makeAv1Fixture } from "./support/media.ts";
 
 let work: string;
 let media: string;
+/** Another matte's bytes (a different encode of the same shape). */
+let media2: string;
 const engines: Engine[] = [];
 const journals: Journal[] = [];
 const stagings: MatteStagings[] = [];
@@ -48,7 +55,13 @@ beforeAll(() => {
   work = realpathSync(mkdtempSync(join(tmpdir(), "fin-matte-")));
   media = join(work, "clip.mp4");
   makeAv1Fixture(media, FRAMES);
+  media2 = join(work, "clip2.mp4");
+  makeAv1Fixture(media2, 30);
 }, 600_000);
+
+/** A matte's file in `assets/`: named by the BLAKE3 of its bytes (review B1). */
+const contentPath = (file: string): string => `assets/matte-${blake3Hex(readFileSync(file))}.mp4`;
+const MATTE_FILE = /^matte-[0-9a-f]{64}\.mp4$/;
 
 afterEach(async () => {
   for (const s of stagings.splice(0)) s.close();
@@ -65,6 +78,8 @@ const caller = (session = U(1), guard: Partial<CallMeta["guard"] & object> = {})
   guard: { denyBranches: [], credential: `agent:${session}`, ...guard },
 });
 const host = (meta: CallMeta = caller()): MatteHost => ({ meta });
+/** An auth store where every credential is live (the tests that end one use the real store). */
+const LIVE = { isLive: () => true };
 /** `f` until it is true (an `onDone` removal is asynchronous). */
 async function until(f: () => boolean, what: string): Promise<void> {
   for (let i = 0; i < 200 && !f(); i++) await new Promise((r) => setTimeout(r, 25));
@@ -101,7 +116,7 @@ describe("the kinds", () => {
     expect(validateJobParams(MEDIA_TEST_MATTE_PRODUCER, 1, { frames: 2, width: 64, height: 64 })).toMatchObject({ ok: true });
     const r = makeKindRegistry();
     const no = () => Effect.die(0);
-    registerMediaKinds(r, { serverData: "/sd", projects: { prepareMediaJob: no, dirOf: () => undefined, onBranch: no, snapshot: no, commit: no, txGet: no } });
+    registerMediaKinds(r, { serverData: "/sd", projects: { prepareMediaJob: no, dirOf: () => undefined, onBranch: no, snapshot: no, commit: no, txGet: no, branches: no, ensure: no } });
     expect(r.kind(MEDIA_MATTE_ENCODE)?.warm).toBe(false);
     expect(r.kind(MEDIA_TEST_MATTE_PRODUCER)?.warm).toBe(false);
   });
@@ -125,6 +140,7 @@ async function project(serverData: string, journal = false) {
     snapshot: (_: string, branch: string) => on<{ rev: number; project: unknown }>(() => engine.snapshot(branch)),
     commit: (_: string, tx: unknown, _g?: unknown, meta?: CallMeta) => on<never>(() => engine.commit(JSON.stringify(tx), undefined, meta === undefined ? undefined : JSON.stringify(meta))),
     txGet: (_: string, txId: string) => on<never>(() => engine.txGet(txId)),
+    branches: (_: string, all: boolean) => on<BranchView[]>(() => engine.branches(all)).pipe(Effect.map((branches) => ({ branches }))),
   };
   return { engine, dir, registry, projectId: engine.projectId };
 }
@@ -132,7 +148,7 @@ async function project(serverData: string, journal = false) {
 async function setup(opts: { serverData?: string; journal?: boolean } = {}) {
   const serverData = opts.serverData ?? mkdtempSync(join(work, "sd-"));
   const p = await project(serverData, opts.journal);
-  const t = await testEngine({ serverData, register: (r) => registerMediaKinds(r, { serverData, projects: { ...p.registry, prepareMediaJob: () => Effect.die(0) } }) });
+  const t = await testEngine({ serverData, register: (r) => registerMediaKinds(r, { serverData, credentials: LIVE, projects: { ...p.registry, prepareMediaJob: () => Effect.die(0) } }) });
   const st = matteStagings(t.engine, serverData);
   stagings.push(st);
   const deps = { registry: p.registry, engine: t.engine, stagings: st };
@@ -152,17 +168,18 @@ describe("the job", () => {
   test("matte_encode_commits_asset", async () => {
     const { p, serverData, encode } = await setup({ journal: true });
     const r = (await encode("txm1")) as Record<string, unknown>;
-    expect(r).toMatchObject({ path: "assets/matte-txm1.mp4", txId: "txm1", frames: FRAMES, width: 160, height: 90, codec: "av1", backend: "svt-av1" });
-    const file = join(p.dir, "assets", "matte-txm1.mp4");
+    expect(r).toMatchObject({ txId: "txm1", frames: FRAMES, width: 160, height: 90, codec: "av1", backend: "svt-av1" });
+    const file = join(p.dir, r.path as string);
+    expect(r.path).toBe(contentPath(file));
     expect(statSync(file).size).toBeGreaterThan(0);
     const snap = JSON.parse(await p.engine.snapshot("main")) as Snapshot;
     expect(snap.rev).toBe(r.rev);
     const a = snap.project.assets[r.asset as string]!;
-    expect(a).toMatchObject({ kind: "matte", path: "assets/matte-txm1.mp4", video: { width: 160, height: 90 } });
+    expect(a).toMatchObject({ kind: "matte", path: r.path, video: { width: 160, height: 90 } });
     expect(a.duration).toBeDefined();
     // The staging is gone once copied; only the asset's own file is in assets/.
     expect(readdirSync(join(serverData, "media", "mattes"))).toEqual([]);
-    expect(readdirSync(join(p.dir, "assets"))).toEqual(["matte-txm1.mp4"]);
+    expect(readdirSync(join(p.dir, "assets"))).toEqual([(r.path as string).slice("assets/".length)]);
     // The commit is the caller's: its actor, not `unknown` (review S2).
     await journals[0]!.status();
     const page = JSON.parse(await journals[0]!.export("{}", undefined, 1000)) as { lines: Array<{ kind: string; ctx?: { txId?: string; actor?: unknown } }> };
@@ -177,7 +194,7 @@ describe("the job", () => {
     symlinkSync(real, linked);
     const { p, encode } = await setup({ serverData: join(linked, "sd") });
     const r = (await encode("txl1")) as Record<string, unknown>;
-    expect(r).toMatchObject({ path: "assets/matte-txl1.mp4", frames: FRAMES });
+    expect(r).toMatchObject({ txId: "txl1", frames: FRAMES });
     expect(await mattes(p)).toHaveLength(1);
     expect(readdirSync(join(real, "sd", "media", "mattes"))).toEqual([]);
   }, 300_000);
@@ -189,7 +206,7 @@ describe("the job", () => {
     const e = (await encode("txr1", true, meta).catch((x: unknown) => x)) as FinError;
     expect(e.code).toBe("CREDENTIAL_REVOKED");
     expect(await mattes(p)).toHaveLength(0);
-    expect(existsSync(join(p.dir, "assets", "matte-txr1.mp4")), "the placed file goes with the refusal").toBe(false);
+    expect(readdirSync(join(p.dir, "assets")).filter((n) => MATTE_FILE.test(n)), "the placed file goes with the refusal").toEqual([]);
     await until(() => readdirSync(join(serverData, "media", "mattes")).length === 0, "the staging is gone");
   }, 300_000);
 
@@ -246,25 +263,22 @@ describe("the job", () => {
   }, 300_000);
 });
 
+type Project = Awaited<ReturnType<typeof project>>;
+
 /** The kind's `onSucceeded` over a real project, its `out/matte.mp4` the clip (no worker). */
-async function hook(opts: { txId: string; host?: unknown; pre?: Buffer | "clip" }) {
+async function hook(opts: { txId: string; host?: unknown; out?: string; p?: Project; rerun?: boolean; projects?: Partial<Project["registry"]>; credentials?: Pick<Credentials, "isLive">; job?: string }) {
   const serverData = mkdtempSync(join(work, "sd-"));
-  const p = await project(serverData);
-  const kind = mediaMatteEncodeKind({ serverData, projects: p.registry });
-  const file = join(p.dir, "assets", `matte-${opts.txId}.mp4`);
-  if (opts.pre !== undefined) {
-    mkdirSync(join(p.dir, "assets"), { recursive: true });
-    if (opts.pre === "clip") copyFileSync(media, file);
-    else writeFileSync(file, opts.pre);
-  }
+  const p = opts.p ?? (await project(serverData));
+  const out = opts.out ?? media;
+  const kind = mediaMatteEncodeKind({ serverData, projects: { ...p.registry, ...opts.projects }, credentials: opts.credentials ?? LIVE } as MatteKindDeps);
   const ctx = {
-    job: { id: "jm1", params: params({ projectId: p.projectId, width: 160, height: 90, txId: opts.txId, branch: "main" }) },
+    job: { id: opts.job ?? "jm1", params: params({ projectId: p.projectId, width: 160, height: 90, txId: opts.txId, branch: "main" }) },
     attempt: 1,
     host: opts.host === undefined ? host() : opts.host,
-    open: () => open(media, "r"),
+    open: () => open(out, "r"),
     result: { frames: FRAMES, width: 160, height: 90, codec: "av1", backend: "svt-av1" },
     items: new Map(),
-    rerun: false,
+    rerun: opts.rerun ?? false,
     extra: undefined,
   };
   const run = (): Promise<{ value?: Record<string, unknown>; error?: FinError }> =>
@@ -274,11 +288,18 @@ async function hook(opts: { txId: string; host?: unknown; pre?: Buffer | "clip" 
         Effect.catch((e: FinError) => Effect.succeed({ error: e })),
       ),
     );
-  return { p, file, run };
+  const path = contentPath(out);
+  return { p, run, path, file: join(p.dir, path), txFile: join(p.dir, "assets", `matte-${opts.txId}.mp4`) };
 }
 
+const place = (file: string, bytes: Buffer | string) => {
+  mkdirSync(join(file, ".."), { recursive: true });
+  writeFileSync(file, bytes);
+};
+const matteFiles = (p: Project) => (existsSync(join(p.dir, "assets")) ? readdirSync(join(p.dir, "assets")).filter((n) => MATTE_FILE.test(n)) : []);
+
 describe("onSucceeded", () => {
-  test("a protected branch refuses the commit as the caller's: BRANCH_PROTECTED, the placed file gone (review S2)", async () => {
+  test("a protected branch refuses the commit as the caller's: BRANCH_PROTECTED, the file it placed gone (review S2)", async () => {
     const { p, file, run } = await hook({ txId: "txp1", host: host(caller(U(3), { denyBranches: ["main"] })) });
     expect((await run()).error?.code).toBe("BRANCH_PROTECTED");
     expect(await mattes(p)).toHaveLength(0);
@@ -291,36 +312,100 @@ describe("onSucceeded", () => {
     expect(await mattes(p)).toHaveLength(0);
   }, 120_000);
 
-  test("its own earlier copy (same bytes) is reused; a rerun is answered from the log (review O8)", async () => {
-    const { p, file, run } = await hook({ txId: "txs1", pre: "clip" });
+  test("the file is named by its content: the same bytes already there are reused; a rerun is answered from the log (review B1, O8)", async () => {
+    const { p, file, path, run } = await hook({ txId: "txs1" });
+    place(file, readFileSync(media));
     const first = (await run()).value!;
-    expect(first).toMatchObject({ path: "assets/matte-txs1.mp4", txId: "txs1" });
+    expect(first).toMatchObject({ path, txId: "txs1" });
     expect(readFileSync(file).equals(readFileSync(media))).toBe(true);
     const again = (await run()).value!;
-    expect(again).toMatchObject({ asset: first.asset, rev: first.rev, path: first.path, txId: "txs1" });
+    expect(again).toMatchObject({ asset: first.asset, rev: first.rev, path, txId: "txs1" });
     expect(await mattes(p)).toHaveLength(1);
   }, 120_000);
 
-  test("an orphan of the txId (other bytes, no record) is replaced, not a permanent CONFLICT (review S4)", async () => {
-    const { p, file, run } = await hook({ txId: "txo1", pre: Buffer.from("an earlier run's encode") });
-    expect((await run()).value).toMatchObject({ path: "assets/matte-txo1.mp4", txId: "txo1" });
-    expect(readFileSync(file).equals(readFileSync(media))).toBe(true);
-    expect(readdirSync(join(p.dir, "assets"))).toEqual(["matte-txo1.mp4"]);
-    expect(await mattes(p)).toHaveLength(1);
+  test("other bytes under the txId's old name are never touched: no orphan is replaced (review B1)", async () => {
+    const { p, path, txFile, run } = await hook({ txId: "txo1" });
+    place(txFile, "an earlier run's encode");
+    expect((await run()).value).toMatchObject({ path, txId: "txo1" });
+    expect(readFileSync(txFile, "utf8")).toBe("an earlier run's encode");
+    expect(matteFiles(p)).toEqual([path.slice("assets/".length)]);
   }, 120_000);
 
-  test("a file an asset names is never replaced: CONFLICT", async () => {
-    const { p, file, run } = await hook({ txId: "txn1", pre: Buffer.from("someone's file") });
-    const pr = JSON.parse(await probe(media)) as { fingerprint: string; duration: string; video: unknown };
-    const op = { op: "asset.add", id: "$n", path: "assets/matte-txn1.mp4", kind: "media", fingerprint: pr.fingerprint, duration: pr.duration, video: pr.video };
-    await p.engine.commit(JSON.stringify({ txId: "tn", author: "test", branch: "main", baseRev: 1, schemaVersion: 7, ops: [op] }));
-    expect((await run()).error?.code).toBe("CONFLICT");
-    expect(readFileSync(file, "utf8")).toBe("someone's file");
+  test("a refusal never deletes a file this attempt did not create (review B1)", async () => {
+    const { p, file, txFile, run } = await hook({ txId: "txk1", host: host(caller(U(4), { denyBranches: ["main"] })) });
+    place(file, readFileSync(media));
+    place(txFile, readFileSync(media));
+    expect((await run()).error?.code).toBe("BRANCH_PROTECTED");
+    expect([existsSync(file), existsSync(txFile)]).toEqual([true, true]);
+    expect(await mattes(p)).toHaveLength(0);
+  }, 120_000);
+
+  test("two attempts of one txId (two owners) with other bytes: one asset, whose file is its own bytes (review B1)", async () => {
+    const serverData = mkdtempSync(join(work, "sd-"));
+    const p = await project(serverData);
+    // The worst order without a lock: B starts once A has placed and probed its file and reached
+    // its commit; A's commit waits (at most 3 s) until B has placed its own file and reached its
+    // commit; B's commit waits until A's is done.
+    let aAtCommit: (() => void) | undefined;
+    const atCommit = new Promise<void>((r) => (aAtCommit = r));
+    let bArrived: (() => void) | undefined;
+    const arrived = new Promise<void>((r) => (bArrived = r));
+    let aDone: (() => void) | undefined;
+    const done = new Promise<void>((r) => (aDone = r));
+    const timeout = () => new Promise<void>((r) => setTimeout(r, 3000));
+    const commitA: Project["registry"]["commit"] = (id, tx, g, meta) =>
+      Effect.sync(() => aAtCommit?.()).pipe(Effect.flatMap(() => Effect.promise(() => Promise.race([arrived, timeout()])))).pipe(Effect.flatMap(() => p.registry.commit(id, tx, g, meta)), Effect.ensuring(Effect.sync(() => aDone?.())));
+    const commitB: Project["registry"]["commit"] = (id, tx, g, meta) =>
+      Effect.sync(() => bArrived?.()).pipe(Effect.flatMap(() => Effect.promise(() => done)), Effect.flatMap(() => p.registry.commit(id, tx, g, meta)));
+    const a = await hook({ txId: "txd1", p, projects: { commit: commitA }, job: "ja" });
+    const b = await hook({ txId: "txd1", p, projects: { commit: commitB }, out: media2, job: "jb" });
+    const pa = a.run();
+    await Promise.race([atCommit, timeout()]);
+    const [ra, rb] = await Promise.all([pa, b.run()]);
+    expect(ra.value?.asset, JSON.stringify([ra, rb])).toBeDefined();
+    expect(rb.value?.asset).toBe(ra.value?.asset);
+    const all = await mattes(p);
+    expect(all).toHaveLength(1);
+    const asset = all[0]! as { path: string; fingerprint?: string };
+    const onDisk = JSON.parse(await probe(join(p.dir, asset.path))) as { fingerprint: string };
+    expect(onDisk.fingerprint, "the asset's fingerprint is its file's").toBe(asset.fingerprint);
+    expect(asset.path).toBe(contentPath(join(p.dir, asset.path)));
+    expect(matteFiles(p)).toEqual([asset.path.slice("assets/".length)]);
+  }, 120_000);
+
+  test("an attempt whose commit answers another attempt's record removes only its own new file (review B1)", async () => {
+    const other = { tx: { txId: "txe1", ops: [{ op: "asset.add", kind: "matte", path: "assets/matte-" + "0".repeat(64) + ".mp4" }] }, rev: 9, diff: { changes: [{ kind: "asset", change: "added", id: "aOther" }] } };
+    const { p, file, run } = await hook({ txId: "txe1", projects: { commit: () => Effect.succeed(other as never) } });
+    expect((await run()).value).toMatchObject({ asset: "aOther", rev: 9, path: other.tx.ops[0]!.path, txId: "txe1" });
+    expect(existsSync(file), "this attempt's unreferenced file is gone").toBe(false);
+    expect(matteFiles(p)).toEqual([]);
   }, 120_000);
 
   test("a txId another command committed is IDEM_KEY_REUSED", async () => {
     const { run } = await hook({ txId: "t0" });
     expect((await run()).error?.code).toBe("IDEM_KEY_REUSED");
+  }, 120_000);
+
+  test("a credential ended in the durable store refuses a recovered run, though this process never saw it end (review B3)", async () => {
+    const sd = mkdtempSync(join(work, "auth-"));
+    const store = openControlStore(sd, { serverId: "sid-1", checkpoint: false });
+    try {
+      const audit = new Audit(store);
+      const before = new Credentials(store, Buffer.alloc(32, 7), audit);
+      const { credential } = before.mint(CONSOLE, { kind: "agent", label: "a" });
+      before.markEnded({ kind: "agent", id: credential.id }, "owner");
+      before.persist();
+      before.dispose();
+      // A fresh process: the durable store knows; fin-store's in-process set does not.
+      const fresh = new Credentials(store, Buffer.alloc(32, 7), audit);
+      const { p, file, run } = await hook({ txId: "txv1", host: host(caller(credential.id)), rerun: true, credentials: fresh });
+      expect((await run()).error?.code).toBe("CREDENTIAL_REVOKED");
+      expect(await mattes(p)).toHaveLength(0);
+      expect(existsSync(file)).toBe(false);
+      fresh.dispose();
+    } finally {
+      await store.close();
+    }
   }, 120_000);
 });
 
@@ -340,6 +425,18 @@ describe("the stagings (review S4)", () => {
     mkdirSync(matteStaging(sd, id), { recursive: true });
     writeFileSync(join(matteStaging(sd, id), "alpha-000000.bin"), "x");
   };
+
+  test("at start with no staging folder yet, an unfinished producer is still released: its later staging goes once it ends (review S5)", async () => {
+    const sd = mkdtempSync(join(work, "sd-"));
+    const producer: View = { id: "jq", kind: MEDIA_TEST_MATTE_PRODUCER, state: "running" };
+    const f = fakeEngine([producer]);
+    const st = matteStagings(f.engine as never, sd);
+    stagings.push(st);
+    await st.sweep();
+    staging(sd, "jq");
+    f.done(producer);
+    await until(() => !existsSync(matteStaging(sd, "jq")), "the producer's staging is removed once it ends");
+  });
 
   test("at start, a staging no unfinished job names goes; an unfinished producer's goes once it ends", async () => {
     const sd = mkdtempSync(join(work, "sd-"));
@@ -387,4 +484,75 @@ describe("the stagings (review S4)", () => {
       if (c.producerState === undefined) expect(hosts, c.name).toEqual([{ meta }]);
     }
   });
+});
+
+describe("a restart replays the matte hooks on a fresh server (review re-check 2)", () => {
+  type Registry = ProjectRegistryShape;
+  /** A real project registry over `sd` (fresh in-process state), closed with its scope. */
+  async function registryOf(sd: string): Promise<{ r: Registry; close: () => Promise<void> }> {
+    const scope = Effect.runSync(Scope.make());
+    const r = await Effect.runPromise(Scope.provide(scope)(makeProjectRegistry(sd)));
+    return { r, close: () => Effect.runPromise(Scope.close(scope, Exit.void)) };
+  }
+  const run = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(e);
+  const kinds = (sd: string, projects: Registry, live = true) => (r: Parameters<typeof registerMediaKinds>[0]) =>
+    registerMediaKinds(r, { serverData: sd, credentials: { isLive: () => live }, projects });
+
+  /**
+   * A matte job whose first server dies in its `onSucceeded`, at its commit (`committed`: just
+   * after it), then a fresh registry and engine over the same server data.
+   */
+  async function crashedInHooks(txId: string, committed: boolean, live = true) {
+    const sd = mkdtempSync(join(work, "sd-"));
+    const first = await registryOf(sd);
+    const { projectId } = await run(first.r.create(join(sd, "p"), "Matte", "30"));
+    const pr = JSON.parse(await probe(media)) as { fingerprint: string; duration: string; video: unknown };
+    const head = (await run(first.r.snapshot(projectId, "main"))) as { rev: number; project: { schemaVersion: number } };
+    const added = await run(first.r.commit(projectId, { txId: "t0", author: "test", branch: "main", baseRev: head.rev, schemaVersion: head.project.schemaVersion, ops: [{ op: "asset.add", id: "$a1", path: media, kind: "media", fingerprint: pr.fingerprint, duration: pr.duration, video: pr.video }] }));
+    const source = added.diff.changes.find((c) => c.kind === "asset")!.id;
+    let engine: TestEngine | undefined;
+    let crashed: Promise<void> | undefined;
+    const die = () => Effect.promise(() => ((crashed = engine?.crash()), new Promise<never>(() => undefined)));
+    const commit: Registry["commit"] = (id, tx, g, meta) => (committed ? Effect.flatMap(first.r.commit(id, tx, g, meta), die) : die());
+    engine = await testEngine({ serverData: sd, keepData: true, register: kinds(sd, { ...first.r, commit }) });
+    const produced = await engine.runJob(MEDIA_TEST_MATTE_PRODUCER, { frames: FRAMES, width: 160, height: 90 }, { project: projectId });
+    expect(produced.state, JSON.stringify(produced.error)).toBe("succeeded");
+    const job = await engine.submit(MEDIA_MATTE_ENCODE, params({ projectId, source, width: 160, height: 90, producer: produced.id, txId, branch: "main" }), { project: projectId, host: host() });
+    await until(() => crashed !== undefined, "the first server died in the job's onSucceeded");
+    await crashed;
+    await first.close();
+    const second = await registryOf(sd);
+    const t = await testEngine({ serverData: sd, keepData: true, register: kinds(sd, second.r, live) });
+    const done = await t.wait(job.id);
+    const snap = (await run(second.r.snapshot(projectId, "main"))) as Snapshot;
+    const dir = second.r.dirOf(projectId)!;
+    const files = existsSync(join(dir, "assets")) ? readdirSync(join(dir, "assets")).filter((n) => MATTE_FILE.test(n)) : [];
+    const result = { done, mattes: Object.values(snap.project.assets).filter((a) => a.kind === "matte"), files, rev: snap.rev };
+    await second.close();
+    return result;
+  }
+
+  test("an uncommitted job reopens its project, then commits once", async () => {
+    const { done, mattes: m, files } = await crashedInHooks("txw1", false);
+    expect(done.state, JSON.stringify(done.error)).toBe("succeeded");
+    expect(m).toHaveLength(1);
+    expect(files).toEqual([m[0]!.path.slice("assets/".length)]);
+    expect(done.result).toMatchObject({ path: m[0]!.path, txId: "txw1" });
+  }, 300_000);
+
+  test("an already committed job finds its record and succeeds without placing again", async () => {
+    const { done, mattes: m, files, rev } = await crashedInHooks("txw2", true);
+    expect(done.state, JSON.stringify(done.error)).toBe("succeeded");
+    expect(m).toHaveLength(1);
+    expect(files).toEqual([m[0]!.path.slice("assets/".length)]);
+    expect(done.result).toMatchObject({ path: m[0]!.path, txId: "txw2", rev });
+  }, 300_000);
+
+  test("a credential ended meanwhile: CREDENTIAL_REVOKED, nothing committed", async () => {
+    const { done, mattes: m, files } = await crashedInHooks("txw3", false, false);
+    expect(done.state).toBe("failed");
+    expect(done.error?.code).toBe("CREDENTIAL_REVOKED");
+    expect(m).toHaveLength(0);
+    expect(files).toEqual([]);
+  }, 300_000);
 });

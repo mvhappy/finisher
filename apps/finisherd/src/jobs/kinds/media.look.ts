@@ -31,7 +31,7 @@ import { type SvgChecks, writeLookSvgChecks } from "../../media/svg-check.ts";
 import { mediaCapabilitiesKind } from "./media.capabilities.ts";
 import { mediaJournal } from "./media.journal.ts";
 import { mediaListenKind } from "./media.listen.ts";
-import { mediaMatteEncodeKind, mediaTestMatteProducerKind } from "./media.matteEncode.ts";
+import { type MatteKindDeps, mediaMatteEncodeKind, mediaTestMatteProducerKind } from "./media.matteEncode.ts";
 import { type SvgCheckKindDeps, mediaSvgCheckKind } from "./media.svgCheck.ts";
 import { mediaPcmKind } from "./media.pcm.ts";
 import { mediaProbeDeepKind } from "./media.probeDeep.ts";
@@ -68,7 +68,9 @@ export interface MediaKindDeps {
   /** `<server-data>`: the jobs root and the font cache are below it. */
   readonly serverData: string;
   /** The project registry's reads: the engine call and the folder a project lives in. */
-  readonly projects: Pick<ProjectRegistryShape, "prepareMediaJob" | "dirOf"> & Partial<Pick<ProjectRegistryShape, "onBranch" | "snapshot" | "commit" | "txGet">>;
+  readonly projects: Pick<ProjectRegistryShape, "prepareMediaJob" | "dirOf"> & Partial<Pick<ProjectRegistryShape, "onBranch" | "snapshot" | "commit" | "txGet" | "branches" | "ensure">>;
+  /** The durable auth store `media.matteEncode` checks its caller's credential against. */
+  readonly credentials?: MatteKindDeps["credentials"];
   /** `<server-data>/jobs` (default: `join(serverData, "jobs")`, which `ensureJobsRoot` makes). */
   readonly jobsRoot?: string;
   /** The libraries' roots (5D; every library in v1): what a confined warm media worker may read beside its project's `sources/`. */
@@ -447,9 +449,9 @@ export function registerMediaKinds(registry: KindRegistry, deps: MediaKindDeps):
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaWaveformKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaListenKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));
   // 6D Task 17: mattes, with the test-hooks producer only in test builds.
-  const { snapshot, commit, txGet, dirOf } = deps.projects;
-  if (onBranch !== undefined && snapshot !== undefined && commit !== undefined && txGet !== undefined) {
-    registry.registerKind(mediaMatteEncodeKind({ ...deps, projects: { onBranch, snapshot, commit, txGet, dirOf } }));
+  const { snapshot, commit, txGet, dirOf, branches, ensure } = deps.projects;
+  if (onBranch !== undefined && snapshot !== undefined && commit !== undefined && txGet !== undefined && branches !== undefined && ensure !== undefined) {
+    registry.registerKind(mediaMatteEncodeKind({ ...deps, projects: { ensure, onBranch, snapshot, commit, txGet, dirOf, branches } }));
   }
   if (testHooks !== undefined) registry.registerKind(mediaTestMatteProducerKind(deps));
 }

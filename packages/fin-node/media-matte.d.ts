@@ -9,10 +9,13 @@
 export declare function probeAsMatte(probe: string, path: string): string;
 
 /**
- * Moves the host's own finished, synced file `from` to `to` (absolute, on one volume) without
- * ever replacing it (a matte into the project's `assets/`): fin-store's write-once chain (a hard
- * link, else the kernel's no-replace rename, else check then rename, so SMB, exFAT and sync
- * folders work), then `to`'s folder is fsynced. Resolves `true` once placed (`from` is gone),
- * `false` when `to` exists (both left as they were). Rejects `IO_ERROR {path}`.
+ * Moves the host's own finished, synced file `from` into `dir` (absolute, on one volume) as
+ * `<prefix><BLAKE3 of its bytes><ext>`, never replacing a file (a matte into the project's
+ * `assets/`): fin-store's write-once chain (a hard link, else the kernel's no-replace rename,
+ * else check then rename, so SMB, exFAT and sync folders work; the last step is write-once
+ * because the name is the content's), then `dir` is fsynced. `created` is false when the same
+ * bytes were already there (`from` left in place). Rejects `CONFLICT {reason: contentMismatch}`
+ * (a file under the name holds other bytes), `INVALID_REQUEST` (a prefix or extension that is
+ * not `[A-Za-z0-9._-]`), `IO_ERROR {path}`.
  */
-export declare function placeFileOnce(from: string, to: string): Promise<boolean>;
+export declare function placeContentOnce(from: string, dir: string, prefix: string, ext: string): Promise<{ name: string; created: boolean }>;

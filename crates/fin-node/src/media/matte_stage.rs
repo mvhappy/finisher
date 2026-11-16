@@ -29,10 +29,31 @@ fn staged_details(staged: &Path, name: &str, reason: &str) -> serde_json::Value 
     json!({ "file": format!("staged/{name}"), "producer": producer, "reason": reason })
 }
 
+/// The checked open's refusal of staged chunk `name` (at `path`) named as staged, with its
+/// producer: its code, reason and cause kept, the host's absolute path left out.
+fn as_staged(e: CoreError, staged: &Path, path: &Path, name: &str) -> CoreError {
+    let mut details = e.details;
+    let named = staged_details(staged, name, "");
+    if let (Some(d), Some(n)) = (details.as_object_mut(), named.as_object()) {
+        d.insert("file".into(), n["file"].clone());
+        d.insert("producer".into(), n["producer"].clone());
+    }
+    let message = e
+        .message
+        .replacen(&path.display().to_string(), &format!("staged/{name}"), 1);
+    CoreError {
+        message,
+        details,
+        ..e
+    }
+}
+
 /// Staged chunk `k`, checked against the shape (module docs).
 fn read_chunk(staged: &Path, k: u32, want: &AlphaChunkHeader) -> Result<Vec<u8>, CoreError> {
     let name = chunk_file(k);
-    let file = fin_shm::checked_open(&staged.join(&name), want.file_bytes())?;
+    let path = staged.join(&name);
+    let file = fin_shm::checked_open(&path, want.file_bytes())
+        .map_err(|e| as_staged(e, staged, &path, &name))?;
     let mut bytes = Vec::with_capacity(want.file_bytes() as usize);
     file.take(want.file_bytes())
         .read_to_end(&mut bytes)

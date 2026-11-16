@@ -10,11 +10,11 @@
 // chain's write guard), so its commit is the caller's write, re-checked at commit time. A
 // producer's staging no matte job takes is released (`matte-staging.ts`), whatever ends the RPC.
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
-import type { CommittedTx, MatteEncodeParams, TestMatteProducerParams } from "@finisher/core-types";
+import type { MatteEncodeParams, TestMatteProducerParams } from "@finisher/core-types";
 import { Effect } from "effect";
 import type { CallMeta } from "../diagnostics.ts";
 import { finError } from "../errors.ts";
-import { MEDIA_MATTE_ENCODE, MEDIA_TEST_MATTE_PRODUCER, type MatteHost, TX_ID, mattePath } from "../jobs/kinds/media.matteEncode.ts";
+import { MEDIA_MATTE_ENCODE, MEDIA_TEST_MATTE_PRODUCER, type MatteHost, TX_ID, matteFromLog } from "../jobs/kinds/media.matteEncode.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import type { MediaRpcDeps } from "./look.ts";
 import type { MatteStagings } from "./matte-staging.ts";
@@ -66,14 +66,10 @@ function waitFor(deps: MatteDeps, job: JobView, what: string): Effect.Effect<unk
 
 /** The answer of the record committed under `txId`, or `undefined` when there is none. */
 function fromLog(found: unknown, req: MatteEncodeRequest): Effect.Effect<unknown, FinError> | undefined {
-  const c = found as Partial<CommittedTx> | null;
-  if (c === null || typeof c !== "object" || c.tx === undefined || typeof c.rev !== "number") return undefined;
-  const op = (c.tx.ops?.[0] ?? {}) as { op?: string; kind?: string; path?: string };
-  if (c.tx.ops?.length !== 1 || op.op !== "asset.add" || op.kind !== "matte" || op.path !== mattePath(req.txId)) {
-    return Effect.fail(finError("IDEM_KEY_REUSED", `transaction ${req.txId} was committed by another command`, { txId: req.txId }, "make the matte with a new transaction id"));
-  }
-  const added = c.diff?.changes?.find((ch) => ch.kind === "asset" && ch.change === "added");
-  return Effect.succeed({ asset: added?.id ?? null, path: op.path, rev: c.rev, txId: c.tx.txId });
+  const logged = matteFromLog(found, req.txId);
+  if (logged === undefined) return undefined;
+  if ("error" in logged) return Effect.fail(logged.error);
+  return Effect.succeed({ asset: logged.asset === "" ? null : logged.asset, path: logged.path, rev: logged.rev, txId: req.txId });
 }
 
 /**

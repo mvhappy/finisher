@@ -5,7 +5,8 @@
 //! - `Engine::prepare_matte_job`: `in/table.bin`, the source's sample table (so the matte
 //!   worker never opens the source), and the staged chunks of a finished producer, each checked
 //!   and copied into `in/` one at a time (`matte_stage.rs`).
-//! - `place_file_once`: the finished matte into the project's `assets/`, write-once.
+//! - `place_content_once`: the finished matte into the project's `assets/`, write-once, named
+//!   by its BLAKE3.
 //!
 //! The source must still be the file the model names (`ASSET_CHANGED {reason: fingerprint}`)
 //! and start at 0 or later (`ASSET_TYPE_UNSUPPORTED {reason: negativeStart}`). Nothing here is
@@ -188,45 +189,70 @@ impl Engine {
     }
 }
 
-/// [`fin_store::fsio::place_once`] on the libuv pool.
+/// [`fin_store::fsio::place_content_once`] on the libuv pool.
 pub struct PlaceTask {
     from: PathBuf,
-    to: PathBuf,
+    dir: PathBuf,
+    prefix: String,
+    ext: String,
 }
 
 impl Task for PlaceTask {
-    type Output = bool;
-    type JsValue = bool;
+    type Output = String;
+    type JsValue = String;
 
-    fn compute(&mut self) -> Result<bool> {
-        let (from, to) = (&self.from, &self.to);
+    fn compute(&mut self) -> Result<String> {
+        let (from, dir) = (&self.from, &self.dir);
         guarded(
             || {
-                fin_store::fsio::place_once(from, to).map_err(|e| {
-                    reject(
-                        CoreError::new("IO_ERROR", format!("{}: {e}", to.display()))
-                            .with_details(json!({ "path": to.to_string_lossy() })),
-                    )
-                })
+                let placed =
+                    fin_store::fsio::place_content_once(from, dir, &self.prefix, &self.ext)
+                        .map_err(|e| {
+                            let at = json!({ "path": dir.to_string_lossy() });
+                            reject(match e.kind() {
+                        std::io::ErrorKind::InvalidData => CoreError::new(
+                            "CONFLICT",
+                            e.to_string(),
+                        )
+                        .with_details(
+                            json!({ "path": dir.to_string_lossy(), "reason": "contentMismatch" }),
+                        ),
+                        std::io::ErrorKind::InvalidInput => {
+                            CoreError::new("INVALID_REQUEST", e.to_string()).with_details(at)
+                        }
+                        _ => CoreError::new("IO_ERROR", format!("{}: {e}", dir.display()))
+                            .with_details(at),
+                    })
+                        })?;
+                encode(&json!({ "name": placed.name, "created": placed.created }))
             },
             || {},
         )
     }
 
-    fn resolve(&mut self, _env: Env, placed: bool) -> Result<bool> {
+    fn resolve(&mut self, _env: Env, placed: String) -> Result<String> {
         Ok(placed)
     }
 }
 
-/// Moves the host's own finished, synced file `from` to `to` (absolute, one volume) without
-/// ever replacing it (6D Task 17: a matte into `assets/`): fin-store's write-once chain (a hard
-/// link, else the no-replace rename, else check then rename; SMB, exFAT and sync folders
-/// included), then `to`'s folder fsynced. Resolves `true` once placed, `false` when `to`
-/// exists (`from` left in place). Rejects `IO_ERROR {path}`.
+/// Moves the host's own finished, synced file `from` into `dir` (one volume) as
+/// `<prefix><BLAKE3 of its bytes><ext>`, never replacing a file (6D Task 17: a matte into
+/// `assets/`): fin-store's write-once chain (SMB, exFAT and sync folders included; its last
+/// fallback is write-once because the name is the content's), then `dir` fsynced. Resolves
+/// `{name, created}` JSON: `created` false when the same bytes were already there (`from` left
+/// in place). Rejects `CONFLICT {reason: contentMismatch}` (a file under the name holds other
+/// bytes), `INVALID_REQUEST` (a prefix or extension that is not plain), `IO_ERROR {path}`.
 #[napi(catch_unwind)]
-pub fn place_file_once(from: String, to: String) -> AsyncTask<PlaceTask> {
+pub fn place_content_once(
+    from: String,
+    dir: String,
+    prefix: String,
+    ext: String,
+) -> AsyncTask<PlaceTask> {
     AsyncTask::new(PlaceTask {
         from: from.into(),
-        to: to.into(),
+        dir: dir.into(),
+        prefix,
+        ext,
     })
 }
