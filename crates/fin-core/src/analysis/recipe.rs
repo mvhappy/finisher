@@ -5,11 +5,19 @@
 //! version, the model SHA-256s, the resolved params (defaults included), the input fingerprint
 //! and stream, the feed's recipe and versions with the decoder class, and the runtime class.
 //!
-//! **Canonical JSON:** object keys sorted by code point (byte order of their UTF-8) at every
-//! level, no whitespace, strings escaped as `serde_json` writes them, integers only (a float
-//! anywhere in `params` is refused), `models` sorted. The id is the first 16 lower-case hex
-//! digits of BLAKE3 over those bytes. The writer sorts keys itself, so it does not depend on
-//! `serde_json`'s map order (a `preserve_order` feature elsewhere in the build cannot move it).
+//! **Canonical JSON:** object keys sorted by the byte order of their UTF-8 (which is code
+//! point order, **not** JCS's UTF-16 order) at every level, no whitespace, strings escaped as
+//! `serde_json` writes them and **not Unicode-normalised** (`é` precomposed and decomposed are
+//! different keys and values), integers only (a float anywhere in `params` is refused),
+//! `models` sorted. The id is the first 16 lower-case hex digits of BLAKE3 over those bytes.
+//! The writer sorts keys itself, so it does not depend on `serde_json`'s map order (a
+//! `preserve_order` feature elsewhere in the build cannot move it).
+//!
+//! This is the one implementation: TypeScript (finisherd) gets canonical JSON and ids by
+//! calling this code through `fin-node`, and never reimplements them.
+//!
+//! Callers [`Recipe::check`] a recipe before taking its id: an in-memory recipe can hold what
+//! the canonical form refuses (a float in `params`, a bad model hash); debug builds assert it.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -115,8 +123,14 @@ fn is_sha256(s: &str) -> bool {
 }
 
 impl RecipeSpec {
-    /// The spec's canonical JSON (the portable form fc §3.3 stores).
+    /// The spec's canonical JSON (the portable form fc §3.3 stores). [`RecipeSpec::check`]
+    /// first (debug builds assert it).
     pub fn canonical_json(&self) -> String {
+        debug_assert!(
+            self.check().is_ok(),
+            "RecipeSpec::canonical_json: call check() first ({:?})",
+            self.check()
+        );
         let mut out = String::new();
         let _ = write(&self.value(), &mut out, &mut String::new(), false);
         out
@@ -176,9 +190,15 @@ impl RecipeSpec {
 }
 
 impl Recipe {
-    /// The recipe's canonical JSON. A float in `params` (refused by [`Recipe::check`] and when
-    /// a recipe is read from JSON) is written in `serde_json`'s shortest form.
+    /// The recipe's canonical JSON. Callers must [`Recipe::check`] the recipe first (debug
+    /// builds assert it); unchecked, a float in `params` (refused by `check` and when a recipe
+    /// is read from JSON) would be written in `serde_json`'s shortest form.
     pub fn canonical_json(&self) -> String {
+        debug_assert!(
+            self.check().is_ok(),
+            "Recipe::canonical_json: call check() first ({:?})",
+            self.check()
+        );
         let feed = &self.input.feed;
         let mut f = Map::new();
         f.insert("recipe".into(), Value::from(feed.recipe.as_str()));
@@ -212,7 +232,7 @@ impl Recipe {
     }
 
     /// The artifact this recipe makes: `ar:<kind>:<first 16 hex digits of BLAKE3>`. The kind is
-    /// not hashed (one recipe makes one kind).
+    /// not hashed (one recipe makes one kind). [`Recipe::check`] first.
     pub fn artifact_ref(&self, kind: ArtifactKind) -> ArtifactRef {
         let hex = blake3::hash(self.canonical_json().as_bytes()).to_hex();
         ArtifactRef {
