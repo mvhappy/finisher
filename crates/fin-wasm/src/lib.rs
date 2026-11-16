@@ -11,7 +11,7 @@
 
 pub mod core;
 
-#[cfg(feature = "main")]
+#[cfg(all(feature = "main", target_arch = "wasm32"))]
 pub mod bindings;
 
 #[cfg(feature = "worklet")]

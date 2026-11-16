@@ -1,0 +1,111 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fixtureRoot } from "./gate-helpers.mjs";
+import { BUDGETS, checkBudget, installCommand, locateWasmBindgen, lockedVersion, moduleImports, outDir, repoRoot, verifyWasmBindgen } from "./build-wasm.mjs";
+import { loadMain } from "../crates/fin-wasm/tests/node/t0.mjs";
+import { loadWorklet } from "../crates/fin-wasm/tests/node/a0.mjs";
+
+const MAIN = join(outDir(), "fin_wasm_bg.wasm");
+const WORKLET = join(outDir(), "fin_wasm_worklet.wasm");
+const MiB = 1024 * 1024;
+
+/** Tests that need the wasm build skip with a notice when it was not run; `FIN_REQUIRE_WASM=1` makes them fail. */
+function needsBuild(t, path) {
+  if (existsSync(path)) return false;
+  const msg = `${path} is missing: run \`node scripts/build-wasm.mjs\` (FIN_REQUIRE_WASM=1 makes this a failure)`;
+  if (process.env.FIN_REQUIRE_WASM === "1") assert.fail(msg);
+  t.skip(msg);
+  return true;
+}
+
+test("worklet_imports_nothing", (t) => {
+  if (needsBuild(t, WORKLET)) return;
+  const module = new WebAssembly.Module(readFileSync(WORKLET));
+  assert.deepEqual(WebAssembly.Module.imports(module), [], "the worklet module must have an empty import section");
+  assert.deepEqual(moduleImports(readFileSync(WORKLET)), []);
+  // And it instantiates with no import object at all, as an AudioWorkletGlobalScope would.
+  assert.ok(loadWorklet().exports.fin_worklet_version() >= 1);
+});
+
+test("main_build_instantiates", async (t) => {
+  if (needsBuild(t, MAIN)) return;
+  const wasm = await loadMain();
+  assert.equal(typeof wasm.version(), "string");
+  assert.match(wasm.version(), /^\d+\.\d+\.\d+/);
+  // The placeholder is the only export the main build is asserted to have here.
+  assert.deepEqual(Object.keys(wasm).filter((k) => typeof wasm[k] === "function" && !/^(initSync|default|__wbg)/.test(k)).sort(), ["version"]);
+});
+
+test("moduleImports_sees_an_import", () => {
+  // (module (import "env" "f" (func)))
+  const bytes = Uint8Array.from([0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 2, 9, 1, 3, 101, 110, 118, 1, 102, 0, 0]);
+  assert.deepEqual(moduleImports(bytes), [{ module: "env", name: "f", kind: "function" }]);
+});
+
+test("size_budget_enforced", () => {
+  const dir = (main, worklet) =>
+    fixtureRoot({ "fin_wasm_bg.wasm": Buffer.alloc(main), "fin_wasm_worklet.wasm": Buffer.alloc(worklet) });
+  assert.deepEqual(BUDGETS, { main: 12 * MiB, worklet: 2 * MiB });
+  assert.deepEqual(checkBudget(dir(12 * MiB, 2 * MiB)), [], "exactly at the budget passes");
+  const main = checkBudget(dir(12 * MiB + 1, 1024));
+  assert.equal(main.length, 1);
+  assert.match(main[0], /fin_wasm_bg\.wasm.*12582913.*12582912/s);
+  const worklet = checkBudget(dir(1024, 2 * MiB + 1));
+  assert.equal(worklet.length, 1);
+  assert.match(worklet[0], /fin_wasm_worklet\.wasm/);
+  assert.equal(checkBudget(dir(13 * MiB, 3 * MiB)).length, 2);
+  assert.match(checkBudget(fixtureRoot({}))[0], /missing/);
+});
+
+test("locked_version_is_read_from_cargo_lock", () => {
+  const lock = '[[package]]\nname = "wasm-bindgen-futures"\nversion = "0.4.79"\n\n[[package]]\nname = "wasm-bindgen"\nversion = "0.2.129"\n';
+  const root = fixtureRoot({ "Cargo.lock": lock });
+  assert.equal(lockedVersion(root, "wasm-bindgen"), "0.2.129");
+  assert.throws(() => lockedVersion(root, "nope"), /nope/);
+  // The real lock agrees with Task 2's record of the CLI pin.
+  const pins = JSON.parse(readFileSync(join(repoRoot(), "third_party/preview-tools.json"), "utf8"));
+  assert.equal(lockedVersion(repoRoot(), "wasm-bindgen"), pins.wasmBindgenCli.version);
+});
+
+const posix = process.platform === "win32" ? { skip: "needs a shell script" } : {};
+
+function fakeTool(version) {
+  const root = fixtureRoot({});
+  const path = join(root, "tools", "bin", "wasm-bindgen");
+  mkdirSync(join(root, "tools", "bin"), { recursive: true });
+  writeFileSync(path, `#!/bin/sh\necho "wasm-bindgen ${version}"\n`);
+  chmodSync(path, 0o755);
+  return { root, path };
+}
+
+test("wasm_bindgen_found_by_env_then_tools_root", posix, () => {
+  const { root, path } = fakeTool("0.2.129");
+  assert.equal(locateWasmBindgen({ root, env: { WASM_BINDGEN: path } }).path, path);
+  assert.equal(locateWasmBindgen({ root, env: { FIN_TOOLS_ROOT: join(root, "tools") } }).path, path);
+  // The default tools root is `<repo>/target/tools`.
+  const repoLocal = fixtureRoot({});
+  mkdirSync(join(repoLocal, "target/tools/bin"), { recursive: true });
+  writeFileSync(join(repoLocal, "target/tools/bin/wasm-bindgen"), "#!/bin/sh\n");
+  chmodSync(join(repoLocal, "target/tools/bin/wasm-bindgen"), 0o755);
+  assert.equal(locateWasmBindgen({ root: repoLocal, env: {} }).path, join(repoLocal, "target/tools/bin/wasm-bindgen"));
+});
+
+test("missing_wasm_bindgen_names_the_exact_install", () => {
+  const root = fixtureRoot({});
+  assert.throws(
+    () => locateWasmBindgen({ root, env: {}, lockedVersion: "0.2.129" }),
+    (e) => {
+      assert.ok(e.message.includes(installCommand("0.2.129", join(root, "target/tools"))), e.message);
+      assert.match(e.message, /cargo install wasm-bindgen-cli --version =0\.2\.129 --locked --root /);
+      return true;
+    },
+  );
+  assert.throws(() => locateWasmBindgen({ root, env: { WASM_BINDGEN: join(root, "nope") }, lockedVersion: "0.2.129" }), /WASM_BINDGEN/);
+});
+
+test("wasm_bindgen_version_must_equal_the_lock", posix, () => {
+  assert.equal(verifyWasmBindgen(fakeTool("0.2.129").path, "0.2.129"), "0.2.129");
+  assert.throws(() => verifyWasmBindgen(fakeTool("0.2.130").path, "0.2.129"), /0\.2\.130.*0\.2\.129|0\.2\.129.*0\.2\.130/s);
+});
