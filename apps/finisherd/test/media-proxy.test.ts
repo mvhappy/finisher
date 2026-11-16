@@ -134,17 +134,36 @@ describe("the kind", () => {
       ],
       encoders: [],
     };
-    expect(codecGuidance(linux, "h264")).toEqual([
+    // Lines without a direction (an answer from before it) count for both.
+    expect(codecGuidance(linux, "h264", "decode")).toEqual([
       { code: "laterBatch", batch: "6B-2", fix: "Linux decodes this codec from 6B-2" },
       { code: "codecPlugin", fix: "the codec plugin exports H.264" },
     ]);
     const refused = { code: "CODEC_UNAVAILABLE", message: "no decoder", details: { codec: "h264", direction: "decode" } } as unknown as FinError;
     const e = withGuidance(refused, linux, "h264");
-    expect(e).toMatchObject({ code: "CODEC_UNAVAILABLE", details: { codec: "h264", direction: "decode", guidance: codecGuidance(linux, "h264") }, fix: "Linux decodes this codec from 6B-2" });
+    expect(e).toMatchObject({ code: "CODEC_UNAVAILABLE", details: { codec: "h264", direction: "decode", guidance: codecGuidance(linux, "h264", "decode") }, fix: "Linux decodes this codec from 6B-2" });
     // Another code, an encode refusal or a row without guidance: unchanged.
     const encode = { ...refused, details: { codec: "h264", direction: "encode" } } as unknown as FinError;
     expect(withGuidance(encode, linux, "h264")).toBe(encode);
     expect(withGuidance(refused, V1, "h264")).toBe(refused);
+  });
+
+  test("a refusal takes its own direction's guidance (and lines about both)", () => {
+    // Linux H.264 as the probe reports it: a decode gap (6B-2) and an encode gap (the plugin).
+    const decodeLater = { code: "laterBatch", batch: "6B-2", direction: "decode", fix: "Linux decodes this codec from sub-project 6B-2" };
+    const plugin = { code: "codecPlugin", direction: "encode", fix: "Linux has no OS H.264 encoder: the codec plugin exports H.264" };
+    const both = { code: "mediaFeaturePack", fix: "add the Media Feature Pack" };
+    const linux = {
+      codecs: [{ codec: "h264", profile: "high", bitDepth: 8, decode: "none", encode: "none", backends: [], guidance: [decodeLater, plugin, both] }],
+      encoders: [{ backend: "svt-av1", class: "software", codec: "av1", hw: false, intraOnly: false }],
+    };
+    const strip = ({ direction: _d, ...g }: { direction?: string; code: string; fix: string }) => g;
+    expect(codecGuidance(linux, "h264", "encode")).toEqual([strip(plugin), both]);
+    expect(codecGuidance(linux, "h264", "decode")).toEqual([strip(decodeLater), both]);
+    const enc = encodeRefusal(linux, "h264");
+    expect(enc).toMatchObject({ code: "CODEC_UNAVAILABLE", details: { codec: "h264", direction: "encode", guidance: [strip(plugin), both] }, fix: plugin.fix });
+    const refused = { code: "CODEC_UNAVAILABLE", message: "no decoder", details: { codec: "h264", direction: "decode" } } as unknown as FinError;
+    expect(withGuidance(refused, linux, "h264")).toMatchObject({ details: { guidance: [strip(decodeLater), both] }, fix: decodeLater.fix });
   });
 
   test("an explicit codec the report has no encoder for is refused with its guidance (an excluded encoder)", () => {

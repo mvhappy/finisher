@@ -11,7 +11,7 @@ use crate::backend::{BACKENDS, Os};
 use crate::export::choose::CapsView;
 use crate::export::facts::OriginalState;
 use crate::export::severity::{self, Severity};
-use crate::jobs::{CapLevel, audio_decoder_for};
+use crate::jobs::{CapLevel, Direction, audio_decoder_for};
 use crate::{AudioCodec, VideoCodec};
 
 /// How many ids a message names before "and N more" (the details list them all).
@@ -134,7 +134,7 @@ fn video_decodes(view: &CapsView, os: Os, codec: VideoCodec) -> bool {
         CapsView::V2(c) => c.rows(codec).any(|r| r.decode != CapLevel::None),
         CapsView::Static => BACKENDS
             .iter()
-            .any(|b| b.decode.contains(&codec) && b.has_code_on(os)),
+            .any(|b| b.serves_without_answer(os, Direction::Decode, codec)),
     }
 }
 
