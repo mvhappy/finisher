@@ -15,6 +15,10 @@
 // (`FIN_SHADER_CACHE=off` turns the cache off: nothing read, nothing warmed; the test-hooks build
 // warms only with `FIN_SHADER_CACHE=on`, so test servers do not each run one).
 // 6D Decision 13: `media.svgCheck`'s verdicts (`svg-check.ts`), bound to the engine by `start`.
+// 6F Task 12: `media.url`'s asset form (`asset-url.ts`, Decision 17: graphic asset bytes staged in
+// `<server-data>/media/asset-urls/`, swept at start), made by `start` with the project registry,
+// whose staged files each listener's media route serves; and the preview harness's `/harness/`
+// on each listener's raw route (`http/harness.ts`, Decision 24: off unless `--preview-harness`).
 import type { CommittedTx } from "@finisher/core-types";
 import { testHooks } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -30,6 +34,9 @@ import type { ProjectRegistryShape } from "../projects.ts";
 import type { MediaCacheService } from "./cache.ts";
 import { CapTokens } from "./cap-tokens.ts";
 import { makeMediaHttp, type MediaRequestHandler } from "./http.ts";
+import { join } from "node:path";
+import { isHarnessRequest, makeHarness, type PreviewHarnessOptions } from "../http/harness.ts";
+import { type AssetUrls, makeAssetUrls } from "./asset-url.ts";
 import { adapterMissingOf, type CapabilitiesCache, mediaCapabilities, pinFirst } from "./caps.ts";
 import { itemsOf, makePcmService, type PcmService, pcm16mStage } from "./pcm.ts";
 import { MEDIA_SYSTEM_OWNER, type ProxyService, makeProxyService } from "./proxy.ts";
@@ -58,7 +65,7 @@ export interface MediaWiring {
     engine: JobEngine,
     library: Pick<LibraryService, "registerStage" | "registry">,
     projects: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf">,
-  ) => { readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs: ThumbsService; readonly pcm: PcmService; readonly wave: WaveService; readonly mattes?: MatteStagings };
+  ) => { readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs: ThumbsService; readonly pcm: PcmService; readonly wave: WaveService; readonly mattes?: MatteStagings; readonly assetUrls?: AssetUrls };
 }
 
 /**
@@ -71,8 +78,10 @@ export function probeAtStart(libraries: number, env: Readonly<Record<string, str
   return libraries > 0 || (!testBuild && pinFirst(env));
 }
 
-export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets, "onDrop">, log: (message: string) => void, serverData?: string): MediaWiring {
+export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets, "onDrop">, log: (message: string) => void, serverData?: string, previewHarness?: PreviewHarnessOptions): MediaWiring {
   const capTokens = new CapTokens();
+  const assetStage = serverData === undefined ? undefined : join(serverData, "media", "asset-urls");
+  let assetUrls: AssetUrls | undefined;
   const setting = process.env.FIN_SHADER_CACHE;
   const shaderCache = serverData === undefined ? undefined : new ShaderCache({ serverData, enabled: setting !== "off", warm: testHooks === undefined ? setting !== "off" : setting === "on", log });
   tickets.onDrop((pred) => capTokens.dropWhere(pred));
@@ -87,7 +96,12 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
   const early = new Set<string>();
   return {
     capTokens,
-    http: (policy) => makeMediaHttp({ tokens: capTokens, cache: () => mediaCache.cache }, policy),
+    http: (policy) => {
+      const media = makeMediaHttp({ tokens: capTokens, cache: () => mediaCache.cache, assetFile: (name) => assetUrls?.file(name) }, policy);
+      const harness = makeHarness(previewHarness, policy, log);
+      // Off (or refused on this listener): the media route's own 404, after its Host and Origin checks.
+      return (req, res, authorised) => (harness !== undefined && isHarnessRequest(req.url) ? harness(req, res) : media(req, res, authorised));
+    },
     onOpened: (id) => {
       if (proxies === undefined) early.add(id);
       else void proxies.used(id);
@@ -144,7 +158,11 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       // 6D Task 17 review S4: the matte stagings go with their jobs; an earlier run's at start.
       const mattes = serverData === undefined ? undefined : matteStagings(engine, serverData, log);
       void mattes?.sweep();
-      return { capabilities, proxies, thumbs: makeThumbsService({ engine, capabilities, proxies, cache: () => mediaCache.cache }), pcm, wave, ...(mattes === undefined ? {} : { mattes }) };
+      if (assetStage !== undefined) {
+        assetUrls = makeAssetUrls({ registry: projects, tokens: capTokens, stageDir: assetStage });
+        void assetUrls.sweep();
+      }
+      return { capabilities, proxies, ...(assetUrls === undefined ? {} : { assetUrls }), thumbs: makeThumbsService({ engine, capabilities, proxies, cache: () => mediaCache.cache }), pcm, wave, ...(mattes === undefined ? {} : { mattes }) };
     },
   };
 }

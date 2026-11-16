@@ -460,7 +460,7 @@ export const HandlersLive = FinRpcs.toLayer(
       "media.cache.status": () => guard("media.cache.status", mediaCache.status()),
       "media.cache.gc": ({ toGiB }) => guard("media.cache.gc", mediaCache.gc(toGiB)),
       // 6B-1 Task 17: a capability URL, with reach over the entry's projects (the chain checked `project.read`).
-      "media.url": (req, options) => guard("media.url", mediaUrl({ cache: mediaCache, tokens: capTokens }, principalOf(options), req)),
+      "media.url": (req, options) => guard("media.url", mediaUrl({ cache: mediaCache, tokens: capTokens, assets: mediaProxy?.assetUrls }, principalOf(options), req)),
       "media.probeDeep": (req, options) => guard("media.probeDeep", probeDeep({ ...mediaDeps, capabilities: capabilitiesOf }, ownerOf(options), req)),
       // 6B-1 Task 14: a proxy of a project asset, and the state of its tiers.
       "media.proxy": (req, options) => guard("media.proxy", proxiesOf((p) => p.request(ownerOf(options), req))),

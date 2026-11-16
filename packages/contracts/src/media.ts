@@ -215,5 +215,15 @@ export const MediaThumbsSuccess = Schema.Unknown;
  * ranges) on the HTTP origin the connection reached the server on; it works for that file only,
  * until `expiresAt` (ms since the epoch, at most 10 minutes) or until the principal is revoked.
  */
-export const MediaUrlPayload = Schema.Struct({ key: Schema.String, file: Schema.String });
+export const MediaUrlPayload = Schema.Union([
+  Schema.Struct({ key: Schema.String, file: Schema.String }),
+  /**
+   * 6F Decision 17: the bytes of a graphic asset (`image`, `svg`, `lottieTemplate`, `lut`,
+   * `matte`) of at most 64 MiB, fingerprint-checked (`ASSET_CHANGED`, `ASSET_TOO_LARGE`) and
+   * staged; reach over `projectId`. A video or audio original (proxies only), a font, an asset
+   * that is not there and a project out of reach are one `NOT_FOUND`. The URL's file is the
+   * bytes' SHA-256; they are served as `application/octet-stream`.
+   */
+  Schema.Struct({ projectId: Schema.String, asset: Schema.String, branch: Schema.optional(Schema.String) }),
+]);
 export const MediaUrlSuccess = Schema.Struct({ url: Schema.String, expiresAt: Schema.Number });

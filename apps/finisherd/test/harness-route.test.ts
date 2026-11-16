@@ -1,0 +1,219 @@
+// 6F Task 12 (plan Decision 24): `finisherd --preview-harness <dir>` serves `<dir>` at `/harness/`
+// with `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`
+// and `Cross-Origin-Resource-Policy: same-origin` (the page is cross-origin isolated, so
+// `SharedArrayBuffer` exists), `Content-Type` from a fixed table, nothing else. Off by default;
+// on a remote listener only with `--preview-harness-remote`; no path leaves `<dir>`.
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { Effect, Exit, Scope } from "effect";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { parseArgs } from "../src/config.ts";
+import { HARNESS_TYPES } from "../src/http/harness.ts";
+import { type ListenerPolicy, loopbackPolicy } from "../src/http/policy.ts";
+import { mediaWiring } from "../src/media/wiring.ts";
+import { makeTicketedWebSocketServer } from "../src/upgrade.ts";
+import { startServer, type RunningServer } from "./support/ndjson-client.ts";
+
+let tmp: string;
+let dir: string;
+let server: RunningServer | undefined;
+const scopes: Scope.Closeable[] = [];
+
+const WASM = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+
+beforeEach(() => {
+  tmp = realpathSync(mkdtempSync(join(tmpdir(), "fin-harness-")));
+  dir = join(tmp, "harness");
+  mkdirSync(join(dir, "wasm"), { recursive: true });
+  writeFileSync(join(dir, "index.html"), "<!doctype html><title>harness</title>");
+  writeFileSync(join(dir, "harness.js"), "export const x = 1;\n");
+  writeFileSync(join(dir, "worker.mjs"), "self.onmessage = () => {};\n");
+  writeFileSync(join(dir, "wasm", "fin_wasm_bg.wasm"), WASM);
+  writeFileSync(join(dir, "client.json"), '{"enabled":false}');
+  for (const f of ["notes.txt", "style.css", "pic.svg", "README", "PAGE.HTML", ".hidden.js"]) writeFileSync(join(dir, f), "not served");
+  writeFileSync(join(tmp, "secret.js"), "SECRET outside the harness");
+  mkdirSync(join(tmp, "outside"));
+  writeFileSync(join(tmp, "outside", "x.js"), "SECRET outside the harness");
+  symlinkSync(join(tmp, "secret.js"), join(dir, "escape.js"));
+  symlinkSync(join(tmp, "outside"), join(dir, "linked"));
+  symlinkSync(join(dir, "harness.js"), join(dir, "alias.js"));
+});
+
+afterEach(async () => {
+  for (const s of scopes.splice(0)) await Effect.runPromise(Scope.close(s, Exit.void));
+  await server?.stop();
+  server = undefined;
+  rmSync(tmp, { recursive: true, force: true });
+});
+
+interface Got {
+  status: number;
+  headers: Record<string, string | string[] | undefined>;
+  body: Buffer;
+}
+
+const call = (port: number, path: string, headers: Record<string, string> = {}, method = "GET") =>
+  new Promise<Got>((done, reject) => {
+    const req = request({ host: "127.0.0.1", port, method, path, headers: { host: `127.0.0.1:${port}`, ...headers }, agent: false }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on("data", (c: Buffer) => chunks.push(c));
+      res.on("end", () => done({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks) }));
+      res.on("error", reject);
+    });
+    req.on("error", reject);
+    req.end();
+  });
+
+const remotePolicy = (port: () => number): ListenerPolicy => ({ name: "remote", hosts: () => [`127.0.0.1:${port()}`], origins: () => [], maxUnauthenticated: 16 });
+
+/** A listener whose raw routes are the media wiring's (as `main.ts` builds it), with `harness`. */
+async function listen(harness: { dir: string; remote?: boolean } | undefined, kind: "loopback" | "remote" = "loopback", logs: string[] = []): Promise<(path: string, headers?: Record<string, string>, method?: string) => Promise<Got>> {
+  const scope = Effect.runSync(Scope.make());
+  scopes.push(scope);
+  const wiring = mediaWiring({ cache: undefined } as never, { onDrop: () => {} } as never, (m) => logs.push(m), undefined, harness);
+  let port = 0;
+  const policy = kind === "loopback" ? loopbackPolicy(() => port, () => []) : remotePolicy(() => port);
+  const built = await Effect.runPromise(
+    Scope.provide(makeTicketedWebSocketServer({ check: () => ({ ok: false, status: 401, reason: "badTicket" }), maxPayload: 1024, policy, media: wiring.http(policy) }), scope),
+  );
+  port = built.port;
+  return (path, headers, method) => call(port, path, headers, method);
+}
+
+describe("the preview harness route", () => {
+  test("harness_off_by_default: no flag, no route", async () => {
+    expect(parseArgs(["--server-data", "/sd"])).toEqual({ serverData: resolve("/sd") });
+    const get = await listen(undefined);
+    for (const path of ["/harness/", "/harness/index.html", "/harness/harness.js", "/harness"]) {
+      const got = await get(path);
+      expect(got.status, path).toBe(404);
+      expect(got.headers["cross-origin-embedder-policy"], path).toBeUndefined();
+    }
+    // The real server, started without the flag.
+    const sd = join(tmp, "sd");
+    mkdirSync(sd, { mode: 0o700 });
+    server = await startServer(sd);
+    expect((await call(server.info.wsPort, "/harness/index.html")).status).toBe(404);
+  });
+
+  test("harness_headers_coop_coep_corp: the page and its modules are cross-origin isolated", async () => {
+    expect(parseArgs(["--preview-harness", dir])).toMatchObject({ previewHarness: { dir } });
+    expect(parseArgs([`--preview-harness=${dir}`, "--preview-harness-remote"])).toMatchObject({ previewHarness: { dir, remote: true } });
+    const get = await listen({ dir });
+    for (const [path, body] of [
+      ["/harness/", "<!doctype html><title>harness</title>"],
+      ["/harness/index.html", "<!doctype html><title>harness</title>"],
+      ["/harness/harness.js", "export const x = 1;\n"],
+      ["/harness/wasm/fin_wasm_bg.wasm", WASM.toString("latin1")],
+    ] as const) {
+      const got = await get(path);
+      expect(got.status, path).toBe(200);
+      expect(got.body.toString("latin1"), path).toBe(body);
+      expect(got.headers["cross-origin-opener-policy"], path).toBe("same-origin");
+      expect(got.headers["cross-origin-embedder-policy"], path).toBe("require-corp");
+      expect(got.headers["cross-origin-resource-policy"], path).toBe("same-origin");
+      expect(got.headers["x-content-type-options"], path).toBe("nosniff");
+      expect(got.headers["cache-control"], path).toBe("no-store");
+      expect(got.headers["access-control-allow-origin"], path).toBeUndefined();
+      const head = await get(path, {}, "HEAD");
+      expect(head.status, path).toBe(200);
+      expect(head.body.length, path).toBe(0);
+      expect(head.headers["content-length"], path).toBe(String(Buffer.byteLength(body, "latin1")));
+    }
+    // A link inside the folder to a file inside it is that file.
+    expect((await get("/harness/alias.js")).body.toString()).toBe("export const x = 1;\n");
+    // Only reads, and only for the listener's own Host and Origin (DNS rebinding).
+    expect((await get("/harness/index.html", {}, "POST")).status).toBe(405);
+    expect((await get("/harness/index.html", { host: "evil.example.test" })).status).toBe(403);
+    expect((await get("/harness/index.html", { origin: "https://evil.example.test" })).status).toBe(403);
+    // The real server, with the flag: `main` passes it through.
+    const sd = join(tmp, "sd");
+    mkdirSync(sd, { mode: 0o700 });
+    server = await startServer(sd, 15_000, process.env, ["--preview-harness", dir]);
+    const real = await call(server.info.wsPort, "/harness/index.html");
+    expect(real.status).toBe(200);
+    expect(real.headers["cross-origin-embedder-policy"]).toBe("require-corp");
+    expect(real.headers["cross-origin-opener-policy"]).toBe("same-origin");
+  });
+
+  test("harness_refuses_remote_listener_without_flag", async () => {
+    expect(() => parseArgs(["--preview-harness-remote"])).toThrow(/--preview-harness-remote needs --preview-harness/);
+    expect(() => parseArgs(["--preview-harness", join(tmp, "missing")])).toThrow(/--preview-harness/);
+    expect(() => parseArgs(["--preview-harness", join(dir, "index.html")])).toThrow(/--preview-harness/);
+    const logs: string[] = [];
+    const refused = await listen({ dir }, "remote", logs);
+    expect((await refused("/harness/index.html")).status).toBe(404);
+    expect(logs.join("\n")).toMatch(/preview harness.*remote listener.*--preview-harness-remote/);
+    // The loopback listener of the same server still serves it.
+    expect((await (await listen({ dir }))("/harness/index.html")).status).toBe(200);
+    const allowed = await listen({ dir, remote: true }, "remote");
+    const got = await allowed("/harness/index.html");
+    expect(got.status).toBe(200);
+    expect(got.headers["cross-origin-embedder-policy"]).toBe("require-corp");
+  });
+
+  test("harness_no_path_escape: dot segments, their encodings and links out of the folder are 404", async () => {
+    const get = await listen({ dir });
+    for (const path of [
+      "/harness/../secret.js",
+      "/harness/%2e%2e/secret.js",
+      "/harness/%2E%2E/secret.js",
+      "/harness/..%2fsecret.js",
+      "/harness/%2e%2e%2fsecret.js",
+      "/harness/..%5csecret.js",
+      "/harness/wasm/../../secret.js",
+      "/harness/wasm/%2e%2e/%2e%2e/secret.js",
+      "/harness/./harness.js",
+      "/harness/%2e/harness.js",
+      "/harness//harness.js",
+      "/harness/harness.js/",
+      "/harness/harness.js%00",
+      "/harness/harness.js%00.js",
+      "/harness/%2fetc%2fpasswd.js",
+      `/harness/${encodeURIComponent(join(tmp, "secret.js"))}`,
+      "/harness/escape.js",
+      "/harness/linked/x.js",
+      "/harness/%E0%A4%A.js",
+      "/harness/wasm",
+      "/harness/wasm/",
+      "/harness/missing.js",
+      "/harnessx/index.html",
+      "/harness/C:%5csecret.js",
+    ]) {
+      const got = await get(path);
+      expect(got.status, path).toBe(404);
+      expect(got.body.toString(), path).not.toContain("SECRET");
+    }
+    // The query is no part of the path.
+    expect((await get("/harness/harness.js?v=1")).status).toBe(200);
+  });
+
+  test("harness_content_types_fixed: .html .js .mjs .wasm .json, nothing else", async () => {
+    expect(HARNESS_TYPES).toEqual({
+      ".html": "text/html; charset=utf-8",
+      ".js": "text/javascript; charset=utf-8",
+      ".mjs": "text/javascript; charset=utf-8",
+      ".wasm": "application/wasm",
+      ".json": "application/json",
+    });
+    const get = await listen({ dir });
+    for (const [path, type] of [
+      ["/harness/index.html", "text/html; charset=utf-8"],
+      ["/harness/harness.js", "text/javascript; charset=utf-8"],
+      ["/harness/worker.mjs", "text/javascript; charset=utf-8"],
+      ["/harness/wasm/fin_wasm_bg.wasm", "application/wasm"],
+      ["/harness/client.json", "application/json"],
+    ] as const) {
+      const got = await get(path);
+      expect(got.status, path).toBe(200);
+      expect(got.headers["content-type"], path).toBe(type);
+    }
+    for (const path of ["/harness/notes.txt", "/harness/style.css", "/harness/pic.svg", "/harness/README", "/harness/PAGE.HTML", "/harness/.hidden.js"]) {
+      const got = await get(path);
+      expect(got.status, path).toBe(404);
+      expect(got.body.toString(), path).not.toContain("not served");
+    }
+  });
+});

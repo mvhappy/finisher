@@ -108,7 +108,7 @@ export const serve = ({
   remote: remoteOptions,
   onRemote,
   dev,
-  plugins: pluginOptions,
+  plugins: pluginOptions, previewHarness,
 }: ServeOptions) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -181,7 +181,7 @@ export const serve = ({
       let onOpened: ((projectId: string) => void) | undefined; // re-derived reviews (5E Decision 22), bound with the reviews
       const looked = new LookedProjects(); // the projects that ran a look: their close retires the warm media workers
       let retireWarm: ((projectId: string) => void) | undefined; // bound with the engine (retireClosedLooks)
-      const media = mediaWiring(mediaCache, tickets, (m) => logSink("warning", m), realpathSync(serverData)); // proxies, media URLs (6B-1 Tasks 14, 17)
+      const media = mediaWiring(mediaCache, tickets, (m) => logSink("warning", m), realpathSync(serverData), previewHarness); // proxies, media URLs (6B-1 Tasks 14, 17)
       const registryContext = yield* Layer.build(
         layerProjectRegistry(serverData, { ...registry, libraryUse: (paths, projectId) => releaseAll([libraryHold?.(paths), mediaCache.holdProject(projectId), { release: () => retireWarm?.(projectId) }]), onOpened: (id) => (onOpened?.(id), media.onOpened(id)), onCommitted: media.onCommitted }),
       );
@@ -568,7 +568,7 @@ function main(argv: ReadonlyArray<string>): void {
   }
   // Developer mode: the person approves the plugin's permissions here before anything starts.
   void approveDevPlugin(args.pluginDir, args.serverData).then(
-    (dev) => start(serve({ serverData: args.serverData, ...(dev === undefined ? {} : { dev }) })),
+    (dev) => start(serve({ serverData: args.serverData, ...(args.previewHarness === undefined ? {} : { previewHarness: args.previewHarness }), ...(dev === undefined ? {} : { dev }) })),
     (e: unknown) => void (process.exitCode = devRefused(e)),
   );
 }
