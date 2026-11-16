@@ -11321,7 +11321,9 @@ export interface TranscriptWord {
    */
   filler: boolean;
   /**
-   * Reserved for diarization (cut from v1, pl §1.3): always absent in kv 1.
+   * Reserved for diarization (cut from v1, pl §1.3): always absent in kv 1. A present key
+   * reads as `Some` whatever it holds (`null` included), so [`Transcript::validate`]
+   * refuses it and a stored artifact never carries the key.
    */
   speaker?: string;
   spoken?: string;
@@ -11404,6 +11406,42 @@ export interface WaveResult {
    * Levels in `peaks.bin` (5).
    */
   levels: number;
+}
+/**
+ * What a resolved word range echoes: its indices, its display text (the words joined by one
+ * space), its source span in milliseconds (the first word's start to the last word's end) and,
+ * for a clip, that span on the timeline (exact rationals, held inside the clip's extent).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "WordEcho".
+ */
+export interface WordEcho {
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  sourceMs: [number, number];
+  text: string;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  timeline?: [Rational, Rational];
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  words: [number, number];
+}
+/**
+ * Words `first` to `last` of a transcript, both inclusive.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "WordRange".
+ */
+export interface WordRange {
+  first: number;
+  last: number;
 }
 /**
  * A media worker (spec §8.10; sp6 §3.5; plan 7C Decisions 8 and 19).
