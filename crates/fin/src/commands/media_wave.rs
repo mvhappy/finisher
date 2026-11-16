@@ -3,7 +3,7 @@
 //! 256, 1,024, 4,096, 16,384 and 65,536 samples per peak. `fin` links no media crate: it sends
 //! the request and prints the answer, `{asset, key, levels, state, cached?, job?, result?}`:
 //! `levels` are the samples per peak of each level and `key` the cache entry; a cache hit answers
-//! otherwise fin waits up to 90 s (the budget table, D4; `commands/bounded.rs`) for the
+//! at once (`state: ready, cached: true`); otherwise fin waits up to 90 s (the budget table, D4; `commands/bounded.rs`) for the
 //! job (`result` is its `WaveResult`), or with `--no-wait` answers `state: making` and the `job`.
 //! The `job` is absent when the server's own background job is making the entry (ask again to
 //! see it ready). A waiting call is a long call, as `fin media pcm`'s.

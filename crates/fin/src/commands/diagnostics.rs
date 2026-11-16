@@ -165,7 +165,6 @@ pub fn run(backend: &dyn Backend, g: &Globals, cmd: &DiagnosticsCmd) -> Result<V
     }
 }
 
-/// The subcommands that delete or change something.
 // ---- show -------------------------------------------------------------------------------
 
 fn show(backend: &dyn Backend, _: &ShowArgs) -> Result<Value, CoreError> {

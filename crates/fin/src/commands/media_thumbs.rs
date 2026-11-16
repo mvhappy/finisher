@@ -8,7 +8,7 @@
 //! - `--strip`: one sprite PNG per 10 s of the asset, a tile a second, `--tile-height` tall
 //!   (default 90) and a `strip.json` index.
 //! - Answers `{asset, mode, key, state, cached?, job?, files?}`: a cache hit at once
-//! otherwise fin waits up to 90 s (the budget table, D4; `commands/bounded.rs`) for the job,
+//!   (`state: ready, cached: true`); otherwise fin waits up to 90 s (the budget table, D4; `commands/bounded.rs`) for the job,
 //!   or with `--no-wait` answers `state: making` and the `job`. `files` lists the entry's files
 //!   (`media.url` turns one into a URL a client can fetch). A waiting call is a long call (as
 //!   `fin media proxy`): its own connection, outside the overall deadline.
