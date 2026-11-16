@@ -6,14 +6,18 @@
 // `media.testMatteProducer` (a moving circle); sub-project 8's matte producers (plugins, pl
 // §10.3) take its place, so a build without test hooks has none (`MATTE_PRODUCER_UNAVAILABLE`,
 // a `jobs` failure of the missing kind). A `txId` already in the log is answered from its record
-// before anything runs.
+// before anything runs. The matte job carries the caller (`SubmitSpec.host`: its actor and the
+// chain's write guard), so its commit is the caller's write, re-checked at commit time. A
+// producer's staging no matte job takes is released (`matte-staging.ts`), whatever ends the RPC.
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { CommittedTx, MatteEncodeParams, TestMatteProducerParams } from "@finisher/core-types";
 import { Effect } from "effect";
+import type { CallMeta } from "../diagnostics.ts";
 import { finError } from "../errors.ts";
-import { MEDIA_MATTE_ENCODE, MEDIA_TEST_MATTE_PRODUCER, TX_ID, mattePath } from "../jobs/kinds/media.matteEncode.ts";
+import { MEDIA_MATTE_ENCODE, MEDIA_TEST_MATTE_PRODUCER, type MatteHost, TX_ID, mattePath } from "../jobs/kinds/media.matteEncode.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import type { MediaRpcDeps } from "./look.ts";
+import type { MatteStagings } from "./matte-staging.ts";
 
 /** How long the RPC waits for each job. */
 export const MATTE_WAIT_MS = 600_000;
@@ -30,6 +34,8 @@ export interface MatteEncodeRequest {
 
 export interface MatteDeps extends MediaRpcDeps {
   readonly registry: MediaRpcDeps["registry"] & Pick<ProjectRegistryShape, "onBranch" | "txGet">;
+  /** Where a staging no matte job takes is released (absent: nothing removes it). */
+  readonly stagings?: Pick<MatteStagings, "release"> | undefined;
 }
 
 interface MatteSource {
@@ -78,7 +84,7 @@ function fromLog(found: unknown, req: MatteEncodeRequest): Effect.Effect<unknown
  * txId, frames, width, height, codec, backend}` (only the first four for a `txId` answered from
  * the log).
  */
-export function matteEncode(deps: MatteDeps, owner: JobOwner, req: MatteEncodeRequest, hasProducer: boolean): Effect.Effect<unknown, FinError> {
+export function matteEncode(deps: MatteDeps, owner: JobOwner, meta: CallMeta, req: MatteEncodeRequest, hasProducer: boolean): Effect.Effect<unknown, FinError> {
   return Effect.gen(function* () {
     if (!TX_ID.test(req.txId)) return yield* Effect.fail(finError("JOB_PARAMS_INVALID", "txId: letters, digits, _ and - only", { field: "txId" }));
     yield* deps.registry.ensure(req.projectId);
@@ -94,9 +100,17 @@ export function matteEncode(deps: MatteDeps, owner: JobOwner, req: MatteEncodeRe
     const size = matteSize(src.width, src.height);
     const produce: TestMatteProducerParams = { frames: src.frames, ...size };
     const producer = yield* deps.engine.submit(owner, { kind: MEDIA_TEST_MATTE_PRODUCER, params: produce, project: req.projectId });
-    yield* waitFor(deps, producer, "matte producer");
-    const params: MatteEncodeParams = { projectId: req.projectId, source: req.source, branch, txId: req.txId, author: req.author, producer: producer.id, frames: src.frames, ...size };
-    const job = yield* deps.engine.submit(owner, { kind: MEDIA_MATTE_ENCODE, params, project: req.projectId });
+    // From here the producer's staging is this call's until a matte job of its own takes it.
+    let taken = false;
+    const job = yield* Effect.gen(function* () {
+      yield* waitFor(deps, producer, "matte producer");
+      const params: MatteEncodeParams = { projectId: req.projectId, source: req.source, branch, txId: req.txId, author: req.author, producer: producer.id, frames: src.frames, ...size };
+      const host: MatteHost = { meta };
+      const job = yield* deps.engine.submit(owner, { kind: MEDIA_MATTE_ENCODE, params, project: req.projectId, host });
+      // Another job of this txId answered the submit: it reads its own producer's staging.
+      taken = (job.params as { producer?: unknown } | null)?.producer === producer.id;
+      return job;
+    }).pipe(Effect.ensuring(Effect.sync(() => (taken ? undefined : deps.stagings?.release(producer.id)))));
     return yield* waitFor(deps, job, "matte encode");
   });
 }

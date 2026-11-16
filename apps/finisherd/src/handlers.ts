@@ -480,7 +480,8 @@ export const HandlersLive = FinRpcs.toLayer(
       // 6C Task 21: `fin listen`'s measurements of a range.
       "media.listen": (req, options) => guard("media.listen", mediaListen(mediaDeps, ownerOf(options), req)),
       // 6D Task 17: a matte asset for a video asset (a producer, then `media.matteEncode`).
-      "media.matte.encode": (req, options) => guard("media.matte.encode", matteEncode(mediaDeps, ownerOf(options), req, testHooks !== undefined)),
+      "media.matte.encode": (req, options) =>
+        guard("media.matte.encode", withMeta(options, (m) => matteEncode({ ...mediaDeps, stagings: mediaProxy?.mattes }, ownerOf(options), m, req, testHooks !== undefined))),
       "asset.reprobe": (req, options) =>
         guard(
           "asset.reprobe",
