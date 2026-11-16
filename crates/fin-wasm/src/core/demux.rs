@@ -122,7 +122,7 @@ impl SparseFile {
 
     /// Holds `bytes` at `from`. Bytes already held stay (a file's bytes do not change); the
     /// rest is added, merged with adjacent spans, and the least recently used spans are dropped
-    /// while more than the cap is held (never one this insert touched). `INVALID_ARGUMENT` for
+    /// while more than the cap is held (never one this insert touched). `INVALID_RANGE` for
     /// bytes past the file's end.
     pub fn insert(&mut self, from: u64, bytes: &[u8]) -> Result<(), CoreError> {
         let to = from
