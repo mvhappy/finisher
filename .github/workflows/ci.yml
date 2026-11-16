@@ -172,6 +172,13 @@ jobs:
           CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime --dir . --dir ${{ runner.temp }}/fin-font-cache --env FIN_FONT_CACHE --env FIN_REQUIRE_FONTS
           FIN_FONT_CACHE: ${{ runner.temp }}/fin-font-cache
           FIN_REQUIRE_FONTS: "1"
+      - name: Preview wasm builds and their checks (6F; the artifact tests must not skip)
+        if: runner.os == 'Linux'
+        run: |
+          cargo install wasm-bindgen-cli --version "=$(node -e 'import("./scripts/build-wasm.mjs").then(m => console.log(m.lockedVersion(".", "wasm-bindgen")))')" --locked --root "$RUNNER_TEMP/fin-tools"
+          WASM_BINDGEN="$RUNNER_TEMP/fin-tools/bin/wasm-bindgen" node scripts/build-wasm.mjs
+          FIN_REQUIRE_WASM=1 node --test scripts/build-wasm.test.mjs
+          FIN_REQUIRE_WASM=1 pnpm --filter @finisher/preview test
       - name: Cross-host harness builds (alone)
         run: cargo build --release -p fin-store-xhost
       - name: TypeScript tests
