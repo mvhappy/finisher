@@ -156,10 +156,14 @@ describe("the kind and the plan", () => {
 const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops });
 
 /** A project with asset `a1` (fingerprint `fp`) on `path`. */
+/** Each project's folder by id: its asset's stored path is relative to it. */
+const dirs = new Map<string, string>();
+
 async function project(serverData: string, fp: string, path = stereo, duration = "50"): Promise<Engine> {
   const dir = join(mkdtempSync(join(work, "proj-")), "p");
   const engine = await Engine.create(serverData, dir, "Pcm", "30");
   engines.push(engine);
+  dirs.set(engine.projectId, dir);
   // Inside the project folder: granted whatever its made-up (or `test-*`) fingerprint.
   await engine.commit(tx("t1", 0, [{ op: "asset.add", id: "$a1", path: inProject(dir, path), duration, audio: { sampleRate: 48000, channels: 2 }, fingerprint: fp }]));
   return engine;
@@ -174,7 +178,7 @@ async function setup(fp = "fp-a1", serverData = realpathSync(mkdtempSync(join(wo
     ensure: () => Effect.void,
     resolveBranch: (_: string, b: string) => Effect.succeed(b),
     snapshot: (_: string, b: string) => Effect.tryPromise({ try: async () => JSON.parse(await engine.snapshot(b)) as { rev: number; project: unknown }, catch: toFinError }),
-    dirOf: () => work,
+    dirOf: (id: string) => dirs.get(id) ?? work,
   };
   const pcm = makePcmService({ registry, engine: t.engine, cache: () => c });
   // The id the project gave asset `$a1`.
@@ -187,7 +191,7 @@ async function engineOver(serverData: string, engine: Engine, cache: MediaCache)
     onBranch: <A>(projectId: string, branch: string, f: (e: Engine, b: string) => Promise<string>) =>
       projectId !== engine.projectId ? Effect.fail(toFinError(new Error("unknown project"))) : Effect.tryPromise({ try: async () => JSON.parse(await f(engine, branch)) as A, catch: toFinError }),
     prepareMediaJob: () => Effect.die("unused"),
-    dirOf: () => work,
+    dirOf: (id: string) => dirs.get(id) ?? work,
   };
   return testEngine({ serverData, register: (r) => registerMediaKinds(r, { serverData, projects, proxy: { cache: () => cache, report: () => undefined } }) });
 }
