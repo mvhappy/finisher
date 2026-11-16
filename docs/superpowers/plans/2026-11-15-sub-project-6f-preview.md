@@ -520,47 +520,47 @@ Rejected: a bundler (Vite, esbuild) in 6F (Decision 30; sub-project 9's choice);
 
 ## Owner questions
 
-Each has a recommended default (a); the plan uses it until the owner answers. Each default sits in one place (named).
+**Answered (owner, 2026-11-15): Q1–Q12 are all (a), as recommended.** The plan already used each (a) default in the place named, so no Decision or Task changes; each question below is marked. Each default sits in one place (named).
 
-1. **T2 fails between native thorvg and the shipped dotlottie-web** (Decision 20 (4); 6D Decision 28 left parity unmeasured).
+1. **T2 fails between native thorvg and the shipped dotlottie-web** **Owner, 2026-11-15: (a).** (Decision 20 (4); 6D Decision 28 left parity unmeasured).
    - **(a, recommended)** Align first: pin the dotlottie-web release ≥ 7 days old whose embedded thorvg equals the native tag and re-measure; if none passes, preview takes Lottie layers from server rasters (`media.previewFrames {layers}`) until a passing pair exists, and the owner is asked again with the measured table. Why: keeps both of the owner's earlier choices (native on thorvg's latest tag, parity required by spec T2) and never shows an unmeasured renderer. *Where:* `third_party/lottie-pair.json`, `packages/preview/src/lottie/client.json`.
    - (b) Move native thorvg to the tag inside dotlottie-web (reverses Q10 (b); restores arch §27.10's original rule).
    - (c) Build thorvg for the browser ourselves from the same submodule (a clang/wasi-libc C++ toolchain for wasm32 and our own slot glue: parity by construction, a new build tool to pin).
    - (d) Accept the measured gap: lower T2 to the measured minimum and show a "Lottie approximate" notice.
-2. **The T2 threshold.**
+2. **The T2 threshold.** **Owner, 2026-11-15: (a).**
    - **(a, recommended)** Spec §13.2: PSNR ≥ 60 dB on every corpus frame, max |Δ| reported. Why: 60 dB is well below the 77.6 dB measured before and far above visible difference; a per-frame minimum catches one broken feature that a mean hides.
    - (b) Mean ≥ 60 dB and minimum ≥ 50 dB.
    - (c) Byte-identical (arch §27.10's v1.1.1/0.81.0 result), which only an aligned pair can meet.
-3. **Video ingest path.**
+3. **Video ingest path.** **Owner, 2026-11-15: (a).**
    - **(a, recommended)** `copyExternalImageToTexture` (spec §5.3), measured per browser and OS by `external_copy_t1`, with the planes path where it fails T1; goldens always on planes. *Where:* `packages/preview/src/provider.ts`.
    - (b) Planes always (`VideoFrame.copyTo` + our YUV ingest): parity by construction, a readback per frame on hardware decoders.
-4. **Where the mixer runs.**
+4. **Where the mixer runs.** **Owner, 2026-11-15: (a).**
    - **(a, recommended)** In the AudioWorklet (spec §8.3), switching to mix-ahead in the render worker when the measured quantum p99 passes 0.5 ms (Decision 14). *Where:* `packages/preview/src/audio/`.
    - (b) Mix-ahead always (simpler worklet, about 100 ms more latency after an edit or seek).
-5. **SVG in the client.**
+5. **SVG in the client.** **Owner, 2026-11-15: (a).**
    - **(a, recommended)** Only with the server's passing verdict, in a throwaway raster worker with a deadline (Decision 16). Why: the browser worker is a throwaway sandbox, `finisherd` still never parses SVG, and SVG layers then preview at interactive speed.
    - (b) Server-rasterised SVG only (`media.previewFrames {layers}`): no SVG parser in any client.
-6. **Server scrub frame format.**
+6. **Server scrub frame format.** **Owner, 2026-11-15: (a).**
    - **(a, recommended)** Lossless WebP with the `image-webp` already in the tree, ≤ 960 px (default 640), Task 19 records bytes and milliseconds per frame. *Where:* `crates/fin-workers/src/media/preview_frames.rs`.
    - (b) Add a pure-Rust lossy encoder (JPEG or WebP; a new dependency through the age and licence gates) for remote clients.
    - (c) PNG.
-7. **How the server learns the client's proxy codec.**
+7. **How the server learns the client's proxy codec.** **Owner, 2026-11-15: (a).**
    - **(a, recommended)** Per request (`media.proxy {codec}` from the client's probe; Decision 8). *Where:* `packages/preview/src/probe.ts`.
    - (b) A handshake field (spec §12's wording), with the server remembering each connection's preference.
-8. **Electron in the harness before sub-project 9 decides the shell.**
+8. **Electron in the harness before sub-project 9 decides the shell.** **Owner, 2026-11-15: (a).**
    - **(a, recommended)** Yes: the newest stable Electron ≥ 7 days, default and open-codecs builds, harness-only, to answer spec §12's *(verify)* early. Why: the answer decides H.264 proxies on the desktop and is cheap to get now.
    - (b) Chromium only until sub-project 9 picks a shell.
-9. **Graphic asset bytes reaching the client.**
+9. **Graphic asset bytes reaching the client.** **Owner, 2026-11-15: (a).**
    - **(a, recommended)** `media.url {asset}` for image, SVG, Lottie, LUT and matte assets up to 64 MiB, never video or audio originals (Decision 17).
    - (b) Server-made raster entries only: the client never receives asset bytes (every such layer through `media.previewFrames`).
-10. **Browser rows in Linux CI.**
+10. **Browser rows in Linux CI.** **Owner, 2026-11-15: (a).**
     - **(a, recommended)** Headless Chromium with SwiftShader WebGPU for T1/T2/T3/sampling and the e2e scenario; hardware and timing rows on hosts. Why: parity regressions are caught per commit; timing is not trustworthy on CI runners anyway.
     - (b) No browser rows in CI; harness on hosts only.
-11. **Capability-token limits.**
+11. **Capability-token limits.** **Owner, 2026-11-15: (a).**
     - **(a, recommended)** Keep 64 tokens and 8 streams per principal; the client pools 48 and 6 (Decision 7).
     - (b) Raise the per-principal limits for `device` principals (the app), e.g. 256 tokens and 16 streams.
 
-12. **Audio-only assets in preview** (Decision 13: they have no proxy).
+12. **Audio-only assets in preview** **Owner, 2026-11-15: (a).** (Decision 13: they have no proxy).
     - **(a, recommended)** Their `pcm48` entry (48 kHz `f32`, about 384 KB/s for stereo) through `media.url`. Why: exists today, is exactly the mixer's input (A0 holds), and on loopback the bandwidth does not matter. *Where:* `packages/preview/src/audio/feeder.ts`.
     - (b) A new audio-only Opus proxy recipe (64–128 kb/s, a 6B-1/6C-style worker change and a recipe v1), for remote clients.
     - (c) (a) on loopback and (b) for remote principals.
