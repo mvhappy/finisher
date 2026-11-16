@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::error::CoreError;
 use crate::model::Project;
+use crate::tx::{ChangeKind, Diff, EntityKind};
 
 use super::conflict::{Conflict, reasons};
 use super::engine::PreparedRebase;
@@ -120,4 +121,63 @@ fn keyframe_blame(e: &CoreError, theirs: &[(&str, &Footprint)]) -> Option<String
         .rev()
         .find(|(_, f)| f.touches.iter().any(|(x, t)| *x == entity && *t == touch))
         .map(|(tx, _)| tx.to_string())
+}
+
+/// What the re-run of a carving op did at the head beyond its own frame (CORE-1): an
+/// overwrite insert, move or trim, a roll or a slide carves whatever lies where it lands
+/// *there*, so a stale one would delete or trim an item another author added since without a
+/// word. The first item or transition `rerun` (the op's diff at the head) removed or moved an
+/// edge of, that `ours` (its footprint in its own frame) neither removed nor touched, that our
+/// transaction did not create, that is not on a track or timeline the op removes, and that an
+/// intervening record created or changed, is `SAME_EDGE`, blamed on the earliest such record.
+/// `bound` names the ids our placeholders took at the head.
+pub(super) fn carve_conflict(
+    ours: &Footprint,
+    rerun: &Diff,
+    bound: &std::collections::BTreeMap<String, String>,
+    created: &BTreeSet<String>,
+    theirs: &[(&str, &Footprint)],
+) -> Option<(&'static str, String)> {
+    let known = |x: &str| {
+        ours.removes.iter().chain(&ours.creates).any(|y| y == x)
+            || ours.touches.iter().any(|(y, _)| y == x)
+            || created.contains(x)
+    };
+    // What lies on a track or timeline the op removes (in its own frame, or at the head: a new
+    // track of a removed timeline) goes with it: removing an entity someone else edited (put
+    // something on) is no conflict, and a put-back of it is judged as one (`overwrite_conflict`).
+    let removed_here: BTreeSet<&str> = rerun
+        .changes
+        .iter()
+        .filter(|c| c.change == ChangeKind::Removed)
+        .map(|c| c.id.as_str())
+        .collect();
+    let with_container = |c: &crate::tx::Change| {
+        [&c.track, &c.timeline]
+            .into_iter()
+            .flatten()
+            .any(|t| ours.removes.contains(t) || removed_here.contains(t.as_str()))
+    };
+    rerun
+        .changes
+        .iter()
+        // A carve takes items and the transitions at their cuts.
+        .filter(|c| matches!(c.kind, EntityKind::Item | EntityKind::Transition))
+        .filter(|c| c.change == ChangeKind::Removed || c.edge.is_some())
+        .filter(|c| !with_container(c))
+        .map(|c| {
+            // An entity of ours is named by the placeholder that bound it.
+            bound
+                .iter()
+                .find(|(_, id)| **id == c.id)
+                .map_or(c.id.as_str(), |(p, _)| p.as_str())
+        })
+        .filter(|x| !known(x))
+        .find_map(|x| {
+            theirs.iter().find_map(|(tx, f)| {
+                let changed =
+                    f.creates.iter().any(|y| y == x) || f.touches.iter().any(|(y, _)| y == x);
+                changed.then(|| (reasons::SAME_EDGE, tx.to_string()))
+            })
+        })
 }
