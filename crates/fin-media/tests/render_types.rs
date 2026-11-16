@@ -190,6 +190,7 @@ fn params(purpose: RenderPurpose) -> RenderParams {
         out: None,
         overwrite: false,
         resolution: None,
+        confine: None,
         plan_samples: vec![],
         audio_plan: None,
     }
@@ -352,6 +353,21 @@ fn params_are_checked() {
     );
     // The template inside the params goes through the same checks as any other.
     assert_eq!(bad(&|p| p.template.audio.rate = 44_100), field("template"));
+}
+
+#[test]
+fn confine_is_project_or_absent() {
+    // Task 14 review B1: an agent's or an MCP principal's export is confined to its project.
+    let mut p = params(RenderPurpose::Export);
+    assert!(serde_json::to_value(&p).unwrap().get("confine").is_none());
+    p.confine = Some(fin_media::jobs::render::ExportConfine::Project);
+    let v = serde_json::to_value(&p).unwrap();
+    assert_eq!(v["confine"], json!("project"));
+    let back: RenderParams = serde_json::from_value(v.clone()).unwrap();
+    assert_eq!(back, p);
+    let mut other = v;
+    other["confine"] = json!("anywhere");
+    assert!(serde_json::from_value::<RenderParams>(other).is_err());
 }
 
 #[test]

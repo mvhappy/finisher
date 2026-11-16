@@ -174,6 +174,7 @@ fn params(r: &Read, from: Rational, to: Rational) -> RenderParams {
         out: None,
         overwrite: false,
         resolution: None,
+        confine: None,
         plan_samples: Vec::new(),
         audio_plan: None,
     }

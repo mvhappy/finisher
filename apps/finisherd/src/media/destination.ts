@@ -224,13 +224,15 @@ function reported(path: string, root: string): ExportFile {
  * - `name`: the file name is not [`exportNameOk`], or `out`'s folders are not spelled alike on
  *   every OS (`outSpellingOk`);
  * - `protected`: the folder is inside `.finisher`, `assets/` or one of `protect` (the server's
- *   data), by `lookDestination`'s rules;
+ *   data), by `lookDestination`'s rules; or, `confine`d (an agent's or an MCP principal's export,
+ *   review B1), its real folder (links followed) is not inside the project's real folder;
  * - `notWritable`: the folder cannot be resolved, its nearest existing ancestor is not a folder
  *   this process may write, or (with `create`) it cannot be made;
  * - `exists`: something is there, unless it is a regular file and `overwrite` is set (a folder or
  *   a link is never replaced).
  * Without `create` nothing is made or changed (the preflight); with it the folder is made and the
- * rules checked again after (the commit, Task 13).
+ * rules checked again after (the commit, Task 13), so a folder swapped for a link between the
+ * preflight and the commit is caught there.
  */
 export async function exportDestination(
   projectDir: string,
@@ -239,7 +241,7 @@ export async function exportDestination(
   name: string,
   overwrite: boolean,
   protect: ReadonlyArray<string> = [],
-  opts: { readonly create?: boolean } = {},
+  opts: { readonly create?: boolean; readonly confine?: boolean } = {},
 ): Promise<ExportDestination> {
   const file = out == null ? `${name}.mp4` : basename(resolve(projectDir, out));
   const asked = out == null ? join(projectDir, ...(purpose === "qaRender" ? QA_DIR : EXPORT_DIR), file) : resolve(projectDir, out);
@@ -249,7 +251,8 @@ export async function exportDestination(
   const dir = dirname(asked);
   const check = async (): Promise<ExportDestination | { readonly real: string; readonly root: string }> => {
     const g = await guard(projectDir, dir, protect);
-    return "why" in g ? { path: asked, file: lexical, problem: "protected" } : g;
+    if ("why" in g || (opts.confine === true && !inside(g.real, g.root))) return { path: asked, file: lexical, problem: "protected" };
+    return g;
   };
   let at: { readonly real: string; readonly root: string };
   try {
@@ -293,12 +296,12 @@ async function writable(dir: string): Promise<boolean> {
 
 /**
  * The scopes a `media.render` call needs (Decision 17): reading the project and submitting a job;
- * naming `out` writes where the caller chooses, which takes `project.write` too (as `fin look
- * --out`, 6A-2 review M1). Task 14's row in `packages/contracts/src/scopes.ts` must answer the
- * same (its test compares them).
+ * naming `out` writes where the caller chooses, and `overwrite` replaces a file, so either takes
+ * `project.write` too (as `fin look --out`, 6A-2 review M1; Task 14 review S1). Task 14's row in
+ * `packages/contracts/src/scopes.ts` must answer the same (its test compares them).
  */
-export function exportScopes(out: string | null | undefined): ReadonlyArray<Scope> {
-  return out == null ? ["project.read", "jobs.submit"] : ["project.read", "jobs.submit", "project.write"];
+export function exportScopes(out: string | null | undefined, overwrite = false): ReadonlyArray<Scope> {
+  return out == null && !overwrite ? ["project.read", "jobs.submit"] : ["project.read", "jobs.submit", "project.write"];
 }
 
 // ---- The commit temporaries (Decision 16) ----

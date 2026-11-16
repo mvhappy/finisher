@@ -78,7 +78,7 @@ const invalid = (field: string, why: string): FinError => finError("JOB_PARAMS_I
 /** `(project, branch, rev, timeline, from, to, template, purpose, destination)`: equal exports coalesce. */
 export function renderDedupe(p: RenderParams): string | undefined {
   const t = p.template;
-  return JSON.stringify([MEDIA_RENDER, p.projectId, p.branch, p.rev, p.timeline, String(p.from), String(p.to), t.name, t.version, p.pack?.id ?? null, p.pack?.version ?? null, p.purpose, p.out ?? null, p.overwrite === true]);
+  return JSON.stringify([MEDIA_RENDER, p.projectId, p.branch, p.rev, p.timeline, String(p.from), String(p.to), t.name, t.version, p.pack?.id ?? null, p.pack?.version ?? null, p.purpose, p.out ?? null, p.overwrite === true, p.confine ?? null]);
 }
 
 /** The template's frame, when it fixes one (`size: timeline` takes the timeline's, unknown here). */
@@ -246,7 +246,7 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
         if (dir === undefined) return yield* Effect.fail(finError("PROJECT_NOT_FOUND", `project ${p.projectId} is not open`, { projectId: p.projectId }, "open the project; the export is committed when it is"));
         // The destination's rules (Decision 17), its folder made; "exists" is decided below.
         const dest = yield* Effect.tryPromise({
-          try: () => exportDestination(dir, p.out, p.purpose, `${p.timeline}-${p.template.name}`, true, [deps.serverData], { create: true }),
+          try: () => exportDestination(dir, p.out, p.purpose, `${p.timeline}-${p.template.name}`, true, [deps.serverData], { create: true, confine: p.confine === "project" }),
           catch: toFinError,
         });
         if (dest.problem !== undefined) {

@@ -938,6 +938,7 @@ fn render_params(fx: &Fixture) -> Value {
         out: None,
         overwrite: false,
         resolution: None,
+        confine: None,
         plan_samples: range
             .sample_frames()
             .into_iter()

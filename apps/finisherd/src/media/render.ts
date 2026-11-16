@@ -8,7 +8,9 @@
 //   this machine cannot produce that one (`EXPORT_TEMPLATE_UNSUPPORTED`), `av1-web`; the answer
 //   says which it took and why (`picked`). A named template is never switched (Decision 5);
 // then runs the preflight at that rev (`media/preflight.ts`, the media cache naming the proxies
-// of the missing originals). A dry run answers `{preflight}` and fires nothing. A refusal fails
+// of the missing originals, by the fingerprints of that snapshot). An agent's or an MCP
+// principal's export is confined (review B1): its destination's real folder must lie inside the
+// project's real folder, at the preflight and again at the commit (`confine: project`). A dry run answers `{preflight}` and fires nothing. A refusal fails
 // with the first refusal's code (its exit code) and every refusal in `details.refusals`. Else
 // `PreRender` fires (blocking; for every principal; `names: ["media.render"]`): a block, or a
 // hook that times out or fails (it fails closed, `hooks/engine.ts`), is `HOOK_BLOCKED` and no job
@@ -67,6 +69,8 @@ export interface RenderRpcDeps extends Omit<ExportPreflightDeps, "projects"> {
   readonly packs?: PackTemplates;
   /** Absent: no hooks (a server without the agent runtime). */
   readonly hooks?: RenderHookPort;
+  /** The media cache's proxies, asked about the assets whose original is gone (named in the refusal, never used). */
+  readonly proxyOf?: ProxyOf;
 }
 
 export interface RenderCaller {
@@ -118,25 +122,16 @@ export function refusalError(report: PreflightReport): FinError {
   return finError(first.code, `${first.message}${more}`, { ...details, refusals: report.refusals, warnings: report.warnings }, first.fix);
 }
 
-/** The media cache's side of the preflight's `proxies` (Task 14): an asset's current `1080` proxy, by its fingerprint at the branch head. */
-export function cacheProxies(
-  registry: Pick<ProjectRegistryShape, "snapshot">,
-  cache: () => { currentProxy(fingerprint: string, projects: ReadonlyArray<string>): Promise<unknown> } | undefined,
-): NonNullable<ExportPreflightDeps["proxies"]> {
-  return (projectId, branch, assets) =>
-    Effect.gen(function* () {
-      const c = cache();
-      if (c === undefined) return [];
-      const snap = yield* registry.snapshot(projectId, branch);
-      const all = ((snap.project as { assets?: Record<string, { fingerprint?: string }> } | null)?.assets ?? {}) as Record<string, { fingerprint?: string }>;
-      const found: string[] = [];
-      for (const a of assets) {
-        const fp = all[a]?.fingerprint;
-        if (fp !== undefined && (yield* Effect.promise(() => c.currentProxy(fp, [projectId]).catch(() => null))) != null) found.push(a);
-      }
-      return found;
-    });
+/** Whether the media cache holds a current `1080` proxy of an asset's content (by its model fingerprint), serving `projectId`. */
+export type ProxyOf = (projectId: string, fingerprint: string) => Effect.Effect<boolean, FinError>;
+
+/** [`ProxyOf`] over the media cache (`currentProxy`); a failed lookup names none. */
+export function cacheProxyOf(cache: () => { currentProxy(fingerprint: string, projects: ReadonlyArray<string>): Promise<unknown> } | undefined): ProxyOf {
+  return (projectId, fingerprint) => Effect.promise(async () => (await cache()?.currentProxy(fingerprint, [projectId]).catch(() => null)) != null);
 }
+
+/** Principals whose export is confined to their project's folder (review B1); a person's is not (Decision 17). */
+export const confinedPrincipal = (p: Principal): boolean => p.kind === "agent" || p.kind === "mcp";
 
 function resultOf(job: JobView): Effect.Effect<unknown, FinError> {
   if (job.state === "succeeded") return Effect.succeed(job.result);
@@ -166,10 +161,22 @@ export function render(deps: RenderRpcDeps, caller: RenderCaller, req: RenderReq
       }
     }
     const purpose: RenderPurpose = req.purpose ?? "export";
+    const confine = confinedPrincipal(caller.principal);
+    // The proxies by the model's fingerprints in the snapshot read above, at the rev the facts are read at.
+    const assets = ((snap.project as { assets?: Record<string, { fingerprint?: string }> } | null)?.assets ?? {}) as Record<string, { fingerprint?: string }>;
+    const proxyOf = deps.proxyOf;
+    const proxies =
+      proxyOf === undefined
+        ? deps.proxies
+        : (projectId: string, _branch: string, gone: ReadonlyArray<string>) =>
+            Effect.filter(gone, (a) => {
+              const fp = assets[a]?.fingerprint;
+              return fp === undefined ? Effect.succeed(false) : proxyOf(projectId, fp);
+            });
     const preflightOf = (template: FormatTemplate): Effect.Effect<ExportPreflight, FinError> =>
       exportPreflightOf(
-        { ...deps, projects: deps.registry },
-        { projectId: req.projectId, branch, timeline: tl.id, from: req.from, to: req.to, rev: snap.rev, template, purpose, out: req.out, overwrite: req.overwrite },
+        { ...deps, projects: deps.registry, ...(proxies === undefined ? {} : { proxies }) },
+        { projectId: req.projectId, branch, timeline: tl.id, from: req.from, to: req.to, rev: snap.rev, template, purpose, out: req.out, overwrite: req.overwrite, confine },
       );
 
     // The template (owner answers 6 (b) and 12).
@@ -227,6 +234,8 @@ export function render(deps: RenderRpcDeps, caller: RenderCaller, req: RenderReq
       outName: "export.mp4",
       ...(req.out === undefined ? {} : { out: req.out }),
       ...(req.overwrite === true ? { overwrite: true } : {}),
+      // An agent's or an MCP principal's: the commit holds the destination inside the project again.
+      ...(confine ? { confine: "project" as const } : {}),
     };
     const job = yield* deps.engine.submit(caller.owner, { kind: MEDIA_RENDER, params, project: req.projectId });
     if (req.wait === false) return { job, ...said };

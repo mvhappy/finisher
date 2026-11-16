@@ -1878,6 +1878,16 @@ export type EventPayload =
       payload: RenderSample;
     };
 /**
+ * Where an export may be committed (6E Task 14 review B1): set for an agent's or an MCP
+ * principal's export, whose destination's real folder must lie inside the project's real
+ * folder (no library root, no link out), at preflight and again at the commit; absent: a
+ * person's, anywhere but the protected folders (Decision 17).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ExportConfine".
+ */
+export type ExportConfine = "project";
+/**
  * Why a render runs (Decision 1): the policy purpose, the default destination
  * (`workspace/shared/exports/` or `workspace/shared/qa/`) and the journal.
  *
@@ -10923,6 +10933,11 @@ export interface RenderParams {
    * The branch of the snapshot (an id, a name or `<name>#<id>`).
    */
   branch: string;
+  /**
+   * The destination's confinement (`project` for an agent's or an MCP principal's export);
+   * read by `finisherd` only, at preflight and at the commit.
+   */
+  confine?: ExportConfine;
   /**
    * BLAKE3 (lowercase hex) of the preflight facts' canonical JSON; `prepare` recomputes the
    * facts at `rev` and refuses when they moved.

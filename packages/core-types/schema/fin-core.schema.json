@@ -5654,6 +5654,13 @@
       ],
       "type": "object"
     },
+    "ExportConfine": {
+      "description": "Where an export may be committed (6E Task 14 review B1): set for an agent's or an MCP\nprincipal's export, whose destination's real folder must lie inside the project's real\nfolder (no library root, no link out), at preflight and again at the commit; absent: a\nperson's, anywhere but the protected folders (Decision 17).",
+      "enum": [
+        "project"
+      ],
+      "type": "string"
+    },
     "ExportFile": {
       "additionalProperties": false,
       "description": "Where the export was written (Decision 17): inside the project by its project-relative\npath, outside it by the file name only (never a path).",
@@ -18784,6 +18791,14 @@
         "branch": {
           "description": "The branch of the snapshot (an id, a name or `<name>#<id>`).",
           "type": "string"
+        },
+        "confine": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ExportConfine"
+            }
+          ],
+          "description": "The destination's confinement (`project` for an agent's or an MCP principal's export);\nread by `finisherd` only, at preflight and at the commit."
         },
         "factsDigest": {
           "description": "BLAKE3 (lowercase hex) of the preflight facts' canonical JSON; `prepare` recomputes the\nfacts at `rev` and refuses when they moved.",

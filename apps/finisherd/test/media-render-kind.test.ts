@@ -685,6 +685,45 @@ describe("the commit (onSucceeded)", () => {
     expect(readFileSync(c.dest).equals(readFileSync(f.file))).toBe(true);
   });
 
+  test.skipIf(process.platform === "win32")("render_commit_confined_refuses_outside_the_project (review B1)", { timeout: 600_000 }, async () => {
+    const f = await realExport();
+    if (f === undefined) return;
+    const outside = realpathSync(mkdtempSync(join(work, "outside-")));
+    const refused = async (params: RenderParams, what: string) => {
+      const c = commitRig(f);
+      const s = stage(f.serverData, f.file);
+      const out = await commit(c.k, ctxOf(s, params, f.report, f.sizeCap));
+      expect(out, what).toMatchObject({ ok: false, error: { code: "EXPORT_DESTINATION", details: { reason: "protected" } } });
+      expect(readdirSync(outside), what).toEqual([]);
+      expect(existsSync(s.out), what).toBe(true);
+      expect(c.observed.calls, what).toEqual([]);
+    };
+    // A folder that was real at the preflight, swapped for a link out before the commit.
+    const c = commitRig(f);
+    const folder = dirname(c.dest);
+    mkdirSync(folder, { recursive: true });
+    rmSync(folder, { recursive: true });
+    symlinkSync(outside, folder);
+    await refused({ ...c.params, confine: "project" }, "swapped out folder");
+    // An absolute `out` outside the project (a library root, say).
+    await refused({ ...f.params, out: join(outside, "x.mp4"), confine: "project" }, "library-root out");
+    // The default destination's folder made a link out (QA renders' folder, so the other tests' exports stay put).
+    const qa = join(f.p.dir, "workspace", "shared", "qa");
+    mkdirSync(dirname(qa), { recursive: true });
+    symlinkSync(outside, qa);
+    try {
+      await refused({ ...f.params, purpose: "qaRender", confine: "project" }, "linked default folder");
+    } finally {
+      rmSync(qa);
+    }
+    // A person's absolute --out outside the project still commits there (Decision 17).
+    const person = commitRig(f);
+    const s = stage(f.serverData, f.file);
+    const out = await commit(person.k, ctxOf(s, { ...f.params, out: join(outside, "final.mp4") }, f.report, f.sizeCap));
+    expect(out).toMatchObject({ ok: true, value: { report: { file: { external: true, name: "final.mp4" } } } });
+    expect(readFileSync(join(outside, "final.mp4")).equals(readFileSync(f.file))).toBe(true);
+  });
+
   test("render_commit_timeout_cancels_copy", { timeout: 600_000 }, async () => {
     const f = await realExport();
     if (f === undefined) return;

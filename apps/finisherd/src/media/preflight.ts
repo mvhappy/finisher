@@ -120,6 +120,8 @@ export interface ExportPreflightRequest {
   /** `--out`: absolute, or relative to the project folder. */
   readonly out?: string | undefined;
   readonly overwrite?: boolean | undefined;
+  /** An agent's or an MCP principal's export: the destination's real folder must lie inside the project's (review B1). */
+  readonly confine?: boolean | undefined;
 }
 
 export interface ExportPreflight {
@@ -141,7 +143,7 @@ export function exportPreflightOf(deps: ExportPreflightDeps, req: ExportPrefligh
     );
     const dir = deps.projects.dirOf(req.projectId);
     if (dir === undefined) return yield* Effect.fail(finError("PROJECT_NOT_FOUND", `project ${req.projectId} is not open here`, { projectId: req.projectId }));
-    const destination = yield* attempt(() => exportDestination(dir, req.out, req.purpose, `${render.timeline}-${req.template.name}`, req.overwrite === true, [deps.serverData]));
+    const destination = yield* attempt(() => exportDestination(dir, req.out, req.purpose, `${render.timeline}-${req.template.name}`, req.overwrite === true, [deps.serverData], { confine: req.confine === true }));
     // A destination with a problem is refused whatever the room there, and its folder may be
     // one this process cannot enter: not measured. A measure that fails is unknown.
     const measure = (path: string): Promise<number> => (deps.freeBytes ?? freeBytes)(path).catch(() => UNKNOWN_FREE_BYTES);
