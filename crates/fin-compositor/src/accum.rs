@@ -88,6 +88,11 @@ pub fn mix_encoded(dst: [f32; 4], blended: [f32; 4], w: f32) -> [f32; 4] {
 /// so a side weighs by its alpha and transparency never darkens the mix (RENDER-5). As a lerp
 /// of the straight linear colours by `w·αb / αm`, which is `w` when the alphas are equal: then
 /// (and for two opaque values, 6A's mix with alpha 1) the operation order is the plain lerp's.
+///
+/// Numerical limits (f32): the form is the formula's algebra, not its rounding. Where `αm`
+/// cancels to 0 or below (e.g. `αd = 1`, `αb = 1e-8`, `w = 1`) the texel is 0, and a tiny `αm`
+/// gives a finite colour scaled by it, far below the 8-bit output quantum. Callers never mix
+/// at `w` of 0 or 1: `transition::mix` takes the side itself there.
 pub fn mix_linear(dst: [f32; 4], blended: [f32; 4], w: f32) -> [f32; 4] {
     let lerp = |d: f32, b: f32, w: f32| {
         let (d, b) = (to_linear(d), to_linear(b));
@@ -120,6 +125,29 @@ pub fn mix_linear(dst: [f32; 4], blended: [f32; 4], w: f32) -> [f32; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Near-transparent sides stay finite and in range at every weight, and an alpha that
+    /// cancels to 0 gives the zero texel (review follow-up to RENDER-5).
+    #[test]
+    fn dissolve_near_zero_alpha_is_finite() {
+        let (d, b) = ([1.0, 0.0, 0.0, 1.0], [1e-8, 0.0, 0.0, 1e-8]);
+        for k in 0..=64 {
+            let w = k as f32 / 64.0;
+            for m in [
+                mix_linear(d, b, w),
+                mix_linear(b, d, w),
+                mix_linear(b, b, w),
+            ] {
+                assert!(
+                    m.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)),
+                    "{w}: {m:?}"
+                );
+                assert!(m[0] <= m[3] + 1e-6, "premultiplied at {w}: {m:?}");
+            }
+        }
+        assert_eq!(mix_linear(d, b, 1.0), [0.0; 4]);
+        assert_eq!(mix_linear([0.0; 4], [0.0; 4], 0.5), [0.0; 4]);
+    }
 
     /// Mixing two equal values gives them back; opaque mixes keep alpha 1.
     #[test]
