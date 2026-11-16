@@ -29,8 +29,12 @@ pub const SVG_STACK: &str = "usvg 0.49.0, resvg 0.49.0";
 /// aspect kept, and the memory policy (`RLIMIT_AS` the bound; a sampler's kill not kept); 4
 /// (follow-up review of 6b3cffbb): bare `@`s counted, a prefixed `style` and `id` read as usvg
 /// reads them, CSS comments and strings unable to hide a block's declarations, simplecss's cost
-/// as rows / 6 + columns, function bodies skipped, `MAX_EQUALS` 4,000,000.
-pub const SVG_PREPASS_VERSION: u32 = 4;
+/// as rows / 6 + columns, function bodies skipped, `MAX_EQUALS` 4,000,000; 5 (follow-up review
+/// of 455bb558): attribute values normalised as roxmltree normalises them (a raw line break or
+/// tab is a space), so a `style` split by raw newlines costs simplecss's one-line column walks,
+/// and a function body skipped only when nothing in it opens a comment or a string (second review
+/// of 455bb558: `/*a(*/` hid the terms after it).
+pub const SVG_PREPASS_VERSION: u32 = 5;
 
 /// The job's one input file (in `in/`).
 pub const SVG_CHECK_INPUT: &str = "in/svg.svg";

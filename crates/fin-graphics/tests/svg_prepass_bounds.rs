@@ -39,14 +39,18 @@ fn run(text: String) -> (Result<(), (String, String)>, Duration) {
         .expect("the pre-pass took over 20 s")
 }
 
-/// Refused `SVG_UNSAFE` with `reason` in its reason, within 2 s (a debug build; the old pre-pass
-/// took from 1.3 s to past a minute on these).
+/// Refused `SVG_UNSAFE` with `reason` in its reason, within 2 s with `FIN_STRICT_TIMING=1` (a
+/// debug build on a quiet machine; the old pre-pass took from 1.3 s to past a minute on these),
+/// 10 s otherwise: at load average 30 a 1 s refusal took 4.8 s (follow-up review of 455bb558,
+/// 3). The reason, which only the scan or the graph's budget gives, is asserted either way.
 fn refused_fast(name: &str, text: String, reason: &str) {
     let (r, took) = run(text);
     let (code, why) = r.expect_err(name);
     assert_eq!(code, "SVG_UNSAFE", "{name}: {why}");
     assert!(why.contains(reason), "{name}: {why:?} lacks {reason:?}");
-    assert!(took < Duration::from_secs(2), "{name} took {took:?}");
+    let strict = std::env::var("FIN_STRICT_TIMING").is_ok_and(|v| v == "1");
+    let limit = Duration::from_secs(if strict { 2 } else { 10 });
+    assert!(took < limit, "{name} took {took:?}");
 }
 
 fn accepted(name: &str, text: String) {
@@ -399,6 +403,29 @@ fn simplecss_term_scans_are_bounded() {
         attr(format!("fill:{}", rep("#0a- ", n / 2))),
         why,
     );
+    // roxmltree normalises an attribute value (follow-up review of 455bb558, blocker 1): a raw
+    // `\n`, `\r` or `\t` is a space and a `\r\n` pair one space, so simplecss sees one line and
+    // walks each error's column back to its start. Before: accepted, simplecss alone 4.8 s.
+    for (name, sep) in [("lf", "\n"), ("crlf", "\r\n"), ("cr", "\r"), ("tab", "\t")] {
+        refused_fast(
+            &format!("q_numterms_attr_raw_{name}"),
+            attr(format!("stroke-dasharray:{}", terms(sep, n))),
+            why,
+        );
+    }
+    // A `&#10;` is a newline the parser keeps: each line's column walk stays short.
+    let c = scan::check(&attr(format!("stroke-dasharray:{}", terms("&#10;", n)))).unwrap();
+    assert!(c.css_cols <= 2 * n as u64, "{c:?}");
+    // A `\r&#10;` is a space then a newline (half as many terms: three bytes each, their rows
+    // alone would pass the bound); a `\n` in a style sheet's text stays a newline.
+    let c = scan::check(&attr(format!(
+        "stroke-dasharray:{}",
+        terms("\r&#10;", n / 2)
+    )))
+    .unwrap();
+    assert!(c.css_cols <= 2 * n as u64, "{c:?}");
+    let c = scan::check(&sheet(format!("stroke-dasharray:{}", terms("\n", n)))).unwrap();
+    assert!(c.css_cols <= 2 * n as u64, "{c:?}");
 }
 
 /// The scan reads character references as the parser does (S5): `&#58;`, `&#123;`, `&#44;` and
@@ -656,6 +683,88 @@ fn css_comments_and_strings_hide_nothing() {
         format!("{H}<style>{css}</style></svg>"),
         "declarations count once per selector",
     );
+}
+
+/// A function opener simplecss never reads as one (in a comment or a string) hides no terms
+/// (second review of 455bb558, A): `/*a(*/` made the scan skip every term after it as a function
+/// body (accepted at a `css_scan` of 2 × 10⁵), while simplecss skips the comment and pays for each.
+/// The same through a string, and through a quote count thrown off by a body cut at a `;`.
+#[test]
+fn function_openers_in_comments_and_strings_hide_no_terms() {
+    let terms = vec!["1"; 100_000].join(" ");
+    let why = "style text too long";
+    for (name, open) in [
+        ("comment", "/*a(*/"),
+        ("string", "'a(' "),
+        ("cut", r#"a(;")"x(" "#),
+    ] {
+        let attr = format!(
+            r#"{H}<rect style="stroke-dasharray:{}{terms}"/></svg>"#,
+            open.replace('"', "&quot;")
+        );
+        refused_fast(&format!("fn_{name}_attr"), attr, why);
+        let sheet =
+            format!("{H}<style>rect{{stroke-dasharray:{open}{terms}}}</style><rect/></svg>");
+        refused_fast(&format!("fn_{name}_sheet"), sheet, why);
+    }
+    refused_fast(
+        "fn_comment_before_name_attr",
+        format!(r#"{H}<rect style="/*a(*/stroke-dasharray:{terms}"/></svg>"#),
+        why,
+    );
+    // A plain body is still skipped: `rgba(…)` and `url(…)` cost nothing.
+    let c = scan::check(&format!(
+        r#"{H}<rect style="fill:{}"/></svg>"#,
+        rep("rgba(0,0,0,.5) url(#a) ", 10_000)
+    ))
+    .unwrap();
+    // Only the `:`, at offset 4, is an error.
+    assert_eq!(c.css_rows, 4, "{c:?}");
+}
+
+/// A `{` or `}` in a comment or a string closes or opens no block for the cost of the terms after
+/// it (third review of 455bb558: 120 KB of terms behind a `/*}*/` or `"}"` were accepted and took
+/// the real worker 4.8–5.3 s), in a sheet's selector, value or function body and in a `style`.
+#[test]
+fn braces_in_comments_and_strings_hide_no_terms() {
+    let terms = vec!["1"; 60_000].join(" ");
+    let why = "style text too long";
+    for (name, hide) in [
+        ("comment_close", "/*}*/"),
+        ("dq_close", r#""}""#),
+        ("sq_close", "'}'"),
+        ("comment_open", "/*{*/"),
+        ("dq_open", r#""{""#),
+    ] {
+        let sheets = [
+            format!("rect{hide}{{stroke-dasharray:{terms}}}"),
+            format!("rect{{{hide}stroke-dasharray:{terms}}}"),
+            format!("rect{{stroke-dasharray:{hide} {terms}}}"),
+            format!("rect{{stroke-dasharray:a({hide} {terms})}}"),
+        ];
+        for (k, css) in sheets.iter().enumerate() {
+            refused_fast(
+                &format!("brace_{name}_sheet{k}"),
+                format!("{H}<style>{css}</style><rect/></svg>"),
+                why,
+            );
+        }
+        let hide = hide.replace('"', "&quot;");
+        for (k, v) in [
+            format!("{hide}stroke-dasharray:{terms}"),
+            format!("stroke-dasharray:{hide} {terms}"),
+            format!("stroke-dasharray:a({hide} {terms})"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            refused_fast(
+                &format!("brace_{name}_attr{k}"),
+                format!(r#"{H}<rect style="{v}"/></svg>"#),
+                why,
+            );
+        }
+    }
 }
 
 /// simplecss's column count walks back only to the last newline and its row count is a fast

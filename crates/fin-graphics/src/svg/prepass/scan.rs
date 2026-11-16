@@ -47,7 +47,7 @@ mod css;
 mod refs;
 
 use css::{Css, style_attribute, urls};
-use refs::decode;
+use refs::{decode, decode_attribute};
 
 /// The most bytes of style text: every `<style>`'s content and every `style` attribute.
 pub const MAX_STYLE_BYTES: u64 = 32 << 20;
@@ -308,8 +308,9 @@ fn element(
         };
         let v0 = i + 1;
         let v1 = memchr::memchr(q, &t[v0..]).map_or(t.len(), |e| v0 + e);
-        // As the parser will read it: character references decoded (S5).
-        let value = decode(&t[v0..v1]);
+        // As the parser will read it: normalised, character references decoded (S5; follow-up
+        // review of 455bb558, 1: a raw line break is a space, so it starts no line for simplecss).
+        let value = decode_attribute(&t[v0..v1]);
         let value = &value[..];
         i = (v1 + 1).min(t.len());
         attrs += 1;

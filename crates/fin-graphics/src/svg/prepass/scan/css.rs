@@ -12,8 +12,12 @@
 //!   (`1`, `-1`, `.5`, `1.5`) followed by neither `%` nor an identifier, and a `#` followed by no
 //!   identifier (`#0`, `#231f20`), found as simplecss's `consume_term` finds them, so `1 1 1`,
 //!   `1,1,1`, `1-1-1`, `1.1.1` and `#0#0` count one per term. Identifiers are skipped as simplecss
-//!   skips them, and so is a function's body (`rgba(0,0,0,.5)`, to its `)`, or here at the latest
-//!   to a `;`, `{` or `}`); strings and comments are not, so their contents count too;
+//!   skips them, and so is a function's body (`rgba(0,0,0,.5)`, `url(#a)`) **only when its first
+//!   `)` comes before any quote, `/`, `;`, `{` or `}`** (second review of 455bb558, A): such a
+//!   body holds nothing that opens or closes a comment or a string, so its terms cost simplecss
+//!   nothing whether it reads them as a function, a string's or a comment's contents; any other
+//!   body is read term by term (`/*a(*/` and `'a('` opened a function simplecss never sees, and hid
+//!   every term after them). Strings and comments are not skipped, so their contents count too;
 //! - **every `@` that no identifier follows** (follow-up review of 6b3cffbb, 1): simplecss's
 //!   `consume_at_rule` fails to read its name, and the next `@` fails again.
 //!
@@ -40,8 +44,20 @@ struct Cost {
     cols: u64,
     /// Where the current line starts.
     line: u64,
-    /// In a function's body (its terms are skipped).
-    function: bool,
+}
+
+/// The `)` that ends a plain function body starting at `t[from]` (`Ok`), or the byte that makes
+/// it not plain or the end of `t` (`Err`): see the module doc.
+fn plain_body(t: &[u8], from: usize) -> Result<usize, usize> {
+    let rest = t.get(from..).unwrap_or_default();
+    match rest
+        .iter()
+        .position(|b| matches!(b, b')' | b'"' | b'\'' | b'/' | b';' | b'{' | b'}'))
+    {
+        Some(k) if rest[k] == b')' => Ok(from + k),
+        Some(k) => Err(from + k),
+        None => Err(t.len()),
+    }
 }
 
 impl Cost {
@@ -54,6 +70,9 @@ impl Cost {
     /// it does not skip and that byte's index.
     fn walk(&mut self, t: &[u8], base: u64, mut structure: impl FnMut(usize, u8)) {
         let at = |i: usize| base.saturating_add(i as u64);
+        // The plain function body being skipped ends at `body` (its `)`); no body before
+        // `not_plain` is plain (a body is looked at once, so the walk stays linear).
+        let (mut body, mut not_plain) = (0, 0);
         let mut i = 0;
         while i < t.len() {
             let b = t[i];
@@ -63,11 +82,8 @@ impl Cost {
                 b'@' if ident(t, i + 1).is_err() => self.error(at(i + 1)),
                 _ => {}
             }
-            if matches!(b, b')' | b';' | b'{' | b'}') {
-                self.function = false;
-            }
             structure(i, b);
-            if !self.function {
+            if i >= body {
                 let (end, error) = term(t, i);
                 if let Some(e) = error {
                     self.error(at(e));
@@ -75,8 +91,12 @@ impl Cost {
                 if end > i {
                     if t.get(end) == Some(&b'(')
                         && !matches!(b, b'#' | b'+' | b'-' | b'.' | b'0'..=b'9')
+                        && end >= not_plain
                     {
-                        self.function = true;
+                        match plain_body(t, end + 1) {
+                            Ok(close) => body = close,
+                            Err(at) => not_plain = at,
+                        }
                     }
                     i = end;
                     continue;
@@ -366,8 +386,13 @@ mod tests {
         assert_eq!(cost("rgba(0,0,0,.5) url(1 1 1) @media x"), 0);
         // Each bare `@` is an error just after it (offsets 1, 2, 3).
         assert_eq!(cost("@@@"), 1 + 2 + 3);
-        // A function is skipped to its `)`, or at the latest to a `;`.
-        assert_eq!(cost("a(1;1 "), 5);
+        // A body that a `;`, a quote, a `/` or a brace cuts before its `)` is read term by term.
+        assert_eq!(cost("a(1;1 "), 3 + 5);
+        assert_eq!(cost("a(1 'x' 1)"), 3 + 9);
+        assert_eq!(cost("/*a(*/1 1"), 7 + 9);
+        assert_eq!(cost("'a(' 1 1"), 6 + 8);
+        // No `)` at all: nothing is skipped (and the body is looked at once).
+        assert_eq!(cost("a(1 1"), 3 + 5);
     }
 
     #[test]
