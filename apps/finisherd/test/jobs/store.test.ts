@@ -56,7 +56,7 @@ describe("job store", () => {
     open.splice(0);
     const s = control();
     expect(meta(s, "formatVersion.jobs")).toBe("4");
-    expect(meta(s, "minReaderVersion.jobs")).toBe("1");
+    expect(meta(s, "minReaderVersion.jobs")).toBe("4");
     const tables = (s.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((t) => t.name);
     expect(tables).toEqual(expect.arrayContaining(["jobs", "job_items"]));
     // `phase` defaults to `run`.
@@ -73,6 +73,19 @@ describe("job store", () => {
     rmSync(dir, { recursive: true, force: true });
     dir = mkdtempSync(join(tmpdir(), "jobs-store-"));
     expect(meta(control(), "formatVersion.jobs")).toBe("4");
+  });
+
+  test("a reader before jobs 0004 refuses the database: it would replay a matte job's hooks without its caller (review B4)", async () => {
+    const s = control();
+    expect(meta(s, "minReaderVersion.jobs")).toBe("4");
+    await s.close();
+    open.splice(0);
+    const older = new ChainRegistry();
+    const core = CONTROL_CHAINS.get("core")!;
+    older.register("core", core.migrations, core);
+    const jobs = CONTROL_CHAINS.get("jobs")!;
+    older.register("jobs", jobs.migrations.slice(0, 3), { formatVersion: 3, minReaderVersion: 1 });
+    expect(() => control(older)).toThrow(expect.objectContaining({ code: "CONTROL_DB_TOO_NEW" }));
   });
 
   test("list_reads_its_order_from_an_index", () => {

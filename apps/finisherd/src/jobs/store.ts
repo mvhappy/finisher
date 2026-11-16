@@ -24,8 +24,11 @@ import { jobs0004 } from "../control/migrations/jobs/0004.ts";
 import { ulid } from "../control/ulid.ts";
 import type { ItemOutcome } from "./kinds.ts";
 
-// 0002 and 0004 only add a column an older reader ignores, 0003 only indexes: it still reads the chain.
-registerChain("jobs", [jobs0001, jobs0002, jobs0003, jobs0004], { formatVersion: 4, minReaderVersion: 1 });
+// 0002 only adds a column an older reader ignores and 0003 only indexes. 0004's `host` must not be
+// ignored: a reader before it would replay a recovered matte job's `onSucceeded` without the
+// caller's guard, and job kinds are looked up by name alone (no reader refuses a kind version), so
+// only the chain fences it: readers before 4 refuse the database (6D Task 17 review B4).
+registerChain("jobs", [jobs0001, jobs0002, jobs0003, jobs0004], { formatVersion: 4, minReaderVersion: 4 });
 
 const DAY_MS = 86_400_000;
 export const RETENTION_MAX_AGE_MS = 7 * DAY_MS;
