@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import { resolveCliHome } from "../src/agent/cli-home-core.ts";
 import { type CliHomeRule, cliHomeRule, ruleFor } from "../src/agent/cli-home-rule.ts";
 import { cliHomeVerdict, hostEnv, type PathEnv } from "../src/agent/cli-paths.ts";
+import { linkOrSkip } from "./support/link-or-skip.ts";
 
 const HOST = process.platform;
 const homeVar = (home: string): NodeJS.ProcessEnv => (HOST === "win32" ? { USERPROFILE: home } : { HOME: home });
@@ -193,4 +194,63 @@ test("a heavy CLI home is never walked whole: a secure-storage folder at ~/.clau
   linkSync(cred, join(ws, "cred-alias"));
   expect(cliHomeVerdict(secure, ws, "Read", { file_path: join(ws, "cred-alias") }, heavy)).toBe("aliased");
   expect(secure.credentials).toContain(join(claude, ".credentials.json"));
+});
+
+// Windows PC run at af4889d3: a link a listing shows is walked by its link text (no `lstat` of it
+// first) and its kind's `stat` serves its walk too; nothing else changes. Folder links are junctions
+// on Windows (`linkOrSkip`), so these run there unprivileged.
+function linkFarm(n: number) {
+  const farm = join(home, ".claude", "unknown-folder");
+  const target = join(root, "elsewhere");
+  mkdirSync(target, { recursive: true });
+  put(join(target, "plain.txt"));
+  const links = Array.from({ length: n }, (_, i) => join(farm, `link${i}`));
+  for (const l of links) linkOrSkip(target, l, true);
+  return { farm, target, links };
+}
+function counted(over: Partial<PathEnv> = {}) {
+  const native = { ...hostEnv(), ...over };
+  const calls: Record<string, string[]> = { lstat: [], readlink: [], fileId: [] };
+  const env: PathEnv = {
+    ...native,
+    lstat: (p) => (calls.lstat!.push(p), native.lstat(p)),
+    readlink: (p) => (calls.readlink!.push(p), native.readlink(p)),
+    fileId: (p) => (calls.fileId!.push(p), native.fileId(p)),
+  };
+  return { env, calls };
+}
+
+test("a listed link costs one readlink and one stat, no lstat (Windows PC run at af4889d3)", () => {
+  const { links } = linkFarm(50);
+  const { env, calls } = counted();
+  expect(cliHomeVerdict(ruleFor(rule, true), ws, "Read", { file_path: put(join(ws, "plain.txt")) }, env)).toBe(false);
+  for (const l of links) {
+    expect(calls.lstat!.filter((p) => p === l)).toHaveLength(0);
+    expect(calls.readlink!.filter((p) => p === l)).toHaveLength(1);
+    expect(calls.fileId!.filter((p) => p === l)).toHaveLength(1);
+  }
+});
+
+test("a listed link whose text cannot be read is asked of lstat, and then fails closed", () => {
+  const { links } = linkFarm(3);
+  const bad = links[1]!;
+  const native = hostEnv();
+  const { env, calls } = counted({ readlink: (p) => (p === bad ? (() => { throw Object.assign(new Error("injected EIO"), { code: "EIO" }); })() : native.readlink(p)) });
+  expect(cliHomeVerdict(ruleFor(rule, true), ws, "Read", { file_path: put(join(ws, "plain.txt")) }, env)).toBe("incomplete");
+  expect(calls.lstat!.filter((p) => p === bad)).toHaveLength(1);
+});
+
+test("an entry a listing calls a link that lstat does not (a non-link reparse point) is walked as a folder", () => {
+  const farm = join(home, ".claude", "unknown-folder");
+  const plain = join(farm, "placeholder");
+  put(join(plain, "inside.txt"));
+  const native = hostEnv();
+  const env: PathEnv = {
+    ...native,
+    readdir: (p) => {
+      const es = native.readdir(p);
+      return p === farm && es !== null ? [...es].map((e) => (e.name === "placeholder" ? { ...e, isSymbolicLink: true } : e)) : es;
+    },
+  };
+  expect(cliHomeVerdict(ruleFor(rule, true), ws, "Read", { file_path: put(join(ws, "plain.txt")) }, env)).toBe(false);
 });

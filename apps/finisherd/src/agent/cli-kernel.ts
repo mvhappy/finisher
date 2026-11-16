@@ -170,7 +170,7 @@ export function throughPerProcess(text: string, env: PathEnv, hops = 0): boolean
  * applied only after the links before it, as the kernel does; on Windows resolved textually first,
  * as Windows does (PC run at b5da40eb). Null where it cannot be walked (a loop, a read error).
  */
-export function traversal(text: string, env: PathEnv): string[] | null {
+export function traversal(text: string, env: PathEnv, leafIsLink = false): string[] | null {
   const { path } = env;
   const split = (t: string) => t.slice(path.parse(t).root.length).split(env.platform === "win32" ? /[\\/]+/ : /\/+/).filter((c) => c !== "" && c !== ".");
   const out: string[] = [];
@@ -178,8 +178,12 @@ export function traversal(text: string, env: PathEnv): string[] | null {
   const queue = split(text);
   let hops = 0;
   let missing = false;
+  // `text`'s own last component: popped last of its components (a link's target goes in front).
+  let leafAhead = true;
   while (queue.length > 0) {
     const c = queue.shift()!;
+    const leaf = leafAhead && queue.length === 0;
+    if (leaf) leafAhead = false;
     if (c === "..") {
       cur = path.dirname(cur);
       out.push(cur);
@@ -191,27 +195,39 @@ export function traversal(text: string, env: PathEnv): string[] | null {
       cur = next;
       continue;
     }
-    let link: boolean;
-    try {
-      link = env.lstat(next).isSymbolicLink();
-    } catch (e) {
-      if ((e as { code?: unknown }).code !== "ENOENT") return null;
-      // Missing: the rest lies under it, taken as written.
-      missing = true;
-      cur = next;
-      continue;
+    // `text`'s last component when a listing showed it as a link (`leafIsLink`, Windows PC run at
+    // af4889d3): its text is read first, and a readable link text is what `lstat` would call a link
+    // (a symbolic link, a junction); anything else is asked of `lstat` as every component is.
+    let t: string | undefined;
+    if (leaf && leafIsLink) {
+      try {
+        t = env.readlink(next);
+      } catch {
+        t = undefined;
+      }
     }
-    if (!link) {
-      cur = next;
-      continue;
+    if (t === undefined) {
+      let link: boolean;
+      try {
+        link = env.lstat(next).isSymbolicLink();
+      } catch (e) {
+        if ((e as { code?: unknown }).code !== "ENOENT") return null;
+        // Missing: the rest lies under it, taken as written.
+        missing = true;
+        cur = next;
+        continue;
+      }
+      if (!link) {
+        cur = next;
+        continue;
+      }
+      try {
+        t = env.readlink(next);
+      } catch {
+        return null;
+      }
     }
     if (++hops > 40) return null;
-    let t: string;
-    try {
-      t = env.readlink(next);
-    } catch {
-      return null;
-    }
     if (env.platform === "win32") {
       // Windows resolves a link's target textually, `..` included, before following any of its
       // components (Windows PC run at b5da40eb): the walk goes on from the target so resolved.

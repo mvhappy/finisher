@@ -123,19 +123,22 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
   // Windows' textual target semantics on win32), so a link hop is seen there too, besides the final
   // `realpath` that records a source's real place (Windows PC run at db5d6921: win32 used to rely
   // on `realpath` alone). Per-process paths exist only off Windows.
-  const checked = (p: string, whole: boolean): boolean => {
-    const walk = traversal(p, env);
+  // `link`: a listing showed `p` as a link, so its walk reads the link text without an `lstat` first.
+  const checked = (p: string, whole: boolean, link = false): boolean => {
+    const walk = traversal(p, env, link);
     sources.push({ path: p, passes: walk ?? [p], whole });
     return walk === null || walk.some((x) => perProcess(x, env));
   };
   // `known`: the real path when the caller has it (a plain entry of a resolved folder): no `realpath`.
-  const count = (p: string, known?: string) => {
+  // `pre`: a link entry's identity, just read by its listing to learn its kind (no second `stat`);
+  // a listing elsewhere in the check reads it afresh (review 7D codexo-2 R1).
+  const count = (p: string, known?: string, pre?: FileId | null) => {
     // A source through a per-process path: what it names is the CLI process's, unknown here.
-    if (known === undefined && checked(p, false)) {
+    if (known === undefined && checked(p, false, pre !== undefined)) {
       incomplete.push(`${p}: it resolves through a per-process path`);
       return;
     }
-    const id = idOf(env, p);
+    const id = pre === undefined ? idOf(env, p) : pre;
     if (id === "error") {
       incomplete.push(`${p}: its identity cannot be read`);
       return;
@@ -157,12 +160,12 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
     const except = new Set((d.except ?? []).map(f));
     const pathOnly = d.pathOnly === undefined ? undefined : new Set(d.pathOnly.map(f));
     const counts = (name: string) => (prefixes === undefined || prefixes.some((x) => f(name).startsWith(x))) && !except.has(f(name));
-    const walk = (dir: string, top: boolean, known?: string): void => {
-      if (known === undefined && checked(dir, d.top !== true)) {
+    const walk = (dir: string, top: boolean, known?: string, pre?: FileId | null): void => {
+      if (known === undefined && checked(dir, d.top !== true, pre !== undefined)) {
         incomplete.push(`${dir}: it resolves through a per-process path`);
         return;
       }
-      const self = idOf(env, dir);
+      const self = pre === undefined ? idOf(env, dir) : pre;
       if (self === null || (self !== "error" && self.isFile)) return;
       if (self === "error") {
         incomplete.push(`${dir}: it cannot be read`);
@@ -196,6 +199,7 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
           const child = env.path.join(dir, e.name);
           // A link's kind is its target's (a Windows junction included).
           let isDir: boolean = e.isDir;
+          let linkId: FileId | null | undefined;
           if (e.isSymbolicLink) {
             const id = idOf(env, child);
             if (id === "error") {
@@ -203,6 +207,7 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
               continue;
             }
             isDir = id !== null && !id.isFile;
+            linkId = id;
           }
           // The prefixes and the allow-list name regular files only (review 7D codexo-8 S2): a folder
           // goes through its home's classification whatever its name.
@@ -210,9 +215,9 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
           // A whole walk descends. A top-level listing descends only where its home says so: every
           // subfolder but the path-only ones, each walked whole as its own root (review 7D codexo-7).
           if (isDir) {
-            if (whole) walk(child, false, e.isSymbolicLink ? undefined : env.path.join(real, e.name));
+            if (whole) walk(child, false, e.isSymbolicLink ? undefined : env.path.join(real, e.name), linkId);
             else if (top && pathOnly !== undefined && !pathOnly.has(f(e.name))) subRoots.push({ dir: child });
-          } else count(child, e.isSymbolicLink ? undefined : env.path.join(real, e.name));
+          } else count(child, e.isSymbolicLink ? undefined : env.path.join(real, e.name), linkId);
         }
       } catch (e) {
         incomplete.push(`${dir}: listing it failed (${(e as { code?: unknown }).code ?? "error"})`);
