@@ -20,9 +20,12 @@ mod place;
 mod placeholder;
 mod transient;
 
-pub use place::place_once;
+pub use place::{Placed, blake3_file, place_content_once};
 #[cfg(any(test, feature = "test-hooks"))]
-pub use place::refuse_next_links_for_test;
+pub use place::{
+    between_check_and_rename_for_test, refuse_next_exclusive_renames_for_test,
+    refuse_next_links_for_test,
+};
 
 pub(crate) use placeholder::hydrating;
 pub use placeholder::is_placeholder;
@@ -222,6 +225,7 @@ pub(crate) fn sync_dir(_dir: &Path) -> io::Result<()> {
 /// 3. Where that is unsupported too, check then rename. Two writers could race between the
 ///    check and the rename, but only the lease holder writes, and a name carries the epoch,
 ///    the seq range and the content hash, so two files with one name hold the same records.
+///    A placed file's name is its content hash for the same reason (`place.rs`).
 #[cfg(unix)]
 pub(crate) fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
     let unsupported = |e: &io::Error| {
@@ -247,19 +251,9 @@ pub(crate) fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
         Err(e) if !unsupported(&e) => return Err(e),
         Err(_) => {}
     }
-    match rename_exclusive(from, to) {
-        Err(e) if unsupported(&e) => rename_checked(from, to),
+    match place::exclusive(|| rename_exclusive(from, to)) {
+        Err(e) if unsupported(&e) => place::rename_checked(from, to),
         result => result,
-    }
-}
-
-/// The last resort of [`rename_noreplace`]: racy between writers, see there.
-#[cfg(unix)]
-fn rename_checked(from: &Path, to: &Path) -> io::Result<()> {
-    match fs::symlink_metadata(to) {
-        Ok(_) => Err(io::Error::from(ErrorKind::AlreadyExists)),
-        Err(e) if e.kind() == ErrorKind::NotFound => fs::rename(from, to),
-        Err(e) => Err(e),
     }
 }
 
@@ -547,7 +541,8 @@ mod tests {
         );
         fs::write(&a, b"a").unwrap();
         fs::write(&b, b"b").unwrap();
-        let exclusive: [fn(&Path, &Path) -> io::Result<()>; 2] = [rename_exclusive, rename_checked];
+        let exclusive: [fn(&Path, &Path) -> io::Result<()>; 2] =
+            [rename_exclusive, place::rename_checked];
         for (i, rename) in exclusive.into_iter().enumerate() {
             match rename(&a, &b) {
                 Err(e) if i == 0 && e.kind() == ErrorKind::Unsupported => continue,
