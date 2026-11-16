@@ -11,6 +11,7 @@ import type { FinError, Principal, RpcRule, RuleFacts, Scope } from "@finisher/c
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
 import type { CataloguedFile } from "../library/reach.ts";
+import { resolveThroughLinks } from "../fs-links.ts";
 import { requireAbsolute, requireAbsoluteOpt } from "../paths.ts";
 
 export { libraryReach } from "../library/reach.ts";
@@ -275,7 +276,11 @@ export function resolve(
         if (!isAbsolute(file) && dir === undefined) {
           return yield* Effect.fail(finError("INVALID_PATH", "out is relative to the project's folder, which is not known here", { field: "out", path: file }, "send an absolute path, or open the project first"));
         }
-        paths.push(yield* canonical(isAbsolute(file) ? file : join(dir as string, file)));
+        // Resolved as the writer resolves it: a dangling link counts as its target (review addendum).
+        const target = isAbsolute(file) ? file : join(dir as string, file);
+        // A loop or too many links: the writer could not write there either; refused, never guessed.
+        const real = yield* Effect.tryPromise({ try: () => resolveThroughLinks(target), catch: () => finError("INVALID_PATH", "out cannot be resolved: a loop or too many links", { field: "out", path: file }, "name a folder of the project") });
+        paths.push(real);
         if (pid !== undefined) pathsIn = pid;
       }
     }

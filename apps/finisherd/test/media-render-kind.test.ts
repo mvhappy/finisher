@@ -716,6 +716,20 @@ describe("the commit (onSucceeded)", () => {
     } finally {
       rmSync(qa);
     }
+    // A folder dangling out of the project (its target missing: the writer would make it).
+    const missing = join(outside, "missing");
+    const dangling = commitRig(f);
+    mkdirSync(dirname(dirname(dangling.dest)), { recursive: true });
+    symlinkSync(missing, dirname(dangling.dest));
+    await refused({ ...dangling.params, confine: "project" }, "dangling out folder");
+    const qaDangling = join(f.p.dir, "workspace", "shared", "qa");
+    symlinkSync(missing, qaDangling);
+    try {
+      await refused({ ...f.params, purpose: "qaRender", confine: "project" }, "dangling default folder");
+    } finally {
+      rmSync(qaDangling);
+    }
+    expect(existsSync(missing)).toBe(false);
     // A person's absolute --out outside the project still commits there (Decision 17).
     const person = commitRig(f);
     const s = stage(f.serverData, f.file);

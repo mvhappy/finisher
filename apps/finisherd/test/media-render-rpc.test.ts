@@ -7,7 +7,7 @@
 // `exportScopes`. A real project engine over an AV1 fixture; whole jobs through a real
 // `fin-workers media` (lavapipe with `FIN_GPU=software`; skipped without an adapter unless
 // `FIN_REQUIRE_GPU=1`).
-import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type FinError, type JobView, type Principal, requiredScopes, type Session } from "@finisher/contracts";
@@ -399,6 +399,23 @@ describe("confinement (review B1)", () => {
     // A person keeps Decision 17's freedom: the link is followed.
     await run(render(s.deps, caller, { projectId: s.p.id, template: "av1-web", wait: false }));
     expect(s.submitted).toHaveLength(1);
+  });
+
+  test.skipIf(process.platform === "win32")("confined_dangling_links: an out folder, the default folder and the QA folder dangling out are refused for an agent", async () => {
+    const s = await setup();
+    const missing = join(realpathSync(mkdtempSync(join(work, "outside-"))), "missing");
+    symlinkSync(missing, join(s.p.dir, "cuts"));
+    const e = await failure(render(s.deps, agent, { projectId: s.p.id, template: "av1-web", out: "cuts/final.mp4" }));
+    expect(destinationRefusal(e)?.details).toMatchObject({ reason: "protected" });
+    mkdirSync(join(s.p.dir, "workspace", "shared"), { recursive: true });
+    symlinkSync(missing, join(s.p.dir, "workspace", "shared", "exports"));
+    symlinkSync(missing, join(s.p.dir, "workspace", "shared", "qa"));
+    for (const purpose of ["export", "qaRender"] as const) {
+      const d = await failure(render(s.deps, agent, { projectId: s.p.id, template: "av1-web", purpose }));
+      expect(destinationRefusal(d)?.details, purpose).toMatchObject({ reason: "protected" });
+    }
+    expect(s.submitted).toEqual([]);
+    expect(existsSync(missing)).toBe(false);
   });
 
   test("confined_out_outside_the_project: a library root or any other folder, refused for an agent; a person's absolute --out works", async () => {

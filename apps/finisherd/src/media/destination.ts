@@ -15,12 +15,13 @@
 //   the recorded pid, whose process is gone is removed (a `finisherd` killed mid-copy leaves one).
 //   Nothing else is: on a shared folder another host's temporary has another host's pid.
 import { constants } from "node:fs";
-import { access, lstat, mkdir, readdir, readFile, readlink, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, readdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { FinError, type Scope } from "@finisher/contracts";
 import type { DestinationProblem, ExportFile, RenderPurpose } from "@finisher/core-types";
 import { finError } from "../errors.ts";
+import { resolveThroughLinks } from "../fs-links.ts";
 
 /** Where a look's frames go when the request names no directory (6A Decision 7). */
 export const LOOK_DIR = ["workspace", "shared", "look"] as const;
@@ -43,38 +44,8 @@ export function inside(path: string, dir: string): boolean {
 
 const errno = (e: unknown): unknown => (e as { code?: unknown }).code;
 
-/** How many links a destination's path may pass through while it is resolved (Linux's `MAXSYMLINKS`). */
-const MAX_LINKS = 40;
-
 const lookRefusal = (dir: string, why: string): FinError =>
   finError("EXPORT_DESTINATION", `cannot write frames to ${dir}: ${why}`, { dir, reason: why }, "name a folder of the project's workspace, outside .finisher/ and assets/");
-
-/**
- * `path` resolved through links: its deepest existing ancestor's real path with the rest
- * appended. A **dangling link** on the way is followed to where it points (resolved from its own
- * folder), so a link to a protected folder that does not exist yet still resolves into it; more
- * than [`MAX_LINKS`] of them, or a loop, is `ELOOP`.
- */
-async function resolveThroughLinks(path: string, hops = 0): Promise<string> {
-  const rest: string[] = [];
-  let cur = path;
-  for (;;) {
-    try {
-      return join(await realpath(cur), ...rest.reverse());
-    } catch (e) {
-      if (errno(e) !== "ENOENT") throw e;
-      const target = await readlink(cur).catch(() => undefined);
-      if (target !== undefined) {
-        if (hops >= MAX_LINKS) throw Object.assign(new Error(`more than ${MAX_LINKS} links resolving ${path}`), { code: "ELOOP" });
-        return resolveThroughLinks(join(resolve(await realpath(dirname(cur)), target), ...rest.reverse()), hops + 1);
-      }
-      const parent = resolve(cur, "..");
-      if (parent === cur) throw e;
-      rest.push(basename(cur));
-      cur = parent;
-    }
-  }
-}
 
 /** `dev:ino` of `path`, following links (a link answers its target's identity), or `undefined` when it does not exist. */
 async function identity(path: string): Promise<string | undefined> {
