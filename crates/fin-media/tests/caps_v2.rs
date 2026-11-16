@@ -242,3 +242,21 @@ fn the_avoid_set_is_the_dropped_decoders_and_the_excluded_encoders() {
     assert!(BackendAvoid::default().is_empty());
     assert!(serde_json::from_value::<BackendAvoid>(json!({"decoder": []})).is_err());
 }
+
+/// A guidance line from before `direction` (an answer cached by an older worker) reads as one
+/// about both directions.
+#[test]
+fn guidance_without_direction_is_about_both() {
+    let g: Guidance = serde_json::from_value(serde_json::json!({
+        "code": "codecPlugin",
+        "fix": "install the codec plugin"
+    }))
+    .unwrap();
+    assert_eq!(g.direction, None);
+    assert!(g.about(Direction::Decode) && g.about(Direction::Encode));
+    let enc: Guidance = serde_json::from_value(serde_json::json!({
+        "code": "codecPlugin", "direction": "encode", "fix": "x"
+    }))
+    .unwrap();
+    assert!(enc.about(Direction::Encode) && !enc.about(Direction::Decode));
+}

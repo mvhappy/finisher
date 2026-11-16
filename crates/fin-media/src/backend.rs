@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::format::VideoCodec;
+use crate::jobs::Direction;
 
 /// Who provides a backend (spec §6.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -258,11 +259,28 @@ impl Os {
 }
 
 impl BackendEntry {
-    /// Whether a build for `os` has this backend's code (the export's encoder choice with no
-    /// capability answer, `CapsView::Static`). Only the software codecs today: VideoToolbox
-    /// and Media Foundation arrive with 6B-1 Tasks 4–7, which turn their rows on here.
-    pub fn has_code_on(&self, _os: Os) -> bool {
-        matches!(self.name, "dav1d" | "svt-av1")
+    /// Whether every build for `os` serves `codec` in `direction` through this backend, without
+    /// asking the machine: what the export's encoder choice and the preflight assume with no
+    /// capability answer (`CapsView::Static`). The software pair everywhere. VideoToolbox
+    /// (6B-1 Tasks 4–5) **decodes** H.264, HEVC and ProRes on every Mac (VP9 and AV1 depend on
+    /// the hardware); its encoder is answer-only, since the probe's test clip decides whether
+    /// it is used, so no answer refuses H.264 export on macOS. Media Foundation waits for 6B-1
+    /// Tasks 6–7 (Windows).
+    pub fn serves_without_answer(&self, os: Os, direction: Direction, codec: VideoCodec) -> bool {
+        let listed = match direction {
+            Direction::Decode => self.decode.contains(&codec),
+            Direction::Encode => self.encode.contains(&codec),
+        };
+        listed
+            && match self.name {
+                "dav1d" | "svt-av1" => true,
+                "videotoolbox" => {
+                    os == Os::MacOs
+                        && direction == Direction::Decode
+                        && matches!(codec, H264 | Hevc | ProRes)
+                }
+                _ => false,
+            }
     }
 }
 

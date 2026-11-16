@@ -272,6 +272,34 @@ fn preflight_undecodable_source() {
     assert_eq!(listed(e, "assets", "asset"), ["a1", "a2"]);
 }
 
+/// No cached answer on macOS: the static table has VideoToolbox decode (6B-1 Tasks 4–5) for
+/// the codecs every Mac decodes, so an H.264, HEVC or ProRes source passes; VP9 (hardware-
+/// dependent there) still refuses; Linux and Windows (Media Foundation: 6B-1 Tasks 6–7 not
+/// landed) refuse H.264.
+#[test]
+fn preflight_static_macos_decodes_h264() {
+    let mut f = base();
+    for (codec, profile) in [
+        ("h264", json!(100)),
+        ("hevc", json!(1)),
+        ("proRes", json!(null)),
+    ] {
+        f["os"] = json!("macos");
+        f["render"]["codecs"][0]["video"] = json!({ "codec": codec, "profile": profile });
+        let r = check(&f);
+        assert!(r.refusals.is_empty(), "{codec}: {:#?}", r.refusals);
+    }
+    f["render"]["codecs"][0]["video"] = json!({ "codec": "vp9", "profile": 0 });
+    assert_eq!(codes(&check(&f).refusals), ["CODEC_UNAVAILABLE"]);
+    f["render"]["codecs"][0]["video"] = json!({ "codec": "h264", "profile": 100 });
+    for os in ["linux", "windows"] {
+        f["os"] = json!(os);
+        let r = check(&f);
+        assert_eq!(codes(&r.refusals), ["CODEC_UNAVAILABLE"], "{os}");
+        assert_eq!(r.refusals[0].details["direction"], "decode", "{os}");
+    }
+}
+
 #[test]
 fn preflight_probe_error_is_codec_unavailable() {
     let mut f = base();
