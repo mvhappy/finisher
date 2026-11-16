@@ -25,11 +25,11 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS,
     FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_SHARE_DELETE,
     FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TYPE_DISK, FileDispositionInfo, FileRenameInfo,
-    GetFileInformationByHandle, GetFileType, GetFinalPathNameByHandleW, OPEN_EXISTING,
-    SetFileInformationByHandle,
+    GetFileInformationByHandle, GetFileType, GetFinalPathNameByHandleW, MOVEFILE_WRITE_THROUGH,
+    MoveFileExW, OPEN_EXISTING, SetFileInformationByHandle,
 };
 
-use super::{Mode, Opened, copy_exact, temp_name};
+use super::{Mode, Opened, Plan, copy_exact, temp_name};
 use crate::checks::{Facts, Fail, Kind, Reason, check_file};
 
 /// Nothing: a Windows move works on the checked handle itself.
@@ -328,9 +328,10 @@ pub(crate) fn facts(file: &File) -> Result<Facts, Fail> {
     info(file)
 }
 
-/// Renames the file behind `h` to `to` (replacing it): the move is of the checked handle, so
-/// nothing can be swapped in between.
-fn rename_handle(h: &File, to: &Path) -> io::Result<()> {
+/// Renames the file behind `h` to `to` (replacing it when `replace`, else refused with
+/// `ERROR_ALREADY_EXISTS`): the move is of the checked handle, so nothing can be swapped in
+/// between.
+fn rename_handle(h: &File, to: &Path, replace: bool) -> io::Result<()> {
     let (root, segments) =
         split(to).map_err(|f| io::Error::new(io::ErrorKind::InvalidInput, f.message))?;
     let mut name = root;
@@ -344,7 +345,7 @@ fn rename_handle(h: &File, to: &Path) -> io::Result<()> {
     let info = buf.as_mut_ptr().cast::<FILE_RENAME_INFO>();
     // SAFETY: `buf` is zeroed, aligned and large enough for the header and the name + NUL.
     unsafe {
-        (*info).Anonymous.ReplaceIfExists = true;
+        (*info).Anonymous.ReplaceIfExists = replace;
         (*info).RootDirectory = std::ptr::null_mut();
         (*info).FileNameLength = (name.len() * 2) as u32;
         let dst = buf.as_mut_ptr().cast::<u8>().add(offset).cast::<u16>();
@@ -380,9 +381,47 @@ fn delete_on_close(h: &File) {
     };
 }
 
-pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, force_copy: bool) -> Result<(), Fail> {
-    if !force_copy {
-        match rename_handle(&src.file, to) {
+/// Windows takes no mode: the destination gets its directory's inherited ACL.
+pub(crate) fn public_mode() -> Option<u32> {
+    None
+}
+
+/// Moves `tmp` to `to` without replacing it (`MoveFileExW` without
+/// `MOVEFILE_REPLACE_EXISTING`: `ERROR_ALREADY_EXISTS` atomically), or, under the test hook,
+/// as a hard link then a removal.
+fn move_no_replace(tmp: &Path, to: &Path) -> io::Result<()> {
+    if crate::hooks::link_fallback_forced() {
+        std::fs::hard_link(tmp, to)?;
+        return std::fs::remove_file(tmp);
+    }
+    let (from, dest) = (wide_path(tmp), wide_path(to));
+    // SAFETY: NUL-terminated wide strings.
+    if unsafe { MoveFileExW(from.as_ptr(), dest.as_ptr(), MOVEFILE_WRITE_THROUGH) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+fn wide_path(p: &Path) -> Vec<u16> {
+    p.as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
+}
+
+fn move_fail(e: io::Error) -> Fail {
+    if e.kind() == io::ErrorKind::AlreadyExists {
+        return Fail::new(
+            Reason::Exists,
+            "the destination exists and the commit does not replace it",
+        );
+    }
+    Fail::io(e)
+}
+
+pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(), Fail> {
+    if !plan.copy {
+        match rename_handle(&src.file, to, plan.replace) {
             Ok(()) => {
                 // No other handle can write it (no `FILE_SHARE_WRITE`), but a hard link may
                 // have been made since the checks.
@@ -393,7 +432,7 @@ pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, force_copy: bool) -> Res
                 return verdict;
             }
             Err(e) if e.raw_os_error() == Some(ERROR_NOT_SAME_DEVICE as i32) => {}
-            Err(e) => return Err(Fail::io(e)),
+            Err(e) => return Err(move_fail(e)),
         }
     }
     let (Some(dir), Some(name)) = (to.parent(), to.file_name()) else {
@@ -402,15 +441,20 @@ pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, force_copy: bool) -> Res
             "the destination needs a directory and a name",
         ));
     };
+    plan.check_cancel()?;
     let tmp = dir.join(temp_name(name));
     let mut out = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&tmp)
         .map_err(Fail::io)?;
-    let done = copy_exact(&src.file, src.facts.size, &mut out).and_then(|()| {
+    let done = copy_exact(&src.file, src.facts.size, &mut out, plan).and_then(|()| {
         drop(out);
-        std::fs::rename(&tmp, to).map_err(Fail::io)
+        if plan.replace {
+            std::fs::rename(&tmp, to).map_err(Fail::io)
+        } else {
+            move_no_replace(&tmp, to).map_err(move_fail)
+        }
     });
     if let Err(f) = done {
         let _ = std::fs::remove_file(&tmp);
