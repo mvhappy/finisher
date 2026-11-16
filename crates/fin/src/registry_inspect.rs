@@ -18,6 +18,7 @@ const fn read(
         args,
         summary,
         write: false,
+        mutates: false,
         schema,
     }
 }

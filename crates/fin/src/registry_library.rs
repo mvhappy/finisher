@@ -20,7 +20,22 @@ const fn cmd(
         args,
         summary,
         write: false,
+        mutates: false,
         schema,
+    }
+}
+
+/// A command that is no project write but changes something (`mutates`, D4).
+const fn act(
+    name: &'static str,
+    group: &'static str,
+    args: &'static str,
+    summary: &'static str,
+    schema: fn() -> serde_json::Value,
+) -> Command {
+    Command {
+        mutates: true,
+        ..cmd(name, group, args, summary, schema)
     }
 }
 
@@ -39,7 +54,7 @@ pub const LIBRARY_COMMANDS: &[Command] = &[
         "one library: scans running, stage progress, watch (a library is an id or a name)",
         || schema_of::<RefArgs>("library.status"),
     ),
-    cmd(
+    act(
         "library.scan",
         "library",
         "<lib> [--full] [--dir <path>]…",
@@ -67,7 +82,7 @@ pub const LIBRARY_COMMANDS: &[Command] = &[
         "names and folders across libraries, ranked; --cursor takes next",
         || schema_of::<search::SearchArgs>("library.search"),
     ),
-    cmd(
+    act(
         "library.set",
         "library",
         "<lib> [--name <n>] [--include <g>]… [--exclude <g>]… [--kinds all|<k>,…] [--poll demand|<s>] [--full daily|weekly|manual] [--pause|--resume]",

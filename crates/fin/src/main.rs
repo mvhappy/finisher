@@ -15,6 +15,7 @@ mod conn;
 mod deadline;
 mod diag;
 mod endpoint;
+mod flag_guard;
 mod follow;
 mod interrupt;
 mod map;
@@ -286,6 +287,8 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
         return commands::plugin_cmd::run(backend.as_ref(), &inv);
     }
     let (mut cli, name) = parse_named(args)?;
+    // `--dry-run` and `--idem-key` only where the command honours them (D3, CLI-1).
+    flag_guard::check(&cli.globals, name.as_deref())?;
     agent_env::apply(&mut cli.globals, name.as_deref())?;
     follow::set(&cli.globals);
     let g = &cli.globals;
@@ -326,12 +329,6 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
         Some(Cmd::Project(ProjectCmd::Create(a))) => {
             commands::project::create(backend()?.as_ref(), g, &a)
         }
-        // Not a write: `--dry-run` would be silently ignored, so it is refused (SP2 follow-up).
-        Some(Cmd::Project(ProjectCmd::Open(_))) if g.dry_run => Err(output::usage(
-            "project open is not a write and takes no --dry-run",
-            json!({ "command": "project.open", "flag": "dry-run" }),
-            "run fin project open <dir> without --dry-run (it only registers the folder)",
-        )),
         Some(Cmd::Project(ProjectCmd::Open(a))) => commands::project::open(backend()?.as_ref(), &a),
         Some(Cmd::Project(cmd)) => commands::project::storage(backend()?.as_ref(), g, &cmd),
         Some(Cmd::Asset(AssetCmd::Add(a))) => {
