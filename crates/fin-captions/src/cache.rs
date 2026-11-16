@@ -1,8 +1,13 @@
 //! The warm worker's caption bitmaps (plan 6D Decision 18): kept by everything a raster is a
 //! function of (the plan's layout, paint and word states, the shaped glyphs (weights included)
-//! and boxes, and the
-//! scale), least recently used out first past a byte budget. The key is that input itself,
-//! in a canonical byte form, so two different inputs never share an entry.
+//! and boxes, the scale and how scaled words are drawn), least recently used out first past a
+//! byte budget. The key is that input itself, in a canonical byte form, so two different
+//! inputs never share an entry; a word drawn as a quad keys no scale (its bitmap does not
+//! depend on it, `animate::scale_key`), so a pop is one entry for all its frames.
+//!
+//! **The budget** counts every byte an entry holds: its bitmaps (capacity), its key (capacity),
+//! and the entry's own bookkeeping (the raster struct and its quads', the `Arc`'s counts, the
+//! map's slot), so the cache's resident size stays within it (the map's spare capacity aside).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -10,7 +15,8 @@ use std::sync::Arc;
 use fin_core::CoreError;
 use fin_core::eval::CaptionPlan;
 
-use crate::{CaptionRaster, FontBytes, ShapedText};
+use crate::animate::scale_key;
+use crate::{CaptionRaster, FontBytes, Scaled, ShapedText};
 
 /// The default budget: 64 MiB of bitmaps (a 1080p block with a box is about 0.5 MiB).
 pub const CACHE_BYTES: usize = 64 * 1024 * 1024;
@@ -21,7 +27,12 @@ struct Entry {
     bytes: usize,
 }
 
-/// Caption bitmaps by input, within a byte budget (keys counted).
+/// An entry's bookkeeping besides its bitmaps and its key: the map's slot (key and entry) and
+/// the `Arc`'s two counts.
+const ENTRY_OVERHEAD: usize =
+    std::mem::size_of::<(Vec<u8>, Entry)>() + 2 * std::mem::size_of::<usize>();
+
+/// Caption bitmaps by input, within a byte budget (keys and bookkeeping counted).
 pub struct RasterCache {
     budget: usize,
     bytes: usize,
@@ -38,14 +49,30 @@ fn bits(k: &mut Vec<u8>, values: impl IntoIterator<Item = f64>) {
 /// The canonical bytes of a raster's input: every plan field (JSON), then every `f64` of the
 /// paint and the words bit for bit (JSON writes NaN and the infinities alike as `null`, and the
 /// raster does not have to treat them alike), then the glyphs bit for bit.
-fn key(plan: &CaptionPlan, shaped: &ShapedText, scale: f64) -> Result<Vec<u8>, CoreError> {
-    let mut k = serde_json::to_vec(plan).map_err(|e| {
+fn key(
+    plan: &CaptionPlan,
+    shaped: &ShapedText,
+    scale: f64,
+    scaled: Scaled,
+) -> Result<Vec<u8>, CoreError> {
+    // A quad word's scale is left out of the JSON too (it would differ per frame).
+    let mut keyed = plan.clone();
+    for w in &mut keyed.words {
+        if scale_key(w, scaled).is_none() {
+            w.scale = 0.0;
+        }
+    }
+    let mut k = serde_json::to_vec(&keyed).map_err(|e| {
         CoreError::new(
             "INTERNAL",
             format!("a caption plan does not serialise: {e}"),
         )
     })?;
     k.push(0);
+    k.push(match scaled {
+        Scaled::Quads => b'q',
+        Scaled::Inline => b'i',
+    });
     let p = &plan.paint;
     bits(&mut k, p.color.into_iter().chain(p.origin));
     if let Some(s) = &p.stroke {
@@ -56,7 +83,14 @@ fn key(plan: &CaptionPlan, shaped: &ShapedText, scale: f64) -> Result<Vec<u8>, C
     }
     bits(&mut k, p.highlight.into_iter().flatten());
     for w in &plan.words {
-        bits(&mut k, [w.scale, w.opacity].into_iter().chain(w.offset));
+        match scale_key(w, scaled) {
+            Some(s) => {
+                k.push(1);
+                k.extend_from_slice(&s.to_le_bytes());
+            }
+            None => k.push(0),
+        }
+        bits(&mut k, [w.opacity].into_iter().chain(w.offset));
         bits(&mut k, w.color.into_iter().flatten());
     }
     bits(&mut k, [scale]);
@@ -80,7 +114,7 @@ fn key(plan: &CaptionPlan, shaped: &ShapedText, scale: f64) -> Result<Vec<u8>, C
 }
 
 impl RasterCache {
-    /// An empty cache holding at most `budget` bytes of bitmaps and keys.
+    /// An empty cache holding at most `budget` bytes of bitmaps, keys and bookkeeping.
     pub fn new(budget: usize) -> RasterCache {
         RasterCache {
             budget,
@@ -91,7 +125,9 @@ impl RasterCache {
     }
 
     /// The raster of this input, drawn ([`crate::raster`]) on a miss. Errors are never kept.
-    /// A raster larger than the whole budget is returned but not kept.
+    /// A raster larger than the whole budget is returned but not kept. A word quad's bitmap
+    /// is shown at the plan's scale of its word ([`crate::WordQuad::placed`]), never at the
+    /// scale of the plan it was drawn for.
     pub fn get(
         &mut self,
         plan: &CaptionPlan,
@@ -99,14 +135,26 @@ impl RasterCache {
         fonts: &dyn FontBytes,
         scale: f64,
     ) -> Result<Arc<CaptionRaster>, CoreError> {
-        let k = key(plan, shaped, scale)?;
+        self.get_with(plan, shaped, fonts, scale, Scaled::Quads)
+    }
+
+    /// [`RasterCache::get`] with scaled words drawn as `scaled` says.
+    pub fn get_with(
+        &mut self,
+        plan: &CaptionPlan,
+        shaped: &ShapedText,
+        fonts: &dyn FontBytes,
+        scale: f64,
+        scaled: Scaled,
+    ) -> Result<Arc<CaptionRaster>, CoreError> {
+        let k = key(plan, shaped, scale, scaled)?;
         self.tick += 1;
         if let Some(e) = self.entries.get_mut(&k) {
             e.used = self.tick;
             return Ok(e.raster.clone());
         }
-        let raster = Arc::new(crate::raster(plan, shaped, fonts, scale)?);
-        let bytes = raster.bytes() + k.len();
+        let raster = Arc::new(crate::raster_with(plan, shaped, fonts, scale, scaled)?);
+        let bytes = raster.bytes() + k.capacity() + ENTRY_OVERHEAD;
         if bytes > self.budget {
             return Ok(raster);
         }
@@ -144,7 +192,7 @@ impl RasterCache {
         self.entries.is_empty()
     }
 
-    /// The bytes kept (bitmaps and keys).
+    /// The bytes kept (bitmaps, keys and bookkeeping).
     pub fn bytes(&self) -> usize {
         self.bytes
     }

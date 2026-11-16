@@ -6,11 +6,11 @@
 
 #[cfg(test)]
 use fin_core::TransitionKind;
-use fin_core::eval::{Layer, Role, TransitionState};
+use fin_core::eval::{Layer, PlanCrop, PlanTransform, Role, TransitionState};
 use fin_core::{Curve, Fit, Resolution};
 use fin_media::{Rotation, Size};
 
-use crate::geometry::{base_box, crop_quad, invert, layer_matrix, orientation};
+use crate::geometry::{RectF64, base_box, crop_quad, invert, layer_matrix, orientation};
 use crate::mips::mip_level;
 
 /// One layer's geometry in output pixels.
@@ -53,8 +53,33 @@ pub fn place(
     frame: Resolution,
     out: Size,
 ) -> Option<Placement> {
-    let base = base_box(display, frame, l.fit);
-    let mut quad = crop_quad(&l.transform, base, frame, &l.crop)?;
+    place_in(l, coded, display, rotation, None, frame, out)
+}
+
+/// [`place`] for a picture that covers only `part` of its base box (display px; a caption's
+/// block or word quad, [`crate::PartPicture`], 6D Task 20): the layer's transform and crop are
+/// the whole box's (so a caption, whose box is the frame, moves about the frame centre), and the
+/// picture is that box's `part`, cropped where the crop cuts it. `None` as [`place`], or when
+/// the crop leaves nothing of `part`.
+pub fn place_in(
+    l: &Layer,
+    coded: Size,
+    display: Size,
+    rotation: Rotation,
+    part: Option<RectF64>,
+    frame: Resolution,
+    out: Size,
+) -> Option<Placement> {
+    let whole = base_box(display, frame, l.fit);
+    let sub;
+    let (base, transform, crop) = match part {
+        None => (whole, &l.transform, &l.crop),
+        Some(r) => {
+            sub = sub_box(l, whole, display, r)?;
+            (sub.0, &sub.1, &sub.2)
+        }
+    };
+    let mut quad = crop_quad(transform, base, frame, crop)?;
     let (sx, sy) = (
         out.width as f64 / frame.width.max(1) as f64,
         out.height as f64 / frame.height.max(1) as f64,
@@ -62,7 +87,7 @@ pub fn place(
     for p in &mut quad {
         *p = [p[0] * sx, p[1] * sy];
     }
-    let frame_matrix = layer_matrix(&l.transform, base, frame, rotation);
+    let frame_matrix = layer_matrix(transform, base, frame, rotation);
     let mut m = frame_matrix;
     scale_to(out, frame, &mut m);
     let inverse = invert(&m)?;
@@ -90,6 +115,50 @@ pub fn place(
         bounds,
         frame_matrix,
     })
+}
+
+/// The box `part` (display px of a picture of `display` px) covers in base box `whole`, with
+/// the layer's anchor and crop re-expressed in it: the anchor's point and the crop's edges
+/// stay where they are in `whole`, so the layer matrix of the sub-box is the whole box's
+/// restricted to it. `None` when the crop leaves nothing of the part.
+fn sub_box(
+    l: &Layer,
+    whole: RectF64,
+    display: Size,
+    part: RectF64,
+) -> Option<(RectF64, PlanTransform, PlanCrop)> {
+    let (kx, ky) = (
+        whole.width / f64::from(display.width.max(1)),
+        whole.height / f64::from(display.height.max(1)),
+    );
+    let sub = RectF64 {
+        x: whole.x + part.x * kx,
+        y: whole.y + part.y * ky,
+        width: part.width * kx,
+        height: part.height * ky,
+    };
+    if !(sub.width > 0.0 && sub.height > 0.0) {
+        return None;
+    }
+    // A whole-box fraction `f` along x is `(whole.x + f·whole.width − sub.x) / sub.width` of
+    // the sub-box (likewise y).
+    let ux = |f: f64| (whole.x + f * whole.width - sub.x) / sub.width;
+    let uy = |f: f64| (whole.y + f * whole.height - sub.y) / sub.height;
+    let mut t = l.transform;
+    t.anchor = [ux(t.anchor[0]), uy(t.anchor[1])];
+    let c = &l.crop;
+    let (u0, u1) = (ux(c.left).max(0.0), ux(1.0 - c.right).min(1.0));
+    let (v0, v1) = (uy(c.top).max(0.0), uy(1.0 - c.bottom).min(1.0));
+    if u1 <= u0 || v1 <= v0 {
+        return None;
+    }
+    let crop = PlanCrop {
+        left: u0,
+        right: 1.0 - u1,
+        top: v0,
+        bottom: 1.0 - v1,
+    };
+    Some((sub, t, crop))
 }
 
 /// Whether `l` lands nowhere whatever its picture: the crop leaves nothing, or the scale is 0

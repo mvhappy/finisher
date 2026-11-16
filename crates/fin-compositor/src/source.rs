@@ -8,13 +8,15 @@ use serde_json::{Value, json};
 use self::enter::{Nesting, enter};
 use crate::adjust::{self, Adjustment};
 use crate::blend_frames;
+use crate::geometry::RectF64;
 use crate::group::{Budget, Group};
 use crate::memory::{Ledger, draw_bytes, input_bytes, stage_bytes, upload_bytes};
 use crate::output::Skipped;
 use crate::picture::{FramePair, PictureProvider};
-use crate::placement::{axis_scale, never_placed, place};
+use crate::placement::{axis_scale, never_placed, place_in};
 
 mod enter;
+mod quads;
 use crate::stages::{ChainIssue, Part, Resources, StageChain, StageContext};
 use crate::transition::{Close, Onto, Step, schedule};
 
@@ -144,6 +146,7 @@ fn context(
     coded: Size,
     display: Size,
     rotation: Rotation,
+    part: Option<RectF64>,
     frame: Resolution,
     out: Size,
 ) -> Option<StageContext> {
@@ -156,7 +159,7 @@ fn context(
             rotation,
         });
     }
-    let p = place(l, coded, display, rotation, frame, out)?;
+    let p = place_in(l, coded, display, rotation, part, frame, out)?;
     let (level, processed) = StageChain::processed_size(coded, p.level);
     Some(StageContext {
         level,
@@ -461,7 +464,12 @@ fn layer<E>(
             .extend(issues.into_iter().map(|c| part_skipped(l, c)));
         return Ok(());
     }
-    let drawable = matches!(l.kind, ItemKind::Clip | ItemKind::Image);
+    // Captions (6D Task 20) and graphics (Lottie, Task 23) are asked of the provider too: one
+    // that has no picture for them answers `notYet` itself.
+    let drawable = matches!(
+        l.kind,
+        ItemKind::Clip | ItemKind::Image | ItemKind::Caption | ItemKind::Graphic
+    );
     if !drawable || l.children.is_some() {
         st.skips.push(skipped(
             l,
@@ -470,7 +478,8 @@ fn layer<E>(
         ));
         return Ok(());
     }
-    if l.source.is_none() {
+    // A caption's picture is its own raster (6D Task 20): it reads no asset.
+    if l.source.is_none() && l.kind != ItemKind::Caption {
         st.skips.push(skipped(
             l,
             "LAYER_UNAVAILABLE",
@@ -503,7 +512,8 @@ fn layer<E>(
     };
     let pic = &pair.a;
     let size = pic.size();
-    let Some(context) = context(l, size, pic.display(), pic.rotation(), at.frame, at.out) else {
+    let (display, rotation, part) = (pic.display(), pic.rotation(), pic.part());
+    let Some(context) = context(l, size, display, rotation, part, at.frame, at.out) else {
         return Ok(());
     };
     let (chain, issues) = StageChain::build(l, context, &res);
@@ -523,6 +533,9 @@ fn layer<E>(
         .extend(issues.into_iter().map(|c| part_skipped(l, c)));
     if let Some(onto) = onto {
         draw(Draw::Layer(l, &pair, &chain, onto))?;
+        if l.kind == ItemKind::Caption {
+            quads::draw(l, at, onto, &res, st, draw)?;
+        }
     }
     Ok(())
 }

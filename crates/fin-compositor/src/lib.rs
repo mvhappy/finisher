@@ -79,7 +79,9 @@ pub use geometry::{RectF64, base_box, crop_quad, invert, layer_matrix, transform
 pub use mips::mip_level;
 pub use nv12::Nv12Frame;
 pub use output::{RenderOutput, Skipped};
-pub use picture::{FramePair, Picture, PictureProvider, RgbaColour, RgbaPicture};
+pub use picture::{
+    FramePair, PartPicture, Picture, PictureProvider, RgbaColour, RgbaPicture, caption_quads,
+};
 pub use scale::scale_level;
 pub use source::{LayerIssue, SourceFrame, SourceProvider};
 pub use stages::{Lut3d, MattePicture};
