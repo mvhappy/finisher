@@ -9,7 +9,8 @@
 //! asking again after a provisional one (`caps.ts`);
 //! the GPU is the probe's (6D: the best of up to three enumerations, kept for the next job; one a
 //! look opened without a pin is replaced). A machine with no adapter, not even a software one,
-//! answers `gpu: null`; any other GPU error, a missing pinned adapter included, is the job's.
+//! answers `gpu: null`; any other GPU error, a missing pinned adapter or one that gave no device
+//! included, is the job's (a pinned one's retried on a fresh worker, review O1).
 
 use fin_codecs::probe::{self, Report};
 use fin_jobs::worker::JobCtx;
@@ -22,7 +23,7 @@ use serde_json::Value;
 
 use super::diag;
 use super::look::{adapter, open_gpu};
-use super::pin_failure;
+use super::no_adapter;
 use super::{Warm, job_error};
 
 /// The sandbox in force (sp6 §3.5.1, §15): `landlock` once the worker profile's Landlock phase
@@ -67,13 +68,9 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
     serde_json::from_value::<CapabilitiesParams>(job.params.clone())
         .map_err(|e| JobError::new("JOB_PARAMS_INVALID", format!("params: {e}")))?;
     // The probe's GPU (6D): the best of up to three enumerations, the identity `finisherd`
-    // pins. No adapter at all is `gpu: null`; a pin that is missing or malformed is the job's
-    // error, never a null that would hide it.
-    let gpu = match open_gpu(warm, true) {
-        Ok(state) => Some(adapter(state.gpu.info())),
-        Err(e) if e.code == "GPU_UNAVAILABLE" && !pin_failure(&e) => None,
-        Err(e) => return Err(e),
-    };
+    // pins. No adapter at all is `gpu: null`; a pin that is missing or malformed, or an adapter
+    // that gave no device, is the job's error, never a null the host would keep as final.
+    let gpu = gpu_of(open_gpu(warm, true).map(|state| adapter(state.gpu.info())))?;
     // The probe runs once per worker (the server asks once per run, again after a provisional
     // answer): its encoders' test clips and session counts take a few hundred milliseconds.
     let report = kept(&mut warm.report, || probe::probe(&warm.probe));
@@ -88,6 +85,15 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
     }
     serde_json::to_value(result)
         .map_err(|e| job_error(fin_core::CoreError::new("INTERNAL", e.to_string())))
+}
+
+/// The answer's `gpu` from opening the probe's GPU.
+fn gpu_of(opened: Result<GpuAdapter, JobError>) -> Result<Option<GpuAdapter>, JobError> {
+    match opened {
+        Ok(gpu) => Ok(Some(gpu)),
+        Err(e) if no_adapter(&e) => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 /// The report `slot` holds, else a fresh one from `probe`, kept in `slot` unless it is
@@ -108,6 +114,43 @@ mod tests {
     use super::*;
     use fin_codecs::ProbeResult;
     use fin_media::jobs::{Guidance, GuidanceCode};
+
+    /// 6D review O1 through the capability handler (codex-o review of 6B-1 Task 8): only a
+    /// machine without an adapter answers `gpu: null`; a pinned adapter that gave no device is
+    /// the job's error, retried on a fresh worker, never a final answer without a GPU.
+    #[test]
+    fn only_a_missing_adapter_answers_no_gpu() {
+        use fin_jobs::Retry;
+        let unavailable = |details: Value| {
+            super::super::job_error(
+                fin_core::CoreError::new("GPU_UNAVAILABLE", "x").with_details(details),
+            )
+        };
+        for reason in ["noAdapter", "noSoftwareAdapter"] {
+            let got = gpu_of(Err(unavailable(serde_json::json!({ "reason": reason }))));
+            assert!(matches!(got, Ok(None)), "{reason}");
+        }
+        let pinned = gpu_of(Err(unavailable(
+            serde_json::json!({ "choice": "Auto", "reason": "noDevice", "pinned": true }),
+        )));
+        let e = pinned.expect_err("a pinned device failure is the job's");
+        assert_eq!(e.details["reason"], "noDevice");
+        assert_eq!(e.retry, Retry::Fresh);
+        for details in [
+            serde_json::json!({ "reason": "noDevice", "pinned": false }),
+            serde_json::json!({ "reason": "adapterMissing", "wanted": "dx12:1002:7550" }),
+            serde_json::json!({ "reason": "badAdapterPin" }),
+            serde_json::json!({ "reason": "pinOutsideChoice" }),
+            serde_json::json!({ "FIN_GPU": "nope", "reason": "unknownChoice" }),
+        ] {
+            assert!(
+                gpu_of(Err(unavailable(details.clone()))).is_err(),
+                "{details}"
+            );
+        }
+        let lost = super::super::job_error(fin_core::CoreError::new("GPU_DEVICE_LOST", "gone"));
+        assert_eq!(gpu_of(Err(lost)).expect_err("lost").retry, Retry::Fresh);
+    }
 
     #[test]
     fn a_provisional_report_is_probed_again() {

@@ -219,13 +219,16 @@ impl Family for MediaFamily {
     }
 }
 
-/// A `GPU_UNAVAILABLE` of the adapter pin (`FIN_GPU_ADAPTER`): missing, malformed or outside
-/// `FIN_GPU`'s backends.
-pub(crate) fn pin_failure(e: &JobError) -> bool {
-    matches!(
-        e.details["reason"].as_str(),
-        Some("adapterMissing" | "badAdapterPin" | "pinOutsideChoice")
-    )
+/// A `GPU_UNAVAILABLE` of a machine without the adapter `FIN_GPU` asks for (none, or no software
+/// one): the capability answer's `gpu: null`. A pin that is missing, malformed or outside
+/// `FIN_GPU`'s backends, an adapter that gave no device (pinned: retried fresh, review O1) and an
+/// unknown `FIN_GPU` are not (codex-o review of 6B-1 Task 8).
+pub(crate) fn no_adapter(e: &JobError) -> bool {
+    e.code == "GPU_UNAVAILABLE"
+        && matches!(
+            e.details["reason"].as_str(),
+            Some("noAdapter" | "noSoftwareAdapter")
+        )
 }
 
 /// A `CoreError` as the job's error: `GPU_DEVICE_LOST` is retried once on a fresh worker
