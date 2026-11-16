@@ -1,16 +1,25 @@
 //! T5, the export's picture gate (6E plan Task 17; spec §13.2, owner answer 1 of 2026-11-14):
 //! every frame of a `media.render` export, decoded with dav1d, against the CPU reference render
 //! of the same plans (`fin_compositor::reference`) fed the same decoded source frames by a test
-//! provider over the originals (the nearest-frame rule on each original's own table), placed in
-//! the template's frame by the one frame function the worker uses (`letterbox::frame_nv12`).
-//! At the template's bitrate every frame holds **PSNR ≥ 38 dB** (Y, U and V pooled) and **SSIM
-//! ≥ 0.97** (luma), the frame count is exactly the range's `N` and the frame ids decoded from
-//! the pattern clips are exactly the nearest-frame rule's at `from + n / rate`.
+//! provider over the originals, placed in the template's frame by the one frame function the
+//! worker uses (`letterbox::frame_nv12`). At the template's bitrate every frame holds **PSNR ≥
+//! 38 dB** (Y, U and V pooled) and **SSIM ≥ 0.97** (luma), the frame count is exactly the
+//! range's `N` and the frame ids decoded from the pattern clips are exactly the nearest-frame
+//! rule's at `from + n / rate`.
 //!
-//! The rows: two CFR cuts (`av1-web`), a VFR clip tagged 90° on a portrait timeline, a 16:9
-//! timeline letterboxed into `test-av1-aac`'s 1080 × 1920 frame (Linux: its AAC is
-//! vo-aacenc), a dissolve under a clip drawn in `screen` blend mode, and the ids of a 25 fps
-//! source across a 30 fps range that starts between frames. Each prints its worst frame
+//! **What production code does not decide here:** which source frame is expected (the
+//! nearest-frame rule of spec §10.2 written out in [`nearest`], over the timestamps the fixture
+//! wrote, the source time from the fixture's own cut list), which frame the reference draws
+//! (the same rule), where a letterboxed picture sits ([`PINNED`], the fixture's numbers) and
+//! what a saturated colour's chroma is ([`bt709_limited`]): the reference shares
+//! `frame_nv12` with the worker by design, so the bars, the picture's place and the chroma's
+//! order are checked on the decoded file against these.
+//!
+//! The rows: two CFR cuts (`av1-web`), a VFR clip tagged 90° on a portrait timeline (its
+//! exact-midpoint ties included), a 16:9 timeline letterboxed into `test-av1-aac`'s 1080 × 1920
+//! frame (Linux: its AAC is vo-aacenc), a dissolve under a clip drawn in `screen` blend mode,
+//! solid red and blue patches, and the ids of a 25 fps source across a 30 fps range that
+//! starts between frames. Each prints its worst frame
 //! (`T5 <row>: …`) so the margins are on record. GPU tests pick the adapter with `FIN_GPU` and
 //! skip without one unless `FIN_REQUIRE_GPU=1`.
 // Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
@@ -33,14 +42,16 @@ use fin_core::{
     BlendMode, Curve, ItemBody, Op, Project, Rational, Rotation, TrackAdd, TrackKind,
     TransitionKind, TransitionSet,
 };
+use fin_media::Size;
 use fin_media::export::fit::{Viewport, fit_inside, output_size};
 use fin_media::jobs::RenderParams;
 use fin_media::jobs::render::ExportReport;
 use fin_media::quality::{psnr_nv12, ssim_luma};
-use fin_media::testing::read_id_y;
-use fin_media::{Size, frame_at};
+use fin_media::testing::{Yuv420, read_id_y};
 use media_support::gpu_or_skip;
-use render_support::{Media, asset_id, clip, each_frame, params, project, q, range, render};
+use render_support::{
+    Media, asset_id, av1_clip, clip, each_frame, params, project, q, range, render,
+};
 
 /// T5's floors (spec §13.2).
 const T5_PSNR: f64 = 38.0;
@@ -55,20 +66,103 @@ struct Margins {
     ssim: (f64, usize),
 }
 
+/// The timestamps a fixture clip of `spec` was written with (`fin-codecs`' `pattern_clip`):
+/// frame `i` at the sum of the earlier frames' durations, each one frame length, or for a VFR
+/// clip 1, 1, 2, 1, 3 frame lengths in turn.
+fn pts_of(spec: &ClipSpec) -> Vec<Rational> {
+    const VFR: [i64; 5] = [1, 1, 2, 1, 3];
+    let mut t = 0i64;
+    (0..spec.frames as usize)
+        .map(|i| {
+            let at = Rational::from_int(t).checked_div(spec.rate).unwrap();
+            t += if spec.vfr { VFR[i % VFR.len()] } else { 1 };
+            at
+        })
+        .collect()
+}
+
+/// The nearest-frame rule (spec §10.2), written out: frame `i` owns `(m(i − 1), m(i)]` where
+/// `m(i)` is the midpoint of frames `i` and `i + 1`, so a time exactly between two frames shows
+/// the earlier; before the first midpoint the first frame, past the last the last. Answers the
+/// index and whether `s` was exactly a midpoint.
+fn nearest(pts: &[Rational], s: Rational) -> (usize, bool) {
+    for i in 0..pts.len() - 1 {
+        let mid = pts[i]
+            .checked_add(pts[i + 1])
+            .unwrap()
+            .checked_div(Rational::from_int(2))
+            .unwrap();
+        if s <= mid {
+            return (i, s == mid);
+        }
+    }
+    (pts.len() - 1, false)
+}
+
+/// A clip on the fixture's timeline: `[at, at + dur)` from `source_in` of a clip file.
+struct Cut {
+    at: Rational,
+    dur: Rational,
+    source_in: Rational,
+    file: PathBuf,
+    spec: ClipSpec,
+}
+
+/// A fixture: the project and the cuts its ops made.
+struct Fx {
+    _dir: tempfile::TempDir,
+    p: Project,
+    cuts: Vec<Cut>,
+}
+
+impl Fx {
+    /// Each clip file's timestamps by the asset id the ops gave it.
+    fn pts(&self) -> HashMap<String, Vec<Rational>> {
+        (self.cuts.iter())
+            .map(|c| (asset_id(&self.p, &c.file), pts_of(&c.spec)))
+            .collect()
+    }
+
+    /// The source frame shown at timeline time `t` by the one cut on `t1` over it, from the
+    /// fixture's own cut list and timestamps (no plan, no sample table): its index and whether
+    /// `t` fell on an exact midpoint.
+    fn expected(&self, t: Rational) -> (u32, bool) {
+        let c = (self.cuts.iter())
+            .find(|c| c.at <= t && t < c.at.checked_add(c.dur).unwrap())
+            .unwrap_or_else(|| panic!("no cut at {t}"));
+        let s = c
+            .source_in
+            .checked_add(t.checked_sub(c.at).unwrap())
+            .unwrap();
+        let (i, tie) = nearest(&pts_of(&c.spec), s);
+        (i as u32, tie)
+    }
+
+    /// [`expected`](Self::expected) at output frame `n` of `params`' range.
+    fn expected_at(&self, params: &RenderParams, n: usize) -> (u32, bool) {
+        let t = range(&self.p, params.from, params.to)
+            .frame_time(n as u64)
+            .unwrap();
+        self.expected(t)
+    }
+}
+
 /// The CPU reference's source frames: each original decoded by its own `FrameReader`, the
-/// frame `frame_at` picks on its own table (the worker's rule), rotation and colour from the
+/// frame [`nearest`] picks over the timestamps the fixture wrote, rotation and colour from the
 /// stream.
 struct Originals {
     paths: HashMap<String, PathBuf>,
+    pts: HashMap<String, Vec<Rational>>,
     readers: HashMap<String, FrameReader<File>>,
 }
 
 impl Originals {
-    fn of(p: &Project) -> Originals {
+    fn of(fx: &Fx) -> Originals {
         Originals {
-            paths: (p.assets.values())
+            paths: (fx.p.assets.values())
                 .map(|a| (a.id.clone(), PathBuf::from(&a.path)))
                 .collect(),
+            pts: fx.pts(),
             readers: HashMap::new(),
         }
     }
@@ -89,7 +183,7 @@ impl SourceProvider for Originals {
         }
         let reader = self.readers.get_mut(&s.asset).unwrap();
         let video = reader.info().video.clone().unwrap();
-        let index = frame_at(reader.table(), s.time).index;
+        let (index, _) = nearest(&self.pts[&s.asset], s.time);
         let f = reader.frame(index).unwrap();
         Ok(SourceFrame {
             format: f.format,
@@ -114,11 +208,12 @@ fn viewport(p: &Project, params: &RenderParams) -> Viewport {
 
 /// T5 over every frame of the export in `out`: each decoded frame against the reference's
 /// frame of the same plan, and the frame count against the range's `N` and the report.
-fn t5(row: &str, p: &Project, params: &RenderParams, out: &Path, report: &ExportReport) -> Margins {
+fn t5(row: &str, fx: &Fx, params: &RenderParams, out: &Path, report: &ExportReport) -> Margins {
+    let p = &fx.p;
     let range = range(p, params.from, params.to);
     let vp = viewport(p, params);
     assert_eq!(report.size, vp.frame, "{row}: the template's frame");
-    let mut refs = Originals::of(p);
+    let mut refs = Originals::of(fx);
     let mut m = Margins {
         frames: 0,
         psnr: (f64::INFINITY, 0),
@@ -169,25 +264,6 @@ fn picture_y(f: &Nv12Frame, vp: &Viewport) -> Vec<u8> {
         .collect()
 }
 
-/// The source frame the nearest-frame rule shows at output frame `n` of `params`, for the one
-/// clip layer the plan has there (`None` when the plan has another number of layers).
-fn expected_id(p: &Project, params: &RenderParams, n: u64) -> Option<u32> {
-    let t = range(p, params.from, params.to).frame_time(n).unwrap();
-    let plan = eval_frame(p, "tl1", t, None).unwrap();
-    let [layer] = plan.layers.as_slice() else {
-        return None;
-    };
-    let s = layer.source.as_ref().unwrap();
-    let path = &p.assets.values().find(|a| a.id == s.asset).unwrap().path;
-    let reader = FrameReader::open(
-        File::open(path).unwrap(),
-        &Limits::default(),
-        &fin_codecs::ProbeResult::software_only(),
-    )
-    .unwrap();
-    Some(frame_at(reader.table(), s.time).index as u32)
-}
-
 /// A pattern clip of `spec` (its frame ids are its frame indices) written to `dir/name`.
 fn pattern_file(dir: &Path, name: &str, spec: ClipSpec) -> PathBuf {
     let path = dir.join(name);
@@ -224,20 +300,35 @@ fn video<'a>(handle: &'a str, path: &'a Path, duration: Rational) -> Op {
 }
 
 /// Two CFR clips cut together on `t1` (`$c1` 0–2 s from source 0, `$c2` 2–4 s from 2/3 s),
-/// each with half a second of source past the cut for a dissolve.
-fn two_cuts_ops(root: &Path) -> Vec<Op> {
-    let a = pattern_file(root, "a.mp4", cfr(90, 1));
-    let b = pattern_file(root, "b.mp4", cfr(90, 2));
-    vec![
+/// each with half a second of source past the cut for a dissolve: the ops and the cuts.
+fn two_cuts_ops(root: &Path) -> (Vec<Op>, Vec<Cut>) {
+    let (sa, sb) = (cfr(90, 1), cfr(90, 2));
+    let a = pattern_file(root, "a.mp4", sa.clone());
+    let b = pattern_file(root, "b.mp4", sb.clone());
+    let ops = vec![
         video("$a", &a, q("3")),
         video("$b", &b, q("3")),
         clip("$c1", "t1", q("0"), q("2"), "$a", q("0")),
         clip("$c2", "t1", q("2"), q("2"), "$b", q("2/3")),
-    ]
+    ];
+    let cut = |at, file, spec, source_in| Cut {
+        at: q(at),
+        dur: q("2"),
+        source_in: q(source_in),
+        file,
+        spec,
+    };
+    (ops, vec![cut("0", a, sa, "0"), cut("2", b, sb, "2/3")])
 }
 
-fn two_cuts(root: &Path) -> Project {
-    project(q("30"), SIZE, two_cuts_ops(root))
+fn two_cuts() -> Fx {
+    let (dir, root) = dir();
+    let (ops, cuts) = two_cuts_ops(&root);
+    Fx {
+        _dir: dir,
+        p: project(q("30"), SIZE, ops),
+        cuts,
+    }
 }
 
 #[test]
@@ -245,17 +336,16 @@ fn t5_av1_web_cfr() {
     if !gpu_or_skip("t5_av1_web_cfr") {
         return;
     }
-    let (_d, root) = dir();
-    let p = two_cuts(&root);
-    let params = params(&p, "av1-web", q("0"), q("4"));
-    let (job, report) = render(&p, &params);
+    let fx = two_cuts();
+    let params = params(&fx.p, "av1-web", q("0"), q("4"));
+    let (job, report) = render(&fx.p, &params);
     let out = job.out().join("export.mp4");
-    t5("av1_web_cfr", &p, &params, &out, &report);
-    let vp = viewport(&p, &params);
+    t5("av1_web_cfr", &fx, &params, &out, &report);
+    let vp = viewport(&fx.p, &params);
     assert!(!vp.has_bars());
     each_frame(&out, |n, f| {
         let got = read_id_y(&picture_y(f, &vp), vp.width, vp.height);
-        assert_eq!(got, expected_id(&p, &params, n as u64), "frame {n}");
+        assert_eq!(got, Some(fx.expected_at(&params, n).0), "frame {n}");
     });
 }
 
@@ -277,7 +367,7 @@ fn t5_av1_web_vfr_rotated() {
     if !gpu_or_skip("t5_av1_web_vfr_rotated") {
         return;
     }
-    let (_d, root) = dir();
+    let (dir, root) = dir();
     // The look scenario's VFR clip (durations 1, 1, 2, 1, 3 frames: 64 frames in 101/30 s),
     // tagged 90°: shown 180 × 320, filling a portrait timeline.
     let spec = ClipSpec {
@@ -285,7 +375,7 @@ fn t5_av1_web_vfr_rotated() {
         rotation: Rotation::R90,
         ..cfr(64, 0)
     };
-    let path = pattern_file(&root, "vfr.mp4", spec);
+    let path = pattern_file(&root, "vfr.mp4", spec.clone());
     let portrait = Size::new(180, 320);
     let p = project(
         q("30"),
@@ -302,16 +392,32 @@ fn t5_av1_web_vfr_rotated() {
             clip("$c1", "t1", q("0"), q("3"), "$v", q("0")),
         ],
     );
-    let params = params(&p, "av1-web", q("1/3"), q("3"));
-    let (job, report) = render(&p, &params);
+    let fx = Fx {
+        _dir: dir,
+        p,
+        cuts: vec![Cut {
+            at: q("0"),
+            dur: q("3"),
+            source_in: q("0"),
+            file: path,
+            spec,
+        }],
+    };
+    let params = params(&fx.p, "av1-web", q("1/3"), q("3"));
+    let (job, report) = render(&fx.p, &params);
     assert_eq!(report.size, portrait);
     let out = job.out().join("export.mp4");
-    t5("av1_web_vfr_rotated", &p, &params, &out, &report);
+    t5("av1_web_vfr_rotated", &fx, &params, &out, &report);
+    let mut ties = 0;
     each_frame(&out, |n, f| {
         let coded = unrotate_90(&f.y, 180, 320);
         let got = read_id_y(&coded, SIZE.width, SIZE.height);
-        assert_eq!(got, expected_id(&p, &params, n as u64), "frame {n}");
+        let (want, tie) = fx.expected_at(&params, n);
+        ties += usize::from(tie);
+        assert_eq!(got, Some(want), "frame {n} (an exact midpoint: {tie})");
     });
+    // A two-frame-long VFR frame puts an output frame exactly on a midpoint: the earlier wins.
+    assert!(ties > 0, "the range meets exact midpoints");
 }
 
 /// The mean of `f`'s luma over rows `rows` and its chroma pairs over the matching chroma rows.
@@ -323,9 +429,20 @@ fn band_means(f: &Nv12Frame, rows: std::ops::Range<u32>) -> (f64, f64) {
     (mean(y), mean(uv))
 }
 
-/// A 16:9 timeline in `test-av1-aac`'s 1080 × 1920 frame: the picture is `fit_inside`'s, centred
-/// on black bars (checked on the decoded file itself, not through `frame_nv12`, which the
-/// oracle shares), with the warning `EXPORT_ASPECT_FIT`. Linux only: the template's AAC is
+/// Where `fit_inside` must put a 16:9 picture in a 1080 × 1920 frame, worked out by hand: the
+/// full width, 1080 × 9/16 = 607.5 rounded to the even 608 lines, centred with an even offset
+/// (1920 − 608) / 2 = 656.
+const PINNED: Viewport = Viewport {
+    frame: Size::new(1080, 1920),
+    x: 0,
+    y: 656,
+    width: 1080,
+    height: 608,
+};
+
+/// A 16:9 timeline in `test-av1-aac`'s 1080 × 1920 frame: the picture at [`PINNED`], on black
+/// bars (checked on the decoded file itself at the pinned rows, not through `frame_nv12`, which
+/// the oracle shares), with the warning `EXPORT_ASPECT_FIT`. Linux only: the template's AAC is
 /// vo-aacenc.
 #[test]
 fn t5_letterboxed() {
@@ -336,36 +453,31 @@ fn t5_letterboxed() {
     if !gpu_or_skip("t5_letterboxed") {
         return;
     }
-    let (_d, root) = dir();
-    let p = two_cuts(&root);
-    let params = params(&p, "test-av1-aac", q("3/2"), q("5/2"));
-    let (job, report) = render(&p, &params);
-    let vp = viewport(&p, &params);
-    assert_eq!(vp.frame, Size::new(1080, 1920));
+    let fx = two_cuts();
+    let params = params(&fx.p, "test-av1-aac", q("3/2"), q("5/2"));
+    let (job, report) = render(&fx.p, &params);
     assert_eq!(
-        (vp.x, vp.width),
-        (0, 1080),
-        "a letterbox: bars above and below"
+        viewport(&fx.p, &params),
+        PINNED,
+        "fit_inside agrees with the hand"
     );
-    assert!(vp.y > 0 && vp.y.is_multiple_of(2), "{vp:?}");
     let fit: Vec<_> = (report.warnings.iter())
         .filter(|w| w.code == "EXPORT_ASPECT_FIT")
         .collect();
     assert_eq!(fit.len(), 1, "{:?}", report.warnings);
     let out = job.out().join("export.mp4");
-    t5("letterboxed", &p, &params, &out, &report);
-    // The decoded file's own bars and picture place: the bars (clear of the coding blocks that
-    // straddle the picture's edge) are limited-range black, the picture's frame ids read at the
-    // viewport.
-    let margin = 16;
+    t5("letterboxed", &fx, &params, &out, &report);
+    // The decoded file at the pinned regions: the bars (clear of the coding blocks that straddle
+    // the picture's edge) are limited-range black, the picture's frame ids read in its rows.
+    let (top, bottom, margin) = (PINNED.y, PINNED.y + PINNED.height, 16);
     each_frame(&out, |n, f| {
-        for rows in [0..vp.y - margin, vp.y + vp.height + margin..vp.frame.height] {
+        for rows in [0..top - margin, bottom + margin..PINNED.frame.height] {
             let (y, uv) = band_means(f, rows.clone());
             assert!((y - 16.0).abs() < 1.0, "frame {n} rows {rows:?}: Y {y}");
             assert!((uv - 128.0).abs() < 1.0, "frame {n} rows {rows:?}: UV {uv}");
         }
-        let got = read_id_y(&picture_y(f, &vp), vp.width, vp.height);
-        assert_eq!(got, expected_id(&p, &params, n as u64), "frame {n}");
+        let got = read_id_y(&picture_y(f, &PINNED), PINNED.width, PINNED.height);
+        assert_eq!(got, Some(fx.expected_at(&params, n).0), "frame {n}");
     });
 }
 
@@ -376,9 +488,9 @@ fn t5_dissolve_and_blend() {
     if !gpu_or_skip("t5_dissolve_and_blend") {
         return;
     }
-    let (_d, root) = dir();
+    let (dir, root) = dir();
     let c = pattern_file(&root, "c.mp4", cfr(90, 3));
-    let mut ops = two_cuts_ops(&root);
+    let (mut ops, mut cuts) = two_cuts_ops(&root);
     ops.extend([
         video("$c", &c, q("3")),
         TransitionSet {
@@ -413,18 +525,27 @@ fn t5_dissolve_and_blend() {
         }
     }
     assert_eq!(blended, 1);
-    let mid = eval_frame(&p, "tl1", q("2"), None).unwrap();
+    cuts.push(Cut {
+        at: q("1"),
+        dur: q("2"),
+        source_in: q("0"),
+        file: c,
+        spec: cfr(90, 3),
+    });
+    let fx = Fx { _dir: dir, p, cuts };
+    let p = &fx.p;
+    let mid = eval_frame(p, "tl1", q("2"), None).unwrap();
     assert_eq!(
         mid.layers.len(),
         3,
         "the dissolve's two clips and the blended one"
     );
     assert!(mid.layers.iter().any(|l| l.blend == BlendMode::Screen));
-    let params = params(&p, "av1-web", q("0"), q("4"));
-    let (job, report) = render(&p, &params);
+    let params = params(p, "av1-web", q("0"), q("4"));
+    let (job, report) = render(p, &params);
     t5(
         "dissolve_and_blend",
-        &p,
+        &fx,
         &params,
         &job.out().join("export.mp4"),
         &report,
@@ -439,12 +560,12 @@ fn frame_ids_exact_across_range() {
     if !gpu_or_skip("frame_ids_exact_across_range") {
         return;
     }
-    let (_d, root) = dir();
+    let (dir, root) = dir();
     let spec = ClipSpec {
         rate: q("25"),
         ..cfr(100, 4)
     };
-    let path = pattern_file(&root, "pal.mp4", spec);
+    let path = pattern_file(&root, "pal.mp4", spec.clone());
     let p = project(
         q("30"),
         SIZE,
@@ -460,18 +581,31 @@ fn frame_ids_exact_across_range() {
             clip("$c1", "t1", q("0"), q("4"), "$v", q("0")),
         ],
     );
+    let fx = Fx {
+        _dir: dir,
+        p,
+        cuts: vec![Cut {
+            at: q("0"),
+            dur: q("4"),
+            source_in: q("0"),
+            file: path,
+            spec,
+        }],
+    };
+    let p = &fx.p;
     let (from, to) = (q("1/7"), q("37/10"));
-    let params = params(&p, "av1-web", from, to);
-    let (job, report) = render(&p, &params);
-    let n_want = range(&p, from, to).frames;
+    // Frame 0 is at 1/7 s = 3.57 source frames: the nearest is 4 (a floor would show 3).
+    assert_eq!(fx.expected(from), (4, false));
+    let params = params(p, "av1-web", from, to);
+    let (job, report) = render(p, &params);
+    let n_want = range(p, from, to).frames;
     assert_eq!(n_want, 107, "⌈(37/10 − 1/7) × 30⌉");
     assert_eq!(report.frames, n_want);
-    let vp = viewport(&p, &params);
+    let vp = viewport(p, &params);
     let mut seen = std::collections::BTreeSet::new();
     let n = each_frame(&job.out().join("export.mp4"), |n, f| {
         let got = read_id_y(&picture_y(f, &vp), vp.width, vp.height);
-        let want = expected_id(&p, &params, n as u64);
-        assert!(want.is_some());
+        let want = Some(fx.expected_at(&params, n).0);
         assert_eq!(got, want, "frame {n}");
         seen.insert(got.unwrap());
     });
@@ -479,4 +613,96 @@ fn frame_ids_exact_across_range() {
     // 25 fps under 30: about one source frame in six is shown twice, none is skipped.
     let span = seen.last().unwrap() - seen.first().unwrap() + 1;
     assert_eq!(seen.len() as u32, span, "no source frame skipped");
+}
+
+/// BT.709 limited-range Y′, Cb, Cr (8-bit, unrounded) of full-scale R′G′B′ `rgb` in 0–255, by
+/// the Rec. ITU-R BT.709 coefficients (`Kr` 0.2126, `Kb` 0.0722), written out here.
+fn bt709_limited(rgb: [f64; 3]) -> [f64; 3] {
+    let [r, g, b] = rgb.map(|v| v / 255.0);
+    let (kr, kb) = (0.2126, 0.0722);
+    let y = kr * r + (1.0 - kr - kb) * g + kb * b;
+    let cb = (b - y) / (2.0 * (1.0 - kb));
+    let cr = (r - y) / (2.0 * (1.0 - kr));
+    [16.0 + 219.0 * y, 128.0 + 224.0 * cb, 128.0 + 224.0 * cr]
+}
+
+/// A solid picture of `ycc` (rounded), `SIZE`.
+fn solid(ycc: [f64; 3]) -> Yuv420 {
+    let [y, u, v] = ycc.map(|c| c.round() as u8);
+    let (w, h) = (SIZE.width as usize, SIZE.height as usize);
+    let chroma = w.div_ceil(2) * h.div_ceil(2);
+    Yuv420 {
+        width: SIZE.width,
+        height: SIZE.height,
+        y: vec![y; w * h],
+        u: vec![u; chroma],
+        v: vec![v; chroma],
+    }
+}
+
+/// Saturated red then blue, a second each: T5, and the decoded file's own Y, U and V (U the
+/// even bytes of NV12's chroma plane, V the odd) within 2 codes of BT.709 limited range
+/// computed here, so a swapped or mis-weighted chroma conversion fails even though the
+/// reference converts with the worker's own function.
+#[test]
+fn t5_colour_patches() {
+    if !gpu_or_skip("t5_colour_patches") {
+        return;
+    }
+    let (dir, root) = dir();
+    let red = bt709_limited([255.0, 0.0, 0.0]);
+    let blue = bt709_limited([0.0, 0.0, 255.0]);
+    let (rp, bp) = (root.join("red.mp4"), root.join("blue.mp4"));
+    av1_clip(&rp, SIZE, q("30"), 30, |_| solid(red));
+    av1_clip(&bp, SIZE, q("30"), 30, |_| solid(blue));
+    let p = project(
+        q("30"),
+        SIZE,
+        vec![
+            video("$r", &rp, q("1")),
+            video("$b", &bp, q("1")),
+            clip("$c1", "t1", q("0"), q("1"), "$r", q("0")),
+            clip("$c2", "t1", q("1"), q("1"), "$b", q("0")),
+        ],
+    );
+    let cut = |at, file| Cut {
+        at: q(at),
+        dur: q("1"),
+        source_in: q("0"),
+        file,
+        spec: cfr(30, 0),
+    };
+    let fx = Fx {
+        _dir: dir,
+        p,
+        cuts: vec![cut("0", rp), cut("1", bp)],
+    };
+    let params = params(&fx.p, "av1-web", q("0"), q("2"));
+    let (job, report) = render(&fx.p, &params);
+    let out = job.out().join("export.mp4");
+    t5("colour_patches", &fx, &params, &out, &report);
+    let mean = |v: &mut dyn Iterator<Item = u8>| {
+        let (sum, n) = v.fold((0u64, 0u64), |(s, n), x| (s + u64::from(x), n + 1));
+        sum as f64 / n as f64
+    };
+    let mut worst = 0f64;
+    each_frame(&out, |n, f| {
+        let (name, want) = if n < 30 { ("red", red) } else { ("blue", blue) };
+        let got = [
+            mean(&mut f.y.iter().copied()),
+            mean(&mut f.uv.iter().step_by(2).copied()),
+            mean(&mut f.uv.iter().skip(1).step_by(2).copied()),
+        ];
+        for (c, (g, w)) in ["Y", "U", "V"].iter().zip(got.iter().zip(want)) {
+            worst = worst.max((g - w).abs());
+            assert!(
+                (g - w).abs() <= 2.0,
+                "frame {n} ({name}): {c} {g:.2}, BT.709 limited {w:.2}"
+            );
+        }
+    });
+    eprintln!(
+        "T5 colour_patches: red YUV {red:.1?}, blue {blue:.1?}, worst decoded difference \
+         {worst:.2} codes"
+    );
 }

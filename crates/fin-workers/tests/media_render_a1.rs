@@ -5,8 +5,8 @@
 //!
 //! - **loudness:** the decoded track's integrated loudness within ±0.1 LU of pass 2's, for Opus
 //!   (`av1-web`) and, on Linux, AAC-LC through vo-aacenc (`test-av1-aac`);
-//! - **lag 0:** the cross-correlation of the decoded track with pass 2 peaks at lag 0 over the
-//!   whole range (a priming cut one sample off moves it);
+//! - **lag 0:** the cross-correlation of each decoded channel with pass 2's peaks at lag 0 over
+//!   the whole range (a priming cut one sample off moves both, one channel delayed moves one);
 //! - **A/V start offset ≤ 1 ms** measured on flash/beep pairs (`fin_media::testing::sync`: a
 //!   white frame and a 1 kHz beep at the same exact time): each flash's frame index × the frame
 //!   duration against its beep's onset in the decoded audio, at the start, the middle and the
@@ -27,26 +27,21 @@ mod render_support;
 mod support;
 
 use std::collections::BTreeMap;
-use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 use fin_audio::Stereo;
 use fin_audio::testing::signals::{pink, sine};
-use fin_codecs::RawFrame;
 use fin_codecs::audio::testing::flac::flac;
 use fin_codecs::audio::testing::wav::{WavFormat, wav};
-use fin_codecs::fixture::{ClipSpec, encode_all, fixture_config, timing};
-use fin_container::{Mp4Options, Mp4Writer, VideoTrackConfig};
 use fin_core::{Op, Project, Rational, TrackAdd, TrackKind};
-use fin_media::backend::EncodePurpose;
+use fin_media::Size;
 use fin_media::jobs::RenderParams;
 use fin_media::jobs::render::{ExportReport, audio_sample_at};
 use fin_media::testing::sync::{beep, beep_onsets, flash_frames, mean_luma, sync_picture};
-use fin_media::{Size, VideoCodec};
 use media_support::gpu_or_skip;
 use render_support::{
-    Media, asset_id, clip, decoded_audio, each_frame, integrated, long_tests, params, pass2,
-    project, q, range, render,
+    Media, asset_id, av1_clip, clip, decoded_audio, each_frame, integrated, long_tests, params,
+    pass2, project, q, range, render,
 };
 
 const SIZE: Size = Size::new(320, 180);
@@ -140,7 +135,7 @@ fn sources(p: &Project) -> BTreeMap<String, Stereo> {
 }
 
 /// The lag in `-max..=max` at which `got` best matches `want` (`got[i + lag] ≈ want[i]`), by
-/// the normalised cross-correlation of the left channels over the whole range.
+/// their normalised cross-correlation over the whole range (one channel).
 fn best_lag(want: &[f32], got: &[f32], max: usize) -> (i64, f64) {
     let n = want.len().min(got.len());
     let energy = |x: &[f32]| x.iter().map(|v| f64::from(*v).powi(2)).sum::<f64>();
@@ -161,7 +156,7 @@ fn best_lag(want: &[f32], got: &[f32], max: usize) -> (i64, f64) {
 }
 
 /// A1 on one export: the decoded track is the range's length, its loudness within ±0.1 LU of
-/// pass 2's and its cross-correlation with pass 2 peaks at lag 0.
+/// pass 2's and each channel's cross-correlation with pass 2's peaks at lag 0.
 ///
 /// The programme is band-limited ([`programme`]): Opus codes nothing above 20 kHz, so pink
 /// noise with its full band up to 24 kHz decodes 0.17–0.18 LU quieter at 160 kb/s (measured:
@@ -187,14 +182,20 @@ fn a1(row: &str, p: &Project, params: &RenderParams, out: &Path, report: &Export
         (lg - lw).abs() <= A1_LU,
         "{row}: decoded {lg:.3} LUFS vs pass 2 {lw:.3} (A1: ±{A1_LU} LU)"
     );
-    let (lag, corr) = best_lag(&want.l, &got.l, MAX_LAG);
+    // Each channel on its own: a codec or muxer that moves one channel moves only its lag.
+    let (lag_l, corr_l) = best_lag(&want.l, &got.l, MAX_LAG);
+    let (lag_r, corr_r) = best_lag(&want.r, &got.r, MAX_LAG);
     assert_eq!(
-        lag, 0,
-        "{row}: the decoded track is {lag} samples off pass 2"
+        lag_l, 0,
+        "{row}: the decoded left channel is {lag_l} samples off pass 2"
+    );
+    assert_eq!(
+        lag_r, 0,
+        "{row}: the decoded right channel is {lag_r} samples off pass 2"
     );
     eprintln!(
         "A1 {row}: {samples} samples, decoded {lg:.3} vs pass 2 {lw:.3} LUFS (Δ {:+.3} LU), \
-         lag {lag}, correlation {corr:.4}",
+         lag L {lag_l} R {lag_r}, correlation L {corr_l:.4} R {corr_r:.4}",
         lg - lw
     );
 }
@@ -318,45 +319,11 @@ impl Sync {
         s.num() as usize
     }
 
-    /// The clip: AV1 (SVT-AV1, the fixtures' encoder) in MP4.
+    /// The clip: AV1 in MP4.
     fn clip_file(&self, path: &Path) {
-        let spec = ClipSpec {
-            frames: self.unit_frames,
-            size: SIZE,
-            rate: self.rate,
-            keyint: 30,
-            ..ClipSpec::default()
-        };
-        // A fixture: the policy's `TestFixture` purpose, as `pattern_clip` opens with.
-        let cfg = fin_codecs::EncoderConfig {
-            purpose: EncodePurpose::TestFixture,
-            ..fixture_config(&spec, VideoCodec::Av1)
-        };
-        let mut enc =
-            fin_codecs::open_encoder(&cfg, &fin_codecs::ProbeResult::software_only()).unwrap();
-        let packets = encode_all(&mut enc, spec.frames, |i| {
-            let p = sync_picture(SIZE.width, SIZE.height, i == self.flash_at);
-            RawFrame::i420(SIZE, p.y, p.u, p.v)
-        })
-        .unwrap();
-        let (timescale, tick) = timing(self.rate);
-        let mut w = Mp4Writer::new(Cursor::new(Vec::new()), Mp4Options::default()).unwrap();
-        let track = w
-            .add_video(VideoTrackConfig {
-                config: enc.config().unwrap(),
-                coded: SIZE,
-                timescale,
-                rotation: fin_media::Rotation::R0,
-                pixel_aspect: Rational::from_int(1),
-                colour: spec.colour,
-                hdr: None,
-            })
-            .unwrap();
-        for (k, pk) in packets.iter().enumerate() {
-            let t = k as i64 * i64::from(tick);
-            w.write(track, &pk.data, t, t, tick, pk.keyframe).unwrap();
-        }
-        std::fs::write(path, w.finish().unwrap().into_inner()).unwrap();
+        av1_clip(path, SIZE, self.rate, self.unit_frames, |i| {
+            sync_picture(SIZE.width, SIZE.height, i == self.flash_at)
+        });
     }
 
     /// The beep's first sample in a unit.

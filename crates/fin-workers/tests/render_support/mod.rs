@@ -10,28 +10,32 @@
 
 use std::collections::BTreeMap;
 use std::fs::File;
+use std::io::Cursor;
 use std::path::Path;
 
 use fin_audio::channels::Canonical;
 use fin_audio::loudness::{Limiter, Meter};
 use fin_audio::testing::source::MemSource;
 use fin_audio::{GainDecision, Mixer, PcmSource, Stereo};
-use fin_codecs::FrameReader;
+use fin_codecs::fixture::{ClipSpec, encode_all, fixture_config, timing};
+use fin_codecs::{FrameReader, RawFrame};
 use fin_compositor::Nv12Frame;
-use fin_container::Limits;
+use fin_container::{Limits, Mp4Options, Mp4Writer, VideoTrackConfig};
 use fin_core::eval::{eval_audio, eval_frame};
 use fin_core::{
     AssetAdd, AudioInfo, InsertMode, ItemBody, ItemInsert, MemIds, Op, Project, Rational,
     Resolution, Rotation, SCHEMA_VERSION, Tx, VideoInfo, apply_tx, new_project,
 };
 use fin_jobs::HostMsg;
+use fin_media::backend::EncodePurpose;
 use fin_media::export::template::find;
 use fin_media::jobs::render::{ExportReport, audio_sample_at};
 use fin_media::jobs::{
     JobSnapshot, MANIFEST_VERSION, ManifestAsset, ManifestFonts, OriginalFile, PlanSample,
     RenderManifest, RenderParams, RenderPurpose, RenderRange, RenderResult, audio_plan_hash,
 };
-use fin_media::{PixelFormat, Size};
+use fin_media::testing::Yuv420;
+use fin_media::{PixelFormat, Size, VideoCodec};
 use serde_json::Value;
 
 use crate::media_support::{plan_hash, worker_env};
@@ -388,4 +392,52 @@ pub fn mix_digest(x: &Stereo) -> String {
         h.update(&r.to_le_bytes());
     }
     h.finalize().to_hex().to_string()
+}
+
+/// An AV1 clip (SVT-AV1, the fixtures' encoder, under the policy's `TestFixture` purpose as
+/// `pattern_clip` opens it) of `frames` pictures `picture(i)` at `rate` (CFR: frame `i` at
+/// `i / rate`), `size`, written to `path`.
+pub fn av1_clip(
+    path: &Path,
+    size: Size,
+    rate: Rational,
+    frames: u32,
+    mut picture: impl FnMut(u32) -> Yuv420,
+) {
+    let spec = ClipSpec {
+        frames,
+        size,
+        rate,
+        keyint: 30,
+        ..ClipSpec::default()
+    };
+    let cfg = fin_codecs::EncoderConfig {
+        purpose: EncodePurpose::TestFixture,
+        ..fixture_config(&spec, VideoCodec::Av1)
+    };
+    let mut enc =
+        fin_codecs::open_encoder(&cfg, &fin_codecs::ProbeResult::software_only()).unwrap();
+    let packets = encode_all(&mut enc, frames, |i| {
+        let p = picture(i);
+        RawFrame::i420(size, p.y, p.u, p.v)
+    })
+    .unwrap();
+    let (timescale, tick) = timing(rate);
+    let mut w = Mp4Writer::new(Cursor::new(Vec::new()), Mp4Options::default()).unwrap();
+    let track = w
+        .add_video(VideoTrackConfig {
+            config: enc.config().unwrap(),
+            coded: size,
+            timescale,
+            rotation: fin_media::Rotation::R0,
+            pixel_aspect: Rational::from_int(1),
+            colour: spec.colour,
+            hdr: None,
+        })
+        .unwrap();
+    for (k, pk) in packets.iter().enumerate() {
+        let t = k as i64 * i64::from(tick);
+        w.write(track, &pk.data, t, t, tick, pk.keyframe).unwrap();
+    }
+    std::fs::write(path, w.finish().unwrap().into_inner()).unwrap();
 }
