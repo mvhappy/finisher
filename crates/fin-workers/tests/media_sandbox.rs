@@ -937,6 +937,7 @@ fn render_params(fx: &Fixture) -> Value {
         out_name: "export.mp4".into(),
         out: None,
         overwrite: false,
+        resolution: None,
         plan_samples: range
             .sample_frames()
             .into_iter()

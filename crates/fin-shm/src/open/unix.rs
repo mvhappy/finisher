@@ -312,11 +312,15 @@ pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(
         let moved = if plan.replace {
             renameat(pfd, &src.anchor.name, dir.as_raw_fd(), &name)
         } else {
-            rename_no_replace(pfd, &src.anchor.name, dir.as_raw_fd(), &name)
+            native_no_replace(pfd, &src.anchor.name, dir.as_raw_fd(), &name)
         };
         match moved {
             Ok(()) => return arrived(src, &dir, &name, cap),
             Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {}
+            // No atomic no-replace rename here: the copy path's fallback links a copy, never the
+            // job's own file (a crash between its link and its unlink would leave the output with
+            // two names, which 5C's tree check refuses on the rerun).
+            Err(e) if !plan.replace && unsupported(&e) => {}
             Err(e) => return Err(rename_fail(e)),
         }
     }
@@ -334,11 +338,13 @@ fn rename_fail(e: io::Error) -> Fail {
     Fail::io(e)
 }
 
-/// `0644 & !umask`: the mode a public file lands with (Decision 16). Linux reads the umask from
-/// `/proc/self/status`; elsewhere (or without `/proc`) it is read by setting and restoring it
-/// under a lock, which a file created on another thread in between could see.
+/// `0644 & !umask`: the mode a public file lands with (Decision 16), the umask read once per
+/// process. Linux reads it from `/proc/self/status`; elsewhere (or without `/proc`) it is read by
+/// setting and restoring it under a lock, which a file created on another thread in between
+/// could see (once).
 pub(crate) fn public_mode() -> Option<u32> {
-    Some(0o644 & !umask())
+    static UMASK: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    Some(0o644 & !*UMASK.get_or_init(umask))
 }
 
 fn umask() -> u32 {
@@ -375,19 +381,16 @@ fn fchmod(file: &File, mode: u32) -> Result<(), Fail> {
     Ok(())
 }
 
-/// Renames `from` to `to` unless `to` exists (`EEXIST`), atomically: `renameat2
+/// Renames `from` to `to` unless `to` exists (`Exists`), atomically: `renameat2
 /// (RENAME_NOREPLACE)` on Linux, `renameatx_np(RENAME_EXCL)` on macOS; where the file system or
 /// the OS refuses those (`EINVAL`, `ENOSYS`, `ENOTSUP`), or under the test hook, `link` then
-/// `unlink` of the source (the link fails `EEXIST` atomically). `EXDEV` across volumes, as a
-/// rename's.
-fn rename_no_replace(from_dir: RawFd, from: &CStr, to_dir: RawFd, to: &CStr) -> io::Result<()> {
-    if !crate::hooks::link_fallback_forced() {
-        match native_no_replace(from_dir, from, to_dir, to) {
-            Err(e) if unsupported(&e) => {}
-            other => return other,
-        }
+/// `unlink` of the source (the link fails `EEXIST` atomically). A volume with neither is
+/// `Unsupported`: nothing is ever checked and then renamed over.
+fn rename_no_replace(from_dir: RawFd, from: &CStr, to_dir: RawFd, to: &CStr) -> Result<(), Fail> {
+    match native_no_replace(from_dir, from, to_dir, to) {
+        Err(e) if unsupported(&e) => link_then_unlink(from_dir, from, to_dir, to),
+        other => other.map_err(rename_fail),
     }
-    link_then_unlink(from_dir, from, to_dir, to)
 }
 
 fn unsupported(e: &io::Error) -> bool {
@@ -397,8 +400,17 @@ fn unsupported(e: &io::Error) -> bool {
     ) || e.raw_os_error() == Some(libc::EOPNOTSUPP)
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
+/// The OS's atomic no-replace rename; `EINVAL` under the test hooks that stand for a volume
+/// without one.
 fn native_no_replace(from_dir: RawFd, from: &CStr, to_dir: RawFd, to: &CStr) -> io::Result<()> {
+    if crate::hooks::no_links() || crate::hooks::link_fallback_forced() {
+        return Err(io::Error::from_raw_os_error(libc::EINVAL));
+    }
+    os_no_replace(from_dir, from, to_dir, to)
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn os_no_replace(from_dir: RawFd, from: &CStr, to_dir: RawFd, to: &CStr) -> io::Result<()> {
     const RENAME_NOREPLACE: libc::c_uint = 1;
     retry(|| {
         // SAFETY: valid descriptors and C strings; the raw syscall avoids a libc wrapper that
@@ -422,7 +434,7 @@ fn native_no_replace(from_dir: RawFd, from: &CStr, to_dir: RawFd, to: &CStr) -> 
 }
 
 #[cfg(target_os = "macos")]
-fn native_no_replace(from_dir: RawFd, from: &CStr, to_dir: RawFd, to: &CStr) -> io::Result<()> {
+fn os_no_replace(from_dir: RawFd, from: &CStr, to_dir: RawFd, to: &CStr) -> io::Result<()> {
     retry(|| {
         // SAFETY: valid descriptors and C strings.
         let r = unsafe {
@@ -443,28 +455,47 @@ fn native_no_replace(from_dir: RawFd, from: &CStr, to_dir: RawFd, to: &CStr) -> 
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
-fn native_no_replace(_: RawFd, _: &CStr, _: RawFd, _: &CStr) -> io::Result<()> {
+fn os_no_replace(_: RawFd, _: &CStr, _: RawFd, _: &CStr) -> io::Result<()> {
     Err(io::Error::from_raw_os_error(libc::ENOSYS))
 }
 
 /// The fallback: a hard link at `to` (refused `EEXIST` if anything is there), then the source's
 /// name removed. If that removal fails the new link is removed too, so the file is never left
-/// with two names.
-fn link_then_unlink(from_dir: RawFd, from: &CStr, to_dir: RawFd, to: &CStr) -> io::Result<()> {
-    retry(|| {
-        // SAFETY: valid descriptors and C strings; no flag: a link is linked, never followed.
-        let r = unsafe { libc::linkat(from_dir, from.as_ptr(), to_dir, to.as_ptr(), 0) };
-        if r < 0 {
-            Err(io::Error::last_os_error())
-        } else {
-            Ok(())
+/// with two names by a failure (a crash between the two leaves the copy's temporary, which the
+/// start-up sweep removes). A volume without hard links (`EPERM`, `ENOTSUP`, …) is
+/// `Unsupported`.
+fn link_then_unlink(from_dir: RawFd, from: &CStr, to_dir: RawFd, to: &CStr) -> Result<(), Fail> {
+    let linked = if crate::hooks::no_links() {
+        Err(io::Error::from_raw_os_error(libc::EPERM))
+    } else {
+        retry(|| {
+            // SAFETY: valid descriptors and C strings; no flag: a link is linked, never followed.
+            let r = unsafe { libc::linkat(from_dir, from.as_ptr(), to_dir, to.as_ptr(), 0) };
+            if r < 0 {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
+        })
+    };
+    if let Err(e) = linked {
+        let no_links =
+            matches!(e.raw_os_error(), Some(libc::EPERM) | Some(libc::EMLINK)) || unsupported(&e);
+        if no_links && e.raw_os_error() != Some(libc::EEXIST) {
+            return Err(Fail::new(
+                Reason::Unsupported,
+                format!(
+                    "the destination's file system has neither a no-replace rename nor hard links ({e}); nothing was replaced"
+                ),
+            ));
         }
-    })?;
+        return Err(rename_fail(e));
+    }
     // SAFETY: valid descriptor and C string.
     if unsafe { libc::unlinkat(from_dir, from.as_ptr(), 0) } < 0 {
         let e = io::Error::last_os_error();
         unlinkat(to_dir, to);
-        return Err(e);
+        return Err(Fail::io(e));
     }
     Ok(())
 }
@@ -509,12 +540,11 @@ fn copy_across(
     let done = copy_exact(&src.file, src.facts.size, &mut out, plan)
         .and_then(|()| plan.mode.map_or(Ok(()), |m| fchmod(&out, m)))
         .and_then(|()| {
-            let moved = if plan.replace {
-                renameat(dfd, &tmp, dfd, name)
+            if plan.replace {
+                renameat(dfd, &tmp, dfd, name).map_err(rename_fail)
             } else {
                 rename_no_replace(dfd, &tmp, dfd, name)
-            };
-            moved.map_err(rename_fail)
+            }
         });
     if let Err(f) = done {
         unlinkat(dfd, &tmp);

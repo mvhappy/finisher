@@ -18825,6 +18825,14 @@
         "purpose": {
           "$ref": "#/$defs/RenderPurpose"
         },
+        "resolution": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Size"
+            }
+          ],
+          "description": "The timeline's resolution at `rev` (the preflight facts' `resolution`), when the submitter\nnames it: `finisherd` sizes the job's memory by the frame a `size: timeline` template\nrenders; `prepare` refuses one that is not the timeline's (`JOB_PARAMS_INVALID`)."
+        },
         "rev": {
           "description": "The rev preflight checked; the kind's `prepare` snapshots the branch at it (Decision 9).",
           "format": "uint64",

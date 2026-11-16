@@ -167,6 +167,17 @@ pub fn prepare(
     let (timeline, from, to) = (params.timeline.as_str(), params.from, params.to);
     agrees(params, &r.branch, r.rev, timeline, from, to)?;
     let f = facts::facts(r, timeline, Some(from), Some(to), m)?;
+    if let Some(res) = params.resolution
+        && (res.width, res.height) != (f.resolution.width, f.resolution.height)
+    {
+        return Err(params_invalid(
+            "resolution",
+            format!(
+                "params.resolution {}x{} is not the timeline's {}x{} at rev {}",
+                res.width, res.height, f.resolution.width, f.resolution.height, r.rev
+            ),
+        ));
+    }
     if let Some(e) = preflight_refusal(params, &f, caps) {
         return Err(e);
     }
