@@ -25,7 +25,6 @@ use std::path::{Path, PathBuf};
 use fin_jobhost::spawner::{PathGrant, Profile, Program, Qos, Role, SpawnRequest};
 use fin_jobs::sandbox::{ENV, NONE, SelfSandbox};
 use fin_jobs::{EXIT_SELF_SANDBOX, FileMode, HostMsg};
-use fin_media::backend::VendorClass;
 use fin_media::jobs::{
     ManifestProxy, ProxyCodec, ProxyParams, ProxySourceAudio, ProxyTier, RenderManifest,
     ThumbsMode, ThumbsParams, proxy_key, thumbs_key,
