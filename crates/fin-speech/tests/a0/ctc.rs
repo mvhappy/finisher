@@ -33,7 +33,7 @@ pub fn a0_ctc_synthetic() -> Vec<u8> {
         Chunk { start_ms: 400, end_ms: 3_400 },
         Chunk { start_ms: 3_900, end_ms: 7_600 },
     ];
-    let windows = ctc::windows(&chunks, 8_000).expect("windows");
+    let windows = ctc::windows(&chunks, 8_000 * 16).expect("windows");
     let mut rng = Xorshift(0x9e37_79b9_7f4a_7c15);
     let mut out = Vec::new();
     for (w, words) in windows.iter().zip(WORDS) {

@@ -7,6 +7,9 @@ use fin_speech::ctc::{
     VOCAB_LEN, WORD_SEP, Window, WordAlignment, WordTime,
 };
 
+/// Samples per millisecond at the aligner's 16 kHz.
+const SPMS: u64 = 16;
+
 /// Probability mass on the scripted symbol of each frame; the rest is spread evenly.
 const ON: f64 = 0.9;
 
@@ -174,10 +177,10 @@ fn frame_to_ms_exact() {
     assert_eq!(ctc::frames_for_samples(720), 2);
     assert_eq!(ctc::frames_for_samples(16_000), 49);
     assert_eq!(ctc::frames_for_samples(480_000), 1_499, "30 s");
-    // One chunk at 12.34 s: frame t starts at 12_340 + 20 t ms, a word ends where its last
-    // frame ends.
+    // One chunk at 13.34 s, so its window starts at 12.34 s: frame t starts at 12_340 + 20 t
+    // ms, a word ends where its last frame ends.
     let chunks = [Chunk { start_ms: 13_340, end_ms: 14_000 }];
-    let w = ctc::windows(&chunks, 20_000).unwrap()[0];
+    let w = ctc::windows(&chunks, 20_000 * SPMS).unwrap()[0];
     assert_eq!(w.start_ms, 12_340);
     assert_eq!(w.end_ms, 15_000);
     assert_eq!(w.start_sample(), 12_340 * 16);
@@ -193,13 +196,39 @@ fn frame_to_ms_exact() {
     assert_eq!(span(&c.alignment.words[0]), FrameSpan { first: 50, last: 52 });
     assert_eq!(c.times, vec![Some(WordTime { start_ms: 13_340, end_ms: 13_400 })]);
     // A window clamped at the source start keeps its own origin.
-    let w0 = ctc::windows(&[Chunk { start_ms: 300, end_ms: 900 }], 1_000).unwrap()[0];
+    let w0 = ctc::windows(&[Chunk { start_ms: 300, end_ms: 900 }], 1_000 * SPMS).unwrap()[0];
     assert_eq!((w0.start_ms, w0.end_ms), (0, 1_000));
     assert_eq!(w0.frame_start_ms(3), 60);
     // Emissions of the wrong length are refused: they belong to another window.
     let wrong = posteriors("--");
     let err = ctc::align_chunk(&w, &wrong, &["CAT"]).unwrap_err();
     assert_eq!(err.code, "ANALYSIS_FAILED");
+}
+
+/// The source length is given in samples, so the last window feeds exactly the samples that
+/// exist: 160,712 samples (10,044.5 ms) give 501 frames, where the rounded-up 10,045 ms
+/// (160,720 samples) would claim 502 and refuse the aligner's real answer.
+#[test]
+fn source_length_is_in_samples() {
+    let total = 160_712;
+    assert_eq!(ctc::frames_for_samples(total), 501);
+    assert_eq!(ctc::frames_for_samples(10_045 * SPMS), 502);
+    let w = ctc::windows(&[Chunk { start_ms: 500, end_ms: 10_045 }], total).unwrap()[0];
+    assert_eq!((w.start_sample(), w.end_sample()), (0, total));
+    assert_eq!(w.samples(), total);
+    assert_eq!(w.frames(), 501);
+    assert_eq!(w.end_ms, 10_045, "the last, partial millisecond counts");
+    let lp = posteriors(&"-".repeat(501));
+    let c = ctc::align_chunk(&w, &lp, &["A"]).unwrap();
+    assert_eq!(c.alignment.frames, 0..501);
+    // A chunk past the last sample's millisecond is refused.
+    let err = ctc::windows(&[Chunk { start_ms: 500, end_ms: 10_046 }], total).unwrap_err();
+    assert_eq!(err.code, "ANALYSIS_FAILED");
+    // A window that is not clamped ends on its margin, in whole milliseconds.
+    let w = ctc::windows(&[Chunk { start_ms: 500, end_ms: 5_000 }], total).unwrap()[0];
+    assert_eq!((w.end_ms, w.end_sample()), (6_000, 6_000 * SPMS));
+    // The owned end is on the result, for end rules applied after alignment (Task 9).
+    assert_eq!(c.window.own_end_ms, 10_045);
 }
 
 #[test]
@@ -209,7 +238,7 @@ fn chunk_margins_do_not_double_count() {
         Chunk { start_ms: 5_400, end_ms: 9_000 },
         Chunk { start_ms: 13_000, end_ms: 14_000 },
     ];
-    let ws = ctc::windows(&chunks, 14_500).unwrap();
+    let ws = ctc::windows(&chunks, 14_500 * SPMS).unwrap();
     assert_eq!(ws.len(), 3);
     // Each window reaches a full margin either side, clamped to the source.
     assert_eq!((ws[0].start_ms, ws[0].end_ms), (1_000, 6_000));
@@ -271,11 +300,11 @@ fn windows_refuse_bad_chunks() {
         (&[Chunk { start_ms: 0, end_ms: 2_000 }], 1_500),
     ];
     for (chunks, duration) in bad {
-        let err = ctc::windows(chunks, duration).unwrap_err();
+        let err = ctc::windows(chunks, duration * SPMS).unwrap_err();
         assert_eq!(err.code, "ANALYSIS_FAILED", "{chunks:?}");
     }
     assert!(ctc::windows(&[], 0).unwrap().is_empty());
-    let w: Window = ctc::windows(&[Chunk { start_ms: 0, end_ms: 30_000 }], 40_000).unwrap()[0];
+    let w: Window = ctc::windows(&[Chunk { start_ms: 0, end_ms: 30_000 }], 40_000 * SPMS).unwrap()[0];
     assert_eq!(w.frames(), 1_549, "a 30 s chunk clamped at the source start: 31 s");
 }
 
@@ -338,7 +367,7 @@ fn ties_are_fixed() {
 #[test]
 #[ignore = "timing only"]
 fn timing_30s_chunk() {
-    let w = ctc::windows(&[Chunk { start_ms: 1_000, end_ms: 31_000 }], 32_000).unwrap()[0];
+    let w = ctc::windows(&[Chunk { start_ms: 1_000, end_ms: 31_000 }], 32_000 * SPMS).unwrap()[0];
     let n = w.frames() as usize;
     let words: Vec<String> = (0..85)
         .map(|i| ["THE", "QUICK", "BROWN", "FOX", "JUMPS"][i % 5].to_string())

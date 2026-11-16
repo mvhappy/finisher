@@ -394,12 +394,16 @@ pub struct Chunk {
 
 /// The audio the aligner hears for one chunk (`start_ms..end_ms`, the chunk with its margins,
 /// clamped to the source) and the part of it this chunk owns (`own_start_ms..own_end_ms`).
+/// The samples fed are [`Window::start_sample`]`..`[`Window::end_sample`]: the end is clamped
+/// to the source's real length in samples, so `end_ms` of the last window may round a final
+/// partial millisecond up while the samples never pass the source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Window {
     pub start_ms: u64,
     pub end_ms: u64,
     pub own_start_ms: u64,
     pub own_end_ms: u64,
+    end_sample: u64,
 }
 
 impl Window {
@@ -408,17 +412,27 @@ impl Window {
         self.start_ms * (SAMPLE_RATE_HZ / 1_000)
     }
 
-    /// How many samples to feed it.
-    pub fn samples(&self) -> u64 {
-        (self.end_ms - self.start_ms) * (SAMPLE_RATE_HZ / 1_000)
+    /// One past the last sample to feed it.
+    pub fn end_sample(&self) -> u64 {
+        self.end_sample
     }
 
-    /// How many frames it answers with.
+    /// How many samples to feed it.
+    pub fn samples(&self) -> u64 {
+        self.end_sample - self.start_sample()
+    }
+
+    /// How many frames the aligner answers with for exactly those samples.
     pub fn frames(&self) -> u64 {
         frames_for_samples(self.samples())
     }
 
     /// The source time, in ms, at which frame `t` of this window starts.
+    ///
+    /// **Convention.** Frame `t` is computed from samples `[320 t, 320 t + 400)` of the window,
+    /// about `[20 t, 20 t + 25)` ms; it is placed at `[20 t, 20 t + 20)` ms, as Hugging Face's
+    /// `offset × 0.02` does. Against the receptive field's centre that is a constant 2.5 ms
+    /// early bias, which the pre-registered end-rule offsets (Decision 24) absorb.
     pub fn frame_start_ms(&self, t: usize) -> u64 {
         self.start_ms + FRAME_MS * t as u64
     }
@@ -432,11 +446,16 @@ impl Window {
     }
 }
 
-/// One window per chunk. Chunks must be non-empty, at most [`MAX_CHUNK_MS`] long, in order,
-/// disjoint and inside `0..duration_ms`; anything else is `ANALYSIS_FAILED`. Window `k` hears
-/// `[start − margin, end + margin]` clamped to the source and owns from the midpoint of the
-/// pause before it (or its own start) to the midpoint of the pause after it (or its own end).
-pub fn windows(chunks: &[Chunk], duration_ms: u64) -> Result<Vec<Window>, CoreError> {
+/// One window per chunk of a source of `total_samples` samples at 16 kHz. Chunks must be
+/// non-empty, at most [`MAX_CHUNK_MS`] (30,000 ms exactly; Task 10's VAD cutting guarantees
+/// it) long, in order, disjoint and inside the source (`end_ms` at most the millisecond that
+/// holds the last sample, `⌈total_samples / 16⌉`); anything else is `ANALYSIS_FAILED`. Window
+/// `k` hears `[start − margin, end + margin]` clamped to the source (its samples to
+/// `total_samples` itself) and owns from the midpoint of the pause before it (or its own
+/// start) to the midpoint of the pause after it (or its own end).
+pub fn windows(chunks: &[Chunk], total_samples: u64) -> Result<Vec<Window>, CoreError> {
+    let per_ms = SAMPLE_RATE_HZ / 1_000;
+    let duration_ms = total_samples.div_ceil(per_ms);
     for (k, c) in chunks.iter().enumerate() {
         if c.start_ms >= c.end_ms || c.end_ms > duration_ms {
             return Err(failed(format!(
@@ -458,6 +477,7 @@ pub fn windows(chunks: &[Chunk], duration_ms: u64) -> Result<Vec<Window>, CoreEr
         .map(|(k, c)| {
             let start_ms = c.start_ms.saturating_sub(CHUNK_MARGIN_MS);
             let end_ms = (c.end_ms + CHUNK_MARGIN_MS).min(duration_ms);
+            let end_sample = ((c.end_ms + CHUNK_MARGIN_MS) * per_ms).min(total_samples);
             let own_start_ms = match k {
                 0 => start_ms,
                 _ => mid(&chunks[k - 1], c).max(start_ms),
@@ -466,7 +486,7 @@ pub fn windows(chunks: &[Chunk], duration_ms: u64) -> Result<Vec<Window>, CoreEr
                 Some(next) => mid(c, next).min(end_ms),
                 None => end_ms,
             };
-            Window { start_ms, end_ms, own_start_ms, own_end_ms }
+            Window { start_ms, end_ms, own_start_ms, own_end_ms, end_sample }
         })
         .collect())
 }
@@ -479,7 +499,8 @@ pub struct WordTime {
     pub end_ms: u64,
 }
 
-/// One chunk's alignment and its words' source times (`None` for an unaligned word).
+/// One chunk's alignment and its words' source times (`None` for an unaligned word). An end
+/// rule applied after alignment (Task 9) re-clamps to `window.own_end_ms`, as `times` is.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChunkAlignment {
     pub window: Window,
