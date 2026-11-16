@@ -10527,6 +10527,13 @@ export interface SvgCheckResult {
    */
   millis: number;
   /**
+   * The worker's own resident high-water mark when it answered (`getrusage`'s `ru_maxrss`:
+   * every peak, also one the job host's 1 s sampler misses); none on Windows. Where memory is
+   * only sampled (macOS), finisherd keeps a pass only when this is at most half the sampler's
+   * limit (second review of 455bb558, B; `apps/finisherd/src/media/svg-check.ts`).
+   */
+  peakRssBytes?: number;
+  /**
    * The raster drawn: the largest any look can ask for (`fin_graphics::svg::largest_raster`).
    */
   raster: Size;

@@ -22,7 +22,7 @@ import { assetProbe } from "../src/handlers-asset.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
 import { MEDIA_SVG_CHECK, mediaSvgCheckKind, SVG_CHECK_MEMORY, SVG_CHECK_TIMEOUT_S } from "../src/jobs/kinds/media.svgCheck.ts";
 import { hostMemoryRule, type MemoryRule } from "../src/jobs/kinds.ts";
-import { makeSvgChecks, memoryPolicy, type SvgChecks, verdictOf, writeLookSvgChecks } from "../src/media/svg-check.ts";
+import { makeSvgChecks, memoryPolicy, SAMPLED_KEEP_PEAK_BYTES, type SvgChecks, verdictOf, writeLookSvgChecks } from "../src/media/svg-check.ts";
 import { closeTestEngines, type TestEngine, testEngine } from "./support/jobs.ts";
 
 let work: string;
@@ -127,6 +127,26 @@ describe("verdictOf", () => {
     expect("unchecked" in u && [u.unchecked.code, (u.unchecked.details as { reason: string }).reason]).toEqual(["SVG_UNCHECKED", "workerUnavailable"]);
     const c = verdictOf(job("cancelled"), "f");
     expect("unchecked" in c && (c.unchecked.details as { reason: string }).reason).toBe("cancelled");
+  });
+
+  // Second review of 455bb558, B: where memory is only sampled a brief peak past the limit can
+  // pass between two samples, so a pass is kept only when the worker's own peak is at most half
+  // the sampler's limit; past it (or unknown) it answers this check, is not kept, and looks back off.
+  test("where memory is only sampled, a pass is kept only up to half the sampler's limit", () => {
+    expect(SAMPLED_KEEP_PEAK_BYTES).toBe(512 * 1024 * 1024);
+    const passed = (peakRssBytes?: number) =>
+      ({ id: "j1", state: "succeeded", result: { fingerprint: "f", blake3: "b", size: { w: 1, h: 1 }, fonts: [], raster: { w: 1, h: 1 }, millis: 1, ...(peakRssBytes === undefined ? {} : { peakRssBytes }) } }) as unknown as JobView;
+    const kept = (j: JobView, policy?: string) => {
+      const v = verdictOf(j, "f", policy);
+      return "verdict" in v ? [v.verdict.ok, v.keep, v.backoff === true] : v;
+    };
+    expect(kept(passed(SAMPLED_KEEP_PEAK_BYTES), "sampled")).toEqual([true, true, false]);
+    expect(kept(passed(SAMPLED_KEEP_PEAK_BYTES + 1), "sampled")).toEqual([true, false, true]);
+    expect(kept(passed(), "sampled")).toEqual([true, false, true]);
+    for (const policy of ["cgroup", "jobObject", "addressSpace", undefined]) {
+      expect(kept(passed(4 * SAMPLED_KEEP_PEAK_BYTES), policy)).toEqual([true, true, false]);
+      expect(kept(passed(), policy)).toEqual([true, true, false]);
+    }
   });
 
   // Task 14 review of 34c18953 S1: an SVG can abort or overflow its stack (`abrt`, `segv`), never
@@ -249,11 +269,14 @@ describe("the check in a real worker", () => {
     });
     for (const path of paths) await s.probe(path).catch(() => undefined);
     const dir = join(s.serverData, "media", "svg-checks");
-    const kept = readdirSync(dir).map((f) => {
+    const kept = (existsSync(dir) ? readdirSync(dir) : []).map((f) => {
       const v = (JSON.parse(readFileSync(join(dir, f), "utf8")) as { verdict: { ok: boolean; error?: { code: string; details: { reason: string } } } }).verdict;
       return v.ok ? "accepted" : `${v.error?.code} ${v.error?.details.reason}`;
     });
-    expect(kept).toEqual(Array(8).fill("accepted"));
+    // Where memory is only sampled (macOS) a 600 MiB peak is past half the sampler's limit: each
+    // check passes and none is kept, the same for all 8 (second review of 455bb558, B).
+    const sampledOnly = memoryPolicy(s.t.engine.workers().caps) === "sampled";
+    expect(kept).toEqual(sampledOnly ? [] : Array(8).fill("accepted"));
   }, 120_000);
 
   test.runIf(process.platform === "linux")("the worker's address-space limit is SVG_UNSAFE {reason: memory}", async () => {

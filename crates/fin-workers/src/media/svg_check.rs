@@ -68,8 +68,35 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: bool) -> Result<Value, Jo
         fonts,
         raster,
         millis: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        peak_rss_bytes: peak_rss_bytes(),
     };
     serde_json::to_value(result).map_err(|e| JobError::new("INTERNAL", e.to_string()))
+}
+
+/// This process's resident high-water mark (`ru_maxrss`: KiB on Linux, bytes on macOS).
+#[cfg(unix)]
+fn peak_rss_bytes() -> Option<u64> {
+    // SAFETY: `rusage` is a plain C struct (zeros are valid) that `getrusage` fills.
+    let (r, usage) = unsafe {
+        let mut usage: libc::rusage = std::mem::zeroed();
+        (libc::getrusage(libc::RUSAGE_SELF, &mut usage), usage)
+    };
+    if r != 0 {
+        return None;
+    }
+    let max = u64::try_from(usage.ru_maxrss).ok()?;
+    let unit = if cfg!(target_vendor = "apple") {
+        1
+    } else {
+        1024
+    };
+    Some(max.saturating_mul(unit)).filter(|&b| b > 0)
+}
+
+/// Windows' job object limits commit charge exactly; nothing is sampled there.
+#[cfg(not(unix))]
+fn peak_rss_bytes() -> Option<u64> {
+    None
 }
 
 /// Lowers this process's address-space limit to `bytes` (soft and hard: a single-use worker

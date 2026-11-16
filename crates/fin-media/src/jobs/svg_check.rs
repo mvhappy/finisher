@@ -67,6 +67,12 @@ pub struct SvgCheckResult {
     pub raster: Size,
     /// Wall time of the check inside the worker (read, pre-pass, conversion, raster).
     pub millis: u64,
+    /// The worker's own resident high-water mark when it answered (`getrusage`'s `ru_maxrss`:
+    /// every peak, also one the job host's 1 s sampler misses); none on Windows. Where memory is
+    /// only sampled (macOS), finisherd keeps a pass only when this is at most half the sampler's
+    /// limit (second review of 455bb558, B; `apps/finisherd/src/media/svg-check.ts`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peak_rss_bytes: Option<u64>,
 }
 
 /// `in/svg-checks.json` of a `media.look`: the passing checks of the manifest's SVG assets.

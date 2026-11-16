@@ -26,6 +26,11 @@
 //   machine may be to blame, so a re-add checks again), but looks back off for `hungBackoffMs`;
 // - anything else (no media worker, the queue full, cancelled, the wait running out):
 //   `SVG_UNCHECKED {reason: workerUnavailable|cancelled|timeout|failed}`, exit 5, retryable, not kept.
+// A pass is kept, except where memory is only sampled (the `sampled` policy, macOS: no exact
+// bound): there a brief peak past the limit between two samples would pass and be kept for good,
+// so a pass is kept only when the worker's own high-water mark (`peakRssBytes`, `ru_maxrss`: it
+// sees every peak) is at most half the sampler's limit (`SAMPLED_KEEP_PEAK_BYTES`); otherwise it
+// answers this check but is not kept, and looks back off it (second review of 455bb558, B).
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
@@ -36,7 +41,7 @@ import { mediaVersions, probe } from "@finisher/fin-node";
 import { Context, Effect } from "effect";
 import { finError, toFinError } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
-import { MEDIA_SVG_CHECK, MEDIA_SVG_CHECK_VERSION } from "../jobs/kinds/media.svgCheck.ts";
+import { MEDIA_SVG_CHECK, MEDIA_SVG_CHECK_VERSION, SVG_CHECK_MEMORY } from "../jobs/kinds/media.svgCheck.ts";
 
 /** How long `asset.probe` waits for a check: its queue time and its own few seconds. */
 export const SVG_CHECK_WAIT_MS = 60_000;
@@ -50,6 +55,8 @@ const KEPT = 4096;
 const PRUNE_EVERY = 256;
 /** Back-offs kept (past it the oldest go; expired ones go as they are met). */
 const BACKOFFS_KEPT = 4096;
+/** Under the `sampled` memory policy, the highest worker peak whose pass is kept: half the sampler's limit. */
+export const SAMPLED_KEEP_PEAK_BYTES = ((SVG_CHECK_MEMORY.sampledMiB ?? 1024) * 1024 * 1024) / 2;
 
 /** A verdict: a passing check's answer, or the error a failed one is. */
 export type SvgVerdict = { readonly ok: true; readonly result: SvgCheckResult } | { readonly ok: false; readonly error: FinErrorData };
@@ -88,14 +95,21 @@ const CONTENT_SIGNALS = new Set(["abrt", "segv"]);
 const CONTENT_NTSTATUS = new Set([0xc0000409, 0xc00000fd, 0xc0000005]);
 
 /**
- * The verdict a finished `media.svgCheck` job is, and whether it is kept (`keep: false` for a hang
- * or a sampler's kill); `backoff`: looks wait `hungBackoffMs` before they check it again.
+ * The verdict a finished `media.svgCheck` job is, and whether it is kept (`keep: false` for a hang,
+ * a sampler's kill, or under the `sampled` `policy` a pass whose peak passed
+ * `SAMPLED_KEEP_PEAK_BYTES` or is unknown); `backoff`: looks wait `hungBackoffMs` before they check it again.
  */
 export function verdictOf(
   job: JobView,
   fingerprint: string,
+  policy?: string,
 ): { readonly verdict: SvgVerdict; readonly keep: boolean; readonly backoff?: boolean } | { readonly unchecked: FinError; readonly backoff?: boolean } {
-  if (job.state === "succeeded") return { verdict: { ok: true, result: job.result as SvgCheckResult }, keep: true };
+  if (job.state === "succeeded") {
+    const result = job.result as SvgCheckResult;
+    const peak = result.peakRssBytes;
+    const keep = policy !== "sampled" || (typeof peak === "number" && peak <= SAMPLED_KEEP_PEAK_BYTES);
+    return { verdict: { ok: true, result }, keep, ...(keep ? {} : { backoff: true }) };
+  }
   if (job.state === "cancelled") return { unchecked: unchecked(fingerprint, "cancelled") };
   const e = job.error;
   if (e === undefined) return { unchecked: unchecked(fingerprint, "failed") };
@@ -322,7 +336,7 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
         if (joined !== undefined) return yield* settle(joined);
         done = yield* run(engine, fingerprint, stage);
       }
-      const v = verdictOf(done, fingerprint);
+      const v = verdictOf(done, fingerprint, policyNow());
       if (v.backoff === true) backOff(fingerprint);
       if ("unchecked" in v) return yield* Effect.fail(v.unchecked);
       if (v.keep) yield* Effect.promise(() => store(fingerprint, v.verdict));
