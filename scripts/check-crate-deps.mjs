@@ -21,6 +21,7 @@
 //   only by `fin-graphics`; `fin-captions` links only `fin-core` and `fin-text`; `fin-node` links
 //   neither crate, and neither `fin-node` nor `fin-probe` links `usvg`, `resvg`, `tiny-skia`,
 //   `roxmltree` or `simplecss` (6D Tasks 1, 14: fin-node parses no SVG).
+// - `fin-speech` (sp8c Task 5) links only `fin-core` of the workspace, besides `libm` and `serde`.
 // - the plugin SDK (`fin-plugin-sdk`, sp8b Task 1) links only `fin-core`, `fin-jobs`,
 //   `fin-plugin-api` and `fin-shm` of the workspace, and never wgpu: a plugin built on it carries
 //   nothing of the server (`fin-node`, `fin-registry`) or the media engine (`fin-codecs`);
@@ -53,8 +54,16 @@ export const RULES = [
 export const CONFINED = [
   { crate: "fin-dataset-inputs", may: ["fin-core"], why: "the dataset builder reads the journal's files only, never control.db" },
   { crate: "fin-audio", may: ["fin-core", "fin-media"], why: "the audio crate is pure: it links fin-core and fin-media only" },
+  // 8C Task 5 (libm and serde are external crates, not workspace members, so the rule names only fin-core).
+  { crate: "fin-speech", may: ["fin-core"], why: "the speech crate is pure: it links fin-core, libm and serde only" },
   { crate: "fin-captions", may: ["fin-core", "fin-text"], why: "the caption raster is pure: it links fin-core and fin-text only" },
   { crate: "fin-plugin-sdk", may: ["fin-core", "fin-jobs", "fin-plugin-api", "fin-shm"], why: "a plugin built on the SDK carries nothing of the server or the media engine" },
+];
+/** External (non-workspace) crates a member may declare as normal or build dependencies;
+ * dev-dependencies are free. CONFINED sees only workspace members, so this guards the rest. */
+export const EXTERNAL = [
+  // 8C Decision 6: no FFT or SIMD crate under the A0 stages (their rounding varies by target).
+  { crate: "fin-speech", may: ["libm", "serde"], why: "the speech crate is pure: it links fin-core, libm and serde only" },
 ];
 /** Crates only the listed members may link. */
 export const ONLY = [
@@ -121,6 +130,13 @@ export function check(doc) {
     for (const id of g.members) {
       const name = g.name(id);
       if (name !== c.crate && !c.may.includes(name) && reach(c.crate).has(name)) breach(c.crate, name, c.why);
+    }
+  }
+  for (const e of EXTERNAL) {
+    const id = g.member(e.crate);
+    for (const d of (id && g.packages.get(id)?.dependencies) ?? []) {
+      if (d.kind === "dev" || e.may.includes(d.name) || [...g.members].some((m) => g.name(m) === d.name)) continue;
+      out.push(`CRATE_DEPENDENCY: ${e.crate} takes ${d.name} (${e.why})`);
     }
   }
   for (const t of TARGETED) {

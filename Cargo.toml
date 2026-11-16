@@ -39,6 +39,7 @@ default-members = [
     "crates/fin-registry",
     "crates/fin-sandbox",
     "crates/fin-shm",
+    "crates/fin-speech",
     "crates/fin-store",
     "crates/fin-svt-sys",
     "crates/fin-testfonts",

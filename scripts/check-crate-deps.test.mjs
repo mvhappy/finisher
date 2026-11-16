@@ -278,3 +278,19 @@ test("fin_node_parses_no_svg: neither fin-node nor fin-probe links an XML, CSS o
   // Directly too, not only through fin-probe.
   assert.deepEqual(check(graph(members, { "fin-node": [["simplecss"]] })), [`CRATE_DEPENDENCY: fin-node reaches simplecss (${whyNode})`]);
 });
+
+test("fin-speech links fin-core only of the workspace (libm and serde are external)", () => {
+  const members = [...MEMBERS, "fin-speech", "fin-core"];
+  assert.deepEqual(check(graph(members, { "fin-speech": [["fin-core"], ["libm"], ["serde"]] })), []);
+  assert.deepEqual(check(graph(members, { "fin-speech": [["fin-media"]] })), [
+    "CRATE_DEPENDENCY: fin-speech reaches fin-media (the speech crate is pure: it links fin-core, libm and serde only)",
+  ]);
+});
+
+test("fin-speech declares no external crate but libm and serde (no FFT crate, Decision 6)", () => {
+  const members = [...MEMBERS, "fin-speech", "fin-core"];
+  assert.deepEqual(check(graph(members, { "fin-speech": [["fin-core"], ["libm"], ["serde"], ["blake3", "dev"], ["serde_json", "dev"]] })), []);
+  assert.deepEqual(check(graph(members, { "fin-speech": [["fin-core"], ["realfft"]] })), [
+    "CRATE_DEPENDENCY: fin-speech takes realfft (the speech crate is pure: it links fin-core, libm and serde only)",
+  ]);
+});
