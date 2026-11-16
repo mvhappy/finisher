@@ -64,7 +64,10 @@ export interface FinFlag {
 /** One command of `fin schema commands`. */
 export interface FinCommand {
   readonly name: string;
+  /** A project write: `--dry-run` makes it a read. */
   readonly write: boolean;
+  /** Changes anything (CLI-4, D4); absent (an older `fin`): `write`. */
+  readonly mutates?: boolean;
   readonly paths: ReadonlyArray<{ readonly arg: string; readonly flag?: string; readonly position?: number | null }>;
   /** Its flags, the global ones included (an older `fin` gives none: a call with path arguments is then refused). */
   readonly flags?: ReadonlyArray<FinFlag>;
