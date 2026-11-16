@@ -291,7 +291,12 @@ fn caption_matte_in_frame_space() {
     let out = Size::new(FRAME.0, FRAME.1);
     let l = masked(caption_layer(1.0, 0.0, [0.0; 2], 0.0));
     let hidden = render(l.clone(), &parts, out);
-    expect(&hidden, &[], &[(121, 61), (125, 65), (138, 68)], "right half");
+    expect(
+        &hidden,
+        &[],
+        &[(121, 61), (125, 65), (138, 68)],
+        "right half",
+    );
     parts.block.1 = rect(40.0, 60.0, 20.0, 10.0);
     let shown = render(l, &parts, out);
     expect(&shown, &[(41, 61), (50, 65), (58, 68)], &[], "left half");
@@ -390,7 +395,10 @@ fn caption_parts_gpu_t1() {
         (caption_layer(0.4, -30.0, [3.0, 0.0], 0.0), &parts),
         // Masked (no quads: the provider's block alone is drawn, cut at frame x = 100).
         (masked(caption_layer(1.0, 0.0, [0.0; 2], 0.0)), &straddling),
-        (masked(caption_layer(1.3, 8.0, [4.0, -2.0], 0.0)), &straddling),
+        (
+            masked(caption_layer(1.3, 8.0, [4.0, -2.0], 0.0)),
+            &straddling,
+        ),
     ] {
         let p = frame_plan(l);
         let want = reference::render(&p, &mut parts.clone(), out);
