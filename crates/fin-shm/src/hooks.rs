@@ -1,6 +1,6 @@
 //! Test hooks (feature `test-hooks`): count the `mmap` calls this thread made, force the copy
 //! path of [`crate::commit_output`], run a callback between its checks and its rename (to swap
-//! the file under it), force the `link` + `unlink` fallback of a no-replace commit, watch a
+//! the file under it) or between a confined commit's walk and its move (to swap a folder), force the `link` + `unlink` fallback of a no-replace commit, watch a
 //! copy's cancel checks, and throttle copies or fail their writes. Per thread, except the
 //! throttle and the write fault (process-wide: a napi commit runs on a libuv pool thread its test
 //! cannot reach). Without the feature every hook is inert.
@@ -18,6 +18,7 @@ mod imp {
         force_link: bool,
         no_links: bool,
         before_rename: Option<Box<dyn FnMut()>>,
+        after_walk: Option<Box<dyn FnMut()>>,
         on_chunk: Option<Box<dyn FnMut(u64)>>,
     }
 
@@ -68,6 +69,19 @@ mod imp {
     /// its rename or copy.
     pub fn before_rename(f: impl FnMut() + 'static) {
         STATE.with(|s| s.borrow_mut().before_rename = Some(Box::new(f)));
+    }
+
+    /// Runs `f` once, in the next confined commit on this thread, after its folders were walked
+    /// (and held) and before its move: a folder swapped there must not redirect the move.
+    pub fn after_confined_walk(f: impl FnMut() + 'static) {
+        STATE.with(|s| s.borrow_mut().after_walk = Some(Box::new(f)));
+    }
+
+    pub(crate) fn run_after_confined_walk() {
+        let f = STATE.with(|s| s.borrow_mut().after_walk.take());
+        if let Some(mut f) = f {
+            f();
+        }
     }
 
     /// Runs `f` with the offset of each cancel check of a copy on this thread (every 8 MiB),
@@ -149,6 +163,8 @@ mod imp {
     }
 
     pub(crate) fn run_before_rename() {}
+
+    pub(crate) fn run_after_confined_walk() {}
 
     pub(crate) fn copy_chunk(_at: u64) {}
 

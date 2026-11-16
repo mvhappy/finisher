@@ -64,6 +64,27 @@ fn exit_codes_follow_the_contract() {
     }
     // An original's content changed under a request (6B-1).
     assert_eq!(exit_code("ASSET_CHANGED"), 3);
+    // 6E Task 14: the export's refusals (validation) and what the machine could not do.
+    for code in [
+        "ORIGINALS_MISSING",
+        "CAPTIONS_UNMEASURED",
+        "MATTE_MISSING",
+        "LUT_INVALID",
+        "TEMPLATE_INVALID",
+        "LAYER_UNAVAILABLE",
+        "REV_UNAVAILABLE",
+        "FORMAT_TEMPLATE_INVALID",
+        "AUDIO_EFFECT_UNAVAILABLE",
+    ] {
+        assert_eq!(exit_code(code), 3, "{code}");
+    }
+    for code in [
+        "EXPORT_TEMPLATE_UNSUPPORTED",
+        "ENCODE_FAILED",
+        "CODEC_UNAVAILABLE",
+    ] {
+        assert_eq!(exit_code(code), 5, "{code}");
+    }
     assert_eq!(exit_code("FONTS_DAMAGED"), 5);
     assert_eq!(exit_code("SHM_REFUSED"), 5);
     // Registries (8A Task 9a, spec §13): 3 for what is not there or malformed, 4 for a

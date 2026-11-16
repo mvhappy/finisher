@@ -15,12 +15,15 @@
 //   the recorded pid, whose process is gone is removed (a `finisherd` killed mid-copy leaves one).
 //   Nothing else is: on a shared folder another host's temporary has another host's pid.
 import { constants } from "node:fs";
-import { access, lstat, mkdir, readdir, readFile, readlink, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, readdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { FinError, type Scope } from "@finisher/contracts";
+import { FinError, type JobView, type Scope, TERMINAL_JOB_STATES } from "@finisher/contracts";
+import { Effect } from "effect";
 import type { DestinationProblem, ExportFile, RenderPurpose } from "@finisher/core-types";
+import { testHooks } from "@finisher/fin-node";
 import { finError } from "../errors.ts";
+import { resolveThroughLinks } from "../fs-links.ts";
 
 /** Where a look's frames go when the request names no directory (6A Decision 7). */
 export const LOOK_DIR = ["workspace", "shared", "look"] as const;
@@ -32,7 +35,12 @@ export const QA_DIR = ["workspace", "shared", "qa"] as const;
 /** Directories of a project folder that no look or export may write into (spec §17). */
 const PROTECTED_DIRS = [".finisher", "assets"] as const;
 
-const FOLD = process.platform === "win32" || process.platform === "darwin";
+/**
+ * Whether names are compared case-folded (macOS, Windows). Protection errs towards refusing; it
+ * never decides confinement, which asks the file system (`withinByIdentity`). A test-hooks build
+ * can simulate it elsewhere (`FIN_TEST_FOLD_PATHS=1`, read at load).
+ */
+const FOLD = process.platform === "win32" || process.platform === "darwin" || (testHooks !== undefined && process.env.FIN_TEST_FOLD_PATHS === "1");
 const fold = (p: string): string => (FOLD ? p.toLowerCase() : p);
 
 /** Whether `path` is `dir` or below it (both absolute, the same spelling of the volume). */
@@ -43,38 +51,8 @@ export function inside(path: string, dir: string): boolean {
 
 const errno = (e: unknown): unknown => (e as { code?: unknown }).code;
 
-/** How many links a destination's path may pass through while it is resolved (Linux's `MAXSYMLINKS`). */
-const MAX_LINKS = 40;
-
 const lookRefusal = (dir: string, why: string): FinError =>
   finError("EXPORT_DESTINATION", `cannot write frames to ${dir}: ${why}`, { dir, reason: why }, "name a folder of the project's workspace, outside .finisher/ and assets/");
-
-/**
- * `path` resolved through links: its deepest existing ancestor's real path with the rest
- * appended. A **dangling link** on the way is followed to where it points (resolved from its own
- * folder), so a link to a protected folder that does not exist yet still resolves into it; more
- * than [`MAX_LINKS`] of them, or a loop, is `ELOOP`.
- */
-async function resolveThroughLinks(path: string, hops = 0): Promise<string> {
-  const rest: string[] = [];
-  let cur = path;
-  for (;;) {
-    try {
-      return join(await realpath(cur), ...rest.reverse());
-    } catch (e) {
-      if (errno(e) !== "ENOENT") throw e;
-      const target = await readlink(cur).catch(() => undefined);
-      if (target !== undefined) {
-        if (hops >= MAX_LINKS) throw Object.assign(new Error(`more than ${MAX_LINKS} links resolving ${path}`), { code: "ELOOP" });
-        return resolveThroughLinks(join(resolve(await realpath(dirname(cur)), target), ...rest.reverse()), hops + 1);
-      }
-      const parent = resolve(cur, "..");
-      if (parent === cur) throw e;
-      rest.push(basename(cur));
-      cur = parent;
-    }
-  }
-}
 
 /** `dev:ino` of `path`, following links (a link answers its target's identity), or `undefined` when it does not exist. */
 async function identity(path: string): Promise<string | undefined> {
@@ -85,6 +63,19 @@ async function identity(path: string): Promise<string | undefined> {
     if ((e as { code?: unknown }).code === "ENOENT" || (e as { code?: unknown }).code === "ENOTDIR") return undefined;
     throw e;
   }
+}
+
+/**
+ * Whether the resolved folder `real` is `root` or below it by file identity (Task 14 review): one
+ * of its existing ancestors has `root`'s `(dev, ino)` (Windows: the volume serial and the file
+ * id, as Node's `stat` gives them). Never by comparing spellings, which a case-folding rule gets
+ * wrong on a case-sensitive volume (`Project` beside `project`).
+ */
+async function withinByIdentity(real: string, root: string): Promise<{ readonly at: string; readonly id: string } | undefined> {
+  const want = await identity(root);
+  if (want === undefined) return undefined;
+  for (const a of ancestors(real)) if ((await identity(a)) === want) return { at: a, id: want };
+  return undefined;
 }
 
 /** `dir` and every directory above it, nearest first. */
@@ -158,6 +149,13 @@ export interface ExportDestination {
   readonly file: ExportFile;
   /** What stands in the way, when anything does (`EXPORT_DESTINATION`'s reason). */
   readonly problem?: DestinationProblem;
+  /**
+   * A confined destination's commit (an agent's export, Task 14 review): the project's real
+   * `root`, its identity (`"<dev>:<ino>"`) and the file's `path` below it, rebuilt from the
+   * ancestor that has the root's identity (so another spelling of the folder on a
+   * case-insensitive volume still walks from the root). fin-shm walks from `root` to it.
+   */
+  readonly confined?: { readonly root: string; readonly rootId: string; readonly path: string };
 }
 
 /** C0 and C1 controls, DEL, and the bidirectional controls (a name that reads other than it is). */
@@ -224,13 +222,15 @@ function reported(path: string, root: string): ExportFile {
  * - `name`: the file name is not [`exportNameOk`], or `out`'s folders are not spelled alike on
  *   every OS (`outSpellingOk`);
  * - `protected`: the folder is inside `.finisher`, `assets/` or one of `protect` (the server's
- *   data), by `lookDestination`'s rules;
+ *   data), by `lookDestination`'s rules; or, `confine`d (an agent's or an MCP principal's export,
+ *   review B1), its real folder (links followed) is not inside the project's real folder;
  * - `notWritable`: the folder cannot be resolved, its nearest existing ancestor is not a folder
  *   this process may write, or (with `create`) it cannot be made;
  * - `exists`: something is there, unless it is a regular file and `overwrite` is set (a folder or
  *   a link is never replaced).
  * Without `create` nothing is made or changed (the preflight); with it the folder is made and the
- * rules checked again after (the commit, Task 13).
+ * rules checked again after (the commit, Task 13), so a folder swapped for a link between the
+ * preflight and the commit is caught there.
  */
 export async function exportDestination(
   projectDir: string,
@@ -239,7 +239,7 @@ export async function exportDestination(
   name: string,
   overwrite: boolean,
   protect: ReadonlyArray<string> = [],
-  opts: { readonly create?: boolean } = {},
+  opts: { readonly create?: boolean; readonly confine?: boolean } = {},
 ): Promise<ExportDestination> {
   const file = out == null ? `${name}.mp4` : basename(resolve(projectDir, out));
   const asked = out == null ? join(projectDir, ...(purpose === "qaRender" ? QA_DIR : EXPORT_DIR), file) : resolve(projectDir, out);
@@ -247,11 +247,15 @@ export async function exportDestination(
   const nameOk = exportNameOk(file) && (out == null ? !/[/\\]/u.test(name) : outSpellingOk(out));
   if (!nameOk) return { path: asked, file: lexical, problem: "name" };
   const dir = dirname(asked);
-  const check = async (): Promise<ExportDestination | { readonly real: string; readonly root: string }> => {
+  type Checked = { readonly real: string; readonly root: string; readonly within?: { readonly at: string; readonly id: string } };
+  const check = async (): Promise<ExportDestination | Checked> => {
     const g = await guard(projectDir, dir, protect);
-    return "why" in g ? { path: asked, file: lexical, problem: "protected" } : g;
+    if ("why" in g) return { path: asked, file: lexical, problem: "protected" };
+    if (opts.confine !== true) return g;
+    const within = await withinByIdentity(g.real, g.root);
+    return within === undefined ? { path: asked, file: lexical, problem: "protected" } : { ...g, within };
   };
-  let at: { readonly real: string; readonly root: string };
+  let at: Checked;
   try {
     const first = await check();
     if (!("real" in first)) return first;
@@ -266,7 +270,8 @@ export async function exportDestination(
     return { path: asked, file: lexical, problem: "notWritable" };
   }
   const path = join(at.real, file);
-  const found = { path, file: reported(path, at.root) };
+  const confined = at.within === undefined ? undefined : { root: at.root, rootId: at.within.id, path: join(at.root, relative(at.within.at, at.real), file) };
+  const found = { path, file: reported(path, at.root), ...(confined === undefined ? {} : { confined }) };
   if (!(await writable(at.real))) return { ...found, problem: "notWritable" };
   try {
     const st = await lstat(path);
@@ -293,12 +298,12 @@ async function writable(dir: string): Promise<boolean> {
 
 /**
  * The scopes a `media.render` call needs (Decision 17): reading the project and submitting a job;
- * naming `out` writes where the caller chooses, which takes `project.write` too (as `fin look
- * --out`, 6A-2 review M1). Task 14's row in `packages/contracts/src/scopes.ts` must answer the
- * same (its test compares them).
+ * naming `out` writes where the caller chooses, and `overwrite` replaces a file, so either takes
+ * `project.write` too (as `fin look --out`, 6A-2 review M1; Task 14 review S1). Task 14's row in
+ * `packages/contracts/src/scopes.ts` must answer the same (its test compares them).
  */
-export function exportScopes(out: string | null | undefined): ReadonlyArray<Scope> {
-  return out == null ? ["project.read", "jobs.submit"] : ["project.read", "jobs.submit", "project.write"];
+export function exportScopes(out: string | null | undefined, overwrite = false): ReadonlyArray<Scope> {
+  return out == null && !overwrite ? ["project.read", "jobs.submit"] : ["project.read", "jobs.submit", "project.write"];
 }
 
 // ---- The commit temporaries (Decision 16) ----
@@ -309,7 +314,8 @@ export const EXPORTS_RECORD = ["media", "exports.json"] as const;
 /**
  * One export commit: its job and absolute destination, and the host and process that copy into
  * it (`os.hostname()`, `process.pid`: fin-shm names its temporary after the process, napi runs
- * in finisherd's); `postRender` once its hook fired (Decision 19).
+ * in finisherd's); `postRender` once its hook fired (Decision 19); `settled` once its job ended
+ * (terminal, or gone from the store), so its hook can never run again (Task 13 delayed review).
  */
 export interface ExportRecordEntry {
   readonly job: string;
@@ -317,6 +323,7 @@ export interface ExportRecordEntry {
   readonly host: string;
   readonly pid: number;
   readonly postRender?: boolean;
+  readonly settled?: boolean;
 }
 
 /** The recorded entries, in the order recorded; none when the record is missing or unusable (an entry without its host and pid is left out). */
@@ -330,30 +337,30 @@ export async function readExportRecord(serverData: string): Promise<ExportRecord
   const list = typeof raw === "object" && raw !== null ? (raw as { exports?: unknown }).exports : undefined;
   if (!Array.isArray(list)) return [];
   return list.flatMap((e: unknown) => {
-    const { job, path, host, pid, postRender } = (typeof e === "object" && e !== null ? e : {}) as Record<string, unknown>;
+    const { job, path, host, pid, postRender, settled } = (typeof e === "object" && e !== null ? e : {}) as Record<string, unknown>;
     if (typeof job !== "string" || typeof path !== "string" || !isAbsolute(path)) return [];
     if (typeof host !== "string" || typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) return [];
-    return [{ job, path, host, pid, ...(postRender === true ? { postRender: true } : {}) }];
+    return [{ job, path, host, pid, ...(postRender === true ? { postRender: true } : {}), ...(settled === true ? { settled: true } : {}) }];
   });
 }
 
 /**
- * The most entries the record keeps, newest last (Task 13 prunes the oldest when it records one):
- * an entry matters only while its job may still commit (its `postRender` flag, a rerun after a
- * restart) or its copy may have left a temporary (the start-up sweep), so the oldest go first.
+ * The entries the record keeps once it is pruned, newest last. Only **settled** entries are
+ * dropped, the oldest first (Task 13 delayed review): an unsettled one is a job that may still
+ * commit or rerun its hook (its `postRender` marker must hold, after a restart too) or a copy whose
+ * temporary the start-up sweep may still have to remove, so it stays whatever its age. The record
+ * then holds at most this many settled entries beside every unfinished export.
  */
 export const MAX_EXPORT_RECORDS = 256;
 
 /** Writes are one at a time per server data (read, change, write a temporary, rename). */
 const writing = new Map<string, Promise<unknown>>();
 
-/** Records (or replaces) `entry` for its job, written temp-then-rename; the oldest beyond [`MAX_EXPORT_RECORDS`] are dropped. */
-export function recordExport(serverData: string, entry: ExportRecordEntry): Promise<void> {
+/** Changes the record through `change`, written temp-then-rename, one change at a time per server data. */
+function updateRecord(serverData: string, change: (entries: ExportRecordEntry[]) => ExportRecordEntry[]): Promise<void> {
   const prev = writing.get(serverData) ?? Promise.resolve();
   const next = prev.then(async () => {
-    const entries = (await readExportRecord(serverData)).filter((e) => e.job !== entry.job);
-    entries.push(entry);
-    entries.splice(0, Math.max(0, entries.length - MAX_EXPORT_RECORDS));
+    const entries = change(await readExportRecord(serverData));
     const target = join(serverData, ...EXPORTS_RECORD);
     await mkdir(dirname(target), { recursive: true });
     const tmp = `${target}.${process.pid}.tmp`;
@@ -366,6 +373,45 @@ export function recordExport(serverData: string, entry: ExportRecordEntry): Prom
     if (writing.get(serverData) === settled) writing.delete(serverData);
   });
   return next;
+}
+
+/** Records (or replaces) `entry` for its job; settled entries beyond [`MAX_EXPORT_RECORDS`] are dropped, the oldest first. */
+export function recordExport(serverData: string, entry: ExportRecordEntry): Promise<void> {
+  return updateRecord(serverData, (all) => {
+    const entries = [...all.filter((e) => e.job !== entry.job), entry];
+    for (let i = 0; entries.length > MAX_EXPORT_RECORDS && i < entries.length - 1; ) {
+      if (entries[i]!.settled === true) entries.splice(i, 1);
+      else i++;
+    }
+    return entries;
+  });
+}
+
+/** Marks the entries whose job `ended` says has ended (it can run no hook again): prunable from then on. */
+export function settleExports(serverData: string, ended: (job: string) => boolean): Promise<void> {
+  return updateRecord(serverData, (entries) => entries.map((e) => (e.settled !== true && ended(e.job) ? { ...e, settled: true } : e)));
+}
+
+/**
+ * Keeps the record's `settled` marks true to the jobs (`wiring.ts`, once the engine runs): at
+ * start, every unsettled entry whose job is terminal or no longer in the store (`JOB_NOT_FOUND`;
+ * any other failure leaves it unsettled) is settled; then each `kind` job settles as it ends.
+ */
+export async function exportRecordSettler(
+  serverData: string,
+  engine: { readonly onDone: (listener: (job: JobView) => void) => unknown; readonly get: (id: string) => Effect.Effect<JobView, FinError> },
+  kind = "media.render",
+): Promise<void> {
+  engine.onDone((job) => {
+    if (job.kind === kind) void settleExports(serverData, (id) => id === job.id).catch(() => undefined);
+  });
+  const ended = new Set<string>();
+  for (const e of await readExportRecord(serverData)) {
+    if (e.settled === true) continue;
+    const got = await Effect.runPromise(Effect.result(engine.get(e.job)));
+    if (got._tag === "Success" ? TERMINAL_JOB_STATES.includes(got.success.state) : got.failure.code === "JOB_NOT_FOUND") ended.add(e.job);
+  }
+  if (ended.size > 0) await settleExports(serverData, (id) => ended.has(id));
 }
 
 /** Whether process `pid` runs (`EPERM`: it does, as someone else). This process never counts: the sweep runs at start, before any commit. */

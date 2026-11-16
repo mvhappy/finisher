@@ -174,6 +174,9 @@ fn params(r: &Read, from: Rational, to: Rational) -> RenderParams {
         out: None,
         overwrite: false,
         resolution: None,
+        // The timeline's rate, as the RPC sends it (the commit hook's bound counts frames at it).
+        rate: Some(f.range.rate),
+        confine: None,
         plan_samples: Vec::new(),
         audio_plan: None,
     }
@@ -269,6 +272,62 @@ fn prepare_answers_the_commit_size_cap() {
         u64::from(fit::bitrate(&p.template, out, secs(30))) + u64::from(p.template.audio.bitrate);
     assert_eq!(got.size_cap, preflight::size_cap(bps, 750, secs(30)));
     assert!(got.size_cap > 64 << 20);
+}
+
+#[test]
+fn commit_bound_holds_at_every_rate() {
+    // Task 13 delayed review: the commit hook's bound (from the params alone) is an upper bound
+    // of prepare's cap at every accepted rate, below 1 fps too, once the params carry the rate.
+    use fin_media::export::preflight;
+    let r = |s: &str| s.parse::<Rational>().unwrap();
+    for (rate, len) in [
+        ("1/2", "5"),
+        ("1/10", "25"),
+        ("1/100", "1"),
+        ("1/7", "3"),
+        ("1001/30000", "7"),
+        ("30000/1001", "7"),
+        ("30", "25"),
+    ] {
+        let (rate, len) = (r(rate), r(len));
+        let tmp = TempDir::new().unwrap();
+        let rd = one_clip(tmp.path(), rate, len);
+        let mut p = params(&rd, secs(0), len);
+        p.rate = Some(rate);
+        let got = run(&rd, &p, &job_in(&tmp)).unwrap();
+        let bound = preflight::commit_bound(&p.template, p.from, p.to, p.rate);
+        assert!(
+            bound >= got.size_cap,
+            "{rate} fps: bound {bound} < cap {}",
+            got.size_cap
+        );
+    }
+    // Without a rate the bound counts whole seconds at 1 fps, which misses well below 1 fps (one
+    // frame of 100 s for [0, 1)): prepare refuses such params there, and a rate that is not the
+    // timeline's anywhere.
+    let rate = r("1/100");
+    let tmp = TempDir::new().unwrap();
+    let rd = one_clip(tmp.path(), rate, secs(25));
+    let mut p = params(&rd, secs(0), secs(1));
+    let cap = run(&rd, &p, &job_in(&tmp)).unwrap().size_cap;
+    assert!(preflight::commit_bound(&p.template, p.from, p.to, None) < cap);
+    assert!(preflight::commit_bound(&p.template, p.from, p.to, p.rate) >= cap);
+    for bad in [None, Some(r("1/5"))] {
+        p.rate = bad;
+        let tmp = TempDir::new().unwrap();
+        let e = run(&rd, &p, &job_in(&tmp)).unwrap_err();
+        assert_eq!(
+            (e.code.as_str(), e.details["field"].as_str()),
+            ("JOB_PARAMS_INVALID", Some("rate")),
+            "{bad:?}"
+        );
+    }
+    let rd30 = one_clip(tmp.path(), secs(30), secs(5));
+    let mut p30 = params(&rd30, secs(0), secs(5));
+    // At 1 fps or more, older params without a rate still prepare: the 1 fps bound holds there.
+    p30.rate = None;
+    let tmp30 = TempDir::new().unwrap();
+    run(&rd30, &p30, &job_in(&tmp30)).unwrap();
 }
 
 #[test]

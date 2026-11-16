@@ -72,7 +72,8 @@ export type FinRpcTag = RpcGroup.Rpcs<typeof FinRpcs>["_tag"];
  * - `probePath` / `importDir`: the path, canonical and absolute (`INVALID_PATH` otherwise);
  * - `outDir`: the payload's `out`, an absolute folder the call writes files into (optional),
  *   canonical; for an agent or MCP principal it must lie inside the call's project folder, for
- *   a device inside the server's allowed roots (5B Decision 32);
+ *   a device inside the server's allowed roots (5B Decision 32); `outFile`: an export's `out`, a
+ *   file absolute or relative to the project's folder, checked as `outDir` and passed as sent;
  * - `libraryRoot` / `registryPaths`: `library.add`'s root, `registry.add`'s folder and root
  *   file: canonical, checked against a device's roots, never rewritten;
  * - `branch`: the payload's branch references (a name, an id or `name#id`), as ids through
@@ -90,7 +91,7 @@ export type FinRpcTag = RpcGroup.Rpcs<typeof FinRpcs>["_tag"];
  */
 /** `libraryRoot`, `registryPaths`: `library.add`'s root and `registry.add`'s folder and root file, checked against a device's roots (5B Decision 32). */
 /** `pluginCommand`: `plugin.command.run`'s `name` as whether that command writes (`RuleFacts.commandWrites`). */
-export type ResolverName = "project" | "openDir" | "createDir" | "probePath" | "importDir" | "outDir" | "libraryRoot" | "registryPaths" | "branch" | "jobProject" | "jobKind" | "job" | "review" | "pluginCommand";
+export type ResolverName = "project" | "openDir" | "createDir" | "probePath" | "importDir" | "outDir" | "outFile" | "libraryRoot" | "registryPaths" | "branch" | "jobProject" | "jobKind" | "job" | "review" | "pluginCommand";
 
 /** Resolved facts an escalation may read. */
 export interface RuleFacts {
@@ -335,6 +336,9 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
   "media.waveform": { scopes: ["project.read", "jobs.submit"], resolve: BRANCH },
   // 6C Task 21: `fin listen` reads the project and submits a `media.listen` job.
   "media.listen": { scopes: ["project.read", "jobs.submit"], resolve: BRANCH },
+  // 6E Task 14: an export reads the project and submits a `media.render` job; naming `out` or
+  // replacing a file (`overwrite`) writes: `project.write` too (finisherd's `exportScopes` agrees).
+  "media.render": { scopes: ["project.read", "jobs.submit"], resolve: [...BRANCH, "outFile"], escalate: (p) => (p.out === undefined && p.overwrite !== true ? [] : ["project.write"]) },
   // 6B-1 Task 11: a write of the branch (one `asset.reprobe` record); `deep` also runs a job.
   "asset.reprobe": {
     scopes: ["project.write"],

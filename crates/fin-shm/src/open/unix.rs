@@ -15,6 +15,8 @@ use std::path::{Component, Path};
 use libc::c_int;
 
 use super::{Mode, Opened, Plan, copy_exact, temp_name};
+
+mod confined;
 use crate::checks::{Facts, Fail, Kind, Reason, check_file};
 
 /// Where a checked file is: its parent's descriptor (from the walk) and its name.
@@ -173,7 +175,7 @@ pub(crate) fn open(path: &Path, mode: Mode) -> Result<Opened, Fail> {
         check_file(&before, u64::MAX)?;
     }
     let access = match mode {
-        Mode::Read | Mode::Commit => libc::O_RDONLY,
+        Mode::Read | Mode::Commit | Mode::CopyOut => libc::O_RDONLY,
         Mode::ReadWrite => libc::O_RDWR,
     };
     let flags = access | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_CLOEXEC;
@@ -302,7 +304,14 @@ fn sync_dir(dir: &OwnedFd) {
 }
 
 pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(), Fail> {
-    let (dir, name, os_name) = open_dest_dir(to)?;
+    let (dir, name, os_name) = match plan.confine {
+        Some(root) => {
+            let walked = confined::open_dest_dir(root, plan.confine_id, to)?;
+            crate::hooks::run_after_confined_walk();
+            walked
+        }
+        None => open_dest_dir(to)?,
+    };
     if !plan.copy {
         if let Some(mode) = plan.mode {
             fchmod(&src.file, mode)?;

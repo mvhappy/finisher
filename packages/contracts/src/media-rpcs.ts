@@ -1,9 +1,11 @@
 // The `media.*` RPCs of `FinRpcs`, spread into it (`rpc.ts`) so that file stays small; their
-// rules are in `scopes.ts`, their payloads in `media.ts` (6C's audio ones in `audio.ts`).
+// rules are in `scopes.ts`, their payloads in `media.ts` (6C's audio ones in `audio.ts`, 6E's
+// render in `render.ts`).
 import { Rpc } from "effect/rpc";
 import { Schema } from "effect";
 import { MediaListenPayload, MediaListenSuccess, MediaPcmPayload, MediaPcmSuccess, MediaWaveformPayload, MediaWaveformSuccess } from "./audio.ts";
 import { FinError } from "./errors.ts";
+import { MediaRenderPayload, MediaRenderSuccess } from "./render.ts";
 import { AssetReprobePayload, AssetReprobeSuccess, MediaCacheGcPayload, MediaCacheGcSuccess, MediaCacheStatusSuccess, MediaCapabilitiesSuccess, MediaLookPayload, MediaLookSuccess, MediaProbeDeepPayload, MediaProbeDeepSuccess, MediaProxyPayload, MediaProxyStatusPayload, MediaProxyStatusSuccess, MediaProxySuccess, MediaThumbsPayload, MediaThumbsSuccess, MediaUrlPayload, MediaUrlSuccess } from "./media.ts";
 
 export const MEDIA_RPCS = [
@@ -30,4 +32,6 @@ export const MEDIA_RPCS = [
   Rpc.make("media.waveform", { payload: MediaWaveformPayload, success: MediaWaveformSuccess, error: FinError }),
   /** 6C Task 21: `fin listen`'s measurements of a range, per track and for the mix. */
   Rpc.make("media.listen", { payload: MediaListenPayload, success: MediaListenSuccess, error: FinError }),
+  /** 6E Task 14: an export (or a QA render) of a range, after its preflight and `PreRender` (payloads in `render.ts`). */
+  Rpc.make("media.render", { payload: MediaRenderPayload, success: MediaRenderSuccess, error: FinError }),
 ] as const;

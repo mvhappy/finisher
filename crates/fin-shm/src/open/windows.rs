@@ -1,9 +1,14 @@
 //! The Windows opener: every segment from the volume root down is opened with
 //! `FILE_FLAG_OPEN_REPARSE_POINT` (so a junction, symlink or other reparse point is seen, not
-//! followed) and refused if it is one; directories are held open without `FILE_SHARE_DELETE`
-//! until the file is open, so no ancestor can be renamed or replaced during the walk; the
-//! file must be a disk file (`GetFileType`), not a directory, device or reparse point, and its
-//! final path (`GetFinalPathNameByHandleW`) must be the walked one.
+//! followed) and refused if it is one; the walk's directory handles have attribute access only,
+//! which Windows does not check against share modes, so holding them does **not** stop an
+//! ancestor being renamed or replaced meanwhile: what catches a redirected open is the last
+//! check, the file's final path (`GetFinalPathNameByHandleW`), which must be the walked one. The
+//! file must be a disk file (`GetFileType`), not a directory, device or reparse point. A
+//! confined commit (`confined.rs`) holds its folders with share-checked access, which stops a
+//! rename or a delete of them but not a reparse point set in place on an empty one, so it moves
+//! the file relative to the held folder's handle, verifies every handle it opens by its final
+//! path, never replaces, and checks the moved file's final path as a backstop.
 //!
 //! The refusal tests for junctions and reparse points are `#[cfg(windows)]` and need a Windows
 //! run (`tests/refusals.rs`).
@@ -30,6 +35,8 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 
 use super::{Mode, Opened, Plan, copy_exact, temp_name};
+
+mod confined;
 use crate::checks::{Facts, Fail, Kind, Reason, check_file};
 
 /// Nothing: a Windows move works on the checked handle itself.
@@ -164,7 +171,9 @@ fn join(base: &[u16], seg: &[u16]) -> Vec<u16> {
 }
 
 /// Opens the volume root and every directory segment without following a reparse point and
-/// without `FILE_SHARE_DELETE`; answers the held handles and the file's full verbatim path.
+/// without `FILE_SHARE_DELETE`; answers the held handles and the file's full verbatim path. The
+/// handles have attribute access only, which is not share-checked: they do not stop a rename;
+/// the caller's final-path check (`check_final_path`) catches a redirected open.
 fn walk(path: &Path) -> Result<(Vec<OwnedHandle>, Vec<u16>), Fail> {
     let (root, mut segments) = split(path)?;
     let name = segments
@@ -210,6 +219,19 @@ fn walk(path: &Path) -> Result<(Vec<OwnedHandle>, Vec<u16>), Fail> {
 /// The handle's final path must be the walked one (case-insensitively): nothing redirected
 /// the open.
 fn check_final_path(h: &OwnedHandle, walked: &[u16]) -> Result<(), Fail> {
+    let buf = final_path(h)?;
+    let lower = |w: &[u16]| OsString::from_wide(w).to_string_lossy().to_lowercase();
+    if lower(&buf) != lower(walked) {
+        return Err(Fail::new(
+            Reason::Link,
+            "the open was redirected away from the walked path",
+        ));
+    }
+    Ok(())
+}
+
+/// The handle's final path (`GetFinalPathNameByHandleW`, normalised, with the DOS volume name).
+fn final_path(h: &impl AsRawHandle) -> Result<Vec<u16>, Fail> {
     let mut buf = vec![0u16; 512];
     loop {
         // SAFETY: a valid handle and a buffer of `buf.len()` u16s; flags 0 = normalised, DOS volume name.
@@ -230,14 +252,7 @@ fn check_final_path(h: &OwnedHandle, walked: &[u16]) -> Result<(), Fail> {
         }
         buf.resize(n as usize + 1, 0);
     }
-    let lower = |w: &[u16]| OsString::from_wide(w).to_string_lossy().to_lowercase();
-    if lower(&buf) != lower(walked) {
-        return Err(Fail::new(
-            Reason::Link,
-            "the open was redirected away from the walked path",
-        ));
-    }
-    Ok(())
+    Ok(buf)
 }
 
 fn finish(h: OwnedHandle, walked: &[u16], held: Vec<OwnedHandle>) -> Result<Opened, Fail> {
@@ -267,6 +282,10 @@ pub(crate) fn open(path: &Path, mode: Mode) -> Result<Opened, Fail> {
         ),
         // No `FILE_SHARE_WRITE`: a file another handle can still write is `Busy`.
         Mode::Commit => (GENERIC_READ | DELETE, FILE_SHARE_READ),
+        Mode::CopyOut => (
+            GENERIC_READ | DELETE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        ),
     };
     let flags = FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS;
     let h = create_file(&full, access, share, OPEN_EXISTING, flags)?;
@@ -338,6 +357,12 @@ fn rename_handle(h: &File, to: &Path, replace: bool) -> io::Result<()> {
     for s in &segments {
         name = join(&name, s);
     }
+    rename_relative(h, std::ptr::null_mut(), &name, replace)
+}
+
+/// Renames the file behind `h` to `name` relative to the directory handle `dir`
+/// (`FILE_RENAME_INFO.RootDirectory`; null: `name` is a full path).
+fn rename_relative(h: &File, dir: HANDLE, name: &[u16], replace: bool) -> io::Result<()> {
     let offset = std::mem::offset_of!(FILE_RENAME_INFO, FileName);
     let bytes = offset + (name.len() + 1) * 2;
     // u64s: aligned for the struct's handle field.
@@ -346,7 +371,7 @@ fn rename_handle(h: &File, to: &Path, replace: bool) -> io::Result<()> {
     // SAFETY: `buf` is zeroed, aligned and large enough for the header and the name + NUL.
     unsafe {
         (*info).Anonymous.ReplaceIfExists = replace;
-        (*info).RootDirectory = std::ptr::null_mut();
+        (*info).RootDirectory = dir;
         (*info).FileNameLength = (name.len() * 2) as u32;
         let dst = buf.as_mut_ptr().cast::<u8>().add(offset).cast::<u16>();
         std::ptr::copy_nonoverlapping(name.as_ptr(), dst, name.len());
@@ -420,6 +445,9 @@ fn move_fail(e: io::Error) -> Fail {
 }
 
 pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(), Fail> {
+    if let Some(root) = plan.confine {
+        return confined::commit(src, root, to, cap, plan);
+    }
     if !plan.copy {
         match rename_handle(&src.file, to, plan.replace) {
             Ok(()) => {

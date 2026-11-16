@@ -34,6 +34,9 @@ pub(crate) enum Mode {
     /// Read-only, for the move out of `out/` (Windows: with `DELETE`, refusing a file another
     /// handle can still write).
     Commit,
+    /// Read-only, for a confined commit's copy out of `out/`: shares writes as `Read` does, with
+    /// `DELETE` on Windows so the source can be removed after the copy.
+    CopyOut,
 }
 
 /// An opened, checked file and what the OS needs to move it.
@@ -183,6 +186,17 @@ pub struct CommitOptions<'a> {
     /// 0600 of a worker's output or of the copy's temporary.
     pub public_mode: bool,
     pub cancel: Option<&'a CommitCancel>,
+    /// Confine the destination to this folder (absolute, the project's real root; plan 6E Task
+    /// 14 review): the destination's folder is reached from this folder's handle one component
+    /// at a time without following a link (a missing folder is made there), and the final
+    /// rename or copy is made relative to the folder handle walked, so a folder swapped for a
+    /// link after the caller's checks cannot redirect it (`escapes`). Absent: the folder is
+    /// opened by its path, following links (a person's export).
+    pub confine: Option<&'a Path>,
+    /// With `confine`: the confining folder's identity the caller's checks saw (`(dev, ino)`;
+    /// Windows: the volume serial and the file id); a root that is another folder by then is
+    /// `escapes`.
+    pub confine_id: Option<(u64, u64)>,
 }
 
 /// [`commit_output`] with [`CommitOptions`]; see each option. Refusals as [`commit_output`]'s,
@@ -204,6 +218,8 @@ pub fn commit_output_with(
             None
         },
         cancel: opts.cancel,
+        confine: opts.confine,
+        confine_id: opts.confine_id,
     };
     commit(from, to, cap, &plan)
 }
@@ -222,6 +238,8 @@ pub fn commit_output_no_replace(
         replace: false,
         public_mode: true,
         cancel: Some(cancel),
+        confine: None,
+        confine_id: None,
     };
     commit_output_with(from, to, cap, &opts)
 }
@@ -234,6 +252,10 @@ pub(crate) struct Plan<'a> {
     #[cfg_attr(windows, allow(dead_code))]
     pub mode: Option<u32>,
     pub cancel: Option<&'a CommitCancel>,
+    /// [`CommitOptions::confine`].
+    pub confine: Option<&'a Path>,
+    /// [`CommitOptions::confine_id`].
+    pub confine_id: Option<(u64, u64)>,
 }
 
 impl Plan<'_> {
@@ -243,6 +265,8 @@ impl Plan<'_> {
             replace: true,
             mode: None,
             cancel: None,
+            confine: None,
+            confine_id: None,
         }
     }
 
@@ -260,7 +284,11 @@ impl Plan<'_> {
 
 fn commit(from: &Path, to: &Path, cap: u64, plan: &Plan) -> Result<(), CoreError> {
     // A copy reads a file a writer may hold open (Windows: `Commit` refuses that as `busy`).
-    let mode = if plan.copy { Mode::Read } else { Mode::Commit };
+    let mode = match (plan.copy, plan.confine.is_some()) {
+        (true, true) => Mode::CopyOut,
+        (true, false) => Mode::Read,
+        (false, _) => Mode::Commit,
+    };
     let src = open_checked(from, cap, mode)?;
     let (Some(_), Some(_)) = (to.parent(), to.file_name()) else {
         return Err(refusal(
@@ -269,11 +297,11 @@ fn commit(from: &Path, to: &Path, cap: u64, plan: &Plan) -> Result<(), CoreError
             "the destination needs a directory and a name",
         ));
     };
-    if !to.is_absolute() {
+    if !to.is_absolute() || plan.confine.is_some_and(|r| !r.is_absolute()) {
         return Err(refusal(
             to,
             Reason::NotAbsolute,
-            "the destination must be an absolute path",
+            "the destination (and a confining folder) must be an absolute path",
         ));
     }
     hooks::run_before_rename();

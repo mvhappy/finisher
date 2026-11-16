@@ -178,6 +178,28 @@ pub fn prepare(
             ),
         ));
     }
+    // The commit hook's bound counts the range at the params' rate (Task 13 delayed review).
+    let rate = f.range.rate;
+    match params.rate {
+        Some(named) if named != rate => {
+            return Err(params_invalid(
+                "rate",
+                format!(
+                    "params.rate {named} is not the timeline's {rate} at rev {}",
+                    r.rev
+                ),
+            ));
+        }
+        None if rate < Rational::from_int(1) => {
+            return Err(params_invalid(
+                "rate",
+                format!(
+                    "timeline {timeline} runs at {rate} fps, below 1: the params must name its rate"
+                ),
+            ));
+        }
+        _ => {}
+    }
     if let Some(e) = preflight_refusal(params, &f, caps) {
         return Err(e);
     }

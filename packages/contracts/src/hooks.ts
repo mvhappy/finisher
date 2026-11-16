@@ -137,8 +137,6 @@ export const ListedHook = Schema.Struct({
   event: HookEvent,
   /** False while its layer does not apply (an untrusted or changed project file, a disabled plugin). */
   applies: Schema.Boolean,
-  /** Accepted but never fired: `PreRender`/`PostRender` until a render job kind exists. */
-  inert: Schema.optionalKey(Schema.Literal("noRenderKind")),
   plugin: Schema.optionalKey(Schema.String),
   /** A command hook's program and arguments, as configured (what a person trusts). */
   run: Schema.optionalKey(Schema.Array(Schema.String)),

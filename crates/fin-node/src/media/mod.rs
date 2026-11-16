@@ -215,6 +215,8 @@ pub struct CommitTask {
     replace: bool,
     public_mode: bool,
     cancel: Option<fin_shm::CommitCancel>,
+    confine: Option<PathBuf>,
+    confine_id: Option<(u64, u64)>,
 }
 
 impl Task for CommitTask {
@@ -227,6 +229,8 @@ impl Task for CommitTask {
             replace: self.replace,
             public_mode: self.public_mode,
             cancel: self.cancel.as_ref(),
+            confine: self.confine.as_deref(),
+            confine_id: self.confine_id,
         };
         let (from, to, cap): (&Path, &Path, u64) = (&self.from, &self.to, self.cap);
         guarded(
@@ -290,6 +294,15 @@ pub struct CommitJobOptions {
     pub no_replace: Option<bool>,
     /// The file lands `0644 & !umask` (Windows: the destination folder's ACL) instead of 0600.
     pub public_mode: Option<bool>,
+    /// Confine the commit to this folder (absolute: the project's real root; an agent's or an
+    /// MCP principal's export, 6E Task 14 review): the destination's folder is walked from its
+    /// handle without following a link, missing folders made there, and the file renamed or
+    /// copied relative to the folder walked (`SHM_REFUSED {reason: escapes}` otherwise).
+    pub confine_root: Option<String>,
+    /// With `confineRoot`: its identity when the export was checked, `"<dev>:<ino>"` (Node's
+    /// `stat` with `bigint`; Windows: the volume serial and the file id); another folder there by
+    /// the commit is `SHM_REFUSED {reason: escapes}`.
+    pub confine_root_id: Option<String>,
 }
 
 /// Moves the finished file `from` (inside a job directory, absolute) to `to` (absolute; its
@@ -310,14 +323,31 @@ pub fn commit_job_output(
     copy: Option<bool>,
     options: Option<CommitJobOptions>,
     cancel: Option<&CommitCancel>,
-) -> AsyncTask<CommitTask> {
-    let (no_replace, public_mode) = options.map_or((false, false), |o| {
-        (
+) -> Result<AsyncTask<CommitTask>> {
+    let (no_replace, public_mode, confine, confine_id) = match options {
+        None => (false, false, None, None),
+        Some(o) => (
             o.no_replace.unwrap_or(false),
             o.public_mode.unwrap_or(false),
-        )
-    });
-    AsyncTask::new(CommitTask {
+            o.confine_root.map(PathBuf::from),
+            // A malformed identity is refused, never a skipped check.
+            o.confine_root_id
+                .as_deref()
+                .map(|s| {
+                    parse_id(s).ok_or_else(|| {
+                        reject(
+                            fin_core::CoreError::new(
+                                "INVALID_REQUEST",
+                                format!("confineRootId {s:?} is not \"<dev>:<ino>\""),
+                            )
+                            .with_details(serde_json::json!({ "field": "confineRootId" })),
+                        )
+                    })
+                })
+                .transpose()?,
+        ),
+    };
+    Ok(AsyncTask::new(CommitTask {
         from: from.into(),
         to: to.into(),
         cap: if max_bytes.is_finite() && max_bytes >= 0.0 {
@@ -329,5 +359,13 @@ pub fn commit_job_output(
         replace: !no_replace,
         public_mode,
         cancel: cancel.map(|c| c.inner.clone()),
-    })
+        confine,
+        confine_id,
+    }))
+}
+
+/// `"<dev>:<ino>"` as two integers; anything else is `None` (the caller refuses it).
+fn parse_id(s: &str) -> Option<(u64, u64)> {
+    let (dev, ino) = s.split_once(':')?;
+    Some((dev.parse().ok()?, ino.parse().ok()?))
 }

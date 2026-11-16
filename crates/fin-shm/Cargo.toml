@@ -36,3 +36,13 @@ windows-sys = { version = "0.61", features = [
 [dev-dependencies]
 fin-shm = { path = ".", features = ["test-hooks"] }
 tempfile = "3"
+
+[target.'cfg(windows)'.dev-dependencies]
+# The Windows confined-commit tests set a mount point in place (`DeviceIoControl`) and read a
+# folder's file id; the same windows-sys as above, more features.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+] }
