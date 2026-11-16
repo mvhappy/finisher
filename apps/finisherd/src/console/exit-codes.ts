@@ -108,9 +108,11 @@ export const MEDIA_VALIDATION_CODES: ReadonlyArray<string> = [
 
 /** The media engine's (`output_codes_media.rs`): exit 5. */
 export const MEDIA_UNAVAILABLE_CODES: ReadonlyArray<string> = [
-  "GPU_UNAVAILABLE", "GPU_DEVICE_LOST", "GPU_OUT_OF_MEMORY", "CODEC_UNAVAILABLE", "ENCODER_HUNG", "CACHE_IO", "PROXY_UNAVAILABLE", "SHM_REFUSED", "SVG_UNCHECKED", "MATTE_PRODUCER_UNAVAILABLE",
+  "GPU_UNAVAILABLE", "GPU_DEVICE_LOST", "GPU_OUT_OF_MEMORY", "CODEC_UNAVAILABLE", "ENCODER_HUNG", "CACHE_IO", "PROXY_UNAVAILABLE", "SHM_REFUSED", "SVG_UNCHECKED",
   // 6E Task 14: no encoder serves the template; an export's encode or verification failed.
   "EXPORT_TEMPLATE_UNSUPPORTED", "ENCODE_FAILED",
+  // 6D Task 17: no matte producer runs on this server.
+  "MATTE_PRODUCER_UNAVAILABLE",
 ];
 
 /** The exit code of an error code, in `fin`'s order: denied, pending, usage, conflict, unavailable, validation, else 6. */
