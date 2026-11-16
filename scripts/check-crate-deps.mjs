@@ -163,7 +163,8 @@ export function check(doc) {
   return out;
 }
 
-/** The `ort` declarations of every member, and the resolved `ort-sys` features. */
+/** The `ort` declarations and feature tables of every member, and the resolved `ort` and
+ * `ort-sys` features. */
 function ortRules(g) {
   const out = [];
   for (const id of g.members) {
@@ -178,9 +179,21 @@ function ortRules(g) {
       if (!onnx.includes("dep:ort") && !onnx.includes("ort")) out.push("CRATE_DEPENDENCY: fin-plugin-sdk takes ort without its onnx feature enabling it (onnx = [\"dep:ort\", …])");
     }
   }
+  // A member's own feature can switch ort features on (`onnx = ["dep:ort", "ort/fetch-models"]`).
+  for (const id of g.members) {
+    const p = g.packages.get(id);
+    for (const [feature, list] of Object.entries(p?.features ?? {}))
+      for (const v of list) {
+        const m = v.match(/^ort\??\/(.+)$/);
+        if (m && ORT_BINARY_FEATURES.includes(m[1])) out.push(`CRATE_DEPENDENCY: ${p.name}'s feature ${feature} enables ${v} (the host provides the pinned ONNX Runtime; load-dynamic only)`);
+      }
+  }
+  // Whoever turned them on: the resolved ort and ort-sys never carry one (`fetch-models` exists
+  // only on ort).
   for (const node of g.nodes ?? []) {
-    if (g.name(node.id) !== "ort-sys") continue;
-    for (const f of node.features ?? []) if (ORT_BINARY_FEATURES.includes(f)) out.push(`CRATE_DEPENDENCY: ort-sys is built with ${f} (some member enables it; the host provides the pinned ONNX Runtime)`);
+    const name = g.name(node.id);
+    if (name !== "ort" && name !== "ort-sys") continue;
+    for (const f of node.features ?? []) if (ORT_BINARY_FEATURES.includes(f)) out.push(`CRATE_DEPENDENCY: ${name} is built with ${f} (some member enables it; the host provides the pinned ONNX Runtime)`);
   }
   return [...new Set(out)];
 }

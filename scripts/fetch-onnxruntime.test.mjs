@@ -55,7 +55,8 @@ test("hash_mismatch_refuses: a cached archive with another SHA-256 is refused, d
 test("a download whose body has another SHA-256 is refused before anything is extracted", async () => {
   const good = linuxArchive();
   const root = fixtureRoot({});
-  const fetchFn = async () => new Response(tarGz([{ name: "x", data: "y" }]));
+  // Same length as the pinned archive, other bytes: the size check passes, the hash does not.
+  const fetchFn = async () => new Response(Buffer.alloc(good.length, 7));
   await assert.rejects(place(pin({ "linux-x64": entry(good) }), "linux-x64", { cacheDir: join(root, "c"), outDir: join(root, "o"), fetchFn }), /SHA-256 mismatch/);
   assert.equal(existsSync(join(root, "o", "linux-x64")), false);
 });

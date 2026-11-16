@@ -88,6 +88,23 @@ test("an archive without a pinned SHA-256 (owed) is never fetched", async () => 
   await assert.rejects(fetchFixtures(l, { cacheDir: join(fixtureRoot({}), "c"), fetchFn: () => assert.fail("no fetch") }), /no pinned SHA-256/);
 });
 
+test("a corpus id that is not a plain name is refused before anything is fetched", async () => {
+  const a = archive();
+  for (const id of ["../x", "a/b", "..", ""]) {
+    const l = lists(a);
+    l.corpora.corpora[0].id = id;
+    l.fixtures.fixtures.forEach((f) => (f.corpus = id));
+    await assert.rejects(fetchFixtures(l, { cacheDir: join(fixtureRoot({}), "c"), fetchFn: () => assert.fail("no fetch") }), /not a plain name/, id);
+  }
+});
+
+test("an archive larger than its pinned bytes is refused", async () => {
+  const a = archive();
+  const l = lists(a);
+  l.corpora.corpora[0].archives[0].bytes = a.length - 1;
+  await assert.rejects(fetchFixtures(l, { cacheDir: join(fixtureRoot({}), "c"), fetchFn: async () => new Response(a) }), /more than the pinned/);
+});
+
 test("a fixture naming an unknown archive is refused", async () => {
   const a = archive();
   const l = lists(a);

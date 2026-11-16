@@ -36,34 +36,57 @@ export async function verifyFile(file, want, label = file) {
   }
 }
 
+/** Opens `path` for writing as a new file: whatever is there (a stale file, or a symlink, which
+ * is removed, never followed) goes first, and `wx` refuses anything that appears meanwhile. */
+function openFresh(path) {
+  rmSync(path, { force: true });
+  return openSync(path, "wx");
+}
+
 /** Downloads `url` to `dest` unless a file with SHA-256 `sha256` is already there, then
- * verifies it. The body goes to `<dest>.part` first and is renamed only after it verifies. */
-export async function fetchPinned(url, dest, sha256, { fetchFn = fetch, label = url } = {}) {
+ * verifies it. The body goes to `<dest>.part` first and is renamed only after it verifies; it
+ * is read only up to the pinned `bytes` (a longer body is aborted there), must be exactly that
+ * long, and the `.part` is removed on any failure. */
+export async function fetchPinned(url, dest, sha256, { fetchFn = fetch, label = url, bytes } = {}) {
+  if (!(Number.isInteger(bytes) && bytes > 0)) throw new Error(`${label}: no pinned size (bytes)`);
   if (existsSync(dest)) {
     await verifyFile(dest, sha256, label);
     return dest;
   }
   mkdirSync(dirname(dest), { recursive: true });
   const part = `${dest}.part`;
-  const res = await fetchFn(url, { redirect: "follow" });
-  if (!res.ok || !res.body) throw new Error(`${label}: HTTP ${res.status}`);
-  const fd = openSync(part, "w");
-  const h = createHash("sha256");
+  let fd;
   try {
-    for await (const chunk of res.body) {
-      h.update(chunk);
-      writeSync(fd, chunk);
+    const res = await fetchFn(url, { redirect: "follow" });
+    if (!res.ok || !res.body) throw new Error(`${label}: HTTP ${res.status}`);
+    fd = openFresh(part);
+    const h = createHash("sha256");
+    let got = 0;
+    const reader = res.body.getReader();
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        got += value.length;
+        if (got > bytes) throw new Error(`${label}: the body is more than the pinned ${bytes} bytes`);
+        h.update(value);
+        writeSync(fd, value);
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
     }
-  } finally {
     closeSync(fd);
-  }
-  const got = h.digest("hex");
-  if (got !== sha256) {
+    fd = undefined;
+    if (got !== bytes) throw new Error(`${label}: the body is ${got} bytes, the pin says ${bytes}`);
+    const digest = h.digest("hex");
+    if (digest !== sha256) throw new Error(`${label}: SHA-256 mismatch (expected ${sha256}, got ${digest})`);
+    renameSync(part, dest);
+    return dest;
+  } catch (e) {
+    if (fd !== undefined) closeSync(fd);
     rmSync(part, { force: true });
-    throw new Error(`${label}: SHA-256 mismatch (expected ${sha256}, got ${got})`);
+    throw e;
   }
-  renameSync(part, dest);
-  return dest;
 }
 
 /** `want` as a checked map: member name → `{dest, sha256?}`. */
@@ -86,7 +109,7 @@ class Sink {
   constructor(dest) {
     mkdirSync(dirname(dest), { recursive: true });
     this.dest = dest;
-    this.fd = openSync(dest, "w");
+    this.fd = openFresh(dest);
     this.hash = createHash("sha256");
   }
   write(buf) {

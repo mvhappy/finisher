@@ -314,3 +314,22 @@ test("ort_only_in_analyze_and_sdk_onnx: only fin-analyze and the SDK's optional 
   // And the resolved graph never enables them on ort-sys, whoever turned them on.
   assert.match(check(doc(allowed, { nodeFeatures: ["disable-linking", "download-binaries"] })).join("\n"), /ort-sys is built with download-binaries/);
 });
+
+test("ort_fetch_models_through_a_feature_fails: forbidden ort features count on the resolved ort node and in feature tables (review 8C Task 1)", () => {
+  const members = [...MEMBERS, "fin-core", "fin-plugin-sdk", "fin-analyze"];
+  const ortDecl = { optional: true, uses_default_features: false, features: ["load-dynamic"] };
+  const doc = (onnx, ortFeatures) => {
+    const g = graph(members, { "fin-analyze": [["fin-plugin-sdk"]], "fin-plugin-sdk": [["fin-core"], ["ort", null, ortDecl]], ort: [["ort-sys"]] });
+    g.packages.find((p) => p.name === "fin-plugin-sdk").features = { onnx };
+    for (const n of g.resolve.nodes) {
+      if (n.id.includes("#fin-plugin-sdk@")) n.features = ["onnx"];
+      if (n.id.includes("#ort@")) n.features = ortFeatures;
+    }
+    return g;
+  };
+  assert.deepEqual(check(doc(["dep:ort"], ["load-dynamic", "std"])), []);
+  const out = check(doc(["dep:ort", "ort/fetch-models"], ["load-dynamic", "fetch-models"])).join("\n");
+  assert.match(out, /fin-plugin-sdk's feature onnx enables ort\/fetch-models/);
+  assert.match(out, /ort is built with fetch-models/);
+  assert.match(check(doc(["dep:ort", "ort?/download-binaries"], ["load-dynamic"])).join("\n"), /enables ort\?\/download-binaries/);
+});

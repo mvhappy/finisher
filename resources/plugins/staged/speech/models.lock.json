@@ -1,7 +1,7 @@
 {
   "lockVersion": 1,
   "readAt": "2026-11-16",
-  "note": "The speech analyzer's models (sub-project 8C Task 1, plan Decision 10). Each row is one file or a file set; a set's sha256 is the SHA-256 of the canonical JSON (keys sorted, no whitespace) of its files [{bytes, name, sha256}] sorted by name, its bytes their sum. Licences were read at the upstream commit (licenceReadAt), never at a repository head. scripts/check-model-pins.mjs (offline, pnpm gates) and scripts/check-model-age.mjs (online) read this file.",
+  "note": "The speech analyzer's models (sub-project 8C Task 1, plan Decision 10). A row with one file is a single-file model: the manifest's ModelRef uses the url form and the row's sha256 is the file's. A row with several files is a file set: the ModelRef uses the files form and its sha256 is the SHA-256 of the canonical JSON (keys sorted, no whitespace) of its files [{bytes, name, sha256}] sorted by name, its bytes their sum. Licences were read at the upstream commit (licenceReadAt), never at a repository head. scripts/check-model-pins.mjs (offline, pnpm gates) checks this file and the bundled manifest's ModelRefs against it; scripts/check-model-age.mjs (online) checks ages and licences.",
   "models": [
     {
       "id": "silero-vad",

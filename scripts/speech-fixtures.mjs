@@ -24,10 +24,17 @@ export function readLists(root) {
 }
 
 /** Where an archive is cached: by its SHA-256, so two corpora's `test.tar.gz` never collide. */
-export const archivePath = (cacheDir, a) => join(cacheDir, "archives", `${a.sha256}-${a.name}`);
+export function archivePath(cacheDir, a) {
+  if (!PLAIN.test(a.name ?? "")) throw new Error(`archive name ${JSON.stringify(a.name)} is not a plain name`);
+  return join(cacheDir, "archives", `${a.sha256}-${a.name}`);
+}
+
+/** A corpus id, an archive name: one plain path segment. */
+const PLAIN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 /** The destination of a member, refusing a path that leaves `<cache>/files/<corpus>/`. */
 function fileFor(cacheDir, corpus, member) {
+  if (!PLAIN.test(corpus ?? "")) throw new Error(`corpus id ${JSON.stringify(corpus)} is not a plain name`);
   const base = join(cacheDir, "files", corpus);
   const p = normalize(join(base, memberName(member)));
   if (!p.startsWith(base + sep)) throw new Error(`${corpus}: member ${member} leaves the cache`);
@@ -54,7 +61,7 @@ export async function fetchFixtures({ corpora, fixtures }, { cacheDir, fetchFn =
   }
   for (const g of groups.values()) {
     const at = archivePath(cacheDir, g.archive);
-    await fetchPinned(g.archive.url, at, g.archive.sha256, { fetchFn, label: `${g.corpus}/${g.archive.name}` });
+    await fetchPinned(g.archive.url, at, g.archive.sha256, { fetchFn, label: `${g.corpus}/${g.archive.name}`, bytes: g.archive.bytes });
     try {
       await extractTarGz(createReadStream(at), g.members);
     } catch (e) {

@@ -2,11 +2,17 @@
 // `models.lock.json` of a package folder under `resources/plugins/bundled/` or
 // `resources/plugins/staged/` (a package's files kept out of the bundled tree until its
 // manifest lands: fin-node's build hashes every bundled folder and needs its manifest), with
-// that folder's `finisher-plugin.json` when it exists, `third_party/onnxruntime.json` with the
-// root `Cargo.toml`, and `testdata/speech-gate/corpora.json`.
+// the package's manifest `resources/plugins/bundled/<pkg>/finisher-plugin.json` when it exists
+// (for a staged lock too), `third_party/onnxruntime.json` with the root `Cargo.toml`, and
+// `testdata/speech-gate/corpora.json`. A package with a lock in both places, or a bundled
+// manifest naming analyzers or models with no lock anywhere, is refused.
 //
-// A lock row (`models[]`) is a model the package may fetch (plan Decision 10: one file, or a
-// file set whose `sha256` is the SHA-256 of the canonical JSON of its files):
+// A lock row (`models[]`) is a model the package may fetch (plan Decision 10). A row with one
+// file is a single-file model: the manifest's ModelRef uses the `url` form and the row's
+// `sha256` is the file's. A row with several files is a file set: the ModelRef uses the `files`
+// form and `sha256` is the SHA-256 of the canonical JSON (sorted keys, no whitespace) of
+// `[{bytes, name, sha256}]` sorted by name, `bytes` their sum. Each manifest ModelRef must equal
+// its row (url or files, sha256, bytes, license); one for an unpublished conversion is refused.
 // - `id` unique, 1–128 of [a-z0-9-_.] (8B's ModelRef id); `source` upstream | converted;
 // - `upstream {host: github | huggingface, repo, commit}` with a 40-hex commit;
 // - `licenceReadAt {commit, date, licence}`: read at the **upstream** commit (a converted row
@@ -28,6 +34,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ORT_BINARY_FEATURES } from "./check-crate-deps.mjs";
 import { report, rootArg } from "./walk.mjs";
 
 /** pl §18.2: the licences a model may carry. */
@@ -59,10 +66,16 @@ export function setDigest(files) {
   return createHash("sha256").update(canonical(rows)).digest("hex");
 }
 
-/** Whether `url` is commit-pinned at `repo`@`commit` on `host`. */
+/** A path segment of a pinned URL or repository: plain characters, never `.` or `..`. */
+const SEGMENT = /^[A-Za-z0-9._-]+$/;
+const plainPath = (p) => p.split("/").every((x) => SEGMENT.test(x) && x !== "." && x !== "..");
+
+/** Whether `url` is commit-pinned at `repo`@`commit` on `host`: the host's fixed prefix, then a
+ * path of plain segments (no traversal, percent-escape, query or fragment). */
 export function pinnedUrl(url, host, repo, commit) {
+  if (typeof repo !== "string" || repo.split("/").length !== 2 || !plainPath(repo) || !HEX40.test(commit ?? "")) return false;
   const prefix = host === "huggingface" ? `https://huggingface.co/${repo}/resolve/${commit}/` : host === "github" ? `https://raw.githubusercontent.com/${repo}/${commit}/` : null;
-  return Boolean(prefix && HEX40.test(commit) && typeof url === "string" && url.startsWith(prefix) && url.length > prefix.length && !url.includes("/../"));
+  return Boolean(prefix && typeof url === "string" && url.startsWith(prefix) && plainPath(url.slice(prefix.length)));
 }
 
 /** Whether a row needed for `neededFor` is needed by an analyzer offering `languages`
@@ -182,6 +195,31 @@ export function checkLock(lock, { hasCard, manifest }) {
         out.push(`MODEL_PIN_UNPUBLISHED: ${m}: analyzer ${a.id} offers ${langs === undefined ? "every language" : langs.join(", ")} but the converted model is not published yet (the owner publishes it, then the lock pins its commit)`);
     }
   }
+  for (const ref of manifest?.models ?? []) out.push(...modelRefOk(ref, rows));
+  return out;
+}
+
+const fileKey = (files) => canonical([...files].map(({ name, url, sha256, bytes }) => ({ name, url, sha256, bytes })).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)));
+
+/** A manifest `ModelRef` (what the host fetches) against its lock row: a single-file row is the
+ * `url` form (its sha256 the file's), a file set the `files` form (its sha256 the set digest);
+ * url or files, sha256, bytes and licence must all be the row's. */
+function modelRefOk(ref, rows) {
+  const out = [];
+  const r = rows.find((x) => x.id === ref?.id);
+  if (!r) return [`MODEL_PIN_UNKNOWN: ${ref?.id}: the manifest's models list a model the lock does not pin`];
+  const bad = (field, why) => out.push(`MODEL_PIN_MANIFEST: ${r.id}: ${field}: ${why}`);
+  if (r.source === "converted" && r.conversion?.state !== "published")
+    return [`MODEL_PIN_UNPUBLISHED: ${r.id}: the manifest fetches a converted model that is not published yet (the owner publishes it, then the lock pins its commit)`];
+  const files = r.files ?? [];
+  if (files.length === 1) {
+    if (ref.files !== undefined || ref.url === undefined) out.push(`MODEL_PIN_MANIFEST: ${r.id}: a single-file model uses the url form (its sha256 is the file's)`);
+    else if (ref.url !== files[0].url) bad("url", `${ref.url} is not the lock's ${files[0].url}`);
+  } else if (ref.url !== undefined || !Array.isArray(ref.files)) out.push(`MODEL_PIN_MANIFEST: ${r.id}: a file set uses the files form ([{name, url, sha256, bytes}], its sha256 the set digest)`);
+  else if (fileKey(ref.files) !== fileKey(files)) bad("files", "the files are not the lock's (name, url, sha256, bytes)");
+  if (ref.sha256 !== r.sha256) bad("sha256", `${ref.sha256} is not the lock's ${r.sha256}`);
+  if (ref.bytes !== r.bytes) bad("bytes", `${ref.bytes} is not the lock's ${r.bytes}`);
+  if (ref.license !== r.license) bad("license", `${ref.license} is not the lock's ${r.license}${LICENCES.includes(ref.license) ? "" : " (and not on pl §18.2's list)"}`);
   return out;
 }
 
@@ -204,12 +242,16 @@ export function checkOrtPin(pin, cargoToml) {
     if (!e.lib?.startsWith(`${dir}/lib/`) || !HEX64.test(e.libSha256 ?? "")) bad(`${p}: lib must be under ${dir}/lib/ with a 64-hex libSha256`);
     for (const n of ["LICENSE", "ThirdPartyNotices.txt"]) if (!HEX64.test(e.notices?.[`${dir}/${n}`] ?? "")) bad(`${p}: notices must pin ${dir}/${n}`);
   }
-  const line = cargoToml.split("\n").find((l) => /^\s*ort\s*=/.test(l));
+  // The line without its comment (no `#` appears inside the line's strings).
+  const line = cargoToml
+    .split("\n")
+    .map((l) => l.replace(/#.*$/, ""))
+    .find((l) => /^\s*ort\s*=/.test(l));
   if (!line) bad("Cargo.toml [workspace.dependencies] has no ort line");
   else {
     if (!line.includes(`version = "${pin?.ortCrate}"`)) bad(`Cargo.toml: ort must be pinned at ${pin?.ortCrate} (the crate whose C API version is ${pin?.apiVersion})`);
     if (!/default-features\s*=\s*false/.test(line)) bad("Cargo.toml: ort must set default-features = false (the defaults download binaries)");
-    for (const f of ["download-binaries", "copy-dylibs", "fetch-models", "pkg-config"]) if (line.includes(`"${f}"`)) bad(`Cargo.toml: ort enables ${f}`);
+    for (const f of ORT_BINARY_FEATURES) if (line.includes(`"${f}"`)) bad(`Cargo.toml: ort enables ${f}`);
     if (!line.includes('"load-dynamic"')) bad("Cargo.toml: ort must enable load-dynamic");
   }
   return out;
@@ -220,10 +262,12 @@ const NC_ND_SA = /(^|[-\s])(NC|ND|SA)([-\s]|$)/i;
 /** Violations of the corpus list. */
 export function checkCorpora(doc) {
   const out = [];
-  for (const c of doc?.corpora ?? []) {
+  if (!Array.isArray(doc?.corpora) || doc.corpora.length === 0) return ["CORPUS_PIN: corpora.json lists no corpora"];
+  for (const c of doc.corpora) {
     const bad = (why) => out.push(`CORPUS_PIN: ${c.id}: ${why}`);
     if (!CORPUS_LICENCES.includes(c.licence) || NC_ND_SA.test(c.licence ?? "")) bad(`licence ${c.licence} is not CC-BY-4.0, CC0-1.0 or public domain`);
     if (!/^\d{4}-\d{2}-\d{2}/.test(c.releaseDate ?? "")) bad("releaseDate is missing");
+    if (!Array.isArray(c.archives) || c.archives.length === 0) bad("no archives (every corpus names the archives it is used from)");
     for (const a of c.archives ?? []) {
       if (!/^https:\/\//.test(a.url ?? "") && a.url !== null) bad(`${a.name}: url must be https (or null when only an account can download it)`);
       if (a.sha256 == null ? !(typeof a.sha256Owed === "string" && a.sha256Owed) : !HEX64.test(a.sha256)) bad(`${a.name}: sha256 must be 64 hex digits, or null with sha256Owed saying who records it`);
@@ -234,16 +278,44 @@ export function checkCorpora(doc) {
   return out;
 }
 
+/** Violations of every package's lock against the package's bundled manifest
+ * (`resources/plugins/bundled/<pkg>/finisher-plugin.json`, whether the lock is bundled or still
+ * staged), a package with a lock in both places, and a bundled manifest that names analyzers or
+ * models with no lock anywhere. */
+export function checkLocks(root) {
+  const out = [];
+  const read = (p) => JSON.parse(readFileSync(join(root, p), "utf8"));
+  const dirs = lockDirs(root);
+  const pkgs = new Map();
+  for (const dir of dirs) {
+    const pkg = dir.split("/").pop();
+    if (pkgs.has(pkg)) out.push(`MODEL_PIN_DUPLICATE_LOCK: ${pkg}: a lock in both ${pkgs.get(pkg)} and ${dir}; keep one`);
+    else pkgs.set(pkg, dir);
+  }
+  for (const dir of dirs) {
+    const pkg = dir.split("/").pop();
+    const mpath = `resources/plugins/bundled/${pkg}/finisher-plugin.json`;
+    const manifest = existsSync(join(root, mpath)) ? read(mpath) : null;
+    const v = checkLock(read(`${dir}/models.lock.json`), { hasCard: (p) => existsSync(join(root, dir, p)), manifest });
+    out.push(...v.map((x) => `${x} (${dir}/models.lock.json)`));
+  }
+  const bundled = join(root, "resources/plugins/bundled");
+  for (const pkg of existsSync(bundled) ? readdirSync(bundled).sort() : []) {
+    const mpath = `resources/plugins/bundled/${pkg}/finisher-plugin.json`;
+    if (!existsSync(join(root, mpath)) || pkgs.has(pkg)) continue;
+    const m = read(mpath);
+    if ((m.contributes?.analyzers ?? []).length || (m.models ?? []).length)
+      out.push(`MODEL_PIN_NO_LOCK: resources/plugins/bundled/${pkg}: its manifest names analyzers or models but no models.lock.json pins them (bundled or staged)`);
+  }
+  return out;
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const root = rootArg();
   const found = [];
   const read = (p) => JSON.parse(readFileSync(join(root, p), "utf8"));
   try {
-    for (const dir of lockDirs(root)) {
-      const manifest = existsSync(join(root, dir, "finisher-plugin.json")) ? read(`${dir}/finisher-plugin.json`) : null;
-      const v = checkLock(read(`${dir}/models.lock.json`), { hasCard: (p) => existsSync(join(root, dir, p)), manifest });
-      found.push(...v.map((x) => `${x} (${dir}/models.lock.json)`));
-    }
+    found.push(...checkLocks(root));
     found.push(...checkOrtPin(read("third_party/onnxruntime.json"), readFileSync(join(root, "Cargo.toml"), "utf8")));
     found.push(...checkCorpora(read("testdata/speech-gate/corpora.json")));
   } catch (e) {

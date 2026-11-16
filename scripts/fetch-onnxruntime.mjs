@@ -34,7 +34,7 @@ export async function place(pin, platform, { cacheDir, outDir, fetchFn = fetch }
   const e = pin.platforms?.[platform];
   if (!e) throw new Error(`third_party/onnxruntime.json has no ${platform} entry`);
   const archive = join(cacheDir, e.archive);
-  await fetchPinned(e.url, archive, e.sha256, { fetchFn, label: e.archive });
+  await fetchPinned(e.url, archive, e.sha256, { fetchFn, label: e.archive, bytes: e.bytes });
   const dir = join(outDir, platform);
   rmSync(dir, { recursive: true, force: true });
   const want = new Map([[e.lib, { dest: join(dir, basename(e.lib)), sha256: e.libSha256 }]]);

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkCorpora, checkLock, checkOrtPin, setDigest } from "./check-model-pins.mjs";
+import { checkCorpora, checkLock, checkOrtPin, pinnedUrl, setDigest } from "./check-model-pins.mjs";
 import { fixtureRoot, runGate } from "./gate-helpers.mjs";
 
 const C1 = "1".repeat(40);
@@ -340,24 +340,106 @@ test("the gate script reads a fixture tree and fails on a bad lock", () => {
   assert.match(r.out, /MODEL_PIN_LICENCE: silero-vad/);
 });
 
-test("a staged package's lock is checked too, against a bundled manifest of the same name once one exists", () => {
-  const files = (dir, l) => ({
-    [`${dir}/models.lock.json`]: JSON.stringify(l),
-    [`${dir}/cards/silero-vad.md`]: "# Silero VAD\n",
-    [`${dir}/cards/parakeet-tdt-0.6b-v2.md`]: "# Parakeet\n",
-    "third_party/onnxruntime.json": JSON.stringify(ortPin()),
-    "Cargo.toml": CARGO,
-    "testdata/speech-gate/corpora.json": JSON.stringify(corpora()),
-  });
-  const ok = fixtureRoot(files("resources/plugins/staged/speech", lock(upstreamRow(), pendingRow())));
+const treeFiles = (dir, l) => ({
+  [`${dir}/models.lock.json`]: JSON.stringify(l),
+  [`${dir}/cards/silero-vad.md`]: "# Silero VAD\n",
+  [`${dir}/cards/parakeet-tdt-0.6b-v2.md`]: "# Parakeet\n",
+  "third_party/onnxruntime.json": JSON.stringify(ortPin()),
+  "Cargo.toml": CARGO,
+  "testdata/speech-gate/corpora.json": JSON.stringify(corpora()),
+});
+const MANIFEST = "resources/plugins/bundled/speech/finisher-plugin.json";
+
+test("a staged package's lock is checked too", () => {
+  const ok = fixtureRoot(treeFiles("resources/plugins/staged/speech", lock(upstreamRow(), pendingRow())));
   assert.equal(runGate("./check-model-pins.mjs", ["--root", ok]).code, 0);
   const bad = upstreamRow();
   bad.files[0].url = bad.files[0].url.replace(C1, "master");
-  const r = runGate("./check-model-pins.mjs", ["--root", fixtureRoot(files("resources/plugins/staged/speech", lock(bad)))]);
+  const r = runGate("./check-model-pins.mjs", ["--root", fixtureRoot(treeFiles("resources/plugins/staged/speech", lock(bad)))]);
   assert.equal(r.code, 1);
   assert.match(r.out, /MODEL_PIN_URL: silero-vad: .*\(resources\/plugins\/staged\/speech\/models\.lock\.json\)/);
-  // A shipping manifest beside the lock makes the pending row refused.
-  const shipping = files("resources/plugins/bundled/speech", lock(upstreamRow(), pendingRow()));
-  shipping["resources/plugins/bundled/speech/finisher-plugin.json"] = JSON.stringify(manifest(["en"]));
-  assert.match(runGate("./check-model-pins.mjs", ["--root", fixtureRoot(shipping)]).out, /MODEL_PIN_UNPUBLISHED: parakeet-tdt-0.6b-v2/);
+});
+
+test("the bundled manifest is read for a bundled lock and for a staged one: offering en ships a pending row", () => {
+  for (const dir of ["resources/plugins/bundled/speech", "resources/plugins/staged/speech"]) {
+    const tree = treeFiles(dir, lock(upstreamRow(), pendingRow()));
+    tree[MANIFEST] = JSON.stringify(manifest(["en"]));
+    const r = runGate("./check-model-pins.mjs", ["--root", fixtureRoot(tree)]);
+    assert.equal(r.code, 1, dir);
+    assert.match(r.out, /MODEL_PIN_UNPUBLISHED: parakeet-tdt-0.6b-v2/, dir);
+    tree[MANIFEST] = JSON.stringify(manifest([]));
+    assert.equal(runGate("./check-model-pins.mjs", ["--root", fixtureRoot(tree)]).code, 0, dir);
+  }
+});
+
+test("a bundled manifest with analyzers or models but no lock anywhere is refused; a lock in both places too", () => {
+  const tree = treeFiles("resources/plugins/staged/other", lock(upstreamRow()));
+  tree[MANIFEST] = JSON.stringify(manifest([]));
+  const r = runGate("./check-model-pins.mjs", ["--root", fixtureRoot(tree)]);
+  assert.equal(r.code, 1);
+  assert.match(r.out, /MODEL_PIN_NO_LOCK: resources\/plugins\/bundled\/speech/);
+  const noModels = treeFiles("resources/plugins/staged/other", lock(upstreamRow()));
+  noModels[MANIFEST] = JSON.stringify({ contributes: { styles: [] } });
+  assert.equal(runGate("./check-model-pins.mjs", ["--root", fixtureRoot(noModels)]).code, 0, "a manifest without analyzers or models needs no lock");
+  const both = { ...treeFiles("resources/plugins/staged/speech", lock(upstreamRow())), ...treeFiles("resources/plugins/bundled/speech", lock(upstreamRow())) };
+  assert.match(runGate("./check-model-pins.mjs", ["--root", fixtureRoot(both)]).out, /MODEL_PIN_DUPLICATE_LOCK: speech/);
+});
+
+const ref = (r) => ({ id: r.id, url: r.files[0].url, sha256: r.sha256, bytes: r.bytes, license: r.license, attribution: r.attribution, purpose: "models.silero.purpose" });
+
+test("the manifest's ModelRefs equal their lock rows: url or file set, sha256, bytes and licence", () => {
+  const up = upstreamRow();
+  const pub = { ...publishedRow(), id: "parakeet-2" };
+  const setRef = { id: pub.id, files: pub.files.map(({ name, url, sha256, bytes }) => ({ name, url, sha256, bytes })), sha256: pub.sha256, bytes: pub.bytes, license: pub.license, attribution: pub.attribution, purpose: "p" };
+  const m = (models) => ({ ...manifest([], [up.id]), models });
+  assert.deepEqual(check(lock(up, pub), { manifest: m([ref(up), setRef]) }), []);
+  const cases = [
+    [(x) => (x.url = x.url.replace(C1, "master")), /MODEL_PIN_MANIFEST: silero-vad: url/],
+    [(x) => (x.sha256 = H("f")), /MODEL_PIN_MANIFEST: silero-vad: sha256/],
+    [(x) => (x.bytes = 11), /MODEL_PIN_MANIFEST: silero-vad: bytes/],
+    [(x) => (x.license = "CC-BY-NC-4.0"), /MODEL_PIN_MANIFEST: silero-vad: license/],
+    [(x) => (x.id = "nope"), /MODEL_PIN_UNKNOWN: nope/],
+    [(x) => { x.files = [{ name: "silero_vad.onnx", url: x.url, sha256: x.sha256, bytes: x.bytes }]; delete x.url; }, /MODEL_PIN_MANIFEST: silero-vad: a single-file model uses the url form/],
+  ];
+  for (const [mutate, want] of cases) {
+    const x = ref(up);
+    mutate(x);
+    assert.match(at(check(lock(up, pub), { manifest: m([x, setRef]) })), want, String(want));
+  }
+  const s = structuredClone(setRef);
+  s.files[0].sha256 = H("9");
+  assert.match(at(check(lock(up, pub), { manifest: m([ref(up), s]) })), /MODEL_PIN_MANIFEST: parakeet-2: files/);
+  const u = { ...setRef, url: setRef.files[0].url };
+  delete u.files;
+  assert.match(at(check(lock(up, pub), { manifest: m([ref(up), u]) })), /MODEL_PIN_MANIFEST: parakeet-2: a file set uses the files form/);
+  // A ModelRef for a model not yet published is refused whatever the languages.
+  const p = pendingRow();
+  const pref = { id: p.id, url: `https://huggingface.co/x/y/resolve/${C3}/m.onnx`, sha256: H("1"), bytes: 1, license: p.license, purpose: "p" };
+  assert.match(at(check(lock(up, p), { manifest: m([ref(up), pref]) })), /MODEL_PIN_UNPUBLISHED: parakeet-tdt-0.6b-v2: the manifest fetches/);
+});
+
+test("pinnedUrl: plain path segments only, no traversal, query or fragment", () => {
+  const base = `https://huggingface.co/a/b/resolve/${C1}/`;
+  const pin = (u) => pinnedUrl(u, "huggingface", "a/b", C1);
+  assert.equal(pin(`${base}model.onnx`), true);
+  assert.equal(pin(`${base}onnx/model_q.onnx`), true);
+  for (const u of [`${base}../x.onnx`, `${base}a/../../x`, `${base}./x`, `${base}m.onnx?download=1`, `${base}m.onnx#x`, `${base}%2e%2e/x`, `${base}a//b`, `${base}`, `${base}m onnx`])
+    assert.equal(pin(u), false, u);
+  assert.equal(pinnedUrl(`https://huggingface.co/a/../resolve/${C1}/m`, "huggingface", "a/..", C1), false);
+});
+
+test("corpora: an empty document, an empty list or a corpus without archives is refused", () => {
+  assert.match(at(checkCorpora({})), /CORPUS_PIN: .*no corpora/);
+  assert.match(at(checkCorpora({ corpora: [] })), /CORPUS_PIN: .*no corpora/);
+  const c = corpora();
+  c.corpora[0].archives = [];
+  assert.match(at(checkCorpora(c)), /CORPUS_PIN: librispeech: no archives/);
+});
+
+test("the ORT line's default-features and features are read without its comment", () => {
+  const line = 'ort = { version = "=2.0.0-rc.15", features = ["load-dynamic"] } # default-features = false\n';
+  assert.match(at(checkOrtPin(ortPin(), line)), /ORT_PIN: Cargo.toml.*default-features/);
+  const commented = 'ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic"] } # not "download-binaries"\n';
+  assert.deepEqual(checkOrtPin(ortPin(), commented), []);
+  assert.match(at(checkOrtPin(ortPin(), CARGO.replace('"api-31"', '"tls-rustls"'))), /ORT_PIN: Cargo.toml: ort enables tls-rustls/);
 });
