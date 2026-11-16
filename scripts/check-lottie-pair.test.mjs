@@ -28,7 +28,7 @@ function repo({
   if (lock) files["third_party/lottie-pair.json"] = JSON.stringify(lock);
   if (native === true) files["third_party/native.json"] = JSON.stringify({ libraries: [{ name: "SQLite", tag: "x" }, { name: "ThorVG", package: "fin-thorvg-sys", tag, commit }] });
   else if (native) files["third_party/native.json"] = JSON.stringify(native);
-  if (t2 !== null) files["crates/fin-graphics/src/lottie/t2.rs"] = t2 ?? `//! T2 corpus.\npub const T2_CORPUS_VERSION: u32 = ${corpus};\n`;
+  if (t2 !== null) files["crates/fin-graphics/src/lottie/t2-corpus.json"] = t2 ?? JSON.stringify({ version: corpus });
   return fixtureRoot(files);
 }
 const msgs = (root) => check(root).join("\n");
@@ -60,7 +60,7 @@ test("dotlottie_version_moved_fails", () => {
 test("corpus_version_moved_fails", () => {
   const out = check(repo({ corpus: 4 }));
   assert.equal(out.length, 1, out.join("\n"));
-  assert.match(out[0], /LOTTIE_PAIR: T2_CORPUS_VERSION is 4, the lock measured 3/);
+  assert.match(out[0], /LOTTIE_PAIR: the T2 corpus version is 4, the lock measured 3/);
 });
 
 test("matching_pair_passes", () => {
@@ -73,34 +73,16 @@ test("with a lock, an absent native file, thorvg entry, dependency, pnpm entry o
   assert.match(msgs(repo({ native: { libraries: [{ name: "SQLite", tag: "x" }] } })), /third_party\/native\.json has no thorvg entry/);
   assert.match(msgs(repo({ version: "" })), /@lottiefiles\/dotlottie-web is not declared in packages\/preview\/package\.json/);
   assert.match(msgs(repo({ pnpmLock: false })), /pnpm-lock\.yaml does not resolve/);
-  assert.match(msgs(repo({ t2: null })), /crates\/fin-graphics\/src\/lottie\/t2\.rs does not exist/);
+  assert.match(msgs(repo({ t2: null })), /crates\/fin-graphics\/src\/lottie\/t2-corpus\.json does not exist/);
 });
 
-test("the corpus constant must match exactly once, outside comments", () => {
-  assert.match(msgs(repo({ t2: "//! no constant here\npub const OTHER: u32 = 3;\n" })), /holds 0 mentions of `pub const T2_CORPUS_VERSION`/);
-  assert.match(msgs(repo({ t2: "// pub const T2_CORPUS_VERSION: u32 = 3;\n" })), /holds 0 mentions of `pub const T2_CORPUS_VERSION`/);
-  assert.match(msgs(repo({ t2: "pub const T2_CORPUS_VERSION: u32 = 3;\npub const T2_CORPUS_VERSION: u32 = 3;\n" })), /holds 2 mentions of `pub const T2_CORPUS_VERSION`/);
-  // A commented-out stale value next to the live one is not a second declaration.
-  assert.deepEqual(check(repo({ t2: "// pub const T2_CORPUS_VERSION: u32 = 2;\npub const T2_CORPUS_VERSION: u32 = 3;\n" })), []);
-});
-
-test("anything but one plain declaration fails closed", () => {
-  // Re-check bypasses: a stale value in a block comment, an indented live declaration, a raw string
-  // holding a fake declaration, a char literal, a cfg(test) module. Each is an extra or unreadable
-  // mention, so the gate fails instead of guessing which value is live.
-  const cases = [
-    "/*\npub const T2_CORPUS_VERSION: u32 = 3;\n*/\n pub const T2_CORPUS_VERSION: u32 = 4;\n",
-    'const S: &str = r#"pub const T2_CORPUS_VERSION: u32 = 3; "/*"#;\npub const T2_CORPUS_VERSION: u32 = 4;\n',
-    "const Q: char = '\"';\npub const T2_CORPUS_VERSION: u32 = 3;\n/* pub const T2_CORPUS_VERSION: u32 = 4; */\n",
-    "    pub const T2_CORPUS_VERSION: u32 = 3;\n",
-    "pub(crate) const T2_CORPUS_VERSION: u32 = 3;\n",
-    "#[cfg(test)]\nmod t {\n    pub const T2_CORPUS_VERSION: u32 = 3;\n}\n",
-    "pub const T2_CORPUS_VERSION: u32 = 3; pub const T2_CORPUS_VERSION: u32 = 3;\n",
-    'pub const T2_CORPUS_VERSION: &str = "3";\n',
-  ];
-  for (const t2 of cases) assert.match(msgs(repo({ t2 })), /mentions of `pub const T2_CORPUS_VERSION`/, t2);
-  // The plain form with a stale value noted in a line comment passes.
-  assert.deepEqual(check(repo({ t2: "//! T2 corpus.\n// was: pub const T2_CORPUS_VERSION: u32 = 2;\npub const T2_CORPUS_VERSION: u32 = 3;\n" })), []);
+test("the corpus version file must be exactly {version: positive integer}", () => {
+  // Re-check history: every text scan of Rust (comments, raw strings, macros) could be fooled, so the
+  // gate reads a data file only; fin-graphics' test ties T2_CORPUS_VERSION to it (Task 18).
+  for (const raw of ['{"version":"3"}', '{"version":3.5}', '{"version":0}', '{"version":3,"x":1}', "[3]", "3", '{"Version":3}', "null"])
+    assert.match(msgs(repo({ t2: raw })), /must be exactly \{"version": <positive integer>\}/, raw);
+  assert.throws(() => check(repo({ t2: "not json" })), /t2-corpus\.json is not valid JSON/);
+  assert.deepEqual(check(repo({ t2: '{\n  "version": 3\n}\n' })), []);
 });
 
 test("the native commit is compared as well as the tag", () => {
