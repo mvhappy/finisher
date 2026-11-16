@@ -175,6 +175,50 @@
       ],
       "type": "object"
     },
+    "AdapterPick": {
+      "description": "How the compositor chose its GPU adapter among those it enumerated (spec §5.2): the choice\nis deterministic, so the same machine always draws on the same adapter.",
+      "oneOf": [
+        {
+          "const": "onlyOne",
+          "description": "`FIN_GPU=auto` and one GPU (or, without one, one CPU adapter) qualified.",
+          "type": "string"
+        },
+        {
+          "const": "preferredType",
+          "description": "`FIN_GPU=auto`: won on the device type (discrete, integrated, virtual, other).",
+          "type": "string"
+        },
+        {
+          "const": "tieBreak",
+          "description": "`FIN_GPU=auto`: equal on type, won on PCI vendor id, device id, backend, then name.",
+          "type": "string"
+        },
+        {
+          "const": "software",
+          "description": "`FIN_GPU=software`: a CPU adapter (lavapipe, WARP).",
+          "type": "string"
+        },
+        {
+          "const": "forced",
+          "description": "`FIN_GPU` named a backend.",
+          "type": "string"
+        },
+        {
+          "const": "pinned",
+          "description": "`FIN_GPU_ADAPTER` named it (`<backend>:<vendor>:<device>`, hex ids).",
+          "type": "string"
+        }
+      ]
+    },
+    "AdapterPinSource": {
+      "description": "Where the adapter's identity came from (6D): `none` when the worker chose by [`AdapterPick`]\nalone, `env` when `FIN_GPU_ADAPTER` named it (set by `finisherd` from the first capability\nanswer, or by whoever started it), `probe` when the capability probe chose it as the best\nof up to three enumerations (the identity `finisherd` then pins).",
+      "enum": [
+        "none",
+        "env",
+        "probe"
+      ],
+      "type": "string"
+    },
     "AdapterType": {
       "description": "A GPU adapter's type (`wgpu::DeviceType`).",
       "enum": [
@@ -1133,7 +1177,7 @@
       ]
     },
     "AudioCodecCaps": {
-      "description": "One audio codec on this machine (none decode or encode before 6C; the rows carry the\nguidance, plan 6B-1 Decision 1).",
+      "description": "One audio codec on this machine: the build's audio backends (6C) that serve it, with\nguidance for a gap (OS AAC on macOS and Windows: 6C Tasks 15–17).",
       "properties": {
         "backends": {
           "items": {
@@ -1485,6 +1529,25 @@
       ],
       "type": "object"
     },
+    "BackendAvoid": {
+      "additionalProperties": false,
+      "description": "The backends a media job must not open (6B-1 Task 8 review round 2): what the capability\nreport the host planned with left out (its `dropped` decoders and `excluded` encoders). The\nkinds' `prepare` hands it to the worker as `start.job.extra.avoid`; the worker opens\ndecoders and encoders from the rest without probing again (a cold worker's probe costs about\n0.5 s and, under load, could answer otherwise). Absent or empty: the worker's full set (no\nreport yet).",
+      "properties": {
+        "decoders": {
+          "items": {
+            "$ref": "#/$defs/BackendRef"
+          },
+          "type": "array"
+        },
+        "encoders": {
+          "items": {
+            "$ref": "#/$defs/BackendRef"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "BackendClass": {
       "description": "Who provides a backend (spec §6.1): the export-encoder policy and the capability report key\non it.",
       "oneOf": [
@@ -1525,6 +1588,23 @@
         "class",
         "direction",
         "hw"
+      ],
+      "type": "object"
+    },
+    "BackendRef": {
+      "additionalProperties": false,
+      "description": "A backend, by its `fin_media::backend` name, for one codec.",
+      "properties": {
+        "backend": {
+          "type": "string"
+        },
+        "codec": {
+          "$ref": "#/$defs/VideoCodec"
+        }
+      },
+      "required": [
+        "backend",
+        "codec"
       ],
       "type": "object"
     },
@@ -1988,30 +2068,10 @@
       ],
       "type": "string"
     },
-    "CapSupport": {
-      "description": "How a codec direction is served on this machine (spec §6.2).",
-      "enum": [
-        "hardware",
-        "software",
-        "none"
-      ],
-      "type": "string"
-    },
     "CapabilitiesParams": {
       "additionalProperties": false,
-      "description": "`media.capabilities` v1 takes no params.",
+      "description": "`media.capabilities` takes no params (v1 and v2 alike).",
       "type": "object"
-    },
-    "CapsAnswer": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/MediaCapabilities"
-        },
-        {
-          "$ref": "#/$defs/LegacyMediaCapabilities"
-        }
-      ],
-      "description": "A capability answer, either shape (`choose::CapsView`)."
     },
     "CaptionAnimation": {
       "description": "How a caption's words animate (schema 7, plan 6D Decision 19): `none`, `pop` (the spoken\nword bumps in scale), `karaoke` (spoken words take the highlight), `fade` (each word fades\nin as it is spoken) or `slideUp` (the block rises in). A style stores `none` as absent.",
@@ -2741,21 +2801,6 @@
       "pattern": "^[A-Z][A-Z0-9_]{1,63}$",
       "type": "string",
       "x-fin-class": "meta"
-    },
-    "CodecCapabilities": {
-      "description": "What this machine can decode and encode: the shape of `fin-codecs`' `Capabilities`.",
-      "properties": {
-        "video": {
-          "items": {
-            "$ref": "#/$defs/LegacyCodecCaps"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "video"
-      ],
-      "type": "object"
     },
     "CodecCaps": {
       "description": "One codec (and profile and bit depth, when the row is about one) on this machine.",
@@ -3982,6 +4027,35 @@
         "author",
         "into",
         "from"
+      ],
+      "type": "object"
+    },
+    "DroppedDecoder": {
+      "description": "A platform decoder the probe dropped from every row of a codec: its one-frame fixture did\nnot decode (`failed`: it did not open, erred or gave no frame) or passed the decode deadline\n(`hung`). Names only (owner decision 7).",
+      "properties": {
+        "backend": {
+          "type": "string"
+        },
+        "class": {
+          "$ref": "#/$defs/VendorClass"
+        },
+        "codec": {
+          "$ref": "#/$defs/VideoCodec"
+        },
+        "reason": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ExclusionReason"
+            }
+          ],
+          "description": "`failed` or `hung` (a decoder that did not open is `failed`)."
+        }
+      },
+      "required": [
+        "backend",
+        "class",
+        "codec",
+        "reason"
       ],
       "type": "object"
     },
@@ -5378,7 +5452,7 @@
               "type": "string"
             },
             "kv": {
-              "const": 2,
+              "const": 3,
               "type": "integer"
             },
             "payload": {
@@ -5486,6 +5560,55 @@
         "caseSensitive"
       ],
       "type": "object"
+    },
+    "ExcludedEncoder": {
+      "description": "A hardware encoder the probe found but left out: it failed its test clip, so neither the\nproxy codec choice nor `hwenc` counts it. Names and the error's code only (owner decision\n7: no OS string).",
+      "properties": {
+        "backend": {
+          "type": "string"
+        },
+        "class": {
+          "$ref": "#/$defs/VendorClass"
+        },
+        "code": {
+          "description": "The error's code (`ENCODE_FAILED`, `ENCODER_HUNG`, `CODEC_UNAVAILABLE`, …).",
+          "type": "string"
+        },
+        "codec": {
+          "$ref": "#/$defs/VideoCodec"
+        },
+        "reason": {
+          "$ref": "#/$defs/ExclusionReason"
+        }
+      },
+      "required": [
+        "backend",
+        "class",
+        "codec",
+        "reason",
+        "code"
+      ],
+      "type": "object"
+    },
+    "ExclusionReason": {
+      "description": "Why the probe left a hardware encoder out (plan 6B-1 Decision 19).",
+      "oneOf": [
+        {
+          "const": "openFailed",
+          "description": "It did not open.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "It opened but failed the test clip (an error, a missing or extra packet, no keyframe\nfirst, no configuration record).",
+          "type": "string"
+        },
+        {
+          "const": "hung",
+          "description": "`ENCODER_HUNG`'s deadline passed (Decision 20).",
+          "type": "string"
+        }
+      ]
     },
     "ExitReason": {
       "description": "Why a process ended. A closed list (`worker_exit_reasons_closed`).",
@@ -6769,6 +6892,12 @@
     "GpuAdapter": {
       "description": "The GPU adapter frames were composited on (numeric ids, spec §21 decision 7).",
       "properties": {
+        "adaptersSeen": {
+          "description": "The adapters the compositor enumerated (the backend sets read until one had a GPU, or\nthe pinned backend's).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "backend": {
           "type": "string"
         },
@@ -6793,6 +6922,16 @@
         "name": {
           "type": "string"
         },
+        "pick": {
+          "$ref": "#/$defs/AdapterPick"
+        },
+        "pinSource": {
+          "$ref": "#/$defs/AdapterPinSource"
+        },
+        "pinned": {
+          "description": "Opened by identity: `FIN_GPU_ADAPTER` (`pinSource: env`) or the capability probe\n(`probe`).",
+          "type": "boolean"
+        },
         "software": {
           "description": "A CPU adapter (lavapipe, WARP).",
           "type": "boolean"
@@ -6809,7 +6948,11 @@
         "name",
         "vendor",
         "device",
-        "software"
+        "software",
+        "adaptersSeen",
+        "pick",
+        "pinned",
+        "pinSource"
       ],
       "type": "object"
     },
@@ -6818,6 +6961,12 @@
       "properties": {
         "adapterType": {
           "$ref": "#/$defs/AdapterType"
+        },
+        "adaptersSeen": {
+          "description": "The adapters the compositor enumerated: the backend sets it read until one had a GPU,\nor the pinned adapter's backend at the last attempt.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
         },
         "backend": {
           "$ref": "#/$defs/Name"
@@ -6833,6 +6982,21 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "pick": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/AdapterPick"
+            }
+          ],
+          "description": "Why this adapter was chosen."
+        },
+        "pinSource": {
+          "$ref": "#/$defs/AdapterPinSource"
+        },
+        "pinned": {
+          "description": "Whether the adapter was opened by its identity (its `pinSource` is not `none`).",
+          "type": "boolean"
         },
         "software": {
           "description": "A CPU adapter (lavapipe, WARP).",
@@ -6850,7 +7014,11 @@
         "adapterType",
         "vendorId",
         "deviceId",
-        "software"
+        "software",
+        "adaptersSeen",
+        "pick",
+        "pinned",
+        "pinSource"
       ],
       "type": "object"
     },
@@ -6884,6 +7052,14 @@
         },
         "code": {
           "$ref": "#/$defs/GuidanceCode"
+        },
+        "direction": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Direction"
+            }
+          ],
+          "description": "The direction the gap is about (absent: both), so a refusal of one direction passes on\nits own lines only (6E: an export's encode refusal never shows a decode gap)."
         },
         "fix": {
           "type": "string"
@@ -10309,89 +10485,6 @@
         }
       ]
     },
-    "LegacyCodecCaps": {
-      "description": "v1: one codec's support, the shape of `fin-codecs`' `CodecSupport`.",
-      "properties": {
-        "backends": {
-          "description": "The backends that would be used, decode first.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "codec": {
-          "$ref": "#/$defs/VideoCodec"
-        },
-        "decode": {
-          "$ref": "#/$defs/CapSupport"
-        },
-        "encode": {
-          "$ref": "#/$defs/CapSupport"
-        }
-      },
-      "required": [
-        "codec",
-        "decode",
-        "encode",
-        "backends"
-      ],
-      "type": "object"
-    },
-    "LegacyMediaCapabilities": {
-      "description": "What `media.capabilities` v1 answers (plan 6A Task 13): codecs, the GPU a render would use\n(`null` when no adapter, not even a software one, can be opened) and the worker's versions.",
-      "properties": {
-        "codecs": {
-          "$ref": "#/$defs/CodecCapabilities"
-        },
-        "gpu": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/GpuAdapter"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "worker": {
-          "$ref": "#/$defs/LegacyWorkerInfo"
-        }
-      },
-      "required": [
-        "codecs",
-        "worker"
-      ],
-      "type": "object"
-    },
-    "LegacyWorkerInfo": {
-      "description": "v1: the worker binary's versions.",
-      "properties": {
-        "renderVersion": {
-          "description": "[`RENDER_VERSION`](crate::RENDER_VERSION): part of every cache key (spec §2.5).",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "sandbox": {
-          "$ref": "#/$defs/WorkerSandbox",
-          "default": "none",
-          "description": "The OS confinement the worker applied to itself (spec §3.5.1, plan 6B-1 Task 18); an\nanswer from before it has none: `none`."
-        },
-        "shaderDigest": {
-          "description": "The compositor's pipeline set (`fin_compositor::shader_digest`: its WGSL and pipeline\ncode, 16 hex digits): part of the GPU shader cache's key (sp6 §26.7 answer 8). An answer\nfrom before it has none.",
-          "type": "string"
-        },
-        "version": {
-          "description": "The `fin-workers` crate's version.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "version",
-        "renderVersion"
-      ],
-      "type": "object"
-    },
     "LibraryBatchCall": {
       "additionalProperties": false,
       "description": "The `library.batch` call's params.",
@@ -12465,7 +12558,7 @@
       ]
     },
     "MediaCapabilities": {
-      "description": "What `media.capabilities` v2 answers: per codec, profile and bit depth what this machine\ndecodes and encodes and through which backend (with guidance for every gap), the audio\ncodecs, the encoders that passed their test clip, the GPU a render would use and the worker.",
+      "description": "What `media.capabilities` v2 answers: per codec, profile and bit depth what this machine\ndecodes and encodes and through which backend (with guidance for every gap), the audio\ncodecs, the encoders that passed their test clip (and those left out), the decoders the\nprobe dropped, whether a timeout made the answer provisional, the GPU a render would use and\nthe worker.",
       "properties": {
         "audio": {
           "items": {
@@ -12479,9 +12572,23 @@
           },
           "type": "array"
         },
+        "dropped": {
+          "description": "Platform decoders whose fixture failed or timed out (absent when none did).",
+          "items": {
+            "$ref": "#/$defs/DroppedDecoder"
+          },
+          "type": "array"
+        },
         "encoders": {
           "items": {
             "$ref": "#/$defs/EncoderCaps"
+          },
+          "type": "array"
+        },
+        "excluded": {
+          "description": "Hardware encoders that failed their test clip (absent when none did).",
+          "items": {
+            "$ref": "#/$defs/ExcludedEncoder"
           },
           "type": "array"
         },
@@ -12494,6 +12601,10 @@
               "type": "null"
             }
           ]
+        },
+        "provisional": {
+          "description": "A timeout left something out (an encoder's clip or intra-only clip hung, a decoder's\nfixture passed its deadline): perhaps the machine's load, so `finisherd` asks again\nlater. Absent when the answer is final.",
+          "type": "boolean"
         },
         "worker": {
           "$ref": "#/$defs/WorkerInfo"
@@ -12508,7 +12619,7 @@
       "type": "object"
     },
     "MediaCapabilitiesEvent": {
-      "description": "`media.capabilities` (`kv` 2, 6B-1 plan Decision 19): once per server run, what the media\nworker can decode and encode per codec, profile and bit depth (with the guidance codes of\nevery gap), its audio rows, the encoders that passed their test clip with their session\nlimits and adapters, the GPU it draws on and the sandbox it runs in. `kv` 1 (6A) is gone, as\n`job.done` 1 went: no upcaster.",
+      "description": "`media.capabilities` (`kv` 3, 6B-1 plan Decision 19; 6D): once per server run, what the media\nworker can decode and encode per codec, profile and bit depth (with the guidance codes of\nevery gap), its audio rows, the encoders that passed their test clip with their session\nlimits and adapters, the GPU it draws on (with how it was chosen and whether it was pinned)\nand the sandbox it runs in. `kv` 1 (6A) and 2 (6B-1, no choice or pin) are gone, as\n`job.done` 1 went: no upcaster.",
       "properties": {
         "audio": {
           "items": {
@@ -16316,10 +16427,10 @@
         "caps": {
           "allOf": [
             {
-              "$ref": "#/$defs/CapsAnswer"
+              "$ref": "#/$defs/MediaCapabilities"
             }
           ],
-          "description": "The cached `media.capabilities` answer, v2 or v1; absent: the static tables."
+          "description": "The cached `media.capabilities` answer (v2); absent: the static tables."
         },
         "destination": {
           "$ref": "#/$defs/DestinationFact"
@@ -16521,6 +16632,13 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "svgFonts": {
+          "description": "`svg`: the font families its text uses, as usvg resolves them. Never filled here: the\nprobe only runs the sanitiser's pre-pass, and `finisherd` fills it from `media.svgCheck`'s\nanswer (the conversion runs only in that throwaway worker, 6D Decision 13). In the\n`asset.probe` answer only, never stored: `asset.probe` with a project refuses an SVG\nwhose families the project does not all pin (`FONT_UNPINNED`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "video": {
           "$ref": "#/$defs/VideoInfo"
@@ -20849,6 +20967,117 @@
         "none"
       ],
       "type": "string"
+    },
+    "SvgCheckParams": {
+      "additionalProperties": false,
+      "description": "`media.svgCheck` v1: check the SVG in `in/svg.svg`, whose probe fingerprint is\n`fingerprint` (the identity the host caches the verdict under; the worker answers the\nbytes' BLAKE3 beside it).",
+      "properties": {
+        "fingerprint": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "fingerprint"
+      ],
+      "type": "object"
+    },
+    "SvgCheckResult": {
+      "description": "What a passing check answers.",
+      "properties": {
+        "blake3": {
+          "description": "BLAKE3 of the bytes checked (hex): a look draws only these bytes.",
+          "type": "string"
+        },
+        "fingerprint": {
+          "type": "string"
+        },
+        "fonts": {
+          "description": "The font families usvg asked for (`svgFonts`), sorted.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "millis": {
+          "description": "Wall time of the check inside the worker (read, pre-pass, conversion, raster).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "raster": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Size"
+            }
+          ],
+          "description": "The raster drawn: the largest any look can ask for (`fin_graphics::svg::largest_raster`)."
+        },
+        "size": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Size"
+            }
+          ],
+          "description": "The root's size in px."
+        }
+      },
+      "required": [
+        "fingerprint",
+        "blake3",
+        "size",
+        "fonts",
+        "raster",
+        "millis"
+      ],
+      "type": "object"
+    },
+    "SvgChecked": {
+      "additionalProperties": false,
+      "description": "One passing check, as the look needs it.",
+      "properties": {
+        "blake3": {
+          "type": "string"
+        },
+        "fingerprint": {
+          "type": "string"
+        },
+        "raster": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Size"
+            }
+          ],
+          "description": "The raster the check drew: a look's raster is at most this on each axis."
+        }
+      },
+      "required": [
+        "fingerprint",
+        "blake3",
+        "raster"
+      ],
+      "type": "object"
+    },
+    "SvgChecks": {
+      "additionalProperties": false,
+      "description": "`in/svg-checks.json` of a `media.look`: the passing checks of the manifest's SVG assets.\nAn SVG asset whose fingerprint is not listed (or whose bytes' BLAKE3 differs) is skipped\n`LAYER_UNAVAILABLE {reason: svgUnchecked}`. A missing file lists nothing.",
+      "properties": {
+        "checks": {
+          "items": {
+            "$ref": "#/$defs/SvgChecked"
+          },
+          "type": "array"
+        },
+        "version": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "checks"
+      ],
+      "type": "object"
     },
     "Switch": {
       "description": "One purpose's switch.",

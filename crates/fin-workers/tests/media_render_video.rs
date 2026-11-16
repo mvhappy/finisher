@@ -494,3 +494,53 @@ fn the_frame_fit_letterboxes_and_warns() {
     let v = run(&job, &p).result().clone();
     assert_eq!(v["warnings"], json!([]));
 }
+
+/// An export opens decoders from what the capability report kept (6B-1 Task 8 review round 2,
+/// `start.job.extra.avoid`), like every media job: a test-hooks worker with a VideoToolbox-named
+/// AV1 decoder first that fails every packet (`FIN_TEST_FAKE_DECODER`, as `media_avoid.rs`)
+/// renders the range with dav1d when told to avoid it.
+#[test]
+fn render_opens_no_avoided_decoder() {
+    if !gpu_or_skip("render_opens_no_avoided_decoder") {
+        return;
+    }
+    let fx = small(ClipSpec::default());
+    let (from, to) = (r("0"), r("1/3"));
+    let params = params(&fx, from, to, None);
+    let mut env = worker_env();
+    env.push(("FIN_TEST_FAKE_DECODER", "videotoolbox:av1".to_string()));
+    let render = |avoid: bool| {
+        let job = fx.job(None);
+        let mut start = job.start(
+            PROBE,
+            json!({ "render": &params, "checkManifest": true }),
+            &["in/snapshot.json", "in/manifest.json", "out/"],
+        );
+        if avoid {
+            start.job.extra = Some(json!({
+                "avoid": { "decoders": [{ "backend": "videotoolbox", "codec": "av1" }] }
+            }));
+        }
+        let mut p = spawn_with(&["media"], &env);
+        p.hello();
+        p.send(&HostMsg::Start(start));
+        (job, p.drive(no_calls))
+    };
+    // Without the avoid set the fake opens first and the render fails.
+    let (job, run) = render(false);
+    let e = run.error();
+    assert!(!e.code.is_empty(), "{e:?}");
+    assert!(out_is_empty(&job));
+    // Told to avoid it, dav1d decodes every frame.
+    let (job, run) = render(true);
+    assert_eq!(run.result()["frames"], 10);
+    let size = Size::new(320, 180);
+    for (n, (y, _)) in frames(&job, 10, size).iter().enumerate() {
+        let t = Rational::new(n as i64, 30).unwrap();
+        assert_eq!(
+            read_id_y(y, size.width, size.height),
+            Some(fx.expected_frame(t)),
+            "frame {n}"
+        );
+    }
+}

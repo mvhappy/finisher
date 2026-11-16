@@ -41,6 +41,9 @@ use crate::frame::{EncodedPacket, RawFrame};
 use crate::registry::{Allowed, EncoderBackend};
 use crate::traits::VideoEncoder;
 
+mod cancel;
+use cancel::{cancelled, is_set, wait};
+
 /// What only the session's thread (`serve`) can make (the field is private to this module):
 /// an encoder backend's `open` takes one, so no code, in this crate or outside it, opens an
 /// encoder except through `open_encoder` and the policy (`scripts/check-encoder-call-sites.mjs`).
@@ -205,40 +208,6 @@ enum Start {
     Cancelled,
 }
 
-/// How often a session waiting on an encoder looks at its cancel token.
-const CANCEL_POLL: Duration = Duration::from_millis(10);
-
-/// `JOB_CANCELLED`: the session's cancel token was set while it waited.
-fn cancelled() -> CoreError {
-    CoreError::new("JOB_CANCELLED", "the job was cancelled")
-}
-
-fn is_set(cancel: Option<&AtomicBool>) -> bool {
-    cancel.is_some_and(|c| c.load(Ordering::SeqCst))
-}
-
-/// Waits up to `deadline` for `rx`, in slices that look at `cancel` (one wait without it).
-fn wait<T>(
-    rx: &Receiver<T>,
-    deadline: Duration,
-    cancel: Option<&AtomicBool>,
-) -> Result<T, Option<RecvTimeoutError>> {
-    let Some(c) = cancel else {
-        return rx.recv_timeout(deadline).map_err(Some);
-    };
-    let until = Instant::now() + deadline;
-    loop {
-        if c.load(Ordering::SeqCst) {
-            return Err(None);
-        }
-        let left = until.saturating_duration_since(Instant::now());
-        match rx.recv_timeout(left.min(CANCEL_POLL)) {
-            Err(RecvTimeoutError::Timeout) if !left.is_zero() => {}
-            r => return r.map_err(Some),
-        }
-    }
-}
-
 impl Runner {
     fn start(
         backend: Arc<dyn EncoderBackend>,
@@ -363,6 +332,21 @@ impl EncoderSession {
     /// Every move from one encoder to another, in order (empty when none was needed).
     pub fn fell_back(&self) -> &[FallbackNote] {
         &self.notes
+    }
+
+    /// Ends the session and waits (at most its deadline) until its thread has dropped the
+    /// encoder, so a session limit counts it free again (the capability probe's next clip).
+    /// Dropping the session ends it without waiting.
+    pub fn close(self) {
+        let Runner { tx, rx, .. } = self.runner;
+        drop(tx);
+        // `serve` drops the encoder before its event sender, so the channel disconnects after.
+        let until = Instant::now() + self.deadline;
+        while let Some(left) = until.checked_duration_since(Instant::now()) {
+            if rx.recv_timeout(left).is_err() {
+                return;
+            }
+        }
     }
 
     /// The configuration record for the container (`av1C`, `avcC`), from the encoder now in

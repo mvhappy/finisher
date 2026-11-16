@@ -314,7 +314,10 @@ fn preflight_v2_answer_decodes_h264() {
     f["render"]["codecs"][0]["video"] = json!({ "codec": "h264", "profile": 100 });
     f["caps"] = json!({
         "codecs": [{ "codec": "h264", "decode": "hw", "encode": "none",
-                     "backends": [{ "name": "videotoolbox", "class": "os", "direction": "decode", "hw": true }] }],
+                     "backends": [{ "name": "videotoolbox", "class": "os", "direction": "decode", "hw": true }] },
+                   { "codec": "av1", "profile": "main", "bitDepth": 8, "decode": "sw", "encode": "sw",
+                     "backends": [{ "name": "dav1d", "class": "software", "direction": "decode", "hw": false },
+                                  { "name": "svt-av1", "class": "software", "direction": "encode", "hw": false }] }],
         "audio": [],
         "encoders": [{ "backend": "svt-av1", "class": "software", "codec": "av1", "hw": false, "intraOnly": false }],
         "gpu": null,
@@ -322,6 +325,20 @@ fn preflight_v2_answer_decodes_h264() {
     });
     let r = check(&f);
     assert!(r.refusals.is_empty(), "{:#?}", r.refusals);
+}
+
+/// 6B-1 Task 8 removed the v1 answer: a v1-shaped `caps` (`codecs.video`, `encode` as
+/// `hardware`/`software`) is not facts any more.
+#[test]
+fn preflight_v1_answer_is_not_facts() {
+    let mut f = base();
+    f["caps"] = json!({
+        "codecs": { "video": [{ "codec": "h264", "decode": "hardware", "encode": "hardware",
+                                "backends": ["videotoolbox"] }] },
+        "gpu": null,
+        "worker": { "version": "0", "renderVersion": 2, "sandbox": "none" }
+    });
+    assert!(serde_json::from_value::<PreflightFacts>(f).is_err());
 }
 
 #[test]
@@ -371,8 +388,12 @@ fn preflight_level_refusal_names_template_and_level() {
     f["render"]["range"]["rate"] = json!("60");
     f["render"]["range"]["frames"] = json!(600);
     f["caps"] = json!({
-        "codecs": [{ "codec": "av1", "decode": "sw", "encode": "sw",
-                     "backends": [{ "name": "dav1d", "class": "software", "direction": "decode", "hw": false }] }],
+        "codecs": [{ "codec": "av1", "profile": "main", "bitDepth": 8, "decode": "sw", "encode": "sw",
+                     "backends": [{ "name": "dav1d", "class": "software", "direction": "decode", "hw": false },
+                                  { "name": "svt-av1", "class": "software", "direction": "encode", "hw": false }] },
+                   { "codec": "h264", "profile": "high", "bitDepth": 8, "decode": "hw", "encode": "hw",
+                     "backends": [{ "name": "videotoolbox", "class": "os", "direction": "decode", "hw": true },
+                                  { "name": "videotoolbox", "class": "os", "direction": "encode", "hw": true }] }],
         "audio": [{ "codec": "aac", "decode": "sw", "encode": "hw",
                     "backends": [{ "name": "audiotoolbox", "class": "os", "direction": "encode", "hw": true }] },
                   { "codec": "opus", "decode": "sw", "encode": "sw",
@@ -424,8 +445,11 @@ fn preflight_policy_never_offers_a_gpu_encoder() {
     f["template"] = json!(template::find("master-16x9-1080p").unwrap());
     f["os"] = json!("windows");
     f["caps"] = json!({
-        "codecs": [{ "codec": "av1", "decode": "sw", "encode": "sw",
-                     "backends": [{ "name": "dav1d", "class": "software", "direction": "decode", "hw": false }] }],
+        "codecs": [{ "codec": "av1", "profile": "main", "bitDepth": 8, "decode": "sw", "encode": "sw",
+                     "backends": [{ "name": "dav1d", "class": "software", "direction": "decode", "hw": false },
+                                  { "name": "svt-av1", "class": "software", "direction": "encode", "hw": false }] },
+                   { "codec": "h264", "profile": "high", "bitDepth": 8, "decode": "hw", "encode": "hw",
+                     "backends": [{ "name": "mf-hw", "class": "gpu", "direction": "encode", "hw": true }] }],
         "audio": [],
         "encoders": [{ "backend": "mf-hw", "class": "gpu", "codec": "h264", "hw": true, "intraOnly": true }],
         "gpu": null,

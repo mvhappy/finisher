@@ -11,7 +11,7 @@ use crate::backend::{BACKENDS, Os};
 use crate::export::choose::CapsView;
 use crate::export::facts::OriginalState;
 use crate::export::severity::{self, Severity};
-use crate::jobs::{CapLevel, CapSupport, audio_decoder_for};
+use crate::jobs::{CapLevel, audio_decoder_for};
 use crate::{AudioCodec, VideoCodec};
 
 /// How many ids a message names before "and N more" (the details list them all).
@@ -128,13 +128,10 @@ pub(super) fn changed(f: &PreflightFacts) -> Option<CoreError> {
 
 fn video_decodes(view: &CapsView, os: Os, codec: VideoCodec) -> bool {
     match view {
-        // Every row of the codec counts (6B-1 Task 8 takes profiles and depths).
+        // Every row of the codec counts: the facts name a source's profile number but not its
+        // depth or chroma, which pick a row (`Profile::of`); the worker refuses typed when the
+        // source's own row does not decode.
         CapsView::V2(c) => c.rows(codec).any(|r| r.decode != CapLevel::None),
-        CapsView::V1(c) => c
-            .codecs
-            .video
-            .iter()
-            .any(|r| r.codec == codec && r.decode != CapSupport::None),
         CapsView::Static => BACKENDS
             .iter()
             .any(|b| b.decode.contains(&codec) && b.has_code_on(os)),
@@ -142,11 +139,11 @@ fn video_decodes(view: &CapsView, os: Os, codec: VideoCodec) -> bool {
 }
 
 /// A v2 audio row when the answer has one (6C Task 17), else this build's decoders (the
-/// worker is the same build; the v1 answer has no audio rows).
+/// worker is the same build).
 fn audio_decodes(view: &CapsView, codec: AudioCodec) -> bool {
     let row = match view {
         CapsView::V2(c) => c.audio.iter().find(|r| r.codec == codec),
-        _ => None,
+        CapsView::Static => None,
     };
     match row {
         Some(r) => r.decode != CapLevel::None,
@@ -159,10 +156,7 @@ fn audio_decodes(view: &CapsView, codec: AudioCodec) -> bool {
 /// every media original whose shallow probe failed.
 pub(super) fn codecs(f: &PreflightFacts) -> Option<CoreError> {
     let os = f.os.unwrap_or_else(Os::current);
-    let view = f
-        .caps
-        .as_ref()
-        .map_or(CapsView::Static, super::CapsAnswer::view);
+    let view = f.caps_view();
     let mut rows: Vec<Value> = Vec::new();
     for o in &f.render.originals {
         if let (OriginalState::Ok, Some(code)) = (o.state, &o.probe_error) {

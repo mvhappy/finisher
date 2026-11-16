@@ -77,6 +77,7 @@ mod registry;
 mod sandbox;
 mod sandbox_acl;
 mod server_lock;
+mod svg_stage;
 mod tasks;
 #[cfg(feature = "test-hooks")]
 mod test_hooks;
@@ -188,22 +189,27 @@ pub fn end_credential(credential: String) -> Result<()> {
 }
 
 /// Probes a file of any asset kind; resolves to `Probe` JSON (`{kind, duration?, video?,
-/// audio?, image?, lottie?, font?, lut?, fingerprint, size}`). Never blocks on a FIFO.
+/// audio?, image?, lottie?, font?, lut?, fingerprint, size}`). Never blocks on a FIFO. An SVG is
+/// only sniffed (a leading `<`; no size: fin-node parses no SVG, 6D Decision 13). With `stage`,
+/// an SVG's bytes are copied there (`svg_stage.rs`: `media.svgCheck`'s input); nothing is kept
+/// for another kind.
 #[napi(catch_unwind)]
-pub fn probe(path: String) -> AsyncTask<ProbeTask> {
+pub fn probe(path: String, stage: Option<String>) -> AsyncTask<ProbeTask> {
     AsyncTask::new(ProbeTask {
         root: None,
         path: path.into(),
+        stage: stage.map(PathBuf::from),
     })
 }
 
 /// [`probe`] of a file that must be inside `root` (canonical), reached without a symlink
-/// (`fin_probe::probe_beneath`): otherwise `PATH_NOT_ALLOWED`.
+/// (`fin_probe::probe_beneath`): otherwise `PATH_NOT_ALLOWED`. `stage` as [`probe`]'s.
 #[napi(catch_unwind)]
-pub fn probe_beneath(root: String, path: String) -> AsyncTask<ProbeTask> {
+pub fn probe_beneath(root: String, path: String, stage: Option<String>) -> AsyncTask<ProbeTask> {
     AsyncTask::new(ProbeTask {
         root: Some(root.into()),
         path: path.into(),
+        stage: stage.map(PathBuf::from),
     })
 }
 
@@ -229,6 +235,7 @@ pub fn probe_as_matte(probe: String, path: String) -> Result<String> {
 pub struct ProbeTask {
     root: Option<PathBuf>,
     path: PathBuf,
+    stage: Option<PathBuf>,
 }
 
 impl Task for ProbeTask {
@@ -236,15 +243,21 @@ impl Task for ProbeTask {
     type JsValue = String;
 
     fn compute(&mut self) -> Result<String> {
-        let (root, path) = (self.root.as_deref(), &self.path);
+        let (root, path, stage) = (self.root.as_deref(), &self.path, self.stage.as_deref());
         guarded(
             // `Probe`'s serde form: the `Probe` type of `@finisher/core-types`.
             || {
-                let probed = match root {
-                    Some(root) => fin_probe::probe_beneath(root, path),
-                    None => fin_probe::probe(path),
-                };
-                encode(&probed.map_err(reject)?)
+                let mut staging = stage
+                    .map(svg_stage::Staging::open)
+                    .transpose()
+                    .map_err(reject)?;
+                let probed = fin_probe::probe_svg(root, path, staging.as_mut().map(|s| s.writer()));
+                let probed = probed.map_err(reject)?;
+                if let Some(s) = staging {
+                    s.keep(probed.kind == fin_core::AssetKind::Svg)
+                        .map_err(reject)?;
+                }
+                encode(&probed)
             },
             || {},
         )

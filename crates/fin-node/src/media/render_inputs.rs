@@ -29,8 +29,10 @@ use fin_core::eval::{eval_audio, eval_frame};
 use fin_core::layout::TextMeasurer;
 use fin_core::{CoreError, Project, Rational};
 use fin_media::export::facts::RenderFacts;
-use fin_media::export::preflight::{self, CapsAnswer, DestinationFact, PreflightFacts};
-use fin_media::jobs::{ExportFile, PlanSample, RenderParams, RenderRange, audio_plan_hash};
+use fin_media::export::preflight::{self, DestinationFact, PreflightFacts};
+use fin_media::jobs::{
+    ExportFile, MediaCapabilities, PlanSample, RenderParams, RenderRange, audio_plan_hash,
+};
 use serde::Serialize;
 use serde_json::json;
 
@@ -88,7 +90,7 @@ fn originals_missing(assets: Vec<serde_json::Value>) -> CoreError {
 fn preflight_refusal(
     params: &RenderParams,
     f: &RenderFacts,
-    caps: Option<&CapsAnswer>,
+    caps: Option<&MediaCapabilities>,
 ) -> Option<CoreError> {
     let pf = PreflightFacts {
         template: params.template.clone(),
@@ -144,7 +146,7 @@ pub fn prepare(
     params: &RenderParams,
     input_dir: &Path,
     font_cache: Option<&Path>,
-    caps: Option<&CapsAnswer>,
+    caps: Option<&MediaCapabilities>,
     m: Option<&dyn TextMeasurer>,
 ) -> Result<Prepared, CoreError> {
     params.check()?;

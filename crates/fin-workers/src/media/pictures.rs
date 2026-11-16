@@ -19,7 +19,7 @@ use fin_core::AssetKind;
 use fin_core::eval::{ItemKind, Layer, MaskPlan};
 use fin_core::model::Resolution;
 use fin_media::Size;
-use fin_media::jobs::{LayerReads, RenderManifest};
+use fin_media::jobs::{LayerReads, RenderManifest, SvgChecks};
 use serde_json::json;
 
 use super::fonts::Fonts;
@@ -59,6 +59,8 @@ pub(super) struct Ctx<'a> {
     pub fonts: &'a Fonts,
     /// Whether a layer may read a proxy (`--originals`: never).
     pub reads: LayerReads,
+    /// The passing `media.svgCheck`s (`in/svg-checks.json`): an SVG draws only with one.
+    pub svg_checks: &'a SvgChecks,
     /// The output size (the job's effective size): with `frame`, the `out / timeline` factor
     /// of a picture's raster size (Decision 13's ladder, `fin_media::raster::ladder_size`).
     pub out: Size,
@@ -71,6 +73,7 @@ pub struct Pictures<'a> {
     pub sources: Sources<'a>,
     fonts: &'a Fonts,
     states: &'a mut States,
+    svg_checks: &'a SvgChecks,
     confine: Option<PathBuf>,
     out: Size,
     frame: Resolution,
@@ -82,6 +85,7 @@ impl<'a> Pictures<'a> {
         sources: Sources<'a>,
         fonts: &'a Fonts,
         states: &'a mut States,
+        svg_checks: &'a SvgChecks,
         out: Size,
         frame: Resolution,
     ) -> Self {
@@ -90,6 +94,7 @@ impl<'a> Pictures<'a> {
             sources,
             fonts,
             states,
+            svg_checks,
             confine,
             out,
             frame,
@@ -106,6 +111,7 @@ macro_rules! ctx {
             confine: $p.confine.as_deref(),
             fonts: $p.fonts,
             reads: $p.sources.reads,
+            svg_checks: $p.svg_checks,
             out: $p.out,
             frame: $p.frame,
         }

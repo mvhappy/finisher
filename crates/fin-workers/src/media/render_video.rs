@@ -204,7 +204,8 @@ impl<'a> RenderFrames<'a> {
         }
         gpu(warm)?;
         let picture = self.viewport.picture();
-        let mut src = Sources::render(self.manifest, &mut warm.sources, &warm.probe);
+        // What the capability report kept (`extra.avoid`), as every media job opens from.
+        let mut src = Sources::render(self.manifest, &mut warm.sources, &warm.backends);
         let state = warm.gpu.as_mut().expect("made above");
         let rendered = state
             .compositor

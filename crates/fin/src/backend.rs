@@ -94,6 +94,17 @@ pub trait Backend {
     fn probe_matte(&self, _path: &Path) -> Result<Probed, CoreError> {
         Err(offline_only("probe"))
     }
+    /// [`probe`](Backend::probe) (or with `matte` [`probe_matte`](Backend::probe_matte)) for
+    /// an add on `branch`: the server checks an SVG's font families against that branch's pins
+    /// (6D Task 14). Backends without a server ignore the branch.
+    fn probe_on(&self, path: &Path, matte: bool, branch: &str) -> Result<Probed, CoreError> {
+        let _ = branch;
+        if matte {
+            self.probe_matte(path)
+        } else {
+            self.probe(path)
+        }
+    }
     /// Creates a project folder; returns the server's description of it. `idem`: a retry
     /// with the same key returns the project that create made.
     fn create_project(
@@ -313,8 +324,14 @@ impl Online {
         Ok(self.project_id.get_or_init(|| opened.project_id).clone())
     }
 
-    /// `asset.probe` of `path`, `as` a kind (`matte`) when given.
-    fn probe_as(&self, path: &Path, as_kind: Option<&str>) -> Result<Probed, CoreError> {
+    /// `asset.probe` of `path`, `as` a kind (`matte`) when given, for an add on `branch` when
+    /// given.
+    fn probe_as(
+        &self,
+        path: &Path,
+        as_kind: Option<&str>,
+        branch: Option<&str>,
+    ) -> Result<Probed, CoreError> {
         let Some(text) = path.to_str() else {
             return Err(
                 CoreError::new("ASSET_UNREADABLE", "media path is not valid UTF-8")
@@ -325,10 +342,7 @@ impl Online {
         // `asset.probe` answers without a path: the path is the one fin sent. Protocol 2: the
         // probe is for this project (a principal with roots probes only inside its folder).
         let project_id = self.project_ref()?;
-        let mut payload = json!({ "projectId": project_id, "path": text });
-        if let Some(kind) = as_kind {
-            payload["as"] = json!(kind);
-        }
+        let payload = crate::probed::probe_payload(&project_id, text, as_kind, branch);
         let p: Probed = self.call_as("asset.probe", payload)?;
         Ok(Probed {
             path: text.to_string(),
@@ -428,11 +442,15 @@ impl Backend for Online {
     }
 
     fn probe(&self, path: &Path) -> Result<Probed, CoreError> {
-        self.probe_as(path, None)
+        self.probe_as(path, None, None)
     }
 
     fn probe_matte(&self, path: &Path) -> Result<Probed, CoreError> {
-        self.probe_as(path, Some("matte"))
+        self.probe_as(path, Some("matte"), None)
+    }
+
+    fn probe_on(&self, path: &Path, matte: bool, branch: &str) -> Result<Probed, CoreError> {
+        self.probe_as(path, matte.then_some("matte"), Some(branch))
     }
 
     fn create_project(

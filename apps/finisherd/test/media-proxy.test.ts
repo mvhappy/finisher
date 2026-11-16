@@ -15,7 +15,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vite
 import { toFinError } from "../src/errors.ts";
 import { makeKindRegistry } from "../src/jobs/kinds.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
-import { MEDIA_PROXY, decodersOf, hardwareEncoder, mediaProxyKind, proxyCodec, proxyDedupe, proxyResources } from "../src/jobs/kinds/media.proxy.ts";
+import { INTRA_MIN_FPS, MEDIA_PROXY, codecGuidance, decodersOf, encodeRefusal, hardwareEncoder, intraOk, mediaProxyKind, proxyCodec, proxyDedupe, proxyResources, withGuidance } from "../src/jobs/kinds/media.proxy.ts";
 import { mediaCapabilities } from "../src/media/caps.ts";
 import { BATCH_MEMORY, BATCH_MEMORY_LARGE } from "../src/media/memory.ts";
 import { MEDIA_CAPABILITIES } from "../src/jobs/kinds/media.capabilities.ts";
@@ -64,6 +64,27 @@ const V2_HW = {
   encoders: [{ backend: "videotoolbox", class: "os", codec: "h264", hw: true, intraOnly: false }],
 };
 
+/**
+ * What the live report (this machine's worker, 6B-1 Task 8) makes of the AV1 fixture: the codec
+ * Decision 5 picks, the key the host plans, the decoder and the encoder the worker opens
+ * (VideoToolbox on a Mac with AV1 decode and hardware H.264; dav1d and SVT-AV1 elsewhere).
+ */
+function live(report: unknown, fp: string, tier: "540" | "1080" = "540") {
+  const codec = proxyCodec(report);
+  const plan = mediaProxyPlan({ fingerprint: fp, tier, codec, sourceCodec: "av1", decoders: decodersOf(report, "av1") });
+  const encoders = (report as { encoders?: Array<{ backend: string; class: string; codec: string; hw: boolean }> }).encoders ?? [];
+  const encoder = encoders.find((e) => e.codec === codec && (codec !== "h264" || e.hw)) ?? { backend: "svt-av1", class: "software", hw: false };
+  const row = (report as { codecs?: Array<{ codec: string; bitDepth?: number; backends: Array<{ name: string; direction: string; hw: boolean }> }> }).codecs?.find((c) => c.codec === "av1" && c.bitDepth === 8);
+  const dec = row?.backends.find((b) => b.direction === "decode") ?? { name: "dav1d", hw: false };
+  return { codec, key: plan.key as string, decoderClass: plan.decoderClass as ProxyParams["decoderClass"], decoder: dec.name, decoderHw: dec.hw, encoder };
+}
+
+/** `params()` as the live report plans them. */
+function liveParams(report: unknown, over: { [K in keyof ProxyParams]?: ProxyParams[K] | undefined } = {}): ProxyParams {
+  const l = live(report, (over.fingerprint as string | undefined) ?? "fp-a1", (over.tier as "540" | "1080" | undefined) ?? "540");
+  return params({ codec: l.codec, decoderClass: l.decoderClass, key: l.key, ...over });
+}
+
 function keyOf(fp: string, tier: "540" | "1080" = "540", codec: "av1" | "h264" = "av1"): string {
   return mediaProxyPlan({ fingerprint: fp, tier, codec, sourceCodec: "av1", decoders: ["dav1d"] }).key;
 }
@@ -93,6 +114,55 @@ describe("the kind", () => {
     const files = k.files as (p: ProxyParams) => ReadonlyArray<{ name: string }>;
     expect(files(params()).map((f) => f.name)).toEqual(["in/manifest.json", "out/"]);
     expect(files(params({ asset: undefined, file: { library: "l1", root: "/r", rel: { components: [] }, expect: {} } })).map((f) => f.name)).toEqual(["out/"]);
+  });
+
+  test("intra-only 540 follows the probe's measured speed (Decision 8)", () => {
+    const enc = (over: Record<string, unknown>) => ({ ...V2_HW, encoders: [{ backend: "videotoolbox", class: "os", codec: "h264", hw: true, ...over }] });
+    expect(intraOk(enc({ intraOnly: true, intraFps: INTRA_MIN_FPS }), "h264")).toBe(true);
+    expect(intraOk(enc({ intraOnly: true, intraFps: INTRA_MIN_FPS - 1 }), "h264")).toBe(false);
+    expect(intraOk(enc({ intraOnly: false, intraFps: 900 }), "h264")).toBe(false);
+    expect(intraOk(enc({ intraOnly: true }), "h264")).toBe(false);
+    expect(intraOk(enc({ intraOnly: true, intraFps: 900, hw: false }), "h264")).toBe(false);
+    expect(intraOk(V1, "av1")).toBe(false);
+    expect(INTRA_MIN_FPS).toBe(240);
+  });
+
+  test("a planning refusal carries the codec row's guidance (spec §6.2)", () => {
+    const linux = {
+      codecs: [
+        { codec: "h264", profile: "high", bitDepth: 8, decode: "none", encode: "none", backends: [], guidance: [{ code: "laterBatch", batch: "6B-2", fix: "Linux decodes this codec from 6B-2" }, { code: "codecPlugin", fix: "the codec plugin exports H.264" }] },
+      ],
+      encoders: [],
+    };
+    expect(codecGuidance(linux, "h264")).toEqual([
+      { code: "laterBatch", batch: "6B-2", fix: "Linux decodes this codec from 6B-2" },
+      { code: "codecPlugin", fix: "the codec plugin exports H.264" },
+    ]);
+    const refused = { code: "CODEC_UNAVAILABLE", message: "no decoder", details: { codec: "h264", direction: "decode" } } as unknown as FinError;
+    const e = withGuidance(refused, linux, "h264");
+    expect(e).toMatchObject({ code: "CODEC_UNAVAILABLE", details: { codec: "h264", direction: "decode", guidance: codecGuidance(linux, "h264") }, fix: "Linux decodes this codec from 6B-2" });
+    // Another code, an encode refusal or a row without guidance: unchanged.
+    const encode = { ...refused, details: { codec: "h264", direction: "encode" } } as unknown as FinError;
+    expect(withGuidance(encode, linux, "h264")).toBe(encode);
+    expect(withGuidance(refused, V1, "h264")).toBe(refused);
+  });
+
+  test("an explicit codec the report has no encoder for is refused with its guidance (an excluded encoder)", () => {
+    const hungFix = "the hardware encoder did not finish the capability probe's test clip in time";
+    const starved = {
+      codecs: [{ codec: "h264", profile: "high", bitDepth: 8, decode: "hardware", encode: "none", backends: [{ name: "videotoolbox", class: "os", direction: "decode", hw: true }], guidance: [{ code: "gpuDriver", fix: hungFix }] }],
+      encoders: [{ backend: "svt-av1", class: "software", codec: "av1", hw: false, intraOnly: false }],
+      excluded: [{ backend: "videotoolbox", class: "os", codec: "h264", reason: "hung", code: "ENCODER_HUNG" }],
+    };
+    // `os` as the worker's own refusal names it (Rust's `std::env::consts::OS`; spec §17).
+    const os = { darwin: "macos", win32: "windows" }[process.platform as string] ?? process.platform;
+    expect(encodeRefusal(starved, "h264")).toMatchObject({ code: "CODEC_UNAVAILABLE", details: { codec: "h264", direction: "encode", os, guidance: [{ code: "gpuDriver", fix: hungFix }] }, fix: hungFix });
+    // A codec the report encodes, and a v1 answer (the worker answers then): no refusal.
+    expect(encodeRefusal(starved, "av1")).toBeUndefined();
+    expect(encodeRefusal(V2_HW, "h264")).toBeUndefined();
+    expect(encodeRefusal(V1, "h264")).toBeUndefined();
+    // Without guidance the fix points at the report.
+    expect(encodeRefusal({ codecs: [], encoders: [] }, "h264")?.fix).toMatch(/fin media caps/);
   });
 
   test("codec and resources follow the capability report (Decisions 5, 18)", () => {
@@ -199,7 +269,9 @@ async function setup(fp = "fp-a1", engineOpts: { diagnostics?: () => boolean } =
     dirOf: projects.dirOf,
   };
   const proxies = makeProxyService({ registry, engine: t.engine, capabilities: caps, cache: () => cache });
-  return { t, cache, engine, proxies, caps, serverData, pid: engine.projectId };
+  // The live report (the worker's backends, 6B-1 Task 8), asked once: the plans follow it.
+  const report: unknown = await Effect.runPromise(caps(OWNER));
+  return { t, cache, engine, proxies, caps, report, registry, serverData, pid: engine.projectId };
 }
 
 const run = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(e);
@@ -215,30 +287,31 @@ function noGpu(e: { code: string } | null | undefined): boolean {
 
 describe("the job and the RPCs", () => {
   test("a proxy is made, committed and served; the second ask is a cache hit", async () => {
-    const { cache, proxies, pid } = await setup();
+    const { cache, proxies, pid, report } = await setup();
     const made = await Effect.runPromise(Effect.result(proxies.request(OWNER, { projectId: pid, asset: "a1" })));
     if (made._tag === "Failure" && noGpu(made.failure)) return;
     if (made._tag === "Failure") throw made.failure;
     const a = made.success;
-    expect(a).toMatchObject({ asset: "a1", tier: "540", codec: "av1", state: "ready", key: keyOf("fp-a1") });
+    const l = live(report, "fp-a1");
+    expect(a).toMatchObject({ asset: "a1", tier: "540", codec: l.codec, state: "ready", key: l.key });
     const r = a.result as ProxyResult;
-    expect(r).toMatchObject({ key: a.key, tier: "540", codec: "av1", backend: "svt-av1", class: "software", decoder: "dav1d", frames: 12, size: { width: 160, height: 90 } });
+    expect(r).toMatchObject({ key: a.key, tier: "540", codec: l.codec, backend: l.encoder.backend, class: l.encoder.class, decoder: l.decoder, frames: 12, size: { width: 160, height: 90 } });
     // Committed for the project that asked.
     const meta = (await cache.lookup(a.key)) as EntryMeta;
-    expect(meta).toMatchObject({ recipe: "proxy-540", fingerprint: "fp-a1", decoderClass: "software", encoder: { backend: "svt-av1", class: "software" } });
+    expect(meta).toMatchObject({ recipe: "proxy-540", fingerprint: "fp-a1", decoderClass: l.decoderClass, encoder: { backend: l.encoder.backend, class: l.encoder.class } });
     expect(meta.files.map((f) => f.name)).toEqual(["proxy.mp4", "table.bin"]);
     expect(await cache.projectsOf(a.key)).toEqual([pid]);
     expect(statSync(join(cache.entryDir(a.key)!, "proxy.mp4")).size).toBe(meta.files[0]!.bytes);
     // Asked again: answered from the cache, no job.
-    expect(await run(proxies.request(OWNER, { projectId: pid, asset: "a1" }))).toEqual({ asset: "a1", tier: "540", codec: "av1", key: a.key, state: "ready", cached: true });
+    expect(await run(proxies.request(OWNER, { projectId: pid, asset: "a1" }))).toEqual({ asset: "a1", tier: "540", codec: l.codec, key: a.key, state: "ready", cached: true });
     // The status: 540 ready, 1080 none (the preferred codec's key).
     const s = await run(proxies.status(OWNER, { projectId: pid, asset: "a1" }));
     expect(s).toEqual({
       asset: "a1",
       fingerprint: "fp-a1",
       tiers: [
-        { tier: "540", state: "ready", key: a.key, codec: "av1" },
-        { tier: "1080", state: "none", key: keyOf("fp-a1", "1080"), codec: "av1" },
+        { tier: "540", state: "ready", key: a.key, codec: l.codec },
+        { tier: "1080", state: "none", key: live(report, "fp-a1", "1080").key, codec: l.codec },
       ],
     });
   }, 180_000);
@@ -258,12 +331,12 @@ describe("the job and the RPCs", () => {
   }, 180_000);
 
   test("dedupe_coalesces_identical_requests", async () => {
-    const { t, pid } = await setup();
-    const p = params({ projectId: pid, branch: "main" });
+    const { t, pid, report } = await setup();
+    const p = liveParams(report, { projectId: pid, branch: "main" });
     const [a, b] = await Promise.all([t.submit(MEDIA_PROXY, p, { project: pid }), t.submit(MEDIA_PROXY, p, { project: pid })]);
     expect(b.id).toBe(a.id);
     // Another tier is another key, so another job.
-    const c = await t.submit(MEDIA_PROXY, params({ projectId: pid, tier: "1080", key: keyOf("fp-a1", "1080") }), { project: pid });
+    const c = await t.submit(MEDIA_PROXY, liveParams(report, { projectId: pid, tier: "1080" }), { project: pid });
     expect(c.id).not.toBe(a.id);
     await t.wait(a.id, 120_000);
     await t.wait(c.id, 120_000);
@@ -272,8 +345,8 @@ describe("the job and the RPCs", () => {
   test("poison_remembered_until_fingerprint_changes", async () => {
     // Test builds of the worker abort on a fingerprint starting `test-crash-`.
     const fp = "test-crash-a1";
-    const { t, pid } = await setup(fp);
-    const p = params({ fingerprint: fp, key: keyOf(fp), projectId: pid });
+    const { t, pid, report } = await setup(fp);
+    const p = liveParams(report, { fingerprint: fp, projectId: pid });
     const first = await t.runJob(MEDIA_PROXY, p, { project: pid });
     expect(first.state).toBe("failed");
     expect(first.error?.code).toBe("POISON_ITEM");
@@ -282,7 +355,7 @@ describe("the job and the RPCs", () => {
     expect(again.id).toBe(first.id);
     // Another fingerprint (the content changed) is another key, and runs.
     const fp2 = "test-crash-a2";
-    const other = await t.submit(MEDIA_PROXY, params({ fingerprint: fp2, key: keyOf(fp2), projectId: pid }), { project: pid });
+    const other = await t.submit(MEDIA_PROXY, liveParams(report, { fingerprint: fp2, projectId: pid }), { project: pid });
     expect(other.id).not.toBe(first.id);
     await t.wait(other.id, 120_000);
   }, 180_000);
@@ -294,6 +367,18 @@ describe("the job and the RPCs", () => {
     if (noGpu(e)) return;
     expect(e).toMatchObject({ code: "CODEC_UNAVAILABLE", details: { direction: "encode" } });
     expect(e.fix).toBeTruthy();
+  }, 180_000);
+
+  test("an explicit codec whose encoder the probe left out is refused before any job", async () => {
+    const { t, cache, registry, report, pid } = await setup();
+    // The live report with H.264's encoders left out (VideoToolbox's test clip hung, say).
+    const r = report as { encoders: Array<{ codec: string }> };
+    const starved = { ...r, encoders: r.encoders.filter((e) => e.codec !== "h264"), excluded: [{ backend: "videotoolbox", class: "os", codec: "h264", reason: "hung", code: "ENCODER_HUNG" }] };
+    const capabilities = Object.assign(() => Effect.succeed(starved as never), { current: () => starved as never, dispose: () => undefined });
+    const proxies = makeProxyService({ registry, engine: t.engine, capabilities, cache: () => cache });
+    const e = await fail(proxies.request(OWNER, { projectId: pid, asset: "a1", codec: "h264" }));
+    expect(e).toMatchObject({ code: "CODEC_UNAVAILABLE", details: { codec: "h264", direction: "encode" } });
+    expect(t.engine.list({ kind: MEDIA_PROXY }).jobs).toHaveLength(0);
   }, 180_000);
 
   test("an audio asset, an unknown asset and a moved fingerprint are refused", async () => {
@@ -326,18 +411,19 @@ function stageFile(probe: unknown): StageFile {
 
 describe("diagnostics (6B-1 Task 19)", () => {
   test("a media.proxy job's job.done carries the media object; its encoder is in it and in render.stats", async () => {
-    const { t, proxies, pid, serverData } = await setup("fp-diag", { diagnostics: () => true });
+    const { t, proxies, pid, serverData, report } = await setup("fp-diag", { diagnostics: () => true });
     const made = await Effect.runPromise(Effect.result(proxies.request(OWNER, { projectId: pid, asset: "a1" })));
     if (made._tag === "Failure" && noGpu(made.failure)) return;
     if (made._tag === "Failure") throw made.failure;
     const done = await until(() => t.sink.done.find((d) => d.kind === MEDIA_PROXY));
     expect(done.outcome).toBe("succeeded");
-    expect(done.extra?.["media"]).toEqual({ codec: "av1", backend: "dav1d", hw: false, resolution: "sd", frames: 12, rtFactorMilli: expect.any(Number), cacheHit: false, copyPath: "copy", encoder: { codec: "av1", backend: "svt-av1", hw: false } });
+    const l = live(report, "fp-diag");
+    expect(done.extra?.["media"]).toEqual({ codec: "av1", backend: l.decoder, hw: l.decoderHw, resolution: "sd", frames: 12, rtFactorMilli: expect.any(Number), cacheHit: false, copyPath: "copy", encoder: { codec: l.codec, backend: l.encoder.backend, hw: l.encoder.hw } });
     const stats = t.sink.forwarded.filter((f) => f.kind === "render.stats").map((f) => f.payload as { phase: string; backend: string; histogram: { count: number } });
-    const encode = stats.filter((s) => s.phase === "encode" && s.backend === "svt-av1").reduce((n, s) => n + s.histogram.count, 0);
+    const encode = stats.filter((s) => s.phase === "encode" && s.backend === l.encoder.backend).reduce((n, s) => n + s.histogram.count, 0);
     expect(encode).toBe(13);
     expect(JSON.stringify([done.extra, stats])).not.toContain(serverData);
-  });
+  }, 180_000);
 
   test("with diagnostics off the proxy's job.done has no media object", async () => {
     const { t, proxies, pid } = await setup("fp-quiet");
@@ -347,7 +433,7 @@ describe("diagnostics (6B-1 Task 19)", () => {
     const done = await until(() => t.sink.done.find((d) => d.kind === MEDIA_PROXY));
     expect(done.extra ?? {}).not.toHaveProperty("media");
     expect(t.sink.forwarded).toEqual([]);
-  });
+  }, 180_000);
 });
 
 describe("the proxy540 stage", () => {
@@ -369,8 +455,8 @@ describe("the proxy540 stage", () => {
   });
 
   test("the stage runs for a library file: the entry is committed and isDone sees it", async () => {
-    const { t, cache } = await setup();
-    const s = proxy540Stage({ report: () => V1, cache: () => cache });
+    const { t, cache, report } = await setup();
+    const s = proxy540Stage({ report: () => report, cache: () => cache });
     expect(await Effect.runPromise(s.isDone!("fp-lib", stageFile(video)))).toBe(false);
     const p = s.params([stageFile(video)], { library: "l1", pools: {} as never }) as ProxyParams;
     const v: JobView = await t.runJob(MEDIA_PROXY, p, { library: "l1" });

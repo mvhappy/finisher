@@ -21,8 +21,11 @@ pub const PENDING: i32 = 8;
 // under the size limit; `exit_code` below reads them).
 #[path = "output_codes.rs"]
 mod codes;
+#[path = "output_codes_media.rs"]
+mod codes_media;
 pub use codes::DENIED_CODES;
 use codes::*;
+use codes_media::*;
 
 /// The one place error codes become exit codes.
 pub fn exit_code(code: &str) -> i32 {
@@ -31,8 +34,8 @@ pub fn exit_code(code: &str) -> i32 {
         c if PENDING_CODES.contains(&c) => PENDING,
         c if USAGE_CODES.contains(&c) => USAGE,
         c if CONFLICT_CODES.contains(&c) || JOB_RESULT_CODES.contains(&c) => CONFLICT,
-        c if UNAVAILABLE_CODES.contains(&c) => UNAVAILABLE,
-        c if VALIDATION_CODES.contains(&c) => VALIDATION,
+        c if UNAVAILABLE_CODES.contains(&c) || MEDIA_UNAVAILABLE_CODES.contains(&c) => UNAVAILABLE,
+        c if VALIDATION_CODES.contains(&c) || MEDIA_VALIDATION_CODES.contains(&c) => VALIDATION,
         _ => INTERNAL,
     }
 }

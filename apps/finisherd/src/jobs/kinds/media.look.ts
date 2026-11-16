@@ -2,7 +2,8 @@
 // The worker is `fin-workers media` (Task 11). Around it:
 // - `prepare` makes the job's `in/`, then asks the project's engine to write `snapshot.json`,
 //   `manifest.json` and `params.json` there (`Engine.prepareMediaJob`), and passes the plan
-//   hashes it computed to the worker as `extra.planSamples`;
+//   hashes it computed to the worker as `extra.planSamples`, and the backends the capability
+//   report left out as `extra.avoid` (`media/avoid.ts`);
 // - `onSucceeded` puts each `out/<outName>-<i>.png` in its final place with `commitJobOutput`
 //   (`fin-shm::commit_output_copy`) one file at a time, before 5C deletes the job directory.
 //   The worker is warm: it has answered and is idle, but it is alive and may hold the file
@@ -25,10 +26,13 @@ import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
 import { type KindRegistry, type KindSpec, type MemoryRule, projectOfJob } from "../kinds.ts";
 import { inside, lookDestination } from "../../media/destination.ts";
+import { avoidExtra } from "../../media/avoid.ts";
 import { type ShaderCache, mediaShaderCacheKind } from "../../media/shader-cache.ts";
+import { type SvgChecks, writeLookSvgChecks } from "../../media/svg-check.ts";
 import { mediaCapabilitiesKind } from "./media.capabilities.ts";
 import { mediaJournal } from "./media.journal.ts";
 import { mediaListenKind } from "./media.listen.ts";
+import { type SvgCheckKindDeps, mediaSvgCheckKind } from "./media.svgCheck.ts";
 import { mediaPcmKind } from "./media.pcm.ts";
 import { mediaProbeDeepKind } from "./media.probeDeep.ts";
 import { type ProxyKindDeps, mediaProxyKind } from "./media.proxy.ts";
@@ -70,6 +74,10 @@ export interface MediaKindDeps {
   readonly proxy?: Pick<ProxyKindDeps, "cache" | "report">;
   /** The GPU shader cache media workers read (spec 6 §26.7 answer 8); absent: none, and no `media.shaderCache`. */
   readonly shaderCache?: ShaderCache;
+  /** `media.svgCheck`'s verdicts (6D Decision 13); absent: no `media.svgCheck`, and a look draws no SVG. */
+  readonly svgChecks?: Pick<SvgChecks, "staged" | "passing" | "ensure">;
+  /** Tests shorten `media.svgCheck`'s limits. */
+  readonly svgCheckLimits?: Pick<SvgCheckKindDeps, "timeoutS" | "memory">;
 }
 
 /** The job's params as the kind reads them: `LookParams`, whose pins the submitter must set. */
@@ -185,10 +193,11 @@ export function registerMediaFamily(registry: KindRegistry, deps?: Pick<MediaKin
     ...(shaders === undefined ? {} : { spawnExtras: (tmp: string) => shaders.spawn(tmp) }),
     program: { binary: "fin-workers", args: [MEDIA_FAMILY] },
     memory: { interactive: MEDIA_MEMORY, batch: MEDIA_MEMORY },
-    // 5C clears a worker's environment; `FIN_GPU` picks the adapter (`software` for CI), and the
-    // Vulkan loader's ICD variables the driver (a host with only a user-space one, 6B-1 Task 14;
-    // the worker profile grants the files they name).
-    env: ["FIN_GPU", "VK_ICD_FILENAMES", "VK_DRIVER_FILES", "VK_ADD_DRIVER_FILES"],
+    // 5C clears a worker's environment; `FIN_GPU` picks the backend family (`software` for CI),
+    // `FIN_GPU_ADAPTER` the adapter by identity (6D: set from the first capability answer unless
+    // the operator set it), and the Vulkan loader's ICD variables the driver (a host with only a
+    // user-space one, 6B-1 Task 14; the worker profile grants the files they name).
+    env: ["FIN_GPU", "FIN_GPU_ADAPTER", "VK_ICD_FILENAMES", "VK_DRIVER_FILES", "VK_ADD_DRIVER_FILES"],
     // The kinds the worker may send as `diag` (Task 14); the journal sink records them.
     diagKinds: ["media.capabilities", "render.stats"],
   });
@@ -212,6 +221,7 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
     files: [
       { name: "in/snapshot.json", mode: "read" },
       { name: "in/manifest.json", mode: "read" },
+      { name: "in/svg-checks.json", mode: "read" },
       { name: "out/", mode: "write" },
     ],
     dedupe: lookDedupe,
@@ -234,6 +244,8 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
           join(deps.serverData, "fonts"),
           JSON.stringify(request),
         );
+        // The SVGs a look may draw: those with a passing `media.svgCheck` (6D Decision 13).
+        yield* Effect.tryPromise({ try: () => writeLookSvgChecks(join(dirs.job, "in"), deps.svgChecks), catch: toFinError });
         // The proxies the cache holds for the manifest's assets (6B-1 Task 16), pinned for this
         // job's life (released when it ends: `releaseLookPins`) and serving the project (a hit:
         // it reaches them and pins them while open), and the files the worker reads from them.
@@ -242,7 +254,9 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
         const cache = p.originals === true ? undefined : deps.proxy?.cache();
         const proxyFiles = cache === undefined ? [] : yield* Effect.tryPromise({ try: () => cache.attachProxies(join(dirs.job, "in"), `job:${ctx.job.id}`, [projectId]), catch: toFinError });
         const reads = yield* Effect.promise(() => canonicalReads([...(done.sources ?? []), ...proxyFiles, join(deps.serverData, "fonts")]));
-        return { extra: { planSamples: done.planSamples, rev: done.rev, reads } };
+        // What the capability report left out, which the worker must not open (6B-1 Task 8
+        // review round 2): for originals and proxies alike.
+        return { extra: { planSamples: done.planSamples, rev: done.rev, reads, ...avoidExtra(deps.proxy?.report()) } };
       }),
     // The sources and the font cache, granted to the worker per file (plan 7C Task 7).
     reads: readsOf,
@@ -319,7 +333,7 @@ function planSamplesOf(extra: unknown): ReadonlyArray<string> {
 
 /**
  * Registers the family and its kinds (`media.look`, `media.capabilities`; `media.shaderCache`
- * given `shaderCache`, spec 6 §26.7 answer 8; `media.probeDeep` given
+ * given `shaderCache`, spec 6 §26.7 answer 8; `media.svgCheck` given `svgChecks`, 6D Decision 13; `media.probeDeep` given
  * `projects.onBranch`; `media.proxy` and `media.thumbs` given that and `proxy`, 6B-1 Tasks 14 and 15;
  * `media.pcm` likewise, 6C Task 18; `media.waveform` likewise, 6C Task 19; `media.listen` likewise,
  * 6C Task 21).
@@ -329,10 +343,12 @@ export function registerMediaKinds(registry: KindRegistry, deps: MediaKindDeps):
   registry.registerKind(mediaLookKind(deps));
   registry.registerKind(mediaCapabilitiesKind());
   if (deps.shaderCache !== undefined) registry.registerKind(mediaShaderCacheKind(deps.shaderCache, deps.jobsRoot ?? join(deps.serverData, "jobs")));
+  if (deps.svgChecks !== undefined) registry.registerKind(mediaSvgCheckKind({ staged: deps.svgChecks.staged, ...deps.svgCheckLimits }));
   const { onBranch } = deps.projects;
-  if (onBranch !== undefined) registry.registerKind(mediaProbeDeepKind({ ...deps, projects: { onBranch } }));
+  const report = deps.proxy === undefined ? {} : { report: deps.proxy.report };
+  if (onBranch !== undefined) registry.registerKind(mediaProbeDeepKind({ ...deps, ...report, projects: { onBranch } }));
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaProxyKind({ ...deps, ...deps.proxy, projects: { onBranch } }));
-  if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaThumbsKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));
+  if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaThumbsKind({ ...deps, ...report, cache: deps.proxy.cache, projects: { onBranch } }));
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaPcmKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaWaveformKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaListenKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));

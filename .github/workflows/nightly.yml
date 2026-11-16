@@ -38,22 +38,29 @@ jobs:
           cargo fetch --locked --manifest-path crates/fin-container/fuzz/Cargo.toml
           cargo fetch --locked --manifest-path crates/fin-shm/fuzz/Cargo.toml
           cargo fetch --locked --manifest-path crates/fin-compositor/fuzz/Cargo.toml
+          cargo fetch --locked --manifest-path crates/fin-graphics/fuzz/Cargo.toml
       - name: Fuzz fin-container (demux)
         working-directory: crates/fin-container/fuzz
-        run: cargo fuzz run demux -s none -- -max_total_time="$FUZZ_SECONDS"
+        run: cargo fuzz run demux -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10
       - name: Fuzz fin-container (webm)
         working-directory: crates/fin-container/fuzz
-        run: cargo fuzz run webm -s none -- -max_total_time="$FUZZ_SECONDS"
+        run: cargo fuzz run webm -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10
       - name: Fuzz fin-shm (ring_header)
         working-directory: crates/fin-shm/fuzz
-        run: cargo fuzz run ring_header -s none -- -max_total_time="$FUZZ_SECONDS"
+        run: cargo fuzz run ring_header -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10
       - name: Fuzz fin-compositor (cube)
         working-directory: crates/fin-compositor/fuzz
-        run: cargo fuzz run cube -s none -- -max_total_time="$FUZZ_SECONDS"
+        run: cargo fuzz run cube -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10
+      - name: Fuzz fin-graphics (svg pre-pass)
+        working-directory: crates/fin-graphics/fuzz
+        run: mkdir -p corpus/svg && cargo fuzz run svg corpus/svg seeds/svg -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10
+      - name: Fuzz fin-graphics (svg_raster)
+        working-directory: crates/fin-graphics/fuzz
+        run: mkdir -p corpus/svg_raster && cargo fuzz run svg_raster corpus/svg_raster seeds/svg -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10
       - name: Print the crashing inputs
         if: failure()
         run: |
-          for f in crates/fin-container/fuzz/artifacts/*/crash-* crates/fin-shm/fuzz/artifacts/*/crash-* crates/fin-compositor/fuzz/artifacts/*/crash-*; do
+          for f in crates/fin-container/fuzz/artifacts/*/crash-* crates/fin-shm/fuzz/artifacts/*/crash-* crates/fin-compositor/fuzz/artifacts/*/crash-* crates/fin-graphics/fuzz/artifacts/*/crash-*; do
             [ -f "$f" ] || continue
             echo "== $f"
             base64 "$f"

@@ -104,8 +104,8 @@ export const noRun = (error: FinError, cause: "exit" | "mismatch", exit?: JobHos
 /** Where the jobs a warm worker serves visit it (plan 7C Decision 19): `<w.dir>/jobs/`. */
 export const VISIT_DIR = "jobs";
 
-/** The spawn request of worker `w`. */
-export function spawnRequest(w: Worker): JobSpawnRequest {
+/** The spawn request of worker `w`; `set` is what `finisherd` set for its family (`KindRegistry.familyEnv`). */
+export function spawnRequest(w: Worker, set: Readonly<Record<string, string>> = {}): JobSpawnRequest {
   const tmp = join(w.dir, "tmp");
   // A plugin family's process (sp8b Task 4): its own environment, `cwd`, grants and limits.
   // It is granted neither its warm directory nor the `jobs/` its jobs visit: a warm plugin
@@ -135,7 +135,7 @@ export function spawnRequest(w: Worker): JobSpawnRequest {
     family: w.family.family,
     program: "path" in w.program ? { path: w.program.path } : { bundled: w.program.binary },
     args: [...w.program.args],
-    env: { ...childEnv(), ...passEnv(w.family.env), ...extras.env, TMPDIR: tmp, TEMP: tmp, TMP: tmp },
+    env: { ...childEnv(), ...set, ...passEnv(w.family.env), ...extras.env, TMPDIR: tmp, TEMP: tmp, TMP: tmp },
     cwd: w.dir,
     // Its own directory, never the jobs root (plan 7C Decision 19): each job it serves is moved
     // into `jobs/` for its attempt and out again after it. Under a sandbox, its one project's
