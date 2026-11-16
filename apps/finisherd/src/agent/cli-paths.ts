@@ -450,6 +450,15 @@ export type CliHomeVerdict = false | "home" | "protected" | "linkOut" | "unresol
  * exceptions (module docs, points 3 and 4), and why: every field and Glob's pattern, normalised once.
  */
 export function cliHomeVerdict(rule: CliHomeRule, workspace: string, tool: string, input: unknown, platform: NodeJS.Platform | PathEnv = process.platform): CliHomeVerdict {
+  // Every error path denies; nothing throws out of the guard (review 7D codexo-6 S3).
+  try {
+    return verdictOf(rule, workspace, tool, input, platform);
+  } catch {
+    return "unresolvable";
+  }
+}
+
+function verdictOf(rule: CliHomeRule, workspace: string, tool: string, input: unknown, platform: NodeJS.Platform | PathEnv): CliHomeVerdict {
   const fields = FIELDS[tool];
   if (fields === undefined) return false;
   const env = envOf(platform);
@@ -464,6 +473,22 @@ export function cliHomeVerdict(rule: CliHomeRule, workspace: string, tool: strin
   const guardExcepted = (p: string, use: Use) => guard !== undefined && (use === "write" ? guard.write : [...guard.read, ...guard.write]).some((a) => within(p, a, env));
   const above = (v: string) => [...rule.roots, ...prefixes, ...(rule.readExcluded ?? [])].some((r) => within(r, v, env));
   const aboveGuard = (v: string) => (guard?.roots ?? []).some((r) => within(r, v, env));
+  const listed = [...rule.credentialDirs, ...(rule.protected?.dirs ?? [])];
+  const growsListed = (v: string) =>
+    listed.some((d) => {
+      if (!within(v, d.dir, env)) return false;
+      if (d.top !== true) return true;
+      const rel = env.path.relative(d.dir, v);
+      if (rel === "") return true;
+      const first = rel.split(/[\\/]/)[0]!;
+      if (first === rel) return true;
+      try {
+        env.lstat(env.path.join(d.dir, first));
+        return false;
+      } catch {
+        return true;
+      }
+    });
   // Built on first need, and cached (`cli-inventory.ts`).
   let inv: Inventory | undefined;
   const ids = () => (inv ??= inventory(rule, env));
@@ -481,6 +506,9 @@ export function cliHomeVerdict(rule: CliHomeRule, workspace: string, tool: strin
       return excepted(s.cli, use) && !excepted(s.real, use) ? "linkOut" : "home";
     }
     if (views.some(inGuard) && !(guardExcepted(s.real, use) && ok(s.walked, guardExcepted))) return "protected";
+    // A write never grows a listed credential folder (review 7D codexo-6 S2): not inside a whole
+    // one, and not a new or existing entry at a top-level one's top (what its budget counts).
+    if (use === "write" && views.some((v) => growsListed(v))) return "home";
     // Then identities: a hardlink alias of a secret is refused even inside a read exception (a skill
     // file), and a search whose folder holds one, at any depth. Confined, only inside the home
     // (`identityWithin`, point 3c): elsewhere the OS and the agent's own shell read alike.

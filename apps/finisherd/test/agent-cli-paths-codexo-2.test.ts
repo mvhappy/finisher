@@ -157,16 +157,17 @@ test("R1 hardlink created after scan is returned by rg; fresh decision denies", 
   linkSync(cred, join(ws, "created-after-scan")); rg(ws);
   expect(verdict("Grep", { path: ws, pattern: dummy })).toBe("aliased");
 });
-test("R1 a link planted while the inventory is taken escapes that decision; the next one denies", () => {
+test("R1 a link planted while the inventory is taken: the same decision's top-level listing re-reads the credential and denies", () => {
   const native = hostEnv(); let planted = false;
   const env = { ...native, fileId(p: string) {
     const id = native.fileId(p);
     if (p === cred && !planted) { planted = true; linkSync(cred, join(ws, "late")); }
     return id;
   } };
-  // The credential is `stat`ed once, before the plant: that decision misses it (the race of spec
-  // §8.6.4 trade-off 8). The next one re-checks the inventory's stamps and denies.
-  expect(verdict("Grep", { path: ws, pattern: dummy }, env)).toBe(false); rg(ws);
+  // The fixed name is `stat`ed before the plant, but the config dir's top-level listing (review 7D
+  // codexo-6 B1) reads it again after: that decision already sees the link. A link made after the
+  // decision is still the race of spec §8.6.4 trade-off 8 (the other R1 cases).
+  expect(verdict("Grep", { path: ws, pattern: dummy }, env)).toBe("aliased"); rg(ws);
   expect(verdict("Grep", { path: ws, pattern: dummy })).toBe("aliased");
 });
 test("R1 alias added to an already enumerated directory escapes both scans", () => {

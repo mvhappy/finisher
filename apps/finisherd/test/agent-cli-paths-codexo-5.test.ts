@@ -2,11 +2,12 @@
 // characterisations are now must-deny regressions. Every opened file is a temp dummy. One rule (spec
 // §7.4 point 3d): an inventory incomplete for any reason fails closed for every in-scope decision;
 // listed folders are walked whole, each with its own budget, and no walk stands in for another.
-import { mkdirSync, mkdtempSync, writeFileSync, symlinkSync, rmSync, readFileSync, realpathSync, unlinkSync, linkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync, readFileSync, realpathSync, unlinkSync, linkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { performance } from "node:perf_hooks";
 import { beforeEach, afterEach, expect, test } from "vitest";
+import { linkOrSkip } from "./support/link-or-skip.ts";
 import { resolveCliHome } from "../src/agent/cli-home-core.ts";
 import { cliHomeRule, ruleFor } from "../src/agent/cli-home-rule.ts";
 import { cliHomeVerdict, hostEnv } from "../src/agent/cli-paths.ts";
@@ -14,7 +15,7 @@ import { inventory, SCAN_BUDGET } from "../src/agent/cli-inventory.ts";
 let root: string, home: string, cfg: string, ws: string, creds: string;
 const dummy = "DUMMY-CODEXO-5";
 function put(p: string) { mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, dummy); return p; }
-function link(target: string, at: string, dir = false) { mkdirSync(dirname(at), { recursive: true }); symlinkSync(target, at, dir ? process.platform === "win32" ? "junction" : "dir" : "file"); }
+const link = linkOrSkip;
 beforeEach(() => {
   root = realpathSync.native(mkdtempSync(join(tmpdir(), "fin-codexo-5-")));
   home = join(root, "home"); cfg = join(home, ".claude-work"); ws = join(root, "workspace");

@@ -3,6 +3,7 @@
 // probes (`test/agent-cli-paths-native.test.ts`) run without fin-node. `cli-home.ts` resolves
 // the home and re-exports these.
 import { pathForPlatform as pathOf } from "./platform-path.ts";
+import { SECRET_FOLDERS, TOP_LEVEL_ALLOWED } from "./cli-secrets.ts";
 import type { Harness } from "@finisher/contracts";
 
 
@@ -55,33 +56,45 @@ export interface OwnScope {
 }
 
 /**
- * This home's own secret files and folders (`OwnScope`): Claude Code's `.credentials.json`, the
- * legacy `.config.json`, its state file (`$CLAUDE_CONFIG_DIR/.claude.json` with the variable, else
- * `~/.claude.json`), both with their staging siblings, and the Anthropic store's `credentials/`;
- * Codex's `CODEX_SECRETS`.
+ * This home's own secret files and folders (`OwnScope`; review 7D codexo-6 B1, `cli-secrets.ts`):
+ * every regular file at the top of its config dir but the allow-list, with HOME's `.claude*` files
+ * on the default home, its secret folders (`daemon/auth/`, `remote/`) and the Anthropic store's
+ * `credentials/` walked whole; Codex's home's top level. The fixed names are `stat`ed besides.
  */
 export function ownSecrets(harness: Harness, home: string, dir: string, dirSet: boolean, anthropic: readonly string[], platform: NodeJS.Platform): { credentials: string[]; credentialDirs: ScanDir[] } {
   const { join } = pathOf(platform);
-  if (harness === "codex") return { credentials: CODEX_SECRETS.map((f) => join(dir, f)), credentialDirs: [] };
+  if (harness === "codex") return { credentials: CODEX_SECRETS.map((f) => join(dir, f)), credentialDirs: [topOf(dir)] };
   if (harness !== "claudeCode") return { credentials: [], credentialDirs: [] };
   return {
     credentials: [join(dir, ".credentials.json"), join(dir, ".config.json"), dirSet ? join(dir, ".claude.json") : join(home, ".claude.json")], // GUARD-STAT-ONLY (identity, never opened)
-    // The state file's staging siblings: in the config dir with the variable, else in HOME (review 7D codexo-3 S1).
     credentialDirs: [
-      ...(dirSet ? [{ dir, prefixes: [".claude.json", ".config.json"] }] : [{ dir: home, prefixes: [".claude.json"] }, { dir, prefixes: [".config.json"] }]),
+      ...(dirSet ? [] : [{ dir: home, top: true, prefixes: [".claude"] }]),
+      ...claudeDirs(dir, platform),
       ...anthropic.map((a) => ({ dir: join(a, "credentials") })),
     ],
   };
 }
 
+/** A CLI home's top level: every regular file a secret but the allow-list (`cli-secrets.ts`). */
+const topOf = (dir: string): ScanDir => ({ dir, top: true, except: TOP_LEVEL_ALLOWED });
+/** A Claude config dir's scan: its top level and its secret folders, whole. */
+function claudeDirs(dir: string, platform: NodeJS.Platform): ScanDir[] {
+  const { join } = pathOf(platform);
+  return [topOf(dir), ...SECRET_FOLDERS.map((f) => ({ dir: join(dir, ...f) }))];
+}
+
 /**
- * A directory the guard lists for credential identities: every regular file in it, at any depth, is
- * a secret; at its top only names starting with one of `prefixes`, when given (an entry that passes
- * and is a folder is a secret folder, whole). Review 7D codexo-5: no depth limit, its own budget.
+ * A directory the guard lists for credential identities, each with its own budget (review 7D
+ * codexo-5). **Whole** (no `top`): every regular file in it, at any depth, is a secret (linked child
+ * folders followed). **Top** (`top`): only its top level is listed, never a folder below it; every
+ * regular file there is a secret, unless `prefixes` is given and its name starts with none of them,
+ * or its name is in `except` (names fold as the platform does: review 7D codexo-6 S1).
  */
 export interface ScanDir {
   readonly dir: string;
+  readonly top?: boolean;
   readonly prefixes?: readonly string[];
+  readonly except?: readonly string[];
 }
 
 /**
@@ -113,8 +126,9 @@ const CREDENTIAL_FILE_VARS = ["ANTHROPIC_IDENTITY_TOKEN_FILE", "CLAUDE_SESSION_I
 /**
  * A directory a variable names that holds a fixed-name secret: 2.1.321's secure-storage folder
  * (`SB()`, default `~/.claude`) keeps `.credentials.json` (and its `.storage-write` lock) there. It
- * is guarded by path, its `.credentials.json` by identity, and it is listed at its top for that
- * name only: never walked whole, since it may be the config dir with all its transcripts.
+ * is guarded by path, its `.credentials.json` by identity, and it is listed at its top level like a
+ * config dir (every file but the allow-list, review 7D codexo-6): never walked whole, since it may be
+ * the config dir with all its transcripts.
  */
 const CREDENTIAL_DIR_VARS = ["CLAUDE_SECURESTORAGE_CONFIG_DIR"] as const;
 /** Every variable whose value the guard reads as a path (`cli-home-core.ts` `relativeEnv` too). */
@@ -167,34 +181,40 @@ export function anthropicGrantDirs(home: string, platform: NodeJS.Platform): str
 }
 
 /**
- * The directories the guard lists for credential identities (review 7D codexo-2 G1, opus-r3 S5):
- * only those whose secret files have names it cannot know — HOME's `.claude.json*` (the staging
- * file), each Anthropic store's `credentials/` (profile files and `federation/`, at any depth), the
- * explicit federation cache and the secure-storage folder; and the top of Claude's config dirs only
- * for the state files' staging names (`.claude.json*` with the variable, `.config.json*`; reviews
- * 7D codexo-3 S1, codexo-4 S2). Claude's and Codex's other credential files have fixed names
- * (`protectedFiles`), so a hardlinked `settings.json` or `CLAUDE.md` neither counts as a secret nor
- * widens a search's scan.
+ * The directories the guard lists for credential identities, unconfined (reviews 7D codexo-2 G1 …
+ * codexo-6 B1; `cli-secrets.ts`): the top level of every Claude config dir (`~/.claude`, a
+ * configured one, the secure-storage folder) and Codex home, every regular file a secret but the
+ * allow-list; HOME's top level for names starting `.claude`; walked whole, the folders whose files
+ * are all secrets — each Anthropic store's `credentials/`, the explicit federation cache, each
+ * Claude config dir's `daemon/auth/` and `remote/`. Transcript and state trees are never listed.
  */
 export function credentialScanDirs(home: string, platform: NodeJS.Platform, parent: NodeJS.ProcessEnv, cwd: string = process.cwd()): ScanDir[] {
   const { join } = pathOf(platform);
   const out = new Map<string, ScanDir>();
-  const at = (dir: string | undefined, prefixes?: readonly string[]) => {
-    if (dir === undefined) return;
-    const prev = out.get(dir);
-    // Two claims of one folder: their prefixes' union; a claim without prefixes widens it to all.
-    const keep = prev === undefined ? prefixes : prev.prefixes !== undefined && prefixes !== undefined ? [...new Set([...prev.prefixes, ...prefixes])] : undefined;
-    out.set(dir, keep === undefined ? { dir } : { dir, prefixes: keep });
+  const at = (d: ScanDir | undefined) => {
+    if (d === undefined) return;
+    const prev = out.get(d.dir);
+    out.set(d.dir, prev === undefined ? d : merged(prev, d));
   };
-  at(home, [".claude.json"]);
-  // The state files' `.tmp.<pid>.<hex>` staging siblings: the custom home's `.claude.json*` (review
-  // 7D codexo-3 S1), and the legacy `.config.json*` of the default and the custom dir (codexo-4 S2).
-  at(join(home, ".claude"), [".config.json"]);
-  at(configured(parent.CLAUDE_CONFIG_DIR, platform, cwd), [".claude.json", ".config.json"]);
-  for (const a of anthropicStores(home, platform, parent, cwd)) at(join(a, "credentials"));
-  at(configured(parent.CLAUDE_CODE_FEDERATION_CACHE_DIR, platform, cwd));
-  for (const v of CREDENTIAL_DIR_VARS) at(configured(parent[v], platform, cwd), [".credentials.json"]);
+  at({ dir: home, top: true, prefixes: [".claude"] });
+  for (const d of [join(home, ".claude"), configured(parent.CLAUDE_CONFIG_DIR, platform, cwd)]) if (d !== undefined) claudeDirs(d, platform).forEach(at);
+  for (const d of [join(home, ".codex"), configured(parent.CODEX_HOME, platform, cwd)]) if (d !== undefined) at(topOf(d));
+  for (const a of anthropicStores(home, platform, parent, cwd)) at({ dir: join(a, "credentials") });
+  const fed = configured(parent.CLAUDE_CODE_FEDERATION_CACHE_DIR, platform, cwd);
+  if (fed !== undefined) at({ dir: fed });
+  for (const v of CREDENTIAL_DIR_VARS) {
+    const d = configured(parent[v], platform, cwd);
+    if (d !== undefined) at(topOf(d));
+  }
   return [...out.values()];
+}
+
+/** Two claims of one folder (`credentialScanDirs`): whole beats top; two tops take the union of what each counts. */
+function merged(a: ScanDir, b: ScanDir): ScanDir {
+  if (a.top !== true || b.top !== true) return { dir: a.dir };
+  const prefixes = a.prefixes === undefined || b.prefixes === undefined ? undefined : [...new Set([...a.prefixes, ...b.prefixes])];
+  const except = (a.except ?? []).filter((x) => (b.except ?? []).includes(x));
+  return { dir: a.dir, top: true, ...(prefixes === undefined ? {} : { prefixes }), ...(except.length === 0 ? {} : { except }) };
 }
 
 /** Every known CLI home and credential store Finisher guards (review 7D-3 S1, 7D codexo-2): the stores above, as roots. */

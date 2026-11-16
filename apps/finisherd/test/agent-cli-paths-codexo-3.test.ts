@@ -1,7 +1,7 @@
 // The codex-o probing review 7D codexo-3 (at 51e96144, `home/review-7d-guard-codexo-3`): its ALLOW
 // characterisations are now must-deny regressions. All credentials are dummy temp fixtures. On each
 // host's own OS; a case that needs a file symlink is skipped, with a note, where the host may not
-// make one (Windows without the symlink privilege).
+// make one (Windows without the symlink privilege; `support/link-or-skip.ts`).
 // - B1: a credential or state name that is a link into a read exception (`skills/`, `plugins/`,
 //   `projects/<enc>/`, `memory/`) is refused by that name, and its single-link target is refused
 //   inside the exception too (the inventory keeps a symlinked secret's target, any link count).
@@ -9,10 +9,11 @@
 //   (`$CLAUDE_CONFIG_DIR/.claude.json.tmp.<pid>.<hex>`) are identities.
 // - S2: an alias of a deny-read file other than the server-data keys is a path-only residual
 //   (spec §8.6.4 trade-off 9); the server-data key alias is refused.
-import { linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterAll, afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { linkOrSkip } from "./support/link-or-skip.ts";
 // Keep this probe free of native builds; the injected deny-list paths below are all fixtures.
 vi.mock("@finisher/fin-node", () => ({ testHooks: undefined, sandboxAgentDenyRead: () => { throw Error("inject fixture deny list"); } }));
 import { unconfinedGuard } from "../src/agent/cli-unconfined.ts";
@@ -25,32 +26,19 @@ const WIN = HOST === "win32";
 const homeVar = (h: string): NodeJS.ProcessEnv => (WIN ? { USERPROFILE: h } : { HOME: h });
 let root: string, home: string, cfg: string, ws: string;
 const dummy = "DUMMY-CODEXO-3-CREDENTIAL";
-const skipped = new Set<string>();
 function put(p: string) { mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, dummy); return p; }
-/** A file symlink, or false (noted) where this host may not make one. */
+/** A file symlink, or the test skipped with a note where this host may not make one (shared helper). */
 function fileLink(target: string, at: string): boolean {
-  mkdirSync(dirname(at), { recursive: true });
-  try {
-    symlinkSync(target, at, "file");
-    return true;
-  } catch (e) {
-    if (WIN && (e as NodeJS.ErrnoException).code === "EPERM") {
-      skipped.add(expect.getState().currentTestName ?? at);
-      return false;
-    }
-    throw e;
-  }
+  linkOrSkip(target, at);
+  return true;
 }
-const dirLink = (target: string, at: string) => symlinkSync(target, at, WIN ? "junction" : "dir");
+const dirLink = (target: string, at: string) => linkOrSkip(target, at, true);
 beforeEach(() => {
   root = realpathSync.native(mkdtempSync(join(tmpdir(), "fin-codexo-3-")));
   home = join(root, "home"); cfg = join(home, ".claude-work"); ws = join(root, "workspace");
   mkdirSync(ws); mkdirSync(cfg, { recursive: true });
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
-afterAll(() => {
-  if (skipped.size > 0) console.warn(`no file symlink privilege: ${skipped.size} case(s) skipped: ${[...skipped].join("; ")}`);
-});
 async function rule(unconfined: boolean) {
   const h = (await resolveCliHome("claudeCode", HOST, { ...homeVar(home), CLAUDE_CONFIG_DIR: cfg }))!;
   return ruleFor(cliHomeRule(h, ws, HOST), unconfined);

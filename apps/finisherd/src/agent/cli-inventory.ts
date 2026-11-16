@@ -78,8 +78,8 @@ function resolved(env: PathEnv, p: string): string | undefined {
   }
 }
 
-/** Whether a listed folder entry passes its prefixes (none: every entry). */
-const named = (name: string, prefixes: readonly string[] | undefined) => prefixes === undefined || prefixes.some((x) => name.startsWith(x));
+/** How the platform's file system compares names (review 7D codexo-6 S1): case and NFC on macOS, case on Windows. */
+export const foldOf = (platform: NodeJS.Platform) => (platform === "darwin" ? (x: string) => x.normalize("NFC").toLowerCase() : platform === "win32" ? (x: string) => x.toLowerCase() : (x: string) => x);
 
 /**
  * The inventory, **recomputed on every check** (reviews 7D codexo-4 B1/S1 and the PC run at
@@ -110,10 +110,14 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
     else if (real !== p) targets.add(real);
   };
   for (const f of rule.credentials) count(f);
-  /** One listed folder: `prefixes` filter its top only; what passes is a secret, a folder whole. */
-  const walkRoot = (root: string, prefixes: readonly string[] | undefined): void => {
+  /** One listed folder (`ScanDir`): its top level only, or whole. Its own budget and record. */
+  const walkRoot = (d: ScanDir): void => {
     const budget = { n: SCAN_BUDGET };
     const walked = new Set<string>();
+    const f = foldOf(env.platform);
+    const prefixes = d.prefixes?.map(f);
+    const except = new Set((d.except ?? []).map(f));
+    const counts = (name: string) => (prefixes === undefined || prefixes.some((x) => f(name).startsWith(x))) && !except.has(f(name));
     const walk = (dir: string, top: boolean): void => {
       const self = idOf(env, dir);
       if (self === null || (self !== "error" && self.isFile)) return;
@@ -126,44 +130,50 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
         incomplete.push(`${dir}: it cannot be resolved`);
         return;
       }
-      const whole = !top || prefixes === undefined;
+      const whole = d.top !== true;
       // A whole folder of secrets reached through a link: its real subtree is the secret's (before
       // any de-duplication, review 7D codexo-5 B2).
       if (whole && real !== dir) targets.add(real);
-      // This walk has been here, with the same or wider coverage (a link cycle, a folder met twice).
-      const key = `${whole ? "*" : "prefix"}:${real}`;
-      if (walked.has(key) || (!whole && walked.has(`*:${real}`))) return;
-      walked.add(key);
-      const entries = env.readdir(dir);
-      if (entries === null) {
-        incomplete.push(`${dir}: it cannot be listed`);
-        return;
-      }
-      for (const e of entries) {
-        if (budget.n-- <= 0) {
-          incomplete.push(`${root}: more than ${SCAN_BUDGET} entries`);
+      // This walk has been here (a link cycle, a folder met twice).
+      if (walked.has(real)) return;
+      walked.add(real);
+      // Every failure while listing denies, never throws (review 7D codexo-6 S3).
+      try {
+        const entries = env.readdir(dir);
+        if (entries === null) {
+          incomplete.push(`${dir}: it cannot be listed`);
           return;
         }
-        if (!whole && !named(e.name, prefixes)) continue;
-        const child = env.path.join(dir, e.name);
-        // A link's kind is its target's (a Windows junction included): a folder is walked whole.
-        const isDir = e.isSymbolicLink ? (() => {
-          const id = idOf(env, child);
-          if (id === "error") {
-            incomplete.push(`${child}: it cannot be read`);
-            return undefined;
+        for (const e of entries) {
+          if (budget.n-- <= 0) {
+            incomplete.push(`${d.dir}: more than ${SCAN_BUDGET} entries`);
+            return;
           }
-          return id !== null && !id.isFile;
-        })() : e.isDir;
-        if (isDir === undefined) continue;
-        if (isDir) walk(child, false);
-        else count(child);
+          if (top && !counts(e.name)) continue;
+          const child = env.path.join(dir, e.name);
+          // A link's kind is its target's (a Windows junction included).
+          let isDir: boolean = e.isDir;
+          if (e.isSymbolicLink) {
+            const id = idOf(env, child);
+            if (id === "error") {
+              incomplete.push(`${child}: it cannot be read`);
+              continue;
+            }
+            isDir = id !== null && !id.isFile;
+          }
+          // A top-level listing never descends (a lock folder, a transcript tree); a whole one does.
+          if (isDir) {
+            if (whole) walk(child, false);
+          } else count(child);
+        }
+      } catch (e) {
+        incomplete.push(`${dir}: listing it failed (${(e as { code?: unknown }).code ?? "error"})`);
       }
     };
-    walk(root, true);
+    walk(d.dir, true);
   };
   const dirs: readonly ScanDir[] = [...rule.credentialDirs, ...(rule.protected?.dirs ?? [])];
-  for (const d of dirs) walkRoot(d.dir, d.prefixes);
+  for (const d of dirs) walkRoot(d);
   return { ids, targets, incomplete };
 }
 
@@ -194,6 +204,15 @@ export function aliasOf(inv: Inventory, env: PathEnv, p: string): AliasVerdict {
  * closed, review 7D codexo-2 S4).
  */
 export function scanForAlias(root: string, inv: Inventory, env: PathEnv, budget: { n: number } = { n: SCAN_BUDGET }): AliasVerdict {
+  // A listing that fails part way, or any other error, is a folder it could not check (review 7D codexo-6 S3).
+  try {
+    return scanOf(root, inv, env, budget);
+  } catch {
+    return "unscannable";
+  }
+}
+
+function scanOf(root: string, inv: Inventory, env: PathEnv, budget: { n: number }): AliasVerdict {
   const entries = env.readdir(root);
   if (entries === null) {
     const id = idOf(env, root);
@@ -204,7 +223,7 @@ export function scanForAlias(root: string, inv: Inventory, env: PathEnv, budget:
     if (budget.n-- <= 0) return "unscannable";
     if (e.isSymbolicLink) continue;
     const child = env.path.join(root, e.name);
-    const v = e.isDir ? scanForAlias(child, inv, env, budget) : judgeId(inv, idOf(env, child));
+    const v = e.isDir ? scanOf(child, inv, env, budget) : judgeId(inv, idOf(env, child));
     if (v !== false) return v;
   }
   return false;

@@ -3,10 +3,11 @@
 // test's temporary fake home. The inventory is recomputed on every check (no cache that can go
 // stale): secrets reached through directory links (B1), a repointed secret (S1) and the legacy
 // state file's staging siblings (S2) are refused on the very next decision of the same rule.
-import { mkdirSync, mkdtempSync, writeFileSync, symlinkSync, rmSync, readFileSync, realpathSync, renameSync, unlinkSync, linkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync, readFileSync, realpathSync, renameSync, unlinkSync, linkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { beforeEach, afterEach, expect, test, type TestContext } from "vitest";
+import { beforeEach, afterEach, expect, test } from "vitest";
+import { linkOrSkip } from "./support/link-or-skip.ts";
 import { resolveCliHome } from "../src/agent/cli-home-core.ts";
 import { cliHomeRule, ruleFor } from "../src/agent/cli-home-rule.ts";
 import { cliHomeVerdict } from "../src/agent/cli-paths.ts";
@@ -14,20 +15,8 @@ let root: string, home: string, cfg: string, ws: string;
 const dummy = "DUMMY-CODEXO-4";
 const host = process.platform;
 function put(p: string) { mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, dummy); return p; }
-/** The running test (`beforeEach`): a file link this host may not make skips it, with a visible note. */
-let current: TestContext;
-function link(target: string, at: string, dir = false) {
-  mkdirSync(dirname(at), { recursive: true });
-  try {
-    symlinkSync(target, at, dir ? (host === "win32" ? "junction" : "dir") : "file");
-  } catch (e) {
-    // Windows without the symlink privilege (the PC run at b38127f5, non-elevated): junctions need none.
-    if (host === "win32" && !dir && (e as NodeJS.ErrnoException).code === "EPERM") current.skip("no file symlink privilege on this host (EPERM); the guard was not asked");
-    throw e;
-  }
-}
-beforeEach((ctx) => {
-  current = ctx;
+const link = linkOrSkip;
+beforeEach(() => {
   root = realpathSync.native(mkdtempSync(join(tmpdir(), "fin-codexo-4-")));
   home = join(root, "home"); cfg = join(home, ".claude-work"); ws = join(root, "workspace");
   mkdirSync(cfg, { recursive: true }); mkdirSync(ws);
