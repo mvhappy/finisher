@@ -16,24 +16,27 @@
 //   removed once copied. `producer` must be a plain job id (`JOB_PARAMS_INVALID` otherwise), so
 //   the folder read and removed is always below `<server-data>/media/mattes/`. The staging is
 //   also removed when the job ends however it ends (`media/matte-staging.ts`).
-// - `onSucceeded`: `out/matte.mp4` into `assets/matte-<txId>.mp4` with fin-store's write-once
-//   chain (`placeFileOnce`: SMB, exFAT and sync folders included, the folder synced). A file
-//   already there with other bytes and no record of `txId` is this txId's own orphan (an earlier
-//   run placed it, then failed before its commit; SVT-AV1's threads are not bit-reproducible) and
-//   is replaced, unless an asset at the branch head names it (`CONFLICT`). Then it is probed as
-//   a matte and one `asset.add` is committed at the branch head under `txId` **as the RPC's
-//   caller** (`SubmitSpec.host`: its actor and the chain's write guard, so a protected branch, a
-//   branch outside an allow-list or a credential revoked during the encode is refused inside the
-//   write: `BRANCH_PROTECTED`, `BRANCH_NOT_ALLOWED`, `CREDENTIAL_REVOKED`), or the record already
-//   there answered. A job without a caller is refused (`INTERNAL`): never an open guard.
+// - `onSucceeded`, one at a time per project (lookup, placement, commit and cleanup together):
+//   the record already under `txId` is answered; otherwise `out/matte.mp4` goes into
+//   `assets/matte-<BLAKE3 of its bytes>.mp4` (content-addressed, as the architecture's assets
+//   are: the same bytes are one file and other bytes another name, so nothing is ever replaced)
+//   with fin-store's write-once chain (`placeContentOnce`: SMB, exFAT and sync folders included,
+//   the folder synced), is probed as a matte, and one `asset.add` is committed at the branch
+//   head under `txId` **as the RPC's caller** (`SubmitSpec.host`: its actor and the chain's write
+//   guard, so a protected branch, a branch outside an allow-list or a credential revoked during
+//   the encode is refused inside the write: `BRANCH_PROTECTED`, `BRANCH_NOT_ALLOWED`,
+//   `CREDENTIAL_REVOKED`). The caller's credential is first checked against the durable auth
+//   store (`credentials`), so a run recovered after a restart, whose process never saw the
+//   revocation, is refused too. A job without a caller is refused (`INTERNAL`): never an open
+//   guard. A failed commit (or one answered by another attempt's record) removes the file only
+//   when this attempt created it and no asset on any branch names it.
 // - Pools: SVT-AV1 is a software encoder, so `cpu` (spec §3.3's `gpu, hwenc` is for the OS matte
 //   encoders that follow 6B-1 on macOS and Windows).
-import { createHash } from "node:crypto";
 import { lstat, mkdir, open, rm, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import type { CommittedTx, MatteEncodeParams, MatteEncodeResult, TestMatteProducerParams, TestMatteProducerResult } from "@finisher/core-types";
-import { placeFileOnce, probe, probeAsMatte } from "@finisher/fin-node";
+import { placeContentOnce, probe, probeAsMatte } from "@finisher/fin-node";
 import { Effect } from "effect";
 import type { CallMeta } from "../../diagnostics.ts";
 import { attemptJson, finError, toFinError } from "../../errors.ts";
@@ -68,11 +71,8 @@ export function matteStaging(serverData: string, producerJob: string): string {
   return join(serverData, "media", "mattes", producerJob);
 }
 
-/** The asset file a matte job commits, relative to the project's folder. */
-export const mattePath = (txId: string): string => `assets/matte-${txId}.mp4`;
-
-/** The write guard's refusals: the commit did not happen. */
-const REFUSED: ReadonlySet<string> = new Set(["BRANCH_PROTECTED", "BRANCH_NOT_ALLOWED", "CREDENTIAL_REVOKED"]);
+/** The asset file a matte job commits, relative to the project's folder: named by its BLAKE3. */
+export const MATTE_FILE = /^assets\/matte-[0-9a-f]{64}\.mp4$/;
 
 /** What a matte job's submitter leaves for its hooks (`SubmitSpec.host`): the RPC's caller. */
 export interface MatteHost {
@@ -151,7 +151,9 @@ export function mediaTestMatteProducerKind(deps: { readonly serverData: string }
 
 export interface MatteKindDeps {
   readonly serverData: string;
-  readonly projects: Pick<ProjectRegistryShape, "onBranch" | "dirOf" | "snapshot" | "commit" | "txGet">;
+  readonly projects: Pick<ProjectRegistryShape, "onBranch" | "dirOf" | "snapshot" | "commit" | "txGet" | "branches">;
+  /** The durable auth store: a caller's credential must still be live (review B3). */
+  readonly credentials?: { isLive(p: { readonly kind: string; readonly id: string }): boolean } | undefined;
   /** `<server-data>/jobs` (default: `join(serverData, "jobs")`). */
   readonly jobsRoot?: string;
 }
@@ -167,43 +169,68 @@ export interface MatteCommitted extends MatteEncodeResult {
 const invalid = (field: string, why: string): FinError =>
   finError("JOB_PARAMS_INVALID", `params.${field}: ${why}`, { field }, "make a matte through the media.matte.encode RPC");
 
-async function sha256Of(path: string): Promise<string> {
-  const h = createHash("sha256");
-  const f = await open(path, "r");
-  try {
-    for await (const chunk of f.createReadStream()) h.update(chunk as Buffer);
-  } finally {
-    await f.close().catch(() => undefined);
-  }
-  return h.digest("hex");
+/** The caller's credential, when it names one, must be live in the durable store (fail closed without one). */
+function liveCaller(deps: MatteKindDeps, meta: CallMeta): Effect.Effect<void, FinError> {
+  const c = meta.guard?.credential;
+  if (c === undefined) return Effect.void;
+  const at = c.indexOf(":");
+  const live = deps.credentials?.isLive({ kind: c.slice(0, at), id: c.slice(at + 1) }) === true;
+  return live ? Effect.void : Effect.fail(finError("CREDENTIAL_REVOKED", "the matte's caller is no longer signed in", { credential: c }, "make the matte again from a live session"));
 }
 
-/**
- * `out/matte.mp4` as `<dir>/assets/matte-<txId>.mp4`, write-once (`placeFileOnce`). A file
- * already there with the same bytes is this job's own earlier copy; with other bytes it is the
- * txId's own orphan (the caller found no record of `txId`) and is replaced, unless `named` (an
- * asset at the branch head names the path: `CONFLICT`).
- */
-async function placeOnce(ctx: PrepareCtx<unknown>, dir: string, txId: string, tmpName: string, cap: number, named: boolean): Promise<string> {
+/** One project's matte commits run one at a time (review B1): a promise chain per project. */
+const turns = new Map<string, Promise<void>>();
+function oneAtATime<A, E>(key: string, effect: Effect.Effect<A, E>): Effect.Effect<A, E> {
+  return Effect.suspend(() => {
+    const before = turns.get(key) ?? Promise.resolve();
+    let release = (): void => undefined;
+    const mine = new Promise<void>((r) => (release = r));
+    const tail = before.then(() => mine);
+    turns.set(key, tail);
+    return Effect.promise(() => before).pipe(
+      Effect.andThen(effect),
+      Effect.ensuring(
+        Effect.sync(() => {
+          release();
+          if (turns.get(key) === tail) turns.delete(key);
+        }),
+      ),
+    );
+  });
+}
+
+/** `out/matte.mp4` into `<dir>/assets/` under its content's name: the path and whether this call created the file. */
+async function placeMatte(ctx: PrepareCtx<unknown>, dir: string, tmpName: string, cap: number): Promise<{ path: string; created: boolean }> {
   const assets = join(dir, "assets");
   await mkdir(assets, { recursive: true });
   const st = await lstat(assets);
   if (!st.isDirectory()) throw finError("IO_ERROR", "the project's assets/ is not a folder", { path: assets });
-  const final = join(dir, mattePath(txId));
   const tmp = join(assets, `.${tmpName}.tmp`);
-  const conflict = () => finError("CONFLICT", `${mattePath(txId)} already holds another file`, { path: mattePath(txId), txId }, "make the matte again with a new transaction id");
   await rm(tmp, { force: true });
   await copyHandle(ctx, "out/matte.mp4", tmp, cap);
   try {
-    if (await placeFileOnce(tmp, final)) return final;
-    if ((await sha256Of(final)) === (await sha256Of(tmp))) return final;
-    if (named) throw conflict();
-    await unlink(final);
-    if (!(await placeFileOnce(tmp, final))) throw conflict();
-    return final;
+    const placed = await placeContentOnce(tmp, assets, "matte-", ".mp4");
+    return { path: `assets/${placed.name}`, created: placed.created };
   } finally {
     await unlink(tmp).catch(() => undefined);
   }
+}
+
+/**
+ * Removes `path` when `created` and no asset on any branch (archived ones too) names it; any
+ * doubt (a branch that cannot be read) keeps it.
+ */
+function removeUnreferenced(deps: MatteKindDeps, projectId: string, dir: string, path: string, created: boolean): Effect.Effect<void> {
+  if (!created) return Effect.void;
+  return Effect.gen(function* () {
+    const { branches } = yield* deps.projects.branches(projectId, true);
+    for (const b of branches) {
+      const snap = yield* deps.projects.snapshot(projectId, b.id);
+      const assets = (snap.project as { assets?: Record<string, { path?: unknown }> } | null)?.assets ?? {};
+      if (Object.values(assets).some((a) => a.path === path)) return;
+    }
+    yield* Effect.promise(() => unlink(join(dir, path)).catch(() => undefined));
+  }).pipe(Effect.ignore);
 }
 
 interface AssetAddRecord {
@@ -213,15 +240,15 @@ interface AssetAddRecord {
 }
 
 /** The answer of the record committed under `txId`, or `undefined`. */
-function fromLog(found: unknown, txId: string, path: string): { readonly asset: string; readonly rev: number } | { readonly error: FinError } | undefined {
+export function matteFromLog(found: unknown, txId: string): { readonly asset: string; readonly rev: number; readonly path: string } | { readonly error: FinError } | undefined {
   const c = found as Partial<CommittedTx> | null;
   if (c === null || typeof c !== "object" || c.tx === undefined || typeof c.rev !== "number") return undefined;
   const op = (c.tx.ops?.[0] ?? {}) as AssetAddRecord;
-  if (c.tx.ops?.length !== 1 || op.op !== "asset.add" || op.kind !== "matte" || op.path !== path) {
+  if (c.tx.ops?.length !== 1 || op.op !== "asset.add" || op.kind !== "matte" || typeof op.path !== "string" || !MATTE_FILE.test(op.path)) {
     return { error: finError("IDEM_KEY_REUSED", `transaction ${txId} was committed by another command`, { txId }, "make the matte with a new transaction id") };
   }
   const added = c.diff?.changes?.find((ch) => ch.kind === "asset" && ch.change === "added");
-  return { asset: added?.id ?? "", rev: c.rev };
+  return { asset: added?.id ?? "", rev: c.rev, path: op.path };
 }
 
 /** `media.matteEncode` v1. */
@@ -254,7 +281,9 @@ export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeP
         // The producer's id names the staging folder that is read, then removed: never a path.
         if (p.producer == null || !TX_ID.test(p.producer)) return yield* Effect.fail(invalid("producer", "required: a job id"));
         if (p.txId == null || !TX_ID.test(p.txId)) return yield* Effect.fail(invalid("txId", "required: letters, digits, _ and -"));
-        if (matteCaller(ctx.host) === undefined) return yield* Effect.fail(noCaller());
+        const caller = matteCaller(ctx.host);
+        if (caller === undefined) return yield* Effect.fail(noCaller());
+        yield* liveCaller(deps, caller);
         const staged = matteStaging(deps.serverData, p.producer);
         const dirs = jobDirs(root, ctx.job.id);
         yield* Effect.tryPromise({ try: () => mkdirSafe(dirs.job, "in"), catch: toFinError });
@@ -265,40 +294,47 @@ export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeP
         return { extra: { rev: done.rev } };
       }),
     onSucceeded: (ctx) =>
-      Effect.gen(function* () {
-        const p = ctx.job.params;
-        const txId = p.txId ?? "";
-        const branch = p.branch ?? "main";
-        const result = ctx.result as MatteEncodeResult;
-        const dir = deps.projects.dirOf(p.projectId);
-        if (dir === undefined) return yield* Effect.fail(finError("PROJECT_NOT_FOUND", `project ${p.projectId} is not open`, { projectId: p.projectId }));
-        const path = mattePath(txId);
-        const logged = fromLog(yield* deps.projects.txGet(p.projectId, txId), txId, path);
-        if (logged !== undefined && "error" in logged) return yield* Effect.fail(logged.error);
-        if (logged !== undefined) return { ...result, asset: logged.asset, path, rev: logged.rev, txId } satisfies MatteCommitted;
-        const meta = matteCaller(ctx.host);
-        if (meta === undefined) return yield* Effect.fail(noCaller());
-        const snap = yield* deps.projects.snapshot(p.projectId, branch);
-        const assets = (snap.project as { assets?: Record<string, { path?: unknown }> } | null)?.assets ?? {};
-        const named = Object.values(assets).some((a) => a.path === path);
-        const final = yield* Effect.tryPromise({ try: () => placeOnce(ctx as PrepareCtx<unknown>, dir, txId, ctx.job.id, matteFileCap(p), named), catch: toFinError });
-        const probed = yield* attemptJson<{ fingerprint: string; duration?: unknown; video?: unknown }>(async () => probeAsMatte(await probe(final), final));
-        const schemaVersion = (snap.project as { schemaVersion?: unknown } | null)?.schemaVersion;
-        if (typeof schemaVersion !== "number") return yield* Effect.fail(finError("INTERNAL", "the branch head has no schemaVersion", { projectId: p.projectId, branch }));
-        const tx = {
-          txId,
-          author: p.author ?? "finisherd",
-          branch,
-          baseRev: snap.rev,
-          schemaVersion,
-          ops: [{ op: "asset.add", id: "$m", kind: "matte", path, fingerprint: probed.fingerprint, duration: probed.duration, video: probed.video }],
-        };
-        // Refused as the caller: nothing names the file, so it goes (a later run places its own).
-        const committed = yield* deps.projects.commit(p.projectId, tx, undefined, meta).pipe(
-          Effect.tapError((e) => (REFUSED.has(e.code) ? Effect.promise(() => unlink(final).catch(() => undefined)) : Effect.void)),
-        );
-        const added = committed.diff.changes.find((c) => c.kind === "asset" && c.change === "added");
-        return { ...result, asset: added?.id ?? "", path, rev: committed.rev, txId: committed.tx.txId } satisfies MatteCommitted;
-      }),
+      oneAtATime(
+        ctx.job.params.projectId,
+        Effect.gen(function* () {
+          const p = ctx.job.params;
+          const txId = p.txId ?? "";
+          const branch = p.branch ?? "main";
+          const result = ctx.result as MatteEncodeResult;
+          const dir = deps.projects.dirOf(p.projectId);
+          if (dir === undefined) return yield* Effect.fail(finError("PROJECT_NOT_FOUND", `project ${p.projectId} is not open`, { projectId: p.projectId }));
+          const logged = matteFromLog(yield* deps.projects.txGet(p.projectId, txId), txId);
+          if (logged !== undefined && "error" in logged) return yield* Effect.fail(logged.error);
+          if (logged !== undefined) return { ...result, asset: logged.asset, path: logged.path, rev: logged.rev, txId } satisfies MatteCommitted;
+          const meta = matteCaller(ctx.host);
+          if (meta === undefined) return yield* Effect.fail(noCaller());
+          yield* liveCaller(deps, meta);
+          const placed = yield* Effect.tryPromise({ try: () => placeMatte(ctx as PrepareCtx<unknown>, dir, ctx.job.id, matteFileCap(p)), catch: toFinError });
+          const { path } = placed;
+          // Whatever fails from here, a file only this attempt made and nothing names goes.
+          const cleanup = removeUnreferenced(deps, p.projectId, dir, path, placed.created);
+          return yield* Effect.gen(function* () {
+            const final = join(dir, path);
+            const probed = yield* attemptJson<{ fingerprint: string; duration?: unknown; video?: unknown }>(async () => probeAsMatte(await probe(final), final));
+            const snap = yield* deps.projects.snapshot(p.projectId, branch);
+            const schemaVersion = (snap.project as { schemaVersion?: unknown } | null)?.schemaVersion;
+            if (typeof schemaVersion !== "number") return yield* Effect.fail(finError("INTERNAL", "the branch head has no schemaVersion", { projectId: p.projectId, branch }));
+            const tx = {
+              txId,
+              author: p.author ?? "finisherd",
+              branch,
+              baseRev: snap.rev,
+              schemaVersion,
+              ops: [{ op: "asset.add", id: "$m", kind: "matte", path, fingerprint: probed.fingerprint, duration: probed.duration, video: probed.video }],
+            };
+            const committed = yield* deps.projects.commit(p.projectId, tx, undefined, meta);
+            const answer = matteFromLog(committed, txId);
+            if (answer === undefined || "error" in answer) return yield* Effect.fail(answer?.error ?? finError("INTERNAL", "the commit answered no record", { txId }));
+            // Another attempt's record answered the commit: this attempt's file is nobody's.
+            if (answer.path !== path) yield* cleanup;
+            return { ...result, asset: answer.asset, path: answer.path, rev: answer.rev, txId } satisfies MatteCommitted;
+          }).pipe(Effect.tapError(() => cleanup));
+        }),
+      ),
   };
 }

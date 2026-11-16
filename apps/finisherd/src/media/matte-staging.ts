@@ -64,14 +64,15 @@ export function matteStagings(engine: Pick<JobEngine, "onDone" | "get" | "list">
       void Effect.runPromise(engine.get(producer)).then((v) => (v.finishedAt === undefined ? undefined : ended()), ended);
     },
     async sweep() {
-      const names = await readdir(join(serverData, "media", "mattes")).catch(() => [] as string[]);
-      if (names.length === 0) return;
+      // The unfinished producers first, whether or not a staging exists yet: one that stages
+      // after the sweep is still released when it ends (review S5).
       const taken = new Set(unfinished(MEDIA_MATTE_ENCODE).flatMap((j) => producerOf(j) ?? []));
       const keep = new Set(taken);
       for (const p of unfinished(MEDIA_TEST_MATTE_PRODUCER)) {
         keep.add(p.id);
         if (!taken.has(p.id)) released.add(p.id);
       }
+      const names = await readdir(join(serverData, "media", "mattes")).catch(() => [] as string[]);
       await Promise.all(names.filter((n) => !keep.has(n)).map(remove));
     },
     close: stop,
