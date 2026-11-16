@@ -28,6 +28,7 @@ mod tests {
             source: asset.map(|a| SourceRef {
                 asset: a.into(),
                 time: Rational::zero(),
+                out: None,
             }),
             transform: PlanTransform::default(),
             crop: PlanCrop::default(),

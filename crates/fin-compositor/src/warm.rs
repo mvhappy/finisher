@@ -1,11 +1,11 @@
 //! `Compositor::warm` (sp6 §26.7 answer 8): a few tiny synthetic renders and scales that build
 //! and draw with every pipeline a look, a proxy or a thumbnail reaches with the default (fused)
 //! blends: the video and RGBA ingests, the blend modes, a transition, the effect stages
-//! (`colorAdjust`, `lut`, `blur`), masks (the matte stage), an adjustment layer (masked too) and
-//! a nested group (6D). `media.shaderCache` runs it with Mesa's single-file shader cache pointed at its job's
-//! `out/`, so the driver's compiled pipelines (and the draw-time variants a software rasteriser
-//! such as llvmpipe compiles) land in a Fossilize database `finisherd` shares, read-only, with
-//! confined workers. Nothing it draws is kept.
+//! (`colorAdjust`, `lut`, `blur`), masks (the matte stage), an adjustment layer (masked too),
+//! a nested group and a blended clip (6D). `media.shaderCache` runs it with Mesa's single-file
+//! shader cache pointed at its job's `out/`, so the driver's compiled pipelines (and the
+//! draw-time variants a software rasteriser such as llvmpipe compiles) land in a Fossilize
+//! database `finisherd` shares, read-only, with confined workers. Nothing it draws is kept.
 
 use std::sync::Arc;
 
@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use crate::blend;
 use crate::device::Gpu;
 use crate::gpu::Compositor;
-use crate::picture::{Picture, PictureProvider, RgbaColour, RgbaPicture};
+use crate::picture::{FramePair, Picture, PictureProvider, RgbaColour, RgbaPicture};
 use crate::source::{LayerIssue, SourceFrame};
 use crate::stages::{Lut3d, MattePicture};
 
@@ -123,6 +123,12 @@ impl PictureProvider for Pictures {
         Ok(Picture::Yuv(self.frame(format)))
     }
 
+    /// A blended clip's pair (6D Decision 26): the picture twice, mixed half and half.
+    fn frame_pair(&mut self, layer: &Layer) -> Result<FramePair<'_>, LayerIssue> {
+        let p = self.picture(layer)?;
+        Ok(FramePair { a: p, b: p, w: 0.5 })
+    }
+
     fn lut(&mut self, _asset: &str) -> Result<Arc<Lut3d>, LayerIssue> {
         Ok(self.lut.clone())
     }
@@ -167,8 +173,8 @@ fn plan(size: Size, layers: Vec<Value>) -> FramePlan {
 /// image (the RGBA ingest) with every effect stage (`colorAdjust`, `lut`, `blur`'s two
 /// passes), then masked too (the matte stage: its alpha, choke and apply passes); an adjustment
 /// layer (its effect on the accumulation, `adjust.wgsl`), then masked with a wide feather
-/// (`fs_adjust_masked`; the single-value box of the alpha's mip); a
-/// nested group (its target sampled by the layer pass).
+/// (`fs_adjust_masked`; the single-value box of the alpha's mip); a nested group (its target
+/// sampled by the layer pass); a blended clip (its frames' mix, `blend_frames.wgsl`).
 fn plans(size: Size) -> Vec<FramePlan> {
     let plan = |layers| plan(size, layers);
     let mut out: Vec<FramePlan> = FORMATS
@@ -223,7 +229,10 @@ fn plans(size: Size) -> Vec<FramePlan> {
         "resolution": { "width": size.width, "height": size.height },
     });
     nested["children"] = json!([layer(3, "nv12", json!("normal"), 1.0, None)]);
-    out.push(plan(vec![base, nested]));
+    out.push(plan(vec![base.clone(), nested]));
+    let mut blended = layer(2, "i420", json!("normal"), 1.0, None);
+    blended["frameBlend"] = json!("blend");
+    out.push(plan(vec![base, blended]));
     out
 }
 

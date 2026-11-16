@@ -31,7 +31,7 @@ use crate::layer;
 use crate::memory;
 use crate::mipgen::{chain_sizes, pick};
 use crate::output::RenderOutput;
-use crate::picture::{Picture, PictureProvider};
+use crate::picture::{FramePair, Picture, PictureProvider};
 use crate::pipelines::Pipelines;
 pub use crate::pipelines::Stage;
 use crate::placement::place;
@@ -41,32 +41,33 @@ use crate::source::{Draw, walk};
 use crate::stage_inputs::InputCache;
 use crate::stages::StageChain;
 
-/// What a layer pass samples: a provider's picture (ingested into level 0), or a group's
-/// accumulation (level 0 as it is, shown at its display size; 6D Decision 11).
+/// What a layer pass samples: a provider's picture (ingested into level 0; a blended clip's
+/// two frames ingested and mixed, 6D Decision 26), or a group's accumulation (level 0 as it is,
+/// shown at its display size; 6D Decision 11).
 #[derive(Clone, Copy)]
 pub(crate) enum Source<'a, 'p> {
-    Picture(&'a Picture<'p>),
+    Picture(&'a FramePair<'p>),
     Group(&'a wgpu::Texture, Size),
 }
 
 impl Source<'_, '_> {
     fn size(&self) -> Size {
         match self {
-            Source::Picture(p) => p.size(),
+            Source::Picture(p) => p.a.size(),
             Source::Group(t, _) => Size::new(t.width(), t.height()),
         }
     }
 
     fn display(&self) -> Size {
         match self {
-            Source::Picture(p) => p.display(),
+            Source::Picture(p) => p.a.display(),
             Source::Group(_, d) => *d,
         }
     }
 
     fn rotation(&self) -> Rotation {
         match self {
-            Source::Picture(p) => p.rotation(),
+            Source::Picture(p) => p.a.rotation(),
             Source::Group(..) => Rotation::R0,
         }
     }
@@ -324,7 +325,7 @@ impl Compositor {
     }
 
     /// Ingests `pic` into level 0 of `levels`.
-    fn ingest(
+    pub(crate) fn ingest(
         &mut self,
         f: &mut Frame<'_>,
         pic: &Picture,
@@ -410,9 +411,9 @@ impl Compositor {
         let sizes = chain_sizes(size.width, size.height, to);
         let mut levels: Vec<wgpu::Texture> = Vec::with_capacity(sizes.len());
         match src {
-            Source::Picture(pic) => {
+            Source::Picture(pair) => {
                 let level0 = self.scratch(device, size.width, size.height)?;
-                self.ingest(f, pic, &level0)?;
+                self.ingest_pair(f, pair, &level0)?;
                 levels.push(level0);
             }
             Source::Group(t, _) => levels.push(t.clone()),

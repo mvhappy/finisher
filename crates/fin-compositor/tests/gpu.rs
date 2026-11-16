@@ -794,6 +794,7 @@ fn warm_reaches_every_pipeline() {
         Stage::IngestRgba,
         Stage::Adjust,
         Stage::AdjustMasked,
+        Stage::BlendFrames,
         Stage::MipSingle,
     ]);
     let shader = |module, entry| fin_compositor::stages::StageShader {

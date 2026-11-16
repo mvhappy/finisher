@@ -25,10 +25,13 @@
 //!   LUT, `rgba16float` 3D; one per `Arc`, `stage_inputs`) are uploads from the same pool, held
 //!   for the frame and charged with the picture's ([`input_bytes`]); a mask's alpha, choke and
 //!   feather passes are stage passes like any other, at their format's bytes ([`stage_bytes`]),
-//!   an adjustment layer's mask chain charged beside its effects'. Not charged, and small: the
-//!   staging memory `queue.write_texture` holds for an upload until the frame is submitted
-//!   (about once more each upload; the 4:2:0 charge covers it, the RGBA one does not), the
-//!   readback buffer the compositor keeps, and each pass's uniform buffer.
+//!   an adjustment layer's mask chain charged beside its effects'. A blended clip (6D Decision
+//!   26) uploads its second frame too (held for the frame, [`upload_bytes`]), and its mix reads
+//!   two ingested frames ([`blend_bytes`], one draw's intermediates; the mix's output is the
+//!   draw's level 0). Not charged, and small: the staging memory `queue.write_texture` holds
+//!   for an upload until the frame is submitted (about once more each upload; the 4:2:0 charge
+//!   covers it, the RGBA one does not), the readback buffer the compositor keeps, and each
+//!   pass's uniform buffer.
 //! - **What a pool keeps between frames** ([`retained_cap`]): when a frame ends the pool evicts
 //!   its least recently used textures until what it keeps is under the cap, so a sequence of
 //!   frames with changing sizes cannot grow it; a steady sequence under the cap allocates
@@ -113,6 +116,12 @@ pub fn chain_bytes(size: Size) -> u64 {
 /// A bound of a picture's upload textures (4:2:0 planes of up to 16 bits, or RGBA8).
 pub fn upload_bytes(size: Size) -> u64 {
     4 * (u64::from(size.width) + 1) * (u64::from(size.height) + 1)
+}
+
+/// The two ingested frames a blended clip's mix reads (6D Decision 26), `rgba16float` at the
+/// picture's `size`; the mix writes the draw's level 0, already in [`draw_bytes`].
+pub fn blend_bytes(size: Size) -> u64 {
+    2 * px(size) * ACC_TEXEL
 }
 
 /// A bound of one draw's intermediates: the levels of a source of `size`, each stage pass of

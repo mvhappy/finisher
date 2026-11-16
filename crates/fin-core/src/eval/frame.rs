@@ -22,7 +22,7 @@ use crate::eval::plan::{
     FramePlan, GraphicPlan, ItemKind, Layer, NestedPlan, PlanCrop, PlanTransform,
 };
 use crate::eval::resolve::Resolver;
-use crate::eval::source::{source_of, template_time};
+use crate::eval::source::{clip_out, source_of, template_time};
 use crate::eval::transition::TrackIndex;
 use crate::eval::{check_frame, timeline_of};
 use crate::layout::TextMeasurer;
@@ -161,6 +161,13 @@ impl<'a> Ctx<'a> {
             nested: None,
             children: None,
         };
+        // A blended clip's pair stays inside its source range (Decision 26's owner amendment);
+        // written only under `blend`, so other plans keep their bytes.
+        if layer.frame_blend == FrameBlend::Blend
+            && let Some(s) = &mut layer.source
+        {
+            s.out = clip_out(item)?;
+        }
         match &item.body {
             ItemBody::Clip { .. } | ItemBody::Image { .. } => {}
             // Neither has a picture to fit: `fit` is reset (and left out of the plan's bytes).

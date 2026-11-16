@@ -53,6 +53,7 @@ mod lotties;
 mod luts;
 mod mattes;
 mod open_cache;
+mod pairs;
 mod pcm;
 mod pictures;
 mod pixels;

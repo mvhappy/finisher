@@ -8,6 +8,7 @@ pub mod accum;
 pub mod adjust;
 #[cfg(not(target_os = "wasi"))]
 mod blend;
+pub mod blend_frames;
 pub mod compare;
 pub mod coverage;
 #[cfg(not(target_os = "wasi"))]
@@ -78,7 +79,7 @@ pub use geometry::{RectF64, base_box, crop_quad, invert, layer_matrix, transform
 pub use mips::mip_level;
 pub use nv12::Nv12Frame;
 pub use output::{RenderOutput, Skipped};
-pub use picture::{Picture, PictureProvider, RgbaColour, RgbaPicture};
+pub use picture::{FramePair, Picture, PictureProvider, RgbaColour, RgbaPicture};
 pub use scale::scale_level;
 pub use source::{LayerIssue, SourceFrame, SourceProvider};
 pub use stages::{Lut3d, MattePicture};
