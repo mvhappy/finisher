@@ -5,6 +5,12 @@
 //!    quad's at `QUAD_OVERSAMPLE` × the scale, each quad a raster of its own in the same
 //!    `limits::Plan`, so every mask, every bitmap and the quads' ×2 pixels are checked before
 //!    anything is drawn.
+//!    In [`Scaled::Quads`] mode the quads are then checked against the other words' ink
+//!    (`animate::Clearance`): a quad whose stroke would, at its word's scale, reach another
+//!    word's fill (or whose fill a later word's, or whose translucent stroke one of its own
+//!    opacity) cannot keep plan Decision 18's order (a quad is composited over the finished
+//!    block), so the whole block is planned again [`Scaled::Inline`] and drawn as that raster,
+//!    bit for bit, with no quads.
 //! 2. **Draw**: zeno 8-bit masks, then the block: the boxes, the strokes under the fills, each
 //!    word's fill and emoji; boxes and strokes each composited once per group of one opacity
 //!    through the union of the group's masks (`paint`), so a still block is one union each, as
@@ -14,7 +20,7 @@ use fin_core::CoreError;
 use fin_core::eval::CaptionPlan;
 use zeno::{Fill, Scratch, Style};
 
-use crate::animate::{self, LineMotion, Motion};
+use crate::animate::{self, Clearance, LineMotion, Motion, WordInk};
 use crate::emoji;
 use crate::limits::{self, Plan};
 use crate::paint::{Accum, Plane, fade, length, premultiply, word_colour};
@@ -255,6 +261,53 @@ fn compose(
     }))
 }
 
+/// Where `p`'s words lay ink (a quads-mode plan at `scale`), frame px.
+fn clearance(caption: &CaptionPlan, p: &Prepared, scale: f64) -> Clearance {
+    let stroke_alpha = caption
+        .paint
+        .stroke
+        .as_ref()
+        .map_or(0.0, |s| premultiply(s.color)[3]);
+    let mut c = Clearance {
+        block: Vec::new(),
+        quads: Vec::new(),
+        pad: 1.0 / scale,
+        stroke_alpha,
+    };
+    if p.quads.is_empty() {
+        // Nothing to check (and nothing for a cache entry to keep).
+        return c;
+    }
+    let ink = |w: &WordOutlines, i: usize, s: f64| {
+        let frame = |[l, t, r, b]: [f64; 4]| [l / s, t / s, r / s, b / s];
+        (w.ink.stroke.is_some() || w.ink.fill.is_some()).then(|| WordInk {
+            word: i,
+            stroke: w.ink.stroke.map(frame),
+            fill: w.ink.fill.map(frame),
+            opacity: p.motions[i].opacity,
+        })
+    };
+    let layout = caption.layout.as_ref().expect("validated");
+    let o = caption.paint.origin;
+    let qs = animate::quad_scale(scale);
+    c.block = p
+        .words
+        .iter()
+        .enumerate()
+        .filter_map(|(i, w)| ink(w, i, scale))
+        .collect();
+    c.quads = p
+        .quads
+        .iter()
+        .filter_map(|(i, w)| {
+            let m = &p.motions[*i];
+            let centre = animate::box_centre(layout, [o[0] + m.offset[0], o[1] + m.offset[1]], *i);
+            ink(w, *i, qs).map(|k| (k, centre))
+        })
+        .collect();
+    c
+}
+
 pub(crate) fn draw(
     caption: &CaptionPlan,
     shaped: &ShapedText,
@@ -262,9 +315,40 @@ pub(crate) fn draw(
     scale: f64,
     scaled: Scaled,
 ) -> Result<CaptionRaster, CoreError> {
+    Ok(draw_checked(caption, shaped, fonts, scale, scaled)?.0)
+}
+
+/// [`draw`], with the quads' [`Clearance`] when the raster was drawn in quads mode (`None`: it
+/// is the inline raster, asked for or fallen back to).
+pub(crate) fn draw_checked(
+    caption: &CaptionPlan,
+    shaped: &ShapedText,
+    fonts: &dyn FontBytes,
+    scale: f64,
+    scaled: Scaled,
+) -> Result<(CaptionRaster, Option<Clearance>), CoreError> {
     validate(caption, shaped, scale)?;
     let bytes = font_bytes(shaped, fonts)?;
-    let p = prepare(caption, shaped, &bytes, scale, scaled)?;
+    let mut p = prepare(caption, shaped, &bytes, scale, scaled)?;
+    let mut clear = None;
+    if scaled == Scaled::Quads {
+        let c = clearance(caption, &p, scale);
+        if c.holds(&caption.words) {
+            clear = Some(c);
+        } else {
+            p = prepare(caption, shaped, &bytes, scale, Scaled::Inline)?;
+        }
+    }
+    let raster = paint_prepared(caption, &p, scale)?;
+    Ok((raster, clear))
+}
+
+/// Phase 2: draws `p` (planned at `scale`).
+fn paint_prepared(
+    caption: &CaptionPlan,
+    p: &Prepared,
+    scale: f64,
+) -> Result<CaptionRaster, CoreError> {
     let mut scratch = Scratch::new();
     let block = {
         let backs: Vec<(usize, Mask)> = p
@@ -278,13 +362,13 @@ pub(crate) fn draw(
             .enumerate()
             .map(|(i, w)| (i, render_word(w, &mut scratch)))
             .collect();
-        compose(caption, &p, &backs, &words)?
+        compose(caption, p, &backs, &words)?
     };
     let qs = animate::quad_scale(scale);
     let mut quads = Vec::with_capacity(p.quads.len());
     for (i, w) in &p.quads {
         let words = [(*i, render_word(w, &mut scratch))];
-        let Some(d) = compose(caption, &p, &[], &words)? else {
+        let Some(d) = compose(caption, p, &[], &words)? else {
             continue;
         };
         let m = &p.motions[*i];

@@ -28,7 +28,12 @@
 //! **Animation** (Task 20, `animate`): each word's `offset` and `opacity` are drawn into the
 //! block (its stroke and its line's box with it); a word whose `scale` is not 1 is drawn as
 //! its own [`WordQuad`] at [`QUAD_OVERSAMPLE`] × the scale for the compositor to scale
-//! ([`Scaled::Quads`]), or scaled into the block ([`Scaled::Inline`]).
+//! ([`Scaled::Quads`]), or scaled into the block ([`Scaled::Inline`]). A quad is composited
+//! over the finished block, so it keeps the order above only where it stays clear of the
+//! other words: when any quad, at its word's scale and padded by one output px, would draw
+//! its stroke over another word's fill box, its fill under a later word's, or a translucent
+//! stroke over one of its own opacity, the block is drawn [`Scaled::Inline`] instead, bit for bit that raster (so a popped word's stroke
+//! never covers its neighbour's fill).
 
 #![forbid(unsafe_code)]
 
@@ -88,7 +93,8 @@ pub struct CaptionRaster {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Scaled {
     /// As its own quad ([`WordQuad`]), rasterised at [`QUAD_OVERSAMPLE`] × the output scale,
-    /// for the compositor to scale about its box's centre.
+    /// for the compositor to scale about its box's centre; while every quad stays clear of the
+    /// other words' fills (and translucent strokes), else as [`Scaled::Inline`].
     #[default]
     Quads,
     /// Into the block, its outlines scaled about its box's centre.
@@ -112,7 +118,8 @@ impl CaptionRaster {
 }
 
 /// Draws `plan` from `shaped` (the glyphs of the plan's own request) at `scale` output px per
-/// frame px, words whose scale is not 1 as quads ([`Scaled::Quads`]).
+/// frame px, words whose scale is not 1 as quads ([`Scaled::Quads`]; the inline raster when a
+/// quad would reach another word's fill).
 ///
 /// Errors: `CAPTIONS_UNMEASURED {keys, reason}` for a plan without a layout, or whose font
 /// files `fonts` lacks (`reason: fontMissing`, `keys` their SHA-256s): it is not drawn;

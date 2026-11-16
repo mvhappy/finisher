@@ -5,6 +5,13 @@
 //! inputs never share an entry; a word drawn as a quad keys no scale (its bitmap does not
 //! depend on it, `animate::scale_key`), so a pop is one entry for all its frames.
 //!
+//! **Overlapping quads** (plan Decision 18's order, `animate::Clearance`): a quad entry keeps
+//! its raster's clearance and checks it against every plan it serves, since the quads' scales
+//! are not in its key. Where a quad would break the block's order at the plan's scale (it
+//! reaches another word's fill), the inline raster is served instead, kept under the inline key (which holds every scale); a
+//! miss whose quads overlap is drawn inline and kept there too, so a quad drawn at a clear
+//! scale is never shown where it overlaps.
+//!
 //! **The budget** counts every byte an entry holds: its bitmaps (capacity), its key (capacity),
 //! and the entry's own bookkeeping (the raster struct and its quads', the `Arc`'s counts, the
 //! map's slot), so the cache's resident size stays within it (the map's spare capacity aside).
@@ -15,7 +22,7 @@ use std::sync::Arc;
 use fin_core::CoreError;
 use fin_core::eval::CaptionPlan;
 
-use crate::animate::scale_key;
+use crate::animate::{Clearance, scale_key};
 use crate::{CaptionRaster, FontBytes, Scaled, ShapedText};
 
 /// The default budget: 64 MiB of bitmaps (a 1080p block with a box is about 0.5 MiB).
@@ -23,6 +30,8 @@ pub const CACHE_BYTES: usize = 64 * 1024 * 1024;
 
 struct Entry {
     raster: Arc<CaptionRaster>,
+    /// A quads-mode raster's clearance (`None`: an inline raster, for every plan of its key).
+    clearance: Option<Clearance>,
     used: u64,
     bytes: usize,
 }
@@ -127,7 +136,8 @@ impl RasterCache {
     /// The raster of this input, drawn ([`crate::raster`]) on a miss. Errors are never kept.
     /// A raster larger than the whole budget is returned but not kept. A word quad's bitmap
     /// is shown at the plan's scale of its word ([`crate::WordQuad::placed`]), never at the
-    /// scale of the plan it was drawn for.
+    /// scale of the plan it was drawn for, and only where it keeps the block's order at
+    /// that scale (else the inline raster is served, as [`crate::raster`] draws it).
     pub fn get(
         &mut self,
         plan: &CaptionPlan,
@@ -150,13 +160,39 @@ impl RasterCache {
         let k = key(plan, shaped, scale, scaled)?;
         self.tick += 1;
         if let Some(e) = self.entries.get_mut(&k) {
-            e.used = self.tick;
-            return Ok(e.raster.clone());
+            if e.clearance.as_ref().is_none_or(|c| c.holds(&plan.words)) {
+                e.used = self.tick;
+                return Ok(e.raster.clone());
+            }
+            // A quad would overlap at this plan's scale: the inline raster.
+            return self.get_with(plan, shaped, fonts, scale, Scaled::Inline);
         }
-        let raster = Arc::new(crate::raster_with(plan, shaped, fonts, scale, scaled)?);
-        let bytes = raster.bytes() + k.capacity() + ENTRY_OVERHEAD;
+        let (raster, clearance) = crate::compose::draw_checked(plan, shaped, fonts, scale, scaled)?;
+        if scaled == Scaled::Quads && clearance.is_none() {
+            // Drawn inline (a quad overlapped): kept under the inline key, unless it is there.
+            let k = key(plan, shaped, scale, Scaled::Inline)?;
+            if let Some(e) = self.entries.get_mut(&k) {
+                e.used = self.tick;
+                return Ok(e.raster.clone());
+            }
+            return Ok(self.keep(k, raster, None));
+        }
+        Ok(self.keep(k, raster, clearance))
+    }
+
+    /// Keeps `raster` (with its `clearance`) under `k` within the budget, oldest out first;
+    /// one larger than the whole budget is returned but not kept.
+    fn keep(
+        &mut self,
+        k: Vec<u8>,
+        raster: CaptionRaster,
+        clearance: Option<Clearance>,
+    ) -> Arc<CaptionRaster> {
+        let raster = Arc::new(raster);
+        let held = clearance.as_ref().map_or(0, Clearance::bytes);
+        let bytes = raster.bytes() + held + k.capacity() + ENTRY_OVERHEAD;
         if bytes > self.budget {
-            return Ok(raster);
+            return raster;
         }
         while self.bytes + bytes > self.budget {
             let Some(oldest) = self
@@ -176,11 +212,12 @@ impl RasterCache {
             k,
             Entry {
                 raster: raster.clone(),
+                clearance,
                 used: self.tick,
                 bytes,
             },
         );
-        Ok(raster)
+        raster
     }
 
     /// How many rasters are kept.

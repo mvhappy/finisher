@@ -633,3 +633,35 @@ fn cache_draws_an_overlapping_pop_inline() {
     assert!(Arc::ptr_eq(&clear, &again));
     assert_eq!(cache.len(), 2);
 }
+
+/// A pop whose quad reaches only its neighbour's stroke keeps its quad while that stroke is
+/// opaque (laid over itself it draws the same), but not when it is translucent at the word's
+/// own opacity: the block lays such a stroke once where words meet, a quad over it twice.
+#[test]
+fn translucent_stroke_overlap_is_drawn_inline() {
+    for (alpha, quads) in [(1.0, 1), (0.5, 0)] {
+        let (mut plan, shaped, fonts) = prepare(paint(true, false), SIZE);
+        plan.paint.stroke.as_mut().unwrap().color = [0.0, 0.0, 0.0, alpha];
+        plan.words[1].scale = 1.15;
+        let r = raster(&plan, &shaped, &fonts, 1.0).unwrap();
+        assert_eq!(r.quads.len(), quads, "stroke alpha {alpha}");
+        if quads == 0 {
+            let inline = fin_captions::raster_with(&plan, &shaped, &fonts, 1.0, Scaled::Inline);
+            assert_eq!(r, inline.unwrap());
+        }
+    }
+}
+
+/// Fills keep word order: a popped word's fill over an earlier word's is drawn as the block
+/// draws it, so it keeps its quad (`inline_scaled_word_in_block`, "caption" at ×1.5 over
+/// "Hello"), but over a later word's ("Hello" at ×1.5 over "caption") it would hide what the
+/// block draws on top, so the block is drawn inline.
+#[test]
+fn pop_under_a_later_fill_is_drawn_inline() {
+    let (mut plan, shaped, fonts) = prepare(paint(false, false), SIZE);
+    plan.words[0].scale = 1.5;
+    let r = raster(&plan, &shaped, &fonts, 1.0).unwrap();
+    let inline = fin_captions::raster_with(&plan, &shaped, &fonts, 1.0, Scaled::Inline).unwrap();
+    assert_eq!(r, inline);
+    assert!(r.quads.is_empty());
+}

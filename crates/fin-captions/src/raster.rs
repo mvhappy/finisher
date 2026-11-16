@@ -172,6 +172,17 @@ pub(crate) struct WordOutlines<'a> {
     pub(crate) stroke: f32,
     pub(crate) outlines: Vec<Outline>,
     pub(crate) emoji: Vec<emoji::Planned<'a>>,
+    /// The planned boxes of what it draws, output px (the quads' overlap check,
+    /// `animate::Clearance`).
+    pub(crate) ink: Ink,
+}
+
+/// A word's planned boxes, output px `[left, top, right, bottom]`: the union of its strokes,
+/// and of its fill pass (fills and emoji); `None` for none.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct Ink {
+    pub(crate) stroke: Option<[f64; 4]>,
+    pub(crate) fill: Option<[f64; 4]>,
 }
 
 impl WordOutlines<'_> {
@@ -182,8 +193,15 @@ impl WordOutlines<'_> {
             stroke: 0.0,
             outlines: Vec::new(),
             emoji: Vec::new(),
+            ink: Ink::default(),
         }
     }
+}
+
+/// `ink` grown to hold `[left, top, right, bottom]`.
+pub(crate) fn grow(ink: &mut Option<[f64; 4]>, [l, t, r, b]: [f64; 4]) {
+    let u = ink.get_or_insert([l, t, r, b]);
+    *u = [u[0].min(l), u[1].min(t), u[2].max(r), u[3].max(b)];
 }
 
 /// Glyph `g`'s pen position (baseline) in absolute output px.
@@ -205,7 +223,8 @@ fn pen_at(g: &Glyph, pen: &Pen) -> Result<(f64, f64), CoreError> {
     Ok((cx + (x - cx) * pen.grow, cy + (y - cy) * pen.grow))
 }
 
-/// Glyph `g`'s outline placed for `pen`, planned in `plan`; `None` when it draws nothing.
+/// Glyph `g`'s outline placed for `pen`, planned in `plan` (its boxes grown into `ink`); `None`
+/// when it draws nothing.
 fn place(
     scaler: &mut Scaler<'_>,
     g: &Glyph,
@@ -213,6 +232,7 @@ fn place(
     fill: bool,
     plan: &mut Plan,
     scratch: &mut Scratch,
+    ink: &mut Ink,
 ) -> Result<Option<Outline>, CoreError> {
     let (x, y) = pen_at(g, pen)?;
     let Some(mut outline) = scaler.scale_outline(g.id) else {
@@ -225,16 +245,18 @@ fn place(
     outline.transform(&Transform::new(1.0, 0.0, 0.0, -1.0, x as f32, y as f32));
     // The boxes zeno will give the masks: its own bounds of the styled path (the stroker runs,
     // nothing is rasterised), which `Mask::render` snaps out exactly as `Plan::add` does.
-    let mut planned = |what: &str, style: Style| -> Result<(), CoreError> {
+    let mut planned = |what: &str, style: Style, into: &mut Option<[f64; 4]>| {
         let b = scratch.bounds(outline.path(), style, None);
-        let (x0, y0) = (f64::from(b.min.x), f64::from(b.min.y));
-        plan.add(what, x0, y0, f64::from(b.max.x), f64::from(b.max.y))
+        let r = [b.min.x, b.min.y, b.max.x, b.max.y].map(f64::from);
+        grow(into, r);
+        plan.add(what, r[0], r[1], r[2], r[3])
     };
     if pen.stroke > 0.0 {
-        planned("glyph stroke", Style::Stroke(stroke::style(pen.stroke)))?;
+        let style = Style::Stroke(stroke::style(pen.stroke));
+        planned("glyph stroke", style, &mut ink.stroke)?;
     }
     if fill {
-        planned("glyph", Style::Fill(Fill::NonZero))?;
+        planned("glyph", Style::Fill(Fill::NonZero), &mut ink.fill)?;
     }
     Ok(Some(outline))
 }
@@ -271,6 +293,7 @@ impl<'a> Faces<'a> {
             stroke: pen.stroke,
             outlines: Vec::new(),
             emoji: Vec::new(),
+            ink: Ink::default(),
         };
         if !fill && pen.stroke <= 0.0 {
             return Ok(out);
@@ -316,13 +339,15 @@ impl<'a> Faces<'a> {
                     Some(Found::Image(strike)) => {
                         if fill {
                             let (x, y) = pen_at(g, pen)?;
-                            out.emoji
-                                .push(emoji::place(&strike, x, y, f64::from(ppem), plan)?);
+                            let e = emoji::place(&strike, x, y, f64::from(ppem), plan)?;
+                            grow(&mut out.ink.fill, e.rect().map(f64::from));
+                            out.emoji.push(e);
                         }
                     }
                     Some(Found::Unusable) => {}
                     None => {
-                        if let Some(o) = place(&mut scaler, g, pen, fill, plan, scratch)? {
+                        let ink = &mut out.ink;
+                        if let Some(o) = place(&mut scaler, g, pen, fill, plan, scratch, ink)? {
                             out.outlines.push(o);
                         }
                     }
