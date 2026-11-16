@@ -5,7 +5,7 @@ import { Rpc } from "effect/rpc";
 import { Schema } from "effect";
 import { MediaListenPayload, MediaListenSuccess, MediaPcmPayload, MediaPcmSuccess, MediaWaveformPayload, MediaWaveformSuccess } from "./audio.ts";
 import { FinError } from "./errors.ts";
-import { MediaRenderPayload, MediaRenderSuccess } from "./render.ts";
+import { MediaRenderPayload, MediaRenderSuccess, MediaTemplatesPayload, MediaTemplatesSuccess } from "./render.ts";
 import { AssetReprobePayload, AssetReprobeSuccess, MediaCacheGcPayload, MediaCacheGcSuccess, MediaCacheStatusSuccess, MediaCapabilitiesSuccess, MediaLookPayload, MediaLookSuccess, MediaProbeDeepPayload, MediaProbeDeepSuccess, MediaProxyPayload, MediaProxyStatusPayload, MediaProxyStatusSuccess, MediaProxySuccess, MediaThumbsPayload, MediaThumbsSuccess, MediaUrlPayload, MediaUrlSuccess } from "./media.ts";
 
 export const MEDIA_RPCS = [
@@ -34,4 +34,6 @@ export const MEDIA_RPCS = [
   Rpc.make("media.listen", { payload: MediaListenPayload, success: MediaListenSuccess, error: FinError }),
   /** 6E Task 14: an export (or a QA render) of a range, after its preflight and `PreRender` (payloads in `render.ts`). */
   Rpc.make("media.render", { payload: MediaRenderPayload, success: MediaRenderSuccess, error: FinError }),
+  /** 6E Task 15: the format templates and whether this machine can produce each (`fin render --list-templates`). */
+  Rpc.make("media.templates", { payload: MediaTemplatesPayload, success: MediaTemplatesSuccess, error: FinError }),
 ] as const;

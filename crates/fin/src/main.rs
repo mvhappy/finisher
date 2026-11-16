@@ -16,6 +16,7 @@ mod deadline;
 mod diag;
 mod endpoint;
 mod follow;
+mod interrupt;
 mod map;
 mod output;
 mod paths;
@@ -70,6 +71,7 @@ use commands::media_caps::MediaCmd;
 use commands::param::ParamCmd;
 use commands::plugin::{PluginCmd, RegistryCmd};
 use commands::project::ProjectCmd;
+use commands::render::RenderArgs;
 use commands::review::ReviewCmd;
 use commands::search::SearchArgs;
 use commands::style::StyleCmd;
@@ -131,6 +133,7 @@ enum Cmd {
     Eval(EvalCmd),
     Look(LookArgs),
     Listen(ListenArgs),
+    Render(RenderArgs),
     #[command(subcommand)]
     Job(JobCmd),
     Wait(WaitArgs),
@@ -372,6 +375,7 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
         Some(Cmd::Eval(c)) => commands::eval::run(backend()?.as_ref(), g, &c),
         Some(Cmd::Look(a)) => commands::look::run(backend()?.as_ref(), g, &a),
         Some(Cmd::Listen(a)) => commands::listen::run(backend()?.as_ref(), g, &a),
+        Some(Cmd::Render(a)) => commands::render::run(backend()?.as_ref(), g, &a),
         Some(Cmd::Job(c)) => commands::job::run(backend()?.as_ref(), &c),
         Some(Cmd::Wait(a)) => commands::job::wait(backend()?.as_ref(), &a),
         Some(Cmd::Approval(c)) => commands::approval::run(backend()?.as_ref(), &c),
@@ -430,7 +434,17 @@ fn main() {
     diag::test_panic();
     let result = deadline::start().and_then(|()| run(std::env::args_os().collect()));
     let code = match &result {
+        // Ctrl-C while following a job (`fin render`, 6E Decision 21): 130 whatever the answer,
+        // also when the job had already finished and its report is printed.
+        Ok(doc) if interrupt::requested() => {
+            output::ok(doc);
+            interrupt::EXIT
+        }
         Ok(doc) => output::ok(doc),
+        Err(e) if interrupt::requested() => {
+            output::error(e);
+            interrupt::EXIT
+        }
         Err(e) => output::error(e),
     };
     diag::finish(&result, code);

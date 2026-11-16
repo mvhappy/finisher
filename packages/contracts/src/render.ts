@@ -33,3 +33,29 @@ export const MediaRenderPayload = Schema.Struct({
  * template was named: `{template, wanted, reason: aspect | unsupported, aspect}`.
  */
 export const MediaRenderSuccess = Schema.Unknown;
+
+/** `media.templates` (Task 15, `fin render --list-templates`): `purpose` as `media.render`'s (`export` when absent). */
+export const MediaTemplatesPayload = Schema.Struct({
+  purpose: Schema.optional(Schema.Literals(["export", "qaRender"])),
+});
+
+/**
+ * Every format template, first-party ones first, then each serving content pack's (`pack`), and
+ * whether this machine can produce it under the purpose (its encoders only: the size and the
+ * H.264 level depend on a timeline); `note` says why not, `unsupported` is the refusal.
+ */
+export const MediaTemplatesSuccess = Schema.Struct({
+  templates: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      title: Schema.String,
+      version: Schema.Number,
+      video: Schema.String,
+      audio: Schema.String,
+      pack: Schema.optional(Schema.Struct({ id: Schema.String, version: Schema.String })),
+      supported: Schema.Boolean,
+      note: Schema.optional(Schema.String),
+      unsupported: Schema.optional(Schema.Unknown),
+    }),
+  ),
+});

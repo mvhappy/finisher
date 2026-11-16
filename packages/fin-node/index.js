@@ -16,7 +16,7 @@ export { MEDIA_READ_MAX, MediaCache } from "./media-cache.js";
 export { mediaThumbsPlan } from "./media-thumbs.js";
 export { mediaPcmPlan, mediaWavePlan } from "./media-pcm.js";
 export { mediaProxyPlan, mediaVersions } from "./media-proxy.js";
-export { checkExportOutput, exportCommitBound, exportFileMatches, exportPreflight, exportVideoHardware, renderFactsDigest, templateFind, templateList } from "./media-export.js";
+export { checkExportOutput, exportCommitBound, exportFileMatches, exportPreflight, exportTemplateSupport, exportVideoHardware, renderFactsDigest, templateFind, templateList } from "./media-export.js";
 export { PipeServer } from "./pipe.js";
 export { decodePluginCall, permissionRisks, PluginCommandArgs, pluginCommandOutcome, pluginProjectView } from "./plugin-calls.js";
 export { checkServerDataLocal, serverId } from "./server-data.js";

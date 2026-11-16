@@ -339,6 +339,8 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
   // 6E Task 14: an export reads the project and submits a `media.render` job; naming `out` or
   // replacing a file (`overwrite`) writes: `project.write` too (finisherd's `exportScopes` agrees).
   "media.render": { scopes: ["project.read", "jobs.submit"], resolve: [...BRANCH, "outFile"], escalate: (p) => (p.out === undefined && p.overwrite !== true ? [] : ["project.write"]) },
+  // 6E Task 15: the templates and what this machine can produce, as `media.capabilities` reads it.
+  "media.templates": { scopes: ["server.read"] },
   // 6B-1 Task 11: a write of the branch (one `asset.reprobe` record); `deep` also runs a job.
   "asset.reprobe": {
     scopes: ["project.write"],

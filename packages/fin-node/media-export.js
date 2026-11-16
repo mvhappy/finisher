@@ -43,3 +43,9 @@ export function renderFactsDigest(facts) {
 export function exportVideoHardware(template, purpose, caps) {
   return sync(() => native.exportVideoHardware(JSON.stringify(template), purpose, caps == null ? null : JSON.stringify(caps)));
 }
+
+/** Whether this machine can produce a template (`null`) or why not; see `media-export.d.ts`. */
+export function exportTemplateSupport(template, purpose, caps) {
+  const e = sync(() => native.exportTemplateSupport(JSON.stringify(template), purpose, caps == null ? null : JSON.stringify(caps)));
+  return e == null ? null : JSON.parse(e);
+}

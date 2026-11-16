@@ -1,6 +1,6 @@
 // Types of `media-export.js` (re-exported by `index.d.ts`): the export preflight and the
 // first-party format templates (6E plan Task 8a, Decision 9), and the commit's checks (Task 13).
-import type { ExportReport, FormatTemplate, MediaCapabilities, PreflightFacts, PreflightReport, Rational, RenderFacts, RenderPurpose } from "@finisher/core-types";
+import type { CoreError, ExportReport, FormatTemplate, MediaCapabilities, PreflightFacts, PreflightReport, Rational, RenderFacts, RenderPurpose } from "@finisher/core-types";
 
 /**
  * 6E Decision 9: every refusal and warning of an export over its pre-submit facts (`renderFacts`
@@ -51,3 +51,11 @@ export declare function renderFactsDigest(facts: RenderFacts): string;
  * the job takes the `hwenc` pool, else `cpu` (6E Decision 1). `false` when no encoder serves it.
  */
 export declare function exportVideoHardware(template: FormatTemplate, purpose: RenderPurpose, caps?: MediaCapabilities | null): boolean;
+
+/**
+ * Whether an encoder on this machine serves an export of `template` under `purpose` (the export
+ * encoder choice over `caps`, the v2 capability answer, or the static tables): `null`, else the
+ * refusal (`EXPORT_TEMPLATE_UNSUPPORTED`, with `details.offer: "av1-web"` where the codec plugin
+ * would serve it). Only the encoders: the size and the H.264 level need a timeline (6E Task 15).
+ */
+export declare function exportTemplateSupport(template: FormatTemplate, purpose: RenderPurpose, caps?: MediaCapabilities | null): CoreError | null;

@@ -157,6 +157,35 @@ impl TimedConn {
     pub fn read_line(&mut self) -> io::Result<String> {
         self.run(Op::ReadLine)
     }
+
+    /// [`TimedConn::read_line`] with no timeout, asking `go_on` every `tick` while it waits (a
+    /// stream that may be quiet for hours). `Ok(None)` when `go_on` said stop: the read is left
+    /// outstanding, so the connection is poisoned and must be dropped.
+    pub fn poll_line(
+        &mut self,
+        tick: Duration,
+        mut go_on: impl FnMut() -> bool,
+    ) -> io::Result<Option<String>> {
+        if self.poisoned {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "an earlier operation on this connection timed out",
+            ));
+        }
+        let stopped = || io::Error::new(io::ErrorKind::BrokenPipe, "the connection worker stopped");
+        self.ops.send(Op::ReadLine).map_err(|_| stopped())?;
+        loop {
+            match self.results.recv_timeout(tick) {
+                Ok(result) => return result.map(Some),
+                Err(RecvTimeoutError::Timeout) if go_on() => {}
+                Err(RecvTimeoutError::Timeout) => {
+                    self.poisoned = true;
+                    return Ok(None);
+                }
+                Err(RecvTimeoutError::Disconnected) => return Err(stopped()),
+            }
+        }
+    }
 }
 
 #[cfg(test)]

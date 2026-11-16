@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde_json::{Value, json};
 
 use crate::commands::{
-    asset, branch, clip, drop, history, listen, look, project, review, try_cmd, view,
+    asset, branch, clip, drop, history, listen, look, project, render, review, try_cmd, view,
 };
 
 pub struct Command {
@@ -174,6 +174,14 @@ pub const COMMANDS: &[Command] = &[
         summary: "loudness, peaks, clipping, silences and loudest moments of a range, per track and for the mix (server only)",
         write: false,
         schema: || schema_of::<listen::ListenArgs>("listen"),
+    },
+    Command {
+        name: "render",
+        group: "read",
+        args: "[--template <name>] [--from <t>] [--to <t>] [--out <file>] [--overwrite] [--qa] [--check] [--json] [--no-wait] | --list-templates",
+        summary: "export a range to an MP4 through a format template, following the job (server only; Ctrl-C cancels)",
+        write: false,
+        schema: || schema_of::<render::RenderArgs>("render"),
     },
     Command {
         name: "view",
