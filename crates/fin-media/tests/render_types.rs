@@ -190,6 +190,7 @@ fn params(purpose: RenderPurpose) -> RenderParams {
         out: None,
         overwrite: false,
         resolution: None,
+        rate: None,
         confine: None,
         plan_samples: vec![],
         audio_plan: None,

@@ -153,6 +153,12 @@ pub struct RenderParams {
     /// renders; `prepare` refuses one that is not the timeline's (`JOB_PARAMS_INVALID`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolution: Option<Size>,
+    /// The timeline's rate at `rev` (the preflight facts' `range.rate`), when the submitter names
+    /// it: the commit hook's bound counts the range's frames at it (`preflight::commit_bound`),
+    /// so it holds below 1 fps; `prepare` refuses one that is not the timeline's, and params
+    /// without one when the timeline runs below 1 fps (`JOB_PARAMS_INVALID {field: rate}`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate: Option<Rational>,
     /// The destination's confinement (`project` for an agent's or an MCP principal's export);
     /// read by `finisherd` only, at preflight and at the commit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -239,6 +245,14 @@ impl RenderParams {
                     "{}x{} is not a frame of 1 to {MAX_RESOLUTION} pixels a side",
                     r.width, r.height
                 ),
+            ));
+        }
+        if let Some(rate) = self.rate
+            && !rate.is_positive()
+        {
+            return Err(invalid(
+                "rate",
+                format!("{rate} is not a positive frame rate"),
             ));
         }
         if let Some(pack) = &self.pack

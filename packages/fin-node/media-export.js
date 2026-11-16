@@ -30,8 +30,8 @@ export function exportFileMatches(path, bytes, blake3, cancel) {
 }
 
 /** An upper bound of an export's size cap from its params; see `media-export.d.ts`. */
-export function exportCommitBound(template, from, to) {
-  return sync(() => native.exportCommitBound(JSON.stringify(template), String(from), String(to)));
+export function exportCommitBound(template, from, to, rate) {
+  return sync(() => native.exportCommitBound(JSON.stringify(template), String(from), String(to), rate == null ? null : String(rate)));
 }
 
 /** The `factsDigest` of render facts; see `media-export.d.ts`. */

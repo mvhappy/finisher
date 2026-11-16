@@ -18840,6 +18840,14 @@
         "purpose": {
           "$ref": "#/$defs/RenderPurpose"
         },
+        "rate": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Rational"
+            }
+          ],
+          "description": "The timeline's rate at `rev` (the preflight facts' `range.rate`), when the submitter names\nit: the commit hook's bound counts the range's frames at it (`preflight::commit_bound`),\nso it holds below 1 fps; `prepare` refuses one that is not the timeline's, and params\nwithout one when the timeline runs below 1 fps (`JOB_PARAMS_INVALID {field: rate}`)."
+        },
         "resolution": {
           "allOf": [
             {

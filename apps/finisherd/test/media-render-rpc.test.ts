@@ -182,6 +182,8 @@ describe("the request", () => {
     expect(p.factsDigest).toMatch(/^[0-9a-f]{64}$/);
     // The timeline's size at the checked rev (the facts'), which `prepare` holds against the timeline.
     expect(p.resolution).toEqual({ width: 160, height: 90 });
+    // And its rate, which the commit hook's bound counts the range's frames at.
+    expect(p.rate).toBe("30");
     expect(p).not.toHaveProperty("pack");
     expect(p).not.toHaveProperty("out");
     // `--out`, `--overwrite` and `--qa` reach the params.

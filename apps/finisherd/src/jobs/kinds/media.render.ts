@@ -99,10 +99,11 @@ export function renderMemory(p: RenderParams): MemoryRule {
 /**
  * The commit hook's bound (Decision 16): 60 s plus an upper bound of the file's size cap at
  * 10 MB/s (`exportCommitBound`: from the params alone, since `prepare` and `resourceHealthy` read
- * it too, before the timeline's size and rate are known), at most the job's own 12 h.
+ * it too, before the timeline's size is known; the range's frames are counted at `params.rate`, so
+ * the bound holds below 1 fps too), at most the job's own 12 h.
  */
 export function renderHookTimeoutS(p: RenderParams): number {
-  const bound = exportCommitBound(p.template, p.from, p.to);
+  const bound = exportCommitBound(p.template, p.from, p.to, p.rate ?? null);
   return Math.min(RENDER_TIMEOUT_S, COMMIT_BASE_S + Math.ceil(bound / COMMIT_FLOOR_BYTES_PER_S));
 }
 

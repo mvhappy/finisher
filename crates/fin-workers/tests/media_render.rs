@@ -220,6 +220,7 @@ impl Fixture {
             out: None,
             overwrite: false,
             resolution: None,
+            rate: None,
             confine: None,
             plan_samples: range
                 .sample_frames()

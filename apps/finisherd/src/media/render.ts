@@ -226,6 +226,8 @@ export function render(deps: RenderRpcDeps, caller: RenderCaller, req: RenderReq
       timeline: facts.timeline,
       // The timeline's size at `rev`: the job's memory rule reads it, `prepare` checks it.
       resolution: { width: facts.resolution.width, height: facts.resolution.height },
+      // And its rate: the commit hook's bound counts the range's frames at it (below 1 fps too).
+      rate: facts.range.rate,
       from: facts.range.from,
       to: facts.range.to,
       template: resolved.template,

@@ -105,6 +105,7 @@ fn params(fx: &Fixture, from: Rational, to: Rational, fixed: Option<[u32; 2]>) -
         out: None,
         overwrite: false,
         resolution: None,
+        rate: None,
         confine: None,
         plan_samples: at
             .into_iter()

@@ -10972,6 +10972,13 @@ export interface RenderParams {
   projectId: string;
   purpose: RenderPurpose;
   /**
+   * The timeline's rate at `rev` (the preflight facts' `range.rate`), when the submitter names
+   * it: the commit hook's bound counts the range's frames at it (`preflight::commit_bound`),
+   * so it holds below 1 fps; `prepare` refuses one that is not the timeline's, and params
+   * without one when the timeline runs below 1 fps (`JOB_PARAMS_INVALID {field: rate}`).
+   */
+  rate?: Rational;
+  /**
    * The timeline's resolution at `rev` (the preflight facts' `resolution`), when the submitter
    * names it: `finisherd` sizes the job's memory by the frame a `size: timeline` template
    * renders; `prepare` refuses one that is not the timeline's (`JOB_PARAMS_INVALID`).

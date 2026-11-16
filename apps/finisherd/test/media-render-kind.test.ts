@@ -391,6 +391,21 @@ describe("hookTimeoutS as a function of the params (5C, Coordination)", () => {
     expect(renderHookTimeoutS({ ...p, to: String(10 * 24 * 3600) })).toBe(RENDER_TIMEOUT_S);
   });
 
+  test("render_hook_bound_counts_the_rate_below_one_fps (Task 13 delayed review)", () => {
+    // One frame of 100 s for [0, 1) at 1/100 fps: the file lasts 100 s, not the 2 s a 1 fps
+    // count gives. With the params' rate the bound covers it; at 30 fps the rate changes little.
+    const slow = { template: av1Web(), from: "0", to: "1", rate: "1/100" } as unknown as RenderParams;
+    const perSecond = (16_000_000 + av1Web().audio.bitrate) / 8;
+    expect(exportCommitBound(slow.template, slow.from, slow.to, slow.rate)).toBeGreaterThanOrEqual(Math.ceil(perSecond * 100 * 1.5));
+    expect(exportCommitBound(slow.template, slow.from, slow.to)).toBeLessThan(perSecond * 100 * 1.5);
+    expect(renderHookTimeoutS(slow)).toBeGreaterThan(renderHookTimeoutS({ ...slow, rate: undefined } as unknown as RenderParams));
+    for (const [rate, to] of [["1/7", "3"], ["1001/30000", "7"], ["30000/1001", "7"], ["30", "25"]] as const) {
+      const frames = Math.ceil(Number(to) * (Number(rate.split("/")[0]) / Number(rate.split("/")[1] ?? 1)));
+      const seconds = frames / (Number(rate.split("/")[0]) / Number(rate.split("/")[1] ?? 1));
+      expect(exportCommitBound(av1Web(), "0", to, rate), rate).toBeGreaterThanOrEqual(Math.floor(perSecond * seconds * 1.5));
+    }
+  });
+
   test("audio_phase_survives_short_stall", async () => {
     // The stall timer resets on progress only (fin-jobhost); a render reports progress from every
     // phase, the audio ones too (Task 9's cadence), so a short `stallS` holds while it does.
