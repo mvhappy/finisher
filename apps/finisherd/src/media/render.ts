@@ -15,7 +15,8 @@
 // is submitted; its context reaches the caller's session. Then the job is submitted with the rev
 // and the facts' digest the preflight checked (the kind's `prepare` re-checks them there), and
 // the RPC answers `{job}` (`wait: false`, how `fin render` follows it) or waits for the export
-// report. `PostRender` is the kind's (`jobs/kinds/media.render.ts`).
+// report. The params carry the timeline's resolution from the facts (the kind sizes its memory
+// by it; `prepare` refuses one that is not the timeline's). `PostRender` is the kind's (`jobs/kinds/media.render.ts`).
 import type { FinError, JobOwner, JobView, Principal, Session } from "@finisher/contracts";
 import type { FormatTemplate, PreflightReport, RenderParams, RenderPurpose } from "@finisher/core-types";
 import { renderFactsDigest, templateFind } from "@finisher/fin-node";
@@ -216,6 +217,8 @@ export function render(deps: RenderRpcDeps, caller: RenderCaller, req: RenderReq
       rev: facts.rev,
       factsDigest: renderFactsDigest(facts),
       timeline: facts.timeline,
+      // The timeline's size at `rev`: the job's memory rule reads it, `prepare` checks it.
+      resolution: { width: facts.resolution.width, height: facts.resolution.height },
       from: facts.range.from,
       to: facts.range.to,
       template: resolved.template,

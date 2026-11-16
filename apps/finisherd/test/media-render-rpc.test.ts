@@ -163,6 +163,8 @@ describe("the request", () => {
     expect(s.submitted[0]!.kind).toBe(MEDIA_RENDER);
     expect(p).toMatchObject({ projectId: s.p.id, branch: "main", rev: 1, timeline: "tl1", from: "0", to: "1/2", purpose: "export", outName: "export.mp4", template: first("av1-web") });
     expect(p.factsDigest).toMatch(/^[0-9a-f]{64}$/);
+    // The timeline's size at the checked rev (the facts'), which `prepare` holds against the timeline.
+    expect(p.resolution).toEqual({ width: 160, height: 90 });
     expect(p).not.toHaveProperty("pack");
     expect(p).not.toHaveProperty("out");
     // `--out`, `--overwrite` and `--qa` reach the params.
