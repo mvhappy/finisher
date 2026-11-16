@@ -1,9 +1,10 @@
 //! SVG: a **sniff**, nothing more (6D Decision 13; owner decision 2026-11-15, Task 14 review of
 //! 34c18953 B1). A text file whose first element, past white space, a byte-order mark and the
 //! prolog (comments, processing instructions, a DOCTYPE), is `<svg` or `<PREFIX:svg` within its
-//! first 64 KiB (re-review of fd583fd4 S4, follow-up review of 6b3cffbb) is kind `svg`. fin-probe never parses XML or CSS: the pre-pass (`fin_graphics::svg::sanitise`)
-//! and usvg's conversion run only inside `media.svgCheck`'s throwaway worker, whose answer gives
-//! the size (`image`) and the font families. What is not an SVG after all (another root, no
+//! first 64 KiB (re-review of fd583fd4 S4, follow-up review of 6b3cffbb) is kind `svg`.
+//! fin-probe never parses XML or CSS: the pre-pass (`fin_graphics::svg::sanitise`) and usvg's
+//! conversion run only inside `media.svgCheck`'s throwaway worker, whose answer gives the size
+//! (`image`) and the font families. What is not an SVG after all (another root, no
 //! size in px, an `<!ENTITY`) is that check's `SVG_INVALID`/`SVG_UNSAFE`.
 //!
 //! With a stage (`probe_svg`, `probe_with_svg`) the exact bytes are copied there from the same
