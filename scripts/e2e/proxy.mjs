@@ -3,7 +3,8 @@
 // time (no media file is committed): an AV1 CFR clip and an AV1 VFR clip rotated 90° (`make_fixture`,
 // everywhere), a third AV1 clip only the library holds, and an H.264 clip whose row depends on the
 // machine: macOS and Windows proxy one written by the OS encoder once its backend reports H.264
-// (6B-1 Tasks 5 and 7; skipped with a notice until then, `FIN_REQUIRE_PLATFORM_CODECS=1` fails),
+// (6B-1 Tasks 5 and 8 on macOS, 7 on Windows; skipped with a notice where the report names none,
+// `FIN_REQUIRE_PLATFORM_CODECS=1` fails),
 // and Linux refuses a container-only H.264 file with `CODEC_UNAVAILABLE` and `laterBatch` guidance
 // (6B-2 adds VA-API). Checked: the library's `proxy540` stage makes the `540` proxies by itself;
 // `fin media proxy` answers them from the cache and makes the `1080` ones; `fin look` at seven
@@ -12,7 +13,7 @@
 // an HTTP range request returning the exact bytes of the entry's file; `fin cache status` by
 // recipe; `fin cache gc` refused to `fin` (`HUMAN_ONLY`), the console's `gc --to 0` evicting only
 // what the open project does not pin, and everything once it closes; the journal's media entries
-// (the Task 19 fields in `task19Diagnostics`; refusal guidance waits on Task 8). Needs a GPU adapter
+// (the Task 19 fields in `task19Diagnostics`; refusal guidance since Task 8). Needs a GPU adapter
 // (`FIN_GPU`): skipped without one, unless `FIN_REQUIRE_GPU=1`.
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -44,7 +45,8 @@ async function fileUntil(sd, cwd, lib, rel, what, pred, timeoutMs = 120_000) {
       return r.status === 0 && pred(r.json);
     },
     timeoutMs,
-    () => `: ${JSON.stringify(last).slice(0, 600)}`,
+    // The stage's row first (the file's own fields fill the first 600 characters otherwise).
+    () => `: ${JSON.stringify(stageOf(last) ?? null)} ${JSON.stringify(last).slice(0, 300)}`,
     500,
   );
   return last;
@@ -121,7 +123,7 @@ export async function run() {
     if (h264 === "refuse") {
       const r = finRaw(sd, project, ["media", "proxy", asset["h.mp4"], "--tier", "540"]);
       assertEqual([r.status, errorCode(r.text)], [5, "CODEC_UNAVAILABLE"], "the H.264 proxy on Linux");
-      // The fields the refusal must carry; guidance (Task 8) may join them.
+      // The fields the refusal must carry, and (Task 8) its guidance.
       assertEqual([r.json.error.details?.codec, r.json.error.details?.direction], ["h264", "decode"], "CODEC_UNAVAILABLE details");
       if (TASK8) h264Guidance(h264Row(caps), r.json);
       else log("NOTE: laterBatch 6B-2 guidance on the H.264 row and refusal waits on 6B-1 Task 8 (h264Guidance, TASK8 in proxy-lib.mjs)");

@@ -49,7 +49,7 @@ static MEDIA: &[KindParams] = &[
     },
     KindParams {
         kind: "media.capabilities",
-        version: 1,
+        version: 2,
         validate: validate_as::<CapabilitiesParams>,
         schema: schema_as::<CapabilitiesParams>,
     },

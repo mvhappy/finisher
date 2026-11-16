@@ -1,41 +1,31 @@
-//! `media.capabilities` v1 (plan 6A Task 13; the journal's event is v2, 6B-1 Task 19): what this machine decodes and encodes, the GPU a
-//! render would use and the worker's versions. A warm worker answers from what it already
-//! holds: the codec table is fixed per build and the GPU is the probe's (6D: the best of up to
-//! three enumerations, kept for the next job; one a look opened without a pin is replaced). A
-//! machine with no adapter, not even a software one, answers `gpu: null`; any other GPU error,
-//! a missing pinned adapter included, is the job's.
+//! `media.capabilities` v2 (plan 6B-1 Task 8; its journal event is `kv` 3 since 6D): the
+//! capability probe's report (`fin_codecs::probe`: per codec, profile and bit depth what this
+//! machine decodes and encodes and through which backend, with guidance for every gap; the
+//! encoders that passed their test clip, with intra-only speed and session limit; those left
+//! out, and the decoders it dropped), the GPU a render would use and the worker's versions and
+//! confinement. A warm worker probes once and answers from what it holds, unless the report is
+//! provisional (a timeout left something out, perhaps for the machine's load: it probes again
+//! next time, and the answer says `provisional`); the server keeps the answer for its run,
+//! asking again after a provisional one (`caps.ts`);
+//! the GPU is the probe's (6D: the best of up to three enumerations, kept for the next job; one a
+//! look opened without a pin is replaced). A machine with no adapter, not even a software one,
+//! answers `gpu: null`, and so does an unpinned adapter that gave no device or an unknown
+//! `FIN_GPU`; a failed **pin** (missing, malformed, outside `FIN_GPU`'s backends, or a pinned
+//! adapter that gave no device, retried on a fresh worker, review O1) is the job's error.
 
-use fin_codecs::{CodecSupport, Support};
+use fin_codecs::probe::{self, Report};
 use fin_jobs::worker::JobCtx;
 use fin_jobs::{JobError, StartJob};
 use fin_media::RENDER_VERSION;
 use fin_media::jobs::{
-    CapSupport, CapabilitiesParams, CodecCapabilities, LegacyCodecCaps, LegacyMediaCapabilities,
-    LegacyWorkerInfo, WorkerSandbox,
+    CapabilitiesParams, GpuAdapter, MediaCapabilities, WorkerInfo, WorkerSandbox,
 };
 use serde_json::Value;
 
+use super::diag;
 use super::look::{adapter, open_gpu};
-use super::pin_failure;
+use super::no_adapter;
 use super::{Warm, job_error};
-use super::{caps_report, diag};
-
-fn support(s: Support) -> CapSupport {
-    match s {
-        Support::Hardware => CapSupport::Hardware,
-        Support::Software => CapSupport::Software,
-        Support::None => CapSupport::None,
-    }
-}
-
-fn codec(c: &CodecSupport) -> LegacyCodecCaps {
-    LegacyCodecCaps {
-        codec: c.codec,
-        decode: support(c.decode),
-        encode: support(c.encode),
-        backends: c.backends.clone(),
-    }
-}
 
 /// The sandbox in force (sp6 §3.5.1, §15): `landlock` once the worker profile's Landlock phase
 /// restricted this process (Linux, no seccomp yet; Windows after the AppContainer token check),
@@ -51,35 +41,44 @@ pub(crate) fn sandbox() -> WorkerSandbox {
     }
 }
 
+/// The answer of `report` with `gpu` and `sandbox` (the worker's own facts).
+pub(crate) fn answer(
+    report: &Report,
+    gpu: Option<GpuAdapter>,
+    sandbox: WorkerSandbox,
+) -> MediaCapabilities {
+    MediaCapabilities {
+        codecs: report.codecs.clone(),
+        audio: report.audio.clone(),
+        encoders: report.encoders.clone(),
+        excluded: report.excluded.clone(),
+        dropped: report.dropped.clone(),
+        // The host re-probes on it (`caps.ts`): a decoder's timeout has no `hung` exclusion.
+        provisional: report.provisional,
+        gpu,
+        worker: WorkerInfo {
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            render_version: RENDER_VERSION,
+            sandbox,
+            shader_digest: Some(fin_compositor::shader_digest().to_string()),
+        },
+    }
+}
+
 pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Value, JobError> {
     serde_json::from_value::<CapabilitiesParams>(job.params.clone())
         .map_err(|e| JobError::new("JOB_PARAMS_INVALID", format!("params: {e}")))?;
     // The probe's GPU (6D): the best of up to three enumerations, the identity `finisherd`
-    // pins. No adapter at all is `gpu: null`; a pin that is missing or malformed is the job's
-    // error, never a null that would hide it.
-    let gpu = match open_gpu(warm, true) {
-        Ok(state) => Some(adapter(state.gpu.info())),
-        Err(e) if e.code == "GPU_UNAVAILABLE" && !pin_failure(&e) => None,
-        Err(e) => return Err(e),
-    };
-    let result = LegacyMediaCapabilities {
-        codecs: CodecCapabilities {
-            video: warm.caps.video.iter().map(codec).collect(),
-        },
-        gpu,
-        worker: LegacyWorkerInfo {
-            version: env!("CARGO_PKG_VERSION").to_string(),
-            render_version: RENDER_VERSION,
-            sandbox: sandbox(),
-            shader_digest: Some(fin_compositor::shader_digest().to_string()),
-        },
-    };
-    // Once per server run in practice: the server caches the answer (Task 13). Built only
-    // when diagnostics are on. The journal's kind is v2 (6B-1 Task 19), from the v2 report of the
-    // backends this worker has; the answer stays v1 until Task 8's probe answers v2.
+    // pins. No usable GPU is `gpu: null`; a failed pin is the job's error (`no_adapter`), never a
+    // null the host would keep as final.
+    let gpu = gpu_of(open_gpu(warm, true).map(|state| adapter(state.gpu.info())))?;
+    // The probe runs once per worker (the server asks once per run, again after a provisional
+    // answer): its encoders' test clips and session counts take a few hundred milliseconds.
+    let report = kept(&mut warm.report, || probe::probe(&warm.probe));
+    let result = answer(&report, gpu, sandbox());
+    // Built only when diagnostics are on (journal kind v2, Task 19).
     if ctx.diagnostics() {
-        let report = caps_report::report(&warm.probe, result.gpu.clone(), sandbox());
-        let event = diag::capabilities_event(&report);
+        let event = diag::capabilities_event(&result);
         ctx.diag(
             "media.capabilities",
             serde_json::to_value(event).expect("capabilities serialise"),
@@ -87,4 +86,178 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
     }
     serde_json::to_value(result)
         .map_err(|e| job_error(fin_core::CoreError::new("INTERNAL", e.to_string())))
+}
+
+/// The answer's `gpu` from opening the probe's GPU.
+fn gpu_of(opened: Result<GpuAdapter, JobError>) -> Result<Option<GpuAdapter>, JobError> {
+    match opened {
+        Ok(gpu) => Ok(Some(gpu)),
+        Err(e) if no_adapter(&e) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// The report `slot` holds, else a fresh one from `probe`, kept in `slot` unless it is
+/// provisional ([`Report::provisional`]).
+fn kept(slot: &mut Option<Report>, probe: impl FnOnce() -> Report) -> Report {
+    if let Some(r) = slot {
+        return r.clone();
+    }
+    let r = probe();
+    if !r.provisional {
+        *slot = Some(r.clone());
+    }
+    r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fin_codecs::ProbeResult;
+    use fin_media::jobs::{Guidance, GuidanceCode};
+
+    /// 6D review O1 through the capability handler (codex-o review of 6B-1 Task 8): a failed pin
+    /// is the job's error (a pinned adapter that gave no device retried on a fresh worker), never
+    /// a final answer without a GPU; no usable GPU and nothing pinned answers `gpu: null`.
+    #[test]
+    fn only_a_failed_pin_is_the_jobs_error() {
+        use fin_jobs::Retry;
+        let unavailable = |details: Value| {
+            super::super::job_error(
+                fin_core::CoreError::new("GPU_UNAVAILABLE", "x").with_details(details),
+            )
+        };
+        // No usable GPU, and nothing pinned: the answer still arrives, with `gpu: null`.
+        for details in [
+            serde_json::json!({ "reason": "noAdapter" }),
+            serde_json::json!({ "reason": "noSoftwareAdapter" }),
+            serde_json::json!({ "reason": "noDevice", "pinned": false }),
+            serde_json::json!({ "FIN_GPU": "nope", "reason": "unknownChoice" }),
+        ] {
+            let got = gpu_of(Err(unavailable(details.clone())));
+            assert!(matches!(got, Ok(None)), "{details}");
+        }
+        let pinned = gpu_of(Err(unavailable(
+            serde_json::json!({ "choice": "Auto", "reason": "noDevice", "pinned": true }),
+        )));
+        let e = pinned.expect_err("a pinned device failure is the job's");
+        assert_eq!(e.details["reason"], "noDevice");
+        assert_eq!(e.retry, Retry::Fresh);
+        for details in [
+            serde_json::json!({ "reason": "adapterMissing", "wanted": "dx12:1002:7550" }),
+            serde_json::json!({ "reason": "badAdapterPin" }),
+            serde_json::json!({ "reason": "pinOutsideChoice" }),
+        ] {
+            assert!(
+                gpu_of(Err(unavailable(details.clone()))).is_err(),
+                "{details}"
+            );
+        }
+        let lost = super::super::job_error(fin_core::CoreError::new("GPU_DEVICE_LOST", "gone"));
+        assert_eq!(gpu_of(Err(lost)).expect_err("lost").retry, Retry::Fresh);
+    }
+
+    #[test]
+    fn a_provisional_report_is_probed_again() {
+        let fresh = |provisional| {
+            let mut r = probe::probe(&ProbeResult::software_only());
+            r.provisional = provisional;
+            r
+        };
+        let mut slot = None;
+        let mut probes = 0;
+        for _ in 0..2 {
+            let r = kept(&mut slot, || {
+                probes += 1;
+                fresh(true)
+            });
+            assert!(r.provisional);
+        }
+        assert_eq!(probes, 2, "a provisional report is not kept");
+        assert!(slot.is_none());
+        for _ in 0..2 {
+            kept(&mut slot, || {
+                probes += 1;
+                fresh(false)
+            });
+        }
+        assert_eq!(probes, 3, "a final report is kept");
+        assert!(slot.is_some());
+    }
+
+    /// The wire form of a decoder timeout's answer, as the host reads it
+    /// (`apps/finisherd/test/media-pools.test.ts` feeds the same file to the host's re-probe).
+    const DECODER_HUNG: &str = include_str!("../../tests/fixtures/caps-decoder-hung.json");
+
+    #[test]
+    fn a_decoder_timeout_answers_provisional() {
+        use fin_codecs::testing::fake::{DecodeBehaviour, FakeDecoderBackend};
+        use std::sync::Arc;
+        // VideoToolbox's AV1 decoder times out on its fixture; dav1d and SVT-AV1 pass; no
+        // encoder is left out. Only the answer's own flag says the answer is provisional.
+        let vt = (FakeDecoderBackend::new("videotoolbox", true, &[fin_media::VideoCodec::Av1]))
+            .behaving(DecodeBehaviour::Hang);
+        let backends = ProbeResult::new(
+            vec![vt.arc(), Arc::new(fin_codecs::av1::Dav1dBackend)],
+            vec![Arc::new(fin_codecs::av1::SvtBackend)],
+        );
+        let report = probe::probe(&backends);
+        assert!(report.provisional && report.excluded.is_empty());
+        let wire = serde_json::to_value(answer(&report, None, WorkerSandbox::None)).unwrap();
+        let fixture: Value = serde_json::from_str(DECODER_HUNG).unwrap();
+        for key in ["provisional", "dropped", "excluded", "encoders"] {
+            assert_eq!(wire.get(key), fixture.get(key), "{key}: {wire}");
+        }
+        // The fixture is a whole answer, as the host keeps it.
+        serde_json::from_value::<MediaCapabilities>(fixture).unwrap();
+    }
+
+    #[test]
+    fn the_event_holds_no_name_or_path_of_the_report() {
+        use crate::media::diag::capabilities_event;
+        let gpu = GpuAdapter {
+            backend: "vulkan".into(),
+            device_type: "Cpu".into(),
+            name: "llvmpipe (/home/someone/.local/lib/libvulkan_lvp.so)".into(),
+            vendor: 0x10005,
+            device: 0,
+            driver_major: Some(25),
+            software: true,
+            adapters_seen: 3,
+            pick: fin_core::events::payloads::AdapterPick::Software,
+            pinned: false,
+            pin_source: fin_core::events::payloads::AdapterPinSource::None,
+            driver_id: Some("0123456789abcdef".into()),
+        };
+        let report = probe::probe(&ProbeResult::software_only());
+        let mut r = answer(&report, Some(gpu), WorkerSandbox::Landlock);
+        // A future backend reporting its friendly name, and guidance text with a path in it.
+        r.encoders[0].backend = "Intel® Quick Sync Video H.264 Encoder MFT".into();
+        r.codecs[0].guidance.push(Guidance {
+            code: GuidanceCode::GpuDriver,
+            batch: None,
+            fix: "install C:\\Drivers\\gpu.inf".into(),
+        });
+        let text = serde_json::to_string(&capabilities_event(&r)).unwrap();
+        for banned in [
+            "someone",
+            "llvmpipe",
+            "Intel",
+            "MFT",
+            "Drivers",
+            "install",
+            env!("CARGO_PKG_VERSION"),
+        ] {
+            assert!(!text.contains(banned), "{banned}: {text}");
+        }
+        assert!(text.contains(r#""sandbox":"landlock""#), "{text}");
+        assert!(text.contains(r#""code":"gpuDriver""#), "{text}");
+        // How the adapter was chosen and pinned: a count, closed enums and a flag.
+        assert!(
+            text.contains(
+                r#""adaptersSeen":3,"pick":"software","pinned":false,"pinSource":"none""#
+            ),
+            "{text}"
+        );
+    }
 }

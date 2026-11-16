@@ -1,0 +1,9 @@
+{
+  "codecs": [],
+  "audio": [],
+  "encoders": [{ "backend": "svt-av1", "class": "software", "codec": "av1", "hw": false, "intraOnly": false }],
+  "dropped": [{ "backend": "videotoolbox", "class": "os", "codec": "av1", "reason": "hung" }],
+  "provisional": true,
+  "gpu": null,
+  "worker": { "version": "test", "renderVersion": 3, "sandbox": "none" }
+}

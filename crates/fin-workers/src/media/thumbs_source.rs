@@ -65,12 +65,14 @@ pub struct Source {
 }
 
 impl Source {
-    /// An open original (Dolby Vision profile 5 refused).
-    pub fn original(file: File, warm: &Warm) -> Result<Source, Fail> {
+    /// An open original (Dolby Vision profile 5 refused), decoded by the `planned` class's
+    /// first decoder when it has one (the key's class: `ProbeResult::preferring`), never by one
+    /// the job avoids (`Warm::backends`).
+    pub fn original(file: File, warm: &Warm, planned: VendorClass) -> Result<Source, Fail> {
         let reader = FrameReader::open_with_limit(
             file,
             &Limits::default(),
-            &warm.probe,
+            &warm.backends.preferring(planned),
             DecodeThreads::default(),
             WORKER_MAX_PIXELS,
         )?;
@@ -98,7 +100,7 @@ impl Source {
 
     /// The listed proxy entry `proxy` of the content `fingerprint` (module docs).
     pub fn proxy(proxy: &ManifestProxy, fingerprint: &str, warm: &Warm) -> Result<Source, Refusal> {
-        let o = proxy_source::open(proxy, fingerprint, &warm.probe)?;
+        let o = proxy_source::open(proxy, fingerprint, &warm.backends)?;
         if o.meta.render_version != RENDER_VERSION {
             return Err(Refusal::Invalid);
         }

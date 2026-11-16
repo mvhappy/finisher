@@ -45,6 +45,25 @@ pub fn vp9_decode_available() -> bool {
     sys::hardware_decode(u32::from_be_bytes(*b"vp09"))
 }
 
+/// Whether VideoToolbox decodes `codec` (at `profile`) in hardware on this machine
+/// (`VTIsHardwareDecodeSupported`; VP9 after its registration): the capability probe's answer
+/// for a row it has no fixture to decode (plan 6B-1 Task 8).
+pub fn hardware_decode(codec: VideoCodec, profile: Option<Profile>) -> bool {
+    let fourcc = match (codec, profile) {
+        (VideoCodec::H264, _) => b"avc1",
+        (VideoCodec::Hevc, _) => b"hvc1",
+        (VideoCodec::Av1, _) => b"av01",
+        (VideoCodec::Vp9, _) => {
+            sys::register_vp9();
+            b"vp09"
+        }
+        (VideoCodec::ProRes, Some(Profile::ProRes4444)) => b"ap4h",
+        (VideoCodec::ProRes, _) => b"apcn",
+        _ => return false,
+    };
+    sys::hardware_decode(u32::from_be_bytes(*fourcc))
+}
+
 impl DecoderBackend for VideoToolboxBackend {
     fn entry(&self) -> &'static BackendEntry {
         entry("videotoolbox")
