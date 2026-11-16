@@ -7,9 +7,10 @@
 //! allocated next to nothing.
 //!
 //! **Peak memory** of an accepted raster: the accumulation (16 B/px), the output (4 B/px), one
-//! coverage plane at a time (4 B/px) and the masks (1 B/px each, at most [`MAX_MASK_PIXELS`]
-//! together): at most `24 × MAX_RASTER_PIXELS + MAX_MASK_PIXELS` bytes = 224 MiB, plus the
-//! glyph outlines.
+//! coverage plane at a time (4 B/px) and the masks and emoji images (1 and 4 B/px, at most
+//! [`MAX_MASK_PIXELS`] bytes together): at most `24 × MAX_RASTER_PIXELS + MAX_MASK_PIXELS`
+//! bytes = 224 MiB, plus the glyph outlines and, while an emoji is decoded, at most 28 MiB of
+//! its scratch (`emoji`).
 
 use fin_core::CoreError;
 use serde_json::json;
@@ -66,13 +67,24 @@ impl Plan {
         x1: f64,
         y1: f64,
     ) -> Result<(), CoreError> {
+        self.add_weighted(what, [x0, y0, x1, y1], 1.0)
+    }
+
+    /// [`Plan::add`] for a box of `bytes` bytes a pixel (a mask's 1, an emoji image's 4): it
+    /// counts that many pixels against [`MAX_MASK_PIXELS`], which is a byte budget.
+    pub(crate) fn add_weighted(
+        &mut self,
+        what: &str,
+        [x0, y0, x1, y1]: [f64; 4],
+        bytes: f64,
+    ) -> Result<(), CoreError> {
         let (l, t, r, b) = (x0.floor(), y0.floor(), x1.ceil(), y1.ceil());
         let (w, h) = (r - l, b - t);
         check(what, w, h)?;
         if [l, t, r, b].iter().any(|v| v.abs() > MAX_COORD) {
             return Err(out_of_range(what));
         }
-        self.pixels += w * h;
+        self.pixels += w * h * bytes;
         if self.pixels > MAX_MASK_PIXELS as f64 {
             return Err(too_large("masks", self.pixels, 1.0));
         }

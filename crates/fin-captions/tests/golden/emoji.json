@@ -1,0 +1,7 @@
+{
+  "hashes": {
+    "emoji-mixed": "4355cd1619e0b3ae162e9a8cf2bd0760ca367e12168cd94e0ff6eae3f0aac4c9",
+    "real-noto-emoji-mixed": "d83f68feb3e4eba4713c80efe755eac56b0f682fa7a9f7e95b093b6a3e81cbdf"
+  },
+  "note": "BLAKE3 of fin-captions emoji rasters (tests/emoji.rs `hash`): T0 on every architecture and on wasm32-wasip1. Rewrite with FIN_CAPTIONS_BLESS=1 (native) only when RENDER_VERSION moves."
+}

@@ -18,6 +18,7 @@ use swash::scale::outline::Outline;
 use swash::scale::{ScaleContext, Scaler};
 use zeno::{Fill, PathData, Scratch, Style, Transform};
 
+use crate::emoji::{self, Found, Strikes};
 use crate::limits::Plan;
 use crate::paint::{Accum, Plane, length, premultiply, word_colour};
 use crate::{CaptionRaster, FontBytes, MAX_SCALE, ShapedText, Size, boxes, stroke};
@@ -158,10 +159,25 @@ struct Pen {
     stroke: f32,
 }
 
-/// One word's outlines (absolute output px, y down) and whether its fill is drawn.
-struct WordOutlines {
+/// One word's outlines and emoji (absolute output px, y down) and whether its fill is drawn.
+struct WordOutlines<'a> {
     fill: bool,
     outlines: Vec<Outline>,
+    emoji: Vec<emoji::Planned<'a>>,
+}
+
+/// Glyph `g`'s pen position (baseline) in absolute output px.
+fn pen_at(g: &Glyph, pen: &Pen) -> Result<(f64, f64), CoreError> {
+    if !(g.x.is_finite() && g.y.is_finite()) {
+        return Err(
+            CoreError::new("PLAN_MISMATCH", "a shaped glyph has no position")
+                .with_details(json!({ "reason": "glyphs" })),
+        );
+    }
+    Ok((
+        (pen.origin[0] + f64::from(g.x)) * pen.scale,
+        (pen.origin[1] + f64::from(g.y)) * pen.scale,
+    ))
 }
 
 /// Glyph `g`'s outline placed for `pen`, planned in `plan`; `None` when it draws nothing.
@@ -172,21 +188,13 @@ fn place(
     fill: bool,
     plan: &mut Plan,
 ) -> Result<Option<Outline>, CoreError> {
-    if !(g.x.is_finite() && g.y.is_finite()) {
-        return Err(
-            CoreError::new("PLAN_MISMATCH", "a shaped glyph has no position")
-                .with_details(json!({ "reason": "glyphs" })),
-        );
-    }
-    // Colour emoji (bitmap glyphs, no outline) arrive with Task 21.
+    let (x, y) = pen_at(g, pen)?;
     let Some(mut outline) = scaler.scale_outline(g.id) else {
         return Ok(None);
     };
     if outline.points().is_empty() {
         return Ok(None);
     }
-    let x = (pen.origin[0] + f64::from(g.x)) * pen.scale;
-    let y = (pen.origin[1] + f64::from(g.y)) * pen.scale;
     // Font units are y up: flip about the baseline, then move to the pen.
     outline.transform(&Transform::new(1.0, 0.0, 0.0, -1.0, x as f32, y as f32));
     // The points' bounds hold the curves; a stroke reaches half its width out (round joins),
@@ -205,15 +213,16 @@ fn place(
 }
 
 /// Every word's placed outlines, in word order (glyphs left to right).
-fn outlines(
+fn outlines<'a>(
     shaped: &ShapedText,
     caption: &CaptionPlan,
-    fonts: &[FontFile],
+    fonts: &'a [FontFile],
     pen: &Pen,
     plan: &mut Plan,
-) -> Result<Vec<WordOutlines>, CoreError> {
-    // One `FontRef` per (file, face), so swash's caches see one font each.
-    let mut refs: Vec<((usize, u32), FontRef<'_>)> = Vec::new();
+) -> Result<Vec<WordOutlines<'a>>, CoreError> {
+    // One `FontRef` per (file, face), so swash's caches see one font each, and its `CBDT`
+    // strikes (a font without any has `None`).
+    let mut refs: Vec<((usize, u32), FontRef<'_>, Option<Strikes<'a>>)> = Vec::new();
     let mut ctx = ScaleContext::new();
     let mut words = Vec::with_capacity(shaped.words.len());
     for (i, word) in shaped.words.iter().enumerate() {
@@ -221,6 +230,7 @@ fn outlines(
         let mut out = WordOutlines {
             fill,
             outlines: Vec::new(),
+            emoji: Vec::new(),
         };
         if !fill && pen.stroke <= 0.0 {
             words.push(out);
@@ -244,20 +254,35 @@ fn outlines(
                 .position(|(s, _)| *s == first.font)
                 .expect("font_bytes holds every glyph's file");
             let key = (file, first.face);
-            let font = match refs.iter().find(|(k, _)| *k == key) {
-                Some((_, f)) => *f,
+            let slot = match refs.iter().position(|(k, ..)| *k == key) {
+                Some(i) => i,
                 None => {
-                    let f = FontRef::from_index(&fonts[file].1, first.face as usize)
+                    let data: &'a [u8] = &fonts[file].1;
+                    let f = FontRef::from_index(data, first.face as usize)
                         .ok_or_else(|| unreadable(&first.font, first.face))?;
-                    refs.push((key, f));
-                    f
+                    refs.push((key, f, Strikes::new(data, first.face)));
+                    refs.len() - 1
                 }
             };
+            let (_, font, strikes) = &refs[slot];
             let ppem = (f64::from(first.size) * pen.scale) as f32;
-            let mut scaler = scaler(&mut ctx, font, ppem, first.weight);
+            let mut scaler = scaler(&mut ctx, *font, ppem, first.weight);
             for g in &word.glyphs[at..end] {
-                if let Some(o) = place(&mut scaler, g, pen, fill, plan)? {
-                    out.outlines.push(o);
+                // A glyph with a bitmap is that bitmap (and no stroke), never its outline.
+                match strikes.as_ref().and_then(|s| s.find(g.id, ppem)) {
+                    Some(Found::Image(strike)) => {
+                        if fill {
+                            let (x, y) = pen_at(g, pen)?;
+                            out.emoji
+                                .push(emoji::place(&strike, x, y, f64::from(ppem), plan)?);
+                        }
+                    }
+                    Some(Found::Unusable) => {}
+                    None => {
+                        if let Some(o) = place(&mut scaler, g, pen, fill, plan)? {
+                            out.outlines.push(o);
+                        }
+                    }
                 }
             }
             at = end;
@@ -356,8 +381,27 @@ pub(crate) fn draw(
         }
         fills.push(fill);
     }
+    // The emoji, decoded and scaled: one that does not decode draws nothing.
+    let images: Vec<Vec<emoji::Image>> = words
+        .iter()
+        .map(|w| w.emoji.iter().filter_map(emoji::Planned::render).collect())
+        .collect();
     let all = backs.iter().chain(&strokes).chain(fills.iter().flatten());
-    let Some([left, top, right, bottom]) = bounds(all) else {
+    let covered = images
+        .iter()
+        .flatten()
+        .map(emoji::Image::rect)
+        .fold(bounds(all), |b, r| {
+            Some(b.map_or(r, |b| {
+                [
+                    b[0].min(r[0]),
+                    b[1].min(r[1]),
+                    b[2].max(r[2]),
+                    b[3].max(r[3]),
+                ]
+            }))
+        });
+    let Some([left, top, right, bottom]) = covered else {
         return Ok(CaptionRaster {
             size: Size {
                 width: 0,
@@ -379,6 +423,10 @@ pub(crate) fn draw(
     for (i, w) in fills.iter().enumerate() {
         let colour = premultiply(word_colour(&caption.paint, &caption.words[i]));
         layer(&mut acc, w, colour);
+        for img in &images[i] {
+            let size = (img.width as usize, img.height as usize);
+            acc.composite_image((img.left, img.top), size, &img.rgba8);
+        }
     }
     Ok(CaptionRaster {
         size: Size {

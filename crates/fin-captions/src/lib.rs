@@ -20,12 +20,18 @@
 //! stroke of every glyph (the union of their outlines' strokes), then each word's fill in word
 //! order. Coverage is zeno's 8-bit, accumulated in `f32` in that fixed order.
 //!
-//! Not yet drawn (Task 20): a word's `scale`, `offset` and `opacity`; colour emoji (Task 21).
+//! **Colour emoji** (Task 21, `emoji`): a glyph the font carries as a `CBDT` PNG strike is drawn
+//! as that image, scaled to the glyph's size, over its word's fill (the catalog's Noto Color
+//! Emoji bitmap build). COLRv1 and `sbix` strikes are not drawn: a COLR-only font is drawn from
+//! its outlines (`.notdef` for what it lacks), and a strike that does not decode draws nothing.
+//!
+//! Not yet drawn (Task 20): a word's `scale`, `offset` and `opacity`.
 
 #![forbid(unsafe_code)]
 
 mod boxes;
 mod cache;
+mod emoji;
 mod limits;
 mod paint;
 mod raster;

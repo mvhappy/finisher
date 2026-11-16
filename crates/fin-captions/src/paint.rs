@@ -131,6 +131,38 @@ impl Accum {
         });
     }
 
+    /// Source-over of a premultiplied RGBA8 image (`width × height`, inside the accumulation)
+    /// at `(left, top)`: `d ← s + d·(1 − α)` per channel.
+    pub(crate) fn composite_image(
+        &mut self,
+        (left, top): (i32, i32),
+        (width, height): (usize, usize),
+        rgba8: &[u8],
+    ) {
+        let dx = (left - self.left) as usize;
+        let dy = (top - self.top) as usize;
+        for y in 0..height {
+            let at = (dy + y) * self.width + dx;
+            let row = &rgba8[y * width * 4..(y + 1) * width * 4];
+            for (d, s) in self.px[at..at + width]
+                .iter_mut()
+                .zip(row.as_chunks::<4>().0)
+            {
+                if s[3] == 0 {
+                    continue;
+                }
+                let c = |i: usize| f32::from(s[i]) / 255.0;
+                let keep = 1.0 - c(3);
+                *d = [
+                    c(0) + d[0] * keep,
+                    c(1) + d[1] * keep,
+                    c(2) + d[2] * keep,
+                    c(3) + d[3] * keep,
+                ];
+            }
+        }
+    }
+
     /// Source-over of `colour` through the coverage `k = cover(y·width + x)` of the
     /// `width × height` rectangle at `(left, top)` (inside the accumulation):
     /// `d ← c·k + d·(1 − α·k)` per channel.

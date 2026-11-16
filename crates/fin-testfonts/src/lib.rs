@@ -6,7 +6,10 @@
 //! Glyphs are plain rectangles (empty for the space); there is no GSUB, and no GPOS but in
 //! [`test_kerned`].
 
+mod emoji;
 mod shaped;
+
+pub use emoji::{EMOJI, EmojiStrike, emoji_glyph_id, test_emoji};
 
 pub use shaped::{ARABIC, KERN, KERN_PAIR, KERN_VALUE, glyph_id, test_arabic, test_kerned};
 
