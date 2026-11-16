@@ -1,0 +1,101 @@
+//! The plan check and the background boxes (plan 6D Decision 18).
+//!
+//! **The check.** The renderer draws the glyphs of its own shaping, so the words' boxes from
+//! that shaping must be the plan's layout to the 1/64 px (`fin-text`'s `shape` and `measure`
+//! run one pass, so equal fonts and an equal request give equal boxes): any difference, or a
+//! different number of words, is `PLAN_MISMATCH {reason: glyphs}` (the job fails; the caller
+//! adds the plan time `at`).
+//!
+//! **The boxes.** Behind each line with ink, a rectangle `padding` px around the line's box
+//! (its ink box horizontally, its line advance vertically: `LineBox {x, width, top, height}`),
+//! with corners of `radius` px (at most half the box's shorter side); lines' boxes that overlap
+//! are drawn as their union.
+
+use fin_core::CoreError;
+use fin_core::eval::{CaptionPaint, CaptionPlan};
+use fin_core::layout::{TextLayout, WordBox};
+use serde_json::json;
+use zeno::{Command, Fill, PathBuilder, Scratch, Style};
+
+use crate::ShapedText;
+use crate::paint::{length, premultiply};
+use crate::raster::{Mask, check_side};
+
+fn word_json(b: &WordBox) -> serde_json::Value {
+    json!({ "line": b.line, "x": b.x, "width": b.width })
+}
+
+fn mismatch(message: String, details: serde_json::Value) -> CoreError {
+    CoreError::new("PLAN_MISMATCH", message)
+        .with_details(details)
+        .with_fix(
+            "re-measure the captions (the font files or the shaping code differ from the plan's)",
+        )
+}
+
+/// Whether `shaped` is the glyph run of `plan`'s layout: the same words with the same boxes.
+/// `CAPTIONS_UNMEASURED` is the caller's (a plan without a layout is not drawn); here a plan
+/// without one is a mismatch.
+pub fn check_plan(plan: &CaptionPlan, shaped: &ShapedText) -> Result<(), CoreError> {
+    let Some(layout) = plan.layout.as_ref() else {
+        return Err(mismatch(
+            "the caption has no layout to draw".into(),
+            json!({ "reason": "glyphs", "layout": null }),
+        ));
+    };
+    let (planned, drawn, words) = (layout.words.len(), shaped.words.len(), plan.words.len());
+    if planned != drawn || planned != words {
+        return Err(mismatch(
+            format!("the plan lays out {planned} words, its glyphs {drawn}"),
+            json!({ "reason": "glyphs", "words": { "layout": planned, "shaped": drawn, "plan": words } }),
+        ));
+    }
+    for (i, (p, s)) in layout.words.iter().zip(&shaped.words).enumerate() {
+        if *p != s.word_box {
+            return Err(mismatch(
+                format!("word {i}'s glyphs do not make the plan's box"),
+                json!({
+                    "reason": "glyphs",
+                    "word": i,
+                    "plan": word_json(p),
+                    "shaped": word_json(&s.word_box),
+                }),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The background masks of `layout`'s lines, in line order (empty without a visible
+/// background), at `scale` output px per frame px; boxes past `MAX_RASTER_SIDE` are refused
+/// before they are drawn.
+pub(crate) fn line_masks(
+    layout: &TextLayout,
+    paint: &CaptionPaint,
+    scale: f64,
+    scratch: &mut Scratch,
+) -> Result<Vec<Mask>, CoreError> {
+    let Some(b) = paint.background.as_ref() else {
+        return Ok(Vec::new());
+    };
+    if premultiply(b.color)[3] <= 0.0 {
+        return Ok(Vec::new());
+    }
+    let (pad, radius) = (length(b.padding), length(b.radius));
+    let [ox, oy] = paint.origin;
+    let mut out = Vec::with_capacity(layout.lines.len());
+    let mut path: Vec<Command> = Vec::new();
+    for line in layout.lines.iter().filter(|l| l.width > 0 && l.height > 0) {
+        let x = (ox + f64::from(line.x) / 64.0 - pad) * scale;
+        let y = (oy + f64::from(line.top) / 64.0 - pad) * scale;
+        let w = (f64::from(line.width) / 64.0 + 2.0 * pad) * scale;
+        let h = (f64::from(line.height) / 64.0 + 2.0 * pad) * scale;
+        check_side("background box", w, h)?;
+        // zeno clamps the radius to half of each side.
+        let r = (radius * scale) as f32;
+        path.clear();
+        path.add_round_rect((x as f32, y as f32), w as f32, h as f32, r, r);
+        out.push(Mask::render(&path[..], Style::Fill(Fill::NonZero), scratch));
+    }
+    Ok(out)
+}
