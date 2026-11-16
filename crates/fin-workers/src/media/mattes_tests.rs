@@ -41,6 +41,7 @@ fn asset(id: &str, kind: AssetKind, original: Option<OriginalFile>) -> ManifestA
         fingerprint: format!("fp-{id}"),
         original,
         proxies: Vec::new(),
+        refused: None,
     }
 }
 

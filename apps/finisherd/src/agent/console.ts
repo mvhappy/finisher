@@ -12,7 +12,7 @@ import { type ConsoleConnection, consoleError, valueOf } from "../console/client
 import { parseDuration } from "../console/commands/agent.ts";
 import { type CommandContext, withConnection } from "../console/commands/context.ts";
 import { confirmed, proceed, requireTty, typeName } from "../console/confirm.ts";
-import { has, one, onlyFlags, usage } from "../console/format.ts";
+import { all, type Args, has, one, onlyFlags, usage } from "../console/format.ts";
 import { safe } from "../console/safe.ts";
 
 export const SESSION_COMMANDS = new Set(["start", "ls", "list", "show", "prompt", "steer", "interrupt", "resume", "end", "rollback", "watch", "approve", "delete", "providers"]);
@@ -347,16 +347,32 @@ function addFor(kind: unknown, v: string): Record<string, number> {
   return usage(`--add raises a budget; this one is ${String(kind)}`);
 }
 
+/**
+ * The raises of `agent approve … allow` as `[kind, amount]` pairs, checked before anything is
+ * asked (owner answer 2026-11-15: one approval may raise several kinds): repeated `--kind K
+ * --add N` pairs, paired in order, each kind once; or one bare `--add N`, in the card's own kind
+ * (`undefined` until the card is read).
+ */
+function raisePairs(a: Args): Array<[string | undefined, string]> {
+  const kinds = all(a, "kind");
+  const adds = all(a, "add");
+  for (const k of kinds) if (!KINDS.includes(k)) usage(`--kind is ${RAISABLE.join(", ")}`);
+  if (adds.length === 0 && kinds.length > 0) usage("--kind goes with --add");
+  const pairsFix = "Raise several kinds as pairs: --kind tokens --add 200k --kind money --add 5.";
+  if (kinds.length === 0) return adds.length > 1 ? usage("a bare --add raises the card's own kind, once", pairsFix) : adds.map((v) => [undefined, v]);
+  if (kinds.length !== adds.length) usage("each --kind takes one --add", pairsFix);
+  const twice = kinds.find((k, i) => kinds.indexOf(k) !== i);
+  if (twice !== undefined) usage(`--kind ${twice} is given twice`, "Name each kind once, with its whole --add.");
+  return kinds.map((k, i) => [k, adds[i]!]);
+}
+
 async function approve(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<number> {
   onlyFlags(ctx.args, "agent approve", ["add", "kind", "remember", "json"]);
   const [id, decision, ...more] = rest;
   if (id === undefined || (decision !== "allow" && decision !== "deny") || more.length > 0) usage("agent approve needs an approval id and allow or deny");
-  const add = one(ctx.args, "add");
-  if (add !== undefined && decision === "deny") usage("--add goes with allow");
-  // `--kind`: which of the session's budgets `--add` raises (default: the card's own kind).
-  const kind = one(ctx.args, "kind");
-  if (kind !== undefined && !KINDS.includes(kind)) usage(`--kind is ${RAISABLE.join(", ")}`);
-  if (kind !== undefined && add === undefined) usage("--kind goes with --add");
+  if (has(ctx.args, "add") && decision === "deny") usage("--add goes with allow");
+  // `--kind`: which of the session's budgets the `--add` after it raises (default: the card's own kind).
+  const pairs = raisePairs(ctx.args);
   // 7B Task 5: a rule of exactly the card's command, for the session, the project's shared file or the project locally.
   const remember = one(ctx.args, "remember");
   if (remember !== undefined && remember !== "session" && remember !== "project" && remember !== "projectLocal") usage("--remember is session, project or projectLocal");
@@ -366,13 +382,14 @@ async function approve(ctx: CommandContext, rest: ReadonlyArray<string>): Promis
     const found = approvals.find((a) => a.id === id);
     if (found === undefined) throw consoleError("APPROVAL_NOT_FOUND", "no open approval with that id", { id }, "list them with `finisherd agent show <session>`");
     const subject = (found.subject ?? {}) as { kind?: unknown; used?: unknown; limit?: unknown };
-    if (add !== undefined && found.kind !== "budget") usage(`--add raises a budget approval; this one is ${found.kind}`);
-    const raised = kind ?? subject.kind;
-    const raise = add === undefined ? undefined : addFor(raised, add);
+    if (pairs.length > 0 && found.kind !== "budget") usage(`--add raises a budget approval; this one is ${found.kind}`);
+    const raised = pairs.map(([k, v]) => [k ?? String(subject.kind), v] as const);
+    const raise = raised.length === 0 ? undefined : Object.assign({}, ...raised.map(([k, v]) => addFor(k, v))) as Record<string, number>;
+    const by = raised.map(([k, v]) => `its ${k} budget by ${v}`).join(" and ");
     const what =
       decision === "deny"
         ? `This denies approval ${id} (${found.kind}) of session ${found.sessionId}.`
-        : `This allows approval ${id} (${found.kind}) of session ${found.sessionId}${raise === undefined ? "" : `, raising its ${String(raised)} budget by ${add}`}${found.kind === "budget" ? ", and resumes the session" : ""}.`;
+        : `This allows approval ${id} (${found.kind}) of session ${found.sessionId}${raise === undefined ? "" : `, raising ${by}`}${found.kind === "budget" ? ", and resumes the session" : ""}.`;
     const remembered = remember === undefined ? "" : ` It also adds a rule: ${decision} ${safe(String((found.subject as { command?: unknown } | null)?.command ?? found.kind))} ${remember === "session" ? "for this session" : remember === "project" ? "in the project's shared finisher.rules.json" : "for this project, on this server only"}.`;
     return confirmed<{ approval: Approval; rule?: { id: string; layer: string }; notice?: string }>(c, ctx.prompt, `${what}${remembered}`, proceed, "agent.approval.answer", {
       id,

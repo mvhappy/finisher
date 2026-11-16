@@ -1,10 +1,14 @@
 //! What an installed content pack contributes, read from its store folder (8A Task 12a):
-//! the font catalogs' text for the font manager and the caption styles for
-//! `plugin.content.get`. Both are validated again here as the install validated them (a
-//! store folder is read-only after install, but nothing here trusts that): a pack that no
-//! longer validates serves nothing.
+//! the font catalogs' text for the font manager, and the caption styles and (6E Task 2b) format
+//! templates for `plugin.content.get`. Each is validated again here as the install validated it
+//! (a store folder is read-only after install, but nothing here trusts that): a pack that no
+//! longer validates serves nothing. A format template is named by its file's own `name`, so
+//! serving one parses every template file of the pack (a few hundred bytes each) and any that
+//! fails makes the pack serve none.
 
 use fin_core::CoreError;
+use fin_media::export::FormatTemplate;
+use fin_plugin_api::content_ref::ContentRef;
 use fin_plugin_api::{Manifest, PackageFiles, PluginKind};
 use fin_registry::plan::DirFiles;
 use napi::bindgen_prelude::*;
@@ -154,8 +158,108 @@ fn read(base: &std::path::Path, rel: &str) -> std::result::Result<PackContent, C
     })
 }
 
+/// The format templates of a pack (6E Task 2b): each file through `template::parse`, as at
+/// install, in manifest order.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PackTemplates {
+    id: String,
+    version: String,
+    templates: Vec<FormatTemplate>,
+}
+
+fn read_templates(
+    base: &std::path::Path,
+    rel: &str,
+) -> std::result::Result<PackTemplates, CoreError> {
+    let (m, dir) = open_pack(base, rel)?;
+    let files = DirFiles(&dir);
+    let mut templates = Vec::new();
+    for file in m.contributes.format_templates.iter().flatten() {
+        let bytes = files.read(file).ok_or_else(|| damaged(file, "missing"))?;
+        // The install cap again: a store file that grew after install is not parsed.
+        if bytes.len() > fin_plugin_api::validate::MAX_FORMAT_TEMPLATE_BYTES {
+            return Err(damaged(file, "larger than 64 KiB"));
+        }
+        let t = fin_media::export::template::parse_bytes(&bytes)
+            .map_err(|e| damaged(file, format!("{}: {}", e.code, e.message)))?;
+        templates.push(t);
+    }
+    Ok(PackTemplates {
+        id: m.id.to_string(),
+        version: m.version.to_string(),
+        templates,
+    })
+}
+
+/// One template of a pack: `{id, version, available: [name], found?: FormatTemplate}`.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PackTemplate {
+    id: String,
+    version: String,
+    available: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    found: Option<FormatTemplate>,
+}
+
+fn read_template(
+    base: &std::path::Path,
+    rel: &str,
+    name: &str,
+) -> std::result::Result<PackTemplate, CoreError> {
+    let all = read_templates(base, rel)?;
+    Ok(PackTemplate {
+        available: all.templates.iter().map(|t| t.name.clone()).collect(),
+        found: all.templates.into_iter().find(|t| t.name == name),
+        id: all.id,
+        version: all.version,
+    })
+}
+
 #[napi]
 impl Registry {
+    /// Parses a content reference `@<publisher>/<pack>:<name>` (`fin_plugin_api::content_ref`,
+    /// the parser `fin` uses too): `{id, name}` JSON, or `INVALID_OP {reason, ref}` (`refShape`
+    /// for a bare name, which is always first-party content).
+    #[napi(catch_unwind)]
+    pub fn parse_content_ref(text: String) -> Result<String> {
+        match ContentRef::parse(&text) {
+            Ok(r) => encode(&json!({ "id": r.id.to_string(), "name": r.name })),
+            Err(e) => Err(reject(
+                CoreError::new("INVALID_OP", format!("{text:?}: {e}"))
+                    .with_details(json!({ "reason": e.reason(), "ref": text }))
+                    .with_fix("name a pack's content as @publisher/pack:name"),
+            )),
+        }
+    }
+
+    /// The format templates of the installed content pack in `dir`: `{id, version, templates:
+    /// [FormatTemplate]}` JSON, every file parsed and validated as at install.
+    #[napi(catch_unwind, ts_return_type = "Promise<string>")]
+    pub fn pack_templates<'e>(&self, env: &'e Env, dir: String) -> Result<Object<'e>> {
+        if dir.is_empty() {
+            return Err(bad_request("the pack folder", "empty"));
+        }
+        let inner = self.inner.clone();
+        on_worker(env, &self.worker, move || {
+            encode(&read_templates(&inner.base, &dir).map_err(reject)?)
+        })
+    }
+
+    /// The format template `name` of the installed content pack in `dir`: `{id, version,
+    /// available: [name], found?: FormatTemplate}` JSON.
+    #[napi(catch_unwind, ts_return_type = "Promise<string>")]
+    pub fn pack_template<'e>(&self, env: &'e Env, dir: String, name: String) -> Result<Object<'e>> {
+        if dir.is_empty() {
+            return Err(bad_request("the pack folder", "empty"));
+        }
+        let inner = self.inner.clone();
+        on_worker(env, &self.worker, move || {
+            encode(&read_template(&inner.base, &dir, &name).map_err(reject)?)
+        })
+    }
+
     /// The contributions of the installed content pack in `dir` (the folder as `control.db`
     /// records it, `store/@pub/name/<version>-<hash>`): `{id, version, fontCatalogs: [text],
     /// captionStyles: [{name, title?, style}]}` JSON, every file validated as at install.

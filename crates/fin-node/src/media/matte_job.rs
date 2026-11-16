@@ -8,8 +8,10 @@
 //! - `place_content_once`: the finished matte into the project's `assets/`, write-once, named
 //!   by its BLAKE3.
 //!
-//! The source must still be the file the model names (`ASSET_CHANGED {reason: fingerprint}`)
-//! and start at 0 or later (`ASSET_TYPE_UNSUPPORTED {reason: negativeStart}`). Nothing here is
+//! The source is looked up as every job's original is (`locate.rs`: `ORIGINALS_MISSING
+//! {reason}` when it is refused or not there), must still be the file the model names
+//! (`ASSET_CHANGED {reason: fingerprint}`, or `changed` for one reached through a link) and
+//! start at 0 or later (`ASSET_TYPE_UNSUPPORTED {reason: negativeStart}`). Nothing here is
 //! mapped, and the staged chunks are the host's own copies (the producer exited before they
 //! were staged: spec §3.4).
 
@@ -73,7 +75,34 @@ fn source_of(store: &Shared, branch: &str, asset: &str) -> Result<(u64, Project,
             .with_fix("make a matte for a video asset"),
         ));
     }
-    let path = inputs::resolve(&project_dir, &a.path);
+    // The one lookup of an original (`locate.rs`, 6E Task 7b): a stored path that escapes the
+    // project folder, a link on a relative path, a folder whose listing is not local or (for a
+    // path reached through links) a file whose fingerprint is not the model's is refused here,
+    // as a look's or a render's manifest refuses it.
+    let path = match inputs::manifest_original(&project_dir, &a.path, &a.fingerprint) {
+        (Some(o), _) => PathBuf::from(o.path),
+        (None, Some(reason)) if reason == super::locate::CHANGED => {
+            return Err(reject(
+                CoreError::new(
+                    "ASSET_CHANGED",
+                    format!("the file of asset {asset} changed since it was added"),
+                )
+                .with_details(json!({ "asset": asset, "reason": reason }))
+                .with_fix("relink the asset to its file, then make the matte again"),
+            ));
+        }
+        (None, reason) => {
+            let reason = reason.unwrap_or_else(|| "missing".into());
+            return Err(reject(
+                CoreError::new(
+                    "ORIGINALS_MISSING",
+                    format!("the file of asset {asset} cannot be read ({reason})"),
+                )
+                .with_details(json!({ "asset": asset, "reason": reason }))
+                .with_fix("put the asset's file back where the project expects it, then make the matte again"),
+            ));
+        }
+    };
     let (fingerprint, table) = fin_probe::video_table(&path).map_err(reject)?;
     if fingerprint != a.fingerprint {
         return Err(reject(

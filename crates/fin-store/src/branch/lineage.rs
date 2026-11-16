@@ -143,12 +143,17 @@ fn gap(branch: &str, expected: u64, found: Option<u64>) -> StoreError {
     .into()
 }
 
+/// `details.reason` of the `DB_ERROR` for a seq no snapshot reaches (`Store::project_at` answers
+/// it as `REV_UNAVAILABLE`).
+pub(crate) const NO_SNAPSHOT: &str = "noSnapshot";
+
 fn no_state(segs: &[LineageSeg], seq: u64) -> StoreError {
     let branch = segs.first().map_or("", |s| s.branch.as_str());
     CoreError::new(
         "DB_ERROR",
         format!("branch {branch:?} has no snapshot at or below seq {seq}"),
     )
+    .with_details(serde_json::json!({ "reason": NO_SNAPSHOT, "branch": branch, "seq": seq }))
     .into()
 }
 

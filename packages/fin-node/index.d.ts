@@ -1,3 +1,5 @@
+import type { EngineMediaJobs } from "./media-jobs.js";
+
 /** A rejected fin-node call: `message` is the core message; `code` is a stable SCREAMING_SNAKE code. */
 export interface FinNodeError extends Error {
   code: string;
@@ -7,20 +9,15 @@ export interface FinNodeError extends Error {
   finNode: true;
 }
 
-/** The optional inputs of `Engine.prepareMediaJob`. */
-export interface PrepareMediaOptions {
-  /** The server's font cache root, recorded in the manifest. */
-  fontCache?: string | null;
-  /** The job's `LookParams` as JSON: `params.json` is these with `planSamples` filled in. */
-  paramsJson?: string | null;
-}
-
 /**
  * @internal Where a test tick stops or panics in its folder I/O: an import's read, an export's
  * write, or the automatic compaction step's `compaction/` listing, fresh read, pack write or
  * delete.
  */
 export type TickPoint = "import" | "export" | "compactList" | "compactRead" | "compactWrite" | "compactDelete";
+
+/** `Engine`'s media job calls, declared in `media-jobs.d.ts` (merged into the class). */
+export interface Engine extends EngineMediaJobs {}
 
 /**
  * One project's op log. Short calls run on the libuv thread pool; long calls (`create`,
@@ -174,46 +171,6 @@ export declare class Engine {
    * another timeline. Missing at `rev` (or with no `rev`): `NOT_FOUND`.
    */
   evalFrame(branch: string, timeline: string | null | undefined, at: string, rev?: number | null): Promise<string>;
-  /**
-   * Prepares a `media.look` job's inputs (plan 6A Task 12): evaluates the plan of `timeline` on
-   * `branch`'s head at every time of `at` (rational seconds), and writes `snapshot.json`
-   * (`JobSnapshot`), `manifest.json` (`RenderManifest`: the assets the plans reference, once
-   * each, with the facts the worker's opener checks, or `original: null` for a file that is
-   * missing; the font cache root `options.fontCache` and the project's font asset files) and,
-   * given `options.paramsJson` (the job's `LookParams`), `params.json` (the same with `planSamples` filled)
-   * into `inputDir` (the job's `in/` directory, which must exist). Resolves to
-   * `{ rev, planSamples: [{ at, blake3 }] }` as JSON: the rev snapshotted and the BLAKE3 of the
-   * plan's compact JSON (what `evalFrame` returns) at each time. Rejects as `evalFrame` does
-   * (`INVALID_RANGE` past the timeline's end, `NOT_FOUND` for an unknown timeline).
-   */
-  prepareMediaJob(
-    branch: string,
-    timeline: string,
-    at: string[],
-    inputDir: string,
-    options?: PrepareMediaOptions | null,
-  ): Promise<string>;
-  /**
-   * Prepares a job about one asset (plan 6B-1 Task 11: `media.probeDeep`): writes
-   * `manifest.json` (`RenderManifest` naming only `asset` of `branch`'s head, `original: null`
-   * when its file is missing) into `inputDir` (the job's existing `in/`). Resolves to
-   * `{ rev, fingerprint, sources }` as JSON: the rev read, the asset's fingerprint there and the
-   * original's path (none when missing). Rejects `ASSET_NOT_FOUND`, and `ASSET_TYPE_UNSUPPORTED`
-   * for an asset that is not `media`.
-   */
-  prepareAssetJob(branch: string, asset: string, inputDir: string): Promise<string>;
-  /** 6D Task 17 (`matte_job.rs`): a video asset's matte shape, `{rev, fingerprint, frames, width, height}` JSON. */
-  matteSource(branch: string, source: string): Promise<string>;
-  /** A `media.matteEncode`'s `in/`: `table.bin` and the staged chunks, checked; `{rev, fingerprint, frames, chunks}` JSON. */
-  prepareMatteJob(branch: string, paramsJson: string, stagedDir: string, inputDir: string): Promise<string>;
-  /**
-   * Prepares a `media.listen` (6C Task 21): writes `snapshot.json`, `manifest.json` (the assets
-   * the audio plan of `[from, to)` references) and, with `paramsJson` (the job's `ListenParams`),
-   * `params.json` with the plan samples filled into `inputDir` (the job's existing `in/`).
-   * Resolves to `{ rev, planSamples, sources }` as JSON: one sample per 10 s window of the range.
-   * `INVALID_RANGE` past the timeline's end or over a day; `rev` is the one the caller read.
-   */
-  prepareListenJob(branch: string, timeline: string, from: string, to: string, inputDir: string, paramsJson?: string | null, rev?: number | null): Promise<string>;
   /**
    * Resolves to the `AudioPlan` JSON of `timeline` on `branch` over `[from, to)`. `rev` as
    * `evalFrame`'s.
@@ -544,6 +501,10 @@ export * from "./media-pcm.js";
 // Matte assets: the matte probe and the write-once placement (`media-matte.js`, 6D Task 17).
 export * from "./media-matte.js";
 export * from "./media-proxy.js";
+// The export preflight and the first-party templates (`media-export.js`, 6E Task 8a).
+export * from "./media-export.js";
+// The media job inputs `Engine` prepares (`media-jobs.d.ts`: types only).
+export type * from "./media-jobs.js";
 // The native Windows pipe listener (`pipe.js`).
 export * from "./pipe.js";
 // The vault and the identity key (`vault.js`, 5B); self-signed certificates and QR codes (`tls.js`, 5B).

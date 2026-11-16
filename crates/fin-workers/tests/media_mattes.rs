@@ -132,6 +132,7 @@ impl MatteFixture {
                 file_id: e.get("fileId").and_then(Value::as_str).map(str::to_owned),
             }),
             proxies: Vec::new(),
+            refused: None,
         });
         m
     }

@@ -1,0 +1,17 @@
+{
+  "name": "test-av1-aac",
+  "version": 1,
+  "title": "Test only: AV1 + AAC-LC 9:16 (the Linux AAC export path)",
+  "container": "mp4",
+  "video": {
+    "codec": "av1",
+    "profile": "main",
+    "size": { "fixed": { "width": 1080, "height": 1920 } },
+    "rc": { "vbr": { "bps": 6000000 } },
+    "gop": { "secondsMilli": 2000, "closed": true },
+    "preset": 8
+  },
+  "audio": { "codec": "aac", "bitrate": 192000, "channels": 2, "rate": 48000 },
+  "loudness": { "integrated": -14.0, "truePeak": -1.0 },
+  "safeZone": "generic-9x16"
+}

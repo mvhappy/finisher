@@ -83,7 +83,8 @@ fn hello_lists_the_media_kinds() {
             "media.svgCheck",
             "media.matteEncode",
             // Test-hooks builds only (these tests' self dev-dependency enables the feature).
-            "media.testMatteProducer"
+            "media.testMatteProducer",
+            "media.render"
         ]
     );
     assert!(WORKER_FAMILIES.get("media").is_some());

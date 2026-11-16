@@ -11,12 +11,15 @@ use fin_media::{SampleTable, frame_at, frame_pair_at};
 
 use super::sources::micros_since;
 
-/// The frames a layer draws: `a` and `b` (the same index unless blended) and `b`'s weight.
+/// The frames a layer draws: `a` and `b` (the same index unless blended) and `b`'s weight;
+/// `out_of_range` when the source time is outside the table's frames (spec §10.2, the same for
+/// one frame or a pair: `frame_pair_at` takes it from `frame_at`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Pick {
     pub a: usize,
     pub b: usize,
     pub w: f32,
+    pub out_of_range: bool,
 }
 
 impl Pick {
@@ -29,10 +32,16 @@ impl Pick {
                 a: p.a,
                 b: p.b,
                 w: p.weight(),
+                out_of_range: p.out_of_range,
             }
         } else {
-            let a = frame_at(table, s.time).index;
-            Pick { a, b: a, w: 0.0 }
+            let at = frame_at(table, s.time);
+            Pick {
+                a: at.index,
+                b: at.index,
+                w: 0.0,
+                out_of_range: at.out_of_range,
+            }
         }
     }
 }
@@ -51,7 +60,12 @@ pub(super) fn decode<'r>(
 ) -> Result<(&'r DecodedFrame, &'r DecodedFrame, Pick), fin_core::CoreError> {
     *held = None;
     let started = Instant::now();
-    let single = |i: usize| Pick { a: i, b: i, w: 0.0 };
+    let single = |i: usize| Pick {
+        a: i,
+        b: i,
+        w: 0.0,
+        ..pick
+    };
     if pick.a == pick.b {
         let f = reader.frame(pick.a);
         *micros += micros_since(started);
@@ -82,6 +96,7 @@ mod tests {
     use fin_codecs::DecodeThreads;
     use fin_codecs::fixture::{ClipSpec, pattern_clip};
     use fin_container::Limits;
+    use fin_core::Rational;
     use fin_media::Size;
 
     /// A 32-frame 160 × 90 pattern clip whose frame `broken`'s sample is overwritten, opened
@@ -115,22 +130,59 @@ mod tests {
         (dir, r)
     }
 
+    /// A pick of frames `a` and `b` (weight `w`) at a time inside the table.
+    fn pick(a: usize, b: usize, w: f32) -> Pick {
+        Pick {
+            a,
+            b,
+            w,
+            out_of_range: false,
+        }
+    }
+
+    /// A time past the table's last frame is out of range for one frame and for a pair alike
+    /// (an export's `SOURCE_OUT_OF_RANGE`, 6E), and the last frame is drawn alone; a time
+    /// inside it is not.
+    #[test]
+    fn a_time_outside_the_table_is_out_of_range_single_or_blended() {
+        let (_dir, r) = reader(None);
+        let at = |time: Rational, r#in: Option<Rational>, out: Option<Rational>| SourceRef {
+            asset: "a1".into(),
+            time,
+            r#in,
+            out,
+        };
+        let past = at(Rational::from_int(100), None, None);
+        let ranged = at(
+            Rational::from_int(100),
+            Some(Rational::zero()),
+            Some(Rational::from_int(1)),
+        );
+        for s in [&past, &ranged] {
+            for blend in [false, true] {
+                let p = Pick::at(r.table(), s, blend);
+                assert!(p.out_of_range, "{s:?} blend {blend}");
+                assert_eq!((p.a, p.b, p.w), (31, 31, 0.0), "{s:?} blend {blend}");
+            }
+        }
+        let inside = at(Rational::zero(), None, None);
+        for blend in [false, true] {
+            assert!(!Pick::at(r.table(), &inside, blend).out_of_range);
+        }
+    }
+
     /// Two frames: both decoded, `a` copied into `held`; one frame: no copy kept.
     #[test]
     fn a_pair_decodes_both_and_holds_one_copy() {
         let (_dir, mut r) = reader(None);
         let mut held = None;
         let mut micros = 0;
-        let pick = Pick {
-            a: 3,
-            b: 4,
-            w: 0.25,
-        };
-        let (a, b, drawn) = decode(&mut r, &mut held, pick, &mut micros).unwrap();
-        assert_eq!(drawn, pick);
+        let p = pick(3, 4, 0.25);
+        let (a, b, drawn) = decode(&mut r, &mut held, p, &mut micros).unwrap();
+        assert_eq!(drawn, p);
         assert_ne!(a.planes[0].data, b.planes[0].data, "two frames");
         assert!(held.is_some());
-        let one = Pick { a: 5, b: 5, w: 0.0 };
+        let one = pick(5, 5, 0.0);
         let (a, b, drawn) = decode(&mut r, &mut held, one, &mut micros).unwrap();
         assert_eq!((drawn, a.planes[0].data == b.planes[0].data), (one, true));
         assert!(held.is_none(), "no copy kept for a single frame");
@@ -143,13 +195,9 @@ mod tests {
         let (_dir, mut r) = reader(Some(9));
         let mut held = None;
         let mut micros = 0;
-        let pick = Pick {
-            a: 8,
-            b: 9,
-            w: 0.75,
-        };
-        let (a, b, drawn) = decode(&mut r, &mut held, pick, &mut micros).unwrap();
-        assert_eq!(drawn, Pick { a: 8, b: 8, w: 0.0 });
+        let p = pick(8, 9, 0.75);
+        let (a, b, drawn) = decode(&mut r, &mut held, p, &mut micros).unwrap();
+        assert_eq!(drawn, pick(8, 8, 0.0));
         assert_eq!(a.planes[0].data, b.planes[0].data);
     }
 }

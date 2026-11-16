@@ -14,9 +14,11 @@ path = "src/main.rs"
 [dependencies]
 # `validate` (and `pack`, `registry publish`) check caption styles and font catalogs as the host
 # does at install (8A Task 12c): `fin_core::captions::parse_style_file`, `FontCatalog::from_json`
-# and the catalog merge rule.
+# and the catalog merge rule; format templates through `fin_media::export::template::parse`
+# (6E Task 2b).
 fin-core = { path = "../fin-core" }
 fin-fonts = { path = "../fin-fonts" }
+fin-media = { path = "../fin-media" }
 fin-plugin-api = { path = "../fin-plugin-api" }
 # `test`: the fake host and the conformance profiles (8B Task 14).
 fin-plugin-test = { path = "../fin-plugin-test" }

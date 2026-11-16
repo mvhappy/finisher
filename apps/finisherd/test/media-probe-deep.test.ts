@@ -3,9 +3,9 @@
 // digest), `prepare` over a real project engine (the one-asset manifest, `ASSET_CHANGED`), the
 // whole job through a real `fin-workers media` (dav1d decodes the AV1 fixture; no GPU needed),
 // and the RPC's checks and params over a fake job engine.
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { FinError, JobView } from "@finisher/contracts";
 import type { ProbeDeepParams, ProbeDeepResult, RenderManifest } from "@finisher/core-types";
 import { type Engine, resolveMemoryRule, validateJobParams } from "@finisher/fin-node";
@@ -123,10 +123,15 @@ describe("the kind", () => {
 describe("the job", () => {
   async function setup() {
     const serverData = mkdtempSync(join(work, "sd-"));
-    const p = await lookProject(serverData, `${mkdtempSync(join(work, "proj-"))}/p`, media);
+    // The clip inside the project, stored relative: granted with the fixture's `fp-a1`.
+    const dir = join(realpathSync(mkdtempSync(join(work, "proj-"))), "p");
+    const clip = join(dir, "sources", "clip.mp4");
+    mkdirSync(dirname(clip), { recursive: true });
+    copyFileSync(media, clip);
+    const p = await lookProject(serverData, dir, clip);
     engines.push(p.engine);
     const t = await testEngine({ serverData, register: (r) => registerMediaKinds(r, { serverData, projects: projectsOf(p) }) });
-    return { p, t, serverData };
+    return { p, t, serverData, clip };
   }
 
   test("probe_deep_reports_backend_and_class", async () => {
@@ -145,17 +150,17 @@ describe("the job", () => {
   }, 120_000);
 
   test("prepare writes the one-asset manifest and grants the worker that file only", async () => {
-    const { p, serverData } = await setup();
+    const { p, serverData, clip } = await setup();
     const jobsRoot = join(serverData, "jobs");
     mkdirSync(join(jobsRoot, "j1"), { recursive: true });
     const k = mediaProbeDeepKind({ serverData, jobsRoot, projects: projectsOf(p) });
     const job = { id: "j1", params: params({ projectId: p.engine.projectId }) };
     const out = (await Effect.runPromise(k.prepare!({ job, attempt: 1, open: () => Effect.die(0) } as never) as Effect.Effect<{ extra: unknown }, FinError>)).extra;
-    expect(out).toEqual({ rev: 1, reads: [realpathSync(media)] });
-    expect(k.reads!(out, job.params)).toEqual([realpathSync(media)]);
+    expect(out).toEqual({ rev: 1, reads: [clip] });
+    expect(k.reads!(out, job.params)).toEqual([clip]);
     const m = JSON.parse(readFileSync(join(jobsRoot, "j1", "in", "manifest.json"), "utf8")) as RenderManifest;
     expect(m.assets).toHaveLength(1);
-    expect(m.assets[0]).toMatchObject({ asset: "a1", kind: "media", fingerprint: "fp-a1", original: { path: media } });
+    expect(m.assets[0]).toMatchObject({ asset: "a1", kind: "media", fingerprint: "fp-a1", original: { path: clip } });
   }, 60_000);
 
   test("a fingerprint that changed is ASSET_CHANGED, before any worker runs", async () => {

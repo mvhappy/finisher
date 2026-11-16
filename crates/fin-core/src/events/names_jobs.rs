@@ -10,7 +10,7 @@ use super::names::NameTable;
 /// Job kinds. `test.*` (`test.stage` is the `library` family's test kind), 5D's `library.*`,
 /// sub-project 6's `media.*` (6A: `media.look`, `media.capabilities`; 6B-1: `media.probeDeep`;
 /// `media.shaderCache`, sp6 §26.7 answer 8; 6D: `media.svgCheck`, `media.matteEncode` and the
-/// test-hooks `media.testMatteProducer`);
+/// test-hooks `media.testMatteProducer`; 6E: `media.render`);
 /// 8C adds its own.
 pub static JOB_KINDS: NameTable = NameTable::new(
     "JOB_KINDS",
@@ -50,6 +50,7 @@ pub static JOB_KINDS: NameTable = NameTable::new(
         "media.svgCheck",
         "media.matteEncode",
         "media.testMatteProducer",
+        "media.render",
     ],
 );
 
