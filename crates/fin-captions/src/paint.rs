@@ -1,5 +1,5 @@
 //! Colours and compositing: the paint's sRGB 0…1 colours as premultiplied `f32`, coverage
-//! planes (the union of 8-bit masks), source-over onto the block's accumulation, and the final
+//! planes (the union of 8-bit masks, for a word drawn from several faces), source-over onto the block's accumulation, and the final
 //! RGBA8 quantisation. Fixed order, scalar `f32`, no fused operations (spec §13.4).
 
 use fin_core::eval::{CaptionPaint, WordPlan};
@@ -116,40 +116,72 @@ impl Accum {
         }
     }
 
-    /// Source-over of `colour` (premultiplied) through `plane`'s coverage `k`:
-    /// `d ← c·k + d·(1 − α·k)` per channel.
+    /// Source-over of `colour` (premultiplied) through `plane`'s coverage.
     pub(crate) fn composite(&mut self, plane: &Plane, colour: [f32; 4]) {
+        let (w, cover) = (plane.width, &plane.cover);
+        self.over(plane.left, plane.top, w, plane.height, colour, |i| cover[i]);
+    }
+
+    /// Source-over of `colour` (premultiplied) through `mask`'s coverage (`m / 255`).
+    pub(crate) fn composite_mask(&mut self, mask: &Mask, colour: [f32; 4]) {
+        let data = &mask.data;
+        let (w, h) = (mask.width as usize, mask.height as usize);
+        self.over(mask.left, mask.top, w, h, colour, |i| {
+            f32::from(data[i]) / 255.0
+        });
+    }
+
+    /// Source-over of `colour` through the coverage `k = cover(y·width + x)` of the
+    /// `width × height` rectangle at `(left, top)` (inside the accumulation):
+    /// `d ← c·k + d·(1 − α·k)` per channel.
+    fn over(
+        &mut self,
+        left: i32,
+        top: i32,
+        width: usize,
+        height: usize,
+        colour: [f32; 4],
+        cover: impl Fn(usize) -> f32,
+    ) {
         if colour[3] <= 0.0 {
             return;
         }
-        let dx = (plane.left - self.left) as usize;
-        let dy = (plane.top - self.top) as usize;
-        for y in 0..plane.height {
-            let row = &plane.cover[y * plane.width..(y + 1) * plane.width];
+        let dx = (left - self.left) as usize;
+        let dy = (top - self.top) as usize;
+        for y in 0..height {
             let at = (dy + y) * self.width + dx;
-            for (d, &k) in self.px[at..at + plane.width].iter_mut().zip(row) {
+            for (x, d) in self.px[at..at + width].iter_mut().enumerate() {
+                let k = cover(y * width + x);
                 if k <= 0.0 {
                     continue;
                 }
                 let keep = 1.0 - colour[3] * k;
-                for (dc, sc) in d.iter_mut().zip(colour) {
-                    *dc = sc * k + *dc * keep;
-                }
+                *d = [
+                    colour[0] * k + d[0] * keep,
+                    colour[1] * k + d[1] * keep,
+                    colour[2] * k + d[2] * keep,
+                    colour[3] * k + d[3] * keep,
+                ];
             }
         }
     }
 
     /// The RGBA8 bytes: each channel `round(v × 255)` clamped to 0…255, colour bytes never
     /// above alpha (so the bytes stay premultiplied whatever the `f32` rounding did).
+    /// A pixel never composited stays all zero (alpha 0 means nothing was drawn there: a
+    /// colour of alpha 0 is never composited).
     pub(crate) fn quantise(&self) -> Vec<u8> {
         fn q(v: f32) -> u8 {
-            // Every input was clamped, so `v` is finite.
-            (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+            // Every input was clamped, so `v` is finite; 0.5…255.5 after the scale.
+            (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u32 as u8
         }
-        let mut out = Vec::with_capacity(self.px.len() * 4);
-        for p in &self.px {
+        let mut out = vec![0u8; self.px.len() * 4];
+        for (o, p) in out.as_chunks_mut::<4>().0.iter_mut().zip(&self.px) {
+            if p[3] <= 0.0 {
+                continue;
+            }
             let a = q(p[3]);
-            out.extend_from_slice(&[q(p[0]).min(a), q(p[1]).min(a), q(p[2]).min(a), a]);
+            *o = [q(p[0]).min(a), q(p[1]).min(a), q(p[2]).min(a), a];
         }
         out
     }

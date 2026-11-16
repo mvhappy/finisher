@@ -291,6 +291,21 @@ fn bounds<'a>(masks: impl IntoIterator<Item = &'a Mask>) -> Option<[i32; 4]> {
     out
 }
 
+/// Composites `colour` through the union of `masks`: one mask directly, several through a
+/// coverage plane (so where they overlap the colour is laid once).
+fn layer<'a>(acc: &mut Accum, masks: impl IntoIterator<Item = &'a Mask>, colour: [f32; 4]) {
+    let masks: Vec<&Mask> = masks.into_iter().filter(|m| !m.is_empty()).collect();
+    match masks.as_slice() {
+        [] => {}
+        [one] => acc.composite_mask(one, colour),
+        many => {
+            if let Some(plane) = Plane::union(many.iter().copied()) {
+                acc.composite(&plane, colour);
+            }
+        }
+    }
+}
+
 pub(crate) fn draw(
     plan: &CaptionPlan,
     shaped: &ShapedText,
@@ -358,22 +373,16 @@ pub(crate) fn draw(
         return Err(too_large("raster", width as f64, height as f64));
     }
     let mut acc = Accum::new(left, top, width as usize, height as usize);
-    if let (Some(plane), Some(b)) = (Plane::union(&backs), &plan.paint.background) {
-        acc.composite(&plane, premultiply(b.color));
+    if let Some(b) = &plan.paint.background {
+        layer(&mut acc, &backs, premultiply(b.color));
     }
-    if let (Some(s), Some(plane)) = (
-        &plan.paint.stroke,
-        Plane::union(words.iter().flat_map(|w| &w.stroke)),
-    ) {
-        acc.composite(&plane, premultiply(s.color));
+    if let Some(s) = &plan.paint.stroke {
+        let strokes: Vec<&Mask> = words.iter().flat_map(|w| &w.stroke).collect();
+        layer(&mut acc, strokes, premultiply(s.color));
     }
     for (i, w) in words.iter().enumerate() {
-        if let Some(plane) = Plane::union(&w.fill) {
-            acc.composite(
-                &plane,
-                premultiply(word_colour(&plan.paint, &plan.words[i])),
-            );
-        }
+        let colour = premultiply(word_colour(&plan.paint, &plan.words[i]));
+        layer(&mut acc, &w.fill, colour);
     }
     Ok(CaptionRaster {
         size: Size {
