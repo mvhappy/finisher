@@ -26,6 +26,11 @@
 //   `fin-plugin-api` and `fin-shm` of the workspace, and never wgpu: a plugin built on it carries
 //   nothing of the server (`fin-node`, `fin-registry`) or the media engine (`fin-codecs`);
 // - `fin` and `fin-node` link neither the SDK nor the harness (`fin-plugin-test`).
+// - ONNX bindings (`ort`, `ort-sys`; 8C Task 1, plan Global Constraints) are linked only by
+//   `fin-analyze` and by `fin-plugin-sdk`, which takes `ort` as an optional dependency behind
+//   its `onnx` feature; every declaration turns default features off and enables none that
+//   downloads or copies ONNX Runtime binaries, fetches models or links a system copy (the host
+//   provides the one pinned library, Decision 12), and no resolved `ort-sys` is built with one.
 // Each breach is CRATE_DEPENDENCY naming the path's two ends.
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
@@ -82,7 +87,14 @@ export const ONLY = [
   { crate: "fin-thorvg-sys", by: ["fin-graphics", "fin-workers", "fin-wasm"] },
   { crate: "fin-opus-sys", by: ["fin-codecs", "fin-workers"] },
   { crate: "fin-aacenc-sys", by: ["fin-codecs", "fin-workers"] },
+  // 8C: ONNX Runtime bindings only in the analyzer binary and the SDK's `onnx` feature.
+  { crate: "ort", by: ["fin-analyze", "fin-plugin-sdk"] },
+  { crate: "ort-sys", by: ["fin-analyze", "fin-plugin-sdk"] },
 ];
+
+/** `ort` features that download, copy or link ONNX Runtime binaries, or fetch models (8C
+ * Decision 12: the host provides one pinned library, loaded by path). */
+export const ORT_BINARY_FEATURES = ["download-binaries", "copy-dylibs", "fetch-models", "pkg-config", "tls-native", "tls-native-vendored", "tls-rustls", "tls-rustls-no-provider", "alternative-backend"];
 
 /** Direct dependencies a member may declare only under the given `cfg` target. */
 export const TARGETED = [
@@ -157,6 +169,7 @@ export function check(doc) {
   }
   for (const b of BANNED)
     for (const id of g.members) if (reach(g.name(id)).has(b.name)) breach(g.name(id), b.name, b.why);
+  out.push(...ortRules(g));
   const workers = g.packages.get(g.member("fin-workers"));
   for (const d of workers?.dependencies ?? []) {
     if (d.name !== "fin-fonts" || d.kind === "dev") continue;
@@ -164,6 +177,41 @@ export function check(doc) {
       out.push("CRATE_DEPENDENCY: fin-workers takes fin-fonts with its fetcher (use default-features = false; workers never fetch)");
   }
   return out;
+}
+
+/** The `ort` declarations and feature tables of every member, and the resolved `ort` and
+ * `ort-sys` features. */
+function ortRules(g) {
+  const out = [];
+  for (const id of g.members) {
+    const p = g.packages.get(id);
+    for (const d of p?.dependencies ?? []) {
+      if (d.name !== "ort" || d.kind === "dev") continue;
+      if (d.uses_default_features !== false) out.push(`CRATE_DEPENDENCY: ${p.name} takes ort with its default features (set default-features = false: they download ONNX Runtime binaries)`);
+      for (const f of d.features ?? []) if (ORT_BINARY_FEATURES.includes(f)) out.push(`CRATE_DEPENDENCY: ${p.name} takes ort with ${f} (the host provides the pinned ONNX Runtime; load-dynamic only)`);
+      if (p.name !== "fin-plugin-sdk") continue;
+      if (!d.optional) out.push("CRATE_DEPENDENCY: fin-plugin-sdk takes ort as a required dependency (it must be optional, behind the onnx feature)");
+      const onnx = p.features?.onnx ?? [];
+      if (!onnx.includes("dep:ort") && !onnx.includes("ort")) out.push("CRATE_DEPENDENCY: fin-plugin-sdk takes ort without its onnx feature enabling it (onnx = [\"dep:ort\", …])");
+    }
+  }
+  // A member's own feature can switch ort features on (`onnx = ["dep:ort", "ort/fetch-models"]`).
+  for (const id of g.members) {
+    const p = g.packages.get(id);
+    for (const [feature, list] of Object.entries(p?.features ?? {}))
+      for (const v of list) {
+        const m = v.match(/^ort\??\/(.+)$/);
+        if (m && ORT_BINARY_FEATURES.includes(m[1])) out.push(`CRATE_DEPENDENCY: ${p.name}'s feature ${feature} enables ${v} (the host provides the pinned ONNX Runtime; load-dynamic only)`);
+      }
+  }
+  // Whoever turned them on: the resolved ort and ort-sys never carry one (`fetch-models` exists
+  // only on ort).
+  for (const node of g.nodes ?? []) {
+    const name = g.name(node.id);
+    if (name !== "ort" && name !== "ort-sys") continue;
+    for (const f of node.features ?? []) if (ORT_BINARY_FEATURES.includes(f)) out.push(`CRATE_DEPENDENCY: ${name} is built with ${f} (some member enables it; the host provides the pinned ONNX Runtime)`);
+  }
+  return [...new Set(out)];
 }
 
 /** A `cargo metadata --filter-platform <triple>` document of a non-Linux target: the resolved
