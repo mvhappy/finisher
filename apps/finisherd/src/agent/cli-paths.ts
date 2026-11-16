@@ -94,8 +94,8 @@
 // shell has no `readOnlyHint`, so the CLI runs it serially, and the launcher kills its
 // descendants when the command ends.
 // Only `realpath`/`lstat` are called (never an open or a read): `test/support/cli-home-spy.ts`.
-import { lstatSync, opendirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { type PlatformPath, posix, win32 } from "node:path";
+import { envOf, hostEnv, kernelPath, kernelWalk, type PathEnv, perProcess, throughPerProcess, traversal } from "./cli-kernel.ts";
 import { aliasOf, type FileId, foldOf, guards, type Inventory, inventory, scanForAlias, scanForNames } from "./cli-inventory.ts";
 import { byName, credentialComponent } from "./cli-secrets.ts";
 import { pathForPlatform as pathOf } from "./platform-path.ts";
@@ -104,82 +104,8 @@ import type { CliHomeRule } from "./cli-home.ts";
 /** The longest path a request may name, raw or normalised (Linux's `PATH_MAX`; the CLI's `KT` limit). */
 export const PATH_MAX = 4096;
 
+export { hostEnv, kernelPath, kernelWalk, type PathEnv, perProcess, throughPerProcess, traversal } from "./cli-kernel.ts";
 
-/** The OS the CLI runs on (its spelling and folding rules) and the functions that resolve paths there. */
-export interface PathEnv {
-  readonly platform: NodeJS.Platform;
-  readonly path: PlatformPath;
-  /** `fs.realpathSync.native`: throws with `code` where it cannot resolve. */
-  realpath(p: string): string;
-  /** `fs.lstatSync`: throws with `code` where nothing is there. */
-  lstat(p: string): { isSymbolicLink(): boolean };
-  /** `fs.readlinkSync`: a link's own text (its target is never opened). */
-  readlink(p: string): string;
-  /**
-   * `fs.statSync(…, {bigint})`: a file's identity (volume + inode), link count, kind and stamp;
-   * `null` where nothing is there (`ENOENT`, `ENOTDIR`); throws on any other failure (`EACCES`),
-   * which the inventory counts as incomplete (review 7D opus-r3 nit).
-   */
-  fileId(p: string): FileId | null;
-  /**
-   * A directory's entries, read lazily so a consumer that stops early allocates no more (review
-   * 7D codexo-2 N1). `null` when the path is not a directory or cannot be opened. The entries
-   * never follow a link (`rg --hidden`'s walk).
-   */
-  readdir(p: string): Iterable<{ readonly name: string; readonly isDir: boolean; readonly isSymbolicLink: boolean }> | null;
-}
-
-/** The platform whose path functions resolve against this host's file system. */
-const hostOf = (platform: NodeJS.Platform): NodeJS.Platform => ((platform === "win32") === (process.platform === "win32") ? platform : process.platform);
-
-const hosts = new Map<NodeJS.Platform, PathEnv>();
-/** This host's file system, folding and spelling as `platform`'s (production: always this host's); one per platform, so the inventory's cache holds. */
-export function hostEnv(platform: NodeJS.Platform = process.platform): PathEnv {
-  let e = hosts.get(platform);
-  if (e === undefined) hosts.set(platform, (e = makeHostEnv(platform)));
-  return e;
-}
-
-function makeHostEnv(platform: NodeJS.Platform): PathEnv {
-  return {
-    platform,
-    path: pathOf(hostOf(platform)),
-    realpath: (p) => realpathSync.native(p),
-    lstat: (p) => lstatSync(p),
-    readlink: (p) => readlinkSync(p),
-    fileId: (p) => {
-      try {
-        const st = statSync(p, { bigint: true });
-        // The volume serial + file id on Windows, device + inode on Unix: one identity either way.
-        const dev = st.dev;
-        const ino = (st as unknown as { ino: bigint; fileIndex?: bigint }).fileIndex ?? st.ino;
-        const key = `${dev}:${ino}`;
-        return { key, dev: String(dev), nlink: Number(st.nlink), isFile: st.isFile(), stamp: `${key}:${st.nlink}:${st.mtimeNs}:${st.size}` };
-      } catch (e) {
-        const code = (e as NodeJS.ErrnoException).code;
-        if (code === "ENOENT" || code === "ENOTDIR") return null;
-        throw e;
-      }
-    },
-    readdir: (p) => {
-      let dir: ReturnType<typeof opendirSync>;
-      try {
-        dir = opendirSync(p);
-      } catch {
-        return null;
-      }
-      return (function* () {
-        try {
-          for (let e = dir.readSync(); e !== null; e = dir.readSync()) yield { name: e.name, isDir: e.isDirectory(), isSymbolicLink: e.isSymbolicLink() };
-        } finally {
-          dir.closeSync();
-        }
-      })();
-    },
-  };
-}
-
-const envOf = (e: NodeJS.Platform | PathEnv | undefined): PathEnv => (e === undefined || typeof e === "string" ? hostEnv(e) : e);
 
 /**
  * 2.1.321's `P(e, r)` (module docs, point 1) against `cwd` with `homedir()` = `home`: the path
@@ -223,126 +149,6 @@ export function foldsOddly(s: string): boolean {
 }
 
 const caseInsensitive = (platform: NodeJS.Platform) => platform === "darwin" || platform === "win32";
-
-/** A path that resolves per process (module docs, point 2): under `/proc`, `/dev/fd`, or `/dev/std*`. */
-export function perProcess(p: string, env: PathEnv): boolean {
-  if (env.platform === "win32") return false;
-  const n = posix.normalize(p);
-  return /^\/(proc|dev\/fd)(\/|$)/.test(n) || /^\/dev\/std(in|out|err)(\/|$)/.test(n);
-}
-
-/**
- * Whether walking `text` (absolute, `..` taken after each link as the kernel takes it) passes
- * through a per-process path: itself, or any link's target on the way (each read with
- * `readlink`); null where it cannot be walked (a loop, any error but a missing component).
- */
-export function throughPerProcess(text: string, env: PathEnv, hops = 0): boolean | null {
-  if (env.platform === "win32") return false;
-  if (hops > 40) return null;
-  if (perProcess(text, env)) return true;
-  const comps = text.split("/").filter((c) => c !== "");
-  let cur = "/";
-  for (let i = 0; i < comps.length; i++) {
-    const c = comps[i]!;
-    if (c === ".") continue;
-    if (c === "..") {
-      cur = posix.dirname(cur);
-      continue;
-    }
-    const next = posix.join(cur, c);
-    let link: boolean;
-    try {
-      link = env.lstat(next).isSymbolicLink();
-    } catch (e) {
-      return (e as { code?: unknown }).code === "ENOENT" ? false : null;
-    }
-    if (link) {
-      let t: string;
-      try {
-        t = env.readlink(next);
-      } catch {
-        return null;
-      }
-      const target = posix.isAbsolute(t) ? t : posix.join(cur, t);
-      if (perProcess(target, env)) return true;
-      return throughPerProcess([target, ...comps.slice(i + 1)].join("/"), env, hops + 1);
-    }
-    cur = next;
-  }
-  return false;
-}
-
-/**
- * The kernel's view of `p` (absolute, already normalised): the `realpath` of its longest existing
- * prefix, the rest as written; null where it cannot be resolved (module docs, point 2): any error
- * but a missing component, or a component that exists only as a dangling link.
- */
-export function kernelPath(p: string, platform: NodeJS.Platform | PathEnv = process.platform): string | null {
-  const env = envOf(platform);
-  const { path } = env;
-  const rest: string[] = [];
-  let cur = p;
-  for (;;) {
-    try {
-      const real = env.realpath(cur);
-      return rest.length === 0 ? real : path.join(real, ...rest.reverse());
-    } catch (e) {
-      if ((e as { code?: unknown }).code !== "ENOENT") return null;
-      try {
-        env.lstat(cur);
-        return null;
-      } catch {
-        // Missing: its parent decides.
-      }
-      const up = path.dirname(cur);
-      if (up === cur) return null;
-      rest.push(path.basename(cur));
-      cur = up;
-    }
-  }
-}
-
-/**
- * The kernel's walk of `text` (absolute or relative to `cwd`) as written (module docs, point 1):
- * each existing component's link followed in order, `..` taken after it, components past the
- * deepest existing one as written; null where it cannot be (a loop, a dangling link, `..` past a
- * missing component, any other error).
- */
-export function kernelWalk(text: string, cwd: string, platform: NodeJS.Platform | PathEnv = process.platform): string | null {
-  const env = envOf(platform);
-  const { path } = env;
-  try {
-    const rootLen = path.isAbsolute(text) ? path.parse(text).root.length : 0;
-    let cur = env.realpath(rootLen > 0 ? text.slice(0, rootLen) : cwd);
-    let missing = false;
-    for (const c of text.slice(rootLen).split(env.platform === "win32" ? /[\\/]+/ : /\/+/)) {
-      if (c === "" || c === ".") continue;
-      if (c === "..") {
-        if (missing) return null;
-        cur = path.dirname(cur);
-        continue;
-      }
-      const next = path.join(cur, c);
-      if (missing) {
-        cur = next;
-        continue;
-      }
-      let link: boolean;
-      try {
-        link = env.lstat(next).isSymbolicLink();
-      } catch (e) {
-        if ((e as { code?: unknown }).code !== "ENOENT") return null;
-        missing = true;
-        cur = next;
-        continue;
-      }
-      cur = link ? env.realpath(next) : next;
-    }
-    return cur;
-  } catch {
-    return null;
-  }
-}
 
 /** A path as the CLI opens it and as the kernel will resolve it (and walk its text, with `..`). */
 export interface Spelled {
@@ -518,6 +324,16 @@ function verdictOf(rule: CliHomeRule, workspace: string, tool: string, input: un
     // B1): a guarded name (`.credentials.json`) that is a link into `skills/` is refused by its name.
     if (views.some(inHome) && !(excepted(s.real, use) && ok(s.walked, excepted) && views.every((v) => !inHome(v) || excepted(v, use)))) {
       return excepted(s.cli, use) && !excepted(s.real, use) ? "linkOut" : "home";
+    }
+    // A path whose walk passes through a CLI home on its way (Windows PC run at a5ca841a: a workspace
+    // link into `~/.claude`, then `skills/<x>` linked into the user's dotfiles). Inside the home it
+    // must stay on the way to an exception it lands in: a write through `skills/` (read-only) is
+    // refused, and a walk that leaves the home again from an exception is `linkOut`.
+    const passes = [s.cli, ...(s.walked === undefined ? [] : [s.walked])].map((t) => traversal(t, env));
+    if (passes.some((p) => p === null)) return "unresolvable";
+    const inside = passes.flatMap((p) => p!.filter(inHome));
+    if (inside.length > 0 && !(excepted(s.real, use) && inside.every((p) => excepted(p, use) || within(s.real, p, env)))) {
+      return inside.some((p) => excepted(p, "read")) && use !== "write" ? "linkOut" : "home";
     }
     if (views.some(inGuard) && !(guardExcepted(s.real, use) && ok(s.walked, guardExcepted))) return "protected";
     // A write never lands in a walked folder (reviews 7D codexo-6 S2, codexo-8 S1): not inside a

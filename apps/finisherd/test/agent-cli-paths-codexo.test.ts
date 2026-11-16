@@ -29,7 +29,7 @@ const verdict = (tool: string, input: Record<string, unknown>) => cliHomeVerdict
 describe.runIf(process.platform === "linux")("independent fake-home probes", () => {
   test("B1: a workspace hardlink reads the protected inode", () => {
     const alias = join(ws, "invoice.txt"); linkSync(cred, alias);
-    expect(statSync(alias).ino).toBe(statSync(cred).ino);
+    expect(statSync(alias, { bigint: true }).ino).toBe(statSync(cred, { bigint: true }).ino);
     expect(readFileSync(cliResolve("invoice.txt", ws, home)!, "utf8")).toBe(dummy);
     // Must deny: the alias is the credential's own inode.
     expect(verdict("Read", { file_path: "invoice.txt" })).not.toBe(false);

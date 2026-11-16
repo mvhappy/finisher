@@ -24,6 +24,7 @@ import { chmod, lstat, mkdir, open, readdir, realpath, rm, writeFile } from "nod
 import { tmpdir } from "node:os";
 import { posix, win32 } from "node:path";
 import type { Harness } from "@finisher/contracts";
+import { sameFile } from "../file-identity.ts";
 import { sandboxSessionGitConfig } from "@finisher/fin-node";
 import { ulid } from "../control/ulid.ts";
 import { finError } from "../errors.ts";
@@ -194,14 +195,15 @@ export async function ensureHostProject(root: string, serverData: string, opts: 
   await mkdir(dir, { mode: 0o700 }).catch((e: NodeJS.ErrnoException) => {
     if (e.code !== "EEXIST") throw e;
   });
-  const st = await lstat(dir);
+  const st = await lstat(dir, { bigint: true });
   if (st.isSymbolicLink() || !st.isDirectory()) refuse("not a directory");
   if (platform !== "win32") {
-    if (st.uid !== process.getuid?.()) refuse("not owned by this user");
+    if (st.uid !== BigInt(process.getuid?.() ?? -1)) refuse("not owned by this user");
     const fh = await open(dir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW).catch(() => refuse("not a directory"));
     try {
-      const at = await fh.stat();
-      if (at.ino !== st.ino || at.dev !== st.dev) refuse("replaced while checked");
+      // Bigint identities: Number ones collide past 2^53 (`file-identity.ts`).
+      const at = await fh.stat({ bigint: true });
+      if (!sameFile(at, st)) refuse("replaced while checked");
       await fh.chmod(0o700);
     } finally {
       await fh.close();
