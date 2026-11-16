@@ -1,0 +1,42 @@
+[package]
+name = "fin-wasm"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The browser's engine (6F): the evaluator, compositor, captions, rasters and mixer built for wasm32-unknown-unknown, as a render-worker module and an audio-worklet module."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["main"]
+# The render-worker build (`wasm-bindgen --target web`): the evaluator, the compositor on
+# WebGPU (fin-compositor enables wgpu's `webgpu` backend on wasm32 itself), captions and the
+# image and SVG rasters, and the JS bindings.
+main = ["dep:fin-compositor", "dep:fin-container", "dep:fin-text", "dep:fin-captions", "dep:fin-graphics", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys"]
+# The audio-worklet build (`--no-default-features --features worklet`): `extern "C"` functions
+# over a bump arena that import nothing (an AudioWorkletGlobalScope has no TextDecoder or fetch).
+worklet = []
+# The CPU reference compositor, for the parity runs against the GPU path.
+parity = ["main", "fin-compositor/reference"]
+
+[dependencies]
+fin-core = { path = "../fin-core" }
+fin-media = { path = "../fin-media" }
+fin-audio = { path = "../fin-audio" }
+fin-compositor = { path = "../fin-compositor", optional = true }
+fin-container = { path = "../fin-container", optional = true }
+fin-text = { path = "../fin-text", optional = true }
+fin-captions = { path = "../fin-captions", optional = true }
+# Image and SVG rasters only: never `lottie` (thorvg is C++ and native only; the browser's
+# Lottie is dotlottie-web, Decision 21).
+fin-graphics = { path = "../fin-graphics", optional = true, default-features = false, features = ["image", "svg"] }
+
+# The JS bindings exist on wasm32 only; native builds (the `core` tests) carry none of them.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { version = "=0.2.129", optional = true }
+wasm-bindgen-futures = { version = "=0.4.79", optional = true }
+js-sys = { version = "=0.3.106", optional = true }
+web-sys = { version = "=0.3.106", optional = true }

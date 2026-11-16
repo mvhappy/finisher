@@ -11,6 +11,8 @@ const steps = [
   // An A0 hash never moves without an AUDIO_VERSION bump (6C Task 11), over the whole history.
   ["node", ["scripts/check-a0-history.mjs"]],
   ["node", ["scripts/check-wasm-deps.mjs"]],
+  // Neither Lottie renderer, nor the T2 corpus, moves without a new T2 run (6F Decision 21).
+  ["node", ["scripts/check-lottie-pair.mjs"]],
   ["node", ["scripts/check-generated-types.mjs"]],
   // The exported command registry (7B Decision 1): regenerated with `fin schema --registry`.
   ["node", ["scripts/check-registry.mjs"]],
@@ -52,6 +54,9 @@ const steps = [
   ["cargo", ["build", "-q", "-p", "fin-audio", "--target", "wasm32-unknown-unknown"]],
   // The compositor builds for the browser too (spec §5.3); 6A checks it, fin-wasm (6F) links it.
   ["cargo", ["check", "-q", "-p", "fin-compositor", "--features", "reference", "--target", "wasm32-unknown-unknown"]],
+  // The browser's engine (6F Decision 2): the render-worker build and the import-free worklet build.
+  ["cargo", ["build", "-q", "-p", "fin-wasm", "--target", "wasm32-unknown-unknown"]],
+  ["cargo", ["build", "-q", "-p", "fin-wasm", "--target", "wasm32-unknown-unknown", "--no-default-features", "--features", "worklet"]],
 ];
 const hasCargoDeny = spawnSync("cargo", ["deny", "--version"], { stdio: "ignore" }).status === 0;
 // Advisories (review #46) need the RustSec database: fetched (or updated) into
