@@ -21,7 +21,8 @@ use crate::deadline::{self, Deadline};
 use crate::endpoint::Endpoint;
 use crate::output::unavailable;
 
-/// Connect, read and write timeout for one server conversation.
+/// Connect, read and write timeout for one server conversation (`finCallTimeoutMs` of the
+/// budget table, D4; the table's test pins it).
 pub const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// [`TIMEOUT`], or `FIN_TEST_CALL_TIMEOUT_MS` (test hook: lowers an ordinary conversation's
@@ -368,6 +369,8 @@ impl Client {
     /// Bounds the next operation by what is left of the deadline.
     fn arm(&mut self) -> Result<(), CoreError> {
         let Some(d) = self.deadline else {
+            self.limited = false;
+            self.conn.set_timeout(self.timeout);
             return Ok(());
         };
         let left = d.at.saturating_duration_since(std::time::Instant::now());
@@ -488,6 +491,21 @@ impl Client {
     }
 
     fn answer(&mut self, tag: &str, payload: Value) -> Result<Result<Value, CoreError>, CoreError> {
+        // A call the server holds for its own wait is read with that wait plus slack (CLI-3).
+        let Some(hold) = crate::budget::held(tag, &payload).filter(|h| *h > self.timeout) else {
+            return self.answer_now(tag, payload);
+        };
+        let ordinary = std::mem::replace(&mut self.timeout, hold);
+        let answer = self.answer_now(tag, payload);
+        self.timeout = ordinary;
+        answer
+    }
+
+    fn answer_now(
+        &mut self,
+        tag: &str,
+        payload: Value,
+    ) -> Result<Result<Value, CoreError>, CoreError> {
         let id = self.next_id.to_string();
         self.next_id += 1;
         self.send(&request_frame(&id, tag, &payload, &self.headers))?;

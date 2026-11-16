@@ -10,9 +10,10 @@ import { Effect } from "effect";
 import { finError } from "../errors.ts";
 import { MEDIA_PROBE_DEEP } from "../jobs/kinds/media.probeDeep.ts";
 import type { MediaRpcDeps } from "./look.ts";
+import { BUDGETS } from "@finisher/contracts/budgets";
 
-/** How long the RPC waits for the job. */
-export const PROBE_WAIT_MS = 120_000;
+/** How long the RPC waits for the job (the budget table, D4: under the agent tool timeout). */
+export const PROBE_WAIT_MS = BUDGETS.serverWaitMs.probeDeep;
 
 export interface ProbeDeepRequest {
   readonly projectId: string;

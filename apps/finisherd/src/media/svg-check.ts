@@ -42,9 +42,10 @@ import { Context, Effect } from "effect";
 import { finError, toFinError } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_SVG_CHECK, MEDIA_SVG_CHECK_VERSION, SVG_CHECK_MEMORY } from "../jobs/kinds/media.svgCheck.ts";
+import { BUDGETS } from "@finisher/contracts/budgets";
 
 /** How long `asset.probe` waits for a check: its queue time and its own few seconds. */
-export const SVG_CHECK_WAIT_MS = 60_000;
+export const SVG_CHECK_WAIT_MS = BUDGETS.serverWaitMs.svgCheck;
 /** How long looks wait before they check a hung SVG again (`asset.probe` always checks again). */
 export const SVG_HUNG_BACKOFF_MS = 10 * 60_000;
 /** Verdict files kept on disk (about 400 B each): past it the least recently used go. */

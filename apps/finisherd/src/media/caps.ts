@@ -41,8 +41,9 @@ import { MEDIA_CAPABILITIES } from "../jobs/kinds/media.capabilities.ts";
 import { MEDIA_FAMILY } from "../jobs/kinds/media.look.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import type { MediaRpcDeps } from "./look.ts";
+import { BUDGETS } from "@finisher/contracts/budgets";
 
-const WAIT_MS = 60_000;
+const WAIT_MS = BUDGETS.serverWaitMs.capabilities;
 /** Whose a re-probe is: the server's own (review O2), as `proxy.ts`'s `MEDIA_SYSTEM_OWNER`. */
 const REPROBE_OWNER: JobOwner = { kind: "system", id: "media" };
 

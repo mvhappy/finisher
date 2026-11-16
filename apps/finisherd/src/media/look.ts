@@ -17,13 +17,14 @@ import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_LOOK } from "../jobs/kinds/media.look.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import { beforeGpuJob } from "./caps.ts";
+import { BUDGETS } from "@finisher/contracts/budgets";
 
 /** At most this many times in one look (`LOOK_MAX_TIMES`). */
 export const LOOK_MAX_TIMES = 64;
 /** The longest side of a frame (`LOOK_MAX_SIDE`). */
 export const LOOK_MAX_SIDE = 8192;
-/** How long `wait` waits for the job. */
-export const LOOK_WAIT_MS = 60_000;
+/** How long `wait` waits for the job (the budget table, D4). */
+export const LOOK_WAIT_MS = BUDGETS.serverWaitMs.look;
 
 export interface MediaRpcDeps {
   readonly registry: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch">;

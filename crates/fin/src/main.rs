@@ -7,6 +7,7 @@ mod agent_paths;
 mod agent_session;
 mod auth;
 mod backend;
+mod budget;
 mod client;
 mod client_fonts;
 mod commands;
