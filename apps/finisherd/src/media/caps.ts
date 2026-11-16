@@ -7,6 +7,10 @@
 //   `hwenc` resize, one pin and retire, one re-probe chain). A failure is kept for
 //   [`FAILED_KEEP_MS`] (O-c): a call within it fails at once with the same error, then the next
 //   call asks again.
+// - A job outlives its wait (codex-o review of Task 8 with 6D): a wait that times out
+//   (`WAIT_MS`) fails its callers with `WAIT_TIMEOUT` and starts the cache's failure keep, but the
+//   job runs on and stays the one in flight. A later call (past the keep) waits on it, no other is
+//   submitted while it is active, and its answer, whenever it ends, is applied (by `accept`).
 // - A **provisional** answer (`provisional: true`: a timeout left something out, an encoder's
 //   clip or intra-only clip hung or a decoder's fixture timed out, which a starved machine can
 //   cause; an answer from before the flag is provisional when an encoder is `excluded` as
@@ -31,7 +35,7 @@
 //   through a media job's retries gets a notice and stays (SF1): never dropped for the run.
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { MediaCapabilities } from "@finisher/core-types";
-import { Effect, Exit } from "effect";
+import { Cause, Effect, Exit, Option } from "effect";
 import { finError } from "../errors.ts";
 import { MEDIA_CAPABILITIES } from "../jobs/kinds/media.capabilities.ts";
 import { MEDIA_FAMILY } from "../jobs/kinds/media.look.ts";
@@ -128,6 +132,12 @@ export type CapabilitiesCache = ((owner: JobOwner) => Effect.Effect<MediaCapabil
   readonly dispose: () => void;
 };
 
+/** A probe: its number (in start order) and the wait on its job that its callers share now. */
+interface Flight {
+  readonly seq: number;
+  wait: Promise<Exit.Exit<MediaCapabilities, FinError>>;
+}
+
 /** The cache of one server run: the answer, or the probe in flight (every caller shares it). */
 export function mediaCapabilities(deps: {
   readonly engine: MediaRpcDeps["engine"] & Partial<Pick<JobEngine, "definePool" | "kinds" | "retireWarm">>;
@@ -148,7 +158,8 @@ export function mediaCapabilities(deps: {
   let failed: { readonly error: FinError; readonly at: number } | undefined;
   let reprobes = 0;
   let started = 0;
-  let inflight: Promise<Exit.Exit<MediaCapabilities, FinError>> | undefined;
+  /** The probe in flight (kept through a wait timeout, until its job ends) and the wait its callers share. */
+  let inflight: Flight | undefined;
   let cancel: (() => void) | undefined;
   let disposed = false;
   /** The pin this cache set (`undefined`: none, or the operator's). */
@@ -162,16 +173,16 @@ export function mediaCapabilities(deps: {
       t.unref();
       return () => clearTimeout(t);
     });
-  const job = (owner: JobOwner): Effect.Effect<MediaCapabilities, FinError> =>
+  /** One wait (at most `WAIT_MS`) on capability job `id`: its answer, its error, or `WAIT_TIMEOUT` while it runs on. */
+  const waitFor = (id: string): Effect.Effect<MediaCapabilities, FinError> =>
     Effect.gen(function* () {
-      const submitted = yield* deps.engine.submit(owner, { kind: MEDIA_CAPABILITIES, params: {} });
-      const [done] = yield* deps.engine.wait([submitted.id], { timeoutMs: WAIT_MS });
+      const [done] = yield* deps.engine.wait([id], { timeoutMs: WAIT_MS });
       if (done?.state !== "succeeded") {
         const e = done?.error;
-        return yield* Effect.fail(e === undefined ? finError("JOB_FAILED", `media.capabilities ended ${done?.state ?? "unknown"}`, { job: submitted.id }) : finError(e.code, e.message, e.details, e.fix));
+        return yield* Effect.fail(e === undefined ? finError("JOB_FAILED", `media.capabilities ended ${done?.state ?? "unknown"}`, { job: id }) : finError(e.code, e.message, e.details, e.fix));
       }
       return done.result as MediaCapabilities;
-    }).pipe(Effect.tapError((error) => Effect.sync(() => (failed = { error, at: now() }))));
+    });
   /** The first answer's pin (6D), unless the operator set their own; only a pin that changes renews the workers (O-a). */
   const pin = (answer: MediaCapabilities): void => {
     const p = process.env.FIN_GPU_ADAPTER === undefined ? adapterPin(answer) : undefined;
@@ -196,19 +207,38 @@ export function mediaCapabilities(deps: {
     if (first) deps.onAnswer?.(answer);
     if (!final) later();
   };
-  /** The probe in flight, else a new one. */
-  const probe = (owner: JobOwner): Promise<Exit.Exit<MediaCapabilities, FinError>> => {
-    if (inflight !== undefined) return inflight;
-    const seq = ++started;
-    const run = Effect.runPromiseExit(job(owner)).then((exit) => {
-      inflight = undefined;
-      if (Exit.isSuccess(exit)) apply(exit.value, seq);
+  /** Probe `flight`'s end: its answer applied, else its failure kept. */
+  const ended = (flight: Flight, exit: Exit.Exit<MediaCapabilities, FinError>): Exit.Exit<MediaCapabilities, FinError> => {
+    if (inflight === flight) inflight = undefined;
+    if (Exit.isSuccess(exit)) apply(exit.value, flight.seq);
+    else {
+      const error = Cause.findErrorOption(exit.cause);
+      if (Option.isSome(error)) failed = { error: error.value, at: now() };
       // A failed re-probe of a provisional answer counts: the next one is scheduled.
-      else if (kept !== undefined && !kept.final) later();
+      if (kept !== undefined && !kept.final) later();
+    }
+    return exit;
+  };
+  /** A wait on `flight`'s job `id`; one that times out fails its callers, and the next wait (the job runs on) is the flight's. */
+  const watch = (flight: Flight, id: string): Promise<Exit.Exit<MediaCapabilities, FinError>> =>
+    Effect.runPromiseExit(waitFor(id)).then((exit) => {
+      const error = Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : Option.none();
+      if (disposed || !Option.isSome(error) || error.value.code !== "WAIT_TIMEOUT") return ended(flight, exit);
+      failed = { error: error.value, at: now() };
+      flight.wait = watch(flight, id);
       return exit;
     });
-    inflight = run;
-    return run;
+  /** The probe in flight (its callers share its current wait), else a new one. */
+  const probe = (owner: JobOwner): Promise<Exit.Exit<MediaCapabilities, FinError>> => {
+    if (inflight !== undefined) return inflight.wait;
+    const flight: Flight = {
+      seq: ++started,
+      wait: Effect.runPromiseExit(deps.engine.submit(owner, { kind: MEDIA_CAPABILITIES, params: {} })).then((submitted) =>
+        Exit.isSuccess(submitted) ? watch(flight, submitted.value.id) : ended(flight, Exit.failCause(submitted.cause)),
+      ),
+    };
+    inflight = flight;
+    return flight.wait;
   };
   /** The next re-probe of a provisional answer, while any is left and none is pending (one chain). */
   const later = (): void => {
@@ -224,7 +254,8 @@ export function mediaCapabilities(deps: {
   const ask = (owner: JobOwner): Effect.Effect<MediaCapabilities, FinError> =>
     Effect.suspend(() => {
       if (cached !== undefined) return Effect.succeed(cached);
-      if (inflight === undefined && failed !== undefined && now() - failed.at < FAILED_KEEP_MS) return Effect.fail(failed.error);
+      // Kept whether or not a timed-out job runs on: a call past the keep waits on that job.
+      if (failed !== undefined && now() - failed.at < FAILED_KEEP_MS) return Effect.fail(failed.error);
       return Effect.flatten(Effect.promise(() => probe(owner)));
     });
   const adapterMissing = (wanted: string): void => {
