@@ -48,6 +48,27 @@ fn frame_index_from_template_time() {
     assert_eq!(frame_index(r(5, 1), fr, 0, 1), 0);
 }
 
+/// Times whose product with the rate does not fit an `i64` rational are still exact: the
+/// product is taken in `i128` (each factor below 2⁶³), never read as "past `op`".
+#[test]
+fn frame_index_of_times_past_i64_products() {
+    let ntsc = r(30_000, 1001);
+    // A tiny time is frame 0, not the last frame.
+    assert_eq!(frame_index(r(1, i64::MAX), ntsc, 0, 90), 0);
+    // Just under a second is 29.97… frames: 30.
+    assert_eq!(frame_index(r(i64::MAX - 1, i64::MAX), ntsc, 0, 90), 30);
+    assert_eq!(frame_index(r(i64::MAX - 1, i64::MAX), ntsc, 10, 100), 40);
+    // Its negative clamps to ip.
+    assert_eq!(frame_index(r(-(i64::MAX - 1), i64::MAX), ntsc, 10, 100), 10);
+    assert_eq!(frame_index(r(i64::MIN + 1, 1), ntsc, 10, 100), 10);
+    assert_eq!(frame_index(r(i64::MAX, 1), ntsc, 10, 100), 99);
+    // ip near the ends of i64 saturates before the clamp.
+    assert_eq!(
+        frame_index(r(i64::MAX, 1), ntsc, i64::MAX - 5, i64::MAX),
+        i64::MAX - 1
+    );
+}
+
 /// A 100 × 100 rectangle centred on `(cx, 50)` filled with `colour` at `opacity`; `fill`,
 /// `pos` and `layer_pos` are spliced into the fill, the rectangle's position and the layer's
 /// (slot ids).
@@ -270,6 +291,85 @@ fn image_slot_from_asset() {
         "{half:?}"
     );
     assert_eq!(px(&out, 300, 100, 50), [0, 0, 0, 0]);
+}
+
+/// Every slot default thorvg would read as an image asset (any default whose `p.p` is a string,
+/// whatever its `w` and `h` say, audio included: thorvg casts what it parses to an image) is
+/// spliced out, with or without text slots; an asset's `sid` is an image slot with or without
+/// a default.
+#[test]
+fn every_default_image_slot_is_stripped() {
+    let red = lottie::png_data_url(&solid(Size::new(20, 10), [255, 0, 0, 255])).unwrap();
+    let defaults = [
+        json!({ "id": "d", "e": 1, "u": "", "p": red }),
+        json!({ "id": "d", "w": 20, "e": 1, "u": "", "p": red }),
+        json!({ "id": "d", "w": "20", "h": null, "e": 1, "u": "", "p": red }),
+        json!({ "id": "d", "w": 20, "h": 0, "e": 0, "u": "/nowhere/", "p": "x.png" }),
+        json!({ "id": "d", "e": 1, "u": "", "p": "data:audio/mpeg;base64,AAAA" }),
+        json!({ "id": "d", "e": 0, "u": "/nowhere/", "p": "x.mp3" }),
+    ];
+    let asset = json!({ "id": "img", "w": 20, "h": 10, "e": 1, "u": "", "p": red, "sid": "photo" });
+    let other = json!({ "id": "img2", "w": 20, "h": 10, "e": 1, "u": "", "p": red, "sid": "bare" });
+    let layer = json!({ "ty": 2, "ind": 1, "refId": "img", "ip": 0, "op": 10, "st": 0, "sr": 1,
+        "ks": { "o": { "a": 0, "k": 100 }, "r": { "a": 0, "k": 0 }, "p": { "a": 0, "k": [150, 50, 0] },
+                "a": { "a": 0, "k": [10, 5, 0] }, "s": { "a": 0, "k": [100, 100, 100] } } });
+    let text = json!({ "p": { "k": [{ "s": { "t": "Hi", "f": "F", "s": 40 }, "t": 0 }] } });
+    for (i, d) in defaults.iter().enumerate() {
+        for with_text in [false, true] {
+            let mut slots =
+                json!({ "photo": { "p": d }, "fill": { "p": { "a": 0, "k": [1, 0, 0] } } });
+            if with_text {
+                slots["title"] = text.clone();
+            }
+            let json = json!({ "v": "5.7.0", "fr": 30, "ip": 0, "op": 10, "w": 300, "h": 100,
+                "assets": [asset, other], "slots": slots, "layers": [layer] })
+            .to_string();
+            let case = format!("default {i}, text slot {with_text}");
+            let p = lottie::prepare(json.as_bytes()).unwrap();
+            let mut images = p.image_slots.clone();
+            images.sort();
+            assert_eq!(images, ["bare", "photo"], "{case}");
+            for id in ["bare", "photo", "fill"] {
+                assert!(
+                    p.slots.iter().any(|s| s == id),
+                    "{case}: {id} in {:?}",
+                    p.slots
+                );
+            }
+            let body = p.instantiate(json.as_bytes(), &[]).unwrap();
+            let v: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(
+                v["slots"],
+                json!({ "fill": { "p": { "a": 0, "k": [1, 0, 0] } } }),
+                "{case}"
+            );
+            let mut t = Template::load(&body).unwrap();
+            let out = t.render(0, Size::new(300, 100)).unwrap();
+            assert_eq!(px(&out, 300, 150, 50), [255, 0, 0, 255], "{case}");
+        }
+    }
+}
+
+/// A template loaded on one thread renders on another (the worker's family is `Send`).
+#[test]
+fn a_template_moves_between_threads() {
+    let json = comp(
+        &[square(150, "[1,0,0,1]", r#"{"a":0,"k":100}"#, "", "")],
+        "",
+    );
+    let (mut t, _) = std::thread::spawn(move || load(&json)).join().unwrap();
+    let size = Size::new(30, 10);
+    let here = t.render(0, size).unwrap();
+    let (there, t) = std::thread::spawn(move || {
+        let mut t = t;
+        let out = t.render(0, size).unwrap();
+        (out, t)
+    })
+    .join()
+    .unwrap();
+    assert_eq!(here, there);
+    assert_eq!(px(&there, 30, 15, 5), [255, 0, 0, 255]);
+    std::thread::spawn(move || drop(t)).join().unwrap();
 }
 
 /// Test fonts held in memory by SHA-256.

@@ -72,11 +72,15 @@ pub struct Template {
 }
 
 // SAFETY: the handle is owned by this `Template` alone (no copy of the pointer escapes), and
-// every call into the shim holds `LOCK`, so no two threads ever use thorvg at once. thorvg 1.1.3
-// built without threads keeps no state tied to the thread that made a handle: its thread-locals
-// are a scratch path buffer and the software engine's memory pool, working buffers each call
-// takes for itself (a thread that renders gets its own pool). So moving a `Template` to another
-// thread (the worker's family is `Send`) is sound.
+// every call into the shim holds `LOCK`, so no two threads ever use thorvg at once. A handle
+// does hold state of the thread that made it: thorvg 1.1.3's software renderer keeps the
+// memory pool of its creating thread (`mpoolReq`, a thread-local pointer), and uses it from
+// whichever thread renders. That is sound to move because the pool is only ever touched holding
+// `LOCK` (one thread at a time, whichever it is), and it outlives its thread: every pool is
+// kept in thorvg's global registry (`_pools`) until `mpoolTerm`, which only engine termination
+// calls, and the shim never terminates the engine. thorvg's other thread-local is a scratch
+// path buffer each call fills for itself. So moving a `Template` to another thread (the
+// worker's family is `Send`) is sound (`a_template_moves_between_threads`).
 unsafe impl Send for Template {}
 
 fn template_error(reason: &str, rc: i32, message: String) -> CoreError {

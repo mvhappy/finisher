@@ -21,8 +21,13 @@
 //!
 //! **Default image slots** leave `slots` too: thorvg 1.1.3 crashes at load applying one (a
 //! `slots` entry naming an asset; found by this task's tests), while an image slot set later
-//! (`set_slots`) draws. The assets keep their own pictures, so nothing drawn changes; without
-//! text slots this is a splice of the `slots` text, not a parse of the template.
+//! (`set_slots`) draws. A default is an image's when its `p.p` is a string, whatever its `w`
+//! and `h` say: thorvg parses an image slot's value as an asset and reads what it parsed as an
+//! image, so an audio asset there (`data:audio/…`, or a file without `w` and `h`) is read as one
+//! too. Every such default leaves; the assets keep their own pictures, so nothing drawn
+//! changes. Without text slots this is a splice of the `slots` text, not a parse of the
+//! template. **Image slots** are those defaults' ids and every asset's `sid` (read without a
+//! tree of the assets).
 //!
 //! **Memory.** Only a template with text slots is parsed whole (a JSON tree is ~16 times the
 //! text), and only up to [`REWRITE_LIMIT`]; otherwise only `slots` and `fonts` are read, each
@@ -66,8 +71,9 @@ pub struct Prepared {
     pub fr: Option<f64>,
     pub size: Option<[f64; 2]>,
     pub slots: Vec<String>,
-    /// The slots whose default is an image asset: the only ones an image goes to, and the
-    /// only ones it may (thorvg reads a slot as its property's type).
+    /// The image slots (an asset's `sid`, or a default thorvg parses as an asset): the only
+    /// ones an image goes to, and the only ones it may (thorvg reads a slot as its property's
+    /// type).
     pub image_slots: Vec<String>,
     pub texts: Vec<TextSlot>,
     pub fonts: Vec<TemplateFont>,
@@ -153,6 +159,8 @@ struct Top<'a> {
     slots: Option<&'a RawValue>,
     #[serde(borrow, default)]
     fonts: Option<&'a RawValue>,
+    #[serde(borrow, default)]
+    assets: Option<&'a RawValue>,
     #[serde(default)]
     fr: Option<f64>,
     #[serde(default)]
@@ -171,13 +179,30 @@ fn tree(raw: Option<&RawValue>, key: &str) -> Result<Option<Value>, CoreError> {
         .map_err(|e| invalid(&format!("malformed {key}: {e}")))
 }
 
-/// An image slot's default (`p` an asset: a string `p` and numeric `w`, `h`).
+/// An asset's slot id (every other field skipped as it is read).
+#[derive(Deserialize)]
+struct AssetSid<'a> {
+    #[serde(borrow, default)]
+    sid: Option<&'a RawValue>,
+}
+
+/// The `sid` strings of `assets` (an array of objects; anything else names none).
+fn asset_sids(assets: Option<&RawValue>) -> Vec<String> {
+    let Some(list) = assets.and_then(|a| serde_json::from_str::<Vec<&RawValue>>(a.get()).ok())
+    else {
+        return Vec::new();
+    };
+    list.iter()
+        .filter_map(|a| serde_json::from_str::<AssetSid<'_>>(a.get()).ok()?.sid)
+        .filter_map(|s| serde_json::from_str::<String>(s.get()).ok())
+        .collect()
+}
+
+/// A default thorvg would parse as an asset (module docs): its `p.p` is a string.
 fn is_image(slot: &Value) -> bool {
-    slot.get("p").is_some_and(|p| {
-        p.get("p").is_some_and(Value::is_string)
-            && p.get("w").is_some_and(Value::is_number)
-            && p.get("h").is_some_and(Value::is_number)
-    })
+    slot.get("p")
+        .and_then(|p| p.get("p"))
+        .is_some_and(Value::is_string)
 }
 
 /// A slot's text document: its value `p.k` is keyframes and the first one's `s` has `t`.
@@ -215,7 +240,8 @@ pub fn prepare(json: &[u8]) -> Result<Prepared, CoreError> {
         serde_json::from_slice(json).map_err(|e| invalid(&format!("malformed JSON: {e}")))?;
     let slots = tree(top.slots, "slots")?;
     let fonts = fonts_of(tree(top.fonts, "fonts")?);
-    let (mut ids, mut texts, mut image_slots) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut ids, mut texts, mut image_slots) = (Vec::new(), Vec::new(), Vec::<String>::new());
+    let mut stripped = false;
     if let Some(Value::Object(slots)) = &slots {
         for (id, slot) in slots {
             match text_document(slot) {
@@ -226,10 +252,22 @@ pub fn prepare(json: &[u8]) -> Result<Prepared, CoreError> {
                 None => {
                     if is_image(slot) {
                         image_slots.push(id.clone());
+                        stripped = true;
                     }
                     ids.push(id.clone());
                 }
             }
+        }
+    }
+    for sid in asset_sids(top.assets) {
+        if texts.iter().any(|t: &TextSlot| t.id == sid) {
+            continue;
+        }
+        if !image_slots.contains(&sid) {
+            image_slots.push(sid.clone());
+        }
+        if !ids.contains(&sid) {
+            ids.push(sid);
         }
     }
     let prepared = |json| Prepared {
@@ -246,10 +284,10 @@ pub fn prepare(json: &[u8]) -> Result<Prepared, CoreError> {
         fonts: fonts.clone(),
     };
     if texts.is_empty() {
-        // thorvg 1.1.3 crashes at load applying a default image slot (`slots` naming an
-        // asset): the defaults leave, spliced out of the text where `slots` was (the assets
-        // keep their own pictures, so nothing drawn changes).
-        let json = match (!image_slots.is_empty(), top.slots, slots) {
+        // thorvg 1.1.3 crashes at load applying a default image slot (`is_image`): the
+        // defaults leave, spliced out of the text where `slots` was (the assets keep their own
+        // pictures, so nothing drawn changes).
+        let json = match (stripped, top.slots, slots) {
             (true, Some(raw), Some(Value::Object(mut m))) => {
                 m.retain(|_, v| !is_image(v));
                 let at = raw.get().as_ptr() as usize - json.as_ptr() as usize;

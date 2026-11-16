@@ -26,13 +26,17 @@ use serde_json::{Map, Value, json};
 
 /// The frame of a template time: `round_half_even(time × rate)` frames after `ip`, clamped
 /// to `[ip, op − 1]` (a template that has ended holds its last frame; one not yet started its
-/// first). Exact: the product is rational, and a time too large to multiply is past `op`.
+/// first). Exact: the product is taken in `i128` (each factor's numerator and denominator is
+/// below 2⁶³ in magnitude, so each product is below 2¹²⁶ and the rounding's `2 × remainder`
+/// below 2¹²⁷), whatever an `i64` rational could hold.
 pub fn frame_index(time: Rational, rate: Rational, ip: i64, op: i64) -> i64 {
     let last = op.saturating_sub(1).max(ip);
-    let n = match time.checked_mul(rate) {
-        Ok(t) => round_half_even(i128::from(t.num()), i128::from(t.den())),
-        Err(_) if time.is_negative() => i128::MIN,
-        Err(_) => i128::MAX,
+    let num = i128::from(time.num()) * i128::from(rate.num());
+    let den = i128::from(time.den()) * i128::from(rate.den());
+    let n = if den > 0 {
+        round_half_even(num, den)
+    } else {
+        round_half_even(-num, -den)
     };
     let f = i128::from(ip).saturating_add(n);
     f.clamp(i128::from(ip), i128::from(last)) as i64
