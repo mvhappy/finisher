@@ -121,8 +121,12 @@ impl LogProbs {
             )));
         }
         let mut data = Vec::with_capacity(logits.len());
-        for row in logits.chunks_exact(VOCAB_LEN) {
-            let max = row.iter().fold(f64::NEG_INFINITY, |m, &v| m.max(f64::from(v)));
+        // `check_len` made the length a whole number of rows: no remainder.
+        let (rows, _) = logits.as_chunks::<VOCAB_LEN>();
+        for row in rows {
+            let max = row
+                .iter()
+                .fold(f64::NEG_INFINITY, |m, &v| m.max(f64::from(v)));
             let mut sum = 0.0f64;
             for &v in row {
                 sum += libm::exp(f64::from(v) - max);
@@ -242,12 +246,18 @@ fn states(words: &[&str]) -> (Vec<State>, Vec<WordAlignment>, usize) {
             continue;
         };
         // `first` is set by the path's first letter frame of the word (`usize::MAX` until then).
-        outcome.push(WordAlignment::Aligned(FrameSpan { first: usize::MAX, last: 0 }));
+        outcome.push(WordAlignment::Aligned(FrameSpan {
+            first: usize::MAX,
+            last: 0,
+        }));
         for (i, &token) in ids.iter().enumerate() {
             if i > 0 {
                 seq.push(State::Blank);
             }
-            seq.push(State::Letter { token, word: w as u32 });
+            seq.push(State::Letter {
+                token,
+                word: w as u32,
+            });
             repeats += usize::from(prev == Some(token));
             prev = Some(token);
             letters += 1;
@@ -281,7 +291,12 @@ pub fn align(lp: &LogProbs, frames: Range<usize>, words: &[&str]) -> Result<Alig
     }
     if n == 0 {
         // No frames and no letters: nothing to place.
-        return Ok(Alignment { frames, path: Vec::new(), words: outcome, score: Some(0.0) });
+        return Ok(Alignment {
+            frames,
+            path: Vec::new(),
+            words: outcome,
+            score: Some(0.0),
+        });
     }
     let Some((score, states_path)) = viterbi(lp, frames.start, n, &seq) else {
         return Ok(infeasible(frames, outcome));
@@ -290,8 +305,14 @@ pub fn align(lp: &LogProbs, frames: Range<usize>, words: &[&str]) -> Result<Alig
     for (i, &s) in states_path.iter().enumerate() {
         let t = frames.start + i;
         let step = match seq[s] {
-            State::Gap => Step { token: lp.gap(t).0, word: None },
-            State::Blank => Step { token: BLANK, word: None },
+            State::Gap => Step {
+                token: lp.gap(t).0,
+                word: None,
+            },
+            State::Blank => Step {
+                token: BLANK,
+                word: None,
+            },
             State::Letter { token, word } => {
                 let w = word as usize;
                 if let WordAlignment::Aligned(span) = &mut outcome[w] {
@@ -300,12 +321,20 @@ pub fn align(lp: &LogProbs, frames: Range<usize>, words: &[&str]) -> Result<Alig
                     }
                     span.last = t;
                 }
-                Step { token, word: Some(word) }
+                Step {
+                    token,
+                    word: Some(word),
+                }
             }
         };
         path.push(step);
     }
-    Ok(Alignment { frames, path, words: outcome, score: Some(score) })
+    Ok(Alignment {
+        frames,
+        path,
+        words: outcome,
+        score: Some(score),
+    })
 }
 
 /// No word of the range is placed: every alignable word becomes [`Unaligned::Infeasible`].
@@ -315,7 +344,12 @@ fn infeasible(frames: Range<usize>, mut words: Vec<WordAlignment>) -> Alignment 
             *w = WordAlignment::Unaligned(Unaligned::Infeasible);
         }
     }
-    Alignment { frames, path: Vec::new(), words, score: None }
+    Alignment {
+        frames,
+        path: Vec::new(),
+        words,
+        score: None,
+    }
 }
 
 /// The emission of state `s` at frame `t`.
@@ -464,10 +498,15 @@ pub fn windows(chunks: &[Chunk], total_samples: u64) -> Result<Vec<Window>, Core
             )));
         }
         if c.end_ms - c.start_ms > MAX_CHUNK_MS {
-            return Err(failed(format!("chunk {k} is longer than {MAX_CHUNK_MS} ms")));
+            return Err(failed(format!(
+                "chunk {k} is longer than {MAX_CHUNK_MS} ms"
+            )));
         }
         if k > 0 && chunks[k - 1].end_ms > c.start_ms {
-            return Err(failed(format!("chunk {k} overlaps or precedes chunk {}", k - 1)));
+            return Err(failed(format!(
+                "chunk {k} overlaps or precedes chunk {}",
+                k - 1
+            )));
         }
     }
     let mid = |a: &Chunk, b: &Chunk| a.end_ms + (b.start_ms - a.end_ms) / 2;
@@ -486,7 +525,13 @@ pub fn windows(chunks: &[Chunk], total_samples: u64) -> Result<Vec<Window>, Core
                 Some(next) => mid(c, next).min(end_ms),
                 None => end_ms,
             };
-            Window { start_ms, end_ms, own_start_ms, own_end_ms, end_sample }
+            Window {
+                start_ms,
+                end_ms,
+                own_start_ms,
+                own_end_ms,
+                end_sample,
+            }
         })
         .collect())
 }
@@ -534,5 +579,9 @@ pub fn align_chunk(
             WordAlignment::Unaligned(_) => None,
         })
         .collect();
-    Ok(ChunkAlignment { window: *window, alignment, times })
+    Ok(ChunkAlignment {
+        window: *window,
+        alignment,
+        times,
+    })
 }
