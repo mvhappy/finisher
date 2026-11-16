@@ -67,6 +67,7 @@ mod lotties;
 mod luts;
 mod mattes;
 mod mix_sources;
+mod mux_audio;
 mod open_cache;
 mod pcm;
 mod pictures;
@@ -76,6 +77,8 @@ mod proxy;
 mod proxy_audio;
 mod proxy_source;
 mod render_audio;
+mod render_encode;
+mod render_pipeline;
 #[cfg(feature = "test-hooks")]
 mod render_probe;
 mod render_video;

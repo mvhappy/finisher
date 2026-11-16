@@ -840,6 +840,8 @@ fn opus_export_priming_exact() {
     priming_exact(&t, 50 * 960 + 77);
 }
 
+/// AAC export encoding exists on Linux only (vo-aacenc); macOS and Windows arrive with 6C Tasks 15–16.
+#[cfg(target_os = "linux")]
 #[test]
 fn aac_linux_export_priming_exact() {
     let t = template("test-av1-aac");
