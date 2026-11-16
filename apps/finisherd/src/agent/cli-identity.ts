@@ -56,21 +56,35 @@ function* upFrom(p: string, env: PathEnv): Generator<string> {
 export function protectedFolders(roots: readonly string[], known: Iterable<readonly [string, string]>, env: PathEnv): { readonly at: Map<string, string>; readonly unreadable: string[] } {
   const at = new Map<string, string>();
   const unreadable: string[] = [];
-  const add = (p: string, own: boolean) => {
-    let key: string | null | "error" | undefined;
-    if (own) {
-      // A root may be a link: its folder is what it names.
-      try {
-        const id = env.fileId(p);
-        key = id === null ? null : id.isFile ? null : id.key.endsWith(":0") ? "error" : id.key;
-      } catch {
-        key = "error";
-      }
-    } else key = ownId(env, p);
+  // Every identity from the check's own `lstat` answers (`oneCheck`): the inventory's walks have
+  // read the roots and their ancestors already, so nothing is read twice (Windows PC run at
+  // f206c76a). A root that is a link names its folder by its resolved spelling, which the rule
+  // lists too; a root that is a file maps to itself (a request naming it by another spelling is
+  // judged at the root's own path).
+  const add = (p: string) => {
+    let link = false;
+    try {
+      link = env.lstat(p).isSymbolicLink();
+    } catch {
+      // `ownId` below tells a missing entry from an unreadable one.
+    }
+    if (link) return;
+    const key = ownId(env, p);
     if (key === "error") unreadable.push(p);
     else if (key !== null && key !== undefined && !at.has(key)) at.set(key, p);
   };
-  for (const r of roots) add(r, true);
+  // A root whose parent folder is not there is not there either: no read for it (most of the
+  // other OSes' state paths on this one).
+  const missing = (p: string) => {
+    try {
+      env.lstat(p);
+      return false;
+    } catch (e) {
+      const code = (e as { code?: unknown }).code;
+      return code === "ENOENT" || code === "ENOTDIR";
+    }
+  };
+  for (const r of roots) if (!missing(env.path.dirname(r))) add(r);
   for (const [key, p] of known) if (!at.has(key)) at.set(key, p);
   // The rule lists each root as written and as resolved (`cliHomeRule`), so both ancestries are here.
   const seen = new Set<string>();
@@ -78,7 +92,7 @@ export function protectedFolders(roots: readonly string[], known: Iterable<reado
     for (const a of upFrom(env.path.dirname(r), env)) {
       if (seen.has(a)) break;
       seen.add(a);
-      add(a, false);
+      add(a);
     }
   }
   return { at, unreadable };

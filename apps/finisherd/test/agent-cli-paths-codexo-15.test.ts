@@ -1,7 +1,8 @@
 // Review 7D codexo-15 at af4889d3, turned into must-refuse / must-correct tests: a swap that lands
 // inside a decision (S1) and the authoritative workspace roots (S2). Only fake homes, deterministic
 // metadata hooks; never launch a CLI.
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { linkOrSkip } from "./support/link-or-skip.ts";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
@@ -28,7 +29,7 @@ for (const fresh of [false, true]) test.skipIf(process.platform !== "linux")(`S1
   const env = { ...base, realpath: (p: string) => {
     const real = base.realpath(p);
     // Change AFTER the request's realpath snapshot, BEFORE judge's traversal and inventory.
-    if (p === requested && !changed) { changed = true; renameSync(folder, join(ws, "old")); symlinkSync(secretDir, folder); }
+    if (p === requested && !changed) { changed = true; renameSync(folder, join(ws, "old")); linkOrSkip(secretDir, folder, true); }
     return real;
   } };
   // Carry oneCheck's marker but restore fresh metadata functions for a same-code control.
@@ -49,7 +50,7 @@ for (const mode of [false, true]) test.skipIf(process.platform !== "linux")(`S1 
   const base = hostEnv(); let changed = false;
   const env = { ...base, realpath: (p: string) => {
     const real = base.realpath(p);
-    if (p === requested && !changed) { changed = true; renameSync(folder, join(ws, "old")); symlinkSync(secretDir, folder); }
+    if (p === requested && !changed) { changed = true; renameSync(folder, join(ws, "old")); linkOrSkip(secretDir, folder, true); }
     return real;
   } };
   const r = ruleFor(await rule(), mode);
@@ -68,7 +69,7 @@ for (const mode of [false, true]) test(`metadata and failures do not survive ano
   expect(cliHomeVerdict(r, ws, "Read", { file_path: ordinary }, env)).toBe(false);
   // The next decision read it again (the fresh pass before an allow reads it once more).
   expect(reads).toBeGreaterThan(first);
-  const target = put(join(cfg, "unknown/secret")); unlinkSync(ordinary); symlinkSync(target, ordinary);
+  const target = put(join(cfg, "unknown/secret")); unlinkSync(ordinary); linkOrSkip(target, ordinary);
   expect(cliHomeVerdict(r, ws, "Read", { file_path: ordinary }, env)).not.toBe(false);
   unlinkSync(ordinary); put(ordinary);
   expect(cliHomeVerdict(r, ws, "Read", { file_path: ordinary }, env)).toBe(false);
@@ -76,8 +77,8 @@ for (const mode of [false, true]) test(`metadata and failures do not survive ano
 
 for (const mode of [false, true]) test(`S2 a workspace past the listing bound is refused, and the server's session metadata catches the relocated root (${mode})`, async () => {
   const project = dir(join(root, "project")), parent = dir(join(project, "workspace"));
-  const backing = dir(join(root, "relocated")); symlinkSync(backing, join(parent, "LAST"));
-  symlinkSync(backing, join(cfg, "unknown")); const ordinary = put(join(cfg, "skills/ordinary"));
+  const backing = dir(join(root, "relocated")); linkOrSkip(backing, join(parent, "LAST"), true);
+  linkOrSkip(backing, join(cfg, "unknown"), true); const ordinary = put(join(cfg, "skills/ordinary"));
   const base = hostEnv();
   // Actual link metadata; deterministic directory order with 10,000 preceding entries.
   const env = { ...base, readdir: (p: string) => p === parent ? (function* () {
@@ -90,7 +91,7 @@ for (const mode of [false, true]) test(`S2 a workspace past the listing bound is
   // No metadata: the listing is never taken as complete past its bound; every in-scope check refuses, whatever lies in the backing folder.
   expect(() => workspaceRoots([project], env)).toThrow(/could not be listed in full \(more than 10000 entries\)/);
   expect(cliHomeVerdict(r, ws, "Read", { file_path: ordinary }, env)).toBe("incomplete");
-  symlinkSync("/proc/self/fd/222", join(backing, "plant"));
+  linkOrSkip("/proc/self/fd/222", join(backing, "plant"));
   expect(cliHomeVerdict(r, ws, "Read", { file_path: ordinary }, env)).toBe("incomplete");
   unlinkSync(join(backing, "plant"));
   expect(cliHomeVerdict(r, ws, "Read", { file_path: ordinary }, env)).toBe("incomplete");
@@ -99,7 +100,7 @@ for (const mode of [false, true]) test(`S2 a workspace past the listing bound is
   const m = ruleFor({ ...await rule(), writableNow: meta }, mode);
   expect(serverWideOverlap(m, meta(), env)).toBeDefined();
   expect(cliHomeVerdict(m, ws, "Read", { file_path: ordinary }, env)).toBe("inventoryWritable");
-  symlinkSync("/proc/self/fd/222", join(backing, "plant"));
+  linkOrSkip("/proc/self/fd/222", join(backing, "plant"));
   expect(cliHomeVerdict(m, ws, "Read", { file_path: ordinary }, env)).toBe("inventoryWritable");
 });
 
@@ -110,7 +111,7 @@ for (const layout of ["unknown", "indexed", "moved-stale", "moved-updated"]) tes
     if (layout !== "unknown") index.touch("P", project);
     if (layout.startsWith("moved")) { renameSync(project, join(root, "moved")); other = join(root, "moved/workspace/OTHER"); }
     if (layout === "moved-updated") index.touch("P", join(root, "moved"));
-    symlinkSync(other, join(cfg, "unknown"));
+    linkOrSkip(other, join(cfg, "unknown"), true);
     const r = await rule(() => index.dirs()), ordinary = put(join(cfg, "skills/ordinary"));
     const covered = layout === "indexed" || layout === "moved-updated";
     expect(cliHomeVerdict(r, ws, "Read", { file_path: ordinary })).toBe(covered ? "inventoryWritable" : false);
@@ -120,11 +121,11 @@ for (const layout of ["unknown", "indexed", "moved-stale", "moved-updated"]) tes
 test.skipIf(process.platform !== "linux")("S2 native filesystem: 10,001 session entries are refused without metadata and caught with it", async () => {
   const project = dir(join(root, "project")), parent = dir(join(project, "workspace"));
   const disk = dir(join(root, "disk"));
-  for (let n = 0; n < 10001; n++) symlinkSync(dir(join(disk, `S${n}`)), join(parent, `S${n}`));
+  for (let n = 0; n < 10001; n++) linkOrSkip(dir(join(disk, `S${n}`)), join(parent, `S${n}`), true);
   const omitted = [...hostEnv().readdir(parent)!].at(-1)!.name;
   const backing = join(disk, omitted);
   expect(() => workspaceRoots([project])).toThrow(/more than 10000 entries/);
-  symlinkSync(backing, join(cfg, "unknown")); const ordinary = put(join(cfg, "skills/ordinary"));
+  linkOrSkip(backing, join(cfg, "unknown"), true); const ordinary = put(join(cfg, "skills/ordinary"));
   const r = await rule(() => [project]);
   expect(cliHomeVerdict(r, ws, "Read", { file_path: ordinary })).toBe("incomplete");
   // The providers line names the bounded listing (not a silent omission).
@@ -138,7 +139,7 @@ test.skipIf(process.platform !== "linux")("S2 native filesystem: 10,001 session 
 for (const platform of ["darwin", "win32"] as const) test(`authoritative case/unicode ${platform} model`, async () => {
   const base = hostEnv(), env = { ...base, platform };
   const project = dir(join(root, "Caf\u00e9")), other = dir(join(project, "workspace/OTHER"));
-  symlinkSync(other, join(cfg, "unknown")); const r = await rule();
+  linkOrSkip(other, join(cfg, "unknown"), true); const r = await rule();
   const variant = platform === "darwin" ? join(root, "CAFE\u0301/WORKSPACE") : join(root, "CAF\u00c9/WORKSPACE");
   expect(serverWideOverlap(r, [variant], env)).toBeDefined();
 });
@@ -182,4 +183,25 @@ test.skipIf(process.platform !== "linux")("S2 a session's sandbox takes the serv
     // The server's metadata: no listing is needed, the session opens.
     expect(Exit.isSuccess(await open(() => [join(locked, "S1")]))).toBe(true);
   } finally { chmodSync(locked, 0o700); }
+});
+
+for (const mode of [false, true]) test.skipIf(process.platform !== "linux")(`S1 a swap that keeps the real place but now walks through the home is refused by the fresh walk (${mode})`, async () => {
+  // `swap` was a link to `real`; it becomes a link into the home that links back to `real`. The real
+  // place is the same, so only fresh `lstat`/`readlink` answers can see the walk through the home.
+  const realDir = dir(join(ws, "real")), requested = put(join(realDir, "x.txt"), "ORDINARY");
+  const swap = join(ws, "swap"); linkOrSkip(realDir, swap, true);
+  // In a path-only folder: not walked, so its target is no protected folder by identity.
+  const back = join(cfg, "projects", "back"); linkOrSkip(realDir, back, true);
+  const spelled = join(swap, "x.txt");
+  const base = hostEnv(); let changed = false;
+  // The swap lands right after the decision first reads `swap`'s link text (its shared answer).
+  const env = { ...base, readlink: (p: string) => {
+    const text = base.readlink(p);
+    if (p === swap && !changed) { changed = true; unlinkSync(swap); linkOrSkip(back, swap, true); }
+    return text;
+  } };
+  const r = ruleFor(await rule(), mode);
+  expect(cliHomeVerdict(r, ws, "Read", { file_path: spelled }, env)).toBe("drift");
+  expect(changed).toBe(true);
+  expect(readFileSync(requested, "utf8")).toBe("ORDINARY");
 });

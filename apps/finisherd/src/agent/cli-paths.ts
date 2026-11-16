@@ -95,7 +95,7 @@
 // descendants when the command ends.
 // Only `realpath`/`lstat` are called (never an open or a read): `test/support/cli-home-spy.ts`.
 import { type PlatformPath, posix, win32 } from "node:path";
-import { envOf, foldFor, hostEnv, kernelPath, kernelWalk, oneCheck, type PathEnv, perProcess, throughPerProcess, traversal } from "./cli-kernel.ts";
+import { envOf, foldFor, hostEnv, kernelPath, kernelWalk, oneCheck, withoutShared, type PathEnv, perProcess, throughPerProcess, traversal } from "./cli-kernel.ts";
 import { aliasOf, type FileId, foldOf, guards, type Inventory, inventory, scanForAlias, scanForNames } from "./cli-inventory.ts";
 import { rebase } from "./cli-identity.ts";
 import { byName, credentialComponent } from "./cli-secrets.ts";
@@ -438,7 +438,8 @@ function verdictOf(rule: CliHomeRule, workspace: string, tool: string, input: un
       if (verdict !== false) return verdict;
     }
   }
-  return settled(allowed, workspace, cwd, envOf(platform), env) ? false : "drift";
+  // Fresh metadata, read once per path within the pass (never the decision's shared answers).
+  return settled(allowed, workspace, cwd, oneCheck(withoutShared(envOf(platform))), env) ? false : "drift";
 }
 
 /**

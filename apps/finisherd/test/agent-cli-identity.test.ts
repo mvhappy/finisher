@@ -123,7 +123,9 @@ for (const mode of [false, true]) {
   });
 }
 
-test("darwin: the /System/Volumes/Data spelling and the kernel's inode prefixes are refused (emulated)", async () => {
+test("darwin: the /System/Volumes/Data spelling and the kernel's inode prefixes are refused (emulated)", async (ctx) => {
+  // The emulation uses this host's POSIX file system with darwin's rules; a Windows host has none (the Mac runs it natively).
+  if (HOST === "win32") return ctx.skip("darwin emulation needs a POSIX host file system");
   const env: PathEnv = { ...hostEnv(), platform: "darwin" };
   const r = cliHomeRule((await resolveCliHome("claudeCode", "darwin", { HOME: home }))!, ws, "darwin");
   const f = files();
@@ -149,10 +151,19 @@ test("darwin: the /System/Volumes/Data spelling and the kernel's inode prefixes 
   expect(cliHomeVerdict(ruleFor(firm, true), ws, "Read", { file_path: f.cred }, env)).not.toBe(false);
 });
 
-test("linux: /System/Volumes/Data and /.vol are only paths", () => {
+test("linux: /System/Volumes/Data and /.vol are only paths", (ctx) => {
+  if (HOST === "win32") return ctx.skip("linux emulation needs a POSIX host file system");
   expect(within("/System/Volumes/Data/x", "/x", "linux")).toBe(false);
   expect(read(ruleFor(rule, true), "/System/Volumes/Data/x", { ...hostEnv(), platform: "linux" })).toBe(false);
   expect(read(ruleFor(rule, true), "/.vol/1/2", { ...hostEnv(), platform: "linux" })).toBe(false);
+});
+
+for (const mode of [false, true]) test(`an alias of a root the walk never enters (a state path) is judged at the root (${mode})`, () => {
+  const state = rule.roots.find((x) => x.includes("claude-cli-nodejs"))!;
+  const log = put(join(state, "log.txt"));
+  const env = aliasMount(hostEnv(), join(root, "mnt"), state);
+  expect(read(ruleFor(rule, mode), join(root, "mnt", "log.txt"), env)).not.toBe(false);
+  expect(read(ruleFor(rule, mode), log)).not.toBe(false);
 });
 
 test("a protected file bind-mounted by itself (one link, no folder alias) is refused by its identity", () => {

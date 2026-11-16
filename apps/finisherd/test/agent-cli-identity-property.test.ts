@@ -24,6 +24,20 @@ const HOST = process.platform;
 const SEED = 20261116;
 let root: string, home: string, cfg: string, ws: string, rule: CliHomeRule, aliases: string;
 let n = 0;
+/** Each fixture path's 8.3 name (Windows, where the volume has them on), else undefined. */
+let shortNames: Map<string, string> | undefined;
+
+/**
+ * Every path's short name through `Scripting.FileSystemObject` (Windows PC run at f206c76a: `cmd`'s
+ * `for … %~sI` got Node's argument quoting and echoed the long name, so the case skipped silently).
+ * The paths go in by environment, never through a command line.
+ */
+function shortNamesOf(paths: readonly string[]): string[] {
+  const script = "$fso = New-Object -ComObject Scripting.FileSystemObject; $env:FIN_PATHS | ConvertFrom-Json | ForEach-Object { if (Test-Path -LiteralPath $_ -PathType Leaf) { $fso.GetFile($_).ShortPath } else { $fso.GetFolder($_).ShortPath } }";
+  const r = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", env: { ...process.env, FIN_PATHS: JSON.stringify(paths) } });
+  if (r.status !== 0) throw new Error(`short names: ${r.stderr}`);
+  return r.stdout.split(/\r?\n/).filter((l) => l !== "");
+}
 const put = (p: string) => (mkdirSync(dirname(p), { recursive: true }), writeFileSync(p, "DUMMY-PROP"), p);
 const fixture: { protectedFiles: string[]; allowed: string[]; folders: string[]; searches: string[] } = { protectedFiles: [], allowed: [], folders: [], searches: [] };
 
@@ -40,6 +54,15 @@ beforeAll(async () => {
   fixture.folders = [cfg, join(home, ".codex"), join(home, ".config", "anthropic")];
   fixture.searches = [cfg, home, root, join(home, ".codex"), join(cfg, "projects")];
   rule = cliHomeRule((await resolveCliHome("claudeCode", HOST, HOST === "win32" ? { USERPROFILE: home } : { HOME: home }))!, ws, HOST);
+  if (HOST === "win32") {
+    // On only where the fixture root (a name past 8.3) has a short name of its own.
+    const [rootShort] = shortNamesOf([root]);
+    if (rootShort !== undefined && rootShort.toLowerCase() !== root.toLowerCase()) {
+      const targets = [...fixture.protectedFiles, ...fixture.allowed, ...fixture.searches];
+      const shorts = shortNamesOf(targets);
+      shortNames = new Map(targets.map((p, i) => [p, shorts[i]!]));
+    } else console.log("8.3 names are off on this volume: the `short` spellings are not generated");
+  }
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
@@ -130,10 +153,12 @@ function spell(kind: string, target: string, pick: number): Spelled | undefined 
       return guid.startsWith("\\\\?\\Volume{") ? { path: guid + target.slice(3), env, kind, refusedByForm: true } : undefined;
     }
     case "short": {
-      if (HOST !== "win32") return undefined;
-      const r = spawnSync("cmd", ["/d", "/c", `for %I in ("${target}") do @echo %~sI`], { encoding: "utf8" });
-      const s = r.status === 0 ? r.stdout.trim() : "";
-      return s !== "" && s.toLowerCase() !== target.toLowerCase() ? { path: s, env, kind, refusedByForm: false } : undefined;
+      // The guard refuses 8.3 names by form (`cli-paths.ts` `windowsRefused`), so `refusedByForm`.
+      if (HOST !== "win32" || shortNames === undefined) return undefined;
+      const s = shortNames.get(target);
+      // 8.3 names are on for this volume (the fixture root has one), so every target must have one.
+      if (s === undefined || s.toLowerCase() === target.toLowerCase()) throw new Error(`no 8.3 name for ${target} on a volume with 8.3 names on`);
+      return { path: s, env, kind, refusedByForm: true };
     }
   }
   return undefined;

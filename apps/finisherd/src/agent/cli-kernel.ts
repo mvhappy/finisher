@@ -115,7 +115,7 @@ const ONE_CHECK = Symbol("oneCheck");
  * count, so a hard link made while the inventory is taken is still seen (review 7D codexo-2 R1).
  */
 export function oneCheck(env: PathEnv): PathEnv {
-  if ((env as { [ONE_CHECK]?: true })[ONE_CHECK]) return env;
+  if ((env as { [ONE_CHECK]?: PathEnv })[ONE_CHECK] !== undefined) return env;
   const memo = <T>(f: (p: string) => T) => {
     const m = new Map<string, { v: T } | { e: unknown }>();
     return (p: string): T => {
@@ -132,7 +132,12 @@ export function oneCheck(env: PathEnv): PathEnv {
       return r.v;
     };
   };
-  return { ...env, lstat: memo((p) => env.lstat(p)), readlink: memo((p) => env.readlink(p)), [ONE_CHECK]: true } as PathEnv;
+  return { ...env, lstat: memo((p) => env.lstat(p)), readlink: memo((p) => env.readlink(p)), [ONE_CHECK]: env } as PathEnv;
+}
+
+/** `env` without a check's shared answers: the env `oneCheck` was given (review 7D codexo-15 S1's fresh pass). */
+export function withoutShared(env: PathEnv): PathEnv {
+  return (env as { [ONE_CHECK]?: PathEnv })[ONE_CHECK] ?? env;
 }
 
 /** A path that resolves per process or names an inode (module docs, point 2): under `/proc`, `/dev/fd`, `/dev/std*`, and on darwin `/.vol`, `/.resolve`, `/.nofollow`. */

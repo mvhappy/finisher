@@ -26,7 +26,7 @@
 import type { CliHomeRule, ScanDir } from "./cli-home-rule.ts";
 import type { PathEnv } from "./cli-paths.ts";
 import { byName, credentialComponent } from "./cli-secrets.ts";
-import { protectedFolders } from "./cli-identity.ts";
+import { ownId, protectedFolders } from "./cli-identity.ts";
 import { foldFor, oneCheck, perProcess, traversal } from "./cli-kernel.ts";
 
 /** The most entries an inventory walk or a search scan reads before failing closed (review 7D codexo-2 N1). */
@@ -113,7 +113,9 @@ export const foldOf = foldFor;
  * full makes it `incomplete`.
  */
 function build(rule: CliHomeRule, env: PathEnv): Inventory {
-  const ids = new Set<string>();
+  // Every walked file's identity, kept as a list: the set is built only when a decision asks (an
+  // incomplete inventory refuses every in-scope decision before any identity is looked up).
+  const idList: string[] = [];
   const linked = new Set<string>();
   // The folders the walk met (a home's top-level folders, every walked one), by identity.
   const folderIds = new Map<string, string>();
@@ -154,7 +156,7 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
     if (id === null || !id.isFile) return;
     // Every walked file, whatever its link count (owner, 2026-11-16): a firmlink, a bind mount or
     // `/.vol` names a file with one link as well as a hard link does.
-    ids.add(id.key);
+    idList.push(id.key);
     if (id.nlink > 1) linked.add(id.key);
     // Reached through a link anywhere on its path (the file or a folder above it): its real place.
     const real = known ?? resolved(env, p);
@@ -230,10 +232,11 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
             if (whole) walk(child, false, e.isSymbolicLink ? undefined : env.path.join(real, e.name), linkId);
             else if (top && pathOnly !== undefined && !pathOnly.has(f(e.name))) subRoots.push({ dir: child });
             else if (top && pathOnly !== undefined) {
-              // A path-only folder is not walked, but its identity is a protected folder's.
-              const id = linkId ?? idOf(env, child);
-              if (id === "error") incomplete.push(`${child}: its identity cannot be read`);
-              else if (id !== null && !folderIds.has(id.key)) folderIds.set(id.key, child);
+              // A path-only folder is not walked, but its identity is a protected folder's (its own
+              // `lstat`, shared with the check; a link's, the `stat` its kind was read by).
+              const key = linkId !== undefined ? (linkId === null ? null : linkId.key) : ownId(env, child);
+              if (key === "error") incomplete.push(`${child}: its identity cannot be read`);
+              else if (key !== null && key !== undefined && !folderIds.has(key)) folderIds.set(key, child);
             }
           } else count(child, e.isSymbolicLink ? undefined : env.path.join(real, e.name), linkId);
         }
@@ -360,7 +363,18 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
   for (const d of dirs) if (d.top === true && d.pathOnly !== undefined) for (const g of gitDirs(d.dir)) gitWalk(g);
   const folders = protectedFolders([...rule.roots, ...(rule.protected?.roots ?? [])], folderIds, env);
   for (const u of folders.unreadable) incomplete.push(`${u}: its identity cannot be read`);
-  return { ids, linked, folders: folders.at, targets, incomplete, walked: walkedAt, sources };
+  let ids: Set<string> | undefined;
+  return {
+    get ids() {
+      return (ids ??= new Set(idList));
+    },
+    linked,
+    folders: folders.at,
+    targets,
+    incomplete,
+    walked: walkedAt,
+    sources,
+  };
 }
 
 /** The rule's inventory on `env`, built afresh (`build`): no decision uses another's. */
