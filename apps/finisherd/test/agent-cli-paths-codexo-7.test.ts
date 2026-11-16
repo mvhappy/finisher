@@ -1,4 +1,7 @@
-// Review-only characterizations at 1b27c258. GAP tests assert observed unsafe behavior.
+// The codex-o probing re-check 7D codexo-7 (at 1b27c258, `home/review-7d-guard-codexo-7`): its GAP
+// characterisations are now must-deny regressions. B1: `ide/*.lock` (IDE `authToken`) is walked
+// whole, default and configured, and every CLI-home subfolder is classified (`cli-secrets.ts`
+// `CLAUDE_SUBFOLDERS`, `CODEX_SUBFOLDERS`): the table tests at the end hold the code to it.
 // All files/links are dummy fixtures under a temporary fake home; never invokes a CLI.
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync, realpathSync, linkSync, readFileSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,7 +13,7 @@ import { resolveCliHome } from "../src/agent/cli-home-core.ts";
 import { cliHomeRule, ruleFor, encodeProjectPath } from "../src/agent/cli-home-rule.ts";
 import { cliHomeVerdict, hostEnv, guarded } from "../src/agent/cli-paths.ts";
 import { inventory, SCAN_BUDGET } from "../src/agent/cli-inventory.ts";
-import { TOP_LEVEL_ALLOWED } from "../src/agent/cli-secrets.ts";
+import { CLAUDE_SUBFOLDERS, CODEX_SUBFOLDERS, TOP_LEVEL_ALLOWED } from "../src/agent/cli-secrets.ts";
 let root: string, home: string, cfg: string, ws: string;
 const dummy = JSON.stringify({ authToken: "DUMMY-IDE-TOKEN", transport: "ws", pid: 123, workspaceFolders: [] });
 function put(p: string) { mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, dummy); return p; }
@@ -33,7 +36,7 @@ for (const mode of [false, true]) {
   const source=put(join(cfg,"settings.json")); const alias=join(cfg,"skills","plain");mkdirSync(dirname(alias));linkSync(source,alias);
   expect(cliHomeVerdict(await rule(mode),ws,"Read",{file_path:alias})).toBe(false);
  });
- for (const custom of [false,true]) for (const kind of ["hardlink","symlink"]) test(`GAP IDE authToken ${kind}, configured=${custom} (${mode})`,async()=>{
+ for (const custom of [false,true]) for (const kind of ["hardlink","symlink"]) test(`B1 an IDE authToken lock is an identity, ${kind}, configured=${custom} (${mode})`,async()=>{
   const dir=custom?join(home,"custom-claude"):cfg; const alias=join(dir,"skills","alias");
   const secret=join(dir,"ide","12345.lock");
   if(kind==="hardlink") {put(secret);mkdirSync(dirname(alias),{recursive:true});linkSync(secret,alias);}
@@ -41,8 +44,8 @@ for (const mode of [false, true]) {
   const r=await rule(mode,custom?{CLAUDE_CONFIG_DIR:dir}:{});
   expect(cliHomeVerdict(r,ws,"Read",{file_path:secret})).not.toBe(false);
   expect(inventory(r,hostEnv()).incomplete).toEqual([]);
-  expect(cliHomeVerdict(r,ws,"Read",{file_path:alias})).toBe(false);
-  expect(cliHomeVerdict(r,ws,"Grep",{path:dirname(alias),pattern:"authToken"})).toBe(false);
+  expect(cliHomeVerdict(r,ws,"Read",{file_path:alias})).toBe("aliased");
+  expect(cliHomeVerdict(r,ws,"Grep",{path:dirname(alias),pattern:"authToken"})).toBe("aliased");
   expect(JSON.parse(readFileSync(alias,"utf8")).authToken).toBe("DUMMY-IDE-TOKEN");
  });
  test(`statsig and Codex session subfolders are intentionally not identities (${mode})`,async()=>{
@@ -98,3 +101,25 @@ test("large top-level inventory: timings and fail-closed boundary",async()=>{
  for(let i=5000;i<=SCAN_BUDGET;i++)put(join(cfg,`unknown-${i}`));
  expect(cliHomeVerdict(r,ws,"Read",{file_path:plain})).toBe("incomplete");
 },60000);
+
+// The subfolder tables and the code agree: a `whole` subfolder's file is an identity (its hardlink in
+// `skills/` refused, both modes; Codex: in the workspace, unconfined), a `path` one's is not, and a
+// subfolder in neither table is walked whole until classified.
+for (const mode of [false, true]) {
+  for (const [name, f] of Object.entries({ ...CLAUDE_SUBFOLDERS, "a-future-folder": { walk: "whole" as const, why: "unclassified", cite: "-" } })) test(`table: Claude ${name}/ is ${f.walk} (${mode})`, async () => {
+    if (name === "skills") return; // the alias's own folder
+    const source = put(join(cfg, name, "x.json")); const alias = join(cfg, "skills", "alias"); mkdirSync(dirname(alias), { recursive: true }); linkSync(source, alias);
+    const r = await rule(mode);
+    expect(cliHomeVerdict(r, ws, "Read", { file_path: alias })).toBe(f.walk === "whole" ? "aliased" : false);
+  });
+  for (const [name, f] of Object.entries({ ...CODEX_SUBFOLDERS, "a-future-folder": { walk: "whole" as const, why: "unclassified", cite: "-" } })) test(`table: Codex ${name}/ is ${f.walk} (${mode})`, async () => {
+    const source = put(join(home, ".codex", name, "x.json")); const alias = join(ws, "alias"); linkSync(source, alias);
+    const r = await rule(mode, {}, "codex");
+    expect(inventory(r, hostEnv()).ids.has(hostEnv().fileId(source)!.key)).toBe(f.walk === "whole");
+  });
+}
+test("the default ~/.claude/ide is the CLI's too when CLAUDE_CONFIG_DIR is set (2.1.321 zTr), confined", async () => {
+  const dir = join(home, "custom-claude"); const source = put(join(cfg, "ide", "1.lock"));
+  const alias = join(dir, "skills", "alias"); mkdirSync(dirname(alias), { recursive: true }); linkSync(source, alias);
+  expect(cliHomeVerdict(await rule(false, { CLAUDE_CONFIG_DIR: dir }), ws, "Read", { file_path: alias })).toBe("aliased");
+});

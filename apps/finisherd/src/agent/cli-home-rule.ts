@@ -3,7 +3,7 @@
 // probes (`test/agent-cli-paths-native.test.ts`) run without fin-node. `cli-home.ts` resolves
 // the home and re-exports these.
 import { pathForPlatform as pathOf } from "./platform-path.ts";
-import { SECRET_FOLDERS, TOP_LEVEL_ALLOWED } from "./cli-secrets.ts";
+import { CLAUDE_SUBFOLDERS, CODEX_SUBFOLDERS, pathOnly, TOP_LEVEL_ALLOWED } from "./cli-secrets.ts";
 import type { Harness } from "@finisher/contracts";
 
 
@@ -63,24 +63,27 @@ export interface OwnScope {
  */
 export function ownSecrets(harness: Harness, home: string, dir: string, dirSet: boolean, anthropic: readonly string[], platform: NodeJS.Platform): { credentials: string[]; credentialDirs: ScanDir[] } {
   const { join } = pathOf(platform);
-  if (harness === "codex") return { credentials: CODEX_SECRETS.map((f) => join(dir, f)), credentialDirs: [topOf(dir)] };
+  if (harness === "codex") return { credentials: CODEX_SECRETS.map((f) => join(dir, f)), credentialDirs: [topOf(dir, "codex")] };
   if (harness !== "claudeCode") return { credentials: [], credentialDirs: [] };
   return {
     credentials: [join(dir, ".credentials.json"), join(dir, ".config.json"), dirSet ? join(dir, ".claude.json") : join(home, ".claude.json")], // GUARD-STAT-ONLY (identity, never opened)
     credentialDirs: [
-      ...(dirSet ? [] : [{ dir: home, top: true, prefixes: [".claude"] }]),
+      // With the variable 2.1.321 also reads the default `~/.claude/ide/` (`zTr`, review 7D codexo-7).
+      ...(dirSet ? [{ dir: join(home, ".claude", "ide") }] : [{ dir: home, top: true, prefixes: [".claude"] }]),
       ...claudeDirs(dir, platform),
       ...anthropic.map((a) => ({ dir: join(a, "credentials") })),
     ],
   };
 }
 
-/** A CLI home's top level: every regular file a secret but the allow-list (`cli-secrets.ts`). */
-const topOf = (dir: string): ScanDir => ({ dir, top: true, except: TOP_LEVEL_ALLOWED });
-/** A Claude config dir's scan: its top level and its secret folders, whole. */
-function claudeDirs(dir: string, platform: NodeJS.Platform): ScanDir[] {
-  const { join } = pathOf(platform);
-  return [topOf(dir), ...SECRET_FOLDERS.map((f) => ({ dir: join(dir, ...f) }))];
+/**
+ * A CLI home's top level (`cli-secrets.ts`): every regular file a secret but the allow-list, and
+ * every subfolder walked whole, each under its own budget, but those classified path-only.
+ */
+const topOf = (dir: string, harness: "claudeCode" | "codex"): ScanDir => ({ dir, top: true, except: TOP_LEVEL_ALLOWED, pathOnly: pathOnly(harness === "codex" ? CODEX_SUBFOLDERS : CLAUDE_SUBFOLDERS) });
+/** A Claude config dir's scan (review 7D codexo-7: its subfolders by `CLAUDE_SUBFOLDERS`). */
+function claudeDirs(dir: string, _platform: NodeJS.Platform): ScanDir[] {
+  return [topOf(dir, "claudeCode")];
 }
 
 /**
@@ -95,6 +98,8 @@ export interface ScanDir {
   readonly top?: boolean;
   readonly prefixes?: readonly string[];
   readonly except?: readonly string[];
+  /** Top only: its subfolders are walked whole (each its own budget) but these, left to path protection; absent, none is. */
+  readonly pathOnly?: readonly string[];
 }
 
 /**
@@ -198,13 +203,13 @@ export function credentialScanDirs(home: string, platform: NodeJS.Platform, pare
   };
   at({ dir: home, top: true, prefixes: [".claude"] });
   for (const d of [join(home, ".claude"), configured(parent.CLAUDE_CONFIG_DIR, platform, cwd)]) if (d !== undefined) claudeDirs(d, platform).forEach(at);
-  for (const d of [join(home, ".codex"), configured(parent.CODEX_HOME, platform, cwd)]) if (d !== undefined) at(topOf(d));
+  for (const d of [join(home, ".codex"), configured(parent.CODEX_HOME, platform, cwd)]) if (d !== undefined) at(topOf(d, "codex"));
   for (const a of anthropicStores(home, platform, parent, cwd)) at({ dir: join(a, "credentials") });
   const fed = configured(parent.CLAUDE_CODE_FEDERATION_CACHE_DIR, platform, cwd);
   if (fed !== undefined) at({ dir: fed });
   for (const v of CREDENTIAL_DIR_VARS) {
     const d = configured(parent[v], platform, cwd);
-    if (d !== undefined) at(topOf(d));
+    if (d !== undefined) at(topOf(d, "claudeCode"));
   }
   return [...out.values()];
 }
@@ -214,7 +219,9 @@ function merged(a: ScanDir, b: ScanDir): ScanDir {
   if (a.top !== true || b.top !== true) return { dir: a.dir };
   const prefixes = a.prefixes === undefined || b.prefixes === undefined ? undefined : [...new Set([...a.prefixes, ...b.prefixes])];
   const except = (a.except ?? []).filter((x) => (b.except ?? []).includes(x));
-  return { dir: a.dir, top: true, ...(prefixes === undefined ? {} : { prefixes }), ...(except.length === 0 ? {} : { except }) };
+  // Either claim descending makes it descend; both, only into what neither leaves to path protection.
+  const pathOnly = a.pathOnly === undefined ? b.pathOnly : b.pathOnly === undefined ? a.pathOnly : a.pathOnly.filter((x) => b.pathOnly!.includes(x));
+  return { dir: a.dir, top: true, ...(prefixes === undefined ? {} : { prefixes }), ...(except.length === 0 ? {} : { except }), ...(pathOnly === undefined ? {} : { pathOnly }) };
 }
 
 /** Every known CLI home and credential store Finisher guards (review 7D-3 S1, 7D codexo-2): the stores above, as roots. */

@@ -589,7 +589,8 @@ describe("the CLI-home guard as a property (spec §7.4)", () => {
       ["Glob", { pattern: "**", path: join(CLAUDE, "skills") }],
       ["Read", { file_path: join(CLAUDE, "projects", enc, "t.jsonl") }],
       ["Write", { file_path: join(CLAUDE, "projects", enc, "memory", "M.md") }],
-      ["Read", { file_path: join(root, "elsewhere", "x") }],
+      // (`elsewhere` is the target of `~/.claude/out`, a subfolder no table classifies, so it is walked
+      // whole and its real subtree is the secret's: review 7D codexo-7's fail-closed default.)
       ["Read", { file_path: join(HOME, "notes.txt") }],
       ["WebFetch", { url: "https://example.com/x", prompt: "p" }],
       ["WebSearch", { query: "~/.claude/.credentials.json" }],

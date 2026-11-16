@@ -96,7 +96,8 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
   const ids = new Set<string>();
   const targets = new Set<string>();
   const incomplete: string[] = [];
-  const count = (p: string) => {
+  // `known`: the real path when the caller has it (a plain entry of a resolved folder): no `realpath`.
+  const count = (p: string, known?: string) => {
     const id = idOf(env, p);
     if (id === "error") {
       incomplete.push(`${p}: its identity cannot be read`);
@@ -105,7 +106,7 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
     if (id === null || !id.isFile) return;
     if (id.nlink > 1) ids.add(id.key);
     // Reached through a link anywhere on its path (the file or a folder above it): its real place.
-    const real = resolved(env, p);
+    const real = known ?? resolved(env, p);
     if (real === undefined) incomplete.push(`${p}: it cannot be resolved`);
     else if (real !== p) targets.add(real);
   };
@@ -117,15 +118,16 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
     const f = foldOf(env.platform);
     const prefixes = d.prefixes?.map(f);
     const except = new Set((d.except ?? []).map(f));
+    const pathOnly = d.pathOnly === undefined ? undefined : new Set(d.pathOnly.map(f));
     const counts = (name: string) => (prefixes === undefined || prefixes.some((x) => f(name).startsWith(x))) && !except.has(f(name));
-    const walk = (dir: string, top: boolean): void => {
+    const walk = (dir: string, top: boolean, known?: string): void => {
       const self = idOf(env, dir);
       if (self === null || (self !== "error" && self.isFile)) return;
       if (self === "error") {
         incomplete.push(`${dir}: it cannot be read`);
         return;
       }
-      const real = resolved(env, dir);
+      const real = known ?? resolved(env, dir);
       if (real === undefined) {
         incomplete.push(`${dir}: it cannot be resolved`);
         return;
@@ -161,10 +163,12 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
             }
             isDir = id !== null && !id.isFile;
           }
-          // A top-level listing never descends (a lock folder, a transcript tree); a whole one does.
+          // A whole walk descends. A top-level listing descends only where its home says so: every
+          // subfolder but the path-only ones, each walked whole as its own root (review 7D codexo-7).
           if (isDir) {
-            if (whole) walk(child, false);
-          } else count(child);
+            if (whole) walk(child, false, e.isSymbolicLink ? undefined : env.path.join(real, e.name));
+            else if (top && pathOnly !== undefined && !pathOnly.has(f(e.name))) subRoots.push({ dir: child });
+          } else count(child, e.isSymbolicLink ? undefined : env.path.join(real, e.name));
         }
       } catch (e) {
         incomplete.push(`${dir}: listing it failed (${(e as { code?: unknown }).code ?? "error"})`);
@@ -172,8 +176,11 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
     };
     walk(d.dir, true);
   };
+  const subRoots: ScanDir[] = [];
   const dirs: readonly ScanDir[] = [...rule.credentialDirs, ...(rule.protected?.dirs ?? [])];
   for (const d of dirs) walkRoot(d);
+  // The home subfolders the top-level listings found to walk, each under its own budget.
+  for (let i = 0; i < subRoots.length; i++) walkRoot(subRoots[i]!);
   return { ids, targets, incomplete };
 }
 
