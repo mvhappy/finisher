@@ -14,8 +14,11 @@
 //   (`dependencies`, `devDependencies`, `optionalDependencies`, `peerDependencies`), or any declaration
 //   is not exactly the locked `x.y.z`, or `pnpm-lock.yaml`'s `packages/preview` importer resolves
 //   another version (so `pnpm.overrides` cannot move it);
-// - the lock exists and `crates/fin-graphics/src/lottie/t2.rs` is missing or does not hold exactly one
-//   exactly one `pub const T2_CORPUS_VERSION: u32 = <n>;` line and no other mention outside `//` comments equal to the measured one.
+// - the lock exists and `crates/fin-graphics/src/lottie/t2-corpus.json` is missing, is not exactly
+//   `{"version": <positive integer>}`, or its version differs from `measured.corpusVersion`.
+//   The corpus version lives in that data file, not in Rust source, so this gate never parses Rust
+//   (a text scan of Rust can be fooled by macros, raw strings and comments); fin-graphics' own test
+//   `t2_corpus_version_matches_json` (6F Task 18) asserts `T2_CORPUS_VERSION` equals the file.
 // So neither side, nor the corpus, moves without a new T2 run. With a lock every one of them must
 // exist: a missing file fails loudly rather than passing as "nothing moved".
 import { existsSync, readFileSync } from "node:fs";
@@ -30,7 +33,7 @@ export const PATHS = {
   native: "third_party/native.json",
   preview: "packages/preview/package.json",
   pnpmLock: "pnpm-lock.yaml",
-  corpus: "crates/fin-graphics/src/lottie/t2.rs",
+  corpus: "crates/fin-graphics/src/lottie/t2-corpus.json",
 };
 const DOTLOTTIE = "@lottiefiles/dotlottie-web";
 const DEPENDENCY_FIELDS = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
@@ -46,25 +49,6 @@ const json = (root, rel) => {
     throw new Error(`${rel} is not valid JSON: ${e.message}`);
   }
 };
-
-// The corpus version is read without parsing Rust, so the file's form is fixed and anything else
-// fails closed: exactly one line `pub const T2_CORPUS_VERSION: u32 = <n>;` at a line start, and the
-// name nowhere else except in `//` line comments (a stale value noted there is fine). A mention in a
-// block comment, a string (raw or not), an indented or `pub(crate)` declaration, or a `cfg(test)`
-// module is a second, unaccounted mention: the gate fails rather than guess which one is live.
-const DECLARATION = /^pub const T2_CORPUS_VERSION: u32 = (\d+);\s*$/;
-
-/** The corpus version of each mention of `T2_CORPUS_VERSION` outside `//` comments (`null` when not the declaration form). */
-export function corpusVersions(source) {
-  const found = [];
-  for (const line of (source ?? "").split("\n")) {
-    const decl = DECLARATION.exec(line);
-    if (decl !== null) found.push(decl[1]);
-    else if (/^\s*\/\//.test(line)) continue;
-    else for (const _ of line.matchAll(/T2_CORPUS_VERSION/g)) found.push(null);
-  }
-  return found;
-}
 
 /** The version `pnpm-lock.yaml` resolves `pkg` to in the importer `importer` (peer suffix dropped), or null. */
 export function lockedVersion(yaml, importer, pkg) {
@@ -136,15 +120,13 @@ export function check(root, paths = PATHS) {
   const resolved = lockedVersion(read(root, paths.pnpmLock), dirname(paths.preview), DOTLOTTIE);
   if (resolved === null) fail(`${paths.pnpmLock} does not resolve ${DOTLOTTIE} for ${dirname(paths.preview)}, the lock pins ${want}`);
   else if (resolved !== want) fail(`${paths.pnpmLock} resolves ${DOTLOTTIE} to ${resolved}, the lock pins ${want}: ${rewrite}`);
-  // The corpus: exactly one declaration, in the one fixed file.
-  const source = read(root, paths.corpus);
-  if (source === null) fail(`${paths.corpus} does not exist: it holds T2_CORPUS_VERSION, the lock measured ${lock.measured.corpusVersion}`);
-  else {
-    const found = corpusVersions(source);
-    if (found.length !== 1 || found[0] === null) fail(`${paths.corpus} holds ${found.length} mentions of \`pub const T2_CORPUS_VERSION\` outside \`//\` comments (${found.filter((v) => v === null).length} not in the form \`pub const T2_CORPUS_VERSION: u32 = <n>;\` at a line start); exactly one declaration in that form is required`);
-    else if (found[0] !== String(lock.measured.corpusVersion))
-      fail(`T2_CORPUS_VERSION is ${found[0]}, the lock measured ${lock.measured.corpusVersion}: ${rewrite}`);
-  }
+  // The corpus version, from its data file (never by reading Rust).
+  const corpus = read(root, paths.corpus) === null ? undefined : json(root, paths.corpus);
+  if (corpus === undefined) fail(`${paths.corpus} does not exist: it holds the T2 corpus version, the lock measured ${lock.measured.corpusVersion}`);
+  else if (corpus === null || typeof corpus !== "object" || Array.isArray(corpus) || Object.keys(corpus).join() !== "version" || !Number.isSafeInteger(corpus.version) || corpus.version < 1)
+    fail(`${paths.corpus} must be exactly {"version": <positive integer>}`);
+  else if (corpus.version !== lock.measured.corpusVersion)
+    fail(`the T2 corpus version is ${corpus.version}, the lock measured ${lock.measured.corpusVersion}: ${rewrite}`);
   return out;
 }
 
