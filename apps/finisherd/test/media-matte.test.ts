@@ -1,0 +1,390 @@
+// `media.matteEncode`, its test-hooks producer and the `media.matte.encode` RPC (6D Task 17,
+// Decision 22): the kinds' shape (cold, the chunk grants, identity by `txId`), then whole runs over
+// a real project engine and real `fin-workers media` processes: the producer's chunks staged,
+// copied into the matte job's `in/` beside the source's table, encoded, copied into the project's
+// `assets/` and committed as an `asset.add` of kind `matte` (with `video`); the same `txId` again
+// answers its record; a truncated staged chunk is refused before any worker runs. Review S1–S4:
+// a server data below a link, the caller's write guard and actor at commit time, the
+// write-once placement (an orphan of the same txId replaced) and the stagings released.
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { open } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { FinError } from "@finisher/contracts";
+import type { MatteEncodeParams } from "@finisher/core-types";
+import { Engine, endCredential, Journal, probe, validateJobParams } from "@finisher/fin-node";
+import { Effect } from "effect";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import { exitCodeOf } from "../src/console/exit-codes.ts";
+import type { CallMeta } from "../src/diagnostics.ts";
+import { toFinError } from "../src/errors.ts";
+import { makeKindRegistry } from "../src/jobs/kinds.ts";
+import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
+import {
+  MEDIA_MATTE_ENCODE,
+  MEDIA_TEST_MATTE_PRODUCER,
+  type MatteHost,
+  type MatteKindDeps,
+  chunkFiles,
+  chunkFrames,
+  matteStaging,
+  mediaMatteEncodeKind,
+} from "../src/jobs/kinds/media.matteEncode.ts";
+import { matteEncode, matteSize } from "../src/media/matte.ts";
+import { type MatteStagings, matteStagings } from "../src/media/matte-staging.ts";
+import { closeTestEngines, testEngine } from "./support/jobs.ts";
+import { makeAv1Fixture } from "./support/media.ts";
+
+let work: string;
+let media: string;
+const engines: Engine[] = [];
+const journals: Journal[] = [];
+const stagings: MatteStagings[] = [];
+const OWNER = { kind: "person", id: "p1" } as const;
+const FRAMES = 70;
+
+beforeAll(() => {
+  // Resolved, as finisherd resolves its server data (macOS: `/var` is a link).
+  work = realpathSync(mkdtempSync(join(tmpdir(), "fin-matte-")));
+  media = join(work, "clip.mp4");
+  makeAv1Fixture(media, FRAMES);
+}, 600_000);
+
+afterEach(async () => {
+  for (const s of stagings.splice(0)) s.close();
+  await closeTestEngines();
+  for (const e of engines.splice(0)) await e.close();
+  for (const j of journals.splice(0)) await j.close();
+});
+
+/** A canonical ULID (the journal keeps it raw). */
+const U = (n: number): string => `01JC${String(n).padStart(22, "0")}`;
+/** An agent caller: its actor and the chain's guard naming its credential. */
+const caller = (session = U(1), guard: Partial<CallMeta["guard"] & object> = {}): CallMeta => ({
+  actor: { kind: "agent", session, call: U(99) },
+  guard: { denyBranches: [], credential: `agent:${session}`, ...guard },
+});
+const host = (meta: CallMeta = caller()): MatteHost => ({ meta });
+/** `f` until it is true (an `onDone` removal is asynchronous). */
+async function until(f: () => boolean, what: string): Promise<void> {
+  for (let i = 0; i < 200 && !f(); i++) await new Promise((r) => setTimeout(r, 25));
+  expect(f(), what).toBe(true);
+}
+
+afterAll(() => rmSync(work, { recursive: true, force: true }));
+
+const params = (over: Partial<MatteEncodeParams> = {}): MatteEncodeParams => ({ projectId: "p1", source: "a1", frames: 70, width: 160, height: 96, txId: "tx1", producer: "j0", ...over });
+
+describe("the kinds", () => {
+  test("media.matteEncode is cold, normal, grants its table and chunks, and is one job per txId", () => {
+    const k = mediaMatteEncodeKind({ serverData: "/sd", projects: {} as MatteKindDeps["projects"] });
+    expect(k).toMatchObject({ kind: MEDIA_MATTE_ENCODE, version: 1, family: "media", warm: false, defaultPriority: "normal", requiresProject: true, scopes: ["project.write"] });
+    const files = k.files as (p: MatteEncodeParams) => ReadonlyArray<{ name: string; mode: string }>;
+    expect(files(params()).map((f) => f.name)).toEqual(["in/table.bin", "in/alpha-000000.bin", "in/alpha-000001.bin", "out/"]);
+    expect(k.dedupe!(params())).toBe(JSON.stringify([MEDIA_MATTE_ENCODE, "p1", "tx1"]));
+    const { txId: _, ...noTx } = params();
+    expect(k.dedupe!(noTx)).toBeUndefined();
+  });
+
+  test("the chunk layout is fin-media's (64 frames a chunk, at most 256 MiB)", () => {
+    expect(chunkFrames(160, 96)).toBe(64);
+    expect(chunkFrames(4096, 4096)).toBe(15);
+    expect(chunkFiles(130, 160, 96)).toEqual(["alpha-000000.bin", "alpha-000001.bin", "alpha-000002.bin"]);
+    expect(matteSize(1920, 1080)).toEqual({ width: 256, height: 144 });
+    expect(matteSize(160, 90)).toEqual({ width: 160, height: 90 });
+    expect(matteSize(90, 40)).toEqual({ width: 90, height: 64 });
+  });
+
+  test("params are fin-media's MatteEncodeParams; both kinds register in a test-hooks build", () => {
+    expect(validateJobParams(MEDIA_MATTE_ENCODE, 1, params())).toMatchObject({ ok: true });
+    expect(validateJobParams(MEDIA_MATTE_ENCODE, 1, { ...params(), path: "/etc/passwd" })).toMatchObject({ ok: false });
+    expect(validateJobParams(MEDIA_TEST_MATTE_PRODUCER, 1, { frames: 2, width: 64, height: 64 })).toMatchObject({ ok: true });
+    const r = makeKindRegistry();
+    const no = () => Effect.die(0);
+    registerMediaKinds(r, { serverData: "/sd", projects: { prepareMediaJob: no, dirOf: () => undefined, onBranch: no, snapshot: no, commit: no, txGet: no } });
+    expect(r.kind(MEDIA_MATTE_ENCODE)?.warm).toBe(false);
+    expect(r.kind(MEDIA_TEST_MATTE_PRODUCER)?.warm).toBe(false);
+  });
+});
+
+/** A project in `dir` whose a1 is the clip, added with its real fingerprint. */
+async function project(serverData: string, journal = false) {
+  if (journal) journals.push(Journal.open(serverData, null, "test-host"));
+  const dir = `${mkdtempSync(join(work, "proj-"))}/p`;
+  const engine = await Engine.create(serverData, dir, "Matte", "30");
+  engines.push(engine);
+  const p = JSON.parse(await probe(media)) as { fingerprint: string; duration: string; video: unknown };
+  const op = { op: "asset.add", id: "$a1", path: media, kind: "media", fingerprint: p.fingerprint, duration: p.duration, video: p.video };
+  await engine.commit(JSON.stringify({ txId: "t0", author: "test", branch: "main", baseRev: 0, schemaVersion: 7, ops: [op] }));
+  const on = <A>(f: () => Promise<string | null>) => Effect.tryPromise({ try: async () => JSON.parse((await f()) ?? "null") as A, catch: toFinError });
+  const registry = {
+    ensure: () => Effect.void,
+    resolveBranch: (_: string, b: string) => Effect.succeed(b),
+    onBranch: <A>(_: string, branch: string, f: (e: Engine, b: string) => Promise<string>) => on<A>(() => f(engine, branch)),
+    dirOf: () => dir,
+    snapshot: (_: string, branch: string) => on<{ rev: number; project: unknown }>(() => engine.snapshot(branch)),
+    commit: (_: string, tx: unknown, _g?: unknown, meta?: CallMeta) => on<never>(() => engine.commit(JSON.stringify(tx), undefined, meta === undefined ? undefined : JSON.stringify(meta))),
+    txGet: (_: string, txId: string) => on<never>(() => engine.txGet(txId)),
+  };
+  return { engine, dir, registry, projectId: engine.projectId };
+}
+
+async function setup(opts: { serverData?: string; journal?: boolean } = {}) {
+  const serverData = opts.serverData ?? mkdtempSync(join(work, "sd-"));
+  const p = await project(serverData, opts.journal);
+  const t = await testEngine({ serverData, register: (r) => registerMediaKinds(r, { serverData, projects: { ...p.registry, prepareMediaJob: () => Effect.die(0) } }) });
+  const st = matteStagings(t.engine, serverData);
+  stagings.push(st);
+  const deps = { registry: p.registry, engine: t.engine, stagings: st };
+  const encode = (txId: string, hasProducer = true, meta: CallMeta = caller()) =>
+    Effect.runPromise(matteEncode(deps as never, OWNER, meta, { projectId: p.projectId, source: "a1", branch: "main", txId, author: "test" }, hasProducer));
+  return { p, t, serverData, encode };
+}
+
+const mattes = async (p: { engine: Engine }) => Object.values((JSON.parse(await p.engine.snapshot("main")) as Snapshot).project.assets).filter((a) => a.kind === "matte");
+
+interface Snapshot {
+  readonly rev: number;
+  readonly project: { readonly assets: Record<string, { kind: string; path: string; video?: { width: number; height: number }; duration?: string }> };
+}
+
+describe("the job", () => {
+  test("matte_encode_commits_asset", async () => {
+    const { p, serverData, encode } = await setup({ journal: true });
+    const r = (await encode("txm1")) as Record<string, unknown>;
+    expect(r).toMatchObject({ path: "assets/matte-txm1.mp4", txId: "txm1", frames: FRAMES, width: 160, height: 90, codec: "av1", backend: "svt-av1" });
+    const file = join(p.dir, "assets", "matte-txm1.mp4");
+    expect(statSync(file).size).toBeGreaterThan(0);
+    const snap = JSON.parse(await p.engine.snapshot("main")) as Snapshot;
+    expect(snap.rev).toBe(r.rev);
+    const a = snap.project.assets[r.asset as string]!;
+    expect(a).toMatchObject({ kind: "matte", path: "assets/matte-txm1.mp4", video: { width: 160, height: 90 } });
+    expect(a.duration).toBeDefined();
+    // The staging is gone once copied; only the asset's own file is in assets/.
+    expect(readdirSync(join(serverData, "media", "mattes"))).toEqual([]);
+    expect(readdirSync(join(p.dir, "assets"))).toEqual(["matte-txm1.mp4"]);
+    // The commit is the caller's: its actor, not `unknown` (review S2).
+    await journals[0]!.status();
+    const page = JSON.parse(await journals[0]!.export("{}", undefined, 1000)) as { lines: Array<{ kind: string; ctx?: { txId?: string; actor?: unknown } }> };
+    // Two commits: the fixture's `t0` (no caller: `unknown`), then the matte's (txIds are keyed).
+    const commits = page.lines.filter((e) => e.kind === "log.commit");
+    expect(commits.map((e) => e.ctx?.actor)).toEqual([{ kind: "unknown" }, caller().actor]);
+  }, 300_000);
+
+  test("a server data below a link: the staging and the job's in/ resolve (review S1)", async () => {
+    const real = mkdtempSync(join(work, "real-"));
+    const linked = join(work, `linked-${Date.now()}`);
+    symlinkSync(real, linked);
+    const { p, encode } = await setup({ serverData: join(linked, "sd") });
+    const r = (await encode("txl1")) as Record<string, unknown>;
+    expect(r).toMatchObject({ path: "assets/matte-txl1.mp4", frames: FRAMES });
+    expect(await mattes(p)).toHaveLength(1);
+    expect(readdirSync(join(real, "sd", "media", "mattes"))).toEqual([]);
+  }, 300_000);
+
+  test("a credential revoked during the encode refuses its commit: CREDENTIAL_REVOKED, nothing committed (review S2)", async () => {
+    const { p, serverData, encode } = await setup();
+    const meta = caller(U(2));
+    endCredential(meta.guard!.credential!);
+    const e = (await encode("txr1", true, meta).catch((x: unknown) => x)) as FinError;
+    expect(e.code).toBe("CREDENTIAL_REVOKED");
+    expect(await mattes(p)).toHaveLength(0);
+    expect(existsSync(join(p.dir, "assets", "matte-txr1.mp4")), "the placed file goes with the refusal").toBe(false);
+    await until(() => readdirSync(join(serverData, "media", "mattes")).length === 0, "the staging is gone");
+  }, 300_000);
+
+  test("matte_encode_idempotent_tx", async () => {
+    const { p, t, encode } = await setup();
+    const first = (await encode("txm2")) as Record<string, unknown>;
+    const jobs = t.engine.list({}).jobs.length;
+    const again = (await encode("txm2")) as Record<string, unknown>;
+    expect(again).toEqual({ asset: first.asset, path: first.path, rev: first.rev, txId: "txm2" });
+    expect(t.engine.list({}).jobs.length).toBe(jobs);
+    // A txId another command committed is refused, never answered as a matte.
+    const e = (await Effect.runPromise(Effect.flip(Effect.tryPromise({ try: () => encode("t0"), catch: (x) => x as FinError })))) as FinError;
+    expect(e.code).toBe("IDEM_KEY_REUSED");
+    const snap = JSON.parse(await p.engine.snapshot("main")) as Snapshot;
+    expect(Object.values(snap.project.assets).filter((a) => a.kind === "matte")).toHaveLength(1);
+  }, 300_000);
+
+  test("without a producer the RPC is MATTE_PRODUCER_UNAVAILABLE, before any job", async () => {
+    const { t, encode } = await setup();
+    const e = (await encode("txm3", false).catch((x: unknown) => x)) as FinError;
+    expect(e.code).toBe("MATTE_PRODUCER_UNAVAILABLE");
+    expect(exitCodeOf(e.code), "unavailable, as fin's output_codes_media.rs").toBe(5);
+    expect(t.engine.list({}).jobs).toHaveLength(0);
+  }, 120_000);
+
+  test("a truncated staged chunk is refused by prepare: no worker, nothing committed", async () => {
+    const { p, t, serverData } = await setup();
+    const produced = await t.runJob(MEDIA_TEST_MATTE_PRODUCER, { frames: FRAMES, width: 160, height: 90 }, { project: p.projectId });
+    expect(produced.state, JSON.stringify(produced.error)).toBe("succeeded");
+    const staged = matteStaging(serverData, produced.id);
+    expect(readdirSync(staged)).toEqual(["alpha-000000.bin", "alpha-000001.bin"]);
+    const last = join(staged, "alpha-000001.bin");
+    truncateSync(last, statSync(last).size - 5);
+    const v = await t.runJob(MEDIA_MATTE_ENCODE, params({ projectId: p.projectId, width: 160, height: 90, producer: produced.id, txId: "txm4", branch: "main" }), { project: p.projectId, host: host() });
+    expect(v.state).toBe("failed");
+    // Named as staged (it never reached `in/`), with its producer (review O2).
+    expect(v.error).toMatchObject({ code: "SHM_REFUSED", details: { reason: "truncated", file: "staged/alpha-000001.bin", producer: produced.id } });
+    expect(existsSync(join(p.dir, "assets"))).toBe(false);
+    // The staging goes with the failed job (review S4).
+    await until(() => !existsSync(staged), "the staging is removed once the job ended");
+  }, 300_000);
+
+  test("a producer that is not a plain job id is refused by prepare: no path outside the staging is read or removed", async () => {
+    const { p, t, serverData } = await setup();
+    const produced = await t.runJob(MEDIA_TEST_MATTE_PRODUCER, { frames: FRAMES, width: 160, height: 90 }, { project: p.projectId });
+    expect(produced.state, JSON.stringify(produced.error)).toBe("succeeded");
+    // A valid staging beside the mattes' folder, named through `..`.
+    const outside = join(serverData, "media", "outside");
+    renameSync(matteStaging(serverData, produced.id), outside);
+    const v = await t.runJob(MEDIA_MATTE_ENCODE, params({ projectId: p.projectId, width: 160, height: 90, producer: "../outside", txId: "txm5", branch: "main" }), { project: p.projectId });
+    expect(v.state).toBe("failed");
+    expect(v.error).toMatchObject({ code: "JOB_PARAMS_INVALID", details: { field: "producer" } });
+    expect(readdirSync(outside)).toEqual(["alpha-000000.bin", "alpha-000001.bin"]);
+  }, 300_000);
+});
+
+/** The kind's `onSucceeded` over a real project, its `out/matte.mp4` the clip (no worker). */
+async function hook(opts: { txId: string; host?: unknown; pre?: Buffer | "clip" }) {
+  const serverData = mkdtempSync(join(work, "sd-"));
+  const p = await project(serverData);
+  const kind = mediaMatteEncodeKind({ serverData, projects: p.registry });
+  const file = join(p.dir, "assets", `matte-${opts.txId}.mp4`);
+  if (opts.pre !== undefined) {
+    mkdirSync(join(p.dir, "assets"), { recursive: true });
+    if (opts.pre === "clip") copyFileSync(media, file);
+    else writeFileSync(file, opts.pre);
+  }
+  const ctx = {
+    job: { id: "jm1", params: params({ projectId: p.projectId, width: 160, height: 90, txId: opts.txId, branch: "main" }) },
+    attempt: 1,
+    host: opts.host === undefined ? host() : opts.host,
+    open: () => open(media, "r"),
+    result: { frames: FRAMES, width: 160, height: 90, codec: "av1", backend: "svt-av1" },
+    items: new Map(),
+    rerun: false,
+    extra: undefined,
+  };
+  const run = (): Promise<{ value?: Record<string, unknown>; error?: FinError }> =>
+    Effect.runPromise(
+      kind.onSucceeded!(ctx as never).pipe(
+        Effect.map((v) => ({ value: v as Record<string, unknown> })),
+        Effect.catch((e: FinError) => Effect.succeed({ error: e })),
+      ),
+    );
+  return { p, file, run };
+}
+
+describe("onSucceeded", () => {
+  test("a protected branch refuses the commit as the caller's: BRANCH_PROTECTED, the placed file gone (review S2)", async () => {
+    const { p, file, run } = await hook({ txId: "txp1", host: host(caller(U(3), { denyBranches: ["main"] })) });
+    expect((await run()).error?.code).toBe("BRANCH_PROTECTED");
+    expect(await mattes(p)).toHaveLength(0);
+    expect(existsSync(file)).toBe(false);
+  }, 120_000);
+
+  test("a job without a caller is refused, never committed under an open guard", async () => {
+    const { p, run } = await hook({ txId: "txc0", host: null });
+    expect((await run()).error).toMatchObject({ code: "INTERNAL", details: { field: "host" } });
+    expect(await mattes(p)).toHaveLength(0);
+  }, 120_000);
+
+  test("its own earlier copy (same bytes) is reused; a rerun is answered from the log (review O8)", async () => {
+    const { p, file, run } = await hook({ txId: "txs1", pre: "clip" });
+    const first = (await run()).value!;
+    expect(first).toMatchObject({ path: "assets/matte-txs1.mp4", txId: "txs1" });
+    expect(readFileSync(file).equals(readFileSync(media))).toBe(true);
+    const again = (await run()).value!;
+    expect(again).toMatchObject({ asset: first.asset, rev: first.rev, path: first.path, txId: "txs1" });
+    expect(await mattes(p)).toHaveLength(1);
+  }, 120_000);
+
+  test("an orphan of the txId (other bytes, no record) is replaced, not a permanent CONFLICT (review S4)", async () => {
+    const { p, file, run } = await hook({ txId: "txo1", pre: Buffer.from("an earlier run's encode") });
+    expect((await run()).value).toMatchObject({ path: "assets/matte-txo1.mp4", txId: "txo1" });
+    expect(readFileSync(file).equals(readFileSync(media))).toBe(true);
+    expect(readdirSync(join(p.dir, "assets"))).toEqual(["matte-txo1.mp4"]);
+    expect(await mattes(p)).toHaveLength(1);
+  }, 120_000);
+
+  test("a file an asset names is never replaced: CONFLICT", async () => {
+    const { p, file, run } = await hook({ txId: "txn1", pre: Buffer.from("someone's file") });
+    const pr = JSON.parse(await probe(media)) as { fingerprint: string; duration: string; video: unknown };
+    const op = { op: "asset.add", id: "$n", path: "assets/matte-txn1.mp4", kind: "media", fingerprint: pr.fingerprint, duration: pr.duration, video: pr.video };
+    await p.engine.commit(JSON.stringify({ txId: "tn", author: "test", branch: "main", baseRev: 1, schemaVersion: 7, ops: [op] }));
+    expect((await run()).error?.code).toBe("CONFLICT");
+    expect(readFileSync(file, "utf8")).toBe("someone's file");
+  }, 120_000);
+
+  test("a txId another command committed is IDEM_KEY_REUSED", async () => {
+    const { run } = await hook({ txId: "t0" });
+    expect((await run()).error?.code).toBe("IDEM_KEY_REUSED");
+  }, 120_000);
+});
+
+describe("the stagings (review S4)", () => {
+  type View = { id: string; kind: string; state: string; params?: unknown; finishedAt?: number };
+  /** An engine whose unfinished jobs are `jobs`; `done` ends one. */
+  function fakeEngine(jobs: View[]) {
+    let listener: ((j: View) => void) | undefined;
+    const engine = {
+      onDone: (l: (j: View) => void) => ((listener = l), () => (listener = undefined)),
+      get: (id: string) => Effect.succeed(jobs.find((j) => j.id === id) ?? { id, kind: MEDIA_TEST_MATTE_PRODUCER, state: "succeeded", finishedAt: 1 }),
+      list: (q: { kind?: string }) => ({ jobs: jobs.filter((j) => j.kind === q.kind && j.finishedAt === undefined) }),
+    };
+    return { engine, done: (j: View) => listener?.({ ...j, finishedAt: 2 }) };
+  }
+  const staging = (sd: string, id: string) => {
+    mkdirSync(matteStaging(sd, id), { recursive: true });
+    writeFileSync(join(matteStaging(sd, id), "alpha-000000.bin"), "x");
+  };
+
+  test("at start, a staging no unfinished job names goes; an unfinished producer's goes once it ends", async () => {
+    const sd = mkdtempSync(join(work, "sd-"));
+    for (const id of ["ja", "jb", "jc"]) staging(sd, id);
+    const matte: View = { id: "jm", kind: MEDIA_MATTE_ENCODE, state: "queued", params: { producer: "ja" } };
+    const producer: View = { id: "jb", kind: MEDIA_TEST_MATTE_PRODUCER, state: "running" };
+    const f = fakeEngine([matte, producer]);
+    const st = matteStagings(f.engine as never, sd);
+    stagings.push(st);
+    await st.sweep();
+    expect(readdirSync(join(sd, "media", "mattes")).sort()).toEqual(["ja", "jb"]);
+    f.done(producer);
+    await until(() => !existsSync(matteStaging(sd, "jb")), "no RPC survives a restart: the producer's staging is released");
+    f.done(matte);
+    await until(() => !existsSync(matteStaging(sd, "ja")), "the matte job's staging goes when it ends");
+  });
+
+  test("the RPC releases a staging no matte job of its own takes: a failed submit, another job of the txId, a failed producer", async () => {
+    const cases: Array<{ name: string; matte: (spec: { params: MatteEncodeParams; host?: unknown }) => Effect.Effect<unknown, FinError>; producerState?: string; released: boolean }> = [
+      { name: "submit fails", matte: () => Effect.fail(toFinError(Object.assign(new Error("full"), { code: "JOB_QUEUE_FULL" }))), released: true },
+      { name: "deduped", matte: () => Effect.succeed({ id: "jx", state: "succeeded", result: {}, params: { producer: "jother" } }), released: true },
+      { name: "producer failed", matte: () => Effect.die("never submitted"), producerState: "failed", released: true },
+      { name: "taken", matte: (spec) => Effect.succeed({ id: "jm", state: "succeeded", result: { ok: true }, params: spec.params }), released: false },
+    ];
+    for (const c of cases) {
+      const released: string[] = [];
+      const hosts: unknown[] = [];
+      const engine = {
+        submit: (_o: unknown, spec: { kind: string; params: MatteEncodeParams; host?: unknown }) => {
+          if (spec.kind === MEDIA_TEST_MATTE_PRODUCER) return Effect.succeed({ id: "jp", state: "queued" });
+          hosts.push(spec.host);
+          return c.matte(spec);
+        },
+        wait: ([id]: string[]) => Effect.succeed([id === "jp" ? { id, state: c.producerState ?? "succeeded" } : { id, state: "succeeded", result: {} }]),
+      };
+      const registry = {
+        ensure: () => Effect.void,
+        txGet: () => Effect.succeed(null),
+        resolveBranch: (_: string, b: string) => Effect.succeed(b),
+        onBranch: () => Effect.succeed({ frames: 10, width: 160, height: 90 }),
+      };
+      const meta = caller();
+      await Effect.runPromise(Effect.exit(matteEncode({ registry, engine, stagings: { release: (id: string) => released.push(id) } } as never, OWNER, meta, { projectId: "p1", source: "a1", branch: "main", txId: "tx1", author: "test" }, true)));
+      expect(released, c.name).toEqual(c.released ? ["jp"] : []);
+      if (c.producerState === undefined) expect(hosts, c.name).toEqual([{ meta }]);
+    }
+  });
+});

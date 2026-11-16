@@ -22,6 +22,7 @@ mod lottie;
 mod lut;
 mod open;
 pub mod svg;
+mod table;
 mod wav;
 
 use fin_container::{Demuxer, Limits};
@@ -33,6 +34,7 @@ use fin_media::MediaInfo;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+pub use table::video_table;
 
 /// The version of what [`probe_reader`] puts in a [`Probe`] (plan 5D Decision 35). The library
 /// catalog stores it per file; a higher number re-queues only the probe stage. **Bump it

@@ -15,6 +15,7 @@ export { kindNames, kindVersion, validatePrivacy } from "./events.js";
 export { MEDIA_READ_MAX, MediaCache } from "./media-cache.js";
 export { mediaThumbsPlan } from "./media-thumbs.js";
 export { mediaPcmPlan, mediaWavePlan } from "./media-pcm.js";
+export { placeFileOnce, probeAsMatte } from "./media-matte.js";
 export { mediaProxyPlan, mediaVersions } from "./media-proxy.js";
 export { PipeServer } from "./pipe.js";
 export { decodePluginCall, permissionRisks, PluginCommandArgs, pluginCommandOutcome, pluginProjectView } from "./plugin-calls.js";
@@ -165,6 +166,14 @@ export class Engine {
 
   prepareAssetJob(branch, asset, inputDir) {
     return call(this.#native.prepareAssetJob(branch, asset, inputDir));
+  }
+
+  matteSource(branch, source) {
+    return call(this.#native.matteSource(branch, source));
+  }
+
+  prepareMatteJob(branch, paramsJson, stagedDir, inputDir) {
+    return call(this.#native.prepareMatteJob(branch, paramsJson, stagedDir, inputDir));
   }
 
   prepareListenJob(branch, timeline, from, to, inputDir, paramsJson, rev) {
@@ -521,11 +530,6 @@ export function probe(path, stage) {
 
 export function probeBeneath(root, path, stage) {
   return call(native.probeBeneath(root, path, stage ?? null));
-}
-
-/** `Probe` JSON of a video file as a `matte` asset (6D Decision 22); see `index.d.ts`. */
-export function probeAsMatte(probe, path) {
-  return sync(() => native.probeAsMatte(probe, path));
 }
 
 export function commitJobOutput(from, to, maxBytes, copy) {

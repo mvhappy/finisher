@@ -1,0 +1,232 @@
+//! The inputs of a `media.matteEncode` (6D Task 17, Decision 22), following `asset_job.rs`:
+//!
+//! - `Engine::matte_source`: what a producer must make for a source asset (its frame count and
+//!   display size), read from the branch head and the source's file.
+//! - `Engine::prepare_matte_job`: `in/table.bin`, the source's sample table (so the matte
+//!   worker never opens the source), and the staged chunks of a finished producer, each checked
+//!   and copied into `in/` one at a time (`matte_stage.rs`).
+//! - `place_file_once`: the finished matte into the project's `assets/`, write-once.
+//!
+//! The source must still be the file the model names (`ASSET_CHANGED {reason: fingerprint}`)
+//! and start at 0 or later (`ASSET_TYPE_UNSUPPORTED {reason: negativeStart}`). Nothing here is
+//! mapped, and the staged chunks are the host's own copies (the producer exited before they
+//! were staged: spec §3.4).
+
+use std::path::{Path, PathBuf};
+
+use fin_core::{AssetKind, CoreError, Project};
+use fin_media::SampleTable;
+use fin_media::jobs::MatteEncodeParams;
+use napi::bindgen_prelude::*;
+use napi_derive::napi;
+use serde::Serialize;
+use serde_json::json;
+
+use super::inputs;
+use super::matte_stage::{check_start, stage_inputs};
+use crate::engine::{Engine, Shared, with_store};
+use crate::{encode, guarded, reject};
+
+/// What `matteSource` resolves to.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Source {
+    rev: u64,
+    fingerprint: String,
+    /// The source's presented frames: one alpha frame each.
+    frames: u32,
+    /// The display size the alpha frames follow (pl §10.3: display-oriented frames).
+    width: u32,
+    height: u32,
+}
+
+/// What `prepareMatteJob` resolves to.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Prepared {
+    rev: u64,
+    fingerprint: String,
+    frames: u32,
+    chunks: u32,
+}
+
+/// The source asset at `branch`'s head: its revision, the model's asset and its file's table.
+fn source_of(store: &Shared, branch: &str, asset: &str) -> Result<(u64, Project, SampleTable)> {
+    let (rev, project, project_dir) = with_store(store, |s| {
+        let (rev, project) = s.snapshot(branch).map_err(reject)?;
+        Ok((rev, project, s.project_dir().to_path_buf()))
+    })?;
+    let a = project.assets.get(asset).ok_or_else(|| {
+        reject(
+            CoreError::new("ASSET_NOT_FOUND", format!("no asset {asset} on {branch}"))
+                .with_details(json!({ "asset": asset, "branch": branch })),
+        )
+    })?;
+    if a.kind != AssetKind::Media || a.video.is_none() {
+        return Err(reject(
+            CoreError::new(
+                "ASSET_TYPE_UNSUPPORTED",
+                format!("asset {asset} is not a video asset"),
+            )
+            .with_details(json!({ "asset": asset, "kind": a.kind }))
+            .with_fix("make a matte for a video asset"),
+        ));
+    }
+    let path = inputs::resolve(&project_dir, &a.path);
+    let (fingerprint, table) = fin_probe::video_table(&path).map_err(reject)?;
+    if fingerprint != a.fingerprint {
+        return Err(reject(
+            CoreError::new(
+                "ASSET_CHANGED",
+                format!("the file of asset {asset} changed since it was added"),
+            )
+            .with_details(json!({
+                "asset": asset, "reason": "fingerprint",
+                "expected": a.fingerprint, "actual": fingerprint,
+            }))
+            .with_fix("relink the asset to its file, then make the matte again"),
+        ));
+    }
+    check_start(asset, &table).map_err(reject)?;
+    Ok((rev, project, table))
+}
+
+fn matte_source(store: &Shared, branch: &str, asset: &str) -> Result<String> {
+    let (rev, project, table) = source_of(store, branch, asset)?;
+    let a = &project.assets[asset];
+    let v = a.video.as_ref().expect("checked by source_of");
+    let display = v
+        .display
+        .map_or((v.width, v.height), |d| (d.width, d.height));
+    encode(&Source {
+        rev,
+        fingerprint: a.fingerprint.clone(),
+        frames: u32::try_from(table.len()).unwrap_or(u32::MAX),
+        width: display.0,
+        height: display.1,
+    })
+}
+
+fn prepare(
+    store: &Shared,
+    branch: &str,
+    p: &MatteEncodeParams,
+    staged: &Path,
+    dir: &Path,
+) -> Result<String> {
+    p.check().map_err(reject)?;
+    let (rev, project, table) = source_of(store, branch, &p.source)?;
+    if p.frames as usize > table.len() {
+        return Err(reject(
+            CoreError::new(
+                "JOB_INPUT_INVALID",
+                format!(
+                    "{} alpha frames for a source of {} frames",
+                    p.frames,
+                    table.len()
+                ),
+            )
+            .with_details(json!({
+                "reason": "framesOverSource", "frames": p.frames, "sourceFrames": table.len(),
+            })),
+        ));
+    }
+    let chunks = stage_inputs(&table, p, staged, dir).map_err(reject)?;
+    encode(&Prepared {
+        rev,
+        fingerprint: project.assets[&p.source].fingerprint.clone(),
+        frames: p.frames,
+        chunks,
+    })
+}
+
+#[napi]
+impl Engine {
+    /// The frames and display size a matte of video asset `source` on `branch` must have:
+    /// `{rev, fingerprint, frames, width, height}` JSON. Rejects `ASSET_NOT_FOUND`,
+    /// `ASSET_TYPE_UNSUPPORTED` (not a video asset, or `reason: negativeStart`), `ASSET_CHANGED`
+    /// and the probe's errors.
+    #[napi(catch_unwind, ts_return_type = "Promise<string>")]
+    pub fn matte_source<'e>(
+        &self,
+        env: &'e Env,
+        branch: String,
+        source: String,
+    ) -> Result<Object<'e>> {
+        let store = self.inner.clone();
+        self.offload(env, move || matte_source(&store, &branch, &source))
+    }
+
+    /// Writes `table.bin` and the chunks staged in `stagedDir` into `inputDir` (the job's `in/`,
+    /// which must exist) for a `media.matteEncode` with `paramsJson`, and resolves to `{rev,
+    /// fingerprint, frames, chunks}` JSON. Rejects as `matteSource`, `JOB_PARAMS_INVALID` and
+    /// `MEDIA_LIMIT` for the shape, `JOB_INPUT_INVALID {reason: framesOverSource | header}` and
+    /// `SHM_REFUSED` (`truncated`, or the checked open's) for a staged chunk (named
+    /// `staged/<name>` with its `producer`).
+    #[napi(catch_unwind, ts_return_type = "Promise<string>")]
+    pub fn prepare_matte_job<'e>(
+        &self,
+        env: &'e Env,
+        branch: String,
+        params_json: String,
+        staged_dir: String,
+        input_dir: String,
+    ) -> Result<Object<'e>> {
+        let store = self.inner.clone();
+        self.offload(env, move || {
+            let p: MatteEncodeParams = serde_json::from_str(&params_json).map_err(|e| {
+                reject(CoreError::new("JOB_PARAMS_INVALID", format!("params: {e}")))
+            })?;
+            prepare(
+                &store,
+                &branch,
+                &p,
+                Path::new(&staged_dir),
+                Path::new(&input_dir),
+            )
+        })
+    }
+}
+
+/// [`fin_store::fsio::place_once`] on the libuv pool.
+pub struct PlaceTask {
+    from: PathBuf,
+    to: PathBuf,
+}
+
+impl Task for PlaceTask {
+    type Output = bool;
+    type JsValue = bool;
+
+    fn compute(&mut self) -> Result<bool> {
+        let (from, to) = (&self.from, &self.to);
+        guarded(
+            || {
+                fin_store::fsio::place_once(from, to).map_err(|e| {
+                    reject(
+                        CoreError::new("IO_ERROR", format!("{}: {e}", to.display()))
+                            .with_details(json!({ "path": to.to_string_lossy() })),
+                    )
+                })
+            },
+            || {},
+        )
+    }
+
+    fn resolve(&mut self, _env: Env, placed: bool) -> Result<bool> {
+        Ok(placed)
+    }
+}
+
+/// Moves the host's own finished, synced file `from` to `to` (absolute, one volume) without
+/// ever replacing it (6D Task 17: a matte into `assets/`): fin-store's write-once chain (a hard
+/// link, else the no-replace rename, else check then rename; SMB, exFAT and sync folders
+/// included), then `to`'s folder fsynced. Resolves `true` once placed, `false` when `to`
+/// exists (`from` left in place). Rejects `IO_ERROR {path}`.
+#[napi(catch_unwind)]
+pub fn place_file_once(from: String, to: String) -> AsyncTask<PlaceTask> {
+    AsyncTask::new(PlaceTask {
+        from: from.into(),
+        to: to.into(),
+    })
+}

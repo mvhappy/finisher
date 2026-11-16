@@ -335,6 +335,8 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
   "media.waveform": { scopes: ["project.read", "jobs.submit"], resolve: BRANCH },
   // 6C Task 21: `fin listen` reads the project and submits a `media.listen` job.
   "media.listen": { scopes: ["project.read", "jobs.submit"], resolve: BRANCH },
+  // 6D Task 17: a write of the branch (one `asset.add` of a matte, committed by the job it runs).
+  "media.matte.encode": { scopes: ["project.write", "jobs.submit"], resolve: BRANCH, writes: ["branch"] },
   // 6B-1 Task 11: a write of the branch (one `asset.reprobe` record); `deep` also runs a job.
   "asset.reprobe": {
     scopes: ["project.write"],

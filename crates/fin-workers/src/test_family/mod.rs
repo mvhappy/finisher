@@ -19,6 +19,7 @@ use serde_json::Value;
 mod batch;
 pub mod helper;
 mod kinds;
+pub mod matte_producer;
 #[cfg(windows)]
 mod windows;
 

@@ -186,6 +186,7 @@ test("writes_required_on_writing_rules: exactly the RPCs whose handlers write th
       "history.redo",
       "history.revert",
       "history.undo",
+      "media.matte.encode",
       "project.recover",
       "review.close",
       "review.decide",

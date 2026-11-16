@@ -18,6 +18,8 @@
 //! - `mediaThumbsPlan` (`thumbs.rs`, 6B-1 Task 15): the same for thumbnails and filmstrips.
 //! - `mediaPcmPlan` (`pcm.rs`, 6C Task 18): the same for the `pcm48` and `pcm16m` feeds.
 //! - `Engine::prepare_listen_job` (`listen.rs`, 6C Task 21): the inputs of a `media.listen`.
+//! - `Engine::matte_source` and `Engine::prepare_matte_job` (`matte_job.rs`, 6D Task 17): a
+//!   matte's shape, and the inputs of a `media.matteEncode` (the source's table, the chunks).
 //! - [`cache`]: the media cache (`MediaCache`, 6B-1 Task 13): its index, commits, pins and
 //!   eviction.
 //!
@@ -28,6 +30,8 @@ mod asset_job;
 pub mod cache;
 mod inputs;
 pub mod listen;
+pub mod matte_job;
+mod matte_stage;
 pub mod pcm;
 pub mod proxy;
 pub mod thumbs;
