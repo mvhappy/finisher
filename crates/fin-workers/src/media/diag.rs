@@ -11,6 +11,7 @@
 //! names from `fin-core`'s tables, the GPU is its PCI ids and the driver's major version.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use fin_core::Rational;
@@ -32,19 +33,46 @@ use fin_media::{AudioCodec, VideoCodec};
 /// A `render.stats` window: one minute.
 pub const WINDOW_MS: u64 = 60_000;
 
+/// A book's clock: ms since the epoch.
+pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
+
 /// The stage samples a warm worker has measured since its last flush, by minute, phase and
 /// backend.
 #[derive(Default)]
 pub struct RenderBook {
     cells: BTreeMap<(u64, RenderPhase, String), Histogram>,
+    /// The system clock when `None`; tests give their own ([`Self::with_clock`]).
+    clock: Option<Clock>,
 }
 
 impl RenderBook {
-    /// Adds one sample taken now.
+    /// An empty book on `clock` instead of the system clock (tests: a window boundary on demand).
+    #[cfg(test)]
+    pub fn with_clock(clock: Clock) -> RenderBook {
+        RenderBook {
+            cells: BTreeMap::new(),
+            clock: Some(clock),
+        }
+    }
+
+    /// An empty book on this one's clock, for samples recorded elsewhere (another thread, a
+    /// pass that holds what would otherwise borrow this one) and [`merge`](Self::merge)d back.
+    pub fn sibling(&self) -> RenderBook {
+        RenderBook {
+            cells: BTreeMap::new(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    /// Adds one sample taken now: it lands in the window of the moment it is recorded, so a
+    /// sample is recorded as its stage ends, never buffered.
     pub fn record(&mut self, phase: RenderPhase, backend: &str, micros: u64) {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0));
+        let now = match &self.clock {
+            Some(c) => c(),
+            None => SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0)),
+        };
         self.record_at(now, phase, backend, micros);
     }
 

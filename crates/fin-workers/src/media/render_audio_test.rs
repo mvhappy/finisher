@@ -12,7 +12,7 @@ use std::io::Cursor;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use fin_audio::Mixer;
@@ -32,6 +32,7 @@ use fin_media::jobs::{
 use serde_json::Value;
 
 use super::*;
+use crate::media::diag;
 use crate::media::mix_sources::{Mode, Opener};
 
 fn s(n: i64) -> Rational {
@@ -229,10 +230,23 @@ struct Ctl {
     /// Cancel at this phase's first progress report.
     cancel_in: Option<AudioPhase>,
     cancelling: bool,
+    /// Cancel at the `n`th cancel check (one per block) after this phase's first report.
+    cancel_after: Option<(AudioPhase, u32)>,
+    checks: u32,
+    /// The stage timings (Task 16), on a fake clock of milliseconds that every `now()` moves a
+    /// minute on, so consecutive blocks land in different `render.stats` windows.
+    book: Option<diag::RenderBook>,
+    ms: Option<Arc<AtomicU64>>,
 }
 
 impl AudioCtl for Ctl {
     fn cancelled(&mut self) -> bool {
+        if let Some((phase, n)) = self.cancel_after
+            && self.reports.iter().any(|r| r.0 == phase)
+        {
+            self.checks += 1;
+            self.cancelling |= self.checks >= n;
+        }
         self.cancelling
             || self
                 .cancel
@@ -247,10 +261,39 @@ impl AudioCtl for Ctl {
     }
 
     fn now(&self) -> std::time::Instant {
+        if let Some(ms) = &self.ms {
+            ms.fetch_add(diag::WINDOW_MS, Ordering::SeqCst);
+        }
         self.clock
             .as_ref()
             .map_or_else(std::time::Instant::now, |c| c.get())
     }
+
+    fn stats(&mut self) -> Option<&mut diag::RenderBook> {
+        self.book.as_mut()
+    }
+}
+
+/// A `Ctl` whose stage timings go to a book on the minute-a-`now()` clock.
+fn timed() -> Ctl {
+    let ms = Arc::new(AtomicU64::new(0));
+    let clock = ms.clone();
+    Ctl {
+        book: Some(diag::RenderBook::with_clock(Arc::new(move || {
+            clock.load(Ordering::SeqCst)
+        }))),
+        ms: Some(ms),
+        ..Ctl::default()
+    }
+}
+
+/// `(window start, count)` of every `phase` row the book holds.
+fn rows(ctl: &mut Ctl, phase: RenderPhase) -> Vec<(u64, u64)> {
+    let all = ctl.book.as_mut().unwrap().take();
+    all.iter()
+        .filter(|r| r.phase == phase)
+        .map(|r| (r.histogram.start, r.histogram.count))
+        .collect()
 }
 
 fn template(name: &str) -> FormatTemplate {
@@ -1084,4 +1127,48 @@ fn undecodable_audio_refuses() {
         (&"a1".into(), &"decode".into())
     );
     assert!(!j.job.output().join(SCRATCH).exists());
+}
+
+/// Task 16 review: each encoder call of pass 2 is a `render.stats` sample in the window it
+/// ended in, not the window pass 2 ended in: a pass over several windows spreads its samples.
+#[test]
+fn encode_samples_land_in_their_own_windows() {
+    let p = one(s(0), s(3));
+    let rg = range(p.from, p.to);
+    let mut ctl = timed();
+    let (_j, out) = export(
+        &p,
+        &rg,
+        &template("av1-web"),
+        &mut Synth::of(sine(440.0, 0.1)),
+        &mut ctl,
+    );
+    out.unwrap();
+    let encode = rows(&mut ctl, RenderPhase::EncodeAudio);
+    // Three one-second blocks and the end of the stream, each in a window of its own.
+    assert_eq!(encode.len(), 4, "{encode:?}");
+    assert!(encode.iter().all(|&(_, n)| n == 1), "{encode:?}");
+}
+
+/// Task 16 review: a pass 2 that fails (here cancelled after two blocks) still reports the
+/// encoder calls it made; the end of the stream never came.
+#[test]
+fn failed_second_pass_keeps_its_encode_samples() {
+    let p = one(s(0), s(5));
+    let rg = range(p.from, p.to);
+    let mut ctl = Ctl {
+        cancel_after: Some((AudioPhase::MixEncode, 3)),
+        ..timed()
+    };
+    let (_j, out) = export(
+        &p,
+        &rg,
+        &template("av1-web"),
+        &mut Synth::of(sine(440.0, 0.1)),
+        &mut ctl,
+    );
+    assert_eq!(out.unwrap_err().code, "JOB_CANCELLED");
+    let encode = rows(&mut ctl, RenderPhase::EncodeAudio);
+    let n: u64 = encode.iter().map(|&(_, n)| n).sum();
+    assert_eq!(n, 2, "{encode:?}");
 }

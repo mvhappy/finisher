@@ -36,7 +36,6 @@ use std::time::Instant;
 
 use fin_codecs::RateControl;
 use fin_core::eval::eval_audio;
-use fin_core::events::payloads::RenderPhase;
 use fin_core::{CoreError, Project};
 use fin_jobs::worker::JobCtx;
 use fin_jobs::{JobError, Progress, ProgressUnit, StartJob};
@@ -83,10 +82,8 @@ impl AudioCtl for AudioJob<'_, '_> {
         );
     }
 
-    fn stage(&mut self, phase: RenderPhase, backend: &'static str, micros: u64) {
-        if let Some(book) = self.1.as_deref_mut() {
-            book.record(phase, backend, micros);
-        }
+    fn stats(&mut self) -> Option<&mut RenderBook> {
+        self.1.as_deref_mut()
     }
 }
 
@@ -327,7 +324,9 @@ fn render(
         let decode = frames.stats.first_decode;
         RenderFacts {
             decode,
-            hw: decode.is_some_and(|(c, _)| diag::decodes_in_hardware(&warm.backends, c)),
+            // The decoder that opened (a hardware one that failed to open gave way to the
+            // next), never the first candidate's word.
+            hw: frames.stats.first_decode_hw.unwrap_or(false),
             frame: (frames.viewport.frame.width, frames.viewport.frame.height),
             frames: e.frames,
             rate: frames.range.rate,

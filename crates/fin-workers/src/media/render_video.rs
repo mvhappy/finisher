@@ -114,6 +114,8 @@ pub(super) struct FrameStats {
     pub fallbacks: u32,
     /// The first source decoded: its codec and the decoder's backend.
     pub first_decode: Option<(VideoCodec, &'static str)>,
+    /// Whether the decoder that decoded it runs on hardware (`job.done.media.hw`).
+    pub first_decode_hw: Option<bool>,
 }
 
 /// The frames of one `media.render` range (module docs).
@@ -250,7 +252,10 @@ impl<'a> RenderFrames<'a> {
         self.stats.reused += src.reused;
         self.stats.proxied += src.proxied;
         self.stats.fallbacks += u32::try_from(src.fallbacks.len()).unwrap_or(u32::MAX);
-        self.stats.first_decode = self.stats.first_decode.or(src.first_decode);
+        if self.stats.first_decode.is_none() {
+            self.stats.first_decode = src.first_decode;
+            self.stats.first_decode_hw = src.first_decode_hw;
+        }
         let out_of_range = std::mem::take(&mut src.out_of_range);
         let rendered = match rendered {
             Ok(r) => r,

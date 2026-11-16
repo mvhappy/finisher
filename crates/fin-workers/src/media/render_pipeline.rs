@@ -356,7 +356,7 @@ pub fn run(
     // an encoder stuck in a call (whose thread is then left behind, as a hung one is).
     let cancel = Arc::new(AtomicBool::new(false));
     let session = session.with_cancel(cancel.clone());
-    let book = ctl.stats().map(|_| RenderBook::default());
+    let book = ctl.stats().map(|b| b.sibling());
     let (rendered, encoded, book) = std::thread::scope(|s| {
         let shared = &shared;
         let encoder = s.spawn(move || {

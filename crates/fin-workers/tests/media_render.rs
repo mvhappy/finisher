@@ -739,3 +739,32 @@ fn render_stats_export_phases() {
     assert!(off.result().get("media").is_none(), "{}", off.result());
     assert!(off.diags("render.stats").is_empty());
 }
+
+/// Task 16 review: `job.done.media.hw` is the decoder that opened, not the one first in line.
+/// A hardware decoder that fails to open (a fake under VideoToolbox's name, test-hooks) gives
+/// way to the software one, and the entry says so: that backend, `hw: false`.
+#[test]
+fn job_media_hw_is_the_decoder_that_opened() {
+    if !gpu_or_skip("job_media_hw_is_the_decoder_that_opened") {
+        return;
+    }
+    let fx = fixture();
+    let params = fx.params(s(0), s(1), RenderPurpose::Export);
+    let job = fx.job();
+    let mut env = worker_env();
+    env.push((
+        "FIN_TEST_FAKE_DECODER",
+        "videotoolbox:av1:failOpen".to_string(),
+    ));
+    let mut p = spawn_with(&["media"], &env);
+    p.hello();
+    let mut start = job.start(KIND, serde_json::to_value(&params).unwrap(), &FILES);
+    start.diagnostics = true;
+    p.send(&HostMsg::Start(start));
+    let run = p.drive(no_calls);
+    assert_eq!(report(&run).frames, 30);
+    let media = &run.result()["media"];
+    assert_eq!(media["codec"], "av1", "{media}");
+    assert_eq!(media["backend"], "dav1d", "{media}");
+    assert_eq!(media["hw"], false, "{media}");
+}

@@ -24,10 +24,13 @@
 //! (`AUDIO_EFFECT_UNAVAILABLE`), an asset the sources gave nothing for (`ORIGINALS_MISSING`)
 //! and an item stretched beyond what WSOLA does well (the warning `AUDIO_STRETCH_EXTREME`).
 //!
-//! **Timings** ([`AudioCtl::stage`], Task 16): each block of each mix gives a `decodeAudio`
+//! **Timings** ([`AudioCtl::stats`], Task 16): each block of each mix gives a `decodeAudio`
 //! sample (the decoders' reads, by the first decoder's backend; none when nothing is decoded) and
 //! a `mix` one (the rest of the block's mix); each encoder call of pass 2 (a block, the limiter's
-//! tail, the end of the stream) an `encodeAudio` one, by the encoder's backend.
+//! tail, the end of the stream) an `encodeAudio` one, by the encoder's backend. Every sample is
+//! recorded as its call ends, so it lands in that moment's `render.stats` window: pass 2's go to
+//! a sibling book (the pass holds the control) merged back on every return, a failure or cancel
+//! included.
 //!
 //! Nothing but one block is held in memory. Cancel is checked before every block and progress
 //! (`{phase, done, total}` in samples) is sent at each phase's start, then at most every
@@ -57,6 +60,7 @@ use fin_media::jobs::render::{
 use fin_shm::JobDir;
 use serde_json::json;
 
+use super::diag::RenderBook;
 use super::mix_sources::MixSources;
 use super::proxy_audio::{AudioPackets, Spill};
 use super::sources::micros_since;
@@ -104,8 +108,10 @@ pub trait AudioCtl {
     fn now(&self) -> Instant {
         Instant::now()
     }
-    /// One stage of a block took `micros` on `backend` (module docs, "Timings").
-    fn stage(&mut self, _phase: RenderPhase, _backend: &'static str, _micros: u64) {}
+    /// Where the stage timings go (diagnostics on), else `None` (module docs, "Timings").
+    fn stats(&mut self) -> Option<&mut RenderBook> {
+        None
+    }
 }
 
 /// The encoded track and what the report says of it.
@@ -302,10 +308,12 @@ fn pass(
         let micros = micros_since(started);
         let (now_decoded, backend) = sources.decoding();
         let decode = now_decoded.saturating_sub(decoded);
-        if backend != "none" {
-            ctl.stage(RenderPhase::DecodeAudio, backend, decode);
+        if let Some(book) = ctl.stats() {
+            if backend != "none" {
+                book.record(RenderPhase::DecodeAudio, backend, decode);
+            }
+            book.record(RenderPhase::Mix, backend, micros.saturating_sub(decode));
         }
-        ctl.stage(RenderPhase::Mix, backend, micros.saturating_sub(decode));
         digest_into(&mut h, &buf, &mut bytes);
         each(&buf)?;
         done += n as u64;
@@ -337,8 +345,8 @@ struct Sink<'a, 'b> {
     bytes: Vec<u8>,
     pcm: Vec<f32>,
     sent: u64,
-    /// Each encoder call's micros (module docs, "Timings").
-    timings: Vec<u64>,
+    /// Each encoder call's sample, recorded as it ends (module docs, "Timings").
+    book: Option<RenderBook>,
 }
 
 impl Sink<'_, '_> {
@@ -356,7 +364,13 @@ impl Sink<'_, '_> {
         self.enc.send(&self.pcm, pts)?;
         self.sent += b.l.len() as u64;
         let taken = self.spill.take(self.enc);
-        self.timings.push(micros_since(started));
+        if let Some(book) = self.book.as_mut() {
+            book.record(
+                RenderPhase::EncodeAudio,
+                self.enc.backend().0,
+                micros_since(started),
+            );
+        }
         taken
     }
 }
@@ -419,11 +433,13 @@ pub fn export_audio(
     };
     let started = Instant::now();
     let finished = finish(a, &mut *enc, spill, (sent, &source, &source2));
-    ctl.stage(
-        RenderPhase::EncodeAudio,
-        enc.backend().0,
-        micros_since(started),
-    );
+    if let Some(book) = ctl.stats() {
+        book.record(
+            RenderPhase::EncodeAudio,
+            enc.backend().0,
+            micros_since(started),
+        );
+    }
     let packets = match finished {
         Ok(p) => p,
         Err(e) => {
@@ -483,10 +499,10 @@ fn second_pass(
         bytes: Vec::new(),
         pcm: Vec::new(),
         sent: 0,
-        timings: Vec::new(),
+        book: ctl.stats().map(|b| b.sibling()),
     };
     let mut out = Stereo::default();
-    let (source, _) = pass(a, sources, ctl, AudioPhase::MixEncode, &mut |b| {
+    let passed = pass(a, sources, ctl, AudioPhase::MixEncode, &mut |b| {
         out.clone_from(b);
         if gain != 1.0 {
             for v in out.l.iter_mut().chain(out.r.iter_mut()) {
@@ -497,16 +513,20 @@ fn second_pass(
             l.process(&mut out);
         }
         sink.push(&out)
-    })?;
-    if let Some(l) = limiter.as_mut() {
-        let mut tail = Stereo::default();
-        l.finish(&mut tail);
-        sink.push(&tail)?;
+    });
+    let passed = passed.and_then(|(source, _)| {
+        if let Some(l) = limiter.as_mut() {
+            let mut tail = Stereo::default();
+            l.finish(&mut tail);
+            sink.push(&tail)?;
+        }
+        Ok(source)
+    });
+    // Whatever the outcome: the calls that ran count.
+    if let (Some(book), Some(stats)) = (sink.book.take(), ctl.stats()) {
+        stats.merge(book);
     }
-    let backend = sink.enc.backend().0;
-    for micros in std::mem::take(&mut sink.timings) {
-        ctl.stage(RenderPhase::EncodeAudio, backend, micros);
-    }
+    let source = passed?;
     let mix = sink.digest.finalize().to_hex().to_string();
     Ok((sink.meter, mix, sink.sent, source))
 }
