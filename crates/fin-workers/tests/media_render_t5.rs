@@ -1,0 +1,482 @@
+//! T5, the export's picture gate (6E plan Task 17; spec §13.2, owner answer 1 of 2026-11-14):
+//! every frame of a `media.render` export, decoded with dav1d, against the CPU reference render
+//! of the same plans (`fin_compositor::reference`) fed the same decoded source frames by a test
+//! provider over the originals (the nearest-frame rule on each original's own table), placed in
+//! the template's frame by the one frame function the worker uses (`letterbox::frame_nv12`).
+//! At the template's bitrate every frame holds **PSNR ≥ 38 dB** (Y, U and V pooled) and **SSIM
+//! ≥ 0.97** (luma), the frame count is exactly the range's `N` and the frame ids decoded from
+//! the pattern clips are exactly the nearest-frame rule's at `from + n / rate`.
+//!
+//! The rows: two CFR cuts (`av1-web`), a VFR clip tagged 90° on a portrait timeline, a 16:9
+//! timeline letterboxed into `test-av1-aac`'s 1080 × 1920 frame (Linux: its AAC is
+//! vo-aacenc), a dissolve under a clip drawn in `screen` blend mode, and the ids of a 25 fps
+//! source across a 30 fps range that starts between frames. Each prints its worst frame
+//! (`T5 <row>: …`) so the margins are on record. GPU tests pick the adapter with `FIN_GPU` and
+//! skip without one unless `FIN_REQUIRE_GPU=1`.
+// Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
+#![allow(clippy::disallowed_methods)]
+
+mod media_support;
+mod render_support;
+mod support;
+
+use std::collections::HashMap;
+use std::fs::File;
+use std::path::{Path, PathBuf};
+
+use fin_codecs::FrameReader;
+use fin_codecs::fixture::{ClipSpec, pattern_clip};
+use fin_compositor::{LayerIssue, Nv12Frame, SourceFrame, SourceProvider, letterbox, reference};
+use fin_container::Limits;
+use fin_core::eval::{Layer, eval_frame};
+use fin_core::{
+    BlendMode, Curve, ItemBody, Op, Project, Rational, Rotation, TrackAdd, TrackKind,
+    TransitionKind, TransitionSet,
+};
+use fin_media::export::fit::{Viewport, fit_inside, output_size};
+use fin_media::jobs::RenderParams;
+use fin_media::jobs::render::ExportReport;
+use fin_media::quality::{psnr_nv12, ssim_luma};
+use fin_media::testing::read_id_y;
+use fin_media::{Size, frame_at};
+use media_support::gpu_or_skip;
+use render_support::{Media, asset_id, clip, each_frame, params, project, q, range, render};
+
+/// T5's floors (spec §13.2).
+const T5_PSNR: f64 = 38.0;
+const T5_SSIM: f64 = 0.97;
+const SIZE: Size = Size::new(320, 180);
+
+/// The worst frame of a row.
+#[derive(Debug)]
+struct Margins {
+    frames: usize,
+    psnr: (f64, usize),
+    ssim: (f64, usize),
+}
+
+/// The CPU reference's source frames: each original decoded by its own `FrameReader`, the
+/// frame `frame_at` picks on its own table (the worker's rule), rotation and colour from the
+/// stream.
+struct Originals {
+    paths: HashMap<String, PathBuf>,
+    readers: HashMap<String, FrameReader<File>>,
+}
+
+impl Originals {
+    fn of(p: &Project) -> Originals {
+        Originals {
+            paths: (p.assets.values())
+                .map(|a| (a.id.clone(), PathBuf::from(&a.path)))
+                .collect(),
+            readers: HashMap::new(),
+        }
+    }
+}
+
+impl SourceProvider for Originals {
+    fn frame(&mut self, l: &Layer) -> Result<SourceFrame<'_>, LayerIssue> {
+        let s = l.source.as_ref().unwrap();
+        if !self.readers.contains_key(&s.asset) {
+            let path = &self.paths[&s.asset];
+            let r = FrameReader::open(
+                File::open(path).unwrap(),
+                &Limits::default(),
+                &fin_codecs::ProbeResult::software_only(),
+            )
+            .unwrap();
+            self.readers.insert(s.asset.clone(), r);
+        }
+        let reader = self.readers.get_mut(&s.asset).unwrap();
+        let video = reader.info().video.clone().unwrap();
+        let index = frame_at(reader.table(), s.time).index;
+        let f = reader.frame(index).unwrap();
+        Ok(SourceFrame {
+            format: f.format,
+            size: f.size,
+            planes: [&f.planes[0].data, &f.planes[1].data, &f.planes[2].data],
+            strides: [f.planes[0].stride, f.planes[1].stride, f.planes[2].stride],
+            colour: video.colour.resolve_defaults(f.size.height),
+            hdr: video.hdr,
+            rotation: video.rotation,
+            pixel_aspect: video.pixel_aspect,
+            display: None,
+        })
+    }
+}
+
+/// The template frame and the picture's place in it for `params` over `p`.
+fn viewport(p: &Project, params: &RenderParams) -> Viewport {
+    let r = p.timelines[0].resolution;
+    let timeline = Size::new(r.width, r.height);
+    fit_inside(timeline, output_size(&params.template, timeline).unwrap())
+}
+
+/// T5 over every frame of the export in `out`: each decoded frame against the reference's
+/// frame of the same plan, and the frame count against the range's `N` and the report.
+fn t5(row: &str, p: &Project, params: &RenderParams, out: &Path, report: &ExportReport) -> Margins {
+    let range = range(p, params.from, params.to);
+    let vp = viewport(p, params);
+    assert_eq!(report.size, vp.frame, "{row}: the template's frame");
+    let mut refs = Originals::of(p);
+    let mut m = Margins {
+        frames: 0,
+        psnr: (f64::INFINITY, 0),
+        ssim: (f64::INFINITY, 0),
+    };
+    let n = each_frame(out, |i, got| {
+        let t = range.frame_time(i as u64).unwrap();
+        let plan = eval_frame(p, "tl1", t, None).unwrap();
+        let rgba = reference::render(&plan, &mut refs, vp.picture()).rgba8;
+        let want = letterbox::frame_nv12(&rgba, vp.picture(), &vp);
+        assert_eq!(got.size, want.size, "{row}: frame {i}'s size");
+        let psnr = psnr_nv12(got.size, &got.y, &got.uv, &want.y, &want.uv);
+        let ssim = ssim_luma(&grey(&got.y), &grey(&want.y), got.size.width);
+        assert!(
+            psnr >= T5_PSNR && ssim >= T5_SSIM,
+            "{row}: frame {i} at {t}: PSNR {psnr:.2} dB, SSIM {ssim:.4} (T5: {T5_PSNR} dB, \
+             {T5_SSIM})"
+        );
+        if psnr < m.psnr.0 {
+            m.psnr = (psnr, i);
+        }
+        if ssim < m.ssim.0 {
+            m.ssim = (ssim, i);
+        }
+    });
+    m.frames = n;
+    assert_eq!(n as u64, range.frames, "{row}: N frames decoded");
+    assert_eq!(report.frames, range.frames, "{row}: the report's N");
+    assert_eq!(report.verify.frames, range.frames, "{row}: verified N");
+    eprintln!(
+        "T5 {row}: {n} frames, worst PSNR {:.2} dB (frame {}), worst SSIM {:.4} (frame {})",
+        m.psnr.0, m.psnr.1, m.ssim.0, m.ssim.1
+    );
+    m
+}
+
+/// A Y plane as grey RGBA: the luma weights sum to 1, so `ssim_luma` sees Y itself (the
+/// worker's verification does the same).
+fn grey(y: &[u8]) -> Vec<u8> {
+    y.iter().flat_map(|v| [*v, *v, *v, 255]).collect()
+}
+
+/// The picture's luma: the viewport's rows and columns of `f`'s Y plane.
+fn picture_y(f: &Nv12Frame, vp: &Viewport) -> Vec<u8> {
+    let w = f.size.width as usize;
+    (vp.y as usize..(vp.y + vp.height) as usize)
+        .flat_map(|r| f.y[r * w + vp.x as usize..r * w + (vp.x + vp.width) as usize].to_vec())
+        .collect()
+}
+
+/// The source frame the nearest-frame rule shows at output frame `n` of `params`, for the one
+/// clip layer the plan has there (`None` when the plan has another number of layers).
+fn expected_id(p: &Project, params: &RenderParams, n: u64) -> Option<u32> {
+    let t = range(p, params.from, params.to).frame_time(n).unwrap();
+    let plan = eval_frame(p, "tl1", t, None).unwrap();
+    let [layer] = plan.layers.as_slice() else {
+        return None;
+    };
+    let s = layer.source.as_ref().unwrap();
+    let path = &p.assets.values().find(|a| a.id == s.asset).unwrap().path;
+    let reader = FrameReader::open(
+        File::open(path).unwrap(),
+        &Limits::default(),
+        &fin_codecs::ProbeResult::software_only(),
+    )
+    .unwrap();
+    Some(frame_at(reader.table(), s.time).index as u32)
+}
+
+/// A pattern clip of `spec` (its frame ids are its frame indices) written to `dir/name`.
+fn pattern_file(dir: &Path, name: &str, spec: ClipSpec) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, pattern_clip(&spec).unwrap()).unwrap();
+    path
+}
+
+fn dir() -> (tempfile::TempDir, PathBuf) {
+    let d = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(d.path()).unwrap();
+    (d, root)
+}
+
+fn cfr(frames: u32, seed: u64) -> ClipSpec {
+    ClipSpec {
+        frames,
+        size: SIZE,
+        keyint: 30,
+        seed,
+        ..ClipSpec::default()
+    }
+}
+
+/// `(handle, path, duration)` as a 30 fps 320 × 180 video asset.
+fn video<'a>(handle: &'a str, path: &'a Path, duration: Rational) -> Op {
+    Media {
+        handle,
+        path,
+        duration,
+        video: Some((SIZE, q("30"), None)),
+        audio: false,
+    }
+    .op()
+}
+
+/// Two CFR clips cut together on `t1` (`$c1` 0–2 s from source 0, `$c2` 2–4 s from 2/3 s),
+/// each with half a second of source past the cut for a dissolve.
+fn two_cuts_ops(root: &Path) -> Vec<Op> {
+    let a = pattern_file(root, "a.mp4", cfr(90, 1));
+    let b = pattern_file(root, "b.mp4", cfr(90, 2));
+    vec![
+        video("$a", &a, q("3")),
+        video("$b", &b, q("3")),
+        clip("$c1", "t1", q("0"), q("2"), "$a", q("0")),
+        clip("$c2", "t1", q("2"), q("2"), "$b", q("2/3")),
+    ]
+}
+
+fn two_cuts(root: &Path) -> Project {
+    project(q("30"), SIZE, two_cuts_ops(root))
+}
+
+#[test]
+fn t5_av1_web_cfr() {
+    if !gpu_or_skip("t5_av1_web_cfr") {
+        return;
+    }
+    let (_d, root) = dir();
+    let p = two_cuts(&root);
+    let params = params(&p, "av1-web", q("0"), q("4"));
+    let (job, report) = render(&p, &params);
+    let out = job.out().join("export.mp4");
+    t5("av1_web_cfr", &p, &params, &out, &report);
+    let vp = viewport(&p, &params);
+    assert!(!vp.has_bars());
+    each_frame(&out, |n, f| {
+        let got = read_id_y(&picture_y(f, &vp), vp.width, vp.height);
+        assert_eq!(got, expected_id(&p, &params, n as u64), "frame {n}");
+    });
+}
+
+/// `y` (a `w × h` plane shown rotated 90° clockwise) turned back to its coded orientation
+/// (`h × w`): coded `(x, y)` is shown at `(h − 1 − y, x)`.
+fn unrotate_90(y: &[u8], w: usize, h: usize) -> Vec<u8> {
+    let (cw, ch) = (h, w);
+    let mut out = vec![0u8; cw * ch];
+    for sy in 0..ch {
+        for sx in 0..cw {
+            out[sy * cw + sx] = y[sx * w + (w - 1 - sy)];
+        }
+    }
+    out
+}
+
+#[test]
+fn t5_av1_web_vfr_rotated() {
+    if !gpu_or_skip("t5_av1_web_vfr_rotated") {
+        return;
+    }
+    let (_d, root) = dir();
+    // The look scenario's VFR clip (durations 1, 1, 2, 1, 3 frames: 64 frames in 101/30 s),
+    // tagged 90°: shown 180 × 320, filling a portrait timeline.
+    let spec = ClipSpec {
+        vfr: true,
+        rotation: Rotation::R90,
+        ..cfr(64, 0)
+    };
+    let path = pattern_file(&root, "vfr.mp4", spec);
+    let portrait = Size::new(180, 320);
+    let p = project(
+        q("30"),
+        portrait,
+        vec![
+            Media {
+                handle: "$v",
+                path: &path,
+                duration: q("101/30"),
+                video: Some((SIZE, q("30"), Some(Rotation::R90))),
+                audio: false,
+            }
+            .op(),
+            clip("$c1", "t1", q("0"), q("3"), "$v", q("0")),
+        ],
+    );
+    let params = params(&p, "av1-web", q("1/3"), q("3"));
+    let (job, report) = render(&p, &params);
+    assert_eq!(report.size, portrait);
+    let out = job.out().join("export.mp4");
+    t5("av1_web_vfr_rotated", &p, &params, &out, &report);
+    each_frame(&out, |n, f| {
+        let coded = unrotate_90(&f.y, 180, 320);
+        let got = read_id_y(&coded, SIZE.width, SIZE.height);
+        assert_eq!(got, expected_id(&p, &params, n as u64), "frame {n}");
+    });
+}
+
+/// The mean of `f`'s luma over rows `rows` and its chroma pairs over the matching chroma rows.
+fn band_means(f: &Nv12Frame, rows: std::ops::Range<u32>) -> (f64, f64) {
+    let w = f.size.width as usize;
+    let mean = |v: &[u8]| v.iter().map(|x| f64::from(*x)).sum::<f64>() / v.len() as f64;
+    let y = &f.y[rows.start as usize * w..rows.end as usize * w];
+    let uv = &f.uv[rows.start as usize / 2 * w..rows.end as usize / 2 * w];
+    (mean(y), mean(uv))
+}
+
+/// A 16:9 timeline in `test-av1-aac`'s 1080 × 1920 frame: the picture is `fit_inside`'s, centred
+/// on black bars (checked on the decoded file itself, not through `frame_nv12`, which the
+/// oracle shares), with the warning `EXPORT_ASPECT_FIT`. Linux only: the template's AAC is
+/// vo-aacenc.
+#[test]
+fn t5_letterboxed() {
+    if !cfg!(target_os = "linux") {
+        eprintln!("t5_letterboxed: skipped, AAC export is Linux-only until 6C Tasks 15–16");
+        return;
+    }
+    if !gpu_or_skip("t5_letterboxed") {
+        return;
+    }
+    let (_d, root) = dir();
+    let p = two_cuts(&root);
+    let params = params(&p, "test-av1-aac", q("3/2"), q("5/2"));
+    let (job, report) = render(&p, &params);
+    let vp = viewport(&p, &params);
+    assert_eq!(vp.frame, Size::new(1080, 1920));
+    assert_eq!(
+        (vp.x, vp.width),
+        (0, 1080),
+        "a letterbox: bars above and below"
+    );
+    assert!(vp.y > 0 && vp.y.is_multiple_of(2), "{vp:?}");
+    let fit: Vec<_> = (report.warnings.iter())
+        .filter(|w| w.code == "EXPORT_ASPECT_FIT")
+        .collect();
+    assert_eq!(fit.len(), 1, "{:?}", report.warnings);
+    let out = job.out().join("export.mp4");
+    t5("letterboxed", &p, &params, &out, &report);
+    // The decoded file's own bars and picture place: the bars (clear of the coding blocks that
+    // straddle the picture's edge) are limited-range black, the picture's frame ids read at the
+    // viewport.
+    let margin = 16;
+    each_frame(&out, |n, f| {
+        for rows in [0..vp.y - margin, vp.y + vp.height + margin..vp.frame.height] {
+            let (y, uv) = band_means(f, rows.clone());
+            assert!((y - 16.0).abs() < 1.0, "frame {n} rows {rows:?}: Y {y}");
+            assert!((uv - 128.0).abs() < 1.0, "frame {n} rows {rows:?}: UV {uv}");
+        }
+        let got = read_id_y(&picture_y(f, &vp), vp.width, vp.height);
+        assert_eq!(got, expected_id(&p, &params, n as u64), "frame {n}");
+    });
+}
+
+/// A 1 s dissolve on the cut of [`two_cuts`] under a third clip on a track above, drawn in
+/// `screen` blend mode at 70 % opacity over 1–3 s: every frame of the range at T5.
+#[test]
+fn t5_dissolve_and_blend() {
+    if !gpu_or_skip("t5_dissolve_and_blend") {
+        return;
+    }
+    let (_d, root) = dir();
+    let c = pattern_file(&root, "c.mp4", cfr(90, 3));
+    let mut ops = two_cuts_ops(&root);
+    ops.extend([
+        video("$c", &c, q("3")),
+        TransitionSet {
+            id: "$x".into(),
+            track: "t1".into(),
+            between: ["$c1".into(), "$c2".into()],
+            kind: TransitionKind::Dissolve,
+            duration: q("1"),
+            curve: Curve::Linear,
+        }
+        .into(),
+        TrackAdd {
+            id: "$t3".into(),
+            timeline: "tl1".into(),
+            kind: TrackKind::Video,
+            index: None,
+            name: None,
+        }
+        .into(),
+        clip("$c3", "$t3", q("1"), q("2"), "$c", q("0")),
+    ]);
+    let mut p = project(q("30"), SIZE, ops);
+    let c_id = asset_id(&p, &c);
+    let mut blended = 0;
+    for track in &mut p.timelines[0].tracks {
+        for item in &mut track.items {
+            if matches!(&item.body, ItemBody::Clip { asset, .. } if *asset == c_id) {
+                item.common.blend = BlendMode::Screen;
+                item.common.opacity = 0.7;
+                blended += 1;
+            }
+        }
+    }
+    assert_eq!(blended, 1);
+    let mid = eval_frame(&p, "tl1", q("2"), None).unwrap();
+    assert_eq!(
+        mid.layers.len(),
+        3,
+        "the dissolve's two clips and the blended one"
+    );
+    assert!(mid.layers.iter().any(|l| l.blend == BlendMode::Screen));
+    let params = params(&p, "av1-web", q("0"), q("4"));
+    let (job, report) = render(&p, &params);
+    t5(
+        "dissolve_and_blend",
+        &p,
+        &params,
+        &job.out().join("export.mp4"),
+        &report,
+    );
+}
+
+/// A 25 fps source on a 30 fps timeline over a range that starts between output frames of the
+/// timeline grid's origin: every decoded frame's id is the nearest-frame rule's at
+/// `from + n / rate`, and there are exactly `N` of them.
+#[test]
+fn frame_ids_exact_across_range() {
+    if !gpu_or_skip("frame_ids_exact_across_range") {
+        return;
+    }
+    let (_d, root) = dir();
+    let spec = ClipSpec {
+        rate: q("25"),
+        ..cfr(100, 4)
+    };
+    let path = pattern_file(&root, "pal.mp4", spec);
+    let p = project(
+        q("30"),
+        SIZE,
+        vec![
+            Media {
+                handle: "$v",
+                path: &path,
+                duration: q("4"),
+                video: Some((SIZE, q("25"), None)),
+                audio: false,
+            }
+            .op(),
+            clip("$c1", "t1", q("0"), q("4"), "$v", q("0")),
+        ],
+    );
+    let (from, to) = (q("1/7"), q("37/10"));
+    let params = params(&p, "av1-web", from, to);
+    let (job, report) = render(&p, &params);
+    let n_want = range(&p, from, to).frames;
+    assert_eq!(n_want, 107, "⌈(37/10 − 1/7) × 30⌉");
+    assert_eq!(report.frames, n_want);
+    let vp = viewport(&p, &params);
+    let mut seen = std::collections::BTreeSet::new();
+    let n = each_frame(&job.out().join("export.mp4"), |n, f| {
+        let got = read_id_y(&picture_y(f, &vp), vp.width, vp.height);
+        let want = expected_id(&p, &params, n as u64);
+        assert!(want.is_some());
+        assert_eq!(got, want, "frame {n}");
+        seen.insert(got.unwrap());
+    });
+    assert_eq!(n as u64, n_want);
+    // 25 fps under 30: about one source frame in six is shown twice, none is skipped.
+    let span = seen.last().unwrap() - seen.first().unwrap() + 1;
+    assert_eq!(seen.len() as u32, span, "no source frame skipped");
+}
