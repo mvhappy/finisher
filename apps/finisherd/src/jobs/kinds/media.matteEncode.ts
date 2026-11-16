@@ -27,9 +27,11 @@
 //   the encode is refused inside the write: `BRANCH_PROTECTED`, `BRANCH_NOT_ALLOWED`,
 //   `CREDENTIAL_REVOKED`). The caller's credential is first checked against the durable auth
 //   store (`credentials`), so a run recovered after a restart, whose process never saw the
-//   revocation, is refused too. A job without a caller is refused (`INTERNAL`): never an open
+//   revocation, is refused too. The project is reopened from the index first when it is not
+//   open (a replay on a fresh server). A job without a caller is refused (`INTERNAL`): never an open
 //   guard. A failed commit (or one answered by another attempt's record) removes the file only
-//   when this attempt created it and no asset on any branch names it.
+//   when this job created it (this run, or on a replay the run that died) and no asset on any
+//   branch names it.
 // - Pools: SVT-AV1 is a software encoder, so `cpu` (spec §3.3's `gpu, hwenc` is for the OS matte
 //   encoders that follow 6B-1 on macOS and Windows).
 import { lstat, mkdir, open, rm, unlink } from "node:fs/promises";
@@ -151,7 +153,7 @@ export function mediaTestMatteProducerKind(deps: { readonly serverData: string }
 
 export interface MatteKindDeps {
   readonly serverData: string;
-  readonly projects: Pick<ProjectRegistryShape, "onBranch" | "dirOf" | "snapshot" | "commit" | "txGet" | "branches">;
+  readonly projects: Pick<ProjectRegistryShape, "ensure" | "onBranch" | "dirOf" | "snapshot" | "commit" | "txGet" | "branches">;
   /** The durable auth store: a caller's credential must still be live (review B3). */
   readonly credentials?: { isLive(p: { readonly kind: string; readonly id: string }): boolean } | undefined;
   /** `<server-data>/jobs` (default: `join(serverData, "jobs")`). */
@@ -301,6 +303,8 @@ export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeP
           const txId = p.txId ?? "";
           const branch = p.branch ?? "main";
           const result = ctx.result as MatteEncodeResult;
+          // Reopened from the project index when it is not open (a run replayed after a restart).
+          yield* deps.projects.ensure(p.projectId);
           const dir = deps.projects.dirOf(p.projectId);
           if (dir === undefined) return yield* Effect.fail(finError("PROJECT_NOT_FOUND", `project ${p.projectId} is not open`, { projectId: p.projectId }));
           const logged = matteFromLog(yield* deps.projects.txGet(p.projectId, txId), txId);
@@ -308,12 +312,13 @@ export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeP
           if (logged !== undefined) return { ...result, asset: logged.asset, path: logged.path, rev: logged.rev, txId } satisfies MatteCommitted;
           const meta = matteCaller(ctx.host);
           if (meta === undefined) return yield* Effect.fail(noCaller());
-          yield* liveCaller(deps, meta);
           const placed = yield* Effect.tryPromise({ try: () => placeMatte(ctx as PrepareCtx<unknown>, dir, ctx.job.id, matteFileCap(p)), catch: toFinError });
           const { path } = placed;
-          // Whatever fails from here, a file only this attempt made and nothing names goes.
-          const cleanup = removeUnreferenced(deps, p.projectId, dir, path, placed.created);
+          // Whatever fails from here, a file this job made and nothing names goes: this run's, or
+          // on a replay (`rerun`) the earlier run's, which died before its commit.
+          const cleanup = removeUnreferenced(deps, p.projectId, dir, path, placed.created || ctx.rerun);
           return yield* Effect.gen(function* () {
+            yield* liveCaller(deps, meta);
             const final = join(dir, path);
             const probed = yield* attemptJson<{ fingerprint: string; duration?: unknown; video?: unknown }>(async () => probeAsMatte(await probe(final), final));
             const snap = yield* deps.projects.snapshot(p.projectId, branch);

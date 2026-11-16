@@ -13,7 +13,7 @@ import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import type { BranchView, MatteEncodeParams } from "@finisher/core-types";
 import { blake3Hex, Engine, endCredential, Journal, probe, validateJobParams } from "@finisher/fin-node";
-import { Effect } from "effect";
+import { Effect, Exit, Scope } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { exitCodeOf } from "../src/console/exit-codes.ts";
 import type { CallMeta } from "../src/diagnostics.ts";
@@ -36,7 +36,8 @@ import {
 } from "../src/jobs/kinds/media.matteEncode.ts";
 import { matteEncode, matteSize } from "../src/media/matte.ts";
 import { type MatteStagings, matteStagings } from "../src/media/matte-staging.ts";
-import { closeTestEngines, testEngine } from "./support/jobs.ts";
+import { makeProjectRegistry, type ProjectRegistryShape } from "../src/projects.ts";
+import { closeTestEngines, type TestEngine, testEngine } from "./support/jobs.ts";
 import { makeAv1Fixture } from "./support/media.ts";
 
 let work: string;
@@ -115,7 +116,7 @@ describe("the kinds", () => {
     expect(validateJobParams(MEDIA_TEST_MATTE_PRODUCER, 1, { frames: 2, width: 64, height: 64 })).toMatchObject({ ok: true });
     const r = makeKindRegistry();
     const no = () => Effect.die(0);
-    registerMediaKinds(r, { serverData: "/sd", projects: { prepareMediaJob: no, dirOf: () => undefined, onBranch: no, snapshot: no, commit: no, txGet: no, branches: no } });
+    registerMediaKinds(r, { serverData: "/sd", projects: { prepareMediaJob: no, dirOf: () => undefined, onBranch: no, snapshot: no, commit: no, txGet: no, branches: no, ensure: no } });
     expect(r.kind(MEDIA_MATTE_ENCODE)?.warm).toBe(false);
     expect(r.kind(MEDIA_TEST_MATTE_PRODUCER)?.warm).toBe(false);
   });
@@ -483,4 +484,75 @@ describe("the stagings (review S4)", () => {
       if (c.producerState === undefined) expect(hosts, c.name).toEqual([{ meta }]);
     }
   });
+});
+
+describe("a restart replays the matte hooks on a fresh server (review re-check 2)", () => {
+  type Registry = ProjectRegistryShape;
+  /** A real project registry over `sd` (fresh in-process state), closed with its scope. */
+  async function registryOf(sd: string): Promise<{ r: Registry; close: () => Promise<void> }> {
+    const scope = Effect.runSync(Scope.make());
+    const r = await Effect.runPromise(Scope.provide(scope)(makeProjectRegistry(sd)));
+    return { r, close: () => Effect.runPromise(Scope.close(scope, Exit.void)) };
+  }
+  const run = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(e);
+  const kinds = (sd: string, projects: Registry, live = true) => (r: Parameters<typeof registerMediaKinds>[0]) =>
+    registerMediaKinds(r, { serverData: sd, credentials: { isLive: () => live }, projects });
+
+  /**
+   * A matte job whose first server dies in its `onSucceeded`, at its commit (`committed`: just
+   * after it), then a fresh registry and engine over the same server data.
+   */
+  async function crashedInHooks(txId: string, committed: boolean, live = true) {
+    const sd = mkdtempSync(join(work, "sd-"));
+    const first = await registryOf(sd);
+    const { projectId } = await run(first.r.create(join(sd, "p"), "Matte", "30"));
+    const pr = JSON.parse(await probe(media)) as { fingerprint: string; duration: string; video: unknown };
+    const head = (await run(first.r.snapshot(projectId, "main"))) as { rev: number; project: { schemaVersion: number } };
+    const added = await run(first.r.commit(projectId, { txId: "t0", author: "test", branch: "main", baseRev: head.rev, schemaVersion: head.project.schemaVersion, ops: [{ op: "asset.add", id: "$a1", path: media, kind: "media", fingerprint: pr.fingerprint, duration: pr.duration, video: pr.video }] }));
+    const source = added.diff.changes.find((c) => c.kind === "asset")!.id;
+    let engine: TestEngine | undefined;
+    let crashed: Promise<void> | undefined;
+    const die = () => Effect.promise(() => ((crashed = engine?.crash()), new Promise<never>(() => undefined)));
+    const commit: Registry["commit"] = (id, tx, g, meta) => (committed ? Effect.flatMap(first.r.commit(id, tx, g, meta), die) : die());
+    engine = await testEngine({ serverData: sd, keepData: true, register: kinds(sd, { ...first.r, commit }) });
+    const produced = await engine.runJob(MEDIA_TEST_MATTE_PRODUCER, { frames: FRAMES, width: 160, height: 90 }, { project: projectId });
+    expect(produced.state, JSON.stringify(produced.error)).toBe("succeeded");
+    const job = await engine.submit(MEDIA_MATTE_ENCODE, params({ projectId, source, width: 160, height: 90, producer: produced.id, txId, branch: "main" }), { project: projectId, host: host() });
+    await until(() => crashed !== undefined, "the first server died in the job's onSucceeded");
+    await crashed;
+    await first.close();
+    const second = await registryOf(sd);
+    const t = await testEngine({ serverData: sd, keepData: true, register: kinds(sd, second.r, live) });
+    const done = await t.wait(job.id);
+    const snap = (await run(second.r.snapshot(projectId, "main"))) as Snapshot;
+    const dir = second.r.dirOf(projectId)!;
+    const files = existsSync(join(dir, "assets")) ? readdirSync(join(dir, "assets")).filter((n) => MATTE_FILE.test(n)) : [];
+    const result = { done, mattes: Object.values(snap.project.assets).filter((a) => a.kind === "matte"), files, rev: snap.rev };
+    await second.close();
+    return result;
+  }
+
+  test("an uncommitted job reopens its project, then commits once", async () => {
+    const { done, mattes: m, files } = await crashedInHooks("txw1", false);
+    expect(done.state, JSON.stringify(done.error)).toBe("succeeded");
+    expect(m).toHaveLength(1);
+    expect(files).toEqual([m[0]!.path.slice("assets/".length)]);
+    expect(done.result).toMatchObject({ path: m[0]!.path, txId: "txw1" });
+  }, 300_000);
+
+  test("an already committed job finds its record and succeeds without placing again", async () => {
+    const { done, mattes: m, files, rev } = await crashedInHooks("txw2", true);
+    expect(done.state, JSON.stringify(done.error)).toBe("succeeded");
+    expect(m).toHaveLength(1);
+    expect(files).toEqual([m[0]!.path.slice("assets/".length)]);
+    expect(done.result).toMatchObject({ path: m[0]!.path, txId: "txw2", rev });
+  }, 300_000);
+
+  test("a credential ended meanwhile: CREDENTIAL_REVOKED, nothing committed", async () => {
+    const { done, mattes: m, files } = await crashedInHooks("txw3", false, false);
+    expect(done.state).toBe("failed");
+    expect(done.error?.code).toBe("CREDENTIAL_REVOKED");
+    expect(m).toHaveLength(0);
+    expect(files).toEqual([]);
+  }, 300_000);
 });
