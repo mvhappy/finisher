@@ -1483,6 +1483,12 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "start": {
+          "description": "Samples of silence before the first presented one: an initial empty edit puts the\ntrack's audio this late on the source's timeline (readiness audit MEDIAIO-1). The reader\npads it, so sample 0 of its output is at source time 0. 0 (not serialised) without one.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [

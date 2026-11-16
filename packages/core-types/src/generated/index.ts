@@ -5491,6 +5491,12 @@ export interface AudioTrackInfo {
    */
   priming: number;
   sampleRate: number;
+  /**
+   * Samples of silence before the first presented one: an initial empty edit puts the
+   * track's audio this late on the source's timeline (readiness audit MEDIAIO-1). The reader
+   * pads it, so sample 0 of its output is at source time 0. 0 (not serialised) without one.
+   */
+  start?: number;
 }
 /**
  * The backends a media job must not open (6B-1 Task 8 review round 2): what the capability

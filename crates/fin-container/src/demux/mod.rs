@@ -27,6 +27,7 @@ use serde_json::json;
 use self::codec_config::Entry;
 pub use self::codec_config::sei::{in_band_hdr, sei_hdr};
 use self::colour::ColrInfo;
+pub use self::edit_list::AudioRun;
 use self::edit_list::Edit;
 use self::reader::{BoxHeader, Reader, be_u32, decode};
 use self::table::{Boxes, Sample};
@@ -110,9 +111,17 @@ pub struct AudioTrack {
     pub timescale: u32,
     pub config: CodecConfig,
     samples: Vec<Sample>,
+    runs: Vec<AudioRun>,
 }
 
 impl AudioTrack {
+    /// What the track presents, in samples at its rate ([`AudioRun`]): one run from the
+    /// priming to the padding for most files, one per edit with media in it for an edit list
+    /// of several (none when nothing is presented).
+    pub fn runs(&self) -> &[AudioRun] {
+        &self.runs
+    }
+
     pub fn sample_count(&self) -> usize {
         self.samples.len()
     }
@@ -483,27 +492,33 @@ fn parse<R: Read + Seek>(r: &mut R, limits: Limits) -> Result<Parsed, CoreError>
                     _ => None,
                 })
                 .unwrap_or(t.timescale);
-            let (mut priming, shown) =
-                edit_list::audio_timing(&samples, &t.edits, t.timescale, movie_ts);
             let to_samples =
                 |ticks: u64| (ticks as u128 * rate as u128 / t.timescale.max(1) as u128) as u64;
-            priming = to_samples(priming);
-            if t.edits.is_empty() {
-                priming = match (e.pre_skip, roll(&mut rd, &t.boxes)?) {
+            let ticks: u64 = samples.iter().map(|s| s.duration as u64).sum();
+            let total = to_samples(ticks);
+            // Without an edit list, everything after the codec's own delay is presented.
+            let (runs, priming, padding, end) = if t.edits.is_empty() {
+                let priming = match (e.pre_skip, roll(&mut rd, &t.boxes)?) {
                     (Some(p), _) => p as u64,
                     (None, Some(r)) if r < 0 => (-(r as i64)) as u64 * 1024,
                     _ => 0,
                 };
-            }
-            let total: u64 = to_samples(samples.iter().map(|s| s.duration as u64).sum());
-            let padding = total
-                .saturating_sub(priming)
-                .saturating_sub(to_samples(shown));
+                let run = AudioRun {
+                    at: 0,
+                    from: priming,
+                    to: total,
+                };
+                let runs = if total > priming { vec![run] } else { vec![] };
+                (runs, priming, 0, ticks.min(i64::MAX as u64) as i64)
+            } else {
+                let tm = edit_list::audio_timing(&samples, &t.edits, t.timescale, movie_ts, rate)?;
+                // After the last presented sample (in the media, whatever the runs' order).
+                let last = tm.runs.iter().map(|r| r.to).max().unwrap_or(tm.priming);
+                let padding = total.saturating_sub(last);
+                (tm.runs, tm.priming, padding, tm.end)
+            };
             if t.timescale > 0 {
-                duration = duration.max(Rational::new(
-                    shown.min(i64::MAX as u64) as i64,
-                    t.timescale as i64,
-                )?);
+                duration = duration.max(Rational::new(end, t.timescale as i64)?);
             }
             audio_info = Some(AudioTrackInfo {
                 codec: AudioCodec::from_fourcc(&e.fourcc),
@@ -511,17 +526,15 @@ fn parse<R: Read + Seek>(r: &mut R, limits: Limits) -> Result<Parsed, CoreError>
                 sample_rate: rate,
                 channels,
                 priming: priming.min(u32::MAX as u64) as u32,
-                padding: if t.edits.is_empty() {
-                    0
-                } else {
-                    padding.min(u32::MAX as u64) as u32
-                },
+                padding: padding.min(u32::MAX as u64) as u32,
+                start: runs.first().map_or(0, |r| r.at),
             });
             audio = Some(AudioTrack {
                 track: TrackRef(t.id),
                 timescale: t.timescale,
                 config: e.config,
                 samples,
+                runs,
             });
         }
     }

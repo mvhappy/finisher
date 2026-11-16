@@ -204,25 +204,100 @@ pub(crate) fn present(
     Ok((frames.into_iter().map(|(f, _)| f).collect(), sync))
 }
 
-/// An audio track's priming (media ticks before the first presented sample) and presented
-/// length in media ticks.
+/// One presented run of an audio track, in samples at its rate: output frames
+/// `at..at + (to − from)` are the decoded samples `from..to`, counted from the first decoded
+/// sample (priming included). Runs come in presentation order and never overlap in output;
+/// output frames no run covers are silence (an empty edit).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AudioRun {
+    pub at: u64,
+    pub from: u64,
+    pub to: u64,
+}
+
+/// An audio track's presentation after its edit list (readiness audit MEDIAIO-1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AudioTiming {
+    /// The edits with media in them, in samples.
+    pub runs: Vec<AudioRun>,
+    /// The first run's media start in samples (the encoder delay); without a run, the first
+    /// edit's media time.
+    pub priming: u64,
+    /// Where the presentation ends, in media ticks.
+    pub end: i64,
+}
+
+/// The presentation of an audio track of `samples` at `rate` under `edits` (not empty). Each
+/// edit's media is clamped to the track, an edit with none left presents nothing (its time
+/// still passes), and a presentation time past `i64` (or a sample position past `u64`) is
+/// `MEDIA_CORRUPT`. Rounding to samples never moves a run before the end of the one before it.
 pub(crate) fn audio_timing(
     samples: &[Sample],
     edits: &[Edit],
     media_ts: u32,
     movie_ts: u32,
-) -> (u64, u64) {
-    let total: u64 = samples.iter().map(|s| s.duration as u64).sum();
+    rate: u32,
+) -> Result<AudioTiming, CoreError> {
+    let overflow = || corrupt("an audio edit list presents past the time range", 0, "elst");
+    let ticks: u64 = samples.iter().map(|s| u64::from(s.duration)).sum();
+    let total = ticks.min(i64::MAX as u64) as i64;
+    let to_samples = |t: i64| {
+        u64::try_from(t.max(0) as u128 * u128::from(rate) / u128::from(media_ts.max(1)))
+            .map_err(|_| overflow())
+    };
     let spans = spans(edits, media_ts, movie_ts);
-    match spans.first() {
-        None => (0, total),
-        Some(&(_, mt, _)) => {
-            let shown: i64 = spans
-                .iter()
-                .map(|&(_, a, b)| b.min(total as i64) - a.max(0))
-                .filter(|&d| d > 0)
-                .sum();
-            (mt.max(0) as u64, shown.max(0) as u64)
+    let (mut runs, mut end, mut out) = (Vec::new(), 0i64, 0u64);
+    for &(at, a, b) in &spans {
+        let (a, b) = (a.clamp(0, total), b.clamp(0, total));
+        if b <= a {
+            continue;
         }
+        end = end.max(at.checked_add(b - a).ok_or_else(overflow)?);
+        let (from, to) = (to_samples(a)?, to_samples(b)?);
+        let at = to_samples(at)?.max(out);
+        out = at.checked_add(to - from).ok_or_else(overflow)?;
+        if to > from {
+            runs.push(AudioRun { at, from, to });
+        }
+    }
+    let priming = match (runs.first(), spans.first()) {
+        (Some(r), _) => r.from,
+        (None, Some(&(_, a, _))) => to_samples(a.clamp(0, total))?,
+        (None, None) => 0,
+    };
+    Ok(AudioTiming { runs, priming, end })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// MEDIAIO-4: 1,024 edits that each present all of a track of 2.2 M samples of `u32::MAX`
+    /// ticks sum past `i64` (a panic in debug builds and a wrapped length in release ones,
+    /// when the lengths were summed): `MEDIA_CORRUPT`.
+    #[test]
+    fn audio_presentation_past_i64_is_corrupt() {
+        let s = Sample::checked(0, 0, u32::MAX, 1, 0, true).unwrap();
+        let samples = vec![s; 2_200_000];
+        let total: u64 = samples.iter().map(|s| u64::from(s.duration)).sum();
+        let edits = vec![
+            Edit {
+                duration: total,
+                media_time: Some(0),
+            };
+            MAX_EDITS as usize
+        ];
+        let e = audio_timing(&samples, &edits, 1, 1, 1).unwrap_err();
+        assert_eq!(e.code, "MEDIA_CORRUPT", "{e:?}");
+        // One such edit is fine.
+        let t = audio_timing(&samples, &edits[..1], 1, 1, 1).unwrap();
+        assert_eq!(
+            t.runs,
+            [AudioRun {
+                at: 0,
+                from: 0,
+                to: total
+            }]
+        );
     }
 }
