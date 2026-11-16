@@ -2,6 +2,9 @@
   "cases": {
     "00-libm-sine-table": {
       "hash": "0dd43ec26a4e2d03ed0688e31b1939d21bf4c73324c6748b9beb03a8f79e16dc"
+    },
+    "08-ctc-synthetic": {
+      "hash": "45a2c1072a0830c09f34285caeed7d15542a9e8877018a58a1a0cb80c78e86ab"
     }
   },
   "speechVersion": 1

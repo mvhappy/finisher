@@ -9,3 +9,5 @@
 /// `@finisher/speech`'s analyzer version embeds it (`<semver>+s<SPEECH_VERSION>`), so a bump
 /// re-keys every speech artifact. `scripts/check-a0-history.mjs` refuses a moved hash without it.
 pub const SPEECH_VERSION: u32 = 1;
+
+pub mod ctc;
