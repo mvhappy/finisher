@@ -22,6 +22,8 @@ use std::path::Path;
 use fin_speech::SPEECH_VERSION;
 use serde_json::{Map, Value, json};
 
+#[path = "a0/boundary.rs"]
+mod boundary_case;
 #[path = "a0/ctc.rs"]
 mod ctc_case;
 
@@ -35,6 +37,8 @@ fn cases() -> Vec<Case> {
     vec![
         ("00-libm-sine-table", libm_sine_table()),
         ("08-ctc-synthetic", ctc_case::a0_ctc_synthetic()),
+        ("09-boundary-features", boundary_case::a0_boundary_features()),
+        ("09-gbt-predict", boundary_case::a0_gbt_predict()),
     ]
 }
 
