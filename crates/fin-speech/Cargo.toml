@@ -1,0 +1,19 @@
+[package]
+name = "fin-speech"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Pure speech stages: log-mel features, VAD post-processing, decoding loops over model callbacks, verbalisation, alignment and transcript assembly (no I/O, no ONNX; bit-identical native and on wasm32)."
+
+[dependencies]
+fin-core = { path = "../fin-core" }
+# The pinned transcendentals on the hashed path (A0; plan 8C Determinism).
+libm = { workspace = true }
+# For the stages' wire types (later 8C tasks).
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+blake3 = "1"
+serde_json = "1"
