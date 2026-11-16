@@ -91,7 +91,7 @@ impl PictureProvider for Pairs {
 
     fn frame_pair(&mut self, l: &Layer) -> Result<FramePair<'_>, LayerIssue> {
         let s = l.source.as_ref().unwrap();
-        let p = frame_pair_at(self.reader.table(), s.time);
+        let p = frame_pair_at(self.reader.table(), s.time, s.out);
         let video = self.reader.info().video.clone().unwrap();
         let a = self.held.insert(self.reader.frame(p.a).unwrap().clone());
         let b = self.reader.frame(p.b).unwrap();
@@ -193,6 +193,54 @@ fn proxy_blends_same_pair() {
             assert_ne!(a[i], plain[i], "frame {i}: the proxy blends");
         } else {
             assert_eq!(a[i], plain[i], "frame {i}: one proxy frame");
+        }
+    }
+}
+
+/// The blended clip ends at 2 s (`sourceOut`), where the 64-frame source goes on with frame 60
+/// (a different picture: the next shot). In its last frame interval the look shows frame 59
+/// alone, byte for byte the unblended look of frame 59, even where nearest-frame sampling
+/// would cross to frame 60 (6D Decision 26, owner amendment 2026-11-15); two frames before
+/// the end it still blends. From the original and from the proxy alike.
+#[test]
+fn look_never_shows_past_the_out_point() {
+    if !gpu_or_skip("look_never_shows_past_the_out_point") {
+        return;
+    }
+    let plain = Fixture::new();
+    let fx = blended(Fixture::new());
+    assert_eq!(
+        fx.plan(r("119/60")).layers[0].source.as_ref().unwrap().out,
+        Some(r("2"))
+    );
+    // 179/90 is two thirds of the way to frame 60 (nearest-frame shows 60); 119/60 halfway;
+    // 117/60 between frames 58 and 59, inside the clip.
+    let at = [r("179/90"), r("119/60"), r("117/60"), r("59/30")];
+    let proxy = make_proxy(&fx);
+    for manifest in [fx.manifest(), fx.manifest_with(&proxy)] {
+        let (res, pixels) = look_at(&fx, &manifest, &at);
+        let (_, unblended) = look_at(&plain, &manifest, &at);
+        assert!(res.skipped.is_empty(), "{:?}", res.skipped);
+        let source = res.frames[0].source;
+        for (i, &t) in at[..2].iter().enumerate() {
+            assert!(
+                pixels[i] == unblended[3],
+                "{source:?} at {t}: frame 59 alone"
+            );
+        }
+        assert!(
+            pixels[2] != unblended[2],
+            "{source:?}: the pair inside blends"
+        );
+        if source == LookSource::Original {
+            assert_eq!(frame_id(&unblended[0]), Some(60), "nearest-frame crosses");
+            assert_eq!(frame_id(&pixels[0]), Some(59));
+            for (i, &t) in at.iter().enumerate() {
+                let want =
+                    fin_compositor::reference::render(&fx.plan(t), &mut Pairs::new(&fx), OUT);
+                let m = compare::t1(&pixels[i], &want.rgba8);
+                assert!(compare::passes(&m), "T1 at {t}: {m:?}");
+            }
         }
     }
 }

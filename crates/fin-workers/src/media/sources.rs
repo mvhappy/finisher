@@ -23,7 +23,7 @@
 //!
 //! **Frame blending** (6D Decision 26): a clip with `frameBlend: blend` gets the two frames
 //! around its source time ([`Sources::frame_pair`], `frame_pair_at` on the same table the
-//! nearest frame comes from), both decoded through the same open reader (the earlier first, so
+//! nearest frame comes from, bounded by the clip's out-point `source.out`), both decoded through the same open reader (the earlier first, so
 //! a run decodes forward); the earlier is copied out of the reader's cache for the frame, since
 //! the compositor holds both at once. A later frame that does not decode (or has another size)
 //! leaves one frame drawn alone. A proxy keeps one frame per original frame (spec §7.1), so it
@@ -34,7 +34,7 @@ use std::time::Instant;
 use fin_codecs::{DecodedFrame, ProbeResult};
 use fin_compositor::{FramePair, LayerIssue, Picture, SourceFrame, SourceProvider};
 use fin_core::Rational;
-use fin_core::eval::Layer;
+use fin_core::eval::{Layer, SourceRef};
 use fin_media::jobs::{
     LayerReads, LookNotice, LookProxyFallback, LookSource, ManifestAsset, ManifestProxy,
     RenderManifest,
@@ -139,7 +139,7 @@ impl<'a> Sources<'a> {
         &mut self,
         asset: &ManifestAsset,
         p: &ManifestProxy,
-        time: Rational,
+        s: &SourceRef,
         blend: bool,
     ) -> Option<Pick> {
         let refused = |this: &mut Self, r: Refusal| {
@@ -157,7 +157,7 @@ impl<'a> Sources<'a> {
             Err(r) => return refused(self, r),
         }
         let (reader, side) = self.cache.last_proxy()?;
-        let pick = Pick::at(&side.table, time, blend);
+        let pick = Pick::at(&side.table, s, blend);
         // A proxy frame that does not decode is not worth a layer: the original is read.
         let mut decodes = |i: usize| reader.frame(i).is_ok();
         if decodes(pick.a) && (pick.b == pick.a || decodes(pick.b)) {
@@ -222,7 +222,7 @@ impl<'a> Sources<'a> {
         if let Some(p) = asset.proxy_for(self.reads, LOOK_TIER) {
             let original = self.original(asset);
             if original != Original::Changed
-                && let Some(pick) = self.pick_proxy(asset, p, s.time, blend)
+                && let Some(pick) = self.pick_proxy(asset, p, s, blend)
             {
                 if original == Original::Gone
                     && !self.notices.iter().any(|n| n.asset == asset.asset)
@@ -251,7 +251,7 @@ impl<'a> Sources<'a> {
             .video
             .clone()
             .ok_or_else(|| missing(&s.asset, "noVideo", None))?;
-        let pick = Pick::at(reader.table(), s.time, blend);
+        let pick = Pick::at(reader.table(), s, blend);
         let backend = reader.backend().0;
         let mut micros = 0;
         let got = decode(reader, &mut self.held, pick, &mut micros);
@@ -373,6 +373,7 @@ mod tests {
             source: Some(SourceRef {
                 asset: asset.into(),
                 time: Rational::zero(),
+                out: None,
             }),
             transform: Default::default(),
             crop: Default::default(),

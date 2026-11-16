@@ -195,12 +195,12 @@ impl PictureProvider for Corpus {
     fn frame_pair(&mut self, l: &Layer) -> Result<FramePair<'_>, LayerIssue> {
         let media = l.source.as_ref().and_then(|s| {
             let a = *self.assets.get(&s.asset)?;
-            (a.kind == AssetKind::Media).then(|| (s.asset.clone(), s.time, a))
+            (a.kind == AssetKind::Media).then(|| (s.asset.clone(), s.time, s.out, a))
         });
-        let Some((asset, time, a)) = media else {
+        let Some((asset, time, out, a)) = media else {
             return self.picture(l).map(FramePair::single);
         };
-        let p = frame_pair_at(&table(a.rate), time);
+        let p = frame_pair_at(&table(a.rate), time, out);
         self.ensure(&asset, a, p.a as u32);
         self.ensure(&asset, a, p.b as u32);
         Ok(FramePair {

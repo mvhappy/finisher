@@ -6,7 +6,7 @@ use std::fs::File;
 use std::time::Instant;
 
 use fin_codecs::{DecodedFrame, FrameReader};
-use fin_core::Rational;
+use fin_core::eval::SourceRef;
 use fin_media::{SampleTable, frame_at, frame_pair_at};
 
 use super::sources::micros_since;
@@ -20,17 +20,18 @@ pub(super) struct Pick {
 }
 
 impl Pick {
-    /// The nearest frame at `time` on `table`, or (`blend`) the pair around it.
-    pub(super) fn at(table: &SampleTable, time: Rational, blend: bool) -> Pick {
+    /// The nearest frame at `s.time` on `table`, or (`blend`) the pair around it, never
+    /// reaching the clip's out-point (`s.out`).
+    pub(super) fn at(table: &SampleTable, s: &SourceRef, blend: bool) -> Pick {
         if blend {
-            let p = frame_pair_at(table, time);
+            let p = frame_pair_at(table, s.time, s.out);
             Pick {
                 a: p.a,
                 b: p.b,
                 w: p.weight(),
             }
         } else {
-            let a = frame_at(table, time).index;
+            let a = frame_at(table, s.time).index;
             Pick { a, b: a, w: 0.0 }
         }
     }

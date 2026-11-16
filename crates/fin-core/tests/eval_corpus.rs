@@ -619,7 +619,8 @@ fn frame_blend_absent_bytes_unchanged() {
 
 /// Plan 6D Task 4b: the frame-blend case is pinned (one row per frame in `expected.json`,
 /// compared by [`corpus_plans_match_expected`]) and its plans carry what it is for: `blend` on
-/// the clips that set it, nested ones included, and nothing on the others or the image.
+/// the clips that set it, nested ones included, and nothing on the others or the image; the
+/// blended clips' `source.out` (their out-point) and no `out` anywhere else.
 #[test]
 fn corpus_24_rows() {
     const CASE: &str = "24-frame-blend";
@@ -659,6 +660,22 @@ fn corpus_24_rows() {
                 l.get("frameBlend").cloned().unwrap_or(Value::Null),
                 want,
                 "t={t} {item}"
+            );
+            // The blended clips carry their source out-point, `sourceIn + duration × speed`
+            // (Decision 26, owner amendment 2026-11-15); nothing else does.
+            let out = match item {
+                "c2" => Value::from("2"),
+                "c3" => Value::from("3/2"),
+                "c4" => Value::from("7/3"),
+                _ => Value::Null,
+            };
+            assert_eq!(
+                l.get("source")
+                    .and_then(|s| s.get("out"))
+                    .cloned()
+                    .unwrap_or(Value::Null),
+                out,
+                "t={t} {item}: source.out"
             );
             seen.insert(item.to_owned());
         }

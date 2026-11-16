@@ -2,9 +2,11 @@
 //! source frames around its source time (`fin_media::frame_pair_at`), `(1 − w)·A + w·B` on
 //! display-encoded premultiplied values after ingest and before the stage chain, so its effects
 //! and mask see one picture. At `w = 0` (a time on a frame's pts, before the first frame, at or
-//! past the last) it is the frame without blending, bit for bit. The second frame's upload and
-//! the mix's targets are charged in the walk's memory bound (`fin_compositor::memory`). The GPU
-//! is within T1 of the reference (`FIN_GPU`; `FIN_REQUIRE_GPU=1` fails without an adapter).
+//! past the last) it is the frame without blending, bit for bit; the pair never reaches the
+//! clip's out-point (`source.out`), where the last frame inside is drawn alone. The second
+//! frame's upload and the mix's targets are charged in the walk's memory bound
+//! (`fin_compositor::memory`). The GPU is within T1 of the reference (`FIN_GPU`;
+//! `FIN_REQUIRE_GPU=1` fails without an adapter).
 
 mod common;
 
@@ -160,7 +162,8 @@ impl PictureProvider for Clips {
     fn frame_pair(&mut self, l: &Layer) -> Result<FramePair<'_>, LayerIssue> {
         self.pairs += 1;
         let (asset, time, c) = self.source(l)?;
-        let p = frame_pair_at(&c.table, time);
+        let out = l.source.as_ref().and_then(|s| s.out);
+        let p = frame_pair_at(&c.table, time, out);
         self.ensure(&asset, &c, p.a);
         self.ensure(&asset, &c, p.b);
         Ok(FramePair {
@@ -891,4 +894,93 @@ fn blend_within_t1() {
         "outside T1 on {:?}: {failed:?}",
         gpu.info()
     );
+}
+
+/// `l` ending at source time `out` (`source.out`, which eval writes for a blended clip).
+fn ending(mut l: Layer, out: Rational) -> Layer {
+    l.source.as_mut().unwrap().out = Some(out);
+    l
+}
+
+/// The out-point cases: a 24 fps pattern clip (every frame its own picture, so the frame after
+/// the out-point is "the next shot") ending at 2 s, where frame 48 starts. Each source time
+/// with the frame it must show alone, or `None` where the pair is inside the clip and blends.
+fn out_point_cases() -> Vec<(Rational, Option<Rational>)> {
+    vec![
+        (r(95, 48), Some(r(47, 24))),
+        (r(239, 120), Some(r(47, 24))),
+        (r(191, 96), Some(r(47, 24))),
+        (r(93, 48), None),
+    ]
+}
+
+/// A blended clip never shows the source past its out-point (6D Decision 26, owner amendment
+/// 2026-11-15): in its last frame interval, where `b` would be the first frame at the
+/// out-point, the reference draws the last frame inside alone, bit for bit the unblended
+/// frame; without the bound the same times ghost the next frame in. Two frames before the
+/// out-point it still blends.
+#[test]
+fn blend_never_past_the_out_point() {
+    let mut src = Clips::with(vec![("a", pattern_clip(7))]);
+    let at = |src: &mut Clips, l: Layer| render(&plan(160, 90, vec![l]), src, PAT).rgba8;
+    for (s, alone) in out_point_cases() {
+        let got = at(&mut src, ending(clip("c1", "a", s, true), r(2, 1)));
+        let unbounded = at(&mut src, clip("c1", "a", s, true));
+        match alone {
+            Some(f) => {
+                let want = at(&mut src, clip("c1", "a", f, false));
+                assert!(got == want, "at {s}: the last frame inside, alone");
+                assert!(
+                    unbounded != want,
+                    "at {s}: unbounded, the next frame ghosts in"
+                );
+            }
+            None => {
+                assert!(got == unbounded, "at {s}: the pair is inside");
+                for f in [r(46, 24), r(47, 24)] {
+                    assert!(got != at(&mut src, clip("c1", "a", f, false)), "at {s}");
+                }
+            }
+        }
+    }
+}
+
+/// [`blend_never_past_the_out_point`] on the GPU: the frame alone, bit for bit the GPU's
+/// unblended frame, and every case within T1 of the reference.
+#[cfg(not(target_os = "wasi"))]
+#[test]
+fn blend_never_past_the_out_point_gpu() {
+    use fin_compositor::compare::{passes, t1};
+    use fin_compositor::{AdapterChoice, Compositor, Gpu};
+
+    let choice = AdapterChoice::from_env().expect("FIN_GPU");
+    let gpu = match Gpu::new(choice) {
+        Ok(g) => g,
+        Err(e) => {
+            assert!(
+                std::env::var("FIN_REQUIRE_GPU").as_deref() != Ok("1"),
+                "FIN_REQUIRE_GPU=1 but there is no adapter for {choice:?}: {e}"
+            );
+            eprintln!("notice: no GPU adapter for {choice:?}, skipping ({e})");
+            return;
+        }
+    };
+    let mut c = Compositor::new(&gpu);
+    let mut src = Clips::with(vec![("a", pattern_clip(7))]);
+    for (s, alone) in out_point_cases() {
+        let p = plan(160, 90, vec![ending(clip("c1", "a", s, true), r(2, 1))]);
+        let got = c.render(&gpu, &p, &mut src, PAT).unwrap();
+        let want = reference::render(&p, &mut src, PAT);
+        assert_eq!(got.skipped, want.skipped, "at {s}");
+        let m = t1(&want.rgba8, &got.rgba8);
+        assert!(passes(&m), "at {s}: {m:?}");
+        if let Some(f) = alone {
+            let single = plan(160, 90, vec![clip("c1", "a", f, false)]);
+            let single = c.render(&gpu, &single, &mut src, PAT).unwrap();
+            assert!(
+                got.rgba8 == single.rgba8,
+                "GPU at {s}: the last frame inside, alone"
+            );
+        }
+    }
 }

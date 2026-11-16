@@ -180,7 +180,9 @@ pub fn frame_at(table: &SampleTable, s: Rational) -> FrameAt {
 /// with `pts ≤ s`, `b` the next, `w = (s − pts(a)) / (pts(b) − pts(a))` exactly. One frame
 /// alone (`a = b`, `w = 0`) when `s` is exactly a frame's pts, at or past the last frame's pts,
 /// or before the first: then `a` is the frame [`frame_at`] shows, so drawing it is drawing
-/// without blending. Whenever `a ≠ b`, [`frame_at`]'s frame is one of the two.
+/// without blending. Whenever `a ≠ b`, [`frame_at`]'s frame is one of the two. With a clip's
+/// out-point ([`frame_pair_at`]'s `out`), also one frame when `b` would be at or past it: `a`,
+/// the last frame inside the clip (which [`frame_at`] shows only up to the midpoint).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FramePairAt {
     /// Indices into [`SampleTable::frames`]; `b` is `a` or `a + 1`.
@@ -225,9 +227,13 @@ fn ratio(num: u128, den: u128) -> Rational {
     Rational::new(n as i64, d as i64).expect("a positive denominator")
 }
 
-/// The pair of frames around source time `s` (see [`FramePairAt`]); every comparison is exact
-/// (`s·timescale` against `pts` in 128-bit integers). O(log n).
-pub fn frame_pair_at(table: &SampleTable, s: Rational) -> FramePairAt {
+/// The pair of frames around source time `s` (see [`FramePairAt`]), bounded by the clip's
+/// source out-point `out` when there is one (6D Decision 26, owner amendment 2026-11-15:
+/// `Layer.source.out`): when `b`'s pts is at or past `out`, `a` is drawn alone, so a cut in
+/// the source right after the out-point never ghosts into the clip's last frames; at or past
+/// `out` itself (a transition's handle) the frame is [`frame_at`]'s, as without blending.
+/// Every comparison is exact (`s·timescale` against `pts` in 128-bit integers). O(log n).
+pub fn frame_pair_at(table: &SampleTable, s: Rational, out: Option<Rational>) -> FramePairAt {
     let frames = &table.frames;
     let ts = table.timescale as i128;
     let den = s.den() as i128;
@@ -236,18 +242,26 @@ pub fn frame_pair_at(table: &SampleTable, s: Rational) -> FramePairAt {
     let at = |i: usize| frames[i].pts as i128 * den;
     // The number of frames with pts ≤ s.
     let k = frames.partition_point(|f| f.pts as i128 * den <= scaled);
-    let out_of_range = frame_at(table, s).out_of_range;
+    let nearest = frame_at(table, s);
+    let out_of_range = nearest.out_of_range;
     let single = |i: usize| FramePairAt {
         a: i,
         b: i,
         w: Rational::zero(),
         out_of_range,
     };
+    if out.is_some_and(|o| s >= o) {
+        return single(nearest.index);
+    }
+    // pts(i) ≥ out  ⇔  pts(i)·out.den ≥ out.num·timescale  (out.den > 0).
+    let past_out = |i: usize| {
+        out.is_some_and(|o| frames[i].pts as i128 * o.den() as i128 >= o.num() as i128 * ts)
+    };
     if k == 0 {
         return single(0);
     }
     let a = k - 1;
-    if a + 1 == frames.len() || at(a) == scaled {
+    if a + 1 == frames.len() || at(a) == scaled || past_out(a + 1) {
         return single(a);
     }
     let (num, span) = (scaled - at(a), at(a + 1) - at(a));

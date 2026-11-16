@@ -407,7 +407,7 @@ fn display_size_for_each_rotation_and_a_4_3_pixel_aspect() {
 
 /// The pair's frames and weight as `(a, b, w)`.
 fn pair(t: &SampleTable, s: Rational) -> (usize, usize, Rational) {
-    let p = frame_pair_at(t, s);
+    let p = frame_pair_at(t, s, None);
     (p.a, p.b, p.w)
 }
 
@@ -431,8 +431,8 @@ fn pair_weights_exact() {
     let t = cfr(90_000, 3_750, 100, 0);
     assert_eq!(pair(&t, r(1, 30)), (0, 1, r(4, 5)));
     // `f32` once, from the exact weight.
-    assert_eq!(frame_pair_at(&t, r(1, 30)).weight(), 0.8f32);
-    assert_eq!(frame_pair_at(&t, r(0, 1)).weight(), 0.0);
+    assert_eq!(frame_pair_at(&t, r(1, 30), None).weight(), 0.8f32);
+    assert_eq!(frame_pair_at(&t, r(0, 1), None).weight(), 0.0);
 }
 
 /// A time exactly at a frame's pts is that frame alone (`w` 0, `a = b`), the frame `frame_at`
@@ -462,7 +462,7 @@ fn pair_past_last_frame_single() {
         (r(-3, 1_000), 0, true),
         (r(-1_000_000, 1), 0, true),
     ] {
-        let p = frame_pair_at(&t, s);
+        let p = frame_pair_at(&t, s, None);
         assert_eq!((p.a, p.b, p.w), (want, want, Rational::zero()), "s = {s}");
         assert_eq!(p.out_of_range, out, "s = {s}");
         assert_eq!(frame_at(&t, s).index, want, "s = {s}");
@@ -473,6 +473,56 @@ fn pair_past_last_frame_single() {
     // A one-frame table: always that frame.
     let one = cfr(24, 1, 1, 0);
     assert_eq!(pair(&one, r(1, 48)), (0, 0, Rational::zero()));
+}
+
+/// The pair never reaches the clip's out-point (6D Decision 26, owner amendment 2026-11-15):
+/// when `b`'s pts is at or past `out`, `a` is drawn alone (`w = 0`), so a cut in the source
+/// right after the out-point never ghosts into the clip's last frames; a pair whose `b` is
+/// inside still blends; at or past the out-point itself (a transition's handle) the frame is
+/// [`frame_at`]'s, as without blending.
+#[test]
+fn pair_clamped_to_out_point() {
+    // 24 fps from 0: frame 48 at 2 s.
+    let t = cfr(24, 1, 100, 0);
+    let pair_out = |s, out| {
+        let p = frame_pair_at(&t, s, Some(out));
+        assert_eq!(p.out_of_range, frame_at(&t, s).out_of_range, "s = {s}");
+        (p.a, p.b, p.w)
+    };
+    let zero = Rational::zero();
+    // `b` = 48 sits on the out-point: 47 alone, before the midpoint and past it.
+    assert_eq!(pair(&t, r(95, 48)), (47, 48, r(1, 2)), "unbounded");
+    assert_eq!(pair_out(r(95, 48), r(2, 1)), (47, 47, zero));
+    assert_eq!(pair_out(r(239, 120), r(2, 1)), (47, 47, zero));
+    assert_eq!(
+        frame_at(&t, r(239, 120)).index,
+        48,
+        "nearest-frame crosses it"
+    );
+    // Two frames before the out-point the pair is inside and blends.
+    assert_eq!(pair_out(r(93, 48), r(2, 1)), (46, 47, r(1, 2)));
+    assert_eq!(pair_out(r(47, 24), r(2, 1)), (47, 47, zero), "on a pts");
+    // An out-point between two frames: `b` past it is not drawn; a `b` before it is.
+    assert_eq!(pair_out(r(189, 96), r(95, 48)), (47, 47, zero));
+    assert_eq!(pair_out(r(187, 96), r(95, 48)), (46, 47, r(3, 4)));
+    // At or past the out-point: the nearest frame, as `none` draws it.
+    for s in [r(2, 1), r(193, 96), r(61, 30), r(1_000, 1)] {
+        let want = frame_at(&t, s).index;
+        assert_eq!(pair_out(s, r(2, 1)), (want, want, zero), "s = {s}");
+    }
+    // Every time before the out-point: `b` inside it, or one frame, the earlier.
+    for k in 0..=480 {
+        let s = r(k, 240);
+        let (a, b, w) = pair_out(s, r(2, 1));
+        if s < r(2, 1) {
+            assert!(
+                t.pts_seconds(b) < r(2, 1) || (a == b && w == zero),
+                "s = {s}"
+            );
+            assert!(t.pts_seconds(a) <= s, "s = {s}");
+            assert_eq!(a, pair(&t, s).0, "s = {s}");
+        }
+    }
 }
 
 /// Variable frame rate: the weight is measured between the two frames' own pts, however far
