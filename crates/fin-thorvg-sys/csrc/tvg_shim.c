@@ -261,7 +261,8 @@ int fin_tvg_load(const uint8_t* json, size_t len, FinTvgAnim** out) {
     if (r == TVG_RESULT_SUCCESS) r = tvg_animation_get_duration(a->anim, &duration);
     if (r == TVG_RESULT_SUCCESS) r = tvg_picture_get_size(a->picture, &a->comp_w, &a->comp_h);
     /* A document thorvg parses is a template only inside the bounds of tvg_shim.h: at least one
-     * frame, a finite positive frame rate, duration and size, and no more than the limits. */
+     * frame, a finite positive frame rate, duration and size, and no more than the limits (a size
+     * has no lower bound but > 0, so the scale to a render size can still overflow f32). */
     if (r == TVG_RESULT_SUCCESS &&
         !(frames >= 1 && frames <= FIN_TVG_MAX_FRAMES && within(duration, FIN_TVG_MAX_SECONDS) &&
           within(frames / duration, FLT_MAX) && within(a->comp_w, FIN_TVG_MAX_COMP_SIDE) &&

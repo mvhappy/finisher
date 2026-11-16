@@ -39,7 +39,9 @@ typedef struct FinTvgInfo {
  * frames (op - ip) at most 1,000,000 and a duration at most an hour (3600 s), both well past any
  * motion-graphics template and inside f32's exact integers (2^24), so render's frame numbers
  * convert exactly; a composition side at most 100,000 px (After Effects' largest is 30,000).
- * Frames >= 1 and a positive finite duration, frame rate and size are required too. */
+ * Frames >= 1 and a positive finite duration, frame rate and size are required too. A size has no
+ * lower bound but > 0: a side of 1e-40 px loads, and the scale from it to a render size is then
+ * past f32 (infinite), not finite; render still draws it without crashing (smoke.rs pins it). */
 #define FIN_TVG_MAX_FRAMES 1000000.0f
 #define FIN_TVG_MAX_SECONDS 3600.0f
 #define FIN_TVG_MAX_COMP_SIDE 100000.0f
@@ -54,7 +56,9 @@ int fin_tvg_expressions_supported(void);
 
 /* 0 when the len bytes are exactly one JSON value (RFC 8259: UTF-8, paired surrogate escapes,
  * nothing but whitespace after it, nested at most FIN_TVG_JSON_MAX_DEPTH), else
- * TVG_RESULT_INVALID_ARGUMENT. Load and set_slots run it (requiring an object) before thorvg. */
+ * TVG_RESULT_INVALID_ARGUMENT. Load and set_slots run it (requiring an object) before thorvg.
+ * The grammar only: a number past f64 (1e400) is accepted (thorvg reads it as infinity, and the
+ * template bounds above refuse it there), and the depth is 256 where serde_json stops at 128. */
 int fin_tvg_json_check(const uint8_t* json, size_t len);
 
 /* Loads Lottie JSON (copied; the caller's buffer may go away). *out is NULL on failure: JSON that

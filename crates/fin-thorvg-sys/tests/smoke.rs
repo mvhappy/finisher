@@ -330,6 +330,9 @@ fn template_metadata_validated() {
             "more than 1,000,000 frames",
         ),
         ("30", "108030", "300", "100", "longer than an hour"),
+        // Past f64: the JSON check takes the grammar, thorvg reads infinity, the bound refuses it.
+        ("30", "10", "1e400", "100", "an infinite width"),
+        ("1e400", "10", "300", "100", "an infinite frame rate"),
     ] {
         let got = load(&l, &header(fr, op, w, h)).err();
         assert_eq!(got, Some(sys::INVALID_ARGUMENT), "{why} loaded");
@@ -343,6 +346,19 @@ fn template_metadata_validated() {
         let a = load(&l, &header(fr, op, w, h)).expect("a template at the bounds loads");
         assert_eq!(a.info().frames, op.parse::<f32>().unwrap());
     }
+    // The side has no lower bound but > 0: a tiny one still loads (the scale to a render size is
+    // then past f32, not finite). Rendering it is still a defined answer, never a crash.
+    let mut a = load(&l, &header("30", "10", "1e-40", "100")).expect("a 1e-40 px width loads");
+    assert!(
+        a.info().width > 0.0 && a.info().width < 1e-30,
+        "{}",
+        a.info().width
+    );
+    let got = a.render_as(0, 30, 10, sys::ORDER_ABGR8888);
+    assert_eq!(
+        got.as_ref().map(|p| p.len()).map_err(|e| *e),
+        Ok(30 * 10 * 4)
+    );
 }
 
 #[test]
@@ -439,4 +455,54 @@ fn json_check_agrees_with_serde_json() {
     let deep = |n: usize| [vec![b'['; n], vec![b']'; n]].concat();
     assert!(check(&deep(sys::JSON_MAX_DEPTH as usize)));
     assert!(!check(&deep(sys::JSON_MAX_DEPTH as usize + 1)));
+}
+
+/// Where the shim's check deliberately differs from serde_json: it checks the grammar only, so a
+/// number past f64 (`1e400`) is JSON to it (thorvg reads it as infinity, and the template bounds
+/// refuse it where it matters), and it nests to [`sys::JSON_MAX_DEPTH`] (256), where serde_json
+/// stops at 128.
+#[test]
+fn json_check_differs_from_serde_json_where_documented() {
+    let check = |b: &[u8]| {
+        // SAFETY: `b` is valid for `b.len()` bytes for the call; the check reads nothing else.
+        unsafe { sys::fin_tvg_json_check(b.as_ptr(), b.len()) == sys::OK }
+    };
+    let strict = |b: &[u8]| serde_json::from_slice::<serde_json::Value>(b).is_ok();
+    for doc in [
+        &b"[1e400]"[..],
+        b"{\"a\":-1e400}",
+        b"1E+400",
+        b"[0.1e400,2]",
+    ] {
+        assert!(check(doc), "{:?}", String::from_utf8_lossy(doc));
+        assert!(
+            !strict(doc),
+            "serde_json took {:?}",
+            String::from_utf8_lossy(doc)
+        );
+    }
+    // Still the grammar: these are not numbers at any magnitude.
+    for doc in [&b"[1e]"[..], b"[1e+]", b"[Infinity]", b"[-]", b"[.1e400]"] {
+        assert!(!check(doc), "{:?}", String::from_utf8_lossy(doc));
+    }
+    let deep = |n: usize| [vec![b'['; n], vec![b']'; n]].concat();
+    let max = sys::JSON_MAX_DEPTH as usize;
+    assert!(check(&deep(128)) && strict(&deep(127)));
+    for n in 129..=max {
+        assert!(check(&deep(n)), "depth {n}");
+        assert!(!strict(&deep(n)), "serde_json took depth {n}");
+    }
+    assert!(!check(&deep(max + 1)));
+    // Objects count as arrays do.
+    let objects =
+        |n: usize| [b"{\"a\":".repeat(n - 1), b"{}".to_vec(), b"}".repeat(n - 1)].concat();
+    assert!(check(&objects(max)));
+    assert!(!check(&objects(max + 1)));
+    // A template carrying such a value loads: thorvg's reader takes the depth too.
+    let l = lock();
+    let mut t = red_and_blue();
+    t.pop();
+    let t = [t, b",\"meta\":".to_vec(), deep(max - 1), b"}".to_vec()].concat();
+    let mut a = load(&l, &t).expect("a template nesting 256 deep loads");
+    assert_eq!(px(&a.render(0, 30, 10), 30, 2, 5), RED);
 }

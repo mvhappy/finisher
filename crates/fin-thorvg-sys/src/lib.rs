@@ -77,11 +77,16 @@ unsafe extern "C" {
     /// 1 when Lottie expressions are compiled in (never in this build).
     pub fn fin_tvg_expressions_supported() -> i32;
     /// [`OK`] when `len` bytes at `json` are exactly one JSON value (RFC 8259: UTF-8, no
-    /// trailing bytes, nested at most [`JSON_MAX_DEPTH`] deep), else [`INVALID_ARGUMENT`].
+    /// trailing bytes, nested at most [`JSON_MAX_DEPTH`] deep), else [`INVALID_ARGUMENT`]. The
+    /// grammar only, unlike serde_json: `1e400` is accepted (thorvg reads infinity; the load
+    /// bounds refuse it where it matters), and so is nesting from 129 (past serde_json's 128) to
+    /// 256.
     pub fn fin_tvg_json_check(json: *const u8, len: usize) -> i32;
     /// Loads Lottie JSON (copied). `*out` is null unless the result is [`OK`]. JSON that is not
     /// exactly one object, or a template outside [`MAX_FRAMES`], [`MAX_SECONDS`] and
     /// [`MAX_COMP_SIDE`] (or with no frame, frame rate, duration or size), is [`INVALID_ARGUMENT`].
+    /// A side has no lower bound but > 0: `1e-40` loads, and its scale to a render size is past
+    /// f32 (rendering it still answers).
     pub fn fin_tvg_load(json: *const u8, len: usize, out: *mut *mut FinTvgAnim) -> i32;
     /// Frees a handle from [`fin_tvg_load`] (null is a no-op).
     pub fn fin_tvg_free(a: *mut FinTvgAnim);
