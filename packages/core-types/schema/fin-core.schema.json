@@ -11435,6 +11435,29 @@
             "kind"
           ],
           "type": "object"
+        },
+        {
+          "description": "NaN or ±inf samples an asset's audio held: they were heard as silence (readiness audit\nRENDER-2). `samples` counts them over every item that read the asset.",
+          "properties": {
+            "asset": {
+              "type": "string"
+            },
+            "code": {
+              "const": "nonFinite",
+              "type": "string"
+            },
+            "samples": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "code",
+            "asset",
+            "samples"
+          ],
+          "type": "object"
         }
       ]
     },

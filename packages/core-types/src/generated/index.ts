@@ -2450,6 +2450,11 @@ export type ListenNote =
       effect: string;
       item: string;
       kind: string;
+    }
+  | {
+      asset: string;
+      code: "nonFinite";
+      samples: number;
     };
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
