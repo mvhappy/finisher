@@ -119,16 +119,22 @@ mod tests {
     /// machine without an adapter answers `gpu: null`; a pinned adapter that gave no device is
     /// the job's error, retried on a fresh worker, never a final answer without a GPU.
     #[test]
-    fn only_a_missing_adapter_answers_no_gpu() {
+    fn only_a_failed_pin_is_the_jobs_error() {
         use fin_jobs::Retry;
         let unavailable = |details: Value| {
             super::super::job_error(
                 fin_core::CoreError::new("GPU_UNAVAILABLE", "x").with_details(details),
             )
         };
-        for reason in ["noAdapter", "noSoftwareAdapter"] {
-            let got = gpu_of(Err(unavailable(serde_json::json!({ "reason": reason }))));
-            assert!(matches!(got, Ok(None)), "{reason}");
+        // No usable GPU, and nothing pinned: the answer still arrives, with `gpu: null`.
+        for details in [
+            serde_json::json!({ "reason": "noAdapter" }),
+            serde_json::json!({ "reason": "noSoftwareAdapter" }),
+            serde_json::json!({ "reason": "noDevice", "pinned": false }),
+            serde_json::json!({ "FIN_GPU": "nope", "reason": "unknownChoice" }),
+        ] {
+            let got = gpu_of(Err(unavailable(details.clone())));
+            assert!(matches!(got, Ok(None)), "{details}");
         }
         let pinned = gpu_of(Err(unavailable(
             serde_json::json!({ "choice": "Auto", "reason": "noDevice", "pinned": true }),
@@ -137,11 +143,9 @@ mod tests {
         assert_eq!(e.details["reason"], "noDevice");
         assert_eq!(e.retry, Retry::Fresh);
         for details in [
-            serde_json::json!({ "reason": "noDevice", "pinned": false }),
             serde_json::json!({ "reason": "adapterMissing", "wanted": "dx12:1002:7550" }),
             serde_json::json!({ "reason": "badAdapterPin" }),
             serde_json::json!({ "reason": "pinOutsideChoice" }),
-            serde_json::json!({ "FIN_GPU": "nope", "reason": "unknownChoice" }),
         ] {
             assert!(
                 gpu_of(Err(unavailable(details.clone()))).is_err(),
