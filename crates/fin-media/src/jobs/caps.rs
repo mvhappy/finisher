@@ -158,7 +158,19 @@ pub struct Guidance {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Batch")]
     pub batch: Option<Batch>,
+    /// The direction the gap is about (absent: both), so a refusal of one direction passes on
+    /// its own lines only (6E: an export's encode refusal never shows a decode gap).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Direction")]
+    pub direction: Option<Direction>,
     pub fix: String,
+}
+
+impl Guidance {
+    /// Whether the line applies to `direction` (a line about both applies to each).
+    pub fn about(&self, direction: Direction) -> bool {
+        self.direction.is_none_or(|d| d == direction)
+    }
 }
 
 /// One codec (and profile and bit depth, when the row is about one) on this machine.

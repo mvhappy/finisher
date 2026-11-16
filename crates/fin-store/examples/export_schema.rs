@@ -139,6 +139,17 @@ fn main() {
         // `media.listen` (6C Task 21): params and result.
         g.subschema_for::<fin_media::jobs::ListenParams>();
         g.subschema_for::<fin_media::jobs::ListenResult>();
+        // Format templates as data (6E Task 2): first-party and, from Task 2b, content packs.
+        g.subschema_for::<fin_media::export::FormatTemplate>();
+        // `media.render` (6E Task 6): params, result and the export report.
+        g.subschema_for::<fin_media::jobs::RenderParams>();
+        g.subschema_for::<fin_media::jobs::RenderResult>();
+        g.subschema_for::<fin_media::jobs::ExportReport>();
+        // An export's pre-submit facts (6E Task 7a: `renderFacts`, with fin-core's `RangeRefs`).
+        g.subschema_for::<fin_media::export::facts::RenderFacts>();
+        // The export preflight (6E Task 8a): its facts and its report.
+        g.subschema_for::<fin_media::export::preflight::PreflightFacts>();
+        g.subschema_for::<fin_media::export::preflight::PreflightReport>();
         g.subschema_for::<fin_library::RawRel>();
         g.subschema_for::<fin_library::Expect>();
         g.subschema_for::<fin_library::ScanEntry>();

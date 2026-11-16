@@ -69,6 +69,23 @@ export declare class Registry {
    * validated (`plugin.content.get` serves one style, not the pack).
    */
   packStyle(dir: string, name: string): Promise<string>;
+  /**
+   * The format templates of the installed content pack in `dir` (6E Task 2b): `{ id, version,
+   * templates: [FormatTemplate] }` JSON, every file parsed by the host's template parser again
+   * (`PLUGIN_MANIFEST_INVALID {reason: contentInvalid, file}` when one no longer parses).
+   */
+  packTemplates(dir: string): Promise<string>;
+  /**
+   * The format template `name` (the file's own `name`) of the installed content pack in `dir`:
+   * `{ id, version, available: [name], found?: FormatTemplate }` JSON.
+   */
+  packTemplate(dir: string, name: string): Promise<string>;
+  /**
+   * Parses `@<publisher>/<pack>:<name>` with `fin_plugin_api::content_ref` (the parser `fin`
+   * uses): `{ id, name }` JSON; throws `INVALID_OP {reason, ref}` (`refShape` for a bare name,
+   * which always means first-party content; `refName`; or the id's reason).
+   */
+  static parseContentRef(text: string): string;
   /** The bundled plugins compiled into this binary: `[{ id, version, treeHash }]` JSON. */
   bundledList(): string;
   /**

@@ -89,3 +89,16 @@ pub fn sandbox_hook_check(input: String) -> Option<String> {
         Ok(i) => fin_sandbox::profile::hook(&i).err().map(|e| e.to_string()),
     }
 }
+
+/// Every mount point of this host, for the CLI-home guard's search check (review 7D codexo-16
+/// A1: a search crosses every mount in its tree): macOS's table (`crate::mounts`). Elsewhere an
+/// error: `finisherd` reads Linux's table itself and Windows needs none.
+#[napi]
+pub fn mount_points() -> Result<Vec<String>> {
+    crate::mounts::mount_points_of_host().map_err(|e| {
+        Error::new(
+            Status::GenericFailure,
+            format!("the mount table cannot be read: {e}"),
+        )
+    })
+}

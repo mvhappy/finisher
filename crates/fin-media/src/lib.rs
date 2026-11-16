@@ -1,7 +1,8 @@
 //! Pure media types (sub-project 6 spec §18): pixel formats, colour tags and matrices,
 //! `MediaInfo`, the sample table and the nearest-frame rule `frame_at` (§10.2),
 //! `RENDER_VERSION`, codec backends and the encoder policy, the media cache's keys and entries, media job params and results,
-//! capability and template types; frame-id test patterns behind the `testing` feature. No I/O, no clocks, no randomness; builds for
+//! capability and template types; export (format templates, the frame fit, the export encoder choice and preflight, 6E) and the
+//! picture quality measures (`quality`); frame-id test patterns behind the `testing` feature. No I/O, no clocks, no randomness; builds for
 //! `wasm32-unknown-unknown`.
 
 pub mod audio_layout;
@@ -9,9 +10,11 @@ pub mod backend;
 pub mod backend_audio;
 pub mod cache;
 pub mod colour;
+pub mod export;
 pub mod format;
 pub mod info;
 pub mod jobs;
+pub mod quality;
 pub mod raster;
 pub mod sample;
 pub mod table_bin;

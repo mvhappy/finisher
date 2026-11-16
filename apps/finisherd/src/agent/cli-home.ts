@@ -36,10 +36,21 @@
 //   Two layers (final owner decision 2026-11-15): with the CLI process under the launcher the
 //   rule covers only its own home (`CliHome.own`); unconfined it covers every known home and the
 //   profile's deny-read list besides (`cli-home-rule.ts` `ruleFor`).
-import { testHooks } from "@finisher/fin-node";
+import { mountPoints, testHooks } from "@finisher/fin-node";
 import { setTestHooksProbe } from "./cli-home-core.ts";
+import { setHostMountTable } from "./cli-kernel.ts";
 
 setTestHooksProbe(() => testHooks !== undefined);
+// Read when darwin asks (a module that stands fin-node in need not provide it).
+setHostMountTable(hostMountTableFor(process.platform, () => mountPoints()));
+
+/**
+ * The mount table the guard's search check reads on `platform` (review 7D codexo-16 A1): fin-node's
+ * `getfsstat` on darwin; none elsewhere (Linux reads `/proc/self/mountinfo` itself, Windows needs none).
+ */
+export function hostMountTableFor(platform: NodeJS.Platform, points: () => readonly string[]): (() => readonly string[]) | undefined {
+  return platform === "darwin" ? points : undefined;
+}
 
 export { CLI_HOME_ENV, cliEnv, cliHomeHarness, ownHome, resolveCliHome, resolveNearest } from "./cli-home-core.ts";
 export { type CliHome, type CliHomeRule, cliHomeRule, encodeProjectPath, knownHomes, type OwnScope, ruleFor, type Unconfinable, type UnconfinedGuard } from "./cli-home-rule.ts";

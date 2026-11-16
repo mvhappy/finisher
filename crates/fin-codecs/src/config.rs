@@ -129,10 +129,68 @@ pub struct EncoderConfig {
 
 impl EncoderConfig {
     /// How long an encoder that has frames may go without producing a packet before it is
-    /// abandoned (plan 6B-1 Decision 20): `max(2 s, 4 frame durations × 30)`.
+    /// abandoned (plan 6B-1 Decision 20): `max(2 s, 4 frame durations × 30)`, and at least
+    /// [`EXPORT_HANG_FLOOR`] for an export or a QA render (6E plan Task 4: a 1080p SVT-AV1
+    /// export at a target bitrate can take longer than 4 s for a call on a loaded host, and a
+    /// false `ENCODER_HUNG` restarts the whole render).
     pub fn hang_deadline(&self) -> Duration {
         let (num, den) = (self.rate.num().max(1) as f64, self.rate.den().max(1) as f64);
         let frames = Duration::from_secs_f64(120.0 * den / num);
-        frames.max(Duration::from_secs(2))
+        let floor = match self.purpose {
+            EncodePurpose::Export | EncodePurpose::QaRender => EXPORT_HANG_FLOOR,
+            _ => Duration::from_secs(2),
+        };
+        frames.max(floor)
+    }
+}
+
+/// The shortest `ENCODER_HUNG` deadline of an export's or a QA render's encoder.
+pub const EXPORT_HANG_FLOOR: Duration = Duration::from_secs(30);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cfg(rate: Rational, purpose: EncodePurpose) -> EncoderConfig {
+        EncoderConfig {
+            codec: VideoCodec::Av1,
+            profile: None,
+            size: Size::new(64, 64),
+            rate,
+            gop: Gop {
+                key_every_frames: 30,
+                closed: true,
+                intra_only: false,
+                b_frames: false,
+            },
+            rc: RateControl::Vbr { bps: 1_000_000 },
+            purpose,
+            adapter: None,
+            preset: None,
+            threads: 1,
+            colour: ColourTags::BT709,
+        }
+    }
+
+    #[test]
+    fn exports_wait_longer_for_a_hung_encoder() {
+        let r30 = Rational::from_int(30);
+        assert_eq!(
+            cfg(r30, EncodePurpose::Proxy).hang_deadline(),
+            Duration::from_secs(4)
+        );
+        assert_eq!(
+            cfg(Rational::from_int(1000), EncodePurpose::Proxy).hang_deadline(),
+            Duration::from_secs(2)
+        );
+        for p in [EncodePurpose::Export, EncodePurpose::QaRender] {
+            assert_eq!(cfg(r30, p).hang_deadline(), EXPORT_HANG_FLOOR);
+        }
+        // A rate slow enough that 120 frames take longer keeps the frame bound.
+        let slow = Rational::new(1, 2).unwrap();
+        assert_eq!(
+            cfg(slow, EncodePurpose::Export).hang_deadline(),
+            Duration::from_secs(240)
+        );
     }
 }

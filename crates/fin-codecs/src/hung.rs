@@ -18,10 +18,12 @@
 //! The session opens the next allowed candidate and answers [`Fed::Restart`] /
 //! [`Output::Restart`]: the caller drops every packet received and sends again from its first
 //! frame. A second hang in the session, or a hang with no candidate left, is
-//! `ENCODER_HUNG {backend, adapter}`.
+//! `ENCODER_HUNG {backend, adapter}`. A session opted in to a cancel
+//! ([`EncoderSession::with_cancel`], exports) ends its waits with `JOB_CANCELLED` once the token
+//! is set, abandoning the encoder's thread the same way.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{
     Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError, TrySendError, channel,
     sync_channel,
@@ -38,6 +40,9 @@ use crate::config::EncoderConfig;
 use crate::frame::{EncodedPacket, RawFrame};
 use crate::registry::{Allowed, EncoderBackend};
 use crate::traits::VideoEncoder;
+
+mod cancel;
+use cancel::{cancelled, is_set, wait};
 
 /// What only the session's thread (`serve`) can make (the field is private to this module):
 /// an encoder backend's `open` takes one, so no code, in this crate or outside it, opens an
@@ -199,10 +204,17 @@ enum Start {
     Failed(CoreError),
     /// Opening it passed the deadline; its thread is abandoned.
     Hung,
+    /// The session's cancel came while it opened; its thread is abandoned.
+    Cancelled,
 }
 
 impl Runner {
-    fn start(backend: Arc<dyn EncoderBackend>, cfg: &EncoderConfig, deadline: Duration) -> Start {
+    fn start(
+        backend: Arc<dyn EncoderBackend>,
+        cfg: &EncoderConfig,
+        deadline: Duration,
+        cancel: Option<&AtomicBool>,
+    ) -> Start {
         let (tx, cmds) = sync_channel::<Cmd>(2);
         let (events, rx) = channel::<Evt>();
         let shared = Arc::new(Shared::default());
@@ -216,13 +228,14 @@ impl Runner {
                 "could not start an encoder thread",
             ));
         }
-        match rx.recv_timeout(deadline) {
+        match wait(&rx, deadline, cancel) {
             Ok(Evt::Opened(hw)) => Start::Ready(Runner { tx, rx, shared }, hw),
             Ok(Evt::Failed(e)) => Start::Failed(e),
-            Ok(_) | Err(RecvTimeoutError::Disconnected) => {
+            Ok(_) | Err(Some(RecvTimeoutError::Disconnected)) => {
                 Start::Failed(CoreError::new("ENCODE_FAILED", "the encoder did not open"))
             }
-            Err(RecvTimeoutError::Timeout) => Start::Hung,
+            Err(Some(RecvTimeoutError::Timeout)) => Start::Hung,
+            Err(None) => Start::Cancelled,
         }
     }
 }
@@ -245,6 +258,8 @@ pub struct EncoderSession {
     ended: bool,
     /// The last packet, or `finish`.
     progress: Instant,
+    /// `with_cancel`'s token: set, every wait ends with `JOB_CANCELLED`.
+    cancel: Option<Arc<AtomicBool>>,
 }
 
 impl EncoderSession {
@@ -264,7 +279,7 @@ impl EncoderSession {
             &mut candidates,
             &mut notes,
             &mut hangs,
-            None,
+            (None, None),
         )?;
         Ok(EncoderSession {
             deadline,
@@ -280,7 +295,18 @@ impl EncoderSession {
             finished: false,
             ended: false,
             progress: Instant::now(),
+            cancel: None,
         })
+    }
+
+    /// Opts in to a cancel (exports, 6E plan Task 11): once `token` is set, a wait on the
+    /// encoder (a full command queue, the end of the stream, `config`'s answer, opening a
+    /// fallback) ends with `JOB_CANCELLED` within a few milliseconds. The encoder's thread is
+    /// abandoned as a hung one is: detached, never joined, it drops the encoder when its call
+    /// returns. A session without a token (proxies) waits as before.
+    pub fn with_cancel(mut self, token: Arc<AtomicBool>) -> Self {
+        self.cancel = Some(token);
+        self
     }
 
     /// Shortens `ENCODER_HUNG`'s deadline for the encoders opened from now on, and for the
@@ -331,9 +357,19 @@ impl EncoderSession {
         if self.push(Cmd::Config(reply))? == Fed::Restart {
             return Err(self.hung_error());
         }
-        answer
-            .recv_timeout(self.deadline)
-            .map_err(|_| self.hung_error())
+        match wait(&answer, self.deadline, self.cancel.as_deref()) {
+            Ok(c) => Ok(c),
+            Err(None) => Err(cancelled()),
+            Err(Some(_)) => Err(self.hung_error()),
+        }
+    }
+
+    /// `JOB_CANCELLED` once the opted-in token is set.
+    fn check_cancel(&self) -> Result<(), CoreError> {
+        if is_set(self.cancel.as_deref()) {
+            return Err(cancelled());
+        }
+        Ok(())
     }
 
     /// Hands a frame to the encoder. Drain `receive` between sends (one packet comes out per
@@ -402,6 +438,7 @@ impl EncoderSession {
                 }
                 Some(Evt::Opened(_)) => {}
                 None => {
+                    self.check_cancel()?;
                     let stalled = self.finished && self.progress.elapsed() > self.deadline;
                     if stalled || self.runner.shared.busy_for() > self.deadline {
                         return self.hang().map(|()| Output::Restart);
@@ -421,6 +458,7 @@ impl EncoderSession {
             match self.runner.tx.try_send(cmd) {
                 Ok(()) => return Ok(Fed::Accepted),
                 Err(TrySendError::Full(c)) => {
+                    self.check_cancel()?;
                     if self.runner.shared.busy_for() > self.deadline {
                         return self.hang().map(|()| Fed::Restart);
                     }
@@ -462,9 +500,12 @@ impl EncoderSession {
             &mut self.rest,
             &mut self.notes,
             &mut self.hangs,
-            Some(from),
+            (Some(from), self.cancel.as_deref()),
         )
-        .map_err(|e| if e.code == "ENCODER_HUNG" { e } else { err })?;
+        .map_err(|e| match e.code.as_str() {
+            "ENCODER_HUNG" | "JOB_CANCELLED" => e,
+            _ => err,
+        })?;
         // Replacing the runner drops the hung one's channels; its thread is never joined.
         self.runner = runner;
         self.entry = entry;
@@ -490,14 +531,15 @@ fn hung(backend: &str, hw: bool, cfg: &EncoderConfig) -> CoreError {
 }
 
 /// Opens the first of `candidates` that opens in time, noting each move (`after` is the
-/// encoder replaced after a hang). An open that passes the deadline counts as a hang.
+/// encoder replaced after a hang). An open that passes the deadline counts as a hang; one
+/// the session's `cancel` interrupts is `JOB_CANCELLED`.
 fn open_next(
     cfg: &EncoderConfig,
     deadline: Duration,
     candidates: &mut VecDeque<Arc<dyn EncoderBackend>>,
     notes: &mut Vec<FallbackNote>,
     hangs: &mut u32,
-    after: Option<&'static str>,
+    (after, cancel): (Option<&'static str>, Option<&AtomicBool>),
 ) -> Result<(&'static BackendEntry, bool, Runner), CoreError> {
     let mut passed: Vec<(&'static str, FallbackReason)> = after
         .map(|a| (a, FallbackReason::Hung))
@@ -506,7 +548,7 @@ fn open_next(
     let mut last = None;
     while let Some(c) = candidates.pop_front() {
         let name = c.entry().name;
-        match Runner::start(c.clone(), cfg, deadline) {
+        match Runner::start(c.clone(), cfg, deadline, cancel) {
             Start::Ready(runner, hw) => {
                 for (from, reason) in passed {
                     notes.push(FallbackNote {
@@ -521,6 +563,7 @@ fn open_next(
                 passed.push((name, FallbackReason::OpenFailed));
                 last = Some(e);
             }
+            Start::Cancelled => return Err(cancelled()),
             Start::Hung => {
                 *hangs += 1;
                 let e = hung(name, c.hw(), cfg);

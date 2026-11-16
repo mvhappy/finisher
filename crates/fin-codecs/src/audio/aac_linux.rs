@@ -8,7 +8,8 @@
 //! object types, more than two channels, a program config element). The encoder takes
 //! interleaved `f32` (fed only mixer PCM, so never untrusted input), converts it to 16-bit with
 //! rounding and clamping, and writes raw AAC-LC access units of 1,024 samples, CBR; its delay is
-//! one frame (1,024 samples), reported as `priming`, and `finish` feeds zeros until the last
+//! 1,600 samples (one frame and the block-switching look-ahead, vo-aacenc's
+//! `BLOCK_SWITCHING_OFFSET`), reported as `priming`, and `finish` feeds zeros until the last
 //! input sample is out, so the decoded total is `priming + valid + padding`, `padding < 1024`.
 
 use std::collections::VecDeque;
@@ -33,8 +34,10 @@ use crate::frame::EncodedPacket;
 const ENCODER: &str = "vo-aacenc";
 /// AAC-LC's frame: 1,024 samples a channel.
 const FRAME: usize = sys::FRAME;
-/// vo-aacenc's delay: one frame.
-const PRIMING: u32 = FRAME as u32;
+/// vo-aacenc's delay: `BLOCK_SWITCHING_OFFSET` (`aacenc/inc/psy_const.h`), one frame plus the
+/// block-switching look-ahead, `1024 + 3·128 + 64 + 128` (6E Task 9: an impulse decodes 576
+/// samples late when one frame is cut; a 1 kHz sine, whose period divides 576, cannot show it).
+const PRIMING: u32 = 1024 + 3 * 128 + 64 + 128;
 /// An AAC access unit is at most 6,144 bits a channel (14496-3 §4.5.3.1).
 const MAX_AU_PER_CHANNEL: usize = 6144 / 8;
 
@@ -322,6 +325,10 @@ impl AudioEncoder for AacEncoder {
 
     fn frame_size(&self) -> u32 {
         FRAME as u32
+    }
+
+    fn backend(&self) -> crate::traits::BackendId {
+        crate::traits::BackendId(ENCODER)
     }
 }
 

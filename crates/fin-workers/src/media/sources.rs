@@ -20,6 +20,11 @@
 //! drawing a possibly stale proxy over them would hide the fault. Telling these apart opens the
 //! original's path once per frame through the no-follow opener (no decode, no caching); a proxy's
 //! frames are planned from its `table.bin` alone.
+//!
+//! **Who builds the provider** is [`SourceMode`] (6E plan Task 10): a look
+//! ([`Sources::new`], reading as its [`LayerReads`] say) or an export ([`Sources::render`]),
+//! which reads originals only whatever `reads` is set to: a proxy never stands in for an
+//! original in an export (owner answer 4), and A4's substitution opt-in is never taken there.
 
 use std::time::Instant;
 
@@ -33,8 +38,29 @@ use fin_media::jobs::{
 use fin_media::{ChromaSiting, ColourTags, Matrix, Primaries, Transfer, VideoCodec, frame_at};
 use serde_json::json;
 
-use super::open_cache::{Entry, Got, OpenCache, missing, open_original_in};
+use super::open_cache::{Entry, Got, OpenCache, absent, missing, open_original_in};
 use super::proxy_source::{LOOK_TIER, Refusal};
+
+/// What a provider is built for (module docs).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SourceMode {
+    /// `media.look`: the job's [`LayerReads`].
+    #[default]
+    Look,
+    /// `media.render`: originals only, never a proxy, whatever [`Sources::reads`] says; every
+    /// skip then goes through `export::severity` (`render_video.rs`).
+    Render,
+}
+
+impl SourceMode {
+    /// What a layer may read in this mode when the job asks for `asked`.
+    pub fn reads(self, asked: LayerReads) -> LayerReads {
+        match self {
+            SourceMode::Look => asked,
+            SourceMode::Render => LayerReads::Originals,
+        }
+    }
+}
 
 /// One frame's view of the worker's sources.
 pub struct Sources<'a> {
@@ -59,6 +85,11 @@ pub struct Sources<'a> {
     pub fallbacks: Vec<LookProxyFallback>,
     /// Assets whose proxy stood in for an original that is gone, once each, in the order met.
     pub notices: Vec<LookNotice>,
+    /// What the provider is for: [`SourceMode::Render`] overrides `reads`.
+    pub mode: SourceMode,
+    /// Layers whose source time fell outside their original's frames (spec §10.2: the first
+    /// or last frame is drawn), with that time; an export reports `SOURCE_OUT_OF_RANGE`.
+    pub out_of_range: Vec<(String, fin_core::Rational)>,
 }
 
 /// The original of a layer whose asset lists a proxy, as the layer asks for it.
@@ -92,6 +123,20 @@ impl<'a> Sources<'a> {
             proxied: 0,
             fallbacks: Vec::new(),
             notices: Vec::new(),
+            mode: SourceMode::Look,
+            out_of_range: Vec::new(),
+        }
+    }
+
+    /// An export's provider: [`SourceMode::Render`], originals only.
+    pub fn render(
+        manifest: &'a RenderManifest,
+        cache: &'a mut OpenCache,
+        caps: &'a ProbeResult,
+    ) -> Self {
+        Sources {
+            mode: SourceMode::Render,
+            ..Sources::new(manifest, cache, caps)
         }
     }
 
@@ -99,6 +144,15 @@ impl<'a> Sources<'a> {
     /// original is gone; otherwise the opener decides: only not found and cloud-only are gone,
     /// anything else (changed facts, a link, a path outside `--replay`, an I/O error) is changed.
     fn original(&self, asset: &ManifestAsset) -> Original {
+        // An original the host refused (its path leaves the project folder, its content is not
+        // the model's) is never stood in for: what a proxy of it holds is that file's too. One
+        // the host could not reach because it is not local (`cloudOnly`) is merely gone: its
+        // proxy may stand in (owner answer 4).
+        match asset.refused.as_deref() {
+            Some("cloudOnly") => return Original::Gone,
+            Some(_) => return Original::Changed,
+            None => {}
+        }
         let Some(o) = &asset.original else {
             return Original::Gone;
         };
@@ -250,7 +304,7 @@ impl SourceProvider for Sources<'_> {
             .manifest
             .asset(&s.asset)
             .ok_or_else(|| missing(&s.asset, "notInManifest", None))?;
-        if let Some(p) = asset.proxy_for(self.reads, LOOK_TIER) {
+        if let Some(p) = asset.proxy_for(self.mode.reads(self.reads), LOOK_TIER) {
             let original = self.original(asset);
             if original != Original::Changed
                 && let Some(index) = self.pick_proxy(asset, p, s.time)
@@ -267,7 +321,17 @@ impl SourceProvider for Sources<'_> {
         let original = asset
             .original
             .as_ref()
-            .ok_or_else(|| missing(&s.asset, "missing", None))?;
+            .ok_or_else(|| match &asset.refused {
+                Some(_) => {
+                    let (message, mut details) = absent(asset);
+                    details["message"] = json!(message);
+                    LayerIssue {
+                        code: "ORIGINALS_MISSING".into(),
+                        details,
+                    }
+                }
+                None => missing(&s.asset, "missing", None),
+            })?;
         let (entry, got) = self.cache.get(asset, original, self.caps);
         match got {
             Got::Opened => self.opened += 1,
@@ -283,6 +347,9 @@ impl SourceProvider for Sources<'_> {
             .clone()
             .ok_or_else(|| missing(&s.asset, "noVideo", None))?;
         let at = frame_at(reader.table(), s.time);
+        if at.out_of_range {
+            self.out_of_range.push((l.item.clone(), s.time));
+        }
         self.chosen.push((l.item.clone(), at.index));
         let backend = reader.backend().0;
         let started = Instant::now();
@@ -351,6 +418,7 @@ mod tests {
                 kind: fin_core::AssetKind::Media,
                 fingerprint: "fp".into(),
                 original: None,
+                refused: None,
                 proxies: vec![ManifestProxy {
                     tier: ProxyTier::Preview,
                     dir: format!("/nowhere/{}/{key}", &key[..2]),
@@ -361,6 +429,45 @@ mod tests {
             fonts: Default::default(),
             pcm: Default::default(),
         }
+    }
+
+    #[test]
+    fn a_refused_original_says_why_and_no_proxy_stands_in() {
+        // The host refused the stored path (it leaves the project folder): the issue carries
+        // its reason, and not even a look that prefers proxies draws the asset from one.
+        let mut manifest = offline_manifest();
+        manifest.assets[0].refused = Some("escapes".into());
+        let caps = ProbeResult::software_only();
+        let mut cache = OpenCache::default();
+        let mut src = Sources::new(&manifest, &mut cache, &caps);
+        src.reads = LayerReads::ProxyFirst;
+        let Err(e) = src.frame(&layer("a1")) else {
+            panic!("a refused original: ORIGINALS_MISSING");
+        };
+        assert_eq!(
+            (e.code.as_str(), &e.details["reason"]),
+            ("ORIGINALS_MISSING", &json!("escapes"))
+        );
+        assert!(src.fallbacks.is_empty() && src.notices.is_empty());
+    }
+
+    #[test]
+    fn a_cloud_only_original_is_gone_and_its_proxy_may_stand_in() {
+        // The host granted nothing (a placeholder, or a folder whose listing is not local), but
+        // nothing about the file is wrong: a look that prefers proxies tries the proxy (owner
+        // answer 4); this one is not there, so the layer is missing and the fallback says why.
+        let mut manifest = offline_manifest();
+        manifest.assets[0].refused = Some("cloudOnly".into());
+        let caps = ProbeResult::software_only();
+        let mut cache = OpenCache::default();
+        let mut src = Sources::new(&manifest, &mut cache, &caps);
+        src.reads = LayerReads::ProxyFirst;
+        let Err(e) = src.frame(&layer("a1")) else {
+            panic!("no proxy there: ORIGINALS_MISSING");
+        };
+        assert_eq!(e.details["reason"], "cloudOnly");
+        assert_eq!(src.fallbacks.len(), 1, "the proxy was tried");
+        assert_eq!(src.fallbacks[0].reason, "missing");
     }
 
     #[test]
@@ -388,6 +495,31 @@ mod tests {
         assert_eq!(e.code, "ORIGINALS_MISSING");
         assert_eq!(src.fallbacks[0].reason, "missing");
         assert!(src.notices.is_empty(), "no proxy stood in");
+    }
+
+    #[test]
+    fn render_mode_never_reads_a_proxy_whatever_reads_says() {
+        let manifest = offline_manifest();
+        let caps = ProbeResult::software_only();
+        let mut cache = OpenCache::default();
+        let mut src = Sources::render(&manifest, &mut cache, &caps);
+        // Even with the look's opt-in set, an export's provider reads the original only.
+        src.reads = LayerReads::ProxyFirst;
+        assert_eq!(src.mode.reads(src.reads), LayerReads::Originals);
+        let Err(e) = src.frame(&layer("a1")) else {
+            panic!("the original is missing: ORIGINALS_MISSING");
+        };
+        assert_eq!(
+            (e.code.as_str(), &e.details["reason"]),
+            ("ORIGINALS_MISSING", &json!("missing"))
+        );
+        // The proxy was never tried: a try records a fallback (its directory is not there).
+        assert!(src.fallbacks.is_empty() && src.notices.is_empty());
+        assert_eq!((src.proxied, src.source()), (0, LookSource::Original));
+        assert_eq!(
+            SourceMode::Look.reads(LayerReads::ProxyFirst),
+            LayerReads::ProxyFirst
+        );
     }
 
     #[cfg(unix)]

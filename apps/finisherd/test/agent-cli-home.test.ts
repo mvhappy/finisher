@@ -691,3 +691,18 @@ describe("the backstop (spec §7.4, owner question O3)", () => {
     expect(m.unapproved(result("t4"))).toEqual({ tool: "Read", toolUseId: "t4" });
   });
 });
+
+test("the production wiring gives the guard darwin's mount table, and no other OS's (review 7D codexo-16 A1)", async () => {
+  const { hostMountTableFor } = await import("../src/agent/cli-home.ts");
+  const table = () => ["/"];
+  expect(hostMountTableFor("darwin", table)).toBe(table);
+  expect(hostMountTableFor("linux", table)).toBeUndefined();
+  expect(hostMountTableFor("win32", table)).toBeUndefined();
+  const { hostEnv } = await import("../src/agent/cli-kernel.ts");
+  if (process.platform === "darwin") {
+    // Loaded with fin-node (`cli-home.ts`): the host env reads getfsstat's table.
+    expect(hostEnv("darwin").mounts?.()).toContain("/");
+  } else {
+    expect(hostEnv("darwin").mounts).toBeUndefined();
+  }
+});

@@ -62,6 +62,7 @@ mod kinds;
 mod library;
 mod maintenance;
 mod media;
+mod mounts;
 #[cfg(windows)]
 mod pipe_loop;
 #[cfg(windows)]

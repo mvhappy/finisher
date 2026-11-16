@@ -16,6 +16,7 @@ export { MEDIA_READ_MAX, MediaCache } from "./media-cache.js";
 export { mediaThumbsPlan } from "./media-thumbs.js";
 export { mediaPcmPlan, mediaWavePlan } from "./media-pcm.js";
 export { mediaProxyPlan, mediaVersions } from "./media-proxy.js";
+export { exportPreflight, templateFind, templateList } from "./media-export.js";
 export { PipeServer } from "./pipe.js";
 export { decodePluginCall, permissionRisks, PluginCommandArgs, pluginCommandOutcome, pluginProjectView } from "./plugin-calls.js";
 export { checkServerDataLocal, serverId } from "./server-data.js";
@@ -169,6 +170,14 @@ export class Engine {
 
   prepareListenJob(branch, timeline, from, to, inputDir, paramsJson, rev) {
     return call(this.#native.prepareListenJob(branch, timeline, from, to, inputDir, paramsJson ?? null, rev ?? null));
+  }
+
+  renderFacts(branch, timeline, from, to, options) {
+    return call(this.#native.renderFacts(branch, timeline, from ?? null, to ?? null, options ?? null));
+  }
+
+  prepareRenderJob(branch, rev, timeline, from, to, inputDir, options) {
+    return call(this.#native.prepareRenderJob(branch, rev, timeline, from, to, inputDir, { fontCache: options.fontCache ?? undefined, paramsJson: options.paramsJson, capsJson: options.capsJson ?? undefined }));
   }
 
   setCollect(collect, metaJson) {

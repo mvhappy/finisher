@@ -5,7 +5,8 @@
 //! - [`files`]: every referenced file is a safe package path and present;
 //! - [`messages`]: catalogues and message keys in the `en` catalogue;
 //! - [`content`]: contributions: unconsumable kinds refused, consumable ones checked through
-//!   the injected [`ContentChecks`], commands' names, timeouts and argument schemas;
+//!   the injected [`ContentChecks`], commands' names, timeouts and argument schemas, format
+//!   templates' size and unique names;
 //! - licences (here): `nonCommercial` refused; `unknown` refused for bundled plugins.
 //!
 //! The parse stops at the first structural error (serde); the rule families then report
@@ -37,12 +38,20 @@ pub trait PackageFiles {
     fn read(&self, path: &str) -> Option<Vec<u8>>;
 }
 
+/// The largest format template file accepted (6E Task 2b); a template is a few hundred bytes.
+pub const MAX_FORMAT_TEMPLATE_BYTES: usize = 64 * 1024;
+
 /// Checks of contributed content that need crates above this one; `fin-node` implements them
-/// over `fin-fonts` (`FontCatalog::from_json` + `validate`) and `fin-core` (`CaptionStyle`).
-/// An `Err` is a human-readable reason.
+/// over `fin-fonts` (`FontCatalog::from_json` + `validate`), `fin-core` (`CaptionStyle`) and
+/// `fin-media` (`export::template::parse`). An `Err` is a human-readable reason.
 pub trait ContentChecks {
     fn font_catalog(&self, bytes: &[u8]) -> Result<(), String>;
     fn caption_style(&self, bytes: &[u8]) -> Result<(), String>;
+    /// A format template file (6E Task 2b); structural (a JSON object) unless the caller links
+    /// the template parser.
+    fn format_template(&self, bytes: &[u8]) -> Result<(), String> {
+        json_object(bytes)
+    }
 }
 
 /// Structural checks only (the file is a JSON object): for callers that link neither

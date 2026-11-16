@@ -1,0 +1,344 @@
+//! The preflight's per-asset and per-item refusals: originals, changed files, codecs, captions
+//! and layer verdicts. Each is one refusal listing every asset or item it is about.
+
+use std::collections::BTreeSet;
+
+use fin_core::CoreError;
+use serde_json::{Map, Value, json};
+
+use super::PreflightFacts;
+use crate::backend::{BACKENDS, Os};
+use crate::export::choose::CapsView;
+use crate::export::facts::OriginalState;
+use crate::export::severity::{self, Severity};
+use crate::jobs::{CapLevel, Direction, audio_decoder_for};
+use crate::{AudioCodec, VideoCodec};
+
+/// How many ids a message names before "and N more" (the details list them all).
+const NAMED: usize = 5;
+
+fn names<'a>(ids: impl IntoIterator<Item = &'a str>) -> String {
+    let ids: Vec<&str> = ids.into_iter().collect();
+    let shown = ids
+        .iter()
+        .take(NAMED)
+        .copied()
+        .collect::<Vec<_>>()
+        .join(", ");
+    match ids.len().saturating_sub(NAMED) {
+        0 => shown,
+        more => format!("{shown} and {more} more"),
+    }
+}
+
+fn state_name(s: OriginalState) -> &'static str {
+    match s {
+        OriginalState::Ok => "ok",
+        OriginalState::Missing => "missing",
+        OriginalState::Link => "link",
+        OriginalState::CloudOnly => "cloudOnly",
+        OriginalState::Escapes => "escapes",
+        OriginalState::Changed => "changed",
+        OriginalState::Io => "io",
+    }
+}
+
+/// `ORIGINALS_MISSING {assets: [{asset, reason, proxy?}]}`: every original that cannot be read,
+/// whether or not a proxy of it exists (owner answer 4).
+pub(super) fn originals(f: &PreflightFacts) -> Option<CoreError> {
+    let mut gone: Vec<(&str, &str)> = f
+        .render
+        .originals
+        .iter()
+        .filter(|o| o.state != OriginalState::Ok)
+        .map(|o| (o.asset.as_str(), state_name(o.state)))
+        .collect();
+    // An asset the range reaches with no row at all is never a silent pass (Decision 8).
+    for a in &f.render.refs.assets {
+        if !f.render.originals.iter().any(|o| &o.asset == a) {
+            gone.push((a.as_str(), "notInManifest"));
+        }
+    }
+    if gone.is_empty() {
+        return None;
+    }
+    let mut proxied = false;
+    let rows: Vec<Value> = gone
+        .iter()
+        .map(|(asset, reason)| {
+            let mut row = json!({ "asset": asset, "reason": reason });
+            if f.proxies.iter().any(|p| p.as_str() == *asset) {
+                row["proxy"] = json!(true);
+                proxied = true;
+            }
+            row
+        })
+        .collect();
+    let listed = names(gone.iter().map(|(a, _)| *a));
+    let mut message = format!(
+        "{} original file{} the range needs cannot be read: {listed}",
+        gone.len(),
+        if gone.len() == 1 { "" } else { "s" },
+    );
+    if proxied {
+        message.push_str(" (an export never uses a proxy in place of an original)");
+    }
+    // A file the host refused as `changed` is there, but not the one the asset was added from.
+    let fix = if gone.iter().any(|(_, r)| *r == "changed") {
+        "a file changed since it was added: re-add the asset, or restore the file; reconnect \
+         or restore any other original, then run fin render again"
+    } else {
+        "reconnect or restore the original files (bring an offline library back), then run fin \
+         render again"
+    };
+    Some(
+        CoreError::new("ORIGINALS_MISSING", message)
+            .with_details(json!({ "assets": rows }))
+            .with_fix(fix),
+    )
+}
+
+/// `ASSET_CHANGED {asset, assets: [{asset}]}`: an original whose fast fingerprint is not the
+/// model's (a fact without the comparison counts as changed).
+pub(super) fn changed(f: &PreflightFacts) -> Option<CoreError> {
+    let moved: Vec<&str> = f
+        .render
+        .originals
+        .iter()
+        .filter(|o| o.state == OriginalState::Ok && o.fingerprint_matches != Some(true))
+        .map(|o| o.asset.as_str())
+        .collect();
+    let first = *moved.first()?;
+    let rows: Vec<Value> = moved.iter().map(|a| json!({ "asset": a })).collect();
+    Some(
+        CoreError::new(
+            "ASSET_CHANGED",
+            format!(
+                "the file of {} changed since it was added: {}",
+                if moved.len() == 1 {
+                    "an asset"
+                } else {
+                    "assets"
+                },
+                names(moved.iter().copied())
+            ),
+        )
+        .with_details(json!({ "asset": first, "assets": rows }))
+        .with_fix(
+            "restore the original file, or add the changed file as a new asset and use it in the \
+             timeline",
+        ),
+    )
+}
+
+fn video_decodes(view: &CapsView, os: Os, codec: VideoCodec) -> bool {
+    match view {
+        // Every row of the codec counts: the facts name a source's profile number but not its
+        // depth or chroma, which pick a row (`Profile::of`); the worker refuses typed when the
+        // source's own row does not decode.
+        CapsView::V2(c) => c.rows(codec).any(|r| r.decode != CapLevel::None),
+        CapsView::Static => BACKENDS
+            .iter()
+            .any(|b| b.serves_without_answer(os, Direction::Decode, codec)),
+    }
+}
+
+/// A v2 audio row when the answer has one (6C Task 17), else this build's decoders (the
+/// worker is the same build).
+fn audio_decodes(view: &CapsView, codec: AudioCodec) -> bool {
+    let row = match view {
+        CapsView::V2(c) => c.audio.iter().find(|r| r.codec == codec),
+        CapsView::Static => None,
+    };
+    match row {
+        Some(r) => r.decode != CapLevel::None,
+        None => audio_decoder_for(Some(codec)).is_some(),
+    }
+}
+
+/// `CODEC_UNAVAILABLE {asset, codec, direction: decode, assets: [{asset, track, codec,
+/// direction} | {asset, reason: probe, probeError}]}`: every source nothing here decodes, and
+/// every media original whose shallow probe failed.
+pub(super) fn codecs(f: &PreflightFacts) -> Option<CoreError> {
+    let os = f.os.unwrap_or_else(Os::current);
+    let view = f.caps_view();
+    let mut rows: Vec<Value> = Vec::new();
+    for o in &f.render.originals {
+        if let (OriginalState::Ok, Some(code)) = (o.state, &o.probe_error) {
+            rows.push(json!({ "asset": o.asset, "reason": "probe", "probeError": code }));
+        }
+    }
+    for c in &f.render.codecs {
+        if let Some(v) = c.video.filter(|v| !video_decodes(&view, os, v.codec)) {
+            rows.push(json!({ "asset": c.asset, "track": "video", "codec": v.codec, "direction": "decode" }));
+        }
+        if let Some(a) = c.audio.filter(|a| !audio_decodes(&view, a.codec)) {
+            rows.push(json!({ "asset": c.asset, "track": "audio", "codec": a.codec, "direction": "decode" }));
+        }
+    }
+    let first = rows.first()?.clone();
+    let mut seen = BTreeSet::new();
+    let assets: Vec<&str> = rows
+        .iter()
+        .filter_map(|r| r["asset"].as_str())
+        .filter(|a| seen.insert(*a))
+        .collect();
+    let mut details = json!({ "asset": first["asset"], "direction": "decode", "assets": rows });
+    if let Some(codec) = first.get("codec") {
+        details["codec"] = codec.clone();
+    }
+    Some(
+        CoreError::new(
+            "CODEC_UNAVAILABLE",
+            format!(
+                "nothing on this machine decodes the sources {}",
+                names(assets)
+            ),
+        )
+        .with_details(details)
+        .with_fix(
+            "see fin media caps for what this machine decodes; the codec plugin adds more, or \
+             transcode the sources",
+        ),
+    )
+}
+
+/// `CAPTIONS_UNMEASURED {items, keys, captions}`: every caption block in the range without a
+/// layout, the font keys concerned (sorted, once each) and each block's reason.
+pub(super) fn captions(f: &PreflightFacts) -> Option<CoreError> {
+    let u = &f.render.refs.unmeasured;
+    if u.is_empty() {
+        return None;
+    }
+    let items: Vec<&str> = u.iter().map(|c| c.item.as_str()).collect();
+    let keys: BTreeSet<&str> = u
+        .iter()
+        .flat_map(|c| c.keys.iter().map(String::as_str))
+        .collect();
+    Some(
+        CoreError::new(
+            "CAPTIONS_UNMEASURED",
+            format!(
+                "captions in the range have no layout: {}",
+                names(items.iter().copied())
+            ),
+        )
+        .with_details(json!({ "items": items, "keys": keys, "captions": u }))
+        .with_fix("fetch the fonts the captions use (fin fonts fetch), then run fin render again"),
+    )
+}
+
+/// The layer codes with a refusal of their own, in this order; any other refusing code
+/// follows, in the order first met.
+const LAYER_ORDER: [&str; 4] = [
+    "LAYER_UNAVAILABLE",
+    "MATTE_MISSING",
+    "LUT_INVALID",
+    "TEMPLATE_INVALID",
+];
+
+/// The layer verdicts grouped by code: the refusing ones (by `export::severity`) and the
+/// warning ones, each code once listing every entry.
+pub(super) fn layers(f: &PreflightFacts) -> (Vec<CoreError>, Vec<CoreError>) {
+    let mut groups: Vec<(&str, Vec<Value>)> = Vec::new();
+    for l in &f.layers {
+        let mut row = Map::new();
+        // Spec 6 §17: `LAYER_UNAVAILABLE {items: [{item, code}]}`; every row names its code.
+        row.insert("code".into(), json!(l.code));
+        if let Some(i) = &l.item {
+            row.insert("item".into(), json!(i));
+        }
+        if let Some(a) = &l.asset {
+            row.insert("asset".into(), json!(a));
+        }
+        for (k, v) in &l.details {
+            row.entry(k.clone()).or_insert_with(|| v.clone());
+        }
+        match groups.iter_mut().find(|(c, _)| *c == l.code) {
+            Some((_, rows)) => rows.push(Value::Object(row)),
+            None => groups.push((l.code.as_str(), vec![Value::Object(row)])),
+        }
+    }
+    let rank = |code: &str| {
+        LAYER_ORDER
+            .iter()
+            .position(|c| *c == code)
+            .unwrap_or(LAYER_ORDER.len())
+    };
+    // Stable: codes outside the table keep the order first met.
+    groups.sort_by_key(|(c, _)| rank(c));
+    let (mut refuse, mut warn) = (Vec::new(), Vec::new());
+    for (code, rows) in groups {
+        let e = layer_error(code, rows);
+        match severity::of(code) {
+            Severity::Refuse => refuse.push(e),
+            Severity::Warn => warn.push(e),
+        }
+    }
+    (refuse, warn)
+}
+
+fn layer_error(code: &str, rows: Vec<Value>) -> CoreError {
+    // Codes the other checks list by asset are listed by asset here too, so a layer verdict
+    // merges into the same list (`merge_same_code`).
+    let by_asset = matches!(
+        code,
+        "LUT_INVALID"
+            | "TEMPLATE_INVALID"
+            | "ORIGINALS_MISSING"
+            | "ASSET_CHANGED"
+            | "CODEC_UNAVAILABLE"
+    );
+    let (key, id) = if by_asset {
+        ("assets", "asset")
+    } else {
+        ("items", "item")
+    };
+    let ids: Vec<String> = rows
+        .iter()
+        .map(|r| {
+            r[id]
+                .as_str()
+                .or(r["item"].as_str())
+                .or(r["asset"].as_str())
+                .unwrap_or("?")
+                .to_string()
+        })
+        .collect();
+    let listed = names(ids.iter().map(String::as_str));
+    // A code whose spec shape names one entry keeps it (the first) beside the list.
+    let mut details = match (code, rows.first()) {
+        ("LAYER_UNAVAILABLE", _) | (_, None) => Map::new(),
+        (_, Some(first)) => first.as_object().cloned().unwrap_or_default(),
+    };
+    details.insert(key.into(), Value::Array(rows));
+    let (message, fix) = match code {
+        "LAYER_UNAVAILABLE" => (
+            format!("layers in the range cannot be drawn in an export: {listed}"),
+            Some(
+                "remove or replace those layers, or export a range without them (fin look shows what is skipped)",
+            ),
+        ),
+        "MATTE_MISSING" => (
+            format!(
+                "the matte of {listed} is missing (a look draws it unmasked; an export refuses)"
+            ),
+            Some("restore the matte or remove the mask"),
+        ),
+        "LUT_INVALID" => (
+            format!("the LUT {listed} cannot be read"),
+            Some("fix or replace the .cube file, or remove the effect that uses it"),
+        ),
+        "TEMPLATE_INVALID" => (
+            format!("the graphic template {listed} is invalid"),
+            Some("fix or replace the template, or remove the graphics that use it"),
+        ),
+        _ => (format!("{code} for {listed} in the range"), None),
+    };
+    CoreError {
+        code: code.to_string(),
+        message,
+        details: Value::Object(details),
+        fix: fix.map(str::to_string),
+    }
+}

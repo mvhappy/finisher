@@ -38,7 +38,7 @@ export interface PathEnv {
    * table cannot be read. Absent where the platform keeps no table the guard can read (darwin,
    * Windows) or the env models none (a virtual file system).
    */
-  readonly mounts?: () => readonly string[];
+  readonly mounts?: (() => readonly string[]) | undefined;
 }
 
 /** The platform whose path functions resolve against this host's file system. */
@@ -62,8 +62,24 @@ export function mountPointsOf(text: string): string[] {
   return out;
 }
 
+// darwin's mount table, from fin-node (`cli-home.ts` sets it), so the guard's modules and their
+// tests load without fin-node; unset, a darwin search uses the bounded folder scan.
+let darwinMounts: (() => readonly string[]) | undefined;
+/** Sets where a darwin host reads its mount table (`cli-home.ts`: fin-node's `mountPoints`). */
+export function setHostMountTable(table: (() => readonly string[]) | undefined): void {
+  darwinMounts = table;
+}
+
 function makeHostEnv(platform: NodeJS.Platform): PathEnv {
   return {
+    // darwin's table where production set one (read at each check: the env is shared).
+    ...(platform === "darwin" && process.platform === "darwin"
+      ? {
+          get mounts() {
+            return darwinMounts;
+          },
+        }
+      : {}),
     // Linux keeps a mount table a process can read; this host's, read afresh each call.
     ...(platform === "linux" && process.platform === "linux" ? { mounts: () => mountPointsOf(readFileSync("/proc/self/mountinfo", "utf8")) } : {}),
     platform,
