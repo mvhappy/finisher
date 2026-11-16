@@ -15,7 +15,7 @@ use fin_core::layout::{
     Align, FaceRef, Measured, TextLayout, TextMeasurer, TextRequest, TextStyle,
 };
 use fin_testfonts as tf;
-use fin_text::{Measurer, ShapedText, ShapedWord};
+use fin_text::{Measurer, Shaped, ShapedText, ShapedWord};
 use serde::Deserialize;
 
 /// The generated corpus fonts plus `kern` (`TestKern`) and `arabic` (`TestArabic`).
@@ -62,7 +62,10 @@ fn layout(m: &Measurer, r: &TextRequest) -> TextLayout {
 }
 
 fn shape(m: &Measurer, r: &TextRequest) -> ShapedText {
-    m.shape(r).unwrap()
+    match m.shape(r).unwrap() {
+        Shaped::Text(s) => s,
+        other => panic!("expected glyphs, got {other:?}"),
+    }
 }
 
 #[derive(Deserialize)]
@@ -76,7 +79,18 @@ fn corpus() -> Vec<Case> {
         .cases
 }
 
-/// The shaping cases beyond the 4C corpus, by id.
+/// One pinned request. `marks`: it shapes combining marks, which the shaper moves off the
+/// baseline and may place left of their base.
+struct Pinned {
+    id: String,
+    req: TextRequest,
+    marks: bool,
+}
+
+/// The generated-corpus cases that shape combining marks.
+const MARKED: [&str; 2] = ["combining-mark", "tracking-marks"];
+
+/// The shaping cases beyond the 4C corpus, by id (none shapes a combining mark).
 fn extra(refs: &BTreeMap<String, FaceRef>) -> Vec<(String, TextRequest)> {
     let mut wrapped = req(
         &["AV", "abc", "بتث", "de", "中x"],
@@ -106,15 +120,27 @@ fn extra(refs: &BTreeMap<String, FaceRef>) -> Vec<(String, TextRequest)> {
 }
 
 /// Every request this file pins: the generated corpus, then [`extra`].
-fn requests(refs: &BTreeMap<String, FaceRef>) -> Vec<(String, TextRequest)> {
-    let mut all: Vec<(String, TextRequest)> = corpus()
+fn requests(refs: &BTreeMap<String, FaceRef>) -> Vec<Pinned> {
+    let cases = corpus();
+    for id in MARKED {
+        assert!(cases.iter().any(|c| c.id == id), "{id} is a corpus case");
+    }
+    let mut all: Vec<Pinned> = cases
         .iter()
         .map(|c| {
             let fs = c.fonts.iter().map(|f| refs[f].clone()).collect();
-            (c.id.clone(), c.request(fs))
+            Pinned {
+                id: c.id.clone(),
+                req: c.request(fs),
+                marks: MARKED.contains(&c.id.as_str()),
+            }
         })
         .collect();
-    all.extend(extra(refs));
+    all.extend(extra(refs).into_iter().map(|(id, req)| Pinned {
+        id,
+        req,
+        marks: false,
+    }));
     all
 }
 
@@ -136,13 +162,14 @@ fn shaped_hash(s: &ShapedText) -> String {
         text.push_str(&format!("{} {} {}", b.line, b.x, b.width));
         for g in &w.glyphs {
             text.push_str(&format!(
-                " {}:{}:{}:{:08x}:{:08x}:{:08x}",
+                " {}:{}:{}:{:08x}:{:08x}:{:08x}:{}",
                 g.font,
                 g.face,
                 g.id,
                 g.x.to_bits(),
                 g.y.to_bits(),
-                g.size.to_bits()
+                g.size.to_bits(),
+                g.weight
             ));
         }
         text.push('\n');
@@ -204,7 +231,7 @@ fn measure_unchanged_over_corpus() {
 #[test]
 fn shape_boxes_equal_measure_boxes() {
     let (m, refs) = fonts();
-    for (id, r) in requests(&refs) {
+    for Pinned { id, req: r, marks } in requests(&refs) {
         let l = layout(&m, &r);
         let s = shape(&m, &r);
         let boxes: Vec<_> = s.words.iter().map(|w| w.word_box.clone()).collect();
@@ -221,17 +248,18 @@ fn shape_boxes_equal_measure_boxes() {
                     "{id}: {g:?}"
                 );
                 assert_eq!(g.size, r.style.size as f32, "{id}");
-                if !id.contains("mark") {
+                assert_eq!(g.weight, r.style.weight, "{id}");
+                if !marks {
                     assert_eq!(to_64(g.y), line.baseline, "{id}: {g:?}");
                 }
             }
-            if !id.contains("mark") {
+            if !marks {
                 assert!(w.glyphs.windows(2).all(|p| p[0].x <= p[1].x), "{id}: {w:?}");
             }
         }
     }
     // Shaping leaves the cache as measuring does, and answers the same the second time.
-    let r = &requests(&refs)[0].1;
+    let r = &requests(&refs)[0].req;
     assert_eq!(shape(&m, r), shape(&m, r));
 }
 
@@ -351,22 +379,118 @@ fn shape_fallback_face_recorded() {
 }
 
 #[test]
-fn shape_unavailable_is_font_missing() {
+fn shape_unavailable_is_measures_unavailable() {
     let (_, refs) = fonts();
     let mut partial = MapBytes::default();
     partial.add(tf::test_sans());
     let m = Measurer::new(Arc::new(partial));
-    let err = m
-        .shape(&req(&["a中"], faces(&refs, &["sans", "han"]), 20.0))
-        .unwrap_err();
-    assert_eq!(err.code, "FONT_MISSING");
+    let r = req(&["a中"], faces(&refs, &["sans", "han"]), 20.0);
+    let missing = vec![refs["han"].sha256.clone()];
     assert_eq!(
-        err.details["missing"],
-        serde_json::json!([refs["han"].sha256])
+        m.shape(&r).unwrap(),
+        Shaped::Unavailable {
+            missing: missing.clone()
+        }
     );
+    assert_eq!(m.measure(&r).unwrap(), Measured::Unavailable { missing });
     // Validation is measure's.
     let err = m.shape(&req(&["a"], vec![], 20.0)).unwrap_err();
     assert_eq!(err.code, "INVALID_OP");
+}
+
+#[test]
+fn shape_carries_weight() {
+    let (m, refs) = fonts();
+    // `TestVar` (variable on `wght`, default 400) with the static `TestHan` behind it.
+    let at = |weight: u16| {
+        let mut r = req(&["aa中"], faces(&refs, &["var", "han"]), 100.0);
+        r.style.weight = weight;
+        shape(&m, &r)
+    };
+    for weight in [400, 600, 700] {
+        let s = at(weight);
+        let g = &s.words[0].glyphs;
+        assert_eq!(g.len(), 3, "{s:?}");
+        // Every glyph draws at the weight it was shaped and measured at, the fallback's too.
+        assert!(g.iter().all(|g| g.weight == weight), "{weight}: {g:?}");
+        assert_eq!(g[2].font, refs["han"].sha256);
+        // `a` advances 550 units at 400, +200 at 900, linearly (1 unit = 0.1 px).
+        let delta = f32::from(tf::VARIABLE_DELTA) * f32::from(weight - 400) / 500.0;
+        let step = g[1].x - g[0].x;
+        assert!(
+            (step - (550.0 + delta) * 0.1).abs() < 1e-3,
+            "{weight}: {step}"
+        );
+    }
+}
+
+/// The ink box `(x, width)` in 1/64 px of `w`'s glyphs, each drawn `50..advance − 50` units
+/// (`spec`'s default rectangle), as fin-text computes it.
+fn rect_box(spec: &tf::Spec, w: &ShapedWord) -> (i32, i32) {
+    let chars: Vec<char> = spec.chars.chars().collect();
+    let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+    for g in &w.glyphs {
+        let advance = f32::from((spec.advance)(chars[usize::from(g.id) - 1]));
+        let scale = g.size / 1000.0;
+        lo = lo.min(g.x + 50.0 * scale);
+        hi = hi.max(g.x + (advance - 50.0) * scale);
+    }
+    (to_64(lo), to_64(hi) - to_64(lo))
+}
+
+#[test]
+fn shape_glyphs_sit_in_their_boxes() {
+    let (m, refs) = fonts();
+    // Centred, right-aligned and tracked lines (LTR and RTL): each word's box is the ink of
+    // exactly its glyphs where `shape` places them.
+    for (id, spec) in [
+        ("center", &tf::SANS),
+        ("right", &tf::SANS),
+        ("letter-spacing", &tf::SANS),
+        ("tracking-right", &tf::SANS),
+        ("tracking-rtl-center", &tf::RTL),
+        ("rtl-lines", &tf::RTL),
+    ] {
+        let c = corpus().into_iter().find(|c| c.id == id).unwrap();
+        let fs = c.fonts.iter().map(|f| refs[f].clone()).collect();
+        let s = shape(&m, &c.request(fs));
+        for w in &s.words {
+            assert!(!w.glyphs.is_empty(), "{id}");
+            let b = &w.word_box;
+            assert_eq!(rect_box(spec, w), (b.x, b.width), "{id}: {w:?}");
+        }
+    }
+    // Alignment moves a line's glyphs and boxes together: right-aligned, every glyph sits
+    // where the left-aligned one does, shifted by its word's box.
+    let mut r = req(&["one", "two"], faces(&refs, &["sans"]), 64.0);
+    r.max_width = Some(400.0);
+    let left = shape(&m, &r);
+    for align in [Align::Center, Align::Right] {
+        r.style.align = align;
+        let moved = shape(&m, &r);
+        for (a, b) in left.words.iter().zip(&moved.words) {
+            let shift = (b.word_box.x - a.word_box.x) as f32 / 64.0;
+            assert!(shift > 0.0, "{align:?}");
+            for (ga, gb) in a.glyphs.iter().zip(&b.glyphs) {
+                assert!((gb.x - ga.x - shift).abs() <= 1.0 / 64.0, "{align:?}");
+            }
+        }
+    }
+    // Tracking: 0.1 em at 100 px opens every gap inside a word by exactly 10 px.
+    let mut r = req(&["WaW"], faces(&refs, &["sans"]), 100.0);
+    let plain = shape(&m, &r);
+    r.style.letter_spacing = 0.1;
+    let tracked = shape(&m, &r);
+    let steps = |s: &ShapedText| -> Vec<f32> {
+        s.words[0]
+            .glyphs
+            .windows(2)
+            .map(|p| p[1].x - p[0].x)
+            .collect()
+    };
+    for (p, t) in steps(&plain).iter().zip(steps(&tracked)) {
+        assert!((t - p - 10.0).abs() < 1e-3, "{p} -> {t}");
+    }
 }
 
 #[derive(Debug, Default, Deserialize, serde::Serialize)]
@@ -382,7 +506,7 @@ fn shape_wasm32_identical() {
     let (m, refs) = fonts();
     let hashes: BTreeMap<String, String> = requests(&refs)
         .iter()
-        .map(|(id, r)| (id.clone(), shaped_hash(&shape(&m, r))))
+        .map(|p| (p.id.clone(), shaped_hash(&shape(&m, &p.req))))
         .collect();
     if common::blessing() {
         let golden = ShapedGolden { shaped: hashes };

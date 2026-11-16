@@ -7,7 +7,8 @@
 //! and the fixed locale `en-US`; output is in 1/64 px integers.
 //!
 //! [`Measurer::shape`] is `measure`'s glyph-level twin over the same pass (6D Decision 18):
-//! each word's glyphs (font SHA-256, face, glyph id, position, size) beside its box.
+//! each word's glyphs (font SHA-256, face, glyph id, position, size, weight) beside its box,
+//! or `Shaped::Unavailable` exactly where `measure` answers `Measured::Unavailable`.
 
 mod fallback;
 mod info;
@@ -26,7 +27,7 @@ use serde_json::json;
 
 pub use info::{FaceInfo, MIN_OTHER, font_info};
 pub use intern::{intern, interned, interned_count};
-pub use shape::{Glyph, ShapedText, ShapedWord};
+pub use shape::{Glyph, Shaped, ShapedText, ShapedWord};
 
 /// Font bytes by SHA-256 (lowercase hex). The provider returns only bytes it has verified to
 /// have that hash; `None` when it has none.
@@ -178,7 +179,7 @@ impl TextMeasurer for Measurer {
     fn measure(&self, req: &TextRequest) -> Result<Measured, CoreError> {
         // The shared pass; its glyphs are dropped (`shape` keeps them).
         Ok(
-            match self.with_system(req, |sys| measure::pass(sys, req).layout)? {
+            match self.with_system(req, |sys| measure::pass(sys, req, false).layout)? {
                 Ok(layout) => Measured::Layout(layout),
                 Err(missing) => Measured::Unavailable { missing },
             },

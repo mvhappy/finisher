@@ -5,7 +5,6 @@
 
 use fin_core::CoreError;
 use fin_core::layout::{TextRequest, WordBox};
-use serde_json::json;
 
 use crate::Measurer;
 use crate::measure::{self, Pass};
@@ -27,6 +26,11 @@ pub struct Glyph {
     pub y: f32,
     /// The size the glyph is shaped at, in px per em.
     pub size: f32,
+    /// The weight it is shaped and inked at: the request's, on every face (fallbacks
+    /// included). A renderer sets a variable face's `wght` to it, clamped to the axis (as
+    /// cosmic-text's own renderer does); a static face ignores it. `wght` is the only
+    /// variation axis a request drives.
+    pub weight: u16,
 }
 
 /// One request word: its glyphs (left to right) and its box, equal to `measure`'s.
@@ -40,6 +44,17 @@ pub struct ShapedWord {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShapedText {
     pub words: Vec<ShapedWord>,
+}
+
+/// What [`Measurer::shape`] answers, as `Measured` does for `measure`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Shaped {
+    Text(ShapedText),
+    /// Exactly `measure`'s `Measured::Unavailable`, with the same list: nothing to draw. No
+    /// error code of its own; the caller names it (`CAPTIONS_UNMEASURED`, `PLAN_MISMATCH`).
+    Unavailable {
+        missing: Vec<String>,
+    },
 }
 
 fn named(sys: &System, pass: Pass) -> ShapedText {
@@ -60,6 +75,7 @@ fn named(sys: &System, pass: Pass) -> ShapedText {
                         x: p.x,
                         y: p.y,
                         size: p.size,
+                        weight: p.weight,
                     }
                 })
                 .collect(),
@@ -70,21 +86,18 @@ fn named(sys: &System, pass: Pass) -> ShapedText {
 }
 
 impl Measurer {
-    /// The glyphs and word boxes of `req`, from the pass `measure` runs (same validation,
-    /// same cached systems). Where `measure` answers `Unavailable`, this fails `FONT_MISSING`
-    /// with `details.missing` (the same SHA-256 list): there is nothing to draw.
-    pub fn shape(&self, req: &TextRequest) -> Result<ShapedText, CoreError> {
-        match self.with_system(req, |sys| {
-            let pass = measure::pass(sys, req);
-            named(sys, pass)
-        })? {
-            Ok(shaped) => Ok(shaped),
-            Err(missing) => Err(CoreError::new(
-                "FONT_MISSING",
-                "the text's font files are not all available",
-            )
-            .with_details(json!({ "missing": missing }))
-            .with_fix("fetch the project's fonts (fin fonts fetch)")),
-        }
+    /// The glyphs and word boxes of `req`, from the pass `measure` runs (same validation and
+    /// errors, same cached systems). `Unavailable` exactly where `measure` answers it, with
+    /// the same `missing` list.
+    pub fn shape(&self, req: &TextRequest) -> Result<Shaped, CoreError> {
+        Ok(
+            match self.with_system(req, |sys| {
+                let pass = measure::pass(sys, req, true);
+                named(sys, pass)
+            })? {
+                Ok(shaped) => Shaped::Text(shaped),
+                Err(missing) => Shaped::Unavailable { missing },
+            },
+        )
     }
 }
