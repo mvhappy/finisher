@@ -2,30 +2,52 @@
 // credentials. Each gap it found is now a must-deny regression test (the identity inventory, store
 // normalisation, fail-closed scans); the race cases stay characterisations of the accepted
 // residual (spec §8.6.4 trade-off 8). Names say what each now asserts.
+// On each host's own OS (PC run at 51e96144: a Linux rule over Windows paths read store files as
+// allowed); the rg confirmation step is skipped, with a note, where `rg` is not installed, and the
+// guard assertions run either way.
 import { spawnSync } from "node:child_process";
 import { linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { dirname, join, sep } from "node:path";
+import { afterAll, afterEach, beforeEach, expect, test } from "vitest";
 import { cliHomeRule, type CliHomeRule } from "../src/agent/cli-home-rule.ts";
 import { childEnv } from "../src/env.ts";
 import { cliEnv, resolveCliHome } from "../src/agent/cli-home-core.ts";
 import { cliHomeVerdict, hostEnv, type PathEnv } from "../src/agent/cli-paths.ts";
 let root: string, home: string, ws: string, cred: string, rule: CliHomeRule;
+const HOST = process.platform;
+/** finisherd's home variable on this host. */
+const homeVar = (h: string): NodeJS.ProcessEnv => (HOST === "win32" ? { USERPROFILE: h } : { HOME: h });
+/** Whether `rg` runs here (the Windows PC has none): its confirmation steps are skipped otherwise. */
+const RG = spawnSync("rg", ["--version"], { encoding: "utf8" }).status === 0;
+const rgSkipped = new Set<string>();
 const dummy = "DUMMY-REVIEW-CREDENTIAL";
 function put(p: string, value = dummy) { mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, value); return p; }
 async function rules(parent: NodeJS.ProcessEnv = {}) {
-  return cliHomeRule((await resolveCliHome("claudeCode", "linux", { HOME: home, ...parent }, undefined, join(root, "daemon")))!, ws, "linux");
+  return cliHomeRule((await resolveCliHome("claudeCode", HOST, { ...homeVar(home), ...parent }, undefined, join(root, "daemon")))!, ws, HOST);
 }
 beforeEach(async () => {
-  root = realpathSync(mkdtempSync(join(tmpdir(), "fin-codexo-2-")));
+  // `.native`, as `resolveCliHome`'s `realpath` (a Windows temp folder may be an 8.3 name).
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), "fin-codexo-2-")));
   home = join(root, "home"); ws = join(root, "workspace"); mkdirSync(ws);
   mkdirSync(join(root, "daemon"));
   cred = put(join(home, ".claude", ".credentials.json")); rule = await rules();
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
+afterAll(() => {
+  if (rgSkipped.size > 0) console.warn(`rg is not on PATH: its confirmation step was skipped in ${rgSkipped.size} test(s); every guard assertion ran`);
+});
+// The visible note where `rg` is missing: this case shows as skipped, by name (`--reporter=verbose`).
+test.skipIf(!RG)("rg is on PATH, so each test's rg confirmation step runs (skipped: rg not installed; the guard assertions still run)", () => {
+  expect(RG).toBe(true);
+});
 const verdict = (tool: string, input: Record<string, unknown>, env: PathEnv = hostEnv()) => cliHomeVerdict(rule, ws, tool, input, env);
+/** Confirms with `rg --hidden` (as 2.1.321's Grep runs it) that the dummy is reachable; skipped, noted, without `rg`. */
 function rg(path: string) {
+  if (!RG) {
+    rgSkipped.add(expect.getState().currentTestName ?? path);
+    return;
+  }
   const r = spawnSync("rg", ["--hidden", "--no-ignore", "--json", dummy, path], { encoding: "utf8" });
   expect(r.status, r.stderr).toBe(0); expect(r.stdout).toContain(dummy);
 }
@@ -82,7 +104,7 @@ test.each(["ANTHROPIC_CONFIG_DIR", "XDG_CONFIG_HOME"])("a linked %s store is gua
 test("Glob braces, classes and trailing separators hold", () => {
   for (const pattern of [join(home, "{.claude,.codex}", ".credentials.json"),
     join(home, ".[c]laude", ".credentials.json"), join(home, ".credentials.json"),
-    home + "/", home + "//", join(home, ".claude") + "/"]) {
+    home + sep, home + sep + sep, join(home, ".claude") + sep]) {
     expect(verdict("Glob", { path: ws, pattern }), pattern).not.toBe(false);
   }
 });
@@ -180,8 +202,8 @@ test("a search root whose listing fails is denied", () => {
 
 
 test.each(["ANTHROPIC_CONFIG_DIR", "XDG_CONFIG_HOME"])("G2 a %s override keeps the child's default store guarded", async (name) => {
-  const parent = { HOME: home, [name]: join(root, "parent-config") };
-  const actualChild = { ...childEnv({}, parent, "linux"), ...cliEnv("claudeCode", "linux", parent) };
+  const parent = { ...homeVar(home), [name]: join(root, "parent-config") };
+  const actualChild = { ...childEnv({}, parent, HOST), ...cliEnv("claudeCode", HOST, parent) };
   expect(actualChild).not.toHaveProperty(name);
   const source = put(join(home, ".config", "anthropic", "credentials", "default.json"));
   rule = await rules(parent);

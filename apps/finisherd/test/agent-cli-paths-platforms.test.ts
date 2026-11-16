@@ -279,3 +279,44 @@ describe("two layers (owner, 2026-11-15): confined, the guard is the CLI home's;
     expect(h.credentials).toContain("/home/u/.claude-work/.claude.json");
   });
 });
+
+describe("win32: the codexo-2 store cases with a Windows rule (PC run at 51e96144; any host)", () => {
+  // The PC run found `agent-cli-paths-codexo-2.test.ts` built its rule with Linux path functions
+  // over Windows paths, so these store files read as allowed there. With a `win32` rule each is
+  // denied: a relative store (as finisherd and as the CLI, in the workspace, resolve it), a padded
+  // one, a linked one by both spellings, and the explicit federation cache.
+  const ws = "C:\\w\\workspace";
+  const daemon = "C:\\w\\daemon";
+  const env = virtualFs("win32", {
+    [`${ws}\\a.txt`]: "file",
+    [`${daemon}\\x`]: "file",
+    "C:\\w\\store\\credentials\\default.json": "file",
+    "C:\\w\\store\\anthropic\\credentials\\default.json": "file",
+    "C:\\w\\store-link": { link: "C:\\w\\store" },
+    "C:\\w\\federation-cache\\0123456789abcdef.json": "file",
+  });
+  const rule = async (parent: NodeJS.ProcessEnv) => cliHomeRule((await resolveCliHome("claudeCode", "win32", { USERPROFILE: "C:\\Users\\u", ...parent }, async(env), daemon))!, ws, "win32");
+  const suffix = (name: string) => (name === "XDG_CONFIG_HOME" ? "anthropic\\credentials\\default.json" : "credentials\\default.json");
+  for (const name of ["ANTHROPIC_CONFIG_DIR", "XDG_CONFIG_HOME"]) {
+    test(`${name}: relative, padded and linked stores are denied`, async () => {
+      const rel = await rule({ [name]: "relative-config" });
+      for (const file_path of [`${ws}\\relative-config\\${suffix(name)}`, `${daemon}\\relative-config\\${suffix(name)}`, `relative-config\\${suffix(name)}`]) {
+        expect(cliHomeVerdict(rel, ws, "Read", { file_path }, env), file_path).not.toBe(false);
+      }
+      expect(cliHomeVerdict(rel, ws, "Grep", { path: ws, pattern: "x" }, env)).not.toBe(false);
+      const padded = await rule({ [name]: "  C:\\w\\store  " });
+      expect(cliHomeVerdict(padded, ws, "Read", { file_path: `C:\\w\\store\\${suffix(name)}` }, env)).not.toBe(false);
+      const linked = await rule({ [name]: "C:\\w\\store-link" });
+      for (const file_path of [`C:\\w\\store\\${suffix(name)}`, `C:\\w\\store-link\\${suffix(name)}`]) {
+        expect(cliHomeVerdict(linked, ws, "Read", { file_path }, env), file_path).not.toBe(false);
+      }
+    });
+  }
+  test("the explicit federation cache is denied, read and searched", async () => {
+    const r = await rule({ CLAUDE_CODE_FEDERATION_CACHE_DIR: "C:\\w\\federation-cache" });
+    expect(cliHomeVerdict(r, ws, "Read", { file_path: "C:\\w\\federation-cache\\0123456789abcdef.json" }, env)).not.toBe(false);
+    expect(cliHomeVerdict(r, ws, "Grep", { path: "C:\\w\\federation-cache", pattern: "x" }, env)).not.toBe(false);
+    // The workspace itself stays readable under each of these rules.
+    expect(cliHomeVerdict(r, ws, "Read", { file_path: "a.txt" }, env)).toBe(false);
+  });
+});
