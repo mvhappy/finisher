@@ -27,7 +27,8 @@ pub(crate) fn avoid_of(job: &StartJob) -> Result<BackendAvoid, JobError> {
 /// This machine's backends; in test-hooks builds with `FIN_TEST_FAKE_DECODER=<backend>:<codec>`
 /// (a `fin_media::backend` name and a codec's wire name), a fake hardware decoder of that name
 /// whose every packet fails (`DECODE_FAILED`) goes first: a platform decoder that opens but does
-/// not decode, on any machine.
+/// not decode, on any machine. `<backend>:<codec>:failOpen` makes one whose `open` fails
+/// instead, so the next candidate decodes (6E Task 16 review: the job reports that one).
 pub(crate) fn machine() -> ProbeResult {
     with_fake(fin_codecs::probe::backends())
 }
@@ -38,15 +39,20 @@ fn with_fake(p: ProbeResult) -> ProbeResult {
     let Ok(spec) = std::env::var("FIN_TEST_FAKE_DECODER") else {
         return p;
     };
-    let (name, codec) = spec
+    let (name, rest) = spec
         .split_once(':')
-        .expect("FIN_TEST_FAKE_DECODER=<backend>:<codec>");
+        .expect("FIN_TEST_FAKE_DECODER=<backend>:<codec>[:failOpen]");
+    let (codec, behaviour) = match rest.split_once(':') {
+        Some((codec, "failOpen")) => (codec, DecodeBehaviour::FailOpen),
+        Some((_, other)) => panic!("FIN_TEST_FAKE_DECODER: {other} is no behaviour"),
+        None => (rest, DecodeBehaviour::Corrupt),
+    };
     let name = fin_media::backend::backend(name)
         .unwrap_or_else(|| panic!("FIN_TEST_FAKE_DECODER: {name} is no backend"))
         .name;
     let codec: fin_media::VideoCodec = serde_json::from_value(codec.into())
         .unwrap_or_else(|e| panic!("FIN_TEST_FAKE_DECODER: {codec}: {e}"));
-    let fake = FakeDecoderBackend::new(name, true, &[codec]).behaving(DecodeBehaviour::Corrupt);
+    let fake = FakeDecoderBackend::new(name, true, &[codec]).behaving(behaviour);
     let mut decoders: Vec<std::sync::Arc<dyn fin_codecs::DecoderBackend>> = vec![fake.arc()];
     decoders.extend(p.decoders().iter().cloned());
     ProbeResult::new(decoders, p.encoders().to_vec())

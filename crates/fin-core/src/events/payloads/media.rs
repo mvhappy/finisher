@@ -151,7 +151,9 @@ pub enum RenderPhase {
 /// decoded nothing). Kinds (6B-1 Task 19): `media.look`; `media.proxy` (frames encoded, the
 /// proxy's size; its encoder is in `encoder` and in `render.stats`' `encode` rows);
 /// `media.thumbs` (thumbnails or sprites made, from the proxy or the original it decoded);
-/// `media.probeDeep` (its first frame).
+/// `media.probeDeep` (its first frame); `media.render` (6E Task 16: an export's first source
+/// decoded, its video encoder in `encoder`, the template's frame, `N` frames, and the output's
+/// seconds over the whole job's wall seconds).
 /// The audio kinds (6C plan Task 22: `media.pcm`, `media.waveform`, `media.listen`) name the
 /// audio codec they decoded, with `hw` false, `resolution` `sd` and `frames` samples ÷ 1,024.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -178,8 +180,8 @@ pub struct JobMedia {
     pub cache_hit: bool,
     pub copy_path: CopyPath,
     /// The encode that made the job's output (owner answer 6, 2026-11-14; spec 6 §26.7):
-    /// `media.proxy`'s video encoder. Absent for the kinds that encode nothing and on entries
-    /// written before the field (additive, no `kv` bump).
+    /// `media.proxy`'s and `media.render`'s video encoder. Absent for the kinds that encode
+    /// nothing and on entries written before the field (additive, no `kv` bump).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "JobEncoder")]
     pub encoder: Option<JobEncoder>,
