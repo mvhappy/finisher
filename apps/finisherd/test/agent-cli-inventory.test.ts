@@ -44,8 +44,10 @@ test("only secrets count: a hardlinked settings.json or CLAUDE.md neither denies
   expect(listed.some((p) => under(p, ws)), "the search root was listed").toBe(false);
   // Their aliases are guarded by path only (spec §8.6.4, a residual).
   expect(cliHomeVerdict(rule, ws, "Read", { file_path: join(outside, "settings.json.link") }, env)).toBe(false);
-  // The inventory never lists Claude's or Codex's own folders: their secrets have fixed names.
-  expect(listed.some((p) => under(p, join(home, ".claude")) || under(p, join(home, ".codex")))).toBe(false);
+  // Claude's own folder is listed only at its top, for the legacy state file's staging names
+  // (review 7D codexo-4 S2); never below it, and Codex's never: their secrets have fixed names.
+  expect(listed.filter((p) => under(p, join(home, ".claude")))).toEqual(listed.filter((p) => p === join(home, ".claude")));
+  expect(listed.some((p) => under(p, join(home, ".codex")))).toBe(false);
 });
 
 test("the inventory lists only its credential folders (S4: the spy's listing allowance)", () => {
@@ -102,16 +104,15 @@ test("a stat that fails other than 'not there' (EACCES) leaves the inventory inc
   expect(cliHomeVerdict(rule, ws, "Read", { file_path: pkg })).toBe(false);
 });
 
-test("the inventory is cached, and rebuilt when a credential folder or file changes (S5)", () => {
+test("the inventory is recomputed on every check: a new credential folder entry or link counts at once (S5; codexo-4)", () => {
   const credentials = join(home, ".config", "anthropic", "credentials");
   const work = put(join(credentials, "work.json"));
-  // Built once (its link check, `lstat`, runs only in a build); the folder is re-listed on every
-  // check (PC run at f5d0799d: its mtime alone is not trusted).
-  const linkChecks: string[] = [];
-  const { env, listed } = listing({ lstat: (p) => (linkChecks.push(p), hostEnv().lstat(p)) });
+  // Nothing is kept between decisions (reviews 7D codexo-4 B1/S1, the PC run at f5d0799d): the
+  // folder is listed on every check.
+  const { env, listed } = listing();
   for (let i = 0; i < 3; i++) expect(cliHomeVerdict(rule, ws, "Read", { file_path: join(ws, "a.txt") }, env)).toBe(false);
-  expect(linkChecks.filter((p) => p === work)).toHaveLength(1);
   expect(listed.filter((p) => p === credentials)).toHaveLength(3);
+  expect(work).toBe(join(credentials, "work.json"));
   // A new profile file, linked into the workspace: the folder's stamp changed, so it is rebuilt.
   const fresh = put(join(credentials, "new.json"));
   linkSync(fresh, join(ws, "a.txt"));

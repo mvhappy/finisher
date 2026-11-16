@@ -6,20 +6,20 @@
 //   ones are `stat`ed; only folders whose secret names cannot be known are listed (HOME's
 //   `.claude.json*`, the Anthropic `credentials/`, the federation cache, the secure-storage folder;
 //   while unconfined `<server-data>/auth/`). A file counts when it is regular and `nlink > 1`: a
-//   file with one link has no alias. A secret that is a symlink (or a link in a listed folder)
-//   also records its file target (`targets`, review 7D codexo-3 B1), whatever its link count.
+//   file with one link has no alias. A secret reached through a link (the file, or a folder on its
+//   way, a listed folder or a linked child folder) also records where it really is (`targets`,
+//   reviews 7D codexo-3 B1, codexo-4 B1), whatever its link count.
 // - **Incomplete**: a listed folder that exists but cannot be read, a walk past `SCAN_BUDGET`, or a
 //   `stat` failing other than "not there" (`EACCES`) leaves the inventory incomplete for that
 //   folder's device (`*` when the device is unknown either). Then any `nlink > 1` regular file on
 //   that device is refused (`incomplete`, with its own deny message): fail closed, but a hardlinked
 //   `node_modules` on another device stays readable, and the case needs an unreadable credential
 //   folder of the user's own.
-// - **Cached** per rule and file system, and checked before each use by re-`stat`ing what it was
-//   built from (each listed folder's identity and mtime, each counted file's identity and link
-//   count; a missing one as missing) and by **re-listing each listed folder and comparing its
-//   names** (PC run at f5d0799d: NTFS does not reliably bump a folder's mtime): a new file or link
-//   there rebuilds it. A link made between that
-//   check and the CLI's open is the race of spec §8.6.4 trade-off 8.
+// - **Recomputed on every check** (reviews 7D codexo-4 B1/S1, the PC run at f5d0799d): no cache
+//   that could go stale (NTFS does not reliably bump a folder's mtime; a same-inode move or a
+//   repointed link left old targets). Each secret path and listed folder is resolved through every
+//   link, file or directory, and where it lands elsewhere that place is a target. A link made
+//   between this check and the CLI's open is the race of spec §8.6.4 trade-off 8.
 // - **Scan**: a search runs it only when the path check allows the search (review 7D opus-r3 S4),
 //   and only while some identity is protected or the inventory is incomplete.
 import type { CliHomeRule, ScanDir } from "./cli-home-rule.ts";
@@ -42,9 +42,9 @@ export interface Inventory {
   /** The protected identities (`dev:ino`). */
   readonly ids: ReadonlySet<string>;
   /**
-   * Where a secret reached through a symlink really is (review 7D codexo-3 B1): the regular-file
-   * target of a fixed-name secret or of a link in a listed folder, whatever its link count. It is
-   * refused by path, before any exception (a credential linked into `skills/`).
+   * Where a secret reached through a link really is (reviews 7D codexo-3 B1, codexo-4 B1): the file
+   * (any link count), or a whole-folder secret's real subtree. Refused by path, before any
+   * exception (a credential, or the credential folder, linked into `skills/`).
    */
   readonly targets: ReadonlySet<string>;
   /** The devices of folders that could not be read in full (`*`: one whose device is unknown too). */
@@ -63,121 +63,95 @@ export function idOf(env: PathEnv, p: string): FileId | null | "error" {
   }
 }
 
-interface Entry {
-  readonly inv: Inventory;
-  /** Each path the inventory read and what it saw (`stamp`, or `-` for nothing there). */
-  readonly seen: ReadonlyMap<string, string>;
-  /**
-   * Each folder it listed, with its prefix and the names it saw (PC run at f5d0799d: NTFS does not
-   * reliably bump a folder's mtime on a new entry, so a folder's stamp is not trusted alone).
-   */
-  readonly listed: ReadonlyMap<string, { readonly prefix: string | undefined; readonly names: string | null }>;
-  /** False where a walk ran past the budget: rebuilt every time (still fail-closed: incomplete). */
-  readonly cacheable: boolean;
-}
-
-const cache = new WeakMap<PathEnv, WeakMap<CliHomeRule, Entry>>();
-
-const stampOf = (env: PathEnv, p: string): string => {
-  const id = idOf(env, p);
-  return id === null ? "-" : id === "error" ? "!" : id.stamp;
-};
-
-/** A symlink's regular-file target (`realpath`), or undefined: not a link, dangling, or not a file. */
-function linkTarget(env: PathEnv, p: string, id: FileId | null | "error"): string | undefined {
-  if (id === null || id === "error" || !id.isFile) return undefined;
+/** `p` resolved through every link on the way (`realpath`), or undefined where it cannot be. */
+function resolved(env: PathEnv, p: string): string | undefined {
   try {
-    return env.lstat(p).isSymbolicLink() ? env.realpath(p) : undefined;
+    return env.realpath(p);
   } catch {
     return undefined;
   }
 }
 
-function build(rule: CliHomeRule, env: PathEnv): Entry {
+/** Whether a listed folder entry passes its prefixes (none: every entry). */
+const named = (name: string, prefixes: readonly string[] | undefined) => prefixes === undefined || prefixes.some((x) => name.startsWith(x));
+
+/**
+ * The inventory, **recomputed on every check** (reviews 7D codexo-4 B1/S1 and the PC run at
+ * f5d0799d: a cache trusted folder stamps NTFS does not bump, and kept targets that a same-inode
+ * move or a repointed link had made stale). The folders are few and small; nothing is kept between
+ * decisions. Each secret path and listed folder is resolved through every link on the way, file or
+ * directory (`realpath`): where it lands elsewhere, that place is a target — the file, or for a
+ * whole-folder secret (no name prefix) the folder's subtree.
+ */
+function build(rule: CliHomeRule, env: PathEnv): Inventory {
   const ids = new Set<string>();
   const targets = new Set<string>();
   const unknown = new Set<string>();
-  const seen = new Map<string, string>();
-  const listed = new Map<string, { prefix: string | undefined; names: string | null }>();
-  let cacheable = true;
   const count = (p: string) => {
     const id = idOf(env, p);
     if (id === "error") {
       unknown.add("*");
-      seen.set(p, "!");
       return;
     }
-    seen.set(p, id === null ? "-" : id.stamp);
-    if (id !== null && id.isFile && id.nlink > 1) ids.add(id.key);
-    const t = linkTarget(env, p, id);
-    if (t !== undefined) targets.add(t);
+    if (id === null || !id.isFile) return;
+    if (id.nlink > 1) ids.add(id.key);
+    // Reached through a link anywhere on its path (the file or a folder above it): its real place.
+    const real = resolved(env, p);
+    if (real === undefined) unknown.add(id.dev);
+    else if (real !== p) targets.add(real);
   };
   for (const f of rule.credentials) count(f);
   const budget = { n: SCAN_BUDGET };
-  const walk = (dir: string, depth: number, prefix: string | undefined): void => {
+  const visited = new Set<string>();
+  const walk = (dir: string, depth: number, prefixes: readonly string[] | undefined): void => {
     const self = idOf(env, dir);
-    seen.set(dir, self === null ? "-" : self === "error" ? "!" : self.stamp);
     if (self === null || (self !== "error" && self.isFile)) return;
     if (self === "error") {
       unknown.add("*");
       return;
     }
+    const real = resolved(env, dir);
+    if (real === undefined) {
+      unknown.add(self.dev);
+      return;
+    }
+    // A link cycle, or a folder met twice: once is enough.
+    if (visited.has(real)) return;
+    visited.add(real);
+    // A whole-folder secret reached through a link: its real subtree is the secret's.
+    if (prefixes === undefined && real !== dir) targets.add(real);
     const entries = env.readdir(dir);
     if (entries === null) {
       unknown.add(self.dev);
-      // Unreadable now: a later check that can list it rebuilds.
-      listed.set(dir, { prefix, names: null });
       return;
     }
-    const names: string[] = [];
     for (const e of entries) {
       if (budget.n-- <= 0) {
         unknown.add(self.dev);
-        cacheable = false;
         return;
       }
-      if (prefix !== undefined && !e.name.startsWith(prefix)) continue;
-      names.push(e.name);
+      if (!named(e.name, prefixes)) continue;
       const child = env.path.join(dir, e.name);
-      // A link is never followed as a folder; a link to a file is a secret by its target (B1).
-      if (e.isSymbolicLink) count(child);
-      else if (e.isDir) {
+      if (e.isSymbolicLink) {
+        // Its kind is its target's: a folder is walked (bounded, cycle-free), a file counted.
+        const id = idOf(env, child);
+        if (id === "error") unknown.add("*");
+        else if (id !== null && !id.isFile) {
+          if (depth > 1) walk(child, depth - 1, undefined);
+        } else count(child);
+      } else if (e.isDir) {
         if (depth > 1) walk(child, depth - 1, undefined);
       } else count(child);
     }
-    listed.set(dir, { prefix, names: names.sort().join("\0") });
   };
   const dirs: readonly ScanDir[] = [...rule.credentialDirs, ...(rule.protected?.dirs ?? [])];
-  for (const d of dirs) walk(d.dir, d.depth, d.prefix);
-  return { inv: { ids, targets, unknown }, seen, listed, cacheable };
+  for (const d of dirs) walk(d.dir, d.depth, d.prefixes);
+  return { ids, targets, unknown };
 }
 
-/** A listed folder's names now (its prefix applied), as `build` records them; null where it cannot be listed. */
-function namesOf(env: PathEnv, dir: string, prefix: string | undefined): string | null {
-  const entries = env.readdir(dir);
-  if (entries === null) return null;
-  const names: string[] = [];
-  let n = SCAN_BUDGET;
-  for (const e of entries) {
-    if (n-- <= 0) return null;
-    if (prefix === undefined || e.name.startsWith(prefix)) names.push(e.name);
-  }
-  return names.sort().join("\0");
-}
-
-/**
- * The rule's inventory on `env`: cached, rebuilt when anything it was built from changed — a file's
- * or folder's identity, link count or stamp, or a listed folder's names (re-listed on every check:
- * the folders are few and small, and a folder's mtime alone is not trusted).
- */
+/** The rule's inventory on `env`, built afresh (`build`): no decision uses another's. */
 export function inventory(rule: CliHomeRule, env: PathEnv): Inventory {
-  let byRule = cache.get(env);
-  if (byRule === undefined) cache.set(env, (byRule = new WeakMap()));
-  const hit = byRule.get(rule);
-  if (hit !== undefined && hit.cacheable && [...hit.seen].every(([p, s]) => s !== "!" && stampOf(env, p) === s) && [...hit.listed].every(([d, l]) => namesOf(env, d, l.prefix) === l.names)) return hit.inv;
-  const fresh = build(rule, env);
-  byRule.set(rule, fresh);
-  return fresh.inv;
+  return build(rule, env);
 }
 
 /** Whether the inventory protects anything at all (else no target needs a `stat`). */
