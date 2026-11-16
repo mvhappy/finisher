@@ -323,17 +323,31 @@ pub fn commit_job_output(
     copy: Option<bool>,
     options: Option<CommitJobOptions>,
     cancel: Option<&CommitCancel>,
-) -> AsyncTask<CommitTask> {
-    let (no_replace, public_mode, confine, confine_id) =
-        options.map_or((false, false, None, None), |o| {
-            (
-                o.no_replace.unwrap_or(false),
-                o.public_mode.unwrap_or(false),
-                o.confine_root.map(PathBuf::from),
-                o.confine_root_id.as_deref().and_then(parse_id),
-            )
-        });
-    AsyncTask::new(CommitTask {
+) -> Result<AsyncTask<CommitTask>> {
+    let (no_replace, public_mode, confine, confine_id) = match options {
+        None => (false, false, None, None),
+        Some(o) => (
+            o.no_replace.unwrap_or(false),
+            o.public_mode.unwrap_or(false),
+            o.confine_root.map(PathBuf::from),
+            // A malformed identity is refused, never a skipped check.
+            o.confine_root_id
+                .as_deref()
+                .map(|s| {
+                    parse_id(s).ok_or_else(|| {
+                        reject(
+                            fin_core::CoreError::new(
+                                "INVALID_REQUEST",
+                                format!("confineRootId {s:?} is not \"<dev>:<ino>\""),
+                            )
+                            .with_details(serde_json::json!({ "field": "confineRootId" })),
+                        )
+                    })
+                })
+                .transpose()?,
+        ),
+    };
+    Ok(AsyncTask::new(CommitTask {
         from: from.into(),
         to: to.into(),
         cap: if max_bytes.is_finite() && max_bytes >= 0.0 {
@@ -347,10 +361,10 @@ pub fn commit_job_output(
         cancel: cancel.map(|c| c.inner.clone()),
         confine,
         confine_id,
-    })
+    }))
 }
 
-/// `"<dev>:<ino>"` as two integers; anything else is no identity (the walk still confines).
+/// `"<dev>:<ino>"` as two integers; anything else is `None` (the caller refuses it).
 fn parse_id(s: &str) -> Option<(u64, u64)> {
     let (dev, ino) = s.split_once(':')?;
     Some((dev.parse().ok()?, ino.parse().ok()?))

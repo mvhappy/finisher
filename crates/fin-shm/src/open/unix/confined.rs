@@ -45,9 +45,17 @@ pub(super) fn open_dest_dir<'p>(
         0,
     )
     .map_err(|e| match e.raw_os_error() {
-        Some(libc::ELOOP) | Some(libc::ENOTDIR) => {
-            escapes("the folder the commit is confined to is a link")
-        }
+        Some(libc::ELOOP) => escapes("the folder the commit is confined to is a link"),
+        // macOS answers a link opened `O_NOFOLLOW | O_DIRECTORY` with `ENOTDIR` too.
+        Some(libc::ENOTDIR) => match std::fs::symlink_metadata(root) {
+            Ok(m) if m.file_type().is_symlink() => {
+                escapes("the folder the commit is confined to is a link")
+            }
+            _ => Fail::new(
+                Reason::NotRegular,
+                "the folder the commit is confined to is not a folder",
+            ),
+        },
         _ => Fail::io(e),
     })?;
     if let Some(want) = root_id {

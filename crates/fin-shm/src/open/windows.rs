@@ -5,9 +5,10 @@
 //! ancestor being renamed or replaced meanwhile: what catches a redirected open is the last
 //! check, the file's final path (`GetFinalPathNameByHandleW`), which must be the walked one. The
 //! file must be a disk file (`GetFileType`), not a directory, device or reparse point. A
-//! confined commit's folders (`confined::hold`) are opened with traverse and list access, so
-//! leaving out `FILE_SHARE_DELETE` there does stop a rename, and the moved file's final path is
-//! checked against the root's as a backstop.
+//! confined commit (`confined.rs`) holds its folders with share-checked access, which stops a
+//! rename or a delete of them but not a reparse point set in place on an empty one, so it moves
+//! the file relative to the held folder's handle, verifies every handle it opens by its final
+//! path, never replaces, and checks the moved file's final path as a backstop.
 //!
 //! The refusal tests for junctions and reparse points are `#[cfg(windows)]` and need a Windows
 //! run (`tests/refusals.rs`).
@@ -16,7 +17,6 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
-use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Component, Path, Prefix};
 
@@ -353,6 +353,12 @@ fn rename_handle(h: &File, to: &Path, replace: bool) -> io::Result<()> {
     for s in &segments {
         name = join(&name, s);
     }
+    rename_relative(h, std::ptr::null_mut(), &name, replace)
+}
+
+/// Renames the file behind `h` to `name` relative to the directory handle `dir`
+/// (`FILE_RENAME_INFO.RootDirectory`; null: `name` is a full path).
+fn rename_relative(h: &File, dir: HANDLE, name: &[u16], replace: bool) -> io::Result<()> {
     let offset = std::mem::offset_of!(FILE_RENAME_INFO, FileName);
     let bytes = offset + (name.len() + 1) * 2;
     // u64s: aligned for the struct's handle field.
@@ -361,7 +367,7 @@ fn rename_handle(h: &File, to: &Path, replace: bool) -> io::Result<()> {
     // SAFETY: `buf` is zeroed, aligned and large enough for the header and the name + NUL.
     unsafe {
         (*info).Anonymous.ReplaceIfExists = replace;
-        (*info).RootDirectory = std::ptr::null_mut();
+        (*info).RootDirectory = dir;
         (*info).FileNameLength = (name.len() * 2) as u32;
         let dst = buf.as_mut_ptr().cast::<u8>().add(offset).cast::<u16>();
         std::ptr::copy_nonoverlapping(name.as_ptr(), dst, name.len());
@@ -435,19 +441,12 @@ fn move_fail(e: io::Error) -> Fail {
 }
 
 pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(), Fail> {
-    // Held until the move is done: the folders walked cannot be renamed under it.
-    let held = match plan.confine {
-        Some(root) => {
-            let held = confined::hold(root, plan.confine_id, to)?;
-            crate::hooks::run_after_confined_walk();
-            held
-        }
-        None => Vec::new(),
-    };
+    if let Some(root) = plan.confine {
+        return confined::commit(src, root, to, cap, plan);
+    }
     if !plan.copy {
         match rename_handle(&src.file, to, plan.replace) {
             Ok(()) => {
-                confined::backstop(&src.file, &held)?;
                 // No other handle can write it (no `FILE_SHARE_WRITE`), but a hard link may
                 // have been made since the checks.
                 let verdict = info(&src.file).and_then(|now| check_file(&now, cap));
@@ -468,31 +467,23 @@ pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(
     };
     plan.check_cancel()?;
     let tmp = dir.join(temp_name(name));
-    // Kept open through the move (`FILE_SHARE_DELETE` lets it be renamed; `DELETE` access lets the
-    // backstop remove it), so the backstop reads where the file itself landed.
     let mut out = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .access_mode(GENERIC_WRITE | DELETE)
-        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
         .open(&tmp)
         .map_err(Fail::io)?;
-    let done = copy_exact(&src.file, src.facts.size, &mut out, plan)
-        .and_then(|()| out.sync_all().map_err(Fail::io))
-        .and_then(|()| {
-            if plan.replace {
-                std::fs::rename(&tmp, to).map_err(Fail::io)
-            } else {
-                move_no_replace(&tmp, to).map_err(move_fail)
-            }
-        });
-    if let Err(f) = done {
+    let done = copy_exact(&src.file, src.facts.size, &mut out, plan).and_then(|()| {
         drop(out);
+        if plan.replace {
+            std::fs::rename(&tmp, to).map_err(Fail::io)
+        } else {
+            move_no_replace(&tmp, to).map_err(move_fail)
+        }
+    });
+    if let Err(f) = done {
         let _ = std::fs::remove_file(&tmp);
         return Err(f);
     }
-    confined::backstop(&out, &held)?;
-    drop(out);
     delete_on_close(&src.file);
     Ok(())
 }

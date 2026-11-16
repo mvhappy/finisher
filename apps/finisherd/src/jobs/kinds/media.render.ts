@@ -172,6 +172,10 @@ function commitError(e: unknown, jobDir: string, file: ExportReport["file"]): Fi
       "export to a local folder, or pass --overwrite to replace whatever is there",
     );
   }
+  if (err.code === "SHM_REFUSED" && d.reason === "replaceUnsupported") {
+    // Windows, an agent's export with --overwrite: refused until Batch G runs it on a host.
+    return finError("EXPORT_DESTINATION", "an agent's export does not replace a file on Windows yet", { reason: "exists", file }, "remove the existing file or export under a new name");
+  }
   if (err.code === "SHM_REFUSED" && d.reason === "escapes") {
     return finError("EXPORT_DESTINATION", "the export's folder left the project (a link in its place) after its checks; nothing was written", { reason: "protected", file }, "export to a folder of the project");
   }

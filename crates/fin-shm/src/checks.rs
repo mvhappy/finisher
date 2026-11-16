@@ -44,6 +44,9 @@ pub enum Reason {
     /// A confined commit's destination is not inside its confining folder, or a folder on the
     /// way there is a link (live or dangling) or a reparse point: nothing was moved.
     Escapes,
+    /// A confined commit on Windows was asked to replace an existing file: refused (fail closed
+    /// until a Windows host has run the confined commit, plan 6E Batch G); nothing was moved.
+    ReplaceUnsupported,
     /// Any other I/O failure (`details.cause` has the OS error).
     Io,
 }
@@ -70,6 +73,7 @@ impl Reason {
             Reason::Cancelled => "cancelled",
             Reason::Unsupported => "unsupported",
             Reason::Escapes => "escapes",
+            Reason::ReplaceUnsupported => "replaceUnsupported",
             Reason::Io => "io",
         }
     }

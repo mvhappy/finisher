@@ -10,7 +10,7 @@ import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { FinError, JobView } from "@finisher/contracts";
 import type { ExportReport, FormatTemplate, RenderParams, RenderResult } from "@finisher/core-types";
-import { CommitCancel, Engine, exportCommitBound, exportFileMatches, probe, renderFactsDigest, templateFind, testHooks, validateJobParams } from "@finisher/fin-node";
+import { CommitCancel, commitJobOutput, Engine, exportCommitBound, exportFileMatches, probe, renderFactsDigest, templateFind, testHooks, validateJobParams } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { finError, toFinError } from "../src/errors.ts";
@@ -785,6 +785,16 @@ describe("the commit (onSucceeded)", () => {
     const ok = await commit(c.k, ctxOf(s, { ...c.params, confine: "project" }, f.report, f.sizeCap));
     expect(ok).toMatchObject({ ok: true });
     expect(readFileSync(c.dest).equals(readFileSync(f.file))).toBe(true);
+  });
+
+  test("a malformed confineRootId is refused, never a skipped identity check", async () => {
+    const sd = realpathSync(mkdtempSync(join(work, "id-")));
+    const out = join(sd, "out.mp4");
+    writeFileSync(out, "x");
+    for (const confineRootId of ["bogus", "1:", ":2", "1:2:3", "-1:2"]) {
+      await expect(commitJobOutput(out, join(sd, "dest", "a.mp4"), 1 << 20, false, { noReplace: true, confineRoot: sd, confineRootId }), confineRootId).rejects.toMatchObject({ code: "INVALID_REQUEST" });
+    }
+    expect(existsSync(out)).toBe(true);
   });
 
   test("render_commit_timeout_cancels_copy", { timeout: 600_000 }, async () => {
