@@ -434,8 +434,13 @@ fn main() {
     diag::test_panic();
     let result = deadline::start().and_then(|()| run(std::env::args_os().collect()));
     let code = match &result {
+        // Ctrl-C while following a job (`fin render`, 6E Decision 21): 130 whatever the answer,
+        // also when the job had already finished and its report is printed.
+        Ok(doc) if interrupt::requested() => {
+            output::ok(doc);
+            interrupt::EXIT
+        }
         Ok(doc) => output::ok(doc),
-        // Ctrl-C while following a job (`fin render`, 6E Decision 21): 130 whatever the code.
         Err(e) if interrupt::requested() => {
             output::error(e);
             interrupt::EXIT

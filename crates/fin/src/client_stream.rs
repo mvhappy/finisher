@@ -19,6 +19,14 @@ use crate::output::unavailable;
 /// How often a waiting stream asks `go_on`.
 pub const TICK: Duration = Duration::from_millis(100);
 
+/// [`TICK`], or `FIN_TEST_STREAM_TICK_MS` (test hooks: a test that needs the stream's end, not
+/// the tick, to be the first thing fin sees after a Ctrl-C).
+fn tick() -> Duration {
+    crate::backend::test_hook("FIN_TEST_STREAM_TICK_MS")
+        .and_then(|v| v.to_str()?.parse::<u64>().ok())
+        .map_or(TICK, Duration::from_millis)
+}
+
 /// What the item callback wants next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Flow {
@@ -55,7 +63,7 @@ impl Client {
             if !go_on() {
                 return Ok(StreamEnd::Interrupted);
             }
-            let line = match self.conn.poll_line(TICK, &mut go_on) {
+            let line = match self.conn.poll_line(tick(), &mut go_on) {
                 Ok(Some(line)) => line,
                 Ok(None) => return Ok(StreamEnd::Interrupted),
                 Err(e) => return Err(self.io_error("stream", &e)),

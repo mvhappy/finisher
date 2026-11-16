@@ -524,9 +524,21 @@ fn render_pack_template_bad_reference_usage() {
 #[derive(Clone)]
 enum Watch {
     /// Chunks of events, then the stream fails with `code`.
-    ThenFail(Vec<Value>, &'static str),
+    FailWith(Vec<Value>, &'static str),
     /// Chunks of events, then nothing (the stream stays open).
-    ThenHold(Vec<Value>),
+    Hold(Vec<Value>),
+    /// Chunks of events, then the connection is closed after a pause (the server stays up).
+    #[cfg_attr(not(unix), allow(dead_code))]
+    CloseAfter(Vec<Value>, Duration),
+}
+
+/// How the fake answers the calls other than `jobs.watch`.
+#[derive(Clone, Default)]
+struct Answers {
+    /// `jobs.cancel`'s answer; `None`: never answered.
+    cancel: Option<Value>,
+    /// `jobs.get`'s answer after a pause; `None`: a running job at once.
+    get: Option<(Duration, Value)>,
 }
 
 struct Fake {
@@ -554,6 +566,10 @@ fn report() -> Value {
 
 impl Fake {
     fn start(watches: Vec<Watch>, templates: Value) -> Fake {
+        Fake::start_with(watches, templates, Answers::default())
+    }
+
+    fn start_with(watches: Vec<Watch>, templates: Value, answers: Answers) -> Fake {
         use interprocess::local_socket::prelude::*;
         use interprocess::local_socket::{GenericFilePath, ListenerOptions};
         let dir = tempfile::tempdir().unwrap();
@@ -571,11 +587,12 @@ impl Fake {
         let seen = requests.clone();
         std::thread::spawn(move || {
             for conn in listener.incoming().flatten() {
-                let (key, seen, watches, templates) = (
+                let (key, seen, watches, templates, answers) = (
                     key.clone(),
                     seen.clone(),
                     watches.clone(),
                     templates.clone(),
+                    answers.clone(),
                 );
                 std::thread::spawn(move || {
                     let mut io = BufReader::new(conn);
@@ -604,19 +621,34 @@ impl Fake {
                                     out.push(exit(json!({ "job": view("queued", None) })))
                                 }
                                 "media.templates" => out.push(exit(templates.clone())),
-                                "jobs.get" => out.push(exit(view("running", None))),
+                                "jobs.get" => match &answers.get {
+                                    Some((pause, v)) => {
+                                        std::thread::sleep(*pause);
+                                        out.push(exit(v.clone()));
+                                    }
+                                    None => out.push(exit(view("running", None))),
+                                },
+                                "jobs.cancel" => out.extend(answers.cancel.clone().map(exit)),
                                 "jobs.watch" => match watches.lock().unwrap().next() {
-                                    Some(Watch::ThenFail(events, code)) => {
+                                    Some(Watch::FailWith(events, code)) => {
                                         out.extend(events.iter().map(chunk));
                                         let error = json!({ "_tag": "FinError", "code": code, "message": "lagging", "details": { "buffer": 1 }, "fix": "watch again" });
                                         out.push(json!({ "_tag": "Exit", "requestId": id, "exit": { "_tag": "Failure", "cause": [{ "_tag": "Fail", "error": error }] } }));
                                     }
-                                    Some(Watch::ThenHold(events)) => {
+                                    Some(Watch::Hold(events)) => {
                                         out.extend(events.iter().map(chunk))
+                                    }
+                                    Some(Watch::CloseAfter(events, pause)) => {
+                                        for f in events.iter().map(chunk) {
+                                            let _ =
+                                                io.get_mut().write_all(format!("{f}\n").as_bytes());
+                                        }
+                                        std::thread::sleep(pause);
+                                        return;
                                     }
                                     None => {}
                                 },
-                                // `jobs.cancel` and anything else: never answered.
+                                // Anything else: never answered.
                                 _ => {}
                             }
                         }
@@ -679,11 +711,11 @@ fn render_watch_lagging_rewatches() {
         json!({ "done": 5, "total": 15, "unit": "frames", "phase": "video", "at": 1 });
     let fake = Fake::start(
         vec![
-            Watch::ThenFail(
+            Watch::FailWith(
                 vec![ev("state", view("running", None)), ev("progress", progress)],
                 "WATCH_LAGGING",
             ),
-            Watch::ThenHold(vec![
+            Watch::Hold(vec![
                 ev("state", view("running", None)),
                 ev("state", view("succeeded", Some(report()))),
             ]),
@@ -715,7 +747,7 @@ fn render_watch_lagging_rewatches() {
 #[test]
 fn render_second_interrupt_exits() {
     let ev = json!({ "type": "state", "job": view("running", None) });
-    let fake = Fake::start(vec![Watch::ThenHold(vec![ev])], json!({}));
+    let fake = Fake::start(vec![Watch::Hold(vec![ev])], json!({}));
     let mut running = Running::spawn(fake.cmd(&["render", "--template", "av1-web"]));
     running.wait_for("\"render\"", Duration::from_secs(30));
     running.interrupt();
@@ -742,7 +774,7 @@ fn render_pack_template_reference() {
           "pack": { "id": "@acme/pack", "version": "1.0.0" }, "supported": true },
     ] });
     let ev = json!({ "type": "state", "job": view("succeeded", Some(report())) });
-    let fake = Fake::start(vec![Watch::ThenHold(vec![ev])], templates);
+    let fake = Fake::start(vec![Watch::Hold(vec![ev])], templates);
     let out = fake
         .cmd(&["render", "--template", "@acme/pack:reel", "--json"])
         .output()
@@ -764,5 +796,124 @@ fn render_pack_template_reference() {
     assert!(
         lines.contains("@acme/pack:reel") && lines.contains("@acme/pack 1.0.0"),
         "{listed}"
+    );
+}
+
+/// Waits (up to 10 s) until the fake has seen a `tag` request.
+#[cfg(unix)]
+fn until_seen(fake: &Fake, tag: &str) {
+    let end = Instant::now() + Duration::from_secs(10);
+    while !fake.tags().iter().any(|t| t == tag) {
+        assert!(Instant::now() < end, "no {tag}: {:?}", fake.tags());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A Ctrl-C, then the watch connection closes while the server stays up: the job is still
+/// cancelled (review of f47a2485, 1). A long stream tick makes the closed stream, not the tick,
+/// the first thing fin sees after the Ctrl-C.
+#[cfg(unix)]
+fn interrupt_then_watch_closes(
+    answers: Answers,
+    env: &[(&str, &str)],
+) -> (Fake, i32, Value, Vec<String>) {
+    let fake = Fake::start_with(
+        vec![Watch::CloseAfter(vec![], Duration::from_millis(1500))],
+        json!({}),
+        answers,
+    );
+    let mut cmd = fake.cmd(&["render", "--template", "av1-web"]);
+    cmd.env("FIN_TEST_STREAM_TICK_MS", "60000");
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    let mut running = Running::spawn(cmd);
+    running.wait_for("\"render\"", Duration::from_secs(30));
+    until_seen(&fake, "jobs.watch");
+    std::thread::sleep(Duration::from_millis(300));
+    running.interrupt();
+    let (code, out, err) = running.finish(Duration::from_secs(20));
+    let doc: Value = serde_json::from_str(out.trim()).unwrap_or_else(|e| panic!("{e}: {out}"));
+    (fake, code, doc, err)
+}
+
+#[cfg(unix)]
+#[test]
+fn render_interrupt_cancels_when_the_watch_breaks() {
+    let answers = Answers {
+        cancel: Some(view("cancelled", None)),
+        ..Answers::default()
+    };
+    let (fake, code, doc, err) = interrupt_then_watch_closes(answers, &[]);
+    assert_eq!(code, 130, "{doc}\n{err:?}");
+    assert_eq!(
+        fake.request("jobs.cancel")["payload"]["job"],
+        "01fakejob00000000000000000"
+    );
+    assert_eq!(doc["error"]["code"], "JOB_CANCELLED", "{doc}");
+}
+
+#[cfg(unix)]
+#[test]
+fn render_interrupt_says_when_the_cancel_fails() {
+    // `jobs.cancel` is never answered: it times out after 1 s.
+    let (fake, code, doc, err) =
+        interrupt_then_watch_closes(Answers::default(), &[("FIN_TEST_CALL_TIMEOUT_MS", "1000")]);
+    assert_eq!(code, 130, "{doc}\n{err:?}");
+    assert!(
+        fake.tags().iter().any(|t| t == "jobs.cancel"),
+        "{:?}",
+        fake.tags()
+    );
+    let said = err
+        .iter()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .find(|v| v["render"]["cancel"] == "failed")
+        .unwrap_or_else(|| panic!("no cancel failure on stderr: {err:?}"));
+    assert!(said["render"]["error"]["code"].is_string(), "{said}");
+    assert_ne!(
+        doc["error"]["code"], "JOB_CANCELLED",
+        "the cancel did not happen: {doc}"
+    );
+    assert!(
+        doc["error"]["fix"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("fin job cancel"),
+        "{doc}"
+    );
+}
+
+/// A Ctrl-C while the finished job's result is read: the report is printed (the job is done,
+/// nothing to cancel), with a note on stderr, and the command exits 130 (review of f47a2485, 2).
+#[cfg(unix)]
+#[test]
+fn render_interrupt_after_success_prints_report_and_exits_130() {
+    let ev = json!({ "type": "state", "job": view("succeeded", None) });
+    let answers = Answers {
+        get: Some((
+            Duration::from_millis(1500),
+            view("succeeded", Some(report())),
+        )),
+        ..Answers::default()
+    };
+    let fake = Fake::start_with(vec![Watch::Hold(vec![ev])], json!({}), answers);
+    let mut running = Running::spawn(fake.cmd(&["render", "--template", "av1-web", "--json"]));
+    running.wait_for("\"render\"", Duration::from_secs(30));
+    until_seen(&fake, "jobs.get");
+    running.interrupt();
+    let (code, out, err) = running.finish(Duration::from_secs(20));
+    assert_eq!(code, 130, "{out}\n{err:?}");
+    let doc: Value = serde_json::from_str(out.trim()).unwrap_or_else(|e| panic!("{e}: {out}"));
+    assert_eq!(doc["frames"], 15, "the report: {doc}");
+    assert!(
+        err.iter()
+            .any(|l| l.contains("\"interrupted\"") && l.contains("already")),
+        "a note on stderr: {err:?}"
+    );
+    assert!(
+        !fake.tags().iter().any(|t| t == "jobs.cancel"),
+        "{:?}",
+        fake.tags()
     );
 }
