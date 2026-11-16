@@ -417,3 +417,41 @@ fn nested_in_nested_gain_composes() {
         );
     }
 }
+
+/// Review follow-up: fade offsets, a nonzero `sourceIn` and a range that starts inside the
+/// item (and inside its fade-in window) together. The outer fade-in window is placed 1 s before
+/// the item, so it is half done where the item starts; the fade-out window ends 1 s past it, so
+/// the item ends at half level. A range starting at 5/2 reads the same values as the full one.
+#[test]
+fn nested_fade_offsets_source_in_and_mid_item_range() {
+    let c9 = with_audio(long_clip(), -3.0, 0.0, secs(0), secs(0));
+    let mut n1 = with_audio(
+        nested("n1", secs(2), secs(6), "tl2", secs(3)),
+        -2.0,
+        0.0,
+        secs(2),
+        secs(2),
+    );
+    let a = n1.common.audio.as_mut().unwrap();
+    a.fade_in_offset = secs(1);
+    a.fade_out_offset = secs(1);
+    let p = project_with(vec![outer("tl1", vec![n1], 0.0), leaf("tl2", c9, 0.0)]);
+    let full = plan(&p, "0", "20");
+    let part = plan(&p, "5/2", "20");
+    let (f, x) = (&full.items[0], &part.items[0]);
+    assert_eq!((f.from, f.to, f.source_from), (secs(2), secs(8), secs(3)));
+    assert_eq!((x.from, x.to, x.source_from), (r("5/2"), secs(8), r("7/2")));
+    assert_eq!(edges(x), ["5/2", "3", "7", "8"].map(r));
+    for t in times(2.5, 8.0, 110) {
+        let fade_in = ((t - 1.0) / 2.0).min(1.0);
+        let fade_out = if t < 7.0 { 1.0 } else { 1.0 - (t - 7.0) / 2.0 };
+        close(shape_at(x, t), fade_in * fade_out, &format!("shape at {t}"));
+        close(
+            shape_at(x, t),
+            shape_at(f, t),
+            &format!("full vs part shape at {t}"),
+        );
+        close(db_at(x, t), -5.0, &format!("dB at {t}"));
+    }
+    close(shape_at(f, 2.0), 0.5, "half done at the item's start");
+}

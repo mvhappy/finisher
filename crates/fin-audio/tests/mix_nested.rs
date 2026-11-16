@@ -145,6 +145,60 @@ fn added_pan_term_sums_then_clamps() {
     assert!(a.l[30_000..].iter().all(|&l| l.abs() < 1e-6));
 }
 
+/// Review follow-up: eased `add` terms over partial `u` ranges read exactly as the segment's
+/// own curve does. A flat segment plus a Bézier `[-12, 0]` term over `u = [1/4, 3/4]` and a
+/// constant `-6` term plays as a Bézier `[-18, -6]` segment over the same `u`.
+#[test]
+fn eased_partial_add_terms_read_as_the_segment_curve() {
+    let ease = Interp::Bezier {
+        x1: 0.42,
+        y1: 0.0,
+        x2: 0.58,
+        y2: 1.0,
+    };
+    let centre = pan([0.0, 0.0], vec![]);
+    let eased = CurveTerm {
+        v: [-12.0, 0.0],
+        interp: ease,
+        u: [0.25, 0.75],
+    };
+    let split = one(
+        gain([0.0, 0.0], vec![eased, linear([-6.0, -6.0])]),
+        centre.clone(),
+    );
+    let mut own = gain([-18.0, -6.0], vec![]);
+    own.interp = ease;
+    own.u = [0.25, 0.75];
+    let merged = one(own, centre);
+    let (a, b) = (
+        render(&split, SourceLayout::Stereo, 48_000),
+        render(&merged, SourceLayout::Stereo, 48_000),
+    );
+    close(&a.l, &b.l, 1e-6, "L");
+    close(&a.r, &b.r, 1e-6, "R");
+}
+
+/// Review follow-up: the pan is clamped once, after every term. `0.8 + 0.8 - 0.8` plays as
+/// `0.8`; clamping the running sum would give `0.2`.
+#[test]
+fn deep_pan_terms_clamp_only_at_the_end() {
+    let flat = gain([0.0, 0.0], vec![]);
+    let split = one(
+        flat.clone(),
+        pan([0.8, 0.8], vec![linear([0.8, 0.8]), linear([-0.8, -0.8])]),
+    );
+    let merged = one(flat.clone(), pan([0.8, 0.8], vec![]));
+    let wrong = one(flat, pan([0.2, 0.2], vec![]));
+    let (a, b, w) = (
+        render(&split, SourceLayout::Mono, 4_800),
+        render(&merged, SourceLayout::Mono, 4_800),
+        render(&wrong, SourceLayout::Mono, 4_800),
+    );
+    close(&a.l, &b.l, 1e-6, "L");
+    close(&a.r, &b.r, 1e-6, "R");
+    assert!((a.l[0] - w.l[0]).abs() > 0.1, "{} vs {}", a.l[0], w.l[0]);
+}
+
 /// Two nested items (each with its own gain) under a linear crossfade, over one constant
 /// source: the level stays at the items' own gain through the cut, where it had doubled
 /// (+6 dB) and then dropped back.
