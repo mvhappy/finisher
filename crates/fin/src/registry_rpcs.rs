@@ -103,6 +103,12 @@ pub const ROWS: &[Row] = &[
         rpc!("media.listen"),
         &["projectId", "branch", "timeline", "from", "to"]
     ),
+    // 6E Task 15: an export (`media.render`) and `--list-templates` (`media.templates`).
+    row!(
+        "render",
+        rpc!("media.render", "media.templates"),
+        &["projectId", "branch", "timeline", "from", "to", "template", "out"]
+    ),
     row!("view", rpc!(), PB),
     row!(
         "branch.new",

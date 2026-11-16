@@ -18,6 +18,8 @@
 //! - `exportVideoHardware(templateJson, purpose, capsJson?)`: whether the first video encoder an
 //!   export would open runs on hardware (`choose::encoders_for`), so the job takes the `hwenc`
 //!   pool rather than `cpu` (Decision 1).
+//! - `exportTemplateSupport(templateJson, purpose, capsJson?)`: `null` when an encoder here
+//!   serves the template, else the refusal (`fin render --list-templates`, Task 15).
 
 use std::io::{BufReader, Read};
 use std::path::PathBuf;
@@ -305,6 +307,39 @@ pub fn export_video_hardware(
     purpose: String,
     caps_json: Option<String>,
 ) -> Result<bool> {
+    Ok(encoders(&template_json, &purpose, caps_json.as_deref())?
+        .ok()
+        .and_then(|e| e.video.candidates.first().map(|c| c.hw))
+        .unwrap_or(false))
+}
+
+/// Whether this machine can produce the template under `purpose` with the capability answer
+/// `capsJson` (the static tables when absent): `null`, or the refusal
+/// (`EXPORT_TEMPLATE_UNSUPPORTED` JSON) `choose::encoders_for` answers. Only the encoders are
+/// asked: the size and the H.264 level depend on a timeline (`fin render --list-templates`,
+/// 6E Task 15).
+#[cfg_attr(test, allow(dead_code))] // called from JS only
+#[napi(catch_unwind)]
+pub fn export_template_support(
+    template_json: String,
+    purpose: String,
+    caps_json: Option<String>,
+) -> Result<Option<String>> {
+    match encoders(&template_json, &purpose, caps_json.as_deref())? {
+        Ok(_) => Ok(None),
+        Err(e) => serde_json::to_string(&e)
+            .map(Some)
+            .map_err(|e| reject(CoreError::new("INTERNAL", e.to_string()))),
+    }
+}
+
+/// `choose::encoders_for` over the JSON a napi call takes. Outer error: an argument that does
+/// not parse (`INVALID_REQUEST`).
+fn encoders(
+    template_json: &str,
+    purpose: &str,
+    caps_json: Option<&str>,
+) -> Result<Res<fin_media::export::choose::ExportEncoders>> {
     use fin_media::export::choose::{self, CapsView};
     use fin_media::jobs::{MediaCapabilities, RenderPurpose};
     let bad = |field: &str, e: serde_json::Error| {
@@ -313,22 +348,16 @@ pub fn export_video_hardware(
                 .with_details(json!({ "field": field })),
         )
     };
-    let t: FormatTemplate = serde_json::from_str(&template_json).map_err(|e| bad("template", e))?;
+    let t: FormatTemplate = serde_json::from_str(template_json).map_err(|e| bad("template", e))?;
     let purpose: RenderPurpose =
         serde_json::from_value(json!(purpose)).map_err(|e| bad("purpose", e))?;
     let caps: Option<MediaCapabilities> = caps_json
-        .as_deref()
         .map(serde_json::from_str)
         .transpose()
         .map_err(|e| bad("caps", e))?;
     let view = caps.as_ref().map_or(CapsView::Static, CapsView::V2);
     let os = fin_media::backend::Os::current();
-    Ok(
-        choose::encoders_for(&t, &view, os, purpose.encode_purpose())
-            .ok()
-            .and_then(|e| e.video.candidates.first().map(|c| c.hw))
-            .unwrap_or(false),
-    )
+    Ok(choose::encoders_for(&t, &view, os, purpose.encode_purpose()))
 }
 
 /// `fin_shm`'s copy throttle (test hooks): every commit copy moves at most `bytesPerSecond`
