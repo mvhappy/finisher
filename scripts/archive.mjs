@@ -1,0 +1,288 @@
+// Archive helpers for the pinned downloads of sub-project 8C (`fetch-onnxruntime.mjs`,
+// `speech-fixtures.mjs`): SHA-256 of a file, a commit-pinned download into a cache, and
+// extraction of **listed members only** from a `.tar.gz` (streamed, so a 30 GB corpus archive
+// never sits in memory) or a `.zip` (central directory). Nothing that is not listed is ever
+// written. Every extractor fails closed: a listed member that is missing, not a regular file,
+// listed twice, of the wrong SHA-256, or an archive cut short removes everything it wrote.
+import { createHash } from "node:crypto";
+import { closeSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
+import { dirname } from "node:path";
+import { createGunzip, inflateRawSync } from "node:zlib";
+
+/** Lower-case hex SHA-256 of a file, streamed. */
+export function sha256File(file) {
+  return new Promise((resolve, reject) => {
+    const h = createHash("sha256");
+    createReadStream(file)
+      .on("data", (c) => h.update(c))
+      .on("error", reject)
+      .on("end", () => resolve(h.digest("hex")));
+  });
+}
+
+export const sha256Hex = (buf) => createHash("sha256").update(buf).digest("hex");
+
+/** A member name as both archive flavours write it: no leading `./`, `/` separators. */
+export const memberName = (name) => name.replace(/\\/g, "/").replace(/^(\.\/)+/, "");
+
+/** Throws unless `file` exists with SHA-256 `want`; a mismatching file is deleted, so the
+ * next run downloads it again instead of trusting it. */
+export async function verifyFile(file, want, label = file) {
+  if (!existsSync(file)) throw new Error(`${label}: missing`);
+  const got = await sha256File(file);
+  if (got !== want) {
+    rmSync(file, { force: true });
+    throw new Error(`${label}: SHA-256 mismatch (expected ${want}, got ${got}); the file was deleted`);
+  }
+}
+
+/** Downloads `url` to `dest` unless a file with SHA-256 `sha256` is already there, then
+ * verifies it. The body goes to `<dest>.part` first and is renamed only after it verifies. */
+export async function fetchPinned(url, dest, sha256, { fetchFn = fetch, label = url } = {}) {
+  if (existsSync(dest)) {
+    await verifyFile(dest, sha256, label);
+    return dest;
+  }
+  mkdirSync(dirname(dest), { recursive: true });
+  const part = `${dest}.part`;
+  const res = await fetchFn(url, { redirect: "follow" });
+  if (!res.ok || !res.body) throw new Error(`${label}: HTTP ${res.status}`);
+  const fd = openSync(part, "w");
+  const h = createHash("sha256");
+  try {
+    for await (const chunk of res.body) {
+      h.update(chunk);
+      writeSync(fd, chunk);
+    }
+  } finally {
+    closeSync(fd);
+  }
+  const got = h.digest("hex");
+  if (got !== sha256) {
+    rmSync(part, { force: true });
+    throw new Error(`${label}: SHA-256 mismatch (expected ${sha256}, got ${got})`);
+  }
+  renameSync(part, dest);
+  return dest;
+}
+
+/** `want` as a checked map: member name → `{dest, sha256?}`. */
+function wantMap(want) {
+  const out = new Map();
+  const dests = new Set();
+  for (const [member, spec] of want instanceof Map ? want : Object.entries(want)) {
+    const name = memberName(member);
+    const s = typeof spec === "string" ? { dest: spec } : spec;
+    if (out.has(name)) throw new Error(`member listed twice: ${name}`);
+    if (dests.has(s.dest)) throw new Error(`two members write ${s.dest}`);
+    dests.add(s.dest);
+    out.set(name, s);
+  }
+  return out;
+}
+
+/** Writes `chunks` of one member through a hash; returns the hex digest. */
+class Sink {
+  constructor(dest) {
+    mkdirSync(dirname(dest), { recursive: true });
+    this.dest = dest;
+    this.fd = openSync(dest, "w");
+    this.hash = createHash("sha256");
+  }
+  write(buf) {
+    this.hash.update(buf);
+    writeSync(this.fd, buf);
+  }
+  close() {
+    closeSync(this.fd);
+    return this.hash.digest("hex");
+  }
+}
+
+function finish(map, done, written) {
+  const missing = [...map.keys()].filter((m) => !done.has(m));
+  if (missing.length) throw new Error(`listed members missing from the archive: ${missing.join(", ")}`);
+  return written;
+}
+
+function checkHash(name, spec, got) {
+  if (spec.sha256 && got !== spec.sha256) throw new Error(`${name}: SHA-256 mismatch (expected ${spec.sha256}, got ${got})`);
+}
+
+const octal = (b) => {
+  if (b[0] & 0x80) return Number(b.readBigUInt64BE(b.length - 8) & 0x7fffffffffffffffn);
+  return parseInt(b.toString("latin1").replace(/\0.*$/, "").trim() || "0", 8);
+};
+const cstr = (b) => b.toString("utf8").replace(/\0.*$/s, "");
+
+function paxPath(body) {
+  let rest = body;
+  while (rest.length) {
+    const sp = rest.indexOf(0x20);
+    const len = Number(rest.subarray(0, sp).toString());
+    if (!(len > 0)) return undefined;
+    const rec = rest.subarray(sp + 1, len - 1).toString("utf8");
+    if (rec.startsWith("path=")) return rec.slice(5);
+    rest = rest.subarray(len);
+  }
+  return undefined;
+}
+
+/** Streams `stream` (a `.tar.gz` byte stream) and writes only the listed members. Returns
+ * `[{member, dest, sha256, bytes}]`. Stops reading once every listed member is written. */
+export async function extractTarGz(stream, want) {
+  const map = wantMap(want);
+  const done = new Set();
+  const written = [];
+  let state = "header";
+  let hdr = Buffer.alloc(0);
+  let remaining = 0;
+  let pad = 0;
+  let cur; // { name, spec, sink, bytes } of a listed member being written
+  let special; // { type, chunks } of a pax or GNU long-name record
+  let override; // path from the preceding pax or long-name record
+  let ended = false;
+  const endBody = () => {
+    if (cur) {
+      const got = cur.sink.close();
+      checkHash(cur.name, cur.spec, got);
+      written.push({ member: cur.name, dest: cur.spec.dest, sha256: got, bytes: cur.bytes });
+      done.add(cur.name);
+      cur = undefined;
+    }
+    if (special) {
+      const body = Buffer.concat(special.chunks);
+      override = special.type === "x" ? paxPath(body) : cstr(body);
+      special = undefined;
+    }
+    state = pad ? "pad" : "header";
+  };
+  const gunzip = createGunzip();
+  try {
+    outer: for await (const chunk of stream.pipe(gunzip)) {
+      let buf = chunk;
+      while (buf.length) {
+        if (ended || done.size === map.size) break outer;
+        if (state === "header") {
+          const take = buf.subarray(0, 512 - hdr.length);
+          hdr = Buffer.concat([hdr, take]);
+          buf = buf.subarray(take.length);
+          if (hdr.length < 512) continue;
+          const h = hdr;
+          hdr = Buffer.alloc(0);
+          if (h.every((b) => b === 0)) {
+            ended = true;
+            continue;
+          }
+          const type = String.fromCharCode(h[156] || 0x30);
+          const size = octal(h.subarray(124, 136));
+          remaining = size;
+          pad = (512 - (size % 512)) % 512;
+          if (type === "x" || type === "L") {
+            special = { type, chunks: [] };
+          } else {
+            const prefix = cstr(h.subarray(345, 500));
+            const raw = override ?? (prefix ? `${prefix}/${cstr(h.subarray(0, 100))}` : cstr(h.subarray(0, 100)));
+            override = undefined;
+            const name = memberName(raw);
+            const spec = map.get(name);
+            if (spec && type !== "g") {
+              if (done.has(name)) throw new Error(`${name} appears twice in the archive`);
+              if (type !== "0" && type !== "\0") throw new Error(`${name} is not a regular file in the archive (type ${type})`);
+              cur = { name, spec, sink: new Sink(spec.dest), bytes: 0 };
+            }
+          }
+          if (remaining === 0) endBody();
+          else state = "body";
+        } else if (state === "body") {
+          const take = buf.subarray(0, remaining);
+          buf = buf.subarray(take.length);
+          remaining -= take.length;
+          if (cur) {
+            cur.sink.write(take);
+            cur.bytes += take.length;
+          } else if (special) special.chunks.push(Buffer.from(take));
+          if (remaining === 0) endBody();
+        } else {
+          const take = Math.min(pad, buf.length);
+          buf = buf.subarray(take);
+          pad -= take;
+          if (pad === 0) state = "header";
+        }
+      }
+    }
+    if (cur || special || state !== "header" || hdr.length) {
+      if (done.size !== map.size) throw new Error("the archive is cut short");
+    }
+    return finish(map, done, written);
+  } catch (e) {
+    if (cur) {
+      try {
+        cur.sink.close();
+      } catch {}
+    }
+    for (const s of map.values()) rmSync(s.dest, { force: true });
+    throw e;
+  } finally {
+    gunzip.destroy();
+    stream.destroy?.();
+  }
+}
+
+/** Extracts the listed members of the `.zip` at `file` (stored or deflated entries, read
+ * through the central directory). Returns `[{member, dest, sha256, bytes}]`. */
+export function extractZip(file, want) {
+  const map = wantMap(want);
+  const z = readFileSync(file);
+  const written = [];
+  const done = new Set();
+  try {
+    let eocd = -1;
+    for (let i = z.length - 22; i >= Math.max(0, z.length - 65557); i--) {
+      if (z.readUInt32LE(i) === 0x06054b50) {
+        eocd = i;
+        break;
+      }
+    }
+    if (eocd < 0) throw new Error(`${file} is not a zip archive (no end of central directory)`);
+    const count = z.readUInt16LE(eocd + 10);
+    let p = z.readUInt32LE(eocd + 16);
+    for (let n = 0; n < count; n++) {
+      if (z.readUInt32LE(p) !== 0x02014b50) throw new Error(`${file}: bad central directory entry`);
+      const method = z.readUInt16LE(p + 10);
+      const csize = z.readUInt32LE(p + 20);
+      const usize = z.readUInt32LE(p + 24);
+      const nlen = z.readUInt16LE(p + 28);
+      const elen = z.readUInt16LE(p + 30);
+      const clen = z.readUInt16LE(p + 32);
+      const attrs = z.readUInt32LE(p + 38);
+      const local = z.readUInt32LE(p + 42);
+      const name = memberName(z.subarray(p + 46, p + 46 + nlen).toString("utf8"));
+      p += 46 + nlen + elen + clen;
+      const spec = map.get(name);
+      if (!spec) continue;
+      if (done.has(name)) throw new Error(`${name} appears twice in the archive`);
+      // Unix mode in the high 16 bits: a symlink (0o120000) is refused, as in a tar.
+      if (((attrs >>> 16) & 0o170000) === 0o120000 || name.endsWith("/")) throw new Error(`${name} is not a regular file in the archive`);
+      if (csize === 0xffffffff || usize === 0xffffffff) throw new Error(`${name}: zip64 entries are not supported`);
+      if (z.readUInt32LE(local) !== 0x04034b50) throw new Error(`${name}: bad local header`);
+      const start = local + 30 + z.readUInt16LE(local + 26) + z.readUInt16LE(local + 28);
+      const data = z.subarray(start, start + csize);
+      if (data.length !== csize) throw new Error("the archive is cut short");
+      const body = method === 0 ? data : method === 8 ? inflateRawSync(data) : null;
+      if (!body) throw new Error(`${name}: unsupported compression method ${method}`);
+      if (body.length !== usize) throw new Error(`${name}: size mismatch`);
+      const got = sha256Hex(body);
+      checkHash(name, spec, got);
+      const sink = new Sink(spec.dest);
+      sink.write(body);
+      sink.close();
+      written.push({ member: name, dest: spec.dest, sha256: got, bytes: body.length });
+      done.add(name);
+    }
+    return finish(map, done, written);
+  } catch (e) {
+    for (const s of map.values()) rmSync(s.dest, { force: true });
+    throw e;
+  }
+}

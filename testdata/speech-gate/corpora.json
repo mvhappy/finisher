@@ -1,0 +1,189 @@
+{
+  "note": "Corpora sub-project 8C uses (Task 1 pins; owner decision 6: no NC, ND or SA data anywhere). Each archive is pinned by URL and SHA-256, or, when it could not be hashed yet, sha256 null with sha256Owed saying who records it (and the publisher's MD5 where one exists). Release dates are read by check-model-age.mjs. 'files' lists the members used once chosen; testdata/speech-fixtures.json names the test clips. Read on 2026-11-16 from the OpenSLR pages, the MLS md5sum.txt and common-voice/cv-dataset at 65ca2460.",
+  "corpora": [
+    {
+      "id": "librispeech",
+      "name": "LibriSpeech ASR corpus",
+      "source": "https://www.openslr.org/12/",
+      "release": "OpenSLR SLR12",
+      "releaseDate": "2014-10-03",
+      "releaseDateSource": "README.TXT inside the archives is dated 2014-10-03; the mirror's Last-Modified is 2017-10-03",
+      "licence": "CC-BY-4.0",
+      "licenceFrom": "the OpenSLR 12 page ('License: CC BY 4.0') and LibriSpeech/LICENSE.TXT in the archive: 'LibriSpeech (c) 2014 by Vassil Panayotov. LibriSpeech ASR corpus is licensed under a Creative Commons Attribution 4.0 International License.'",
+      "attribution": "LibriSpeech (c) 2014 by Vassil Panayotov, CC BY 4.0 (Panayotov, Chen, Povey, Khudanpur, ICASSP 2015)",
+      "use": "fixtures; the reference set for en (test-clean, test-other); training (train-clean-100, train-clean-360)",
+      "archives": [
+        {
+          "name": "test-clean.tar.gz",
+          "url": "https://openslr.trmal.net/resources/12/test-clean.tar.gz",
+          "sha256": "39fde525e59672dc6d1551919b1478f724438a95aa55f874b576be21967e6c23",
+          "md5": "32fa31d27d2e1cad72775fee3f4849a9",
+          "bytes": 346663984
+        },
+        {
+          "name": "test-other.tar.gz",
+          "url": "https://openslr.trmal.net/resources/12/test-other.tar.gz",
+          "sha256": "d09c181bba5cf717b3dee7d4d592af11a3ee3a09e08ae025c5506f6ebe961c29",
+          "md5": "fb5a50374b501bb3bac4815ee91d3135",
+          "bytes": 328757843
+        },
+        {
+          "name": "train-clean-100.tar.gz",
+          "url": "https://openslr.trmal.net/resources/12/train-clean-100.tar.gz",
+          "sha256": null,
+          "md5": "2a93770f6d5c6c964bc36631d331a522",
+          "bytes": 6387309499,
+          "sha256Owed": "not hashed in Task 1 (too large to download here; the publisher gives MD5 only): Task 23 or 24 computes it on its first fetch, checks the published MD5 and records it here; speech-fixtures.mjs refuses to fetch an archive without one"
+        },
+        {
+          "name": "train-clean-360.tar.gz",
+          "url": "https://openslr.trmal.net/resources/12/train-clean-360.tar.gz",
+          "sha256": null,
+          "md5": "c0e676e450a7ff2f54aeade5171606fa",
+          "bytes": 23049477885,
+          "sha256Owed": "not hashed in Task 1 (too large to download here; the publisher gives MD5 only): Task 23 or 24 computes it on its first fetch, checks the published MD5 and records it here; speech-fixtures.mjs refuses to fetch an archive without one"
+        }
+      ],
+      "files": []
+    },
+    {
+      "id": "mls",
+      "name": "Multilingual LibriSpeech",
+      "source": "https://www.openslr.org/94/",
+      "release": "OpenSLR SLR94, the single post-paper release (arXiv 2012.03411)",
+      "releaseDate": "2020-12-20",
+      "releaseDateSource": "Last-Modified of every archive on dl.fbaipublicfiles.com",
+      "licence": "CC-BY-4.0",
+      "licenceFrom": "the OpenSLR 94 page ('License: CC BY 4.0')",
+      "attribution": "Multilingual LibriSpeech by Pratap, Xu, Sriram, Synnaeve, Collobert (Facebook AI), CC BY 4.0 (Interspeech 2020)",
+      "use": "the reference set for de, es, fr, pt (MLS test); training (MLS train). Task 23 or 24 picks the flac or the opus archive per language and records its SHA-256",
+      "archives": [
+        {
+          "name": "mls_german.tar.gz",
+          "url": "https://dl.fbaipublicfiles.com/mls/mls_german.tar.gz",
+          "sha256": null,
+          "sha256Owed": "not hashed in Task 1 (too large to download here; the publisher gives MD5 only): Task 23 or 24 computes it on its first fetch, checks the published MD5 and records it here; speech-fixtures.mjs refuses to fetch an archive without one",
+          "md5": "91ac982bf63869307f1b8950dfb7c776",
+          "bytes": null
+        },
+        {
+          "name": "mls_german_opus.tar.gz",
+          "url": "https://dl.fbaipublicfiles.com/mls/mls_german_opus.tar.gz",
+          "sha256": null,
+          "sha256Owed": "not hashed in Task 1 (too large to download here; the publisher gives MD5 only): Task 23 or 24 computes it on its first fetch, checks the published MD5 and records it here; speech-fixtures.mjs refuses to fetch an archive without one",
+          "md5": "b24a9dfd3a8dd1aeabc1341982cc4775",
+          "bytes": 31063916640
+        },
+        {
+          "name": "mls_spanish.tar.gz",
+          "url": "https://dl.fbaipublicfiles.com/mls/mls_spanish.tar.gz",
+          "sha256": null,
+          "sha256Owed": "not hashed in Task 1 (too large to download here; the publisher gives MD5 only): Task 23 or 24 computes it on its first fetch, checks the published MD5 and records it here; speech-fixtures.mjs refuses to fetch an archive without one",
+          "md5": "6c34698dd522dde28fdc43309e9cc1ac",
+          "bytes": null
+        },
+        {
+          "name": "mls_spanish_opus.tar.gz",
+          "url": "https://dl.fbaipublicfiles.com/mls/mls_spanish_opus.tar.gz",
+          "sha256": null,
+          "sha256Owed": "not hashed in Task 1 (too large to download here; the publisher gives MD5 only): Task 23 or 24 computes it on its first fetch, checks the published MD5 and records it here; speech-fixtures.mjs refuses to fetch an archive without one",
+          "md5": "a2c4b0ff02a71f10ddb21beffbe640ce",
+          "bytes": 14661858849
+        },
+        {
+          "name": "mls_french.tar.gz",
+          "url": "https://dl.fbaipublicfiles.com/mls/mls_french.tar.gz",
+          "sha256": null,
+          "sha256Owed": "not hashed in Task 1 (too large to download here; the publisher gives MD5 only): Task 23 or 24 computes it on its first fetch, checks the published MD5 and records it here; speech-fixtures.mjs refuses to fetch an archive without one",
+          "md5": "4172e807697259bff9ad63661aecabf6",
+          "bytes": null
+        },
+        {
+          "name": "mls_french_opus.tar.gz",
+          "url": "https://dl.fbaipublicfiles.com/mls/mls_french_opus.tar.gz",
+          "sha256": null,
+          "sha256Owed": "not hashed in Task 1 (too large to download here; the publisher gives MD5 only): Task 23 or 24 computes it on its first fetch, checks the published MD5 and records it here; speech-fixtures.mjs refuses to fetch an archive without one",
+          "md5": "b4716b2fd4f67b07c17c6b2a6068641f",
+          "bytes": 17050067550
+        },
+        {
+          "name": "mls_portuguese.tar.gz",
+          "url": "https://dl.fbaipublicfiles.com/mls/mls_portuguese.tar.gz",
+          "sha256": null,
+          "sha256Owed": "not hashed in Task 1 (too large to download here; the publisher gives MD5 only): Task 23 or 24 computes it on its first fetch, checks the published MD5 and records it here; speech-fixtures.mjs refuses to fetch an archive without one",
+          "md5": "12d54613fae75ae5fb1d55836408f3ee",
+          "bytes": null
+        },
+        {
+          "name": "mls_portuguese_opus.tar.gz",
+          "url": "https://dl.fbaipublicfiles.com/mls/mls_portuguese_opus.tar.gz",
+          "sha256": null,
+          "sha256Owed": "not hashed in Task 1 (too large to download here; the publisher gives MD5 only): Task 23 or 24 computes it on its first fetch, checks the published MD5 and records it here; speech-fixtures.mjs refuses to fetch an archive without one",
+          "md5": "4dbd6cbdda61268e5d26c4117b0bf769",
+          "bytes": 2597205013
+        }
+      ],
+      "files": []
+    },
+    {
+      "id": "common-voice",
+      "name": "Mozilla Common Voice, Scripted Speech",
+      "source": "https://mozilladatacollective.com/organization/cmfh0j9o10006ns07jq45h7xk",
+      "release": "Corpus 27.0 (cv-corpus-27.0-2026-09-11)",
+      "releaseDate": "2026-09-16",
+      "releaseDateSource": "common-voice/cv-dataset datasets/scripted-speech/CHANGELOG.md at 65ca2460: 'Date released: 16 September 2026', clip cut-off 2026-09-11; the newest Scripted Speech release on 2026-11-16",
+      "licence": "CC0-1.0",
+      "licenceFrom": "Common Voice datasets are dedicated to the public domain under CC0; the owner re-reads the per-locale datasheet in the 27.0 archive when downloading",
+      "attribution": "Mozilla Common Voice, Corpus 27.0 (CC0; attribution given as a courtesy)",
+      "use": "the reference set for uk (and pt-BR where MLS lacks Brazilian speakers); training (train split)",
+      "terms": {
+        "required": true,
+        "accepted": false,
+        "owedBy": "owner",
+        "note": "Downloads go through the Mozilla Data Collective with an account, under its terms of use (which forbid trying to identify the speakers). The owner accepts them, downloads Corpus 27.0 for uk and pt and records the date here. Nothing was downloaded in Task 1."
+      },
+      "archives": [
+        {
+          "name": "cv-corpus-27.0-2026-09-11-uk.tar.gz",
+          "url": null,
+          "sha256": "5ae4f8f708adc2718366106161b24e7e969cc1cf87e0367013f076170e4e00b8",
+          "sha256Source": "the locale's 'checksum' in common-voice/cv-dataset datasets/scripted-speech/cv-corpus-27.0-2026-09-11.json at 65ca2460: 64 hex digits, called a checksum without naming the algorithm; taken as the archive's SHA-256 and verified on the first download, which refuses a mismatch",
+          "bytes": 2863953736
+        },
+        {
+          "name": "cv-corpus-27.0-2026-09-11-pt.tar.gz",
+          "url": null,
+          "sha256": "d5c6e70d669378ce8178b2a0f03e3281d67c4ee5ddd5200718221b28e0b93e60",
+          "sha256Source": "as for uk",
+          "bytes": 5209825417
+        }
+      ],
+      "files": []
+    },
+    {
+      "id": "musan",
+      "name": "MUSAN (music, speech and noise)",
+      "source": "https://www.openslr.org/17/",
+      "release": "OpenSLR SLR17 (arXiv 1510.08484)",
+      "releaseDate": "2015-10-28",
+      "releaseDateSource": "arXiv 1510.08484 v1; the mirror's Last-Modified is 2017-10-03",
+      "licence": "CC-BY-4.0",
+      "licenceFrom": "the OpenSLR 17 page ('Attribution 4.0 International (CC BY 4.0)'); each music file has its own licence in its directory's LICENSE file, which governs that file",
+      "attribution": "MUSAN by David Snyder, Guoguo Chen, Daniel Povey (arXiv 1510.08484), CC BY 4.0; each music file's own attribution from its directory's LICENSE",
+      "use": "augmentation: music under speech at 0-20 dB SNR (music/ only, filtered per file)",
+      "filter": "a music file is used only if its directory's LICENSE gives it public domain, CC0 or CC BY (no NC, ND or SA). Read on 2026-11-16 for music/fma and music/fma-western-art only (the 11 GB stream was stopped there): both mix CC BY-SA, CC BY-ND, CC BY 3.0 and 4.0 and public-domain files, several blocks naming no version, so the list is per file and checked by hand. hd-classical, jamendo and rfm are not read yet.",
+      "filesOwed": "Task 24 lists here every music file it uses, each with the licence its directory's LICENSE gives it",
+      "archives": [
+        {
+          "name": "musan.tar.gz",
+          "url": "https://openslr.trmal.net/resources/17/musan.tar.gz",
+          "sha256": null,
+          "sha256Owed": "not hashed in Task 1: the mirrors served it at about 0.8 MB/s and OpenSLR publishes no checksum for it; Task 24 hashes it on first fetch and records it here",
+          "md5": null,
+          "bytes": 11086114085
+        }
+      ],
+      "files": []
+    }
+  ]
+}

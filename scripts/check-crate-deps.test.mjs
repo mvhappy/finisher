@@ -278,3 +278,39 @@ test("fin_node_parses_no_svg: neither fin-node nor fin-probe links an XML, CSS o
   // Directly too, not only through fin-probe.
   assert.deepEqual(check(graph(members, { "fin-node": [["simplecss"]] })), [`CRATE_DEPENDENCY: fin-node reaches simplecss (${whyNode})`]);
 });
+
+test("ort_only_in_analyze_and_sdk_onnx: only fin-analyze and the SDK's optional `onnx` take ort, never with downloaded binaries (8C Task 1)", () => {
+  const members = [...MEMBERS, "fin-core", "fin-plugin-sdk", "fin-analyze", "fin-speech"];
+  const ortDecl = { optional: true, uses_default_features: false, features: ["std", "load-dynamic", "api-31"] };
+  const sdkFeatures = { onnx: ["dep:ort"] };
+  const doc = (deps, { features = sdkFeatures, nodeFeatures } = {}) => {
+    const g = graph(members, deps);
+    const sdk = g.packages.find((p) => p.name === "fin-plugin-sdk");
+    sdk.features = features;
+    if (nodeFeatures) g.resolve.nodes.find((n) => n.id.includes("#ort-sys@")).features = nodeFeatures;
+    for (const n of g.resolve.nodes) if (n.id.includes("#fin-plugin-sdk@")) n.features = ["onnx"];
+    return g;
+  };
+  const allowed = {
+    "fin-analyze": [["fin-plugin-sdk"], ["fin-speech"], ["ort", null, { uses_default_features: false, features: ["load-dynamic"] }]],
+    "fin-plugin-sdk": [["fin-core"], ["ort", null, ortDecl]],
+    ort: [["ort-sys"]],
+  };
+  assert.deepEqual(check(doc(allowed)), []);
+  // fin-speech is pure: it may not link ort, nor may fin-node or fin.
+  for (const who of ["fin-speech", "fin-node", "fin"]) {
+    const out = check(doc({ ...allowed, [who]: [["ort"]] }));
+    assert.ok(out.some((v) => v.startsWith(`CRATE_DEPENDENCY: ${who} reaches ort (only fin-analyze and fin-plugin-sdk may link it)`)), out.join("\n"));
+  }
+  // The SDK takes ort only as an optional dependency behind `onnx`.
+  assert.match(check(doc({ ...allowed, "fin-plugin-sdk": [["fin-core"], ["ort", null, { ...ortDecl, optional: false }]] })).join("\n"), /fin-plugin-sdk takes ort .*optional/);
+  assert.match(check(doc(allowed, { features: { onnx: [], default: ["dep:ort"] } })).join("\n"), /fin-plugin-sdk takes ort .*onnx/);
+  // Default features or a binary-downloading feature are refused wherever ort is declared.
+  assert.match(check(doc({ ...allowed, "fin-analyze": [["fin-plugin-sdk"], ["ort", null, { uses_default_features: true, features: [] }]] })).join("\n"), /fin-analyze takes ort with its default features/);
+  for (const f of ["download-binaries", "copy-dylibs", "fetch-models", "pkg-config", "tls-native"]) {
+    const out = check(doc({ ...allowed, "fin-plugin-sdk": [["fin-core"], ["ort", null, { ...ortDecl, features: ["load-dynamic", f] }]] }));
+    assert.match(out.join("\n"), new RegExp(`fin-plugin-sdk takes ort with ${f}`), f);
+  }
+  // And the resolved graph never enables them on ort-sys, whoever turned them on.
+  assert.match(check(doc(allowed, { nodeFeatures: ["disable-linking", "download-binaries"] })).join("\n"), /ort-sys is built with download-binaries/);
+});
