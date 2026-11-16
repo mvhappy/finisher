@@ -402,7 +402,10 @@ impl AudioReader {
     pub fn next(&mut self) -> Result<Option<DecodedAudio>, CoreError> {
         loop {
             if let Some(pcm) = self.trim.pop() {
-                return self.number(pcm).map(Some).inspect_err(|_| self.ended = true);
+                return self
+                    .number(pcm)
+                    .map(Some)
+                    .inspect_err(|_| self.ended = true);
             }
             if self.ended {
                 return Ok(None);
@@ -412,7 +415,10 @@ impl AudioReader {
                 self.ended = true;
                 return self.finish().map(|()| None);
             }
-            match self.read().and_then(|d| d.map(|d| self.accept(d)).transpose()) {
+            match self
+                .read()
+                .and_then(|d| d.map(|d| self.accept(d)).transpose())
+            {
                 Ok(Some(())) => {}
                 Ok(None) => {
                     self.ended = true;

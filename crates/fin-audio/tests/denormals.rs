@@ -84,6 +84,7 @@ fn item() -> AudioItem {
             interp: Interp::Linear,
             u: [0.0, 1.0],
             shapes: vec![],
+            add: vec![],
         }],
         pan: vec![PanSegment {
             from,
@@ -91,6 +92,7 @@ fn item() -> AudioItem {
             pan: [0.0, 0.0],
             interp: Interp::Linear,
             u: [0.0, 1.0],
+            add: vec![],
         }],
         effects: effects(),
     }

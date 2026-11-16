@@ -70,10 +70,18 @@ fn decode(bytes: Vec<u8>) -> Result<Vec<f32>, fin_core::CoreError> {
     let declared = r.declared_frames();
     let mut pcm = Vec::new();
     while let Some(c) = r.next()? {
-        assert_eq!(c.pts, pcm.len() as i64, "chunks are contiguous from frame 0");
+        assert_eq!(
+            c.pts,
+            pcm.len() as i64,
+            "chunks are contiguous from frame 0"
+        );
         pcm.extend_from_slice(&c.interleaved);
     }
-    assert_eq!(declared, Some(pcm.len() as u64), "the declared length is what is read");
+    assert_eq!(
+        declared,
+        Some(pcm.len() as u64),
+        "the declared length is what is read"
+    );
     Ok(pcm)
 }
 
@@ -131,7 +139,10 @@ fn repeated_media_is_refused() {
 #[test]
 fn a_huge_empty_edit_is_a_limit() {
     let (_, _, priming, _) = encoded();
-    let edits = vec![(RATE as u64 * 3600 * 25, None), (1000, Some(priming as u64))];
+    let edits = vec![
+        (RATE as u64 * 3600 * 25, None),
+        (1000, Some(priming as u64)),
+    ];
     let e = decode(mp4(Some(edits))).unwrap_err();
     assert_eq!(e.code, "MEDIA_LIMIT", "{e:?}");
 }

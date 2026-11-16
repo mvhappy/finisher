@@ -106,10 +106,7 @@ fn shown<'a>(
             .max(mt)
             .checked_sub(mt)
             .and_then(|d| at.checked_add(d));
-        let stop = ce
-            .min(end)
-            .checked_sub(mt)
-            .and_then(|d| at.checked_add(d));
+        let stop = ce.min(end).checked_sub(mt).and_then(|d| at.checked_add(d));
         match pts.zip(stop) {
             Some((p, e)) => Visit::Frame(i, p, e),
             None => Visit::Overflow,

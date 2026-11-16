@@ -73,7 +73,8 @@ impl Trim {
 
     /// The frames the runs hand out, silence included (for runs of an MP4 track).
     pub(super) fn presented(runs: &[AudioRun]) -> u64 {
-        runs.last().map_or(0, |r| r.at.saturating_add(r.to - r.from))
+        runs.last()
+            .map_or(0, |r| r.at.saturating_add(r.to - r.from))
     }
 
     /// Holds the next decoded chunk; the one before must have been used up ([`Trim::pop`]).

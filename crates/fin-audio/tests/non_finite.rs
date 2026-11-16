@@ -92,6 +92,7 @@ fn plan(secs: i64, speed: Rational) -> AudioPlan {
                 interp: Interp::Linear,
                 u: [0.0, 1.0],
                 shapes: vec![],
+                add: vec![],
             }],
             pan: vec![PanSegment {
                 from,
@@ -99,6 +100,7 @@ fn plan(secs: i64, speed: Rational) -> AudioPlan {
                 pan: [0.0, 0.0],
                 interp: Interp::Linear,
                 u: [0.0, 1.0],
+                add: vec![],
             }],
             effects: effects(),
         }],
@@ -147,7 +149,13 @@ fn non_finite_samples_are_silence_and_counted() {
     zero_l[60_000] = 0.0;
     let (got, m) = mix(3, Canonical::Stereo(Stereo { l: bad_l, r: bad_r }));
     assert!(got.l.iter().chain(&got.r).all(|v| v.is_finite()));
-    let (want, clean) = mix(3, Canonical::Stereo(Stereo { l: zero_l, r: zero_r }));
+    let (want, clean) = mix(
+        3,
+        Canonical::Stereo(Stereo {
+            l: zero_l,
+            r: zero_r,
+        }),
+    );
     // Exactly the mix of the same source with zeros there: the effect state never saw them.
     assert_eq!(bits(&got.l), bits(&want.l));
     assert_eq!(bits(&got.r), bits(&want.r));

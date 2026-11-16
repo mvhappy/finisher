@@ -486,7 +486,8 @@ fn vfr_b_frames_edit_ends_frames_at_the_next_composition_time() {
         ..Default::default()
     };
     let bytes = write(video(Rotation::R0), knobs, FileKnobs::default(), &frames);
-    let d = Demuxer::open(Cursor::new(bytes), &Limits::default()).unwrap_or_else(|e| panic!("{e:?}"));
+    let d =
+        Demuxer::open(Cursor::new(bytes), &Limits::default()).unwrap_or_else(|e| panic!("{e:?}"));
     let t = &d.video().unwrap().table;
     let got: Vec<(i64, u32, u32)> = t
         .frames()
