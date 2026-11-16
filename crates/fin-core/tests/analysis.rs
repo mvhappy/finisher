@@ -717,7 +717,7 @@ fn marks_reserved_sets_refused() {
 
 #[test]
 fn artifact_ref_schema_names_every_kind() {
-    let schema = fin_core::json_schema_with(|g| fin_core::analysis::register_schemas(g));
+    let schema = fin_core::json_schema_with(fin_core::analysis::register_schemas);
     let pattern = schema["$defs"]["ArtifactRef"]["pattern"].as_str().unwrap();
     let kinds = pattern
         .strip_prefix("^ar:(")

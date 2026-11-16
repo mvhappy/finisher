@@ -11321,7 +11321,9 @@ export interface TranscriptWord {
    */
   filler: boolean;
   /**
-   * Reserved for diarization (cut from v1, pl §1.3): always absent in kv 1.
+   * Reserved for diarization (cut from v1, pl §1.3): always absent in kv 1. A present key
+   * reads as `Some` whatever it holds (`null` included), so [`Transcript::validate`]
+   * refuses it and a stored artifact never carries the key.
    */
   speaker?: string;
   spoken?: string;
