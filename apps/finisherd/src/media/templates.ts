@@ -1,0 +1,76 @@
+// `media.templates` (6E plan Task 15, owner answer 6 (b)): `fin render --list-templates`. Every
+// first-party template (`templateList`), then each serving content pack's (`content.templates`,
+// named `@pub/pack:name`), with whether this machine can produce it under the purpose: the export
+// encoder choice (`exportTemplateSupport`) over the capability answer **already cached**, as the
+// preflight reads it (`media/preflight.ts`: asking would run a `media.capabilities` job), else the
+// static tables. Only the encoders are asked: a template's size and H.264 level depend on a
+// timeline, which `fin render --check` checks. An unsupported template says why (`note`: for H.264
+// and HEVC "needs the codec plugin; try av1-web", the refusal's offer) and carries the refusal.
+import type { FinError } from "@finisher/contracts";
+import type { CoreError, FormatTemplate, MediaCapabilities, RenderPurpose } from "@finisher/core-types";
+import { exportTemplateSupport, templateList } from "@finisher/fin-node";
+import { Effect } from "effect";
+import { toFinError } from "../errors.ts";
+
+const sync = <A>(f: () => A): Effect.Effect<A, FinError> => Effect.try({ try: f, catch: toFinError });
+
+/** A pack's template as `content.templates` lists it. */
+export interface ListedPackTemplate {
+  readonly id: string;
+  readonly version: string;
+  readonly ref: string;
+  readonly template: FormatTemplate;
+}
+
+export interface TemplatesDeps {
+  /** The capability answer cached so far; absent or `undefined`: the static tables. */
+  readonly caps?: () => MediaCapabilities | undefined;
+  /** Every serving pack's templates (`content.templates`); absent: none. */
+  readonly packs?: () => Effect.Effect<ReadonlyArray<ListedPackTemplate>>;
+}
+
+export interface ListedTemplate {
+  readonly name: string;
+  readonly title: string;
+  readonly version: number;
+  readonly video: string;
+  readonly audio: string;
+  readonly pack?: { readonly id: string; readonly version: string };
+  readonly supported: boolean;
+  readonly note?: string;
+  readonly unsupported?: CoreError;
+}
+
+/** Why a refusal says the template cannot be produced here, in a few words. */
+export function noteOf(e: CoreError): string {
+  const details = (e.details ?? {}) as { offer?: unknown };
+  if (details.offer === "av1-web") return "needs the codec plugin; try av1-web";
+  return e.fix ?? e.message;
+}
+
+function listed(t: FormatTemplate, purpose: RenderPurpose, caps: MediaCapabilities | undefined, name: string, pack?: { id: string; version: string }): ListedTemplate {
+  const refusal = exportTemplateSupport(t, purpose, caps ?? null);
+  return {
+    name,
+    title: t.title,
+    version: t.version,
+    video: t.video.codec,
+    audio: t.audio.codec,
+    ...(pack === undefined ? {} : { pack }),
+    supported: refusal === null,
+    ...(refusal === null ? {} : { note: noteOf(refusal), unsupported: refusal }),
+  };
+}
+
+/** `media.templates`. */
+export function templates(deps: TemplatesDeps, req: { readonly purpose?: RenderPurpose | undefined }): Effect.Effect<{ templates: ListedTemplate[] }, FinError> {
+  return Effect.gen(function* () {
+    const purpose = req.purpose ?? "export";
+    const caps = deps.caps?.();
+    const out = yield* sync(() => templateList().map((t) => listed(t, purpose, caps, t.name)));
+    for (const p of deps.packs === undefined ? [] : yield* deps.packs()) {
+      out.push(yield* sync(() => listed(p.template, purpose, caps, p.ref, { id: p.id, version: p.version })));
+    }
+    return { templates: out };
+  });
+}

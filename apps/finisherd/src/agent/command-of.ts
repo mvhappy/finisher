@@ -52,7 +52,7 @@ export const RPC_ONLY: ReadonlySet<FinRpcTag> = new Set<FinRpcTag>([
   "project.close",
   "diagnostics.record",
   // Jobs are submitted by the server's own features; a `render` job is named `render`
-  // (`SERVER_NAMED`) until a `fin` render command arrives with its row.
+  // (`SERVER_NAMED`). `fin render` itself sends `media.render`, named by its row (6E Task 15).
   "jobs.submit",
   "jobs.watch",
   "jobs.workers",

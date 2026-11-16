@@ -5654,6 +5654,13 @@
       ],
       "type": "object"
     },
+    "ExportConfine": {
+      "description": "Where an export may be committed (6E Task 14 review B1): set for an agent's or an MCP\nprincipal's export, whose destination's real folder must lie inside the project's real\nfolder (no library root, no link out), at preflight and again at the commit; absent: a\nperson's, anywhere but the protected folders (Decision 17).",
+      "enum": [
+        "project"
+      ],
+      "type": "string"
+    },
     "ExportFile": {
       "additionalProperties": false,
       "description": "Where the export was written (Decision 17): inside the project by its project-relative\npath, outside it by the file name only (never a path).",
@@ -18883,6 +18890,14 @@
           "description": "The branch of the snapshot (an id, a name or `<name>#<id>`).",
           "type": "string"
         },
+        "confine": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ExportConfine"
+            }
+          ],
+          "description": "The destination's confinement (`project` for an agent's or an MCP principal's export);\nread by `finisherd` only, at preflight and at the commit."
+        },
         "factsDigest": {
           "description": "BLAKE3 (lowercase hex) of the preflight facts' canonical JSON; `prepare` recomputes the\nfacts at `rev` and refuses when they moved.",
           "type": "string"
@@ -18890,9 +18905,17 @@
         "from": {
           "$ref": "#/$defs/Rational"
         },
+        "out": {
+          "description": "Where `finisherd` commits the file (`--out`, Decision 17): absolute, or relative to the\nproject folder; absent: `workspace/shared/exports/<timeline>-<template>.mp4` (QA renders:\n`workspace/shared/qa/`). Never read by the worker, which writes `out/` only.",
+          "type": "string"
+        },
         "outName": {
           "description": "The file the worker writes in `out/` (`export.mp4`).",
           "type": "string"
+        },
+        "overwrite": {
+          "description": "Replace an existing file at the destination (Owner question 9); without it the commit\nrefuses one atomically (`EXPORT_DESTINATION {reason: exists}`).",
+          "type": "boolean"
         },
         "pack": {
           "allOf": [
@@ -18914,6 +18937,22 @@
         },
         "purpose": {
           "$ref": "#/$defs/RenderPurpose"
+        },
+        "rate": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Rational"
+            }
+          ],
+          "description": "The timeline's rate at `rev` (the preflight facts' `range.rate`), when the submitter names\nit: the commit hook's bound counts the range's frames at it (`preflight::commit_bound`),\nso it holds below 1 fps; `prepare` refuses one that is not the timeline's, and params\nwithout one when the timeline runs below 1 fps (`JOB_PARAMS_INVALID {field: rate}`)."
+        },
+        "resolution": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Size"
+            }
+          ],
+          "description": "The timeline's resolution at `rev` (the preflight facts' `resolution`), when the submitter\nnames it: `finisherd` sizes the job's memory by the frame a `size: timeline` template\nrenders; `prepare` refuses one that is not the timeline's (`JOB_PARAMS_INVALID`)."
         },
         "rev": {
           "description": "The rev preflight checked; the kind's `prepare` snapshots the branch at it (Decision 9).",

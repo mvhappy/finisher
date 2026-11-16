@@ -1,0 +1,61 @@
+// `media.render` (6E plan Task 14; Decisions 9, 17, 19, 21): an export or a QA render of a range
+// of a timeline. Its rules are in `scopes.ts`; the RPC is `media-rpcs.ts`'s.
+import { Schema } from "effect";
+
+/**
+ * - `timeline`: its id (the project's first timeline when absent); `branch`: `main` when absent;
+ * - `from`/`to`: exact rationals of seconds (`[0, end)` when absent);
+ * - `template`: a first-party name, or a content pack's `@<pub>/<pack>:<name>`; absent: picked by
+ *   the timeline's aspect among the templates this machine supports (owner answer 12);
+ * - `purpose`: `export` (the default) or `qaRender`;
+ * - `out`: the destination, absolute or relative to the project folder, ending in `.mp4`
+ *   (`project.write`); `overwrite` replaces an existing file there;
+ * - `dryRun`: the preflight's report only, nothing submitted and no hook fired (`fin render --check`);
+ * - `wait`: answer the export report (the default), or `{job}` at once (`false`).
+ */
+export const MediaRenderPayload = Schema.Struct({
+  projectId: Schema.String,
+  branch: Schema.optional(Schema.String),
+  timeline: Schema.optional(Schema.String),
+  from: Schema.optional(Schema.String),
+  to: Schema.optional(Schema.String),
+  template: Schema.optional(Schema.String),
+  purpose: Schema.optional(Schema.Literals(["export", "qaRender"])),
+  out: Schema.optional(Schema.String),
+  overwrite: Schema.optional(Schema.Boolean),
+  dryRun: Schema.optional(Schema.Boolean),
+  wait: Schema.optional(Schema.Boolean),
+});
+
+/**
+ * `{preflight}` (the generated `PreflightReport`) for a dry run, `{job}` (the job's view) with
+ * `wait: false`, else the generated `RenderResult` (`{report}`). Each carries `picked` when no
+ * template was named: `{template, wanted, reason: aspect | unsupported, aspect}`.
+ */
+export const MediaRenderSuccess = Schema.Unknown;
+
+/** `media.templates` (Task 15, `fin render --list-templates`): `purpose` as `media.render`'s (`export` when absent). */
+export const MediaTemplatesPayload = Schema.Struct({
+  purpose: Schema.optional(Schema.Literals(["export", "qaRender"])),
+});
+
+/**
+ * Every format template, first-party ones first, then each serving content pack's (`pack`), and
+ * whether this machine can produce it under the purpose (its encoders only: the size and the
+ * H.264 level depend on a timeline); `note` says why not, `unsupported` is the refusal.
+ */
+export const MediaTemplatesSuccess = Schema.Struct({
+  templates: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      title: Schema.String,
+      version: Schema.Number,
+      video: Schema.String,
+      audio: Schema.String,
+      pack: Schema.optional(Schema.Struct({ id: Schema.String, version: Schema.String })),
+      supported: Schema.Boolean,
+      note: Schema.optional(Schema.String),
+      unsupported: Schema.optional(Schema.Unknown),
+    }),
+  ),
+});

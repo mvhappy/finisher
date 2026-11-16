@@ -180,6 +180,12 @@ describe("dispatch and connection", () => {
   test("6D's SVG refusals are validation (Task 14)", () => {
     for (const code of ["SVG_UNSAFE", "SVG_INVALID"]) expect(exitCodeOf(code), code).toBe(3);
   });
+
+  test("exit_code_parity: 6E's export codes exit as the plan says (Task 14)", () => {
+    const validation = ["ORIGINALS_MISSING", "ASSET_CHANGED", "CAPTIONS_UNMEASURED", "MATTE_MISSING", "LUT_INVALID", "TEMPLATE_INVALID", "LAYER_UNAVAILABLE", "REV_UNAVAILABLE", "EXPORT_DESTINATION", "FORMAT_TEMPLATE_INVALID", "AUDIO_EFFECT_UNAVAILABLE"];
+    for (const code of validation) expect(exitCodeOf(code), code).toBe(3);
+    for (const code of ["EXPORT_TEMPLATE_UNSUPPORTED", "ENCODE_FAILED", "CODEC_UNAVAILABLE"]) expect(exitCodeOf(code), code).toBe(5);
+  });
 });
 
 describe("the terminal gate and confirmations", () => {

@@ -17,7 +17,7 @@ export { mediaThumbsPlan } from "./media-thumbs.js";
 export { mediaPcmPlan, mediaWavePlan } from "./media-pcm.js";
 export { placeContentOnce, probeAsMatte } from "./media-matte.js";
 export { mediaProxyPlan, mediaVersions } from "./media-proxy.js";
-export { exportPreflight, templateFind, templateList } from "./media-export.js";
+export { checkExportOutput, exportCommitBound, exportFileMatches, exportPreflight, exportTemplateSupport, exportVideoHardware, renderFactsDigest, templateFind, templateList } from "./media-export.js";
 export { PipeServer } from "./pipe.js";
 export { decodePluginCall, permissionRisks, PluginCommandArgs, pluginCommandOutcome, pluginProjectView } from "./plugin-calls.js";
 export { checkServerDataLocal, serverId } from "./server-data.js";
@@ -541,9 +541,13 @@ export function probeBeneath(root, path, stage) {
   return call(native.probeBeneath(root, path, stage ?? null));
 }
 
-export function commitJobOutput(from, to, maxBytes, copy) {
-  return call(native.commitJobOutput(from, to, maxBytes, copy ?? null));
+export async function commitJobOutput(from, to, maxBytes, copy, options, cancel) {
+  // Options it refuses (a malformed `confineRootId`) throw before the task starts: a rejection too.
+  return call(sync(() => native.commitJobOutput(from, to, maxBytes, copy ?? null, options ?? null, cancel ?? null)));
 }
+
+/** A commit's cancel flag (6E Task 13); see `index.d.ts`. */
+export const CommitCancel = native.CommitCancel;
 
 /** The plugin store and registries of a server (`registry.js`). */
 export const Registry = defineRegistry({ native, call, toFinError });
@@ -578,6 +582,9 @@ export const testHooks = native.writeFixtureMp4ForTest
       packPlugin: typedHook((src, out) => native.packPluginForTest(src, out)),
       buildRegistry: typedHook((dir, keysDir, specJson) => native.buildRegistryForTest(dir, keysDir, specJson)),
       treeHash: typedHook((dir) => native.treeHashForTest(dir)),
+      commitThrottle: (bytesPerSecond) => native.commitThrottleForTest(bytesPerSecond),
+      commitFail: (errno) => native.commitFailForTest(errno),
+      commitNoLinks: (on) => native.commitNoLinksForTest(on),
       publishToRegistry: typedHook((dir, keysDir, specJson) => {
         native.publishToRegistryForTest(dir, keysDir, specJson);
       }),

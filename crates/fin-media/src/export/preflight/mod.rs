@@ -195,6 +195,37 @@ pub fn size_cap(bps: u64, frames: u64, rate: Rational) -> u64 {
     u64::try_from(bytes).map_or(u64::MAX, |b| b.saturating_add(SLACK))
 }
 
+/// An upper bound of [`size_cap`] for an export of `[from, to)` with `t`, from the job's params
+/// alone (the commit hook's bound, Decision 16; `prepare` knows the exact cap later): the
+/// template's highest video bitrate plus its audio bitrate, over the range's frames at `rate`
+/// (the timeline's, which the params carry: `N = ⌈(to − from) × rate⌉`, exactly as the range
+/// counts them), so it holds at every positive rate. Without a rate, whole seconds at 1 fps plus
+/// one frame: an upper bound only at 1 fps or more (`prepare` refuses params without a rate below
+/// that, Task 13 delayed review).
+pub fn commit_bound(
+    t: &FormatTemplate,
+    from: Rational,
+    to: Rational,
+    rate: Option<Rational>,
+) -> u64 {
+    let video = match t.video.rc {
+        super::template::RcRule::Vbr { bps } => bps,
+        super::template::RcRule::VbrPerPixel { max_bps, .. } => max_bps,
+    };
+    let bps = u64::from(video) + u64::from(t.audio.bitrate);
+    if let Some(rate) = rate
+        && rate.is_positive()
+        && let Ok(range) = RenderRange::of(from, to, rate, to)
+    {
+        return size_cap(bps, range.frames, rate);
+    }
+    let span = to.checked_sub(from).unwrap_or_else(|_| Rational::zero());
+    let secs = u64::try_from(span.num().max(0))
+        .unwrap_or(0)
+        .div_ceil(u64::try_from(span.den()).unwrap_or(1).max(1));
+    size_cap(bps, secs.saturating_add(1), Rational::from_int(1))
+}
+
 /// The total bitrate (video and audio), when the template admits the timeline.
 #[derive(Debug, Clone, Copy)]
 struct Shape {

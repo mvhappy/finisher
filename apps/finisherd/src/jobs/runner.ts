@@ -16,7 +16,7 @@ import { childEnv, passEnv } from "../env.ts";
 import { AttemptBase, type AttemptSpec, type Facts, helloMismatch, type KillReason, type Outcome, stopped } from "./attempt.ts";
 import type { JobEventSink } from "./events.ts";
 import type { RunFork } from "./calls.ts";
-import { DEFAULT_HOOK_TIMEOUT_S, hookCtx, runHook } from "./hooks.ts";
+import { hookCtx, hookTimeoutOf, runHook } from "./hooks.ts";
 import type { RunControl } from "./run-control.ts";
 import { checkNoLinks, checkPrepared, createFiles, createJobDir, isPrepared, type JobDirs, jobDirs, mappedPath, markPrepared } from "./files.ts";
 import { helperNames } from "./helpers.ts";
@@ -148,7 +148,7 @@ export async function attemptWith(
     if (kind.prepare !== undefined && (kind.prepareEachAttempt === true || !(await isPrepared(dirs)))) {
       const prepare = kind.prepare;
       const ctx = hookCtx(row, dirs, files, row.attempts);
-      const out = await runHook(env, "prepare", Effect.suspend(() => prepare(ctx)), kind.hookTimeoutS ?? DEFAULT_HOOK_TIMEOUT_S, control);
+      const out = await runHook(env, "prepare", Effect.suspend(() => prepare(ctx)), hookTimeoutOf(kind, row.params), control);
       if (control.requested !== undefined) return finish({ ok: false, error: stopped(), cause: "stopped" });
       if (!out.ok) return finish({ ok: false, error: out.error, cause: "prepare" });
       const value = out.value as { extra?: unknown } | undefined;
