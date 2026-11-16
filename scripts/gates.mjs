@@ -5,6 +5,8 @@ const steps = [
   ["node", ["scripts/check-file-size.mjs"]],
   ["node", ["scripts/check-cloud-imports.mjs"]],
   ["node", ["scripts/check-action-pins.mjs"]],
+  // Every workspace member with tests is run by some `cargo test` line of ci.yml (audit XCUT-3).
+  ["node", ["scripts/check-ci-tests.mjs"]],
   ["node", ["scripts/check-js-licenses.mjs"]],
   ["node", ["scripts/check-font-catalog.mjs"]],
   ["node", ["scripts/check-eval-floats.mjs"]],

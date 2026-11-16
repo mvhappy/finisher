@@ -125,11 +125,12 @@ jobs:
         # its bundle (`dist/` is git-ignored) on the runner's Node. A finding fails the step
         # (PLUGIN_TEST_FAILED, exit 3, the findings on stderr).
         shell: bash
-        # One cargo invocation for the three packages (one feature resolution); it also builds
+        # One cargo invocation for the four packages (one feature resolution; fin-plugin-sdk's own
+        # tests too, which no other line runs: scripts/check-ci-tests.mjs); it also builds
         # the `fin-plugin` and `rust-tools` binaries the two runs after it use.
         run: |
           node examples/plugins/ts-tools/build.mjs
-          cargo test --release -p fin-plugin-test -p fin-plugin-cli -p example-rust-tools
+          cargo test --release -p fin-plugin-test -p fin-plugin-cli -p example-rust-tools -p fin-plugin-sdk
           exe=""
           if [ "$RUNNER_OS" = "Windows" ]; then exe=".exe"; fi
           target/release/fin-plugin$exe test examples/plugins/rust-tools --profile command --exec target/release/rust-tools$exe
