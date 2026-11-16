@@ -63,7 +63,7 @@ use core::ops::Range;
 use fin_core::CoreError;
 
 use super::{Boundary, failed};
-use crate::ctc::{self, BLANK, ChunkAlignment, LogProbs, WORD_SEP, WordAlignment, WordTime};
+use crate::ctc::{self, ChunkAlignment, LogProbs, WORD_SEP, WordAlignment, WordTime};
 
 /// The tag the feature set's hash starts with: a change to any definition above bumps its
 /// `v<n>` (or renames a feature), so every model trained on the old set is refused.
@@ -73,6 +73,7 @@ pub const FEATURE_SET_TAG: &str = "fin-speech boundary features v1";
 pub const FEATURE_COUNT: usize = 56;
 
 /// Every feature's name, in vector order (the module docs define each).
+#[rustfmt::skip]
 pub const FEATURE_NAMES: [&str; FEATURE_COUNT] = [
     "ctc_blank_m4", "ctc_blank_m3", "ctc_blank_m2", "ctc_blank_m1",
     "ctc_blank_p0", "ctc_blank_p1", "ctc_blank_p2", "ctc_blank_p3",
@@ -183,7 +184,7 @@ impl<'a> MelFrames<'a> {
     /// Rows of [`MEL_BINS`] values, row `i` at `start_ms + 10 · i`. A length that is not a whole
     /// number of rows or a non-finite value is `ANALYSIS_FAILED`.
     pub fn new(data: &'a [f32], start_ms: u64) -> Result<Self, CoreError> {
-        if data.len() % MEL_BINS != 0 {
+        if !data.len().is_multiple_of(MEL_BINS) {
             return Err(failed(format!("{} mel values are not rows of {MEL_BINS}", data.len())));
         }
         if let Some(i) = data.iter().position(|v| !v.is_finite()) {
@@ -367,7 +368,7 @@ pub fn extract(ctx: &Context<'_>, word: usize, kind: Boundary) -> Result<Option<
 fn edge_run(ctx: &Context<'_>, word: usize, edge: u8, edge_frame: usize, kind: Boundary) -> u32 {
     let is_edge = |t: usize| {
         ctx.step(t)
-            .is_some_and(|s| s.token == edge && s.token != BLANK && s.word == Some(word as u32))
+            .is_some_and(|s| s.token == edge && s.word == Some(word as u32))
     };
     let mut run = 0u32;
     let mut t = edge_frame;
