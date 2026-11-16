@@ -712,6 +712,75 @@ fn cancel_within_2s() {
     assert!((src.rendered.len() as u64) < rg.frames);
 }
 
+/// Cancels the export `after` it starts; the error, and how long after the cancel it came.
+fn cancelled_after(
+    caps: &ProbeResult,
+    cfg: &EncoderConfig,
+    m: &ExportMux<'_>,
+    src: &mut Pattern,
+    after: Duration,
+) -> (JobError, Duration) {
+    let flag = Arc::new(AtomicBool::new(false));
+    let mut ctl = Ctl {
+        cancel: Some(flag.clone()),
+        ..Ctl::default()
+    };
+    let set = std::thread::spawn(move || {
+        std::thread::sleep(after);
+        flag.store(true, Ordering::SeqCst);
+        Instant::now()
+    });
+    let e = export(caps, cfg, m, src, &mut ctl, None).unwrap_err();
+    let ended = Instant::now();
+    (e, ended.saturating_duration_since(set.join().unwrap()))
+}
+
+/// A cancel once every frame is queued, while the encoder still works through them (review
+/// finding 1): the encode thread would finish the file; the export removes it.
+#[test]
+fn cancel_after_the_last_frame_leaves_no_file() {
+    let j = job();
+    let size = Size::new(64, 64);
+    let rg = range(1); // 30 frames at 100 ms: the last is queued at about 2.6 s
+    let cfg = h264(size, RenderPurpose::Export);
+    let caps = probe(vec![
+        FakeEncoderBackend::new("mf-ms", false, &[VideoCodec::H264])
+            .behaving(EncodeBehaviour::Slow(100))
+            .arc(),
+    ]);
+    let m = mux(&j.job, &rg, None);
+    let mut src = Pattern::new(size, rg.frames);
+    src.flat = true;
+    let (e, took) = cancelled_after(&caps, &cfg, &m, &mut src, Duration::from_millis(2700));
+    assert_eq!(e.code, "JOB_CANCELLED");
+    assert_eq!(src.rendered.len() as u64, rg.frames, "every frame was sent");
+    assert!(took < Duration::from_secs(2), "cancelled after {took:?}");
+    assert!(!m.path.exists(), "no export left in out/");
+}
+
+/// A cancel while the encoder is stuck in a call (review finding 2): answered within 2 s, not
+/// after the export's 30 s `ENCODER_HUNG` deadline; the stuck call's thread is left behind.
+#[test]
+fn cancel_during_a_hung_encoder_call_within_2s() {
+    let j = job();
+    let size = Size::new(64, 64);
+    let rg = range(1);
+    let cfg = h264(size, RenderPurpose::Export);
+    assert_eq!(cfg.hang_deadline(), fin_codecs::EXPORT_HANG_FLOOR);
+    let caps = probe(vec![
+        FakeEncoderBackend::new("mf-ms", false, &[VideoCodec::H264])
+            .behaving(EncodeBehaviour::HangAfter(5))
+            .arc(),
+    ]);
+    let m = mux(&j.job, &rg, None);
+    let mut src = Pattern::new(size, rg.frames);
+    src.flat = true;
+    let (e, took) = cancelled_after(&caps, &cfg, &m, &mut src, Duration::from_millis(400));
+    assert_eq!(e.code, "JOB_CANCELLED");
+    assert!(took < Duration::from_secs(2), "cancelled after {took:?}");
+    assert!(!m.path.exists(), "no export left in out/");
+}
+
 #[test]
 fn progress_throttled() {
     let j = job();

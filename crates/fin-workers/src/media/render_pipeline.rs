@@ -12,10 +12,12 @@
 //!   ([`render_encode::encode`]). When the session moves to another encoder after a hang, it
 //!   bumps the pass and asks the render thread to start over from frame 0 (frames are not
 //!   kept); frames of the old pass still queued are dropped.
-//! - **Either side's failure ends both**: a render failure or cancel drops the channel, and the
-//!   encode thread stops at its next frame; an encode failure drops the channel's other end,
-//!   and the render thread stops at its next send. Both threads are joined before [`run`]
-//!   returns, with the side that failed first giving the error.
+//! - **Either side's failure ends both**: a render failure or cancel sets the session's cancel
+//!   token (`EncoderSession::with_cancel`: even a wait on an encoder stuck in a call ends at
+//!   once, its thread left behind as a hung one is) and drops the channel, and the encode
+//!   thread stops; an encode failure drops the channel's other end, and the render thread
+//!   stops at its next send. Both threads are joined before [`run`] returns, with the side
+//!   that failed first giving the error, and on any error `out/<name>.mp4` is removed.
 //!
 //! Memory: at most `QUEUE` frames wait in the channel, one is being rendered and one handed to
 //! the session (which queues two more of its own, `fin_codecs::hung`), whatever the length.
@@ -23,9 +25,10 @@
 // probe (`render_probe.rs`, `encode: true`) are.
 #![cfg_attr(not(test), allow(dead_code))]
 
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::mpsc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use fin_codecs::{EncoderConfig, EncoderSession, RawFrame};
@@ -325,6 +328,10 @@ pub fn run(
     let shared = Shared::default();
     let (tx, rx) = mpsc::sync_channel::<Queued>(QUEUE);
     let (back_tx, back_rx) = mpsc::channel::<u64>();
+    // Set when the render side fails or is cancelled: the session's waits end at once, even on
+    // an encoder stuck in a call (whose thread is then left behind, as a hung one is).
+    let cancel = Arc::new(AtomicBool::new(false));
+    let session = session.with_cancel(cancel.clone());
     let (rendered, encoded) = std::thread::scope(|s| {
         let shared = &shared;
         let encoder = s.spawn(move || {
@@ -347,6 +354,9 @@ pub fn run(
             total,
         };
         let rendered = side.run(src);
+        if rendered.is_err() {
+            cancel.store(true, Ordering::SeqCst);
+        }
         // Dropping the channel stops the encode thread at its next frame.
         drop(side);
         let encoded = encoder.join().unwrap_or_else(|_| {
@@ -357,8 +367,24 @@ pub fn run(
         });
         (rendered, encoded)
     });
-    // A render failure or cancel is the job's error (the encode thread only saw the channel
-    // close); otherwise the encode thread's.
+    let out = outcome(rendered, encoded, &shared, total, ctl);
+    // Whatever failed (a cancel after the last frame was queued, which the encode thread would
+    // have finished, or a panic in it included), nothing is left in `out/`.
+    if out.is_err() {
+        let _ = std::fs::remove_file(&mux.path);
+    }
+    out
+}
+
+/// The job's answer: a render failure or cancel is the job's error (the encode thread only
+/// saw the channel close or the cancel); otherwise the encode thread's.
+fn outcome(
+    rendered: Result<Rendering, JobError>,
+    encoded: Result<ExportEncoded, fin_core::CoreError>,
+    shared: &Shared,
+    total: u64,
+    ctl: &mut dyn VideoCtl,
+) -> Result<VideoOut, JobError> {
     match (rendered?, encoded) {
         (Rendering::Done(first, last), Ok(encoded)) => {
             ctl.progress(total, total);
