@@ -174,3 +174,21 @@ test("a new credential file is seen even when its folder's mtime does not change
   put(join(ws, "a.txt"));
   expect(cliHomeVerdict(rule, ws, "Read", { file_path: join(ws, "a.txt") }, env)).toBe(false);
 });
+
+test("a heavy CLI home is never walked whole: a secure-storage folder at ~/.claude holding 50,001 transcripts locks nothing out", async () => {
+  // 2.1.321's secure-storage folder (`SB()`, `CLAUDE_SECURESTORAGE_CONFIG_DIR`, default `~/.claude`)
+  // holds the fixed-name `.credentials.json` (and its `.storage-write` lock), so it is listed at its
+  // top by that name only; its transcript and state trees are path-protected roots, never walked
+  // for identity (spec §7.4 point 3d).
+  const claude = join(home, ".claude");
+  mkdirSync(join(claude, "projects"), { recursive: true });
+  const native = hostEnv();
+  const heavy: PathEnv = { ...native, readdir: (p) => (p === join(claude, "projects") ? (function* () { for (let i = 0; i <= 50_000; i++) yield { name: `t${i}.jsonl`, isDir: false, isSymbolicLink: false }; })() : native.readdir(p)) };
+  const secure = cliHomeRule((await resolveCliHome("claudeCode", HOST, { ...homeVar(home), CLAUDE_SECURESTORAGE_CONFIG_DIR: claude }))!, ws, HOST);
+  const plain = put(join(ws, "plain.txt"));
+  expect(cliHomeVerdict(secure, ws, "Read", { file_path: plain }, heavy)).toBe(false);
+  // Its credential is still the guard's, by path and by identity.
+  linkSync(cred, join(ws, "cred-alias"));
+  expect(cliHomeVerdict(secure, ws, "Read", { file_path: join(ws, "cred-alias") }, heavy)).toBe("aliased");
+  expect(secure.credentials).toContain(join(claude, ".credentials.json"));
+});

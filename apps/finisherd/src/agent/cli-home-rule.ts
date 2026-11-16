@@ -110,7 +110,12 @@ function anthropicStores(home: string, platform: NodeJS.Platform, parent: NodeJS
  * is not: Finisher never reads those configs (spec §8.6.4, a residual).
  */
 const CREDENTIAL_FILE_VARS = ["ANTHROPIC_IDENTITY_TOKEN_FILE", "CLAUDE_SESSION_INGRESS_TOKEN_FILE", "CLAUDE_CODE_HOST_CREDS_FILE"] as const;
-/** A directory a variable names whose every file is a secret (2.1.321's secure-storage fallback). */
+/**
+ * A directory a variable names that holds a fixed-name secret: 2.1.321's secure-storage folder
+ * (`SB()`, default `~/.claude`) keeps `.credentials.json` (and its `.storage-write` lock) there. It
+ * is guarded by path, its `.credentials.json` by identity, and it is listed at its top for that
+ * name only: never walked whole, since it may be the config dir with all its transcripts.
+ */
 const CREDENTIAL_DIR_VARS = ["CLAUDE_SECURESTORAGE_CONFIG_DIR"] as const;
 /** Every variable whose value the guard reads as a path (`cli-home-core.ts` `relativeEnv` too). */
 export const STORE_VARS = [
@@ -188,7 +193,7 @@ export function credentialScanDirs(home: string, platform: NodeJS.Platform, pare
   at(configured(parent.CLAUDE_CONFIG_DIR, platform, cwd), [".claude.json", ".config.json"]);
   for (const a of anthropicStores(home, platform, parent, cwd)) at(join(a, "credentials"));
   at(configured(parent.CLAUDE_CODE_FEDERATION_CACHE_DIR, platform, cwd));
-  for (const v of CREDENTIAL_DIR_VARS) at(configured(parent[v], platform, cwd));
+  for (const v of CREDENTIAL_DIR_VARS) at(configured(parent[v], platform, cwd), [".credentials.json"]);
   return [...out.values()];
 }
 
@@ -259,6 +264,11 @@ export function protectedFiles(home: string, platform: NodeJS.Platform, parent: 
   for (const v of CREDENTIAL_FILE_VARS) {
     const f = configured(parent[v], platform, cwd);
     if (f !== undefined) out.add(f);
+  }
+  // The secure-storage folder's fixed-name credential (`CREDENTIAL_DIR_VARS`).
+  for (const v of CREDENTIAL_DIR_VARS) {
+    const d = configured(parent[v], platform, cwd);
+    if (d !== undefined) out.add(join(d, ".credentials.json")); // GUARD-STAT-ONLY (identity, never opened)
   }
   return [...out];
 }
