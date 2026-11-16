@@ -232,6 +232,7 @@ fn render(
             timescale,
             tick,
             colour: cfg.colour,
+            table: None,
         },
         reserve: ExportMux::reserve_for(frames.frames, Some(&audio.packets)),
         audio: Some(&audio.packets),

@@ -20,7 +20,7 @@ use fin_container::Limits;
 use fin_core::eval::{ItemKind, Layer};
 use fin_core::{
     AssetAdd, AssetKind, ImageInfo, InsertMode, ItemBody, ItemInsert, MemIds, Op, Rational,
-    SCHEMA_VERSION, TrackAdd, TrackKind, Tx, apply_tx,
+    Resolution, SCHEMA_VERSION, TimelineAdd, TrackAdd, TrackKind, Tx, apply_tx,
 };
 use fin_graphics::image::testing::{self, Meta};
 use fin_graphics::image::{DecodedImage, ImageLimits, decode};
@@ -62,13 +62,19 @@ struct ImageFixture {
 
 impl ImageFixture {
     fn new() -> ImageFixture {
+        ImageFixture::with(false)
+    }
+
+    /// With `nested`, the image is on a track of a square 720 × 720 timeline `tl2`, which a
+    /// nested item on `tl1`'s second track shows (6D Task 15): a group contained in the frame.
+    fn with(nested: bool) -> ImageFixture {
         let mut fx = Fixture::new();
         let dir = fx.dir.path().join("images");
         std::fs::create_dir_all(&dir).unwrap();
         let png = std::fs::canonicalize(&dir).unwrap().join("picture.png");
         std::fs::write(&png, picture_png()).unwrap();
         std::fs::write(dir.join("sibling.png"), picture_png()).unwrap();
-        let ops: Vec<Op> = vec![
+        let mut ops: Vec<Op> = vec![
             AssetAdd {
                 kind: AssetKind::Image,
                 image: Some(ImageInfo {
@@ -99,6 +105,50 @@ impl ImageFixture {
             }
             .into(),
         ];
+        if nested {
+            let Op::ItemInsert(image) = ops.pop().unwrap() else {
+                unreachable!()
+            };
+            let Op::TrackAdd(track) = ops.pop().unwrap() else {
+                unreachable!()
+            };
+            ops.extend([
+                TimelineAdd {
+                    id: "$tl2".into(),
+                    name: "inner".into(),
+                    rate: r("30"),
+                    resolution: Resolution {
+                        width: 720,
+                        height: 720,
+                    },
+                }
+                .into(),
+                TrackAdd {
+                    id: "$t3".into(),
+                    timeline: "$tl2".into(),
+                    ..track.clone()
+                }
+                .into(),
+                ItemInsert {
+                    track: "$t3".into(),
+                    ..*image
+                }
+                .into(),
+                track.into(),
+                ItemInsert {
+                    id: "$n1".into(),
+                    track: "$t2".into(),
+                    at: Rational::zero(),
+                    duration: Rational::from_int(2),
+                    mode: InsertMode::Ripple,
+                    body: ItemBody::Nested {
+                        timeline: "$tl2".into(),
+                        source_in: Rational::zero(),
+                    },
+                }
+                .into(),
+            ]);
+        }
         let tx = Tx {
             tx_id: "tx-image".into(),
             author: "test".into(),
@@ -237,6 +287,31 @@ fn look_draws_image_layer() {
         let t1 = compare::t1(&rgba, &reference);
         assert!(compare::passes(&t1), "T1 at {t}: {t1:?}");
         assert_ne!(rgba, fx.fx.reference(t), "the image is drawn at {t}");
+    }
+}
+
+/// The image inside a nested group (6D Task 15): the look draws the group with no skip, within
+/// T1 of the reference over the same pictures, and the group changes the frame.
+#[test]
+fn look_draws_image_inside_a_nested_group() {
+    if !gpu_or_skip("look_draws_image_inside_a_nested_group") {
+        return;
+    }
+    let fx = ImageFixture::with(true);
+    let times = [r("0"), r("1")];
+    let plan = fx.fx.plan(r("0"));
+    assert_eq!(plan.layers.len(), 2, "{:?}", plan.layers);
+    assert_eq!(plan.layers[1].kind, ItemKind::Nested);
+    assert_eq!(plan.layers[1].children.as_ref().map(Vec::len), Some(1));
+    let job = fx.fx.job(Some(&fx.manifest()));
+    let mut p = warm_worker();
+    let res = look(&mut p, &job, &fx, &times);
+    assert!(res.skipped.is_empty(), "{:?}", res.skipped);
+    for (frame, &t) in res.frames.iter().zip(&times) {
+        let (_, rgba) = read_png(&job.out().join(&frame.file));
+        let t1 = compare::t1(&rgba, &fx.reference(t));
+        assert!(compare::passes(&t1), "T1 at {t}: {t1:?}");
+        assert_ne!(rgba, fx.fx.reference(t), "the group is drawn at {t}");
     }
 }
 

@@ -9,10 +9,10 @@ use resvg::tiny_skia;
 use serde_json::json;
 
 /// The widest and tallest SVG raster. `media.svgCheck` rasterises every SVG once at
-/// [`largest_raster`] (this side on both axes) before any look may draw it, so the bound is what
-/// one add costs: 4096 × 4096 (64 MiB of RGBA) covers a full 4K UHD frame, and a heavy benign
-/// file (a blur filter) took 0.29 s and 193 MB there in release (6D Task 14, owner decision
-/// 2026-11-15; at 8000, Decision 12's image limit, it took 1.1 s and 725 MB).
+/// [`largest_raster`] (this side on its longer axis) before any look may draw it, so the bound
+/// is what one add costs: 4096 a side (at most 64 MiB of RGBA) covers a full 4K UHD frame, and a
+/// heavy benign file (a blur filter) took 0.29 s and 193 MB at 4096² in release (6D Task 14,
+/// owner decision 2026-11-15; at 8000, Decision 12's image limit, it took 1.1 s and 725 MB).
 pub const MAX_RASTER_SIDE: u32 = 4096;
 
 /// The raster size of an SVG of `intrinsic` size drawn at `scale` (the layer's base-box
@@ -22,11 +22,21 @@ pub fn raster_size(intrinsic: Size, scale: f64) -> Size {
     ladder_size(intrinsic, scale, MAX_RASTER_SIDE)
 }
 
-/// The largest raster any look can ask for, whatever `intrinsic` is: [`raster_size`] at an
-/// unbounded scale, [`MAX_RASTER_SIDE`] on each axis (the ladder clamps each axis on its own).
-/// `media.svgCheck` draws this one.
+/// The raster `media.svgCheck` draws: `intrinsic` scaled so that its longer side is
+/// [`MAX_RASTER_SIDE`], the other rounded up (owner default 2026-11-15, Task 14 re-review of
+/// fd583fd4; it was `MAX_RASTER_SIDE` on both axes: a 16:9 SVG now checks at 4096 × 2304, 44 %
+/// fewer pixels, and its filters and clips cost that much less). A look clamps its own raster
+/// ([`raster_size`]) to this one on each axis, so it never draws more than the check did; a
+/// uniformly scaled look whose longer side fits is never cut by that clamp.
 pub fn largest_raster(intrinsic: Size) -> Size {
-    raster_size(intrinsic, f64::INFINITY)
+    let (w, h) = (
+        u64::from(intrinsic.width.max(1)),
+        u64::from(intrinsic.height.max(1)),
+    );
+    let long = w.max(h);
+    let side = u64::from(MAX_RASTER_SIDE);
+    let axis = |v: u64| (v * side).div_ceil(long).clamp(1, side) as u32;
+    Size::new(axis(w), axis(h))
 }
 
 /// `tree` drawn into a `size` raster. `MEDIA_LIMIT {limit: imagePixels}` for an empty size or

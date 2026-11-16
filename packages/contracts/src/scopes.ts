@@ -341,6 +341,8 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
   "media.render": { scopes: ["project.read", "jobs.submit"], resolve: [...BRANCH, "outFile"], escalate: (p) => (p.out === undefined && p.overwrite !== true ? [] : ["project.write"]) },
   // 6E Task 15: the templates and what this machine can produce, as `media.capabilities` reads it.
   "media.templates": { scopes: ["server.read"] },
+  // 6D Task 17: a write of the branch (one `asset.add` of a matte, committed by the job it runs).
+  "media.matte.encode": { scopes: ["project.write", "jobs.submit"], resolve: BRANCH, writes: ["branch"] },
   // 6B-1 Task 11: a write of the branch (one `asset.reprobe` record); `deep` also runs a job.
   "asset.reprobe": {
     scopes: ["project.write"],

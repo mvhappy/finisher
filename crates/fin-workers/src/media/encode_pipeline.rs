@@ -1,7 +1,8 @@
 //! Proxy frames to a CFR MP4 through one encoder session (plan 6B-1 Task 14; Decisions 5, 7, 8,
 //! 20): the session comes from `fin_codecs::open_encoder` (the one place an encoder is opened,
-//! under `encoder_allowed`) for `EncodePurpose::Proxy` only, the one purpose 6B-1 encodes
-//! (exports are 6E's, with their own pipeline), frame `i` is sent with pts `i` and a forced
+//! under `encoder_allowed`) for `EncodePurpose::Proxy`, or `EncodePurpose::Matte` (6D Task 17:
+//! a matte at its source's sample table, [`Track::table`]; the policy refuses it a `gpu`
+//! encoder); exports are 6E's, with their own pipeline. Frame `i` is sent with pts `i` and a forced
 //! keyframe every `gop` frames, and each packet is muxed as it comes out at `i × tick` in a track
 //! of `timescale` (fast start: the `moov` goes in the reserve after `ftyp`). Packets must come
 //! out one per frame in order (no B-frames, no reordering): anything else is `ENCODE_FAILED`.
@@ -22,19 +23,45 @@ use fin_container::{Mp4Options, Mp4Writer, TrackRef, VideoTrackConfig};
 use fin_core::{CoreError, Rational};
 use fin_media::backend::{BackendEntry, EncodePurpose};
 use fin_media::jobs::ProxyFallback;
-use fin_media::{ColourTags, Rotation};
+use fin_media::{ColourTags, Rotation, SampleTable};
 use serde_json::json;
 
 use super::mux_audio::AudioMux;
 use super::proxy_audio::AudioPackets;
 
 /// Where and how the frames are muxed.
-pub struct Track {
+pub struct Track<'a> {
     pub timescale: u32,
-    /// Ticks per frame.
+    /// Ticks per frame (CFR; unused with `table`).
     pub tick: u32,
     /// The encoded stream's colour tags (the `colr` box).
     pub colour: ColourTags,
+    /// Frame `i` at the table's frame `i` (a matte, 6D Decision 22): its time and the gap to the
+    /// next frame (the last frame's own duration), in the table's timescale (`timescale` must be
+    /// it), the first frame's time as an empty edit. No audio beside it. `None`: CFR, `i × tick`.
+    pub table: Option<&'a SampleTable>,
+}
+
+impl Track<'_> {
+    /// Frame `i`'s decode time (its presentation time) and duration in the track.
+    fn slot(&self, i: u64, entry: &BackendEntry) -> Result<(i64, u32), CoreError> {
+        let Some(table) = self.table else {
+            let at = (i as i64)
+                .checked_mul(self.tick as i64)
+                .ok_or_else(|| encode_failed("the track's time overflows", entry))?;
+            return Ok((at, self.tick));
+        };
+        let frames = table.frames();
+        let f = frames
+            .get(i as usize)
+            .ok_or_else(|| encode_failed(format!("frame {i} is past the source's table"), entry))?;
+        let duration = match frames.get(i as usize + 1) {
+            Some(next) => u32::try_from(next.pts - f.pts)
+                .map_err(|_| encode_failed("a source frame lasts too long", entry))?,
+            None => f.duration,
+        };
+        Ok((f.pts - frames[0].pts, duration))
+    }
 }
 
 /// `(timescale, ticks per frame)` for a CFR track at `rate`: `rate.num × 1000` ticks a second
@@ -114,10 +141,8 @@ fn write(
             entry,
         ));
     }
-    let at = (*next as i64)
-        .checked_mul(t.tick as i64)
-        .ok_or_else(|| encode_failed("the track's time overflows", entry))?;
-    w.write(track, &p.data, at, at, t.tick, p.keyframe)?;
+    let (at, duration) = t.slot(*next, entry)?;
+    w.write(track, &p.data, at, at, duration, p.keyframe)?;
     *next += 1;
     Ok(())
 }
@@ -146,6 +171,11 @@ fn start<'a>(
         colour: t.colour,
         hdr: None,
     })?;
+    if let Some(first) = t.table.and_then(|table| table.frames().first())
+        && first.pts > 0
+    {
+        w.delay_start(track, first.pts as u64)?;
+    }
     let audio = match audio {
         Some(a) => Some(AudioMux::new(a, &mut w)?),
         None => None,
@@ -154,9 +184,8 @@ fn start<'a>(
 }
 
 /// Encodes `frames` frames from `src` with `cfg` (keyframes forced every `cfg.gop.interval()`)
-/// into `src.output()`. `cfg.purpose` must be `Proxy` (`INTERNAL` otherwise). Video only: the
-/// form the unit tests drive; the worker calls [`encode_with_audio`].
-#[cfg(test)]
+/// into `src.output()`. `cfg.purpose` must be `Proxy` or `Matte` (`INTERNAL` otherwise). Video
+/// only: the form the matte and the unit tests use; the proxy calls [`encode_with_audio`].
 pub fn encode(
     caps: &ProbeResult,
     cfg: &EncoderConfig,
@@ -169,7 +198,7 @@ pub fn encode(
 
 /// Encodes `frames` frames from `src` with `cfg` (keyframes forced every `cfg.gop.interval()`)
 /// into `src.output()`, with `audio`'s packets muxed beside them (module docs). `cfg.purpose`
-/// must be `Proxy` (`INTERNAL` otherwise).
+/// must be `Proxy` or `Matte` (`INTERNAL` otherwise).
 pub fn encode_with_audio(
     caps: &ProbeResult,
     cfg: &EncoderConfig,
@@ -178,10 +207,12 @@ pub fn encode_with_audio(
     src: &mut dyn Frames,
     audio: Option<&AudioPackets>,
 ) -> Result<Encoded, CoreError> {
-    if cfg.purpose != EncodePurpose::Proxy {
+    if !matches!(cfg.purpose, EncodePurpose::Proxy | EncodePurpose::Matte)
+        || (audio.is_some() && t.table.is_some())
+    {
         return Err(CoreError::new(
             "INTERNAL",
-            "the proxy pipeline encodes for EncodePurpose::Proxy only",
+            "the pipeline encodes proxies (with their audio) and mattes (at a table) only",
         ));
     }
     let mut session = open_encoder(cfg, caps)?;

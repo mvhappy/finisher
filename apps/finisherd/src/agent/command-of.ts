@@ -39,6 +39,8 @@ export const RPC_ONLY: ReadonlySet<FinRpcTag> = new Set<FinRpcTag>([
   // Helpers and streams of the project commands.
   "asset.probe",
   "tx.get",
+  // 6D Task 17: test hooks and sub-project 8's matte producers make mattes; no `fin` command yet.
+  "media.matte.encode",
   // Every edit command fetches a snapshot for its base, so `view` names no RPC.
   "snapshot.get",
   "fonts.plan",

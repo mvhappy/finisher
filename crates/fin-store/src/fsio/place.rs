@@ -1,0 +1,180 @@
+//! [`place_once`] and [`place_content_once`]: a finished file the host wrote moved into the
+//! project folder write-once (6D Task 17: a matte job's `assets/matte-<blake3>.mp4`), with
+//! [`super::write_once`]'s no-replace chain, so it works where hard links do not (SMB, exFAT,
+//! sync folders).
+//!
+//! **Why the chain is write-once.** The first two steps never replace anything: a hard link
+//! fails on an existing name, and the kernel's no-replace rename (`renameat2(RENAME_NOREPLACE)`
+//! on Linux, `renamex_np(RENAME_EXCL)` on macOS) is atomic. The last fallback, for a filesystem
+//! with neither, checks that the name is free and then renames, and the rename replaces a file
+//! that appears between the two. That is still write-once **because every name placed here is
+//! a function of the file's bytes** (as fin-store names its log segments by their hash): the
+//! only file that can appear under a name in that window is another writer's copy of the same
+//! bytes, so the rename swaps identical bytes, and a reader sees one complete copy or the other
+//! (the rename is atomic), never a mix. Callers must never place a name that is not derived
+//! from the content ([`place_content_once`] derives it). Both racing writers then report the
+//! name as theirs (`created`), so a caller that removes "its" file must first check that
+//! nothing references the name.
+
+#[cfg(any(test, feature = "test-hooks"))]
+use std::cell::{Cell, RefCell};
+use std::fs::{self, File};
+use std::io::{self, ErrorKind, Read};
+use std::path::Path;
+
+/// Moves the host's own finished file `from` to `to` without replacing an existing name (the
+/// chain above; `to` must be content-addressed), then fsyncs `to`'s directory. `from` must
+/// already be synced and lie on `to`'s volume.
+///
+/// `Ok(true)` once placed (`from` is gone); `Ok(false)` when `to` exists (both left as they
+/// were). An error from the directory fsync is returned although the file is in place.
+fn place_once(from: &Path, to: &Path) -> io::Result<bool> {
+    match super::rename_noreplace(from, to) {
+        Ok(()) => {}
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => return Ok(false),
+        Err(e) => return Err(e),
+    }
+    super::sync_dir(to.parent().unwrap_or(Path::new(".")))?;
+    Ok(true)
+}
+
+/// What [`place_content_once`] placed: the file's name in the folder, and whether this call
+/// created it (`false`: the same bytes were already there).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placed {
+    pub name: String,
+    pub created: bool,
+}
+
+/// The BLAKE3 of the file at `path` (64 lower-case hex digits), read in 1 MiB pieces.
+pub fn blake3_file(path: &Path) -> io::Result<String> {
+    let mut file = File::open(path)?;
+    let mut hasher = blake3::Hasher::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            return Ok(hasher.finalize().to_hex().to_string());
+        }
+        hasher.update(&buf[..n]);
+    }
+}
+
+/// [`place_once`] of `from` as `<dir>/<prefix><blake3 of its bytes><ext>`. A file already
+/// under that name must hold the same bytes (it is hashed again): otherwise `InvalidData`
+/// (something rewrote a server-written file), and nothing is moved. `prefix` and `ext` are
+/// plain (`[A-Za-z0-9._-]`, `InvalidInput` otherwise).
+pub fn place_content_once(from: &Path, dir: &Path, prefix: &str, ext: &str) -> io::Result<Placed> {
+    let plain = |s: &str| {
+        s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    };
+    if !plain(prefix) || !plain(ext) {
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            "a placed name's prefix and extension are plain",
+        ));
+    }
+    let hash = blake3_file(from)?;
+    let name = format!("{prefix}{hash}{ext}");
+    let to = dir.join(&name);
+    if place_once(from, &to)? {
+        return Ok(Placed {
+            name,
+            created: true,
+        });
+    }
+    if blake3_file(&to)? != hash {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            format!("{} holds other bytes than its name says", to.display()),
+        ));
+    }
+    Ok(Placed {
+        name,
+        created: false,
+    })
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+type Between = Box<dyn FnOnce(&Path)>;
+
+#[cfg(any(test, feature = "test-hooks"))]
+thread_local! {
+    static REFUSE_LINKS: Cell<u32> = const { Cell::new(0) };
+    static REFUSE_EXCLUSIVE: Cell<u32> = const { Cell::new(0) };
+    static BETWEEN: RefCell<Option<Between>> = const { RefCell::new(None) };
+}
+
+/// Test hook: the next `n` hard links on this thread are refused as a filesystem without
+/// them refuses (`EPERM`), so [`place_once`] takes its fallbacks.
+#[cfg(any(test, feature = "test-hooks"))]
+#[doc(hidden)]
+pub fn refuse_next_links_for_test(n: u32) {
+    REFUSE_LINKS.with(|c| c.set(n));
+}
+
+/// Test hook: the next `n` no-replace renames on this thread are unsupported, so
+/// [`place_once`] takes its last fallback (check, then rename).
+#[cfg(any(test, feature = "test-hooks"))]
+#[doc(hidden)]
+pub fn refuse_next_exclusive_renames_for_test(n: u32) {
+    REFUSE_EXCLUSIVE.with(|c| c.set(n));
+}
+
+/// Test hook: the next last-fallback rename on this thread runs `f(to)` after its check found
+/// the name free and before it renames (another writer's file appearing in that window).
+#[cfg(any(test, feature = "test-hooks"))]
+#[doc(hidden)]
+pub fn between_check_and_rename_for_test(f: impl FnOnce(&Path) + 'static) {
+    BETWEEN.with(|b| *b.borrow_mut() = Some(Box::new(f)));
+}
+
+/// Takes one armed count of `hook`.
+#[cfg(any(test, feature = "test-hooks"))]
+fn take(hook: &'static std::thread::LocalKey<Cell<u32>>) -> bool {
+    hook.with(|c| c.replace(c.get().saturating_sub(1))) > 0
+}
+
+/// `fs::hard_link`, unless the [`refuse_next_links_for_test`] hook is armed.
+#[cfg(unix)]
+pub(super) fn hard_link(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(any(test, feature = "test-hooks"))]
+    if take(&REFUSE_LINKS) {
+        return Err(io::Error::from_raw_os_error(libc::EPERM));
+    }
+    fs::hard_link(from, to)
+}
+
+/// `rename`, the kernel's no-replace rename, unless the
+/// [`refuse_next_exclusive_renames_for_test`] hook is armed (`Unsupported`).
+#[cfg(unix)]
+pub(super) fn exclusive(rename: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+    #[cfg(any(test, feature = "test-hooks"))]
+    if take(&REFUSE_EXCLUSIVE) {
+        return Err(ErrorKind::Unsupported.into());
+    }
+    rename()
+}
+
+/// The last fallback of [`super::rename_noreplace`]: check that `to` is free, then rename. It
+/// replaces a file that appears between the two, which is write-once only for content-addressed
+/// names (module docs).
+#[cfg(unix)]
+pub(super) fn rename_checked(from: &Path, to: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(to) {
+        Ok(_) => Err(io::Error::from(ErrorKind::AlreadyExists)),
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            #[cfg(any(test, feature = "test-hooks"))]
+            if let Some(f) = BETWEEN.with(|b| b.borrow_mut().take()) {
+                f(to);
+            }
+            fs::rename(from, to)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(all(test, unix))]
+#[path = "place_tests.rs"]
+mod tests;

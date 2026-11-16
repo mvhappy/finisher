@@ -4,8 +4,9 @@
 use fin_jobs::KindParams;
 use fin_jobs::kinds::{find, schema_as, validate_as};
 use fin_media::jobs::{
-    CapabilitiesParams, ListenParams, LookParams, PcmParams, ProbeDeepParams, ProxyParams,
-    RenderParams, ShaderCacheParams, SvgCheckParams, ThumbsParams, WaveParams,
+    CapabilitiesParams, ListenParams, LookParams, MatteEncodeParams, PcmParams, ProbeDeepParams,
+    ProxyParams, RenderParams, ShaderCacheParams, SvgCheckParams, TestMatteProducerParams,
+    ThumbsParams, WaveParams,
 };
 use napi_derive::napi;
 use serde_json::{Value, json};
@@ -106,6 +107,18 @@ static MEDIA: &[KindParams] = &[
         version: 1,
         validate: validate_render,
         schema: schema_as::<RenderParams>,
+    },
+    KindParams {
+        kind: "media.matteEncode",
+        version: 1,
+        validate: validate_as::<MatteEncodeParams>,
+        schema: schema_as::<MatteEncodeParams>,
+    },
+    KindParams {
+        kind: "media.testMatteProducer",
+        version: 1,
+        validate: validate_as::<TestMatteProducerParams>,
+        schema: schema_as::<TestMatteProducerParams>,
     },
 ];
 

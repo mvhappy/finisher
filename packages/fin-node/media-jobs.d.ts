@@ -29,7 +29,7 @@ export interface PrepareRenderOptions {
   capsJson?: string | null;
 }
 
-/** The media job calls `Engine` has (6A, 6B-1, 6C, 6E). */
+/** The media job calls `Engine` has (6A, 6B-1, 6C, 6D, 6E). */
 export interface EngineMediaJobs {
   /**
    * Prepares a `media.look` job's inputs (plan 6A Task 12): evaluates the plan of `timeline` on
@@ -59,6 +59,10 @@ export interface EngineMediaJobs {
    * for an asset that is not `media`.
    */
   prepareAssetJob(branch: string, asset: string, inputDir: string): Promise<string>;
+  /** 6D Task 17 (`matte_job.rs`): a video asset's matte shape, `{rev, fingerprint, frames, width, height}` JSON. */
+  matteSource(branch: string, source: string): Promise<string>;
+  /** A `media.matteEncode`'s `in/`: `table.bin` and the staged chunks, checked; `{rev, fingerprint, frames, chunks}` JSON. */
+  prepareMatteJob(branch: string, paramsJson: string, stagedDir: string, inputDir: string): Promise<string>;
   /**
    * Prepares a `media.listen` (6C Task 21): writes `snapshot.json`, `manifest.json` (the assets
    * the audio plan of `[from, to)` references) and, with `paramsJson` (the job's `ListenParams`),

@@ -297,9 +297,15 @@ test("tests_dir_inside_src_is_checked", () => {
 
 test("matte_caller_listed", async () => {
   const { DISTRIBUTED_CALLERS } = await import("./check-encoder-call-sites.mjs");
-  assert.deepEqual(DISTRIBUTED_CALLERS, [`${MEDIA}render_encode.rs`, `${MEDIA}render_audio.rs`, `${MEDIA}matte_encode.rs`]);
-  const r = gate(fixtureRoot({ [`${MEDIA}matte_encode.rs`]: openFor("Matte") }));
+  assert.deepEqual(DISTRIBUTED_CALLERS, [`${MEDIA}render_encode.rs`, `${MEDIA}render_audio.rs`, `${MEDIA}encode_pipeline.rs`]);
+  const r = gate(fixtureRoot({ [`${MEDIA}encode_pipeline.rs`]: openFor("Matte") }));
   assert.equal(r.code, 0, r.out);
+  // The matte job names its purpose but opens nothing itself: allowed outside the list.
+  const named = gate(fixtureRoot({ [`${MEDIA}matte_encode.rs`]: "use fin_media::backend::EncodePurpose;\nfn cfg() -> EncodePurpose { EncodePurpose::Matte }\n" }));
+  assert.equal(named.code, 0, named.out);
+  // Opening for Matte anywhere else is still refused.
+  const elsewhere = gate(fixtureRoot({ [`${MEDIA}matte_encode.rs`]: openFor("Matte") }));
+  assert.equal(elsewhere.code, 1, elsewhere.out);
 });
 
 test("passes on the real tree", () => {

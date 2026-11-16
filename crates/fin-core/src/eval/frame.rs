@@ -22,7 +22,7 @@ use crate::eval::plan::{
     FramePlan, GraphicPlan, ItemKind, Layer, NestedPlan, PlanCrop, PlanTransform,
 };
 use crate::eval::resolve::Resolver;
-use crate::eval::source::{source_of, template_time};
+use crate::eval::source::{clip_range, source_of, template_time};
 use crate::eval::transition::TrackIndex;
 use crate::eval::{check_frame, timeline_of};
 use crate::layout::TextMeasurer;
@@ -135,12 +135,14 @@ impl<'a> Ctx<'a> {
         resolution: Resolution,
     ) -> Result<Option<Layer>, CoreError> {
         let r = Resolver { item, local };
+        let source = source_of(item, local)?;
+        let mask = r.mask(source.as_ref());
         let mut layer = Layer {
             item: item.id.clone(),
             kind: kind_of(&item.body),
             track: track.to_string(),
             local,
-            source: source_of(item, local)?,
+            source,
             transform: r.transform(),
             crop: r.crop(),
             opacity: r.opacity(),
@@ -152,13 +154,21 @@ impl<'a> Ctx<'a> {
                 _ => FrameBlend::None,
             },
             effects: r.effects(),
-            mask: r.mask(),
+            mask,
             transition: None,
             caption: None,
             graphic: None,
             nested: None,
             children: None,
         };
+        // A blended clip's pair stays inside its source range (Decision 26, Owner questions 13
+        // and 14); written only under `blend`, so other plans keep their bytes.
+        if layer.frame_blend == FrameBlend::Blend
+            && let Some(s) = &mut layer.source
+            && let Some((i, o)) = clip_range(item)?
+        {
+            (s.r#in, s.out) = (Some(i), Some(o));
+        }
         match &item.body {
             ItemBody::Clip { .. } | ItemBody::Image { .. } => {}
             // Neither has a picture to fit: `fit` is reset (and left out of the plan's bytes).

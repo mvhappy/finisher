@@ -1,0 +1,18 @@
+{
+  "hashes": {
+    "24-frame-blend@0": "7acd241fcff586d8579c818ad87522f73ed14872204505548d3f02df007666ea",
+    "24-frame-blend@1": "5a6e78566d70ec4a33d2363e57ae748974def35f8b05d76c609f60cd4d0bc87f",
+    "24-frame-blend@1/30": "2a0f961f828f1683b331b30a6454b68f6ca76ce88d2ed50f63fd2c1ceae5b19c",
+    "24-frame-blend@3/2": "9c40214eb48d95b7f4bc28705b517b1d0133cd892ff0dbead8900ff38e09ba09",
+    "dissolve": "1748f3628ff9329d0a5dc316827def79a1d8fc99873cdad17791cda1d00b8749",
+    "effects-mask": "85a4076967c582934b0ab53d9933c881ea7968d1914ea09ba797e1a0a313a1f2",
+    "group": "3f69e65df2756accb24f5feca3ef3ceaa8e2c3571463abba1263f8bf4e7be02e",
+    "pattern-half": "2ea99aac241d803ba60c4e2a18c05317e04084835f5095e75b6ea110fc6bf4dd",
+    "slow-quarter@1/120": "30f5d7f43772fff893aec607da5770e860a9b025bdceea1137c952d3516be72c",
+    "slow-quarter@2/120": "be5a75f34950dde55efb0f6edab7647dfe48efc1188aef92d08fbc7f92eee266",
+    "slow-quarter@3/120": "880ccb7a43ce9f22d6317fb8bcdf34ef1e3feb925066e9f0d8625f5af31dff6b",
+    "slow-quarter@4/120": "61486417e209b32838e0f72a536bf4413a9c080b43b8f4b388e002a88200a377",
+    "vfr": "59701142b023c045e5d2cdf4a2672c4a1817af250df112ad45943dc2d2c7610c"
+  },
+  "renderVersion": 3
+}

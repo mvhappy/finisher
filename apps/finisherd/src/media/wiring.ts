@@ -45,6 +45,7 @@ import { makeSvgChecks, type SvgChecks } from "./svg-check.ts";
 import { exportRecordSettler, sweepExportTemporaries } from "./destination.ts";
 import { MEDIA_RENDER } from "../jobs/kinds/media.render.ts";
 import { RenderHooks } from "./render-hooks.ts";
+import { type MatteStagings, matteStagings } from "./matte-staging.ts";
 
 export interface MediaWiring {
   /** The capability URL tokens (Task 17), dropped with their principal. */
@@ -68,7 +69,7 @@ export interface MediaWiring {
     engine: JobEngine,
     library: Pick<LibraryService, "registerStage" | "registry">,
     projects: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf">,
-  ) => { readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs: ThumbsService; readonly pcm: PcmService; readonly wave: WaveService };
+  ) => { readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs: ThumbsService; readonly pcm: PcmService; readonly wave: WaveService; readonly mattes?: MatteStagings };
 }
 
 /**
@@ -161,7 +162,10 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
         void pcm.used(id);
       }
       early.clear();
-      return { capabilities, proxies, thumbs: makeThumbsService({ engine, capabilities, proxies, cache: () => mediaCache.cache }), pcm, wave };
+      // 6D Task 17 review S4: the matte stagings go with their jobs; an earlier run's at start.
+      const mattes = serverData === undefined ? undefined : matteStagings(engine, serverData, log);
+      void mattes?.sweep();
+      return { capabilities, proxies, thumbs: makeThumbsService({ engine, capabilities, proxies, cache: () => mediaCache.cache }), pcm, wave, ...(mattes === undefined ? {} : { mattes }) };
     },
   };
 }

@@ -111,10 +111,11 @@ pub(super) fn sanitise(bytes: &[u8]) -> Result<fin_graphics::svg::SvgFacts, Core
     fin_graphics::svg::sanitise(text)
 }
 
-/// **The one conversion and raster** of an SVG the pre-pass accepted, used by `media.svgCheck`
-/// and by the look: `fin_graphics::svg::convert` with `pins`' faces, then `raster` at `size`,
-/// both on the conversion's 16 MiB thread (usvg converts and resvg renders recursively). Answers
-/// the raster and the font families usvg asked for. A panic is `SVG_INVALID`.
+/// **The one conversion and raster** of an SVG, after the pre-pass (`sanitise`) ran on the same
+/// bytes in this worker, used by `media.svgCheck` and by the look: `fin_graphics::svg::convert`
+/// with `pins`' faces, then `raster` at `size`, both on the conversion's 16 MiB thread (usvg
+/// converts and resvg renders recursively). Answers the raster and the font families usvg asked
+/// for. A panic is `SVG_INVALID`.
 pub(super) fn draw(
     bytes: &[u8],
     size: Size,

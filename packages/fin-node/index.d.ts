@@ -457,8 +457,9 @@ export declare function commitJobOutput(from: string, to: string, maxBytes: numb
  * (TTF/OTF/TTC) or `.cube` LUT; resolves to `Probe` JSON (`{ kind, duration?, video?, audio?,
  * image?, lottie?, font?, lut?, fingerprint, size }`). Never blocks: anything but a regular file
  * (a folder, FIFO, socket or device) rejects with `ASSET_UNREADABLE`, `details.reason: "NotAFile"`.
- * With `stage` (6D Decision 13), an SVG the sanitiser's pre-pass accepts has the bytes it read
- * written to that path (`media.svgCheck`'s input); nothing is written for another kind.
+ * An SVG is only sniffed (6D Decision 13: markup first, `<svg` in the first 64 KiB; fin-node
+ * parses no SVG, so no size): with `stage`, its exact bytes are copied to that path from the
+ * probe's own handle (`media.svgCheck`'s input); nothing is written for another kind.
  */
 export declare function probe(path: string, stage?: string): Promise<string>;
 
@@ -470,14 +471,6 @@ export declare function probe(path: string, stage?: string): Promise<string>;
  * `PATH_NOT_ALLOWED` (`details.reason`: `outsideRoot` or `symlink`). `stage` as `probe`'s.
  */
 export declare function probeBeneath(root: string, path: string, stage?: string): Promise<string>;
-
-/**
- * A `probe` answer (`Probe` JSON) of the file at `path` as a `matte` asset (6D Decision 22,
- * `asset.probe {as: "matte"}`): kind `matte` with the file's video stream and duration, its
- * audio ignored. A file with no video stream throws `UNSUPPORTED_CONTAINER` (`details.reason`
- * "a matte is a video file").
- */
-export declare function probeAsMatte(probe: string, path: string): string;
 
 /**
  * Resolves a library root for `library.add` (plan 5D Decision 3), on a thread of its own:
@@ -533,9 +526,10 @@ export * from "./library.js";
 export * from "./media-cache.js";
 // Thumbnail and filmstrip plans (`media-thumbs.js`, 6B-1 Task 15).
 export * from "./media-thumbs.js";
-// PCM feed plans (`media-pcm.js`, 6C Task 18).
+// PCM feed plans (`media-pcm.js`, 6C Task 18); proxy plans and the build's versions (`media-proxy.js`, 6B-1 Task 14).
 export * from "./media-pcm.js";
-// Proxy plans and the build's versions (`media-proxy.js`, 6B-1 Task 14).
+// Matte assets: the matte probe and the write-once placement (`media-matte.js`, 6D Task 17).
+export * from "./media-matte.js";
 export * from "./media-proxy.js";
 // The export preflight and the first-party templates (`media-export.js`, 6E Task 8a).
 export * from "./media-export.js";
@@ -543,9 +537,8 @@ export * from "./media-export.js";
 export type * from "./media-jobs.js";
 // The native Windows pipe listener (`pipe.js`).
 export * from "./pipe.js";
-// The vault and the identity key (`vault.js`, 5B).
+// The vault and the identity key (`vault.js`, 5B); self-signed certificates and QR codes (`tls.js`, 5B).
 export * from "./vault.js";
-// Self-signed certificates and QR codes (`tls.js`, 5B).
 export * from "./tls.js";
 // The plugin store and registries (`registry.js`).
 export { Registry } from "./registry.js";

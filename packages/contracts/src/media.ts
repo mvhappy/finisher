@@ -104,6 +104,21 @@ export const AssetReprobePayload = Schema.Struct({
  * and `txId` (none for a dry run).
  */
 export const AssetReprobeSuccess = Schema.Unknown;
+/**
+ * 6D Task 17: `media.matte.encode` makes a `matte` asset for video asset `source`: a matte
+ * producer's alpha frames (test-hooks builds: `media.testMatteProducer`; sub-project 8's plugins
+ * later), encoded by `media.matteEncode` at the source's sample table and committed as one
+ * `asset.add` of kind `matte` under `txId` (the idempotency key; `author` the record's).
+ */
+export const MediaMatteEncodePayload = Schema.Struct({
+  projectId: Schema.String,
+  source: Schema.String,
+  branch: Schema.String,
+  txId: Schema.String,
+  author: Schema.String,
+});
+/** `{asset, path, rev, txId, frames?, width?, height?, codec?, backend?}`. */
+export const MediaMatteEncodeSuccess = Schema.Unknown;
 /** fin-core's `FramePlan` / `AudioPlan` (the generated types). */
 export const FramePlanSchema = Schema.Unknown;
 export const AudioPlanSchema = Schema.Unknown;

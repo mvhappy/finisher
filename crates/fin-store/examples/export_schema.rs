@@ -108,6 +108,11 @@ fn main() {
         g.subschema_for::<fin_media::jobs::SvgCheckParams>();
         g.subschema_for::<fin_media::jobs::SvgCheckResult>();
         g.subschema_for::<fin_media::jobs::SvgChecks>();
+        // `media.matteEncode` (6D Task 17) and its test-hooks producer.
+        g.subschema_for::<fin_media::jobs::MatteEncodeParams>();
+        g.subschema_for::<fin_media::jobs::MatteEncodeResult>();
+        g.subschema_for::<fin_media::jobs::TestMatteProducerParams>();
+        g.subschema_for::<fin_media::jobs::TestMatteProducerResult>();
         g.subschema_for::<fin_media::jobs::JobSnapshot>();
         g.subschema_for::<fin_media::jobs::RenderManifest>();
         // The media cache (6B-1 Task 13): `meta.json`, the key input, `media.cache.status|gc`.

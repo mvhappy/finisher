@@ -62,4 +62,7 @@ pub(super) const MEDIA_UNAVAILABLE_CODES: &[&str] = &[
     // `av1-web`), and an export's encode or verification failed.
     "EXPORT_TEMPLATE_UNSUPPORTED",
     "ENCODE_FAILED",
+    // No matte producer runs on this server (6D Task 17, `media.matte.encode`): sub-project 8's
+    // plugins bring them; a test-hooks build has its own.
+    "MATTE_PRODUCER_UNAVAILABLE",
 ];
