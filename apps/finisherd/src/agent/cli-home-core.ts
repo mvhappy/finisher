@@ -112,7 +112,8 @@ export async function resolveCliHome(
         ? [join(home, "Library", "Caches", "claude-cli-nodejs"), join(home, "Library", "Logs", "claude-cli-nodejs"), join(home, ".local", "state", "claude")]
         : [join(home, ".cache", "claude-cli-nodejs"), join(home, ".local", "state", "claude")];
   const state = await Promise.all(stateAt.map((p) => resolveNearest(p, realpath, platform)));
-  // TODO(owner O5): Claude Code on `~/.claude.json` off Windows runs its CLI process `direct`.
+  // O5 (owner, 2026-11-16, (a)): Claude Code on `~/.claude.json` off Windows runs its CLI process
+  // `direct`. TODO(7D O5(b)): macOS's name-specific Seatbelt grant, after 7D lands.
   // TODO(owner O10): Windows grants no CLI home (the whole session `direct`).
   const unconfinable: Unconfinable | undefined =
     platform === "win32" && harness !== "fake" ? "O10" : harness === "claudeCode" && set === undefined && platform !== "win32" ? "O5" : undefined;

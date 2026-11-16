@@ -76,7 +76,10 @@ for (const mode of [false,true]) {
   // Grown by someone else (the user), not the agent: the unconfined check still fails closed.
   for(let i=0;i<=SCAN_BUDGET;i++) writeFileSync(join(memory,`ordinary-${i}`), "");
   const inflated=hostEnv();
+  // The guard's own part of this test's time (Windows PC run at d1d1919e: 14-18 s in all, non-elevated).
+  const started=performance.now();
   expect(cliHomeVerdict(r,ws,"Read",{file_path:ordinary},inflated)).toBe(mode?"incomplete":false);
+  console.log(JSON.stringify({ mode, s2InflatedReadMs: performance.now()-started }));
   expect(cliHomeVerdict(r,ws,"Read",{file_path:put(join(ws,"plain"))},inflated)).toBe(mode?"incomplete":false);
   expect(cliHomeVerdict(r,ws,"Write",{file_path:ordinary},inflated)).toBe(mode?"home":false);
  }, 60_000);

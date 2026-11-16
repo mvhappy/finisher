@@ -199,7 +199,8 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
         const rule = ruleFor(req.cliHome, unconfined);
         const verdict = cliHomeVerdict(rule, join(dir, "workspace", s.id), req.tool, req.input, d.platform);
         if (verdict === "inventoryWritable") {
-          const o = rule.writable === undefined ? undefined : overlapOf(inventory(rule, hostEnv(d.platform)), rule.writable, hostEnv(d.platform), true);
+          const writable = rule.writableNow?.() ?? rule.writable;
+          const o = writable === undefined ? undefined : overlapOf(inventory(rule, hostEnv(d.platform)), writable, hostEnv(d.platform), true);
           return { decision: "deny", reason: "cliHome", rule: `${CLI_HOME_RULE}.inventoryWritable`, layer: "managed", command, ...(o === undefined ? {} : { folder: o.folder }) } satisfies Explained;
         }
         if (verdict !== false) return { decision: "deny", reason: "cliHome", rule: verdict === "home" ? CLI_HOME_RULE : `${CLI_HOME_RULE}.${verdict}`, layer: "managed", command } satisfies Explained;

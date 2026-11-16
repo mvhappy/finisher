@@ -24,9 +24,10 @@
 //     2.1.321 (Task 19 Step 0) that the CLI rewrites `~/.claude.json` by temp-and-rename in
 //     `$HOME` with a lock directory beside it, which Landlock cannot grant without `$HOME`
 //     itself. With `CLAUDE_CONFIG_DIR` the file is `$CLAUDE_CONFIG_DIR/.claude.json` and the
-//     directory grant covers it. macOS is built the same way until Task 18 validates
-//     Seatbelt's sibling-name rule (O5(a) would grant it there). TODO(owner O5): the CLI
-//     process alone `direct`, the agent's commands under the launcher (review 7D-1 S1).
+//     directory grant covers it. Owner, 2026-11-16 (O5): this is the "launcher can't start"
+//     case, as built: the CLI process alone `direct`, the agent's commands under the launcher
+//     (review 7D-1 S1); Linux stays guard-only. TODO(7D O5(b)): after 7D lands, macOS grants
+//     `~/.claude.json`, its temp files and its lock by name (Seatbelt), tested on the Mac.
 // - **The `cliHome` rule** (`cliHomeRule`, `permissions.ts`): a CLI file tool's path in the home
 //   is denied in every mode, except Claude Code's reads under `skills/`, `plugins/` and
 //   `projects/<this session's encoded workspace>/`, and writes only under that folder's

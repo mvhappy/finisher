@@ -163,7 +163,7 @@ export function fakeScriptsOf(options: readonly FakeScript[] | undefined, env: N
 export interface AgentWiringDeps {
   readonly serverData: string;
   readonly core: AgentCore;
-  readonly registry: BranchRegistry & RollbackRegistry & { readonly dirOf: (projectId: string) => string | undefined; readonly indexedDirOf?: (projectId: string) => string | undefined };
+  readonly registry: BranchRegistry & RollbackRegistry & { readonly dirOf: (projectId: string) => string | undefined; readonly indexedDirOf?: (projectId: string) => string | undefined; readonly knownDirs?: () => ReadonlyArray<string> };
   /** `control.db` (the store's), for the lookups `AgentStore` does not offer. */
   readonly db: ConstructorParameters<typeof AgentLookup>[0];
   /** `control.db` itself, for the approvals' check-and-insert transactions (7B Task 4). */
@@ -269,6 +269,8 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const sandboxDeps: SessionSandboxDeps = {
       serverData: realData,
       projectDirOf: d.registry.dirOf,
+      // Every project folder the server knows, read at each check (review 7D codexo-14).
+      projectDirs: () => d.registry.knownDirs?.() ?? [],
       finPath,
       localEndpoint: d.endpoint,
       ...(d.agentListener === undefined ? {} : { agentListener: d.agentListener }),

@@ -83,6 +83,38 @@ function makeHostEnv(platform: NodeJS.Platform): PathEnv {
 
 export const envOf = (e: NodeJS.Platform | PathEnv | undefined): PathEnv => (e === undefined || typeof e === "string" ? hostEnv(e) : e);
 
+const ONE_CHECK = Symbol("oneCheck");
+/**
+ * `env` for one check (Windows PC run at d1d1919e: link-heavy reads 3.5x slower once every source's
+ * walk took an `lstat` per component there): each path's `lstat` and `readlink` answer, or failure,
+ * read once and shared by every walk of the check — the inventory's sources, the request's own
+ * spellings, the overlap rule — so a thousand links under one folder no longer re-read the folder's
+ * ancestors a thousand times. Nothing outlives the check (`cliHomeVerdict`, `inventory`), so no
+ * decision uses another's; within one check it is one reading of the file system, as before.
+ * Identities (`fileId`) are not shared: a later listing in the same check re-reads a file's link
+ * count, so a hard link made while the inventory is taken is still seen (review 7D codexo-2 R1).
+ */
+export function oneCheck(env: PathEnv): PathEnv {
+  if ((env as { [ONE_CHECK]?: true })[ONE_CHECK]) return env;
+  const memo = <T>(f: (p: string) => T) => {
+    const m = new Map<string, { v: T } | { e: unknown }>();
+    return (p: string): T => {
+      let r = m.get(p);
+      if (r === undefined) {
+        try {
+          r = { v: f(p) };
+        } catch (e) {
+          r = { e };
+        }
+        m.set(p, r);
+      }
+      if ("e" in r) throw r.e;
+      return r.v;
+    };
+  };
+  return { ...env, lstat: memo((p) => env.lstat(p)), readlink: memo((p) => env.readlink(p)), [ONE_CHECK]: true } as PathEnv;
+}
+
 /** A path that resolves per process (module docs, point 2): under `/proc`, `/dev/fd`, or `/dev/std*`. */
 export function perProcess(p: string, env: PathEnv): boolean {
   if (env.platform === "win32") return false;

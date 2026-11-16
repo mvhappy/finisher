@@ -95,7 +95,7 @@
 // descendants when the command ends.
 // Only `realpath`/`lstat` are called (never an open or a read): `test/support/cli-home-spy.ts`.
 import { type PlatformPath, posix, win32 } from "node:path";
-import { envOf, hostEnv, kernelPath, kernelWalk, type PathEnv, perProcess, throughPerProcess, traversal } from "./cli-kernel.ts";
+import { envOf, hostEnv, kernelPath, kernelWalk, oneCheck, type PathEnv, perProcess, throughPerProcess, traversal } from "./cli-kernel.ts";
 import { aliasOf, type FileId, foldOf, guards, type Inventory, inventory, scanForAlias, scanForNames } from "./cli-inventory.ts";
 import { byName, credentialComponent } from "./cli-secrets.ts";
 import { overlapOf } from "./cli-overlap.ts";
@@ -274,7 +274,7 @@ export function cliHomeVerdict(rule: CliHomeRule, workspace: string, tool: strin
 function verdictOf(rule: CliHomeRule, workspace: string, tool: string, input: unknown, platform: NodeJS.Platform | PathEnv): CliHomeVerdict {
   const fields = FIELDS[tool];
   if (fields === undefined) return false;
-  const env = envOf(platform);
+  const env = oneCheck(envOf(platform));
   const cwd = realCwd(workspace, env);
   const prefixes = rule.prefixes ?? [];
   const guard = rule.protected;
@@ -361,7 +361,10 @@ function verdictOf(rule: CliHomeRule, workspace: string, tool: string, input: un
     // B1): the file itself, or a search above it.
     // An inventory source where a session can write refuses every in-scope decision by name, before
     // any `incomplete` (review 7D codexo-13): it must not poison the inventory silently.
-    if (rule.writable !== undefined && views.some(inScope) && overlapOf(ids(), rule.writable, env, true) !== undefined) return "inventoryWritable";
+    if ((rule.writableNow !== undefined || rule.writable !== undefined) && views.some(inScope)) {
+      const writable = rule.writableNow?.() ?? rule.writable ?? [];
+      if (overlapOf(ids(), writable, env, true) !== undefined) return "inventoryWritable";
+    }
     // An inventory that may have missed a secret fails every in-scope decision closed (point 3d).
     if (ids().incomplete.length > 0 && views.some(inScope)) return "incomplete";
     const targets = [...ids().targets].filter(inScope);

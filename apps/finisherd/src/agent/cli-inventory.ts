@@ -26,7 +26,7 @@
 import type { CliHomeRule, ScanDir } from "./cli-home-rule.ts";
 import type { PathEnv } from "./cli-paths.ts";
 import { byName, credentialComponent } from "./cli-secrets.ts";
-import { perProcess, traversal } from "./cli-kernel.ts";
+import { oneCheck, perProcess, traversal } from "./cli-kernel.ts";
 
 /** The most entries an inventory walk or a search scan reads before failing closed (review 7D codexo-2 N1). */
 export const SCAN_BUDGET = 50_000;
@@ -340,7 +340,7 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
 
 /** The rule's inventory on `env`, built afresh (`build`): no decision uses another's. */
 export function inventory(rule: CliHomeRule, env: PathEnv): Inventory {
-  return build(rule, env);
+  return build(rule, oneCheck(env));
 }
 
 /** Whether the inventory protects any identity (else no target needs a `stat`, no search a scan). */

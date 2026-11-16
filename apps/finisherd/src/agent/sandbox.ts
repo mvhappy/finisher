@@ -340,9 +340,13 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
       // No inventory source may lie where a session can write (reviews 7D codexo-12 C, codexo-13):
       // this session's own roots and the server-wide ones (`cli-overlap.ts`), at the start (a clear
       // refusal) and at every check (`CliHomeRule.writable`). A host sandbox runs no agent: no check.
-      const writable = built === undefined || home === undefined ? [] : [...p.roots, join(base.sessionDir, "tmp"), join(base.sessionDir, "provider"), ...built.write, ...serverWideRoots(deps.serverData, home)];
-      if (built !== undefined && !b.host) refuseWritableInventory(built, writable, b.harness, guardFs(platform));
-      const rule = built === undefined || b.host ? built : { ...built, writable: bothSpellings(writable, guardFs(platform)) };
+      // The server-wide roots are read afresh (the known projects, their sessions): review 7D codexo-14.
+      const writableNow = () =>
+        built === undefined || home === undefined
+          ? []
+          : bothSpellings([...p.roots, join(base.sessionDir, "tmp"), join(base.sessionDir, "provider"), ...built.write, ...serverWideRoots(deps.serverData, home, deps.projectDirs?.() ?? [], guardFs(platform))], guardFs(platform));
+      if (built !== undefined && !b.host) refuseWritableInventory(built, writableNow(), b.harness, guardFs(platform));
+      const rule = built === undefined || b.host ? built : { ...built, writableNow };
       return {
         env,
         status: status.agent,

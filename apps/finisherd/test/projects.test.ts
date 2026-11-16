@@ -146,6 +146,21 @@ describe("ProjectRegistry", () => {
     await run(r.commit(projectId, tx("tx-2", 2, [addAsset("$a2")])));
   });
 
+  test("knownDirs lists every project the server knows, and follows a move (review 7D codexo-14 S1)", async () => {
+    const r = await registry();
+    const [from, to, other] = [join(tmp, "a"), join(tmp, "b"), join(tmp, "c")];
+    const { projectId } = await run(r.create(from, "Demo", "30"));
+    await run(r.create(other, "Other", "30"));
+    expect([...r.knownDirs()].sort()).toEqual([from, other].sort());
+    renameSync(from, to);
+    await run(r.open(to));
+    expect(r.dirOf(projectId)).toBe(to);
+    expect([...r.knownDirs()].sort()).toEqual([to, other].sort());
+    // After a restart, before any open: the control store's index still names them.
+    await Effect.runPromise(Scope.close(scope!, Exit.void));
+    const again = await registry();
+    expect([...again.knownDirs()].sort()).toEqual([to, other].sort());
+  });
   test("a moved project is taken on when another project now sits at its old folder (review #32)", async () => {
     const r = await registry();
     const [from, to] = [join(tmp, "a"), join(tmp, "b")];

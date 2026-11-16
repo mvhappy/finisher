@@ -97,6 +97,11 @@ export interface SessionSandboxDeps {
   /** Server data, links resolved. */
   readonly serverData: string;
   readonly projectDirOf: (projectId: string) => string | undefined;
+  /**
+   * Every project folder the server knows (the registry and `app.db`), read afresh at each check:
+   * their workspaces are every session's writable area (review 7D codexo-14, `cli-overlap.ts`).
+   */
+  readonly projectDirs?: () => readonly string[];
   /** Our own `fin`, readable inside the sandbox. */
   readonly finPath: string;
   /** The local socket (or the pipe on Windows): `FIN_SERVER` where no listener is used. */

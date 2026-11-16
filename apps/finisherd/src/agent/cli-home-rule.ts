@@ -350,6 +350,8 @@ export interface CliHomeRule {
    * inventory source may lie there, nor in any session's workspace, at any check (`cli-overlap.ts`).
    */
   readonly writable?: readonly string[];
+  /** As `writable`, read afresh at each check (the sandbox's: the server's known projects can change; review 7D codexo-14). */
+  readonly writableNow?: () => readonly string[];
 }
 
 const confinedOf = new WeakMap<CliHomeRule, CliHomeRule>();
