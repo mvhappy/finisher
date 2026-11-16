@@ -470,6 +470,7 @@ Revision 1 treated VA-API and D3D11VA like VideoToolbox. They are stateless, so 
 ### 8.2 Mixing the plan
 
 - For each `AudioItem`: read PCM from `sourceFrom` at `speed`; run the item's effects (§8.4); apply gain segments (dB → amplitude, `10^(dB/20)`), shapes and pan; sum into the master bus in plan order.
+  - *Amended by audit RENDER-1 (2026-11-16):* a gain or pan segment's `add` terms (a nested item's keyframed gain or pan, sub-project 4 spec §5.4) are read like the segment at the same progress and summed onto its value at each control point, in plan order, before `10^(dB/20)` (gain) or the one clamp to `[−1, 1]` (pan); a segment without terms reads exactly as before, so no A0 hash moved and `AUDIO_VERSION` stays 2.
 - **Curves:** `linear` is `x`; `equalPower` is `sqrt(x)` (a crossfade's two sides sum to constant power). This fixes "as the mixer defines it" in `eval::audio`.
 - **Pan:** a mono source uses constant-power panning (`L = sqrt((1 − p)/2)`, `R = sqrt((1 + p)/2)`, so the centre is −3 dB on each side); a stereo source uses balance (the side panned away from is attenuated linearly, the other side stays at unity).
 - **Speed ≠ 1** keeps pitch, with a WSOLA time-stretch written in Rust in `fin-audio` (deterministic, the same native and in WASM). C++ stretchers do not build for `wasm32-unknown-unknown`, and the permissive options that do not exist at speech quality (Rubber Band and SoundTouch are GPL/LGPL and excluded).
