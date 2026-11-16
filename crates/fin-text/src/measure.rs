@@ -26,7 +26,9 @@
 //!
 //! **Glyphs.** The same pass records every placed glyph of every word ([`Pass::glyphs`]):
 //! `measure` drops them, [`crate::Measurer::shape`] names their faces (6D Decision 18), so a
-//! renderer's glyphs are exactly those whose ink made the layout's boxes.
+//! renderer's glyphs are exactly those whose ink made the layout's boxes. Each glyph keeps the
+//! weight it was shaped and inked at (the request's, on every face): `wght` is the only
+//! variation axis a request drives.
 
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -124,6 +126,8 @@ pub(crate) struct Placed {
     /// [`Pass::glyphs`], from the layout's top.
     pub(crate) y: f32,
     pub(crate) size: f32,
+    /// The weight cosmic-text shaped the glyph at (its `wght`).
+    pub(crate) weight: u16,
 }
 
 /// One shaped line: its words `first..end`, ink box, word boxes, glyphs and glyph facts.
@@ -170,6 +174,8 @@ struct Shaper<'a> {
     rtl: bool,
     metrics: Metrics,
     max: Option<i32>,
+    /// Whether lines keep their glyphs (`shape`), or only their boxes (`measure`).
+    glyphs: bool,
 }
 
 impl Shaper<'_> {
@@ -221,7 +227,10 @@ impl Shaper<'_> {
         let mut spans = vec![(Span::EMPTY, Span::EMPTY); words.len()];
         let lead = mark.len();
         let spacing = (st.letter_spacing * st.size) as f32;
+        let (mut runs, mut rtl) = (0, false);
         for run in buffer.layout_runs() {
+            runs += 1;
+            rtl = run.rtl;
             line.baseline = to_64(run.line_y);
             let facts = LineFacts {
                 max: self.req.max_width,
@@ -236,6 +245,8 @@ impl Shaper<'_> {
                     continue; // the direction mark
                 }
                 let face = sys.faces.iter().position(|f| f.id == g.font_id);
+                // The system's database holds only the request's faces.
+                debug_assert!(face.is_some(), "a glyph from outside the system: {g:?}");
                 if let Some(face) = face {
                     line.used[face] = true;
                 }
@@ -262,21 +273,24 @@ impl Shaper<'_> {
                     if let Some((lo, hi)) = drawn {
                         word_ink.add(lo, hi - lo);
                     }
-                    if let Some(face) = face {
+                    if let Some(face) = face.filter(|_| self.glyphs) {
                         line.glyphs[k].push(Placed {
                             face,
                             id: g.glyph_id,
                             x: g.x + dx + g.font_size * g.x_offset,
                             y: g.y - g.font_size * g.y_offset,
                             size: g.font_size,
+                            weight: g.font_weight.0,
                         });
                     }
                 }
             }
-            if run.rtl {
-                // A right-to-left line lists its glyphs from the right.
-                line.glyphs.iter_mut().for_each(|g| g.reverse());
-            }
+        }
+        // `Wrap::None`: one line, so at most one run.
+        debug_assert!(runs <= 1, "{runs} layout runs on one line");
+        if rtl {
+            // A right-to-left line lists its glyphs from the right.
+            line.glyphs.iter_mut().for_each(|g| g.reverse());
         }
         (line.x, line.width) = ink.boxed(pen);
         line.boxes = spans.into_iter().map(|(i, p)| i.boxed(p)).collect();
@@ -312,8 +326,9 @@ pub(crate) struct Pass {
     pub(crate) glyphs: Vec<Vec<Placed>>,
 }
 
-/// The one pass behind both `measure` and `shape`.
-pub(crate) fn pass(sys: &mut System, req: &TextRequest) -> Pass {
+/// The one pass behind both `measure` and `shape`; [`Pass::glyphs`] stays empty unless
+/// `keep_glyphs` (the boxes do not depend on it).
+pub(crate) fn pass(sys: &mut System, req: &TextRequest, keep_glyphs: bool) -> Pass {
     let n = req.words.len();
     let mut out = TextLayout {
         lines: Vec::new(),
@@ -346,6 +361,7 @@ pub(crate) fn pass(sys: &mut System, req: &TextRequest) -> Pass {
         rtl,
         metrics: Metrics::new(st.size as f32, line_px),
         max: req.max_width.map(|w| to_64(w as f32)),
+        glyphs: keep_glyphs,
     };
     let height = to_64(line_px);
     let mut used = vec![false; sys.faces.len()];
