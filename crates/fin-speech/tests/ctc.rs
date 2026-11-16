@@ -237,9 +237,7 @@ fn chunk_margins_do_not_double_count() {
     script[frame_at(4_800)] = 'G';
     script[frame_at(4_820)] = 'O';
     script[frame_at(5_400)] = 'N';
-    for t in frame_at(5_420)..frame_at(5_600) {
-        script[t] = 'O';
-    }
+    script[frame_at(5_420)..frame_at(5_600)].fill('O');
     let lp0 = posteriors(&script.iter().collect::<String>());
     let c0 = ctc::align_chunk(&w, &lp0, &["GO"]).unwrap();
     let t0 = c0.times[0].expect("GO is aligned");

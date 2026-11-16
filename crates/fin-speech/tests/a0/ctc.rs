@@ -64,7 +64,7 @@ pub fn a0_ctc_synthetic() -> Vec<u8> {
         out.extend_from_slice(&a.score.expect("feasible").to_bits().to_le_bytes());
         for s in &a.path {
             out.push(s.token);
-            out.extend_from_slice(&s.word.map_or(u32::MAX, |x| x).to_le_bytes());
+            out.extend_from_slice(&s.word.unwrap_or(u32::MAX).to_le_bytes());
         }
         for (word, time) in a.words.iter().zip(&c.times) {
             match (word, time) {
