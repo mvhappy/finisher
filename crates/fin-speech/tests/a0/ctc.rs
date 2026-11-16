@@ -21,8 +21,20 @@ impl Xorshift {
 }
 
 const WORDS: [&[&str]; 2] = [
-    &["THE", "BIRCH", "CANOE", "SLID", "ON", "THE", "SMOOTH", "PLANKS"],
-    &["GLUE", "THE", "SHEET", "TO", "THE", "DARK", "BLUE", "BACKGROUND", "42"],
+    &[
+        "THE", "BIRCH", "CANOE", "SLID", "ON", "THE", "SMOOTH", "PLANKS",
+    ],
+    &[
+        "GLUE",
+        "THE",
+        "SHEET",
+        "TO",
+        "THE",
+        "DARK",
+        "BLUE",
+        "BACKGROUND",
+        "42",
+    ],
 ];
 
 /// Logits that loosely follow each chunk's words (a noisy diagonal) so the path is non-trivial,
@@ -30,15 +42,25 @@ const WORDS: [&[&str]; 2] = [
 /// spans, the millisecond times and the score.
 pub fn a0_ctc_synthetic() -> Vec<u8> {
     let chunks = [
-        Chunk { start_ms: 400, end_ms: 3_400 },
-        Chunk { start_ms: 3_900, end_ms: 7_600 },
+        Chunk {
+            start_ms: 400,
+            end_ms: 3_400,
+        },
+        Chunk {
+            start_ms: 3_900,
+            end_ms: 7_600,
+        },
     ];
-    let windows = ctc::windows(&chunks, 8_000).expect("windows");
+    let windows = ctc::windows(&chunks, 8_000 * 16).expect("windows");
     let mut rng = Xorshift(0x9e37_79b9_7f4a_7c15);
     let mut out = Vec::new();
     for (w, words) in windows.iter().zip(WORDS) {
         let n = w.frames() as usize;
-        let letters: Vec<u8> = words.iter().filter_map(|x| ctc::tokens(x)).flatten().collect();
+        let letters: Vec<u8> = words
+            .iter()
+            .filter_map(|x| ctc::tokens(x))
+            .flatten()
+            .collect();
         let mut logits = vec![0f32; n * VOCAB_LEN];
         for t in 0..n {
             let row = &mut logits[t * VOCAB_LEN..(t + 1) * VOCAB_LEN];

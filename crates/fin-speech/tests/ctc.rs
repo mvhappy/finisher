@@ -7,6 +7,9 @@ use fin_speech::ctc::{
     VOCAB_LEN, WORD_SEP, Window, WordAlignment, WordTime,
 };
 
+/// Samples per millisecond at the aligner's 16 kHz.
+const SPMS: u64 = 16;
+
 /// Probability mass on the scripted symbol of each frame; the rest is spread evenly.
 const ON: f64 = 0.9;
 
@@ -68,8 +71,16 @@ fn vocabulary_is_pinned() {
     );
     assert_eq!(ctc::tokens("DON'T"), Some(vec![14, 8, 9, 27, 6]));
     assert_eq!(ctc::tokens(""), None);
-    assert_eq!(ctc::tokens("A|B"), None, "the separator is not a word letter");
-    assert_eq!(ctc::tokens("ok"), None, "the normalised alphabet is upper case");
+    assert_eq!(
+        ctc::tokens("A|B"),
+        None,
+        "the separator is not a word letter"
+    );
+    assert_eq!(
+        ctc::tokens("ok"),
+        None,
+        "the normalised alphabet is upper case"
+    );
 }
 
 #[test]
@@ -81,10 +92,19 @@ fn viterbi_recovers_synthetic_path() {
     assert_eq!(path_script(&a), script);
     assert_eq!(a.frames, 0..script.len());
     assert_eq!(span(&a.words[0]), FrameSpan { first: 3, last: 10 });
-    assert_eq!(span(&a.words[1]), FrameSpan { first: 13, last: 18 });
+    assert_eq!(
+        span(&a.words[1]),
+        FrameSpan {
+            first: 13,
+            last: 18
+        }
+    );
     // Letters carry their word; gaps and in-word blanks carry none.
     assert_eq!(a.path[3].word, Some(0));
-    assert_eq!(a.path[7].word, None, "the blank between the two Ls is no word's frame");
+    assert_eq!(
+        a.path[7].word, None,
+        "the blank between the two Ls is no word's frame"
+    );
     assert_eq!(a.path[11].word, None);
     assert_eq!(a.path[13].word, Some(1));
     let score = a.score.expect("feasible");
@@ -98,7 +118,11 @@ fn viterbi_works_on_a_frame_sub_range() {
     let a = ctc::align(&lp, 3..10, &["CAT"]).unwrap();
     assert_eq!(a.frames, 3..10);
     assert_eq!(a.path.len(), 7);
-    assert_eq!(span(&a.words[0]), FrameSpan { first: 5, last: 7 }, "absolute frame indices");
+    assert_eq!(
+        span(&a.words[0]),
+        FrameSpan { first: 5, last: 7 },
+        "absolute frame indices"
+    );
 }
 
 #[test]
@@ -107,7 +131,10 @@ fn repeats_need_blank() {
     let short = posteriors("ALL");
     let a = ctc::align(&short, 0..3, &["ALL"]).unwrap();
     assert_eq!(a.score, None);
-    assert_eq!(a.words, vec![WordAlignment::Unaligned(Unaligned::Infeasible)]);
+    assert_eq!(
+        a.words,
+        vec![WordAlignment::Unaligned(Unaligned::Infeasible)]
+    );
     let exact = posteriors("AL-L");
     let a = ctc::align(&exact, 0..4, &["ALL"]).unwrap();
     assert_eq!(path_script(&a), "AL-L");
@@ -161,7 +188,10 @@ fn empty_transcript_ok() {
     // No frames at all, with words, is infeasible but not an error.
     let none = LogProbs::from_log_probs(Vec::new(), 0).unwrap();
     let a = ctc::align(&none, 0..0, &["A"]).unwrap();
-    assert_eq!(a.words, vec![WordAlignment::Unaligned(Unaligned::Infeasible)]);
+    assert_eq!(
+        a.words,
+        vec![WordAlignment::Unaligned(Unaligned::Infeasible)]
+    );
 }
 
 #[test]
@@ -174,10 +204,13 @@ fn frame_to_ms_exact() {
     assert_eq!(ctc::frames_for_samples(720), 2);
     assert_eq!(ctc::frames_for_samples(16_000), 49);
     assert_eq!(ctc::frames_for_samples(480_000), 1_499, "30 s");
-    // One chunk at 12.34 s: frame t starts at 12_340 + 20 t ms, a word ends where its last
-    // frame ends.
-    let chunks = [Chunk { start_ms: 13_340, end_ms: 14_000 }];
-    let w = ctc::windows(&chunks, 20_000).unwrap()[0];
+    // One chunk at 13.34 s, so its window starts at 12.34 s: frame t starts at 12_340 + 20 t
+    // ms, a word ends where its last frame ends.
+    let chunks = [Chunk {
+        start_ms: 13_340,
+        end_ms: 14_000,
+    }];
+    let w = ctc::windows(&chunks, 20_000 * SPMS).unwrap()[0];
     assert_eq!(w.start_ms, 12_340);
     assert_eq!(w.end_ms, 15_000);
     assert_eq!(w.start_sample(), 12_340 * 16);
@@ -190,10 +223,29 @@ fn frame_to_ms_exact() {
     script.replace_range(50..53, "CAT");
     let lp = posteriors(&script);
     let c = ctc::align_chunk(&w, &lp, &["CAT"]).unwrap();
-    assert_eq!(span(&c.alignment.words[0]), FrameSpan { first: 50, last: 52 });
-    assert_eq!(c.times, vec![Some(WordTime { start_ms: 13_340, end_ms: 13_400 })]);
+    assert_eq!(
+        span(&c.alignment.words[0]),
+        FrameSpan {
+            first: 50,
+            last: 52
+        }
+    );
+    assert_eq!(
+        c.times,
+        vec![Some(WordTime {
+            start_ms: 13_340,
+            end_ms: 13_400
+        })]
+    );
     // A window clamped at the source start keeps its own origin.
-    let w0 = ctc::windows(&[Chunk { start_ms: 300, end_ms: 900 }], 1_000).unwrap()[0];
+    let w0 = ctc::windows(
+        &[Chunk {
+            start_ms: 300,
+            end_ms: 900,
+        }],
+        1_000 * SPMS,
+    )
+    .unwrap()[0];
     assert_eq!((w0.start_ms, w0.end_ms), (0, 1_000));
     assert_eq!(w0.frame_start_ms(3), 60);
     // Emissions of the wrong length are refused: they belong to another window.
@@ -202,14 +254,70 @@ fn frame_to_ms_exact() {
     assert_eq!(err.code, "ANALYSIS_FAILED");
 }
 
+/// The source length is given in samples, so the last window feeds exactly the samples that
+/// exist: 160,712 samples (10,044.5 ms) give 501 frames, where the rounded-up 10,045 ms
+/// (160,720 samples) would claim 502 and refuse the aligner's real answer.
+#[test]
+fn source_length_is_in_samples() {
+    let total = 160_712;
+    assert_eq!(ctc::frames_for_samples(total), 501);
+    assert_eq!(ctc::frames_for_samples(10_045 * SPMS), 502);
+    let w = ctc::windows(
+        &[Chunk {
+            start_ms: 500,
+            end_ms: 10_045,
+        }],
+        total,
+    )
+    .unwrap()[0];
+    assert_eq!((w.start_sample(), w.end_sample()), (0, total));
+    assert_eq!(w.samples(), total);
+    assert_eq!(w.frames(), 501);
+    assert_eq!(w.end_ms, 10_045, "the last, partial millisecond counts");
+    let lp = posteriors(&"-".repeat(501));
+    let c = ctc::align_chunk(&w, &lp, &["A"]).unwrap();
+    assert_eq!(c.alignment.frames, 0..501);
+    // A chunk past the last sample's millisecond is refused.
+    let err = ctc::windows(
+        &[Chunk {
+            start_ms: 500,
+            end_ms: 10_046,
+        }],
+        total,
+    )
+    .unwrap_err();
+    assert_eq!(err.code, "ANALYSIS_FAILED");
+    // A window that is not clamped ends on its margin, in whole milliseconds.
+    let w = ctc::windows(
+        &[Chunk {
+            start_ms: 500,
+            end_ms: 5_000,
+        }],
+        total,
+    )
+    .unwrap()[0];
+    assert_eq!((w.end_ms, w.end_sample()), (6_000, 6_000 * SPMS));
+    // The owned end is on the result, for end rules applied after alignment (Task 9).
+    assert_eq!(c.window.own_end_ms, 10_045);
+}
+
 #[test]
 fn chunk_margins_do_not_double_count() {
     let chunks = [
-        Chunk { start_ms: 2_000, end_ms: 5_000 },
-        Chunk { start_ms: 5_400, end_ms: 9_000 },
-        Chunk { start_ms: 13_000, end_ms: 14_000 },
+        Chunk {
+            start_ms: 2_000,
+            end_ms: 5_000,
+        },
+        Chunk {
+            start_ms: 5_400,
+            end_ms: 9_000,
+        },
+        Chunk {
+            start_ms: 13_000,
+            end_ms: 14_000,
+        },
     ];
-    let ws = ctc::windows(&chunks, 14_500).unwrap();
+    let ws = ctc::windows(&chunks, 14_500 * SPMS).unwrap();
     assert_eq!(ws.len(), 3);
     // Each window reaches a full margin either side, clamped to the source.
     assert_eq!((ws[0].start_ms, ws[0].end_ms), (1_000, 6_000));
@@ -242,7 +350,11 @@ fn chunk_margins_do_not_double_count() {
     let c0 = ctc::align_chunk(&w, &lp0, &["GO"]).unwrap();
     let t0 = c0.times[0].expect("GO is aligned");
     assert_eq!(t0.start_ms, 4_800);
-    assert!(t0.end_ms <= w.own_end_ms, "{t0:?} reaches past {}", w.own_end_ms);
+    assert!(
+        t0.end_ms <= w.own_end_ms,
+        "{t0:?} reaches past {}",
+        w.own_end_ms
+    );
     assert!(c0.alignment.frames.end <= frame_at(5_200));
 
     let w = ws[1];
@@ -257,7 +369,13 @@ fn chunk_margins_do_not_double_count() {
     let lp1 = posteriors(&script.iter().collect::<String>());
     let c1 = ctc::align_chunk(&w, &lp1, &["NOW"]).unwrap();
     let t1 = c1.times[0].expect("NOW is aligned");
-    assert_eq!(t1, WordTime { start_ms: 5_400, end_ms: 5_460 });
+    assert_eq!(
+        t1,
+        WordTime {
+            start_ms: 5_400,
+            end_ms: 5_460
+        }
+    );
     assert!(t0.end_ms <= t1.start_ms, "no instant belongs to two chunks");
     assert!(c1.alignment.frames.start >= frame_at(5_200));
 }
@@ -265,18 +383,59 @@ fn chunk_margins_do_not_double_count() {
 #[test]
 fn windows_refuse_bad_chunks() {
     let bad: [(&[Chunk], u64); 4] = [
-        (&[Chunk { start_ms: 5, end_ms: 5 }], 1_500),
-        (&[Chunk { start_ms: 0, end_ms: 30_001 }], 40_000),
-        (&[Chunk { start_ms: 0, end_ms: 900 }, Chunk { start_ms: 800, end_ms: 1_000 }], 1_500),
-        (&[Chunk { start_ms: 0, end_ms: 2_000 }], 1_500),
+        (
+            &[Chunk {
+                start_ms: 5,
+                end_ms: 5,
+            }],
+            1_500,
+        ),
+        (
+            &[Chunk {
+                start_ms: 0,
+                end_ms: 30_001,
+            }],
+            40_000,
+        ),
+        (
+            &[
+                Chunk {
+                    start_ms: 0,
+                    end_ms: 900,
+                },
+                Chunk {
+                    start_ms: 800,
+                    end_ms: 1_000,
+                },
+            ],
+            1_500,
+        ),
+        (
+            &[Chunk {
+                start_ms: 0,
+                end_ms: 2_000,
+            }],
+            1_500,
+        ),
     ];
     for (chunks, duration) in bad {
-        let err = ctc::windows(chunks, duration).unwrap_err();
+        let err = ctc::windows(chunks, duration * SPMS).unwrap_err();
         assert_eq!(err.code, "ANALYSIS_FAILED", "{chunks:?}");
     }
     assert!(ctc::windows(&[], 0).unwrap().is_empty());
-    let w: Window = ctc::windows(&[Chunk { start_ms: 0, end_ms: 30_000 }], 40_000).unwrap()[0];
-    assert_eq!(w.frames(), 1_549, "a 30 s chunk clamped at the source start: 31 s");
+    let w: Window = ctc::windows(
+        &[Chunk {
+            start_ms: 0,
+            end_ms: 30_000,
+        }],
+        40_000 * SPMS,
+    )
+    .unwrap()[0];
+    assert_eq!(
+        w.frames(),
+        1_549,
+        "a 30 s chunk clamped at the source start: 31 s"
+    );
 }
 
 #[test]
@@ -296,11 +455,17 @@ fn logits_become_log_probabilities() {
     for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
         let mut l = vec![0f32; VOCAB_LEN];
         l[3] = bad;
-        assert_eq!(LogProbs::from_logits(&l, 1).unwrap_err().code, "ANALYSIS_FAILED");
+        assert_eq!(
+            LogProbs::from_logits(&l, 1).unwrap_err().code,
+            "ANALYSIS_FAILED"
+        );
     }
     assert!(LogProbs::from_logits(&[0.0; 31], 1).is_err(), "shape");
     assert!(LogProbs::from_log_probs(vec![f64::NAN; VOCAB_LEN], 1).is_err());
-    assert!(LogProbs::from_log_probs(vec![0.5; VOCAB_LEN], 1).is_err(), "positive log-prob");
+    assert!(
+        LogProbs::from_log_probs(vec![0.5; VOCAB_LEN], 1).is_err(),
+        "positive log-prob"
+    );
     assert!(LogProbs::from_log_probs(vec![f64::NEG_INFINITY; VOCAB_LEN], 1).is_ok());
 }
 
@@ -338,7 +503,14 @@ fn ties_are_fixed() {
 #[test]
 #[ignore = "timing only"]
 fn timing_30s_chunk() {
-    let w = ctc::windows(&[Chunk { start_ms: 1_000, end_ms: 31_000 }], 32_000).unwrap()[0];
+    let w = ctc::windows(
+        &[Chunk {
+            start_ms: 1_000,
+            end_ms: 31_000,
+        }],
+        32_000 * SPMS,
+    )
+    .unwrap()[0];
     let n = w.frames() as usize;
     let words: Vec<String> = (0..85)
         .map(|i| ["THE", "QUICK", "BROWN", "FOX", "JUMPS"][i % 5].to_string())
@@ -358,5 +530,8 @@ fn timing_30s_chunk() {
     let c = ctc::align_chunk(&w, &lp, &refs).unwrap();
     let total = start.elapsed();
     assert!(c.alignment.score.is_some());
-    println!("30 s chunk: {n} frames, {} words: log-softmax {softmax:?}, total {total:?}", refs.len());
+    println!(
+        "30 s chunk: {n} frames, {} words: log-softmax {softmax:?}, total {total:?}",
+        refs.len()
+    );
 }
