@@ -13,7 +13,7 @@ into --upstream and checked against its pinned SHA-256 and size before use. Each
 digest). --store also copies the set into <store>/<set sha256>/ with model.json (plan 8C,
 Decision 10). Exports run one at a time; before each, MemAvailable must reach --min-free-gib.
 """
-import argparse, gc, hashlib, json, os, platform, resource, shutil, subprocess, sys, time, types
+import argparse, gc, hashlib, importlib.machinery, json, os, platform, resource, shutil, subprocess, sys, time, types
 import urllib.request
 from datetime import datetime, timezone
 
@@ -144,7 +144,7 @@ def wait_for_memory(min_gib):
 
 
 def stand_in_excluded_modules():
-    """lhotse and NeMo import soundfile at module load; the export never decodes audio, so an
+    """lhotse and NeMo import soundfile, and transformers soxr (with librosa present), at module load; the export never decodes audio, so an
     inert module stands in for each excluded package and refuses any call."""
     def refused(qual):
         def fail(*_a, **_k):
@@ -156,6 +156,7 @@ def stand_in_excluded_modules():
         return refused(f"{_n}.{attr}")
     for name in EXCLUDED_MODULES:
         mod = types.ModuleType(name)
+        mod.__spec__ = importlib.machinery.ModuleSpec(name, None)  # importlib.util.find_spec refuses a None spec
         mod.__getattr__ = lambda attr, _n=name: lookup(attr, _n)
         sys.modules[name] = mod
     sys.modules["soundfile"].available_formats = lambda: {}
@@ -272,6 +273,7 @@ def export_parakeet(src, out, work):
 # ---------------------------------------------------------------- wav2vec2-base-960h (CTC)
 
 def export_wav2vec2(src, out, work):
+    stand_in_excluded_modules()  # transformers' audio_utils imports soxr whenever librosa is installed
     torch = deterministic_torch()
     from transformers import Wav2Vec2ForCTC
     model = Wav2Vec2ForCTC.from_pretrained(os.path.dirname(src["model.safetensors"]), torch_dtype=torch.float32,
@@ -309,6 +311,7 @@ def export_wav2vec2(src, out, work):
 # ---------------------------------------------------------------- whisper large-v3-turbo
 
 def export_whisper(src, out, work):
+    stand_in_excluded_modules()
     torch = deterministic_torch()
     from transformers import WhisperForConditionalGeneration
     model = WhisperForConditionalGeneration.from_pretrained(os.path.dirname(src["model.safetensors"]), torch_dtype=torch.float32,
