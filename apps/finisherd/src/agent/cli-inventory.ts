@@ -16,7 +16,9 @@
 //   folder of the user's own.
 // - **Cached** per rule and file system, and checked before each use by re-`stat`ing what it was
 //   built from (each listed folder's identity and mtime, each counted file's identity and link
-//   count; a missing one as missing): a new file or link there rebuilds it. A link made between that
+//   count; a missing one as missing) and by **re-listing each listed folder and comparing its
+//   names** (PC run at f5d0799d: NTFS does not reliably bump a folder's mtime): a new file or link
+//   there rebuilds it. A link made between that
 //   check and the CLI's open is the race of spec §8.6.4 trade-off 8.
 // - **Scan**: a search runs it only when the path check allows the search (review 7D opus-r3 S4),
 //   and only while some identity is protected or the inventory is incomplete.
@@ -65,6 +67,13 @@ interface Entry {
   readonly inv: Inventory;
   /** Each path the inventory read and what it saw (`stamp`, or `-` for nothing there). */
   readonly seen: ReadonlyMap<string, string>;
+  /**
+   * Each folder it listed, with its prefix and the names it saw (PC run at f5d0799d: NTFS does not
+   * reliably bump a folder's mtime on a new entry, so a folder's stamp is not trusted alone).
+   */
+  readonly listed: ReadonlyMap<string, { readonly prefix: string | undefined; readonly names: string | null }>;
+  /** False where a walk ran past the budget: rebuilt every time (still fail-closed: incomplete). */
+  readonly cacheable: boolean;
 }
 
 const cache = new WeakMap<PathEnv, WeakMap<CliHomeRule, Entry>>();
@@ -89,6 +98,8 @@ function build(rule: CliHomeRule, env: PathEnv): Entry {
   const targets = new Set<string>();
   const unknown = new Set<string>();
   const seen = new Map<string, string>();
+  const listed = new Map<string, { prefix: string | undefined; names: string | null }>();
+  let cacheable = true;
   const count = (p: string) => {
     const id = idOf(env, p);
     if (id === "error") {
@@ -114,14 +125,19 @@ function build(rule: CliHomeRule, env: PathEnv): Entry {
     const entries = env.readdir(dir);
     if (entries === null) {
       unknown.add(self.dev);
+      // Unreadable now: a later check that can list it rebuilds.
+      listed.set(dir, { prefix, names: null });
       return;
     }
+    const names: string[] = [];
     for (const e of entries) {
       if (budget.n-- <= 0) {
         unknown.add(self.dev);
+        cacheable = false;
         return;
       }
       if (prefix !== undefined && !e.name.startsWith(prefix)) continue;
+      names.push(e.name);
       const child = env.path.join(dir, e.name);
       // A link is never followed as a folder; a link to a file is a secret by its target (B1).
       if (e.isSymbolicLink) count(child);
@@ -129,18 +145,36 @@ function build(rule: CliHomeRule, env: PathEnv): Entry {
         if (depth > 1) walk(child, depth - 1, undefined);
       } else count(child);
     }
+    listed.set(dir, { prefix, names: names.sort().join("\0") });
   };
   const dirs: readonly ScanDir[] = [...rule.credentialDirs, ...(rule.protected?.dirs ?? [])];
   for (const d of dirs) walk(d.dir, d.depth, d.prefix);
-  return { inv: { ids, targets, unknown }, seen };
+  return { inv: { ids, targets, unknown }, seen, listed, cacheable };
 }
 
-/** The rule's inventory on `env`: cached, rebuilt when anything it was built from changed. */
+/** A listed folder's names now (its prefix applied), as `build` records them; null where it cannot be listed. */
+function namesOf(env: PathEnv, dir: string, prefix: string | undefined): string | null {
+  const entries = env.readdir(dir);
+  if (entries === null) return null;
+  const names: string[] = [];
+  let n = SCAN_BUDGET;
+  for (const e of entries) {
+    if (n-- <= 0) return null;
+    if (prefix === undefined || e.name.startsWith(prefix)) names.push(e.name);
+  }
+  return names.sort().join("\0");
+}
+
+/**
+ * The rule's inventory on `env`: cached, rebuilt when anything it was built from changed — a file's
+ * or folder's identity, link count or stamp, or a listed folder's names (re-listed on every check:
+ * the folders are few and small, and a folder's mtime alone is not trusted).
+ */
 export function inventory(rule: CliHomeRule, env: PathEnv): Inventory {
   let byRule = cache.get(env);
   if (byRule === undefined) cache.set(env, (byRule = new WeakMap()));
   const hit = byRule.get(rule);
-  if (hit !== undefined && [...hit.seen].every(([p, s]) => s !== "!" && stampOf(env, p) === s)) return hit.inv;
+  if (hit !== undefined && hit.cacheable && [...hit.seen].every(([p, s]) => s !== "!" && stampOf(env, p) === s) && [...hit.listed].every(([d, l]) => namesOf(env, d, l.prefix) === l.names)) return hit.inv;
   const fresh = build(rule, env);
   byRule.set(rule, fresh);
   return fresh.inv;

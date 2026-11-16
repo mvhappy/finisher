@@ -322,3 +322,17 @@ describe("win32: the codexo-2 store cases with a Windows rule (PC run at 51e9614
     expect(cliHomeVerdict(r, ws, "Read", { file_path: "a.txt" }, env)).toBe(false);
   });
 });
+
+test("win32 confined: the scope covers the Anthropic store the CLI uses, $HOME\\.config\\anthropic (PC run at f5d0799d)", async () => {
+  // 2.1.321's own `M()` has no Windows branch, so the store is `$HOME\.config\anthropic` there too;
+  // Windows has no grant today (O10), but the confined rule must be right for when it does.
+  const ws = "C:\\proj\\workspace\\S1";
+  const env = virtualFs("win32", { [`${ws}\\a.txt`]: "file", "C:\\Users\\u\\.config\\anthropic\\credentials\\default.json": "file" });
+  const h = (await resolveCliHome("claudeCode", "win32", { USERPROFILE: "C:\\Users\\u", CLAUDE_CONFIG_DIR: "C:\\Users\\u\\.claude-work" }, async(env)))!;
+  const confined = ruleFor(cliHomeRule(h, ws, "win32"), false);
+  expect(cliHomeVerdict(confined, ws, "Read", { file_path: "C:\\Users\\u\\.config\\anthropic\\credentials\\default.json" }, env)).not.toBe(false);
+  expect(confined.credentialDirs.map((d) => d.dir)).toContain("C:\\Users\\u\\.config\\anthropic\\credentials");
+  expect(confined.identityWithin).toEqual(expect.arrayContaining(["C:\\Users\\u\\.config\\anthropic"]));
+  // The grant (never applied on Windows, O10) gains nothing from it.
+  expect(h.grant).not.toContain("C:\\Users\\u\\.config\\anthropic");
+});

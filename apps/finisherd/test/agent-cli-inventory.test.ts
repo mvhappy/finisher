@@ -104,10 +104,14 @@ test("a stat that fails other than 'not there' (EACCES) leaves the inventory inc
 
 test("the inventory is cached, and rebuilt when a credential folder or file changes (S5)", () => {
   const credentials = join(home, ".config", "anthropic", "credentials");
-  put(join(credentials, "work.json"));
-  const { env, listed } = listing();
+  const work = put(join(credentials, "work.json"));
+  // Built once (its link check, `lstat`, runs only in a build); the folder is re-listed on every
+  // check (PC run at f5d0799d: its mtime alone is not trusted).
+  const linkChecks: string[] = [];
+  const { env, listed } = listing({ lstat: (p) => (linkChecks.push(p), hostEnv().lstat(p)) });
   for (let i = 0; i < 3; i++) expect(cliHomeVerdict(rule, ws, "Read", { file_path: join(ws, "a.txt") }, env)).toBe(false);
-  expect(listed.filter((p) => p === credentials)).toHaveLength(1);
+  expect(linkChecks.filter((p) => p === work)).toHaveLength(1);
+  expect(listed.filter((p) => p === credentials)).toHaveLength(3);
   // A new profile file, linked into the workspace: the folder's stamp changed, so it is rebuilt.
   const fresh = put(join(credentials, "new.json"));
   linkSync(fresh, join(ws, "a.txt"));
@@ -154,4 +158,26 @@ test("confined: an incomplete inventory refuses only inside the granted home", a
   const { env } = listing({}, (p) => p === credentials);
   expect(cliHomeVerdict(ruleFor(base, false), ws, "Read", { file_path: pkg }, env)).toBe(false);
   expect(cliHomeVerdict(ruleFor(base, true), ws, "Read", { file_path: pkg }, env)).toBe("incomplete");
+});
+
+test("a new credential file is seen even when its folder's mtime does not change (PC run at f5d0799d: NTFS)", () => {
+  // NTFS does not reliably bump a folder's mtime on a new entry, so the cache may not trust it: the
+  // listed folders are re-listed on every check and their names compared. Simulated here by a
+  // folder stamp without its mtime.
+  const credentials = join(home, ".config", "anthropic", "credentials");
+  put(join(credentials, "work.json"));
+  const native = hostEnv();
+  const env: PathEnv = { ...native, fileId: (p) => {
+    const id = native.fileId(p);
+    return id !== null && !id.isFile ? { ...id, stamp: id.key } : id;
+  } };
+  expect(cliHomeVerdict(rule, ws, "Read", { file_path: join(ws, "a.txt") }, env)).toBe(false);
+  const fresh = put(join(credentials, "new.json"));
+  linkSync(fresh, join(ws, "a.txt"));
+  expect(cliHomeVerdict(rule, ws, "Read", { file_path: join(ws, "a.txt") }, env)).toBe("aliased");
+  // And a removed one is noticed too (no stale identity kept).
+  rmSync(join(ws, "a.txt"));
+  rmSync(fresh);
+  put(join(ws, "a.txt"));
+  expect(cliHomeVerdict(rule, ws, "Read", { file_path: join(ws, "a.txt") }, env)).toBe(false);
 });

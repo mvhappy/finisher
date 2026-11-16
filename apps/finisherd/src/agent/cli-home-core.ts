@@ -128,10 +128,14 @@ export async function resolveCliHome(
   // 2026-11-15, review 7D opus-r3 S1); the agent's file tools stay refused by the guard.
   const anthropicAt = harness === "claudeCode" ? anthropicGrantDirs(home, platform) : [];
   const anthropic = await Promise.all(anthropicAt.map((a: string) => resolveNearest(a, realpath, platform)));
-  // Confined, the guard covers what the grant opens, as written and resolved (owner 2026-11-15).
-  const mine = ownSecrets(harness, home, dir, set !== undefined, anthropicAt, platform);
+  // Confined, the guard covers what the grant opens, as written and resolved (owner 2026-11-15),
+  // and the Anthropic store the CLI uses on every OS, `$HOME/.config/anthropic` (2.1.321's `M()` has
+  // no Windows branch; PC run at f5d0799d), granted or not (Windows: O10).
+  const storeAt = harness === "claudeCode" ? [join(home, ".config", "anthropic")] : [];
+  const store = await Promise.all(storeAt.map((a) => resolveNearest(a, realpath, platform)));
+  const mine = ownSecrets(harness, home, dir, set !== undefined, storeAt, platform);
   const own = {
-    roots: [...new Set([...roots, ...real, ...stateAt, ...state, ...anthropicAt, ...anthropic])],
+    roots: [...new Set([...roots, ...real, ...stateAt, ...state, ...anthropicAt, ...anthropic, ...storeAt, ...store])],
     prefixes: harness === "claudeCode" && set === undefined ? prefixes : [],
     ...mine,
   };
