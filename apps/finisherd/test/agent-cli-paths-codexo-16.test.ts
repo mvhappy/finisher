@@ -10,6 +10,7 @@ import { workspaceRoots, serverWideRoots, bothSpellings } from "../src/agent/cli
 import { rebase } from "../src/agent/cli-identity.ts";
 import { oneCheck, withoutShared, traversal } from "../src/agent/cli-kernel.ts";
 import { aliasMount } from "./support/alias-mount.ts";
+import { linkOrSkip } from "./support/link-or-skip.ts";
 let root: string, home: string, cfg: string, ws: string;
 const dir = (p: string) => (mkdirSync(p, {recursive:true}), p);
 const put = (p: string, s = "DUMMY-16") => (dir(dirname(p)), writeFileSync(p,s),p);
@@ -18,7 +19,9 @@ afterEach(() => rmSync(root,{recursive:true,force:true}));
 async function rule(mode=true) {return ruleFor(cliHomeRule((await resolveCliHome("claudeCode",process.platform,{HOME:home,USERPROFILE:home}))!,ws),mode);}
 
 // Findings assert actual behavior, so passing does not imply absence of findings.
-for (const tool of ["Grep","Glob"] as const) test(`A1 nested mount of a single-link credential folder: ${tool} is refused`,async()=>{
+for (const tool of ["Grep","Glob"] as const) test(`A1 nested mount of a single-link credential folder: ${tool} is refused`,async(ctx)=>{
+ // Windows: ripgrep enters no junction or volume mount point, so the guard's crossing check returns at once (PC run at 89c23cc0: real `rg` over both printed nothing).
+ if (process.platform==="win32") return ctx.skip("ripgrep enters no junction or volume mount point on Windows (PC run at 89c23cc0)");
  const cred=put(join(cfg,".credentials.json"),"DUMMY-TOKEN-16");
  const mount=dir(join(ws,"mounted-home")); const env=aliasMount(hostEnv(),mount,cfg); const r={...await rule(), writableNow:()=>bothSpellings([ws,dirname(ws)],env)};
  expect(hostEnv().fileId(cred)!.nlink).toBe(1);
@@ -36,7 +39,7 @@ for (const mode of [false,true]) {
   const other=put(join(cfg,"projects/other/t.jsonl")); const mount=join(root,"mount");
   const env=aliasMount(hostEnv(),mount,cfg),r=await rule(mode);
   for(const p of [join(mount,"skills/x/SKILL.md"),join(mount,"skills/x/../x/SKILL.md")]) expect(cliHomeVerdict(r,ws,"Read",{file_path:p},env)).toBe(false);
-  symlinkSync(other,join(cfg,"skills/x/link"));
+  linkOrSkip(other,join(cfg,"skills/x/link"));
   expect(cliHomeVerdict(r,ws,"Read",{file_path:join(mount,"skills/x/link")},env)).not.toBe(false);
   expect(cliHomeVerdict(r,ws,"Read",{file_path:mount+"/skills/../.credentials.json"},env)).not.toBe(false);
   const skillsAlias=aliasMount(hostEnv(),join(root,"skills-mount"),dirname(dirname(safe)));
@@ -58,7 +61,7 @@ for (const mode of [false,true]) {
    expect(cliHomeVerdict(r,ws,"Read",{file_path:plain},env as PathEnv)).not.toBe(false);}
  });
  test(`same target link rewrite stays usable (${mode})`,async()=>{
-  const plain=put(join(ws,"a")),link=join(ws,"link");symlinkSync(plain,link);
+  const plain=put(join(ws,"a")),link=join(ws,"link");linkOrSkip(plain,link);
   const native=hostEnv();let calls=0;
   const env={...native,realpath:(p:string)=>{const s=native.realpath(p);if(p===link&&++calls===2){unlinkSync(link);symlinkSync(plain,link);}return s;}};
   expect(cliHomeVerdict(await rule(mode),ws,"Read",{file_path:link},env)).toBe(false);
@@ -68,7 +71,7 @@ for (const mode of [false,true]) {
 test("readlink-first: stale listing flag falls back to regular folder; failing link refuses",()=>{
  const folder=dir(join(ws,"folder"));put(join(folder,"a"));const env=hostEnv();
  expect(traversal(folder,env,true)).toEqual(traversal(folder,env));
- const link=join(ws,"link");symlinkSync(folder,link);
+ const link=join(ws,"link");linkOrSkip(folder,link,true);
  expect(traversal(link,{...env,readlink:()=>{throw new Error("dummy EIO");}},true)).toBeNull();
 });
 
@@ -81,7 +84,7 @@ test("metadata avoids a cross-session 10001-entry listing lockout, remains dynam
  const r={...await rule(),writableNow:()=>bothSpellings(serverWideRoots(join(root,"data"),h,[project],env,live),env)};
  expect(cliHomeVerdict(r,ws,"Read",{file_path:ordinary},env)).toBe(false);
  expect(listings).toBe(before);
- const relocated=dir(join(root,"relocated"));symlinkSync(relocated,join(parent,"NEW"));symlinkSync(relocated,join(cfg,"unknown"));
+ const relocated=dir(join(root,"relocated"));linkOrSkip(relocated,join(parent,"NEW"),true);linkOrSkip(relocated,join(cfg,"unknown"),true);
  live=[join(parent,"NEW")];expect(cliHomeVerdict(r,ws,"Read",{file_path:ordinary},env)).toBe("inventoryWritable");
  live=[];expect(cliHomeVerdict(r,ws,"Read",{file_path:ordinary},env)).toBe(false);
 });
@@ -95,11 +98,11 @@ test("B1 external gitdir pointer retains its documented alias residual",async()=
 });
 
 for (const mode of [false, true]) test(`same-target workspace symlink rewrite stays usable (${mode})`, async () => {
- const r = await rule(mode), alias = join(root, "ws-alias"); symlinkSync(ws, alias);
+ const r = await rule(mode), alias = join(root, "ws-alias"); linkOrSkip(ws, alias, true);
  const base = hostEnv(); let rewritten = false;
  const env = { ...base, realpath: (p: string) => {
   const result = base.realpath(p);
-  if (p === alias && !rewritten) { rewritten = true; unlinkSync(alias); symlinkSync(ws, alias); }
+  if (p === alias && !rewritten) { rewritten = true; unlinkSync(alias); symlinkSync(ws, alias, process.platform === "win32" ? "junction" : undefined); }
   return result;
  } };
  expect(cliHomeVerdict(r, alias, "Read", { file_path: "plain" }, env)).toBe(false);
