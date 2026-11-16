@@ -8,6 +8,13 @@
 //! worker's own frame function (`letterbox::frame_nv12`). Each row prints its worst frame
 //! (`T5 <row>: …`). GPU tests pick the adapter with `FIN_GPU` and skip without one unless
 //! `FIN_REQUIRE_GPU=1`.
+//!
+//! Readiness audit XCUT-4 (the 6D layers merge into `sources.rs`): a blended export whose
+//! original is gone is refused `ORIGINALS_MISSING` even with a verified proxy at hand, and a
+//! blended pair past the original's last frame is `SOURCE_OUT_OF_RANGE`, never a silent clamp to
+//! a proxy. Both run the real kind (whose manifest never lists a proxy) and the `test-hooks`
+//! probe `media.testRenderVideo` with `checkManifest: false`, so the provider's own rule
+//! (`SourceMode::reads`) faces a manifest that lists one.
 // Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
@@ -39,9 +46,9 @@ use fin_media::jobs::{
 use fin_media::quality::{psnr_nv12, ssim_luma};
 use fin_media::testing::read_id_y;
 use fin_media::{PixelFormat, Size, VideoTrackInfo, frame_at, frame_pair_at};
-use media_support::{gpu_or_skip, plan_hash, worker_env};
-use serde_json::Value;
-use support::{Job, expect_of, no_calls, spawn_with};
+use media_support::{gpu_or_skip, make_proxy_of, plan_hash, worker_env};
+use serde_json::{Value, json};
+use support::{Job, Run, expect_of, no_calls, spawn_with};
 
 /// T5's floors (spec §13.2).
 const T5_PSNR: f64 = 38.0;
@@ -68,6 +75,17 @@ struct Fixture {
 }
 
 fn fixture(source_in: Rational, duration: Rational, blend: bool) -> Fixture {
+    fixture_of(source_in, duration, blend, q(i64::from(CLIP_FRAMES), 30))
+}
+
+/// [`fixture`] with the asset's duration as the model records it (`asset_duration`): longer
+/// than the file's 90 frames lets a clip's source time run past the original's last frame.
+fn fixture_of(
+    source_in: Rational,
+    duration: Rational,
+    blend: bool,
+    asset_duration: Rational,
+) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(dir.path()).unwrap();
     let path = root.join("pattern.mp4");
@@ -82,7 +100,7 @@ fn fixture(source_in: Rational, duration: Rational, blend: bool) -> Fixture {
         AssetAdd::media(
             "$v",
             path.to_str().unwrap(),
-            q(i64::from(CLIP_FRAMES), 30),
+            asset_duration,
             Some(VideoInfo {
                 width: SIZE.width,
                 height: SIZE.height,
@@ -231,6 +249,20 @@ impl Fixture {
     /// Exports the whole timeline on a fresh worker: the job (its `out/export.mp4`) and the
     /// report.
     fn render(&self, params: &RenderParams) -> (Job, ExportReport) {
+        let (job, run) = self.run(&self.manifest(), "media.render", params, true);
+        let r: RenderResult = serde_json::from_value(run.result().clone()).unwrap();
+        (job, r.report)
+    }
+
+    /// Runs `kind` (`media.render`, or the probe `media.testRenderVideo` with `checkManifest`)
+    /// over `manifest` on a fresh worker.
+    fn run(
+        &self,
+        manifest: &RenderManifest,
+        kind: &str,
+        params: &RenderParams,
+        check_manifest: bool,
+    ) -> (Job, Run) {
         let job = Job::new();
         let snapshot = JobSnapshot {
             branch: "main".into(),
@@ -239,21 +271,26 @@ impl Fixture {
         };
         let write = |rel: &str, v: Vec<u8>| std::fs::write(job.path(rel), v).unwrap();
         write("in/snapshot.json", serde_json::to_vec(&snapshot).unwrap());
-        write(
-            "in/manifest.json",
-            serde_json::to_vec(&self.manifest()).unwrap(),
-        );
+        write("in/manifest.json", serde_json::to_vec(manifest).unwrap());
         let mut p = spawn_with(&["media"], &worker_env());
         p.hello();
+        let job_params = match kind {
+            "media.render" => serde_json::to_value(params).unwrap(),
+            _ => json!({ "render": params, "checkManifest": check_manifest }),
+        };
         let start = job.start(
-            "media.render",
-            serde_json::to_value(params).unwrap(),
+            kind,
+            job_params,
             &["in/snapshot.json", "in/manifest.json", "out/"],
         );
         p.send(&HostMsg::Start(start));
         let run = p.drive(no_calls);
-        let r: RenderResult = serde_json::from_value(run.result().clone()).unwrap();
-        (job, r.report)
+        (job, run)
+    }
+
+    /// The clip's item id.
+    fn item(&self) -> String {
+        self.project.timelines[0].tracks[0].items[0].id.clone()
     }
 
     /// The reference export frame of output frame `n`: the plan at `from + n / rate` drawn by
@@ -511,4 +548,143 @@ fn export_never_blends_past_the_clip_edges() {
             "frame {n}"
         );
     }
+}
+
+/// The probe's kind (`test-hooks`): the export's frames without the encode.
+const PROBE: &str = "media.testRenderVideo";
+
+/// Nothing in the job's `out/`.
+fn out_is_empty(job: &Job) -> bool {
+    std::fs::read_dir(job.out()).unwrap().next().is_none()
+}
+
+/// XCUT-4: a blended clip at 2/5 speed whose original is gone, with a verified `1080` proxy of
+/// it in the cache. A look draws the blend from the proxy (the control: the proxy stands in);
+/// the export is refused `ORIGINALS_MISSING {reason: notFound}` with nothing in `out/`, from the
+/// real kind (its manifest lists no proxy, as `prepareRenderJob` writes it) and from the
+/// export's provider under a manifest that lists the proxy (`checkManifest: false`): neither
+/// the pair nor any other frame is read from the proxy.
+#[test]
+fn export_blend_refuses_proxy_for_missing_original() {
+    if !gpu_or_skip("export_blend_refuses_proxy_for_missing_original") {
+        return;
+    }
+    let fx = fixture(Rational::zero(), Rational::from_int(1), true);
+    let params = fx.params();
+    // Both manifests describe the original as it was (the host's view at `prepare`).
+    let host = fx.manifest();
+    let proxy = make_proxy_of(&host.assets[0]);
+    let mut listed = host.clone();
+    listed.assets[0].proxies = vec![proxy.listed()];
+    std::fs::remove_file(&fx.path).unwrap();
+
+    // The control: a look at a mixed frame (source frame 0.4) draws from the proxy, the
+    // original offline.
+    let at = q(1, 30);
+    let look = fin_media::jobs::LookParams {
+        timeline: "tl1".into(),
+        at: vec![at],
+        size: Some(SIZE),
+        plan_samples: vec![PlanSample {
+            at,
+            blake3: plan_hash(&fx.plan(at)),
+        }],
+        out_name: "look".into(),
+        project_id: None,
+        branch: None,
+        rev: None,
+        out_dir: None,
+        originals: false,
+    };
+    let job = Job::new();
+    let snapshot = JobSnapshot {
+        branch: "main".into(),
+        rev: 1,
+        project: fx.project.clone(),
+    };
+    std::fs::write(
+        job.path("in/snapshot.json"),
+        serde_json::to_vec(&snapshot).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        job.path("in/manifest.json"),
+        serde_json::to_vec(&listed).unwrap(),
+    )
+    .unwrap();
+    let mut w = spawn_with(&["media"], &worker_env());
+    w.hello();
+    w.send(&HostMsg::Start(job.start(
+        "media.look",
+        serde_json::to_value(&look).unwrap(),
+        &["in/snapshot.json", "in/manifest.json", "out/"],
+    )));
+    let res: fin_media::jobs::LookResult =
+        serde_json::from_value(w.drive(no_calls).result().clone()).unwrap();
+    assert_eq!(
+        res.frames[0].source,
+        fin_media::jobs::LookSource::Proxy,
+        "the control: a look's proxy stands in for the missing original"
+    );
+
+    // The real kind, and the export's provider under a manifest that lists the proxy.
+    for (kind, manifest, check) in [
+        ("media.render", host.clone(), true),
+        (PROBE, listed.clone(), false),
+    ] {
+        let (job, run) = fx.run(&manifest, kind, &params, check);
+        let e = run.error().clone();
+        assert_eq!(e.code, "ORIGINALS_MISSING", "{kind}: {e:?}");
+        assert_eq!(
+            e.details["assets"],
+            json!([{ "asset": fx.asset, "reason": "notFound" }]),
+            "{kind}: {e:?}"
+        );
+        assert_eq!(e.details["frame"], 0, "{kind}: refused at the first frame");
+        assert!(out_is_empty(&job), "{kind}: nothing in out/");
+    }
+}
+
+/// XCUT-4: a blended clip whose source runs past the original's last frame (the model records
+/// the asset at 6 s, the file holds 3 s; the clip reads from 2.5 s at 2/5 speed for 2 s, so its
+/// source times pass frame 89 from output frame 38). The export reports
+/// `SOURCE_OUT_OF_RANGE {item}` and draws from the original; the export's provider does the same
+/// with a verified proxy listed (`checkManifest: false`): no proxy frame, so no silent clamp.
+#[test]
+fn export_blend_past_the_original_is_out_of_range() {
+    if !gpu_or_skip("export_blend_past_the_original_is_out_of_range") {
+        return;
+    }
+    let fx = fixture_of(q(5, 2), Rational::from_int(2), true, Rational::from_int(6));
+    let params = fx.params();
+    let item = fx.item();
+    let out_of_range = |warnings: &[Value]| -> Vec<Value> {
+        warnings
+            .iter()
+            .filter(|w| w["code"] == "SOURCE_OUT_OF_RANGE")
+            .cloned()
+            .collect()
+    };
+    let (_job, report) = fx.render(&params);
+    let warnings: Vec<Value> = (report.warnings.iter())
+        .map(|w| serde_json::to_value(w).unwrap())
+        .collect();
+    let found = out_of_range(&warnings);
+    assert_eq!(found.len(), 1, "once per item: {warnings:?}");
+    assert_eq!(found[0]["details"]["item"], json!(item), "{found:?}");
+    assert_eq!(report.frames, 60);
+
+    let proxy = make_proxy_of(&fx.manifest().assets[0]);
+    let mut listed = fx.manifest();
+    listed.assets[0].proxies = vec![proxy.listed()];
+    let (_job, run) = fx.run(&listed, PROBE, &params, false);
+    let v = run.result();
+    assert_eq!(
+        (v["proxied"].as_u64(), v["fallbacks"].as_u64()),
+        (Some(0), Some(0)),
+        "never a proxy: {v}"
+    );
+    let found = out_of_range(v["warnings"].as_array().unwrap());
+    assert_eq!(found.len(), 1, "{v}");
+    assert_eq!(found[0]["details"]["item"], json!(item), "{found:?}");
 }
