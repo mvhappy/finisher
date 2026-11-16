@@ -166,6 +166,11 @@ pub enum EncodeBehaviour {
     FailOpen,
     /// `open` blocks for good.
     HangOpen,
+    /// Frames come out in B-frame order, two by two: frame `2k + 1` (dts `2k`) before frame
+    /// `2k` (dts `2k + 1`); an odd last frame at `finish`.
+    Reorder,
+    /// Each `send` takes this many milliseconds, then one packet comes out.
+    Slow(u32),
 }
 
 /// An encoder backend named after a `BACKENDS` entry. Its packets carry the frame's pts as
@@ -239,6 +244,7 @@ impl EncoderBackend for FakeEncoderBackend {
             hw: self.session_hw,
             sent: 0,
             out: VecDeque::new(),
+            held: None,
         }))
     }
 }
@@ -248,21 +254,39 @@ struct FakeEncoder {
     hw: Option<bool>,
     sent: u32,
     out: VecDeque<EncodedPacket>,
+    /// `Reorder`'s even frame, waiting for the odd one.
+    held: Option<EncodedPacket>,
 }
 
 impl VideoEncoder for FakeEncoder {
     fn send(&mut self, _frame: &RawFrame, pts: i64, _force_key: bool) -> Result<(), CoreError> {
         let n = self.sent;
         self.sent += 1;
+        let packet = EncodedPacket {
+            data: pts.to_le_bytes().to_vec(),
+            pts,
+            dts: pts,
+            keyframe: n == 0,
+        };
         match self.behaviour {
             EncodeBehaviour::HangAfter(k) if n >= k => block_forever(),
             EncodeBehaviour::StallAfter(k) if n >= k => {}
-            _ => self.out.push_back(EncodedPacket {
-                data: pts.to_le_bytes().to_vec(),
-                pts,
-                dts: pts,
-                keyframe: n == 0,
-            }),
+            EncodeBehaviour::Reorder => match self.held.take() {
+                None => self.held = Some(packet),
+                Some(b) => {
+                    let (dts_p, dts_b) = (b.pts, packet.pts);
+                    self.out.push_back(EncodedPacket {
+                        dts: dts_p,
+                        ..packet
+                    });
+                    self.out.push_back(EncodedPacket { dts: dts_b, ..b });
+                }
+            },
+            EncodeBehaviour::Slow(ms) => {
+                std::thread::sleep(Duration::from_millis(u64::from(ms)));
+                self.out.push_back(packet);
+            }
+            _ => self.out.push_back(packet),
         }
         Ok(())
     }
@@ -275,6 +299,7 @@ impl VideoEncoder for FakeEncoder {
         if matches!(self.behaviour, EncodeBehaviour::StallAfter(k) if self.sent > k) {
             block_forever();
         }
+        self.out.extend(self.held.take());
         Ok(())
     }
 

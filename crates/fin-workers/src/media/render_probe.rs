@@ -6,7 +6,9 @@
 //! `checkManifest: false` skips the manifest's proxy check, so the provider's own guard
 //! (`SourceMode::Render`) is tested under a manifest that lists a proxy; `restartAfter: k`
 //! renders frames `0..=k`, restarts (as an encoder `Restart` does, Task 11) and renders the
-//! whole range again.
+//! whole range again. `encode: true` (Task 11) hands the frames to the export's encode
+//! pipeline instead (`render_pipeline::run`, video only, the worker's own encoders) and writes
+//! `out/<outName>`; no frame files.
 
 use std::io::Write;
 
@@ -16,7 +18,10 @@ use fin_media::jobs::{JobSnapshot, MANIFEST_VERSION, RenderManifest, RenderParam
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::encode_pipeline::{Track, timing};
 use super::inputs::{self, MANIFEST_CAP, SNAPSHOT_CAP};
+use super::render_encode::{self, ExportMux, export_config};
+use super::render_pipeline::{self, JobCtl, Rendered};
 use super::render_video::RenderFrames;
 use super::{Warm, job_error};
 
@@ -31,6 +36,8 @@ struct ProbeParams {
     check_manifest: bool,
     #[serde(default)]
     restart_after: Option<u64>,
+    #[serde(default)]
+    encode: bool,
 }
 
 fn yes() -> bool {
@@ -61,6 +68,43 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
             frames.render(n, warm)?;
         }
         frames.restart();
+    }
+    if p.encode {
+        let r = &p.render;
+        let cfg = export_config(
+            &r.template,
+            frames.viewport.frame,
+            frames.range.rate,
+            r.purpose,
+        )
+        .map_err(job_error)?;
+        let session = render_encode::open(&cfg, &warm.probe).map_err(job_error)?;
+        let (timescale, tick) = timing(frames.range.rate).map_err(job_error)?;
+        let mux = ExportMux {
+            path: dir.output().join(&r.out_name),
+            track: Track {
+                timescale,
+                tick,
+                colour: cfg.colour,
+            },
+            reserve: ExportMux::reserve_for(frames.frames, None),
+            audio: None,
+        };
+        let mut src = Rendered {
+            frames: &mut frames,
+            warm,
+        };
+        let v = render_pipeline::run(&mut src, session, &cfg, &mux, &mut JobCtl(ctx))?;
+        return Ok(json!({
+            "frames": v.encoded.frames,
+            "encoder": v.encoded.entry.name,
+            "hw": v.encoded.hw,
+            "passes": v.encoded.passes,
+            "fellBack": v.encoded.fell_back,
+            "maxInFlight": v.max_in_flight,
+            "digest": frames.digest(),
+            "warnings": frames.warnings(),
+        }));
     }
     let mut out = Vec::new();
     for n in 0..frames.frames {
