@@ -6,17 +6,18 @@ use serde_json::{Value, json};
 
 use crate::registry::{commands, groups};
 
-/// `"<group>: <name> <name>…"` per group, names without the group prefix.
+/// `"<group>: <invocation>, <invocation>…"` per group: each command as typed after `fin`
+/// (`clip: clip insert, clip trim`; `read: status, look`), so a command outside its group's
+/// words is never read as `fin <group> <name>` (CLI-5).
 fn names_by_group() -> Vec<String> {
     groups()
         .into_iter()
         .map(|g| {
-            let prefix = format!("{g}.");
-            let names: Vec<&str> = commands()
+            let names: Vec<String> = commands()
                 .filter(|c| c.group == g)
-                .map(|c| c.name.strip_prefix(&prefix).unwrap_or(c.name))
+                .map(|c| c.name.replace('.', " "))
                 .collect();
-            format!("{g}: {}", names.join(" "))
+            format!("{g}: {}", names.join(", "))
         })
         .collect()
 }
@@ -26,7 +27,7 @@ pub fn map() -> Value {
         "fin": "agent-only Finisher CLI; stdout is one JSON document, stderr is logs",
         "groups": groups(),
         "commands": names_by_group(),
-        "usage": "fin <group> <name> ...; fin help <group> gives each command's usage, flags and input schema",
+        "usage": "fin <command> ... (each listed as typed after fin); fin help <group> gives each command's usage, flags and input schema",
         "globals": [
             "--project <dir>  # default: nearest ancestor with finisher.project.json",
             "--branch <b>  # branch to read/write (default: `fin try` switch, else main)",
@@ -46,7 +47,34 @@ pub fn map() -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::map;
+    use super::{map, names_by_group};
+
+    /// CLI-5: every listed invocation is a registry command as typed (`status`, not `read status`).
+    #[test]
+    fn the_map_lists_full_invocations() {
+        let lines = names_by_group();
+        let mut listed: Vec<String> = lines
+            .iter()
+            .flat_map(|l| {
+                l.split_once(": ")
+                    .unwrap()
+                    .1
+                    .split(", ")
+                    .map(str::to_string)
+            })
+            .collect();
+        let mut names: Vec<String> = crate::registry::commands()
+            .map(|c| c.name.replace('.', " "))
+            .collect();
+        listed.sort();
+        names.sort();
+        assert_eq!(listed, names);
+        let read = lines.iter().find(|l| l.starts_with("read: ")).unwrap();
+        assert!(
+            read.contains("status") && !read.contains("read status"),
+            "{read}"
+        );
+    }
     use crate::output::exit_code;
 
     /// The map feeds the agent's system prompt: it must name every exit class an agent can see,

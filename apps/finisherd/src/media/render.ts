@@ -242,7 +242,7 @@ export function render(deps: RenderRpcDeps, caller: RenderCaller, req: RenderReq
     const job = yield* deps.engine.submit(caller.owner, { kind: MEDIA_RENDER, params, project: req.projectId });
     if (req.wait === false) return { job, ...said };
     const [done] = yield* deps.engine.wait([job.id], { timeoutMs: RENDER_WAIT_MS }).pipe(
-      Effect.mapError((e) => (e.code === "WAIT_TIMEOUT" ? finError(e.code, e.message, { ...(e.details as object), job: job.id }, "the export keeps running: fin job wait <job>") : e)),
+      Effect.mapError((e) => (e.code === "WAIT_TIMEOUT" ? finError(e.code, e.message, { ...(e.details as object), job: job.id }, "the export keeps running: fin wait <job>") : e)),
     );
     const result = yield* resultOf(done as JobView);
     return { ...(result as object), ...said };
