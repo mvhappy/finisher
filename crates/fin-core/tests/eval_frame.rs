@@ -427,7 +427,8 @@ fn mask_values_resolved() {
             matte: "art1".into(),
             feather: 5.0,
             choke: 0.5,
-            invert: true
+            invert: true,
+            time: r("1"),
         }
     );
     assert_eq!(mask("9").feather, 10.0);
@@ -441,6 +442,60 @@ fn mask_values_resolved() {
         )],
     )]);
     assert!(one(&bare, "0").mask.is_none());
+}
+
+/// The matte time per layer kind (plan 6D Decision 9, `MaskPlan.time`): a clip at half speed
+/// reads its matte at its source time (`sourceIn + local × ½`), an image and an adjustment
+/// layer at their `local` time, so the image's matte advances although its source time stays 0.
+#[test]
+fn matte_time_per_kind() {
+    let mask = || Mask {
+        matte: "m1".into(),
+        feather: 0.0,
+        choke: 0.0,
+        invert: false,
+    };
+    let mut c = with_speed(clip("c1", secs(2), secs(10), secs(8)), r("1/2"));
+    c.common.mask = Some(mask());
+    let mut img = Item::new(
+        "img1",
+        secs(1),
+        secs(9),
+        ItemBody::Image { asset: "a2".into() },
+    );
+    img.common.mask = Some(mask());
+    let mut adj = Item::new("adj1", secs(0), secs(10), ItemBody::Adjustment {});
+    adj.common.mask = Some(mask());
+    let p = project_with(vec![timeline(
+        "tl1",
+        vec![
+            track("t1", TrackKind::Video, vec![c]),
+            track("t2", TrackKind::Video, vec![img]),
+            track("t3", TrackKind::Video, vec![adj]),
+        ],
+    )]);
+    let time = |l: &Layer| serde_json::to_value(l.mask.as_ref().unwrap()).unwrap()["time"].clone();
+    for (t, clip_time, image_local, adj_local) in [
+        ("3", "21/2", "2", "3"),
+        ("31/10", "211/20", "21/10", "31/10"),
+        ("6", "12", "5", "6"),
+    ] {
+        let layers = frame(&p, t);
+        let by = |id: &str| layers.iter().find(|l| l.item == id).unwrap();
+        assert_eq!(by("c1").source, source("a1", clip_time), "at {t}");
+        assert_eq!(time(by("c1")), serde_json::json!(clip_time), "clip at {t}");
+        assert_eq!(by("img1").source, source("a2", "0"));
+        assert_eq!(
+            time(by("img1")),
+            serde_json::json!(image_local),
+            "image at {t}"
+        );
+        assert_eq!(
+            time(by("adj1")),
+            serde_json::json!(adj_local),
+            "adjustment at {t}"
+        );
+    }
 }
 
 #[test]
@@ -1018,9 +1073,10 @@ fn nested_layer_total_is_capped() {
     );
 }
 
-/// S7: keyframed mask feather and choke never go below 0.
+/// S7: a keyframed mask feather never goes below 0; a choke keeps its sign (owner,
+/// 2026-11-15, plan 6D Owner question 12: a negative choke grows the mask edge).
 #[test]
-fn mask_feather_and_choke_clamp_at_zero() {
+fn mask_feather_clamps_at_zero_choke_keeps_its_sign() {
     let mut c = clip("c1", secs(0), secs(0), secs(4));
     c.common.mask = Some(Mask {
         matte: "c2".into(),
@@ -1039,7 +1095,78 @@ fn mask_feather_and_choke_clamp_at_zero() {
         vec![track("t1", TrackKind::Video, vec![c])],
     )]);
     let m = frame(&p, "1")[0].mask.clone().unwrap();
-    assert_eq!((m.feather, m.choke), (0.0, 0.0));
+    assert_eq!((m.feather, m.choke), (0.0, -1.0));
+}
+
+/// A negative `mask.choke` resolves as itself (−5 is −5 in the plan), the domain's edge −1000
+/// too, and a bézier overshoot past the domain clamps to −1000…1000; a positive or zero choke
+/// keeps its plan bytes (the plan's mask is serialized as before).
+#[test]
+fn negative_mask_choke_resolves() {
+    let masked = |choke: f64, keys: Vec<fin_core::Keyframe>| {
+        let mut c = clip("c1", secs(0), secs(0), secs(10));
+        c.common.mask = Some(Mask {
+            matte: "m1".into(),
+            feather: 0.0,
+            choke,
+            invert: false,
+        });
+        let c = if keys.is_empty() {
+            c
+        } else {
+            keyed(c, "mask.choke", keys)
+        };
+        project_with(vec![timeline(
+            "tl1",
+            vec![track("t1", TrackKind::Video, vec![c])],
+        )])
+    };
+    let choke = |p: &Project, t| one(p, t).mask.unwrap().choke;
+    assert_eq!(choke(&masked(-5.0, vec![]), "1"), -5.0);
+    assert_eq!(choke(&masked(-1000.0, vec![]), "1"), -1000.0);
+    let keys = vec![
+        kf(secs(0), num(-5.0), Interp::Linear),
+        kf(secs(2), num(5.0), Interp::Linear),
+    ];
+    let p = masked(0.0, keys);
+    assert_eq!(
+        [
+            choke(&p, "0"),
+            choke(&p, "1/2"),
+            choke(&p, "1"),
+            choke(&p, "2")
+        ],
+        [-5.0, -2.5, 0.0, 5.0]
+    );
+    // An ease that overshoots below −1000 and above 1000 stays in the domain.
+    let over = Interp::Bezier {
+        x1: 0.5,
+        y1: -2.0,
+        x2: 0.5,
+        y2: 3.0,
+    };
+    let p = masked(
+        0.0,
+        vec![
+            kf(secs(0), num(-1000.0), over),
+            kf(secs(4), num(1000.0), Interp::Linear),
+        ],
+    );
+    let samples: Vec<f64> = ["1/4", "1/2", "7/2", "15/4"]
+        .iter()
+        .map(|t| choke(&p, t))
+        .collect();
+    assert!(samples.contains(&-1000.0), "{samples:?}");
+    assert!(samples.contains(&1000.0), "{samples:?}");
+    assert!(samples.iter().all(|c| (-1000.0..=1000.0).contains(c)));
+    // The plan's mask bytes for a positive or zero choke are what they were.
+    for (c, want) in [(0.0, "0.0"), (2.5, "2.5")] {
+        let m = one(&masked(c, vec![]), "1").mask.unwrap();
+        assert_eq!(
+            serde_json::to_string(&m).unwrap(),
+            format!(r#"{{"matte":"m1","feather":0.0,"choke":{want},"invert":false,"time":"1"}}"#)
+        );
+    }
 }
 
 /// External review of 2026-11-09, #17: an opacity keyed at `(M−1)/M` and `M/(M−1)` evaluates

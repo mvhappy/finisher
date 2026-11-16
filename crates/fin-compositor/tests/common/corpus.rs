@@ -5,8 +5,8 @@
 //! - `media` and `matte`: `fin-media::testing`'s frame-id pattern (I420, BT.709, limited
 //!   range) at the coded size the asset's video info gives, halved until it fits 320 px (else
 //!   160 × 90), the frame chosen by
-//!   `frame_at` at the layer's source time (the matte: at the layer's source time, or its local
-//!   time without one) on a CFR table at the asset's rate (else 30 fps);
+//!   `frame_at` at the layer's source time (the matte: at the mask's matte time, `MaskPlan.time`)
+//!   on a CFR table at the asset's rate (else 30 fps);
 //! - `image`, `svg`, `lottieTemplate`: a premultiplied RGBA gradient with an alpha ramp at the
 //!   size the asset's image or Lottie info gives, halved likewise (else 48 × 32);
 //! - `lut`: a 5³ identity LUT with a red tint (`r + 1/16`, clamped to 1); every value is exact
@@ -186,8 +186,7 @@ impl PictureProvider for Corpus {
                 details: json!({ "item": l.item, "matte": mask.matte, "reason": "notAMatte" }),
             });
         }
-        let time = l.source.as_ref().map_or(l.local, |s| s.time);
-        let f = self.pattern(&mask.matte, time)?;
+        let f = self.pattern(&mask.matte, mask.time)?;
         Ok(Arc::new(MattePicture {
             size: f.size,
             luma: f.planes[0].to_vec(),

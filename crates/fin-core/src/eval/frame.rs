@@ -135,12 +135,14 @@ impl<'a> Ctx<'a> {
         resolution: Resolution,
     ) -> Result<Option<Layer>, CoreError> {
         let r = Resolver { item, local };
+        let source = source_of(item, local)?;
+        let mask = r.mask(source.as_ref());
         let mut layer = Layer {
             item: item.id.clone(),
             kind: kind_of(&item.body),
             track: track.to_string(),
             local,
-            source: source_of(item, local)?,
+            source,
             transform: r.transform(),
             crop: r.crop(),
             opacity: r.opacity(),
@@ -152,7 +154,7 @@ impl<'a> Ctx<'a> {
                 _ => FrameBlend::None,
             },
             effects: r.effects(),
-            mask: r.mask(),
+            mask,
             transition: None,
             caption: None,
             graphic: None,

@@ -20,11 +20,13 @@ pub mod geometry;
 mod gpu;
 #[cfg(not(target_os = "wasi"))]
 mod gpu_pass;
+pub mod group;
 #[cfg(not(target_os = "wasi"))]
 mod ingest;
 #[cfg(not(target_os = "wasi"))]
 mod layer;
 pub mod lut_cube;
+pub mod memory;
 #[cfg(not(target_os = "wasi"))]
 mod mipgen;
 pub mod mips;

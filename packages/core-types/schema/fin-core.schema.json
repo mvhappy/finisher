@@ -11909,13 +11909,15 @@
       "type": "object"
     },
     "MaskPlan": {
-      "description": "The mask with its values resolved (`feather` and `choke` at least 0).",
+      "description": "The mask with its values resolved and the time its matte is read at.",
       "properties": {
         "choke": {
+          "description": "The choke in timeline px, −1000…1000: a **positive** choke shrinks (erodes) the mask's\nedge by that much, a **negative** one grows (dilates) it by `|choke|` (owner,\n2026-11-15, as After Effects' Mask Expansion and Resolve's Shrink/Grow). The edge is\nmoved first, then feathered, then inverted.",
           "format": "double",
           "type": "number"
         },
         "feather": {
+          "description": "The feather in timeline px, at least 0: a Gaussian of `σ = feather / 3` centred on the\n(choked) edge.",
           "format": "double",
           "type": "number"
         },
@@ -11923,14 +11925,24 @@
           "type": "boolean"
         },
         "matte": {
+          "description": "The `matte` asset whose luma is the mask's alpha (sub-project 6 spec §11.3).",
           "type": "string"
+        },
+        "time": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Rational"
+            }
+          ],
+          "description": "**The matte time** (plan 6D Decision 9): the time on the matte's own sample table its\nframe is read at, by the nearest-frame rule (`frame_at`). Per layer kind: a **`clip`**\nreads it at its source time (`source.time`: a producer writes one matte frame per\nsource frame, so a speed change or a slip follows the source); **every other kind**\n(`image`, `caption`, `graphic`, `nested`, `adjustment`) at its `local` time (an image's\nsource time is always 0 and a graphic's is its template time, neither of which a\nproducer's frames follow). The engine reads it from the plan, never choosing itself."
         }
       },
       "required": [
         "matte",
         "feather",
         "choke",
-        "invert"
+        "invert",
+        "time"
       ],
       "type": "object"
     },

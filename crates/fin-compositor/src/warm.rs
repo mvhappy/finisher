@@ -1,19 +1,25 @@
 //! `Compositor::warm` (sp6 §26.7 answer 8): a few tiny synthetic renders and scales that build
 //! and draw with every pipeline a look, a proxy or a thumbnail reaches with the default (fused)
-//! blends. `media.shaderCache` runs it with Mesa's single-file shader cache pointed at its job's
+//! blends: the video and RGBA ingests, the blend modes, a transition, the effect stages
+//! (`colorAdjust`, `lut`, `blur`), masks (the matte stage), an adjustment layer (masked too) and
+//! a nested group (6D). `media.shaderCache` runs it with Mesa's single-file shader cache pointed at its job's
 //! `out/`, so the driver's compiled pipelines (and the draw-time variants a software rasteriser
 //! such as llvmpipe compiles) land in a Fossilize database `finisherd` shares, read-only, with
 //! confined workers. Nothing it draws is kept.
 
-use fin_core::eval::{FramePlan, Layer};
+use std::sync::Arc;
+
+use fin_core::eval::{FramePlan, ItemKind, Layer, MaskPlan};
 use fin_core::{CoreError, Rational};
-use fin_media::{ColourTags, PixelFormat, Rotation, Size};
+use fin_media::{ColourTags, PixelFormat, Range, Rotation, Size};
 use serde_json::{Value, json};
 
 use crate::blend;
 use crate::device::Gpu;
 use crate::gpu::Compositor;
-use crate::source::{LayerIssue, SourceFrame, SourceProvider};
+use crate::picture::{Picture, PictureProvider, RgbaColour, RgbaPicture};
+use crate::source::{LayerIssue, SourceFrame};
+use crate::stages::{Lut3d, MattePicture};
 
 /// The synthetic pictures' sizes. A software rasteriser (llvmpipe) keys some of the code it
 /// compiles at draw time on the sizes of what it samples and draws into, so the warm draws at
@@ -32,12 +38,17 @@ const FORMATS: [(&str, PixelFormat); 3] = [
     ("p010", PixelFormat::P010),
 ];
 
-/// Flat mid-grey planes of one size in each layout.
+/// Flat mid-grey planes of one size in each layout, a raster of that size and a LUT.
 struct Pictures {
     size: Size,
     i420: [Vec<u8>; 3],
     nv12: [Vec<u8>; 2],
     p010: [Vec<u8>; 2],
+    /// Premultiplied RGBA8, half transparent.
+    rgba: Vec<u8>,
+    lut: Arc<Lut3d>,
+    /// A matte of the picture's size, a horizontal ramp.
+    matte: Arc<MattePicture>,
 }
 
 impl Pictures {
@@ -54,10 +65,25 @@ impl Pictures {
                 word(502).repeat(w * h),
                 [word(512), word(512)].concat().repeat(cw * ch),
             ],
+            rgba: [64, 64, 64, 128].repeat(w * h),
+            lut: Arc::new(Lut3d {
+                size: 2,
+                domain: [[0.0; 3], [1.0; 3]],
+                table: (0..8)
+                    .map(|i| [0, 1, 2].map(|k| ((i >> k) & 1) as f32))
+                    .collect(),
+            }),
+            matte: Arc::new(MattePicture {
+                size,
+                luma: (0..h)
+                    .flat_map(|_| (0..w).map(|x| (x * 255 / w.max(1)) as u8))
+                    .collect(),
+                range: Range::Full,
+            }),
         }
     }
 
-    fn picture(&self, format: PixelFormat) -> SourceFrame<'_> {
+    fn frame(&self, format: PixelFormat) -> SourceFrame<'_> {
         let w = self.size.width as usize;
         let cw = w.div_ceil(2);
         let (planes, strides): ([&[u8]; 3], [usize; 3]) = match format {
@@ -79,14 +105,30 @@ impl Pictures {
     }
 }
 
-impl SourceProvider for Pictures {
-    fn frame(&mut self, layer: &Layer) -> Result<SourceFrame<'_>, LayerIssue> {
+impl PictureProvider for Pictures {
+    fn picture(&mut self, layer: &Layer) -> Result<Picture<'_>, LayerIssue> {
+        if layer.kind == ItemKind::Image {
+            return Ok(Picture::Rgba(RgbaPicture {
+                size: self.size,
+                data: &self.rgba,
+                colour: RgbaColour::Rec709Encoded,
+                display: self.size,
+            }));
+        }
         let asset = layer.source.as_ref().map(|s| s.asset.as_str());
         let format = FORMATS
             .iter()
             .find(|(name, _)| Some(*name) == asset)
             .map_or(PixelFormat::I420, |(_, f)| *f);
-        Ok(self.picture(format))
+        Ok(Picture::Yuv(self.frame(format)))
+    }
+
+    fn lut(&mut self, _asset: &str) -> Result<Arc<Lut3d>, LayerIssue> {
+        Ok(self.lut.clone())
+    }
+
+    fn matte(&mut self, _: &Layer, _: &MaskPlan) -> Result<Arc<MattePicture>, LayerIssue> {
+        Ok(self.matte.clone())
     }
 }
 
@@ -121,7 +163,12 @@ fn plan(size: Size, layers: Vec<Value>) -> FramePlan {
 
 /// Every plan the warm renders: each layout alone (ingest, mip, the fused normal layer,
 /// output); each blend mode over a base (the shader modes: the layer pass to a scratch target
-/// and `blend.wgsl` for them); a transition between two clips (its closing mix, `fs_mix`).
+/// and `blend.wgsl` for them); a transition between two clips (its closing mix, `fs_mix`); an
+/// image (the RGBA ingest) with every effect stage (`colorAdjust`, `lut`, `blur`'s two
+/// passes), then masked too (the matte stage: its alpha, choke and apply passes); an adjustment
+/// layer (its effect on the accumulation, `adjust.wgsl`), then masked with a wide feather
+/// (`fs_adjust_masked`; the single-value box of the alpha's mip); a
+/// nested group (its target sampled by the layer pass).
 fn plans(size: Size) -> Vec<FramePlan> {
     let plan = |layers| plan(size, layers);
     let mut out: Vec<FramePlan> = FORMATS
@@ -140,6 +187,43 @@ fn plans(size: Size) -> Vec<FramePlan> {
         layer(1, "i420", json!("normal"), 1.0, Some(side("out"))),
         layer(2, "nv12", json!("normal"), 1.0, Some(side("in"))),
     ]));
+    let effects = json!([
+        { "id": "fx1", "kind": "colorAdjust", "params": { "exposure": 0.5, "saturation": 0.8 } },
+        { "id": "fx2", "kind": "lut", "params": { "asset": { "asset": "lut" }, "intensity": 0.9 } },
+        { "id": "fx3", "kind": "blur", "params": { "radius": 2.0 } },
+    ]);
+    let mask =
+        json!({ "matte": "matte", "feather": 3.0, "choke": 1.0, "invert": false, "time": "0" });
+    let mut image = layer(2, "rgba", json!("normal"), 1.0, None);
+    image["kind"] = json!("image");
+    image["effects"] = effects.clone();
+    out.push(plan(vec![base.clone(), image.clone()]));
+    image["mask"] = mask.clone();
+    out.push(plan(vec![base.clone(), image]));
+    let mut adjustment = layer(2, "i420", json!("normal"), 0.8, None);
+    adjustment["kind"] = json!("adjustment");
+    adjustment["effects"] = effects;
+    if let Some(o) = adjustment.as_object_mut() {
+        o.remove("source");
+    }
+    out.push(plan(vec![base.clone(), adjustment.clone()]));
+    // A feather wide enough to run on the alpha's box mip (the single-value box).
+    let mut wide = mask;
+    wide["feather"] = json!(400.0);
+    adjustment["mask"] = wide;
+    out.push(plan(vec![base.clone(), adjustment]));
+    let mut nested = layer(2, "i420", json!("normal"), 1.0, None);
+    nested["kind"] = json!("nested");
+    if let Some(o) = nested.as_object_mut() {
+        o.remove("source");
+    }
+    nested["nested"] = json!({
+        "timeline": "warm-nested",
+        "time": "0",
+        "resolution": { "width": size.width, "height": size.height },
+    });
+    nested["children"] = json!([layer(3, "nv12", json!("normal"), 1.0, None)]);
+    out.push(plan(vec![base, nested]));
     out
 }
 
@@ -155,7 +239,7 @@ impl Compositor {
                 }
             }
             for (_, format) in FORMATS {
-                let src = pictures.picture(format);
+                let src = pictures.frame(format);
                 for out in SCALED {
                     self.scale_nv12(gpu, &src, out)?;
                     self.scale_rgba8(gpu, &src, out)?;

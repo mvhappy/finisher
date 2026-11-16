@@ -1,11 +1,12 @@
 //! One layer (spec §5.1 steps 4–8): crop, matrix, explicit-level sample of the premultiplied
 //! picture, coverage, opacity × the picture's alpha, the blend onto the premultiplied
 //! accumulation ([`crate::accum`]). A transition's side is drawn plainly onto its own
-//! accumulation; the walk mixes the two ([`crate::transition`]).
+//! accumulation; the walk mixes the two ([`crate::transition`]). A group's accumulation is
+//! sampled the same way, as a premultiplied picture (6D Decision 11, [`crate::group`]).
 
 use fin_core::Resolution;
 use fin_core::eval::Layer;
-use fin_media::Size;
+use fin_media::{Rotation, Size};
 
 use super::mipchain::{Image, chain, sample};
 use super::{ingest, rgba};
@@ -16,23 +17,54 @@ use crate::picture::Picture;
 use crate::placement::place;
 use crate::stages::StageChain;
 
-/// The picture as premultiplied R′G′B′A at level 0.
-fn level0(pic: &Picture) -> Image {
-    match pic {
-        Picture::Yuv(f) => ingest::ingest(f),
-        Picture::Rgba(r) => rgba::ingest(r),
+/// What a layer samples: a provider's picture, or a group's accumulation (6D Decision 11).
+pub(crate) enum Source<'a, 'p> {
+    Picture(&'a Picture<'p>),
+    /// Already premultiplied R′G′B′A at its target's size, shown at `display`.
+    Group(&'a Image, Size),
+}
+
+impl Source<'_, '_> {
+    /// The source as premultiplied R′G′B′A at level 0.
+    fn level0(&self) -> Image {
+        match self {
+            Source::Picture(Picture::Yuv(f)) => ingest::ingest(f),
+            Source::Picture(Picture::Rgba(r)) => rgba::ingest(r),
+            Source::Group(image, _) => (*image).clone(),
+        }
+    }
+
+    fn size(&self) -> Size {
+        match self {
+            Source::Picture(p) => p.size(),
+            Source::Group(image, _) => Size::new(image.width as u32, image.height as u32),
+        }
+    }
+
+    fn display(&self) -> Size {
+        match self {
+            Source::Picture(p) => p.display(),
+            Source::Group(_, display) => *display,
+        }
+    }
+
+    fn rotation(&self) -> Rotation {
+        match self {
+            Source::Picture(p) => p.rotation(),
+            Source::Group(..) => Rotation::R0,
+        }
     }
 }
 
 /// The levels the layer pass samples and the level it samples them at: the picture's chain at
 /// `L`, or, with stages (6D Decision 5), the processed picture's chain at `L − ℓ − δ` (`δ` the
 /// chain's level delta: below 0 the processed picture itself is sampled, magnified).
-fn levels(pic: &Picture, level: f64, stages: &StageChain) -> (Vec<Image>, f64) {
+fn levels(src: &Source, level: f64, stages: &StageChain) -> (Vec<Image>, f64) {
     if stages.is_empty() {
-        return (chain(level0(pic), level), level);
+        return (chain(src.level0(), level), level);
     }
     let at = stages.context.level;
-    let mut ingested = chain(level0(pic), f64::from(at));
+    let mut ingested = chain(src.level0(), f64::from(at));
     debug_assert_eq!(
         ingested.len(),
         at as usize + 1,
@@ -48,13 +80,13 @@ pub(crate) fn draw(
     out: Size,
     frame: Resolution,
     l: &Layer,
-    pic: &Picture,
+    src: &Source,
     stages: &StageChain,
 ) {
-    let Some(p) = place(l, pic.size(), pic.display(), pic.rotation(), frame, out) else {
+    let Some(p) = place(l, src.size(), src.display(), src.rotation(), frame, out) else {
         return;
     };
-    let (levels, level) = levels(pic, p.level, stages);
+    let (levels, level) = levels(src, p.level, stages);
     let opacity = l.opacity.clamp(0.0, 1.0) as f32;
     let w = out.width as i64;
     let [x0, y0, x1, y1] = p.bounds;
