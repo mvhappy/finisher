@@ -77,6 +77,7 @@ fn item(asset: &str, from: Rational, to: Rational, effects: Vec<AudioEffectPlan>
             interp: Interp::Linear,
             u: [0.0, 1.0],
             shapes: vec![],
+            add: vec![],
         }],
         pan: vec![PanSegment {
             from,
@@ -84,6 +85,7 @@ fn item(asset: &str, from: Rational, to: Rational, effects: Vec<AudioEffectPlan>
             pan: [0.0, 0.0],
             interp: Interp::Linear,
             u: [0.0, 1.0],
+            add: vec![],
         }],
         effects,
     }

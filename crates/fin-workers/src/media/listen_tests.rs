@@ -92,6 +92,7 @@ fn cuts(n: i64, len: Rational) -> AudioPlan {
                     interp: Interp::Linear,
                     u: [0.0, 1.0],
                     shapes: vec![],
+                    add: vec![],
                 }],
                 pan: vec![PanSegment {
                     from,
@@ -99,6 +100,7 @@ fn cuts(n: i64, len: Rational) -> AudioPlan {
                     pan: [0.0, 0.0],
                     interp: Interp::Linear,
                     u: [0.0, 1.0],
+                    add: vec![],
                 }],
                 effects: vec![],
             }
