@@ -5,7 +5,7 @@
 import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const repoRoot = () => resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const packageDir = (root = repoRoot()) => join(root, "packages/preview");
@@ -35,7 +35,7 @@ export function buildPreview({ root = repoRoot() } = {}) {
   return dist;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     console.log(`build-preview: ${buildPreview()}`);
   } catch (e) {

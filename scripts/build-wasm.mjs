@@ -12,7 +12,7 @@
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const MiB = 1024 * 1024;
 export const BUDGETS = { main: 12 * MiB, worklet: 2 * MiB };
@@ -26,10 +26,14 @@ export const outDir = (root = repoRoot(), env = process.env) => env.FIN_WASM_DIR
 /** The version of `crate` in `Cargo.lock`. */
 export function lockedVersion(root, crate) {
   const lock = readFileSync(join(root, "Cargo.lock"), "utf8");
+  const versions = [];
   for (const block of lock.split("[[package]]")) {
-    if (new RegExp(`^\\s*name = "${crate}"\\s*$`, "m").test(block)) return /^\s*version = "([^"]+)"/m.exec(block)?.[1];
+    if (new RegExp(`^\\s*name = "${crate}"\\s*$`, "m").test(block)) versions.push(/^\s*version = "([^"]+)"/m.exec(block)?.[1]);
   }
-  throw new Error(`Cargo.lock has no package ${crate}`);
+  if (versions.length === 0) throw new Error(`Cargo.lock has no package ${crate}`);
+  // Two locked versions would make the CLI choice ambiguous: refuse rather than pick one.
+  if (versions.length > 1) throw new Error(`Cargo.lock has ${versions.length} versions of ${crate} (${versions.join(", ")}); the wasm-bindgen CLI must match exactly one`);
+  return versions[0];
 }
 
 /** The import section of a wasm module (`WebAssembly.Module.imports`). */
@@ -102,7 +106,7 @@ export function build({ root = repoRoot(), env = process.env } = {}) {
   return { out, main: statSync(join(out, MAIN_WASM)).size, worklet: statSync(join(out, WORKLET_WASM)).size };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const { out, main, worklet } = build();
     console.log(`build-wasm: ${out}: main ${main} B (budget ${BUDGETS.main}), worklet ${worklet} B (budget ${BUDGETS.worklet})`);
