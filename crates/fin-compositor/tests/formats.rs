@@ -10,6 +10,7 @@ mod common;
 use std::collections::HashMap;
 
 use common::{Case, Patterns, cases};
+#[cfg(not(target_os = "wasi"))]
 use fin_compositor::compare::{passes, t1};
 use fin_compositor::{LayerIssue, SourceFrame, SourceProvider, reference};
 use fin_core::Rational;

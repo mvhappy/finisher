@@ -102,6 +102,11 @@ fn params(fx: &Fixture, from: Rational, to: Rational, fixed: Option<[u32; 2]>) -
         pack: None,
         purpose: RenderPurpose::Export,
         out_name: "export.mp4".into(),
+        out: None,
+        overwrite: false,
+        resolution: None,
+        rate: None,
+        confine: None,
         plan_samples: at
             .into_iter()
             .map(|t| PlanSample {

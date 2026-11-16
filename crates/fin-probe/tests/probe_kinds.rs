@@ -72,19 +72,21 @@ fn svgs_are_sniffed_never_parsed() {
     for text in [
         "\u{feff}<!-- c -->\n<svg/>",
         "  \r\n\t<?xml version=\"1.0\"?><svg/>",
-        // Not an SVG, nor even XML: the check says so (`SVG_INVALID`).
-        "<html><body/></html>",
-        "<not xml",
+        "<svg:svg xmlns:svg=\"http://www.w3.org/2000/svg\"/>",
+        // Any prefix (follow-up review of 6b3cffbb: `<s:svg>` was refused).
+        "<s:svg xmlns:s=\"http://www.w3.org/2000/svg\" width=\"1\" height=\"1\"/>",
+        "<?xml version=\"1.0\"?>\n<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"a>b.dtd\">\n<!-- <x> -->\n<?pi ?>\n<svg\n width=\"1\"/>",
+        // Not an SVG after all: the check says so (`SVG_INVALID`, `SVG_UNSAFE`).
         "<!DOCTYPE svg [<!ENTITY a \"b\">]><svg/>",
     ] {
         let path = file(&dir, "s.svg", text.as_bytes());
         assert_eq!(probe(&path).unwrap().kind, AssetKind::Svg, "{text:?}");
     }
-    // A megabyte of white space first is still read in chunks to its `<`.
+    // White space first is read in chunks to the first markup, within the first 64 KiB.
     let path = file(
         &dir,
         "w.svg",
-        format!("{}<svg/>", " ".repeat(1 << 20)).as_bytes(),
+        format!("{}<svg/>", " ".repeat(60 << 10)).as_bytes(),
     );
     assert_eq!(probe(&path).unwrap().kind, AssetKind::Svg);
     // A `<` after other text is not markup first.
@@ -92,6 +94,49 @@ fn svgs_are_sniffed_never_parsed() {
         unsupported(&file(&dir, "t.txt", b"text <svg/>")),
         "unknown file type"
     );
+}
+
+/// Markup that names no `<svg` in its first 64 KiB is not an SVG (Task 14 re-review of
+/// fd583fd4, S4): XML, HTML and XMP files in a `kinds: "all"` library are refused as before
+/// PROBE_VERSION 4, without being read on.
+#[test]
+fn other_markup_is_not_an_svg() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, text) in [
+        (
+            "a.xml",
+            "<?xml version=\"1.0\"?><root><item/></root>".to_string(),
+        ),
+        (
+            "a.html",
+            "<!DOCTYPE html><html><body><p>hi</p></body></html>".to_string(),
+        ),
+        (
+            "a.xmp",
+            "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?><x:xmpmeta \
+             xmlns:x=\"adobe:ns:meta/\"><rdf:RDF/></x:xmpmeta><?xpacket end=\"w\"?>"
+                .to_string(),
+        ),
+        ("a.txt", "<not xml".to_string()),
+        // The first element names the kind, not a `<svg` further on (follow-up review of 6b3cffbb).
+        (
+            "page.html",
+            "<!doctype html><html><body><svg width=\"16\" height=\"16\"/></body></html>"
+                .to_string(),
+        ),
+        (
+            "note.xml",
+            "<?xml version=\"1.0\"?><root><!-- <svg --></root>".to_string(),
+        ),
+        ("svgs.xml", "<svgs><svg/></svgs>".to_string()),
+        ("s.xml", "<s:svgx xmlns:s=\"u\"/>".to_string()),
+        // `<svg` past the first 64 KiB.
+        ("late.svg", format!("<!--{}--><svg/>", "x".repeat(64 << 10))),
+        ("ws.svg", format!("{}<svg/>", " ".repeat(1 << 20))),
+    ] {
+        let path = file(&dir, name, text.as_bytes());
+        assert_eq!(unsupported(&path), "unknown file type", "{name}");
+    }
 }
 
 /// With a stage, the exact bytes are copied there from the probe's own handle; without one, or

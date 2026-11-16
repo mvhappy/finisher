@@ -1,5 +1,5 @@
 {
-  "what": "a mask with bézier feather and choke, inverted, beside an unmasked image",
+  "what": "a mask with bézier feather and choke, inverted, beside an unmasked image; each mask names a matte asset (ar1, ar2), read at the clip's source time and the image's local time (6D Task 16)",
   "timeline": "tl1",
   "frames": [
     "0",
@@ -229,6 +229,30 @@
         "audio": {
           "sampleRate": 48000,
           "channels": 2
+        }
+      },
+      "ar1": {
+        "id": "ar1",
+        "kind": "matte",
+        "path": "ar1.mp4",
+        "fingerprint": "fp-ar1",
+        "duration": "600",
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "rate": "30"
+        }
+      },
+      "ar2": {
+        "id": "ar2",
+        "kind": "matte",
+        "path": "ar2.mp4",
+        "fingerprint": "fp-ar2",
+        "duration": "10",
+        "video": {
+          "width": 800,
+          "height": 600,
+          "rate": "30"
         }
       }
     }

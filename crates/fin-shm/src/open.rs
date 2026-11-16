@@ -4,6 +4,8 @@
 
 use std::fs::File;
 use std::path::{Component, Path};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use fin_core::CoreError;
 use serde_json::json;
@@ -32,6 +34,9 @@ pub(crate) enum Mode {
     /// Read-only, for the move out of `out/` (Windows: with `DELETE`, refusing a file another
     /// handle can still write).
     Commit,
+    /// Read-only, for a confined commit's copy out of `out/`: shares writes as `Read` does, with
+    /// `DELETE` on Windows so the source can be removed after the copy.
+    CopyOut,
 }
 
 /// An opened, checked file and what the OS needs to move it.
@@ -134,7 +139,7 @@ pub(crate) fn facts(file: &File) -> Result<Facts, Fail> {
 /// no such check, so a live writer could still change the moved file. For a writer that may
 /// still be alive (a warm worker) use [`commit_output_copy`].
 pub fn commit_output(from: &Path, to: &Path, cap: u64) -> Result<(), CoreError> {
-    commit(from, to, cap, false)
+    commit(from, to, cap, &Plan::replacing(false))
 }
 
 /// [`commit_output`] that never renames: the bytes of the checked handle are copied (bounded
@@ -144,12 +149,146 @@ pub fn commit_output(from: &Path, to: &Path, cap: u64) -> Result<(), CoreError> 
 /// other process holds, so a writer that outlives the call (a warm worker, spec §3.2) cannot
 /// change it afterwards.
 pub fn commit_output_copy(from: &Path, to: &Path, cap: u64) -> Result<(), CoreError> {
-    commit(from, to, cap, true)
+    commit(from, to, cap, &Plan::replacing(true))
 }
 
-fn commit(from: &Path, to: &Path, cap: u64, copy: bool) -> Result<(), CoreError> {
+/// A commit's cancel flag (plan 6E Decision 16): set from any thread, it stops a copy at its
+/// next check (every 8 MiB, and before the rename), removes the temporary and renames nothing;
+/// a rename that has not started yet does not start. `SHM_REFUSED {reason: cancelled}`.
+#[derive(Debug, Clone, Default)]
+pub struct CommitCancel(Arc<AtomicBool>);
+
+impl CommitCancel {
+    pub fn new() -> CommitCancel {
+        CommitCancel::default()
+    }
+
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+/// How [`commit_output_with`] moves a file.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CommitOptions<'a> {
+    /// Copy rather than rename (a writer that may still be alive, [`commit_output_copy`]).
+    pub copy: bool,
+    /// Replace an existing destination. Without it the final step refuses one atomically
+    /// (`exists`): `renameat2(RENAME_NOREPLACE)` on Linux, `renameatx_np(RENAME_EXCL)` on macOS,
+    /// `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` on Windows, `link` + `unlink` where the
+    /// first is unsupported.
+    pub replace: bool,
+    /// The file lands `0644 & !umask` (unix; Windows: the directory's inherited ACL), not the
+    /// 0600 of a worker's output or of the copy's temporary.
+    pub public_mode: bool,
+    pub cancel: Option<&'a CommitCancel>,
+    /// Confine the destination to this folder (absolute, the project's real root; plan 6E Task
+    /// 14 review): the destination's folder is reached from this folder's handle one component
+    /// at a time without following a link (a missing folder is made there), and the final
+    /// rename or copy is made relative to the folder handle walked, so a folder swapped for a
+    /// link after the caller's checks cannot redirect it (`escapes`). Absent: the folder is
+    /// opened by its path, following links (a person's export).
+    pub confine: Option<&'a Path>,
+    /// With `confine`: the confining folder's identity the caller's checks saw (`(dev, ino)`;
+    /// Windows: the volume serial and the file id); a root that is another folder by then is
+    /// `escapes`.
+    pub confine_id: Option<(u64, u64)>,
+}
+
+/// [`commit_output`] with [`CommitOptions`]; see each option. Refusals as [`commit_output`]'s,
+/// plus `exists`, `cancelled` and `noSpace` (the destination's volume is full).
+pub fn commit_output_with(
+    from: &Path,
+    to: &Path,
+    cap: u64,
+    opts: &CommitOptions,
+) -> Result<(), CoreError> {
+    let plan = Plan {
+        // Windows: a renamed file keeps the job directory's private ACL; a copy made in the
+        // destination's directory inherits that directory's, which is the public mode there.
+        copy: opts.copy || (opts.public_mode && cfg!(windows)),
+        replace: opts.replace,
+        mode: if opts.public_mode {
+            os::public_mode()
+        } else {
+            None
+        },
+        cancel: opts.cancel,
+        confine: opts.confine,
+        confine_id: opts.confine_id,
+    };
+    commit(from, to, cap, &plan)
+}
+
+/// An export's commit (plan 6E Decision 16): never over an existing destination, landing
+/// `0644 & !umask`, a copy cancellable through `cancel`. See [`commit_output_with`].
+pub fn commit_output_no_replace(
+    from: &Path,
+    to: &Path,
+    cap: u64,
+    copy: bool,
+    cancel: &CommitCancel,
+) -> Result<(), CoreError> {
+    let opts = CommitOptions {
+        copy,
+        replace: false,
+        public_mode: true,
+        cancel: Some(cancel),
+        confine: None,
+        confine_id: None,
+    };
+    commit_output_with(from, to, cap, &opts)
+}
+
+/// What the OS layer does with a checked file.
+pub(crate) struct Plan<'a> {
+    pub copy: bool,
+    pub replace: bool,
+    /// The mode the file lands with (unix), when not the source's.
+    #[cfg_attr(windows, allow(dead_code))]
+    pub mode: Option<u32>,
+    pub cancel: Option<&'a CommitCancel>,
+    /// [`CommitOptions::confine`].
+    pub confine: Option<&'a Path>,
+    /// [`CommitOptions::confine_id`].
+    pub confine_id: Option<(u64, u64)>,
+}
+
+impl Plan<'_> {
+    fn replacing(copy: bool) -> Plan<'static> {
+        Plan {
+            copy,
+            replace: true,
+            mode: None,
+            cancel: None,
+            confine: None,
+            confine_id: None,
+        }
+    }
+
+    /// `Cancelled` once the flag is set.
+    pub(crate) fn check_cancel(&self) -> Result<(), Fail> {
+        match self.cancel {
+            Some(c) if c.is_cancelled() => Err(Fail::new(
+                Reason::Cancelled,
+                "the commit was cancelled; nothing was moved",
+            )),
+            _ => Ok(()),
+        }
+    }
+}
+
+fn commit(from: &Path, to: &Path, cap: u64, plan: &Plan) -> Result<(), CoreError> {
     // A copy reads a file a writer may hold open (Windows: `Commit` refuses that as `busy`).
-    let mode = if copy { Mode::Read } else { Mode::Commit };
+    let mode = match (plan.copy, plan.confine.is_some()) {
+        (true, true) => Mode::CopyOut,
+        (true, false) => Mode::Read,
+        (false, _) => Mode::Commit,
+    };
     let src = open_checked(from, cap, mode)?;
     let (Some(_), Some(_)) = (to.parent(), to.file_name()) else {
         return Err(refusal(
@@ -158,15 +297,20 @@ fn commit(from: &Path, to: &Path, cap: u64, copy: bool) -> Result<(), CoreError>
             "the destination needs a directory and a name",
         ));
     };
-    if !to.is_absolute() {
+    if !to.is_absolute() || plan.confine.is_some_and(|r| !r.is_absolute()) {
         return Err(refusal(
             to,
             Reason::NotAbsolute,
-            "the destination must be an absolute path",
+            "the destination (and a confining folder) must be an absolute path",
         ));
     }
     hooks::run_before_rename();
-    os::commit(&src, to, cap, copy || hooks::copy_forced()).map_err(|f| to_error(from, f))
+    plan.check_cancel().map_err(|f| to_error(from, f))?;
+    let forced = Plan {
+        copy: plan.copy || hooks::copy_forced(),
+        ..*plan
+    };
+    os::commit(&src, to, cap, &forced).map_err(|f| to_error(from, f))
 }
 
 /// A path the walk accepts: absolute, no `.` or `..` segment, at least one normal segment.
@@ -229,15 +373,24 @@ fn read_at(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
 }
 
 /// Copies exactly `size` bytes of `src` into `dst` and syncs it; `src` must end there (a file
-/// that grew is `Changed`, one that shrank `Truncated`).
-pub(crate) fn copy_exact(src: &File, size: u64, dst: &mut File) -> Result<(), Fail> {
+/// that grew is `Changed`, one that shrank `Truncated`). `plan`'s cancel flag is checked every
+/// [`CANCEL_EVERY`] bytes (`Cancelled`).
+pub(crate) fn copy_exact(src: &File, size: u64, dst: &mut File, plan: &Plan) -> Result<(), Fail> {
     use std::io::Write;
     const CHUNK: u64 = 1 << 20;
     let mut buf = vec![0u8; CHUNK.min(size.max(1)) as usize];
     let mut at = 0u64;
     while at < size {
+        if at.is_multiple_of(CANCEL_EVERY) {
+            hooks::copy_chunk(at);
+            plan.check_cancel()?;
+        }
         let n = (size - at).min(CHUNK) as usize;
         read_exact_at(src, &mut buf[..n], at)?;
+        hooks::throttle(n as u64);
+        if let Some(e) = hooks::write_fault() {
+            return Err(Fail::io(e));
+        }
         dst.write_all(&buf[..n]).map_err(Fail::io)?;
         at += n as u64;
     }
@@ -255,8 +408,12 @@ pub(crate) fn copy_exact(src: &File, size: u64, dst: &mut File) -> Result<(), Fa
             Err(e) => return Err(Fail::io(e)),
         }
     }
-    dst.sync_all().map_err(Fail::io)
+    dst.sync_all().map_err(Fail::io)?;
+    plan.check_cancel()
 }
+
+/// How often a copy looks at its cancel flag (Decision 16: between 8 MiB chunks).
+pub(crate) const CANCEL_EVERY: u64 = 8 << 20;
 
 /// A temporary name beside a destination: `.<name>.fin-shm-<pid>-<n>.tmp`.
 pub(crate) fn temp_name(name: &std::ffi::OsStr) -> std::ffi::OsString {

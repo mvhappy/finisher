@@ -20,16 +20,17 @@
 //! - **Identity:** no effects, effects that are pass-throughs, or a weight of 0 give no
 //!   [`Adjustment`]: the walk draws nothing, bit-exact.
 //! - **The mask** (Task 16) weights the mix in frame space: the matte is contain-fitted to the
-//!   frame and multiplies `w` per pixel. Until it lands the layer adjusts unmasked and its mask
-//!   is reported on the drawn layer (`LAYER_UNAVAILABLE {reason: notYet}`).
+//!   frame (0 outside its box), choked, feathered and inverted as a layer's is
+//!   ([`crate::stages::matte`], in the target's pixels with lengths × `out / timeline`), and
+//!   multiplies `w` per pixel: `below + w·m·(adjusted − below)`. A matte the provider cannot
+//!   give leaves the layer unmasked, reported on the drawn layer (`MATTE_MISSING`).
 
 use fin_core::Resolution;
 use fin_core::eval::Layer;
-use fin_media::Size;
+use fin_media::{Rotation, Size};
 
 use crate::accum::mix_encoded;
-use crate::picture::not_yet;
-use crate::stages::{ChainIssue, Part, Resources, StageChain, StageContext};
+use crate::stages::{ChainIssue, Part, Resources, StageChain, StageContext, matte};
 
 #[cfg(not(target_os = "wasi"))]
 pub(crate) mod gpu;
@@ -40,6 +41,9 @@ pub(crate) mod gpu;
 pub struct Adjustment {
     pub chain: StageChain,
     pub weight: f32,
+    /// The mask's weight chain: one matte stage over the accumulation writing `m` per pixel
+    /// at the target's size (`None` without a mask, or when its matte is missing).
+    pub mask: Option<StageChain>,
 }
 
 /// Timeline pixels per target pixel on each axis, for a frame of `frame` accumulated at
@@ -59,6 +63,7 @@ pub fn context(frame: Resolution, target: Size) -> StageContext {
         processed: target,
         axis_scale: axis_scale(frame, target),
         input_level: 0,
+        rotation: Rotation::R0,
     }
 }
 
@@ -69,14 +74,15 @@ pub fn weight(l: &Layer) -> f32 {
 }
 
 /// The adjusted texel mixed with the one below by `w`, premultiplied and display-encoded
-/// (`adjust.wgsl`'s `fs_adjust` is its GPU twin).
+/// (`adjust.wgsl`'s `fs_adjust` is its GPU twin; masked, `w` is the weight times the mask's
+/// `m`, `fs_adjust_masked`).
 pub fn mix(below: [f32; 4], adjusted: [f32; 4], w: f32) -> [f32; 4] {
     mix_encoded(below, adjusted, w)
 }
 
 /// The adjustment of `l` on an accumulation of `frame` at `target` pixels (`None` when it
 /// changes nothing), and the parts of it left out (effects whose stage has not landed or
-/// failed; the mask until Task 16).
+/// failed; a mask whose matte the provider could not give).
 pub fn build(
     l: &Layer,
     frame: Resolution,
@@ -84,16 +90,24 @@ pub fn build(
     res: &Resources,
 ) -> (Option<Adjustment>, Vec<ChainIssue>) {
     let (chain, mut issues) = StageChain::effects(l, context(frame, target), res);
-    if let Some(m) = &l.mask {
-        issues.push(ChainIssue {
-            part: Part::Mask {
-                matte: m.matte.clone(),
-            },
-            issue: not_yet(),
-        });
-    }
+    let mask = l.mask.as_ref().and_then(|m| {
+        matte::frame_weight(m, frame, target, res)
+            .map_err(|issue| {
+                issues.push(ChainIssue {
+                    part: Part::Mask {
+                        matte: m.matte.clone(),
+                    },
+                    issue,
+                });
+            })
+            .ok()
+    });
     let weight = weight(l);
     let changes = chain.stages.iter().any(|s| !s.passes.is_empty());
-    let adjustment = (changes && weight > 0.0).then_some(Adjustment { chain, weight });
+    let adjustment = (changes && weight > 0.0).then_some(Adjustment {
+        chain,
+        weight,
+        mask,
+    });
     (adjustment, issues)
 }

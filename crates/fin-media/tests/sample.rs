@@ -4,7 +4,7 @@
 use fin_core::Rational;
 use fin_media::{
     ChromaSiting, ColourTags, FrameEntry, Matrix, Primaries, Rotation, SampleTable, Size,
-    SyncPoint, Transfer, decode_start, display_size, frame_at,
+    SyncPoint, Transfer, decode_start, display_size, frame_at, frame_pair_at,
 };
 use proptest::prelude::*;
 
@@ -403,6 +403,255 @@ fn display_size_for_each_rotation_and_a_4_3_pixel_aspect() {
     // Serialised as degrees.
     assert_eq!(serde_json::to_string(&Rotation::R270).unwrap(), "270");
     assert!(serde_json::from_str::<Rotation>("45").is_err());
+}
+
+/// The pair's frames and weight as `(a, b, w)`.
+fn pair(t: &SampleTable, s: Rational) -> (usize, usize, Rational) {
+    let p = frame_pair_at(t, s, None);
+    (p.a, p.b, p.w)
+}
+
+/// A 24 fps source on a 30 fps timeline (6D Decision 26): the source time of timeline frame
+/// `k` is `k/30`; `a` is the last frame at or before it, `b` the next, and `w` the exact
+/// fraction of the way from `a` to `b`: 0, 4/5, 3/5, 2/5, 1/5, then 0 again on frame 4.
+#[test]
+fn pair_weights_exact() {
+    let t = cfr(24, 1, 100, 0);
+    let got: Vec<_> = (0..6).map(|k| pair(&t, r(k, 30))).collect();
+    let want = vec![
+        (0, 0, r(0, 1)),
+        (0, 1, r(4, 5)),
+        (1, 2, r(3, 5)),
+        (2, 3, r(2, 5)),
+        (3, 4, r(1, 5)),
+        (4, 4, r(0, 1)),
+    ];
+    assert_eq!(got, want);
+    // The same on a 90 kHz timescale (a 24 fps track of 3,750-tick frames).
+    let t = cfr(90_000, 3_750, 100, 0);
+    assert_eq!(pair(&t, r(1, 30)), (0, 1, r(4, 5)));
+    // `f32` once, from the exact weight.
+    assert_eq!(frame_pair_at(&t, r(1, 30), None).weight(), 0.8f32);
+    assert_eq!(frame_pair_at(&t, r(0, 1), None).weight(), 0.0);
+}
+
+/// A time exactly at a frame's pts is that frame alone (`w` 0, `a = b`), the frame `frame_at`
+/// chooses: drawing it is drawing without blending.
+#[test]
+fn pair_at_frame_pts_is_single() {
+    let t = cfr(30_000, 1_001, 50, 0);
+    for i in 0..50 {
+        let s = t.pts_seconds(i);
+        assert_eq!(pair(&t, s), (i, i, Rational::zero()), "frame {i}");
+        assert_eq!(frame_at(&t, s).index, i);
+    }
+}
+
+/// At or past the last frame's pts, and before the first, one frame is drawn (the one
+/// `frame_at` shows), `out_of_range` as `frame_at` says.
+#[test]
+fn pair_past_last_frame_single() {
+    // 10 frames of 40 ticks from −2: the last at 358, ending at 398.
+    let t = cfr(1_000, 40, 10, -2);
+    for (s, want, out) in [
+        (r(358, 1_000), 9, false),
+        (r(380, 1_000), 9, false),
+        (r(397, 1_000), 9, false),
+        (r(398, 1_000), 9, true),
+        (r(1_000_000, 1), 9, true),
+        (r(-3, 1_000), 0, true),
+        (r(-1_000_000, 1), 0, true),
+    ] {
+        let p = frame_pair_at(&t, s, None);
+        assert_eq!((p.a, p.b, p.w), (want, want, Rational::zero()), "s = {s}");
+        assert_eq!(p.out_of_range, out, "s = {s}");
+        assert_eq!(frame_at(&t, s).index, want, "s = {s}");
+        assert_eq!(frame_at(&t, s).out_of_range, out, "s = {s}");
+    }
+    // The first frame's interval blends the first two.
+    assert_eq!(pair(&t, r(18, 1_000)), (0, 1, r(1, 2)));
+    // A one-frame table: always that frame.
+    let one = cfr(24, 1, 1, 0);
+    assert_eq!(pair(&one, r(1, 48)), (0, 0, Rational::zero()));
+}
+
+/// The pair never reaches the clip's out-point (6D Decision 26, owner amendment 2026-11-15):
+/// while `s` is inside the clip's source range, when `b`'s pts is at or past `out`, `a` is
+/// drawn alone (`w = 0`), so a cut in the source right after the out-point never ghosts into
+/// the clip's last frames; a pair whose `b` is inside still blends.
+#[test]
+fn pair_clamped_to_out_point() {
+    // 24 fps from 0: frame 48 at 2 s.
+    let t = cfr(24, 1, 100, 0);
+    let pair_out = |s, out| {
+        let p = frame_pair_at(&t, s, Some(r(0, 1)..out));
+        assert_eq!(p.out_of_range, frame_at(&t, s).out_of_range, "s = {s}");
+        (p.a, p.b, p.w)
+    };
+    let zero = Rational::zero();
+    // `b` = 48 sits on the out-point: 47 alone, before the midpoint and past it.
+    assert_eq!(pair(&t, r(95, 48)), (47, 48, r(1, 2)), "unbounded");
+    assert_eq!(pair_out(r(95, 48), r(2, 1)), (47, 47, zero));
+    assert_eq!(pair_out(r(239, 120), r(2, 1)), (47, 47, zero));
+    assert_eq!(
+        frame_at(&t, r(239, 120)).index,
+        48,
+        "nearest-frame crosses it"
+    );
+    // Two frames before the out-point the pair is inside and blends.
+    assert_eq!(pair_out(r(93, 48), r(2, 1)), (46, 47, r(1, 2)));
+    assert_eq!(pair_out(r(47, 24), r(2, 1)), (47, 47, zero), "on a pts");
+    // An out-point between two frames: `b` past it is not drawn; a `b` before it is.
+    assert_eq!(pair_out(r(189, 96), r(95, 48)), (47, 47, zero));
+    assert_eq!(pair_out(r(187, 96), r(95, 48)), (46, 47, r(3, 4)));
+    // Every time inside the range: `b` inside it, or one frame, the earlier.
+    for k in 0..480 {
+        let s = r(k, 240);
+        let (a, b, w) = pair_out(s, r(2, 1));
+        assert!(
+            t.pts_seconds(b) < r(2, 1) || (a == b && w == zero),
+            "s = {s}"
+        );
+        assert!(t.pts_seconds(a) <= s, "s = {s}");
+        assert_eq!(a, pair(&t, s).0, "s = {s}");
+    }
+}
+
+/// The pair never reaches before the clip's in-point either (6D Decision 26, Owner question
+/// 14): `sourceIn` is any rational, so `a` can be a frame before it. A 24 fps source on a 30
+/// fps timeline with `sourceIn = 61/30`: at `s = 61/30` the unbounded pair is frames 48 (pts
+/// 2, before the in-point) and 49 at `w = 4/5`; bounded, 49 alone, the frame `frame_at` shows
+/// there. An in-point before the midpoint of 48 and 49 still draws 49, the first frame inside
+/// (where `frame_at` would show 48, the frame before the in-point).
+#[test]
+fn pair_clamped_to_in_point() {
+    let t = cfr(24, 1, 100, 0);
+    let zero = Rational::zero();
+    let bounded = |s, range: std::ops::Range<Rational>| {
+        let p = frame_pair_at(&t, s, Some(range));
+        assert_eq!(p.out_of_range, frame_at(&t, s).out_of_range, "s = {s}");
+        (p.a, p.b, p.w)
+    };
+    let (i, o) = (r(61, 30), r(4, 1));
+    assert_eq!(pair(&t, i), (48, 49, r(4, 5)), "unbounded");
+    assert_eq!(bounded(i, i..o), (49, 49, zero));
+    assert_eq!(frame_at(&t, i).index, 49);
+    // One timeline frame later both frames are inside: it blends.
+    assert_eq!(bounded(r(31, 15), i..o), (49, 50, r(3, 5)));
+    // An in-point on a pts: that frame starts the clip, alone.
+    assert_eq!(bounded(r(2, 1), r(2, 1)..o), (48, 48, zero));
+    // An in-point before the midpoint: the first frame inside, not the nearest.
+    assert_eq!(bounded(r(193, 96), r(193, 96)..o), (49, 49, zero));
+    assert_eq!(frame_at(&t, r(193, 96)).index, 48, "nearest is before it");
+    // Every time inside the range: both frames inside it, or one frame inside it.
+    for k in 0..472 {
+        let s = r(488 + k, 240); // 61/30 = 488/240
+        let (a, b, w) = bounded(s, i..o);
+        assert!(t.pts_seconds(a) >= i || (a == b && w == zero), "s = {s}");
+        assert!(t.pts_seconds(b) >= i, "s = {s}");
+    }
+}
+
+/// A range between two frames holds no frame's pts: inside it the nearest frame is drawn
+/// alone, as without blending.
+#[test]
+fn pair_in_a_range_without_frames_is_nearest() {
+    let t = cfr(24, 1, 100, 0);
+    // Frames 48 and 49 at 192/96 and 196/96; the midpoint at 194/96 goes to 48.
+    let range = r(193, 96)..r(195, 96);
+    for (s, want) in [(r(193, 96), 48), (r(194, 96), 48), (r(389, 192), 49)] {
+        let p = frame_pair_at(&t, s, Some(range.clone()));
+        assert_eq!((p.a, p.b, p.w), (want, want, Rational::zero()), "s = {s}");
+        assert_eq!(frame_at(&t, s).index, want, "s = {s}");
+    }
+}
+
+/// Outside the clip's source range, on a transition's handles (past the out-point while the
+/// outgoing clip dissolves out, before the in-point while the incoming one dissolves in), the
+/// pair is the unbounded one: handle footage is shown deliberately, so blending it adds no
+/// ghost, and a slow-motion clip keeps blending through the dissolve.
+#[test]
+fn pair_unbounded_on_handles() {
+    let t = cfr(24, 1, 100, 0);
+    let range = || Some(r(2, 1)..r(4, 1));
+    // Past the out-point (96 at 4 s): 96 and 97 at 2/5; before the in-point: 47 and 48 at 3/5.
+    assert_eq!(pair(&t, r(241, 60)), (96, 97, r(2, 5)));
+    assert_eq!(pair(&t, r(119, 60)), (47, 48, r(3, 5)));
+    let mut handles = vec![r(4, 1), r(241, 60), r(119, 60), r(1_000, 1), r(-1, 1)];
+    handles.extend((0..240).map(|k| r(240 + k, 240)));
+    handles.extend((0..240).map(|k| r(960 + k, 240)));
+    for s in handles {
+        let p = frame_pair_at(&t, s, range());
+        assert_eq!(p, frame_pair_at(&t, s, None), "s = {s}");
+    }
+}
+
+/// Variable frame rate: the weight is measured between the two frames' own pts, however far
+/// apart they are; the pair always holds the frame `frame_at` shows.
+#[test]
+fn vfr_pair_weights() {
+    // Frames at 0, 10, 40 and 41 ticks (of 1/100 s), the last 9 long.
+    let t = table_from_durations(100, 0, &[10, 30, 1, 9]);
+    assert_eq!(pair(&t, r(5, 100)), (0, 1, r(1, 2)));
+    assert_eq!(pair(&t, r(13, 100)), (1, 2, r(1, 10)));
+    assert_eq!(pair(&t, r(39, 100)), (1, 2, r(29, 30)));
+    assert_eq!(pair(&t, r(81, 200)), (2, 3, r(1, 2)));
+    assert_eq!(pair(&t, r(45, 100)), (3, 3, Rational::zero()));
+    let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+    let durations: Vec<u32> = (0..200)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            1 + (x % 97) as u32
+        })
+        .collect();
+    let t = table_from_durations(90_000, 0, &durations);
+    for k in (-20..(t.end_ticks() + 20)).step_by(7) {
+        let s = r(k, 90_000);
+        let (a, b, w) = pair(&t, s);
+        let nearest = frame_at(&t, s).index;
+        assert!(nearest == a || nearest == b, "tick {k}");
+        if a == b {
+            assert!(w.is_zero());
+            continue;
+        }
+        assert_eq!(b, a + 1, "tick {k}");
+        // s = pts(a) + w·(pts(b) − pts(a)), exactly.
+        let span = sub(t.pts_seconds(b), t.pts_seconds(a));
+        assert_eq!(add(t.pts_seconds(a), w.checked_mul(span).unwrap()), s);
+        assert!(w.is_positive() && w < Rational::from_int(1), "tick {k}");
+    }
+}
+
+/// A slowed clip (speed 1/4 at 24 fps on a 30 fps timeline: source time `k/120`) blends the
+/// frames it steps between with weights that rise across each frame; source times walked
+/// backwards (the model has no reversed clips) give the same pairs back with the same weights.
+#[test]
+fn slow_and_backwards_source_times() {
+    let t = cfr(24, 1, 100, 0);
+    let forward: Vec<_> = (0..=10).map(|k| pair(&t, r(k, 120))).collect();
+    assert_eq!(
+        forward,
+        vec![
+            (0, 0, r(0, 1)),
+            (0, 1, r(1, 5)),
+            (0, 1, r(2, 5)),
+            (0, 1, r(3, 5)),
+            (0, 1, r(4, 5)),
+            (1, 1, r(0, 1)),
+            (1, 2, r(1, 5)),
+            (1, 2, r(2, 5)),
+            (1, 2, r(3, 5)),
+            (1, 2, r(4, 5)),
+            (2, 2, r(0, 1)),
+        ]
+    );
+    // From 10/120 down to 0: the same pairs in reverse order.
+    let backwards: Vec<_> = (0..=10).map(|k| pair(&t, r(10 - k, 120))).collect();
+    let mut back = forward.clone();
+    back.reverse();
+    assert_eq!(backwards, back);
 }
 
 fn cases(default: u32) -> ProptestConfig {

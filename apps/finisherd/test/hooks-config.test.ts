@@ -109,7 +109,8 @@ describe("layers", () => {
     expect(synthetic.every((h) => h.unreadable === true && h.run === undefined)).toBe(true);
     const listed = config.list(undefined).hooks;
     expect(listed.filter((h) => h.id === "user.unreadable" && h.applies)).toHaveLength(5);
-    expect(listed.find((h) => h.event === "PreRender")).toMatchObject({ inert: "noRenderKind" });
+    // 6E Task 14: the render events are fired, so nothing is listed inert.
+    expect(listed.find((h) => h.event === "PreRender")).not.toHaveProperty("inert");
     // Not JSON at all, a hooks key that is not a list, a duplicate id: unreadable too.
     for (const text of ["{ nope", JSON.stringify({ hooks: {} }), JSON.stringify({ hooks: [hook("a"), hook("a")] })]) {
       writeFileSync(join(serverData, "settings.json"), text);

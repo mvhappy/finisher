@@ -76,6 +76,7 @@ function harness(principal: Principal, more: Partial<ChainDeps> = {}, real: Reco
     "project.takeover": unary("project.takeover"),
     "asset.probe": unary("asset.probe"),
     "media.look": unary("media.look"),
+    "media.render": unary("media.render"),
     "tx.commit": unary("tx.commit"),
     "branch.create": unary("branch.create"),
     "fonts.status": unary("fonts.status"),
@@ -308,6 +309,37 @@ describe("the chain", () => {
     expect(code(await harness(agent({ scopes: MINT.filter((s) => s !== "project.read") })).call("media.look", look()))).toBe("SCOPE_DENIED");
     expect(code(await harness(agent()).call("media.look", look({ projectId: B })))).toBe("PROJECT_NOT_FOUND");
     expect(code(await harness(LOCAL).call("media.look", look({ out: join(tmp, "anywhere") })))).toBeUndefined();
+  });
+
+  test("media_render_out_is_a_file_inside_the_project_for_an_agent (6E Task 14)", async () => {
+    open = new Set([A, B]);
+    const render = (more: object = {}) => ({ projectId: A, dryRun: true, ...more });
+    const h = harness(agent());
+    expect(code(await h.call("media.render", render()))).toBeUndefined();
+    // Relative to the project's folder, or absolute inside it; passed on as sent.
+    expect(code(await h.call("media.render", render({ out: "cuts/final.mp4" })))).toBeUndefined();
+    expect(h.seen.at(-1)!.payload).toMatchObject({ out: "cuts/final.mp4" });
+    expect(code(await h.call("media.render", render({ out: join(dirA, "cuts", "final.mp4") })))).toBeUndefined();
+    expect(code(await h.call("media.render", render({ out: "../escape.mp4" })))).toBe("PATH_NOT_ALLOWED");
+    expect(code(await h.call("media.render", render({ out: join(tmp, "elsewhere.mp4") })))).toBe("PATH_NOT_ALLOWED");
+    const both = harness(agent({ projects: [A, B] }));
+    expect(code(await both.call("media.render", render({ out: join(dirB, "x.mp4") })))).toBe("PATH_NOT_ALLOWED");
+    if (!WIN) {
+      symlinkSync(tmp, join(dirA, "workspace", "renderlink"));
+      expect(code(await h.call("media.render", render({ out: join(dirA, "workspace", "renderlink", "x.mp4") })))).toBe("PATH_NOT_ALLOWED");
+      // A dangling link counts as its target (review addendum): the writer would follow it.
+      symlinkSync(join(tmp, "outside", "missing"), join(dirA, "workspace", "dangling"));
+      expect(code(await h.call("media.render", render({ out: "workspace/dangling/final.mp4" })))).toBe("PATH_NOT_ALLOWED");
+      expect(code(await h.call("media.render", render({ out: join(dirA, "workspace", "dangling", "final.mp4") })))).toBe("PATH_NOT_ALLOWED");
+      // One that dangles inside the project stays inside.
+      symlinkSync(join(dirA, "workspace", "later"), join(dirA, "workspace", "soon"));
+      expect(code(await h.call("media.render", render({ out: "workspace/soon/final.mp4" })))).toBeUndefined();
+    }
+    // Naming `out` takes `project.write`; a person may export anywhere.
+    const readOnly = harness(agent({ scopes: MINT.filter((s) => s !== "project.write") }));
+    expect(code(await readOnly.call("media.render", render()))).toBeUndefined();
+    expect(code(await readOnly.call("media.render", render({ out: "cuts/final.mp4" })))).toBe("SCOPE_DENIED");
+    expect(code(await harness(LOCAL).call("media.render", render({ out: join(tmp, "anywhere.mp4") })))).toBeUndefined();
   });
 
   test("name_and_id_resolve_the_same", async () => {

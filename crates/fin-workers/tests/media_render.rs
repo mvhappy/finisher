@@ -217,6 +217,11 @@ impl Fixture {
             pack: None,
             purpose,
             out_name: "export.mp4".into(),
+            out: None,
+            overwrite: false,
+            resolution: None,
+            rate: None,
+            confine: None,
             plan_samples: range
                 .sample_frames()
                 .into_iter()

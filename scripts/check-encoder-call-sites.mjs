@@ -67,9 +67,10 @@ export const OPENERS = ["open_encoder", "open_audio_encoder"];
 export const DISTRIBUTED_CALLERS = [
   "crates/fin-workers/src/media/render_encode.rs",
   "crates/fin-workers/src/media/render_audio.rs",
-  // 6D Task 17's `media.matteEncode` (`EncodePurpose::Matte`), as 6D's plan names it; 6D has not
-  // landed: re-read at 6D's merge (if 6D opens through `encode_pipeline.rs`, list that instead).
-  "crates/fin-workers/src/media/matte_encode.rs",
+  // 6D Task 17's `media.matteEncode` (`EncodePurpose::Matte`): `matte_encode.rs` builds the config
+  // and opens through the shared pipeline, whose `encode_with_audio` refuses every purpose but
+  // `Proxy` and `Matte` (re-read at 6D's merge, as planned).
+  "crates/fin-workers/src/media/encode_pipeline.rs",
 ];
 const DISTRIBUTED = /\bEncodePurpose\s*::\s*(Export|QaRender|Matte)\b/;
 const RENDER_FILE = /(^|\/)render_[^/]*\.rs$/;

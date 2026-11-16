@@ -17,7 +17,7 @@ import { realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { FinError, JobView } from "@finisher/contracts";
 import type { LookFrame, LookParams, LookResult, LookSource } from "@finisher/core-types";
-import { commitJobOutput } from "@finisher/fin-node";
+import { commitJobOutput, testHooks } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError, toFinError } from "../../errors.ts";
 import type { JobEngine } from "../api.ts";
@@ -32,9 +32,12 @@ import { type SvgChecks, writeLookSvgChecks } from "../../media/svg-check.ts";
 import { mediaCapabilitiesKind } from "./media.capabilities.ts";
 import { mediaJournal } from "./media.journal.ts";
 import { mediaListenKind } from "./media.listen.ts";
+import { type MatteKindDeps, mediaMatteEncodeKind, mediaTestMatteProducerKind } from "./media.matteEncode.ts";
 import { type SvgCheckKindDeps, mediaSvgCheckKind } from "./media.svgCheck.ts";
 import { mediaPcmKind } from "./media.pcm.ts";
 import { mediaProbeDeepKind } from "./media.probeDeep.ts";
+import { mediaRenderKind } from "./media.render.ts";
+import type { RenderHooks } from "../../media/render-hooks.ts";
 import { type ProxyKindDeps, mediaProxyKind } from "./media.proxy.ts";
 import { mediaThumbsKind } from "./media.thumbs.ts";
 import { mediaWaveformKind } from "./media.waveform.ts";
@@ -65,7 +68,9 @@ export interface MediaKindDeps {
   /** `<server-data>`: the jobs root and the font cache are below it. */
   readonly serverData: string;
   /** The project registry's reads: the engine call and the folder a project lives in. */
-  readonly projects: Pick<ProjectRegistryShape, "prepareMediaJob" | "dirOf"> & Partial<Pick<ProjectRegistryShape, "onBranch">>;
+  readonly projects: Pick<ProjectRegistryShape, "prepareMediaJob" | "dirOf"> & Partial<Pick<ProjectRegistryShape, "onBranch" | "snapshot" | "commit" | "txGet" | "branches" | "ensure">>;
+  /** The durable auth store `media.matteEncode` checks its caller's credential against. */
+  readonly credentials?: MatteKindDeps["credentials"];
   /** `<server-data>/jobs` (default: `join(serverData, "jobs")`, which `ensureJobsRoot` makes). */
   readonly jobsRoot?: string;
   /** The libraries' roots (5D; every library in v1): what a confined warm media worker may read beside its project's `sources/`. */
@@ -78,6 +83,10 @@ export interface MediaKindDeps {
   readonly svgChecks?: Pick<SvgChecks, "staged" | "passing" | "ensure">;
   /** Tests shorten `media.svgCheck`'s limits. */
   readonly svgCheckLimits?: Pick<SvgCheckKindDeps, "timeoutS" | "memory">;
+  /** `media.render`'s `PostRender` binder (6E Task 13); absent: no hooks fire. */
+  readonly renderHooks?: RenderHooks;
+  /** The start-up sweep of export commit temporaries, which every export commit waits for. */
+  readonly exportsSwept?: Promise<unknown> | undefined;
 }
 
 /** The job's params as the kind reads them: `LookParams`, whose pins the submitter must set. */
@@ -336,7 +345,7 @@ function planSamplesOf(extra: unknown): ReadonlyArray<string> {
  * given `shaderCache`, spec 6 §26.7 answer 8; `media.svgCheck` given `svgChecks`, 6D Decision 13; `media.probeDeep` given
  * `projects.onBranch`; `media.proxy` and `media.thumbs` given that and `proxy`, 6B-1 Tasks 14 and 15;
  * `media.pcm` likewise, 6C Task 18; `media.waveform` likewise, 6C Task 19; `media.listen` likewise,
- * 6C Task 21).
+ * 6C Task 21; `media.render` given `projects.onBranch`, 6E Task 13).
  */
 export function registerMediaKinds(registry: KindRegistry, deps: MediaKindDeps): void {
   registerMediaFamily(registry, deps);
@@ -352,4 +361,15 @@ export function registerMediaKinds(registry: KindRegistry, deps: MediaKindDeps):
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaPcmKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaWaveformKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaListenKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));
+  if (onBranch !== undefined) {
+    const { renderHooks, exportsSwept } = deps;
+    const render = { ...report, ...(renderHooks === undefined ? {} : { hooks: renderHooks }), ...(exportsSwept === undefined ? {} : { swept: exportsSwept }) };
+    registry.registerKind(mediaRenderKind({ serverData: deps.serverData, ...(deps.jobsRoot === undefined ? {} : { jobsRoot: deps.jobsRoot }), ...render, projects: { onBranch, dirOf: deps.projects.dirOf } }));
+  }
+  // 6D Task 17: mattes, with the test-hooks producer only in test builds.
+  const { snapshot, commit, txGet, dirOf, branches, ensure } = deps.projects;
+  if (onBranch !== undefined && snapshot !== undefined && commit !== undefined && txGet !== undefined && branches !== undefined && ensure !== undefined) {
+    registry.registerKind(mediaMatteEncodeKind({ ...deps, projects: { ensure, onBranch, snapshot, commit, txGet, dirOf, branches } }));
+  }
+  if (testHooks !== undefined) registry.registerKind(mediaTestMatteProducerKind(deps));
 }

@@ -187,6 +187,11 @@ fn params(purpose: RenderPurpose) -> RenderParams {
         pack: None,
         purpose,
         out_name: "export.mp4".into(),
+        out: None,
+        overwrite: false,
+        resolution: None,
+        rate: None,
+        confine: None,
         plan_samples: vec![],
         audio_plan: None,
     }
@@ -311,8 +316,59 @@ fn params_are_checked() {
         version: "1.2.0+build.1".into(),
     });
     ok.check().unwrap();
+    // The destination (Task 13): `out` is a path the host resolves; `overwrite` defaults off and
+    // is left out of the JSON when off.
+    for out in ["", "a\0b.mp4", &"a".repeat(4097)] {
+        assert_eq!(bad(&|p| p.out = Some(out.into())), field("out"), "{out:?}");
+    }
+    ok.out = Some("/elsewhere/cut.mp4".into());
+    ok.overwrite = true;
+    ok.check().unwrap();
+    let v = serde_json::to_value(&ok).unwrap();
+    assert_eq!(
+        (v["out"].as_str(), v["overwrite"].as_bool()),
+        (Some("/elsewhere/cut.mp4"), Some(true))
+    );
+    let plain = serde_json::to_value(params(RenderPurpose::Export)).unwrap();
+    assert!(plain.get("out").is_none() && plain.get("overwrite").is_none());
+    // The timeline's resolution (review 1: the memory rule of a `size: timeline` template): a
+    // pixel count when named, absent from the JSON when not.
+    for (w, h) in [(0, 1080), (1920, 0), (16385, 1080)] {
+        assert_eq!(
+            bad(&|p| p.resolution = Some(fin_media::Size::new(w, h))),
+            field("resolution"),
+            "{w}x{h}"
+        );
+    }
+    ok.resolution = Some(fin_media::Size::new(3840, 2160));
+    ok.check().unwrap();
+    assert_eq!(
+        serde_json::to_value(&ok).unwrap()["resolution"],
+        json!({ "width": 3840, "height": 2160 })
+    );
+    assert!(
+        serde_json::to_value(params(RenderPurpose::Export))
+            .unwrap()
+            .get("resolution")
+            .is_none()
+    );
     // The template inside the params goes through the same checks as any other.
     assert_eq!(bad(&|p| p.template.audio.rate = 44_100), field("template"));
+}
+
+#[test]
+fn confine_is_project_or_absent() {
+    // Task 14 review B1: an agent's or an MCP principal's export is confined to its project.
+    let mut p = params(RenderPurpose::Export);
+    assert!(serde_json::to_value(&p).unwrap().get("confine").is_none());
+    p.confine = Some(fin_media::jobs::render::ExportConfine::Project);
+    let v = serde_json::to_value(&p).unwrap();
+    assert_eq!(v["confine"], json!("project"));
+    let back: RenderParams = serde_json::from_value(v.clone()).unwrap();
+    assert_eq!(back, p);
+    let mut other = v;
+    other["confine"] = json!("anywhere");
+    assert!(serde_json::from_value::<RenderParams>(other).is_err());
 }
 
 #[test]

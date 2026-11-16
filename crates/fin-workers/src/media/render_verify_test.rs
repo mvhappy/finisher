@@ -261,6 +261,7 @@ fn write(t: FormatTemplate, secs: i64, noise: bool, amp: f64, colour: ColourTags
             timescale,
             tick,
             colour,
+            table: None,
         },
         reserve: ExportMux::reserve_for(rg.frames, Some(&audio.packets)),
         audio: Some(&audio.packets),

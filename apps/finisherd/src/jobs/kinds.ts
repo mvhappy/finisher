@@ -14,6 +14,19 @@ export interface MemoryRule {
   readonly fixedMiB?: number;
   readonly ramFraction?: number;
   readonly capMiB?: number;
+  /**
+   * The limit where the host only samples memory (no delegated cgroups, no Windows job object:
+   * `caps().cgroupMemory` false), in place of the rest: a sampler that looks once a second may
+   * miss a brief peak, so a kind whose verdict must not depend on when it looked sets a backstop
+   * above what it accepts and treats the sampler's kill as not kept (`media.svgCheck`, 6D Task 14).
+   */
+  readonly sampledMiB?: number;
+}
+
+/** The rule `rule` is on a host whose memory limits the kernel enforces (`kernelMemory`) or not. */
+export function hostMemoryRule(rule: MemoryRule, kernelMemory: boolean): MemoryRule {
+  const { sampledMiB, ...rest } = rule;
+  return !kernelMemory && sampledMiB !== undefined ? { fixedMiB: sampledMiB } : rest;
 }
 
 type OrFn<P, T> = T | ((params: P) => T);
@@ -93,7 +106,12 @@ export interface KindSpec<P = unknown, R = unknown> {
   readonly spawnEnv?: (dirs: { readonly job: string; readonly tmp: string }) => Readonly<Record<string, string>>;
   /** At least once; must be idempotent (Decision 40). */
   readonly onSucceeded?: (ctx: SucceededCtx<P, R>) => Effect.Effect<R | void, FinError>;
-  readonly hookTimeoutS?: number;
+  /**
+   * The bound of `prepare`, `onSucceeded` and `resourceHealthy`, in seconds (default 60): a
+   * number, or a function of the job's params (6E Task 13: `media.render`'s commit scales with
+   * the file), which every reader resolves on the params (`hookTimeoutOf`).
+   */
+  readonly hookTimeoutS?: OrFn<P, number>;
   /** Extra `job.done` fields. */
   readonly journal?: (job: JobView) => Readonly<Record<string, unknown>>;
 }
@@ -115,6 +133,8 @@ export interface PrepareCtx<P> {
    */
   open(name: string, how?: "r" | "w" | "rw"): Promise<FileHandle>;
   readonly attempt: number;
+  /** What the submitter left for the hooks (`SubmitSpec.host`; persisted, never a worker's). */
+  readonly host?: unknown;
 }
 
 export interface SucceededCtx<P, R> extends PrepareCtx<P> {

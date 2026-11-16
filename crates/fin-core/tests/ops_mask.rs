@@ -242,6 +242,46 @@ fn mask_set_non_matte_refused() {
     assert_eq!(code(try_apply(&p, vec![Op::MaskSet(s)])), "INVALID_OP");
 }
 
+/// `mask.choke`'s domain is −1000…1000 both ways (a negative choke grows the edge, owner
+/// 2026-11-15): −1000 and 1000 are accepted as a stored value and as a keyframe, −1000.5 and
+/// 1000.5 refused `INVALID_RANGE` as before.
+#[test]
+fn mask_choke_domain_edges() {
+    let p = with_mattes();
+    let choked = |c: f64| Mask {
+        choke: c,
+        ..mask("a2", 0.0)
+    };
+    for edge in [-1000.0, 1000.0] {
+        let b = apply(&p, vec![set_mask("c1", choked(edge))]);
+        assert_eq!(
+            item(&b.project, "c1").common.mask.as_ref().unwrap().choke,
+            edge
+        );
+        let k = apply(&b.project, vec![key("c1", "mask.choke", 1, edge)]);
+        assert_eq!(
+            item(&k.project, "c1").common.keyframes["mask.choke"][0].value,
+            ParamValue::Number(edge)
+        );
+    }
+    for past in [-1000.5, 1000.5] {
+        assert_eq!(
+            code(try_apply(&p, vec![set_mask("c1", choked(past))])),
+            "INVALID_RANGE",
+            "{past}"
+        );
+        let b = apply(&p, vec![set_mask("c1", choked(0.0))]);
+        assert_eq!(
+            code(try_apply(
+                &b.project,
+                vec![key("c1", "mask.choke", 1, past)]
+            )),
+            "INVALID_RANGE",
+            "{past} keyed"
+        );
+    }
+}
+
 #[test]
 fn mask_set_unknown_asset_not_found() {
     let p = with_mattes();

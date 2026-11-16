@@ -21,6 +21,7 @@ import { childEnv } from "../env.ts";
 import { finError } from "../errors.ts";
 import type { Audit } from "../control/audit.ts";
 import type { ControlStore } from "../control/db.ts";
+import type { RenderHooks } from "../media/render-hooks.ts";
 import type { SecretBox } from "../secrets/box.ts";
 import { ModelGateway, type RunningSessions } from "../secrets/gateway.ts";
 import { FileSecretStore, type SecretStore } from "../secrets/store.ts";
@@ -453,6 +454,8 @@ export interface AgentReviewsDeps {
   readonly jobs: Pick<JobEngine, "onDone" | "kinds">;
   /** Tests (7B Task 12): the trigger's availability, verdicts and observer. */
   readonly autoMerge?: AutoMergeTriggerOptions;
+  /** `media.render`'s `PostRender` binder (6E Task 13), bound to the hook engine here. */
+  readonly renderHooks?: Pick<RenderHooks, "bind">;
 }
 
 /**
@@ -475,6 +478,8 @@ export function startAgentReviews(d: AgentReviewsDeps): ReturnType<typeof startR
   const creds = d.core.credentials.base.credentials;
   const pluginHooks = pluginHooksOf(d.jobs.kinds);
   if (pluginHooks !== undefined) d.hooks.bindPlugins(pluginHooks);
-  d.jobs.onDone(jobDoneHooks({ engine: d.hooks.engine, invoker: liveInvokers({ credential: (ref) => creds.lookup(ref)?.principal }) }));
+  const invoker = liveInvokers({ credential: (ref) => creds.lookup(ref)?.principal });
+  d.jobs.onDone(jobDoneHooks({ engine: d.hooks.engine, invoker }));
+  d.renderHooks?.bind(d.hooks.engine, invoker);
   return started;
 }

@@ -12,10 +12,9 @@ use common::chains::asset_effect;
 use common::pictures::{Raster, Rasters, gradient, image_layer, opaque_ramp, plan, solid};
 use fin_compositor::f16::f16_round;
 use fin_compositor::lut_cube::parse_cube;
-use fin_compositor::{
-    AdapterChoice, Compositor, Gpu, LayerIssue, Lut3d, Picture, PictureProvider, RgbaColour,
-    reference,
-};
+#[cfg(not(target_os = "wasi"))]
+use fin_compositor::{AdapterChoice, Compositor, Gpu};
+use fin_compositor::{LayerIssue, Lut3d, Picture, PictureProvider, RgbaColour, reference};
 use fin_core::BlendMode;
 use fin_core::eval::{FramePlan, Layer, PlanValue};
 use fin_media::Size;
@@ -386,6 +385,7 @@ fn missing_lut_asset_skip() {
     }
 }
 
+#[cfg(not(target_os = "wasi"))]
 fn gpu() -> Option<Gpu> {
     let choice = AdapterChoice::from_env().expect("FIN_GPU");
     match Gpu::new(choice) {
@@ -404,6 +404,7 @@ fn gpu() -> Option<Gpu> {
 /// The GPU's `lut` stage (8 explicit `textureLoad`s, no hardware filtering) against the
 /// reference within T1: a smooth grade, an inverting LUT at ½, a wide domain, and scaled
 /// layers (processed at other levels).
+#[cfg(not(target_os = "wasi"))]
 #[test]
 fn lut_within_t1() {
     use fin_compositor::compare::{passes, t1};

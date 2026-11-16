@@ -27,13 +27,16 @@ use serde_json::Value;
 
 use super::{inputs, job_error, svgs};
 
-/// The address space a check may map (Linux `RLIMIT_AS`): twice its resident-memory limit (the
-/// kind's 512 MiB, enforced by the host), for what is mapped but never touched: the binary and
-/// its libraries (an idle cold media worker maps 164 MiB, 7 MiB resident), the 16 MiB conversion
-/// stack, the allocator's arenas, and resvg's layers (zeroed and touched only where drawn: 8
-/// nested full-frame opacity groups at 4096² mapped 665 MB for 133 MB resident). The worst
-/// accepted inputs measured mapped at most 705 MB. So a burst stops at about 1 GiB even between
-/// the host's samples (plan 6D Decision 13).
+/// The address space a check may map (Linux `RLIMIT_AS`), **the memory bound that decides a
+/// verdict** (Task 14 re-review of fd583fd4, S2: it is deterministic, a sampler is not): twice
+/// the 512 MiB resident limit that cgroups or a job object add, for what is mapped but never
+/// touched: the binary and its libraries (an idle cold media worker maps 164 MiB, 7 MiB
+/// resident), the 16 MiB conversion stack, the allocator's arenas, and resvg's layers (zeroed and
+/// touched only where drawn: 8 nested full-frame opacity groups at 4096² mapped 665 MB for 133
+/// MB resident). The worst accepted inputs measured mapped 829 MB (8 nested full-frame masks at
+/// 4096²) and 705–730 MB (full-frame filter chains). Where the host only samples memory its
+/// limit for the check is this same 1 GiB, which a resident figure cannot pass, so the sampler
+/// never decides on Linux (plan 6D Decision 13).
 pub const ADDRESS_SPACE: u64 = 1 << 30;
 
 pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: bool) -> Result<Value, JobError> {
@@ -65,8 +68,35 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: bool) -> Result<Value, Jo
         fonts,
         raster,
         millis: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        peak_rss_bytes: peak_rss_bytes(),
     };
     serde_json::to_value(result).map_err(|e| JobError::new("INTERNAL", e.to_string()))
+}
+
+/// This process's resident high-water mark (`ru_maxrss`: KiB on Linux, bytes on macOS).
+#[cfg(unix)]
+fn peak_rss_bytes() -> Option<u64> {
+    // SAFETY: `rusage` is a plain C struct (zeros are valid) that `getrusage` fills.
+    let (r, usage) = unsafe {
+        let mut usage: libc::rusage = std::mem::zeroed();
+        (libc::getrusage(libc::RUSAGE_SELF, &mut usage), usage)
+    };
+    if r != 0 {
+        return None;
+    }
+    let max = u64::try_from(usage.ru_maxrss).ok()?;
+    let unit = if cfg!(target_vendor = "apple") {
+        1
+    } else {
+        1024
+    };
+    Some(max.saturating_mul(unit)).filter(|&b| b > 0)
+}
+
+/// Windows' job object limits commit charge exactly; nothing is sampled there.
+#[cfg(not(unix))]
+fn peak_rss_bytes() -> Option<u64> {
+    None
 }
 
 /// Lowers this process's address-space limit to `bytes` (soft and hard: a single-use worker
@@ -105,7 +135,8 @@ mod hooks {
 
     /// The marker's action: `crash` aborts, `hang` sleeps for good, `grow` touches 8 MiB every
     /// 10 ms up to 2 GiB (the host's memory limit ends it), `burst` lowers the address-space
-    /// limit to 512 MiB and allocates past it at once.
+    /// limit to 512 MiB and allocates past it at once, `peak<N>` touches N MiB, holds it for
+    /// 300 ms and frees it, then the check goes on (a brief peak near the resident cap).
     pub fn run(bytes: &[u8]) -> Result<(), JobError> {
         let Some(at) = bytes.windows(MARK.len()).position(|w| w == MARK) else {
             return Ok(());
@@ -140,7 +171,23 @@ mod hooks {
                     held.push(std::hint::black_box(chunk));
                 }
             }
-            _ => Ok(()),
+            _ => match action.strip_prefix(b"peak") {
+                Some(n) => {
+                    let mib: usize = std::str::from_utf8(n)
+                        .ok()
+                        .and_then(|n| n.parse().ok())
+                        .unwrap_or(0);
+                    let mut held = vec![0u8; mib << 20];
+                    for i in (0..held.len()).step_by(4096) {
+                        held[i] = 1;
+                    }
+                    std::hint::black_box(&mut held);
+                    std::thread::sleep(Duration::from_millis(300));
+                    drop(held);
+                    Ok(())
+                }
+                None => Ok(()),
+            },
         }
     }
 }

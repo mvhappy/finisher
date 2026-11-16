@@ -31,6 +31,7 @@ pub fn is_generic_family(family: &str) -> bool {
 }
 
 pub(crate) fn unsafe_svg(reason: &str) -> CoreError {
+    let reason = &*super::short_reason(reason);
     CoreError::new(
         "SVG_UNSAFE",
         format!("the SVG holds something Finisher does not draw: {reason}"),
