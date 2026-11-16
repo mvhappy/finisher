@@ -26,10 +26,14 @@
 //! - `media.shaderCache` v1 (sp6 §26.7 answer 8, cold): draws every compositor pipeline once on
 //!   a fresh adapter, so the driver's shader cache `finisherd` points at `out/` fills
 //!   (`shader_cache.rs`).
-//! - `media.render` (6E, Tasks 9–12): an export's frames come from `render_video.rs`
-//!   (originals only through [`SourceMode::Render`](sources::SourceMode), the frame fit, NV12,
-//!   the render digest); `media.testRenderVideo` (`render_probe.rs`, `test-hooks` builds only,
-//!   never listed by `hello`) runs them alone for `tests/media_render_video.rs`.
+//! - `media.render` v1 (6E Tasks 9–12, cold): an export or QA render into `out/<outName>`
+//!   (`render.rs`): the audio mixed twice and encoded (`render_audio.rs`), the frames from the
+//!   originals only through [`SourceMode::Render`](sources::SourceMode) (`render_video.rs`),
+//!   encoded and muxed on two threads (`render_pipeline.rs`, `render_encode.rs`), the file
+//!   verified (`render_verify.rs`) and answered as the export report. `media.testRenderVideo`
+//!   (`render_probe.rs`, `test-hooks` builds only, never listed by `hello`) runs the frames
+//!   alone for `tests/media_render_video.rs`; `test_faults.rs` (`test-hooks` only) injects a
+//!   render's faults.
 
 use fin_codecs::{Capabilities, ProbeResult};
 use fin_compositor::{Compositor, Gpu};
@@ -63,17 +67,21 @@ mod probe_deep;
 mod proxy;
 mod proxy_audio;
 mod proxy_source;
+mod render;
 mod render_audio;
 mod render_encode;
 mod render_pipeline;
 #[cfg(feature = "test-hooks")]
 mod render_probe;
+mod render_verify;
 mod render_video;
 pub mod replay;
 mod scale;
 mod shader_cache;
 mod sources;
 mod svgs;
+#[cfg(feature = "test-hooks")]
+mod test_faults;
 mod thumbs;
 mod thumbs_source;
 mod wave;
@@ -91,6 +99,7 @@ static KINDS: &[KindVersion] = &[
     KindVersion::new("media.waveform", 1),
     KindVersion::new("media.listen", 1),
     KindVersion::new("media.shaderCache", 1),
+    KindVersion::new(render::KIND, 1),
 ];
 
 /// The GPU state a warm worker keeps.
@@ -181,6 +190,7 @@ impl Family for MediaFamily {
             ("media.waveform", 1) => wave::run(job, ctx, &mut self.state),
             ("media.listen", 1) => listen::run(job, ctx, &mut self.state),
             ("media.shaderCache", 1) => shader_cache::run(job),
+            (render::KIND, 1) => render::run(job, ctx, &mut self.state),
             (kind, version) => Err(JobError::new(
                 "JOB_KIND_UNKNOWN",
                 format!("family media has no kind {kind} v{version}"),

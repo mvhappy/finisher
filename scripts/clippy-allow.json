@@ -174,5 +174,9 @@
   {
     "path": "crates/fin-workers/src/media/render_encode_test.rs",
     "reason": "Unit tests read the export's MP4 back from a temporary job directory by path; never a library path."
+  },
+  {
+    "path": "crates/fin-workers/src/media/render_verify_test.rs",
+    "reason": "Unit tests write an export into a temporary job directory, read it back and overwrite it by path; never a library path."
   }
 ]

@@ -30,8 +30,6 @@
 //! export, `mix_sources::Mode::Render` (originals only, no cache entry, an asset that cannot be
 //! read fails the export). A timeline with no audio item gives a silent track of the range's
 //! length. A failure removes the scratch file.
-// `media.render`'s kind (Task 13) is the caller; until then the tests are.
-#![cfg_attr(not(test), allow(dead_code))]
 
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
@@ -108,7 +106,8 @@ pub struct AudioOut {
     pub report: ReportAudio,
     /// BLAKE3 over the post-limiter samples handed to the encoder (`digests.mix`).
     pub mix_digest: String,
-    /// BLAKE3 over the mix before the gain, equal in both passes (A0).
+    /// BLAKE3 over the mix before the gain, equal in both passes (A0); the tests read it.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub source_digest: String,
     pub warnings: Vec<CoreError>,
 }

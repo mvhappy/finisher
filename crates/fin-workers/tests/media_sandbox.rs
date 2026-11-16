@@ -915,3 +915,86 @@ fn a_confined_look_hits_the_warm_shader_cache() {
     }
     assert_eq!(stamps(&g), before, "the shared cache is unchanged");
 }
+
+/// `media.render` (6E plan Task 12) of `[0, 1)` of the fixture at 320 × 180 with `av1-web`, the
+/// plan samples and the audio plan the host's `prepare` computes.
+fn render_params(fx: &Fixture) -> Value {
+    use fin_media::jobs::{PlanSample, RenderParams, RenderPurpose, RenderRange, audio_plan_hash};
+    let (from, to) = (r("0"), r("1"));
+    let range = RenderRange::of(from, to, r("30"), to).unwrap();
+    let p = RenderParams {
+        project_id: "p1".into(),
+        branch: "main".into(),
+        rev: 1,
+        facts_digest: "0".repeat(64),
+        timeline: "tl1".into(),
+        from,
+        to,
+        template: fin_media::export::template::find("av1-web")
+            .unwrap()
+            .clone(),
+        pack: None,
+        purpose: RenderPurpose::Export,
+        out_name: "export.mp4".into(),
+        plan_samples: range
+            .sample_frames()
+            .into_iter()
+            .map(|n| {
+                let at = range.frame_time(n).unwrap();
+                PlanSample {
+                    at,
+                    blake3: media_support::plan_hash(&fx.plan(at)),
+                }
+            })
+            .collect(),
+        audio_plan: Some(audio_plan_hash(
+            &fin_core::eval::eval_audio(&fx.project, "tl1", from, to).unwrap(),
+        )),
+    };
+    serde_json::to_value(p).unwrap()
+}
+
+/// The 7C cold profile holds for an export (6E Review focus 6): `media.render` reads the
+/// originals and writes its whole file in `out/` under the profile, and a file it tries to make
+/// beside where `finisherd` would commit it (server data outside the job) is denied; the
+/// unconfined control makes it.
+#[test]
+fn worker_writes_only_out() {
+    let test = "worker_writes_only_out";
+    if !landlock(test) || !gpu_or_skip(test) {
+        return;
+    }
+    let mut fx = Fixture::new();
+    fx.project.timelines[0].resolution = fin_core::Resolution {
+        width: 320,
+        height: 180,
+    };
+    let params = render_params(&fx);
+    let files = ["in/snapshot.json", "in/manifest.json", "out/"];
+    for confined in [true, false] {
+        let s = served(&fx, None);
+        std::fs::create_dir_all(s.srv.join("exports")).unwrap();
+        let beside = s.srv.join("exports/beside.mp4");
+        let input = media_input(&s.srv, &s.job, &sources(&fx));
+        let mut p = media(confined.then_some(&input), &[]);
+        let mut start = s.job.start("media.render", params.clone(), &files);
+        start.job.extra = Some(json!({ "testFaults": { "escapeCreate": beside } }));
+        p.send(&HostMsg::Start(start));
+        let run = p.drive(no_calls);
+        let how = if confined { "confined" } else { "unconfined" };
+        let v = run.result();
+        assert_eq!(v["report"]["frames"], 30, "{how}: {v}");
+        let names: Vec<String> = tree_bytes(&s.job.out()).into_iter().map(|f| f.0).collect();
+        assert_eq!(names, ["export.mp4"], "{how}");
+        if confined {
+            assert!(
+                matches!(v["testEscape"].as_i64(), Some(e) if [EACCES, EPERM, EXDEV].contains(&(e as i32))),
+                "denied: {}",
+                v["testEscape"]
+            );
+            assert!(!beside.exists());
+        } else {
+            assert_eq!(v["testEscape"], Value::Null, "the control makes it");
+        }
+    }
+}

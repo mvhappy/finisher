@@ -20,9 +20,6 @@
 //!   ([`Feed::restart`]) into a new `out/<name>.mp4` with a new `Mp4Writer` and a new
 //!   [`AudioMux`] over the same spilled packets; the result's `fell_back` lists each move.
 //!   A second hang, or none left, is `ENCODER_HUNG`.
-// `media.render`'s kind (Task 12) is the caller; until then the tests and the `test-hooks`
-// probe (`render_probe.rs`, `encode: true`) are.
-#![cfg_attr(not(test), allow(dead_code))]
 
 use std::fs::File;
 use std::path::PathBuf;
@@ -157,7 +154,8 @@ pub struct ExportEncoded {
     /// `ENCODE_FAILED`, one that hung `ENCODER_HUNG`).
     pub fell_back: Vec<FellBack>,
     pub frames: u64,
-    /// Times the output was started (1 without a restart).
+    /// Times the output was started (1 without a restart); the tests read it.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub passes: u32,
 }
 
@@ -178,6 +176,10 @@ fn write(
     next: &mut u64,
     entry: &BackendEntry,
 ) -> Result<(), CoreError> {
+    #[cfg(feature = "test-hooks")]
+    if let Some(e) = super::test_faults::fail_write(super::test_faults::Output::Video) {
+        return Err(CoreError::new("IO_ERROR", format!("media I/O failed: {e}")));
+    }
     if p.pts < 0 || p.pts as u64 != *next || p.dts != p.pts {
         return Err(encode_failed(
             format!(
@@ -231,6 +233,9 @@ struct Out<'s, 'a> {
     audio: Option<AudioMux<'a>>,
     t: &'s Track,
     next: u64,
+    /// `test-hooks`: the frame whose packet is not written (`test_faults`).
+    #[cfg(feature = "test-hooks")]
+    drop: Option<u64>,
 }
 
 impl Out<'_, '_> {
@@ -240,7 +245,15 @@ impl Out<'_, '_> {
         entry: &BackendEntry,
         feed: &mut dyn Feed,
     ) -> Result<(), CoreError> {
-        write(&mut self.w, self.track, self.t, p, &mut self.next, entry)?;
+        #[cfg(feature = "test-hooks")]
+        let dropped = self.drop == Some(self.next) && p.pts as u64 == self.next;
+        #[cfg(not(feature = "test-hooks"))]
+        let dropped = false;
+        if dropped {
+            self.next += 1;
+        } else {
+            write(&mut self.w, self.track, self.t, p, &mut self.next, entry)?;
+        }
         if let Some(a) = self.audio.as_mut() {
             a.up_to(&mut self.w, self.t, Some(self.next))?;
         }
@@ -269,6 +282,8 @@ fn pass(
         audio,
         t: &mux.track,
         next: 0,
+        #[cfg(feature = "test-hooks")]
+        drop: super::test_faults::drop_last_video().then(|| frames.saturating_sub(1)),
     };
     let every = u64::from(cfg.gop.interval());
     for i in 0..frames {

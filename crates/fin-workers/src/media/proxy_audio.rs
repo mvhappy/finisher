@@ -323,6 +323,10 @@ impl<'a> Spill<'a> {
         while let Some(p) = enc.receive()? {
             let size = u32::try_from(p.data.len())
                 .map_err(|_| encode_failed("a packet past 4 GiB".into(), json!({})))?;
+            #[cfg(feature = "test-hooks")]
+            if let Some(e) = super::test_faults::fail_write(super::test_faults::Output::Audio) {
+                return Err(self.io(e));
+            }
             self.w.write_all(&p.data).map_err(|e| self.io(e))?;
             self.sizes.push(size);
         }
