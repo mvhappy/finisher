@@ -148,12 +148,26 @@ pub struct PlanCrop {
 pub struct SourceRef {
     pub asset: String,
     pub time: Rational,
+    /// A blended clip's source in-point, its `sourceIn` (plan 6D Decision 26, Owner question
+    /// 14): with `out`, the source range `[in, out)` its pair of frames stays inside while
+    /// `time` is in it. Written only when the layer's `frameBlend` is `blend`, so other plans
+    /// keep their bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Rational")]
+    pub r#in: Option<Rational>,
     /// A blended clip's source out-point, `sourceIn + duration × speed` (plan 6D Decision 26,
-    /// owner amendment 2026-11-15): its pair of frames never reaches a frame at or past it.
-    /// Written only when the layer's `frameBlend` is `blend`, so other plans keep their bytes.
+    /// owner amendment 2026-11-15): the end of the source range `in` starts. Written only
+    /// when the layer's `frameBlend` is `blend`, so other plans keep their bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Rational")]
     pub out: Option<Rational>,
+}
+
+impl SourceRef {
+    /// The clip's source range `in..out`, when the plan carries both (a blended clip).
+    pub fn range(&self) -> Option<std::ops::Range<Rational>> {
+        Some(self.r#in?..self.out?)
+    }
 }
 
 /// One enabled effect with its parameters resolved at the plan's time. `params` holds the

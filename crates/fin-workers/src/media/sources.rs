@@ -23,11 +23,12 @@
 //!
 //! **Frame blending** (6D Decision 26): a clip with `frameBlend: blend` gets the two frames
 //! around its source time ([`Sources::frame_pair`], `frame_pair_at` on the same table the
-//! nearest frame comes from, bounded by the clip's out-point `source.out`), both decoded through the same open reader (the earlier first, so
-//! a run decodes forward); the earlier is copied out of the reader's cache for the frame, since
-//! the compositor holds both at once. A later frame that does not decode (or has another size)
-//! leaves one frame drawn alone. A proxy keeps one frame per original frame (spec §7.1), so it
-//! blends the same pair with the same weight; a proxy is used only when both its frames decode.
+//! nearest frame comes from, kept inside the clip's source range `source.in`…`source.out`),
+//! both decoded through the same open reader (the earlier first, so a run decodes forward);
+//! the earlier is copied out of the reader's cache for the frame, since the compositor holds
+//! both at once. A later frame that does not decode (or has another size) leaves one frame
+//! drawn alone. A proxy keeps one frame per original frame (spec §7.1), so it blends the same
+//! pair with the same weight; a proxy is used only when both its frames decode.
 
 use std::time::Instant;
 
@@ -373,6 +374,7 @@ mod tests {
             source: Some(SourceRef {
                 asset: asset.into(),
                 time: Rational::zero(),
+                r#in: None,
                 out: None,
             }),
             transform: Default::default(),

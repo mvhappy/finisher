@@ -19366,13 +19366,21 @@
         "asset": {
           "type": "string"
         },
+        "in": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Rational"
+            }
+          ],
+          "description": "A blended clip's source in-point, its `sourceIn` (plan 6D Decision 26, Owner question\n14): with `out`, the source range `[in, out)` its pair of frames stays inside while\n`time` is in it. Written only when the layer's `frameBlend` is `blend`, so other plans\nkeep their bytes."
+        },
         "out": {
           "allOf": [
             {
               "$ref": "#/$defs/Rational"
             }
           ],
-          "description": "A blended clip's source out-point, `sourceIn + duration × speed` (plan 6D Decision 26,\nowner amendment 2026-11-15): its pair of frames never reaches a frame at or past it.\nWritten only when the layer's `frameBlend` is `blend`, so other plans keep their bytes."
+          "description": "A blended clip's source out-point, `sourceIn + duration × speed` (plan 6D Decision 26,\nowner amendment 2026-11-15): the end of the source range `in` starts. Written only\nwhen the layer's `frameBlend` is `blend`, so other plans keep their bytes."
         },
         "time": {
           "$ref": "#/$defs/Rational"

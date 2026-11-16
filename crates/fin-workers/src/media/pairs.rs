@@ -20,11 +20,11 @@ pub(super) struct Pick {
 }
 
 impl Pick {
-    /// The nearest frame at `s.time` on `table`, or (`blend`) the pair around it, never
-    /// reaching the clip's out-point (`s.out`).
+    /// The nearest frame at `s.time` on `table`, or (`blend`) the pair around it, kept inside
+    /// the clip's source range (`s.in`…`s.out`) while `s.time` is in it.
     pub(super) fn at(table: &SampleTable, s: &SourceRef, blend: bool) -> Pick {
         if blend {
-            let p = frame_pair_at(table, s.time, s.out);
+            let p = frame_pair_at(table, s.time, s.range());
             Pick {
                 a: p.a,
                 b: p.b,
@@ -84,8 +84,8 @@ mod tests {
     use fin_container::Limits;
     use fin_media::Size;
 
-    /// A 32-frame 160 × 90 pattern clip whose frame `broken`'s sample is overwritten, opened one frame at
-    /// a time (so the earlier frame comes out before the broken one is sent).
+    /// A 32-frame 160 × 90 pattern clip whose frame `broken`'s sample is overwritten, opened
+    /// one frame at a time (so the earlier frame comes out before the broken one is sent).
     fn reader(broken: Option<usize>) -> (tempfile::TempDir, FrameReader<File>) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("clip.mp4");

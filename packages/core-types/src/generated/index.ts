@@ -7193,9 +7193,16 @@ export interface NestedPlan {
 export interface SourceRef {
   asset: string;
   /**
+   * A blended clip's source in-point, its `sourceIn` (plan 6D Decision 26, Owner question
+   * 14): with `out`, the source range `[in, out)` its pair of frames stays inside while
+   * `time` is in it. Written only when the layer's `frameBlend` is `blend`, so other plans
+   * keep their bytes.
+   */
+  in?: Rational;
+  /**
    * A blended clip's source out-point, `sourceIn + duration × speed` (plan 6D Decision 26,
-   * owner amendment 2026-11-15): its pair of frames never reaches a frame at or past it.
-   * Written only when the layer's `frameBlend` is `blend`, so other plans keep their bytes.
+   * owner amendment 2026-11-15): the end of the source range `in` starts. Written only
+   * when the layer's `frameBlend` is `blend`, so other plans keep their bytes.
    */
   out?: Rational;
   time: Rational;

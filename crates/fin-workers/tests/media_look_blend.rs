@@ -91,7 +91,7 @@ impl PictureProvider for Pairs {
 
     fn frame_pair(&mut self, l: &Layer) -> Result<FramePair<'_>, LayerIssue> {
         let s = l.source.as_ref().unwrap();
-        let p = frame_pair_at(self.reader.table(), s.time, s.out);
+        let p = frame_pair_at(self.reader.table(), s.time, s.range());
         let video = self.reader.info().video.clone().unwrap();
         let a = self.held.insert(self.reader.frame(p.a).unwrap().clone());
         let b = self.reader.frame(p.b).unwrap();

@@ -2,8 +2,9 @@
 //! source frames around its source time (`fin_media::frame_pair_at`), `(1 − w)·A + w·B` on
 //! display-encoded premultiplied values after ingest and before the stage chain, so its effects
 //! and mask see one picture. At `w = 0` (a time on a frame's pts, before the first frame, at or
-//! past the last) it is the frame without blending, bit for bit; the pair never reaches the
-//! clip's out-point (`source.out`), where the last frame inside is drawn alone. The second
+//! past the last) it is the frame without blending, bit for bit; while the source time is in
+//! the clip's source range (`source.in`…`source.out`) the pair stays inside it, the frame
+//! inside drawn alone at either end, and on a transition's handles it is unbounded. The second
 //! frame's upload and the mix's targets are charged in the walk's memory bound
 //! (`fin_compositor::memory`). The GPU is within T1 of the reference (`FIN_GPU`;
 //! `FIN_REQUIRE_GPU=1` fails without an adapter).
@@ -21,7 +22,9 @@ use fin_compositor::{
     FramePair, LayerIssue, MattePicture, Picture, PictureProvider, RenderOutput, RgbaColour,
     RgbaPicture, SourceFrame, reference,
 };
-use fin_core::eval::{EffectPlan, FramePlan, ItemKind, Layer, MaskPlan, PlanValue, eval_frame};
+use fin_core::eval::{
+    EffectPlan, FramePlan, ItemKind, Layer, MaskPlan, PlanValue, Role, eval_frame,
+};
 use fin_core::{BlendMode, FrameBlend, Rational, upcast_snapshot};
 use fin_media::testing::{Yuv420, pattern};
 use fin_media::{
@@ -162,8 +165,8 @@ impl PictureProvider for Clips {
     fn frame_pair(&mut self, l: &Layer) -> Result<FramePair<'_>, LayerIssue> {
         self.pairs += 1;
         let (asset, time, c) = self.source(l)?;
-        let out = l.source.as_ref().and_then(|s| s.out);
-        let p = frame_pair_at(&c.table, time, out);
+        let range = l.source.as_ref().and_then(|s| s.range());
+        let p = frame_pair_at(&c.table, time, range);
         self.ensure(&asset, &c, p.a);
         self.ensure(&asset, &c, p.b);
         Ok(FramePair {
@@ -896,9 +899,11 @@ fn blend_within_t1() {
     );
 }
 
-/// `l` ending at source time `out` (`source.out`, which eval writes for a blended clip).
-fn ending(mut l: Layer, out: Rational) -> Layer {
-    l.source.as_mut().unwrap().out = Some(out);
+/// `l` with the source range `in..out` (`source.in` and `source.out`, which eval writes for a
+/// blended clip).
+fn bounded(mut l: Layer, i: Rational, out: Rational) -> Layer {
+    let s = l.source.as_mut().unwrap();
+    (s.r#in, s.out) = (Some(i), Some(out));
     l
 }
 
@@ -924,7 +929,10 @@ fn blend_never_past_the_out_point() {
     let mut src = Clips::with(vec![("a", pattern_clip(7))]);
     let at = |src: &mut Clips, l: Layer| render(&plan(160, 90, vec![l]), src, PAT).rgba8;
     for (s, alone) in out_point_cases() {
-        let got = at(&mut src, ending(clip("c1", "a", s, true), r(2, 1)));
+        let got = at(
+            &mut src,
+            bounded(clip("c1", "a", s, true), r(0, 1), r(2, 1)),
+        );
         let unbounded = at(&mut src, clip("c1", "a", s, true));
         match alone {
             Some(f) => {
@@ -945,11 +953,51 @@ fn blend_never_past_the_out_point() {
     }
 }
 
-/// [`blend_never_past_the_out_point`] on the GPU: the frame alone, bit for bit the GPU's
-/// unblended frame, and every case within T1 of the reference.
+/// The in-point cases: the same clip starting at `in` (the frame before it is "the previous
+/// shot"), each as `(in, s, alone)`. `sourceIn = 61/30`, a 24 fps source on a 30 fps timeline:
+/// at `s = 61/30` the unbounded pair is frames 48 (pts 2, before the in-point) and 49 at
+/// `w = 4/5`, so 49 alone; an in-point before the midpoint of 48 and 49, where nearest-frame
+/// sampling shows 48, still starts on 49; one timeline frame in, 49 and 50 blend.
+fn in_point_cases() -> Vec<(Rational, Rational, Option<Rational>)> {
+    vec![
+        (r(61, 30), r(61, 30), Some(r(49, 24))),
+        (r(193, 96), r(193, 96), Some(r(49, 24))),
+        (r(61, 30), r(31, 15), None),
+    ]
+}
+
+/// A blended clip never shows the source before its in-point (6D Decision 26, Owner question
+/// 14): at its first source time, where `a` would be the frame before the in-point, the
+/// reference draws the first frame inside alone, bit for bit the unblended frame, never frame
+/// 48; without the bound the frame before ghosts in. Once both frames are inside it blends.
+#[test]
+fn blend_never_before_the_in_point() {
+    let mut src = Clips::with(vec![("a", pattern_clip(7))]);
+    let at = |src: &mut Clips, l: Layer| render(&plan(160, 90, vec![l]), src, PAT).rgba8;
+    let before = at(&mut src, clip("c1", "a", r(2, 1), false));
+    for (i, s, alone) in in_point_cases() {
+        let got = at(&mut src, bounded(clip("c1", "a", s, true), i, r(4, 1)));
+        let unbounded = at(&mut src, clip("c1", "a", s, true));
+        assert!(got != before, "in {i} at {s}: frame 48 never shows");
+        match alone {
+            Some(f) => {
+                let want = at(&mut src, clip("c1", "a", f, false));
+                assert!(got == want, "in {i} at {s}: the first frame inside, alone");
+                assert!(unbounded != want, "in {i} at {s}: unbounded, 48 ghosts in");
+            }
+            None => assert!(got == unbounded, "in {i} at {s}: the pair is inside"),
+        }
+    }
+    // Nearest-frame sampling would show frame 48 at the second in-point.
+    assert!(at(&mut src, clip("c1", "a", r(193, 96), false)) == before);
+}
+
+/// [`blend_never_past_the_out_point`] and [`blend_never_before_the_in_point`] on the GPU: the
+/// frame alone, bit for bit the GPU's unblended frame, and every case within T1 of the
+/// reference.
 #[cfg(not(target_os = "wasi"))]
 #[test]
-fn blend_never_past_the_out_point_gpu() {
+fn blend_stays_in_the_source_range_gpu() {
     use fin_compositor::compare::{passes, t1};
     use fin_compositor::{AdapterChoice, Compositor, Gpu};
 
@@ -967,20 +1015,120 @@ fn blend_never_past_the_out_point_gpu() {
     };
     let mut c = Compositor::new(&gpu);
     let mut src = Clips::with(vec![("a", pattern_clip(7))]);
-    for (s, alone) in out_point_cases() {
-        let p = plan(160, 90, vec![ending(clip("c1", "a", s, true), r(2, 1))]);
+    let ends = out_point_cases()
+        .into_iter()
+        .map(|(s, alone)| (r(0, 1), r(2, 1), s, alone));
+    let starts = in_point_cases()
+        .into_iter()
+        .map(|(i, s, alone)| (i, r(4, 1), s, alone));
+    for (i, o, s, alone) in ends.chain(starts) {
+        let p = plan(160, 90, vec![bounded(clip("c1", "a", s, true), i, o)]);
         let got = c.render(&gpu, &p, &mut src, PAT).unwrap();
         let want = reference::render(&p, &mut src, PAT);
-        assert_eq!(got.skipped, want.skipped, "at {s}");
+        assert_eq!(got.skipped, want.skipped, "{i}..{o} at {s}");
         let m = t1(&want.rgba8, &got.rgba8);
-        assert!(passes(&m), "at {s}: {m:?}");
+        assert!(passes(&m), "{i}..{o} at {s}: {m:?}");
         if let Some(f) = alone {
             let single = plan(160, 90, vec![clip("c1", "a", f, false)]);
             let single = c.render(&gpu, &single, &mut src, PAT).unwrap();
             assert!(
                 got.rgba8 == single.rgba8,
-                "GPU at {s}: the last frame inside, alone"
+                "GPU {i}..{o} at {s}: the frame inside, alone"
             );
         }
     }
+}
+
+/// A cut with a one-second crossfade between two blended clips of one 24 fps pattern source
+/// on a 30 fps timeline: `c1` in slow motion (speed 1/2, source `0..1`) and `c2` (source
+/// `3..5`), the window `3/2..5/2`.
+fn handles_project() -> fin_core::Project {
+    let clip = |id: &str, start: &str, source_in: &str, speed: &str| {
+        json!({
+            "id": id, "start": start, "duration": "2", "kind": "clip", "asset": "a1",
+            "sourceIn": source_in, "speed": speed, "frameBlend": "blend"
+        })
+    };
+    upcast_snapshot(json!({
+        "id": "p1", "name": "Handles", "schemaVersion": 7, "rate": "30",
+        "timelines": [{
+            "id": "tl1", "name": "tl1", "rate": "30",
+            "resolution": { "width": 160, "height": 90 },
+            "tracks": [{
+                "id": "t1", "kind": "video", "name": "T1",
+                "items": [clip("c1", "0", "0", "1/2"), clip("c2", "2", "3", "1")],
+                "transitions": [{
+                    "id": "tr1", "between": ["c1", "c2"], "kind": "crossfade", "duration": "1"
+                }]
+            }]
+        }],
+        "assets": { "a1": {
+            "id": "a1", "kind": "media", "path": "a1.bin", "fingerprint": "fp-a1",
+            "duration": "10", "video": { "width": 160, "height": 90, "rate": "24" }
+        } }
+    }))
+    .unwrap()
+}
+
+/// `p` with `f` applied to item `item`'s layer.
+fn edited(p: &FramePlan, item: &str, f: impl Fn(&mut Layer)) -> FramePlan {
+    let mut p = p.clone();
+    p.layers.iter_mut().filter(|l| l.item == item).for_each(f);
+    p
+}
+
+/// On a transition's handles the source range does not bound the pair (6D Decision 26, Owner
+/// question 14): handle footage is shown deliberately. At 61/30 the outgoing slow-motion `c1`
+/// is past its out-point (source 61/60, frames 24 and 25 at `w = 2/5`) and at 59/30 the
+/// incoming `c2` is before its in-point (source 89/30, frames 71 and 72 at `w = 1/5`): each
+/// blends its unbounded pair (the render equals the one with that side's range dropped, and
+/// differs from the one with that side unblended), in the reference and on the GPU.
+#[test]
+fn blend_on_transition_handles() {
+    #[cfg(not(target_os = "wasi"))]
+    let gpu = fin_compositor::AdapterChoice::from_env()
+        .ok()
+        .and_then(|c| fin_compositor::Gpu::new(c).ok());
+    let project = handles_project();
+    let src = || Clips::with(vec![("a1", pattern_clip(7))]);
+    for (t, handle, role, s) in [
+        (r(61, 30), "c1", Role::Out, r(61, 60)),
+        (r(59, 30), "c2", Role::In, r(89, 30)),
+    ] {
+        let p = eval_frame(&project, "tl1", t, None).unwrap();
+        let l = p.layers.iter().find(|l| l.item == handle).unwrap();
+        assert_eq!(l.transition.as_ref().map(|x| x.role), Some(role), "at {t}");
+        let source = l.source.as_ref().unwrap();
+        assert_eq!(source.time, s, "at {t}");
+        let range = source.range().expect("a blended clip's range");
+        assert!(!range.contains(&s), "at {t}: {handle} on its handle");
+        let got = render(&p, &mut src(), PAT).rgba8;
+        let unbounded = edited(&p, handle, |l| {
+            let s = l.source.as_mut().unwrap();
+            (s.r#in, s.out) = (None, None);
+        });
+        let single = edited(&p, handle, |l| l.frame_blend = FrameBlend::None);
+        assert!(
+            got == render(&unbounded, &mut src(), PAT).rgba8,
+            "at {t}: the unbounded pair"
+        );
+        assert!(
+            got != render(&single, &mut src(), PAT).rgba8,
+            "at {t}: {handle} blends"
+        );
+        #[cfg(not(target_os = "wasi"))]
+        if let Some(gpu) = &gpu {
+            let mut c = fin_compositor::Compositor::new(gpu);
+            let on_gpu = c.render(gpu, &p, &mut src(), PAT).unwrap();
+            assert!(on_gpu.skipped.is_empty(), "{:?}", on_gpu.skipped);
+            let want = reference::render(&p, &mut src(), PAT);
+            let m = fin_compositor::compare::t1(&want.rgba8, &on_gpu.rgba8);
+            assert!(fin_compositor::compare::passes(&m), "GPU at {t}: {m:?}");
+        }
+    }
+    #[cfg(not(target_os = "wasi"))]
+    assert!(
+        gpu.is_some() || std::env::var("FIN_REQUIRE_GPU").as_deref() != Ok("1"),
+        "FIN_REQUIRE_GPU=1 but there is no adapter"
+    );
 }
