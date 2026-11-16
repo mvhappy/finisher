@@ -57,6 +57,9 @@ const steps = [
   // The browser's engine (6F Decision 2): the render-worker build and the import-free worklet build.
   ["cargo", ["build", "-q", "-p", "fin-wasm", "--target", "wasm32-unknown-unknown"]],
   ["cargo", ["build", "-q", "-p", "fin-wasm", "--target", "wasm32-unknown-unknown", "--no-default-features", "--features", "worklet"]],
+  // Lints for both feature sets (the browser's code is only compiled on wasm32).
+  ["cargo", ["clippy", "-q", "-p", "fin-wasm", "--target", "wasm32-unknown-unknown", "--", "-D", "warnings"]],
+  ["cargo", ["clippy", "-q", "-p", "fin-wasm", "--target", "wasm32-unknown-unknown", "--no-default-features", "--features", "worklet", "--", "-D", "warnings"]],
 ];
 const hasCargoDeny = spawnSync("cargo", ["deny", "--version"], { stdio: "ignore" }).status === 0;
 // Advisories (review #46) need the RustSec database: fetched (or updated) into
