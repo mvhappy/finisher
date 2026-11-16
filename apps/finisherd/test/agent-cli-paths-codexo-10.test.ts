@@ -48,8 +48,17 @@ for(const mode of [false,true]) {
  });
  for(const absolute of [false,true])for(const dots of [1,2,4])test(`link-before-dotdot ${absolute} ${dots} (${mode})`,async()=>{
   let dest=ws;for(let i=0;i<dots;i++)dest=join(dest,`d${i}`);mkdirSync(dest,{recursive:true});put(join(ws,"plain"));mkdirSync(join(cfg,"skills"));link(dest,join(cfg,"skills","out"));link(join(cfg,"skills/out"),join(ws,"bridge"));
-  const target=`${absolute?ws+"/":""}bridge/${"../".repeat(dots)}plain`;const alias=join(ws,"alias");link(target,alias);expect(realpathSync.native(alias)).toBe(join(ws,"plain"));
-  const r=await rule(mode);expect(cliHomeVerdict(r,ws,"Read",{file_path:alias})).toBe("linkOut");expect(cliHomeVerdict(r,ws,"Write",{file_path:alias})).toBe("home");
+  const target=`${absolute?ws+"/":""}bridge/${"../".repeat(dots)}plain`;const alias=join(ws,"alias");link(target,alias);
+  const r=await rule(mode);
+  if(process.platform==="win32"){
+   // Windows resolves the target textually (PC run at aaee4ba1): one `..` lands at `<ws>\plain`, in the
+   // workspace, allowed; more climb above it to a path that does not exist: a dangling link, refused.
+   const want=dots===1?false:"unresolvable";
+   expect(cliHomeVerdict(r,ws,"Read",{file_path:alias})).toBe(want);expect(cliHomeVerdict(r,ws,"Write",{file_path:alias})).toBe(want);
+   return;
+  }
+  expect(realpathSync.native(alias)).toBe(join(ws,"plain"));
+  expect(cliHomeVerdict(r,ws,"Read",{file_path:alias})).toBe("linkOut");expect(cliHomeVerdict(r,ws,"Write",{file_path:alias})).toBe("home");
  });
  test.skipIf(process.platform!=="linux")(`A a relative target's dotdot no longer hides a per-process passage (${mode})`,async()=>{
   const dir=join(ws,"dir");mkdirSync(dir);const plain=put(join(ws,"plain"));const fd=openSync(dir,"r");

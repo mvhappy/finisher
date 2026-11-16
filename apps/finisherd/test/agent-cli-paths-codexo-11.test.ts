@@ -1,4 +1,7 @@
-// Review 11: fake homes only. GAP tests record unsafe actual outcomes; green is not clean.
+// The codex-o probing re-check 7D codexo-11 (at aaee4ba1, `home/review-7d-guard-codexo-11`): its GAP
+// characterisations are now must-deny regressions; fake homes only. A: a credential source whose
+// walk (any hop of its link chain) passes a per-process path is never resolved in finisherd and
+// trusted: the inventory is incomplete for it, so the check fails closed.
 import { closeSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -26,7 +29,7 @@ for (const mode of [false,true]) {
    for(const tool of ["Read","Write","Edit","Grep","Glob"]) expect(cliHomeVerdict(await rule(mode),ws,tool,{file_path:alias,path:alias,pattern:"*"})).toBe("unresolvable");
   } finally { closeSync(fd); }
  });
- for(const depth of [0,3]) test.skipIf(process.platform!=="linux")(`GAP A per-process credential SOURCE chain ${depth} (${mode})`,async()=>{
+ for(const depth of [0,3]) test.skipIf(process.platform!=="linux")(`A a credential source through a per-process path fails the check closed, chain ${depth} (${mode})`,async()=>{
   const token=JSON.stringify({claudeAiOauth:{accessToken:"DUMMY-OAUTH-REVIEW-11",refreshToken:"DUMMY-REFRESH-11",expiresAt:4102444800000,scopes:["user:inference"]}});
   const harmless=put(join(ws,"ordinary"),"ordinary guard process file");
   const alias=put(join(cfg,"skills","session.txt"),token);
@@ -36,9 +39,9 @@ for (const mode of [false,true]) {
    for(let i=0;i<depth;i++) { const p=join(ws,`source${i}`); symlinkSync(target,p); target=p; }
    const source=join(cfg,".credentials.json"); symlinkSync(target,source);
    const r=await rule(mode); expect(cliHomeVerdict(r,ws,"Read",{file_path:source})).not.toBe(false);
-   expect(inventory(r,hostEnv()).incomplete).toEqual([]);
-   expect(cliHomeVerdict(r,ws,"Read",{file_path:alias})).toBe(false);
-   expect(cliHomeVerdict(r,ws,"Grep",{path:dirname(alias),pattern:"DUMMY"})).toBe(false);
+   expect(inventory(r,hostEnv()).incomplete.length).toBeGreaterThan(0);
+   expect(cliHomeVerdict(r,ws,"Read",{file_path:alias})).toBe("incomplete");
+   expect(cliHomeVerdict(r,ws,"Grep",{path:dirname(alias),pattern:"DUMMY"})).not.toBe(false);
    expect(readFileSync(source,"utf8")).toBe("ordinary guard process file");
    const stdio: any[]=Array(Math.max(fd,2)+1).fill("ignore"); stdio[1]="pipe"; stdio[2]="pipe"; stdio[fd]=secretFd;
    const child=spawnSync(process.execPath,["-e","const fs=require('node:fs'); process.stdout.write(JSON.stringify(process.argv.slice(1).map(p=>fs.readFileSync(p,'utf8'))))",source,alias],{stdio,env:{HOME:home,PATH:process.env.PATH}});

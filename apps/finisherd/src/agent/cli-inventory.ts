@@ -26,6 +26,7 @@
 import type { CliHomeRule, ScanDir } from "./cli-home-rule.ts";
 import type { PathEnv } from "./cli-paths.ts";
 import { byName, credentialComponent } from "./cli-secrets.ts";
+import { perProcess, traversal } from "./cli-kernel.ts";
 
 /** The most entries an inventory walk or a search scan reads before failing closed (review 7D codexo-2 N1). */
 export const SCAN_BUDGET = 50_000;
@@ -70,6 +71,17 @@ export function idOf(env: PathEnv, p: string): FileId | null | "error" {
   }
 }
 
+/**
+ * Whether `p`'s kernel walk (every link hop, `..` as the platform applies it) passes a per-process
+ * path (`/proc`, `/dev/fd`, `/dev/std*`), or cannot be walked (review 7D codexo-11): such a source
+ * resolves in the CLI's process, not here, so it is never resolved in finisherd and trusted.
+ */
+function processRelative(env: PathEnv, p: string): boolean {
+  if (env.platform === "win32") return false;
+  const walk = traversal(p, env);
+  return walk === null || walk.some((x) => perProcess(x, env));
+}
+
 /** `p` resolved through every link on the way (`realpath`), or undefined where it cannot be. */
 function resolved(env: PathEnv, p: string): string | undefined {
   try {
@@ -99,6 +111,11 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
   const incomplete: string[] = [];
   // `known`: the real path when the caller has it (a plain entry of a resolved folder): no `realpath`.
   const count = (p: string, known?: string) => {
+    // A source through a per-process path: what it names is the CLI process's, unknown here.
+    if (known === undefined && processRelative(env, p)) {
+      incomplete.push(`${p}: it resolves through a per-process path`);
+      return;
+    }
     const id = idOf(env, p);
     if (id === "error") {
       incomplete.push(`${p}: its identity cannot be read`);
@@ -122,6 +139,10 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
     const pathOnly = d.pathOnly === undefined ? undefined : new Set(d.pathOnly.map(f));
     const counts = (name: string) => (prefixes === undefined || prefixes.some((x) => f(name).startsWith(x))) && !except.has(f(name));
     const walk = (dir: string, top: boolean, known?: string): void => {
+      if (known === undefined && processRelative(env, dir)) {
+        incomplete.push(`${dir}: it resolves through a per-process path`);
+        return;
+      }
       const self = idOf(env, dir);
       if (self === null || (self !== "error" && self.isFile)) return;
       if (self === "error") {
@@ -192,6 +213,10 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
     const budget = { n: SCAN_BUDGET };
     const walked = new Set<string>();
     const walk = (dir: string): void => {
+      if (processRelative(env, dir)) {
+        incomplete.push(`${dir}: it resolves through a per-process path`);
+        return;
+      }
       // A folder reached through a link is walked at its real place, once (review 7D codexo-10 B).
       const real = resolved(env, dir);
       if (real === undefined) {
