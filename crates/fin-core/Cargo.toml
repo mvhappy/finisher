@@ -10,6 +10,8 @@ repository.workspace = true
 test-measurer = []
 
 [dependencies]
+# Analysis recipe ids (plan 8C Decision 1): BLAKE3 over the canonical recipe; portable on wasm32.
+blake3 = "1"
 # The caption animation curves (plan 6D Decision 19): `libm::sin`, the same on every platform.
 libm = { workspace = true }
 schemars = "1"
@@ -19,7 +21,6 @@ thiserror = "2"
 unicode-script = "0.5"
 
 [dev-dependencies]
-blake3 = "1"
 fin-core = { path = ".", features = ["test-measurer"] }
 # No `fork`/`timeout` (wait-timeout does not build for wasm32-wasip1, where the eval corpus runs).
 proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
