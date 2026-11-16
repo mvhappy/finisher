@@ -25,12 +25,18 @@
 //! Nothing here writes a file or checks cancel: the pipeline (Task 11) calls [`render`]
 //! between its own cancel checks and hands each frame to the encoder.
 //!
+//! **Diagnostics** (Task 16, [`RenderFrames::diagnostics`]): each frame's source decodes go to
+//! `render.stats` as `decode` rows (by decoder), the readback as `readback` and the rest of the
+//! frame (the composite, the CPU NV12 conversion and the pad) as `composite` (by GPU API).
+//!
 //! [`render`]: RenderFrames::render
 
 use std::collections::BTreeMap;
+use std::time::Instant;
 
 use fin_compositor::{Nv12Frame, Skipped, letterbox};
 use fin_core::eval::eval_frame;
+use fin_core::events::payloads::RenderPhase;
 use fin_core::view::timeline_end;
 use fin_core::{CoreError, Project, Rational};
 use fin_jobs::JobError;
@@ -42,7 +48,7 @@ use fin_media::jobs::{PlanSample, RenderManifest, RenderParams, RenderRange};
 use serde_json::{Value, json};
 
 use super::look::{gpu, plan_hash};
-use super::sources::Sources;
+use super::sources::{Sources, micros_since};
 use super::{Warm, job_error};
 
 /// `PLAN_MISMATCH` with `reason` and `details` (internal: the host and the worker disagree).
@@ -102,6 +108,8 @@ pub(super) struct RenderFrames<'a> {
     /// One warning per (code, item), in the order met.
     warned: Vec<CoreError>,
     pub stats: FrameStats,
+    /// Stage timings go to `warm.render_stats` (`start.diagnostics` on; module docs).
+    pub diagnostics: bool,
 }
 
 impl<'a> RenderFrames<'a> {
@@ -163,6 +171,7 @@ impl<'a> RenderFrames<'a> {
             fit_warning,
             warned: Vec::new(),
             stats: FrameStats::default(),
+            diagnostics: false,
         })
     }
 
@@ -207,9 +216,11 @@ impl<'a> RenderFrames<'a> {
         // What the capability report kept (`extra.avoid`), as every media job opens from.
         let mut src = Sources::render(self.manifest, &mut warm.sources, &warm.backends);
         let state = warm.gpu.as_mut().expect("made above");
+        let started = Instant::now();
         let rendered = state
             .compositor
             .render(&state.gpu, &plan, &mut src, picture);
+        let readback = state.compositor.last_readback_micros();
         self.stats.opened += src.opened;
         self.stats.reused += src.reused;
         self.stats.proxied += src.proxied;
@@ -228,6 +239,20 @@ impl<'a> RenderFrames<'a> {
         };
         self.classify(n, t, &rendered.skipped, &out_of_range)?;
         let frame = letterbox::frame_nv12(&rendered.rgba8, picture, &self.viewport);
+        if self.diagnostics {
+            // Decode happens inside `render` (the compositor asks the sources for each layer).
+            let decode: u64 = src.decodes.iter().map(|d| d.1).sum();
+            let composite = micros_since(started)
+                .saturating_sub(decode)
+                .saturating_sub(readback);
+            let api = warm.gpu.as_ref().expect("made above").gpu.info().backend;
+            let book = &mut warm.render_stats;
+            for &(backend, micros) in &src.decodes {
+                book.record(RenderPhase::Decode, backend, micros);
+            }
+            book.record(RenderPhase::Composite, &api, composite);
+            book.record(RenderPhase::Readback, &api, readback);
+        }
         self.digest.update(&frame.y);
         self.digest.update(&frame.uv);
         Ok(frame)

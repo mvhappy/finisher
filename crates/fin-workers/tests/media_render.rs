@@ -642,3 +642,100 @@ fn render_opens_from_the_reports_backends() {
     assert!(matches!(run.end, support::End::Error(_)), "{:?}", run.end);
     assert!(out_files(&job).is_empty(), "{:?}", out_files(&job));
 }
+
+/// 6E Task 16: with `start.diagnostics` on, the result carries `job.done`'s `media` object (the
+/// first source decoded, the video encoder, the template frame, `N`) and every stage of the
+/// export goes out as `render.stats`, by its backend; with it off, neither. Nothing names a path.
+#[test]
+fn render_stats_export_phases() {
+    if !gpu_or_skip("render_stats_export_phases") {
+        return;
+    }
+    use fin_core::events::payloads::{CopyPath, JobMedia, ResolutionBucket};
+    use fin_core::events::{decode_payload, kind};
+    let fx = fixture();
+    let params = fx.params(s(0), s(1), RenderPurpose::Export);
+    let run_with = |diagnostics: bool| {
+        let job = fx.job();
+        let mut p = spawn_with(&["media"], &worker_env());
+        p.hello();
+        let mut start = job.start(KIND, serde_json::to_value(&params).unwrap(), &FILES);
+        start.diagnostics = diagnostics;
+        p.send(&HostMsg::Start(start));
+        (p.drive(no_calls), job)
+    };
+    let (run, _job) = run_with(true);
+    let r = report(&run);
+    let m: JobMedia = serde_json::from_value(run.result()["media"].clone())
+        .unwrap_or_else(|e| panic!("{e}: {}", run.result()));
+    let (decoder, _, decoder_hw) = media_support::av1_decoder();
+    assert_eq!((m.codec.as_str(), m.backend.as_str()), ("av1", decoder));
+    assert_eq!(m.hw, decoder_hw);
+    assert_eq!(m.frames, 30);
+    assert_eq!(
+        m.resolution,
+        ResolutionBucket::of(r.size.width, r.size.height)
+    );
+    assert!(!m.cache_hit);
+    assert_eq!(m.copy_path, CopyPath::Copy);
+    assert!(m.rt_factor_milli > 0, "{m:?}");
+    let e = m.encoder.expect("a render names its video encoder");
+    assert_eq!(
+        (e.codec.as_str(), e.backend.as_str(), e.hw),
+        ("av1", "svt-av1", false)
+    );
+    // Every stage, by backend; each payload decodes as `render.stats` v1.
+    let spec = kind("render.stats", 1).unwrap();
+    let mut rows: Vec<(String, String, u64)> = Vec::new();
+    for v in run.diags("render.stats") {
+        decode_payload(spec, v).unwrap_or_else(|e| panic!("{e}: {v}"));
+        rows.push((
+            v["phase"].as_str().unwrap().into(),
+            v["backend"].as_str().unwrap().into(),
+            v["histogram"]["count"].as_u64().unwrap(),
+        ));
+    }
+    let count = |phase: &str, backend: &str| -> u64 {
+        rows.iter()
+            .filter(|(p, b, _)| p == phase && b == backend)
+            .map(|(_, _, n)| n)
+            .sum()
+    };
+    let gpu = rows
+        .iter()
+        .find(|(p, _, _)| p == "composite")
+        .map(|(_, b, _)| b.clone())
+        .unwrap_or_else(|| panic!("no composite row: {rows:?}"));
+    assert_ne!(gpu, "other", "{rows:?}");
+    // One clip, no dissolve in [0, 1): one decode per frame.
+    assert_eq!(count("decode", decoder), 30, "{rows:?}");
+    assert_eq!(count("composite", &gpu), 30, "{rows:?}");
+    assert_eq!(count("readback", &gpu), 30, "{rows:?}");
+    // A row per frame and one for the end of the stream.
+    assert_eq!(count("encode", "svt-av1"), 31, "{rows:?}");
+    // One block in each of the two mixes; the WAV is decoded by symphonia.
+    assert_eq!(count("decodeAudio", "symphonia"), 2, "{rows:?}");
+    assert_eq!(count("mix", "symphonia"), 2, "{rows:?}");
+    // Pass 2's block and the encoder's flush.
+    assert_eq!(
+        count("encodeAudio", r.audio.encoder.as_str()),
+        2,
+        "{rows:?}"
+    );
+    let total: u64 = rows.iter().map(|(_, _, n)| n).sum();
+    assert_eq!(total, 30 * 3 + 31 + 2 + 2 + 2, "nothing else: {rows:?}");
+    // Nothing the worker sent for diagnostics names the fixture's folder or its files.
+    let mut sent = run.result()["media"].to_string();
+    for v in run.diags("render.stats") {
+        sent.push_str(&v.to_string());
+    }
+    let dir = fx.av1.parent().unwrap().to_str().unwrap();
+    assert!(
+        !sent.contains(dir) && !sent.contains("pattern.mp4") && !sent.contains("tone.wav"),
+        "{sent}"
+    );
+
+    let (off, _job) = run_with(false);
+    assert!(off.result().get("media").is_none(), "{}", off.result());
+    assert!(off.diags("render.stats").is_empty());
+}
