@@ -27,6 +27,7 @@ fn report() -> MediaCapabilities {
                 guidance: vec![Guidance {
                     code: GuidanceCode::CodecPlugin,
                     batch: None,
+                    direction: None,
                     fix: "install the codec plugin".into(),
                 }],
             },
@@ -40,6 +41,7 @@ fn report() -> MediaCapabilities {
                 guidance: vec![Guidance {
                     code: GuidanceCode::LaterBatch,
                     batch: Some(Batch::B6b2),
+                    direction: None,
                     fix: "arrives with VA-API".into(),
                 }],
             },
@@ -52,6 +54,7 @@ fn report() -> MediaCapabilities {
             guidance: vec![Guidance {
                 code: GuidanceCode::LaterBatch,
                 batch: Some(Batch::B6c),
+                direction: None,
                 fix: "arrives with the audio batch".into(),
             }],
         }],

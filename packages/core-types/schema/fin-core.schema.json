@@ -2073,17 +2073,6 @@
       "description": "`media.capabilities` takes no params (v1 and v2 alike).",
       "type": "object"
     },
-    "CapsAnswer": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/MediaCapabilities"
-        },
-        {
-          "$ref": "#/$defs/LegacyMediaCapabilities"
-        }
-      ],
-      "description": "A capability answer, either shape (`choose::CapsView`)."
-    },
     "CaptionAnimation": {
       "description": "How a caption's words animate (schema 7, plan 6D Decision 19): `none`, `pop` (the spoken\nword bumps in scale), `karaoke` (spoken words take the highlight), `fade` (each word fades\nin as it is spoken) or `slideUp` (the block rises in). A style stores `none` as absent.",
       "enum": [
@@ -7063,6 +7052,14 @@
         },
         "code": {
           "$ref": "#/$defs/GuidanceCode"
+        },
+        "direction": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Direction"
+            }
+          ],
+          "description": "The direction the gap is about (absent: both), so a refusal of one direction passes on\nits own lines only (6E: an export's encode refusal never shows a decode gap)."
         },
         "fix": {
           "type": "string"
@@ -16430,10 +16427,10 @@
         "caps": {
           "allOf": [
             {
-              "$ref": "#/$defs/CapsAnswer"
+              "$ref": "#/$defs/MediaCapabilities"
             }
           ],
-          "description": "The cached `media.capabilities` answer, v2 or v1; absent: the static tables."
+          "description": "The cached `media.capabilities` answer (v2); absent: the static tables."
         },
         "destination": {
           "$ref": "#/$defs/DestinationFact"

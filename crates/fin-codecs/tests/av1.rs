@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 use fin_codecs::fixture::{ClipSpec, encode_all, fixture_config, pattern_clip, timing};
 use fin_codecs::{
     DecodeThreads, EncodedPacket, EncoderConfig, FrameReader, Gop, ProbeResult, RateControl,
-    RawFrame, capabilities, open_encoder,
+    RawFrame, open_encoder,
 };
 use fin_container::{CodecConfig, Demuxer, Limits, Mp4Options, Mp4Writer, VideoTrackConfig};
 use fin_core::Rational;

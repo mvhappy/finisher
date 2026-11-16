@@ -1355,6 +1355,13 @@ export type Profile =
   | "proRes4444"
   | "other";
 /**
+ * The container family, from `ftyp`'s brands or the EBML `DocType`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ContainerKind".
+ */
+export type ContainerKind = "mp4" | "mov" | "webm" | "matroska";
+/**
  * A project's collection policy (Decision 13): `finisher.project.json` `collect`, read by
  * `fin-store` and fed to the journal. `never` binds every collaborator's server: no entry of
  * the project is recorded, and setting it purges the project's entries. A project whose
@@ -1425,12 +1432,10 @@ export type Switch = "on" | "off";
  */
 export type TrainingState = "on" | "off" | "undecided";
 /**
- * The container family, from `ftyp`'s brands or the EBML `DocType`.
- *
  * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "ContainerKind".
+ * via the `definition` "Container".
  */
-export type ContainerKind = "mp4" | "mov" | "webm" | "matroska";
+export type Container = "mp4";
 /**
  * An event a hook can subscribe to (arch §10 without `PreOp`/`PostOp`, spec §9.1).
  * `PreRender` and `PostRender` are accepted and inert until a render job kind exists.
@@ -1452,6 +1457,15 @@ export type HookEvent =
   | "JobDone"
   | "Approval"
   | "Notification";
+/**
+ * What a hook's timeout or other failure answers (Decision 3; `HookSpec.onTimeout` in
+ * `@finisher/contracts` for a command hook, `HookContribution.onTimeout` for a
+ * plugin handler).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "HookOnTimeout".
+ */
+export type HookOnTimeout = "allow" | "block";
 /**
  * Every key of spec §4.2, consumed or not.
  *
@@ -1499,6 +1513,13 @@ export type ProjectId = string;
  * via the `definition` "DefaultValue".
  */
 export type DefaultValue = null | boolean | number | [number, number] | string;
+/**
+ * `EXPORT_DESTINATION`'s reasons other than `space`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "DestinationProblem".
+ */
+export type DestinationProblem = "exists" | "protected" | "notWritable" | "name";
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "DeviceAccess".
@@ -1857,6 +1878,14 @@ export type EventPayload =
       payload: RenderSample;
     };
 /**
+ * Why a render runs (Decision 1): the policy purpose, the default destination
+ * (`workspace/shared/exports/` or `workspace/shared/qa/`) and the journal.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RenderPurpose".
+ */
+export type RenderPurpose = "export" | "qaRender";
+/**
  * A catalog file's state in this server (Decision 34).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -1890,6 +1919,41 @@ export type FileState =
  */
 export type PixelFormat =
   ("rgba8" | "rgba16f") | "nv12" | "p010" | "i420" | "i420p10" | "i422" | "i422p10" | "i444" | "i444p10";
+/**
+ * Rate control: a VBR target (100 kb/s – 400 Mb/s), or one from the output's pixels a second
+ * (`bppMilli / 1000 × width × height × rate`) clamped to `[minBps, maxBps]`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RcRule".
+ */
+export type RcRule =
+  | {
+      vbr: {
+        bps: number;
+      };
+    }
+  | {
+      vbrPerPixel: {
+        bppMilli: number;
+        maxBps: number;
+        minBps: number;
+      };
+    };
+/**
+ * The template frame: a fixed even size (64–8192 each way), or the timeline's resolution
+ * rounded down to even (`export/fit.rs`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SizeRule".
+ */
+export type SizeRule =
+  | "timeline"
+  | {
+      fixed: {
+        height: number;
+        width: number;
+      };
+    };
 /**
  * The item kinds, as they appear in plans.
  *
@@ -2454,6 +2518,20 @@ export type ProxyTier = "540" | "1080";
  * via the `definition` "WorkerSandbox".
  */
 export type WorkerSandbox = "none" | "landlock" | "worker";
+/**
+ * The state of an asset's original file, as the worker's opener would find it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "OriginalState".
+ */
+export type OriginalState = "ok" | "missing" | "link" | "cloudOnly" | "escapes" | "changed" | "io";
+/**
+ * An OS a build targets: what a build has code for differs by OS (6E plan Task 3).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Os".
+ */
+export type Os = "linux" | "macos" | "windows";
 /**
  * Where a parameter lives. An effect's paths are `<kind>.<param>`; on an item they are
  * addressed as `effects.<fx>.<param>`.
@@ -5215,7 +5293,19 @@ export interface CapBackend {
 export interface Guidance {
   batch?: Batch;
   code: GuidanceCode;
+  /**
+   * The direction the gap is about (absent: both), so a refusal of one direction passes on
+   * its own lines only (6E: an export's encode refusal never shows a decode gap).
+   */
+  direction?: Direction;
   fix: string;
+}
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AudioCodecFact".
+ */
+export interface AudioCodecFact {
+  codec: AudioCodec;
 }
 /**
  * One effect of an audio item: `numbers` cover the item's span `[from, to)` without gaps, in
@@ -5358,6 +5448,18 @@ export interface AudioPlan {
   items: AudioItem[];
   timeline: string;
   to: Rational;
+}
+/**
+ * AAC-LC (32–320 kb/s) or Opus (6–510 kb/s), stereo at 48 kHz.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AudioSpec".
+ */
+export interface AudioSpec {
+  bitrate: number;
+  channels: number;
+  codec: AudioCodec;
+  rate: number;
 }
 /**
  * The first audio track.
@@ -5969,6 +6071,26 @@ export interface CodecCaps {
   profile?: Profile;
 }
 /**
+ * What an opened media original holds (its shallow probe's `media`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CodecFact".
+ */
+export interface CodecFact {
+  asset: string;
+  audio?: AudioCodecFact;
+  container: ContainerKind;
+  video?: VideoCodecFact;
+}
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "VideoCodecFact".
+ */
+export interface VideoCodecFact {
+  codec: VideoCodec;
+  profile?: number;
+}
+/**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ColourTags".
  */
@@ -6179,6 +6301,10 @@ export interface Contributes {
   captionStyles?: CaptionStyleContribution[];
   commands?: CommandContribution[];
   fontCatalogs?: FontCatalogContribution[];
+  /**
+   * Format template files (package paths), from host API 1.3.
+   */
+  formatTemplates?: string[];
   hooks?: HookContribution[];
 }
 /**
@@ -6193,7 +6319,7 @@ export interface FontCatalogContribution {
 }
 /**
  * A hook handler (agent §9; 7F Decision 20), run through a `plugin.hook` v1 job in the
- * hook engine's `plugin` layer. Consumed from host API 1.2.
+ * hook engine's `plugin` layer. Consumed from host API 1.2; `onTimeout` needs host API 1.3.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "HookContribution".
@@ -6209,8 +6335,13 @@ export interface HookContribution {
    */
   handler: string;
   /**
-   * Seconds, 1 to 60; 10 when absent. A failure or timeout follows the event's default
-   * `onTimeout` (a plugin cannot loosen `PreMerge`).
+   * What a timeout or other failure of the handler answers. Absent: `block` on every
+   * blocking-before event (owner, 2026-11-15: an agent must not get a call through by
+   * crashing a plugin's guard), else `allow`; `allow` marks an advisory handler.
+   */
+  onTimeout?: HookOnTimeout;
+  /**
+   * Seconds, 1 to 60; 10 when absent.
    */
   timeoutS?: number;
 }
@@ -6239,6 +6370,46 @@ export interface Ctx {
   branch?: BranchId;
   project?: ProjectId;
   txId?: IdRef;
+}
+/**
+ * Where the export would be written and the room there (Decision 17; `finisherd` checks the
+ * rules and measures the volumes).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "DestinationFact".
+ */
+export interface DestinationFact {
+  file: ExportFile;
+  /**
+   * Free bytes on the destination's volume.
+   */
+  freeBytes: number;
+  /**
+   * What is wrong with the destination itself, when anything is.
+   */
+  problem?: DestinationProblem;
+  /**
+   * Free bytes on the server-data volume (the job's `out/`).
+   */
+  serverDataFreeBytes: number;
+}
+/**
+ * Where the export was written (Decision 17): inside the project by its project-relative
+ * path, outside it by the file name only (never a path).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ExportFile".
+ */
+export interface ExportFile {
+  external: boolean;
+  /**
+   * The file name, when `external`.
+   */
+  name?: string;
+  /**
+   * The project-relative path, when not `external`.
+   */
+  path?: string;
 }
 /**
  * A device node a profile may open (spec §8.10 GPU rows).
@@ -6896,6 +7067,274 @@ export interface ExportPage {
   redacted?: boolean;
 }
 /**
+ * The export report (spec §9.3, Decision 20): the job's result, printed by `fin render`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ExportReport".
+ */
+export interface ExportReport {
+  audio: ReportAudio;
+  audioVersion: number;
+  /**
+   * `|sample_at(from) − from × 48000|`, at most 0.5.
+   */
+  avOffsetSamples: number;
+  /**
+   * BLAKE3 of the file, lowercase hex (the commit's idempotence check, Decision 16).
+   */
+  blake3: string;
+  branch: string;
+  bytes: number;
+  digests: ReportDigests;
+  /**
+   * The video's duration, `frames / rate`.
+   */
+  duration: Rational;
+  fellBack: FellBack[];
+  file: ExportFile;
+  frames: number;
+  planSamples: PlanSample[];
+  purpose: RenderPurpose;
+  range: ReportRange;
+  rate: Rational;
+  renderVersion: number;
+  rev: number;
+  /**
+   * The encoded frame.
+   */
+  size: Size;
+  template: TemplateRef;
+  /**
+   * The text measurer's fingerprint, when captions were measured.
+   */
+  textEngine?: string;
+  verify: ReportVerify;
+  video: ReportVideo;
+  /**
+   * `EXPORT_ASPECT_FIT`, `LOUDNESS_TARGET_UNREACHABLE`, `EXPORT_QUALITY_LOW`,
+   * `SOURCE_OUT_OF_RANGE`, …
+   */
+  warnings: CoreError[];
+}
+/**
+ * The audio track and the encoder that made it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ReportAudio".
+ */
+export interface ReportAudio {
+  bitrate: number;
+  channels: number;
+  codec: AudioCodec;
+  encoder: string;
+  loudness: ReportLoudness;
+  /**
+   * The encoder's priming samples, cut by the edit list.
+   */
+  priming: number;
+  rate: number;
+}
+/**
+ * The two-pass loudness of Decision 12: pass 1's measurement, the gain and limiter decided,
+ * and pass 2's measurement after them.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ReportLoudness".
+ */
+export interface ReportLoudness {
+  after: LoudnessMeasured;
+  before: LoudnessMeasured;
+  /**
+   * The ceiling the limiter holds, in dBTP: the template's `truePeak`, or 0 dBTP for a
+   * target without one (a gain never clips); absent for `loudness: null` (no limiter).
+   */
+  ceiling?: number;
+  gainDb: number;
+  /**
+   * The true-peak limiter ran.
+   */
+  limited: boolean;
+  /**
+   * The template's target; absent for `loudness: null` (measured and reported only).
+   */
+  target?: LoudnessTarget;
+}
+/**
+ * A loudness measurement (`fin_audio::loudness::Measured`); levels that are minus infinity
+ * (silence) are absent, never NaN.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "LoudnessMeasured".
+ */
+export interface LoudnessMeasured {
+  /**
+   * Integrated loudness, LUFS.
+   */
+  integrated?: number;
+  /**
+   * Loudness range, LU.
+   */
+  range: number;
+  /**
+   * dBFS.
+   */
+  samplePeak?: number;
+  /**
+   * dBTP.
+   */
+  truePeak?: number;
+}
+/**
+ * The integrated loudness target (−40…0 LUFS) and the true-peak ceiling (−9…0 dBTP); at least
+ * one is given. Only a ceiling (the masters): no gain, the limiter runs only above it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "LoudnessTarget".
+ */
+export interface LoudnessTarget {
+  integrated?: number;
+  truePeak?: number;
+}
+/**
+ * The three digests of Decision 14, BLAKE3 lowercase hex.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ReportDigests".
+ */
+export interface ReportDigests {
+  /**
+   * Over the post-limiter `f32` samples handed to the audio encoder.
+   */
+  mix: string;
+  /**
+   * Over the plan samples.
+   */
+  plan: string;
+  /**
+   * Over the NV12 planes handed to the encoder, in frame order.
+   */
+  render: string;
+}
+/**
+ * One `ENCODER_HUNG` fallback (Decision 5): the render restarted from frame 0 on `to`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FellBack".
+ */
+export interface FellBack {
+  code: string;
+  from: string;
+  to: string;
+}
+/**
+ * The BLAKE3 of a frame plan at one time (plan 6A Decision 4): lowercase hex of the plan's
+ * compact JSON, as `fin-core`'s eval corpus hashes it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PlanSample".
+ */
+export interface PlanSample {
+  at: Rational;
+  blake3: string;
+}
+/**
+ * The range rendered, `[from, to)`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ReportRange".
+ */
+export interface ReportRange {
+  from: Rational;
+  to: Rational;
+}
+/**
+ * The template a render used, as the report names it: a first-party name bare, a pack's
+ * `@<pub>/<pack>:<name>` with the pack beside it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TemplateRef".
+ */
+export interface TemplateRef {
+  name: string;
+  pack?: TemplatePack;
+  version: number;
+}
+/**
+ * The content pack a template came from (Decision 2 as amended 2026-11-15).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TemplatePack".
+ */
+export interface TemplatePack {
+  /**
+   * `@<pub>/<pack>`.
+   */
+  id: string;
+  /**
+   * The installed pack's version.
+   */
+  version: string;
+}
+/**
+ * The worker's verification of the file it wrote (Decision 15).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ReportVerify".
+ */
+export interface ReportVerify {
+  first: FrameQuality;
+  /**
+   * Video frames in the file (`N`).
+   */
+  frames: number;
+  last: FrameQuality;
+  /**
+   * The decoded audio's integrated loudness minus pass 2's, LU; absent for silence.
+   */
+  loudnessLu?: number;
+  /**
+   * Audio samples the edit list presents.
+   */
+  samples: number;
+}
+/**
+ * A decoded frame against the one sent to the encoder.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FrameQuality".
+ */
+export interface FrameQuality {
+  /**
+   * dB; absent when infinite (the frames are identical).
+   */
+  psnr?: number;
+  ssim: number;
+}
+/**
+ * The video track and the encoder that made it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ReportVideo".
+ */
+export interface ReportVideo {
+  /**
+   * The target bitrate, bit/s.
+   */
+  bitrate: number;
+  class: VendorClass;
+  codec: VideoCodec;
+  /**
+   * The `fin_media::backend` name of the encoder that wrote the file.
+   */
+  encoder: string;
+  hw: boolean;
+  /**
+   * H.264 only: `level_idc` (10 × the level: 42 is 4.2).
+   */
+  level?: number;
+  profile: Profile;
+}
+/**
  * Which entries to read. Empty fields match everything.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -7037,6 +7476,68 @@ export interface FontsStatus {
     message: string;
   };
   files: FontFileStatus[];
+}
+/**
+ * A format template (spec §9.2).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FormatTemplate".
+ */
+export interface FormatTemplate {
+  audio: AudioSpec;
+  container: Container;
+  /**
+   * `null`: no gain, no limiter; the loudness is measured and reported. The key must be
+   * present ([`parse`] refuses a template without it), so a pack author cannot drop the
+   * loudness contract by omission.
+   */
+  loudness?: LoudnessTarget | null;
+  /**
+   * `[a-z0-9][a-z0-9-]{0,63}`; a first-party name is bare, a pack's is addressed
+   * `@<pub>/<pack>:<name>` (Task 2b).
+   */
+  name: string;
+  /**
+   * A caption safe-zone preset (`fin_core::captions::safe_zones`).
+   */
+  safeZone?: string;
+  /**
+   * 1–120 characters, no control characters.
+   */
+  title: string;
+  /**
+   * ≥ 1.
+   */
+  version: number;
+  video: VideoSpec;
+}
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "VideoSpec".
+ */
+export interface VideoSpec {
+  /**
+   * Parsed: H.264, AV1, HEVC; produced: H.264 and AV1 (HEVC only with the codec plugin).
+   */
+  codec: VideoCodec;
+  gop: GopRule;
+  /**
+   * The encoder's speed preset where it has one (SVT-AV1: 0–13; `av1-web` runs at 8).
+   */
+  preset?: number;
+  profile: Profile;
+  rc: RcRule;
+  size: SizeRule;
+}
+/**
+ * A keyframe every `secondsMilli / 1000` s (0.1–10 s); GOPs are always closed.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "GopRule".
+ */
+export interface GopRule {
+  closed: boolean;
+  secondsMilli: number;
 }
 /**
  * The layers of one timeline at `t`, bottom first.
@@ -8199,6 +8700,23 @@ export interface KnownDir {
   volume?: VolumeIdentity;
 }
 /**
+ * One layer verdict: a skip code an export would meet, for an item or an asset.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "LayerFact".
+ */
+export interface LayerFact {
+  asset?: string;
+  code: string;
+  /**
+   * The code's own details (`reason`, `matte`, `line`, …).
+   */
+  details?: {
+    [k: string]: unknown;
+  };
+  item?: string;
+}
+/**
  * The `library.batch` call's params.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -8535,17 +9053,6 @@ export interface ListenParams {
   rev?: number;
   timeline: string;
   to: Rational;
-}
-/**
- * The BLAKE3 of a frame plan at one time (plan 6A Decision 4): lowercase hex of the plan's
- * compact JSON, as `fin-core`'s eval corpus hashes it.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "PlanSample".
- */
-export interface PlanSample {
-  at: Rational;
-  blake3: string;
 }
 /**
  * What `media.listen` v1 answers.
@@ -8922,7 +9429,7 @@ export interface ManifestAsset {
   kind: AssetKind;
   /**
    * The file on this machine (plan 6A Decision 5: the model's stored path), `null` when it
-   * is missing.
+   * is missing or may not be granted.
    */
   original?: OriginalFile | null;
   /**
@@ -8932,6 +9439,12 @@ export interface ManifestAsset {
    * does not ask for originals; [`ManifestAsset::proxy_for`]).
    */
   proxies?: ManifestProxy[];
+  /**
+   * Why `original` is `null` when the host refused it rather than found nothing there: 6A's
+   * reason (`escapes`: a stored relative path that leaves the project folder, never granted
+   * to a worker). The worker's `ORIGINALS_MISSING {reason}` says it; absent, `missing`.
+   */
+  refused?: string;
 }
 /**
  * One proxy entry of the media cache (`cache/media/<key[0..2]>/<key>/`): `proxy.mp4`,
@@ -9127,6 +9640,33 @@ export interface NetReadPage {
    * Whether the page reaches the end of the body.
    */
   eof: boolean;
+}
+/**
+ * One original of the range.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "OriginalFact".
+ */
+export interface OriginalFact {
+  asset: string;
+  /**
+   * The file's fast fingerprint now (`ok` only).
+   */
+  fingerprint?: string;
+  /**
+   * Whether `fingerprint` is the model's (`ok` only): `false` is `ASSET_CHANGED`.
+   */
+  fingerprintMatches?: boolean;
+  /**
+   * Absent for an asset id the project does not have.
+   */
+  kind?: AssetKind;
+  /**
+   * The shallow probe's error code for a media original that opened but does not parse
+   * (`ok` only; the source cannot be decoded).
+   */
+  probeError?: string;
+  state: OriginalState;
 }
 /**
  * One parameter: its path in its scope, type, whether keyframes may animate it, default, unit
@@ -9528,6 +10068,143 @@ export interface PluginInput {
    * A private temporary directory.
    */
   tmp: string;
+}
+/**
+ * What the preflight decides from (Decision 9).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PreflightFacts".
+ */
+export interface PreflightFacts {
+  /**
+   * The cached `media.capabilities` answer (v2); absent: the static tables.
+   */
+  caps?: MediaCapabilities;
+  destination: DestinationFact;
+  /**
+   * What `finisherd` knows about the range's layers without rendering (6D's template-check
+   * verdicts and the like), each classed by `export::severity`.
+   */
+  layers?: LayerFact[];
+  /**
+   * The OS the export runs on (this build's when absent): what the static tables hold.
+   */
+  os?: Os;
+  /**
+   * Assets with a proxy in the cache: never used by an export, named in its refusal.
+   */
+  proxies?: string[];
+  purpose: RenderPurpose;
+  /**
+   * `renderFacts` at the rev the job will render.
+   */
+  render: RenderFacts;
+  /**
+   * The resolved template (first-party, or a content pack's, copied in).
+   */
+  template: FormatTemplate;
+}
+/**
+ * What `renderFacts` answers for `[from, to)` of a timeline at `rev`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RenderFacts".
+ */
+export interface RenderFacts {
+  branch: string;
+  codecs: CodecFact[];
+  originals: OriginalFact[];
+  range: RangeFacts;
+  refs: RangeRefs;
+  /**
+   * The timeline's resolution at `rev`: the preflight's output size and frame fit
+   * (`export::fit`).
+   */
+  resolution: Resolution;
+  /**
+   * The rev the facts were read at: the head when none was asked for.
+   */
+  rev: number;
+  timeline: string;
+  /**
+   * The `txHash` of the record at `rev` (absent at rev 0): the rev alone does not name a
+   * state, since an import rewind can give the same seq to another record (4B).
+   */
+  txHash?: string;
+}
+/**
+ * The range and its frame and sample counts (`jobs::RenderRange`), with the timeline's end.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RangeFacts".
+ */
+export interface RangeFacts {
+  /**
+   * The timeline's end.
+   */
+  end: Rational;
+  firstSample: number;
+  frames: number;
+  from: Rational;
+  /**
+   * The timeline's rate (every template's, spec §9.2).
+   */
+  rate: Rational;
+  samples: number;
+  to: Rational;
+}
+/**
+ * What `[from, to)` of a timeline reaches (see the module doc).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RangeRefs".
+ */
+export interface RangeRefs {
+  /**
+   * Every asset an item in the range draws or sounds, through nested timelines.
+   */
+  assets: string[];
+  /**
+   * The sha256s of the faces the range's caption blocks are measured and drawn with.
+   */
+  fonts: string[];
+  items: RangeItem[];
+  /**
+   * The caption blocks in the range that do not measure, in the order met.
+   */
+  unmeasured: UnmeasuredCaption[];
+}
+/**
+ * An item the range reaches, with the assets it reaches itself, sorted.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RangeItem".
+ */
+export interface RangeItem {
+  assets: string[];
+  item: string;
+  kind: ItemKind;
+}
+/**
+ * A caption block in the range without a layout: why, and the font keys concerned.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UnmeasuredCaption".
+ */
+export interface UnmeasuredCaption {
+  item: string;
+  keys: string[];
+  reason: UnmeasuredReason;
+}
+/**
+ * What the preflight answers: empty refusals means the export may be submitted.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PreflightReport".
+ */
+export interface PreflightReport {
+  refusals: CoreError[];
+  warnings: CoreError[];
 }
 /**
  * `settings.json` `privacy` (Decision 8). Absent keys fall through to the defaults; unknown
@@ -10230,6 +10907,63 @@ export interface ManifestFonts1 {
    */
   cache?: string;
   files?: FontFileRef[];
+}
+/**
+ * `media.render` v1: render `[from, to)` of `timeline` at `rev` with `template`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RenderParams".
+ */
+export interface RenderParams {
+  /**
+   * The audio plan's hash over the range (`audio_plan_hash`), filled as `plan_samples` is.
+   */
+  audioPlan?: string;
+  /**
+   * The branch of the snapshot (an id, a name or `<name>#<id>`).
+   */
+  branch: string;
+  /**
+   * BLAKE3 (lowercase hex) of the preflight facts' canonical JSON; `prepare` recomputes the
+   * facts at `rev` and refuses when they moved.
+   */
+  factsDigest: string;
+  from: Rational;
+  /**
+   * The file the worker writes in `out/` (`export.mp4`).
+   */
+  outName: string;
+  /**
+   * The content pack `template` came from; absent for a first-party template.
+   */
+  pack?: TemplatePack;
+  /**
+   * The plan samples of Decision 8. A submitter leaves them out: the kind's `prepare`
+   * computes them from the snapshot it writes and hands them to the worker as
+   * `start.job.extra.planSamples` (and in `in/params.json` for `--replay`).
+   */
+  planSamples?: PlanSample[];
+  projectId: string;
+  purpose: RenderPurpose;
+  /**
+   * The rev preflight checked; the kind's `prepare` snapshots the branch at it (Decision 9).
+   */
+  rev: number;
+  /**
+   * The resolved template, copied in.
+   */
+  template: FormatTemplate;
+  timeline: string;
+  to: Rational;
+}
+/**
+ * What `media.render` v1 answers.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RenderResult".
+ */
+export interface RenderResult {
+  report: ExportReport;
 }
 /**
  * One entry of a review plan: a source record (`tx_id` on `branch` at `seq`) and its origin

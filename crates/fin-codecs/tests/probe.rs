@@ -170,6 +170,34 @@ fn guidance_is_a_closed_table() {
     assert_eq!(twice.len(), 1);
 }
 
+/// Each gap says which direction it is about (absent: both), so a refusal of one direction
+/// passes on that direction's guidance only (6E Task 3 review: an encode refusal takes encode
+/// guidance only).
+#[test]
+fn guidance_rows_name_their_direction() {
+    use Direction::{Decode, Encode};
+    let want = |g: Gap| match g {
+        Gap::HevcExtensions
+        | Gap::Av1Extension
+        | Gap::GpuDriverDecode
+        | Gap::ProResPlugin
+        | Gap::LinuxDecodeLater => Some(Decode),
+        Gap::EncoderFailedClip
+        | Gap::EncoderHungClip
+        | Gap::HevcExportPlugin
+        | Gap::H264ExportPluginLinux => Some(Encode),
+        Gap::MediaFeaturePack | Gap::LtscStoreCodecs | Gap::OsAacLater => None,
+    };
+    for g in GAPS {
+        assert_eq!(guidance::row(*g).direction, want(*g), "{g:?}");
+        assert_eq!(guidance::guidance(*g).direction, want(*g), "{g:?}");
+    }
+    let line = serde_json::to_value(guidance::guidance(Gap::H264ExportPluginLinux)).unwrap();
+    assert_eq!(line["direction"], "encode");
+    let both = serde_json::to_value(guidance::guidance(Gap::MediaFeaturePack)).unwrap();
+    assert!(both.get("direction").is_none(), "{both}");
+}
+
 fn probe_of(encoders: Vec<Arc<dyn EncoderBackend>>) -> probe::Report {
     probe::probe(&ProbeResult::new(
         Vec::<Arc<dyn DecoderBackend>>::new(),

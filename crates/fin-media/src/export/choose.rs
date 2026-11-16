@@ -10,16 +10,16 @@
 //! guidance codes that apply; for H.264 and HEVC the fix names the codec plugin and offers
 //! `av1-web` (`details.offer`).
 //!
-//! The capability answer comes in three shapes ([`CapsView`]):
-//! - `V2`: the encoder rows (`encoders`) and the audio rows; a missing audio row (before 6C
-//!   Task 17) falls back to the static tables;
-//! - `V1` (until 6B-1 Task 8): a row's `encode` support, the candidates being the row's
-//!   backends whose `BACKENDS` entry encodes the codec (v1 lists decoders first); the v1 answer
-//!   has no audio rows, so audio comes from the static tables. The worker built that answer from
-//!   the backends in its binary, so a macOS build before 6B-1 Task 5 answers H.264
-//!   `encode: none` although `BACKENDS` lists VideoToolbox;
-//! - `Static` (no answer): the backends with code in every build for the OS: SVT-AV1; libopus,
-//!   and vo-aacenc on Linux.
+//! The capability answer is read through [`CapsView`]:
+//! - `V2` (`media.capabilities` v2, 6B-1 Task 8): the video candidates are the encode backends
+//!   of the rows for the template's codec, profile and depth (8 bits; 10 for HEVC Main 10; a row
+//!   with no profile or depth is the codec as a whole), in the order tried, with each backend's `hw`; the answer wins
+//!   over `BACKENDS` (a macOS answer whose H.264 row encodes with nothing refuses H.264 although
+//!   `BACKENDS` lists VideoToolbox). A refusal passes on those rows' guidance about encoding
+//!   (or about both directions) only. Audio comes from the audio rows the same way; a missing
+//!   audio row (before 6C Task 17) falls back to the static tables;
+//! - `Static` (no answer cached): the backends with code in every build for the OS: SVT-AV1;
+//!   libopus, and vo-aacenc on Linux.
 //!
 //! The H.264 level depends on the output size and rate, so [`ExportEncoders`]' `level` is
 //! left to the caller, which knows them (`fit::h264_level`).
@@ -34,8 +34,7 @@ pub use crate::backend::Os;
 use crate::backend::{BACKENDS, EncodePurpose, PolicyReason, VendorClass, encoder_allowed};
 use crate::backend_audio::audio_encoder_allowed;
 use crate::jobs::{
-    Batch, CapLevel, CapSupport, Direction, GuidanceCode, LegacyMediaCapabilities,
-    MediaCapabilities, Profile,
+    Batch, CapLevel, CodecCaps, Direction, Guidance, GuidanceCode, MediaCapabilities, Profile,
 };
 use crate::{AudioCodec, VideoCodec};
 
@@ -43,10 +42,35 @@ use crate::{AudioCodec, VideoCodec};
 #[derive(Debug, Clone, Copy)]
 pub enum CapsView<'a> {
     V2(&'a MediaCapabilities),
-    /// v1 rows ∩ `BACKENDS` classes (until 6B-1 Task 8 removes the `Legacy*` types).
-    V1(&'a LegacyMediaCapabilities),
     /// No answer: the backends with code in every build.
     Static,
+}
+
+/// The bit depth an export at `profile` writes: 4:2:0 at 8 bits, 10 for HEVC Main 10 (the
+/// template profiles: H.264 Baseline, Main, High; AV1 Main; HEVC Main, Main 10).
+fn export_depth(profile: Profile) -> u8 {
+    if profile == Profile::Main10 { 10 } else { 8 }
+}
+
+/// The rows of `caps` an export of `codec` at `profile` is encoded under.
+fn export_rows(
+    caps: &MediaCapabilities,
+    codec: VideoCodec,
+    profile: Profile,
+) -> impl Iterator<Item = &CodecCaps> {
+    let depth = export_depth(profile);
+    caps.rows(codec).filter(move |r| {
+        r.profile.is_none_or(|p| p == profile) && r.bit_depth.is_none_or(|d| d == depth)
+    })
+}
+
+/// The encode lines of `guidance` (or about both directions), as a refusal lists them.
+fn encode_lines<'a>(
+    guidance: impl IntoIterator<Item = &'a Guidance>,
+) -> impl Iterator<Item = (GuidanceCode, Option<Batch>, String)> {
+    (guidance.into_iter())
+        .filter(|g| g.about(Direction::Encode))
+        .map(|g| (g.code, g.batch, g.fix.clone()))
 }
 
 /// One encoder that may be tried, by its `fin_media::backend` name.
@@ -209,35 +233,24 @@ fn video(
     let codec = t.video.codec;
     // (backend, class, hw), as listed; the policy filters below.
     let (listed, mut guidance): (Vec<(String, VendorClass, bool)>, Vec<_>) = match caps {
-        CapsView::V2(c) => (
-            c.encoders
-                .iter()
-                .filter(|e| e.codec == codec)
-                .map(|e| (e.backend.clone(), e.class, e.hw))
-                .collect(),
-            c.rows(codec)
-                .flat_map(|r| r.guidance.iter())
-                .map(|g| (g.code, g.batch, g.fix.clone()))
-                .collect(),
-        ),
-        CapsView::V1(c) => {
-            let row = c.codecs.video.iter().find(|r| r.codec == codec);
-            let listed = row
-                .filter(|r| r.encode != CapSupport::None)
-                .map(|r| {
-                    r.backends
-                        .iter()
-                        .filter_map(|name| crate::backend::backend(name))
-                        .filter(|b| b.encode.contains(&codec))
-                        .map(|b| {
-                            let hw = b.class != VendorClass::Software
-                                && r.encode == CapSupport::Hardware;
-                            (b.name.to_string(), b.class, hw)
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            (listed, vec![])
+        CapsView::V2(c) => {
+            let mut listed: Vec<(String, VendorClass, bool)> = Vec::new();
+            let mut guidance = Vec::new();
+            for r in export_rows(c, codec, t.video.profile) {
+                let encoders = (r.backends.iter())
+                    .filter(|b| b.direction == Direction::Encode && r.encode != CapLevel::None);
+                for b in encoders {
+                    if !listed.iter().any(|(name, _, _)| *name == b.name) {
+                        listed.push((b.name.clone(), b.class, b.hw));
+                    }
+                }
+                for line in encode_lines(&r.guidance) {
+                    if !guidance.contains(&line) {
+                        guidance.push(line);
+                    }
+                }
+            }
+            (listed, guidance)
         }
         CapsView::Static => (
             BACKENDS
@@ -305,7 +318,7 @@ fn audio(
 ) -> Result<AudioEncoders, Missing> {
     let row = match caps {
         CapsView::V2(c) => c.audio.iter().find(|r| r.codec == codec),
-        _ => None,
+        CapsView::Static => None,
     };
     let (listed, guidance): (Vec<(String, VendorClass, bool)>, Vec<_>) = match row {
         Some(r) => (
@@ -314,10 +327,7 @@ fn audio(
                 .filter(|b| b.direction == Direction::Encode && r.encode != CapLevel::None)
                 .map(|b| (b.name.clone(), b.class, b.hw))
                 .collect(),
-            r.guidance
-                .iter()
-                .map(|g| (g.code, g.batch, g.fix.clone()))
-                .collect(),
+            encode_lines(&r.guidance).collect(),
         ),
         None => {
             let listed: Vec<_> = STATIC_AUDIO
