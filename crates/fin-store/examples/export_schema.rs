@@ -31,7 +31,7 @@
 //! the library indexer's wire types of `fin-library` (`RawRel`, `Expect`, `ScanEntry`,
 //! `DirDone`, `ScanBatch`, `KnownDir`, `VolumeIdentity`, `RootState`, `Placeholder`, the
 //! `library` family's params, results and calls; sub-project 5D), and fin-core's analysis
-//! types (`analysis::register_schemas`: `ArtifactRef`, the recipe, the transcript, marks; 8C).
+//! types (`analysis::register_schemas`: `ArtifactRef`, the recipe, the transcript, marks, word ranges and their echo; 8C).
 //! `@finisher/core-types` is generated from it (`packages/core-types/scripts/generate.mjs`).
 //! Here, not in `fin-core`, because `fin-core` cannot depend on the crates above it.
 
