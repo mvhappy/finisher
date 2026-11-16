@@ -77,21 +77,30 @@ test("with a lock, an absent native file, thorvg entry, dependency, pnpm entry o
 });
 
 test("the corpus constant must match exactly once, outside comments", () => {
-  assert.match(msgs(repo({ t2: "//! no constant here\npub const OTHER: u32 = 3;\n" })), /holds 0 `pub const T2_CORPUS_VERSION`/);
-  assert.match(msgs(repo({ t2: "// pub const T2_CORPUS_VERSION: u32 = 3;\n" })), /holds 0 `pub const T2_CORPUS_VERSION`/);
-  assert.match(msgs(repo({ t2: "pub const T2_CORPUS_VERSION: u32 = 3;\npub const T2_CORPUS_VERSION: u32 = 3;\n" })), /holds 2 `pub const T2_CORPUS_VERSION`/);
+  assert.match(msgs(repo({ t2: "//! no constant here\npub const OTHER: u32 = 3;\n" })), /holds 0 mentions of `pub const T2_CORPUS_VERSION`/);
+  assert.match(msgs(repo({ t2: "// pub const T2_CORPUS_VERSION: u32 = 3;\n" })), /holds 0 mentions of `pub const T2_CORPUS_VERSION`/);
+  assert.match(msgs(repo({ t2: "pub const T2_CORPUS_VERSION: u32 = 3;\npub const T2_CORPUS_VERSION: u32 = 3;\n" })), /holds 2 mentions of `pub const T2_CORPUS_VERSION`/);
   // A commented-out stale value next to the live one is not a second declaration.
   assert.deepEqual(check(repo({ t2: "// pub const T2_CORPUS_VERSION: u32 = 2;\npub const T2_CORPUS_VERSION: u32 = 3;\n" })), []);
 });
 
-test("block comments are not declarations, and an indented live one is", () => {
-  // The re-check's bypass: a stale value inside /* */ matched, the live (indented) one did not.
-  const t2 = "/*\npub const T2_CORPUS_VERSION: u32 = 3;\n*/\n pub const T2_CORPUS_VERSION: u32 = 4;\n";
-  assert.match(msgs(repo({ t2 })), /T2_CORPUS_VERSION is 4, the lock measured 3/);
-  // Nested block comments (Rust allows them) and a `//` inside a block hide nothing live.
-  assert.deepEqual(check(repo({ t2: "/* a /* nested */ pub const T2_CORPUS_VERSION: u32 = 9; */\n    pub const T2_CORPUS_VERSION: u32 = 3;\n" })), []);
-  // A declaration after code on the same line still counts once.
-  assert.match(msgs(repo({ t2: "pub const T2_CORPUS_VERSION: u32 = 3; pub const T2_CORPUS_VERSION: u32 = 3;\n" })), /holds 2 `pub const T2_CORPUS_VERSION`/);
+test("anything but one plain declaration fails closed", () => {
+  // Re-check bypasses: a stale value in a block comment, an indented live declaration, a raw string
+  // holding a fake declaration, a char literal, a cfg(test) module. Each is an extra or unreadable
+  // mention, so the gate fails instead of guessing which value is live.
+  const cases = [
+    "/*\npub const T2_CORPUS_VERSION: u32 = 3;\n*/\n pub const T2_CORPUS_VERSION: u32 = 4;\n",
+    'const S: &str = r#"pub const T2_CORPUS_VERSION: u32 = 3; "/*"#;\npub const T2_CORPUS_VERSION: u32 = 4;\n',
+    "const Q: char = '\"';\npub const T2_CORPUS_VERSION: u32 = 3;\n/* pub const T2_CORPUS_VERSION: u32 = 4; */\n",
+    "    pub const T2_CORPUS_VERSION: u32 = 3;\n",
+    "pub(crate) const T2_CORPUS_VERSION: u32 = 3;\n",
+    "#[cfg(test)]\nmod t {\n    pub const T2_CORPUS_VERSION: u32 = 3;\n}\n",
+    "pub const T2_CORPUS_VERSION: u32 = 3; pub const T2_CORPUS_VERSION: u32 = 3;\n",
+    'pub const T2_CORPUS_VERSION: &str = "3";\n',
+  ];
+  for (const t2 of cases) assert.match(msgs(repo({ t2 })), /mentions of `pub const T2_CORPUS_VERSION`/, t2);
+  // The plain form with a stale value noted in a line comment passes.
+  assert.deepEqual(check(repo({ t2: "//! T2 corpus.\n// was: pub const T2_CORPUS_VERSION: u32 = 2;\npub const T2_CORPUS_VERSION: u32 = 3;\n" })), []);
 });
 
 test("the native commit is compared as well as the tag", () => {

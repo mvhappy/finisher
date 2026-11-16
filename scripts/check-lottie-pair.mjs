@@ -15,7 +15,7 @@
 //   is not exactly the locked `x.y.z`, or `pnpm-lock.yaml`'s `packages/preview` importer resolves
 //   another version (so `pnpm.overrides` cannot move it);
 // - the lock exists and `crates/fin-graphics/src/lottie/t2.rs` is missing or does not hold exactly one
-//   a live `pub const T2_CORPUS_VERSION` (comments stripped, so a commented-out value never counts) equal to the measured one.
+//   exactly one `pub const T2_CORPUS_VERSION: u32 = <n>;` line and no other mention outside `//` comments equal to the measured one.
 // So neither side, nor the corpus, moves without a new T2 run. With a lock every one of them must
 // exist: a missing file fails loudly rather than passing as "nothing moved".
 import { existsSync, readFileSync } from "node:fs";
@@ -47,38 +47,23 @@ const json = (root, rel) => {
   }
 };
 
-// Rust source with line comments and (nested) block comments removed; string literals are kept.
-export function stripRustComments(src) {
-  let out = "";
-  for (let i = 0; i < src.length; ) {
-    const c = src[i];
-    if (c === "/" && src[i + 1] === "/") {
-      while (i < src.length && src[i] !== "\n") i++;
-    } else if (c === "/" && src[i + 1] === "*") {
-      let depth = 0;
-      do {
-        if (src[i] === "/" && src[i + 1] === "*") (depth++, (i += 2));
-        else if (src[i] === "*" && src[i + 1] === "/") (depth--, (i += 2));
-        else i++;
-      } while (depth > 0 && i < src.length);
-      out += " ";
-    } else if (c === '"') {
-      let j = i + 1;
-      while (j < src.length && src[j] !== '"') j += src[j] === "\\" ? 2 : 1;
-      out += src.slice(i, j + 1);
-      i = j + 1;
-    } else {
-      out += c;
-      i++;
-    }
-  }
-  return out;
-}
+// The corpus version is read without parsing Rust, so the file's form is fixed and anything else
+// fails closed: exactly one line `pub const T2_CORPUS_VERSION: u32 = <n>;` at a line start, and the
+// name nowhere else except in `//` line comments (a stale value noted there is fine). A mention in a
+// block comment, a string (raw or not), an indented or `pub(crate)` declaration, or a `cfg(test)`
+// module is a second, unaccounted mention: the gate fails rather than guess which one is live.
+const DECLARATION = /^pub const T2_CORPUS_VERSION: u32 = (\d+);\s*$/;
 
-/** Every live `pub const T2_CORPUS_VERSION` of Rust source (comments ignored, any indentation), as strings. */
+/** The corpus version of each mention of `T2_CORPUS_VERSION` outside `//` comments (`null` when not the declaration form). */
 export function corpusVersions(source) {
-  const re = /(?<![\w:])pub\s+const\s+T2_CORPUS_VERSION\s*:[^=;]+=\s*"?([^";\s]+)"?\s*;/g;
-  return [...stripRustComments(source ?? "").matchAll(re)].map((m) => m[1]);
+  const found = [];
+  for (const line of (source ?? "").split("\n")) {
+    const decl = DECLARATION.exec(line);
+    if (decl !== null) found.push(decl[1]);
+    else if (/^\s*\/\//.test(line)) continue;
+    else for (const _ of line.matchAll(/T2_CORPUS_VERSION/g)) found.push(null);
+  }
+  return found;
 }
 
 /** The version `pnpm-lock.yaml` resolves `pkg` to in the importer `importer` (peer suffix dropped), or null. */
@@ -156,7 +141,7 @@ export function check(root, paths = PATHS) {
   if (source === null) fail(`${paths.corpus} does not exist: it holds T2_CORPUS_VERSION, the lock measured ${lock.measured.corpusVersion}`);
   else {
     const found = corpusVersions(source);
-    if (found.length !== 1) fail(`${paths.corpus} holds ${found.length} \`pub const T2_CORPUS_VERSION\` declarations (outside comments), exactly one is required`);
+    if (found.length !== 1 || found[0] === null) fail(`${paths.corpus} holds ${found.length} mentions of \`pub const T2_CORPUS_VERSION\` outside \`//\` comments (${found.filter((v) => v === null).length} not in the form \`pub const T2_CORPUS_VERSION: u32 = <n>;\` at a line start); exactly one declaration in that form is required`);
     else if (found[0] !== String(lock.measured.corpusVersion))
       fail(`T2_CORPUS_VERSION is ${found[0]}, the lock measured ${lock.measured.corpusVersion}: ${rewrite}`);
   }
