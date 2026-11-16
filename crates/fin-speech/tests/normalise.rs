@@ -1,0 +1,157 @@
+//! The aligner's normalisation (plan 8C Task 7, Decision 7): accents stripped, Cyrillic
+//! transliterated by a fixed table, digits verbalised first, and only wav2vec2-base-960h's
+//! letters (`A`–`Z`, `'`) and the word separator `|` left.
+
+use fin_speech::normalise::{ALPHABET, WORD_SEPARATOR, align_words, aligner_text, normalise};
+use fin_speech::verbalise::Lang;
+
+fn one(s: &str) -> String {
+    normalise(s).join(" ")
+}
+
+#[test]
+fn normalise_strips_accents() {
+    for (input, want) in [
+        ("é", "E"),
+        ("ñ", "N"),
+        ("ç", "C"),
+        ("ã", "A"),
+        ("café", "CAFE"),
+        ("Ação", "ACAO"),
+        ("niño", "NINO"),
+        ("Größe", "GROSSE"),
+        ("Straße", "STRASSE"),
+        ("cœur", "COEUR"),
+        ("Æsop", "AESOP"),
+        ("Noël", "NOEL"),
+        ("ÀÉÎÕÜ", "AEIOU"),
+        ("dziękuję", "DZIEKUJE"),
+        ("Łódź", "LODZ"),
+        ("Dvořák", "DVORAK"),
+    ] {
+        assert_eq!(one(input), want, "{input:?}");
+    }
+}
+
+#[test]
+fn normalise_transliterates_cyrillic() {
+    for (input, want) in [
+        // One fixed table, no position rules: `ї` is `YI` after a consonant too (the
+        // national passport rule would give `KYIV`); it is also how the word is said.
+        ("київ", "KYYIV"),
+        ("Їжак", "YIZHAK"),
+        ("єнот", "YENOT"),
+        ("ґанок", "GANOK"),
+        ("щука", "SHCHUKA"),
+        ("п'ять", "PYAT"),
+        ("м’ята", "MYATA"),
+        ("день", "DEN"),
+        ("хвилина", "KHVYLYNA"),
+        ("цукор", "TSUKOR"),
+        ("чай", "CHAY"),
+        ("юшка", "YUSHKA"),
+        ("ГРИВНЯ", "HRYVNYA"),
+        ("Іван", "IVAN"),
+        ("ёж", "YOZH"),
+        ("эхо", "EKHO"),
+        ("мы", "MY"),
+        ("объём", "OBYOM"),
+    ] {
+        assert_eq!(one(input), want, "{input:?}");
+    }
+}
+
+#[test]
+fn normalise_alphabet_is_the_aligners() {
+    assert_eq!(ALPHABET, "ABCDEFGHIJKLMNOPQRSTUVWXYZ'");
+    assert_eq!(WORD_SEPARATOR, '|');
+    let inputs = [
+        "Hello, world!",
+        "don't",
+        "rock'n'roll",
+        "'quoted'",
+        "l'homme",
+        "e-mail",
+        "a—b",
+        "x_y",
+        "tab\there",
+        "emoji 😀 here",
+        "中文 text",
+        "Ελληνικά",
+        "100% 7:30 $20",
+        "«ça» ¿qué? ¡sí!",
+        "п'ять м’ята",
+        "",
+        "   ",
+        "''",
+    ];
+    for s in inputs {
+        for w in normalise(s) {
+            assert!(!w.is_empty(), "{s:?}: an empty aligner word");
+            assert!(
+                w.chars().all(|c| ALPHABET.contains(c)),
+                "{s:?}: {w:?} leaves the aligner's alphabet"
+            );
+            assert!(
+                !w.starts_with('\'') && !w.ends_with('\''),
+                "{s:?}: {w:?} has an outer apostrophe"
+            );
+        }
+    }
+    assert_eq!(normalise("don't"), vec!["DON'T"]);
+    assert_eq!(normalise("l'homme"), vec!["L'HOMME"]);
+    assert_eq!(normalise("'quoted'"), vec!["QUOTED"]);
+    assert_eq!(normalise("e-mail"), vec!["E", "MAIL"]);
+    assert_eq!(normalise("Ελληνικά"), Vec::<String>::new());
+    assert!(
+        normalise("100%").is_empty(),
+        "digits never reach the aligner"
+    );
+
+    // Every language's words, verbalised first, stay inside the alphabet.
+    for (lang, words) in [
+        (
+            Lang::En,
+            vec!["It's", "$20.50", "at", "7:30pm", "on", "the", "1st."],
+        ),
+        (
+            Lang::Uk,
+            vec!["О", "7:30", "коштувало", "₴22,", "у", "2024", "році"],
+        ),
+        (
+            Lang::De,
+            vec!["Am", "3.", "Oktober", "um", "7:30", "Uhr:", "25 %"],
+        ),
+        (Lang::Es, vec!["¿Cuesta", "21", "€", "o", "£200?"]),
+        (Lang::Fr, vec!["Le", "1er", "à", "7h30,", "80 %"]),
+        (Lang::Pt, vec!["Às", "7h,", "R$", "20,50", "e", "1º"]),
+    ] {
+        let aligned = align_words(lang, &words);
+        assert!(!aligned.is_empty());
+        for w in &aligned {
+            assert!(w.word < words.len());
+            assert!(
+                !w.text.is_empty() && w.text.chars().all(|c| ALPHABET.contains(c)),
+                "{lang:?}: {:?}",
+                w.text
+            );
+        }
+        let text = aligner_text(&aligned);
+        assert!(
+            text.chars()
+                .all(|c| c == WORD_SEPARATOR || ALPHABET.contains(c)),
+            "{text}"
+        );
+        // Word indices never go backwards: tokens follow the display order.
+        assert!(aligned.windows(2).all(|p| p[0].word <= p[1].word));
+    }
+}
+
+#[test]
+fn aligner_text_joins_with_the_separator() {
+    let aligned = align_words(Lang::Uk, &["Привіт,", "₴2"]);
+    let pairs: Vec<(usize, &str)> = aligned.iter().map(|w| (w.word, w.text.as_str())).collect();
+    assert_eq!(pairs, vec![(0, "PRYVIT"), (1, "DVI"), (1, "HRYVNI")]);
+    assert_eq!(aligner_text(&aligned), "PRYVIT|DVI|HRYVNI");
+    assert_eq!(aligner_text(&[]), "");
+}

@@ -1,0 +1,174 @@
+//! The aligner's view of a transcript (plan 8C Task 7, Decision 7): every language is aligned
+//! by wav2vec2-base-960h, whose letters are `A`–`Z` and `'` with `|` between words, so each
+//! display word is verbalised first ([`crate::verbalise`]), then its spoken words are
+//! upper-cased, stripped of accents (`é` → `E`, `ß` → `SS`), Cyrillic is transliterated by one
+//! fixed table (no position rules: `є` is always `YE`), and anything else splits words. No
+//! Unicode tables are consulted, so the output is the same on every target and toolchain.
+
+use crate::verbalise::{Lang, verbalise};
+
+/// The aligner's letters (wav2vec2-base-960h's vocabulary without its specials).
+pub const ALPHABET: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ'";
+/// Between words in the aligner's transcript.
+pub const WORD_SEPARATOR: char = '|';
+
+/// One aligner word and the display word it belongs to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AlignWord {
+    /// The display word's index.
+    pub word: usize,
+    /// Letters of [`ALPHABET`] only, never empty, no apostrophe at either end.
+    pub text: String,
+}
+
+/// A character's letters for the aligner: `Some("")` for a letter that is not pronounced
+/// (`ь`, `ъ`), `None` for a character that is not a letter (it ends the word).
+fn letters(c: char) -> Option<&'static str> {
+    let c = crate::verbalise::fold_char(c);
+    Some(match c {
+        'a'..='z' => {
+            const UPPER: [&str; 26] = [
+                "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P",
+                "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
+            ];
+            UPPER[(c as u32 - 'a' as u32) as usize]
+        }
+        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => "A",
+        'æ' => "AE",
+        'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => "C",
+        'ď' | 'đ' | 'ð' => "D",
+        'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => "E",
+        'ĝ' | 'ğ' | 'ġ' | 'ģ' => "G",
+        'ĥ' | 'ħ' => "H",
+        'ì' | 'í' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' => "I",
+        'ĳ' => "IJ",
+        'ĵ' => "J",
+        'ķ' => "K",
+        'ĺ' | 'ļ' | 'ľ' | 'ŀ' | 'ł' => "L",
+        'ñ' | 'ń' | 'ņ' | 'ň' | 'ŋ' => "N",
+        'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ŏ' | 'ő' => "O",
+        'œ' => "OE",
+        'ŕ' | 'ŗ' | 'ř' => "R",
+        'ś' | 'ŝ' | 'ş' | 'š' => "S",
+        'ß' => "SS",
+        'ţ' | 'ť' | 'ŧ' => "T",
+        'þ' => "TH",
+        'ù' | 'ú' | 'û' | 'ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => "U",
+        'ŵ' => "W",
+        'ý' | 'ÿ' | 'ŷ' => "Y",
+        'ź' | 'ż' | 'ž' => "Z",
+        _ => cyrillic(c)?,
+    })
+}
+
+/// The fixed transliteration of (lower-case) Ukrainian letters, and the Russian letters ASR
+/// output may contain.
+fn cyrillic(c: char) -> Option<&'static str> {
+    Some(match c {
+        'а' => "A",
+        'б' => "B",
+        'в' => "V",
+        'г' => "H",
+        'ґ' => "G",
+        'д' => "D",
+        'е' => "E",
+        'є' => "YE",
+        'ж' => "ZH",
+        'з' => "Z",
+        'и' => "Y",
+        'і' => "I",
+        'ї' => "YI",
+        'й' => "Y",
+        'к' => "K",
+        'л' => "L",
+        'м' => "M",
+        'н' => "N",
+        'о' => "O",
+        'п' => "P",
+        'р' => "R",
+        'с' => "S",
+        'т' => "T",
+        'у' => "U",
+        'ф' => "F",
+        'х' => "KH",
+        'ц' => "TS",
+        'ч' => "CH",
+        'ш' => "SH",
+        'щ' => "SHCH",
+        'ь' | 'ъ' => "",
+        'ю' => "YU",
+        'я' => "YA",
+        'ё' => "YO",
+        'ы' => "Y",
+        'э' => "E",
+        _ => return None,
+    })
+}
+
+fn is_latin(c: char) -> bool {
+    letters(c).is_some() && cyrillic(crate::verbalise::fold_char(c)).is_none()
+}
+
+/// The aligner words of a spoken text. An apostrophe between two Latin letters is kept
+/// (`DON'T`, `L'HOMME`); elsewhere it is dropped inside a word (`п'ять` → `PYAT`, as the
+/// Ukrainian national transliteration does) and ends nothing. Digits, which verbalisation
+/// never leaves, are not letters.
+pub fn normalise(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut word = String::new();
+    let mut open = false;
+    for (k, &c) in chars.iter().enumerate() {
+        if let Some(l) = letters(c) {
+            word.push_str(l);
+            open = true;
+            continue;
+        }
+        let apostrophe = crate::verbalise::fold_char(c) == '\'';
+        if apostrophe && open {
+            let before = k > 0 && is_latin(chars[k - 1]);
+            let after = chars.get(k + 1).is_some_and(|&n| is_latin(n));
+            if before && after {
+                word.push('\'');
+            }
+            if chars.get(k + 1).is_some_and(|&n| letters(n).is_some()) {
+                continue;
+            }
+        }
+        if !word.is_empty() {
+            out.push(std::mem::take(&mut word));
+        }
+        open = false;
+    }
+    if !word.is_empty() {
+        out.push(word);
+    }
+    out
+}
+
+/// The display words as aligner words, in order, each mapped to its display word.
+pub fn align_words<S: AsRef<str>>(lang: Lang, words: &[S]) -> Vec<AlignWord> {
+    let spoken = verbalise(lang, words);
+    let mut out = Vec::new();
+    for (i, (w, s)) in words.iter().zip(spoken).enumerate() {
+        let text = s.as_deref().unwrap_or(w.as_ref());
+        out.extend(
+            normalise(text)
+                .into_iter()
+                .map(|text| AlignWord { word: i, text }),
+        );
+    }
+    out
+}
+
+/// The aligner's transcript: the words joined by [`WORD_SEPARATOR`].
+pub fn aligner_text(words: &[AlignWord]) -> String {
+    let mut s = String::new();
+    for (k, w) in words.iter().enumerate() {
+        if k > 0 {
+            s.push(WORD_SEPARATOR);
+        }
+        s.push_str(&w.text);
+    }
+    s
+}

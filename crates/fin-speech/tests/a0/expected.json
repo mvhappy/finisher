@@ -2,6 +2,9 @@
   "cases": {
     "00-libm-sine-table": {
       "hash": "0dd43ec26a4e2d03ed0688e31b1939d21bf4c73324c6748b9beb03a8f79e16dc"
+    },
+    "07-verbalise-all-languages": {
+      "hash": "85050fe6af4615ed97f53d1f4f28a05e239771fcd75bcdda361449a8ab0bb185"
     }
   },
   "speechVersion": 1
