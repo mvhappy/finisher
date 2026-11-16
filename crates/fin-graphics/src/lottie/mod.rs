@@ -7,7 +7,7 @@
 //! made holding [`fin_thorvg_sys::LOCK`] (thorvg is built without thread support, so its
 //! globals are unguarded across handles too). The handle is owned by one [`Template`] and freed
 //! on drop. Everything else (the frame index, slot JSON, the text slots' rewrite and layout) is
-//! safe Rust in [`slots`], `prepare` and `text`.
+//! safe Rust in [`slots`], `prepare` and `text`, and a frame's memory plan in [`budget`].
 //!
 //! **Failures** are typed and leave no handle: JSON that is not one template object, or a
 //! template outside the shim's bounds (frames, duration, composition size), is
@@ -16,6 +16,7 @@
 //! cannot draw is `TEMPLATE_INVALID {reason: renderFailed}`. A template that crashes thorvg is
 //! not caught here: `media.templateCheck` runs it in a throwaway worker first (Decision 17).
 
+pub mod budget;
 mod prepare;
 pub mod slots;
 mod text;

@@ -17,10 +17,16 @@
 //! effective scale (`fit` base box × transform scale × `out / timeline`), at most
 //! [`MAX_RASTER_SIDE`] a side.
 //!
-//! **The allocation is planned before thorvg draws** ([`plan_bytes`]): the raster and thorvg's
-//! canvas (`8 B × px`), each slot image three times (its pixels, the PNG, the base64), and the
-//! template's JSON twice (Finisher's copy and thorvg's); past [`PLAN_LIMIT`] the layer is
-//! `MEDIA_LIMIT {limit: lottieBytes}`. Frames are cached by (fingerprint, slot key, frame,
+//! **One budget per drawn frame** ([`fin_graphics::lottie::budget`], [`PLAN_LIMIT`]): the raster
+//! and thorvg's canvas and the template's JSON are reserved before anything is drawn; each text
+//! slot's working set is checked before `fin-captions` draws it and its raster's cost reserved
+//! before it is kept; the instantiated template, Finisher's copy and thorvg's, before it is made
+//! and loaded; each image slot's file is read and decoded within what is left (the decoder
+//! refuses before allocating), then reserved, as is the slot document; and what a loaded
+//! template and an applied document keep in thorvg is reserved again in every later frame drawn
+//! with them. Past the budget the layer is `MEDIA_LIMIT {limit: lottieBytes, value, max}`. The
+//! loops are `fin-graphics`' (`draw_texts`, `decode_images`), so its counted-allocator tests run
+//! the same code. Frames are cached by (fingerprint, slot key, frame,
 //! size) with an LRU bound of [`CACHE_BYTES`]; the slot document is rebuilt only when the slot
 //! key (the plan's slot values, the image slots' fingerprints, the size, the pins) changes.
 //!
@@ -38,9 +44,10 @@ use std::path::Path;
 
 use fin_compositor::{LayerIssue, Picture, RgbaColour, RgbaPicture, base_box};
 use fin_core::eval::{GraphicPlan, Layer, PlanValue};
+use fin_core::layout::TextLayout;
 use fin_core::layout::{Measured, TextMeasurer};
 use fin_core::{AssetKind, CoreError, Rational};
-use fin_graphics::image::{ImageLimits, decode};
+use fin_graphics::lottie::budget::{self, Budget};
 use fin_graphics::lottie::{
     self, PlanSlot, Prepared, SlotImage, SlotValue, Template, TemplateInfo, TextImage, TextSlot,
 };
@@ -57,7 +64,7 @@ pub const CACHE_BYTES: usize = 256 << 20;
 pub const TEMPLATES_KEPT: usize = 4;
 /// The largest raster side drawn.
 pub const MAX_RASTER_SIDE: u32 = 8192;
-/// The most one frame may plan to hold ([`plan_bytes`]).
+/// The most one frame may hold (its [`Budget`]).
 pub const PLAN_LIMIT: u64 = 768 << 20;
 /// The largest dotLottie file read (as the probe's whole-file limit).
 const READ_LIMIT: u64 = 256 << 20;
@@ -74,6 +81,20 @@ struct Loaded {
     template: Option<(Template, TemplateInfo)>,
     texts: Option<String>,
     applied: Option<String>,
+    /// What thorvg keeps of the loaded template and of the applied document
+    /// (`budget::kept_cost`, `budget::kept_slots_cost`), reserved in every frame drawn.
+    kept: u64,
+    kept_slots: u64,
+}
+
+impl Loaded {
+    /// Finisher's copy of the template's JSON.
+    fn json_len(&self) -> usize {
+        self.prepared
+            .json
+            .as_ref()
+            .map_or(self.original.len(), Vec::len)
+    }
 }
 
 struct Frame {
@@ -108,18 +129,6 @@ fn limit(value: u64) -> LayerIssue {
 
 fn hash(v: &serde_json::Value) -> String {
     blake3::hash(v.to_string().as_bytes()).to_hex().to_string()
-}
-
-/// What a frame holds at once, in bytes: the raster and thorvg's canvas, each slot image
-/// three times (pixels, PNG, base64: a PNG is at most a little over its pixels), and the
-/// template's JSON twice.
-pub fn plan_bytes(raster: Size, images: &[Size], json: usize) -> u64 {
-    let px = |s: &Size| u64::from(s.width) * u64::from(s.height);
-    let images: u64 = images.iter().map(|s| px(s).saturating_mul(12)).sum();
-    px(&raster)
-        .saturating_mul(8)
-        .saturating_add(images)
-        .saturating_add((json as u64).saturating_mul(2))
 }
 
 /// The template's JSON, read from the asset's dotLottie file.
@@ -172,6 +181,8 @@ fn loaded<'s>(
             template: None,
             texts: None,
             applied: None,
+            kept: 0,
+            kept_slots: 0,
         },
     );
     Ok(&mut templates[0])
@@ -186,8 +197,8 @@ fn effective_scale(intrinsic: Size, l: &Layer, ctx: &Ctx<'_>) -> f64 {
     fit * sx.abs().max(sy.abs()) * out
 }
 
-/// An image slot's pixels: the image asset `id`, decoded.
-fn image_slot(id: &str, ctx: &Ctx<'_>) -> Result<SlotImage, LayerIssue> {
+/// The image asset `id`'s file, at most `max` bytes (one more: it is longer).
+fn image_file(id: &str, max: u64, ctx: &Ctx<'_>) -> Result<Vec<u8>, LayerIssue> {
     let a = ctx
         .manifest
         .asset(id)
@@ -197,49 +208,74 @@ fn image_slot(id: &str, ctx: &Ctx<'_>) -> Result<SlotImage, LayerIssue> {
         .original
         .as_ref()
         .ok_or_else(|| missing(id, "missing", None))?;
-    let limits = ImageLimits::default();
     let f =
         open_original_in(o, ctx.confine).map_err(|r| missing(id, r.reason, Some(&r.message)))?;
     let mut bytes = Vec::new();
-    f.take(limits.max_bytes + 1)
+    f.take(max.saturating_add(1))
         .read_to_end(&mut bytes)
         .map_err(|e| missing(id, "io", Some(&e.to_string())))?;
-    let d = decode(&bytes, &limits).map_err(issue)?;
-    Ok(SlotImage {
-        size: Size::new(d.width, d.height),
-        rgba8: d.rgba8_premultiplied,
-    })
+    Ok(bytes)
 }
 
-/// A text slot's text drawn by `fin-captions` at `scale` raster px per template unit (`None`:
-/// it draws nothing).
-fn text_image(
+/// A text slot's request (`None`: no words, nothing to draw).
+fn text_req(
     slot: &TextSlot,
     text: &str,
-    scale: f64,
     prepared: &Prepared,
     ctx: &Ctx<'_>,
-) -> Result<Option<TextImage>, CoreError> {
+) -> Result<Option<(Vec<String>, fin_core::layout::TextRequest)>, CoreError> {
     let words = lottie::TextDoc::words(text);
     if words.is_empty() {
         return Ok(None);
     }
     let req = lottie::text_request(&slot.doc, words.clone(), &prepared.fonts, ctx.pins)?;
-    let m = ctx.fonts.measurer();
-    let shaped = fin_captions::shaped_text(m.shape(&req)?)?;
-    let Measured::Layout(layout) = m.measure(&req)? else {
-        // `shape` answered glyphs, so the same request measures.
-        return Err(CoreError::new(
-            "INTERNAL",
-            "a shaped text slot did not measure",
-        ));
+    Ok(Some((words, req)))
+}
+
+/// A text slot's layout by `fin-text` (`None`: nothing to draw).
+fn text_layout(
+    slot: &TextSlot,
+    text: &str,
+    prepared: &Prepared,
+    ctx: &Ctx<'_>,
+) -> Result<Option<TextLayout>, CoreError> {
+    let Some((_, req)) = text_req(slot, text, prepared, ctx)? else {
+        return Ok(None);
     };
+    let m = ctx.fonts.measurer();
+    match m.measure(&req)? {
+        Measured::Layout(l) => Ok(Some(l)),
+        Measured::Unavailable { .. } => {
+            // The faces' bytes are missing: shaping says which, as captions do.
+            fin_captions::shaped_text(m.shape(&req)?)?;
+            Err(CoreError::new(
+                "INTERNAL",
+                "a shaped text slot did not measure",
+            ))
+        }
+    }
+}
+
+/// A text slot's text, laid out as `layout`, drawn by `fin-captions` at `scale` raster px per
+/// template unit (`None`: it draws nothing).
+fn text_image(
+    slot: &TextSlot,
+    text: &str,
+    layout: &TextLayout,
+    scale: f64,
+    prepared: &Prepared,
+    ctx: &Ctx<'_>,
+) -> Result<Option<TextImage>, CoreError> {
+    let Some((words, req)) = text_req(slot, text, prepared, ctx)? else {
+        return Ok(None);
+    };
+    let shaped = fin_captions::shaped_text(ctx.fonts.measurer().shape(&req)?)?;
     let plan = lottie::caption_plan(&slot.doc, &words, layout.clone());
     let r = fin_captions::raster(&plan, &shaped, ctx.fonts.bytes(), scale)?;
     if r.size.width == 0 || r.size.height == 0 {
         return Ok(None);
     }
-    let o = lottie::layout_origin(&slot.doc, &layout);
+    let o = lottie::layout_origin(&slot.doc, layout);
     Ok(Some(TextImage {
         image: SlotImage {
             size: Size::new(r.size.width, r.size.height),
@@ -261,11 +297,13 @@ fn texts<'p>(p: &'p Prepared, g: &'p GraphicPlan) -> Vec<(&'p TextSlot, &'p str)
         .collect()
 }
 
-/// The template with the layer's texts drawn at `scale`, loaded again when they changed.
+/// The template with the layer's texts drawn at `scale` within `b`, loaded again when they
+/// changed.
 fn with_texts(
     t: &mut Loaded,
     g: &GraphicPlan,
     scale: f64,
+    b: &mut Budget,
     ctx: &Ctx<'_>,
 ) -> Result<(), LayerIssue> {
     let k = (scale * TEXT_OVERSAMPLE).clamp(1.0 / 64.0, fin_captions::MAX_SCALE);
@@ -276,38 +314,45 @@ fn with_texts(
         "pins": ctx.pins,
     }));
     if t.template.is_some() && t.texts.as_deref() == Some(key.as_str()) {
-        return Ok(());
+        return b.reserve(t.kept + t.kept_slots, "template").map_err(issue);
     }
-    let mut images = Vec::new();
-    for (slot, text) in &list {
-        if let Some(i) = text_image(slot, text, k, &t.prepared, ctx).map_err(issue)? {
-            images.push((slot.id.as_str(), i));
-        }
-    }
+    // The template loaded before (and its applied document) is freed first.
+    t.template = None;
+    (t.kept, t.kept_slots, t.applied) = (0, 0, None);
+    let p = &t.prepared;
+    let images = budget::draw_texts(
+        b,
+        &list,
+        k,
+        |slot, text| text_layout(slot, text, p, ctx),
+        |slot, text, layout| text_image(slot, text, layout, k, p, ctx),
+    )
+    .map_err(issue)?;
+    let sizes: Vec<Size> = images.iter().map(|(_, i)| i.image.size).collect();
+    b.reserve(budget::instantiated_cost(t.json_len(), &sizes), "template")
+        .map_err(issue)?;
     let refs: Vec<(&str, &TextImage)> = images.iter().map(|(id, i)| (*id, i)).collect();
     let body = t.prepared.instantiate(&t.original, &refs).map_err(issue)?;
-    let planned = plan_bytes(Size::new(0, 0), &[], body.len());
-    if planned > PLAN_LIMIT {
-        return Err(limit(planned));
-    }
-    t.template = None;
+    drop(refs);
+    drop(images);
     let template = Template::load(&body).map_err(issue)?;
     let info = template.info();
+    t.kept = budget::kept_cost(body.len(), &sizes);
     t.template = Some((template, info));
     t.texts = Some(key);
-    t.applied = None;
     Ok(())
 }
 
-/// The layer's other slots as one document (`None`: the template's own values), planned with
-/// the raster before anything is set.
+/// The layer's other slots as one document (`None`: the template's own values), within `b`,
+/// and what thorvg keeps of it once applied.
 fn slot_document(
     t: &Loaded,
     g: &GraphicPlan,
-    raster: Size,
+    b: &mut Budget,
     ctx: &Ctx<'_>,
-) -> Result<Option<String>, LayerIssue> {
+) -> Result<(Option<String>, u64), LayerIssue> {
     let mut values = BTreeMap::new();
+    let mut assets = Vec::new();
     for (id, v) in &g.slots {
         if !t.prepared.slots.contains(id) {
             continue;
@@ -319,25 +364,20 @@ fn slot_document(
             PlanSlot::Value(v) if !image => {
                 values.insert(id.clone(), v);
             }
-            PlanSlot::Asset(a) if image => {
-                values.insert(id.clone(), SlotValue::Image(image_slot(&a, ctx)?));
-            }
+            PlanSlot::Asset(a) if image => assets.push((id.as_str(), a)),
             _ => {}
         }
     }
-    let images: Vec<Size> = values
-        .values()
-        .filter_map(|v| match v {
-            SlotValue::Image(i) => Some(i.size),
-            _ => None,
-        })
-        .collect();
-    let json = t.prepared.json.as_ref().map_or(t.original.len(), Vec::len);
-    let planned = plan_bytes(raster, &images, json);
-    if planned > PLAN_LIMIT {
-        return Err(limit(planned));
+    let items: Vec<(&str, &str)> = assets.iter().map(|(id, a)| (*id, a.as_str())).collect();
+    let decoded = budget::decode_images(b, &items, |a, max| image_file(a, max, ctx), issue)?;
+    let sizes: Vec<Size> = decoded.iter().map(|(_, i)| i.size).collect();
+    for (id, img) in decoded {
+        values.insert(id.to_string(), SlotValue::Image(img));
     }
-    lottie::slots_json(&values, &t.prepared.slots).map_err(issue)
+    b.reserve(budget::slot_doc_cost(&sizes), "slot document")
+        .map_err(issue)?;
+    let doc = lottie::slots_json(&values, &t.prepared.slots).map_err(issue)?;
+    Ok((doc, budget::kept_slots_cost(&sizes)))
 }
 
 /// The slot key: what the slot document depends on besides the template.
@@ -383,7 +423,11 @@ pub(super) fn picture<'a>(
         MAX_RASTER_SIDE,
     );
     let raster_scale = f64::from(size.width) / f64::from(intrinsic.width);
-    with_texts(t, g, raster_scale, ctx)?;
+    let mut b = Budget::new(PLAN_LIMIT);
+    b.reserve(budget::canvas_cost(size), "raster")
+        .and_then(|()| b.reserve(t.json_len() as u64, "template"))
+        .map_err(issue)?;
+    with_texts(t, g, raster_scale, &mut b, ctx)?;
     let info = t.template.as_ref().expect("loaded above").1;
     let frame = lottie::frame_index(g.time, t.rate, 0, i64::from(info.count())) as u32;
     let key = slot_key(g, size, ctx);
@@ -395,13 +439,17 @@ pub(super) fn picture<'a>(
         Some(i) => s.frames.remove(i),
         None => {
             if t.applied.as_deref() != Some(key.as_str()) {
-                let doc = slot_document(t, g, size, ctx)?;
+                // The document applied stays until this one replaces it (reserved in
+                // `with_texts`).
+                let (doc, kept) = slot_document(t, g, &mut b, ctx)?;
                 let (template, _) = t.template.as_mut().expect("loaded above");
+                t.applied = None;
                 match doc {
                     Some(doc) => template.set_slots(&doc).map_err(issue)?,
                     None => template.clear_slots().map_err(issue)?,
                 }
                 t.applied = Some(key.clone());
+                t.kept_slots = kept;
             }
             let (template, _) = t.template.as_mut().expect("loaded above");
             let rgba = template.render(frame, size).map_err(issue)?;
@@ -435,17 +483,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_plan_counts_canvas_images_and_json() {
-        let raster = Size::new(1920, 1080);
-        assert_eq!(plan_bytes(raster, &[], 0), 1920 * 1080 * 8);
-        assert_eq!(
-            plan_bytes(raster, &[Size::new(100, 10)], 1000),
-            1920 * 1080 * 8 + 100 * 10 * 12 + 2000
-        );
-        // The largest raster fits the plan; a slot image of 81 Mpx does not.
+    fn the_budget_holds_the_largest_raster_and_refuses_a_huge_slot() {
         let side = Size::new(MAX_RASTER_SIDE, MAX_RASTER_SIDE);
-        assert!(plan_bytes(side, &[], 0) <= PLAN_LIMIT);
-        assert!(plan_bytes(raster, &[Size::new(9000, 9000)], 0) > PLAN_LIMIT);
-        assert_eq!(plan_bytes(side, &[side; 4], usize::MAX), u64::MAX);
+        assert_eq!(budget::canvas_cost(side), 8 * 8192 * 8192);
+        // The largest raster and a rewritable template fit with room for a caption raster.
+        let mut b = Budget::new(PLAN_LIMIT);
+        b.reserve(budget::canvas_cost(side), "raster").unwrap();
+        b.reserve(2 * lottie::REWRITE_LIMIT as u64, "template")
+            .unwrap();
+        assert!(b.remaining() >= 192 << 20);
+        // A slot image of 81 Mpx does not fit beside a 1080p raster.
+        let mut b = Budget::new(PLAN_LIMIT);
+        b.reserve(budget::canvas_cost(Size::new(1920, 1080)), "raster")
+            .unwrap();
+        let e = b
+            .reserve(budget::image_cost(Size::new(9000, 9000)), "image slot")
+            .unwrap_err();
+        assert_eq!(e.code, "MEDIA_LIMIT");
+        assert_eq!(e.details["limit"], "lottieBytes");
+        assert_eq!(e.details["max"], PLAN_LIMIT);
     }
 }

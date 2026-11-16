@@ -13,8 +13,9 @@ description = "Layer rasters for the compositor: still images, SVG and (native o
 default = ["image", "svg"]
 image = ["dep:png", "dep:zune-jpeg", "dep:image-webp", "dep:kamadak-exif"]
 svg = ["dep:resvg", "dep:usvg", "dep:imagesize", "dep:simplecss"]
-# `lottie` takes `png` too: slot images reach thorvg as PNGs Finisher encodes.
-lottie = ["dep:fin-thorvg-sys", "dep:png", "dep:serde"]
+# `lottie` takes `png` too: slot images reach thorvg as PNGs Finisher encodes; and `image`:
+# image slots are decoded within the frame's budget (`lottie::budget`).
+lottie = ["image", "dep:fin-thorvg-sys", "dep:png", "dep:serde"]
 # The fixture writers of `image::testing` (PNG, WebP lossless, a baseline and progressive JPEG
 # and ICC/EXIF blocks), for tests.
 testing = ["image"]
