@@ -132,6 +132,10 @@
     "reason": "The media cache lists, moves and removes its own entry directories under server data (cache/media/); never a library path. Entry files are opened through fin-shm's checked open."
   },
   {
+    "path": "crates/fin-node/src/media/locate.rs",
+    "reason": "Resolves an absolute media or font original (the user's file wherever it is, host links such as macOS /var included); the file is then opened through fin_library::open_for_read and its fingerprint or SHA-256 checked through that handle. Never a library path."
+  },
+  {
     "path": "crates/fin-node/tests/media_cache.rs",
     "reason": "Tests build and inspect temporary cache trees by path; none is a library reader."
   },

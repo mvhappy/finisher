@@ -17,6 +17,7 @@ import { MEDIA_WAVEFORM, mediaWaveformKind, waveDedupe } from "../src/jobs/kinds
 import { BATCH_MEMORY } from "../src/media/memory.ts";
 import { makePcmService } from "../src/media/pcm.ts";
 import { makeWaveService } from "../src/media/wave.ts";
+import { inProject } from "./support/media.ts";
 import { closeCaches, openCache } from "./support/media-caches.ts";
 import { closeTestEngines, testEngine } from "./support/jobs.ts";
 
@@ -129,7 +130,8 @@ async function project(serverData: string, fp: string, onTrack: boolean): Promis
   const dir = join(mkdtempSync(join(work, "proj-")), "p");
   const engine = await Engine.create(serverData, dir, "Wave", "30");
   engines.push(engine);
-  await engine.commit(tx("t1", 0, [{ op: "asset.add", id: "$a1", path: stereo, duration: "3", audio: { sampleRate: 44100, channels: 2 }, fingerprint: fp }]));
+  // Inside the project folder: granted whatever its made-up (or `test-*`) fingerprint.
+  await engine.commit(tx("t1", 0, [{ op: "asset.add", id: "$a1", path: inProject(dir, stereo), duration: "3", audio: { sampleRate: 44100, channels: 2 }, fingerprint: fp }]));
   if (onTrack) {
     const snap = JSON.parse(await engine.snapshot("main")) as { rev: number; project: { timelines: Array<{ id: string }>; assets: object } };
     const asset = Object.keys(snap.project.assets)[0]!;

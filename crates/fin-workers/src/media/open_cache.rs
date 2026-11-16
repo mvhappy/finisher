@@ -103,6 +103,22 @@ pub fn open_original_in(o: &OriginalFile, confine: Option<&Path>) -> Result<File
     })
 }
 
+/// Why `a` has no original in its manifest, as `ORIGINALS_MISSING {reason}` says it, and the
+/// message: the host's refusal (`link`, `escapes`, `changed`, `cloudOnly`: 6E Task 7b), else
+/// `notFound`.
+pub fn absent(a: &ManifestAsset) -> (&str, String) {
+    match a.refused.as_deref() {
+        Some(why) => (
+            why,
+            format!("asset {}'s file may not be read ({why})", a.asset),
+        ),
+        None => (
+            "notFound",
+            format!("asset {}'s file is not on this machine", a.asset),
+        ),
+    }
+}
+
 /// `ORIGINALS_MISSING` for `asset`.
 pub fn missing(asset: &str, reason: &str, message: Option<&str>) -> LayerIssue {
     let mut details = json!({ "asset": asset, "reason": reason });

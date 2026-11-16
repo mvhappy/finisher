@@ -198,3 +198,24 @@ fn an_asset_not_in_the_manifest_or_missing_is_typed() {
     assert_eq!(e.code, "ORIGINALS_MISSING");
     assert_eq!(e.details["reason"], "changed");
 }
+
+#[test]
+fn an_original_the_host_refused_reports_its_reason() {
+    // The host lists no original and says why (6E Task 7b re-check): a link inside the project,
+    // an absolute original whose fingerprint is not the model's. The error says that reason,
+    // never `notFound`.
+    let fx = Fixture::new();
+    let job = fx.job(None);
+    let path = job.path("in/manifest.json");
+    let mut m: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    for a in m["assets"].as_array_mut().unwrap() {
+        a["original"] = serde_json::Value::Null;
+        a["refused"] = "link".into();
+    }
+    std::fs::write(&path, serde_json::to_vec(&m).unwrap()).unwrap();
+    let run = probe(&job, &params(&fx.av1_id, "fp-av1"));
+    let e = run.error();
+    assert_eq!(e.code, "ORIGINALS_MISSING");
+    assert_eq!(e.details["reason"], "link");
+    assert!(!e.message.contains("not on this machine"), "{}", e.message);
+}

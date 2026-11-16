@@ -12,6 +12,8 @@
 mod facts;
 #[path = "../src/media/inputs.rs"]
 mod inputs;
+#[path = "../src/media/locate.rs"]
+mod locate;
 #[path = "../src/media/render_inputs.rs"]
 mod render_inputs;
 

@@ -30,16 +30,14 @@
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 use fin_core::eval::range::references;
 use fin_core::layout::TextMeasurer;
 use fin_core::view::timeline_end;
 use fin_core::{Asset, AssetKind, CoreError, Project, Rational};
-use fin_library::RawRel;
 use fin_library::placeholder::attrs_of;
-use fin_library::source::{NativeSource, Source};
-use fin_library::types::{EntryType, Expect, OpenError};
+use fin_library::types::{Expect, OpenError};
 use fin_media::export::facts::{
     AudioCodecFact, CodecFact, OriginalFact, OriginalState, RangeFacts, RenderFacts, VideoCodecFact,
 };
@@ -48,7 +46,7 @@ use fin_probe::FileMeta;
 use fin_store::Store;
 use serde_json::json;
 
-use super::inputs::{escapes, resolve};
+use super::locate::{CHANGED, CLOUD_ONLY, ESCAPES, LINK, Located, locate};
 
 /// What [`read`] takes from the store.
 pub struct Read {
@@ -159,48 +157,11 @@ fn refused(e: &OpenError) -> OriginalState {
     }
 }
 
-/// `dir` (an original's directory) as its own parent lists it, before it is opened: a
-/// placeholder directory is `cloudOnly`, a name that is gone or not a directory `missing`. A
-/// link, the filesystem root or a parent that cannot be read is left to the open itself.
-fn check_dir(dir: &Path) -> Result<(), OriginalState> {
-    let (Some(up), Some(name)) = (dir.parent(), dir.file_name().and_then(|n| n.to_str())) else {
-        return Ok(());
-    };
-    let Ok(src) = source(up) else {
-        return Ok(());
-    };
-    let Ok(root) = src.open_dir(&RawRel::root()) else {
-        return Ok(());
-    };
-    match src.stat_child(&root, name.as_bytes()) {
-        Ok(None) => Err(OriginalState::Missing),
-        Ok(Some(e)) => match e.entry_type {
-            EntryType::Dir if attrs_of(EntryType::Dir, e.attrs).is_some() => {
-                Err(OriginalState::CloudOnly)
-            }
-            EntryType::Dir | EntryType::Symlink => Ok(()),
-            _ => Err(OriginalState::Missing),
-        },
-        Err(_) => Ok(()),
-    }
-}
-
-/// The native source of `dir`, behind the library's test overlay in test builds (which marks
-/// real files as placeholders, plan 5D Task 4).
-fn source(dir: &Path) -> std::io::Result<Arc<dyn Source>> {
-    let native: Arc<dyn Source> = Arc::new(NativeSource::new(dir));
-    #[cfg(feature = "test-hooks")]
-    {
-        fin_library::overlay::wrap(dir, native)
-    }
-    #[cfg(not(feature = "test-hooks"))]
-    {
-        Ok(native)
-    }
-}
-
 /// The state of asset `id`'s original (`asset`, absent from the project: `missing`), its fast
-/// fingerprint and, for a media original, what its shallow probe says it holds.
+/// fingerprint and, for a media original, what its shallow probe says it holds. The original is
+/// found as the job manifests find it ([`super::locate`]): inside the project a link at any
+/// component is `link` here already, so a render that passes its facts is granted the file its
+/// worker opens.
 pub fn original(
     project_dir: &Path,
     id: &str,
@@ -210,69 +171,53 @@ pub fn original(
         return (fact(id, None, OriginalState::Missing), None);
     };
     let kind = Some(a.kind);
-    if escapes(Path::new(&a.path)) {
-        return (fact(id, kind, OriginalState::Escapes), None);
-    }
-    let path = resolve(project_dir, &a.path);
-    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
-        return (fact(id, kind, OriginalState::Missing), None);
+    let found = match locate(project_dir, &a.path) {
+        Ok(found) => found,
+        Err(why) => return (fact(id, kind, state_of(why)), None),
     };
-    let Some(rel) = name
-        .to_str()
-        .and_then(|n| RawRel::new(vec![n.as_bytes().to_vec()]).ok())
-    else {
-        // A name the manifest cannot carry is no original a worker can open.
-        return (fact(id, kind, OriginalState::Missing), None);
-    };
-    match open(dir, &rel) {
-        Ok(file) => read_original(id, a, &path, file),
+    match open(&found) {
+        Ok(file) => read_original(id, a, &found.path, file),
         Err(state) => (fact(id, kind, state), None),
     }
 }
 
-/// Stats `rel` below `dir` without following a link and opens it through the library's opener,
-/// or the state that stops it. A placeholder flagged by its attributes is never opened.
-fn open(dir: &Path, rel: &RawRel) -> Result<File, OriginalState> {
-    check_dir(dir)?;
-    // A directory that is gone, or a file where a directory should be (`ENOTDIR`, at the open
-    // or at the lookup inside it), holds no original.
-    let gone = |e: std::io::Error| match e.kind() {
-        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => OriginalState::Missing,
-        _ => OriginalState::Io,
-    };
-    let src = source(dir).map_err(gone)?;
-    let root = src.open_dir(&RawRel::root()).map_err(gone)?;
-    let name = rel.components().last().map_or(&[][..], Vec::as_slice);
-    let entry = src.stat_child(&root, name).map_err(gone)?;
-    let expect = match entry {
-        Some(e) if attrs_of(e.entry_type, e.attrs).is_some() => {
-            return Err(OriginalState::CloudOnly);
+/// A refusal of [`locate`] as a state (`None`: no regular file can be there).
+fn state_of(why: Option<&str>) -> OriginalState {
+    match why {
+        Some(ESCAPES) => OriginalState::Escapes,
+        Some(LINK) => OriginalState::Link,
+        Some(CLOUD_ONLY) => OriginalState::CloudOnly,
+        Some(CHANGED) => OriginalState::Changed,
+        Some(_) => OriginalState::Io,
+        None => OriginalState::Missing,
+    }
+}
+
+/// Opens the file `found` names through the library's opener, or the state that stops it. A
+/// placeholder flagged by its attributes is never opened.
+fn open(found: &Located) -> Result<File, OriginalState> {
+    match (&found.leaf, found.expect()) {
+        (Some(e), _) if attrs_of(e.entry_type, e.attrs).is_some() => Err(OriginalState::CloudOnly),
+        (Some(_), Some(expect)) => {
+            fin_library::open_for_read(&found.root, &found.rel, &expect, false)
+                .map_err(|e| refused(&e))
         }
-        Some(e) if e.entry_type == EntryType::Symlink => return Err(OriginalState::Link),
-        Some(e) if e.entry_type == EntryType::File => Expect {
-            size: e.size,
-            mtime_ns: e.mtime_ns,
-            file_id: e.file_id,
-            dev: None,
-        },
-        Some(_) => return Err(OriginalState::Missing),
         // Nothing there: the opener tells a stub listed for it (cloud-only) from a file that is
         // gone, without reading anything.
-        None => {
+        _ => {
             let none = Expect {
                 size: 0,
                 mtime_ns: 0,
                 file_id: None,
                 dev: None,
             };
-            return match fin_library::open_for_read(dir, rel, &none, false) {
+            match fin_library::open_for_read(&found.root, &found.rel, &none, false) {
                 Err(OpenError::CloudOnly) => Err(OriginalState::CloudOnly),
                 Err(OpenError::NameSurrogate) => Err(OriginalState::Link),
                 _ => Err(OriginalState::Missing),
-            };
+            }
         }
-    };
-    fin_library::open_for_read(dir, rel, &expect, false).map_err(|e| refused(&e))
+    }
 }
 
 /// The fingerprint (and, for media, the shallow probe) of an opened original, from that handle.
@@ -320,10 +265,9 @@ fn read_original(
 
 #[cfg(test)]
 mod tests {
-    use super::{escapes, refused};
+    use super::refused;
     use fin_library::types::OpenError;
     use fin_media::export::facts::OriginalState;
-    use std::path::Path;
 
     #[test]
     fn opener_refusals_map_to_states() {
@@ -338,16 +282,6 @@ mod tests {
         ];
         for (e, want) in rows {
             assert_eq!(refused(&e), want, "{e:?}");
-        }
-    }
-
-    #[test]
-    fn relative_paths_that_climb_out_escape() {
-        for p in ["media/a.mov", "./a.mov", "media/../a.mov", "/abs/../x.mov"] {
-            assert!(!escapes(Path::new(p)), "{p}");
-        }
-        for p in ["../a.mov", "media/../../a.mov", ".."] {
-            assert!(escapes(Path::new(p)), "{p}");
         }
     }
 }

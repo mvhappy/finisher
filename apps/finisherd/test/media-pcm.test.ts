@@ -25,6 +25,7 @@ import { MEDIA_SYSTEM_OWNER } from "../src/media/proxy.ts";
 import { mediaWiring } from "../src/media/wiring.ts";
 import { makeProjectRegistry } from "../src/projects.ts";
 import { libraryExpect } from "./support/library-expect.ts";
+import { inProject } from "./support/media.ts";
 import { closeCaches, openCache } from "./support/media-caches.ts";
 import { closeTestEngines, testEngine, until } from "./support/jobs.ts";
 
@@ -159,7 +160,8 @@ async function project(serverData: string, fp: string, path = stereo, duration =
   const dir = join(mkdtempSync(join(work, "proj-")), "p");
   const engine = await Engine.create(serverData, dir, "Pcm", "30");
   engines.push(engine);
-  await engine.commit(tx("t1", 0, [{ op: "asset.add", id: "$a1", path, duration, audio: { sampleRate: 48000, channels: 2 }, fingerprint: fp }]));
+  // Inside the project folder: granted whatever its made-up (or `test-*`) fingerprint.
+  await engine.commit(tx("t1", 0, [{ op: "asset.add", id: "$a1", path: inProject(dir, path), duration, audio: { sampleRate: 48000, channels: 2 }, fingerprint: fp }]));
   return engine;
 }
 

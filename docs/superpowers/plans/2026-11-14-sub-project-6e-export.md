@@ -322,7 +322,7 @@ media.render { projectId, timeline?, branch, from?, to?, template?, purpose?: "e
 
 - [ ] Tests → FAIL; implement; `rtk cargo test -p fin-node` → PASS. **Commit** `feat(node): render job inputs over a whole range at the checked rev, originals only`.
 
-**As built, containment re-check (2026-11-16, `sp6e-contain`):** every manifest original and font file (look, listen, render and every asset job) is now reached by `inputs::walk`, one no-follow component at a time from the project folder (relative paths) or the filesystem root (absolute ones), so a link anywhere on the path is refused `link`, `..` above the folder or in an absolute path is `escapes`, and an absolute media original is granted only when its fast fingerprint, read through that no-follow open, is the model's (`changed` otherwise).
+**As built, containment re-check (2026-11-16, `sp6e-contain`):** every manifest original and font file (look, listen, render and every asset job) and every render fact is found by `media/locate.rs`: a relative path is walked one no-follow component at a time from the project folder (a link anywhere is `link`, `..` above it `escapes`), and an absolute one is resolved following host links, opened no-follow and granted only when its fast fingerprint (fonts: SHA-256) read through that handle is the model's (`changed` otherwise).
 
 ### Task 8a: The preflight function — tier: opus — B
 

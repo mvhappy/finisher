@@ -7,6 +7,8 @@
 
 #[path = "../src/media/inputs.rs"]
 mod inputs;
+#[path = "../src/media/locate.rs"]
+mod locate;
 
 mod tests {
 
@@ -139,7 +141,8 @@ mod tests {
         {
             let link = dir.join("link.mov");
             std::os::unix::fs::symlink(&file, &link).unwrap();
-            assert!(original_file(&link).is_none());
+            // An absolute path is resolved: the link's target, with its fingerprint.
+            assert_eq!(original_file(&link).unwrap().path, file.to_str().unwrap());
         }
     }
 
@@ -441,20 +444,66 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn an_absolute_path_through_a_link_is_refused_even_with_its_fingerprint() {
+    fn an_absolute_path_through_host_links_is_granted_by_its_fingerprint() {
+        // macOS `/var` → `/private/var`, a symlinked home or volume: an absolute original is
+        // resolved, and its content (the fingerprint through the handle) is the check.
         let (_tmp, dir, secret) = tree();
         let base = dir.parent().unwrap();
         std::os::unix::fs::symlink(secret.parent().unwrap(), base.join("via")).unwrap();
+        std::os::unix::fs::symlink(&secret, base.join("leaf.mp4")).unwrap();
         let fp = fin_probe::fingerprint(&secret).unwrap();
-        let through = base.join("via").join("id_rsa");
-        let (original, why) = manifest_original(&dir, through.to_str().unwrap(), &fp);
+        let real = secret.to_str().unwrap();
+        let s = |p: std::path::PathBuf| p.to_str().unwrap().to_owned();
+        for through in [
+            s(base.join("via").join("id_rsa")),
+            s(base.join("leaf.mp4")),
+            s(dir.join("..").join("outside").join("id_rsa")),
+        ] {
+            let (original, why) = manifest_original(&dir, &through, &fp);
+            assert_eq!(original.map(|o| o.path).as_deref(), Some(real), "{through}");
+            assert_eq!(why, None, "{through}");
+            // Without the file's own fingerprint it is never granted, however it is reached.
+            let (original, why) = manifest_original(&dir, &through, "fp1:0000");
+            assert!(original.is_none(), "{through}");
+            assert_eq!(why.as_deref(), Some("changed"), "{through}");
+        }
+        let p = project_of(vec![media_asset(
+            "a1",
+            &s(base.join("via").join("id_rsa")),
+            &fp,
+        )]);
+        for m in [look(&p, &dir), render(&p, &dir)] {
+            assert_eq!(source_files(&m), [real]);
+        }
+        // A link that leads nowhere is no file.
+        std::os::unix::fs::symlink(base.join("nowhere"), base.join("dangling.mp4")).unwrap();
+        let (original, _) = manifest_original(&dir, &s(base.join("dangling.mp4")), &fp);
         assert!(original.is_none());
-        assert_eq!(why.as_deref(), Some("link"));
-        // A `..` in an absolute path is refused too: a stored absolute path is canonical.
-        let climbing = dir.join("..").join("outside").join("id_rsa");
-        let (original, why) = manifest_original(&dir, climbing.to_str().unwrap(), &fp);
-        assert!(original.is_none());
-        assert_eq!(why.as_deref(), Some("escapes"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_absolute_font_through_a_host_link_is_granted_by_its_hash() {
+        let (_tmp, dir, secret) = tree();
+        let base = dir.parent().unwrap();
+        let face = secret.parent().unwrap().join("face.ttf");
+        fs::write(&face, b"good").unwrap();
+        std::os::unix::fs::symlink(secret.parent().unwrap(), base.join("via")).unwrap();
+        let sha = fin_fonts::sha256_hex(b"good");
+        let through = base.join("via").join("face.ttf");
+        let mut p = project_of(vec![
+            font_asset("f1", through.to_str().unwrap(), &sha),
+            // The secret through the same link, claiming a cached face's hash: never granted.
+            font_asset(
+                "f2",
+                base.join("via").join("id_rsa").to_str().unwrap(),
+                &sha,
+            ),
+        ]);
+        p.fonts.pins.insert("k1".into(), pin(&sha));
+        for m in [look(&p, &dir), render(&p, &dir)] {
+            assert_eq!(source_files(&m), [face.to_str().unwrap()]);
+        }
     }
 
     #[test]

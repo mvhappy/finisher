@@ -11,6 +11,8 @@
 mod facts;
 #[path = "../src/media/inputs.rs"]
 mod inputs;
+#[path = "../src/media/locate.rs"]
+mod locate;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -303,6 +305,35 @@ fn a_link_is_never_followed() {
     assert!(f.originals.iter().all(|o| o.fingerprint.is_none()));
 }
 
+/// The manifests' rule at preflight (6E Task 7b re-check): a relative path through a linked
+/// folder is `link` here already, never read; an absolute one is resolved (a host link such as
+/// macOS `/var` is normal) and read, its fingerprint the check.
+#[cfg(unix)]
+#[test]
+fn a_linked_folder_is_a_link_inside_the_project_and_resolved_outside() {
+    let tmp = TempDir::new().unwrap();
+    let base = fs::canonicalize(tmp.path()).unwrap();
+    let dir = base.join("p");
+    fs::create_dir_all(dir.join("media")).unwrap();
+    let fp = write(&base.join("outside"), "real.mov", 1);
+    std::os::unix::fs::symlink(base.join("outside"), dir.join("linked")).unwrap();
+    std::os::unix::fs::symlink(base.join("outside"), dir.join("media").join("deep")).unwrap();
+    std::os::unix::fs::symlink(base.join("outside"), base.join("via")).unwrap();
+    let through = base.join("via").join("real.mov");
+    let p = one_clip(vec![
+        media("a1", "linked/real.mov", &fp),
+        media("a2", "media/deep/real.mov", &fp),
+        media("a3", through.to_str().unwrap(), &fp),
+    ]);
+    let f = facts(&at(p, &dir), "tl1", None, None, None).unwrap();
+    assert_eq!(state(&f, "a1"), OriginalState::Link);
+    assert_eq!(state(&f, "a2"), OriginalState::Link);
+    assert_eq!(state(&f, "a3"), OriginalState::Ok);
+    let a3 = f.originals.iter().find(|o| o.asset == "a3").unwrap();
+    assert_eq!(a3.fingerprint_matches, Some(true));
+    assert!(f.originals[..2].iter().all(|o| o.fingerprint.is_none()));
+}
+
 #[test]
 fn cloud_only_not_hydrated() {
     // A file that is gone while a sync client's stub stands for it (every OS's rule, 5D
@@ -330,12 +361,19 @@ fn cloud_only_placeholder_never_opened() {
     let dir = tmp.path().join("media");
     let fp = write(&dir, "evicted.mov", 1);
     let fp2 = write(&dir, "local.mov", 2);
-    let log = tmp.path().join("opens.ndjson");
+    // The open log lives outside the overlay's root.
+    let logs = TempDir::new().unwrap();
+    let log = logs.path().join("opens.ndjson");
+    // At the project folder: originals are looked up from there (6E Task 7b re-check).
     let spec = serde_json::json!({
         "openLog": log,
-        "paths": { "evicted.mov": { "placeholder": "dataless" } },
+        "paths": { "media/evicted.mov": { "placeholder": "dataless" } },
     });
-    fs::write(dir.join(fin_library::overlay::FILE), spec.to_string()).unwrap();
+    fs::write(
+        tmp.path().join(fin_library::overlay::FILE),
+        spec.to_string(),
+    )
+    .unwrap();
     let p = one_clip(vec![
         media("a1", "media/evicted.mov", &fp),
         media("a2", "media/local.mov", &fp2),
