@@ -3,6 +3,7 @@
 //! [`frame_pair_at`], beside it, the two frames a blended clip mixes (6D Decision 26).
 
 use std::cmp::Ordering;
+use std::ops::Range;
 
 use fin_core::{CoreError, Rational};
 use serde_json::json;
@@ -181,8 +182,11 @@ pub fn frame_at(table: &SampleTable, s: Rational) -> FrameAt {
 /// alone (`a = b`, `w = 0`) when `s` is exactly a frame's pts, at or past the last frame's pts,
 /// or before the first: then `a` is the frame [`frame_at`] shows, so drawing it is drawing
 /// without blending. Whenever `a ≠ b`, [`frame_at`]'s frame is one of the two. With a clip's
-/// out-point ([`frame_pair_at`]'s `out`), also one frame when `b` would be at or past it: `a`,
-/// the last frame inside the clip (which [`frame_at`] shows only up to the midpoint).
+/// source range `[in, out)` ([`frame_pair_at`]'s `range`) and `s` inside it, also one frame
+/// when the pair would reach outside it: `a` (the last frame inside, which [`frame_at`] shows
+/// only up to the midpoint) when `b`'s pts is at or past `out`; `b` (the first frame inside,
+/// which [`frame_at`] shows only past the midpoint) when `a`'s pts is before `in`; and
+/// [`frame_at`]'s frame when both are outside (no frame's pts falls in the range).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FramePairAt {
     /// Indices into [`SampleTable::frames`]; `b` is `a` or `a + 1`.
@@ -227,13 +231,19 @@ fn ratio(num: u128, den: u128) -> Rational {
     Rational::new(n as i64, d as i64).expect("a positive denominator")
 }
 
-/// The pair of frames around source time `s` (see [`FramePairAt`]), bounded by the clip's
-/// source out-point `out` when there is one (6D Decision 26, owner amendment 2026-11-15:
-/// `Layer.source.out`): when `b`'s pts is at or past `out`, `a` is drawn alone, so a cut in
-/// the source right after the out-point never ghosts into the clip's last frames; at or past
-/// `out` itself (a transition's handle) the frame is [`frame_at`]'s, as without blending.
+/// The pair of frames around source time `s` (see [`FramePairAt`]), kept inside the clip's
+/// source range `[in, out)` when there is one (6D Decision 26, owner amendment 2026-11-15 and
+/// Owner question 14: `Layer.source.in` / `.out`): while `s` is in the range, a pair reaching
+/// a frame before `in` or at or past `out` draws the frame inside alone, so a cut in the
+/// source just outside the range never ghosts into the clip's first or last frames. Outside
+/// the range (a transition's handles: past `out` on the outgoing side, before `in` on the
+/// incoming one) the pair is the unbounded one, since handle footage is shown deliberately.
 /// Every comparison is exact (`s·timescale` against `pts` in 128-bit integers). O(log n).
-pub fn frame_pair_at(table: &SampleTable, s: Rational, out: Option<Rational>) -> FramePairAt {
+pub fn frame_pair_at(
+    table: &SampleTable,
+    s: Rational,
+    range: Option<Range<Rational>>,
+) -> FramePairAt {
     let frames = &table.frames;
     let ts = table.timescale as i128;
     let den = s.den() as i128;
@@ -250,19 +260,26 @@ pub fn frame_pair_at(table: &SampleTable, s: Rational, out: Option<Rational>) ->
         w: Rational::zero(),
         out_of_range,
     };
-    if out.is_some_and(|o| s >= o) {
-        return single(nearest.index);
-    }
-    // pts(i) ≥ out  ⇔  pts(i)·out.den ≥ out.num·timescale  (out.den > 0).
-    let past_out = |i: usize| {
-        out.is_some_and(|o| frames[i].pts as i128 * o.den() as i128 >= o.num() as i128 * ts)
-    };
     if k == 0 {
         return single(0);
     }
     let a = k - 1;
-    if a + 1 == frames.len() || at(a) == scaled || past_out(a + 1) {
+    if a + 1 == frames.len() || at(a) == scaled {
         return single(a);
+    }
+    // pts(i) against a bound `x`: pts(i)·x.den against x.num·timescale (x.den > 0).
+    let cmp = |i: usize, x: Rational| {
+        (frames[i].pts as i128 * x.den() as i128).cmp(&(x.num() as i128 * ts))
+    };
+    if let Some(r) = range.filter(|r| r.contains(&s)) {
+        let before = cmp(a, r.start) == Ordering::Less;
+        let past = cmp(a + 1, r.end) != Ordering::Less;
+        match (before, past) {
+            (true, true) => return single(nearest.index),
+            (true, false) => return single(a + 1),
+            (false, true) => return single(a),
+            (false, false) => {}
+        }
     }
     let (num, span) = (scaled - at(a), at(a + 1) - at(a));
     FramePairAt {

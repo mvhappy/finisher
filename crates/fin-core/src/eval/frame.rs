@@ -22,7 +22,7 @@ use crate::eval::plan::{
     FramePlan, GraphicPlan, ItemKind, Layer, NestedPlan, PlanCrop, PlanTransform,
 };
 use crate::eval::resolve::Resolver;
-use crate::eval::source::{clip_out, source_of, template_time};
+use crate::eval::source::{clip_range, source_of, template_time};
 use crate::eval::transition::TrackIndex;
 use crate::eval::{check_frame, timeline_of};
 use crate::layout::TextMeasurer;
@@ -161,12 +161,13 @@ impl<'a> Ctx<'a> {
             nested: None,
             children: None,
         };
-        // A blended clip's pair stays inside its source range (Decision 26's owner amendment);
-        // written only under `blend`, so other plans keep their bytes.
+        // A blended clip's pair stays inside its source range (Decision 26, Owner questions 13
+        // and 14); written only under `blend`, so other plans keep their bytes.
         if layer.frame_blend == FrameBlend::Blend
             && let Some(s) = &mut layer.source
+            && let Some((i, o)) = clip_range(item)?
         {
-            s.out = clip_out(item)?;
+            (s.r#in, s.out) = (Some(i), Some(o));
         }
         match &item.body {
             ItemBody::Clip { .. } | ItemBody::Image { .. } => {}

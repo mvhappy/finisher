@@ -23,14 +23,17 @@ pub(crate) fn template_time(source_in: Rational, local: Rational) -> Result<Rati
     Ok(source_in.checked_add(local)?.max(Rational::zero()))
 }
 
-/// A clip's source out-point, `sourceIn + duration × speed` (plan 6D Decision 26, owner
-/// amendment 2026-11-15): the end of the source range it uses (speed is always positive, so
-/// that range runs forward from `sourceIn`). `None` for other kinds.
-pub(crate) fn clip_out(item: &Item) -> Result<Option<Rational>, CoreError> {
+/// A clip's source range, `sourceIn` to its out-point `sourceIn + duration × speed` (plan 6D
+/// Decision 26, owner amendment 2026-11-15 and Owner question 14): the source it uses (speed
+/// is always positive, so the range runs forward from `sourceIn`). `None` for other kinds.
+pub(crate) fn clip_range(item: &Item) -> Result<Option<(Rational, Rational)>, CoreError> {
     match &item.body {
         ItemBody::Clip {
             source_in, speed, ..
-        } => Ok(Some(clip_time(*source_in, *speed, item.duration)?)),
+        } => Ok(Some((
+            *source_in,
+            clip_time(*source_in, *speed, item.duration)?,
+        ))),
         _ => Ok(None),
     }
 }
@@ -42,6 +45,7 @@ pub(crate) fn source_of(item: &Item, local: Rational) -> Result<Option<SourceRef
         Some(SourceRef {
             asset: asset.clone(),
             time,
+            r#in: None,
             out: None,
         })
     };

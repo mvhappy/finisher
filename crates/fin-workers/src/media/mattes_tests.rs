@@ -71,6 +71,7 @@ fn layer(kind: ItemKind, matte: &str, time: Rational) -> Layer {
     l.source = Some(SourceRef {
         asset: "v".into(),
         time: Rational::zero(),
+        r#in: None,
         out: None,
     });
     l.mask = Some(MaskPlan {

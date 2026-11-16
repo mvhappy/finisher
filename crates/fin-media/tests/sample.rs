@@ -476,16 +476,15 @@ fn pair_past_last_frame_single() {
 }
 
 /// The pair never reaches the clip's out-point (6D Decision 26, owner amendment 2026-11-15):
-/// when `b`'s pts is at or past `out`, `a` is drawn alone (`w = 0`), so a cut in the source
-/// right after the out-point never ghosts into the clip's last frames; a pair whose `b` is
-/// inside still blends; at or past the out-point itself (a transition's handle) the frame is
-/// [`frame_at`]'s, as without blending.
+/// while `s` is inside the clip's source range, when `b`'s pts is at or past `out`, `a` is
+/// drawn alone (`w = 0`), so a cut in the source right after the out-point never ghosts into
+/// the clip's last frames; a pair whose `b` is inside still blends.
 #[test]
 fn pair_clamped_to_out_point() {
     // 24 fps from 0: frame 48 at 2 s.
     let t = cfr(24, 1, 100, 0);
     let pair_out = |s, out| {
-        let p = frame_pair_at(&t, s, Some(out));
+        let p = frame_pair_at(&t, s, Some(r(0, 1)..out));
         assert_eq!(p.out_of_range, frame_at(&t, s).out_of_range, "s = {s}");
         (p.a, p.b, p.w)
     };
@@ -505,23 +504,85 @@ fn pair_clamped_to_out_point() {
     // An out-point between two frames: `b` past it is not drawn; a `b` before it is.
     assert_eq!(pair_out(r(189, 96), r(95, 48)), (47, 47, zero));
     assert_eq!(pair_out(r(187, 96), r(95, 48)), (46, 47, r(3, 4)));
-    // At or past the out-point: the nearest frame, as `none` draws it.
-    for s in [r(2, 1), r(193, 96), r(61, 30), r(1_000, 1)] {
-        let want = frame_at(&t, s).index;
-        assert_eq!(pair_out(s, r(2, 1)), (want, want, zero), "s = {s}");
-    }
-    // Every time before the out-point: `b` inside it, or one frame, the earlier.
-    for k in 0..=480 {
+    // Every time inside the range: `b` inside it, or one frame, the earlier.
+    for k in 0..480 {
         let s = r(k, 240);
         let (a, b, w) = pair_out(s, r(2, 1));
-        if s < r(2, 1) {
-            assert!(
-                t.pts_seconds(b) < r(2, 1) || (a == b && w == zero),
-                "s = {s}"
-            );
-            assert!(t.pts_seconds(a) <= s, "s = {s}");
-            assert_eq!(a, pair(&t, s).0, "s = {s}");
-        }
+        assert!(
+            t.pts_seconds(b) < r(2, 1) || (a == b && w == zero),
+            "s = {s}"
+        );
+        assert!(t.pts_seconds(a) <= s, "s = {s}");
+        assert_eq!(a, pair(&t, s).0, "s = {s}");
+    }
+}
+
+/// The pair never reaches before the clip's in-point either (6D Decision 26, Owner question
+/// 14): `sourceIn` is any rational, so `a` can be a frame before it. A 24 fps source on a 30
+/// fps timeline with `sourceIn = 61/30`: at `s = 61/30` the unbounded pair is frames 48 (pts
+/// 2, before the in-point) and 49 at `w = 4/5`; bounded, 49 alone, the frame `frame_at` shows
+/// there. An in-point before the midpoint of 48 and 49 still draws 49, the first frame inside
+/// (where `frame_at` would show 48, the frame before the in-point).
+#[test]
+fn pair_clamped_to_in_point() {
+    let t = cfr(24, 1, 100, 0);
+    let zero = Rational::zero();
+    let bounded = |s, range: std::ops::Range<Rational>| {
+        let p = frame_pair_at(&t, s, Some(range));
+        assert_eq!(p.out_of_range, frame_at(&t, s).out_of_range, "s = {s}");
+        (p.a, p.b, p.w)
+    };
+    let (i, o) = (r(61, 30), r(4, 1));
+    assert_eq!(pair(&t, i), (48, 49, r(4, 5)), "unbounded");
+    assert_eq!(bounded(i, i..o), (49, 49, zero));
+    assert_eq!(frame_at(&t, i).index, 49);
+    // One timeline frame later both frames are inside: it blends.
+    assert_eq!(bounded(r(31, 15), i..o), (49, 50, r(3, 5)));
+    // An in-point on a pts: that frame starts the clip, alone.
+    assert_eq!(bounded(r(2, 1), r(2, 1)..o), (48, 48, zero));
+    // An in-point before the midpoint: the first frame inside, not the nearest.
+    assert_eq!(bounded(r(193, 96), r(193, 96)..o), (49, 49, zero));
+    assert_eq!(frame_at(&t, r(193, 96)).index, 48, "nearest is before it");
+    // Every time inside the range: both frames inside it, or one frame inside it.
+    for k in 0..472 {
+        let s = r(488 + k, 240); // 61/30 = 488/240
+        let (a, b, w) = bounded(s, i..o);
+        assert!(t.pts_seconds(a) >= i || (a == b && w == zero), "s = {s}");
+        assert!(t.pts_seconds(b) >= i, "s = {s}");
+    }
+}
+
+/// A range between two frames holds no frame's pts: inside it the nearest frame is drawn
+/// alone, as without blending.
+#[test]
+fn pair_in_a_range_without_frames_is_nearest() {
+    let t = cfr(24, 1, 100, 0);
+    // Frames 48 and 49 at 192/96 and 196/96; the midpoint at 194/96 goes to 48.
+    let range = r(193, 96)..r(195, 96);
+    for (s, want) in [(r(193, 96), 48), (r(194, 96), 48), (r(389, 192), 49)] {
+        let p = frame_pair_at(&t, s, Some(range.clone()));
+        assert_eq!((p.a, p.b, p.w), (want, want, Rational::zero()), "s = {s}");
+        assert_eq!(frame_at(&t, s).index, want, "s = {s}");
+    }
+}
+
+/// Outside the clip's source range, on a transition's handles (past the out-point while the
+/// outgoing clip dissolves out, before the in-point while the incoming one dissolves in), the
+/// pair is the unbounded one: handle footage is shown deliberately, so blending it adds no
+/// ghost, and a slow-motion clip keeps blending through the dissolve.
+#[test]
+fn pair_unbounded_on_handles() {
+    let t = cfr(24, 1, 100, 0);
+    let range = || Some(r(2, 1)..r(4, 1));
+    // Past the out-point (96 at 4 s): 96 and 97 at 2/5; before the in-point: 47 and 48 at 3/5.
+    assert_eq!(pair(&t, r(241, 60)), (96, 97, r(2, 5)));
+    assert_eq!(pair(&t, r(119, 60)), (47, 48, r(3, 5)));
+    let mut handles = vec![r(4, 1), r(241, 60), r(119, 60), r(1_000, 1), r(-1, 1)];
+    handles.extend((0..240).map(|k| r(240 + k, 240)));
+    handles.extend((0..240).map(|k| r(960 + k, 240)));
+    for s in handles {
+        let p = frame_pair_at(&t, s, range());
+        assert_eq!(p, frame_pair_at(&t, s, None), "s = {s}");
     }
 }
 

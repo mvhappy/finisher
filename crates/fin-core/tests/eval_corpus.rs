@@ -620,7 +620,8 @@ fn frame_blend_absent_bytes_unchanged() {
 /// Plan 6D Task 4b: the frame-blend case is pinned (one row per frame in `expected.json`,
 /// compared by [`corpus_plans_match_expected`]) and its plans carry what it is for: `blend` on
 /// the clips that set it, nested ones included, and nothing on the others or the image; the
-/// blended clips' `source.out` (their out-point) and no `out` anywhere else.
+/// blended clips' source range, `source.in` (`sourceIn`) and `source.out` (their out-point),
+/// and neither anywhere else.
 #[test]
 fn corpus_24_rows() {
     const CASE: &str = "24-frame-blend";
@@ -661,21 +662,25 @@ fn corpus_24_rows() {
                 want,
                 "t={t} {item}"
             );
-            // The blended clips carry their source out-point, `sourceIn + duration × speed`
-            // (Decision 26, owner amendment 2026-11-15); nothing else does.
-            let out = match item {
-                "c2" => Value::from("2"),
-                "c3" => Value::from("3/2"),
-                "c4" => Value::from("7/3"),
-                _ => Value::Null,
+            // The blended clips carry their source range, `sourceIn` to `sourceIn + duration ×
+            // speed` (Decision 26, owner amendment 2026-11-15 and Owner question 14); nothing
+            // else does.
+            let range = match item {
+                "c2" => [Value::from("0"), Value::from("2")],
+                "c3" => [Value::from("1"), Value::from("3/2")],
+                "c4" => [Value::from("1/3"), Value::from("7/3")],
+                _ => [Value::Null, Value::Null],
+            };
+            let bound = |k: &str| {
+                l.get("source")
+                    .and_then(|s| s.get(k))
+                    .cloned()
+                    .unwrap_or(Value::Null)
             };
             assert_eq!(
-                l.get("source")
-                    .and_then(|s| s.get("out"))
-                    .cloned()
-                    .unwrap_or(Value::Null),
-                out,
-                "t={t} {item}: source.out"
+                [bound("in"), bound("out")],
+                range,
+                "t={t} {item}: source range"
             );
             seen.insert(item.to_owned());
         }

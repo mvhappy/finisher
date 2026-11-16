@@ -27,6 +27,7 @@ fn source(asset: &str, t: &str) -> Option<SourceRef> {
     Some(SourceRef {
         asset: asset.into(),
         time: r(t),
+        r#in: None,
         out: None,
     })
 }
