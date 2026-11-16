@@ -1,8 +1,8 @@
 //! The reference's matte stage (6D Task 16, Decision 9, `stages/matte.rs`): `matte.wgsl`'s and
-//! `choke.wgsl`'s passes (a choke's taps `stride` apart) on the premultiplied `f32` picture,
-//! from the uniforms Rust built once (the feather's passes are the blur's own,
-//! `reference/blur.rs`). Render float rules: scalar
-//! `f32`, fixed order, no fused multiply-add.
+//! `choke.wgsl`'s passes (a choke's taps `stride` apart, a min or, for a growing choke, a max)
+//! on the premultiplied `f32` picture, from the uniforms Rust built once (the feather's passes
+//! are the blur's own, `reference/blur.rs`). Render float rules: scalar `f32`, fixed order, no
+//! fused multiply-add.
 
 use super::blur;
 use super::mipchain::Image;
@@ -77,8 +77,8 @@ fn alpha(step: &Pass<'_>) -> Image {
 fn choke(step: &Pass<'_>, horizontal: bool) -> Image {
     let src = step.src;
     let (w, h) = (src.width, src.height);
-    let (n, stride) = choke_pass_taps(&step.pass.uniforms);
-    let (n, stride) = (n as usize, stride as usize);
+    let t = choke_pass_taps(&step.pass.uniforms);
+    let (n, stride) = (t.taps as usize, t.stride as usize);
     let at = |x: usize, y: usize| src.px[y * w + x];
     let mut px = Vec::with_capacity(w * h);
     for y in 0..h {
@@ -91,7 +91,11 @@ fn choke(step: &Pass<'_>, horizontal: bool) -> Image {
                     (at(x, y.saturating_sub(i)), at(x, (y + i).min(h - 1)))
                 };
                 for k in 0..4 {
-                    acc[k] = acc[k].min(a[k].min(b[k]));
+                    acc[k] = if t.grow {
+                        acc[k].max(a[k].max(b[k]))
+                    } else {
+                        acc[k].min(a[k].min(b[k]))
+                    };
                 }
             }
             px.push(acc);

@@ -30,6 +30,9 @@ const CORPUS_03: &str =
 
 const GOLDEN: &str = include_str!("golden/mask.json");
 
+/// `golden/mask.json`'s key of [`dilate_case`]'s T0 hash.
+const DILATE_T0: &str = "negative-choke@-1";
+
 /// The output corpus project 03 (a 1080 × 1920 timeline) renders at.
 const CORPUS_OUT: Size = Size {
     width: 108,
@@ -231,6 +234,101 @@ fn choke_min_filter_radius() {
             .filter(|&x| alpha(&r, x * out + out / 2, 2 * out) > 127)
             .collect();
         assert_eq!(lit, want, "choke {choke} at ×{out}");
+    }
+}
+
+/// The line matte of the choke cases (16 × 4: a 1-px line at x = 5, a 5-px band at 9…13).
+fn line_matte() -> Arc<MattePicture> {
+    let line = |x: u32, _| {
+        if x == 5 || (9..14).contains(&x) {
+            255
+        } else {
+            0
+        }
+    };
+    matte(16, 4, Range::Full, line)
+}
+
+/// The T0 case of a negative choke: the line matte choked by −1 timeline px at scale 1.
+fn dilate_case() -> (FramePlan, Masks, Size) {
+    let src = provider(vec![("w", white(16, 4))], vec![("m1", line_matte())]);
+    let p = plan(
+        16,
+        4,
+        vec![masked(image("w"), mask_of("m1", -1.0, 0.0, false))],
+    );
+    (p, src, Size::new(16, 4))
+}
+
+/// A negative `choke` grows the edge (owner, 2026-11-15: a max filter of radius `|choke|`
+/// timeline px rounded to whole processed px, as After Effects' Mask Expansion and Resolve's
+/// Shrink/Grow): at scale 1, choke −1 turns the 1-px line into 3 px and the 5-px band into 7,
+/// the same on screen at twice the output size; −2 joins them. The −1 case's T0 hash is
+/// `golden/mask.json`'s (`corpus_bezier_mask_t0` blesses it).
+#[test]
+fn negative_choke_dilates() {
+    let src = provider(vec![("w", white(16, 4))], vec![("m1", line_matte())]);
+    for (choke, out, want) in [
+        (-1.0, 1, vec![4, 5, 6, 8, 9, 10, 11, 12, 13, 14]),
+        (-1.0, 2, vec![4, 5, 6, 8, 9, 10, 11, 12, 13, 14]),
+        (-2.0, 1, (3..16).collect()),
+        (-0.4, 1, vec![5, 9, 10, 11, 12, 13]),
+    ] {
+        let p = plan(
+            16,
+            4,
+            vec![masked(image("w"), mask_of("m1", choke, 0.0, false))],
+        );
+        let r = render_alpha(&p, &src, Size::new(16 * out, 4 * out));
+        let lit: Vec<u32> = (0..16)
+            .filter(|&x| alpha(&r, x * out + out / 2, 2 * out) > 127)
+            .collect();
+        assert_eq!(lit, want, "choke {choke} at ×{out}");
+        // At ×1 the matte is drawn 1:1, so the grown mask is hard (×2 samples it bilinearly).
+        for x in (0..16).filter(|_| out == 1) {
+            let a = alpha(&r, x, 2);
+            assert!(a == 0 || a == 255, "choke {choke}, x = {x}: {a}");
+        }
+    }
+    let (p, src, out) = dilate_case();
+    let r = render_alpha(&p, &src, out);
+    let golden: Golden = serde_json::from_str(GOLDEN).unwrap();
+    assert_eq!(
+        golden.hashes.get(DILATE_T0).map(String::as_str),
+        Some(blake3::hash(&r.rgba8).to_hex().as_str()),
+        "T0 hash moved: bump RENDER_VERSION and re-bless with FIN_BLESS_T0=1"
+    );
+}
+
+/// Choke moves the edge first and the feather is centred on the moved edge (as the pro
+/// editors' expansion and feather combine): a step choked by ±4 timeline px then feathered is
+/// exactly the step moved by ∓4 feathered, its 50 % contour between the last lit pixel and the
+/// first unlit one.
+#[test]
+fn choke_then_feather_centred_on_moved_edge() {
+    let step = |e: u32| matte(64, 2, Range::Full, move |x, _| if x < e { 255 } else { 0 });
+    for (choke, edge) in [(4.0, 28), (-4.0, 36), (0.0, 32)] {
+        let src = provider(
+            vec![("w", white(64, 2))],
+            vec![("m1", step(32)), ("moved", step(edge))],
+        );
+        let render = |matte: &str, choke: f64| {
+            let p = plan(
+                64,
+                2,
+                vec![masked(image("w"), mask_of(matte, choke, 6.0, false))],
+            );
+            render_alpha(&p, &src, Size::new(64, 2))
+        };
+        let (got, want) = (render("m1", choke), render("moved", 0.0));
+        assert_eq!(got.rgba8, want.rgba8, "choke {choke}");
+        let (lit, unlit) = (alpha(&got, edge - 1, 1), alpha(&got, edge, 1));
+        assert!(lit > 127 && unlit < 128, "choke {choke}: {lit}, {unlit}");
+        assert!(
+            (u32::from(lit) + u32::from(unlit)).abs_diff(255) <= 1,
+            "choke {choke}: the contour is centred ({lit} + {unlit})"
+        );
+        assert!(alpha(&got, edge - 4, 1) < 255 && alpha(&got, edge + 3, 1) > 0);
     }
 }
 
@@ -523,6 +621,35 @@ fn adjustment_mask_frame_space() {
     }
 }
 
+/// An adjustment layer's mask grows in frame space with a negative choke (Decision 10's
+/// path): choke −1 timeline px widens the matte's lit columns 4…7 to 3…8, past the matte's
+/// box (which reads 0) on the left.
+#[test]
+fn adjustment_mask_negative_choke() {
+    let src = adjustment_src();
+    let out = Size::new(16, 8);
+    let render = |layers: Vec<Layer>| {
+        let r = reference::render(&plan(16, 8, layers), &mut src.clone(), out);
+        assert!(r.skipped.is_empty(), "{:?}", r.skipped);
+        r
+    };
+    let base = || image("ramp");
+    let none = render(vec![base()]);
+    let full = render(vec![base(), adjustment(1.0, None)]);
+    let got = render(vec![
+        base(),
+        adjustment(1.0, Some(mask_of("m1", -1.0, 0.0, false))),
+    ]);
+    let px =
+        |r: &RenderOutput, x: u32, y: u32| r.rgba8[(4 * (y * 16 + x)) as usize..][..4].to_vec();
+    for y in 0..8 {
+        for x in 0..16 {
+            let want = if (3..9).contains(&x) { &full } else { &none };
+            assert_eq!(px(&got, x, y), px(want, x, y), "({x}, {y})");
+        }
+    }
+}
+
 /// A 16 × 8 nested group drawn 1:1 in a 16 × 8 frame, of `children`.
 fn group(children: Vec<Layer>) -> Layer {
     let mut g: Layer = serde_json::from_value(json!({
@@ -598,9 +725,10 @@ fn corpus_plans() -> Vec<(String, FramePlan, fin_core::Project)> {
         .collect()
 }
 
-/// Corpus project 03 (a clip masked with keyed feather and choke, inverted; an image masked
-/// with a choke) renders through the corpus provider with its matte assets and no skips; every
-/// frame's T0 hash is `golden/mask.json`'s (`FIN_BLESS_T0` re-blesses it).
+/// Corpus project 03 (a clip masked with keyed feather and choke, from −20 (growing) to 40
+/// (shrinking), inverted; an image masked with a choke) renders through the corpus provider
+/// with its matte assets and no skips; every frame's T0 hash, and the negative choke's
+/// ([`dilate_case`]), is `golden/mask.json`'s (`FIN_BLESS_T0` re-blesses it).
 #[test]
 fn corpus_bezier_mask_t0() {
     let mut got = BTreeMap::new();
@@ -618,6 +746,12 @@ fn corpus_bezier_mask_t0() {
         got.insert(name, blake3::hash(&r.rgba8).to_hex().to_string());
     }
     assert!(masked >= 6, "the masks show ({masked} frames)");
+    let (p, src, out) = dilate_case();
+    let r = render_alpha(&p, &src, out);
+    got.insert(
+        DILATE_T0.into(),
+        blake3::hash(&r.rgba8).to_hex().to_string(),
+    );
     if matches!(
         std::env::var("FIN_BLESS_T0").as_deref(),
         Ok("1" | "same-version")
@@ -808,6 +942,89 @@ fn large_choke_matches_brute_force_min() {
     }
 }
 
+/// The max over `[x − r, x + r] × all rows` of `m` within it (the brute-force dilation of a
+/// matte drawn 1:1), at column `x`.
+fn brute_max(m: &MattePicture, x: i64, r: i64) -> u8 {
+    let w = i64::from(m.size.width);
+    let mut want = 0u8;
+    for yy in 0..i64::from(m.size.height) {
+        for xx in (x - r).max(0)..=(x + r).min(w - 1) {
+            want = want.max(m.luma[(yy * w + xx) as usize]);
+        }
+    }
+    want
+}
+
+/// A speckled matte turned over: most texels low, some high (dilation has something to grow).
+fn sparse(w: u32, h: u32) -> Arc<MattePicture> {
+    let mut m = (*speckled(w, h)).clone();
+    m.luma.iter_mut().for_each(|v| *v = 255 - *v);
+    Arc::new(m)
+}
+
+/// A large negative choke (−37: one contiguous pass; −700: contiguous, strided, contiguous, along
+/// a 3840-texel axis, across 8 rows the whole column) is the brute-force max over the clamped
+/// window, texel for texel, in the reference and within T1 on the GPU.
+#[test]
+fn large_negative_choke_matches_brute_force_max() {
+    let (w, h) = (3840u32, 8u32);
+    let m = sparse(w, h);
+    let src = provider(vec![("w", white(w, h))], vec![("m1", m.clone())]);
+    let out = Size::new(w, h);
+    for r in [37i64, 700] {
+        let p = plan(
+            w,
+            h,
+            vec![masked(image("w"), mask_of("m1", -(r as f64), 0.0, false))],
+        );
+        let got = render_alpha(&p, &src, out);
+        for y in 0..h {
+            for x in (0..i64::from(w)).step_by(37) {
+                let want = brute_max(&m, x, r);
+                assert_eq!(alpha(&got, x as u32, y), want, "r {r} ({x}, {y})");
+            }
+        }
+        #[cfg(not(target_os = "wasi"))]
+        if let Some(gpu) = fin_compositor::AdapterChoice::from_env()
+            .ok()
+            .and_then(|c| fin_compositor::Gpu::new(c).ok())
+        {
+            let mut c = fin_compositor::Compositor::new(&gpu);
+            let g = c
+                .render_with(&gpu, &p, &mut src.clone(), out, Start::Transparent)
+                .unwrap();
+            let t = fin_compositor::compare::t1(&got.rgba8, &g.rgba8);
+            assert!(fin_compositor::compare::passes(&t), "r {r}: {t:?}");
+        }
+    }
+}
+
+/// A negative choke needing all 4 passes a side (radius 8385: contiguous, strided by 129,
+/// contiguous, contiguous; an 8448-texel axis) is the brute-force max in the reference (the
+/// plan's choke past the ±1000 px domain, as a picture processed at 8.4 px per timeline px
+/// would make it).
+#[test]
+fn four_pass_negative_choke_matches_brute_force_max() {
+    let (w, h, r) = (8448u32, 2u32, 8385i64);
+    let m = sparse(w, h);
+    let src = provider(vec![("w", white(w, h))], vec![("m1", m.clone())]);
+    let p = plan(
+        w,
+        h,
+        vec![masked(image("w"), mask_of("m1", -(r as f64), 0.0, false))],
+    );
+    let got = render_alpha(&p, &src, Size::new(w, h));
+    for x in (0..i64::from(w))
+        .step_by(97)
+        .chain([62, 63, 64, 8384, 8385, 8447])
+    {
+        let want = brute_max(&m, x, r);
+        for y in 0..h {
+            assert_eq!(alpha(&got, x as u32, y), want, "({x}, {y})");
+        }
+    }
+}
+
 /// A choke's pass targets go back to the pool as soon as the next pass has read them: on a
 /// 3840 × 8 masked image the pool's peak with any choke (1 to 3000 px: one contiguous pass up
 /// to several strided ones) is at most one single-value target over the peak without one.
@@ -840,7 +1057,7 @@ fn choke_targets_go_back_to_the_pool() {
     let base = peak(0.0);
     // A single-value (`r16float`) target of the picture's size.
     let one = u64::from(w * h) * 2;
-    for choke in [1.0, 64.0, 700.0, 3000.0] {
+    for choke in [1.0, 64.0, 700.0, 3000.0, -1.0, -700.0, -3000.0] {
         let p = peak(choke);
         assert!(
             p <= base + one,
@@ -926,7 +1143,7 @@ fn t1_cases() -> Vec<(String, FramePlan, Provider, Size, Start)> {
         vec![("w", white(16, 4))],
         vec![("m1", matte(16, 4, Range::Full, line))],
     );
-    for choke in [1.0, 2.0, 70.0] {
+    for choke in [1.0, 2.0, 70.0, -1.0, -2.0, -70.0] {
         let p = plan(
             16,
             4,
@@ -1006,11 +1223,16 @@ fn t1_cases() -> Vec<(String, FramePlan, Provider, Size, Start)> {
         vec![masked(image("w"), mask_of("gone", 0.0, 2.0, true))],
     );
     add("missing", p, src, Size::new(8, 4), Start::Transparent);
-    for (invert, opacity, feather) in [(false, 1.0, 0.0), (true, 1.0, 0.0), (false, 0.5, 3.0)] {
-        let m = mask_of("m1", 1.0, feather, invert);
+    for (invert, opacity, feather, choke) in [
+        (false, 1.0, 0.0, 1.0),
+        (true, 1.0, 0.0, 1.0),
+        (false, 0.5, 3.0, 1.0),
+        (false, 1.0, 2.0, -1.0),
+    ] {
+        let m = mask_of("m1", choke, feather, invert);
         let p = plan(16, 8, vec![image("ramp"), adjustment(opacity, Some(m))]);
         add(
-            &format!("adjustment-{invert}-{opacity}"),
+            &format!("adjustment-{invert}-{opacity}-{choke}"),
             p,
             adjustment_src(),
             Size::new(32, 16),

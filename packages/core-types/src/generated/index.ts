@@ -7102,14 +7102,23 @@ export interface GraphicPlan {
   time: Rational;
 }
 /**
- * The mask with its values resolved (`feather` and `choke` at least 0) and the time its matte
- * is read at.
+ * The mask with its values resolved and the time its matte is read at.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "MaskPlan".
  */
 export interface MaskPlan {
+  /**
+   * The choke in timeline px, −1000…1000: a **positive** choke shrinks (erodes) the mask's
+   * edge by that much, a **negative** one grows (dilates) it by `|choke|` (owner,
+   * 2026-11-15, as After Effects' Mask Expansion and Resolve's Shrink/Grow). The edge is
+   * moved first, then feathered, then inverted.
+   */
   choke: number;
+  /**
+   * The feather in timeline px, at least 0: a Gaussian of `σ = feather / 3` centred on the
+   * (choked) edge.
+   */
   feather: number;
   invert: boolean;
   /**

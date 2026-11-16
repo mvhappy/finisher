@@ -11909,13 +11909,15 @@
       "type": "object"
     },
     "MaskPlan": {
-      "description": "The mask with its values resolved (`feather` and `choke` at least 0) and the time its matte\nis read at.",
+      "description": "The mask with its values resolved and the time its matte is read at.",
       "properties": {
         "choke": {
+          "description": "The choke in timeline px, −1000…1000: a **positive** choke shrinks (erodes) the mask's\nedge by that much, a **negative** one grows (dilates) it by `|choke|` (owner,\n2026-11-15, as After Effects' Mask Expansion and Resolve's Shrink/Grow). The edge is\nmoved first, then feathered, then inverted.",
           "format": "double",
           "type": "number"
         },
         "feather": {
+          "description": "The feather in timeline px, at least 0: a Gaussian of `σ = feather / 3` centred on the\n(choked) edge.",
           "format": "double",
           "type": "number"
         },

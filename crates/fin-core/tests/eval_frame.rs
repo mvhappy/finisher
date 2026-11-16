@@ -1073,9 +1073,10 @@ fn nested_layer_total_is_capped() {
     );
 }
 
-/// S7: keyframed mask feather and choke never go below 0.
+/// S7: a keyframed mask feather never goes below 0; a choke keeps its sign (owner,
+/// 2026-11-15, plan 6D Owner question 12: a negative choke grows the mask edge).
 #[test]
-fn mask_feather_and_choke_clamp_at_zero() {
+fn mask_feather_clamps_at_zero_choke_keeps_its_sign() {
     let mut c = clip("c1", secs(0), secs(0), secs(4));
     c.common.mask = Some(Mask {
         matte: "c2".into(),
@@ -1094,7 +1095,78 @@ fn mask_feather_and_choke_clamp_at_zero() {
         vec![track("t1", TrackKind::Video, vec![c])],
     )]);
     let m = frame(&p, "1")[0].mask.clone().unwrap();
-    assert_eq!((m.feather, m.choke), (0.0, 0.0));
+    assert_eq!((m.feather, m.choke), (0.0, -1.0));
+}
+
+/// A negative `mask.choke` resolves as itself (−5 is −5 in the plan), the domain's edge −1000
+/// too, and a bézier overshoot past the domain clamps to −1000…1000; a positive or zero choke
+/// keeps its plan bytes (the plan's mask is serialized as before).
+#[test]
+fn negative_mask_choke_resolves() {
+    let masked = |choke: f64, keys: Vec<fin_core::Keyframe>| {
+        let mut c = clip("c1", secs(0), secs(0), secs(10));
+        c.common.mask = Some(Mask {
+            matte: "m1".into(),
+            feather: 0.0,
+            choke,
+            invert: false,
+        });
+        let c = if keys.is_empty() {
+            c
+        } else {
+            keyed(c, "mask.choke", keys)
+        };
+        project_with(vec![timeline(
+            "tl1",
+            vec![track("t1", TrackKind::Video, vec![c])],
+        )])
+    };
+    let choke = |p: &Project, t| one(p, t).mask.unwrap().choke;
+    assert_eq!(choke(&masked(-5.0, vec![]), "1"), -5.0);
+    assert_eq!(choke(&masked(-1000.0, vec![]), "1"), -1000.0);
+    let keys = vec![
+        kf(secs(0), num(-5.0), Interp::Linear),
+        kf(secs(2), num(5.0), Interp::Linear),
+    ];
+    let p = masked(0.0, keys);
+    assert_eq!(
+        [
+            choke(&p, "0"),
+            choke(&p, "1/2"),
+            choke(&p, "1"),
+            choke(&p, "2")
+        ],
+        [-5.0, -2.5, 0.0, 5.0]
+    );
+    // An ease that overshoots below −1000 and above 1000 stays in the domain.
+    let over = Interp::Bezier {
+        x1: 0.5,
+        y1: -2.0,
+        x2: 0.5,
+        y2: 3.0,
+    };
+    let p = masked(
+        0.0,
+        vec![
+            kf(secs(0), num(-1000.0), over),
+            kf(secs(4), num(1000.0), Interp::Linear),
+        ],
+    );
+    let samples: Vec<f64> = ["1/4", "1/2", "7/2", "15/4"]
+        .iter()
+        .map(|t| choke(&p, t))
+        .collect();
+    assert!(samples.contains(&-1000.0), "{samples:?}");
+    assert!(samples.contains(&1000.0), "{samples:?}");
+    assert!(samples.iter().all(|c| (-1000.0..=1000.0).contains(c)));
+    // The plan's mask bytes for a positive or zero choke are what they were.
+    for (c, want) in [(0.0, "0.0"), (2.5, "2.5")] {
+        let m = one(&masked(c, vec![]), "1").mask.unwrap();
+        assert_eq!(
+            serde_json::to_string(&m).unwrap(),
+            format!(r#"{{"matte":"m1","feather":0.0,"choke":{want},"invert":false,"time":"1"}}"#)
+        );
+    }
 }
 
 /// External review of 2026-11-09, #17: an opacity keyed at `(M−1)/M` and `M/(M−1)` evaluates

@@ -82,17 +82,17 @@
   {
     "case": "03-bezier-mask",
     "t": "0",
-    "blake3": "fdeb4d89ab6e6963117fa6f0d2fc5c53312735551bf96bf968807bfac952ed3a"
+    "blake3": "30e53630dd674ba9cf7d20b2e43f520d00fead916f690576616746d6904421d5"
   },
   {
     "case": "03-bezier-mask",
     "t": "2/3",
-    "blake3": "890030a1c8822f5460e7f8e600b523fbbf175473b9032e951fb01ada1ac73ca4"
+    "blake3": "85676a45837d99060175693f3843e04b8ef92d453553fc5a7dd18ac875491b92"
   },
   {
     "case": "03-bezier-mask",
     "t": "3/2",
-    "blake3": "d1fa2c55cea7e9dd64a8bc57402e9fe201400ba0c4c8ca8105fc10dcf78a880d"
+    "blake3": "7678d28cf5a6f31ad0584f97d05c9631de6b19b88733ed1fbef3690e4ff329c0"
   },
   {
     "case": "03-bezier-mask",
