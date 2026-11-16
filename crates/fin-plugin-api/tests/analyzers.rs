@@ -63,7 +63,10 @@ fn analyzer_contribution_parses_the_speech_manifest() {
     // It serialises back unchanged (the empty language list survives).
     assert_eq!(serde_json::to_value(&m).unwrap(), speech());
     // Only the host's refusal of the kind at 1.2 stands between it and a valid package.
-    assert_eq!(reasons(bundled(&speech())), ["PLUGIN_CONTRIBUTION_UNSUPPORTED"]);
+    assert_eq!(
+        reasons(bundled(&speech())),
+        ["PLUGIN_CONTRIBUTION_UNSUPPORTED"]
+    );
 }
 
 #[test]
@@ -77,7 +80,10 @@ fn applies_to_languages_empty_is_none_absent_is_any() {
     let absent = parse(remove(speech(), &format!("{A}/appliesTo/languages")));
     let applies = &absent.contributes.analyzers[0].applies_to;
     assert_eq!(applies.languages, None);
-    assert!(applies.covers("en") && applies.covers("uk"), "absent covers any");
+    assert!(
+        applies.covers("en") && applies.covers("uk"),
+        "absent covers any"
+    );
     // Absent stays absent when written back, so the difference survives a round trip.
     let back = serde_json::to_value(&absent).unwrap();
     assert!(back.pointer(&format!("{A}/appliesTo/languages")).is_none());
@@ -129,11 +135,18 @@ fn analyzer_model_must_be_declared() {
         json!("parakeet-tdt-1.1b"),
     );
     let errs = bundled(&v).unwrap_err();
-    let e = errs.iter().find(|e| e.reason() == Some("analyzerModel")).unwrap();
+    let e = errs
+        .iter()
+        .find(|e| e.reason() == Some("analyzerModel"))
+        .unwrap();
     assert_eq!(e.path(), Some(&format!("{A}/models/1")[..]));
     assert_eq!(e.details["model"], "parakeet-tdt-1.1b");
     let v = set(speech(), &format!("{A}/models/1"), json!("silero-vad"));
-    assert_eq!(analyzer_reasons(&v), ["analyzerModel"], "a model is listed once");
+    assert_eq!(
+        analyzer_reasons(&v),
+        ["analyzerModel"],
+        "a model is listed once"
+    );
 }
 
 #[test]
@@ -164,7 +177,11 @@ fn analyzer_params_outside_subset_refused() {
 fn analyzer_fields_checked() {
     for (pointer, value, reason) in [
         ("/id", json!("Speech"), "analyzerId"),
-        ("/id", json!("a-very-long-analyzer-id-of-33-cha"), "analyzerId"),
+        (
+            "/id",
+            json!("a-very-long-analyzer-id-of-33-cha"),
+            "analyzerId",
+        ),
         ("/version", json!("1.0"), "analyzerVersion"),
         ("/kv", json!(0), "analyzerKv"),
         ("/kv", json!(2), "analyzerKv"),

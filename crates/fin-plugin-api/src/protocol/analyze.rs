@@ -118,5 +118,7 @@ pub fn output_name_ok(s: &str) -> bool {
         && b.iter()
             .all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"._-".contains(&c))
         && !s.ends_with('.')
-        && !RESERVED_DEVICE_NAMES.iter().any(|d| d.eq_ignore_ascii_case(stem))
+        && !RESERVED_DEVICE_NAMES
+            .iter()
+            .any(|d| d.eq_ignore_ascii_case(stem))
 }

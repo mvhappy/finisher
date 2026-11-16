@@ -91,9 +91,12 @@ pub fn file_name_ok(s: &str) -> bool {
     !b.is_empty()
         && b.len() <= 128
         && b[0].is_ascii_alphanumeric()
-        && b.iter().all(|&c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+        && b.iter()
+            .all(|&c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
         && !s.ends_with('.')
-        && !RESERVED_DEVICE_NAMES.iter().any(|d| d.eq_ignore_ascii_case(stem))
+        && !RESERVED_DEVICE_NAMES
+            .iter()
+            .any(|d| d.eq_ignore_ascii_case(stem))
 }
 
 /// Each model's source (`url` xor `files`) and, for a set, its files and digest.
@@ -117,7 +120,11 @@ pub(super) fn check(m: &Manifest, out: &mut Vec<Invalid>) {
 }
 
 fn bad(path: &str, field: &str, id: &str, why: &str) -> Invalid {
-    Invalid::manifest(&format!("{path}/{field}"), "model", format!("model {id}: {why}"))
+    Invalid::manifest(
+        &format!("{path}/{field}"),
+        "model",
+        format!("model {id}: {why}"),
+    )
 }
 
 fn set(

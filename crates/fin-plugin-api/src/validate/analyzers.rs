@@ -38,7 +38,8 @@ fn stage_name_ok(s: &str) -> bool {
     !b.is_empty()
         && b.len() <= 64
         && b[0].is_ascii_lowercase()
-        && b.iter().all(|&c| c.is_ascii_alphanumeric() || b".:-".contains(&c))
+        && b.iter()
+            .all(|&c| c.is_ascii_alphanumeric() || b".:-".contains(&c))
 }
 
 /// The newest format version this crate knows for a kind (`None`: not made yet).
@@ -67,10 +68,18 @@ pub(super) fn check(m: &Manifest, out: &mut Vec<Invalid>) {
             push("/id", "duplicateAnalyzer", "listed twice".into());
         }
         if Version::parse(&a.version).is_err() {
-            push("/version", "analyzerVersion", format!("{:?} is not semver", a.version));
+            push(
+                "/version",
+                "analyzerVersion",
+                format!("{:?} is not semver", a.version),
+            );
         }
         if a.kv == 0 || known_kv(a.artifact).is_some_and(|k| a.kv > k) {
-            push("/kv", "analyzerKv", format!("{} kv {} is not one this host reads", a.artifact, a.kv));
+            push(
+                "/kv",
+                "analyzerKv",
+                format!("{} kv {} is not one this host reads", a.artifact, a.kv),
+            );
         }
         inputs(a, &mut push);
         params(a, &mut push);

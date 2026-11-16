@@ -4,9 +4,7 @@
 mod support;
 
 use fin_plugin_api::manifest::ModelFile;
-use fin_plugin_api::validate::models::{
-    MODEL_LICENCES, licence_ok, licence_warnings, set_digest,
-};
+use fin_plugin_api::validate::models::{MODEL_LICENCES, licence_ok, licence_warnings, set_digest};
 use fin_plugin_api::{Invalid, Manifest, SourceClass};
 use serde_json::{Value, json};
 use support::{MemFiles, check, check_with, ctx, fixture, reasons, remove, set};
@@ -56,7 +54,10 @@ fn model_ref_file_set_digest_checked() {
         sha256: sha.into(),
         bytes,
     };
-    let two = [file("b.bin", &"1".repeat(64), 5), file("a.onnx", &"0".repeat(64), 7)];
+    let two = [
+        file("b.bin", &"1".repeat(64), 5),
+        file("a.onnx", &"0".repeat(64), 7),
+    ];
     let canonical = format!(
         r#"[{{"bytes":7,"name":"a.onnx","sha256":"{}"}},{{"bytes":5,"name":"b.bin","sha256":"{}"}}]"#,
         "0".repeat(64),
@@ -82,7 +83,11 @@ fn model_ref_file_set_digest_checked() {
     );
     assert_eq!(model_reasons(&v), ["modelSetDigest"]);
     // Each file is checked as a single model is.
-    let v = set(speech(), &format!("{SET}/files/0/url"), json!("http://x.org/a"));
+    let v = set(
+        speech(),
+        &format!("{SET}/files/0/url"),
+        json!("http://x.org/a"),
+    );
     assert!(model_reasons(&v).contains(&"model".to_string()));
     let v = set(speech(), &format!("{SET}/files/0/sha256"), json!("ABC"));
     assert!(model_reasons(&v).contains(&"model".to_string()));
@@ -150,7 +155,11 @@ fn model_file_names_plain_and_unique() {
             "{good:?}"
         );
     }
-    let v = set(speech(), &format!("{SET}/files/3/name"), json!("encoder.onnx"));
+    let v = set(
+        speech(),
+        &format!("{SET}/files/3/name"),
+        json!("encoder.onnx"),
+    );
     assert!(model_reasons(&v).contains(&"duplicateModelFile".to_string()));
 }
 
@@ -158,7 +167,14 @@ fn model_file_names_plain_and_unique() {
 fn model_gate_list_exact() {
     assert_eq!(
         MODEL_LICENCES,
-        ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "CC0-1.0", "CC-BY-4.0"]
+        [
+            "MIT",
+            "Apache-2.0",
+            "BSD-2-Clause",
+            "BSD-3-Clause",
+            "CC0-1.0",
+            "CC-BY-4.0"
+        ]
     );
     for ok in MODEL_LICENCES {
         assert!(licence_ok(ok), "{ok}");
@@ -193,7 +209,11 @@ fn model_gate_refuses_in_bundled_warns_elsewhere() {
     assert_eq!(e.details["license"], "OpenRAIL-M");
     assert_eq!(e.details["path"], "/models/2/license");
     // Registry and dev: valid, and the plan shows a `modelLicence` warning.
-    let pack = set(fixture("code-native"), "/models/0/license", json!("OpenRAIL-M"));
+    let pack = set(
+        fixture("code-native"),
+        "/models/0/license",
+        json!("OpenRAIL-M"),
+    );
     let dev = set(pack.clone(), "/id", json!("@dev/tools"));
     for (v, source) in [(&pack, SourceClass::Registry), (&dev, SourceClass::Dev)] {
         let m = check_with(v, &MemFiles::full(), &ctx(source)).unwrap();
@@ -209,7 +229,11 @@ fn model_gate_refuses_in_bundled_warns_elsewhere() {
     let m = check(&fixture("code-native")).unwrap();
     assert!(licence_warnings(&m).is_empty());
     // Non-commercial weights stay refused from every source.
-    let nc = set(fixture("code-native"), "/models/0/license", json!("CC-BY-NC-4.0"));
+    let nc = set(
+        fixture("code-native"),
+        "/models/0/license",
+        json!("CC-BY-NC-4.0"),
+    );
     assert_eq!(reasons(check(&nc)), ["licenceNonCommercial"]);
     let nc_bundled = set(speech(), "/models/2/license", json!("CC-BY-NC-4.0"));
     let mut r = reasons(as_source(&nc_bundled, SourceClass::Bundled));

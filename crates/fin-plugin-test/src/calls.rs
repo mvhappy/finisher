@@ -146,7 +146,11 @@ impl Calls {
             )
         );
         let Some(m) = HostMethod::from_name(raw_method).filter(|_| !pending) else {
-            let reserved = if pending { Some("8C") } else { reserved_method(method) };
+            let reserved = if pending {
+                Some("8C")
+            } else {
+                reserved_method(method)
+            };
             let e = match reserved {
                 Some(batch) => err(
                     "INVALID_REQUEST",

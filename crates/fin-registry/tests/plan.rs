@@ -195,7 +195,10 @@ fn plan_flags_copyleft_and_refuses_noncommercial() {
 fn plan_warns_for_models_off_the_licence_list() {
     let fx = Fx::new();
     let mut files = default_files();
-    files.push(("i18n/en.json", br#"{"model.tiny": "Finds things"}"#.to_vec()));
+    files.push((
+        "i18n/en.json",
+        br#"{"model.tiny": "Finds things"}"#.to_vec(),
+    ));
     let models = |license: &str| {
         json!([{ "id": "tiny", "url": "https://models.example.org/tiny.onnx", "sha256": "0".repeat(64),
                  "bytes": 1, "license": license, "purpose": "model.tiny" }])
@@ -214,7 +217,11 @@ fn plan_warns_for_models_off_the_licence_list() {
     assert_eq!(w.details["license"], json!("OpenRAIL-M"));
     m["models"] = models("Apache-2.0");
     let plan = fx.plan_target(fx.target(&m, &files)).unwrap();
-    assert!(!codes(&plan).contains(&"modelLicence"), "{:?}", codes(&plan));
+    assert!(
+        !codes(&plan).contains(&"modelLicence"),
+        "{:?}",
+        codes(&plan)
+    );
 }
 
 #[test]

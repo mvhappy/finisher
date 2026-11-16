@@ -178,7 +178,13 @@ fn manifest_schema_round_trips() {
     // `analyzers`, typed by 8C Task 4 and consumable from the minor Task 15a takes.
     assert_eq!(
         keys,
-        ["analyzers", "captionStyles", "commands", "fontCatalogs", "hooks"]
+        [
+            "analyzers",
+            "captionStyles",
+            "commands",
+            "fontCatalogs",
+            "hooks"
+        ]
     );
 }
 

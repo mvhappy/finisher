@@ -12,8 +12,7 @@ use fin_plugin_api::protocol::calls_analysis::{
     JobSubmitReply, MediaPcm, MediaPcmReply,
 };
 use fin_plugin_api::protocol::{
-    ANALYZE_KIND, ANALYZE_KIND_VERSION, AnalyzeResult, AnalyzeRun, PluginContext,
-    output_name_ok,
+    ANALYZE_KIND, ANALYZE_KIND_VERSION, AnalyzeResult, AnalyzeRun, PluginContext, output_name_ok,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -76,7 +75,10 @@ fn analyze_run_round_trip() {
         let mut v = run_json();
         let at = v.pointer_mut(pointer).unwrap().take();
         *v.pointer_mut(pointer).unwrap() = with_extra(at);
-        assert!(serde_json::from_value::<AnalyzeRun>(v).is_err(), "{pointer}");
+        assert!(
+            serde_json::from_value::<AnalyzeRun>(v).is_err(),
+            "{pointer}"
+        );
     }
     let bad = calls_set(run_json(), "/artifact", json!("ar:transcript:XYZ"));
     assert!(serde_json::from_value::<AnalyzeRun>(bad).is_err());
@@ -92,7 +94,8 @@ fn analyze_run_round_trip() {
         ("/artifacts/0/file", json!("../artifact.json")),
         ("/artifacts/0/contentBlake3", json!("A".repeat(64))),
     ] {
-        let r: AnalyzeResult = serde_json::from_value(calls_set(res.clone(), pointer, value)).unwrap();
+        let r: AnalyzeResult =
+            serde_json::from_value(calls_set(res.clone(), pointer, value)).unwrap();
         assert!(r.check().is_err(), "{pointer}");
     }
 }
@@ -103,8 +106,21 @@ fn output_names_are_plain() {
         assert!(output_name_ok(ok), "{ok}");
     }
     for bad in [
-        "", "/abs", "../x", "..", "a/b", "a\\b", "A.json", ".x", "-x", "con", "NUL.json", "com1.txt",
-        "x.", &"a".repeat(65), "a b",
+        "",
+        "/abs",
+        "../x",
+        "..",
+        "a/b",
+        "a\\b",
+        "A.json",
+        ".x",
+        "-x",
+        "con",
+        "NUL.json",
+        "com1.txt",
+        "x.",
+        &"a".repeat(65),
+        "a b",
     ] {
         assert!(!output_name_ok(bad), "{bad:?}");
     }
@@ -147,9 +163,15 @@ fn analysis_calls_decode() {
     assert_eq!((g.delivery, g.page), (Delivery::Inline, Some(2)));
     assert!(decode_params(HostMethod::AnalysisGet, &inline).is_ok());
     let file = json!({ "file": "artifact-0.json", "bytes": 10, "contentBlake3": "c".repeat(64) });
-    assert!(matches!(round::<AnalysisGetReply>(file), AnalysisGetReply::File { .. }));
+    assert!(matches!(
+        round::<AnalysisGetReply>(file),
+        AnalysisGetReply::File { .. }
+    ));
     let page = json!({ "page": 0, "pages": 3, "bytes": 3_000_000, "contentBlake3": "c".repeat(64), "data": "e30=" });
-    assert!(matches!(round::<AnalysisGetReply>(page), AnalysisGetReply::Page { .. }));
+    assert!(matches!(
+        round::<AnalysisGetReply>(page),
+        AnalysisGetReply::Page { .. }
+    ));
     let find = json!({ "fingerprint": "fp1", "kind": "transcript" });
     let f: AnalysisFind = round(find.clone());
     assert_eq!(f.kind, ArtifactKind::Transcript);
@@ -176,7 +198,10 @@ fn context_new_fields_optional() {
         "limits": { "timeoutS": 14400, "messageBytes": 1048576, "pageBytes": 768000 }
     });
     let c: PluginContext = round(old.clone());
-    assert_eq!((c.dirs.input.as_deref(), c.dirs.output.as_deref()), (None, None));
+    assert_eq!(
+        (c.dirs.input.as_deref(), c.dirs.output.as_deref()),
+        (None, None)
+    );
     assert!(c.onnx.is_none());
     // A cold job's context names `in/`, `out/` and the host's ONNX Runtime.
     let mut new = old;
