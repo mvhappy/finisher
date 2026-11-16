@@ -32,6 +32,24 @@ pub fn call_timeout() -> Duration {
         .map_or(TIMEOUT, Duration::from_millis)
 }
 
+/// `FRAME_TOO_LARGE {max, size}` (exit 2) for a frame over the server's limit (`MAX_LINE`,
+/// finisherd's `MAX_FRAME`, the `\n` excluded), checked before anything is written (CLI-6, D3):
+/// sent, it would break the pipe and read as `SERVER_UNAVAILABLE`, "may have landed".
+pub(crate) fn frame_size_check(line: &str) -> Result<(), CoreError> {
+    if line.len() <= MAX_LINE {
+        return Ok(());
+    }
+    Err(CoreError::new(
+        "FRAME_TOO_LARGE",
+        format!(
+            "the request is {} bytes, over the server's {MAX_LINE}-byte limit; nothing was sent",
+            line.len()
+        ),
+    )
+    .with_details(json!({ "max": MAX_LINE, "size": line.len() }))
+    .with_fix("send smaller requests: split the batch or the transaction into several commands"))
+}
+
 /// One decoded server frame.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Frame {
@@ -383,6 +401,7 @@ impl Client {
 
     fn send(&mut self, frame: &Value) -> Result<(), CoreError> {
         let mut line = frame.to_string();
+        frame_size_check(&line)?;
         line.push('\n');
         self.arm()?;
         self.conn

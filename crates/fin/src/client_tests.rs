@@ -262,3 +262,38 @@ fn tcp_endpoint_connects_and_frames() {
         .unwrap();
     assert_eq!(e.code, "SERVER_UNAVAILABLE");
 }
+
+/// CLI-6 (D3): a request over the server's frame limit is refused here, before anything is
+/// written, as `FRAME_TOO_LARGE {max, size}` (exit 2), not sent to break the pipe and be
+/// reported as `SERVER_UNAVAILABLE` ("may have landed, retry with the same key").
+#[cfg(unix)]
+#[test]
+fn an_oversized_request_is_refused_before_it_is_written() {
+    use std::io::Read;
+    use std::os::unix::net::UnixListener;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s.sock");
+    let listener = UnixListener::bind(&path).unwrap();
+    let got = std::thread::spawn(move || {
+        let (mut conn, _) = listener.accept().unwrap();
+        let mut all = Vec::new();
+        let _ = conn.read_to_end(&mut all);
+        all.len()
+    });
+    let ep = Endpoint::Socket(path);
+    let mut client = Client::open(&ep, Duration::from_secs(5), None).unwrap();
+    let big = "x".repeat(MAX_LINE);
+    let err = client
+        .call("tx.commit", json!({ "blob": big }))
+        .unwrap_err();
+    assert_eq!(err.code, "FRAME_TOO_LARGE", "{err:?}");
+    assert_eq!(err.details["max"], MAX_LINE);
+    assert!(err.details["size"].as_u64().unwrap() > MAX_LINE as u64);
+    assert!(err.fix.as_deref().unwrap_or("").contains("smaller"));
+    assert_eq!(crate::output::exit_code(&err.code), 2);
+    drop(client);
+    assert_eq!(got.join().unwrap(), 0, "nothing reached the server");
+    // A request at the limit is sent.
+    assert!(frame_size_check(&"y".repeat(MAX_LINE)).is_ok());
+    assert!(frame_size_check(&"y".repeat(MAX_LINE + 1)).is_err());
+}
