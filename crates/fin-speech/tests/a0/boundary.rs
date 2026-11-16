@@ -5,7 +5,9 @@
 use fin_speech::boundary::Boundary;
 use fin_speech::boundary::features::{self, Context, FEATURE_COUNT, Features, MEL_BINS, MelFrames};
 use fin_speech::boundary::gbt::{Model, Node};
-use fin_speech::boundary::rules::{self, Correctors, EndRule, Limits, Rules, StartRule, WordFeatures};
+use fin_speech::boundary::rules::{
+    self, Correctors, EndRule, Limits, Rules, StartRule, WordFeatures,
+};
 use fin_speech::ctc::{self, Chunk, LogProbs, VOCAB_LEN, WordTime};
 
 /// A fixed xorshift stream (no `rand`: the bits must not depend on a crate's version).
@@ -26,8 +28,20 @@ impl Xorshift {
 }
 
 const WORDS: [&[&str]; 2] = [
-    &["A", "LARGE", "SIZE", "IN", "STOCKINGS", "IS", "HARD", "TO", "SELL"],
-    &["THE", "BOY", "WAS", "THERE", "WHEN", "THE", "SUN", "ROSE", "7"],
+    &[
+        "A",
+        "LARGE",
+        "SIZE",
+        "IN",
+        "STOCKINGS",
+        "IS",
+        "HARD",
+        "TO",
+        "SELL",
+    ],
+    &[
+        "THE", "BOY", "WAS", "THERE", "WHEN", "THE", "SUN", "ROSE", "7",
+    ],
 ];
 
 /// One chunk's inputs: its alignment, log-probabilities and mel rows.
@@ -41,13 +55,26 @@ struct Fixture {
 /// Two chunks of noisy-diagonal logits (as `08-ctc-synthetic`) and mel rows that swell with
 /// each letter frame's band, plus noise.
 fn fixtures() -> Vec<Fixture> {
-    let chunks = [Chunk { start_ms: 300, end_ms: 3_300 }, Chunk { start_ms: 3_800, end_ms: 7_400 }];
-    let windows = ctc::windows(&chunks, 8_000).expect("windows");
+    let chunks = [
+        Chunk {
+            start_ms: 300,
+            end_ms: 3_300,
+        },
+        Chunk {
+            start_ms: 3_800,
+            end_ms: 7_400,
+        },
+    ];
+    let windows = ctc::windows(&chunks, 128_000).expect("windows");
     let mut rng = Xorshift(0x2545_f491_4f6c_dd1d);
     let mut out = Vec::new();
     for (w, words) in windows.iter().zip(WORDS) {
         let n = w.frames() as usize;
-        let letters: Vec<u8> = words.iter().filter_map(|x| ctc::tokens(x)).flatten().collect();
+        let letters: Vec<u8> = words
+            .iter()
+            .filter_map(|x| ctc::tokens(x))
+            .flatten()
+            .collect();
         let mut logits = vec![0f32; n * VOCAB_LEN];
         let mut voiced = vec![false; n];
         for t in 0..n {
@@ -74,7 +101,12 @@ fn fixtures() -> Vec<Fixture> {
                 mel[r * MEL_BINS + b] = base + shape + rng.unit() - 0.5;
             }
         }
-        out.push(Fixture { chunk, lp, mel, words });
+        out.push(Fixture {
+            chunk,
+            lp,
+            mel,
+            words,
+        });
     }
     out
 }
@@ -121,7 +153,12 @@ fn model(target: Boundary, rng: &mut Xorshift, samples: &[Features]) -> Model {
             for i in 0..7u32 {
                 let f = (rng.next() % FEATURE_COUNT as u64) as u16;
                 let sample = &samples[(rng.next() % samples.len() as u64) as usize];
-                nodes.push(Node::split(f, sample.0[usize::from(f)], 2 * i + 1, 2 * i + 2));
+                nodes.push(Node::split(
+                    f,
+                    sample.0[usize::from(f)],
+                    2 * i + 1,
+                    2 * i + 2,
+                ));
             }
             for _ in 0..8 {
                 nodes.push(Node::leaf(rng.unit() * 16.0 - 8.0));
@@ -147,14 +184,26 @@ pub fn a0_gbt_predict() -> Vec<u8> {
         assert_eq!(&Model::parse(&bytes).expect("parses"), m);
         out.extend_from_slice(&bytes);
     }
-    let models = Correctors { start: &start, end: Some(&end) };
+    let models = Correctors {
+        start: &start,
+        end: Some(&end),
+    };
     for (time, limits, s, e) in &words {
         out.extend_from_slice(&start.predict(s).to_bits().to_le_bytes());
         out.extend_from_slice(&end.predict(e).to_bits().to_le_bytes());
         for rule in EndRule::candidates() {
-            let rules = Rules { start: StartRule::Corrector, end: rule };
-            let t = rules::apply(*time, rules, &models, &WordFeatures { start: s, end: e }, *limits)
-                .expect("applies");
+            let rules = Rules {
+                start: StartRule::Corrector,
+                end: rule,
+            };
+            let t = rules::apply(
+                *time,
+                rules,
+                &models,
+                &WordFeatures { start: s, end: e },
+                *limits,
+            )
+            .expect("applies");
             out.extend_from_slice(&t.start_ms.to_le_bytes());
             out.extend_from_slice(&t.end_ms.to_le_bytes());
         }

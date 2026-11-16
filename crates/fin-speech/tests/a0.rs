@@ -37,7 +37,10 @@ fn cases() -> Vec<Case> {
     vec![
         ("00-libm-sine-table", libm_sine_table()),
         ("08-ctc-synthetic", ctc_case::a0_ctc_synthetic()),
-        ("09-boundary-features", boundary_case::a0_boundary_features()),
+        (
+            "09-boundary-features",
+            boundary_case::a0_boundary_features(),
+        ),
         ("09-gbt-predict", boundary_case::a0_gbt_predict()),
     ]
 }

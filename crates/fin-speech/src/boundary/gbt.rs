@@ -59,12 +59,24 @@ pub struct Node {
 impl Node {
     /// A leaf of value `ms`.
     pub fn leaf(ms: f32) -> Node {
-        Node { feature: LEAF, threshold: 0.0, left: 0, right: 0, leaf: ms }
+        Node {
+            feature: LEAF,
+            threshold: 0.0,
+            left: 0,
+            right: 0,
+            leaf: ms,
+        }
     }
 
     /// A split on `feature`: left when the value is below `threshold`.
     pub fn split(feature: u16, threshold: f32, left: u32, right: u32) -> Node {
-        Node { feature, threshold, left, right, leaf: 0.0 }
+        Node {
+            feature,
+            threshold,
+            left,
+            right,
+            leaf: 0.0,
+        }
     }
 
     fn is_leaf(&self) -> bool {
@@ -153,7 +165,11 @@ impl Model {
         for tree in &trees {
             check_tree(tree)?;
         }
-        Ok(Model { target, base, trees })
+        Ok(Model {
+            target,
+            base,
+            trees,
+        })
     }
 
     /// Parses and checks a `FINGBT1` file.

@@ -3,6 +3,7 @@
 //! [`tiny`], made in memory, never a committed file); every emission matrix and mel frame is
 //! synthetic.
 
+use fin_speech::boundary::Boundary;
 use fin_speech::boundary::features::{
     self, Context, FEATURE_COUNT, FEATURE_NAMES, FEATURE_SET_HASH, FEATURE_SET_TAG, Features,
     MEL_BINS, MelFrames,
@@ -12,7 +13,6 @@ use fin_speech::boundary::rules::{
     self, Correctors, EndRule, Limits, MAX_CORRECTION_MS, MIN_WORD_MS, Rules, StartRule,
     WordFeatures,
 };
-use fin_speech::boundary::Boundary;
 use fin_speech::ctc::{self, BLANK, Chunk, LogProbs, VOCAB, VOCAB_LEN, WORD_SEP, WordTime};
 
 // ---------------------------------------------------------------- model files
@@ -29,7 +29,14 @@ struct File {
 
 impl File {
     fn new(trees: Vec<Vec<Node>>) -> File {
-        File { hash: FEATURE_SET_HASH, count: FEATURE_COUNT as u16, target: 1, reserved: 0, base: 1.5, trees }
+        File {
+            hash: FEATURE_SET_HASH,
+            count: FEATURE_COUNT as u16,
+            target: 1,
+            reserved: 0,
+            base: 1.5,
+            trees,
+        }
     }
 
     fn bytes(&self) -> Vec<u8> {
@@ -92,7 +99,10 @@ fn gbt_parse_refuses_bad_files() {
     assert_eq!(model.target(), Boundary::End);
     assert_eq!(model.trees(), 3);
     assert_eq!(model.to_bytes(), good, "to_bytes is parse's inverse");
-    assert_eq!(Model::new(Boundary::End, 1.5, tiny_trees()).expect("new"), model);
+    assert_eq!(
+        Model::new(Boundary::End, 1.5, tiny_trees()).expect("new"),
+        model
+    );
 
     let mut b = good.clone();
     b[0] ^= 1;
@@ -110,7 +120,10 @@ fn gbt_parse_refuses_bad_files() {
         refused(&x.bytes())
     };
     assert_eq!(file(&|x| x.hash ^= 1), ParseError::FeatureHash);
-    assert_eq!(file(&|x| x.count = FEATURE_COUNT as u16 - 1), ParseError::FeatureCount);
+    assert_eq!(
+        file(&|x| x.count = FEATURE_COUNT as u16 - 1),
+        ParseError::FeatureCount
+    );
     assert_eq!(file(&|x| x.target = 2), ParseError::Target);
     assert_eq!(file(&|x| x.reserved = 1), ParseError::Target);
     assert_eq!(file(&|x| x.trees.clear()), ParseError::TreeCount);
@@ -121,32 +134,86 @@ fn gbt_parse_refuses_bad_files() {
 
     assert_eq!(with_tree(vec![]), ParseError::NodeCount);
     let leaf = Node::leaf(1.0);
-    assert_eq!(with_tree(vec![Node::split(FEATURE_COUNT as u16, 0.0, 1, 2), leaf, leaf]), ParseError::Feature);
-    assert_eq!(with_tree(vec![Node::split(0, f32::NAN, 1, 2), leaf, leaf]), ParseError::NotFinite);
-    assert_eq!(with_tree(vec![Node::leaf(f32::NEG_INFINITY)]), ParseError::NotFinite);
-    let odd_leaf = Node { feature: LEAF, threshold: 0.0, left: 1, right: 0, leaf: 1.0 };
+    assert_eq!(
+        with_tree(vec![
+            Node::split(FEATURE_COUNT as u16, 0.0, 1, 2),
+            leaf,
+            leaf
+        ]),
+        ParseError::Feature
+    );
+    assert_eq!(
+        with_tree(vec![Node::split(0, f32::NAN, 1, 2), leaf, leaf]),
+        ParseError::NotFinite
+    );
+    assert_eq!(
+        with_tree(vec![Node::leaf(f32::NEG_INFINITY)]),
+        ParseError::NotFinite
+    );
+    let odd_leaf = Node {
+        feature: LEAF,
+        threshold: 0.0,
+        left: 1,
+        right: 0,
+        leaf: 1.0,
+    };
     assert_eq!(with_tree(vec![odd_leaf, leaf]), ParseError::NotCanonical);
-    let odd_split = Node { leaf: 2.0, ..Node::split(0, 0.0, 1, 2) };
-    assert_eq!(with_tree(vec![odd_split, leaf, leaf]), ParseError::NotCanonical);
-    assert_eq!(with_tree(vec![Node::split(0, 0.0, 1, 9), leaf, leaf]), ParseError::ChildRange);
+    let odd_split = Node {
+        leaf: 2.0,
+        ..Node::split(0, 0.0, 1, 2)
+    };
+    assert_eq!(
+        with_tree(vec![odd_split, leaf, leaf]),
+        ParseError::NotCanonical
+    );
+    assert_eq!(
+        with_tree(vec![Node::split(0, 0.0, 1, 9), leaf, leaf]),
+        ParseError::ChildRange
+    );
     // Node 1 points back at the root: 0 → 1 → 0 would never end.
     assert_eq!(
-        with_tree(vec![Node::split(0, 0.0, 1, 2), Node::split(1, 0.0, 0, 3), leaf, leaf]),
+        with_tree(vec![
+            Node::split(0, 0.0, 1, 2),
+            Node::split(1, 0.0, 0, 3),
+            leaf,
+            leaf
+        ]),
         ParseError::Cycle
     );
-    assert_eq!(with_tree(vec![Node::split(0, 0.0, 0, 1), leaf]), ParseError::Cycle);
+    assert_eq!(
+        with_tree(vec![Node::split(0, 0.0, 0, 1), leaf]),
+        ParseError::Cycle
+    );
     // Two splits share node 3; and node 3 that no split points at.
     assert_eq!(
-        with_tree(vec![Node::split(0, 0.0, 1, 2), Node::split(1, 0.0, 3, 4), Node::split(2, 0.0, 3, 5), leaf, leaf, leaf]),
+        with_tree(vec![
+            Node::split(0, 0.0, 1, 2),
+            Node::split(1, 0.0, 3, 4),
+            Node::split(2, 0.0, 3, 5),
+            leaf,
+            leaf,
+            leaf
+        ]),
         ParseError::Shared
     );
-    assert_eq!(with_tree(vec![Node::split(0, 0.0, 1, 2), leaf, leaf, leaf]), ParseError::Shared);
-    assert_eq!(Model::new(Boundary::Start, 0.0, vec![vec![leaf, leaf]]), Err(ParseError::Shared));
+    assert_eq!(
+        with_tree(vec![Node::split(0, 0.0, 1, 2), leaf, leaf, leaf]),
+        ParseError::Shared
+    );
+    assert_eq!(
+        Model::new(Boundary::Start, 0.0, vec![vec![leaf, leaf]]),
+        Err(ParseError::Shared)
+    );
 
     // A start model where an end model is wanted is refused by name, as ANALYSIS_FAILED.
-    let err = Model::parse_for(&good, Boundary::Start, "boundary-start-v1.bin").expect_err("wrong target");
+    let err = Model::parse_for(&good, Boundary::Start, "boundary-start-v1.bin")
+        .expect_err("wrong target");
     assert_eq!(err.code, "ANALYSIS_FAILED");
-    assert!(err.message.contains("boundary-start-v1.bin") && err.message.contains("target"), "{}", err.message);
+    assert!(
+        err.message.contains("boundary-start-v1.bin") && err.message.contains("target"),
+        "{}",
+        err.message
+    );
     Model::parse_for(&good, Boundary::End, "gbt-tiny.bin").expect("right target");
 }
 
@@ -176,7 +243,10 @@ fn gbt_predict_hand_tree() {
     }
     // The just-below value of a threshold goes left.
     let below = f32::from_bits(0.5f32.to_bits() - 1);
-    assert_eq!(m.predict(&vector(&[(0, below), (5, -3.0)])), 1.5 - 4.0 - 1.0 + 0.25);
+    assert_eq!(
+        m.predict(&vector(&[(0, below), (5, -3.0)])),
+        1.5 - 4.0 - 1.0 + 0.25
+    );
 }
 
 #[test]
@@ -189,7 +259,10 @@ fn gbt_sum_order_fixed() {
             i => 0.1 + i as f32 * 1.0e-3,
         })
         .collect();
-    let trees: Vec<Vec<Node>> = leaves.iter().map(|&l| vec![Node::split(3, 0.0, 1, 2), Node::leaf(-l), Node::leaf(l)]).collect();
+    let trees: Vec<Vec<Node>> = leaves
+        .iter()
+        .map(|&l| vec![Node::split(3, 0.0, 1, 2), Node::leaf(-l), Node::leaf(l)])
+        .collect();
     let m = Model::new(Boundary::Start, 0.125, trees).expect("model");
     let f = vector(&[(3, 1.0)]);
     let mut want = 0.125f64;
@@ -209,7 +282,10 @@ fn gbt_sum_order_fixed() {
 
 #[test]
 fn feature_set_hash_pinned() {
-    assert_eq!(FEATURE_SET_HASH, 0x7a3d_2dc2_3d6b_611a, "a feature change needs a new FEATURE_SET_TAG");
+    assert_eq!(
+        FEATURE_SET_HASH, 0x7a3d_2dc2_3d6b_611a,
+        "a feature change needs a new FEATURE_SET_TAG"
+    );
     assert_eq!(FEATURE_SET_TAG, "fin-speech boundary features v1");
     // Recomputed here: FNV-1a 64 over the tag, then "\n" + name per feature.
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -237,7 +313,10 @@ fn feature_set_hash_pinned() {
 const ON: f64 = 0.9;
 
 fn id(symbol: &str) -> u8 {
-    VOCAB.iter().position(|s| *s == symbol).expect("in the vocabulary") as u8
+    VOCAB
+        .iter()
+        .position(|s| *s == symbol)
+        .expect("in the vocabulary") as u8
 }
 
 /// Scripted posteriors: `-` blank, `|` separator, else a letter.
@@ -284,17 +363,38 @@ fn feature(f: &Features, name: &str) -> f32 {
 fn features_of_a_scripted_word() {
     let lp = posteriors(SCRIPT);
     let duration = 20 * SCRIPT.len() as u64 + 5;
-    let w = ctc::windows(&[Chunk { start_ms: 0, end_ms: duration }], duration).expect("windows")[0];
+    let w = ctc::windows(
+        &[Chunk {
+            start_ms: 0,
+            end_ms: duration,
+        }],
+        duration * 16,
+    )
+    .expect("windows")[0];
     let chunk = ctc::align_chunk(&w, &lp, &WORDS).expect("aligns");
-    assert_eq!(chunk.times[0], Some(WordTime { start_ms: 60, end_ms: 100 }));
-    assert_eq!(chunk.times[2], Some(WordTime { start_ms: 260, end_ms: 320 }));
+    assert_eq!(
+        chunk.times[0],
+        Some(WordTime {
+            start_ms: 60,
+            end_ms: 100
+        })
+    );
+    assert_eq!(
+        chunk.times[2],
+        Some(WordTime {
+            start_ms: 260,
+            end_ms: 320
+        })
+    );
     let rows = mel_rows();
     let mel = MelFrames::new(&rows, 0).expect("mel");
     let ctx = Context::new(&lp, &chunk, &WORDS, mel).expect("context");
 
     let on = ON as f32;
     let off = ((1.0 - ON) / 31.0) as f32;
-    let hi_end = features::extract(&ctx, 0, Boundary::End).expect("ok").expect("aligned");
+    let hi_end = features::extract(&ctx, 0, Boundary::End)
+        .expect("ok")
+        .expect("aligned");
     for (name, want) in [
         ("ctc_blank_m4", on),
         ("ctc_blank_m2", off),
@@ -317,7 +417,9 @@ fn features_of_a_scripted_word() {
         assert!((got - want).abs() < 1e-6, "HI end {name}: {got} != {want}");
     }
 
-    let you_start = features::extract(&ctx, 2, Boundary::Start).expect("ok").expect("aligned");
+    let you_start = features::extract(&ctx, 2, Boundary::Start)
+        .expect("ok")
+        .expect("aligned");
     for (name, want) in [
         ("ctc_blank_m1", on),
         ("ctc_blank_p0", off),
@@ -338,10 +440,15 @@ fn features_of_a_scripted_word() {
         ("mel_b0_post2", -6.0),
     ] {
         let got = feature(&you_start, name);
-        assert!((got - want).abs() < 1e-6, "YOU start {name}: {got} != {want}");
+        assert!(
+            (got - want).abs() < 1e-6,
+            "YOU start {name}: {got} != {want}"
+        );
     }
 
-    let you_end = features::extract(&ctx, 2, Boundary::End).expect("ok").expect("aligned");
+    let you_end = features::extract(&ctx, 2, Boundary::End)
+        .expect("ok")
+        .expect("aligned");
     for (name, want) in [
         ("edge_b4_ms", 10.0),
         ("edge_b4_size", -6.0),
@@ -364,24 +471,43 @@ fn features_of_a_scripted_word() {
     assert!(you_end.0.iter().all(|v| v.is_finite()));
 
     // The word without letters has no boundary.
-    assert_eq!(features::extract(&ctx, 1, Boundary::Start).expect("ok"), None);
+    assert_eq!(
+        features::extract(&ctx, 1, Boundary::Start).expect("ok"),
+        None
+    );
 }
 
 #[test]
 fn features_refuse_mismatched_inputs() {
     let lp = posteriors(SCRIPT);
     let duration = 20 * SCRIPT.len() as u64 + 5;
-    let w = ctc::windows(&[Chunk { start_ms: 0, end_ms: duration }], duration).expect("windows")[0];
+    let w = ctc::windows(
+        &[Chunk {
+            start_ms: 0,
+            end_ms: duration,
+        }],
+        duration * 16,
+    )
+    .expect("windows")[0];
     let chunk = ctc::align_chunk(&w, &lp, &WORDS).expect("aligns");
     let rows = mel_rows();
     let mel = MelFrames::new(&rows, 0).expect("mel");
-    assert!(MelFrames::new(&rows[..rows.len() - 1], 0).is_err(), "a partial row");
+    assert!(
+        MelFrames::new(&rows[..rows.len() - 1], 0).is_err(),
+        "a partial row"
+    );
     let mut nan = rows.clone();
     nan[7] = f32::NAN;
     assert!(MelFrames::new(&nan, 0).is_err(), "a NaN");
-    assert!(Context::new(&lp, &chunk, &WORDS[..2], mel).is_err(), "a word count mismatch");
+    assert!(
+        Context::new(&lp, &chunk, &WORDS[..2], mel).is_err(),
+        "a word count mismatch"
+    );
     let short = posteriors(&SCRIPT[1..]);
-    assert!(Context::new(&short, &chunk, &WORDS, mel).is_err(), "a frame count mismatch");
+    assert!(
+        Context::new(&short, &chunk, &WORDS, mel).is_err(),
+        "a frame count mismatch"
+    );
     let ctx = Context::new(&lp, &chunk, &WORDS, mel).expect("context");
     let err = features::extract(&ctx, 3, Boundary::End).expect_err("outside the chunk");
     assert_eq!(err.code, "ANALYSIS_FAILED");
@@ -395,7 +521,10 @@ fn constant(target: Boundary, ms: f32) -> Model {
 }
 
 fn wide() -> Limits {
-    Limits { lo_ms: 0, hi_ms: 10_000 }
+    Limits {
+        lo_ms: 0,
+        hi_ms: 10_000,
+    }
 }
 
 #[test]
@@ -404,8 +533,14 @@ fn end_rules_apply() {
     let wf = WordFeatures { start: &f, end: &f };
     let start = constant(Boundary::Start, -12.4);
     let end = constant(Boundary::End, 23.5);
-    let models = Correctors { start: &start, end: Some(&end) };
-    let raw = WordTime { start_ms: 1_000, end_ms: 1_400 };
+    let models = Correctors {
+        start: &start,
+        end: Some(&end),
+    };
+    let raw = WordTime {
+        start_ms: 1_000,
+        end_ms: 1_400,
+    };
 
     let candidates = EndRule::candidates();
     assert_eq!(candidates.len(), 14, "Decision 24's pre-registered list");
@@ -413,50 +548,140 @@ fn end_rules_apply() {
     assert_eq!(
         names,
         [
-            "raw", "raw-40", "raw-30", "raw-20", "raw-10", "raw+10", "raw+20", "raw+30", "raw+40",
-            "corrector", "corrector-20", "corrector-10", "corrector+10", "corrector+20",
+            "raw",
+            "raw-40",
+            "raw-30",
+            "raw-20",
+            "raw-10",
+            "raw+10",
+            "raw+20",
+            "raw+30",
+            "raw+40",
+            "corrector",
+            "corrector-20",
+            "corrector-10",
+            "corrector+10",
+            "corrector+20",
         ]
     );
     for (rule, end_ms) in candidates.iter().zip([
         1_400, 1_360, 1_370, 1_380, 1_390, 1_410, 1_420, 1_430, 1_440, 1_424, 1_404, 1_414, 1_434,
         1_444,
     ]) {
-        let got = rules::apply(raw, Rules { start: StartRule::Corrector, end: *rule }, &models, &wf, wide()).expect("applies");
-        assert_eq!(got, WordTime { start_ms: 988, end_ms }, "{rule}");
+        let got = rules::apply(
+            raw,
+            Rules {
+                start: StartRule::Corrector,
+                end: *rule,
+            },
+            &models,
+            &wf,
+            wide(),
+        )
+        .expect("applies");
+        assert_eq!(
+            got,
+            WordTime {
+                start_ms: 988,
+                end_ms
+            },
+            "{rule}"
+        );
         // Wire form round trip.
         assert_eq!(rule.to_string().parse::<EndRule>().expect("parses"), *rule);
         let json = serde_json::to_string(rule).expect("serialises");
-        assert_eq!(serde_json::from_str::<EndRule>(&json).expect("deserialises"), *rule);
+        assert_eq!(
+            serde_json::from_str::<EndRule>(&json).expect("deserialises"),
+            *rule
+        );
     }
-    for bad in ["", "Raw", "raw+0", "raw+15", "raw+010", "raw+50", "corrector+30", "corrector+", "raw10", "raw +10", "corrector-40"] {
-        assert!(bad.parse::<EndRule>().is_err(), "`{bad}` is not a candidate");
+    for bad in [
+        "",
+        "Raw",
+        "raw+0",
+        "raw+15",
+        "raw+010",
+        "raw+50",
+        "corrector+30",
+        "corrector+",
+        "raw10",
+        "raw +10",
+        "corrector-40",
+    ] {
+        assert!(
+            bad.parse::<EndRule>().is_err(),
+            "`{bad}` is not a candidate"
+        );
         assert!(serde_json::from_str::<EndRule>(&format!("\"{bad}\"")).is_err());
     }
     assert!(!EndRule::RawPlus(15).is_registered());
-    let unregistered = Rules { start: StartRule::Corrector, end: EndRule::RawPlus(15) };
+    let unregistered = Rules {
+        start: StartRule::Corrector,
+        end: EndRule::RawPlus(15),
+    };
     assert!(rules::apply(raw, unregistered, &models, &wf, wide()).is_err());
 
     // The raw rules need no end model; the corrector rules do, and of the right target.
-    let no_end = Correctors { start: &start, end: None };
-    let r = |end| Rules { start: StartRule::Corrector, end };
+    let no_end = Correctors {
+        start: &start,
+        end: None,
+    };
+    let r = |end| Rules {
+        start: StartRule::Corrector,
+        end,
+    };
     assert!(rules::apply(raw, r(EndRule::RawPlus(10)), &no_end, &wf, wide()).is_ok());
-    let err = rules::apply(raw, r(EndRule::Corrector), &no_end, &wf, wide()).expect_err("needs the end model");
+    let err = rules::apply(raw, r(EndRule::Corrector), &no_end, &wf, wide())
+        .expect_err("needs the end model");
     assert_eq!(err.code, "ANALYSIS_FAILED");
-    let swapped = Correctors { start: &end, end: Some(&start) };
+    let swapped = Correctors {
+        start: &end,
+        end: Some(&start),
+    };
     assert!(rules::apply(raw, r(EndRule::RawCtc), &swapped, &wf, wide()).is_err());
-    let wrong_end = Correctors { start: &start, end: Some(&start) };
+    let wrong_end = Correctors {
+        start: &start,
+        end: Some(&start),
+    };
     assert!(rules::apply(raw, r(EndRule::CorrectorPlus(10)), &wrong_end, &wf, wide()).is_err());
 
     // Halves round away from zero; predictions are clamped to ±MAX_CORRECTION_MS.
     assert_eq!(rules::correction_ms(&constant(Boundary::End, -2.5), &f), -3);
     assert_eq!(rules::correction_ms(&constant(Boundary::End, 2.5), &f), 3);
-    assert_eq!(rules::correction_ms(&constant(Boundary::End, 1.0e9), &f), MAX_CORRECTION_MS);
-    assert_eq!(rules::correction_ms(&constant(Boundary::End, -1.0e9), &f), -MAX_CORRECTION_MS);
+    assert_eq!(
+        rules::correction_ms(&constant(Boundary::End, 1.0e9), &f),
+        MAX_CORRECTION_MS
+    );
+    assert_eq!(
+        rules::correction_ms(&constant(Boundary::End, -1.0e9), &f),
+        -MAX_CORRECTION_MS
+    );
     // Boundaries stay inside the limits.
-    let tight = Limits { lo_ms: 995, hi_ms: 1_420 };
+    let tight = Limits {
+        lo_ms: 995,
+        hi_ms: 1_420,
+    };
     let got = rules::apply(raw, r(EndRule::RawPlus(40)), &models, &wf, tight).expect("applies");
-    assert_eq!(got, WordTime { start_ms: 995, end_ms: 1_420 });
-    assert!(rules::apply(raw, r(EndRule::RawCtc), &models, &wf, Limits { lo_ms: 10, hi_ms: 5 }).is_err());
+    assert_eq!(
+        got,
+        WordTime {
+            start_ms: 995,
+            end_ms: 1_420
+        }
+    );
+    assert!(
+        rules::apply(
+            raw,
+            r(EndRule::RawCtc),
+            &models,
+            &wf,
+            Limits {
+                lo_ms: 10,
+                hi_ms: 5
+            }
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -464,39 +689,117 @@ fn start_never_after_end() {
     let f = Features([0.0; FEATURE_COUNT]);
     let wf = WordFeatures { start: &f, end: &f };
     let end = constant(Boundary::End, -150.0);
-    let r = |end| Rules { start: StartRule::Corrector, end };
+    let r = |end| Rules {
+        start: StartRule::Corrector,
+        end,
+    };
 
     // A start pushed past a short word's end yields: it stops MIN_WORD_MS before the end.
     let late = constant(Boundary::Start, 150.0);
-    let models = Correctors { start: &late, end: Some(&end) };
-    let raw = WordTime { start_ms: 1_000, end_ms: 1_060 };
+    let models = Correctors {
+        start: &late,
+        end: Some(&end),
+    };
+    let raw = WordTime {
+        start_ms: 1_000,
+        end_ms: 1_060,
+    };
     let got = rules::apply(raw, r(EndRule::RawCtc), &models, &wf, wide()).expect("applies");
-    assert_eq!(got, WordTime { start_ms: 1_060 - MIN_WORD_MS, end_ms: 1_060 });
+    assert_eq!(
+        got,
+        WordTime {
+            start_ms: 1_060 - MIN_WORD_MS,
+            end_ms: 1_060
+        }
+    );
     // An end pulled before the start: the start yields again.
     let early = constant(Boundary::Start, 0.0);
-    let models = Correctors { start: &early, end: Some(&end) };
+    let models = Correctors {
+        start: &early,
+        end: Some(&end),
+    };
     let got = rules::apply(raw, r(EndRule::Corrector), &models, &wf, wide()).expect("applies");
-    assert_eq!(got, WordTime { start_ms: 890, end_ms: 910 });
+    assert_eq!(
+        got,
+        WordTime {
+            start_ms: 890,
+            end_ms: 910
+        }
+    );
     // At the lower limit the end moves up instead.
-    let got = rules::apply(raw, r(EndRule::Corrector), &models, &wf, Limits { lo_ms: 950, hi_ms: 2_000 }).expect("applies");
-    assert_eq!(got, WordTime { start_ms: 950, end_ms: 970 });
+    let got = rules::apply(
+        raw,
+        r(EndRule::Corrector),
+        &models,
+        &wf,
+        Limits {
+            lo_ms: 950,
+            hi_ms: 2_000,
+        },
+    )
+    .expect("applies");
+    assert_eq!(
+        got,
+        WordTime {
+            start_ms: 950,
+            end_ms: 970
+        }
+    );
     // Limits narrower than MIN_WORD_MS still give start ≤ end.
-    let got = rules::apply(raw, r(EndRule::Corrector), &models, &wf, Limits { lo_ms: 1_000, hi_ms: 1_005 }).expect("applies");
-    assert_eq!(got, WordTime { start_ms: 1_000, end_ms: 1_005 });
+    let got = rules::apply(
+        raw,
+        r(EndRule::Corrector),
+        &models,
+        &wf,
+        Limits {
+            lo_ms: 1_000,
+            hi_ms: 1_005,
+        },
+    )
+    .expect("applies");
+    assert_eq!(
+        got,
+        WordTime {
+            start_ms: 1_000,
+            end_ms: 1_005
+        }
+    );
 
     // Every combination of corrections and limits keeps start ≤ end inside the limits.
     for ds in (-200..=200).step_by(25) {
         for de in (-200..=200).step_by(25) {
             let s = constant(Boundary::Start, ds as f32);
             let e = constant(Boundary::End, de as f32);
-            let models = Correctors { start: &s, end: Some(&e) };
-            for limits in [wide(), Limits { lo_ms: 990, hi_ms: 1_070 }, Limits { lo_ms: 1_030, hi_ms: 1_040 }] {
+            let models = Correctors {
+                start: &s,
+                end: Some(&e),
+            };
+            for limits in [
+                wide(),
+                Limits {
+                    lo_ms: 990,
+                    hi_ms: 1_070,
+                },
+                Limits {
+                    lo_ms: 1_030,
+                    hi_ms: 1_040,
+                },
+            ] {
                 for rule in EndRule::candidates() {
                     let got = rules::apply(raw, r(rule), &models, &wf, limits).expect("applies");
-                    assert!(got.start_ms <= got.end_ms, "{ds} {de} {rule} {limits:?}: {got:?}");
-                    assert!(got.start_ms >= limits.lo_ms && got.end_ms <= limits.hi_ms, "{got:?}");
+                    assert!(
+                        got.start_ms <= got.end_ms,
+                        "{ds} {de} {rule} {limits:?}: {got:?}"
+                    );
+                    assert!(
+                        got.start_ms >= limits.lo_ms && got.end_ms <= limits.hi_ms,
+                        "{got:?}"
+                    );
                     if limits.hi_ms - limits.lo_ms >= MIN_WORD_MS {
-                        assert!(got.end_ms - got.start_ms >= MIN_WORD_MS, "{ds} {de} {rule}: {got:?}");
+                        assert!(
+                            got.end_ms - got.start_ms >= MIN_WORD_MS,
+                            "{ds} {de} {rule}: {got:?}"
+                        );
                     }
                 }
             }
@@ -511,37 +814,98 @@ fn raw_plus_never_passes_owned_end() {
     // Chunks 0–400 ms and 600–1000 ms: the first window hears 0–1000 ms (49 frames) but owns
     // only 0–500 ms (frames 0–24). YOU's last letter is frame 24, so its raw end is the owned
     // end.
-    let script = format!("{}HI{}YOU{}", "-".repeat(10), "-".repeat(10), "-".repeat(24));
+    let script = format!(
+        "{}HI{}YOU{}",
+        "-".repeat(10),
+        "-".repeat(10),
+        "-".repeat(24)
+    );
     let lp = posteriors(&script);
-    let chunks = [Chunk { start_ms: 0, end_ms: 400 }, Chunk { start_ms: 600, end_ms: 1_000 }];
-    let w = ctc::windows(&chunks, 1_000).expect("windows")[0];
+    let chunks = [
+        Chunk {
+            start_ms: 0,
+            end_ms: 400,
+        },
+        Chunk {
+            start_ms: 600,
+            end_ms: 1_000,
+        },
+    ];
+    let w = ctc::windows(&chunks, 16_000).expect("windows")[0];
     assert_eq!((w.own_end_ms, w.end_ms, w.frames()), (500, 1_000, 49));
     let words = ["HI", "YOU"];
     let chunk = ctc::align_chunk(&w, &lp, &words).expect("aligns");
-    assert_eq!(chunk.times[0], Some(WordTime { start_ms: 200, end_ms: 240 }));
-    assert_eq!(chunk.times[1], Some(WordTime { start_ms: 440, end_ms: 500 }));
+    assert_eq!(
+        chunk.times[0],
+        Some(WordTime {
+            start_ms: 200,
+            end_ms: 240
+        })
+    );
+    assert_eq!(
+        chunk.times[1],
+        Some(WordTime {
+            start_ms: 440,
+            end_ms: 500
+        })
+    );
 
-    assert_eq!(Limits::for_word(&chunk, 0), Some(Limits { lo_ms: 0, hi_ms: 440 }));
-    assert_eq!(Limits::for_word(&chunk, 1), Some(Limits { lo_ms: 240, hi_ms: 500 }));
+    assert_eq!(
+        Limits::for_word(&chunk, 0),
+        Some(Limits {
+            lo_ms: 0,
+            hi_ms: 440
+        })
+    );
+    assert_eq!(
+        Limits::for_word(&chunk, 1),
+        Some(Limits {
+            lo_ms: 240,
+            hi_ms: 500
+        })
+    );
     assert_eq!(Limits::for_word(&chunk, 2), None);
 
     let f = Features([0.0; FEATURE_COUNT]);
     let wf = WordFeatures { start: &f, end: &f };
     let start = constant(Boundary::Start, -300.0);
     let end = constant(Boundary::End, 150.0);
-    let models = Correctors { start: &start, end: Some(&end) };
+    let models = Correctors {
+        start: &start,
+        end: Some(&end),
+    };
     for rule in EndRule::candidates() {
-        let rules = Rules { start: StartRule::Corrector, end: rule };
+        let rules = Rules {
+            start: StartRule::Corrector,
+            end: rule,
+        };
         for (i, raw) in chunk.times.iter().enumerate() {
             let raw = raw.expect("aligned");
             let limits = Limits::for_word(&chunk, i).expect("limits");
             let got = rules::apply(raw, rules, &models, &wf, limits).expect("applies");
-            assert!(got.end_ms <= w.own_end_ms, "{rule}: {got:?} passes the owned end");
-            assert!(got.start_ms <= got.end_ms && got.start_ms >= limits.lo_ms && got.end_ms <= limits.hi_ms);
+            assert!(
+                got.end_ms <= w.own_end_ms,
+                "{rule}: {got:?} passes the owned end"
+            );
+            assert!(
+                got.start_ms <= got.end_ms
+                    && got.start_ms >= limits.lo_ms
+                    && got.end_ms <= limits.hi_ms
+            );
         }
     }
-    let last = Rules { start: StartRule::Corrector, end: EndRule::RawPlus(40) };
+    let last = Rules {
+        start: StartRule::Corrector,
+        end: EndRule::RawPlus(40),
+    };
     let limits = Limits::for_word(&chunk, 1).expect("limits");
-    let got = rules::apply(chunk.times[1].expect("aligned"), last, &models, &wf, limits).expect("applies");
-    assert_eq!(got, WordTime { start_ms: 240, end_ms: 500 });
+    let got = rules::apply(chunk.times[1].expect("aligned"), last, &models, &wf, limits)
+        .expect("applies");
+    assert_eq!(
+        got,
+        WordTime {
+            start_ms: 240,
+            end_ms: 500
+        }
+    );
 }

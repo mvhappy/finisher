@@ -134,8 +134,12 @@ pub const BANDS: [(&str, Range<usize>); 6] = [
     ("all", 0..128),
 ];
 /// The energy windows, `[from, to)` ms relative to the boundary.
-pub const WINDOWS: [(&str, i64, i64); 4] =
-    [("pre2", -60, -20), ("pre1", -20, 0), ("post1", 0, 20), ("post2", 20, 60)];
+pub const WINDOWS: [(&str, i64, i64); 4] = [
+    ("pre2", -60, -20),
+    ("pre1", -20, 0),
+    ("post1", 0, 20),
+    ("post2", 20, 60),
+];
 /// How far either side of the boundary the steepest edge is searched for.
 pub const EDGE_SEARCH_MS: i64 = 100;
 /// The pause features' cap.
@@ -169,7 +173,10 @@ pub struct Features(pub [f32; FEATURE_COUNT]);
 impl Features {
     /// The value of the feature `name`, if the set has it.
     pub fn get(&self, name: &str) -> Option<f32> {
-        FEATURE_NAMES.iter().position(|n| *n == name).map(|i| self.0[i])
+        FEATURE_NAMES
+            .iter()
+            .position(|n| *n == name)
+            .map(|i| self.0[i])
     }
 }
 
@@ -185,10 +192,17 @@ impl<'a> MelFrames<'a> {
     /// number of rows or a non-finite value is `ANALYSIS_FAILED`.
     pub fn new(data: &'a [f32], start_ms: u64) -> Result<Self, CoreError> {
         if !data.len().is_multiple_of(MEL_BINS) {
-            return Err(failed(format!("{} mel values are not rows of {MEL_BINS}", data.len())));
+            return Err(failed(format!(
+                "{} mel values are not rows of {MEL_BINS}",
+                data.len()
+            )));
         }
         if let Some(i) = data.iter().position(|v| !v.is_finite()) {
-            return Err(failed(format!("mel value {} of row {} is not finite", i % MEL_BINS, i / MEL_BINS)));
+            return Err(failed(format!(
+                "mel value {} of row {} is not finite",
+                i % MEL_BINS,
+                i / MEL_BINS
+            )));
         }
         Ok(MelFrames { data, start_ms })
     }
@@ -255,9 +269,17 @@ impl<'a> Context<'a> {
         }
         let n = chunk.alignment.words.len();
         if words.len() != n || chunk.times.len() != n {
-            return Err(failed(format!("{} words for an alignment of {n}", words.len())));
+            return Err(failed(format!(
+                "{} words for an alignment of {n}",
+                words.len()
+            )));
         }
-        Ok(Context { lp, chunk, words, mel })
+        Ok(Context {
+            lp,
+            chunk,
+            words,
+            mel,
+        })
     }
 
     fn span_time(&self, w: usize) -> Option<(ctc::FrameSpan, WordTime)> {
@@ -286,26 +308,48 @@ impl<'a> Context<'a> {
     /// The path step at window frame `t`, if `t` was aligned over.
     fn step(&self, t: usize) -> Option<ctc::Step> {
         let a = &self.chunk.alignment;
-        t.checked_sub(a.frames.start).and_then(|i| a.path.get(i)).copied()
+        t.checked_sub(a.frames.start)
+            .and_then(|i| a.path.get(i))
+            .copied()
     }
 }
 
 /// The features of word `word`'s `kind` boundary, or `None` when the word is unaligned. A word
 /// index outside the chunk is `ANALYSIS_FAILED`.
-pub fn extract(ctx: &Context<'_>, word: usize, kind: Boundary) -> Result<Option<Features>, CoreError> {
+pub fn extract(
+    ctx: &Context<'_>,
+    word: usize,
+    kind: Boundary,
+) -> Result<Option<Features>, CoreError> {
     if word >= ctx.words.len() {
-        return Err(failed(format!("word {word} outside the chunk's {}", ctx.words.len())));
+        return Err(failed(format!(
+            "word {word} outside the chunk's {}",
+            ctx.words.len()
+        )));
     }
     let Some((span, time)) = ctx.span_time(word) else {
         return Ok(None);
     };
-    let letters = ctc::tokens(ctx.words[word]).ok_or_else(|| failed("an aligned word has no letters"))?;
+    let letters =
+        ctc::tokens(ctx.words[word]).ok_or_else(|| failed("an aligned word has no letters"))?;
     let mut out = Vec::with_capacity(FEATURE_COUNT);
     let (bt, b, edge_frame, edge, inner) = match kind {
-        Boundary::Start => (span.first as i64, time.start_ms as i64, span.first, letters[0], letters.get(1)),
+        Boundary::Start => (
+            span.first as i64,
+            time.start_ms as i64,
+            span.first,
+            letters[0],
+            letters.get(1),
+        ),
         Boundary::End => {
             let n = letters.len();
-            (span.last as i64 + 1, time.end_ms as i64, span.last, letters[n - 1], n.checked_sub(2).map(|i| &letters[i]))
+            (
+                span.last as i64 + 1,
+                time.end_ms as i64,
+                span.last,
+                letters[n - 1],
+                n.checked_sub(2).map(|i| &letters[i]),
+            )
         }
     };
 
@@ -337,17 +381,31 @@ pub fn extract(ctx: &Context<'_>, word: usize, kind: Boundary) -> Result<Option<
     }
 
     // Pauses to the neighbouring aligned words.
-    let prev_end = (0..word).rev().find_map(|w| ctx.span_time(w)).map(|(_, t)| t.end_ms);
-    let next_start = (word + 1..ctx.words.len()).find_map(|w| ctx.span_time(w)).map(|(_, t)| t.start_ms);
-    let before = time.start_ms.saturating_sub(prev_end.unwrap_or(ctx.chunk.window.own_start_ms));
-    let after = next_start.unwrap_or(ctx.chunk.window.own_end_ms).saturating_sub(time.end_ms);
+    let prev_end = (0..word)
+        .rev()
+        .find_map(|w| ctx.span_time(w))
+        .map(|(_, t)| t.end_ms);
+    let next_start = (word + 1..ctx.words.len())
+        .find_map(|w| ctx.span_time(w))
+        .map(|(_, t)| t.start_ms);
+    let before = time
+        .start_ms
+        .saturating_sub(prev_end.unwrap_or(ctx.chunk.window.own_start_ms));
+    let after = next_start
+        .unwrap_or(ctx.chunk.window.own_end_ms)
+        .saturating_sub(time.end_ms);
     out.push(before.min(PAUSE_CAP_MS) as f64);
     out.push(after.min(PAUSE_CAP_MS) as f64);
 
     // Letters and length.
     let neighbour = match kind {
-        Boundary::Start => (0..word).rev().find_map(|w| ctc::tokens(ctx.words[w])).and_then(|t| t.last().copied()),
-        Boundary::End => (word + 1..ctx.words.len()).find_map(|w| ctc::tokens(ctx.words[w])).map(|t| t[0]),
+        Boundary::Start => (0..word)
+            .rev()
+            .find_map(|w| ctc::tokens(ctx.words[w]))
+            .and_then(|t| t.last().copied()),
+        Boundary::End => (word + 1..ctx.words.len())
+            .find_map(|w| ctc::tokens(ctx.words[w]))
+            .map(|t| t[0]),
     };
     out.push(f64::from(edge));
     out.push(f64::from(letter_class(edge)));

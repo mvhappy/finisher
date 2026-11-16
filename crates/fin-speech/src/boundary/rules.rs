@@ -61,7 +61,11 @@ impl EndRule {
         let mut out = vec![EndRule::RawCtc];
         out.extend(RAW_OFFSETS_MS.iter().map(|&d| EndRule::RawPlus(d)));
         out.push(EndRule::Corrector);
-        out.extend(CORRECTOR_OFFSETS_MS.iter().map(|&d| EndRule::CorrectorPlus(d)));
+        out.extend(
+            CORRECTOR_OFFSETS_MS
+                .iter()
+                .map(|&d| EndRule::CorrectorPlus(d)),
+        );
         out
     }
 
@@ -105,7 +109,10 @@ impl FromStr for EndRule {
         let offset = |rest: &str| -> Option<i16> {
             let sign = rest.chars().next().filter(|c| *c == '+' || *c == '-')?;
             let digits = &rest[1..];
-            if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) || digits.starts_with('0') {
+            if digits.is_empty()
+                || !digits.bytes().all(|b| b.is_ascii_digit())
+                || digits.starts_with('0')
+            {
                 return None;
             }
             let v: i16 = digits.parse().ok()?;
@@ -192,8 +199,15 @@ impl Limits {
     /// the owned time, so `lo_ms ≤ raw start ≤ raw end ≤ hi_ms`.
     pub fn for_word(chunk: &ChunkAlignment, word: usize) -> Option<Limits> {
         chunk.times.get(word).copied().flatten()?;
-        let prev = chunk.times[..word].iter().rev().find_map(|t| *t).map(|t| t.end_ms);
-        let next = chunk.times[word + 1..].iter().find_map(|t| *t).map(|t| t.start_ms);
+        let prev = chunk.times[..word]
+            .iter()
+            .rev()
+            .find_map(|t| *t)
+            .map(|t| t.end_ms);
+        let next = chunk.times[word + 1..]
+            .iter()
+            .find_map(|t| *t)
+            .map(|t| t.start_ms);
         let w = &chunk.window;
         Some(Limits {
             lo_ms: prev.map_or(w.own_start_ms, |p| p.max(w.own_start_ms)),
@@ -221,10 +235,16 @@ pub fn apply(
     limits: Limits,
 ) -> Result<WordTime, CoreError> {
     if limits.lo_ms > limits.hi_ms {
-        return Err(failed(format!("limits {}..{} ms are inverted", limits.lo_ms, limits.hi_ms)));
+        return Err(failed(format!(
+            "limits {}..{} ms are inverted",
+            limits.lo_ms, limits.hi_ms
+        )));
     }
     if !rules.end.is_registered() {
-        return Err(failed(format!("end rule {} is not pre-registered", rules.end)));
+        return Err(failed(format!(
+            "end rule {} is not pre-registered",
+            rules.end
+        )));
     }
     if models.start.target() != Boundary::Start {
         return Err(failed("the start corrector is not a start model"));
@@ -235,7 +255,9 @@ pub fn apply(
         EndRule::RawCtc => 0,
         EndRule::RawPlus(d) => i64::from(d),
         EndRule::Corrector | EndRule::CorrectorPlus(_) => {
-            let end = models.end.ok_or_else(|| failed(format!("end rule {} needs the end corrector", rules.end)))?;
+            let end = models
+                .end
+                .ok_or_else(|| failed(format!("end rule {} needs the end corrector", rules.end)))?;
             if end.target() != Boundary::End {
                 return Err(failed("the end corrector is not an end model"));
             }
@@ -255,5 +277,8 @@ pub fn apply(
             end = (start + MIN_WORD_MS).min(limits.hi_ms);
         }
     }
-    Ok(WordTime { start_ms: start, end_ms: end })
+    Ok(WordTime {
+        start_ms: start,
+        end_ms: end,
+    })
 }
