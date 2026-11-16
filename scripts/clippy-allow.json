@@ -76,8 +76,8 @@
     "reason": "The test families read and write the job's own files and process reports by path (test-hooks builds only)."
   },
   {
-    "path": "crates/fin-workers/examples/reference_render.rs",
-    "reason": "A developer tool: reads a kept job directory and its originals by path (the e2e look scenario's CPU oracle); never a library reader."
+    "path": "crates/fin-workers/examples/reference_render",
+    "reason": "A developer tool: reads a kept job directory, its originals and an exported file by path (the e2e look and render scenarios' CPU oracle); never a library reader."
   },
   {
     "path": "crates/fin-workers/tests",

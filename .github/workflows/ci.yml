@@ -178,7 +178,7 @@ jobs:
         run: pnpm test
       - name: Gate tests
         run: pnpm test:gates
-      - name: End-to-end (fin → finisherd → WebSocket subscriber; the look scenario renders on FIN_GPU)
+      - name: End-to-end (fin → finisherd → WebSocket subscriber; the look and render scenarios render on FIN_GPU)
         run: pnpm e2e
         env:
           # The reel scenario's real-font pass seeds its server's cache from the warmed one.
