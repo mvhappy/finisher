@@ -85,6 +85,9 @@ pub struct Contributes {
     /// Analyzers (pl §4.2, plan 8C): typed and checked; consumable from the minor 8C Task 15a
     /// takes.
     pub analyzers: Vec<AnalyzerContribution>,
+    /// Whether the `analyzers` key is present, even empty: a host that does not consume the
+    /// kind refuses it by presence (as `hooks`).
+    analyzers_present: bool,
     unsupported: Vec<String>,
 }
 
@@ -109,7 +112,7 @@ impl Contributes {
         if self.hooks.is_some() {
             v.push(ContributionKind::Hooks);
         }
-        if !self.analyzers.is_empty() {
+        if self.analyzers_present || !self.analyzers.is_empty() {
             v.push(ContributionKind::Analyzers);
         }
         v
@@ -135,7 +138,7 @@ impl Serialize for Contributes {
         if let Some(hooks) = &self.hooks {
             m.serialize_entry(ContributionKind::Hooks.key(), hooks)?;
         }
-        if !self.analyzers.is_empty() {
+        if self.analyzers_present || !self.analyzers.is_empty() {
             m.serialize_entry(ContributionKind::Analyzers.key(), &self.analyzers)?;
         }
         m.end()
@@ -170,6 +173,7 @@ impl<'de> Deserialize<'de> for Contributes {
                 "analyzers" => {
                     c.analyzers = serde_json::from_value(value)
                         .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?;
+                    c.analyzers_present = true;
                 }
                 _ => c.unsupported.push(key),
             }
