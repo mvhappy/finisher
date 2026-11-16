@@ -113,7 +113,13 @@ mod tests {
 
     /// A server that answers the first request with `frames` (`{id}` replaced by its id) and
     /// records every line it reads after it.
-    fn serve(frames: Vec<String>) -> (tempfile::TempDir, Endpoint, std::sync::mpsc::Receiver<String>) {
+    fn serve(
+        frames: Vec<String>,
+    ) -> (
+        tempfile::TempDir,
+        Endpoint,
+        std::sync::mpsc::Receiver<String>,
+    ) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("s.sock");
         let listener = UnixListener::bind(&path).unwrap();
@@ -154,10 +160,15 @@ mod tests {
         ]);
         let mut got = Vec::new();
         let end = open(&ep)
-            .stream("jobs.watch", json!({}), |v| {
-                got.push(v);
-                Flow::Continue
-            }, || true)
+            .stream(
+                "jobs.watch",
+                json!({}),
+                |v| {
+                    got.push(v);
+                    Flow::Continue
+                },
+                || true,
+            )
             .unwrap();
         assert_eq!(got, [json!(1), json!(2), json!(3)]);
         match end {
@@ -173,17 +184,24 @@ mod tests {
         let (_dir, ep, _) = serve(vec![
             r#"{"_tag":"Chunk","requestId":"{id}","values":[1,2]}"#.into(),
         ]);
-        let end = open(&ep).stream("jobs.watch", json!({}), |_| Flow::Stop, || true).unwrap();
+        let end = open(&ep)
+            .stream("jobs.watch", json!({}), |_| Flow::Stop, || true)
+            .unwrap();
         assert!(matches!(end, StreamEnd::Stopped), "{end:?}");
 
         // A quiet stream: go_on is asked while fin waits.
         let (_dir, ep, _) = serve(vec![]);
         let mut asked = 0;
         let end = open(&ep)
-            .stream("jobs.watch", json!({}), |_| Flow::Continue, || {
-                asked += 1;
-                asked < 4
-            })
+            .stream(
+                "jobs.watch",
+                json!({}),
+                |_| Flow::Continue,
+                || {
+                    asked += 1;
+                    asked < 4
+                },
+            )
             .unwrap();
         assert!(matches!(end, StreamEnd::Interrupted), "{end:?}");
         assert_eq!(asked, 4);

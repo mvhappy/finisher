@@ -349,7 +349,12 @@ fn encoders(
         .map_err(|e| bad("caps", e))?;
     let view = caps.as_ref().map_or(CapsView::Static, CapsView::V2);
     let os = fin_media::backend::Os::current();
-    Ok(choose::encoders_for(&t, &view, os, purpose.encode_purpose()))
+    Ok(choose::encoders_for(
+        &t,
+        &view,
+        os,
+        purpose.encode_purpose(),
+    ))
 }
 
 /// `fin_shm`'s copy throttle (test hooks): every commit copy moves at most `bytesPerSecond`

@@ -37,7 +37,15 @@ fn av1_fixture() -> &'static Path {
             let dir = tempfile::tempdir().unwrap();
             let out = dir.path().join("clip.mp4");
             let status = Command::new("cargo")
-                .args(["run", "--release", "-q", "-p", "fin-codecs", "--features", "testing"])
+                .args([
+                    "run",
+                    "--release",
+                    "-q",
+                    "-p",
+                    "fin-codecs",
+                    "--features",
+                    "testing",
+                ])
                 .args(["--example", "make_fixture", "--"])
                 .arg(&out)
                 .args(["--frames", "15", "--size", "160x90", "--rate", "30"])
@@ -57,7 +65,11 @@ fn project(test: &str, tall: bool) -> Option<(Server, PathBuf)> {
     let env = vec![("FIN_GPU".to_string(), OsString::from("software"))];
     let server = Server::start_with(test, env, None)?;
     let (sd, root) = (&server.sd, &server.root);
-    ok(fin(sd, root, &["project", "create", "film", "--name", "Film"]));
+    ok(fin(
+        sd,
+        root,
+        &["project", "create", "film", "--name", "Film"],
+    ));
     let dir = root.join("film");
     std::fs::copy(av1_fixture(), dir.join("clip.mp4")).unwrap();
     let run = |args: &[&str]| ok(fin(sd, &dir, args));
@@ -65,7 +77,9 @@ fn project(test: &str, tall: bool) -> Option<(Server, PathBuf)> {
         run(&["timeline", "set", "tl1", "resolution", "160x90"]);
     }
     run(&["asset", "add", "clip.mp4"]);
-    run(&["clip", "insert", "--track", "t1", "--at", "0", "--asset", "a1", "--dur", "f15"]);
+    run(&[
+        "clip", "insert", "--track", "t1", "--at", "0", "--asset", "a1", "--dur", "f15",
+    ]);
     Some((server, dir))
 }
 
@@ -112,13 +126,12 @@ impl Running {
         }
     }
 
+    /// Sends SIGINT to this `fin` (its own pid only).
+    #[cfg(unix)]
     fn interrupt(&self) {
-        #[cfg(unix)]
-        {
-            let pid = self.child.id().to_string();
-            let status = Command::new("kill").args(["-INT", &pid]).status().unwrap();
-            assert!(status.success());
-        }
+        let pid = self.child.id().to_string();
+        let status = Command::new("kill").args(["-INT", &pid]).status().unwrap();
+        assert!(status.success());
     }
 
     /// Waits for the exit (at most `within`): `(code, stdout, every stderr line)`.
@@ -144,9 +157,13 @@ impl Running {
 }
 
 /// The job id of the `{"render": {"job": …}}` line `fin render` writes once it submitted.
+#[cfg(unix)]
 fn job_of(line: &str) -> String {
     let v: Value = serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}: {line}"));
-    v["render"]["job"].as_str().unwrap_or_else(|| panic!("{line}")).to_string()
+    v["render"]["job"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{line}"))
+        .to_string()
 }
 
 #[test]
@@ -155,15 +172,23 @@ fn render_check_prints_refusals() {
         return;
     };
     let (sd, root) = (&server.sd, &server.root);
-    ok(fin(sd, root, &["project", "create", "film", "--name", "Film"]));
+    ok(fin(
+        sd,
+        root,
+        &["project", "create", "film", "--name", "Film"],
+    ));
     let dir = root.join("film");
     media(&dir.join("one.mp4"), 1);
     media(&dir.join("two.mp4"), 1);
     let run = |args: &[&str]| ok(fin(sd, &dir, args));
     run(&["asset", "add", "one.mp4"]);
     run(&["asset", "add", "two.mp4"]);
-    run(&["clip", "insert", "--track", "t1", "--at", "0", "--asset", "a1", "--dur", "f10"]);
-    run(&["clip", "insert", "--track", "t1", "--at", "f10", "--asset", "a2", "--dur", "f10"]);
+    run(&[
+        "clip", "insert", "--track", "t1", "--at", "0", "--asset", "a1", "--dur", "f10",
+    ]);
+    run(&[
+        "clip", "insert", "--track", "t1", "--at", "f10", "--asset", "a2", "--dur", "f10",
+    ]);
     std::fs::remove_file(dir.join("one.mp4")).unwrap();
     std::fs::remove_file(dir.join("two.mp4")).unwrap();
 
@@ -175,11 +200,20 @@ fn render_check_prints_refusals() {
         .iter()
         .map(|l| l.as_str().unwrap())
         .collect();
-    let missing: Vec<&&str> = lines.iter().filter(|l| l.starts_with("ORIGINALS_MISSING ")).collect();
+    let missing: Vec<&&str> = lines
+        .iter()
+        .filter(|l| l.starts_with("ORIGINALS_MISSING "))
+        .collect();
     assert_eq!(missing.len(), 2, "one line per asset: {lines:?}");
-    assert!(missing[0].contains("a1") && missing[1].contains("a2"), "{lines:?}");
+    assert!(
+        missing[0].contains("a1") && missing[1].contains("a2"),
+        "{lines:?}"
+    );
     // Nothing was submitted.
-    assert_eq!(ok(fin(sd, &dir, &["job", "ls", "--kind", "media.render"]))["jobs"], json!([]));
+    assert_eq!(
+        ok(fin(sd, &dir, &["job", "ls", "--kind", "media.render"]))["jobs"],
+        json!([])
+    );
 }
 
 #[test]
@@ -189,7 +223,9 @@ fn render_list_templates_marks_unsupported() {
     };
     let (sd, root) = (&server.sd, &server.root);
     let doc = ok(fin(sd, root, &["render", "--list-templates"]));
-    let templates = doc["templates"].as_array().unwrap_or_else(|| panic!("{doc}"));
+    let templates = doc["templates"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{doc}"));
     let by = |name: &str| {
         templates
             .iter()
@@ -199,14 +235,24 @@ fn render_list_templates_marks_unsupported() {
     };
     assert_eq!(by("av1-web")["supported"], true, "{doc}");
     if cfg!(target_os = "linux") {
-        for name in ["social-9x16-1080p", "master-16x9-1080p", "master-16x9-2160p"] {
+        for name in [
+            "social-9x16-1080p",
+            "master-16x9-1080p",
+            "master-16x9-2160p",
+        ] {
             let t = by(name);
             assert_eq!(t["supported"], false, "{doc}");
             let note = t["note"].as_str().unwrap_or_default();
-            assert!(note.contains("needs the codec plugin; try av1-web"), "{doc}");
+            assert!(
+                note.contains("needs the codec plugin; try av1-web"),
+                "{doc}"
+            );
         }
         let lines = doc["lines"].to_string();
-        assert!(lines.contains("social-9x16-1080p") && lines.contains("try av1-web"), "{doc}");
+        assert!(
+            lines.contains("social-9x16-1080p") && lines.contains("try av1-web"),
+            "{doc}"
+        );
     }
 }
 
@@ -222,7 +268,10 @@ fn render_default_template_falls_back_to_av1_web() {
         assert_eq!(doc["picked"]["wanted"], "social-9x16-1080p", "{doc}");
         assert_eq!(doc["picked"]["reason"], "unsupported", "{doc}");
         let said = doc["lines"][0].as_str().unwrap_or_default();
-        assert!(said.contains("av1-web") && said.contains("social-9x16-1080p"), "{doc}");
+        assert!(
+            said.contains("av1-web") && said.contains("social-9x16-1080p"),
+            "{doc}"
+        );
     }
     assert_eq!(doc["preflight"]["refusals"], json!([]), "{doc}");
 }
@@ -234,20 +283,132 @@ fn render_no_wait_prints_job() {
     };
     let (sd, dir) = (&server.sd, &dir);
     ok(fin(sd, dir, &["job", "pause", "--all"]));
-    let doc = ok(fin(sd, dir, &["render", "--template", "av1-web", "--no-wait"]));
-    let id = doc["job"]["id"].as_str().unwrap_or_else(|| panic!("{doc}")).to_string();
+    let doc = ok(fin(
+        sd,
+        dir,
+        &["render", "--template", "av1-web", "--no-wait"],
+    ));
+    let id = doc["job"]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{doc}"))
+        .to_string();
     assert_eq!(doc["job"]["kind"], "media.render", "{doc}");
-    assert!(doc["next"].as_str().unwrap_or_default().contains(&format!("wait {id}")), "{doc}");
-    assert_eq!(ok(fin(sd, dir, &["job", "cancel", &id]))["state"], "cancelled");
+    assert!(
+        doc["next"]
+            .as_str()
+            .unwrap_or_default()
+            .contains(&format!("wait {id}")),
+        "{doc}"
+    );
+    assert_eq!(
+        ok(fin(sd, dir, &["job", "cancel", &id]))["state"],
+        "cancelled"
+    );
+}
+
+/// Whether `doc` is a render that ended `GPU_UNAVAILABLE` here and the GPU is not required.
+fn no_gpu(doc: &Value) -> bool {
+    let skip = doc["error"]["code"] == "GPU_UNAVAILABLE" && !gpu_required();
+    if skip {
+        eprintln!("no GPU adapter here; set FIN_REQUIRE_GPU=1 to fail instead");
+    }
+    skip
+}
+
+/// The `{"render": {…, phase, …}}` progress lines among `err`.
+fn progress_lines(err: &[String]) -> Vec<Value> {
+    err.iter()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|v| v["render"].get("phase").is_some())
+        .collect()
 }
 
 #[test]
-fn render_json_is_report_only_with_progress_and_outlives_the_deadline() {
+fn render_json_is_report_only() {
     let Some((server, dir)) = project("render_json_is_report_only", false) else {
         return;
     };
     let (sd, dir) = (&server.sd, &dir);
-    // Dispatch paused for 5 s while fin's overall deadline is 2 s: following needs none.
+    let out = fin_cmd(sd, dir, &["render", "--template", "av1-web", "--json"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let doc: Value =
+        serde_json::from_str(stdout.trim()).unwrap_or_else(|e| panic!("{e}: {stdout}"));
+    if no_gpu(&doc) {
+        return;
+    }
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert_eq!(stdout.lines().count(), 1, "{stdout}");
+    // The report alone: no job, no lines, no envelope.
+    assert_eq!(doc["frames"], 15, "{doc}");
+    assert_eq!(doc["template"]["name"], "av1-web", "{doc}");
+    assert!(
+        doc["video"]["encoder"].is_string() && doc["digests"].is_object(),
+        "{doc}"
+    );
+    assert!(
+        doc.get("job").is_none() && doc.get("lines").is_none() && doc.get("ok").is_none(),
+        "{doc}"
+    );
+    let path = doc["file"]["path"].as_str().unwrap();
+    assert!(dir.join(path).is_file(), "{doc}");
+
+    // Without --json: the file and the summary lines.
+    let text = ok_any(fin_cmd(
+        sd,
+        dir,
+        &["render", "--template", "av1-web", "--overwrite"],
+    ));
+    assert_eq!(text["file"], doc["file"], "{text}");
+    let lines = text["lines"].to_string();
+    assert!(
+        lines.contains("15 frames") && lines.contains("av1"),
+        "{text}"
+    );
+}
+
+#[test]
+fn render_progress_on_stderr() {
+    let Some((server, dir)) = project("render_progress_on_stderr", false) else {
+        return;
+    };
+    let (sd, dir) = (&server.sd, &dir);
+    let running = Running::spawn(fin_cmd(sd, dir, &["render", "--template", "av1-web"]));
+    let (code, out, err) = running.finish(Duration::from_secs(600));
+    let doc: Value = serde_json::from_str(out.trim()).unwrap_or_else(|e| panic!("{e}: {out}"));
+    if no_gpu(&doc) {
+        return;
+    }
+    assert_eq!(code, 0, "{out}\n{err:?}");
+    // stdout holds the answer alone; progress is on stderr, one JSON line each.
+    assert_eq!(out.trim().lines().count(), 1, "{out}");
+    assert!(!out.contains("\"phase\""), "{out}");
+    let progress = progress_lines(&err);
+    assert!(!progress.is_empty(), "{err:?}");
+    // A short render's progress is coalesced by the watch: some phases, not necessarily all.
+    let phases = ["mixMeasure", "mixEncode", "video", "verify"];
+    assert!(
+        progress.iter().all(|p| p["render"]["phase"]
+            .as_str()
+            .is_some_and(|ph| phases.contains(&ph))),
+        "{err:?}"
+    );
+    assert!(
+        progress
+            .iter()
+            .all(|p| p["render"]["done"].is_number() && p["render"]["job"].is_string()),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn render_outlives_fin_deadline() {
+    let Some((server, dir)) = project("render_outlives_fin_deadline", false) else {
+        return;
+    };
+    let (sd, dir) = (&server.sd, &dir);
+    // Dispatch held for 5 s while fin's overall deadline is 2 s: following needs none.
     ok(fin(sd, dir, &["job", "pause", "--all"]));
     let mut cmd = fin_cmd(sd, dir, &["render", "--template", "av1-web", "--json"]);
     cmd.env("FIN_DEADLINE_S", "2");
@@ -257,32 +418,11 @@ fn render_json_is_report_only_with_progress_and_outlives_the_deadline() {
     ok(fin(sd, dir, &["job", "resume", "--all"]));
     let (code, out, err) = running.finish(Duration::from_secs(600));
     let doc: Value = serde_json::from_str(out.trim()).unwrap_or_else(|e| panic!("{e}: {out}"));
-    if doc["error"]["code"] == "GPU_UNAVAILABLE" && !gpu_required() {
-        eprintln!("no GPU adapter here; set FIN_REQUIRE_GPU=1 to fail instead");
+    if no_gpu(&doc) {
         return;
     }
     assert_eq!(code, 0, "{out}\n{err:?}");
-    assert_eq!(out.lines().count(), 1, "{out}");
-    // The report alone: no job, no lines.
     assert_eq!(doc["frames"], 15, "{doc}");
-    assert_eq!(doc["template"]["name"], "av1-web", "{doc}");
-    assert!(doc.get("job").is_none() && doc.get("lines").is_none(), "{doc}");
-    let path = doc["file"]["path"].as_str().unwrap();
-    assert!(dir.join(path).is_file(), "{doc}");
-    // Progress on stderr, one JSON line each.
-    let progress: Vec<Value> = err
-        .iter()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .filter(|v| v["render"].get("phase").is_some())
-        .collect();
-    assert!(!progress.is_empty(), "{err:?}");
-    assert!(progress.iter().any(|p| p["render"]["done"].is_number()), "{err:?}");
-
-    // The text answer: the file and the summary lines.
-    let text = ok_any(fin_cmd(sd, dir, &["render", "--template", "av1-web", "--overwrite"]));
-    assert_eq!(text["file"], doc["file"], "{text}");
-    let lines = text["lines"].to_string();
-    assert!(lines.contains("15 frames") && lines.contains("av1"), "{text}");
 }
 
 /// Runs `cmd` to its end and answers its stdout document, asserting exit 0 (stderr may hold
@@ -309,8 +449,14 @@ fn render_interrupt_cancels() {
     assert_eq!(code, 130, "{out}\n{err:?}");
     let doc: Value = serde_json::from_str(out.trim()).unwrap();
     assert_eq!(doc["error"]["code"], "JOB_CANCELLED", "{doc}");
-    assert_eq!(ok(fin(sd, dir, &["job", "show", &id]))["state"], "cancelled");
-    assert!(!dir.join("workspace/shared/exports/tl1-av1-web.mp4").exists());
+    assert_eq!(
+        ok(fin(sd, dir, &["job", "show", &id]))["state"],
+        "cancelled"
+    );
+    assert!(
+        !dir.join("workspace/shared/exports/tl1-av1-web.mp4")
+            .exists()
+    );
 }
 
 #[test]
@@ -344,8 +490,17 @@ fn render_without_jobs_read_prints_job() {
         cmd.env(k, v);
     }
     let doc = ok_any(cmd);
-    let id = doc["job"]["id"].as_str().unwrap_or_else(|| panic!("{doc}")).to_string();
-    assert!(doc["notice"].as_str().unwrap_or_default().contains("jobs.read"), "{doc}");
+    let id = doc["job"]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{doc}"))
+        .to_string();
+    assert!(
+        doc["notice"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("jobs.read"),
+        "{doc}"
+    );
     let _ = fin_env(sd, dir, &["job", "cancel", &id], &[]);
 }
 
@@ -353,7 +508,11 @@ fn render_without_jobs_read_prints_job() {
 fn render_pack_template_bad_reference_usage() {
     let dir = tempfile::tempdir().unwrap();
     for bad in ["@acme/pack", "@acme/pack:", "@acme:reel"] {
-        let r = fin(&dir.path().join("no-server"), dir.path(), &["render", "--template", bad]);
+        let r = fin(
+            &dir.path().join("no-server"),
+            dir.path(),
+            &["render", "--template", bad],
+        );
         assert_error(&r, 2, "USAGE");
         assert_eq!(r.json["error"]["details"]["template"], bad, "{}", r.stdout);
     }
@@ -412,13 +571,18 @@ impl Fake {
         let seen = requests.clone();
         std::thread::spawn(move || {
             for conn in listener.incoming().flatten() {
-                let (key, seen, watches, templates) =
-                    (key.clone(), seen.clone(), watches.clone(), templates.clone());
+                let (key, seen, watches, templates) = (
+                    key.clone(),
+                    seen.clone(),
+                    watches.clone(),
+                    templates.clone(),
+                );
                 std::thread::spawn(move || {
                     let mut io = BufReader::new(conn);
                     let mut line = String::new();
                     while io.read_line(&mut line).map(|n| n > 0).unwrap_or(false) {
-                        let frame: Value = serde_json::from_str(line.trim_end()).unwrap_or_default();
+                        let frame: Value =
+                            serde_json::from_str(line.trim_end()).unwrap_or_default();
                         line.clear();
                         if frame["_tag"] != "Request" {
                             continue;
@@ -426,14 +590,19 @@ impl Fake {
                         seen.lock().unwrap().push(frame.clone());
                         let id = frame["id"].clone();
                         let exit = |value: Value| json!({ "_tag": "Exit", "requestId": id, "exit": { "_tag": "Success", "value": value } });
-                        let chunk = |v: &Value| json!({ "_tag": "Chunk", "requestId": id, "values": [v] });
+                        let chunk =
+                            |v: &Value| json!({ "_tag": "Chunk", "requestId": id, "values": [v] });
                         let mut out: Vec<Value> = Vec::new();
                         if let Some(a) = support::auth::handshake_answer(&frame, &key) {
                             out.push(a);
                         } else {
                             match frame["tag"].as_str().unwrap_or("") {
-                                "project.open" => out.push(exit(json!({ "projectId": "01fakeproject0000000000000" }))),
-                                "media.render" => out.push(exit(json!({ "job": view("queued", None) }))),
+                                "project.open" => out.push(exit(
+                                    json!({ "projectId": "01fakeproject0000000000000" }),
+                                )),
+                                "media.render" => {
+                                    out.push(exit(json!({ "job": view("queued", None) })))
+                                }
                                 "media.templates" => out.push(exit(templates.clone())),
                                 "jobs.get" => out.push(exit(view("running", None))),
                                 "jobs.watch" => match watches.lock().unwrap().next() {
@@ -442,7 +611,9 @@ impl Fake {
                                         let error = json!({ "_tag": "FinError", "code": code, "message": "lagging", "details": { "buffer": 1 }, "fix": "watch again" });
                                         out.push(json!({ "_tag": "Exit", "requestId": id, "exit": { "_tag": "Failure", "cause": [{ "_tag": "Fail", "error": error }] } }));
                                     }
-                                    Some(Watch::ThenHold(events)) => out.extend(events.iter().map(chunk)),
+                                    Some(Watch::ThenHold(events)) => {
+                                        out.extend(events.iter().map(chunk))
+                                    }
                                     None => {}
                                 },
                                 // `jobs.cancel` and anything else: never answered.
@@ -458,7 +629,13 @@ impl Fake {
                 });
             }
         });
-        Fake { _dir: dir, socket, sd, project, requests }
+        Fake {
+            _dir: dir,
+            socket,
+            sd,
+            project,
+            requests,
+        }
     }
 
     fn cmd(&self, args: &[&str]) -> Command {
@@ -468,7 +645,12 @@ impl Fake {
     }
 
     fn tags(&self) -> Vec<String> {
-        let skip = ["server.hello", "auth.prove", "cli.command", "diagnostics.record"];
+        let skip = [
+            "server.hello",
+            "auth.prove",
+            "cli.command",
+            "diagnostics.record",
+        ];
         self.requests
             .lock()
             .unwrap()
@@ -493,11 +675,18 @@ impl Fake {
 fn render_watch_lagging_rewatches() {
     let ev = |kind: &str, v: Value| json!({ "type": kind, "job": v });
     let mut progress = view("running", None);
-    progress["progress"] = json!({ "done": 5, "total": 15, "unit": "frames", "phase": "video", "at": 1 });
+    progress["progress"] =
+        json!({ "done": 5, "total": 15, "unit": "frames", "phase": "video", "at": 1 });
     let fake = Fake::start(
         vec![
-            Watch::ThenFail(vec![ev("state", view("running", None)), ev("progress", progress)], "WATCH_LAGGING"),
-            Watch::ThenHold(vec![ev("state", view("running", None)), ev("state", view("succeeded", Some(report())))]),
+            Watch::ThenFail(
+                vec![ev("state", view("running", None)), ev("progress", progress)],
+                "WATCH_LAGGING",
+            ),
+            Watch::ThenHold(vec![
+                ev("state", view("running", None)),
+                ev("state", view("succeeded", Some(report()))),
+            ]),
         ],
         json!({}),
     );
@@ -516,7 +705,10 @@ fn render_watch_lagging_rewatches() {
         .collect();
     assert_eq!(follow, ["jobs.watch", "jobs.get", "jobs.watch"], "{tags:?}");
     let stderr = String::from_utf8(out.stderr).unwrap();
-    assert!(stderr.contains("\"phase\":\"video\""), "progress on stderr: {stderr}");
+    assert!(
+        stderr.contains("\"phase\":\"video\""),
+        "progress on stderr: {stderr}"
+    );
 }
 
 #[cfg(unix)]
@@ -536,7 +728,10 @@ fn render_second_interrupt_exits() {
     running.interrupt();
     let (code, _, _) = running.finish(Duration::from_secs(5));
     assert_eq!(code, 130);
-    assert_eq!(fake.request("jobs.cancel")["payload"]["job"], "01fakejob00000000000000000");
+    assert_eq!(
+        fake.request("jobs.cancel")["payload"]["job"],
+        "01fakejob00000000000000000"
+    );
 }
 
 #[test]
@@ -548,12 +743,26 @@ fn render_pack_template_reference() {
     ] });
     let ev = json!({ "type": "state", "job": view("succeeded", Some(report())) });
     let fake = Fake::start(vec![Watch::ThenHold(vec![ev])], templates);
-    let out = fake.cmd(&["render", "--template", "@acme/pack:reel", "--json"]).output().unwrap();
-    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stdout));
-    assert_eq!(fake.request("media.render")["payload"]["template"], "@acme/pack:reel");
+    let out = fake
+        .cmd(&["render", "--template", "@acme/pack:reel", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert_eq!(
+        fake.request("media.render")["payload"]["template"],
+        "@acme/pack:reel"
+    );
     assert_eq!(fake.request("media.render")["payload"]["wait"], false);
 
     let listed = ok_any(fake.cmd(&["render", "--list-templates"]));
     let lines = listed["lines"].to_string();
-    assert!(lines.contains("@acme/pack:reel") && lines.contains("@acme/pack 1.0.0"), "{listed}");
+    assert!(
+        lines.contains("@acme/pack:reel") && lines.contains("@acme/pack 1.0.0"),
+        "{listed}"
+    );
 }

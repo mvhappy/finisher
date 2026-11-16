@@ -15,6 +15,9 @@
 //! - Scopes are the server's (`media.render`'s rule in `scopes.ts`): `project.read` and
 //!   `jobs.submit`, plus `project.write` when `--out` or `--overwrite` is given; `fin` sends the
 //!   flags and asks for nothing itself. An agent's destination is confined server-side.
+//!   Following reads the job (`jobs.watch`, `jobs.get`: `jobs.read`, Decision 21); a principal
+//!   without it gets the job id and a notice, as `--no-wait` does. `jobs.cancel` after Ctrl-C
+//!   is the job owner's own.
 //! - `--check` answers the preflight without submitting (`{preflight, lines}`); a refusal fails
 //!   with the first refusal's code (its exit code) and every refused asset or item listed one
 //!   per line in `details.lines`. `--no-wait` answers `{job, next}` at once (`fin wait`).
@@ -113,57 +116,103 @@ fn num(v: &Value) -> String {
 }
 
 fn text(v: &Value) -> String {
-    v.as_str()
-        .map_or_else(|| v.to_string(), str::to_string)
+    v.as_str().map_or_else(|| v.to_string(), str::to_string)
 }
 
 /// The summary lines of an export report.
 pub fn report_lines(r: &Value) -> Vec<String> {
     let file = &r["file"];
-    let at = file["path"].as_str().or(file["name"].as_str()).unwrap_or("?");
+    let at = file["path"]
+        .as_str()
+        .or(file["name"].as_str())
+        .unwrap_or("?");
     let size = &r["size"];
     let mut lines = vec![format!(
         "file {at} ({} bytes, {} frames, {} s at {} fps, {}x{})",
-        r["bytes"], r["frames"], text(&r["duration"]), text(&r["rate"]), size["width"], size["height"]
+        r["bytes"],
+        r["frames"],
+        text(&r["duration"]),
+        text(&r["rate"]),
+        size["width"],
+        size["height"]
     )];
     let t = &r["template"];
-    let pack = t["pack"]["id"].as_str().map(|p| format!(" from {p}")).unwrap_or_default();
-    lines.push(format!("template {} v{}{pack}; {}", text(&t["name"]), t["version"], text(&r["purpose"])));
+    let pack = t["pack"]["id"]
+        .as_str()
+        .map(|p| format!(" from {p}"))
+        .unwrap_or_default();
+    lines.push(format!(
+        "template {} v{}{pack}; {}",
+        text(&t["name"]),
+        t["version"],
+        text(&r["purpose"])
+    ));
     let v = &r["video"];
     if v.is_object() {
-        let level = v["level"].as_str().map(|l| format!(" level {l}")).unwrap_or_default();
+        let level = v["level"]
+            .as_str()
+            .map(|l| format!(" level {l}"))
+            .unwrap_or_default();
         let hw = if v["hw"] == true { ", hardware" } else { "" };
         lines.push(format!(
             "video {} {}{level} by {} ({}{hw}) at {} kb/s",
-            text(&v["codec"]), text(&v["profile"]), text(&v["encoder"]), text(&v["class"]),
+            text(&v["codec"]),
+            text(&v["profile"]),
+            text(&v["encoder"]),
+            text(&v["class"]),
             v["bitrate"].as_u64().unwrap_or(0) / 1000
         ));
     }
     let a = &r["audio"];
     if a.is_object() {
         let l = &a["loudness"];
-        let limited = if l["limited"] == true { ", limited" } else { "" };
+        let limited = if l["limited"] == true {
+            ", limited"
+        } else {
+            ""
+        };
         lines.push(format!(
             "audio {} by {} at {} kb/s, {} Hz, {} ch; loudness {} → {} LUFS (gain {} dB{limited})",
-            text(&a["codec"]), text(&a["encoder"]), a["bitrate"].as_u64().unwrap_or(0) / 1000,
-            a["rate"], a["channels"], num(&l["before"]["integrated"]), num(&l["after"]["integrated"]),
+            text(&a["codec"]),
+            text(&a["encoder"]),
+            a["bitrate"].as_u64().unwrap_or(0) / 1000,
+            a["rate"],
+            a["channels"],
+            num(&l["before"]["integrated"]),
+            num(&l["after"]["integrated"]),
             num(&l["gainDb"])
         ));
     }
     let q = &r["verify"];
     if q.is_object() {
-        let lu = q["loudnessLu"].as_f64().map(|x| format!("; loudness off by {x:.2} LU")).unwrap_or_default();
+        let lu = q["loudnessLu"]
+            .as_f64()
+            .map(|x| format!("; loudness off by {x:.2} LU"))
+            .unwrap_or_default();
         lines.push(format!(
             "verified {} frames, {} samples; first frame {} dB / SSIM {}, last {} dB / SSIM {}{lu}",
-            q["frames"], q["samples"], num(&q["first"]["psnr"]), q["first"]["ssim"],
-            num(&q["last"]["psnr"]), q["last"]["ssim"]
+            q["frames"],
+            q["samples"],
+            num(&q["first"]["psnr"]),
+            q["first"]["ssim"],
+            num(&q["last"]["psnr"]),
+            q["last"]["ssim"]
         ));
     }
     for f in r["fellBack"].as_array().into_iter().flatten() {
-        lines.push(format!("fell back from {} to {} ({})", text(&f["from"]), text(&f["to"]), text(&f["code"])));
+        lines.push(format!(
+            "fell back from {} to {} ({})",
+            text(&f["from"]),
+            text(&f["to"]),
+            text(&f["code"])
+        ));
     }
     for w in r["warnings"].as_array().into_iter().flatten() {
-        lines.push(format!("warning {}: {}", text(&w["code"]), text(&w["message"])));
+        lines.push(format!(
+            "warning {}: {}",
+            text(&w["code"]),
+            text(&w["message"])
+        ));
     }
     lines
 }
@@ -201,9 +250,13 @@ pub fn refusal_lines(errors: &Value) -> Vec<String> {
 
 /// `picked`'s line: which template a request that named none took, and why.
 fn picked_line(picked: &Value) -> Option<String> {
-    picked
-        .is_object()
-        .then(|| format!("template {}: {}", text(&picked["template"]), text(&picked["why"])))
+    picked.is_object().then(|| {
+        format!(
+            "template {}: {}",
+            text(&picked["template"]),
+            text(&picked["why"])
+        )
+    })
 }
 
 /// The lines of a `media.templates` answer.
@@ -220,18 +273,30 @@ pub fn template_lines(answer: &Value) -> Vec<String> {
             let here = if t["supported"] == true {
                 "supported here".to_string()
             } else {
-                format!("not supported here: {}", t["note"].as_str().unwrap_or("no encoder"))
+                format!(
+                    "not supported here: {}",
+                    t["note"].as_str().unwrap_or("no encoder")
+                )
             };
             format!(
                 "{} v{} ({}): {}/{}{pack}; {here}",
-                text(&t["name"]), t["version"], text(&t["title"]), text(&t["video"]), text(&t["audio"])
+                text(&t["name"]),
+                t["version"],
+                text(&t["title"]),
+                text(&t["video"]),
+                text(&t["audio"])
             )
         })
         .collect()
 }
 
 /// The request's range and timeline: resolved against the branch's snapshot when given.
-fn range(backend: &dyn Backend, globals: &Globals, a: &RenderArgs, req: &mut Value) -> Result<(), CoreError> {
+fn range(
+    backend: &dyn Backend,
+    globals: &Globals,
+    a: &RenderArgs,
+    req: &mut Value,
+) -> Result<(), CoreError> {
     if a.from.is_none() && a.to.is_none() && globals.timeline.is_none() {
         return Ok(());
     }
@@ -252,7 +317,11 @@ pub fn run(backend: &dyn Backend, globals: &Globals, a: &RenderArgs) -> Result<V
         check_template(t)?;
     }
     if backend.dry_run_only() {
-        return Err(offline(if a.list_templates { "media.templates" } else { "media.render" }));
+        return Err(offline(if a.list_templates {
+            "media.templates"
+        } else {
+            "media.render"
+        }));
     }
     let purpose = if a.qa { "qaRender" } else { "export" };
     if a.list_templates {
@@ -277,6 +346,10 @@ pub fn run(backend: &dyn Backend, globals: &Globals, a: &RenderArgs) -> Result<V
         return checked(answer);
     }
     req["wait"] = json!(false);
+    if !a.no_wait {
+        // Before the submission: a Ctrl-C while it is in flight then cancels the job it made.
+        crate::interrupt::install();
+    }
     let mut answer = backend.project_call("media.render", req)?;
     let picked = answer["picked"].take();
     let job = answer["job"].take();
@@ -319,14 +392,26 @@ fn checked(mut answer: Value) -> Result<Value, CoreError> {
         lines.extend(refusal_lines(&pf["refusals"]));
         lines.extend(refusal_lines(&pf["warnings"]));
         let more = refusals.len() - 1;
-        let mut details = json!({ "refusals": pf["refusals"], "warnings": pf["warnings"], "lines": lines });
+        let mut details =
+            json!({ "refusals": pf["refusals"], "warnings": pf["warnings"], "lines": lines });
         if picked.is_object() {
             details["picked"] = picked;
         }
         let message = text(&first["message"]);
-        let message = if more == 0 { message } else { format!("{message} (and {more} more)") };
-        let fix = first["fix"].as_str().unwrap_or("fix each refusal listed in details.lines, then run fin render again");
-        return Err(CoreError { code: text(&first["code"]), message, details, fix: Some(fix.to_string()) });
+        let message = if more == 0 {
+            message
+        } else {
+            format!("{message} (and {more} more)")
+        };
+        let fix = first["fix"]
+            .as_str()
+            .unwrap_or("fix each refusal listed in details.lines, then run fin render again");
+        return Err(CoreError {
+            code: text(&first["code"]),
+            message,
+            details,
+            fix: Some(fix.to_string()),
+        });
     }
     lines.extend(refusal_lines(&pf["warnings"]));
     let mut out = json!({ "preflight": pf, "lines": lines });

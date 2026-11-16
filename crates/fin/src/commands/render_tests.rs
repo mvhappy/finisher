@@ -5,7 +5,13 @@ use super::*;
 fn a_pack_reference_must_be_whole() {
     assert!(check_template("av1-web").is_ok());
     assert!(check_template("@acme/pack:reel").is_ok());
-    for bad in ["@acme/pack", "@acme/pack:", "@acme:reel", "@Acme/pack:reel", "@acme/pack:Reel"] {
+    for bad in [
+        "@acme/pack",
+        "@acme/pack:",
+        "@acme:reel",
+        "@Acme/pack:reel",
+        "@acme/pack:Reel",
+    ] {
         let e = check_template(bad).unwrap_err();
         assert_eq!(e.code, "USAGE", "{bad}");
         assert_eq!(crate::output::exit_code(&e.code), 2);
@@ -45,7 +51,11 @@ fn a_check_with_refusals_fails_with_the_first_code() {
     assert_eq!(e.fix.as_deref(), Some("relink a1"));
     assert_eq!(
         e.details["lines"],
-        json!(["template av1-web: no template named", "ORIGINALS_MISSING a1 (missing)", "CAPTIONS_UNMEASURED c1"])
+        json!([
+            "template av1-web: no template named",
+            "ORIGINALS_MISSING a1 (missing)",
+            "CAPTIONS_UNMEASURED c1"
+        ])
     );
     let fine = checked(json!({ "preflight": { "refusals": [], "warnings": [] } })).unwrap();
     assert_eq!(fine["lines"], json!([]));

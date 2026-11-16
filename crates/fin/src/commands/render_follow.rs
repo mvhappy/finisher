@@ -37,7 +37,9 @@ pub enum Followed {
 const TERMINAL: &[&str] = &["succeeded", "failed", "cancelled", "interrupted"];
 
 fn terminal(view: &Value) -> bool {
-    view["state"].as_str().is_some_and(|s| TERMINAL.contains(&s))
+    view["state"]
+        .as_str()
+        .is_some_and(|s| TERMINAL.contains(&s))
 }
 
 fn eprint_line(v: &Value) {
@@ -70,11 +72,15 @@ impl Progress<'_> {
         if changed {
             self.phase = Some(phase.clone());
             self.since = Some((now, done));
-        } else if self.last.is_some_and(|t| now.duration_since(t) < PROGRESS_EVERY) {
+        } else if self
+            .last
+            .is_some_and(|t| now.duration_since(t) < PROGRESS_EVERY)
+        {
             return;
         }
         self.last = Some(now);
-        let mut line = json!({ "job": self.job, "phase": phase, "done": p["done"], "unit": p["unit"] });
+        let mut line =
+            json!({ "job": self.job, "phase": phase, "done": p["done"], "unit": p["unit"] });
         if let Some(total) = p["total"].as_f64() {
             line["total"] = json!(total);
             if let Some((t0, d0)) = self.since {
@@ -89,7 +95,8 @@ impl Progress<'_> {
 }
 
 fn connect() -> Result<Client, CoreError> {
-    Client::connect_unbounded(&endpoint::resolve()?, client::call_timeout()).map(Client::without_deadline)
+    Client::connect_unbounded(&endpoint::resolve()?, client::call_timeout())
+        .map(Client::without_deadline)
 }
 
 /// The job's result, or its own error (its code gives the exit code).
@@ -102,9 +109,20 @@ fn ended(view: &Value) -> Result<Followed, CoreError> {
     let mut details = e["details"].as_object().cloned().unwrap_or_default();
     details.insert("job".into(), json!(id));
     let code = e["code"].as_str().unwrap_or("JOB_FAILED");
-    let message = e["message"].as_str().map_or_else(|| format!("the export ended {}", view["state"]), str::to_string);
-    let fix = e["fix"].as_str().map_or_else(|| format!("read the job with fin job show {id}, then run fin render again"), str::to_string);
-    Err(CoreError { code: code.to_string(), message, details: Value::Object(details), fix: Some(fix) })
+    let message = e["message"].as_str().map_or_else(
+        || format!("the export ended {}", view["state"]),
+        str::to_string,
+    );
+    let fix = e["fix"].as_str().map_or_else(
+        || format!("read the job with fin job show {id}, then run fin render again"),
+        str::to_string,
+    );
+    Err(CoreError {
+        code: code.to_string(),
+        message,
+        details: Value::Object(details),
+        fix: Some(fix),
+    })
 }
 
 /// Cancels `id` after Ctrl-C (a second Ctrl-C ends fin from the handler meanwhile).
@@ -124,9 +142,15 @@ pub fn follow(id: &str, job: &Value, picked: Option<&str>) -> Result<Followed, C
     if let Some(p) = picked {
         first["picked"] = json!(p);
     }
-    interrupt::install();
+    interrupt::install(); // `run` installed it before submitting; once only.
     eprint_line(&first);
-    let mut out = Progress { job: id, state: job["state"].as_str().map(str::to_string), phase: None, since: None, last: None };
+    let mut out = Progress {
+        job: id,
+        state: job["state"].as_str().map(str::to_string),
+        phase: None,
+        since: None,
+        last: None,
+    };
     let mut watched = false;
     loop {
         let mut done: Option<Value> = None;

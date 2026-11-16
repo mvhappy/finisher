@@ -30,6 +30,8 @@ pub const PATH_ARGS: &[(&str, &str)] = &[
     ("project.recover", "import"),
     ("registry.add", "dir"),
     ("registry.add", "root"),
+    // 6E Task 15: the export's destination (sent to the server, which confines it again).
+    ("render", "out"),
 ];
 
 /// The path arguments of `command`.

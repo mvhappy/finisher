@@ -12,6 +12,7 @@
 //! [`install`] is called only by the commands that follow a job; every other command keeps the
 //! default action (the process ends).
 
+use std::sync::Once;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// How many interrupts arrived since [`install`].
@@ -59,9 +60,15 @@ unsafe extern "system" fn handler(kind: u32) -> windows_sys::core::BOOL {
     0
 }
 
-/// Takes over Ctrl-C for the rest of the run. A failure to install leaves the default action,
-/// which still stops `fin` (the job then keeps running: `fin job cancel` stops it).
+/// Takes over Ctrl-C for the rest of the run, once (a second Windows registration would call the
+/// handler twice per Ctrl-C). A failure to install leaves the default action, which still stops
+/// `fin` (the job then keeps running: `fin job cancel` stops it).
 pub fn install() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(install_now);
+}
+
+fn install_now() {
     #[cfg(unix)]
     // SAFETY: a zeroed `sigaction` with only the handler, an empty mask and `SA_RESTART` set;
     // the handler touches an atomic and `_exit` only.
@@ -84,11 +91,10 @@ pub fn requested() -> bool {
     COUNT.load(Ordering::SeqCst) > 0
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn an_interrupt_is_counted_not_fatal() {
         install();

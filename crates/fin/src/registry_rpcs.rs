@@ -107,7 +107,15 @@ pub const ROWS: &[Row] = &[
     row!(
         "render",
         rpc!("media.render", "media.templates"),
-        &["projectId", "branch", "timeline", "from", "to", "template", "out"]
+        &[
+            "projectId",
+            "branch",
+            "timeline",
+            "from",
+            "to",
+            "template",
+            "out"
+        ]
     ),
     row!("view", rpc!(), PB),
     row!(
