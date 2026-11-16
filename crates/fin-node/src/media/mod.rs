@@ -215,6 +215,7 @@ pub struct CommitTask {
     replace: bool,
     public_mode: bool,
     cancel: Option<fin_shm::CommitCancel>,
+    confine: Option<PathBuf>,
 }
 
 impl Task for CommitTask {
@@ -227,6 +228,7 @@ impl Task for CommitTask {
             replace: self.replace,
             public_mode: self.public_mode,
             cancel: self.cancel.as_ref(),
+            confine: self.confine.as_deref(),
         };
         let (from, to, cap): (&Path, &Path, u64) = (&self.from, &self.to, self.cap);
         guarded(
@@ -290,6 +292,11 @@ pub struct CommitJobOptions {
     pub no_replace: Option<bool>,
     /// The file lands `0644 & !umask` (Windows: the destination folder's ACL) instead of 0600.
     pub public_mode: Option<bool>,
+    /// Confine the commit to this folder (absolute: the project's real root; an agent's or an
+    /// MCP principal's export, 6E Task 14 review): the destination's folder is walked from its
+    /// handle without following a link, missing folders made there, and the file renamed or
+    /// copied relative to the folder walked (`SHM_REFUSED {reason: escapes}` otherwise).
+    pub confine_root: Option<String>,
 }
 
 /// Moves the finished file `from` (inside a job directory, absolute) to `to` (absolute; its
@@ -311,10 +318,11 @@ pub fn commit_job_output(
     options: Option<CommitJobOptions>,
     cancel: Option<&CommitCancel>,
 ) -> AsyncTask<CommitTask> {
-    let (no_replace, public_mode) = options.map_or((false, false), |o| {
+    let (no_replace, public_mode, confine) = options.map_or((false, false, None), |o| {
         (
             o.no_replace.unwrap_or(false),
             o.public_mode.unwrap_or(false),
+            o.confine_root.map(PathBuf::from),
         )
     });
     AsyncTask::new(CommitTask {
@@ -329,5 +337,6 @@ pub fn commit_job_output(
         replace: !no_replace,
         public_mode,
         cancel: cancel.map(|c| c.inner.clone()),
+        confine,
     })
 }

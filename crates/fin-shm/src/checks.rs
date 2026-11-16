@@ -41,6 +41,9 @@ pub enum Reason {
     /// The commit's `CommitCancel` was set: the copy stopped, its temporary was removed and
     /// nothing was renamed.
     Cancelled,
+    /// A confined commit's destination is not inside its confining folder, or a folder on the
+    /// way there is a link (live or dangling) or a reparse point: nothing was moved.
+    Escapes,
     /// Any other I/O failure (`details.cause` has the OS error).
     Io,
 }
@@ -66,6 +69,7 @@ impl Reason {
             Reason::NoSpace => "noSpace",
             Reason::Cancelled => "cancelled",
             Reason::Unsupported => "unsupported",
+            Reason::Escapes => "escapes",
             Reason::Io => "io",
         }
     }

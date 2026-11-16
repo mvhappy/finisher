@@ -37,4 +37,3 @@ export async function resolveThroughLinks(path: string, hops = 0): Promise<strin
     }
   }
 }
-

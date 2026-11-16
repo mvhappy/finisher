@@ -16,8 +16,8 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Component, Path, Prefix};
 
 use windows_sys::Win32::Foundation::{
-    ERROR_ALREADY_EXISTS, ERROR_NOT_SAME_DEVICE, ERROR_SHARING_VIOLATION, GENERIC_READ,
-    GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
+    ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_NOT_SAME_DEVICE, ERROR_PATH_NOT_FOUND,
+    ERROR_SHARING_VIOLATION, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, CREATE_NEW, CreateDirectoryW, CreateFileW, DELETE,
@@ -419,7 +419,89 @@ fn move_fail(e: io::Error) -> Fail {
     Fail::io(e)
 }
 
+/// A confined commit's destination folder (plan 6E Task 14 review): `root`, then each folder
+/// from it to `to`'s, opened with `FILE_FLAG_OPEN_REPARSE_POINT` (a junction or a symlink is
+/// seen, never followed, and is `Escapes`) and held without `FILE_SHARE_DELETE` (none of them can
+/// be renamed or replaced while the commit runs, so the move below lands in the folders walked);
+/// a missing folder is made below its held parent. A destination not below `root` is `Escapes`.
+fn hold_confined(root: &Path, to: &Path) -> Result<Vec<OwnedHandle>, Fail> {
+    let escapes = |m: String| Fail::new(Reason::Escapes, m);
+    let dir = to.parent().ok_or_else(|| {
+        Fail::new(
+            Reason::NotAbsolute,
+            "the destination needs a directory and a name",
+        )
+    })?;
+    let rel = dir.strip_prefix(root).map_err(|_| {
+        escapes("the destination is not inside the folder the commit is confined to".into())
+    })?;
+    let (volume, segments) = split(root)?;
+    let mut cur = volume;
+    for s in &segments {
+        cur = join(&cur, s);
+    }
+    let mut steps = vec![None];
+    for c in rel.components() {
+        let Component::Normal(seg) = c else {
+            return Err(escapes(
+                "the destination's folder has a `.` or `..` segment".into(),
+            ));
+        };
+        steps.push(Some(seg.encode_wide().collect::<Vec<u16>>()));
+    }
+    let mut held = Vec::with_capacity(steps.len());
+    let flags = FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT;
+    let share = FILE_SHARE_READ | FILE_SHARE_WRITE;
+    for step in steps {
+        if let Some(seg) = step {
+            cur = join(&cur, &seg);
+        }
+        let opened = match create_file(&cur, FILE_READ_ATTRIBUTES, share, OPEN_EXISTING, flags) {
+            Err(f)
+                if matches!(
+                    f.cause.as_ref().and_then(io::Error::raw_os_error),
+                    Some(c) if c == ERROR_FILE_NOT_FOUND as i32 || c == ERROR_PATH_NOT_FOUND as i32
+                ) =>
+            {
+                let p = wide(&cur);
+                // SAFETY: a NUL-terminated wide string; default security attributes. Its parent
+                // is held (walked, not a reparse point, not renameable meanwhile).
+                if unsafe { CreateDirectoryW(p.as_ptr(), std::ptr::null()) } == 0 {
+                    let e = io::Error::last_os_error();
+                    if e.raw_os_error() != Some(ERROR_ALREADY_EXISTS as i32) {
+                        return Err(Fail::io(e));
+                    }
+                }
+                create_file(&cur, FILE_READ_ATTRIBUTES, share, OPEN_EXISTING, flags)?
+            }
+            other => other?,
+        };
+        let shown = OsString::from_wide(&cur).to_string_lossy().into_owned();
+        match info(&opened)?.kind {
+            Kind::Dir => {}
+            Kind::Link => {
+                return Err(escapes(format!(
+                    "the folder `{shown}` on the way to the destination is a reparse point"
+                )));
+            }
+            _ => {
+                return Err(Fail::new(
+                    Reason::NotRegular,
+                    format!("`{shown}` on the way to the destination is not a folder"),
+                ));
+            }
+        }
+        held.push(opened);
+    }
+    Ok(held)
+}
+
 pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(), Fail> {
+    // Held until the move is done: the folders walked cannot be swapped under it.
+    let _held = match plan.confine {
+        Some(root) => hold_confined(root, to)?,
+        None => Vec::new(),
+    };
     if !plan.copy {
         match rename_handle(&src.file, to, plan.replace) {
             Ok(()) => {

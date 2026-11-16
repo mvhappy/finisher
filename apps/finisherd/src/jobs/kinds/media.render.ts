@@ -172,6 +172,9 @@ function commitError(e: unknown, jobDir: string, file: ExportReport["file"]): Fi
       "export to a local folder, or pass --overwrite to replace whatever is there",
     );
   }
+  if (err.code === "SHM_REFUSED" && d.reason === "escapes") {
+    return finError("EXPORT_DESTINATION", "the export's folder left the project (a link in its place) after its checks; nothing was written", { reason: "protected", file }, "export to a folder of the project");
+  }
   if (err.code === "SHM_REFUSED" && d.reason === "noSpace") {
     return finError("EXPORT_DESTINATION", "the destination's volume is full", { reason: "space", file }, "free space where the export goes, or choose another --out");
   }
@@ -180,7 +183,16 @@ function commitError(e: unknown, jobDir: string, file: ExportReport["file"]): Fi
   return finError(err.code, err.message.split(d.file).join(rel), { ...(err.details as object), file: rel }, err.fix);
 }
 
-const defaultDevOf = async (path: string): Promise<bigint> => (await stat(path, { bigint: true })).dev;
+/** The device of `path`, or of its nearest existing ancestor (a confined commit's folder is made by fin-shm, after this). */
+const defaultDevOf = async (path: string): Promise<bigint> => {
+  for (let cur = path; ; cur = dirname(cur)) {
+    try {
+      return (await stat(cur, { bigint: true })).dev;
+    } catch (e) {
+      if ((e as { code?: unknown }).code !== "ENOENT" || dirname(cur) === cur) throw e;
+    }
+  }
+};
 
 const durationS = (d: string): number => {
   const [n, den] = String(d).split("/");
@@ -245,9 +257,13 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
         if (deps.swept !== undefined) yield* Effect.promise(() => deps.swept as Promise<unknown>);
         const dir = deps.projects.dirOf(p.projectId);
         if (dir === undefined) return yield* Effect.fail(finError("PROJECT_NOT_FOUND", `project ${p.projectId} is not open`, { projectId: p.projectId }, "open the project; the export is committed when it is"));
-        // The destination's rules (Decision 17), its folder made; "exists" is decided below.
+        // The destination's rules (Decision 17), its folder made; "exists" is decided below. A
+        // confined commit (an agent's) makes no folder by path: fin-shm walks and makes them from
+        // the project root's handle, never through a link, and moves the file relative to the
+        // folder it walked, so a folder swapped for a link after these checks cannot redirect it.
+        const confined = p.confine === "project";
         const dest = yield* Effect.tryPromise({
-          try: () => exportDestination(dir, p.out, p.purpose, `${p.timeline}-${p.template.name}`, true, [deps.serverData], { create: true, confine: p.confine === "project" }),
+          try: () => exportDestination(dir, p.out, p.purpose, `${p.timeline}-${p.template.name}`, true, [deps.serverData], { create: !confined, confine: confined }),
           catch: toFinError,
         });
         if (dest.problem !== undefined) {
@@ -276,8 +292,9 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
           catch: toFinError,
         });
         const copy = yield* Effect.tryPromise({ try: async () => (await devOf(dirname(from))) !== (await devOf(dirname(dest.path))), catch: toFinError });
+        const confineRoot = confined ? yield* Effect.tryPromise({ try: () => realpath(dir), catch: toFinError }) : undefined;
         yield* Effect.tryPromise({
-          try: () => commitJobOutput(from, dest.path, extra.sizeCap, copy, { noReplace: !p.overwrite, publicMode: true }, cancel),
+          try: () => commitJobOutput(from, dest.path, extra.sizeCap, copy, { noReplace: !p.overwrite, publicMode: true, ...(confineRoot === undefined ? {} : { confineRoot }) }, cancel),
           catch: (e) => commitError(e, jobDir, dest.file),
         }).pipe(Effect.onInterrupt(() => Effect.sync(() => cancel.cancel())));
         yield* Effect.promise(() => postRenderOnce(deps, ctx.job, dest.path, answer.report));

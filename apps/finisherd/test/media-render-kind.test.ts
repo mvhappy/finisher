@@ -753,6 +753,40 @@ describe("the commit (onSucceeded)", () => {
     expect(readFileSync(join(outside, "final.mp4")).equals(readFileSync(f.file))).toBe(true);
   });
 
+  test.skipIf(process.platform === "win32")("render_commit_confined_swap_after_validation_is_refused (review: handle-relative commit)", { timeout: 600_000 }, async () => {
+    const f = await realExport();
+    if (f === undefined) return;
+    const outside = realpathSync(mkdtempSync(join(work, "swap-out-")));
+    for (const cross of [false, true]) {
+      let n = 0n;
+      let folder = "";
+      // The folder is real when the kind checks it; it becomes a link out just before the move.
+      const c = commitRig(f, {
+        devOf: async (path) => {
+          if (path === folder && !lstatSync(folder).isSymbolicLink()) {
+            rmSync(folder, { recursive: true });
+            symlinkSync(outside, folder);
+          }
+          return cross ? ++n : 1n;
+        },
+      });
+      folder = dirname(c.dest);
+      mkdirSync(folder, { recursive: true });
+      const s = stage(f.serverData, f.file);
+      const out = await commit(c.k, ctxOf(s, { ...c.params, confine: "project" }, f.report, f.sizeCap));
+      expect(out, `cross ${cross}`).toMatchObject({ ok: false, error: { code: "EXPORT_DESTINATION", details: { reason: "protected" } } });
+      expect(readdirSync(outside), `cross ${cross}`).toEqual([]);
+      expect(existsSync(s.out), `cross ${cross}`).toBe(true);
+      expect(c.observed.calls).toEqual([]);
+    }
+    // A confined commit into folders that do not exist yet makes them inside the project.
+    const c = commitRig(f);
+    const s = stage(f.serverData, f.file);
+    const ok = await commit(c.k, ctxOf(s, { ...c.params, confine: "project" }, f.report, f.sizeCap));
+    expect(ok).toMatchObject({ ok: true });
+    expect(readFileSync(c.dest).equals(readFileSync(f.file))).toBe(true);
+  });
+
   test("render_commit_timeout_cancels_copy", { timeout: 600_000 }, async () => {
     const f = await realExport();
     if (f === undefined) return;

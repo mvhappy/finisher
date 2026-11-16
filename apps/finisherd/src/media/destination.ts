@@ -21,6 +21,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { FinError, type JobView, type Scope, TERMINAL_JOB_STATES } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { DestinationProblem, ExportFile, RenderPurpose } from "@finisher/core-types";
+import { testHooks } from "@finisher/fin-node";
 import { finError } from "../errors.ts";
 import { resolveThroughLinks } from "../fs-links.ts";
 
@@ -34,7 +35,12 @@ export const QA_DIR = ["workspace", "shared", "qa"] as const;
 /** Directories of a project folder that no look or export may write into (spec §17). */
 const PROTECTED_DIRS = [".finisher", "assets"] as const;
 
-const FOLD = process.platform === "win32" || process.platform === "darwin";
+/**
+ * Whether names are compared case-folded (macOS, Windows). Protection errs towards refusing; it
+ * never decides confinement, which asks the file system (`withinByIdentity`). A test-hooks build
+ * can simulate it elsewhere (`FIN_TEST_FOLD_PATHS=1`, read at load).
+ */
+const FOLD = process.platform === "win32" || process.platform === "darwin" || (testHooks !== undefined && process.env.FIN_TEST_FOLD_PATHS === "1");
 const fold = (p: string): string => (FOLD ? p.toLowerCase() : p);
 
 /** Whether `path` is `dir` or below it (both absolute, the same spelling of the volume). */
@@ -57,6 +63,19 @@ async function identity(path: string): Promise<string | undefined> {
     if ((e as { code?: unknown }).code === "ENOENT" || (e as { code?: unknown }).code === "ENOTDIR") return undefined;
     throw e;
   }
+}
+
+/**
+ * Whether the resolved folder `real` is `root` or below it by file identity (Task 14 review): one
+ * of its existing ancestors has `root`'s `(dev, ino)` (Windows: the volume serial and the file
+ * id, as Node's `stat` gives them). Never by comparing spellings, which a case-folding rule gets
+ * wrong on a case-sensitive volume (`Project` beside `project`).
+ */
+async function withinByIdentity(real: string, root: string): Promise<boolean> {
+  const want = await identity(root);
+  if (want === undefined) return false;
+  for (const a of ancestors(real)) if ((await identity(a)) === want) return true;
+  return false;
 }
 
 /** `dir` and every directory above it, nearest first. */
@@ -223,7 +242,7 @@ export async function exportDestination(
   const dir = dirname(asked);
   const check = async (): Promise<ExportDestination | { readonly real: string; readonly root: string }> => {
     const g = await guard(projectDir, dir, protect);
-    if ("why" in g || (opts.confine === true && !inside(g.real, g.root))) return { path: asked, file: lexical, problem: "protected" };
+    if ("why" in g || (opts.confine === true && !(await withinByIdentity(g.real, g.root)))) return { path: asked, file: lexical, problem: "protected" };
     return g;
   };
   let at: { readonly real: string; readonly root: string };
