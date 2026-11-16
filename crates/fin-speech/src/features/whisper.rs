@@ -6,9 +6,9 @@
 //! `log_mel_spectrogram`: `torch.stft(audio, N_FFT, HOP_LENGTH, window=torch.hann_window(N_FFT))`
 //! (centred, `reflect` padding, periodic Hann), the last frame dropped (`stft[..., :-1]`),
 //! power `|X|²`, the 128-bin Slaney bank (`mel_filters.npz` `mel_128`), `log10(max(x,
-//! 1e-10))`, `max(x, max − 8)`, `(x + 4) / 4`; `pad_or_trim` pads or cuts the audio to 30 s first. Hugging Face's
-//! `WhisperFeatureExtractor` (Apache-2.0) does the same per chunk; this module follows it: the
-//! clamp's maximum is over one chunk.
+//! 1e-10))`, `max(x, max − 8)`, `(x + 4) / 4`; `pad_or_trim` pads or cuts the audio to 30 s
+//! first. Hugging Face's `WhisperFeatureExtractor` (Apache-2.0) does the same per chunk; this
+//! module follows it: the clamp's maximum is over one chunk.
 //!
 //! **The model's 128 bins:** `num_mel_bins: 128` in `config.json` of
 //! `openai/whisper-large-v3-turbo` at `41f01f3fe87f28c78e2fbf8b568835947dd65ed9`, whose
