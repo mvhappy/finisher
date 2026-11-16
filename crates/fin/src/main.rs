@@ -15,6 +15,7 @@ mod config;
 mod conn;
 mod deadline;
 mod diag;
+mod durations;
 mod endpoint;
 mod flag_guard;
 mod follow;

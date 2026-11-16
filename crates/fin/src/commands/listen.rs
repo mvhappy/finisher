@@ -9,12 +9,11 @@
 //!   first). A range past the timeline's end is `INVALID_RANGE`.
 //! - Output: by default a summary, `{timeline, from, to, lines}` (one line for the mix, one per
 //!   track, then the notes); `--json` answers the whole `ListenResult` (`mix`, `tracks`, `notes`,
-//!   `stats`). `--no-wait` answers `{timeline, from, to, job}` at once: `fin job wait <job.id>`
-//!   waits for it and `fin job show` reads its result.
+//!   `stats`). `--no-wait` answers `{timeline, from, to, job}` at once: `fin wait <job.id>`
+//!   waits for it and `fin job show` reads its result. A waiting listen waits up to 90 s (the
+//!   budget table, D4; [`super::bounded`]), then ends `WAIT_TIMEOUT {jobs}`; the job runs on.
 //! - The mix is the master bus as the plan has it, never normalised: `fin listen` reports, it does
 //!   not change. A source this machine cannot read is a note, not an error.
-
-use std::time::Duration;
 
 use clap::Args;
 use fin_core::CoreError;
@@ -25,14 +24,7 @@ use serde_json::{Value, json};
 use super::{Globals, target_branch};
 use crate::addr;
 use crate::backend::Backend;
-use crate::client::Client;
-use crate::endpoint;
 use crate::output::unavailable;
-
-/// How long the server waits for the job (finisherd's `LISTEN_WAIT_MS`).
-const LISTEN_WAIT: Duration = Duration::from_secs(10 * 60);
-/// The server's answer after its wait: a margin for it to reach fin.
-const WAIT_SLACK: Duration = Duration::from_secs(30);
 
 /// Loudness, peaks, clipping and silences of a range, per track and for the mix.
 #[derive(Debug, Clone, Args, Deserialize, Serialize, JsonSchema)]
@@ -167,11 +159,7 @@ pub fn run(backend: &dyn Backend, globals: &Globals, a: &ListenArgs) -> Result<V
         req["wait"] = json!(false);
         backend.project_call("media.listen", req.clone())?
     } else {
-        req["projectId"] = json!(backend.project_id()?);
-        // A long call with its own timeout: outside the overall deadline, as `fin job wait`.
-        let mut client =
-            Client::connect(&endpoint::resolve()?, LISTEN_WAIT + WAIT_SLACK)?.without_deadline();
-        client.call("media.listen", req.clone())?
+        super::bounded::call(backend, "media.listen", req.clone())?
     };
     if a.no_wait {
         let mut out = json!({ "timeline": tl.id, "job": answer["job"].take() });

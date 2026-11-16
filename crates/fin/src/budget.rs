@@ -26,6 +26,8 @@ pub struct ServerWaits {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Budgets {
+    /// The agent tool timeout fin's waits must end before (read by the table's own test).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub agent_tool_timeout_ms: u64,
     pub fin_call_timeout_ms: u64,
     pub fin_wait_slack_ms: u64,
@@ -52,9 +54,12 @@ pub fn slack() -> Duration {
     ms(BUDGETS.fin_wait_slack_ms)
 }
 
-/// `fin wait`'s default; the most fin's other waiters wait before `WAIT_TIMEOUT`.
+/// `fin wait`'s default; the most fin's other waiters wait before `WAIT_TIMEOUT`. Test hook:
+/// `FIN_TEST_WAIT_MS` (test-hooks builds only) shortens it, so a test sees a wait run out.
 pub fn wait_default() -> Duration {
-    ms(BUDGETS.fin_wait_default_ms)
+    crate::backend::test_hook("FIN_TEST_WAIT_MS")
+        .and_then(|v| v.to_str()?.parse::<u64>().ok())
+        .map_or(ms(BUDGETS.fin_wait_default_ms), ms)
 }
 
 /// The longest `fin wait --timeout`.

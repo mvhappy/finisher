@@ -6,6 +6,7 @@ pub mod agent;
 pub mod approval;
 pub mod asset;
 pub mod bin;
+pub mod bounded;
 pub mod branch;
 mod builder;
 pub mod cache;
