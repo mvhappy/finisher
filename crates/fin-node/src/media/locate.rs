@@ -2,30 +2,36 @@
 //! original or a font file for the job manifests (`inputs`) and the render facts (`facts`), so
 //! a render's facts and its worker's grant agree.
 //!
-//! - **Relative** (inside the project folder): walked one component at a time from the project
-//!   folder's handle, each stat'd in its parent's handle and opened by name from it, never
-//!   following a link. A link at any component, the file included, is [`LINK`]; `..` is taken
-//!   lexically (never through the folder it names) and above the folder is [`ESCAPES`]; a
-//!   directory whose own attributes say its listing is not local is [`CLOUD_ONLY`] and is never
-//!   opened, since a lookup inside it would populate it (5D Decision 13).
-//! - **Absolute** (the user added the file from where it is): its directory is checked for a
-//!   non-local listing the same way, then the path is resolved following links (macOS `/var`,
-//!   `/tmp`, a symlinked home or volume are normal there), and the file is looked up by name in
-//!   the resolved directory without following a link. The containment of an absolute path is
-//!   its content: the caller requires the fast fingerprint (media) or the SHA-256 (fonts) read
-//!   through the opened handle, which a crafted project cannot forge for a file it has not read.
+//! - **Relative, no link on the way** (inside the project folder): walked one component at a
+//!   time from the project folder's handle, each stat'd in its parent's handle and opened by
+//!   name from it, never following a link; no content check. `..` is taken lexically (never
+//!   through the folder it names) and above the folder is [`ESCAPES`]; a directory whose own
+//!   attributes say its listing is not local is [`CLOUD_ONLY`] and is never opened, since a
+//!   lookup inside it would populate it (5D Decision 13).
+//! - **Relative through a link** (a linked footage folder is common) and **absolute** (the user
+//!   added the file from where it is): resolved following links (macOS `/var`, `/tmp`, a
+//!   symlinked home or volume are normal there), the resolved directory checked for a non-local
+//!   listing, and the file looked up by name in it without following a link ([`Located::verify`]).
+//!   Their containment is their content: the caller requires the fast fingerprint (media) or the
+//!   SHA-256 (fonts) read through the opened handle, which a crafted project cannot forge for a
+//!   file it has not read, and refuses a size-0 file (a `/proc`-style file's fingerprint is its
+//!   size and mtime alone).
 //!
 //! The file found is opened only through `fin_library::open_for_read` from the same root and
 //! chain with the stat's facts ([`Located::expect`]), which checks the handle's identity
-//! against them: the grant's `Expect` is the handle's.
+//! against them: the grant's `Expect` is the handle's. Before any of it, the process's dataless
+//! materialisation is off ([`deny_dataless`]), so a lookup the checks miss fails on macOS
+//! instead of downloading.
 
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
+use fin_core::CoreError;
 use fin_library::RawRel;
 use fin_library::placeholder::attrs_of;
 use fin_library::source::{NativeSource, RawEntry, Source};
-use fin_library::types::{EntryType, Expect};
+use fin_library::types::{EntryType, Expect, OpenError};
+use serde_json::json;
 
 /// A stored relative path that climbs out of the project folder (or a root or drive prefix on
 /// a path that is not absolute: `\x`, `C:x` on Windows).
@@ -38,6 +44,8 @@ pub const LINK: &str = "link";
 pub const CHANGED: &str = "changed";
 /// A directory on the way whose listing is not local, or a placeholder file a job may not read.
 pub const CLOUD_ONLY: &str = "cloudOnly";
+/// The file could not be read (or the dataless policy could not be set).
+pub const IO: &str = "io";
 
 /// Where a stored path leads.
 pub struct Located {
@@ -47,8 +55,9 @@ pub struct Located {
     pub rel: RawRel,
     /// The file's path as a manifest names it: `root` joined with the chain.
     pub path: PathBuf,
-    /// Whether the stored path was absolute (the caller then checks the content).
-    pub absolute: bool,
+    /// Whether the file was reached by resolving links (an absolute path, or a relative one
+    /// whose walk met a link): the caller then checks its content.
+    pub verify: bool,
     /// The file's entry in its directory's handle, `None` when the name is not there (a sync
     /// client's stub may stand for it: the opener tells).
     pub leaf: Option<RawEntry>,
@@ -72,12 +81,26 @@ impl Located {
 /// special file, or is not UTF-8, which a manifest cannot carry).
 pub fn locate(project_dir: &Path, stored: &str) -> Result<Located, Option<&'static str>> {
     let p = Path::new(stored);
-    let absolute = p.is_absolute();
-    let (root, names) = if absolute {
-        resolved(p)?
-    } else {
-        (project_dir.to_path_buf(), lexical(p)?)
-    };
+    if p.is_absolute() {
+        let (root, names) = resolved(p)?;
+        return walk(root, names, true);
+    }
+    let names = lexical(p)?;
+    match walk(project_dir.to_path_buf(), names.clone(), false) {
+        // A link on the way: the path is resolved and its content checked, as an absolute
+        // one's is (a `..` above the folder was refused before anything was looked up).
+        Err(Some(LINK)) => {
+            let mut joined = project_dir.to_path_buf();
+            joined.extend(&names);
+            let (root, names) = resolved(&joined)?;
+            walk(root, names, true)
+        }
+        found => found,
+    }
+}
+
+/// The strict walk of `names` from `root` (module docs).
+fn walk(root: PathBuf, names: Vec<String>, verify: bool) -> Result<Located, Option<&'static str>> {
     let (leaf, parents) = names.split_last().ok_or(None)?;
     let src = source(&root).map_err(|_| None)?;
     let mut dir = src.open_dir(&RawRel::root()).map_err(|_| None)?;
@@ -110,9 +133,41 @@ pub fn locate(project_dir: &Path, stored: &str) -> Result<Located, Option<&'stat
         root,
         rel,
         path,
-        absolute,
+        verify,
         leaf,
     })
+}
+
+/// An opener refusal as a manifest's `refused` (`None`: nothing is there).
+pub fn refusal(e: &OpenError) -> Option<&'static str> {
+    match e {
+        OpenError::NotFound => None,
+        OpenError::NameSurrogate => Some(LINK),
+        OpenError::CloudOnly => Some(CLOUD_ONLY),
+        OpenError::Escapes => Some(ESCAPES),
+        // The file moved between its stat and its open (6A's `changed`).
+        OpenError::Changed => Some(CHANGED),
+        OpenError::Io(_) => Some(IO),
+    }
+}
+
+/// Turns the process's dataless materialisation off, once (5D Decision 6; a no-op off macOS),
+/// before any original is looked up. A process where it cannot be turned off opens no
+/// original: `IO_ERROR`.
+pub fn deny_dataless() -> Result<(), CoreError> {
+    static DENIED: OnceLock<Result<(), String>> = OnceLock::new();
+    DENIED
+        .get_or_init(|| {
+            fin_library::process::deny_dataless_materialisation().map_err(|e| e.to_string())
+        })
+        .clone()
+        .map_err(|e| {
+            CoreError::new(
+                "IO_ERROR",
+                format!("dataless materialisation cannot be turned off: {e}"),
+            )
+            .with_details(json!({ "reason": "datalessPolicy" }))
+        })
 }
 
 /// A relative path's components, `.` dropped and `..` taken lexically.
@@ -129,11 +184,12 @@ fn lexical(p: &Path) -> Result<Vec<String>, Option<&'static str>> {
     Ok(names)
 }
 
-/// An absolute path's resolved directory and the name looked up in it. Its directory's own
-/// entry is checked first (a non-local listing is never looked into); then the whole path is
-/// resolved, so a link at the leaf leads to its target; a name that is not there (or a link
-/// that leads nowhere) is looked up in the resolved directory, where a dangling link is
-/// [`LINK`] and a stub can be told from nothing.
+/// A path's resolved directory and the name looked up in it. The stored directory's own entry
+/// is checked first, then the whole path is resolved (a link at the leaf leads to its target),
+/// then the resolved directory's entry is checked: a non-local listing is never looked into. A
+/// name that is not there (or a link that leads nowhere) is looked up in the resolved
+/// directory, where a dangling link is [`LINK`] and a stub can be told from nothing. Callers
+/// have set the dataless policy first ([`deny_dataless`]).
 // The one place an original's path is resolved with `std::fs` (`scripts/clippy-allow.json`):
 // an absolute original is the user's file wherever it is, and its content is checked through
 // the handle opened below the resolved directory.
@@ -154,6 +210,8 @@ fn resolved(p: &Path) -> Result<(PathBuf, Vec<String>), Option<&'static str>> {
     let (Some(root), Some(leaf)) = (real.parent(), real.file_name()) else {
         return Err(None);
     };
+    // The folder the file is looked up in is the resolved one: checked too.
+    check_dir(root)?;
     Ok((
         root.to_path_buf(),
         vec![leaf.to_str().ok_or(None)?.to_owned()],
@@ -215,7 +273,8 @@ pub fn source(dir: &Path) -> std::io::Result<Arc<dyn Source>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ESCAPES, lexical, locate};
+    use super::{CHANGED, ESCAPES, IO, LINK, lexical, locate, refusal};
+    use fin_library::types::OpenError;
     use std::path::Path;
 
     #[test]
@@ -230,6 +289,17 @@ mod tests {
         for p in ["../a.mov", "media/../../a.mov", ".."] {
             assert_eq!(names(p), Err(Some(ESCAPES)), "{p}");
         }
+    }
+
+    #[test]
+    fn opener_refusals_name_their_reason() {
+        assert_eq!(
+            refusal(&OpenError::Io(std::io::Error::other("x"))),
+            Some(IO)
+        );
+        assert_eq!(refusal(&OpenError::Changed), Some(CHANGED));
+        assert_eq!(refusal(&OpenError::NameSurrogate), Some(LINK));
+        assert_eq!(refusal(&OpenError::NotFound), None);
     }
 
     #[test]

@@ -235,6 +235,36 @@ fn preflight_lists_every_unreadable_original_state() {
 }
 
 #[test]
+fn a_changed_original_says_how_to_get_it_back() {
+    // A file the host refused as `changed` (its content moved since it was added, an empty file
+    // reached through a link): the fix names the way back, re-add the asset or restore the file.
+    let mut f = base();
+    f["render"]["refs"]["assets"] = json!([]);
+    f["render"]["originals"] = json!([]);
+    f["render"]["codecs"] = json!([]);
+    add_asset(&mut f, "i0", "b0", state("b0", "changed"), None);
+    let r = check(&f);
+    let e = &r.refusals[0];
+    assert_eq!(e.code, "ORIGINALS_MISSING");
+    let fix = e.fix.as_deref().unwrap_or_default();
+    assert!(
+        fix.contains("re-add the asset") && fix.contains("restore the file"),
+        "{fix}"
+    );
+    // Without a changed one, the fix is the reconnect one.
+    let mut g = base();
+    g["render"]["originals"][0] = state("a1", "missing");
+    let r = check(&g);
+    assert!(
+        !r.refusals[0]
+            .fix
+            .as_deref()
+            .unwrap_or_default()
+            .contains("re-add")
+    );
+}
+
+#[test]
 fn preflight_changed_is_asset_changed() {
     let mut f = base();
     f["render"]["originals"][0]["fingerprintMatches"] = json!(false);

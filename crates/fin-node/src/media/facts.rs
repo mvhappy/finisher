@@ -30,7 +30,6 @@
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
 use fin_core::eval::range::references;
 use fin_core::layout::TextMeasurer;
@@ -46,6 +45,7 @@ use fin_probe::FileMeta;
 use fin_store::Store;
 use serde_json::json;
 
+pub use super::locate::deny_dataless;
 use super::locate::{CHANGED, CLOUD_ONLY, ESCAPES, LINK, Located, locate};
 
 /// What [`read`] takes from the store.
@@ -127,24 +127,6 @@ fn fact(asset: &str, kind: Option<AssetKind>, state: OriginalState) -> OriginalF
     }
 }
 
-/// Turns the process's dataless materialisation off, once (5D Decision 6; a no-op off macOS).
-/// A process where it cannot be turned off opens no original: `IO_ERROR`.
-pub fn deny_dataless() -> Result<(), CoreError> {
-    static DENIED: OnceLock<Result<(), String>> = OnceLock::new();
-    DENIED
-        .get_or_init(|| {
-            fin_library::process::deny_dataless_materialisation().map_err(|e| e.to_string())
-        })
-        .clone()
-        .map_err(|e| {
-            CoreError::new(
-                "IO_ERROR",
-                format!("dataless materialisation cannot be turned off: {e}"),
-            )
-            .with_details(json!({ "reason": "datalessPolicy" }))
-        })
-}
-
 fn refused(e: &OpenError) -> OriginalState {
     match e {
         OpenError::CloudOnly => OriginalState::CloudOnly,
@@ -159,9 +141,9 @@ fn refused(e: &OpenError) -> OriginalState {
 
 /// The state of asset `id`'s original (`asset`, absent from the project: `missing`), its fast
 /// fingerprint and, for a media original, what its shallow probe says it holds. The original is
-/// found as the job manifests find it ([`super::locate`]): inside the project a link at any
-/// component is `link` here already, so a render that passes its facts is granted the file its
-/// worker opens.
+/// found as the job manifests find it ([`super::locate`]), so a render that passes its facts is
+/// granted the file its worker opens: a path reached by resolving links (absolute, or through a
+/// linked folder) is read and its fingerprint compared, a dangling link is `link`.
 pub fn original(
     project_dir: &Path,
     id: &str,
@@ -175,6 +157,11 @@ pub fn original(
         Ok(found) => found,
         Err(why) => return (fact(id, kind, state_of(why)), None),
     };
+    // Reached by resolving links, an empty file's fingerprint is its size and mtime alone: it
+    // is never read as an original (the manifests refuse it too).
+    if found.verify && found.leaf.as_ref().is_some_and(|e| e.size == 0) {
+        return (fact(id, kind, OriginalState::Changed), None);
+    }
     match open(&found) {
         Ok(file) => read_original(id, a, &found.path, file),
         Err(state) => (fact(id, kind, state), None),

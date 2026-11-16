@@ -207,8 +207,8 @@ pub(super) fn open_asset(
         )
     };
     let original = a.original.as_ref().ok_or_else(|| {
-        let (why, message) = absent(&a);
-        missing(why, message)
+        let (message, details) = absent(&a);
+        item("ORIGINALS_MISSING", message, details)
     })?;
     open_original_in(original, warm.sources.confined()).map_err(|r| missing(r.reason, r.message))
 }

@@ -38,7 +38,7 @@ use fin_media::jobs::{
 use fin_media::{ChromaSiting, ColourTags, Matrix, Primaries, Transfer, VideoCodec, frame_at};
 use serde_json::json;
 
-use super::open_cache::{Entry, Got, OpenCache, missing, open_original_in};
+use super::open_cache::{Entry, Got, OpenCache, absent, missing, open_original_in};
 use super::proxy_source::{LOOK_TIER, Refusal};
 
 /// What a provider is built for (module docs).
@@ -144,10 +144,14 @@ impl<'a> Sources<'a> {
     /// original is gone; otherwise the opener decides: only not found and cloud-only are gone,
     /// anything else (changed facts, a link, a path outside `--replay`, an I/O error) is changed.
     fn original(&self, asset: &ManifestAsset) -> Original {
-        // An original the host refused (its stored path leaves the project folder) is never
-        // stood in for: what a proxy of it holds is that file's too.
-        if asset.refused.is_some() {
-            return Original::Changed;
+        // An original the host refused (its path leaves the project folder, its content is not
+        // the model's) is never stood in for: what a proxy of it holds is that file's too. One
+        // the host could not reach because it is not local (`cloudOnly`) is merely gone: its
+        // proxy may stand in (owner answer 4).
+        match asset.refused.as_deref() {
+            Some("cloudOnly") => return Original::Gone,
+            Some(_) => return Original::Changed,
+            None => {}
         }
         let Some(o) = &asset.original else {
             return Original::Gone;
@@ -314,10 +318,20 @@ impl SourceProvider for Sources<'_> {
                 return self.proxy_frame(&l.item, index);
             }
         }
-        let original = asset.original.as_ref().ok_or_else(|| {
-            let why = asset.refused.as_deref().unwrap_or("missing");
-            missing(&s.asset, why, None)
-        })?;
+        let original = asset
+            .original
+            .as_ref()
+            .ok_or_else(|| match &asset.refused {
+                Some(_) => {
+                    let (message, mut details) = absent(asset);
+                    details["message"] = json!(message);
+                    LayerIssue {
+                        code: "ORIGINALS_MISSING".into(),
+                        details,
+                    }
+                }
+                None => missing(&s.asset, "missing", None),
+            })?;
         let (entry, got) = self.cache.get(asset, original, self.caps);
         match got {
             Got::Opened => self.opened += 1,
@@ -435,6 +449,25 @@ mod tests {
             ("ORIGINALS_MISSING", &json!("escapes"))
         );
         assert!(src.fallbacks.is_empty() && src.notices.is_empty());
+    }
+
+    #[test]
+    fn a_cloud_only_original_is_gone_and_its_proxy_may_stand_in() {
+        // The host granted nothing (a placeholder, or a folder whose listing is not local), but
+        // nothing about the file is wrong: a look that prefers proxies tries the proxy (owner
+        // answer 4); this one is not there, so the layer is missing and the fallback says why.
+        let mut manifest = offline_manifest();
+        manifest.assets[0].refused = Some("cloudOnly".into());
+        let caps = ProbeResult::software_only();
+        let mut cache = OpenCache::default();
+        let mut src = Sources::new(&manifest, &mut cache, &caps);
+        src.reads = LayerReads::ProxyFirst;
+        let Err(e) = src.frame(&layer("a1")) else {
+            panic!("no proxy there: ORIGINALS_MISSING");
+        };
+        assert_eq!(e.details["reason"], "cloudOnly");
+        assert_eq!(src.fallbacks.len(), 1, "the proxy was tried");
+        assert_eq!(src.fallbacks[0].reason, "missing");
     }
 
     #[test]

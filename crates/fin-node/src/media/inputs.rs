@@ -7,12 +7,14 @@
 //! - **The manifest** lists the assets the plans reference and no others. `original` is the
 //!   file the model's stored path leads to ([`super::locate`]) with the facts the worker's
 //!   opener checks (size, mtime, file id), or `null` when no regular file is there (Decision 5)
-//!   or when the host refuses it (`refused`, never granted): inside the project, a link at any
-//!   component (`link`), a path climbing out (`escapes`) or a directory whose listing is not
-//!   local (`cloudOnly`); outside it, an absolute media original whose fast fingerprint, read
-//!   through the opened handle, is not the model's (`changed`: a crafted project cannot forge
-//!   the fingerprint of a file it has not read). Those facts are the handle's (the opener checks
-//!   them against it), serialised as [`fin_library::Expect`] so the encodings are the opener's.
+//!   or when the host refuses it (`refused`, never granted): a path climbing out of the project
+//!   (`escapes`), a link that leads nowhere (`link`), a directory whose listing is not local
+//!   (`cloudOnly`: the worker treats it as gone, so a look may use its proxy, owner answer 4),
+//!   or a file reached by resolving links (an absolute path, or a relative one through a linked
+//!   folder) whose fast fingerprint, read through the opened handle, is not the model's or which
+//!   is empty (`changed`: a crafted project cannot forge the fingerprint of a file it has not
+//!   read). Those facts are the handle's (the opener checks them against it), serialised as
+//!   [`fin_library::Expect`] so the encodings are the opener's.
 //! - **Font files** are a face the job may use (a pinned face for a look, the range's faces for
 //!   a render) found the same way whose bytes hash to the face's SHA-256 (`font_file`): the
 //!   worker is granted nothing else from a font asset.
@@ -23,13 +25,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::path::Path;
-use std::sync::OnceLock;
 
-use super::locate::{CHANGED, CLOUD_ONLY, ESCAPES, LINK, Located, locate};
+use super::locate::{CHANGED, IO, Located, deny_dataless, locate, refusal};
 
 use fin_core::eval::{EffectPlan, FramePlan, GraphicPlan, Layer, PlanValue};
 use fin_core::{AssetKind, CoreError, Project};
-use fin_library::types::{Expect, OpenError};
+use fin_library::types::Expect;
 use fin_media::jobs::{
     FontFileRef, MANIFEST_VERSION, ManifestAsset, ManifestFonts, ManifestPcm, ManifestProxy,
     OriginalFile, RenderManifest,
@@ -86,21 +87,9 @@ pub fn referenced_assets(plans: &[FramePlan]) -> BTreeSet<String> {
 }
 
 /// `found`'s file through the library's opener: from its root by its chain, no link followed,
-/// the handle's identity checked against `expect`, a placeholder never hydrated, and (once per
-/// process) the dataless materialisation turned off first (5D Decision 6), as the render facts
-/// do.
+/// the handle's identity checked against `expect`, a placeholder never hydrated.
 fn open(found: &Located, expect: &Expect) -> Result<File, Option<&'static str>> {
-    static DENIED: OnceLock<bool> = OnceLock::new();
-    if !*DENIED.get_or_init(|| fin_library::process::deny_dataless_materialisation().is_ok()) {
-        return Err(Some("io"));
-    }
-    fin_library::open_for_read(&found.root, &found.rel, expect, false).map_err(|e| match e {
-        OpenError::NotFound => None,
-        OpenError::NameSurrogate => Some(LINK),
-        OpenError::CloudOnly => Some(CLOUD_ONLY),
-        OpenError::Escapes => Some(ESCAPES),
-        OpenError::Changed | OpenError::Io(_) => Some(CHANGED),
-    })
+    fin_library::open_for_read(&found.root, &found.rel, expect, false).map_err(|e| refusal(&e))
 }
 
 /// `path` with `expect` as a manifest carries it: `Expect`'s own serde form holds the encodings
@@ -132,12 +121,16 @@ fn granted(
     stored: &str,
     fingerprint: &str,
 ) -> Result<OriginalFile, Option<&'static str>> {
+    deny_dataless().map_err(|_| Some(IO))?;
     let found = locate(project_dir, stored)?;
     let expect = found.expect().ok_or(None)?;
-    if found.absolute {
-        // The user added it from where it is, but a crafted project could name any file the
-        // server can read: only one whose bytes it has read carries its fingerprint (renders
-        // already require the match: plan 6E Task 7a).
+    if found.verify {
+        // Reached by resolving links: a crafted project could name any file the server can
+        // read, but only one whose bytes it has read carries its fingerprint (renders already
+        // require the match: plan 6E Task 7a). An empty file's is its size and mtime alone.
+        if expect.size == 0 {
+            return Err(Some(CHANGED));
+        }
         let mut file = open(&found, &expect)?;
         let meta = file.metadata().map_err(|_| Some(CHANGED))?;
         let got = fin_probe::fingerprint_reader(&mut file, FileMeta::of(&meta));
@@ -158,9 +151,10 @@ fn granted(
 /// captions are unmeasured there, as a look reports a face whose bytes are missing.
 fn font_file(project_dir: &Path, stored: &str, sha256: &str) -> Option<OriginalFile> {
     use std::io::Read;
+    deny_dataless().ok()?;
     let found = locate(project_dir, stored).ok()?;
     let expect = found.expect()?;
-    if expect.size > fin_fonts::MAX_FILE_SIZE {
+    if expect.size == 0 || expect.size > fin_fonts::MAX_FILE_SIZE {
         return None;
     }
     let mut bytes = Vec::new();

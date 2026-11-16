@@ -84,8 +84,8 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
             .with_details(json!({ "asset": p.asset, "reason": reason }))
     };
     let original = asset.original.as_ref().ok_or_else(|| {
-        let (why, message) = absent(asset);
-        missing(why, message)
+        let (message, details) = absent(asset);
+        JobError::new("ORIGINALS_MISSING", message).with_details(details)
     })?;
     let file = open_original_in(original, warm.sources.confined())
         .map_err(|r| missing(r.reason, r.message))?;

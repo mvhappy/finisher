@@ -211,10 +211,11 @@ describe("prepareMediaJob", () => {
   });
 });
 
-// 6E Task 7b re-check: an original's every component is walked without following a link, and
-// an absolute one needs its own fingerprint, for looks, listens and the asset jobs alike.
+// 6E Task 7b re-check: an original inside the project with no link on the way is walked and
+// granted; one reached by resolving links (a linked folder, a leaf link, an absolute path)
+// needs its own fingerprint, for looks, listens and the asset jobs alike.
 describe("which originals a worker is granted", () => {
-  test.skipIf(process.platform === "win32")("never one through a symlinked folder, a link, or absolute with another fingerprint", async () => {
+  test.skipIf(process.platform === "win32")("one reached through a link or by absolute path only with its own fingerprint", async () => {
     const dir = join(tmp, "p");
     const e = (engine = await Engine.create(join(tmp, "sd"), dir, "Contain", "30"));
     const outside = join(tmp, "outside");
@@ -245,8 +246,8 @@ describe("which originals a worker is granted", () => {
     const inDir = join(tmp, "job", "in");
     mkdirSync(inDir, { recursive: true });
     const want = [
-      ["a1", null, "link"],
-      ["a2", null, "link"],
+      ["a1", null, "changed"],
+      ["a2", null, "changed"],
       ["a3", null, "changed"],
       ["a4", clipFile, undefined],
     ] as const;

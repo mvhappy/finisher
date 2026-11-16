@@ -225,3 +225,31 @@ fn an_original_the_host_refused_reports_its_reason() {
     assert_eq!(e.details["reason"], "link");
     assert!(!e.message.contains("not on this machine"), "{}", e.message);
 }
+
+#[test]
+fn a_changed_original_says_how_to_get_it_back() {
+    // An absolute original whose fingerprint moved since it was added: the error says the way
+    // back (re-add the asset, or restore the file) in `details.fix`, which finisherd lifts.
+    let fx = Fixture::new();
+    let job = fx.job(None);
+    let path = job.path("in/manifest.json");
+    let mut m: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    for a in m["assets"].as_array_mut().unwrap() {
+        a["original"] = serde_json::Value::Null;
+        a["refused"] = "changed".into();
+    }
+    std::fs::write(&path, serde_json::to_vec(&m).unwrap()).unwrap();
+    let run = probe(&job, &params(&fx.av1_id, "fp-av1"));
+    let e = run.error();
+    assert_eq!(e.details["reason"], "changed");
+    let fix = e.details["fix"].as_str().unwrap_or_default();
+    assert!(
+        fix.contains("re-add the asset") && fix.contains("restore the file"),
+        "{fix}"
+    );
+    assert!(
+        e.message.contains("changed since it was added"),
+        "{}",
+        e.message
+    );
+}

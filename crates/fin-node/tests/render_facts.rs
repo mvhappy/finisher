@@ -289,7 +289,7 @@ fn missing_original_reported_not_dropped() {
 
 #[cfg(unix)]
 #[test]
-fn a_link_is_never_followed() {
+fn a_link_is_resolved_and_read_a_dangling_one_is_a_link() {
     let tmp = TempDir::new().unwrap();
     let fp = write(tmp.path(), "real.mov", 1);
     std::os::unix::fs::symlink(tmp.path().join("real.mov"), tmp.path().join("link.mov")).unwrap();
@@ -300,38 +300,42 @@ fn a_link_is_never_followed() {
         media("a2", "dangling.mov", &fp),
     ]);
     let f = facts(&at(p, tmp.path()), "tl1", None, None, None).unwrap();
-    assert_eq!(state(&f, "a1"), OriginalState::Link);
+    assert_eq!(state(&f, "a1"), OriginalState::Ok);
+    assert_eq!(f.originals[0].fingerprint_matches, Some(true));
     assert_eq!(state(&f, "a2"), OriginalState::Link);
-    assert!(f.originals.iter().all(|o| o.fingerprint.is_none()));
+    assert_eq!(f.originals[1].fingerprint, None);
 }
 
-/// The manifests' rule at preflight (6E Task 7b re-check): a relative path through a linked
-/// folder is `link` here already, never read; an absolute one is resolved (a host link such as
-/// macOS `/var` is normal) and read, its fingerprint the check.
+/// The manifests' rule at preflight (6E Task 7b re-check): a path inside the project whose walk
+/// meets a link is resolved and read like an absolute one (a linked footage folder is normal),
+/// its fingerprint the check; a size-0 file reached that way is `changed`.
 #[cfg(unix)]
 #[test]
-fn a_linked_folder_is_a_link_inside_the_project_and_resolved_outside() {
+fn a_linked_folder_is_resolved_and_checked_by_its_fingerprint() {
     let tmp = TempDir::new().unwrap();
     let base = fs::canonicalize(tmp.path()).unwrap();
     let dir = base.join("p");
     fs::create_dir_all(dir.join("media")).unwrap();
     let fp = write(&base.join("outside"), "real.mov", 1);
+    fs::write(base.join("outside").join("empty.mov"), b"").unwrap();
+    let empty_fp = fin_probe::fingerprint(&base.join("outside").join("empty.mov")).unwrap();
     std::os::unix::fs::symlink(base.join("outside"), dir.join("linked")).unwrap();
     std::os::unix::fs::symlink(base.join("outside"), dir.join("media").join("deep")).unwrap();
     std::os::unix::fs::symlink(base.join("outside"), base.join("via")).unwrap();
     let through = base.join("via").join("real.mov");
     let p = one_clip(vec![
         media("a1", "linked/real.mov", &fp),
-        media("a2", "media/deep/real.mov", &fp),
+        media("a2", "media/deep/real.mov", "fp1:0000"),
         media("a3", through.to_str().unwrap(), &fp),
+        media("a4", "linked/empty.mov", &empty_fp),
     ]);
     let f = facts(&at(p, &dir), "tl1", None, None, None).unwrap();
-    assert_eq!(state(&f, "a1"), OriginalState::Link);
-    assert_eq!(state(&f, "a2"), OriginalState::Link);
-    assert_eq!(state(&f, "a3"), OriginalState::Ok);
-    let a3 = f.originals.iter().find(|o| o.asset == "a3").unwrap();
-    assert_eq!(a3.fingerprint_matches, Some(true));
-    assert!(f.originals[..2].iter().all(|o| o.fingerprint.is_none()));
+    let row = |a: &str| f.originals.iter().find(|o| o.asset == a).unwrap();
+    for (a, matches) in [("a1", true), ("a2", false), ("a3", true)] {
+        assert_eq!(row(a).state, OriginalState::Ok, "{a}");
+        assert_eq!(row(a).fingerprint_matches, Some(matches), "{a}");
+    }
+    assert_eq!(row("a4").state, OriginalState::Changed);
 }
 
 #[test]

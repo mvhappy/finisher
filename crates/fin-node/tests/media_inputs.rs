@@ -328,84 +328,149 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_symlinked_parent_is_refused_as_a_link_for_every_job() {
+    fn a_symlinked_folder_inside_the_project_is_granted_by_its_fingerprint() {
+        // Footage behind a linked folder is common: a relative path whose walk meets a link is
+        // resolved and checked by its content, as an absolute one is (review call).
         let (_tmp, dir, secret) = tree();
         let outside = secret.parent().unwrap();
         std::os::unix::fs::symlink(outside, dir.join("linked")).unwrap();
         std::os::unix::fs::symlink(outside, dir.join("assets").join("deep")).unwrap();
         fs::write(dir.join("assets").join("in.mp4"), b"mine").unwrap();
+        let fp = fin_probe::fingerprint(&secret).unwrap();
+        let real = secret.to_str().unwrap().to_owned();
         let p = project_of(vec![
-            media_asset("a1", "linked/id_rsa", "fp"),
-            media_asset("a2", "assets/deep/id_rsa", "fp"),
+            media_asset("a1", "linked/id_rsa", &fp),
+            // A crafted project cannot know the fingerprint of a file it has not read.
+            media_asset("a2", "assets/deep/id_rsa", "fp1:0000"),
+            // No link on the way: the strict walk, no fingerprint needed.
             media_asset("a3", "assets/in.mp4", "fp"),
         ]);
         let want = [
-            ("a1".to_owned(), false, Some("link".to_owned())),
-            ("a2".to_owned(), false, Some("link".to_owned())),
+            ("a1".to_owned(), true, None),
+            ("a2".to_owned(), false, Some("changed".to_owned())),
             ("a3".to_owned(), true, None),
         ];
         let in_mp4 = dir.join("assets").join("in.mp4");
         // A look and a render build their manifests here.
         for m in [look(&p, &dir), render(&p, &dir)] {
             assert_eq!(verdicts(&m), want);
-            assert_eq!(source_files(&m), [in_mp4.to_str().unwrap()]);
+            assert_eq!(m.assets[0].original.as_ref().unwrap().path, real);
+            assert_eq!(
+                source_files(&m),
+                [real.clone(), in_mp4.to_str().unwrap().to_owned()]
+            );
         }
         // A listen and every asset job (thumbs, proxy, pcm, waveform, probeDeep) take each
         // original from `manifest_original`.
-        for (stored, refused) in [
-            ("linked/id_rsa", Some("link")),
-            ("assets/deep/id_rsa", Some("link")),
-        ] {
-            let (original, why) = manifest_original(&dir, stored, "fp");
-            assert!(original.is_none(), "{stored}");
-            assert_eq!(why.as_deref(), refused, "{stored}");
-        }
+        let (original, why) = manifest_original(&dir, "linked/id_rsa", &fp);
+        assert_eq!((original.map(|o| o.path), why), (Some(real.clone()), None));
+        let (original, why) = manifest_original(&dir, "assets/deep/id_rsa", "fp1:0000");
+        assert!(original.is_none());
+        assert_eq!(why.as_deref(), Some("changed"));
         let (original, why) = manifest_original(&dir, "assets/in.mp4", "fp");
         assert_eq!(original.unwrap().path, in_mp4.to_str().unwrap());
         assert_eq!(why, None);
+        // `..` above the project folder is refused before anything is resolved.
+        let (original, why) = manifest_original(&dir, "linked/../../outside/id_rsa", &fp);
+        assert!(original.is_none());
+        assert_eq!(why.as_deref(), Some("escapes"));
     }
 
     #[cfg(unix)]
     #[test]
-    fn a_link_as_the_leaf_is_refused_as_a_link() {
+    fn a_link_as_the_leaf_is_resolved_and_checked_by_its_fingerprint() {
         let (_tmp, dir, secret) = tree();
         std::os::unix::fs::symlink(&secret, dir.join("assets").join("key.mp4")).unwrap();
-        let p = project_of(vec![media_asset("a1", "assets/key.mp4", "fp")]);
-        assert_eq!(
-            verdicts(&look(&p, &dir)),
-            [("a1".to_owned(), false, Some("link".to_owned()))]
-        );
+        let base = dir.parent().unwrap();
+        std::os::unix::fs::symlink(base.join("nowhere"), dir.join("assets").join("gone.mp4"))
+            .unwrap();
+        let fp = fin_probe::fingerprint(&secret).unwrap();
+        let (original, why) = manifest_original(&dir, "assets/key.mp4", &fp);
+        assert_eq!(original.unwrap().path, secret.to_str().unwrap());
+        assert_eq!(why, None);
         let (original, why) = manifest_original(&dir, "assets/key.mp4", "fp");
+        assert!(original.is_none());
+        assert_eq!(why.as_deref(), Some("changed"));
+        // A link that leads nowhere stays a link.
+        let (original, why) = manifest_original(&dir, "assets/gone.mp4", &fp);
         assert!(original.is_none());
         assert_eq!(why.as_deref(), Some("link"));
     }
 
     #[cfg(unix)]
     #[test]
-    fn a_font_through_a_symlinked_parent_is_never_granted() {
+    fn a_font_through_a_symlinked_folder_is_granted_only_by_its_hash() {
         let (_tmp, dir, secret) = tree();
         let outside = secret.parent().unwrap();
         fs::write(outside.join("f.ttf"), b"good").unwrap();
         std::os::unix::fs::symlink(outside, dir.join("linked")).unwrap();
-        fs::create_dir_all(dir.join("fonts")).unwrap();
-        fs::write(dir.join("fonts").join("f.ttf"), b"good").unwrap();
-        std::os::unix::fs::symlink(outside.join("f.ttf"), dir.join("fonts").join("leaf.ttf"))
-            .unwrap();
         let sha = fin_fonts::sha256_hex(b"good");
         let mut p = project_of(vec![
             font_asset("f1", "linked/f.ttf", &sha),
-            font_asset("f2", "fonts/leaf.ttf", &sha),
+            // The secret through the same link, claiming a cached face's hash: never granted.
+            font_asset("f2", "linked/id_rsa", &sha),
         ]);
         p.fonts.pins.insert("k1".into(), pin(&sha));
         for m in [look(&p, &dir), render(&p, &dir)] {
-            assert!(m.fonts.files.is_empty(), "{:?}", m.fonts.files);
+            assert_eq!(source_files(&m), [outside.join("f.ttf").to_str().unwrap()]);
         }
-        // The same face inside the project, reached through no link, is granted.
-        p.assets
-            .insert("f3".into(), font_asset("f3", "fonts/f.ttf", &sha));
-        let m = look(&p, &dir);
-        let good = dir.join("fonts").join("f.ttf");
-        assert_eq!(source_files(&m), [good.to_str().unwrap()]);
+    }
+
+    #[test]
+    fn an_empty_file_is_never_granted_by_its_fingerprint() {
+        // A size-0 file (`/proc`-style) fingerprints its size and mtime alone: refused.
+        let (_tmp, dir, secret) = tree();
+        let empty = secret.parent().unwrap().join("empty.mp4");
+        fs::write(&empty, b"").unwrap();
+        let fp = fin_probe::fingerprint(&empty).unwrap();
+        let (original, why) = manifest_original(&dir, empty.to_str().unwrap(), &fp);
+        assert!(original.is_none());
+        assert_eq!(why.as_deref(), Some("changed"));
+        // Inside the project, with no link on the way, nothing is fingerprinted.
+        fs::write(dir.join("assets").join("empty.mp4"), b"").unwrap();
+        assert!(
+            manifest_original(&dir, "assets/empty.mp4", "fp")
+                .0
+                .is_some()
+        );
+    }
+
+    /// With the library's test overlay: a folder whose listing is not local is `cloudOnly`,
+    /// never looked into, whether the stored path names it or a link resolves to it.
+    #[cfg(all(unix, feature = "test-hooks"))]
+    #[test]
+    fn a_cloud_only_folder_is_cloud_only_also_behind_a_link() {
+        let (_tmp, dir, secret) = tree();
+        let outside = secret.parent().unwrap();
+        fs::create_dir_all(dir.join("cloud")).unwrap();
+        fs::write(dir.join("cloud").join("x.mp4"), b"evicted").unwrap();
+        fs::create_dir_all(outside.join("cloudy")).unwrap();
+        fs::write(outside.join("cloudy").join("x.mp4"), b"evicted").unwrap();
+        let logs = tempfile::tempdir().unwrap();
+        let spec = |paths: serde_json::Value| {
+            json!({ "openLog": logs.path().join("opens.ndjson"), "paths": paths }).to_string()
+        };
+        let overlay = fin_library::overlay::FILE;
+        fs::write(
+            dir.join(overlay),
+            spec(json!({ "cloud": { "placeholder": "dataless" } })),
+        )
+        .unwrap();
+        fs::write(
+            outside.join(overlay),
+            spec(json!({ "cloudy": { "placeholder": "dataless" } })),
+        )
+        .unwrap();
+        let (original, why) = manifest_original(&dir, "cloud/x.mp4", "fp");
+        assert!(original.is_none());
+        assert_eq!(why.as_deref(), Some("cloudOnly"));
+        let base = dir.parent().unwrap();
+        std::os::unix::fs::symlink(outside.join("cloudy"), base.join("via")).unwrap();
+        let through = base.join("via").join("x.mp4");
+        let fp = fin_probe::fingerprint(&outside.join("cloudy").join("x.mp4")).unwrap();
+        let (original, why) = manifest_original(&dir, through.to_str().unwrap(), &fp);
+        assert!(original.is_none());
+        assert_eq!(why.as_deref(), Some("cloudOnly"));
     }
 
     #[test]
