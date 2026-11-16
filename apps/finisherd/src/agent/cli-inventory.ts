@@ -25,6 +25,7 @@
 //   and only while some identity is protected or the inventory is incomplete.
 import type { CliHomeRule, ScanDir } from "./cli-home-rule.ts";
 import type { PathEnv } from "./cli-paths.ts";
+import { byName, credentialComponent } from "./cli-secrets.ts";
 
 /** The most entries an inventory walk or a search scan reads before failing closed (review 7D codexo-2 N1). */
 export const SCAN_BUDGET = 50_000;
@@ -151,7 +152,6 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
             incomplete.push(`${d.dir}: more than ${SCAN_BUDGET} entries`);
             return;
           }
-          if (top && !counts(e.name)) continue;
           const child = env.path.join(dir, e.name);
           // A link's kind is its target's (a Windows junction included).
           let isDir: boolean = e.isDir;
@@ -163,6 +163,9 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
             }
             isDir = id !== null && !id.isFile;
           }
+          // The prefixes and the allow-list name regular files only (review 7D codexo-8 S2): a folder
+          // goes through its home's classification whatever its name.
+          if (top && !isDir && !counts(e.name)) continue;
           // A whole walk descends. A top-level listing descends only where its home says so: every
           // subfolder but the path-only ones, each walked whole as its own root (review 7D codexo-7).
           if (isDir) {
@@ -177,10 +180,53 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
     walk(d.dir, true);
   };
   const subRoots: ScanDir[] = [];
+  const isFolder = (p: string) => {
+    const id = idOf(env, p);
+    return id !== null && id !== "error" && !id.isFile;
+  };
+  /** `base` joined with `parts`, each `*` one listed level (folders only), bounded; a failure is incomplete. */
+  const expand = (base: string, parts: readonly string[]): string[] => {
+    let level = [base];
+    for (const part of parts) {
+      const next: string[] = [];
+      for (const at of level) {
+        if (part !== "*") {
+          next.push(env.path.join(at, part));
+          continue;
+        }
+        if (!isFolder(at)) continue;
+        try {
+          const entries = env.readdir(at);
+          if (entries === null) continue;
+          let n = SCAN_BUDGET;
+          for (const e of entries) {
+            if (n-- <= 0) {
+              incomplete.push(`${at}: more than ${SCAN_BUDGET} entries`);
+              break;
+            }
+            if (e.isDir || e.isSymbolicLink) next.push(env.path.join(at, e.name));
+          }
+        } catch {
+          incomplete.push(`${at}: listing it failed`);
+        }
+      }
+      level = next;
+    }
+    return level;
+  };
+  const gitDirs = (home: string): string[] =>
+    [...expand(home, [".git"]), ...expand(home, ["plugins", "marketplaces", "*", ".git"]), ...expand(home, ["plugins", "cache", "*", "*", "*", ".git"])].filter(isFolder);
   const dirs: readonly ScanDir[] = [...rule.credentialDirs, ...(rule.protected?.dirs ?? [])];
   for (const d of dirs) walkRoot(d);
   // The home subfolders the top-level listings found to walk, each under its own budget.
   for (let i = 0; i < subRoots.length; i++) walkRoot(subRoots[i]!);
+  // The git metadata of the home itself and of every plugin and marketplace clone (review 7D
+  // codexo-8 B1): its `config` keeps the remote URL, userinfo and all. Bounded, named globs only;
+  // the object stores are never walked (a residual, trade-off 10).
+  for (const d of dirs) if (d.top === true && d.pathOnly !== undefined) for (const g of gitDirs(d.dir)) {
+    count(env.path.join(g, "config"));
+    for (const m of expand(env.path.join(g, "modules"), ["*"])) count(env.path.join(m, "config"));
+  }
   return { ids, targets, incomplete };
 }
 
@@ -234,4 +280,35 @@ function scanOf(root: string, inv: Inventory, env: PathEnv, budget: { n: number 
     if (v !== false) return v;
   }
   return false;
+}
+
+/**
+ * A bounded walk of a search's `root` inside a CLI home (links not followed, as `rg` walks): `home`
+ * where an entry is a `.git` or a credential file name (review 7D codexo-8 B1), `unscannable` where
+ * it cannot be listed in full or runs past the budget; any failure is `unscannable`, never thrown.
+ */
+export function scanForNames(root: string, env: PathEnv): false | "home" | "unscannable" {
+  const budget = { n: SCAN_BUDGET };
+  const walk = (dir: string): false | "home" | "unscannable" => {
+    const entries = env.readdir(dir);
+    if (entries === null) {
+      // Nothing there, or a file (its own name was judged): nothing to scan. A folder it cannot list: refused.
+      const id = idOf(env, dir);
+      return id === null || (id !== "error" && id.isFile) ? false : "unscannable";
+    }
+    for (const e of entries) {
+      if (budget.n-- <= 0) return "unscannable";
+      if (credentialComponent(byName(e.name), true)) return "home";
+      if (e.isDir && !e.isSymbolicLink) {
+        const v = walk(env.path.join(dir, e.name));
+        if (v !== false) return v;
+      }
+    }
+    return false;
+  };
+  try {
+    return walk(root);
+  } catch {
+    return "unscannable";
+  }
 }

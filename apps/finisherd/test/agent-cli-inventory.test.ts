@@ -44,10 +44,12 @@ test("only secrets count: a hardlinked settings.json or CLAUDE.md neither denies
   expect(listed.some((p) => under(p, ws)), "the search root was listed").toBe(false);
   // Their aliases are guarded by path only (spec §8.6.4, a residual).
   expect(cliHomeVerdict(rule, ws, "Read", { file_path: join(outside, "settings.json.link") }, env)).toBe(false);
-  // Claude's own folder is listed only at its top, for the legacy state file's staging names
-  // (review 7D codexo-4 S2); never below it, and Codex's never: their secrets have fixed names.
-  expect(listed.filter((p) => under(p, join(home, ".claude")))).toEqual(listed.filter((p) => p === join(home, ".claude")));
-  expect(listed.some((p) => under(p, join(home, ".codex")))).toBe(false);
+  // A CLI home is listed at its top (reviews 7D codexo-6 B1, codexo-7) and for its plugins' git
+  // metadata (codexo-8 B1); with no other subfolder here, nothing else under it is listed.
+  for (const h of [join(home, ".claude"), join(home, ".codex")]) {
+    const git = (p: string) => under(p, join(h, "plugins", "marketplaces")) || under(p, join(h, "plugins", "cache"));
+    expect(listed.filter((p) => under(p, h) && p !== h && !git(p)), h).toEqual([]);
+  }
 });
 
 test("the inventory lists only its credential folders (S4: the spy's listing allowance)", () => {

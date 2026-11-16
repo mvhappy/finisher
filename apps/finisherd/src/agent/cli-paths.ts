@@ -96,7 +96,8 @@
 // Only `realpath`/`lstat` are called (never an open or a read): `test/support/cli-home-spy.ts`.
 import { lstatSync, opendirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { type PlatformPath, posix, win32 } from "node:path";
-import { aliasOf, type FileId, guards, type Inventory, inventory, scanForAlias } from "./cli-inventory.ts";
+import { aliasOf, type FileId, foldOf, guards, type Inventory, inventory, scanForAlias, scanForNames } from "./cli-inventory.ts";
+import { byName, credentialComponent } from "./cli-secrets.ts";
 import { pathForPlatform as pathOf } from "./platform-path.ts";
 import type { CliHomeRule } from "./cli-home.ts";
 
@@ -474,6 +475,9 @@ function verdictOf(rule: CliHomeRule, workspace: string, tool: string, input: un
   const above = (v: string) => [...rule.roots, ...prefixes, ...(rule.readExcluded ?? [])].some((r) => within(r, v, env));
   const aboveGuard = (v: string) => (guard?.roots ?? []).some((r) => within(r, v, env));
   const listed = [...rule.credentialDirs, ...(rule.protected?.dirs ?? [])];
+  const f = foldOf(env.platform);
+  // What the inventory walks (`cli-inventory.ts`): a whole folder; a top-level one's entries; and,
+  // where its home classifies subfolders, every subfolder but the path-only ones.
   const growsListed = (v: string) =>
     listed.some((d) => {
       if (!within(v, d.dir, env)) return false;
@@ -482,12 +486,22 @@ function verdictOf(rule: CliHomeRule, workspace: string, tool: string, input: un
       if (rel === "") return true;
       const first = rel.split(/[\\/]/)[0]!;
       if (first === rel) return true;
+      let id: FileId | null;
       try {
-        env.lstat(env.path.join(d.dir, first));
-        return false;
+        id = env.fileId(env.path.join(d.dir, first));
       } catch {
         return true;
       }
+      // A new top-level entry, or under a file: what the listing would count.
+      if (id === null || id.isFile) return true;
+      return d.pathOnly !== undefined && !d.pathOnly.map(f).includes(f(first));
+    });
+  /** `v` lies in a guarded root and some component under it is a `.git` or a credential file name. */
+  const namedSecret = (v: string) =>
+    rule.roots.some((r) => {
+      if (!within(v, r, env)) return false;
+      const parts = env.path.relative(r, v).split(/[\\/]/).filter((c) => c !== "");
+      return parts.some((c, i) => credentialComponent(byName(c), i === parts.length - 1));
     });
   // Built on first need, and cached (`cli-inventory.ts`).
   let inv: Inventory | undefined;
@@ -506,9 +520,16 @@ function verdictOf(rule: CliHomeRule, workspace: string, tool: string, input: un
       return excepted(s.cli, use) && !excepted(s.real, use) ? "linkOut" : "home";
     }
     if (views.some(inGuard) && !(guardExcepted(s.real, use) && ok(s.walked, guardExcepted))) return "protected";
-    // A write never grows a listed credential folder (review 7D codexo-6 S2): not inside a whole
-    // one, and not a new or existing entry at a top-level one's top (what its budget counts).
+    // A write never lands in a walked folder (reviews 7D codexo-6 S2, codexo-8 S1): not inside a
+    // whole one, not a new entry at a top-level one's top, not inside a subfolder the listing walks.
     if (use === "write" && views.some((v) => growsListed(v))) return "home";
+    // Every `.git` and every credential file name under a CLI home, at any depth, read exceptions
+    // included (review 7D codexo-8 B1); a search inside a home over a folder holding one.
+    if (views.some(namedSecret)) return "home";
+    if (use === "search" && views.some(inHome)) {
+      const v = scanForNames(s.real, env);
+      if (v !== false) return v;
+    }
     // Then identities: a hardlink alias of a secret is refused even inside a read exception (a skill
     // file), and a search whose folder holds one, at any depth. Confined, only inside the home
     // (`identityWithin`, point 3c): elsewhere the OS and the agent's own shell read alike.

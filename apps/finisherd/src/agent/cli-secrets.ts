@@ -138,7 +138,7 @@ export const CLAUDE_SUBFOLDERS: Readonly<Record<string, Subfolder>> = {
   systemd: { walk: "whole", why: "service units; not classified (default: walked)", cite: "hc 299009300" },
   "api-dumps": { walk: "whole", why: "API request dumps may carry request headers; a debug feature, can be large when on — flagged for the owner", cite: "hc 299009300" },
   scratch: { walk: "whole", why: "scratch; not classified (default: walked) — flagged for the owner if large", cite: "hc 299009300" },
-  ".git": { walk: "path", why: "the user's own version control of the config dir; walking it would refuse ordinary homes (secrets in its history are a residual) — flagged for the owner", cite: "not a CLI folder" },
+  ".git": { walk: "path", why: "the user's own version control of the config dir: refused by path at any depth like every `.git` in a CLI home (review 7D codexo-8), its `config` an identity; its object store is not walked (would refuse ordinary homes; aliases of history objects a residual)", cite: "not a CLI folder" },
 };
 
 /**
@@ -162,8 +162,31 @@ export const CODEX_SUBFOLDERS: Readonly<Record<string, Subfolder>> = {
   themes: { walk: "path", why: U, cite: "strings \"themes\"" },
   worktrees: { walk: "path", why: "git worktrees; walking them would refuse ordinary homes", cite: "strings \"worktrees\"" },
   cache: { walk: "path", why: "model and plugin caches; can be large", cite: "strings \"cache\"" },
-  ".git": { walk: "path", why: "the user's own version control; walking it would refuse ordinary homes — flagged for the owner", cite: "not a CLI folder" },
+  ".git": { walk: "path", why: "the user's own version control: refused by path like every `.git` in a CLI home, its `config` an identity; objects not walked", cite: "not a CLI folder" },
 };
 
 /** The subfolders a top-level listing leaves to path protection (everything else is walked whole). */
 export const pathOnly = (table: Readonly<Record<string, Subfolder>>): readonly string[] => Object.entries(table).filter(([, v]) => v.walk === "path").map(([k]) => k);
+
+/**
+ * Credential files refused **by name anywhere under a CLI home**, read exceptions and path-only
+ * folders included (review 7D codexo-8 B1's class): every `.git` (a repository's `config` keeps the
+ * remote URL a plugin was cloned with, userinfo and all: 2.1.321 `yVs` 298106385 clones the given URL,
+ * `gws(…,{keepGit:!0})` 291063580 keeps `.git`), and the files that conventionally hold a token or a
+ * key — git and netrc credentials, package-registry configs (a plugin cache's `node_modules` may carry
+ * an `.npmrc`), `.env`, and PEM or key files. Plugin settings marked sensitive go to secure storage
+ * (`pluginSecrets`, 288903388), not into the cache.
+ */
+export const GIT_DIR = ".git";
+export const CREDENTIAL_FILE_NAMES: readonly string[] = [".git-credentials", ".netrc", "_netrc", ".npmrc", ".pypirc", ".yarnrc.yml", ".env"];
+export const CREDENTIAL_FILE_SUFFIXES: readonly string[] = [".pem", ".key"];
+
+/** How credential names compare: case and Unicode form folded on every OS (a `.GIT` or `KEY.PEM` refused on Linux too: refusing costs nothing). */
+export const byName = (x: string): string => x.normalize("NFC").toLowerCase();
+
+/** Whether a path component (folded by `byName`) names a refused folder or credential file. */
+export function credentialComponent(folded: string, last: boolean): boolean {
+  if (folded === GIT_DIR) return true;
+  if (!last) return false;
+  return CREDENTIAL_FILE_NAMES.includes(folded) || CREDENTIAL_FILE_SUFFIXES.some((x) => folded.endsWith(x));
+}

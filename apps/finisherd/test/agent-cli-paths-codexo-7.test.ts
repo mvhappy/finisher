@@ -62,10 +62,11 @@ for (const mode of [false, true]) {
   const memory=join(cfg,"projects",encodeProjectPath(ws),"memory");mkdirSync(memory,{recursive:true});
   const r=await rule(mode,{CLAUDE_SECURESTORAGE_CONFIG_DIR:memory});
   for(const p of [join(memory,"leaf"),join(memory,"new-dir","leaf")]) expect(cliHomeVerdict(r,ws,"Write",{file_path:p})).toBe(mode?"home":false);
-  // A separately authorized mkdir does not make a top-level write acceptable.
+  // A child made by someone else is an unclassified subfolder of the listed store: walked whole
+  // since review 7D codexo-7, so no write may land in it either (codexo-8 S1).
   mkdirSync(join(memory,"created-by-owner"));
-  expect(cliHomeVerdict(r,ws,"Write",{file_path:join(memory,"created-by-owner","leaf")})).toBe(false);
-  // That existing child can grow; the inventory never descends, so its budget does not grow.
+  expect(cliHomeVerdict(r,ws,"Write",{file_path:join(memory,"created-by-owner","leaf")})).toBe(mode?"home":false);
+  // Grown by its owner, it is walked under its own budget.
   put(join(memory,"created-by-owner","leaf"));
   expect(inventory(r,hostEnv()).incomplete).toEqual([]);
  });

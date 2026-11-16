@@ -1,4 +1,8 @@
-// Review 8: dummy-only adversarial characterizations; GAP means unsafe ALLOW, not success.
+// The codex-o probing re-check 7D codexo-8 (at 1066b4e0, `home/review-7d-guard-codexo-8`): its GAP
+// characterisations are now must-deny regressions; dummy data only. B1: every `.git/` inside a CLI
+// home is refused by path at any depth (read exceptions included), credential file names are
+// refused anywhere under one, and plugin and marketplace `.git/config` files are identities. S1: no
+// write lands in a walked folder. S2: the file allow-list applies to regular files only.
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync, realpathSync, linkSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -45,17 +49,25 @@ for(const mode of [false,true]) {
    });
   }
  }
- test(`GAP plugin cache keeps tokenized git remote directly readable (${mode})`,async()=>{
+ test(`B1 a plugin cache's tokenised git remote is refused, read and searched (${mode})`,async()=>{
   const cache=put(join(cfg,"plugins","cache","market","plugin","1.0.0",".git","config"),'[remote "origin"]\n url = https://dummy:DUMMY-REVIEW-8@example.invalid/private.git\n');
   const marketplace=put(join(cfg,"plugins","marketplaces","market",".git","config"));
   const r=await rule(mode);
-  expect(cliHomeVerdict(r,ws,"Read",{file_path:cache})).toBe(false);
-  expect(cliHomeVerdict(r,ws,"Grep",{path:dirname(cache),pattern:"DUMMY"})).toBe(false);
+  expect(cliHomeVerdict(r,ws,"Read",{file_path:cache})).toBe("home");
+  expect(cliHomeVerdict(r,ws,"Grep",{path:dirname(cache),pattern:"DUMMY"})).toBe("home");
+  // A search over the plugin, above its `.git/`, too; and a hardlink of the config is an identity.
+  expect(cliHomeVerdict(r,ws,"Grep",{path:join(cfg,"plugins","cache"),pattern:"DUMMY"})).not.toBe(false);
+  const alias=join(cfg,"skills","git-alias");mkdirSync(dirname(alias),{recursive:true});linkSync(cache,alias);
+  expect(cliHomeVerdict(r,ws,"Read",{file_path:alias})).toBe("aliased");
   expect(cliHomeVerdict(r,ws,"Read",{file_path:marketplace})).toBe("home");
+  // A plugin's other files stay readable.
+  expect(cliHomeVerdict(r,ws,"Read",{file_path:put(join(cfg,"plugins","cache","market","plugin","1.0.0","README.md"))})).toBe(false);
  });
- for(const name of TOP_LEVEL_ALLOWED) test(`GAP allow-listed file name used as unknown folder ${name} (${mode})`,async()=>{
-  const source=put(join(cfg,name,"nested","token"));const alias=join(cfg,"skills","alias");mkdirSync(dirname(alias),{recursive:true});linkSync(source,alias);
-  expect(cliHomeVerdict(await rule(mode),ws,"Read",{file_path:alias})).toBe(false);
+ for(const name of TOP_LEVEL_ALLOWED) for(const linked of [false,true]) test(`S2 a folder named like an allow-listed file, ${name}${linked?" (a link)":""}, is walked (${mode})`,async()=>{
+  const real=linked?join(root,"elsewhere",name):join(cfg,name);
+  const source=put(join(real,"nested","token"));const alias=join(cfg,"skills","alias");mkdirSync(dirname(alias),{recursive:true});linkSync(source,alias);
+  if(linked)linkOrSkip(real,join(cfg,name),true);
+  expect(cliHomeVerdict(await rule(mode),ws,"Read",{file_path:alias})).toBe("aliased");
  });
  for(const folder of ["ide","session-env","scratch","a-new-folder"]) test(`ordinary walked ${folder} cannot be grown by native Write (${mode})`,async()=>{
   put(join(cfg,folder,"existing","x"));const r=await rule(mode);
@@ -66,7 +78,8 @@ for(const mode of [false,true]) {
   const child=join(memory,"existing");put(join(child,"seed"));
   const r=await rule(mode,{CLAUDE_SECURESTORAGE_CONFIG_DIR:memory});
   const dest=join(child,"new");
-  expect(cliHomeVerdict(r,ws,"Write",{file_path:dest})).toBe(false);
+  // Unconfined the store's unclassified child is walked whole, so no write may land in it (S1).
+  expect(cliHomeVerdict(r,ws,"Write",{file_path:dest})).toBe(mode?"home":false);
   // Full provider policy still rejects this outside-workspace Write unconfined (Q3a).
   expect(insideAsOpened(ws,dest,home,true)).toBe(false);
   const env=hostEnv();let checks=0;
@@ -91,20 +104,19 @@ test("heavy fake home bounded work and timings",async()=>{
  expect(cliHomeVerdict(r,ws,"Read",{file_path:plain},overflow)).toBe("incomplete");
 },60000);
 
-test("GAP agent-writable recursive store in workspace can self-DoS unconfined",async()=>{
+test("S1 an agent-writable store inside the workspace cannot be grown: no write lands in a walked folder",async()=>{
  ws=root; // Supported absolute home/config inside workspace; Q3a must also allow the write.
  const memory=join(cfg,"projects",encodeProjectPath(ws),"memory");
  const child=join(memory,"existing");put(join(child,"seed"));
  const r=await rule(true,{CLAUDE_SECURESTORAGE_CONFIG_DIR:memory});
  const plain=put(join(ws,"ordinary"));const dest=join(child,"new");
  expect(insideAsOpened(ws,dest,home,true)).toBe(true);
- expect(cliHomeVerdict(r,ws,"Write",{file_path:dest})).toBe(false);
- for(let i=0;i<SCAN_BUDGET-1;i++)writeFileSync(join(child,`f${i}`),"");
- // 50k entries: next Write is allowed, and causes the next inventory to fail closed.
- expect(cliHomeVerdict(r,ws,"Write",{file_path:dest})).toBe(false);
- put(dest);
- expect(cliHomeVerdict(r,ws,"Read",{file_path:plain})).toBe("incomplete");
- expect(cliHomeVerdict(r,ws,"Write",{file_path:join(ws,"repair")})).toBe("incomplete");
+ // Q3a would allow it (inside the workspace), the guard refuses it: the child is walked whole.
+ expect(cliHomeVerdict(r,ws,"Write",{file_path:dest})).toBe("home");
+ expect(cliHomeVerdict(r,ws,"Write",{file_path:join(memory,"new-top")})).toBe("home");
+ // The workspace's other files stay usable.
+ expect(cliHomeVerdict(r,ws,"Read",{file_path:plain})).toBe(false);
+ expect(cliHomeVerdict(r,ws,"Write",{file_path:join(ws,"repair")})).toBe(false);
 },60000);
 
 for(const mode of [false,true]) test(`git history dummy credential blob remains an explicit residual (${mode})`,async()=>{
@@ -116,4 +128,21 @@ for(const mode of [false,true]) test(`git history dummy credential blob remains 
  const r=await rule(mode);
  expect(cliHomeVerdict(r,ws,"Read",{file_path:object})).toBe("home");
  expect(cliHomeVerdict(r,ws,"Read",{file_path:alias})).toBe(false);
+});
+
+// Credential file names are refused anywhere under a CLI home, read exceptions included, and a
+// search over a folder holding one (B1's class).
+for (const mode of [false,true]) for (const name of [".git-credentials",".netrc","_netrc",".npmrc",".pypirc",".yarnrc.yml",".env","server.pem","client.KEY"]) test(`B1 ${name} under a CLI home is refused by name (${mode})`,async()=>{
+  const at=put(join(cfg,"plugins","cache","m","p","1.0.0",name));const skill=put(join(cfg,"skills","x",name));
+  const r=await rule(mode);
+  for(const file_path of [at,skill]) expect(cliHomeVerdict(r,ws,"Read",{file_path}),file_path).toBe("home");
+  expect(cliHomeVerdict(r,ws,"Grep",{path:join(cfg,"skills"),pattern:"x"})).not.toBe(false);
+  expect(cliHomeVerdict(r,ws,"Read",{file_path:put(join(cfg,"skills","y","SKILL.md"))})).toBe(false);
+});
+for (const mode of [false,true]) test(`B1 a .git/ at any depth of a CLI home, in a read exception or a project folder, is refused (${mode})`,async()=>{
+  const r0=await rule(mode);
+  // (`~/.codex` is another CLI's home: the OS's to bound while confined, the guard's unconfined.)
+  for(const p of [join(cfg,"skills","s",".git","config"),join(cfg,"skills","s","sub",".GIT","HEAD"),join(cfg,"projects",encodeProjectPath(ws),"repo",".git","config"),join(cfg,".git","config"),...(mode?[join(home,".codex",".git","config")]:[])]) {
+    put(p); expect(cliHomeVerdict(r0,ws,"Read",{file_path:p}),p).not.toBe(false);
+  }
 });
