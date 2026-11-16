@@ -39,6 +39,7 @@ pub mod export_check;
 mod facts;
 mod inputs;
 pub mod listen;
+mod locate;
 pub mod pcm;
 pub mod proxy;
 pub mod render;

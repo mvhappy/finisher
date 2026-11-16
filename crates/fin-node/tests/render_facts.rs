@@ -11,6 +11,8 @@
 mod facts;
 #[path = "../src/media/inputs.rs"]
 mod inputs;
+#[path = "../src/media/locate.rs"]
+mod locate;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -287,7 +289,7 @@ fn missing_original_reported_not_dropped() {
 
 #[cfg(unix)]
 #[test]
-fn a_link_is_never_followed() {
+fn a_link_is_resolved_and_read_a_dangling_one_is_a_link() {
     let tmp = TempDir::new().unwrap();
     let fp = write(tmp.path(), "real.mov", 1);
     std::os::unix::fs::symlink(tmp.path().join("real.mov"), tmp.path().join("link.mov")).unwrap();
@@ -298,9 +300,42 @@ fn a_link_is_never_followed() {
         media("a2", "dangling.mov", &fp),
     ]);
     let f = facts(&at(p, tmp.path()), "tl1", None, None, None).unwrap();
-    assert_eq!(state(&f, "a1"), OriginalState::Link);
+    assert_eq!(state(&f, "a1"), OriginalState::Ok);
+    assert_eq!(f.originals[0].fingerprint_matches, Some(true));
     assert_eq!(state(&f, "a2"), OriginalState::Link);
-    assert!(f.originals.iter().all(|o| o.fingerprint.is_none()));
+    assert_eq!(f.originals[1].fingerprint, None);
+}
+
+/// The manifests' rule at preflight (6E Task 7b re-check): a path inside the project whose walk
+/// meets a link is resolved and read like an absolute one (a linked footage folder is normal),
+/// its fingerprint the check; a size-0 file reached that way is `changed`.
+#[cfg(unix)]
+#[test]
+fn a_linked_folder_is_resolved_and_checked_by_its_fingerprint() {
+    let tmp = TempDir::new().unwrap();
+    let base = fs::canonicalize(tmp.path()).unwrap();
+    let dir = base.join("p");
+    fs::create_dir_all(dir.join("media")).unwrap();
+    let fp = write(&base.join("outside"), "real.mov", 1);
+    fs::write(base.join("outside").join("empty.mov"), b"").unwrap();
+    let empty_fp = fin_probe::fingerprint(&base.join("outside").join("empty.mov")).unwrap();
+    std::os::unix::fs::symlink(base.join("outside"), dir.join("linked")).unwrap();
+    std::os::unix::fs::symlink(base.join("outside"), dir.join("media").join("deep")).unwrap();
+    std::os::unix::fs::symlink(base.join("outside"), base.join("via")).unwrap();
+    let through = base.join("via").join("real.mov");
+    let p = one_clip(vec![
+        media("a1", "linked/real.mov", &fp),
+        media("a2", "media/deep/real.mov", "fp1:0000"),
+        media("a3", through.to_str().unwrap(), &fp),
+        media("a4", "linked/empty.mov", &empty_fp),
+    ]);
+    let f = facts(&at(p, &dir), "tl1", None, None, None).unwrap();
+    let row = |a: &str| f.originals.iter().find(|o| o.asset == a).unwrap();
+    for (a, matches) in [("a1", true), ("a2", false), ("a3", true)] {
+        assert_eq!(row(a).state, OriginalState::Ok, "{a}");
+        assert_eq!(row(a).fingerprint_matches, Some(matches), "{a}");
+    }
+    assert_eq!(row("a4").state, OriginalState::Changed);
 }
 
 #[test]
@@ -330,12 +365,19 @@ fn cloud_only_placeholder_never_opened() {
     let dir = tmp.path().join("media");
     let fp = write(&dir, "evicted.mov", 1);
     let fp2 = write(&dir, "local.mov", 2);
-    let log = tmp.path().join("opens.ndjson");
+    // The open log lives outside the overlay's root.
+    let logs = TempDir::new().unwrap();
+    let log = logs.path().join("opens.ndjson");
+    // At the project folder: originals are looked up from there (6E Task 7b re-check).
     let spec = serde_json::json!({
         "openLog": log,
-        "paths": { "evicted.mov": { "placeholder": "dataless" } },
+        "paths": { "media/evicted.mov": { "placeholder": "dataless" } },
     });
-    fs::write(dir.join(fin_library::overlay::FILE), spec.to_string()).unwrap();
+    fs::write(
+        tmp.path().join(fin_library::overlay::FILE),
+        spec.to_string(),
+    )
+    .unwrap();
     let p = one_clip(vec![
         media("a1", "media/evicted.mov", &fp),
         media("a2", "media/local.mov", &fp2),

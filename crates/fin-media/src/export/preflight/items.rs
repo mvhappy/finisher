@@ -83,13 +83,18 @@ pub(super) fn originals(f: &PreflightFacts) -> Option<CoreError> {
     if proxied {
         message.push_str(" (an export never uses a proxy in place of an original)");
     }
+    // A file the host refused as `changed` is there, but not the one the asset was added from.
+    let fix = if gone.iter().any(|(_, r)| *r == "changed") {
+        "a file changed since it was added: re-add the asset, or restore the file; reconnect \
+         or restore any other original, then run fin render again"
+    } else {
+        "reconnect or restore the original files (bring an offline library back), then run fin \
+         render again"
+    };
     Some(
         CoreError::new("ORIGINALS_MISSING", message)
             .with_details(json!({ "assets": rows }))
-            .with_fix(
-                "reconnect or restore the original files (bring an offline library back), \
-                 then run fin render again",
-            ),
+            .with_fix(fix),
     )
 }
 

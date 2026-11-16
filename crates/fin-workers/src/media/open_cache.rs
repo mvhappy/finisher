@@ -103,6 +103,31 @@ pub fn open_original_in(o: &OriginalFile, confine: Option<&Path>) -> Result<File
     })
 }
 
+/// What to do about an original the host refused as `changed`: its content is not the model's.
+pub const CHANGED_FIX: &str =
+    "the file changed since it was added: re-add the asset, or restore the file";
+
+/// Why `a` has no original in its manifest, as `ORIGINALS_MISSING` says it: the message and the
+/// details (`{asset, reason, fix?}`). The reason is the host's refusal (`link`, `escapes`,
+/// `changed`, `cloudOnly`, `io`: 6E Task 7b), else `notFound`; `changed` carries the way back in
+/// `fix`, which finisherd lifts to the error's.
+pub fn absent(a: &ManifestAsset) -> (String, Value) {
+    match a.refused.as_deref() {
+        Some("changed") => (
+            format!("asset {}'s file changed since it was added", a.asset),
+            json!({ "asset": a.asset, "reason": "changed", "fix": CHANGED_FIX }),
+        ),
+        Some(why) => (
+            format!("asset {}'s file may not be read ({why})", a.asset),
+            json!({ "asset": a.asset, "reason": why }),
+        ),
+        None => (
+            format!("asset {}'s file is not on this machine", a.asset),
+            json!({ "asset": a.asset, "reason": "notFound" }),
+        ),
+    }
+}
+
 /// `ORIGINALS_MISSING` for `asset`.
 pub fn missing(asset: &str, reason: &str, message: Option<&str>) -> LayerIssue {
     let mut details = json!({ "asset": asset, "reason": reason });

@@ -322,6 +322,8 @@ media.render { projectId, timeline?, branch, from?, to?, template?, purpose?: "e
 
 - [ ] Tests → FAIL; implement; `rtk cargo test -p fin-node` → PASS. **Commit** `feat(node): render job inputs over a whole range at the checked rev, originals only`.
 
+**As built, containment re-check (2026-11-16, `sp6e-contain`):** every manifest original and font file (look, listen, render and every asset job) and every render fact is found by `media/locate.rs`: a relative path with no link on the way is walked one no-follow component at a time from the project folder (`..` above it is `escapes`); one whose walk meets a link, and every absolute one, is resolved following links, opened no-follow and granted only when its fast fingerprint (fonts: SHA-256) read through that handle is the model's and it is not empty (`changed` otherwise); a non-local folder is `cloudOnly`, which a look's worker treats as gone (its proxy may stand in).
+
 ### Task 8a: The preflight function — tier: opus — B
 
 **Depends on:** Tasks 3, 7a.
