@@ -66,6 +66,8 @@ import { killAll, startProcess } from "../sandbox/launch.ts";
 import { currentSandboxStatus, profileWarning, type SandboxWarning } from "../sandbox/status.ts";
 import { type CliHome, cliEnv, cliHomeRule, ownHome, resolveCliHome, type Unconfinable } from "./cli-home.ts";
 import { unconfinedGuard } from "./cli-unconfined.ts";
+import { refuseWritableInventory } from "./cli-overlap.ts";
+import { hostEnv as guardFs } from "./cli-paths.ts";
 import { assertSessionEnv, assertSpawnEnv, harnessExtra, hostEnv, sessionEnv } from "./sandbox-env.ts";
 import {
   canonical,
@@ -335,6 +337,9 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
       // Refused besides while the session is unconfined (O5, direct, Windows): the profile's own
       // deny-read list, resolved, less the session's own folders (`cli-unconfined.ts`).
       const rule = home === undefined ? undefined : cliHomeRule(home, workspace, platform, await unconfinedGuard(base, status.os, home, platform, deps.agentDenyRead));
+      // No folder the guard's inventory walks may lie where the session can write (review 7D codexo-12 C).
+      // A session's only: a host sandbox runs no agent and no file tool (detection's `auth status`).
+      if (rule !== undefined && !b.host) refuseWritableInventory(rule, [...p.roots, join(base.sessionDir, "tmp"), join(base.sessionDir, "provider"), ...rule.write], b.harness, guardFs(platform));
       return {
         env,
         status: status.agent,

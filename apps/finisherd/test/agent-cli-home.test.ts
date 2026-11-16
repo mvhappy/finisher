@@ -598,6 +598,46 @@ describe("the cliHome rule (spec §7.4)", () => {
     }
   });
 
+  test("a CLI-home folder the inventory walks that lies in an agent-writable root refuses the session at its start (review 7D codexo-12 C)", async () => {
+    // `~/.claude/unknown-folder` linked to the session's own workspace: the agent could plant a
+    // link there and lock every reader of the shared home out (`incomplete`). The layout is refused
+    // when the sandbox opens, naming the folder and the fix; an ordinary home opens.
+    const home = join(tmp, "u");
+    const project = join(tmp, "P");
+    const serverData = join(tmp, "data");
+    for (const d of [join(home, ".claude"), project, serverData]) mkdirSync(d, { recursive: true });
+    const status = sandboxStatus();
+    const deps: SessionSandboxDeps = {
+      serverData,
+      projectDirOf: () => project,
+      finPath: process.execPath,
+      localEndpoint: WIN ? "\\\\.\\pipe\\finisher-test" : join(tmp, "fin.sock"),
+      status: () => ({ ...status, agent: { kind: "disabled", reason: "profileNotReady" } }),
+      platform: HOST,
+      parent: homeVar(home),
+    };
+    const s = { id: "01S0000000000000000000000C", projectId: "P1", harness: "claudeCode", mode: "draft" } as unknown as Session;
+    const open = async () => {
+      const scope = await Effect.runPromise(Scope.make());
+      try {
+        return await Effect.runPromiseExit(Scope.provide(scope)(openSessionSandbox(s, "claudeCode", deps)));
+      } finally {
+        await Effect.runPromise(Scope.close(scope, Exit.void));
+      }
+    };
+    const first = await open();
+    expect(Exit.isSuccess(first), JSON.stringify(Exit.isFailure(first) ? first.cause : null)).toBe(true);
+    const store = join(project, "workspace", s.id, "store");
+    mkdirSync(store, { recursive: true });
+    dirLink(store, join(home, ".claude", "unknown-folder"));
+    const refused = await open();
+    expect(Exit.isFailure(refused)).toBe(true);
+    const cause = JSON.stringify(Exit.isFailure(refused) ? refused.cause : null);
+    expect(cause).toContain("PROVIDER_UNAVAILABLE");
+    expect(cause).toContain("inventoryWritable");
+    expect(cause).toContain("unknown-folder");
+  });
+
   test("an unknown project folder denies a CLI file tool (review 7D opt2 S3)", async () => {
     const home = join(tmp, "u");
     mkdirSync(join(home, ".claude"), { recursive: true });

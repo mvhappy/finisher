@@ -57,6 +57,12 @@ export interface Inventory {
    * file, or a folder of secrets.
    */
   readonly incomplete: readonly string[];
+  /**
+   * Every folder it walked, at its real place: `whole` for a folder of secrets walked to every
+   * depth, else a top-level listing (review 7D codexo-12 C: none may lie in an agent-writable root,
+   * which `sandbox.ts` checks when a session opens).
+   */
+  readonly walked: readonly { readonly dir: string; readonly real: string; readonly whole: boolean }[];
 }
 
 /** Why an identity check refuses, or false. */
@@ -109,6 +115,7 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
   const ids = new Set<string>();
   const targets = new Set<string>();
   const incomplete: string[] = [];
+  const walkedAt: { dir: string; real: string; whole: boolean }[] = [];
   // `known`: the real path when the caller has it (a plain entry of a resolved folder): no `realpath`.
   const count = (p: string, known?: string) => {
     // A source through a per-process path: what it names is the CLI process's, unknown here.
@@ -155,6 +162,7 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
         return;
       }
       const whole = d.top !== true;
+      walkedAt.push({ dir, real, whole });
       // A whole folder of secrets reached through a link: its real subtree is the secret's (before
       // any de-duplication, review 7D codexo-5 B2).
       if (whole && real !== dir) targets.add(real);
@@ -225,6 +233,7 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
       }
       if (walked.has(real)) return;
       walked.add(real);
+      walkedAt.push({ dir, real, whole: true });
       try {
         const entries = env.readdir(dir);
         if (entries === null) {
@@ -266,6 +275,12 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
           next.push(env.path.join(at, part));
           continue;
         }
+        // The per-process rule before any skip (review 7D codexo-12 B): a candidate the daemon sees
+        // as missing or as a file may still be the CLI process's folder.
+        if (processRelative(env, at)) {
+          incomplete.push(`${at}: it resolves through a per-process path`);
+          continue;
+        }
         if (!isFolder(at)) continue;
         try {
           const entries = env.readdir(at);
@@ -291,7 +306,14 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
     return level;
   };
   const gitDirs = (home: string): string[] =>
-    [...expand(home, [".git"]), ...expand(home, ["plugins", "marketplaces", "*", ".git"]), ...expand(home, ["plugins", "cache", "*", "*", "*", ".git"])].filter(isFolder);
+    [...expand(home, [".git"]), ...expand(home, ["plugins", "marketplaces", "*", ".git"]), ...expand(home, ["plugins", "cache", "*", "*", "*", ".git"])].filter((g) => {
+      // The per-process rule before the folder test (review 7D codexo-12 B).
+      if (processRelative(env, g)) {
+        incomplete.push(`${g}: it resolves through a per-process path`);
+        return false;
+      }
+      return isFolder(g);
+    });
   const dirs: readonly ScanDir[] = [...rule.credentialDirs, ...(rule.protected?.dirs ?? [])];
   for (const d of dirs) walkRoot(d);
   // The home subfolders the top-level listings found to walk, each under its own budget.
@@ -301,7 +323,7 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
   // submodules' gitdirs (`modules/**`, any depth: `yVs` clones with --recurse-submodules) and
   // worktrees included, by a bounded walk that never enters an object store and fails closed.
   for (const d of dirs) if (d.top === true && d.pathOnly !== undefined) for (const g of gitDirs(d.dir)) gitWalk(g);
-  return { ids, targets, incomplete };
+  return { ids, targets, incomplete, walked: walkedAt };
 }
 
 /** The rule's inventory on `env`, built afresh (`build`): no decision uses another's. */

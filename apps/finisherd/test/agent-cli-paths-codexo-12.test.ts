@@ -1,4 +1,7 @@
-// Review-only characterisations: GAP tests assert actual unsafe answers, not acceptance.
+// The codex-o probing re-check 7D codexo-12 (at de9b381b, `home/review-7d-guard-codexo-12`): its GAP
+// characterisations are now must-deny regressions. B: git discovery applies the per-process rule to
+// every candidate before any skip. C: a walked inventory folder backed by an agent-writable root is
+// refused at session start (`agent-cli-home.test.ts`); the guard itself stays fail-closed here.
 // Dummy temp homes only. No real CLI invocation, mounts, or credential reads.
 import { closeSync, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -19,12 +22,10 @@ for(const mode of [false,true]) {
   const source=join(cfg,route==="fixed"?".credentials.json":route==="listed-file"?"unknown-secret":route==="listed-dir"?"unknown-folder":route==="linked-child"?"daemon/child":route==="git-config"?"plugins/cache/m/p/1/.git/config":"plugins/cache/m/p/1/.git");
   mkdirSync(dirname(source),{recursive:true}); symlinkSync(target,source);
   const r=await rule(mode), inv=inventory(r,hostEnv());
-  // Git discovery filters a missing folder before the new source walk. /dev/stdin can
-  // refer to a non-directory on this runner; use the deterministic absent fd below.
-  if(route==="git-dir" && target!=="/dev/stdin") expect(inv.incomplete).toEqual([]);
-  else expect(inv.incomplete.length).toBeGreaterThan(0);
+  // Every route, git discovery included (review 7D codexo-12 B): the source walk comes before any skip.
+  expect(inv.incomplete.length).toBeGreaterThan(0);
  });
- for(const location of ["plugins/marketplaces/m/.git","plugins/cache/m/p/1/.git"]) for(const daemonView of ["absent","file"]) for(const hardlink of [false,true]) test.skipIf(process.platform!=="linux")(`GAP B daemon fd ${daemonView}, hardlink ${hardlink} skips ${location} (${mode})`,async()=>{
+ for(const location of ["plugins/marketplaces/m/.git","plugins/cache/m/p/1/.git"]) for(const daemonView of ["absent","file"]) for(const hardlink of [false,true]) test.skipIf(process.platform!=="linux")(`B a per-process ${location} (daemon sees ${daemonView}, hardlink ${hardlink}) fails the check closed (${mode})`,async()=>{
   const secret=put(join(cfg,"skills/backing/config"),'[remote "origin"]\nurl = https://dummy:REVIEW12@example.invalid/repo\n');
   const alias=hardlink?join(cfg,"skills/ordinary"):secret; if(hardlink) linkSync(secret,alias);
   const source=join(cfg,location); mkdirSync(dirname(source),{recursive:true});
@@ -32,9 +33,9 @@ for(const mode of [false,true]) {
   const guardFd=daemonView==="file"?openSync(harmless,"r"):undefined;
   const fd=guardFd ?? 222; expect(existsSync(`/proc/self/fd/${fd}`)).toBe(daemonView==="file");
   symlinkSync(`/proc/self/fd/${fd}`,source);
-  const r=await rule(mode); expect(inventory(r,hostEnv()).incomplete).toEqual([]);
-  expect(cliHomeVerdict(r,ws,"Read",{file_path:alias})).toBe(false);
-  expect(cliHomeVerdict(r,ws,"Grep",{path:dirname(alias),pattern:"REVIEW12"})).toBe(false);
+  const r=await rule(mode); expect(inventory(r,hostEnv()).incomplete.length).toBeGreaterThan(0);
+  expect(cliHomeVerdict(r,ws,"Read",{file_path:alias})).toBe("incomplete");
+  expect(cliHomeVerdict(r,ws,"Grep",{path:dirname(alias),pattern:"REVIEW12"})).not.toBe(false);
   const dirFd=openSync(dirname(secret),"r");
   try {
    const stdio:any[]=Array(fd+1).fill("ignore"); stdio[1]="pipe"; stdio[2]="pipe"; stdio[fd]=dirFd;
@@ -43,7 +44,7 @@ for(const mode of [false,true]) {
    expect(JSON.parse(child.stdout!.toString())).toEqual([readFileSync(secret,"utf8"),readFileSync(secret,"utf8")]);
   } finally { closeSync(dirFd); if(guardFd!==undefined) closeSync(guardFd); }
  });
- test.skipIf(process.platform!=="linux")(`C writable inventory root self DoS and recovery (${mode})`,async()=>{
+ test.skipIf(process.platform!=="linux")(`C the guard alone stays fail-closed on a planted link in a writable walked folder (the session refuses that layout at start) (${mode})`,async()=>{
   const external=join(ws,"store"); mkdirSync(external); const ordinary=put(join(cfg,"skills/ordinary"));
   symlinkSync(external,join(cfg,"unknown-folder")); const r=await rule(mode);
   expect(cliHomeVerdict(r,ws,"Read",{file_path:ordinary})).toBe(false);
