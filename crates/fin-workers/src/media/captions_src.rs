@@ -164,7 +164,7 @@ fn draw(
     let req = fin_core::captions::caption_request(ctx.project, block, duration, ctx.frame)
         .map_err(|u| unmeasured(l, json!(u.reason), json!(u.keys)))?;
     let shaped = match ctx.fonts.measurer().shape(&req) {
-        Ok(Shaped::Text(t)) => t,
+        Ok(Shaped::Text(t)) => test_glyphs(t),
         Ok(Shaped::Unavailable { missing }) => {
             let keys = pin_keys(ctx.project, &missing);
             return Err(unmeasured(l, json!("fontMissing"), json!(keys)));
@@ -193,6 +193,25 @@ fn draw(
         }
         Err(e) => Err(issue(&e.code, e.details)),
     }
+}
+
+/// Test builds only: `FIN_TEST_CAPTION_GLYPHS_SHIFT=1` moves every shaped word box 1/64 px
+/// right after shaping, as a shaper that disagrees with the one the plan was measured by would
+/// (the plan, measured before, keeps its hash), so the raster's own `PLAN_MISMATCH {reason:
+/// glyphs, word}` is reached.
+#[cfg(feature = "test-hooks")]
+fn test_glyphs(mut t: fin_captions::ShapedText) -> fin_captions::ShapedText {
+    if std::env::var("FIN_TEST_CAPTION_GLYPHS_SHIFT").is_ok_and(|v| v == "1") {
+        for w in &mut t.words {
+            w.word_box.x += 1;
+        }
+    }
+    t
+}
+
+#[cfg(not(feature = "test-hooks"))]
+fn test_glyphs(t: fin_captions::ShapedText) -> fin_captions::ShapedText {
+    t
 }
 
 fn part(size: Size, data: &[u8], frame: Size, rect: [f64; 4]) -> Picture<'_> {

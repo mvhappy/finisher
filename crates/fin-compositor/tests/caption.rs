@@ -6,14 +6,16 @@
 
 mod common;
 
+use std::sync::Arc;
+
 use common::pictures::{Raster, plan, solid};
 use fin_compositor::{
-    LayerIssue, PartPicture, Picture, PictureProvider, RectF64, RgbaColour, RgbaPicture,
-    caption_quads, reference,
+    LayerIssue, MattePicture, PartPicture, Picture, PictureProvider, RectF64, RgbaColour,
+    RgbaPicture, caption_quads, reference,
 };
 use fin_core::BlendMode;
-use fin_core::eval::{FramePlan, ItemKind, Layer};
-use fin_media::Size;
+use fin_core::eval::{FramePlan, ItemKind, Layer, MaskPlan};
+use fin_media::{Range, Size};
 use serde_json::json;
 
 const FRAME: (u32, u32) = (200, 100);
@@ -27,6 +29,8 @@ struct Parts {
     quads: Vec<(Raster, RectF64)>,
     /// The frame (the base box's display size).
     frame: Size,
+    /// The mask's matte, if the layer has one.
+    matte: Option<Arc<MattePicture>>,
 }
 
 fn part(r: &(Raster, RectF64), frame: Size) -> Picture<'_> {
@@ -49,6 +53,13 @@ impl PictureProvider for Parts {
 
     fn quad(&mut self, _: &Layer, index: usize) -> Option<Picture<'_>> {
         self.quads.get(index).map(|q| part(q, self.frame))
+    }
+
+    fn matte(&mut self, l: &Layer, _: &MaskPlan) -> Result<Arc<MattePicture>, LayerIssue> {
+        self.matte.clone().ok_or_else(|| LayerIssue {
+            code: "MATTE_MISSING".into(),
+            details: json!({ "item": l.item }),
+        })
     }
 }
 
@@ -93,7 +104,32 @@ fn red_block() -> Parts {
         ),
         quads: Vec::new(),
         frame: Size::new(FRAME.0, FRAME.1),
+        matte: None,
     }
+}
+
+/// A frame-sized matte, white (shown) left of frame x = 100 and black (hidden) right of it.
+fn left_half_matte() -> Arc<MattePicture> {
+    let (w, h) = FRAME;
+    let luma = (0..h)
+        .flat_map(|_| (0..w).map(|x| if x < 100 { 255 } else { 0 }))
+        .collect();
+    Arc::new(MattePicture {
+        size: Size::new(w, h),
+        luma,
+        range: Range::Full,
+    })
+}
+
+/// `l` masked by the provider's matte (no choke, feather or invert).
+fn masked(mut l: Layer) -> Layer {
+    l.mask = Some(
+        serde_json::from_value(json!({
+            "matte": "m1", "feather": 0, "choke": 0, "invert": false, "time": "0"
+        }))
+        .unwrap(),
+    );
+    l
 }
 
 fn px(rgba: &[u8], out: Size, x: u32, y: u32) -> [u8; 4] {
@@ -245,6 +281,47 @@ fn caption_part_with_an_empty_rect_is_refused() {
     assert_eq!(r.skipped[0].code, "UNSUPPORTED_PIXEL_FORMAT");
 }
 
+/// A caption's matte is mapped onto its base box, the frame (spec §11.3: the matte covers the
+/// masked picture's display box), not stretched over its tight block raster: a block entirely
+/// in the matte's black half is hidden, one in its white half is shown.
+#[test]
+fn caption_matte_in_frame_space() {
+    let mut parts = red_block();
+    parts.matte = Some(left_half_matte());
+    let out = Size::new(FRAME.0, FRAME.1);
+    let l = masked(caption_layer(1.0, 0.0, [0.0; 2], 0.0));
+    let hidden = render(l.clone(), &parts, out);
+    expect(&hidden, &[], &[(121, 61), (125, 65), (138, 68)], "right half");
+    parts.block.1 = rect(40.0, 60.0, 20.0, 10.0);
+    let shown = render(l, &parts, out);
+    expect(&shown, &[(41, 61), (50, 65), (58, 68)], &[], "left half");
+}
+
+/// The mask stays put in frame space while an animated caption's raster bounds change from
+/// frame to frame: blocks of different extents across the matte's edge (x = 100) are each cut
+/// at it.
+#[test]
+fn caption_matte_fixed_while_bounds_change() {
+    let out = Size::new(FRAME.0, FRAME.1);
+    let l = masked(caption_layer(1.0, 0.0, [0.0; 2], 0.0));
+    for (x, w) in [(90.0, 20.0), (70.0, 40.0), (96.0, 30.0)] {
+        let mut parts = red_block();
+        parts.matte = Some(left_half_matte());
+        parts.block = (
+            solid(w as u32, 10, RED, RgbaColour::Rec709Encoded),
+            rect(x, 40.0, w, 10.0),
+        );
+        let rgba = render(l.clone(), &parts, out);
+        let (left, right) = (x as u32, (x + w) as u32 - 1);
+        expect(
+            &rgba,
+            &[(left, 45), (98, 42), (99, 47)],
+            &[(100, 45), (101, 42), (right, 47)],
+            &format!("block at {x}, {w} wide"),
+        );
+    }
+}
+
 /// A provider that answers any layer with a red raster, recording the layers it is asked for.
 struct Asked(Vec<String>, Raster);
 
@@ -302,11 +379,18 @@ fn caption_parts_gpu_t1() {
         common::pictures::gradient(40, 20, 3),
         rect(126.5, 58.25, 20.0, 10.0),
     ));
+    parts.matte = Some(left_half_matte());
     let out = Size::new(FRAME.0 * 3 / 2, FRAME.1 * 3 / 2);
-    for l in [
-        caption_layer(1.0, 0.0, [0.0; 2], 0.0),
-        caption_layer(1.7, 12.0, [-9.5, 4.25], 0.3),
-        caption_layer(0.4, -30.0, [3.0, 0.0], 0.0),
+    let mut straddling = red_block();
+    straddling.block.1 = rect(90.0, 40.0, 20.0, 10.0);
+    straddling.matte = Some(left_half_matte());
+    for (l, parts) in [
+        (caption_layer(1.0, 0.0, [0.0; 2], 0.0), &parts),
+        (caption_layer(1.7, 12.0, [-9.5, 4.25], 0.3), &parts),
+        (caption_layer(0.4, -30.0, [3.0, 0.0], 0.0), &parts),
+        // Masked (no quads: the provider's block alone is drawn, cut at frame x = 100).
+        (masked(caption_layer(1.0, 0.0, [0.0; 2], 0.0)), &straddling),
+        (masked(caption_layer(1.3, 8.0, [4.0, -2.0], 0.0)), &straddling),
     ] {
         let p = frame_plan(l);
         let want = reference::render(&p, &mut parts.clone(), out);

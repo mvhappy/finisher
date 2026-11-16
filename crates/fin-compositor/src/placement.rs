@@ -197,24 +197,44 @@ pub fn axis_scale(p: &Placement, processed: Size) -> [f64; 2] {
 /// the inverse of the rotation the matte's producer saw undone) onto the display box, which
 /// the matte is stretched over. The pixel aspect stretches the display box along one axis
 /// only, so in display-normalised coordinates it cancels: a matte drawn for the displayed
-/// picture (2:1 pixels shown twice as wide) lands on it without a term of its own. One
-/// function for both compositors (the shader takes it as uniforms).
-pub fn matte_mapping(rotation: Rotation, size: Size, matte: Size) -> [f64; 6] {
+/// picture (2:1 pixels shown twice as wide) lands on it without a term of its own. A picture
+/// that is a `part` of its display box (a caption's block raster in the frame, 6D Task 20:
+/// [`part_in_display`]) is placed in the box first, so the matte stays fixed on the box (the
+/// frame) whatever the part's bounds. One function for both compositors (the shader takes it
+/// as uniforms).
+pub fn matte_mapping(
+    rotation: Rotation,
+    size: Size,
+    matte: Size,
+    part: Option<[f64; 4]>,
+) -> [f64; 6] {
     let o = orientation(rotation);
     let (sw, sh) = (f64::from(size.width.max(1)), f64::from(size.height.max(1)));
+    let [px, py, pw, ph] = part.unwrap_or([0.0, 0.0, 1.0, 1.0]);
     let (mw, mh) = (
         f64::from(matte.width.max(1)),
         f64::from(matte.height.max(1)),
     );
-    // diag(mw, mh) · O · diag(1 / sw, 1 / sh).
+    // diag(mw, mh) · P · O · diag(1 / sw, 1 / sh), P the part's place in the box.
+    let (ax, ay) = (mw * pw, mh * ph);
     [
-        mw * o[0] / sw,
-        mw * o[1] / sh,
-        mw * o[2],
-        mh * o[3] / sw,
-        mh * o[4] / sh,
-        mh * o[5],
+        ax * o[0] / sw,
+        ax * o[1] / sh,
+        mw * px + ax * o[2],
+        ay * o[3] / sw,
+        ay * o[4] / sh,
+        mh * py + ay * o[5],
     ]
+}
+
+/// A part's rectangle `rect` (display px) in its display box of `display` px, normalised to it:
+/// `[x, y, width, height]` (what [`matte_mapping`] takes).
+pub fn part_in_display(rect: RectF64, display: Size) -> [f64; 4] {
+    let (dw, dh) = (
+        f64::from(display.width.max(1)),
+        f64::from(display.height.max(1)),
+    );
+    [rect.x / dw, rect.y / dh, rect.width / dw, rect.height / dh]
 }
 
 /// An adjustment layer's matte in frame space (6D Decision 10): the affine map from a target

@@ -546,6 +546,7 @@ fn masks_plan_runs_a_strided_choke() {
         axis_scale: axis_scale(&at, processed),
         input_level: 0,
         rotation: fin_media::Rotation::R0,
+        part: None,
     };
     let res = Resources {
         luts: BTreeMap::new(),

@@ -13,7 +13,7 @@ use crate::group::{Budget, Group};
 use crate::memory::{Ledger, draw_bytes, input_bytes, stage_bytes, upload_bytes};
 use crate::output::Skipped;
 use crate::picture::{FramePair, PictureProvider};
-use crate::placement::{axis_scale, never_placed, place_in};
+use crate::placement::{axis_scale, never_placed, part_in_display, place_in};
 
 mod enter;
 mod quads;
@@ -157,6 +157,7 @@ fn context(
             axis_scale: [1.0, 1.0],
             input_level: 0,
             rotation,
+            part: None,
         });
     }
     let p = place_in(l, coded, display, rotation, part, frame, out)?;
@@ -167,6 +168,7 @@ fn context(
         axis_scale: axis_scale(&p, processed),
         input_level: 0,
         rotation,
+        part: part.map(|r| part_in_display(r, display)),
     })
 }
 

@@ -269,7 +269,7 @@ fn passes(
 }
 
 /// The matte stage of a layer's mask `m`, for a chain built for `c` (the matte sampled through
-/// the picture's display rotation, [`matte_mapping`]); the provider's issue (`MATTE_MISSING`,
+/// the picture's display rotation and its place in its display box, [`matte_mapping`]); the provider's issue (`MATTE_MISSING`,
 /// …) when it gave no matte.
 pub(crate) fn build(
     _: &Layer,
@@ -280,7 +280,7 @@ pub(crate) fn build(
     let matte = res.matte()?;
     let input = level_size(c.processed, c.input_level);
     let sampling = Sampling {
-        affine: matte_mapping(c.rotation, input, matte.size),
+        affine: matte_mapping(c.rotation, input, matte.size, c.part),
         outside_zero: false,
     };
     Ok(Stage {

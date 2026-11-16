@@ -3,8 +3,9 @@
 //! worker's measurer, rasterised by `fin-captions` and drawn by the GPU compositor within T1 of
 //! the CPU reference over the same pictures; the reference's frame of the caption alone at the
 //! pop's peak is T0 (`fixtures/captions_t0.json`). A caption whose font is not in the cache is
-//! the layer's `CAPTIONS_UNMEASURED` skip; a tampered cache entry fails the look with
-//! `PLAN_MISMATCH`. Without the font cache the tests print a notice and pass;
+//! the layer's `CAPTIONS_UNMEASURED` skip; a tampered cache entry fails the look with the plan
+//! hash's `PLAN_MISMATCH`, and shaped boxes that differ from the plan's (a test hook) with the
+//! raster's. Without the font cache the tests print a notice and pass;
 //! `FIN_REQUIRE_FONTS=1` makes them fail.
 // Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
@@ -83,6 +84,11 @@ struct CaptionFixture {
 
 impl CaptionFixture {
     fn new(inter: Option<&[u8]>) -> CaptionFixture {
+        CaptionFixture::with(inter, &[])
+    }
+
+    /// [`CaptionFixture::new`] with the block's style `overrides` besides `animation: pop`.
+    fn with(inter: Option<&[u8]>, overrides: &[(&str, ParamValue)]) -> CaptionFixture {
         let mut fx = Fixture::new();
         let fonts = fx.dir.path().join("fonts");
         std::fs::create_dir_all(&fonts).unwrap();
@@ -121,10 +127,11 @@ impl CaptionFixture {
                     block: CaptionBlock {
                         words: vec![word("one", 0), word("two", 1)],
                         style: "preset:bold".into(),
-                        overrides: BTreeMap::from([(
-                            "animation".to_string(),
-                            ParamValue::Text("pop".into()),
-                        )]),
+                        overrides: overrides
+                            .iter()
+                            .map(|(k, v)| (k.to_string(), v.clone()))
+                            .chain([("animation".to_string(), ParamValue::Text("pop".into()))])
+                            .collect::<BTreeMap<_, _>>(),
                         source: None,
                     },
                 },
@@ -184,6 +191,7 @@ impl CaptionFixture {
             readers: HashMap::new(),
             frame: plan.resolution,
             raster: None,
+            inline: false,
         };
         fin_compositor::reference::render(plan, &mut src, OUT).rgba8
     }
@@ -208,6 +216,8 @@ struct Reference<'a> {
     readers: HashMap<String, FrameReader<File>>,
     frame: fin_core::Resolution,
     raster: Option<(CaptionRaster, Vec<f64>, f64)>,
+    /// Scaled words drawn into the block whatever the layer (`Scaled::Inline`).
+    inline: bool,
 }
 
 fn part(size: Size, data: &[u8], frame: Size, rect: RectF64) -> Picture<'_> {
@@ -243,7 +253,7 @@ impl Reference<'_> {
         let shaped = fin_captions::shaped_text(m.shape(&req).unwrap()).unwrap();
         let scale = (f64::from(OUT.width) / f64::from(self.frame.width))
             .max(f64::from(OUT.height) / f64::from(self.frame.height));
-        let mode = if caption_quads(l) {
+        let mode = if caption_quads(l) && !self.inline {
             Scaled::Quads
         } else {
             Scaled::Inline
@@ -367,6 +377,7 @@ fn pop_word_quad_scaled() {
         readers: HashMap::new(),
         frame: plan.resolution,
         raster: None,
+        inline: false,
     };
     let out = fin_compositor::reference::render(&plan, &mut src, OUT);
     assert!(out.skipped.is_empty(), "{:?}", out.skipped);
@@ -393,6 +404,41 @@ fn pop_word_quad_scaled() {
     let at_rest = fin_compositor::reference::render(&rest, &mut src, OUT);
     let lit = |v: &[u8]| v.chunks(4).filter(|p| p[..3] != [0, 0, 0]).count();
     assert!(lit(&out.rgba8) > lit(&at_rest.rgba8));
+}
+
+/// A pop whose quad would reach its neighbour's ink ("one two" with a 16 px black stroke: the
+/// popped word's stroke over "one"'s fill) composites as the block with the word drawn into it
+/// would (plan Decision 18's order, every stroke under every fill): the raster draws it inline,
+/// with no quad, and the frame is the inline one bit for bit.
+#[test]
+fn overlapping_pop_composites_as_inline() {
+    let Some(font) = inter() else { return };
+    let fx = CaptionFixture::with(Some(&font), &[("stroke.width", ParamValue::Number(16.0))]);
+    let mut plan = fx.plan(peak());
+    plan.layers.retain(|l| l.kind == ItemKind::Caption);
+    let caption = plan.layers[0].caption.as_ref().unwrap();
+    assert_eq!(caption.words[1].scale, 1.15, "the pop's peak");
+    assert_eq!(caption.paint.stroke.as_ref().map(|s| s.width), Some(16.0));
+    assert!(caption_quads(&plan.layers[0]));
+    let render = |inline: bool| {
+        let mut src = Reference {
+            project: &fx.fx.project,
+            fonts: CacheBytes(fx.fonts.clone()),
+            clips: HashMap::new(),
+            readers: HashMap::new(),
+            frame: plan.resolution,
+            raster: None,
+            inline,
+        };
+        let out = fin_compositor::reference::render(&plan, &mut src, OUT);
+        assert!(out.skipped.is_empty(), "{:?}", out.skipped);
+        let quads = src.raster.as_ref().unwrap().0.quads.len();
+        (out.rgba8, quads)
+    };
+    let (composite, quads) = render(false);
+    let (inline, _) = render(true);
+    assert_eq!(quads, 0, "the overlapping pop has no quad");
+    assert!(composite == inline, "the composite is the inline one");
 }
 
 /// A reel frame with a caption: no skip; within T1 of the reference over the same pictures at
@@ -458,11 +504,13 @@ fn unmeasured_caption_skipped_with_keys() {
 }
 
 /// The font cache's entry tampered with after the host planned: the worker's measurer refuses
-/// the bytes (their SHA-256 is not their name), its plan differs from the host's, and the look
-/// fails with `PLAN_MISMATCH` before drawing.
+/// the bytes (their SHA-256 is not their name), so the worker's own plan leaves the caption
+/// unmeasured and its hash differs from the host's: the look fails with the plan hash's
+/// `PLAN_MISMATCH {reason: hash}` (`look.rs`) before drawing. The raster's own check is
+/// `look_caption_raster_mismatch_fails`.
 #[test]
-fn look_caption_plan_mismatch_fails() {
-    if !gpu_or_skip("look_caption_plan_mismatch_fails") {
+fn look_caption_plan_hash_mismatch_fails() {
+    if !gpu_or_skip("look_caption_plan_hash_mismatch_fails") {
         return;
     }
     let Some(font) = inter() else { return };
@@ -478,5 +526,31 @@ fn look_caption_plan_mismatch_fails() {
     let run = look_run(&mut p, &job, &params);
     let e = run.error();
     assert_eq!(e.code, "PLAN_MISMATCH", "{e:?}");
+    assert_eq!(e.details["reason"], "hash", "{e:?}");
     assert_eq!(e.details["at"], json!(r("1/2")));
+}
+
+/// The plan's hash matches but the worker's shaped word boxes do not make the plan's layout
+/// (`FIN_TEST_CAPTION_GLYPHS_SHIFT` nudges them after shaping): the raster's `PLAN_MISMATCH
+/// {reason: glyphs, word}` is not a layer skip but the frame's fatal error, and fails the look
+/// with the frame's time `at`.
+#[test]
+fn look_caption_raster_mismatch_fails() {
+    if !gpu_or_skip("look_caption_raster_mismatch_fails") {
+        return;
+    }
+    let Some(font) = inter() else { return };
+    let fx = CaptionFixture::new(Some(&font));
+    let times = [r("1/2"), r("3/2")];
+    let job = fx.fx.job(Some(&fx.manifest()));
+    let mut env = worker_env();
+    env.push(("FIN_TEST_CAPTION_GLYPHS_SHIFT", "1".into()));
+    let mut p = spawn_with(&["media", "--warm"], &env);
+    assert!(p.hello().warm);
+    let run = look_run(&mut p, &job, &fx.params(&times));
+    let e = run.error();
+    assert_eq!(e.code, "PLAN_MISMATCH", "{e:?}");
+    assert_eq!(e.details["reason"], "glyphs", "{e:?}");
+    assert_eq!(e.details["word"], 0, "{e:?}");
+    assert_eq!(e.details["at"], json!(r("1/2")), "the first frame's time");
 }

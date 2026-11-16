@@ -572,3 +572,64 @@ fn animated_raster_t0() {
         "the animated raster moved (bless with FIN_CAPTIONS_BLESS=1)"
     );
 }
+
+/// `paint` with a stroke of `width` frame px (black, under the yellow fill).
+fn wide_stroke(width: f64) -> CaptionPaint {
+    CaptionPaint {
+        stroke: Some(PaintStroke {
+            color: STROKE,
+            width,
+        }),
+        ..paint(false, true)
+    }
+}
+
+/// A popped word whose quad would reach another word's ink (here its wide stroke over its
+/// neighbour's fill) is drawn into the block instead (plan Decision 18's order: every stroke
+/// under every fill, which a quad drawn over the finished block cannot keep): the raster is the
+/// inline one, bit for bit, with no quads.
+#[test]
+fn overlapping_pop_is_drawn_inline() {
+    let (mut plan, shaped, fonts) = prepare(wide_stroke(8.0), SIZE);
+    plan.words[1].active = true;
+    plan.words[1].scale = 1.15;
+    for scale in [1.0, 1.5] {
+        let quads = raster(&plan, &shaped, &fonts, scale).unwrap();
+        let inline = fin_captions::raster_with(&plan, &shaped, &fonts, scale, Scaled::Inline);
+        assert_eq!(quads, inline.unwrap(), "at {scale}: the inline raster");
+        assert!(quads.quads.is_empty());
+    }
+}
+
+/// A pop whose quad stays clear of every other word's ink keeps its quad (with a stroke and at
+/// a small scale; without a stroke at the peak).
+#[test]
+fn clear_pop_keeps_its_quad() {
+    for (paint, scale) in [(wide_stroke(3.0), 1.02), (paint(false, true), 1.15)] {
+        let (mut plan, shaped, fonts) = prepare(paint, SIZE);
+        plan.words[1].scale = scale;
+        let r = raster(&plan, &shaped, &fonts, 1.0).unwrap();
+        assert_eq!(r.quads.len(), 1, "{scale}");
+    }
+}
+
+/// The cache's quad entry (kept for every scale of the word) is not served at a scale where the
+/// quad would overlap: there the inline raster is drawn and kept on its own.
+#[test]
+fn cache_draws_an_overlapping_pop_inline() {
+    let (mut plan, shaped, fonts) = prepare(wide_stroke(8.0), SIZE);
+    let mut cache = RasterCache::new(fin_captions::CACHE_BYTES);
+    plan.words[1].scale = 1.01;
+    let clear = cache.get(&plan, &shaped, &fonts, 1.0).unwrap();
+    assert_eq!(clear.quads.len(), 1, "clear at 1.01");
+    plan.words[1].scale = 1.15;
+    let over = cache.get(&plan, &shaped, &fonts, 1.0).unwrap();
+    let inline = fin_captions::raster_with(&plan, &shaped, &fonts, 1.0, Scaled::Inline).unwrap();
+    assert_eq!(*over, inline);
+    assert_eq!(cache.len(), 2);
+    // Back to a clear scale: the quad entry again.
+    plan.words[1].scale = 1.005;
+    let again = cache.get(&plan, &shaped, &fonts, 1.0).unwrap();
+    assert!(Arc::ptr_eq(&clear, &again));
+    assert_eq!(cache.len(), 2);
+}
