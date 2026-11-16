@@ -4,27 +4,28 @@
 //!   display size), read from the branch head and the source's file.
 //! - `Engine::prepare_matte_job`: `in/table.bin`, the source's sample table (so the matte
 //!   worker never opens the source), and the staged chunks of a finished producer, each checked
-//!   (`fin-shm`'s checked open: no link, one link, at most its size; then its header against the
-//!   shape, `JOB_INPUT_INVALID {reason: header}`, and its size, `SHM_REFUSED {reason: truncated}`) and copied into `in/` with `fin_shm::write_input`, one at a time.
+//!   and copied into `in/` one at a time (`matte_stage.rs`).
+//! - `place_file_once`: the finished matte into the project's `assets/`, write-once.
 //!
-//! The source must still be the file the model names (`ASSET_CHANGED {reason: fingerprint}`).
-//! Nothing here is mapped, and the staged chunks are the host's own copies (the producer exited
-//! before they were staged: spec §3.4).
+//! The source must still be the file the model names (`ASSET_CHANGED {reason: fingerprint}`)
+//! and start at 0 or later (`ASSET_TYPE_UNSUPPORTED {reason: negativeStart}`). Nothing here is
+//! mapped, and the staged chunks are the host's own copies (the producer exited before they
+//! were staged: spec §3.4).
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use fin_core::{AssetKind, CoreError, Project};
-use fin_media::jobs::{AlphaChunkHeader, MatteEncodeParams, chunk_file, chunk_header};
-use fin_media::{SampleTable, table_bin};
+use fin_media::SampleTable;
+use fin_media::jobs::MatteEncodeParams;
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 use serde::Serialize;
 use serde_json::json;
 
 use super::inputs;
+use super::matte_stage::{check_start, stage_inputs};
 use crate::engine::{Engine, Shared, with_store};
-use crate::{encode, reject};
+use crate::{encode, guarded, reject};
 
 /// What `matteSource` resolves to.
 #[derive(Serialize)]
@@ -86,6 +87,7 @@ fn source_of(store: &Shared, branch: &str, asset: &str) -> Result<(u64, Project,
             .with_fix("relink the asset to its file, then make the matte again"),
         ));
     }
+    check_start(asset, &table).map_err(reject)?;
     Ok((rev, project, table))
 }
 
@@ -103,40 +105,6 @@ fn matte_source(store: &Shared, branch: &str, asset: &str) -> Result<String> {
         width: display.0,
         height: display.1,
     })
-}
-
-fn invalid_chunk(name: &str, reason: &str, message: String) -> CoreError {
-    CoreError::new("JOB_INPUT_INVALID", message)
-        .with_details(json!({ "file": format!("in/{name}"), "reason": reason }))
-}
-
-/// Staged chunk `k`, checked against the shape (module docs).
-fn read_chunk(
-    staged: &Path,
-    k: u32,
-    want: &AlphaChunkHeader,
-) -> std::result::Result<Vec<u8>, CoreError> {
-    let name = chunk_file(k);
-    let file = fin_shm::checked_open(&staged.join(&name), want.file_bytes())?;
-    let mut bytes = Vec::with_capacity(want.file_bytes() as usize);
-    file.take(want.file_bytes())
-        .read_to_end(&mut bytes)
-        .map_err(|e| invalid_chunk(&name, "io", format!("{name}: {e}")))?;
-    if AlphaChunkHeader::decode(&bytes) != Some(*want) {
-        return Err(invalid_chunk(
-            &name,
-            "header",
-            format!("{name}: not the chunk of frames {}…", want.first),
-        ));
-    }
-    if bytes.len() as u64 != want.file_bytes() {
-        return Err(CoreError::new(
-            fin_shm::SHM_REFUSED,
-            format!("{name}: {} bytes of {}", bytes.len(), want.file_bytes()),
-        )
-        .with_details(json!({ "file": format!("in/{name}"), "reason": "truncated" })));
-    }
-    Ok(bytes)
 }
 
 fn prepare(
@@ -163,25 +131,12 @@ fn prepare(
             })),
         ));
     }
-    // The host's own links above the job directory are resolved once, as `write_json` does.
-    let dir: PathBuf = match (dir.parent(), dir.file_name()) {
-        (Some(job), Some(last)) => fin_shm::JobDir::resolve(job)
-            .map_err(reject)?
-            .root
-            .join(last),
-        _ => dir.to_path_buf(),
-    };
-    fin_shm::write_input(&dir, "table.bin", &table_bin::encode(&table)).map_err(reject)?;
-    let names = p.chunk_names();
-    for k in 0..names.len() as u32 {
-        let bytes = read_chunk(staged, k, &chunk_header(k, p.frames, p.size())).map_err(reject)?;
-        fin_shm::write_input(&dir, &chunk_file(k), &bytes).map_err(reject)?;
-    }
+    let chunks = stage_inputs(&table, p, staged, dir).map_err(reject)?;
     encode(&Prepared {
         rev,
         fingerprint: project.assets[&p.source].fingerprint.clone(),
         frames: p.frames,
-        chunks: names.len() as u32,
+        chunks,
     })
 }
 
@@ -189,7 +144,8 @@ fn prepare(
 impl Engine {
     /// The frames and display size a matte of video asset `source` on `branch` must have:
     /// `{rev, fingerprint, frames, width, height}` JSON. Rejects `ASSET_NOT_FOUND`,
-    /// `ASSET_TYPE_UNSUPPORTED` (not a video asset), `ASSET_CHANGED` and the probe's errors.
+    /// `ASSET_TYPE_UNSUPPORTED` (not a video asset, or `reason: negativeStart`), `ASSET_CHANGED`
+    /// and the probe's errors.
     #[napi(catch_unwind, ts_return_type = "Promise<string>")]
     pub fn matte_source<'e>(
         &self,
@@ -205,7 +161,8 @@ impl Engine {
     /// which must exist) for a `media.matteEncode` with `paramsJson`, and resolves to `{rev,
     /// fingerprint, frames, chunks}` JSON. Rejects as `matteSource`, `JOB_PARAMS_INVALID` and
     /// `MEDIA_LIMIT` for the shape, `JOB_INPUT_INVALID {reason: framesOverSource | header}` and
-    /// `SHM_REFUSED` (`truncated`, or the checked open's) for a staged chunk.
+    /// `SHM_REFUSED` (`truncated`, or the checked open's) for a staged chunk (named
+    /// `staged/<name>` with its `producer`).
     #[napi(catch_unwind, ts_return_type = "Promise<string>")]
     pub fn prepare_matte_job<'e>(
         &self,
@@ -229,4 +186,47 @@ impl Engine {
             )
         })
     }
+}
+
+/// [`fin_store::fsio::place_once`] on the libuv pool.
+pub struct PlaceTask {
+    from: PathBuf,
+    to: PathBuf,
+}
+
+impl Task for PlaceTask {
+    type Output = bool;
+    type JsValue = bool;
+
+    fn compute(&mut self) -> Result<bool> {
+        let (from, to) = (&self.from, &self.to);
+        guarded(
+            || {
+                fin_store::fsio::place_once(from, to).map_err(|e| {
+                    reject(
+                        CoreError::new("IO_ERROR", format!("{}: {e}", to.display()))
+                            .with_details(json!({ "path": to.to_string_lossy() })),
+                    )
+                })
+            },
+            || {},
+        )
+    }
+
+    fn resolve(&mut self, _env: Env, placed: bool) -> Result<bool> {
+        Ok(placed)
+    }
+}
+
+/// Moves the host's own finished, synced file `from` to `to` (absolute, one volume) without
+/// ever replacing it (6D Task 17: a matte into `assets/`): fin-store's write-once chain (a hard
+/// link, else the no-replace rename, else check then rename; SMB, exFAT and sync folders
+/// included), then `to`'s folder fsynced. Resolves `true` once placed, `false` when `to`
+/// exists (`from` left in place). Rejects `IO_ERROR {path}`.
+#[napi(catch_unwind)]
+pub fn place_file_once(from: String, to: String) -> AsyncTask<PlaceTask> {
+    AsyncTask::new(PlaceTask {
+        from: from.into(),
+        to: to.into(),
+    })
 }
