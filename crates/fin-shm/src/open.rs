@@ -360,6 +360,9 @@ pub(crate) fn copy_exact(src: &File, size: u64, dst: &mut File, plan: &Plan) -> 
         let n = (size - at).min(CHUNK) as usize;
         read_exact_at(src, &mut buf[..n], at)?;
         hooks::throttle(n as u64);
+        if let Some(e) = hooks::write_fault() {
+            return Err(Fail::io(e));
+        }
         dst.write_all(&buf[..n]).map_err(Fail::io)?;
         at += n as u64;
     }

@@ -337,15 +337,23 @@ export async function readExportRecord(serverData: string): Promise<ExportRecord
   });
 }
 
+/**
+ * The most entries the record keeps, newest last (Task 13 prunes the oldest when it records one):
+ * an entry matters only while its job may still commit (its `postRender` flag, a rerun after a
+ * restart) or its copy may have left a temporary (the start-up sweep), so the oldest go first.
+ */
+export const MAX_EXPORT_RECORDS = 256;
+
 /** Writes are one at a time per server data (read, change, write a temporary, rename). */
 const writing = new Map<string, Promise<unknown>>();
 
-/** Records (or replaces) `entry` for its job, written temp-then-rename. */
+/** Records (or replaces) `entry` for its job, written temp-then-rename; the oldest beyond [`MAX_EXPORT_RECORDS`] are dropped. */
 export function recordExport(serverData: string, entry: ExportRecordEntry): Promise<void> {
   const prev = writing.get(serverData) ?? Promise.resolve();
   const next = prev.then(async () => {
     const entries = (await readExportRecord(serverData)).filter((e) => e.job !== entry.job);
     entries.push(entry);
+    entries.splice(0, Math.max(0, entries.length - MAX_EXPORT_RECORDS));
     const target = join(serverData, ...EXPORTS_RECORD);
     await mkdir(dirname(target), { recursive: true });
     const tmp = `${target}.${process.pid}.tmp`;

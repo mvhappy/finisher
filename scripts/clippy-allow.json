@@ -12,6 +12,10 @@
     "reason": "Tests build and inspect temporary trees by path; none is a library reader."
   },
   {
+    "path": "crates/fin-node/src/media/export_check.rs",
+    "reason": "Hashes an export's destination (the project's workspace or --out, the host's own folder) for the commit's idempotence check, never a library path."
+  },
+  {
     "path": "crates/fin-node/src/fonts/mod.rs",
     "reason": "Canonicalises the server data directory for its manager key."
   },

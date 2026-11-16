@@ -22,6 +22,11 @@
 //!   pre-submit facts, read-only.
 //! - `Engine::prepare_render_job` (`render.rs` over `render_inputs.rs`, 6E Task 7b): the inputs
 //!   of a `media.render` at the rev preflight checked: a whole-range manifest, originals only.
+//! - `checkExportOutput`, `exportFileMatches`, `exportCommitBound`, `renderFactsDigest`
+//!   (`export_check.rs`, 6E Task 13): the host's demux of an export against its report, the
+//!   commit's idempotence check, the hook timeout's size bound, the facts digest.
+//! - [`CommitCancel`] (6E Task 13): a commit's cancel flag, set by the kind's hook on its
+//!   interruption.
 //! - [`cache`]: the media cache (`MediaCache`, 6B-1 Task 13): its index, commits, pins and
 //!   eviction.
 //!
@@ -30,6 +35,7 @@
 
 mod asset_job;
 pub mod cache;
+pub mod export_check;
 mod facts;
 mod inputs;
 pub mod listen;
@@ -199,12 +205,15 @@ impl Engine {
     }
 }
 
-/// [`fin_shm::commit_output`] on the libuv pool.
+/// [`fin_shm::commit_output_with`] on the libuv pool.
 pub struct CommitTask {
     from: PathBuf,
     to: PathBuf,
     cap: u64,
     copy: bool,
+    replace: bool,
+    public_mode: bool,
+    cancel: Option<fin_shm::CommitCancel>,
 }
 
 impl Task for CommitTask {
@@ -212,17 +221,15 @@ impl Task for CommitTask {
     type JsValue = ();
 
     fn compute(&mut self) -> Result<()> {
+        let opts = fin_shm::CommitOptions {
+            copy: self.copy,
+            replace: self.replace,
+            public_mode: self.public_mode,
+            cancel: self.cancel.as_ref(),
+        };
         let (from, to, cap): (&Path, &Path, u64) = (&self.from, &self.to, self.cap);
-        let copy = self.copy;
         guarded(
-            || {
-                if copy {
-                    fin_shm::commit_output_copy(from, to, cap)
-                } else {
-                    fin_shm::commit_output(from, to, cap)
-                }
-                .map_err(reject)
-            },
+            || fin_shm::commit_output_with(from, to, cap, &opts).map_err(reject),
             || {},
         )
     }
@@ -232,21 +239,76 @@ impl Task for CommitTask {
     }
 }
 
+/// A commit's cancel flag (6E Decision 16): passed to `commitJobOutput`, set by `cancel()` from
+/// the hook that started the commit when the hook is interrupted (its timeout or a stop). A copy
+/// stops at its next check (every 8 MiB), removes its temporary and renames nothing; the commit
+/// rejects `SHM_REFUSED {reason: cancelled}`.
+#[napi]
+pub struct CommitCancel {
+    inner: fin_shm::CommitCancel,
+}
+
+impl Default for CommitCancel {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[napi]
+impl CommitCancel {
+    #[napi(constructor)]
+    pub fn new() -> Self {
+        CommitCancel {
+            inner: fin_shm::CommitCancel::new(),
+        }
+    }
+
+    #[napi]
+    pub fn cancel(&self) {
+        self.inner.cancel();
+    }
+
+    #[napi(getter)]
+    pub fn cancelled(&self) -> bool {
+        self.inner.is_cancelled()
+    }
+}
+
+/// How `commitJobOutput` commits, beside `copy`.
+#[napi(object)]
+pub struct CommitJobOptions {
+    /// Refuse an existing destination atomically (`SHM_REFUSED {reason: exists}`) instead of
+    /// replacing it.
+    pub no_replace: Option<bool>,
+    /// The file lands `0644 & !umask` (Windows: the destination folder's ACL) instead of 0600.
+    pub public_mode: Option<bool>,
+}
+
 /// Moves the finished file `from` (inside a job directory, absolute) to `to` (absolute; its
 /// directory must exist), replacing it, with `maxBytes` as the cap. By default
 /// `fin_shm::commit_output` (a rename: the destination is the writer's own inode, so call it
 /// only once the worker has exited); with `copy`, `fin_shm::commit_output_copy`: the bytes of
 /// the checked handle go into a temporary file the host creates beside `to` and that is renamed
-/// over it, so a worker that is still alive (warm) never holds the destination.
+/// over it, so a worker that is still alive (warm) never holds the destination. `options`
+/// (6E Task 13): `noReplace`, `publicMode`; `cancel` stops a copy.
 /// Rejects with `SHM_REFUSED {file, reason}` when `from` is a link, not a regular file, hard
-/// linked or over the cap, or when the arrival is not the file that was checked.
+/// linked or over the cap, or when the arrival is not the file that was checked; `exists`,
+/// `noSpace`, `cancelled`.
 #[napi(catch_unwind)]
 pub fn commit_job_output(
     from: String,
     to: String,
     max_bytes: f64,
     copy: Option<bool>,
+    options: Option<CommitJobOptions>,
+    cancel: Option<&CommitCancel>,
 ) -> AsyncTask<CommitTask> {
+    let (no_replace, public_mode) = options.map_or((false, false), |o| {
+        (
+            o.no_replace.unwrap_or(false),
+            o.public_mode.unwrap_or(false),
+        )
+    });
     AsyncTask::new(CommitTask {
         from: from.into(),
         to: to.into(),
@@ -256,5 +318,8 @@ pub fn commit_job_output(
             0
         },
         copy: copy.unwrap_or(false),
+        replace: !no_replace,
+        public_mode,
+        cancel: cancel.map(|c| c.inner.clone()),
     })
 }

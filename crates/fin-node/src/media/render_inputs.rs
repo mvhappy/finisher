@@ -28,7 +28,9 @@ use std::path::Path;
 use fin_core::eval::{eval_audio, eval_frame};
 use fin_core::layout::TextMeasurer;
 use fin_core::{CoreError, Project, Rational};
+use fin_media::Size;
 use fin_media::export::facts::RenderFacts;
+use fin_media::export::fit;
 use fin_media::export::preflight::{self, DestinationFact, PreflightFacts};
 use fin_media::jobs::{
     ExportFile, MediaCapabilities, PlanSample, RenderParams, RenderRange, audio_plan_hash,
@@ -51,6 +53,18 @@ pub struct Prepared {
     /// The files the worker opens (the originals and the font files the manifest names), for
     /// its read grants: never a cache path.
     pub sources: Vec<String>,
+    /// The largest file the export may be (Decision 16, `export::preflight::size_cap` over the
+    /// template's bitrate at the output size, the range's frames and rate): the commit's cap.
+    pub size_cap: u64,
+}
+
+/// [`Prepared::size_cap`] of `params` over the facts at the rev.
+fn size_cap_of(params: &RenderParams, f: &RenderFacts) -> Result<u64, CoreError> {
+    let t = &params.template;
+    let res = Size::new(f.resolution.width, f.resolution.height);
+    let out = fit::output_size(t, res)?;
+    let bps = u64::from(fit::bitrate(t, out, f.range.rate)) + u64::from(t.audio.bitrate);
+    Ok(preflight::size_cap(bps, f.range.frames, f.range.rate))
 }
 
 /// `snapshot.json` as `fin_media::jobs::JobSnapshot` reads it, over a borrowed project.
@@ -156,6 +170,7 @@ pub fn prepare(
     if let Some(e) = preflight_refusal(params, &f, caps) {
         return Err(e);
     }
+    let size_cap = size_cap_of(params, &f)?;
     let digest = f.digest();
     if digest != params.facts_digest {
         return Err(CoreError::new(
@@ -228,5 +243,6 @@ pub fn prepare(
         plan_samples,
         audio_plan,
         sources: inputs::source_files(&manifest),
+        size_cap,
     })
 }

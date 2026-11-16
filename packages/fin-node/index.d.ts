@@ -409,6 +409,25 @@ export declare function createPrivateFile(path: string): PrivateFile;
  */
 export declare function endCredential(credential: string): void;
 
+/** How `commitJobOutput` commits beside `copy` (6E Task 13). */
+export interface CommitJobOptions {
+  /** Refuse an existing destination atomically (`SHM_REFUSED {reason: exists}`) instead of replacing it. */
+  noReplace?: boolean | null;
+  /** The file lands `0644 & !umask` (Windows: the destination folder's ACL) instead of 0600. */
+  publicMode?: boolean | null;
+}
+
+/**
+ * A commit's cancel flag (6E Decision 16): passed to `commitJobOutput`, set by `cancel()` when the
+ * hook that started the commit is interrupted. A copy stops at its next check (every 8 MiB),
+ * removes its temporary and renames nothing; the commit rejects `SHM_REFUSED {reason: cancelled}`.
+ */
+export declare class CommitCancel {
+  constructor();
+  cancel(): void;
+  readonly cancelled: boolean;
+}
+
 /**
  * Moves the finished file `from` (inside a job directory, absolute) to `to` (absolute; its
  * directory must exist), replacing it, with `maxBytes` as the cap. By default
@@ -416,11 +435,13 @@ export declare function endCredential(credential: string): void;
  * only once the worker has exited); with `copy`, `fin_shm::commit_output_copy`: the bytes of
  * the checked handle go into a temporary file the host creates beside `to` (`O_EXCL`, synced)
  * and that is renamed over it, so a worker that is still alive (warm) never holds the
- * destination. Rejects with `SHM_REFUSED` (`details.file` is absolute, `details.reason`:
- * `link`, `notRegular`, `hardLinked`, `overCap`, `changed`, `busy`, …) when `from` is not a
- * plain file of the job or the arrival is not the file that was checked.
+ * destination. `options` (6E Task 13): `noReplace`, `publicMode`; `cancel` stops a copy. Rejects
+ * with `SHM_REFUSED` (`details.file` is absolute, `details.reason`: `link`, `notRegular`,
+ * `hardLinked`, `overCap`, `changed`, `busy`, `exists`, `noSpace`, `cancelled`, …) when `from` is
+ * not a plain file of the job, the arrival is not the file that was checked, or the final step
+ * cannot be made.
  */
-export declare function commitJobOutput(from: string, to: string, maxBytes: number, copy?: boolean | undefined | null): Promise<void>;
+export declare function commitJobOutput(from: string, to: string, maxBytes: number, copy?: boolean | undefined | null, options?: CommitJobOptions | null, cancel?: CommitCancel | null): Promise<void>;
 
 /**
  * Probes a media file (MP4/MOV/M4A/WAV), image (PNG/JPEG/WebP), SVG, dotLottie, font
@@ -556,6 +577,10 @@ export declare const testHooks:
        */
       /** The tree hash of the files under `dir`: what `build.rs` puts in `BUNDLED_PLUGINS`. */
       treeHash(dir: string): string;
+      /** Every commit copy moves at most `bytesPerSecond` (0: no limit), process-wide (6E Task 13). */
+      commitThrottle(bytesPerSecond: number): void;
+      /** Every commit copy's writes fail with OS error `errno` (0: none), process-wide: a full disk (6E Task 13). */
+      commitFail(errno: number): void;
       buildRegistry(dir: string, keysDir: string, specJson: string): string;
       /** Publishes more packages, yanks and advisories (the same spec) to a built registry. */
       publishToRegistry(dir: string, keysDir: string, specJson: string): void;

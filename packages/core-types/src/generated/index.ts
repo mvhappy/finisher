@@ -10930,9 +10930,20 @@ export interface RenderParams {
   factsDigest: string;
   from: Rational;
   /**
+   * Where `finisherd` commits the file (`--out`, Decision 17): absolute, or relative to the
+   * project folder; absent: `workspace/shared/exports/<timeline>-<template>.mp4` (QA renders:
+   * `workspace/shared/qa/`). Never read by the worker, which writes `out/` only.
+   */
+  out?: string;
+  /**
    * The file the worker writes in `out/` (`export.mp4`).
    */
   outName: string;
+  /**
+   * Replace an existing file at the destination (Owner question 9); without it the commit
+   * refuses one atomically (`EXPORT_DESTINATION {reason: exists}`).
+   */
+  overwrite?: boolean;
   /**
    * The content pack `template` came from; absent for a first-party template.
    */

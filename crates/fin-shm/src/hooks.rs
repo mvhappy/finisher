@@ -1,14 +1,14 @@
 //! Test hooks (feature `test-hooks`): count the `mmap` calls this thread made, force the copy
 //! path of [`crate::commit_output`], run a callback between its checks and its rename (to swap
 //! the file under it), force the `link` + `unlink` fallback of a no-replace commit, watch a
-//! copy's cancel checks, and throttle copies. Per thread, except the throttle (process-wide: a
-//! napi commit runs on a libuv pool thread its test cannot reach). Without the feature every hook
-//! is inert.
+//! copy's cancel checks, and throttle copies or fail their writes. Per thread, except the
+//! throttle and the write fault (process-wide: a napi commit runs on a libuv pool thread its test
+//! cannot reach). Without the feature every hook is inert.
 
 #[cfg(feature = "test-hooks")]
 mod imp {
     use std::cell::RefCell;
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
     use std::time::Duration;
 
     #[derive(Default)]
@@ -24,6 +24,9 @@ mod imp {
 
     /// Bytes a second every copy may move (0: unthrottled), on every thread.
     static THROTTLE: AtomicU64 = AtomicU64::new(0);
+
+    /// The OS error every copy's writes fail with (0: none), on every thread.
+    static WRITE_FAULT: AtomicI32 = AtomicI32::new(0);
 
     /// The `mmap` calls this thread made so far (writers' and sealed readers').
     pub fn mmap_calls() -> u64 {
@@ -56,6 +59,19 @@ mod imp {
     /// Every copy, on every thread, moves at most `bytes_per_second` (0: no limit).
     pub fn throttle_copy(bytes_per_second: u64) {
         THROTTLE.store(bytes_per_second, Ordering::Relaxed);
+    }
+
+    /// Every copy, on every thread, fails its writes with OS error `errno` (0: none): a full
+    /// disk is `ENOSPC` (28 on Linux and macOS), Windows' `ERROR_DISK_FULL` 112.
+    pub fn fail_copy_writes(errno: i32) {
+        WRITE_FAULT.store(errno, Ordering::Relaxed);
+    }
+
+    pub(crate) fn write_fault() -> Option<std::io::Error> {
+        match WRITE_FAULT.load(Ordering::Relaxed) {
+            0 => None,
+            e => Some(std::io::Error::from_raw_os_error(e)),
+        }
     }
 
     pub(crate) fn count_map() {
@@ -117,6 +133,10 @@ mod imp {
     pub(crate) fn copy_chunk(_at: u64) {}
 
     pub(crate) fn throttle(_bytes: u64) {}
+
+    pub(crate) fn write_fault() -> Option<std::io::Error> {
+        None
+    }
 }
 
 #[cfg(feature = "test-hooks")]

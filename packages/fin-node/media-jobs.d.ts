@@ -83,7 +83,7 @@ export interface EngineMediaJobs {
    * writes `snapshot.json`, `manifest.json` (every asset the range reaches, originals only,
    * never a proxy; the font files of the range's faces) and `params.json` (the params with
    * `planSamples` at `RenderRange::sample_frames` and `audioPlan` filled) into `inputDir` (the
-   * job's existing `in/`). Resolves to `{ rev, planSamples, audioPlan, sources }` as JSON.
+   * job's existing `in/`). Resolves to `{ rev, planSamples, audioPlan, sources, sizeCap }` as JSON (`sizeCap`: the commit's cap, Decision 16).
    * `options.paramsJson` is required, and `branch`, `rev`, `timeline`, `from` and `to` must
    * equal its fields (`JOB_PARAMS_INVALID {field}`, before the store is read). Rejects the
    * preflight's first refusal by its code, `PLAN_MISMATCH {reason: "hash"}` for facts that moved
