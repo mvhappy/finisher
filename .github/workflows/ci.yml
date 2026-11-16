@@ -177,8 +177,16 @@ jobs:
           FIN_REQUIRE_FONTS: "1"
       - name: Cross-host harness builds (alone)
         run: cargo build --release -p fin-store-xhost
+      - name: Fetch the pinned Codex (its real-binary probe test) and check its committed schema snapshot
+        # Into the git-ignored .cache/codex/; the sha512 integrity is checked before anything is
+        # extracted (scripts/codex-pin.mjs). With FIN_REQUIRE_SERVER=1 below a missing one fails.
+        run: pnpm codex:pin --check
       - name: TypeScript tests
         run: pnpm test
+        env:
+          # The fake-claude, fake-codex and fin tests find the `--release` builds of the Rust tests
+          # step above (test/support/debug-bin.ts) and fail rather than skip without them (XCUT-2).
+          FIN_REQUIRE_SERVER: "1"
       - name: Gate tests
         run: pnpm test:gates
       - name: End-to-end (fin → finisherd → WebSocket subscriber; the look scenario renders on FIN_GPU)
