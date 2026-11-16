@@ -124,16 +124,20 @@ mod tests {
     #[test]
     fn originals_are_regular_files_with_the_openers_facts() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("a.mov");
+        let dir = fs::canonicalize(dir.path()).unwrap();
+        let file = dir.join("a.mov");
         fs::write(&file, b"12345").unwrap();
+        let fp = fin_probe::fingerprint(&file).unwrap();
+        let original_file =
+            |p: &std::path::Path| manifest_original(&dir, p.to_str().unwrap(), &fp).0;
         let o = original_file(&file).unwrap();
         assert_eq!((o.size, o.path.as_str()), (5, file.to_str().unwrap()));
         assert!(o.mtime_ns.parse::<i64>().unwrap() > 0);
-        assert!(original_file(&dir.path().join("missing.mov")).is_none());
-        assert!(original_file(dir.path()).is_none());
+        assert!(original_file(&dir.join("missing.mov")).is_none());
+        assert!(original_file(&dir).is_none());
         #[cfg(unix)]
         {
-            let link = dir.path().join("link.mov");
+            let link = dir.join("link.mov");
             std::os::unix::fs::symlink(&file, &link).unwrap();
             assert!(original_file(&link).is_none());
         }
@@ -266,5 +270,223 @@ mod tests {
             .collect();
         assert_eq!(got, [("a1", false, Some("escapes")), ("a2", true, None)]);
         assert_eq!(source_files(&m), [dir.join("in.mp4").to_str().unwrap()]);
+    }
+
+    // ---- containment: every component walked without following a link (6E Task 7b re-check) --
+
+    fn media_asset(id: &str, path: &str, fingerprint: &str) -> fin_core::Asset {
+        let mut a = font_asset(id, path, "x");
+        a.kind = fin_core::AssetKind::Media;
+        a.font = None;
+        a.fingerprint = fingerprint.into();
+        a
+    }
+
+    fn project_of(assets: Vec<fin_core::Asset>) -> fin_core::Project {
+        let mut p =
+            fin_core::new_project("p1".into(), "Contain".into(), Rational::from_int(30)).unwrap();
+        p.assets = assets.into_iter().map(|a| (a.id.clone(), a)).collect();
+        p
+    }
+
+    /// `(asset, granted, refused)` of each asset a manifest lists.
+    fn verdicts(m: &fin_media::jobs::RenderManifest) -> Vec<(String, bool, Option<String>)> {
+        m.assets
+            .iter()
+            .map(|a| (a.asset.clone(), a.original.is_some(), a.refused.clone()))
+            .collect()
+    }
+
+    fn look(p: &fin_core::Project, dir: &std::path::Path) -> fin_media::jobs::RenderManifest {
+        let layers = p.assets.keys().map(|id| layer(Some(id))).collect();
+        build_manifest(p, dir, &[plan(layers)], None)
+    }
+
+    fn render(p: &fin_core::Project, dir: &std::path::Path) -> fin_media::jobs::RenderManifest {
+        let ids = p.assets.keys().cloned().collect();
+        let fonts = p
+            .assets
+            .values()
+            .filter_map(|a| Some(a.font.as_ref()?.sha256.clone()));
+        build_manifest_for(p, dir, &ids, &fonts.collect(), None)
+    }
+
+    /// `<tmp>/p` (the project) and `<tmp>/outside/id_rsa` (a secret beside it).
+    fn tree() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(tmp.path()).unwrap();
+        let dir = base.join("p");
+        fs::create_dir_all(dir.join("assets")).unwrap();
+        fs::create_dir_all(base.join("outside")).unwrap();
+        let secret = base.join("outside").join("id_rsa");
+        fs::write(&secret, b"PRIVATE KEY").unwrap();
+        (tmp, dir, secret)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_parent_is_refused_as_a_link_for_every_job() {
+        let (_tmp, dir, secret) = tree();
+        let outside = secret.parent().unwrap();
+        std::os::unix::fs::symlink(outside, dir.join("linked")).unwrap();
+        std::os::unix::fs::symlink(outside, dir.join("assets").join("deep")).unwrap();
+        fs::write(dir.join("assets").join("in.mp4"), b"mine").unwrap();
+        let p = project_of(vec![
+            media_asset("a1", "linked/id_rsa", "fp"),
+            media_asset("a2", "assets/deep/id_rsa", "fp"),
+            media_asset("a3", "assets/in.mp4", "fp"),
+        ]);
+        let want = [
+            ("a1".to_owned(), false, Some("link".to_owned())),
+            ("a2".to_owned(), false, Some("link".to_owned())),
+            ("a3".to_owned(), true, None),
+        ];
+        let in_mp4 = dir.join("assets").join("in.mp4");
+        // A look and a render build their manifests here.
+        for m in [look(&p, &dir), render(&p, &dir)] {
+            assert_eq!(verdicts(&m), want);
+            assert_eq!(source_files(&m), [in_mp4.to_str().unwrap()]);
+        }
+        // A listen and every asset job (thumbs, proxy, pcm, waveform, probeDeep) take each
+        // original from `manifest_original`.
+        for (stored, refused) in [
+            ("linked/id_rsa", Some("link")),
+            ("assets/deep/id_rsa", Some("link")),
+        ] {
+            let (original, why) = manifest_original(&dir, stored, "fp");
+            assert!(original.is_none(), "{stored}");
+            assert_eq!(why.as_deref(), refused, "{stored}");
+        }
+        let (original, why) = manifest_original(&dir, "assets/in.mp4", "fp");
+        assert_eq!(original.unwrap().path, in_mp4.to_str().unwrap());
+        assert_eq!(why, None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_as_the_leaf_is_refused_as_a_link() {
+        let (_tmp, dir, secret) = tree();
+        std::os::unix::fs::symlink(&secret, dir.join("assets").join("key.mp4")).unwrap();
+        let p = project_of(vec![media_asset("a1", "assets/key.mp4", "fp")]);
+        assert_eq!(
+            verdicts(&look(&p, &dir)),
+            [("a1".to_owned(), false, Some("link".to_owned()))]
+        );
+        let (original, why) = manifest_original(&dir, "assets/key.mp4", "fp");
+        assert!(original.is_none());
+        assert_eq!(why.as_deref(), Some("link"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_font_through_a_symlinked_parent_is_never_granted() {
+        let (_tmp, dir, secret) = tree();
+        let outside = secret.parent().unwrap();
+        fs::write(outside.join("f.ttf"), b"good").unwrap();
+        std::os::unix::fs::symlink(outside, dir.join("linked")).unwrap();
+        fs::create_dir_all(dir.join("fonts")).unwrap();
+        fs::write(dir.join("fonts").join("f.ttf"), b"good").unwrap();
+        std::os::unix::fs::symlink(outside.join("f.ttf"), dir.join("fonts").join("leaf.ttf"))
+            .unwrap();
+        let sha = fin_fonts::sha256_hex(b"good");
+        let mut p = project_of(vec![
+            font_asset("f1", "linked/f.ttf", &sha),
+            font_asset("f2", "fonts/leaf.ttf", &sha),
+        ]);
+        p.fonts.pins.insert("k1".into(), pin(&sha));
+        for m in [look(&p, &dir), render(&p, &dir)] {
+            assert!(m.fonts.files.is_empty(), "{:?}", m.fonts.files);
+        }
+        // The same face inside the project, reached through no link, is granted.
+        p.assets
+            .insert("f3".into(), font_asset("f3", "fonts/f.ttf", &sha));
+        let m = look(&p, &dir);
+        let good = dir.join("fonts").join("f.ttf");
+        assert_eq!(source_files(&m), [good.to_str().unwrap()]);
+    }
+
+    #[test]
+    fn an_absolute_original_is_granted_only_when_its_fingerprint_matches() {
+        let (_tmp, dir, secret) = tree();
+        let media = secret.parent().unwrap().join("clip.mp4");
+        fs::write(&media, b"a real clip's bytes").unwrap();
+        let fp = fin_probe::fingerprint(&media).unwrap();
+        let s = |p: &std::path::Path| p.to_str().unwrap().to_owned();
+        let p = project_of(vec![
+            // A crafted project naming a secret cannot know its fingerprint.
+            media_asset("a1", &s(&secret), "fp1:0000"),
+            media_asset("a2", &s(&media), &fp),
+            // Another file's fingerprint is no match either.
+            media_asset("a3", &s(&secret), &fp),
+        ]);
+        let want = [
+            ("a1".to_owned(), false, Some("changed".to_owned())),
+            ("a2".to_owned(), true, None),
+            ("a3".to_owned(), false, Some("changed".to_owned())),
+        ];
+        for m in [look(&p, &dir), render(&p, &dir)] {
+            assert_eq!(verdicts(&m), want);
+            assert_eq!(source_files(&m), [s(&media)]);
+        }
+        let (original, why) = manifest_original(&dir, &s(&secret), "fp1:0000");
+        assert!(original.is_none());
+        assert_eq!(why.as_deref(), Some("changed"));
+        let (original, why) = manifest_original(&dir, &s(&media), &fp);
+        assert_eq!(original.unwrap().path, s(&media));
+        assert_eq!(why, None);
+        // A missing absolute original is no file, not a refusal.
+        let gone = s(&secret.with_file_name("gone.mp4"));
+        assert_eq!(manifest_original(&dir, &gone, &fp), (None, None));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_absolute_path_through_a_link_is_refused_even_with_its_fingerprint() {
+        let (_tmp, dir, secret) = tree();
+        let base = dir.parent().unwrap();
+        std::os::unix::fs::symlink(secret.parent().unwrap(), base.join("via")).unwrap();
+        let fp = fin_probe::fingerprint(&secret).unwrap();
+        let through = base.join("via").join("id_rsa");
+        let (original, why) = manifest_original(&dir, through.to_str().unwrap(), &fp);
+        assert!(original.is_none());
+        assert_eq!(why.as_deref(), Some("link"));
+        // A `..` in an absolute path is refused too: a stored absolute path is canonical.
+        let climbing = dir.join("..").join("outside").join("id_rsa");
+        let (original, why) = manifest_original(&dir, climbing.to_str().unwrap(), &fp);
+        assert!(original.is_none());
+        assert_eq!(why.as_deref(), Some("escapes"));
+    }
+
+    #[test]
+    fn an_absolute_font_with_its_hash_is_granted() {
+        let (_tmp, dir, secret) = tree();
+        let face = secret.parent().unwrap().join("face.ttf");
+        fs::write(&face, b"good").unwrap();
+        let sha = fin_fonts::sha256_hex(b"good");
+        let mut p = project_of(vec![font_asset("f1", face.to_str().unwrap(), &sha)]);
+        p.fonts.pins.insert("k1".into(), pin(&sha));
+        for m in [look(&p, &dir), render(&p, &dir)] {
+            assert_eq!(source_files(&m), [face.to_str().unwrap()]);
+        }
+    }
+
+    #[test]
+    fn a_relative_path_climbing_out_is_still_refused() {
+        let (_tmp, dir, _secret) = tree();
+        fs::write(dir.join("assets").join("in.mp4"), b"mine").unwrap();
+        for stored in [
+            "../outside/id_rsa",
+            "assets/../../outside/id_rsa",
+            "assets/../..",
+        ] {
+            let (original, why) = manifest_original(&dir, stored, "fp");
+            assert!(original.is_none(), "{stored}");
+            assert_eq!(why.as_deref(), Some("escapes"), "{stored}");
+        }
+        // `..` that stays inside is followed lexically, never through the folder it names.
+        let (original, why) = manifest_original(&dir, "assets/../assets/in.mp4", "fp");
+        let in_mp4 = dir.join("assets").join("in.mp4");
+        assert_eq!(original.unwrap().path, in_mp4.to_str().unwrap());
+        assert_eq!(why, None);
     }
 }

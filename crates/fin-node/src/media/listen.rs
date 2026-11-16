@@ -128,7 +128,8 @@ fn prepare(store: &Shared, req: Request) -> Result<String> {
         .into_iter()
         .filter_map(|id| {
             let a = project.assets.get(id)?;
-            let (original, refused) = inputs::manifest_original(&project_dir, &a.path);
+            let (original, refused) =
+                inputs::manifest_original(&project_dir, &a.path, &a.fingerprint);
             Some(ManifestAsset {
                 asset: id.to_string(),
                 kind: a.kind,

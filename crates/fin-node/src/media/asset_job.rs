@@ -49,7 +49,7 @@ fn prepare(store: &Shared, branch: &str, asset: &str, dir: PathBuf) -> Result<St
             .with_fix("probe a video asset"),
         ));
     }
-    let (original, refused) = inputs::manifest_original(&project_dir, &a.path);
+    let (original, refused) = inputs::manifest_original(&project_dir, &a.path, &a.fingerprint);
     let sources = original.iter().map(|o| o.path.clone()).collect();
     let manifest = RenderManifest {
         version: MANIFEST_VERSION,
