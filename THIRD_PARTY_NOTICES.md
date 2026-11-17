@@ -884,8 +884,10 @@ status: used (sub-project 6C, Task 10), as Cargo dependencies; no code is copied
   default features only (no C reference tests);
 - `dasp_frame` and `dasp_sample` 0.11.0 (MIT OR Apache-2.0): `ebur128`'s sample and frame types.
 
-## symphonia — `fin-codecs` (audio containers and decoders, MPL-2.0)
-status: used (sub-project 6C, Task 12), as Cargo dependencies, unmodified; no code is copied.
+## symphonia — `fin-codecs` and `fin-probe` (audio containers and decoders, MPL-2.0)
+status: used (sub-project 6C, Tasks 12 and 17), as Cargo dependencies, unmodified; no code is
+copied. `fin-probe` (and so `fin-node`, which probes in-process) takes the features `aiff`, `caf`,
+`flac`, `ogg` and `mp3` for their format readers only (6C Decision 14; no decoder is opened there).
 `symphonia` 0.6.1 is built with `default-features = false` and the features `wav`, `aiff`,
 `flac`, `ogg`, `vorbis`, `mp3`, `alac`, `caf` and `pcm` (never `opt-simd*`, so `rustfft` is not
 in the tree), plus `aac` (symphonia's AAC-LC decoder, `symphonia-codec-aac`) **on Linux targets

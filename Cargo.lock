@@ -1524,6 +1524,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "symphonia",
  "tempfile",
  "windows-sys 0.61.2",
  "zip",

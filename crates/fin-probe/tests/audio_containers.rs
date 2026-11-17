@@ -1,0 +1,242 @@
+//! Audio-only containers (6C plan Task 17, Decision 14): AIFF, CAF, FLAC, Ogg (Vorbis, Opus) and
+//! MP3 probe as media with their rate, channels and duration, through symphonia's format
+//! readers; truncated files fail typed; `PROBE_VERSION` moved on. Every fixture is written at
+//! test time (`fin_probe::fixtures::audio`); the MP3 rows of the local fixture cache
+//! (`FIN_MEDIA_FIXTURES`) skip with a notice without it (`FIN_REQUIRE_MEDIA=1` fails them).
+
+use std::path::{Path, PathBuf};
+
+use fin_core::{AssetKind, Rational};
+use fin_probe::fixtures::audio::caf::{CafFormat, caf};
+use fin_probe::fixtures::audio::{aiff::aiff, flac::flac, mp3, ogg};
+use fin_probe::{PROBE_VERSION, Probe, probe};
+
+fn sine(frames: usize, channels: u16) -> Vec<f32> {
+    (0..frames * channels as usize)
+        .map(|i| (0.4 * (i as f64 * 0.01).sin()) as f32)
+        .collect()
+}
+
+fn write(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
+    let p = dir.join(name);
+    std::fs::write(&p, bytes).unwrap();
+    p
+}
+
+fn media(p: &Probe, rate: u32, channels: u16, frames: i64) {
+    assert_eq!(p.kind, AssetKind::Media);
+    let a = p.audio.as_ref().expect("an audio track");
+    assert_eq!((a.sample_rate, a.channels), (rate, channels));
+    assert!(p.video.is_none() && p.media.is_none());
+    // Within one sample of what was written.
+    let d = p.duration.expect("a duration");
+    let want = Rational::new(frames, i64::from(rate)).unwrap();
+    let diff = (d.num() as f64 / d.den() as f64 - want.num() as f64 / want.den() as f64).abs();
+    assert!(diff * f64::from(rate) <= 1.0, "{d:?} vs {want:?}");
+}
+
+/// A 20 ms CELT packet with no payload (a valid Opus frame: what a decoder conceals).
+fn opus_packet() -> Vec<u8> {
+    vec![0xF8]
+}
+
+/// A `dOps` body (ISO/IEC 23003-5): version 0, `channels`, pre-skip 312, 48 kHz, gain 0,
+/// family 0.
+fn dops(channels: u8) -> Vec<u8> {
+    let mut d = vec![0, channels];
+    d.extend_from_slice(&312u16.to_be_bytes());
+    d.extend_from_slice(&48_000u32.to_be_bytes());
+    d.extend_from_slice(&0i16.to_be_bytes());
+    d.push(0);
+    d
+}
+
+/// Each container, with what it should probe to: (name, bytes, rate, channels, frames).
+fn cases() -> Vec<(&'static str, Vec<u8>, u32, u16, i64)> {
+    let packets: Vec<Vec<u8>> = (0..50).map(|_| opus_packet()).collect();
+    vec![
+        (
+            "a.aiff",
+            aiff(&sine(44_100, 2), 2, 44_100, 16),
+            44_100,
+            2,
+            44_100,
+        ),
+        (
+            "a24.aiff",
+            aiff(&sine(12_345, 1), 1, 48_000, 24),
+            48_000,
+            1,
+            12_345,
+        ),
+        (
+            "a.caf",
+            caf(&sine(48_000, 2), 2, 48_000, CafFormat::I16Be),
+            48_000,
+            2,
+            48_000,
+        ),
+        (
+            "f.caf",
+            caf(&sine(4_801, 1), 1, 96_000, CafFormat::F32Le),
+            96_000,
+            1,
+            4_801,
+        ),
+        (
+            "a.flac",
+            flac(&sine(10_000, 2), 2, 48_000, 16, 4096),
+            48_000,
+            2,
+            10_000,
+        ),
+        (
+            "m.flac",
+            flac(&sine(3_333, 1), 1, 44_100, 24, 1152),
+            44_100,
+            1,
+            3_333,
+        ),
+        (
+            "v.ogg",
+            ogg::vorbis_silence(2, 44_100, 101),
+            44_100,
+            2,
+            100 * 128,
+        ),
+        // 50 packets of 960, 47,000 valid after the 312 pre-skip.
+        (
+            "o.opus",
+            ogg::opus(&dops(2), &packets, 960, 47_000),
+            48_000,
+            2,
+            47_000,
+        ),
+        ("x.mp3", mp3::mp3(2, 200, true), 48_000, 2, 200 * 1152),
+    ]
+}
+
+#[test]
+fn probe_aiff_flac_caf_ogg() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, bytes, rate, channels, frames) in cases() {
+        let p = probe(&write(dir.path(), name, &bytes)).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        eprintln!("{name}: {:?} {:?}", p.duration, p.audio);
+        media(&p, rate, channels, frames);
+        assert!(p.fingerprint.starts_with("fp1:"), "{name}");
+    }
+}
+
+/// An MP3 without a Xing/VBRI frame states no length: its frames are counted (CBR and VBR,
+/// behind ID3v2 tags, with a trailing ID3v1 tag).
+#[test]
+fn probe_mp3_without_xing_scans() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = probe(&write(dir.path(), "cbr.mp3", &mp3::mp3(1, 321, false))).unwrap();
+    media(&p, 48_000, 1, 321 * 1152);
+    let mut vbr = mp3::id3(100);
+    vbr.extend(mp3::id3(7));
+    vbr.extend(mp3::vbr(2, &[(128, 40), (320, 7), (32, 33)]));
+    vbr.extend(b"TAG");
+    vbr.extend([0u8; 125]);
+    let p = probe(&write(dir.path(), "vbr.mp3", &vbr)).unwrap();
+    media(&p, 48_000, 2, 80 * 1152);
+    // A LAME tag's delay and padding are not presented.
+    let mut lame = mp3::xing_lame(2, 100, 576, 1000);
+    for _ in 0..100 {
+        lame.extend(mp3::frame(2));
+    }
+    let p = probe(&write(dir.path(), "lame.mp3", &lame)).unwrap();
+    media(&p, 48_000, 2, 100 * 1152 - 576 - 1000);
+    // Junk after the ID3v2 tag: the stream re-syncs (as symphonia's reader does), the LAME
+    // tag's length holds; junk between frames is skipped and the frames after it count.
+    for junk in [&[0u8][..], &[0x12, 0x34, 0x56]] {
+        let mut file = mp3::id3(16);
+        file.extend_from_slice(junk);
+        file.extend_from_slice(&lame);
+        let p = probe(&write(dir.path(), "junk.mp3", &file)).unwrap();
+        media(&p, 48_000, 2, 100 * 1152 - 576 - 1000);
+        let mut file = mp3::mp3(2, 10, false);
+        file.extend_from_slice(junk);
+        file.extend(mp3::mp3(2, 5, false));
+        let p = probe(&write(dir.path(), "gap.mp3", &file)).unwrap();
+        media(&p, 48_000, 2, 15 * 1152);
+    }
+}
+
+/// Each writer's output cut at ten points: a typed error (or, past a header that states the
+/// length, a probe: the decode finds the cut), never a panic. Ogg must end on its last page.
+#[test]
+fn probe_truncated_audio_typed() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, bytes, ..) in cases() {
+        for k in 0..10 {
+            let cut = bytes.len() * k / 10;
+            let path = write(dir.path(), name, &bytes[..cut]);
+            match probe(&path) {
+                Ok(p) => {
+                    assert_eq!(p.kind, AssetKind::Media, "{name} at {cut}");
+                    assert!(
+                        !name.ends_with(".ogg") && !name.ends_with(".opus"),
+                        "{name} at {cut}"
+                    );
+                }
+                Err(e) => assert!(
+                    matches!(
+                        e.code.as_str(),
+                        "MEDIA_CORRUPT" | "UNSUPPORTED_CONTAINER" | "MEDIA_LIMIT"
+                    ),
+                    "{name} at {cut}: {e:?}"
+                ),
+            }
+        }
+        // Garbage after a valid magic: typed too.
+        let mut junk = bytes[..16.min(bytes.len())].to_vec();
+        junk.extend((0..4096u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8));
+        if let Err(e) = probe(&write(dir.path(), name, &junk)) {
+            assert!(
+                matches!(
+                    e.code.as_str(),
+                    "MEDIA_CORRUPT" | "UNSUPPORTED_CONTAINER" | "MEDIA_LIMIT"
+                ),
+                "{name} junk: {e:?}"
+            );
+        }
+    }
+}
+
+/// The version moved on from the integration value this task found (7, MEDIAIO's edit lists):
+/// audio containers changed the probe's output, so every catalogued file is probed again (5D).
+#[test]
+fn probe_version_bumped() {
+    assert_eq!(PROBE_VERSION, 7 + 1);
+}
+
+/// MP3 rows from the fixture cache (`FIN_MEDIA_FIXTURES`): every `*.mp3` there probes as media
+/// with a positive duration (lengths are pinned by `fin-codecs`' decode rows).
+#[test]
+fn probe_mp3_from_fixture_cache() {
+    let Some(dir) = std::env::var_os("FIN_MEDIA_FIXTURES") else {
+        assert!(
+            std::env::var("FIN_REQUIRE_MEDIA").as_deref() != Ok("1"),
+            "FIN_REQUIRE_MEDIA=1 but FIN_MEDIA_FIXTURES is not set"
+        );
+        eprintln!("notice: FIN_MEDIA_FIXTURES is not set; the MP3 fixture rows are skipped");
+        return;
+    };
+    let mut seen = 0;
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = e.path();
+        if path.extension().is_some_and(|x| x == "mp3") {
+            let p = probe(&path).unwrap_or_else(|e| panic!("{}: {e:?}", path.display()));
+            eprintln!("{}: {:?} {:?}", path.display(), p.duration, p.audio);
+            assert_eq!(p.kind, AssetKind::Media);
+            assert!(p.duration.is_some_and(|d| d.is_positive()));
+            seen += 1;
+        }
+    }
+    assert!(
+        seen > 0 || std::env::var("FIN_REQUIRE_MEDIA").as_deref() != Ok("1"),
+        "FIN_REQUIRE_MEDIA=1 but the fixture cache has no MP3"
+    );
+}
