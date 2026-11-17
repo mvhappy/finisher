@@ -4630,7 +4630,9 @@ export interface JobDone {
  * decoded nothing). Kinds (6B-1 Task 19): `media.look`; `media.proxy` (frames encoded, the
  * proxy's size; its encoder is in `encoder` and in `render.stats`' `encode` rows);
  * `media.thumbs` (thumbnails or sprites made, from the proxy or the original it decoded);
- * `media.probeDeep` (its first frame).
+ * `media.probeDeep` (its first frame); `media.render` (6E Task 16: an export's first source
+ * decoded, its video encoder in `encoder`, the template's frame, `N` frames, and the output's
+ * seconds over the whole job's wall seconds).
  * The audio kinds (6C plan Task 22: `media.pcm`, `media.waveform`, `media.listen`) name the
  * audio codec they decoded, with `hw` false, `resolution` `sd` and `frames` samples ÷ 1,024.
  *
@@ -4647,8 +4649,8 @@ export interface JobMedia {
   copyPath: CopyPath;
   /**
    * The encode that made the job's output (owner answer 6, 2026-11-14; spec 6 §26.7):
-   * `media.proxy`'s video encoder. Absent for the kinds that encode nothing and on entries
-   * written before the field (additive, no `kv` bump).
+   * `media.proxy`'s and `media.render`'s video encoder. Absent for the kinds that encode
+   * nothing and on entries written before the field (additive, no `kv` bump).
    */
   encoder?: JobEncoder;
   /**
@@ -5384,12 +5386,18 @@ export interface AudioItem {
  * Gain over `[from, to)` in dB: `db` are the end values of the keyframe span the segment
  * lies in, `u` the segment's progress range through that span, so the dB at progress `x` of
  * the segment is `lerp(db[0], db[1], ease(lerp(u[0], u[1], x)))` with `ease` from `interp`
- * (`hold`: `db[0]` throughout). The `shapes` multiply the amplitude.
+ * (`hold`: `db[0]` throughout), plus each of the `add` terms at `x`. The `shapes` multiply
+ * the amplitude.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "GainSegment".
  */
 export interface GainSegment {
+  /**
+   * The keyframed gains of the nested items the segment sounds through, innermost first
+   * (audit RENDER-1); absent when none, so other plans hash as before.
+   */
+  add?: CurveTerm[];
   /**
    * @minItems 2
    * @maxItems 2
@@ -5404,6 +5412,28 @@ export interface GainSegment {
    * @maxItems 2
    */
   u: [number, number];
+}
+/**
+ * A curve added to a segment's own value, read like it over the same progress `x`:
+ * `lerp(v[0], v[1], ease(lerp(u[0], u[1], x)))` with `ease` from `interp`. A nested item's
+ * keyframed gain (dB) or pan over its contents: one `interp`/`u` cannot hold two eased curves,
+ * so their sum is kept exact as terms.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CurveTerm".
+ */
+export interface CurveTerm {
+  interp: Interp;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  u: [number, number];
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  v: [number, number];
 }
 /**
  * A fade or crossfade side over a segment: `p` is its progress at the segment's ends (0 → 1
@@ -5424,12 +5454,17 @@ export interface Shape {
   p: [number, number];
 }
 /**
- * Pan over `[from, to)` (−1 left … 1 right; the mixer clamps), read like [`GainSegment`].
+ * Pan over `[from, to)` (−1 left … 1 right; the mixer clamps the sum with the `add` terms),
+ * read like [`GainSegment`].
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "PanSegment".
  */
 export interface PanSegment {
+  /**
+   * The keyframed pans of the nested items the segment sounds through, innermost first.
+   */
+  add?: CurveTerm[];
   from: Rational;
   interp: Interp;
   /**
@@ -11083,6 +11118,11 @@ export interface RenderParams {
  * via the `definition` "RenderResult".
  */
 export interface RenderResult {
+  /**
+   * `job.done`'s `media` object (6E Task 16), only with `start.diagnostics` on: `finisherd`
+   * keeps it through the commit for the journal. No path, no file name.
+   */
+  media?: JobMedia;
   report: ExportReport;
 }
 /**
@@ -12103,3 +12143,8 @@ export interface WriteGuard {
    */
   denyBranches?: string[];
 }
+
+/**
+ * The schema version of the model and ops (fin-core's `SCHEMA_VERSION`): a client's `Tx.schemaVersion`.
+ */
+export const SCHEMA_VERSION = 7;

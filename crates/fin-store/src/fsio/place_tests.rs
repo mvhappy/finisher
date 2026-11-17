@@ -126,3 +126,33 @@ fn place_content_once_names_by_content_and_reuses_the_same_bytes() {
     let e = place_content_once(&two, tmp.path(), "../x", ".mp4").unwrap_err();
     assert_eq!(e.kind(), ErrorKind::InvalidInput);
 }
+
+/// SYNC-3: a NAS share that refuses `link()` with `EACCES` has no hard links, as the lease
+/// publish already reads it: `write_once` (export, compaction) takes the no-replace rename
+/// instead of failing, and still never replaces.
+#[test]
+fn write_once_where_links_are_refused_with_eacces() {
+    let tmp = tempfile::tempdir().unwrap();
+    for errno in [libc::EACCES, libc::EPERM, libc::ENOTSUP, libc::ENOSYS] {
+        let name = format!("seg-{errno}");
+        refuse_next_links_with_for_test(1, errno);
+        super::super::write_once(tmp.path(), &name, b"records").unwrap();
+        assert_eq!(
+            REFUSE_LINKS.with(Cell::get),
+            0,
+            "{errno}: the link was tried"
+        );
+        assert_eq!(fs::read(tmp.path().join(&name)).unwrap(), b"records");
+        refuse_next_links_with_for_test(1, errno);
+        let e = super::super::write_once(tmp.path(), &name, b"other").unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::AlreadyExists, "{errno}");
+        assert_eq!(fs::read(tmp.path().join(&name)).unwrap(), b"records");
+    }
+    // A real failure (not "no hard links") is still an error.
+    refuse_next_links_with_for_test(1, libc::EIO);
+    let e = super::super::write_once(tmp.path(), "seg-eio", b"x").unwrap_err();
+    assert_eq!(e.raw_os_error(), Some(libc::EIO));
+    assert!(!tmp.path().join("seg-eio").exists());
+    let leftovers = fs::read_dir(tmp.path()).unwrap().count();
+    assert_eq!(leftovers, 4, "no temp file left behind");
+}

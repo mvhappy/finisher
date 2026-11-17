@@ -73,7 +73,12 @@ export async function testEngine(
       ...engineOpts,
       timing: { killWaitMs: 2000, exitDrainMs: 100, ...(engineOpts.timing ?? {}) },
     }).pipe(Effect.provide(layer)),
-  );
+  ).catch(async (e: unknown) => {
+    // A start that fails (a test's injected fault) leaves no store open.
+    await control.close();
+    if (own && opts.keepData !== true) rmSync(serverData, { recursive: true, force: true });
+    throw e;
+  });
   const events: JobEvent[] = [];
   const fiber = Effect.runFork(Stream.runForEach(engine.events(), (e) => Effect.sync(() => events.push(e))));
   // The subscription is made when the stream starts: let it start before any submit.
