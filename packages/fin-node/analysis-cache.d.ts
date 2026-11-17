@@ -56,8 +56,9 @@ export interface AnalysisCommitArgs {
  * cache path. Every call runs in order on the cache's own thread. Errors:
  * `PLUGIN_OUTPUT_INVALID {reason: link | notRegular | linked | size | truncated | schema, rule?,
  * cause?}` (a commit's refusal of the plugin's output, never retried; `notRegular` also covers an
- * output the host cannot open or read, with the OS error as `cause`; the details never name a
- * path), `CACHE_IO {reason: io | index}` (the host's staging, rename or index),
+ * output the host cannot open or read, any I/O failure on the plugin's own file, `EACCES` and
+ * `EMFILE` included, with the OS error as `cause`: attributed to the plugin and never retried;
+ * neither the details nor the message name a host path), `CACHE_IO {reason: io | index}` (the host's staging, rename or index),
  * `INVALID_REQUEST` (the host's own mistake: a recipe that does not make its ref, an `outDir`
  * that is not absolute, a malformed holder or project id).
  */

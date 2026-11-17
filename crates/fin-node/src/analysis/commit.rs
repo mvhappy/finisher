@@ -18,8 +18,10 @@
 //! Any failure of the plugin's output is `PLUGIN_OUTPUT_INVALID {reason}` with `reason` one of
 //! `link`, `notRegular`, `linked`, `size`, `truncated`, `schema` (pl §13), never retried:
 //! - `notRegular` also covers a file the host cannot open or read at all (the plugin left it
-//!   unreadable, e.g. mode 000, or any other I/O failure on the plugin's own file, with the OS
-//!   error as `details.cause`): it is not a regular file the host can copy;
+//!   unreadable, e.g. mode 000, or any other I/O failure on the plugin's own file, `EACCES` and
+//!   `EMFILE` included, with the OS error as `details.cause`): it is not a regular file the host
+//!   can copy. Such a failure is attributed to the plugin and never retried (the artifact is
+//!   regenerable by a new job);
 //! - `truncated` is a short read during the copy; `size` a size other than the declared one,
 //!   over 64 MiB, or one that grew during the copy;
 //! - `schema` is a name that is not a plain name (`rule: file`), a listed file that is not there,
@@ -81,7 +83,7 @@ pub struct Meta {
     pub created_at: i64,
 }
 
-/// `PLUGIN_OUTPUT_INVALID {reason, file?, rule?}`.
+/// `PLUGIN_OUTPUT_INVALID {reason, rule?, cause?}`.
 pub fn invalid(reason: &str, message: impl Into<String>) -> CoreError {
     CoreError::new("PLUGIN_OUTPUT_INVALID", message)
         .with_details(json!({ "reason": reason }))
@@ -139,7 +141,13 @@ fn from_shm(e: CoreError) -> CoreError {
         }
         _ => "schema",
     };
-    let mut out = invalid(reason, e.message);
+    // fin-shm's message is `<path>: <why>`; a refusal never names a host path.
+    let why = e.details["file"]
+        .as_str()
+        .and_then(|f| e.message.strip_prefix(f))
+        .and_then(|m| m.strip_prefix(": "))
+        .unwrap_or("the job's output was refused");
+    let mut out = invalid(reason, format!("the artifact: {why}"));
     if let Some(cause) = e.details.get("cause") {
         out.details["cause"] = cause.clone();
     }

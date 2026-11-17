@@ -113,32 +113,46 @@ function unavailable(failure: FinError): AnalysesService {
 /** The service over an open cache (no timer; `makeAnalyses` adds it). */
 export function analysesOver(cache: AnalysisCache, serverData: string, log: (message: string) => void = () => {}): AnalysesService {
   // The cache keeps one pin row per (ref, holder), not a count, so holds of one holder are
-  // counted here: a ref is pinned when its first hold takes it and unpinned when its last goes.
-  const holds = new Map<string, number>();
+  // counted here. Every take pins (idempotent: INSERT OR IGNORE), so a row dropped meanwhile
+  // (an entry whose file went, then committed again) is pinned again; a take counts only once its
+  // pin succeeded, and is `pending` until then. The last release unpins only when nothing is held
+  // or pending, so it never removes the row an in-flight take is about to count. The cache thread
+  // runs calls in order: an unpin queued after a pin undoes it, a pin queued after an unpin wins.
+  const holds = new Map<string, { held: number; pending: number }>();
   const key = (holder: string, ref: string) => `${holder}\u0000${ref}`;
-  const drop = (holder: string, ref: string) => {
-    const n = (holds.get(key(holder, ref)) ?? 0) - 1;
-    if (n > 0) {
-      holds.set(key(holder, ref), n);
-      return;
+  const slot = (holder: string, ref: string) => {
+    const k = key(holder, ref);
+    let s = holds.get(k);
+    if (s === undefined) {
+      s = { held: 0, pending: 0 };
+      holds.set(k, s);
     }
+    return s;
+  };
+  const settle = (holder: string, ref: string, unpin: boolean) => {
+    const s = slot(holder, ref);
+    if (s.held + s.pending > 0) return;
     holds.delete(key(holder, ref));
-    // The cache thread runs calls in order, so this follows the pin it undoes.
-    void cache.unpin(ref, holder).catch(() => undefined);
+    if (unpin) void cache.unpin(ref, holder).catch(() => undefined);
+  };
+  const drop = (holder: string, ref: string) => {
+    const s = slot(holder, ref);
+    s.held -= 1;
+    settle(holder, ref, true);
   };
   const take = async (holder: string, ref: string): Promise<boolean> => {
-    const n = holds.get(key(holder, ref)) ?? 0;
-    // Counted before the await, so a concurrent hold of the same ref sees it.
-    holds.set(key(holder, ref), n + 1);
-    if (n > 0) return true;
+    const s = slot(holder, ref);
+    s.pending += 1;
+    let pinned = false;
     try {
-      if (await cache.pin(ref, holder)) return true;
-    } catch (e) {
-      drop(holder, ref);
-      throw e;
+      pinned = await cache.pin(ref, holder);
+    } finally {
+      s.pending -= 1;
+      if (pinned) s.held += 1;
+      // Nothing held and nothing pending: no hold needs the row (if a pin made one, it goes).
+      else settle(holder, ref, false);
     }
-    drop(holder, ref);
-    return false;
+    return pinned;
   };
   const tick = async () => {
     const next = analysisCapFromSettings(serverData);

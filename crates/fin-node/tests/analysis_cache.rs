@@ -235,6 +235,8 @@ fn commit_refuses_symlink() {
     std::os::unix::fs::symlink(&real, out.join("artifact.json")).unwrap();
     let e = cache.commit(&args(out.clone(), &r, &bytes)).unwrap_err();
     assert_eq!(reason(&e), "link");
+    // No refusal names a host path.
+    assert!(!e.message.contains(fx.jobs.to_str().unwrap()), "{e:?}");
     // A linked `out/` itself is refused the same way.
     let other = fx.out("j2");
     fs::write(other.join("artifact.json"), &bytes).unwrap();
@@ -310,6 +312,8 @@ fn commit_refuses_an_unreadable_output() {
     fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
     let e = cache.commit(&a).unwrap_err();
     assert_eq!(reason(&e), "notRegular", "{e:?}");
+    assert!(e.details.get("cause").is_some(), "{e:?}");
+    assert!(!e.message.contains(fx.jobs.to_str().unwrap()), "{e:?}");
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
     assert_empty(&fx, &cache);
 }

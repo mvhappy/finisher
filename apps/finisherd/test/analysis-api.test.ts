@@ -11,6 +11,7 @@ import { AnalysisCache, analysisArtifactRef, blake3Hex } from "@finisher/fin-nod
 import { Effect, Exit, Scope } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { analysesOver, analysisCapFromSettings, GIB, makeAnalyses, readAnalysisSettings } from "../src/analysis/api.ts";
+import { finError } from "../src/errors.ts";
 
 let tmp: string;
 let serverData: string;
@@ -201,6 +202,73 @@ describe("the Analyses service", () => {
     const h3 = await Effect.runPromise(analyses.pin("job:j1", [z.artifact, z.artifact]));
     h3.release();
     expect(await cache.pinsOf(z.artifact)).toEqual([]);
+  });
+
+  test("concurrent takes each pin: one whose pin finds nothing never leaves a count without a row", async () => {
+    const cache = await open();
+    const analyses = analysesOver(cache, serverData);
+    const x = job(recipe("fp1", 1));
+    // Not cached yet: both pins of the same (holder, ref), in flight together, find nothing.
+    const [h1, h2] = await Promise.all([
+      Effect.runPromise(analyses.pin("project:p1", [x.artifact])),
+      Effect.runPromise(analyses.pin("project:p1", [x.artifact])),
+    ]);
+    await Effect.runPromise(analyses.commit(x));
+    const h3 = await Effect.runPromise(analyses.pin("project:p1", [x.artifact]));
+    expect(await cache.pinsOf(x.artifact)).toEqual(["project:p1"]);
+    expect(await Effect.runPromise(analyses.gc(0))).toMatchObject({ evicted: 0 });
+    h1.release();
+    h2.release();
+    expect(await cache.pinsOf(x.artifact)).toEqual(["project:p1"]);
+    h3.release();
+    expect(await cache.pinsOf(x.artifact)).toEqual([]);
+  });
+
+  test("a pin that throws counts nothing, and a concurrent take still pins", async () => {
+    const cache = await open();
+    const x = job(recipe("fp1", 1));
+    await cache.commit(x);
+    let failNext = true;
+    const flaky = {
+      pin: async (ref: string, holder: string) => {
+        if (failNext) {
+          failNext = false;
+          await Promise.resolve();
+          throw finError("CACHE_IO", "injected", { reason: "index" });
+        }
+        return cache.pin(ref, holder);
+      },
+      unpin: (ref: string, holder: string) => cache.unpin(ref, holder),
+    } as unknown as AnalysisCache;
+    const analyses = analysesOver(flaky, serverData);
+    const [a, b] = await Promise.all([
+      Effect.runPromiseExit(analyses.pin("job:j1", [x.artifact])),
+      Effect.runPromiseExit(analyses.pin("job:j1", [x.artifact])),
+    ]);
+    expect(Exit.isFailure(a)).toBe(true);
+    expect(Exit.isSuccess(b)).toBe(true);
+    expect(await cache.pinsOf(x.artifact)).toEqual(["job:j1"]);
+    if (Exit.isSuccess(b)) b.value.release();
+    expect(await cache.pinsOf(x.artifact)).toEqual([]);
+  });
+
+  test("an entry dropped and committed again is pinned again by the next hold", async () => {
+    const cache = await open();
+    const analyses = analysesOver(cache, serverData);
+    const x = job(recipe("fp1", 1));
+    await Effect.runPromise(analyses.commit(x));
+    const h1 = await Effect.runPromise(analyses.pin("project:p1", [x.artifact]));
+    // The artifact's file goes; a read drops the row, and its pins with it.
+    rmSync(cache.fileOf(x.artifact)!);
+    expect(await cache.get(x.artifact)).toBeNull();
+    await Effect.runPromise(analyses.commit(job(recipe("fp1", 1))));
+    const h2 = await Effect.runPromise(analyses.pin("project:p1", [x.artifact]));
+    expect(await cache.pinsOf(x.artifact)).toEqual(["project:p1"]);
+    h1.release();
+    // h2 still holds it.
+    expect(await cache.pinsOf(x.artifact)).toEqual(["project:p1"]);
+    h2.release();
+    expect(await cache.pinsOf(x.artifact)).toEqual([]);
   });
 
   test("a cache that cannot open answers CACHE_IO and never fails the start", async () => {
