@@ -6,7 +6,7 @@
 // napi registers the export; a `cargo test` build has no caller.
 #![cfg_attr(test, allow(dead_code))]
 
-use fin_core::{CoreError, MemIds, Project, SCHEMA_VERSION, Tx, Via, apply_tx};
+use fin_core::{CoreError, MemIds, Project, SCHEMA_VERSION, Tx, Via, apply_tx, check_ops_fields};
 use fin_plugin_api::protocol::calls::{decode_params, reserved_method};
 use fin_plugin_api::protocol::{CommandOut, HostMethod};
 use fin_plugin_api::schema_subset::{CompiledArgs, SchemaSubset};
@@ -145,9 +145,14 @@ pub fn plugin_command_outcome(
 ) -> Result<String> {
     guarded(
         || {
-            let out: CommandOut = match serde_json::from_str(&out_json) {
+            let protocol = |e: serde_json::Error| json!({ "ok": false, "protocol": e.to_string() });
+            let sent: Value = match serde_json::from_str(&out_json) {
+                Ok(v) => v,
+                Err(e) => return Ok(protocol(e).to_string()),
+            };
+            let out: CommandOut = match serde_json::from_value(sent.clone()) {
                 Ok(o) => o,
-                Err(e) => return Ok(json!({ "ok": false, "protocol": e.to_string() }).to_string()),
+                Err(e) => return Ok(protocol(e).to_string()),
             };
             let ops = match out {
                 CommandOut::Data { value } => {
@@ -155,6 +160,10 @@ pub fn plugin_command_outcome(
                 }
                 CommandOut::Tx { ops } => ops,
             };
+            // A key decoding ignored (a typo) is refused, not dropped (CORE-2).
+            if let Err(e) = check_ops_fields(&sent["ops"], &ops) {
+                return Ok(json!({ "ok": false, "invalid": e }).to_string());
+            }
             let f: CommandTxFields = serde_json::from_str(&tx_json).map_err(|e| {
                 reject(CoreError::new(
                     "INTERNAL",
