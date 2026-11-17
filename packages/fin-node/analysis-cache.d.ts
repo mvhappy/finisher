@@ -1,0 +1,99 @@
+// Types of `analysis-cache.js` (re-exported by `index.d.ts`): the server's analysis cache (plan
+// 8C Task 14; sub-project 8 spec §8.1).
+import type {
+  AnalysisCacheStatus,
+  AnalysisCommitted,
+  AnalysisEntry,
+  AnalysisGcResult,
+  ArtifactKind,
+  Recipe,
+  RuntimeClass,
+} from "@finisher/core-types";
+
+export type { AnalysisCacheStatus, AnalysisCommitted, AnalysisEntry, AnalysisGcResult };
+
+/**
+ * `ar:<kind>:<hex16>` of `recipe` (fin-core's canonical JSON and BLAKE3, the one implementation;
+ * Decision 1). Throws `INVALID_REQUEST` for a recipe the canonical form refuses (a float in
+ * `params`, a bad model hash, an empty name) or an unknown kind.
+ */
+export declare function analysisArtifactRef(recipe: Recipe, kind: ArtifactKind): string;
+
+/** What the adoption at open did. */
+export interface AnalysisCacheOpenReport {
+  /** Artifacts without a row whose meta parsed, recipe recomputed their id and hash matched. */
+  readonly adopted: number;
+  /** Artifacts that did not (an artifact and its meta count once), and stray names, deleted. */
+  readonly deleted: number;
+  /** Rows whose files were gone. */
+  readonly dropped: number;
+  /** The index did not open (another schema version, damaged) and was made anew. */
+  readonly indexReplaced: boolean;
+  /** What could not be done and was left (a staging file that would not go). */
+  readonly warnings: string[];
+}
+
+/** One artifact to commit from an exited job's `out/` (Decision 14). */
+export interface AnalysisCommitArgs {
+  /** The job's `out/` (absolute; the host's own path). */
+  readonly outDir: string;
+  /** The plain name the plugin's `AnalyzeResult` declares (`[a-z0-9][a-z0-9._-]{0,63}`). */
+  readonly file: string;
+  readonly bytes: number;
+  readonly contentBlake3: string;
+  /** The host's id of `recipe` (computed before the job ran). */
+  readonly artifact: string;
+  readonly recipe: Recipe;
+  /** The input's duration the content is validated against. */
+  readonly durationMs: number;
+  /** The projects the artifact serves (none for a library stage). */
+  readonly projects?: ReadonlyArray<string>;
+}
+
+/**
+ * `<server-data>/cache/analysis/`: `<kind>/<hex16>.json` (the artifact's bytes) beside the host's
+ * `<hex16>.meta.json`, indexed in `index.db` (SQLite, WAL) by fin-node only; plugins never see a
+ * cache path. Every call runs in order on the cache's own thread. Errors:
+ * `PLUGIN_OUTPUT_INVALID {reason: link | notRegular | linked | size | truncated | schema, rule?}`
+ * (a commit's refusal of the plugin's output, never retried), `CACHE_IO {reason: io | index}`,
+ * `INVALID_REQUEST` (a recipe that does not make its ref, a malformed holder or project id).
+ */
+export declare class AnalysisCache {
+  private constructor();
+  /** Opens (creating) the cache with a cap of `capBytes` (absent: 2 GiB) and adopts what a crash left. */
+  static open(serverData: string, capBytes?: number): Promise<AnalysisCache>;
+  openReport(): AnalysisCacheOpenReport;
+  /** Closes the cache once every call before it is done; every later call rejects `CACHE_IO {reason: io}`. */
+  close(): Promise<void>;
+  /** The host's path of the artifact file (whether or not it exists); `null` for a malformed ref. */
+  fileOf(ref: string): string | null;
+  /**
+   * The checked commit (call it once the job's process has exited): plain name, `fin-shm`'s
+   * checks, exactly the declared size, a positional-read copy, its BLAKE3, the copy parsed and
+   * validated, then renamed into place and indexed; evicts down to the cap. The same ref again is
+   * checked the same way and answers the existing entry (`existed: true`), adding the projects.
+   */
+  commit(args: AnalysisCommitArgs): Promise<AnalysisCommitted>;
+  /** The entry, its last use set to now; `null` when there is none or, with `projectId`, when it does not serve it. */
+  get(ref: string, projectId?: string): Promise<AnalysisEntry | null>;
+  /** The newest entry of `kind` for `fingerprint` (of `runtime`'s class; serving `projectId`). */
+  find(
+    fingerprint: string,
+    kind: ArtifactKind,
+    options?: { readonly runtime?: RuntimeClass; readonly projectId?: string },
+  ): Promise<AnalysisEntry | null>;
+  /** Records that `ref` serves `projectId` (reach); false when there is no such entry. */
+  serve(projectId: string, ref: string): Promise<boolean>;
+  projectsOf(ref: string): Promise<string[]>;
+  /** Pins `ref` for `holder` (`job:<id>`, `project:<id>`); false when there is no such entry. */
+  pin(ref: string, holder: string): Promise<boolean>;
+  unpin(ref: string, holder: string): Promise<boolean>;
+  /** Removes every pin of `holder`; how many. */
+  release(holder: string): Promise<number>;
+  pinsOf(ref: string): Promise<string[]>;
+  status(): Promise<AnalysisCacheStatus>;
+  /** Evicts unpinned entries, least recently used first, down to `targetBytes` (at most the cap). */
+  gc(targetBytes?: number): Promise<AnalysisGcResult>;
+  /** Sets the cap (absent: 2 GiB) and evicts down to it. */
+  setCap(capBytes?: number): Promise<AnalysisGcResult>;
+}

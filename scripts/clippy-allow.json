@@ -136,6 +136,14 @@
     "reason": "Tests build and inspect temporary cache trees by path; none is a library reader."
   },
   {
+    "path": "crates/fin-node/src/analysis",
+    "reason": "The analysis cache lists, stages, renames and removes its own files under server data (cache/analysis/); never a library path. Job outputs and its own files are opened through fin-shm's checked open."
+  },
+  {
+    "path": "crates/fin-node/tests/analysis_cache.rs",
+    "reason": "Tests build and inspect temporary cache and job trees by path; none is a library reader."
+  },
+  {
     "path": "crates/fin-audio/tests/a0.rs",
     "reason": "The A0 corpus reads its committed plan and expected files (and optional debug dumps) under the package directory; none is a library reader."
   },

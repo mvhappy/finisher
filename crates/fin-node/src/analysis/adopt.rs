@@ -1,0 +1,162 @@
+//! The adoption at open of the analysis cache (plan 8C Task 14; `store.rs`'s module docs):
+//! staging files go; a row whose files are gone is dropped; a pair of files without a row is
+//! adopted when its meta parses strictly, names it, its recipe recomputes its id and the
+//! artifact's size and BLAKE3 match (serving no project until a commit or `serve` names one);
+//! anything else under a kind's directory is deleted. Never fails the open over a leftover.
+
+// The cache's own files under server data, never a library path.
+#![allow(clippy::disallowed_methods)]
+
+use std::collections::BTreeSet;
+use std::io::Read;
+use std::path::Path;
+
+use fin_core::CoreError;
+use fin_core::analysis::{ArtifactKind, ArtifactRef};
+use serde::Serialize;
+
+use super::commit::{MAX_ARTIFACT_BYTES, META_CAP, Meta};
+use super::index::{Entry, cache_io};
+use super::store::{Cache, hex16, remove_any};
+
+/// What the adoption at open did.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Adopted {
+    /// Artifacts without a row that passed the checks and got one.
+    pub adopted: u64,
+    /// Artifacts (an artifact and its meta count once) or other names that were deleted.
+    pub deleted: u64,
+    /// Rows whose files were gone.
+    pub dropped: u64,
+    /// The index did not open (another schema version, a damaged file) and was made anew.
+    pub index_replaced: bool,
+    pub warnings: Vec<String>,
+}
+
+impl Cache {
+    /// The adoption at open (module docs).
+    pub(super) fn adopt(&mut self) -> Result<Adopted, CoreError> {
+        let mut out = Adopted::default();
+        let names = list(&self.root)?;
+        for (name, _) in &names {
+            if name.starts_with(".tmp-")
+                && let Err(e) = remove_any(&self.root.join(name))
+            {
+                out.warnings.push(format!("cannot remove {name}: {e}"));
+            }
+        }
+        for id in self.index.refs()? {
+            let present = ArtifactRef::parse(&id).is_ok_and(|r| self.present(&r));
+            if !present {
+                self.index.delete(&id)?;
+                out.dropped += 1;
+            }
+        }
+        let now = self.now();
+        for (name, is_dir) in names {
+            let Some(kind) = ArtifactKind::from_name(&name) else {
+                continue;
+            };
+            let dir = self.root.join(&name);
+            if !is_dir {
+                let _ = remove_any(&dir);
+                out.deleted += 1;
+                continue;
+            }
+            let mut groups: BTreeSet<String> = BTreeSet::new();
+            for (file, _) in list(&dir)? {
+                let stem = file
+                    .strip_suffix(".meta.json")
+                    .or_else(|| file.strip_suffix(".json"))
+                    .filter(|s| hex16(s));
+                match stem {
+                    Some(s) => {
+                        groups.insert(s.to_string());
+                    }
+                    None => {
+                        let _ = remove_any(&dir.join(&file));
+                        out.deleted += 1;
+                    }
+                }
+            }
+            for stem in groups {
+                let Ok(r) = ArtifactRef::new(kind, stem) else {
+                    continue;
+                };
+                if self.index.contains(&r.to_string())? {
+                    continue;
+                }
+                match self.verify(&r) {
+                    Some(meta) => {
+                        let entry = Entry {
+                            artifact: r.clone(),
+                            kind,
+                            fingerprint: meta.recipe.input.fingerprint.clone(),
+                            recipe: meta.recipe,
+                            bytes: meta.bytes,
+                            content_blake3: meta.content_blake3,
+                            duration_ms: meta.duration_ms,
+                            created_at: meta.created_at,
+                            last_use_at: now,
+                        };
+                        self.index.insert(&entry, &[])?;
+                        out.adopted += 1;
+                    }
+                    None => {
+                        let _ = remove_any(&self.file_of(&r));
+                        let _ = remove_any(&self.meta_of(&r));
+                        out.deleted += 1;
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// An artifact without a row: its meta parses (strictly), names it, its recipe recomputes
+    /// its id, and the artifact file has the meta's size and BLAKE3.
+    fn verify(&self, r: &ArtifactRef) -> Option<Meta> {
+        let mut text = Vec::new();
+        fin_shm::checked_open(&self.meta_of(r), META_CAP)
+            .ok()?
+            .read_to_end(&mut text)
+            .ok()?;
+        let meta: Meta = serde_json::from_slice(&text).ok()?;
+        if meta.artifact != r.to_string() || meta.recipe.check().is_err() {
+            return None;
+        }
+        if &meta.recipe.artifact_ref(r.kind) != r || meta.bytes > MAX_ARTIFACT_BYTES {
+            return None;
+        }
+        let file = fin_shm::checked_open(&self.file_of(r), meta.bytes).ok()?;
+        let mut hasher = blake3::Hasher::new();
+        let mut n = 0u64;
+        let mut reader = file.take(meta.bytes + 1);
+        let mut buf = vec![0u8; 1 << 16];
+        loop {
+            let got = reader.read(&mut buf).ok()?;
+            if got == 0 {
+                break;
+            }
+            n += got as u64;
+            hasher.update(&buf[..got]);
+        }
+        (n == meta.bytes && hasher.finalize().to_hex().as_str() == meta.content_blake3)
+            .then_some(meta)
+    }
+}
+
+/// The names in `dir`, each with whether it is a real directory (links are not followed).
+fn list(dir: &Path) -> Result<Vec<(String, bool)>, CoreError> {
+    let read = std::fs::read_dir(dir)
+        .map_err(|e| cache_io("io", format!("the analysis cache could not be listed: {e}")))?;
+    let mut out = Vec::new();
+    for e in read {
+        let e = e.map_err(|e| cache_io("io", format!("the analysis cache could not be listed: {e}")))?;
+        let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
+        out.push((e.file_name().to_string_lossy().into_owned(), is_dir));
+    }
+    out.sort();
+    Ok(out)
+}

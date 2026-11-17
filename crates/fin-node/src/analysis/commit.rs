@@ -1,0 +1,249 @@
+//! The checked commit of an artifact out of a cold plugin job's `out/` (plan 8C Decision 14;
+//! pl §3.5 rules 1–2), napi-free.
+//!
+//! The plugin answers `AnalyzeResult {artifacts: [{kind, file, bytes, contentBlake3}]}`; once its
+//! process has exited the host commits each artifact:
+//! 1. `file` must be a **plain name** (`[a-z0-9][a-z0-9._-]{0,63}`, no `..`, not a Windows
+//!    reserved name), joined by the host to **this job's** `out/` ([`plain_name`]);
+//! 2. the file is opened with `fin_shm::checked_open` (no link at any segment, a regular file
+//!    with `nlink == 1`) with the declared size as its cap, and its size must equal the declared
+//!    size (≤ 64 MiB);
+//! 3. it is **copied** into host memory with positional reads ([`read_output`]): a short read is
+//!    `truncated` (nothing is mapped, so never a `SIGBUS`), a file that grew is `size`;
+//! 4. the copy's BLAKE3 must be the declared `contentBlake3`, and the copy is parsed with the
+//!    fin-core type of its kind (`deny_unknown_fields`) and validated ([`parse_content`]);
+//! 5. the store writes it to `cache/analysis/.tmp-*`, renames it to `<kind>/<hex16>.json` beside
+//!    its host-written `<hex16>.meta.json` ([`Meta`]) and inserts the index row (`store.rs`).
+//!
+//! Any failure of the plugin's output is `PLUGIN_OUTPUT_INVALID {reason}` with `reason` one of
+//! `link`, `notRegular`, `linked`, `size`, `truncated`, `schema` (pl §13), never retried. A
+//! declared hash that does not match is `schema` with `rule: contentBlake3` (the result does not
+//! describe its file).
+
+// Job outputs and the cache's own files under server data, never a library path.
+#![allow(clippy::disallowed_methods)]
+
+use std::fs::File;
+use std::path::{Path, PathBuf};
+
+use fin_core::CoreError;
+use fin_core::analysis::{ArtifactKind, ArtifactRef, MAX_JSON_BYTES, Recipe, Transcript};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use super::index::cache_io;
+
+/// The largest artifact file (Decision 2: 64 MiB of JSON).
+pub const MAX_ARTIFACT_BYTES: u64 = MAX_JSON_BYTES as u64;
+
+/// The largest `<hex16>.meta.json` read at adoption.
+pub const META_CAP: u64 = 1 << 20;
+
+/// One artifact to commit: the plugin's declared `{file, bytes, contentBlake3}`, and the host's
+/// own `artifact` (computed from `recipe` before the job ran), the input's duration the content
+/// is validated against, and the projects it serves (none for a library stage).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CommitArgs {
+    /// The job's `out/` (absolute; the host's own path).
+    pub out_dir: PathBuf,
+    pub file: String,
+    pub bytes: u64,
+    pub content_blake3: String,
+    pub artifact: ArtifactRef,
+    pub recipe: Recipe,
+    pub duration_ms: u64,
+    #[serde(default)]
+    pub projects: Vec<String>,
+}
+
+/// What a commit made (fin-core's wire value): the entry, and whether the ref was cached already.
+pub use fin_core::analysis::AnalysisCommitted as Committed;
+
+/// `<kind>/<hex16>.meta.json`, written by the host beside each artifact: what the adoption at
+/// start needs to rebuild a row (the recipe recomputes the ref; the hash checks the file).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Meta {
+    pub artifact: String,
+    pub recipe: Recipe,
+    pub bytes: u64,
+    pub content_blake3: String,
+    pub duration_ms: u64,
+    pub created_at: i64,
+}
+
+/// `PLUGIN_OUTPUT_INVALID {reason, file?, rule?}`.
+pub fn invalid(reason: &str, message: impl Into<String>) -> CoreError {
+    CoreError::new("PLUGIN_OUTPUT_INVALID", message)
+        .with_details(json!({ "reason": reason }))
+        .with_fix("the analyzer wrote an output the host refuses; re-run it, and report it if it repeats")
+}
+
+fn bad_request(reason: &str, message: impl Into<String>) -> CoreError {
+    CoreError::new("INVALID_REQUEST", message)
+        .with_details(json!({ "reason": reason, "cache": "analysis" }))
+}
+
+const WINDOWS_RESERVED: [&str; 4] = ["con", "prn", "aux", "nul"];
+
+/// `[a-z0-9][a-z0-9._-]{0,63}`, no `..`, and not a Windows device name (`con`, `prn`, `aux`,
+/// `nul`, `com1`–`com9`, `lpt1`–`lpt9`, with or without an extension).
+pub fn plain_name(name: &str) -> bool {
+    let b = name.as_bytes();
+    let shape = (1..=64).contains(&b.len())
+        && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
+        && b.iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"._-".contains(c));
+    if !shape || name.contains("..") {
+        return false;
+    }
+    let stem = name.split('.').next().unwrap_or("");
+    let device = WINDOWS_RESERVED.contains(&stem)
+        || ((stem.starts_with("com") || stem.starts_with("lpt"))
+            && stem.len() == 4
+            && (b'1'..=b'9').contains(&stem.as_bytes()[3]));
+    !device
+}
+
+/// `SHM_REFUSED {reason}` of the plugin's file as `PLUGIN_OUTPUT_INVALID {reason}`; an I/O
+/// failure that is not the file's shape stays `CACHE_IO`.
+fn from_shm(e: CoreError) -> CoreError {
+    if e.code != fin_shm::SHM_REFUSED {
+        return e;
+    }
+    let reason = match e.details["reason"].as_str().unwrap_or_default() {
+        "link" => "link",
+        "hardLinked" | "busy" => "linked",
+        "notRegular" => "notRegular",
+        "overCap" | "sizeMismatch" | "changed" => "size",
+        "truncated" => "truncated",
+        "io" => return cache_io("io", format!("the job's output could not be read: {}", e.message)),
+        _ => "schema",
+    };
+    invalid(reason, e.message)
+}
+
+#[cfg(unix)]
+fn read_at(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
+    std::os::unix::fs::FileExt::read_at(file, buf, offset)
+}
+
+#[cfg(windows)]
+fn read_at(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
+    std::os::windows::fs::FileExt::seek_read(file, buf, offset)
+}
+
+/// Reads the plugin's file at `path` into host memory under the module's rules 2–3.
+/// `after_open` runs between the checks and the copy (a test fault: it may change the file).
+pub fn read_output(
+    path: &Path,
+    declared: u64,
+    after_open: Option<&mut (dyn FnMut() + Send)>,
+) -> Result<Vec<u8>, CoreError> {
+    let shown = path.file_name().map(|n| n.to_string_lossy().into_owned());
+    let size = |message: String| {
+        let mut e = invalid("size", message);
+        e.details["file"] = json!(shown);
+        e
+    };
+    if declared > MAX_ARTIFACT_BYTES {
+        return Err(size(format!(
+            "the artifact declares {declared} bytes, over {MAX_ARTIFACT_BYTES}"
+        )));
+    }
+    let file = fin_shm::checked_open(path, declared).map_err(from_shm)?;
+    let len = file
+        .metadata()
+        .map_err(|e| cache_io("io", format!("the job's output could not be read: {e}")))?
+        .len();
+    if len != declared {
+        return Err(size(format!(
+            "the artifact is {len} bytes, the result declares {declared}"
+        )));
+    }
+    if let Some(f) = after_open {
+        f();
+    }
+    let mut buf = vec![0u8; declared as usize];
+    let mut at = 0usize;
+    while at < buf.len() {
+        match read_at(&file, &mut buf[at..], at as u64) {
+            Ok(0) => {
+                return Err(invalid(
+                    "truncated",
+                    format!("the artifact ended at {at} of its {declared} bytes while it was copied"),
+                ));
+            }
+            Ok(n) => at += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => {
+                return Err(cache_io("io", format!("the job's output could not be read: {e}")));
+            }
+        }
+    }
+    let mut one = [0u8; 1];
+    loop {
+        match read_at(&file, &mut one, declared) {
+            Ok(0) => break,
+            Ok(_) => return Err(size("the artifact grew while it was copied".into())),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => {
+                return Err(cache_io("io", format!("the job's output could not be read: {e}")));
+            }
+        }
+    }
+    Ok(buf)
+}
+
+/// Parses and validates the **copy** with the fin-core type of `kind` (only `transcript` is made
+/// in 8C; the reserved kinds are refused before a job runs, so here they are `schema`).
+pub fn parse_content(kind: ArtifactKind, bytes: &[u8], duration_ms: u64) -> Result<(), CoreError> {
+    match kind {
+        ArtifactKind::Transcript => Transcript::from_json(bytes, duration_ms).map(drop),
+        other => Err(invalid(
+            "schema",
+            format!("no {other} artifact is made yet"),
+        )),
+    }
+}
+
+/// The host's own checks of a commit's arguments, before the plugin's file is touched: the
+/// recipe is well formed and makes `artifact` (the id is the host's, Decision 1).
+pub fn check_args(a: &CommitArgs) -> Result<(), CoreError> {
+    a.recipe.check()?;
+    if a.recipe.artifact_ref(a.artifact.kind) != a.artifact {
+        return Err(bad_request(
+            "recipe",
+            format!("{} is not the id of the recipe given with it", a.artifact),
+        ));
+    }
+    Ok(())
+}
+
+/// Every check of rule 1–4 on the plugin's output; the checked copy.
+pub fn checked_copy(
+    a: &CommitArgs,
+    after_open: Option<&mut (dyn FnMut() + Send)>,
+) -> Result<Vec<u8>, CoreError> {
+    if !plain_name(&a.file) {
+        let mut e = invalid(
+            "schema",
+            format!("{:?} is not a plain file name of this job's out/", a.file),
+        );
+        e.details["rule"] = json!("file");
+        return Err(e);
+    }
+    let bytes = read_output(&a.out_dir.join(&a.file), a.bytes, after_open)?;
+    let hash = blake3::hash(&bytes).to_hex();
+    if hash.as_str() != a.content_blake3 {
+        let mut e = invalid(
+            "schema",
+            "the artifact's BLAKE3 is not the contentBlake3 its result declares",
+        );
+        e.details["rule"] = json!("contentBlake3");
+        return Err(e);
+    }
+    parse_content(a.artifact.kind, &bytes, a.duration_ms)?;
+    Ok(bytes)
+}
