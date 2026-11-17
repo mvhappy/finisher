@@ -126,11 +126,14 @@ fn keyframe_blame(e: &CoreError, theirs: &[(&str, &Footprint)]) -> Option<String
 /// What the re-run of a carving op did at the head beyond its own frame (CORE-1): an
 /// overwrite insert, move or trim, a roll or a slide carves whatever lies where it lands
 /// *there*, so a stale one would delete or trim an item another author added since without a
-/// word. The first item or transition `rerun` (the op's diff at the head) removed or moved an
-/// edge of, that `ours` (its footprint in its own frame) neither removed nor touched, that our
-/// transaction did not create, that is not on a track or timeline the op removes, and that an
-/// intervening record created or changed, is `SAME_EDGE`, blamed on the earliest such record.
-/// `bound` names the ids our placeholders took at the head.
+/// word. The re-run may do at the head what the op did in its own frame, and no more: removing
+/// an item or transition `ours` (its footprint there) removed, or moving an edge of one it
+/// removed or moved that same edge of. The first item or transition `rerun` (the op's diff at
+/// the head) removed or moved an edge of beyond that (a removal where the op only trimmed or
+/// moved a parameter, another edge), that our transaction did not create, that is not on a
+/// track or timeline the op removes, and that an intervening record created or changed, is
+/// `SAME_EDGE`, blamed on the earliest such record. `bound` names the ids our placeholders
+/// took at the head.
 pub(super) fn carve_conflict(
     ours: &Footprint,
     rerun: &Diff,
@@ -138,10 +141,16 @@ pub(super) fn carve_conflict(
     created: &BTreeSet<String>,
     theirs: &[(&str, &Footprint)],
 ) -> Option<(&'static str, String)> {
-    let known = |x: &str| {
-        ours.removes.iter().chain(&ours.creates).any(|y| y == x)
-            || ours.touches.iter().any(|(y, _)| y == x)
-            || created.contains(x)
+    // What the op did to `x` in its own frame covers `c` at the head.
+    let covered = |x: &str, c: &crate::tx::Change| {
+        let ours_whole = ours.creates.iter().any(|y| y == x) || created.contains(x);
+        let removed = ours.removes.iter().any(|y| y == x);
+        let same_edge = c.edge.is_some_and(|e| {
+            ours.touches
+                .iter()
+                .any(|(y, t)| y == x && *t == Touch::Edge(e))
+        });
+        ours_whole || removed || same_edge
     };
     // What lies on a track or timeline the op removes (in its own frame, or at the head: a new
     // track of a removed timeline) goes with it: removing an entity someone else edited (put
@@ -167,12 +176,14 @@ pub(super) fn carve_conflict(
         .filter(|c| !with_container(c))
         .map(|c| {
             // An entity of ours is named by the placeholder that bound it.
-            bound
+            let x = bound
                 .iter()
                 .find(|(_, id)| **id == c.id)
-                .map_or(c.id.as_str(), |(p, _)| p.as_str())
+                .map_or(c.id.as_str(), |(p, _)| p.as_str());
+            (x, c)
         })
-        .filter(|x| !known(x))
+        .filter(|(x, c)| !covered(x, c))
+        .map(|(x, _)| x)
         .find_map(|x| {
             theirs.iter().find_map(|(tx, f)| {
                 let changed =
