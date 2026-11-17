@@ -31,8 +31,8 @@ pub use transcript::{
     TranscriptModels, WordTiming,
 };
 pub use words::{
-    MAX_QUOTE_CANDIDATES, WordEcho, WordRange, check_range, clip_span, echo, find_quote, normalise,
-    parse_words, words_within,
+    MAX_QUOTE_CANDIDATES, SourceRange, WordEcho, WordRange, check_range, clip_span, echo,
+    find_quote, normalise, parse_words, words_within,
 };
 
 use schemars::SchemaGenerator;

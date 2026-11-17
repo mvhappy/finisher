@@ -3,8 +3,8 @@
 //! transcript with global indices, and the echo `{words, text, sourceMs, timeline}`.
 
 use fin_core::analysis::{
-    Span, TWord, Transcript, TranscriptModels, WordRange, WordTiming, check_range, clip_span, echo,
-    find_quote, parse_words, words_within,
+    SourceRange, Span, TWord, Transcript, TranscriptModels, WordRange, WordTiming, check_range,
+    clip_span, echo, find_quote, normalise, parse_words, words_within,
 };
 use fin_core::{CoreError, Item, ItemBody, Rational};
 use serde_json::{Value, json};
@@ -63,10 +63,17 @@ fn wr(first: u32, last: u32) -> WordRange {
     WordRange { first, last }
 }
 
-const ALL: Span = Span {
-    start_ms: 0,
-    end_ms: u64::MAX,
-};
+/// No clip: the whole transcript is searched.
+const ALL: Option<SourceRange> = None;
+
+/// The source window `[from, to)` in whole milliseconds.
+fn ms(from: u64, to: u64) -> SourceRange {
+    SourceRange::from_ms(Span {
+        start_ms: from,
+        end_ms: to,
+    })
+    .unwrap()
+}
 
 fn assert_invalid(e: &CoreError, reason: &str) {
     assert_eq!(e.code, "WORD_RANGE_INVALID", "{e:?}");
@@ -136,7 +143,7 @@ fn parse_refuses_reversed_and_overflow() {
     ] {
         let e = parse_words(bad).unwrap_err();
         assert_invalid(&e, "syntax");
-        assert_eq!(e.details["input"], bad);
+        assert_eq!(e.details["words"], bad);
     }
 }
 
@@ -152,11 +159,11 @@ fn range_outside_transcript_invalid() {
     for bad in [wr(0, 10), wr(10, 10), wr(3, u32::MAX)] {
         let e = check_range(&t, None, bad).unwrap_err();
         assert_invalid(&e, "outOfRange");
-        assert_eq!(e.details["words"], 10);
+        assert_eq!(e.details["transcriptWords"], 10);
     }
     let e = check_range(&numbered(0), None, wr(0, 0)).unwrap_err();
     assert_invalid(&e, "outOfRange");
-    assert_eq!(e.details["words"], 0);
+    assert_eq!(e.details["transcriptWords"], 0);
 }
 
 /// Words 40–90 of a 120-word transcript sit in the clip's source range `[20 s, 45.4 s]`.
@@ -172,11 +179,12 @@ fn clip_view_uses_global_indices() {
     let span = clip_span(&clip).unwrap();
     assert_eq!(
         span,
-        Span {
-            start_ms: 20_000,
-            end_ms: 45_400
+        SourceRange {
+            start: r(20, 1),
+            end: r(227, 5)
         }
     );
+    assert_eq!(span, ms(20_000, 45_400));
     assert_eq!(words_within(&t, span), Some(wr(40, 90)));
     check_range(&t, Some(span), wr(40, 90)).unwrap();
     check_range(&t, Some(span), wr(55, 60)).unwrap();
@@ -191,33 +199,24 @@ fn clip_view_uses_global_indices() {
 
     // A word belongs to the clip when its midpoint is in the clip's half-open range, so the two
     // pieces of a split own each word exactly once. Word 45 is [22,500, 22,900], midpoint 22,700.
-    let left = Span {
-        start_ms: 20_000,
-        end_ms: 22_700,
-    };
-    let right = Span {
-        start_ms: 22_700,
-        end_ms: 45_400,
-    };
+    let left = ms(20_000, 22_700);
+    let right = ms(22_700, 45_400);
     assert_eq!(words_within(&t, left), Some(wr(40, 44)));
     assert_eq!(words_within(&t, right), Some(wr(45, 90)));
     // A clip between two words shows none, and refuses every index.
-    let gap = Span {
-        start_ms: 20_401,
-        end_ms: 20_499,
-    };
+    let gap = ms(20_401, 20_499);
     assert_eq!(words_within(&t, gap), None);
     let e = check_range(&t, Some(gap), wr(40, 40)).unwrap_err();
     assert_invalid(&e, "outsideClip");
     assert_eq!(e.details["clip"], Value::Null);
 
-    // A clip edge inside a millisecond rounds up (the same for both pieces of a split).
+    // A clip edge inside a millisecond stays exact, never rounded to one.
     let fractional = Item::clip("c2", "a1", r(0, 1), r(1, 3), r(1, 1));
     assert_eq!(
         clip_span(&fractional).unwrap(),
-        Span {
-            start_ms: 334,
-            end_ms: 1_334
+        SourceRange {
+            start: r(1, 3),
+            end: r(4, 3)
         }
     );
     // Only clips have a source range.
@@ -254,10 +253,7 @@ fn quote_matches_normalised_text() {
     let e = find_quote(&t, ALL, "ell").unwrap_err();
     assert_invalid(&e, "quoteNotFound");
     // The range a clip shows is the only one searched.
-    let late = Span {
-        start_ms: 4_000,
-        end_ms: 10_000,
-    };
+    let late = Some(ms(4_000, 10_000));
     assert_eq!(find_quote(&t, late, "hello").unwrap(), wr(9, 9));
     // An empty quote (or one of punctuation only) matches nothing.
     for q in ["", "  ", "?!"] {
@@ -272,7 +268,7 @@ fn quote_not_found_and_ambiguous() {
     let e = find_quote(&t, ALL, "the cat").unwrap_err();
     assert_invalid(&e, "quoteAmbiguous");
     assert_eq!(e.details["candidates"], json!(["w:0..w:1", "w:7..w:8"]));
-    assert_eq!(e.details["quote"], "the cat");
+    assert_eq!(e.details["words"], "the cat");
 
     let e = find_quote(&t, ALL, "the dog").unwrap_err();
     assert_invalid(&e, "quoteNotFound");
@@ -280,15 +276,9 @@ fn quote_not_found_and_ambiguous() {
 
     // Inside a clip over words 4–9, "the cat" is unique; outside it the earlier match is a
     // candidate the error names.
-    let tail = Span {
-        start_ms: 2_000,
-        end_ms: 5_000,
-    };
+    let tail = Some(ms(2_000, 5_000));
     assert_eq!(find_quote(&t, tail, "the cat").unwrap(), wr(7, 8));
-    let head = Span {
-        start_ms: 0,
-        end_ms: 2_000,
-    };
+    let head = Some(ms(0, 2_000));
     let e = find_quote(&t, head, "cat ran").unwrap_err();
     assert_invalid(&e, "quoteNotFound");
     assert_eq!(e.details["candidates"], json!(["w:8..w:9"]));
@@ -387,4 +377,146 @@ fn echo_has_source_and_timeline_times() {
     // The echo checks its range.
     assert_invalid(&echo(&t, wr(0, 6), None).unwrap_err(), "outOfRange");
     assert_invalid(&echo(&t, wr(0, 0), Some(&clip)).unwrap_err(), "outsideClip");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Review regressions (codex-o, 2026-11-17)
+// ---------------------------------------------------------------------------------------------
+
+/// A clip edge is an exact rational: a word whose midpoint is past it belongs to the clip even
+/// when the edge falls inside the millisecond before that midpoint.
+#[test]
+fn clip_edges_are_exact_not_rounded() {
+    // Word 0 is [333, 334] ms, midpoint 333.5 ms; word 1 is [1,000, 1,400] ms.
+    let t = transcript(vec![word("edge", 333, 334), word("next", 1_000, 1_400)]);
+    // A split at 1/3 s (333.33… ms): the midpoint is after it, so the right piece owns the word.
+    let left = Item::clip("l", "a1", r(0, 1), r(0, 1), r(1, 3));
+    let right = Item::clip("r", "a1", r(1, 3), r(1, 3), r(1, 1));
+    assert_eq!(words_within(&t, clip_span(&left).unwrap()), None);
+    assert_eq!(words_within(&t, clip_span(&right).unwrap()), Some(wr(0, 1)));
+    check_range(&t, Some(clip_span(&right).unwrap()), wr(0, 0)).unwrap();
+    let e = echo(&t, wr(0, 0), Some(&right)).unwrap();
+    assert_eq!(e.source_ms, [333, 334]);
+    // The edge exactly on the midpoint (333.5 ms = 667/2000 s): half-open, so the piece that
+    // starts there owns it.
+    let left = Item::clip("l", "a1", r(0, 1), r(0, 1), r(667, 2000));
+    let right = Item::clip("r", "a1", r(667, 2000), r(667, 2000), r(1, 1));
+    assert_eq!(words_within(&t, clip_span(&left).unwrap()), None);
+    assert_eq!(words_within(&t, clip_span(&right).unwrap()), Some(wr(0, 1)));
+    // An end just before the midpoint (333.4 ms) leaves the word out.
+    let short = Item::clip("s", "a1", r(0, 1), r(0, 1), r(1667, 5000));
+    assert_eq!(words_within(&t, clip_span(&short).unwrap()), None);
+}
+
+/// A `WordRange` built or deserialised with its ends reversed is refused, never indexed.
+#[test]
+fn reversed_range_refused_not_panicking() {
+    let t = numbered(10);
+    let reversed: WordRange = serde_json::from_value(json!({"first": 1, "last": 0})).unwrap();
+    assert_eq!(reversed, wr(1, 0));
+    assert_eq!(reversed.len(), 0);
+    assert!(reversed.is_empty());
+    assert!(!wr(0, 0).is_empty());
+    assert_eq!(wr(u32::MAX, 0).len(), 0);
+    let e = check_range(&t, None, reversed).unwrap_err();
+    assert_eq!(
+        e.details,
+        json!({"reason": "reversed", "words": "w:1..w:0"})
+    );
+    let clip = clip_over_40_to_90("c1");
+    let e = check_range(&numbered(120), Some(clip_span(&clip).unwrap()), wr(60, 50)).unwrap_err();
+    assert_invalid(&e, "reversed");
+    // The echo refuses it rather than panicking on an empty slice.
+    assert_invalid(&echo(&t, reversed, None).unwrap_err(), "reversed");
+    assert_invalid(&echo(&t, wr(u32::MAX, 0), None).unwrap_err(), "reversed");
+}
+
+/// Quotes match under full Unicode case folding, not lowercasing.
+#[test]
+fn quote_case_folds_beyond_lowercase() {
+    let t = sentence("Die Straße ist lang");
+    assert_eq!(find_quote(&t, ALL, "STRASSE").unwrap(), wr(1, 1));
+    assert_eq!(find_quote(&t, ALL, "die strasse").unwrap(), wr(0, 1));
+    assert_eq!(find_quote(&t, ALL, "STRAẞE IST").unwrap(), wr(1, 2));
+    let t = sentence("DIE STRASSE");
+    assert_eq!(find_quote(&t, ALL, "Straße").unwrap(), wr(1, 1));
+    // Ligatures, final sigma, long s, Greek iota subscript.
+    for (a, b) in [
+        ("ﬁne", "FINE"),
+        ("ΟΔΟΣ", "οδος"),
+        ("οδός", "ΟΔΌΣ"),
+        ("ſtraſſe", "STRASSE"),
+        ("ᾳ", "ΑΙ"),
+        ("ǅ", "ǆ"),
+    ] {
+        assert_eq!(normalise(a), normalise(b), "{a} ~ {b}");
+    }
+}
+
+/// The fold is a fixpoint and blind to case: a character, its uppercase and its lowercase all
+/// normalise alike, for every scalar value (the toolchain's Unicode tables, so the same on
+/// every target).
+#[test]
+fn normalise_folds_every_scalar_value() {
+    for c in (0..=0x10_FFFFu32).filter_map(char::from_u32) {
+        let n = normalise(&c.to_string());
+        let at = c as u32;
+        assert_eq!(normalise(&n), n, "not idempotent at U+{at:04X}");
+        let up: String = c.to_uppercase().collect();
+        let low: String = c.to_lowercase().collect();
+        assert_eq!(normalise(&up), n, "uppercase differs at U+{at:04X}");
+        assert_eq!(normalise(&low), n, "lowercase differs at U+{at:04X}");
+    }
+}
+
+/// Every refusal carries the contract's `{reason, words}`, `words` being the words as the
+/// caller gave them (a `w:` range or the quote), plus the reason's own diagnostics.
+#[test]
+fn every_refusal_has_reason_and_words() {
+    let t = sentence("the cat sat on the mat and the cat ran");
+    let shapes: Vec<(CoreError, Value)> = vec![
+        (
+            parse_words("w:01").unwrap_err(),
+            json!({"reason": "syntax", "words": "w:01"}),
+        ),
+        (
+            parse_words("w:9..w:3").unwrap_err(),
+            json!({"reason": "reversed", "words": "w:9..w:3"}),
+        ),
+        (
+            check_range(&t, None, wr(3, 2)).unwrap_err(),
+            json!({"reason": "reversed", "words": "w:3..w:2"}),
+        ),
+        (
+            check_range(&t, None, wr(0, 10)).unwrap_err(),
+            json!({"reason": "outOfRange", "words": "w:0..w:10", "transcriptWords": 10}),
+        ),
+        (
+            check_range(
+                &numbered(120),
+                Some(clip_span(&clip_over_40_to_90("c")).unwrap()),
+                wr(10, 10),
+            )
+            .unwrap_err(),
+            json!({"reason": "outsideClip", "words": "w:10", "clip": "w:40..w:90"}),
+        ),
+        (
+            find_quote(&t, ALL, "the dog").unwrap_err(),
+            json!({"reason": "quoteNotFound", "words": "the dog", "candidates": [], "count": 0}),
+        ),
+        (
+            find_quote(&t, ALL, "the cat").unwrap_err(),
+            json!({
+                "reason": "quoteAmbiguous",
+                "words": "the cat",
+                "candidates": ["w:0..w:1", "w:7..w:8"],
+                "count": 2,
+            }),
+        ),
+    ];
+    for (e, want) in shapes {
+        assert_eq!(e.code, "WORD_RANGE_INVALID", "{e:?}");
+        assert_eq!(e.details, want, "{e:?}");
+        assert!(e.fix.is_some(), "{e:?}");
+    }
 }

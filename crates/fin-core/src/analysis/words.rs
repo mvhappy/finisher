@@ -3,15 +3,18 @@
 //! - `w:<a>..w:<b>` names words `a` to `b` of a transcript, 0-based and **inclusive** of both
 //!   ends (`w:182..w:240` is 59 words); `w:<a>` alone is one word ([`parse_words`]).
 //! - Indices are the **transcript's**, never a clip's: a clip shows the words its source range
-//!   covers ([`clip_span`], [`words_within`]) with their global indices, and a range outside
-//!   them is refused ([`check_range`]).
+//!   covers ([`clip_span`], [`words_within`]; its edges are exact rationals, never rounded) with
+//!   their global indices, and a range outside them is refused ([`check_range`]).
 //! - `--quote "<text>"` matches the **display** text (never the spoken form), normalised:
-//!   case-folded, punctuation dropped, whitespace collapsed; it must match whole words exactly
-//!   once in the clip's range ([`find_quote`]).
+//!   case-folded (full Unicode folding), punctuation dropped, whitespace collapsed
+//!   ([`normalise`]); it must match whole words exactly once in the clip's range
+//!   ([`find_quote`]).
 //! - Every resolution echoes `{words, text, sourceMs, timeline}` ([`echo`]).
 //!
-//! Refusals are `WORD_RANGE_INVALID {reason, …}` with `reason` one of `syntax`, `reversed`,
-//! `outOfRange`, `outsideClip`, `quoteNotFound` or `quoteAmbiguous`.
+//! Refusals are `WORD_RANGE_INVALID {reason, words, …}`: `words` is what the caller addressed,
+//! as given (the `w:` range, or the quote's text), and `reason` is one of `syntax`, `reversed`,
+//! `outOfRange` (with `transcriptWords`), `outsideClip` (with `clip`), `quoteNotFound` or
+//! `quoteAmbiguous` (both with `candidates` and `count`).
 
 use std::fmt;
 
@@ -36,14 +39,15 @@ pub struct WordRange {
 }
 
 impl WordRange {
-    /// The number of words (`last − first + 1`; a range is never empty).
+    /// The number of words, `last − first + 1`. A reversed range (`first > last`, which only a
+    /// hand-built or deserialised one can be; [`check_range`] refuses it) has none.
     pub fn len(&self) -> u64 {
-        u64::from(self.last) - u64::from(self.first) + 1
+        (u64::from(self.last) + 1).saturating_sub(u64::from(self.first))
     }
 
-    /// Never true: a range names at least one word (for clippy's `len` without `is_empty`).
+    /// True only for a reversed range: a parsed one names at least one word.
     pub fn is_empty(&self) -> bool {
-        false
+        self.first > self.last
     }
 }
 
@@ -71,6 +75,30 @@ pub struct WordEcho {
     pub timeline: Option<[Rational; 2]>,
 }
 
+/// A source window `[start, end)` in seconds with exact rational edges: a clip's edge need not
+/// fall on a whole millisecond, and is never rounded to one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SourceRange {
+    pub start: Rational,
+    pub end: Rational,
+}
+
+impl SourceRange {
+    /// The window of a span of whole milliseconds, `[startMs, endMs)`.
+    pub fn from_ms(span: Span) -> Result<SourceRange, CoreError> {
+        let at = |ms: u64| -> Result<Rational, CoreError> {
+            Rational::new(
+                i64::try_from(ms).map_err(|_| crate::time::overflow())?,
+                1000,
+            )
+        };
+        Ok(SourceRange {
+            start: at(span.start_ms)?,
+            end: at(span.end_ms)?,
+        })
+    }
+}
+
 fn invalid(reason: &str, message: impl Into<String>, mut details: Value) -> CoreError {
     details["reason"] = json!(reason);
     CoreError::new("WORD_RANGE_INVALID", message).with_details(details)
@@ -86,14 +114,14 @@ fn index(s: &str) -> Option<u32> {
 }
 
 /// Parses `w:<a>..w:<b>` (inclusive) or `w:<a>`. Indices are canonical decimals (no sign, no
-/// leading zero) within `u32`; anything else is `WORD_RANGE_INVALID {reason: syntax, input}`,
-/// and `a > b` is `{reason: reversed, input}`.
+/// leading zero) within `u32`; anything else is `WORD_RANGE_INVALID {reason: syntax, words}`,
+/// and `a > b` is `{reason: reversed, words}`, `words` being the input.
 pub fn parse_words(s: &str) -> Result<WordRange, CoreError> {
     let syntax = || {
         invalid(
             "syntax",
             format!("{s:?} is not a word range"),
-            json!({"input": s}),
+            json!({"words": s}),
         )
         .with_fix(GRAMMAR_FIX)
     };
@@ -109,40 +137,35 @@ pub fn parse_words(s: &str) -> Result<WordRange, CoreError> {
         return Err(invalid(
             "reversed",
             format!("{s:?} runs backwards: w:{first} is after w:{last}"),
-            json!({"input": s}),
+            json!({"words": s}),
         )
         .with_fix(format!("write w:{last}..w:{first}")));
     }
     Ok(WordRange { first, last })
 }
 
-/// A word's midpoint, in half-milliseconds (`startMs + endMs`).
-fn mid2(w: &TWord) -> u128 {
-    u128::from(w.start_ms) + u128::from(w.end_ms)
+/// Whether a word's midpoint, `(startMs + endMs) / 2` ms, is before `at` seconds, compared
+/// exactly as `(startMs + endMs) × den < 2000 × num` in `u128` (the left side is below
+/// `2⁶⁵ × 2⁶³`). Nothing is before a negative `at`.
+fn mid_before(w: &TWord, at: Rational) -> bool {
+    let Ok(edge) = u128::try_from(2000 * i128::from(at.num())) else {
+        return false;
+    };
+    let mid2 = u128::from(w.start_ms) + u128::from(w.end_ms);
+    mid2 * u128::from(at.den().unsigned_abs()) < edge
 }
 
-/// The words a source span shows: those whose **midpoint** lies in `[startMs, endMs)`, so the
-/// two pieces of a split clip own each word exactly once. Words are in order and do not
-/// overlap, so the set is one contiguous range; `None` when it is empty.
-pub fn words_within(t: &Transcript, within: Span) -> Option<WordRange> {
-    let (lo, hi) = (
-        2 * u128::from(within.start_ms),
-        2 * u128::from(within.end_ms),
-    );
-    let first = t.words.partition_point(|w| mid2(w) < lo);
-    let end = t.words.partition_point(|w| mid2(w) < hi);
+/// The words a source window shows: those whose **midpoint** lies in `[start, end)`, against
+/// the window's exact edges, so the two pieces of a split clip own each word exactly once.
+/// Words are in order and do not overlap, so the set is one contiguous range; `None` when it
+/// is empty.
+pub fn words_within(t: &Transcript, within: SourceRange) -> Option<WordRange> {
+    let first = t.words.partition_point(|w| mid_before(w, within.start));
+    let end = t.words.partition_point(|w| mid_before(w, within.end));
     (first < end).then(|| WordRange {
         first: first as u32,
         last: (end - 1) as u32,
     })
-}
-
-/// `⌈r × 1000⌉` in milliseconds, held at 0 below.
-fn ceil_ms(r: Rational) -> u64 {
-    let n = i128::from(r.num()) * 1000;
-    let d = i128::from(r.den());
-    let q = n.div_euclid(d) + i128::from(n.rem_euclid(d) != 0);
-    q.clamp(0, i128::from(u64::MAX)) as u64
 }
 
 fn clip_parts(item: &Item) -> Result<(Rational, Rational), CoreError> {
@@ -161,43 +184,59 @@ fn clip_parts(item: &Item) -> Result<(Rational, Rational), CoreError> {
     }
 }
 
-/// A clip's source range, `[sourceIn, sourceIn + duration × speed)`, in milliseconds: each edge
-/// is rounded **up** to the next whole millisecond (transcript times are whole milliseconds),
-/// so the pieces of a split share their edge. Only a clip has one (else `INVALID_OP`).
-pub fn clip_span(item: &Item) -> Result<Span, CoreError> {
+/// A clip's source range, `[sourceIn, sourceIn + duration × speed)`, exactly (so the pieces of
+/// a split share their edge). Only a clip has one (else `INVALID_OP`).
+pub fn clip_span(item: &Item) -> Result<SourceRange, CoreError> {
     let (source_in, speed) = clip_parts(item)?;
-    let out = source_in.checked_add(item.duration.checked_mul(speed)?)?;
-    Ok(Span {
-        start_ms: ceil_ms(source_in),
-        end_ms: ceil_ms(out),
+    let end = source_in.checked_add(item.duration.checked_mul(speed)?)?;
+    Ok(SourceRange {
+        start: source_in,
+        end,
     })
 }
 
-/// Checks `r` against the transcript (`outOfRange {words}` past its last word) and, when a
-/// clip's span is given, against the words it shows (`outsideClip {clip}`, `clip` being the
-/// range it shows, or `null` when it shows none).
-pub fn check_range(t: &Transcript, within: Option<Span>, r: WordRange) -> Result<(), CoreError> {
+/// Checks `r`, whose `words` every refusal carries: a reversed range (`first > last`, built by
+/// hand or deserialised) is `reversed`; one past the transcript's last word is
+/// `outOfRange {transcriptWords}`; and, when a clip's window is given, one outside the words it
+/// shows is `outsideClip {clip}`, `clip` being the range it shows (`null` when it shows none).
+pub fn check_range(
+    t: &Transcript,
+    within: Option<SourceRange>,
+    r: WordRange,
+) -> Result<(), CoreError> {
+    if r.is_empty() {
+        let forwards = WordRange {
+            first: r.last,
+            last: r.first,
+        };
+        return Err(invalid(
+            "reversed",
+            format!("{r} runs backwards: w:{} is after w:{}", r.first, r.last),
+            json!({"words": r.to_string()}),
+        )
+        .with_fix(format!("write {forwards}")));
+    }
     let n = t.words.len();
     if r.last as usize >= n {
         return Err(invalid(
             "outOfRange",
             format!("{r} is past the transcript's {n} words"),
-            json!({"range": r.to_string(), "words": n}),
+            json!({"words": r.to_string(), "transcriptWords": n}),
         )
         .with_fix(match n {
             0 => "the transcript has no words".to_string(),
             _ => format!("use indices w:0..w:{}", n - 1),
         }));
     }
-    if let Some(span) = within {
-        let shown = words_within(t, span);
+    if let Some(window) = within {
+        let shown = words_within(t, window);
         let inside = shown.is_some_and(|s| s.first <= r.first && r.last <= s.last);
         if !inside {
             let clip = shown.map(|s| s.to_string());
             return Err(invalid(
                 "outsideClip",
                 format!("{r} is outside the clip's words"),
-                json!({"range": r.to_string(), "clip": clip}),
+                json!({"words": r.to_string(), "clip": clip}),
             )
             .with_fix(match clip {
                 Some(c) => format!("the clip shows {c}"),
@@ -208,13 +247,27 @@ pub fn check_range(t: &Transcript, within: Option<Span>, r: WordRange) -> Result
     Ok(())
 }
 
-/// The normalised form a quote is matched in: case-folded, every character that is neither a
-/// letter, a digit nor whitespace dropped, and the whitespace collapsed to one space.
+/// Full Unicode case folding of one character: lowercase, uppercase, then lowercase again, with
+/// std's full (multi-character, context-free) mappings. Lowercasing alone misses the foldings
+/// that only exist through uppercase (`ß`, `ẞ` and `SS` all fold to `ss`, `ﬁ` to `fi`, `ſ` to
+/// `s`, `µ` to `μ`, `ᾳ` to `αι`); the first lowercase puts every case variant of a letter on
+/// one path (`ẞ` → `ß` → `SS` → `ss`). Like CaseFolding.txt's full folding it ignores language
+/// (no Turkic dotless i). The tables are the toolchain's (pinned by `rust-toolchain.toml`), so
+/// the fold is the same on every target, wasm32 included, and needs no dependency.
+fn fold(c: char) -> impl Iterator<Item = char> {
+    c.to_lowercase()
+        .flat_map(char::to_uppercase)
+        .flat_map(char::to_lowercase)
+}
+
+/// The normalised form a quote is matched in: case-folded ([`fold`]), then every character that
+/// is neither a letter, a digit nor whitespace dropped (after folding, so a mark the fold adds,
+/// as in `İ` → `i̇`, goes too), and the whitespace collapsed to one space.
 pub fn normalise(s: &str) -> String {
     let kept: String = s
         .chars()
+        .flat_map(fold)
         .filter(|c| c.is_alphanumeric() || c.is_whitespace())
-        .flat_map(char::to_lowercase)
         .collect();
     kept.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -249,20 +302,31 @@ fn quote_matches(t: &Transcript, quote: &[String]) -> Vec<WordRange> {
         .collect()
 }
 
-/// Finds `quote` in the words the span shows: it must match whole words of the normalised
-/// display text ([`normalise`]; a word of punctuation alone is passed over) **exactly once**.
-/// No match is `WORD_RANGE_INVALID {reason: quoteNotFound, quote, candidates, count}`, the
-/// candidates being matches elsewhere in the transcript (outside the span); several are
-/// `{reason: quoteAmbiguous, quote, candidates, count}`. Candidates are `w:` ranges, at most
-/// [`MAX_QUOTE_CANDIDATES`]; `count` is the total.
-pub fn find_quote(t: &Transcript, within: Span, quote: &str) -> Result<WordRange, CoreError> {
+/// Finds `quote` in the words a clip's window shows (`None`: the whole transcript, as for an
+/// asset's): it must match whole words of the normalised display text ([`normalise`]; a word of
+/// punctuation alone is passed over) **exactly once**. No match is
+/// `WORD_RANGE_INVALID {reason: quoteNotFound, words, candidates, count}`, `words` being the
+/// quote as given and the candidates its matches elsewhere in the transcript (outside the
+/// window); several are `{reason: quoteAmbiguous, words, candidates, count}`. Candidates are
+/// `w:` ranges, at most [`MAX_QUOTE_CANDIDATES`]; `count` is the total.
+pub fn find_quote(
+    t: &Transcript,
+    within: Option<SourceRange>,
+    quote: &str,
+) -> Result<WordRange, CoreError> {
     let want: Vec<String> = normalise(quote)
         .split(' ')
         .filter(|p| !p.is_empty())
         .map(String::from)
         .collect();
     let all = quote_matches(t, &want);
-    let shown = words_within(t, within);
+    let shown = match within {
+        Some(window) => words_within(t, window),
+        None => t.words.len().checked_sub(1).map(|last| WordRange {
+            first: 0,
+            last: last as u32,
+        }),
+    };
     let inside = |m: &WordRange| shown.is_some_and(|s| s.first <= m.first && m.last <= s.last);
     let (hits, elsewhere): (Vec<WordRange>, Vec<WordRange>) = all.into_iter().partition(inside);
     let refuse = |reason: &str, message: String, list: &[WordRange], fix: &str| {
@@ -274,7 +338,7 @@ pub fn find_quote(t: &Transcript, within: Span, quote: &str) -> Result<WordRange
         invalid(
             reason,
             message,
-            json!({"quote": quote, "candidates": candidates, "count": list.len()}),
+            json!({"words": quote, "candidates": candidates, "count": list.len()}),
         )
         .with_fix(fix)
     };
@@ -295,13 +359,13 @@ pub fn find_quote(t: &Transcript, within: Span, quote: &str) -> Result<WordRange
     }
 }
 
-/// The echo of `r` ([`WordEcho`]): checked first ([`check_range`], against the clip's span when
-/// a clip is given). The timeline span maps the source span through the clip:
-/// `start + (source − sourceIn) / speed`, held inside `[start, start + duration]` (a word the
-/// clip's edge cuts shows only its visible part).
+/// The echo of `r` ([`WordEcho`]): checked first ([`check_range`], against the clip's window
+/// when a clip is given), so a reversed range is refused before any indexing. The timeline span
+/// maps the source span through the clip: `start + (source − sourceIn) / speed`, held inside
+/// `[start, start + duration]` (a word the clip's edge cuts shows only its visible part).
 pub fn echo(t: &Transcript, r: WordRange, clip: Option<&Item>) -> Result<WordEcho, CoreError> {
-    let span = clip.map(clip_span).transpose()?;
-    check_range(t, span, r)?;
+    let window = clip.map(clip_span).transpose()?;
+    check_range(t, window, r)?;
     let words = &t.words[r.first as usize..=r.last as usize];
     let text = words
         .iter()
