@@ -91,7 +91,7 @@ export type FinRpcTag = RpcGroup.Rpcs<typeof FinRpcs>["_tag"];
  */
 /** `libraryRoot`, `registryPaths`: `library.add`'s root and `registry.add`'s folder and root file, checked against a device's roots (5B Decision 32). */
 /** `pluginCommand`: `plugin.command.run`'s `name` as whether that command writes (`RuleFacts.commandWrites`). */
-export type ResolverName = "project" | "openDir" | "createDir" | "probePath" | "importDir" | "outDir" | "outFile" | "libraryRoot" | "registryPaths" | "branch" | "jobProject" | "jobKind" | "job" | "review" | "pluginCommand";
+export type ResolverName = "project" | "openDir" | "createDir" | "probePath" | "importDir" | "outDir" | "outFile" | "libraryRoot" | "registryPaths" | "txPaths" | "branch" | "jobProject" | "jobKind" | "job" | "review" | "pluginCommand";
 
 /** Resolved facts an escalation may read. */
 export interface RuleFacts {
@@ -262,7 +262,7 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
   },
   // Protocol 2: the probe is for `projectId`; an agent or MCP principal probes only inside its folder.
   "asset.probe": { scopes: ["project.write"], resolve: ["project", "branch", "probePath"] },
-  "tx.commit": { scopes: ["project.write"], resolve: BRANCH, writes: ["tx.branch"] },
+  "tx.commit": { scopes: ["project.write"], resolve: [...BRANCH, "txPaths"], writes: ["tx.branch"] }, // txPaths: its `asset.add` files reached as a probe's path (audit CTRL-9)
   "snapshot.get": { scopes: ["project.read"], resolve: BRANCH },
   "ops.subscribe": { scopes: ["project.read"], resolve: BRANCH },
   "project.status": { scopes: ["project.read"], resolve: PROJECT },
