@@ -69,6 +69,20 @@ test("subjects: Conventional Commits types, `merge:` too, pass", () => {
     assert.equal(subjectFinding(s), null, s);
 });
 
+test("subjects: git's own default merge subjects pass, each form", () => {
+  for (const s of [
+    "Merge branch 'side'",
+    "Merge branch 'sp6d-t18' into sp6d-t19",
+    "Merge branch 'sp6f' of https://git.home.olhapi.com/olhapi/finisher into sp6f",
+    "Merge remote-tracking branch 'home/sp4c-edit-breadth' into sp6e-t16",
+    "Merge remote-tracking branch 'refs/remotes/home/sp6e-export' into sp6e-contain",
+    "Merge remote-tracking branch 'origin/main'",
+    "Merge commit '23aad268' into sp6d-t28",
+    "Merge commit '23aad268'",
+  ])
+    assert.equal(subjectFinding(s), null, s);
+});
+
 test("subjects: wip in any spelling is COMMIT_WIP", () => {
   for (const s of ["wip(media): matte encode", "wip: x", "WIP: x", "WIP x", "wip", "Wip(compositor)!: y"])
     assert.equal(subjectFinding(s)?.code, "COMMIT_WIP", s);
@@ -76,8 +90,11 @@ test("subjects: wip in any spelling is COMMIT_WIP", () => {
 
 test("subjects: anything else is COMMIT_NOT_CONVENTIONAL", () => {
   for (const s of [
-    "Merge remote-tracking branch 'home/sp4c-edit-breadth' into sp6e-t16",
-    "Merge branch 'x'",
+    "Merge stuff",
+    "Merge branch side",
+    "Merge home/sp6d-t15 (23aad268) into sp6d-t16",
+    "Merge pull request #1 from someone/branch",
+    "merge branch 'x'",
     'Revert "feat: a"',
     "fixup! feat: a",
     "squash! feat: a",
@@ -113,16 +130,40 @@ test("a wip commit not yet on the base fails, merged in through a true merge too
   assert.doesNotMatch(r.out, /merge: side into work/);
 });
 
-test("a default `Merge branch` subject in range fails", () => {
+test("git's default merge subjects in range pass: a branch, a remote-tracking branch, a commit", () => {
+  const { root } = repo();
+  const side = (name) => {
+    git(root, "checkout", "-q", "-b", name, "work");
+    const sha = commit(root, `feat: ${name}`);
+    git(root, "checkout", "-q", "work");
+    commit(root, `fix: before ${name}`);
+    return sha;
+  };
+  side("a");
+  git(root, "merge", "-q", "--no-ff", "--no-edit", "a");
+  const b = side("b");
+  git(root, "update-ref", "refs/remotes/home/b", b);
+  git(root, "merge", "-q", "--no-ff", "--no-edit", "home/b");
+  const c = side("c");
+  git(root, "merge", "-q", "--no-ff", "--no-edit", c);
+  const subjects = git(root, "log", "--merges", "--format=%s").split("\n");
+  assert.deepEqual(subjects, [`Merge commit '${c}' into work`, "Merge remote-tracking branch 'home/b' into work", "Merge branch 'a' into work"]);
+  const r = gate(root);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /9 commit\(s\) in home\/sp4c-edit-breadth\.\.HEAD/);
+});
+
+test("a wip commit brought in by a default merge still fails", () => {
   const { root } = repo();
   git(root, "checkout", "-q", "-b", "side");
-  commit(root, "feat: side");
+  const wip = commit(root, "WIP half done");
   git(root, "checkout", "-q", "work");
   commit(root, "fix: other");
   git(root, "merge", "-q", "--no-ff", "--no-edit", "side");
   const r = gate(root);
   assert.equal(r.code, 1, r.out);
-  assert.match(r.out, /COMMIT_NOT_CONVENTIONAL: [0-9a-f]{12} Merge branch 'side'/);
+  assert.match(r.out, new RegExp(`COMMIT_WIP: ${wip.slice(0, 12)} WIP half done`));
+  assert.doesNotMatch(r.out, /Merge branch 'side'/);
 });
 
 test("the default bases, in order: home/sp4c-edit-breadth, origin/sp4c-edit-breadth, origin/main", () => {

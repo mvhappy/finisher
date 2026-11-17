@@ -1,8 +1,9 @@
 // The commit-message gate (readiness audit XCUT-12, owner decision D7): every commit subject
 // in range follows Conventional Commits (AGENTS.md), with `merge:` allowed as a type, and none is
-// a `wip` commit (COMMIT_WIP), which must be reworded or squashed before it merges. A default
-// `Merge branch …` / `Merge remote-tracking branch …` subject is not Conventional: write
-// `merge: <what> into <where>`.
+// a `wip` commit in any spelling (COMMIT_WIP), which must be reworded or squashed before it
+// merges. git's own default merge subjects pass too (`Merge branch '…'`, `Merge remote-tracking
+// branch '…'`, `Merge commit '…'`, with git's ` of <url>` and ` into <branch>`; coordinator
+// decision 2026-11-17: D7 asked for the `wip` gate, and in-flight branches carry them).
 //
 // The range is the commits not yet landed, so history already on the integration branch (its
 // eleven `wip(...)` commits among it) never fails a run: `<base>..<head>`, merges and the
@@ -23,12 +24,13 @@ export const DEFAULT_BASES = ["home/sp4c-edit-breadth", "origin/sp4c-edit-breadt
 const TYPES = ["feat", "fix", "docs", "style", "refactor", "perf", "test", "build", "ci", "chore", "revert", "merge"];
 const CONVENTIONAL = new RegExp(`^(${TYPES.join("|")})(\\([^()\\s][^()]*\\))?!?: \\S`);
 const WIP = /^wip\b/i;
+const GIT_MERGE = /^Merge (branch|remote-tracking branch|commit) '[^']+'( of \S+)?( into \S+)?$/;
 
 /** The finding for one subject, or null when it is a Conventional Commits subject. */
 export function subjectFinding(subject) {
   if (WIP.test(subject)) return { code: "COMMIT_WIP", hint: "reword or squash it before it merges" };
-  if (CONVENTIONAL.test(subject)) return null;
-  return { code: "COMMIT_NOT_CONVENTIONAL", hint: `not \`<type>(<scope>)!: <summary>\` with a type of ${TYPES.join(", ")}` };
+  if (CONVENTIONAL.test(subject) || GIT_MERGE.test(subject)) return null;
+  return { code: "COMMIT_NOT_CONVENTIONAL", hint: `not \`<type>(<scope>)!: <summary>\` with a type of ${TYPES.join(", ")}, nor git's own merge subject` };
 }
 
 function git(root, args) {

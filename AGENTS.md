@@ -1,7 +1,7 @@
 # Finisher agent rules
 
 - Prefix shell commands with `rtk`.
-- Conventional Commits, `merge:` for merges, never a `wip` commit (`scripts/check-commit-messages.mjs`, in `pnpm gates`).
+- Conventional Commits (`merge:` or git's own merge subject for merges), never a `wip` commit (`scripts/check-commit-messages.mjs`, in `pnpm gates`).
 - Pin GitHub Actions to commit SHAs.
 - No GPL/LGPL/AGPL/SSPL/EUPL dependencies in shipped code.
 - Primitive ops live only in `fin-core`, one module per op.

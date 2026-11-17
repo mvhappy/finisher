@@ -34,8 +34,9 @@ their build scripts, not in clippy. A check-only run can skip the SVT-AV1 C buil
 the `.deb` into a user directory and add its `usr/bin` to `PATH`).
 
 Commit messages: `pnpm gates` checks every subject in the commits not yet landed against
-Conventional Commits (`merge: <what> into <where>` for merges, not git's default `Merge branch …`)
-and refuses `wip` commits (`scripts/check-commit-messages.mjs`). The range is
+Conventional Commits (`merge: <what> into <where>` for merges; git's own `Merge branch '…'`,
+`Merge remote-tracking branch '…'` and `Merge commit '…'` pass too) and refuses `wip` commits
+(`scripts/check-commit-messages.mjs`). The range is
 `$FIN_GATE_BASE..$FIN_GATE_HEAD`; FIN_GATE_HEAD defaults to `HEAD` and FIN_GATE_BASE to the first
 of `home/sp4c-edit-breadth`, `origin/sp4c-edit-breadth` and `origin/main` that exists, so history
 already on the integration branch never fails a run. CI sets both to the push's or the PR's range.
