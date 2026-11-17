@@ -3,7 +3,8 @@
 import { readFileSync } from "node:fs";
 import { calculateJwkThumbprint, exportJWK, generateKeyPair, type JWK, SignJWT } from "jose";
 import { describe, expect, test } from "vitest";
-import { athOf, DpopVerifier, dpopRefusal, MAX_REMEMBERED_JTI, readProof } from "../src/auth/dpop.ts";
+import { MAX_LIVE_DEVICES, MAX_PENDING } from "@finisher/contracts";
+import { athOf, DpopVerifier, dpopRefusal, MAX_REMEMBERED_JTI, MAX_REMEMBERED_PER_KEY, readProof } from "../src/auth/dpop.ts";
 import { NONCE_ROTATE_MS, Nonces } from "../src/auth/nonces.ts";
 
 const FIX = JSON.parse(readFileSync(new URL("../../../tests/fixtures/auth/dpop.json", import.meta.url), "utf8"));
@@ -187,6 +188,25 @@ describe("DPoP", () => {
     expect(await verifier.verify(await proof(k, { iat, nonce: nonces.current() }), check)).toMatchObject({ reason: "replayCache" });
     expect(await verifier.verify(first, check)).toMatchObject({ reason: "replay" });
     expect(MAX_REMEMBERED_JTI).toBe(65_536);
+  });
+
+  test("one key cannot fill the replay cache for the others (CTRL-1)", async () => {
+    const c = clock();
+    const nonces = new Nonces(c.now);
+    const verifier = new DpopVerifier(nonces, c.now, 10, 3);
+    const [noisy, quiet] = [await keypair(), await keypair()];
+    const check = { method: "POST", url: URL_TOKEN, allowedOrigins: [ORIGIN], knownKey: () => true };
+    const iat = () => Math.floor(c.now() / 1000);
+    for (let i = 0; i < 3; i++) expect((await verifier.verify(await proof(noisy, { iat: iat(), nonce: nonces.current() }), check)).ok).toBe(true);
+    expect(await verifier.verify(await proof(noisy, { iat: iat(), nonce: nonces.current() }), check)).toMatchObject({ code: "DPOP_INVALID", reason: "keyCache" });
+    expect(verifier.remembered).toBe(3);
+    // Another key still gets in.
+    expect((await verifier.verify(await proof(quiet, { iat: iat(), nonce: nonces.current() }), check)).ok).toBe(true);
+    // Once the noisy key's nonces expired, its share is free again.
+    c.advance(2 * NONCE_ROTATE_MS);
+    expect((await verifier.verify(await proof(noisy, { iat: iat(), nonce: nonces.current() }), check)).ok).toBe(true);
+    expect(verifier.remembered).toBe(1);
+    expect(MAX_REMEMBERED_PER_KEY * (MAX_LIVE_DEVICES + MAX_PENDING)).toBeLessThan(MAX_REMEMBERED_JTI);
   });
 
   test("ath_required_with_token", async () => {
