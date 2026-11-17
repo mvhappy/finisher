@@ -26,7 +26,12 @@ pub fn rebuild_project(
     let opts = OpenOptions::default();
     opts.check_local(db_path.parent().unwrap_or(server_data))?;
     let identity = server_identity(server_data)?;
-    let kind = storage_kind::resolve(project_dir, file.storage_override.as_ref()).0;
+    let kind = storage_kind::resolve(
+        project_dir,
+        file.storage.as_deref(),
+        file.storage_override.as_ref(),
+    )
+    .0;
     let plan = Plan {
         db_path: &db_path,
         project_dir,

@@ -319,7 +319,11 @@ pub(super) fn probe(dir: &Path) -> StorageKind {
     classify_windows(&text, &facts)
 }
 
+/// No probe here (iOS, Android, any other target): a sync folder of an unknown provider, the
+/// safe direction (owner decision 2026-11-16, D1; SYNC-5). A phone's project folder is an app
+/// container, a Files/iCloud location or a provider's folder, none of which the store can tell
+/// apart, and taking any of them for local storage would allow automatic lease takeover.
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub(super) fn probe(_dir: &Path) -> StorageKind {
-    StorageKind::Local
+    super::UNPROBED
 }

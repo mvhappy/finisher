@@ -612,39 +612,39 @@ fn override_wins() {
     }
     let v = |s: &str| Some(serde_json::Value::String(s.into()));
     assert_eq!(
-        resolve(dir.path(), v("sync:icloud").as_ref()),
+        resolve(dir.path(), None, v("sync:icloud").as_ref()),
         (StorageKind::Sync(Provider::ICloud), None)
     );
-    let (kind, warning) = resolve(dir.path(), v("floppy").as_ref());
+    let (kind, warning) = resolve(dir.path(), None, v("floppy").as_ref());
     assert_eq!(kind, detect(dir.path(), None));
     assert!(warning.unwrap().contains("floppy"));
-    assert_eq!(resolve(dir.path(), None).1, None);
+    assert_eq!(resolve(dir.path(), None, None).1, None);
 }
 
 #[test]
 fn combine_warns_on_weakening_overrides() {
     use serde_json::json;
     let sync = StorageKind::Sync(Provider::Dropbox);
-    let (k, w) = combine(sync, Some(&json!("local")));
+    let (k, w) = combine(sync, None, Some(&json!("local")));
     assert_eq!(k, StorageKind::Local, "the override is still honoured");
     assert!(w.unwrap().contains("sync:dropbox"));
-    let (k, w) = combine(sync, Some(&json!("network")));
+    let (k, w) = combine(sync, None, Some(&json!("network")));
     assert_eq!(k, StorageKind::Network);
     assert!(w.is_some());
     // Not weakening: same or stricter, or nothing detected as sync.
     assert_eq!(
-        combine(sync, Some(&json!("sync:onedrive"))),
+        combine(sync, None, Some(&json!("sync:onedrive"))),
         (StorageKind::Sync(Provider::OneDrive), None)
     );
     assert_eq!(
-        combine(StorageKind::Network, Some(&json!("local"))),
+        combine(StorageKind::Network, None, Some(&json!("local"))),
         (StorageKind::Local, None)
     );
     assert_eq!(
-        combine(StorageKind::Local, Some(&json!("sync"))),
+        combine(StorageKind::Local, None, Some(&json!("sync"))),
         (StorageKind::Sync(Provider::Unknown), None)
     );
-    assert_eq!(combine(sync, None), (sync, None));
+    assert_eq!(combine(sync, None, None), (sync, None));
     // Unparsable or non-string: ignored with a warning, detection stands.
     for bad in [
         json!("floppy"),
@@ -653,7 +653,7 @@ fn combine_warns_on_weakening_overrides() {
         json!(["local"]),
         json!({}),
     ] {
-        let (k, w) = combine(sync, Some(&bad));
+        let (k, w) = combine(sync, None, Some(&bad));
         assert_eq!(k, sync, "{bad}");
         assert!(w.unwrap().contains("ignored"), "{bad}");
     }
@@ -723,4 +723,78 @@ fn schema_lists_every_storage_kind() {
         assert_eq!(serde_json::to_value(kind).unwrap(), serde_json::json!(name));
         assert_eq!(&name.parse::<StorageKind>().unwrap(), kind);
     }
+}
+
+/// SYNC-4 (D1): the recorded kind is sticky. `resolve` keeps the stronger of detected and
+/// recorded, so a machine that sees the folder as local still treats a recorded sync folder as
+/// one; an override that weakens a recorded sync folder is honoured with a warning.
+#[test]
+fn recorded_sync_kind_is_sticky() {
+    use serde_json::json;
+    let (local, net) = (StorageKind::Local, StorageKind::Network);
+    let dropbox = StorageKind::Sync(Provider::Dropbox);
+    let unknown = StorageKind::Sync(Provider::Unknown);
+    assert_eq!(combine(local, Some("sync:dropbox"), None), (dropbox, None));
+    assert_eq!(combine(net, Some("sync:dropbox"), None), (dropbox, None));
+    assert_eq!(combine(local, Some("network"), None), (net, None));
+    // Detected stricter than recorded: detected.
+    assert_eq!(combine(dropbox, Some("local"), None), (dropbox, None));
+    // Two sync kinds: a known provider beats `unknown`, else the detected one.
+    assert_eq!(
+        combine(unknown, Some("sync:dropbox"), None),
+        (dropbox, None)
+    );
+    assert_eq!(
+        combine(
+            StorageKind::Sync(Provider::ICloud),
+            Some("sync:dropbox"),
+            None
+        )
+        .0,
+        StorageKind::Sync(Provider::ICloud)
+    );
+    // A recorded value that is not a kind is ignored, as before D1.
+    assert_eq!(combine(local, Some("floppy"), None), (local, None));
+    assert_eq!(combine(local, None, None), (local, None));
+    // An override still wins, with a warning naming the recorded sync folder.
+    let (k, w) = combine(local, Some("sync:dropbox"), Some(&json!("local")));
+    assert_eq!(k, local);
+    assert!(w.unwrap().contains("recorded sync:dropbox"));
+    // An unparsable override leaves the sticky kind.
+    assert_eq!(
+        combine(local, Some("sync:dropbox"), Some(&json!(7))).0,
+        dropbox
+    );
+}
+
+/// SYNC-4: the marker the holder writes. Only a detected sync kind over a file that records no
+/// sync kind; never an override, never a weaker kind.
+#[test]
+fn sync_marker_only_strengthens() {
+    let dropbox = StorageKind::Sync(Provider::Dropbox);
+    let unknown = StorageKind::Sync(Provider::Unknown);
+    assert_eq!(sync_marker(dropbox, None), Some(dropbox));
+    assert_eq!(sync_marker(dropbox, Some("local")), Some(dropbox));
+    assert_eq!(sync_marker(dropbox, Some("network")), Some(dropbox));
+    assert_eq!(sync_marker(dropbox, Some("floppy")), Some(dropbox));
+    assert_eq!(sync_marker(unknown, Some("network")), Some(unknown));
+    assert_eq!(sync_marker(dropbox, Some("sync:icloud")), None);
+    assert_eq!(sync_marker(unknown, Some("sync")), None);
+    assert_eq!(sync_marker(StorageKind::Local, Some("local")), None);
+    assert_eq!(sync_marker(StorageKind::Network, None), None);
+}
+
+/// SYNC-5 (D1): a target without a probe (iOS, Android, any other) answers a sync folder of an
+/// unknown provider, never `local`. The fallback probe returns [`UNPROBED`]; the mobile
+/// compile-only CI job builds it.
+#[test]
+fn unprobed_targets_lean_to_sync() {
+    assert_eq!(UNPROBED, StorageKind::Sync(Provider::Unknown));
+    assert!(UNPROBED.is_sync());
+    // What a phone's store then uses, whatever the file records.
+    assert_eq!(combine(UNPROBED, Some("local"), None).0, UNPROBED);
+    assert_eq!(
+        combine(UNPROBED, Some("sync:icloud"), None).0,
+        StorageKind::Sync(Provider::ICloud)
+    );
 }

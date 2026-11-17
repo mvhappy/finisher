@@ -152,7 +152,10 @@ impl Store {
         // The folder names this id: a create mark left by a crash after its commit point goes.
         crate::orphans::unmark(db_path.parent().unwrap_or(server_data));
         crate::orphans::sweep_once(server_data);
-        let kind = storage_kind::resolve(project_dir, file.storage_override.as_ref());
+        let detected = storage_kind::detect(project_dir, None);
+        let recorded = file.storage.as_deref();
+        let kind = storage_kind::combine(detected, recorded, file.storage_override.as_ref());
+        let marker = storage_kind::sync_marker(detected, recorded);
         let plan = rebuild::Plan {
             db_path: &db_path,
             project_dir,
@@ -200,6 +203,7 @@ impl Store {
             &opts,
         );
         store.file_newer = file.is_newer();
+        store.sync_marker = marker;
         store.collect = crate::collect::policy_of(&file);
         store.rebuilt = rebuilt;
         store.db_lock = Some(db_lock);
@@ -241,6 +245,7 @@ impl Store {
             ctl,
             follow: status::Follow::default(),
             file_newer: false,
+            sync_marker: None,
             collect: crate::collect::CollectPolicy::Default,
             heads: RefCell::new(heads),
             rebuilt: None,
@@ -276,7 +281,7 @@ impl Store {
         }
         self.import_pass()?;
         if let Some(file) = file
-            && file.genesis.is_none()
+            && (file.genesis.is_none() || self.sync_marker.is_some())
             && !file.is_newer()
             && self.export.lease.quick_check().is_ok()
         {
@@ -285,19 +290,28 @@ impl Store {
         Ok(())
     }
 
-    /// Writes the genesis of a sub-project 2 project into its file (module docs, step 8).
-    /// A failure is not fatal: the next open by the holder tries again.
+    /// Writes the genesis of a sub-project 2 project into its file (module docs, step 8), and
+    /// the sync marker: a sync kind detected here into a file that records none (D1, SYNC-4;
+    /// [`storage_kind::sync_marker`]). A failure is not fatal: the next open by the holder
+    /// tries again.
     fn backfill_genesis(&mut self, mut file: ProjectFile) -> Result<(), StoreError> {
-        let Some(rev0) = db::snapshot_at(&self.conn, MAIN, 0)? else {
-            return Ok(());
-        };
-        let Some(genesis) = project_file::genesis_from(&self.project_id, &rev0) else {
-            return Ok(());
-        };
-        file.genesis = Some(genesis);
-        file.format_version = Some(project_file::FORMAT_VERSION);
-        file.min_reader_version = Some(project_file::MIN_READER_VERSION);
-        file.storage = Some(self.storage_kind().to_string());
+        if file.genesis.is_none() {
+            let Some(rev0) = db::snapshot_at(&self.conn, MAIN, 0)? else {
+                return Ok(());
+            };
+            let Some(genesis) = project_file::genesis_from(&self.project_id, &rev0) else {
+                return Ok(());
+            };
+            file.genesis = Some(genesis);
+            file.format_version = Some(project_file::FORMAT_VERSION);
+            file.min_reader_version = Some(project_file::MIN_READER_VERSION);
+        }
+        // The marker, else what the file records, else the kind in use (the file had none).
+        file.storage = self
+            .sync_marker
+            .map(|k| k.to_string())
+            .or(file.storage)
+            .or_else(|| Some(self.storage_kind().to_string()));
         let _ = pf::write(&self.project_dir, &file);
         Ok(())
     }

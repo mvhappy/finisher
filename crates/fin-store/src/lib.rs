@@ -239,6 +239,9 @@ pub struct Store {
     follow: status::Follow,
     /// `finisher.project.json` needs a newer Finisher (`NEWER_FORMAT`).
     file_newer: bool,
+    /// The sync kind detected at open that the project file does not record yet: the holder
+    /// writes it (`storage_kind::sync_marker`, D1, SYNC-4).
+    sync_marker: Option<storage_kind::StorageKind>,
     /// Its `collect` flag as last read (`collect.rs`).
     collect: collect::CollectPolicy,
     /// Branch heads, cached. Another `Store` (or process) on the same database may commit, so
