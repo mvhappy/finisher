@@ -4,7 +4,10 @@
 //! The corpus is generated here (PNG and lossless WebP by the `fin-graphics` fixture writers,
 //! the test JPEG writer, an SVG string) plus libwebp's real lossy and lossless files from
 //! `fin-graphics`' tests; `tests/golden/rasters.json` holds each case's bytes and raster hash so
-//! `tests/node/t0.mjs` feeds the very same bytes to the wasm32 build. PNG and WebP hashes are T0
+//! `tests/node/t0.mjs` feeds the very same bytes to the wasm32 build. The committed bytes are the
+//! files T0 is asserted on; the fixture writers' output is held to the same *raster*, never to the
+//! same encoding (a PNG's deflate stream follows whichever `flate2` backend feature unification
+//! picks: `zip`'s `zlib-rs` in a workspace build, `miniz_oxide` alone). PNG and WebP hashes are T0
 //! on every architecture and under wasm; JPEG and SVG hashes are per architecture (6D Decision
 //! 25), recorded for x86_64 and asserted only under `FIN_ASSERT_ARCH_HASHES=1`.
 //! `FIN_RASTERS_BLESS=1` rewrites the golden (refused under `CI`).
@@ -199,6 +202,21 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
+/// The bytes of a golden case (`bytes`, base64).
+fn unbase64(text: &str) -> Vec<u8> {
+    let val = |c: u8| B64.iter().position(|&b| b == c).expect("base64") as u32;
+    let mut out = Vec::new();
+    for q in text.as_bytes().chunks(4) {
+        let pad = q.iter().filter(|&&c| c == b'=').count();
+        let n = q
+            .iter()
+            .map(|&c| if c == b'=' { 0 } else { val(c) })
+            .fold(0u32, |n, v| (n << 6) | v);
+        out.extend(&n.to_be_bytes()[1..4 - pad]);
+    }
+    out
+}
+
 fn base64(bytes: &[u8]) -> String {
     let mut out = String::new();
     for c in bytes.chunks(3) {
@@ -321,9 +339,10 @@ fn golden_case<'a>(g: &'a Value, name: &str) -> &'a Value {
 }
 
 /// PNG and WebP (lossless, lossy, alpha, 16-bit, interlaced, Display P3, EXIF-rotated): the
-/// client's raster is the worker's, byte for byte, and its BLAKE3 is the committed T0 hash; the
-/// golden's bytes are the corpus's (so the Node run draws the very same files); libwebp's
-/// rasters keep `fin-graphics`' own pins.
+/// client's raster of the golden's committed bytes (the files the Node run draws) is the
+/// worker's, byte for byte, and its BLAKE3 is the committed T0 hash; the fixture writer's bytes
+/// draw that same raster, whatever deflate backend encoded them; libwebp's rasters keep
+/// `fin-graphics`' own pins.
 #[test]
 fn image_raster_equals_worker_raster() {
     let cases = corpus();
@@ -349,13 +368,25 @@ fn image_raster_equals_worker_raster() {
         let want = worker_image(&c.bytes);
         assert_eq!(got, want, "{}: the client's raster is the worker's", c.name);
         let e = golden_case(&g, c.name);
+        assert_eq!(e["tier"], "T0");
+        let committed = unbase64(e["bytes"].as_str().expect("bytes"));
+        if c.name.starts_with("webp_") {
+            // No deflate in WebP's writers: the very same bytes in every build.
+            assert_eq!(committed, c.bytes, "{}: the golden's bytes", c.name);
+        }
+        let drawn = rasters::image(&committed).unwrap_or_else(|e| panic!("{}: {e}", c.name));
         assert_eq!(
-            e["bytes"],
-            json!(base64(&c.bytes)),
-            "{}: the golden holds the corpus's bytes",
+            drawn,
+            worker_image(&committed),
+            "{}: the client's raster of the committed bytes is the worker's",
             c.name
         );
-        assert_eq!(e["tier"], "T0");
+        assert_eq!(
+            e["blake3"].as_str(),
+            Some(blake3(&drawn.rgba8_premultiplied).as_str()),
+            "{}: T0 (the committed bytes)",
+            c.name
+        );
         assert_eq!(
             (
                 e["width"].as_u64(),
@@ -373,7 +404,7 @@ fn image_raster_equals_worker_raster() {
         assert_eq!(
             e["blake3"].as_str(),
             Some(blake3(&got.rgba8_premultiplied).as_str()),
-            "{}: T0",
+            "{}: T0 (the fixture writer's bytes draw the committed raster)",
             c.name
         );
         if let Some((_, pin)) = LIBWEBP_PINS.iter().find(|(n, _)| *n == c.name) {

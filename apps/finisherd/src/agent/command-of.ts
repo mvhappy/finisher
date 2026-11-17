@@ -111,6 +111,8 @@ export const RPC_ONLY: ReadonlySet<FinRpcTag> = new Set<FinRpcTag>([
   "settings.write",
   // 6B-1 Task 17: a capability URL for media bytes, for clients (apps, a preview) that fetch them.
   "media.url",
+  // 6F Task 10: the SVG verdict a client asks before it rasterises an SVG itself (the preview).
+  "media.svgVerdict",
 ]);
 
 type Condition = readonly [path: string, expect: RegistryMatch];
