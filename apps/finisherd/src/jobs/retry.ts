@@ -11,6 +11,7 @@ import { data, type Engine } from "./engine.ts";
 import { hookTimeoutOf, runHook } from "./hooks.ts";
 import { afterRun, backoffMs, classify, type IsolationState, nextRun, nextStep, startIsolation, withoutDone } from "./isolation.ts";
 import { crashRestartable, type ItemOutcome, type KindSpec } from "./kinds.ts";
+import type { RunControl } from "./run-control.ts";
 import type { AttemptOutcome } from "./runner.ts";
 import { type JobRow, viewOf } from "./store.ts";
 
@@ -67,8 +68,18 @@ export function runPlan(e: Engine, row: JobRow, kind: KindSpec): { readonly para
   return { params: left.length === all.length ? row.params : batch.restrict(row.params as never, left), items: left };
 }
 
-/** Back to `queued`: after `delayMs` (`nextRunAt`), or at once; `spent: false` keeps the attempt count. */
-function requeue(e: Engine, row: JobRow, kind: KindSpec, o: { error: FinError | null; delayMs: number; memo: RetryMemo; spent: boolean }): void {
+/** The job ends `cancelled` (`JOB_CANCELLED`). */
+export function cancelled(e: Engine, id: string): Promise<void> {
+  return e.end(id, "cancelled", { error: data(finError("JOB_CANCELLED", "the job was cancelled")) });
+}
+
+/**
+ * Back to `queued`: after `delayMs` (`nextRunAt`), or at once; `spent: false` keeps the attempt
+ * count. A stop asked of the run meanwhile is honoured before anything is dispatched (readiness
+ * audit CTRL-J1, CTRL-J2): a cancel ends the job instead, a pause leaves it `paused`.
+ */
+async function requeue(e: Engine, row: JobRow, kind: KindSpec, o: { error: FinError | null; delayMs: number; memo: RetryMemo; spent: boolean }, control: RunControl): Promise<void> {
+  if (control.requested === "cancel") return cancelled(e, row.id);
   const view = e.transition(row.id, "queued", {
     error: o.error === null ? null : data(o.error),
     nextRunAt: o.delayMs > 0 ? e.d.now() + o.delayMs : null,
@@ -77,6 +88,12 @@ function requeue(e: Engine, row: JobRow, kind: KindSpec, o: { error: FinError | 
   });
   e.dropProgress(row.id);
   e.publish({ type: "state", job: view });
+  // A pause asked during the run the policy re-queued still pauses the job (a close's own
+  // re-queue stays queued: nothing is dispatched while closing).
+  if (control.pauseRequested && !e.closing) {
+    e.publish({ type: "state", job: e.transition(row.id, "paused", { pausedFrom: "queued" }) });
+    return;
+  }
   e.enqueue(view, kind);
   e.pump();
 }
@@ -103,14 +120,14 @@ async function finish(e: Engine, row: JobRow, kind: KindSpec, results: ReadonlyA
 }
 
 /** Isolation goes on with `state` (its next run at once, no attempt spent), or ends with the result. */
-async function continueIsolation(e: Engine, row: JobRow, kind: KindSpec, memo: RetryMemo, error: FinError | null): Promise<void> {
+async function continueIsolation(e: Engine, row: JobRow, kind: KindSpec, memo: RetryMemo, error: FinError | null, control: RunControl): Promise<void> {
   const state = memo.isolation;
   if (state === undefined || nextRun(state) === undefined) return finish(e, row, kind, memo.results ?? []);
-  requeue(e, row, kind, { error, delayMs: 0, memo, spent: false });
+  return requeue(e, row, kind, { error, delayMs: 0, memo, spent: false }, control);
 }
 
 /** The worker succeeded. A batch kind's result is combined over its runs; during isolation the next run follows. */
-export async function afterSuccess(e: Engine, row: JobRow, kind: KindSpec, outcome: AttemptOutcome & { ok: true }, items: ReadonlyArray<string>): Promise<void> {
+export async function afterSuccess(e: Engine, row: JobRow, kind: KindSpec, outcome: AttemptOutcome & { ok: true }, items: ReadonlyArray<string>, control: RunControl): Promise<void> {
   if (kind.batch === undefined) return e.succeed(row.id, kind, outcome.value);
   const cur = e.d.store.row(row.id) ?? row;
   const memo = memoOf(cur);
@@ -118,7 +135,7 @@ export async function afterSuccess(e: Engine, row: JobRow, kind: KindSpec, outco
   if (memo.isolation === undefined) return finish(e, cur, kind, results);
   const next = afterRun(memo.isolation, { items, done: outcome.done, inFlight: outcome.inFlight, crashed: false });
   if (next === "exhausted") return finish(e, cur, kind, results); // never: a success crashes nothing
-  return continueIsolation(e, cur, kind, { ...memo, isolation: next, results }, null);
+  return continueIsolation(e, cur, kind, { ...memo, isolation: next, results }, null, control);
 }
 
 /** Poisoned items become item errors (`POISON_ITEM`), written at once. */
@@ -133,7 +150,7 @@ function poison(e: Engine, row: JobRow, items: ReadonlyArray<string>, cause: Fin
 }
 
 /** A failed attempt (not taken over by a stop): classified, then retried, isolated or failed (Decision 31). */
-export async function afterFailure(e: Engine, row: JobRow, kind: KindSpec, outcome: AttemptOutcome & { ok: false }, items: ReadonlyArray<string>): Promise<void> {
+export async function afterFailure(e: Engine, row: JobRow, kind: KindSpec, outcome: AttemptOutcome & { ok: false }, items: ReadonlyArray<string>, control: RunControl): Promise<void> {
   const cur = e.d.store.row(row.id) ?? row;
   const memo = memoOf(cur);
   const facts = {
@@ -153,10 +170,7 @@ export async function afterFailure(e: Engine, row: JobRow, kind: KindSpec, outco
   if (batch && c.cls === "crash" && crashRestartable(kind, cur.params) && memo.isolation === undefined) {
     if (e.crashed) return;
     if ((itemsLeft(e, cur, kind) ?? []).length === 0) return finish(e, cur, kind, memo.results ?? []);
-    if (row.attempts < row.maxAttempts) {
-      requeue(e, cur, kind, { error: c.error, delayMs: backoffMs(row.attempts), memo, spent: true });
-      return;
-    }
+    if (row.attempts < row.maxAttempts) return requeue(e, cur, kind, { error: c.error, delayMs: backoffMs(row.attempts), memo, spent: true }, control);
   }
   let step = nextStep(c.cls, ctx);
   // Asked before any POISON_ITEM verdict: an unhealthy resource makes the crash a resource fault.
@@ -165,13 +179,14 @@ export async function afterFailure(e: Engine, row: JobRow, kind: KindSpec, outco
     step = nextStep(c.cls, ctx);
   }
   if (e.crashed) return;
+  // A cancel asked while the hook ran wins over whatever the policy decides (CTRL-J2).
+  if (control.requested === "cancel") return cancelled(e, row.id);
   switch (step.do) {
     case "fail":
       await e.end(row.id, "failed", { error: data(c.error) });
       return;
     case "retry":
-      requeue(e, cur, kind, { error: c.error, delayMs: step.delayMs, memo: { ...memo, ...(c.cls === "fresh" || c.cls === "oomWarm" ? { fresh: true } : {}) }, spent: true });
-      return;
+      return requeue(e, cur, kind, { error: c.error, delayMs: step.delayMs, memo: { ...memo, ...(c.cls === "fresh" || c.cls === "oomWarm" ? { fresh: true } : {}) }, spent: true }, control);
     case "isolate": {
       const state = memo.isolation ?? startIsolation(items, kind.batch?.items(row.params as never).length ?? items.length);
       const next = afterRun(state, { items, done: outcome.done, inFlight: outcome.inFlight, crashed: true });
@@ -187,7 +202,7 @@ export async function afterFailure(e: Engine, row: JobRow, kind: KindSpec, outco
         return;
       }
       poison(e, cur, next.poisoned.slice(state.poisoned.length), c.error);
-      await continueIsolation(e, cur, kind, { ...memo, isolation: next }, c.error);
+      await continueIsolation(e, cur, kind, { ...memo, isolation: next }, c.error, control);
       return;
     }
   }

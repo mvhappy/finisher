@@ -13,9 +13,12 @@
 //!   `fadeOut` over its last `fadeOut`, and a crossfade's `crossOut`/`crossIn` over its window
 //!   with its curve. A side with a crossfade has no fade (never a double fade).
 //! - A nested item's audio is its timeline's plan over the matching range (`sourceIn` on),
-//!   clipped to the nested item's extent and moved onto this timeline, with the nested item's
-//!   track gain added; its items list the nested items they sound through (`via`). A missing
-//!   timeline is silent; a cycle is `NESTED_CYCLE`, and more than
+//!   clipped to the nested item's extent and moved onto this timeline, then shaped by the
+//!   nested item's own audio as a clip is: its track gain and `audio.gain` add in dB (a
+//!   keyframed one as an exact `add` term), its `audio.pan` adds to the pan (the mixer clamps
+//!   the sum), and its fades and crossfade sides multiply after the contents' own shapes
+//!   ([`super::audio_nested`]); its items list the nested items they sound through (`via`).
+//!   A missing timeline is silent; a cycle is `NESTED_CYCLE`, and more than
 //!   [`super::MAX_NESTED_LAYERS`] nested items in all `NESTED_TOO_LARGE`.
 //! - Gain segments break at gain keyframes, fade ends and transition edges; pan segments at
 //!   pan keyframes; both are clipped to `[from, to)`.
@@ -34,6 +37,7 @@ use serde_json::json;
 use crate::error::CoreError;
 use crate::eval::MAX_NESTED_LAYERS;
 use crate::eval::audio_effects::{AudioEffectPlan, effects_of};
+use crate::eval::audio_nested::Outer;
 use crate::eval::frame::{nested_cycle, nested_too_large};
 use crate::eval::segments::{NumberCurve, breakpoints};
 use crate::eval::source::clip_time;
@@ -82,7 +86,8 @@ pub struct AudioItem {
 /// Gain over `[from, to)` in dB: `db` are the end values of the keyframe span the segment
 /// lies in, `u` the segment's progress range through that span, so the dB at progress `x` of
 /// the segment is `lerp(db[0], db[1], ease(lerp(u[0], u[1], x)))` with `ease` from `interp`
-/// (`hold`: `db[0]` throughout). The `shapes` multiply the amplitude.
+/// (`hold`: `db[0]` throughout), plus each of the `add` terms at `x`. The `shapes` multiply
+/// the amplitude.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct GainSegment {
@@ -93,6 +98,22 @@ pub struct GainSegment {
     pub u: [f64; 2],
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shapes: Vec<Shape>,
+    /// The keyframed gains of the nested items the segment sounds through, innermost first
+    /// (audit RENDER-1); absent when none, so other plans hash as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub add: Vec<CurveTerm>,
+}
+
+/// A curve added to a segment's own value, read like it over the same progress `x`:
+/// `lerp(v[0], v[1], ease(lerp(u[0], u[1], x)))` with `ease` from `interp`. A nested item's
+/// keyframed gain (dB) or pan over its contents: one `interp`/`u` cannot hold two eased curves,
+/// so their sum is kept exact as terms.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CurveTerm {
+    pub v: [f64; 2],
+    pub interp: Interp,
+    pub u: [f64; 2],
 }
 
 /// A fade or crossfade side over a segment: `p` is its progress at the segment's ends (0 → 1
@@ -116,7 +137,8 @@ pub enum ShapeKind {
     CrossOut,
 }
 
-/// Pan over `[from, to)` (−1 left … 1 right; the mixer clamps), read like [`GainSegment`].
+/// Pan over `[from, to)` (−1 left … 1 right; the mixer clamps the sum with the `add` terms),
+/// read like [`GainSegment`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PanSegment {
@@ -125,6 +147,9 @@ pub struct PanSegment {
     pub pan: [f64; 2],
     pub interp: Interp,
     pub u: [f64; 2],
+    /// The keyframed pans of the nested items the segment sounds through, innermost first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub add: Vec<CurveTerm>,
 }
 
 /// The audio plan of `timeline` over `[from, to)`. Errors: `INVALID_RANGE` (`from ≥ to`),
@@ -242,6 +267,7 @@ impl<'a> Mix<'a> {
         }
         // Inner time = sourceIn + (outer − start): outer = inner + offset.
         let offset = item.start.checked_sub(*source_in)?;
+        let own = Outer::new(track, item, into, out)?;
         let inner_from = a.checked_sub(offset)?;
         let inner_to = b.checked_sub(offset)?;
         for mut x in self.items(inner, inner_from, inner_to)? {
@@ -250,7 +276,6 @@ impl<'a> Mix<'a> {
             for s in &mut x.gain {
                 s.from = s.from.checked_add(offset)?;
                 s.to = s.to.checked_add(offset)?;
-                s.db = [s.db[0] + track.gain, s.db[1] + track.gain];
             }
             for s in &mut x.pan {
                 s.from = s.from.checked_add(offset)?;
@@ -264,6 +289,7 @@ impl<'a> Mix<'a> {
                 s.from = s.from.checked_add(offset)?;
                 s.to = s.to.checked_add(offset)?;
             }
+            own.apply(&mut x);
             x.via.insert(0, item.id.clone());
             items.push(x);
         }
@@ -272,11 +298,11 @@ impl<'a> Mix<'a> {
 }
 
 /// A shape's window on the timeline.
-struct ShapeWindow {
-    kind: ShapeKind,
-    curve: Curve,
-    start: Rational,
-    end: Rational,
+pub(super) struct ShapeWindow {
+    pub kind: ShapeKind,
+    pub curve: Curve,
+    pub start: Rational,
+    pub end: Rational,
 }
 
 fn audio_item(
@@ -324,6 +350,7 @@ fn audio_item(
             interp: piece.interp,
             u: piece.u,
             shapes: shapes_over(&shapes, p, q),
+            add: Vec::new(),
         });
     }
     let cuts = breakpoints(a, b, pan.cuts().iter().copied());
@@ -337,6 +364,7 @@ fn audio_item(
                 pan: piece.v,
                 interp: piece.interp,
                 u: piece.u,
+                add: Vec::new(),
             }
         })
         .collect();
@@ -359,7 +387,7 @@ fn audio_item(
 /// offset, [`AudioParams`]) and the crossfade sides. A side with a crossfade has no fade: the
 /// crossfade shapes it already. A fade window that does not reach into the item shapes
 /// nothing; one that reaches past an edge keeps the progress of the whole window.
-fn shape_windows(
+pub(super) fn shape_windows(
     params: &AudioParams,
     item: &Item,
     into: Option<&Window>,
@@ -399,7 +427,7 @@ fn shape_windows(
 }
 
 /// The shapes whose window covers `[p, q)` (a window never starts or ends inside a piece).
-fn shapes_over(shapes: &[ShapeWindow], p: Rational, q: Rational) -> Vec<Shape> {
+pub(super) fn shapes_over(shapes: &[ShapeWindow], p: Rational, q: Rational) -> Vec<Shape> {
     use crate::eval::interp::progress;
     shapes
         .iter()

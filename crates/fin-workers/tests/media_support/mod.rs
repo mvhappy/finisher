@@ -433,6 +433,11 @@ impl ProxyEntry {
 /// Runs `media.proxy` (tier `1080`, AV1) on the fixture's AV1 clip and files its output the way
 /// the cache does.
 pub fn make_proxy(fx: &Fixture) -> ProxyEntry {
+    make_proxy_of(fx.manifest().asset(&fx.av1_id).unwrap())
+}
+
+/// [`make_proxy`] of any AV1 manifest asset of fingerprint `fp-av1` (its original present).
+pub fn make_proxy_of(asset: &fin_media::jobs::ManifestAsset) -> ProxyEntry {
     use fin_media::jobs::{ProxyCodec, ProxyParams, ProxyTier, proxy_key};
     let tier = ProxyTier::Preview;
     let key = proxy_key(
@@ -450,7 +455,7 @@ pub fn make_proxy(fx: &Fixture) -> ProxyEntry {
         decoder_class: av1_decoder().1,
         audio: fin_media::jobs::ProxySourceAudio::None,
         key: key.clone(),
-        asset: Some(fx.av1_id.clone()),
+        asset: Some(asset.asset.clone()),
         file: None,
         project_id: None,
         branch: None,
@@ -459,8 +464,10 @@ pub fn make_proxy(fx: &Fixture) -> ProxyEntry {
     };
     let job = Job::new();
     let manifest = RenderManifest {
-        assets: vec![fx.manifest().asset(&fx.av1_id).unwrap().clone()],
-        ..fx.manifest()
+        version: fin_media::jobs::MANIFEST_VERSION,
+        assets: vec![asset.clone()],
+        fonts: Default::default(),
+        pcm: Default::default(),
     };
     std::fs::write(
         job.path("in/manifest.json"),

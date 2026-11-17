@@ -1,0 +1,78 @@
+{
+  "bytes": 243039,
+  "duration": "4",
+  "frames": 120,
+  "rate": "30",
+  "size": {
+    "height": 360,
+    "width": 640
+  },
+  "range": {
+    "from": "0",
+    "to": "4"
+  },
+  "template": {
+    "name": "av1-web",
+    "version": 1
+  },
+  "purpose": "export",
+  "video": {
+    "codec": "av1",
+    "profile": "main",
+    "encoder": "svt-av1",
+    "class": "software",
+    "hw": false,
+    "bitrate": 2000000
+  },
+  "audio": {
+    "codec": "opus",
+    "encoder": "libopus",
+    "rate": 48000,
+    "channels": 2,
+    "bitrate": 160000,
+    "priming": 312,
+    "loudness": {
+      "target": {
+        "integrated": -14,
+        "truePeak": -1
+      },
+      "before": {
+        "integrated": -18.045922806640583,
+        "range": 1.7609125905567922,
+        "truePeak": -11.028907112162571,
+        "samplePeak": -12.041199826559248
+      },
+      "after": {
+        "integrated": -13.995922655184588,
+        "range": 1.7609125905568028,
+        "truePeak": -6.978907085732379,
+        "samplePeak": -7.991199736584741
+      },
+      "gainDb": 4.05,
+      "limited": false,
+      "ceiling": -1
+    }
+  },
+  "avOffsetSamples": 0,
+  "fellBack": [],
+  "verify": {
+    "frames": 120,
+    "samples": 192000,
+    "first": {
+      "psnr": 54.25183025367317,
+      "ssim": 0.9964514379190753
+    },
+    "last": {
+      "psnr": 60,
+      "ssim": 1
+    },
+    "loudnessLu": 0.013413762075423108
+  },
+  "digests": {
+    "plan": "0174c075dfe1414004daf68348672838ac9bf5b6f95a40693b1c02f708aea6a2"
+  },
+  "warnings": [],
+  "renderVersion": 4,
+  "audioVersion": 2,
+  "branch": "main"
+}

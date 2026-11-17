@@ -737,10 +737,10 @@ fn image_layers_ask_for_a_picture() {
 }
 
 /// 6D renders what 6A could not (effects, masks, nested groups, images, SVG, Lottie,
-/// captions): render version 3.
+/// captions): render version 3; the alpha-weighted `dissolve` (RENDER-5): 4.
 #[test]
-fn render_version_is_three() {
-    assert_eq!(RENDER_VERSION, 3);
+fn render_version_is_four() {
+    assert_eq!(RENDER_VERSION, 4);
     let committed: Golden = serde_json::from_str(PICTURES).unwrap();
     assert_eq!(committed.render_version, RENDER_VERSION);
 }
