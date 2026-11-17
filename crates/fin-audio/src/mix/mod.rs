@@ -25,7 +25,14 @@
 //! - **Streaming:** [`Mixer::render`] fills blocks of any length from the plan's `from` on, and
 //!   the output does not depend on the block lengths: control intervals are a function of the
 //!   sample index, the stretcher and the effects carry their state across blocks, and each
-//!   item's state starts at its first sample.
+//!   item's state starts at its first sample, or at its pre-roll's.
+//! - **Ranges (audit RENDER-3, D6):** the output does not depend on where the plan's range
+//!   starts either, within the bound spec §8.2 states. An item the range clips carries a
+//!   `preRoll`: its source anchor, WSOLA's grain grid, its effect blocks and its detectors'
+//!   windows are anchored at its origin (its first sample in the full mix), and its effects and
+//!   stretch run from about 500 ms before the range, their output dropped ([`item`]). The
+//!   range is then the full mix bit for bit when the pre-roll reaches the origin; past that,
+//!   effects match up to their state's convergence, WSOLA once the two runs' grain offsets meet.
 //! - **Memory:** an item frees its buffers once it has ended, and a source is dropped (closed)
 //!   once every item reading it has ended, so a long plan holds only what is still to play.
 //! - A source missing from the map is silent and listed by [`Mixer::missing`]; an effect of a

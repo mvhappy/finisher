@@ -1335,6 +1335,14 @@
           },
           "type": "array"
         },
+        "preRoll": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/PreRoll"
+            }
+          ],
+          "description": "Where the item really starts, and where the mixer starts its effects and stretch, when\nthe range clips its start (audit RENDER-3, sub-project 6 spec §8.2); absent otherwise,\nso plans of unclipped items hash as before. `effects` then cover `[preRoll.from, to)`."
+        },
         "sourceFrom": {
           "$ref": "#/$defs/Rational"
         },
@@ -16597,6 +16605,41 @@
         "crashes",
         "logDropped",
         "stderrDropped"
+      ],
+      "type": "object"
+    },
+    "PreRoll": {
+      "description": "Where an item the range clips really starts, and where its pre-roll does.",
+      "properties": {
+        "from": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Rational"
+            }
+          ],
+          "description": "Where the mixer starts the item's effects and stretch: `origin + k × 512/48000` for the\nlargest `k ≥ 0` that is at least 500 ms before the item's `from`, else `origin`."
+        },
+        "origin": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Rational"
+            }
+          ],
+          "description": "The item's first instant in the full evaluation, on this timeline."
+        },
+        "sourceOrigin": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Rational"
+            }
+          ],
+          "description": "The source time playing at `origin`."
+        }
+      },
+      "required": [
+        "origin",
+        "sourceOrigin",
+        "from"
       ],
       "type": "object"
     },

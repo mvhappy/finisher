@@ -1,0 +1,477 @@
+//! Range-independent mixing (readiness audit RENDER-3, owner decision D6; spec §8.2): the mix of
+//! a range `[t, t + d)` is the same slice of the full mix, wherever `t` falls. When the range
+//! clips an item, its plan carries a pre-roll (`AudioItem::pre_roll`): the mixer anchors every
+//! grid at the item's origin (the source anchor, WSOLA's grains, effect blocks, the detectors'
+//! windows) and runs its effects and stretch from about 500 ms before the range.
+//!
+//! The bounds these tests pin (spec §8.2 states them):
+//! - **Exact** (bit for bit) whenever the pre-roll reaches the item's origin: the range starts
+//!   at most 500 ms (plus one 512-sample grain) after it. Then the range runs exactly what the
+//!   full mix runs.
+//! - **Effects past that:** the pre-roll restarts their state at rest. The detectors' 10 ms
+//!   windows refill exactly and a smoother with a short release meets the full mix's within
+//!   `f32` rounding; a biquad's states meet it up to the `f32` rounding noise the section
+//!   amplifies (a high-Q band most: ≤ [`EQ_FLOOR`] here), and bit-exactly only once the two runs'
+//!   states happen to coincide (seconds later). A smoother whose release is longer than the
+//!   pre-roll keeps `e^(−0.5 s/τ)` of its gain difference at the range start.
+//! - **WSOLA past that:** each grain's offset is chosen against the previous one, so the
+//!   restarted run picks the full run's offsets only from the first grain where both choose the
+//!   same: always after a stretch of digital silence (every candidate scores 0, so both pick
+//!   offset 0), otherwise when the material happens to make them meet, which on programme
+//!   material can take seconds. Until then the range is an equally valid stretch (same length
+//!   and level), not the same samples (an open question for the owner, spec §8.2).
+
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+use fin_audio::channels::Canonical;
+use fin_audio::testing::signals::{Rng, noise};
+use fin_audio::testing::source::MemSource;
+use fin_audio::{Mixer, PcmSource, Stereo, sample_at};
+use fin_core::eval::{AudioPlan, eval_audio};
+use fin_core::{Project, Rational, upcast_snapshot};
+use serde_json::{Value, json};
+
+const RATE: f64 = 48_000.0;
+
+/// The EQ's `f32` rounding floor past the pre-roll (observed ≤ 8.2e-5 FS, −82 dBFS): a +9 dB,
+/// Q 8 band at 300 Hz amplifies its rounding noise.
+const EQ_FLOOR: f32 = 2e-4;
+
+/// Detectors and smoothers with a release of at most 120 ms past the pre-roll: their windows
+/// refill exactly and `e^(−0.5 s/τ)` of a gain difference remains, at most a few percent of a
+/// dB (observed ≤ 2.7e-5 FS; most ranges exact or within `f32` rounding, ≤ 2.6e-7).
+const SHORT_RELEASE: f32 = 1e-4;
+
+fn r(s: &str) -> Rational {
+    s.parse().unwrap()
+}
+
+/// Speech-like programme: voiced syllables (a gliding pitch with six harmonics), unvoiced
+/// noise bursts and pauses at changing levels, over a −50 dBFS noise floor (`floor`), or over
+/// digital silence.
+fn programme(seed: u64, secs: f64, floor: bool) -> Vec<f32> {
+    let n = (secs * RATE) as usize;
+    let hiss = noise(seed ^ 0x55, secs, 48_000);
+    let mut rng = Rng::new(seed);
+    let mut out = vec![0.0f32; n];
+    let mut at = 0usize;
+    let mut phase = 0.0f64;
+    while at < n {
+        let len = (0.08 + 0.25 * f64::from(rng.uniform().abs())) * RATE;
+        let len = (len as usize).min(n - at);
+        let kind = (rng.next_u64() % 4) as u8;
+        let level = 10f64.powf((-30.0 + 28.0 * f64::from(rng.uniform().abs())) / 20.0);
+        let f0 = 100.0 + 120.0 * f64::from(rng.uniform().abs());
+        let glide = 0.6 + 0.8 * f64::from(rng.uniform().abs());
+        for i in 0..len {
+            let x = i as f64 / len as f64;
+            let env = (std::f64::consts::PI * x).sin();
+            let v = match kind {
+                0 | 1 => {
+                    phase += std::f64::consts::TAU * f0 * (1.0 + (glide - 1.0) * x) / RATE;
+                    (1..=6)
+                        .map(|h| (phase * h as f64).sin() / h as f64)
+                        .sum::<f64>()
+                        * 0.5
+                }
+                2 => f64::from(rng.uniform()),
+                _ => 0.0,
+            };
+            let hiss = if floor { 0.003 * hiss[at + i] } else { 0.0 };
+            out[at + i] = (level * env * v) as f32 + hiss;
+        }
+        at += len;
+    }
+    out
+}
+
+/// `st` (stereo) and `mo` (mono) programme over a noise floor; `gap` (mono) programme with
+/// 100 ms of digital silence at the end of every source second. Made once.
+fn signals() -> &'static [Canonical; 3] {
+    static SIGNALS: OnceLock<[Canonical; 3]> = OnceLock::new();
+    SIGNALS.get_or_init(|| {
+        let secs = 40.0;
+        let (a, b) = (programme(7, secs, true), programme(11, secs, true));
+        let right: Vec<f32> = a.iter().zip(&b).map(|(x, y)| 0.7 * x + 0.3 * y).collect();
+        let mut gap = programme(13, secs, false);
+        for (i, v) in gap.iter_mut().enumerate() {
+            if i % 48_000 >= 43_200 {
+                *v = 0.0;
+            }
+        }
+        [
+            Canonical::Stereo(Stereo { l: a, r: right }),
+            Canonical::Mono(b),
+            Canonical::Mono(gap),
+        ]
+    })
+}
+
+fn sources() -> BTreeMap<String, Box<dyn PcmSource>> {
+    let mut m: BTreeMap<String, Box<dyn PcmSource>> = BTreeMap::new();
+    for (name, c) in ["st", "mo", "gap"].into_iter().zip(signals()) {
+        m.insert(name.into(), MemSource::boxed(c.clone()));
+    }
+    m
+}
+
+/// A project of `tl1` with `tracks`, and of `tl2` with `nested` when given.
+fn project(tracks: Value, nested: Option<Value>) -> Project {
+    let tl = |id: &str, tracks: Value| {
+        json!({"id": id, "name": id, "rate": "30",
+            "resolution": {"width": 1920, "height": 1080}, "tracks": tracks})
+    };
+    let mut timelines = vec![tl("tl1", tracks)];
+    timelines.extend(nested.map(|t| tl("tl2", t)));
+    let asset = |id: &str, ch: u32| {
+        json!({"id": id, "kind": "media", "path": format!("{id}.bin"),
+            "fingerprint": format!("fp-{id}"), "duration": "40",
+            "audio": {"sampleRate": 48000, "channels": ch}})
+    };
+    upcast_snapshot(
+        json!({"id": "p1", "name": "range", "schemaVersion": 6, "rate": "30",
+        "assets": {"st": asset("st", 2), "mo": asset("mo", 1), "gap": asset("gap", 1)},
+        "timelines": timelines}),
+    )
+    .unwrap()
+}
+
+/// One audio track of `items`.
+fn track(items: Value) -> Value {
+    json!([{"id": "t1", "kind": "audio", "name": "A1", "items": items}])
+}
+
+/// Clip `id` of `asset` on `[start, start + duration)` from source `source_in`, with `extra`
+/// fields (speed, effects).
+fn clip(
+    id: &str,
+    asset: &str,
+    start: &str,
+    duration: &str,
+    source_in: &str,
+    extra: Value,
+) -> Value {
+    let mut c = json!({"id": id, "kind": "clip", "asset": asset, "start": start,
+        "duration": duration, "sourceIn": source_in});
+    for (k, v) in extra.as_object().unwrap() {
+        c[k] = v.clone();
+    }
+    c
+}
+
+fn compressor(id: &str, release: f64) -> Value {
+    json!({"id": id, "kind": "compressor", "params": {"detector": "rms", "threshold": -30.0,
+        "ratio": 6.0, "knee": 6.0, "attack": 5.0, "release": release, "makeup": 6.0}})
+}
+
+fn peak_compressor(id: &str) -> Value {
+    json!({"id": id, "kind": "compressor", "params": {"detector": "peak", "threshold": -30.0,
+        "ratio": 6.0, "release": 60.0}})
+}
+
+fn eq(id: &str) -> Value {
+    json!({"id": id, "kind": "eq", "params": {"band1Type": "highPass", "band1Freq": 70.0,
+        "band3Type": "peak", "band3Freq": 300.0, "band3Gain": 9.0, "band3Q": 8.0,
+        "band7Type": "highShelf", "band7Gain": -4.0}})
+}
+
+fn gate(id: &str) -> Value {
+    json!({"id": id, "kind": "gate", "params": {"threshold": -40.0, "range": -30.0,
+        "attack": 1.0, "hold": 40.0, "release": 120.0}})
+}
+
+fn deesser(id: &str) -> Value {
+    json!({"id": id, "kind": "deEsser", "params": {}})
+}
+
+/// Mixes `plan` over `frames` frames in blocks of 1,000.
+fn mix(plan: &AudioPlan, frames: usize) -> Stereo {
+    let mut m = Mixer::new(plan, sources()).unwrap();
+    let mut out = Stereo::default();
+    while out.l.len() < frames {
+        let mut b = Stereo::silence(1_000.min(frames - out.l.len()));
+        m.render(&mut b).unwrap();
+        out.l.extend_from_slice(&b.l);
+        out.r.extend_from_slice(&b.r);
+    }
+    out
+}
+
+/// The full mix of `[0, to)`.
+fn full(p: &Project, to: &str) -> Stereo {
+    let plan = eval_audio(p, "tl1", Rational::zero(), r(to)).unwrap();
+    mix(&plan, sample_at(r(to)).unwrap() as usize)
+}
+
+/// The mix of `[t, t + d)` and the same slice of `whole` (the full mix from 0).
+fn both(p: &Project, whole: &Stereo, t: &str, d: &str) -> (Stereo, Stereo) {
+    let (from, to) = (r(t), r(t).checked_add(r(d)).unwrap());
+    let plan = eval_audio(p, "tl1", from, to).unwrap();
+    let (a, b) = (sample_at(from).unwrap(), sample_at(to).unwrap());
+    let (a, b) = (a as usize, b as usize);
+    let slice = Stereo {
+        l: whole.l[a..b].to_vec(),
+        r: whole.r[a..b].to_vec(),
+    };
+    (mix(&plan, b - a), slice)
+}
+
+/// The largest |difference| between the mix of `[t, t + d)` and the full mix's slice, and the
+/// frame where it is.
+fn range_error(p: &Project, whole: &Stereo, t: &str, d: &str) -> (f32, usize) {
+    let (got, want) = both(p, whole, t, d);
+    let mut worst = (0.0f32, 0usize);
+    let pairs = got.l.iter().zip(&got.r).zip(want.l.iter().zip(&want.r));
+    for (i, ((x, y), (u, v))) in pairs.enumerate() {
+        let e = (x - u).abs().max((y - v).abs());
+        if e.is_nan() || e > worst.0 {
+            worst = (e, i);
+        }
+    }
+    worst
+}
+
+/// Every `(t, bound)`: the mix of `[t, t + d)` is within `bound` of the full mix's slice
+/// (`0.0`: bit for bit).
+fn assert_ranges(p: &Project, total: &str, cases: &[(&str, f32)], d: &str) {
+    let whole = full(p, total);
+    let mut bad = Vec::new();
+    for &(t, bound) in cases {
+        let (e, at) = range_error(p, &whole, t, d);
+        if e.is_nan() || e > bound {
+            bad.push(format!("t = {t}: {e:e} at frame {at} (bound {bound:e})"));
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "ranges off the full mix:\n{}",
+        bad.join("\n")
+    );
+}
+
+/// Range starts from the item's origin (1 s) to the last one the pre-roll still reaches back
+/// to the origin from: 500 ms plus less than one grain (512 samples, 10.7 ms).
+const IN_REACH: &[&str] = &["1", "1001/1000", "21/20", "5/4", "3/2", "151/100"];
+
+/// Every effect kind and the stretch, alone and chained, on an item at 1 s from 2 s of its
+/// source: ranges the pre-roll reaches the origin from are the full mix bit for bit.
+#[test]
+fn ranges_within_the_pre_roll_are_exact() {
+    let kinds = [
+        json!({"effects": [eq("f")]}),
+        json!({"effects": [compressor("f", 2_000.0)]}),
+        json!({"effects": [peak_compressor("f")]}),
+        json!({"effects": [gate("f")]}),
+        json!({"effects": [deesser("f")]}),
+        json!({"effects": [eq("f1"), compressor("f2", 60.0), deesser("f3")]}),
+        json!({"speed": "3/2"}),
+        json!({"speed": "2/3", "effects": [compressor("f", 60.0)]}),
+        json!({"speed": "1001/1000", "effects": [eq("f")]}),
+    ];
+    for k in kinds {
+        // Stereo and mono for the effects; the stretch (slow unoptimised) on mono only.
+        let assets: &[&str] = if k.get("speed").is_some() {
+            &["mo"]
+        } else {
+            &["st", "mo"]
+        };
+        for asset in assets {
+            let p = project(
+                track(json!([clip("c1", asset, "1", "2", "2", k.clone())])),
+                None,
+            );
+            let cases: Vec<(&str, f32)> = IN_REACH.iter().map(|&t| (t, 0.0)).collect();
+            assert_ranges(&p, "3", &cases, "1");
+        }
+    }
+}
+
+/// Inside the first 500 ms, at it, past it, on and around the item edges, off the sample grid.
+const STARTS: &[&str] = &[
+    "1/100", "1/4", "1/2", "53/100", "3/4", "1", "7/3", "3", "1001/300", "29/4", "8", "103/10",
+];
+
+/// A chain (EQ, compressor, de-esser) on a stereo clip at 1 s from 2 s of its source, and a
+/// gate on a mono clip from 0 s: within the EQ's rounding floor everywhere, exact while the
+/// pre-roll reaches both origins.
+#[test]
+fn effect_chains_stay_within_their_bound() {
+    let p = project(
+        json!([
+            {"id": "t1", "kind": "audio", "name": "A1", "items": [clip("c1", "st", "1", "11",
+                "2", json!({"effects": [eq("fx1"), compressor("fx2", 60.0), deesser("fx3")]}))]},
+            {"id": "t2", "kind": "audio", "name": "A2", "items": [clip("c2", "mo", "0", "12",
+                "0", json!({"effects": [gate("fx4")]}))]}
+        ]),
+        None,
+    );
+    let cases: Vec<(&str, f32)> = STARTS
+        .iter()
+        .map(|&t| (t, if r(t) <= r("1/2") { 0.0 } else { EQ_FLOOR }))
+        .collect();
+    assert_ranges(&p, "12", &cases, "1");
+    // One-frame windows (a preview after a seek) are the same slices.
+    assert_ranges(
+        &p,
+        "12",
+        &[("1/2", 0.0), ("5", EQ_FLOOR), ("21/2", EQ_FLOOR)],
+        "1/30",
+    );
+}
+
+/// The detectors and the short smoothers alone, past the pre-roll.
+#[test]
+fn detectors_converge_past_the_pre_roll() {
+    for fx in [
+        compressor("f", 60.0),
+        peak_compressor("f"),
+        gate("f"),
+        deesser("f"),
+    ] {
+        let p = project(
+            track(json!([clip(
+                "c1",
+                "st",
+                "1",
+                "20",
+                "2",
+                json!({"effects": [fx]})
+            )])),
+            None,
+        );
+        let starts = ["3", "1001/300", "29/4", "8", "103/10", "14", "18"];
+        let cases: Vec<(&str, f32)> = starts.iter().map(|&t| (t, SHORT_RELEASE)).collect();
+        assert_ranges(&p, "21", &cases, "1");
+    }
+}
+
+/// A release longer than the pre-roll: the full mix may still be releasing at the range start
+/// while the range's gain starts at rest, and `e^(−0.5 s/τ)` of that difference remains
+/// (observed ≤ 5.3e-3 FS for 300 ms, ≤ 0.10 FS for 2 s on this material).
+#[test]
+fn long_releases_are_bounded() {
+    for (release, bound) in [(300.0, 0.02), (2_000.0, 0.25)] {
+        let p = project(
+            track(json!([clip(
+                "c1",
+                "st",
+                "1",
+                "20",
+                "2",
+                json!({"effects": [compressor("f", release)]})
+            )])),
+            None,
+        );
+        let starts = ["3", "29/4", "8", "103/10", "14", "18"];
+        let cases: Vec<(&str, f32)> = starts.iter().map(|&t| (t, bound)).collect();
+        assert_ranges(&p, "21", &cases, "1");
+    }
+}
+
+/// Two clips under a 1 s equal-power crossfade at 6 s (window `[5.5, 6.5)`, so `c2`'s origin
+/// is 5.5 s, half a second before its start, and its source origin 9.5 s), each with its own
+/// effects: ranges before, inside and after the window.
+#[test]
+fn crossfades_stay_within_their_bound() {
+    let p = project(
+        json!([{"id": "t1", "kind": "audio", "name": "A1", "items": [
+            clip("c1", "st", "0", "6", "0", json!({"effects": [compressor("fx1", 60.0)]})),
+            clip("c2", "st", "6", "6", "10", json!({"effects": [gate("fx2")]}))
+        ], "transitions": [{"id": "tr1", "between": ["c1", "c2"], "kind": "crossfade",
+            "duration": "1", "curve": "equalPower"}]}]),
+        None,
+    );
+    let starts = [
+        "1/4", "5", "11/2", "28/5", "23/4", "6", "61/10", "13/2", "7", "10",
+    ];
+    let cases: Vec<(&str, f32)> = starts
+        .iter()
+        .map(|&t| (t, if t == "1/4" { 0.0 } else { SHORT_RELEASE }))
+        .collect();
+    assert_ranges(&p, "12", &cases, "1");
+}
+
+/// A nested item (gain −3 dB) at 2 s showing its timeline from 1.5 s, where a compressor clip
+/// starts at 0 and a stretched one at 9 s: an inner item's origin is where the nested item
+/// clips it (2 s outer, 1.5 s inner), not where the range does.
+#[test]
+fn nested_items_stay_within_their_bound() {
+    let inner = track(json!([
+        clip(
+            "c1",
+            "st",
+            "0",
+            "9",
+            "4",
+            json!({"effects": [compressor("fx1", 60.0)]})
+        ),
+        clip("c2", "mo", "9", "6", "0", json!({"speed": "3/2"}))
+    ]));
+    let p = project(
+        json!([{"id": "t1", "kind": "video", "name": "V1", "items": [
+            {"id": "n1", "kind": "nested", "timeline": "tl2", "start": "2", "duration": "10",
+             "sourceIn": "3/2", "audio": {"gain": -3.0}}
+        ]}]),
+        Some(inner),
+    );
+    // c2 starts at 9.5 s outer: 10 s is within its pre-roll's reach.
+    let cases = [
+        ("1", 0.0),
+        ("2", 0.0),
+        ("9/4", 0.0),
+        ("5/2", 0.0),
+        ("3", SHORT_RELEASE),
+        ("47/5", SHORT_RELEASE),
+        ("19/2", SHORT_RELEASE),
+        ("10", SHORT_RELEASE),
+    ];
+    assert_ranges(&p, "12", &cases, "1");
+}
+
+/// WSOLA past the pre-roll, after digital silence: every offset candidate scores 0 there, so
+/// both runs pick offset 0 and play the same samples from then on. `c1` plays `gap` at 3/2
+/// from 0, so its source's silences (the last 100 ms of each source second) fall at
+/// `[k/1.5 − 1/15, k/1.5)` on the timeline; each range here starts 200 ms after one.
+#[test]
+fn stretch_meets_the_full_mix_after_silence() {
+    let p = project(
+        track(json!([clip(
+            "c1",
+            "gap",
+            "0",
+            "20",
+            "0",
+            json!({"speed": "3/2"})
+        )])),
+        None,
+    );
+    let starts = ["32/15", "62/15", "92/15"];
+    let cases: Vec<(&str, f32)> = starts.iter().map(|&t| (t, 0.0)).collect();
+    assert_ranges(&p, "8", &cases, "1");
+}
+
+/// WSOLA past the pre-roll without silence: the range is an equally valid stretch of the same
+/// material (same length, level within 0.5 dB of the full mix's slice), not the same samples.
+#[test]
+fn stretch_without_silence_keeps_length_and_level() {
+    let p = project(
+        track(json!([clip(
+            "c1",
+            "mo",
+            "0",
+            "20",
+            "0",
+            json!({"speed": "3/2"})
+        )])),
+        None,
+    );
+    let whole = full(&p, "13");
+    for t in ["3", "29/4", "8", "103/10"] {
+        let (got, want) = both(&p, &whole, t, "2");
+        assert_eq!(got.l.len(), want.l.len());
+        let rms = |x: &[f32]| 10.0 * (x.iter().map(|v| f64::from(*v).powi(2)).sum::<f64>()).log10();
+        let (a, b) = (rms(&got.l), rms(&want.l));
+        assert!((a - b).abs() < 0.5, "t = {t}: {a:.2} dB vs {b:.2} dB");
+    }
+}

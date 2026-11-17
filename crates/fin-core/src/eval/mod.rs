@@ -9,6 +9,7 @@
 mod audio;
 mod audio_effects;
 mod audio_nested;
+mod audio_preroll;
 mod caption;
 mod caption_animate;
 mod caption_paint;
@@ -25,6 +26,7 @@ pub use audio::{
     AudioItem, AudioPlan, CurveTerm, GainSegment, PanSegment, Shape, ShapeKind, eval_audio,
 };
 pub use audio_effects::{AudioEffectPlan, ParamSegment};
+pub use audio_preroll::{PRE_ROLL_GRID_SAMPLES, PRE_ROLL_SAMPLES, PreRoll};
 pub use caption_paint::{
     CaptionPaint, PaintBox, PaintStroke, caption_origin, caption_paint, layout_width,
 };

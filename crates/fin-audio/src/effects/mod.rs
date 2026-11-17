@@ -3,12 +3,15 @@
 //!
 //! **Contract the mixer relies on.** [`Chain::process`] is called with the item's own signal
 //! (1 channel for a mono source, 2 for stereo: effects run before pan) for consecutive,
-//! non-overlapping timeline sample ranges in order, starting at the item's first rendered
-//! sample. Its output depends only on the samples and their timeline positions, never on how
-//! the range is cut into calls (Decision 17): coefficient updates sit on a grid of [`BLOCK`]
-//! samples anchored at the item's first sample `sample_at(item.from)`, and filter and detector
-//! state carries across calls. State is created by [`Chain::new`], i.e. reset only at the
-//! item's first sample.
+//! non-overlapping timeline sample ranges in order, starting at the sample the chain was made
+//! for (`run_from`: the item's first sample, or its pre-roll's start). Its output depends only
+//! on the samples and their timeline positions, never on how the range is cut into calls
+//! (Decision 17): coefficient updates sit on a grid of [`BLOCK`] samples anchored at the item's
+//! **origin** (its first sample in the full mix, `preRoll.origin` when the range clips it, else
+//! `sample_at(item.from)`), the detectors' windows are in the phase of frames since that origin,
+//! and filter and detector state carries across calls. State is created by [`Chain::new`], at
+//! rest at `run_from` (audit RENDER-3: a range that clips the item warms the chain from about
+//! 500 ms before it, spec §8.2).
 //!
 //! **Blocks.** The chain cuts every call at the grid edges. At the start of each grid block
 //! (or the first time a block is entered mid-way, when a render starts inside an item) every
@@ -81,7 +84,7 @@ pub struct SkippedEffect {
 
 /// An item's enabled effects in plan order.
 pub struct Chain {
-    /// The grid's anchor: the item's first sample.
+    /// The grid's anchor: the item's origin.
     start: i64,
     /// The grid block whose parameters are loaded (its first sample).
     loaded: Option<i64>,
@@ -90,19 +93,29 @@ pub struct Chain {
 }
 
 impl Chain {
-    /// The chain for `item`'s effects on a source of `layout`. Errors: `TIME_OVERFLOW` when a
-    /// time does not fit a sample index.
-    pub fn new(item: &AudioItem, layout: SourceLayout) -> Result<Chain, CoreError> {
+    /// The chain for `item`'s effects on a source of `layout`, its grid anchored at sample
+    /// `origin` and its state at rest at sample `run_from` (`origin ≤ run_from`). Errors:
+    /// `TIME_OVERFLOW` when a time does not fit a sample index.
+    pub fn new(
+        item: &AudioItem,
+        layout: SourceLayout,
+        origin: i64,
+        run_from: i64,
+    ) -> Result<Chain, CoreError> {
         let _ = layout; // the effects so far run whatever channels they are handed
-        let (start, end) = (sample_at(item.from)?, sample_at(item.to)?);
+        let (start, end) = (run_from, sample_at(item.to)?);
+        let phase = u64::try_from(i128::from(run_from) - i128::from(origin))
+            .map_err(|_| CoreError::new("INTERNAL", "an effect chain starts before its origin"))?;
         let mut fx: Vec<Box<dyn Effect>> = Vec::new();
         let mut skipped = Vec::new();
         for e in &item.effects {
             match e.kind.as_str() {
                 "eq" => fx.push(Box::new(eq::Eq::new(e, start, end)?)),
-                "compressor" => fx.push(Box::new(compressor::Compressor::new(e, start, end)?)),
-                "gate" => fx.push(Box::new(gate::Gate::new(e, start, end)?)),
-                "deEsser" => fx.push(Box::new(deesser::DeEsser::new(e, start, end)?)),
+                "compressor" => {
+                    fx.push(Box::new(compressor::Compressor::new(e, start, end, phase)?))
+                }
+                "gate" => fx.push(Box::new(gate::Gate::new(e, start, end, phase)?)),
+                "deEsser" => fx.push(Box::new(deesser::DeEsser::new(e, start, end, phase)?)),
                 _ => skipped.push(SkippedEffect {
                     item: item.item.clone(),
                     effect: e.id.clone(),
@@ -111,7 +124,7 @@ impl Chain {
             }
         }
         Ok(Chain {
-            start,
+            start: origin,
             loaded: None,
             fx,
             skipped,

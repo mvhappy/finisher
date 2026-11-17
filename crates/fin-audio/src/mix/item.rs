@@ -2,10 +2,19 @@
 //! speed is not 1), run the effect chain, apply gain × shapes and pan, add into the bus.
 //!
 //! **Timing (Decision 4).** The item sounds over timeline samples `[sample_at(from),
-//! sample_at(to))`. Output sample `n` plays source frame `sample_at(sourceFrom) + (n −
-//! sample_at(from))` at speed 1, and at other speeds what [`Wsola`] makes of the source from
-//! that same integer anchor (its module doc: "Driving it from the mixer"), so the two paths
-//! agree on where the item starts in its source.
+//! sample_at(to))`. Its **origin** is its first sample in the full mix: `sample_at(from)`, or
+//! `sample_at(preRoll.origin)` when the range clips it, with the source anchor
+//! `sample_at(sourceFrom)`, or `sample_at(preRoll.sourceOrigin)`. Output sample `n` plays source
+//! frame `anchor + (n − origin)` at speed 1, and at other speeds what [`Wsola`] makes of the
+//! source from that same integer anchor (its module doc: "Driving it from the mixer"), so the
+//! two paths agree on where the item starts in its source, and a range plays the frames the
+//! full mix plays.
+//!
+//! **Pre-roll (audit RENDER-3, D6).** When the range clips the item, its effects and stretch
+//! start at `sample_at(preRoll.from)` (about 500 ms before the range, on the 512-sample grain
+//! grid from the origin; a plan off that grid is moved back onto it): at its first render the
+//! item runs them over the pre-roll and drops what they make, so their state at the range is
+//! what the full mix's has converged to (spec §8.2 states the bound).
 
 use fin_core::eval::AudioItem;
 use fin_core::{CoreError, Rational};
@@ -15,8 +24,12 @@ use crate::effects::Chain;
 use crate::mix::curves::{Control, Gain, Pan, gain_at, gain_curve, interval, pan_at, pan_curve};
 use crate::mix::pan::sides;
 use crate::mix::{PcmSource, SourceLayout};
+use crate::stretch::HOP;
 use crate::time::range_end;
 use crate::{Stereo, Wsola, sample_at};
+
+/// The pre-roll is run in reads of at most this many frames.
+const WARM_CHUNK: usize = 4_096;
 
 fn internal(message: &str) -> CoreError {
     CoreError::new("INTERNAL", message.to_string())
@@ -61,8 +74,8 @@ fn read_at(anchor: i64, rel: u64, frames: usize) -> Result<i64, CoreError> {
     Ok(at)
 }
 
-/// The stretch path of an item: its WSOLA, the source frames pushed so far (relative to the
-/// anchor) and the output frames made but not yet played.
+/// The stretch path of an item: its WSOLA, the end of the source frames pushed so far
+/// (relative to the anchor) and the output frames made but not yet played.
 struct Stretch {
     w: Wsola,
     pushed: u64,
@@ -74,20 +87,23 @@ struct Stretch {
 }
 
 impl Stretch {
-    fn new(speed: Rational) -> Stretch {
+    /// A stretch that starts at grain region `region` (output frame `region × HOP` of the item).
+    fn new(speed: Rational, region: u64) -> Stretch {
+        let w = Wsola::from_region(speed, region);
         Stretch {
-            w: Wsola::new(speed),
-            pushed: 0,
+            pushed: w.pushed(),
+            w,
             pending: Stereo::default(),
-            base: 0,
+            base: region * HOP as u64,
             feed: Canonical::Stereo(Stereo::default()),
             feed_st: Stereo::default(),
         }
     }
 
-    /// Item output frames `[rel, rel + n)` into `buf` (in the source's layout), answering the
-    /// non-finite source samples read (made silence). Calls come in order; frames before `rel`
-    /// not yet played are made and dropped (an item is always run from its first output frame).
+    /// Item output frames `[rel, rel + n)` (from the origin) into `buf` (in the source's layout),
+    /// answering the non-finite source samples read (made silence). Calls come in order, the
+    /// first at the region the stretch starts at; frames before `rel` not yet played are made
+    /// and dropped.
     fn take(
         &mut self,
         src: &mut dyn PcmSource,
@@ -152,7 +168,11 @@ pub(crate) struct ItemMix {
     layout: Option<SourceLayout>,
     pub start: i64,
     pub end: i64,
+    /// The item's first sample in the full mix, and the source frame it plays.
+    origin: i64,
     anchor: i64,
+    /// Where the pre-roll starts, until the item's first render has run it.
+    warm: Option<i64>,
     gain: Gain,
     pan: Pan,
     chain: Chain,
@@ -168,17 +188,37 @@ impl ItemMix {
             return Err(internal("an audio item's speed is not positive"));
         }
         let (start, end) = (sample_at(item.from)?, sample_at(item.to)?);
+        let (origin, anchor, warm) = match &item.pre_roll {
+            None => (start, sample_at(item.source_from)?, start),
+            Some(p) => (
+                sample_at(p.origin)?,
+                sample_at(p.source_origin)?,
+                sample_at(p.from)?,
+            ),
+        };
+        if !(origin <= warm && warm <= start) {
+            return Err(internal(
+                "an audio item's pre-roll does not lie between its origin and its start",
+            ));
+        }
+        // On the grain grid from the origin (eval_audio's pre-rolls are; others move back).
+        let region = u64::try_from((i128::from(warm) - i128::from(origin)) / HOP as i128)
+            .map_err(|_| internal("an audio item's pre-roll does not fit"))?;
+        let run_from = range_end(origin, region * HOP as u64)?;
         let unity = item.speed == Rational::from_int(1);
+        let layout_or = layout.unwrap_or(SourceLayout::Stereo);
         Ok(ItemMix {
             asset: item.asset.clone(),
             layout,
             start,
             end,
-            anchor: sample_at(item.source_from)?,
+            origin,
+            anchor,
+            warm: (run_from < start).then_some(run_from),
             gain: gain_curve(&item.gain, start, end)?,
             pan: pan_curve(&item.pan, start, end)?,
-            chain: Chain::new(item, layout.unwrap_or(SourceLayout::Stereo))?,
-            stretch: (!unity).then(|| Stretch::new(item.speed)),
+            chain: Chain::new(item, layout_or, origin, run_from)?,
+            stretch: (!unity).then(|| Stretch::new(item.speed, region)),
             buf: Canonical::Stereo(Stereo::default()),
             non_finite: 0,
         })
@@ -224,17 +264,58 @@ impl ItemMix {
         if s >= e {
             return Ok(());
         }
+        if let Some(w) = self.warm.take() {
+            self.warm_up(src, layout, w, s)?;
+        }
         let n = (e - s) as usize;
-        let rel = (s - self.start) as u64;
-        self.non_finite += match &mut self.stretch {
-            None => {
-                src.read(read_at(self.anchor, rel, n)?, n, &mut self.buf)?;
-                check_read(&mut self.buf, layout, n)?
-            }
-            Some(st) => st.take(src, self.anchor, layout, rel, n, &mut self.buf)?,
-        };
+        let mut buf = std::mem::replace(&mut self.buf, Canonical::Mono(Vec::new()));
+        let read = self.read(src, layout, s, n, &mut buf);
+        self.buf = buf;
+        self.non_finite += read?;
         self.chain.process(s, &mut self.buf);
         self.apply(layout, s, e, b0, out);
+        Ok(())
+    }
+
+    /// The item's own signal (before its effects) over samples `[s, s + n)` into `buf`,
+    /// answering the non-finite source samples read.
+    fn read(
+        &mut self,
+        src: &mut dyn PcmSource,
+        layout: SourceLayout,
+        s: i64,
+        n: usize,
+        buf: &mut Canonical,
+    ) -> Result<u64, CoreError> {
+        let rel = u64::try_from(i128::from(s) - i128::from(self.origin))
+            .map_err(|_| internal("an item is read before its origin"))?;
+        match &mut self.stretch {
+            None => {
+                src.read(read_at(self.anchor, rel, n)?, n, buf)?;
+                check_read(buf, layout, n)
+            }
+            Some(st) => st.take(src, self.anchor, layout, rel, n, buf),
+        }
+    }
+
+    /// Runs the source, stretch and effects over the pre-roll `[w, s)` and drops the output
+    /// (module docs): only their state is kept. Non-finite samples read there are made silence
+    /// but not counted, as they are not played.
+    fn warm_up(
+        &mut self,
+        src: &mut dyn PcmSource,
+        layout: SourceLayout,
+        w: i64,
+        s: i64,
+    ) -> Result<(), CoreError> {
+        let mut scratch = Canonical::Mono(Vec::new());
+        let mut at = w;
+        while at < s {
+            let n = usize::try_from(s - at).map_or(WARM_CHUNK, |k| k.min(WARM_CHUNK));
+            self.read(src, layout, at, n, &mut scratch)?;
+            self.chain.process(at, &mut scratch);
+            at += n as i64;
+        }
         Ok(())
     }
 

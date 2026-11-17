@@ -459,8 +459,10 @@ fn digest<'a>(rows: impl Iterator<Item = &'a Entry>, cases: &BTreeSet<String>) -
 }
 
 /// The plan rows of every case without captions, as they were before plan 6D Task 7 grew the
-/// caption plan: those plans hold no caption, so their bytes must not move.
-const NON_CAPTION_DIGEST: &str = "d9b5c0dff0da45735ffbdb25de22c0f56173442bd0800a8de34e75ac46c79cca";
+/// caption plan: those plans hold no caption, so their bytes must not move. Re-pinned by audit
+/// RENDER-3, whose `preRoll` moved the audio plans of ranges that clip an item's start (and
+/// those items' effect segments, now planned from the pre-roll); no frame plan moved.
+const NON_CAPTION_DIGEST: &str = "ca33f360108cecf94369592a816f8113da5d3a8f844fc98b90595e0b22bac978";
 
 /// The cases [`NON_CAPTION_DIGEST`] covers: every case without captions when it was taken.
 /// Cases added since are pinned by `corpus_plans_match_expected` and left out of it, as is
@@ -569,9 +571,10 @@ fn corpus_22_hash() {
 }
 
 /// The plan rows of cases 01 to 23 but [`MOVED_IN_6D_TASK_16`], as they were before plan 6D
-/// Task 4b added `frameBlend`.
+/// Task 4b added `frameBlend`. Re-pinned by audit RENDER-3 (audio plans only, as
+/// [`NON_CAPTION_DIGEST`]).
 const PRE_FRAME_BLEND_DIGEST: &str =
-    "ab2a725544f2f83fc2618cb21a0c89cefbb66013c5f185cbe3412dd81371bf06";
+    "1a7ee86dbc2dc4b1660e3e27849d4aeeba3f67c1da3d12cf794b851eda7f0ed1";
 
 /// The case whose plans plan 6D Task 16 moved on purpose (each mask's matte time,
 /// `MaskPlan.time`); the digests below leave it out and it stays pinned row by row.
