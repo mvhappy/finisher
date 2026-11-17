@@ -258,8 +258,9 @@ fn takeover_on_a_sync_folder_needs_confirmation() {
     e.flush(&mut a);
     let mut b = e.open("b");
     drop(a);
-    // Never automatic on a sync folder, however long the holder is gone.
-    for _ in 0..3 {
+    // Never automatic on a sync folder, however long the holder is gone. It looks stale
+    // only after 300 s there (SYNC-8: a 60 s heartbeat, a 240 s self-fence).
+    for _ in 0..14 {
         e.advance(25);
         e.poll(&mut b);
     }

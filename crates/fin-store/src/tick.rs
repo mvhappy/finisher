@@ -469,7 +469,8 @@ impl Store {
             .queued
             .extend(r.applied.iter().cloned().map(StoreEvent::Applied));
         let kind = self.storage_kind();
-        self.follow.observe(r, kind, &self.project_dir, copies);
+        self.follow
+            .observe(r, kind, &self.project_dir, copies, started);
         if let Gate::Pending { wait_until } = self.ctl.gate
             && wait_until.is_none_or(|t| started >= t)
             && r.waiting.is_empty()

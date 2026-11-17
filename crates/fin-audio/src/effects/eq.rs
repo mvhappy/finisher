@@ -84,6 +84,12 @@ impl Eq {
 }
 
 impl Effect for Eq {
+    fn flush(&mut self) {
+        for b in &mut self.bands {
+            b.state.iter_mut().for_each(Biquad::flush);
+        }
+    }
+
     fn update(&mut self, n: i64) {
         for b in &mut self.bands {
             b.update(n);

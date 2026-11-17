@@ -39,7 +39,9 @@ use crate::error::CoreError;
 use crate::ids::{IdAlloc, MemIds};
 use crate::model::Project;
 use crate::ops::Op;
-use crate::rebase::{Conflict, Conflicts, Rebase, Rebased, reasons, rebase_apply, steps_from};
+use crate::rebase::{
+    Conflict, Conflicts, Prepared, PreparedRebase, Rebased, StepCache, reasons, rebase_prepared,
+};
 use crate::record::{Link, RecordKind};
 use crate::tx::{CommittedTx, Tx};
 
@@ -70,6 +72,18 @@ pub fn plan_undo_to(
         return Err(e);
     }
     let (mut seq, mut head) = (r.head_seq, r.head.clone());
+    // Every unit rebases over the records after it and the undos planned before it: the
+    // records are decoded once, and each step is prepared once, for the whole plan (CORE-6).
+    let first = units
+        .iter()
+        .map(|u| own.partition_point(|c| c.seq <= u.last_seq))
+        .min()
+        .unwrap_or(own.len());
+    let window: Vec<CommittedTx> = own[first..]
+        .iter()
+        .map(LogRec::committed)
+        .collect::<Result<_, _>>()?;
+    let mut cache = StepCache::default();
     // The undos planned so far, as the records they would be: later units' steps.
     let mut planned: Vec<CommittedTx> = Vec::new();
     let (mut ops, mut undoes, mut conflicts) = (Vec::new(), Vec::new(), Vec::new());
@@ -80,12 +94,13 @@ pub fn plan_undo_to(
         let inverse = unit_inverse(&own, unit)?;
         let n = inverse.len();
         let tx = intent(tx_id, author, branch, unit.last_seq, inverse);
-        let k = own.partition_point(|c| c.seq <= unit.last_seq);
-        let mut since: Vec<CommittedTx> = own[k..]
-            .iter()
-            .map(LogRec::committed)
-            .collect::<Result<_, _>>()?;
-        since.extend(planned.iter().cloned());
+        let k = own.partition_point(|c| c.seq <= unit.last_seq) - first;
+        // Keys: a record's index in `window`, then a planned undo's past its end.
+        let since: Vec<(usize, &CommittedTx)> = (k..)
+            .zip(&window[k..])
+            .chain((window.len()..).zip(&planned))
+            .collect();
+        let steps = cache.prepared(&since)?;
         // The inverses name literal ids; a scratch allocator keeps `ids` for the final apply.
         let mut scratch = MemIds::after(&head);
         let recs = unit_sources(unit)
@@ -94,7 +109,7 @@ pub fn plan_undo_to(
             .map(|id| own_record(&own, id))
             .collect::<Result<Vec<_>, _>>()?;
         let absorbs = super::absorbs::of_inverses(log, &recs)?;
-        match rebase_steps(log, &head, &since, (&tx, &absorbs), &mut scratch)? {
+        match rebase_steps(log, &head, &steps, (&tx, &absorbs), &mut scratch)? {
             Ok(rebased) => {
                 seq += 1;
                 placements.extend(rebased.placements.iter().cloned().map(|mut p| {
@@ -172,32 +187,34 @@ fn unit_inverse(own: &[LogRec], unit: &UnitEntry) -> Result<Vec<Op>, CoreError> 
 }
 
 /// `tx` (inverses written for the state after `tx.base_rev` on `tx.branch`) rebased over
-/// `since` (oldest first, their mirrors wired by [`steps_from`]) and re-run at `head` in
-/// `Internal` mode. The outer error is a read or a broken record; the inner one the op that
-/// cannot be carried to the head.
+/// `steps` (the records after it, oldest first, prepared with their mirrors wired as
+/// [`steps_from`](crate::rebase::steps_from) wires them) and re-run at `head` in `Internal`
+/// mode. The outer error is a read or a broken record; the inner one the op that cannot be
+/// carried to the head.
 fn rebase_steps(
     log: &dyn LogView,
     head: &Project,
-    since: &[CommittedTx],
+    steps: &[Prepared],
     (tx, absorbs): (&Tx, &std::collections::BTreeSet<usize>),
     ids: &mut dyn IdAlloc,
 ) -> Result<Result<Rebased, Conflict>, CoreError> {
     let frame = log.state_at(&tx.branch, tx.base_rev)?;
     // The inverses' own maps, in their frame (they name literal ids: nothing is allocated).
     let own = apply_tx_mode(&frame, tx, &mut MemIds::after(&frame), ApplyMode::Internal)?;
-    let steps = steps_from(&since.iter().collect::<Vec<_>>())?;
     let reads = super::FrameReads::read(&frame, tx, ApplyMode::Internal)?;
-    Ok(rebase_apply(
-        head,
-        &Rebase::new(tx, &own.diff, &steps)
-            .with_env(super::env_of(log))
-            .with_absorbs(absorbs)
-            .with_places(&reads.places)
-            .with_anchors(&reads.anchors)
-            .with_history(log.when_lost()),
-        ids,
-        ApplyMode::Internal,
-    ))
+    let none = std::collections::BTreeSet::new();
+    let r = PreparedRebase {
+        tx,
+        own: &own.diff,
+        steps,
+        same_origin: &none,
+        env: super::env_of(log),
+        absorbs,
+        places: &reads.places,
+        anchors: &reads.anchors,
+        history: Some(log.when_lost()),
+    };
+    Ok(rebase_prepared(head, &r, ids, ApplyMode::Internal))
 }
 
 /// The units `undo --to` takes, newest first (module docs); `CONFLICT`

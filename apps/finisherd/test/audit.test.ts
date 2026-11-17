@@ -88,6 +88,29 @@ describe("audit", () => {
     ]);
   });
 
+  test("auth_fail_rows_keep_code_and_reason_apart (CTRL-8)", () => {
+    const audit = new Audit(store, () => now);
+    const dpop = (code: string, reason: string): AuditInput => ({
+      kind: "auth.fail",
+      principal: { kind: "anonymous", id: "" },
+      credentialKind: "dpop",
+      outcome: "failed",
+      code,
+      details: { reason, address: "192.0.2.7" },
+    });
+    // One address in one minute: an old nonce, then a revoked device, then an old nonce again.
+    audit.append(dpop("DPOP_INVALID", "signature"));
+    audit.append(dpop("DEVICE_REVOKED", "revoked"));
+    audit.append(dpop("DPOP_INVALID", "signature"));
+    audit.append(dpop("DPOP_INVALID", "replay"));
+    const rows = audit.list({ kind: "auth.fail" }).entries;
+    expect(rows.map((r) => [r.code, r.details.reason, r.count])).toEqual([
+      ["DPOP_INVALID", "replay", 1],
+      ["DEVICE_REVOKED", "revoked", 1],
+      ["DPOP_INVALID", "signature", 2],
+    ]);
+  });
+
   test("denials_aggregate_per_principal_code_and_rpc_per_minute (review of Task 5, M5)", () => {
     const audit = new Audit(store, () => now);
     // An agent refused 1,000 times in a minute cannot flush the log: one row.
