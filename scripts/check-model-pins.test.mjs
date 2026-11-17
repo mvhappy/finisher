@@ -21,6 +21,7 @@ function upstreamRow() {
     attribution: "Silero VAD, Copyright (c) 2020-present Silero Team",
     card: "cards/silero-vad.md",
     neededFor: "all",
+    form: "url",
     sha256: H("a"),
     bytes: 10,
     files: [{ name: "silero_vad.onnx", url: `https://raw.githubusercontent.com/snakers4/silero-vad/${C1}/src/silero_vad/data/silero_vad.onnx`, sha256: H("a"), bytes: 10 }],
@@ -66,6 +67,7 @@ function publishedRow() {
   const files = outputs.map((o) => ({ ...o, url: `https://huggingface.co/${repo}/resolve/${C3}/${o.name}` }));
   return {
     ...pendingRow(),
+    form: "files",
     sha256: setDigest(files),
     bytes: 12,
     files,
@@ -442,4 +444,40 @@ test("the ORT line's default-features and features are read without its comment"
   const commented = 'ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic"] } # not "download-binaries"\n';
   assert.deepEqual(checkOrtPin(ortPin(), commented), []);
   assert.match(at(checkOrtPin(ortPin(), CARGO.replace('"api-31"', '"tls-rustls"'))), /ORT_PIN: Cargo.toml: ort enables tls-rustls/);
+});
+
+test("setDigest of a one-file set is its canonical list's digest, never the file's hash (Decision 10; the Rust vector)", () => {
+  const one = [{ name: "a.onnx", sha256: "0".repeat(64), bytes: 7 }];
+  // The same vector `fin_plugin_api::validate::models::set_digest` gives (tests/models_gate.rs).
+  assert.equal(setDigest(one), "67c923c658292d1cf4d7a1a03fdd896873addfd59260537877cb844630f45c12");
+  assert.notEqual(setDigest(one), one[0].sha256);
+  assert.notEqual(setDigest([{ ...one[0], name: "b.onnx" }]), setDigest(one));
+});
+
+test("a lock row names its form: url (one file, the file's own hash) or files (the canonical-list digest, even for one file)", () => {
+  // No form, or an unknown one, on a row with files.
+  for (const form of [undefined, "set", null]) {
+    const r = upstreamRow();
+    if (form === undefined) delete r.form;
+    else r.form = form;
+    assert.match(at(check(lock(r))), /MODEL_PIN_FORM: silero-vad: form is url or files/, String(form));
+  }
+  // The url form holds exactly one file.
+  const two = { ...publishedRow(), id: "parakeet-2", form: "url" };
+  assert.match(at(check(lock(two))), /MODEL_PIN_FORM: parakeet-2: the url form is one file/);
+  // A one-file set: its sha256 is the canonical list's digest, never the file's own hash.
+  const one = upstreamRow();
+  one.form = "files";
+  assert.match(at(check(lock(one))), /MODEL_PIN_SHA: silero-vad: the row's sha256 is not the set digest of its files/);
+  one.sha256 = setDigest(one.files);
+  assert.deepEqual(check(lock(one)), []);
+  // ...and the manifest's ModelRef for it uses the files form, not url.
+  const m = (models) => ({ ...manifest([], [one.id]), models });
+  const setRef = { id: one.id, files: one.files.map(({ name, url, sha256, bytes }) => ({ name, url, sha256, bytes })), sha256: one.sha256, bytes: one.bytes, license: one.license, attribution: one.attribution, purpose: "p" };
+  assert.deepEqual(check(lock(one), { manifest: m([setRef]) }), []);
+  assert.match(at(check(lock(one), { manifest: m([ref(one)]) })), /MODEL_PIN_MANIFEST: silero-vad: a file set uses the files form/);
+  // A pending conversion has no form yet (nothing is published).
+  const p = pendingRow();
+  p.form = "files";
+  assert.match(at(check(lock(p))), /MODEL_PIN_CONVERSION: parakeet-tdt-0.6b-v2: a pending conversion has no form/);
 });

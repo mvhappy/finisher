@@ -60,12 +60,11 @@ pub fn licence_warnings(m: &Manifest) -> Vec<ModelLicenceWarning> {
 
 /// A file set's `(sha256, bytes)`: the SHA-256 (lower-case hex) of the canonical JSON of
 /// `[{name, sha256, bytes}]` sorted by name (keys sorted, no whitespace), and the files' total
-/// size; a set of one file is that file's own SHA-256. The same rule as the model lock's gate
-/// (`scripts/check-model-pins.mjs`), so a manifest and its lock agree on every digest.
+/// size, whatever the count: a set of one file is still its list's digest, so renaming the file
+/// changes it (a single-file model is the `url` form, whose `sha256` is the file's own). The same
+/// rule as the model lock's gate (`scripts/check-model-pins.mjs`, a `files`-form row), so a
+/// manifest and its lock agree on every digest.
 pub fn set_digest(files: &[ModelFile]) -> (String, u64) {
-    if let [one] = files {
-        return (one.sha256.clone(), one.bytes);
-    }
     let mut sorted: Vec<&ModelFile> = files.iter().collect();
     sorted.sort_by(|a, b| a.name.as_bytes().cmp(b.name.as_bytes()));
     let entries: Vec<Value> = sorted

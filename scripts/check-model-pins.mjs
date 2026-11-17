@@ -7,12 +7,13 @@
 // `testdata/speech-gate/corpora.json`. A package with a lock in both places, or a bundled
 // manifest naming analyzers or models with no lock anywhere, is refused.
 //
-// A lock row (`models[]`) is a model the package may fetch (plan Decision 10). A row with one
-// file is a single-file model: the manifest's ModelRef uses the `url` form and the row's
-// `sha256` is the file's. A row with several files is a file set: the ModelRef uses the `files`
-// form and `sha256` is the SHA-256 of the canonical JSON (sorted keys, no whitespace) of
-// `[{bytes, name, sha256}]` sorted by name, `bytes` their sum. Each manifest ModelRef must equal
-// its row (url or files, sha256, bytes, license); one for an unpublished conversion is refused.
+// A lock row (`models[]`) is a model the package may fetch (plan Decision 10), in the `form` its
+// manifest ModelRef takes: `url` is a single-file model (exactly one file; the row's `sha256` is
+// the file's own); `files` is a file set of one or more files (`sha256` is the SHA-256 of the
+// canonical JSON, sorted keys and no whitespace, of `[{bytes, name, sha256}]` sorted by name,
+// whatever the count, so renaming a file changes it), `bytes` their sum either way. Each manifest
+// ModelRef must equal its row (url or files, sha256, bytes, license); one for an unpublished
+// conversion is refused, and a pending conversion names no form yet.
 // - `id` unique, 1–128 of [a-z0-9-_.] (8B's ModelRef id); `source` upstream | converted;
 // - `upstream {host: github | huggingface, repo, commit}` with a 40-hex commit;
 // - `licenceReadAt {commit, date, licence}`: read at the **upstream** commit (a converted row
@@ -103,12 +104,15 @@ function filesOk(id, files, host, repo, commit, out, what = "file") {
   }
 }
 
+/** Decision 10: a row's form decides its digest, never its file count. */
 function digestOk(r, out) {
   const files = r.files ?? [];
   if (files.length === 0) return out.push(`MODEL_PIN_SHA: ${r.id}: no files`);
-  const want = files.length === 1 ? files[0].sha256 : setDigest(files);
+  if (r.form !== "url" && r.form !== "files") return out.push(`MODEL_PIN_FORM: ${r.id}: form is url or files (the manifest ModelRef's form), not ${r.form}`);
+  if (r.form === "url" && files.length !== 1) return out.push(`MODEL_PIN_FORM: ${r.id}: the url form is one file; ${files.length} files are the files form`);
+  const want = r.form === "url" ? files[0].sha256 : setDigest(files);
   const bytes = files.reduce((n, f) => n + (f.bytes ?? 0), 0);
-  if (r.sha256 !== want) out.push(`MODEL_PIN_SHA: ${r.id}: the row's sha256 is not ${files.length === 1 ? "its file's" : "the set digest of its files"} (${want})`);
+  if (r.sha256 !== want) out.push(`MODEL_PIN_SHA: ${r.id}: the row's sha256 is not ${r.form === "url" ? "its file's" : "the set digest of its files"} (${want})`);
   if (r.bytes !== bytes) out.push(`MODEL_PIN_BYTES: ${r.id}: the row's bytes are not the sum of its files' (${bytes})`);
 }
 
@@ -124,6 +128,7 @@ function conversionOk(r, out) {
     if (c.script?.commit != null) bad("a pending conversion has no script commit yet (it is recorded with the published files)");
     if (c.tools != null || c.outputs != null || c.published != null) bad("a pending conversion has no tools, outputs or published repository yet");
     if ((r.files ?? []).length || r.sha256 != null || r.bytes != null || r.commitDate != null) bad("a pending conversion has no files, sha256, bytes or commitDate yet");
+    if (r.form != null) bad("a pending conversion has no form yet (it is recorded with the published files)");
     return;
   }
   if (c.state !== "published") return bad(`conversion.state must be pendingPublication or published, not ${c.state}`);
@@ -201,9 +206,9 @@ export function checkLock(lock, { hasCard, manifest }) {
 
 const fileKey = (files) => canonical([...files].map(({ name, url, sha256, bytes }) => ({ name, url, sha256, bytes })).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)));
 
-/** A manifest `ModelRef` (what the host fetches) against its lock row: a single-file row is the
- * `url` form (its sha256 the file's), a file set the `files` form (its sha256 the set digest);
- * url or files, sha256, bytes and licence must all be the row's. */
+/** A manifest `ModelRef` (what the host fetches) against its lock row: a `url`-form row is the
+ * `url` form (its sha256 the file's), a `files`-form row the `files` form (its sha256 the set
+ * digest, also for one file); url or files, sha256, bytes and licence must all be the row's. */
 function modelRefOk(ref, rows) {
   const out = [];
   const r = rows.find((x) => x.id === ref?.id);
@@ -212,7 +217,7 @@ function modelRefOk(ref, rows) {
   if (r.source === "converted" && r.conversion?.state !== "published")
     return [`MODEL_PIN_UNPUBLISHED: ${r.id}: the manifest fetches a converted model that is not published yet (the owner publishes it, then the lock pins its commit)`];
   const files = r.files ?? [];
-  if (files.length === 1) {
+  if (r.form === "url") {
     if (ref.files !== undefined || ref.url === undefined) out.push(`MODEL_PIN_MANIFEST: ${r.id}: a single-file model uses the url form (its sha256 is the file's)`);
     else if (ref.url !== files[0].url) bad("url", `${ref.url} is not the lock's ${files[0].url}`);
   } else if (ref.url !== undefined || !Array.isArray(ref.files)) out.push(`MODEL_PIN_MANIFEST: ${r.id}: a file set uses the files form ([{name, url, sha256, bytes}], its sha256 the set digest)`);

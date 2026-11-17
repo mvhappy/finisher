@@ -64,9 +64,34 @@ fn model_ref_file_set_digest_checked() {
         "1".repeat(64)
     );
     assert_eq!(set_digest(&two), (sha256_hex(canonical.as_bytes()), 12));
-    // A set of one file is that file's own SHA-256, as the lock's single-file rows are.
+    // A set of one file is still the digest of its canonical list, never the file's own hash
+    // (a single-file model uses the `url` form for that), so renaming the file changes it.
     let one = [file("a.onnx", &"0".repeat(64), 7)];
-    assert_eq!(set_digest(&one), ("0".repeat(64), 7));
+    let canonical_one = format!(
+        r#"[{{"bytes":7,"name":"a.onnx","sha256":"{}"}}]"#,
+        "0".repeat(64)
+    );
+    assert_eq!(set_digest(&one), (sha256_hex(canonical_one.as_bytes()), 7));
+    assert_ne!(set_digest(&one).0, "0".repeat(64));
+    let renamed = [file("b.onnx", &"0".repeat(64), 7)];
+    assert_ne!(set_digest(&renamed).0, set_digest(&one).0);
+    // The same vector `scripts/check-model-pins.mjs`'s `setDigest` gives for that one file.
+    assert_eq!(
+        set_digest(&one).0,
+        "67c923c658292d1cf4d7a1a03fdd896873addfd59260537877cb844630f45c12"
+    );
+    // A one-file set in a manifest is checked against that digest, not the file's hash.
+    let one_set = set(
+        speech(),
+        "/models/0",
+        json!({
+            "id": "silero-vad", "purpose": "speech.model.vad", "license": "MIT",
+            "files": [{ "name": "a.onnx", "url": "https://models.example.org/a.onnx",
+                        "sha256": "0".repeat(64), "bytes": 7 }],
+            "sha256": "0".repeat(64), "bytes": 7
+        }),
+    );
+    assert_eq!(model_reasons(&one_set), ["modelSetDigest"]);
     assert_eq!(model_reasons(&speech()), Vec::<String>::new());
     // A set whose digest or total disagrees with its files is refused.
     let v = set(speech(), &format!("{SET}/sha256"), json!("f".repeat(64)));
