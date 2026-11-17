@@ -155,3 +155,40 @@ fn aligner_text_joins_with_the_separator() {
     assert_eq!(aligner_text(&aligned), "PRYVIT|DVI|HRYVNI");
     assert_eq!(aligner_text(&[]), "");
 }
+
+/// Review fix: a combining mark (decomposed input, NFD) is part of the letter before it, not a
+/// word break, so decomposed text normalises like the precomposed text. Ukrainian `й`, `ї` and
+/// Russian `ё` decompose to a base plus a mark, and the fixed table maps them (`ї` → `YI`), so
+/// those pairs are composed first; any other mark is dropped, as the accent of a precomposed
+/// Latin letter is.
+#[test]
+fn normalise_decomposed_like_composed() {
+    let pairs = [
+        ("école", "e\u{0301}cole"),
+        ("Élan", "E\u{0301}lan"),
+        ("niño", "nin\u{0303}o"),
+        ("Ação", "Ac\u{0327}a\u{0303}o"),
+        ("Größe", "Gro\u{0308}ße"),
+        ("Dvořák", "Dvor\u{030c}a\u{0301}k"),
+        ("Noël", "Noe\u{0308}l"),
+        ("мій", "мі\u{0438}\u{0306}"),
+        ("й", "и\u{0306}"),
+        ("Йорк", "И\u{0306}орк"),
+        ("Україна", "Украі\u{0308}на"),
+        ("її", "і\u{0308}і\u{0308}"),
+        ("Їжак", "І\u{0308}жак"),
+        ("ёж", "е\u{0308}ж"),
+    ];
+    for (composed, decomposed) in pairs {
+        assert_eq!(
+            one(decomposed),
+            one(composed),
+            "{decomposed:?} vs {composed:?}"
+        );
+    }
+    assert_eq!(one("e\u{0301}cole"), "ECOLE");
+    assert_eq!(one("Украі\u{0308}на"), "UKRAYINA");
+    assert_eq!(one("и\u{0306}ти"), "YTY");
+    // A mark with no letter before it is dropped and breaks nothing.
+    assert_eq!(one("\u{0301}a b"), "A B");
+}

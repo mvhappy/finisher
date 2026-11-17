@@ -2,7 +2,8 @@
 //! by wav2vec2-base-960h, whose letters are `A`–`Z` and `'` with `|` between words, so each
 //! display word is verbalised first ([`crate::verbalise`]), then its spoken words are
 //! upper-cased, stripped of accents (`é` → `E`, `ß` → `SS`), Cyrillic is transliterated by one
-//! fixed table (no position rules: `є` is always `YE`), and anything else splits words. No
+//! fixed table (no position rules: `є` is always `YE`), a combining mark joins the letter before
+//! it (decomposed text reads like precomposed), and anything else splits words. No
 //! Unicode tables are consulted, so the output is the same on every target and toolchain.
 
 use crate::verbalise::{Lang, verbalise};
@@ -105,6 +106,47 @@ fn cyrillic(c: char) -> Option<&'static str> {
     })
 }
 
+/// A combining mark (decomposed, NFD-style text): the blocks of combining diacritics.
+fn is_mark(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x300..=0x36F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F
+    )
+}
+
+/// The characters of `text` with combining marks folded into the letter before them, so
+/// decomposed text normalises like precomposed text (`e\u{301}cole` → `ECOLE`, not `E|COLE`).
+///
+/// No full NFC composition is needed: every precomposed Latin letter in [`letters`] maps to
+/// its base letter's output, so dropping the mark gives the same result. The Cyrillic letters
+/// of the table whose output differs from their base's are composed here by a fixed list
+/// (`і` + U+0308 → `ї` `YI`, `е` + U+0308 → `ё` `YO`; `и` + U+0306 → `й` for clarity, both
+/// `Y`). Any other mark is dropped and ends nothing. No Unicode tables are consulted.
+fn compose(text: &str) -> Vec<char> {
+    let mut out: Vec<char> = Vec::with_capacity(text.len());
+    for c in text.chars() {
+        if !is_mark(c) {
+            out.push(c);
+            continue;
+        }
+        if let Some(last) = out.last_mut() {
+            let composed = match (*last, c) {
+                ('и', '\u{306}') => Some('й'),
+                ('И', '\u{306}') => Some('Й'),
+                ('і', '\u{308}') => Some('ї'),
+                ('І', '\u{308}') => Some('Ї'),
+                ('е', '\u{308}') => Some('ё'),
+                ('Е', '\u{308}') => Some('Ё'),
+                _ => None,
+            };
+            if let Some(k) = composed {
+                *last = k;
+            }
+        }
+    }
+    out
+}
+
 fn is_latin(c: char) -> bool {
     letters(c).is_some() && cyrillic(crate::verbalise::fold_char(c)).is_none()
 }
@@ -114,7 +156,7 @@ fn is_latin(c: char) -> bool {
 /// Ukrainian national transliteration does) and ends nothing. Digits, which verbalisation
 /// never leaves, are not letters.
 pub fn normalise(text: &str) -> Vec<String> {
-    let chars: Vec<char> = text.chars().collect();
+    let chars = compose(text);
     let mut out = Vec::new();
     let mut word = String::new();
     let mut open = false;

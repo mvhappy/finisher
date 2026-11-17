@@ -79,11 +79,15 @@ const FEM: [&str; 24] = [
     "runde",
     "folge",
 ];
-/// Articles and prepositions after which `N.` is an ordinal, with the ending they take.
+/// Articles and prepositions after which `N.` is an ordinal at any size, with the ending they
+/// take.
 const ORD_E: [&str; 3] = ["der", "die", "das"];
-const ORD_EN: [&str; 13] = [
-    "den", "dem", "des", "am", "im", "vom", "zum", "zur", "beim", "ab", "seit", "bis", "ihr",
+const ORD_EN: [&str; 10] = [
+    "den", "dem", "des", "am", "im", "vom", "zum", "zur", "beim", "ihr",
 ];
+/// Bare prepositions: before a full stop they usually end a sentence (`bis 2024.`, `ab 3.`), so
+/// `N.` after them is an ordinal only before a month (`ab 3. Oktober`).
+const ORD_EN_MONTH: [&str; 3] = ["ab", "seit", "bis"];
 const YEAR_BEFORE: [&str; 20] = [
     "im",
     "in",
@@ -164,8 +168,30 @@ fn cardinal(n: u64, end: bool) -> String {
     parts.join(" ")
 }
 
-/// The ordinal stem (`dritt`, `zwanzigst`, `einhunderterst`); the ending is added after.
+/// The ordinal stem (`dritt`, `zwanzigst`, `einhunderterst`, `einmillionst`); the ending is
+/// added after. A whole number of millions and up is one word (`zweimillionst`); with a rest
+/// below a million the scale words stay apart as in the cardinal (`eine Million dritt`).
 fn ordinal_stem(n: u64) -> String {
+    let low = n % 1_000_000;
+    if n < 1_000_000 {
+        return low_ordinal_stem(n);
+    }
+    if low > 0 {
+        return format!("{} {}", cardinal(n - low, false), low_ordinal_stem(low));
+    }
+    // Only the ASCII capitals of `Million`, `Milliarde`, `Billion` need lowering.
+    let words = cardinal(n, false).to_ascii_lowercase();
+    let mut words: Vec<&str> = words.split(' ').collect();
+    let scale = words.pop().unwrap_or_default();
+    let stem = scale.trim_end_matches("en").trim_end_matches('e');
+    if words.first() == Some(&"eine") {
+        words[0] = "ein";
+    }
+    format!("{}{stem}st", words.concat())
+}
+
+/// [`ordinal_stem`] below a million.
+fn low_ordinal_stem(n: u64) -> String {
     let r = n % 100;
     if (1..20).contains(&r) {
         let head = if n >= 100 {
@@ -236,17 +262,17 @@ impl Speaker for De {
                 return Some(vec![self.time(h, m, Agree::BARE), String::new()]);
             }
         }
-        // `am 3. Oktober`: an ordinal read from the word before it.
+        // `am 3. Oktober`, `der 1000. Gast`: an ordinal read from the word before it.
         if w.dot
             && let Some((None, n)) = lex::plain(w.core, ',')
             && let Some(v) = n.whole()
-            && n.int.len() <= 3
+            && v > 0
         {
             let prev = c.prev(i);
             let month = MONTHS.contains(&c.next(i));
             let ending = if ORD_E.contains(&prev) {
                 Some("e")
-            } else if ORD_EN.contains(&prev) && (v <= 99 || month) {
+            } else if ORD_EN.contains(&prev) || (ORD_EN_MONTH.contains(&prev) && month) {
                 Some("en")
             } else if month && v <= 31 {
                 Some("er")
@@ -337,10 +363,6 @@ impl Speaker for De {
         } else {
             format!("{units} {name} {}", cardinal(c, true))
         }
-    }
-
-    fn currency(&self, cur: Cur, _n: &Num, _a: Agree) -> String {
-        names(cur)[0].to_string()
     }
 
     fn currency_gender(&self, _cur: Cur) -> Gender {

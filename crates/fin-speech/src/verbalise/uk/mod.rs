@@ -223,10 +223,6 @@ impl Speaker for Uk {
         }
     }
 
-    fn currency(&self, cur: Cur, n: &Num, a: Agree) -> String {
-        govern(currency_nouns(cur).0, n.count(), a.case).to_string()
-    }
-
     fn currency_gender(&self, cur: Cur) -> Gender {
         currency_nouns(cur).0.gender
     }

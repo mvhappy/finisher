@@ -185,3 +185,30 @@ fn unchanged_words_pass_through() {
         assert!(unchanged(L, s), "{s:?} should pass through");
     }
 }
+
+/// Review fix: an article or contracted preposition makes `N.` an ordinal at any size (it fell
+/// back to a cardinal above 99 or three digits). A bare preposition (`bis`, `seit`, `ab`)
+/// before a full stop is usually a sentence end, so it stays a cardinal unless a month follows.
+#[test]
+fn ordinals_of_any_size() {
+    check(
+        L,
+        &[
+            ("am 100. Tag", "am einhundertsten Tag"),
+            ("zum 250. Mal", "zum zweihundertfünfzigsten Mal"),
+            ("der 1000. Gast", "der eintausendste Gast"),
+            ("der 1001. Gast", "der eintausenderste Gast"),
+            ("die 12.000. Besucherin", "die zwölftausendste Besucherin"),
+            ("der 1.000.000. Besucher", "der einmillionste Besucher"),
+            ("der 2.000.000. Besucher", "der zweimillionste Besucher"),
+            (
+                "der 1.000.003. Besucher",
+                "der eine Million dritte Besucher",
+            ),
+            ("bis 2024.", "bis zweitausendvierundzwanzig"),
+            ("seit 1989.", "seit neunzehnhundertneunundachtzig"),
+            ("Kinder ab 3.", "Kinder ab drei"),
+            ("ab 3. Oktober", "ab dritten Oktober"),
+        ],
+    );
+}

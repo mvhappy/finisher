@@ -209,8 +209,6 @@ pub(crate) trait Speaker {
     }
     /// A whole amount of money (`twenty dollars and fifty cents`).
     fn money(&self, cur: Cur, n: &Num, a: Agree) -> String;
-    /// The currency's name after a number said on its own (`5 €` → `euros`).
-    fn currency(&self, cur: Cur, n: &Num, a: Agree) -> String;
     fn currency_gender(&self, cur: Cur) -> Gender;
     /// The scale word at `j` (`million`, `Millionen`, `млн`) with the currency after it, or
     /// `None` when the word is not a scale word.
@@ -345,13 +343,7 @@ fn generic(sp: &dyn Speaker, c: &Ctx, i: usize) -> Option<Vec<String>> {
     }
     if let Some(cur) = lex::symbol(next) {
         let a = a.with_gender(sp.currency_gender(cur));
-        // With cents the currency is said inside the amount (`fünf Euro fünfzig`).
-        if am.num.frac.is_some() && units_cents(&am.num).is_some() {
-            let s = signed(sp, am.minus, sp.money(cur, &am.num, a));
-            return Some(vec![s, String::new()]);
-        }
-        let s = signed(sp, am.minus, number(sp, &am.num, a));
-        return Some(vec![s, sp.currency(cur, &am.num, a)]);
+        return Some(trailing_money(sp, cur, am.minus, &am.num, a));
     }
     if am.minus.is_none()
         && am.num.int.len() == 4
@@ -379,6 +371,28 @@ fn money_words(
         return vec![signed(sp, minus, number(sp, n, a)), scale];
     }
     vec![signed(sp, minus, sp.money(cur, n, a))]
+}
+
+/// An amount with its currency symbol after it (`1000000 €`): said by the same money grammar
+/// as `€1000000` (`un million d'euros`, `un millón de euros`). The amount says the number and
+/// the symbol says the rest (`un million` + `d'euros`); when the phrase does not start with
+/// the number on its own (cents: `fünf Euro fünfzig`), the amount says all of it.
+fn trailing_money(
+    sp: &dyn Speaker,
+    cur: Cur,
+    minus: Option<bool>,
+    n: &Num,
+    a: Agree,
+) -> Vec<String> {
+    let said = sp.money(cur, n, a);
+    let num = number(sp, n, a);
+    match said
+        .strip_prefix(num.as_str())
+        .and_then(|r| r.strip_prefix(' '))
+    {
+        Some(rest) if !rest.is_empty() => vec![signed(sp, minus, num), rest.to_string()],
+        _ => vec![signed(sp, minus, said), String::new()],
+    }
 }
 
 /// Digits no rule reads: each run of digits as a cardinal (or digit by digit), letters kept.

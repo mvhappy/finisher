@@ -355,10 +355,6 @@ impl Speaker for En {
         }
     }
 
-    fn currency(&self, cur: Cur, n: &Num, _a: Agree) -> String {
-        names(cur)[if n.count() == Some(1) { 0 } else { 1 }].to_string()
-    }
-
     fn currency_gender(&self, _cur: Cur) -> super::Gender {
         super::Gender::Masc
     }

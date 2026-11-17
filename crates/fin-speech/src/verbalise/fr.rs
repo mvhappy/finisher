@@ -297,11 +297,6 @@ impl Speaker for Fr {
         }
     }
 
-    fn currency(&self, cur: Cur, n: &Num, _a: Agree) -> String {
-        let one = matches!(n.count(), Some(0 | 1));
-        names(cur)[if one { 0 } else { 1 }].to_string()
-    }
-
     fn currency_gender(&self, cur: Cur) -> Gender {
         match cur {
             Cur::Gbp | Cur::Uah => Gender::Fem,

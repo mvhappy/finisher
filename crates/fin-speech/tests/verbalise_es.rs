@@ -182,3 +182,26 @@ fn unchanged_words_pass_through() {
         assert!(unchanged(L, s), "{s:?} should pass through");
     }
 }
+
+/// Review fix: a currency symbol after the amount follows the same money grammar as one
+/// before it (`de euros` for whole millions), and the symbol still says the currency words.
+#[test]
+fn detached_symbol_uses_money_grammar() {
+    check(
+        L,
+        &[
+            ("1000000 €", "un millón de euros"),
+            ("€1000000", "un millón de euros"),
+            ("3000000 €", "tres millones de euros"),
+            ("€3000000", "tres millones de euros"),
+            ("2000 €", "dos mil euros"),
+            ("€2000", "dos mil euros"),
+            ("21 €", "veintiún euros"),
+        ],
+    );
+    let words = ["1000000", "€"];
+    assert_eq!(
+        fin_speech::verbalise::verbalise(L, &words),
+        vec![Some("un millón".to_string()), Some("de euros".to_string())]
+    );
+}
