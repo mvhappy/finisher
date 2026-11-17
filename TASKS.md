@@ -1587,7 +1587,7 @@ Plan: `docs/superpowers/plans/2026-11-07-sub-project-7a-runtime-core.md` (revisi
 ### Follow-ups for 7B and 7C (from 7A)
 
 - [x] 7B: let a parent agent drive its own children (the `kinds` rule on the session RPCs) and add `agent.run` for them to the mode table (done: 7B Task 6, `CHILD_DRIVERS`; `MODE_SCOPES.draft|auto` hold `agent.run`)
-- [ ] 7B: add `jobs.submit` to `draft` (5C-2 has landed; `look` jobs), render with 6E (done: `review.write` with 5E, 7B Task 11; still open after 7B: `jobs.submit` is in no mode, see "Follow-ups from 7B")
+- [ ] (plan 7G Task 13 builds it) 7B: add `jobs.submit` to `draft` (5C-2 has landed; `look` jobs), render with 6E (done: `review.write` with 5E, 7B Task 11; still open after 7B: `jobs.submit` is in no mode, see "Follow-ups from 7B")
 - [x] 7B: command rules and `agent.approval.answer {remember}` (refused `rulesIn7B` today); provider approval requests answered by people (declined by policy today) (done: 7B Tasks 2, 4, 5; provider requests through `permissions.ts`, `provider` cards answered by people)
 - [x] 7B: Finisher's own role prompts (owner decision on plan 7B), `rules` and `tools` in the role files, the critic's child-branch rule, context compaction, rollback (done: 7B Tasks 3, 8, 9, 11)
 - [x] 7B: per-server limits on live sessions (spec §5.5) (done: 7B Task 6, `agents.maxLiveProviders` 4, `agents.maxLiveBuiltin` 8, `live-limits.ts`)
@@ -1733,8 +1733,8 @@ Plan: `docs/superpowers/plans/2026-11-08-sub-project-7b-subagents-rules-approval
 - [ ] 7D/7E: map the CLIs' permission requests (Claude Code `can_use_tool`, Codex `requestApproval`) onto `permissions.ts` (`decideProviderRequest`), and implement `ProviderSession.rollback` (until then a CLI session's rollback answers `conversation: kept`)
 - [ ] Sub-project 10: a `VerdictSource` and `AUTO_MERGE_AVAILABLE` flipped; write `review_verdicts.session` for critic verdicts; a console flag for `autoMerge.roles|into` with the switch; emit `branchReady` (or call the trigger) after a verdict is recorded (today a verdict after a session's last review request waits for its next one)
 - [x] 7F: `PreMerge` and `BranchReady` hooks (the trigger's `hookBlocked` point; `branchReady` the in-process event they attach to: done in 7F Task 8); `hooksHash` in `project_trust` (done in 7F Task 2; see "Sub-project 7F: hooks")
-- [ ] 7G: `where.unlicensedDownload` (the bundled `default.asset-add` rule is inert until then); `fin guide` topics for the roles' `skills` (owner decision 2026-11-17, plan 7G OD2: 7G removes `unlicensedDownload` and `default.asset-add` in Task 13; topics in Task 8)
-- [ ] Not built in 7B: `jobs.submit` in `draft`; `where.minutesOver` (no render job kind) and `where.costOver` (no per-call estimate) stay inert; a per-tree cap on open approval cards (owner decision 2026-11-09: none for now); plugin command rules wait for a trusted `via` (sub-project 8)
+- [ ] 7G (plan `2026-11-17-sub-project-7g-workspace-and-full-fin.md`, section "Sub-project 7G" below): `where.unlicensedDownload` (the bundled `default.asset-add` rule is inert until then); `fin guide` topics for the roles' `skills` (owner decision 2026-11-17, plan 7G OD2: 7G removes `unlicensedDownload` and `default.asset-add` in Task 13; topics in Task 8)
+- [ ] Not built in 7B (plan 7G Task 13 builds `jobs.submit` in the modes and makes `where.minutesOver` live; `where.costOver` stays inert): `jobs.submit` in `draft`; `where.minutesOver` (no render job kind) and `where.costOver` (no per-call estimate) stay inert; a per-tree cap on open approval cards (owner decision 2026-11-09: none for now); plugin command rules wait for a trusted `via` (sub-project 8)
 
 ## Sub-project 7C: OS sandbox
 
@@ -1822,6 +1822,37 @@ Plan `docs/superpowers/plans/2026-11-13-sub-project-7f-hooks.md` (from the integ
   - **macOS item (7) (2026-11-16 CET, load 3.6):** `FIN_STRICT_TIMING=1` `no_hooks_costs_a_lookup` passes (no-hook dispatch p99 0.032 ms); a hook's start over 200 runs: direct p50/p95 36.5/41.7 ms, under Seatbelt 177.7/239.2 ms (~140 ms of launcher cost: owner question for blocking events). Spec 7 §27.6 to take these.
 
 - Owner decisions of 2026-11-15, built in `sp7f-fail-closed` (spec 7 §9.1, §9.2, §9.5 Decision 3 amended): **plugin hooks on every blocking event fail closed**: a crash, a timeout, a bad or oversized reply of a plugin handler on `UserPrompt`, `PreCommand`, `BranchReady`, `PreMerge` or `PreRender` is `HOOK_BLOCKED {plugin, handler, failure, timeoutS?}` naming the plugin, the handler and why, with the fix; the manifest's `contributes.hooks[].onTimeout: allow` (new `HookContribution.on_timeout`, `HookOnTimeout`) opts an advisory handler out. This reverses Decision 3's `allow` for plugin handlers (an agent could crash a `PreCommand` guard with crafted input and get its command through). **`PreRender` fails closed in every layer** (6E owner question 10; still inert until 6E Task 14). `HookNotRun` stays a silent skip; user, project and local hooks on other events keep `allow`. Exploit tests in `plugins-hooks.test.ts`; the default and the error shape in `hooks-engine.test.ts`.
+
+## Sub-project 7G: workspace artifacts and the full `fin` (plan revision 2, 2026-11-17; in progress)
+
+Plan: `docs/superpowers/plans/2026-11-17-sub-project-7g-workspace-and-full-fin.md`. Each task ticks its line here in its own commit; opus tasks record "killed by" for each listed mutant.
+
+| Batch | Tasks | Branches | Needs |
+|---|---|---|---|
+| 7G-A Groundwork | 1 | `sp7g-a1-groundwork` | integration |
+| 7G-B Edits | 2–5 | `sp7g-b2-lines`, `sp7g-b3-batch`, `sp7g-b4-apply`, `sp7g-b5-paper` | A; Task 5: 8C Task 19 |
+| 7G-C Session views | 6–8 | `sp7g-c6-context`, `sp7g-c7-note`, `sp7g-c8-guide` | A |
+| 7G-D Assets and the workspace | 9–12 | `sp7g-d9-model`, `sp7g-d10-place`, `sp7g-d11-gc`, `sp7g-d12-drafts` | A |
+| 7G-E Media in sessions | 13–14 | `sp7g-e13-jobs`, `sp7g-e14-media` | A; Task 14: Tasks 13, 6 |
+| Close | 15–17 | `sp7g-close` | all |
+
+- [x] Task 1: tracker, file splits, the 7G registry table, the new codes (`sp7g-a1-groundwork`). Moves only: `scopes.ts` 600 → 526 (+ `scopes-agent.ts`, 92: `AGENT_RPC_SCOPES`, the principal-kind sets), `agent/store.ts` 600 → 571 (+ `store-ledger.ts`: tx-ledger purge, session row removal, outbox rows), `agent/runtime.ts` 595 → 579 (+ `runtime-nodes.ts`: the node builders, `runtime-util.ts`: helpers), `output_codes.rs` 555 → 466 (+ `output_codes_agent.rs`: the agent runtime's codes by exit), `registry_agent.rs` (empty `AGENT7G_COMMANDS`, chained before `LAST`). Reserved `ASSET_UPDATE_INVALID`, `GUIDE_TOPIC_UNKNOWN` (exit 3). `crates/fin/tests/cli_7g_flags.rs`: `new_7g_rows_flags`, `codes_reserved`, `map_margin_recorded`. **Map margin: 1,014 tokens (chars/4, 4,059 chars) of 1,500: 486 left**; new groups appear by name only.
+- [ ] Task 2: one parser for lines, `{cmd, args}` → argv → clap → `Write` (opus; `sp7g-b2-lines`)
+- [ ] Task 3: `fin batch` over every composable write (opus; `sp7g-b3-batch`)
+- [ ] Task 4: `fin apply` with `expect.rev` (opus; `sp7g-b4-apply`)
+- [ ] Task 5: paper edits in `fin apply` (opus; `sp7g-b5-paper`; needs 8C Task 19)
+- [ ] Task 6: `agent.context`, `fin context`, `fin budget` (opus; `sp7g-c6-context`)
+- [ ] Task 7: `fin note` and the `note` node (sonnet; `sp7g-c7-note`)
+- [ ] Task 8: `fin guide`, the skill texts, the topic list in role prompts (opus; `sp7g-c8-guide`)
+- [ ] Task 9: `asset.update` in the model (opus; `sp7g-d9-model`)
+- [ ] Task 10: linking and placing, limits, `fin asset add|update` (opus; `sp7g-d10-place`)
+- [ ] Task 11: `fin workspace ls|gc` and the console's gc (opus; `sp7g-d11-gc`)
+- [ ] Task 12: the drafts bin, `workspace.watch` (sonnet; `sp7g-d12-drafts`)
+- [ ] Task 13: `jobs.submit` in the modes, the long-render rule live, the unlicensed-download rule removed (opus; `sp7g-e13-jobs`)
+- [ ] Task 14: perception from a session, end to end (sonnet; `sp7g-e14-media`)
+- [ ] Task 15: e2e `workspace` scenario (sonnet; `sp7g-close`)
+- [ ] Task 16: spec as built, cross-references, the tracker (sonnet; `sp7g-close`)
+- [ ] Task 17: cross-platform validation (controller-run; needs the macOS and Windows hosts)
 
 ## Sub-project 8B: plugin runtime (in progress, branch `sp8b`)
 
