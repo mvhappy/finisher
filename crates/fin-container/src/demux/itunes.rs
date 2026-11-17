@@ -42,7 +42,10 @@ fn find<R: Read + Seek>(rd: &mut Reader<R>, moov_parts: &[BoxHeader]) -> Option<
     let parts = rd.children(udta.body, udta.end, 2).ok()?;
     let meta = *child(&parts, b"meta")?;
     // ISO's `meta` is a full box (version and flags, Apple's files); QuickTime's is not: its
-    // first child (the `hdlr`) starts at once.
+    // first child (the `hdlr`) starts at once. A body too short for either holds nothing.
+    if meta.body_len() < 8 {
+        return None;
+    }
     let mut head = [0u8; 8];
     rd.read_at(meta.body, &mut head).ok()?;
     let skip = if &head[4..8] == b"hdlr" { 0 } else { 4 };

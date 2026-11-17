@@ -250,6 +250,18 @@ fn broken_metadata_is_ignored() {
     item[..4].copy_from_slice(&len.to_be_bytes());
     spec.udta = Some(udta(&[item], true));
     untrimmed(&open(m4a(&spec)), 49);
+    // A `meta` too short for its version and flags (empty, or 2 bytes), a box after it.
+    for body in [&[][..], &[0u8, 0][..]] {
+        let meta = boxed(b"meta", body);
+        let next = boxed(b"XXXX", &[0u8; 16]);
+        spec.udta = Some(boxed(b"udta", &[meta, next].concat()));
+        untrimmed(&open(m4a(&spec)), 49);
+    }
+}
+
+fn boxed(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let len = (body.len() + 8) as u32;
+    [&len.to_be_bytes()[..], kind, body].concat()
 }
 
 /// `iTunSMPB` is AAC's (Apple's encoders): an Opus track keeps its `dOps` pre-skip.
