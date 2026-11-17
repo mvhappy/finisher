@@ -9605,7 +9605,7 @@
       "type": "object"
     },
     "JobMedia": {
-      "description": "The `media` object of `job.done` `kv` 2: what a media job did. `codec`, `backend` and `hw`\ndescribe the decode that served the job (the first source it decoded; `none` when it\ndecoded nothing). Kinds (6B-1 Task 19): `media.look`; `media.proxy` (frames encoded, the\nproxy's size; its encoder is in `encoder` and in `render.stats`' `encode` rows);\n`media.thumbs` (thumbnails or sprites made, from the proxy or the original it decoded);\n`media.probeDeep` (its first frame).\nThe audio kinds (6C plan Task 22: `media.pcm`, `media.waveform`, `media.listen`) name the\naudio codec they decoded, with `hw` false, `resolution` `sd` and `frames` samples ÷ 1,024.",
+      "description": "The `media` object of `job.done` `kv` 2: what a media job did. `codec`, `backend` and `hw`\ndescribe the decode that served the job (the first source it decoded; `none` when it\ndecoded nothing). Kinds (6B-1 Task 19): `media.look`; `media.proxy` (frames encoded, the\nproxy's size; its encoder is in `encoder` and in `render.stats`' `encode` rows);\n`media.thumbs` (thumbnails or sprites made, from the proxy or the original it decoded);\n`media.probeDeep` (its first frame); `media.render` (6E Task 16: an export's first source\ndecoded, its video encoder in `encoder`, the template's frame, `N` frames, and the output's\nseconds over the whole job's wall seconds).\nThe audio kinds (6C plan Task 22: `media.pcm`, `media.waveform`, `media.listen`) name the\naudio codec they decoded, with `hw` false, `resolution` `sd` and `frames` samples ÷ 1,024.",
       "properties": {
         "backend": {
           "$ref": "#/$defs/Name"
@@ -9626,7 +9626,7 @@
               "$ref": "#/$defs/JobEncoder"
             }
           ],
-          "description": "The encode that made the job's output (owner answer 6, 2026-11-14; spec 6 §26.7):\n`media.proxy`'s video encoder. Absent for the kinds that encode nothing and on entries\nwritten before the field (additive, no `kv` bump)."
+          "description": "The encode that made the job's output (owner answer 6, 2026-11-14; spec 6 §26.7):\n`media.proxy`'s and `media.render`'s video encoder. Absent for the kinds that encode\nnothing and on entries written before the field (additive, no `kv` bump)."
         },
         "frames": {
           "description": "Frames the job produced.",
@@ -19116,6 +19116,14 @@
     "RenderResult": {
       "description": "What `media.render` v1 answers.",
       "properties": {
+        "media": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/JobMedia"
+            }
+          ],
+          "description": "`job.done`'s `media` object (6E Task 16), only with `start.diagnostics` on: `finisherd`\nkeeps it through the commit for the journal. No path, no file name."
+        },
         "report": {
           "$ref": "#/$defs/ExportReport"
         }

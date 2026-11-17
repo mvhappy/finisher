@@ -5,7 +5,11 @@
 /// 3: sub-project 6D (layers): premultiplied RGBA pictures and accumulation, effects, masks,
 /// nested groups, images, SVG, Lottie and captions render (6A's opaque-frame renders keep their
 /// bytes).
-pub const RENDER_VERSION: u32 = 3;
+///
+/// 4: the `dissolve` mixes premultiplied linear light, each side weighed by its alpha
+/// (RENDER-5): mixes of sides with different alpha move; opaque and equal-alpha mixes keep
+/// their bytes.
+pub const RENDER_VERSION: u32 = 4;
 
 /// The audio version (6C plan Global Constraints): to audio what [`RENDER_VERSION`] is to
 /// frames, a copy of `fin_audio::AUDIO_VERSION` (which the A0 golden test guards; `fin-audio`

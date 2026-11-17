@@ -531,6 +531,66 @@ fn transition_side_is_group() {
     }
 }
 
+/// A dissolve between two groups inside a group, whose sides' alpha differ (RENDER-5): the
+/// outgoing group is opaque red, the incoming one transparent but for a small blue clip. Inside
+/// the outer group (a transparent start) the mix of red and transparent is red at alpha
+/// `1 − s`, not a darker red, so over the frame's backdrop it reads `(1 − s)·red + s·backdrop`;
+/// where both sides are opaque (equal alpha) the mix is linear light's, as before.
+fn group_dissolve(p: f64) -> FramePlan {
+    let side = |l: Layer, role: &str| {
+        let mut l = l;
+        l.transition = Some(transition("dissolve", "linear", p, role));
+        l
+    };
+    let a = side(
+        group("na", 64, 64, vec![clip("a", "red", 1.0, [0.0, 0.0])]),
+        "out",
+    );
+    let b = side(
+        group("nb", 64, 64, vec![clip("b", "blue", 0.25, [0.0, 0.0])]),
+        "in",
+    );
+    plan(
+        64,
+        64,
+        vec![
+            clip("base", "backdrop", 1.0, [0.0, 0.0]),
+            group("n0", 64, 64, vec![a, b]),
+        ],
+    )
+}
+
+#[test]
+fn group_dissolve_weights_colour_by_alpha() {
+    use fin_media::colour::convert::{from_linear, to_linear};
+    for s in [0.3, 0.5, 0.8] {
+        let r = reference::render(&group_dissolve(s), &mut pictures(), OUT);
+        assert!(r.skipped.is_empty(), "{:?}", r.skipped);
+        let f = |v: u8| f64::from(v) / 255.0;
+        let byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let e = [0, 1, 2].map(|k| byte((1.0 - s) * f(RED[k]) + s * f(BACKDROP[k])));
+        let edge = [e[0], e[1], e[2], 255];
+        for (x, y) in [(2, 2), (61, 3), (5, 58)] {
+            assert!(
+                near(px(&r, x, y), edge, 1),
+                "{s} at ({x}, {y}): {:?} vs {edge:?}",
+                px(&r, x, y)
+            );
+        }
+        let lin = |v: u8| f64::from(to_linear(f(v) as f32));
+        let c = [0, 1, 2].map(|k| {
+            let m = (1.0 - s) * lin(RED[k]) + s * lin(BLUE[k]);
+            byte(f64::from(from_linear(m as f32)))
+        });
+        let centre = [c[0], c[1], c[2], 255];
+        assert!(
+            near(px(&r, 32, 32), centre, 1),
+            "{s} centre: {:?} vs {centre:?}",
+            px(&r, 32, 32)
+        );
+    }
+}
+
 /// An adjustment layer inside a group adjusts only the group's layers below it (6D Decision
 /// 10): the child below it is greyed, the child above it and the frame's layer below the group
 /// (where the group is transparent) are untouched; lengths are the group's timeline pixels.
@@ -1040,6 +1100,12 @@ fn t1_cases() -> Vec<(String, FramePlan, Provider, Size, Start)> {
         let side = plan(64, 64, vec![base(), a, g]);
         cases.push((format!("side-{kind}"), side, OUT, Start::OpaqueBlack));
     }
+    cases.push((
+        "dissolve-alpha".into(),
+        group_dissolve(0.4),
+        OUT,
+        Start::OpaqueBlack,
+    ));
     let adjusted = group(
         "n1",
         128,

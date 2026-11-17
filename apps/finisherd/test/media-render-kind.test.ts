@@ -1023,3 +1023,42 @@ describe("the export record", () => {
     expect((await readExportRecord(f.serverData)).some((e) => e.job === s.id)).toBe(false);
   });
 });
+
+describe("diagnostics (Task 16)", () => {
+  const media = {
+    codec: "av1",
+    backend: "dav1d",
+    hw: false,
+    resolution: "sd",
+    frames: 15,
+    rtFactorMilli: 2000,
+    cacheHit: false,
+    copyPath: "copy",
+    encoder: { codec: "av1", backend: "svt-av1", hw: false },
+  };
+  const view = (result: unknown): JobView => ({ result }) as unknown as JobView;
+
+  test("render_commit_keeps_the_media_object_for_the_journal", { timeout: 600_000 }, async () => {
+    const f = await realExport();
+    if (f === undefined) return;
+    const c = commitRig(f);
+    const s = stage(f.serverData, f.file);
+    // The worker's answer carries `media` (diagnostics on); the commit's answer replaces the
+    // result, and `job.done` reads that: the object must survive it, the first time and on a rerun.
+    const ctx = { ...ctxOf(s, c.params, f.report, f.sizeCap), result: { report: f.report, media } };
+    const first = await commit(c.k, ctx);
+    if (!first.ok) throw new Error(first.error.message);
+    expect(first.value.media).toEqual(media);
+    expect(first.value.report.file).toEqual({ external: false, path: c.params.out });
+    expect(c.k.journal?.(view(first.value))).toEqual({ media });
+    const again = await commit(c.k, { ...ctx, rerun: true });
+    if (!again.ok) throw new Error(again.error.message);
+    expect(again.value.media).toEqual(media);
+    // Diagnostics off: no `media`, and nothing for the journal.
+    const d = commitRig(f);
+    const off = await commit(d.k, ctxOf(stage(f.serverData, f.file), d.params, f.report, f.sizeCap));
+    if (!off.ok) throw new Error(off.error.message);
+    expect("media" in off.value).toBe(false);
+    expect(d.k.journal?.(view(off.value))).toEqual({});
+  });
+});

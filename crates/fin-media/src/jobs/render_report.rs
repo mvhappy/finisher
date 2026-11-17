@@ -222,4 +222,8 @@ pub struct ExportReport {
 #[serde(rename_all = "camelCase")]
 pub struct RenderResult {
     pub report: ExportReport,
+    /// `job.done`'s `media` object (6E Task 16), only with `start.diagnostics` on: `finisherd`
+    /// keeps it through the commit for the journal. No path, no file name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<fin_core::events::payloads::JobMedia>,
 }

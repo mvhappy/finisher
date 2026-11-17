@@ -369,7 +369,8 @@ pub fn expected(kind: &str, curve: &str, p: f64) -> [u8; 4] {
 }
 
 /// `(1 − w)·a + w·b` per premultiplied 8-bit texel: encoded for `crossfade`; for `dissolve`
-/// the straight colours in linear light, premultiplied by the mixed alpha.
+/// premultiplied linear light, `L = (1 − w)·αa·lin(Ca) + w·αb·lin(Cb)`, re-encoded as
+/// `from_linear(L / αm)·αm` with `αm` the mixed alpha (0 where `αm` is 0).
 pub fn mix(kind: &str, a: &[u8], b: &[u8], w: f64) -> Vec<u8> {
     let mut out = Vec::with_capacity(a.len());
     for (pa, pb) in a.chunks(4).zip(b.chunks(4)) {
@@ -384,8 +385,13 @@ pub fn mix(kind: &str, a: &[u8], b: &[u8], w: f64) -> Vec<u8> {
                         if a > 0.0 { f(p[k]) / a } else { 0.0 }
                     };
                     let lin = |c: f64| f64::from(to_linear(c as f32));
-                    let m = (1.0 - w) * lin(straight(pa)) + w * lin(straight(pb));
-                    f64::from(from_linear(m as f32)) * alpha
+                    let l =
+                        (1.0 - w) * f(pa[3]) * lin(straight(pa)) + w * f(pb[3]) * lin(straight(pb));
+                    if alpha > 0.0 {
+                        f64::from(from_linear((l / alpha) as f32)) * alpha
+                    } else {
+                        0.0
+                    }
                 }
                 _ => unreachable!("{kind}"),
             };
