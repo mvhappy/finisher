@@ -132,6 +132,67 @@ fn masked(mut l: Layer) -> Layer {
     l
 }
 
+/// `l` masked by the provider's matte, choked by `choke` and feathered by `feather` (frame px).
+fn masked_by(mut l: Layer, choke: f64, feather: f64) -> Layer {
+    l.mask = Some(
+        serde_json::from_value(json!({
+            "matte": "m1", "feather": feather, "choke": choke, "invert": false, "time": "0"
+        }))
+        .unwrap(),
+    );
+    l
+}
+
+/// A frame-sized matte in four quadrants about frame (100, 45): white (shown) top left and
+/// bottom right, black elsewhere, so a block at x 90…99 meets black to its right above y = 45
+/// (a choke erodes into it) and white to its right below (a negative choke dilates into it).
+fn checker_matte() -> Arc<MattePicture> {
+    let (w, h) = FRAME;
+    let luma = (0..h)
+        .flat_map(|y| (0..w).map(move |x| if (x < 100) == (y < 45) { 255 } else { 0 }))
+        .collect();
+    Arc::new(MattePicture {
+        size: Size::new(w, h),
+        luma,
+        range: Range::Full,
+    })
+}
+
+/// A red block at `r` (frame px, whole) under the checker matte.
+fn red_at(r: RectF64) -> Parts {
+    let mut parts = red_block();
+    parts.block = (
+        solid(
+            r.width as u32,
+            r.height as u32,
+            RED,
+            RgbaColour::Rec709Encoded,
+        ),
+        r,
+    );
+    parts.matte = Some(checker_matte());
+    parts
+}
+
+/// The choke and feather (frame px) the bounds tests run: shrinking, growing, feathered,
+/// both, and a feather wide enough to run on a box mip (Decision 8).
+const FILTERS: [(f64, f64); 6] = [
+    (3.0, 0.0),
+    (-3.0, 0.0),
+    (0.0, 4.0),
+    (3.0, 4.0),
+    (-2.0, 6.0),
+    (2.0, 300.0),
+];
+
+/// The part rects the bounds tests compare (frame px): the tight block x 90…99, y 40…49; the
+/// block grown on every side, as an animated caption's bounds grow; and the whole frame.
+const BOUNDS: [(f64, f64, f64, f64); 3] = [
+    (90.0, 40.0, 10.0, 10.0),
+    (80.0, 36.0, 30.0, 16.0),
+    (0.0, 0.0, 200.0, 100.0),
+];
+
 fn px(rgba: &[u8], out: Size, x: u32, y: u32) -> [u8; 4] {
     let i = ((y * out.width + x) * 4) as usize;
     rgba[i..i + 4].try_into().unwrap()
@@ -327,6 +388,52 @@ fn caption_matte_fixed_while_bounds_change() {
     }
 }
 
+/// The matte's choke and feather are frame-space filters (6D Decision 9 on a caption's base
+/// box): an animated caption's block of whatever bounds shows the same frame pixels where it
+/// covers the same ones. Erosion, dilation and the feather each see the matte beyond the
+/// block's tight raster, so the tight block x 90…99 is cut as the whole-frame one is: with
+/// choke 3 frame x 97…99 is hidden above y = 42 though the matte is white there, with choke −3
+/// x 97…99 is shown below y = 48 though it is black there.
+#[test]
+fn caption_matte_filters_independent_of_bounds() {
+    let out = Size::new(FRAME.0, FRAME.1);
+    for (choke, feather) in FILTERS {
+        let l = masked_by(caption_layer(1.0, 0.0, [0.0; 2], 0.0), choke, feather);
+        let renders: Vec<Vec<u8>> = BOUNDS
+            .iter()
+            .map(|&(x, y, w, h)| render(l.clone(), &red_at(rect(x, y, w, h)), out))
+            .collect();
+        let whole = renders.last().unwrap();
+        for (r, b) in renders.iter().zip(BOUNDS) {
+            for y in 40..50 {
+                for x in 90..100 {
+                    assert_eq!(
+                        px(r, out, x, y),
+                        px(whole, out, x, y),
+                        "choke {choke} feather {feather}, part {b:?}: frame px {x},{y}"
+                    );
+                }
+            }
+        }
+        if (choke, feather) == (3.0, 0.0) {
+            expect(
+                &renders[0],
+                &[(96, 41)],
+                &[(97, 41), (98, 41), (96, 42)],
+                "choke 3",
+            );
+        }
+        if (choke, feather) == (-3.0, 0.0) {
+            expect(
+                &renders[0],
+                &[(97, 49), (99, 48)],
+                &[(96, 49), (93, 49)],
+                "choke −3",
+            );
+        }
+    }
+}
+
 /// A provider that answers any layer with a red raster, recording the layers it is asked for.
 struct Asked(Vec<String>, Raster);
 
@@ -408,5 +515,33 @@ fn caption_parts_gpu_t1() {
         let m = t1(&got.rgba8, &want.rgba8);
         assert!(passes(&m), "{m:?}");
         assert_ne!(want.rgba8, vec![0; want.rgba8.len()]);
+    }
+    // Choked and feathered mattes over blocks of changing bounds (the frame-space filters of
+    // `caption_matte_filters_independent_of_bounds`), at 1:1 and on a scaled output.
+    for out in [Size::new(FRAME.0, FRAME.1), out] {
+        for (choke, feather) in FILTERS {
+            let l = masked_by(caption_layer(1.0, 0.0, [0.0; 2], 0.0), choke, feather);
+            let p = frame_plan(l);
+            let mut first = None;
+            for (x, y, w, h) in BOUNDS {
+                let parts = red_at(rect(x, y, w, h));
+                let want = reference::render(&p, &mut parts.clone(), out);
+                let got = c.render(&gpu, &p, &mut parts.clone(), out).unwrap();
+                assert!(want.skipped.is_empty(), "{:?}", want.skipped);
+                assert_eq!(want.skipped, got.skipped);
+                let m = t1(&got.rgba8, &want.rgba8);
+                assert!(passes(&m), "choke {choke} feather {feather} {x},{y}: {m:?}");
+                if out.width == FRAME.0 {
+                    // The GPU's own frame pixels over the tight block agree across bounds.
+                    let tight: Vec<[u8; 4]> = (40..50)
+                        .flat_map(|y| (90..100).map(move |x| (x, y)))
+                        .map(|(x, y)| px(&got.rgba8, out, x, y))
+                        .collect();
+                    let first = first.get_or_insert_with(|| tight.clone());
+                    let m = t1(&tight.concat(), &first.concat());
+                    assert!(passes(&m), "choke {choke} feather {feather} {x},{y}: {m:?}");
+                }
+            }
+        }
     }
 }
