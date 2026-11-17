@@ -212,3 +212,55 @@ fn ordinals_of_any_size() {
         ],
     );
 }
+
+/// Review fix: after a dative or genitive preposition `der` is feminine dative or genitive (or
+/// genitive plural), so the ordinal takes `-en`, not the nominative `-e`. `der` with no such
+/// preposition before it stays nominative, and `die`/`das` after a preposition are accusative
+/// (`-e`).
+#[test]
+fn ordinals_after_preposition_der() {
+    check(
+        L,
+        &[
+            ("in der 90. Minute", "in der neunzigsten Minute"),
+            ("In der 90. Minute", "In der neunzigsten Minute"),
+            ("mit der 3. Klasse", "mit der dritten Klasse"),
+            ("in der 100. Minute", "in der einhundertsten Minute"),
+            ("während der 2. Halbzeit", "während der zweiten Halbzeit"),
+            ("über der 4. Etage", "über der vierten Etage"),
+            ("Über der 4. Etage", "Über der vierten Etage"),
+            ("der 3. Platz", "der dritte Platz"),
+            (
+                "Heute ist der 3. Platz frei",
+                "Heute ist der dritte Platz frei",
+            ),
+            ("in die 3. Klasse", "in die dritte Klasse"),
+        ],
+    );
+}
+
+/// Review fix: a bare `ihr` is no ordinal trigger. It is a nominative possessive (`ihr 50.
+/// Geburtstag`, which would take `-er`), a dative pronoun (`mit ihr`) or the plural `ihr`, and the
+/// ending is not derivable from it, so `N.` after it reads as a cardinal like any other
+/// unmarked number.
+#[test]
+fn ordinal_not_triggered_by_ihr() {
+    let out = common::say(L, "ihr 50. Geburtstag");
+    assert!(!out.contains("fünfzigsten"), "{out:?}");
+}
+
+/// Review fix: in a whole-scale ordinal every `eine` before a scale word becomes `ein`, not
+/// only the first (`einmilliardeeinmillionste`).
+#[test]
+fn whole_scale_ordinal_every_eine() {
+    check(
+        L,
+        &[
+            (
+                "der 1.001.000.000. Besucher",
+                "der einmilliardeeinmillionste Besucher",
+            ),
+            ("der 1.000.000.000. Besucher", "der einmilliardste Besucher"),
+        ],
+    );
+}

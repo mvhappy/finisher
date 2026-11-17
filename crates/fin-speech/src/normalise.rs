@@ -106,11 +106,17 @@ fn cyrillic(c: char) -> Option<&'static str> {
     })
 }
 
-/// A combining mark (decomposed, NFD-style text): the blocks of combining diacritics.
+/// A combining mark (decomposed, NFD-style text): the blocks of combining diacritics, plus the
+/// Cyrillic combining marks U+0483–U+0489 (titlo, palatalisation, number signs).
 fn is_mark(c: char) -> bool {
     matches!(
         c as u32,
-        0x300..=0x36F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F
+        0x300..=0x36F
+            | 0x483..=0x489
+            | 0x1AB0..=0x1AFF
+            | 0x1DC0..=0x1DFF
+            | 0x20D0..=0x20FF
+            | 0xFE20..=0xFE2F
     )
 }
 

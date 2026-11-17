@@ -192,3 +192,14 @@ fn normalise_decomposed_like_composed() {
     // A mark with no letter before it is dropped and breaks nothing.
     assert_eq!(one("\u{0301}a b"), "A B");
 }
+
+/// Review fix: the Cyrillic combining marks U+0483–U+0489 (titlo, palatalisation, the
+/// hundred-thousands and millions signs) join the letter before them like any other mark, so
+/// they no longer split a word.
+#[test]
+fn normalise_cyrillic_combining_marks_join() {
+    for c in '\u{0483}'..='\u{0489}' {
+        let s = format!("бо{c}г");
+        assert_eq!(one(&s), "BOH", "U+{:04X}", c as u32);
+    }
+}

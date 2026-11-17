@@ -80,10 +80,42 @@ const FEM: [&str; 24] = [
     "folge",
 ];
 /// Articles and prepositions after which `N.` is an ordinal at any size, with the ending they
-/// take.
+/// take. `der` is nominative (`-e`) unless a [`DAT_GEN_PREP`] comes before it. A bare `ihr` is
+/// no trigger: it is a nominative possessive (`ihr 50. Geburtstag` takes `-er`), a dative
+/// pronoun or the plural `ihr`, so no ending follows from it.
 const ORD_E: [&str; 3] = ["der", "die", "das"];
-const ORD_EN: [&str; 10] = [
-    "den", "dem", "des", "am", "im", "vom", "zum", "zur", "beim", "ihr",
+const ORD_EN: [&str; 9] = ["den", "dem", "des", "am", "im", "vom", "zum", "zur", "beim"];
+/// Prepositions that govern the dative or genitive: after one of them `der` is feminine dative
+/// or genitive (or genitive plural), so the ordinal takes `-en` (`in der neunzigsten Minute`).
+/// A fixed list; accusative-only prepositions (`für`, `durch`) never stand before `der`.
+const DAT_GEN_PREP: [&str; 27] = [
+    "in",
+    "an",
+    "auf",
+    "mit",
+    "von",
+    "zu",
+    "bei",
+    "nach",
+    "aus",
+    "vor",
+    "unter",
+    "über",
+    "hinter",
+    "neben",
+    "zwischen",
+    "seit",
+    "während",
+    "wegen",
+    "trotz",
+    "statt",
+    "anstatt",
+    "außer",
+    "innerhalb",
+    "außerhalb",
+    "gegenüber",
+    "dank",
+    "laut",
 ];
 /// Bare prepositions: before a full stop they usually end a sentence (`bis 2024.`, `ab 3.`), so
 /// `N.` after them is an ordinal only before a month (`ab 3. Oktober`).
@@ -184,8 +216,10 @@ fn ordinal_stem(n: u64) -> String {
     let mut words: Vec<&str> = words.split(' ').collect();
     let scale = words.pop().unwrap_or_default();
     let stem = scale.trim_end_matches("en").trim_end_matches('e');
-    if words.first() == Some(&"eine") {
-        words[0] = "ein";
+    for w in &mut words {
+        if *w == "eine" {
+            *w = "ein";
+        }
     }
     format!("{}{stem}st", words.concat())
 }
@@ -270,7 +304,10 @@ impl Speaker for De {
         {
             let prev = c.prev(i);
             let month = MONTHS.contains(&c.next(i));
-            let ending = if ORD_E.contains(&prev) {
+            let dat_gen = prev == "der" && i > 0 && DAT_GEN_PREP.contains(&c.prev(i - 1));
+            let ending = if dat_gen {
+                Some("en")
+            } else if ORD_E.contains(&prev) {
                 Some("e")
             } else if ORD_EN.contains(&prev) || (ORD_EN_MONTH.contains(&prev) && month) {
                 Some("en")
