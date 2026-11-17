@@ -11,3 +11,4 @@
 pub const SPEECH_VERSION: u32 = 1;
 
 pub mod ctc;
+pub mod features;

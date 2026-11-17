@@ -5,6 +5,12 @@
     },
     "08-ctc-synthetic": {
       "hash": "45a2c1072a0830c09f34285caeed7d15542a9e8877018a58a1a0cb80c78e86ab"
+    },
+    "10-features-whisper-mel-tone-sweep": {
+      "hash": "080e63af6efb85579a216fd7b2cce23bd73d01ee4d04cc5ccb3e059cf542706f"
+    },
+    "11-features-parakeet-mel-speechlike": {
+      "hash": "49d99487bd172ea5d2a44d21d03be3c955880eb4a2fd56f5c7851c1697a837cf"
     }
   },
   "speechVersion": 1

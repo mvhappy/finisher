@@ -24,6 +24,8 @@ use serde_json::{Map, Value, json};
 
 #[path = "a0/ctc.rs"]
 mod ctc_case;
+#[path = "a0/features.rs"]
+mod features;
 
 const EXPECTED: &str = "tests/a0/expected.json";
 
@@ -35,6 +37,14 @@ fn cases() -> Vec<Case> {
     vec![
         ("00-libm-sine-table", libm_sine_table()),
         ("08-ctc-synthetic", ctc_case::a0_ctc_synthetic()),
+        (
+            "10-features-whisper-mel-tone-sweep",
+            features::a0_whisper_mel_tone_sweep(),
+        ),
+        (
+            "11-features-parakeet-mel-speechlike",
+            features::a0_parakeet_mel_speechlike(),
+        ),
     ]
 }
 
