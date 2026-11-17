@@ -2,8 +2,12 @@
 // `cargo test` line of `.github/workflows/ci.yml` runs all of its tests. A bare `cargo test`
 // covers the default members, `--workspace` (or `--all`) every member but its `--exclude`s, and
 // `-p <name>` that package. A line that only builds (`--no-run`) or picks targets (`--test x`,
-// `--lib`, `--doc`, ...) covers nothing: it leaves the member's other tests unrun. A member none
-// of whose targets is a test (`fin-store-xhost`, its bin has `test = false`) needs no line.
+// `--lib`, `--doc`, ...) covers nothing: it leaves the member's other tests unrun. Nor does a
+// filtered one: a test-name filter (before or after `--`) or a harness argument that narrows the
+// run (`--ignored`, `--exact`, `--skip`, or any one not known not to: `--nocapture`,
+// `--test-threads`, ...) can leave every test unrun. A line ending in `\` continues on the next.
+// A member none of whose targets is a test (`fin-store-xhost`, its bin has `test = false`)
+// needs no line.
 // Findings: `CI_TESTS <member>: ...`.
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -14,29 +18,65 @@ import { report, rootArg } from "./walk.mjs";
 export const WORKFLOW = ".github/workflows/ci.yml";
 
 const PARTIAL = new Set(["--no-run", "--lib", "--bin", "--bins", "--test", "--tests", "--example", "--examples", "--bench", "--benches", "--doc"]);
+// The cargo options that take a separate value; any other bare word is a test-name filter.
+const CARGO_VALUED = new Set(["-p", "--package", "--exclude", "-F", "--features", "--target", "--test", "--bin", "--example", "--bench", "-j", "--jobs", "--profile", "--target-dir", "--manifest-path", "--color", "--message-format", "-Z", "--config", "--lockfile-path"]);
+// The libtest harness options that leave every test running (the value-taking ones map to true).
+const HARNESS_FULL = new Map([["--nocapture", false], ["--no-capture", false], ["--show-output", false], ["--include-ignored", false], ["-q", false], ["--quiet", false], ["--test-threads", true], ["--color", true], ["--format", true]]);
 
-/** The `cargo test` invocations of a workflow's text, as their argument lists (up to `--`). */
-export function cargoTestInvocations(text) {
+/** A workflow's text as shell lines: a line ending in `\` joined with the next, comments dropped. */
+function shellLines(text) {
   const out = [];
+  let acc = null;
   for (const raw of text.split("\n")) {
     const line = raw.trim();
-    if (line.startsWith("#") || /^-?\s*name:/.test(line)) continue;
+    if (acc === null && (line.startsWith("#") || /^-?\s*name:/.test(line))) continue;
+    const joined = acc === null ? line : `${acc} ${line}`;
+    if (joined.endsWith("\\")) acc = joined.slice(0, -1).trimEnd();
+    else {
+      out.push(joined);
+      acc = null;
+    }
+  }
+  if (acc !== null) out.push(acc);
+  return out;
+}
+
+/** The `cargo test` invocations of a workflow's text, as their argument lists (`--` and the harness's included). */
+export function cargoTestInvocations(text) {
+  const out = [];
+  for (const line of shellLines(text)) {
     for (const seg of line.replace(/^-?\s*run:\s*/, "").split(/&&|\|\||;|\|/)) {
       const m = seg.match(/(?:^|\s)cargo\s+test(?=\s|$)(.*)$/);
       if (!m) continue;
-      const args = m[1].trim().split(/\s+/).filter(Boolean);
-      const end = args.indexOf("--");
-      out.push(end === -1 ? args : args.slice(0, end));
+      out.push(m[1].trim().split(/\s+/).filter(Boolean).map((a) => a.replace(/^(["'])(.*)\1$/, "$2")));
     }
   }
   return out;
 }
 
+/** Whether an invocation's arguments filter its tests: a cargo-side name, or a narrowing harness argument. */
+function filtered(cargoArgs, harnessArgs) {
+  for (let i = 0; i < cargoArgs.length; i++) {
+    const a = cargoArgs[i];
+    if (!a.startsWith("-")) return true;
+    if (CARGO_VALUED.has(a)) i++;
+  }
+  for (let i = 0; i < harnessArgs.length; i++) {
+    const [flag, inline] = harnessArgs[i].split("=", 2);
+    if (!HARNESS_FULL.has(flag)) return true;
+    if (HARNESS_FULL.get(flag) && inline === undefined) i++;
+  }
+  return false;
+}
+
 /** Which members a set of invocations runs in full. */
 export function coverage(invocations, { members, defaultMembers }) {
   const covered = new Set();
-  for (const args of invocations) {
+  for (const all of invocations) {
+    const end = all.indexOf("--");
+    const args = end === -1 ? all : all.slice(0, end);
     if (args.some((a) => PARTIAL.has(a.split("=")[0]))) continue;
+    if (filtered(args, end === -1 ? [] : all.slice(end + 1))) continue;
     const named = [];
     const excluded = new Set();
     let workspace = false;
