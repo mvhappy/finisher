@@ -62,11 +62,8 @@ fn analyzer_contribution_parses_the_speech_manifest() {
     assert_eq!(m.contributes.kinds(), [ContributionKind::Analyzers]);
     // It serialises back unchanged (the empty language list survives).
     assert_eq!(serde_json::to_value(&m).unwrap(), speech());
-    // Only the host's refusal of the kind at 1.2 stands between it and a valid package.
-    assert_eq!(
-        reasons(bundled(&speech())),
-        ["PLUGIN_CONTRIBUTION_UNSUPPORTED"]
-    );
+    // The host API that consumes analyzers (Task 15a) accepts it; 1.2 did not.
+    assert_eq!(reasons(bundled(&speech())), Vec::<String>::new());
 }
 
 #[test]
@@ -227,28 +224,42 @@ fn content_pack_with_analyzers_refused() {
     // Its models live in no manifest field of a content pack, so only the kind is at issue.
     v = set(v, &format!("{A}/models"), json!([]));
     let mut r = reasons(check_with(&v, &MemFiles::full().with("i18n/en.json", br#"{"style.boldPop":"Bold pop","speech.param.language":"L","speech.param.endRule":"E"}"#), &ctx(SourceClass::Registry)));
-    r.retain(|c| c != "PLUGIN_CONTRIBUTION_UNSUPPORTED");
+    // (The pack's `^1.0` also admits hosts without analyzers: `hostApiTooLow`, audit PLUG-4.)
+    r.retain(|c| c != "PLUGIN_CONTRIBUTION_UNSUPPORTED" && c != "hostApiTooLow");
     assert_eq!(r, ["contentAnalyzers"]);
 }
 
 #[test]
 fn analyzers_still_unconsumable_at_1_2() {
-    assert!(!consumable(&Version::new(1, 2, 0)).contains(&ContributionKind::Analyzers));
-    let errs = bundled(&speech()).unwrap_err();
-    assert_eq!(errs.len(), 1);
-    assert_eq!(errs[0].code, "PLUGIN_CONTRIBUTION_UNSUPPORTED");
-    assert_eq!(errs[0].details["kind"], "analyzers");
-    assert_eq!(errs[0].details["hostApi"], "1.2.0");
-    // So is every earlier minor.
-    for minor in [0, 1] {
-        let files = MemFiles::speech();
+    // Every minor before the one that consumes analyzers refuses them (`consumable.rs` pins the
+    // table; this is the manifest-level consequence).
+    let first = fin_plugin_api::contribution::FEATURES
+        .iter()
+        .find(|(_, f)| {
+            *f == fin_plugin_api::contribution::Feature::Kind(ContributionKind::Analyzers)
+        })
+        .map(|(m, _)| *m)
+        .expect("a FEATURES row for analyzers");
+    for minor in 0..first {
+        assert!(!consumable(&Version::new(1, minor, 0)).contains(&ContributionKind::Analyzers));
         let c = ValidateCtx {
             host_api: Version::new(1, minor, 0),
             ..ctx(SourceClass::Bundled)
         };
         let v = set(speech(), "/hostApi", json!("^1.0"));
-        let r = reasons(check_with(&v, &files, &c));
-        assert_eq!(r, ["PLUGIN_CONTRIBUTION_UNSUPPORTED"], "1.{minor}");
+        let errs = check_with(&v, &MemFiles::speech(), &c).unwrap_err();
+        // The kind is refused, and the range `^1.0` that admits this host is too low for it.
+        assert_eq!(errs.len(), 2, "1.{minor}: {errs:?}");
+        let e = errs
+            .iter()
+            .find(|e| e.code == "PLUGIN_CONTRIBUTION_UNSUPPORTED")
+            .expect("unsupported");
+        assert_eq!(e.details["kind"], "analyzers");
+        assert_eq!(e.details["hostApi"], format!("1.{minor}.0"));
+        assert!(
+            errs.iter().any(|e| e.reason() == Some("hostApiTooLow")),
+            "{errs:?}"
+        );
     }
 }
 
