@@ -13,7 +13,7 @@ import { Effect } from "effect";
 import type { BranchReach, SessionSource } from "../../agent/reach.ts";
 import { branchNotAllowed, outOfReach } from "../../chain/fixes.ts";
 import { finError } from "../../errors.ts";
-import { METHOD_PERMISSION, reaches, requirePermission } from "./rights.ts";
+import { METHOD_PERMISSION, reaches, requirePermission, type ServedMethod } from "./rights.ts";
 
 /** The tag reach errors name. */
 const TAG = "plugin.call";
@@ -113,7 +113,7 @@ export function authorizeCall(rights: JobRights, perm: Permission["perm"] | unde
 /** The host methods that read a branch of the call's project (`project.snapshot`, `project.view`). */
 export const BRANCH_READS: ReadonlySet<HostMethod> = new Set<HostMethod>(["project.snapshot", "project.view"]);
 
-/** `authorizeCall` for a host method of host API 1.1. */
-export function authorizeMethod(rights: JobRights, method: HostMethod, target: CallTarget, deps: ReachDeps): Effect.Effect<string | undefined, FinError> {
+/** `authorizeCall` for a host method this host serves. */
+export function authorizeMethod(rights: JobRights, method: ServedMethod, target: CallTarget, deps: ReachDeps): Effect.Effect<string | undefined, FinError> {
   return authorizeCall(rights, METHOD_PERMISSION[method], target, deps, BRANCH_READS.has(method));
 }

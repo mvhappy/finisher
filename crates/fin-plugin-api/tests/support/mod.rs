@@ -38,6 +38,21 @@ impl MemFiles {
         MemFiles(m)
     }
 
+    /// The files the `speech` fixture (Task 21's manifest shape) names.
+    pub fn speech() -> MemFiles {
+        let en = json!({
+            "speech.param.language": "Language",
+            "speech.param.endRule": "End rule",
+            "speech.model.vad": "Finds speech",
+            "speech.model.asrEn": "Transcribes English",
+            "speech.model.asr": "Transcribes other languages",
+            "speech.model.align": "Aligns words",
+        });
+        MemFiles::default()
+            .with("i18n/en.json", en.to_string().as_bytes())
+            .with("bin/linux-x64/fin-analyze", b"\x7fELF")
+    }
+
     pub fn without(mut self, path: &str) -> MemFiles {
         self.0.remove(path);
         self

@@ -1,7 +1,7 @@
 {
   "lockVersion": 1,
   "readAt": "2026-11-16",
-  "note": "The speech analyzer's models (sub-project 8C Task 1, plan Decision 10). A row with one file is a single-file model: the manifest's ModelRef uses the url form and the row's sha256 is the file's. A row with several files is a file set: the ModelRef uses the files form and its sha256 is the SHA-256 of the canonical JSON (keys sorted, no whitespace) of its files [{bytes, name, sha256}] sorted by name, its bytes their sum. Licences were read at the upstream commit (licenceReadAt), never at a repository head. scripts/check-model-pins.mjs (offline, pnpm gates) checks this file and the bundled manifest's ModelRefs against it; scripts/check-model-age.mjs (online) checks ages and licences.",
+  "note": "The speech analyzer's models (sub-project 8C Task 1, plan Decision 10). A row's form is its manifest ModelRef's form. form url is a single-file model: exactly one file, and the row's sha256 is the file's own. form files is a file set of one or more files: its sha256 is the SHA-256 of the canonical JSON (keys sorted, no whitespace) of its files [{bytes, name, sha256}] sorted by name, whatever the count, so renaming a file changes it. bytes is the files' sum either way. A pending conversion has no form until it is published. Licences were read at the upstream commit (licenceReadAt), never at a repository head. scripts/check-model-pins.mjs (offline, pnpm gates) checks this file and the bundled manifest's ModelRefs against it; scripts/check-model-age.mjs (online) checks ages and licences.",
   "models": [
     {
       "id": "silero-vad",
@@ -23,6 +23,7 @@
       "attribution": "Silero VAD by the Silero Team, Copyright (c) 2020-present Silero Team, MIT (github.com/snakers4/silero-vad)",
       "card": "cards/silero-vad.md",
       "neededFor": "all",
+      "form": "url",
       "sha256": "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3",
       "bytes": 2327524,
       "files": [
