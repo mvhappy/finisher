@@ -575,7 +575,7 @@ Other foreign files are listed (`FOREIGN_FILES`) and otherwise ignored. The conf
 **Rebuild** (`fin-store::rebuild`, under the **exclusive** `db.lock`)
 - **When:**
   - **Missing:** no DB, and the project file carries a genesis;
-  - **Corrupt** (`rebuild::damaged`): a bad header, an unreadable schema or `meta` under our `application_id`, a foreign `application_id` whose `meta.projectId` is ours (only the header is damaged), or a failing `quick_check`. A foreign or newer DB is never rebuilt over;
+  - **Corrupt** (`rebuild::damaged`): a bad header, an unreadable schema or `meta` under our `application_id`, a foreign `application_id` whose `meta.projectId` is ours (only the header is damaged), or a failing `quick_check`. A foreign or newer DB is never rebuilt over. Only SQLite's corrupt and not-a-database answers and header failures count as damage: `SQLITE_BUSY`, `SQLITE_CANTOPEN` or an I/O error fails the open instead (`DB_ERROR`/`IO_ERROR`), so a healthy database is never swapped for one built from the folder (SYNC-7);
   - **Manual:** `fin project rebuild` (`Store::rebuild`, or `rebuild_project` with no server running).
 - **Locking:** a manual rebuild while another store holds the DB is `DB_IN_USE` (exit 5). Open's automatic rebuild waits ≤ 30 s for a racing open, then uses that open's DB.
 - **Steps:**
@@ -591,7 +591,7 @@ Other foreign files are listed (`FOREIGN_FILES`) and otherwise ignored. The conf
      - old quarantine rows come along (origin `salvage`, reason kept); id counters are MAX-merged; `projectDir`, `serverIds` and `salvageIncomplete` carry over;
      - the sources are the old DB, every kept `corrupt-*`/`replaced-*` copy not listed in its `meta` `salvagedFrom`, and stale `rebuild-*` builds;
      - tables are read by rowid ranges, skipping past bad pages, so one bad page loses only its rows. Anything unread is reported (`salvageComplete: false`, warning **`SALVAGE_INCOMPLETE`** naming the kept copy, persisted in `meta`).
-  5. A **manual** rebuild that would drop exported records the folder no longer holds is refused: **`REBUILD_WOULD_LOSE`** `{missing, exportedThrough, rebuiltThrough}` (exit 3), nothing swapped. An automatic (corrupt) rebuild proceeds and warns `MISSING_FROM_FOLDER`.
+  5. A **manual** rebuild that would drop exported records the folder no longer holds is refused: **`REBUILD_WOULD_LOSE`** `{missing, exportedThrough, rebuiltThrough}` (exit 3), nothing swapped. An automatic (corrupt) rebuild proceeds and warns `MISSING_FROM_FOLDER`, unless its own import pass reported an error (`importError`: the folder could not be listed, a record failed to apply): then it is **deferred**, **`REBUILD_DEFERRED`** `{projectId, path, problem, importError}` (exit 5), nothing swapped, and the next open tries again (SYNC-7, 2026-11-17). A history cut short where the folder could not be read is never swapped in for the damaged one. A missing DB (nothing to keep) and a manual rebuild still go ahead and report `importError`.
   6. Verify the new DB with the checks that need no replay.
   7. **Swap.** The old DB is renamed with its `-wal`/`-shm`, so SQLite never replays that WAL onto the new file and the kept copy still opens:
      - a damaged DB → `project.fdb.corrupt-<UTC ts>`;
@@ -792,7 +792,7 @@ A commit whose answer was lost in flight is looked up once with `tx.get` on a fr
 | 2 (usage: can never succeed as sent) | `TX_TOO_LARGE` |
 | 3 (validation, refused data) | `DB_TOO_NEW`, `NOT_A_PROJECT_DB`, `UNSUPPORTED_HASH`, `NEWER_FORMAT`, `INVALID_FORMAT`, `REPLAY_FAILED`, `BINDINGS_MISMATCH`, `CLIP_OVERLAP`, `CLIP_EMPTY`, `CLIP_NEGATIVE`, `INVALID_ID`, `RECORD_TOO_LARGE`, `DB_CORRUPT`, `REBUILD_WOULD_LOSE`, `GENESIS_MISMATCH`, `VERIFY_FAILED`, `PROJECT_COPY`, `PROJECT_ORIGINAL_UNREACHABLE`, `INVALID_NAME`; 4B: `NAME_TAKEN`, `BRANCH_ARCHIVED`, `NOTHING_TO_UNDO`, `NOTHING_TO_REDO` |
 | 4 (the project moved under you) | `PROJECT_READ_ONLY` (`details.reason` per §3.7), `LEASE_LOST`, `LEASE_TAKEOVER_REFUSED`, `SEGMENT_COLLISION`, `HISTORY_REWOUND`, `TX_SET_ASIDE` |
-| 5 (unavailable, transient) | `ENGINE_BUSY`, `DB_IN_USE` |
+| 5 (unavailable, transient) | `ENGINE_BUSY`, `DB_IN_USE`, `REBUILD_DEFERRED` |
 
 `SEGMENT_CORRUPT` is a verify finding (§3.8), not an error code. 4B reuses `INVALID_NAME`, `INVALID_OP`, `BRANCH_NOT_FOUND`, `NOT_FOUND` (`details.kind` `tx | merge | checkpoint | group`), `CONFLICT` (exit 4, with `details.conflicts`, §4.3) and `IDEM_KEY_REUSED`. Conflict reasons (`REMOVED`, `SAME_EDGE`, …) and no-op reasons are not error codes.
 
