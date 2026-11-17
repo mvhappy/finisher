@@ -494,6 +494,7 @@ describe("first use", () => {
     const submitted: Array<{ owner: unknown; req: { params: ProxyParams; priority?: string } }> = [];
     const snapshot = {
       rev: 1,
+      generation: { incarnation: "i", n: 0 },
       project: {
         assets: {
           a1: { kind: "media", path: media, fingerprint: "fp-a1", video: { width: 160, height: 90 } },
@@ -542,6 +543,7 @@ describe("registration", () => {
 const failedView = (id: string, code: string): JobView => ({ id, state: "failed", finishedAt: 1, error: { code, message: code, details: {} } }) as unknown as JobView;
 const SNAP = {
   rev: 1,
+  generation: { incarnation: "i", n: 0 },
   project: {
     assets: {
       a1: { kind: "media", path: "clip.mp4", fingerprint: "fp-a1", video: { width: 160, height: 90 } },
