@@ -6,7 +6,7 @@
 //! read through the snapshot upcaster), the `range` of `timeline` it renders, the generated
 //! `sources` its assets play (signals from `fin_audio::testing::signals` with fixed seeds,
 //! summed per channel, `secs` long, from source frame 0; a source with a `rate` other than
-//! 48,000 is generated at that rate and converted by [`Resampler`] fed in chunks of the render's
+//! 48,000 is generated at that rate and converted by `Resampler` fed in chunks of the render's
 //! block length, as `fin-workers`' `DecodedSource` does), an optional `master` stage (the
 //! true-peak limiter after the mix, and whether the output's waveform peaks are hashed) and
 //! `plan`: the `fin_core::eval::eval_audio` output for that project and range. The plan is the
@@ -44,12 +44,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use fin_audio::channels::Canonical;
-use fin_audio::testing::signals::{db_to_amp, noise, pink, sine, sweep, tone_burst};
+use fin_audio::testing::a0;
 use fin_audio::testing::source::MemSource;
-use fin_audio::{
-    AUDIO_VERSION, Limiter, Mixer, PcmSource, RATE, Resampler, Stereo, peaks, sample_at,
-};
+use fin_audio::{AUDIO_VERSION, Limiter, Mixer, PcmSource, RATE, Stereo, peaks, sample_at};
 use fin_core::eval::{AudioPlan, eval_audio};
 use fin_core::{Rational, upcast_snapshot};
 use serde_json::{Map, Value, json};
@@ -120,84 +117,11 @@ fn cases() -> Vec<Case> {
         .collect()
 }
 
-fn num(v: &Value, key: &str) -> f64 {
-    v[key]
-        .as_f64()
-        .unwrap_or_else(|| panic!("signal {v}: no number `{key}`"))
-}
-
-/// One signal component, `secs` long at `rate`.
-fn component(c: &Value, secs: f64, rate: u32) -> Vec<f32> {
-    let db = num(c, "db");
-    let scaled = |x: Vec<f32>| -> Vec<f32> {
-        let a = db_to_amp(db) as f32;
-        x.into_iter().map(|v| v * a).collect()
-    };
-    let seed = || c["seed"].as_u64().expect("a noise seed");
-    match c["kind"].as_str() {
-        Some("sine") => sine(num(c, "hz"), db, secs, rate),
-        Some("sweep") => scaled(sweep(num(c, "from"), num(c, "to"), secs, rate)),
-        Some("noise") => scaled(noise(seed(), secs, rate)),
-        Some("pink") => scaled(pink(seed(), secs, rate)),
-        Some("burst") => tone_burst(
-            num(c, "hz"),
-            db,
-            num(c, "start"),
-            num(c, "burst"),
-            secs,
-            rate,
-        ),
-        _ => panic!("unknown signal component {c}"),
-    }
-}
-
-/// The components of one channel, summed in order.
-fn channel(list: &Value, secs: f64, rate: u32) -> Vec<f32> {
-    let mut out: Vec<f32> = Vec::new();
-    for c in list.as_array().expect("a list of signal components") {
-        let x = component(c, secs, rate);
-        if out.is_empty() {
-            out = x;
-        } else {
-            for (o, v) in out.iter_mut().zip(x) {
-                *o += v;
-            }
-        }
-    }
-    out
-}
-
-/// `x` at `rate` converted to 48 kHz, fed to the resampler `block` frames at a time.
-fn to_48k(x: Vec<f32>, rate: u32, block: usize) -> Vec<f32> {
-    if rate == RATE {
-        return x;
-    }
-    let mut rs = Resampler::new(rate, RATE).unwrap();
-    let mut out = Vec::new();
-    for part in x.chunks(block) {
-        rs.process(part, &mut out);
-    }
-    rs.finish(&mut out);
-    out
-}
-
 /// The plan's sources; one at another rate is resampled in chunks of `block` frames.
 fn sources(spec: &Value, block: usize) -> BTreeMap<String, Box<dyn PcmSource>> {
-    let spec = spec.as_object().expect("`sources` maps assets to signals");
-    spec.iter()
-        .map(|(asset, s)| {
-            let secs = num(s, "secs");
-            let rate = s["rate"].as_u64().map_or(RATE, |r| r as u32);
-            let ch = |list: &Value| to_48k(channel(list, secs, rate), rate, block);
-            let c = match s.get("mono") {
-                Some(m) => Canonical::Mono(ch(m)),
-                None => Canonical::Stereo(Stereo {
-                    l: ch(&s["l"]),
-                    r: ch(&s["r"]),
-                }),
-            };
-            (asset.clone(), MemSource::boxed(c))
-        })
+    a0::sources(spec, block)
+        .into_iter()
+        .map(|(asset, c)| (asset, MemSource::boxed(c)))
         .collect()
 }
 

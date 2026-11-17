@@ -39,7 +39,8 @@ blake3 = "1"
 serde = { version = "1", features = ["derive"] }
 # Error details (`CoreError.details` is a `serde_json::Value`); already in the tree through
 # fin-core, the same version. Not optional: the worklet build links none of it.
-# Also the SVG verdict's BLAKE3 and the rasters' JSON answers (Task 10).
+# Also the SVG verdict's BLAKE3 and the rasters' JSON answers (Task 10), and the worklet's plan,
+# which arrives as JSON (`fin_mix_new`).
 serde_json = "1"
 
 # The JS bindings exist on wasm32 only; native builds (the `core` tests) carry none of them.
@@ -52,6 +53,8 @@ web-sys = { version = "=0.3.106", optional = true }
 [dev-dependencies]
 # The image fixture writers (PNG, lossless WebP, the test JPEG) of the raster corpus (Task 10).
 fin-graphics = { path = "../fin-graphics", default-features = false, features = ["image", "svg", "testing"] }
+# The A0 corpus's generated sources and the master stage, for the worklet's corpus runs.
+fin-audio = { path = "../fin-audio", features = ["testing"] }
 
 # Test-only and native-only: the server's own replay (fin-store) stands in for `snapshot.get` and
 # `ops.subscribe`; dev edges are free under check-crate-deps, and none reaches a wasm build.
@@ -63,3 +66,9 @@ fin-codecs = { path = "../fin-codecs", features = ["testing"] }
 fin-core = { path = "../fin-core", features = ["test-measurer"] }
 fin-store = { path = "../fin-store" }
 tempfile = "3"
+
+[[example]]
+# Writes the A0 corpus's plans and sources for the Node run of the worklet module, and checks
+# its output against the committed A0 hashes (`tests/node/a0.mjs`).
+name = "a0_corpus"
+required-features = ["worklet"]

@@ -163,6 +163,41 @@ impl Wsola {
         }
     }
 
+    /// Pre-sizes the source history so that `process` calls of up to `chunk` frames never
+    /// allocate (6F Decision 14: the worklet's quantum). The history holds at most the frames
+    /// from the drop point `c_j − HOP − SEARCH` to the pushed end (`< HOP·speed + 2·FRAME` once
+    /// a call's regions are emitted), plus the `8·FRAME` batch [`Held::drop_before`] keeps or
+    /// as much again (it drains only when at least half the history goes), plus one call's
+    /// input. Nothing it emits changes.
+    pub fn reserve(&mut self, chunk: usize) {
+        let cap = self.history_len(chunk);
+        let h = &mut self.held;
+        for v in [&mut h.l, &mut h.r, &mut h.a] {
+            v.reserve(cap.saturating_sub(v.len()));
+        }
+    }
+
+    /// The frames each of the source history's three buffers holds at most with `process`
+    /// calls of up to `chunk` frames (see [`Wsola::reserve`]); 0 at speed 1.
+    pub fn history_len(&self, chunk: usize) -> usize {
+        if self.bypass() {
+            return 0;
+        }
+        let hop_speed = usize::try_from((i128::from(HOP_I) * self.p + self.q - 1) / self.q)
+            .expect("a stretch speed's hop fits memory");
+        8 * FRAME + 3 * (hop_speed + 4 * FRAME + chunk)
+    }
+
+    /// Swaps the source history's buffers (`L`, `R`, analysis) with `bufs`, contents and all
+    /// (6F Decision 14: the mixer lends a stretcher pre-sized buffers when its item starts and
+    /// takes them back when it ends). Lend only to a stretcher that has pushed nothing.
+    pub(crate) fn swap_history(&mut self, bufs: &mut [Vec<f32>; 3]) {
+        let h = &mut self.held;
+        std::mem::swap(&mut h.l, &mut bufs[0]);
+        std::mem::swap(&mut h.r, &mut bufs[1]);
+        std::mem::swap(&mut h.a, &mut bufs[2]);
+    }
+
     pub fn speed(&self) -> Rational {
         self.speed
     }
