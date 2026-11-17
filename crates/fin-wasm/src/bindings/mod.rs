@@ -18,3 +18,5 @@ mod version {
 
 /// The proxy demux and the sampling rule (Task 6).
 pub mod demux;
+// Task 10: `rasterImage`, `rasterSvg` and `blake3Hex`.
+mod rasters;

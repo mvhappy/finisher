@@ -217,3 +217,27 @@ export const MediaThumbsSuccess = Schema.Unknown;
  */
 export const MediaUrlPayload = Schema.Struct({ key: Schema.String, file: Schema.String });
 export const MediaUrlSuccess = Schema.Struct({ url: Schema.String, expiresAt: Schema.Number });
+
+/**
+ * 6F Task 10 (Decision 16): the `media.svgCheck` verdict of an SVG asset's **current bytes**, for
+ * a client that rasterises SVG itself. `blake3` is the BLAKE3 of the asset's file as the server
+ * reads it now. The client draws only bytes whose BLAKE3 is a pass's, after sanitising them again.
+ * - `pass`: a passing check of the asset's fingerprint checked exactly those bytes (`raster`: the
+ *   raster it drew; a client's raster is at most this on each axis);
+ * - `fail` with `code`: the check's (`SVG_UNSAFE`, `SVG_INVALID`), or `ASSET_CHANGED` when the
+ *   file's bytes are not the checked ones or its fingerprint moved (probe the asset again);
+ * - `checking`: no verdict yet; a check of the current file was started (the server's own job):
+ *   ask again;
+ * - a check that ended without a verdict is the error `SVG_UNCHECKED {fingerprint, reason, cause?,
+ *   retryable: true, retryAfterMs}` (reason `workerUnavailable`, `timeout`, `interrupted`,
+ *   `cancelled`, `failed` or `backedOff`) until `retryAfterMs` passes; then asking starts a check
+ *   again. A file that cannot be read is `ORIGINALS_MISSING {asset, reason: notFound|io|timeout}`,
+ *   one past 256 MiB `MEDIA_LIMIT {limit: svgBytes}`. `branch` defaults to `main`.
+ */
+export const MediaSvgVerdictPayload = Schema.Struct({ projectId: Schema.String, asset: Schema.String, branch: Schema.optional(Schema.String) });
+export const MediaSvgVerdictSuccess = Schema.Struct({
+  state: Schema.Literals(["pass", "fail", "checking"]),
+  blake3: Schema.String,
+  raster: Schema.optional(Schema.Struct({ width: Schema.Number, height: Schema.Number })),
+  code: Schema.optional(Schema.String),
+});

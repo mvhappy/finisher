@@ -13,3 +13,6 @@ pub mod demux;
 pub mod frames;
 #[cfg(feature = "main")]
 pub mod gop;
+/// Image and SVG rasters in the client (Task 10; the main build only: `fin-graphics`).
+#[cfg(feature = "main")]
+pub mod rasters;
