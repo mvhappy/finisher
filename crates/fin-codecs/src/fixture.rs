@@ -166,6 +166,15 @@ pub fn pattern_frame(spec: &ClipSpec, i: u32) -> RawFrame {
 /// Encodes `spec.frames` pattern frames (`pattern(i, …)` carries frame id `i`) as
 /// `spec.codec` and muxes them: AV1 with SVT-AV1, H.264 and HEVC with the OS encoder.
 pub fn pattern_clip(spec: &ClipSpec) -> Result<Vec<u8>, CoreError> {
+    pattern_clip_with(spec, |i| pattern_frame(spec, i))
+}
+
+/// [`pattern_clip`] with picture `i` from `picture` (a sync clip's flash frames in place of
+/// some patterns; the e2e `render` scenario's `make_fixture --flash`).
+pub fn pattern_clip_with(
+    spec: &ClipSpec,
+    picture: impl FnMut(u32) -> RawFrame,
+) -> Result<Vec<u8>, CoreError> {
     let mut enc = open_encoder(
         &fixture_config(spec, spec.codec),
         &fixture_backends(spec.codec),
@@ -182,7 +191,7 @@ pub fn pattern_clip(spec: &ClipSpec) -> Result<Vec<u8>, CoreError> {
                 1
             };
     }
-    let packets = encode_all(&mut enc, spec.frames, |i| pattern_frame(spec, i))?;
+    let packets = encode_all(&mut enc, spec.frames, picture)?;
     let mut w = Mp4Writer::new(Cursor::new(Vec::new()), Mp4Options::default())?;
     let track = w.add_video(VideoTrackConfig {
         config: enc.config()?,

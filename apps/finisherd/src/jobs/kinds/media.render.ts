@@ -41,7 +41,7 @@ import type { ProjectRegistryShape } from "../../projects.ts";
 import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
 import type { KindSpec, MemoryRule, PoolName } from "../kinds.ts";
-import { mediaJournal } from "./media.journal.ts";
+import { mediaJournal, mediaObject } from "./media.journal.ts";
 
 export const MEDIA_RENDER = "media.render";
 
@@ -277,7 +277,9 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
           return yield* Effect.fail(finError("EXPORT_DESTINATION", `the export cannot be written there: ${dest.problem}`, { reason: dest.problem, file: dest.file }, "choose another --out"));
         }
         const from = join(jobDir, "out", p.outName);
-        const answer: RenderResult = { report: { ...report, file: dest.file } };
+        // The worker's `media` (diagnostics on) is kept: this answer replaces the result, and
+        // `job.done`'s `media` is read from it (`mediaJournal`, Task 16).
+        const answer: RenderResult = { report: { ...report, file: dest.file }, ...(mediaObject((ctx.result as { media?: unknown } | null | undefined)?.media) as Pick<RenderResult, "media">) };
         // Idempotence (Decision 16): the reported file already at the destination, whatever `out/` holds.
         // The hash and the copy stop on the hook's interruption (its bound, a stop): one flag.
         const cancel = new CommitCancel();
