@@ -131,6 +131,12 @@ impl Chain {
         })
     }
 
+    /// Whether the chain runs no effect (none planned, or only kinds this engine skips): it
+    /// then holds no state, and a pre-roll has nothing to warm in it.
+    pub fn is_empty(&self) -> bool {
+        self.fx.is_empty()
+    }
+
     /// The effects the plan names that this engine skipped, in plan order.
     pub fn skipped(&self) -> &[SkippedEffect] {
         &self.skipped

@@ -12,14 +12,17 @@
 //!
 //! **Pre-roll (audit RENDER-3, D6).** When the range clips the item, its effects and stretch
 //! start at `sample_at(preRoll.from)` (about 500 ms before the range, on the 512-sample grain
-//! grid from the origin; a plan off that grid is moved back onto it): the item runs them over
-//! the pre-roll and drops what they make, so their state at the range is what the full mix's
-//! has converged to (spec §8.2 states the bound). The pre-roll is its own step,
+//! grid from the origin; a plan off that grid is refused): the item runs them over the
+//! pre-roll and drops what they make, so their state at the range is what the full mix's has
+//! converged to (spec §8.2 states the bound). An item with no state to warm (speed 1 and no
+//! effect the engine runs) skips its pre-roll and reads nothing before its first sample. The
+//! pre-roll is its own step,
 //! [`ItemMix::prime`], which a caller may run in pieces before the item sounds (a real-time
 //! path priming outside the audible quantum); the item's first render finishes whatever is
 //! left. Its reads count from the origin like the item's own ([`Origin`]), and an unstretched
-//! item with effects reads the source over the pre-roll too. Its scratch buffer is allocated
-//! with the item, not per step.
+//! item with effects reads the source over the pre-roll too. Its scratch buffer is reserved
+//! with the item, not per step (a source read or the stretch's output copy may still replace
+//! it).
 
 use fin_core::eval::AudioItem;
 use fin_core::{CoreError, Rational};
@@ -180,9 +183,10 @@ pub(crate) struct Origin {
 }
 
 impl Origin {
-    /// `item`'s origin (its `preRoll`'s, else its first sample `start`) and its run's start:
-    /// `preRoll.from` moved back onto the grain grid from the origin (eval_audio's pre-rolls
-    /// are on it).
+    /// `item`'s origin (its `preRoll`'s, else its first sample `start`) and its run's start,
+    /// `preRoll.from`. `INTERNAL` unless that lies between the origin and `start` on the grain
+    /// grid from the origin (eval_audio's pre-rolls do; a run moved back onto the grid would
+    /// start before the effects' first planned segment).
     pub fn of(item: &AudioItem, start: i64) -> Result<Origin, CoreError> {
         let (origin, anchor, warm) = match &item.pre_roll {
             None => (start, sample_at(item.source_from)?, start),
@@ -197,7 +201,13 @@ impl Origin {
                 "an audio item's pre-roll does not lie between its origin and its start",
             ));
         }
-        let region = u64::try_from((i128::from(warm) - i128::from(origin)) / HOP as i128)
+        let lead = i128::from(warm) - i128::from(origin);
+        if lead % HOP as i128 != 0 {
+            return Err(internal(
+                "an audio item's pre-roll does not start on the grain grid from its origin",
+            ));
+        }
+        let region = u64::try_from(lead / HOP as i128)
             .map_err(|_| internal("an audio item's pre-roll does not fit"))?;
         let run_from = range_end(origin, region * HOP as u64)?;
         Ok(Origin {
@@ -262,6 +272,10 @@ impl ItemMix {
         } = Origin::of(item, start)?;
         let unity = item.speed == Rational::from_int(1);
         let layout_or = layout.unwrap_or(SourceLayout::Stereo);
+        let chain = Chain::new(item, layout_or, origin, run_from)?;
+        // Nothing to warm: a speed-1 item with no effect the engine runs reads nothing before
+        // its first sample (review S3; the rule a read-ahead follows, spec §8.2).
+        let warms = run_from < start && !(unity && chain.is_empty());
         Ok(ItemMix {
             asset: item.asset.clone(),
             layout,
@@ -269,12 +283,10 @@ impl ItemMix {
             end,
             origin,
             anchor,
-            warm: layout
-                .filter(|_| run_from < start)
-                .map(|l| Warm::new(run_from, l)),
+            warm: layout.filter(|_| warms).map(|l| Warm::new(run_from, l)),
             gain: gain_curve(&item.gain, start, end)?,
             pan: pan_curve(&item.pan, start, end)?,
-            chain: Chain::new(item, layout_or, origin, run_from)?,
+            chain,
             stretch: (!unity).then(|| Stretch::new(item.speed, region)),
             buf: Canonical::Stereo(Stereo::default()),
             non_finite: 0,
@@ -289,16 +301,20 @@ impl ItemMix {
         self.warm = None;
     }
 
-    /// The frames the item holds allocated: its read buffer and its stretcher's.
+    /// The frames the item holds allocated: its read buffer, its pre-roll's scratch and its
+    /// stretcher's.
     pub fn buffered(&self) -> usize {
-        let buf = match &self.buf {
+        let frames = |b: &Canonical| match b {
             Canonical::Mono(m) => m.capacity(),
             Canonical::Stereo(s) => s.l.capacity().max(s.r.capacity()),
         };
-        buf + self.stretch.as_ref().map_or(0, |st| {
-            // The stretcher's own window and history count as one frame.
-            st.pending.l.capacity() + st.feed_st.l.capacity() + 1
-        })
+        let warm = self.warm.as_ref().map_or(0, |w| frames(&w.scratch));
+        frames(&self.buf)
+            + warm
+            + self.stretch.as_ref().map_or(0, |st| {
+                // The stretcher's own window and history count as one frame.
+                st.pending.l.capacity() + st.feed_st.l.capacity() + 1
+            })
     }
 
     /// The item's effects the chain skipped (unknown kinds).

@@ -21,15 +21,17 @@
 //!   material can take seconds. Until then the range is an equally valid stretch (same length
 //!   and level), not the same samples (an open question for the owner, spec §8.2).
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::sync::OnceLock;
 
 use fin_audio::channels::Canonical;
 use fin_audio::testing::signals::{Rng, noise};
 use fin_audio::testing::source::MemSource;
-use fin_audio::{Mixer, PcmSource, Stereo, sample_at};
+use fin_audio::{Mixer, PcmSource, SourceLayout, Stereo, sample_at};
 use fin_core::eval::{AudioPlan, eval_audio};
-use fin_core::{Project, Rational, upcast_snapshot};
+use fin_core::{CoreError, Project, Rational, upcast_snapshot};
 use serde_json::{Value, json};
 
 const RATE: f64 = 48_000.0;
@@ -518,12 +520,10 @@ fn priming_in_steps_changes_nothing() {
             steps += 1;
             assert!(steps < 1_000_000, "priming in steps of {step} never ends");
         }
-        // A pre-roll is at most 24,511 frames: one step that large finishes it.
-        assert_eq!(
-            steps == 0,
-            step >= 24_511,
-            "steps of {step}: {steps} unfinished"
-        );
+        // A pre-roll is at most 24,512 frames: one step that large finishes it.
+        if step >= 24_512 {
+            assert_eq!(steps, 0, "steps of {step}: {steps} unfinished");
+        }
         assert!(m.prime(step).unwrap(), "a done pre-roll stays done");
         let mut got = Stereo::default();
         while got.l.len() < 48_000 {
@@ -538,4 +538,145 @@ fn priming_in_steps_changes_nothing() {
             "primed in steps of {step}: not the unprimed mix"
         );
     }
+}
+
+/// Audit RENDER-9 (review S1 of RENDER-3): a gain curve the plan cuts at a range edge that is
+/// not a whole sample is measured from that piece's rounded ends, so a fade crossing such an
+/// edge is off the full mix by a few 1e-6 FS (about −107 dBFS); whole-sample edges, or
+/// fractional ones no fade crosses, are exact. No effects, speed 1: this is the gain path alone.
+#[test]
+fn fractional_edges_on_fades_are_bounded() {
+    let fade = json!({"audio": {"fadeIn": "2", "fadeOut": "1"}});
+    let faded = project(track(json!([clip("c1", "mo", "1", "6", "1", fade)])), None);
+    let plain = project(
+        track(json!([clip("c1", "mo", "1", "6", "1", json!({}))])),
+        None,
+    );
+    let (wf, wp) = (full(&faded, "8"), full(&plain, "8"));
+    let err = |p: &Project, w: &Stereo, t: &str, d: &str| range_error(p, w, t, d).0;
+    // Whole-sample edges under a fade: exact.
+    for (t, d) in [("3/2", "1/2"), ("21/20", "1/10"), ("6", "1/2"), ("1", "1")] {
+        assert_eq!(err(&faded, &wf, t, d), 0.0, "fade, [{t}, +{d})");
+    }
+    // Fractional edges no fade crosses: exact.
+    for (t, d) in [
+        ("21/20", "1/7"),
+        ("10/7", "4/7"),
+        ("1001/1000", "1001/30000"),
+    ] {
+        assert_eq!(err(&plain, &wp, t, d), 0.0, "no fade, [{t}, +{d})");
+    }
+    // Fractional edges under a fade (the review's repro): bounded, not exact.
+    let mut worst = 0.0f32;
+    for (t, d) in [
+        ("21/20", "1/7"),
+        ("10/7", "4/7"),
+        ("1001/1000", "1001/30000"),
+        ("6", "2/7"),
+    ] {
+        let e = err(&faded, &wf, t, d);
+        assert!(e <= FRACTIONAL_EDGE, "fade, [{t}, +{d}): {e:e}");
+        worst = worst.max(e);
+    }
+    assert!(
+        worst > 0.0,
+        "RENDER-9 is fixed: make these cases exact and drop the bound"
+    );
+}
+
+/// RENDER-9's bound: a curve piece cut at a fractional range edge (spec §8.2, Bound).
+const FRACTIONAL_EDGE: f32 = 1e-5;
+
+/// A source that records the first frame it was asked for.
+struct Watched(Box<dyn PcmSource>, Rc<Cell<i64>>);
+
+impl PcmSource for Watched {
+    fn layout(&self) -> SourceLayout {
+        self.0.layout()
+    }
+
+    fn read(&mut self, at: i64, frames: usize, out: &mut Canonical) -> Result<(), CoreError> {
+        self.1.set(self.1.get().min(at));
+        self.0.read(at, frames, out)
+    }
+}
+
+/// The first source frame the mix of `[from, from + 1/10)` reads.
+fn first_read(p: &Project, from: &str) -> i64 {
+    let plan = eval_audio(p, "tl1", r(from), r(from).checked_add(r("1/10")).unwrap()).unwrap();
+    let seen = Rc::new(Cell::new(i64::MAX));
+    let mut srcs = sources();
+    let mo = srcs.remove("mo").unwrap();
+    srcs.insert("mo".into(), Box::new(Watched(mo, seen.clone())));
+    let mut m = Mixer::new(&plan, srcs).unwrap();
+    let mut b = Stereo::silence(4_800);
+    m.render(&mut b).unwrap();
+    seen.get()
+}
+
+/// Review S3 of RENDER-3: an item with no state to warm (speed 1, no effect the engine runs)
+/// reads nothing before its first sample, however far the range clips it; one with an effect
+/// or a stretch reads its pre-roll. The rule 6F's read-ahead follows (spec §8.2, Interface).
+#[test]
+fn stateless_items_read_nothing_before_their_start() {
+    let unknown = json!({"effects": [{"id": "fx9", "kind": "reverb", "params": {}}]});
+    let item = |extra: Value| track(json!([clip("c1", "mo", "1", "8", "2", extra)]));
+    // From 4 s the item plays source 5 s: frame 240,000.
+    let at = sample_at(r("5")).unwrap();
+    for (what, extra) in [("plain", json!({})), ("unknown effect", unknown)] {
+        let p = project(item(extra), None);
+        assert_eq!(first_read(&p, "4"), at, "{what}: read before its start");
+    }
+    let p = project(item(json!({"effects": [eq("fx1")]})), None);
+    assert!(
+        first_read(&p, "4") <= at - 24_000,
+        "an EQ item warms from its pre-roll"
+    );
+    let p = project(item(json!({"speed": "3/2"})), None);
+    // At 3/2 the range plays from source 2 + 3 × 3/2 = 6.5 s; its pre-roll covers 0.75 s of it.
+    let fast = sample_at(r("13/2")).unwrap();
+    assert!(
+        first_read(&p, "4") <= fast - 36_000,
+        "a stretched item warms from its pre-roll"
+    );
+}
+
+/// Review N1 of RENDER-3: the pre-roll is 500 ms plus less than one grain in time, but rounding
+/// its two ends to samples can add one: from 24,000 up to 24,512 samples (spec §8.2,
+/// Interface). An item at 1 s clipped at 24,511.6 samples past it warms from its origin, 24,512
+/// samples before its first one.
+#[test]
+fn the_pre_roll_spans_at_most_24_512_samples() {
+    let fx = json!({"effects": [eq("fx1")]});
+    let p = project(track(json!([clip("c1", "st", "1", "8", "2", fx)])), None);
+    let at = |from: Rational| {
+        let plan = eval_audio(&p, "tl1", from, r("9")).unwrap();
+        let pre = plan.items[0].pre_roll.clone().unwrap();
+        sample_at(from).unwrap() - sample_at(pre.from).unwrap()
+    };
+    assert_eq!(at(r("181279/120000")), 24_512);
+    let mut seen = (i64::MAX, 0);
+    for n in 0..2_000 {
+        let k = at(Rational::new(240_000 * 3 + (977 * n) % 960_000 + 1, 240_000).unwrap());
+        seen = (seen.0.min(k), seen.1.max(k));
+    }
+    assert!(seen.0 >= 24_000 && seen.1 <= 24_512, "{seen:?}");
+}
+
+/// Review N4 of RENDER-3: a hand-made plan whose `preRoll.from` is off the grain grid from its
+/// origin is refused (`INTERNAL`): moved back onto the grid, the run would start before the
+/// effects' first planned segment.
+#[test]
+fn an_off_grid_pre_roll_is_refused() {
+    let fx = json!({"effects": [eq("fx1")]});
+    let p = project(track(json!([clip("c1", "st", "1", "8", "2", fx)])), None);
+    let mut plan = eval_audio(&p, "tl1", r("4"), r("5")).unwrap();
+    assert!(Mixer::new(&plan, sources()).is_ok());
+    let pre = plan.items[0].pre_roll.as_mut().unwrap();
+    pre.from = pre
+        .from
+        .checked_add(Rational::new(1, 48_000).unwrap())
+        .unwrap();
+    let err = Mixer::new(&plan, sources()).err().expect("refused");
+    assert_eq!(err.code, "INTERNAL", "{err:?}");
 }
