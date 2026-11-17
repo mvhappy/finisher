@@ -191,7 +191,9 @@ pub(super) fn exclusive_unsupported(e: &io::Error) -> bool {
 pub(super) fn hard_link(from: &Path, to: &Path) -> io::Result<()> {
     #[cfg(any(test, feature = "test-hooks"))]
     if take(&REFUSE_LINKS) {
-        return Err(io::Error::from_raw_os_error(REFUSE_LINKS_WITH.with(Cell::get)));
+        return Err(io::Error::from_raw_os_error(
+            REFUSE_LINKS_WITH.with(Cell::get),
+        ));
     }
     fs::hard_link(from, to)
 }

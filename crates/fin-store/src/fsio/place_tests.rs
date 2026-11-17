@@ -137,7 +137,11 @@ fn write_once_where_links_are_refused_with_eacces() {
         let name = format!("seg-{errno}");
         refuse_next_links_with_for_test(1, errno);
         super::super::write_once(tmp.path(), &name, b"records").unwrap();
-        assert_eq!(REFUSE_LINKS.with(Cell::get), 0, "{errno}: the link was tried");
+        assert_eq!(
+            REFUSE_LINKS.with(Cell::get),
+            0,
+            "{errno}: the link was tried"
+        );
         assert_eq!(fs::read(tmp.path().join(&name)).unwrap(), b"records");
         refuse_next_links_with_for_test(1, errno);
         let e = super::super::write_once(tmp.path(), &name, b"other").unwrap_err();
