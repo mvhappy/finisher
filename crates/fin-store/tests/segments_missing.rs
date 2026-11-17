@@ -8,7 +8,7 @@ mod integration_support;
 use std::fs;
 use std::path::PathBuf;
 
-use fin_store::{MAIN, ReadOnlyReason, Store};
+use fin_store::{MAIN, ReadOnlyReason, Store, StoreEvent};
 use integration_support::*;
 
 fn three_segments(e: &Env) -> Store {
@@ -101,6 +101,17 @@ fn a_server_that_cannot_restore_warns_once_its_waiting_persists() {
     let hex = c.status().waiting[0].trim_start_matches("blake3:")[..12].to_string();
     assert!(m.contains(&hex), "{m}");
     assert_eq!(c.read_only(), Some(ReadOnlyReason::CatchingUp));
+    // A steady warning is not a status event on every poll.
+    e.poll(&mut c);
+    e.advance(5);
+    let r = e.poll(&mut c);
+    assert!(
+        !r.events
+            .iter()
+            .any(|ev| matches!(ev, StoreEvent::Status(_))),
+        "{:?}",
+        r.events
+    );
 }
 
 /// On a sync folder the holder waits 10 min before re-writing (its client may still be

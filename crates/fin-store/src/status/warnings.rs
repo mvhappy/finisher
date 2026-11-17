@@ -178,7 +178,8 @@ pub(crate) fn missing_after(kind: crate::storage_kind::StorageKind) -> std::time
 
 impl Store {
     /// `SEGMENTS_MISSING` (module docs of [`super`]): what this server re-wrote, and what the
-    /// import has waited for too long.
+    /// import has waited for too long. The message holds no running time: a status that
+    /// changes on every poll would be a status event on every poll.
     fn segments_missing(&self, now: std::time::Instant) -> Option<String> {
         let shown = crate::export::RESTORED_SHOWN_FOR;
         let restored: Vec<&str> = self
@@ -194,7 +195,7 @@ impl Store {
             .follow
             .waiting_for(now)
             .filter(|(_, d)| *d >= after)
-            .map(|(h, d)| format!("{} ({} s)", short(h), d.as_secs()))
+            .map(|(h, _)| short(h).to_string())
             .collect();
         lost.sort();
         let mut parts = vec![];
@@ -207,7 +208,8 @@ impl Store {
         }
         if !lost.is_empty() {
             parts.push(format!(
-                "the history waits for {} segment file(s) missing from the project folder: {}; the server that holds them re-writes them while it holds the lease; if none does, put them back under .finisher/segments (a backup or another copy of the folder)",
+                "the history has waited over {} s for {} segment file(s) missing from the project folder: {}; the server that holds them re-writes them while it holds the lease; if none does, put them back under .finisher/segments (a backup or another copy of the folder)",
+                after.as_secs(),
                 lost.len(),
                 lost.join(", ")
             ));
