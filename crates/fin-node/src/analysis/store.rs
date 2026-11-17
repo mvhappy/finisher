@@ -274,7 +274,12 @@ impl Cache {
 
     /// Writes `bytes` to a new staging file `.tmp-<pid>-<n>-<hex16>.<ext>` (made `O_EXCL`, no
     /// link followed), synced.
-    fn stage(&mut self, artifact: &ArtifactRef, ext: &str, bytes: &[u8]) -> Result<PathBuf, CoreError> {
+    fn stage(
+        &mut self,
+        artifact: &ArtifactRef,
+        ext: &str,
+        bytes: &[u8],
+    ) -> Result<PathBuf, CoreError> {
         self.seq += 1;
         let path = self.root.join(format!(
             ".tmp-{}-{}-{}.{ext}",
@@ -295,7 +300,11 @@ impl Cache {
     /// The entry `artifact`, its last use set to now. With `project`, only when the artifact
     /// serves it. `None` for a malformed ref, no entry, or an entry whose files went (its row is
     /// dropped then).
-    pub fn get(&mut self, artifact: &str, project: Option<&str>) -> Result<Option<Entry>, CoreError> {
+    pub fn get(
+        &mut self,
+        artifact: &str,
+        project: Option<&str>,
+    ) -> Result<Option<Entry>, CoreError> {
         let Ok(r) = ArtifactRef::parse(artifact) else {
             return Ok(None);
         };
@@ -454,9 +463,7 @@ impl Cache {
         out.bytes = bytes;
         Ok(out)
     }
-
 }
-
 
 /// Syncs a directory after renames into it (unix; best effort: a lost rename is an artifact
 /// regenerated later, never a wrong one).

@@ -198,13 +198,21 @@ fn commit_places_the_checked_copy_and_its_row() {
     assert_eq!(done.entry.fingerprint, "fp:1");
     assert_eq!(done.entry.bytes, bytes.len() as u64);
     assert_eq!(done.entry.content_blake3, a.content_blake3);
-    let file = fx.root().join("transcript").join(format!("{}.json", id.hex16));
+    let file = fx
+        .root()
+        .join("transcript")
+        .join(format!("{}.json", id.hex16));
     assert_eq!(cache.file_of(&id), file);
     assert_eq!(fs::read(&file).unwrap(), bytes);
     // A copy: a new inode, the job's file untouched.
     assert_eq!(fs::read(a.out_dir.join("artifact.json")).unwrap(), bytes);
     let meta: serde_json::Value = serde_json::from_slice(
-        &fs::read(fx.root().join("transcript").join(format!("{}.meta.json", id.hex16))).unwrap(),
+        &fs::read(
+            fx.root()
+                .join("transcript")
+                .join(format!("{}.meta.json", id.hex16)),
+        )
+        .unwrap(),
     )
     .unwrap();
     assert_eq!(meta["artifact"], id.to_string());
@@ -399,7 +407,12 @@ fn commit_is_idempotent() {
     assert_eq!(second.entry.created_at, first.entry.created_at);
     assert_eq!(cache.status().unwrap().entries, 1);
     // The second commit still names the projects it serves.
-    assert!(cache.get(&first.entry.artifact.to_string(), Some("p2")).unwrap().is_some());
+    assert!(
+        cache
+            .get(&first.entry.artifact.to_string(), Some("p2"))
+            .unwrap()
+            .is_some()
+    );
     // A second output that fails its checks is refused even though the ref is cached.
     let mut bad = fx.job("j3", &r, &bytes);
     bad.bytes += 1;
@@ -513,7 +526,12 @@ fn find_answers_the_newest_for_this_runtime() {
     fx.tick();
     let mut gpu = recipe("fp:1", 3);
     gpu.runtime.provider = Provider::Gpu;
-    let on_gpu = cache.commit(&fx.job("j3", &gpu, &bytes)).unwrap().entry.artifact.to_string();
+    let on_gpu = cache
+        .commit(&fx.job("j3", &gpu, &bytes))
+        .unwrap()
+        .entry
+        .artifact
+        .to_string();
     let cpu = recipe("fp:1", 0).runtime;
     let found = |c: &mut Cache, rt: Option<&RuntimeClass>| {
         c.find("fp:1", ArtifactKind::Transcript, rt, None)

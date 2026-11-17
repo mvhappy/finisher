@@ -153,7 +153,8 @@ fn list(dir: &Path) -> Result<Vec<(String, bool)>, CoreError> {
         .map_err(|e| cache_io("io", format!("the analysis cache could not be listed: {e}")))?;
     let mut out = Vec::new();
     for e in read {
-        let e = e.map_err(|e| cache_io("io", format!("the analysis cache could not be listed: {e}")))?;
+        let e =
+            e.map_err(|e| cache_io("io", format!("the analysis cache could not be listed: {e}")))?;
         let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
         out.push((e.file_name().to_string_lossy().into_owned(), is_dir));
     }

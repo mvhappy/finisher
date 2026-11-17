@@ -158,7 +158,10 @@ impl Index {
         let fail = |e: String| {
             cache_io(
                 "index",
-                format!("the analysis cache index {} did not open: {e}", path.display()),
+                format!(
+                    "the analysis cache index {} did not open: {e}",
+                    path.display()
+                ),
             )
         };
         match open_conn(path) {

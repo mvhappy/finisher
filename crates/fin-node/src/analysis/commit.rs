@@ -77,7 +77,9 @@ pub struct Meta {
 pub fn invalid(reason: &str, message: impl Into<String>) -> CoreError {
     CoreError::new("PLUGIN_OUTPUT_INVALID", message)
         .with_details(json!({ "reason": reason }))
-        .with_fix("the analyzer wrote an output the host refuses; re-run it, and report it if it repeats")
+        .with_fix(
+            "the analyzer wrote an output the host refuses; re-run it, and report it if it repeats",
+        )
 }
 
 fn bad_request(reason: &str, message: impl Into<String>) -> CoreError {
@@ -118,7 +120,12 @@ fn from_shm(e: CoreError) -> CoreError {
         "notRegular" => "notRegular",
         "overCap" | "sizeMismatch" | "changed" => "size",
         "truncated" => "truncated",
-        "io" => return cache_io("io", format!("the job's output could not be read: {}", e.message)),
+        "io" => {
+            return cache_io(
+                "io",
+                format!("the job's output could not be read: {}", e.message),
+            );
+        }
         _ => "schema",
     };
     invalid(reason, e.message)
@@ -172,13 +179,18 @@ pub fn read_output(
             Ok(0) => {
                 return Err(invalid(
                     "truncated",
-                    format!("the artifact ended at {at} of its {declared} bytes while it was copied"),
+                    format!(
+                        "the artifact ended at {at} of its {declared} bytes while it was copied"
+                    ),
                 ));
             }
             Ok(n) => at += n,
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(e) => {
-                return Err(cache_io("io", format!("the job's output could not be read: {e}")));
+                return Err(cache_io(
+                    "io",
+                    format!("the job's output could not be read: {e}"),
+                ));
             }
         }
     }
@@ -189,7 +201,10 @@ pub fn read_output(
             Ok(_) => return Err(size("the artifact grew while it was copied".into())),
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(e) => {
-                return Err(cache_io("io", format!("the job's output could not be read: {e}")));
+                return Err(cache_io(
+                    "io",
+                    format!("the job's output could not be read: {e}"),
+                ));
             }
         }
     }

@@ -57,7 +57,10 @@ fn bytes_arg(field: &str, v: Option<f64>) -> Result<Option<u64>> {
     }
 }
 
-fn parse<T: serde::de::DeserializeOwned>(field: &str, text: &str) -> std::result::Result<T, CoreError> {
+fn parse<T: serde::de::DeserializeOwned>(
+    field: &str,
+    text: &str,
+) -> std::result::Result<T, CoreError> {
     serde_json::from_str(text).map_err(|e| {
         CoreError::new("INVALID_REQUEST", format!("{field} does not parse: {e}"))
             .with_details(json!({ "field": field, "reason": "analysisCache" }))
@@ -104,8 +107,11 @@ impl AnalysisCache {
 
 fn kind_arg(kind: &str) -> std::result::Result<ArtifactKind, CoreError> {
     ArtifactKind::from_name(kind).ok_or_else(|| {
-        CoreError::new("INVALID_REQUEST", format!("{kind:?} is not an artifact kind"))
-            .with_details(json!({ "field": "kind", "reason": "analysisCache" }))
+        CoreError::new(
+            "INVALID_REQUEST",
+            format!("{kind:?} is not an artifact kind"),
+        )
+        .with_details(json!({ "field": "kind", "reason": "analysisCache" }))
     })
 }
 
@@ -255,7 +261,12 @@ impl AnalysisCache {
 
     /// Records that `ref` serves `projectId`; false when there is no such entry.
     #[napi(catch_unwind, ts_return_type = "Promise<boolean>")]
-    pub fn serve<'e>(&self, env: &'e Env, project_id: String, artifact: String) -> Result<Object<'e>> {
+    pub fn serve<'e>(
+        &self,
+        env: &'e Env,
+        project_id: String,
+        artifact: String,
+    ) -> Result<Object<'e>> {
         self.run(env, move |c| c.serve(&project_id, &artifact))
     }
 
