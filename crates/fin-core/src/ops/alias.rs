@@ -66,8 +66,9 @@ pub(crate) fn to_item(op: &Op) -> Op {
 /// A client tx as it is committed (plan 4C Decision 6): every `clip.*` alias rewritten to its
 /// `item.*` op. A schema-1 tx is accepted when it holds only schema-1 op kinds (`asset.add`,
 /// `clip.insert`, `clip.trim`, `clip.delete`): it becomes schema 2, and its `asset.add`s name
-/// `kind: "media"`. A schema-1 tx with another op is `SCHEMA_VERSION` (with `opIndex`); any
-/// other schema version is left for the apply to refuse. Ids, bindings and `argsHash` are
+/// `kind: "media"`. A schema-1 tx with another op is `SCHEMA_VERSION` (with `opIndex`). A tx at
+/// an older schema whose steps up are identities for client txs (2 to 6 today) is stamped with
+/// the current one; any other version is left for the apply to refuse. Ids, bindings and `argsHash` are
 /// untouched.
 ///
 /// The values an op carries are made canonical too, so the stored intent's bytes match the
@@ -96,11 +97,9 @@ pub fn normalize(mut tx: Tx) -> Result<Tx, CoreError> {
         }
         tx.schema_version = SCHEMA_VERSION;
     }
-    // A schema-2 client tx holds only shapes schema 3 still accepts (time-form keyframe ops,
-    // spec §5.12), so it is committed as schema 3; a schema-3 one is a valid schema-4 tx
-    // (schema 4 only adds fields that default to 0, spec §5.13), and a schema-4 one a valid
-    // schema-5 tx (schema 5 only adds optional `VideoInfo` fields and `asset.reprobe`).
-    if matches!(tx.schema_version, 2..=4) {
+    // A client tx at an older schema whose steps up are all identities for client txs is
+    // committed at the current one (`upgrade::client_tx_upgrades`, CORE-3).
+    if crate::upgrade::client_tx_upgrades(tx.schema_version) {
         tx.schema_version = SCHEMA_VERSION;
     }
     if tx.schema_version == SCHEMA_VERSION {
