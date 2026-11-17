@@ -2,15 +2,20 @@
 //!
 //! Every call returns its `HRESULT` as a number; the three answers that are no error
 //! (`MF_E_NOTACCEPTING`, `MF_E_TRANSFORM_NEED_MORE_INPUT`, `MF_E_TRANSFORM_STREAM_CHANGE`) are
-//! enum values instead. Async MFTs (hardware encoders) are Task 7's.
+//! enum values instead. An async MFT (a hardware encoder) is unlocked once and driven by its
+//! events ([`Mft::event`]): `ProcessInput` only after `METransformNeedInput`, `ProcessOutput`
+//! only after `METransformHaveOutput` (Task 7).
 
 use windows::Win32::Media::MediaFoundation::{
-    IMFActivate, IMFMediaType, IMFSample, IMFTransform, MF_E_NOTACCEPTING,
-    MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE, MF_MT_FRAME_RATE,
-    MF_MT_FRAME_SIZE, MF_MT_PIXEL_ASPECT_RATIO, MF_SA_D3D11_AWARE, MF_TRANSFORM_ASYNC,
+    IMFActivate, IMFMediaEventGenerator, IMFMediaType, IMFSample, IMFTransform,
+    MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS, METransformDrainComplete, METransformHaveOutput,
+    METransformNeedInput, MF_E_NOTACCEPTING, MF_E_TRANSFORM_NEED_MORE_INPUT,
+    MF_E_TRANSFORM_STREAM_CHANGE, MF_EVENT_FLAG_NO_WAIT, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE,
+    MF_MT_PIXEL_ASPECT_RATIO, MF_SA_D3D11_AWARE, MF_TRANSFORM_ASYNC, MF_TRANSFORM_ASYNC_UNLOCK,
     MFT_MESSAGE_SET_D3D_MANAGER, MFT_MESSAGE_TYPE, MFT_OUTPUT_DATA_BUFFER,
     MFT_OUTPUT_STREAM_PROVIDES_SAMPLES,
 };
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::core::{GUID, Interface};
 
 use super::com::{Hr, Mfplat};
@@ -19,6 +24,9 @@ use super::d3d::D3d;
 fn hr(e: windows::core::Error) -> Hr {
     e.code().0
 }
+
+/// `MF_E_NO_EVENTS_AVAILABLE`: no event queued (a `NO_WAIT` read).
+const MF_E_NO_EVENTS_AVAILABLE: Hr = 0xC00D_3E80_u32 as i32;
 
 /// A media type being built or read.
 pub(crate) struct MediaType(pub(super) IMFMediaType);
@@ -67,6 +75,18 @@ impl MediaType {
         unsafe { self.0.GetUINT32(key) }.ok()
     }
 
+    /// A blob attribute's bytes (`MF_MT_MPEG_SEQUENCE_HEADER`).
+    pub(crate) fn blob(&self, key: &GUID) -> Option<Vec<u8>> {
+        // SAFETY: attribute reads on a live media type.
+        let n = unsafe { self.0.GetBlobSize(key) }.ok()?;
+        let mut v = vec![0u8; n as usize];
+        let mut got = 0u32;
+        // SAFETY: the buffer is the blob's size.
+        unsafe { self.0.GetBlob(key, &mut v, Some(&mut got)) }.ok()?;
+        v.truncate(got as usize);
+        Some(v)
+    }
+
     pub(crate) fn pair(&self, key: &GUID) -> Option<(u32, u32)> {
         // SAFETY: as above.
         let v = unsafe { self.0.GetUINT64(key) }.ok()?;
@@ -83,9 +103,21 @@ pub(crate) enum Output {
     StreamChange,
 }
 
+/// An async MFT's event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Event {
+    NeedInput,
+    HaveOutput,
+    DrainComplete,
+    /// Any other event type (by number).
+    Other(i32),
+}
+
 /// One MFT.
 pub(crate) struct Mft {
     t: IMFTransform,
+    /// An async MFT's event generator (after [`Mft::unlock_async`]).
+    events: Option<IMFMediaEventGenerator>,
     /// The MFT allocates its output samples (D3D11 mode, most hardware MFTs).
     provides: bool,
     /// The size of an output sample's buffer when it does not.
@@ -104,13 +136,43 @@ impl Mft {
         let t: IMFTransform = unsafe { a.ActivateObject() }.map_err(hr)?;
         Ok(Mft {
             t,
+            events: None,
             provides: false,
             out_size: 0,
         })
     }
 
-    /// Whether the MFT is asynchronous (`MF_TRANSFORM_ASYNC` on its attributes; every hardware
-    /// MFT is, whatever its registration says).
+    /// Creates an MFT by CLSID (in-process COM server).
+    pub(crate) fn create(clsid: &GUID) -> Result<Mft, Hr> {
+        // SAFETY: a CLSID constant and no aggregation; returns an owned transform.
+        let t: IMFTransform =
+            unsafe { CoCreateInstance(clsid, None, CLSCTX_INPROC_SERVER) }.map_err(hr)?;
+        Ok(Mft {
+            t,
+            events: None,
+            provides: false,
+            out_size: 0,
+        })
+    }
+
+    /// The MFT's `ICodecAPI` (an encoder's properties), if it has one.
+    pub(crate) fn codec_api(&self) -> Option<super::props::CodecApi> {
+        self.t.cast().ok().map(super::props::CodecApi)
+    }
+
+    /// Unlocks an async MFT for use (`MF_TRANSFORM_ASYNC_UNLOCK`) and takes its event
+    /// generator; after this, [`Self::event`] says when to feed and when to read it.
+    pub(crate) fn unlock_async(&mut self) -> Result<(), Hr> {
+        // SAFETY: a live transform; its attribute store exists for an async MFT.
+        let attrs = unsafe { self.t.GetAttributes() }.map_err(hr)?;
+        // SAFETY: attribute write on a live store.
+        unsafe { attrs.SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1) }.map_err(hr)?;
+        self.events = Some(self.t.cast().map_err(hr)?);
+        Ok(())
+    }
+
+    /// Whether the MFT is asynchronous (`MF_TRANSFORM_ASYNC` on its attributes: every hardware
+    /// MFT is, whatever its registration flags say).
     pub(crate) fn asynchronous(&self) -> bool {
         // SAFETY: a live transform; its attribute store may be absent.
         let Ok(attrs) = (unsafe { self.t.GetAttributes() }) else {
@@ -118,6 +180,41 @@ impl Mft {
         };
         // SAFETY: attribute read on a live store.
         unsafe { attrs.GetUINT32(&MF_TRANSFORM_ASYNC) }.unwrap_or(0) != 0
+    }
+
+    pub(crate) fn is_async(&self) -> bool {
+        self.events.is_some()
+    }
+
+    /// The next event of an async MFT: `None` when `wait` is false and none is queued.
+    pub(crate) fn event(&self, wait: bool) -> Result<Option<Event>, Hr> {
+        let Some(g) = &self.events else {
+            return Ok(None);
+        };
+        let flags = if wait {
+            MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS(0)
+        } else {
+            MF_EVENT_FLAG_NO_WAIT
+        };
+        // SAFETY: a live event generator; with `NO_WAIT` an empty queue is `MF_E_NO_EVENTS_AVAILABLE`.
+        let e = match unsafe { g.GetEvent(flags) } {
+            Ok(e) => e,
+            Err(e) if !wait && e.code().0 == MF_E_NO_EVENTS_AVAILABLE => return Ok(None),
+            Err(e) => return Err(hr(e)),
+        };
+        // SAFETY: a live event.
+        let ty = unsafe { e.GetType() }.map_err(hr)? as i32;
+        // SAFETY: as above; a failed event carries its status.
+        let status = unsafe { e.GetStatus() }.map_err(hr)?;
+        if status.is_err() {
+            return Err(status.0);
+        }
+        Ok(Some(match ty {
+            t if t == METransformNeedInput.0 => Event::NeedInput,
+            t if t == METransformHaveOutput.0 => Event::HaveOutput,
+            t if t == METransformDrainComplete.0 => Event::DrainComplete,
+            t => Event::Other(t),
+        }))
     }
 
     /// Whether the MFT takes a D3D11 device (`MF_SA_D3D11_AWARE`).

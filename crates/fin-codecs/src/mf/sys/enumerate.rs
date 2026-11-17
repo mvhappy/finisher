@@ -16,19 +16,18 @@ use windows::core::{GUID, PWSTR};
 
 use super::com::{Hr, Mfplat};
 
-/// Which side of the MFT the subtype is on: a decoder's input (an encoder's output, Task 7).
+/// Which side of the MFT the subtype is on: a decoder's input, an encoder's output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Side {
     Input,
+    Output,
 }
 
 /// One MFT found.
 pub(crate) struct Found {
     pub(crate) activate: IMFActivate,
     pub(crate) hardware: bool,
-    /// The PCI vendor a hardware MFT names (`VEN_xxxx`), `None` when it names none (Task 7's
-    /// hardware encoders are told apart by it).
-    #[allow(dead_code)]
+    /// The PCI vendor a hardware MFT names (`VEN_xxxx`), `None` when it names none.
     pub(crate) vendor: Option<u32>,
     pub(crate) clsid: Option<GUID>,
     /// A packaged (Store) MFT's package family name.
@@ -101,6 +100,7 @@ pub(crate) fn enumerate(
     };
     let (input, output) = match side {
         Side::Input => (&ty as *const _, std::ptr::null()),
+        Side::Output => (std::ptr::null(), &ty as *const _),
     };
     let (mut list, mut n) = (std::ptr::null_mut(), 0u32);
     let hr = match luid.filter(|_| hardware) {

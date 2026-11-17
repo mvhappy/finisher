@@ -1,7 +1,9 @@
 //! Media Foundation (Windows 11; plan 6B-1 Tasks 6–7, spec §6.1–6.2, arch §27.3): decoding
 //! H.264, HEVC Main/Main10 (with the HEVC Video Extensions), AV1 (with the AV1 Video
 //! Extension) and VP9 to NV12 or P010 on the compositor's adapter. HDR stays HDR (P010 with its
-//! tags): the compositor's shader tone-maps it (Decision 9; no OS tone mapping here).
+//! tags): the compositor's shader tone-maps it (Decision 9; no OS tone mapping here). Encoding
+//! H.264 (`encode`): a GPU vendor's hardware MFT on that adapter for proxies, Microsoft's H.264
+//! encoder MFT for proxies and exports (the policy decides, Task 7).
 //!
 //! Backend (Decision 3): **`mf-ms`** (class `os`) is Microsoft's own decoder MFT of a codec —
 //! the built-in H.264 decoder or the H.265/VPx ones by CLSID, or a Store video extension
@@ -18,7 +20,11 @@
 //!
 //! `unsafe` lives only in `sys` (`sys.rs`, `sys/`).
 
+mod avc;
+mod codecapi;
 mod decode;
+mod encode;
+mod encode_types;
 mod format;
 mod replay;
 #[allow(unsafe_code)]
@@ -41,13 +47,14 @@ use crate::probe::guidance::Gap;
 use crate::registry::{DecoderBackend, EncoderBackend, ProbeResult, entry};
 use crate::traits::VideoDecoder;
 
+pub use encode::MfEncoderBackend;
+
 /// Which MFT a backend uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Kind {
     /// Microsoft's own (class `os`).
     Ms,
-    /// A GPU vendor's hardware MFT on one adapter (class `gpu`): encoders only (Task 7).
-    #[allow(dead_code)]
+    /// A GPU vendor's hardware MFT on one adapter (class `gpu`): encoders only.
     Hw,
 }
 
@@ -61,7 +68,6 @@ impl Kind {
 }
 
 /// The PCI vendor id DXGI and the MFT registry give Microsoft (WARP, the DX12 MFTs).
-#[allow(dead_code)] // Task 7's encoders
 pub(crate) const MICROSOFT: u32 = 0x1414;
 
 /// Microsoft's decoder MFTs by CLSID (a Store video extension's MFT has none: its package
@@ -277,14 +283,19 @@ pub fn decodes(codec: VideoCodec) -> bool {
     available(Kind::Ms, codec, None)
 }
 
-/// Microsoft's decoders on `adapter` (the compositor's) before dav1d, and SVT-AV1:
-/// what Task 8's probe lists on Windows.
+/// Microsoft's decoders on `adapter` (the compositor's) before dav1d, its H.264 encoders
+/// (the adapter's hardware MFT, then Microsoft's) before SVT-AV1: what Task 8's probe lists on
+/// Windows.
 pub fn platform(adapter: Option<AdapterBinding>) -> ProbeResult {
     let decoders: Vec<Arc<dyn DecoderBackend>> = vec![
         Arc::new(MfDecoderBackend::microsoft()),
         Arc::new(crate::av1::Dav1dBackend),
     ];
-    let encoders: Vec<Arc<dyn EncoderBackend>> = vec![Arc::new(crate::av1::SvtBackend)];
+    let encoders: Vec<Arc<dyn EncoderBackend>> = vec![
+        Arc::new(MfEncoderBackend::hardware(adapter)),
+        Arc::new(MfEncoderBackend::microsoft()),
+        Arc::new(crate::av1::SvtBackend),
+    ];
     ProbeResult::new(decoders, encoders).on_adapter(adapter)
 }
 
@@ -301,6 +312,12 @@ pub mod testing {
         if hide {
             h.push(codec);
         }
+    }
+
+    /// Hardware encoder MFTs stop producing output once they have a picture (as a hung driver
+    /// would); their sessions' threads stay blocked until this is called with `false`.
+    pub fn stall_hardware_encoders(stall: bool) {
+        encode::stall_hardware(stall)
     }
 
     /// Behaves as an N edition without the Media Feature Pack (or stops).

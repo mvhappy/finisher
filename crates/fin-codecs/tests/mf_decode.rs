@@ -1,8 +1,9 @@
 //! Media Foundation decode (plan 6B-1 Task 6, spec §13.2–13.5): frame ids and seeks on H.264
 //! and AV1; AV1 bit-exact with dav1d (T3); the decoder's D3D11 device on the adapter asked for
 //! (the compositor's); HEVC without the extensions and an N edition give guidance; typed errors
-//! on corrupt input; cancel between packets; a lost device rebuilt once. H.264 fixtures come
-//! from this machine's Microsoft encoder (`fixture::pattern_clip`, Task 7), AV1 from SVT-AV1;
+//! on corrupt input; cancel between packets; a lost device rebuilt once. H.264 fixtures (with
+//! and without B-frames) come from this machine's Media Foundation encoder
+//! (`fixture::pattern_clip`, Task 7), AV1 from SVT-AV1;
 //! VP9 (no encoder of ours makes it) from `FIN_MEDIA_FIXTURES`. An OS feature this machine
 //! lacks skips with a notice; `FIN_REQUIRE_PLATFORM_CODECS=1` makes that a failure.
 
@@ -45,15 +46,17 @@ fn skip(what: &str) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     H264,
+    /// H.264 with B-frames: decode order differs from presentation order.
+    H264B,
     Av1,
 }
 
-const ALL: [Kind; 2] = [Kind::H264, Kind::Av1];
+const ALL: [Kind; 3] = [Kind::H264, Kind::H264B, Kind::Av1];
 
 /// A pattern clip of `kind`, or `None` (skipped) when this machine cannot make or decode it.
 fn clip(kind: Kind, frames: u32, size: Size) -> Option<Vec<u8>> {
     let codec = match kind {
-        Kind::H264 => VideoCodec::H264,
+        Kind::H264 | Kind::H264B => VideoCodec::H264,
         Kind::Av1 => VideoCodec::Av1,
     };
     if !mf::decodes(codec) {
@@ -64,6 +67,7 @@ fn clip(kind: Kind, frames: u32, size: Size) -> Option<Vec<u8>> {
     }
     let spec = ClipSpec {
         codec,
+        b_frames: kind == Kind::H264B,
         frames,
         size,
         keyint: 10,
@@ -140,6 +144,44 @@ fn frame_ids_read_back() {
             assert_eq!(f.tone_mapped, None);
             assert!(f.hw, "{kind:?} decodes on the GPU here (DXVA)");
         }
+    }
+}
+
+/// Every packet in decode order through the decoder alone: frames leave in pts order.
+#[test]
+fn frames_come_out_in_presentation_order() {
+    let _h = hooks();
+    for kind in ALL {
+        let Some(file) = sdr(kind, 30) else { continue };
+        let (mut d, t) = track(&file);
+        let cts: Vec<i64> = (0..t.sample_count())
+            .map(|n| t.sample(n).unwrap().cts)
+            .collect();
+        let reordered = cts.windows(2).any(|w| w[1] < w[0]);
+        assert_eq!(
+            reordered,
+            kind == Kind::H264B,
+            "{kind:?}: B-frames only where asked"
+        );
+        let mut dec = open_decoder(&DecoderConfig::new(&t), &platform()).unwrap();
+        let (mut out, mut buf) = (Vec::new(), Vec::new());
+        for n in 0..t.sample_count() {
+            d.read_sample(t.track, n as u32, &mut buf).unwrap();
+            dec.send(&buf, t.sample(n).unwrap().cts).unwrap();
+            while let Some(f) = dec.receive().unwrap() {
+                out.push((f.pts, id(&f)));
+            }
+        }
+        dec.finish().unwrap();
+        while let Some(f) = dec.receive().unwrap() {
+            out.push((f.pts, id(&f)));
+        }
+        let ids: Vec<_> = out.iter().map(|o| o.1).collect();
+        assert_eq!(ids, (0..30).map(Some).collect::<Vec<_>>(), "{kind:?}");
+        assert!(
+            out.windows(2).all(|w| w[0].0 < w[1].0),
+            "{kind:?}: pts in order"
+        );
     }
 }
 

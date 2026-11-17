@@ -3,7 +3,8 @@
 //! are 6G's).
 //!
 //! The adapter is found by LUID among DXGI's adapters (the compositor's, plan 6B-1 Task 6,
-//! arch §27.3), else the first hardware one. The device is made with video support and
+//! arch §27.3), else DXGI's high-performance one (the compositor's own preference), else the
+//! first hardware one. The device is made with video support and
 //! multithread protection (the MFT uses it from its own threads); every copy takes the
 //! device's lock ([`ID3D11Multithread`]) around its copy and map.
 
@@ -18,8 +19,8 @@ use windows::Win32::Graphics::Direct3D11::{
     ID3D11Texture2D,
 };
 use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter, IDXGIAdapter1, IDXGIDevice,
-    IDXGIFactory1,
+    CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
+    IDXGIAdapter, IDXGIAdapter1, IDXGIDevice, IDXGIFactory1, IDXGIFactory6,
 };
 use windows::Win32::Media::MediaFoundation::IMFDXGIDeviceManager;
 use windows::core::Interface;
@@ -62,15 +63,26 @@ pub(crate) fn adapters() -> Result<Vec<(IDXGIAdapter1, AdapterInfo)>, Hr> {
     Ok(out)
 }
 
-/// The adapter `luid` names, else the first hardware one (`None` asks for that).
+/// The adapter `luid` names, else the high-performance one (`None` asks for that).
 pub(crate) fn adapter(luid: Option<u64>) -> Result<AdapterInfo, Hr> {
     pick(luid).map(|p| p.1)
+}
+
+/// DXGI's high-performance hardware adapter, if it names one.
+fn preferred() -> Option<u64> {
+    // SAFETY: no arguments; returns an owned factory.
+    let f: IDXGIFactory6 = unsafe { CreateDXGIFactory1() }.ok()?;
+    // SAFETY: index 0 of the preference order; an owned adapter comes back.
+    let a: IDXGIAdapter1 =
+        unsafe { f.EnumAdapterByGpuPreference(0, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE) }.ok()?;
+    info(&a).ok().filter(|i| !i.software).map(|i| i.luid)
 }
 
 fn pick(luid: Option<u64>) -> Result<(IDXGIAdapter1, AdapterInfo), Hr> {
     const NOT_FOUND: Hr = 0x887A_0002_u32 as i32; // DXGI_ERROR_NOT_FOUND
     let all = adapters()?;
-    let found = match luid {
+    let want = luid.or_else(preferred);
+    let found = match want {
         Some(l) => all.into_iter().find(|(_, i)| i.luid == l),
         None => all.into_iter().find(|(_, i)| !i.software),
     };

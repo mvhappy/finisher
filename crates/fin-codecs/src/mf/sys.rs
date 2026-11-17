@@ -7,8 +7,9 @@
 //! - `d3d`: a D3D11 device on the compositor's adapter (by LUID), its DXGI device manager and
 //!   staging copies of decoded textures;
 //! - `enumerate`: MFTs by category and subtype, hardware ones of one adapter;
+//! - `props`: an encoder's `ICodecAPI` properties (the GUIDs passed in);
 //! - `sample`: packets in, pictures and packets out;
-//! - `transform`: one MFT driven synchronously, and media types.
+//! - `transform`: one MFT, sync or async (by its events), and media types.
 //!
 //! Microsoft's H.264 encoder, the encoder category and the encoder `CODECAPI_AVEnc*`
 //! properties are never named here (`check-encoder-call-sites`): `mf/encode.rs` and
@@ -17,14 +18,16 @@
 mod com;
 mod d3d;
 mod enumerate;
+mod props;
 mod sample;
 mod transform;
 
 pub(crate) use com::{Hr, Mfplat, Missing, hide_media_foundation, startup};
 pub(crate) use d3d::{D3d, adapter, adapters};
 pub(crate) use enumerate::{Found, Side, enumerate};
-pub(crate) use sample::{Layout, input, planes, time};
-pub(crate) use transform::{MediaType, Mft, Output};
+pub(crate) use props::CodecApi;
+pub(crate) use sample::{Layout, bytes, clean_point, decode_time, input, planes, time};
+pub(crate) use transform::{Event, MediaType, Mft, Output};
 
 use windows::Win32::Media::MediaFoundation::MFT_CATEGORY_VIDEO_DECODER;
 use windows::core::GUID;

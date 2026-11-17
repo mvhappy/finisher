@@ -5,6 +5,7 @@
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 use windows::Win32::Media::MediaFoundation::{
     IMFDXGIBuffer, IMFMediaBuffer, IMFSample, MFSampleExtension_CleanPoint,
+    MFSampleExtension_DecodeTimestamp,
 };
 use windows::core::Interface;
 
@@ -59,6 +60,27 @@ pub(crate) fn input(
 pub(crate) fn time(s: &IMFSample) -> Option<i64> {
     // SAFETY: a live sample.
     unsafe { s.GetSampleTime() }.ok()
+}
+
+/// Whether the sample is a clean point (an encoder's keyframe).
+pub(crate) fn clean_point(s: &IMFSample) -> bool {
+    // SAFETY: a live sample.
+    unsafe { s.GetUINT32(&MFSampleExtension_CleanPoint) }.unwrap_or(0) != 0
+}
+
+/// The decode time an encoder put on a sample (`MFSampleExtension_DecodeTimestamp`).
+pub(crate) fn decode_time(s: &IMFSample) -> Option<i64> {
+    // SAFETY: a live sample.
+    unsafe { s.GetUINT64(&MFSampleExtension_DecodeTimestamp) }
+        .ok()
+        .map(|v| v as i64)
+}
+
+/// The bytes of a system-memory sample, its buffers in order.
+pub(crate) fn bytes(s: &IMFSample) -> Result<Vec<u8>, Hr> {
+    // SAFETY: a live sample; the contiguous buffer is ours.
+    let b = unsafe { s.ConvertToContiguousBuffer() }.map_err(hr)?;
+    with_locked(&b, |d| d.to_vec())
 }
 
 fn first(s: &IMFSample) -> Result<IMFMediaBuffer, Hr> {
