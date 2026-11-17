@@ -585,8 +585,8 @@ fn a1_bound_per_encoder() {
 }
 
 /// The verify's loudness warning takes the encoder's bound: the same AAC file 0.125 LU off
-/// warns when vo-aacenc wrote it and not when Media Foundation's encoder did (±0.15 LU), and
-/// 0.16 LU off warns for both.
+/// either way (Media Foundation's own miss is quiet) warns when vo-aacenc wrote it and not
+/// when Media Foundation's encoder did (±0.15 LU), and 0.16 LU off warns for both.
 #[cfg(target_os = "linux")]
 #[test]
 fn verify_loudness_bound_is_the_encoders() {
@@ -614,6 +614,11 @@ fn verify_loudness_bound_is_the_encoders() {
             .any(|e| e.code == "EXPORT_QUALITY_LOW" && e.details["what"] == "loudness")
     };
     assert!(warns("vo-aacenc", 0.125), "vo-aacenc: ±0.1 LU");
+    assert!(warns("vo-aacenc", -0.125), "vo-aacenc: ±0.1 LU");
+    assert!(
+        !warns("mediafoundation", -0.125),
+        "mediafoundation: ±0.15 LU"
+    );
     assert!(
         !warns("mediafoundation", 0.125),
         "mediafoundation: ±0.15 LU"

@@ -36,10 +36,10 @@ use fin_audio::testing::signals::{pink, sine};
 use fin_codecs::audio::testing::flac::flac;
 use fin_codecs::audio::testing::wav::{WavFormat, wav};
 use fin_core::{Op, Project, Rational, TrackAdd, TrackKind};
-use fin_media::Size;
 use fin_media::jobs::RenderParams;
 use fin_media::jobs::render::{ExportReport, audio_sample_at};
 use fin_media::testing::sync::{beep, beep_onsets, flash_frames, mean_luma, sync_picture};
+use fin_media::{AudioCodec, Size};
 use media_support::gpu_or_skip;
 #[cfg(windows)]
 use media_support::platform_gpu_or_skip;
@@ -57,12 +57,13 @@ const A1_LU: f64 = 0.1;
 const A1_LU_MEDIAFOUNDATION_AAC: f64 = 0.15;
 const AV_MAX_S: f64 = 0.001;
 
-/// A1's loudness bound for the report's `audio.encoder` (the worker's `render_verify::a1_lu`,
-/// which a test binary cannot import: [`a1`] checks the two agree through the report's
-/// warnings). Only Media Foundation's AAC is wider.
-fn a1_lu(encoder: &str) -> f64 {
-    match encoder {
-        "mediafoundation" => A1_LU_MEDIAFOUNDATION_AAC,
+/// A1's loudness bound for the report's `audio.codec` and `audio.encoder`: a copy of the
+/// worker's `render_verify::a1_lu`, which a test binary cannot import ([`a1`] checks through the
+/// report's warnings that the worker's bound is not stricter; the worker's unit test pins its
+/// values). Only Media Foundation's AAC is wider.
+fn a1_lu(codec: AudioCodec, encoder: &str) -> f64 {
+    match (codec, encoder) {
+        (AudioCodec::Aac, "mediafoundation") => A1_LU_MEDIAFOUNDATION_AAC,
         _ => A1_LU,
     }
 }
@@ -182,7 +183,7 @@ fn best_lag(want: &[f32], got: &[f32], max: usize) -> (i64, f64) {
 /// −14.180 against −14.002 LUFS; vo-aacenc at 192 kb/s −0.07 LU). That is the codec's band, not
 /// the export's loudness, and programme material carries next to nothing there.
 fn a1(row: &str, p: &Project, params: &RenderParams, out: &Path, report: &ExportReport) {
-    let lu = a1_lu(&report.audio.encoder);
+    let lu = a1_lu(report.audio.codec, &report.audio.encoder);
     let want = pass2(p, params, &sources(p), report);
     let got = decoded_audio(out);
     let samples = range(p, params.from, params.to).samples;
@@ -202,7 +203,7 @@ fn a1(row: &str, p: &Project, params: &RenderParams, out: &Path, report: &Export
         (lg - lw).abs() <= lu,
         "{row}: decoded {lg:.3} LUFS vs pass 2 {lw:.3} (bound: ±{lu} LU)"
     );
-    // The worker's verify holds the same bound: within it, no loudness warning.
+    // Within this bound the worker's verify warns of nothing: its bound is not stricter.
     let warned: Vec<_> = (report.warnings.iter())
         .filter(|w| w.code == "EXPORT_QUALITY_LOW" && w.details["what"] == "loudness")
         .collect();
@@ -596,9 +597,14 @@ fn a1_aac_mf() {
 /// Every other encoder keeps A1's ±0.1 LU; only Media Foundation's AAC is wider.
 #[test]
 fn a1_bound_per_encoder() {
-    assert_eq!(a1_lu("mediafoundation"), 0.15);
-    for encoder in ["vo-aacenc", "libopus", "audiotoolbox"] {
-        assert_eq!(a1_lu(encoder), 0.1, "{encoder}");
+    assert_eq!(a1_lu(AudioCodec::Aac, "mediafoundation"), 0.15);
+    for (codec, encoder) in [
+        (AudioCodec::Aac, "vo-aacenc"),
+        (AudioCodec::Aac, "audiotoolbox"),
+        (AudioCodec::Opus, "libopus"),
+        (AudioCodec::Opus, "mediafoundation"),
+    ] {
+        assert_eq!(a1_lu(codec, encoder), 0.1, "{codec:?} {encoder}");
     }
 }
 
