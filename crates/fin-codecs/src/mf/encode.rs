@@ -121,12 +121,20 @@ fn available(kind: Kind, luid: Option<u64>) -> bool {
     {
         return b;
     }
-    let b = match kind {
-        Kind::Ms => Mft::create(&CLSID_MSH264EncoderMFT).is_ok(),
-        Kind::Hw => {
-            let luid = luid.or_else(|| sys::adapter(None).ok().map(|a| a.luid));
-            hardware_mft(mf, luid).is_ok_and(|f| f.is_some())
+    let _ = mf;
+    // On a thread of its own, bounded (a stalled driver must not hold `open_encoder`).
+    let check = move || {
+        let Ok(mf) = sys::startup() else { return false };
+        match kind {
+            Kind::Ms => Mft::create(&CLSID_MSH264EncoderMFT).is_ok(),
+            Kind::Hw => {
+                let luid = luid.or_else(|| sys::adapter(None).ok().map(|a| a.luid));
+                hardware_mft(mf, luid).is_ok_and(|f| f.is_some())
+            }
         }
+    };
+    let Some(b) = super::bounded(check) else {
+        return false;
     };
     seen.lock()
         .unwrap_or_else(PoisonError::into_inner)

@@ -282,7 +282,11 @@ pub fn open_decoder(
             Err(e) => last = Some(e),
         }
     }
-    Err(last.unwrap_or_else(|| unavailable(&codec_name(s.codec), "decode")))
+    let e = last.unwrap_or_else(|| unavailable(&codec_name(s.codec), "decode"));
+    // Windows: an N edition's missing Media Foundation is the reason, with its fix.
+    #[cfg(windows)]
+    let e = crate::mf::explain(e, s.codec);
+    Err(e)
 }
 
 /// An encoder session for `cfg`: the candidates that encode its codec, filtered by
@@ -303,7 +307,10 @@ pub fn open_encoder(cfg: &EncoderConfig, caps: &ProbeResult) -> Result<EncoderSe
     cfg.adapter = cfg.adapter.or(caps.adapter);
     let candidates = caps.encoder_candidates(cfg.codec, cfg.profile, cfg.adapter);
     let Some(first) = candidates.first() else {
-        return Err(unavailable(&codec_name(cfg.codec), "encode"));
+        let e = unavailable(&codec_name(cfg.codec), "encode");
+        #[cfg(windows)]
+        let e = crate::mf::explain(e, cfg.codec);
+        return Err(e);
     };
     let refusal = encoder_allowed(first.entry().class, cfg.codec, cfg.purpose)
         .err()

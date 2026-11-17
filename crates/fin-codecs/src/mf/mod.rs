@@ -174,6 +174,38 @@ pub(crate) fn choose(
     }
 }
 
+/// How long an availability check (an MFT enumeration, a creation) may take: a driver that
+/// stalls there would otherwise hold `open_decoder`/`open_encoder` before any session deadline
+/// runs. Past it the answer is "not available" (and not cached: asked again next time).
+const AVAILABILITY_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// `check` on a thread of its own, its answer if it gives one within [`AVAILABILITY_WAIT`].
+pub(crate) fn bounded(check: impl FnOnce() -> bool + Send + 'static) -> Option<bool> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(check());
+    });
+    rx.recv_timeout(AVAILABILITY_WAIT).ok()
+}
+
+/// `e` (`CODEC_UNAVAILABLE` from the registry) with the `mediaFeaturePack` guidance and fix when
+/// Media Foundation is missing and would have served `codec` (an N edition).
+pub(crate) fn explain(e: CoreError, codec: VideoCodec) -> CoreError {
+    let ours = matches!(
+        codec,
+        VideoCodec::H264 | VideoCodec::Hevc | VideoCodec::Vp9 | VideoCodec::Av1
+    );
+    if !ours || e.code != "CODEC_UNAVAILABLE" || media_foundation() {
+        return e;
+    }
+    let r = crate::probe::guidance::row(Gap::MediaFeaturePack);
+    let mut e = e;
+    if let Some(d) = e.details.as_object_mut() {
+        d.insert("guidance".into(), json!(r.code));
+    }
+    e.with_fix(r.fix)
+}
+
 /// Whether a decoder MFT of `kind` takes `codec` here (cached per process).
 fn available(kind: Kind, codec: VideoCodec, luid: Option<u64>) -> bool {
     if hidden()
@@ -197,7 +229,12 @@ fn available(kind: Kind, codec: VideoCodec, luid: Option<u64>) -> bool {
     let Ok(mf) = sys::startup() else {
         return false;
     };
-    let b = choose(mf, kind, codec, luid).is_ok();
+    let _ = mf;
+    let Some(b) =
+        bounded(move || sys::startup().is_ok_and(|mf| choose(mf, kind, codec, luid).is_ok()))
+    else {
+        return false;
+    };
     seen.lock()
         .unwrap_or_else(PoisonError::into_inner)
         .insert((kind, codec, luid), b);
@@ -418,5 +455,19 @@ mod tests {
         assert!(!microsoft(&id(false, Some(other), None)));
         assert!(!microsoft(&id(true, Some(CLSID_MSH264DecoderMFT), None)));
         assert!(!microsoft(&id(true, None, None)));
+    }
+
+    #[test]
+    fn availability_checks_are_bounded() {
+        assert_eq!(bounded(|| true), Some(true));
+        // A check that stalls (a hung driver) answers nothing past the wait, not never.
+        let t = std::time::Instant::now();
+        assert_eq!(
+            bounded(|| loop {
+                std::thread::sleep(std::time::Duration::from_secs(1))
+            }),
+            None
+        );
+        assert!(t.elapsed() < AVAILABILITY_WAIT + std::time::Duration::from_secs(2));
     }
 }

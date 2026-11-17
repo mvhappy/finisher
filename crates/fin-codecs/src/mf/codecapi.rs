@@ -77,12 +77,10 @@ pub(crate) fn configure(api: &CodecApi, cfg: &EncoderConfig) -> Result<(), Refus
         }
         RateControl::Cqp(q) => {
             set("rateControl", mode(eAVEncCommonRateControlMode_Quality.0))?;
-            // The same QP in each picture type's 16-bit field.
+            // One QP for every picture (`AVEncVideoEncodeQP` is a plain QP; the packed form is
+            // `AVEncVideoEncodeFrameTypeQP`'s).
             let qp = u64::from(q.min(51));
-            set(
-                "qp",
-                api.set_u64(&CODECAPI_AVEncVideoEncodeQP, qp | qp << 16 | qp << 32),
-            )?;
+            set("qp", api.set_u64(&CODECAPI_AVEncVideoEncodeQP, qp))?;
         }
     }
     Ok(())

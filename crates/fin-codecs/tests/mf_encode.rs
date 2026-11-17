@@ -473,7 +473,16 @@ fn n_edition_guidance() {
     let has = mf::media_foundation();
     mf::testing::hide_media_foundation(false);
     assert!(!has);
-    assert_eq!(h264.expect("no H.264 encoder").code, "CODEC_UNAVAILABLE");
+    let e = h264.expect("no H.264 encoder");
+    assert_eq!(e.code, "CODEC_UNAVAILABLE");
+    assert_eq!(e.details["guidance"], "mediaFeaturePack", "{e:?}");
+    assert!(
+        e.fix
+            .as_deref()
+            .unwrap_or("")
+            .contains("Media Feature Pack"),
+        "{e:?}"
+    );
     assert_eq!(av1.unwrap(), "svt-av1");
 }
 
@@ -549,5 +558,42 @@ fn config_before_the_first_frame_on_every_adapter() {
     }
     if seen == 0 {
         skip("no hardware H.264 encoder MFT on any adapter");
+    }
+}
+
+/// A constant quantiser opens on both MFTs and orders size and quality (QP 18 bigger and better
+/// than QP 42), frame ids exact.
+#[test]
+fn cqp_bounds_the_quantiser() {
+    let _h = hooks();
+    let size = Size::new(640, 360);
+    for purpose in [EncodePurpose::Export, EncodePurpose::Proxy] {
+        let mut sizes = Vec::new();
+        for q in [18u8, 42] {
+            let Some(mut s) = open(&cfg(size, gop(15), RateControl::Cqp(q), purpose)) else {
+                break;
+            };
+            let input = nv12_frames(size, 30);
+            let (packets, _) = encode(&mut s, &input);
+            let mut r = reader(mux(s.config().unwrap(), size, &packets));
+            let mut worst = f64::INFINITY;
+            for (i, src) in input.iter().enumerate() {
+                let f = r.frame(i).unwrap();
+                assert_eq!(read_id_y(&f.planes[0].data, 640, 360), Some(i as u32));
+                worst = worst.min(psnr(&f.planes[0].data, &src.planes[0].data));
+            }
+            let bytes: usize = packets.iter().map(|p| p.data.len()).sum();
+            eprintln!(
+                "{} QP {q}: {bytes} bytes, worst Y PSNR {worst:.1} dB",
+                s.entry().name
+            );
+            sizes.push((bytes, worst));
+        }
+        if let [a, b] = sizes[..] {
+            assert!(
+                a.0 > b.0 && a.1 > b.1,
+                "{purpose:?}: QP 18 {a:?} vs QP 42 {b:?}"
+            );
+        }
     }
 }
