@@ -5,8 +5,13 @@
 // Run directly, it runs `a0_equal_in_wasm_worklet_build` (the 11 A0 plans through the worklet
 // `.wasm`: wants → JS copies from a SharedArrayBuffer ring into the span slots → render; the
 // output is checked against the committed A0 hashes by the native `a0_corpus verify`, which also
-// applies the export-only limiter), `plan_swap_cost_recorded` and `quantum_cost_recorded`
-// (microseconds per quantum for 0, 1, 4, 8 stretched items of 8, printed, not gated). `--exports`
+// applies the export-only limiter), `plan_swap_cost_recorded`, `abi_guards_refuse_bad_pointers`
+// (null, misaligned and overlapping pointers and overflowing sizes answer -2), `wants_honour_cap`
+// (`fin_mix_wants` writes at most `cap`, counts the rest, and `fin_mix_wants_max` covers them),
+// `seek_to_first_audio_recorded` (priming renders and time to the first audible quantum after a
+// seek) and `quantum_cost_recorded` (microseconds per quantum for 0, 1, 4, 8 stretched items of 8,
+// printed, not gated). A view of the memory is re-created after every call (calls that allocate,
+// and every negative return, may grow it: `arena.rs`). `--exports`
 // only lists the exports. Needs the built module (`node scripts/build-wasm.mjs`) and cargo for the
 // corpus example; `FIN_A0_CORPUS=<dir>` reuses a dump written by `a0_corpus sources <dir>`.
 import { spawnSync } from "node:child_process";
@@ -28,7 +33,7 @@ export function loadWorklet(dir = wasmDir()) {
 }
 
 export const QUANTUM = 128;
-const STATS = ["quanta", "priming", "underrunFrames", "underrunReads", "cursorStalls", "stalledItem", "refusedWindows", "positionLo", "positionHi", "missing", "skippedEffects", "words"];
+const STATS = ["quanta", "priming", "underrunFrames", "underrunReads", "cursorStalls", "stalledItem", "refusedWindows", "positionLo", "positionHi", "missing", "skippedEffects", "truncatedWants", "words"];
 
 /** One asset's PCM in a SharedArrayBuffer (planar `f32`), as the feeder's ring holds it. */
 export function ring(channels, frames, bytes) {
@@ -71,17 +76,26 @@ export class Mixer {
       const id = this.check(x.fin_mix_source(this.bytes(a), a.length, r.channels), "fin_mix_source");
       this.rings[id] = r;
     }
-    this.cap = 64;
+    this.cap = Math.max(1, this.check(x.fin_mix_wants_max(), "fin_mix_wants_max"));
     this.wantsPtr = x.fin_arena_alloc(this.cap * 20);
     this.outL = x.fin_arena_alloc(QUANTUM * 4);
     this.outR = x.fin_arena_alloc(QUANTUM * 4);
     this.statsPtr = x.fin_arena_alloc(STATS.length * 4);
   }
+  /** Restarts at timeline sample `sample` (allocates); the wants buffer grows if it must. */
+  seek(sample) {
+    const x = this.x;
+    this.check(x.fin_mix_seek(sample >>> 0, Math.floor(sample / 2 ** 32)), "fin_mix_seek");
+    const max = this.check(x.fin_mix_wants_max(), "fin_mix_wants_max");
+    if (max > this.cap) {
+      this.cap = max;
+      this.wantsPtr = x.fin_arena_alloc(this.cap * 20);
+    }
+  }
   /** wants → window copies → render: the rendered channels, or null while priming. */
   quantum(frames = QUANTUM) {
     const x = this.x;
     const n = this.check(x.fin_mix_wants(this.wantsPtr, this.cap), "fin_mix_wants");
-    if (n > this.cap) throw new Error(`${n} wants, more than ${this.cap}`);
     const w = new Int32Array(this.memory, this.wantsPtr, n * 5);
     for (let i = 0; i < n; i++) {
       const [source, cursor, lo, hi, count] = w.subarray(5 * i, 5 * i + 5);
@@ -183,6 +197,65 @@ async function main() {
     }
     us.sort((a, b) => a - b);
     console.log(`plan_swap_cost_recorded (wasm, Node ${process.version}): 8 items × 4 effects, 8 stretched: fin_mix_new + fin_mix_source median ${percentile(us, 0.5).toFixed(0)} µs, max ${us.at(-1).toFixed(0)} µs`);
+  });
+
+  test("abi_guards_refuse_bad_pointers", () => {
+    const m = new Mixer();
+    m.load(JSON.stringify(costPlan(1)), { a4: a4() });
+    const x = m.x;
+    const INVALID = -2;
+    const n = QUANTUM;
+    assert.equal(x.fin_mix_render(0, m.outR, n), INVALID, "render: null l");
+    assert.equal(x.fin_mix_render(m.outL, 0, n), INVALID, "render: null r");
+    assert.equal(x.fin_mix_render(m.outL + 2, m.outR, n), INVALID, "render: misaligned l");
+    assert.equal(x.fin_mix_render(m.outL, m.outR + 1, n), INVALID, "render: misaligned r");
+    assert.equal(x.fin_mix_render(m.outL, m.outL, n), INVALID, "render: l = r");
+    assert.equal(x.fin_mix_render(m.outL, m.outL + 4 * (n - 1), n), INVALID, "render: l and r overlap");
+    assert.equal(x.fin_mix_render(m.outL + 4 * (n - 1), m.outL, n), INVALID, "render: r and l overlap");
+    assert.equal(x.fin_mix_stats(0), INVALID, "stats: null");
+    assert.equal(x.fin_mix_stats(m.statsPtr + 2), INVALID, "stats: misaligned");
+    assert.equal(x.fin_mix_error(0, 16), INVALID, "error: null");
+    assert.equal(x.fin_mix_wants(0, 4), INVALID, "wants: null");
+    assert.equal(x.fin_mix_wants(m.wantsPtr + 2, 4), INVALID, "wants: misaligned");
+    assert.equal(x.fin_mix_wants(m.wantsPtr, 0x40000000), INVALID, "wants: 20 × cap overflows");
+    // Nothing moved: the mixer still plays from its start.
+    assert.equal(m.stats().quanta, 0);
+    assert.ok(m.quantum(), "a good quantum after the refusals");
+    assert.equal(m.stats().underrunFrames, 0);
+  });
+
+  test("wants_honour_cap", () => {
+    const m = new Mixer();
+    m.load(JSON.stringify(costPlan(0)), { a4: a4() });
+    const x = m.x;
+    const max = x.fin_mix_wants_max();
+    assert.ok(max >= 8, `fin_mix_wants_max ${max} covers 8 concurrent items`);
+    assert.equal(x.fin_mix_wants(m.wantsPtr, 3), 3, "never more than cap");
+    assert.equal(m.stats().truncatedWants, 5, "the wants past cap are counted");
+    assert.equal(x.fin_mix_wants(m.wantsPtr, max), 8, "all of them with fin_mix_wants_max");
+  });
+
+  test("seek_to_first_audio_recorded", () => {
+    const m = new Mixer();
+    m.load(JSON.stringify(costPlan(8)), { a4: a4() });
+    const rows = [];
+    for (const at of [12000, 48000, 96000, 144000]) {
+      m.seek(at);
+      const before = m.stats().priming;
+      const t = performance.now();
+      let worst = 0;
+      for (;;) {
+        const q = performance.now();
+        const out = m.quantum();
+        worst = Math.max(worst, performance.now() - q);
+        if (out) break;
+      }
+      const s = m.stats();
+      assert.equal(s.underrunFrames, 0);
+      rows.push({ seekTo: at, primingRenders: s.priming - before, toFirstAudioMs: +(performance.now() - t).toFixed(1), worstRenderMs: +worst.toFixed(2) });
+    }
+    console.log(`seek_to_first_audio_recorded (wasm, Node ${process.version}; 8 items at 3/2, all four effects; PRIME_STEP 4096):`);
+    console.table(rows);
   });
 
   test("quantum_cost_recorded", () => {

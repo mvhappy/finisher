@@ -4,18 +4,26 @@
 //! target).
 //!
 //! **One quantum.** Before each 128-frame quantum JS asks what the mixer will read
-//! (`fin_mix_wants`: one want `{source, cursor, at, frames}` per active read cursor), copies
-//! exactly those frames from the asset's ring into the cursor's span slot (`fin_mix_window`
-//! returns where), then calls `fin_mix_render`. [`Worklet`] is the same surface as plain Rust,
+//! (`fin_mix_wants`: one want `{source, cursor, at, frames}` per active read cursor, at most
+//! `fin_mix_wants_max` of them), copies exactly those frames from the asset's ring into the
+//! cursor's span slot (`fin_mix_window` returns where), then calls `fin_mix_render`. The wants
+//! answer for a whole quantum, and a shorter render reads a part of them (and primes exactly
+//! when they were priming wants). [`Worklet`] is the same surface as plain Rust,
 //! which the native tests drive; the `extern "C"` functions (`abi`, wasm32 only) wrap one
 //! instance of it.
 //!
 //! **Priming.** A stretched item entered mid-way (after a seek or a plan swap) must first run
-//! its WSOLA from the item's first frame, which no 1 s slot holds at once. Until it has, the
-//! wants are its catch-up reads (at most [`SLOT_FRAMES`] each) and a render advances the
-//! stretchers without playing: it writes silence, answers [`Rendered::Priming`] (`1`) and the
-//! position stays (the scheduler holds video, as for an underrun). The result is bit-identical
-//! to a fresh mixer started at that sample (`seek_restarts_items_exactly`).
+//! its WSOLA from the item's first frame. When that catch-up is more than a render from an
+//! item's start reads (a few quanta of WSOLA work), the wants are its catch-up reads (at most
+//! [`PRIME_STEP`] per render over every item, about 3 ms of WSOLA) and a render advances the stretchers without
+//! playing: it writes silence, answers [`Rendered::Priming`] (`1`) and the position stays (the
+//! scheduler holds video, as for an underrun). The result is bit-identical to a fresh mixer
+//! started at that sample (`seek_restarts_items_exactly`), and no audible quantum reads more
+//! than a few quanta's worth (`seek_to_first_audio_is_bounded`).
+//!
+//! **Errors.** A render or priming step that fails drops the mixer (its items were partly
+//! advanced): every later render answers the same error and nothing is wanted until a seek, a
+//! source or a plan builds a fresh one (`render_error_drops_the_mixer`).
 //!
 //! **Allocation.** A plan, a source and a seek allocate (the plan, the mixer, the slots: a plan
 //! change, measured by `plan_swap_cost_recorded`); wants, windows and renders never do
@@ -35,10 +43,14 @@ use fin_audio::{Mixer, PcmSource, RATE, SourceLayout, Stereo, Want, sample_at};
 use fin_core::eval::AudioPlan;
 use fin_core::{CoreError, Rational};
 
-use window::{SLOT_FRAMES, SLOTS, WindowSource, Windows};
+use window::{SLOTS, WindowSource, Windows};
 
 /// The render quantum: wants answer for this many frames, and a render is at most this long.
 pub const QUANTUM: usize = 128;
+
+/// The catch-up frames one priming render reads, over every item (WSOLA's own input chunk:
+/// about 3 ms of work).
+pub const PRIME_STEP: usize = 4_096;
 
 /// The worklet ABI's version (2: the `fin_mix_*` surface).
 #[unsafe(no_mangle)]
@@ -74,7 +86,10 @@ pub struct Stats {
     pub cursor_stalls: u64,
     /// The plan index of the last item stalled for cursors.
     pub stalled_item: Option<usize>,
-    /// Windows refused (an unknown source or slot, or more than [`SLOT_FRAMES`] frames).
+    /// Wants left out because the caller's buffer was too small (`fin_mix_wants`' `cap`):
+    /// their items read zeros.
+    pub truncated_wants: u64,
+    /// Windows refused (an unknown source or slot, or more than [`window::SLOT_FRAMES`] frames).
     pub refused_windows: u64,
     /// The timeline sample the next quantum starts at.
     pub position: i64,
@@ -94,7 +109,8 @@ pub struct Worklet {
     plan: AudioPlan,
     position: i64,
     sources: Vec<Source>,
-    mixer: Mixer,
+    /// The error that dropped the mixer, until the next rebuild.
+    mixer: Result<Mixer, CoreError>,
     /// The mixer's source index (sorted asset order) → source id.
     ids: Vec<usize>,
     wants: Vec<Want>,
@@ -109,7 +125,7 @@ impl Worklet {
             .map_err(|e| invalid(&format!("the plan is not an AudioPlan: {e}")))?;
         let position = sample_at(plan.from)?;
         let mut w = Worklet {
-            mixer: Mixer::new(&plan, BTreeMap::new())?,
+            mixer: Ok(Mixer::new(&plan, BTreeMap::new())?),
             // One want per plan item at most.
             wants: Vec::with_capacity(plan.items.len()),
             plan,
@@ -172,29 +188,30 @@ impl Worklet {
         let mixer = Mixer::new(&self.plan, map);
         self.plan.from = from;
         let mut mixer = mixer?;
-        mixer.prepare(QUANTUM, SLOT_FRAMES);
+        mixer.prepare(QUANTUM, PRIME_STEP);
         for (ix, &id) in ids.iter().enumerate() {
             let n = mixer.cursors(ix);
             self.sources[id].windows.borrow_mut().ensure_slots(n);
         }
         self.stats.missing = mixer.missing().len();
         self.stats.skipped_effects = mixer.skipped_effects().len();
-        self.mixer = mixer;
+        self.mixer = Ok(mixer);
         self.ids = ids;
         Ok(())
     }
 
     /// The reads of the next quantum, `source` being the source id: the stretchers' catch-up
-    /// reads while priming, else one per active read cursor.
+    /// reads while priming, else one per active read cursor; none once the mixer failed.
     pub fn wants(&mut self) -> &[Want] {
         let cap = self.wants.capacity();
         self.wants.resize(cap, Want::default());
-        let mut n = self
-            .mixer
-            .prime_wants_into(QUANTUM, SLOT_FRAMES, &mut self.wants);
-        if n == 0 {
-            n = self.mixer.wants_into(QUANTUM, &mut self.wants);
-        }
+        let n = match &self.mixer {
+            Ok(m) => match m.prime_wants_into(QUANTUM, PRIME_STEP, &mut self.wants) {
+                0 => m.wants_into(QUANTUM, &mut self.wants),
+                n => n,
+            },
+            Err(_) => 0,
+        };
         self.wants.truncate(n.min(cap));
         for w in &mut self.wants {
             w.source = self.ids[w.source];
@@ -206,9 +223,27 @@ impl Worklet {
         &self.wants
     }
 
+    /// [`Worklet::wants`], at most `cap` of them: the rest are left out and counted
+    /// ([`Stats::truncated_wants`]). `cap` = [`Worklet::wants_max`] never leaves one out.
+    pub fn wants_capped(&mut self, cap: usize) -> &[Want] {
+        let n = self.wants().len();
+        if n > cap {
+            self.stats.truncated_wants += (n - cap) as u64;
+        }
+        &self.wants[..n.min(cap)]
+    }
+
+    /// The most wants a quantum of this plan can have: one per read cursor of every source.
+    pub fn wants_max(&self) -> usize {
+        match &self.mixer {
+            Ok(m) => (0..self.ids.len()).map(|ix| m.cursors(ix)).sum(),
+            Err(_) => 0,
+        }
+    }
+
     /// Where to write `frames` frames of source `source` from `at` for cursor `slot` (planar:
     /// `L` then `R` for stereo); `None` (counted) for an unknown source or slot, or more than
-    /// [`SLOT_FRAMES`] frames.
+    /// [`window::SLOT_FRAMES`] frames.
     pub fn window(
         &mut self,
         source: usize,
@@ -226,7 +261,8 @@ impl Worklet {
     }
 
     /// Mixes the next `l.len()` (≤ [`QUANTUM`], equal to `r.len()`) frames into `l` and `r`,
-    /// or primes (see the module docs).
+    /// or primes (see the module docs). Priming is decided for a whole quantum, as the wants
+    /// were, whatever `l.len()`.
     pub fn render(&mut self, l: &mut [f32], r: &mut [f32]) -> Result<Rendered, CoreError> {
         let n = l.len();
         if n != r.len() || n > QUANTUM {
@@ -234,20 +270,29 @@ impl Worklet {
                 "a render is at most one quantum, both channels alike",
             ));
         }
-        if self.mixer.prime_wants_into(n, SLOT_FRAMES, &mut []) > 0 {
-            self.mixer.prime(n, SLOT_FRAMES)?;
-            l.fill(0.0);
-            r.fill(0.0);
-            self.stats.priming += 1;
-            return Ok(Rendered::Priming);
+        let mixer = self.mixer.as_mut().map_err(|e| e.clone())?;
+        let done = if mixer.prime_wants_into(QUANTUM, PRIME_STEP, &mut []) > 0 {
+            mixer.prime(QUANTUM, PRIME_STEP).map(|_| Rendered::Priming)
+        } else {
+            self.out.l.resize(n, 0.0);
+            mixer.render(&mut self.out).map(|()| Rendered::Mixed)
+        };
+        match done {
+            Ok(Rendered::Priming) => {
+                l.fill(0.0);
+                r.fill(0.0);
+                self.stats.priming += 1;
+            }
+            Ok(Rendered::Mixed) => {
+                l.copy_from_slice(&self.out.l);
+                r.copy_from_slice(&self.out.r);
+                self.position = mixer.position();
+                self.stats.quanta += 1;
+            }
+            // The items were partly advanced (`Mixer::render`): drop the mixer.
+            Err(ref e) => self.mixer = Err(e.clone()),
         }
-        self.out.l.resize(n, 0.0);
-        self.mixer.render(&mut self.out)?;
-        l.copy_from_slice(&self.out.l);
-        r.copy_from_slice(&self.out.r);
-        self.position = self.mixer.position();
-        self.stats.quanta += 1;
-        Ok(Rendered::Mixed)
+        done
     }
 
     /// The counters, with the underruns summed over the sources.

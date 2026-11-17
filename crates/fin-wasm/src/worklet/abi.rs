@@ -5,6 +5,11 @@
 //! Integers are wasm `i32`/`u32`; a 64-bit sample or source frame travels as `(lo: u32, hi:
 //! i32)`. Errors are negative: `-1` no plan, `-2` an invalid argument, `-3` a mixer error
 //! (`fin_mix_error` gives its code and message).
+//!
+//! **Guards** (6F Task 7 review S2): a null or misaligned pointer, overlapping output channels
+//! and a length whose byte size overflows answer `-2` before anything is read or written.
+//! Whether a pointer lies in this instance's arena is not tracked: JS passes the regions
+//! `fin_arena_alloc` gave it.
 
 use std::cell::UnsafeCell;
 
@@ -48,6 +53,29 @@ fn at(lo: u32, hi: i32) -> i64 {
     (i64::from(hi) << 32) | i64::from(lo)
 }
 
+/// Non-null and aligned for `T`.
+fn usable<T>(p: *const T) -> bool {
+    !p.is_null() && p.is_aligned()
+}
+
+/// `len` bytes from `p` as a slice: empty for `len` 0 whatever `p`, `None` for a null `p`.
+///
+/// # Safety
+/// A non-null `p` is readable for `len` bytes of this instance.
+unsafe fn bytes<'a>(p: *const u8, len: u32) -> Option<&'a [u8]> {
+    if len == 0 {
+        return Some(&[]);
+    }
+    // SAFETY: non-null (checked) and the caller's contract.
+    (!p.is_null()).then(|| unsafe { std::slice::from_raw_parts(p, len as usize) })
+}
+
+/// The byte range `[p, p + 4 × n)` of `n` `f32`s; `None` when it wraps.
+fn span(p: *const f32, n: usize) -> Option<(usize, usize)> {
+    let a = p as usize;
+    Some((a, a.checked_add(n.checked_mul(4)?)?))
+}
+
 /// A region of `len` bytes in the bump arena, valid until `fin_arena_reset`.
 #[unsafe(no_mangle)]
 pub extern "C" fn fin_arena_alloc(len: u32) -> u32 {
@@ -69,7 +97,9 @@ pub extern "C" fn fin_arena_reset() {
 pub unsafe extern "C" fn fin_mix_new(ptr: *const u8, len: u32) -> i32 {
     let st = state();
     // SAFETY: the caller's contract.
-    let json = unsafe { std::slice::from_raw_parts(ptr, len as usize) };
+    let Some(json) = (unsafe { bytes(ptr, len) }) else {
+        return INVALID;
+    };
     match Worklet::new(json) {
         Ok(w) => {
             st.worklet = Some(w);
@@ -96,8 +126,10 @@ pub unsafe extern "C" fn fin_mix_source(ptr: *const u8, len: u32, layout: u32) -
         _ => return INVALID,
     };
     // SAFETY: the caller's contract.
-    let bytes = unsafe { std::slice::from_raw_parts(ptr, len as usize) };
-    let Ok(asset) = std::str::from_utf8(bytes) else {
+    let Some(id) = (unsafe { bytes(ptr, len) }) else {
+        return INVALID;
+    };
+    let Ok(asset) = std::str::from_utf8(id) else {
         return INVALID;
     };
     let Some(w) = st.worklet.as_mut() else {
@@ -110,18 +142,30 @@ pub unsafe extern "C" fn fin_mix_source(ptr: *const u8, len: u32, layout: u32) -
 }
 
 /// Writes the next quantum's wants at `out` as `i32` quintuples `{source, cursor, at_lo, at_hi,
-/// frames}`, at most `cap` of them; answers how many there are (more than `cap` when `out` was
-/// too small: call again with a larger one).
+/// frames}`, at most `cap` of them, and answers how many it wrote (`n ≤ cap`). Wants past `cap`
+/// are left out (their items read zeros) and counted in the stats (`truncatedWants`); a `cap`
+/// of `fin_mix_wants_max()` never leaves one out.
 ///
 /// # Safety
-/// `out` is writable for `5 × cap` `i32`s of this instance.
+/// `out` is writable for `5 × cap` `i32`s of this instance (any pointer when `cap` is 0).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fin_mix_wants(out: *mut i32, cap: u32) -> i32 {
+    let words = (cap as usize).checked_mul(5);
+    let fits = words
+        .and_then(|w| w.checked_mul(size_of::<i32>()))
+        .is_some_and(|b| b <= isize::MAX as usize);
+    if !fits || (cap > 0 && !usable(out)) {
+        return INVALID;
+    }
     let Some(w) = state().worklet.as_mut() else {
         return NO_PLAN;
     };
-    let wants = w.wants();
-    // SAFETY: the caller's contract.
+    let wants = w.wants_capped(cap as usize);
+    if cap == 0 {
+        return 0;
+    }
+    // SAFETY: non-null and aligned (checked), the size fits (checked), and the caller's
+    // contract.
     let out = unsafe { std::slice::from_raw_parts_mut(out, 5 * cap as usize) };
     for (want, o) in wants.iter().zip(out.as_chunks_mut::<5>().0) {
         *o = [
@@ -133,6 +177,17 @@ pub unsafe extern "C" fn fin_mix_wants(out: *mut i32, cap: u32) -> i32 {
         ];
     }
     wants.len() as i32
+}
+
+/// The most wants one quantum of the current plan can have (a `cap` for `fin_mix_wants` that
+/// never leaves one out); `-1` with no plan. It changes with `fin_mix_new`, `fin_mix_source`
+/// and `fin_mix_seek`.
+#[unsafe(no_mangle)]
+pub extern "C" fn fin_mix_wants_max() -> i32 {
+    match state().worklet.as_ref() {
+        Some(w) => i32::try_from(w.wants_max()).unwrap_or(i32::MAX),
+        None => NO_PLAN,
+    }
 }
 
 /// Where to write `frames` canonical frames of source `source` from source frame `at` into span
@@ -163,18 +218,27 @@ pub extern "C" fn fin_mix_window(
 /// Mixes the next `frames` (≤ 128) frames into `out_l` and `out_r`: `0` mixed, `1` primed
 /// (silence written, the position unchanged: call wants, windows and render again).
 ///
+/// `-2` for a null or misaligned channel, or channels that overlap.
+///
 /// # Safety
-/// `out_l` and `out_r` are writable for `frames` `f32`s each, not overlapping.
+/// `out_l` and `out_r` are writable for `frames` `f32`s each.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fin_mix_render(out_l: *mut f32, out_r: *mut f32, frames: u32) -> i32 {
+    let n = frames as usize;
+    if n > QUANTUM || !usable(out_l) || !usable(out_r) {
+        return INVALID;
+    }
+    let (Some((l0, l1)), Some((r0, r1))) = (span(out_l, n), span(out_r, n)) else {
+        return INVALID;
+    };
+    if n > 0 && l0 < r1 && r0 < l1 {
+        return INVALID;
+    }
     let st = state();
     let Some(w) = st.worklet.as_mut() else {
         return NO_PLAN;
     };
-    if frames as usize > QUANTUM {
-        return INVALID;
-    }
-    // SAFETY: the caller's contract.
+    // SAFETY: non-null, aligned and disjoint (checked), and the caller's contract.
     let (l, r) = unsafe {
         (
             std::slice::from_raw_parts_mut(out_l, frames as usize),
@@ -202,16 +266,20 @@ pub extern "C" fn fin_mix_seek(sample_lo: u32, sample_hi: i32) -> i32 {
 }
 
 /// The words `fin_mix_stats` writes.
-const STATS_WORDS: usize = 12;
+const STATS_WORDS: usize = 13;
 
-/// Writes the counters at `out` as 12 `u32`s: quanta, priming, underrun frames, underrun reads,
+/// Writes the counters at `out` as 13 `u32`s: quanta, priming, underrun frames, underrun reads,
 /// cursor stalls, the last stalled item + 1 (0: none), refused windows, position lo, position hi,
-/// missing sources, skipped effects, and this layout's word count (12). Answers 12.
+/// missing sources, skipped effects, truncated wants, and this layout's word count (13).
+/// Answers 13; `-2` for a null or misaligned `out`.
 ///
 /// # Safety
-/// `out` is writable for 12 `u32`s.
+/// `out` is writable for 13 `u32`s.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fin_mix_stats(out: *mut u32) -> i32 {
+    if !usable(out) {
+        return INVALID;
+    }
     let Some(w) = state().worklet.as_ref() else {
         return NO_PLAN;
     };
@@ -229,23 +297,29 @@ pub unsafe extern "C" fn fin_mix_stats(out: *mut u32) -> i32 {
         (s.position >> 32) as u32,
         sat(s.missing as u64),
         sat(s.skipped_effects as u64),
+        sat(s.truncated_wants),
         STATS_WORDS as u32,
     ];
-    // SAFETY: the caller's contract.
+    // SAFETY: non-null and aligned (checked), and the caller's contract.
     unsafe { std::ptr::copy_nonoverlapping(words.as_ptr(), out, STATS_WORDS) };
     STATS_WORDS as i32
 }
 
 /// Copies the last error (`"<CODE>: <message>"`, UTF-8) to `out`, at most `cap` bytes; answers
-/// its full length.
+/// its full length (a `cap` of 0 only asks it); `-2` for a null `out` with a `cap`.
 ///
 /// # Safety
 /// `out` is writable for `cap` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fin_mix_error(out: *mut u8, cap: u32) -> i32 {
+    if cap > 0 && out.is_null() {
+        return INVALID;
+    }
     let e = state().error.as_bytes();
     let n = e.len().min(cap as usize);
-    // SAFETY: the caller's contract.
-    unsafe { std::ptr::copy_nonoverlapping(e.as_ptr(), out, n) };
-    e.len() as i32
+    if n > 0 {
+        // SAFETY: non-null (checked) and the caller's contract.
+        unsafe { std::ptr::copy_nonoverlapping(e.as_ptr(), out, n) };
+    }
+    i32::try_from(e.len()).unwrap_or(i32::MAX)
 }

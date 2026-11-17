@@ -14,6 +14,7 @@ use crate::channels::Canonical;
 use crate::effects::Chain;
 use crate::mix::curves::{Control, Gain, Pan, gain_at, gain_curve, interval, pan_at, pan_curve};
 use crate::mix::pan::sides;
+use crate::mix::pool::{Pool, Sizes, StretchBufs};
 use crate::mix::{PcmSource, SourceLayout};
 use crate::stretch::{FRAME, HOP};
 use crate::time::range_end;
@@ -94,27 +95,36 @@ impl Stretch {
         }
     }
 
-    /// Pre-sizes the read buffer, the WSOLA history and the pending output (see
-    /// [`ItemMix::reserve`]).
-    fn reserve(&mut self, layout: SourceLayout, block: usize, limit: usize) {
-        // A render's read: what the block's end needs past what its start needed, which grows
-        // by about HOP × speed per region crossed, plus a frame's slack (the first read).
+    /// The most source frames a render of `block` frames reads when the item was not entered
+    /// mid-way: what the block's end needs past what its start needed, which grows by about
+    /// HOP × speed per region crossed, plus a frame's slack (the item's first read).
+    fn render_bound(&self, block: usize) -> usize {
         let per_region = self.w.input_needed(2 * HOP as u64) - self.w.input_needed(HOP as u64);
-        let render = self.w.input_needed(block as u64) as usize
+        self.w.input_needed(block as u64) as usize
             + (block / HOP + 2) * (per_region as usize + 1)
-            + FRAME;
-        reserve_canonical(&mut self.feed, layout, render.max(limit));
-        self.feed_st.l.reserve(FEED);
-        self.feed_st.r.reserve(FEED);
-        // A block, the HOP − 1 frames emitted past it, and one FEED's worth of output.
-        let pending = block + 3 * HOP + self.w.output_len(FEED as u64) as usize;
-        self.pending
-            .l
-            .reserve(pending.saturating_sub(self.pending.l.len()));
-        self.pending
-            .r
-            .reserve(pending.saturating_sub(self.pending.r.len()));
-        self.w.reserve(FEED);
+            + FRAME
+    }
+
+    /// The buffers renders of up to `block` frames and priming steps of up to `step` frames
+    /// fill at most.
+    fn sizes(&self, block: usize, step: usize) -> Sizes {
+        let feed = self.render_bound(block).max(step);
+        let chunk = feed.min(FEED);
+        Sizes {
+            feed,
+            chunk,
+            // A block, the HOP − 1 frames emitted past it, and one chunk's worth of output.
+            pending: block + 3 * HOP + self.w.output_len(chunk as u64) as usize,
+            history: self.w.history_len(chunk),
+        }
+    }
+
+    /// Swaps every buffer with `b`'s (the pool's lending: see [`crate::mix::pool`]).
+    fn swap_bufs(&mut self, b: &mut StretchBufs) {
+        std::mem::swap(&mut self.feed, &mut b.feed);
+        std::mem::swap(&mut self.feed_st, &mut b.feed_st);
+        std::mem::swap(&mut self.pending, &mut b.pending);
+        self.w.swap_history(&mut b.history);
     }
 
     /// Pushes source frames `[pushed, upto)` (one read at `anchor + pushed`) through WSOLA in
@@ -297,10 +307,11 @@ impl ItemMix {
     }
 
     /// The source read of the next priming step for the block `[b0, b1)`: a stretched item
-    /// entered mid-way whose render would read more than `limit` frames reads its catch-up
-    /// (the source from its last pushed frame up to what the block's first frame needs) in
-    /// steps of at most `limit` frames. `None` when it needs no priming.
-    pub fn prime_read(&self, b0: i64, b1: i64, limit: usize) -> Option<(i64, usize)> {
+    /// entered mid-way whose render would read more than a render of the block reads from an
+    /// item's start (its render bound: a few quanta of WSOLA work) reads its catch-up (the
+    /// source from its last pushed frame up to what the block's first frame needs) in steps of
+    /// at most `step` frames. `None` when it needs no priming.
+    pub fn prime_read(&self, b0: i64, b1: i64, step: usize) -> Option<(i64, usize)> {
         self.layout?;
         let st = self.stretch.as_ref()?;
         let (s, e) = (self.start.max(b0), self.end.min(b1));
@@ -309,10 +320,11 @@ impl ItemMix {
         }
         let target = st.w.input_needed((s - self.start) as u64);
         let (_, full) = st.read_for((e - self.start) as u64);
-        if st.pushed >= target || full <= limit as u64 {
+        let bound = st.render_bound((b1 - b0) as usize) as u64;
+        if st.pushed >= target || full <= bound {
             return None;
         }
-        let k = (target - st.pushed).min(limit as u64) as usize;
+        let k = (target - st.pushed).min(step.max(1) as u64) as usize;
         Some((read_at(self.anchor, st.pushed, k).ok()?, k))
     }
 
@@ -323,9 +335,9 @@ impl ItemMix {
         src: &mut dyn PcmSource,
         b0: i64,
         b1: i64,
-        limit: usize,
+        step: usize,
     ) -> Result<(), CoreError> {
-        let (Some((_, k)), Some(layout)) = (self.prime_read(b0, b1, limit), self.layout) else {
+        let (Some((_, k)), Some(layout)) = (self.prime_read(b0, b1, step), self.layout) else {
             return Ok(());
         };
         let keep = (self.start.max(b0) - self.start) as u64;
@@ -337,16 +349,49 @@ impl ItemMix {
         st.push(src, anchor, layout, upto, keep)
     }
 
-    /// Pre-sizes the item's buffers for renders of up to `block` frames and priming reads of
-    /// up to `limit` frames, so neither allocates (6F Decision 14). Nothing it plays changes.
-    pub fn reserve(&mut self, block: usize, limit: usize) {
-        let Some(layout) = self.layout else {
+    /// Pre-sizes the item's read buffer for renders of up to `block` frames (6F Decision 14);
+    /// a stretched item's other buffers come from the mixer's pool ([`ItemMix::lend`]).
+    /// Nothing it plays changes.
+    pub fn reserve(&mut self, block: usize) {
+        if let Some(layout) = self.layout {
+            reserve_canonical(&mut self.buf, layout, block);
+        }
+    }
+
+    /// The layout of a stretched item with a source (the pool it borrows from), else `None`.
+    pub fn stretched_layout(&self) -> Option<SourceLayout> {
+        self.stretch.as_ref().and(self.layout)
+    }
+
+    /// The stretch buffers renders of up to `block` frames and priming steps of up to `step`
+    /// frames fill, for a stretched item with a source.
+    pub fn sizes(&self, block: usize, step: usize) -> Option<Sizes> {
+        self.layout?;
+        Some(self.stretch.as_ref()?.sizes(block, step))
+    }
+
+    /// A stretched item that has pushed nothing and holds no buffers yet borrows a set from
+    /// `pool` (when one is left). Nothing it plays changes.
+    pub fn lend(&mut self, pool: &mut Pool) {
+        let (Some(st), Some(layout)) = (&mut self.stretch, self.layout) else {
             return;
         };
-        reserve_canonical(&mut self.buf, layout, block);
-        if let Some(st) = &mut self.stretch {
-            st.reserve(layout, block, limit);
+        if st.pushed > 0 || st.pending.l.capacity() > 0 {
+            return;
         }
+        if let Some(mut b) = pool.take(layout) {
+            st.swap_bufs(&mut b);
+        }
+    }
+
+    /// [`ItemMix::release`], giving a stretched item's buffers back to `pool`.
+    pub fn release_into(&mut self, pool: &mut Pool) {
+        if let (Some(st), Some(layout)) = (&mut self.stretch, self.layout) {
+            let mut b = StretchBufs::empty(layout);
+            st.swap_bufs(&mut b);
+            pool.give(layout, b);
+        }
+        self.release();
     }
 
     /// The item's effects the chain skipped (unknown kinds).

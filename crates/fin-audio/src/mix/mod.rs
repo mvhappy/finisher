@@ -30,17 +30,20 @@
 //!   once every item reading it has ended, so a long plan holds only what is still to play.
 //! - **Driven by its wants (6F Decision 14).** The preview's worklet holds no source PCM, only
 //!   short windows of it: [`Mixer::prepare`] gives every item a read cursor of its source and
-//!   pre-sizes the item buffers, [`Mixer::wants_into`] answers the exact source reads the next
-//!   block makes (one per cursor), and the block's renders then allocate nothing. A stretched
-//!   item entered mid-way (a mixer started inside it) catches its WSOLA up from the item's
-//!   first frame; [`Mixer::prime`] does that in bounded reads before the block, bit-identical
-//!   to the one long read a render would make. `render` itself is unchanged.
+//!   pre-sizes the item buffers (a stretched item's from a pool sized by how many can sound at
+//!   once, not by how many are still to come), [`Mixer::wants_into`] answers the exact source
+//!   reads the next block makes (one per cursor), and the block's renders then allocate
+//!   nothing. A stretched item entered mid-way (a mixer started inside it) catches its WSOLA up
+//!   from the item's first frame; [`Mixer::prime`] does that in bounded reads before the
+//!   block, bit-identical to the one long read a render would make. What `render` plays is
+//!   unchanged.
 //! - A source missing from the map is silent and listed by [`Mixer::missing`]; an effect of a
 //!   kind the engine does not know is skipped and listed by [`Mixer::skipped_effects`].
 
 pub(crate) mod curves;
 mod item;
 mod pan;
+mod pool;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -52,6 +55,7 @@ use crate::effects::SkippedEffect;
 use crate::time::range_end;
 use crate::{Stereo, sample_at};
 use item::ItemMix;
+use pool::{Pool, Sizes, side_index};
 
 /// A source's canonical layout (Decision 3): it picks the pan law.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,37 +98,55 @@ pub struct Mixer {
     last_end: BTreeMap<String, i64>,
     /// The read cursors each source needs (by source index, [`Mixer::prepare`]).
     cursors: Vec<usize>,
+    /// The stretch buffers not lent out ([`Mixer::prepare`]; empty otherwise).
+    pool: Pool,
 }
 
-/// Gives each item still to sound after `position` the lowest read cursor of its source that
-/// no item it may share a block of `block` frames with holds: two items `[s₁, e₁)` and
-/// `[s₂, e₂)` with `e₁ ≤ s₂` are both active in some block exactly when `s₂ − e₁ < block − 1`.
-/// Greedy in start order (then plan order), which uses the fewest cursors. Answers the cursor
-/// count per source.
-fn assign_cursors(items: &mut [ItemMix], position: i64, block: usize) -> Vec<usize> {
+/// Gives each item still to sound after `position` that `group` puts in a group the lowest
+/// lane of its group that no item it may share a block of `block` frames with holds: two items
+/// `[s₁, e₁)` and `[s₂, e₂)` with `e₁ ≤ s₂` are both active in some block exactly when
+/// `s₂ − e₁ < block − 1`. Greedy in start order (then plan order), which uses the fewest
+/// lanes. Answers `(item, lane)` pairs and the lane count per group.
+fn lanes(
+    items: &[ItemMix],
+    position: i64,
+    block: usize,
+    group: impl Fn(&ItemMix) -> Option<usize>,
+) -> (Vec<(usize, usize)>, Vec<usize>) {
     let gap = i64::try_from(block.max(1) - 1).unwrap_or(i64::MAX);
-    let mut order: Vec<usize> = (0..items.len())
-        .filter(|&i| items[i].source.is_some() && items[i].end > position)
+    let mut order: Vec<(usize, usize)> = (0..items.len())
+        .filter(|&i| items[i].end > position)
+        .filter_map(|i| Some((i, group(&items[i])?)))
         .collect();
-    order.sort_by_key(|&i| (items[i].start, i));
-    // Per source, each cursor's last end.
+    order.sort_by_key(|&(i, _)| (items[i].start, i));
+    // Per group, each lane's last end.
     let mut ends: Vec<Vec<i64>> = Vec::new();
-    for i in order {
+    let mut got = Vec::with_capacity(order.len());
+    for (i, g) in order {
         let (start, end) = (items[i].start, items[i].end);
-        let src = items[i].source.expect("filtered above");
-        if ends.len() <= src {
-            ends.resize(src + 1, Vec::new());
+        if ends.len() <= g {
+            ends.resize(g + 1, Vec::new());
         }
-        let cursors = &mut ends[src];
-        let free = cursors.iter().position(|&e| e.saturating_add(gap) <= start);
+        let lanes = &mut ends[g];
+        let free = lanes.iter().position(|&e| e.saturating_add(gap) <= start);
         let c = free.unwrap_or_else(|| {
-            cursors.push(i64::MIN);
-            cursors.len() - 1
+            lanes.push(i64::MIN);
+            lanes.len() - 1
         });
-        cursors[c] = cursors[c].max(end);
+        lanes[c] = lanes[c].max(end);
+        got.push((i, c));
+    }
+    (got, ends.iter().map(Vec::len).collect())
+}
+
+/// Gives each item still to sound after `position` a read cursor of its source ([`lanes`]
+/// by source); answers the cursor count per source.
+fn assign_cursors(items: &mut [ItemMix], position: i64, block: usize) -> Vec<usize> {
+    let (got, counts) = lanes(items, position, block, |i| i.source);
+    for (i, c) in got {
         items[i].cursor = c;
     }
-    ends.iter().map(Vec::len).collect()
+    counts
 }
 
 impl Mixer {
@@ -166,6 +188,7 @@ impl Mixer {
             position,
             last_end,
             cursors,
+            pool: Pool::default(),
         })
     }
 
@@ -186,10 +209,11 @@ impl Mixer {
                 continue;
             }
             if let Some(src) = self.sources.get_mut(&item.asset) {
+                item.lend(&mut self.pool);
                 item.render(src.as_mut(), b0, b1, out)?;
             }
             if item.end <= b1 {
-                item.release();
+                item.release_into(&mut self.pool);
             }
         }
         // A source no item reads after this block is closed (6C Task 21 review S2).
@@ -201,14 +225,27 @@ impl Mixer {
 
     /// Prepares the mixer to be driven through [`Mixer::wants_into`] in blocks of at most
     /// `block` frames (6F Decision 14): assigns each item a read cursor of its source, so that
-    /// no two items one block can reach share one, and pre-sizes every item's buffers so that
-    /// renders of up to `block` frames and [`Mixer::prime`] steps of up to `read_limit` frames
-    /// never allocate. Nothing it plays changes.
-    pub fn prepare(&mut self, block: usize, read_limit: usize) {
+    /// no two items one block can reach share one, pre-sizes every item's read buffer, and
+    /// fills the stretch buffer pool with one set per stretched item of a layout that one block
+    /// can reach at once (the same rule across every source), each sized for the largest of
+    /// them, so that renders of up to `block` frames and [`Mixer::prime`] steps of up to
+    /// `step` frames never allocate. A stretched item still to come reserves only its read
+    /// buffer. Nothing it plays changes.
+    pub fn prepare(&mut self, block: usize, step: usize) {
         self.cursors = assign_cursors(&mut self.items, self.position, block);
+        let mut sizes = [Sizes::default(); 2];
         for item in self.items.iter_mut().filter(|i| i.end > self.position) {
-            item.reserve(block, read_limit);
+            item.reserve(block);
+            if let (Some(layout), Some(s)) = (item.stretched_layout(), item.sizes(block, step)) {
+                let side = &mut sizes[side_index(layout)];
+                *side = side.max(s);
+            }
         }
+        let (_, counts) = lanes(&self.items, self.position, block, |i| {
+            i.stretched_layout().map(side_index)
+        });
+        let count = |g: usize| counts.get(g).copied().unwrap_or(0);
+        self.pool = Pool::new([count(0), count(1)], sizes);
     }
 
     /// The read cursors source `source` (its index among the sources by asset) needs: the
@@ -227,39 +264,53 @@ impl Mixer {
     }
 
     /// The source reads the next [`Mixer::prime`] makes (as [`Mixer::wants_into`]): the
-    /// catch-up of each stretched item entered mid-way whose render would read more than
-    /// `read_limit` frames, at most `read_limit` each. 0 when the next render needs no priming.
-    pub fn prime_wants_into(&self, frames: usize, read_limit: usize, out: &mut [Want]) -> usize {
+    /// catch-up of each stretched item entered mid-way whose render of `frames` frames would
+    /// read more than a render from an item's start does (a few quanta of WSOLA work), `step`
+    /// frames in all (in plan order: the first such items take it). 0 when the next render
+    /// needs no priming.
+    pub fn prime_wants_into(&self, frames: usize, step: usize, out: &mut [Want]) -> usize {
+        let mut left = step.max(1);
         self.collect(frames, out, |item, b0, b1| {
-            item.prime_read(b0, b1, read_limit)
+            let (at, k) = item.prime_read(b0, b1, left).filter(|_| left > 0)?;
+            left -= k;
+            Some((at, k))
         })
     }
 
-    /// One priming step for the next render of `frames` frames: each stretched item entered
-    /// mid-way whose render would read more than `read_limit` source frames consumes the next
-    /// `read_limit` frames of its catch-up (its WSOLA runs from the item's first frame, Wsola
-    /// docs) and drops the output before the block. The position does not move, and the
-    /// render after the last step is bit-identical to one without priming. Answers whether
-    /// another step is needed.
-    pub fn prime(&mut self, frames: usize, read_limit: usize) -> Result<bool, CoreError> {
+    /// One priming step for the next render of `frames` frames: each stretched item that
+    /// [`Mixer::prime_wants_into`] lists consumes the next frames of its catch-up it lists
+    /// (`step` in all) (its WSOLA runs from the item's first frame, Wsola docs) and drops the output
+    /// before the block. The position does not move, and the render after the last step is
+    /// bit-identical to one without priming. Answers whether another step is needed. On an
+    /// error, drop the mixer (as for [`Mixer::render`]).
+    pub fn prime(&mut self, frames: usize, step: usize) -> Result<bool, CoreError> {
         let b0 = self.position;
         let b1 = range_end(b0, frames as u64)?;
+        let mut left = step.max(1);
         for item in &mut self.items {
+            if left == 0 {
+                break;
+            }
             if item.end <= b0 || item.start >= b1 {
                 continue;
             }
+            let Some((_, k)) = item.prime_read(b0, b1, left) else {
+                continue;
+            };
             if let Some(src) = self.sources.get_mut(&item.asset) {
-                item.prime(src.as_mut(), b0, b1, read_limit)?;
+                item.lend(&mut self.pool);
+                item.prime(src.as_mut(), b0, b1, left)?;
             }
+            left -= k;
         }
-        Ok(self.prime_wants_into(frames, read_limit, &mut []) > 0)
+        Ok(self.prime_wants_into(frames, step, &mut []) > 0)
     }
 
     fn collect(
         &self,
         frames: usize,
         out: &mut [Want],
-        read: impl Fn(&ItemMix, i64, i64) -> Option<(i64, usize)>,
+        mut read: impl FnMut(&ItemMix, i64, i64) -> Option<(i64, usize)>,
     ) -> usize {
         let b0 = self.position;
         let Ok(b1) = range_end(b0, frames as u64) else {

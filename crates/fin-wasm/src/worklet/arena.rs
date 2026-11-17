@@ -5,8 +5,10 @@
 //! [`Arena::reset`]; a region that does not fit the current chunk opens a new one, so earlier
 //! regions keep their addresses. Allocating may grow the wasm memory, which detaches every JS
 //! view of it: JS re-creates its views after any call that can allocate (`fin_arena_alloc`,
-//! `fin_mix_new`, `fin_mix_source`, `fin_mix_seek`), never after `fin_mix_wants`,
-//! `fin_mix_window` or `fin_mix_render`.
+//! `fin_mix_new`, `fin_mix_source`, `fin_mix_seek`) **and after any negative return from any
+//! call**: an error path allocates (it formats the message `fin_mix_error` gives). Only a
+//! successful `fin_mix_wants`, `fin_mix_wants_max`, `fin_mix_window`, `fin_mix_render` or
+//! `fin_mix_stats` keeps the views valid.
 
 /// The smallest chunk the arena opens.
 const CHUNK: usize = 64 * 1024;

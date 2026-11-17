@@ -18,7 +18,7 @@ use fin_audio::{Limiter, Mixer, PcmSource, Stereo, Want, peaks, sample_at};
 use fin_core::eval::AudioPlan;
 use fin_core::{CoreError, Rational};
 use fin_wasm::worklet::window::{SLOT_FRAMES, SLOTS};
-use fin_wasm::worklet::{QUANTUM, Rendered, Stats, Worklet};
+use fin_wasm::worklet::{PRIME_STEP, QUANTUM, Rendered, Stats, Worklet};
 use serde_json::{Value, json};
 
 // ---- a counting allocator (armed per thread, so parallel tests do not count) ----
@@ -373,13 +373,13 @@ fn check_wants(what: &str, plan: &AudioPlan, sources: &BTreeMap<String, Canonica
         })
         .collect();
     let mut m = Mixer::new(plan, map).unwrap();
-    m.prepare(QUANTUM, SLOT_FRAMES);
+    m.prepare(QUANTUM, PRIME_STEP);
     let mut buf = vec![Want::default(); plan.items.len()];
     let (mut done, mut b, mut reads, mut primes) = (0, Stereo::default(), 0, 0);
     while done < frames {
         let n = QUANTUM.min(frames - done);
         log.borrow_mut().clear();
-        let k = m.prime_wants_into(n, SLOT_FRAMES, &mut buf);
+        let k = m.prime_wants_into(QUANTUM, PRIME_STEP, &mut buf);
         let priming = k > 0;
         let k = if priming {
             k
@@ -401,7 +401,7 @@ fn check_wants(what: &str, plan: &AudioPlan, sources: &BTreeMap<String, Canonica
             }
         }
         if priming {
-            m.prime(n, SLOT_FRAMES).unwrap();
+            m.prime(QUANTUM, PRIME_STEP).unwrap();
             primes += 1;
         } else {
             b.l.resize(n, 0.0);
@@ -714,7 +714,207 @@ fn plan_swap_cost_recorded() {
         took.as_secs_f64() * 1e6,
         seek.as_secs_f64() * 1e6
     );
+    // Per stretched item (review S1): the whole plan change, and what `prepare` adds for each
+    // stretched item still to come.
+    let stretched = p
+        .items
+        .iter()
+        .filter(|i| i.speed != Rational::from_int(1))
+        .count();
+    let (few, many) = (prepare_bytes(4), prepare_bytes(40));
+    eprintln!(
+        "plan_swap_cost_recorded: {stretched} stretched items: {} B per stretched item over the plan change; prepare: {few} B (1 sounding + 4 future stretched), {many} B (1 + 40): {} B per future stretched item",
+        bytes / stretched as u64,
+        (many - few) / 36
+    );
     assert!(n > 0, "a plan change builds a mixer");
     let s: Stats = w.stats();
     assert_eq!((s.missing, s.skipped_effects), (0, 0));
+}
+
+// ---- the Task 7 review fixes ----
+
+fn mem_sources(srcs: &BTreeMap<String, Canonical>) -> BTreeMap<String, Box<dyn PcmSource>> {
+    srcs.iter()
+        .map(|(a, c)| (a.clone(), MemSource::boxed(c.clone())))
+        .collect()
+}
+
+/// The bytes `Mixer::prepare` allocates for a plan from 1 s: one stretched item sounding there
+/// (entered mid-way) and `future` stretched quarter-second items after it, one after another,
+/// alternating stereo and mono.
+fn prepare_bytes(future: usize) -> u64 {
+    let srcs: BTreeMap<String, Canonical> = [
+        ("m".to_string(), mono_signal(3.0, 32)),
+        ("s".to_string(), stereo_signal(3.0, 31)),
+    ]
+    .into();
+    let mut items = vec![item("now", "s", ("0", "2"), "0", "3/2", false)];
+    for i in 0..future {
+        let (from, to) = (format!("{}/4", 8 + i), format!("{}/4", 9 + i));
+        let asset = if i % 2 == 0 { "s" } else { "m" };
+        let speed = if i % 3 == 0 { "2" } else { "2/3" };
+        items.push(item(
+            &format!("f{i}"),
+            asset,
+            (&from, &to),
+            "0",
+            speed,
+            false,
+        ));
+    }
+    let end = format!("{}/4", 9 + future);
+    let p = plan("1", &end, items);
+    let mut m = Mixer::new(&p, mem_sources(&srcs)).unwrap();
+    let ((), _, bytes) = counted(|| m.prepare(QUANTUM, PRIME_STEP));
+    bytes
+}
+
+/// Review S1: `prepare` reserves the stretch buffers by how many stretched items can sound at
+/// once, not by how many are still to come: a future stretched item adds at most its quantum's
+/// read buffer (1 KiB stereo), not a catch-up's worth.
+#[test]
+fn prepare_reserves_by_concurrency_not_count() {
+    let (few, many) = (prepare_bytes(4), prepare_bytes(40));
+    let per = (many.saturating_sub(few)) / 36;
+    eprintln!(
+        "prepare: {few} B with 4 future stretched items, {many} B with 40: {per} B per future stretched item"
+    );
+    assert!(
+        per <= 2_048,
+        "each future stretched item reserves {per} B ({few} B → {many} B)"
+    );
+}
+
+/// Every want of the next quantum into its slot.
+fn fill_all(w: &mut Worklet, srcs: &[&Canonical]) -> Vec<Want> {
+    let wants = w.wants().to_vec();
+    for want in &wants {
+        fill_one(w, srcs[want.source], want, 0);
+    }
+    wants
+}
+
+/// Review S4: after a seek into stretched items no render reads more than a few quanta's worth
+/// of source: a catch-up of any length is primed in steps of at most 4096 frames per render
+/// (over every item), and the first audible quantum reads at most 8192 per item. The work from the seek to the first audible
+/// quantum (priming renders and the source frames they push through WSOLA) is recorded.
+#[test]
+fn seek_to_first_audio_is_bounded() {
+    let (p, srcs) = seek_plan();
+    let list: Vec<&Canonical> = srcs.values().collect();
+    let mut w = worklet(&p, &srcs);
+    let (mut l, mut r) = ([0f32; QUANTUM], [0f32; QUANTUM]);
+    for s in [24_000i64, 3 * 48_000 + 12_000, 5 * 48_000, 7 * 48_000] {
+        w.seek(s).unwrap();
+        let (mut primes, mut pushed) = (0usize, 0usize);
+        let t = std::time::Instant::now();
+        let first = loop {
+            let wants = fill_all(&mut w, &list);
+            let biggest = wants.iter().map(|x| x.frames).max().unwrap_or(0);
+            let read: usize = wants.iter().map(|x| x.frames).sum();
+            match w.render(&mut l, &mut r).unwrap() {
+                Rendered::Priming => {
+                    assert!(
+                        read <= 4_096,
+                        "seek to {s}: a priming render reads {read} frames"
+                    );
+                    primes += 1;
+                    pushed += read;
+                }
+                Rendered::Mixed => {
+                    assert!(
+                        biggest <= 8_192,
+                        "seek to {s}: the first audible quantum reads {biggest} frames of one item"
+                    );
+                    break read;
+                }
+            }
+        };
+        eprintln!(
+            "seek_to_first_audio_recorded (native, debug={}): seek to {s}: {primes} priming renders pushing {pushed} source frames, then a first quantum reading {first}; {:.0} µs",
+            cfg!(debug_assertions),
+            t.elapsed().as_secs_f64() * 1e6
+        );
+    }
+}
+
+/// Review O4: a render shorter than a quantum decides priming as the wants did (for a whole
+/// quantum), so it never reads what no window holds, here at the start where a quantum's
+/// render primes and a 1-frame one would not.
+#[test]
+fn short_render_agrees_with_wants() {
+    let srcs: BTreeMap<String, Canonical> = [("s".to_string(), stereo_signal(8.0, 41))].into();
+    let items = vec![
+        item("st", "s", ("0", "4"), "0", "3/2", false),
+        item("flat", "s", ("0", "4"), "1", "1", false),
+    ];
+    let edge = (1..=200i64)
+        .map(|j| 512 * j - 64)
+        .find(|&at| {
+            let p = plan(&format!("{at}/48000"), "4", items.clone());
+            let m = Mixer::new(&p, mem_sources(&srcs)).unwrap();
+            m.prime_wants_into(QUANTUM, PRIME_STEP, &mut []) > 0
+                && m.prime_wants_into(1, PRIME_STEP, &mut []) == 0
+        })
+        .expect("a start where a quantum primes and one frame does not");
+    let p = plan("0", "4", items.clone());
+    let list: Vec<&Canonical> = srcs.values().collect();
+    let mut w = worklet(&p, &srcs);
+    w.seek(edge).unwrap();
+    let mut got = Stereo::default();
+    let (mut l, mut r) = ([0f32; 1], [0f32; 1]);
+    while got.len() < 600 {
+        fill_all(&mut w, &list);
+        if w.render(&mut l, &mut r).unwrap() == Rendered::Mixed {
+            got.l.push(l[0]);
+            got.r.push(r[0]);
+        }
+    }
+    assert_eq!(w.stats().underrun_frames, 0, "at {edge}: {:?}", w.stats());
+    let mut fresh = p.clone();
+    fresh.from = Rational::new(edge, 48_000).unwrap();
+    let want = native(&fresh, &srcs, 600, 1);
+    assert!(non_silent(&want));
+    assert_bits_eq(&format!("1-frame renders from {edge}"), &want, &got);
+}
+
+/// Review O5: a render that fails drops the mixer (its items were partly advanced): every
+/// later render answers the same error and nothing is wanted, until a seek starts a fresh one.
+#[test]
+fn render_error_drops_the_mixer() {
+    let srcs: BTreeMap<String, Canonical> = [("s".to_string(), stereo_signal(3.0, 51))].into();
+    // "far" starts at 0.5 s reading past the last source frame an i64 holds.
+    let huge = format!("{}/48000", i64::MAX - 10);
+    let p = plan(
+        "0",
+        "2",
+        vec![
+            item("st", "s", ("0", "2"), "0", "3/2", true),
+            item("far", "s", ("1/2", "2"), &huge, "1", false),
+        ],
+    );
+    let list: Vec<&Canonical> = srcs.values().collect();
+    let mut w = worklet(&p, &srcs);
+    play(&mut w, &list, 24_000);
+    let (mut l, mut r) = ([0f32; QUANTUM], [0f32; QUANTUM]);
+    fill_all(&mut w, &list);
+    let e = w.render(&mut l, &mut r).unwrap_err();
+    assert_eq!(e.code, "TIME_OVERFLOW", "{e:?}");
+    assert!(w.wants().is_empty(), "a failed mixer wants nothing");
+    assert_eq!(
+        w.render(&mut l, &mut r).unwrap_err(),
+        e,
+        "the same error again"
+    );
+    assert_eq!(w.stats().position, 24_000);
+    w.seek(12_000).unwrap();
+    let got = play(&mut w, &list, 12_000);
+    let mut fresh = p.clone();
+    fresh.from = Rational::new(12_000, 48_000).unwrap();
+    assert_bits_eq(
+        "after the seek",
+        &native(&fresh, &srcs, 12_000, QUANTUM),
+        &got,
+    );
 }
