@@ -4,6 +4,7 @@
 // Effect Schemas (the enums and `ProviderEvent` are in `agent-events.ts`). Times are ms since
 // the epoch; ids are ULIDs; sizes and counts are non-negative integers.
 import { Schema } from "effect";
+import { BUDGETS } from "./budgets.ts";
 import { BudgetSpec, ContentBlock, Harness, Mode, NodeKind, SessionStatus } from "./agent-events.ts";
 import { ChallengeField, PrincipalKind } from "./auth.ts";
 import { ListedRule, ProjectRulesStatus } from "./rules.ts";
@@ -337,7 +338,7 @@ export const AgentApprovalAnswerSuccess = Schema.Struct({
 });
 
 /** The longest `agent.approval.wait` (spec §7.3): below every CLI tool timeout (120 s). */
-export const APPROVAL_WAIT_MAX_MS = 90_000;
+export const APPROVAL_WAIT_MAX_MS = BUDGETS.serverWaitMs.approval;
 
 /**
  * `agent.approval.wait` (sub-project 7B Decision 11): blocks at most `timeoutMs` (≤ 90 s) for
@@ -354,7 +355,7 @@ export const AgentApprovalWaitSuccess = Schema.Struct({ approval: Approval });
 /** At most this many sessions in one `agent.session.wait`. */
 export const AGENT_WAIT_IDS_MAX = 16;
 /** The longest `agent.session.wait` (7B Decision 21), as `agent.approval.wait`'s. */
-export const SESSION_WAIT_MAX_MS = APPROVAL_WAIT_MAX_MS;
+export const SESSION_WAIT_MAX_MS = BUDGETS.serverWaitMs.agentWait;
 
 /**
  * What became of a child (7B Decisions 20, 21): its status (`ended` with reason `briefDone`

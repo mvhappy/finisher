@@ -522,6 +522,8 @@ export * from "./jobhost.js";
 export * from "./sandbox.js";
 // `asset.probe` of a catalogued library file (`library.js`).
 export * from "./library.js";
+// The analysis cache (`analysis-cache.js`, 8C Task 14).
+export * from "./analysis-cache.js";
 // The media cache (`media-cache.js`, 6B-1 Task 13).
 export * from "./media-cache.js";
 // Thumbnail and filmstrip plans (`media-thumbs.js`, 6B-1 Task 15).

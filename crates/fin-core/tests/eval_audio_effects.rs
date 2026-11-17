@@ -111,8 +111,10 @@ fn all_params_present_with_defaults() {
         ],
         vec![],
     );
-    let item = only(&p, "1", "3");
-    let (a, b) = (secs(1), secs(3));
+    // The range clips the item within 500 ms of its start, so its effects are planned from the
+    // item's origin, 0 (its pre-roll, audit RENDER-3).
+    let item = only(&p, "1/2", "3");
+    let (a, b) = (secs(0), secs(3));
     let comp = fx(&item, "fx1");
     let names: BTreeSet<&str> = comp.numbers.keys().map(String::as_str).collect();
     assert_eq!(
@@ -168,7 +170,9 @@ fn keyframed_gain_segments_cut_at_keys() {
     );
 }
 
-/// A range cutting into a keyframe span keeps the span's ends and carries the progress.
+/// A range cutting into a keyframe span keeps the span's ends and carries the progress. The
+/// effects are planned from the item's pre-roll (audit RENDER-3): 4 s, the latest point on its
+/// 512-sample grid at least 500 ms before 4.5 s.
 #[test]
 fn segments_clipped_to_range() {
     let ease = Interp::Bezier {
@@ -188,24 +192,29 @@ fn segments_clipped_to_range() {
             ],
         )],
     );
-    let item = only(&p, "2", "6");
-    assert_eq!((item.from, item.to), (secs(2), secs(6)));
+    let item = only(&p, "9/2", "6");
+    assert_eq!((item.from, item.to), (r("9/2"), secs(6)));
+    let warm = item.pre_roll.as_ref().expect("a pre-roll").from;
+    assert_eq!(warm, secs(4));
     let th = &fx(&item, "fx1").numbers["threshold"];
     assert_eq!(
         th,
         &[
-            seg(secs(2), secs(5), [-40.0, -10.0], ease, [0.25, 1.0]),
+            seg(secs(4), secs(5), [-40.0, -10.0], ease, [0.75, 1.0]),
             hold(secs(5), secs(6), -10.0),
         ]
     );
+    // From 3 s the pre-roll starts at 2.496 s (234 grains of 512 samples).
     let item = only(&p, "3", "4");
+    let warm = r("312/125");
+    assert_eq!(item.pre_roll.as_ref().map(|p| p.from), Some(warm));
     assert_eq!(
         fx(&item, "fx1").numbers["threshold"],
-        [seg(secs(3), secs(4), [-40.0, -10.0], ease, [0.5, 0.75])]
+        [seg(warm, secs(4), [-40.0, -10.0], ease, [0.374, 0.75])]
     );
-    // Every number covers the item's span without gaps.
+    // Every number covers the pre-roll and the item's span without gaps.
     for segs in fx(&item, "fx1").numbers.values() {
-        assert_eq!(segs.first().unwrap().from, item.from);
+        assert_eq!(segs.first().unwrap().from, warm);
         assert_eq!(segs.last().unwrap().to, item.to);
         assert!(segs.windows(2).all(|w| w[0].to == w[1].from));
     }
@@ -261,17 +270,22 @@ fn nested_effect_segments_shifted() {
         ]
     );
     assert_eq!(gate.numbers["hold"], [hold(secs(11), secs(15), 50.0)]);
-    // A range inside the nested item clips the inner segments too.
-    let item = only(&p, "13", "14");
+    // A range inside the nested item clips the inner segments too, at its pre-roll: here the
+    // inner item's origin, 11 s (where the nested item starts it), 500 ms before the range.
+    let item = only(&p, "23/2", "14");
+    assert_eq!(item.pre_roll.as_ref().map(|p| p.from), Some(secs(11)));
     assert_eq!(
         fx(&item, "fx1").numbers["threshold"],
-        [seg(
-            secs(13),
-            secs(14),
-            [-60.0, -30.0],
-            Interp::Linear,
-            [0.5, 1.0]
-        )]
+        [
+            hold(secs(11), secs(12), -60.0),
+            seg(
+                secs(12),
+                secs(14),
+                [-60.0, -30.0],
+                Interp::Linear,
+                [0.0, 1.0]
+            )
+        ]
     );
 }
 

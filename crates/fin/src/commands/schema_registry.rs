@@ -49,6 +49,7 @@ fn entry(c: &Command) -> Value {
         "rpcs": rpcs,
         "identity": identity,
         "write": c.write,
+        "mutates": c.mutates,
         "argKinds": kinds,
     })
 }
@@ -63,6 +64,7 @@ fn plugin_entry() -> Value {
         "rpcs": PLUGIN_COMMAND_RPCS.iter().map(rpc).collect::<Vec<_>>(),
         "identity": ["projectId", "branch", "name", "args"],
         "write": true,
+        "mutates": true,
         "argKinds": {},
         "dynamic": true,
     })

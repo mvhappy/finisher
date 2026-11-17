@@ -7,6 +7,7 @@ mod agent_paths;
 mod agent_session;
 mod auth;
 mod backend;
+mod budget;
 mod client;
 mod client_fonts;
 mod commands;
@@ -14,7 +15,9 @@ mod config;
 mod conn;
 mod deadline;
 mod diag;
+mod durations;
 mod endpoint;
+mod flag_guard;
 mod follow;
 mod interrupt;
 mod map;
@@ -285,7 +288,14 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
         let backend = backend::select(inv.project.as_deref())?;
         return commands::plugin_cmd::run(backend.as_ref(), &inv);
     }
+    // `--help` (or `-h`) anywhere before `--`: the help of the command or group it follows
+    // (CLI-8), never a USAGE error.
+    if let Some(help) = help_for(&args) {
+        return help;
+    }
     let (mut cli, name) = parse_named(args)?;
+    // `--dry-run` and `--idem-key` only where the command honours them (D3, CLI-1).
+    flag_guard::check(&cli.globals, name.as_deref())?;
     agent_env::apply(&mut cli.globals, name.as_deref())?;
     follow::set(&cli.globals);
     let g = &cli.globals;
@@ -326,12 +336,6 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
         Some(Cmd::Project(ProjectCmd::Create(a))) => {
             commands::project::create(backend()?.as_ref(), g, &a)
         }
-        // Not a write: `--dry-run` would be silently ignored, so it is refused (SP2 follow-up).
-        Some(Cmd::Project(ProjectCmd::Open(_))) if g.dry_run => Err(output::usage(
-            "project open is not a write and takes no --dry-run",
-            json!({ "command": "project.open", "flag": "dry-run" }),
-            "run fin project open <dir> without --dry-run (it only registers the folder)",
-        )),
         Some(Cmd::Project(ProjectCmd::Open(a))) => commands::project::open(backend()?.as_ref(), &a),
         Some(Cmd::Project(cmd)) => commands::project::storage(backend()?.as_ref(), g, &cmd),
         Some(Cmd::Asset(AssetCmd::Add(a))) => {
@@ -418,6 +422,37 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
             commands::batch(backend()?.as_ref(), g, &input)
         }
     }
+}
+
+/// `fin … --help`: `fin help <command or group>` for the longest run of words naming one (the
+/// map when none does). `None` without `--help`/`-h` before `--`.
+fn help_for(args: &[OsString]) -> Option<Result<Value, CoreError>> {
+    let words: Vec<&str> = args
+        .iter()
+        .skip(1)
+        .filter_map(|a| a.to_str())
+        .take_while(|a| *a != "--")
+        .collect();
+    if !words.iter().any(|w| *w == "--help" || *w == "-h") {
+        return None;
+    }
+    let plain: Vec<&str> = words
+        .iter()
+        .copied()
+        .filter(|w| !w.starts_with('-'))
+        .collect();
+    let named = (0..plain.len()).find_map(|start| {
+        (start + 1..=plain.len()).rev().find_map(|end| {
+            let topic = plain[start..end].join(" ");
+            let dotted = topic.replace(' ', ".");
+            (registry::find(&dotted).is_some() || registry::groups().contains(&dotted.as_str()))
+                .then_some(topic)
+        })
+    });
+    Some(match named {
+        Some(topic) => commands::schema::help(&topic),
+        None => Ok(map::map()),
+    })
 }
 
 /// Runs one 4C edit command.

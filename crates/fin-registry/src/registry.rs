@@ -73,13 +73,52 @@ struct ConfigFile {
 #[serde(rename_all = "camelCase")]
 struct TrustFile {
     root_sha256: String,
-    freshness: String,
+    /// `strict` or `relaxed`; absent: [`default_freshness`] of the kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    freshness: Option<String>,
+}
+
+/// The registry kind that is a local folder (a git registry is one the user pulls).
+const LOCAL: &str = "local";
+
+/// A kind's freshness when `registry.json` names none: `relaxed` for a local folder (its
+/// owner may not re-sign for a while), `strict` for any other kind (audit PLUG-10).
+fn default_freshness(kind: &str) -> Freshness {
+    if kind == LOCAL {
+        Freshness::Relaxed
+    } else {
+        Freshness::Strict
+    }
+}
+
+fn freshness_name(f: Freshness) -> &'static str {
+    match f {
+        Freshness::Strict => "strict",
+        Freshness::Relaxed => "relaxed",
+    }
+}
+
+/// `trust.freshness` of `registry.json`: an unknown value is `REGISTRY_INVALID {reason:
+/// freshness}`, never read as the default.
+fn parse_freshness(kind: &str, value: Option<&str>) -> Result<Freshness, TufError> {
+    match value {
+        None => Ok(default_freshness(kind)),
+        Some("strict") => Ok(Freshness::Strict),
+        Some("relaxed") => Ok(Freshness::Relaxed),
+        Some(other) => Err(error(
+            "REGISTRY_INVALID",
+            "freshness",
+            format!("trust.freshness {other:?} is not strict or relaxed"),
+        )),
+    }
 }
 
 /// A local-folder registry and what it trusts.
 #[derive(Debug)]
 pub struct Registry {
     cfg: RegistryConfig,
+    /// How expiry is enforced on refresh (`trust.freshness`).
+    freshness: Freshness,
     repo: TrustedRepo,
     transport: Arc<FsTransport>,
     advisories: Vec<SignedAdvisory>,
@@ -210,13 +249,14 @@ impl Registry {
             .1;
         let store = TrustStore::new(&trust_base(base), &expect)?;
         let repo = TrustedRepo::init(store, &anchor, &expect)?;
+        let freshness = default_freshness(LOCAL);
         let file = ConfigFile {
             id: cfg.id.clone(),
-            kind: "local".into(),
+            kind: LOCAL.into(),
             path: cfg.path.clone(),
             trust: TrustFile {
                 root_sha256: expect.clone(),
-                freshness: "relaxed".into(),
+                freshness: Some(freshness_name(freshness).into()),
             },
         };
         let dir = config_dir(base, &cfg.id);
@@ -224,14 +264,19 @@ impl Registry {
         let p = dir.join("registry.json");
         let bytes = serde_json::to_vec_pretty(&file).expect("a config serialises");
         atomic::write(&p, &bytes).map_err(|e| TufError::io("write", &p, e))?;
-        Registry::with_repo(cfg, repo)
+        Registry::with_repo(cfg, freshness, repo)
     }
 
-    fn with_repo(cfg: RegistryConfig, repo: TrustedRepo) -> Result<Registry, RegistryError> {
+    fn with_repo(
+        cfg: RegistryConfig,
+        freshness: Freshness,
+        repo: TrustedRepo,
+    ) -> Result<Registry, RegistryError> {
         let transport = Arc::new(FsTransport::new(&cfg.path));
         let advisories = Registry::load_advisories(&repo)?;
         Ok(Registry {
             cfg,
+            freshness,
             repo,
             transport,
             advisories,
@@ -249,13 +294,14 @@ impl Registry {
                 format!("{}: {e}", p.display()),
             )
         })?;
+        let freshness = parse_freshness(&file.kind, file.trust.freshness.as_deref())?;
         let cfg = RegistryConfig {
             id: file.id,
             path: file.path,
             root_sha256: file.trust.root_sha256,
         };
         let store = TrustStore::new(&trust_base(base), &cfg.root_sha256)?;
-        Registry::with_repo(cfg, TrustedRepo::open(store)?)
+        Registry::with_repo(cfg, freshness, TrustedRepo::open(store)?)
     }
 
     /// The ids of the added registries.
@@ -329,19 +375,28 @@ impl Registry {
         &self.transport
     }
 
-    fn policy() -> Policy {
+    /// How expiry is enforced on refresh: `trust.freshness` of `registry.json`.
+    pub fn freshness(&self) -> Freshness {
+        self.freshness
+    }
+
+    /// `strict` or `relaxed`, as `registry.json` spells it.
+    pub fn freshness_name(&self) -> &'static str {
+        freshness_name(self.freshness)
+    }
+
+    fn policy(&self) -> Policy {
         Policy {
-            freshness: Freshness::Relaxed,
+            freshness: self.freshness,
             ..Policy::default()
         }
     }
 
-    /// Refreshes the trusted metadata from the folder (relaxed freshness), then reads the
-    /// signed advisories.
+    /// Refreshes the trusted metadata from the folder under the registry's freshness, then
+    /// reads the signed advisories.
     pub fn refresh(&mut self, clock: &dyn Clock) -> Result<RefreshReport, RegistryError> {
-        let report = self
-            .repo
-            .refresh(self.transport.clone(), &Registry::policy(), clock)?;
+        let policy = self.policy();
+        let report = self.repo.refresh(self.transport.clone(), &policy, clock)?;
         self.advisories = Registry::load_advisories(&self.repo)?;
         Ok(report)
     }

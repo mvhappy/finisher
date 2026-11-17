@@ -147,6 +147,15 @@ pub struct AudioTrackInfo {
     pub priming: u32,
     /// Samples to drop at the end.
     pub padding: u32,
+    /// Samples of silence before the first presented one: an initial empty edit puts the
+    /// track's audio this late on the source's timeline (readiness audit MEDIAIO-1). The reader
+    /// pads it, so sample 0 of its output is at source time 0. 0 (not serialised) without one.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub start: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 /// A track `fin-container` does not interpret (a second video or audio track, timecode, …).

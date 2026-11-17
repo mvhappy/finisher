@@ -296,3 +296,48 @@ fn ragged_stereo_panics() {
     let mut out = Stereo::default();
     Wsola::new(r(3, 2)).process(&stereo(vec![0.0; 4], vec![0.0; 3]), &mut out);
 }
+
+/// `from_region(speed, j)` (audit RENDER-3): region 0 is `new`, bit for bit; later regions
+/// start at output frame `j·HOP`, read no source frame before `pushed()`, and play the full
+/// run's samples from the first region where the two runs' offsets meet. `speechlike`'s gaps
+/// are digital silence (100 ms every 300 ms), where every candidate scores 0, so the runs meet
+/// at the first gap.
+#[test]
+fn from_region_starts_on_the_grain_grid() {
+    use fin_audio::stretch::HOP;
+    let x = speechlike(3.0);
+    for speed in [r(3, 2), r(2, 3), r(1001, 1000)] {
+        let whole = stretch(speed, &x, 4_096);
+        let mut w = Wsola::from_region(speed, 0);
+        assert_eq!((w.pushed(), w.emitted()), (0, 0));
+        let mut out = Stereo::default();
+        w.process(&x, &mut out);
+        w.finish(&mut out);
+        assert!(out.l == whole.l && out.r == whole.r, "region 0 at {speed}");
+        for j in [7u64, 40, 93] {
+            let mut w = Wsola::from_region(speed, j);
+            let first = w.pushed() as usize;
+            assert_eq!(w.emitted(), j * HOP as u64);
+            let tail = stereo(x.l[first..].to_vec(), x.r[first..].to_vec());
+            let mut out = Stereo::default();
+            w.process(&tail, &mut out);
+            w.finish(&mut out);
+            let base = j as usize * HOP;
+            assert_eq!(
+                base + out.l.len(),
+                whole.l.len(),
+                "length at {speed}, region {j}"
+            );
+            // From one source gap (≥ 300 ms of source, plus the search span) on: the same.
+            let meet = ((0.3 / speed.to_f64()) * 48_000.0) as usize + 2 * HOP;
+            assert!(
+                out.l[meet..] == whole.l[base + meet..] && out.r[meet..] == whole.r[base + meet..],
+                "region {j} at {speed}"
+            );
+        }
+    }
+    assert_eq!(
+        Wsola::from_region(Rational::from_int(1), 3).pushed(),
+        3 * HOP as u64
+    );
+}

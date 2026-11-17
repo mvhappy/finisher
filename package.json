@@ -16,6 +16,7 @@
     "check:crate-age": "node scripts/check-crate-age.mjs",
     "check:npm-age": "node scripts/check-npm-age.mjs",
     "check:dep-age": "node scripts/check-dep-age.mjs",
+    "check:model-age": "node scripts/check-model-age.mjs",
     "codex:pin": "node scripts/codex-pin.mjs"
   },
   "devDependencies": {

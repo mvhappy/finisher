@@ -1,6 +1,7 @@
 //! The manifest, `finisher-plugin.json` at a package's root (spec §4.1, 8A Decisions 1–3).
 //! Every struct refuses unknown fields, so a typo never drops a permission.
 
+mod analyzers;
 mod contributes;
 mod id;
 mod runtime;
@@ -9,6 +10,10 @@ use schemars::JsonSchema;
 use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
 
+pub use analyzers::{
+    AnalyzerContribution, AnalyzerInputs, AnalyzerResources, AppliesTo, MAX_ANALYZER_MEMORY_MIB,
+    MAX_ANALYZER_THREADS, MediaKind, StageDecl,
+};
 pub use contributes::{
     CaptionStyleContribution, CommandContribution, Contributes, FontCatalogContribution,
     HookContribution,
@@ -38,12 +43,20 @@ pub struct Publisher {
     pub url: Option<String>,
 }
 
-/// A model a code plugin needs (spec §8.2); never inside the package.
+/// A model a code plugin needs (spec §8.2); never inside the package. One file (`url`) or a
+/// file set (`files`), exactly one of them (plan 8C Decision 10): for a set, `sha256` is
+/// `validate::models::set_digest` of its files and `bytes` their total, so a recipe's model
+/// hashes cover every file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ModelRef {
     pub id: String,
-    pub url: String,
+    /// One file's HTTPS URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// A file set: an ONNX graph beside its external data, vocabularies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<Vec<ModelFile>>,
     pub sha256: String,
     pub bytes: u64,
     pub license: String,
@@ -53,6 +66,18 @@ pub struct ModelRef {
     pub provenance: Option<String>,
     /// A message key in the `en` catalogue.
     pub purpose: String,
+}
+
+/// One file of a model's file set, stored at `name` in the model's directory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModelFile {
+    /// A plain name, `[A-Za-z0-9][A-Za-z0-9._-]{0,127}`, unique in the set: the name the
+    /// graph references.
+    pub name: String,
+    pub url: String,
+    pub sha256: String,
+    pub bytes: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

@@ -9,7 +9,7 @@
 //!   difference (`PLAN_MISMATCH`).
 //! - **The result** ([`ListenResult`]): the mix (the master bus, never normalised: `fin listen`
 //!   reports, it does not change), each track's own mix (the same mixer over that track's items
-//!   only), and notes (`missingSource`, `STRETCH_EXTREME`, `skippedEffect`). Levels that are
+//!   only), and notes (`missingSource`, `STRETCH_EXTREME`, `skippedEffect`, `nonFinite`). Levels that are
 //!   minus infinity (silence) are absent, never NaN. Times are rational seconds on the timeline.
 
 use fin_core::eval::{AudioPlan, eval_audio};
@@ -219,6 +219,10 @@ pub enum ListenNote {
         effect: String,
         kind: String,
     },
+    /// NaN or ±inf samples an asset's audio held: they were heard as silence (readiness audit
+    /// RENDER-2). `samples` counts them over every item that read the asset.
+    #[serde(rename = "nonFinite")]
+    NonFinite { asset: String, samples: u64 },
 }
 
 /// Where the sources were read from.

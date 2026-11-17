@@ -10,7 +10,7 @@ pub mod mux;
 #[cfg(feature = "testing")]
 pub mod testing;
 
-pub use demux::{AudioTrack, CodecParams, Demuxer, SampleInfo, VideoTrack};
+pub use demux::{AudioRun, AudioTrack, CodecParams, Demuxer, SampleInfo, VideoTrack};
 pub use limits::Limits;
 pub use mux::{
     AudioTrackConfig, Brands, CodecConfig, Mp4Options, Mp4Writer, TrackRef, VideoTrackConfig,

@@ -71,9 +71,10 @@ export const TOOL_NAMES: ReadonlySet<string> = new Set(TOOL_DEFS.map((t) => t.na
 
 /**
  * Whether a call changes something, so runs alone and in order (spec §4.4): `workspace_write`,
- * and a `fin` command the index marks as a write, does not know or cannot read. `--dry-run`
- * makes a read only as a flag (`FinIndex.parse`: not a value, not after `--`). Reads may run
- * in parallel.
+ * and a `fin` command the index marks as mutating (the registry's `mutates`, not `write`: job
+ * cancel or render change things without a project write, CLI-4), does not know or cannot
+ * read. `--dry-run` makes a project write a read, only as a flag (`FinIndex.parse`: not a
+ * value, not after `--`). Reads may run in parallel.
  */
 export function isWrite(tool: string, input: unknown, index: FinIndex | undefined): boolean {
   if (tool === "workspace_read" || tool === "workspace_list") return false;
@@ -88,7 +89,8 @@ export function isWrite(tool: string, input: unknown, index: FinIndex | undefine
     return true;
   }
   if (parsed.command === undefined) return argv.length > 0;
-  return parsed.command.write && !parsed.dryRun;
+  const c = parsed.command;
+  return (c.mutates ?? c.write) && !(c.write && parsed.dryRun);
 }
 
 export interface BuiltinToolsDeps {

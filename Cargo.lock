@@ -1454,6 +1454,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "spdx",
 ]
 
@@ -1592,6 +1593,17 @@ dependencies = [
  "serde_json",
  "tempfile",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "fin-speech"
+version = "0.0.0"
+dependencies = [
+ "blake3",
+ "fin-core",
+ "libm",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -79,16 +79,24 @@ pub struct Detector {
 
 impl Detector {
     pub fn new(measure: Measure) -> Detector {
+        Detector::at(measure, 0)
+    }
+
+    /// A detector at rest whose first frame is frame `phase` of the item (its windows empty):
+    /// the RMS ring is in the phase it would be in after `phase` frames, so it is re-summed on
+    /// the same frames as a detector run from the item's first (audit RENDER-3: a pre-roll that
+    /// starts mid-item then reads the same levels once its window has filled).
+    pub fn at(measure: Measure, phase: u64) -> Detector {
         let (queue, ring) = match measure {
             Measure::Peak => (VecDeque::with_capacity(WINDOW + 1), Vec::new()),
             Measure::Rms => (VecDeque::new(), vec![0.0; WINDOW]),
         };
         Detector {
             measure,
-            n: 0,
+            n: phase,
             queue,
             ring,
-            pos: 0,
+            pos: (phase % WINDOW as u64) as usize,
             sum: 0.0,
         }
     }
@@ -261,6 +269,12 @@ impl Smoother {
     pub fn step(&mut self, target: f32, a: f32) -> f32 {
         self.g = Smoother::next(self.g, target, a);
         self.g
+    }
+
+    /// Zeroes a gain below [`super::FLUSH_BELOW`] dB (readiness audit RENDER-7).
+    #[inline]
+    pub fn flush(&mut self) {
+        self.g = super::flush(self.g);
     }
 
     /// The gain after `g` moves towards `target` with coefficient `a`.

@@ -131,6 +131,21 @@ impl Biquad {
         y
     }
 
+    /// Zeroes the state once both its values are below [`super::FLUSH_BELOW`] (readiness audit
+    /// RENDER-7). Both or neither: zeroing one alone moves a resonant section off its decay by
+    /// up to 1e-30 a block, which it rings with instead of decaying to zero.
+    #[inline]
+    pub fn flush(&mut self) {
+        if super::flush(self.s1) == 0.0 && super::flush(self.s2) == 0.0 {
+            (self.s1, self.s2) = (0.0, 0.0);
+        }
+    }
+
+    /// The state `[s1, s2]`.
+    pub fn state(&self) -> [f32; 2] {
+        [self.s1, self.s2]
+    }
+
     /// Filters `x` in place through `c`.
     pub fn run(&mut self, c: &Coeffs, x: &mut [f32]) {
         for v in x {

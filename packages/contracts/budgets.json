@@ -1,0 +1,23 @@
+{
+  "$comment": "The timeout budget table (owner decision D4; spec docs/specs/2026-11-07-sub-project-5-control-plane-design.md, 'Timeout budgets'). The one source of these numbers: fin reads it at build time (crates/fin/src/budget.rs, include_str!), finisherd through @finisher/contracts/budgets. Every wait an agent's single fin call can meet ends, with its slack, before agentToolTimeoutMs.",
+  "version": 1,
+  "agentToolTimeoutMs": 120000,
+  "finCallTimeoutMs": 30000,
+  "finWaitSlackMs": 15000,
+  "finWaitDefaultMs": 90000,
+  "finWaitMaxMs": 600000,
+  "serverWaitMs": {
+    "look": 60000,
+    "probeDeep": 90000,
+    "svgCheck": 60000,
+    "capabilities": 60000,
+    "approval": 90000,
+    "agentWait": 90000
+  },
+  "serverLongWaitMs": {
+    "listen": 600000,
+    "proxy": 600000,
+    "pcm": 600000
+  },
+  "finNodeThreadpoolSize": 16
+}

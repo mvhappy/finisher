@@ -5,9 +5,11 @@ use schemars::SchemaGenerator;
 
 use crate::contribution::ContributionKind;
 use crate::licence::LicenceClass;
-use crate::manifest::{CommandContribution, HookContribution, Manifest};
+use crate::manifest::{
+    AnalyzerContribution, CommandContribution, HookContribution, Manifest, ModelFile,
+};
 use crate::permission::{Permission, PermissionDiff};
-use crate::protocol::{self, calls};
+use crate::protocol::{self, calls, calls_analysis};
 use crate::risk::Risk;
 use crate::schema_subset::{ArgProblem, SchemaError, SchemaSubset};
 use crate::validate::Invalid;
@@ -64,4 +66,20 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<protocol::HookRequest>();
     g.subschema_for::<protocol::HookReply>();
     g.subschema_for::<protocol::HookRun>();
+    // 8C: analyzers, models, the `analyze` kind and the analysis host calls.
+    g.subschema_for::<AnalyzerContribution>();
+    g.subschema_for::<ModelFile>();
+    g.subschema_for::<protocol::OnnxRuntime>();
+    g.subschema_for::<protocol::AnalyzeRun>();
+    g.subschema_for::<protocol::AnalyzeResult>();
+    g.subschema_for::<calls_analysis::MsRange>();
+    g.subschema_for::<calls_analysis::MediaPcm>();
+    g.subschema_for::<calls_analysis::MediaPcmReply>();
+    g.subschema_for::<calls_analysis::Delivery>();
+    g.subschema_for::<calls_analysis::AnalysisGet>();
+    g.subschema_for::<calls_analysis::AnalysisGetReply>();
+    g.subschema_for::<calls_analysis::AnalysisFind>();
+    g.subschema_for::<calls_analysis::AnalysisFindReply>();
+    g.subschema_for::<calls_analysis::JobSubmit>();
+    g.subschema_for::<calls_analysis::JobSubmitReply>();
 }

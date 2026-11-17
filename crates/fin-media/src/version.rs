@@ -15,4 +15,12 @@ pub const RENDER_VERSION: u32 = 4;
 /// frames, a copy of `fin_audio::AUDIO_VERSION` (which the A0 golden test guards; `fin-audio`
 /// fails to build while the two differ), kept here so the hosts, which never link `fin-audio`,
 /// put it into audio cache keys (Decision 7).
-pub const AUDIO_VERSION: u32 = 2;
+///
+/// 3: effect states flush to zero below 1e-30 (readiness audit RENDER-7), which moved A0 hashes;
+/// it also retires `pcm48`, `pcm16m` and `wave` entries decoded before MP4 audio edit lists were
+/// read run by run (MEDIAIO-1).
+///
+/// 4: a range that clips an item's start mixes it as the full mix does (readiness audit
+/// RENDER-3, D6): the source anchor and the grids from the item's origin, a ~500 ms pre-roll
+/// for its effects and stretch. Full mixes keep their bytes; the A0 range plan `01-eq` moved.
+pub const AUDIO_VERSION: u32 = 4;
