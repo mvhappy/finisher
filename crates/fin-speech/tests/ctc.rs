@@ -252,6 +252,7 @@ fn frame_to_ms_exact() {
     let wrong = posteriors("--");
     let err = ctc::align_chunk(&w, &wrong, &["CAT"]).unwrap_err();
     assert_eq!(err.code, "ANALYSIS_FAILED");
+    assert_eq!(err.details, serde_json::json!({"stage": "align"}));
 }
 
 /// The source length is given in samples, so the last window feeds exactly the samples that
@@ -483,6 +484,7 @@ fn align_refuses_bad_ranges() {
     .unwrap();
     let err = ctc::align(&long, 0..long.frames(), &["A"]).unwrap_err();
     assert_eq!(err.code, "ANALYSIS_FAILED");
+    assert_eq!(err.details, serde_json::json!({"stage": "align"}));
 }
 
 /// Ties resolve the same way every run: the path stays rather than advances, and a gap frame

@@ -6,6 +6,12 @@
     "08-ctc-synthetic": {
       "hash": "45a2c1072a0830c09f34285caeed7d15542a9e8877018a58a1a0cb80c78e86ab"
     },
+    "09-boundary-features": {
+      "hash": "7d1331ca336b72c2652ea300ee05dd381c720be2ac22d9cdd787c1ec9105a00a"
+    },
+    "09-gbt-predict": {
+      "hash": "1e654921071f794e6bcfd0e75c620bc684f97683b004f97126b0c9ecd082b5aa"
+    },
     "10-features-whisper-mel-tone-sweep": {
       "hash": "080e63af6efb85579a216fd7b2cce23bd73d01ee4d04cc5ccb3e059cf542706f"
     },
@@ -13,5 +19,5 @@
       "hash": "49d99487bd172ea5d2a44d21d03be3c955880eb4a2fd56f5c7851c1697a837cf"
     }
   },
-  "speechVersion": 1
+  "speechVersion": 2
 }

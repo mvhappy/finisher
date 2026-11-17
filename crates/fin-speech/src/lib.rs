@@ -8,7 +8,8 @@
 /// Bumped in the same commit as any change that moves an A0 hash (`tests/a0/expected.json`).
 /// `@finisher/speech`'s analyzer version embeds it (`<semver>+s<SPEECH_VERSION>`), so a bump
 /// re-keys every speech artifact. `scripts/check-a0-history.mjs` refuses a moved hash without it.
-pub const SPEECH_VERSION: u32 = 1;
+pub const SPEECH_VERSION: u32 = 2;
 
+pub mod boundary;
 pub mod ctc;
 pub mod features;
