@@ -1,0 +1,309 @@
+// The model manager (plan 8C Decisions 10, 11 and 21; Task 13): which models the enabled
+// plugins name, their rows in control.db (`models`, `model_uses`, plugins 0007), fetching on
+// demand and the `analysis.models.autoFetch` switch, the `models.watch` stream, removal (refused
+// while a registered stage or a running job uses the model) and the checks at start. Downloads,
+// hashes and file identities are fin-node's `ModelStore`, inside this process (Decision 10:
+// never a job). A row's `verified` is fin-node's JSON text, stored and handed back unparsed.
+import type { DatabaseSync, StatementSync } from "node:sqlite";
+import { join } from "node:path";
+import type { FinError, ModelWatchEvent } from "@finisher/contracts";
+import type { ModelEvent, ModelInfo, ModelRef, ModelState } from "@finisher/core-types";
+import { type ModelSpec, ModelStore } from "@finisher/fin-node";
+import { Effect } from "effect";
+import { finError, toFinError } from "../errors.ts";
+
+/** What uses a model while a job runs (a stage's job): `models.rm` names it. */
+export interface ModelUse {
+  readonly stage: string;
+  readonly job?: string;
+}
+
+export interface ModelManagerDeps {
+  readonly db: DatabaseSync;
+  readonly store: ModelStore;
+  /** `analysis.models.autoFetch` now. */
+  readonly autoFetch: () => boolean;
+  /** The registered library stage that needs this model, if any (Decision 21; 8C Task 18). */
+  readonly stageOf?: (sha256: string) => string | undefined;
+  readonly clock?: () => number;
+  readonly log?: (message: string) => void;
+}
+
+/** What `need` answers while models download (Decision 11): what is coming, and its terms. */
+export interface MakingModels {
+  readonly state: "making";
+  readonly models: ReadonlyArray<{ readonly id: string; readonly bytes: number; readonly licence: string; readonly attribution?: string }>;
+}
+
+interface Row {
+  sha256: string;
+  id: string;
+  bytes: number;
+  state: ModelState;
+  received: number;
+  error: string | null;
+  verified: string | null;
+  last_used_at: number | null;
+}
+
+interface Known {
+  readonly spec: ModelSpec;
+  readonly plugins: Set<string>;
+}
+
+/** A row's `received` is written at most every this many bytes (watchers see every event). */
+const ROW_EVERY = 8 * 1024 * 1024;
+
+export class ModelManager {
+  readonly #deps: ModelManagerDeps;
+  readonly #known = new Map<string, Known>();
+  readonly #holds = new Map<string, Map<number, ModelUse>>();
+  readonly #watchers = new Set<(e: ModelWatchEvent) => void>();
+  readonly #failed = new Set<(sha256: string) => void>();
+  readonly #q: Record<"get" | "all" | "upsert" | "used" | "del" | "use" | "unuse", StatementSync>;
+  #holdSeq = 0;
+  #closed = false;
+
+  constructor(deps: ModelManagerDeps) {
+    this.#deps = deps;
+    const db = deps.db;
+    this.#q = {
+      get: db.prepare("SELECT * FROM models WHERE sha256 = ?"),
+      all: db.prepare("SELECT * FROM models ORDER BY id, sha256"),
+      upsert: db.prepare(
+        `INSERT INTO models (sha256, id, bytes, state, received, error, verified, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (sha256) DO UPDATE SET id = excluded.id, bytes = excluded.bytes, state = excluded.state, received = excluded.received,
+           error = excluded.error, verified = excluded.verified, updated_at = excluded.updated_at`,
+      ),
+      used: db.prepare("UPDATE models SET last_used_at = ? WHERE sha256 = ?"),
+      del: db.prepare("DELETE FROM models WHERE sha256 = ?"),
+      use: db.prepare("INSERT OR IGNORE INTO model_uses (sha256, plugin_id) VALUES (?, ?)"),
+      unuse: db.prepare("DELETE FROM model_uses WHERE plugin_id = ?"),
+    };
+    deps.store.onEvent((e) => this.#onEvent(e));
+  }
+
+  /**
+   * Opens `<server-data>/plugins/models/`: temp directories of rows still `fetching` survive the
+   * start sweep, so their downloads resume.
+   */
+  static openStore(serverData: string, db: DatabaseSync): ModelStore {
+    const keep = (db.prepare("SELECT sha256 FROM models WHERE state IN ('fetching', 'verifying')").all() as Array<{ sha256: string }>).map((r) => r.sha256);
+    return ModelStore.open(join(serverData, "plugins", "models"), { keep });
+  }
+
+  #now(): number {
+    return (this.#deps.clock ?? Date.now)();
+  }
+
+  #row(sha256: string): Row | undefined {
+    return this.#q.get.get(sha256) as Row | undefined;
+  }
+
+  #write(e: Pick<ModelEvent, "sha256" | "id" | "bytes" | "state" | "received"> & { readonly error?: ModelEvent["error"] | undefined }, verified: string | null): void {
+    this.#q.upsert.run(e.sha256, e.id, e.bytes, e.state, e.received, e.error === undefined ? null : JSON.stringify(e.error), verified, this.#now());
+  }
+
+  #onEvent(e: ModelEvent): void {
+    if (this.#closed) return;
+    const row = this.#row(e.sha256);
+    const moved = row?.state !== e.state || e.received - row.received >= ROW_EVERY || e.received === e.bytes;
+    if (moved) this.#write(e, e.state === "ready" ? (e.verified ?? null) : null);
+    const { verified: _verified, ...wire } = e;
+    for (const w of this.#watchers) w(wire);
+    if (e.state === "failed" && row?.state !== "failed") {
+      this.#deps.log?.(`finisherd: model ${e.id} failed: ${e.error?.code ?? "?"} ${e.error?.message ?? ""}`);
+      for (const f of this.#failed) f(e.sha256);
+    }
+  }
+
+  /** An enabled plugin's models (replacing what it named before). */
+  register(plugin: string, source: string, refs: ReadonlyArray<ModelRef>): void {
+    this.unregister(plugin);
+    for (const r of refs) {
+      const spec = ModelStore.specOf(r, plugin, source);
+      const k = this.#known.get(spec.sha256) ?? { spec, plugins: new Set<string>() };
+      k.plugins.add(plugin);
+      this.#known.set(spec.sha256, k);
+      this.#q.use.run(spec.sha256, plugin);
+    }
+  }
+
+  /** A plugin disabled, revoked or removed: its models are no longer named by it. */
+  unregister(plugin: string): void {
+    this.#q.unuse.run(plugin);
+    for (const [sha, k] of this.#known) {
+      k.plugins.delete(plugin);
+      if (k.plugins.size === 0) this.#known.delete(sha);
+    }
+  }
+
+  /** Called with a model's SHA-256 when it turns `failed` (its stages unregister, Decision 21). */
+  onFailed(f: (sha256: string) => void): () => void {
+    this.#failed.add(f);
+    return () => this.#failed.delete(f);
+  }
+
+  /** Every model event as it happens (`models.watch`); returns the unsubscribe. */
+  watch(f: (e: ModelWatchEvent) => void): () => void {
+    this.#watchers.add(f);
+    return () => this.#watchers.delete(f);
+  }
+
+  #info(sha256: string, k: Known | undefined, row: Row | undefined): ModelInfo | undefined {
+    const mj = k === undefined ? (this.#deps.store.modelJson(sha256) as Record<string, unknown> | null) : null;
+    const id = k?.spec.id ?? row?.id;
+    if (id === undefined || (k === undefined && mj === null)) return undefined;
+    const licence = k?.spec.licence ?? String(mj?.licence ?? "");
+    const attribution = k?.spec.attribution ?? (typeof mj?.attribution === "string" ? mj.attribution : undefined);
+    const provenance = k?.spec.provenance ?? (typeof mj?.provenance === "string" ? mj.provenance : undefined);
+    return {
+      id,
+      sha256,
+      bytes: k?.spec.bytes ?? row?.bytes ?? 0,
+      licence,
+      ...(attribution === undefined ? {} : { attribution }),
+      ...(provenance === undefined ? {} : { provenance }),
+      plugins: [...(k?.plugins ?? [])].sort(),
+      ...(row === undefined ? {} : { state: row.state }),
+      received: row?.received ?? 0,
+      ...(row?.error == null ? {} : { error: JSON.parse(row.error) }),
+      ...(row?.last_used_at == null ? {} : { lastUsedAt: row.last_used_at }),
+    };
+  }
+
+  /** Every model an enabled plugin names, and any other the store still holds, by id. */
+  list(): ModelInfo[] {
+    const rows = new Map((this.#q.all.all() as unknown as Row[]).map((r) => [r.sha256, r]));
+    const out: ModelInfo[] = [];
+    for (const [sha, k] of this.#known) {
+      const i = this.#info(sha, k, rows.get(sha));
+      if (i !== undefined) out.push(i);
+    }
+    for (const [sha, row] of rows) {
+      if (this.#known.has(sha)) continue;
+      const i = this.#info(sha, undefined, row);
+      if (i !== undefined) out.push(i);
+    }
+    return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : a.sha256 < b.sha256 ? -1 : 1));
+  }
+
+  /** The known models named (ids or SHA-256s), else `MODEL_UNKNOWN {model}`. */
+  #resolve(names: ReadonlyArray<string>, plugin?: string): Effect.Effect<Known[], FinError> {
+    return Effect.suspend(() => {
+      const out: Known[] = [];
+      for (const n of names) {
+        const k = this.#known.get(n) ?? [...this.#known.values()].find((x) => x.spec.id === n && (plugin === undefined || x.plugins.has(plugin)));
+        if (k === undefined || (plugin !== undefined && !k.plugins.has(plugin))) {
+          return Effect.fail(finError("MODEL_UNKNOWN", `no enabled plugin names a model ${n}`, { model: n }, "finisherd models ls"));
+        }
+        out.push(k);
+      }
+      return Effect.succeed(out);
+    });
+  }
+
+  #start(k: Known): void {
+    const row = this.#row(k.spec.sha256);
+    if (row?.state === "ready" || row?.state === "fetching" || row?.state === "verifying") return;
+    this.#write({ sha256: k.spec.sha256, id: k.spec.id, bytes: k.spec.bytes, state: "fetching", received: 0, error: undefined }, null);
+    this.#deps.store.fetch(k.spec).catch((e: unknown) => {
+      const err = toFinError(e);
+      this.#onEvent({ sha256: k.spec.sha256, id: k.spec.id, bytes: k.spec.bytes, state: "failed", received: 0, error: { code: err.code, message: err.message, details: err.details ?? {} } });
+    });
+  }
+
+  /** `models.fetch`: starts fetching the named models that are not ready; their rows. */
+  fetch(names: ReadonlyArray<string>): Effect.Effect<ModelInfo[], FinError> {
+    return Effect.map(this.#resolve(names), (ks) => {
+      for (const k of ks) this.#start(k);
+      const rows = this.list();
+      return ks.map((k) => rows.find((r) => r.sha256 === k.spec.sha256)!);
+    });
+  }
+
+  /**
+   * What an analysis of `plugin` needs before it runs (Decision 11): `ready`; or, with
+   * `autoFetch` on, the fetch starts and the answer names what downloads; off, `MODEL_MISSING`
+   * with the fetch command.
+   */
+  need(plugin: string, ids: ReadonlyArray<string>): Effect.Effect<{ readonly state: "ready" } | MakingModels, FinError> {
+    type Need = { readonly state: "ready" } | MakingModels;
+    return Effect.flatMap(this.#resolve(ids, plugin), (ks): Effect.Effect<Need, FinError> => {
+      const missing = ks.filter((k) => this.#row(k.spec.sha256)?.state !== "ready");
+      if (missing.length === 0) return Effect.succeed({ state: "ready" as const });
+      const names = missing.map((k) => k.spec.id);
+      if (!this.#deps.autoFetch()) {
+        return Effect.fail(
+          finError(
+            "MODEL_MISSING",
+            `models ${names.join(", ")} are not on this server and fetching them is switched off`,
+            { models: names },
+            `fetch them: finisherd models fetch ${names.join(" ")} (or set analysis.models.autoFetch to true in settings.json)`,
+          ),
+        );
+      }
+      for (const k of missing) this.#start(k);
+      return Effect.succeed({
+        state: "making" as const,
+        models: missing.map((k) => ({ id: k.spec.id, bytes: k.spec.bytes, licence: k.spec.licence, ...(k.spec.attribution === undefined ? {} : { attribution: k.spec.attribution }) })),
+      });
+    });
+  }
+
+  /** A running job's use of a model, until the returned release; `models.rm` refuses it meanwhile. */
+  hold(sha256: string, use: ModelUse): () => void {
+    const n = ++this.#holdSeq;
+    const m = this.#holds.get(sha256) ?? new Map<number, ModelUse>();
+    m.set(n, use);
+    this.#holds.set(sha256, m);
+    this.#q.used.run(this.#now(), sha256);
+    return () => {
+      m.delete(n);
+      if (m.size === 0) this.#holds.delete(sha256);
+    };
+  }
+
+  /** `models.rm` (a person's): deletes the named models' files and rows. */
+  remove(names: ReadonlyArray<string>): Effect.Effect<{ removed: string[] }, FinError> {
+    return Effect.suspend(() => {
+      const rows = this.#q.all.all() as unknown as Row[];
+      const targets: Array<{ sha256: string; id: string }> = [];
+      for (const n of names) {
+        const k = this.#known.get(n) ?? [...this.#known.values()].find((x) => x.spec.id === n);
+        const row = rows.find((r) => r.sha256 === n || r.id === n);
+        const sha256 = k?.spec.sha256 ?? row?.sha256;
+        if (sha256 === undefined) return Effect.fail(finError("MODEL_UNKNOWN", `no model ${n} on this server`, { model: n }, "finisherd models ls"));
+        targets.push({ sha256, id: k?.spec.id ?? row!.id });
+      }
+      for (const t of targets) {
+        const stage = this.#deps.stageOf?.(t.sha256) ?? [...(this.#holds.get(t.sha256)?.values() ?? [])][0]?.stage;
+        if (stage !== undefined) {
+          return Effect.fail(finError("MODEL_IN_USE", `model ${t.id} is in use by ${stage}`, { stage, model: t.id }, "wait for its jobs to end, or disable the plugin that runs the stage, then remove it"));
+        }
+      }
+      for (const t of targets) {
+        this.#deps.store.remove(t.sha256);
+        this.#q.del.run(t.sha256);
+      }
+      return Effect.succeed({ removed: targets.map((t) => t.id) });
+    });
+  }
+
+  /**
+   * At start: every `ready` model a plugin names is checked against its recorded identities
+   * (hashed again only when one changed); a failure turns it `failed` and deletes its files.
+   */
+  async start(): Promise<void> {
+    for (const row of this.#q.all.all() as unknown as Row[]) {
+      const k = this.#known.get(row.sha256);
+      if (row.state !== "ready" || k === undefined) continue;
+      await this.#deps.store.reverify(k.spec, row.verified);
+    }
+  }
+
+  close(): void {
+    this.#closed = true;
+    this.#watchers.clear();
+  }
+}

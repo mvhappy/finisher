@@ -6,6 +6,7 @@ import { Schema } from "effect";
 import type { Rpc, RpcGroup } from "effect/rpc";
 import type { PrincipalKind } from "./auth.ts";
 import type { FinRpcs } from "./rpc.ts";
+import { MODEL_RULES } from "./analysis-models.ts";
 
 export const SCOPES = [
   "public",
@@ -536,6 +537,7 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
   "review.close": { scopes: ["review.decide"], resolve: REVIEW, writes: ["target"], protectedNeeds: "review.decide" },
   "review.policy": { scopes: ["auth.admin"], resolve: PROJECT },
   "review.policy.get": { scopes: ["project.read"], resolve: PROJECT },
+  ...MODEL_RULES, // 8C: the model manager (`analysis-models.ts`)
 };
 
 /** The RPCs that write through the store's guard: exactly the rules with `writes`. */

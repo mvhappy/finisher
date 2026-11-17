@@ -540,6 +540,8 @@ export * from "./sandbox.js";
 export * from "./library.js";
 // The media cache (`media-cache.js`, 6B-1 Task 13).
 export * from "./media-cache.js";
+
+export * from "./models.js";
 // Thumbnail and filmstrip plans (`media-thumbs.js`, 6B-1 Task 15).
 export * from "./media-thumbs.js";
 // PCM feed plans (`media-pcm.js`, 6C Task 18).

@@ -149,6 +149,21 @@ fn model_http(spec: &ModelSpec, hooks: Option<Hooks>) -> Http {
     })
 }
 
+/// A status as JSON, its `verified` identities as one JSON string (their integers can exceed
+/// 2⁵³, so `finisherd` stores the text and hands it back unparsed).
+fn wire(s: &ModelStatus) -> Result<String> {
+    let verified = s.verified.as_ref().map(encode).transpose()?;
+    encode(&fin_plugin_api::ModelEvent {
+        sha256: s.sha256.clone(),
+        id: s.id.clone(),
+        state: s.state,
+        received: s.received,
+        bytes: s.bytes,
+        error: s.error.clone(),
+        verified,
+    })
+}
+
 /// Runs `f` on its own thread (a download or a multi-GB hash takes minutes; the libuv pool is
 /// not held) and settles the promise with its string.
 fn off_thread<'e>(
@@ -193,7 +208,7 @@ impl ModelStore {
         let events: Arc<Mutex<Option<EventFn>>> = Arc::new(Mutex::new(None));
         let ev = events.clone();
         let listener = Arc::new(move |s: &ModelStatus| {
-            let Ok(json) = serde_json::to_string(s) else {
+            let Ok(json) = wire(s) else {
                 return;
             };
             if let Some(cb) = ev
@@ -213,7 +228,7 @@ impl ModelStore {
     /// Every status change (`ModelStatus` JSON). Does not keep the process alive.
     #[napi(
         catch_unwind,
-        ts_args_type = "callback: (err: null | Error, json: string) => void"
+        ts_args_type = "callback: (json: string) => void"
     )]
     pub fn on_event(&self, callback: EventFn) {
         *self
@@ -235,7 +250,7 @@ impl ModelStore {
         let spec: ModelSpec = parse("spec", &spec)?;
         spec.check().map_err(reject)?;
         let fetcher = self.fetcher.clone();
-        off_thread(env, move || encode(&fetcher.fetch(spec).wait()))
+        off_thread(env, move || wire(&fetcher.fetch(spec).wait()))
     }
 
     /// Checks a placed model against its recorded identities (the `verified` JSON); a failure
@@ -252,7 +267,7 @@ impl ModelStore {
             recorded.map(|r| parse("recorded", &r)).transpose()?;
         let fetcher = self.fetcher.clone();
         off_thread(env, move || {
-            encode(&fetcher.reverify(&spec, recorded.as_deref()))
+            wire(&fetcher.reverify(&spec, recorded.as_deref()))
         })
     }
 
@@ -276,7 +291,8 @@ impl ModelStore {
     /// The models being fetched (`ModelStatus[]` JSON).
     #[napi(catch_unwind)]
     pub fn status(&self) -> Result<String> {
-        encode(&self.fetcher.status())
+        let all: Vec<String> = self.fetcher.status().iter().map(wire).collect::<Result<_>>()?;
+        Ok(format!("[{}]", all.join(",")))
     }
 
     /// A job's read-only grants on these models (`[{path, mode}]` JSON).

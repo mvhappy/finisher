@@ -13,6 +13,7 @@ export {
 } from "./library.js";
 export { kindNames, kindVersion, validatePrivacy } from "./events.js";
 export { MEDIA_READ_MAX, MediaCache } from "./media-cache.js";
+export { ModelStore } from "./models.js";
 export { mediaThumbsPlan } from "./media-thumbs.js";
 export { mediaPcmPlan, mediaWavePlan } from "./media-pcm.js";
 export { mediaProxyPlan, mediaVersions } from "./media-proxy.js";

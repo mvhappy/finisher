@@ -38,14 +38,8 @@ pub const BACKOFF: [Duration; 3] = [
 /// A `fetching` event at most every this many bytes (and at the end of each file).
 const PROGRESS_EVERY: u64 = 256 * 1024;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ModelState {
-    Fetching,
-    Verifying,
-    Ready,
-    Failed,
-}
+/// The states (`fin_plugin_api::ModelState`, generated into TypeScript).
+pub use fin_plugin_api::ModelState;
 
 /// A model's state, as `models.watch` streams it.
 #[derive(Debug, Clone, Serialize)]

@@ -54,6 +54,8 @@ import { LibraryServiceTag } from "./library/layer.ts";
 import { cataloguedAt } from "./library/reach.ts";
 import { libraryHandlers } from "./library/rpc.ts";
 import { pluginHandlers } from "./plugins/rpc.ts";
+import { modelRpcs } from "./analysis/wiring.ts";
+import { ControlStoreTag } from "./control/db.ts";
 import { commandHandlers, PluginCommandsTag } from "./plugins/host/command-rpc.ts";
 import { SvgChecksTag } from "./media/svg-check.ts";
 import { txToCommit } from "./plugins/host/commit-channel.ts";
@@ -115,6 +117,8 @@ export const HandlersLive = FinRpcs.toLayer(
     const pluginCommands = Option.getOrUndefined(yield* Effect.serviceOption(PluginCommandsTag));
     // `media.svgCheck`'s verdicts (6D Decision 13): served where the job engine runs media checks.
     const svgChecks = Option.getOrUndefined(yield* Effect.serviceOption(SvgChecksTag));
+    // 8C Task 13: the model manager, opened on first use (`analysis/wiring.ts`).
+    const controlDb = Option.getOrUndefined(yield* Effect.serviceOption(ControlStoreTag))?.db;
     const admin: AdminDeps = {
       control: yield* ServerControlTag,
       audit,
@@ -533,6 +537,7 @@ export const HandlersLive = FinRpcs.toLayer(
       ...deviceHandlers({ guard, pairing, access: deviceAccess, connections }),
       ...settingsHandlers({ guard, serverData: admin.control.serverData ?? "", remote: remoteListener, audit }),
       ...envHandlers({ guard, env: environment }),
+      ...modelRpcs({ serverData: admin.control.serverData, db: controlDb, guard, log: (m) => void process.stderr.write(`${m}\n`) }),
     }), {
       connections,
       projects,

@@ -82,4 +82,7 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<calls_analysis::AnalysisFindReply>();
     g.subschema_for::<calls_analysis::JobSubmit>();
     g.subschema_for::<calls_analysis::JobSubmitReply>();
+    g.subschema_for::<crate::ModelState>();
+    g.subschema_for::<crate::ModelEvent>();
+    g.subschema_for::<crate::ModelInfo>();
 }
