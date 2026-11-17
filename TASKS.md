@@ -125,9 +125,10 @@ Plan: `docs/superpowers/plans/2026-11-04-sub-project-2-minimal-core.md`.
 - [ ] The sandbox rules of control-plane spec §4.11 (Seatbelt, Landlock and seccomp, AppContainer SIDs through `PipeServer.allow`): sub-project 7
 - [ ] Approvals behind `APPROVAL_REQUIRED` (the chain's `ask`; in memory, capped, in 5A): sub-project 7
 
-## Sub-project 4A: durable storage (implemented; cross-host validation pending)
+## Sub-project 4A: durable storage (implemented; in integration since 2026-11-06; Task 19 partly run)
 
-Plan: `docs/superpowers/plans/2026-11-04-sub-project-4a-durable-storage.md`. Spec: `docs/specs/2026-11-04-sub-project-4-core-breadth-design.md` §3 (as built). Branch `sp4a-durable-storage`, not merged: merging waits for Task 19.
+Plan: `docs/superpowers/plans/2026-11-04-sub-project-4a-durable-storage.md`. Spec: `docs/specs/2026-11-04-sub-project-4-core-breadth-design.md` §3 (as built). Branch `sp4a-durable-storage` (tip `1bfcef6d`). **Merged before Task 19 finished** (audit SYNC-6): `36fe7e04` (2026-11-06 10:03 CET) merged it into `sp4b-history`, and `sp4c-edit-breadth`, the integration branch, was started from that commit. No waiver of the "merging waits for Task 19" condition was recorded at the time; this records the merge as made. Neither branch is on `main`.
+**Blockers for calling sync folders validated** (open Task 19 rows below; spec §3.13 items 11, 12, 15, 16): storage-kind detection on real Dropbox, Google Drive, OneDrive (KFM, SharePoint), Desktop & Documents, rclone/FUSE and WSL2 installs (only iCloud Drive and a File Provider folder were seen); conflict-copy names for Dropbox, Google Drive, iCloud and OneDrive; sync folders delivering deletions before the pack; what a second device sees mid-upload and the sync gate after a confirmed takeover across devices.
 
 - [x] Task 1: versioned commit records, upcasters, policy-free replay (`apply_committed`); SP2 fixture
 - [x] Task 2: DB schema v1, migrations (frozen m0001), pre-migration backups
@@ -209,10 +210,11 @@ Plan: `docs/superpowers/plans/2026-11-04-sub-project-4a-durable-storage.md`. Spe
 - [ ] Lease: a failed in-place write of our own record could leave it torn; the holder then self-fences and the folder needs `takeover --confirm`. Consider rewriting a torn record in the heartbeat when no claim above ours exists, as `take` does after its own write
 - [ ] Lease: `create_new`-only fallback for the first `lease.json` (Unix without hard links: FAT/exFAT, macOS smbfs as far as known, NAS shares refusing `link` with `EACCES`) still leaves a short record after a crash. Task 19: macOS smbfs takes that path (no hard links); Linux cifs and Windows publish atomically
 - [ ] Lease: a claim `create_new` that landed but reported a transient error leaves our own orphan claim (status names it as this server's); it holds acquisition off for 45 s
+- [ ] The missing-parent fast path (from 4B Task 23, spec §4.8 item 4; audit SYNC-9): an open whose parent directory looks missing fails at once (no network retry, so a typo fails fast; `network_retry`, `crates/fin-store/src/project_file.rs:202`), so a Mac opening a project in a directory another host has just made gets `PROJECT_NOT_FOUND` from its cached listing (2 of each build's 20 Mac↔Windows races). Retry on network storage when the parent is missing too (up to ~60 s on macOS smbfs), or refresh the grandparent's listing first
 
-## Sub-project 4B: history (implemented; cross-host validation pending)
+## Sub-project 4B: history (implemented; Task 23 done; in integration since 2026-11-06)
 
-Plan: `docs/superpowers/plans/2026-11-05-sub-project-4b-history.md`. Spec: `docs/specs/2026-11-04-sub-project-4-core-breadth-design.md` §4 (as built). Branch `sp4b-history`, stacked on `sp4a-durable-storage`, not merged: merging waits for 4A Task 19 and 4B Task 23 (spec §4.8).
+Plan: `docs/superpowers/plans/2026-11-05-sub-project-4b-history.md`. Spec: `docs/specs/2026-11-04-sub-project-4-core-breadth-design.md` §4 (as built). Branch `sp4b-history` (tip `be294389`), stacked on `sp4a-durable-storage`. Merged into `sp4c-edit-breadth` on 2026-11-06 by `720c9691` (11:50 CET) and `2580e424` (13:02 CET), after Task 23 (`38049f24`) and with the current 4A merged into it first (`36fe7e04`), as Task 23 asked; 4A Task 19, the other condition, had not finished (4A above, audit SYNC-6).
 
 - [x] Task 1: make room (split db, import, export, apply and status modules; pure refactor)
 - [x] Task 2: scrubbed 4A fixture (`crates/fin-store/tests/fixtures/4a`), generated from 4A code
@@ -248,6 +250,7 @@ Plan: `docs/superpowers/plans/2026-11-05-sub-project-4b-history.md`. Spec: `docs
 - [x] Task 23: cross-platform and cross-host validation (spec §4.8). Suites pass on Linux (939 Rust, 107 JS), macOS (934) and Windows 11 (925), with gates and e2e. The `history` row (`xhost brancher`/`merger`) is clean on 15/15 runs once 4B carries the current 4A. On `sp4b-history` alone, 4 of 5 Mac↔Windows runs failed: the Mac open gave `PROJECT_NOT_FOUND` for want of 4A's network retry. **Merge the current 4A into 4B before merging 4B.** The mixed row: a 4A follower follows edit-only use and turns `NEWER_FORMAT`; edits exported in the branch record's v2 segment are invisible to it (follow-up: cut the segment before the first 4B record). Races (20 per pair) and stalls: 0 critical. 4A follow-up: a Mac opening a project in a directory another host has just made fails at once (the missing-parent fast path)
 
 ### Follow-ups from 4B
+- [ ] Cut a segment before the first record that raises `minReaderVersion` (from Task 23, spec §4.8 item 3; audit SYNC-9): a segment's version follows its content (`segment::version_for_branch`, `crates/fin-store/src/segment.rs:171`, called by `export/prepare.rs`), so edits exported in the same segment as the first 4B record are v2 and a 4A follower never sees them (0–1 per run, 5 in all). Export the records before it as their own lower-version segment
 - [ ] In-band fork resolution: a record kind chain resolution honours, so `CHAIN_FORK` needs no manual move-out (Decision 29; today: the manual procedure plus `fin project recover --import`)
 - [ ] `project.recover` changed its result from `{manual}` to the `RecoverReport` within protocol 1 (not additive; `manual` is still there): record it in protocol 2
 - [ ] Conflict reasons: an undo whose clip is back already (re-created by a copy) is `ID_COLLISION`, where `ALREADY_PRESENT` would say it better (the undo planner does not judge origins)
