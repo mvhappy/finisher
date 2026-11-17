@@ -108,14 +108,10 @@ fn open_decoder_picks_media_foundation_before_software() {
     let _h = hooks();
     let p = platform();
     let names: Vec<_> = p.decoders().iter().map(|d| d.entry().name).collect();
-    assert_eq!(names, ["mf-ms", "mf-hw", "dav1d"]);
+    assert_eq!(names, ["mf-ms", "dav1d"]);
     assert_eq!(
         MfDecoderBackend::microsoft().entry().class,
         fin_media::backend::VendorClass::Os
-    );
-    assert_eq!(
-        MfDecoderBackend::hardware(None).entry().class,
-        fin_media::backend::VendorClass::Gpu
     );
     for kind in ALL {
         let Some(file) = sdr(kind, 3) else { continue };
@@ -464,6 +460,46 @@ fn device_loss_rebuilds_once() {
     dec.lose_device_next();
     dec.decoder().send(&buf, 0).unwrap();
     assert_eq!(dec.sessions_made(), 3);
+}
+
+/// A device lost while a keyframe goes in, with frames of the GOP before it possibly still
+/// inside the MFT: every frame still comes out once, or the loss is a typed `DECODE_FAILED`
+/// (never a frame silently missing).
+#[test]
+fn loss_at_a_keyframe_loses_no_frame() {
+    let _h = hooks();
+    for kind in ALL {
+        let Some(file) = sdr(kind, 30) else { continue };
+        let (mut d, t) = track(&file);
+        let mut dec = mf::testing::open(&DecoderConfig::new(&t)).unwrap();
+        let (mut buf, mut ids) = (Vec::new(), Vec::new());
+        let mut failed = None;
+        for n in 0..t.sample_count() {
+            let s = t.sample(n).unwrap();
+            if n > 0 && s.keyframe && failed.is_none() && dec.sessions_made() == 1 {
+                dec.lose_device_next();
+            }
+            d.read_sample(t.track, n as u32, &mut buf).unwrap();
+            if let Err(e) = dec.decoder().send(&buf, s.cts) {
+                failed = Some(e);
+                break;
+            }
+            while let Some(f) = dec.decoder().receive().unwrap() {
+                ids.push(id(&f));
+            }
+        }
+        match failed {
+            Some(e) => assert_typed(&e),
+            None => {
+                dec.decoder().finish().unwrap();
+                while let Some(f) = dec.decoder().receive().unwrap() {
+                    ids.push(id(&f));
+                }
+                assert_eq!(ids, (0..30).map(Some).collect::<Vec<_>>(), "{kind:?}");
+                assert_eq!(dec.sessions_made(), 2, "{kind:?}: rebuilt once");
+            }
+        }
+    }
 }
 
 /// The per-fixture YUV hash the cross-OS T3 row compares (plan Task 21): BLAKE3 of every frame's

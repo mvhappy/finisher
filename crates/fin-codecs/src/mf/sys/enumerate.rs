@@ -26,10 +26,19 @@ pub(crate) enum Side {
 pub(crate) struct Found {
     pub(crate) activate: IMFActivate,
     pub(crate) hardware: bool,
-    /// The PCI vendor a hardware MFT names (`VEN_xxxx`), `None` when it names none.
+    /// The PCI vendor a hardware MFT names (`VEN_xxxx`), `None` when it names none (Task 7's
+    /// hardware encoders are told apart by it).
+    #[allow(dead_code)]
     pub(crate) vendor: Option<u32>,
     pub(crate) clsid: Option<GUID>,
+    /// A packaged (Store) MFT's package family name.
+    pub(crate) package: Option<String>,
 }
+
+/// The attribute the MFT registry gives a packaged (Store) MFT: its package family name
+/// (`Microsoft.HEVCVideoExtension_8wekyb3d8bbwe`). Not in the SDK headers; read from the
+/// activation objects of Windows 11 build 26300.
+const PACKAGE_FAMILY: GUID = GUID::from_u128(0x9d8b61a8_6bc8_4bff_b31f_3a31060afa3d);
 
 /// `VEN_1002` → 0x1002.
 pub(crate) fn vendor_of(s: &str) -> Option<u32> {
@@ -56,10 +65,12 @@ fn found(activate: IMFActivate) -> Found {
     let vendor = string(&activate, &MFT_ENUM_HARDWARE_VENDOR_ID_Attribute)
         .as_deref()
         .and_then(vendor_of);
+    let package = string(&activate, &PACKAGE_FAMILY);
     Found {
         hardware: flags & MFT_ENUM_FLAG_HARDWARE.0 as u32 != 0,
         vendor,
         clsid,
+        package,
         activate,
     }
 }

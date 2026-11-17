@@ -3,12 +3,14 @@
 //! Extension) and VP9 to NV12 or P010 on the compositor's adapter. HDR stays HDR (P010 with its
 //! tags): the compositor's shader tone-maps it (Decision 9; no OS tone mapping here).
 //!
-//! Backends (Decision 3): **`mf-ms`** (class `os`) is Microsoft's own decoder MFT of a codec,
-//! the built-in H.264 decoder or a Store video extension's, given a D3D11 device on the
-//! compositor's adapter (hardware decode through DXVA) when it takes one; **`mf-hw`** (class
-//! `gpu`) is a hardware decoder MFT a GPU vendor registers for that adapter
-//! (`MFTEnum2` with `MFT_ENUM_ADAPTER_LUID`), when one exists. A software MFT of anyone else
-//! (a codec pack) is never used: it has no backend row.
+//! Backend (Decision 3): **`mf-ms`** (class `os`) is Microsoft's own decoder MFT of a codec —
+//! the built-in H.264 decoder or the H.265/VPx ones by CLSID, or a Store video extension
+//! published by Microsoft (package family `Microsoft.*_8wekyb3d8bbwe`) — given a D3D11 device
+//! on the compositor's adapter when it takes one: hardware decode through DXVA on that GPU.
+//! Any other decoder MFT is never used: a codec pack's (an unknown CLSID or package), and a GPU
+//! vendor's hardware decoder MFT (`mf-hw`), which is always asynchronous and of which the
+//! validation host has none to test the async decode path with (Microsoft's MFT decodes on the
+//! same GPU through DXVA). An async decoder MFT is refused when opened.
 //!
 //! An N edition without the Media Feature Pack has no `mfplat.dll`: nothing links it, so the
 //! worker still starts, every Media Foundation backend reports `CODEC_UNAVAILABLE` with
@@ -18,6 +20,7 @@
 
 mod decode;
 mod format;
+mod replay;
 #[allow(unsafe_code)]
 mod sys;
 
@@ -38,12 +41,13 @@ use crate::probe::guidance::Gap;
 use crate::registry::{DecoderBackend, EncoderBackend, ProbeResult, entry};
 use crate::traits::VideoDecoder;
 
-/// Which decoder MFT a backend uses.
+/// Which MFT a backend uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Kind {
     /// Microsoft's own (class `os`).
     Ms,
-    /// A GPU vendor's hardware MFT on one adapter (class `gpu`).
+    /// A GPU vendor's hardware MFT on one adapter (class `gpu`): encoders only (Task 7).
+    #[allow(dead_code)]
     Hw,
 }
 
@@ -57,9 +61,10 @@ impl Kind {
 }
 
 /// The PCI vendor id DXGI and the MFT registry give Microsoft (WARP, the DX12 MFTs).
+#[allow(dead_code)] // Task 7's encoders
 pub(crate) const MICROSOFT: u32 = 0x1414;
 
-/// Microsoft's decoder MFTs by CLSID (a Store video extension's MFT has none: the package
+/// Microsoft's decoder MFTs by CLSID (a Store video extension's MFT has none: its package
 /// activates it).
 const MS_DECODERS: [windows::core::GUID; 3] = [
     CLSID_MSH264DecoderMFT,
@@ -67,13 +72,37 @@ const MS_DECODERS: [windows::core::GUID; 3] = [
     CLSID_MSVPxDecoder,
 ];
 
-/// Whether `f` is the `kind` of decoder: a hardware MFT of a GPU vendor (`Hw`; one naming no
-/// vendor counts, fail closed), or a software MFT of Microsoft's (`Ms`).
-fn is(kind: Kind, f: &sys::Found) -> bool {
-    match kind {
-        Kind::Hw => f.hardware && f.vendor != Some(MICROSOFT),
-        Kind::Ms => !f.hardware && f.clsid.is_none_or(|c| MS_DECODERS.contains(&c)),
+/// Microsoft's Store publisher id: the suffix of every package family it publishes, which no
+/// other publisher's signed package can carry.
+const MS_PUBLISHER: &str = "_8wekyb3d8bbwe";
+
+/// Who an MFT is, as the registry says.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Identity {
+    pub(crate) hardware: bool,
+    pub(crate) clsid: Option<windows::core::GUID>,
+    pub(crate) package: Option<String>,
+}
+
+/// Whether a decoder MFT is Microsoft's own software one (`mf-ms`): one of its CLSIDs, or a
+/// package Microsoft published. Anything else fails closed (a missing CLSID proves nothing).
+pub(crate) fn microsoft(id: &Identity) -> bool {
+    if id.hardware {
+        return false;
     }
+    match (&id.clsid, &id.package) {
+        (Some(c), _) => MS_DECODERS.contains(c),
+        (None, Some(p)) => p.starts_with("Microsoft.") && p.ends_with(MS_PUBLISHER),
+        (None, None) => false,
+    }
+}
+
+fn is_ours(f: &sys::Found) -> bool {
+    microsoft(&Identity {
+        hardware: f.hardware,
+        clsid: f.clsid,
+        package: f.package.clone(),
+    })
 }
 
 /// Codecs a test hides, as if their MFTs were not installed (`testing::hide_decoders`).
@@ -133,7 +162,10 @@ pub(crate) fn choose(
             json!({ "backend": kind.name(), "hresult": hr }),
         )
     })?;
-    list.into_iter().find(|f| is(kind, f)).ok_or_else(none)
+    match kind {
+        Kind::Ms => list.into_iter().find(is_ours).ok_or_else(none),
+        Kind::Hw => Err(none()),
+    }
 }
 
 /// Whether a decoder MFT of `kind` takes `codec` here (cached per process).
@@ -155,7 +187,11 @@ fn available(kind: Kind, codec: VideoCodec, luid: Option<u64>) -> bool {
     {
         return b;
     }
-    let b = sys::startup().is_ok_and(|mf| choose(mf, kind, codec, luid).is_ok());
+    // No Media Foundation (or the test hook hiding it) is not cached: the hook lifts.
+    let Ok(mf) = sys::startup() else {
+        return false;
+    };
+    let b = choose(mf, kind, codec, luid).is_ok();
     seen.lock()
         .unwrap_or_else(PoisonError::into_inner)
         .insert((kind, codec, luid), b);
@@ -181,58 +217,38 @@ fn format_ok(s: &StreamDesc) -> bool {
         }
 }
 
-/// A Media Foundation decoder backend.
-pub struct MfDecoderBackend {
-    kind: Kind,
-    /// The adapter a `mf-hw` MFT belongs to (`None`: whichever a session names).
-    adapter: Option<AdapterBinding>,
-}
+/// Microsoft's Media Foundation decoders (`mf-ms`).
+pub struct MfDecoderBackend;
 
 impl MfDecoderBackend {
     /// Microsoft's decoders (`mf-ms`).
     pub fn microsoft() -> MfDecoderBackend {
-        MfDecoderBackend {
-            kind: Kind::Ms,
-            adapter: None,
-        }
-    }
-
-    /// The hardware decoder MFTs of `adapter`'s GPU vendor (`mf-hw`).
-    pub fn hardware(adapter: Option<AdapterBinding>) -> MfDecoderBackend {
-        MfDecoderBackend {
-            kind: Kind::Hw,
-            adapter,
-        }
-    }
-
-    fn luid(&self, cfg: Option<AdapterBinding>) -> Option<u64> {
-        cfg.or(self.adapter).and_then(|a| a.luid)
+        MfDecoderBackend
     }
 }
 
 impl DecoderBackend for MfDecoderBackend {
     fn entry(&self) -> &'static BackendEntry {
-        entry(self.kind.name())
+        entry(Kind::Ms.name())
     }
 
-    /// Both decode on the GPU when they can (Microsoft's through DXVA on the session's
-    /// adapter); a frame says whether it was (`DecodedFrame::hw`).
+    /// Decodes on the GPU when it can (through DXVA on the session's adapter); a frame says
+    /// whether it was (`DecodedFrame::hw`).
     fn hw(&self) -> bool {
         true
     }
 
+    /// Bound to no one adapter: a session's device is made on the adapter it names.
     fn adapter(&self) -> Option<AdapterBinding> {
-        self.adapter
+        None
     }
 
     fn decodes(&self, s: &StreamDesc) -> bool {
-        format_ok(s) && available(self.kind, s.codec, self.luid(None))
+        format_ok(s) && available(Kind::Ms, s.codec, None)
     }
 
     fn open(&self, cfg: &DecoderConfig) -> Result<Box<dyn VideoDecoder>, CoreError> {
-        let mut cfg = *cfg;
-        cfg.adapter = cfg.adapter.or(self.adapter);
-        Ok(Box::new(decode::open(&cfg, self.kind)?))
+        Ok(Box::new(decode::open(cfg, Kind::Ms)?))
     }
 }
 
@@ -261,12 +277,11 @@ pub fn decodes(codec: VideoCodec) -> bool {
     available(Kind::Ms, codec, None)
 }
 
-/// Media Foundation's decoders on `adapter` (the compositor's) before dav1d, and SVT-AV1:
+/// Microsoft's decoders on `adapter` (the compositor's) before dav1d, and SVT-AV1:
 /// what Task 8's probe lists on Windows.
 pub fn platform(adapter: Option<AdapterBinding>) -> ProbeResult {
     let decoders: Vec<Arc<dyn DecoderBackend>> = vec![
         Arc::new(MfDecoderBackend::microsoft()),
-        Arc::new(MfDecoderBackend::hardware(adapter)),
         Arc::new(crate::av1::Dav1dBackend),
     ];
     let encoders: Vec<Arc<dyn EncoderBackend>> = vec![Arc::new(crate::av1::SvtBackend)];
@@ -335,5 +350,56 @@ pub mod testing {
         pub fn decoder(&mut self) -> &mut dyn VideoDecoder {
             &mut self.0
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id(hardware: bool, clsid: Option<windows::core::GUID>, package: Option<&str>) -> Identity {
+        Identity {
+            hardware,
+            clsid,
+            package: package.map(String::from),
+        }
+    }
+
+    #[test]
+    fn only_microsofts_own_decoders_are_mf_ms() {
+        // Microsoft's by CLSID, and Store packages Microsoft published.
+        assert!(microsoft(&id(false, Some(CLSID_MSH264DecoderMFT), None)));
+        assert!(microsoft(&id(
+            false,
+            None,
+            Some("Microsoft.HEVCVideoExtension_8wekyb3d8bbwe")
+        )));
+        assert!(microsoft(&id(
+            false,
+            None,
+            Some("Microsoft.AV1VideoExtension_8wekyb3d8bbwe")
+        )));
+        // A missing CLSID proves nothing: no package, or another publisher's, is refused.
+        assert!(!microsoft(&id(false, None, None)));
+        assert!(!microsoft(&id(
+            false,
+            None,
+            Some("Contoso.HevcCodec_1a2b3c4d5e6f7")
+        )));
+        assert!(!microsoft(&id(
+            false,
+            None,
+            Some("Contoso.Microsoft_8wekyb3d8bbwe.x")
+        )));
+        assert!(!microsoft(&id(
+            false,
+            None,
+            Some("Microsoft.HEVCVideoExtension_aaaaaaaaaaaaa")
+        )));
+        // A codec pack's CLSID, and any hardware MFT (even one naming no vendor), are refused.
+        let other = windows::core::GUID::from_u128(0x1234);
+        assert!(!microsoft(&id(false, Some(other), None)));
+        assert!(!microsoft(&id(true, Some(CLSID_MSH264DecoderMFT), None)));
+        assert!(!microsoft(&id(true, None, None)));
     }
 }

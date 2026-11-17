@@ -1,6 +1,7 @@
 //! The worker binds its decoders to the compositor's adapter (plan 6B-1 Task 6, arch §27.3):
-//! once its GPU is open, the backends a job opens from carry that adapter's binding, and a
-//! Media Foundation decoder opened with it makes its D3D11 device on the same LUID.
+//! once its GPU is open, the backends a job opens from carry that adapter's binding, so a Media
+//! Foundation decoder opened through them (`open_decoder`, no adapter in its config) makes its
+//! D3D11 device on the same LUID; a dropped GPU unbinds them.
 
 use super::*;
 
@@ -16,6 +17,9 @@ fn skip(what: &str) {
 fn decoder_device_on_compositor_adapter() {
     let mut family = MediaFamily::new(true);
     let warm = &mut family.state;
+    // Media Foundation's backends, as Task 8 makes the worker's own on Windows.
+    warm.probe = fin_codecs::mf::platform(None);
+    warm.backends = warm.probe.clone();
     assert_eq!(
         warm.backends.adapter(),
         None,
@@ -43,12 +47,18 @@ fn decoder_device_on_compositor_adapter() {
     .unwrap();
     let d = fin_container::Demuxer::open(std::io::Cursor::new(file), &Default::default()).unwrap();
     let t = d.video().cloned().unwrap();
-    let mut cfg = fin_codecs::DecoderConfig::new(&t);
-    cfg.adapter = Some(bound);
-    let dec = fin_codecs::mf::testing::open(&cfg).unwrap();
+    // Through the registry, with a config that names no adapter: the job's backends bind it.
+    let dec =
+        fin_codecs::open_decoder(&fin_codecs::DecoderConfig::new(&t), &warm.backends).unwrap();
+    assert_eq!(dec.backend().0, "mf-ms");
     assert_eq!(
         dec.device_luid(),
         Some(luid),
         "the decoder's device is the compositor's adapter"
     );
+    drop(dec);
+    // A dropped GPU unbinds the next job's backends (the OS's default adapter again).
+    warm.gpu = None;
+    warm.use_avoid(BackendAvoid::default());
+    assert_eq!(warm.backends.adapter(), None);
 }

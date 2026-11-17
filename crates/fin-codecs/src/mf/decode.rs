@@ -17,23 +17,23 @@
 //!   `DECODE_FAILED`.
 //! - **Cancel** is the caller's between packets: every call returns once its packet is in.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::time::{Duration, Instant};
 
-use fin_container::VideoTrack;
 use fin_core::CoreError;
 use fin_media::{ColourTags, PixelFormat, Size, VideoCodec};
 use serde_json::json;
 use windows::Win32::Media::MediaFoundation::{
-    MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE,
-    MF_MT_TRANSFER_FUNCTION, MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_VIDEO_PRIMARIES, MF_MT_YUV_MATRIX,
-    MFMediaType_Video, MFT_MESSAGE_COMMAND_DRAIN, MFT_MESSAGE_COMMAND_FLUSH,
-    MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_END_OF_STREAM,
-    MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFVideoFormat_NV12, MFVideoFormat_P010,
-    MFVideoInterlace_Progressive,
+    MF_E_NOTACCEPTING, MF_E_TRANSFORM_STREAM_CHANGE, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_SIZE,
+    MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_MT_TRANSFER_FUNCTION,
+    MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_VIDEO_PRIMARIES, MF_MT_YUV_MATRIX, MFMediaType_Video,
+    MFT_MESSAGE_COMMAND_DRAIN, MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
+    MFT_MESSAGE_NOTIFY_END_OF_STREAM, MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFVideoFormat_NV12,
+    MFVideoFormat_P010, MFVideoInterlace_Progressive,
 };
 
 use super::format::{self, Framing};
+use super::replay::{History, SyncTable, samples};
 use super::sys::{self, D3d, Hr, Layout, MediaType, Mfplat, Mft, Output};
 use super::{Kind, choose};
 use crate::config::DecoderConfig;
@@ -41,68 +41,12 @@ use crate::frame::{DecodedFrame, Plane};
 use crate::registry::codec_name;
 use crate::traits::{BackendId, VideoDecoder};
 
-/// Packets kept for a replay after a lost device; beyond either bound there is none.
-const REPLAY_PACKETS: usize = 600;
-const REPLAY_BYTES: usize = 256 << 20;
-
 /// The least time between two rebuilds of a lost device.
 pub(crate) const REBUILD_WINDOW: Duration = Duration::from_secs(60);
 
-/// The deepest reorder queue (H.264 and HEVC hold at most 16 pictures).
-const MAX_DEPTH: usize = 16;
-
-/// The packets since the last keyframe, for a replay: bytes, pts, keyframe.
-#[derive(Default)]
-struct History {
-    packets: Vec<(Vec<u8>, i64, bool)>,
-    bytes: usize,
-    /// The first packet kept was a keyframe and nothing was dropped since.
-    whole: bool,
-}
-
-impl History {
-    fn push(&mut self, data: &[u8], pts: i64, key: bool) {
-        if key {
-            *self = History {
-                whole: true,
-                ..History::default()
-            };
-        }
-        if !self.whole {
-            return;
-        }
-        self.bytes += data.len();
-        self.packets.push((data.to_vec(), pts, key));
-        if self.packets.len() > REPLAY_PACKETS || self.bytes > REPLAY_BYTES {
-            *self = History::default();
-        }
-    }
-}
-
-/// The track's sync samples by composition time.
-struct SyncTable(Vec<(i64, bool)>);
-
-impl SyncTable {
-    fn key(&self, pts: i64) -> Option<bool> {
-        let i = self.0.binary_search_by_key(&pts, |e| e.0).ok()?;
-        Some(self.0[i].1)
-    }
-}
-
-/// The reorder depth and the sync table, from one pass in presentation order.
-fn samples(t: &VideoTrack) -> (usize, SyncTable) {
-    let mut order: Vec<(i64, u32, bool)> = (0..t.sample_count())
-        .filter_map(|d| t.sample(d).map(|s| (s.cts, d as u32, s.keyframe)))
-        .collect();
-    order.sort_unstable();
-    let (mut furthest, mut depth) = (0usize, 0usize);
-    for (p, &(_, d, _)) in order.iter().enumerate() {
-        furthest = furthest.max(d as usize);
-        depth = depth.max(furthest.saturating_sub(p));
-    }
-    let sync = SyncTable(order.into_iter().map(|(c, _, k)| (c, k)).collect());
-    (depth.min(MAX_DEPTH), sync)
-}
+/// Answers without progress (input refused with no output, a format change with no frame)
+/// before an MFT counts as stuck (`DECODE_FAILED`).
+const MAX_STALLS: u32 = 64;
 
 /// What a session is made from (kept for a rebuild).
 #[derive(Clone)]
@@ -151,8 +95,13 @@ impl Session {
                 .filter(|d| mft.set_device(d).is_ok()),
             false => None,
         };
-        if s.kind == Kind::Hw && d3d.is_none() {
-            return Err(open_hr(windows::Win32::Foundation::E_NOINTERFACE.0));
+        // Async decoder MFTs (hardware ones) are not driven here (`mf/mod.rs`): refused.
+        if mft.asynchronous() {
+            return Err(CoreError::new(
+                "DECODE_FAILED",
+                "Media Foundation's decoder is asynchronous (not used)",
+            )
+            .with_details(json!({ "backend": name, "codec": codec, "reason": "asyncMft" })));
         }
         let subtype = format::subtype(s.codec).expect("checked by choose");
         let input = MediaType::new(mf).map_err(open_hr)?;
@@ -235,8 +184,10 @@ pub(crate) struct MfDecoder {
     sent: u64,
     /// Decoded frames by pts, the earliest first out.
     ready: BTreeMap<i64, DecodedFrame>,
-    /// Pts of frames given out since the last keyframe was sent (a replay drops them).
+    /// Pts of frames given out from the packets the history keeps (a replay drops them).
     given: HashSet<i64>,
+    /// Pts of packets sent whose frames the MFT has not given yet.
+    pending: BTreeSet<i64>,
     history: History,
     rebuilt: Option<Instant>,
     rebuild_window: Duration,
@@ -280,6 +231,7 @@ pub(crate) fn open(cfg: &DecoderConfig, kind: Kind) -> Result<MfDecoder, CoreErr
         sent: 0,
         ready: BTreeMap::new(),
         given: HashSet::new(),
+        pending: BTreeSet::new(),
         history: History::default(),
         rebuilt: None,
         rebuild_window: REBUILD_WINDOW,
@@ -299,15 +251,23 @@ impl MfDecoder {
 
     /// Pulls every frame the MFT has ready into the queue.
     fn drain(&mut self) -> Result<(), Hr> {
+        let mut changes = 0;
         loop {
             match self.session.mft.output(self.mf)? {
                 Output::NeedMore => return Ok(()),
-                Output::StreamChange => self
-                    .session
-                    .negotiate(self.spec.p010, self.name())
-                    .map_err(|_| windows::Win32::Foundation::E_UNEXPECTED.0)?,
+                // A format change is followed by a frame; one that keeps changing is stuck.
+                Output::StreamChange if changes == MAX_STALLS => {
+                    return Err(MF_E_TRANSFORM_STREAM_CHANGE.0);
+                }
+                Output::StreamChange => {
+                    changes += 1;
+                    self.session
+                        .negotiate(self.spec.p010, self.name())
+                        .map_err(|_| windows::Win32::Foundation::E_UNEXPECTED.0)?;
+                }
                 Output::Sample(s) => {
                     let f = self.picture(&s)?;
+                    self.pending.remove(&f.pts);
                     if self.given.contains(&f.pts) {
                         continue; // a replayed packet's frame, given out before the loss
                     }
@@ -382,34 +342,39 @@ impl MfDecoder {
             .packet(data, key)
             .ok_or(windows::Win32::Foundation::E_INVALIDARG.0)?;
         let s = sys::input(self.mf, &bytes, pts, 0, key)?;
+        self.pending.insert(pts);
+        // An MFT that refuses input and then gives no output makes no progress: stuck.
+        let mut tries = 0;
         while !self.session.mft.input(&s)? {
+            if tries == MAX_STALLS {
+                return Err(MF_E_NOTACCEPTING.0);
+            }
+            tries += 1;
             self.drain()?;
         }
         self.drain()
     }
 
-    /// A new device and MFT, fed the packets since the last keyframe.
+    /// A new device and MFT, fed the packets of the runs kept (every picture still inside the
+    /// old MFT is made again; a loss that could not make one of them is `DECODE_FAILED`).
     fn recover(&mut self, hr: Hr) -> Result<(), CoreError> {
         let frame = self.sent.saturating_sub(1);
         let soon = self
             .rebuilt
             .is_some_and(|t| t.elapsed() < self.rebuild_window);
-        if !self.history.whole || soon {
+        if !self.history.covers(&self.pending) || soon {
             return Err(format::decode_failed(self.name(), hr, frame));
         }
         self.session = Session::open(self.mf, &self.spec)?;
         self.sessions += 1;
         self.rebuilt = Some(Instant::now());
-        let packets = std::mem::take(&mut self.history.packets);
-        let mut result = Ok(());
+        let packets: Vec<_> = self.history.packets().cloned().collect();
         for (data, pts, key) in &packets {
             if let Err(e) = self.feed(data, *pts, *key) {
-                result = Err(format::decode_failed(self.name(), e, frame));
-                break;
+                return Err(format::decode_failed(self.name(), e, frame));
             }
         }
-        self.history.packets = packets;
-        result
+        Ok(())
     }
 
     fn fail(&mut self, hr: Hr) -> Result<(), CoreError> {
@@ -421,12 +386,6 @@ impl MfDecoder {
             hr,
             self.sent.saturating_sub(1),
         ))
-    }
-
-    /// The LUID of the adapter this decoder's D3D11 device is on (`None`: system memory).
-    #[cfg(feature = "testing")]
-    pub(crate) fn device_luid(&self) -> Option<u64> {
-        self.session.d3d.as_ref().and_then(|d| d.device_luid().ok())
     }
 
     #[cfg(feature = "testing")]
@@ -452,11 +411,9 @@ impl VideoDecoder for MfDecoder {
             .sync
             .key(pts)
             .unwrap_or_else(|| self.framing.is_key(data));
-        if key {
-            self.given.clear();
-        }
         self.sent += 1;
-        self.history.push(data, pts, key);
+        self.history
+            .push(data, pts, key, &mut self.pending, &mut self.given);
         match self.feed(data, pts, key) {
             Ok(()) => Ok(()),
             Err(hr) => self.fail(hr),
@@ -506,6 +463,7 @@ impl VideoDecoder for MfDecoder {
         }
         self.ready.clear();
         self.given.clear();
+        self.pending.clear();
         self.history = History::default();
         self.finished = false;
         self.sent = 0;
@@ -515,33 +473,8 @@ impl VideoDecoder for MfDecoder {
     fn backend(&self) -> BackendId {
         BackendId(self.name())
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn history_keeps_from_the_last_keyframe() {
-        let mut h = History::default();
-        h.push(b"p", 0, false);
-        assert!(!h.whole && h.packets.is_empty());
-        h.push(b"k", 1, true);
-        h.push(b"p", 2, false);
-        assert_eq!(h.packets.len(), 2);
-        h.push(b"k", 3, true);
-        assert_eq!(h.packets.len(), 1);
-        for i in 0..REPLAY_PACKETS {
-            h.push(b"p", 4 + i as i64, false);
-        }
-        assert!(!h.whole && h.packets.is_empty());
-    }
-
-    #[test]
-    fn the_sample_tables_sync_flag_wins() {
-        let t = SyncTable(vec![(0, true), (512, false), (1024, true)]);
-        assert_eq!(t.key(0), Some(true));
-        assert_eq!(t.key(512), Some(false));
-        assert_eq!(t.key(7), None);
+    fn device_luid(&self) -> Option<u64> {
+        self.session.d3d.as_ref().and_then(|d| d.device_luid().ok())
     }
 }

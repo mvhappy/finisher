@@ -7,8 +7,9 @@
 use windows::Win32::Media::MediaFoundation::{
     IMFActivate, IMFMediaType, IMFSample, IMFTransform, MF_E_NOTACCEPTING,
     MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE, MF_MT_FRAME_RATE,
-    MF_MT_FRAME_SIZE, MF_MT_PIXEL_ASPECT_RATIO, MF_SA_D3D11_AWARE, MFT_MESSAGE_SET_D3D_MANAGER,
-    MFT_MESSAGE_TYPE, MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES,
+    MF_MT_FRAME_SIZE, MF_MT_PIXEL_ASPECT_RATIO, MF_SA_D3D11_AWARE, MF_TRANSFORM_ASYNC,
+    MFT_MESSAGE_SET_D3D_MANAGER, MFT_MESSAGE_TYPE, MFT_OUTPUT_DATA_BUFFER,
+    MFT_OUTPUT_STREAM_PROVIDES_SAMPLES,
 };
 use windows::core::{GUID, Interface};
 
@@ -106,6 +107,17 @@ impl Mft {
             provides: false,
             out_size: 0,
         })
+    }
+
+    /// Whether the MFT is asynchronous (`MF_TRANSFORM_ASYNC` on its attributes; every hardware
+    /// MFT is, whatever its registration says).
+    pub(crate) fn asynchronous(&self) -> bool {
+        // SAFETY: a live transform; its attribute store may be absent.
+        let Ok(attrs) = (unsafe { self.t.GetAttributes() }) else {
+            return false;
+        };
+        // SAFETY: attribute read on a live store.
+        unsafe { attrs.GetUINT32(&MF_TRANSFORM_ASYNC) }.unwrap_or(0) != 0
     }
 
     /// Whether the MFT takes a D3D11 device (`MF_SA_D3D11_AWARE`).
