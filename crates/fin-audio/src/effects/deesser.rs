@@ -71,6 +71,11 @@ impl DeEsser {
 }
 
 impl Effect for DeEsser {
+    fn flush(&mut self) {
+        self.split.iter_mut().for_each(Biquad::flush);
+        self.gain.flush();
+    }
+
     fn update(&mut self, n: i64) {
         let [f, q, t, r, rg] = &self.curves;
         let p = [

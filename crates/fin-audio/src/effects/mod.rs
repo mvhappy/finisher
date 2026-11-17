@@ -17,6 +17,11 @@
 //! part of the block in hand. So within a block coefficients never move, and an effect sees the
 //! previous effect's output for the same samples.
 //!
+//! **Flush to zero (readiness audit RENDER-7).** Right before each block's update every effect's
+//! [`Effect::flush`] zeroes the filter and smoother states below [`FLUSH_BELOW`]: after the audio
+//! stops they would decay through the `f32` subnormals (a CPU cliff on x86). On the grid, so the
+//! output still does not depend on how a render is cut into calls.
+//!
 //! **Adding an effect.** Implement [`Effect`] (build its [`params::ParamCurve`]s from
 //! [`params::ParamsAt`] in the constructor, design in `f64` with `libm` in `update`, run scalar
 //! `f32` in `run`, state per channel or linked across `ch`), then add its kind to
@@ -41,11 +46,24 @@ use crate::sample_at;
 /// Samples between coefficient updates (spec §8.4).
 pub const BLOCK: i64 = 64;
 
+/// States smaller than this in magnitude are flushed to zero at each block (RENDER-7): far
+/// below anything audible, and far above the `f32` subnormals (below 1.18e-38).
+pub const FLUSH_BELOW: f32 = 1e-30;
+
+/// `v`, or `+0.0` when `|v| <` [`FLUSH_BELOW`].
+#[inline]
+pub(crate) fn flush(v: f32) -> f32 {
+    if v.abs() < FLUSH_BELOW { 0.0 } else { v }
+}
+
 /// One effect's running state.
 pub trait Effect {
     /// Reads the parameters at grid sample `n` (a block's first sample) and recomputes the
     /// coefficients the next [`Effect::run`] calls use.
     fn update(&mut self, n: i64);
+    /// Zeroes every state below [`FLUSH_BELOW`]; called at each grid block's start, before
+    /// [`Effect::update`].
+    fn flush(&mut self);
     /// Processes frames in place: `ch` holds 1 (mono) or 2 (L, R) slices of equal length, all
     /// inside one grid block, following the previous call's frames.
     fn run(&mut self, ch: &mut [&mut [f32]]);
@@ -123,6 +141,7 @@ impl Chain {
             let block = n - into;
             if self.loaded != Some(block) {
                 for f in &mut self.fx {
+                    f.flush();
                     f.update(block);
                 }
                 self.loaded = Some(block);
