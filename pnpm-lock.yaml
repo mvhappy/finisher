@@ -262,6 +262,12 @@ importers:
 
   packages/preview:
     dependencies:
+      '@finisher/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@finisher/core-types':
+        specifier: workspace:*
+        version: link:../core-types
       '@lottiefiles/dotlottie-web':
         specifier: 0.82.1
         version: 0.82.1

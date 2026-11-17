@@ -1,0 +1,202 @@
+/**
+ * `PreviewSession`: keeps a wasm `Session` (`fin-wasm`, 6F Task 4) current from `snapshot.get` and
+ * `ops.subscribe`. This is the API the player and the scheduler build on:
+ *
+ * ```ts
+ * const session = PreviewSession.start({ rpc, projectId, branch, fromSnapshot: Session.fromSnapshot });
+ * await session.ready;                 // the first snapshot is in (rejects when it was refused)
+ * session.current().frameJson(tl, t);  // always read `current()` afresh: the handle is replaced
+ * session.on((e) => …);                // {snapshot, applied, error} events, `epoch` tells the history
+ * await session.close();
+ * ```
+ *
+ * **One history at a time.** The session takes `snapshot.get`'s `rev` **and `generation`** together
+ * and subscribes with exactly those. `ops.subscribe` ends with `HISTORY_REWOUND` after a rewind or
+ * a rebuild, which need not show as a numeric gap (new commits may reuse the old revision numbers),
+ * so every ending that may mean "history changed" takes a **new snapshot into a new handle** and
+ * the old handle and stream are dropped; items of an old stream are never applied to a new handle.
+ * Re-snapshots happen on: `REV_GAP` or `REPLAY_FAILED` from the handle, `HISTORY_REWOUND`
+ * (a rewind, a rebuild, or `{reason: EVENTS_LAGGED}`, the server's "events were dropped"),
+ * `ENGINE_CLOSED`, a stream that ends without an error and a transport error (every reconnect).
+ * Any other `FinError` (no access, no such project) is final: the session reports it and stops.
+ * Snapshots that fail in a row back off 250 ms, 500 ms … 5 s; so do streams that end before applying anything, from the second one.
+ *
+ * The handle is a structural subset of the wasm `Session`, so tests (and a Node harness) bring a
+ * fake. `current()` handles are freed only by `close()`: a replaced handle may still be in use by
+ * a render in flight, and wasm-bindgen's finalizer reclaims it.
+ */
+import type { CommittedTx } from "@finisher/core-types";
+import { finError, isFinError, type FinErrorLike, type PreviewRpc } from "./rpc.ts";
+
+/** What the session needs of `fin-wasm`'s `Session` (which satisfies it). */
+export interface SessionHandle {
+  readonly rev: number;
+  /** The snapshot's generation as JSON; `undefined` when it had none. */
+  readonly generation: string | undefined;
+  /** One `ops.subscribe` item as JSON; returns the new rev, or throws `REV_GAP` / `REPLAY_FAILED`. */
+  apply(committedTxJson: string): number;
+  free?(): void;
+}
+
+export type FromSnapshot<S extends SessionHandle = SessionHandle> = (projectJson: string, rev: number, generationJson: string | undefined) => S;
+
+export type ResyncReason = "start" | "revGap" | "replayFailed" | "rewound" | "lagged" | "reconnect";
+
+export type SessionEvent =
+  /** A fresh handle is current (`epoch` counts them from 1). */
+  | { readonly type: "snapshot"; readonly epoch: number; readonly rev: number; readonly reason: ResyncReason }
+  | { readonly type: "applied"; readonly epoch: number; readonly rev: number }
+  /** The session stopped: the error is final. */
+  | { readonly type: "error"; readonly error: FinErrorLike };
+
+export interface PreviewSessionOptions<S extends SessionHandle = SessionHandle> {
+  readonly rpc: Pick<PreviewRpc, "snapshotGet" | "opsSubscribe">;
+  readonly projectId: string;
+  readonly branch: string;
+  readonly fromSnapshot: FromSnapshot<S>;
+  /** For tests: resolves after `ms`. */
+  readonly sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+}
+
+export const BACKOFF_FIRST_MS = 250;
+export const BACKOFF_MAX_MS = 5_000;
+
+/** Codes after which a new snapshot may help; every other coded error is final. */
+const RETRYABLE = new Set(["SERVER_TIMEOUT", "ENGINE_CLOSED", "HISTORY_REWOUND", "REV_GAP", "REPLAY_FAILED"]);
+
+const sleepFor = (ms: number, signal: AbortSignal): Promise<void> =>
+  new Promise((resolve) => {
+    const t = setTimeout(resolve, ms);
+    signal.addEventListener("abort", () => (clearTimeout(t), resolve()), { once: true });
+  });
+
+function reasonOf(e: unknown): ResyncReason {
+  if (!isFinError(e)) return "reconnect";
+  if (e.code === "REV_GAP") return "revGap";
+  if (e.code === "REPLAY_FAILED") return "replayFailed";
+  if (e.code === "HISTORY_REWOUND") return (e.details as { reason?: unknown } | undefined)?.reason === "EVENTS_LAGGED" ? "lagged" : "rewound";
+  return "reconnect";
+}
+
+/** A transport error (no `code`) or a code a new snapshot may cure. */
+const retryable = (e: unknown): boolean => !isFinError(e) || RETRYABLE.has(e.code);
+
+export class PreviewSession<S extends SessionHandle = SessionHandle> {
+  /** Resolves with the first snapshot taken; rejects with the final error when it was refused. */
+  readonly ready: Promise<void>;
+  /** Handles taken so far: 1 after the first snapshot, +1 for each re-snapshot. */
+  epoch = 0;
+  readonly #o: PreviewSessionOptions<S>;
+  readonly #abort = new AbortController();
+  readonly #listeners = new Set<(e: SessionEvent) => void>();
+  #handle: S | null = null;
+  #closed = false;
+  #done: Promise<void>;
+
+  private constructor(o: PreviewSessionOptions<S>) {
+    this.#o = o;
+    let resolve!: () => void;
+    let reject!: (e: unknown) => void;
+    this.ready = new Promise<void>((res, rej) => ((resolve = res), (reject = rej)));
+    // A caller that only watches events must not trip an unhandled rejection.
+    this.ready.catch(() => {});
+    this.#done = this.#run(resolve, reject);
+  }
+
+  static start<S extends SessionHandle = SessionHandle>(o: PreviewSessionOptions<S>): PreviewSession<S> {
+    return new PreviewSession(o);
+  }
+
+  /** The handle of the current history. Throws before the first snapshot and after `close()`. */
+  current(): S {
+    if (this.#handle === null) throw finError("PREVIEW_SESSION_CLOSED", this.#closed ? "the preview session is closed" : "the first snapshot is not in yet", {}, "await session.ready");
+    return this.#handle;
+  }
+
+  on(listener: (e: SessionEvent) => void): () => void {
+    this.#listeners.add(listener);
+    return () => void this.#listeners.delete(listener);
+  }
+
+  /** Ends the stream and frees the handle. */
+  async close(): Promise<void> {
+    if (this.#closed) return this.#done;
+    this.#closed = true;
+    this.#abort.abort();
+    await this.#done;
+    this.#handle?.free?.();
+    this.#handle = null;
+  }
+
+  #emit(e: SessionEvent): void {
+    for (const l of [...this.#listeners]) l(e);
+  }
+
+  async #run(ready: () => void, failed: (e: unknown) => void): Promise<void> {
+    const { signal } = this.#abort;
+    const sleep = this.#o.sleep ?? sleepFor;
+    let reason: ResyncReason = "start";
+    /** Snapshots that failed in a row: back off from the first. */
+    let failures = 0;
+    /** Streams in a row that ended before applying anything: back off from the second. */
+    let quiet = 0;
+    let first = true;
+    const backoff = async (): Promise<void> => {
+      const n = failures > 0 ? failures : quiet - 1;
+      if (n > 0) await sleep(Math.min(BACKOFF_FIRST_MS * 2 ** (n - 1), BACKOFF_MAX_MS), signal);
+    };
+    const stop = (e: unknown): void => {
+      if (first) failed(e);
+      if (isFinError(e)) this.#emit({ type: "error", error: e });
+    };
+    while (!this.#closed) {
+      await backoff();
+      if (this.#closed) break;
+      let handle: S;
+      let generation: NonNullable<Awaited<ReturnType<PreviewRpc["snapshotGet"]>>["generation"]>;
+      let rev: number;
+      try {
+        const snap = await this.#o.rpc.snapshotGet({ projectId: this.#o.projectId, branch: this.#o.branch });
+        if (this.#closed) break;
+        if (snap.generation === undefined) throw finError("INVALID_FORMAT", "snapshot.get gave no generation; ops.subscribe needs one (protocol 2)", {}, "use a server that speaks protocol 2");
+        generation = snap.generation;
+        rev = snap.rev;
+        handle = this.#o.fromSnapshot(JSON.stringify(snap.project), rev, JSON.stringify(generation));
+      } catch (e) {
+        if (this.#closed) break;
+        if (!retryable(e)) return stop(e);
+        failures++;
+        continue;
+      }
+      this.#handle = handle; // the old one is not freed: a render in flight may still hold it
+      this.epoch++;
+      this.#emit({ type: "snapshot", epoch: this.epoch, rev, reason });
+      if (first) ready();
+      first = false;
+      const epoch = this.epoch;
+      failures = 0;
+      let applyCount = 0;
+      // One abort per stream, so the old one stops the moment the history is replaced.
+      const streamAbort = new AbortController();
+      const stopStream = (): void => streamAbort.abort();
+      signal.addEventListener("abort", stopStream, { once: true });
+      try {
+        for await (const item of this.#o.rpc.opsSubscribe({ projectId: this.#o.projectId, branch: this.#o.branch, fromRev: rev, generation }, streamAbort.signal)) {
+          if (this.#closed || this.#handle !== handle) break;
+          const applied = handle.apply(JSON.stringify(item satisfies CommittedTx));
+          applyCount++;
+          this.#emit({ type: "applied", epoch, rev: applied });
+        }
+        reason = "reconnect";
+      } catch (e) {
+        if (this.#closed) break;
+        if (!retryable(e)) return stop(e);
+        reason = reasonOf(e);
+      } finally {
+        streamAbort.abort();
+        signal.removeEventListener("abort", stopStream);
+      }
+      quiet = applyCount > 0 ? 0 : quiet + 1;
+    }
+  }
+}
