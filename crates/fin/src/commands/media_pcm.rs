@@ -57,5 +57,5 @@ pub fn run(backend: &dyn Backend, globals: &Globals, a: &PcmArgs) -> Result<Valu
         req["wait"] = json!(false);
         return backend.project_call("media.pcm", req);
     }
-    super::bounded::call(backend, "media.pcm", req)
+    super::bounded::call(backend, "media.pcm", req, super::bounded::Follow::Ask)
 }

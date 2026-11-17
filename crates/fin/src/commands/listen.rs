@@ -11,7 +11,9 @@
 //!   track, then the notes); `--json` answers the whole `ListenResult` (`mix`, `tracks`, `notes`,
 //!   `stats`). `--no-wait` answers `{timeline, from, to, job}` at once: `fin wait <job.id>`
 //!   waits for it and `fin job show` reads its result. A waiting listen waits up to 90 s (the
-//!   budget table, D4; [`super::bounded`]), then ends `WAIT_TIMEOUT {jobs}`; the job runs on.
+//!   budget table, D4; [`super::bounded`]: it learns the job first and follows that one), then
+//!   ends `WAIT_TIMEOUT {jobs}`; the job runs on, and the fix reads its result (`fin wait
+//!   <job>`), never a re-run, which would measure again.
 //! - The mix is the master bus as the plan has it, never normalised: `fin listen` reports, it does
 //!   not change. A source this machine cannot read is a note, not an error.
 
@@ -159,7 +161,12 @@ pub fn run(backend: &dyn Backend, globals: &Globals, a: &ListenArgs) -> Result<V
         req["wait"] = json!(false);
         backend.project_call("media.listen", req.clone())?
     } else {
-        super::bounded::call(backend, "media.listen", req.clone())?
+        super::bounded::call(
+            backend,
+            "media.listen",
+            req.clone(),
+            super::bounded::Follow::Result,
+        )?
     };
     if a.no_wait {
         let mut out = json!({ "timeline": tl.id, "job": answer["job"].take() });

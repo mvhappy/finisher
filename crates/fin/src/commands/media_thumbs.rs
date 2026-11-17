@@ -111,5 +111,5 @@ pub fn run(backend: &dyn Backend, globals: &Globals, a: &ThumbsArgs) -> Result<V
         req["wait"] = json!(false);
         return backend.project_call("media.thumbs", req);
     }
-    super::bounded::call(backend, "media.thumbs", req)
+    super::bounded::call(backend, "media.thumbs", req, super::bounded::Follow::Ask)
 }

@@ -43,5 +43,5 @@ pub fn run(backend: &dyn Backend, globals: &Globals, a: &WaveArgs) -> Result<Val
         req["wait"] = json!(false);
         return backend.project_call("media.waveform", req);
     }
-    super::bounded::call(backend, "media.waveform", req)
+    super::bounded::call(backend, "media.waveform", req, super::bounded::Follow::Ask)
 }

@@ -91,7 +91,7 @@ pub fn proxy(backend: &dyn Backend, globals: &Globals, a: &ProxyArgs) -> Result<
         req["wait"] = json!(false);
         return backend.project_call("media.proxy", req);
     }
-    super::bounded::call(backend, "media.proxy", req)
+    super::bounded::call(backend, "media.proxy", req, super::bounded::Follow::Ask)
 }
 
 pub fn status(
