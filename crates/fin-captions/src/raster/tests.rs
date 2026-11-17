@@ -129,15 +129,15 @@ fn masks_lie_inside_their_planned_boxes() {
         unmeasured: None,
     };
     let bytes = font_bytes(&shaped, fonts.as_ref()).unwrap();
-    let p = prepare(&caption, &shaped, &bytes, 4.0).unwrap();
+    let p = crate::compose::prepare(&caption, &shaped, &bytes, 4.0, crate::Scaled::Quads).unwrap();
     let mut scratch = Scratch::new();
     // The drawing order of `place` and `line_boxes`: boxes, then per glyph stroke, fill.
     let mut drawn = Vec::new();
-    for r in &p.rects {
-        drawn.push(("box", boxes::render(r, &mut scratch)));
+    for (_, r) in &p.rects {
+        drawn.push(("box", crate::boxes::render(r, &mut scratch)));
     }
-    let style = Style::Stroke(stroke::style(p.pen.stroke));
     for w in &p.words {
+        let style = Style::Stroke(stroke::style(w.stroke));
         for o in &w.outlines {
             drawn.push(("stroke", Mask::render(o.path(), style, &mut scratch)));
             drawn.push((

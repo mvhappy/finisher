@@ -1691,6 +1691,7 @@ version = "0.0.0"
 dependencies = [
  "blake3",
  "fin-audio",
+ "fin-captions",
  "fin-codecs",
  "fin-compositor",
  "fin-container",

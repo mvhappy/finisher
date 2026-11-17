@@ -171,6 +171,16 @@ impl Image {
 }
 
 impl Planned<'_> {
+    /// The pixel box it is drawn into, `[left, top, right, bottom]`.
+    pub(crate) fn rect(&self) -> [i32; 4] {
+        [
+            self.left,
+            self.top,
+            self.left + self.width as i32,
+            self.top + self.height as i32,
+        ]
+    }
+
     /// The decoded, scaled image; `None` when the PNG does not decode (as its header said).
     pub(crate) fn render(&self) -> Option<Image> {
         let (src, sw, sh) = decode(self.png)?;

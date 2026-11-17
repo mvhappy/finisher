@@ -9,7 +9,8 @@
 //! **The boxes.** Behind each line with ink, a rectangle `padding` px around the line's box
 //! (its ink box horizontally, its line advance vertically: `LineBox {x, width, top, height}`),
 //! with corners of `radius` px, clamped to half the box's shorter side on both axes (a larger
-//! radius gives round ends, as a pill); lines' boxes that overlap are drawn as their union.
+//! radius gives round ends, as a pill); lines' boxes that overlap are drawn as their union. A
+//! line's box follows its words' animation (6D Task 20, [`LineMotion`]).
 
 use fin_core::CoreError;
 use fin_core::eval::{CaptionPaint, CaptionPlan};
@@ -18,6 +19,7 @@ use serde_json::json;
 use zeno::{Command, Fill, PathBuilder, Scratch, Style};
 
 use crate::ShapedText;
+use crate::animate::LineMotion;
 use crate::limits::Plan;
 use crate::paint::{length, premultiply};
 use crate::raster::Mask;
@@ -77,15 +79,17 @@ pub(crate) struct RoundRect {
     r: f64,
 }
 
-/// The background boxes of `layout`'s lines, in line order (none without a visible
-/// background), at `scale` output px per frame px, each planned (and checked) in `plan`
-/// before any is drawn.
+/// The background boxes of `layout`'s lines, in line order with their line's index (none
+/// without a visible background), at `scale` output px per frame px, each line's moved by its
+/// words' common offset and left out when its opacity is 0 (`lines`, [`LineMotion`]), each
+/// planned (and checked) in `plan` before any is drawn.
 pub(crate) fn line_boxes(
     layout: &TextLayout,
     paint: &CaptionPaint,
     scale: f64,
+    lines: &[LineMotion],
     plan: &mut Plan,
-) -> Result<Vec<RoundRect>, CoreError> {
+) -> Result<Vec<(usize, RoundRect)>, CoreError> {
     let Some(b) = paint.background.as_ref() else {
         return Ok(Vec::new());
     };
@@ -93,9 +97,13 @@ pub(crate) fn line_boxes(
         return Ok(Vec::new());
     }
     let (pad, radius) = (length(b.padding), length(b.radius));
-    let [ox, oy] = paint.origin;
     let mut out = Vec::with_capacity(layout.lines.len());
-    for line in layout.lines.iter().filter(|l| l.width > 0 && l.height > 0) {
+    for (i, line) in layout.lines.iter().enumerate() {
+        let m = lines[i];
+        if line.width <= 0 || line.height <= 0 || m.opacity <= 0.0 {
+            continue;
+        }
+        let (ox, oy) = (paint.origin[0] + m.offset[0], paint.origin[1] + m.offset[1]);
         let x = (ox + f64::from(line.x) / 64.0 - pad) * scale;
         let y = (oy + f64::from(line.top) / 64.0 - pad) * scale;
         let w = (f64::from(line.width) / 64.0 + 2.0 * pad) * scale;
@@ -106,7 +114,7 @@ pub(crate) fn line_boxes(
         let (x1, y1) = (f64::from(fx + fw), f64::from(fy + fh));
         plan.add("background box", f64::from(fx), f64::from(fy), x1, y1)?;
         let r = (radius * scale).min(w / 2.0).min(h / 2.0);
-        out.push(RoundRect { x, y, w, h, r });
+        out.push((i, RoundRect { x, y, w, h, r }));
     }
     Ok(out)
 }

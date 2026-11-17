@@ -126,7 +126,7 @@ mod tests {
         let b = raster(small, &pb);
         let first = |p: &FramePair| match p.a {
             Picture::Rgba(r) => r.data[0],
-            Picture::Yuv(_) => unreachable!(),
+            Picture::Yuv(_) | Picture::Part(_) => unreachable!(),
         };
         for (w, want, blends) in [
             (0.0, 1, false),

@@ -6,11 +6,14 @@
 //! model allows (a 1000 px size at scale 16, a 500 px padding at scale 8) is refused having
 //! allocated next to nothing.
 //!
+//! **Word quads** (6D Task 20) are rasters of their own, planned after the block in the same
+//! [`Plan`] ([`Plan::next_raster`]): their masks count against [`MAX_MASK_PIXELS`] with the
+//! block's, and the block's and every quad's pixels together against [`MAX_RASTER_PIXELS`].
+//!
 //! **Peak memory** of an accepted raster: the masks and the emoji images (1 and 4 B/px, at most
-//! [`MAX_MASK_PIXELS`] bytes together), the accumulation (16 B/px), and either one coverage
-//! plane while a layer is composited or the output while it is quantised (4 B/px; a plane is
-//! dropped before quantising): at most `20 × MAX_RASTER_PIXELS + MAX_MASK_PIXELS` bytes =
-//! 192 MiB, plus the glyph outlines and, while one emoji is decoded (before the accumulation
+//! [`MAX_MASK_PIXELS`] bytes together), one accumulation at a time (16 B/px: the block's, then
+//! each quad's), and the outputs (4 B/px, every raster's together) or a coverage plane while a
+//! layer is composited: at most `20 × MAX_RASTER_PIXELS + MAX_MASK_PIXELS` bytes = 192 MiB, plus the glyph outlines and, while one emoji is decoded (before the accumulation
 //! exists), at most 8 MiB of its scratch (`emoji`). A mask's box is planned from zeno's own
 //! bounds of its styled path, so the masks drawn lie inside the plan; `raster::draw` checks
 //! the drawn union again before it
@@ -57,6 +60,10 @@ fn out_of_range(what: &str) -> CoreError {
 pub(crate) struct Plan {
     union: Option<[f64; 4]>,
     pixels: f64,
+    /// The pixels of the rasters planned before the current one (a block's word quads are
+    /// rasters of their own, 6D Task 20): with the current union, at most
+    /// [`MAX_RASTER_PIXELS`] together.
+    rasters: f64,
     /// Every planned box `[left, top, right, bottom]`, in planning order (tests compare them
     /// with the masks drawn).
     #[cfg(test)]
@@ -101,7 +108,20 @@ impl Plan {
         let u = self.union.get_or_insert([l, t, r, b]);
         *u = [u[0].min(l), u[1].min(t), u[2].max(r), u[3].max(b)];
         let [ul, ut, ur, ub] = *u;
-        check("raster", ur - ul, ub - ut)
+        check("raster", ur - ul, ub - ut)?;
+        let all = self.rasters + (ur - ul) * (ub - ut);
+        if all > MAX_RASTER_PIXELS as f64 {
+            return Err(too_large("rasters", all, 1.0));
+        }
+        Ok(())
+    }
+
+    /// Ends the current raster: the masks planned next belong to another bitmap (a word
+    /// quad), whose union starts empty; the masks' bytes and the rasters' pixels count on.
+    pub(crate) fn next_raster(&mut self) {
+        if let Some([l, t, r, b]) = self.union.take() {
+            self.rasters += (r - l) * (b - t);
+        }
     }
 }
 
@@ -144,5 +164,13 @@ mod tests {
         p.add("box", 0.0, 0.0, 10.0, 10.0).unwrap();
         let e = p.add("box", 16_000.0, 0.0, 16_400.0, 10.0).unwrap_err();
         assert_eq!(e.details["what"], "raster");
+        // A second raster far away is its own union, but the two rasters' pixels add up.
+        let mut p = Plan::default();
+        p.add("block", 0.0, 0.0, 2048.0, 2048.0).unwrap();
+        p.next_raster();
+        p.add("quad", 16_000.0, 0.0, 17_024.0, 1024.0).unwrap();
+        p.next_raster();
+        let e = p.add("quad", 0.0, 0.0, 2048.0, 2048.0).unwrap_err();
+        assert_eq!(e.details["what"], "rasters");
     }
 }
