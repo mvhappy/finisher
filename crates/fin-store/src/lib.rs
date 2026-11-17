@@ -239,8 +239,9 @@ pub struct Store {
     follow: status::Follow,
     /// `finisher.project.json` needs a newer Finisher (`NEWER_FORMAT`).
     file_newer: bool,
-    /// The sync kind detected at open that the project file does not record yet: the holder
-    /// writes it (`storage_kind::sync_marker`, D1, SYNC-4).
+    /// The detected kind the holder writes into the project file's `storage`: a sync kind the
+    /// file does not record yet (`storage_kind::sync_marker`, D1, SYNC-4), or the detected kind
+    /// where the file has no `storage`. Never the override.
     sync_marker: Option<storage_kind::StorageKind>,
     /// Its `collect` flag as last read (`collect.rs`).
     collect: collect::CollectPolicy,

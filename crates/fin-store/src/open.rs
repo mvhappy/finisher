@@ -155,7 +155,10 @@ impl Store {
         let detected = storage_kind::detect(project_dir, None);
         let recorded = file.storage.as_deref();
         let kind = storage_kind::combine(detected, recorded, file.storage_override.as_ref());
-        let marker = storage_kind::sync_marker(detected, recorded);
+        // What `storage` should hold: the sync marker, or the detected kind for a file that
+        // records none. Never the override (§3.5).
+        let marker = storage_kind::sync_marker(detected, recorded)
+            .or_else(|| recorded.is_none().then_some(detected));
         let plan = rebuild::Plan {
             db_path: &db_path,
             project_dir,
@@ -291,8 +294,8 @@ impl Store {
     }
 
     /// Writes the genesis of a sub-project 2 project into its file (module docs, step 8), and
-    /// the sync marker: a sync kind detected here into a file that records none (D1, SYNC-4;
-    /// [`storage_kind::sync_marker`]). A failure is not fatal: the next open by the holder
+    /// `storage`: a sync kind detected here into a file that records none (D1, SYNC-4;
+    /// [`storage_kind::sync_marker`]), or the detected kind into a file with no `storage`. A failure is not fatal: the next open by the holder
     /// tries again.
     fn backfill_genesis(&mut self, mut file: ProjectFile) -> Result<(), StoreError> {
         if file.genesis.is_none() {
@@ -306,12 +309,11 @@ impl Store {
             file.format_version = Some(project_file::FORMAT_VERSION);
             file.min_reader_version = Some(project_file::MIN_READER_VERSION);
         }
-        // The marker, else what the file records, else the kind in use (the file had none).
-        file.storage = self
-            .sync_marker
-            .map(|k| k.to_string())
-            .or(file.storage)
-            .or_else(|| Some(self.storage_kind().to_string()));
+        // The marker (a detected sync kind, or the detected kind where the file had none), else
+        // what the file records. Never `storageOverride` (§3.5).
+        if let Some(k) = self.sync_marker {
+            file.storage = Some(k.to_string());
+        }
         let _ = pf::write(&self.project_dir, &file);
         Ok(())
     }

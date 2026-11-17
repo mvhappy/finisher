@@ -143,3 +143,31 @@ fn holder_records_a_detected_sync_folder() {
     let s = Store::open(server.path(), proj.path()).unwrap();
     assert_eq!(s.storage_kind(), StorageKind::Sync(Provider::Syncthing));
 }
+
+/// Review of SYNC-4: a legacy file (no `genesis`, no `storage`) opened under a temporary
+/// `storageOverride` records the *detected* kind, never the override, so removing the
+/// override restores the detected kind.
+#[test]
+fn backfill_never_records_the_override() {
+    let (server, proj) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    make(server.path(), proj.path());
+    let mut v = project_json(proj.path());
+    let o = v.as_object_mut().unwrap();
+    o.remove("genesis");
+    o.remove("storage");
+    o.insert("storageOverride".into(), json!("sync:dropbox"));
+    std::fs::write(
+        proj.path().join("finisher.project.json"),
+        serde_json::to_vec(&v).unwrap(),
+    )
+    .unwrap();
+    let s = Store::open(server.path(), proj.path()).unwrap();
+    assert_eq!(s.storage_kind(), StorageKind::Sync(Provider::Dropbox));
+    s.close().unwrap();
+    let v = project_json(proj.path());
+    assert!(v.get("genesis").is_some(), "the backfill ran");
+    assert_eq!(v["storage"], "local", "the detected kind, not the override");
+    set_override(proj.path(), None);
+    let s = Store::open(server.path(), proj.path()).unwrap();
+    assert_eq!(s.storage_kind(), StorageKind::Local);
+}
