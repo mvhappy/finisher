@@ -34,8 +34,13 @@ test("main_build_instantiates", async (t) => {
   const wasm = await loadMain();
   assert.equal(typeof wasm.version(), "string");
   assert.match(wasm.version(), /^\d+\.\d+\.\d+/);
-  // The placeholder is the only export the main build is asserted to have here.
-  assert.deepEqual(Object.keys(wasm).filter((k) => typeof wasm[k] === "function" && !/^(initSync|default|__wbg)/.test(k)).sort(), ["version"]);
+  // The main build's exact export set, so a stray export fails: each binding task that adds one
+  // adds its name here (and asserts its own surface beside it, as the session's does in
+  // crates/fin-wasm/tests/node/t0.mjs `node_session_exports_present`). `default` and `initSync`
+  // are wasm-bindgen's loaders, not bindings.
+  const LOADERS = ["default", "initSync"];
+  assert.deepEqual(Object.keys(wasm).filter((k) => !LOADERS.includes(k)).sort(), ["Session", "version"]);
+  for (const k of LOADERS) assert.equal(typeof wasm[k], "function", k);
 });
 
 test("moduleImports_sees_an_import", () => {
