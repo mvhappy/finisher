@@ -157,6 +157,16 @@ test("python lock: a cached release within the TTL is not looked up; one with no
   assert.equal(asked, 1);
 });
 
+test("python lock: a cached release dated in the future (clock skew) is looked up again", async () => {
+  const lock = "p==1.0 \\\n    --hash=sha256:aa\n";
+  const future = new Date(NOW.getTime() + 60_000).toISOString();
+  const cache = { "p@1.0": { ...release([["aa", ago(30)]]), checkedAt: future } };
+  let asked = 0;
+  await checkPythonLock(lock, async () => (asked++, release([["aa", ago(30)]])), { now: NOW, days: 7, cache });
+  assert.equal(asked, 1);
+  assert.equal(cache["p@1.0"].checkedAt, NOW.toISOString());
+});
+
 test("fetchRelease reads each file's SHA-256, upload time and yank flag, and the release's", async () => {
   let seen;
   const fetchFn = async (url, init) => {

@@ -83,8 +83,12 @@ export async function fetchRelease(name, version, { fetchFn = fetch, sleep = def
 }
 
 const isRelease = (r) => r && typeof r === "object" && Array.isArray(r.files);
-/** A cached release checked within the TTL (an entry with no `checkedAt` is stale). */
-const isFresh = (r, now) => isRelease(r) && now.getTime() - Date.parse(r.checkedAt) <= PYPI_CACHE_TTL_MS;
+/** A cached release checked within the TTL (an entry with no `checkedAt`, or one dated in the
+ * future by clock skew, is stale). */
+const isFresh = (r, now) => {
+  const age = now.getTime() - Date.parse(r?.checkedAt);
+  return isRelease(r) && age >= 0 && age <= PYPI_CACHE_TTL_MS;
+};
 const latest = (times) => times.filter((t) => typeof t === "string").sort().at(-1);
 
 /** `{at, problems}` for one locked package against its PyPI release (see the header). */

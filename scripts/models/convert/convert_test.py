@@ -181,7 +181,7 @@ class Install(unittest.TestCase):
         with open(os.path.join(self.store, sha, "model.json")) as f:
             return json.load(f)
 
-    def test_layout_is_read_only_with_provenance_beside_the_store(self):
+    def test_layout_is_read_only_with_provenance_inside_the_store(self):
         records.install(self.record, self.out, self.store)
         final = os.path.join(self.store, self.sha)
         self.assertEqual(sorted(os.listdir(final)), ["a.onnx", "model.json"])

@@ -6,7 +6,7 @@ and commands.  python convert.py MODEL... --upstream DIR --out DIR [--store DIR]
 Each upstream file is fetched at its pinned commit into --upstream and verified (size, SHA-256).
 Each model lands in <out>/<model>/ as a file set plus conversion.json; every export is checked in
 ONNX Runtime against PyTorch and the run fails above the limits. --store installs each set as
-<store>/<set sha256>/ with model.json (plan 8C, Decision 10).
+<store>/<model id>/ with model.json (a set's digest, or a url-form file's own hash) (plan 8C, Decision 10).
 """
 import argparse, gc, importlib.machinery, json, os, resource, shutil, subprocess, sys, time, types
 import urllib.error, urllib.request

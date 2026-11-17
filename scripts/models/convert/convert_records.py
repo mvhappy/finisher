@@ -89,7 +89,7 @@ def make_writable(path):
 
 def install(record, out, store, log=print):
     """<store>/<sha256>/ with every file at its name and model.json, files 0444 in a 0555
-    directory (Decision 10); conversion.json goes beside the sets, <store>/.provenance/<sha256>.json."""
+    directory (Decision 10); conversion.json goes inside the store root, <store>/.provenance/<sha256>.json."""
     files = record["outputs"]
     sha, total = record_id(record)
     final, tmp = os.path.join(store, sha), os.path.join(store, ".tmp-" + sha)
