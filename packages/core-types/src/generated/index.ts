@@ -224,6 +224,13 @@ export type StopReason = "endTurn" | "toolUse" | "maxTokens" | "stopSequence" | 
  */
 export type Align = "left" | "center" | "right";
 /**
+ * An analysis artifact: `ar:<kind>:<hex16>`, the hex being the first 16 lower-case hex digits of BLAKE3 over the recipe's canonical JSON.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ArtifactRef".
+ */
+export type ArtifactRef = string;
+/**
  * What an artifact is. A closed enum: `transcript` is made in 8C; the others are reserved by
  * name for 8D–8F (they parse, and the host refuses them `ANALYZER_NOT_FOUND` until their batch).
  *
@@ -232,12 +239,12 @@ export type Align = "left" | "center" | "right";
  */
 export type ArtifactKind = "transcript" | "scenes" | "loudness" | "audioClasses" | "beats" | "tracks" | "cropPath";
 /**
- * An analysis artifact: `ar:<kind>:<hex16>`, the hex being the first 16 lower-case hex digits of BLAKE3 over the recipe's canonical JSON.
+ * The runtime's provider class: part of the recipe, since GPU results differ (pl §8.1).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "ArtifactRef".
+ * via the `definition` "RuntimeProvider".
  */
-export type ArtifactRef = string;
+export type RuntimeProvider = "cpu" | "gpu";
 /**
  * `analysis.get`'s reply: a file in `in/`, or one page.
  *
@@ -266,13 +273,6 @@ export type AnalysisGetReply =
       page: number;
       pages: number;
     };
-/**
- * The runtime's provider class: part of the recipe, since GPU results differ (pl §8.1).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "RuntimeProvider".
- */
-export type RuntimeProvider = "cpu" | "gpu";
 /**
  * The media an analyzer applies to.
  *
@@ -3295,6 +3295,155 @@ export interface AgentTurn {
   weights: Weights;
 }
 /**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AnalysisCacheStatus".
+ */
+export interface AnalysisCacheStatus {
+  /**
+   * Entries per kind (kinds with none left out).
+   */
+  byKind: {
+    [k: string]: number;
+  };
+  bytes: number;
+  /**
+   * `analysis.cacheMaxGiB` in bytes (default 2 GiB).
+   */
+  capBytes: number;
+  entries: number;
+  /**
+   * Entries held by at least one pin.
+   */
+  pinned: number;
+}
+/**
+ * A commit's answer: the entry, and whether the ref was cached already (the first commit wins).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AnalysisCommitted".
+ */
+export interface AnalysisCommitted {
+  entry: AnalysisEntry;
+  existed: boolean;
+}
+/**
+ * One artifact in the host's analysis cache (`<server-data>/cache/analysis/`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AnalysisEntry".
+ */
+export interface AnalysisEntry {
+  artifact: ArtifactRef;
+  /**
+   * The artifact file's size.
+   */
+  bytes: number;
+  /**
+   * BLAKE3 of the artifact file (lower-case hex).
+   */
+  contentBlake3: string;
+  /**
+   * Unix ms.
+   */
+  createdAt: number;
+  /**
+   * The input's duration the artifact was validated against.
+   */
+  durationMs: number;
+  /**
+   * The analyzed source's content fingerprint (the recipe's).
+   */
+  fingerprint: string;
+  kind: ArtifactKind;
+  /**
+   * Unix ms: eviction is least recently used first.
+   */
+  lastUseAt: number;
+  recipe: Recipe;
+}
+/**
+ * Everything that can change an artifact's content (pl §8.1).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Recipe".
+ */
+export interface Recipe {
+  input: RecipeInput;
+  runtime: RuntimeClass;
+  spec: RecipeSpec;
+}
+/**
+ * Where the analyzed input came from on this machine.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RecipeInput".
+ */
+export interface RecipeInput {
+  feed: FeedRef;
+  /**
+   * The source's content fingerprint.
+   */
+  fingerprint: string;
+  /**
+   * The stream index within the source.
+   */
+  stream: number;
+}
+/**
+ * The audio (or frame) feed the analyzer read: 6C's `pcm16m` key and stage versions
+ * (media §7.2: stage version `<recipe>.<RENDER_VERSION>.<AUDIO_VERSION>`) and the decoder
+ * class that produced the samples. Shared with `fin-plugin-api`'s host calls.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FeedRef".
+ */
+export interface FeedRef {
+  audioVersion: number;
+  decoderClass: string;
+  recipe: string;
+  recipeVersion: number;
+  renderVersion: number;
+}
+/**
+ * The inference runtime that ran the models.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RuntimeClass".
+ */
+export interface RuntimeClass {
+  /**
+   * The ONNX Runtime version loaded.
+   */
+  ort: string;
+  provider: RuntimeProvider;
+}
+/**
+ * The portable part of a recipe: no fingerprint, no runtime class. fc §3.3's effect ABI 2
+ * `artifact` mode stores it as an item's input; each machine re-derives the full recipe.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RecipeSpec".
+ */
+export interface RecipeSpec {
+  /**
+   * The analyzer contribution's id.
+   */
+  analyzer: string;
+  /**
+   * The manifest's analyzer version (for `@finisher/speech`, `<semver>+s<SPEECH_VERSION>`).
+   */
+  analyzerVersion: string;
+  /**
+   * The models' SHA-256s (64 lower-case hex digits each); a set: the canonical form sorts it.
+   */
+  models: string[];
+  /**
+   * The resolved params, defaults included: an object of integers, strings, booleans,
+   * arrays and objects (no floats).
+   */
+  params: unknown;
+}
+/**
  * `analysis.find` (reach-checked): the newest artifact of `kind` for the input whose recipe
  * matches this host's runtime class.
  *
@@ -3311,6 +3460,18 @@ export interface AnalysisFind {
  */
 export interface AnalysisFindReply {
   ref?: ArtifactRef;
+}
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AnalysisGcResult".
+ */
+export interface AnalysisGcResult {
+  /**
+   * What the cache holds after.
+   */
+  bytes: number;
+  evicted: number;
+  freedBytes: number;
 }
 /**
  * `analysis.get` (`project:read` or `media:read`, reach-checked). Inline pages are at most
@@ -3432,88 +3593,6 @@ export interface ModelPath {
    * The model's (or file set's) SHA-256.
    */
   sha256: string;
-}
-/**
- * Everything that can change an artifact's content (pl §8.1).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "Recipe".
- */
-export interface Recipe {
-  input: RecipeInput;
-  runtime: RuntimeClass;
-  spec: RecipeSpec;
-}
-/**
- * Where the analyzed input came from on this machine.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "RecipeInput".
- */
-export interface RecipeInput {
-  feed: FeedRef;
-  /**
-   * The source's content fingerprint.
-   */
-  fingerprint: string;
-  /**
-   * The stream index within the source.
-   */
-  stream: number;
-}
-/**
- * The audio (or frame) feed the analyzer read: 6C's `pcm16m` key and stage versions
- * (media §7.2: stage version `<recipe>.<RENDER_VERSION>.<AUDIO_VERSION>`) and the decoder
- * class that produced the samples. Shared with `fin-plugin-api`'s host calls.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "FeedRef".
- */
-export interface FeedRef {
-  audioVersion: number;
-  decoderClass: string;
-  recipe: string;
-  recipeVersion: number;
-  renderVersion: number;
-}
-/**
- * The inference runtime that ran the models.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "RuntimeClass".
- */
-export interface RuntimeClass {
-  /**
-   * The ONNX Runtime version loaded.
-   */
-  ort: string;
-  provider: RuntimeProvider;
-}
-/**
- * The portable part of a recipe: no fingerprint, no runtime class. fc §3.3's effect ABI 2
- * `artifact` mode stores it as an item's input; each machine re-derives the full recipe.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "RecipeSpec".
- */
-export interface RecipeSpec {
-  /**
-   * The analyzer contribution's id.
-   */
-  analyzer: string;
-  /**
-   * The manifest's analyzer version (for `@finisher/speech`, `<semver>+s<SPEECH_VERSION>`).
-   */
-  analyzerVersion: string;
-  /**
-   * The models' SHA-256s (64 lower-case hex digits each); a set: the canonical form sorts it.
-   */
-  models: string[];
-  /**
-   * The resolved params, defaults included: an object of integers, strings, booleans,
-   * arrays and objects (no floats).
-   */
-  params: unknown;
 }
 /**
  * One analyzer.
