@@ -4,6 +4,7 @@
 import { randomBytes } from "node:crypto";
 import { PipeClient, PipeServer, pipeClientOpenFlags } from "@finisher/fin-node";
 import { describe, expect, test } from "vitest";
+import { NdjsonClient } from "../src/console/ndjson.ts";
 import { type NativePipe, openNativePipe, pipeDuplex, usesNativePipe } from "../src/console/pipe-client.ts";
 
 const SECURITY_SQOS_PRESENT = 0x0010_0000;
@@ -94,6 +95,39 @@ describe("the console's pipe client (CTRL-2)", () => {
     const err = new Promise<Error>((r) => d.once("error", r));
     d.resume();
     expect(((await err) as { code?: string }).code).toBe("IO_ERROR");
+  });
+});
+
+describe("pipe failures reach the console's calls, not the process (CTRL-2 review)", () => {
+  const unavailable = { ok: false, error: { code: "SERVER_UNAVAILABLE" } };
+  const ioError = () => Object.assign(new Error("pipe I/O failed"), { code: "ERROR_BROKEN_PIPE" });
+
+  test("a read that fails mid-call fails the open calls with SERVER_UNAVAILABLE", async () => {
+    let failRead!: () => void;
+    const pipe: NativePipe = {
+      read: () => new Promise((_, reject) => (failRead = () => reject(ioError()))),
+      write: async () => {},
+      close: () => {},
+    };
+    const c = NdjsonClient.fromStream(pipeDuplex(pipe));
+    const call = c.call("server.status", {});
+    await new Promise((r) => setTimeout(r, 10));
+    failRead();
+    expect(await call).toMatchObject(unavailable);
+    await c.closed();
+  });
+
+  test("a write that fails (the server went away) fails the call with SERVER_UNAVAILABLE", async () => {
+    const pipe: NativePipe = {
+      read: () => new Promise(() => {}),
+      write: () => Promise.reject(ioError()),
+      close: () => {},
+    };
+    const c = NdjsonClient.fromStream(pipeDuplex(pipe));
+    expect(await c.call("server.status", {})).toMatchObject(unavailable);
+    await c.closed();
+    // Closing a client whose stream already failed resolves.
+    await c.close();
   });
 });
 

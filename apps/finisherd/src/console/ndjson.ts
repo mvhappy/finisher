@@ -28,6 +28,10 @@ export class NdjsonClient {
     this.#socket = socket;
     socket.setEncoding("utf8");
     socket.on("data", (d: string) => this.#onData(d));
+    // A failed read or write (the server went away mid-call) ends the stream: `close` below
+    // fails what is open with SERVER_UNAVAILABLE. Without a listener the error would kill the
+    // process (the native pipe's `Duplex` has no other; review of CTRL-2).
+    socket.on("error", () => {});
     // A request still open when the server goes away fails instead of hanging.
     socket.on("close", () => {
       const gone = { ok: false as const, error: { _tag: "FinError", code: "SERVER_UNAVAILABLE", message: "the server closed the connection", details: {} } };
@@ -36,12 +40,17 @@ export class NdjsonClient {
     });
   }
 
+  /** A client over a stream that is already open (the native Windows pipe; tests). */
+  static fromStream(stream: Duplex): NdjsonClient {
+    return new NdjsonClient(stream);
+  }
+
   /**
    * `path`: the local socket; `{host, port}`: TCP (the agent listener, plan 7C Task 6). A
    * Windows named pipe opens natively at the identification level (`pipe-client.ts`, CTRL-2).
    */
   static async connect(path: string | { readonly host: string; readonly port: number }): Promise<NdjsonClient> {
-    if (usesNativePipe(path)) return new NdjsonClient(await openNativePipe(path));
+    if (usesNativePipe(path)) return NdjsonClient.fromStream(await openNativePipe(path));
     return new Promise((resolve, reject) => {
       const socket = connect(typeof path === "string" ? { path } : { host: path.host, port: path.port });
       socket.once("connect", () => resolve(new NdjsonClient(socket)));
