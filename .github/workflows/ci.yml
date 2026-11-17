@@ -207,6 +207,12 @@ jobs:
         run: cargo install cargo-deny --locked --version 0.20.2
       - name: Gates
         run: pnpm gates
+        env:
+          # The commit-message gate's range (scripts/check-commit-messages.mjs, audit XCUT-12): the
+          # commits this push or PR adds. A PR's checkout HEAD is GitHub's synthetic merge, so the
+          # PR's own head is named; a new branch's push (before = zeros) uses the default bases.
+          FIN_GATE_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          FIN_GATE_HEAD: ${{ github.event.pull_request.head.sha }}
 
   # The escape suites as one runner (plan 7C Task 13): every profile's cases on each OS, as
   # the runner's own non-root user. Linux runs with FIN_REQUIRE_LANDLOCK=1 (set by the script),

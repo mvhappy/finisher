@@ -59,7 +59,7 @@ These follow the research summarised in §7.
 
 ## 3. Stage 4A — durable storage
 
-**State (2026-11-05):** implemented on branch `sp4a-durable-storage` (plan `docs/superpowers/plans/2026-11-04-sub-project-4a-durable-storage.md`, Tasks 1–18). The cross-host and sync-folder validation (Task 19) has not run yet: see §3.13. This section describes 4A **as built**. The crate module docs in `crates/fin-store/src/` hold the exact rules, and this section names them where they matter.
+**State (2026-11-05):** implemented on branch `sp4a-durable-storage` (plan `docs/superpowers/plans/2026-11-04-sub-project-4a-durable-storage.md`, Tasks 1–18). The cross-host and sync-folder validation (Task 19) has run in part, and 4A was merged into the integration branch on 2026-11-06 before it finished: see §3.13. This section describes 4A **as built**. The crate module docs in `crates/fin-store/src/` hold the exact rules, and this section names them where they matter.
 
 **Decisions taken by the 4A plan** (the earlier draft left these open):
 
@@ -885,9 +885,9 @@ All landed (plan Tasks 16–17):
 
 **Acceptance:** all of the above pass, or are recorded as blocked with a reason; an SP2-era project opens after migration with identical state (done); the e2e storage scenario passes (done).
 
-### 3.13 Validation results (Task 19) — pending
+### 3.13 Validation results (Task 19) — partly run
 
-Task 19 has not run. 4A is not mergeable until it has. Each item below was written from the spec and §27.9 without being exercised on the real systems, and Task 19 must measure or confirm it. Results go here as durable conclusions; raw runs stay in `archive/`.
+Task 19 ran in part on 2026-11-05: the dated results below. An item without one, or whose result names what was not tested, is still open (TASKS.md 4A lists the open rows). 4A was merged before Task 19 finished: on 2026-11-06 `36fe7e04` merged `sp4a-durable-storage` into `sp4b-history`, the commit the integration branch `sp4c-edit-breadth` was started from (TASKS.md 4A records the merge). The open sync-folder items (11 beyond iCloud Drive and a File Provider folder, 12, the sync-folder half of 15, and 16 across devices) block calling sync folders validated. Each item was first written from the spec and §27.9 without being exercised on the real systems, and Task 19 measures or confirms it. Results go here as durable conclusions; raw runs stay in `archive/`.
 
 1. **Full suites** on Windows 11 and the Linux VM: `cargo test --workspace`, `pnpm test`, `pnpm gates`, `pnpm e2e`. macOS code paths have so far only been type-checked from Linux.
    - *Linux VM, 2026-11-05:* all pass (555 Rust, 85 JS, 32 gate tests, `pnpm gates`, both e2e scenarios).
@@ -945,7 +945,7 @@ Task 19 has not run. 4A is not mergeable until it has. Each item below was writt
 
 ## 4. Stage 4B — history
 
-**State (2026-11-06):** implemented on branch `sp4b-history`, stacked on `sp4a-durable-storage` (plan `docs/superpowers/plans/2026-11-05-sub-project-4b-history.md`, Tasks 1–21). The cross-platform and cross-host validation (Task 23) has not run yet: see §4.8. This section describes 4B **as built**. The module docs of `fin-core::{record, rebase, branch, history}` and `fin-store::{branch, derived, history_ops, import, recover}` hold the exact rules; code comments cite the plan's decision numbers, which the table below keeps. The interfaces (RPCs, `fin` commands, error codes) are in §3.10, rows marked 4B.
+**State (2026-11-06):** implemented on branch `sp4b-history`, stacked on `sp4a-durable-storage` (plan `docs/superpowers/plans/2026-11-05-sub-project-4b-history.md`, Tasks 1–21). The cross-platform and cross-host validation (Task 23) ran on 2026-11-06 (§4.8), and 4B was merged into the integration branch the same day, after the current 4A was merged into it (`36fe7e04`; §3.13 for 4A's own Task 19). This section describes 4B **as built**. The module docs of `fin-core::{record, rebase, branch, history}` and `fin-store::{branch, derived, history_ops, import, recover}` hold the exact rules; code comments cite the plan's decision numbers, which the table below keeps. The interfaces (RPCs, `fin` commands, error codes) are in §3.10, rows marked 4B.
 
 **Decisions taken by the 4B plan** (the earlier draft left these open):
 
@@ -1735,7 +1735,7 @@ Test-first; the validation repro is the regression test.
 | Risk | Mitigation |
 |---|---|
 | Lease v3 still split-brains on a host pair not yet tested (Linux SMB client, real skew) | 4A cross-host matrix gates the merge; reader-side epoch fencing caps the damage to quarantine |
-| The lease was written from the spec, not the spike code, and its Windows/macOS paths are only type-checked from Linux | Task 19 (§3.13) runs every OS and host pair before merge; a late write that slips past fencing is rewound by followers (§3.6.2 step 6a) |
+| The lease was written from the spec, not the spike code, and its Windows/macOS paths are only type-checked from Linux | Task 19 (§3.13) ran every OS and host pair (items 1–2); a late write that slips past fencing is rewound by followers (§3.6.2 step 6a) |
 | Storage-kind detection misses a sync setup, enabling automatic takeover on an advisory lease | Detection leans to sync on ambiguous evidence; real installs checked in Task 19; `storageOverride` for the rest |
 | Compaction deletes another machine's only copy of a record | Holder-only, fenced deletes; grace from the packs' arrival; equivalence re-resolve before deleting; never deletes off-chain segments; abandons on any contradiction |
 | Sync providers break temp-then-rename | Sync-folder test rows (iCloud: temp-then-rename is safe, §3.13 item 16). The fallback of unique final names written directly is unsafe on iCloud, which uploads partial files |
