@@ -1,9 +1,10 @@
 //! `media.templateCheck` v1 (6D Decisions 17 and 27, spec §11.1): the dotLottie in
 //! `in/template.lottie` read by fin-probe's bounded reader (as a look reads it), prepared as a
 //! look prepares it (`fin_graphics::lottie::prepare`), loaded by thorvg, and its first, middle
-//! and last frames drawn, then the middle one again with every slot at a value other than its
-//! default (`fin_graphics::lottie::check_values`; each text slot a picture of the check's own,
-//! written into the template as a look writes `fin-captions`' raster), at
+//! and last frames drawn, then the middle one again with every slot a property of the template
+//! uses at a value other than its default (`fin_graphics::lottie::{check_values,
+//! bound_values}`: a declared slot nothing uses is skipped; each text slot a picture of the
+//! check's own, written into the template as a look writes `fin-captions`' raster), at
 //! [`TEMPLATE_CHECK_SIDE`] px on the longer side. **Cold and single-use:** a worker started for
 //! it serves this one job and exits (a warm worker refuses it), so a template that crashes
 //! thorvg, hangs it or exhausts memory ends only this process; `finisherd` maps that end to the
@@ -51,7 +52,10 @@ const READ_LIMIT: u64 = 256 << 20;
 /// loadFailed}` (the file is no template thorvg may load).
 fn verdict(e: CoreError) -> JobError {
     if e.code == "UNSUPPORTED_CONTAINER" {
-        let why = e.details["reason"].as_str().unwrap_or(&e.message).to_string();
+        let why = e.details["reason"]
+            .as_str()
+            .unwrap_or(&e.message)
+            .to_string();
         return job_error(lottie::invalid_template(&why));
     }
     job_error(e)
@@ -103,6 +107,8 @@ fn draw(json: &[u8]) -> Result<u32, CoreError> {
         })
         .collect();
     b.reserve(budget::slot_doc_cost(&images), "slot document")?;
+    // Only the slots a property of the template uses: thorvg takes no others.
+    let values = lottie::bound_values(&mut template, values, &prepared.slots)?;
     if let Some(doc) = lottie::slots_json(&values, &prepared.slots)? {
         template.set_slots(&doc)?;
     }

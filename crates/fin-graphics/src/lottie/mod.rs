@@ -31,7 +31,7 @@ use fin_media::Size;
 use fin_thorvg_sys as sys;
 use serde_json::json;
 
-pub use check::{check_picture, check_texts, check_values};
+pub use check::{bound_values, check_picture, check_texts, check_values};
 pub use prepare::{
     Prepared, REWRITE_LIMIT, TemplateFont, TextSlot, image_sid, invalid as invalid_template,
     prepare,

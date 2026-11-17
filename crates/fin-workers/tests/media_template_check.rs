@@ -108,6 +108,23 @@ fn worker_not_reused() {
     assert_eq!(run.error().code, "JOB_KIND_UNKNOWN", "{:?}", run.error());
 }
 
+/// Slots the template declares but no layer binds (fin-probe's sample: four slots, no layers)
+/// take no value in thorvg, so the check skips them and passes; a template with a bound slot
+/// beside unbound ones still draws its fourth frame through the bound one.
+#[test]
+fn unbound_slots_are_skipped() {
+    let mut mixed = template("ok", false);
+    mixed["slots"]["unused"] = json!({ "p": { "a": 0, "k": 40 } });
+    for animation in [fin_probe::fixtures::sample_lottie(), mixed] {
+        let mut p = cold();
+        let _job = start(&mut p, &animation);
+        let run = p.drive(no_calls);
+        let r: TemplateCheckResult = serde_json::from_value(run.result().clone()).unwrap();
+        assert_eq!(r.frames, 4);
+        assert!(p.wait().success());
+    }
+}
+
 #[test]
 fn a_template_thorvg_refuses_is_template_invalid() {
     // Frames outside the shim's bounds (op ≤ ip): thorvg's load refuses it.
