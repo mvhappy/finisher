@@ -1,8 +1,8 @@
 //! The export's verification (plan 6E Task 12, Decision 15) over files the real pipeline writes
 //! (SVT-AV1 and Opus, or vo-aacenc on Linux, over synthetic frames and a sine): the counts and
 //! tags of a good file, every structural mismatch typed `ENCODE_FAILED {reason: verify, what}`,
-//! a frame below T5 and a loudness off by more than 0.1 LU as `EXPORT_QUALITY_LOW` warnings
-//! (never failures), progress and cancel.
+//! a frame below T5 and a loudness off by more than the encoder's A1 bound as
+//! `EXPORT_QUALITY_LOW` warnings (never failures), progress and cancel.
 // Fixtures are written and opened by path (`scripts/clippy-allow.json`: `fin-workers/src` tests).
 #![allow(clippy::disallowed_methods)]
 
@@ -219,6 +219,7 @@ impl Written {
         Expected {
             video: self.t.video.codec,
             audio: self.t.audio.codec,
+            encoder: &self.audio.report.encoder,
             frames: self.rg.frames,
             size: SMALL,
             timescale: self.timing().0,
@@ -566,6 +567,58 @@ fn verify_loudness_off_warns() {
     let lu = e.details["lu"].as_f64().unwrap();
     assert!((lu + 0.5).abs() < 0.1, "{lu}");
     assert_eq!(v.report.loudness_lu, Some(lu));
+}
+
+/// A1's bound is the encoder's (owner decision, 2026-11-17): ±0.15 LU for Media Foundation's
+/// AAC only, ±0.1 LU for every other encoder and codec.
+#[test]
+fn a1_bound_per_encoder() {
+    assert_eq!(a1_lu(AudioCodec::Aac, "mediafoundation"), 0.15);
+    for (codec, encoder) in [
+        (AudioCodec::Aac, "vo-aacenc"),
+        (AudioCodec::Aac, "audiotoolbox"),
+        (AudioCodec::Opus, "libopus"),
+        (AudioCodec::Opus, "mediafoundation"),
+    ] {
+        assert_eq!(a1_lu(codec, encoder), 0.1, "{codec:?} {encoder}");
+    }
+}
+
+/// The verify's loudness warning takes the encoder's bound: the same AAC file 0.125 LU off
+/// warns when vo-aacenc wrote it and not when Media Foundation's encoder did (±0.15 LU), and
+/// 0.16 LU off warns for both.
+#[cfg(target_os = "linux")]
+#[test]
+fn verify_loudness_bound_is_the_encoders() {
+    let w = write(
+        find("test-av1-aac").unwrap().clone(),
+        1,
+        false,
+        0.1,
+        ColourTags::BT709,
+    );
+    let base = w.expected();
+    let after = base.loudness.unwrap();
+    let decoded = after + check(&w, &base).unwrap().report.loudness_lu.unwrap();
+    let warns = |encoder: &str, off: f64| {
+        let e = Expected {
+            encoder,
+            loudness: Some(decoded - off),
+            ..base
+        };
+        let v = check(&w, &e).unwrap();
+        let lu = v.report.loudness_lu.unwrap();
+        assert!((lu - off).abs() < 1e-6, "{encoder}: {lu} LU for {off}");
+        v.warnings
+            .iter()
+            .any(|e| e.code == "EXPORT_QUALITY_LOW" && e.details["what"] == "loudness")
+    };
+    assert!(warns("vo-aacenc", 0.125), "vo-aacenc: ±0.1 LU");
+    assert!(
+        !warns("mediafoundation", 0.125),
+        "mediafoundation: ±0.15 LU"
+    );
+    assert!(warns("mediafoundation", 0.16), "mediafoundation: ±0.15 LU");
 }
 
 #[test]
