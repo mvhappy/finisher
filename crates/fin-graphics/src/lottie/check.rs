@@ -13,20 +13,28 @@
 //! Text slots are not here: they are drawn by `fin-captions` and written into the template
 //! (`Prepared::instantiate`), and the check writes a picture of its own for each.
 //!
-//! A template may declare slots no property of it uses: thorvg takes no slot document that names
-//! only such slots, so [`bound_values`] keeps the values thorvg takes, each tried alone.
+//! Only the slots the template **binds** are set ([`bound_values`] over `Prepared::bound`): those
+//! some property or asset under its `layers` or `assets` names with a `sid`. thorvg takes no
+//! slot document that names only slots nothing binds (it answers `INVALID_ARGUMENT`), so a
+//! declared slot nothing binds would refuse a template that draws. Deciding "bound" from the
+//! template itself, never from thorvg's answer, keeps that answer meaningful: the one document of
+//! bound slots thorvg refuses is the template's `TEMPLATE_INVALID {reason: slots}` (thorvg also
+//! answers `INVALID_ARGUMENT` for slot JSON it cannot read, a NUL, a template with no slots, or
+//! an image slot no asset parses from, any of which would be a fault of ours). thorvg 1.1.3
+//! refuses no value for its type (a value is read as the property's type); a slot on a property
+//! it has no slot parser for (an `Integer`, or a `Scalar3` such as a 3D layer's orientation
+//! `ks.or`) crashes it when applied, which the check's throwaway worker turns into
+//! `TEMPLATE_INVALID {reason: crashed}`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use fin_core::CoreError;
 use fin_media::Size;
 use serde::Deserialize;
 use serde_json::Value;
 use serde_json::value::RawValue;
 
-use super::Template;
 use super::prepare::{Prepared, TREE_LIMIT};
-use super::slots::{SlotImage, SlotValue, TextImage, slots_json};
+use super::slots::{SlotImage, SlotValue, TextImage};
 
 #[derive(Deserialize)]
 struct Top<'a> {
@@ -117,27 +125,14 @@ pub fn check_values(json: &[u8], p: &Prepared) -> BTreeMap<String, SlotValue> {
     out
 }
 
-/// The values of `values` (slot ids of `known`) that `template` takes, each set alone, with the
-/// template's own values back after. thorvg answers `INVALID_ARGUMENT` for a document whose slots
-/// no property of the template uses (or whose value its property cannot take): those are left
-/// out, as nothing draws through them. Any other refusal is the error.
+/// The values of `values` whose slot `bound` holds (`Prepared::bound`): the only ones thorvg
+/// applies, so the only ones set (module docs). A filter: no thorvg call.
 pub fn bound_values(
-    template: &mut Template,
     values: BTreeMap<String, SlotValue>,
-    known: &[String],
-) -> Result<BTreeMap<String, SlotValue>, CoreError> {
-    let mut bound = BTreeMap::new();
-    for (id, v) in values {
-        let one = BTreeMap::from([(id, v)]);
-        let Some(doc) = slots_json(&one, known)? else {
-            continue;
-        };
-        match template.set_slots(&doc) {
-            Ok(()) => bound.extend(one),
-            Err(e) if e.details["result"] == fin_thorvg_sys::INVALID_ARGUMENT => {}
-            Err(e) => return Err(e),
-        }
-    }
-    template.clear_slots()?;
-    Ok(bound)
+    bound: &BTreeSet<String>,
+) -> BTreeMap<String, SlotValue> {
+    values
+        .into_iter()
+        .filter(|(id, _)| bound.contains(id))
+        .collect()
 }

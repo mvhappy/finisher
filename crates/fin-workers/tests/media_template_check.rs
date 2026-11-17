@@ -125,6 +125,43 @@ fn unbound_slots_are_skipped() {
     }
 }
 
+/// Thousands of declared slots nothing uses: the check passes in one pass over the template
+/// (no slot document per slot), well inside its 15 s.
+#[test]
+fn many_unused_slots_stay_fast() {
+    let mut t = template("ok", false);
+    for i in 0..20_000 {
+        t["slots"][format!("s{i}")] = json!({ "p": { "a": 0, "k": 40 } });
+    }
+    let mut p = cold();
+    let _job = start(&mut p, &t);
+    let run = p.drive(no_calls);
+    let r: TemplateCheckResult = serde_json::from_value(run.result().clone()).unwrap();
+    assert_eq!(r.frames, 4);
+    assert!(r.millis < 5_000, "{}", r.millis);
+    assert!(p.wait().success());
+}
+
+/// 6D Task 24 review O5: thorvg 1.1.3 parses no slot of a 3D orientation (`ks.or` of a `ddd`
+/// layer, a `Scalar3`; `LottieParser::parse(LottieSlot*)` dereferences the property it never
+/// made), so applying the template's own value for one at load crashes it. No test hook: the
+/// real template ends the throwaway worker, which finisherd maps to `TEMPLATE_INVALID {reason:
+/// crashed}`.
+#[cfg(unix)]
+#[test]
+fn a_3d_orientation_slot_crashes_the_check() {
+    use std::os::unix::process::ExitStatusExt;
+    let mut t = template("ok", false);
+    t["ddd"] = json!(1);
+    t["layers"][1]["ddd"] = json!(1);
+    t["layers"][1]["ks"]["or"] = json!({ "a": 0, "k": [0, 0, 0], "sid": "orient" });
+    t["slots"]["orient"] = json!({ "p": { "a": 0, "k": [10, 20, 30] } });
+    let mut p = cold();
+    let _job = start(&mut p, &t);
+    let status = p.wait();
+    assert!(status.signal().is_some(), "{status:?}");
+}
+
 #[test]
 fn a_template_thorvg_refuses_is_template_invalid() {
     // Frames outside the shim's bounds (op ≤ ip): thorvg's load refuses it.

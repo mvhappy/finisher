@@ -19,6 +19,7 @@
 pub mod budget;
 mod check;
 mod prepare;
+mod sids;
 pub mod slots;
 mod text;
 

@@ -2,8 +2,8 @@
 //! `in/template.lottie` read by fin-probe's bounded reader (as a look reads it), prepared as a
 //! look prepares it (`fin_graphics::lottie::prepare`), loaded by thorvg, and its first, middle
 //! and last frames drawn, then the middle one again with every slot a property of the template
-//! uses at a value other than its default (`fin_graphics::lottie::{check_values,
-//! bound_values}`: a declared slot nothing uses is skipped; each text slot a picture of the
+//! binds at a value other than its default (`fin_graphics::lottie::{check_values,
+//! bound_values}` over `Prepared::bound`: a declared slot no property or asset names is skipped; each text slot a picture of the
 //! check's own, written into the template as a look writes `fin-captions`' raster), at
 //! [`TEMPLATE_CHECK_SIDE`] px on the longer side. **Cold and single-use:** a worker started for
 //! it serves this one job and exits (a warm worker refuses it), so a template that crashes
@@ -98,7 +98,9 @@ fn draw(json: &[u8]) -> Result<u32, CoreError> {
         drop(template.render(frame, size)?);
         frames += 1;
     }
-    let values = lottie::check_values(json, &prepared);
+    // Only the slots some property or asset of the template binds: thorvg applies no others, and
+    // its refusal of these is the template's (`TEMPLATE_INVALID {reason: slots}`).
+    let values = lottie::bound_values(lottie::check_values(json, &prepared), &prepared.bound);
     let images: Vec<Size> = values
         .values()
         .filter_map(|v| match v {
@@ -107,8 +109,6 @@ fn draw(json: &[u8]) -> Result<u32, CoreError> {
         })
         .collect();
     b.reserve(budget::slot_doc_cost(&images), "slot document")?;
-    // Only the slots a property of the template uses: thorvg takes no others.
-    let values = lottie::bound_values(&mut template, values, &prepared.slots)?;
     if let Some(doc) = lottie::slots_json(&values, &prepared.slots)? {
         template.set_slots(&doc)?;
     }
