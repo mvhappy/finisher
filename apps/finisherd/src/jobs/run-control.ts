@@ -12,11 +12,20 @@ export type StopReason = "cancel" | "pause" | "close";
 const STOP_RANK: Record<StopReason, number> = { pause: 0, close: 1, cancel: 2 };
 
 export class RunControl {
+  /**
+   * The run spent an attempt at its dispatch (an isolation run spends none, spec §6.5): a pause
+   * or close that stops it refunds only that (readiness audit CTRL-J7).
+   */
+  readonly spent: boolean;
   requested: StopReason | undefined;
   /** A pause was asked (it may have been outranked by a close since). */
   pauseRequested = false;
   #stops = new Set<(reason: StopReason, graceMs: number) => void>();
   #grace = 0;
+
+  constructor(spent = true) {
+    this.spent = spent;
+  }
 
   request(reason: StopReason, graceMs: number): void {
     if (reason === "pause") this.pauseRequested = true;

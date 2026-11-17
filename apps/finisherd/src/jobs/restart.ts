@@ -45,13 +45,14 @@ export function isResumable(store: JobStore, row: JobRow, kind: KindSpec): boole
 /**
  * A `running` row in `phase: run` whose run is over without an outcome: straight back to
  * `queued` when resumable with attempts left, else `interrupted` with
- * `JOB_INTERRUPTED`. After a crash (`graceful` false: the next start found the row) the
+ * `JOB_INTERRUPTED`. After a crash (`refund` false: the next start found the row) the
  * interrupted run counts as an attempt; after a graceful `close` it does not, as for a pause
- * (9b review L6, owner decision).
+ * (9b review L6, owner decision): `refund` is what the stopped run spent, nothing for an
+ * isolation run (readiness audit CTRL-J7).
  */
-export async function interruptRow(e: Engine, row: JobRow, kind: KindSpec | undefined, graceful = false): Promise<void> {
+export async function interruptRow(e: Engine, row: JobRow, kind: KindSpec | undefined, refund = false): Promise<void> {
   const error = data(finError("JOB_INTERRUPTED", "the job was interrupted by a server stop", {}, "submit it again"));
-  const attempts = graceful ? Math.max(0, row.attempts - 1) : row.attempts;
+  const attempts = refund ? Math.max(0, row.attempts - 1) : row.attempts;
   if (kind !== undefined && attempts < row.maxAttempts && isResumable(e.d.store, row, kind)) {
     // `running → queued` in one write: a crash between an `interrupted` write and a `queued`
     // one would leave the row terminal, never announced nor resumed (readiness audit CTRL-J5).

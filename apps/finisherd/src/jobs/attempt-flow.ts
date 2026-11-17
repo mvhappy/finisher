@@ -87,8 +87,9 @@ async function afterAttempt(e: Engine, id: string, row: JobRow, kind: KindSpec, 
   // error, a crash before the stop reached it) follows the policy (9b review M1), whose re-queue
   // still honours a cancel or pause asked meanwhile (`requeue`).
   if (control.requested !== undefined && stoppedRun(outcome)) {
-    if (control.pauseRequested) pausedAfterRun(e, id); // a pause asked before a close holds (9b review M2)
-    else await interruptRow(e, e.d.store.row(id) ?? row, kind, true);
+    // Only what the run spent is refunded: an isolation run spent nothing (readiness audit CTRL-J7).
+    if (control.pauseRequested) pausedAfterRun(e, id, control.spent); // a pause asked before a close holds (9b review M2)
+    else await interruptRow(e, e.d.store.row(id) ?? row, kind, control.spent);
     return;
   }
   await afterFailure(e, row, kind, outcome, items, control);

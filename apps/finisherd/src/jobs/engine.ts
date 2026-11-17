@@ -14,6 +14,7 @@ import { removeJobDir, jobDirs } from "./files.ts";
 import { Holds } from "./holds.ts";
 import { type KindRegistry, type KindSpec, type PoolName, resolveOrFn } from "./kinds.ts";
 import { closeEngine, crashEngine, recover } from "./restart.ts";
+import { memoOf } from "./retry.ts";
 import { submitJob, waitJobs } from "./submit.ts";
 import { runOnSucceeded } from "./hooks.ts";
 import { RunControl } from "./run-control.ts";
@@ -301,9 +302,12 @@ export class Engine implements JobEngine {
       return false;
     }
     this.queue.remove(id);
-    const view = this.transition(id, "running", { attempts: row.attempts + 1, nextRunAt: null, warm: lease !== undefined });
+    // An isolation run spends no attempt (spec §6.5): the job keeps the one that crashed into
+    // isolation, and a stop of the run refunds nothing (readiness audit CTRL-J7).
+    const spends = memoOf(row).isolation === undefined;
+    const view = this.transition(id, "running", { attempts: spends ? row.attempts + 1 : row.attempts, nextRunAt: null, warm: lease !== undefined });
     this.publish({ type: "state", job: view });
-    const control = new RunControl();
+    const control = new RunControl(spends);
     this.runs.set(id, control);
     this.track(runDispatched(this, id, resources, control, lease));
     return true;

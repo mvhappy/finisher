@@ -74,17 +74,17 @@ export function cancelled(e: Engine, id: string): Promise<void> {
 }
 
 /**
- * Back to `queued`: after `delayMs` (`nextRunAt`), or at once; `spent: false` keeps the attempt
- * count. A stop asked of the run meanwhile is honoured before anything is dispatched (readiness
- * audit CTRL-J1, CTRL-J2): a cancel ends the job instead, a pause leaves it `paused`.
+ * Back to `queued`: after `delayMs` (`nextRunAt`), or at once. The attempt count stays: the
+ * run's dispatch counted it, and an isolation run's dispatch counts none (readiness audit
+ * CTRL-J7). A stop asked of the run meanwhile is honoured before anything is dispatched
+ * (readiness audit CTRL-J1, CTRL-J2): a cancel ends the job instead, a pause leaves it `paused`.
  */
-async function requeue(e: Engine, row: JobRow, kind: KindSpec, o: { error: FinError | null; delayMs: number; memo: RetryMemo; spent: boolean }, control: RunControl): Promise<void> {
+async function requeue(e: Engine, row: JobRow, kind: KindSpec, o: { error: FinError | null; delayMs: number; memo: RetryMemo }, control: RunControl): Promise<void> {
   if (control.requested === "cancel") return cancelled(e, row.id);
   const view = e.transition(row.id, "queued", {
     error: o.error === null ? null : data(o.error),
     nextRunAt: o.delayMs > 0 ? e.d.now() + o.delayMs : null,
     isolation: isEmpty(o.memo) ? null : o.memo,
-    ...(o.spent ? {} : { attempts: Math.max(0, row.attempts - 1) }),
   });
   e.dropProgress(row.id);
   e.publish({ type: "state", job: view });
@@ -123,7 +123,7 @@ async function finish(e: Engine, row: JobRow, kind: KindSpec, results: ReadonlyA
 async function continueIsolation(e: Engine, row: JobRow, kind: KindSpec, memo: RetryMemo, error: FinError | null, control: RunControl): Promise<void> {
   const state = memo.isolation;
   if (state === undefined || nextRun(state) === undefined) return finish(e, row, kind, memo.results ?? []);
-  return requeue(e, row, kind, { error, delayMs: 0, memo, spent: false }, control);
+  return requeue(e, row, kind, { error, delayMs: 0, memo }, control);
 }
 
 /** The worker succeeded. A batch kind's result is combined over its runs; during isolation the next run follows. */
@@ -171,7 +171,7 @@ export async function afterFailure(e: Engine, row: JobRow, kind: KindSpec, outco
   if (batch && c.cls === "crash" && crashRestartable(kind, cur.params) && memo.isolation === undefined) {
     if (e.crashed) return;
     if ((itemsLeft(e, cur, kind) ?? []).length === 0) return finish(e, cur, kind, memo.results ?? []);
-    if (row.attempts < row.maxAttempts) return requeue(e, cur, kind, { error: c.error, delayMs: backoffMs(row.attempts), memo, spent: true }, control);
+    if (row.attempts < row.maxAttempts) return requeue(e, cur, kind, { error: c.error, delayMs: backoffMs(row.attempts), memo }, control);
   }
   let step = nextStep(c.cls, ctx);
   // Asked before any POISON_ITEM verdict: an unhealthy resource makes the crash a resource fault.
@@ -187,7 +187,7 @@ export async function afterFailure(e: Engine, row: JobRow, kind: KindSpec, outco
       await e.end(row.id, "failed", { error: data(c.error) });
       return;
     case "retry":
-      return requeue(e, cur, kind, { error: c.error, delayMs: step.delayMs, memo: { ...memo, ...(c.cls === "fresh" || c.cls === "oomWarm" ? { fresh: true } : {}) }, spent: true }, control);
+      return requeue(e, cur, kind, { error: c.error, delayMs: step.delayMs, memo: { ...memo, ...(c.cls === "fresh" || c.cls === "oomWarm" ? { fresh: true } : {}) } }, control);
     case "isolate": {
       const state = memo.isolation ?? startIsolation(items, kind.batch?.items(row.params as never).length ?? items.length);
       const next = afterRun(state, { items, done: outcome.done, inFlight: outcome.inFlight, crashed: true });
