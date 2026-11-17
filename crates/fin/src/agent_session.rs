@@ -78,7 +78,7 @@ pub fn state(backend: &dyn Backend) -> Result<SelfState, CoreError> {
     let state: SelfState = serde_json::from_value(v.clone()).map_err(|e| {
         crate::output::internal(
             format!("agent.self answered something fin cannot read: {e}"),
-            json!({ "answer": v }),
+            crate::error_bounds::describe(&v),
         )
     })?;
     Ok(remember(state))
@@ -110,7 +110,7 @@ fn try_call(backend: &dyn Backend, action: &str, branch: &str) -> Result<SelfSta
     let state: SelfState = serde_json::from_value(v.clone()).map_err(|e| {
         crate::output::internal(
             format!("agent.self.try answered something fin cannot read: {e}"),
-            json!({ "answer": v }),
+            crate::error_bounds::describe(&v),
         )
     })?;
     Ok(remember(state))

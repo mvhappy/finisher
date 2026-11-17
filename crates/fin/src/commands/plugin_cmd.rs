@@ -228,7 +228,7 @@ fn fetch(backend: &dyn Backend) -> Result<PluginCommandList, CoreError> {
     let list: PluginCommandList = serde_json::from_value(value.clone()).map_err(|e| {
         internal(
             format!("plugin.commands answered an unexpected shape: {e}"),
-            json!({ "answer": value }),
+            crate::error_bounds::describe(&value),
         )
     })?;
     if let Some(file) = cache_file() {

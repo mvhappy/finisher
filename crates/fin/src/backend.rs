@@ -231,11 +231,7 @@ fn no_project() -> CoreError {
 }
 
 fn unexpected(tag: &str, e: impl std::fmt::Display, value: &Value) -> CoreError {
-    internal(
-        format!("finisherd answered {tag} with an unexpected shape: {e}"),
-        json!({ "tag": tag, "value": value }),
-    )
-    .with_fix("use fin and finisherd from the same Finisher release")
+    crate::error_bounds::undecodable(tag, e, value)
 }
 
 /// Test hook: `FIN_TEST_COMMIT_GATE=<file>` makes `commit` create `<file>.ready.<pid>` and wait

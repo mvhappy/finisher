@@ -17,6 +17,7 @@ mod deadline;
 mod diag;
 mod durations;
 mod endpoint;
+mod error_bounds;
 mod flag_guard;
 mod follow;
 mod interrupt;
