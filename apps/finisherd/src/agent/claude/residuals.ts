@@ -36,7 +36,7 @@ export interface ClaudeCodeResidual {
   readonly spec: string;
 }
 
-/** The residuals Claude Code ships with: empty unless the orchestrator records some at landing. */
+/** The residuals Claude Code ships with: empty at landing (2026-11-17: no class A or C finding open, spec §8.6.4). */
 export const CLAUDE_CODE_RESIDUALS: readonly ClaudeCodeResidual[] = [];
 
 /** The warning's code on the providers line and the session-start answer. */
