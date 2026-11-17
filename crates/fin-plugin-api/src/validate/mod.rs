@@ -21,6 +21,7 @@ mod analyzers;
 mod content;
 mod files;
 mod kind;
+mod language_tag;
 mod messages;
 pub mod models;
 mod permissions;

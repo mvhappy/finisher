@@ -12,7 +12,7 @@ use semver::Version;
 use serde_json::Value;
 
 use super::Invalid;
-use super::messages::locale_ok;
+use super::language_tag::language_tag_ok;
 use crate::manifest::{
     AnalyzerContribution, AnalyzerInputs, MAX_ANALYZER_MEMORY_MIB, MAX_ANALYZER_THREADS, Manifest,
 };
@@ -181,7 +181,7 @@ fn params(a: &AnalyzerContribution, push: &mut impl FnMut(&str, &str, String)) {
 fn applies_to(a: &AnalyzerContribution, push: &mut impl FnMut(&str, &str, String)) {
     let t = &a.applies_to;
     if let Some(langs) = &t.languages
-        && (!langs.iter().all(|l| locale_ok(l))
+        && (!langs.iter().all(|l| language_tag_ok(l))
             || langs.iter().collect::<BTreeSet<_>>().len() != langs.len())
     {
         push(

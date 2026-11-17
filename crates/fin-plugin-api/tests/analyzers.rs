@@ -251,3 +251,87 @@ fn analyzers_still_unconsumable_at_1_2() {
         assert_eq!(r, ["PLUGIN_CONTRIBUTION_UNSUPPORTED"], "1.{minor}");
     }
 }
+
+/// `appliesTo.languages` are BCP 47 well-formed language tags (RFC 5646 §2.1): language (with
+/// extlangs), script, region, variants, singleton extensions and `x-` private use, plus the
+/// irregular grandfathered tags; a tag names a content language, so the message-locale rule
+/// (`[a-z]{2,3}` and short subtags) is not reused. `covers` compares tags as written, so each is
+/// in RFC 5646 §2.1.1's case, and a repeated variant or extension singleton is refused (§2.2.5,
+/// §2.2.6).
+#[test]
+fn applies_to_languages_bcp47_well_formed() {
+    let langs = |tags: &[&str]| set(speech(), &format!("{A}/appliesTo/languages"), json!(tags));
+    for good in [
+        "en",
+        "en-US",
+        "pt-BR",
+        "zh-Hant",
+        "zh-Hant-TW",
+        "sr-Latn-RS",
+        "es-419",
+        "en-US-u-ca-gregory",
+        "de-DE-u-co-phonebk-ka-shifted",
+        "en-a-bbb-x-a-ccc",
+        "sl-rozaj-biske",
+        "de-CH-1901",
+        "hy-Latn-IT-arevela",
+        "zh-yue-HK",
+        "ar-afb-Arab-SA",
+        "x-whatever",
+        "qaa-Qaaa-QM-x-southern",
+        "en-x-1",
+        "abcde",
+        "i-klingon",
+        "en-GB-oed",
+        "en-u-ca-gregory-t-ja",
+        "sgn-BE-FR",
+        "abcd",
+    ] {
+        assert_eq!(
+            analyzer_reasons(&langs(&[good])),
+            Vec::<String>::new(),
+            "{good:?}"
+        );
+    }
+    for bad in [
+        "",
+        "EN",
+        "e",
+        "en-",
+        "-en",
+        "en--US",
+        "en_US",
+        "abcdefghi",
+        "en-US-u",
+        "en-u-ca-x",
+        "en-a-b",
+        "en-u-ca-u-co",
+        "en-US-US",
+        "de-1901-1901",
+        "en-x",
+        "en-x-abcdefghi",
+        "x-",
+        "en-Latn-Cyrl",
+        "en-USA",
+        "en-1",
+        "en-a",
+        "en-é",
+        "en US",
+        "en-us",
+        "zh-hant",
+        "en-US-U-ca-gregory",
+        "en-x-ABC",
+        "en-Rozaj",
+        "I-klingon",
+        "en-GB-OED",
+        "zh-yue-min-nan-xxx",
+        "abcde-yue",
+        &format!("en-{}", "x".repeat(300)),
+    ] {
+        assert_eq!(
+            analyzer_reasons(&langs(&[bad])),
+            ["analyzerLanguage"],
+            "{bad:?}"
+        );
+    }
+}
