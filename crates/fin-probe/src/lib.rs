@@ -32,10 +32,10 @@ use fin_core::{
     Rational, VideoInfo,
 };
 use fin_media::MediaInfo;
+pub use gate::{PROBE_PERMITS, container_parses_peak};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-pub use gate::{PROBE_PERMITS, container_parses_peak};
 pub use table::video_table;
 
 /// The version of what [`probe_reader`] puts in a [`Probe`] (plan 5D Decision 35). The library

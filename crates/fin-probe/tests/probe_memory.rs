@@ -117,7 +117,10 @@ fn trak(id: u32, video: bool, n: u32, mdat: u32) -> Vec<u8> {
     ]
     .concat();
     let minf = bx(b"minf", &bx(b"stbl", &stbl));
-    let mdia = bx(b"mdia", &[full(b"mdhd", 0, &mdhd), full(b"hdlr", 0, &hdlr), minf].concat());
+    let mdia = bx(
+        b"mdia",
+        &[full(b"mdhd", 0, &mdhd), full(b"hdlr", 0, &hdlr), minf].concat(),
+    );
     bx(b"trak", &[full(b"tkhd", 3, &tkhd), mdia].concat())
 }
 
@@ -132,7 +135,15 @@ fn crafted(path: &Path, n: u32) {
         mvhd.extend(be(&MATRIX));
         mvhd.extend_from_slice(&[0; 24]);
         mvhd.extend(be(&[3]));
-        bx(b"moov", &[full(b"mvhd", 0, &mvhd), trak(1, true, n, mdat), trak(2, false, n, mdat)].concat())
+        bx(
+            b"moov",
+            &[
+                full(b"mvhd", 0, &mvhd),
+                trak(1, true, n, mdat),
+                trak(2, false, n, mdat),
+            ]
+            .concat(),
+        )
     };
     // The chunk offset is the mdat body's, after ftyp, moov and the mdat header.
     let first = moov_len(0);
@@ -171,7 +182,10 @@ fn at_most_probe_permits_probes_parse_at_once() {
     });
     let (_, one) = peak_of(|| probe(&path).expect("probed"));
     let parses = container_parses_peak();
-    assert!((1..=PROBE_PERMITS).contains(&parses), "{parses} parses ran at once");
+    assert!(
+        (1..=PROBE_PERMITS).contains(&parses),
+        "{parses} parses ran at once"
+    );
     // Eight probes at once allocate about what `PROBE_PERMITS` of them do, not eight times one.
     assert!(
         peak <= (PROBE_PERMITS + 1) * one,

@@ -27,7 +27,10 @@ fn idem_key_reused_lists_at_most_20_ops_and_their_total() {
     assert_eq!(ops[19]["item"], "c19");
     assert_eq!(e.details["committedOpsTotal"], 25);
     // Batch Q's fields stay.
-    assert_eq!((e.details["txId"].as_str(), e.details["rev"].as_u64()), (Some("k"), Some(2)));
+    assert_eq!(
+        (e.details["txId"].as_str(), e.details["rev"].as_u64()),
+        (Some("k"), Some(2))
+    );
 }
 
 #[test]
@@ -35,7 +38,8 @@ fn idem_key_reused_lists_a_short_commit_whole() {
     let e = super::idem_key_reused(&committed_with(3));
     assert_eq!(e.details["committedOps"].as_array().map(Vec::len), Some(3));
     assert_eq!(e.details["committedOpsTotal"], 3);
-    let _: Vec<Op> = serde_json::from_value(e.details["committedOps"].clone()).expect("ops as sent");
+    let _: Vec<Op> =
+        serde_json::from_value(e.details["committedOps"].clone()).expect("ops as sent");
 }
 
 #[test]
@@ -50,7 +54,11 @@ fn an_undecodable_answer_is_described_not_embedded() {
     assert_eq!(d["valueKind"], "object");
     assert_eq!(d["valueBytes"], size);
     let prefix = d["valuePrefix"].as_str().unwrap();
-    assert!(prefix.len() <= 2048 && prefix.starts_with("{\"items\":[\"xxx"), "{}", prefix.len());
+    assert!(
+        prefix.len() <= 2048 && prefix.starts_with("{\"items\":[\"xxx"),
+        "{}",
+        prefix.len()
+    );
     assert!(serde_json::to_string(d).unwrap().len() < 4096);
 }
 
@@ -59,6 +67,10 @@ fn a_prefix_never_splits_a_character() {
     let text = Value::String("é".repeat(3000));
     let e = crate::error_bounds::undecodable("agent.self", "bad", &text);
     let prefix = e.details["valuePrefix"].as_str().unwrap();
-    assert!(prefix.len() <= 2048 && prefix.len() > 2040, "{}", prefix.len());
+    assert!(
+        prefix.len() <= 2048 && prefix.len() > 2040,
+        "{}",
+        prefix.len()
+    );
     assert_eq!(e.details["valueKind"], "string");
 }
