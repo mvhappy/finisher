@@ -18,7 +18,8 @@
 //! value in ms; any other `feature` is a split (an index below [`FEATURE_COUNT`]) whose `leaf` is
 //! 0. Children are indices into the same tree, each **greater** than its parent's (so a tree
 //! cannot cycle), and every node but the root (node 0) is the child of exactly one split. Every
-//! float is finite. Nothing follows the last tree. Each rule has one refusal ([`ParseError`]);
+//! float is finite and none is −0.0 (it compares and sums exactly like +0.0, so +0.0 is the one
+//! spelling). Nothing follows the last tree. Each rule has one refusal ([`ParseError`]);
 //! one meaning per file, so the file's SHA-256 names the model.
 //!
 //! # Evaluation
@@ -107,6 +108,9 @@ pub enum ParseError {
     Feature,
     /// A base score, threshold or leaf is NaN or infinite.
     NotFinite,
+    /// A base score, threshold or leaf is −0.0: it compares and sums exactly like +0.0, so only
+    /// +0.0 is written.
+    NegativeZero,
     /// A leaf with a threshold or children, or a split with a leaf value.
     NotCanonical,
     /// A child index is not inside its tree.
@@ -131,6 +135,7 @@ impl ParseError {
             ParseError::NodeCount => "nodeCount",
             ParseError::Feature => "feature",
             ParseError::NotFinite => "notFinite",
+            ParseError::NegativeZero => "negativeZero",
             ParseError::NotCanonical => "notCanonical",
             ParseError::ChildRange => "childRange",
             ParseError::Cycle => "cycle",
@@ -138,9 +143,12 @@ impl ParseError {
         }
     }
 
-    /// As `ANALYSIS_FAILED` naming the model and the reason.
+    /// As `ANALYSIS_FAILED {stage: "boundary", model, reason}` naming the model and the
+    /// reason.
     pub fn into_error(self, at: &str) -> CoreError {
         failed(format!("model {at}: {}", self.as_str()))
+            .with_detail("model", at)
+            .with_detail("reason", self.as_str())
     }
 }
 
@@ -158,6 +166,9 @@ impl Model {
     pub fn new(target: Boundary, base: f32, trees: Vec<Vec<Node>>) -> Result<Model, ParseError> {
         if !base.is_finite() {
             return Err(ParseError::NotFinite);
+        }
+        if is_negative_zero(base) {
+            return Err(ParseError::NegativeZero);
         }
         if trees.is_empty() || trees.len() > MAX_TREES as usize {
             return Err(ParseError::TreeCount);
@@ -279,6 +290,10 @@ impl Model {
     }
 }
 
+fn is_negative_zero(v: f32) -> bool {
+    v.to_bits() == (-0.0f32).to_bits()
+}
+
 fn check_tree(tree: &[Node]) -> Result<(), ParseError> {
     if tree.is_empty() || tree.len() > MAX_NODES as usize {
         return Err(ParseError::NodeCount);
@@ -287,6 +302,10 @@ fn check_tree(tree: &[Node]) -> Result<(), ParseError> {
     for (i, n) in tree.iter().enumerate() {
         if !n.threshold.is_finite() || !n.leaf.is_finite() {
             return Err(ParseError::NotFinite);
+        }
+        // A split's threshold or a leaf's value (the other field must be +0.0: canonical).
+        if is_negative_zero(if n.is_leaf() { n.leaf } else { n.threshold }) {
+            return Err(ParseError::NegativeZero);
         }
         if n.is_leaf() {
             if n.threshold.to_bits() != 0 || n.left != 0 || n.right != 0 {

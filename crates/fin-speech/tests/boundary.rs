@@ -150,6 +150,22 @@ fn gbt_parse_refuses_bad_files() {
         with_tree(vec![Node::leaf(f32::NEG_INFINITY)]),
         ParseError::NotFinite
     );
+    // −0.0 compares and sums like +0.0, so it would be a second file for one model.
+    assert_eq!(
+        with_tree(vec![Node::split(0, -0.0, 1, 2), leaf, leaf]),
+        ParseError::NegativeZero
+    );
+    assert_eq!(with_tree(vec![Node::leaf(-0.0)]), ParseError::NegativeZero);
+    assert_eq!(file(&|x| x.base = -0.0), ParseError::NegativeZero);
+    assert_eq!(
+        Model::new(
+            Boundary::End,
+            0.0,
+            vec![vec![Node::split(3, -0.0, 1, 2), leaf, leaf]]
+        ),
+        Err(ParseError::NegativeZero)
+    );
+    assert_eq!(ParseError::NegativeZero.as_str(), "negativeZero");
     let odd_leaf = Node {
         feature: LEAF,
         threshold: 0.0,
@@ -214,6 +230,16 @@ fn gbt_parse_refuses_bad_files() {
         "{}",
         err.message
     );
+    assert_eq!(
+        err.details,
+        serde_json::json!({
+            "stage": "boundary",
+            "model": "boundary-start-v1.bin",
+            "reason": "target"
+        })
+    );
+    let err = Model::parse_for(&good[..20], Boundary::End, "gbt-tiny.bin").expect_err("short");
+    assert_eq!(err.details["reason"], "truncated");
     Model::parse_for(&good, Boundary::End, "gbt-tiny.bin").expect("right target");
 }
 
@@ -508,9 +534,22 @@ fn features_refuse_mismatched_inputs() {
         Context::new(&short, &chunk, &WORDS, mel).is_err(),
         "a frame count mismatch"
     );
+    // The right count but not the words aligned: another word's letters, a letterless word
+    // where a word was aligned, and a word with letters where none was.
+    for words in [
+        ["HO", "42", "YOU"],
+        ["HI", "42", "YOUR"],
+        ["HI", "42", "?"],
+        ["HI", "AB", "YOU"],
+    ] {
+        let err = Context::new(&lp, &chunk, &words, mel).expect_err("not the aligned words");
+        assert_eq!(err.code, "ANALYSIS_FAILED", "{words:?}");
+        assert_eq!(err.details, serde_json::json!({"stage": "boundary"}));
+    }
     let ctx = Context::new(&lp, &chunk, &WORDS, mel).expect("context");
     let err = features::extract(&ctx, 3, Boundary::End).expect_err("outside the chunk");
     assert_eq!(err.code, "ANALYSIS_FAILED");
+    assert_eq!(err.details, serde_json::json!({"stage": "boundary"}));
 }
 
 // ---------------------------------------------------------------- the rules
@@ -808,7 +847,8 @@ fn start_never_after_end() {
 }
 
 /// A `RawPlus(40)` end on a chunk's last word stops at the owned end (the midpoint of the
-/// pause to the next chunk), and every word's limits stop at its neighbours' raw spans.
+/// pause to the next chunk), and every word's limits stop at the midpoints of the pauses to its
+/// neighbours.
 #[test]
 fn raw_plus_never_passes_owned_end() {
     // Chunks 0–400 ms and 600–1000 ms: the first window hears 0–1000 ms (49 frames) but owns
@@ -850,17 +890,18 @@ fn raw_plus_never_passes_owned_end() {
         })
     );
 
+    // The 200 ms pause between HI and YOU splits at its midpoint, 340 ms.
     assert_eq!(
         Limits::for_word(&chunk, 0),
         Some(Limits {
             lo_ms: 0,
-            hi_ms: 440
+            hi_ms: 340
         })
     );
     assert_eq!(
         Limits::for_word(&chunk, 1),
         Some(Limits {
-            lo_ms: 240,
+            lo_ms: 340,
             hi_ms: 500
         })
     );
@@ -904,8 +945,97 @@ fn raw_plus_never_passes_owned_end() {
     assert_eq!(
         got,
         WordTime {
-            start_ms: 240,
+            start_ms: 340,
             end_ms: 500
         }
     );
+}
+
+/// Corrected neighbours never overlap: over every end rule and a sweep of start and end
+/// corrections, each aligned word ends no later than the next aligned word starts. The fixtures
+/// are the two-word chunk above (a 200 ms pause), [`SCRIPT`] (an unaligned word between HI and
+/// YOU) and words with no pause at all.
+#[test]
+fn corrected_neighbours_never_overlap() {
+    let single = |script: &str| {
+        let duration = 20 * script.len() as u64 + 5;
+        (
+            posteriors(script),
+            vec![Chunk {
+                start_ms: 0,
+                end_ms: duration,
+            }],
+            duration * 16,
+        )
+    };
+    let gap = format!(
+        "{}HI{}YOU{}",
+        "-".repeat(10),
+        "-".repeat(10),
+        "-".repeat(24)
+    );
+    let two_chunks = vec![
+        Chunk {
+            start_ms: 0,
+            end_ms: 400,
+        },
+        Chunk {
+            start_ms: 600,
+            end_ms: 1_000,
+        },
+    ];
+    let fixtures: Vec<(LogProbs, Vec<Chunk>, u64, Vec<&str>)> = vec![
+        (posteriors(&gap), two_chunks, 16_000, vec!["HI", "YOU"]),
+        {
+            let (lp, c, n) = single(SCRIPT);
+            (lp, c, n, WORDS.to_vec())
+        },
+        {
+            let (lp, c, n) = single("--ABCD--");
+            (lp, c, n, vec!["AB", "C", "D"])
+        },
+    ];
+    let f = Features([0.0; FEATURE_COUNT]);
+    let wf = WordFeatures { start: &f, end: &f };
+    let mut checked = 0;
+    for (lp, chunks, samples, words) in &fixtures {
+        let w = ctc::windows(chunks, *samples).expect("windows")[0];
+        let chunk = ctc::align_chunk(&w, lp, words).expect("aligns");
+        let aligned: Vec<usize> = (0..words.len())
+            .filter(|&i| chunk.times[i].is_some())
+            .collect();
+        assert!(aligned.len() >= 2, "{words:?}");
+        for ds in (-200..=200).step_by(20) {
+            for de in (-200..=200).step_by(20) {
+                let s = constant(Boundary::Start, ds as f32);
+                let e = constant(Boundary::End, de as f32);
+                let models = Correctors {
+                    start: &s,
+                    end: Some(&e),
+                };
+                for rule in EndRule::candidates() {
+                    let rules = Rules {
+                        start: StartRule::Corrector,
+                        end: rule,
+                    };
+                    let got: Vec<WordTime> = aligned
+                        .iter()
+                        .map(|&i| {
+                            let limits = Limits::for_word(&chunk, i).expect("limits");
+                            let raw = chunk.times[i].expect("aligned");
+                            rules::apply(raw, rules, &models, &wf, limits).expect("applies")
+                        })
+                        .collect();
+                    for pair in got.windows(2) {
+                        assert!(
+                            pair[0].end_ms <= pair[1].start_ms,
+                            "{words:?} {ds} {de} {rule}: {got:?} overlap"
+                        );
+                        checked += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(checked > 0);
 }

@@ -63,7 +63,9 @@ use core::ops::Range;
 use fin_core::CoreError;
 
 use super::{Boundary, failed};
-use crate::ctc::{self, ChunkAlignment, LogProbs, WORD_SEP, WordAlignment, WordTime};
+use crate::ctc::{
+    self, BLANK, ChunkAlignment, FrameSpan, LogProbs, Unaligned, WORD_SEP, WordAlignment, WordTime,
+};
 
 /// The tag the feature set's hash starts with: a change to any definition above bumps its
 /// `v<n>` (or renames a feature), so every model trained on the old set is refused.
@@ -253,7 +255,11 @@ pub struct Context<'a> {
 
 impl<'a> Context<'a> {
     /// `lp` must be the aligner's answer for `chunk`'s window and `words` the words it was
-    /// aligned with; anything else is `ANALYSIS_FAILED`.
+    /// aligned with; anything else is `ANALYSIS_FAILED`. The words are checked against the
+    /// alignment one by one: an aligned word's letters must be the letters its span of the path
+    /// emits (each letter state's run of frames read once, nothing but its blanks between
+    /// them), a word without letters must be the one left [`Unaligned::NoTokens`], and an
+    /// infeasible one must have letters.
     pub fn new(
         lp: &'a LogProbs,
         chunk: &'a ChunkAlignment,
@@ -273,6 +279,20 @@ impl<'a> Context<'a> {
                 "{} words for an alignment of {n}",
                 words.len()
             )));
+        }
+        for (w, word) in words.iter().enumerate() {
+            let ids = ctc::tokens(word);
+            let ok = match (chunk.alignment.words[w], chunk.times[w]) {
+                (WordAlignment::Aligned(span), Some(_)) => {
+                    ids.is_some_and(|ids| span_letters(chunk, w, span).as_deref() == Some(&ids))
+                }
+                (WordAlignment::Unaligned(Unaligned::NoTokens), None) => ids.is_none(),
+                (WordAlignment::Unaligned(Unaligned::Infeasible), None) => ids.is_some(),
+                _ => false,
+            };
+            if !ok {
+                return Err(failed(format!("word {w} is not the word aligned there")));
+            }
         }
         Ok(Context {
             lp,
@@ -312,6 +332,29 @@ impl<'a> Context<'a> {
             .and_then(|i| a.path.get(i))
             .copied()
     }
+}
+
+/// The letters word `w`'s span of the path emits, one per letter state (a run of frames of one
+/// letter of `w`; the aligner never puts two equal letters next to each other without a blank),
+/// or `None` when the span is outside the path or holds anything but `w`'s letters and blanks.
+fn span_letters(chunk: &ChunkAlignment, w: usize, span: FrameSpan) -> Option<Vec<u8>> {
+    let a = &chunk.alignment;
+    let first = span.first.checked_sub(a.frames.start)?;
+    let last = span.last.checked_sub(a.frames.start)?;
+    let steps = a.path.get(first..=last)?;
+    let mut out = Vec::new();
+    let mut prev: Option<ctc::Step> = None;
+    for &step in steps {
+        if step.word == Some(w as u32) {
+            if prev != Some(step) {
+                out.push(step.token);
+            }
+        } else if step.word.is_some() || step.token != BLANK {
+            return None;
+        }
+        prev = Some(step);
+    }
+    Some(out)
 }
 
 /// The features of word `word`'s `kind` boundary, or `None` when the word is unaligned. A word

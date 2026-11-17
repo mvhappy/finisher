@@ -54,6 +54,8 @@ impl Boundary {
     }
 }
 
+/// `ANALYSIS_FAILED {stage: "boundary"}`.
 fn failed(message: impl Into<String>) -> fin_core::CoreError {
     fin_core::CoreError::new("ANALYSIS_FAILED", format!("boundary: {}", message.into()))
+        .with_detail("stage", "boundary")
 }

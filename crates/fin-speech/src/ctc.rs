@@ -68,8 +68,10 @@ pub const MAX_ALIGN_FRAMES: usize = ((MAX_CHUNK_MS + 2 * CHUNK_MARGIN_MS) / FRAM
 /// with those strides: 400 samples, 25 ms).
 const RECEPTIVE_SAMPLES: u64 = 400;
 
+/// `ANALYSIS_FAILED {stage: "align"}`.
 fn failed(message: impl Into<String>) -> CoreError {
     CoreError::new("ANALYSIS_FAILED", format!("align: {}", message.into()))
+        .with_detail("stage", "align")
 }
 
 /// The id of one letter of the normalised alphabet (`A`–`Z`, `'`), or `None`.

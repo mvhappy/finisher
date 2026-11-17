@@ -12,12 +12,14 @@
 //! **Applying** ([`apply`]): a corrector's prediction is rounded half away from zero to whole ms
 //! and clamped to ±[`MAX_CORRECTION_MS`]; each boundary is then clamped, **after** the rule's
 //! offsets, into the word's [`Limits`] ([`Limits::for_word`]: the window's owned time, cut at
-//! the neighbouring aligned words' raw spans), so no rule moves an end past the owned end. A word is never inverted: when its corrected
-//! start would come later than [`MIN_WORD_MS`] before its end, the **start** yields (the end
-//! rule is the gated, selected one): it moves to `end − MIN_WORD_MS`, not below the lower
-//! limit, and only if the limits leave no room does the end move up to `start + MIN_WORD_MS`,
-//! not above the upper one. So `start ≤ end` always holds. Keeping neighbouring words apart is
-//! the assembly's job (Task 10).
+//! the midpoints of the pauses to the neighbouring aligned words), so no rule moves an end past
+//! the owned end and corrected neighbours never overlap. A word is never inverted: when its
+//! corrected start would come later than [`MIN_WORD_MS`] before its end, the **start** yields
+//! (the end rule is the gated, selected one): it moves to `end − MIN_WORD_MS`, not below the
+//! lower limit, and only if the limits leave no room does the end move up to
+//! `start + MIN_WORD_MS`, not above the upper one. So `start ≤ end` always holds, and since every boundary stays in its
+//! limits and the pause between two aligned neighbours is cut at one point, the first's end is
+//! never after the second's start.
 
 use core::fmt;
 use core::str::FromStr;
@@ -191,29 +193,40 @@ pub struct Limits {
 
 impl Limits {
     /// Word `word`'s limits in its chunk: the window's **owned** time (Task 8: the time up to
-    /// the midpoint of the pause to each neighbouring chunk), cut at the raw end of the nearest
-    /// preceding aligned word and the raw start of the nearest following one. So a positive end
-    /// offset never carries a chunk's last word into the next chunk, nor any word into its
-    /// successor's raw span (and a negative start offset never into its predecessor's). `None`
-    /// for an unaligned word or an index outside the chunk. Raw spans never overlap and lie in
-    /// the owned time, so `lo_ms ≤ raw start ≤ raw end ≤ hi_ms`.
+    /// the midpoint of the pause to each neighbouring chunk), cut at the [`midpoint_ms`] of the
+    /// pause from the nearest preceding aligned word's raw end to this word's raw start, and of
+    /// the pause from its raw end to the nearest following aligned word's raw start. Two aligned
+    /// neighbours share that cut (one's `hi_ms` is the next one's `lo_ms`), so their corrected
+    /// times never overlap, a positive end offset never carries a chunk's last word into the
+    /// next chunk, and words with no pause between them keep their raw boundary. Unaligned
+    /// words take no part: the pause between the aligned words around them is split as if they
+    /// were not there. `None` for an unaligned word or an index outside the chunk. Raw spans
+    /// never overlap and lie in the owned time, so `lo_ms ≤ raw start ≤ raw end ≤ hi_ms`.
     pub fn for_word(chunk: &ChunkAlignment, word: usize) -> Option<Limits> {
-        chunk.times.get(word).copied().flatten()?;
+        let raw = chunk.times.get(word).copied().flatten()?;
         let prev = chunk.times[..word]
             .iter()
             .rev()
             .find_map(|t| *t)
-            .map(|t| t.end_ms);
+            .map(|t| midpoint_ms(t.end_ms, raw.start_ms));
         let next = chunk.times[word + 1..]
             .iter()
             .find_map(|t| *t)
-            .map(|t| t.start_ms);
+            .map(|t| midpoint_ms(raw.end_ms, t.start_ms));
         let w = &chunk.window;
         Some(Limits {
             lo_ms: prev.map_or(w.own_start_ms, |p| p.max(w.own_start_ms)),
             hi_ms: next.map_or(w.own_end_ms, |n| n.min(w.own_end_ms)),
         })
     }
+}
+
+/// The cut in the pause `a ≤ b` between two words: `a + (b − a) / 2`, rounded **down** to whole
+/// ms (raw times in one window differ by whole 20 ms frames, so the halving is exact there).
+/// Both neighbours use this one value, so they cannot cross however it rounds. With `a > b`
+/// (never so for raw spans) it is `a`.
+pub fn midpoint_ms(a: u64, b: u64) -> u64 {
+    a + b.saturating_sub(a) / 2
 }
 
 /// A corrector's offset: its prediction rounded half away from zero and clamped to
