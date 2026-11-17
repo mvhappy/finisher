@@ -272,14 +272,15 @@ fn serve<S: Read + Write>(stream: S, st: &Mutex<State>, active: &AtomicUsize, ma
         } else {
             slice
         };
-        for chunk in send.chunks(16 * 1024) {
+        for (i, chunk) in send.chunks(16 * 1024).enumerate() {
+            // A pause between chunks, never after the last (the client holds the whole body).
+            if i > 0 && !route.chunk_delay.is_zero() {
+                std::thread::sleep(route.chunk_delay);
+            }
             if out.write_all(chunk).is_err() {
                 return;
             }
             let _ = out.flush();
-            if !route.chunk_delay.is_zero() {
-                std::thread::sleep(route.chunk_delay);
-            }
         }
         let _ = out.flush();
         if truncate {

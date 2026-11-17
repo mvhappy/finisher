@@ -62,6 +62,7 @@ mod kinds;
 mod library;
 mod maintenance;
 mod media;
+mod models;
 #[cfg(windows)]
 mod pipe_loop;
 #[cfg(windows)]
@@ -105,6 +106,7 @@ pub use media::commit_job_output;
 pub use media::pcm::{media_pcm_plan, media_wave_plan};
 pub use media::proxy::{media_proxy_plan, media_versions};
 pub use media::thumbs::media_thumbs_plan;
+pub use models::ModelStore;
 pub use pipe_server::{PipeOptions, PipeServer};
 pub use private_dir::{PrivateDirReport, check_private_dir, make_private_dir};
 pub use private_file::{PrivateFile, create_private_file};

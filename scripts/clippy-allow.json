@@ -164,6 +164,14 @@
     "reason": "Tests build and inspect temporary cache trees by path; none is a library reader."
   },
   {
+    "path": "crates/fin-node/src/models",
+    "reason": "The model store's own directories under server data (plugins/models/), never a library path."
+  },
+  {
+    "path": "crates/fin-node/tests/models.rs",
+    "reason": "Tests build and inspect temporary trees by path; none is a library reader."
+  },
+  {
     "path": "crates/fin-workers/src/media/listen_tests.rs",
     "reason": "Unit tests write a fixture WAV into a temporary directory and stat it by path; never a library path."
   }
