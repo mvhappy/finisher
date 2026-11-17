@@ -30,6 +30,25 @@ export function parseLock(text) {
   return [...out.values()].sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
 }
 
+/** Exact pins (`= "=x.y.z"` or `version = "=x.y.z"`) of the `[workspace.dependencies]` table of
+ * a root `Cargo.toml`: a crate pinned there before any member takes it is not in Cargo.lock yet
+ * (8C Task 1 pins `ort` ahead of the crate that links it), but its age is checked all the same. */
+export function workspacePins(toml) {
+  const out = [];
+  let inTable = false;
+  for (const raw of toml.split("\n")) {
+    const line = raw.replace(/#.*$/, "").trim();
+    if (line.startsWith("[")) {
+      inTable = line === "[workspace.dependencies]";
+      continue;
+    }
+    if (!inTable) continue;
+    const m = line.match(/^([A-Za-z0-9_-]+)\s*=\s*(?:"=([^"]+)"|\{.*?\bversion\s*=\s*"=([^"]+)")/);
+    if (m) out.push({ name: m[1], version: m[2] ?? m[3] });
+  }
+  return out;
+}
+
 /** Age in whole days of a crates.io `created_at` timestamp at `now` (a Date). */
 export function ageDays(createdAt, now) {
   const t = Date.parse(createdAt);
@@ -141,7 +160,10 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   const delayMs = option(argv, "--delay-ms", DEFAULT_DELAY_MS);
   const lock = join(root, "Cargo.lock");
   if (!existsSync(lock)) throw new Error(`no Cargo.lock under ${root}`);
-  const crates = parseLocks(lockfiles(root).map((f) => readFileSync(join(root, f), "utf8")));
+  const locked = parseLocks(lockfiles(root).map((f) => readFileSync(join(root, f), "utf8")));
+  const manifest = join(root, "Cargo.toml");
+  const pins = existsSync(manifest) ? workspacePins(readFileSync(manifest, "utf8")) : [];
+  const crates = [...new Map([...locked, ...pins].map((c) => [`${c.name}@${c.version}`, c])).values()];
   const cachePath = join(root, "target", "crate-age-cache.json");
   const cache = readCache(cachePath);
   const missing = crates.filter((c) => !cache[`${c.name}@${c.version}`]).length;

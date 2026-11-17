@@ -1156,6 +1156,21 @@ export type CaptionAnimation = "none" | "pop" | "karaoke" | "fade" | "slideUp";
  */
 export type ArchiveFormat = "zip";
 /**
+ * What an artifact is. A closed enum: `transcript` is made in 8C; the others are reserved by
+ * name for 8D–8F (they parse, and the host refuses them `ANALYZER_NOT_FOUND` until their batch).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ArtifactKind".
+ */
+export type ArtifactKind = "transcript" | "scenes" | "loudness" | "audioClasses" | "beats" | "tracks" | "cropPath";
+/**
+ * An analysis artifact: `ar:<kind>:<hex16>`, the hex being the first 16 lower-case hex digits of BLAKE3 over the recipe's canonical JSON.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ArtifactRef".
+ */
+export type ArtifactRef = string;
+/**
  * How a mapped file may be used.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -2448,6 +2463,13 @@ export type ProxyCodec = "h264" | "av1";
  */
 export type ProxyTier = "540" | "1080";
 /**
+ * The mark sets of a transcript. 8D reserves [`RESERVED_MARK_SETS`] for its artifacts.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MarkSet".
+ */
+export type MarkSet = "words" | "segments" | "silences" | "fillers";
+/**
  * The OS confinement the worker applied to itself (spec §3.5.1).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -2613,6 +2635,13 @@ export type PurgeSelector =
       before: number;
     };
 /**
+ * The runtime's provider class: part of the recipe, since GPU results differ (pl §8.1).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RuntimeProvider".
+ */
+export type RuntimeProvider = "cpu" | "gpu";
+/**
  * What a record does (spec §4.2). Sub-project 4A writes only edits; 4B adds the rest up to
  * `branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3).
  *
@@ -2777,6 +2806,13 @@ export type ThumbsMode =
         tileHeight: number;
       };
     };
+/**
+ * How a word's times were found.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "WordTiming".
+ */
+export type WordTiming = "aligned" | "interpolated" | "asr";
 /**
  * Where the peaks were made from.
  *
@@ -3362,6 +3398,12 @@ export interface DisplaySize {
 }
 /**
  * The transcript artifact a caption came from, and its word range (`[first, end)`).
+ *
+ * `artifact` is a plain `String` (pl §3.9: the serialised model does not change) holding an
+ * [`crate::analysis::ArtifactRef`]'s text, `ar:<kind>:<hex16>` (`ar:transcript:` and 16
+ * lower-case hex digits of the recipe's BLAKE3). It is not parsed on read: values written
+ * before 8C (free strings) load unchanged; code that resolves it parses it with
+ * `ArtifactRef::parse`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "CaptionSource".
@@ -6896,6 +6938,21 @@ export interface ExportPage {
   redacted?: boolean;
 }
 /**
+ * The audio (or frame) feed the analyzer read: 6C's `pcm16m` key and stage versions
+ * (media §7.2: stage version `<recipe>.<RENDER_VERSION>.<AUDIO_VERSION>`) and the decoder
+ * class that produced the samples. Shared with `fin-plugin-api`'s host calls.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FeedRef".
+ */
+export interface FeedRef {
+  audioVersion: number;
+  decoderClass: string;
+  recipe: string;
+  recipeVersion: number;
+  renderVersion: number;
+}
+/**
  * Which entries to read. Empty fields match everything.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -8985,6 +9042,37 @@ export interface ManifestPcm {
   key: string;
 }
 /**
+ * One mark: the index of its word, segment or silence in the transcript, its span, and for
+ * words and fillers the word's display text.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Mark".
+ */
+export interface Mark {
+  endMs: number;
+  index: number;
+  startMs: number;
+  text?: string;
+}
+/**
+ * The marks of one set in `[fromMs, toMs)`: `total` marks are in the window; every `step`-th
+ * is kept (with the first and the last), at most the caller's `max`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Marks".
+ */
+export interface Marks {
+  fromMs: number;
+  marks: Mark[];
+  set: MarkSet;
+  /**
+   * `k = ⌈total / max⌉` (1 when nothing is dropped, 0 when `max` is 0).
+   */
+  step: number;
+  toMs: number;
+  total: number;
+}
+/**
  * What `media.capabilities` v2 answers: per codec, profile and bit depth what this machine
  * decodes and encodes and through which backend (with guidance for every gap), the audio
  * codecs, the encoders that passed their test clip (and those left out), the decoders the
@@ -9071,6 +9159,16 @@ export interface MergeReport {
   placements?: Placement[];
   skipped: Conflict[];
   sourceState: BranchState;
+}
+/**
+ * A span of source time, `[startMs, endMs]`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MsSpan".
+ */
+export interface MsSpan {
+  endMs: number;
+  startMs: number;
 }
 /**
  * `net.fetch`: brokered HTTPS egress (Decision 10). `grant` names a secret grant; in 8B
@@ -10004,6 +10102,73 @@ export interface RebuildReport {
 export interface VerifyReport {
   checks: Check[];
   ok: boolean;
+}
+/**
+ * Everything that can change an artifact's content (pl §8.1).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Recipe".
+ */
+export interface Recipe {
+  input: RecipeInput;
+  runtime: RuntimeClass;
+  spec: RecipeSpec;
+}
+/**
+ * Where the analyzed input came from on this machine.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RecipeInput".
+ */
+export interface RecipeInput {
+  feed: FeedRef;
+  /**
+   * The source's content fingerprint.
+   */
+  fingerprint: string;
+  /**
+   * The stream index within the source.
+   */
+  stream: number;
+}
+/**
+ * The inference runtime that ran the models.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RuntimeClass".
+ */
+export interface RuntimeClass {
+  /**
+   * The ONNX Runtime version loaded.
+   */
+  ort: string;
+  provider: RuntimeProvider;
+}
+/**
+ * The portable part of a recipe: no fingerprint, no runtime class. fc §3.3's effect ABI 2
+ * `artifact` mode stores it as an item's input; each machine re-derives the full recipe.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RecipeSpec".
+ */
+export interface RecipeSpec {
+  /**
+   * The analyzer contribution's id.
+   */
+  analyzer: string;
+  /**
+   * The manifest's analyzer version (for `@finisher/speech`, `<semver>+s<SPEECH_VERSION>`).
+   */
+  analyzerVersion: string;
+  /**
+   * The models' SHA-256s (64 lower-case hex digits each); a set: the canonical form sorts it.
+   */
+  models: string[];
+  /**
+   * The resolved params, defaults included: an object of integers, strings, booleans,
+   * arrays and objects (no floats).
+   */
+  params: unknown;
 }
 /**
  * One group of quarantined records ([`Store::recover_groups`](crate::Store::recover_groups)).
@@ -11096,6 +11261,75 @@ export interface ThumbsRun {
    * `proxy` or `original`.
    */
   source: string;
+}
+/**
+ * The transcript artifact (kv [`TRANSCRIPT_KV`]).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Transcript".
+ */
+export interface Transcript {
+  /**
+   * BCP 47 (`en`, `pt-BR`).
+   */
+  language: string;
+  models: TranscriptModels;
+  segments: TranscriptSegment[];
+  silences: MsSpan[];
+  words: TranscriptWord[];
+}
+/**
+ * The models that made the transcript (ids from the analyzer's manifest).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TranscriptModels".
+ */
+export interface TranscriptModels {
+  aligner: string;
+  asr: string;
+  corrector: string;
+}
+/**
+ * A segment (a sentence or a phrase): its time span and its word range `[first, end)`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TranscriptSegment".
+ */
+export interface TranscriptSegment {
+  endMs: number;
+  startMs: number;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  words: [number, number];
+}
+/**
+ * One word: display `text`, its `spoken` form when number verbalisation changed it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TranscriptWord".
+ */
+export interface TranscriptWord {
+  /**
+   * Confidence in [0, 1].
+   */
+  conf: number;
+  endMs: number;
+  /**
+   * From the closed per-language filler list (`fin-speech`'s assembler).
+   */
+  filler: boolean;
+  /**
+   * Reserved for diarization (cut from v1, pl §1.3): always absent in kv 1. A present key
+   * reads as `Some` whatever it holds (`null` included), so [`Transcript::validate`]
+   * refuses it and a stored artifact never carries the key.
+   */
+  speaker?: string;
+  spoken?: string;
+  startMs: number;
+  text: string;
+  timing: WordTiming;
 }
 /**
  * `tx.get` for a transaction that is not (or no longer) on its branch.

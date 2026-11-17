@@ -37,6 +37,9 @@ const steps = [
   ["node", ["scripts/check-native-deps.mjs"]],
   ["node", ["scripts/check-notices.mjs"]],
   ["node", ["scripts/check-runtime-libs.mjs"]],
+  // Model locks, the ONNX Runtime pin and the corpus list (8C Task 1): commit-pinned, licence read
+  // at the upstream commit, nothing unpublished shipped. Ages are check-model-age.mjs (network).
+  ["node", ["scripts/check-model-pins.mjs"]],
   ["node", ["scripts/check-crate-deps.mjs"]],
   // No zeno/std in the caption raster's closure, no unlisted SIMD feature in the layer rasters (6D Task 1).
   ["node", ["scripts/check-media-features.mjs"]],

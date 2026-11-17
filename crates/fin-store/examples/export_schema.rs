@@ -30,7 +30,8 @@
 //! `HookInput`, `WorkerInput`, `PluginInput`, `SandboxProfile`; sub-project 7C), and
 //! the library indexer's wire types of `fin-library` (`RawRel`, `Expect`, `ScanEntry`,
 //! `DirDone`, `ScanBatch`, `KnownDir`, `VolumeIdentity`, `RootState`, `Placeholder`, the
-//! `library` family's params, results and calls; sub-project 5D).
+//! `library` family's params, results and calls; sub-project 5D), and fin-core's analysis
+//! types (`analysis::register_schemas`: `ArtifactRef`, the recipe, the transcript, marks; 8C).
 //! `@finisher/core-types` is generated from it (`packages/core-types/scripts/generate.mjs`).
 //! Here, not in `fin-core`, because `fin-core` cannot depend on the crates above it.
 
@@ -75,6 +76,7 @@ fn main() {
         g.subschema_for::<fin_core::Fit>();
         g.subschema_for::<fin_core::FrameBlend>();
         g.subschema_for::<fin_core::CaptionAnimation>();
+        fin_core::analysis::register_schemas(g);
         g.subschema_for::<fin_core::eval::AudioEffectPlan>();
         g.subschema_for::<fin_core::eval::ParamSegment>();
         g.subschema_for::<FontCatalog>();
