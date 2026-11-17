@@ -566,22 +566,7 @@ export declare const testHooks:
        * audio container: `flac`, `aiff`, `caf` (2 s, 48 kHz stereo), `ogg` (Vorbis silence,
        * 12,800 frames at 48 kHz) or `mp3` (200 frames at 48 kHz behind a Xing frame) fixture. */
       writeFixture(
-        kind:
-          | "png"
-          | "jpeg"
-          | "webp"
-          | "svg"
-          | "dotlottie"
-          | "cube"
-          | "wav"
-          | `wav:${number}`
-          | "m4a"
-          | "mp4-r90"
-          | "flac"
-          | "aiff"
-          | "caf"
-          | "ogg"
-          | "mp3",
+        kind: "png" | "jpeg" | "webp" | "svg" | "dotlottie" | "cube" | "wav" | `wav:${number}` | "m4a" | "mp4-r90" | "flac" | "aiff" | "caf" | "ogg" | "mp3",
         path: string,
       ): void;
       /** Packs an unpacked plugin into a `.finpkg`; returns the archive's SHA-256. */

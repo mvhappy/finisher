@@ -240,3 +240,94 @@ fn probe_mp3_from_fixture_cache() {
         "FIN_REQUIRE_MEDIA=1 but the fixture cache has no MP3"
     );
 }
+
+/// Ogg's CRC-32 (polynomial 0x04C11DB7, MSB first), rewritten into a page after an edit.
+fn recrc(page: &mut [u8]) {
+    page[22..26].fill(0);
+    let mut c = 0u32;
+    for &b in page.iter() {
+        c ^= (b as u32) << 24;
+        for _ in 0..8 {
+            c = if c & 0x8000_0000 != 0 {
+                (c << 1) ^ 0x04C1_1DB7
+            } else {
+                c << 1
+            };
+        }
+    }
+    page[22..26].copy_from_slice(&c.to_le_bytes());
+}
+
+/// Review fix: an Opus stream whose first audio page ends at granule 48,960 starts at 48,000,
+/// so with a pre-skip of 100 it presents 1,820 frames (what `fin-codecs`' reader decodes:
+/// `ogg_opus_nonzero_start_granule`), not the last granule less the pre-skip.
+#[test]
+fn probe_opus_nonzero_start_granule() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut d = dops(1);
+    d[2..4].copy_from_slice(&100u16.to_be_bytes());
+    let mut tags = b"OpusTags".to_vec();
+    tags.extend_from_slice(&[0; 8]);
+    let file = ogg::ogg(
+        0x0905,
+        &[
+            (ogg::opus_head(&d), 0),
+            (tags, 0),
+            (opus_packet(), 48_960),
+            (opus_packet(), 49_920),
+        ],
+    );
+    let p = probe(&write(dir.path(), "late.opus", &file)).unwrap();
+    media(&p, 48_000, 1, 1_820);
+}
+
+/// Review fix: an Ogg file whose last page is an empty end-of-stream page (27 header bytes, no
+/// segments) ends on a complete page.
+#[test]
+fn probe_ogg_empty_last_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut file = ogg::vorbis_silence(2, 44_100, 101);
+    // The last page: clear its EOS flag, then append an empty EOS page after it.
+    let last = (0..file.len() - 27)
+        .rev()
+        .find(|&i| &file[i..i + 4] == b"OggS")
+        .unwrap();
+    file[last + 5] &= !4;
+    let (granule, serial) = (
+        file[last + 6..last + 14].to_vec(),
+        file[last + 14..last + 18].to_vec(),
+    );
+    let seq = u32::from_le_bytes(file[last + 18..last + 22].try_into().unwrap()) + 1;
+    recrc(&mut file[last..]);
+    let mut page = b"OggS\0\x04".to_vec();
+    page.extend_from_slice(&granule);
+    page.extend_from_slice(&serial);
+    page.extend_from_slice(&seq.to_le_bytes());
+    page.extend_from_slice(&[0, 0, 0, 0, 0]);
+    recrc(&mut page);
+    file.extend_from_slice(&page);
+    let p = probe(&write(dir.path(), "empty-eos.ogg", &file)).unwrap();
+    media(&p, 44_100, 2, 100 * 128);
+}
+
+/// Review fix: tags symphonia does not accept give no stated length. A VBRI tag of version 2 is
+/// no tag (its frame decodes as audio); a Xing tag without a frame count is a tag (its frame is
+/// consumed) that states no length. Both count what the demuxer yields.
+#[test]
+fn probe_mp3_unaccepted_tags_count_frames() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut vbri = mp3::frame(2);
+    vbri[36..40].copy_from_slice(b"VBRI");
+    vbri[40..42].copy_from_slice(&[0, 2]);
+    vbri[50..54].copy_from_slice(&1_000u32.to_be_bytes()); // a frame count it must not use
+    let mut file = vbri;
+    file.extend(mp3::mp3(2, 30, false));
+    let p = probe(&write(dir.path(), "vbri2.mp3", &file)).unwrap();
+    media(&p, 48_000, 2, 31 * 1152);
+    let mut xing = mp3::xing(2, 1_000, 0);
+    xing[36 + 7] &= !1; // no frame count
+    let mut file = xing;
+    file.extend(mp3::mp3(2, 30, false));
+    let p = probe(&write(dir.path(), "xing-nocount.mp3", &file)).unwrap();
+    media(&p, 48_000, 2, 30 * 1152);
+}

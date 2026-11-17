@@ -26,11 +26,13 @@ use objc2_audio_toolbox::{
     kAudioConverterPropertyMaximumOutputPacketSize,
 };
 use objc2_core_audio_types::{
-    AudioStreamPacketDescription, kAudioChannelLayoutTag_AAC_6_1, kAudioChannelLayoutTag_AAC_7_1,
-    kAudioChannelLayoutTag_MPEG_3_0_B, kAudioChannelLayoutTag_MPEG_4_0_B,
-    kAudioChannelLayoutTag_MPEG_5_0_D, kAudioChannelLayoutTag_MPEG_5_1_D,
-    kAudioChannelLayoutTag_Mono, kAudioChannelLayoutTag_Stereo, kAudioFormatMPEG4AAC,
-    kAudioFormatMPEG4AAC_HE,
+    AudioStreamPacketDescription, kAudioChannelLayoutTag_AAC_6_0, kAudioChannelLayoutTag_AAC_6_1,
+    kAudioChannelLayoutTag_AAC_7_0, kAudioChannelLayoutTag_AAC_7_1,
+    kAudioChannelLayoutTag_AAC_7_1_B, kAudioChannelLayoutTag_AAC_Octagonal,
+    kAudioChannelLayoutTag_AAC_Quadraphonic, kAudioChannelLayoutTag_MPEG_3_0_B,
+    kAudioChannelLayoutTag_MPEG_4_0_B, kAudioChannelLayoutTag_MPEG_5_0_D,
+    kAudioChannelLayoutTag_MPEG_5_1_D, kAudioChannelLayoutTag_Mono, kAudioChannelLayoutTag_Stereo,
+    kAudioFormatMPEG4AAC, kAudioFormatMPEG4AAC_HE,
 };
 use serde_json::json;
 
@@ -90,8 +92,15 @@ fn layout_of_tag(tag: u32) -> Option<ChannelLayout> {
         t if t == kAudioChannelLayoutTag_MPEG_4_0_B => &[C, L, R, Cb],
         t if t == kAudioChannelLayoutTag_MPEG_5_0_D => &[C, L, R, Ls, Rs],
         t if t == kAudioChannelLayoutTag_MPEG_5_1_D => &[C, L, R, Ls, Rs, Lfe],
+        t if t == kAudioChannelLayoutTag_AAC_Quadraphonic => &[L, R, Ls, Rs],
+        t if t == kAudioChannelLayoutTag_AAC_6_0 => &[C, L, R, Ls, Rs, Cb],
         t if t == kAudioChannelLayoutTag_AAC_6_1 => &[C, L, R, Ls, Rs, Cb, Lfe],
+        // Rls/Rrs (rear surround) behind the side pair: back left/right.
+        t if t == kAudioChannelLayoutTag_AAC_7_0 => &[C, L, R, Ls, Rs, Lb, Rb],
         t if t == kAudioChannelLayoutTag_AAC_7_1 => &[C, Lw, Rw, L, R, Ls, Rs, Lfe],
+        t if t == kAudioChannelLayoutTag_AAC_7_1_B => &[C, L, R, Ls, Rs, Lb, Rb, Lfe],
+        t if t == kAudioChannelLayoutTag_AAC_Octagonal => &[C, L, R, Ls, Rs, Lb, Rb, Cb],
+        // Height layouts (AAC_7_1_C's Vhl/Vhr) have no rule here: `Unknown`, refused later.
         _ => return None,
     };
     Some(ChannelLayout(p.to_vec()))
@@ -557,6 +566,16 @@ mod tests {
         assert_eq!(
             layout_of_tag(kAudioChannelLayoutTag_MPEG_5_1_D).unwrap().0,
             [C, L, R, Ls, Rs, Lfe]
+        );
+        assert_eq!(
+            layout_of_tag(kAudioChannelLayoutTag_AAC_7_1_B).unwrap().0,
+            [C, L, R, Ls, Rs, Lb, Rb, Lfe]
+        );
+        assert_eq!(
+            layout_of_tag(kAudioChannelLayoutTag_AAC_6_0)
+                .unwrap()
+                .channels(),
+            6
         );
         assert!(layout_of_tag(0).is_none());
     }

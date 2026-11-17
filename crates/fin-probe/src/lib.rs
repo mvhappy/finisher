@@ -22,6 +22,7 @@ mod font;
 mod image;
 mod lottie;
 mod lut;
+mod ogg_opus;
 mod open;
 pub mod svg;
 mod table;
@@ -471,7 +472,7 @@ pub(crate) fn io_error(path: &Path, e: &io::Error) -> CoreError {
 }
 
 /// `e` with the file's absolute `details.path` (and the unsupported-container fix).
-fn with_path(mut e: CoreError, path: &Path) -> CoreError {
+pub(crate) fn with_path(mut e: CoreError, path: &Path) -> CoreError {
     if !e.details.is_object() {
         e.details = json!({});
     }

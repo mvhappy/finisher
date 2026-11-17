@@ -9,8 +9,9 @@
 //!   file must end on a complete end-of-stream page (RFC 3533; as `fin-codecs`' reader rules, a
 //!   cut file is corrupt, not short);
 //! - MP3: the Xing/Info or VBRI frame count (less the LAME tag's delay and padding) when the
-//!   first frame has one; otherwise the frames are counted ([`mp3_frames`]: every frame header
-//!   walked, bounded by the file, stopping at the first byte that is not one).
+//!   first frame has an accepted one (`mp3_exact`, as `fin-codecs`' reader decides); otherwise
+//!   the frames of every packet symphonia's demuxer yields (no decode), so the probe counts what
+//!   the reader decodes, re-syncs and consumed tag frames included.
 //!
 //! The reader borrows the probe's handle, which bounds every read by the file's length; a
 //! panic in a reader is caught by the caller (`MEDIA_CORRUPT`, as for MP4).
@@ -28,7 +29,7 @@ use symphonia::core::formats::{FormatOptions, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream, MediaSourceStreamOptions};
 use symphonia::core::meta::MetadataOptions;
 
-use crate::{Probe, io_error, unsupported};
+use crate::{Probe, io_error, ogg_opus, unsupported};
 
 /// The audio containers this module reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -174,6 +175,9 @@ pub(crate) fn probe<R: Read + Seek + Send + Sync>(
             "the stream does not end on a complete last page",
         ));
     }
+    // As `fin-codecs`' reader decides it: an MP3 states its length when its first frame is an
+    // accepted Xing/Info (with a count) or VBRI frame, or when symphonia found a LAME tag.
+    let exact = kind == AudioKind::Mp3 && mp3_exact(file, path)?;
     file.seek(SeekFrom::Start(0))
         .map_err(|e| io_error(path, &e))?;
     let src = Src {
@@ -181,7 +185,7 @@ pub(crate) fn probe<R: Read + Seek + Send + Sync>(
         len: size,
     };
     let mss = MediaSourceStream::new(Box::new(src), MediaSourceStreamOptions::default());
-    let format = symphonia::default::get_probe()
+    let mut format = symphonia::default::get_probe()
         .probe(
             &Hint::new(),
             mss,
@@ -201,19 +205,44 @@ pub(crate) fn probe<R: Read + Seek + Send + Sync>(
         return Err(corrupt(path, kind, "no sample rate or channels"));
     }
     let channels = u16::try_from(channels).map_err(|_| corrupt(path, kind, "channels"))?;
-    let stated = track.num_frames;
+    let (id, stated) = (track.id, track.num_frames);
     let delay = u64::from(track.delay.unwrap_or(0));
     let opus = params.codec == CODEC_ID_OPUS;
-    drop(format);
-    let frames = match kind {
-        // An Ogg Opus stream's last granule counts the pre-skip (RFC 7845 §4), which the reader
-        // trims; a Vorbis or FLAC one's is already the playable length.
-        AudioKind::Ogg if opus => stated.map(|n| n.saturating_sub(delay)),
-        AudioKind::Mp3 => match mp3_frames(file, size, path)? {
-            Mp3Length::Stated => stated,
-            Mp3Length::Counted(n) => Some(n),
-        },
+    let estimated =
+        kind == AudioKind::Mp3 && !exact && track.delay.is_none() && track.padding.is_none();
+    let frames = match (kind, estimated, stated) {
+        // symphonia estimates an untagged MP3's length from its first frames: count what its
+        // own demuxer yields instead (its re-sync, the tag frame it consumes; no decode), as
+        // the reader decodes to the end with no end trim.
+        (AudioKind::Mp3, true, _) => Some(mp3_packets(format.as_mut(), id, path, false)?),
+        // A tag symphonia read (LAME trims) without a frame count: its packets as trimmed.
+        (AudioKind::Mp3, false, None) => Some(mp3_packets(format.as_mut(), id, path, true)?),
         _ => stated,
+    };
+    drop(format);
+    let frames = match frames {
+        // An Ogg Opus stream presents its last granule less the stream's start offset and the
+        // pre-skip (RFC 7845 §4), as the reader trims; a Vorbis or FLAC one's is the length.
+        Some(n) if kind == AudioKind::Ogg && opus => {
+            let offset = match ogg_opus::start(file, size).map_err(|e| crate::with_path(e, path))? {
+                Some(s) if s.serial == id => s.offset,
+                Some(_) => {
+                    return Err(corrupt(
+                        path,
+                        kind,
+                        "the Opus stream is not the first audio track",
+                    ));
+                }
+                None => 0,
+            };
+            let first = offset.saturating_add(delay);
+            Some(
+                n.checked_sub(first).ok_or_else(|| {
+                    corrupt(path, kind, "the Opus stream ends before its pre-skip")
+                })?,
+            )
+        }
+        other => other,
     };
     let duration = frames
         .and_then(|n| i64::try_from(n).ok())
@@ -247,8 +276,12 @@ fn ogg_ends_on_eos<R: Read + Seek>(
     file.seek(SeekFrom::Start(from))
         .and_then(|_| file.take(64 * 1024).read_to_end(&mut tail))
         .map_err(|e| io_error(path, &e))?;
-    // The last `OggS` whose header and body end at the end of the file.
-    Ok((0..tail.len().saturating_sub(27)).rev().any(|i| {
+    // The last `OggS` whose header and body end at the end of the file (an empty last page is
+    // its 27-byte header alone).
+    if tail.len() < 27 {
+        return Ok(false);
+    }
+    Ok((0..=tail.len() - 27).rev().any(|i| {
         let h = &tail[i..];
         if &h[..4] != b"OggS" {
             return false;
@@ -262,132 +295,77 @@ fn ogg_ends_on_eos<R: Read + Seek>(
     }))
 }
 
-/// How an MP3's length is known.
-enum Mp3Length {
-    /// Its first frame is a Xing/Info (with a frame count) or VBRI frame: symphonia's count.
-    Stated,
-    /// Counted here, in samples.
-    Counted(u64),
-}
-
-/// Leading ID3v2 tags skipped at most.
+/// Leading ID3v2 tags skipped at most before an MP3's first frame.
 const MAX_ID3: usize = 16;
-/// Bytes searched at most for the next frame when the stream loses sync (junk after a tag, a
-/// damaged frame), as symphonia's reader re-syncs.
-const RESYNC: u64 = 64 * 1024;
 
-/// A 64 KiB window over the file, refilled where a read needs it.
-struct Window<'a, R> {
-    r: &'a mut R,
-    size: u64,
-    at: u64,
-    buf: Vec<u8>,
-}
-
-impl<R: Read + Seek> Window<'_, R> {
-    /// `n` bytes at `pos` (fewer at the end of the file).
-    fn get(&mut self, pos: u64, n: usize) -> io::Result<&[u8]> {
-        let end = (pos + n as u64).min(self.size);
-        if pos < self.at || end > self.at + self.buf.len() as u64 {
-            self.buf.clear();
-            self.r.seek(SeekFrom::Start(pos))?;
-            self.r.by_ref().take(64 * 1024).read_to_end(&mut self.buf)?;
-            self.at = pos;
-        }
-        let from = (pos - self.at) as usize;
-        let to = ((end - self.at) as usize).max(from);
-        Ok(&self.buf[from..to.min(self.buf.len())])
-    }
-
-    /// The frame header at `pos`, if it is one whose successor (or the end of the file) follows.
-    fn frame(&mut self, pos: u64) -> io::Result<Option<(usize, u32, u16)>> {
-        let Some((len, spf, _, ch)) = mp3_header(self.get(pos, 4)?) else {
-            return Ok(None);
-        };
-        let next = pos + len as u64;
-        let follows = next >= self.size || mp3_header(self.get(next, 4)?).is_some();
-        Ok(follows.then_some((len, spf, ch)))
-    }
-
-    /// The first confirmed frame at or after `from`, within [`RESYNC`] bytes.
-    fn sync(&mut self, from: u64) -> io::Result<Option<u64>> {
-        let mut pos = from;
-        while pos + 4 <= self.size && pos < from + RESYNC {
-            if self.get(pos, 1)?.first() == Some(&0xFF) && self.frame(pos)?.is_some() {
-                return Ok(Some(pos));
-            }
-            pos += 1;
-        }
-        Ok(None)
-    }
-}
-
-/// An MP3's length: the first frame's Xing/Info/VBRI count, else every frame counted. Frames
-/// are walked from the first one after any leading ID3v2 tags; where the stream loses sync
-/// (junk, a damaged frame) the walk re-syncs within 64 KiB on two consecutive headers, and it
-/// ends where none follows (an ID3v1 or APE tag, the end), so it never reads past the file.
-fn mp3_frames<R: Read + Seek>(
-    file: &mut R,
-    size: u64,
-    path: &Path,
-) -> Result<Mp3Length, CoreError> {
+/// Whether an MP3 states its length (a **copy of `fin-codecs`' `audio/sniff.rs` `mp3_exact`**,
+/// so the probe and the reader agree; keep the two in step): its first frame after any leading
+/// ID3v2 tags is a Layer III frame holding a Xing/Info tag with a frame count, or a version 1
+/// VBRI tag, and, as symphonia checks, the bytes between the header (and its CRC) and the tag
+/// are zero. Otherwise symphonia estimates the length from the bitrate.
+fn mp3_exact<R: Read + Seek>(r: &mut R, path: &Path) -> Result<bool, CoreError> {
     let io = |e: io::Error| io_error(path, &e);
+    let mut read_at = |at: u64, buf: &mut [u8]| -> Result<bool, CoreError> {
+        r.seek(SeekFrom::Start(at)).map_err(io)?;
+        match r.read_exact(buf) {
+            Ok(()) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => Ok(false),
+            Err(e) => Err(io(e)),
+        }
+    };
     let mut at = 0u64;
     for _ in 0..MAX_ID3 {
         let mut id3 = [0u8; 10];
-        file.seek(SeekFrom::Start(at)).map_err(io)?;
-        if file.read_exact(&mut id3).is_err() || &id3[..3] != b"ID3" {
+        if !read_at(at, &mut id3)? || &id3[..3] != b"ID3" {
             break;
         }
         let len = id3[6..10]
             .iter()
             .fold(0u64, |n, &b| n << 7 | u64::from(b & 0x7f));
-        let footer = if id3[5] & 0x10 != 0 { 10 } else { 0 };
-        at += 10 + len + footer;
+        at += 10 + len + if id3[5] & 0x10 != 0 { 10 } else { 0 };
     }
-    let mut w = Window {
-        r: file,
-        size,
-        at: u64::MAX,
-        buf: Vec::new(),
-    };
-    let none = || {
-        CoreError::new("MEDIA_CORRUPT", "the mp3 file has no MPEG audio frame").with_details(
-            json!({ "path": crate::absolute(path).to_string_lossy(), "format": "mp3" }),
-        )
-    };
-    let first = w.sync(at).map_err(io)?.ok_or_else(none)?;
-    // The tag sits after the side information (Xing/Info), or at byte 36 (VBRI).
-    let head = w.get(first, 64).map_err(io)?.to_vec();
-    let (v1, mono) = (head[1] >> 3 & 3 == 3, head[3] >> 6 == 3);
-    let side = match (v1, mono) {
-        (true, true) | (false, false) => 17,
+    let mut f = [0u8; 64];
+    if !read_at(at, &mut f)? || f[0] != 0xFF || f[1] & 0xE6 != 0xE2 {
+        return Ok(false);
+    }
+    let mpeg1 = f[1] & 0x18 == 0x18;
+    let mono = f[3] >> 6 == 3;
+    let side = match (mpeg1, mono) {
+        (true, true) => 17,
         (true, false) => 32,
         (false, true) => 9,
+        (false, false) => 17,
     };
-    let tag = |o: usize| head.get(o..o + 4);
-    let xing = matches!(tag(4 + side), Some(b"Xing" | b"Info"));
-    let counted = head.get(4 + side + 7).is_some_and(|f| f & 1 != 0);
-    if (xing && counted) || tag(36) == Some(b"VBRI") {
-        return Ok(Mp3Length::Stated);
-    }
-    let (mut pos, mut samples) = (first, 0u64);
-    while pos + 4 <= size {
-        // In sync, a header where the last frame ended is a frame (one cut by the end of the
-        // file is not); only a re-sync needs a second header to confirm it.
-        let here = mp3_header(w.get(pos, 4).map_err(io)?).filter(|h| pos + h.0 as u64 <= size);
-        match here {
-            Some((len, spf, ..)) => {
-                samples += u64::from(spf);
-                pos += len as u64;
+    let x = 4 + side;
+    let crc = if f[1] & 1 == 0 { 2 } else { 0 };
+    let zero = |end: usize| f[4 + crc..end].iter().all(|&b| b == 0);
+    let xing = (&f[x..x + 4] == b"Xing" || &f[x..x + 4] == b"Info") && f[x + 7] & 1 != 0;
+    let vbri = &f[36..40] == b"VBRI" && f[40..42] == [0, 1];
+    Ok((xing && zero(x)) || (vbri && zero(36)))
+}
+
+/// The frames an MP3 without a stated length decodes to: every packet symphonia's demuxer
+/// yields for track `id`, counted without decoding. With an estimated length the reader drops
+/// symphonia's end trims (which past the estimate are not even per packet), so each packet
+/// counts its frame header's samples; with a tag's trims (`trimmed`), its trimmed duration.
+fn mp3_packets(
+    format: &mut dyn symphonia::core::formats::FormatReader,
+    id: u32,
+    path: &Path,
+    trimmed: bool,
+) -> Result<u64, CoreError> {
+    let mut frames = 0u64;
+    loop {
+        match format.next_packet() {
+            Ok(Some(p)) if p.track_id == id => {
+                let whole = mp3_header(&p.data).map_or(p.dur.get(), |h| u64::from(h.1));
+                frames += if trimmed { p.dur.get() } else { whole };
             }
-            None => match w.sync(pos + 1).map_err(io)? {
-                Some(next) => pos = next,
-                None => break,
-            },
+            Ok(Some(_)) => {}
+            Ok(None) => return Ok(frames),
+            Err(e) => return Err(sym_error(e, path, AudioKind::Mp3)),
         }
     }
-    Ok(Mp3Length::Counted(samples))
 }
 
 #[cfg(test)]
