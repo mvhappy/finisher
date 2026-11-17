@@ -227,6 +227,19 @@ describe("models", () => {
     expect(await run(manager.need("@finisher/speech", ["vad", "asr"]))).toEqual({ state: "ready" });
   });
 
+  test("a fetch interrupted by a restart starts again, and rm waits for it", async () => {
+    const vad = model("vad", 200_000);
+    manager.register("@finisher/speech", "bundled", [vad]);
+    // A row a previous run left `fetching`, with nothing in flight now.
+    control.db.prepare("INSERT INTO models (sha256, id, bytes, state, received, updated_at) VALUES (?, 'vad', 200000, 'fetching', 1000, 1)").run(vad.sha256);
+    await run(manager.fetch(["vad"]));
+    expect(store.status().map((s) => s.sha256)).toEqual([vad.sha256]);
+    const e = await failure(manager.remove(["vad"]));
+    expect(e.code).toBe("MODEL_IN_USE");
+    expect(e.details).toMatchObject({ stage: "model.fetch" });
+    await until(() => stateOf("vad") === "ready");
+  });
+
   test("watch_streams_progress", async () => {
     const big = model("big", 400_000);
     manager.register("@finisher/speech", "bundled", [big]);

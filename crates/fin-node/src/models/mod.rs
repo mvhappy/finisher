@@ -226,10 +226,7 @@ impl ModelStore {
     }
 
     /// Every status change (`ModelStatus` JSON). Does not keep the process alive.
-    #[napi(
-        catch_unwind,
-        ts_args_type = "callback: (json: string) => void"
-    )]
+    #[napi(catch_unwind, ts_args_type = "callback: (json: string) => void")]
     pub fn on_event(&self, callback: EventFn) {
         *self
             .events
@@ -291,7 +288,12 @@ impl ModelStore {
     /// The models being fetched (`ModelStatus[]` JSON).
     #[napi(catch_unwind)]
     pub fn status(&self) -> Result<String> {
-        let all: Vec<String> = self.fetcher.status().iter().map(wire).collect::<Result<_>>()?;
+        let all: Vec<String> = self
+            .fetcher
+            .status()
+            .iter()
+            .map(wire)
+            .collect::<Result<_>>()?;
         Ok(format!("[{}]", all.join(",")))
     }
 

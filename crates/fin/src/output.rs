@@ -21,10 +21,10 @@ pub const PENDING: i32 = 8;
 // under the size limit; `exit_code` below reads them).
 #[path = "output_codes.rs"]
 mod codes;
-#[path = "output_codes_media.rs"]
-mod codes_media;
 #[path = "output_codes_analysis.rs"]
 mod codes_analysis;
+#[path = "output_codes_media.rs"]
+mod codes_media;
 pub use codes::DENIED_CODES;
 use codes::*;
 use codes_analysis::*;

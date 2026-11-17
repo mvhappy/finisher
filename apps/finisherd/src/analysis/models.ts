@@ -203,9 +203,14 @@ export class ModelManager {
     });
   }
 
+  /** Whether fin-node is fetching or verifying it now (a row left `fetching` by a restart is not). */
+  #inFlight(sha256: string): boolean {
+    return this.#deps.store.status().some((s) => s.sha256 === sha256);
+  }
+
   #start(k: Known): void {
     const row = this.#row(k.spec.sha256);
-    if (row?.state === "ready" || row?.state === "fetching" || row?.state === "verifying") return;
+    if (row?.state === "ready" || this.#inFlight(k.spec.sha256)) return;
     this.#write({ sha256: k.spec.sha256, id: k.spec.id, bytes: k.spec.bytes, state: "fetching", received: 0, error: undefined }, null);
     this.#deps.store.fetch(k.spec).catch((e: unknown) => {
       const err = toFinError(e);
@@ -231,6 +236,7 @@ export class ModelManager {
     type Need = { readonly state: "ready" } | MakingModels;
     return Effect.flatMap(this.#resolve(ids, plugin), (ks): Effect.Effect<Need, FinError> => {
       const missing = ks.filter((k) => this.#row(k.spec.sha256)?.state !== "ready");
+      // A row left `fetching` by a restart restarts here (fin-node resumes from part.json).
       if (missing.length === 0) return Effect.succeed({ state: "ready" as const });
       const names = missing.map((k) => k.spec.id);
       if (!this.#deps.autoFetch()) {
@@ -277,7 +283,8 @@ export class ModelManager {
         targets.push({ sha256, id: k?.spec.id ?? row!.id });
       }
       for (const t of targets) {
-        const stage = this.#deps.stageOf?.(t.sha256) ?? [...(this.#holds.get(t.sha256)?.values() ?? [])][0]?.stage;
+        const fetching = this.#inFlight(t.sha256) ? "model.fetch" : undefined;
+        const stage = this.#deps.stageOf?.(t.sha256) ?? [...(this.#holds.get(t.sha256)?.values() ?? [])][0]?.stage ?? fetching;
         if (stage !== undefined) {
           return Effect.fail(finError("MODEL_IN_USE", `model ${t.id} is in use by ${stage}`, { stage, model: t.id }, "wait for its jobs to end, or disable the plugin that runs the stage, then remove it"));
         }
