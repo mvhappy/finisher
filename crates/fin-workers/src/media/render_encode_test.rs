@@ -98,6 +98,7 @@ fn mux<'a>(j: &JobDir, range: &RenderRange, audio: Option<&'a AudioPackets>) -> 
             timescale,
             tick,
             colour: ColourTags::BT709,
+            table: None,
         },
         reserve: ExportMux::reserve_for(range.frames, audio),
         audio,

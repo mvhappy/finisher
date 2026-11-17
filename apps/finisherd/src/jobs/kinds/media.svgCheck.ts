@@ -10,12 +10,28 @@
 // - Limits, set from measurements at the 4096² raster in release (plan 6D Decision 13): **10 s**
 //   (`timeoutS`; the heaviest benign files measured took 2.4 s of CPU (a full-frame blur) and
 //   3.5 s (a full-frame drop shadow) on a loaded 12-core machine; a hang costs one CPU for 10 s,
-//   and looks back off for 10 min) and **512 MiB** resident (`fixedMiB`, enforced by the job host:
-//   cgroup `memory.max` where it has cgroups, a Windows job object, else its RSS sampler; the
-//   worst accepted inputs measured peaked at 313 MB (a 64 Mpx embedded PNG), 266 MB (a full-frame
-//   blur) and 254 MB (240,000 paths)). On Linux the worker also caps its own address space at
-//   1 GiB (`RLIMIT_AS`; an idle cold worker maps 164 MiB, and resvg maps untouched layers), which
-//   a burst between samples cannot outrun. One attempt: a crash is the verdict, not a reason to retry.
+//   and looks back off for 10 min). Memory: **1 GiB of address space, hard, on Linux** (the
+//   worker's own `RLIMIT_AS`, set before it reads its input: deterministic, an allocation past it
+//   aborts, `SVG_UNSAFE {reason: memory}`, kept), and **512 MiB where cgroups or a job object
+//   exist** (`fixedMiB`; exact, kept): resident (charged) memory under cgroup `memory.max`, but
+//   **commit charge** under a Windows job object (`JOB_OBJECT_LIMIT_JOB_MEMORY`), which counts
+//   resvg's zero-filled layers when they are allocated, touched or not (on Linux 8 nested
+//   full-frame opacity groups map 665 MB for 133 MB resident, 8 nested masks 829 MB), so files
+//   that pass on Linux may be refused `{memory}` on Windows (validation owed: measure their
+//   commit charge, size Windows' limit from it; plan 6D Decision 13). Where the job host only
+//   samples memory once a second (no delegated cgroups, macOS) its limit is a **1 GiB backstop**
+//   (`sampledMiB`): above the worst accepted mapping measured (829 MB of address space for 8
+//   nested full-frame masks at 4096², 705–730 MB for full-frame filter chains), and on Linux
+//   equal to the address-space limit, which a resident figure can never pass, so there the
+//   sampler never decides; its kill (macOS) is not kept but backed off like a
+//   hang (`media/svg-check.ts`; Task 14 re-review of fd583fd4, S2: 8 identical files near 512 MiB
+//   got 7 passes and 1 refusal). **On macOS a pass can depend on sampling:** with no address-space
+//   limit there, a file whose brief peak the sampler misses passes, so a pass is kept only when
+//   the worker's own high-water mark (`peakRssBytes`) is at most half the sampler's limit
+//   (`media/svg-check.ts` `SAMPLED_KEEP_PEAK_BYTES`; second review of 455bb558, B); validation
+//   owed: a counting allocator in check mode would make it exact. The verdict key
+//   names the host's memory policy, so no verdict crosses hosts or policies. One attempt: a crash
+//   is the verdict, not a reason to retry.
 // - Identity (`dedupe`): the fingerprint, so concurrent probes of one file share one check.
 import { open } from "node:fs/promises";
 import type { SvgCheckParams, SvgCheckResult } from "@finisher/core-types";
@@ -29,8 +45,11 @@ export const MEDIA_SVG_CHECK = "media.svgCheck";
 export const MEDIA_SVG_CHECK_VERSION = 1;
 /** The check's time limit (s). */
 export const SVG_CHECK_TIMEOUT_S = 10;
-/** The check's resident-memory limit. */
-export const SVG_CHECK_MEMORY: MemoryRule = { fixedMiB: 512 };
+/**
+ * The check's memory limit: 512 MiB where the kernel enforces it (resident under cgroups, commit
+ * charge under a Windows job object), else the sampler's 1 GiB backstop.
+ */
+export const SVG_CHECK_MEMORY: MemoryRule = { fixedMiB: 512, sampledMiB: 1024 };
 /** The largest SVG staged (the probe's whole-file limit). */
 const MAX_BYTES = 256 * 1024 * 1024;
 

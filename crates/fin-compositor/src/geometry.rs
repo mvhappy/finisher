@@ -68,7 +68,7 @@ fn sin_cos(degrees: f64) -> (f64, f64) {
 
 /// The map from coded-normalised source coordinates to display-normalised ones for a
 /// clockwise display rotation.
-fn orientation(r: Rotation) -> [f64; 9] {
+pub(crate) fn orientation(r: Rotation) -> [f64; 9] {
     match r {
         Rotation::R0 => [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
         // Coded (uc, vc) shows at display (1 − vc, uc).

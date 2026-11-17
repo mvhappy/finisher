@@ -1,0 +1,28 @@
+//! A video file's presented-frame table (6D Task 17): what `media.matteEncode`'s `prepare` writes
+//! as `in/table.bin`, so a matte is encoded at its source's times without the matte worker ever
+//! opening the source.
+
+use std::io;
+use std::path::Path;
+
+use fin_container::{Demuxer, Limits};
+use fin_core::CoreError;
+use fin_media::SampleTable;
+use serde_json::json;
+
+use super::{FileMeta, fingerprint_reader, io_error, open, with_path};
+
+/// The fingerprint and the first video track's table of the file at `path`, both through one
+/// handle opened as [`super::probe`] opens (a regular file, never blocking). A file with no video
+/// track is `NOT_FOUND {kind: videoTrack}`; the container's refusals are the probe's.
+pub fn video_table(path: &Path) -> Result<(String, SampleTable), CoreError> {
+    let (mut file, meta) = open::open(path).map_err(|r| r.into_core(path, None))?;
+    let fp = fingerprint_reader(&mut file, FileMeta::of(&meta)).map_err(|e| io_error(path, &e))?;
+    let d = Demuxer::open(io::BufReader::new(file), &Limits::default())
+        .map_err(|e| with_path(e, path))?;
+    let table = d.video().map(|v| v.table.clone()).ok_or_else(|| {
+        CoreError::new("NOT_FOUND", "the file has no video track")
+            .with_details(json!({ "kind": "videoTrack" }))
+    })?;
+    Ok((fp, table))
+}

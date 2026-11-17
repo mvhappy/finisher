@@ -26,7 +26,10 @@
 //!   checked directory (or a bounded copy across volumes), then a check that what arrived is
 //!   the file that was checked. A writer that may still be alive (a warm worker) is never
 //!   given the destination's inode: [`commit_output_copy`] copies from the checked handle into
-//!   a host-created temporary file and renames that.
+//!   a host-created temporary file and renames that. An export's commit
+//!   ([`commit_output_no_replace`], plan 6E Decision 16) never replaces an existing
+//!   destination (the refusal is the rename's own, atomic), lands `0644 & !umask`, and its copy
+//!   stops at a set [`CommitCancel`].
 
 mod checks;
 mod layout;
@@ -48,7 +51,8 @@ pub use layout::{
     decode_header, encode_header,
 };
 pub use open::{
-    checked_open, commit_output, commit_output_copy, create_new_output, create_output,
+    CommitCancel, CommitOptions, checked_open, commit_output, commit_output_copy,
+    commit_output_no_replace, commit_output_with, create_new_output, create_output,
     create_output_dir, write_input,
 };
 pub use ring::{RingReader, RingWriter, SlotState};

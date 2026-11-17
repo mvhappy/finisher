@@ -360,8 +360,6 @@ export function checkTrustedHooks(dir: string, projectId: string, expected: stri
 /** What makes a configured hook the same hook: where it is declared, as it is configured, as resolved. */
 const hookKey = (h: ConfiguredHook) => JSON.stringify([h.layer, h.source, h.dir, h.id, h.event, h.spec, h.program, h.file, h.bound, h.plugin, h.timeoutS, h.onTimeout, h.unreadable]);
 
-const inert = (event: HookEvent) => (event === "PreRender" || event === "PostRender" ? { inert: "noRenderKind" as const } : {});
-
 /** A configured hook as `agent.hooks.list` shows it. */
 export function listedHook(h: ConfiguredHook, applies: boolean): ListedHook {
   const timeoutS = h.spec?.timeoutS ?? h.timeoutS;
@@ -372,7 +370,6 @@ export function listedHook(h: ConfiguredHook, applies: boolean): ListedHook {
     id: h.id,
     event: h.event,
     applies,
-    ...inert(h.event),
     ...(h.plugin === undefined ? {} : { plugin: h.plugin }),
     ...(h.spec === undefined ? {} : { run: [...h.spec.run] }),
     ...(h.spec?.match === undefined ? {} : { match: h.spec.match }),

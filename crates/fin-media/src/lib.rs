@@ -28,7 +28,9 @@ pub use info::{
     AudioTrackInfo, ContentLight, DolbyVision, HdrInfo, IgnoredTrack, MasteringDisplay, MediaInfo,
     Rotation, Size, VideoTrackInfo, display_size,
 };
-pub use sample::{FrameAt, FrameEntry, SampleTable, SyncPoint, decode_start, frame_at};
+pub use sample::{
+    FrameAt, FrameEntry, FramePairAt, SampleTable, SyncPoint, decode_start, frame_at, frame_pair_at,
+};
 pub use version::AUDIO_VERSION;
 pub use version::RENDER_VERSION;
 

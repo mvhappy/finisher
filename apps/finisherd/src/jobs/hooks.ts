@@ -1,6 +1,6 @@
 // A kind's hooks (5C-1 plan Decision 40; 9b review B1, M3): `prepare` before any process and
 // `onSucceeded` after the whole group is gone. Each runs as a fiber of the engine's context,
-// bounded by `hookTimeoutS` (60 s) and interrupted by a stop request (`prepare`) or a
+// bounded by `hookTimeoutS` (60 s, or a function of the params: `hookTimeoutOf`) and interrupted by a stop request (`prepare`) or a
 // simulated crash. A hook reaches the job's files only through `ctx.open` (`openMapped`: no
 // link, FIFO or hard link is ever opened), and before `onSucceeded` the job directory is
 // checked for anything a worker planted (`checkNoLinks`, then `checkTree`).
@@ -16,6 +16,21 @@ import type { RunnerEnv } from "./runner.ts";
 import type { JobRow } from "./store.ts";
 
 export const DEFAULT_HOOK_TIMEOUT_S = 60;
+
+/**
+ * A kind's hook bound for a job of `params` (`KindSpec.hookTimeoutS`, a number or a function of
+ * the params; 6E Task 13): what `prepare`, `onSucceeded` and `resourceHealthy` run under. A
+ * function that throws or answers anything but a positive finite number gives the default.
+ */
+export function hookTimeoutOf(kind: Pick<KindSpec, "hookTimeoutS">, params: unknown): number {
+  let v: unknown;
+  try {
+    v = resolveOrFn(kind.hookTimeoutS ?? DEFAULT_HOOK_TIMEOUT_S, params as never);
+  } catch {
+    return DEFAULT_HOOK_TIMEOUT_S;
+  }
+  return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : DEFAULT_HOOK_TIMEOUT_S;
+}
 
 export type HookOutcome<A> = { ok: true; value: A } | { ok: false; error: FinError };
 
@@ -54,11 +69,12 @@ export async function runHook<A>(
 }
 
 /** What a kind's hooks get: the job (params typed), `open` for its mapped files, the attempt. */
-export function hookCtx(view: JobView, dirs: JobDirs, files: ReadonlyArray<MappedFile>, attempt: number) {
+export function hookCtx(row: JobRow, dirs: JobDirs, files: ReadonlyArray<MappedFile>, attempt: number) {
   return {
-    job: view as JobView & { params: never },
+    job: (row as JobView) as JobView & { params: never },
     open: (name: string, how?: "r" | "w" | "rw") => openMapped(dirs.job, files, name, how),
     attempt,
+    host: row.host,
   };
 }
 
@@ -96,7 +112,7 @@ export async function runOnSucceeded(
     return { ok: false, error: toFinError(e) };
   }
   const ctx = { ...hookCtx(row, dirs, files, row.attempts), result: result as never, items: env.store.items(row.id), rerun, extra: row.extra };
-  const out = await runHook(env, "onSucceeded", Effect.suspend(() => hook(ctx)), kind.hookTimeoutS ?? DEFAULT_HOOK_TIMEOUT_S);
+  const out = await runHook(env, "onSucceeded", Effect.suspend(() => hook(ctx)), hookTimeoutOf(kind, row.params));
   if (!out.ok) return out;
   return { ok: true, result: out.value === undefined ? result : out.value };
 }

@@ -19,6 +19,13 @@ rtk pnpm gates
 rtk pnpm e2e    # slow: builds fin and fin-node, then runs the end-to-end check
 ```
 
+Vitest: run it from the repository root. The root `vitest.config.ts` builds the `test-hooks`
+addon into `packages/fin-node/test/native/` first and points `FIN_NODE_BINARY_DIR` there; a
+per-package run or a config of your own must set `FIN_NODE_BINARY_DIR=packages/fin-node/test/native/`
+(after `pnpm --filter @finisher/fin-node build:test`), or it loads whatever older
+`packages/fin-node/fin-node.*.node` is lying around (a stale one fails, for example, the
+`media-svg-check` tests: it still parsed SVGs in-process). CI builds both fresh.
+
 Lints: `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings`, and also
 with `--all-features`; both are clean. Every build of the workspace compiles SVT-AV1 (`fin-svt-sys`,
 needs cmake and, on x86_64, nasm) and rav1d (needs nasm): without nasm on `PATH` they fail in

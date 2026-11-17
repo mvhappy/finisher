@@ -11,9 +11,14 @@
 //! one copy of the accumulation below them, and the two composites mixed by the weights
 //! `1 − s` and `s` (`crossfade` display-encoded, `dissolve` in linear light). An adjustment
 //! layer runs its effects on a copy of the accumulation and mixes the result back by its
-//! opacity ([`crate::adjust`]).
+//! opacity (times its mask's weight, its matte contain-fitted to the frame). A layer's mask is
+//! the last stage of its chain ([`crate::stages::matte`]). A blended clip's two frames are mixed
+//! after ingest, before its chain ([`crate::blend_frames`]). A nested group is drawn into its own
+//! transparent accumulation (a level of an explicit stack), then sampled as a premultiplied
+//! picture onto its parent's ([`crate::group`]).
 
 mod adjust;
+mod blend_frames;
 mod blur;
 mod colour_adjust;
 mod group;
@@ -33,11 +38,13 @@ use std::convert::Infallible;
 use fin_core::eval::FramePlan;
 use fin_media::Size;
 
+use self::group::Level;
+use self::layer::Source;
 use crate::accum::Start;
 use crate::output::RenderOutput;
 use crate::picture::PictureProvider;
 use crate::source::{Draw, walk};
-use crate::transition::{self, Onto};
+use crate::transition;
 
 /// Renders `plan` at `out` (the plan's resolution scaled to `out`) onto the opaque black frame.
 pub fn render(plan: &FramePlan, src: &mut dyn PictureProvider, out: Size) -> RenderOutput {
@@ -53,32 +60,45 @@ pub fn render_with(
     start: Start,
 ) -> RenderOutput {
     let (w, h) = (out.width as usize, out.height as usize);
-    let mut acc = vec![start.texel(); w * h];
-    // The upper side's accumulation while a transition is open.
-    let mut upper: Option<Vec<[f32; 4]>> = None;
-    let skipped = walk(plan, src, out, |d| {
+    let mut cur = Level {
+        acc: vec![start.texel(); w * h],
+        upper: None,
+        frame: plan.resolution,
+        out,
+    };
+    // The levels below the innermost open group (6D Decision 11): an explicit stack.
+    let mut parents: Vec<Level> = Vec::new();
+    let (skipped, _) = walk(plan, src, out, |d| {
+        let (at, frame) = (cur.out, cur.frame);
         match d {
-            Draw::Layer(l, frame, chain, onto) => {
-                for acc in targets(&mut acc, &mut upper, onto) {
-                    layer::draw(acc, out, plan.resolution, l, frame, chain);
+            Draw::Layer(l, pic, chain, onto) => {
+                for acc in cur.targets(onto) {
+                    layer::draw(acc, at, frame, l, &Source::Picture(pic), chain);
                 }
             }
             Draw::Adjust(a, onto) => {
-                for acc in targets(&mut acc, &mut upper, onto) {
-                    adjust::draw(acc, out, a);
+                for acc in cur.targets(onto) {
+                    adjust::draw(acc, at, a);
                 }
             }
-            Draw::Open => upper = Some(acc.clone()),
+            Draw::Open => cur.upper = Some(cur.acc.clone()),
             Draw::Close(c) => {
-                let up = upper.take().expect("a transition closes after it opens");
-                for (lo, up) in acc.iter_mut().zip(up) {
+                let up = cur
+                    .upper
+                    .take()
+                    .expect("a transition closes after it opens");
+                for (lo, up) in cur.acc.iter_mut().zip(up) {
                     *lo = transition::mix(c, *lo, up);
                 }
             }
+            Draw::Push(g) => group::push(&mut cur, &mut parents, g),
+            Draw::Pop(l, g, chain, onto) => group::pop(&mut cur, &mut parents, l, g, chain, onto),
         }
         Ok::<(), Infallible>(())
     })
     .unwrap_or_else(|never| match never {});
+    debug_assert!(parents.is_empty(), "every group closed");
+    let acc = cur.acc;
     debug_assert!(
         acc.iter().all(|p| p.iter().all(|c| c.is_finite())),
         "the reference produced a non-finite value"
@@ -93,19 +113,6 @@ pub fn render_with(
         size: out,
         rgba8,
         skipped,
-    }
-}
-
-/// The accumulations a layer draws onto: the frame's, the open transition's upper one, or both.
-fn targets<'a>(
-    acc: &'a mut [[f32; 4]],
-    upper: &'a mut Option<Vec<[f32; 4]>>,
-    onto: Onto,
-) -> Vec<&'a mut [[f32; 4]]> {
-    match (onto, upper.as_deref_mut()) {
-        (Onto::Upper, Some(up)) => vec![up],
-        (Onto::All, Some(up)) => vec![acc, up],
-        _ => vec![acc],
     }
 }
 

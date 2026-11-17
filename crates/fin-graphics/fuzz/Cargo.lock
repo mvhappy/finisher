@@ -216,6 +216,7 @@ dependencies = [
  "fin-media",
  "fin-text",
  "imagesize",
+ "memchr",
  "resvg",
  "serde_json",
  "simplecss",

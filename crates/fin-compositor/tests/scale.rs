@@ -3,7 +3,9 @@
 //! within T1 of it for I420 and NV12 sources, SDR and HDR (`FIN_GPU`, `FIN_REQUIRE_GPU` as in
 //! `gpu.rs`). NV12 planes are compared as grey RGBA images (each plane on its own).
 
-use fin_compositor::nv12::{self, Nv12Frame};
+use fin_compositor::nv12;
+#[cfg(not(target_os = "wasi"))]
+use fin_compositor::nv12::Nv12Frame;
 use fin_compositor::reference::scale::{scale_nv12, scale_rgb, scale_rgba8};
 use fin_compositor::{SourceFrame, scale_level};
 use fin_core::Rational;
@@ -175,10 +177,12 @@ fn rgba8_is_the_scaled_picture_quantised() {
 }
 
 /// A plane as a grey RGBA image, for T1.
+#[cfg(not(target_os = "wasi"))]
 fn grey(plane: &[u8]) -> Vec<u8> {
     plane.iter().flat_map(|&c| [c, c, c, 255]).collect()
 }
 
+#[cfg(not(target_os = "wasi"))]
 fn as_nv12(p: &Yuv420) -> (Vec<u8>, Vec<u8>) {
     let uv = p.u.iter().zip(&p.v).flat_map(|(u, v)| [*u, *v]).collect();
     (p.y.clone(), uv)

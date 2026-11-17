@@ -118,7 +118,8 @@ pub fn open(cfg: &EncoderConfig, caps: &ProbeResult) -> Result<EncoderSession, C
 pub struct ExportMux<'a> {
     /// `out/<name>.mp4`, made new (an earlier one unlinked) at every start.
     pub path: PathBuf,
-    pub track: Track,
+    /// CFR: an export's track has no source table (`table: None`).
+    pub track: Track<'static>,
     /// Bytes reserved after `ftyp` for the `moov` ([`ExportMux::reserve_for`]).
     pub reserve: u64,
     pub audio: Option<&'a AudioPackets>,
@@ -231,7 +232,7 @@ struct Out<'s, 'a> {
     w: Mp4Writer<File>,
     track: TrackRef,
     audio: Option<AudioMux<'a>>,
-    t: &'s Track,
+    t: &'s Track<'static>,
     next: u64,
     /// `test-hooks`: the frame whose packet is not written (`test_faults`).
     #[cfg(feature = "test-hooks")]

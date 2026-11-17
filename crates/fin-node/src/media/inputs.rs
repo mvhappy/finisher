@@ -69,6 +69,11 @@ fn layer_assets(l: &Layer, out: &mut BTreeSet<String>) {
     if let Some(g) = &l.graphic {
         graphic_assets(g, out);
     }
+    // The matte's file reaches the worker only through the manifest (plan 6D Decision 23); a
+    // free string naming no asset is dropped by `build_manifest` and renders `MATTE_MISSING`.
+    if let Some(m) = &l.mask {
+        out.insert(m.matte.clone());
+    }
     l.children
         .iter()
         .flatten()
@@ -76,7 +81,7 @@ fn layer_assets(l: &Layer, out: &mut BTreeSet<String>) {
 }
 
 /// The ids of every asset `plans` reference: sources, graphic templates, asset-valued effect
-/// parameters and slots, through nested layers.
+/// parameters and slots, masks' mattes, through nested layers.
 pub fn referenced_assets(plans: &[FramePlan]) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     plans

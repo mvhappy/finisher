@@ -146,7 +146,7 @@ impl Engine {
     /// `params.json` (`options.paramsJson`, the job's `RenderParams`, with `planSamples` and
     /// `audioPlan` filled) into `inputDir` (the job's `in/`, which must exist), after reading the
     /// facts again at `rev`, running the preflight over them and checking them against
-    /// `params.factsDigest`. Resolves to `{rev, planSamples, audioPlan, sources}` JSON. Rejects
+    /// `params.factsDigest`. Resolves to `{rev, planSamples, audioPlan, sources, sizeCap}` JSON. Rejects
     /// `JOB_PARAMS_INVALID {field}` (an argument that is not the params'), `REV_UNAVAILABLE`, the
     /// preflight's first refusal (`EXPORT_TEMPLATE_UNSUPPORTED`, `ORIGINALS_MISSING`,
     /// `ASSET_CHANGED`, `CODEC_UNAVAILABLE`, `CAPTIONS_UNMEASURED`, …), `PLAN_MISMATCH {reason:

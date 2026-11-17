@@ -152,8 +152,7 @@ fn open_source(p: &ProxyParams, ctx: &JobCtx<'_>, dir: &JobDir, warm: &Warm) -> 
     )
 }
 
-/// The manifest's entry for `asset`, whose fingerprint must be `fingerprint` (else
-/// `ASSET_CHANGED`).
+/// The manifest's entry for `asset`; its fingerprint must be `fingerprint` (else `ASSET_CHANGED`).
 pub(super) fn manifest_asset(
     ctx: &JobCtx<'_>,
     dir: &JobDir,
@@ -365,6 +364,7 @@ fn make(
             timescale,
             tick,
             colour: ColourTags::BT709,
+            table: None,
         },
         frames,
         &mut src,

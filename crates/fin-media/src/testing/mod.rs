@@ -9,9 +9,11 @@
 //! is `16 · height / 540` pixels (16 at 540p, 32 at 1080p; edges at integer pixels), so the
 //! code scales with the picture and keeps its place relative to the picture's height.
 
+mod matte;
 mod pattern;
 mod read;
 
+pub use matte::{circle, circle_edge_distance, moving_circle};
 pub use pattern::{Yuv420, pattern};
 pub use read::{Rect, read_id_rgba, read_id_y};
 

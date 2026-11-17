@@ -1878,6 +1878,16 @@ export type EventPayload =
       payload: RenderSample;
     };
 /**
+ * Where an export may be committed (6E Task 14 review B1): set for an agent's or an MCP
+ * principal's export, whose destination's real folder must lie inside the project's real
+ * folder (no library root, no link out), at preflight and again at the commit; absent: a
+ * person's, anywhere but the protected folders (Decision 17).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ExportConfine".
+ */
+export type ExportConfine = "project";
+/**
  * Why a render runs (Decision 1): the policy purpose, the default destination
  * (`workspace/shared/exports/` or `workspace/shared/qa/`) and the journal.
  *
@@ -7636,16 +7646,39 @@ export interface GraphicPlan {
   time: Rational;
 }
 /**
- * The mask with its values resolved (`feather` and `choke` at least 0).
+ * The mask with its values resolved and the time its matte is read at.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "MaskPlan".
  */
 export interface MaskPlan {
+  /**
+   * The choke in timeline px, −1000…1000: a **positive** choke shrinks (erodes) the mask's
+   * edge by that much, a **negative** one grows (dilates) it by `|choke|` (owner,
+   * 2026-11-15, as After Effects' Mask Expansion and Resolve's Shrink/Grow). The edge is
+   * moved first, then feathered, then inverted.
+   */
   choke: number;
+  /**
+   * The feather in timeline px, at least 0: a Gaussian of `σ = feather / 3` centred on the
+   * (choked) edge.
+   */
   feather: number;
   invert: boolean;
+  /**
+   * The `matte` asset whose luma is the mask's alpha (sub-project 6 spec §11.3).
+   */
   matte: string;
+  /**
+   * **The matte time** (plan 6D Decision 9): the time on the matte's own sample table its
+   * frame is read at, by the nearest-frame rule (`frame_at`). Per layer kind: a **`clip`**
+   * reads it at its source time (`source.time`: a producer writes one matte frame per
+   * source frame, so a speed change or a slip follows the source); **every other kind**
+   * (`image`, `caption`, `graphic`, `nested`, `adjustment`) at its `local` time (an image's
+   * source time is always 0 and a graphic's is its template time, neither of which a
+   * producer's frames follow). The engine reads it from the plan, never choosing itself.
+   */
+  time: Rational;
 }
 /**
  * The nested timeline of a group layer, the time evaluated on it (`sourceIn + local`) and
@@ -7667,6 +7700,19 @@ export interface NestedPlan {
  */
 export interface SourceRef {
   asset: string;
+  /**
+   * A blended clip's source in-point, its `sourceIn` (plan 6D Decision 26, Owner question
+   * 14): with `out`, the source range `[in, out)` its pair of frames stays inside while
+   * `time` is in it. Written only when the layer's `frameBlend` is `blend`, so other plans
+   * keep their bytes.
+   */
+  in?: Rational;
+  /**
+   * A blended clip's source out-point, `sourceIn + duration × speed` (plan 6D Decision 26,
+   * owner amendment 2026-11-15): the end of the source range `in` starts. Written only
+   * when the layer's `frameBlend` is `blend`, so other plans keep their bytes.
+   */
+  out?: Rational;
   time: Rational;
 }
 /**
@@ -9495,6 +9541,54 @@ export interface ManifestPcm {
   key: string;
 }
 /**
+ * `media.matteEncode` v1: encode the chunks in `in/` against `in/table.bin`. `source` is the
+ * asset whose frames the alpha follows; the host's fields (`branch`, `txId`, `producer`, `author`) say
+ * where the result is committed and whose chunks `prepare` copies; the worker reads only
+ * `frames`, `width` and `height`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MatteEncodeParams".
+ */
+export interface MatteEncodeParams {
+  /**
+   * The author of the commit (the caller's, as a `tx.commit`'s).
+   */
+  author?: string;
+  branch?: string;
+  frames: number;
+  height: number;
+  /**
+   * The finished producer job whose chunks the host staged (`prepare` copies them into `in/`).
+   */
+  producer?: string;
+  projectId: string;
+  /**
+   * The source asset (kind `media`, with video).
+   */
+  source: string;
+  /**
+   * The transaction the host commits the matte's `asset.add` under.
+   */
+  txId?: string;
+  width: number;
+}
+/**
+ * What a `media.matteEncode` answers.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MatteEncodeResult".
+ */
+export interface MatteEncodeResult {
+  /**
+   * The encoder that made it (`svt-av1`).
+   */
+  backend: string;
+  codec: VideoCodec;
+  frames: number;
+  height: number;
+  width: number;
+}
+/**
  * What `media.capabilities` v2 answers: per codec, profile and bit depth what this machine
  * decodes and encodes and through which backend (with guidance for every gap), the audio
  * codecs, the encoders that passed their test clip (and those left out), the decoders the
@@ -10921,15 +11015,31 @@ export interface RenderParams {
    */
   branch: string;
   /**
+   * The destination's confinement (`project` for an agent's or an MCP principal's export);
+   * read by `finisherd` only, at preflight and at the commit.
+   */
+  confine?: ExportConfine;
+  /**
    * BLAKE3 (lowercase hex) of the preflight facts' canonical JSON; `prepare` recomputes the
    * facts at `rev` and refuses when they moved.
    */
   factsDigest: string;
   from: Rational;
   /**
+   * Where `finisherd` commits the file (`--out`, Decision 17): absolute, or relative to the
+   * project folder; absent: `workspace/shared/exports/<timeline>-<template>.mp4` (QA renders:
+   * `workspace/shared/qa/`). Never read by the worker, which writes `out/` only.
+   */
+  out?: string;
+  /**
    * The file the worker writes in `out/` (`export.mp4`).
    */
   outName: string;
+  /**
+   * Replace an existing file at the destination (Owner question 9); without it the commit
+   * refuses one atomically (`EXPORT_DESTINATION {reason: exists}`).
+   */
+  overwrite?: boolean;
   /**
    * The content pack `template` came from; absent for a first-party template.
    */
@@ -10942,6 +11052,19 @@ export interface RenderParams {
   planSamples?: PlanSample[];
   projectId: string;
   purpose: RenderPurpose;
+  /**
+   * The timeline's rate at `rev` (the preflight facts' `range.rate`), when the submitter names
+   * it: the commit hook's bound counts the range's frames at it (`preflight::commit_bound`),
+   * so it holds below 1 fps; `prepare` refuses one that is not the timeline's, and params
+   * without one when the timeline runs below 1 fps (`JOB_PARAMS_INVALID {field: rate}`).
+   */
+  rate?: Rational;
+  /**
+   * The timeline's resolution at `rev` (the preflight facts' `resolution`), when the submitter
+   * names it: `finisherd` sizes the job's memory by the frame a `size: timeline` template
+   * renders; `prepare` refuses one that is not the timeline's (`JOB_PARAMS_INVALID`).
+   */
+  resolution?: Size;
   /**
    * The rev preflight checked; the kind's `prepare` snapshots the branch at it (Decision 9).
    */
@@ -11271,6 +11394,13 @@ export interface SvgCheckResult {
    */
   millis: number;
   /**
+   * The worker's own resident high-water mark when it answered (`getrusage`'s `ru_maxrss`:
+   * every peak, also one the job host's 1 s sampler misses); none on Windows. Where memory is
+   * only sampled (macOS), finisherd keeps a pass only when this is at most half the sampler's
+   * limit (second review of 455bb558, B; `apps/finisherd/src/media/svg-check.ts`).
+   */
+  peakRssBytes?: number;
+  /**
    * The raster drawn: the largest any look can ask for (`fin_graphics::svg::largest_raster`).
    */
   raster: Size;
@@ -11537,6 +11667,30 @@ export interface TestHelperParams {
  */
 export interface TestHelperResult {
   helpers: string[];
+}
+/**
+ * `media.testMatteProducer` v1 (test-hooks builds only): a moving circle's alpha as chunks in
+ * the job's `out/`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TestMatteProducerParams".
+ */
+export interface TestMatteProducerParams {
+  frames: number;
+  height: number;
+  width: number;
+}
+/**
+ * What the test producer answers.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TestMatteProducerResult".
+ */
+export interface TestMatteProducerResult {
+  chunks: number;
+  frames: number;
+  height: number;
+  width: number;
 }
 /**
  * `test.oom`: allocates and touches `mib` MiB, maps `mapFile` (if given) read-only and
