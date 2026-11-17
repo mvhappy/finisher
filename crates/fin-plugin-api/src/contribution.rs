@@ -164,3 +164,30 @@ pub fn consumable(host_api: &Version) -> &'static [ContributionKind] {
         _ => &[],
     }
 }
+
+/// Something a manifest can use that a host-API minor after 1.0 added (audit PLUG-4): a
+/// contribution kind, or a field of one (named `kind[].field`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Feature {
+    Kind(ContributionKind),
+    Field(&'static str),
+}
+
+impl Feature {
+    pub fn name(self) -> &'static str {
+        match self {
+            Feature::Kind(k) => k.key(),
+            Feature::Field(f) => f,
+        }
+    }
+}
+
+/// `(minor, feature)`: host API `1.<minor>` is the first that serves `feature`. A batch that
+/// adds a kind or a field in a minor lists it here in the same commit as [`consumable`]; a
+/// manifest using it must declare a `hostApi` that admits no older host (`hostApiTooLow`).
+pub const FEATURES: &[(u64, Feature)] = &[
+    (1, Feature::Kind(ContributionKind::Commands)),
+    (2, Feature::Kind(ContributionKind::Hooks)),
+    (3, Feature::Field("hooks[].onTimeout")),
+    (3, Feature::Kind(ContributionKind::FormatTemplates)),
+];

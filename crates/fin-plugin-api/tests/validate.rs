@@ -451,11 +451,12 @@ fn licences_refused_by_source() {
 
 /// The content pack fixture contributing `formatTemplates` only, and its files.
 fn template_pack(list: Value) -> Value {
-    set(
+    let v = set(
         fixture("content-pack"),
         "/contributes",
         json!({ "formatTemplates": list }),
-    )
+    );
+    set(v, "/hostApi", json!("^1.3"))
 }
 
 fn template_files() -> MemFiles {

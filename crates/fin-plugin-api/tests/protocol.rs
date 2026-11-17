@@ -298,18 +298,30 @@ fn host_api_consumes_commands_from_1_1() {
     let mut c = ctx(SourceClass::Registry);
     c.host_api = Version::new(1, 0, 0);
     let errs = check_with(&with_commands(json!([command("x")])), &files(), &c).unwrap_err();
-    assert_eq!(errs.len(), 1, "{errs:?}");
-    assert_eq!(errs[0].code, "PLUGIN_CONTRIBUTION_UNSUPPORTED");
-    assert_eq!(errs[0].details["kind"], json!("commands"));
+    let e = only(&errs, "PLUGIN_CONTRIBUTION_UNSUPPORTED");
+    assert_eq!(e.details["kind"], json!("commands"));
 }
 
-/// `code-node` (observes `PostCommand` and `PreCommand`) contributing `hooks`.
+/// `code-node` (observes `PostCommand` and `PreCommand`) contributing `hooks`, at the host API
+/// that consumes them (`hostApiTooLow` otherwise, audit PLUG-4).
 fn with_hooks(hooks: Value) -> Value {
-    set(
+    let v = set(
         fixture("code-node"),
         "/contributes",
         json!({ "hooks": hooks }),
-    )
+    );
+    set(v, "/hostApi", json!("^1.2"))
+}
+
+/// The error of `code` in `errs`, which holds only it and `PLUGIN_HOST_API` (a host older than
+/// the manifest's range).
+fn only<'a>(errs: &'a [fin_plugin_api::Invalid], code: &str) -> &'a fin_plugin_api::Invalid {
+    assert!(
+        errs.iter()
+            .all(|e| e.code == code || e.code == "PLUGIN_HOST_API"),
+        "{errs:?}"
+    );
+    errs.iter().find(|e| e.code == code).expect(code)
 }
 
 fn check_hooks(hooks: Value) -> Vec<fin_plugin_api::Invalid> {
@@ -348,10 +360,9 @@ fn hooks_consumable_from_new_minor() {
     let mut c = ctx(SourceClass::Registry);
     c.host_api = Version::new(1, 1, 0);
     let errs = check_with(&with_hooks(hooks), &MemFiles::full(), &c).unwrap_err();
-    assert_eq!(errs.len(), 1, "{errs:?}");
-    assert_eq!(errs[0].code, "PLUGIN_CONTRIBUTION_UNSUPPORTED");
-    assert_eq!(errs[0].details["kind"], json!("hooks"));
-    assert_eq!(errs[0].details["hostApi"], json!("1.1.0"));
+    let e = only(&errs, "PLUGIN_CONTRIBUTION_UNSUPPORTED");
+    assert_eq!(e.details["kind"], json!("hooks"));
+    assert_eq!(e.details["hostApi"], json!("1.1.0"));
     // A malformed hook entry is a schema error, not silently dropped.
     assert_eq!(
         reasons(check(&with_hooks(json!([{ "event": "PostCommand" }])))),
@@ -529,6 +540,7 @@ fn with_commands(commands: Value) -> Value {
         json!({ "commands": commands }),
     );
     let v = set(v, "/messages", json!("i18n"));
+    let v = set(v, "/hostApi", json!("^1.1"));
     set(v, "/locales", json!(["en"]))
 }
 
@@ -669,11 +681,12 @@ fn plugin_codes_are_named() {
 
 /// The content pack fixture contributing only `formatTemplates`.
 fn with_templates(templates: Value) -> Value {
-    set(
+    let v = set(
         fixture("content-pack"),
         "/contributes",
         json!({ "formatTemplates": templates }),
-    )
+    );
+    set(v, "/hostApi", json!("^1.3"))
 }
 
 #[test]
@@ -714,10 +727,9 @@ fn format_templates_consumable_from_1_3() {
     c.host_api = Version::new(1, 2, 0);
     for list in [json!(["templates/reel.json"]), json!([])] {
         let errs = check_with(&with_templates(list), &files, &c).unwrap_err();
-        assert_eq!(errs.len(), 1, "{errs:?}");
-        assert_eq!(errs[0].code, "PLUGIN_CONTRIBUTION_UNSUPPORTED");
-        assert_eq!(errs[0].details["kind"], json!("formatTemplates"));
-        assert_eq!(errs[0].details["hostApi"], json!("1.2.0"));
+        let e = only(&errs, "PLUGIN_CONTRIBUTION_UNSUPPORTED");
+        assert_eq!(e.details["kind"], json!("formatTemplates"));
+        assert_eq!(e.details["hostApi"], json!("1.2.0"));
     }
     // A template entry is a package path, nothing else: no `{name, file}` object.
     assert_eq!(
