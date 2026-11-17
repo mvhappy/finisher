@@ -192,6 +192,8 @@ export interface SvgChecks {
   check(fingerprint: string, stage: string): Effect.Effect<SvgCheckResult, FinError>;
   /** The kept passing verdict of `fingerprint`, as a look lists it (never runs a check). */
   passing(fingerprint: string): Promise<SvgChecked | undefined>;
+  /** The kept verdict of `fingerprint`, passing or failed, as `media.svgVerdict` answers it (never runs a check; 6F Task 10). */
+  verdict(fingerprint: string): Promise<SvgVerdict | undefined>;
   /** Checks the file at `path` (a project's asset) in the background unless a verdict is kept, one is running or it hung lately; never fails. Resolves when done. */
   ensure(fingerprint: string, path: string): Promise<void>;
   /** Resolves when the store's prunes so far are done (tests). */
@@ -395,6 +397,7 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
       const v = await lookup(fingerprint);
       return v?.ok === true ? { fingerprint, blake3: v.result.blake3, raster: v.result.raster } : undefined;
     },
+    verdict: lookup,
     ensure,
     settled: () => pruning,
   };
@@ -409,6 +412,7 @@ function noChecks(): SvgChecks {
     staged: () => undefined,
     check: (fingerprint) => Effect.fail(unchecked(fingerprint, "workerUnavailable")),
     passing: async () => undefined,
+    verdict: async () => undefined,
     ensure: async () => {},
     settled: async () => {},
   };

@@ -11,3 +11,6 @@ mod version {
         env!("CARGO_PKG_VERSION").to_owned()
     }
 }
+
+// Task 10: `rasterImage`, `rasterSvg` and `blake3Hex`.
+mod rasters;

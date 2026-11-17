@@ -134,6 +134,7 @@ pub static RPC_METHODS: NameTable = NameTable::new(
         "media.proxy",
         "media.proxy.status",
         "media.render",
+        "media.svgVerdict",
         "media.templates",
         "media.thumbs",
         "media.url",

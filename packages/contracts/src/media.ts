@@ -217,3 +217,20 @@ export const MediaThumbsSuccess = Schema.Unknown;
  */
 export const MediaUrlPayload = Schema.Struct({ key: Schema.String, file: Schema.String });
 export const MediaUrlSuccess = Schema.Struct({ url: Schema.String, expiresAt: Schema.Number });
+
+/**
+ * 6F Task 10 (Decision 16): the `media.svgCheck` verdict of an SVG asset's **current bytes**, for
+ * a client that rasterises SVG itself. `blake3` is the BLAKE3 of the asset's file as the server
+ * reads it now; `pass` only when a passing check of that asset's fingerprint checked exactly those
+ * bytes (`raster`: the raster it drew; a client's raster is at most this on each axis), `fail`
+ * with the failed check's `code`, `checking` otherwise: a check of the current bytes is started
+ * (the server's own job) and the client asks again. The client draws only bytes whose BLAKE3 is a
+ * pass's, after sanitising them again. `branch` defaults to `main`.
+ */
+export const MediaSvgVerdictPayload = Schema.Struct({ projectId: Schema.String, asset: Schema.String, branch: Schema.optional(Schema.String) });
+export const MediaSvgVerdictSuccess = Schema.Struct({
+  state: Schema.Literals(["pass", "fail", "checking"]),
+  blake3: Schema.String,
+  raster: Schema.optional(Schema.Struct({ width: Schema.Number, height: Schema.Number })),
+  code: Schema.optional(Schema.String),
+});

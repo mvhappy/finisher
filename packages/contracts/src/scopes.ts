@@ -6,7 +6,6 @@ import { Schema } from "effect";
 import type { Rpc, RpcGroup } from "effect/rpc";
 import type { PrincipalKind } from "./auth.ts";
 import type { FinRpcs } from "./rpc.ts";
-
 export const SCOPES = [
   "public",
   "server.read",
@@ -341,6 +340,7 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
   "media.templates": { scopes: ["server.read"] }, // 6E Task 15: the templates, what this machine produces.
   // 6D Task 17: a write of the branch (one `asset.add` of a matte, committed by the job it runs).
   "media.matte.encode": { scopes: ["project.write", "jobs.submit"], resolve: BRANCH, writes: ["branch"] },
+  "media.svgVerdict": { scopes: ["project.read"], resolve: BRANCH }, // 6F Task 10: a verdict read; a miss starts the server's own check
   // 6B-1 Task 11: a write of the branch (one `asset.reprobe` record); `deep` also runs a job.
   "asset.reprobe": {
     scopes: ["project.write"],
