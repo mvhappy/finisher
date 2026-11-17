@@ -293,9 +293,14 @@ impl Engine {
     }
 
     /// Resolves to `{"generation": {incarnation, n}, "ops": CommittedTx[]}` JSON, read together.
+    /// `limit`: at most that many records, revs `rev + 1 ..= rev + limit` (a page, NODE-2).
     #[napi(catch_unwind)]
-    pub fn ops_since_at(&self, branch: String, rev: f64) -> AsyncTask<StoreTask> {
-        self.task(Call::OpsSinceAt { branch, after: rev })
+    pub fn ops_since_at(&self, branch: String, rev: f64, limit: Option<f64>) -> AsyncTask<StoreTask> {
+        self.task(Call::OpsSinceAt {
+            branch,
+            after: rev,
+            limit,
+        })
     }
 
     /// Resolves to the `ProjectStatus` JSON.

@@ -35,11 +35,14 @@ export interface Ending {
   readonly produces?: { readonly incarnation: string; readonly n?: number };
 }
 
+/** A generation a subscriber read at; `n` absent: any of the incarnation (a rebuild it passed). */
+export type ReadAt = { readonly incarnation: string; readonly n?: number | undefined };
+
 /** Whether a subscriber that read at `read` already sees what `ending` produced. */
-function alreadyRead(ending: Ending, read: Generation | undefined): boolean {
+function alreadyRead(ending: Ending, read: ReadAt | undefined): boolean {
   const p = ending.produces;
   if (p === undefined || read === undefined || p.incarnation !== read.incarnation) return false;
-  return p.n === undefined || read.n >= p.n;
+  return p.n === undefined || (read.n !== undefined && read.n >= p.n);
 }
 
 /** An item as delivered: `value` is absent on the marker an ending publishes. */
@@ -48,6 +51,11 @@ export interface Stamped<T> {
   /** Its place among the channel's items, from 1. */
   readonly n: number;
   readonly value?: T;
+  /**
+   * The generation of its branch when it was written, for a commit's or history write's record
+   * (NODE-6): a subscriber that does not account for it yet missed an ending still on its way.
+   */
+  readonly generation?: Generation;
 }
 
 /** Endings kept per channel for subscribers that lost their markers. */
@@ -73,9 +81,10 @@ export class Channel<T> {
     return this.#n;
   }
 
-  publish(value: T): void {
+  publish(value: T, generation?: Generation): void {
     this.#n += 1;
-    Effect.runSync(PubSub.publish(this.pubsub, { seq: this.#seq, n: this.#n, value }));
+    const item: Stamped<T> = generation === undefined ? { seq: this.#seq, n: this.#n, value } : { seq: this.#seq, n: this.#n, value, generation };
+    Effect.runSync(PubSub.publish(this.pubsub, item));
   }
 
   end(fromRev: number, error: FinError, produces?: Ending["produces"]): void {
@@ -97,11 +106,13 @@ export class Channel<T> {
 /**
  * Tracks what one subscriber has seen of a channel. `check(item)` fails when an ending it
  * has not applied yet applies to it (`last`: the highest rev it reported, or started from;
- * `read`: the generation its backlog was read at, if any).
+ * `read`: the generation its backlog was read at, if any). `passed` hears each ending that
+ * neither applies to it nor was read already (a rewind of revs it never reported): the
+ * subscriber reads the history that ending produced from then on.
  */
-export function follower<T>(channel: Channel<T>, branch: string) {
+export function follower<T>(channel: Channel<T>, branch: string, passed?: (ending: Ending) => void) {
   let seen = channel.seq;
-  return (item: Stamped<T>, last: number, read?: Generation): FinError | undefined => {
+  return (item: Stamped<T>, last: number, read?: ReadAt): FinError | undefined => {
     if (item.seq <= seen) return undefined;
     const missed = channel.endingsIn(seen, item.seq);
     seen = item.seq;
@@ -113,7 +124,12 @@ export function follower<T>(channel: Channel<T>, branch: string) {
         `read ${branch} again (snapshot.get) and subscribe from that rev`,
       );
     }
-    return missed.find((e) => last >= e.fromRev && !alreadyRead(e, read))?.error;
+    for (const e of missed) {
+      if (alreadyRead(e, read)) continue;
+      if (last >= e.fromRev) return e.error;
+      passed?.(e);
+    }
+    return undefined;
   };
 }
 
@@ -207,8 +223,8 @@ export class Hubs {
    * order; subscribers drop revs they already reported (no dedupe here, which would drop a
    * new-history rev published before its rewind is known).
    */
-  publishTx(projectId: string, tx: CommittedTx): void {
-    this.#ops.get(key(projectId, tx.tx.branch))?.channel.publish(tx);
+  publishTx(projectId: string, tx: CommittedTx, generation?: Generation): void {
+    this.#ops.get(key(projectId, tx.tx.branch))?.channel.publish(tx, generation);
   }
 
   /** `branch` lost its history from `fromRev` on. */

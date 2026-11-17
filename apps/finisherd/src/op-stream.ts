@@ -1,11 +1,27 @@
 // `ops.subscribe` over the registry's hubs and engine calls: the backlog from the op log, then
 // live commits and imports, every rev exactly once and in order, ended by the hub's endings.
+//
+// Bounded batches (owner decision D6, readiness audit NODE-2): records go out in batches of at
+// most `BATCH_RECORDS` records and `BATCH_CHARS` characters of JSON, each batch one RPC chunk
+// (one `Chunk` message and one client `Ack`), and the log is read a page of `PAGE_RECORDS` at a
+// time, for the backlog and for gap fills alike: never the whole log at once.
 import type { CommittedTx } from "@finisher/core-types";
 import type { FinError, Generation } from "@finisher/contracts";
 import { Effect, PubSub, Stream } from "effect";
 import type { Engine } from "@finisher/fin-node";
 import { finError } from "./errors.ts";
-import { follower, type Hubs, type Stamped } from "./hubs.ts";
+import { type Ending, follower, type Hubs, type Stamped } from "./hubs.ts";
+
+/** The most records one batch (one RPC chunk) holds. */
+export const BATCH_RECORDS = 256;
+/**
+ * The most JSON characters of records one batch holds (a lone larger record goes alone). At
+ * most 3 UTF-8 bytes a character, a batch stays far below the 16 MiB `MAX_FRAME` with the
+ * chunk's envelope.
+ */
+export const BATCH_CHARS = 1 << 20;
+/** The most records one read of the log answers (`opsSinceAt`'s `limit`). */
+export const PAGE_RECORDS = BATCH_RECORDS;
 
 /** A rewound history, as the op stream reports it to a subscriber that saw it. */
 export function historyRewound(details: Record<string, unknown>): FinError {
@@ -19,28 +35,61 @@ export function historyRewound(details: Record<string, unknown>): FinError {
   return finError("HISTORY_REWOUND", message, details, `read ${branch} again (snapshot.get) and subscribe from that rev`);
 }
 
-/** Ends the streams of an evicted (or closed) engine: their clients reconnect, which reopens it. */
+/**
+ * Ends the streams of an evicted engine (its clients reconnect, which reopens it) or of a closed
+ * project (`project.close`, or a moved project that did not reopen): subscribing again reopens it
+ * at once, so the fix says to do that only to work on it again (NODE-9).
+ */
 export function engineEvicted(projectId: string, reason: "evicted" | "closed" = "evicted"): FinError {
-  return finError(
-    "ENGINE_CLOSED",
-    reason === "closed" ? "the project's engine was closed" : "the project's engine stopped; its history may have changed since",
-    { projectId, reason },
-    "read the project again and subscribe again (that reopens it)",
-  );
+  return reason === "closed"
+    ? finError(
+        "ENGINE_CLOSED",
+        "the project was closed",
+        { projectId, reason },
+        "subscribing again reopens the project: do it only to work on it again (project.open, then snapshot.get and ops.subscribe)",
+      )
+    : finError("ENGINE_CLOSED", "the project's engine stopped; its history may have changed since", { projectId, reason }, "read the project again and subscribe again (that reopens it)");
 }
+
+type Read = { generation: Generation; ops: CommittedTx[] };
+
+/** The generation a subscriber accounts for; `n` absent: any of the incarnation (after a rebuild it passed). */
+type Known = { readonly incarnation: string; readonly n?: number | undefined };
+
+const sameAs = (g: Generation, known: Known): boolean => g.incarnation === known.incarnation && (known.n === undefined || g.n === known.n);
+/** A live record's generation is one the subscriber accounts for: the same incarnation, no rewind past `known`. */
+const covered = (g: Generation, known: Known): boolean => g.incarnation === known.incarnation && (known.n === undefined || g.n <= known.n);
 
 export interface OpStreamDeps {
   readonly hubs: Hubs;
   readonly resolveBranch: (projectId: string, branch: string) => Effect.Effect<string, FinError>;
-  /** An engine call; re-resolves the engine each time (an eviction between calls reopens it). */
+  /** An engine call; re-resolves the engine each time and reopens a project that is not open (the subscribe's first read). */
   readonly on: <A>(projectId: string, f: (engine: Engine) => Promise<string>) => Effect.Effect<A, FinError>;
+  /**
+   * An engine call on the engine open now; never reopens the project (NODE-9: a subscriber's
+   * later reads must not reopen a project closed under it). `ENGINE_CLOSED` when none is open.
+   */
+  readonly onOpen: <A>(projectId: string, f: (engine: Engine) => Promise<string>) => Effect.Effect<A, FinError>;
   /** Called once the stream let go of its channel (the engine's idle clock restarts). */
   readonly released: () => void;
 }
 
+/** The first records of `out` that fit one batch (at least one), taken out of it. */
+export function takeBatch(out: CommittedTx[]): [CommittedTx, ...CommittedTx[]] {
+  let n = 0;
+  let chars = 0;
+  while (n < out.length && n < BATCH_RECORDS) {
+    const size = JSON.stringify(out[n]).length;
+    if (n > 0 && chars + size > BATCH_CHARS) break;
+    chars += size;
+    n += 1;
+  }
+  return out.splice(0, n) as [CommittedTx, ...CommittedTx[]];
+}
+
 /** See `ProjectRegistryShape.subscribe`. */
 export function opStream(
-  { hubs, resolveBranch, on, released }: OpStreamDeps,
+  { hubs, resolveBranch, on, onOpen, released }: OpStreamDeps,
   projectId: string,
   requested: string,
   fromRev: number,
@@ -58,25 +107,28 @@ export function opStream(
             released();
           }),
       );
+      // The generation this subscriber accounts for: the backlog's, then each ending's it
+      // passes without being ended (a rewind of revs it never reported).
+      let known: Known = { incarnation: "" };
       // Before subscribing: an ending published from now on is seen, as its marker or
       // through the `seq` of any later item. One whose engine event lands after the
       // backlog below was read at its new generation is skipped (`check` gets that
       // generation): the subscriber already reads the new history.
-      const check = follower(channel, branch);
+      const check = follower(channel, branch, (e: Ending) => {
+        if (e.produces !== undefined) known = e.produces;
+      });
       // Subscribe before reading the backlog: a commit landing in between is then
       // both in the backlog and on the hub, and the rev filter below drops the copy.
       const live = yield* PubSub.subscribe(channel.pubsub);
-      // Every engine call re-resolves the engine (`on`): an eviction between calls must
-      // not leave this stream talking to a closed engine. The head is read before the
-      // backlog; a rewind landing in between is caught by the generation check below.
+      // The head is read before the backlog; a rewind landing in between is caught by the
+      // generation check below. This first read may reopen the project; every later one is on
+      // the engine open now (`onOpen`, NODE-9), and every one re-resolves it.
       const head = yield* on<number>(projectId, async (e) => String(await e.head(branch)));
-      const read = yield* on<{ generation: Generation; ops: CommittedTx[] }>(projectId, (e) => e.opsSinceAt(branch, fromRev));
-      if (
-        generation !== undefined &&
-        (generation.incarnation !== read.generation.incarnation || generation.n !== read.generation.n)
-      ) {
+      const page = (after: number): Effect.Effect<Read, FinError> => onOpen<Read>(projectId, (e) => e.opsSinceAt(branch, after, PAGE_RECORDS));
+      const first = yield* page(fromRev);
+      if (generation !== undefined && !sameAs(first.generation, generation)) {
         return yield* Effect.fail(
-          historyRewound({ branch, rev: 0, reason: "GENERATION", generation: read.generation, expected: generation }),
+          historyRewound({ branch, rev: 0, reason: "GENERATION", generation: first.generation, expected: generation }),
         );
       }
       if (fromRev > head) {
@@ -89,38 +141,82 @@ export function opStream(
           ),
         );
       }
+      known = first.generation;
       let last = fromRev;
-      const emit = (item: Stamped<CommittedTx>): Effect.Effect<ReadonlyArray<CommittedTx>, FinError> => {
-        const ended = check(item, last, read.generation);
-        if (ended !== undefined) return Effect.fail(ended);
-        const c = item.value;
-        if (c === undefined || c.rev <= last) return Effect.succeed([]);
-        if (c.rev === last + 1) {
-          last = c.rev;
-          return Effect.succeed([c]);
+      /** Records read, not sent yet. */
+      const out: CommittedTx[] = [];
+      /** Live items taken from the hub, not looked at yet. */
+      let inbox: Stamped<CommittedTx>[] = [];
+      /** Revs up to this one are read from the log before any further live item: the backlog, then each gap. */
+      let fillTo: number | undefined = head > fromRev ? head : undefined;
+      /** How the stream ends, once the records read before it have gone out. */
+      let ending: FinError | undefined;
+
+      /** `read`'s records above `last` up to `fillTo`; a read at another generation is the ending. */
+      const take = (read: Read): FinError | undefined => {
+        if (!sameAs(read.generation, known)) {
+          // A log rewound or rebuilt since this subscriber's view holds other history: the
+          // stream ends before any of it (its own ending may not have reached the hub yet).
+          fillTo = undefined;
+          return historyRewound({ branch, rev: 0, reason: "GENERATION", generation: read.generation, expected: known });
         }
-        // A gap: the sliding hub dropped items for this slow subscriber. Fill from the log,
-        // read with its generation: a log rewound or rebuilt since the backlog was read
-        // holds other history, so the stream ends before any of it (its own ending may
-        // not have reached the hub yet).
-        return Effect.flatMap(
-          on<{ generation: Generation; ops: CommittedTx[] }>(projectId, (e) => e.opsSinceAt(branch, last)),
-          (missing) => {
-            const now = missing.generation;
-            if (now.incarnation !== read.generation.incarnation || now.n !== read.generation.n) {
-              return Effect.fail(historyRewound({ branch, rev: 0, reason: "GENERATION", generation: now, expected: read.generation }));
-            }
-            const out = missing.ops.filter((m) => m.rev > last && m.rev <= c.rev);
-            if (out.length > 0) last = out[out.length - 1]!.rev;
-            return Effect.succeed(out);
-          },
-        );
+        const to = fillTo ?? last;
+        let got = 0;
+        for (const m of read.ops) {
+          if (m.rev <= last || m.rev > to) continue;
+          out.push(m);
+          last = m.rev;
+          got += 1;
+        }
+        // Done, or the log holds no more of it.
+        if (got === 0 || last >= to) fillTo = undefined;
+        return undefined;
       };
-      const backlog = read.ops.map((tx): Stamped<CommittedTx> => ({ seq: -1, n: 0, value: tx }));
-      return Stream.concat(Stream.fromIterable(backlog), Stream.fromSubscription(live)).pipe(
-        Stream.mapEffect(emit),
-        Stream.flattenIterable,
-      );
+
+      /** One live item: an ending ends the stream; the next rev is kept; a gap is filled from the log. */
+      const look = (item: Stamped<CommittedTx>): FinError | undefined => {
+        const ended = check(item, last, known);
+        if (ended !== undefined) return ended;
+        const c = item.value;
+        if (c === undefined || c.rev <= last) return undefined;
+        // NODE-6: a record written at a generation this subscriber has not seen the ending
+        // for (a write's answer can reach the loop before the rewind event that preceded it).
+        if (item.generation !== undefined && !covered(item.generation, known)) {
+          return historyRewound({ branch, rev: 0, reason: "GENERATION", generation: item.generation, expected: known });
+        }
+        if (c.rev === last + 1) {
+          out.push(c);
+          last = c.rev;
+          return undefined;
+        }
+        // A gap: the sliding hub dropped items for this slow subscriber. Filled from the log.
+        fillTo = c.rev;
+        return undefined;
+      };
+
+      ending = take(first);
+      const next: Effect.Effect<[CommittedTx, ...CommittedTx[]], FinError> = Effect.gen(function* () {
+        for (;;) {
+          if (ending !== undefined) return out.length > 0 ? takeBatch(out) : yield* Effect.fail(ending);
+          if (out.length >= BATCH_RECORDS) return takeBatch(out);
+          if (fillTo !== undefined) {
+            const read = yield* Effect.result(page(last));
+            ending = read._tag === "Success" ? take(read.success) : read.failure;
+            continue;
+          }
+          if (inbox.length === 0) {
+            // With records in hand, only what the hub holds now joins them; else wait for one.
+            const more = out.length > 0 ? yield* PubSub.takeUpTo(live, BATCH_RECORDS) : yield* PubSub.takeAll(live);
+            if (more.length === 0) return takeBatch(out);
+            inbox = [...more];
+          }
+          while (inbox.length > 0 && fillTo === undefined && ending === undefined && out.length < BATCH_RECORDS) {
+            ending = look(inbox.shift()!);
+          }
+        }
+      });
+      const batches = Stream.fromEffectRepeat(next);
+      return Stream.flattenArray(batches);
     }),
   );
 }

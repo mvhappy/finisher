@@ -29,13 +29,21 @@ pub(crate) struct RawActor {
     call: Option<String>,
 }
 
-/// The `metaJson` an engine call that writes takes (`{actor?, guard?}`: `callMeta(headers)`
-/// and the chain's write guard in finisherd). Only the actor is read here; the guard is read
-/// by [`guard_of_meta`], strictly.
+/// The `metaJson` an engine call that writes takes (`{actor?, guard?, generations?}`:
+/// `callMeta(headers)`, the chain's write guard and, from finisherd's registry, `generations:
+/// true`). Only the actor is read here; the guard is read by [`guard_of_meta`], strictly.
 #[derive(Debug, Default, Deserialize)]
 struct RawMeta {
     #[serde(default)]
     actor: Option<RawActor>,
+}
+
+/// Whether a write's `metaJson` asks for its branches' generations with the answer
+/// (`generations: true`; [`crate::generations`], NODE-6). Anything else, or no meta, does not.
+pub(crate) fn generations_of_meta(meta_json: Option<&str>) -> bool {
+    meta_json
+        .and_then(|m| serde_json::from_str::<serde_json::Map<String, Value>>(m).ok())
+        .is_some_and(|m| m.get("generations") == Some(&Value::Bool(true)))
 }
 
 /// The actor of a call's `metaJson`: `{kind: unknown}` when there is none or it does not

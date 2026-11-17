@@ -1,0 +1,165 @@
+// `ops.subscribe`'s stream (`src/op-stream.ts`): bounded batches and paged reads (NODE-2), the
+// generation guard against a write that overtakes its rewind (NODE-6), and a closed project's
+// ending (NODE-9). Hub-level cases run on fakes; the rest on a registry (fin-node test build).
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { FinError, Generation } from "@finisher/contracts";
+import type { CommittedTx } from "@finisher/core-types";
+import { Effect, Exit, Fiber, Scope, Stream } from "effect";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { Hubs } from "../src/hubs.ts";
+import { BATCH_CHARS, BATCH_RECORDS, engineEvicted, historyRewound, opStream, PAGE_RECORDS, takeBatch } from "../src/op-stream.ts";
+import { makeProjectRegistry, type ProjectRegistryShape, type RegistryOptions } from "../src/projects.ts";
+import { addAsset, tx } from "./support/ndjson-client.ts";
+
+let tmp: string;
+let scope: Scope.Closeable | undefined;
+
+beforeEach(() => {
+  tmp = mkdtempSync(join(tmpdir(), "finisherd-opstream-"));
+});
+
+afterEach(async () => {
+  if (scope) await Effect.runPromise(Scope.close(scope, Exit.void));
+  scope = undefined;
+  rmSync(tmp, { recursive: true, force: true });
+});
+
+async function registry(options?: RegistryOptions): Promise<ProjectRegistryShape> {
+  scope = Effect.runSync(Scope.make());
+  return Effect.runPromise(Scope.provide(scope)(makeProjectRegistry(join(tmp, "sd"), options)));
+}
+
+const run = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(e);
+const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
+const rec = (rev: number, pad = 0): CommittedTx => ({ rev, tx: { txId: `t${rev}`, branch: "main", pad: "x".repeat(pad) }, bindings: {}, diff: { changes: [], shifts: [] } }) as unknown as CommittedTx;
+
+describe("batches (NODE-2)", () => {
+  test("a batch holds at most BATCH_RECORDS records and BATCH_CHARS characters; a lone larger record goes alone", () => {
+    const many = Array.from({ length: BATCH_RECORDS + 10 }, (_, i) => rec(i + 1));
+    expect(takeBatch(many)).toHaveLength(BATCH_RECORDS);
+    expect(many).toHaveLength(10);
+    const big = Array.from({ length: 10 }, (_, i) => rec(i + 1, 300_000));
+    const first = takeBatch(big);
+    expect(first.map((c) => c.rev)).toEqual([1, 2, 3]);
+    expect(first.reduce((n, c) => n + JSON.stringify(c).length, 0)).toBeLessThanOrEqual(BATCH_CHARS);
+    const huge = [rec(1, BATCH_CHARS * 2), rec(2)];
+    expect(takeBatch(huge).map((c) => c.rev)).toEqual([1]);
+  });
+
+  test("the backlog is read a page at a time and goes out in bounded chunks, every rev once, in order", async () => {
+    const r = await registry();
+    const { projectId } = await run(r.create(join(tmp, "p"), "Demo", "30"));
+    const N = BATCH_RECORDS * 2 + 50;
+    for (let i = 0; i < N; i++) await run(r.commit(projectId, tx(`tx-${i}`, i, [addAsset(`$a${i}`)])));
+    const engine = r.engineOf(projectId)!;
+    const limits: Array<number | undefined> = [];
+    const opsSinceAt = engine.opsSinceAt.bind(engine);
+    engine.opsSinceAt = (branch, rev, limit) => (limits.push(limit), opsSinceAt(branch, rev, limit));
+    // Each chunk of the stream is one RPC `Chunk` message (one client `Ack`).
+    const sizes: number[] = [];
+    await Effect.runPromise(
+      r.subscribe(projectId, "main", 0).pipe(
+        Stream.chunks,
+        Stream.takeUntil((c) => (sizes.push(c.length), sizes.reduce((a, b) => a + b, 0) >= N)),
+        Stream.runDrain,
+      ),
+    );
+    expect(sizes.reduce((a, b) => a + b, 0)).toBe(N);
+    expect(sizes.every((s) => s >= 1 && s <= BATCH_RECORDS)).toBe(true);
+    expect(sizes.length).toBeGreaterThanOrEqual(3);
+    // Every read of the log is a page.
+    expect(limits.length).toBeGreaterThanOrEqual(Math.ceil(N / PAGE_RECORDS));
+    expect(limits.every((l) => l === PAGE_RECORDS)).toBe(true);
+    const revs = await Effect.runPromise(r.subscribe(projectId, "main", 0).pipe(Stream.take(N), Stream.map((c) => c.rev), Stream.runCollect));
+    expect([...revs]).toEqual(Array.from({ length: N }, (_, i) => i + 1));
+  }, 180_000);
+});
+
+/** An op stream over a hub and a fake engine at generation `at` with records 1..`head`. */
+function fakeStream(at: { generation: Generation; head: number }) {
+  const hubs = new Hubs(16);
+  const answer = (after: number) => {
+    const ops = Array.from({ length: Math.max(0, at.head - after) }, (_, i) => rec(after + i + 1)).slice(0, PAGE_RECORDS);
+    return JSON.stringify({ generation: at.generation, ops });
+  };
+  const engine = {
+    head: async () => at.head,
+    opsSinceAt: async (_b: string, after: number) => answer(after),
+  } as never;
+  const deps = {
+    hubs,
+    resolveBranch: (_p: string, b: string) => Effect.succeed(b),
+    on: <A>(_p: string, f: (e: never) => Promise<string>) => Effect.promise(async () => JSON.parse(await f(engine)) as A),
+    onOpen: <A>(_p: string, f: (e: never) => Promise<string>) => Effect.promise(async () => JSON.parse(await f(engine)) as A),
+    released: () => {},
+  };
+  const seen: number[] = [];
+  const fiber = Effect.runFork(Stream.runForEach(opStream(deps as never, "p", "main", at.head, at.generation), (c) => Effect.sync(() => seen.push(c.rev))));
+  const ended = () => Effect.runPromise(Effect.flip(Fiber.join(fiber)));
+  return { hubs, seen, fiber, ended };
+}
+
+describe("a write that overtakes its rewind (NODE-6)", () => {
+  const g0 = { incarnation: "i", n: 0 };
+  const g1 = { incarnation: "i", n: 1 };
+
+  test("a record written at a generation the subscriber has not seen the ending for ends it before the record", async () => {
+    const f = fakeStream({ generation: g0, head: 3 });
+    await sleep(50);
+    f.hubs.publishTx("p", rec(4), g0);
+    await sleep(50);
+    expect(f.seen).toEqual([4]);
+    // The commit's answer reached the loop first: rev 5 of the history after a rewind (n 1).
+    f.hubs.publishTx("p", rec(5), g1);
+    expect(await f.ended()).toMatchObject({ code: "HISTORY_REWOUND", details: { reason: "GENERATION", generation: g1, expected: g0 } });
+    expect(f.seen).toEqual([4]);
+  });
+
+  test("once a rewind it never reported has passed, records of the new generation go on", async () => {
+    const f = fakeStream({ generation: g0, head: 3 });
+    await sleep(50);
+    // Revs from 10 on were rewound: this subscriber (at rev 3) reported none of them.
+    f.hubs.rewind("p", "main", 10, historyRewound({ branch: "main", rev: 10 }), g1);
+    f.hubs.publishTx("p", rec(4), g1);
+    f.hubs.publishTx("p", rec(5), g1);
+    await sleep(100);
+    expect(f.seen).toEqual([4, 5]);
+    await Effect.runPromise(Fiber.interrupt(f.fiber));
+  });
+
+  test("records without a generation (imports) and of the read generation are delivered as before", async () => {
+    const f = fakeStream({ generation: g1, head: 0 });
+    await sleep(50);
+    f.hubs.publishTx("p", rec(1));
+    f.hubs.publishTx("p", rec(2), g1);
+    f.hubs.publishTx("p", rec(3), g0);
+    await sleep(100);
+    expect(f.seen).toEqual([1, 2, 3]);
+    await Effect.runPromise(Fiber.interrupt(f.fiber));
+  });
+});
+
+describe("a closed project (NODE-9)", () => {
+  test("ENGINE_CLOSED {reason: closed} does not tell the client to resubscribe; an eviction does", () => {
+    expect(engineEvicted("p", "closed").fix).not.toMatch(/subscribe again \(that reopens it\)/);
+    expect(engineEvicted("p", "closed").fix).toMatch(/reopens/);
+    expect(engineEvicted("p", "evicted").fix).toBe("read the project again and subscribe again (that reopens it)");
+  });
+
+  test("a lagging subscriber's gap fill after project.close does not reopen the project", async () => {
+    const r = await registry({ hubCapacity: 2 });
+    const { projectId } = await run(r.create(join(tmp, "p"), "Demo", "30"));
+    await run(r.commit(projectId, tx("tx-0", 0, [addAsset("$a0")])));
+    // A slow consumer: the hub (capacity 2) drops what it cannot hold.
+    const fiber = Effect.runFork(r.subscribe(projectId, "main", 1).pipe(Stream.mapEffect((c) => Effect.as(Effect.sleep("1500 millis"), c.rev)), Stream.runCollect));
+    await sleep(100);
+    for (let i = 1; i <= 8; i++) await run(r.commit(projectId, tx(`tx-${i}`, i, [addAsset(`$a${i}`)])));
+    expect((await run(r.close(projectId))).closed).toBe(true);
+    expect(await Effect.runPromise(Effect.flip(Fiber.join(fiber)))).toMatchObject({ code: "ENGINE_CLOSED", details: { reason: "closed" } });
+    // The gap fill read through the engine open now: nothing reopened the project.
+    expect(r.engineOf(projectId)).toBeUndefined();
+  }, 60_000);
+});
+

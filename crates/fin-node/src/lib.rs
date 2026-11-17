@@ -53,6 +53,7 @@ mod commit_log;
 mod engine;
 mod eval;
 mod fonts;
+mod generations;
 mod hash;
 mod history;
 mod identity;

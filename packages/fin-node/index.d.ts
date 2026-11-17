@@ -63,15 +63,20 @@ export declare class Engine {
    * `{denyBranches?, allowBranches?}`) is checked by the store inside the write transaction
    * against the branch the call changes (`BRANCH_PROTECTED`, `BRANCH_NOT_ALLOWED`). A
    * `metaJson` or `guard` that does not decode is `INVALID_OP`. Every writing branch and
-   * history call (and `recover`) takes it too.
+   * history call (and `recover`) takes it too. With `generations: true` in it (NODE-6) the
+   * answer is `{ result, generations: { [branchId]: { incarnation, n } } }`: the usual JSON as
+   * `result`, and the generation of each branch it holds records on, read with the write.
    */
   commit(txJson: string, generationJson?: string, metaJson?: string): Promise<string>;
   /** Resolves to `{ rev, project, generation: { incarnation, n } }` JSON, read together. */
   snapshot(branch: string): Promise<string>;
   /** Resolves to the `CommittedTx[]` JSON with `rev > rev`. */
   opsSince(branch: string, rev: number): Promise<string>;
-  /** Resolves to `{ generation: { incarnation, n }, ops: CommittedTx[] }` JSON, read together. */
-  opsSinceAt(branch: string, rev: number): Promise<string>;
+  /**
+   * Resolves to `{ generation: { incarnation, n }, ops: CommittedTx[] }` JSON, read together.
+   * `limit`: at most that many records, revs `rev + 1 ..= rev + limit` (a page; NODE-2).
+   */
+  opsSinceAt(branch: string, rev: number, limit?: number): Promise<string>;
   /**
    * Resolves to the `ProjectStatus` JSON (`fin project status`) plus `busy`: `null`, or
    * `{ operation, sinceMs }` while a long call runs (the status is then the one cached after the

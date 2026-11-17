@@ -228,14 +228,21 @@ describe("branch and history RPCs", () => {
     const report = { groups: [], created: [], imported: 0, manual: null, dryRun: false, committed: [rec("main", 9), rec("br7", 3), rec("br7", 4), rec("main", 10), rec("br8", 5)] };
     const hubs = new Hubs(16);
     const published: string[] = [];
-    hubs.publishTx = (_projectId, c) => void published.push(`${c.tx.branch}:${c.rev}`);
-    publishResult(hubs, "p", report, false);
+    const gens: Array<number | undefined> = [];
+    hubs.publishTx = (_projectId, c, g) => void (published.push(`${c.tx.branch}:${c.rev}`), gens.push(g?.n));
+    const hooked: string[] = [];
+    const written = <A>(result: A) => ({ result, generations: { main: { incarnation: "i", n: 2 }, br7: { incarnation: "i", n: 0 } } });
+    expect(publishResult(hubs, "p", written(report), false, (c) => void hooked.push(c.tx.txId))).toBe(report);
     expect(published).toEqual(["br7:3", "br7:4", "br8:5", "main:9", "main:10"]);
+    // Each record carries its own branch's generation (NODE-6); one not answered has none.
+    expect(gens).toEqual([0, 0, undefined, 2, 2]);
+    // And reaches the commit hook (NODE-4), after it is published.
+    expect(hooked).toEqual(["rec-br7-3", "rec-br7-4", "rec-br8-5", "rec-main-9", "rec-main-10"]);
     // A dry run wrote nothing, whatever it lists; a bare record follows the request's flag.
-    publishResult(hubs, "p", { ...report, dryRun: true }, false);
-    publishResult(hubs, "p", rec("main", 11), true);
+    publishResult(hubs, "p", written({ ...report, dryRun: true }), false);
+    publishResult(hubs, "p", written(rec("main", 11)), true);
     expect(published).toHaveLength(5);
-    publishResult(hubs, "p", rec("main", 11), false);
+    publishResult(hubs, "p", written(rec("main", 11)), false);
     expect(published.at(-1)).toBe("main:11");
   });
 });
