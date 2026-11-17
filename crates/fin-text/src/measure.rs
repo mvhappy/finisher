@@ -23,6 +23,12 @@
 //! **Letter spacing** goes between shaping clusters only ([`crate::tracking`]).
 //!
 //! Every output length is rounded with `libm::roundf` to 1/64 px; sums saturate.
+//!
+//! **Glyphs.** The same pass records every placed glyph of every word ([`Pass::glyphs`]):
+//! `measure` drops them, [`crate::Measurer::shape`] names their faces (6D Decision 18), so a
+//! renderer's glyphs are exactly those whose ink made the layout's boxes. Each glyph keeps the
+//! weight it was shaped and inked at (the request's, on every face): `wght` is the only
+//! variation axis a request drives.
 
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -108,13 +114,31 @@ fn glyph_ink(
     }
 }
 
-/// One shaped line: its words `first..end`, ink box, word boxes and glyph facts.
+/// One glyph as the pass placed it, its face an index into [`System::faces`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Placed {
+    pub(crate) face: usize,
+    pub(crate) id: u16,
+    /// The glyph's origin in line px: where its ink was measured from (pen, letter spacing
+    /// and the shaping's horizontal offset).
+    pub(crate) x: f32,
+    /// Downwards from the baseline, in px (the shaping's vertical offset); then, in
+    /// [`Pass::glyphs`], from the layout's top.
+    pub(crate) y: f32,
+    pub(crate) size: f32,
+    /// The weight cosmic-text shaped the glyph at (its `wght`).
+    pub(crate) weight: u16,
+}
+
+/// One shaped line: its words `first..end`, ink box, word boxes, glyphs and glyph facts.
 struct Line {
     words: Range<usize>,
     x: i32,
     width: i32,
     baseline: i32,
     boxes: Vec<(i32, i32)>,
+    /// Per word of the line, in visual order.
+    glyphs: Vec<Vec<Placed>>,
     used: Vec<bool>,
     missing: BTreeSet<u32>,
 }
@@ -150,6 +174,8 @@ struct Shaper<'a> {
     rtl: bool,
     metrics: Metrics,
     max: Option<i32>,
+    /// Whether lines keep their glyphs (`shape`), or only their boxes (`measure`).
+    glyphs: bool,
 }
 
 impl Shaper<'_> {
@@ -193,6 +219,7 @@ impl Shaper<'_> {
             width: 0,
             baseline: 0,
             boxes: vec![(0, 0); words.len()],
+            glyphs: vec![Vec::new(); words.len()],
             used: vec![false; sys.faces.len()],
             missing: BTreeSet::new(),
         };
@@ -200,7 +227,10 @@ impl Shaper<'_> {
         let mut spans = vec![(Span::EMPTY, Span::EMPTY); words.len()];
         let lead = mark.len();
         let spacing = (st.letter_spacing * st.size) as f32;
+        let (mut runs, mut rtl) = (0, false);
         for run in buffer.layout_runs() {
+            runs += 1;
+            rtl = run.rtl;
             line.baseline = to_64(run.line_y);
             let facts = LineFacts {
                 max: self.req.max_width,
@@ -215,6 +245,8 @@ impl Shaper<'_> {
                     continue; // the direction mark
                 }
                 let face = sys.faces.iter().position(|f| f.id == g.font_id);
+                // The system's database holds only the request's faces.
+                debug_assert!(face.is_some(), "a glyph from outside the system: {g:?}");
                 if let Some(face) = face {
                     line.used[face] = true;
                 }
@@ -241,8 +273,24 @@ impl Shaper<'_> {
                     if let Some((lo, hi)) = drawn {
                         word_ink.add(lo, hi - lo);
                     }
+                    if let Some(face) = face.filter(|_| self.glyphs) {
+                        line.glyphs[k].push(Placed {
+                            face,
+                            id: g.glyph_id,
+                            x: g.x + dx + g.font_size * g.x_offset,
+                            y: g.y - g.font_size * g.y_offset,
+                            size: g.font_size,
+                            weight: g.font_weight.0,
+                        });
+                    }
                 }
             }
+        }
+        // `Wrap::None`: one line, so at most one run.
+        debug_assert!(runs <= 1, "{runs} layout runs on one line");
+        if rtl {
+            // A right-to-left line lists its glyphs from the right.
+            line.glyphs.iter_mut().for_each(|g| g.reverse());
         }
         (line.x, line.width) = ink.boxed(pen);
         line.boxes = spans.into_iter().map(|(i, p)| i.boxed(p)).collect();
@@ -270,7 +318,17 @@ impl Shaper<'_> {
     }
 }
 
-pub(crate) fn layout(sys: &mut System, req: &TextRequest) -> TextLayout {
+/// What one pass over a request produces: the layout `measure` returns, and each word's
+/// glyphs (request order; within a word, left to right) placed in layout px, `y` on its
+/// line's baseline (`LineBox::baseline`).
+pub(crate) struct Pass {
+    pub(crate) layout: TextLayout,
+    pub(crate) glyphs: Vec<Vec<Placed>>,
+}
+
+/// The one pass behind both `measure` and `shape`; [`Pass::glyphs`] stays empty unless
+/// `keep_glyphs` (the boxes do not depend on it).
+pub(crate) fn pass(sys: &mut System, req: &TextRequest, keep_glyphs: bool) -> Pass {
     let n = req.words.len();
     let mut out = TextLayout {
         lines: Vec::new(),
@@ -288,8 +346,12 @@ pub(crate) fn layout(sys: &mut System, req: &TextRequest) -> TextLayout {
         missing: Vec::new(),
         faces: Vec::new(),
     };
+    let mut glyphs = vec![Vec::new(); n];
     if n == 0 {
-        return out;
+        return Pass {
+            layout: out,
+            glyphs,
+        };
     }
     let st = &req.style;
     let line_px = (st.size * st.line_height) as f32;
@@ -299,6 +361,7 @@ pub(crate) fn layout(sys: &mut System, req: &TextRequest) -> TextLayout {
         rtl,
         metrics: Metrics::new(st.size as f32, line_px),
         max: req.max_width.map(|w| to_64(w as f32)),
+        glyphs: keep_glyphs,
     };
     let height = to_64(line_px);
     let mut used = vec![false; sys.faces.len()];
@@ -309,12 +372,17 @@ pub(crate) fn layout(sys: &mut System, req: &TextRequest) -> TextLayout {
         let index = out.lines.len() as u32;
         let top = (index as i32).saturating_mul(height);
         out.overflow |= !fits(&line, shaper.max);
-        for (k, (x, width)) in line.words.clone().zip(line.boxes) {
+        let baseline = top.saturating_add(line.baseline);
+        for ((k, (x, width)), mut placed) in line.words.clone().zip(line.boxes).zip(line.glyphs) {
             out.words[k] = WordBox {
                 line: index,
                 x,
                 width,
             };
+            for g in &mut placed {
+                g.y += baseline as f32 / 64.0;
+            }
+            glyphs[k] = placed;
         }
         for (u, l) in used.iter_mut().zip(&line.used) {
             *u |= *l;
@@ -326,7 +394,7 @@ pub(crate) fn layout(sys: &mut System, req: &TextRequest) -> TextLayout {
             top,
             width: line.width,
             height,
-            baseline: top.saturating_add(line.baseline),
+            baseline,
             rtl,
             first_word: line.words.start as u32,
             end_word: line.words.end as u32,
@@ -343,5 +411,8 @@ pub(crate) fn layout(sys: &mut System, req: &TextRequest) -> TextLayout {
             out.faces.push(face.sha256.clone());
         }
     }
-    out
+    Pass {
+        layout: out,
+        glyphs,
+    }
 }

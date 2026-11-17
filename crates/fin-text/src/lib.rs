@@ -5,12 +5,17 @@
 //! SHA-256 a [`TextRequest`] names, so every machine with those bytes measures the same layout.
 //! `cosmic-text` runs `no_std` (its float math goes through `libm`) with our own fallback list
 //! and the fixed locale `en-US`; output is in 1/64 px integers.
+//!
+//! [`Measurer::shape`] is `measure`'s glyph-level twin over the same pass (6D Decision 18):
+//! each word's glyphs (font SHA-256, face, glyph id, position, size, weight) beside its box,
+//! or `Shaped::Unavailable` exactly where `measure` answers `Measured::Unavailable`.
 
 mod fallback;
 mod info;
 mod ink;
 mod intern;
 mod measure;
+mod shape;
 mod system;
 mod tracking;
 
@@ -22,6 +27,7 @@ use serde_json::json;
 
 pub use info::{FaceInfo, MIN_OTHER, font_info};
 pub use intern::{intern, interned, interned_count};
+pub use shape::{Glyph, Shaped, ShapedText, ShapedWord};
 
 /// Font bytes by SHA-256 (lowercase hex). The provider returns only bytes it has verified to
 /// have that hash; `None` when it has none.
@@ -86,6 +92,52 @@ impl Measurer {
         systems.truncate(SYSTEMS_CACHED);
     }
 
+    /// Validates `req`, takes (or builds) the system for its faces, runs `f` on it and caches
+    /// it again. `Ok(Err(missing))` lists, in request order, every face file the provider
+    /// lacks, or else the first file whose bytes do not parse as the requested face.
+    fn with_system<T>(
+        &self,
+        req: &TextRequest,
+        f: impl FnOnce(&mut system::System) -> T,
+    ) -> Result<Result<T, Vec<String>>, CoreError> {
+        validate(req)?;
+        let mut faces: Vec<(String, u32)> = Vec::with_capacity(req.faces.len());
+        for f in &req.faces {
+            let key = (f.sha256.clone(), f.face);
+            if !faces.contains(&key) {
+                faces.push(key);
+            }
+        }
+        let key = system::Key {
+            faces,
+            weight: req.style.weight,
+        };
+        let mut sys = match self.take(&key) {
+            Some(sys) => sys,
+            None => {
+                let mut missing: Vec<String> = Vec::new();
+                let mut data = Vec::with_capacity(key.faces.len());
+                for (sha, _) in &key.faces {
+                    match self.bytes.get(sha) {
+                        Some(b) => data.push(b),
+                        None if !missing.contains(sha) => missing.push(sha.clone()),
+                        None => {}
+                    }
+                }
+                if !missing.is_empty() {
+                    return Ok(Err(missing));
+                }
+                match system::build(&key, data) {
+                    Ok(sys) => sys,
+                    Err(sha) => return Ok(Err(vec![sha])),
+                }
+            }
+        };
+        let out = f(&mut sys);
+        self.put(key, sys);
+        Ok(Ok(out))
+    }
+
     /// How many systems are cached now.
     pub fn cached_systems(&self) -> usize {
         self.systems.lock().unwrap_or_else(|e| e.into_inner()).len()
@@ -125,42 +177,13 @@ impl TextMeasurer for Measurer {
     /// first file whose bytes do not parse as the requested face. `INVALID_RANGE` for a style
     /// value out of range; `INVALID_OP` for no faces or a word with a control character.
     fn measure(&self, req: &TextRequest) -> Result<Measured, CoreError> {
-        validate(req)?;
-        let mut faces: Vec<(String, u32)> = Vec::with_capacity(req.faces.len());
-        for f in &req.faces {
-            let key = (f.sha256.clone(), f.face);
-            if !faces.contains(&key) {
-                faces.push(key);
-            }
-        }
-        let key = system::Key {
-            faces,
-            weight: req.style.weight,
-        };
-        let mut sys = match self.take(&key) {
-            Some(sys) => sys,
-            None => {
-                let mut missing: Vec<String> = Vec::new();
-                let mut data = Vec::with_capacity(key.faces.len());
-                for (sha, _) in &key.faces {
-                    match self.bytes.get(sha) {
-                        Some(b) => data.push(b),
-                        None if !missing.contains(sha) => missing.push(sha.clone()),
-                        None => {}
-                    }
-                }
-                if !missing.is_empty() {
-                    return Ok(Measured::Unavailable { missing });
-                }
-                match system::build(&key, data) {
-                    Ok(sys) => sys,
-                    Err(sha) => return Ok(Measured::Unavailable { missing: vec![sha] }),
-                }
-            }
-        };
-        let layout = measure::layout(&mut sys, req);
-        self.put(key, sys);
-        Ok(Measured::Layout(layout))
+        // The shared pass; its glyphs are dropped (`shape` keeps them).
+        Ok(
+            match self.with_system(req, |sys| measure::pass(sys, req, false).layout)? {
+                Ok(layout) => Measured::Layout(layout),
+                Err(missing) => Measured::Unavailable { missing },
+            },
+        )
     }
 
     fn fingerprint(&self) -> String {
