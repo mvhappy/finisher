@@ -560,7 +560,21 @@ fn real_sequences_and_marks() {
             ids(w).into_iter().partition(|g| !letters.contains(g));
         assert_eq!((marks.len(), kept), (1, letters.clone()), "{w:?}");
         assert_eq!(w.word_box.width, layout(&m, &bare).words[0].width);
+        // Attached by GPOS mark-to-base: on the lowercase vowel's anchor, on its baseline
+        // (no vertical offset), its origin moved left of the pen that follows the vowel.
+        let g = &w.glyphs;
+        let k = g.iter().position(|x| x.id == marks[0]).unwrap();
+        let (base, next) = (&g[k - 1], &g[k + 1]);
+        assert_eq!(g[k].y - base.y, 0.0, "{w:?}");
+        assert!(base.x < g[k].x && g[k].x < next.x, "{w:?}");
     }
+    // Over a capital the anchor is higher: GPOS raises the same mark (about 11.4 px at 64).
+    let mut capital = r.clone();
+    capital.words = vec!["\u{410}\u{301}".into()];
+    let g = &shape(&m, &capital).words[0].glyphs;
+    assert_eq!(g.len(), 2, "{g:?}");
+    let raised = g[0].y - g[1].y;
+    assert!((8.0..16.0).contains(&raised), "raised {raised} px: {g:?}");
     // `a` + ZWJ family + `b` is three clusters: two spacings of 0.25 em at 64 px.
     let (s, r) = shaped("tracking-zwj");
     assert_eq!(s.words[0].glyphs.len(), 3);
