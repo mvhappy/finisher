@@ -1054,6 +1054,9 @@ VideoToolbox and Media Foundation backends (plan Tasks 4–7) are not built. No 
 listed here; none is distributed. The OS components (VideoToolbox, CoreMedia, Media Foundation)
 are listed with `provider: os` in `third_party/runtime.json` instead (a deviation from 6B-1 plan
 Task 22, which named them for this file).
+`objc2-audio-toolbox` and `objc2-core-audio-types` (macOS only) are declared by `fin-codecs` for
+AudioToolbox's AAC decoder and encoder (sub-project 6C plan Task 15); AudioToolbox itself is
+listed in `third_party/runtime.json` (`provider: os`).
 
 - MIT OR Apache-2.0 (134):
   `allocator-api2` 0.2.21, `anstyle` 1.0.14, `arrayvec` 0.7.8, `ash` 0.38.0+1.3.281,
@@ -1116,8 +1119,9 @@ Task 22, which named them for this file).
 - Unlicense OR MIT (8):
   `aho-corasick` 1.1.5, `jiff-core` 0.1.1, `jiff-static` 0.2.38, `jiff-tzdb-platform` 0.1.3,
   `jiff-tzdb` 0.1.9, `memchr` 2.8.3, `termcolor` 1.4.1, `winapi-util` 0.1.11.
-- Zlib OR Apache-2.0 OR MIT (10):
-  `bytemuck_derive` 1.12.1, `bytemuck` 1.25.2, `objc2-core-foundation` 0.3.2,
+- Zlib OR Apache-2.0 OR MIT (12):
+  `bytemuck_derive` 1.12.1, `bytemuck` 1.25.2, `objc2-audio-toolbox` 0.3.2,
+  `objc2-core-audio-types` 0.3.2, `objc2-core-foundation` 0.3.2,
   `objc2-core-graphics` 0.3.2, `objc2-core-media` 0.3.2, `objc2-core-video` 0.3.2,
   `objc2-metal` 0.3.2, `objc2-quartz-core` 0.3.2, `objc2-video-toolbox` 0.3.2,
   `tinyvec` 1.13.3.
