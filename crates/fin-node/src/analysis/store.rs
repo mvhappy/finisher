@@ -33,7 +33,6 @@ use std::sync::Arc;
 
 use fin_core::CoreError;
 use fin_core::analysis::{ArtifactKind, ArtifactRef, RuntimeClass};
-use serde::Serialize;
 use serde_json::json;
 
 use super::adopt::Adopted;
@@ -200,9 +199,7 @@ impl Cache {
         check_args(a)?;
         let projects = check_projects(&a.projects)?;
         #[cfg(any(test, feature = "test-hooks"))]
-        let mut fault = self.faults.after_open.take();
-        #[cfg(any(test, feature = "test-hooks"))]
-        let hook = fault.as_deref_mut();
+        let hook = self.faults.after_open.take();
         #[cfg(not(any(test, feature = "test-hooks")))]
         let hook = None;
         let bytes = super::commit::checked_copy(a, hook)?;

@@ -139,7 +139,7 @@ fn read_at(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
 pub fn read_output(
     path: &Path,
     declared: u64,
-    after_open: Option<&mut (dyn FnMut() + Send)>,
+    after_open: Option<Box<dyn FnMut() + Send>>,
 ) -> Result<Vec<u8>, CoreError> {
     let shown = path.file_name().map(|n| n.to_string_lossy().into_owned());
     let size = |message: String| {
@@ -162,7 +162,7 @@ pub fn read_output(
             "the artifact is {len} bytes, the result declares {declared}"
         )));
     }
-    if let Some(f) = after_open {
+    if let Some(mut f) = after_open {
         f();
     }
     let mut buf = vec![0u8; declared as usize];
@@ -224,7 +224,7 @@ pub fn check_args(a: &CommitArgs) -> Result<(), CoreError> {
 /// Every check of rule 1–4 on the plugin's output; the checked copy.
 pub fn checked_copy(
     a: &CommitArgs,
-    after_open: Option<&mut (dyn FnMut() + Send)>,
+    after_open: Option<Box<dyn FnMut() + Send>>,
 ) -> Result<Vec<u8>, CoreError> {
     if !plain_name(&a.file) {
         let mut e = invalid(
