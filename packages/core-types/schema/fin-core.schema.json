@@ -16688,6 +16688,240 @@
       ],
       "type": "object"
     },
+    "PreviewFrame": {
+      "description": "One rendered frame of a `media.previewFrames`.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Rational"
+        },
+        "file": {
+          "description": "The entry's file (lossless WebP).",
+          "type": "string"
+        },
+        "height": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "key": {
+          "description": "The cache entry the frame is in.",
+          "type": "string"
+        },
+        "notices": {
+          "items": {
+            "$ref": "#/$defs/LookNotice"
+          },
+          "type": "array"
+        },
+        "plan": {
+          "description": "The plan's BLAKE3 (lowercase hex).",
+          "type": "string"
+        },
+        "proxyFallbacks": {
+          "items": {
+            "$ref": "#/$defs/LookProxyFallback"
+          },
+          "type": "array"
+        },
+        "source": {
+          "$ref": "#/$defs/LookSource"
+        },
+        "width": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "at",
+        "key",
+        "file",
+        "width",
+        "height",
+        "plan",
+        "source"
+      ],
+      "type": "object"
+    },
+    "PreviewFramePlan": {
+      "description": "One planned frame: its plan hash, cache key, size and file name.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Rational"
+        },
+        "file": {
+          "description": "The entry's one file.",
+          "type": "string"
+        },
+        "height": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "key": {
+          "type": "string"
+        },
+        "layers": {
+          "description": "The selection, normalised; absent for a full frame.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "plan": {
+          "description": "The plan's BLAKE3 (lowercase hex).",
+          "type": "string"
+        },
+        "width": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "at",
+        "plan",
+        "key",
+        "width",
+        "height",
+        "file"
+      ],
+      "type": "object"
+    },
+    "PreviewFramePlanRequest": {
+      "additionalProperties": false,
+      "description": "What `mediaPreviewFramesPlan` (fin-node) is asked: one frame before its job is submitted.",
+      "properties": {
+        "assets": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The snapshot's assets: id → content fingerprint.",
+          "type": "object"
+        },
+        "at": {
+          "$ref": "#/$defs/Rational"
+        },
+        "layers": {
+          "description": "The selection, as the request gave it (normalised here).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "maxSide": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "planJson": {
+          "description": "The plan at `at` exactly as `eval.frame` answers it (its compact JSON).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "planJson",
+        "assets",
+        "maxSide"
+      ],
+      "type": "object"
+    },
+    "PreviewFramesParams": {
+      "additionalProperties": false,
+      "description": "`media.previewFrames` v1: frames of `timeline` at each time of `at`, each into the cache\nentry `out/<keys[i]>/`.",
+      "properties": {
+        "at": {
+          "description": "Distinct timeline times in seconds (not negative), 1 to [`PREVIEW_MAX_TIMES`] of them.",
+          "items": {
+            "$ref": "#/$defs/Rational"
+          },
+          "type": "array"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "keys": {
+          "description": "The cache key of each frame, in `at` order, as the host planned it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "layers": {
+          "description": "Draw these items alone on transparent black (sorted, distinct, 1 to\n[`PREVIEW_MAX_LAYERS`]); every layer when absent.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "maxSide": {
+          "description": "The longest side drawn, 1 to [`PREVIEW_MAX_SIDE`]: the timeline's resolution fitted\ninside, never enlarged ([`preview_size`]).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "planSamples": {
+          "default": [],
+          "description": "One sample per time, as `media.look`'s: `prepare` hands them to the worker as\n`extra.planSamples`; a submitter leaves them out.",
+          "items": {
+            "$ref": "#/$defs/PlanSample"
+          },
+          "type": "array"
+        },
+        "projectId": {
+          "description": "The project, branch and rev the host planned from (the kind's `dedupe` and `prepare`).",
+          "type": "string"
+        },
+        "rev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "timeline": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "timeline",
+        "at",
+        "maxSide",
+        "keys"
+      ],
+      "type": "object"
+    },
+    "PreviewFramesResult": {
+      "description": "What `media.previewFrames` v1 answers.",
+      "properties": {
+        "adapter": {
+          "$ref": "#/$defs/GpuAdapter"
+        },
+        "frames": {
+          "description": "In `at` order.",
+          "items": {
+            "$ref": "#/$defs/PreviewFrame"
+          },
+          "type": "array"
+        },
+        "skipped": {
+          "description": "Every frame's, in `at` order (the selected layers' only, for a layer-only render).",
+          "items": {
+            "$ref": "#/$defs/LookSkipped"
+          },
+          "type": "array"
+        },
+        "stats": {
+          "$ref": "#/$defs/LookStats"
+        }
+      },
+      "required": [
+        "frames",
+        "skipped",
+        "adapter",
+        "stats"
+      ],
+      "type": "object"
+    },
     "PreviewStats": {
       "type": "object"
     },
