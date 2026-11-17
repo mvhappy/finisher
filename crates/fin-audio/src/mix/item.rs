@@ -16,13 +16,13 @@
 //! pre-roll and drops what they make, so their state at the range is what the full mix's has
 //! converged to (spec §8.2 states the bound). An item with no state to warm (speed 1 and no
 //! effect the engine runs) skips its pre-roll and reads nothing before its first sample. The
-//! pre-roll is its own step,
-//! [`ItemMix::prime`], which a caller may run in pieces before the item sounds (a real-time
-//! path priming outside the audible quantum); the item's first render finishes whatever is
-//! left. Its reads count from the origin like the item's own ([`Origin`]), and an unstretched
-//! item with effects reads the source over the pre-roll too. Its scratch buffer is reserved
-//! with the item, not per step (a source read or the stretch's output copy may still replace
-//! it).
+//! pre-roll is its own step, [`ItemMix::warm`], which a caller may run in pieces of any size
+//! (512 frames and less) before the item sounds, a real-time path warming outside the audible
+//! quantum; the item's first render finishes whatever is left, in reads of [`WARM_CHUNK`]
+//! output frames. Its reads count from the origin like the item's own ([`Origin`]), and an
+//! unstretched item with effects reads the source over the pre-roll too. Each warm read pushes
+//! at most [`warm_input_max`] source frames. Its scratch buffer is made at the item's first
+//! warm step ([`warm_scratch`], the one place a pool may lend it instead), not with the item.
 
 use fin_core::eval::AudioItem;
 use fin_core::{CoreError, Rational};
@@ -32,12 +32,37 @@ use crate::effects::Chain;
 use crate::mix::curves::{Control, Gain, Pan, gain_at, gain_curve, interval, pan_at, pan_curve};
 use crate::mix::pan::sides;
 use crate::mix::{PcmSource, SourceLayout};
-use crate::stretch::HOP;
+use crate::stretch::{HOP, SEARCH};
 use crate::time::range_end;
 use crate::{Stereo, Wsola, sample_at};
 
-/// The pre-roll is run in reads of at most this many frames.
-const WARM_CHUNK: usize = 4_096;
+/// The pre-roll's reads at the item's first render are at most this many output frames.
+pub const WARM_CHUNK: usize = 4_096;
+
+/// A warm read pushes at most this many source frames, unless one grain region needs more
+/// ([`warm_input_max`]).
+pub const WARM_INPUT: u64 = 8_192;
+
+/// The most source frames one warm read of an item at `speed` pushes: [`WARM_INPUT`], or one
+/// grain region's input when that is more, `⌈512 × speed⌉ + 1,537` (its first read, from
+/// `c_j − HOP − SEARCH` to the region's need, is `max(2,048, c_{j+1} − c_j + 1,536)`; a later
+/// one is at most `c_{j+1} − c_j`). A real-time path sizes the buffers it lends to the warm by
+/// this.
+pub fn warm_input_max(speed: Rational) -> u64 {
+    let (p, q) = (i128::from(speed.num()), i128::from(speed.den()));
+    let region = u64::try_from((HOP as i128 * p + q - 1) / q).unwrap_or(u64::MAX);
+    WARM_INPUT.max(region.saturating_add(1 + 2 * SEARCH as u64 + HOP as u64))
+}
+
+/// The pre-roll's scratch buffer, in the source's layout, for `frames` frames: made at an
+/// item's first warm step. The one place a real-time path's pool lends it instead.
+pub(crate) fn warm_scratch(layout: SourceLayout, frames: usize) -> Canonical {
+    let v = || Vec::with_capacity(frames);
+    match layout {
+        SourceLayout::Mono => Canonical::Mono(v()),
+        SourceLayout::Stereo => Canonical::Stereo(Stereo { l: v(), r: v() }),
+    }
+}
 
 fn internal(message: &str) -> CoreError {
     CoreError::new("INTERNAL", message.to_string())
@@ -86,6 +111,9 @@ fn read_at(anchor: i64, rel: u64, frames: usize) -> Result<i64, CoreError> {
 /// (relative to the anchor) and the output frames made but not yet played.
 struct Stretch {
     w: Wsola,
+    /// The end of the source frames pushed into `w`, relative to the anchor. A stretch that
+    /// starts at grain region `j` starts it at `max(0, c_j − HOP − SEARCH)` (its first read is
+    /// from there, `Wsola::from_region`), not at 0: it is a position, not a "has read" flag.
     pushed: u64,
     /// Output frames `[base, base + pending.len())` of the item.
     pending: Stereo,
@@ -106,6 +134,35 @@ impl Stretch {
             feed: Canonical::Stereo(Stereo::default()),
             feed_st: Stereo::default(),
         }
+    }
+
+    /// The most output frames, at most `n`, from `rel` whose read pushes at most `cap` source
+    /// frames; at least the rest of `rel`'s grain region, which pushes one region's input
+    /// whatever `cap` is ([`warm_input_max`]).
+    fn warm_frames(&self, rel: u64, n: usize, cap: u64) -> usize {
+        let pushes = |k: usize| {
+            self.w
+                .input_needed(rel + k as u64)
+                .saturating_sub(self.pushed)
+        };
+        if pushes(n) <= cap {
+            return n;
+        }
+        let mut lo = n.min(HOP - (rel % HOP as u64) as usize);
+        if pushes(lo) > cap {
+            return lo;
+        }
+        // pushes(lo) ≤ cap < pushes(hi); `input_needed` is monotone.
+        let mut hi = n;
+        while hi - lo > 1 {
+            let mid = lo + (hi - lo) / 2;
+            if pushes(mid) <= cap {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
     }
 
     /// Item output frames `[rel, rel + n)` (from the origin) into `buf` (in the source's layout),
@@ -219,22 +276,11 @@ impl Origin {
     }
 }
 
-/// The pre-roll still to run: from `at` on, with the scratch buffer it is read into.
-struct Warm {
+/// The pre-roll still to run: from `at` on, with the scratch buffer it is read into once the
+/// first warm step has made it ([`warm_scratch`]).
+struct PreRollRun {
     at: i64,
-    scratch: Canonical,
-}
-
-impl Warm {
-    /// A pre-roll from `at`, its scratch reserved for [`WARM_CHUNK`] frames in `layout`.
-    fn new(at: i64, layout: SourceLayout) -> Warm {
-        let v = || Vec::with_capacity(WARM_CHUNK);
-        let scratch = match layout {
-            SourceLayout::Mono => Canonical::Mono(v()),
-            SourceLayout::Stereo => Canonical::Stereo(Stereo { l: v(), r: v() }),
-        };
-        Warm { at, scratch }
-    }
+    scratch: Option<Canonical>,
 }
 
 /// An item's mixing state.
@@ -248,7 +294,7 @@ pub(crate) struct ItemMix {
     origin: i64,
     anchor: i64,
     /// The pre-roll, until the item's first render has finished it.
-    warm: Option<Warm>,
+    pre_roll: Option<PreRollRun>,
     gain: Gain,
     pan: Pan,
     chain: Chain,
@@ -283,7 +329,10 @@ impl ItemMix {
             end,
             origin,
             anchor,
-            warm: layout.filter(|_| warms).map(|l| Warm::new(run_from, l)),
+            pre_roll: (layout.is_some() && warms).then_some(PreRollRun {
+                at: run_from,
+                scratch: None,
+            }),
             gain: gain_curve(&item.gain, start, end)?,
             pan: pan_curve(&item.pan, start, end)?,
             chain,
@@ -298,7 +347,7 @@ impl ItemMix {
     pub fn release(&mut self) {
         self.buf = Canonical::Mono(Vec::new());
         self.stretch = None;
-        self.warm = None;
+        self.pre_roll = None;
     }
 
     /// The frames the item holds allocated: its read buffer, its pre-roll's scratch and its
@@ -308,7 +357,11 @@ impl ItemMix {
             Canonical::Mono(m) => m.capacity(),
             Canonical::Stereo(s) => s.l.capacity().max(s.r.capacity()),
         };
-        let warm = self.warm.as_ref().map_or(0, |w| frames(&w.scratch));
+        let warm = self
+            .pre_roll
+            .as_ref()
+            .and_then(|w| w.scratch.as_ref())
+            .map_or(0, frames);
         frames(&self.buf)
             + warm
             + self.stretch.as_ref().map_or(0, |st| {
@@ -338,9 +391,9 @@ impl ItemMix {
         if s >= e {
             return Ok(());
         }
-        if self.warm.is_some() {
-            self.warm_to(src, layout, s, usize::MAX)?;
-            self.warm = None;
+        if self.pre_roll.is_some() {
+            self.warm_to(src, layout, s, usize::MAX, WARM_CHUNK)?;
+            self.pre_roll = None;
         }
         let n = (e - s) as usize;
         let mut buf = std::mem::replace(&mut self.buf, Canonical::Mono(Vec::new()));
@@ -373,43 +426,65 @@ impl ItemMix {
         }
     }
 
-    /// Runs at most `frames` more frames of the item's pre-roll (module docs), answering whether
-    /// it has reached the item's first sample. Steps of any size leave the same state as one
-    /// run; the item's first render finishes what is left. Errors as `render`'s.
-    pub fn prime(&mut self, src: &mut dyn PcmSource, frames: usize) -> Result<bool, CoreError> {
+    /// Runs at most `frames` more output frames of the item's pre-roll (module docs), in reads
+    /// of at most `frames` output and [`warm_input_max`] source frames, answering whether it
+    /// has reached the item's first sample. Steps of any size (512 frames, or 1) leave the
+    /// same state as one run; the item's first render finishes what is left. Errors as
+    /// `render`'s.
+    pub fn warm(&mut self, src: &mut dyn PcmSource, frames: usize) -> Result<bool, CoreError> {
         match self.layout {
-            Some(layout) if self.warm.is_some() => self.warm_to(src, layout, self.start, frames),
+            Some(layout) if self.pre_roll.is_some() => {
+                self.warm_to(src, layout, self.start, frames, frames.min(WARM_CHUNK))
+            }
             _ => Ok(true),
         }
     }
 
     /// Runs the source, stretch and effects over the pre-roll from where it stands to `to`, at
-    /// most `frames` frames, and drops the output (module docs): only their state is kept.
-    /// Non-finite samples read there are made silence but not counted, as they are not played.
-    /// Answers whether the pre-roll has reached `to`.
+    /// most `frames` output frames in reads of at most `chunk` (≥ 1) output frames, each
+    /// pushing at most [`warm_input_max`] source frames, and drops the output (module docs):
+    /// only their state is kept. Non-finite samples read there are made silence but not
+    /// counted, as they are not played. Answers whether the pre-roll has reached `to`.
     fn warm_to(
         &mut self,
         src: &mut dyn PcmSource,
         layout: SourceLayout,
         to: i64,
         frames: usize,
+        chunk: usize,
     ) -> Result<bool, CoreError> {
-        let Some(Warm { at, mut scratch }) = self.warm.take() else {
+        let Some(PreRollRun { at, scratch }) = self.pre_roll.take() else {
             return Ok(true);
         };
+        let chunk = chunk.max(1);
+        let mut scratch = scratch.unwrap_or_else(|| warm_scratch(layout, chunk));
         let stop = i64::try_from(frames).map_or(to, |f| at.saturating_add(f).min(to));
         let mut pos = at;
         let run = (|| {
             while pos < stop {
-                let n = usize::try_from(stop - pos).map_or(WARM_CHUNK, |k| k.min(WARM_CHUNK));
+                let n = usize::try_from(stop - pos).map_or(chunk, |k| k.min(chunk));
+                let n = self.warm_frames(pos, n);
                 self.read(src, layout, pos, n, &mut scratch)?;
                 self.chain.process(pos, &mut scratch);
                 pos += n as i64;
             }
             Ok::<(), CoreError>(())
         })();
-        self.warm = Some(Warm { at: pos, scratch });
+        self.pre_roll = Some(PreRollRun {
+            at: pos,
+            scratch: Some(scratch),
+        });
         run.map(|()| pos >= to)
+    }
+
+    /// How many of the next `n` pre-roll frames from sample `pos` one warm read covers: its
+    /// input at most [`WARM_INPUT`] frames, or one grain region's ([`warm_input_max`]).
+    fn warm_frames(&self, pos: i64, n: usize) -> usize {
+        let rel = u64::try_from(i128::from(pos) - i128::from(self.origin)).unwrap_or(0);
+        match &self.stretch {
+            None => n.min(WARM_INPUT as usize),
+            Some(st) => st.warm_frames(rel, n, WARM_INPUT),
+        }
     }
 
     /// Gain × shapes and pan, ramped between control points, added into `out`.

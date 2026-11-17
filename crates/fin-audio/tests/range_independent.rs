@@ -478,10 +478,11 @@ fn stretch_without_silence_keeps_length_and_level() {
     }
 }
 
-/// The pre-roll as its own step (`Mixer::prime`, how a real-time path primes outside its
-/// audible quantum): primed in steps of any size before the first block, the mix is the one
-/// that runs the whole pre-roll at the item's first block, bit for bit. Items with effects
-/// (unstretched: the pre-roll reads the source too) and stretched, from ≠ origin.
+/// The pre-roll as its own step (`Mixer::warm`, how a real-time path warms outside its
+/// audible quantum): warmed in steps of any size before the first block (512 frames, as 6F's
+/// quanta, and 1), the mix is the one that runs the whole pre-roll at the item's first block,
+/// bit for bit. Items with effects (unstretched: the pre-roll reads the source too) and
+/// stretched at 3/2 and 2, from ≠ origin.
 #[test]
 fn priming_in_steps_changes_nothing() {
     let items = json!([
@@ -501,11 +502,12 @@ fn priming_in_steps_changes_nothing() {
             "1",
             json!({"speed": "3/2", "effects": [gate("fx4")]})
         ),
+        clip("c3", "gap", "3/2", "7", "0", json!({"speed": "2"})),
     ]);
     let p = project(track(items), None);
     let plan = eval_audio(&p, "tl1", r("4"), r("5")).unwrap();
     for it in &plan.items {
-        let pre = it.pre_roll.as_ref().expect("both items clipped");
+        let pre = it.pre_roll.as_ref().expect("every item clipped");
         assert!(
             pre.from > pre.origin,
             "{}: the pre-roll starts past the origin",
@@ -513,10 +515,10 @@ fn priming_in_steps_changes_nothing() {
         );
     }
     let want = mix(&plan, 48_000);
-    for step in [1usize, 777, 4_096, 9_000, 100_000] {
+    for step in [1usize, 512, 777, 4_096, 9_000, 100_000] {
         let mut m = Mixer::new(&plan, sources()).unwrap();
         let mut steps = 0;
-        while !m.prime(step).unwrap() {
+        while !m.warm(step).unwrap() {
             steps += 1;
             assert!(steps < 1_000_000, "priming in steps of {step} never ends");
         }
@@ -524,7 +526,7 @@ fn priming_in_steps_changes_nothing() {
         if step >= 24_512 {
             assert_eq!(steps, 0, "steps of {step}: {steps} unfinished");
         }
-        assert!(m.prime(step).unwrap(), "a done pre-roll stays done");
+        assert!(m.warm(step).unwrap(), "a done pre-roll stays done");
         let mut got = Stereo::default();
         while got.l.len() < 48_000 {
             let mut b = Stereo::silence(1_000);
@@ -535,7 +537,7 @@ fn priming_in_steps_changes_nothing() {
         let same = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits());
         assert!(
             same(&got.l, &want.l) && same(&got.r, &want.r),
-            "primed in steps of {step}: not the unprimed mix"
+            "warmed in steps of {step}: not the unwarmed mix"
         );
     }
 }
@@ -587,8 +589,8 @@ fn fractional_edges_on_fades_are_bounded() {
 /// RENDER-9's bound: a curve piece cut at a fractional range edge (spec §8.2, Bound).
 const FRACTIONAL_EDGE: f32 = 1e-5;
 
-/// A source that records the first frame it was asked for.
-struct Watched(Box<dyn PcmSource>, Rc<Cell<i64>>);
+/// A source that records the first frame it was asked for and its longest read.
+struct Watched(Box<dyn PcmSource>, Rc<Cell<i64>>, Rc<Cell<usize>>);
 
 impl PcmSource for Watched {
     fn layout(&self) -> SourceLayout {
@@ -597,6 +599,7 @@ impl PcmSource for Watched {
 
     fn read(&mut self, at: i64, frames: usize, out: &mut Canonical) -> Result<(), CoreError> {
         self.1.set(self.1.get().min(at));
+        self.2.set(self.2.get().max(frames));
         self.0.read(at, frames, out)
     }
 }
@@ -607,7 +610,8 @@ fn first_read(p: &Project, from: &str) -> i64 {
     let seen = Rc::new(Cell::new(i64::MAX));
     let mut srcs = sources();
     let mo = srcs.remove("mo").unwrap();
-    srcs.insert("mo".into(), Box::new(Watched(mo, seen.clone())));
+    let longest = Rc::new(Cell::new(0));
+    srcs.insert("mo".into(), Box::new(Watched(mo, seen.clone(), longest)));
     let mut m = Mixer::new(&plan, srcs).unwrap();
     let mut b = Stereo::silence(4_800);
     m.render(&mut b).unwrap();
@@ -679,4 +683,40 @@ fn an_off_grid_pre_roll_is_refused() {
         .unwrap();
     let err = Mixer::new(&plan, sources()).err().expect("refused");
     assert_eq!(err.code, "INTERNAL", "{err:?}");
+}
+
+/// 6F merge note: a warm read pushes at most `warm_input_max(speed)` source frames (8,192, or
+/// one grain region's input at high speeds), whatever the step, so a real-time path can size
+/// the buffers it lends to the warm. Measured on every read of the pre-roll, by speed and step
+/// (the export's default chunk, and 512-frame steps).
+#[test]
+fn warm_reads_stay_within_their_input_bound() {
+    use fin_audio::mix::{WARM_INPUT, warm_input_max};
+    assert_eq!(warm_input_max(r("1/2")), WARM_INPUT);
+    assert_eq!(warm_input_max(r("13")), WARM_INPUT.max(512 * 13 + 1_537));
+    for speed in ["1", "1/2", "3/2", "2", "4", "20"] {
+        let fx = json!({"speed": speed, "effects": [eq("fx1")]});
+        let p = project(track(json!([clip("c1", "mo", "1", "1", "0", fx)])), None);
+        let plan = eval_audio(&p, "tl1", r("3/2"), r("2")).unwrap();
+        assert!(plan.items[0].pre_roll.is_some());
+        for step in [usize::MAX, 512] {
+            let longest = Rc::new(Cell::new(0));
+            let mut srcs = sources();
+            let mo = srcs.remove("mo").unwrap();
+            let w = Watched(mo, Rc::new(Cell::new(i64::MAX)), longest.clone());
+            srcs.insert("mo".into(), Box::new(w));
+            let mut m = Mixer::new(&plan, srcs).unwrap();
+            while !m.warm(step).unwrap() {}
+            let bound = warm_input_max(r(speed)) as usize;
+            let got = longest.get();
+            assert!(
+                got > 0 && got <= bound,
+                "speed {speed}, step {step}: {got} > {bound}"
+            );
+            if step == 512 && speed != "20" {
+                // 512-frame steps read under half the bound (one region's overlap included).
+                assert!(got < WARM_INPUT as usize / 2, "speed {speed}: {got}");
+            }
+        }
+    }
 }
