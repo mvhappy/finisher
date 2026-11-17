@@ -3,10 +3,11 @@
 //! its table row lists, trimmed by the reader's own per-packet trims (gapless). Opus goes to
 //! libopus and, where symphonia has no AAC decoder (macOS, Windows: Decision 9), AAC to the OS
 //! codec (`open_audio_decoder`), both untrimmed by their decoders: the reader's `Trim` cuts the
-//! pre-skip (Ogg) or the CAF `pakt` chunk's priming (`caf_pakt`) and stops at the stated length.
+//! pre-skip (Ogg) or the CAF `pakt` chunk's priming (`fin_container::caf`) and stops at the stated length.
 
 use std::io::{Read, Seek, SeekFrom};
 
+use fin_container::caf::Pakt;
 use fin_core::CoreError;
 use fin_media::audio_layout::ChannelLayout;
 use fin_media::{AudioCodec, AudioTrackInfo};
@@ -17,7 +18,6 @@ use symphonia::core::formats::{FormatOptions, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream, MediaSourceStreamOptions};
 use symphonia::core::meta::MetadataOptions;
 
-use super::super::caf_pakt::Pakt;
 use super::super::ogg_opus::OpusStart;
 use super::super::registry::{open_audio_decoder, symphonia_decodes};
 use super::super::sniff::Kind;

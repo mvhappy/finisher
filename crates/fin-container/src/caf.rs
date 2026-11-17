@@ -1,5 +1,6 @@
 //! A CAF file's packet table (Apple's Core Audio Format specification, `pakt`): the priming,
-//! valid and remainder frames AAC in CAF is trimmed by. symphonia's CAF reader hands the three
+//! valid and remainder frames AAC in CAF is trimmed by (`fin-codecs`' audio reader) and its
+//! duration is (`fin-probe`), read here once for both. symphonia's CAF reader hands the three
 //! out (`delay`, `num_frames`, `padding`) but not the frames its packets hold, so whether they
 //! add up is read here from the chunk headers: the `desc` chunk's frames a packet times the
 //! table's packet count, or for packets of varying frames the sum of the table's counts.
@@ -13,18 +14,18 @@ const MAX_CHUNKS: usize = 1024;
 
 /// A `pakt` chunk's header, and the frames its packets hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Pakt {
-    pub(crate) valid: i64,
-    pub(crate) priming: i32,
-    pub(crate) remainder: i32,
+pub struct Pakt {
+    pub valid: i64,
+    pub priming: i32,
+    pub remainder: i32,
     /// The frames of every packet (`None` when the table could not be summed).
-    pub(crate) frames: Option<u64>,
+    pub frames: Option<u64>,
 }
 
 impl Pakt {
     /// `(priming, valid, remainder)` when they are non-negative and add up to the packets'
     /// frames.
-    pub(crate) fn consistent(&self) -> Option<(u64, u64, u64)> {
+    pub fn consistent(&self) -> Option<(u64, u64, u64)> {
         let (p, v, r) = (
             u64::try_from(self.priming).ok()?,
             u64::try_from(self.valid).ok()?,
@@ -36,7 +37,7 @@ impl Pakt {
 }
 
 fn read_exact_at<R: Read + Seek>(r: &mut R, at: u64, buf: &mut [u8]) -> Result<bool, CoreError> {
-    let io = |e: std::io::Error| fin_container::error::io(&e);
+    let io = |e: std::io::Error| crate::error::io(&e);
     r.seek(SeekFrom::Start(at)).map_err(io)?;
     match r.read_exact(buf) {
         Ok(()) => Ok(true),
@@ -75,7 +76,7 @@ fn table_frames(r: &mut impl Read, packets: u64, sized: bool) -> Option<u64> {
 
 /// The packet table of the CAF file `r` (`len` bytes, `caff` first): `None` when it has none
 /// before its audio data runs to the end of the file, or when a chunk is cut.
-pub(crate) fn pakt<R: Read + Seek>(r: &mut R, len: u64) -> Result<Option<Pakt>, CoreError> {
+pub fn pakt<R: Read + Seek>(r: &mut R, len: u64) -> Result<Option<Pakt>, CoreError> {
     // (bytes a packet, frames a packet) from `desc`, the first chunk.
     let mut desc = None::<(u32, u32)>;
     let mut at = 8u64;

@@ -14,7 +14,6 @@ mod aac_config;
 #[cfg(target_os = "linux")]
 #[allow(unsafe_code)]
 mod aac_linux;
-mod caf_pakt;
 mod mp4;
 mod ogg_opus;
 #[allow(unsafe_code)]
