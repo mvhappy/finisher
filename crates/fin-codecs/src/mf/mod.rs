@@ -179,13 +179,57 @@ pub(crate) fn choose(
 /// runs. Past it the answer is "not available" (and not cached: asked again next time).
 const AVAILABILITY_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// `check` on a thread of its own, its answer if it gives one within [`AVAILABILITY_WAIT`].
-pub(crate) fn bounded(check: impl FnOnce() -> bool + Send + 'static) -> Option<bool> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(check());
-    });
-    rx.recv_timeout(AVAILABILITY_WAIT).ok()
+/// `check` on a thread of its own, its answer if it gives one within [`AVAILABILITY_WAIT`]. One
+/// check per `key` runs at a time: asked again while it is stuck (a driver that never returns),
+/// the caller waits on that check instead of starting another thread.
+pub(crate) fn bounded(key: String, check: impl FnOnce() -> bool + Send + 'static) -> Option<bool> {
+    bounded_for(key, AVAILABILITY_WAIT, check)
+}
+
+/// A check in flight: its answer once it has one.
+type Flight = Arc<(Mutex<Option<bool>>, std::sync::Condvar)>;
+
+fn flights() -> &'static Mutex<HashMap<String, Flight>> {
+    static F: OnceLock<Mutex<HashMap<String, Flight>>> = OnceLock::new();
+    F.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn bounded_for(
+    key: String,
+    wait: std::time::Duration,
+    check: impl FnOnce() -> bool + Send + 'static,
+) -> Option<bool> {
+    let flight = {
+        let mut all = flights().lock().unwrap_or_else(PoisonError::into_inner);
+        match all.get(&key) {
+            Some(f) => f.clone(),
+            None => {
+                let f = Flight::default();
+                let (done, k) = (f.clone(), key.clone());
+                let run = move || {
+                    // A check that panics answers "not available".
+                    let b = std::panic::catch_unwind(std::panic::AssertUnwindSafe(check));
+                    *done.0.lock().unwrap_or_else(PoisonError::into_inner) =
+                        Some(b.unwrap_or(false));
+                    done.1.notify_all();
+                    flights()
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .remove(&k);
+                };
+                // No thread to be had (resources): not available, asked again next time.
+                std::thread::Builder::new().spawn(run).ok()?;
+                all.insert(key, f.clone());
+                f
+            }
+        }
+    };
+    let (answer, cv) = &*flight;
+    let answer = answer.lock().unwrap_or_else(PoisonError::into_inner);
+    let (answer, _) = cv
+        .wait_timeout_while(answer, wait, |a| a.is_none())
+        .unwrap_or_else(PoisonError::into_inner);
+    *answer
 }
 
 /// `e` (`CODEC_UNAVAILABLE` from the registry) with the `mediaFeaturePack` guidance and fix when
@@ -230,9 +274,9 @@ fn available(kind: Kind, codec: VideoCodec, luid: Option<u64>) -> bool {
     {
         return b;
     }
-    let Some(b) =
-        bounded(move || sys::startup().is_ok_and(|mf| choose(mf, kind, codec, luid).is_ok()))
-    else {
+    let Some(b) = bounded(format!("dec {kind:?} {codec:?} {luid:?}"), move || {
+        sys::startup().is_ok_and(|mf| choose(mf, kind, codec, luid).is_ok())
+    }) else {
         return false;
     };
     seen.lock()
@@ -506,15 +550,49 @@ mod tests {
 
     #[test]
     fn availability_checks_are_bounded() {
-        assert_eq!(bounded(|| true), Some(true));
+        assert_eq!(bounded("t quick".into(), || true), Some(true));
         // A check that stalls (a hung driver) answers nothing past the wait, not never.
         let t = std::time::Instant::now();
+        let short = std::time::Duration::from_millis(200);
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let started = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let held = Arc::new(Mutex::new(held));
+        let stall = || {
+            let (started, held) = (started.clone(), held.clone());
+            move || {
+                started.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let _ = held.lock().unwrap().recv();
+                true
+            }
+        };
+        for _ in 0..3 {
+            assert_eq!(bounded_for("t stall".into(), short, stall()), None);
+        }
+        assert!(t.elapsed() < short * 3 + std::time::Duration::from_secs(2));
+        // Asked again while the first is still stuck: no second thread (one per check).
+        assert_eq!(started.load(std::sync::atomic::Ordering::SeqCst), 1);
+        // Once it answers, the waiting caller gets it, and a later ask checks afresh.
+        let late = release.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(short);
+            late.send(()).unwrap();
+        });
         assert_eq!(
-            bounded(|| loop {
-                std::thread::sleep(std::time::Duration::from_secs(1))
-            }),
-            None
+            bounded_for("t stall".into(), AVAILABILITY_WAIT, stall()),
+            Some(true)
         );
-        assert!(t.elapsed() < AVAILABILITY_WAIT + std::time::Duration::from_secs(2));
+        assert_eq!(started.load(std::sync::atomic::Ordering::SeqCst), 1);
+        release.send(()).unwrap();
+        let fresh = bounded_for("t stall".into(), AVAILABILITY_WAIT, stall());
+        assert_eq!(
+            (fresh, started.load(std::sync::atomic::Ordering::SeqCst)),
+            (Some(true), 2)
+        );
+        // A check that panics answers "not available" and does not wedge its key.
+        assert_eq!(
+            bounded("t panic".into(), || -> bool { panic!("driver") }),
+            Some(false)
+        );
+        assert_eq!(bounded("t panic".into(), || true), Some(true));
     }
 }
