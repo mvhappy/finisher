@@ -98,6 +98,7 @@ fn info(channels: u16) -> AudioTrackInfo {
         channels,
         priming: 0,
         padding: 0,
+        start: 0,
     }
 }
 
