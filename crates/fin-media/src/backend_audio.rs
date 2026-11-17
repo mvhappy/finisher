@@ -85,7 +85,8 @@ pub static AUDIO_BACKENDS: &[AudioBackendEntry] = &[
         name: "mediafoundation",
         class: VendorClass::Os,
         decode: &[Aac],
-        encode: &[Aac],        decode_profiles: &[AudioProfile::HeAac],
+        encode: &[Aac],
+        decode_profiles: &[AudioProfile::HeAac],
     },
     // libopus 1.6.1 built from source on every target (Task 13).
     AudioBackendEntry {
