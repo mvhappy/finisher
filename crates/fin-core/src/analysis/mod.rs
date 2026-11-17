@@ -1,0 +1,53 @@
+//! Analysis artifacts (plan 8C Decisions 1–3, pl §3.9, §8.1, §8.3).
+//!
+//! Artifacts are **not project state**: they live in the host's analysis cache, keyed by the
+//! recipe that made them. This module holds the pure, wasm32-clean types and functions every
+//! side agrees on:
+//!
+//! - [`ArtifactRef`] (`ar:<kind>:<hex16>`) and the closed [`ArtifactKind`] enum;
+//! - the [`Recipe`] (portable [`RecipeSpec`], machine-local [`RecipeInput`] and
+//!   [`RuntimeClass`]), its canonical JSON and its id (the first 16 hex digits of BLAKE3);
+//! - the [`Transcript`] artifact (kv [`TRANSCRIPT_KV`]) and its validation;
+//! - [`marks`], the windowed, decimated mark projections for overlays and the console.
+//!
+//! No op and no model field: a caption's `CaptionSource.artifact` stays a `String` carrying an
+//! [`ArtifactRef`]'s text (pl §3.9).
+
+mod artifact;
+mod marks;
+mod recipe;
+mod transcript;
+
+pub use artifact::{ArtifactKind, ArtifactRef};
+pub use marks::{Mark, MarkSet, Marks, RESERVED_MARK_SETS, marks};
+pub use recipe::{
+    FeedRef, Provider, Recipe, RecipeInput, RecipeSpec, RuntimeClass, canonical_json,
+};
+pub use transcript::{
+    MAX_JSON_BYTES, MAX_WORD_BYTES, MAX_WORDS, Segment, Span, TRANSCRIPT_KV, TWord, Transcript,
+    TranscriptModels, WordTiming,
+};
+
+use schemars::SchemaGenerator;
+
+/// Names this module's wire types in a schema generator (`fin-store`'s `export_schema`, so
+/// `@finisher/core-types` carries them).
+pub fn register_schemas(g: &mut SchemaGenerator) {
+    g.subschema_for::<ArtifactKind>();
+    g.subschema_for::<ArtifactRef>();
+    g.subschema_for::<Provider>();
+    g.subschema_for::<FeedRef>();
+    g.subschema_for::<RecipeSpec>();
+    g.subschema_for::<RecipeInput>();
+    g.subschema_for::<RuntimeClass>();
+    g.subschema_for::<Recipe>();
+    g.subschema_for::<WordTiming>();
+    g.subschema_for::<TWord>();
+    g.subschema_for::<Segment>();
+    g.subschema_for::<Span>();
+    g.subschema_for::<TranscriptModels>();
+    g.subschema_for::<Transcript>();
+    g.subschema_for::<MarkSet>();
+    g.subschema_for::<Mark>();
+    g.subschema_for::<Marks>();
+}

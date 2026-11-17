@@ -5,6 +5,9 @@
     },
     "07-verbalise-all-languages": {
       "hash": "85050fe6af4615ed97f53d1f4f28a05e239771fcd75bcdda361449a8ab0bb185"
+    },
+    "08-ctc-synthetic": {
+      "hash": "45a2c1072a0830c09f34285caeed7d15542a9e8877018a58a1a0cb80c78e86ab"
     }
   },
   "speechVersion": 1

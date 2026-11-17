@@ -22,6 +22,9 @@ use std::path::Path;
 use fin_speech::SPEECH_VERSION;
 use serde_json::{Map, Value, json};
 
+#[path = "a0/ctc.rs"]
+mod ctc_case;
+
 const EXPECTED: &str = "tests/a0/expected.json";
 
 /// One corpus case: a name (sorted, numbered by stage) and the bytes it hashes.
@@ -35,6 +38,7 @@ fn cases() -> Vec<Case> {
             "07-verbalise-all-languages",
             a0_verbalise::verbalise_all_languages(),
         ),
+        ("08-ctc-synthetic", ctc_case::a0_ctc_synthetic()),
     ]
 }
 
@@ -69,7 +73,15 @@ fn computed() -> BTreeMap<&'static str, String> {
     cases().into_iter().map(|(n, b)| (n, hash(&b))).collect()
 }
 
+/// Runs the bless (when asked) once, before any test reads `expected.json`: libtest runs the
+/// tests on parallel threads, and a reader must never see the file half-written or stale.
 fn read_expected() -> Value {
+    static BLESSED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    BLESSED.get_or_init(|| {
+        if env_is("FIN_A0_BLESS") && !cfg!(target_os = "wasi") {
+            bless(&computed());
+        }
+    });
     let text = std::fs::read_to_string(Path::new(EXPECTED))
         .unwrap_or_else(|e| panic!("{EXPECTED}: {e} (wasm runners need --dir .)"));
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("{EXPECTED}: {e}"))
@@ -111,7 +123,10 @@ fn bless(got: &BTreeMap<&'static str, String>) {
     }
     let doc = json!({ "speechVersion": SPEECH_VERSION, "cases": cases });
     let text = serde_json::to_string_pretty(&doc).expect("serialises") + "\n";
-    std::fs::write(EXPECTED, text).expect("write expected.json");
+    // Write beside it, then rename: a reader in another process never sees a truncated file.
+    let tmp = format!("{EXPECTED}.tmp");
+    std::fs::write(&tmp, text).expect("write expected.json.tmp");
+    std::fs::rename(&tmp, EXPECTED).expect("rename expected.json.tmp");
 }
 
 /// Every case has a blessed hash and none is stale; an empty corpus fails.
@@ -148,9 +163,6 @@ fn corpus_is_listed() {
 #[test]
 fn a0_corpus_matches_expected() {
     let got = computed();
-    if env_is("FIN_A0_BLESS") && !cfg!(target_os = "wasi") {
-        bless(&got);
-    }
     let expected = read_expected();
     for (name, h) in &got {
         let want = expected["cases"][name]["hash"].as_str();
