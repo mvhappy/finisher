@@ -228,7 +228,12 @@ fn text_req(
     if words.is_empty() {
         return Ok(None);
     }
-    let req = lottie::text_request(&slot.doc, words.clone(), &prepared.fonts, &ctx.project.fonts)?;
+    let req = lottie::text_request(
+        &slot.doc,
+        words.clone(),
+        &prepared.fonts,
+        &ctx.project.fonts,
+    )?;
     Ok(Some((words, req)))
 }
 

@@ -240,7 +240,6 @@ impl PictureProvider for Raster {
 }
 
 #[test]
-#[ignore = "fin-compositor/src/source.rs draws only clip and image layers: graphic layers reach the picture provider once its core-file owner adds ItemKind::Graphic (6D Task 23 report)"]
 fn look_draws_graphic() {
     if !gpu_or_skip("look_draws_graphic") {
         return;
@@ -270,13 +269,15 @@ fn look_draws_graphic() {
     let reference = fin_compositor::reference::render(&plan, &mut src, OUT).rgba8;
     let t1 = compare::t1(&rgba, &reference);
     assert!(compare::passes(&t1), "T1: {t1:?}");
-    // The slot's green is drawn on the left, the template's blue on the right.
+    // The slot's green is drawn on the left, the template's blue on the right: the squares'
+    // centres (template x 60 and 230 of 300) at 6.4 / 3 output px a template px about the
+    // frame's centre.
     let at_px = |x: u32, y: u32| {
         let i = ((y * OUT.width + x) * 4) as usize;
         [rgba[i], rgba[i + 1], rgba[i + 2]]
     };
-    let left = at_px(OUT.width / 2 - 72, OUT.height / 2);
-    let right = at_px(OUT.width / 2 + 109, OUT.height / 2);
+    let left = at_px(OUT.width / 2 - 192, OUT.height / 2);
+    let right = at_px(OUT.width / 2 + 171, OUT.height / 2);
     assert!(left[1] > 200 && left[0] < 40 && left[2] < 40, "{left:?}");
     assert!(
         right[2] > 200 && right[0] < 40 && right[1] < 40,
@@ -285,7 +286,6 @@ fn look_draws_graphic() {
 }
 
 #[test]
-#[ignore = "fin-compositor/src/source.rs draws only clip and image layers: graphic layers reach the picture provider once its core-file owner adds ItemKind::Graphic (6D Task 23 report)"]
 fn unpinned_template_font_skipped_at_look() {
     if !gpu_or_skip("unpinned_template_font_skipped_at_look") {
         return;
