@@ -211,13 +211,15 @@ fn bounded_for(
                 let run = move || {
                     // A check that panics answers "not available".
                     let b = std::panic::catch_unwind(std::panic::AssertUnwindSafe(check));
-                    *done.0.lock().unwrap_or_else(PoisonError::into_inner) =
-                        Some(b.unwrap_or(false));
-                    done.1.notify_all();
+                    // Gone from the flights before its answer is out: whoever asks next checks
+                    // afresh; only those already waiting take this answer.
                     flights()
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
                         .remove(&k);
+                    *done.0.lock().unwrap_or_else(PoisonError::into_inner) =
+                        Some(b.unwrap_or(false));
+                    done.1.notify_all();
                 };
                 // No thread to be had (resources): not available, asked again next time.
                 std::thread::Builder::new().spawn(run).ok()?;
@@ -580,6 +582,22 @@ mod tests {
             (fresh, started.load(std::sync::atomic::Ordering::SeqCst)),
             (Some(true), 2)
         );
+        // A check that has answered is gone before its answer is out: asked again at once, the
+        // key checks afresh every time (never a finished check's answer).
+        let runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        for i in 1..=500 {
+            let r = runs.clone();
+            let b = bounded("t again".into(), move || {
+                r.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                true
+            });
+            assert_eq!(b, Some(true));
+            assert_eq!(
+                runs.load(std::sync::atomic::Ordering::SeqCst),
+                i,
+                "call {i}"
+            );
+        }
         // A check that panics answers "not available" and does not wedge its key.
         assert_eq!(
             bounded("t panic".into(), || -> bool { panic!("driver") }),
