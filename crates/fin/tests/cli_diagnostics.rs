@@ -394,7 +394,7 @@ fn map_still_under_budget() {
         .iter()
         .find(|c| c.as_str().unwrap().starts_with("diagnostics:"))
         .unwrap();
-    assert_eq!(line, "diagnostics: show export purge project consent");
+    assert_eq!(line, "diagnostics: diagnostics show, diagnostics export, diagnostics purge, diagnostics project, diagnostics consent");
 }
 /// `fin <args>` against the fake through discovery; `online`-less runs have no connection of
 /// their own.
