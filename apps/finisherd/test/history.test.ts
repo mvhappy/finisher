@@ -245,4 +245,24 @@ describe("branch and history RPCs", () => {
     publishResult(hubs, "p", written(rec("main", 11)), false);
     expect(published.at(-1)).toBe("main:11");
   });
+
+  test("merge and cherry-pick records reach the commit hook, as commits do (NODE-4)", async () => {
+    if (scope) await Effect.runPromise(Scope.close(scope, Exit.void));
+    scope = Effect.runSync(Scope.make());
+    const hooked: CommittedTx[] = [];
+    r = await Effect.runPromise(Scope.provide(scope)(makeProjectRegistry(join(tmp, "sd"), { onCommitted: (_p, c) => void hooked.push(c) })));
+    await project();
+    await create("b1", "feature");
+    await run(r.commit(projectId, branchTx("t-b1", "br1", 2, [edit(10)])));
+    await run(r.commit(projectId, branchTx("t-b2", "br1", 3, [edit(20)])));
+    await run(r.history(projectId, "merge", { projectId, txId: "m1", author, from: "feature", into: "main" }));
+    await run(r.commit(projectId, branchTx("t-b3", "br1", 4, [edit(30)])));
+    await run(r.history(projectId, "cherryPick", { projectId, txId: "p1", author, origin: "t-b3", into: "main" }));
+    const seen = hooked.map((c) => `${c.tx.branch}:${c.tx.txId}`);
+    expect(seen.filter((s) => /:(m1-|p1)/.test(s))).toEqual(["main:m1-1", "main:m1-2", "main:p1"]);
+    expect(seen).toContain("br1:t-b3");
+    // A dry run reaches nobody.
+    await run(r.history(projectId, "merge", { projectId, txId: "m2", author, from: "feature", into: "main", dryRun: true }));
+    expect(hooked).toHaveLength(seen.length);
+  });
 });
