@@ -451,11 +451,19 @@ fn quote_case_folds_beyond_lowercase() {
     ] {
         assert_eq!(normalise(a), normalise(b), "{a} ~ {b}");
     }
+    // Full folding ignores language: dotless ı stays apart from i (and I folds to i).
+    assert_eq!(normalise("ılık"), "ılık");
+    assert_ne!(normalise("ılık"), normalise("ilik"));
+    assert_eq!(normalise("ILIK"), normalise("ilik"));
+    let t = sentence("sıcak ılık");
+    assert_invalid(&find_quote(&t, ALL, "ilik").unwrap_err(), "quoteNotFound");
+    assert_invalid(&find_quote(&t, ALL, "ILIK").unwrap_err(), "quoteNotFound");
+    assert_eq!(find_quote(&t, ALL, "ılık").unwrap(), wr(1, 1));
 }
 
 /// The fold is a fixpoint and blind to case: a character, its uppercase and its lowercase all
 /// normalise alike, for every scalar value (the toolchain's Unicode tables, so the same on
-/// every target).
+/// every target). The one exception is dotless ı, whose uppercase `I` folds to `i`.
 #[test]
 fn normalise_folds_every_scalar_value() {
     for c in (0..=0x10_FFFFu32).filter_map(char::from_u32) {
@@ -464,7 +472,9 @@ fn normalise_folds_every_scalar_value() {
         assert_eq!(normalise(&n), n, "not idempotent at U+{at:04X}");
         let up: String = c.to_uppercase().collect();
         let low: String = c.to_lowercase().collect();
-        assert_eq!(normalise(&up), n, "uppercase differs at U+{at:04X}");
+        if c != 'ı' {
+            assert_eq!(normalise(&up), n, "uppercase differs at U+{at:04X}");
+        }
         assert_eq!(normalise(&low), n, "lowercase differs at U+{at:04X}");
     }
 }

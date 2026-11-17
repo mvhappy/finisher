@@ -254,19 +254,34 @@ pub fn check_range(
 /// one path (`ẞ` → `ß` → `SS` → `ss`). Like CaseFolding.txt's full folding it ignores language
 /// (no Turkic dotless i). The tables are the toolchain's (pinned by `rust-toolchain.toml`), so
 /// the fold is the same on every target, wasm32 included, and needs no dependency.
-fn fold(c: char) -> impl Iterator<Item = char> {
-    c.to_lowercase()
-        .flat_map(char::to_uppercase)
-        .flat_map(char::to_lowercase)
+///
+/// The one exception is `ı` (U+0131, dotless i): the round trip would join it with `i` (its
+/// uppercase is `I`), which full folding keeps apart, so it folds to itself. Checked against
+/// CaseFolding.txt (through `unicase` 2.9, in an archived spike) for every scalar value.
+fn fold_into(c: char, out: &mut String) {
+    if c == DOTLESS_I {
+        out.push(c);
+    } else {
+        out.extend(
+            c.to_lowercase()
+                .flat_map(char::to_uppercase)
+                .flat_map(char::to_lowercase),
+        );
+    }
 }
 
-/// The normalised form a quote is matched in: case-folded ([`fold`]), then every character that
-/// is neither a letter, a digit nor whitespace dropped (after folding, so a mark the fold adds,
-/// as in `İ` → `i̇`, goes too), and the whitespace collapsed to one space.
+const DOTLESS_I: char = '\u{131}';
+
+/// The normalised form a quote is matched in: case-folded ([`fold_into`]), then every character
+/// that is neither a letter, a digit nor whitespace dropped (after folding, so a mark the fold
+/// adds, as in `İ` → `i̇`, goes too), and the whitespace collapsed to one space.
 pub fn normalise(s: &str) -> String {
-    let kept: String = s
+    let mut folded = String::with_capacity(s.len());
+    for c in s.chars() {
+        fold_into(c, &mut folded);
+    }
+    let kept: String = folded
         .chars()
-        .flat_map(fold)
         .filter(|c| c.is_alphanumeric() || c.is_whitespace())
         .collect();
     kept.split_whitespace().collect::<Vec<_>>().join(" ")
