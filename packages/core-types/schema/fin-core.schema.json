@@ -722,6 +722,151 @@
       ],
       "type": "string"
     },
+    "AnalysisCacheStatus": {
+      "additionalProperties": false,
+      "properties": {
+        "byKind": {
+          "additionalProperties": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "Entries per kind (kinds with none left out).",
+          "type": "object"
+        },
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "capBytes": {
+          "description": "`analysis.cacheMaxGiB` in bytes (default 2 GiB).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "entries": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pinned": {
+          "description": "Entries held by at least one pin.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "entries",
+        "bytes",
+        "capBytes",
+        "pinned",
+        "byKind"
+      ],
+      "type": "object"
+    },
+    "AnalysisCommitted": {
+      "additionalProperties": false,
+      "description": "A commit's answer: the entry, and whether the ref was cached already (the first commit wins).",
+      "properties": {
+        "entry": {
+          "$ref": "#/$defs/AnalysisEntry"
+        },
+        "existed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "entry",
+        "existed"
+      ],
+      "type": "object"
+    },
+    "AnalysisEntry": {
+      "additionalProperties": false,
+      "description": "One artifact in the host's analysis cache (`<server-data>/cache/analysis/`).",
+      "properties": {
+        "artifact": {
+          "$ref": "#/$defs/ArtifactRef"
+        },
+        "bytes": {
+          "description": "The artifact file's size.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "contentBlake3": {
+          "description": "BLAKE3 of the artifact file (lower-case hex).",
+          "type": "string"
+        },
+        "createdAt": {
+          "description": "Unix ms.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "durationMs": {
+          "description": "The input's duration the artifact was validated against.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "fingerprint": {
+          "description": "The analyzed source's content fingerprint (the recipe's).",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ArtifactKind"
+        },
+        "lastUseAt": {
+          "description": "Unix ms: eviction is least recently used first.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "recipe": {
+          "$ref": "#/$defs/Recipe"
+        }
+      },
+      "required": [
+        "artifact",
+        "kind",
+        "fingerprint",
+        "recipe",
+        "bytes",
+        "contentBlake3",
+        "durationMs",
+        "createdAt",
+        "lastUseAt"
+      ],
+      "type": "object"
+    },
+    "AnalysisGcResult": {
+      "additionalProperties": false,
+      "properties": {
+        "bytes": {
+          "description": "What the cache holds after.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "evicted": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "freedBytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "evicted",
+        "freedBytes",
+        "bytes"
+      ],
+      "type": "object"
+    },
     "Anchor": {
       "description": "The safe-zone edge a caption block is placed against.",
       "enum": [
