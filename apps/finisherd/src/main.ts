@@ -197,7 +197,7 @@ export const serve = ({
       const register = (r: Parameters<typeof libraries.register>[0]) => {
         pluginHost.register(r);
         r.registerKind(pluginCommands.kind);
-        registerMediaKinds(r, { serverData, projects, credentials, libraryRoots: () => libraryRoots(), proxy: media.kindDeps, looked, svgChecks: media.svgChecks, ...(media.shaderCache === undefined ? {} : { shaderCache: media.shaderCache }) });
+        registerMediaKinds(r, { serverData, projects, credentials, libraryRoots: () => libraryRoots(), proxy: media.kindDeps, looked, svgChecks: media.svgChecks, renderHooks: media.renderHooks, exportsSwept: media.exportsSwept, ...(media.shaderCache === undefined ? {} : { shaderCache: media.shaderCache }) });
         jobOptions?.register?.(r);
         libraries.register(r);
       };
@@ -424,7 +424,7 @@ export const serve = ({
         },
       });
       onAgentRuntime?.(agentRuntime);
-      const started = startAgentReviews({ control: controlStore, projects, audit, journal: diagnostics.journal, core: agentCore, runtime: agentRuntime.runtime, hooks: agentRuntime.hookWiring, jobs: engine, ...(agentOptions?.autoMerge === undefined ? {} : { autoMerge: agentOptions.autoMerge }) });
+      const started = startAgentReviews({ control: controlStore, projects, audit, journal: diagnostics.journal, core: agentCore, runtime: agentRuntime.runtime, hooks: agentRuntime.hookWiring, jobs: engine, renderHooks: media.renderHooks, ...(agentOptions?.autoMerge === undefined ? {} : { autoMerge: agentOptions.autoMerge }) });
       onOpened = started.opened;
       // One font layer for the handlers and the plugins, which feed it the packs' catalogs.
       const fontsLayer = layerFonts(serverData, fonts);

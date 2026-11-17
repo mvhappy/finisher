@@ -191,6 +191,31 @@
       "write": false
     },
     {
+      "argKinds": {
+        "out": "path"
+      },
+      "group": "read",
+      "identity": [
+        "projectId",
+        "branch",
+        "timeline",
+        "from",
+        "to",
+        "template",
+        "out"
+      ],
+      "name": "render",
+      "rpcs": [
+        {
+          "method": "media.render"
+        },
+        {
+          "method": "media.templates"
+        }
+      ],
+      "write": false
+    },
+    {
       "argKinds": {},
       "group": "read",
       "identity": [

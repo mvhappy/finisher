@@ -58,6 +58,7 @@ export async function cancelJob(e: Engine, id: string): Promise<JobView> {
 export async function pauseJobs(e: Engine, target: { readonly job: string } | { readonly all: true }): Promise<void> {
   if ("all" in target) {
     e.pausedAll = true;
+    e.d.store.engineState.setPausedAll(true);
     const waits: Promise<void>[] = [];
     for (const id of [...e.runs.keys()]) waits.push(pauseRunning(e, id));
     await Promise.all(waits);
@@ -95,7 +96,10 @@ export function pausedAfterRun(e: Engine, id: string): void {
 export function resumeJobs(e: Engine, target: { readonly job: string } | { readonly all: true }): void {
   const ids = "all" in target ? e.d.store.paused().map((j) => j.id) : [target.job];
   if (!("all" in target) && e.d.store.row(target.job) === undefined) throw jobNotFound(target.job);
-  if ("all" in target) e.pausedAll = false;
+  if ("all" in target) {
+    e.pausedAll = false;
+    e.d.store.engineState.setPausedAll(false);
+  }
   for (const id of ids) {
     const row = e.d.store.row(id);
     const kind = row === undefined ? undefined : e.kinds.kind(row.kind);

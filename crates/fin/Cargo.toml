@@ -56,9 +56,16 @@ windows-sys = { version = "0.61", features = [
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
+    # Ctrl-C while `fin render` follows its job (`src/interrupt.rs`, 6E Task 15).
+    "Win32_System_Console",
     "Win32_System_Pipes",
     "Win32_System_Threading",
 ] }
+
+# Ctrl-C while `fin render` follows its job: `sigaction` (`src/interrupt.rs`, 6E Task 15; MIT OR
+# Apache-2.0, already in the tree).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"
 
 [dev-dependencies]
 fin = { path = ".", features = ["test-hooks"] }

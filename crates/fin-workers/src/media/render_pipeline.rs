@@ -19,6 +19,10 @@
 //!   stops at its next send. Both threads are joined before [`run`] returns, with the side
 //!   that failed first giving the error, and on any error `out/<name>.mp4` is removed.
 //!
+//! **Timings** (Task 16): with [`VideoCtl::stats`] given, the encode thread records its `encode`
+//! rows in a book of its own, added to the caller's once both threads are joined (whatever the
+//! outcome: a failed job's stages count too).
+//!
 //! Memory: at most `QUEUE` frames wait in the channel, one is being rendered and one handed to
 //! the session (which queues two more of its own, `fin_codecs::hung`), whatever the length.
 
@@ -34,6 +38,7 @@ use fin_jobs::worker::JobCtx;
 use fin_jobs::{JobError, Progress, ProgressUnit};
 use serde_json::json;
 
+use super::diag::RenderBook;
 use super::proxy_audio::Throttle;
 use super::render_encode::{self, ExportEncoded, ExportMux, Feed};
 use super::render_video::RenderFrames;
@@ -84,10 +89,15 @@ pub trait VideoCtl {
     fn cancelled(&mut self) -> bool;
     /// `done` of `total` frames are in the file.
     fn progress(&mut self, done: u64, total: u64);
+    /// Where the encode thread's timings go (diagnostics on), else `None`.
+    fn stats(&mut self) -> Option<&mut RenderBook> {
+        None
+    }
 }
 
-/// A job's cancel and progress (`{phase: video, done, total}` in frames).
-pub struct JobCtl<'c, 'a>(pub &'c mut JobCtx<'a>);
+/// A job's cancel and progress (`{phase: video, done, total}` in frames), and the book its
+/// encode timings go to (diagnostics on).
+pub struct JobCtl<'c, 'a>(pub &'c mut JobCtx<'a>, pub Option<&'c mut RenderBook>);
 
 impl VideoCtl for JobCtl<'_, '_> {
     fn cancelled(&mut self) -> bool {
@@ -100,6 +110,10 @@ impl VideoCtl for JobCtl<'_, '_> {
                 .of(total as f64)
                 .phase("video"),
         );
+    }
+
+    fn stats(&mut self) -> Option<&mut RenderBook> {
+        self.1.as_deref_mut()
     }
 }
 
@@ -149,6 +163,8 @@ struct ChannelFeed<'s> {
     back: Sender<u64>,
     pass: u64,
     shared: &'s Shared,
+    /// The encode timings (diagnostics on).
+    book: Option<RenderBook>,
 }
 
 impl Feed for ChannelFeed<'_> {
@@ -174,6 +190,16 @@ impl Feed for ChannelFeed<'_> {
 
     fn muxed(&mut self, done: u64) {
         self.shared.muxed.store(done, Ordering::SeqCst);
+    }
+
+    fn encoded(&mut self, backend: &'static str, micros: u64) {
+        if let Some(b) = self.book.as_mut() {
+            b.record(
+                fin_core::events::payloads::RenderPhase::Encode,
+                backend,
+                micros,
+            );
+        }
     }
 }
 
@@ -330,7 +356,8 @@ pub fn run(
     // an encoder stuck in a call (whose thread is then left behind, as a hung one is).
     let cancel = Arc::new(AtomicBool::new(false));
     let session = session.with_cancel(cancel.clone());
-    let (rendered, encoded) = std::thread::scope(|s| {
+    let book = ctl.stats().map(|b| b.sibling());
+    let (rendered, encoded, book) = std::thread::scope(|s| {
         let shared = &shared;
         let encoder = s.spawn(move || {
             let mut session = session;
@@ -339,8 +366,10 @@ pub fn run(
                 back: back_tx,
                 pass: 0,
                 shared,
+                book,
             };
-            render_encode::encode(&mut session, cfg, mux, total, &mut feed)
+            let encoded = render_encode::encode(&mut session, cfg, mux, total, &mut feed);
+            (encoded, feed.book)
         });
         let mut side = RenderSide {
             tx,
@@ -357,14 +386,15 @@ pub fn run(
         }
         // Dropping the channel stops the encode thread at its next frame.
         drop(side);
-        let encoded = encoder.join().unwrap_or_else(|_| {
-            Err(fin_core::CoreError::new(
-                "INTERNAL",
-                "the encode thread panicked",
-            ))
+        let (encoded, book) = encoder.join().unwrap_or_else(|_| {
+            let panicked = fin_core::CoreError::new("INTERNAL", "the encode thread panicked");
+            (Err(panicked), None)
         });
-        (rendered, encoded)
+        (rendered, encoded, book)
     });
+    if let (Some(book), Some(stats)) = (book, ctl.stats()) {
+        stats.merge(book);
+    }
     let out = outcome(rendered, encoded, &shared, total, ctl);
     // Whatever failed (a cancel after the last frame was queued, which the encode thread would
     // have finished, or a panic in it included), nothing is left in `out/`.

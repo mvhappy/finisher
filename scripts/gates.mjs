@@ -1,10 +1,13 @@
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { listedCrates } from "./check-clippy-config.mjs";
 
 const steps = [
   ["node", ["scripts/check-file-size.mjs"]],
   ["node", ["scripts/check-cloud-imports.mjs"]],
   ["node", ["scripts/check-action-pins.mjs"]],
+  // Every workspace member with tests is run by some `cargo test` line of ci.yml (audit XCUT-3).
+  ["node", ["scripts/check-ci-tests.mjs"]],
   ["node", ["scripts/check-js-licenses.mjs"]],
   ["node", ["scripts/check-font-catalog.mjs"]],
   ["node", ["scripts/check-eval-floats.mjs"]],
@@ -53,20 +56,43 @@ const steps = [
   // The compositor builds for the browser too (spec §5.3); 6A checks it, fin-wasm (6F) links it.
   ["cargo", ["check", "-q", "-p", "fin-compositor", "--features", "reference", "--target", "wasm32-unknown-unknown"]],
 ];
-const hasCargoDeny = spawnSync("cargo", ["deny", "--version"], { stdio: "ignore" }).status === 0;
-// Advisories (review #46) need the RustSec database: fetched (or updated) into
+// The licence, advisory, source and ban gate (cargo-deny). Off Windows a missing cargo-deny fails
+// the gates (audit XCUT-14) unless FIN_SKIP_DENY=1 skips it on purpose; a skip is named in the
+// summary either way. Advisories (review #46) need the RustSec database: fetched (or updated) into
 // ~/.cargo/advisory-dbs, or with FIN_DENY_OFFLINE=1 (`--offline`) only the cached copy is used.
-const denyOffline = process.env.FIN_DENY_OFFLINE === "1" ? ["--offline"] : [];
-if (process.platform !== "win32" && hasCargoDeny)
-  steps.push(["cargo", ["deny", ...denyOffline, "check", "advisories", "licenses", "sources", "bans"]]);
-else console.log("gates: skipping cargo deny (not installed or Windows)");
+export function denyPlan({ platform = process.platform, env = process.env, installed }) {
+  if (platform === "win32") return { skip: "cargo deny (Windows: run on macOS and Linux)" };
+  if (env.FIN_SKIP_DENY === "1") return { skip: "cargo deny (FIN_SKIP_DENY=1)" };
+  if (!installed()) return { fail: "cargo deny is not installed: `cargo install cargo-deny --locked`, or FIN_SKIP_DENY=1 to skip it" };
+  const offline = env.FIN_DENY_OFFLINE === "1" ? ["--offline"] : [];
+  return { step: ["cargo", ["deny", ...offline, "check", "advisories", "licenses", "sources", "bans"]] };
+}
 
-let failed = 0;
-for (const [cmd, args] of steps) {
-  const { status } = spawnSync(cmd, args, { stdio: "inherit" });
-  if (status !== 0) {
-    console.log(`gates: ${cmd} ${args.join(" ")} failed`);
+/** The closing line: how many steps failed, and every gate that did not run. */
+export function summary(failed, total, skipped) {
+  const head = failed ? `gates: ${failed} of ${total} failed` : `gates: all ${total} passed`;
+  return skipped.length ? `${head}; skipped: ${skipped.join(", ")}` : head;
+}
+
+function main() {
+  const skipped = [];
+  let failed = 0;
+  const plan = denyPlan({ installed: () => spawnSync("cargo", ["deny", "--version"], { stdio: "ignore" }).status === 0 });
+  if (plan.step) steps.push(plan.step);
+  if (plan.skip) skipped.push(plan.skip);
+  if (plan.fail) {
+    console.log(`gates: ${plan.fail}`);
     failed++;
   }
+  for (const [cmd, args] of steps) {
+    const { status } = spawnSync(cmd, args, { stdio: "inherit" });
+    if (status !== 0) {
+      console.log(`gates: ${cmd} ${args.join(" ")} failed`);
+      failed++;
+    }
+  }
+  console.log(summary(failed, steps.length + (plan.fail ? 1 : 0), skipped));
+  process.exitCode = failed ? 1 : 0;
 }
-process.exitCode = failed ? 1 : 0;
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) main();

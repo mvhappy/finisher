@@ -496,6 +496,11 @@ impl Client {
     }
 }
 
+// The streaming call (6E Task 15): a child module, so it reads the connection itself.
+#[path = "client_stream.rs"]
+mod stream;
+pub use stream::{Flow, StreamEnd};
+
 #[cfg(test)]
 #[path = "client_tests.rs"]
 mod tests;
