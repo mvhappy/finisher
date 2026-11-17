@@ -18,6 +18,8 @@ mod measure;
 mod memo;
 mod shape;
 mod system;
+#[cfg(test)]
+mod tests;
 mod tracking;
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -39,9 +41,8 @@ pub trait FontBytes: Send + Sync {
 
 /// Bumped whenever this crate changes a rule its layouts depend on (line breaking, bidi
 /// handling, ink boxes, rounding, coverage), so a plan or golden names the code that produced
-/// it. Revision 4 (audit RENDER-4): past a line's first 16 words its end is searched for
-/// (doubling, then bisection) instead of grown one word at a time.
-pub const FIN_TEXT_REVISION: u32 = 4;
+/// it.
+pub const FIN_TEXT_REVISION: u32 = 3;
 
 /// The code whose rules a layout depends on: this crate's version and [`FIN_TEXT_REVISION`],
 /// then the shaping crates' versions from `Cargo.lock` (`cosmic-text`, and the `harfrust`,
@@ -66,9 +67,10 @@ pub fn fingerprint() -> String {
 /// How many answers the memo keeps (least recently used out first).
 pub const MEMO_ENTRIES: usize = 64;
 
-/// The memo's budget in bytes of request text (its words' UTF-8 bytes, summed over its
-/// entries); a request past it alone is never kept.
-pub const MEMO_TEXT_BYTES: usize = 256 * 1024;
+/// The memo's budget in bytes: what its entries keep alive (request, layout and glyphs, each
+/// vector and string counted at its capacity, every element at its size), summed. An answer
+/// past it alone is never kept (and glyphs past it are dropped, keeping the layout).
+pub const MEMO_BYTES: usize = 4 * 1024 * 1024;
 
 /// How many face lists keep a built `FontSystem` (least recently used out first).
 pub const SYSTEMS_CACHED: usize = 8;

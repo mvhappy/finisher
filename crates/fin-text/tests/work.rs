@@ -1,6 +1,6 @@
-//! The work a request costs (audit RENDER-4): a line is found with a logarithmic number of
-//! candidate shapes past its first words, many lines cost shapes linear in the words, and a
-//! repeated request is answered from a bounded memo (generated fonts; always run).
+//! The work a request costs (audit RENDER-4): the 4C greedy loop's shapes (every candidate
+//! line, so a line of k words costs k + 1), linear in the words over many short lines, and a
+//! repeated request answered from a bounded memo (generated fonts; always run).
 
 mod common;
 
@@ -57,7 +57,9 @@ fn shaped(m: &Measurer, r: &TextRequest) -> ShapedText {
 }
 
 #[test]
-fn a_long_line_costs_few_shapes() {
+fn a_long_line_is_shaped_once_per_request() {
+    // The 4C greedy loop shapes every candidate (one more word each), so a line of k words
+    // costs k + 1 shapes; the memo makes every later ask of the same request free.
     let (bytes, refs) = setup();
     let m = Measurer::new(bytes.clone());
     let all = words(600);
@@ -65,13 +67,15 @@ fn a_long_line_costs_few_shapes() {
     let l = layout(&m, &r);
     assert!(l.lines.len() >= 2 && !l.overflow, "{:?}", l.lines);
     let shapes = m.work().shapes;
-    // One word at a time costs a shape per word on the line (about 600); 16 words one at a
-    // time and then doubling and bisection cost a few dozen a line.
-    assert!(
-        shapes <= 40 * l.lines.len() as u64,
-        "{shapes} shapes for {} lines",
-        l.lines.len()
+    assert_eq!(
+        shapes,
+        (all.len() + l.lines.len() - 1) as u64,
+        "k + 1 a line, k on the last"
     );
+    for _ in 0..3 {
+        assert_eq!(layout(&m, &r), l);
+    }
+    assert_eq!((m.work().shapes, m.work().memo_hits), (shapes, 3));
     // Each line is the longest run that fits: alone it fits on one line, with the next word
     // it does not.
     let check = Measurer::new(bytes);
@@ -157,7 +161,8 @@ fn the_memo_is_bounded() {
     layout(&m, &reqs[0]);
     assert_eq!(m.work().passes, n as u64 + 2);
     // A text past the memo's budget is never kept.
-    let long = vec!["a".repeat(fin_text::MEMO_TEXT_BYTES + 1)];
+    // Empty words are charged too (their `String`s and boxes): past the budget, not kept.
+    let long = vec![String::new(); fin_text::MEMO_BYTES / std::mem::size_of::<String>() + 1];
     let big = req(&refs, &long, None);
     layout(&m, &big);
     layout(&m, &big);

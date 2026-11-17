@@ -1,12 +1,10 @@
 //! One layout from a built [`System`].
 //!
 //! **Lines break only between the request's words** (never inside one, whatever UAX #14
-//! allows there): a greedy breaker adds words to a line while the line still fits (one at a
-//! time for a line's first words, then by doubling and bisection: [`Shaper::next_line`]), and
-//! each candidate line is shaped on its own with `Wrap::None`, `Shaping::Advanced`, no hinting
-//! and the request's alignment inside `max_width`. A word wider than `max_width` takes a line
-//! of its own and overflows. Every line is laid out, `max_lines` or not: the overflow check
-//! reports the line count, and a renderer draws an overflowing caption whole.
+//! allows there): a greedy breaker adds words to a line while the line still fits, and each
+//! candidate line is shaped on its own with `Wrap::None`, `Shaping::Advanced`, no hinting and
+//! the request's alignment inside `max_width`. A word wider than `max_width` takes a line of
+//! its own and overflows.
 //!
 //! **Bidi.** The paragraph direction comes from the whole paragraph (UAX #9 P2–P3, first
 //! strong character). A line whose own first strong character gives the other direction (or
@@ -118,7 +116,7 @@ fn glyph_ink(
 }
 
 /// One glyph as the pass placed it, its face an index into [`System::faces`].
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Placed {
     pub(crate) face: usize,
     pub(crate) id: u16,
@@ -134,8 +132,8 @@ pub(crate) struct Placed {
 }
 
 /// One shaped line: its words `first..end`, ink box, word boxes, glyphs and glyph facts.
-struct Line {
-    words: Range<usize>,
+pub(crate) struct Line {
+    pub(crate) words: Range<usize>,
     x: i32,
     width: i32,
     baseline: i32,
@@ -147,7 +145,7 @@ struct Line {
 }
 
 /// How far `line`'s ink reaches outside `0..max` (both sides summed), in 1/64 px.
-fn excess(line: &Line, max: Option<i32>) -> i64 {
+pub(crate) fn excess(line: &Line, max: Option<i32>) -> i64 {
     let Some(m) = max else { return 0 };
     let (lo, hi) = (i64::from(line.x), i64::from(line.x) + i64::from(line.width));
     (-lo).max(0) + (hi - i64::from(m)).max(0)
@@ -171,12 +169,12 @@ fn paragraph_rtl(words: &[String]) -> bool {
     bidi.paragraphs.first().is_some_and(|p| p.level.is_rtl())
 }
 
-struct Shaper<'a> {
-    req: &'a TextRequest,
+pub(crate) struct Shaper<'a> {
+    pub(crate) req: &'a TextRequest,
     /// The paragraph's direction.
     rtl: bool,
     metrics: Metrics,
-    max: Option<i32>,
+    pub(crate) max: Option<i32>,
     /// Whether lines keep their glyphs (`shape`), or only their boxes (`measure`).
     glyphs: bool,
     /// Candidate lines shaped so far ([`Pass::shapes`]).
@@ -194,7 +192,7 @@ impl Shaper<'_> {
         }
     }
 
-    fn shape(&self, sys: &mut System, words: Range<usize>) -> Line {
+    pub(crate) fn shape(&self, sys: &mut System, words: Range<usize>) -> Line {
         self.shapes.set(self.shapes.get() + 1);
         let mark = self.mark(&self.req.words[words.clone()]);
         let mut text = String::from(mark);
@@ -307,59 +305,27 @@ impl Shaper<'_> {
     /// first word alone already reaches outside the box (an overhang at the line's start), a
     /// longer run is taken while it reaches out no further.
     ///
-    /// The run grows one word at a time up to [`STEPWISE`] words, each candidate shaped on
-    /// its own; past that its end is found by doubling the step and then bisecting, so a
-    /// line of `k` words costs about `STEPWISE + 2·log2(k)` shapes, not `k`. Past
-    /// [`STEPWISE`] words the search takes a longer run to reach out at least as far as a
-    /// shorter one. That holds for a left-aligned run of non-negative advances; a centred or
-    /// right-aligned line (its ink against its advance) or negative letter spacing can in
-    /// principle fit again after it stopped fitting, and there the search may end the line
-    /// elsewhere than growing it one word at a time would.
-    fn next_line(&self, sys: &mut System, first: usize) -> Line {
+    /// Every candidate is shaped: a longer run can fit again after a shorter one did not (a
+    /// right-aligned or centred line whose ink overhangs its advance, negative letter
+    /// spacing, bidi), so no candidate is skipped (`tests::greedy` pins this loop against
+    /// the 4C one). Repeated requests cost nothing: the measurer's memo answers them.
+    pub(crate) fn next_line(&self, sys: &mut System, first: usize) -> Line {
         let n = self.req.words.len();
         if self.max.is_none() {
             return self.shape(sys, first..n);
         }
         let mut best = self.shape(sys, first..first + 1);
         let allowed = excess(&best, self.max);
-        // `best` holds `first..end`, which fits.
-        let mut end = first + 1;
-        while end < n && end - first < STEPWISE {
-            let candidate = self.shape(sys, first..end + 1);
+        for end in first + 2..=n {
+            let candidate = self.shape(sys, first..end);
             if excess(&candidate, self.max) > allowed {
-                return best;
-            }
-            (best, end) = (candidate, end + 1);
-        }
-        // Doubling: `first..end` fits, `first..over` does not (or `over` is past the text).
-        let mut step = 1;
-        let mut over = n + 1;
-        while end < n {
-            step *= 2;
-            let probe = (end + step).min(n);
-            let candidate = self.shape(sys, first..probe);
-            if excess(&candidate, self.max) > allowed {
-                over = probe;
                 break;
             }
-            (best, end) = (candidate, probe);
-        }
-        // Bisection between the longest run known to fit and the shortest known not to.
-        while over <= n && over - end > 1 {
-            let mid = end + (over - end) / 2;
-            let candidate = self.shape(sys, first..mid);
-            if excess(&candidate, self.max) > allowed {
-                over = mid;
-            } else {
-                (best, end) = (candidate, mid);
-            }
+            best = candidate;
         }
         best
     }
 }
-
-/// How many words a line grows one at a time before [`Shaper::next_line`] searches.
-const STEPWISE: usize = 16;
 
 /// What one pass over a request produces: the layout `measure` returns, and each word's
 /// glyphs (request order; within a word, left to right) placed in layout px, `y` on its
@@ -374,6 +340,19 @@ pub(crate) struct Pass {
 /// The one pass behind both `measure` and `shape`; [`Pass::glyphs`] stays empty unless
 /// `keep_glyphs` (the boxes do not depend on it).
 pub(crate) fn pass(sys: &mut System, req: &TextRequest, keep_glyphs: bool) -> Pass {
+    pass_by(sys, req, keep_glyphs, |sh, sys, first| {
+        sh.next_line(sys, first)
+    })
+}
+
+/// [`pass`] with the line breaker `next_line` (the tests drive a reference breaker through
+/// the same pass).
+pub(crate) fn pass_by(
+    sys: &mut System,
+    req: &TextRequest,
+    keep_glyphs: bool,
+    next_line: impl Fn(&Shaper<'_>, &mut System, usize) -> Line,
+) -> Pass {
     let n = req.words.len();
     let mut out = TextLayout {
         lines: Vec::new(),
@@ -415,7 +394,7 @@ pub(crate) fn pass(sys: &mut System, req: &TextRequest, keep_glyphs: bool) -> Pa
     let mut missing = BTreeSet::new();
     let mut first = 0;
     while first < n {
-        let line = shaper.next_line(sys, first);
+        let line = next_line(&shaper, sys, first);
         let index = out.lines.len() as u32;
         let top = (index as i32).saturating_mul(height);
         out.overflow |= !fits(&line, shaper.max);
