@@ -249,7 +249,10 @@ pub(crate) fn merged_branches(
 /// records in folder order, not in the order they were written: a copy may arrive before the
 /// records it copies, or before the `branch` record of their branch. So every branch an import
 /// gave records, and every branch an imported `branch` record makes, is recomputed whatever
-/// its flag.
+/// its flag; and a record that arrives after copies of it (a copy's origin, which the copy's
+/// branch held only as a copy until then) rechecks every branch holding a record of its root
+/// (SYNC-10: `main`'s edit arriving after `br1`'s merge of it left `br1` unmerged on a
+/// follower that the writer had as `merged`).
 #[derive(Debug, Default)]
 pub(crate) struct Touched {
     /// Branches a write gave an `edit`.
@@ -263,6 +266,9 @@ pub(crate) struct Touched {
     sources: BTreeSet<String>,
     /// The `origin`s of new copies, and the roots new drops name.
     origins: BTreeSet<String>,
+    /// The txIds an import applied: any of them may be the origin of copies that arrived
+    /// first.
+    arrived: BTreeSet<String>,
 }
 
 impl Touched {
@@ -271,8 +277,9 @@ impl Touched {
         self.add(branch, link, true);
     }
 
-    /// A record an import pass applied on `branch`.
-    pub(crate) fn imported(&mut self, branch: &str, link: Option<&Link>) {
+    /// A record `tx_id` an import pass applied on `branch`.
+    pub(crate) fn imported(&mut self, branch: &str, tx_id: &str, link: Option<&Link>) {
+        self.arrived.insert(tx_id.to_string());
         self.add(branch, link, false);
     }
 
@@ -331,6 +338,12 @@ impl Touched {
         }
         for origin in &t.origins {
             recheck.extend(root_branches(conn, origin)?);
+        }
+        let mut copied = conn.prepare_cached("SELECT 1 FROM record_links WHERE origin = ?1")?;
+        for id in &t.arrived {
+            if !t.origins.contains(id) && copied.exists(params![id])? {
+                recheck.extend(root_branches(conn, id)?);
+            }
         }
         let mut clear = BTreeSet::new();
         for id in &t.cleared {
