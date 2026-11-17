@@ -179,6 +179,30 @@ describe("the Analyses service", () => {
     expect((await failure(analyses.gc(-1))).code).toBe("INVALID_REQUEST");
   });
 
+  test("holds of one holder are counted: releasing one keeps what another still holds", async () => {
+    const cache = await open();
+    const analyses = analysesOver(cache, serverData);
+    const x = job(recipe("fp1", 1));
+    const y = job(recipe("fp1", 2));
+    await Effect.runPromise(analyses.commit(x));
+    await Effect.runPromise(analyses.commit(y));
+    const h1 = await Effect.runPromise(analyses.pin("project:p1", [x.artifact]));
+    const h2 = await Effect.runPromise(analyses.pin("project:p1", [x.artifact, y.artifact]));
+    h1.release();
+    h1.release();
+    // `x` is still held by h2: nothing is evictable.
+    expect(await Effect.runPromise(analyses.gc(0))).toMatchObject({ evicted: 0 });
+    expect(await cache.pinsOf(x.artifact)).toEqual(["project:p1"]);
+    h2.release();
+    expect(await Effect.runPromise(analyses.gc(0))).toMatchObject({ evicted: 2 });
+    // A ref pinned twice by one hold is counted once.
+    const z = job(recipe("fp1", 3));
+    await Effect.runPromise(analyses.commit(z));
+    const h3 = await Effect.runPromise(analyses.pin("job:j1", [z.artifact, z.artifact]));
+    h3.release();
+    expect(await cache.pinsOf(z.artifact)).toEqual([]);
+  });
+
   test("a cache that cannot open answers CACHE_IO and never fails the start", async () => {
     // `cache` is a file, so `cache/analysis/` cannot be made.
     writeFileSync(join(serverData, "cache"), "not a directory");

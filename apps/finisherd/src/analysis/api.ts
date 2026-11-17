@@ -7,7 +7,9 @@
 //   only an artifact that serves it (reach); without, the host's own read;
 // - `serve(projectId, ref)`: the artifact now serves the project (a hit the project reached);
 // - `pin(holder, refs)`: `job:<id>` for a running job's inputs, `project:<id>` for the artifacts
-//   an open project's captions cite; the hold's `release` drops them. Pins never outlive a run;
+//   an open project's captions cite; the hold's `release` drops them. Holds of one holder are
+//   counted per ref, so a release never drops what another live hold still needs. Pins never
+//   outlive a run (after a restart, or an index rebuilt at open, callers pin and `serve` again);
 // - `status()`, `gc(toGiB?)`, and the cap `analysis.cacheMaxGiB` in `settings.json` (default
 //   2 GiB), re-read every 10 minutes when eviction also runs (fin-node evicts after each commit).
 // A cache that cannot open does not stop the server: it is logged and every call answers that
@@ -110,6 +112,34 @@ function unavailable(failure: FinError): AnalysesService {
 
 /** The service over an open cache (no timer; `makeAnalyses` adds it). */
 export function analysesOver(cache: AnalysisCache, serverData: string, log: (message: string) => void = () => {}): AnalysesService {
+  // The cache keeps one pin row per (ref, holder), not a count, so holds of one holder are
+  // counted here: a ref is pinned when its first hold takes it and unpinned when its last goes.
+  const holds = new Map<string, number>();
+  const key = (holder: string, ref: string) => `${holder}\u0000${ref}`;
+  const drop = (holder: string, ref: string) => {
+    const n = (holds.get(key(holder, ref)) ?? 0) - 1;
+    if (n > 0) {
+      holds.set(key(holder, ref), n);
+      return;
+    }
+    holds.delete(key(holder, ref));
+    // The cache thread runs calls in order, so this follows the pin it undoes.
+    void cache.unpin(ref, holder).catch(() => undefined);
+  };
+  const take = async (holder: string, ref: string): Promise<boolean> => {
+    const n = holds.get(key(holder, ref)) ?? 0;
+    // Counted before the await, so a concurrent hold of the same ref sees it.
+    holds.set(key(holder, ref), n + 1);
+    if (n > 0) return true;
+    try {
+      if (await cache.pin(ref, holder)) return true;
+    } catch (e) {
+      drop(holder, ref);
+      throw e;
+    }
+    drop(holder, ref);
+    return false;
+  };
   const tick = async () => {
     const next = analysisCapFromSettings(serverData);
     try {
@@ -129,16 +159,19 @@ export function analysesOver(cache: AnalysisCache, serverData: string, log: (mes
     pin: (holder, refs) =>
       attempt(async () => {
         const pinned: string[] = [];
-        for (const ref of refs) if (await cache.pin(ref, holder)) pinned.push(ref);
         let held = true;
-        return {
-          release: () => {
-            if (!held) return;
-            held = false;
-            // The cache thread runs calls in order, so a release always follows its pins.
-            for (const ref of pinned) void cache.unpin(ref, holder).catch(() => undefined);
-          },
+        const release = () => {
+          if (!held) return;
+          held = false;
+          for (const ref of pinned) drop(holder, ref);
         };
+        try {
+          for (const ref of new Set(refs)) if (await take(holder, ref)) pinned.push(ref);
+        } catch (e) {
+          release();
+          throw e;
+        }
+        return { release };
       }),
     status: () => attempt(() => cache.status()),
     gc: (toGiB) =>

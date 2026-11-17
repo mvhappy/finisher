@@ -276,11 +276,54 @@ fn commit_refuses_fifo() {
     // Refused without blocking on the FIFO (no writer ever opens it).
     let e = cache.commit(&args(out, &r, &bytes)).unwrap_err();
     assert_eq!(reason(&e), "notRegular");
-    // A directory of that name too.
+    assert_empty(&fx, &cache);
+}
+
+#[test]
+fn commit_refuses_a_directory() {
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let r = recipe("fp:1", 1);
+    let bytes = transcript_bytes(2);
     let out = fx.out("j2");
     fs::create_dir(out.join("artifact.json")).unwrap();
     let e = cache.commit(&args(out, &r, &bytes)).unwrap_err();
     assert_eq!(reason(&e), "notRegular");
+    assert_empty(&fx, &cache);
+}
+
+/// A plugin that leaves its output unreadable to the host (mode 000): a refusal of the plugin's
+/// output (`notRegular`), never the host's `CACHE_IO`. Root reads anything, so it is skipped then.
+#[cfg(unix)]
+#[test]
+fn commit_refuses_an_unreadable_output() {
+    use std::os::unix::fs::PermissionsExt;
+    // SAFETY: no arguments, no side effects.
+    if unsafe { libc::geteuid() } == 0 {
+        eprintln!("skipped: root reads a mode-000 file");
+        return;
+    }
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let a = fx.job("j1", &recipe("fp:1", 1), &transcript_bytes(2));
+    let path = a.out_dir.join("artifact.json");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+    let e = cache.commit(&a).unwrap_err();
+    assert_eq!(reason(&e), "notRegular", "{e:?}");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_empty(&fx, &cache);
+}
+
+/// The host's own mistake (an `out/` that is not an absolute path) is `INVALID_REQUEST`, not a
+/// refusal of the plugin's output.
+#[test]
+fn commit_refuses_a_relative_out_dir_as_the_hosts() {
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let mut a = fx.job("j1", &recipe("fp:1", 1), &transcript_bytes(2));
+    a.out_dir = PathBuf::from("jobs/j1/out");
+    let e = cache.commit(&a).unwrap_err();
+    assert_eq!(e.code, "INVALID_REQUEST", "{e:?}");
     assert_empty(&fx, &cache);
 }
 
@@ -321,6 +364,52 @@ fn commit_detects_truncation_during_copy() {
     let e = cache.commit(&a).unwrap_err();
     assert_eq!(reason(&e), "truncated");
     assert_empty(&fx, &cache);
+}
+
+#[test]
+fn commit_detects_growth_during_copy() {
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let bytes = transcript_bytes(5);
+    let a = fx.job("j1", &recipe("fp:1", 1), &bytes);
+    let path = a.out_dir.join("artifact.json");
+    // Between the checks and the copy, the plugin's file grows past its declared size.
+    cache.faults.after_open = Some(Box::new(move || {
+        use std::io::Write;
+        let mut f = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        f.write_all(b"   ").unwrap();
+    }));
+    let e = cache.commit(&a).unwrap_err();
+    assert_eq!(reason(&e), "size");
+    // Only the reason and the message: no host path or file name in the details.
+    assert!(e.details.get("file").is_none(), "{e:?}");
+    assert_empty(&fx, &cache);
+}
+
+/// The second rename (the artifact into place) fails after the first (its meta) succeeded: the
+/// placed meta, both staging files and the row are all gone, and the error is the host's.
+#[test]
+fn a_failed_second_rename_leaves_nothing() {
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let r = recipe("fp:1", 1);
+    let a = fx.job("j1", &r, &transcript_bytes(2));
+    let id = r.artifact_ref(ArtifactKind::Transcript);
+    // A non-empty directory where the artifact goes: a file cannot be renamed over it.
+    let blocker = cache.file_of(&id);
+    fs::create_dir_all(blocker.join("inside")).unwrap();
+    let e = cache.commit(&a).unwrap_err();
+    assert_eq!(e.code, "CACHE_IO", "{e:?}");
+    let meta = blocker.with_file_name(format!("{}.meta.json", id.hex16));
+    assert!(!meta.exists(), "the placed meta is left");
+    assert_eq!(cache.status().unwrap().entries, 0);
+    let staging: Vec<_> = fs::read_dir(fx.root())
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with(".tmp"))
+        .collect();
+    assert!(staging.is_empty(), "staging left: {staging:?}");
 }
 
 #[test]
@@ -602,11 +691,15 @@ fn index_survives_restart_and_adopts_orphans() {
     .unwrap();
     let lone = "fedcba9876543210";
     fs::write(root.join("transcript").join(format!("{lone}.json")), &bytes).unwrap();
+    // A meta whose artifact never arrived (a crash between the two renames).
+    let lone_meta = root.join("transcript").join("0123456789abcdef.meta.json");
+    fs::write(&lone_meta, b"{}").unwrap();
     fs::write(root.join("transcript").join("stray.txt"), b"x").unwrap();
     let (mut cache, adopted) = fx.open(None);
     assert!(adopted.index_replaced || adopted.adopted > 0);
     assert_eq!(adopted.adopted, 2, "{adopted:?}");
-    assert_eq!(adopted.deleted, 3, "{adopted:?}");
+    assert_eq!(adopted.deleted, 4, "{adopted:?}");
+    assert!(!lone_meta.exists());
     // Adopted entries serve no project until a commit or `serve` names one.
     assert!(cache.get(&kept, None).unwrap().is_some());
     assert!(cache.get(&kept, Some("p1")).unwrap().is_none());

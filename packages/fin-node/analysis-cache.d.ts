@@ -54,9 +54,12 @@ export interface AnalysisCommitArgs {
  * `<server-data>/cache/analysis/`: `<kind>/<hex16>.json` (the artifact's bytes) beside the host's
  * `<hex16>.meta.json`, indexed in `index.db` (SQLite, WAL) by fin-node only; plugins never see a
  * cache path. Every call runs in order on the cache's own thread. Errors:
- * `PLUGIN_OUTPUT_INVALID {reason: link | notRegular | linked | size | truncated | schema, rule?}`
- * (a commit's refusal of the plugin's output, never retried), `CACHE_IO {reason: io | index}`,
- * `INVALID_REQUEST` (a recipe that does not make its ref, a malformed holder or project id).
+ * `PLUGIN_OUTPUT_INVALID {reason: link | notRegular | linked | size | truncated | schema, rule?,
+ * cause?}` (a commit's refusal of the plugin's output, never retried; `notRegular` also covers an
+ * output the host cannot open or read, with the OS error as `cause`; the details never name a
+ * path), `CACHE_IO {reason: io | index}` (the host's staging, rename or index),
+ * `INVALID_REQUEST` (the host's own mistake: a recipe that does not make its ref, an `outDir`
+ * that is not absolute, a malformed holder or project id).
  */
 export declare class AnalysisCache {
   private constructor();

@@ -16,9 +16,19 @@
 //!    its host-written `<hex16>.meta.json` ([`Meta`]) and inserts the index row (`store.rs`).
 //!
 //! Any failure of the plugin's output is `PLUGIN_OUTPUT_INVALID {reason}` with `reason` one of
-//! `link`, `notRegular`, `linked`, `size`, `truncated`, `schema` (pl §13), never retried. A
-//! declared hash that does not match is `schema` with `rule: contentBlake3` (the result does not
-//! describe its file).
+//! `link`, `notRegular`, `linked`, `size`, `truncated`, `schema` (pl §13), never retried:
+//! - `notRegular` also covers a file the host cannot open or read at all (the plugin left it
+//!   unreadable, e.g. mode 000, or any other I/O failure on the plugin's own file, with the OS
+//!   error as `details.cause`): it is not a regular file the host can copy;
+//! - `truncated` is a short read during the copy; `size` a size other than the declared one,
+//!   over 64 MiB, or one that grew during the copy;
+//! - `schema` is a name that is not a plain name (`rule: file`), a listed file that is not there,
+//!   a declared hash that does not match (`rule: contentBlake3`), or content the fin-core type
+//!   refuses (`rule` from its validation).
+//!
+//! The details carry `reason` (and `rule` or `cause` where named), never a path. A bad `out/`
+//! (not absolute, with `.` or `..`) is the host's own mistake, `INVALID_REQUEST`; a failure of the
+//! host's staging, rename or index is `CACHE_IO`.
 
 // Job outputs and the cache's own files under server data, never a library path.
 #![allow(clippy::disallowed_methods)]
@@ -30,8 +40,6 @@ use fin_core::CoreError;
 use fin_core::analysis::{ArtifactKind, ArtifactRef, MAX_JSON_BYTES, Recipe, Transcript};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-
-use super::index::cache_io;
 
 /// The largest artifact file (Decision 2: 64 MiB of JSON).
 pub const MAX_ARTIFACT_BYTES: u64 = MAX_JSON_BYTES as u64;
@@ -108,8 +116,8 @@ pub fn plain_name(name: &str) -> bool {
     !device
 }
 
-/// `SHM_REFUSED {reason}` of the plugin's file as `PLUGIN_OUTPUT_INVALID {reason}`; an I/O
-/// failure that is not the file's shape stays `CACHE_IO`.
+/// `SHM_REFUSED {reason}` of the plugin's file as `PLUGIN_OUTPUT_INVALID {reason}` (module
+/// docs); a bad `out/` path is the host's (`INVALID_REQUEST`).
 fn from_shm(e: CoreError) -> CoreError {
     if e.code != fin_shm::SHM_REFUSED {
         return e;
@@ -117,18 +125,35 @@ fn from_shm(e: CoreError) -> CoreError {
     let reason = match e.details["reason"].as_str().unwrap_or_default() {
         "link" => "link",
         "hardLinked" | "busy" => "linked",
-        "notRegular" => "notRegular",
+        "notRegular" | "io" => "notRegular",
         "overCap" | "sizeMismatch" | "changed" => "size",
         "truncated" => "truncated",
-        "io" => {
-            return cache_io(
-                "io",
-                format!("the job's output could not be read: {}", e.message),
+        "notAbsolute" | "badName" => {
+            return bad_request(
+                "outDir",
+                format!(
+                    "the job's out/ is not a usable absolute path: {}",
+                    e.message
+                ),
             );
         }
         _ => "schema",
     };
-    invalid(reason, e.message)
+    let mut out = invalid(reason, e.message);
+    if let Some(cause) = e.details.get("cause") {
+        out.details["cause"] = cause.clone();
+    }
+    out
+}
+
+/// An I/O failure on the plugin's own file: `PLUGIN_OUTPUT_INVALID {reason: notRegular, cause}`.
+fn unreadable(e: &std::io::Error) -> CoreError {
+    let mut out = invalid("notRegular", format!("the artifact could not be read: {e}"));
+    out.details["cause"] = json!(
+        e.raw_os_error()
+            .map_or_else(|| format!("{:?}", e.kind()), |c| c.to_string())
+    );
+    out
 }
 
 #[cfg(unix)]
@@ -148,22 +173,14 @@ pub fn read_output(
     declared: u64,
     after_open: Option<Box<dyn FnMut() + Send>>,
 ) -> Result<Vec<u8>, CoreError> {
-    let shown = path.file_name().map(|n| n.to_string_lossy().into_owned());
-    let size = |message: String| {
-        let mut e = invalid("size", message);
-        e.details["file"] = json!(shown);
-        e
-    };
+    let size = |message: String| invalid("size", message);
     if declared > MAX_ARTIFACT_BYTES {
         return Err(size(format!(
             "the artifact declares {declared} bytes, over {MAX_ARTIFACT_BYTES}"
         )));
     }
     let file = fin_shm::checked_open(path, declared).map_err(from_shm)?;
-    let len = file
-        .metadata()
-        .map_err(|e| cache_io("io", format!("the job's output could not be read: {e}")))?
-        .len();
+    let len = file.metadata().map_err(|e| unreadable(&e))?.len();
     if len != declared {
         return Err(size(format!(
             "the artifact is {len} bytes, the result declares {declared}"
@@ -186,12 +203,7 @@ pub fn read_output(
             }
             Ok(n) => at += n,
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(e) => {
-                return Err(cache_io(
-                    "io",
-                    format!("the job's output could not be read: {e}"),
-                ));
-            }
+            Err(e) => return Err(unreadable(&e)),
         }
     }
     let mut one = [0u8; 1];
@@ -200,12 +212,7 @@ pub fn read_output(
             Ok(0) => break,
             Ok(_) => return Err(size("the artifact grew while it was copied".into())),
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(e) => {
-                return Err(cache_io(
-                    "io",
-                    format!("the job's output could not be read: {e}"),
-                ));
-            }
+            Err(e) => return Err(unreadable(&e)),
         }
     }
     Ok(buf)
