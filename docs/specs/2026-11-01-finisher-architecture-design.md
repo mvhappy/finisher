@@ -348,20 +348,20 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 ### 8.5 Workspace artifacts
 
 - Agents write SVG, PNG, Lottie JSON, downloads, scripts and notes under `workspace/`.
-- `fin asset add` hashes the file, copies it into `assets/` (write-once) and records `asset.add`. `fin asset update` creates a new version.
+- `fin asset add` hashes the file, copies it into `assets/` (write-once) and records `asset.add`. `fin asset update` creates a new version. *Amended 2026-11-17 (owner, plan 7G OD3, OD4): a file the user owns is linked in place, as professional editors link media; only a file from an agent's `workspace/` is copied into `assets/`, stored by content. `fin asset update` replaces the asset's file in place (same id); undo restores the old one.*
 - **Validation:**
   - SVG: sanitised, rendered by resvg.
   - Lottie: validated against the template-slot schema in v1. Raw Lottie comes after v1.
   - Media: probed, then proxied.
   - Limits on size and type.
-- **Provenance:** author, prompt, tool; for downloads, source URL and licence. QA flags assets with unknown licence.
+- ~~**Provenance:** author, prompt, tool; for downloads, source URL and licence. QA flags assets with unknown licence.~~ *Withdrawn 2026-11-17 (owner, plan 7G OD2): Finisher records no provenance or licence; the files users edit are their own business. Who added an asset is the commit's author and tool call, as for every write.*
 - `finisherd` shows unregistered files live in a drafts bin. Network roots are polled.
 - `fin workspace gc` deletes only after user confirmation.
 
 ### 8.6 Approvals, cost, saved prompts
 
 - Approval cards can be answered from any device.
-- Budgets cover tokens, money and render minutes.
+- Budgets cover tokens, money and render minutes. *Amended 2026-11-17 (owner, plan 7G OD10): no render-minute budget; a render over 10 minutes of output asks first in `draft` (sp7 §7.2).*
 - Cancel keeps the branch.
 - **Saved prompts** (`/make-shorts 5`) are the human shortcuts; the CLI stays agent-only.
 
@@ -430,7 +430,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
    - caption safe zones, overlaps, timing and **alignment drift** (§13)
    - cuts in the middle of a word
    - export spec
-   - unknown-licence assets
+   - ~~unknown-licence assets~~ (*withdrawn 2026-11-17, plan 7G OD2: no licence is recorded*)
    - QA profiles are presets.
 2. **Critic** (optional per run; on by default in `auto` mode):
    - a read-only session with sampled frames, contact sheet, transcript, QA report and brief;
@@ -570,7 +570,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 - **Catalog as data:** models, parameter schemas, cost, terms, output licence.
 - **Calls:** submit, poll, cancel, fetch. The job ID is persisted before waiting, so a paid call is never re-submitted.
 - Credentials are passed per call via `ModelGateway`.
-- Outputs go to `workspace/` and are registered with provenance.
+- Outputs go to `workspace/` and are registered with provenance. *Amended 2026-11-17 (owner, plan 7G OD2): registered as assets with no provenance record; who made them is the commit's author and tool call.*
 - Budgets and approval rules apply.
 
 ### 14.4 Data, permissions, lifecycle
