@@ -1175,6 +1175,14 @@ export type VendorClass = "os" | "gpu" | "software" | "plugin";
  */
 export type AudioCodec = ("aac" | "opus" | "mp3" | "flac" | "alac" | "pcm" | "ac3" | "eac3") | "vorbis" | "other";
 /**
+ * An audio codec profile a capability row is about, beyond the codec's base one (a row without
+ * one is the codec as a whole: for AAC, AAC-LC).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AudioProfile".
+ */
+export type AudioProfile = "heAac";
+/**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "Direction".
  */
@@ -1859,7 +1867,7 @@ export type EventPayload =
     }
   | {
       kind: "media.capabilities";
-      kv: 3;
+      kv: 4;
       payload: MediaCapabilitiesEvent;
     }
   | {
@@ -4836,7 +4844,7 @@ export interface MediaCapabilitiesEvent {
   sandbox: Sandbox;
 }
 /**
- * One audio codec on this machine (none before 6C: the rows carry the guidance).
+ * One audio codec (and profile, for HE-AAC) on this machine.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AudioCodecEntry".
@@ -4847,6 +4855,10 @@ export interface AudioCodecEntry {
   decode: SupportClass;
   encode: SupportClass;
   guidance?: GuidanceEntry[];
+  /**
+   * The profile the row is about (`MEDIA_PROFILES`: `heAac`); absent, the codec as a whole.
+   */
+  profile?: Name;
 }
 /**
  * A backend, who provides it (spec §6.1's vendor class), which way it serves the row and
@@ -5269,12 +5281,17 @@ export interface FileGrant {
 export interface AudioBackendEntry {
   class: VendorClass;
   decode: AudioCodec[];
+  /**
+   * The profiles beyond the base one it also decodes (of the codecs in `decode`); every
+   * encoder encodes the base profile only.
+   */
+  decodeProfiles: AudioProfile[];
   encode: AudioCodec[];
   name: string;
 }
 /**
- * One audio codec on this machine: the build's audio backends (6C) that serve it, with
- * guidance for a gap (OS AAC on macOS and Windows: 6C Tasks 15–17).
+ * One audio codec (and profile, when the row is about one: HE-AAC) on this machine: the
+ * build's audio backends (6C) that serve it, with guidance for a gap (6C Tasks 15–17).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AudioCodecCaps".
@@ -5285,6 +5302,10 @@ export interface AudioCodecCaps {
   decode: CapLevel;
   encode: CapLevel;
   guidance?: Guidance[];
+  /**
+   * Absent: the codec as a whole (AAC: AAC-LC).
+   */
+  profile?: AudioProfile;
 }
 /**
  * A backend that serves a codec row, by its `fin_media::backend` name.

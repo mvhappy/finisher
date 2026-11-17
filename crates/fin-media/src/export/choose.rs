@@ -112,10 +112,22 @@ pub struct ExportEncoders {
 
 /// The audio encoders with code in every build of an OS (`CapsView::Static`), whatever the
 /// target this crate is built for (`AUDIO_BACKENDS` is the current target's; a unit test holds
-/// the two together): libopus everywhere, vo-aacenc on Linux only (6C Decision 9).
-const STATIC_AUDIO: &[(&str, AudioCodec, &[Os])] = &[
-    ("libopus", AudioCodec::Opus, &Os::ALL),
-    ("vo-aacenc", AudioCodec::Aac, &[Os::Linux]),
+/// the two together): libopus everywhere, vo-aacenc on Linux only (6C Decision 9), AudioToolbox
+/// on macOS (6C Task 15).
+const STATIC_AUDIO: &[(&str, VendorClass, AudioCodec, &[Os])] = &[
+    ("libopus", VendorClass::Software, AudioCodec::Opus, &Os::ALL),
+    (
+        "vo-aacenc",
+        VendorClass::Software,
+        AudioCodec::Aac,
+        &[Os::Linux],
+    ),
+    (
+        "audiotoolbox",
+        VendorClass::Os,
+        AudioCodec::Aac,
+        &[Os::MacOs],
+    ),
 ];
 
 /// [`encoders_for`] an export.
@@ -318,7 +330,11 @@ fn audio(
     purpose: EncodePurpose,
 ) -> Result<AudioEncoders, Missing> {
     let row = match caps {
-        CapsView::V2(c) => c.audio.iter().find(|r| r.codec == codec),
+        // The codec's base row (AAC: AAC-LC), not a profile's (HE-AAC is never encoded).
+        CapsView::V2(c) => c
+            .audio
+            .iter()
+            .find(|r| r.codec == codec && r.profile.is_none()),
         CapsView::Static => None,
     };
     let (listed, guidance): (Vec<(String, VendorClass, bool)>, Vec<_>) = match row {
@@ -333,15 +349,16 @@ fn audio(
         None => {
             let listed: Vec<_> = STATIC_AUDIO
                 .iter()
-                .filter(|(_, c, oses)| *c == codec && oses.contains(&os))
-                .map(|(name, _, _)| (name.to_string(), VendorClass::Software, false))
+                .filter(|(_, _, c, oses)| *c == codec && oses.contains(&os))
+                .map(|(name, class, _, _)| (name.to_string(), *class, false))
                 .collect();
-            let later = codec == AudioCodec::Aac && os != Os::Linux;
+            let later = codec == AudioCodec::Aac && os == Os::Windows;
             let guidance = if later {
                 vec![(
                     GuidanceCode::LaterBatch,
                     Some(Batch::B6c),
-                    "AAC-LC encoding on macOS and Windows arrives with sub-project 6C (the OS encoders)".to_string(),
+                    "AAC-LC encoding on Windows arrives with sub-project 6C (the OS encoder)"
+                        .to_string(),
                 )]
             } else {
                 vec![]
@@ -381,19 +398,20 @@ mod tests {
         for b in crate::backend_audio::AUDIO_BACKENDS {
             for codec in b.encode {
                 assert!(
-                    STATIC_AUDIO
-                        .iter()
-                        .any(|(n, c, oses)| *n == b.name && c == codec && oses.contains(&os)),
+                    STATIC_AUDIO.iter().any(|(n, class, c, oses)| *n == b.name
+                        && *class == b.class
+                        && c == codec
+                        && oses.contains(&os)),
                     "{} encodes {codec:?} on {os:?} but the static table does not say so",
                     b.name
                 );
             }
         }
-        for (name, codec, oses) in STATIC_AUDIO {
+        for (name, class, codec, oses) in STATIC_AUDIO {
             if oses.contains(&os) {
                 let b = crate::backend_audio::audio_backend(name).expect("built for this target");
                 assert!(b.encode.contains(codec), "{name}");
-                assert_eq!(b.class, VendorClass::Software, "{name}");
+                assert_eq!(b.class, *class, "{name}");
             }
         }
     }

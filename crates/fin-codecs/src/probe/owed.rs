@@ -4,7 +4,7 @@
 //! (the table's Windows rows are text only), and AAC `laterBatch` 6C (Media Foundation's AAC
 //! is 6C Task 16's). What `mf.rs` owes is listed in `TASKS.md` (6B-1 Task 8).
 
-use fin_media::jobs::{CapLevel, Profile};
+use fin_media::jobs::{AudioProfile, CapLevel, Profile};
 use fin_media::{AudioCodec, VideoCodec};
 
 use super::Gap;
@@ -22,7 +22,13 @@ pub(super) fn gaps(_codec: VideoCodec, _decode: CapLevel, _encode: CapLevel) -> 
     Vec::new()
 }
 
-pub(super) fn audio_gaps(codec: AudioCodec, decode: CapLevel, encode: CapLevel) -> Vec<Gap> {
+/// AAC (both rows) waits for Media Foundation (6C Task 16), failing closed until then.
+pub(super) fn audio_gaps(
+    codec: AudioCodec,
+    _profile: Option<AudioProfile>,
+    decode: CapLevel,
+    encode: CapLevel,
+) -> Vec<Gap> {
     let none = decode == CapLevel::None || encode == CapLevel::None;
     if codec == AudioCodec::Aac && none {
         vec![Gap::OsAacLater]

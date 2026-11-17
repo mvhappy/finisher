@@ -317,6 +317,7 @@ fn enc(backend: &str, class: VendorClass, codec: VideoCodec, hw: bool) -> Encode
 fn aac_row(encode: CapLevel, backends: &[(&str, VendorClass)]) -> AudioCodecCaps {
     AudioCodecCaps {
         codec: AudioCodec::Aac,
+        profile: None,
         decode: CapLevel::Sw,
         encode,
         backends: backends
@@ -436,13 +437,13 @@ fn macos_answer_without_videotoolbox_encode_refuses_h264() {
         vec![],
     );
     let e = choose::encoders(t("social-9x16-1080p"), &CapsView::V2(&caps), Os::MacOs).unwrap_err();
-    // AAC on macOS waits for 6C too (no audio row: the static tables): both are listed, video
-    // first.
+    // AAC on macOS is AudioToolbox's (6C Task 15; no audio row: the static tables), so only
+    // the video is missing.
     let m = missing(&e);
+    assert_eq!(m.len(), 1, "{m:?}");
     assert_eq!(m[0]["codec"], "h264");
     assert_eq!(m[0]["reason"], "noEncoder");
     assert_eq!(m[0]["guidance"], json!(["codecPlugin"]));
-    assert_eq!(m[1]["codec"], "aac");
     // AV1 from the same answer: its encode backends only, decoders dropped.
     let ok = choose::encoders(t("av1-web"), &CapsView::V2(&caps), Os::MacOs).unwrap();
     assert_eq!(backends(&ok), (vec!["svt-av1"], vec!["libopus"]));
@@ -696,21 +697,24 @@ fn hevc_main10_picks_the_10_bit_row() {
     assert_eq!(backends(&e).0, vec!["codec-plugin"]);
 }
 
-/// AAC-LC from vo-aacenc on Linux only; macOS and Windows wait for 6C Tasks 15–16.
+/// AAC-LC from vo-aacenc on Linux and AudioToolbox on macOS (6C Task 15); Windows waits for
+/// 6C Task 16.
 #[test]
-fn static_aac_linux_only() {
+fn static_aac_linux_and_macos() {
     let e = choose::encoders(t("test-av1-aac"), &CapsView::Static, Os::Linux).unwrap();
     assert_eq!(backends(&e), (vec!["svt-av1"], vec!["vo-aacenc"]));
-    for os in [Os::MacOs, Os::Windows] {
-        let e = choose::encoders(t("test-av1-aac"), &CapsView::Static, os).unwrap_err();
-        let m = missing(&e);
-        assert_eq!(m.len(), 1, "{os:?}: {m:?}");
-        assert_eq!(m[0]["codec"], "aac");
-        assert_eq!(m[0]["guidance"], json!(["laterBatch"]));
-        assert_eq!(m[0]["batch"], "6C");
-        // Not an H.264 refusal: no AV1 offer for an AV1 template.
-        assert!(e.details.get("offer").is_none(), "{os:?}");
-    }
+    let e = choose::encoders(t("test-av1-aac"), &CapsView::Static, Os::MacOs).unwrap();
+    assert_eq!(backends(&e), (vec!["svt-av1"], vec!["audiotoolbox"]));
+    assert_eq!(e.audio.candidates[0].class, VendorClass::Os);
+    let os = Os::Windows;
+    let e = choose::encoders(t("test-av1-aac"), &CapsView::Static, os).unwrap_err();
+    let m = missing(&e);
+    assert_eq!(m.len(), 1, "{os:?}: {m:?}");
+    assert_eq!(m[0]["codec"], "aac");
+    assert_eq!(m[0]["guidance"], json!(["laterBatch"]));
+    assert_eq!(m[0]["batch"], "6C");
+    // Not an H.264 refusal: no AV1 offer for an AV1 template.
+    assert!(e.details.get("offer").is_none(), "{os:?}");
 }
 
 fn h264_row(encoders: Vec<CapBackend>) -> CodecCaps {

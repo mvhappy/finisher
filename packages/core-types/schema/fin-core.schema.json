@@ -1131,6 +1131,13 @@
           },
           "type": "array"
         },
+        "decodeProfiles": {
+          "description": "The profiles beyond the base one it also decodes (of the codecs in `decode`); every\nencoder encodes the base profile only.",
+          "items": {
+            "$ref": "#/$defs/AudioProfile"
+          },
+          "type": "array"
+        },
         "encode": {
           "items": {
             "$ref": "#/$defs/AudioCodec"
@@ -1145,7 +1152,8 @@
         "name",
         "class",
         "decode",
-        "encode"
+        "encode",
+        "decodeProfiles"
       ],
       "type": "object"
     },
@@ -1177,7 +1185,7 @@
       ]
     },
     "AudioCodecCaps": {
-      "description": "One audio codec on this machine: the build's audio backends (6C) that serve it, with\nguidance for a gap (OS AAC on macOS and Windows: 6C Tasks 15–17).",
+      "description": "One audio codec (and profile, when the row is about one: HE-AAC) on this machine: the\nbuild's audio backends (6C) that serve it, with guidance for a gap (6C Tasks 15–17).",
       "properties": {
         "backends": {
           "items": {
@@ -1199,6 +1207,14 @@
             "$ref": "#/$defs/Guidance"
           },
           "type": "array"
+        },
+        "profile": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/AudioProfile"
+            }
+          ],
+          "description": "Absent: the codec as a whole (AAC: AAC-LC)."
         }
       },
       "required": [
@@ -1210,7 +1226,7 @@
       "type": "object"
     },
     "AudioCodecEntry": {
-      "description": "One audio codec on this machine (none before 6C: the rows carry the guidance).",
+      "description": "One audio codec (and profile, for HE-AAC) on this machine.",
       "properties": {
         "backends": {
           "items": {
@@ -1232,6 +1248,14 @@
             "$ref": "#/$defs/GuidanceEntry"
           },
           "type": "array"
+        },
+        "profile": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Name"
+            }
+          ],
+          "description": "The profile the row is about (`MEDIA_PROFILES`: `heAac`); absent, the codec as a whole."
         }
       },
       "required": [
@@ -1419,6 +1443,16 @@
         "items"
       ],
       "type": "object"
+    },
+    "AudioProfile": {
+      "description": "An audio codec profile a capability row is about, beyond the codec's base one (a row without\none is the codec as a whole: for AAC, AAC-LC).",
+      "oneOf": [
+        {
+          "const": "heAac",
+          "description": "HE-AAC and HE-AAC v2 (SBR, PS): decoded by the OS codec on macOS (AudioToolbox), by the\ncodec plugin on Linux (6C Decision 9).",
+          "type": "string"
+        }
+      ]
     },
     "AudioSpec": {
       "additionalProperties": false,
@@ -5490,7 +5524,7 @@
               "type": "string"
             },
             "kv": {
-              "const": 3,
+              "const": 4,
               "type": "integer"
             },
             "payload": {

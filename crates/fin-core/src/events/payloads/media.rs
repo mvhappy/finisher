@@ -317,13 +317,20 @@ approx_struct!(CodecEntry {
     guidance
 });
 
-/// One audio codec on this machine (none before 6C: the rows carry the guidance).
+/// One audio codec (and profile, for HE-AAC) on this machine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioCodecEntry {
     // `MEDIA_AUDIO_CODECS`.
     #[serde(deserialize_with = "names_media::media_audio_codec")]
     pub codec: Name,
+    /// The profile the row is about (`MEDIA_PROFILES`: `heAac`); absent, the codec as a whole.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "names_media::opt_media_profile"
+    )]
+    pub profile: Option<Name>,
     pub decode: SupportClass,
     pub encode: SupportClass,
     pub backends: Vec<BackendEntry>,
@@ -332,6 +339,7 @@ pub struct AudioCodecEntry {
 }
 approx_struct!(AudioCodecEntry {
     codec,
+    profile,
     decode,
     encode,
     backends,

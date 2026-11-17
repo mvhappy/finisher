@@ -1,9 +1,10 @@
 //! Linux (plan 6B-1 Task 8): 6A's software pair (dav1d, SVT-AV1) is every video backend until
 //! 6B-2 adds VA-API (and libvpx for VP9, Decision 16), so H.264, HEVC and VP9 decode are
 //! `laterBatch` 6B-2 and H.264 export needs the codec plugin. AAC is built (6C Decision 9:
-//! symphonia decodes AAC-LC, vo-aacenc encodes it), so it has no gap (sp6 §26.7 residual 19).
+//! symphonia decodes AAC-LC, vo-aacenc encodes it), so it has no gap (sp6 §26.7 residual 19);
+//! HE-AAC decode takes the codec plugin (6C Task 17).
 
-use fin_media::jobs::{CapLevel, Profile};
+use fin_media::jobs::{AudioProfile, CapLevel, Profile};
 use fin_media::{AudioCodec, VideoCodec};
 
 use super::Gap;
@@ -30,6 +31,17 @@ pub(super) fn gaps(codec: VideoCodec, decode: CapLevel, encode: CapLevel) -> Vec
     gaps
 }
 
-pub(super) fn audio_gaps(_codec: AudioCodec, _decode: CapLevel, _encode: CapLevel) -> Vec<Gap> {
-    Vec::new()
+/// HE-AAC: symphonia decodes AAC-LC only, so HE-AAC takes the codec plugin (6C Decision 9).
+pub(super) fn audio_gaps(
+    codec: AudioCodec,
+    profile: Option<AudioProfile>,
+    decode: CapLevel,
+    _encode: CapLevel,
+) -> Vec<Gap> {
+    let he = codec == AudioCodec::Aac && profile == Some(AudioProfile::HeAac);
+    if he && decode == CapLevel::None {
+        vec![Gap::HeAacPluginLinux]
+    } else {
+        Vec::new()
+    }
 }
