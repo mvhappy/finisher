@@ -231,12 +231,18 @@ async function scenario(mode, env) {
     // again and the runtime refuses it. Either way the credits marker is never committed twice.
     const resumed = await until("the resumed CLI process", () => (records().length > procsBefore ? records().at(-1) : undefined), 60_000);
     assertEqual(resumed.argv.some((a) => a.startsWith("--resume")), true, "the new process resumed the CLI's transcript");
-    const leftOpen = direct ? [] : ["toolu_crash_1"];
-    assertEqual([resumed.resume.found, resumed.resume.dangling], [true, leftOpen], direct ? "the CLI's shell call ended with the server: nothing left open" : "the CLI died with the launcher: only its shell call left open");
+    // Under the launcher the CLI usually dies with finisherd before it records the failed call,
+    // but the kernel decides that race: it can record it first (seen in full e2e runs, about one
+    // solo run in four on a loaded host), and then nothing is left open, as direct. Both outcomes
+    // are asserted to the end; neither commits twice.
+    const dangling = resumed.resume.dangling;
+    const leftOpen = direct || (dangling.length === 0 && !process.env.E2E_CLAUDE_REQUIRE_OPEN) ? [] : ["toolu_crash_1"];
+    if (!direct) log(`launcher mode: the killed CLI ${leftOpen.length === 0 ? "recorded its failed shell call before it died" : "died before it recorded its shell call"}`);
+    assertEqual([resumed.resume.found, dangling], [true, leftOpen], direct ? "the CLI's shell call ended with the server: nothing left open" : leftOpen.length === 0 ? "the CLI recorded its shell call's failure before it died: nothing left open" : "the CLI died with the launcher: only its shell call left open");
     await waitSession(server, A.id, ["idle", "interrupted"]).then((s) => assertEqual([s.status, s.statusReason ?? null], ["idle", null], "A after the resumed turn"));
     // The re-ask happens at the turn's start, after the record first appears: read it once the turn ended.
     const turned = records().at(-1);
-    assertEqual([turned.reran, turned.rerunDenied], [undefined, direct ? undefined : leftOpen], direct ? "nothing asked again" : "the CLI asked the open call again and the runtime refused it");
+    assertEqual([turned.reran, turned.rerunDenied], [undefined, leftOpen.length === 0 ? undefined : leftOpen], leftOpen.length === 0 ? "nothing asked again" : "the CLI asked the open call again and the runtime refused it");
     assertEqual((records().at(-1).spawned ?? []).length, 0, "the refused call ran nothing");
     assertEqual(txsOf(sd, A.id).map((t) => t.txId), commits, "no repeated commit in session_txs after the resume");
     assertEqual(await branchLog(root), historyA, "no repeated commit on the session branch after the resume");
