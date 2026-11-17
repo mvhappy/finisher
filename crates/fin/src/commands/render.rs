@@ -340,7 +340,8 @@ pub fn run(backend: &dyn Backend, globals: &Globals, a: &RenderArgs) -> Result<V
     if a.overwrite {
         req["overwrite"] = json!(true);
     }
-    if a.check {
+    // The global `--dry-run` is `--check`: the server's preflight, nothing fired (CLI-1).
+    if a.check || globals.dry_run {
         req["dryRun"] = json!(true);
         let answer = backend.project_call("media.render", req)?;
         return checked(answer);

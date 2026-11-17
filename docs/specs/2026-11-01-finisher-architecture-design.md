@@ -388,7 +388,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 5. **Declarative edits:** `fin apply <spec>`; paper edits from quotes; `--dry-run` everywhere.
 6. **Perception:** `fin look --at` (frame with safe zones and caption boxes), `fin look --range --grid` (contact sheet), `fin listen` (text audio summary).
 7. **Errors:** `code`, `message`, alternatives, `fix`. No prompts, pagers or colour. stdout = data, stderr = logs. Stable exit codes.
-8. **Experiments:** `fin checkpoint`, `fin undo [--to]` (append-only semantics, §6.4), `fin try`, `--idem-key`, `fin note`.
+8. **Experiments:** `fin checkpoint`, `fin undo [--to]` (append-only semantics, §6.4), `fin try`, `--idem-key`, `fin note`. One idempotency scope everywhere (principal + project + branch + kind + args hash; a mismatch is `IDEM_KEY_REUSED`) and one timeout budget table (`packages/contracts/budgets.json`): sub-project 5 §3.8–3.9.
 9. **Jobs:** `render`, `analyze`, `transcribe`, `gen` return job IDs; `fin wait`; `fin check` runs QA.
 10. **Speed:** static binary, local socket, `fin batch` (JSONL), `fin tx begin|commit`, offline validation via the linked `fin-core`.
 11. **Domain commands:** `fin asset`, `fin preset`, `fin gen`, `fin search`, `fin plugin search|info` (install is human-only by default).

@@ -157,7 +157,7 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object
 export function proxyUnavailable(asset: string, tier: ProxyTier, job?: string): FinError {
   return job === undefined
     ? finError("PROXY_UNAVAILABLE", `the ${tier} proxy of asset ${asset} is being made`, { asset, tier }, "the server is making it: ask again shortly")
-    : finError("PROXY_UNAVAILABLE", `the ${tier} proxy of asset ${asset} is being made`, { asset, tier, job }, "wait for the job, then ask again (fin job wait <job>)");
+    : finError("PROXY_UNAVAILABLE", `the ${tier} proxy of asset ${asset} is being made`, { asset, tier, job }, "wait for the job, then ask again (fin wait <job>)");
 }
 
 function errorOf(job: JobView): FinError {
