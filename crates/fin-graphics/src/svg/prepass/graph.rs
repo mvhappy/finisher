@@ -15,7 +15,7 @@
 //!   ancestor sets for each of those five properties (by attribute, `style` or a matched rule;
 //!   through `inherit` to the next). A paint is used at the bottom of the element that sets or
 //!   inherits it, so its hop starts at that element's own depth below;
-//! - an id names **every** element that carries it (`id` or `xml:id`), compared without the
+//! - an id names **every** element that carries it (an `id` with any prefix), compared without the
 //!   white space around it (N2: svgtypes ends an IRI at a space only, so `#p&#9;` names `p\t`):
 //!   usvg's `<use>` takes the first and its `links` the last, so all are edges.
 //!
@@ -186,6 +186,7 @@ impl<'a> Graph<'a> {
     fn element(&mut self, node: usvg::roxmltree::Node<'a, '_>) {
         let i = node.id().get_usize();
         let name = node.tag_name().name();
+        let mut styled = false;
         for a in node.attributes() {
             let v = a.value();
             let read = ATTRIBUTE_NS.contains(&a.namespace().unwrap_or(""));
@@ -201,8 +202,11 @@ impl<'a> Graph<'a> {
                     }
                     self.declare(i, "href", v, false);
                 }
-                // usvg splits only an unprefixed `style`.
-                "style" if a.namespace().is_none() => {
+                // usvg splits the first attribute whose local name is `style`, whatever its
+                // prefix (`attribute("style")` matches the local name; follow-up review of
+                // 6b3cffbb, 2: an `x:style` paint cycle overflowed usvg's stack).
+                "style" if !styled => {
+                    styled = true;
                     self.own[i].copy = self.own[i].copy.saturating_add(css::declaration_bytes(v));
                     let mut painted = std::collections::HashSet::new();
                     for d in simplecss::DeclarationTokenizer::from(v) {
@@ -242,11 +246,16 @@ pub(crate) fn check(doc: &usvg::roxmltree::Document) -> Result<(), String> {
         made: 0,
     };
     for e in &elements {
-        for id in [e.attribute("id"), e.attribute((XML_NS, "id"))]
-            .into_iter()
-            .flatten()
-        {
-            g.ids.entry(id.trim()).or_default().push(e.id().get_usize());
+        // Every `id`, whatever its prefix: usvg links by the first one (roxmltree's
+        // `attribute("id")` matches the local name) and names elements by any in the SVG, xlink,
+        // xml or no namespace (follow-up review of 6b3cffbb, 2).
+        let mut own: Vec<&str> = Vec::new();
+        for a in e.attributes().filter(|a| a.name() == "id") {
+            let id = a.value().trim();
+            if !own.contains(&id) {
+                own.push(id);
+                g.ids.entry(id).or_default().push(e.id().get_usize());
+            }
         }
     }
     let idx = |node: usvg::roxmltree::Node| node.id().get_usize();

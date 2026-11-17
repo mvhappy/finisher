@@ -37,13 +37,16 @@ use super::proxy::io_error;
 /// The proxy's rate (spec §7.1: 48 kHz).
 const RATE: u32 = 48_000;
 
-/// The encoded track: its muxer configuration and its packets, in order, in `path`.
+/// The encoded track: its muxer configuration and its packets, in order, in `path` (a proxy's,
+/// and since 6E Task 9 an export's: `render_audio`).
 #[derive(Debug)]
 pub struct AudioPackets {
     pub track: AudioTrackConfig,
     /// Samples each packet carries (its duration in the track's 48 kHz timescale).
     pub frame: u32,
-    pub result: ProxyAudio,
+    pub codec: AudioCodec,
+    /// Bits a second.
+    pub bitrate: u32,
     path: PathBuf,
     job: JobDir,
     /// Each packet's size, in order.
@@ -51,6 +54,42 @@ pub struct AudioPackets {
 }
 
 impl AudioPackets {
+    /// The track whose packets `spill` wrote to `path` in `job`'s `out/`.
+    pub fn spilled(
+        track: AudioTrackConfig,
+        frame: u32,
+        (codec, bitrate): (AudioCodec, u32),
+        spill: Spill<'_>,
+    ) -> Result<AudioPackets, CoreError> {
+        let (path, job) = (spill.path.to_path_buf(), spill.job.clone());
+        let sizes = spill.finish()?;
+        Ok(AudioPackets {
+            track,
+            frame,
+            codec,
+            bitrate,
+            path,
+            job,
+            sizes,
+        })
+    }
+
+    /// What a proxy's result says of its audio (a proxy's track is always Opus).
+    pub fn proxy_result(&self) -> ProxyAudio {
+        debug_assert_eq!(self.codec, AudioCodec::Opus);
+        ProxyAudio {
+            codec: ProxyAudioCodec::Opus,
+            bitrate: self.bitrate,
+            priming: self.track.priming,
+        }
+    }
+
+    /// Each packet's size, in order.
+    #[cfg(test)]
+    pub fn sizes(&self) -> &[u32] {
+        &self.sizes
+    }
+
     pub fn len(&self) -> usize {
         self.sizes.len()
     }
@@ -187,13 +226,7 @@ pub fn encode(
     };
     let mut enc = open_audio_encoder(&cfg, EncodePurpose::Proxy)
         .map_err(|e| encode_failed(e.message, json!({ "backend": "libopus", "cause": e.code })))?;
-    let out = fin_shm::create_output(scratch).map_err(|e| inputs::relative(job, e))?;
-    let mut w = Spill {
-        w: BufWriter::with_capacity(1 << 16, out),
-        path: scratch,
-        job,
-        sizes: Vec::new(),
-    };
+    let mut w = Spill::create(job, scratch)?;
     let r = w.pump(&mut src, &mut *enc, channels, &mut between);
     let sent = match r {
         Ok(Ok(sent)) if sent > 0 => sent,
@@ -208,9 +241,9 @@ pub fn encode(
     };
     let len = enc.finish()?;
     w.take(&mut *enc)?;
-    let sizes = w.finish()?;
     let frame = enc.frame_size();
-    let decoded = sizes.len() as u64 * frame as u64;
+    let packets = w.sizes.len();
+    let decoded = packets as u64 * frame as u64;
     if len.valid != sent
         || decoded != len.priming as u64 + len.valid + len.padding as u64
         || len.priming != enc.priming()
@@ -219,44 +252,46 @@ pub fn encode(
             format!(
                 "the encoder's length ({} priming, {} valid, {} padding) is not the {sent} samples \
                  sent in {} packets",
-                len.priming,
-                len.valid,
-                len.padding,
-                sizes.len()
+                len.priming, len.valid, len.padding, packets
             ),
             json!({ "backend": "libopus" }),
         ));
     }
-    Ok(Outcome::Track(AudioPackets {
-        // Read after the stream: `dOps` carries the encoder's pre-skip.
-        track: AudioTrackConfig {
-            config: enc.config(),
-            sample_rate: RATE,
-            channels,
-            priming: len.priming,
-            presented: Some(len.valid),
-        },
-        frame,
-        result: ProxyAudio {
-            codec: ProxyAudioCodec::Opus,
-            bitrate,
-            priming: len.priming,
-        },
-        path: scratch.to_path_buf(),
-        job: job.clone(),
-        sizes,
-    }))
+    // Read after the stream: `dOps` carries the encoder's pre-skip.
+    let track = AudioTrackConfig {
+        config: enc.config(),
+        sample_rate: RATE,
+        channels,
+        priming: len.priming,
+        presented: Some(len.valid),
+    };
+    AudioPackets::spilled(track, frame, (AudioCodec::Opus, bitrate), w).map(Outcome::Track)
 }
 
-/// The scratch file being written.
-struct Spill<'a> {
+/// The scratch file being written: the packets back to back, only their sizes held.
+pub struct Spill<'a> {
     w: BufWriter<File>,
     path: &'a Path,
     job: &'a JobDir,
     sizes: Vec<u32>,
 }
 
-impl Spill<'_> {
+impl<'a> Spill<'a> {
+    /// A new scratch file at `path` in `job`'s `out/` (refused when one is there).
+    pub fn create(job: &'a JobDir, path: &'a Path) -> Result<Spill<'a>, CoreError> {
+        let out = fin_shm::create_output(path).map_err(|e| inputs::relative(job, e))?;
+        Ok(Spill {
+            w: BufWriter::with_capacity(1 << 16, out),
+            path,
+            job,
+            sizes: Vec::new(),
+        })
+    }
+
+    /// Packets written so far.
+    pub fn packets(&self) -> usize {
+        self.sizes.len()
+    }
     fn io(&self, e: impl std::fmt::Display) -> CoreError {
         inputs::relative(self.job, io_error(self.path, e))
     }
@@ -283,10 +318,15 @@ impl Spill<'_> {
         }
     }
 
-    fn take(&mut self, enc: &mut dyn AudioEncoder) -> Result<(), CoreError> {
+    /// Writes every packet the encoder has ready.
+    pub fn take(&mut self, enc: &mut dyn AudioEncoder) -> Result<(), CoreError> {
         while let Some(p) = enc.receive()? {
             let size = u32::try_from(p.data.len())
                 .map_err(|_| encode_failed("a packet past 4 GiB".into(), json!({})))?;
+            #[cfg(feature = "test-hooks")]
+            if let Some(e) = super::test_faults::fail_write(super::test_faults::Output::Audio) {
+                return Err(self.io(e));
+            }
             self.w.write_all(&p.data).map_err(|e| self.io(e))?;
             self.sizes.push(size);
         }

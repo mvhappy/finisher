@@ -147,18 +147,33 @@ fn entities_and_malformed_documents() {
     assert_eq!(e.code, "SVG_INVALID");
 }
 
+/// The check draws the longest side at `MAX_RASTER_SIDE` with the aspect kept (owner default
+/// 2026-11-15, re-review of fd583fd4: a 16:9 SVG checks at 4096 × 2304, 44 % less than 4096²).
 #[test]
-fn largest_raster_is_the_side_on_both_axes() {
+fn largest_raster_keeps_the_aspect() {
     use fin_media::Size;
-    for intrinsic in [Size::new(1, 1), Size::new(64, 32), Size::new(4000, 10)] {
-        assert_eq!(
-            svg::largest_raster(intrinsic),
-            Size::new(svg::MAX_RASTER_SIDE, svg::MAX_RASTER_SIDE)
-        );
-        // No scale a look can ask for gives more.
-        for scale in [0.5, 1.0, 37.0, 1e9] {
+    let side = svg::MAX_RASTER_SIDE;
+    for (intrinsic, want) in [
+        (Size::new(1, 1), Size::new(side, side)),
+        (Size::new(64, 32), Size::new(side, side / 2)),
+        (Size::new(1920, 1080), Size::new(side, 2304)),
+        (Size::new(4000, 10), Size::new(side, 11)),
+        (Size::new(10, 4000), Size::new(11, side)),
+    ] {
+        let largest = svg::largest_raster(intrinsic);
+        assert_eq!(largest, want, "{intrinsic:?}");
+        // A look's raster at a uniform scale is never cut by the clamp to the checked axes while
+        // its longer side fits.
+        for scale in [0.5, 1.0, 1.9, 37.0, 1e9] {
             let s = svg::raster_size(intrinsic, scale);
-            assert!(s.width <= svg::MAX_RASTER_SIDE && s.height <= svg::MAX_RASTER_SIDE);
+            assert!(s.width <= side && s.height <= side);
+            let long = s.width.max(s.height);
+            if long < side {
+                assert!(
+                    s.width <= largest.width && s.height <= largest.height,
+                    "{intrinsic:?} {scale}: {s:?}"
+                );
+            }
         }
     }
 }

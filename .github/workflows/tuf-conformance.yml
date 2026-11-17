@@ -9,7 +9,7 @@ name: tuf-conformance
 
 on:
   push:
-    branches: [main, bootstrap, spike]
+    branches: [main, bootstrap, spike, sp4c-edit-breadth]
     paths:
       - "crates/fin-registry/**"
       - "crates/fin-plugin-api/**"

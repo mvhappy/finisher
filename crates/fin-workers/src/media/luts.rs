@@ -138,6 +138,7 @@ mod tests {
             fingerprint: fp.into(),
             original,
             proxies: Vec::new(),
+            refused: None,
         }
     }
 
@@ -149,12 +150,15 @@ mod tests {
             pcm: Default::default(),
         };
         let fonts = Fonts::new();
+        let project =
+            fin_core::new_project("p1".into(), "p".into(), fin_core::Rational::from_int(30))
+                .expect("a project");
         let svg_checks = Default::default();
         let ctx = Ctx {
             manifest: &manifest,
             confine: None,
             fonts: &fonts,
-            pins: &crate::media::pictures::NO_PINS,
+            project: &project,
             reads: LayerReads::ProxyFirst,
             svg_checks: &svg_checks,
             out: Size::new(64, 36),

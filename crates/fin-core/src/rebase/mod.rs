@@ -28,4 +28,4 @@ pub use footprint::{
 };
 pub use map::{Assoc, MapResult, Mapping, Recover, StepMap, Unmapped};
 pub(crate) use steps::Mirrored;
-pub use steps::{Prepared, Step, StepUnit, steps_from, steps_with_units};
+pub use steps::{Prepared, Step, StepCache, StepUnit, steps_from, steps_with_units};

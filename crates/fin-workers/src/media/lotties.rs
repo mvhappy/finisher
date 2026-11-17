@@ -228,7 +228,7 @@ fn text_req(
     if words.is_empty() {
         return Ok(None);
     }
-    let req = lottie::text_request(&slot.doc, words.clone(), &prepared.fonts, ctx.pins)?;
+    let req = lottie::text_request(&slot.doc, words.clone(), &prepared.fonts, &ctx.project.fonts)?;
     Ok(Some((words, req)))
 }
 
@@ -311,7 +311,7 @@ fn with_texts(
     let key = hash(&json!({
         "texts": list.iter().map(|(s, text)| (&s.id, *text)).collect::<Vec<_>>(),
         "scale": k,
-        "pins": ctx.pins,
+        "pins": &ctx.project.fonts,
     }));
     if t.template.is_some() && t.texts.as_deref() == Some(key.as_str()) {
         return b.reserve(t.kept + t.kept_slots, "template").map_err(issue);
@@ -391,7 +391,7 @@ fn slot_key(g: &GraphicPlan, raster: Size, ctx: &Ctx<'_>) -> String {
         })
         .collect();
     hash(&json!({
-        "slots": g.slots, "images": images, "size": [raster.width, raster.height], "pins": ctx.pins,
+        "slots": g.slots, "images": images, "size": [raster.width, raster.height], "pins": &ctx.project.fonts,
     }))
 }
 
@@ -409,7 +409,7 @@ pub(super) fn picture<'a>(
         .asset(&g.asset)
         .ok_or_else(|| missing(&g.asset, "notInManifest", None))?;
     let t = loaded(&mut s.templates, asset, ctx)?;
-    lottie::check_fonts(&t.prepared.fonts, ctx.pins).map_err(issue)?;
+    lottie::check_fonts(&t.prepared.fonts, &ctx.project.fonts).map_err(issue)?;
     // The composition's size (thorvg refuses a load outside 0 < side <= 100,000 px).
     let side = |v: f64| (v.round().clamp(1.0, f64::from(u32::MAX)) as u32).max(1);
     let [w, h] = t

@@ -99,14 +99,20 @@ fn main() {
         g.subschema_for::<fin_media::jobs::LookParams>();
         g.subschema_for::<fin_media::jobs::LookResult>();
         g.subschema_for::<fin_media::jobs::CapabilitiesParams>();
-        g.subschema_for::<fin_media::jobs::LegacyMediaCapabilities>();
         g.subschema_for::<fin_media::jobs::MediaCapabilities>();
+        // What a media job must not open (`start.job.extra.avoid`, 6B-1 Task 8 review round 2).
+        g.subschema_for::<fin_media::jobs::BackendAvoid>();
         g.subschema_for::<fin_media::jobs::ShaderCacheParams>();
         g.subschema_for::<fin_media::jobs::ShaderCacheResult>();
         // `media.svgCheck` (6D Task 14): params, result, and the look's `in/svg-checks.json`.
         g.subschema_for::<fin_media::jobs::SvgCheckParams>();
         g.subschema_for::<fin_media::jobs::SvgCheckResult>();
         g.subschema_for::<fin_media::jobs::SvgChecks>();
+        // `media.matteEncode` (6D Task 17) and its test-hooks producer.
+        g.subschema_for::<fin_media::jobs::MatteEncodeParams>();
+        g.subschema_for::<fin_media::jobs::MatteEncodeResult>();
+        g.subschema_for::<fin_media::jobs::TestMatteProducerParams>();
+        g.subschema_for::<fin_media::jobs::TestMatteProducerResult>();
         g.subschema_for::<fin_media::jobs::JobSnapshot>();
         g.subschema_for::<fin_media::jobs::RenderManifest>();
         // The media cache (6B-1 Task 13): `meta.json`, the key input, `media.cache.status|gc`.
@@ -138,6 +144,17 @@ fn main() {
         // `media.listen` (6C Task 21): params and result.
         g.subschema_for::<fin_media::jobs::ListenParams>();
         g.subschema_for::<fin_media::jobs::ListenResult>();
+        // Format templates as data (6E Task 2): first-party and, from Task 2b, content packs.
+        g.subschema_for::<fin_media::export::FormatTemplate>();
+        // `media.render` (6E Task 6): params, result and the export report.
+        g.subschema_for::<fin_media::jobs::RenderParams>();
+        g.subschema_for::<fin_media::jobs::RenderResult>();
+        g.subschema_for::<fin_media::jobs::ExportReport>();
+        // An export's pre-submit facts (6E Task 7a: `renderFacts`, with fin-core's `RangeRefs`).
+        g.subschema_for::<fin_media::export::facts::RenderFacts>();
+        // The export preflight (6E Task 8a): its facts and its report.
+        g.subschema_for::<fin_media::export::preflight::PreflightFacts>();
+        g.subschema_for::<fin_media::export::preflight::PreflightReport>();
         g.subschema_for::<fin_library::RawRel>();
         g.subschema_for::<fin_library::Expect>();
         g.subschema_for::<fin_library::ScanEntry>();

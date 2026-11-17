@@ -120,11 +120,30 @@ impl HookEvent {
         }
     }
 
-    /// Whether a timeout or other failure blocks when the hook names no `onTimeout`
-    /// (Decision 3): only `PreMerge` fails closed by default.
+    /// Whether a command hook's timeout or other failure blocks when it names no `onTimeout`
+    /// (Decision 3): `PreMerge`, and `PreRender` (owner, 2026-11-15; 6E owner question 10).
     pub fn default_on_timeout_blocks(self) -> bool {
-        self == HookEvent::PreMerge
+        matches!(self, HookEvent::PreMerge | HookEvent::PreRender)
     }
+
+    /// Whether a plugin handler's failure blocks when its manifest names no `onTimeout` (owner,
+    /// 2026-11-15): on every [`HookClass::BlockingBefore`] event, so an agent cannot crash a
+    /// plugin's guard to get its call through.
+    pub fn plugin_default_on_timeout_blocks(self) -> bool {
+        self.class() == HookClass::BlockingBefore
+    }
+}
+
+/// What a hook's timeout or other failure answers (Decision 3; `HookSpec.onTimeout` in
+/// `@finisher/contracts` for a command hook, `HookContribution.onTimeout` for a
+/// plugin handler).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum HookOnTimeout {
+    /// The action goes on; the failure is a notice.
+    Allow,
+    /// The failure blocks as a `block` reply would.
+    Block,
 }
 
 /// A hook's answer (Decision 2): one JSON object on stdout, or a `plugin.hook` job's result.

@@ -72,6 +72,7 @@ export function submitJob(e: Engine, owner: JobOwner, spec: SubmitSpec): JobView
     maxAttempts: max ?? kind.maxAttempts ?? (priority === "interactive" ? 2 : 3),
     ...(spec.via === undefined ? {} : { via: spec.via }),
     ...(spec.rights === undefined ? {} : { rights: spec.rights }),
+    ...(spec.host === undefined ? {} : { host: spec.host }),
     ...(spec.project === undefined ? {} : { project: spec.project }),
     ...(spec.library === undefined ? {} : { library: spec.library }),
     ...(spec.parent === undefined ? {} : { parent: spec.parent }),

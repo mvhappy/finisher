@@ -2,29 +2,35 @@
 //! compositors), the CPU reference compositor (`reference`, the oracle, feature `reference`)
 //! and the wgpu render graph (`Gpu`, `Compositor`), checked against the reference within T1
 //! (`compare`). Linked only by `fin-workers` (and `fin-wasm` later). The wgpu half is not built
-//! for WASI, where only the reference runs.
+//! for WASI, where only the reference runs. An export's frame (6E): `export_nv12` (CPU NV12 of
+//! a render) and `letterbox` (the picture in the template's frame on black).
 
 pub mod accum;
 pub mod adjust;
 #[cfg(not(target_os = "wasi"))]
 mod blend;
+pub mod blend_frames;
 pub mod compare;
 pub mod coverage;
 #[cfg(not(target_os = "wasi"))]
 mod device;
 #[cfg(not(target_os = "wasi"))]
 mod digest;
+pub mod export_nv12;
 pub mod f16;
 pub mod geometry;
 #[cfg(not(target_os = "wasi"))]
 mod gpu;
 #[cfg(not(target_os = "wasi"))]
 mod gpu_pass;
+pub mod group;
 #[cfg(not(target_os = "wasi"))]
 mod ingest;
 #[cfg(not(target_os = "wasi"))]
 mod layer;
+pub mod letterbox;
 pub mod lut_cube;
+pub mod memory;
 #[cfg(not(target_os = "wasi"))]
 mod mipgen;
 pub mod mips;
@@ -76,7 +82,9 @@ pub use geometry::{RectF64, base_box, crop_quad, invert, layer_matrix, transform
 pub use mips::mip_level;
 pub use nv12::Nv12Frame;
 pub use output::{RenderOutput, Skipped};
-pub use picture::{Picture, PictureProvider, RgbaColour, RgbaPicture};
+pub use picture::{
+    FramePair, PartPicture, Picture, PictureProvider, RgbaColour, RgbaPicture, caption_quads,
+};
 pub use scale::scale_level;
 pub use source::{LayerIssue, SourceFrame, SourceProvider};
 pub use stages::{Lut3d, MattePicture};

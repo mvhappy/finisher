@@ -48,6 +48,30 @@ pub enum PassSize {
     /// The processed picture's size `k` levels below `ℓ` (each `⌈w/2⌉ × ⌈h/2⌉`, stopping at
     /// 1 × 1; `Level(0)` is the processed size).
     Level(u32),
+    /// This many texels at its binding-1 picture's level (the matte stage's alpha of a part
+    /// picture, its grid extended over the display box, [`super::matte`]).
+    Texels(Size),
+}
+
+/// What a pass's target holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub enum PassFormat {
+    /// Premultiplied RGBA (`rgba16float`): a picture.
+    #[default]
+    Rgba,
+    /// One value (`r16float`, read back as `(v, 0, 0, 1)`; the reference keeps it in every
+    /// channel): a mask's alpha and its choke and feather passes, a quarter of the memory.
+    Single,
+}
+
+impl PassFormat {
+    /// Bytes a texel of a target of this format takes on the GPU.
+    pub fn texel_bytes(self) -> u64 {
+        match self {
+            PassFormat::Rgba => 8,
+            PassFormat::Single => 2,
+        }
+    }
 }
 
 /// What a pass reads after its picture, at bindings 2, 3, … in order: owned data the stage was
@@ -75,6 +99,8 @@ pub struct StagePass {
     /// Bindings 2, 3, …
     pub inputs: Vec<StageInput>,
     pub size: PassSize,
+    /// What its target holds (a box-down pass: its picture's format).
+    pub format: PassFormat,
 }
 
 impl StagePass {
@@ -86,6 +112,15 @@ impl StagePass {
             input: PassInput::Previous,
             inputs: Vec::new(),
             size: PassSize::Same,
+            format: PassFormat::Rgba,
+        }
+    }
+
+    /// This pass writing a single value (`PassFormat::Single`).
+    pub fn single(self) -> StagePass {
+        StagePass {
+            format: PassFormat::Single,
+            ..self
         }
     }
 
@@ -146,8 +181,8 @@ pub fn level_size(processed: Size, k: u32) -> Size {
 pub(crate) enum Bound<'a, T> {
     Lut3d(&'a Arc<Lut3d>),
     Matte(&'a Arc<MattePicture>),
-    /// Read by the GPU; no reference twin reads another picture yet.
-    #[cfg_attr(target_os = "wasi", allow(dead_code))]
+    /// Another picture of the chain (the matte stage's alpha, read by its apply pass).
+    #[cfg_attr(all(target_os = "wasi", not(feature = "reference")), allow(dead_code))]
     Picture(&'a T),
 }
 
@@ -204,6 +239,7 @@ pub(crate) fn execute<T: Clone>(
                 (PassOp::BoxDown, _) => (level_size(size_of(src), 1), level + 1),
                 (PassOp::Shader(_), PassSize::Same) => (size_of(src), *level),
                 (PassOp::Shader(_), PassSize::Level(k)) => (level_size(processed, k), k),
+                (PassOp::Shader(_), PassSize::Texels(s)) => (s, *level),
             };
             let inputs = pass
                 .inputs

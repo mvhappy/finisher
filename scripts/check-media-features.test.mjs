@@ -63,12 +63,25 @@ test("exact_simd_known_under_fin_graphics: simd-adler32, base64 simd-unsafe, byt
     // with the common `miniz_oxide/simd` beside it: the root's list must not drop the common one
     const graphics = tree([0, "fin-graphics v0.0.0 (/w)"], [1, row], [1, 'miniz_oxide feature "simd"']);
     assert.deepEqual(check({ "fin-graphics": graphics }), [], pkg);
-    // known only where it is pulled in: the other roots still refuse it
-    for (const other of ["fin-captions", "fin-compositor"])
+    // known only where it is pulled in: the other roots still refuse it (fin-captions knows
+    // only simd-adler32, owner 2026-11-16: see simd_adler32_known_under_fin_captions)
+    for (const other of ["fin-captions", "fin-compositor"].filter((o) => !(o === "fin-captions" && f === "simd-adler32")))
       assert.deepEqual(check({ [other]: tree([0, `${other} v0.0.0 (/w)`], [1, row]) }), [
         `MEDIA_FEATURE: ${row} is in the closure of ${other} (an unlisted SIMD feature: its output can differ per architecture; list it as known or drop it)`,
       ], `${pkg} under ${other}`);
   }
+});
+
+test("simd_adler32_known_under_fin_captions: png's checksum for 6D Task 21's emoji (owner, 2026-11-16)", () => {
+  // png 0.18 always turns on miniz_oxide's `simd`, which turns on `simd-adler32`: an integer
+  // checksum, so the decoded pixels are the same on every architecture.
+  const row = 'miniz_oxide feature "simd-adler32"';
+  const captions = tree([0, "fin-captions v0.0.0 (/w)"], [1, row], [1, 'miniz_oxide feature "simd"']);
+  assert.deepEqual(check({ "fin-captions": captions }), []);
+  // fin-compositor still refuses it, and fin-captions still refuses the other exact features.
+  assert.equal(check({ "fin-compositor": tree([0, "fin-compositor v0.0.0 (/w)"], [1, row]) }).length, 1);
+  for (const other of ['base64 feature "simd-unsafe"', 'bytemuck feature "aarch64_simd"'])
+    assert.equal(check({ "fin-captions": tree([0, "fin-captions v0.0.0 (/w)"], [1, other]) }).length, 1, other);
 });
 
 test("a crate without the roots, or whose closure holds no media features, passes vacuously", () => {

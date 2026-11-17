@@ -1,7 +1,9 @@
 //! A layer's picture (6D Decision 3): decoded video (`Yuv`, 6A's [`SourceFrame`]) or a
-//! premultiplied RGBA8 raster (`Rgba`: images, SVG, Lottie frames and captions, made once per
-//! layer and handed to both compositors as inputs). Nested groups are not pictures a provider
-//! returns: the compositors make them internally.
+//! premultiplied RGBA8 raster (`Rgba`: images, SVG and Lottie frames, made once per layer and
+//! handed to both compositors as inputs), or a raster covering part of its base box (`Part`:
+//! a caption's block, placed at its origin in a base box that is the frame, and its word
+//! quads, 6D Task 20). Nested groups are not pictures a provider returns: the compositors make
+//! them internally.
 //!
 //! Ingest of `Rgba` (both compositors): a texel whose alpha is 0 is transparent black, colour
 //! above alpha (not valid premultiplied data) is clamped to alpha; Rec.709 pictures pass
@@ -12,9 +14,11 @@
 use std::sync::Arc;
 
 use fin_core::eval::{ItemKind, Layer, MaskPlan};
+use fin_core::{BlendMode, Resolution};
 use fin_media::{Rotation, Size, display_size};
 use serde_json::{Value, json};
 
+use crate::geometry::RectF64;
 use crate::source::{LayerIssue, SourceFrame, SourceProvider, readable};
 use crate::stages::{Lut3d, MattePicture};
 
@@ -40,11 +44,23 @@ pub struct RgbaPicture<'a> {
     pub display: Size,
 }
 
+/// A raster covering part of its base box (6D Task 20: a caption's block or one of its word
+/// quads): `raster.display` is the whole box's display size (a caption's: its frame, so the
+/// base box is the frame itself), `rect` where the raster lies in it, in display px. The layer
+/// is placed as if its picture were the whole box (its anchor, crop and transform are the
+/// box's), and only `rect` of it is drawn.
+#[derive(Debug, Clone, Copy)]
+pub struct PartPicture<'a> {
+    pub raster: RgbaPicture<'a>,
+    pub rect: RectF64,
+}
+
 /// A layer's picture.
 #[derive(Debug, Clone, Copy)]
 pub enum Picture<'a> {
     Yuv(SourceFrame<'a>),
     Rgba(RgbaPicture<'a>),
+    Part(PartPicture<'a>),
 }
 
 impl Picture<'_> {
@@ -52,7 +68,15 @@ impl Picture<'_> {
     pub fn size(&self) -> Size {
         match self {
             Picture::Yuv(f) => f.size,
-            Picture::Rgba(r) => r.size,
+            Picture::Rgba(r) | Picture::Part(PartPicture { raster: r, .. }) => r.size,
+        }
+    }
+
+    /// Where a `Part` picture lies in its base box (display px).
+    pub fn part(&self) -> Option<RectF64> {
+        match self {
+            Picture::Part(p) => Some(p.rect),
+            _ => None,
         }
     }
 
@@ -65,7 +89,7 @@ impl Picture<'_> {
             Picture::Yuv(f) => f
                 .display
                 .unwrap_or_else(|| display_size(f.size, f.rotation, f.pixel_aspect)),
-            Picture::Rgba(r) => r.display,
+            Picture::Rgba(r) | Picture::Part(PartPicture { raster: r, .. }) => r.display,
         }
     }
 
@@ -73,8 +97,34 @@ impl Picture<'_> {
     pub fn rotation(&self) -> Rotation {
         match self {
             Picture::Yuv(f) => f.rotation,
-            Picture::Rgba(_) => Rotation::R0,
+            Picture::Rgba(_) | Picture::Part(_) => Rotation::R0,
         }
+    }
+}
+
+/// A clip's two source frames around its source time and `b`'s weight `w` (6D Decision 26,
+/// `frameBlend: blend`): the compositors mix them as `(1 − w)·a + w·b` on display-encoded
+/// premultiplied values after ingest, before the stage chain. `w = 0` is `a` alone, bit for bit
+/// ([`FramePair::single`]). Two frames of different sizes, display sizes or rotations are not
+/// mixed: the nearer one is drawn (`b` when `w > 1/2`, `frame_at`'s tie rule).
+#[derive(Debug, Clone, Copy)]
+pub struct FramePair<'a> {
+    pub a: Picture<'a>,
+    pub b: Picture<'a>,
+    /// `b`'s weight, in `[0, 1)` (`fin_media::FramePairAt::weight`).
+    pub w: f32,
+}
+
+impl<'a> FramePair<'a> {
+    /// One picture, unblended (`w = 0`).
+    pub fn single(p: Picture<'a>) -> FramePair<'a> {
+        FramePair { a: p, b: p, w: 0.0 }
+    }
+
+    /// Whether the two frames are mixed (`w > 0`; [`crate::blend_frames::settle`] leaves no
+    /// other pair with a weight).
+    pub fn blends(&self) -> bool {
+        self.w > 0.0
     }
 }
 
@@ -84,10 +134,19 @@ impl Picture<'_> {
 pub trait PictureProvider {
     fn picture(&mut self, layer: &Layer) -> Result<Picture<'_>, LayerIssue>;
 
-    /// The matte of `layer`'s `mask` at the matte time (6D Decision 9; `MATTE_MISSING`), as
-    /// owned data: it is fetched before the layer's picture and held beside it. Asked for
-    /// every masked layer that is drawn; before masks render the default answers
-    /// `LAYER_UNAVAILABLE {reason: notYet}`.
+    /// The two frames around a clip's source time (6D Decision 26), asked instead of
+    /// [`picture`](Self::picture) for a clip layer whose `frame_blend` is `Blend`. The default
+    /// answers the nearest frame alone (`w = 0`), so a provider without blending draws such a
+    /// clip as if unblended.
+    fn frame_pair(&mut self, layer: &Layer) -> Result<FramePair<'_>, LayerIssue> {
+        self.picture(layer).map(FramePair::single)
+    }
+
+    /// The matte of `layer`'s `mask` at the matte time (`MaskPlan.time`, 6D Decision 9;
+    /// `MATTE_MISSING {item, matte}` when there is none), as owned data: it is fetched before
+    /// the layer's picture and held beside it. Asked once for every masked layer that is drawn
+    /// (an adjustment layer's too). A provider without mattes (6A's) keeps the default,
+    /// `LAYER_UNAVAILABLE {reason: notYet}`: the layer draws unmasked, its mask reported.
     fn matte(&mut self, _layer: &Layer, _mask: &MaskPlan) -> Result<Arc<MattePicture>, LayerIssue> {
         Err(not_yet())
     }
@@ -97,6 +156,29 @@ pub trait PictureProvider {
     fn lut(&mut self, _asset: &str) -> Result<Arc<Lut3d>, LayerIssue> {
         Err(not_yet())
     }
+
+    /// Caption layer `layer`'s word quads (6D Task 20), asked after its picture is drawn: the
+    /// `index`-th, `None` past the last (the default: none). Each is drawn like the picture,
+    /// with the layer's placement, opacity, blend and stages, over it. A provider gives quads
+    /// only to layers for which drawing them one over another is the same as drawing them as
+    /// one picture ([`caption_quads`]); for others it draws scaled words into the picture.
+    fn quad(&mut self, _layer: &Layer, _index: usize) -> Option<Picture<'_>> {
+        None
+    }
+
+    /// The layers that follow are drawn in a frame of `frame` (timeline) resolution at `out`
+    /// pixels: a nested group's timeline and target (6D Decision 11) on entering it, the
+    /// parent's again after its last child.
+    fn nest(&mut self, _frame: Resolution, _out: Size) {}
+}
+
+/// Whether caption layer `l` may take word quads ([`PictureProvider::quad`]): drawn one over
+/// another, the picture and its quads must composite as one picture would, which holds for
+/// `normal` blending at full opacity without effects or a mask (source-over is associative on
+/// premultiplied colour); under any other blend, opacity, effect or mask the quads would each
+/// be blended, faded or processed apart, so the provider draws scaled words into the picture.
+pub fn caption_quads(l: &Layer) -> bool {
+    l.blend == BlendMode::Normal && l.opacity >= 1.0 && l.effects.is_empty() && l.mask.is_none()
 }
 
 /// `LAYER_UNAVAILABLE {reason: notYet}`: a kind this build does not draw yet.
@@ -129,9 +211,16 @@ pub(crate) fn rgba_len(size: Size) -> Option<usize> {
 /// Whether a compositor can read `pic` (see [`readable`] for video; a raster must be non-empty
 /// and hold `4 × width × height` bytes). Otherwise the details of `UNSUPPORTED_PIXEL_FORMAT`.
 pub(crate) fn picture_readable(pic: &Picture) -> Result<(), Value> {
+    if let Picture::Part(p) = pic {
+        let r = p.rect;
+        let finite = [r.x, r.y, r.width, r.height].iter().all(|v| v.is_finite());
+        if !finite || r.width <= 0.0 || r.height <= 0.0 {
+            return Err(json!({ "format": "rgba8", "reason": "the part's rectangle is empty" }));
+        }
+    }
     match pic {
         Picture::Yuv(f) => readable(f),
-        Picture::Rgba(r) => {
+        Picture::Rgba(r) | Picture::Part(PartPicture { raster: r, .. }) => {
             let bytes = rgba_len(r.size);
             if r.size.width == 0 || r.size.height == 0 || bytes.is_none_or(|n| r.data.len() < n) {
                 return Err(json!({
@@ -147,14 +236,13 @@ pub(crate) fn picture_readable(pic: &Picture) -> Result<(), Value> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_pointer_width = "64"))]
 mod tests {
     use super::*;
 
     /// A raster's byte length is computed in `usize`, checked: a size whose `4 × w × h`
     /// overflows `u32` is not truncated.
     #[test]
-    #[cfg(target_pointer_width = "64")]
     fn rgba_len_does_not_wrap() {
         assert_eq!(rgba_len(Size::new(3, 2)), Some(24));
         assert_eq!(rgba_len(Size::new(0, 5)), Some(0));

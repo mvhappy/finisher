@@ -164,6 +164,7 @@ Nothing at the OS level stops an unconfined plugin from opening sockets, reading
 - **Mapping of the earlier JSON-RPC design:** `initialize {hostApi, protocol, plugin, grants, dirs, locale, limits}` is the worker's `hello` (`v` 1, any `minor`, `kinds`, `warm`) and, per job, a **`PluginContext`** in `start.extra` (host API version, plugin id and version, granted permissions, `dirs {plugin, data?, tmp}`, locale, `limits`); `initialized` is `ready`; `shutdown`/`exit` are 5C's `shutdown` and stdin EOF. **Host to plugin** methods (`command.run`, later `hook.<event>`, `analyze.run`, `provider.*`, `codec.*`, `matte.run`) are **jobs of plugin kinds**: `plugin.command` v1 here; `plugin.hook` v1 with Task 17. **Plugin to host** methods are **host calls** (`call {id, method, params}`, answered by `reply`), routed to the `plugin` family's `onCall` (§3.6). The JSON-RPC types live on as the typed params and results of those kinds and calls.
 - **Plugin kinds are never submitted by RPC** (Decision 6): `registerKind` refuses `rpc: true` for plugin families permanently; clients reach plugin work through typed RPCs that check rights and build the job (`plugin.command.run`; 8C's analysis RPCs; 8G's generation RPCs), and plugins reach their own kinds through a `job.submit` host call in 8C.
 - **Versioning:** `hostApi` is a semver (**1.2.0** as built: 1.1 made `commands` consumable, 7F's `hooks` 1.2); a manifest's `hostApi` range must include the running host's (`PLUGIN_HOST_API`); additive host methods and newly consumable contribution kinds bump the minor (`commands` made 1.1; **`hooks` made 1.2, as built in 7F: 1.2.0**). The envelope's own minor rule governs unknown message types: the SDKs drop and log an unknown type from a newer host, never fatal.
+  - *Owner decision 2026-11-16 (D5):* host API 1.x and the model contract are **pre-release until sub-project 11** publishes the SDKs. Before then: Rust plugins decode fin-core's model enums tolerantly, and the model vocabulary is part of `hostApi` (PLUG-1); `SCHEMA_VERSION` is exported to TypeScript; a change in an op's meaning is a new op or mode, never a reinterpretation of existing records (sp4 §3.2). Breaking changes inside 1.x are allowed while it is pre-release and must be listed in the changelog of the first-class plugins spec (`docs/specs/2026-11-15-plugins-first-class-design.md` §3.14). Batch W builds it.
 - **Errors** are `{code, message, details, fix?}` with the exits of §13.
 
 ### 3.5 Data exchange: `in/`, `out/` and rings (`fin-shm`, owned by sub-project 6)
@@ -308,7 +309,8 @@ A contribution kind is accepted only once a batch consumes it; until then a mani
 | `providers` | §9 | per permissions | 8G |
 | `codecBackends`, `matteProducers`, `audioProcessors` | §10 | per permissions | 8H |
 | `luts`, `effects`, `transitions` | §10.4 | low | 8H |
-| `lottieTemplates`, `formatTemplates`, `exportPresets`, `qaProfiles`, `duckingRules`, `editPresets` | sub-projects 6, 10, 11 | low | when consumed |
+| `formatTemplates` | `fin render --template @pub/pack:<name>` (6E; copied into the job's params) | low | 6E Task 2b (host API 1.3.0) |
+| `lottieTemplates`, `exportPresets`, `qaProfiles`, `duckingRules`, `editPresets` | sub-projects 6, 10, 11 | low | when consumed |
 | `ui`, `agentProviders` | sub-project 9; after v1 | — | — |
 | `slots`, `importers`, `embedders` | — | — | cut from v1 |
 
@@ -318,6 +320,8 @@ A contribution kind is accepted only once a batch consumes it; until then a mani
 - Agent-facing kinds (`skills`, `prompts`, `roles`, `rubrics`) have no consumer yet. The rule that they never auto-update is implemented (`InstallPlan.agentFacing`) and tested with a test-only kind flag.
 
 **As built (8B).** `commands` is consumable from host API 1.1 (`consumable(1.1)` = `fontCatalogs`, `captionStyles`, `commands`). A command is `{name [a-z0-9][a-z0-9-]{0,63}, title (an `en` message key), args (the schema subset, §3.4 and §18.1), writes, timeoutS (1-60)}`; `validate` refuses a schema outside the subset (`argsSchema {at, problem}`), a duplicate name, a timeout outside 1-60, and a content pack that contributes commands. `hooks` is typed and refused by presence (`PLUGIN_CONTRIBUTION_UNSUPPORTED`) until Task 17.
+
+**As built (6E Task 2b).** `formatTemplates` is consumable from host API 1.3.0 (`consumable(1.3)` adds it; a manifest naming it under 1.2 is still `PLUGIN_CONTRIBUTION_UNSUPPORTED`, even empty). `contributes.formatTemplates` is a list of package paths; each file is exactly a first-party template (6E Decision 2), at most 64 KiB, parsed at install by the host's own `fin_media::export::template::parse` (`PLUGIN_MANIFEST_INVALID {path: /contributes/formatTemplates/<i>, reason: formatTemplate, file}`, the parser's code and JSON pointer in the message; `formatTemplateSize`; `duplicateTemplate` for one `name` twice). A template is named by its file's own `name` and addressed `@<pub>/<pack>:<name>` (`fin_plugin_api::content_ref`, which `fin` links and `finisherd` reaches through `Registry.parseContentRef`); a bare name is never a reference, so a pack cannot shadow a first-party template. `plugin.content.get {id, kind: formatTemplate, name}` answers `{id, version, kind, name, ref, template}` with 8A's codes; `fin-plugin validate` runs the same parser.
 
 ### 4.3 Permission risks shown to people
 

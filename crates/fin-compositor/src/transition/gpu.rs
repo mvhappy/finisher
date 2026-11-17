@@ -40,11 +40,11 @@ impl Compositor {
     }
 
     /// Opens a transition: the upper pair, its first target a copy of the accumulation.
-    pub(crate) fn open(&mut self, f: &mut Frame<'_>) {
+    pub(crate) fn open(&mut self, f: &mut Frame<'_>) -> Result<(), CoreError> {
         let device = f.gpu.device();
         let upper = [
-            self.pool.acquire(device, f.acc_key),
-            self.pool.acquire(device, f.acc_key),
+            self.pool.acquire(device, f.acc_key)?,
+            self.pool.acquire(device, f.acc_key)?,
         ];
         f.enc.copy_texture_to_texture(
             f.acc[f.cur].as_image_copy(),
@@ -52,6 +52,7 @@ impl Compositor {
             f.acc[f.cur].size(),
         );
         f.upper = Some((upper, 0));
+        Ok(())
     }
 
     /// Closes it: the lower composite (the frame's) mixed with the upper one by the upper

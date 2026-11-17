@@ -12,7 +12,7 @@ description = "Layer rasters for the compositor: still images, SVG and (native o
 # (C++, native only, never in fin-wasm) and off unless a build asks for it.
 default = ["image", "svg"]
 image = ["dep:png", "dep:zune-jpeg", "dep:image-webp", "dep:kamadak-exif"]
-svg = ["dep:resvg", "dep:usvg", "dep:imagesize", "dep:simplecss"]
+svg = ["dep:resvg", "dep:usvg", "dep:imagesize", "dep:simplecss", "dep:memchr"]
 # `lottie` takes `png` too: slot images reach thorvg as PNGs Finisher encodes; and `image`:
 # image slots are decoded within the frame's budget (`lottie::budget`).
 lottie = ["image", "dep:fin-thorvg-sys", "dep:png", "dep:serde"]
@@ -48,6 +48,9 @@ usvg = { version = "=0.49.0", default-features = false, features = ["text"], opt
 # rules matched as usvg's `resolve_css` matches them, with usvg's own CSS parser (the same
 # version: one simplecss in the lock). The XML parse is usvg's re-exported roxmltree.
 simplecss = { version = "0.2", optional = true }
+# The pre-pass's streaming scan: counts of `<` and `=` (what roxmltree reserves for, with the
+# same crate), and its searches (roxmltree's own dependency; no new crate).
+memchr = { version = "2", optional = true }
 # `lottie` reads a template's `slots` and `fonts` without a tree of the rest (`RawValue`).
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", features = ["raw_value"] }

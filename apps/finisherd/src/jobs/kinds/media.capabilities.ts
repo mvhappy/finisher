@@ -1,16 +1,18 @@
-// The `media.capabilities` kind (6A plan Task 13): what the `media` family's worker can decode,
-// encode and draw on, answered by a warm worker. It takes no params and no files; equal
+// The `media.capabilities` kind (6A plan Task 13; v2 since 6B-1 Task 8, Decision 19): the
+// capability probe's report (per codec, profile and bit depth, with guidance for every gap; the
+// encoders that passed their test clip, with intra-only speed and session limit), the GPU and
+// the worker, answered by a warm worker. It takes no params and no files; equal
 // submissions coalesce while one is queued or running (`dedupe`). The RPC caches the answer
 // for the server's run (`apps/finisherd/src/media/caps.ts`).
 import type { KindSpec } from "../kinds.ts";
 
 export const MEDIA_CAPABILITIES = "media.capabilities";
 
-/** `media.capabilities` v1. */
+/** `media.capabilities` v2 (the answer is `MediaCapabilities`; v1's `Legacy*` shape is gone). */
 export function mediaCapabilitiesKind(): KindSpec<Record<string, never>, unknown> {
   return {
     kind: MEDIA_CAPABILITIES,
-    version: 1,
+    version: 2,
     family: "media",
     scopes: ["server.read"],
     resources: [],

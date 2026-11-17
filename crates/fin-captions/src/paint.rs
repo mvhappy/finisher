@@ -7,7 +7,7 @@ use fin_core::eval::{CaptionPaint, WordPlan};
 use crate::raster::Mask;
 
 /// A colour channel or alpha in 0…1: a non-finite value is 0.
-fn unit(v: f64) -> f32 {
+pub(crate) fn unit(v: f64) -> f32 {
     if v.is_finite() {
         v.clamp(0.0, 1.0) as f32
     } else {
@@ -24,6 +24,11 @@ pub(crate) fn length(v: f64) -> f64 {
 pub(crate) fn premultiply(c: [f64; 4]) -> [f32; 4] {
     let a = unit(c[3]);
     [unit(c[0]) * a, unit(c[1]) * a, unit(c[2]) * a, a]
+}
+
+/// A premultiplied colour at `opacity` (0…1): every channel times it (exact at 1).
+pub(crate) fn fade(c: [f32; 4], opacity: f32) -> [f32; 4] {
+    c.map(|v| v * opacity)
 }
 
 /// A word's fill (plan 6D Decision 19, `WordPlan` docs): its animation's colour, else the
@@ -129,6 +134,40 @@ impl Accum {
         self.over(mask.left, mask.top, w, h, colour, |i| {
             f32::from(data[i]) / 255.0
         });
+    }
+
+    /// Source-over of a premultiplied RGBA8 image (`width × height`, inside the accumulation)
+    /// at `(left, top)` at `opacity` `o`: `d ← s·o + d·(1 − α·o)` per channel (at 1, exactly
+    /// `s + d·(1 − α)`).
+    pub(crate) fn composite_image(
+        &mut self,
+        (left, top): (i32, i32),
+        (width, height): (usize, usize),
+        rgba8: &[u8],
+        opacity: f32,
+    ) {
+        let dx = (left - self.left) as usize;
+        let dy = (top - self.top) as usize;
+        for y in 0..height {
+            let at = (dy + y) * self.width + dx;
+            let row = &rgba8[y * width * 4..(y + 1) * width * 4];
+            for (d, s) in self.px[at..at + width]
+                .iter_mut()
+                .zip(row.as_chunks::<4>().0)
+            {
+                if s[3] == 0 {
+                    continue;
+                }
+                let c = |i: usize| f32::from(s[i]) / 255.0 * opacity;
+                let keep = 1.0 - c(3);
+                *d = [
+                    c(0) + d[0] * keep,
+                    c(1) + d[1] * keep,
+                    c(2) + d[2] * keep,
+                    c(3) + d[3] * keep,
+                ];
+            }
+        }
     }
 
     /// Source-over of `colour` through the coverage `k = cover(y·width + x)` of the

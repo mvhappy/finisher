@@ -41,6 +41,7 @@ pub(crate) use check::fill as fill_fix;
 pub use check::{check_range, check_shape, validate};
 pub(crate) use effects::of as effect_specs;
 pub use effects::{EffectDomain, effect_domain, effect_kinds};
+pub(crate) use item::MASK_CHOKE;
 pub use item::slot_spec;
 pub use scopes::{get_marker, get_timeline, get_track, set_marker, set_timeline, set_track};
 #[cfg(test)]

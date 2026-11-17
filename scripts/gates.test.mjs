@@ -1,0 +1,36 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { denyPlan, summary } from "./gates.mjs";
+
+const yes = () => true;
+const no = () => false;
+const DENY = ["cargo", ["deny", "check", "advisories", "licenses", "sources", "bans"]];
+
+test("cargo deny runs off Windows when installed", () => {
+  assert.deepEqual(denyPlan({ platform: "darwin", env: {}, installed: yes }), { step: DENY });
+  assert.deepEqual(denyPlan({ platform: "linux", env: { FIN_DENY_OFFLINE: "1" }, installed: yes }).step, ["cargo", ["deny", "--offline", ...DENY[1].slice(1)]]);
+});
+
+test("a missing cargo-deny fails the gates off Windows (XCUT-14)", () => {
+  for (const platform of ["darwin", "linux"]) {
+    const plan = denyPlan({ platform, env: {}, installed: no });
+    assert.equal(plan.step, undefined);
+    assert.match(plan.fail, /cargo deny is not installed: .*FIN_SKIP_DENY=1/);
+  }
+});
+
+test("FIN_SKIP_DENY=1 skips it on purpose, installed or not", () => {
+  for (const installed of [yes, no]) {
+    assert.deepEqual(denyPlan({ platform: "linux", env: { FIN_SKIP_DENY: "1" }, installed }), { skip: "cargo deny (FIN_SKIP_DENY=1)" });
+  }
+});
+
+test("Windows skips it without asking whether it is installed", () => {
+  const plan = denyPlan({ platform: "win32", env: {}, installed: () => assert.fail("not asked on Windows") });
+  assert.match(plan.skip, /^cargo deny \(Windows/);
+});
+
+test("the summary names every skip", () => {
+  assert.equal(summary(0, 3, []), "gates: all 3 passed");
+  assert.equal(summary(1, 3, ["cargo deny (FIN_SKIP_DENY=1)"]), "gates: 1 of 3 failed; skipped: cargo deny (FIN_SKIP_DENY=1)");
+});

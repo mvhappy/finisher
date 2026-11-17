@@ -15,6 +15,10 @@
 // (`FIN_SHADER_CACHE=off` turns the cache off: nothing read, nothing warmed; the test-hooks build
 // warms only with `FIN_SHADER_CACHE=on`, so test servers do not each run one).
 // 6D Decision 13: `media.svgCheck`'s verdicts (`svg-check.ts`), bound to the engine by `start`.
+// 6E Task 13: `media.render`'s `PostRender` binder (bound by `startAgentReviews`) and the sweep
+// of export commit temporaries a killed server left, started here, before any job runs; once the
+// engine runs, the export record's entries settle as their jobs end (and at start for those that
+// ended meanwhile), so only settled ones are ever pruned (Task 13 delayed review).
 import type { CommittedTx } from "@finisher/core-types";
 import { testHooks } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -38,6 +42,10 @@ import { type WaveService, makeWaveService } from "./wave.ts";
 import { proxy540Stage } from "./stages.ts";
 import { ShaderCache } from "./shader-cache.ts";
 import { makeSvgChecks, type SvgChecks } from "./svg-check.ts";
+import { exportRecordSettler, sweepExportTemporaries } from "./destination.ts";
+import { MEDIA_RENDER } from "../jobs/kinds/media.render.ts";
+import { RenderHooks } from "./render-hooks.ts";
+import { type MatteStagings, matteStagings } from "./matte-staging.ts";
 
 export interface MediaWiring {
   /** The capability URL tokens (Task 17), dropped with their principal. */
@@ -52,12 +60,16 @@ export interface MediaWiring {
   readonly shaderCache: ShaderCache | undefined;
   /** For `registerMediaKinds`' `svgChecks` and `asset.probe` (bound to the engine by `start`). */
   readonly svgChecks: SvgChecks;
+  /** For `registerMediaKinds`' `renderHooks` (bound to the hook engine by `startAgentReviews`). */
+  readonly renderHooks: RenderHooks;
+  /** For `registerMediaKinds`' `exportsSwept`: the start-up sweep of export commit temporaries. */
+  readonly exportsSwept: Promise<unknown> | undefined;
   /** Makes the cache and the service once the engine and the library service run. */
   readonly start: (
     engine: JobEngine,
     library: Pick<LibraryService, "registerStage" | "registry">,
     projects: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf">,
-  ) => { readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs: ThumbsService; readonly pcm: PcmService; readonly wave: WaveService };
+  ) => { readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs: ThumbsService; readonly pcm: PcmService; readonly wave: WaveService; readonly mattes?: MatteStagings };
 }
 
 /**
@@ -78,6 +90,13 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
   // No shared fallback dir (another local user could plant a verdict there): without server data
   // nothing is staged or kept, and every SVG is `SVG_UNCHECKED`.
   const svgChecks = makeSvgChecks({ ...(serverData === undefined ? {} : { serverData }), log });
+  const exportsSwept =
+    serverData === undefined
+      ? undefined
+      : sweepExportTemporaries(serverData).then(
+          (removed) => removed.length > 0 && log(`finisherd: removed ${removed.length} export commit temporar${removed.length === 1 ? "y" : "ies"} a stopped server left`),
+          (e: unknown) => log(`finisherd: the export temporaries sweep failed: ${e instanceof Error ? e.message : String(e)}`),
+        );
   let caps: CapabilitiesCache | undefined;
   let proxies: ProxyService | undefined;
   // 6C Task 18: the pcm48 of an asset first used on an audio track, beside the proxy hook.
@@ -106,8 +125,11 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
     kindDeps: { cache: () => mediaCache.cache, report: () => caps?.current() },
     shaderCache,
     svgChecks,
+    renderHooks: new RenderHooks(),
+    exportsSwept,
     start(engine, library, projects) {
       svgChecks.bind(engine);
+      if (serverData !== undefined) void exportRecordSettler(serverData, engine, MEDIA_RENDER).catch((e: unknown) => log(`finisherd: the export record could not be settled: ${e instanceof Error ? e.message : String(e)}`));
       let staged = false;
       const capabilities = mediaCapabilities({
         engine,
@@ -140,7 +162,10 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
         void pcm.used(id);
       }
       early.clear();
-      return { capabilities, proxies, thumbs: makeThumbsService({ engine, capabilities, proxies, cache: () => mediaCache.cache }), pcm, wave };
+      // 6D Task 17 review S4: the matte stagings go with their jobs; an earlier run's at start.
+      const mattes = serverData === undefined ? undefined : matteStagings(engine, serverData, log);
+      void mattes?.sweep();
+      return { capabilities, proxies, thumbs: makeThumbsService({ engine, capabilities, proxies, cache: () => mediaCache.cache }), pcm, wave, ...(mattes === undefined ? {} : { mattes }) };
     },
   };
 }

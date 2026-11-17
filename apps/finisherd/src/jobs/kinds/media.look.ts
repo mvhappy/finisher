@@ -2,7 +2,8 @@
 // The worker is `fin-workers media` (Task 11). Around it:
 // - `prepare` makes the job's `in/`, then asks the project's engine to write `snapshot.json`,
 //   `manifest.json` and `params.json` there (`Engine.prepareMediaJob`), and passes the plan
-//   hashes it computed to the worker as `extra.planSamples`;
+//   hashes it computed to the worker as `extra.planSamples`, and the backends the capability
+//   report left out as `extra.avoid` (`media/avoid.ts`);
 // - `onSucceeded` puts each `out/<outName>-<i>.png` in its final place with `commitJobOutput`
 //   (`fin-shm::commit_output_copy`) one file at a time, before 5C deletes the job directory.
 //   The worker is warm: it has answered and is idle, but it is alive and may hold the file
@@ -12,11 +13,11 @@
 //   samples (`p.at[i]`, `extra.planSamples[i]`), never from what the worker's answer says
 //   (review B2).
 import { realpathSync } from "node:fs";
-import { mkdir, realpath, stat } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { FinError, type JobView } from "@finisher/contracts";
+import { realpath, stat } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import type { FinError, JobView } from "@finisher/contracts";
 import type { LookFrame, LookParams, LookResult, LookSource } from "@finisher/core-types";
-import { commitJobOutput } from "@finisher/fin-node";
+import { commitJobOutput, testHooks } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError, toFinError } from "../../errors.ts";
 import type { JobEngine } from "../api.ts";
@@ -24,20 +25,28 @@ import type { ProjectRegistryShape } from "../../projects.ts";
 import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
 import { type KindRegistry, type KindSpec, type MemoryRule, projectOfJob } from "../kinds.ts";
+import { inside, lookDestination } from "../../media/destination.ts";
+import { avoidExtra } from "../../media/avoid.ts";
 import { type ShaderCache, mediaShaderCacheKind } from "../../media/shader-cache.ts";
 import { type SvgChecks, writeLookSvgChecks } from "../../media/svg-check.ts";
 import { mediaCapabilitiesKind } from "./media.capabilities.ts";
 import { mediaJournal } from "./media.journal.ts";
 import { mediaListenKind } from "./media.listen.ts";
+import { type MatteKindDeps, mediaMatteEncodeKind, mediaTestMatteProducerKind } from "./media.matteEncode.ts";
 import { type SvgCheckKindDeps, mediaSvgCheckKind } from "./media.svgCheck.ts";
 import { mediaPcmKind } from "./media.pcm.ts";
 import { mediaProbeDeepKind } from "./media.probeDeep.ts";
+import { mediaRenderKind } from "./media.render.ts";
+import type { RenderHooks } from "../../media/render-hooks.ts";
 import { type ProxyKindDeps, mediaProxyKind } from "./media.proxy.ts";
 import { mediaThumbsKind } from "./media.thumbs.ts";
 import { mediaWaveformKind } from "./media.waveform.ts";
 
 export const MEDIA_FAMILY = "media";
 export const MEDIA_LOOK = "media.look";
+
+// Moved to `media/destination.ts` (6E Task 8b, shared with exports); kept here for importers.
+export { LOOK_DIR, lookDestination } from "../../media/destination.ts";
 
 /**
  * The `interactive:media` group's limit (kept by 6B-1, Decision 18: a deviation from
@@ -53,19 +62,15 @@ export const LOOK_MAX_SIDE = 8192;
 /** The largest PNG `onSucceeded` moves: 8192 × 8192 RGBA8, uncompressed. */
 export const MAX_FRAME_BYTES = LOOK_MAX_SIDE * LOOK_MAX_SIDE * 4 + (1 << 20);
 
-/** Where a look's frames go when the request names no directory (Decision 7). */
-export const LOOK_DIR = ["workspace", "shared", "look"] as const;
-
-/** Directories of a project folder that no look or export may write into (spec §17). */
-const PROTECTED_DIRS = [".finisher", "assets"] as const;
-
 export interface MediaKindDeps {
   /** Notes each project a look was prepared for (`retireClosedLooks`). */
   readonly looked?: LookedProjects;
   /** `<server-data>`: the jobs root and the font cache are below it. */
   readonly serverData: string;
   /** The project registry's reads: the engine call and the folder a project lives in. */
-  readonly projects: Pick<ProjectRegistryShape, "prepareMediaJob" | "dirOf"> & Partial<Pick<ProjectRegistryShape, "onBranch">>;
+  readonly projects: Pick<ProjectRegistryShape, "prepareMediaJob" | "dirOf"> & Partial<Pick<ProjectRegistryShape, "onBranch" | "snapshot" | "commit" | "txGet" | "branches" | "ensure">>;
+  /** The durable auth store `media.matteEncode` checks its caller's credential against. */
+  readonly credentials?: MatteKindDeps["credentials"];
   /** `<server-data>/jobs` (default: `join(serverData, "jobs")`, which `ensureJobsRoot` makes). */
   readonly jobsRoot?: string;
   /** The libraries' roots (5D; every library in v1): what a confined warm media worker may read beside its project's `sources/`. */
@@ -78,6 +83,10 @@ export interface MediaKindDeps {
   readonly svgChecks?: Pick<SvgChecks, "staged" | "passing" | "ensure">;
   /** Tests shorten `media.svgCheck`'s limits. */
   readonly svgCheckLimits?: Pick<SvgCheckKindDeps, "timeoutS" | "memory">;
+  /** `media.render`'s `PostRender` binder (6E Task 13); absent: no hooks fire. */
+  readonly renderHooks?: RenderHooks;
+  /** The start-up sweep of export commit temporaries, which every export commit waits for. */
+  readonly exportsSwept?: Promise<unknown> | undefined;
 }
 
 /** The job's params as the kind reads them: `LookParams`, whose pins the submitter must set. */
@@ -109,97 +118,6 @@ export function finalName(timeline: string, at: string, size: { readonly width: 
   const [n, d] = at.split("/");
   const safe = timeline.replace(/[^A-Za-z0-9_-]/g, "_");
   return `${safe}-${n}_${d ?? "1"}-${size.width}x${size.height}-${plan.slice(0, 8)}${source === "proxy" ? "-proxy" : ""}.png`;
-}
-
-const FOLD = process.platform === "win32" || process.platform === "darwin";
-const fold = (p: string): string => (FOLD ? p.toLowerCase() : p);
-
-/** Whether `path` is `dir` or below it (both absolute, the same spelling of the volume). */
-function inside(path: string, dir: string): boolean {
-  const rel = relative(fold(dir), fold(path));
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
-}
-
-const exportDestination = (dir: string, why: string): FinError =>
-  finError("EXPORT_DESTINATION", `cannot write frames to ${dir}: ${why}`, { dir, reason: why }, "name a folder of the project's workspace, outside .finisher/ and assets/");
-
-/** The deepest ancestor of `path` that exists, resolved through links, with the rest appended. */
-async function resolveThroughLinks(path: string): Promise<string> {
-  const rest: string[] = [];
-  let cur = path;
-  for (;;) {
-    try {
-      return join(await realpath(cur), ...rest.reverse());
-    } catch (e) {
-      const parent = resolve(cur, "..");
-      if ((e as { code?: unknown }).code !== "ENOENT" || parent === cur) throw e;
-      rest.push(basename(cur));
-      cur = parent;
-    }
-  }
-}
-
-/** `dev:ino` of `path` (not following a final link), or `undefined` when it does not exist. */
-async function identity(path: string): Promise<string | undefined> {
-  try {
-    const st = await stat(path, { bigint: true });
-    return `${st.dev}:${st.ino}`;
-  } catch (e) {
-    if ((e as { code?: unknown }).code === "ENOENT" || (e as { code?: unknown }).code === "ENOTDIR") return undefined;
-    throw e;
-  }
-}
-
-/** `dir` and every directory above it, nearest first. */
-function ancestors(dir: string): string[] {
-  const out: string[] = [];
-  for (let cur = dir; ; cur = resolve(cur, "..")) {
-    out.push(cur);
-    if (resolve(cur, "..") === cur) return out;
-  }
-}
-
-/**
- * Where a look's frames go: `outDir` (absolute, or relative to the project folder), else
- * `workspace/shared/look/`; created if need be. Refused (`EXPORT_DESTINATION`) when:
- * - it lies inside `.finisher/` or `assets/` of the project, spelled or resolved through links
- *   (compared by name, and by `(dev, ino)` against the protected folders and **every ancestor** of
- *   the resolved destination, so a case-folded name on a case-insensitive volume, an 8.3 name, a
- *   junction or a bind mount cannot get around the names);
- * - any ancestor of the resolved destination is named `.finisher` (case-folded, whatever the
- *   volume), or is one of `protect` (the server's data);
- * - it cannot be made (review M1).
- */
-export async function lookDestination(projectDir: string, outDir: string | null | undefined, protect: ReadonlyArray<string> = []): Promise<string> {
-  const base = outDir == null ? join(projectDir, ...LOOK_DIR) : resolve(projectDir, outDir);
-  const check = async (): Promise<string> => {
-    const root = await realpath(projectDir);
-    const real = await resolveThroughLinks(base);
-    for (const name of PROTECTED_DIRS) {
-      if (inside(base, join(projectDir, name)) || inside(real, join(root, name))) throw exportDestination(base, `inside ${name}/`);
-    }
-    const guarded = new Map<string, string>();
-    for (const [what, dir] of [...PROTECTED_DIRS.map((n) => [`${n}/`, join(root, n)] as const), ...protect.map((p) => ["the server's data", p] as const)]) {
-      const id = await identity(dir);
-      if (id !== undefined) guarded.set(id, what);
-    }
-    for (const a of ancestors(real)) {
-      if (basename(a).toLowerCase() === ".finisher") throw exportDestination(base, "inside a .finisher folder");
-      const id = await identity(a);
-      const what = id === undefined ? undefined : guarded.get(id);
-      if (what !== undefined) throw exportDestination(base, `inside ${what}`);
-    }
-    return real;
-  };
-  try {
-    await check();
-    await mkdir(base, { recursive: true });
-    return await check();
-  } catch (e) {
-    if (e instanceof FinError) throw e;
-    const cause = (e as { code?: unknown }).code;
-    throw exportDestination(base, typeof cause === "string" ? cause : "not writable");
-  }
 }
 
 /** A file `fin-shm` refused, with the job directory's absolute path made job-relative. */
@@ -345,7 +263,9 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
         const cache = p.originals === true ? undefined : deps.proxy?.cache();
         const proxyFiles = cache === undefined ? [] : yield* Effect.tryPromise({ try: () => cache.attachProxies(join(dirs.job, "in"), `job:${ctx.job.id}`, [projectId]), catch: toFinError });
         const reads = yield* Effect.promise(() => canonicalReads([...(done.sources ?? []), ...proxyFiles, join(deps.serverData, "fonts")]));
-        return { extra: { planSamples: done.planSamples, rev: done.rev, reads } };
+        // What the capability report left out, which the worker must not open (6B-1 Task 8
+        // review round 2): for originals and proxies alike.
+        return { extra: { planSamples: done.planSamples, rev: done.rev, reads, ...avoidExtra(deps.proxy?.report()) } };
       }),
     // The sources and the font cache, granted to the worker per file (plan 7C Task 7).
     reads: readsOf,
@@ -425,7 +345,7 @@ function planSamplesOf(extra: unknown): ReadonlyArray<string> {
  * given `shaderCache`, spec 6 §26.7 answer 8; `media.svgCheck` given `svgChecks`, 6D Decision 13; `media.probeDeep` given
  * `projects.onBranch`; `media.proxy` and `media.thumbs` given that and `proxy`, 6B-1 Tasks 14 and 15;
  * `media.pcm` likewise, 6C Task 18; `media.waveform` likewise, 6C Task 19; `media.listen` likewise,
- * 6C Task 21).
+ * 6C Task 21; `media.render` given `projects.onBranch`, 6E Task 13).
  */
 export function registerMediaKinds(registry: KindRegistry, deps: MediaKindDeps): void {
   registerMediaFamily(registry, deps);
@@ -434,10 +354,22 @@ export function registerMediaKinds(registry: KindRegistry, deps: MediaKindDeps):
   if (deps.shaderCache !== undefined) registry.registerKind(mediaShaderCacheKind(deps.shaderCache, deps.jobsRoot ?? join(deps.serverData, "jobs")));
   if (deps.svgChecks !== undefined) registry.registerKind(mediaSvgCheckKind({ staged: deps.svgChecks.staged, ...deps.svgCheckLimits }));
   const { onBranch } = deps.projects;
-  if (onBranch !== undefined) registry.registerKind(mediaProbeDeepKind({ ...deps, projects: { onBranch } }));
+  const report = deps.proxy === undefined ? {} : { report: deps.proxy.report };
+  if (onBranch !== undefined) registry.registerKind(mediaProbeDeepKind({ ...deps, ...report, projects: { onBranch } }));
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaProxyKind({ ...deps, ...deps.proxy, projects: { onBranch } }));
-  if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaThumbsKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));
+  if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaThumbsKind({ ...deps, ...report, cache: deps.proxy.cache, projects: { onBranch } }));
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaPcmKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaWaveformKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaListenKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));
+  if (onBranch !== undefined) {
+    const { renderHooks, exportsSwept } = deps;
+    const render = { ...report, ...(renderHooks === undefined ? {} : { hooks: renderHooks }), ...(exportsSwept === undefined ? {} : { swept: exportsSwept }) };
+    registry.registerKind(mediaRenderKind({ serverData: deps.serverData, ...(deps.jobsRoot === undefined ? {} : { jobsRoot: deps.jobsRoot }), ...render, projects: { onBranch, dirOf: deps.projects.dirOf } }));
+  }
+  // 6D Task 17: mattes, with the test-hooks producer only in test builds.
+  const { snapshot, commit, txGet, dirOf, branches, ensure } = deps.projects;
+  if (onBranch !== undefined && snapshot !== undefined && commit !== undefined && txGet !== undefined && branches !== undefined && ensure !== undefined) {
+    registry.registerKind(mediaMatteEncodeKind({ ...deps, projects: { ensure, onBranch, snapshot, commit, txGet, dirOf, branches } }));
+  }
+  if (testHooks !== undefined) registry.registerKind(mediaTestMatteProducerKind(deps));
 }

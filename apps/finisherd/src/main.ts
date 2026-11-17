@@ -164,6 +164,9 @@ export const serve = ({
       });
       // The media cache (6B-1 Task 13) before the registry: an open project pins its entries (a failed open is logged, CACHE_IO).
       const mediaCache = yield* makeMediaCache(serverData, { log: (m) => logSink("warning", m) });
+      // Agent and MCP credentials (5A Task 9; before the job engine, whose matte hooks check them, 6D Task 17 B3): proved through the handshake while live;
+      // every request re-checks; expired ones are ended by the sweep, revoked ones at once.
+      const credentials = new Credentials(Context.get(control, ControlStoreTag), keys.credentialMaster, Context.get(control, AuditTag), credentialOptions?.clock, (key) => writeKeyFile(join(authDir(serverData), KEY_FILES.credentialMaster), key));
       // The job engine (5C-1) after the control store and the journal, so it closes before them
       // (its `close` stops every worker); `<server-data>/jobs/` is made private. Its events go
       // to the journal (D34).
@@ -194,7 +197,7 @@ export const serve = ({
       const register = (r: Parameters<typeof libraries.register>[0]) => {
         pluginHost.register(r);
         r.registerKind(pluginCommands.kind);
-        registerMediaKinds(r, { serverData, projects, libraryRoots: () => libraryRoots(), proxy: media.kindDeps, looked, svgChecks: media.svgChecks, ...(media.shaderCache === undefined ? {} : { shaderCache: media.shaderCache }) });
+        registerMediaKinds(r, { serverData, projects, credentials, libraryRoots: () => libraryRoots(), proxy: media.kindDeps, looked, svgChecks: media.svgChecks, renderHooks: media.renderHooks, exportsSwept: media.exportsSwept, ...(media.shaderCache === undefined ? {} : { shaderCache: media.shaderCache }) });
         jobOptions?.register?.(r);
         libraries.register(r);
       };
@@ -211,14 +214,14 @@ export const serve = ({
       yield* Effect.logInfo(
         `finisherd job engine: killTree=${caps.killTree} watchdog=${caps.watchdog} cgroupMemory=${caps.cgroupMemory} leafLimits=${caps.leafLimits} sandbox=${caps.sandbox} sandboxed=${caps.sandboxed}`,
       );
-
       const library = yield* Effect.acquireRelease(
         Effect.tryPromise({ try: () => libraries.start(engine), catch: startFailure }),
         (s) => Effect.sync(() => s.close()),
       );
       libraryHold = (paths) => library.use(librariesHolding(library.registry, paths));
       libraryRoots = () => library.registry.list().map((l) => l.root);
-      const mediaProxy = media.start(engine, library, projects);
+      // The capability cache's pending re-probe of a provisional answer ends with the server.
+      const mediaProxy = yield* Effect.acquireRelease(Effect.sync(() => media.start(engine, library, projects)), (m) => Effect.sync(() => m.capabilities.dispose()));
 
       const audit = Context.get(control, AuditTag);
       // Windows: the native pipe listener (Task 11); a client of another user is refused
@@ -274,11 +277,6 @@ export const serve = ({
         // The remote listener's WebSockets (5B Task 10), when it runs.
         wss: everyConnection.add(new Connections("wss", () => remote.info()?.endpoint ?? "")),
       };
-      // Agent and MCP credentials (5A Task 9): proved through the handshake while live; every
-      // request re-checks; expired ones are ended by the sweep, revoked ones at once.
-      const credentials = new Credentials(Context.get(control, ControlStoreTag), keys.credentialMaster, audit, credentialOptions?.clock, (key) =>
-        writeKeyFile(join(authDir(serverData), KEY_FILES.credentialMaster), key),
-      );
       everyConnection.useLiveness((p) => credentials.isLive(p));
       // Plugin authority keys (sp8 spec §3.3, Decision 28): a credential minted or ended, or a
       // device revoked, moves its class's policy generation and retires its plugin processes.
@@ -426,7 +424,7 @@ export const serve = ({
         },
       });
       onAgentRuntime?.(agentRuntime);
-      const started = startAgentReviews({ control: controlStore, projects, audit, journal: diagnostics.journal, core: agentCore, runtime: agentRuntime.runtime, hooks: agentRuntime.hookWiring, jobs: engine, ...(agentOptions?.autoMerge === undefined ? {} : { autoMerge: agentOptions.autoMerge }) });
+      const started = startAgentReviews({ control: controlStore, projects, audit, journal: diagnostics.journal, core: agentCore, runtime: agentRuntime.runtime, hooks: agentRuntime.hookWiring, jobs: engine, renderHooks: media.renderHooks, ...(agentOptions?.autoMerge === undefined ? {} : { autoMerge: agentOptions.autoMerge }) });
       onOpened = started.opened;
       // One font layer for the handlers and the plugins, which feed it the packs' catalogs.
       const fontsLayer = layerFonts(serverData, fonts);

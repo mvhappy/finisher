@@ -35,6 +35,7 @@ fn constant(from: Rational, to: Rational, db: f64, shapes: Vec<Shape>) -> GainSe
         interp: Interp::Hold,
         u: [0.0, 1.0],
         shapes,
+        add: vec![],
     }
 }
 
@@ -89,7 +90,8 @@ fn segments_break_at_every_edge() {
             db: [-6.0, 0.0],
             interp: Interp::Linear,
             u: [0.0, 1.0],
-            shapes: vec![]
+            shapes: vec![],
+            add: vec![],
         }
     );
     assert_eq!(c1.gain[3], constant(secs(6), r("19/2"), 0.0, vec![]));
@@ -135,7 +137,8 @@ fn gain_sums_track_and_item_db() {
             to: secs(4),
             pan: [0.25, 0.25],
             interp: Interp::Hold,
-            u: [0.0, 1.0]
+            u: [0.0, 1.0],
+            add: vec![],
         }]
     );
     // No audio params: 0 dB and centre pan, plus the track's gain.
@@ -333,7 +336,8 @@ fn range_clipping() {
             db: [-20.0, 0.0],
             interp: ease,
             u: [0.25, 0.75],
-            shapes: vec![]
+            shapes: vec![],
+            add: vec![],
         }]
     );
     // Outside every item, or at its exclusive end, nothing plays.

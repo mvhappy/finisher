@@ -171,3 +171,26 @@ fn normalize_makes_insert_values_canonical() {
         (&json!("slots.x"), &json!(1))
     );
 }
+
+/// CORE-3: every older schema whose steps up to the current one are identities for a client
+/// tx is accepted and committed at the current schema (5 and 6 were refused).
+#[test]
+fn client_tx_at_every_identity_schema_is_accepted() {
+    let p = with_clips(&[5, 5]);
+    for v in 2..SCHEMA_VERSION {
+        let mut t = tx(vec![trim("c1", Edge::End, secs(-1))]);
+        t.schema_version = v;
+        let n = normalize(t).unwrap_or_else(|e| panic!("schema {v}: {e}"));
+        assert_eq!(n.schema_version, SCHEMA_VERSION, "schema {v}");
+        apply_tx_mode(&p, &n, &mut MemIds::after(&p), ApplyMode::Client)
+            .unwrap_or_else(|e| panic!("schema {v}: {e}"));
+    }
+    // Newer and unknown versions are still the apply's to refuse.
+    for v in [0, SCHEMA_VERSION + 1] {
+        let mut t = tx(vec![trim("c1", Edge::End, secs(-1))]);
+        t.schema_version = v;
+        let n = normalize(t).unwrap();
+        let e = apply_tx_mode(&p, &n, &mut MemIds::after(&p), ApplyMode::Client).unwrap_err();
+        assert_eq!(e.code, "SCHEMA_VERSION", "schema {v}");
+    }
+}

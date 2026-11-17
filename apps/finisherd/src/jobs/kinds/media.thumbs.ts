@@ -12,7 +12,9 @@
 // - `prepare` writes the one-asset manifest (`ASSET_CHANGED` when the fingerprint moved) and lists
 //   in it the asset's `1080` proxy the cache holds (`attachProxies`, as `media.look` does: pinned
 //   `job:<id>` for the job's life, Decision 12, and released by the wiring's end hook), granting
-//   the worker the original and the proxy's files, read only.
+//   the worker the original and the proxy's files, read only; and hands it what the capability
+//   report left out (`extra.avoid`, `media/avoid.ts`), so neither source is decoded with a
+//   decoder the probe dropped.
 // - `onSucceeded`: the first item's error fails the job (so a waiting caller sees the cause and a
 //   poisoned item fails it `POISON_ITEM`); otherwise `out/<key>/` is committed by
 //   `MediaCache.commit` (rename, then insert) for the project that asked.
@@ -23,6 +25,7 @@ import type { ThumbsParams } from "@finisher/core-types";
 import type { MediaCache } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError, toFinError } from "../../errors.ts";
+import { avoidExtra } from "../../media/avoid.ts";
 import { mediaBatchMemory } from "../../media/memory.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
 import { jobDirs } from "../files.ts";
@@ -43,6 +46,8 @@ export interface ThumbsKindDeps {
   readonly cache: () => MediaCache | undefined;
   /** `<server-data>/jobs` (default: `join(serverData, "jobs")`). */
   readonly jobsRoot?: string;
+  /** The cached `media.capabilities` answer: what it left out goes to the worker as `extra.avoid` (originals and proxies). */
+  readonly report?: () => unknown;
 }
 
 /** The job's items: one per thumbnail, or per filmstrip sprite. */
@@ -117,7 +122,7 @@ export function mediaThumbsKind(deps: ThumbsKindDeps): KindSpec<ThumbsParams, un
         const cache = deps.cache();
         const proxyFiles = cache === undefined ? [] : yield* Effect.tryPromise({ try: () => cache.attachProxies(join(dirs.job, "in"), `job:${ctx.job.id}`, [projectId]), catch: toFinError });
         const reads = yield* Effect.promise(() => canonical([...done.sources, ...proxyFiles]));
-        return { extra: { rev: done.rev, reads } };
+        return { extra: { rev: done.rev, reads, ...avoidExtra(deps.report?.()) } };
       }),
     reads: readsOf,
     onSucceeded: (ctx) =>

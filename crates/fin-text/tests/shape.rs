@@ -520,3 +520,70 @@ fn shape_wasm32_identical() {
         "rerun with FIN_TEXT_BLESS=1 after review"
     );
 }
+
+/// Glyph-level facts of the real corpus' sequence and mark cases (audit RENDER-6), beyond
+/// their layout goldens: an emoji sequence is one glyph, a decomposed letter shapes as the
+/// precomposed one, a stress mark is a glyph of its own that moves nothing, and letter spacing
+/// goes around a ZWJ sequence, never inside it.
+#[test]
+fn real_sequences_and_marks() {
+    let real = common::real::real();
+    let Some((bytes, refs)) = common::real::load(&real) else {
+        return;
+    };
+    let m = Measurer::new(Arc::new(bytes));
+    let emoji = &refs["noto-color-emoji:regular"].sha256;
+    let shaped = |id: &str| {
+        let c = real.cases.iter().find(|c| c.id == id).unwrap();
+        let r = c.request(c.fonts.iter().map(|k| refs[k].clone()).collect());
+        (shape(&m, &r), r)
+    };
+    for id in ["emoji-flag", "emoji-zwj-family", "emoji-skin-tone"] {
+        let (s, _) = shaped(id);
+        let g = &s.words[0].glyphs;
+        assert!(
+            g.len() == 1 && g[0].font == *emoji,
+            "{id}: one emoji glyph, {g:?}"
+        );
+    }
+    // `й` and `и` + U+0306 are the same glyphs and box.
+    let (s, _) = shaped("decomposed-short-i");
+    assert_eq!(ids(&s.words[0]), ids(&s.words[1]));
+    assert_eq!(s.words[0].word_box.width, s.words[1].word_box.width);
+    // `за́мок`, `замо́к`: five letters and a mark each; the mark moves no letter.
+    let (s, r) = shaped("stress-mark");
+    let mut bare = r.clone();
+    bare.words = vec!["\u{437}\u{430}\u{43c}\u{43e}\u{43a}".into()];
+    let letters = ids(&shape(&m, &bare).words[0]);
+    for w in &s.words {
+        let (marks, kept): (Vec<u16>, Vec<u16>) =
+            ids(w).into_iter().partition(|g| !letters.contains(g));
+        assert_eq!((marks.len(), kept), (1, letters.clone()), "{w:?}");
+        assert_eq!(w.word_box.width, layout(&m, &bare).words[0].width);
+        // Attached by GPOS mark-to-base: on the lowercase vowel's anchor, on its baseline
+        // (no vertical offset), its origin moved left of the pen that follows the vowel.
+        let g = &w.glyphs;
+        let k = g.iter().position(|x| x.id == marks[0]).unwrap();
+        let (base, next) = (&g[k - 1], &g[k + 1]);
+        assert_eq!(g[k].y - base.y, 0.0, "{w:?}");
+        assert!(base.x < g[k].x && g[k].x < next.x, "{w:?}");
+    }
+    // Over a capital the anchor is higher: GPOS raises the same mark (about 11.4 px at 64).
+    let mut capital = r.clone();
+    capital.words = vec!["\u{410}\u{301}".into()];
+    let g = &shape(&m, &capital).words[0].glyphs;
+    assert_eq!(g.len(), 2, "{g:?}");
+    let raised = g[0].y - g[1].y;
+    assert!((8.0..16.0).contains(&raised), "raised {raised} px: {g:?}");
+    // `a` + ZWJ family + `b` is three clusters: two spacings of 0.25 em at 64 px.
+    let (s, r) = shaped("tracking-zwj");
+    assert_eq!(s.words[0].glyphs.len(), 3);
+    let mut plain = r.clone();
+    plain.style.letter_spacing = 0.0;
+    let tracked = layout(&m, &r).width - layout(&m, &plain).width;
+    assert_eq!(
+        tracked,
+        2 * 16 * 64,
+        "spacing between the three clusters only"
+    );
+}

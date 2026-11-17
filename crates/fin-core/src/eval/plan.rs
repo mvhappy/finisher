@@ -148,6 +148,26 @@ pub struct PlanCrop {
 pub struct SourceRef {
     pub asset: String,
     pub time: Rational,
+    /// A blended clip's source in-point, its `sourceIn` (plan 6D Decision 26, Owner question
+    /// 14): with `out`, the source range `[in, out)` its pair of frames stays inside while
+    /// `time` is in it. Written only when the layer's `frameBlend` is `blend`, so other plans
+    /// keep their bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Rational")]
+    pub r#in: Option<Rational>,
+    /// A blended clip's source out-point, `sourceIn + duration × speed` (plan 6D Decision 26,
+    /// owner amendment 2026-11-15): the end of the source range `in` starts. Written only
+    /// when the layer's `frameBlend` is `blend`, so other plans keep their bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Rational")]
+    pub out: Option<Rational>,
+}
+
+impl SourceRef {
+    /// The clip's source range `in..out`, when the plan carries both (a blended clip).
+    pub fn range(&self) -> Option<std::ops::Range<Rational>> {
+        Some(self.r#in?..self.out?)
+    }
 }
 
 /// One enabled effect with its parameters resolved at the plan's time. `params` holds the
@@ -176,14 +196,29 @@ pub enum PlanValue {
     },
 }
 
-/// The mask with its values resolved (`feather` and `choke` at least 0).
+/// The mask with its values resolved and the time its matte is read at.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MaskPlan {
+    /// The `matte` asset whose luma is the mask's alpha (sub-project 6 spec §11.3).
     pub matte: String,
+    /// The feather in timeline px, at least 0: a Gaussian of `σ = feather / 3` centred on the
+    /// (choked) edge.
     pub feather: f64,
+    /// The choke in timeline px, −1000…1000: a **positive** choke shrinks (erodes) the mask's
+    /// edge by that much, a **negative** one grows (dilates) it by `|choke|` (owner,
+    /// 2026-11-15, as After Effects' Mask Expansion and Resolve's Shrink/Grow). The edge is
+    /// moved first, then feathered, then inverted.
     pub choke: f64,
     pub invert: bool,
+    /// **The matte time** (plan 6D Decision 9): the time on the matte's own sample table its
+    /// frame is read at, by the nearest-frame rule (`frame_at`). Per layer kind: a **`clip`**
+    /// reads it at its source time (`source.time`: a producer writes one matte frame per
+    /// source frame, so a speed change or a slip follows the source); **every other kind**
+    /// (`image`, `caption`, `graphic`, `nested`, `adjustment`) at its `local` time (an image's
+    /// source time is always 0 and a graphic's is its template time, neither of which a
+    /// producer's frames follow). The engine reads it from the plan, never choosing itself.
+    pub time: Rational,
 }
 
 /// Which side of a transition a layer is.

@@ -152,18 +152,23 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
             .effective_size(Size::new(plan.resolution.width, plan.resolution.height))
             .map_err(job_error)?;
         let mut pics = Pictures::new(
-            Sources::new(&manifest, &mut warm.sources, &warm.probe),
+            Sources::new(&manifest, &mut warm.sources, &warm.backends),
             &warm.fonts,
+            &snapshot.project,
             &mut warm.pictures,
             &svg_checks,
             size,
             plan.resolution,
-        )
-        .with_pins(&snapshot.project.fonts);
+        );
         pics.sources.reads = LayerReads::look(params.originals);
         let state = warm.gpu.as_mut().expect("made above");
         let started = Instant::now();
         let rendered = state.compositor.render(&state.gpu, &plan, &mut pics, size);
+        // A caption whose glyphs are not the plan's fails the look (6D Decision 18).
+        if let Some(mut e) = pics.take_fatal() {
+            e.details["at"] = json!(t);
+            return Err(job_error(e));
+        }
         let src = &mut pics.sources;
         let frame_micros = micros_since(started);
         let (source, proxy_fallbacks, notices) = (
@@ -233,7 +238,8 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
         );
         frames.push(frame);
     }
-    let hw = first_decode.is_some_and(|(codec, _)| diag::decodes_in_hardware(&warm.caps, codec));
+    let hw =
+        first_decode.is_some_and(|(codec, _)| diag::decodes_in_hardware(&warm.backends, codec));
     if diagnostics {
         stats.media = Some(diag::job_media(&JobFacts {
             frames: &frames,

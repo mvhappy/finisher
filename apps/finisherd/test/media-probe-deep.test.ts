@@ -3,9 +3,9 @@
 // digest), `prepare` over a real project engine (the one-asset manifest, `ASSET_CHANGED`), the
 // whole job through a real `fin-workers media` (dav1d decodes the AV1 fixture; no GPU needed),
 // and the RPC's checks and params over a fake job engine.
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { FinError, JobView } from "@finisher/contracts";
 import type { ProbeDeepParams, ProbeDeepResult, RenderManifest } from "@finisher/core-types";
 import { type Engine, resolveMemoryRule, validateJobParams } from "@finisher/fin-node";
@@ -93,6 +93,25 @@ describe("the kind", () => {
     expect(probeDeepDedupe(params())).toBeUndefined();
   });
 
+  test("the capability digest leaves out the measured encode speed", () => {
+    // `intraFps` is timed on each probe (VideoToolbox's 736-771 fps on one M4): it says nothing
+    // of what decodes, so two runs of an unchanged machine digest the same.
+    const report = (fps: number, decoders = ["videotoolbox", "dav1d"]) => ({
+      codecs: [{ codec: "av1", backends: decoders.map((name) => ({ name, direction: "decode" })) }],
+      encoders: [{ backend: "videotoolbox", codec: "h264", hw: true, intraOnly: true, intraFps: fps, sessionLimit: 4 }],
+      worker: { renderVersion: 2 },
+    });
+    expect(capsDigest(report(736))).toBe(capsDigest(report(771)));
+    // What decodes, or anything else of the report, is in it.
+    expect(capsDigest(report(736, ["dav1d"]))).not.toBe(capsDigest(report(736)));
+    const fewer = { ...report(736), encoders: [{ ...report(736).encoders[0], sessionLimit: 2 }] };
+    expect(capsDigest(fewer)).not.toBe(capsDigest(report(736)));
+    // The report itself is left as it is.
+    const r = report(736);
+    capsDigest(r);
+    expect(r.encoders[0]!.intraFps).toBe(736);
+  });
+
   test("params are fin-media's ProbeDeepParams", () => {
     const ok = params({ display: { width: 1, height: 2 } });
     expect(validateJobParams(MEDIA_PROBE_DEEP, 1, ok)).toMatchObject({ ok: true, params: ok });
@@ -104,10 +123,15 @@ describe("the kind", () => {
 describe("the job", () => {
   async function setup() {
     const serverData = mkdtempSync(join(work, "sd-"));
-    const p = await lookProject(serverData, `${mkdtempSync(join(work, "proj-"))}/p`, media);
+    // The clip inside the project, stored relative: granted with the fixture's `fp-a1`.
+    const dir = join(realpathSync(mkdtempSync(join(work, "proj-"))), "p");
+    const clip = join(dir, "sources", "clip.mp4");
+    mkdirSync(dirname(clip), { recursive: true });
+    copyFileSync(media, clip);
+    const p = await lookProject(serverData, dir, clip);
     engines.push(p.engine);
     const t = await testEngine({ serverData, register: (r) => registerMediaKinds(r, { serverData, projects: projectsOf(p) }) });
-    return { p, t, serverData };
+    return { p, t, serverData, clip };
   }
 
   test("probe_deep_reports_backend_and_class", async () => {
@@ -115,23 +139,28 @@ describe("the job", () => {
     const v = await t.runJob(MEDIA_PROBE_DEEP, params({ projectId: p.engine.projectId, renderVersion: 1, capsDigest: "c" }), { project: p.engine.projectId });
     expect(v.state, JSON.stringify(v.error)).toBe("succeeded");
     const r = v.result as ProbeDeepResult;
-    expect(r).toMatchObject({ asset: "a1", fingerprint: "fp-a1", codec: "av1", decodable: true, backend: "dav1d", class: "software", hw: false });
-    expect(r.firstFrame).toEqual({ width: 160, height: 90, format: "i420" });
+    // The worker's first AV1 decoder (6B-1 Task 8): VideoToolbox (NV12) on a Mac that decodes
+    // AV1, else dav1d (I420).
+    expect(r).toMatchObject({ asset: "a1", fingerprint: "fp-a1", codec: "av1", decodable: true });
+    const vt = r.backend === "videotoolbox";
+    expect(r).toMatchObject(vt ? { class: "os", hw: true } : { backend: "dav1d", class: "software", hw: false });
+    if (vt) expect(process.platform).toBe("darwin");
+    expect(r.firstFrame).toEqual({ width: 160, height: 90, format: vt ? "nv12" : "i420" });
     expect(r.hdr).toBeUndefined();
   }, 120_000);
 
   test("prepare writes the one-asset manifest and grants the worker that file only", async () => {
-    const { p, serverData } = await setup();
+    const { p, serverData, clip } = await setup();
     const jobsRoot = join(serverData, "jobs");
     mkdirSync(join(jobsRoot, "j1"), { recursive: true });
     const k = mediaProbeDeepKind({ serverData, jobsRoot, projects: projectsOf(p) });
     const job = { id: "j1", params: params({ projectId: p.engine.projectId }) };
     const out = (await Effect.runPromise(k.prepare!({ job, attempt: 1, open: () => Effect.die(0) } as never) as Effect.Effect<{ extra: unknown }, FinError>)).extra;
-    expect(out).toEqual({ rev: 1, reads: [realpathSync(media)] });
-    expect(k.reads!(out, job.params)).toEqual([realpathSync(media)]);
+    expect(out).toEqual({ rev: 1, reads: [clip] });
+    expect(k.reads!(out, job.params)).toEqual([clip]);
     const m = JSON.parse(readFileSync(join(jobsRoot, "j1", "in", "manifest.json"), "utf8")) as RenderManifest;
     expect(m.assets).toHaveLength(1);
-    expect(m.assets[0]).toMatchObject({ asset: "a1", kind: "media", fingerprint: "fp-a1", original: { path: media } });
+    expect(m.assets[0]).toMatchObject({ asset: "a1", kind: "media", fingerprint: "fp-a1", original: { path: clip } });
   }, 60_000);
 
   test("a fingerprint that changed is ASSET_CHANGED, before any worker runs", async () => {

@@ -8,7 +8,10 @@ use super::*;
 use fin_codecs::audio::testing::wav::{WavFormat, wav};
 use fin_core::Interp;
 use fin_core::eval::{GainSegment, PanSegment};
+use fin_media::jobs::OriginalFile;
 use fin_media::jobs::{ManifestAsset, ManifestFonts, ManifestPcm};
+use std::path::Path;
+use std::rc::Rc;
 
 fn s(n: i64) -> Rational {
     Rational::from_int(n)
@@ -58,6 +61,7 @@ fn manifest(o: OriginalFile, pcm: Option<ManifestPcm>) -> RenderManifest {
             fingerprint: "fp".into(),
             original: Some(o),
             proxies: Vec::new(),
+            refused: None,
         }],
         fonts: ManifestFonts::default(),
         pcm: pcm.into_iter().map(|p| ("a1".to_string(), p)).collect(),
@@ -88,6 +92,7 @@ fn cuts(n: i64, len: Rational) -> AudioPlan {
                     interp: Interp::Linear,
                     u: [0.0, 1.0],
                     shapes: vec![],
+                    add: vec![],
                 }],
                 pan: vec![PanSegment {
                     from,
@@ -95,6 +100,7 @@ fn cuts(n: i64, len: Rational) -> AudioPlan {
                     pan: [0.0, 0.0],
                     interp: Interp::Linear,
                     u: [0.0, 1.0],
+                    add: vec![],
                 }],
                 effects: vec![],
             }
@@ -109,7 +115,7 @@ fn cuts(n: i64, len: Rational) -> AudioPlan {
 }
 
 fn run_pass(opener: &mut Opener<'_>, plan: &AudioPlan) -> fin_media::jobs::ListenStats {
-    let (plan, sources) = opener.sources(plan);
+    let (plan, sources) = opener.sources(plan).unwrap();
     let mut pass = Pass::new(&plan, sources).unwrap();
     let (start, end) = range(&plan).unwrap();
     let mut at = start;
@@ -128,6 +134,7 @@ fn cuts_of_one_original_at_increasing_offsets_decode_it_about_once() {
     let mut opener = Opener {
         manifest: &m,
         confine: None,
+        mode: Mode::Listen,
         verdicts: BTreeMap::new(),
         counters: Rc::default(),
         decoded_via: None,
@@ -168,6 +175,7 @@ fn a_cached_entry_that_fails_to_open_falls_back_to_the_decode() {
     let mut opener = Opener {
         manifest: &m,
         confine: None,
+        mode: Mode::Listen,
         verdicts: BTreeMap::from([("a1".to_string(), Verdict::Cached)]),
         counters: Rc::default(),
         decoded_via: None,
