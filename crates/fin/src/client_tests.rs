@@ -262,3 +262,96 @@ fn tcp_endpoint_connects_and_frames() {
         .unwrap();
     assert_eq!(e.code, "SERVER_UNAVAILABLE");
 }
+
+/// CLI-6 (D3): a request over the server's frame limit is refused here, before anything is
+/// written, as `FRAME_TOO_LARGE {max, size}` (exit 2), not sent to break the pipe and be
+/// reported as `SERVER_UNAVAILABLE` ("may have landed, retry with the same key").
+#[cfg(unix)]
+#[test]
+fn an_oversized_request_is_refused_before_it_is_written() {
+    use std::io::Read;
+    use std::os::unix::net::UnixListener;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s.sock");
+    let listener = UnixListener::bind(&path).unwrap();
+    let got = std::thread::spawn(move || {
+        let (mut conn, _) = listener.accept().unwrap();
+        let mut all = Vec::new();
+        let _ = conn.read_to_end(&mut all);
+        all.len()
+    });
+    let ep = Endpoint::Socket(path);
+    let mut client = Client::open(&ep, Duration::from_secs(5), None).unwrap();
+    let big = "x".repeat(MAX_LINE);
+    let err = client
+        .call("tx.commit", json!({ "blob": big }))
+        .unwrap_err();
+    assert_eq!(err.code, "FRAME_TOO_LARGE", "{err:?}");
+    assert_eq!(err.details["max"], MAX_LINE);
+    assert!(err.details["size"].as_u64().unwrap() > MAX_LINE as u64);
+    assert!(err.fix.as_deref().unwrap_or("").contains("smaller"));
+    assert_eq!(crate::output::exit_code(&err.code), 2);
+    drop(client);
+    assert_eq!(got.join().unwrap(), 0, "nothing reached the server");
+    // A request at the limit is sent.
+    assert!(frame_size_check(&"y".repeat(MAX_LINE)).is_ok());
+    assert!(frame_size_check(&"y".repeat(MAX_LINE + 1)).is_err());
+}
+
+/// CLI-3 (D4): a server that holds its answer past fin's ordinary read timeout. Answers the
+/// first request after `hold`.
+#[cfg(unix)]
+fn held_server(hold: Duration) -> (tempfile::TempDir, Endpoint) {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixListener;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s.sock");
+    let listener = UnixListener::bind(&path).unwrap();
+    std::thread::spawn(move || {
+        let (conn, _) = listener.accept().unwrap();
+        let mut io = BufReader::new(conn);
+        let mut line = String::new();
+        io.read_line(&mut line).unwrap();
+        let req: Value = serde_json::from_str(&line).unwrap();
+        std::thread::sleep(hold);
+        let exit = json!({ "_tag": "Exit", "requestId": req["id"], "exit": { "_tag": "Success", "value": { "held": req["tag"] } } });
+        let _ = io.get_mut().write_all(format!("{exit}\n").as_bytes());
+        let _ = io.read_line(&mut line);
+    });
+    (dir, Endpoint::Socket(path))
+}
+
+/// Each call the server legitimately holds (`look`, with or without `--no-wait`, `media probe`,
+/// `asset reprobe --deep`, an SVG `asset add`'s probe, `media caps`) is read past the ordinary
+/// timeout; an ordinary call held as long is `SERVER_TIMEOUT`.
+#[cfg(unix)]
+#[test]
+fn a_held_answer_outlives_the_ordinary_read_timeout() {
+    let ordinary = Duration::from_millis(200);
+    let hold = Duration::from_millis(700);
+    for (tag, payload) in [
+        ("media.look", json!({ "at": ["0"] })),
+        // `--no-wait`: the server still waits for the capability answer first (one deadline).
+        ("media.look", json!({ "at": ["0"], "wait": false })),
+        ("media.probeDeep", json!({ "asset": "a1" })),
+        ("asset.reprobe", json!({ "asset": "a1", "deep": true })),
+        ("asset.probe", json!({ "path": "/m/logo.svg" })),
+        ("media.capabilities", json!({})),
+    ] {
+        let (_dir, ep) = held_server(hold);
+        let mut c = Client::open(&ep, ordinary, None).unwrap();
+        let v = c
+            .call(tag, payload)
+            .unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        assert_eq!(v["held"], tag);
+    }
+    for (tag, payload) in [
+        ("tx.get", json!({ "txId": "t" })),
+        ("asset.reprobe", json!({ "asset": "a1" })),
+    ] {
+        let (_dir, ep) = held_server(hold);
+        let mut c = Client::open(&ep, ordinary, None).unwrap();
+        let e = c.call(tag, payload).unwrap_err();
+        assert_eq!(e.code, "SERVER_TIMEOUT", "{tag}: {e:?}");
+    }
+}

@@ -41,7 +41,7 @@ pub fn command_name(m: &ArgMatches) -> Option<String> {
 }
 
 /// The idempotency key a command runs with: the explicit `--idem-key`, else `call` for a
-/// write, else none.
+/// command that honours a key ([`crate::flag_guard::honours_idem_key`]), else none.
 pub fn default_idem_key(
     cmd: &registry::Command,
     explicit: Option<&str>,
@@ -49,7 +49,7 @@ pub fn default_idem_key(
 ) -> Option<String> {
     match (explicit, call) {
         (Some(k), _) => Some(k.to_string()),
-        (None, Some(c)) if cmd.write => Some(c.to_string()),
+        (None, Some(c)) if crate::flag_guard::honours_idem_key(cmd) => Some(c.to_string()),
         _ => None,
     }
 }
@@ -79,7 +79,7 @@ fn apply_with(
     let Some(cmd) = command.and_then(registry::find) else {
         return Ok(());
     };
-    if !cmd.write || globals.idem_key.is_some() || !set {
+    if !crate::flag_guard::honours_idem_key(cmd) || globals.idem_key.is_some() || !set {
         return Ok(());
     }
     let call = call.filter(|c| valid_call(c)).ok_or_else(|| {
@@ -116,6 +116,12 @@ mod tests {
             call
         );
         assert_eq!(default_idem_key(cmd("view"), None, call), None);
+        // A write whose RPC takes no key (CLI-1): FIN_CALL would go unheard.
+        assert_eq!(default_idem_key(cmd("review.comment"), None, call), None);
+        assert_eq!(
+            default_idem_key(cmd("review.merge"), None, call).as_deref(),
+            call
+        );
         assert_eq!(
             default_idem_key(cmd("clip.trim"), Some("mine"), call).as_deref(),
             Some("mine")

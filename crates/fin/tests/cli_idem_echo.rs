@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use support::{Server, fin, fin_cmd, finish, media, media_av, ok};
+use support::{Server, assert_error, fin, fin_cmd, finish, media, media_av, ok};
 
 /// A server and a project `film` holding `av.mp4` (10 s, video and audio) as a1 and `v.mp4`
 /// (10 s, video only) as a2, with c1 (a2, 0–4 s) and c2 (a2, 4–8 s) on t1.
@@ -309,9 +309,12 @@ fn keyed_move_split_and_clip_delete_retries_echo_the_commit() {
 
 /// Revs are per branch: a retry whose default branch moved (`fin branch default`, `fin try
 /// drop`) reads another branch, which may be at the commit's rev number without holding it.
+/// Since D3 the key is bound to its branch: that retry is `IDEM_KEY_REUSED` (it once echoed the
+/// other branch's commit), and back on the key's branch it echoes the commit.
 #[test]
-fn keyed_retry_after_the_default_branch_moved_echoes_the_commit() {
-    let (server, dir) = setup!("keyed_retry_after_the_default_branch_moved_echoes_the_commit");
+fn keyed_retry_after_the_default_branch_moved_is_refused_then_echoes_on_its_branch() {
+    let (server, dir) =
+        setup!("keyed_retry_after_the_default_branch_moved_is_refused_then_echoes_on_its_branch");
     let t = T(&server, &dir);
     t.run(&["branch", "new", "side"]);
     t.run(&["branch", "default", "side"]);
@@ -332,6 +335,15 @@ fn keyed_retry_after_the_default_branch_moved_echoes_the_commit() {
         assert!(t.rev().as_u64() < first["rev"].as_u64(), "{first}");
         t.run(&["marker", "add", "--at", "0", "--label", "x"]);
     }
+    let refused = fin(&t.0.sd, t.1, &trim);
+    assert_error(&refused, 3, "IDEM_KEY_REUSED");
+    assert_eq!(
+        refused.json["error"]["details"]["branch"], "br1",
+        "{}",
+        refused.stdout
+    );
+    assert_eq!(refused.json["error"]["details"]["requestedBranch"], "main");
+    t.run(&["branch", "default", "side"]);
     let again = t.run(&trim);
     assert_eq!(again, first);
 }
