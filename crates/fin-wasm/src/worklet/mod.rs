@@ -97,6 +97,9 @@ pub struct Stats {
     pub missing: usize,
     /// Effects of kinds this engine does not know (skipped).
     pub skipped_effects: usize,
+    /// NaN and ±inf source samples read as silence (readiness audit RENDER-2), over every
+    /// mixer this worklet has built.
+    pub non_finite: u64,
 }
 
 struct Source {
@@ -192,6 +195,9 @@ impl Worklet {
         for (ix, &id) in ids.iter().enumerate() {
             let n = mixer.cursors(ix);
             self.sources[id].windows.borrow_mut().ensure_slots(n);
+        }
+        if let Ok(old) = &self.mixer {
+            self.stats.non_finite += old.non_finite_total();
         }
         self.stats.missing = mixer.missing().len();
         self.stats.skipped_effects = mixer.skipped_effects().len();
@@ -290,7 +296,10 @@ impl Worklet {
                 self.stats.quanta += 1;
             }
             // The items were partly advanced (`Mixer::render`): drop the mixer.
-            Err(ref e) => self.mixer = Err(e.clone()),
+            Err(ref e) => {
+                self.stats.non_finite += mixer.non_finite_total();
+                self.mixer = Err(e.clone());
+            }
         }
         done
     }
@@ -299,6 +308,9 @@ impl Worklet {
     pub fn stats(&self) -> Stats {
         let mut s = self.stats.clone();
         s.position = self.position;
+        if let Ok(m) = &self.mixer {
+            s.non_finite += m.non_finite_total();
+        }
         for src in &self.sources {
             let w = src.windows.borrow();
             s.underrun_frames += w.underrun_frames;

@@ -302,7 +302,7 @@ describe("a look's svg-checks.json", () => {
     const ensured: string[] = [];
     const checks: Pick<SvgChecks, "passing" | "ensure"> = {
       passing: async (fp) => (fp === "fp-pass" ? { fingerprint: fp, blake3: "b".repeat(64), raster: { width: 4096, height: 4096 } } : undefined),
-      ensure: async (fp, path) => void ensured.push(`${fp} ${path}`),
+      ensure: async (fp, path) => (ensured.push(`${fp} ${path}`), { kind: "verdict" as const }),
     };
     await writeLookSvgChecks(inDir, checks);
     const file = JSON.parse(readFileSync(join(inDir, "svg-checks.json"), "utf8")) as SvgChecksFile;
@@ -365,6 +365,29 @@ describe("a look's background check (ensure)", () => {
     await new Promise((r) => setTimeout(r, 400));
     await checks.ensure(fp, path);
     expect(submits).toBe(2);
+  });
+
+  // D4 (Batch Q review of CLI-3): a second run after a lost staging shares the first's deadline,
+  // so `asset.probe` is held at most the budget table's wait, not twice it.
+  test("a second run of a check gets what is left of one deadline", async () => {
+    const waits: number[] = [];
+    let runs = 0;
+    const checks = makeSvgChecks({
+      serverData: mkdtempSync(join(work, "sd-")),
+      waitMs: 600,
+      engine: () => ({
+        submit: () => Effect.sync(() => ({ id: `j${++runs}` }) as JobView),
+        wait: (_ids, opts) => {
+          waits.push(opts.timeoutMs);
+          const lost = { id: `j${runs}`, state: "failed", error: { code: "JOB_INPUT_INVALID", message: "staging gone", details: {} } } as unknown as JobView;
+          return Effect.as(Effect.sleep(runs === 1 ? 400 : 0), [lost]);
+        },
+      }),
+    });
+    await Effect.runPromiseExit(checks.check("ab".repeat(32), "stage"));
+    expect(runs).toBe(2);
+    expect(waits[0]).toBeLessThanOrEqual(600);
+    expect(waits[1]).toBeLessThanOrEqual(600 - 400 + 20);
   });
 
   // Optional item of the re-review of fd583fd4: a look meeting many unchecked SVGs stages them

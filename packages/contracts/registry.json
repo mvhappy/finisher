@@ -9,6 +9,7 @@
         "dir",
         "name"
       ],
+      "mutates": true,
       "name": "project.create",
       "rpcs": [
         {
@@ -25,6 +26,7 @@
       "identity": [
         "dir"
       ],
+      "mutates": true,
       "name": "project.open",
       "rpcs": [
         {
@@ -39,6 +41,7 @@
       "identity": [
         "projectId"
       ],
+      "mutates": false,
       "name": "project.status",
       "rpcs": [
         {
@@ -53,6 +56,7 @@
       "identity": [
         "projectId"
       ],
+      "mutates": true,
       "name": "project.takeover",
       "rpcs": [
         {
@@ -67,6 +71,7 @@
       "identity": [
         "projectId"
       ],
+      "mutates": false,
       "name": "project.verify",
       "rpcs": [
         {
@@ -81,6 +86,7 @@
       "identity": [
         "projectId"
       ],
+      "mutates": true,
       "name": "project.rebuild",
       "rpcs": [
         {
@@ -95,6 +101,7 @@
       "identity": [
         "projectId"
       ],
+      "mutates": true,
       "name": "project.compact",
       "rpcs": [
         {
@@ -114,6 +121,7 @@
         "importDir",
         "dismiss"
       ],
+      "mutates": true,
       "name": "project.recover",
       "rpcs": [
         {
@@ -128,6 +136,7 @@
       "identity": [
         "projectId"
       ],
+      "mutates": true,
       "name": "project.acknowledge",
       "rpcs": [
         {
@@ -145,6 +154,7 @@
       "identity": [
         "projectId"
       ],
+      "mutates": false,
       "name": "status",
       "rpcs": [
         {
@@ -164,6 +174,7 @@
         "timeline",
         "at"
       ],
+      "mutates": false,
       "name": "look",
       "rpcs": [
         {
@@ -182,10 +193,37 @@
         "from",
         "to"
       ],
+      "mutates": false,
       "name": "listen",
       "rpcs": [
         {
           "method": "media.listen"
+        }
+      ],
+      "write": false
+    },
+    {
+      "argKinds": {
+        "out": "path"
+      },
+      "group": "read",
+      "identity": [
+        "projectId",
+        "branch",
+        "timeline",
+        "from",
+        "to",
+        "template",
+        "out"
+      ],
+      "mutates": true,
+      "name": "render",
+      "rpcs": [
+        {
+          "method": "media.render"
+        },
+        {
+          "method": "media.templates"
         }
       ],
       "write": false
@@ -197,6 +235,7 @@
         "projectId",
         "branch"
       ],
+      "mutates": false,
       "name": "view",
       "rpcs": [],
       "write": false
@@ -209,6 +248,7 @@
         "from",
         "name"
       ],
+      "mutates": true,
       "name": "branch.new",
       "rpcs": [
         {
@@ -224,6 +264,7 @@
         "projectId",
         "all"
       ],
+      "mutates": false,
       "name": "branch.ls",
       "rpcs": [
         {
@@ -240,6 +281,7 @@
         "branch",
         "name"
       ],
+      "mutates": true,
       "name": "branch.rename",
       "rpcs": [
         {
@@ -261,6 +303,7 @@
         "branch",
         "archived"
       ],
+      "mutates": true,
       "name": "branch.archive",
       "rpcs": [
         {
@@ -278,6 +321,7 @@
       "argKinds": {},
       "group": "branch",
       "identity": [],
+      "mutates": true,
       "name": "branch.default",
       "rpcs": [],
       "write": false
@@ -290,6 +334,7 @@
         "branch",
         "name"
       ],
+      "mutates": true,
       "name": "checkpoint",
       "rpcs": [
         {
@@ -306,6 +351,7 @@
         "branch",
         "to"
       ],
+      "mutates": true,
       "name": "undo",
       "rpcs": [
         {
@@ -321,6 +367,7 @@
         "projectId",
         "branch"
       ],
+      "mutates": true,
       "name": "redo",
       "rpcs": [
         {
@@ -337,6 +384,7 @@
         "from",
         "into"
       ],
+      "mutates": true,
       "name": "merge",
       "rpcs": [
         {
@@ -353,6 +401,7 @@
         "origin",
         "into"
       ],
+      "mutates": true,
       "name": "cherry-pick",
       "rpcs": [
         {
@@ -371,6 +420,7 @@
         "drops",
         "undrops"
       ],
+      "mutates": true,
       "name": "drop",
       "rpcs": [
         {
@@ -387,6 +437,7 @@
         "source",
         "into"
       ],
+      "mutates": true,
       "name": "review.request",
       "rpcs": [
         {
@@ -403,6 +454,7 @@
         "state",
         "kind"
       ],
+      "mutates": false,
       "name": "review.ls",
       "rpcs": [
         {
@@ -417,6 +469,7 @@
       "identity": [
         "itemId"
       ],
+      "mutates": false,
       "name": "review.show",
       "rpcs": [
         {
@@ -431,6 +484,7 @@
       "identity": [
         "itemId"
       ],
+      "mutates": true,
       "name": "review.refresh",
       "rpcs": [
         {
@@ -446,6 +500,7 @@
         "itemId",
         "txId"
       ],
+      "mutates": true,
       "name": "review.comment",
       "rpcs": [
         {
@@ -462,6 +517,7 @@
         "decisions.*.txId",
         "decisions.*.decision"
       ],
+      "mutates": true,
       "name": "review.decide",
       "rpcs": [
         {
@@ -477,6 +533,7 @@
         "itemId",
         "acceptPending"
       ],
+      "mutates": true,
       "name": "review.merge",
       "rpcs": [
         {
@@ -492,6 +549,7 @@
         "itemId",
         "state"
       ],
+      "mutates": true,
       "name": "review.close",
       "rpcs": [
         {
@@ -508,6 +566,7 @@
         "mergeId",
         "branch"
       ],
+      "mutates": true,
       "name": "revert",
       "rpcs": [
         {
@@ -524,6 +583,7 @@
         "from",
         "name"
       ],
+      "mutates": true,
       "name": "try",
       "rpcs": [
         {
@@ -540,6 +600,7 @@
         "from",
         "into"
       ],
+      "mutates": true,
       "name": "try.keep",
       "rpcs": [
         {
@@ -556,6 +617,7 @@
         "branch",
         "archived"
       ],
+      "mutates": true,
       "name": "try.drop",
       "rpcs": [
         {
@@ -577,6 +639,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "asset.add",
       "rpcs": [
         {
@@ -596,6 +659,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "clip.insert",
       "rpcs": [
         {
@@ -622,6 +686,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "clip.trim",
       "rpcs": [
         {
@@ -647,6 +712,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "clip.delete",
       "rpcs": [
         {
@@ -672,6 +738,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "image.insert",
       "rpcs": [
         {
@@ -692,6 +759,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "graphic.insert",
       "rpcs": [
         {
@@ -712,6 +780,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "item.insert",
       "rpcs": [
         {
@@ -732,6 +801,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "item.move",
       "rpcs": [
         {
@@ -751,6 +821,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "item.split",
       "rpcs": [
         {
@@ -770,6 +841,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "item.delete",
       "rpcs": [
         {
@@ -795,6 +867,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "item.trim",
       "rpcs": [
         {
@@ -820,6 +893,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "item.slip",
       "rpcs": [
         {
@@ -839,6 +913,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "item.slide",
       "rpcs": [
         {
@@ -858,6 +933,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "item.link",
       "rpcs": [
         {
@@ -877,6 +953,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "item.unlink",
       "rpcs": [
         {
@@ -896,6 +973,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "transition.set",
       "rpcs": [
         {
@@ -915,6 +993,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "transition.remove",
       "rpcs": [
         {
@@ -934,6 +1013,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "track.add",
       "rpcs": [
         {
@@ -953,6 +1033,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "track.remove",
       "rpcs": [
         {
@@ -972,6 +1053,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "track.move",
       "rpcs": [
         {
@@ -991,6 +1073,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "track.set",
       "rpcs": [
         {
@@ -1010,6 +1093,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "timeline.add",
       "rpcs": [
         {
@@ -1029,6 +1113,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "timeline.set",
       "rpcs": [
         {
@@ -1048,6 +1133,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "timeline.remove",
       "rpcs": [
         {
@@ -1067,6 +1153,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "marker.add",
       "rpcs": [
         {
@@ -1086,6 +1173,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "marker.set",
       "rpcs": [
         {
@@ -1105,6 +1193,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "marker.remove",
       "rpcs": [
         {
@@ -1124,6 +1213,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "bin.add",
       "rpcs": [
         {
@@ -1143,6 +1233,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "bin.move",
       "rpcs": [
         {
@@ -1162,6 +1253,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "bin.remove",
       "rpcs": [
         {
@@ -1181,6 +1273,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "asset.move",
       "rpcs": [
         {
@@ -1200,6 +1293,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "asset.remove",
       "rpcs": [
         {
@@ -1219,6 +1313,7 @@
         "branch",
         "asset"
       ],
+      "mutates": true,
       "name": "asset.reprobe",
       "rpcs": [
         {
@@ -1241,6 +1336,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "param.set",
       "rpcs": [
         {
@@ -1260,6 +1356,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "keyframe.set",
       "rpcs": [
         {
@@ -1279,6 +1376,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "keyframe.remove",
       "rpcs": [
         {
@@ -1298,6 +1396,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "effect.add",
       "rpcs": [
         {
@@ -1317,6 +1416,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "effect.remove",
       "rpcs": [
         {
@@ -1336,6 +1436,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "effect.move",
       "rpcs": [
         {
@@ -1355,6 +1456,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "mask.set",
       "rpcs": [
         {
@@ -1374,6 +1476,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "mask.remove",
       "rpcs": [
         {
@@ -1396,6 +1499,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "caption.import",
       "rpcs": [
         {
@@ -1416,6 +1520,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "caption.set-text",
       "rpcs": [
         {
@@ -1435,6 +1540,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "caption.split",
       "rpcs": [
         {
@@ -1454,6 +1560,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "caption.merge",
       "rpcs": [
         {
@@ -1473,6 +1580,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "caption.style",
       "rpcs": [
         {
@@ -1492,6 +1600,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "style.add",
       "rpcs": [
         {
@@ -1511,6 +1620,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "style.set",
       "rpcs": [
         {
@@ -1530,6 +1640,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "style.remove",
       "rpcs": [
         {
@@ -1545,6 +1656,7 @@
       "argKinds": {},
       "group": "style",
       "identity": [],
+      "mutates": false,
       "name": "style.ls",
       "rpcs": [],
       "write": false
@@ -1558,6 +1670,7 @@
         "timeline",
         "at"
       ],
+      "mutates": false,
       "name": "eval.frame",
       "rpcs": [
         {
@@ -1576,6 +1689,7 @@
         "from",
         "to"
       ],
+      "mutates": false,
       "name": "eval.audio",
       "rpcs": [
         {
@@ -1588,6 +1702,7 @@
       "argKinds": {},
       "group": "media",
       "identity": [],
+      "mutates": false,
       "name": "media.caps",
       "rpcs": [
         {
@@ -1600,6 +1715,7 @@
       "argKinds": {},
       "group": "cache",
       "identity": [],
+      "mutates": false,
       "name": "cache.status",
       "rpcs": [
         {
@@ -1614,6 +1730,7 @@
       "identity": [
         "toGiB"
       ],
+      "mutates": true,
       "name": "cache.gc",
       "rpcs": [
         {
@@ -1630,6 +1747,7 @@
         "branch",
         "asset"
       ],
+      "mutates": false,
       "name": "media.probe",
       "rpcs": [
         {
@@ -1648,6 +1766,7 @@
         "tier",
         "codec"
       ],
+      "mutates": false,
       "name": "media.proxy",
       "rpcs": [
         {
@@ -1664,6 +1783,7 @@
         "branch",
         "asset"
       ],
+      "mutates": false,
       "name": "media.status",
       "rpcs": [
         {
@@ -1684,6 +1804,7 @@
         "maxSide",
         "tileHeight"
       ],
+      "mutates": false,
       "name": "media.thumbs",
       "rpcs": [
         {
@@ -1701,6 +1822,7 @@
         "asset",
         "recipe"
       ],
+      "mutates": false,
       "name": "media.pcm",
       "rpcs": [
         {
@@ -1717,6 +1839,7 @@
         "branch",
         "asset"
       ],
+      "mutates": false,
       "name": "media.wave",
       "rpcs": [
         {
@@ -1729,6 +1852,7 @@
       "argKinds": {},
       "group": "fonts",
       "identity": [],
+      "mutates": false,
       "name": "fonts.ls",
       "rpcs": [
         {
@@ -1746,6 +1870,7 @@
         "keys",
         "pinned"
       ],
+      "mutates": true,
       "name": "fonts.fetch",
       "rpcs": [
         {
@@ -1758,6 +1883,7 @@
       "argKinds": {},
       "group": "fonts",
       "identity": [],
+      "mutates": false,
       "name": "fonts.status",
       "rpcs": [
         {
@@ -1774,6 +1900,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "fonts.pin",
       "rpcs": [
         {
@@ -1793,6 +1920,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "fonts.repin",
       "rpcs": [
         {
@@ -1812,6 +1940,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "fonts.unpin",
       "rpcs": [
         {
@@ -1827,6 +1956,7 @@
       "argKinds": {},
       "group": "diagnostics",
       "identity": [],
+      "mutates": false,
       "name": "diagnostics.show",
       "rpcs": [
         {
@@ -1839,6 +1969,7 @@
       "argKinds": {},
       "group": "diagnostics",
       "identity": [],
+      "mutates": false,
       "name": "diagnostics.export",
       "rpcs": [
         {
@@ -1853,6 +1984,7 @@
       "identity": [
         "selector"
       ],
+      "mutates": true,
       "name": "diagnostics.purge",
       "rpcs": [
         {
@@ -1867,6 +1999,7 @@
       "identity": [
         "projectId"
       ],
+      "mutates": true,
       "name": "diagnostics.project",
       "rpcs": [
         {
@@ -1879,6 +2012,7 @@
       "argKinds": {},
       "group": "diagnostics",
       "identity": [],
+      "mutates": true,
       "name": "diagnostics.consent",
       "rpcs": [
         {
@@ -1894,6 +2028,7 @@
         "projectId",
         "branch"
       ],
+      "mutates": false,
       "name": "track.ls",
       "rpcs": [],
       "write": false
@@ -1905,6 +2040,7 @@
         "projectId",
         "branch"
       ],
+      "mutates": false,
       "name": "asset.ls",
       "rpcs": [],
       "write": false
@@ -1916,6 +2052,7 @@
         "projectId",
         "branch"
       ],
+      "mutates": false,
       "name": "bin.ls",
       "rpcs": [],
       "write": false
@@ -1927,6 +2064,7 @@
         "projectId",
         "branch"
       ],
+      "mutates": false,
       "name": "effect.ls",
       "rpcs": [],
       "write": false
@@ -1938,6 +2076,7 @@
         "projectId",
         "branch"
       ],
+      "mutates": false,
       "name": "log",
       "rpcs": [
         {
@@ -1954,6 +2093,7 @@
         "kind",
         "registry"
       ],
+      "mutates": false,
       "name": "plugin.search",
       "rpcs": [
         {
@@ -1968,6 +2108,7 @@
       "identity": [
         "id"
       ],
+      "mutates": false,
       "name": "plugin.info",
       "rpcs": [
         {
@@ -1980,6 +2121,7 @@
       "argKinds": {},
       "group": "plugin",
       "identity": [],
+      "mutates": false,
       "name": "plugin.ls",
       "rpcs": [
         {
@@ -1994,6 +2136,7 @@
       "identity": [
         "id"
       ],
+      "mutates": true,
       "name": "plugin.suggest",
       "rpcs": [
         {
@@ -2012,6 +2155,7 @@
         "planId",
         "digest"
       ],
+      "mutates": true,
       "name": "plugin.install",
       "rpcs": [
         {
@@ -2042,6 +2186,7 @@
         "version",
         "registry"
       ],
+      "mutates": true,
       "name": "plugin.update",
       "rpcs": [
         {
@@ -2059,6 +2204,7 @@
       "identity": [
         "id"
       ],
+      "mutates": true,
       "name": "plugin.rm",
       "rpcs": [
         {
@@ -2073,6 +2219,7 @@
       "identity": [
         "id"
       ],
+      "mutates": true,
       "name": "plugin.enable",
       "rpcs": [
         {
@@ -2087,6 +2234,7 @@
       "identity": [
         "id"
       ],
+      "mutates": true,
       "name": "plugin.disable",
       "rpcs": [
         {
@@ -2099,6 +2247,7 @@
       "argKinds": {},
       "group": "plugin",
       "identity": [],
+      "mutates": false,
       "name": "plugin.commands",
       "rpcs": [
         {
@@ -2111,6 +2260,7 @@
       "argKinds": {},
       "group": "registry",
       "identity": [],
+      "mutates": false,
       "name": "registry.ls",
       "rpcs": [
         {
@@ -2125,6 +2275,7 @@
       "identity": [
         "id"
       ],
+      "mutates": false,
       "name": "registry.status",
       "rpcs": [
         {
@@ -2139,6 +2290,7 @@
       "identity": [
         "id"
       ],
+      "mutates": true,
       "name": "registry.refresh",
       "rpcs": [
         {
@@ -2157,6 +2309,7 @@
         "cfg",
         "root"
       ],
+      "mutates": true,
       "name": "registry.add",
       "rpcs": [
         {
@@ -2171,6 +2324,7 @@
       "identity": [
         "id"
       ],
+      "mutates": true,
       "name": "registry.rm",
       "rpcs": [
         {
@@ -2185,6 +2339,7 @@
       "identity": [
         "rootSha256"
       ],
+      "mutates": true,
       "name": "registry.forget",
       "rpcs": [
         {
@@ -2202,6 +2357,7 @@
         "project",
         "mine"
       ],
+      "mutates": false,
       "name": "job.ls",
       "rpcs": [
         {
@@ -2216,6 +2372,7 @@
       "identity": [
         "job"
       ],
+      "mutates": false,
       "name": "job.show",
       "rpcs": [
         {
@@ -2230,6 +2387,7 @@
       "identity": [
         "job"
       ],
+      "mutates": true,
       "name": "job.cancel",
       "rpcs": [
         {
@@ -2244,6 +2402,7 @@
       "identity": [
         "job"
       ],
+      "mutates": true,
       "name": "job.pause",
       "rpcs": [
         {
@@ -2258,6 +2417,7 @@
       "identity": [
         "job"
       ],
+      "mutates": true,
       "name": "job.resume",
       "rpcs": [
         {
@@ -2273,6 +2433,7 @@
         "ids",
         "any"
       ],
+      "mutates": false,
       "name": "wait",
       "rpcs": [
         {
@@ -2285,6 +2446,7 @@
       "argKinds": {},
       "group": "library",
       "identity": [],
+      "mutates": false,
       "name": "library.ls",
       "rpcs": [
         {
@@ -2299,6 +2461,7 @@
       "identity": [
         "id"
       ],
+      "mutates": false,
       "name": "library.status",
       "rpcs": [
         {
@@ -2315,6 +2478,7 @@
         "full",
         "dirs"
       ],
+      "mutates": true,
       "name": "library.scan",
       "rpcs": [
         {
@@ -2332,6 +2496,7 @@
         "state",
         "kind"
       ],
+      "mutates": false,
       "name": "library.files",
       "rpcs": [
         {
@@ -2348,6 +2513,7 @@
         "path",
         "fileId"
       ],
+      "mutates": false,
       "name": "library.show",
       "rpcs": [
         {
@@ -2363,6 +2529,7 @@
         "query",
         "libraries"
       ],
+      "mutates": false,
       "name": "library.search",
       "rpcs": [
         {
@@ -2377,6 +2544,7 @@
       "identity": [
         "id"
       ],
+      "mutates": true,
       "name": "library.set",
       "rpcs": [
         {
@@ -2392,6 +2560,7 @@
         "query",
         "libraries"
       ],
+      "mutates": false,
       "name": "search",
       "rpcs": [
         {
@@ -2406,6 +2575,7 @@
       "identity": [
         "id"
       ],
+      "mutates": false,
       "name": "approval.wait",
       "rpcs": [
         {
@@ -2421,6 +2591,7 @@
         "sessionId",
         "status"
       ],
+      "mutates": false,
       "name": "approval.ls",
       "rpcs": [
         {
@@ -2435,6 +2606,7 @@
       "identity": [
         "role"
       ],
+      "mutates": true,
       "name": "agent.spawn",
       "rpcs": [
         {
@@ -2449,6 +2621,7 @@
       "identity": [
         "ids"
       ],
+      "mutates": false,
       "name": "agent.wait",
       "rpcs": [
         {
@@ -2461,6 +2634,7 @@
       "argKinds": {},
       "group": "agent",
       "identity": [],
+      "mutates": false,
       "name": "agent.ls",
       "rpcs": [
         {
@@ -2475,6 +2649,7 @@
       "identity": [
         "sessionId"
       ],
+      "mutates": true,
       "name": "agent.send",
       "rpcs": [
         {
@@ -2489,6 +2664,7 @@
       "identity": [
         "sessionId"
       ],
+      "mutates": true,
       "name": "agent.stop",
       "rpcs": [
         {
@@ -2503,6 +2679,7 @@
       "identity": [
         "sessionId"
       ],
+      "mutates": true,
       "name": "agent.rollback",
       "rpcs": [
         {
@@ -2517,6 +2694,7 @@
       "identity": [
         "sessionId"
       ],
+      "mutates": true,
       "name": "agent.resume",
       "rpcs": [
         {
@@ -2531,6 +2709,7 @@
       "identity": [
         "sessionId"
       ],
+      "mutates": true,
       "name": "agent.interrupt",
       "rpcs": [
         {
@@ -2547,6 +2726,7 @@
         "tx.branch",
         "tx.ops"
       ],
+      "mutates": true,
       "name": "batch",
       "rpcs": [
         {
@@ -2559,6 +2739,7 @@
       "argKinds": {},
       "group": "meta",
       "identity": [],
+      "mutates": false,
       "name": "help",
       "rpcs": [],
       "write": false
@@ -2567,6 +2748,7 @@
       "argKinds": {},
       "group": "meta",
       "identity": [],
+      "mutates": false,
       "name": "whoami",
       "rpcs": [],
       "write": false
@@ -2575,6 +2757,7 @@
       "argKinds": {},
       "group": "meta",
       "identity": [],
+      "mutates": false,
       "name": "schema",
       "rpcs": [],
       "write": false
@@ -2583,6 +2766,7 @@
       "argKinds": {},
       "group": "meta",
       "identity": [],
+      "mutates": false,
       "name": "schema.param",
       "rpcs": [],
       "write": false
@@ -2597,6 +2781,7 @@
         "name",
         "args"
       ],
+      "mutates": true,
       "name": "plugin:<id>/<command>",
       "rpcs": [
         {

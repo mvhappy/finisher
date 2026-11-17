@@ -24,15 +24,20 @@ fn internal(message: &str) -> CoreError {
     CoreError::new("INTERNAL", message.to_string())
 }
 
-/// Checks a source's answer: its own layout, exactly `frames` frames.
-fn check_read(buf: &Canonical, layout: SourceLayout, frames: usize) -> Result<(), CoreError> {
-    let ok = match (buf, layout) {
+/// Checks a source's answer (its own layout, exactly `frames` frames) and makes every NaN or
+/// ±inf in it silence (readiness audit RENDER-2: one latched the item's IIR effect state, and
+/// then the meter, normalisation and the limiter saw a silent mix), answering how many.
+fn check_read(buf: &mut Canonical, layout: SourceLayout, frames: usize) -> Result<u64, CoreError> {
+    let ok = match (&*buf, layout) {
         (Canonical::Mono(m), SourceLayout::Mono) => m.len() == frames,
         (Canonical::Stereo(s), SourceLayout::Stereo) => s.l.len() == frames && s.r.len() == frames,
         _ => false,
     };
     if ok {
-        Ok(())
+        Ok(match buf {
+            Canonical::Mono(m) => finite(m),
+            Canonical::Stereo(s) => finite(&mut s.l) + finite(&mut s.r),
+        })
     } else {
         Err(internal(
             "a PCM source answered with another layout or length than asked",
@@ -62,6 +67,16 @@ fn reserve_canonical(buf: &mut Canonical, layout: SourceLayout, frames: usize) {
 /// The source frames a stretch pushes through WSOLA at a time: a long read (a catch-up) is
 /// fed in pieces, its unplayed output dropped between them.
 const FEED: usize = 4_096;
+
+/// Zeroes the non-finite samples of `x`, answering how many there were.
+fn finite(x: &mut [f32]) -> u64 {
+    let mut n = 0;
+    for v in x.iter_mut().filter(|v| !v.is_finite()) {
+        *v = 0.0;
+        n += 1;
+    }
+    n
+}
 
 /// The first source frame of a read of `frames` frames at `rel` frames past `anchor`;
 /// `TIME_OVERFLOW` unless the whole range's exclusive end fits an `i64`.
@@ -131,7 +146,8 @@ impl Stretch {
     /// chunks of at most [`FEED`] frames, dropping the output frames before item frame `keep`
     /// as they come (they are never played), so the pending output stays short whatever the
     /// read's length. WSOLA's output does not depend on how its input is chunked, so neither
-    /// the chunking nor the dropping changes a sample.
+    /// the chunking nor the dropping changes a sample. Answers the non-finite source samples
+    /// read (made silence before WSOLA sees them, readiness audit RENDER-2).
     fn push(
         &mut self,
         src: &mut dyn PcmSource,
@@ -139,14 +155,14 @@ impl Stretch {
         layout: SourceLayout,
         upto: u64,
         keep: u64,
-    ) -> Result<(), CoreError> {
+    ) -> Result<u64, CoreError> {
         if upto <= self.pushed {
-            return Ok(());
+            return Ok(0);
         }
         let k = usize::try_from(upto - self.pushed)
             .map_err(|_| internal("a stretch read does not fit memory"))?;
         src.read(read_at(anchor, self.pushed, k)?, k, &mut self.feed)?;
-        check_read(&self.feed, layout, k)?;
+        let bad = check_read(&mut self.feed, layout, k)?;
         let mut i = 0;
         while i < k {
             let j = k.min(i + FEED);
@@ -167,7 +183,7 @@ impl Stretch {
             i = j;
         }
         self.pushed = upto;
-        Ok(())
+        Ok(bad)
     }
 
     /// Forgets pending output frames before item frame `keep`.
@@ -182,8 +198,9 @@ impl Stretch {
     }
 
     /// Item output frames `[rel, rel + n)` into `buf` (in the source's layout, reusing its
-    /// allocation). Calls come in order; frames before `rel` not yet played are made and
-    /// dropped (an item is always run from its first output frame).
+    /// allocation), answering the non-finite source samples read (made silence). Calls come in
+    /// order; frames before `rel` not yet played are made and dropped (an item is always run
+    /// from its first output frame).
     fn take(
         &mut self,
         src: &mut dyn PcmSource,
@@ -192,9 +209,9 @@ impl Stretch {
         rel: u64,
         n: usize,
         buf: &mut Canonical,
-    ) -> Result<(), CoreError> {
+    ) -> Result<u64, CoreError> {
         let need = self.w.input_needed(rel + n as u64);
-        self.push(src, anchor, layout, need, rel)?;
+        let bad = self.push(src, anchor, layout, need, rel)?;
         assert!(rel >= self.base, "stretch reads come in order");
         self.drop_before(rel);
         assert!(
@@ -215,7 +232,7 @@ impl Stretch {
             }
         }
         self.drop_before(rel + n as u64);
-        Ok(())
+        Ok(bad)
     }
 
     /// The source read the next `take` of item frames up to `rel_end` makes: `(first source
@@ -244,6 +261,8 @@ pub(crate) struct ItemMix {
     chain: Chain,
     stretch: Option<Stretch>,
     buf: Canonical,
+    /// Non-finite source samples read, made silence.
+    pub non_finite: u64,
 }
 
 impl ItemMix {
@@ -266,6 +285,7 @@ impl ItemMix {
             chain: Chain::new(item, layout.unwrap_or(SourceLayout::Stereo))?,
             stretch: (!unity).then(|| Stretch::new(item.speed)),
             buf: Canonical::Stereo(Stereo::default()),
+            non_finite: 0,
         })
     }
 
@@ -330,6 +350,8 @@ impl ItemMix {
 
     /// One priming step (see [`ItemMix::prime_read`]): the stretcher consumes the read and
     /// drops its output before the block, which it would have dropped in the render anyway.
+    /// The read's non-finite samples are silence and count in [`ItemMix::non_finite`], as the
+    /// render's one long read would have counted them (RENDER-2).
     pub fn prime(
         &mut self,
         src: &mut dyn PcmSource,
@@ -346,7 +368,8 @@ impl ItemMix {
             self.stretch.as_mut().expect("primed items stretch"),
         );
         let upto = st.pushed + k as u64;
-        st.push(src, anchor, layout, upto, keep)
+        self.non_finite += st.push(src, anchor, layout, upto, keep)?;
+        Ok(())
     }
 
     /// Pre-sizes the item's read buffer for renders of up to `block` frames (6F Decision 14);
@@ -417,13 +440,13 @@ impl ItemMix {
         }
         let n = (e - s) as usize;
         let rel = (s - self.start) as u64;
-        match &mut self.stretch {
+        self.non_finite += match &mut self.stretch {
             None => {
                 src.read(read_at(self.anchor, rel, n)?, n, &mut self.buf)?;
-                check_read(&self.buf, layout, n)?;
+                check_read(&mut self.buf, layout, n)?
             }
             Some(st) => st.take(src, self.anchor, layout, rel, n, &mut self.buf)?,
-        }
+        };
         self.chain.process(s, &mut self.buf);
         self.apply(layout, s, e, b0, out);
         Ok(())

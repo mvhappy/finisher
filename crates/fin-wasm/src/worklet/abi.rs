@@ -266,15 +266,16 @@ pub extern "C" fn fin_mix_seek(sample_lo: u32, sample_hi: i32) -> i32 {
 }
 
 /// The words `fin_mix_stats` writes.
-const STATS_WORDS: usize = 13;
+const STATS_WORDS: usize = 14;
 
-/// Writes the counters at `out` as 13 `u32`s: quanta, priming, underrun frames, underrun reads,
+/// Writes the counters at `out` as 14 `u32`s: quanta, priming, underrun frames, underrun reads,
 /// cursor stalls, the last stalled item + 1 (0: none), refused windows, position lo, position hi,
-/// missing sources, skipped effects, truncated wants, and this layout's word count (13).
-/// Answers 13; `-2` for a null or misaligned `out`.
+/// missing sources, skipped effects, truncated wants, non-finite source samples read as silence
+/// (RENDER-2), and this layout's word count (14). Answers 14; `-2` for a null or misaligned
+/// `out`.
 ///
 /// # Safety
-/// `out` is writable for 13 `u32`s.
+/// `out` is writable for 14 `u32`s.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fin_mix_stats(out: *mut u32) -> i32 {
     if !usable(out) {
@@ -298,6 +299,7 @@ pub unsafe extern "C" fn fin_mix_stats(out: *mut u32) -> i32 {
         sat(s.missing as u64),
         sat(s.skipped_effects as u64),
         sat(s.truncated_wants),
+        sat(s.non_finite),
         STATS_WORDS as u32,
     ];
     // SAFETY: non-null and aligned (checked), and the caller's contract.

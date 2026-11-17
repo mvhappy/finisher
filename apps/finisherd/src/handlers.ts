@@ -44,6 +44,8 @@ import { MediaCacheTag } from "./media/cache.ts";
 import { CapTokensTag, mediaUrl } from "./media/cap-tokens.ts";
 import { mediaCapabilities } from "./media/caps.ts";
 import { listen as mediaListen } from "./media/listen.ts";
+import { cacheProxyOf, render as mediaRender } from "./media/render.ts";
+import { templates as mediaTemplates } from "./media/templates.ts";
 import { look as mediaLook } from "./media/look.ts";
 import { probeDeep } from "./media/probe-deep.ts";
 import { MediaProxyTag, type ProxyService } from "./media/proxy.ts";
@@ -58,6 +60,7 @@ import { libraryHandlers } from "./library/rpc.ts";
 import { pluginHandlers } from "./plugins/rpc.ts";
 import { commandHandlers, PluginCommandsTag } from "./plugins/host/command-rpc.ts";
 import { SvgChecksTag } from "./media/svg-check.ts";
+import { makeSvgVerdicts } from "./media/svg-verdict.ts";
 import { txToCommit } from "./plugins/host/commit-channel.ts";
 import type { PluginCommandRunRequest } from "@finisher/core-types";
 import { PluginsTag } from "./plugins/registries.ts";
@@ -117,6 +120,8 @@ export const HandlersLive = FinRpcs.toLayer(
     const pluginCommands = Option.getOrUndefined(yield* Effect.serviceOption(PluginCommandsTag));
     // `media.svgCheck`'s verdicts (6D Decision 13): served where the job engine runs media checks.
     const svgChecks = Option.getOrUndefined(yield* Effect.serviceOption(SvgChecksTag));
+    // 6F Task 10: `media.svgVerdict`, one per server (it keeps file hashes and check outcomes).
+    const svgVerdicts = makeSvgVerdicts({ registry, checks: svgChecks });
     const admin: AdminDeps = {
       control: yield* ServerControlTag,
       audit,
@@ -460,7 +465,7 @@ export const HandlersLive = FinRpcs.toLayer(
       "media.cache.status": () => guard("media.cache.status", mediaCache.status()),
       "media.cache.gc": ({ toGiB }) => guard("media.cache.gc", mediaCache.gc(toGiB)),
       // 6B-1 Task 17: a capability URL, with reach over the entry's projects (the chain checked `project.read`).
-      "media.url": (req, options) => guard("media.url", mediaUrl({ cache: mediaCache, tokens: capTokens }, principalOf(options), req)),
+      "media.url": (req, options) => guard("media.url", mediaUrl({ cache: mediaCache, tokens: capTokens, assets: mediaProxy?.assetUrls }, principalOf(options), req)),
       "media.probeDeep": (req, options) => guard("media.probeDeep", probeDeep({ ...mediaDeps, capabilities: capabilitiesOf }, ownerOf(options), req)),
       // 6B-1 Task 14: a proxy of a project asset, and the state of its tiers.
       "media.proxy": (req, options) => guard("media.proxy", proxiesOf((p) => p.request(ownerOf(options), req))),
@@ -479,9 +484,16 @@ export const HandlersLive = FinRpcs.toLayer(
         guard("media.waveform", mediaProxy?.wave === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "waveforms are not served here", { feature: "mediaWaveform" })) : mediaProxy.wave.request(ownerOf(options), req)),
       // 6C Task 21: `fin listen`'s measurements of a range.
       "media.listen": (req, options) => guard("media.listen", mediaListen(mediaDeps, ownerOf(options), req)),
+      // 6E Task 14: an export, after its preflight and `PreRender`; server data holds its commit record.
+      "media.render": (req, options) =>
+        guard("media.render", admin.control.serverData === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "exports need the server's data folder", { feature: "mediaRender" })) : mediaRender({ serverData: admin.control.serverData, registry, engine, caps: () => mediaProxy?.capabilities.current(), packs: plugins.content.templateByRef, proxyOf: cacheProxyOf(() => mediaCache.cache), hooks: { engine: agentRuntime.hookWiring.engine, notices: agentRuntime.hookWiring.notices, sessions: agents.store } }, { owner: ownerOf(options), principal: principalOf(options) }, req)),
+      // 6E Task 15: `fin render --list-templates`.
+      "media.templates": (req) => guard("media.templates", mediaTemplates({ caps: () => mediaProxy?.capabilities.current(), packs: plugins.content.templates }, req)),
       // 6D Task 17: a matte asset for a video asset (a producer, then `media.matteEncode`).
       "media.matte.encode": (req, options) =>
         guard("media.matte.encode", withMeta(options, (m) => matteEncode({ ...mediaDeps, stagings: mediaProxy?.mattes }, ownerOf(options), m, req, testHooks !== undefined))),
+      // 6F Task 10: the verdict of an SVG asset's current bytes, for a client that rasterises SVG (a miss starts a check).
+      "media.svgVerdict": (req) => guard("media.svgVerdict", svgVerdicts.answer(req)),
       "asset.reprobe": (req, options) =>
         guard(
           "asset.reprobe",
@@ -536,7 +548,17 @@ export const HandlersLive = FinRpcs.toLayer(
       // 5B: pairing, devices, settings writes and the environment.
       ...reviewHandlers({ guard, reviews, projects, audit, transport: connections.transport, roles: () => new Set(agentRuntime.roles.keys()) }),
       ...deviceHandlers({ guard, pairing, access: deviceAccess, connections }),
-      ...settingsHandlers({ guard, serverData: admin.control.serverData ?? "", remote: remoteListener, audit }),
+      ...settingsHandlers({
+        guard,
+        serverData: admin.control.serverData ?? "",
+        remote: remoteListener,
+        audit,
+        transport: connections.transport,
+        afterReply: (clientId, requestId) => {
+          const link = connections.link(clientId);
+          return link?.afterReply === undefined ? undefined : (f) => link.afterReply!(f, requestId);
+        },
+      }),
       ...envHandlers({ guard, env: environment }),
     }), {
       connections,

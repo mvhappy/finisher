@@ -6,6 +6,7 @@ import { Schema } from "effect";
 import type { Rpc, RpcGroup } from "effect/rpc";
 import type { PrincipalKind } from "./auth.ts";
 import type { FinRpcs } from "./rpc.ts";
+import { MEDIA_SCOPES } from "./scopes-media.ts";
 
 export const SCOPES = [
   "public",
@@ -72,7 +73,8 @@ export type FinRpcTag = RpcGroup.Rpcs<typeof FinRpcs>["_tag"];
  * - `probePath` / `importDir`: the path, canonical and absolute (`INVALID_PATH` otherwise);
  * - `outDir`: the payload's `out`, an absolute folder the call writes files into (optional),
  *   canonical; for an agent or MCP principal it must lie inside the call's project folder, for
- *   a device inside the server's allowed roots (5B Decision 32);
+ *   a device inside the server's allowed roots (5B Decision 32); `outFile`: an export's `out`, a
+ *   file absolute or relative to the project's folder, checked as `outDir` and passed as sent;
  * - `libraryRoot` / `registryPaths`: `library.add`'s root, `registry.add`'s folder and root
  *   file: canonical, checked against a device's roots, never rewritten;
  * - `branch`: the payload's branch references (a name, an id or `name#id`), as ids through
@@ -90,7 +92,7 @@ export type FinRpcTag = RpcGroup.Rpcs<typeof FinRpcs>["_tag"];
  */
 /** `libraryRoot`, `registryPaths`: `library.add`'s root and `registry.add`'s folder and root file, checked against a device's roots (5B Decision 32). */
 /** `pluginCommand`: `plugin.command.run`'s `name` as whether that command writes (`RuleFacts.commandWrites`). */
-export type ResolverName = "project" | "openDir" | "createDir" | "probePath" | "importDir" | "outDir" | "libraryRoot" | "registryPaths" | "branch" | "jobProject" | "jobKind" | "job" | "review" | "pluginCommand";
+export type ResolverName = "project" | "openDir" | "createDir" | "probePath" | "importDir" | "outDir" | "outFile" | "libraryRoot" | "registryPaths" | "branch" | "jobProject" | "jobKind" | "job" | "review" | "pluginCommand";
 
 /** Resolved facts an escalation may read. */
 export interface RuleFacts {
@@ -303,40 +305,8 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
   "fonts.status": { scopes: ["server.read"] },
   "fonts.fetch": { scopes: ["fonts.fetch"], resolve: PROJECT },
   "fonts.plan": { scopes: ["project.read"], resolve: BRANCH },
-  // Plan 6A Task 13. A look reads the project and submits a job (`jobs.submit` and the kind's own
-  // `project.read`, spec §6.7); its frames go to `out`, which an agent or MCP principal may name only
-  // inside its project's folder. It commits nothing, so it takes no branch write guard.
-  // A read-only token gets the default place only: naming a folder (`out`) writes files where
-  // the caller chooses, which takes `project.write` (owner decision, review of Tasks 11-12, M1).
-  "media.look": {
-    scopes: ["project.read", "jobs.submit"],
-    resolve: [...BRANCH, "outDir"],
-    escalate: (p) => (p.out === undefined ? [] : ["project.write"]),
-  },
-  // What this machine's media worker can decode and draw on.
-  "media.capabilities": { scopes: ["server.read"] },
-  // The media cache (6B-1 Task 13): its status is the server's to read; evicting is the owner's, as
-  // the other server-wide settings are (no new scope).
-  "media.cache.status": { scopes: ["server.read"] },
-  "media.cache.gc": { scopes: ["settings.admin"] },
-  // 6B-1 Task 17: reach is the handler's (the entry's projects come from the cache index, not the
-  // payload): `project.read`, and over one of the entry's projects, else `NOT_FOUND`.
-  "media.url": { scopes: ["project.read"] },
-  // Plan 6B-1 Task 11: reads the project and submits a job; commits nothing.
-  "media.probeDeep": { scopes: ["project.read", "jobs.submit"], resolve: BRANCH },
-  // 6B-1 Task 14: a proxy reads the project and may submit a job; its status only reads.
-  "media.proxy": { scopes: ["project.read", "jobs.submit"], resolve: BRANCH },
-  "media.proxy.status": { scopes: ["project.read"], resolve: BRANCH },
-  // Thumbnails and filmstrips (6B-1 Task 15): read the project, submit the job.
-  "media.thumbs": { scopes: ["project.read", "jobs.submit"], resolve: BRANCH },
-  // 6C Task 18: an asset's PCM feed reads the project and may submit a job.
-  "media.pcm": { scopes: ["project.read", "jobs.submit"], resolve: BRANCH },
-  // 6C Task 19: an asset's waveform peaks, the same.
-  "media.waveform": { scopes: ["project.read", "jobs.submit"], resolve: BRANCH },
-  // 6C Task 21: `fin listen` reads the project and submits a `media.listen` job.
-  "media.listen": { scopes: ["project.read", "jobs.submit"], resolve: BRANCH },
-  // 6D Task 17: a write of the branch (one `asset.add` of a matte, committed by the job it runs).
-  "media.matte.encode": { scopes: ["project.write", "jobs.submit"], resolve: BRANCH, writes: ["branch"] },
+  // The `media.*` rules (`scopes-media.ts`).
+  ...MEDIA_SCOPES,
   // 6B-1 Task 11: a write of the branch (one `asset.reprobe` record); `deep` also runs a job.
   "asset.reprobe": {
     scopes: ["project.write"],

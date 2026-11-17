@@ -24,6 +24,14 @@
 //! (`AUDIO_EFFECT_UNAVAILABLE`), an asset the sources gave nothing for (`ORIGINALS_MISSING`)
 //! and an item stretched beyond what WSOLA does well (the warning `AUDIO_STRETCH_EXTREME`).
 //!
+//! **Timings** ([`AudioCtl::stats`], Task 16): each block of each mix gives a `decodeAudio`
+//! sample (the decoders' reads, by the first decoder's backend; none when nothing is decoded) and
+//! a `mix` one (the rest of the block's mix); each encoder call of pass 2 (a block, the limiter's
+//! tail, the end of the stream) an `encodeAudio` one, by the encoder's backend. Every sample is
+//! recorded as its call ends, so it lands in that moment's `render.stats` window: pass 2's go to
+//! a sibling book (the pass holds the control) merged back on every return, a failure or cancel
+//! included.
+//!
 //! Nothing but one block is held in memory. Cancel is checked before every block and progress
 //! (`{phase, done, total}` in samples) is sent at each phase's start, then at most every
 //! 250 ms, and once at `done = total` when it ends. Sources come from [`MixSources`]: for an
@@ -40,6 +48,7 @@ use fin_audio::{GainDecision, Mixer, Stereo};
 use fin_codecs::audio::{AudioEncoder, AudioEncoderConfig, open_audio_encoder};
 use fin_container::AudioTrackConfig;
 use fin_core::eval::AudioPlan;
+use fin_core::events::payloads::RenderPhase;
 use fin_core::{CoreError, Rational};
 use fin_media::backend::EncodePurpose;
 use fin_media::export::severity::{self, Severity};
@@ -51,8 +60,10 @@ use fin_media::jobs::render::{
 use fin_shm::JobDir;
 use serde_json::json;
 
+use super::diag::RenderBook;
 use super::mix_sources::MixSources;
 use super::proxy_audio::{AudioPackets, Spill};
+use super::sources::micros_since;
 
 /// The packets' scratch file in the job's `out/` (6C's spill format).
 pub const SCRATCH: &str = "audio.pkt";
@@ -96,6 +107,10 @@ pub trait AudioCtl {
     fn progress(&mut self, phase: AudioPhase, done: u64, total: u64);
     fn now(&self) -> Instant {
         Instant::now()
+    }
+    /// Where the stage timings go (diagnostics on), else `None` (module docs, "Timings").
+    fn stats(&mut self) -> Option<&mut RenderBook> {
+        None
     }
 }
 
@@ -288,7 +303,17 @@ fn pass(
         }
         buf.l.clear();
         buf.l.resize(n, 0.0);
+        let (decoded, started) = (sources.decoding().0, Instant::now());
         mixer.render(&mut buf)?;
+        let micros = micros_since(started);
+        let (now_decoded, backend) = sources.decoding();
+        let decode = now_decoded.saturating_sub(decoded);
+        if let Some(book) = ctl.stats() {
+            if backend != "none" {
+                book.record(RenderPhase::DecodeAudio, backend, decode);
+            }
+            book.record(RenderPhase::Mix, backend, micros.saturating_sub(decode));
+        }
         digest_into(&mut h, &buf, &mut bytes);
         each(&buf)?;
         done += n as u64;
@@ -320,6 +345,8 @@ struct Sink<'a, 'b> {
     bytes: Vec<u8>,
     pcm: Vec<f32>,
     sent: u64,
+    /// Each encoder call's sample, recorded as it ends (module docs, "Timings").
+    book: Option<RenderBook>,
 }
 
 impl Sink<'_, '_> {
@@ -333,9 +360,18 @@ impl Sink<'_, '_> {
         self.pcm
             .extend(b.l.iter().zip(&b.r).flat_map(|(l, r)| [*l, *r]));
         let pts = i64::try_from(self.sent).map_err(|_| time_overflow())?;
+        let started = Instant::now();
         self.enc.send(&self.pcm, pts)?;
         self.sent += b.l.len() as u64;
-        self.spill.take(self.enc)
+        let taken = self.spill.take(self.enc);
+        if let Some(book) = self.book.as_mut() {
+            book.record(
+                RenderPhase::EncodeAudio,
+                self.enc.backend().0,
+                micros_since(started),
+            );
+        }
+        taken
     }
 }
 
@@ -395,7 +431,15 @@ pub fn export_audio(
             return Err(e);
         }
     };
+    let started = Instant::now();
     let finished = finish(a, &mut *enc, spill, (sent, &source, &source2));
+    if let Some(book) = ctl.stats() {
+        book.record(
+            RenderPhase::EncodeAudio,
+            enc.backend().0,
+            micros_since(started),
+        );
+    }
     let packets = match finished {
         Ok(p) => p,
         Err(e) => {
@@ -455,9 +499,10 @@ fn second_pass(
         bytes: Vec::new(),
         pcm: Vec::new(),
         sent: 0,
+        book: ctl.stats().map(|b| b.sibling()),
     };
     let mut out = Stereo::default();
-    let (source, _) = pass(a, sources, ctl, AudioPhase::MixEncode, &mut |b| {
+    let passed = pass(a, sources, ctl, AudioPhase::MixEncode, &mut |b| {
         out.clone_from(b);
         if gain != 1.0 {
             for v in out.l.iter_mut().chain(out.r.iter_mut()) {
@@ -468,12 +513,20 @@ fn second_pass(
             l.process(&mut out);
         }
         sink.push(&out)
-    })?;
-    if let Some(l) = limiter.as_mut() {
-        let mut tail = Stereo::default();
-        l.finish(&mut tail);
-        sink.push(&tail)?;
+    });
+    let passed = passed.and_then(|(source, _)| {
+        if let Some(l) = limiter.as_mut() {
+            let mut tail = Stereo::default();
+            l.finish(&mut tail);
+            sink.push(&tail)?;
+        }
+        Ok(source)
+    });
+    // Whatever the outcome: the calls that ran count.
+    if let (Some(book), Some(stats)) = (sink.book.take(), ctl.stats()) {
+        stats.merge(book);
     }
+    let source = passed?;
     let mix = sink.digest.finalize().to_hex().to_string();
     Ok((sink.meter, mix, sink.sent, source))
 }

@@ -48,7 +48,8 @@ test("rpc_scopes_cover_every_rpc", () => {
     const rpc = FinRpcs.requests.get(tag) as unknown as { payloadSchema: { fields?: Record<string, unknown> } };
     const fields = Object.keys(rpc.payloadSchema.fields ?? {});
     for (const f of fields) {
-      const need = f === "dir" ? (tag === "project.create" ? "createDir" : "openDir") : NEEDS[f];
+      // An export's `out` is a file, maybe relative to the project's folder (6E Task 14).
+      const need = f === "dir" ? (tag === "project.create" ? "createDir" : "openDir") : f === "out" && tag === "media.render" ? "outFile" : NEEDS[f];
       // `library.file`'s `path` and `library.files`' `dir` are relative to a library root, not a filesystem path to resolve;
       // `settings.write`'s `path` names a settings section (5B Decision 27).
       const notAFile = (tag.startsWith("library.") && (f === "path" || f === "dir")) || (tag === "settings.write" && f === "path");
@@ -87,6 +88,8 @@ test("media_look_needs_project_write_only_to_name_a_folder (6A Tasks 11-12 revie
   expect(requiredScopes("media.cache.gc", { toGiB: 1 })).toEqual(["settings.admin"]);
   // 6B-1 Task 17: a capability URL takes `project.read` (reach over the entry's projects is the handler's).
   expect(requiredScopes("media.url", { key: "k", file: "proxy.mp4" })).toEqual(["project.read"]);
+  // 6F Decision 17: the asset form, its project resolved for reach.
+  expect(requiredScopes("media.url", { projectId: "01jp", asset: "as1", branch: "main" })).toEqual(["project.read"]);
 });
 
 test("diagnostics_admin_guards_consent_purge_project_default_and_content (5A Task 7)", () => {

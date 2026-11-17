@@ -33,7 +33,7 @@ export function loadWorklet(dir = wasmDir()) {
 }
 
 export const QUANTUM = 128;
-const STATS = ["quanta", "priming", "underrunFrames", "underrunReads", "cursorStalls", "stalledItem", "refusedWindows", "positionLo", "positionHi", "missing", "skippedEffects", "truncatedWants", "words"];
+const STATS = ["quanta", "priming", "underrunFrames", "underrunReads", "cursorStalls", "stalledItem", "refusedWindows", "positionLo", "positionHi", "missing", "skippedEffects", "truncatedWants", "nonFinite", "words"];
 
 /** One asset's PCM in a SharedArrayBuffer (planar `f32`), as the feeder's ring holds it. */
 export function ring(channels, frames, bytes) {

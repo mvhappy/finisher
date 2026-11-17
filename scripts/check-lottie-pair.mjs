@@ -2,16 +2,27 @@
 // renderers measured against each other:
 //   {native: {tag, commit}, dotlottieWeb: {version, thorvgCommit, dotlottieRsCommit},
 //    measured: {minPsnrDb, frames, date, corpusVersion}}
-// and the client switch is data, `packages/preview/src/lottie/client.json` `{enabled}`. The gate
-// fails when
+// and the client switch is data, `packages/preview/src/lottie/client.json` `{enabled: boolean}`.
+// The gate fails when
+// - the client switch file is missing or its `enabled` is not a boolean;
 // - client Lottie is enabled and the lock is missing (a missing lock passes only while `enabled` is false);
-// - the lock exists and `third_party/native.json`'s thorvg entry (`tag`), `packages/preview/package.json`'s
-//   `@lottiefiles/dotlottie-web` version or `T2_CORPUS_VERSION` (`crates/fin-graphics/src/lottie/t2.rs`)
-//   differs from what it measured.
-// So neither side, nor the corpus, moves without a new T2 run. A thing that is absent (no thorvg
-// entry yet, no dependency, no T2 file) is not a move: it is compared once it exists.
+// - the lock exists and is incomplete (`native.tag`, `native.commit`, an exact `dotlottieWeb.version`
+//   `x.y.z`, `measured.corpusVersion`);
+// - the lock exists and `third_party/native.json` has no thorvg entry, or its `tag` or `commit`
+//   differs from `native` of the lock;
+// - the lock exists and `@lottiefiles/dotlottie-web` is not declared in `packages/preview/package.json`
+//   (`dependencies`, `devDependencies`, `optionalDependencies`, `peerDependencies`), or any declaration
+//   is not exactly the locked `x.y.z`, or `pnpm-lock.yaml`'s `packages/preview` importer resolves
+//   another version (so `pnpm.overrides` cannot move it);
+// - the lock exists and `crates/fin-graphics/src/lottie/t2-corpus.json` is missing, is not exactly
+//   `{"version": <positive integer>}`, or its version differs from `measured.corpusVersion`.
+//   The corpus version lives in that data file, not in Rust source, so this gate never parses Rust
+//   (a text scan of Rust can be fooled by macros, raw strings and comments); fin-graphics' own test
+//   `t2_corpus_version_matches_json` (6F Task 18) asserts `T2_CORPUS_VERSION` equals the file.
+// So neither side, nor the corpus, moves without a new T2 run. With a lock every one of them must
+// exist: a missing file fails loudly rather than passing as "nothing moved".
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { report, rootArg } from "./walk.mjs";
 
@@ -21,9 +32,12 @@ export const PATHS = {
   client: "packages/preview/src/lottie/client.json",
   native: "third_party/native.json",
   preview: "packages/preview/package.json",
-  corpus: "crates/fin-graphics/src/lottie/t2.rs",
+  pnpmLock: "pnpm-lock.yaml",
+  corpus: "crates/fin-graphics/src/lottie/t2-corpus.json",
 };
 const DOTLOTTIE = "@lottiefiles/dotlottie-web";
+const DEPENDENCY_FIELDS = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
+const EXACT = /^\d+\.\d+\.\d+$/;
 
 const read = (root, rel) => (existsSync(join(root, rel)) ? readFileSync(join(root, rel), "utf8") : null);
 const json = (root, rel) => {
@@ -36,48 +50,83 @@ const json = (root, rel) => {
   }
 };
 
-/** `T2_CORPUS_VERSION`'s value in Rust source, as a string, or null. */
-export function corpusVersion(source) {
-  const m = source?.match(/\bT2_CORPUS_VERSION\s*:[^=;]+=\s*"?([^";\s]+)"?\s*;/);
-  return m ? m[1] : null;
+/** The version `pnpm-lock.yaml` resolves `pkg` to in the importer `importer` (peer suffix dropped), or null. */
+export function lockedVersion(yaml, importer, pkg) {
+  const lines = (yaml ?? "").split("\n");
+  const at = lines.findIndex((l) => l === `  ${importer}:`);
+  if (at === -1) return null;
+  let inPkg = false;
+  for (const l of lines.slice(at + 1)) {
+    if (/^ {0,2}\S/.test(l)) break; // the next importer (or a top-level key)
+    if (/^ {6}\S/.test(l)) inPkg = l.trim().replace(/['"]/g, "").replace(/:$/, "") === pkg;
+    const v = inPkg && l.match(/^ {8}version:\s*['"]?([^'"\s(]+)/);
+    if (v) return v[1];
+  }
+  return null;
 }
 
 export function check(root, paths = PATHS) {
   const out = [];
   const fail = (msg) => out.push(`LOTTIE_PAIR: ${msg}`);
-  let enabled;
+  const rewrite = `re-run T2 and rewrite ${paths.lock}`;
+  let client;
   let lock;
   let native;
   let preview;
   try {
-    enabled = json(root, paths.client)?.enabled === true;
+    client = json(root, paths.client);
     lock = json(root, paths.lock);
     native = json(root, paths.native);
     preview = json(root, paths.preview);
   } catch (e) {
     return [`LOTTIE_PAIR: ${e.message}`];
   }
+  if (client === null) fail(`${paths.client} does not exist: it holds the client switch {"enabled": boolean}`);
+  else if (typeof client.enabled !== "boolean") fail(`${paths.client} needs "enabled" to be a boolean, got ${JSON.stringify(client.enabled)}`);
+  const enabled = client?.enabled === true;
   if (lock === null) {
     if (enabled) fail(`client Lottie is enabled (${paths.client}) but ${paths.lock} does not exist: measure the pair (T2), write the lock, then enable`);
     return out;
   }
   const missing = [];
   if (!lock.native?.tag) missing.push("native.tag");
+  if (!lock.native?.commit) missing.push("native.commit");
   if (!lock.dotlottieWeb?.version) missing.push("dotlottieWeb.version");
+  else if (!EXACT.test(lock.dotlottieWeb.version)) missing.push(`an exact dotlottieWeb.version (x.y.z, got ${lock.dotlottieWeb.version})`);
   if (lock.measured?.corpusVersion === undefined) missing.push("measured.corpusVersion");
   if (missing.length) {
     fail(`${paths.lock} lacks ${missing.join(", ")}`);
     return out;
   }
-  const thorvg = (native?.libraries ?? []).find((l) => /thorvg/i.test(l.name ?? "") || l.package === "fin-thorvg-sys");
-  if (thorvg && thorvg.tag !== lock.native.tag)
-    fail(`${paths.native}'s thorvg is ${thorvg.tag}, the lock pins ${lock.native.tag}: re-run T2 and rewrite ${paths.lock}`);
-  const version = preview?.dependencies?.[DOTLOTTIE] ?? preview?.devDependencies?.[DOTLOTTIE];
-  if (version !== undefined && version !== lock.dotlottieWeb.version)
-    fail(`${DOTLOTTIE} is ${version}, the lock pins ${lock.dotlottieWeb.version}: re-run T2 and rewrite ${paths.lock}`);
-  const corpus = corpusVersion(read(root, paths.corpus));
-  if (corpus !== null && corpus !== String(lock.measured.corpusVersion))
-    fail(`T2_CORPUS_VERSION is ${corpus}, the lock measured ${lock.measured.corpusVersion}: re-run T2 and rewrite ${paths.lock}`);
+  // Native side: the thorvg entry must exist and match both tag and commit.
+  if (native === null) fail(`${paths.native} does not exist: the lock pins thorvg ${lock.native.tag}`);
+  else {
+    const thorvg = (native.libraries ?? []).find((l) => /thorvg/i.test(l.name ?? "") || l.package === "fin-thorvg-sys");
+    if (!thorvg) fail(`${paths.native} has no thorvg entry, the lock pins ${lock.native.tag}: ${rewrite} (or add the entry)`);
+    else {
+      if (thorvg.tag !== lock.native.tag) fail(`${paths.native}'s thorvg is ${thorvg.tag}, the lock pins ${lock.native.tag}: ${rewrite}`);
+      if (thorvg.commit !== lock.native.commit) fail(`${paths.native}'s thorvg commit is ${thorvg.commit}, the lock pins ${lock.native.commit}: ${rewrite}`);
+    }
+  }
+  // Web side: every declaration, and what pnpm resolved, is the one exact version.
+  const want = lock.dotlottieWeb.version;
+  const declared = DEPENDENCY_FIELDS.filter((f) => preview?.[f]?.[DOTLOTTIE] !== undefined);
+  if (declared.length === 0) fail(`${DOTLOTTIE} is not declared in ${paths.preview}, the lock pins ${want}: ${rewrite}`);
+  for (const f of declared) {
+    const v = preview[f][DOTLOTTIE];
+    if (!EXACT.test(v)) fail(`${DOTLOTTIE} is ${v} in ${f}, not an exact x.y.z (the lock pins ${want})`);
+    else if (v !== want) fail(`${DOTLOTTIE} is ${v}, the lock pins ${want}: ${rewrite}`);
+  }
+  const resolved = lockedVersion(read(root, paths.pnpmLock), dirname(paths.preview), DOTLOTTIE);
+  if (resolved === null) fail(`${paths.pnpmLock} does not resolve ${DOTLOTTIE} for ${dirname(paths.preview)}, the lock pins ${want}`);
+  else if (resolved !== want) fail(`${paths.pnpmLock} resolves ${DOTLOTTIE} to ${resolved}, the lock pins ${want}: ${rewrite}`);
+  // The corpus version, from its data file (never by reading Rust).
+  const corpus = read(root, paths.corpus) === null ? undefined : json(root, paths.corpus);
+  if (corpus === undefined) fail(`${paths.corpus} does not exist: it holds the T2 corpus version, the lock measured ${lock.measured.corpusVersion}`);
+  else if (corpus === null || typeof corpus !== "object" || Array.isArray(corpus) || Object.keys(corpus).join() !== "version" || !Number.isSafeInteger(corpus.version) || corpus.version < 1)
+    fail(`${paths.corpus} must be exactly {"version": <positive integer>}`);
+  else if (corpus.version !== lock.measured.corpusVersion)
+    fail(`the T2 corpus version is ${corpus.version}, the lock measured ${lock.measured.corpusVersion}: ${rewrite}`);
   return out;
 }
 

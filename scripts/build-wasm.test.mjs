@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import { BUDGETS, checkBudget, installCommand, locateWasmBindgen, lockedVersion, moduleImports, outDir, repoRoot, verifyWasmBindgen } from "./build-wasm.mjs";
-import { loadMain } from "../crates/fin-wasm/tests/node/t0.mjs";
+import { loadMain, rasterHashesEqualUnderWasm } from "../crates/fin-wasm/tests/node/t0.mjs";
 import { loadWorklet } from "../crates/fin-wasm/tests/node/a0.mjs";
 
 const MAIN = join(outDir(), "fin_wasm_bg.wasm");
@@ -34,8 +34,23 @@ test("main_build_instantiates", async (t) => {
   const wasm = await loadMain();
   assert.equal(typeof wasm.version(), "string");
   assert.match(wasm.version(), /^\d+\.\d+\.\d+/);
-  // The placeholder is the only export the main build is asserted to have here.
-  assert.deepEqual(Object.keys(wasm).filter((k) => typeof wasm[k] === "function" && !/^(initSync|default|__wbg)/.test(k)).sort(), ["version"]);
+  // The main build's exact export set, so a stray export fails: each binding task that adds one
+  // adds its name here (and asserts its own surface beside it, as the session's does in
+  // crates/fin-wasm/tests/node/t0.mjs `node_session_exports_present`). `default` and `initSync`
+  // are wasm-bindgen's loaders, not bindings.
+  const LOADERS = ["default", "initSync"];
+  assert.deepEqual(
+    Object.keys(wasm).filter((k) => !LOADERS.includes(k)).sort(),
+    ["ProxyChunk", "ProxyDemux", "Session", "SourceFrames", "blake3Hex", "rasterImage", "rasterSvg", "version"],
+  );
+  for (const k of LOADERS) assert.equal(typeof wasm[k], "function", k);
+});
+
+test("raster_hashes_equal_under_wasm", async (t) => {
+  if (needsBuild(t, MAIN)) return;
+  // 6F Task 10: the raster corpus's T0 hashes (PNG, WebP) under the wasm32 main build.
+  const lines = rasterHashesEqualUnderWasm(await loadMain());
+  assert.ok(lines.filter((l) => l.startsWith("ok ")).length >= 9, lines.join("\n"));
 });
 
 test("moduleImports_sees_an_import", () => {
@@ -108,4 +123,25 @@ test("missing_wasm_bindgen_names_the_exact_install", () => {
 test("wasm_bindgen_version_must_equal_the_lock", posix, () => {
   assert.equal(verifyWasmBindgen(fakeTool("0.2.129").path, "0.2.129"), "0.2.129");
   assert.throws(() => verifyWasmBindgen(fakeTool("0.2.130").path, "0.2.129"), /0\.2\.130.*0\.2\.129|0\.2\.129.*0\.2\.130/s);
+});
+
+test("locked_version_refuses_two_versions", () => {
+  const root = fixtureRoot("build-wasm-two-locks");
+  writeFileSync(join(root, "Cargo.lock"), '[[package]]\nname = "wasm-bindgen"\nversion = "0.2.129"\n\n[[package]]\nname = "wasm-bindgen"\nversion = "0.2.130"\n');
+  assert.throws(() => lockedVersion(root, "wasm-bindgen"), /2 versions of wasm-bindgen/);
+});
+
+test("entry_points_run_from_a_path_with_spaces", async () => {
+  // A script run directly must notice it is the entry point whatever its path looks like
+  // (spaces, percent-encoding, Windows drive letters): copied into a directory with a space
+  // and no repo around it, each one must try to build and fail, never exit 0 having done nothing.
+  const { spawnSync } = await import("node:child_process");
+  const { copyFileSync } = await import("node:fs");
+  const dir = join(fixtureRoot("build-wasm-spaces"), "space dir", "scripts");
+  mkdirSync(dir, { recursive: true });
+  for (const name of ["build-wasm.mjs", "build-preview.mjs"]) {
+    copyFileSync(join(repoRoot(), "scripts", name), join(dir, name));
+    const r = spawnSync(process.execPath, [join(dir, name)], { encoding: "utf8", env: { ...process.env, WASM_BINDGEN: "/nonexistent/wasm-bindgen" } });
+    assert.notEqual(r.status, 0, `${name} exited 0 from a path with a space: it did not run (stdout: ${r.stdout}, stderr: ${r.stderr})`);
+  }
 });

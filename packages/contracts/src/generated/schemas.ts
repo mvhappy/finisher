@@ -29,6 +29,7 @@ export const AudioTrackInfoSchema = Schema.Struct({
   padding: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   priming: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   sampleRate: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  start: Schema.optionalKey(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
 });
 export const audioTrackInfoMatches: Same<typeof AudioTrackInfoSchema.Type, T.AudioTrackInfo> = true;
 export const BranchStateSchema = Schema.Literals(["active", "archived", "merged"]);

@@ -68,6 +68,10 @@ impl Gate {
 }
 
 impl Effect for Gate {
+    fn flush(&mut self) {
+        self.gain.flush();
+    }
+
     fn update(&mut self, n: i64) {
         let [t, rg, a, h, rl] = &self.curves;
         let p = [

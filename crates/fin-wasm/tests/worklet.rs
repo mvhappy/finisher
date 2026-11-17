@@ -918,3 +918,57 @@ fn render_error_drops_the_mixer() {
         &got,
     );
 }
+
+/// RENDER-2 through the worklet: NaN and ±inf source samples are silence, including those a
+/// seek's priming reads (the catch-up of a stretched item entered mid-way), and they are
+/// counted exactly as a fresh mixer reading them in one go counts them.
+#[test]
+fn non_finite_counted_through_priming() {
+    let mut src = stereo_signal(8.0, 61);
+    let Canonical::Stereo(s) = &mut src else {
+        unreachable!()
+    };
+    // Inside the stretched item's catch-up (source 0.1–2.9 s) and after the seek point.
+    for (i, at) in [4_800usize, 30_001, 77_777, 120_000, 139_000, 200_000]
+        .iter()
+        .enumerate()
+    {
+        let v = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY][i % 3];
+        s.l[*at] = v;
+        if i % 2 == 0 {
+            s.r[*at + 1] = v;
+        }
+    }
+    let srcs: BTreeMap<String, Canonical> = [("s".to_string(), src)].into();
+    let p = plan(
+        "0",
+        "4",
+        vec![item("st", "s", ("0", "4"), "0", "3/2", true)],
+    );
+    let list: Vec<&Canonical> = srcs.values().collect();
+    let mut w = worklet(&p, &srcs);
+    let at = 2 * 48_000 + 77;
+    w.seek(at).unwrap();
+    let frames = 48_000;
+    let got = play(&mut w, &list, frames);
+    assert!(w.stats().priming > 0, "the seek primes");
+    let mut fresh = p.clone();
+    fresh.from = Rational::new(at, 48_000).unwrap();
+    let mut m = Mixer::new(&fresh, mem_sources(&srcs)).unwrap();
+    let mut want = Stereo::default();
+    let mut b = Stereo::default();
+    while want.len() < frames {
+        b.l.resize(1_000.min(frames - want.len()), 0.0);
+        m.render(&mut b).unwrap();
+        want.l.extend_from_slice(&b.l);
+        want.r.extend_from_slice(&b.r);
+    }
+    assert!(got.l.iter().chain(&got.r).all(|v| v.is_finite()));
+    assert_bits_eq("non-finite through priming", &want, &got);
+    assert!(m.non_finite_total() >= 6, "{:?}", m.non_finite());
+    assert_eq!(
+        w.stats().non_finite,
+        m.non_finite_total(),
+        "the worklet counts what a fresh mixer counts"
+    );
+}

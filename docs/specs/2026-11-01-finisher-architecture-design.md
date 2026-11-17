@@ -210,6 +210,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 
 - Every write carries `baseRev`. The server auto-rebases when that is safe, otherwise returns `Conflict`.
 - **One writer per project:** exactly one `finisherd` holds a project's writer lease (§6.7). All writers go through it.
+  - *Superseded (owner decision 2026-11-16, D1); Batch U part 2 builds it:* leases and logs become **per branch**, and each device gets its own id namespace, so a device that is offline (a phone, sub-project 12) can write its own branch and merge it on reconnect. Until Batch U part 2 lands, the per-project lease above is what is built. Sub-project 4 §2 principle 4, §3.3, §3.5 and §4.1 carry the same mark.
 - Other servers can open the project read-only.
 
 ### 6.6 Live sync
@@ -218,6 +219,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 - Clients replay those ops through `fin-wasm`. Diffs from `fin-node.apply` serve only TS-side consumers (review, hooks, notifications).
 - Binary data moves on separate channels, referenced by hash.
 - Snapshots and ops are versioned; migrations are tested functions.
+  - *Owner decision 2026-11-16 (D5):* migrations (upcasters) only rewrite shapes. A change in an op's meaning is a new op or mode, never a reinterpretation of an existing op's records (sub-project 4 §3.2).
 
 ### 6.7 Storage locations: local, NAS, cloud-synced (first-class)
 
@@ -246,6 +248,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 - **Single writer without OS locks:** `.finisher/lease.json` holds the server ID and a heartbeat, refreshed every 15 s.
   - Another server that finds a fresh lease opens **read-only** and offers "take over", which requires the lease to be stale or the user to confirm.
   - Sync conflict copies of the lease or segments are detected (unknown server ID, duplicate seq). The project goes read-only with a clear recovery prompt; it is never silently merged.
+  - *Superseded in part (owner decision 2026-11-16, D1); Batch U part 2 builds it:* the lease and the log become per branch (§6.5), so §6.1's single `lease.json` and the per-project segment line change; the file layout is Batch U's design. **The recorded storage kind is sticky:** a project file that recorded a sync folder stays a sync folder, and each machine's `resolve` takes the stronger of detected and recorded (today each machine decides alone). **Mobile targets** (iOS, Android, and any target without a probe) default to Network/Sync(Unknown), never local.
 - `assets/` and `workspace/` work normally on network and synced storage: write-once files, temp-then-rename. `workspace/` scanning uses polling on network roots.
 
 **Server on the NAS**
@@ -385,12 +388,16 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 5. **Declarative edits:** `fin apply <spec>`; paper edits from quotes; `--dry-run` everywhere.
 6. **Perception:** `fin look --at` (frame with safe zones and caption boxes), `fin look --range --grid` (contact sheet), `fin listen` (text audio summary).
 7. **Errors:** `code`, `message`, alternatives, `fix`. No prompts, pagers or colour. stdout = data, stderr = logs. Stable exit codes.
-8. **Experiments:** `fin checkpoint`, `fin undo [--to]` (append-only semantics, §6.4), `fin try`, `--idem-key`, `fin note`.
+8. **Experiments:** `fin checkpoint`, `fin undo [--to]` (append-only semantics, §6.4), `fin try`, `--idem-key`, `fin note`. One idempotency scope everywhere (principal + project + branch + kind + args hash; a mismatch is `IDEM_KEY_REUSED`) and one timeout budget table (`packages/contracts/budgets.json`): sub-project 5 §3.8–3.9.
 9. **Jobs:** `render`, `analyze`, `transcribe`, `gen` return job IDs; `fin wait`; `fin check` runs QA.
 10. **Speed:** static binary, local socket, `fin batch` (JSONL), `fin tx begin|commit`, offline validation via the linked `fin-core`.
 11. **Domain commands:** `fin asset`, `fin preset`, `fin gen`, `fin search`, `fin plugin search|info` (install is human-only by default).
 12. **One registry:** MCP tools and plugin command groups are generated into help, schema and MCP.
 13. **Eval harness** scores CLI changes (§22).
+
+**Idempotency, waits and timeouts (owner decisions 2026-11-16, D3 and D4; Batch Q builds them).**
+- **One idempotency scope everywhere** (D3): principal + project + branch + kind + args hash, for tx commits, `jobs.submit` and `fin` (the `fin render` command included). A key reused outside its scope answers `IDEM_KEY_REUSED`. `fin` refuses `--idem-key` with `USAGE` on every command that cannot honour it, and a request over the frame cap answers `FRAME_TOO_LARGE` before anything is sent. Sub-project 4 §3.10–§3.11 and §4.1, and sub-project 5 §6.3, carry the details.
+- **One timeout budget table** (D4), written by Batch Q, governs the agent tool timeout, `fin` wait defaults, per-call read timeouts, server waits and fin-node's thread pool. `fin` waits default to 90 s or less and end with `WAIT_TIMEOUT` plus a re-run hint; a long server call gets a per-call read timeout of its server wait plus slack; the command registry gets a `mutates` flag separate from `write`; fin-node gets a bigger libuv thread pool (NODE-3, Batch T). Sub-project 5 §6.7 carries the details.
 
 ---
 
@@ -574,6 +581,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 - **Third-party code plugins before sub-project 7C** (D8): allowed. Installing one shows a high-risk warning, its permissions need a person's explicit approval, and it never auto-updates. Until 7C's `plugin` sandbox profile exists, the env allow-list, the absence of credentials, brokered egress and the in/out rules are the boundary; the profile is then enforced on every code plugin automatically, with no reinstall.
 - **Python plugins:** **wheels only.** The package bundles a hash-pinned lockfile, and `uv` installs with `--no-build` and `--require-hashes`, so no sdist builds run at install.
 - **Versioning:** `host-api` range enforced; per-project lockfile pins versions and hashes.
+  - *Owner decision 2026-11-16 (D5):* host API 1.x and the model contract are **pre-release until sub-project 11** publishes the SDKs. Before then: plugins decode model enums tolerantly, and the model vocabulary is part of `hostApi`; `SCHEMA_VERSION` is exported to TypeScript; a change in an op's meaning is a new op or mode, never a reinterpretation of existing records (upcasters only rewrite shapes, §6.6). Breaking changes inside 1.x are allowed while it is pre-release and each is listed in the changelog of `docs/specs/2026-11-15-plugins-first-class-design.md` §3.14.
 - **Developer loop:** `finisherd --plugin-dir` (8B), `fin-plugin validate <dir>` (the publisher tool; `fin` does not link the font and catalog readers an offline check needs). The manifest, permissions, plans and approvals of this section are recorded as built in `docs/specs/2026-11-07-sub-project-8-plugins-design.md` §4–5 and §23 (item 17 of §27).
 - **SDKs (MIT):** Rust, TS, Python. `fin-plugin-test`; conformance suites for codec backends, generation providers and matte producers.
 
@@ -1249,3 +1257,4 @@ Spike code, evidence and the report are throwaway and live in the git-ignored `a
     - **Shape:** `fin-audio` (scalar `f32` mixer with WSOLA, the four built-in effects, a true-peak limiter and BS.1770 loudness, bit-identical native and `wasm32-wasip1` under the A0 corpus, `audioVersion` 2), decoders through symphonia and libopus, Linux-only AAC (symphonia decode, vendored vo-aacenc encode), `pcm48`/`pcm16m`/`wave` cache recipes, Opus audio in proxies, `fin listen`; model v6.
     - **Amendments:** decoders are not bit-identical across OSes (the A0 guarantee starts after decode); the dynamics detector uses fixed-order polynomials instead of `libm` (owner-approved exception).
     - **Still outstanding:** AudioToolbox and Media Foundation AAC and audio probing (blocked on 6B-1 Tasks 4–8); cross-platform validation on Linux x64 and Windows (spec 6 §27.4); counsel item 6.1 (AAC patents) unchanged.
+31. **Owner decisions of 2026-11-16 (readiness audit, `TASKS.md` "Readiness audit 2026-11-16: backlog", D1–D7).** Recorded where readers look: D1 (per-device id namespaces, per-branch logs and leases, a sticky recorded storage kind, mobile defaults to a sync folder) in §6.5 and §6.7; D3 and D4 (one idempotency scope, one timeout budget table) in §9; D5 (host API 1.x and the model contract pre-release until sub-project 11, the op-semantics rule) in §6.6 and §14.4. These win over earlier entries of this section where they differ; item 9's lease mechanism stands, and D1 changes what one lease covers (a branch, not a project). D2 is recorded in the agent spec §7.1 and §7.4 and D6 in the media spec §8.2; D7 needs no spec change.

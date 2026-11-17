@@ -38,13 +38,16 @@ import { join } from "node:path";
 import type { FinError, FinErrorData, JobOwner, JobView } from "@finisher/contracts";
 import type { RenderManifest, SvgCheckResult, SvgChecked, SvgChecks as SvgChecksFile } from "@finisher/core-types";
 import { mediaVersions, probe } from "@finisher/fin-node";
-import { Context, Effect } from "effect";
+import { Cause, Context, Effect, Exit } from "effect";
 import { finError, toFinError } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_SVG_CHECK, MEDIA_SVG_CHECK_VERSION, SVG_CHECK_MEMORY } from "../jobs/kinds/media.svgCheck.ts";
+import { type Deadline, deadlineIn, waitLeft } from "./deadline.ts";
+import { BUDGETS } from "@finisher/contracts/budgets";
 
-/** How long `asset.probe` waits for a check: its queue time and its own few seconds. */
-export const SVG_CHECK_WAIT_MS = 60_000;
+/** How long `asset.probe` waits for a check: its queue time and its own few seconds, a second
+ * run after a lost staging included (one deadline, `deadline.ts`; D4). */
+export const SVG_CHECK_WAIT_MS = BUDGETS.serverWaitMs.svgCheck;
 /** How long looks wait before they check a hung SVG again (`asset.probe` always checks again). */
 export const SVG_HUNG_BACKOFF_MS = 10 * 60_000;
 /** Verdict files kept on disk (about 400 B each): past it the least recently used go. */
@@ -173,7 +176,21 @@ export interface SvgCheckDeps {
   readonly keep?: number;
   /** A look's staging probe (fin-node's `probe(path, stage)`; tests watch it). */
   readonly stage?: (path: string, stage: string) => Promise<string>;
+  /** The check's deadline (tests); default [`SVG_CHECK_WAIT_MS`]. */
+  readonly waitMs?: number;
 }
+
+/**
+ * How a background check (`ensure`) ended (6F Task 10 review S2, for `media.svgVerdict`): `verdict`
+ * (one is kept, or `verdict` is the check's answer when it was not kept), `changed` (the file's
+ * fingerprint is not the one asked for), `backedOff` (it hung or was interrupted lately, so it is
+ * not checked again yet), or `unchecked` (the check could not run or ended without a verdict).
+ */
+export type EnsureOutcome =
+  | { readonly kind: "verdict"; readonly verdict?: SvgVerdict }
+  | { readonly kind: "changed" }
+  | { readonly kind: "backedOff" }
+  | { readonly kind: "unchecked"; readonly error: FinError };
 
 export interface SvgChecks {
   /** Gives the checks the job engine once it runs (`main.ts`). */
@@ -187,8 +204,10 @@ export interface SvgChecks {
   check(fingerprint: string, stage: string): Effect.Effect<SvgCheckResult, FinError>;
   /** The kept passing verdict of `fingerprint`, as a look lists it (never runs a check). */
   passing(fingerprint: string): Promise<SvgChecked | undefined>;
+  /** The kept verdict of `fingerprint`, passing or failed, as `media.svgVerdict` answers it (never runs a check; 6F Task 10). */
+  verdict(fingerprint: string): Promise<SvgVerdict | undefined>;
   /** Checks the file at `path` (a project's asset) in the background unless a verdict is kept, one is running or it hung lately; never fails. Resolves when done. */
-  ensure(fingerprint: string, path: string): Promise<void>;
+  ensure(fingerprint: string, path: string): Promise<EnsureOutcome>;
   /** Resolves when the store's prunes so far are done (tests). */
   settled(): Promise<void>;
 }
@@ -209,7 +228,7 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
   const kept = new Map<string, SvgVerdict>();
   /** Each fingerprint's staged copies, one per waiting check: any of them is the job's input. */
   const stagedBy = new Map<string, Set<string>>();
-  const ensuring = new Map<string, Promise<void>>();
+  const ensuring = new Map<string, Promise<EnsureOutcome>>();
   /** Looks' back-off after a hang, a sampler's kill or an interruption, by key: until when (oldest first). */
   const backoffUntil = new Map<string, number>();
   const stageProbe = deps.stage ?? probe;
@@ -309,11 +328,11 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
   };
 
   /** One job's end, waited for while `stage` is held for it. */
-  const run = (engine: CheckEngine, fingerprint: string, stage: string): Effect.Effect<JobView, FinError> =>
+  const run = (engine: CheckEngine, fingerprint: string, stage: string, deadline: Deadline): Effect.Effect<JobView, FinError> =>
     Effect.gen(function* () {
       hold(fingerprint, stage);
       const job = yield* engine.submit(owner, { kind: MEDIA_SVG_CHECK, params: { fingerprint }, maxAttempts: 1 });
-      const [done] = yield* engine.wait([job.id], { timeoutMs: SVG_CHECK_WAIT_MS });
+      const [done] = yield* engine.wait([job.id], { timeoutMs: waitLeft(deadline) });
       return done as JobView;
     }).pipe(
       Effect.catch((e: FinError) =>
@@ -328,13 +347,15 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
       if (known !== undefined) return yield* settle(known);
       const engine = deps.engine?.() ?? bound;
       if (engine === undefined) return yield* Effect.fail(unchecked(fingerprint, "workerUnavailable"));
-      let done = yield* run(engine, fingerprint, stage);
+      // One deadline for both runs (D4): `asset.probe` is held at most the table's wait.
+      const deadline = deadlineIn(deps.waitMs ?? SVG_CHECK_WAIT_MS);
+      let done = yield* run(engine, fingerprint, stage, deadline);
       // A deduped job that started after every owner's staging was gone: the joined result, when
       // another owner's job kept one, else once more with these bytes.
       if (done.state === "failed" && done.error?.code === "JOB_INPUT_INVALID") {
         const joined = yield* Effect.promise(() => lookup(fingerprint));
         if (joined !== undefined) return yield* settle(joined);
-        done = yield* run(engine, fingerprint, stage);
+        done = yield* run(engine, fingerprint, stage, deadline);
       }
       const v = verdictOf(done, fingerprint, policyNow());
       if (v.backoff === true) backOff(fingerprint);
@@ -343,14 +364,17 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
       return yield* settle(v.verdict);
     });
 
-  const ensure = (fingerprint: string, path: string): Promise<void> => {
-    const running = ensuring.get(fingerprint);
+  const ensure = (fingerprint: string, path: string): Promise<EnsureOutcome> => {
+    // By file too (6F Task 10 review N5): one content at two paths is two stagings, so the drift
+    // of one file is never the other's answer; the job engine still runs one check per fingerprint.
+    const at = `${fingerprint}\0${path}`;
+    const running = ensuring.get(at);
     if (running !== undefined) return running;
-    if (backedOff(fingerprint)) return Promise.resolve();
+    if (backedOff(fingerprint)) return Promise.resolve({ kind: "backedOff" });
     const stage = join(stageDir, `${randomUUID()}.svg`);
-    const p = (async () => {
+    const p = (async (): Promise<EnsureOutcome> => {
       try {
-        if ((await lookup(fingerprint)) !== undefined) return;
+        if ((await lookup(fingerprint)) !== undefined) return { kind: "verdict" };
         await mkdir(stageDir, { recursive: true, mode: 0o700 });
         // A sniff and a copy (fin-node parses no SVG): the check reads these bytes. One look's
         // staging at a time (re-review of fd583fd4: a look meeting several large unchecked SVGs
@@ -360,16 +384,21 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
         staging = copied.catch(() => undefined);
         const probed = JSON.parse(await copied) as { kind?: string; fingerprint?: string };
         // The file changed since the manifest was written: the next look meets the new one.
-        if (probed.kind !== "svg" || probed.fingerprint !== fingerprint) return;
-        await Effect.runPromise(Effect.ignore(check(fingerprint, stage)));
+        if (probed.kind !== "svg" || probed.fingerprint !== fingerprint) return { kind: "changed" };
+        const exit = await Effect.runPromiseExit(check(fingerprint, stage));
+        if (Exit.isSuccess(exit)) return { kind: "verdict", verdict: { ok: true, result: exit.value } };
+        const e = Cause.squash(exit.cause) as FinError;
+        if (e.code === "SVG_UNSAFE" || e.code === "SVG_INVALID") return { kind: "verdict", verdict: { ok: false, error: { code: e.code, message: e.message, details: e.details, ...(e.fix === undefined ? {} : { fix: e.fix }) } } };
+        return { kind: "unchecked", error: e.code === "SVG_UNCHECKED" ? e : unchecked(fingerprint, "failed", { code: e.code, message: e.message, details: e.details }) };
       } catch (e) {
         deps.log?.(`svg check: ${fingerprint} was not checked: ${toFinError(e).message}`);
+        return { kind: "unchecked", error: unchecked(fingerprint, "failed") };
       } finally {
-        ensuring.delete(fingerprint);
+        ensuring.delete(at);
         await rm(stage, { force: true }).catch(() => undefined);
       }
     })();
-    ensuring.set(fingerprint, p);
+    ensuring.set(at, p);
     return p;
   };
 
@@ -388,6 +417,7 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
       const v = await lookup(fingerprint);
       return v?.ok === true ? { fingerprint, blake3: v.result.blake3, raster: v.result.raster } : undefined;
     },
+    verdict: lookup,
     ensure,
     settled: () => pruning,
   };
@@ -402,7 +432,8 @@ function noChecks(): SvgChecks {
     staged: () => undefined,
     check: (fingerprint) => Effect.fail(unchecked(fingerprint, "workerUnavailable")),
     passing: async () => undefined,
-    ensure: async () => {},
+    verdict: async () => undefined,
+    ensure: async (fingerprint) => ({ kind: "unchecked", error: unchecked(fingerprint, "workerUnavailable") }),
     settled: async () => {},
   };
 }
@@ -413,7 +444,7 @@ function noChecks(): SvgChecks {
  * from its original (`ensure`); its layer is skipped `svgUnchecked` this time. Without `checks`
  * (a host with no media checks) the list is empty and no SVG is drawn.
  */
-export async function writeLookSvgChecks(inDir: string, checks: Pick<SvgChecks, "passing" | "ensure"> | undefined): Promise<void> {
+export async function writeLookSvgChecks(inDir: string, checks: (Pick<SvgChecks, "passing"> & { readonly ensure: (fingerprint: string, path: string) => Promise<unknown> }) | undefined): Promise<void> {
   const listed: SvgChecked[] = [];
   if (checks !== undefined) {
     const manifest = JSON.parse(await readFile(join(inDir, "manifest.json"), "utf8")) as RenderManifest;

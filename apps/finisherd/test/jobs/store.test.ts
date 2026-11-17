@@ -45,7 +45,7 @@ const meta = (s: ControlStore, key: string): string | undefined =>
 
 describe("job store", () => {
   test("jobs_chain_registers_and_migrates", async () => {
-    expect(CONTROL_CHAINS.get("jobs")?.formatVersion).toBe(4);
+    expect(CONTROL_CHAINS.get("jobs")?.formatVersion).toBe(6);
     // An existing database with `core` only gains the `jobs` chain at the next open.
     const coreOnly = new ChainRegistry();
     const core = CONTROL_CHAINS.get("core")!;
@@ -55,10 +55,10 @@ describe("job store", () => {
     await old.close();
     open.splice(0);
     const s = control();
-    expect(meta(s, "formatVersion.jobs")).toBe("4");
+    expect(meta(s, "formatVersion.jobs")).toBe("6");
     expect(meta(s, "minReaderVersion.jobs")).toBe("4");
     const tables = (s.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((t) => t.name);
-    expect(tables).toEqual(expect.arrayContaining(["jobs", "job_items"]));
+    expect(tables).toEqual(expect.arrayContaining(["jobs", "job_items", "job_engine", "job_holds"]));
     // `phase` defaults to `run`.
     s.db
       .prepare(
@@ -72,7 +72,7 @@ describe("job store", () => {
     // A fresh database gets both chains at once.
     rmSync(dir, { recursive: true, force: true });
     dir = mkdtempSync(join(tmpdir(), "jobs-store-"));
-    expect(meta(control(), "formatVersion.jobs")).toBe("4");
+    expect(meta(control(), "formatVersion.jobs")).toBe("6");
   });
 
   test("a reader before jobs 0004 refuses the database: it would replay a matte job's hooks without its caller (review B4)", async () => {

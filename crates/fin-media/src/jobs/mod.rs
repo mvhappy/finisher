@@ -25,6 +25,7 @@ pub mod pcm;
 pub mod probe;
 pub mod proxy;
 pub mod render;
+mod render_report;
 pub mod shader_cache;
 pub mod svg_check;
 pub mod thumbs;

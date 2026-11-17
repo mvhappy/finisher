@@ -50,11 +50,6 @@ impl Sample {
         self.dts + self.cto
     }
 
-    /// Composition end.
-    pub fn ce(&self) -> i64 {
-        self.ct() + i64::from(self.duration)
-    }
-
     /// Decode end.
     pub fn end(&self) -> i64 {
         self.dts + i64::from(self.duration)

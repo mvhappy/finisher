@@ -26,8 +26,6 @@ parity = ["main", "fin-compositor/reference"]
 fin-core = { path = "../fin-core" }
 fin-media = { path = "../fin-media" }
 fin-audio = { path = "../fin-audio" }
-# The worklet's plan arrives as JSON (`fin_mix_new`).
-serde_json = "1"
 fin-compositor = { path = "../fin-compositor", optional = true }
 fin-container = { path = "../fin-container", optional = true }
 fin-text = { path = "../fin-text", optional = true }
@@ -35,6 +33,15 @@ fin-captions = { path = "../fin-captions", optional = true }
 # Image and SVG rasters only: never `lottie` (thorvg is C++ and native only; the browser's
 # Lottie is dotlottie-web, Decision 21).
 fin-graphics = { path = "../fin-graphics", optional = true, default-features = false, features = ["image", "svg"] }
+# The session's plan and state hashes: BLAKE3 of the compact JSON, as `fin look` (plan 6A
+# Decision 4) and the 4C corpus hash them.
+blake3 = "1"
+serde = { version = "1", features = ["derive"] }
+# Error details (`CoreError.details` is a `serde_json::Value`); already in the tree through
+# fin-core, the same version. Not optional: the worklet build links none of it.
+# Also the SVG verdict's BLAKE3 and the rasters' JSON answers (Task 10), and the worklet's plan,
+# which arrives as JSON (`fin_mix_new`).
+serde_json = "1"
 
 # The JS bindings exist on wasm32 only; native builds (the `core` tests) carry none of them.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -44,9 +51,21 @@ js-sys = { version = "=0.3.106", optional = true }
 web-sys = { version = "=0.3.106", optional = true }
 
 [dev-dependencies]
+# The image fixture writers (PNG, lossless WebP, the test JPEG) of the raster corpus (Task 10).
+fin-graphics = { path = "../fin-graphics", default-features = false, features = ["image", "svg", "testing"] }
 # The A0 corpus's generated sources and the master stage, for the worklet's corpus runs.
 fin-audio = { path = "../fin-audio", features = ["testing"] }
-blake3 = "1"
+
+# Test-only and native-only: the server's own replay (fin-store) stands in for `snapshot.get` and
+# `ops.subscribe`; dev edges are free under check-crate-deps, and none reaches a wasm build.
+# Test fixtures only (dev-dependencies are free under check-crate-deps): SVT-AV1 pattern
+# clips, dav1d to decode them back and libopus for the recipe v2 audio. Native only: fin-codecs
+# builds C libraries and never reaches a wasm build.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+fin-codecs = { path = "../fin-codecs", features = ["testing"] }
+fin-core = { path = "../fin-core", features = ["test-measurer"] }
+fin-store = { path = "../fin-store" }
+tempfile = "3"
 
 [[example]]
 # Writes the A0 corpus's plans and sources for the Node run of the worklet module, and checks
