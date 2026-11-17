@@ -22,11 +22,10 @@ use serde_json::json;
 
 use crate::cache::FontCache;
 use crate::catalog::{CatalogSource, CatalogStyle, FontCatalog};
-use crate::download::{Target, download};
-use crate::http::{Failure, Http};
 use crate::slot::Slot;
 use crate::wire::FileState;
 use crate::{archive, lock, not_in_catalog, now_ms};
+use fin_fetch::{Failure, Http, HttpOptions, Target, download};
 
 #[derive(Debug, Clone)]
 pub struct FetchOptions {
@@ -81,7 +80,12 @@ fn guard<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 impl Fetcher {
     pub fn new(cache: Arc<FontCache>, catalog: Arc<FontCatalog>, opts: FetchOptions) -> Fetcher {
-        let http = Http::new(opts.allow_loopback_http, opts.proxy_from_env);
+        let http = Http::new(HttpOptions {
+            user_agent: concat!("finisher-fonts/", env!("CARGO_PKG_VERSION")).to_string(),
+            allow_loopback_http: opts.allow_loopback_http,
+            proxy_from_env: opts.proxy_from_env,
+            policy: None,
+        });
         Fetcher {
             inner: Arc::new(Inner {
                 cache,
@@ -354,7 +358,7 @@ impl Inner {
                 size: file.size,
             };
             let _slot = self.slot(&file.sha256, file.size);
-            let part = download(&self.http, &self.cache, &target, &mut progress)?;
+            let part = download(&self.http, &target, self.cache.dir(), &mut progress)?;
             let placed = self.cache.place(&file.sha256, &part);
             let _ = std::fs::remove_file(self.cache.part_json_path(&file.sha256));
             return placed.map_err(|e| Failure::new("io", e.to_string(), false));
@@ -370,7 +374,7 @@ impl Inner {
             sha256: asha,
             size: asize,
         };
-        let zip = download(&self.http, &self.cache, &target, &mut progress)?;
+        let zip = download(&self.http, &target, self.cache.dir(), &mut progress)?;
         let result = archive::extract(&self.cache, &zip, &m.member, &file.sha256, file.size);
         // The archive's other catalog members, so their own fetch needs no download. They are
         // placed under the archive's lock, not their own: a sibling fetch holding its lock is
