@@ -169,7 +169,7 @@ fn host_methods_are_named() {
         assert_eq!(HostMethod::from_name(name), Some(m));
         assert_eq!(round::<HostMethod>(json!(name)), m);
     }
-    assert_eq!(HostMethod::from_name("job.submit"), None);
+    assert_eq!(HostMethod::from_name("media.frames"), None);
 }
 
 #[test]
@@ -331,6 +331,9 @@ fn check_hooks(hooks: Value) -> Vec<fin_plugin_api::Invalid> {
 #[test]
 fn hooks_consumable_from_new_minor() {
     // 7F Decision 20: `hooks` is consumed from host API 1.2, the minor after 8B's 1.1.
+    // The host API has moved on since (`tests/consumable.rs` pins every minor's set); 1.2 is
+    // the one that added hooks.
+    assert!(HOST_API >= (1, 2, 0));
     assert_eq!(
         consumable(&Version::new(1, 2, 0)),
         [
@@ -340,6 +343,7 @@ fn hooks_consumable_from_new_minor() {
             ContributionKind::Hooks
         ]
     );
+    assert!(consumable(&host_api()).contains(&ContributionKind::Hooks));
     assert!(!consumable(&Version::new(1, 1, 0)).contains(&ContributionKind::Hooks));
     let hooks = json!([
         { "event": "PostCommand", "handler": "on-post" },
@@ -692,10 +696,10 @@ fn with_templates(templates: Value) -> Value {
 #[test]
 fn format_templates_consumable_from_1_3() {
     // 6E Task 2b (owner answer 6 (b)): `formatTemplates` is consumed from host API 1.3.
-    assert_eq!(HOST_API, (1, 3, 0));
-    assert_eq!(host_api(), Version::new(1, 3, 0));
+    // The host API has moved on since (`tests/consumable.rs` pins every minor's set).
+    assert!(HOST_API >= (1, 3, 0));
     assert_eq!(
-        consumable(&host_api()),
+        consumable(&Version::new(1, 3, 0)),
         [
             ContributionKind::FontCatalogs,
             ContributionKind::CaptionStyles,
@@ -705,6 +709,7 @@ fn format_templates_consumable_from_1_3() {
         ]
     );
     assert!(!consumable(&Version::new(1, 2, 0)).contains(&ContributionKind::FormatTemplates));
+    assert!(consumable(&host_api()).contains(&ContributionKind::FormatTemplates));
     let files = MemFiles::full().with("templates/reel.json", br#"{"name": "reel"}"#);
     let m = check_with(
         &with_templates(json!(["templates/reel.json"])),

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ageDays, fetchCreatedAt, findViolations, isTooYoung, lockfiles, parseLock, parseLocks, resolveDates } from "./check-crate-age.mjs";
+import { ageDays, fetchCreatedAt, findViolations, isTooYoung, lockfiles, parseLock, parseLocks, resolveDates, workspacePins } from "./check-crate-age.mjs";
 
 const NOW = new Date("2026-11-07T12:00:00Z");
 const DAY = 86_400_000;
@@ -149,4 +149,13 @@ test("parseLocks merges several locks and drops duplicates", () => {
     { name: "serde", version: "0.9.0" },
     { name: "serde", version: "1.0.200" },
   ]);
+});
+
+test("workspacePins: exact `=` pins in [workspace.dependencies] are age-checked before any member takes them (8C Task 1)", () => {
+  const toml = `[package]\nname = "x"\n\n[workspace.dependencies]\n# a comment = "=9.9.9"\nlibm = "=0.2.16"\nort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic"] }\nobjc2 = "0.6"\nwindows = { version = "0.62", features = [] }\n\n[workspace.package]\nversion = "=1.0.0"\n`;
+  assert.deepEqual(workspacePins(toml), [
+    { name: "libm", version: "0.2.16" },
+    { name: "ort", version: "2.0.0-rc.15" },
+  ]);
+  assert.deepEqual(workspacePins("[package]\nname = \"y\"\n"), []);
 });

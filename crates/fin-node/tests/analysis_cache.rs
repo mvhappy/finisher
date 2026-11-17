@@ -1,0 +1,750 @@
+//! The analysis cache (plan 8C Task 14, Decisions 1 and 14, review focus 2): an artifact leaves a
+//! job's `out/` only through the checked commit (no link, one link, a regular file of exactly the
+//! declared size, copied with positional reads, the **copy** parsed and validated, its BLAKE3
+//! checked), lands at `cache/analysis/<kind>/<hex16>.json` beside its host-written
+//! `<hex16>.meta.json`, and is indexed in `cache/analysis/index.db`; every refusal is
+//! `PLUGIN_OUTPUT_INVALID {reason}`. Eviction is least recently used above the cap and never
+//! touches a pinned entry; an artifact serves a project only once `serve` names it; the index
+//! survives a restart and is rebuilt from the entries on disk. The crate is a napi `cdylib`, so
+//! this includes the napi-free modules.
+
+#![allow(dead_code)]
+// Tests build and inspect temporary trees by path; none is a library reader.
+#![allow(clippy::disallowed_methods)]
+
+#[path = "../src/analysis/adopt.rs"]
+mod adopt;
+#[path = "../src/analysis/commit.rs"]
+mod commit;
+#[path = "../src/analysis/index.rs"]
+mod index;
+#[path = "../src/analysis/store.rs"]
+mod store;
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
+
+use commit::CommitArgs;
+use fin_core::CoreError;
+use fin_core::analysis::{
+    ArtifactKind, ArtifactRef, FeedRef, Provider, Recipe, RecipeInput, RecipeSpec, RuntimeClass,
+};
+use serde_json::json;
+use store::{Cache, Clock};
+
+const SHA_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const DURATION_MS: u64 = 10_000;
+
+struct Fx {
+    _tmp: tempfile::TempDir,
+    data: PathBuf,
+    jobs: PathBuf,
+    now: Arc<AtomicI64>,
+}
+
+impl Fx {
+    fn new() -> Fx {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(tmp.path()).unwrap();
+        let data = base.join("data");
+        let jobs = base.join("jobs");
+        fs::create_dir_all(&data).unwrap();
+        fs::create_dir_all(&jobs).unwrap();
+        Fx {
+            _tmp: tmp,
+            data,
+            jobs,
+            now: Arc::new(AtomicI64::new(1_000)),
+        }
+    }
+
+    fn clock(&self) -> Clock {
+        let now = self.now.clone();
+        Arc::new(move || now.load(Ordering::SeqCst))
+    }
+
+    fn tick(&self) {
+        self.now.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn open(&self, cap: Option<u64>) -> (Cache, adopt::Adopted) {
+        Cache::open(&self.data, cap, Some(self.clock())).unwrap()
+    }
+
+    fn root(&self) -> PathBuf {
+        fs::canonicalize(Cache::root_of(&self.data)).unwrap()
+    }
+
+    /// A job's `out/` (made), canonical.
+    fn out(&self, job: &str) -> PathBuf {
+        let out = self.jobs.join(job).join("out");
+        fs::create_dir_all(&out).unwrap();
+        out
+    }
+
+    /// Writes `bytes` as `out/artifact.json` of `job` and the commit arguments declaring them.
+    fn job(&self, job: &str, recipe: &Recipe, bytes: &[u8]) -> CommitArgs {
+        let out = self.out(job);
+        fs::write(out.join("artifact.json"), bytes).unwrap();
+        args(out, recipe, bytes)
+    }
+}
+
+fn args(out_dir: PathBuf, recipe: &Recipe, bytes: &[u8]) -> CommitArgs {
+    CommitArgs {
+        out_dir,
+        file: "artifact.json".into(),
+        bytes: bytes.len() as u64,
+        content_blake3: blake3::hash(bytes).to_hex().to_string(),
+        artifact: recipe.artifact_ref(ArtifactKind::Transcript),
+        recipe: recipe.clone(),
+        duration_ms: DURATION_MS,
+        projects: Vec::new(),
+    }
+}
+
+/// A recipe for the source `fingerprint`, varied by `n` (the params) so each makes its own id.
+fn recipe(fingerprint: &str, n: u64) -> Recipe {
+    Recipe {
+        spec: RecipeSpec {
+            analyzer: "transcribe".into(),
+            analyzer_version: "1.0.0+s1".into(),
+            models: vec![SHA_A.into()],
+            params: json!({"language": "en", "n": n}),
+        },
+        input: RecipeInput {
+            fingerprint: fingerprint.into(),
+            stream: 0,
+            feed: FeedRef {
+                recipe: "pcm16m".into(),
+                recipe_version: 1,
+                render_version: 1,
+                audio_version: 1,
+                decoder_class: "ffmpeg-7".into(),
+            },
+        },
+        runtime: RuntimeClass {
+            ort: "1.22.0".into(),
+            provider: Provider::Cpu,
+        },
+    }
+}
+
+/// A valid transcript of `words` words, 100 ms each with 100 ms gaps.
+fn transcript_bytes(words: usize) -> Vec<u8> {
+    let ws: Vec<_> = (0..words)
+        .map(|i| {
+            let start = i as u64 * 200;
+            json!({"text": format!("w{i}"), "startMs": start, "endMs": start + 100,
+                   "conf": 0.9, "timing": "aligned", "filler": false})
+        })
+        .collect();
+    let end = if words == 0 {
+        0
+    } else {
+        (words as u64 - 1) * 200 + 100
+    };
+    let segments = if words == 0 {
+        json!([])
+    } else {
+        json!([{"startMs": 0, "endMs": end, "words": [0, words]}])
+    };
+    serde_json::to_vec(&json!({
+        "language": "en",
+        "models": {"asr": "parakeet", "aligner": "wav2vec2", "corrector": "boundary-start"},
+        "words": ws,
+        "segments": segments,
+        "silences": [],
+    }))
+    .unwrap()
+}
+
+fn reason(e: &CoreError) -> String {
+    assert_eq!(e.code, "PLUGIN_OUTPUT_INVALID", "{e:?}");
+    e.details["reason"].as_str().unwrap_or_default().to_string()
+}
+
+/// The cache holds no artifact, no meta and no staging file, and the index no row.
+fn assert_empty(fx: &Fx, cache: &Cache) {
+    assert_eq!(cache.status().unwrap().entries, 0);
+    let kind = fx.root().join("transcript");
+    let left: Vec<_> = fs::read_dir(&kind)
+        .map(|d| d.flatten().map(|e| e.file_name()).collect())
+        .unwrap_or_default();
+    assert!(left.is_empty(), "left in the cache: {left:?}");
+    let staging: Vec<_> = fs::read_dir(fx.root())
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with(".tmp"))
+        .collect();
+    assert!(staging.is_empty(), "staging left: {staging:?}");
+}
+
+#[test]
+fn commit_places_the_checked_copy_and_its_row() {
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let r = recipe("fp:1", 1);
+    let bytes = transcript_bytes(3);
+    let mut a = fx.job("j1", &r, &bytes);
+    a.projects = vec!["p1".into()];
+    let done = cache.commit(&a).unwrap();
+    assert!(!done.existed);
+    let id = r.artifact_ref(ArtifactKind::Transcript);
+    assert_eq!(done.entry.artifact, id);
+    assert_eq!(done.entry.fingerprint, "fp:1");
+    assert_eq!(done.entry.bytes, bytes.len() as u64);
+    assert_eq!(done.entry.content_blake3, a.content_blake3);
+    let file = fx
+        .root()
+        .join("transcript")
+        .join(format!("{}.json", id.hex16));
+    assert_eq!(cache.file_of(&id), file);
+    assert_eq!(fs::read(&file).unwrap(), bytes);
+    // A copy: a new inode, the job's file untouched.
+    assert_eq!(fs::read(a.out_dir.join("artifact.json")).unwrap(), bytes);
+    let meta: serde_json::Value = serde_json::from_slice(
+        &fs::read(
+            fx.root()
+                .join("transcript")
+                .join(format!("{}.meta.json", id.hex16)),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(meta["artifact"], id.to_string());
+    assert_eq!(meta["contentBlake3"], a.content_blake3);
+    let got = cache.get(&id.to_string(), Some("p1")).unwrap().unwrap();
+    assert_eq!(got.recipe, r);
+    assert_eq!(cache.status().unwrap().entries, 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn commit_refuses_symlink() {
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let r = recipe("fp:1", 1);
+    let bytes = transcript_bytes(2);
+    let out = fx.out("j1");
+    let real = fx.jobs.join("elsewhere.json");
+    fs::write(&real, &bytes).unwrap();
+    std::os::unix::fs::symlink(&real, out.join("artifact.json")).unwrap();
+    let e = cache.commit(&args(out.clone(), &r, &bytes)).unwrap_err();
+    assert_eq!(reason(&e), "link");
+    // No refusal names a host path.
+    assert!(!e.message.contains(fx.jobs.to_str().unwrap()), "{e:?}");
+    // A linked `out/` itself is refused the same way.
+    let other = fx.out("j2");
+    fs::write(other.join("artifact.json"), &bytes).unwrap();
+    let linked = fx.jobs.join("j3");
+    std::os::unix::fs::symlink(other.parent().unwrap(), &linked).unwrap();
+    let e = cache
+        .commit(&args(linked.join("out"), &r, &bytes))
+        .unwrap_err();
+    assert_eq!(reason(&e), "link");
+    assert_empty(&fx, &cache);
+}
+
+#[test]
+fn commit_refuses_hardlink() {
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let r = recipe("fp:1", 1);
+    let bytes = transcript_bytes(2);
+    let a = fx.job("j1", &r, &bytes);
+    fs::hard_link(a.out_dir.join("artifact.json"), fx.jobs.join("kept.json")).unwrap();
+    let e = cache.commit(&a).unwrap_err();
+    assert_eq!(reason(&e), "linked");
+    assert_empty(&fx, &cache);
+}
+
+#[cfg(unix)]
+#[test]
+fn commit_refuses_fifo() {
+    use std::os::unix::ffi::OsStrExt;
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let r = recipe("fp:1", 1);
+    let bytes = transcript_bytes(2);
+    let out = fx.out("j1");
+    let path = out.join("artifact.json");
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+    // SAFETY: a NUL-terminated path.
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    // Refused without blocking on the FIFO (no writer ever opens it).
+    let e = cache.commit(&args(out, &r, &bytes)).unwrap_err();
+    assert_eq!(reason(&e), "notRegular");
+    assert_empty(&fx, &cache);
+}
+
+#[test]
+fn commit_refuses_a_directory() {
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let r = recipe("fp:1", 1);
+    let bytes = transcript_bytes(2);
+    let out = fx.out("j2");
+    fs::create_dir(out.join("artifact.json")).unwrap();
+    let e = cache.commit(&args(out, &r, &bytes)).unwrap_err();
+    assert_eq!(reason(&e), "notRegular");
+    assert_empty(&fx, &cache);
+}
+
+/// A plugin that leaves its output unreadable to the host (mode 000): a refusal of the plugin's
+/// output (`notRegular`), never the host's `CACHE_IO`. Root reads anything, so it is skipped then.
+#[cfg(unix)]
+#[test]
+fn commit_refuses_an_unreadable_output() {
+    use std::os::unix::fs::PermissionsExt;
+    // SAFETY: no arguments, no side effects.
+    if unsafe { libc::geteuid() } == 0 {
+        eprintln!("skipped: root reads a mode-000 file");
+        return;
+    }
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let a = fx.job("j1", &recipe("fp:1", 1), &transcript_bytes(2));
+    let path = a.out_dir.join("artifact.json");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+    let e = cache.commit(&a).unwrap_err();
+    assert_eq!(reason(&e), "notRegular", "{e:?}");
+    assert!(e.details.get("cause").is_some(), "{e:?}");
+    assert!(!e.message.contains(fx.jobs.to_str().unwrap()), "{e:?}");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_empty(&fx, &cache);
+}
+
+/// The host's own mistake (an `out/` that is not an absolute path) is `INVALID_REQUEST`, not a
+/// refusal of the plugin's output.
+#[test]
+fn commit_refuses_a_relative_out_dir_as_the_hosts() {
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let mut a = fx.job("j1", &recipe("fp:1", 1), &transcript_bytes(2));
+    a.out_dir = PathBuf::from("jobs/j1/out");
+    let e = cache.commit(&a).unwrap_err();
+    assert_eq!(e.code, "INVALID_REQUEST", "{e:?}");
+    assert_empty(&fx, &cache);
+}
+
+#[test]
+fn commit_refuses_size_mismatch() {
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let r = recipe("fp:1", 1);
+    let bytes = transcript_bytes(2);
+    for declared in [bytes.len() as u64 - 1, bytes.len() as u64 + 1, 0] {
+        let mut a = fx.job("j1", &r, &bytes);
+        a.bytes = declared;
+        let e = cache.commit(&a).unwrap_err();
+        assert_eq!(reason(&e), "size", "declared {declared}");
+    }
+    // Over the 64 MiB cap whatever the file holds.
+    let mut a = fx.job("j2", &r, &bytes);
+    a.bytes = (64 << 20) + 1;
+    let e = cache.commit(&a).unwrap_err();
+    assert_eq!(reason(&e), "size");
+    assert_empty(&fx, &cache);
+}
+
+#[test]
+fn commit_detects_truncation_during_copy() {
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let r = recipe("fp:1", 1);
+    let bytes = transcript_bytes(50);
+    let a = fx.job("j1", &r, &bytes);
+    let path = a.out_dir.join("artifact.json");
+    // Between the checks and the copy, the plugin's file shrinks: positional reads come back
+    // short, which is `truncated` (never a `SIGBUS`: nothing is mapped).
+    cache.faults.after_open = Some(Box::new(move || {
+        let f = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        f.set_len(10).unwrap();
+    }));
+    let e = cache.commit(&a).unwrap_err();
+    assert_eq!(reason(&e), "truncated");
+    assert_empty(&fx, &cache);
+}
+
+#[test]
+fn commit_detects_growth_during_copy() {
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let bytes = transcript_bytes(5);
+    let a = fx.job("j1", &recipe("fp:1", 1), &bytes);
+    let path = a.out_dir.join("artifact.json");
+    // Between the checks and the copy, the plugin's file grows past its declared size.
+    cache.faults.after_open = Some(Box::new(move || {
+        use std::io::Write;
+        let mut f = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        f.write_all(b"   ").unwrap();
+    }));
+    let e = cache.commit(&a).unwrap_err();
+    assert_eq!(reason(&e), "size");
+    // Only the reason and the message: no host path or file name in the details.
+    assert!(e.details.get("file").is_none(), "{e:?}");
+    assert_empty(&fx, &cache);
+}
+
+/// The second rename (the artifact into place) fails after the first (its meta) succeeded: the
+/// placed meta, both staging files and the row are all gone, and the error is the host's.
+#[test]
+fn a_failed_second_rename_leaves_nothing() {
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let r = recipe("fp:1", 1);
+    let a = fx.job("j1", &r, &transcript_bytes(2));
+    let id = r.artifact_ref(ArtifactKind::Transcript);
+    // A non-empty directory where the artifact goes: a file cannot be renamed over it.
+    let blocker = cache.file_of(&id);
+    fs::create_dir_all(blocker.join("inside")).unwrap();
+    let e = cache.commit(&a).unwrap_err();
+    assert_eq!(e.code, "CACHE_IO", "{e:?}");
+    let meta = blocker.with_file_name(format!("{}.meta.json", id.hex16));
+    assert!(!meta.exists(), "the placed meta is left");
+    assert_eq!(cache.status().unwrap().entries, 0);
+    let staging: Vec<_> = fs::read_dir(fx.root())
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with(".tmp"))
+        .collect();
+    assert!(staging.is_empty(), "staging left: {staging:?}");
+}
+
+#[test]
+fn commit_refuses_schema_violation() {
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let r = recipe("fp:1", 1);
+    let mut unknown: serde_json::Value = serde_json::from_slice(&transcript_bytes(1)).unwrap();
+    unknown["extra"] = json!(1);
+    let past_end = {
+        let mut v: serde_json::Value = serde_json::from_slice(&transcript_bytes(1)).unwrap();
+        v["words"][0]["endMs"] = json!(DURATION_MS + 1);
+        v["segments"][0]["endMs"] = json!(DURATION_MS + 1);
+        v
+    };
+    for (what, bytes) in [
+        ("not json", b"{nope".to_vec()),
+        ("unknown field", serde_json::to_vec(&unknown).unwrap()),
+        ("past the input", serde_json::to_vec(&past_end).unwrap()),
+    ] {
+        let a = fx.job("j1", &r, &bytes);
+        let e = cache.commit(&a).unwrap_err();
+        assert_eq!(reason(&e), "schema", "{what}");
+    }
+    // The result's file name: a plain name, joined by the host to this job's `out/`.
+    let bytes = transcript_bytes(1);
+    for name in [
+        "../artifact.json",
+        "/etc/passwd",
+        "a/b.json",
+        "..",
+        "",
+        "Artifact.json",
+        ".hidden",
+        "con.json",
+        "lpt1",
+        &"a".repeat(65),
+    ] {
+        let mut a = fx.job("j2", &r, &bytes);
+        a.file = name.into();
+        let e = cache.commit(&a).unwrap_err();
+        assert_eq!(reason(&e), "schema", "{name:?}");
+    }
+    // A listed file that is not there.
+    let mut a = fx.job("j3", &r, &bytes);
+    a.file = "other.json".into();
+    assert_eq!(reason(&cache.commit(&a).unwrap_err()), "schema");
+    assert_empty(&fx, &cache);
+}
+
+#[test]
+fn commit_refuses_hash_mismatch() {
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let r = recipe("fp:1", 1);
+    let bytes = transcript_bytes(2);
+    let mut a = fx.job("j1", &r, &bytes);
+    a.content_blake3 = blake3::hash(b"something else").to_hex().to_string();
+    let e = cache.commit(&a).unwrap_err();
+    assert_eq!(reason(&e), "schema");
+    assert_eq!(e.details["rule"], "contentBlake3");
+    assert_empty(&fx, &cache);
+    // A ref that is not the recipe's: the host's own mistake, refused before anything is read.
+    let mut a = fx.job("j2", &r, &bytes);
+    a.artifact = ArtifactRef::new(ArtifactKind::Transcript, "0123456789abcdef").unwrap();
+    let e = cache.commit(&a).unwrap_err();
+    assert_eq!(e.code, "INVALID_REQUEST");
+    assert_empty(&fx, &cache);
+}
+
+#[test]
+fn commit_is_idempotent() {
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let r = recipe("fp:1", 1);
+    let bytes = transcript_bytes(3);
+    let first = cache.commit(&fx.job("j1", &r, &bytes)).unwrap();
+    fx.tick();
+    let mut again = fx.job("j2", &r, &bytes);
+    again.projects = vec!["p2".into()];
+    let second = cache.commit(&again).unwrap();
+    assert!(second.existed);
+    assert_eq!(second.entry.artifact, first.entry.artifact);
+    assert_eq!(second.entry.created_at, first.entry.created_at);
+    assert_eq!(cache.status().unwrap().entries, 1);
+    // The second commit still names the projects it serves.
+    assert!(
+        cache
+            .get(&first.entry.artifact.to_string(), Some("p2"))
+            .unwrap()
+            .is_some()
+    );
+    // A second output that fails its checks is refused even though the ref is cached.
+    let mut bad = fx.job("j3", &r, &bytes);
+    bad.bytes += 1;
+    assert_eq!(reason(&cache.commit(&bad).unwrap_err()), "size");
+    let files: Vec<_> = fs::read_dir(fx.root().join("transcript"))
+        .unwrap()
+        .flatten()
+        .collect();
+    assert_eq!(files.len(), 2, "the artifact and its meta");
+}
+
+#[test]
+fn lru_respects_pins() {
+    let fx = Fx::new();
+    let bytes = transcript_bytes(20);
+    let n = bytes.len() as u64;
+    // Room for two artifacts.
+    let (mut cache, _) = fx.open(Some(2 * n + n / 2));
+    let ids: Vec<String> = (0..2)
+        .map(|i| {
+            fx.tick();
+            let e = cache
+                .commit(&fx.job(&format!("j{i}"), &recipe("fp:1", i), &bytes))
+                .unwrap();
+            e.entry.artifact.to_string()
+        })
+        .collect();
+    // The oldest is a running job's input: never evicted.
+    assert!(cache.pin(&ids[0], "job:run1").unwrap());
+    fx.tick();
+    let third = cache
+        .commit(&fx.job("j2", &recipe("fp:1", 2), &bytes))
+        .unwrap()
+        .entry
+        .artifact
+        .to_string();
+    // Over the cap: the least recently used unpinned entry (the second) went.
+    assert!(cache.get(&ids[0], None).unwrap().is_some());
+    assert!(cache.get(&ids[1], None).unwrap().is_none());
+    assert!(cache.get(&third, None).unwrap().is_some());
+    // An open project's captions cite the third: pinned for `project:<id>`.
+    assert!(cache.pin(&third, "project:p1").unwrap());
+    fx.tick();
+    let g = cache.gc(Some(0)).unwrap();
+    assert_eq!(g.evicted, 0, "both are pinned");
+    assert_eq!(cache.release("job:run1").unwrap(), 1);
+    let g = cache.gc(Some(0)).unwrap();
+    assert_eq!(g.evicted, 1);
+    assert!(cache.get(&ids[0], None).unwrap().is_none());
+    assert!(cache.get(&third, None).unwrap().is_some());
+    assert!(cache.unpin(&third, "project:p1").unwrap());
+    cache.gc(Some(0)).unwrap();
+    assert_eq!(cache.status().unwrap().entries, 0);
+    assert_empty(&fx, &cache);
+    // A holder is `job:<id>` or `project:<id>`.
+    assert!(cache.pin(&third, "nobody").is_err());
+    // The default cap is 2 GiB.
+    let (cache, _) = fx.open(None);
+    assert_eq!(cache.status().unwrap().cap_bytes, 2 << 30);
+}
+
+#[test]
+fn entry_projects_gate_serve() {
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let r = recipe("fp:1", 1);
+    let id = cache
+        .commit(&fx.job("j1", &r, &transcript_bytes(2)))
+        .unwrap()
+        .entry
+        .artifact
+        .to_string();
+    // Made by a library stage: it serves no project yet.
+    assert!(cache.get(&id, Some("p1")).unwrap().is_none());
+    assert!(
+        cache
+            .find("fp:1", ArtifactKind::Transcript, None, Some("p1"))
+            .unwrap()
+            .is_none()
+    );
+    // The host itself (no project) reaches it.
+    assert!(cache.get(&id, None).unwrap().is_some());
+    assert!(cache.serve("p1", &id).unwrap());
+    assert!(cache.get(&id, Some("p1")).unwrap().is_some());
+    assert!(cache.get(&id, Some("p2")).unwrap().is_none());
+    assert_eq!(cache.projects_of(&id).unwrap(), vec!["p1".to_string()]);
+    // `serve` of nothing, or of a malformed ref, says so.
+    assert!(!cache.serve("p1", "ar:transcript:0000000000000000").unwrap());
+    assert!(!cache.serve("p1", "nonsense").unwrap());
+    assert!(cache.serve("bad id!", &id).is_err());
+}
+
+#[test]
+fn find_answers_the_newest_for_this_runtime() {
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let bytes = transcript_bytes(2);
+    let old = cache
+        .commit(&fx.job("j1", &recipe("fp:1", 1), &bytes))
+        .unwrap()
+        .entry
+        .artifact
+        .to_string();
+    fx.tick();
+    let new = cache
+        .commit(&fx.job("j2", &recipe("fp:1", 2), &bytes))
+        .unwrap()
+        .entry
+        .artifact
+        .to_string();
+    fx.tick();
+    let mut gpu = recipe("fp:1", 3);
+    gpu.runtime.provider = Provider::Gpu;
+    let on_gpu = cache
+        .commit(&fx.job("j3", &gpu, &bytes))
+        .unwrap()
+        .entry
+        .artifact
+        .to_string();
+    let cpu = recipe("fp:1", 0).runtime;
+    let found = |c: &mut Cache, rt: Option<&RuntimeClass>| {
+        c.find("fp:1", ArtifactKind::Transcript, rt, None)
+            .unwrap()
+            .map(|e| e.artifact.to_string())
+    };
+    assert_eq!(found(&mut cache, Some(&cpu)), Some(new.clone()));
+    assert_eq!(found(&mut cache, None), Some(on_gpu));
+    assert_ne!(old, new);
+    assert!(
+        cache
+            .find("fp:2", ArtifactKind::Transcript, None, None)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        cache
+            .find("fp:1", ArtifactKind::Scenes, None, None)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn index_survives_restart_and_adopts_orphans() {
+    let fx = Fx::new();
+    let bytes = transcript_bytes(4);
+    let (kept, orphan, tampered) = {
+        let (mut cache, _) = fx.open(None);
+        let mut a = fx.job("j1", &recipe("fp:1", 1), &bytes);
+        a.projects = vec!["p1".into()];
+        let kept = cache.commit(&a).unwrap().entry.artifact.to_string();
+        let orphan = cache
+            .commit(&fx.job("j2", &recipe("fp:1", 2), &bytes))
+            .unwrap()
+            .entry
+            .artifact
+            .to_string();
+        let tampered = cache
+            .commit(&fx.job("j3", &recipe("fp:1", 3), &bytes))
+            .unwrap()
+            .entry
+            .artifact
+            .to_string();
+        assert!(cache.pin(&kept, "job:j9").unwrap());
+        (kept, orphan, tampered)
+    };
+    // A restart: the rows are there, the pins are not (no pin outlives a run).
+    {
+        let (mut cache, adopted) = fx.open(None);
+        assert_eq!(adopted.adopted, 0);
+        assert!(cache.get(&kept, Some("p1")).unwrap().is_some());
+        assert!(cache.pins_of(&kept).unwrap().is_empty());
+        assert_eq!(cache.status().unwrap().entries, 3);
+    }
+    // The index is lost, a crash left a staging file, a tampered artifact, an artifact without
+    // its meta and a stray file.
+    let root = fx.root();
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = fs::remove_file(root.join(format!("index.db{suffix}")));
+    }
+    fs::write(root.join(".tmp-1-2-x.json"), b"half").unwrap();
+    let t = ArtifactRef::parse(&tampered).unwrap();
+    fs::write(
+        root.join("transcript").join(format!("{}.json", t.hex16)),
+        transcript_bytes(5),
+    )
+    .unwrap();
+    let lone = "fedcba9876543210";
+    fs::write(root.join("transcript").join(format!("{lone}.json")), &bytes).unwrap();
+    // A meta whose artifact never arrived (a crash between the two renames).
+    let lone_meta = root.join("transcript").join("0123456789abcdef.meta.json");
+    fs::write(&lone_meta, b"{}").unwrap();
+    fs::write(root.join("transcript").join("stray.txt"), b"x").unwrap();
+    let (mut cache, adopted) = fx.open(None);
+    assert!(adopted.index_replaced || adopted.adopted > 0);
+    assert_eq!(adopted.adopted, 2, "{adopted:?}");
+    assert_eq!(adopted.deleted, 4, "{adopted:?}");
+    assert!(!lone_meta.exists());
+    // Adopted entries serve no project until a commit or `serve` names one.
+    assert!(cache.get(&kept, None).unwrap().is_some());
+    assert!(cache.get(&kept, Some("p1")).unwrap().is_none());
+    assert!(cache.get(&orphan, None).unwrap().is_some());
+    assert!(cache.get(&tampered, None).unwrap().is_none());
+    let names: Vec<String> = fs::read_dir(root.join("transcript"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names.len(), 4, "{names:?}");
+    assert!(!root.join(".tmp-1-2-x.json").exists());
+    // A row whose file went is dropped at the next open.
+    let k = ArtifactRef::parse(&kept).unwrap();
+    drop(cache);
+    fs::remove_file(root.join("transcript").join(format!("{}.json", k.hex16))).unwrap();
+    let (mut cache, adopted) = fx.open(None);
+    assert_eq!(adopted.dropped, 1);
+    assert!(cache.get(&kept, None).unwrap().is_none());
+    assert_eq!(cache.status().unwrap().entries, 1);
+}
+
+#[test]
+fn a_damaged_index_is_replaced_and_rebuilt() {
+    let fx = Fx::new();
+    let id = {
+        let (mut cache, _) = fx.open(None);
+        cache
+            .commit(&fx.job("j1", &recipe("fp:1", 1), &transcript_bytes(2)))
+            .unwrap()
+            .entry
+            .artifact
+            .to_string()
+    };
+    let root = fx.root();
+    for suffix in ["-wal", "-shm"] {
+        let _ = fs::remove_file(root.join(format!("index.db{suffix}")));
+    }
+    fs::write(root.join("index.db"), b"not a database at all, just bytes").unwrap();
+    let (mut cache, adopted) = fx.open(None);
+    assert!(adopted.index_replaced);
+    assert_eq!(adopted.adopted, 1);
+    assert!(cache.get(&id, None).unwrap().is_some());
+}

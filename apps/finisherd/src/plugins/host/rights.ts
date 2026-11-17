@@ -31,8 +31,18 @@ export type ScopedPermission = keyof typeof SCOPE_OF_PERMISSION;
 /** Every scope a plugin may hold, in a fixed order. */
 export const PLUGIN_SCOPES: ReadonlyArray<PluginScope> = Object.values(SCOPE_OF_PERMISSION);
 
-/** The permission each host method of host API 1.1 needs (`log` needs none). */
-export const METHOD_PERMISSION: Readonly<Record<HostMethod, Permission["perm"] | undefined>> = {
+/**
+ * Host methods `fin-plugin-api` types whose host side is 8C's (plan 8C Task 16): until it lands,
+ * `calls.ts` answers them `INVALID_REQUEST {method, availableFrom: "8C"}` before decoding, and
+ * they have no permission row, so nothing can authorize them by accident.
+ */
+export const PENDING_METHODS = ["media.pcm", "analysis.get", "analysis.find", "job.submit"] as const satisfies ReadonlyArray<HostMethod>;
+
+/** The host methods this host serves. */
+export type ServedMethod = Exclude<HostMethod, (typeof PENDING_METHODS)[number]>;
+
+/** The permission each served host method needs (`log` needs none). */
+export const METHOD_PERMISSION: Readonly<Record<ServedMethod, Permission["perm"] | undefined>> = {
   "project.snapshot": "project:read",
   "project.view": "project:read",
   "net.fetch": "net",

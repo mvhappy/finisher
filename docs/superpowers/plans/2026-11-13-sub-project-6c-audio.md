@@ -85,6 +85,7 @@ Rejected here: `rubato` and anything on `rustfft` (spec §8.1, SIMD); Rubber Ban
 | **D** Decode, encode, probe | 12–14 (Linux; 13 also adds the gapless muxer contract); 15 (macOS host, after 6B-1 Tasks 4–5); 16 (Windows host, after 6B-1 Tasks 6–7); 17 (after 12–14 and **6B-1 Task 8**, which creates `probe/guidance.rs`) | A (Tasks 2–3: channels, layouts, resampler; no Batch C dependency: codec tests measure RMS, not loudness) | `sp6c-d`, `sp6c-d-mac`, `sp6c-d-win` | C |
 | **E** PCM feeds, peaks, proxy audio, `fin listen` | 18–21 | C, D (12–14), **6B-1 Task 13 (cache) merged**; Task 20 also **6B-1 Task 14 (`media.proxy`)** | `sp6c-e` | — |
 | **F** Diagnostics, e2e, validation, docs | 22–24 | all | `sp6c-f` | — |
+| **G** Owner follow-ups (OD1–OD3, 2026-11-17) | 25–27 | 25, 26 now (Linux; disjoint from each other except the probe version, which the second to land takes again); 27 on the macOS host after Task 15 | `sp6c-g`, `sp6c-g-mac` | — |
 
 Each batch merges into `sp6c-audio` (from integration) green on Linux; the batch's macOS and Windows rows run before the next batch starts (owner decision 8); `sp6c-audio` merges into integration after Batch F. Batches A and B touch disjoint crates and run in parallel; C and D likewise.
 
@@ -493,6 +494,52 @@ Levels in the parameters and the tests are **dBFS of the detector's measure**: p
 - [ ] Docs; three gates → PASS. **Commit** `docs: sub-project 6C as built`.
 
 ---
+
+## Batch G: owner follow-ups (2026-11-17)
+
+Every task is test-first. Each re-counts its files (`wc -l`) before editing and splits first if an edit would pass 600 lines (`crates/fin-codecs/src/audio/reader.rs` is near 22 KB).
+
+### Task 25: AAC channel count from the AudioSpecificConfig (Apple 5.1) — tier: opus — G (OD1)
+
+**Depends on:** nothing.
+
+**Behaviour:** Apple's 5.1 AAC files write 2 in the MP4 sample entry's channel count while the AudioSpecificConfig in `esds` says 6 (`channelConfiguration` 6). Today `fin-container`'s demuxer takes the sample entry's count (`crates/fin-container/src/demux/mod.rs:491-492`: `let (channels, rate) = e.audio.unwrap_or((0, 0))`), as it already takes the rate from the config when the entry has none (`aac::sample_rate`, `demux/aac.rs:30`). For AAC the channel count now comes from the AudioSpecificConfig's `channelConfiguration` (1–7 as ISO/IEC 14496-3 Table 1.19, with 7 meaning 8 channels; 0, a program config element, keeps the sample entry's count), with the sample entry's as the fallback when the config cannot be read. `fin-probe`'s `PROBE_VERSION` takes integration's value + 1 when this lands (re-read the constant; 7 at the time of writing), so every library file is probed again (6C Task 17's re-queue); assets already in a project are corrected by `asset.reprobe` (6B-1 Task 11), and the task checks whether the mixer takes its layout from the model's `AudioInfo.channels` or from the decoder: if from the model, the media worker takes the demuxer's count instead, and the task says so in the tracker.
+
+**Failing tests first:** `aac_channels_from_asc_over_sample_entry` (`crates/fin-container/tests/`: a generated MP4 whose `mp4a` entry says 2 and whose `esds` says 6 → `AudioTrackInfo.channels` 6, layout 5.1); `aac_channels_pce_keeps_sample_entry` (`channelConfiguration` 0); `aac_channel_config_7_is_eight`; `unreadable_asc_falls_back`; `probe_version_bumped` (one above the integration value it found); `apple_51_from_fixture_cache` (`FIN_MEDIA_FIXTURES`, skipped with a notice without it: an Apple 5.1 AAC file decodes to six channels, each isolated as `each_channel_isolated_per_layout` checks).
+
+**Files:** Modify `crates/fin-container/src/demux/{mod.rs, aac.rs}` (a `channels(esds)` beside `sample_rate`), `crates/fin-probe/src/lib.rs` (`PROBE_VERSION`), the container tests; `TASKS.md`.
+
+**Acceptance:** `rtk cargo test -p fin-container -p fin-probe -p fin-codecs --features testing` → PASS. **Commit** `fix(container): AAC channel count from the AudioSpecificConfig`.
+
+### Task 26: iTunes gapless info (`iTunSMPB`) when there is no edit list — tier: opus — G (OD2)
+
+**Depends on:** nothing.
+
+**Behaviour:** iTunes and `afconvert` write `.m4a` files with no edit list and the encoder delay in the `iTunSMPB` tag (`moov/udta/meta/ilst/----` with `mean` `com.apple.iTunes`, `name` `iTunSMPB`, a text `data` of hexadecimal fields: field 1 the priming, field 2 the padding, field 3 the original sample count). Today the no-edit-list branch (`crates/fin-container/src/demux/mod.rs:507-512`) takes the priming from an `sgpd` roll or 0, so the 2,112 priming samples of such a file are output as audio. With no edit list, a readable `iTunSMPB` now sets `priming`, `padding` and `presented` (accepted only when `priming + presented + padding` is at most the track's total samples and `presented` is not zero; otherwise ignored, as today); an edit list, when present, still wins. The tag is read within the demuxer's box limits (`maxBoxBytes`), its text at most 256 bytes. `PROBE_VERSION` takes integration's value + 1 when this lands (or again if Task 25 landed first), since durations change.
+
+**Failing tests first:** `itunsmpb_trims_priming_without_edit_list` (a generated `.m4a` with vo-aacenc packets, no `edts`, and `iTunSMPB` naming 2,112 / padding / length: the reader's sample 0 is the source's first sample and the length is exact); `edit_list_wins_over_itunsmpb`; `itunsmpb_out_of_bounds_ignored` (fields larger than the track); `itunsmpb_malformed_ignored` (non-hex, too few fields, too long); `probe_duration_uses_itunsmpb`; `afconvert_m4a_from_fixture_cache` (skipped with a notice without `FIN_MEDIA_FIXTURES`).
+
+**Files:** Modify `crates/fin-container/src/demux/{mod.rs, …}` (a small `itunes.rs` for the tag), `crates/fin-container/src/mux/` only if the test writer needs the tag (test-only helper under `testing` otherwise), `crates/fin-probe/src/lib.rs`, the tests; `TASKS.md`.
+
+**Acceptance:** `rtk cargo test -p fin-container -p fin-probe -p fin-codecs --features testing` → PASS; the fuzz target still covers the new box path (`fin-container`'s fuzz corpus gains a seed). **Commit** `fix(container): iTunes gapless info when a file has no edit list`.
+
+### Task 27: AAC in CAF on macOS through `open_audio_decoder` — tier: opus (macOS host) — G (OD3)
+
+**Depends on:** Task 15 (AudioToolbox AAC decode).
+
+**Behaviour:** a Task 12 reader change. A CAF file whose `desc` is `kAudioFormatMPEG4AAC` is opened by symphonia's CAF reader today and handed to symphonia's codecs, which have no AAC on macOS. On macOS the reader routes it as it routes Ogg Opus (`crates/fin-codecs/src/audio/reader.rs:108-115`, `Packets::Trimmed`): symphonia's CAF reader supplies the packets, `open_audio_decoder` (AudioToolbox) decodes them from the `kuki` magic cookie (the `esds` AudioSpecificConfig), and the reader's `Trim` cuts the priming and the remainder frames from the `pakt` chunk (`mPrimingFrames`, `mRemainderFrames`) as it cuts Opus's pre-skip and padding. Linux keeps symphonia's AAC decoder for CAF; Windows is not covered by OD3 and stays as it is (recorded).
+
+**Failing tests first** (macOS, `FIN_REQUIRE_PLATFORM_CODECS=1`): `caf_aac_round_trip` (a CAF written by a new test writer, `crates/fin-codecs/src/audio/testing/caf.rs` gaining AAC packets with `kuki` and `pakt`, its packets from AudioToolbox's encoder: level ±0.3 dB, length exact after the trim); `caf_aac_priming_trimmed` (sample 0 is the input's first); `caf_aac_without_pakt_typed` (no `pakt`: decoded without a trim and reported, never a panic); `caf_lpcm_unchanged` (`aiff_and_caf_lpcm_bit_exact` still passes); on Linux, `caf_aac_linux_through_symphonia`.
+
+**Files:** Modify `crates/fin-codecs/src/audio/reader.rs` (split first if it would pass 600 lines), `crates/fin-codecs/src/audio/testing/caf.rs`, `crates/fin-codecs/tests/audio_decode.rs` or `audio_toolbox.rs`; `TASKS.md`.
+
+**Acceptance:** macOS tests and the Linux gates → PASS. **Commit** `feat(codecs): AAC in CAF through AudioToolbox on macOS`.
+
+## Owner decisions (2026-11-17)
+
+- **OD1 — Apple 5.1 AAC: the channel count comes from the codec settings** (the AudioSpecificConfig) in `fin-container`'s demuxer, with a probe-version bump so every file is probed again. Why: Apple writes 2 in the sample entry of a 5.1 file, so a five-point-one source was read as stereo. Task 25.
+- **OD2 — iTunes/`afconvert` `.m4a`: read `iTunSMPB` when the file has no edit list.** Why: today 2,112 priming samples of such a file are output as audio, so the audio starts about 44–48 ms late against its picture and every cut. Task 26.
+- **OD3 — AAC in CAF on macOS goes to `open_audio_decoder`,** with the priming trimmed as the reader already trims Opus's. Why: symphonia has no AAC decoder on macOS (Decision 9), so such files are undecodable there today. Task 27, a Task 12 reader change with a CAF/AAC test writer.
 
 ## Owner questions
 
