@@ -1,0 +1,67 @@
+{
+  "note": "The test clips the unit and e2e rows use (8C Tasks 12 and 22), fetched by scripts/speech-fixtures.mjs from the pinned archives of testdata/speech-gate/corpora.json into a local cache, never committed. LibriSpeech test-clean, CC BY 4.0, LibriSpeech (c) 2014 by Vassil Panayotov.",
+  "fixtures": [
+    {
+      "id": "ls-1089-134686-0000",
+      "corpus": "librispeech",
+      "archive": "test-clean.tar.gz",
+      "member": "LibriSpeech/test-clean/1089/134686/1089-134686-0000.flac",
+      "sha256": "30885601173f96b0d8ddd020dc959b055c6c1582b85a33e3fcab8c4b08ed94c2",
+      "bytes": 183318,
+      "speaker": "1089 (M)",
+      "text": "HE HOPED THERE WOULD BE STEW FOR DINNER TURNIPS AND CARROTS AND BRUISED POTATOES AND FAT MUTTON PIECES TO BE LADLED OUT IN THICK PEPPERED FLOUR FATTENED SAUCE"
+    },
+    {
+      "id": "ls-1089-134686-trans",
+      "corpus": "librispeech",
+      "archive": "test-clean.tar.gz",
+      "member": "LibriSpeech/test-clean/1089/134686/1089-134686.trans.txt",
+      "sha256": "acc2353d5507053a02adc1ecb8d497bf3453a60d32fe7da97577d1c212c9b075",
+      "bytes": 4537
+    },
+    {
+      "id": "ls-121-121726-0000",
+      "corpus": "librispeech",
+      "archive": "test-clean.tar.gz",
+      "member": "LibriSpeech/test-clean/121/121726/121-121726-0000.flac",
+      "sha256": "81378fdb3e648b43efb1cb8c4f87da3fc9cfbe19c5dda97e9e7361c4a2470d2f",
+      "bytes": 151338,
+      "speaker": "121 (F)",
+      "text": "ALSO A POPULAR CONTRIVANCE WHEREBY LOVE MAKING MAY BE SUSPENDED BUT NOT STOPPED DURING THE PICNIC SEASON"
+    },
+    {
+      "id": "ls-121-121726-trans",
+      "corpus": "librispeech",
+      "archive": "test-clean.tar.gz",
+      "member": "LibriSpeech/test-clean/121/121726/121-121726.trans.txt",
+      "sha256": "aef21ad2ec551651cada3748a10e592091a61e4c89effe68aca96674a1bb7f43",
+      "bytes": 973
+    },
+    {
+      "id": "ls-2961-961-0000",
+      "corpus": "librispeech",
+      "archive": "test-clean.tar.gz",
+      "member": "LibriSpeech/test-clean/2961/961/2961-961-0000.flac",
+      "sha256": "fba338329b9bec7e2da5e4dd05d1fc6273cceb6329b81985434ec4d83eed1bd7",
+      "bytes": 82345,
+      "speaker": "2961 (F)",
+      "text": "SOCRATES BEGINS THE TIMAEUS WITH A SUMMARY OF THE REPUBLIC"
+    },
+    {
+      "id": "ls-2961-961-trans",
+      "corpus": "librispeech",
+      "archive": "test-clean.tar.gz",
+      "member": "LibriSpeech/test-clean/2961/961/2961-961.trans.txt",
+      "sha256": "20afc78b0a149ddd806cd6a1dc2f2b3b369a91ac3c182ba20144788b5da2c847",
+      "bytes": 3040
+    },
+    {
+      "id": "ls-license",
+      "corpus": "librispeech",
+      "archive": "test-clean.tar.gz",
+      "member": "LibriSpeech/LICENSE.TXT",
+      "sha256": "908b0b565ae9bf61b7b41447cb0b83564f320375723bcc884ec30e5537a0d5dc",
+      "bytes": 193
+    }
+  ]
+}
