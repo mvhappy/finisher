@@ -1,7 +1,8 @@
 // `@finisher/preview`'s browser build (6F Decision 30): no bundler and no bare specifiers. `tsc`
 // emits ES modules into packages/preview/dist/ (relative imports only, `.ts` rewritten to `.js`)
 // and the data files next to the code are copied as they are. The wasm half is build-wasm.mjs
-// (dist/wasm/); Tasks 17, 20 and 21 add the vendored dotlottie-web and the harness files here.
+// (dist/wasm/); Task 20 adds the harness page (index.html, harness.js, smoke/) at the root of dist/, which
+// `finisherd --preview-harness` serves at /harness/; Tasks 17 and 21 add the vendored dotlottie-web.
 import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
@@ -32,7 +33,16 @@ export function buildPreview({ root = repoRoot() } = {}) {
     mkdirSync(dirname(to), { recursive: true });
     cpSync(file, to);
   }
+  buildHarness({ root, pkg, dist });
   return dist;
+}
+
+/** The harness page (6F Task 20): `harness.ts` compiled beside `index.html` and the smoke fixtures. */
+export function buildHarness({ root, pkg, dist }) {
+  const tsc = spawnSync("pnpm", ["exec", "tsc", "-p", join(pkg, "tsconfig.harness.json")], { stdio: "inherit", cwd: root, shell: process.platform === "win32" });
+  if (tsc.status !== 0) throw new Error("tsc failed (harness)");
+  cpSync(join(pkg, "harness/index.html"), join(dist, "index.html"));
+  cpSync(join(pkg, "harness/smoke"), join(dist, "smoke"), { recursive: true });
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {

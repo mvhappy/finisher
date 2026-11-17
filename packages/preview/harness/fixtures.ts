@@ -1,0 +1,154 @@
+// What every harness spec starts from (6F Task 20): `finisherd --preview-harness <dist>` on a
+// loopback port with a throwaway server-data folder, a way to mint a WebSocket ticket for it, and
+// the harness page open in the shell the project names (Chromium, Electron, Electron with the
+// open-codecs ffmpeg). The fixture *project* (generated media and timelines) is added by the first
+// spec that reads one (Task 13).
+import { type ChildProcess, spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { _electron, chromium, type ElectronApplication, expect, type Page, test as base } from "@playwright/test";
+import { swappedElectron } from "../../../scripts/fetch-electron-ffmpeg.mjs";
+
+export type Shell = "chromium" | "electron" | "electron-open-codecs";
+export interface HarnessOptions {
+  shell: Shell;
+}
+
+const here = dirname(fileURLToPath(import.meta.url));
+const repo = resolve(here, "../../..");
+const dist = resolve(here, "../dist");
+
+export interface RunningHarness {
+  readonly origin: string;
+  readonly serverData: string;
+  /** A one-time WebSocket ticket (`auth.ticket`) for the server of this run. */
+  ticket(): Promise<string>;
+}
+
+interface Started extends RunningHarness {
+  stop(): Promise<void>;
+}
+
+/** The flags that give WebGPU on a box with no GPU: the SwiftShader adapter of Task 2's findings. */
+export function gpuArgs(platform = process.platform, env = process.env): string[] {
+  const args = ["--enable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required"];
+  if (platform === "linux" || env.FIN_HARNESS_SWIFTSHADER === "1") args.push("--use-webgpu-adapter=swiftshader");
+  return args;
+}
+
+async function startHarness(): Promise<Started> {
+  if (!existsSync(join(dist, "harness.js"))) throw new Error(`${dist}/harness.js is missing: run \`pnpm --filter @finisher/preview build\` (it builds the harness page too)`);
+  if (!existsSync(join(dist, "wasm", "fin_wasm_bg.wasm"))) throw new Error(`${dist}/wasm is missing: run \`pnpm --filter @finisher/preview build\` (Task 3's wasm builds)`);
+  const serverData = mkdtempSync(join(process.env.FIN_PREVIEW_TARGET ?? tmpdir(), "fin-harness-"));
+  const child: ChildProcess = spawn(process.execPath, [join(repo, "apps/finisherd/src/main.ts"), "--server-data", serverData, "--preview-harness", dist], { stdio: ["ignore", "pipe", "pipe"], env: process.env });
+  let stderr = "";
+  child.stderr?.setEncoding("utf8").on("data", (d: string) => (stderr += d));
+  child.stdout?.resume();
+  const file = join(serverData, "finisherd.json");
+  // Loading the server takes a CPU-second or two, and a minute on a loaded machine.
+  const deadline = Date.now() + 120_000;
+  interface Info {
+    pid: number;
+    wsPort: number;
+    socket: string;
+  }
+  let found: Info | undefined;
+  while (found === undefined) {
+    if (child.exitCode !== null) throw new Error(`finisherd exited ${child.exitCode}: ${stderr}`);
+    if (Date.now() > deadline) {
+      child.kill("SIGKILL");
+      throw new Error(`finisherd did not start in time: ${stderr}`);
+    }
+    if (existsSync(file)) {
+      try {
+        const parsed = JSON.parse(readFileSync(file, "utf8")) as Info;
+        if (parsed.pid === child.pid) found = parsed;
+      } catch {
+        // partially written; retry
+      }
+    }
+    if (found === undefined) await new Promise((r) => setTimeout(r, 100));
+  }
+  const exited = new Promise<void>((done) => child.once("exit", () => done()));
+  const info = found;
+  const { wsPort } = info;
+  return {
+    origin: `http://127.0.0.1:${wsPort}`,
+    serverData,
+    async ticket() {
+      // The same handshake `fin` does, through the server's own test client (loaded on demand).
+      const { connectProved, ok } = await import("../../../apps/finisherd/test/support/ndjson-client.ts");
+      const client = await connectProved({ info: info as never, serverData });
+      try {
+        return ok<{ ticket: string }>(await client.call("auth.ticket", {})).ticket;
+      } finally {
+        client.close();
+      }
+    },
+    async stop() {
+      child.kill("SIGTERM");
+      await exited;
+      rmSync(serverData, { recursive: true, force: true });
+    },
+  };
+}
+
+export interface Opened {
+  readonly page: Page;
+  readonly app?: ElectronApplication;
+}
+
+async function electronExecutable(shell: Shell): Promise<string> {
+  const require = createRequire(join(repo, "packages/preview/package.json"));
+  const exe = require("electron") as string; // the package exports the executable's path
+  if (shell === "electron") return exe;
+  return swappedElectron({ dist: dirname(exe), executable: exe.slice(dirname(exe).length + 1), root: repo });
+}
+
+async function open(shell: Shell, url: string): Promise<{ opened: Opened; close(): Promise<void> }> {
+  if (shell === "chromium") {
+    const browser = await chromium.launch({ headless: true, args: gpuArgs() });
+    const page = await browser.newPage();
+    await page.goto(url);
+    return { opened: { page }, close: () => browser.close() };
+  }
+  const executablePath = await electronExecutable(shell);
+  const app = await _electron.launch({
+    executablePath,
+    args: ["--no-sandbox", join(here, "electron-main.mjs")],
+    env: { ...(process.env as Record<string, string>), FIN_HARNESS_URL: url },
+    timeout: 120_000,
+  });
+  const page = await app.firstWindow({ timeout: 120_000 });
+  return { opened: { page, app }, close: () => app.close() };
+}
+
+export const test = base.extend<{ opened: Opened }, HarnessOptions & { harness: RunningHarness }>({
+  shell: ["chromium", { option: true, scope: "worker" }],
+  harness: [
+    async ({}, use) => {
+      const started = await startHarness();
+      try {
+        await use(started);
+      } finally {
+        await started.stop();
+      }
+    },
+    { scope: "worker", timeout: 180_000 },
+  ],
+  opened: async ({ harness, shell }, use) => {
+    mkdirSync(harness.serverData, { recursive: true });
+    const { opened, close } = await open(shell, `${harness.origin}/harness/`);
+    try {
+      await opened.page.waitForFunction(() => (window as unknown as { __harness?: unknown }).__harness !== undefined);
+      await use(opened);
+    } finally {
+      await close();
+    }
+  },
+});
+
+export { expect };
