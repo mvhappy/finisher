@@ -86,7 +86,8 @@ const MATRIX: [u32; 9] = [0x0001_0000, 0, 0, 0, 0x0001_0000, 0, 0, 0, 0x4000_000
 
 /// One track of `n` samples of one byte each, all in one chunk at `mdat`, one tick apiece.
 fn trak(id: u32, video: bool, n: u32, mdat: u32) -> Vec<u8> {
-    let mut tkhd = be(&[0, 0, id, 0, 0, 0, 0, 0]);
+    // creation, modification, track id, reserved, duration, reserved ×2 (version 0)
+    let mut tkhd = be(&[0, 0, id, 0, 0, 0, 0]);
     tkhd.extend_from_slice(&[0; 8]); // layer, group, volume, reserved
     tkhd.extend(be(&MATRIX));
     tkhd.extend(be(&[320 << 16, 180 << 16]));
