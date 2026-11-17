@@ -11,12 +11,15 @@
 // Checked in order: the listener's `Host` and `Origin` (403, as the media route); `GET` or `HEAD`
 // (405); the path: each segment percent-decoded, and refused (one 404) when empty, `.` or `..`,
 // starting with a dot, or holding `/`, `\`, `:` or NUL once decoded; the last segment's extension
-// must be one of `HARNESS_TYPES` exactly (that table is the `Content-Type`); the file, links
-// resolved, must be inside `<dir>` (also resolved) and a regular file, opened without following a
-// link and checked to be the file that resolved. Nothing is listed, nothing is cached, nothing is
-// served from outside `<dir>`; `finisherd` reads the bytes and parses none (spec §11.2).
+// must be one of `HARNESS_TYPES` exactly (that table is the `Content-Type`). A request that passes
+// those is one the server serves, so its socket leaves the pre-upgrade pool and its header
+// timeout (`authorised`, as a media stream's): a slow transfer or a reused keep-alive socket is
+// not cut. Then the file, links resolved, must be inside `<dir>` (also resolved) and a regular
+// file, opened without following a link and checked (its device and inode) to be the file that
+// resolved. Nothing is listed, nothing is cached, nothing is served from outside `<dir>`;
+// `finisherd` reads the bytes and parses none (spec §11.2).
 import { constants, realpathSync, statSync } from "node:fs";
-import { open, realpath } from "node:fs/promises";
+import { open, realpath, stat } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join, sep } from "node:path";
 import { hostAllowed, type ListenerPolicy, originAllowed } from "./policy.ts";
@@ -101,7 +104,11 @@ function typeOf(name: string): string | undefined {
  * The harness handler of a listener under `policy`, or `undefined` when the harness is off (no
  * `options`) or refused there (a remote listener without `remote`, logged once per listener).
  */
-export function makeHarness(options: PreviewHarnessOptions | undefined, policy: ListenerPolicy, log: (message: string) => void = () => undefined): ((req: IncomingMessage, res: ServerResponse) => void) | undefined {
+export function makeHarness(
+  options: PreviewHarnessOptions | undefined,
+  policy: ListenerPolicy,
+  log: (message: string) => void = () => undefined,
+): ((req: IncomingMessage, res: ServerResponse, authorised: () => void) => void) | undefined {
   if (options === undefined) return undefined;
   if (policy.name === "remote" && options.remote !== true) {
     log("the preview harness is not served on the remote listener: start finisherd with --preview-harness-remote to serve it there");
@@ -115,7 +122,7 @@ export function makeHarness(options: PreviewHarnessOptions | undefined, policy: 
     return undefined;
   }
   const base = root;
-  return (req, res) => {
+  return (req, res, authorised) => {
     const host = typeof req.headers.host === "string" ? req.headers.host : undefined;
     const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
     if (!hostAllowed(policy, host) || !originAllowed(policy, origin)) return answer(res, 403);
@@ -124,6 +131,7 @@ export function makeHarness(options: PreviewHarnessOptions | undefined, policy: 
     const segments = harnessSegments(req.url ?? "");
     const type = segments === undefined ? undefined : typeOf(segments[segments.length - 1]!);
     if (segments === undefined || type === undefined) return answer(res, 404);
+    authorised();
     void serve(base, segments, type, res, method === "HEAD").catch(() => (res.headersSent ? res.destroy() : answer(res, 404)));
   };
 }
@@ -136,6 +144,9 @@ async function serve(root: string, segments: string[], type: string, res: Server
   if (fh === undefined) return answer(res, 404);
   try {
     const st = await fh.stat();
+    // The file opened is the one that resolved (no swap between the two).
+    const resolved = await stat(real).catch(() => undefined);
+    if (resolved === undefined || resolved.dev !== st.dev || resolved.ino !== st.ino) return answer(res, 404);
     if (!st.isFile() || st.size > MAX_HARNESS_FILE) return answer(res, 404);
     const body = head ? Buffer.alloc(0) : await fh.readFile();
     // A file that changed size while it was read is not answered half.

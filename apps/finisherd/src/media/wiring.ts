@@ -100,7 +100,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       const media = makeMediaHttp({ tokens: capTokens, cache: () => mediaCache.cache, assetFile: (name) => assetUrls?.file(name) }, policy);
       const harness = makeHarness(previewHarness, policy, log);
       // Off (or refused on this listener): the media route's own 404, after its Host and Origin checks.
-      return (req, res, authorised) => (harness !== undefined && isHarnessRequest(req.url) ? harness(req, res) : media(req, res, authorised));
+      return (req, res, authorised) => (harness !== undefined && isHarnessRequest(req.url) ? harness(req, res, authorised) : media(req, res, authorised));
     },
     onOpened: (id) => {
       if (proxies === undefined) early.add(id);
@@ -159,7 +159,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       const mattes = serverData === undefined ? undefined : matteStagings(engine, serverData, log);
       void mattes?.sweep();
       if (assetStage !== undefined) {
-        assetUrls = makeAssetUrls({ registry: projects, tokens: capTokens, stageDir: assetStage });
+        assetUrls = makeAssetUrls({ registry: projects, tokens: capTokens, stageDir: assetStage, log });
         void assetUrls.sweep();
       }
       return { capabilities, proxies, ...(assetUrls === undefined ? {} : { assetUrls }), thumbs: makeThumbsService({ engine, capabilities, proxies, cache: () => mediaCache.cache }), pcm, wave, ...(mattes === undefined ? {} : { mattes }) };

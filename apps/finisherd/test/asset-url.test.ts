@@ -1,11 +1,14 @@
 // 6F Task 12 (plan Decision 17, review focus 4): `media.url {projectId, asset, branch?}` mints a
 // capability URL for the bytes of a graphic asset (image, svg, lottieTemplate, lut, matte) up to
-// 64 MiB: the original is read once through a no-follow handle, staged under the server's data,
-// fingerprint-checked on exactly the staged bytes and served through `/media/cap/<token>/<file>`
-// like a cache entry's file. Video and audio originals (and fonts, which are Task 5's) are never
-// served: they, a missing asset and a project out of reach are one `NOT_FOUND`.
+// 64 MiB: the original (links followed, as fin-probe does) is read once through one handle, staged
+// under the server's data, fingerprint-checked on exactly the staged bytes and served through
+// `/media/cap/<token>/<file>` like a cache entry's file. Video and audio originals (and fonts,
+// which are Task 5's) are never served: they, a missing asset and a project out of reach are one
+// `NOT_FOUND`; every file that is not the one the model fingerprinted is one `ASSET_CHANGED`.
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import { open, type FileHandle } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -59,7 +62,17 @@ const BIG_SVG = Buffer.concat([Buffer.from('<svg xmlns="http://www.w3.org/2000/s
 const CUBE = Buffer.from("LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n");
 
 /** The project's files, by asset id: graphic kinds and the kinds never served. */
-const FILES: Record<string, { readonly path: string; readonly data: Buffer; readonly add: Record<string, unknown> }> = {
+interface FileSpec {
+  readonly path: string;
+  readonly data: Buffer;
+  readonly add: Record<string, unknown>;
+  /** Grown (sparse) to this size before it is fingerprinted. */
+  readonly sparse?: number;
+  /** The data lives at `<tmp>/<link>`, and `path` is a link to it. */
+  readonly link?: string;
+}
+
+const FILES: Record<string, FileSpec> = {
   img: { path: "graphics/pic.png", data: bytes(5000, 3), add: { kind: "image", image: { width: 4, height: 4 } } },
   svg: { path: "graphics/logo.svg", data: SVG, add: { kind: "svg", image: { width: 4, height: 4 } } },
   bigsvg: { path: "graphics/big.svg", data: BIG_SVG, add: { kind: "svg", image: { width: 4, height: 4 } } },
@@ -86,14 +99,26 @@ interface Rig {
   readonly get: (path: string, headers?: Record<string, string>, method?: string) => Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: Buffer }>;
 }
 
-async function rig(options: { maxBytes?: number; files?: typeof FILES } = {}): Promise<Rig> {
+interface RigOptions {
+  readonly maxBytes?: number;
+  readonly files?: typeof FILES;
+  readonly copyDeadlineMs?: number;
+  /** Opens an original (default `fs.open`): tests hang or count reads. */
+  readonly openOriginal?: (path: string, flags: number) => Promise<FileHandle>;
+  readonly logs?: string[];
+}
+
+async function rig(options: RigOptions = {}): Promise<Rig> {
   const dir = join(tmp, "proj");
   const engine = await Engine.create(serverData, dir, "Assets", "30");
   engines.push(engine);
   const files = options.files ?? FILES;
   const ops = Object.entries(files).map(([k, f]) => {
     mkdirSync(join(dir, f.path, ".."), { recursive: true });
-    writeFileSync(join(dir, f.path), f.data);
+    const at = f.link === undefined ? join(dir, f.path) : join(tmp, f.link);
+    writeFileSync(at, f.data);
+    if (f.sparse !== undefined) truncateSync(at, f.sparse);
+    if (f.link !== undefined) symlinkSync(at, join(dir, f.path));
     return { op: "asset.add", id: `$${k}`, path: f.path, fingerprint: fastFingerprint(join(dir, f.path)), ...f.add };
   });
   const committed = JSON.parse(await engine.commit(tx("t1", 0, ops))) as { bindings?: Record<string, string> };
@@ -107,7 +132,16 @@ async function rig(options: { maxBytes?: number; files?: typeof FILES } = {}): P
   const clock = { now: 1_800_000_000_000 };
   const tokens = new CapTokens({ now: () => clock.now });
   const stage = join(serverData, "media", "asset-urls");
-  const urls = makeAssetUrls({ registry, tokens, stageDir: stage, ...(options.maxBytes === undefined ? {} : { maxBytes: options.maxBytes }) });
+  const logs = options.logs;
+  const urls = makeAssetUrls({
+    registry,
+    tokens,
+    stageDir: stage,
+    ...(options.maxBytes === undefined ? {} : { maxBytes: options.maxBytes }),
+    ...(options.copyDeadlineMs === undefined ? {} : { copyDeadlineMs: options.copyDeadlineMs }),
+    ...(options.openOriginal === undefined ? {} : { openOriginal: options.openOriginal }),
+    ...(logs === undefined ? {} : { log: (m: string) => logs.push(m) }),
+  });
   const deps = { cache: { cache: undefined, status: () => Effect.void } as never, tokens, assets: urls };
   const pid = engine.projectId;
   const url = (p: Principal, asset: string, projectId = pid) => Effect.runPromise(mediaUrl(deps, p, { projectId, asset }));
@@ -144,6 +178,23 @@ async function rig(options: { maxBytes?: number; files?: typeof FILES } = {}): P
 }
 
 const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
+
+/** `fh` with some of its methods replaced. */
+const wrap = (fh: FileHandle, over: Record<string, unknown>): FileHandle =>
+  new Proxy(fh, {
+    get(t, p) {
+      if (typeof p === "string" && Object.hasOwn(over, p)) return over[p];
+      const v = Reflect.get(t, p, t) as unknown;
+      return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+    },
+  });
+/** `fh` whose reads never answer (a stalled mount). */
+const hang = (fh: FileHandle): FileHandle => wrap(fh, { read: () => new Promise(() => undefined) });
+/** Waits until `f()` holds (at most 5 s). */
+async function until(f: () => boolean): Promise<void> {
+  for (let i = 0; i < 500 && !f(); i++) await new Promise((r) => setTimeout(r, 10));
+  if (!f()) throw new Error("timed out waiting");
+}
 const staged = (r: Rig): string[] => {
   try {
     return readdirSync(r.stage).sort();
@@ -220,50 +271,166 @@ describe("asset URLs", () => {
     expect((await small.get((await small.url(LOCAL, small.ids.img!)).url)).body.equals(FILES.img!.data)).toBe(true);
     const over = await small.fail(LOCAL, small.ids.mat!);
     expect(over.code).toBe("ASSET_TOO_LARGE");
-    expect(over.details).toMatchObject({ asset: small.ids.mat, bytes: 9000, max: 5000 });
+    // The cap, never the file's size (review 5: no size of a file the caller only named).
+    expect(over.details).toEqual({ asset: small.ids.mat, max: 5000 });
     for (const e of engines.splice(0)) await e.close();
     rmSync(join(tmp, "proj"), { recursive: true, force: true });
     rmSync(serverData, { recursive: true, force: true });
     mkdirSync(serverData, { recursive: true, mode: 0o700 });
-    // The real cap: a 64 MiB + 1 file (sparse) is refused by its size alone.
-    const big = await rig({ files: { mat: { ...FILES.mat!, data: Buffer.from("m") } } });
-    const path = join(big.dir, FILES.mat!.path);
-    const at = statSync(path);
-    truncateSync(path, 64 * MIB + 1);
-    utimesSync(path, at.atime, at.mtime);
+    // The real cap: a 64 MiB + 1 file (sparse) whose fingerprint is the model's is refused by its size.
+    const big = await rig({ files: { mat: { ...FILES.mat!, data: Buffer.from("m"), sparse: 64 * MIB + 1 } } });
     const e = await big.fail(LOCAL, big.ids.mat!);
     expect(e.code).toBe("ASSET_TOO_LARGE");
-    expect(e.details).toMatchObject({ bytes: 64 * MIB + 1, max: 64 * MIB });
+    expect(e.details).toEqual({ asset: big.ids.mat, max: 64 * MIB });
+    // Grown past the cap since it was added: not the file fingerprinted, so the one ASSET_CHANGED.
+    const path = join(big.dir, FILES.mat!.path);
+    const at = statSync(path);
+    truncateSync(path, 64 * MIB + 2);
+    utimesSync(path, at.atime, at.mtime);
+    const grown = await big.fail(LOCAL, big.ids.mat!);
+    expect(grown.code).toBe("ASSET_CHANGED");
+    expect(grown.details).toEqual({ asset: big.ids.mat });
     expect(big.tokens.size).toBe(0);
     expect(staged(big)).toEqual([]);
   });
 
-  test("asset_url_fingerprint_moved_refused: ASSET_CHANGED, and nothing is served", async () => {
-    const r = await rig();
+  test("asset_url_fingerprint_moved_refused: one ASSET_CHANGED for every file that is not the one added, and nothing is served", async () => {
+    const logs: string[] = [];
+    const r = await rig({ logs });
+    /** The answer with its asset id taken out: the same for every refusal (review 5). */
+    const answer = async (k: string) => {
+      const e = await r.fail(LOCAL, r.ids[k]!);
+      expect(e.code, k).toBe("ASSET_CHANGED");
+      expect(e.details, k).toEqual({ asset: r.ids[k] });
+      return JSON.stringify(e).replaceAll(r.ids[k]!, "<asset>");
+    };
+    const answers: string[] = [];
     // New bytes of the same size.
     writeFileSync(join(r.dir, FILES.img!.path), bytes(5000, 99));
-    const e = await r.fail(LOCAL, r.ids.img!);
-    expect(e.code).toBe("ASSET_CHANGED");
-    expect(e.details).toMatchObject({ asset: r.ids.img, reason: "fingerprint" });
+    answers.push(await answer("img"));
     // The same bytes with another mtime are another fingerprint too (as for every original).
     const svg = join(r.dir, FILES.svg!.path);
     utimesSync(svg, new Date(1_000_000), new Date(1_000_000));
-    expect((await r.fail(LOCAL, r.ids.svg!)).code).toBe("ASSET_CHANGED");
-    // Swapped for a link (to a file with the old bytes): never followed.
+    answers.push(await answer("svg"));
+    // Swapped for a link to a file with the old bytes: followed, and that file's mtime is not the model's.
     const lut = join(r.dir, FILES.lut!.path);
     writeFileSync(join(tmp, "elsewhere.cube"), CUBE);
     rmSync(lut);
     symlinkSync(join(tmp, "elsewhere.cube"), lut);
-    expect((await r.fail(LOCAL, r.ids.lut!)).code).toBe("ASSET_CHANGED");
-    // Gone: the original is missing, which is no secret to a caller who reaches the project.
+    answers.push(await answer("lut"));
+    // Gone.
     rmSync(join(r.dir, FILES.mat!.path));
-    expect((await r.fail(LOCAL, r.ids.mat!)).code).toBe("FILE_NOT_FOUND");
+    answers.push(await answer("mat"));
     // A folder where the file was.
     rmSync(join(r.dir, FILES.lot!.path));
     mkdirSync(join(r.dir, FILES.lot!.path));
-    expect((await r.fail(LOCAL, r.ids.lot!)).code).toBe("ASSET_CHANGED");
+    answers.push(await answer("lot"));
+    // A FIFO (never blocks), and an empty file.
+    rmSync(join(r.dir, FILES.bigsvg!.path));
+    execFileSync("mkfifo", [join(r.dir, FILES.bigsvg!.path)]);
+    answers.push(await answer("bigsvg"));
+    writeFileSync(join(r.dir, FILES.img!.path), "");
+    answers.push(await answer("img"));
+    // Unreadable (not as root, who reads anything).
+    if (process.getuid?.() !== 0) {
+      writeFileSync(join(r.dir, FILES.img!.path), FILES.img!.data);
+      chmodSync(join(r.dir, FILES.img!.path), 0o000);
+      answers.push(await answer("img"));
+      chmodSync(join(r.dir, FILES.img!.path), 0o600);
+    }
+    expect(new Set(answers).size).toBe(1);
+    // The reason is the server log's alone.
+    const logged = logs.join("\n");
+    for (const reason of ["fingerprint", "missing", "notAFile", "empty"]) expect(logged).toContain(reason);
     expect(r.tokens.size).toBe(0);
     expect(staged(r)).toEqual([]);
+  });
+
+  test("asset_url_follows_links: a linked original is served as fin-probe reads it; a link to a FIFO or a folder is refused", async () => {
+    const r = await rig({ files: { img: { ...FILES.img!, path: "graphics/linked.png", link: "real.png" }, svg: FILES.svg! } });
+    const got = await r.url(LOCAL, r.ids.img!);
+    expect((await r.get(got.url)).body.equals(FILES.img!.data)).toBe(true);
+    // The link now names a FIFO, then a folder (and the first copy's token has expired, so the
+    // original is read again): no regular file, the one answer.
+    r.clock.now += CAP_TTL_MS + 1;
+    rmSync(join(tmp, "real.png"));
+    execFileSync("mkfifo", [join(tmp, "real.png")]);
+    const fifo = await r.fail(LOCAL, r.ids.img!);
+    expect(fifo.code).toBe("ASSET_CHANGED");
+    expect(fifo.details).toEqual({ asset: r.ids.img });
+    rmSync(join(tmp, "real.png"));
+    mkdirSync(join(tmp, "real.png"));
+    expect((await r.fail(LOCAL, r.ids.img!)).code).toBe("ASSET_CHANGED");
+  });
+
+  test("asset_url_changed_while_copied: a file whose ctime moves during the copy is refused", async () => {
+    const logs: string[] = [];
+    let touched = false;
+    const r = await rig({
+      logs,
+      openOriginal: async (path, flags) => {
+        const fh = await open(path, flags);
+        return wrap(fh, {
+          read: async (...args: unknown[]) => {
+            // Its mode changes between two reads: size, mtime and bytes stay, the ctime does not.
+            if (!touched && path.endsWith("pic.png")) {
+              touched = true;
+              chmodSync(path, 0o640);
+            }
+            return Reflect.apply(fh.read, fh, args) as Promise<unknown>;
+          },
+        });
+      },
+    });
+    const e = await r.fail(LOCAL, r.ids.img!);
+    expect(e.code).toBe("ASSET_CHANGED");
+    expect(touched).toBe(true);
+    expect(logs.join("\n")).toContain("changedWhileCopied");
+    expect(staged(r)).toEqual([]);
+  });
+
+  test("asset_url_copy_outside_the_lock: a stuck copy blocks no other mint, and the sweep leaves its .tmp alone", async () => {
+    const stuck = (path: string) => path.endsWith("pic.png");
+    const r = await rig({ openOriginal: async (path, flags) => (stuck(path) ? hang(await open(path, flags)) : open(path, flags)) });
+    const first = r.url(LOCAL, r.ids.img!);
+    let settled = false;
+    void first.then(() => (settled = true), () => (settled = true));
+    await until(() => staged(r).some((n) => n.endsWith(".tmp")));
+    const tmpName = staged(r).find((n) => n.endsWith(".tmp"))!;
+    // Another mint, and a sweep, while the first copy hangs.
+    const other = await r.url(LOCAL, r.ids.svg!);
+    expect((await r.get(other.url)).body.equals(SVG)).toBe(true);
+    await r.urls.sweep();
+    expect(staged(r)).toContain(tmpName);
+    expect(settled).toBe(false);
+  });
+
+  test("asset_url_copy_deadline: a copy past its deadline fails with a retryable SERVER_TIMEOUT and leaves nothing", async () => {
+    let hung = true;
+    const r = await rig({ copyDeadlineMs: 150, openOriginal: async (path, flags) => (hung && path.endsWith("pic.png") ? hang(await open(path, flags)) : open(path, flags)) });
+    const e = await r.fail(LOCAL, r.ids.img!);
+    expect(e.code).toBe("SERVER_TIMEOUT");
+    expect(e.details).toEqual({ asset: r.ids.img, waitedMs: 150 });
+    expect(e.fix).toMatch(/again/);
+    expect(staged(r).filter((n) => n.endsWith(".tmp"))).toEqual([]);
+    // Once the file reads again, so does the URL.
+    hung = false;
+    expect((await r.get((await r.url(LOCAL, r.ids.img!)).url)).body.equals(FILES.img!.data)).toBe(true);
+  });
+
+  test("asset_url_reuses_a_live_copy: a second URL for the same original mints on the staged bytes, without a copy", async () => {
+    const opened: string[] = [];
+    const r = await rig({ openOriginal: (path, flags) => (opened.push(path), open(path, flags)) });
+    const a = await r.url(LOCAL, r.ids.svg!);
+    const b = await r.url(LOCAL, r.ids.svg!);
+    expect(opened.filter((p) => p.endsWith("logo.svg"))).toHaveLength(1);
+    expect(b.url).not.toBe(a.url);
+    expect(b.url.split("/").pop()).toBe(sha(SVG));
+    expect((await r.get(b.url)).body.equals(SVG)).toBe(true);
+    // Once no live token names the copy, the original is read again.
+    r.clock.now += CAP_TTL_MS + 1;
+    await r.url(LOCAL, r.ids.svg!);
+    expect(opened.filter((p) => p.endsWith("logo.svg"))).toHaveLength(2);
   });
 
   test("asset_url_reach_and_scope: project.read and reach over the project; the token is the principal's, for its file", async () => {

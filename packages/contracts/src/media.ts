@@ -219,10 +219,14 @@ export const MediaUrlPayload = Schema.Union([
   Schema.Struct({ key: Schema.String, file: Schema.String }),
   /**
    * 6F Decision 17: the bytes of a graphic asset (`image`, `svg`, `lottieTemplate`, `lut`,
-   * `matte`) of at most 64 MiB, fingerprint-checked (`ASSET_CHANGED`, `ASSET_TOO_LARGE`) and
-   * staged; reach over `projectId`. A video or audio original (proxies only), a font, an asset
-   * that is not there and a project out of reach are one `NOT_FOUND`. The URL's file is the
-   * bytes' SHA-256; they are served as `application/octet-stream`.
+   * `matte`) of at most 64 MiB, fingerprint-checked and staged. The rule resolves `projectId`,
+   * so a project out of the caller's reach is the chain's `PROJECT_NOT_FOUND`, as one that does
+   * not exist. Within reach, a video or audio original (proxies only), a font and an asset that
+   * is not there are one `NOT_FOUND`; a file that is not the one the model fingerprinted
+   * (missing, not a regular file, changed) is one `ASSET_CHANGED {asset}`, whatever the reason;
+   * the model's own file past the cap is `ASSET_TOO_LARGE {asset, max}`; a read that does not end
+   * in time is `SERVER_TIMEOUT` (try again). The URL's file is the bytes' SHA-256; they are
+   * served as `application/octet-stream`.
    */
   Schema.Struct({ projectId: Schema.String, asset: Schema.String, branch: Schema.optional(Schema.String) }),
 ]);

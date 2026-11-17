@@ -5,6 +5,7 @@
 // on a remote listener only with `--preview-harness-remote`; no path leaves `<dir>`.
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
+import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Effect, Exit, Scope } from "effect";
@@ -69,18 +70,58 @@ const call = (port: number, path: string, headers: Record<string, string> = {}, 
 const remotePolicy = (port: () => number): ListenerPolicy => ({ name: "remote", hosts: () => [`127.0.0.1:${port()}`], origins: () => [], maxUnauthenticated: 16 });
 
 /** A listener whose raw routes are the media wiring's (as `main.ts` builds it), with `harness`. */
-async function listen(harness: { dir: string; remote?: boolean } | undefined, kind: "loopback" | "remote" = "loopback", logs: string[] = []): Promise<(path: string, headers?: Record<string, string>, method?: string) => Promise<Got>> {
+type Get = ((path: string, headers?: Record<string, string>, method?: string) => Promise<Got>) & { readonly port: number };
+
+async function listen(
+  harness: { dir: string; remote?: boolean } | undefined,
+  kind: "loopback" | "remote" = "loopback",
+  logs: string[] = [],
+  pool: { headersTimeoutMs?: number; maxUnauthenticated?: number } = {},
+): Promise<Get> {
   const scope = Effect.runSync(Scope.make());
   scopes.push(scope);
   const wiring = mediaWiring({ cache: undefined } as never, { onDrop: () => {} } as never, (m) => logs.push(m), undefined, harness);
   let port = 0;
   const policy = kind === "loopback" ? loopbackPolicy(() => port, () => []) : remotePolicy(() => port);
   const built = await Effect.runPromise(
-    Scope.provide(makeTicketedWebSocketServer({ check: () => ({ ok: false, status: 401, reason: "badTicket" }), maxPayload: 1024, policy, media: wiring.http(policy) }), scope),
+    Scope.provide(makeTicketedWebSocketServer({ check: () => ({ ok: false, status: 401, reason: "badTicket" }), maxPayload: 1024, policy, media: wiring.http(policy), ...pool }), scope),
   );
   port = built.port;
-  return (path, headers, method) => call(port, path, headers, method);
+  return Object.assign((path: string, headers?: Record<string, string>, method?: string) => call(port, path, headers, method), { port });
 }
+
+/** A raw keep-alive socket: `send` writes one GET and answers the bytes of its whole response. */
+async function keepAlive(port: number): Promise<{ socket: Socket; send: (path: string, length: number) => Promise<string>; closed: () => boolean }> {
+  const socket = connect(port, "127.0.0.1");
+  await new Promise<void>((done, reject) => socket.once("connect", done).once("error", reject));
+  let closed = false;
+  let got = "";
+  let want: ((s: string) => void) | undefined;
+  let need = 0;
+  socket.on("close", () => (closed = true));
+  socket.on("error", () => undefined);
+  socket.on("data", (c: Buffer) => {
+    got += c.toString("latin1");
+    const end = got.indexOf("\r\n\r\n");
+    if (want !== undefined && end >= 0 && got.length >= end + 4 + need) {
+      const all = got;
+      got = "";
+      want(all);
+      want = undefined;
+    }
+  });
+  const send = (path: string, length: number) =>
+    new Promise<string>((done, reject) => {
+      if (closed) return reject(new Error("socket closed"));
+      need = length;
+      want = done;
+      socket.once("close", () => reject(new Error("socket closed")));
+      socket.write(`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n\r\n`);
+    });
+  return { socket, send, closed: () => closed };
+}
+
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe("the preview harness route", () => {
   test("harness_off_by_default: no flag, no route", async () => {
@@ -136,6 +177,23 @@ describe("the preview harness route", () => {
     expect(real.status).toBe(200);
     expect(real.headers["cross-origin-embedder-policy"]).toBe("require-corp");
     expect(real.headers["cross-origin-opener-policy"]).toBe("same-origin");
+  });
+
+  test("harness_socket_leaves_the_pool: a served harness socket outlives the header timeout and frees its slot", async () => {
+    const JS = "export const x = 1;\n";
+    const get = await listen({ dir }, "loopback", [], { headersTimeoutMs: 300, maxUnauthenticated: 1 });
+    const c = await keepAlive(get.port);
+    try {
+      expect(await c.send("/harness/harness.js", JS.length)).toMatch(/^HTTP\/1\.1 200[\s\S]*export const x = 1;\n$/);
+      // The pool's one slot is free again: another client is served at once.
+      expect((await get("/harness/index.html")).status).toBe(200);
+      // Past the header timeout the same socket still serves (a reused keep-alive socket).
+      await pause(700);
+      expect(c.closed()).toBe(false);
+      expect(await c.send("/harness/harness.js", JS.length)).toMatch(/^HTTP\/1\.1 200[\s\S]*export const x = 1;\n$/);
+    } finally {
+      c.socket.destroy();
+    }
   });
 
   test("harness_refuses_remote_listener_without_flag", async () => {

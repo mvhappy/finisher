@@ -1,28 +1,38 @@
 // Graphic asset bytes for the browser (6F plan Decision 17, review focus 4): `media.url {projectId,
 // asset, branch?}` mints a capability URL for the original of an asset of kind `image`, `svg`,
 // `lottieTemplate`, `lut` or `matte`, at most `MAX_ASSET_URL_BYTES`. The chain has checked
-// `project.read` and reach over `projectId` (the rule resolves it); reach is checked here again,
-// so a principal out of reach, an asset that is not there and one of any other kind (a video or
-// audio original, a font) are one `NOT_FOUND`, byte for byte: video and audio reach the browser
-// as proxies only, fonts through Task 5's own URLs.
+// `project.read` and, the rule resolving `projectId`, reach: a project out of the caller's reach
+// is the chain's `PROJECT_NOT_FOUND`, as one that does not exist. Reach is checked here again
+// (a direct caller), and within it an asset that is not there and one of any other kind (a video
+// or audio original, a font) are one `NOT_FOUND`, byte for byte: video and audio reach the
+// browser as proxies only, fonts through Task 5's own URLs.
 //
-// The bytes are staged as `media.thumbs` stages its inputs, checked against the model first:
-// the stored path (relative to the project folder, or absolute) is opened once without following
-// a link at its last component and without blocking (a FIFO never blocks), the handle's own stat
-// says it is a regular, non-empty file of at most the cap (`ASSET_TOO_LARGE`, nothing read), and
-// its bytes are copied through that handle into a private file under `<server-data>/media/
-// asset-urls/`. The copy is then fingerprinted as fin-probe does (`fp1:` + BLAKE3 of the size,
-// the mtime and the bytes, sampled past 192 KiB) with the handle's size and mtime, which must be
-// unchanged after the copy; a fingerprint that is not the model's is `ASSET_CHANGED {reason:
-// fingerprint}`, a link, a folder or a device `ASSET_CHANGED {reason: notAFile}` (containment is
-// content, as for every original: a crafted path reaches only a file whose fingerprint it knows).
-// So what is served is exactly what was checked, whatever the original does later. Nothing is
-// parsed here (an SVG included: `finisherd` never parses one, spec §11.2).
+// The bytes are staged as `media.thumbs` stages its inputs, checked against the model first: the
+// stored path (relative to the project folder, or absolute) is opened once, links followed as
+// fin-probe follows them, and without blocking (a FIFO never blocks); the handle's own stat says
+// it is a regular, non-empty file, and its bytes are copied through that handle into a private
+// `.tmp` file under `<server-data>/media/asset-urls/`. The copy is fingerprinted as fin-probe does
+// (`fp1:` + BLAKE3 of the size, the mtime and the bytes, sampled past 192 KiB) with the handle's
+// size and mtime, which (with its ctime, inode and device) must be unchanged after the copy. A
+// file larger than the cap is fingerprinted in place (three samples) and, only when it is the
+// model's file, refused `ASSET_TOO_LARGE {asset, max}` without a byte copied.
+//
+// Every refusal before the fingerprint matches is one `ASSET_CHANGED {asset}`: missing, not a
+// regular file, empty, unreadable, changed during the copy, or another fingerprint. The reason
+// goes to the server log only, so a caller who can commit `asset.add {path}` with any path
+// learns nothing of a file it does not have (its size, its existence) from the answer.
+// Containment is content, as for every original: a crafted path reaches only a file whose
+// fingerprint it knows. So what is served is exactly what was checked, whatever the original
+// does later. Nothing is parsed here (an SVG included: `finisherd` never parses one, spec §11.2).
 //
 // A staged file is named by its SHA-256 (the URL's file and its `ETag`), shared by every URL of
-// the same bytes, and kept while a live token names it: every mint first removes the staged files
-// no live token names (and any partial copy), and so does the start (no token outlives a run).
-// Mints and sweeps run one at a time, so a sweep never removes a file being minted.
+// the same bytes, and kept while a live token names it. A second URL for the same path and
+// fingerprint while such a copy lives mints on it without reading the original again. The copy
+// runs outside the lock and within `COPY_DEADLINE_MS` (past it: `SERVER_TIMEOUT`, retryable, and
+// its `.tmp` is removed); only the sweep (staged files no live token names, and `.tmp` files no
+// copy in flight owns), the rename and the mint run one at a time, so a stuck read (a stalled
+// mount) holds up no other URL, and a sweep never removes a file being minted. The start sweeps
+// too (no token outlives a run).
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { mkdir, open, readdir, rename, rm, stat, type FileHandle } from "node:fs/promises";
@@ -45,8 +55,10 @@ const STAGED = /^[0-9a-f]{64}$/;
 const WHOLE_FILE_LIMIT = 192 * 1024;
 const SAMPLE = 64 * 1024;
 const CHUNK = 1024 * 1024;
-/** Opening the original: no link at its last component, never blocking on a FIFO. */
-const NO_FOLLOW = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+/** Opening the original: links followed (as fin-probe), never blocking on a FIFO. */
+const ORIGINAL = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0);
+/** How long one copy may take before its URL is refused `SERVER_TIMEOUT`. */
+export const COPY_DEADLINE_MS = 30_000;
 
 export interface AssetUrlRequest {
   readonly projectId: string;
@@ -61,6 +73,12 @@ export interface AssetUrlsDeps {
   readonly stageDir: string;
   /** Tests lower the cap (`MAX_ASSET_URL_BYTES`). */
   readonly maxBytes?: number;
+  /** Tests lower the copy's deadline (`COPY_DEADLINE_MS`). */
+  readonly copyDeadlineMs?: number;
+  /** Where a refusal's reason goes (the answer never says it). */
+  readonly log?: (message: string) => void;
+  /** Opens an original (default `fs.open`; tests stall or count reads). */
+  readonly openOriginal?: (path: string, flags: number) => Promise<FileHandle>;
 }
 
 export interface AssetUrls extends AssetUrlService {
@@ -78,12 +96,27 @@ interface AssetJson {
 
 /** The one answer to an asset out of reach, not there, or of a kind never served. */
 const notFound = (): FinError => finError("NOT_FOUND", "no such graphic asset", {}, "ask for an image, SVG, Lottie template, LUT or matte asset of the project");
-const changed = (asset: string, reason: "fingerprint" | "notAFile"): FinError =>
-  finError("ASSET_CHANGED", `asset ${asset}'s file changed since it was added`, { asset, reason }, "probe the asset again (fin asset reprobe), or relink it");
-const tooLarge = (asset: string, bytes: number, max: number): FinError =>
-  finError("ASSET_TOO_LARGE", `asset ${asset}'s file is larger than the browser is given`, { asset, bytes, max }, "use a smaller file for this asset");
-const missing = (asset: string): FinError => finError("FILE_NOT_FOUND", `asset ${asset}'s file is missing`, { asset }, "relink the asset to its file");
+/** The one answer to every file that is not the one the model fingerprinted. */
+const changed = (asset: string): FinError =>
+  finError("ASSET_CHANGED", `asset ${asset}'s file is missing or changed since it was added`, { asset }, "relink the asset to its file, or probe it again (fin asset reprobe)");
+const tooLarge = (asset: string, max: number): FinError => finError("ASSET_TOO_LARGE", `asset ${asset}'s file is larger than the browser is given`, { asset, max }, "use a smaller file for this asset");
+const timedOut = (asset: string, waitedMs: number): FinError => finError("SERVER_TIMEOUT", `asset ${asset}'s file could not be read in time`, { asset, waitedMs }, "try again");
 const ioError = (asset: string, e: unknown): FinError => finError("IO_ERROR", `asset ${asset}'s file could not be staged`, { asset, cause: (e as { code?: unknown }).code ?? "unknown" });
+
+/** A refusal of the original, for the log: answered as `changed`. */
+class Refused {
+  readonly reason: string;
+  constructor(reason: string) {
+    this.reason = reason;
+  }
+}
+/** `p`, a read of the original: any failure of it is a refusal. */
+const original = <A>(p: Promise<A>): Promise<A> =>
+  p.catch((e: unknown) => {
+    if (e instanceof Refused) throw e;
+    const code = (e as { code?: unknown }).code;
+    throw new Refused(code === "ENOENT" || code === "ENOTDIR" ? "missing" : code === "EISDIR" || code === "ENXIO" ? "notAFile" : `unreadable (${String(code ?? "unknown")})`);
+  });
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -102,50 +135,60 @@ export async function fastFingerprintOf(fh: FileHandle, size: bigint, mtimeNs: b
   for (const [at, len] of spans) {
     const b = Buffer.alloc(len);
     const { bytesRead } = await fh.read(b, 0, len, at);
-    if (bytesRead !== len) throw Object.assign(new Error("short read"), { code: "SHORT" });
+    if (bytesRead !== len) throw new Refused("shrank");
     parts.push(b);
   }
   return `fp1:${blake3Hex(Buffer.concat(parts))}`;
 }
 
-const sameFile = (a: { size: bigint; mtimeNs: bigint; ino: bigint; dev: bigint }, b: typeof a): boolean => a.size === b.size && a.mtimeNs === b.mtimeNs && a.ino === b.ino && a.dev === b.dev;
+type Ident = { size: bigint; mtimeNs: bigint; ctimeNs: bigint; ino: bigint; dev: bigint };
+const sameFile = (a: Ident, b: Ident): boolean => a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs && a.ino === b.ino && a.dev === b.dev;
+const exists = (path: string): Promise<boolean> => stat(path).then(() => true, () => false);
 
 export function makeAssetUrls(deps: AssetUrlsDeps): AssetUrls {
   const max = deps.maxBytes ?? MAX_ASSET_URL_BYTES;
+  const deadline = deps.copyDeadlineMs ?? COPY_DEADLINE_MS;
+  const openOriginal = deps.openOriginal ?? open;
+  const log = deps.log ?? (() => undefined);
   let chain: Promise<unknown> = Promise.resolve();
-  /** Runs `f` after every earlier mint and sweep. */
+  /** Runs `f` after every earlier sweep and mint (never a copy). */
   const serial = <A>(f: () => Promise<A>): Promise<A> => {
     const run = chain.then(f);
     chain = run.catch(() => undefined);
     return run;
   };
+  /** The `.tmp` names of the copies in flight: the sweep leaves them. */
+  const inFlight = new Set<string>();
+  /** The staged name of the bytes of `path` at `fingerprint` (`<path>\0<fingerprint>`). */
+  const reuse = new Map<string, string>();
 
   const sweepNow = async (): Promise<void> => {
     const live = deps.tokens.liveFiles("asset");
+    for (const [k, name] of reuse) if (!live.has(name)) reuse.delete(k);
     const names = await readdir(deps.stageDir).catch(() => [] as string[]);
-    await Promise.all(names.filter((n) => !live.has(n)).map((n) => rm(join(deps.stageDir, n), { force: true, recursive: true }).catch(() => undefined)));
+    await Promise.all(names.filter((n) => !live.has(n) && !inFlight.has(n)).map((n) => rm(join(deps.stageDir, n), { force: true, recursive: true }).catch(() => undefined)));
   };
 
-  /** Copies the original at `path` into the stage, checked against `fingerprint`; the staged name. */
-  const stage = async (asset: string, path: string, fingerprint: string): Promise<string | FinError> => {
-    let fh: FileHandle;
+  /**
+   * Copies the original at `path` into `tmp`, checked against `fingerprint`: the staged name
+   * (the bytes' SHA-256), or a refusal. `tmp` is removed unless the name is answered.
+   */
+  const copy = async (asset: string, path: string, fingerprint: string, tmp: string): Promise<string | FinError> => {
+    let fh: FileHandle | undefined;
+    let keep = false;
     try {
-      fh = await open(path, NO_FOLLOW);
-    } catch (e) {
-      const code = (e as { code?: unknown }).code;
-      if (code === "ENOENT" || code === "ENOTDIR") return missing(asset);
-      if (code === "ELOOP" || code === "EMLINK" || code === "ENXIO" || code === "EISDIR") return changed(asset, "notAFile");
-      return ioError(asset, e);
-    }
-    let tmp: string | undefined;
-    try {
-      const before = await fh.stat({ bigint: true });
-      if (!before.isFile()) return changed(asset, "notAFile");
-      if (before.size > BigInt(max)) return tooLarge(asset, Number(before.size), max);
+      fh = await original(openOriginal(path, ORIGINAL));
+      const src = fh;
+      const before = await original(src.stat({ bigint: true }));
+      if (!before.isFile()) throw new Refused("notAFile");
       // An empty file's fingerprint is its size and mtime alone: nothing a crafted path could not know.
-      if (before.size === 0n) return changed(asset, "fingerprint");
+      if (before.size === 0n) throw new Refused("empty");
+      if (before.size > BigInt(max)) {
+        // Too large only for the model's own file (sampled in place): else it says nothing of the file.
+        if ((await original(fastFingerprintOf(src, before.size, before.mtimeNs))) !== fingerprint) throw new Refused("fingerprint");
+        return tooLarge(asset, max);
+      }
       await mkdir(deps.stageDir, { recursive: true, mode: 0o700 });
-      tmp = join(deps.stageDir, `.${randomUUID()}.tmp`);
       const out = await open(tmp, "wx+", 0o600);
       const hash = createHash("sha256");
       try {
@@ -153,36 +196,89 @@ export function makeAssetUrls(deps: AssetUrlsDeps): AssetUrls {
         const buf = Buffer.alloc(Math.min(CHUNK, size + 1));
         let at = 0;
         for (;;) {
-          const { bytesRead } = await fh.read(buf, 0, buf.length, at);
+          const { bytesRead } = await original(src.read(buf, 0, buf.length, at));
           if (bytesRead === 0) break;
           at += bytesRead;
           // A file that grew while it was copied is not the one checked.
-          if (at > size) return changed(asset, "fingerprint");
+          if (at > size) throw new Refused("grew");
           const chunk = buf.subarray(0, bytesRead);
           hash.update(chunk);
           await out.write(chunk, 0, bytesRead, at - bytesRead);
         }
-        if (at !== size) return changed(asset, "fingerprint");
-        const after = await fh.stat({ bigint: true });
-        if (!sameFile(before, after)) return changed(asset, "fingerprint");
+        if (at !== size) throw new Refused("shrank");
+        if (!sameFile(before, await original(src.stat({ bigint: true })))) throw new Refused("changedWhileCopied");
         // The fingerprint of exactly the bytes that will be served.
-        if ((await fastFingerprintOf(out, before.size, before.mtimeNs)) !== fingerprint) return changed(asset, "fingerprint");
+        if ((await fastFingerprintOf(out, before.size, before.mtimeNs)) !== fingerprint) throw new Refused("fingerprint");
       } finally {
         await out.close();
       }
-      const name = hash.digest("hex");
-      const final = join(deps.stageDir, name);
-      // The same bytes staged before: that file serves (it may be open for a stream).
-      if (await stat(final).then(() => true, () => false)) await rm(tmp, { force: true });
-      else await rename(tmp, final);
-      tmp = undefined;
-      return name;
+      keep = true;
+      return hash.digest("hex");
     } catch (e) {
-      return ioError(asset, e);
+      if (!(e instanceof Refused)) return ioError(asset, e);
+      log(`media.url: asset ${asset} (${path}) refused: ${e.reason}`);
+      return changed(asset);
     } finally {
-      await fh.close().catch(() => undefined);
-      if (tmp !== undefined) await rm(tmp, { force: true }).catch(() => undefined);
+      await fh?.close().catch(() => undefined);
+      if (!keep) await rm(tmp, { force: true }).catch(() => undefined);
     }
+  };
+
+  /** A token on the staged `name`, under the lock. */
+  const mint = (principal: Principal, fingerprint: string, name: string) => {
+    const { token, expiresAt } = deps.tokens.mintFor(principal, { kind: "asset", fingerprint, file: name });
+    // The file is the staged name: no path, no name the project chose.
+    return { url: `/media/cap/${token}/${name}`, expiresAt };
+  };
+
+  /** The URL of `path`'s bytes at `fingerprint`: a live copy's, or a new copy's. */
+  const stageAndMint = async (principal: Principal, asset: string, path: string, fingerprint: string): Promise<{ url: string; expiresAt: number } | FinError> => {
+    const key = `${path}\0${fingerprint}`;
+    const reused = await serial(async () => {
+      const name = reuse.get(key);
+      if (name === undefined || !deps.tokens.liveFiles("asset").has(name) || !(await exists(join(deps.stageDir, name)))) return undefined;
+      return mint(principal, fingerprint, name);
+    });
+    if (reused !== undefined) return reused;
+    const tmpName = `.${randomUUID()}.tmp`;
+    const tmp = join(deps.stageDir, tmpName);
+    inFlight.add(tmpName);
+    const copied = copy(asset, path, fingerprint, tmp);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<"late">((resolve) => {
+      timer = setTimeout(() => resolve("late"), deadline);
+      timer.unref?.();
+    });
+    const first = await Promise.race([copied, late]);
+    clearTimeout(timer);
+    if (first === "late") {
+      // The copy may never end (a stalled mount): its file goes now, and whatever it answers later is dropped.
+      log(`media.url: asset ${asset} (${path}) refused: not read within ${deadline} ms`);
+      inFlight.delete(tmpName);
+      await rm(tmp, { force: true }).catch(() => undefined);
+      void copied.then(() => rm(tmp, { force: true }).catch(() => undefined));
+      return timedOut(asset, deadline);
+    }
+    if (typeof first !== "string") {
+      inFlight.delete(tmpName);
+      return first;
+    }
+    return serial(async () => {
+      try {
+        await sweepNow();
+        const final = join(deps.stageDir, first);
+        // The same bytes staged before: that file serves (it may be open for a stream).
+        if (await exists(final)) await rm(tmp, { force: true });
+        else await rename(tmp, final);
+        reuse.set(key, first);
+        return mint(principal, fingerprint, first);
+      } catch (e) {
+        await rm(tmp, { force: true }).catch(() => undefined);
+        return ioError(asset, e);
+      } finally {
+        inFlight.delete(tmpName);
+      }
+    });
   };
 
   const url = (principal: Principal, req: AssetUrlRequest): Effect.Effect<{ url: string; expiresAt: number }, FinError> =>
@@ -197,18 +293,9 @@ export function makeAssetUrls(deps: AssetUrlsDeps): AssetUrls {
       const dir = deps.registry.dirOf(req.projectId);
       const path = isAbsolute(a.path) || dir === undefined ? a.path : join(dir, a.path);
       const fingerprint = a.fingerprint;
-      const minted = yield* Effect.promise(() =>
-        serial(async (): Promise<{ readonly ok: true; readonly url: string; readonly expiresAt: number } | { readonly ok: false; readonly error: FinError }> => {
-          await sweepNow();
-          const name = await stage(req.asset, path, fingerprint);
-          if (typeof name !== "string") return { ok: false, error: name };
-          const { token, expiresAt } = deps.tokens.mintFor(principal, { kind: "asset", fingerprint, file: name });
-          // The file is the staged name: no path, no name the project chose.
-          return { ok: true, url: `/media/cap/${token}/${name}`, expiresAt };
-        }),
-      );
-      if (!minted.ok) return yield* Effect.fail(minted.error);
-      return { url: minted.url, expiresAt: minted.expiresAt };
+      const minted = yield* Effect.promise(() => stageAndMint(principal, req.asset, path, fingerprint));
+      if (!("url" in minted)) return yield* Effect.fail(minted);
+      return minted;
     });
 
   return {
