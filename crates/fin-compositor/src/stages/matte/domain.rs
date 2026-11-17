@@ -8,8 +8,8 @@ use fin_media::Size;
 /// `maxTextureDimension2D`).
 pub const MAX_DOMAIN: u32 = 8192;
 
-/// A part picture's matte domain (`super`'s module docs, **Parts**): the input's texel grid extended
-/// by `before` texels before it on each axis (x, y), `size` texels in all.
+/// A part picture's matte domain (`super`'s module docs, **Parts**): the input's texel grid
+/// extended by `before` texels before it on each axis (x, y), `size` texels in all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Domain {
     pub before: [u32; 2],

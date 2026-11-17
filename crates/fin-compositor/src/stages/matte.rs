@@ -33,10 +33,11 @@
 //! **Parts** (6D Task 20): the matte of a picture that is a part of its display box (a caption's
 //! block, `StageContext::part`) is a frame-space matte, so its choke and feather must not
 //! depend on where the part's raster ends. The alpha, choke and feather passes then run on the
-//! part's texel grid extended by [`domain::Domain`]: on each axis by the filters' reach (the choke's
-//! radius, the feather's half-width at its level and, on a box mip, two of its texels), at most
-//! up to the display box's edge (texels whose centres lie in it) and, on a box mip `k` levels
-//! down, from a texel `2^k`-aligned with the box's first, so its mip texels are the box's own.
+//! part's texel grid extended by `domain::Domain`: on each axis by the filters' reach (the
+//! choke's radius, the feather's half-width at its level and, on a box mip, two of its texels),
+//! at most up to the display box's edge (texels whose centres lie in it) and, on a box mip `k`
+//! levels down, from a texel `2^k`-aligned with the box's first, so its mip texels are the
+//! box's own.
 //! The feather's level is capped where the box's chain (not the part's) reaches 1 × 1 and the
 //! choke's radius by the domain's length. The apply pass then reads the alpha at the part's
 //! texel `p` as `((p + ½) + before) / 2^k − ½` (bilinear, clamped; its own texel at `k = 0`),
@@ -175,8 +176,8 @@ pub(crate) fn alpha_params(u: &[f32]) -> AlphaParams {
 }
 
 /// The apply pass's parameters (`[invert, sampled, weight only, domain]`, `[before x, before
-/// y, 1 / 2^k, 1 / 2^k]`, then 4 unused): with `domain` the alpha is a part's [`domain::Domain`] at
-/// `k` levels below the input, read at `((p + ½) + before)·(1 / 2^k) − ½`.
+/// y, 1 / 2^k, 1 / 2^k]`, then 4 unused): with `domain` the alpha is a part's
+/// `domain::Domain` at `k` levels below the input, read at `((p + ½) + before)·(1 / 2^k) − ½`.
 #[cfg_attr(not(feature = "reference"), allow(dead_code))]
 pub(crate) struct ApplyParams {
     pub invert: bool,
@@ -240,7 +241,7 @@ fn choke_passes(radius: u32, shader: StageShader, grow: bool) -> impl Iterator<I
 }
 
 /// The stage's passes on an input built for `c` (module docs): alpha, choke, feather, apply;
-/// a part picture's (`c.part`) alpha, choke and feather on its [`domain::Domain`].
+/// a part picture's (`c.part`) alpha, choke and feather on its `domain::Domain`.
 fn passes(
     m: &MaskPlan,
     matte: &Arc<MattePicture>,
@@ -338,8 +339,8 @@ fn passes(
 
 /// The matte stage of a layer's mask `m`, for a chain built for `c` (the matte sampled through
 /// the picture's display rotation and its place in its display box, [`matte_mapping`]; a
-/// part's filters on its [`domain::Domain`]); the provider's issue (`MATTE_MISSING`, …) when it gave
-/// no matte.
+/// part's filters on its `domain::Domain`); the provider's issue (`MATTE_MISSING`, …) when
+/// it gave no matte.
 pub(crate) fn build(
     _: &Layer,
     m: &MaskPlan,
