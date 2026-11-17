@@ -212,11 +212,13 @@ fn unconsumable_kind_refused() {
         assert_eq!(errs.len(), 1, "{}: {errs:?}", kind.key());
         assert_eq!(errs[0].code, "PLUGIN_CONTRIBUTION_UNSUPPORTED");
         assert_eq!(errs[0].details["kind"], json!(kind.key()));
-        assert_eq!(errs[0].details["hostApi"], json!("1.3.0"));
+        assert_eq!(errs[0].details["hostApi"], json!(host.to_string()));
     }
-    // Host API 1.3 consumes font catalogs, caption styles, commands (8B Decision 14), hooks
-    // (7F Decision 20) and format templates (6E Task 2b).
-    assert_eq!(refused, ContributionKind::ALL.len() - 5);
+    // The host consumes exactly the kinds of the table (`consumable.rs` pins its history).
+    assert_eq!(
+        refused,
+        ContributionKind::ALL.len() - fin_plugin_api::consumable(&host).len()
+    );
     // A misspelt kind is refused the same way, never ignored.
     let v = set(
         fixture("content-pack"),
@@ -327,7 +329,10 @@ fn compatibility_with_the_running_host() {
     let errs = check(&v).unwrap_err();
     assert_eq!(errs[0].code, "PLUGIN_HOST_API");
     assert_eq!(errs[0].details["range"], json!("^2.0"));
-    assert_eq!(errs[0].details["host"], json!("1.3.0"));
+    assert_eq!(
+        errs[0].details["host"],
+        json!(fin_plugin_api::host_api().to_string())
+    );
     let mut c: ValidateCtx = ctx(SourceClass::Registry);
     c.platform = Some(Platform::Win32Arm64);
     c.node = Some(Version::new(24, 21, 0));

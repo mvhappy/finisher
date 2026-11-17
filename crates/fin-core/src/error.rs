@@ -31,8 +31,37 @@ impl CoreError {
         self
     }
 
+    /// Sets one field of `details` (an object; any other value is replaced by one), so a crate
+    /// that does not link `serde_json` can still name its details (`{stage}`, `{reason}` …).
+    pub fn with_detail(mut self, key: &str, value: impl Into<Value>) -> Self {
+        if !self.details.is_object() {
+            self.details = json!({});
+        }
+        if let Value::Object(map) = &mut self.details {
+            map.insert(key.to_string(), value.into());
+        }
+        self
+    }
+
     pub fn with_fix(mut self, fix: impl Into<String>) -> Self {
         self.fix = Some(fix.into());
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn with_detail_sets_fields_of_an_object() {
+        let e = CoreError::new("ANALYSIS_FAILED", "m")
+            .with_detail("stage", "align")
+            .with_detail("frames", 3);
+        assert_eq!(e.details, json!({"stage": "align", "frames": 3}));
+        let e = CoreError::new("X", "m")
+            .with_details(json!([1]))
+            .with_detail("stage", "boundary");
+        assert_eq!(e.details, json!({"stage": "boundary"}));
     }
 }

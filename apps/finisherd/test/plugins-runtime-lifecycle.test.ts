@@ -17,9 +17,9 @@ import type { KindSpec } from "../src/jobs/kinds.ts";
 import { buildJobEngine } from "../src/jobs/layer.ts";
 import { CRASH_LOOP_WINDOW_MS, makeCrashLoop } from "../src/plugins/host/crash-loop.ts";
 import { keyTmpDir } from "../src/plugins/host/keys.ts";
-import { makePluginHost, PLUGIN_HOST_API, type PluginHost } from "../src/plugins/host/processes.ts";
+import { makePluginHost, type PluginHost } from "../src/plugins/host/processes.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
-import { advisory, as, code, CONSOLE, codeOf, failure, NET, plugins, run } from "./support/plugins-fixture.ts";
+import { advisory, as, code, CONSOLE, codeOf, NET, plugins, run } from "./support/plugins-fixture.ts";
 import { rightsFor } from "../src/plugins/host/rights.ts";
 
 const PROBE = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "plugins", "probe", "main.mjs"), "utf8");
@@ -187,21 +187,16 @@ describe("enable and disable", () => {
     expect((await r.echo({ op: "pid" }, { id: OTHER })).pid).toBe(theirs);
   });
 
-  test("models_manifest_cannot_enable; a platform it does not list either", async () => {
-    const model = { id: "m1", url: "https://models.example.org/m1.onnx", sha256: "a".repeat(64), bytes: 10, license: "MIT", purpose: "plugin.model.purpose" };
+  // Models enable since 8C Task 15a (`plugins-models-enable.test.ts`); a platform it does not list still cannot.
+  test("a platform the plugin does not list cannot enable", async () => {
     const r = await rig([probe("1.0.0")]);
     await r.install();
     const dir = join(realpathSync(f.serverData), "plugins", r.s.tables.installedFull(ID)!.dir);
     const manifest = JSON.parse(readFileSync(join(dir, "finisher-plugin.json"), "utf8")) as Record<string, unknown>;
-    const { chmodSync, mkdirSync, writeFileSync } = await import("node:fs");
+    const { chmodSync, writeFileSync } = await import("node:fs");
     // The store's files are read-only as 8A places them; this test changes them on purpose.
     chmodSync(dir, 0o755);
     chmodSync(join(dir, "finisher-plugin.json"), 0o644);
-    mkdirSync(join(dir, "messages"));
-    writeFileSync(join(dir, "messages", "en.json"), JSON.stringify({ "plugin.model.purpose": "A test model" }));
-    writeFileSync(join(dir, "finisher-plugin.json"), JSON.stringify({ ...manifest, messages: "messages", locales: ["en"], models: [model] }));
-    const e = await failure(r.s.h["plugin.enable"]({ id: ID }, as(CONSOLE)));
-    expect(e).toMatchObject({ code: "PLUGIN_CONTRIBUTION_UNSUPPORTED", details: { kind: "models", hostApi: PLUGIN_HOST_API } });
     const other = process.platform === "win32" ? "linux-x64" : "win32-x64";
     writeFileSync(join(dir, "finisher-plugin.json"), JSON.stringify({ ...manifest, platforms: [other] }));
     expect(await codeOf(r.s.h["plugin.enable"]({ id: ID }, as(CONSOLE)))).toBe("PLUGIN_PLATFORM");

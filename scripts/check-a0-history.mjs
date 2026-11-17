@@ -10,6 +10,11 @@
 // `crates/fin-audio/src/lib.rs` (A0_VERSION_MISMATCH). All revisions are read in one
 // `git cat-file --batch`.
 //
+// The speech corpus (plan 8C Task 5) is the same gate over
+// `crates/fin-speech/tests/a0/expected.json` (`speechVersion`, `cases: {name: {hash}}`) and
+// `pub const SPEECH_VERSION` in `crates/fin-speech/src/lib.rs`: a case whose `hash` changed, or a
+// case removed, needs a higher `speechVersion` in the same commit.
+//
 // It needs the whole history: a shallow clone or a directory outside git fails loudly
 // (A0_HISTORY_UNAVAILABLE) instead of passing. CI checks out with `fetch-depth: 0`.
 import { spawnSync } from "node:child_process";
@@ -21,22 +26,46 @@ import { report, rootArg } from "./walk.mjs";
 export const FILE = "crates/fin-audio/tests/a0/expected.json";
 export const LIB = "crates/fin-audio/src/lib.rs";
 
+/** The corpora the gate walks: where the blessed file and the Rust constant live, the names of
+ * the JSON's version and entries, and which fields of an entry are hashes. */
+export const AUDIO = {
+  file: FILE,
+  lib: LIB,
+  label: "audio",
+  versionKey: "audioVersion",
+  constant: "AUDIO_VERSION",
+  entries: "plans",
+  noun: "plan",
+  hashes: ["blake3", "peaks"],
+};
+export const SPEECH = {
+  file: "crates/fin-speech/tests/a0/expected.json",
+  lib: "crates/fin-speech/src/lib.rs",
+  label: "speech",
+  versionKey: "speechVersion",
+  constant: "SPEECH_VERSION",
+  entries: "cases",
+  noun: "case",
+  hashes: ["hash"],
+};
+export const CORPORA = [AUDIO, SPEECH];
+
 /** The findings for `cur` against its parent's `old` (both parsed expected.json). */
-export function compare(old, cur, where) {
-  const [ov, cv] = [old.audioVersion, cur.audioVersion];
+export function compare(old, cur, where, c = AUDIO) {
+  const [ov, cv] = [old[c.versionKey], cur[c.versionKey]];
   if (!Number.isInteger(cv) || !Number.isInteger(ov))
-    return [`A0_HISTORY: ${where}: audioVersion is not an integer (${ov} → ${cv})`];
+    return [`A0_HISTORY: ${where}: ${c.versionKey} is not an integer (${ov} → ${cv})`];
   if (cv > ov) return [];
   const out = [];
-  if (cv < ov) out.push(`A0_VERSION_LOWERED: ${where}: audioVersion went from ${ov} to ${cv}`);
-  const now = cur.plans ?? {};
-  for (const [name, was] of Object.entries(old.plans ?? {})) {
+  if (cv < ov) out.push(`A0_VERSION_LOWERED: ${where}: ${c.versionKey} went from ${ov} to ${cv}`);
+  const now = cur[c.entries] ?? {};
+  for (const [name, was] of Object.entries(old[c.entries] ?? {})) {
     const moved =
-      now[name] === undefined ? ["removed"] : ["blake3", "peaks"].filter((k) => was[k] !== now[name][k]);
+      now[name] === undefined ? ["removed"] : c.hashes.filter((k) => was[k] !== now[name][k]);
     if (moved.length)
       out.push(
-        `A0_HASH_WITHOUT_BUMP: ${where}: plan ${name}: ${moved.join(", ")} ${moved[0] === "removed" ? "" : "changed "}` +
-          `under audioVersion ${cv}; bump fin_audio::AUDIO_VERSION in the same commit and re-bless`,
+        `A0_HASH_WITHOUT_BUMP: ${where}: ${c === AUDIO ? "" : `${c.label} `}${c.noun} ${name}: ${moved.join(", ")} ${moved[0] === "removed" ? "" : "changed "}` +
+          `under ${c.versionKey} ${cv}; bump ${c === AUDIO ? "fin_audio::AUDIO_VERSION" : c.constant} in the same commit and re-bless`,
       );
   }
   return out;
@@ -71,27 +100,34 @@ function blobs(root, specs) {
   return out;
 }
 
-/** `pub const AUDIO_VERSION: u32 = N;` of a lib.rs text, or null. */
-export function rustVersion(text) {
-  const m = /^pub const AUDIO_VERSION: u32 = (\d+);/m.exec(text);
+/** `pub const <constant>: u32 = N;` of a lib.rs text, or null. */
+export function rustVersion(text, constant = "AUDIO_VERSION") {
+  const m = new RegExp(`^pub const ${constant}: u32 = (\\d+);`, "m").exec(text);
   return m ? Number(m[1]) : null;
 }
 
 /** The finding when `json` (parsed expected.json) and `lib` (lib.rs text) disagree. */
-function versionFinding(json, lib, where) {
+function versionFinding(json, lib, where, c) {
   if (json === null) return [];
-  const rust = lib === null ? null : rustVersion(lib);
+  const rust = lib === null ? null : rustVersion(lib, c.constant);
   if (rust === null)
-    return [`A0_VERSION_MISMATCH: ${where}: ${LIB} has no \`pub const AUDIO_VERSION: u32 = N;\` beside ${FILE}`];
-  if (rust !== json.audioVersion)
+    return [`A0_VERSION_MISMATCH: ${where}: ${c.lib} has no \`pub const ${c.constant}: u32 = N;\` beside ${c.file}`];
+  if (rust !== json[c.versionKey])
     return [
-      `A0_VERSION_MISMATCH: ${where}: expected.json has audioVersion ${json.audioVersion} but ${LIB} has AUDIO_VERSION ${rust}; ` +
+      `A0_VERSION_MISMATCH: ${where}: expected.json has ${c.versionKey} ${json[c.versionKey]} but ${c.lib} has ${c.constant} ${rust}; ` +
         "they change together, in the commit that re-blesses",
     ];
   return [];
 }
 
 export function check(root) {
+  const findings = [];
+  for (const c of CORPORA) findings.push(...checkCorpus(root, c));
+  return [...new Set(findings)];
+}
+
+function checkCorpus(root, c) {
+  const { file: FILE, lib: LIB } = c;
   const inside = git(root, ["rev-parse", "--is-inside-work-tree"]);
   const top = git(root, ["rev-parse", "--show-toplevel"]);
   if (!inside.ok || inside.out.toString().trim() !== "true" || !top.ok)
@@ -115,24 +151,24 @@ export function check(root) {
   const findings = [];
   for (const [commit, ...parents] of commits) {
     const cur = json.get(commit);
-    findings.push(...versionFinding(cur, lib.get(commit), `commit ${commit.slice(0, 12)}`));
+    findings.push(...versionFinding(cur, lib.get(commit), `commit ${commit.slice(0, 12)}`, c));
     for (const p of parents) {
       const old = json.get(p);
       if (old === null) continue;
       const where = `commit ${commit.slice(0, 12)} (against ${p.slice(0, 12)})`;
       if (cur === null) findings.push(`A0_HASH_WITHOUT_BUMP: ${where}: ${FILE} removed`);
-      else findings.push(...compare(old, cur, where));
+      else findings.push(...compare(old, cur, where, c));
     }
   }
   const dir = top.out.toString().trim();
   const read = (path) => (existsSync(join(dir, path)) ? readFileSync(join(dir, path), "utf8") : null);
   const [wtJson, wtLib] = [read(FILE), read(LIB)];
   const wt = wtJson === null ? null : JSON.parse(wtJson);
-  findings.push(...versionFinding(wt, wtLib, "working tree"));
+  findings.push(...versionFinding(wt, wtLib, "working tree", c));
   const head = json.get("HEAD");
   if (head !== null) {
     if (wt === null) findings.push(`A0_HASH_WITHOUT_BUMP: working tree: ${FILE} removed`);
-    else findings.push(...compare(head, wt, "working tree (against HEAD)"));
+    else findings.push(...compare(head, wt, "working tree (against HEAD)", c));
   }
   return [...new Set(findings)];
 }

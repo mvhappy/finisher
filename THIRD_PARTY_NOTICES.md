@@ -77,8 +77,54 @@ status: planned
 ## sherpa-onnx (Apache-2.0)
 status: planned
 
-## ONNX Runtime (MIT)
-status: planned
+## ONNX Runtime (MIT) — host-provided inference library (sub-project 8C)
+status: pinned (8C Task 1), not shipped yet. Microsoft's prebuilt ONNX Runtime 1.31.0 (release
+tag `v1.31.0`, commit `402979ac1bef89dcd55add41eaa7277c407599eb`, released 2026-10-09), one
+shared library per platform (macOS arm64, Linux x64 and arm64, Windows x64), pinned by archive
+and library SHA-256 in `third_party/onnxruntime.json` and placed by
+`scripts/fetch-onnxruntime.mjs` together with the release's `LICENSE` and
+`ThirdPartyNotices.txt`, which ship beside the library. Analyzer plugins load it by absolute path
+through the `ort` crate 2.0.0-rc.15 (`ort` and `ort-sys`, MIT OR Apache-2.0, `load-dynamic`, no
+downloaded binaries; plan Decision 12). The library is MIT, "Copyright (c) Microsoft
+Corporation"; its `LICENSE` (the MIT text with that notice) is placed beside it.
+
+Its `ThirdPartyNotices.txt` (read 2026-11-16 at 1.31.0) lists the components Microsoft builds
+in. None is GPL-family: Mbed TLS is offered as Apache-2.0 OR GPL-2.0-or-later and the release
+"uses Mbed TLS under the Apache License 2.0"; pthreads4w is Apache-2.0; Eigen is MPL-2.0 (its
+source is at `https://gitlab.com/libeigen/eigen`, and Microsoft offers the source of ONNX
+Runtime's open-source components at `http://3rdpartysource.microsoft.com`); the rest are MIT,
+BSD, Apache-2.0, Boost, zlib, public-domain or similar permissive licences. The notices file's
+opening sentence about "libraries licensed under the GNU Lesser General Public License" is
+Microsoft's boilerplate; no LGPL component is listed.
+
+Privacy: Microsoft's official builds send telemetry to Microsoft by default (`Privacy.md` in
+each archive). Finisher sets `ORT_DISABLE_TELEMETRY=1` for every analyzer job and disables
+telemetry through the C API before any session is made (sub-project 8C Tasks 11 and 15).
+
+## Speech models (sub-project 8C) — fetched at run time, never in the repository
+status: pinned (8C Task 1), not shipped yet. `@finisher/speech` fetches these weights on demand
+into the model store, each pinned by commit and SHA-256 in its package's `models.lock.json`
+(staged in `resources/plugins/staged/speech/` until the package lands), with a data card per
+model in `cards/`. Each licence was read at the pinned upstream commit.
+
+- **Silero VAD** (`snakers4/silero-vad` v6.2.3, `silero_vad.onnx`): MIT, "Copyright (c)
+  2020-present Silero Team". Used as published.
+- **Parakeet-TDT 0.6B v2** (`nvidia/parakeet-tdt-0.6b-v2` at `ae9ad070`): CC BY 4.0
+  (`https://creativecommons.org/licenses/by/4.0/`). Attribution: "Parakeet-TDT 0.6B v2 by NVIDIA,
+  licensed under CC BY 4.0. Changes: converted from the NeMo checkpoint to ONNX (fp32) by the
+  Finisher project; weights unchanged."
+- **Whisper large-v3-turbo** (`openai/whisper-large-v3-turbo` at `41f01f3f`): MIT, "Copyright
+  (c) 2022 OpenAI". Converted to ONNX (fp32) by the Finisher project; vocabulary files as
+  published.
+- **wav2vec2-base-960h** (`facebook/wav2vec2-base-960h` at `22aad52d`): Apache-2.0 (the model
+  card's licence tag; the repository has no `LICENSE` or `NOTICE` file, so there is no NOTICE
+  to carry). Converted from safetensors to ONNX (fp32) by the Finisher project; weights
+  unchanged. Apache-2.0 §3's patent licence ends for anyone who brings a patent claim over the
+  work; the licence text travels with the converted files.
+
+The three converted models are published by the project's owner to a model repository the owner
+controls, each with its card; until then the lock pins only their upstream files, and the models
+ship nothing (`scripts/check-model-pins.mjs`).
 
 ## LanceDB (Apache-2.0)
 status: planned
