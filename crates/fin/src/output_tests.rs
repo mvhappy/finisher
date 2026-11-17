@@ -41,6 +41,7 @@ fn exit_codes_follow_the_contract() {
     }
     assert_eq!(exit_code("VERIFY_FAILED"), 3);
     assert_eq!(exit_code("DB_IN_USE"), 5);
+    assert_eq!(exit_code("REBUILD_DEFERRED"), 5);
     assert_eq!(exit_code("CONTROL_DB_BUSY"), 5);
     assert_eq!(exit_code("CONSENT_UI_ONLY"), 2);
     assert_eq!(exit_code("JOURNAL_UNAVAILABLE"), 5);

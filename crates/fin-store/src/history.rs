@@ -153,6 +153,33 @@ pub(crate) fn server_ids(conn: &Connection) -> Result<Vec<String>, StoreError> {
         .unwrap_or_default())
 }
 
+/// The writer ids of the segments this database imported from other servers (`meta`
+/// `segmentWriters`, at most [`MAX_SEGMENT_WRITERS`], the newest kept): a segment lost from
+/// the folder is reproduced only under its writer's id (`export::restore`), which the folder
+/// may no longer name anywhere.
+pub(crate) fn segment_writers(conn: &Connection) -> Result<Vec<String>, StoreError> {
+    Ok(meta(conn, "segmentWriters")?
+        .and_then(|v| serde_json::from_str(&v).ok())
+        .unwrap_or_default())
+}
+
+/// [`segment_writers`] keeps this many ids.
+const MAX_SEGMENT_WRITERS: usize = 64;
+
+/// Adds `id` to [`segment_writers`] (last, as the newest).
+pub(crate) fn note_segment_writer(conn: &Connection, id: &str) -> Result<(), StoreError> {
+    let mut ids = segment_writers(conn)?;
+    if ids.last().is_some_and(|l| l == id) {
+        return Ok(());
+    }
+    ids.retain(|i| i != id);
+    ids.push(id.to_string());
+    if ids.len() > MAX_SEGMENT_WRITERS {
+        ids.remove(0);
+    }
+    set_meta(conn, "segmentWriters", &serde_json::to_string(&ids)?)
+}
+
 /// Adds `id` to [`server_ids`].
 pub(crate) fn note_server_id(conn: &Connection, id: &str) -> Result<(), StoreError> {
     let mut ids = server_ids(conn)?;

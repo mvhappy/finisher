@@ -20,11 +20,13 @@ mod place;
 mod placeholder;
 mod transient;
 
+#[cfg(unix)]
+pub(crate) use place::links_unsupported;
 pub use place::{Placed, blake3_file, place_content_once};
 #[cfg(any(test, feature = "test-hooks"))]
 pub use place::{
     between_check_and_rename_for_test, refuse_next_exclusive_renames_for_test,
-    refuse_next_links_for_test,
+    refuse_next_links_for_test, refuse_next_links_with_for_test,
 };
 
 pub(crate) use placeholder::hydrating;
@@ -220,7 +222,8 @@ pub(crate) fn sync_dir(_dir: &Path) -> io::Result<()> {
 /// Renames `from` to `to` unless `to` exists (`AlreadyExists`).
 ///
 /// 1. `link` + `unlink`: atomic on local disks and NFS.
-/// 2. Where hard links are unsupported (SMB mounts, FAT), the kernel's no-replace rename:
+/// 2. Where hard links are unsupported or refused (SMB mounts, FAT, NAS shares answering
+///    `EACCES`: [`links_unsupported`]), the kernel's no-replace rename:
 ///    `renameat2(RENAME_NOREPLACE)` on Linux, `renamex_np(RENAME_EXCL)` on macOS.
 /// 3. Where that is unsupported too, check then rename. Two writers could race between the
 ///    check and the rename, but only the lease holder writes, and a name carries the epoch,
@@ -228,31 +231,17 @@ pub(crate) fn sync_dir(_dir: &Path) -> io::Result<()> {
 ///    A placed file's name is its content hash for the same reason (`place.rs`).
 #[cfg(unix)]
 pub(crate) fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
-    let unsupported = |e: &io::Error| {
-        e.kind() == ErrorKind::Unsupported
-            || e.raw_os_error().is_some_and(|code| {
-                // ENOTSUP and EOPNOTSUPP are one value on Linux, two on macOS.
-                [
-                    libc::EPERM,
-                    libc::ENOTSUP,
-                    libc::EOPNOTSUPP,
-                    libc::ENOSYS,
-                    libc::EINVAL,
-                ]
-                .contains(&code)
-            })
-    };
     match place::hard_link(from, to) {
         Ok(()) => {
             // The target is complete; a leftover temp is removed as a crash leftover later.
             let _ = fs::remove_file(from);
             return Ok(());
         }
-        Err(e) if !unsupported(&e) => return Err(e),
+        Err(e) if !links_unsupported(&e) => return Err(e),
         Err(_) => {}
     }
     match place::exclusive(|| rename_exclusive(from, to)) {
-        Err(e) if unsupported(&e) => place::rename_checked(from, to),
+        Err(e) if place::exclusive_unsupported(&e) => place::rename_checked(from, to),
         result => result,
     }
 }
