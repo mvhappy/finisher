@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 #[cfg(feature = "fixtures")]
 pub mod fixtures;
 mod font;
+mod gate;
 mod image;
 mod lottie;
 mod lut;
@@ -34,6 +35,7 @@ use fin_media::MediaInfo;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+pub use gate::{PROBE_PERMITS, container_parses_peak};
 pub use table::video_table;
 
 /// The version of what [`probe_reader`] puts in a [`Probe`] (plan 5D Decision 35). The library
@@ -469,6 +471,8 @@ fn with_path(mut e: CoreError, path: &Path) -> CoreError {
 /// the display geometry (`display`, `rotation`, `pixelAspect`, as `MediaInfo` reads them);
 /// `media` carries the rest and is never stored.
 fn parse<R: Read + Seek>(file: &mut R, path: &Path) -> Result<Probe, CoreError> {
+    // Held until the expanded tables are dropped, at the end of this function (MEDIAIO-2).
+    let _permit = gate::permit();
     let d = Demuxer::open(io::BufReader::new(file), &Limits::default())
         .map_err(|e| with_path(e, path))?;
     let info = d.info().clone();

@@ -18,6 +18,8 @@ use super::{FileMeta, fingerprint_reader, io_error, open, with_path};
 pub fn video_table(path: &Path) -> Result<(String, SampleTable), CoreError> {
     let (mut file, meta) = open::open(path).map_err(|r| r.into_core(path, None))?;
     let fp = fingerprint_reader(&mut file, FileMeta::of(&meta)).map_err(|e| io_error(path, &e))?;
+    // One of the process's parse permits until the other tracks' tables are dropped (MEDIAIO-2).
+    let _permit = super::gate::permit();
     let d = Demuxer::open(io::BufReader::new(file), &Limits::default())
         .map_err(|e| with_path(e, path))?;
     let table = d.video().map(|v| v.table.clone()).ok_or_else(|| {
