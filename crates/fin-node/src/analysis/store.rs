@@ -257,6 +257,10 @@ impl Cache {
         if let Err(e) = placed {
             let _ = std::fs::remove_file(&staged_meta);
             let _ = std::fs::remove_file(&staged);
+            // A meta placed without its artifact (the second rename failed) goes too.
+            if !is_file(&self.file_of(&a.artifact)) {
+                let _ = std::fs::remove_file(self.meta_of(&a.artifact));
+            }
             return Err(io(format!("cannot move an artifact into the cache: {e}")));
         }
         sync_dir(&dir);
