@@ -177,6 +177,13 @@ jobs:
           FIN_REQUIRE_FONTS: "1"
       - name: Cross-host harness builds (alone)
         run: cargo build --release -p fin-store-xhost
+      - name: Restore the pinned Codex download (keyed by the pin)
+        # Only the tarballs: codex-pin re-checks a cached one's sha512 before it uses it, and
+        # fetches it again on a mismatch, so a stale or tampered cache cannot slip through.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/codex/downloads
+          key: codex-pin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('vendor/codex/pin.json') }}
       - name: Fetch the pinned Codex (its real-binary probe test) and check its committed schema snapshot
         # Into the git-ignored .cache/codex/; the sha512 integrity is checked before anything is
         # extracted (scripts/codex-pin.mjs). With FIN_REQUIRE_SERVER=1 below a missing one fails.
