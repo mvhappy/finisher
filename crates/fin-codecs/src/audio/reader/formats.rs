@@ -1,5 +1,9 @@
 //! `AudioReader` over symphonia's format readers (WAV, AIFF, CAF, FLAC, Ogg, MP3): the track's
-//! parameters, its stated length, and which decoder takes its packets.
+//! parameters, its stated length, and which decoder takes its packets. symphonia decodes what
+//! its table row lists, trimmed by the reader's own per-packet trims (gapless). Opus goes to
+//! libopus and, where symphonia has no AAC decoder (macOS, Windows: Decision 9), AAC to the OS
+//! codec (`open_audio_decoder`), both untrimmed by their decoders: the reader's `Trim` cuts the
+//! pre-skip (Ogg) or the CAF `pakt` chunk's priming (`caf_pakt`) and stops at the stated length.
 
 use std::io::{Read, Seek, SeekFrom};
 
@@ -13,6 +17,7 @@ use symphonia::core::formats::{FormatOptions, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream, MediaSourceStreamOptions};
 use symphonia::core::meta::MetadataOptions;
 
+use super::super::caf_pakt::Pakt;
 use super::super::ogg_opus::OpusStart;
 use super::super::registry::{open_audio_decoder, symphonia_decodes};
 use super::super::sniff::Kind;
@@ -55,6 +60,7 @@ impl AudioReader {
         kind: Kind,
         layout: Option<ChannelLayout>,
         opus: Option<OpusStart>,
+        pakt: Option<Pakt>,
         exact: bool,
         limits: &AudioLimits,
     ) -> Result<Self, CoreError> {
@@ -80,7 +86,7 @@ impl AudioReader {
             return Err(corrupt("the audio track has no parameters"));
         };
         let codec = codec_of(params.codec);
-        let info = AudioTrackInfo {
+        let mut info = AudioTrackInfo {
             codec,
             fourcc: fourcc(codec).to_string(),
             sample_rate: params.sample_rate.unwrap_or(0),
@@ -94,21 +100,33 @@ impl AudioReader {
         let estimated =
             kind == Kind::Mp3 && !exact && track.delay.is_none() && track.padding.is_none();
         let (id, mut declared) = (track.id, track.num_frames.filter(|_| !estimated));
-        let (packets, trim) = if codec == AudioCodec::Opus {
-            // libopus does not trim: the reader cuts the pre-skip and the padding. The last
-            // granule counts from the stream's start offset, pre-skip included (RFC 7845 §4).
-            let offset = match opus {
-                Some(s) if s.serial == id => s.offset,
-                Some(_) => return Err(corrupt("the Ogg Opus stream is not the first audio track")),
-                None => 0,
+        // AAC where symphonia does not decode it goes to the OS codec, as Opus to libopus.
+        let os_aac = codec == AudioCodec::Aac && symphonia_decodes(codec).is_err();
+        let (packets, trim) = if codec == AudioCodec::Opus || os_aac {
+            let skip = if os_aac {
+                let extra = params.extra_data.as_deref();
+                let (skip, left) = present_aac(&mut info, declared, kind, pakt, extra);
+                declared = left;
+                skip
+            } else {
+                // libopus does not trim: the reader cuts the pre-skip and the padding. The last
+                // granule counts from the stream's start offset, pre-skip included (RFC 7845 §4).
+                let offset = match opus {
+                    Some(s) if s.serial == id => s.offset,
+                    Some(_) => {
+                        return Err(corrupt("the Ogg Opus stream is not the first audio track"));
+                    }
+                    None => 0,
+                };
+                let skip = info.priming as u64;
+                let first = offset.saturating_add(skip);
+                // A last granule before the pre-skip ends is invalid (RFC 7845 §4.5).
+                if declared.is_some_and(|n| n < first) {
+                    return Err(corrupt("the Ogg Opus stream ends before its pre-skip"));
+                }
+                declared = declared.map(|n| n - first);
+                skip
             };
-            let skip = info.priming as u64;
-            let first = offset.saturating_add(skip);
-            // A last granule before the pre-skip ends is invalid (RFC 7845 §4.5).
-            if declared.is_some_and(|n| n < first) {
-                return Err(corrupt("the Ogg Opus stream ends before its pre-skip"));
-            }
-            declared = declared.map(|n| n - first);
             check_bounds(&info, declared, limits)?;
             let config = AudioConfig::Symphonia(SymphoniaParams(params.clone()));
             let dec = open_audio_decoder(&info, &config)?;
@@ -145,4 +163,57 @@ impl AudioReader {
             ended: false,
         })
     }
+}
+
+/// AAC for the OS codec, as it is presented: `info`'s rate, channels, priming and padding are
+/// set, and the frames to skip and the length returned.
+///
+/// A CAF `pakt` whose priming, valid and remainder frames add up to its packets' frames is used
+/// whole; one that does not keeps only its stated length (mNumberValidFrames, the length
+/// `fin-probe` reports), from the decoder's own first frame: neither OS decoder trims any
+/// priming itself, so nothing is skipped. Any other reader's own delay, padding and length
+/// stand. HE-AAC decodes at its SBR rate, twice the core rate a CAF `desc` states (and its
+/// `pakt` counts in), and HE-AAC v2's mono core to stereo: the counts are scaled to the
+/// decoder's rate (the duration `fin-probe` reports at the core rate is unchanged).
+fn present_aac(
+    info: &mut AudioTrackInfo,
+    declared: Option<u64>,
+    kind: Kind,
+    pakt: Option<Pakt>,
+    asc: Option<&[u8]>,
+) -> (u64, Option<u64>) {
+    let (skip, padding, left) = match (kind, pakt) {
+        (Kind::Caf, Some(p)) => match p.consistent() {
+            Some((priming, valid, remainder)) => (priming, remainder, Some(valid)),
+            None => (0, 0, declared),
+        },
+        _ => (info.priming as u64, info.padding as u64, declared),
+    };
+    let (rate, out) = (info.sample_rate, aac_out(asc));
+    let k = match out {
+        Some((out, _)) if rate > 0 && out > rate && out % rate == 0 => u64::from(out / rate),
+        _ => 1,
+    };
+    if out.is_some_and(|(_, ch)| ch == 2) && info.channels == 1 {
+        info.channels = 2;
+    }
+    let scale = |n: u64| n.saturating_mul(k);
+    info.sample_rate = u32::try_from(scale(rate.into())).unwrap_or(0);
+    // A `pakt`'s counts are `i32`, symphonia's `u32`: doubled, they still fit.
+    info.priming = u32::try_from(scale(skip)).unwrap_or(u32::MAX);
+    info.padding = u32::try_from(scale(padding)).unwrap_or(u32::MAX);
+    (scale(skip), left.map(scale))
+}
+
+/// The rate and channels the OS codec decodes an AudioSpecificConfig (symphonia's extra data)
+/// to: HE-AAC's SBR rate and HE-AAC v2's stereo, else the core's; `None` without one that
+/// parses.
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn aac_out(asc: Option<&[u8]>) -> Option<(u32, u32)> {
+    super::super::aac_config::parse_asc(asc?).map(|a| (a.out_rate, a.out_channels()))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn aac_out(_: Option<&[u8]>) -> Option<(u32, u32)> {
+    None
 }

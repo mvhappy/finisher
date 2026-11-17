@@ -4,8 +4,9 @@
 //! presents the track's edit-list runs: priming, cuts and padding dropped, an empty edit's
 //! silence padded, MEDIAIO-1); WAV, AIFF, CAF, FLAC, Ogg and MP3 through
 //! symphonia's format readers (which trim their own delay and padding, gapless; Ogg Opus is
-//! trimmed here from its granule positions, `ogg_opus`). It never resamples or downmixes: the
-//! worker does, with `fin-audio` (Decision 3).
+//! trimmed here from its granule positions, `ogg_opus`, and AAC in CAF, where the OS codec
+//! decodes it, from the `pakt` chunk, `caf_pakt`; `formats`). It never resamples or downmixes:
+//! the worker does, with `fin-audio` (Decision 3).
 //!
 //! Reads are bounded: more than [`AudioLimits::max_channels`] channels, a rate above
 //! [`AudioLimits::max_rate`] or more than [`AudioLimits::max_seconds`] of audio is `MEDIA_LIMIT`;
@@ -26,12 +27,12 @@ use symphonia::core::formats::FormatReader;
 use symphonia::core::units::Duration;
 
 use super::mp4;
-use super::ogg_opus;
 use super::registry::open_audio_decoder;
 use super::sniff::{Kind, mp3_exact, ogg_end, sniff, wave_layout};
 use super::symphonia::{BACKEND, SymphoniaDecoder, error, guarded};
 use super::traits::{AudioConfig, AudioDecoder, DecodedAudio};
 use super::trim::Trim;
+use super::{caf_pakt, ogg_opus};
 use crate::traits::BackendId;
 use formats::Source;
 
@@ -76,9 +77,10 @@ enum Packets {
         /// not trimmed.
         estimated: bool,
     },
-    /// One of symphonia's format readers feeding another backend (Ogg Opus to libopus). Its
-    /// per-packet trims are ignored: the reader's `Trim` cuts the start offset, pre-skip and
-    /// padding (RFC 7845 §4), after the budget counted every decoded frame.
+    /// One of symphonia's format readers feeding another backend (Ogg Opus to libopus; AAC to
+    /// the OS codec off Linux). Its per-packet trims are ignored: the reader's `Trim` cuts the
+    /// start offset, pre-skip and padding (RFC 7845 §4) or a CAF `pakt`'s priming and remainder,
+    /// after the budget counted every decoded frame.
     Trimmed {
         format: Box<dyn FormatReader>,
         track: u32,
@@ -173,6 +175,10 @@ impl AudioReader {
                     Kind::Ogg => ogg_opus::start(&mut r, len)?,
                     _ => None,
                 };
+                let pakt = match kind {
+                    Kind::Caf => caf_pakt::pakt(&mut r, len)?,
+                    _ => None,
+                };
                 r.seek(SeekFrom::Start(0)).map_err(io)?;
                 let layout = match kind {
                     Kind::Wave => wave_layout(&mut r, len)?,
@@ -183,7 +189,7 @@ impl AudioReader {
                 let exact = kind.exact_length() || (kind == Kind::Mp3 && mp3_exact(&mut r)?);
                 r.seek(SeekFrom::Start(0)).map_err(io)?;
                 let src = Source { r, len };
-                Self::open_symphonia(src, kind, layout, opus, exact, limits)
+                Self::open_symphonia(src, kind, layout, opus, pakt, exact, limits)
                     .map_err(|e| corrupt_unless_typed(e, kind))?
             }
         };
