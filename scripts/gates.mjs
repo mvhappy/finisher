@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { listedCrates } from "./check-clippy-config.mjs";
 
-const steps = [
+export const steps = [
   ["node", ["scripts/check-file-size.mjs"]],
   ["node", ["scripts/check-cloud-imports.mjs"]],
   ["node", ["scripts/check-action-pins.mjs"]],
@@ -13,6 +13,8 @@ const steps = [
   ["node", ["scripts/check-eval-floats.mjs"]],
   // An A0 hash never moves without an AUDIO_VERSION bump (6C Task 11), over the whole history.
   ["node", ["scripts/check-a0-history.mjs"]],
+  // Conventional Commits subjects and no `wip` commit in the commits not yet landed (audit XCUT-12, D7).
+  ["node", ["scripts/check-commit-messages.mjs"]],
   ["node", ["scripts/check-wasm-deps.mjs"]],
   ["node", ["scripts/check-generated-types.mjs"]],
   // The exported command registry (7B Decision 1): regenerated with `fin schema --registry`.

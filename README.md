@@ -33,6 +33,17 @@ their build scripts, not in clippy. A check-only run can skip the SVT-AV1 C buil
 `FIN_SVT_CHECK_ONLY=1`, but rav1d still needs nasm, so install it (`apt install nasm`, or extract
 the `.deb` into a user directory and add its `usr/bin` to `PATH`).
 
+Commit messages: `pnpm gates` checks every subject in the commits not yet landed against
+Conventional Commits (`merge: <what> into <where>` for merges, not git's default `Merge branch …`)
+and refuses `wip` commits (`scripts/check-commit-messages.mjs`). The range is
+`$FIN_GATE_BASE..$FIN_GATE_HEAD`; FIN_GATE_HEAD defaults to `HEAD` and FIN_GATE_BASE to the first
+of `home/sp4c-edit-breadth`, `origin/sp4c-edit-breadth` and `origin/main` that exists, so history
+already on the integration branch never fails a run. CI sets both to the push's or the PR's range.
+
+Timing: tests assert their absolute latency budgets only with `FIN_STRICT_TIMING=1` (a quiet
+machine; it also shrinks vitest's timeouts to 5 s and 10 s). The nightly `strict-timing` job
+(`.github/workflows/nightly.yml`) runs every test file that reads it with it set.
+
 Secrets: a server keeps its identity key and the data key of stored provider keys in the OS
 keychain when it answers without a prompt, else in files in its private data folder
 (`FIN_SECRETS=auto|keychain|file`; `FIN_SECRETS_KEY_FILE` encrypts the files). The tests, the
