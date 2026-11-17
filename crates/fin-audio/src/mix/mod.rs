@@ -30,6 +30,8 @@
 //!   once every item reading it has ended, so a long plan holds only what is still to play.
 //! - A source missing from the map is silent and listed by [`Mixer::missing`]; an effect of a
 //!   kind the engine does not know is skipped and listed by [`Mixer::skipped_effects`].
+//! - **Non-finite samples** a source answers (NaN, ±inf) are silence from the read on, before
+//!   any effect sees them, and counted by [`Mixer::non_finite`] (readiness audit RENDER-2).
 
 pub(crate) mod curves;
 mod item;
@@ -157,6 +159,16 @@ impl Mixer {
     /// skipped, so their items play without them.
     pub fn skipped_effects(&self) -> &[SkippedEffect] {
         &self.skipped
+    }
+
+    /// The NaN and ±inf samples each source answered so far, by asset (sorted; only those
+    /// with any): the mixer read them as silence (readiness audit RENDER-2).
+    pub fn non_finite(&self) -> Vec<(String, u64)> {
+        let mut by: BTreeMap<&str, u64> = BTreeMap::new();
+        for it in self.items.iter().filter(|it| it.non_finite > 0) {
+            *by.entry(&it.asset).or_default() += it.non_finite;
+        }
+        by.into_iter().map(|(a, n)| (a.to_string(), n)).collect()
     }
 
     /// The assets the plan names but no source was given for (sorted, once each); their items

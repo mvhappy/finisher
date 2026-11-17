@@ -7,7 +7,7 @@ use crate::output::usage;
 use crate::registry::{commands, find, groups, names};
 
 fn entry(c: &crate::registry::Command) -> Value {
-    let mut e = json!({ "name": c.name, "usage": c.usage(), "summary": c.summary, "write": c.write, "input": (c.schema)() });
+    let mut e = json!({ "name": c.name, "usage": c.usage(), "summary": c.summary, "write": c.write, "mutates": c.mutates, "input": (c.schema)() });
     let kinds = arg_kinds(c.name);
     if !kinds.is_empty() {
         e["argKinds"] = Value::Object(kinds);
@@ -87,7 +87,7 @@ pub fn index(cli: &clap::Command) -> Value {
             let positionals: Vec<&str> = cmd
                 .map(|x| x.get_positionals().map(|a| a.get_id().as_str()).collect())
                 .unwrap_or_default();
-            json!({ "name": c.name, "write": c.write, "paths": paths, "flags": flags, "positionals": positionals })
+            json!({ "name": c.name, "write": c.write, "mutates": c.mutates, "paths": paths, "flags": flags, "positionals": positionals })
         })
         .collect();
     json!({ "commands": list, "globals": flags(&built) })

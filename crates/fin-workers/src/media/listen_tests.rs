@@ -92,6 +92,7 @@ fn cuts(n: i64, len: Rational) -> AudioPlan {
                     interp: Interp::Linear,
                     u: [0.0, 1.0],
                     shapes: vec![],
+                    add: vec![],
                 }],
                 pan: vec![PanSegment {
                     from,
@@ -99,6 +100,7 @@ fn cuts(n: i64, len: Rational) -> AudioPlan {
                     pan: [0.0, 0.0],
                     interp: Interp::Linear,
                     u: [0.0, 1.0],
+                    add: vec![],
                 }],
                 effects: vec![],
             }
@@ -183,4 +185,34 @@ fn a_cached_entry_that_fails_to_open_falls_back_to_the_decode() {
     assert!(st.silences.is_empty(), "{:?}", st.silences);
     assert_eq!((opener.count(true), opener.count(false)), (0, 1));
     assert!(opener.missing().is_empty());
+}
+
+/// RENDER-2: NaN and ±inf samples are heard as silence and noted once per asset, the pooled
+/// decoders' keys (`<asset>\0<k>`) folded into their asset.
+#[test]
+fn non_finite_samples_are_one_note_per_asset() {
+    use fin_audio::channels::Canonical;
+    use fin_audio::testing::source::MemSource;
+    let mut plan = cuts(2, s(1));
+    let mut sources: BTreeMap<String, Box<dyn fin_audio::PcmSource>> = BTreeMap::new();
+    for (k, it) in plan.items.iter_mut().enumerate() {
+        it.asset = format!("a1\0{k}");
+        let mut x = vec![0.25f32; 96_000];
+        x[48_000 * k + 10] = f32::NAN;
+        sources.insert(it.asset.clone(), MemSource::boxed(Canonical::Mono(x)));
+    }
+    let mut pass = Pass::new(&plan, sources).unwrap();
+    pass.render(96_000).unwrap();
+    let notes = notes_of(&plan, &pass, &BTreeMap::new());
+    assert_eq!(
+        notes,
+        [ListenNote::NonFinite {
+            asset: "a1".into(),
+            samples: 2
+        }]
+    );
+    assert_eq!(
+        serde_json::to_value(&notes[0]).unwrap(),
+        json!({ "code": "nonFinite", "asset": "a1", "samples": 2 })
+    );
 }

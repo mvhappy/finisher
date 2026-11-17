@@ -29,6 +29,7 @@ pub mod origin;
 pub mod pick;
 pub mod review;
 pub mod undo;
+pub mod work;
 
 use std::collections::HashSet;
 
@@ -63,6 +64,7 @@ impl LogRec {
     /// The record as a [`CommittedTx`] (with its link, `None` for an edit), as the rebase
     /// engine's steps take it. `INVALID_FORMAT` when its kind fields do not match its kind.
     pub fn committed(&self) -> Result<CommittedTx, CoreError> {
+        work::decoded();
         let link = match self.record.kind {
             RecordKind::Edit => None,
             _ => Some(Box::new(self.record.link()?)),

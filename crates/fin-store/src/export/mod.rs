@@ -48,6 +48,9 @@
 //!    - only then, in one DB transaction: the segment's rows are marked `exported = 1` and its
 //!      `segments` row inserted.
 //!
+//! Before all this, segments the chain waits for that vanished from the folder are written
+//! again from the database ([`restore`], SYNC-2).
+//!
 //! Folder failures (unwritable, disk full, collision) do not fail the pass: they are
 //! [`ExportReport::error`] and the store's export error, and the records stay unexported.
 //!
@@ -61,6 +64,7 @@
 
 mod policy;
 mod prepare;
+mod restore;
 mod rows;
 mod step;
 
@@ -79,6 +83,7 @@ use crate::{Store, StoreError};
 pub(crate) use policy::{ExportPolicy, Fence, StoreLease};
 use policy::{SWEEP_EVERY, TempSweep};
 use prepare::Prep;
+pub(crate) use restore::{RestoreState, SHOWN_FOR as RESTORED_SHOWN_FOR};
 use rows::{
     Row, last_pending, mark_exported, pending_branches, pending_rows, prev_segment, still_pending,
 };
@@ -167,6 +172,8 @@ pub(crate) struct ExportState {
     pub(crate) error: Option<CoreError>,
     attempt: Option<Attempt>,
     pub(crate) lease: StoreLease,
+    /// Missing segments re-written ([`restore`]).
+    pub(crate) restore: RestoreState,
     #[cfg(any(test, feature = "test-hooks"))]
     pub(crate) fail_at: Option<FailPoint>,
 }
@@ -206,6 +213,10 @@ pub(crate) fn export_with<A: StoreAccess>(
     force: bool,
 ) -> Result<Option<ExportReport>, StoreError> {
     let mut report = ExportReport::default();
+    // Segments the chain waits for that vanished from the folder go back first (SYNC-2).
+    let Some(()) = restore::restore_with(access, now)? else {
+        return Ok(None);
+    };
     // Read-only (a fork, a newer format, a conflict copy, not caught up after acquiring the
     // lease, not holding it): records stay unexported. The fence itself comes below.
     let Some(begin) = access.with(|s| begin(s, now)) else {

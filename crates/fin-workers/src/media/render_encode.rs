@@ -20,9 +20,12 @@
 //!   ([`Feed::restart`]) into a new `out/<name>.mp4` with a new `Mp4Writer` and a new
 //!   [`AudioMux`] over the same spilled packets; the result's `fell_back` lists each move.
 //!   A second hang, or none left, is `ENCODER_HUNG`.
+//! - **Timings** ([`Feed::encoded`], Task 16): each frame's send and the receives after it, and
+//!   the end of the stream, by the encoder's backend: `render.stats`' `encode` rows.
 
 use std::fs::File;
 use std::path::PathBuf;
+use std::time::Instant;
 
 use fin_codecs::{
     EncodedPacket, EncoderConfig, EncoderSession, FallbackReason, Fed, Gop, Output, ProbeResult,
@@ -40,6 +43,7 @@ use serde_json::json;
 use super::encode_pipeline::{Track, moov_reserve};
 use super::mux_audio::AudioMux;
 use super::proxy_audio::AudioPackets;
+use super::sources::micros_since;
 
 /// SVT-AV1's preset for an export whose template names none (Owner question 7).
 pub const EXPORT_PRESET: u8 = 8;
@@ -142,6 +146,8 @@ pub trait Feed {
     fn restart(&mut self);
     /// `done` frames of this pass are in the file.
     fn muxed(&mut self, done: u64);
+    /// One encoder call took `micros` (a frame's send and receives, or the end of the stream).
+    fn encoded(&mut self, _backend: &'static str, _micros: u64) {}
 }
 
 /// What the encode produced.
@@ -292,6 +298,7 @@ fn pass(
             return Err(stopped());
         };
         let pts = i64::try_from(i).map_err(|_| encode_failed("pts overflow", session.entry()))?;
+        let started = Instant::now();
         if session.send(frame, pts, i % every == 0)? == Fed::Restart {
             return Ok(Pass::Restart);
         }
@@ -302,7 +309,9 @@ fn pass(
                 Output::Restart => return Ok(Pass::Restart),
             }
         }
+        feed.encoded(session.entry().name, micros_since(started));
     }
+    let started = Instant::now();
     if session.finish()? == Fed::Restart {
         return Ok(Pass::Restart);
     }
@@ -314,6 +323,7 @@ fn pass(
             Output::Restart => return Ok(Pass::Restart),
         }
     }
+    feed.encoded(session.entry().name, micros_since(started));
     if out.next != frames {
         return Err(encode_failed(
             format!("{} packets for {frames} frames", out.next),

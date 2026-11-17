@@ -436,6 +436,9 @@ pub(super) const UNAVAILABLE_CODES: &[&str] = &[
     "SERVER_SHUTTING_DOWN",
     "CANCELLED",
     "DB_IN_USE",
+    // A damaged project database whose automatic rebuild waits for the project folder to read
+    // in full (`details.importError`); the next open tries again (SYNC-7).
+    "REBUILD_DEFERRED",
     // The server's control database (`control.db`) was locked past its busy timeout.
     "CONTROL_DB_BUSY",
     // `fin fonts fetch` could not download a font (`details.reason`, `details.retryAt`); in

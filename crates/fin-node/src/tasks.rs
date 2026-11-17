@@ -148,8 +148,9 @@ impl StoreTask {
     }
 }
 
-/// A client's tx. Decoding normalises rationals (stored data is read leniently), so times
-/// not in canonical form are refused here: `INVALID_TIME` naming the canonical form.
+/// A client's tx. Decoding normalises rationals and ignores unknown keys (stored data is read
+/// leniently), so times not in canonical form are refused here (`INVALID_TIME` naming the
+/// canonical form), and so are keys nothing decodes (`INVALID_OP` naming the path).
 fn parse_tx(json: &str) -> Result<Tx> {
     let bad = |e: serde_json::Error| {
         reject(
@@ -163,6 +164,8 @@ fn parse_tx(json: &str) -> Result<Tx> {
     let tx: Tx = serde_json::from_value(input.clone()).map_err(bad)?;
     let decoded = serde_json::to_value(&tx).map_err(bad)?;
     fin_core::check_canonical_times(&input, &decoded).map_err(reject)?;
+    // A key decoding ignored (a typo) is refused, not dropped (CORE-2).
+    fin_core::check_tx_fields(&input, &decoded).map_err(reject)?;
     Ok(tx)
 }
 

@@ -1483,6 +1483,12 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "start": {
+          "description": "Samples of silence before the first presented one: an initial empty edit puts the\ntrack's audio this late on the source's timeline (readiness audit MEDIAIO-1). The reader\npads it, so sample 0 of its output is at source time 0. 0 (not serialised) without one.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -3629,6 +3635,38 @@
         "equalPower"
       ],
       "type": "string"
+    },
+    "CurveTerm": {
+      "description": "A curve added to a segment's own value, read like it over the same progress `x`:\n`lerp(v[0], v[1], ease(lerp(u[0], u[1], x)))` with `ease` from `interp`. A nested item's\nkeyframed gain (dB) or pan over its contents: one `interp`/`u` cannot hold two eased curves,\nso their sum is kept exact as terms.",
+      "properties": {
+        "interp": {
+          "$ref": "#/$defs/Interp"
+        },
+        "u": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "v": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": [
+        "v",
+        "interp",
+        "u"
+      ],
+      "type": "object"
     },
     "DecidedBy": {
       "description": "Who decided an approval.",
@@ -6801,8 +6839,15 @@
       ]
     },
     "GainSegment": {
-      "description": "Gain over `[from, to)` in dB: `db` are the end values of the keyframe span the segment\nlies in, `u` the segment's progress range through that span, so the dB at progress `x` of\nthe segment is `lerp(db[0], db[1], ease(lerp(u[0], u[1], x)))` with `ease` from `interp`\n(`hold`: `db[0]` throughout). The `shapes` multiply the amplitude.",
+      "description": "Gain over `[from, to)` in dB: `db` are the end values of the keyframe span the segment\nlies in, `u` the segment's progress range through that span, so the dB at progress `x` of\nthe segment is `lerp(db[0], db[1], ease(lerp(u[0], u[1], x)))` with `ease` from `interp`\n(`hold`: `db[0]` throughout), plus each of the `add` terms at `x`. The `shapes` multiply\nthe amplitude.",
       "properties": {
+        "add": {
+          "description": "The keyframed gains of the nested items the segment sounds through, innermost first\n(audit RENDER-1); absent when none, so other plans hash as before.",
+          "items": {
+            "$ref": "#/$defs/CurveTerm"
+          },
+          "type": "array"
+        },
         "db": {
           "items": {
             "format": "double",
@@ -9560,7 +9605,7 @@
       "type": "object"
     },
     "JobMedia": {
-      "description": "The `media` object of `job.done` `kv` 2: what a media job did. `codec`, `backend` and `hw`\ndescribe the decode that served the job (the first source it decoded; `none` when it\ndecoded nothing). Kinds (6B-1 Task 19): `media.look`; `media.proxy` (frames encoded, the\nproxy's size; its encoder is in `encoder` and in `render.stats`' `encode` rows);\n`media.thumbs` (thumbnails or sprites made, from the proxy or the original it decoded);\n`media.probeDeep` (its first frame).\nThe audio kinds (6C plan Task 22: `media.pcm`, `media.waveform`, `media.listen`) name the\naudio codec they decoded, with `hw` false, `resolution` `sd` and `frames` samples ÷ 1,024.",
+      "description": "The `media` object of `job.done` `kv` 2: what a media job did. `codec`, `backend` and `hw`\ndescribe the decode that served the job (the first source it decoded; `none` when it\ndecoded nothing). Kinds (6B-1 Task 19): `media.look`; `media.proxy` (frames encoded, the\nproxy's size; its encoder is in `encoder` and in `render.stats`' `encode` rows);\n`media.thumbs` (thumbnails or sprites made, from the proxy or the original it decoded);\n`media.probeDeep` (its first frame); `media.render` (6E Task 16: an export's first source\ndecoded, its video encoder in `encoder`, the template's frame, `N` frames, and the output's\nseconds over the whole job's wall seconds).\nThe audio kinds (6C plan Task 22: `media.pcm`, `media.waveform`, `media.listen`) name the\naudio codec they decoded, with `hw` false, `resolution` `sd` and `frames` samples ÷ 1,024.",
       "properties": {
         "backend": {
           "$ref": "#/$defs/Name"
@@ -9581,7 +9626,7 @@
               "$ref": "#/$defs/JobEncoder"
             }
           ],
-          "description": "The encode that made the job's output (owner answer 6, 2026-11-14; spec 6 §26.7):\n`media.proxy`'s video encoder. Absent for the kinds that encode nothing and on entries\nwritten before the field (additive, no `kv` bump)."
+          "description": "The encode that made the job's output (owner answer 6, 2026-11-14; spec 6 §26.7):\n`media.proxy`'s and `media.render`'s video encoder. Absent for the kinds that encode\nnothing and on entries written before the field (additive, no `kv` bump)."
         },
         "frames": {
           "description": "Frames the job produced.",
@@ -11427,6 +11472,29 @@
             "item",
             "effect",
             "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "NaN or ±inf samples an asset's audio held: they were heard as silence (readiness audit\nRENDER-2). `samples` counts them over every item that read the asset.",
+          "properties": {
+            "asset": {
+              "type": "string"
+            },
+            "code": {
+              "const": "nonFinite",
+              "type": "string"
+            },
+            "samples": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "code",
+            "asset",
+            "samples"
           ],
           "type": "object"
         }
@@ -14400,8 +14468,15 @@
       "type": "string"
     },
     "PanSegment": {
-      "description": "Pan over `[from, to)` (−1 left … 1 right; the mixer clamps), read like [`GainSegment`].",
+      "description": "Pan over `[from, to)` (−1 left … 1 right; the mixer clamps the sum with the `add` terms),\nread like [`GainSegment`].",
       "properties": {
+        "add": {
+          "description": "The keyframed pans of the nested items the segment sounds through, innermost first.",
+          "items": {
+            "$ref": "#/$defs/CurveTerm"
+          },
+          "type": "array"
+        },
         "from": {
           "$ref": "#/$defs/Rational"
         },
@@ -19041,6 +19116,14 @@
     "RenderResult": {
       "description": "What `media.render` v1 answers.",
       "properties": {
+        "media": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/JobMedia"
+            }
+          ],
+          "description": "`job.done`'s `media` object (6E Task 16), only with `start.diagnostics` on: `finisherd`\nkeeps it through the commit for the journal. No path, no file name."
+        },
         "report": {
           "$ref": "#/$defs/ExportReport"
         }
@@ -24369,5 +24452,6 @@
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "FinCore"
+  "title": "FinCore",
+  "x-schemaVersion": 7
 }

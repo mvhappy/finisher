@@ -18,7 +18,7 @@ export { mediaPcmPlan, mediaWavePlan } from "./media-pcm.js";
 export { placeContentOnce, probeAsMatte } from "./media-matte.js";
 export { mediaProxyPlan, mediaVersions } from "./media-proxy.js";
 export { checkExportOutput, exportCommitBound, exportFileMatches, exportPreflight, exportTemplateSupport, exportVideoHardware, renderFactsDigest, templateFind, templateList } from "./media-export.js";
-export { PipeServer } from "./pipe.js";
+export { PipeClient, PipeServer, pipeClientOpenFlags } from "./pipe.js";
 export { decodePluginCall, permissionRisks, PluginCommandArgs, pluginCommandOutcome, pluginProjectView } from "./plugin-calls.js";
 export { checkServerDataLocal, serverId } from "./server-data.js";
 export * from "./sandbox.js";

@@ -113,6 +113,7 @@ fn item(asset: &str, from: Rational, to: Rational, effects: Vec<AudioEffectPlan>
             interp: Interp::Linear,
             u: [0.0, 1.0],
             shapes: vec![],
+            add: vec![],
         }],
         pan: vec![PanSegment {
             from,
@@ -120,6 +121,7 @@ fn item(asset: &str, from: Rational, to: Rational, effects: Vec<AudioEffectPlan>
             pan: [0.0, 0.0],
             interp: Interp::Linear,
             u: [0.0, 1.0],
+            add: vec![],
         }],
         effects,
     }
@@ -597,7 +599,7 @@ fn golden_hash() {
         }
         got.push((kind, h.finalize().to_hex().to_string()));
     }
-    assert_eq!(fin_audio::AUDIO_VERSION, 2);
+    assert_eq!(fin_audio::AUDIO_VERSION, 3);
     for ((kind, h), (_, w)) in got.iter().zip(want) {
         assert_eq!(h, w, "{kind}");
     }

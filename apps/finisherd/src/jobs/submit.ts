@@ -1,14 +1,16 @@
 // Submit and wait (spec §6.1, 5C-1 plan Decision 27): a submit is validated (kind, params,
 // the kind's project rules, `maxAttempts`, files, pools and stuck pools), answered from an equal
-// `idemKey` or an active `dedupeKey`, refused past the queue limit or the owner's own limit
+// `idemKey` of the same scope (D3: another scope is `IDEM_KEY_REUSED`, a finished job replays) or an active `dedupeKey`, refused past the queue limit or the owner's own limit
 // (5C-2 review M4), then inserted, indexed and dispatched in its own turn. `wait` resolves once all (or `any`) of the jobs finished, or fails `WAIT_TIMEOUT`.
 import { type FinError, isJobRights, JOB_OWNER_LIMIT, type JobOwner, type JobRights, type JobView } from "@finisher/contracts";
 import { validateJobParams } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
 import { type Engine, finished, MAX_ATTEMPTS_LIMIT, type SubmitSpec } from "./engine.ts";
+import { idemScope, rightsBranch } from "./idem-scope.ts";
 import { resolveOrFn, validateMappedFiles } from "./kinds.ts";
 import { jobNotFound, ownerKey, ownerLimited } from "./access.ts";
+import { viewOf } from "./store.ts";
 
 export function submitJob(e: Engine, owner: JobOwner, spec: SubmitSpec): JobView {
   const { store } = e.d;
@@ -44,9 +46,24 @@ export function submitJob(e: Engine, owner: JobOwner, spec: SubmitSpec): JobView
       throw finError("RESOURCE_STUCK", `the resource pool ${pool} is stuck`, { pool }, "processes on it did not exit when killed: wait for them, or check the disk");
     }
   }
+  const scope = { owner, kind: kind.kind, kindVersion: kind.version, params, project: spec.project, library: spec.library, branch: rightsBranch(spec.rights) };
+  const idem = spec.idemKey === undefined ? undefined : idemScope(scope);
   if (spec.idemKey !== undefined) {
-    const same = store.byIdem(owner, spec.idemKey);
-    if (same !== undefined) return e.view(same.id) ?? same;
+    const same = store.idemRow(owner, spec.idemKey);
+    if (same !== undefined) {
+      // A row from before jobs 0006 has no stored scope: its own columns give it.
+      const held = same.idemScope ?? idemScope({ ...same, branch: rightsBranch(same.rights) });
+      if (held !== idem) {
+        throw finError(
+          "IDEM_KEY_REUSED",
+          `idemKey ${spec.idemKey} already names job ${same.id}, submitted with another kind, project, branch or params`,
+          { idemKey: spec.idemKey, jobId: same.id },
+          "send a new --idem-key for a different job; resend the same request to get that job back",
+        );
+      }
+      // The same request again replays its job, whatever its state: a rerun takes a new key (D3).
+      return e.view(same.id) ?? viewOf(same);
+    }
   }
   const dedupeKey = kind.dedupe?.(params as never);
   if (dedupeKey !== undefined) {
@@ -76,7 +93,7 @@ export function submitJob(e: Engine, owner: JobOwner, spec: SubmitSpec): JobView
     ...(spec.project === undefined ? {} : { project: spec.project }),
     ...(spec.library === undefined ? {} : { library: spec.library }),
     ...(spec.parent === undefined ? {} : { parent: spec.parent }),
-    ...(spec.idemKey === undefined ? {} : { idemKey: spec.idemKey }),
+    ...(spec.idemKey === undefined || idem === undefined ? {} : { idemKey: spec.idemKey, idemScope: idem }),
     ...(dedupeKey === undefined ? {} : { dedupeKey }),
   });
   e.unfinished++;

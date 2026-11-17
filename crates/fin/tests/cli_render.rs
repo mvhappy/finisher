@@ -917,3 +917,49 @@ fn render_interrupt_after_success_prints_report_and_exits_130() {
         fake.tags()
     );
 }
+
+/// CLI-2 (D4): fin follows an export for at most its wait (90 s; `FIN_TEST_WAIT_MS` here), then
+/// ends `WAIT_TIMEOUT {jobs}` with the re-run, under the agent tool timeout; the export is not
+/// cancelled.
+#[test]
+fn render_follow_ends_with_wait_timeout_and_leaves_the_export_running() {
+    let ev = json!({ "type": "state", "job": view("running", None) });
+    let fake = Fake::start(vec![Watch::Hold(vec![ev])], json!({}));
+    let out = fake
+        .cmd(&["render", "--template", "av1-web"])
+        .env("FIN_TEST_WAIT_MS", "1500")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(5), "{stdout}");
+    let doc: Value = serde_json::from_str(stdout.trim()).unwrap();
+    assert_eq!(doc["error"]["code"], "WAIT_TIMEOUT", "{doc}");
+    assert_eq!(
+        doc["error"]["details"]["jobs"],
+        json!(["01fakejob00000000000000000"])
+    );
+    assert_eq!(doc["error"]["details"]["timeoutMs"], 1500);
+    let fix = doc["error"]["fix"].as_str().unwrap();
+    assert!(fix.contains("fin wait 01fakejob00000000000000000"), "{fix}");
+    assert!(
+        !fake.tags().iter().any(|t| t == "jobs.cancel"),
+        "{:?}",
+        fake.tags()
+    );
+}
+
+/// CLI-1 (D3): the global `--dry-run` is `fin render`'s preflight (`--check`), never a render.
+#[test]
+fn render_dry_run_sends_the_preflight() {
+    let fake = Fake::start(vec![], json!({}));
+    let _ = fake
+        .cmd(&["render", "--template", "av1-web", "--dry-run"])
+        .output()
+        .unwrap();
+    assert_eq!(fake.request("media.render")["payload"]["dryRun"], true);
+    assert!(
+        !fake.tags().iter().any(|t| t == "jobs.watch"),
+        "{:?}",
+        fake.tags()
+    );
+}

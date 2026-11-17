@@ -10,14 +10,12 @@
 //! - `fin job cancel <id>`: the view once the run ended (`cancelled`, or what it ended as first).
 //! - `fin job pause|resume (<id> | --all)`: one job (`{job}`), or dispatch and every job
 //!   (`--all`, `jobs.control`).
-//! - `fin wait <id>… [--any] [--timeout <s>]` (default 300 s, at most 600; on its own connection,
-//!   outside `FIN_DEADLINE_S`): `{jobs}` and exit 0 when every job (with `--any`: every one that
+//! - `fin wait <id>… [--any] [--timeout <dur>]` (default 90 s, at most 600 s, the budget table
+//!   (D4); a duration in the time grammar; on its own connection, outside `FIN_DEADLINE_S`): `{jobs}` and exit 0 when every job (with `--any`: every one that
 //!   finished) succeeded; `JOB_FAILED` (exit 4) with `details.jobs` (each view) and
 //!   `details.failed` (`{id, state, code?}`) otherwise; `WAIT_TIMEOUT` (exit 5) when they did not
 //!   finish in time. Commands that start jobs (`fin look --no-wait`) print `{job}`: wait on its
 //!   `id`.
-
-use std::time::Duration;
 
 use clap::{Args, Subcommand};
 use fin_core::CoreError;
@@ -40,11 +38,6 @@ const STATES: &[&str] = &[
     "cancelled",
     "interrupted",
 ];
-/// `fin wait`'s default and longest timeout, in seconds.
-pub const WAIT_DEFAULT_S: u64 = 300;
-pub const WAIT_MAX_S: u64 = 600;
-/// What `fin wait` gives the server beyond the wait itself to answer.
-const WAIT_SLACK: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Subcommand)]
 pub enum JobCmd {
@@ -115,10 +108,10 @@ pub struct WaitArgs {
     #[arg(long)]
     #[serde(default)]
     pub any: bool,
-    /// Seconds to wait (default 300, at most 600).
-    #[arg(long, value_name = "s")]
+    /// How long to wait: a duration (`90`, `90s`, `1:30`; default 90 s, at most 600 s).
+    #[arg(long, value_name = "dur")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub timeout: Option<u64>,
+    pub timeout: Option<String>,
 }
 
 fn offline(operation: &str) -> CoreError {
@@ -210,25 +203,35 @@ pub fn judge(answer: Value, any: bool) -> Result<Value, CoreError> {
 }
 
 pub fn wait(backend: &dyn Backend, a: &WaitArgs) -> Result<Value, CoreError> {
-    let secs = a.timeout.unwrap_or(WAIT_DEFAULT_S);
-    if !(1..=WAIT_MAX_S).contains(&secs) {
-        return Err(usage(
-            format!("--timeout {secs} is outside 1 to {WAIT_MAX_S} seconds"),
-            json!({ "timeout": secs, "max": WAIT_MAX_S }),
-            format!("wait at most {WAIT_MAX_S} seconds, then run fin wait again"),
-        ));
-    }
+    let wait = crate::durations::timeout(
+        a.timeout.as_deref(),
+        crate::budget::wait_default(),
+        crate::budget::wait_max(),
+    )?;
     if backend.dry_run_only() {
         return Err(offline("jobs.wait"));
     }
-    let wait = Duration::from_secs(secs);
     // A long call with its own timeout: outside the overall deadline, as streams are.
-    let mut client = Client::connect(&endpoint::resolve()?, wait + WAIT_SLACK)?.without_deadline();
-    let mut payload = json!({ "ids": a.ids, "timeoutMs": secs * 1000 });
+    let mut client =
+        Client::connect(&endpoint::resolve()?, wait + crate::budget::slack())?.without_deadline();
+    let mut payload = json!({ "ids": a.ids, "timeoutMs": wait.as_millis() as u64 });
     if a.any {
         payload["any"] = json!(true);
     }
-    judge(client.call("jobs.wait", payload)?, a.any)
+    match client.call("jobs.wait", payload) {
+        Err(e) if e.code == "WAIT_TIMEOUT" => Err(again(e, &a.ids)),
+        answer => judge(answer?, a.any),
+    }
+}
+
+/// The server's `WAIT_TIMEOUT {jobs, timeoutMs}`, with the re-run as its fix (CLI-2).
+fn again(mut e: CoreError, ids: &[String]) -> CoreError {
+    let ids: Vec<String> = ids.iter().map(|i| crate::follow::quote(i)).collect();
+    e.fix = Some(format!(
+        "the jobs keep running: run fin wait {} again, or cancel one with fin job cancel <id>",
+        ids.join(" ")
+    ));
+    e
 }
 
 #[cfg(test)]

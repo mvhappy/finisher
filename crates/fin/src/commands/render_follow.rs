@@ -1,6 +1,8 @@
 //! Following a `media.render` job (plan 6E Decision 21): `jobs.watch {ids: [job]}` on its own
-//! connection, outside fin's overall deadline (the job's own 12 h `timeoutS` bounds it), until
-//! the job ends; its result (the export report) or its error is the command's answer.
+//! connection, outside fin's overall deadline, until the job ends (its result, the export
+//! report, or its error is the command's answer) or for at most the budget table's fin wait
+//! (90 s, D4, readiness audit CLI-2): then `WAIT_TIMEOUT {jobs, timeoutMs}`, the export runs on
+//! (never cancelled) and `fin wait <job>` follows it further.
 //!
 //! - Progress goes to stderr, one JSON line each: `{"render": {job, state}}` once submitted (with
 //!   `picked` when the server chose the template), then `{"render": {job, phase, done, total,
@@ -165,6 +167,8 @@ enum Step {
     Ended(Value),
     /// Ctrl-C while following.
     Interrupted,
+    /// fin's wait ran out; the job runs on.
+    TimedOut,
     /// This principal may not read jobs.
     CannotRead(CoreError),
 }
@@ -184,12 +188,14 @@ pub fn follow(id: &str, job: &Value, picked: Option<&str>) -> Result<Followed, C
         since: None,
         last: None,
     };
-    let step = watch(id, &mut out);
+    let wait = crate::budget::wait_default();
+    let step = watch(id, &mut out, Instant::now() + wait);
     if !interrupt::requested() {
         return match step? {
             Step::Ended(view) => ended(&view),
             Step::CannotRead(e) => Ok(Followed::CannotRead(e)),
             Step::Interrupted => Err(cancelled(id)),
+            Step::TimedOut => Err(timed_out(id, wait)),
         };
     }
     match step {
@@ -203,12 +209,26 @@ pub fn follow(id: &str, job: &Value, picked: Option<&str>) -> Result<Followed, C
             ended(&view)
         }
         // Interrupted, or the follow failed after the Ctrl-C: cancel the job.
-        Ok(Step::Interrupted | Step::CannotRead(_)) | Err(_) => Err(cancelled(id)),
+        Ok(Step::Interrupted | Step::TimedOut | Step::CannotRead(_)) | Err(_) => Err(cancelled(id)),
     }
 }
 
-/// Watches `id` until it ends or Ctrl-C; an error is the follow's own (a connection, a read).
-fn watch(id: &str, out: &mut Progress<'_>) -> Result<Step, CoreError> {
+/// fin's wait ran out with the export still going: it runs on, and `fin wait` follows it.
+pub fn timed_out(id: &str, wait: Duration) -> CoreError {
+    let ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
+    CoreError::new(
+        "WAIT_TIMEOUT",
+        format!("the export did not finish within {} s; it keeps running", ms / 1000),
+    )
+    .with_details(json!({ "jobs": [id], "timeoutMs": ms }))
+    .with_fix(format!(
+        "wait for it with fin wait {id} (run it again until it ends), or read it with fin job show {id}"
+    ))
+}
+
+/// Watches `id` until it ends, Ctrl-C or `until`; an error is the follow's own (a connection, a
+/// read).
+fn watch(id: &str, out: &mut Progress<'_>, until: Instant) -> Result<Step, CoreError> {
     let mut watched = false;
     loop {
         let mut done: Option<Value> = None;
@@ -227,10 +247,11 @@ fn watch(id: &str, out: &mut Progress<'_>) -> Result<Step, CoreError> {
                 }
                 Flow::Continue
             },
-            || !interrupt::requested(),
+            || !interrupt::requested() && Instant::now() < until,
         )?;
         let view = match end {
             StreamEnd::Stopped => done.take().unwrap_or(Value::Null),
+            StreamEnd::Interrupted if !interrupt::requested() => return Ok(Step::TimedOut),
             StreamEnd::Interrupted => return Ok(Step::Interrupted),
             StreamEnd::Ended(Err(e)) if !watched && matches!(e.code.as_str(), "SCOPE_DENIED") => {
                 return Ok(Step::CannotRead(e));
@@ -251,6 +272,9 @@ fn watch(id: &str, out: &mut Progress<'_>) -> Result<Step, CoreError> {
         }
         if interrupt::requested() {
             return Ok(Step::Interrupted);
+        }
+        if Instant::now() >= until {
+            return Ok(Step::TimedOut);
         }
     }
 }

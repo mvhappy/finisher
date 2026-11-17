@@ -21,14 +21,19 @@ import { jobs0001 } from "../control/migrations/jobs/0001.ts";
 import { jobs0002 } from "../control/migrations/jobs/0002.ts";
 import { jobs0003 } from "../control/migrations/jobs/0003.ts";
 import { jobs0004 } from "../control/migrations/jobs/0004.ts";
+import { jobs0005 } from "../control/migrations/jobs/0005.ts";
+import { jobs0006 } from "../control/migrations/jobs/0006.ts";
 import { ulid } from "../control/ulid.ts";
+import { EngineStateStore } from "./engine-state.ts";
 import type { ItemOutcome } from "./kinds.ts";
 
 // 0002 only adds a column an older reader ignores and 0003 only indexes. 0004's `host` must not be
 // ignored: a reader before it would replay a recovered matte job's `onSucceeded` without the
 // caller's guard, and job kinds are looked up by name alone (no reader refuses a kind version), so
-// only the chain fences it: readers before 4 refuse the database (6D Task 17 review B4).
-registerChain("jobs", [jobs0001, jobs0002, jobs0003, jobs0004], { formatVersion: 4, minReaderVersion: 4 });
+// only the chain fences it: readers before 4 refuse the database (6D Task 17 review B4). 0005 only
+// adds tables an older reader ignores (it then dispatches at start, as before CTRL-J6). 0006's
+// `idemScope` may be ignored too (a row without one is compared by its columns, CTRL-J3).
+registerChain("jobs", [jobs0001, jobs0002, jobs0003, jobs0004, jobs0005, jobs0006], { formatVersion: 6, minReaderVersion: 4 });
 
 const DAY_MS = 86_400_000;
 export const RETENTION_MAX_AGE_MS = 7 * DAY_MS;
@@ -54,6 +59,8 @@ export interface NewJobRow {
   readonly warm?: boolean;
   readonly maxAttempts: number;
   readonly idemKey?: string;
+  /** The hash of what `idemKey` was sent with (`idem-scope.ts`): never in a view. */
+  readonly idemScope?: string;
   readonly dedupeKey?: string;
   readonly createdAt?: number;
 }
@@ -93,6 +100,7 @@ export type JobRow = JobView & {
   readonly isolation?: unknown;
   readonly stats?: unknown;
   readonly pausedFrom?: JobState;
+  readonly idemScope?: string;
 };
 
 export interface JobQuery {
@@ -143,6 +151,7 @@ interface Row {
   attempts: number;
   maxAttempts: number;
   idemKey: string | null;
+  idemScope: string | null;
   dedupeKey: string | null;
   checkpoint: string | null;
   extra: string | null;
@@ -199,6 +208,7 @@ function toRow(r: Row, itemErrors: ReadonlyArray<JobItemError>): JobRow {
   opt("isolation", parse(r.isolation));
   opt("stats", parse(r.stats));
   opt("pausedFrom", r.pausedFrom);
+  opt("idemScope", r.idemScope);
   opt("startedAt", r.startedAt);
   opt("finishedAt", r.finishedAt);
   opt("nextRunAt", r.nextRunAt);
@@ -208,13 +218,13 @@ function toRow(r: Row, itemErrors: ReadonlyArray<JobItemError>): JobRow {
 
 /** The public view of a row (the engine's own columns removed). */
 export function viewOf(row: JobRow): JobView {
-  const { phase: _p, checkpoint: _c, extra: _e, host: _h, isolation: _i, stats: _s, pausedFrom: _f, ...view } = row;
+  const { phase: _p, checkpoint: _c, extra: _e, host: _h, isolation: _i, stats: _s, pausedFrom: _f, idemScope: _k, ...view } = row;
   return view;
 }
 
 const COLUMNS =
   "id, kind, kindVersion, family, params, ownerKind, ownerId, via, rights, project, library, parent, priority, state, phase, " +
-  "pausedFrom, warm, attempts, maxAttempts, idemKey, dedupeKey, checkpoint, extra, host, result, error, isolation, stats, createdAt, " +
+  "pausedFrom, warm, attempts, maxAttempts, idemKey, idemScope, dedupeKey, checkpoint, extra, host, result, error, isolation, stats, createdAt, " +
   "startedAt, finishedAt, nextRunAt";
 
 /**
@@ -233,19 +243,22 @@ export const DEDUPE_SQL = {
 export class JobStore {
   readonly #store: ControlStore;
   readonly #clock: () => number;
+  /** The engine's persisted control state: `pause {all}` and holds (jobs 0005, CTRL-J6). */
+  readonly engineState: EngineStateStore;
   readonly #s: Record<string, StatementSync>;
   readonly #lists = new Map<string, StatementSync>();
 
   constructor(store: ControlStore, clock: () => number = Date.now) {
     this.#store = store;
     this.#clock = clock;
+    this.engineState = new EngineStateStore(store);
     const db = store.db;
     const p = (sql: string): StatementSync => db.prepare(sql);
     this.#s = {
       insert: p(
         `INSERT INTO jobs (id, kind, kindVersion, family, params, ownerKind, ownerId, via, rights, host, project, library, parent, ` +
-          `priority, state, warm, maxAttempts, idemKey, dedupeKey, createdAt) ` +
-          `VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)`,
+          `priority, state, warm, maxAttempts, idemKey, idemScope, dedupeKey, createdAt) ` +
+          `VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?)`,
       ),
       get: p(`SELECT ${COLUMNS} FROM jobs WHERE id = ?`),
       itemErrors: p("SELECT item, error FROM job_items WHERE jobId = ? AND error IS NOT NULL ORDER BY item"),
@@ -325,6 +338,7 @@ export class JobStore {
       row.warm === true ? 1 : 0,
       row.maxAttempts,
       row.idemKey ?? null,
+      row.idemScope ?? null,
       row.dedupeKey ?? null,
       createdAt,
     );
@@ -342,7 +356,13 @@ export class JobStore {
   }
 
   byIdem(owner: JobOwner, idemKey: string): JobView | undefined {
-    return this.#view(this.#s1("byIdem").get(owner.kind, owner.id, idemKey) as Row | undefined);
+    const row = this.idemRow(owner, idemKey);
+    return row === undefined ? undefined : viewOf(row);
+  }
+
+  /** The owner's job of this key as a full row, with its `idemScope` (CTRL-J3). */
+  idemRow(owner: JobOwner, idemKey: string): JobRow | undefined {
+    return this.#one(this.#s1("byIdem").get(owner.kind, owner.id, idemKey) as Row | undefined);
   }
 
   /** The owner's own active job of this dedupe key (5C-2 Decision 7: never another owner's). */

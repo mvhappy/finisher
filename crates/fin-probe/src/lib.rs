@@ -45,9 +45,12 @@ pub use table::video_table;
 /// (6D Decision 13: the pre-pass and the size are `media.svgCheck`'s). 5: the sniff also needs
 /// `<svg` in the first 64 KiB, so XML, HTML and XMP files are refused again (Task 14 re-review
 /// of fd583fd4, S4). 6: the first element after the prolog must be `<svg` or `<PREFIX:svg` (an
-/// HTML page with an inline icon is no SVG, `<s:svg>` is; follow-up review of 6b3cffbb). Each
-/// bump re-probes every catalogued file of every kind once.
-pub const PROBE_VERSION: u32 = 6;
+/// HTML page with an inline icon is no SVG, `<s:svg>` is; follow-up review of 6b3cffbb). 7: an
+/// MP4 audio track's edit list is read run by run: `AudioTrackInfo.start` (an initial empty
+/// edit), its presented end in the duration, `MEDIA_CORRUPT` on an overflowing presentation
+/// (readiness audit MEDIAIO-1, MEDIAIO-4). Each bump re-probes every catalogued file of every
+/// kind once.
+pub const PROBE_VERSION: u32 = 7;
 
 const SAMPLE: u64 = 64 * 1024;
 /// Files smaller than this are hashed whole instead of as head/middle/tail samples.

@@ -11,6 +11,7 @@ import { finError, toFinError } from "../errors.ts";
 import { Abandonment, cancelJob, failQueuedJob, pauseJobs, resumeJobs } from "./control.ts";
 import { runDispatched, type WarmLease } from "./attempt-flow.ts";
 import { removeJobDir, jobDirs } from "./files.ts";
+import { Holds } from "./holds.ts";
 import { type KindRegistry, type KindSpec, type PoolName, resolveOrFn } from "./kinds.ts";
 import { closeEngine, crashEngine, recover } from "./restart.ts";
 import { submitJob, waitJobs } from "./submit.ts";
@@ -29,8 +30,7 @@ import type { EngineDeps, JobEngine, SubmitSpec, WorkersView } from "./api.ts";
 import { jobNotFound, ownerKey, ownerLimited } from "./access.ts";
 
 export const QUEUE_LIMIT = 50_000;
-/** How long a job waits queued for an abandoned process of its last attempt to exit (9b review H1). */
-export const ABANDONED_HOLD_MS = 10 * 60_000;
+export { ABANDONED_HOLD_MS } from "./holds.ts";
 /** How long after start `onDone` listeners and `events()` subscribers get the start's re-announced jobs (9b review M5). */
 export const REPLAY_WINDOW_MS = 30_000;
 export const MAX_ATTEMPTS_LIMIT = 10;
@@ -63,8 +63,8 @@ export class Engine implements JobEngine {
   readonly warmPools: WarmPools;
   /** The scheduler (a test may spy on it: a direct hand-off never calls it). */
   schedule: typeof schedule = schedule;
-  /** Queued jobs held back while a process of their last attempt is abandoned and alive (9b review H1). */
-  readonly held = new Map<string, () => void>();
+  /** Queued jobs held back while a process of their last attempt is abandoned and alive (9b review H1), persisted (CTRL-J6). */
+  readonly held: Holds;
   /** Views re-announced at start, for listeners that attach just after it (9b review M5). */
   #replay: JobView[] | undefined = [];
   readonly #stats = new Map<string, RunStats>();
@@ -80,7 +80,7 @@ export class Engine implements JobEngine {
   readonly owned = new Map<string, number>();
   readonly #bus: PubSub.PubSub<JobEvent>;
   #wake: { at: number; cancel: () => void } | undefined;
-  /** `pause {all}`: nothing is dispatched until `resume {all}`. */
+  /** `pause {all}`: nothing is dispatched until `resume {all}` (persisted, CTRL-J6). */
   pausedAll = false;
   closing = false;
   /** The first `close` (a second one waits for it). */
@@ -88,6 +88,8 @@ export class Engine implements JobEngine {
   /** A simulated crash (tests): nothing more is written. */
   crashed = false;
   stopRetention: (() => void) | undefined;
+  /** Cancels the start's `UNKNOWN_KIND_GRACE_MS` timer (`restart.ts`). */
+  stopKindGrace: (() => void) | undefined;
   /** Unfinished jobs, kept in memory (9a review L3). */
   unfinished = 0;
   #diagDropped = 0;
@@ -101,6 +103,7 @@ export class Engine implements JobEngine {
     this.abandonment = new Abandonment(d.pools, d.log, () => this.pump(), (job) => this.#release(job));
     d.host.onAbandonedExit = (proc) => this.abandonment.exited(proc);
     this.warmPools = new WarmPools(this);
+    this.held = new Holds(this);
     this.env = {
       host: d.host,
       store: d.store,
@@ -132,7 +135,10 @@ export class Engine implements JobEngine {
 
   /** Start-up (Decision 28): recovery, then the queue, then dispatch. */
   async start(): Promise<void> {
+    this.pausedAll = this.d.store.engineState.pausedAll();
+    this.held.load();
     await recover(this);
+    this.held.prune();
     this.unfinished = this.d.store.unfinishedCount();
     this.owned.clear();
     for (const { owner, n } of this.d.store.unfinishedByOwner()) if (ownerLimited(owner)) this.owned.set(ownerKey(owner), n);
@@ -218,10 +224,7 @@ export class Engine implements JobEngine {
   enqueue(view: JobView, kind: KindSpec): void {
     const resources = resolveOrFn(kind.resources, view.params as never);
     this.resources.set(view.id, resources);
-    if (this.abandonment.holds(view.id)) {
-      this.#hold(view.id);
-      return;
-    }
+    if (this.held.holdIfNeeded(view.id)) return;
     const warm = this.warmPools.tag(view, kind);
     const q: QueuedJob = {
       id: view.id,
@@ -235,25 +238,9 @@ export class Engine implements JobEngine {
     if (q.nextRunAt !== undefined) this.#wakeAt(q.nextRunAt);
   }
 
-  /** Holds a queued job until its abandoned process exits; past `ABANDONED_HOLD_MS` it fails `RESOURCE_STUCK`. */
-  #hold(id: string): void {
-    this.held.get(id)?.();
-    this.d.log("warning", `job ${id}: held until an abandoned process of its last attempt exits`);
-    const cancel = this.d.timers.after(ABANDONED_HOLD_MS, () => {
-      this.held.delete(id);
-      if (this.d.store.row(id)?.state !== "queued") return;
-      const error = finError("RESOURCE_STUCK", "a process of the job's last attempt did not exit", { job: id, reason: "abandoned", waitedMs: ABANDONED_HOLD_MS });
-      this.track(this.end(id, "failed", { error: data(error) }));
-    });
-    this.held.set(id, cancel);
-  }
-
   /** The job's last abandoned process exited: a held job is queued for real. */
   #release(id: string): void {
-    const cancel = this.held.get(id);
-    if (cancel === undefined) return;
-    cancel();
-    this.held.delete(id);
+    if (!this.held.release(id)) return;
     const row = this.d.store.row(id);
     const kind = row === undefined ? undefined : this.kinds.kind(row.kind);
     if (row?.state === "queued" && kind !== undefined) this.enqueue(row, kind);
@@ -376,8 +363,7 @@ export class Engine implements JobEngine {
     this.dropProgress(id);
     this.resources.delete(id);
     this.warmPools.forget(id);
-    this.held.get(id)?.();
-    this.held.delete(id);
+    this.held.drop(id);
     this.announce(view, stats);
     try {
       await removeJobDir(jobDirs(this.d.root, id).job);

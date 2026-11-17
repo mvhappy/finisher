@@ -82,20 +82,7 @@ fn publish(dir: &Path, tmp: &Path, path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
         std::fs::hard_link(tmp, path).map_err(|e| {
-            let refused = e.kind() == ErrorKind::Unsupported
-                || e.raw_os_error().is_some_and(|code| {
-                    // ENOTSUP and EOPNOTSUPP are one value on Linux, two on macOS.
-                    [
-                        libc::EPERM,
-                        libc::EACCES,
-                        libc::ENOTSUP,
-                        libc::EOPNOTSUPP,
-                        libc::ENOSYS,
-                        libc::EINVAL,
-                    ]
-                    .contains(&code)
-                });
-            if refused {
+            if fsio::links_unsupported(&e) {
                 ErrorKind::Unsupported.into()
             } else {
                 e
