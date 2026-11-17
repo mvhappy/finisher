@@ -188,9 +188,20 @@ impl Wsola {
         8 * FRAME + 3 * (hop_speed + 4 * FRAME + chunk)
     }
 
+    /// Moves the source history into `bufs` (appended to what they hold) and takes them as its
+    /// own, giving back its previous buffers in `bufs` (6F Decision 14: the mixer lends a
+    /// stretcher pre-sized buffers when its item starts). Nothing it emits changes, whatever
+    /// the stretcher already held.
+    pub(crate) fn adopt_history(&mut self, bufs: &mut [Vec<f32>; 3]) {
+        let h = &self.held;
+        for (b, v) in bufs.iter_mut().zip([&h.l, &h.r, &h.a]) {
+            b.extend_from_slice(v);
+        }
+        self.swap_history(bufs);
+    }
+
     /// Swaps the source history's buffers (`L`, `R`, analysis) with `bufs`, contents and all
-    /// (6F Decision 14: the mixer lends a stretcher pre-sized buffers when its item starts and
-    /// takes them back when it ends). Lend only to a stretcher that has pushed nothing.
+    /// (the mixer takes a stretcher's buffers back when its item ends).
     pub(crate) fn swap_history(&mut self, bufs: &mut [Vec<f32>; 3]) {
         let h = &mut self.held;
         std::mem::swap(&mut h.l, &mut bufs[0]);

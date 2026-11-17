@@ -33,7 +33,9 @@ export function loadWorklet(dir = wasmDir()) {
 }
 
 export const QUANTUM = 128;
-const STATS = ["quanta", "priming", "underrunFrames", "underrunReads", "cursorStalls", "stalledItem", "refusedWindows", "positionLo", "positionHi", "missing", "skippedEffects", "truncatedWants", "nonFinite", "words"];
+/** The worklet's priming step (`PRIME_STEP` in `worklet/mod.rs`), for the records. */
+export const PRIME_STEP = 512;
+const STATS = ["quanta", "priming", "underrunFrames", "underrunReads", "cursorStalls", "stalledItem", "refusedWindows", "positionLo", "positionHi", "missing", "skippedEffects", "truncatedWants", "nonFinite", "lastPrimed", "words"];
 
 /** One asset's PCM in a SharedArrayBuffer (planar `f32`), as the feeder's ring holds it. */
 export function ring(channels, frames, bytes) {
@@ -97,8 +99,10 @@ export class Mixer {
     const x = this.x;
     const n = this.check(x.fin_mix_wants(this.wantsPtr, this.cap), "fin_mix_wants");
     const w = new Int32Array(this.memory, this.wantsPtr, n * 5);
+    this.lastRead = 0;
     for (let i = 0; i < n; i++) {
       const [source, cursor, lo, hi, count] = w.subarray(5 * i, 5 * i + 5);
+      this.lastRead += count;
       if (count === 0) continue;
       const ptr = x.fin_mix_window(source, cursor, lo >>> 0, hi, count);
       if (ptr === 0) continue; // refused (a 17th cursor): counted by the mixer
@@ -154,6 +158,14 @@ export function renderCorpus(dir, mixer = new Mixer()) {
 }
 
 /** The 05-chain item (all four effects over [0, 4)) eight times, `stretched` of them at 3/2. */
+/** One plain item over [0, 90) s at speed 2 (a deep seek's catch-up: 2 × the seek). */
+export function deepPlan() {
+  const chain = JSON.parse(readFileSync(join(root, "crates/fin-audio/tests/a0/plans/05-chain.json"), "utf8"));
+  const seg = (k) => ({ from: "0", to: "90", [k]: [0, 0], interp: { type: "hold" }, u: [0, 1] });
+  const item = { item: "deep", track: "t1", asset: "a4", from: "0", to: "90", sourceFrom: "0", speed: "2", gain: [seg("db")], pan: [seg("pan")] };
+  return { ...chain.plan, from: "0", to: "90", items: [item] };
+}
+
 export function costPlan(stretched) {
   const chain = JSON.parse(readFileSync(join(root, "crates/fin-audio/tests/a0/plans/05-chain.json"), "utf8"));
   const base = chain.plan.items[0];
@@ -218,6 +230,8 @@ async function main() {
     assert.equal(x.fin_mix_wants(0, 4), INVALID, "wants: null");
     assert.equal(x.fin_mix_wants(m.wantsPtr + 2, 4), INVALID, "wants: misaligned");
     assert.equal(x.fin_mix_wants(m.wantsPtr, 0x40000000), INVALID, "wants: 20 × cap overflows");
+    assert.equal(x.fin_mix_wants(0xfffffff0, 4), INVALID, "wants: the region wraps the address space");
+    assert.equal(x.fin_mix_stats(0xfffffff8), INVALID, "stats: the region wraps the address space");
     // Nothing moved: the mixer still plays from its start.
     assert.equal(m.stats().quanta, 0);
     assert.ok(m.quantum(), "a good quantum after the refusals");
@@ -230,31 +244,54 @@ async function main() {
     const x = m.x;
     const max = x.fin_mix_wants_max();
     assert.ok(max >= 8, `fin_mix_wants_max ${max} covers 8 concurrent items`);
+    assert.equal(x.fin_mix_wants(0, 0), 8, "a cap of 0 asks how many");
+    assert.equal(m.stats().truncatedWants, 0, "asking truncates nothing");
     assert.equal(x.fin_mix_wants(m.wantsPtr, 3), 3, "never more than cap");
     assert.equal(m.stats().truncatedWants, 5, "the wants past cap are counted");
     assert.equal(x.fin_mix_wants(m.wantsPtr, max), 8, "all of them with fin_mix_wants_max");
   });
 
   test("seek_to_first_audio_recorded", () => {
-    const m = new Mixer();
-    m.load(JSON.stringify(costPlan(8)), { a4: a4() });
     const rows = [];
-    for (const at of [12000, 48000, 96000, 144000]) {
+    const run = (name, plan, at) => {
+      const m = new Mixer();
+      m.load(JSON.stringify(plan), { a4: a4() });
       m.seek(at);
       const before = m.stats().priming;
       const t = performance.now();
-      let worst = 0;
+      const prime = [];
+      let frames = 0;
       for (;;) {
         const q = performance.now();
         const out = m.quantum();
-        worst = Math.max(worst, performance.now() - q);
         if (out) break;
+        prime.push((performance.now() - q) * 1000);
+        frames += m.lastRead;
+        assert.ok(m.lastRead <= PRIME_STEP, `a priming quantum read ${m.lastRead} frames`);
+        assert.equal(m.stats().lastPrimed, 1, "the stats say the quantum primed");
       }
       const s = m.stats();
+      assert.equal(s.lastPrimed, 0, "the stats say the quantum mixed");
       assert.equal(s.underrunFrames, 0);
-      rows.push({ seekTo: at, primingRenders: s.priming - before, toFirstAudioMs: +(performance.now() - t).toFixed(1), worstRenderMs: +worst.toFixed(2) });
-    }
-    console.log(`seek_to_first_audio_recorded (wasm, Node ${process.version}; 8 items at 3/2, all four effects; PRIME_STEP 4096):`);
+      const renders = s.priming - before;
+      prime.sort((a, b) => a - b);
+      const sum = prime.reduce((x, v) => x + v, 0);
+      rows.push({
+        plan: name,
+        seekTo: at,
+        primingRenders: renders,
+        primedFrames: frames,
+        cpuToAudioMs: +(performance.now() - t).toFixed(1),
+        pacedToAudioS: +((renders * QUANTUM) / 48000).toFixed(2),
+        primeMeanUs: +(sum / Math.max(1, renders)).toFixed(0),
+        primeP99Us: +(prime.length ? percentile(prime, 0.99) : 0).toFixed(0),
+        primeMaxUs: +(prime.at(-1) ?? 0).toFixed(0),
+        usPerFrame: +(sum / Math.max(1, frames)).toFixed(3),
+      });
+    };
+    for (const at of [12000, 48000, 144000]) run("8 at 3/2", costPlan(8), at);
+    run("1 at 2", deepPlan(), 60 * 48000);
+    console.log(`seek_to_first_audio_recorded (wasm, Node ${process.version}; PRIME_STEP ${PRIME_STEP}; paced = priming renders × one quantum):`);
     console.table(rows);
   });
 

@@ -96,6 +96,9 @@ struct Stretch {
     base: u64,
     feed: Canonical,
     feed_st: Stereo,
+    /// Whether the stretcher has asked the pool for buffers (once, at its first render or
+    /// priming step, whatever it already holds).
+    lent: bool,
 }
 
 impl Stretch {
@@ -107,6 +110,7 @@ impl Stretch {
             base: 0,
             feed: Canonical::Stereo(Stereo::default()),
             feed_st: Stereo::default(),
+            lent: false,
         }
     }
 
@@ -134,7 +138,26 @@ impl Stretch {
         }
     }
 
-    /// Swaps every buffer with `b`'s (the pool's lending: see [`crate::mix::pool`]).
+    /// Borrows a set of buffers from `pool` once (see [`ItemMix::lend`]): the pending output
+    /// and the WSOLA history move into it, so a stretcher that already holds state (pushed or
+    /// pre-rolled frames) borrows too and nothing it plays changes. The read buffers hold
+    /// nothing between calls.
+    fn lend(&mut self, layout: SourceLayout, pool: &mut Pool) {
+        if std::mem::replace(&mut self.lent, true) {
+            return;
+        }
+        let Some(mut b) = pool.take(layout) else {
+            return;
+        };
+        b.pending.l.extend_from_slice(&self.pending.l);
+        b.pending.r.extend_from_slice(&self.pending.r);
+        std::mem::swap(&mut self.feed, &mut b.feed);
+        std::mem::swap(&mut self.feed_st, &mut b.feed_st);
+        std::mem::swap(&mut self.pending, &mut b.pending);
+        self.w.adopt_history(&mut b.history);
+    }
+
+    /// Swaps every buffer with `b`'s (the pool takes them back: see [`crate::mix::pool`]).
     fn swap_bufs(&mut self, b: &mut StretchBufs) {
         std::mem::swap(&mut self.feed, &mut b.feed);
         std::mem::swap(&mut self.feed_st, &mut b.feed_st);
@@ -393,17 +416,11 @@ impl ItemMix {
         Some(self.stretch.as_ref()?.sizes(block, step))
     }
 
-    /// A stretched item that has pushed nothing and holds no buffers yet borrows a set from
-    /// `pool` (when one is left). Nothing it plays changes.
+    /// A stretched item borrows a set of buffers from `pool` at its first render or priming
+    /// step (when one is left). Nothing it plays changes.
     pub fn lend(&mut self, pool: &mut Pool) {
-        let (Some(st), Some(layout)) = (&mut self.stretch, self.layout) else {
-            return;
-        };
-        if st.pushed > 0 || st.pending.l.capacity() > 0 {
-            return;
-        }
-        if let Some(mut b) = pool.take(layout) {
-            st.swap_bufs(&mut b);
+        if let (Some(st), Some(layout)) = (&mut self.stretch, self.layout) {
+            st.lend(layout, pool);
         }
     }
 
@@ -484,5 +501,44 @@ impl ItemMix {
             }
             n = stop;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Review round 2: a stretcher borrows from the pool on its first lend whatever its initial
+    /// state (audit-x pre-rolls `Stretch::new` to `pushed = c_j − HOP − SEARCH > 0`), keeping
+    /// what it already holds; a second lend borrows nothing more.
+    #[test]
+    fn lend_borrows_whatever_the_initial_state() {
+        let sizes = Sizes {
+            feed: 4_096,
+            chunk: 4_096,
+            pending: 8_192,
+            history: 30_000,
+        };
+        let mut pool = Pool::new([0, 2], [Sizes::default(), sizes]);
+        let mut st = Stretch::new(Rational::new(3, 2).unwrap());
+        // As if pre-rolled: source frames pushed and output pending before any lend.
+        st.pushed = (HOP + crate::stretch::SEARCH) as u64;
+        st.pending.l.extend_from_slice(&[0.25, 0.5]);
+        st.pending.r.extend_from_slice(&[-0.25, -0.5]);
+        st.lend(SourceLayout::Stereo, &mut pool);
+        assert!(
+            st.pending.l.capacity() >= sizes.pending,
+            "a pre-rolled stretcher borrowed no buffers"
+        );
+        assert_eq!(
+            (&st.pending.l[..], &st.pending.r[..]),
+            (&[0.25, 0.5][..], &[-0.25, -0.5][..])
+        );
+        st.lend(SourceLayout::Stereo, &mut pool);
+        assert!(pool.take(SourceLayout::Stereo).is_some(), "one set is left");
+        assert!(
+            pool.take(SourceLayout::Stereo).is_none(),
+            "the second lend took none"
+        );
     }
 }

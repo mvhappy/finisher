@@ -15,15 +15,19 @@
 //! **Priming.** A stretched item entered mid-way (after a seek or a plan swap) must first run
 //! its WSOLA from the item's first frame. When that catch-up is more than a render from an
 //! item's start reads (a few quanta of WSOLA work), the wants are its catch-up reads (at most
-//! [`PRIME_STEP`] per render over every item, about 3 ms of WSOLA) and a render advances the stretchers without
-//! playing: it writes silence, answers [`Rendered::Priming`] (`1`) and the position stays (the
-//! scheduler holds video, as for an underrun). The result is bit-identical to a fresh mixer
-//! started at that sample (`seek_restarts_items_exactly`), and no audible quantum reads more
-//! than a few quanta's worth (`seek_to_first_audio_is_bounded`).
+//! [`PRIME_STEP`] frames per render over every item, within the quantum budget) and a render
+//! advances the stretchers without playing: it writes silence, answers [`Rendered::Priming`]
+//! (`1`), sets [`Stats::last_primed`] and the position stays (the scheduler holds video, as for
+//! an underrun). The result is bit-identical to a fresh mixer started at that sample
+//! (`seek_restarts_items_exactly`), and no audible quantum reads more than a few quanta's
+//! worth (`seek_to_first_audio_is_bounded`). A deep seek primes for long: 60 s into a 2× item
+//! is 5.76 M source frames, 11 250 priming quanta (30 s at the quantum rate,
+//! `seek_to_first_audio_recorded`), which Task 14 moves out of the worklet.
 //!
 //! **Errors.** A render or priming step that fails drops the mixer (its items were partly
 //! advanced): every later render answers the same error and nothing is wanted until a seek, a
-//! source or a plan builds a fresh one (`render_error_drops_the_mixer`).
+//! source (a new one, or one registered again) or a plan builds a fresh one
+//! (`render_error_drops_the_mixer`).
 //!
 //! **Allocation.** A plan, a source and a seek allocate (the plan, the mixer, the slots: a plan
 //! change, measured by `plan_swap_cost_recorded`); wants, windows and renders never do
@@ -48,9 +52,13 @@ use window::{SLOTS, WindowSource, Windows};
 /// The render quantum: wants answer for this many frames, and a render is at most this long.
 pub const QUANTUM: usize = 128;
 
-/// The catch-up frames one priming render reads, over every item (WSOLA's own input chunk:
-/// about 3 ms of work).
-pub const PRIME_STEP: usize = 4_096;
+/// The catch-up frames one priming render reads, over every item. Measured in wasm (Node 24,
+/// `seek_to_first_audio_recorded`): 0.33–0.54 µs of WSOLA per source frame, a region (HOP ×
+/// speed source frames) about 0.4 ms. 512 frames is 0.17–0.28 ms on average and at most one
+/// region for speeds ≥ 1, inside the 0.5 ms quantum budget (§14); 1024 can take two regions at
+/// 3/2 (about 0.8 ms). Below speed 1 a region is shorter, so a render can take `1 / speed` of
+/// them.
+pub const PRIME_STEP: usize = 512;
 
 /// The worklet ABI's version (2: the `fin_mix_*` surface).
 #[unsafe(no_mangle)]
@@ -100,6 +108,9 @@ pub struct Stats {
     /// NaN and ±inf source samples read as silence (readiness audit RENDER-2), over every
     /// mixer this worklet has built.
     pub non_finite: u64,
+    /// Whether the last render primed instead of mixing (Task 14 leaves those quanta out of
+    /// its p99).
+    pub last_primed: bool,
 }
 
 struct Source {
@@ -151,6 +162,9 @@ impl Worklet {
         if let Some(id) = self.sources.iter().position(|s| s.asset == asset) {
             if self.sources[id].windows.borrow().layout() != layout {
                 return Err(invalid("a source was registered again with another layout"));
+            }
+            if self.mixer.is_err() {
+                self.rebuild()?;
             }
             return Ok(id);
         }
@@ -239,6 +253,11 @@ impl Worklet {
         &self.wants[..n.min(cap)]
     }
 
+    /// Whether a failed render dropped the mixer (renders answer its error until a rebuild).
+    pub fn failed(&self) -> bool {
+        self.mixer.is_err()
+    }
+
     /// The most wants a quantum of this plan can have: one per read cursor of every source.
     pub fn wants_max(&self) -> usize {
         match &self.mixer {
@@ -288,12 +307,14 @@ impl Worklet {
                 l.fill(0.0);
                 r.fill(0.0);
                 self.stats.priming += 1;
+                self.stats.last_primed = true;
             }
             Ok(Rendered::Mixed) => {
                 l.copy_from_slice(&self.out.l);
                 r.copy_from_slice(&self.out.r);
                 self.position = mixer.position();
                 self.stats.quanta += 1;
+                self.stats.last_primed = false;
             }
             // The items were partly advanced (`Mixer::render`): drop the mixer.
             Err(ref e) => {
