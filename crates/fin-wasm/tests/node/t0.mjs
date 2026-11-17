@@ -19,22 +19,26 @@ export async function loadMain(dir = wasmDir()) {
 
 /**
  * The session golden (`tests/session_plans.json`, checked natively against `fin_core` by
- * `tests/session.rs`) and its 4C corpus project as `snapshot.get` would send it.
+ * `tests/session.rs`), its 4C corpus project as `snapshot.get` would send it, and that project's
+ * `schemaVersion` (the one transactions against it carry).
  */
 export function sessionGolden() {
   const golden = JSON.parse(readFileSync(join(crate, "tests/session_plans.json"), "utf8"));
   const file = join(crate, "../fin-core/tests/eval_corpus/projects", `${golden.case}.json`);
-  const project = JSON.stringify(JSON.parse(readFileSync(file, "utf8")).project);
-  return { golden, project };
+  const parsed = JSON.parse(readFileSync(file, "utf8")).project;
+  return { golden, project: JSON.stringify(parsed), schemaVersion: parsed.schemaVersion };
 }
 
-/** A `CommittedTx` at `rev` with no ops (enough to reach the rev check, and to apply). */
-const emptyTx = (rev) =>
+/**
+ * A `CommittedTx` at `rev` with no ops (enough to reach the rev check, and to apply), at the
+ * fixture project's `schemaVersion`; `bindings` defaults to none.
+ */
+const emptyTx = (rev, schemaVersion, bindings = {}) =>
   JSON.stringify({
     rev,
-    tx: { txId: `t${rev}`, author: "test", branch: "main", baseRev: rev - 1, schemaVersion: 7, ops: [] },
+    tx: { txId: `t${rev}`, author: "test", branch: "main", baseRev: rev - 1, schemaVersion, ops: [] },
     diff: { changes: [], shifts: [] },
-    bindings: {},
+    bindings,
   });
 
 /** What `f()` throws. */
@@ -83,7 +87,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   });
 
   test("session_errors_are_structured", () => {
-    const { project } = sessionGolden();
+    const { project, schemaVersion } = sessionGolden();
     const bad = thrown(() => wasm.Session.fromSnapshot("{", 0, undefined));
     assert.equal(bad.code, "INVALID_FORMAT");
     assert.equal(typeof bad.message, "string");
@@ -92,14 +96,48 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
     const s = wasm.Session.fromSnapshot(project, 7, JSON.stringify({ incarnation: "i", n: 2 }));
     try {
       assert.deepEqual(JSON.parse(s.generation), { incarnation: "i", n: 2 });
-      const gap = thrown(() => s.apply(emptyTx(9)));
+      const gap = thrown(() => s.apply(emptyTx(9, schemaVersion)));
       assert.equal(gap.code, "REV_GAP");
       assert.deepEqual(gap.details, { have: 7, got: 9 });
       assert.match(gap.fix, /snapshot\.get/);
       assert.equal(s.rev, 7);
       assert.equal(thrown(() => s.frameHash("tl1", "1.5")).code, "INVALID_TIME");
-      assert.equal(s.apply(emptyTx(8)), 8);
+      assert.equal(s.apply(emptyTx(8, schemaVersion)), 8);
       assert.equal(s.rev, 8);
+      // A replay failure keeps fin-core's code and details but carries the client's fix.
+      const before = s.stateHash();
+      const failed = thrown(() => s.apply(emptyTx(9, schemaVersion, { $bogus: "clip-bogus" })));
+      assert.equal(failed.code, "REPLAY_FAILED");
+      assert.equal(failed.details.txId, "t9");
+      assert.equal(typeof failed.details.cause?.code, "string");
+      assert.match(failed.fix, /snapshot\.get/);
+      assert.doesNotMatch(failed.fix, /backup/);
+      assert.equal(s.rev, 8);
+      assert.equal(s.stateHash(), before);
+    } finally {
+      s.free();
+    }
+  });
+
+  test("revisions_stay_safe_integers", () => {
+    const { project, schemaVersion } = sessionGolden();
+    const MAX = Number.MAX_SAFE_INTEGER;
+    assert.equal(thrown(() => wasm.Session.fromSnapshot(project, MAX + 1, undefined)).code, "INVALID_FORMAT");
+    const s = wasm.Session.fromSnapshot(project, MAX, undefined);
+    try {
+      assert.equal(s.rev, MAX);
+      assert.ok(Number.isSafeInteger(s.rev));
+      const before = s.stateHash();
+      // 2^53 (the next rev) and 2^53 + 1 (which a JS number cannot even hold) as the server's text.
+      for (const rev of ["9007199254740992", "9007199254740993"]) {
+        const item = emptyTx(2 ** 53, schemaVersion).replace('"rev":9007199254740992,', `"rev":${rev},`);
+        const e = thrown(() => s.apply(item));
+        assert.equal(e.code, "INVALID_FORMAT", `rev ${rev}`);
+        assert.equal(e.details.what, "rev");
+        assert.equal(s.rev, MAX, "an unsafe item is refused before replay");
+        assert.ok(Number.isSafeInteger(s.rev));
+        assert.equal(s.stateHash(), before);
+      }
     } finally {
       s.free();
     }

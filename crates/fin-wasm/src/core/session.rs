@@ -6,6 +6,11 @@
 //!   every id), so the session's project is the server's state at that rev, byte for byte.
 //! - **Revisions in order.** An item applies only at `rev + 1`; anything else is
 //!   `REV_GAP {have, got}` and changes nothing, and the client re-snapshots.
+//! - **Revisions a JS number holds.** Every rev the session takes or reaches is at most
+//!   [`MAX_REV`] (2^53 − 1), so it crosses to the render worker exactly; a larger one is
+//!   `INVALID_FORMAT` before anything else.
+//! - **Client-side fixes.** A replay failure keeps fin-core's code and details, but its fix is
+//!   the client's (re-snapshot), not the server's (restore a backup).
 //! - **The snapshot's `generation`** is kept as read, for the subscription that follows it.
 //! - **Plans are `fin look`'s plans:** [`fin_core::eval::eval_frame`] and
 //!   [`fin_core::eval::eval_audio`], hashed by [`plan_hash`] exactly as the look and render
@@ -45,6 +50,33 @@ impl std::fmt::Debug for Session {
     }
 }
 
+/// The largest revision the session holds: `Number.MAX_SAFE_INTEGER`, 2^53 − 1.
+pub const MAX_REV: u64 = (1 << 53) - 1;
+
+/// `INVALID_FORMAT` for a revision that is not an integer in `0..=MAX_REV`; `reason` is the
+/// value as given.
+pub fn invalid_rev(reason: impl std::fmt::Display) -> CoreError {
+    CoreError::new(
+        "INVALID_FORMAT",
+        format!("a revision is a non-negative integer no greater than {MAX_REV}"),
+    )
+    .with_details(json!({ "what": "rev", "reason": reason.to_string() }))
+    .with_fix("pass the rev exactly as the server sent it")
+}
+
+/// `rev` if it is at most [`MAX_REV`], else [`invalid_rev`].
+fn safe_rev(rev: u64) -> Result<u64, CoreError> {
+    if rev <= MAX_REV {
+        Ok(rev)
+    } else {
+        Err(invalid_rev(rev))
+    }
+}
+
+/// The fix of a `REPLAY_FAILED` the session reports: its copy is what to discard.
+const REPLAY_FIX: &str = "this copy of the branch cannot follow the server: read it again with \
+     snapshot.get and subscribe from its rev and generation";
+
 /// `INVALID_FORMAT` for input that does not decode as `what`.
 fn invalid(what: &str, e: impl std::fmt::Display) -> CoreError {
     CoreError::new("INVALID_FORMAT", format!("the {what} does not decode: {e}"))
@@ -55,12 +87,14 @@ fn invalid(what: &str, e: impl std::fmt::Display) -> CoreError {
 impl Session {
     /// The session of `snapshot.get`'s answer: `project_json` (its `project`, read through the
     /// snapshot upcaster as the store reads its own), `rev`, and `generation_json` when the
-    /// answer had one. Errors: `INVALID_FORMAT` (either document), and the upcaster's own.
+    /// answer had one. Errors: `INVALID_FORMAT` (either document, or `rev` above [`MAX_REV`]), and
+    /// the upcaster's own.
     pub fn from_snapshot(
         project_json: &str,
         rev: u64,
         generation_json: Option<&str>,
     ) -> Result<Session, CoreError> {
+        let rev = safe_rev(rev)?;
         let value: Value =
             serde_json::from_str(project_json).map_err(|e| invalid("snapshot", e))?;
         let project = upcast_snapshot(value)?;
@@ -77,16 +111,19 @@ impl Session {
 
     /// Applies one `ops.subscribe` item (a `CommittedTx`) and returns the new rev.
     ///
-    /// Errors, each leaving the session as it was: `INVALID_FORMAT`; `REV_GAP {have, got}` when
-    /// the item is not at `rev + 1` (re-snapshot); `REPLAY_FAILED` from
-    /// [`fin_core::apply_committed`].
+    /// Errors, each leaving the session as it was: `INVALID_FORMAT` (including a rev above
+    /// [`MAX_REV`], checked first); `REV_GAP {have, got}` when the item is not at `rev + 1`
+    /// (re-snapshot); `REPLAY_FAILED` from [`fin_core::apply_committed`], with its code and
+    /// details and the client's fix (re-snapshot).
     pub fn apply(&mut self, committed_tx_json: &str) -> Result<u64, CoreError> {
         let c: CommittedTx =
             serde_json::from_str(committed_tx_json).map_err(|e| invalid("committed tx", e))?;
-        if Some(c.rev) != self.rev.checked_add(1) {
-            return Err(rev_gap(self.rev, c.rev));
+        let got = safe_rev(c.rev)?;
+        if Some(got) != self.rev.checked_add(1) {
+            return Err(rev_gap(self.rev, got));
         }
-        let applied = fin_core::apply_committed(&self.project, &c.tx, &c.bindings)?;
+        let applied = fin_core::apply_committed(&self.project, &c.tx, &c.bindings)
+            .map_err(|e| e.with_fix(REPLAY_FIX))?;
         self.project = applied.project;
         self.rev = c.rev;
         Ok(self.rev)
@@ -147,7 +184,8 @@ pub fn plan_hash(v: &impl Serialize) -> String {
     blake3::hash(json.as_bytes()).to_hex().to_string()
 }
 
-/// [`plan_hash`] of a project: what the session and the server compare states by.
+/// [`plan_hash`] of a project: the hash the tests compare with fin-store's head (no server RPC
+/// exposes one).
 pub fn state_hash(p: &Project) -> String {
     plan_hash(p)
 }

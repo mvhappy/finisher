@@ -5,10 +5,9 @@
 
 use fin_core::{CoreError, Rational};
 use serde::Serialize;
-use serde_json::json;
 use wasm_bindgen::prelude::*;
 
-use crate::core::session::{self, plan_hash};
+use crate::core::session::{self, MAX_REV, invalid_rev, plan_hash};
 
 /// `err` as a plain JS object `{code, message, details, fix?}`.
 fn throw(err: &CoreError) -> JsValue {
@@ -16,22 +15,21 @@ fn throw(err: &CoreError) -> JsValue {
     js_sys::JSON::parse(&text).unwrap_or_else(|_| JsValue::from_str(&text))
 }
 
-/// `rev`, a JS number, as a revision: a non-negative integer no greater than 2^53 − 1.
+/// `rev`, a JS number, as a revision: a non-negative integer no greater than [`MAX_REV`].
 fn rev_of(rev: f64) -> Result<u64, JsValue> {
-    const MAX: f64 = 9_007_199_254_740_991.0;
-    if rev.is_finite() && rev.fract() == 0.0 && (0.0..=MAX).contains(&rev) {
+    #[allow(clippy::cast_precision_loss)]
+    let max = MAX_REV as f64;
+    if rev.is_finite() && rev.fract() == 0.0 && (0.0..=max).contains(&rev) {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         return Ok(rev as u64);
     }
-    Err(throw(
-        &CoreError::new("INVALID_FORMAT", "a revision is a non-negative integer")
-            .with_details(json!({ "what": "rev", "reason": rev.to_string() }))
-            .with_fix("pass the rev exactly as the server sent it"),
-    ))
+    Err(throw(&invalid_rev(rev)))
 }
 
+/// A session rev as a JS number: exact, since the session never holds one above [`MAX_REV`].
 #[allow(clippy::cast_precision_loss)]
 fn number(rev: u64) -> f64 {
+    debug_assert!(rev <= MAX_REV, "the session holds only safe revisions");
     rev as f64
 }
 
@@ -62,7 +60,8 @@ impl Session {
             .map_err(|e| throw(&e))
     }
 
-    /// Applies one `ops.subscribe` item (JSON); returns the new rev. `REV_GAP` → re-snapshot.
+    /// Applies one `ops.subscribe` item (JSON); returns the new rev. `REV_GAP` or
+    /// `REPLAY_FAILED` → re-snapshot; a rev above 2^53 − 1 is `INVALID_FORMAT`.
     pub fn apply(&mut self, committed_tx_json: &str) -> Result<f64, JsValue> {
         self.0
             .apply(committed_tx_json)
@@ -115,7 +114,8 @@ impl Session {
         Ok(plan_hash(&plan))
     }
 
-    /// The project's state hash, to compare with the server's.
+    /// The project's state hash: the hash the tests compare with fin-store's head (no server RPC
+    /// exposes one).
     #[wasm_bindgen(js_name = stateHash)]
     pub fn state_hash(&self) -> String {
         session::state_hash(self.0.project())

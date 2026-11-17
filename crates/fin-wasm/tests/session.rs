@@ -452,3 +452,63 @@ fn malformed_input_is_invalid_format() {
     assert_eq!(s.apply("[]").unwrap_err().code, "INVALID_FORMAT");
     assert_eq!(s.rev(), 0);
 }
+
+/// The largest revision a JS number holds exactly (`Number.MAX_SAFE_INTEGER`).
+const MAX_SAFE: u64 = (1 << 53) - 1;
+
+/// `json` (an `ops.subscribe` item) with `rev` replaced.
+fn at_rev(json: &str, rev: u64) -> String {
+    let mut v: Value = serde_json::from_str(json).unwrap();
+    v["rev"] = json!(rev);
+    v.to_string()
+}
+
+#[test]
+fn unsafe_revisions_refused() {
+    let h = history();
+    let all = items(&h, 0);
+    let e = Session::from_snapshot(&snapshot(&h, 0), MAX_SAFE + 1, None)
+        .err()
+        .unwrap();
+    assert_eq!(e.code, "INVALID_FORMAT");
+    assert_eq!(e.details["what"], "rev");
+    // At the largest safe rev the next item is unsafe: refused before replay, nothing changes.
+    let mut s = Session::from_snapshot(&snapshot(&h, 0), MAX_SAFE, None).unwrap();
+    let before = state_hash(s.project());
+    for rev in [MAX_SAFE + 1, u64::MAX] {
+        let e = s.apply(&at_rev(&all[0].1, rev)).unwrap_err();
+        assert_eq!(e.code, "INVALID_FORMAT", "rev {rev}: {e:?}");
+        assert_eq!(e.details["what"], "rev");
+        assert_eq!(s.rev(), MAX_SAFE);
+        assert_eq!(state_hash(s.project()), before);
+    }
+    // From a lower rev an unsafe item is refused the same way, not reported as a gap with an
+    // inexact `got`.
+    let mut s = Session::from_snapshot(&snapshot(&h, 0), 0, None).unwrap();
+    let e = s.apply(&at_rev(&all[0].1, MAX_SAFE + 2)).unwrap_err();
+    assert_eq!(e.code, "INVALID_FORMAT");
+    assert_eq!(s.rev(), 0);
+}
+
+#[test]
+fn replay_failure_has_a_client_fix() {
+    let h = history();
+    let all = items(&h, 0);
+    let mut s = Session::from_snapshot(&snapshot(&h, 5), 5, None).unwrap();
+    let before = state_hash(s.project());
+    // Rev 6 with a binding its ops never allocate: the replay refuses it.
+    let mut item: Value = serde_json::from_str(&all[5].1).unwrap();
+    item["bindings"]["$bogus"] = json!("clip-bogus");
+    let e = s.apply(&item.to_string()).unwrap_err();
+    assert_eq!(e.code, "REPLAY_FAILED", "{e:?}");
+    // fin-core's code and details stay; the fix is the client's, not "restore from a backup".
+    assert_eq!(e.details["txId"], item["tx"]["txId"]);
+    assert!(e.details["cause"]["code"].is_string(), "{e:?}");
+    let fix = e.fix.as_deref().unwrap_or_default();
+    assert!(fix.contains("snapshot.get"), "{fix}");
+    assert!(!fix.contains("backup"), "{fix}");
+    assert_eq!(s.rev(), 5);
+    assert_eq!(state_hash(s.project()), before);
+    // The untampered item still applies.
+    assert_eq!(s.apply(&all[5].1).unwrap(), 6);
+}
