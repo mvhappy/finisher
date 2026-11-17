@@ -12,7 +12,7 @@ import { builtinTools, isWrite, systemHash } from "../src/agent/builtin/tools.ts
 import { pathFree } from "../src/agent/builtin/path-free.ts";
 import { confine, workspaceTool } from "../src/agent/builtin/workspace-tools.ts";
 import { childEnv } from "../src/env.ts";
-import { debugBin } from "./support/debug-bin.ts";
+import { debugBin, needBin, skipWithoutBin } from "./support/debug-bin.ts";
 
 let tmp: string;
 let ws: string;
@@ -110,8 +110,8 @@ describe.skipIf(!posix)("fin tool", () => {
     }
   });
 
-  test.skipIf(!existsSync(debugBin("fin")))("argv_reaches_the_real_fin_verbatim", async () => {
-    const real = debugBin("fin");
+  test.skipIf(skipWithoutBin(debugBin("fin")))("argv_reaches_the_real_fin_verbatim", async () => {
+    const real = needBin(debugBin("fin"));
     const r = await runFinTool({ callId: CALL, argv: ["view", "; rm -rf x"] }, env(real));
     expect(r.ok).toBe(false);
     expect(r.output).toMatchObject({ exit: 2, stdout: { error: { code: "USAGE" } } });
