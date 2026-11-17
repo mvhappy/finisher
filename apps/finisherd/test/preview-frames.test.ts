@@ -184,14 +184,15 @@ async function setup() {
     prepareMediaJob: (projectId, branch, timeline, at, inputDir, fontCache, paramsJson) =>
       projectId !== pid
         ? unknown()
-        : Effect.tryPromise({ try: async () => JSON.parse(await p.engine.prepareMediaJob(branch, timeline, [...at], inputDir, { fontCache: fontCache ?? null, paramsJson: paramsJson ?? null })), catch: toFinError }),
+        : Effect.tryPromise({ try: async () => JSON.parse(await p.engine.prepareMediaJob(branch, timeline, [...at], inputDir, { fontCache: fontCache ?? null, ...(paramsJson === undefined ? {} : { paramsJson }) })), catch: toFinError }),
     dirOf: (projectId) => (projectId === pid ? p.dir : undefined),
   };
   let caps: ReturnType<typeof mediaCapabilities> | undefined;
   const t = await testEngine({ serverData, register: (r) => registerMediaKinds(r, { serverData, projects, proxy: { cache: () => cache, report: () => caps?.current() } }) });
   caps = mediaCapabilities({ engine: t.engine });
   let submits = 0;
-  const engine = { ...t.engine, submit: (...a: Parameters<typeof t.engine.submit>) => (submits++, t.engine.submit(...a)) };
+  // The engine is a class instance: its methods are bound here, not spread.
+  const engine = { submit: (...a: Parameters<typeof t.engine.submit>) => (submits++, t.engine.submit(...a)), wait: (...a: Parameters<typeof t.engine.wait>) => t.engine.wait(...a) };
   const registry = {
     ensure: () => Effect.void,
     resolveBranch: (_: string, b: string) => Effect.succeed(b),
@@ -224,8 +225,9 @@ describe("the job and the cache", () => {
     expect(s.submits()).toBe(1);
     expect(first.frames.map((f) => f.cached)).toEqual([false, false]);
     for (const f of first.frames) {
-      expect(f).toMatchObject({ width: 640, height: 360 });
-      expect(f.file).toBe(`${f.at.replace("/", "_")}${f.at.includes("/") ? "" : "_1"}-640x360-${f.plan.slice(0, 8)}.webp`);
+      // `lookProject`'s timeline is a new project's: portrait 1080 × 1920, fitted to 360 × 640.
+      expect(f).toMatchObject({ width: 360, height: 640 });
+      expect(f.file).toBe(`${f.at.replace("/", "_")}${f.at.includes("/") ? "" : "_1"}-360x640-${f.plan.slice(0, 8)}.webp`);
       const meta = await s.cache.lookup(f.key);
       expect(meta).toMatchObject({ recipe: "preview", recipeVersion: 1, fingerprint: f.plan, files: [{ name: f.file }] });
     }
