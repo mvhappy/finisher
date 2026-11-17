@@ -570,7 +570,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 - **Catalog as data:** models, parameter schemas, cost, terms, output licence.
 - **Calls:** submit, poll, cancel, fetch. The job ID is persisted before waiting, so a paid call is never re-submitted.
 - Credentials are passed per call via `ModelGateway`.
-- Outputs go to `workspace/` and are registered with provenance.
+- Outputs go to `workspace/` and are registered with provenance. *Amended 2026-11-17 (owner, plan 7G OD2): registered as assets with no provenance record; who made them is the commit's author and tool call.*
 - Budgets and approval rules apply.
 
 ### 14.4 Data, permissions, lifecycle
