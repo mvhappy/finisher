@@ -8,19 +8,25 @@
 
 mod audio;
 mod audio_effects;
+mod audio_nested;
+mod audio_preroll;
 mod caption;
 mod caption_animate;
 mod caption_paint;
 mod frame;
 mod interp;
 mod plan;
+pub mod range;
 mod resolve;
 mod segments;
 mod source;
 mod transition;
 
-pub use audio::{AudioItem, AudioPlan, GainSegment, PanSegment, Shape, ShapeKind, eval_audio};
+pub use audio::{
+    AudioItem, AudioPlan, CurveTerm, GainSegment, PanSegment, Shape, ShapeKind, eval_audio,
+};
 pub use audio_effects::{AudioEffectPlan, ParamSegment};
+pub use audio_preroll::{PRE_ROLL_GRID_SAMPLES, PRE_ROLL_SAMPLES, PreRoll, pre_roll_from};
 pub use caption_paint::{
     CaptionPaint, PaintBox, PaintStroke, caption_origin, caption_paint, layout_width,
 };
@@ -32,6 +38,7 @@ pub use plan::{
     PlanCrop, PlanTransform, PlanValue, Role, SourceRef, TransitionState, Unmeasured,
     UnmeasuredReason, WordPlan,
 };
+pub use range::{RangeItem, RangeRefs, UnmeasuredCaption, references};
 
 use serde_json::json;
 
@@ -161,9 +168,16 @@ pub(crate) fn check_audio(plan: &AudioPlan) -> Result<(), CoreError> {
             for sh in &s.shapes {
                 finite(&p, &sh.p)?;
             }
+            for t in &s.add {
+                check_segment(&p, t.v, t.u, &t.interp)?;
+            }
         }
         for (j, s) in item.pan.iter().enumerate() {
-            check_segment(&format!("/items/{i}/pan/{j}"), s.pan, s.u, &s.interp)?;
+            let p = format!("/items/{i}/pan/{j}");
+            check_segment(&p, s.pan, s.u, &s.interp)?;
+            for t in &s.add {
+                check_segment(&p, t.v, t.u, &t.interp)?;
+            }
         }
         for (j, e) in item.effects.iter().enumerate() {
             let p = format!("/items/{i}/effects/{j}");

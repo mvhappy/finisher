@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { type FinError, type Principal, SCOPES } from "@finisher/contracts";
 import { generateIdentityKey, spkiPin } from "@finisher/fin-node";
 import { Effect, Exit, Fiber } from "effect";
+import { exportJWK, generateKeyPair } from "jose";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { DeviceStore } from "../src/auth/devices.ts";
 import { revokeDevice } from "../src/auth/revoke.ts";
@@ -247,6 +248,40 @@ describe("reset and rotation", () => {
     expect(stored.audit).toEqual([{ kind: "identity.rotate", details: { reason: "owner", count: 3 } }]);
     expect(stored.pin).toBe(rotated.spki);
   });
+});
+
+describe("pairing across a reset or rotation (CTRL-5)", () => {
+  /** A device redeems the console's offer over the loopback HTTP front. */
+  async function redeem(port: number, link: string): Promise<{ status: number; pendingId?: string }> {
+    const [offerId, secret] = link.slice(link.indexOf("#") + 1).split(".");
+    const jwk = await exportJWK((await generateKeyPair("ES256", { extractable: true })).publicKey);
+    const res = await fetch(`http://127.0.0.1:${port}/pair/redeem`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ offerId, secret, device: { name: "Tablet", platform: "ios", jwk: { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y } } }),
+    });
+    return { status: res.status, ...((await res.json()) as { pendingId?: string }) };
+  }
+
+  for (const rpc of ["env.reset", "env.rotateIdentity"] as const) {
+    test(`${rpc} ends the open offers and waiting requests, so none is approved after it`, async () => {
+      const s = await start();
+      const c = await as(s, "console");
+      const waiting = ok<{ link: string }>(await confirmed(c, "auth.pair.offer", {}));
+      const redeemed = await redeem(s.info.wsPort, waiting.link);
+      expect(redeemed.status).toBe(200);
+      const pendingId = redeemed.pendingId!;
+      const open = ok<{ link: string }>(await confirmed(c, "auth.pair.offer", {}));
+      ok(await confirmed(c, rpc, {}));
+      const after = rpc === "env.reset" ? await as({ info: fileInfo(serverData), serverData }, "console") : c;
+      const approve = await confirmed(after, "auth.pair.approve", { pendingId });
+      expect(["PAIRING_EXPIRED", "NOT_FOUND"]).toContain(codeOf(approve));
+      // The open offer is gone too: its link named the old environment or identity.
+      expect((await redeem(s.info.wsPort, open.link)).status).toBe(410);
+      const devices = ok<{ devices: unknown[] }>(await after.call("auth.device.list", {}));
+      expect(devices.devices).toEqual([]);
+    });
+  }
 });
 
 describe("crash safety (review of Task 5)", () => {

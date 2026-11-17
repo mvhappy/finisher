@@ -190,3 +190,13 @@ fn the_index_gives_flag_arity_and_the_globals() {
         2
     );
 }
+
+/// A project-based argument is a path argument (review of f47a2485, 3).
+#[test]
+fn project_based_args_are_path_args() {
+    for entry in PROJECT_BASED {
+        assert!(PATH_ARGS.contains(entry), "{entry:?} is not in PATH_ARGS");
+    }
+    assert!(project_based("render", "out"));
+    assert!(!project_based("look", "out"));
+}

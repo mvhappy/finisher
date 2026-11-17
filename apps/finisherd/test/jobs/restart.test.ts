@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import { Effect } from "effect";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { openControlStore } from "../../src/control/db.ts";
 import type { SucceededCtx } from "../../src/jobs/kinds.ts";
 import { JobStore } from "../../src/jobs/store.ts";
@@ -17,6 +17,7 @@ const scratch: string[] = [];
 // so two hooks would remove a directory an open engine still writes into).
 afterEach(async () => {
   await closeTestEngines();
+  vi.restoreAllMocks();
   for (const d of scratch.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 function serverData(): string {
@@ -198,4 +199,24 @@ describe("close and retention", () => {
     await t.close();
     await tc.close();
   });
+});
+
+describe("CTRL-J5: interrupted and re-queued in one write", () => {
+  test("a_crash_during_the_restart_requeue_loses_nothing", async () => {
+    const data = serverData();
+    const first = await testEngine({ serverData: data });
+    const v = await first.submit("test.checkpoint", { steps: 60, stepMs: 20 });
+    await until(() => (first.jobs.row(v.id)?.checkpoint as { step?: number } | undefined)?.step !== undefined);
+    await first.crash();
+    // The next start dies at the row's move back to the queue (the fault between the writes).
+    const real = JobStore.prototype.transition;
+    const spy = vi.spyOn(JobStore.prototype, "transition").mockImplementation(function (this: JobStore, id, to, patch) {
+      if (id === v.id && to === "queued") throw new Error("injected crash");
+      return real.call(this, id, to, patch);
+    });
+    await expect(testEngine({ serverData: data })).rejects.toThrow(/injected crash/);
+    spy.mockRestore();
+    const third = await testEngine({ serverData: data });
+    expect(await third.wait(v.id)).toMatchObject({ state: "succeeded", attempts: 2 });
+  }, 60_000);
 });

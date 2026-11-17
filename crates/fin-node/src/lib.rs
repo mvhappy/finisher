@@ -62,6 +62,7 @@ mod kinds;
 mod library;
 mod maintenance;
 mod media;
+mod pipe_client;
 #[cfg(windows)]
 mod pipe_loop;
 #[cfg(windows)]
@@ -102,9 +103,11 @@ pub use library::{
 pub use library::{library_probe_hang_for_test, library_probe_started_for_test};
 pub use media::cache::{MediaCache, media_cache_open};
 pub use media::commit_job_output;
+pub use media::matte_job::place_content_once;
 pub use media::pcm::{media_pcm_plan, media_wave_plan};
 pub use media::proxy::{media_proxy_plan, media_versions};
 pub use media::thumbs::media_thumbs_plan;
+pub use pipe_client::{PipeClient, PipeOpenFlags, pipe_client_open_flags};
 pub use pipe_server::{PipeOptions, PipeServer};
 pub use private_dir::{PrivateDirReport, check_private_dir, make_private_dir};
 pub use private_file::{PrivateFile, create_private_file};
@@ -190,7 +193,8 @@ pub fn end_credential(credential: String) -> Result<()> {
 
 /// Probes a file of any asset kind; resolves to `Probe` JSON (`{kind, duration?, video?,
 /// audio?, image?, lottie?, font?, lut?, fingerprint, size}`). Never blocks on a FIFO. An SVG is
-/// only sniffed (a leading `<`; no size: fin-node parses no SVG, 6D Decision 13). With `stage`,
+/// only sniffed (markup first and `<svg` in the first 64 KiB; no size: fin-node parses no SVG,
+/// 6D Decision 13). With `stage`,
 /// an SVG's bytes are copied there (`svg_stage.rs`: `media.svgCheck`'s input); nothing is kept
 /// for another kind.
 #[napi(catch_unwind)]

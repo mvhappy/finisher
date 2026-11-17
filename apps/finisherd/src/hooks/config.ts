@@ -58,6 +58,8 @@ export interface PluginHookRow {
   readonly handler: string;
   /** The manifest's `timeoutS` (default 10, at most 60). */
   readonly timeoutS?: number;
+  /** The manifest's `onTimeout` (absent: `block` on every blocking event, owner 2026-11-15). */
+  readonly onTimeout?: "allow" | "block";
 }
 
 /**
@@ -104,9 +106,10 @@ export interface ConfiguredHook {
   readonly dir?: string;
   /** The synthetic hook of an unreadable layer: it blocks. */
   readonly unreadable?: true;
-  /** A plugin handler's plugin id (`id` is then its handler) and its timeout. */
+  /** A plugin handler's plugin id (`id` is then its handler), its timeout and its `onTimeout`. */
   readonly plugin?: string;
   readonly timeoutS?: number;
+  readonly onTimeout?: "allow" | "block";
 }
 
 export type ProjectHooksStatus = "none" | "trusted" | "untrusted" | "changed";
@@ -355,20 +358,18 @@ export function checkTrustedHooks(dir: string, projectId: string, expected: stri
 }
 
 /** What makes a configured hook the same hook: where it is declared, as it is configured, as resolved. */
-const hookKey = (h: ConfiguredHook) => JSON.stringify([h.layer, h.source, h.dir, h.id, h.event, h.spec, h.program, h.file, h.bound, h.plugin, h.timeoutS, h.unreadable]);
-
-const inert = (event: HookEvent) => (event === "PreRender" || event === "PostRender" ? { inert: "noRenderKind" as const } : {});
+const hookKey = (h: ConfiguredHook) => JSON.stringify([h.layer, h.source, h.dir, h.id, h.event, h.spec, h.program, h.file, h.bound, h.plugin, h.timeoutS, h.onTimeout, h.unreadable]);
 
 /** A configured hook as `agent.hooks.list` shows it. */
 export function listedHook(h: ConfiguredHook, applies: boolean): ListedHook {
   const timeoutS = h.spec?.timeoutS ?? h.timeoutS;
+  const onTimeout = h.spec?.onTimeout ?? h.onTimeout;
   return {
     layer: h.layer,
     source: h.source,
     id: h.id,
     event: h.event,
     applies,
-    ...inert(h.event),
     ...(h.plugin === undefined ? {} : { plugin: h.plugin }),
     ...(h.spec === undefined ? {} : { run: [...h.spec.run] }),
     ...(h.spec?.match === undefined ? {} : { match: h.spec.match }),
@@ -376,7 +377,7 @@ export function listedHook(h: ConfiguredHook, applies: boolean): ListedHook {
     ...(h.spec?.principals === undefined ? {} : { principals: h.spec.principals }),
     ...(h.spec?.fin === undefined ? {} : { fin: h.spec.fin }),
     ...(timeoutS === undefined ? {} : { timeoutS }),
-    ...(h.spec?.onTimeout === undefined ? {} : { onTimeout: h.spec.onTimeout }),
+    ...(onTimeout === undefined ? {} : { onTimeout }),
   };
 }
 
@@ -406,7 +407,7 @@ export class HookConfig {
     const rows = [...(this.#d.plugins?.() ?? [])];
     // By plugin id, then each plugin's own order (a stable sort keeps it).
     rows.sort((a, b) => (a.plugin < b.plugin ? -1 : a.plugin > b.plugin ? 1 : 0));
-    return rows.map((r) => ({ layer: "plugin", source: r.plugin, id: r.handler, event: r.event, plugin: r.plugin, ...(r.timeoutS === undefined ? {} : { timeoutS: r.timeoutS }) }));
+    return rows.map((r) => ({ layer: "plugin", source: r.plugin, id: r.handler, event: r.event, plugin: r.plugin, ...(r.timeoutS === undefined ? {} : { timeoutS: r.timeoutS }), ...(r.onTimeout === undefined ? {} : { onTimeout: r.onTimeout }) }));
   }
 
   /** The folder of a project (open, else indexed). */

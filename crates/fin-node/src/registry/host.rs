@@ -17,7 +17,7 @@ use fin_registry::plan::{CatalogClash, DirFiles, PlanHost};
 /// Font catalogs are parsed and validated as `fin-fonts` reads them (the built-in catalog's
 /// rules: licences, https and immutable source URLs, source hosts, SHA-256 pins); a caption
 /// style is a `CaptionStyle` without its `id`, checked by `fin-core` as `style.add` checks
-/// the same values.
+/// the same values; a format template passes `fin_media::export::template::parse`.
 pub(crate) struct Checks;
 
 impl ContentChecks for Checks {
@@ -32,6 +32,13 @@ impl ContentChecks for Checks {
         fin_core::captions::parse_style_file(bytes)
             .map(|_| ())
             .map_err(|e| e.to_string())
+    }
+    /// 6E Task 2b: the one template parser (`fin_media::export::template`), its code and the
+    /// field's JSON pointer in the reason.
+    fn format_template(&self, bytes: &[u8]) -> Result<(), String> {
+        fin_media::export::template::parse_bytes(bytes)
+            .map(|_| ())
+            .map_err(|e| format!("{}: {}", e.code, e.message))
     }
 }
 

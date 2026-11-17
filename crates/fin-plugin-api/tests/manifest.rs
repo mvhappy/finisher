@@ -174,8 +174,8 @@ fn manifest_schema_round_trips() {
     assert_eq!(schema["additionalProperties"], json!(false));
     let contributes = &schema["$defs"]["Contributes"]["properties"];
     let keys: Vec<&String> = contributes.as_object().unwrap().keys().collect();
-    // The typed kinds: those host API 1.2 consumes (8B Decision 14, 7F Decision 20) and
-    // `analyzers`, typed by 8C Task 4 and consumable from the minor Task 15a takes.
+    // The typed kinds: those host API 1.3 consumes (8B Decision 14, 7F Decision 20, 6E Task
+    // 2b) and `analyzers`, typed by 8C Task 4 and consumable from the minor Task 15a takes.
     assert_eq!(
         keys,
         [
@@ -183,6 +183,7 @@ fn manifest_schema_round_trips() {
             "captionStyles",
             "commands",
             "fontCatalogs",
+            "formatTemplates",
             "hooks"
         ]
     );

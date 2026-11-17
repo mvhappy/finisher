@@ -235,7 +235,7 @@ pub(super) fn record_segment(ctx: &Ctx, branch: &str, s: &SegRef) -> Result<(), 
     } else {
         "imported"
     };
-    ctx.txn.execute(
+    let added = ctx.txn.execute(
         "INSERT INTO segments (branch, hash, name, epoch, first_seq, last_seq, pack, replaces, state)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT(hash) DO NOTHING",
         params![
@@ -250,5 +250,9 @@ pub(super) fn record_segment(ctx: &Ctx, branch: &str, s: &SegRef) -> Result<(), 
             state
         ],
     )?;
+    // Who wrote it: a lost segment is re-written only under its writer's id (`export::restore`).
+    if added > 0 && h.writer_id != ctx.server_id {
+        crate::history::note_segment_writer(ctx.txn, &h.writer_id)?;
+    }
     Ok(())
 }

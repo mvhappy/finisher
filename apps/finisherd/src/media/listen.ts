@@ -79,7 +79,7 @@ export function listen(deps: MediaRpcDeps, owner: JobOwner, req: ListenRequest):
     const job = yield* deps.engine.submit(owner, { kind: MEDIA_LISTEN, params, project: req.projectId });
     if (req.wait === false) return { job };
     const [done] = yield* deps.engine.wait([job.id], { timeoutMs: LISTEN_WAIT_MS }).pipe(
-      Effect.mapError((e) => (e.code === "WAIT_TIMEOUT" ? finError(e.code, e.message, { ...(e.details as object), job: job.id }, "the listen keeps running: fin job wait <job>") : e)),
+      Effect.mapError((e) => (e.code === "WAIT_TIMEOUT" ? finError(e.code, e.message, { ...(e.details as object), job: job.id }, "the listen keeps running: fin wait <job>") : e)),
     );
     return yield* resultOf(done as JobView);
   });

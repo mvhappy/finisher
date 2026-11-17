@@ -3,7 +3,8 @@
 //! `CaptionStyle` without `id`; a font catalog is `FontCatalog::from_json`'s (licence allow
 //! list, https and immutable source URLs, source hosts, size and SHA-256 pins); and the pack's
 //! catalogs must merge, one after the other, into the built-in catalog, as the server merges
-//! them (no entry id it has, no file or face listed twice). Another installed pack is the
+//! them (no entry id it has, no file or face listed twice); a format template is
+//! `fin_media::export::template::parse`'s (6E Task 2b). Another installed pack is the
 //! server's to check when the pack is planned.
 
 use fin_fonts::FontCatalog;
@@ -24,6 +25,12 @@ impl ContentChecks for HostChecks {
 
     fn caption_style(&self, bytes: &[u8]) -> Result<(), String> {
         fin_core::captions::parse_style_file(bytes).map(|_| ())
+    }
+
+    fn format_template(&self, bytes: &[u8]) -> Result<(), String> {
+        fin_media::export::template::parse_bytes(bytes)
+            .map(|_| ())
+            .map_err(|e| format!("{}: {}", e.code, e.message))
     }
 }
 

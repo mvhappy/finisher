@@ -7,11 +7,13 @@
 //! No I/O, clock, environment or randomness: package files come in through
 //! [`validate::PackageFiles`], and the checks of contributed content (font catalogs, caption
 //! styles) that need other crates come in through [`validate::ContentChecks`], which
-//! `fin-node` implements over `fin-fonts` and `fin-core`. Of our crates it depends on
+//! `fin-node` implements over `fin-fonts`, `fin-core` and `fin-media` (format templates). Of our crates it depends on
 //! `fin-core` only (for the ops a command returns), and it builds for `wasm32-unknown-unknown`.
 
 pub mod approval;
+pub mod content_ref;
 pub mod contribution;
+pub mod effect_kinds;
 pub mod licence;
 pub mod manifest;
 pub mod permission;

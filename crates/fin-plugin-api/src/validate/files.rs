@@ -50,6 +50,9 @@ pub(super) fn referenced(m: &Manifest) -> Vec<(String, String)> {
             c.file.clone(),
         ));
     }
+    for (i, file) in m.contributes.format_templates.iter().flatten().enumerate() {
+        v.push((format!("/contributes/formatTemplates/{i}"), file.clone()));
+    }
     v
 }
 

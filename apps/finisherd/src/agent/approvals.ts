@@ -78,10 +78,12 @@ import { ensurePrivateDir } from "../config.ts";
 import type { ControlStore } from "../control/db.ts";
 import { finError, toFinError } from "../errors.ts";
 import { KEY_BYTES } from "../auth/crypto.ts";
+import { heldBudgetCard } from "./budget-card.ts";
 import type { Clock } from "./clock.ts";
 import type { AgentStore } from "./store.ts";
 import { approvalNotFound } from "./session-access.ts";
 import { Grants, OpenApprovals } from "./store-approvals.ts";
+import { BUDGETS } from "@finisher/contracts/budgets";
 
 /** How long a person has to answer a rule or provider card (spec §7.3). */
 export const RULE_APPROVAL_TTL_MS = 30 * 60_000;
@@ -93,7 +95,7 @@ export const APPROVAL_KEY_FILE = "approval.key";
 const HASH_LABEL = "fin/approval-args/v1";
 const TEXT_MAX = 1000;
 /** `agent.approval.wait`'s cap (spec §7.3). */
-const APPROVAL_WAIT_MAX = 90_000;
+const APPROVAL_WAIT_MAX = BUDGETS.serverWaitMs.approval;
 /** The most canonical JSON of `args` a card holds (bytes); the hash covers all of it. */
 export const ARGS_DISPLAY_MAX = 64 * 1024;
 /** Fields that change on every retry of the same request: not its arguments. */
@@ -310,7 +312,7 @@ export class AgentApprovals implements Approvals {
     const a = this.#d.store.approval(id);
     if (a === undefined) throw approvalNotFound(id);
     if (a.status === "answered") return a.decision ?? "deny";
-    if (a.status === "expired" || a.expiresAt <= now) return "expired";
+    if (a.status === "expired" || (a.expiresAt <= now && !heldBudgetCard(a, this.#d.store.get(a.sessionId)))) return "expired";
     return "pending";
   }
 

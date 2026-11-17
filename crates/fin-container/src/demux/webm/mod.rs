@@ -28,7 +28,7 @@ use self::cluster::{RawFrame, Want};
 use self::ebml::{EBML, Ebml};
 use self::segment::TrackDesc;
 use super::table::Sample;
-use super::{AudioTrack, CodecParams, Parsed, VideoTrack, edit_list};
+use super::{AudioRun, AudioTrack, CodecParams, Parsed, VideoTrack, edit_list};
 use crate::error::{content_encoding, corrupt, io};
 use crate::{Limits, TrackRef};
 
@@ -197,12 +197,21 @@ pub(super) fn parse<R: Read + Seek>(r: &mut R, limits: Limits) -> Result<Parsed,
             channels,
             priming: priming.min(u32::MAX as u64) as u32,
             padding: padding.min(u32::MAX as u64) as u32,
+            start: 0,
+        });
+        // The track's ticks are samples (`ats` is the rate when the track states one).
+        let runs = (shown > 0).then_some(AudioRun {
+            at: 0,
+            from: priming,
+            to: priming + shown,
         });
         audio = Some(AudioTrack {
             track,
             timescale: ats,
             config: e.config,
             samples,
+            runs: runs.into_iter().collect(),
+            presented: shown,
         });
     }
     let info = MediaInfo {

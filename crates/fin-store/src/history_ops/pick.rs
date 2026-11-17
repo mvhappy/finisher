@@ -12,7 +12,7 @@ use rusqlite::{OptionalExtension, params};
 
 use super::{SqlLog, origins};
 use crate::branch::create::{check_key, key_reused};
-use crate::commit::{check_args_hash, same_args_hash};
+use crate::commit::{check_args_hash, same_scope};
 use crate::db::{self, Counters};
 use crate::write::{Draft, WriteCtx};
 use crate::{HistoryResult, Store, StoreError};
@@ -71,6 +71,8 @@ struct Common<'a> {
     tx_id: &'a str,
     dry_run: bool,
     args_hash: Option<&'a str>,
+    /// The target branch reference, part of the key's scope (D3).
+    branch: &'a str,
 }
 
 impl Store {
@@ -90,6 +92,7 @@ impl Store {
             tx_id: &r.tx_id,
             dry_run: r.dry_run,
             args_hash: r.args_hash.as_deref(),
+            branch: &r.into,
         };
         self.pick(&common, Which::CherryPick, |ctx| {
             let txn = ctx.txn;
@@ -128,6 +131,7 @@ impl Store {
             tx_id: &r.tx_id,
             dry_run: r.dry_run,
             args_hash: r.args_hash.as_deref(),
+            branch: &r.branch,
         };
         self.pick(&common, Which::Revert, |ctx| {
             let txn = ctx.txn;
@@ -201,9 +205,10 @@ impl Store {
                 if existing.link.as_deref().map(Link::kind) != Some(which.kind()) {
                     return Err(key_reused(&existing));
                 }
+                let bound = existing.tx.branch.clone();
                 let r = result(
                     Ok((
-                        same_args_hash(c.args_hash, existing)?,
+                        same_scope(&self.conn, c.args_hash, c.branch, &bound, existing)?,
                         db::placements_of(&self.conn, c.tx_id)?,
                     )),
                     false,

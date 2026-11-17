@@ -8,12 +8,10 @@
 //! - `--strip`: one sprite PNG per 10 s of the asset, a tile a second, `--tile-height` tall
 //!   (default 90) and a `strip.json` index.
 //! - Answers `{asset, mode, key, state, cached?, job?, files?}`: a cache hit at once
-//!   (`state: ready, cached: true`); otherwise the server waits up to 10 minutes for the job,
+//!   (`state: ready, cached: true`); otherwise fin waits up to 90 s (the budget table, D4; `commands/bounded.rs`) for the job,
 //!   or with `--no-wait` answers `state: making` and the `job`. `files` lists the entry's files
 //!   (`media.url` turns one into a URL a client can fetch). A waiting call is a long call (as
 //!   `fin media proxy`): its own connection, outside the overall deadline.
-
-use std::time::Duration;
 
 use clap::Args;
 use fin_core::{CoreError, Rational};
@@ -24,14 +22,7 @@ use serde_json::{Value, json};
 use super::{Globals, target_branch};
 use crate::addr;
 use crate::backend::Backend;
-use crate::client::Client;
-use crate::endpoint;
 use crate::output::{unavailable, usage};
-
-/// How long the server waits for the job (finisherd's `PROXY_WAIT_MS`).
-const WAIT: Duration = Duration::from_secs(10 * 60);
-/// The server's answer after its wait: a margin for it to reach fin.
-const WAIT_SLACK: Duration = Duration::from_secs(30);
 
 /// Thumbnails of a video asset at some times, or its filmstrip.
 #[derive(Debug, Clone, Args, Deserialize, Serialize, JsonSchema)]
@@ -120,8 +111,5 @@ pub fn run(backend: &dyn Backend, globals: &Globals, a: &ThumbsArgs) -> Result<V
         req["wait"] = json!(false);
         return backend.project_call("media.thumbs", req);
     }
-    req["projectId"] = json!(backend.project_id()?);
-    // A long call with its own timeout: outside the overall deadline, as `fin media proxy`.
-    let mut client = Client::connect(&endpoint::resolve()?, WAIT + WAIT_SLACK)?.without_deadline();
-    client.call("media.thumbs", req)
+    super::bounded::call(backend, "media.thumbs", req, super::bounded::Follow::Ask)
 }

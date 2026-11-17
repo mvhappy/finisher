@@ -1656,6 +1656,17 @@
       ],
       "type": "object"
     },
+    "AudioCodecFact": {
+      "properties": {
+        "codec": {
+          "$ref": "#/$defs/AudioCodec"
+        }
+      },
+      "required": [
+        "codec"
+      ],
+      "type": "object"
+    },
     "AudioEffectPlan": {
       "description": "One effect of an audio item: `numbers` cover the item's span `[from, to)` without gaps, in\norder; `values` are the params that do not move (enums, bools, text).",
       "properties": {
@@ -1737,6 +1748,14 @@
             "$ref": "#/$defs/PanSegment"
           },
           "type": "array"
+        },
+        "preRoll": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/PreRoll"
+            }
+          ],
+          "description": "Where the item really starts, and where the mixer starts its effects and stretch, when\nthe range clips its start (audit RENDER-3, sub-project 6 spec §8.2); absent otherwise,\nso plans of unclipped items hash as before. `effects` then cover `[preRoll.from, to)`."
         },
         "sourceFrom": {
           "$ref": "#/$defs/Rational"
@@ -1823,6 +1842,38 @@
       ],
       "type": "object"
     },
+    "AudioSpec": {
+      "additionalProperties": false,
+      "description": "AAC-LC (32–320 kb/s) or Opus (6–510 kb/s), stereo at 48 kHz.",
+      "properties": {
+        "bitrate": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "channels": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "codec": {
+          "$ref": "#/$defs/AudioCodec"
+        },
+        "rate": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "codec",
+        "bitrate",
+        "channels",
+        "rate"
+      ],
+      "type": "object"
+    },
     "AudioTrackInfo": {
       "description": "The first audio track.",
       "properties": {
@@ -1852,6 +1903,12 @@
         },
         "sampleRate": {
           "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "start": {
+          "description": "Samples of silence before the first presented one: an initial empty edit puts the\ntrack's audio this late on the source's timeline (readiness audit MEDIAIO-1). The reader\npads it, so sample 0 of its output is at source time 0. 0 (not serialised) without one.",
+          "format": "uint64",
           "minimum": 0,
           "type": "integer"
         }
@@ -3267,6 +3324,28 @@
       ],
       "type": "object"
     },
+    "CodecFact": {
+      "description": "What an opened media original holds (its shallow probe's `media`).",
+      "properties": {
+        "asset": {
+          "type": "string"
+        },
+        "audio": {
+          "$ref": "#/$defs/AudioCodecFact"
+        },
+        "container": {
+          "$ref": "#/$defs/ContainerKind"
+        },
+        "video": {
+          "$ref": "#/$defs/VideoCodecFact"
+        }
+      },
+      "required": [
+        "asset",
+        "container"
+      ],
+      "type": "object"
+    },
     "CollectPolicy": {
       "description": "A project's collection policy (Decision 13): `finisher.project.json` `collect`, read by\n`fin-store` and fed to the journal. `never` binds every collaborator's server: no entry of\nthe project is recorded, and setting it purges the project's entries. A project whose\npolicy is not known (not open here) is neither: the journal drops its new entries and\npurges nothing.",
       "oneOf": [
@@ -3744,6 +3823,12 @@
       ],
       "type": "object"
     },
+    "Container": {
+      "enum": [
+        "mp4"
+      ],
+      "type": "string"
+    },
     "ContainerKind": {
       "description": "The container family, from `ftyp`'s brands or the EBML `DocType`.",
       "oneOf": [
@@ -3821,6 +3906,14 @@
           "default": [],
           "items": {
             "$ref": "#/$defs/FontCatalogContribution"
+          },
+          "type": "array"
+        },
+        "formatTemplates": {
+          "default": [],
+          "description": "Format template files (package paths), from host API 1.3.",
+          "items": {
+            "type": "string"
           },
           "type": "array"
         },
@@ -3972,6 +4065,38 @@
       ],
       "type": "string"
     },
+    "CurveTerm": {
+      "description": "A curve added to a segment's own value, read like it over the same progress `x`:\n`lerp(v[0], v[1], ease(lerp(u[0], u[1], x)))` with `ease` from `interp`. A nested item's\nkeyframed gain (dB) or pan over its contents: one `interp`/`u` cannot hold two eased curves,\nso their sum is kept exact as terms.",
+      "properties": {
+        "interp": {
+          "$ref": "#/$defs/Interp"
+        },
+        "u": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "v": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": [
+        "v",
+        "interp",
+        "u"
+      ],
+      "type": "object"
+    },
     "DecidedBy": {
       "description": "Who decided an approval.",
       "enum": [
@@ -4026,6 +4151,66 @@
         {
           "const": "inline",
           "description": "Pages of its canonical JSON in replies (warm kinds).",
+          "type": "string"
+        }
+      ]
+    },
+    "DestinationFact": {
+      "additionalProperties": false,
+      "description": "Where the export would be written and the room there (Decision 17; `finisherd` checks the\nrules and measures the volumes).",
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/ExportFile"
+        },
+        "freeBytes": {
+          "description": "Free bytes on the destination's volume.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "problem": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/DestinationProblem"
+            }
+          ],
+          "description": "What is wrong with the destination itself, when anything is."
+        },
+        "serverDataFreeBytes": {
+          "description": "Free bytes on the server-data volume (the job's `out/`).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "file",
+        "freeBytes",
+        "serverDataFreeBytes"
+      ],
+      "type": "object"
+    },
+    "DestinationProblem": {
+      "description": "`EXPORT_DESTINATION`'s reasons other than `space`.",
+      "oneOf": [
+        {
+          "const": "exists",
+          "description": "A file is there and `overwrite` was not asked for.",
+          "type": "string"
+        },
+        {
+          "const": "protected",
+          "description": "Inside `.finisher`, `assets/` or the server's data.",
+          "type": "string"
+        },
+        {
+          "const": "notWritable",
+          "description": "The folder cannot be created or written.",
+          "type": "string"
+        },
+        {
+          "const": "name",
+          "description": "A separator, a control character or a reserved Windows name.",
           "type": "string"
         }
       ]
@@ -5951,6 +6136,34 @@
       ],
       "type": "object"
     },
+    "ExportConfine": {
+      "description": "Where an export may be committed (6E Task 14 review B1): set for an agent's or an MCP\nprincipal's export, whose destination's real folder must lie inside the project's real\nfolder (no library root, no link out), at preflight and again at the commit; absent: a\nperson's, anywhere but the protected folders (Decision 17).",
+      "enum": [
+        "project"
+      ],
+      "type": "string"
+    },
+    "ExportFile": {
+      "additionalProperties": false,
+      "description": "Where the export was written (Decision 17): inside the project by its project-relative\npath, outside it by the file name only (never a path).",
+      "properties": {
+        "external": {
+          "type": "boolean"
+        },
+        "name": {
+          "description": "The file name, when `external`.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The project-relative path, when not `external`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "external"
+      ],
+      "type": "object"
+    },
     "ExportPage": {
       "description": "One page of `diagnostics.export`, oldest first. `next` is an opaque position: pass it as\nthe next request's `cursor`; absent on the last page. `redacted`: content fields (and the\nblob references inside them) were removed, as for a caller that is not a person (5A\nDecision 22); absent otherwise.",
       "properties": {
@@ -5969,6 +6182,139 @@
       },
       "required": [
         "lines"
+      ],
+      "type": "object"
+    },
+    "ExportReport": {
+      "description": "The export report (spec §9.3, Decision 20): the job's result, printed by `fin render`.",
+      "properties": {
+        "audio": {
+          "$ref": "#/$defs/ReportAudio"
+        },
+        "audioVersion": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "avOffsetSamples": {
+          "description": "`|sample_at(from) − from × 48000|`, at most 0.5.",
+          "format": "double",
+          "type": "number"
+        },
+        "blake3": {
+          "description": "BLAKE3 of the file, lowercase hex (the commit's idempotence check, Decision 16).",
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "digests": {
+          "$ref": "#/$defs/ReportDigests"
+        },
+        "duration": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Rational"
+            }
+          ],
+          "description": "The video's duration, `frames / rate`."
+        },
+        "fellBack": {
+          "items": {
+            "$ref": "#/$defs/FellBack"
+          },
+          "type": "array"
+        },
+        "file": {
+          "$ref": "#/$defs/ExportFile"
+        },
+        "frames": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "planSamples": {
+          "items": {
+            "$ref": "#/$defs/PlanSample"
+          },
+          "type": "array"
+        },
+        "purpose": {
+          "$ref": "#/$defs/RenderPurpose"
+        },
+        "range": {
+          "$ref": "#/$defs/ReportRange"
+        },
+        "rate": {
+          "$ref": "#/$defs/Rational"
+        },
+        "renderVersion": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "size": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Size"
+            }
+          ],
+          "description": "The encoded frame."
+        },
+        "template": {
+          "$ref": "#/$defs/TemplateRef"
+        },
+        "textEngine": {
+          "description": "The text measurer's fingerprint, when captions were measured.",
+          "type": "string"
+        },
+        "verify": {
+          "$ref": "#/$defs/ReportVerify"
+        },
+        "video": {
+          "$ref": "#/$defs/ReportVideo"
+        },
+        "warnings": {
+          "description": "`EXPORT_ASPECT_FIT`, `LOUDNESS_TARGET_UNREACHABLE`, `EXPORT_QUALITY_LOW`,\n`SOURCE_OUT_OF_RANGE`, …",
+          "items": {
+            "$ref": "#/$defs/CoreError"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "file",
+        "bytes",
+        "blake3",
+        "duration",
+        "frames",
+        "rate",
+        "size",
+        "range",
+        "template",
+        "purpose",
+        "video",
+        "audio",
+        "avOffsetSamples",
+        "fellBack",
+        "verify",
+        "digests",
+        "warnings",
+        "renderVersion",
+        "audioVersion",
+        "planSamples",
+        "rev",
+        "branch"
       ],
       "type": "object"
     },
@@ -6004,6 +6350,26 @@
         "renderVersion",
         "audioVersion",
         "decoderClass"
+      ],
+      "type": "object"
+    },
+    "FellBack": {
+      "description": "One `ENCODER_HUNG` fallback (Decision 5): the render restarted from frame 0 on `to`.",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "code"
       ],
       "type": "object"
     },
@@ -6823,6 +7189,60 @@
       ],
       "type": "object"
     },
+    "FormatTemplate": {
+      "additionalProperties": false,
+      "description": "A format template (spec §9.2).",
+      "properties": {
+        "audio": {
+          "$ref": "#/$defs/AudioSpec"
+        },
+        "container": {
+          "$ref": "#/$defs/Container"
+        },
+        "loudness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LoudnessTarget"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "`null`: no gain, no limiter; the loudness is measured and reported. The key must be\npresent ([`parse`] refuses a template without it), so a pack author cannot drop the\nloudness contract by omission."
+        },
+        "name": {
+          "description": "`[a-z0-9][a-z0-9-]{0,63}`; a first-party name is bare, a pack's is addressed\n`@<pub>/<pack>:<name>` (Task 2b).",
+          "type": "string"
+        },
+        "safeZone": {
+          "description": "A caption safe-zone preset (`fin_core::captions::safe_zones`).",
+          "type": "string"
+        },
+        "title": {
+          "description": "1–120 characters, no control characters.",
+          "type": "string"
+        },
+        "version": {
+          "description": "≥ 1.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "video": {
+          "$ref": "#/$defs/VideoSpec"
+        }
+      },
+      "required": [
+        "name",
+        "version",
+        "title",
+        "container",
+        "video",
+        "audio"
+      ],
+      "type": "object"
+    },
     "FrameBlend": {
       "description": "How a clip's source time is sampled (schema 7, plan 6D Decision 26): `none` draws the\nnearest frame (the 4C behaviour), `blend` mixes the two frames around the source time by\nits position between them.",
       "enum": [
@@ -6863,6 +7283,24 @@
       ],
       "type": "object"
     },
+    "FrameQuality": {
+      "description": "A decoded frame against the one sent to the encoder.",
+      "properties": {
+        "psnr": {
+          "description": "dB; absent when infinite (the frames are identical).",
+          "format": "double",
+          "type": "number"
+        },
+        "ssim": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "ssim"
+      ],
+      "type": "object"
+    },
     "FsAccess": {
       "enum": [
         "read",
@@ -6880,8 +7318,15 @@
       ]
     },
     "GainSegment": {
-      "description": "Gain over `[from, to)` in dB: `db` are the end values of the keyframe span the segment\nlies in, `u` the segment's progress range through that span, so the dB at progress `x` of\nthe segment is `lerp(db[0], db[1], ease(lerp(u[0], u[1], x)))` with `ease` from `interp`\n(`hold`: `db[0]` throughout). The `shapes` multiply the amplitude.",
+      "description": "Gain over `[from, to)` in dB: `db` are the end values of the keyframe span the segment\nlies in, `u` the segment's progress range through that span, so the dB at progress `x` of\nthe segment is `lerp(db[0], db[1], ease(lerp(u[0], u[1], x)))` with `ease` from `interp`\n(`hold`: `db[0]` throughout), plus each of the `add` terms at `x`. The `shapes` multiply\nthe amplitude.",
       "properties": {
+        "add": {
+          "description": "The keyframed gains of the nested items the segment sounds through, innermost first\n(audit RENDER-1); absent when none, so other plans hash as before.",
+          "items": {
+            "$ref": "#/$defs/CurveTerm"
+          },
+          "type": "array"
+        },
         "db": {
           "items": {
             "format": "double",
@@ -6953,6 +7398,25 @@
       "required": [
         "incarnation",
         "n"
+      ],
+      "type": "object"
+    },
+    "GopRule": {
+      "additionalProperties": false,
+      "description": "A keyframe every `secondsMilli / 1000` s (0.1–10 s); GOPs are always closed.",
+      "properties": {
+        "closed": {
+          "type": "boolean"
+        },
+        "secondsMilli": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "secondsMilli",
+        "closed"
       ],
       "type": "object"
     },
@@ -7119,6 +7583,14 @@
         },
         "code": {
           "$ref": "#/$defs/GuidanceCode"
+        },
+        "direction": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Direction"
+            }
+          ],
+          "description": "The direction the gap is about (absent: both), so a refusal of one direction passes on\nits own lines only (6E: an export's encode refusal never shows a decode gap)."
         },
         "fix": {
           "type": "string"
@@ -7512,7 +7984,7 @@
     },
     "HookContribution": {
       "additionalProperties": false,
-      "description": "A hook handler (agent §9; 7F Decision 20), run through a `plugin.hook` v1 job in the\nhook engine's `plugin` layer. Consumed from host API 1.2.",
+      "description": "A hook handler (agent §9; 7F Decision 20), run through a `plugin.hook` v1 job in the\nhook engine's `plugin` layer. Consumed from host API 1.2; `onTimeout` needs host API 1.3.",
       "properties": {
         "event": {
           "allOf": [
@@ -7526,8 +7998,16 @@
           "description": "`[a-z][a-z0-9-]{0,63}`: the name the SDK dispatches on (`HookRun.handler`); one plugin\nlists each `(event, handler)` once.",
           "type": "string"
         },
+        "onTimeout": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/HookOnTimeout"
+            }
+          ],
+          "description": "What a timeout or other failure of the handler answers. Absent: `block` on every\nblocking-before event (owner, 2026-11-15: an agent must not get a call through by\ncrashing a plugin's guard), else `allow`; `allow` marks an advisory handler."
+        },
         "timeoutS": {
-          "description": "Seconds, 1 to 60; 10 when absent. A failure or timeout follows the event's default\n`onTimeout` (a plugin cannot loosen `PreMerge`).",
+          "description": "Seconds, 1 to 60; 10 when absent.",
           "format": "uint16",
           "maximum": 65535,
           "minimum": 0,
@@ -7627,6 +8107,21 @@
         "home"
       ],
       "type": "object"
+    },
+    "HookOnTimeout": {
+      "description": "What a hook's timeout or other failure answers (Decision 3; `HookSpec.onTimeout` in\n`@finisher/contracts` for a command hook, `HookContribution.onTimeout` for a\nplugin handler).",
+      "oneOf": [
+        {
+          "const": "allow",
+          "description": "The action goes on; the failure is a notice.",
+          "type": "string"
+        },
+        {
+          "const": "block",
+          "description": "The failure blocks as a `block` reply would.",
+          "type": "string"
+        }
+      ]
     },
     "HookProject": {
       "description": "The project an event belongs to.",
@@ -9609,7 +10104,7 @@
       "type": "object"
     },
     "JobMedia": {
-      "description": "The `media` object of `job.done` `kv` 2: what a media job did. `codec`, `backend` and `hw`\ndescribe the decode that served the job (the first source it decoded; `none` when it\ndecoded nothing). Kinds (6B-1 Task 19): `media.look`; `media.proxy` (frames encoded, the\nproxy's size; its encoder is in `encoder` and in `render.stats`' `encode` rows);\n`media.thumbs` (thumbnails or sprites made, from the proxy or the original it decoded);\n`media.probeDeep` (its first frame).\nThe audio kinds (6C plan Task 22: `media.pcm`, `media.waveform`, `media.listen`) name the\naudio codec they decoded, with `hw` false, `resolution` `sd` and `frames` samples ÷ 1,024.",
+      "description": "The `media` object of `job.done` `kv` 2: what a media job did. `codec`, `backend` and `hw`\ndescribe the decode that served the job (the first source it decoded; `none` when it\ndecoded nothing). Kinds (6B-1 Task 19): `media.look`; `media.proxy` (frames encoded, the\nproxy's size; its encoder is in `encoder` and in `render.stats`' `encode` rows);\n`media.thumbs` (thumbnails or sprites made, from the proxy or the original it decoded);\n`media.probeDeep` (its first frame); `media.render` (6E Task 16: an export's first source\ndecoded, its video encoder in `encoder`, the template's frame, `N` frames, and the output's\nseconds over the whole job's wall seconds).\nThe audio kinds (6C plan Task 22: `media.pcm`, `media.waveform`, `media.listen`) name the\naudio codec they decoded, with `hw` false, `resolution` `sd` and `frames` samples ÷ 1,024.",
       "properties": {
         "backend": {
           "$ref": "#/$defs/Name"
@@ -9630,7 +10125,7 @@
               "$ref": "#/$defs/JobEncoder"
             }
           ],
-          "description": "The encode that made the job's output (owner answer 6, 2026-11-14; spec 6 §26.7):\n`media.proxy`'s video encoder. Absent for the kinds that encode nothing and on entries\nwritten before the field (additive, no `kv` bump)."
+          "description": "The encode that made the job's output (owner answer 6, 2026-11-14; spec 6 §26.7):\n`media.proxy`'s and `media.render`'s video encoder. Absent for the kinds that encode\nnothing and on entries written before the field (additive, no `kv` bump)."
         },
         "frames": {
           "description": "Frames the job produced.",
@@ -10447,6 +10942,30 @@
         "crop",
         "opacity",
         "blend"
+      ],
+      "type": "object"
+    },
+    "LayerFact": {
+      "additionalProperties": false,
+      "description": "One layer verdict: a skip code an export would meet, for an item or an asset.",
+      "properties": {
+        "asset": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        },
+        "details": {
+          "additionalProperties": true,
+          "description": "The code's own details (`reason`, `matte`, `line`, …).",
+          "type": "object"
+        },
+        "item": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code"
       ],
       "type": "object"
     },
@@ -11481,6 +12000,29 @@
             "kind"
           ],
           "type": "object"
+        },
+        {
+          "description": "NaN or ±inf samples an asset's audio held: they were heard as silence (readiness audit\nRENDER-2). `samples` counts them over every item that read the asset.",
+          "properties": {
+            "asset": {
+              "type": "string"
+            },
+            "code": {
+              "const": "nonFinite",
+              "type": "string"
+            },
+            "samples": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "code",
+            "asset",
+            "samples"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -12127,6 +12669,50 @@
       ],
       "type": "object"
     },
+    "LoudnessMeasured": {
+      "description": "A loudness measurement (`fin_audio::loudness::Measured`); levels that are minus infinity\n(silence) are absent, never NaN.",
+      "properties": {
+        "integrated": {
+          "description": "Integrated loudness, LUFS.",
+          "format": "double",
+          "type": "number"
+        },
+        "range": {
+          "description": "Loudness range, LU.",
+          "format": "double",
+          "type": "number"
+        },
+        "samplePeak": {
+          "description": "dBFS.",
+          "format": "double",
+          "type": "number"
+        },
+        "truePeak": {
+          "description": "dBTP.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "range"
+      ],
+      "type": "object"
+    },
+    "LoudnessTarget": {
+      "additionalProperties": false,
+      "description": "The integrated loudness target (−40…0 LUFS) and the true-peak ceiling (−9…0 dBTP); at least\none is given. Only a ceiling (the masters): no gain, the limiter runs only above it.",
+      "properties": {
+        "integrated": {
+          "format": "double",
+          "type": "number"
+        },
+        "truePeak": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
     "LutInfo": {
       "description": "A `.cube` LUT: its edge size.",
       "properties": {
@@ -12245,7 +12831,7 @@
               "type": "null"
             }
           ],
-          "description": "The file on this machine (plan 6A Decision 5: the model's stored path), `null` when it\nis missing."
+          "description": "The file on this machine (plan 6A Decision 5: the model's stored path), `null` when it\nis missing or may not be granted."
         },
         "proxies": {
           "description": "The proxies the media cache holds for this asset's fingerprint when the manifest was\nwritten (spec §4.2 \"from 6B\"; plan 6B-1 Task 16), pinned for the job's life by the host.\nA layer reads the `1080` one only under [`LayerReads::ProxyFirst`] (a `media.look` that\ndoes not ask for originals; [`ManifestAsset::proxy_for`]).",
@@ -12253,6 +12839,10 @@
             "$ref": "#/$defs/ManifestProxy"
           },
           "type": "array"
+        },
+        "refused": {
+          "description": "Why `original` is `null` when the host refused it rather than found nothing there: 6A's\nreason (`escapes`: a stored relative path that leaves the project folder, never granted\nto a worker). The worker's `ORIGINALS_MISSING {reason}` says it; absent, `missing`.",
+          "type": "string"
         }
       },
       "required": [
@@ -12519,13 +13109,15 @@
       "type": "object"
     },
     "MaskPlan": {
-      "description": "The mask with its values resolved (`feather` and `choke` at least 0).",
+      "description": "The mask with its values resolved and the time its matte is read at.",
       "properties": {
         "choke": {
+          "description": "The choke in timeline px, −1000…1000: a **positive** choke shrinks (erodes) the mask's\nedge by that much, a **negative** one grows (dilates) it by `|choke|` (owner,\n2026-11-15, as After Effects' Mask Expansion and Resolve's Shrink/Grow). The edge is\nmoved first, then feathered, then inverted.",
           "format": "double",
           "type": "number"
         },
         "feather": {
+          "description": "The feather in timeline px, at least 0: a Gaussian of `σ = feather / 3` centred on the\n(choked) edge.",
           "format": "double",
           "type": "number"
         },
@@ -12533,14 +13125,24 @@
           "type": "boolean"
         },
         "matte": {
+          "description": "The `matte` asset whose luma is the mask's alpha (sub-project 6 spec §11.3).",
           "type": "string"
+        },
+        "time": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Rational"
+            }
+          ],
+          "description": "**The matte time** (plan 6D Decision 9): the time on the matte's own sample table its\nframe is read at, by the nearest-frame rule (`frame_at`). Per layer kind: a **`clip`**\nreads it at its source time (`source.time`: a producer writes one matte frame per\nsource frame, so a speed change or a slip follows the source); **every other kind**\n(`image`, `caption`, `graphic`, `nested`, `adjustment`) at its `local` time (an image's\nsource time is always 0 and a graphic's is its template time, neither of which a\nproducer's frames follow). The engine reads it from the plan, never choosing itself."
         }
       },
       "required": [
         "matte",
         "feather",
         "choke",
-        "invert"
+        "invert",
+        "time"
       ],
       "type": "object"
     },
@@ -12652,6 +13254,92 @@
           "type": "string"
         }
       ]
+    },
+    "MatteEncodeParams": {
+      "additionalProperties": false,
+      "description": "`media.matteEncode` v1: encode the chunks in `in/` against `in/table.bin`. `source` is the\nasset whose frames the alpha follows; the host's fields (`branch`, `txId`, `producer`, `author`) say\nwhere the result is committed and whose chunks `prepare` copies; the worker reads only\n`frames`, `width` and `height`.",
+      "properties": {
+        "author": {
+          "description": "The author of the commit (the caller's, as a `tx.commit`'s).",
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "frames": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "height": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "producer": {
+          "description": "The finished producer job whose chunks the host staged (`prepare` copies them into `in/`).",
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "source": {
+          "description": "The source asset (kind `media`, with video).",
+          "type": "string"
+        },
+        "txId": {
+          "description": "The transaction the host commits the matte's `asset.add` under.",
+          "type": "string"
+        },
+        "width": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "projectId",
+        "source",
+        "frames",
+        "width",
+        "height"
+      ],
+      "type": "object"
+    },
+    "MatteEncodeResult": {
+      "description": "What a `media.matteEncode` answers.",
+      "properties": {
+        "backend": {
+          "description": "The encoder that made it (`svt-av1`).",
+          "type": "string"
+        },
+        "codec": {
+          "$ref": "#/$defs/VideoCodec"
+        },
+        "frames": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "height": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "width": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "frames",
+        "width",
+        "height",
+        "codec",
+        "backend"
+      ],
+      "type": "object"
     },
     "MediaCapabilities": {
       "description": "What `media.capabilities` v2 answers: per codec, profile and bit depth what this machine\ndecodes and encodes and through which backend (with guidance for every gap), the audio\ncodecs, the encoders that passed their test clip (and those left out), the decoders the\nprobe dropped, whether a timeout made the answer provisional, the GPU a render would use and\nthe worker.",
@@ -14388,6 +15076,42 @@
       "description": "`https://host[:port]`.",
       "type": "string"
     },
+    "OriginalFact": {
+      "description": "One original of the range.",
+      "properties": {
+        "asset": {
+          "type": "string"
+        },
+        "fingerprint": {
+          "description": "The file's fast fingerprint now (`ok` only).",
+          "type": "string"
+        },
+        "fingerprintMatches": {
+          "description": "Whether `fingerprint` is the model's (`ok` only): `false` is `ASSET_CHANGED`.",
+          "type": "boolean"
+        },
+        "kind": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/AssetKind"
+            }
+          ],
+          "description": "Absent for an asset id the project does not have."
+        },
+        "probeError": {
+          "description": "The shallow probe's error code for a media original that opened but does not parse\n(`ok` only; the source cannot be decoded).",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/OriginalState"
+        }
+      },
+      "required": [
+        "asset",
+        "state"
+      ],
+      "type": "object"
+    },
     "OriginalFile": {
       "description": "A file a worker opens, with what it looked like when the manifest was written.\n\n`path` may be absolute anywhere on the machine (the model stores the path the user gave:\nplan 6A Decision 5) and the directories above the file may be links: **by design** only the\nfile itself is opened no-follow and checked against these facts. The manifest is the host's,\nwritten from the project's own model, never from anything a worker or a client sent in the\njob; `--replay` of a directory that is not the caller's own is the exception, and confines\noriginals to the directory (`--originals-anywhere` lifts that). The worker\nopens it through `fin-library`'s no-follow opener, which refuses it once its size, mtime or\nfile id changed (`ORIGINALS_MISSING {reason: changed}`); `mtimeNs` and `fileId` are\nencoded as `fin-library`'s `Expect` encodes them (a decimal string; standard base64).",
       "properties": {
@@ -14413,6 +15137,55 @@
         "mtimeNs"
       ],
       "type": "object"
+    },
+    "OriginalState": {
+      "description": "The state of an asset's original file, as the worker's opener would find it.",
+      "oneOf": [
+        {
+          "const": "ok",
+          "description": "A regular file opened without following a link; `fingerprint` is set.",
+          "type": "string"
+        },
+        {
+          "const": "missing",
+          "description": "No file there (or not a regular file), or an asset id the project does not have.",
+          "type": "string"
+        },
+        {
+          "const": "link",
+          "description": "A symbolic link (or another name surrogate): never followed.",
+          "type": "string"
+        },
+        {
+          "const": "cloudOnly",
+          "description": "A cloud placeholder whose data is not on this machine, or an original in a placeholder\ndirectory: never read.",
+          "type": "string"
+        },
+        {
+          "const": "escapes",
+          "description": "A stored relative path that leaves the project folder.",
+          "type": "string"
+        },
+        {
+          "const": "changed",
+          "description": "The file changed between its stat and its open (6A's `changed`): read again.",
+          "type": "string"
+        },
+        {
+          "const": "io",
+          "description": "The file could not be stat'ed, opened or read.",
+          "type": "string"
+        }
+      ]
+    },
+    "Os": {
+      "description": "An OS a build targets: what a build has code for differs by OS (6E plan Task 3).",
+      "enum": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "type": "string"
     },
     "OsFamily": {
       "enum": [
@@ -14512,8 +15285,15 @@
       "type": "string"
     },
     "PanSegment": {
-      "description": "Pan over `[from, to)` (−1 left … 1 right; the mixer clamps), read like [`GainSegment`].",
+      "description": "Pan over `[from, to)` (−1 left … 1 right; the mixer clamps the sum with the `add` terms),\nread like [`GainSegment`].",
       "properties": {
+        "add": {
+          "description": "The keyframed pans of the nested items the segment sounds through, innermost first.",
+          "items": {
+            "$ref": "#/$defs/CurveTerm"
+          },
+          "type": "array"
+        },
         "from": {
           "$ref": "#/$defs/Rational"
         },
@@ -16653,6 +17433,129 @@
       ],
       "type": "object"
     },
+    "PreRoll": {
+      "description": "Where an item the range clips really starts, and where its pre-roll does.",
+      "properties": {
+        "from": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Rational"
+            }
+          ],
+          "description": "Where the mixer starts the item's effects and stretch: `origin + k × 512/48000` for the\nlargest `k ≥ 0` that is at least 500 ms before the item's `from`, else `origin`."
+        },
+        "origin": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Rational"
+            }
+          ],
+          "description": "The item's first instant in the full evaluation, on this timeline."
+        },
+        "sourceOrigin": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Rational"
+            }
+          ],
+          "description": "The source time playing at `origin`."
+        }
+      },
+      "required": [
+        "origin",
+        "sourceOrigin",
+        "from"
+      ],
+      "type": "object"
+    },
+    "PreflightFacts": {
+      "additionalProperties": false,
+      "description": "What the preflight decides from (Decision 9).",
+      "properties": {
+        "caps": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/MediaCapabilities"
+            }
+          ],
+          "description": "The cached `media.capabilities` answer (v2); absent: the static tables."
+        },
+        "destination": {
+          "$ref": "#/$defs/DestinationFact"
+        },
+        "layers": {
+          "description": "What `finisherd` knows about the range's layers without rendering (6D's template-check\nverdicts and the like), each classed by `export::severity`.",
+          "items": {
+            "$ref": "#/$defs/LayerFact"
+          },
+          "type": "array"
+        },
+        "os": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Os"
+            }
+          ],
+          "description": "The OS the export runs on (this build's when absent): what the static tables hold."
+        },
+        "proxies": {
+          "description": "Assets with a proxy in the cache: never used by an export, named in its refusal.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "purpose": {
+          "$ref": "#/$defs/RenderPurpose"
+        },
+        "render": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/RenderFacts"
+            }
+          ],
+          "description": "`renderFacts` at the rev the job will render."
+        },
+        "template": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/FormatTemplate"
+            }
+          ],
+          "description": "The resolved template (first-party, or a content pack's, copied in)."
+        }
+      },
+      "required": [
+        "template",
+        "purpose",
+        "render",
+        "destination"
+      ],
+      "type": "object"
+    },
+    "PreflightReport": {
+      "description": "What the preflight answers: empty refusals means the export may be submitted.",
+      "properties": {
+        "refusals": {
+          "items": {
+            "$ref": "#/$defs/CoreError"
+          },
+          "type": "array"
+        },
+        "warnings": {
+          "items": {
+            "$ref": "#/$defs/CoreError"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "refusals",
+        "warnings"
+      ],
+      "type": "object"
+    },
     "PreviewStats": {
       "type": "object"
     },
@@ -18043,6 +18946,121 @@
         }
       ]
     },
+    "RangeFacts": {
+      "description": "The range and its frame and sample counts (`jobs::RenderRange`), with the timeline's end.",
+      "properties": {
+        "end": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Rational"
+            }
+          ],
+          "description": "The timeline's end."
+        },
+        "firstSample": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "frames": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "from": {
+          "$ref": "#/$defs/Rational"
+        },
+        "rate": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Rational"
+            }
+          ],
+          "description": "The timeline's rate (every template's, spec §9.2)."
+        },
+        "samples": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "to": {
+          "$ref": "#/$defs/Rational"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "rate",
+        "end",
+        "frames",
+        "firstSample",
+        "samples"
+      ],
+      "type": "object"
+    },
+    "RangeItem": {
+      "description": "An item the range reaches, with the assets it reaches itself, sorted.",
+      "properties": {
+        "assets": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "item": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ItemKind"
+        }
+      },
+      "required": [
+        "item",
+        "kind",
+        "assets"
+      ],
+      "type": "object"
+    },
+    "RangeRefs": {
+      "description": "What `[from, to)` of a timeline reaches (see the module doc).",
+      "properties": {
+        "assets": {
+          "description": "Every asset an item in the range draws or sounds, through nested timelines.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "fonts": {
+          "description": "The sha256s of the faces the range's caption blocks are measured and drawn with.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/RangeItem"
+          },
+          "type": "array"
+        },
+        "unmeasured": {
+          "description": "The caption blocks in the range that do not measure, in the order met.",
+          "items": {
+            "$ref": "#/$defs/UnmeasuredCaption"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "assets",
+        "fonts",
+        "unmeasured",
+        "items"
+      ],
+      "type": "object"
+    },
     "Rational": {
       "description": "Exact rational seconds in canonical form: \"n/d\" in lowest terms with d > 1, or \"n\" when d is 1; no leading zeros, no \"+\", no \"-0\". The pattern checks the shape; lowest terms is checked by the parser.",
       "pattern": "^(0|-?[1-9]\\d*(/([2-9]\\d*|1\\d+))?)$",
@@ -18064,6 +19082,69 @@
         "components"
       ],
       "type": "object"
+    },
+    "RcRule": {
+      "description": "Rate control: a VBR target (100 kb/s – 400 Mb/s), or one from the output's pixels a second\n(`bppMilli / 1000 × width × height × rate`) clamped to `[minBps, maxBps]`.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "vbr": {
+              "additionalProperties": false,
+              "properties": {
+                "bps": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "bps"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "vbr"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "vbrPerPixel": {
+              "additionalProperties": false,
+              "properties": {
+                "bppMilli": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "maxBps": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "minBps": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "bppMilli",
+                "minBps",
+                "maxBps"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "vbrPerPixel"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "Reach": {
       "anyOf": [
@@ -18664,7 +19745,7 @@
           "type": "integer"
         },
         "freshness": {
-          "description": "`relaxed` for local folders.",
+          "description": "`trust.freshness`: `relaxed` for local folders unless set to `strict`.",
           "type": "string"
         },
         "id": {
@@ -18723,6 +19804,64 @@
       ],
       "type": "object"
     },
+    "RenderFacts": {
+      "description": "What `renderFacts` answers for `[from, to)` of a timeline at `rev`.",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "codecs": {
+          "items": {
+            "$ref": "#/$defs/CodecFact"
+          },
+          "type": "array"
+        },
+        "originals": {
+          "items": {
+            "$ref": "#/$defs/OriginalFact"
+          },
+          "type": "array"
+        },
+        "range": {
+          "$ref": "#/$defs/RangeFacts"
+        },
+        "refs": {
+          "$ref": "#/$defs/RangeRefs"
+        },
+        "resolution": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Resolution"
+            }
+          ],
+          "description": "The timeline's resolution at `rev`: the preflight's output size and frame fit\n(`export::fit`)."
+        },
+        "rev": {
+          "description": "The rev the facts were read at: the head when none was asked for.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "timeline": {
+          "type": "string"
+        },
+        "txHash": {
+          "description": "The `txHash` of the record at `rev` (absent at rev 0): the rev alone does not name a\nstate, since an import rewind can give the same seq to another record (4B).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "branch",
+        "rev",
+        "timeline",
+        "resolution",
+        "range",
+        "refs",
+        "originals",
+        "codecs"
+      ],
+      "type": "object"
+    },
     "RenderManifest": {
       "description": "`in/manifest.json` (spec §4.2): built by `fin-node` from the snapshot's asset table,\nnever by the worker.",
       "properties": {
@@ -18759,6 +19898,117 @@
       ],
       "type": "object"
     },
+    "RenderParams": {
+      "additionalProperties": false,
+      "description": "`media.render` v1: render `[from, to)` of `timeline` at `rev` with `template`.",
+      "properties": {
+        "audioPlan": {
+          "description": "The audio plan's hash over the range (`audio_plan_hash`), filled as `plan_samples` is.",
+          "type": "string"
+        },
+        "branch": {
+          "description": "The branch of the snapshot (an id, a name or `<name>#<id>`).",
+          "type": "string"
+        },
+        "confine": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ExportConfine"
+            }
+          ],
+          "description": "The destination's confinement (`project` for an agent's or an MCP principal's export);\nread by `finisherd` only, at preflight and at the commit."
+        },
+        "factsDigest": {
+          "description": "BLAKE3 (lowercase hex) of the preflight facts' canonical JSON; `prepare` recomputes the\nfacts at `rev` and refuses when they moved.",
+          "type": "string"
+        },
+        "from": {
+          "$ref": "#/$defs/Rational"
+        },
+        "out": {
+          "description": "Where `finisherd` commits the file (`--out`, Decision 17): absolute, or relative to the\nproject folder; absent: `workspace/shared/exports/<timeline>-<template>.mp4` (QA renders:\n`workspace/shared/qa/`). Never read by the worker, which writes `out/` only.",
+          "type": "string"
+        },
+        "outName": {
+          "description": "The file the worker writes in `out/` (`export.mp4`).",
+          "type": "string"
+        },
+        "overwrite": {
+          "description": "Replace an existing file at the destination (Owner question 9); without it the commit\nrefuses one atomically (`EXPORT_DESTINATION {reason: exists}`).",
+          "type": "boolean"
+        },
+        "pack": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/TemplatePack"
+            }
+          ],
+          "description": "The content pack `template` came from; absent for a first-party template."
+        },
+        "planSamples": {
+          "description": "The plan samples of Decision 8. A submitter leaves them out: the kind's `prepare`\ncomputes them from the snapshot it writes and hands them to the worker as\n`start.job.extra.planSamples` (and in `in/params.json` for `--replay`).",
+          "items": {
+            "$ref": "#/$defs/PlanSample"
+          },
+          "type": "array"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "purpose": {
+          "$ref": "#/$defs/RenderPurpose"
+        },
+        "rate": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Rational"
+            }
+          ],
+          "description": "The timeline's rate at `rev` (the preflight facts' `range.rate`), when the submitter names\nit: the commit hook's bound counts the range's frames at it (`preflight::commit_bound`),\nso it holds below 1 fps; `prepare` refuses one that is not the timeline's, and params\nwithout one when the timeline runs below 1 fps (`JOB_PARAMS_INVALID {field: rate}`)."
+        },
+        "resolution": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Size"
+            }
+          ],
+          "description": "The timeline's resolution at `rev` (the preflight facts' `resolution`), when the submitter\nnames it: `finisherd` sizes the job's memory by the frame a `size: timeline` template\nrenders; `prepare` refuses one that is not the timeline's (`JOB_PARAMS_INVALID`)."
+        },
+        "rev": {
+          "description": "The rev preflight checked; the kind's `prepare` snapshots the branch at it (Decision 9).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "template": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/FormatTemplate"
+            }
+          ],
+          "description": "The resolved template, copied in."
+        },
+        "timeline": {
+          "type": "string"
+        },
+        "to": {
+          "$ref": "#/$defs/Rational"
+        }
+      },
+      "required": [
+        "projectId",
+        "branch",
+        "rev",
+        "factsDigest",
+        "timeline",
+        "from",
+        "to",
+        "template",
+        "purpose",
+        "outName"
+      ],
+      "type": "object"
+    },
     "RenderPhase": {
       "description": "A stage of a render, for [`RenderStats`].",
       "oneOf": [
@@ -18792,6 +20042,42 @@
         }
       ]
     },
+    "RenderPurpose": {
+      "description": "Why a render runs (Decision 1): the policy purpose, the default destination\n(`workspace/shared/exports/` or `workspace/shared/qa/`) and the journal.",
+      "oneOf": [
+        {
+          "enum": [
+            "export"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "qaRender",
+          "description": "A QA render follows export, so the QA gate checks the encoder that ships (spec §6.2).",
+          "type": "string"
+        }
+      ]
+    },
+    "RenderResult": {
+      "description": "What `media.render` v1 answers.",
+      "properties": {
+        "media": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/JobMedia"
+            }
+          ],
+          "description": "`job.done`'s `media` object (6E Task 16), only with `start.diagnostics` on: `finisherd`\nkeeps it through the commit for the journal. No path, no file name."
+        },
+        "report": {
+          "$ref": "#/$defs/ExportReport"
+        }
+      },
+      "required": [
+        "report"
+      ],
+      "type": "object"
+    },
     "RenderSample": {
       "type": "object"
     },
@@ -18812,6 +20098,208 @@
         "phase",
         "backend",
         "histogram"
+      ],
+      "type": "object"
+    },
+    "ReportAudio": {
+      "description": "The audio track and the encoder that made it.",
+      "properties": {
+        "bitrate": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "channels": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "codec": {
+          "$ref": "#/$defs/AudioCodec"
+        },
+        "encoder": {
+          "type": "string"
+        },
+        "loudness": {
+          "$ref": "#/$defs/ReportLoudness"
+        },
+        "priming": {
+          "description": "The encoder's priming samples, cut by the edit list.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rate": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "codec",
+        "encoder",
+        "rate",
+        "channels",
+        "bitrate",
+        "priming",
+        "loudness"
+      ],
+      "type": "object"
+    },
+    "ReportDigests": {
+      "description": "The three digests of Decision 14, BLAKE3 lowercase hex.",
+      "properties": {
+        "mix": {
+          "description": "Over the post-limiter `f32` samples handed to the audio encoder.",
+          "type": "string"
+        },
+        "plan": {
+          "description": "Over the plan samples.",
+          "type": "string"
+        },
+        "render": {
+          "description": "Over the NV12 planes handed to the encoder, in frame order.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "plan",
+        "render",
+        "mix"
+      ],
+      "type": "object"
+    },
+    "ReportLoudness": {
+      "description": "The two-pass loudness of Decision 12: pass 1's measurement, the gain and limiter decided,\nand pass 2's measurement after them.",
+      "properties": {
+        "after": {
+          "$ref": "#/$defs/LoudnessMeasured"
+        },
+        "before": {
+          "$ref": "#/$defs/LoudnessMeasured"
+        },
+        "ceiling": {
+          "description": "The ceiling the limiter holds, in dBTP: the template's `truePeak`, or 0 dBTP for a\ntarget without one (a gain never clips); absent for `loudness: null` (no limiter).",
+          "format": "double",
+          "type": "number"
+        },
+        "gainDb": {
+          "format": "double",
+          "type": "number"
+        },
+        "limited": {
+          "description": "The true-peak limiter ran.",
+          "type": "boolean"
+        },
+        "target": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/LoudnessTarget"
+            }
+          ],
+          "description": "The template's target; absent for `loudness: null` (measured and reported only)."
+        }
+      },
+      "required": [
+        "before",
+        "after",
+        "gainDb",
+        "limited"
+      ],
+      "type": "object"
+    },
+    "ReportRange": {
+      "description": "The range rendered, `[from, to)`.",
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/Rational"
+        },
+        "to": {
+          "$ref": "#/$defs/Rational"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
+    "ReportVerify": {
+      "description": "The worker's verification of the file it wrote (Decision 15).",
+      "properties": {
+        "first": {
+          "$ref": "#/$defs/FrameQuality"
+        },
+        "frames": {
+          "description": "Video frames in the file (`N`).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "last": {
+          "$ref": "#/$defs/FrameQuality"
+        },
+        "loudnessLu": {
+          "description": "The decoded audio's integrated loudness minus pass 2's, LU; absent for silence.",
+          "format": "double",
+          "type": "number"
+        },
+        "samples": {
+          "description": "Audio samples the edit list presents.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "frames",
+        "samples",
+        "first",
+        "last"
+      ],
+      "type": "object"
+    },
+    "ReportVideo": {
+      "description": "The video track and the encoder that made it.",
+      "properties": {
+        "bitrate": {
+          "description": "The target bitrate, bit/s.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "class": {
+          "$ref": "#/$defs/VendorClass"
+        },
+        "codec": {
+          "$ref": "#/$defs/VideoCodec"
+        },
+        "encoder": {
+          "description": "The `fin_media::backend` name of the encoder that wrote the file.",
+          "type": "string"
+        },
+        "hw": {
+          "type": "boolean"
+        },
+        "level": {
+          "description": "H.264 only: `level_idc` (10 × the level: 42 is 4.2).",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "profile": {
+          "$ref": "#/$defs/Profile"
+        }
+      },
+      "required": [
+        "codec",
+        "profile",
+        "encoder",
+        "class",
+        "hw",
+        "bitrate"
       ],
       "type": "object"
     },
@@ -20210,6 +21698,46 @@
       ],
       "type": "object"
     },
+    "SizeRule": {
+      "description": "The template frame: a fixed even size (64–8192 each way), or the timeline's resolution\nrounded down to even (`export/fit.rs`).",
+      "oneOf": [
+        {
+          "enum": [
+            "timeline"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "fixed": {
+              "additionalProperties": false,
+              "properties": {
+                "height": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "width": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "width",
+                "height"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "fixed"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "SkippedFile": {
       "additionalProperties": false,
       "description": "A file `import_dir` did not read: its path and why (`not a segment: …`, `another\nproject`, `too large: …`, `unreadable: …`).",
@@ -20281,6 +21809,22 @@
       "properties": {
         "asset": {
           "type": "string"
+        },
+        "in": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Rational"
+            }
+          ],
+          "description": "A blended clip's source in-point, its `sourceIn` (plan 6D Decision 26, Owner question\n14): with `out`, the source range `[in, out)` its pair of frames stays inside while\n`time` is in it. Written only when the layer's `frameBlend` is `blend`, so other plans\nkeep their bytes."
+        },
+        "out": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Rational"
+            }
+          ],
+          "description": "A blended clip's source out-point, `sourceIn + duration × speed` (plan 6D Decision 26,\nowner amendment 2026-11-15): the end of the source range `in` starts. Written only\nwhen the layer's `frameBlend` is `blend`, so other plans keep their bytes."
         },
         "time": {
           "$ref": "#/$defs/Rational"
@@ -20693,6 +22237,12 @@
           "minimum": 0,
           "type": "integer"
         },
+        "peakRssBytes": {
+          "description": "The worker's own resident high-water mark when it answered (`getrusage`'s `ru_maxrss`:\nevery peak, also one the job host's 1 s sampler misses); none on Windows. Where memory is\nonly sampled (macOS), finisherd keeps a pass only when this is at most half the sampler's\nlimit (second review of 455bb558, B; `apps/finisherd/src/media/svg-check.ts`).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "raster": {
           "allOf": [
             {
@@ -20827,6 +22377,47 @@
         "permissionsDigest",
         "manifestSha256",
         "bytesUnpacked"
+      ],
+      "type": "object"
+    },
+    "TemplatePack": {
+      "additionalProperties": false,
+      "description": "The content pack a template came from (Decision 2 as amended 2026-11-15).",
+      "properties": {
+        "id": {
+          "description": "`@<pub>/<pack>`.",
+          "type": "string"
+        },
+        "version": {
+          "description": "The installed pack's version.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "version"
+      ],
+      "type": "object"
+    },
+    "TemplateRef": {
+      "additionalProperties": false,
+      "description": "The template a render used, as the report names it: a first-party name bare, a pack's\n`@<pub>/<pack>:<name>` with the pack beside it.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "pack": {
+          "$ref": "#/$defs/TemplatePack"
+        },
+        "version": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "version"
       ],
       "type": "object"
     },
@@ -21242,6 +22833,65 @@
       },
       "required": [
         "helpers"
+      ],
+      "type": "object"
+    },
+    "TestMatteProducerParams": {
+      "additionalProperties": false,
+      "description": "`media.testMatteProducer` v1 (test-hooks builds only): a moving circle's alpha as chunks in\nthe job's `out/`.",
+      "properties": {
+        "frames": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "height": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "width": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "frames",
+        "width",
+        "height"
+      ],
+      "type": "object"
+    },
+    "TestMatteProducerResult": {
+      "description": "What the test producer answers.",
+      "properties": {
+        "chunks": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "frames": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "height": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "width": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "frames",
+        "chunks",
+        "width",
+        "height"
       ],
       "type": "object"
     },
@@ -22753,6 +24403,29 @@
       ],
       "type": "object"
     },
+    "UnmeasuredCaption": {
+      "description": "A caption block in the range without a layout: why, and the font keys concerned.",
+      "properties": {
+        "item": {
+          "type": "string"
+        },
+        "keys": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "$ref": "#/$defs/UnmeasuredReason"
+        }
+      },
+      "required": [
+        "item",
+        "reason",
+        "keys"
+      ],
+      "type": "object"
+    },
     "UnmeasuredReason": {
       "enum": [
         "fontMissing",
@@ -22989,6 +24662,23 @@
         }
       ]
     },
+    "VideoCodecFact": {
+      "properties": {
+        "codec": {
+          "$ref": "#/$defs/VideoCodec"
+        },
+        "profile": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "codec"
+      ],
+      "type": "object"
+    },
     "VideoInfo": {
       "properties": {
         "display": {
@@ -23020,6 +24710,46 @@
         "width",
         "height",
         "rate"
+      ],
+      "type": "object"
+    },
+    "VideoSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "codec": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/VideoCodec"
+            }
+          ],
+          "description": "Parsed: H.264, AV1, HEVC; produced: H.264 and AV1 (HEVC only with the codec plugin)."
+        },
+        "gop": {
+          "$ref": "#/$defs/GopRule"
+        },
+        "preset": {
+          "description": "The encoder's speed preset where it has one (SVT-AV1: 0–13; `av1-web` runs at 8).",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "profile": {
+          "$ref": "#/$defs/Profile"
+        },
+        "rc": {
+          "$ref": "#/$defs/RcRule"
+        },
+        "size": {
+          "$ref": "#/$defs/SizeRule"
+        }
+      },
+      "required": [
+        "codec",
+        "profile",
+        "size",
+        "rc",
+        "gop"
       ],
       "type": "object"
     },
@@ -23942,5 +25672,6 @@
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "FinCore"
+  "title": "FinCore",
+  "x-schemaVersion": 7
 }

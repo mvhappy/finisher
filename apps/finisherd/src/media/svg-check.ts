@@ -3,7 +3,7 @@
 // parses no SVG at all, its probe only sniffs a leading `<` and stages the bytes. `asset.probe`
 // submits a check over the staged bytes on a cache miss and waits; the check's answer gives the
 // size and font families. The verdict is kept by (fingerprint, `RENDER_VERSION`, the SVG stack, the
-// kind's version, the pre-pass's version: `mediaVersions()`), in memory and in
+// kind's version, the pre-pass's version: `mediaVersions()`, and the host's memory policy), in memory and in
 // `<server-data>/media/svg-checks/` (pruned to `SVG_VERDICTS_KEPT` files, least recently used
 // first), so a re-add is instant; `media.look`'s `prepare` lists the passing ones in
 // `in/svg-checks.json` and starts checks for the SVGs it meets without one (their layers are
@@ -11,16 +11,26 @@
 //
 // A job's end becomes a verdict (`verdictOf`):
 // - the worker's own `SVG_UNSAFE`/`SVG_INVALID` (the pre-pass or the conversion refused it): as is;
-// - `WORKER_CRASHED` by `abrt` or `segv` (an abort, a stack overflow: what a file can do to the
-//   worker): `SVG_INVALID {reason: crashed}`, unless its stderr says an allocation failed (the
-//   worker's address-space limit): `SVG_UNSAFE {reason: memory}`;
+// - `WORKER_CRASHED` by `abrt` or `segv`, or on Windows (no signals) by the NTSTATUS of a
+//   fast-fail abort (0xC0000409: Rust's `abort`, a failed allocation), a stack overflow
+//   (0xC00000FD) or an access violation (0xC0000005): what a file can make the worker die of:
+//   `SVG_INVALID {reason: crashed}`, unless its stderr says an allocation failed (the worker's
+//   address-space limit): `SVG_UNSAFE {reason: memory}`;
 // - any other `WORKER_CRASHED` (a kill from outside, a disk fault, an abandoned process, a protocol
-//   break): `SVG_UNCHECKED {reason: interrupted}`, not kept (Task 14 review of 34c18953 S1);
-// - `WORKER_OOM` (the host's memory limit): `SVG_UNSAFE {reason: memory}`;
+//   break): `SVG_UNCHECKED {reason: interrupted}`, not kept (Task 14 review of 34c18953 S1), and
+//   looks back off (re-review of fd583fd4 S3);
+// - `WORKER_OOM`: `SVG_UNSAFE {reason: memory}`, kept when the kernel enforced the limit (cgroup
+//   `memory.max`, a job object), not kept and backed off when it was the job host's sampler
+//   (`details.sampled`: when it looked decides it; re-review of fd583fd4 S2);
 // - `WORKER_HUNG`, `JOB_TIMEOUT`, `JOB_STALLED`: `SVG_INVALID {reason: hung}`, not kept (a loaded
 //   machine may be to blame, so a re-add checks again), but looks back off for `hungBackoffMs`;
 // - anything else (no media worker, the queue full, cancelled, the wait running out):
 //   `SVG_UNCHECKED {reason: workerUnavailable|cancelled|timeout|failed}`, exit 5, retryable, not kept.
+// A pass is kept, except where memory is only sampled (the `sampled` policy, macOS: no exact
+// bound): there a brief peak past the limit between two samples would pass and be kept for good,
+// so a pass is kept only when the worker's own high-water mark (`peakRssBytes`, `ru_maxrss`: it
+// sees every peak) is at most half the sampler's limit (`SAMPLED_KEEP_PEAK_BYTES`); otherwise it
+// answers this check but is not kept, and looks back off it (second review of 455bb558, B).
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
@@ -31,10 +41,13 @@ import { mediaVersions, probe } from "@finisher/fin-node";
 import { Context, Effect } from "effect";
 import { finError, toFinError } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
-import { MEDIA_SVG_CHECK, MEDIA_SVG_CHECK_VERSION } from "../jobs/kinds/media.svgCheck.ts";
+import { MEDIA_SVG_CHECK, MEDIA_SVG_CHECK_VERSION, SVG_CHECK_MEMORY } from "../jobs/kinds/media.svgCheck.ts";
+import { type Deadline, deadlineIn, waitLeft } from "./deadline.ts";
+import { BUDGETS } from "@finisher/contracts/budgets";
 
-/** How long `asset.probe` waits for a check: its queue time and its own few seconds. */
-export const SVG_CHECK_WAIT_MS = 60_000;
+/** How long `asset.probe` waits for a check: its queue time and its own few seconds, a second
+ * run after a lost staging included (one deadline, `deadline.ts`; D4). */
+export const SVG_CHECK_WAIT_MS = BUDGETS.serverWaitMs.svgCheck;
 /** How long looks wait before they check a hung SVG again (`asset.probe` always checks again). */
 export const SVG_HUNG_BACKOFF_MS = 10 * 60_000;
 /** Verdict files kept on disk (about 400 B each): past it the least recently used go. */
@@ -43,6 +56,10 @@ export const SVG_VERDICTS_KEPT = 20_000;
 const KEPT = 4096;
 /** Verdicts stored between prunes of the directory. */
 const PRUNE_EVERY = 256;
+/** Back-offs kept (past it the oldest go; expired ones go as they are met). */
+const BACKOFFS_KEPT = 4096;
+/** Under the `sampled` memory policy, the highest worker peak whose pass is kept: half the sampler's limit. */
+export const SAMPLED_KEEP_PEAK_BYTES = ((SVG_CHECK_MEMORY.sampledMiB ?? 1024) * 1024 * 1024) / 2;
 
 /** A verdict: a passing check's answer, or the error a failed one is. */
 export type SvgVerdict = { readonly ok: true; readonly result: SvgCheckResult } | { readonly ok: false; readonly error: FinErrorData };
@@ -71,27 +88,52 @@ const asError = (e: FinErrorData): FinError => finError(e.code, e.message, e.det
 
 /** What a file can make the worker die of: an abort (Rust's, or a failed allocation) and a stack overflow. */
 const CONTENT_SIGNALS = new Set(["abrt", "segv"]);
+/**
+ * The same on Windows, where an exit has no signal, only its NTSTATUS: `STATUS_STACK_BUFFER_OVERRUN`
+ * (0xC0000409, a `__fastfail`: Rust's `abort`, its failed-allocation handler and `panic = abort`
+ * end there), `STATUS_STACK_OVERFLOW` (0xC00000FD) and `STATUS_ACCESS_VIOLATION` (0xC0000005,
+ * the Unix `segv`). A kill from outside ends with the code its killer chose (the job host's 137,
+ * 1, `STATUS_CONTROL_C_EXIT`), never these.
+ */
+const CONTENT_NTSTATUS = new Set([0xc0000409, 0xc00000fd, 0xc0000005]);
 
-/** The verdict a finished `media.svgCheck` job is, and whether it is kept (`keep: false` for a hang). */
-export function verdictOf(job: JobView, fingerprint: string): { readonly verdict: SvgVerdict; readonly keep: boolean } | { readonly unchecked: FinError } {
-  if (job.state === "succeeded") return { verdict: { ok: true, result: job.result as SvgCheckResult }, keep: true };
+/**
+ * The verdict a finished `media.svgCheck` job is, and whether it is kept (`keep: false` for a hang,
+ * a sampler's kill, or under the `sampled` `policy` a pass whose peak passed
+ * `SAMPLED_KEEP_PEAK_BYTES` or is unknown); `backoff`: looks wait `hungBackoffMs` before they check it again.
+ */
+export function verdictOf(
+  job: JobView,
+  fingerprint: string,
+  policy?: string,
+): { readonly verdict: SvgVerdict; readonly keep: boolean; readonly backoff?: boolean } | { readonly unchecked: FinError; readonly backoff?: boolean } {
+  if (job.state === "succeeded") {
+    const result = job.result as SvgCheckResult;
+    const peak = result.peakRssBytes;
+    const keep = policy !== "sampled" || (typeof peak === "number" && peak <= SAMPLED_KEEP_PEAK_BYTES);
+    return { verdict: { ok: true, result }, keep, ...(keep ? {} : { backoff: true }) };
+  }
   if (job.state === "cancelled") return { unchecked: unchecked(fingerprint, "cancelled") };
   const e = job.error;
   if (e === undefined) return { unchecked: unchecked(fingerprint, "failed") };
   const fail = (code: "SVG_UNSAFE" | "SVG_INVALID", reason: string, message: string, keep = true) => ({
     verdict: { ok: false as const, error: { code, message, details: { reason, fingerprint, job: job.id, cause: e.code }, fix: code === "SVG_UNSAFE" ? FIX_UNSAFE : FIX_INVALID } },
     keep,
+    ...(keep ? {} : { backoff: true }),
   });
   switch (e.code) {
     case "SVG_UNSAFE":
     case "SVG_INVALID":
       return { verdict: { ok: false, error: { ...e, details: { ...((e.details as object | undefined) ?? {}), fingerprint } } }, keep: true };
-    case "WORKER_OOM":
-      return fail("SVG_UNSAFE", "memory", "the SVG needs more memory than Finisher gives one SVG");
+    case "WORKER_OOM": {
+      const sampled = (e.details as { sampled?: unknown } | undefined)?.sampled === true;
+      return fail("SVG_UNSAFE", "memory", "the SVG needs more memory than Finisher gives one SVG", !sampled);
+    }
     case "WORKER_CRASHED": {
-      const d = (e.details ?? {}) as { stderrTail?: unknown; signal?: unknown; resourceFault?: unknown; abandoned?: unknown; killed?: unknown; protocol?: unknown };
+      const d = (e.details ?? {}) as { stderrTail?: unknown; signal?: unknown; exitCode?: unknown; resourceFault?: unknown; abandoned?: unknown; killed?: unknown; protocol?: unknown };
       const outside = d.resourceFault === true || d.abandoned === true || d.killed !== undefined || d.protocol !== undefined;
-      if (outside || !CONTENT_SIGNALS.has(String(d.signal))) return { unchecked: unchecked(fingerprint, "interrupted", e) };
+      const content = CONTENT_SIGNALS.has(String(d.signal)) || (typeof d.exitCode === "number" && CONTENT_NTSTATUS.has(d.exitCode >>> 0));
+      if (outside || !content) return { unchecked: unchecked(fingerprint, "interrupted", e), backoff: true };
       return /memory allocation of \d+ bytes failed/.test(String(d.stderrTail ?? ""))
         ? fail("SVG_UNSAFE", "memory", "the SVG needs more memory than Finisher gives one SVG")
         : fail("SVG_INVALID", "crashed", "the SVG crashed the worker that checked it");
@@ -107,21 +149,40 @@ export function verdictOf(job: JobView, fingerprint: string): { readonly verdict
   }
 }
 
+/** What the checks need of the job engine: submitting and waiting, and its host's caps when it has them. */
+export type CheckEngine = Pick<JobEngine, "submit" | "wait"> & Partial<Pick<JobEngine, "workers">>;
+
+/**
+ * The host's memory policy, part of a verdict's key (follow-up review of 6b3cffbb): a store
+ * written under one policy is not reused under another, since what passes depends on it.
+ * `cgroup` (Linux with delegated cgroups: 512 MiB resident and the 1 GiB address space),
+ * `jobObject` (Windows: 512 MiB), `addressSpace` (Linux without cgroups: the 1 GiB address space)
+ * or `sampled` (macOS: the job host's 1 GiB sampler only).
+ */
+export function memoryPolicy(caps: { readonly cgroupMemory: boolean }, platform: NodeJS.Platform = process.platform): string {
+  if (caps.cgroupMemory) return platform === "win32" ? "jobObject" : "cgroup";
+  return platform === "linux" ? "addressSpace" : "sampled";
+}
+
 export interface SvgCheckDeps {
   /** Where verdicts and staged bytes live; absent (tests): nothing is staged or kept, every SVG is `SVG_UNCHECKED`. */
   readonly serverData?: string;
   /** The job engine, once it runs (else `bind` gives it; without one every check is `SVG_UNCHECKED {reason: workerUnavailable}`). */
-  readonly engine?: () => Pick<JobEngine, "submit" | "wait"> | undefined;
+  readonly engine?: () => CheckEngine | undefined;
   readonly owner?: JobOwner;
   readonly log?: (message: string) => void;
-  /** Tests shorten the hung back-off (`SVG_HUNG_BACKOFF_MS`) and the store's bound (`SVG_VERDICTS_KEPT`). */
+  /** Tests shorten the looks' back-off (`SVG_HUNG_BACKOFF_MS`) and the store's bound (`SVG_VERDICTS_KEPT`). */
   readonly hungBackoffMs?: number;
   readonly keep?: number;
+  /** A look's staging probe (fin-node's `probe(path, stage)`; tests watch it). */
+  readonly stage?: (path: string, stage: string) => Promise<string>;
+  /** The check's deadline (tests); default [`SVG_CHECK_WAIT_MS`]. */
+  readonly waitMs?: number;
 }
 
 export interface SvgChecks {
   /** Gives the checks the job engine once it runs (`main.ts`). */
-  bind(engine: Pick<JobEngine, "submit" | "wait">): void;
+  bind(engine: CheckEngine): void;
   /** A fresh path for a probe to stage an SVG's bytes at (`probe(path, stage)`), or none without server data; `discard` removes it. */
   stagePath(): string | undefined;
   discard(stage: string): Promise<void>;
@@ -154,16 +215,28 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
   /** Each fingerprint's staged copies, one per waiting check: any of them is the job's input. */
   const stagedBy = new Map<string, Set<string>>();
   const ensuring = new Map<string, Promise<void>>();
-  /** Looks' back-off after a hang, by key: until when. */
-  const hungUntil = new Map<string, number>();
+  /** Looks' back-off after a hang, a sampler's kill or an interruption, by key: until when (oldest first). */
+  const backoffUntil = new Map<string, number>();
+  const stageProbe = deps.stage ?? probe;
+  /** Looks' stagings, one at a time: each copies a whole file on the libuv pool. */
+  let staging: Promise<unknown> = Promise.resolve();
   let versions: ReturnType<typeof mediaVersions> | undefined;
-  let bound: Pick<JobEngine, "submit" | "wait"> | undefined;
+  let bound: CheckEngine | undefined;
   let stores = 0;
   let pruning: Promise<void> = Promise.resolve();
 
+  let policy: string | undefined;
+  /** The host's memory policy, once an engine with caps is known (`unknown` before: nothing is checked then). */
+  const policyNow = (): string => {
+    if (policy !== undefined) return policy;
+    const engine = deps.engine?.() ?? bound;
+    if (engine?.workers === undefined) return "unknown";
+    policy = memoryPolicy(engine.workers().caps);
+    return policy;
+  };
   const keyOf = (fingerprint: string): string => {
     versions ??= mediaVersions();
-    return JSON.stringify([fingerprint, versions.renderVersion, versions.svgStack, MEDIA_SVG_CHECK, MEDIA_SVG_CHECK_VERSION, versions.svgPrepass]);
+    return JSON.stringify([fingerprint, versions.renderVersion, versions.svgStack, MEDIA_SVG_CHECK, MEDIA_SVG_CHECK_VERSION, versions.svgPrepass, policyNow()]);
   };
   const fileOf = (key: string) => join(dir, `${createHash("sha256").update(key).digest("hex")}.json`);
   const remember = (key: string, v: SvgVerdict) => {
@@ -216,6 +289,19 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
   }
 
   const settle = (v: SvgVerdict): Effect.Effect<SvgCheckResult, FinError> => (v.ok ? Effect.succeed(v.result) : Effect.fail(asError(v.error)));
+  const backOff = (fingerprint: string) => {
+    const key = keyOf(fingerprint);
+    const now = Date.now();
+    for (const [k, until] of backoffUntil) if (until <= now || backoffUntil.size >= BACKOFFS_KEPT) backoffUntil.delete(k);
+    backoffUntil.delete(key);
+    backoffUntil.set(key, now + hungBackoffMs);
+  };
+  const backedOff = (fingerprint: string): boolean => {
+    const key = keyOf(fingerprint);
+    const until = backoffUntil.get(key);
+    if (until !== undefined && Date.now() >= until) backoffUntil.delete(key);
+    return until !== undefined && Date.now() < until;
+  };
   const hold = (fingerprint: string, stage: string) => {
     const s = stagedBy.get(fingerprint) ?? new Set<string>();
     s.add(stage);
@@ -228,11 +314,11 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
   };
 
   /** One job's end, waited for while `stage` is held for it. */
-  const run = (engine: Pick<JobEngine, "submit" | "wait">, fingerprint: string, stage: string): Effect.Effect<JobView, FinError> =>
+  const run = (engine: CheckEngine, fingerprint: string, stage: string, deadline: Deadline): Effect.Effect<JobView, FinError> =>
     Effect.gen(function* () {
       hold(fingerprint, stage);
       const job = yield* engine.submit(owner, { kind: MEDIA_SVG_CHECK, params: { fingerprint }, maxAttempts: 1 });
-      const [done] = yield* engine.wait([job.id], { timeoutMs: SVG_CHECK_WAIT_MS });
+      const [done] = yield* engine.wait([job.id], { timeoutMs: waitLeft(deadline) });
       return done as JobView;
     }).pipe(
       Effect.catch((e: FinError) =>
@@ -247,33 +333,39 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
       if (known !== undefined) return yield* settle(known);
       const engine = deps.engine?.() ?? bound;
       if (engine === undefined) return yield* Effect.fail(unchecked(fingerprint, "workerUnavailable"));
-      let done = yield* run(engine, fingerprint, stage);
+      // One deadline for both runs (D4): `asset.probe` is held at most the table's wait.
+      const deadline = deadlineIn(deps.waitMs ?? SVG_CHECK_WAIT_MS);
+      let done = yield* run(engine, fingerprint, stage, deadline);
       // A deduped job that started after every owner's staging was gone: the joined result, when
       // another owner's job kept one, else once more with these bytes.
       if (done.state === "failed" && done.error?.code === "JOB_INPUT_INVALID") {
         const joined = yield* Effect.promise(() => lookup(fingerprint));
         if (joined !== undefined) return yield* settle(joined);
-        done = yield* run(engine, fingerprint, stage);
+        done = yield* run(engine, fingerprint, stage, deadline);
       }
-      const v = verdictOf(done, fingerprint);
+      const v = verdictOf(done, fingerprint, policyNow());
+      if (v.backoff === true) backOff(fingerprint);
       if ("unchecked" in v) return yield* Effect.fail(v.unchecked);
       if (v.keep) yield* Effect.promise(() => store(fingerprint, v.verdict));
-      else hungUntil.set(keyOf(fingerprint), Date.now() + hungBackoffMs);
       return yield* settle(v.verdict);
     });
 
   const ensure = (fingerprint: string, path: string): Promise<void> => {
     const running = ensuring.get(fingerprint);
     if (running !== undefined) return running;
-    const until = hungUntil.get(keyOf(fingerprint));
-    if (until !== undefined && Date.now() < until) return Promise.resolve();
+    if (backedOff(fingerprint)) return Promise.resolve();
     const stage = join(stageDir, `${randomUUID()}.svg`);
     const p = (async () => {
       try {
         if ((await lookup(fingerprint)) !== undefined) return;
         await mkdir(stageDir, { recursive: true, mode: 0o700 });
-        // A sniff and a copy (fin-node parses no SVG): the check reads these bytes.
-        const probed = JSON.parse(await probe(path, stage)) as { kind?: string; fingerprint?: string };
+        // A sniff and a copy (fin-node parses no SVG): the check reads these bytes. One look's
+        // staging at a time (re-review of fd583fd4: a look meeting several large unchecked SVGs
+        // would otherwise copy them all at once on the libuv pool); the checks themselves queue in
+        // the job engine.
+        const copied = staging.then(() => stageProbe(path, stage));
+        staging = copied.catch(() => undefined);
+        const probed = JSON.parse(await copied) as { kind?: string; fingerprint?: string };
         // The file changed since the manifest was written: the next look meets the new one.
         if (probed.kind !== "svg" || probed.fingerprint !== fingerprint) return;
         await Effect.runPromise(Effect.ignore(check(fingerprint, stage)));

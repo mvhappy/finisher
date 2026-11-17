@@ -23,8 +23,18 @@ pub const SVG_STACK: &str = "usvg 0.49.0, resvg 0.49.0";
 /// limits). Part of the verdict's key: **bump it whenever a rule or a limit changes**, so verdicts
 /// of the old rules are not reused. 1: Task 14 as of 34c18953; 2: the streaming bounds, the edge
 /// and copy budgets, weighted selector steps, 500,000 nodes, 250,000 expanded elements, 200,000
-/// weighted text characters (owner decision 2026-11-15).
-pub const SVG_PREPASS_VERSION: u32 = 2;
+/// weighted text characters (owner decision 2026-11-15); 3 (Task 14 re-review of fd583fd4):
+/// simplecss's value terms counted, character references decoded by the scan, internal DTD
+/// subsets refused, `<` and `=` capped, the check's raster at 4096 on its longer side with the
+/// aspect kept, and the memory policy (`RLIMIT_AS` the bound; a sampler's kill not kept); 4
+/// (follow-up review of 6b3cffbb): bare `@`s counted, a prefixed `style` and `id` read as usvg
+/// reads them, CSS comments and strings unable to hide a block's declarations, simplecss's cost
+/// as rows / 6 + columns, function bodies skipped, `MAX_EQUALS` 4,000,000; 5 (follow-up review
+/// of 455bb558): attribute values normalised as roxmltree normalises them (a raw line break or
+/// tab is a space), so a `style` split by raw newlines costs simplecss's one-line column walks,
+/// and a function body skipped only when nothing in it opens a comment or a string (second review
+/// of 455bb558: `/*a(*/` hid the terms after it).
+pub const SVG_PREPASS_VERSION: u32 = 5;
 
 /// The job's one input file (in `in/`).
 pub const SVG_CHECK_INPUT: &str = "in/svg.svg";
@@ -57,6 +67,12 @@ pub struct SvgCheckResult {
     pub raster: Size,
     /// Wall time of the check inside the worker (read, pre-pass, conversion, raster).
     pub millis: u64,
+    /// The worker's own resident high-water mark when it answered (`getrusage`'s `ru_maxrss`:
+    /// every peak, also one the job host's 1 s sampler misses); none on Windows. Where memory is
+    /// only sampled (macOS), finisherd keeps a pass only when this is at most half the sampler's
+    /// limit (second review of 455bb558, B; `apps/finisherd/src/media/svg-check.ts`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peak_rss_bytes: Option<u64>,
 }
 
 /// `in/svg-checks.json` of a `media.look`: the passing checks of the manifest's SVG assets.

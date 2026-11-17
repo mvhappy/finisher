@@ -25,6 +25,12 @@ export interface SubmitSpec {
   readonly parent?: string;
   readonly via?: JobVia;
   readonly rights?: unknown;
+  /**
+   * The submitter's own state for the kind's hooks (`SucceededCtx.host`), persisted with the
+   * job: never in a view, never sent to a worker, never taken from a client (`jobs.submit`
+   * does not pass it). A matte job carries its caller's actor and write guard here.
+   */
+  readonly host?: unknown;
   readonly maxAttempts?: number;
 }
 

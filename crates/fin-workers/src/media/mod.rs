@@ -34,9 +34,21 @@
 //! - `media.shaderCache` v1 (sp6 §26.7 answer 8, cold): draws every compositor pipeline once on
 //!   a fresh adapter, so the driver's shader cache `finisherd` points at `out/` fills
 //!   (`shader_cache.rs`).
+//! - `media.render` v1 (6E Tasks 9–12, cold): an export or QA render into `out/<outName>`
+//!   (`render.rs`): the audio mixed twice and encoded (`render_audio.rs`), the frames from the
+//!   originals only through [`SourceMode::Render`](sources::SourceMode) (`render_video.rs`),
+//!   encoded and muxed on two threads (`render_pipeline.rs`, `render_encode.rs`), the file
+//!   verified (`render_verify.rs`) and answered as the export report. `media.testRenderVideo`
+//!   (`render_probe.rs`, `test-hooks` builds only, never listed by `hello`) runs the frames
+//!   alone for `tests/media_render_video.rs`; `test_faults.rs` (`test-hooks` only) injects a
+//!   render's faults.
 //! - `media.svgCheck` v1 (6D Decision 13, cold and single-use): an SVG converted and drawn once
 //!   at its largest raster under the host's time and memory limits, so a look may draw it
 //!   (`svg_check.rs`; the conversion is `svgs::draw`, the look's own).
+//! - `media.matteEncode` v1 (6D Task 17, cold and single-use): a producer's alpha chunks encoded
+//!   as a full-range luma AV1 at the source's sample table (`matte_encode.rs`); test-hooks
+//!   builds add `media.testMatteProducer`, the producer that writes such chunks
+//!   (`test_family/matte_producer.rs`).
 
 use fin_codecs::ProbeResult;
 use fin_codecs::probe::Report;
@@ -61,8 +73,12 @@ mod listen;
 mod look;
 mod lotties;
 mod luts;
+mod matte_encode;
 mod mattes;
+mod mix_sources;
+mod mux_audio;
 mod open_cache;
+mod pairs;
 mod pcm;
 mod pictures;
 mod pixels;
@@ -70,18 +86,30 @@ mod probe_deep;
 mod proxy;
 mod proxy_audio;
 mod proxy_source;
+mod render;
+mod render_audio;
+mod render_encode;
+mod render_pipeline;
+#[cfg(feature = "test-hooks")]
+mod render_probe;
+mod render_verify;
+mod render_verify_edits;
+mod render_video;
 pub mod replay;
 mod scale;
 mod shader_cache;
 mod sources;
 mod svg_check;
 mod svgs;
+#[cfg(feature = "test-hooks")]
+mod test_faults;
 mod thumbs;
 mod thumbs_source;
 mod wave;
 
-/// The kinds `hello` lists. The escape suite's probe (`escape.rs`, `test-hooks` builds only) is
-/// not one of them: it is no fin-core kind and no host ever submits it.
+/// The kinds `hello` lists. The `test-hooks` probes (the escape suite's `media.testEscape`,
+/// `escape.rs`, and the export frames' `media.testRenderVideo`, `render_probe.rs`) are not
+/// among them: they are no fin-core kinds and no host ever submits them.
 static KINDS: &[KindVersion] = &[
     KindVersion::new("media.look", 1),
     KindVersion::new("media.capabilities", 2),
@@ -93,6 +121,10 @@ static KINDS: &[KindVersion] = &[
     KindVersion::new("media.listen", 1),
     KindVersion::new("media.shaderCache", 1),
     KindVersion::new("media.svgCheck", 1),
+    KindVersion::new("media.matteEncode", 1),
+    #[cfg(feature = "test-hooks")]
+    KindVersion::new("media.testMatteProducer", 1),
+    KindVersion::new(render::KIND, 1),
 ];
 
 /// The GPU state a warm worker keeps.
@@ -203,11 +235,19 @@ impl Family for MediaFamily {
             ("media.thumbs", 1) => thumbs::run(job, ctx, &mut self.state),
             #[cfg(feature = "test-hooks")]
             (escape::KIND, 1) => escape::run(job),
+            #[cfg(feature = "test-hooks")]
+            (render_probe::KIND, 1) => render_probe::run(job, ctx, &mut self.state),
             ("media.pcm", 1) => pcm::run(job, ctx, &mut self.state),
             ("media.waveform", 1) => wave::run(job, ctx, &mut self.state),
             ("media.listen", 1) => listen::run(job, ctx, &mut self.state),
             ("media.shaderCache", 1) => shader_cache::run(job),
             ("media.svgCheck", 1) => svg_check::run(job, ctx, self.warm),
+            ("media.matteEncode", 1) => matte_encode::run(job, ctx, self.warm, &mut self.state),
+            #[cfg(feature = "test-hooks")]
+            (crate::test_family::matte_producer::KIND, 1) => {
+                crate::test_family::matte_producer::run(job, ctx, self.warm)
+            }
+            (render::KIND, 1) => render::run(job, ctx, &mut self.state),
             (kind, version) => Err(JobError::new(
                 "JOB_KIND_UNKNOWN",
                 format!("family media has no kind {kind} v{version}"),

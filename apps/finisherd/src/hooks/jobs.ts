@@ -1,5 +1,4 @@
-// `JobDone` from the job engine (7F plan Task 8, Decision 18; spec §9.1) and the render events
-// nothing fires (Decision 17). `startAgentReviews` (`agent/wiring.ts`) subscribes the listener to
+// `JobDone` from the job engine (7F plan Task 8, Decision 18; spec §9.1). `startAgentReviews` (`agent/wiring.ts`) subscribes the listener to
 // `JobEngine.onDone` (5C's bus).
 //
 // - **One observe-only event per finished job**, queued off the engine's path, in the job's
@@ -12,18 +11,16 @@
 //   hooks see their own project's events only.
 // - **Never for a `plugin.hook` job** (a plugin's hook handler, Task 10): its end would fire hooks
 //   that run handlers again.
-// - **`PreRender`/`PostRender`** parse and are listed `inert: noRenderKind` (`config.ts`); no
-//   source fires them until a render job kind exists (6E).
-import type { HookEvent, JobOwner, JobView } from "@finisher/contracts";
+// - **`PreRender`/`PostRender`** are not `JobDone`'s: the `media.render` RPC fires `PreRender`
+//   before it submits (`media/render.ts`) and the kind's commit `PostRender`, once per job
+//   (`media/render-hooks.ts`; 6E Task 14, which took the `inert` marker off them).
+import type { JobOwner, JobView } from "@finisher/contracts";
 import { type Invoker, type LiveInvoker, systemInvoker } from "../plugins/host/rights.ts";
 import { HOOK_KIND } from "../jobs/kinds/plugin.hook.ts";
 import type { HookEngine } from "./engine.ts";
 
 /** The job kind of a plugin's hook handler (Task 10): its end fires no `JobDone`. */
 export const PLUGIN_HOOK_KIND = HOOK_KIND;
-
-/** Accepted in configuration, fired by nothing until a render job kind exists (Decision 17). */
-export const INERT_EVENTS: readonly HookEvent[] = ["PreRender", "PostRender"];
 
 export interface JobDoneDeps {
   readonly engine: Pick<HookEngine, "observe">;

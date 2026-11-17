@@ -19,12 +19,31 @@ rtk pnpm gates
 rtk pnpm e2e    # slow: builds fin and fin-node, then runs the end-to-end check
 ```
 
+Vitest: run it from the repository root. The root `vitest.config.ts` builds the `test-hooks`
+addon into `packages/fin-node/test/native/` first and points `FIN_NODE_BINARY_DIR` there; a
+per-package run or a config of your own must set `FIN_NODE_BINARY_DIR=packages/fin-node/test/native/`
+(after `pnpm --filter @finisher/fin-node build:test`), or it loads whatever older
+`packages/fin-node/fin-node.*.node` is lying around (a stale one fails, for example, the
+`media-svg-check` tests: it still parsed SVGs in-process). CI builds both fresh.
+
 Lints: `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings`, and also
 with `--all-features`; both are clean. Every build of the workspace compiles SVT-AV1 (`fin-svt-sys`,
 needs cmake and, on x86_64, nasm) and rav1d (needs nasm): without nasm on `PATH` they fail in
 their build scripts, not in clippy. A check-only run can skip the SVT-AV1 C build with
 `FIN_SVT_CHECK_ONLY=1`, but rav1d still needs nasm, so install it (`apt install nasm`, or extract
 the `.deb` into a user directory and add its `usr/bin` to `PATH`).
+
+Commit messages: `pnpm gates` checks every subject in the commits not yet landed against
+Conventional Commits (`merge: <what> into <where>` for merges; git's own `Merge branch '…'`,
+`Merge remote-tracking branch '…'` and `Merge commit '…'` pass too) and refuses `wip` commits
+(`scripts/check-commit-messages.mjs`). The range is
+`$FIN_GATE_BASE..$FIN_GATE_HEAD`; FIN_GATE_HEAD defaults to `HEAD` and FIN_GATE_BASE to the first
+of `home/sp4c-edit-breadth`, `origin/sp4c-edit-breadth` and `origin/main` that exists, so history
+already on the integration branch never fails a run. CI sets both to the push's or the PR's range.
+
+Timing: tests assert their absolute latency budgets only with `FIN_STRICT_TIMING=1` (a quiet
+machine; it also shrinks vitest's timeouts to 5 s and 10 s). The nightly `strict-timing` job
+(`.github/workflows/nightly.yml`) runs every test file that reads it with it set.
 
 Secrets: a server keeps its identity key and the data key of stored provider keys in the OS
 keychain when it answers without a prompt, else in files in its private data folder

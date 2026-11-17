@@ -5,8 +5,9 @@
 // formula a·(1 − ab)·cs + a·ab·B(Cb, cs) + (1 − a)·cb (`add`: a·cs + cb), alpha a + ab·(1 − a).
 // `fs_mix` closes a transition (spec §5.1 step 8, `transition.rs`): the lower side's composite
 // (`acc`) and the upper side's (`layer`), both over the same backdrop, mixed by the upper
-// side's weight, display-encoded under a crossfade and in linear light (straight colour,
-// premultiplied by the mixed alpha) under a dissolve. `fs_output` converts the accumulation
+// side's weight, display-encoded under a crossfade and in premultiplied linear light under a
+// dissolve: L = (1 − w)·αlo·lin(Clo) + w·αup·lin(Cup), αm = mix(αlo, αup, w), the texel
+// from_linear(L / αm)·αm (0 where αm is 0). `fs_output` converts the accumulation
 // for the 8-bit output target.
 
 // The blend mode, per pipeline: 0 normal, 1 multiply, 2 screen, 3 overlay, 4 add, 5 darken,
@@ -103,10 +104,16 @@ fn fs_mix(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let up = textureLoad(layer, ip, 0);
     let w = u.params.x;
     if u.params.y > 0.5 {
+        // Premultiplied linear light (`accum::mix_linear`, RENDER-5): the straight linear
+        // colours lerped by `w·αup / αm`, so each side weighs by its alpha.
         let am = lo.a + w * (up.a - lo.a);
+        if am <= 0.0 {
+            return vec4f(0.0);
+        }
+        let wc = select(w * up.a / am, w, lo.a == up.a);
         let d = straight(lo);
         let o = straight(up);
-        let c = vec3f(mix_linear(d.r, o.r, w), mix_linear(d.g, o.g, w), mix_linear(d.b, o.b, w));
+        let c = vec3f(mix_linear(d.r, o.r, wc), mix_linear(d.g, o.g, wc), mix_linear(d.b, o.b, wc));
         return vec4f(c * am, am);
     }
     return lo + w * (up - lo);
