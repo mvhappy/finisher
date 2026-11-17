@@ -105,8 +105,11 @@ describe("the ticketed WebSocket", () => {
     try {
       const rows = db.prepare("SELECT kind, credentialKind, count, details FROM audit WHERE kind IN ('auth.fail', 'auth.ticket')").all();
       const fails = rows.filter((r) => r.kind === "auth.fail");
-      expect(fails.map((r) => r.credentialKind)).toEqual(["ticket"]);
-      expect(Number(fails[0]!.count)).toBeGreaterThanOrEqual(5);
+      // One row per closed reason word within the minute (CTRL-8), each a ticket failure.
+      expect(new Set(fails.map((r) => r.credentialKind))).toEqual(new Set(["ticket"]));
+      const reasons = fails.map((r) => (JSON.parse(String(r.details)) as { reason?: string }).reason);
+      expect(new Set(reasons).size).toBe(reasons.length);
+      expect(fails.reduce((n, r) => n + Number(r.count), 0)).toBeGreaterThanOrEqual(5);
       expect(rows.some((r) => r.kind === "auth.ticket")).toBe(true);
       expect(JSON.stringify(rows)).not.toContain(ticket);
     } finally {

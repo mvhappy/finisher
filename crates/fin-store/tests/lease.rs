@@ -476,8 +476,8 @@ fn sync_kind_requires_confirm() {
     let e = b.takeover(false).unwrap_err();
     assert_eq!(e.code, "LEASE_TAKEOVER_REFUSED");
     assert_eq!(e.details["reason"], "CONFIRM_REQUIRED");
-    // Stale: still never automatic.
-    o.advance(s(60));
+    // Stale (after 300 s on a sync folder, SYNC-8): still never automatic.
+    o.advance(s(310));
     held_elsewhere(b.try_acquire());
     o.advance(s(5));
     match b.try_acquire() {
@@ -807,7 +807,7 @@ fn a_deleted_record_on_a_sync_folder_is_re_taken_by_a_confirmed_takeover() {
     let c = FakeClock::new();
     let a = acquire(&dir, A, sync(&c));
     fs::remove_file(dir.join("lease.json")).unwrap();
-    c.advance(s(5));
+    c.advance(s(60)); // the next beat, a minute on a sync folder (SYNC-8)
     a.hooks().wait_exited();
     let mut a2 = contender(&dir, A, sync(&c));
     match a2.try_acquire() {

@@ -185,7 +185,7 @@ MyProject/
 
 **Names and temp files**
 - `<branch>` is `main` or a branch id `br<digits>` (4B; display names never reach the folder). Names are strict (`fin-store::names`), and only the canonical spelling parses (`lease.claim-12` does not). Anything else under `.finisher/` is a *foreign file* (§3.7). Segment names stay ASCII whatever the folder path.
-- Every file is written to `.~fin-<ulid>.tmp` in its destination directory, fsynced (`F_FULLFSYNC` on Apple with a plain `fsync` fallback, which smbfs needs), renamed **without replacing**, then the directory is fsynced (a no-op on Windows, where it is ACCESS_DENIED). This is `fsio::write_once`. A finished `.fseg`, `.fsnap` or manifest is never modified or overwritten.
+- Every file is written to `.~fin-<ulid>.tmp` in its destination directory, fsynced (`F_FULLFSYNC` on Apple with a plain `fsync` fallback, which smbfs needs), renamed **without replacing**, then the directory is fsynced (a no-op on Windows, where it is ACCESS_DENIED). This is `fsio::write_once`. The no-replace step is a hard link, or where hard links are unsupported or refused the kernel's no-replace rename, then a checked rename. "No hard links" is one classifier for every link in the folder (`fsio::links_unsupported`: `EPERM`, `EACCES`, `ENOTSUP`/`EOPNOTSUPP`, `ENOSYS`, `EINVAL`), shared with the `lease.json` publish, so a NAS share that refuses `link()` with `EACCES` can export and compact as well as hold the lease (SYNC-3, 2026-11-17). A finished `.fseg`, `.fsnap` or manifest is never modified or overwritten.
 - The exceptions are `lease.json` and the probe files: they are rewritten in place (`write_in_place`, which never creates a file), never renamed over. `lease.json` is created once like any other file, but published only by a no-replace step the file server decides (§3.5 "Files").
 - Lease and verification reads bypass the client cache (`read_uncached`).
 - Errors treated as transient and retried (`fsio::is_transient`): unix `EINTR`, `EAGAIN`, `EBUSY`, `ESTALE`; Windows 5 (access denied), 32 (sharing violation), 33 (lock violation), 64 (network name deleted). The S10 spike also retried `ENOENT`, `EIO` and `EACCES` and Windows 2 and 3; they stay out of this generic list on purpose: "missing" is an answer the lease relies on, a real `EIO` or permission error would cost every caller 1.5 s, and the lease holder rides out a cifs `soft` mount's `EIO` by its own retry up to the self-fence deadline (§3.5). The reasons are in `fsio::transient`. §3.13 validates this list.
@@ -235,6 +235,12 @@ A truncated file always decodes as *incomplete* (not arrived); any single damage
 - **Retries** reuse the exact bytes (and so the name) of the failed attempt while the lease is held. A file already in the folder that starts at the same seq, continues the same predecessor and holds exactly our next records is adopted rather than written twice.
 - **Crash between the rename and the marking:** the next import finds folder records whose `txId` **and** `txHash` the DB holds unexported. It marks them exported from that file and never applies them again. The same `txId` with a different `txHash` is a fork (`TxIdReused`, §3.6).
 - **Failures:** folder failures (unwritable, disk full, collision) don't fail the pass. They show as the status's `exportError`, the records stay unexported, and the export retries once per delay.
+- **Missing segments** (SYNC-2, 2026-11-17; `export::restore`). A segment the chain still needs can vanish from the folder (deleted by hand, lost by a sync client, an older copy of the folder restored). Every server would then wait for it for good (`waiting`), and one that takes the lease over would stay `CATCHING_UP`. So, before each export pass, the lease holder (also while `CATCHING_UP`, but not under a fork, a conflict copy, a newer format or an import error) re-writes every waited-for segment its database can reproduce:
+  - from its `segments` row, or, for an original a compaction replaced, the row of the pack that names it in `replaces` (a server that opened after the originals were deleted imported only the pack, so it has no row of them; the pack is written back and the chain resolves the original through it, as for any fresh reader, §3.9), and the `txs` rows it covers. A segment is encoded exactly as export encodes, a pack exactly as compaction does (§3.9: deterministic, `createdAt` the latest of the files it replaced, which is the records' latest `committedAt`), from the row's epoch, range and `replaces`;
+  - trying each candidate writer id (this server's ids, the writers of every segment it imported, kept in `meta` `segmentWriters` because the folder may no longer name the compactor anywhere, then the writers of the present segments) and each candidate predecessor (the known segments ending just before it) until the hash and name are the row's. Only the lost file itself, byte for byte, is ever written: a guess that does not reproduce the hash writes nothing. A hash no candidate reproduces is tried again only when a new writer id appears;
+  - with `write_once` behind the full lease check, then read back.
+  - Only once the import has waited for it for the directory-cache window (10 s; 65 s on a macOS network share, §3.6): a listing may not show a new file for that long, and a compaction's pack the listing does not show yet makes the originals it deleted look missing. On a sync folder only after 10 min (its client may still be delivering it, and a file created on two devices can come back as a conflict copy).
+  - Status warns **`SEGMENTS_MISSING`**: the segments re-written (for 24 h), and any segment the import has waited for for 60 s (10 min on a sync folder) that this server cannot write. A server that cannot restore one stays waiting (`CATCHING_UP` if it took the lease), and the fix is to put the file back.
 
 ### 3.5 Lease v3
 
@@ -244,10 +250,12 @@ This implements arch §27.9 "v3" in `fin-store::lease`. The module docs there ho
 
 | Parameter | NAS / network | Local disk | Sync folder |
 |---|---|---|---|
-| TTL / heartbeat | 10 s / 5 s | 10 s / 5 s | 10 s / 5 s (advisory) |
-| Stale after (server time) | **45 s** (arch §27.9 said 30 s) | 45 s | never automatic |
-| Takeover | automatic: two stale probes ≥ 5 s apart, each with round trip ≤ TTL/4 (2.5 s), **and** the record unchanged for ≥ 25 s by the observer's monotonic clock | same | only with `--confirm` |
-| Self-fence | last successful heartbeat + 2×TTL (20 s), suspend-aware monotonic clock | same | same |
+| TTL / heartbeat | 10 s / 5 s | 10 s / 5 s | **120 s / 60 s** (advisory; SYNC-8) |
+| Stale after (server time) | **45 s** (arch §27.9 said 30 s) | 45 s | 300 s, shown only: never automatic |
+| Takeover | automatic: two stale probes ≥ 5 s apart, each with round trip ≤ 2.5 s, **and** the record unchanged for ≥ 25 s (self-fence + heartbeat) by the observer's monotonic clock | same | only with `--confirm` (shown `Stale` after the same rule with 300 s unchanged) |
+| Self-fence | last successful heartbeat + 2×TTL (20 s), suspend-aware monotonic clock | same | 2×TTL (240 s) |
+
+**Sync folders (SYNC-8, 2026-11-17).** The lease there is advisory (a takeover always needs `--confirm`), and every write is a provider upload, and a download on every other device: at 5 s the heartbeat alone was over 17,000 uploads a day, plus a probe write per follower poll. So the holder beats once a minute (each beat re-probes, its 60 s-old sample being past `REPROBE_EVERY`: two small writes a minute), and the rest scales to keep the invariants: self-fence 2×TTL = 240 s leaves room for a failed beat's retries; `Stale` is shown only after 300 s, once the holder has fenced itself; the record must look unchanged for self-fence + heartbeat (300 s). A follower's poll writes no probe while `lease.json` holds another server's record it has seen unchanged for less than that (such a round could only say "held"); it probes once acquisition could proceed (the record unchanged that long, missing, released or its own) and on every `takeover`, which stamps its record in server time. Status then shows a sync holder's age as unknown.
 
 **Why 45 s.** Windows documents three client-side cache windows: `FileNotFoundCacheLifetime` 5 s, `DirectoryCacheLifetime` 10 s and `FileInfoCacheLifetime` 10 s. Add the measured client skew of about 10 s and the 5 s heartbeat, and the total is about 40 s, so 30 s was too tight.
 
@@ -283,7 +291,7 @@ This implements arch §27.9 "v3" in `fin-store::lease`. The module docs there ho
   - released by its holder's clean close (`released`) → free on local and network storage, confirmation needed from another server on a sync folder (see "Release on a clean close");
   - otherwise held, aged by this round's server time − the record's stamp.
 - **Staleness needs all of:**
-  - age > 45 s in two counting rounds ≥ 5 s apart, with no non-stale round between them;
+  - age > 45 s (300 s on a sync folder) in two counting rounds ≥ 5 s apart, with no non-stale round between them;
   - the identical record (or claim set) seen for ≥ 25 s (self-fence + heartbeat) by our own monotonic clock. A running holder rewrites it within 20 s or fences itself, so it is never taken over, however wrong either clock is;
   - observations no more than 90 s apart (older evidence is discarded).
 
@@ -300,7 +308,7 @@ This implements arch §27.9 "v3" in `fin-store::lease`. The module docs there ho
 - Every acquisition takes a fresh epoch, including automatic re-acquisition after `LEASE_LOST`, a restart, and a manual takeover.
 
 **Heartbeat and fencing**
-- One beat every 5 s:
+- One beat every 5 s (60 s on a sync folder, above):
   1. re-probe if due;
   2. **fence**: `lease.json` must still name our id and epoch, and no claim above our epoch younger than 45 s may exist (claims are the authority on epochs);
   3. right before writing, in memory: not dropped, not lost, deadline not passed (a beat can stall for any time on a hung share or a sleeping machine);
@@ -557,7 +565,7 @@ The first four come from the folder's content and need a person or an update, wh
 
 **Status** (`Store::status` → `fin project status`, `project.status`):
 - **Fields:** `projectId`, `storage`, `storageWarning`, `lease` (tagged by `state`: `held {epoch}` / `heldElsewhere {holder, epoch, ageServerMs}` / `stale {holder, epoch}` / `lost {reason}`), `leaseCheck`, `readOnly {reason, fix}`, `branches [{branch, name, parent, forkSeq, state, head, exportedThrough, generation}]` (4B added `name`, `parent`, `forkSeq`, `state`; `main` first, then by numeric id), `lastExportMs`, `exportError`, `importError`, `quarantine {count, origins, reasons}`, `foreign`, `waiting`, `pending`, `unknownBranches` (4B: branch directories whose `branch` record is not known yet; never read-only), `warnings [{code, message}]`, `incarnation`, and `compaction` (§3.9). `fin-node` adds `busy {operation, sinceMs}` (§3.10).
-- **Warnings:** `STORAGE_OVERRIDE`, `CLOCK_IGNORES_SLEEP`, `LEASE_CHECK`, `QUARANTINE`, `REWOUND`, `SPLIT_BRAIN_SUSPECTED`, `FOREIGN_FILES`, `INCOMPLETE_FILES`, `LOCKED_FILES`, `SERVER_ID_RENEWED`, `SYNC_ARRIVING`, `COMPACTION_ABANDONED`, `PROJECT_FILE_CONFLICT`, `DB_REBUILT`, `SALVAGE_INCOMPLETE`, `MISSING_FROM_FOLDER`, and in 4B `BRANCH_RECORDS_IGNORED` (inert `branch`/`branchSet` records, §4.1). Branch changes reach clients as `status` events; 4B adds no event type.
+- **Warnings:** `STORAGE_OVERRIDE`, `CLOCK_IGNORES_SLEEP`, `LEASE_CHECK`, `QUARANTINE`, `REWOUND`, `SPLIT_BRAIN_SUSPECTED`, `FOREIGN_FILES`, `INCOMPLETE_FILES`, `LOCKED_FILES`, `SERVER_ID_RENEWED`, `SYNC_ARRIVING`, `COMPACTION_ABANDONED`, `PROJECT_FILE_CONFLICT`, `DB_REBUILT`, `SALVAGE_INCOMPLETE`, `MISSING_FROM_FOLDER`, `SEGMENTS_MISSING` (§3.4 "Missing segments"), and in 4B `BRANCH_RECORDS_IGNORED` (inert `branch`/`branchSet` records, §4.1). Branch changes reach clients as `status` events; 4B adds no event type.
 
 Other foreign files are listed (`FOREIGN_FILES`) and otherwise ignored. The conflict-copy patterns are in §3.6.1.
 
@@ -576,7 +584,7 @@ Other foreign files are listed (`FOREIGN_FILES`) and otherwise ignored. The conf
 **Rebuild** (`fin-store::rebuild`, under the **exclusive** `db.lock`)
 - **When:**
   - **Missing:** no DB, and the project file carries a genesis;
-  - **Corrupt** (`rebuild::damaged`): a bad header, an unreadable schema or `meta` under our `application_id`, a foreign `application_id` whose `meta.projectId` is ours (only the header is damaged), or a failing `quick_check`. A foreign or newer DB is never rebuilt over;
+  - **Corrupt** (`rebuild::damaged`): a bad header, an unreadable schema or `meta` under our `application_id`, a foreign `application_id` whose `meta.projectId` is ours (only the header is damaged), or a failing `quick_check`. A foreign or newer DB is never rebuilt over. Only SQLite's corrupt and not-a-database answers and header failures count as damage: `SQLITE_BUSY`, `SQLITE_CANTOPEN` or an I/O error fails the open instead (`DB_ERROR`/`IO_ERROR`), so a healthy database is never swapped for one built from the folder (SYNC-7);
   - **Manual:** `fin project rebuild` (`Store::rebuild`, or `rebuild_project` with no server running).
 - **Locking:** a manual rebuild while another store holds the DB is `DB_IN_USE` (exit 5). Open's automatic rebuild waits ≤ 30 s for a racing open, then uses that open's DB.
 - **Steps:**
@@ -592,7 +600,7 @@ Other foreign files are listed (`FOREIGN_FILES`) and otherwise ignored. The conf
      - old quarantine rows come along (origin `salvage`, reason kept); id counters are MAX-merged; `projectDir`, `serverIds` and `salvageIncomplete` carry over;
      - the sources are the old DB, every kept `corrupt-*`/`replaced-*` copy not listed in its `meta` `salvagedFrom`, and stale `rebuild-*` builds;
      - tables are read by rowid ranges, skipping past bad pages, so one bad page loses only its rows. Anything unread is reported (`salvageComplete: false`, warning **`SALVAGE_INCOMPLETE`** naming the kept copy, persisted in `meta`).
-  5. A **manual** rebuild that would drop exported records the folder no longer holds is refused: **`REBUILD_WOULD_LOSE`** `{missing, exportedThrough, rebuiltThrough}` (exit 3), nothing swapped. An automatic (corrupt) rebuild proceeds and warns `MISSING_FROM_FOLDER`.
+  5. A **manual** rebuild that would drop exported records the folder no longer holds is refused: **`REBUILD_WOULD_LOSE`** `{missing, exportedThrough, rebuiltThrough}` (exit 3), nothing swapped. An automatic (corrupt) rebuild proceeds and warns `MISSING_FROM_FOLDER`, unless its own import pass reported an error (`importError`: the folder could not be listed, a record failed to apply): then it is **deferred**, **`REBUILD_DEFERRED`** `{projectId, path, problem, importError}` (exit 5), nothing swapped, and the next open tries again (SYNC-7, 2026-11-17). A history cut short where the folder could not be read is never swapped in for the damaged one. A missing DB (nothing to keep) and a manual rebuild still go ahead and report `importError`.
   6. Verify the new DB with the checks that need no replay.
   7. **Swap.** The old DB is renamed with its `-wal`/`-shm`, so SQLite never replays that WAL onto the new file and the kept copy still opens:
      - a damaged DB → `project.fdb.corrupt-<UTC ts>`;
@@ -793,7 +801,7 @@ A commit whose answer was lost in flight is looked up once with `tx.get` on a fr
 | 2 (usage: can never succeed as sent) | `TX_TOO_LARGE` |
 | 3 (validation, refused data) | `DB_TOO_NEW`, `NOT_A_PROJECT_DB`, `UNSUPPORTED_HASH`, `NEWER_FORMAT`, `INVALID_FORMAT`, `REPLAY_FAILED`, `BINDINGS_MISMATCH`, `CLIP_OVERLAP`, `CLIP_EMPTY`, `CLIP_NEGATIVE`, `INVALID_ID`, `RECORD_TOO_LARGE`, `DB_CORRUPT`, `REBUILD_WOULD_LOSE`, `GENESIS_MISMATCH`, `VERIFY_FAILED`, `PROJECT_COPY`, `PROJECT_ORIGINAL_UNREACHABLE`, `INVALID_NAME`; 4B: `NAME_TAKEN`, `BRANCH_ARCHIVED`, `NOTHING_TO_UNDO`, `NOTHING_TO_REDO` |
 | 4 (the project moved under you) | `PROJECT_READ_ONLY` (`details.reason` per §3.7), `LEASE_LOST`, `LEASE_TAKEOVER_REFUSED`, `SEGMENT_COLLISION`, `HISTORY_REWOUND`, `TX_SET_ASIDE` |
-| 5 (unavailable, transient) | `ENGINE_BUSY`, `DB_IN_USE` |
+| 5 (unavailable, transient) | `ENGINE_BUSY`, `DB_IN_USE`, `REBUILD_DEFERRED` |
 
 `SEGMENT_CORRUPT` is a verify finding (§3.8), not an error code. 4B reuses `INVALID_NAME`, `INVALID_OP`, `BRANCH_NOT_FOUND`, `NOT_FOUND` (`details.kind` `tx | merge | checkpoint | group`), `CONFLICT` (exit 4, with `details.conflicts`, §4.3) and `IDEM_KEY_REUSED`. Conflict reasons (`REMOVED`, `SAME_EDGE`, …) and no-op reasons are not error codes.
 

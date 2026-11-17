@@ -206,12 +206,6 @@ export class DeviceStore {
     this.#emit({ kind: "added", device: d });
   }
 
-  /** Forgets the device of `jkt` added in a transaction that rolled back (memory only). */
-  forgetByJkt(jkt: string): void {
-    const row = this.#byJkt.get(jkt);
-    if (row !== undefined) this.forget(row.id);
-  }
-
   /** Forgets a device whose `add` was rolled back with its transaction (memory only). */
   forget(id: string): void {
     const row = this.#rows.get(id);

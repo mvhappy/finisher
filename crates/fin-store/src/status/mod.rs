@@ -35,12 +35,18 @@
 //! - `LEASE_CHECK`: the last fencing check could not list `.finisher/` (the lease stands);
 //! - `SYNC_ARRIVING`: on a sync folder, segment files are placeholders, incomplete or locked
 //!   (they also hold `CATCHING_UP` after an acquisition);
+//! - `SEGMENTS_MISSING`: segment files the history needs vanished from the folder. This
+//!   server re-wrote them from its database (`export::restore`, listed for 24 h), or the
+//!   import has waited for them for [`missing_after`] (60 s; 10 min on a sync folder, whose
+//!   client may still be delivering them) and this server cannot write them;
 //! - `COMPACTION_ABANDONED`: a compaction manifest whose packs or segments do not check out
 //!   against the folder: nothing it names is deleted;
 //! - `PROJECT_FILE_CONFLICT`: a sync conflict copy of `finisher.project.json` sits in the
 //!   project folder (warning only: the copy is never read).
 
 mod warnings;
+
+pub(crate) use warnings::missing_after;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -182,6 +188,8 @@ pub struct ProjectStatus {
 pub(crate) struct Follow {
     foreign: Vec<String>,
     waiting: Vec<String>,
+    /// When each hash in `waiting` was first seen waiting (the store's clock).
+    waiting_since: HashMap<String, std::time::Instant>,
     pending: Vec<String>,
     unknown_branches: Vec<String>,
     import_error: Option<CoreError>,
@@ -221,13 +229,25 @@ impl Follow {
         !self.arriving_files.is_empty()
     }
 
-    /// What an import pass `r` found; `copies`: [`project_file_copies`], read with it.
+    /// Each waiting segment and how long it has waited, by `now`.
+    pub(crate) fn waiting_for(
+        &self,
+        now: std::time::Instant,
+    ) -> impl Iterator<Item = (&str, std::time::Duration)> {
+        self.waiting_since
+            .iter()
+            .map(move |(h, t)| (h.as_str(), now.saturating_duration_since(*t)))
+    }
+
+    /// What an import pass `r` that started at `now` found; `copies`:
+    /// [`project_file_copies`], read with it.
     pub(crate) fn observe(
         &mut self,
         r: &ImportReport,
         kind: StorageKind,
         project_dir: &Path,
         copies: Vec<String>,
+        now: std::time::Instant,
     ) {
         self.import_error = r.error.clone();
         self.project_file_copies = copies;
@@ -240,6 +260,11 @@ impl Follow {
             .map(|f| f.path.to_string_lossy().into_owned())
             .collect();
         self.waiting = r.waiting.clone();
+        self.waiting_since = self
+            .waiting
+            .iter()
+            .map(|h| (h.clone(), self.waiting_since.get(h).copied().unwrap_or(now)))
+            .collect();
         self.pending = r.pending.clone();
         self.unknown_branches = r.unknown_branches.clone();
         let segments = project_dir.join(".finisher").join("segments");

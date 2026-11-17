@@ -183,6 +183,28 @@ describe("pairing", () => {
     expect(pairing.approve(CONSOLE, pendingId).jkt).toBe(key.jkt);
   });
 
+  test("a failed approval for a key that is already a device's leaves that device alone (CTRL-4)", async () => {
+    const { pairing, devices } = setup();
+    const { pendingId, key } = await redeemNew(pairing, pairing.offer(CONSOLE, {}).link);
+    // The key became a device's by another path meanwhile (a second request, the self offer).
+    const live = devices.add({ name: "Tablet", platform: "ios", jwk: key.jwk, jkt: key.jkt, approvedBy: "console:console" });
+    expect(await codeOf(() => pairing.approve(CONSOLE, pendingId))).toBe("INVALID_REQUEST");
+    expect(devices.byJkt(key.jkt)?.id).toBe(live.id);
+    expect(devices.get(live.id)).toBeDefined();
+  });
+
+  test("a key that already waits for approval cannot redeem a second offer (CTRL-4)", async () => {
+    const { pairing, devices } = setup();
+    const first = await redeemNew(pairing, pairing.offer(CONSOLE, {}).link);
+    const second = pairing.offer(CONSOLE, {});
+    const again = pairing.redeem({ ...fragmentOf(second.link), device: { name: "Tablet", platform: "ios", jwk: first.key.jwk } }, ctx);
+    expect(await codeOf(again)).toBe("INVALID_REQUEST");
+    // The refused redeem did not consume the second offer.
+    expect((await redeemNew(pairing, second.link)).pendingId).toMatch(/^[0-9A-Za-z]{26}$/);
+    const device = pairing.approve(CONSOLE, first.pendingId);
+    expect(devices.byJkt(first.key.jkt)?.id).toBe(device.id);
+  });
+
   test("bad_secret_does_not_consume", async () => {
     const { pairing } = setup();
     const offer = pairing.offer(CONSOLE, {});
@@ -285,6 +307,58 @@ describe("pairing", () => {
     expect(await codeOf(() => again.approve(CONSOLE, waiting.pendingId))).toBe("NOT_FOUND");
   });
 
+  test("ended offers and requests are deleted a day after they expired, in batches (CTRL-7)", async () => {
+    const { pairing } = setup();
+    const rows = () => ({
+      offers: (store.db.prepare("SELECT COUNT(*) AS n FROM pair_offers").get() as { n: number }).n,
+      pending: (store.db.prepare("SELECT COUNT(*) AS n FROM pair_pending").get() as { n: number }).n,
+    });
+    const a = await redeemNew(pairing, pairing.offer(CONSOLE, {}).link);
+    pairing.approve(CONSOLE, a.pendingId);
+    const r = await redeemNew(pairing, pairing.offer(CONSOLE, {}).link);
+    pairing.reject(CONSOLE, r.pendingId);
+    pairing.offer(CONSOLE, { ttlS: 60 });
+    expect(rows()).toEqual({ offers: 3, pending: 2 });
+    // Ended, but not yet a day past their expiry: kept (a restarted device's status reads them).
+    now += 12 * 60 * MIN;
+    pairing.sweep();
+    expect(rows()).toEqual({ offers: 3, pending: 2 });
+    now += 12 * 60 * MIN + 10 * MIN;
+    pairing.sweep();
+    expect(rows()).toEqual({ offers: 0, pending: 0 });
+    // A long backlog goes 500 rows a statement, the next sweep going on at once.
+    const old = now - 2 * 24 * 60 * MIN;
+    const offer = store.db.prepare("INSERT INTO pair_offers (id, secretHash, label, self, createdBy, createdAt, expiresAt, state) VALUES (?, 'h', NULL, 0, 'console:console', ?, ?, 'used')");
+    const req = store.db.prepare("INSERT INTO pair_pending (id, offerId, deviceName, platform, jwk, jkt, safetyCode, redeemedAt, remote, expiresAt, state) VALUES (?, 'o', 'n', 'ios', '{}', ?, NULL, ?, NULL, ?, 'expired')");
+    for (let i = 0; i < 700; i++) {
+      offer.run(`o${i}`, old, old);
+      req.run(`p${i}`, `k${i}`, old, old);
+    }
+    // A waiting request and an open offer are never deleted, however old.
+    store.db.prepare("INSERT INTO pair_offers (id, secretHash, label, self, createdBy, createdAt, expiresAt, state) VALUES ('open', 'h', NULL, 0, 'c', ?, ?, 'open')").run(old, old);
+    store.db.prepare("INSERT INTO pair_pending (id, offerId, deviceName, platform, jwk, jkt, safetyCode, redeemedAt, remote, expiresAt, state) VALUES ('wait', 'o', 'n', 'ios', '{}', 'k', NULL, ?, NULL, ?, 'pending')").run(old, old);
+    now += MIN;
+    pairing.sweep();
+    expect(rows()).toEqual({ offers: 201, pending: 201 });
+    pairing.sweep();
+    expect(rows()).toEqual({ offers: 1, pending: 1 });
+  });
+
+  test("endAll ends every open offer and waiting request on the stream (CTRL-5)", async () => {
+    const { pairing } = setup();
+    const offer = pairing.offer(CONSOLE, {});
+    const waiting = await redeemNew(pairing, pairing.offer(CONSOLE, {}).link);
+    const fiber = Effect.runFork(Stream.runCollect(Stream.take(pairing.pending(), 2)));
+    await new Promise((r) => setTimeout(r, 20));
+    pairing.endAll("rotation");
+    const items = Array.from((await Effect.runPromise(Fiber.join(fiber))) as Iterable<Record<string, unknown>>);
+    expect(items[1]).toEqual({ kind: "ended", pendingId: waiting.pendingId, state: "expired" });
+    expect(pairing.openOffers()).toBe(0);
+    expect(await codeOf(redeemNew(pairing, offer.link))).toBe("PAIRING_EXPIRED");
+    expect(await codeOf(() => pairing.approve(CONSOLE, waiting.pendingId))).toBe("PAIRING_EXPIRED");
+    expect((store.db.prepare("SELECT state FROM pair_offers").all() as Array<{ state: string }>).map((r) => r.state).sort()).toEqual(["expired", "used"]);
+  });
+
   test("the link carries few routes, so the QR code stays small", () => {
     const capped = linkRoutes(ROUTES);
     expect(capped.map((r) => r.kind)).toEqual(["public", "tailscale", "lan"]);
@@ -303,9 +377,10 @@ describe("the pairing endpoints", () => {
   async function front(pairing: Pairing, audit: Audit) {
     let port = 0;
     const nonces = new Nonces(clock);
+    const verifier = new DpopVerifier(nonces, clock);
     const routes = pairRoutes({
       pairing,
-      verifier: new DpopVerifier(nonces, clock),
+      verifier,
       env: env(),
       audit,
       allowedOrigins: () => [`http://127.0.0.1:${port}`],
@@ -327,7 +402,7 @@ describe("the pairing endpoints", () => {
         req.on("error", reject);
         req.end(JSON.stringify(body));
       });
-    return { post, port: () => port, setRemote: (r: string) => (remote = r), nonces };
+    return { post, port: () => port, setRemote: (r: string) => (remote = r), nonces, verifier };
   }
 
   test("redeem_rate_limits: 10 a minute per address, 30 per server", async () => {
@@ -375,6 +450,83 @@ describe("the pairing endpoints", () => {
     pairing.approve(CONSOLE, pendingId);
     const approved = await f.post("/pair/status", { pendingId }, { dpop: await prove(k, nonce) });
     expect(approved.body).toMatchObject({ state: "approved", environment: { envId: "01envenvenvenvenvenvenvenv" } });
+  });
+});
+
+describe("the status endpoint's admission (CTRL-1)", () => {
+  const servers: Server[] = [];
+  afterEach(async () => {
+    for (const s of servers.splice(0)) await new Promise((r) => s.close(r));
+  });
+
+  async function pendingOn(pairing: Pairing) {
+    const nonces = new Nonces(clock);
+    const verifier = new DpopVerifier(nonces, clock);
+    let port = 0;
+    let remote = "192.0.2.30";
+    const routes = pairRoutes({ pairing, verifier, env: env(), audit: new Audit(store, clock), allowedOrigins: () => [`http://127.0.0.1:${port}`], routeOf: () => "loopback", clock });
+    const server = createServer(makeFront(routes, loopbackPolicy(() => port, () => []), nonces, { remoteOf: () => remote }));
+    servers.push(server);
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    port = (server.address() as AddressInfo).port;
+    const status = async (key: Awaited<ReturnType<typeof deviceKey>>, pendingId: string) => {
+      const dpop = await new SignJWT({ jti: `j${Math.random()}`, htm: "POST", htu: `http://127.0.0.1:${port}/pair/status`, iat: Math.floor(now / 1000), nonce: nonces.current() })
+        .setProtectedHeader({ typ: "dpop+jwt", alg: "ES256", jwk: key.jwk })
+        .sign(key.privateKey);
+      return new Promise<{ status: number; body: Record<string, unknown> }>((resolve, reject) => {
+        const req = request({ host: "127.0.0.1", port, method: "POST", path: "/pair/status", headers: { host: `127.0.0.1:${port}`, "content-type": "application/json", dpop } }, (res) => {
+          let t = "";
+          res.on("data", (d) => (t += d));
+          res.on("end", () => resolve({ status: res.statusCode ?? 0, body: t ? JSON.parse(t) : {} }));
+        });
+        req.on("error", reject);
+        req.end(JSON.stringify({ pendingId }));
+      });
+    };
+    return { verifier, status, setRemote: (r: string) => (remote = r) };
+  }
+
+  test("a flood of status polls by one pending key is rate limited and bounded in the replay cache", async () => {
+    const { pairing } = setup();
+    const f = await pendingOn(pairing);
+    const a = await redeemNew(pairing, pairing.offer(CONSOLE, {}).link);
+    const answers: number[] = [];
+    for (let i = 0; i < 40; i++) answers.push((await f.status(a.key, a.pendingId)).status);
+    expect(answers.slice(0, 30).every((s) => s === 200)).toBe(true);
+    expect(answers.slice(30).every((s) => s === 429)).toBe(true);
+    // Only the admitted polls were remembered: the refused ones took no room.
+    expect(f.verifier.remembered).toBe(30);
+    // Another request's polls still get in, from another address.
+    f.setRemote("192.0.2.31");
+    const b = await redeemNew(pairing, pairing.offer(CONSOLE, {}).link);
+    expect((await f.status(b.key, b.pendingId)).body).toEqual({ state: "pending" });
+  });
+
+  test("an ended request's answer is given without remembering its proof", async () => {
+    const { pairing } = setup();
+    const f = await pendingOn(pairing);
+    const a = await redeemNew(pairing, pairing.offer(CONSOLE, {}).link);
+    const r = await redeemNew(pairing, pairing.offer(CONSOLE, {}).link);
+    pairing.approve(CONSOLE, a.pendingId);
+    pairing.reject(CONSOLE, r.pendingId);
+    for (let i = 0; i < 5; i++) {
+      expect((await f.status(a.key, a.pendingId)).body).toMatchObject({ state: "approved" });
+      expect(((await f.status(r.key, r.pendingId)).body.error as { code: string }).code).toBe("PAIRING_REJECTED");
+      // A live key naming another request is not remembered either.
+      expect(((await f.status(a.key, r.pendingId)).body.error as { code: string }).code).toBe("NOT_FOUND");
+    }
+    expect(f.verifier.remembered).toBe(0);
+  });
+
+  test("60 status requests a minute per address", async () => {
+    const { pairing } = setup();
+    const f = await pendingOn(pairing);
+    const a = await redeemNew(pairing, pairing.offer(CONSOLE, {}).link);
+    pairing.reject(CONSOLE, a.pendingId);
+    for (let i = 0; i < 60; i++) expect((await f.status(a.key, a.pendingId)).status).toBe(403);
+    expect((await f.status(a.key, a.pendingId)).status).toBe(429);
+    now += MIN;
+    expect((await f.status(a.key, a.pendingId)).status).toBe(403);
   });
 });
 
