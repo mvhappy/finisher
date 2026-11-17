@@ -115,6 +115,9 @@ export function pluginProgram(deps: PluginFamilyDeps, job: Parameters<typeof plu
         // The one package in the store; Node itself outside server data.
         { path: rt.storeDir, mode: "read" },
         ...(rt.runtime === "node" ? [{ path: rt.path, mode: "read" as const }] : []),
+        // With `fs pluginData`, the caller's data directory in its mode (7C's `plugin_input`
+        // takes exactly `plugins/data/…` or `plugins/authdata/…`; audit PLUG-2).
+        ...(data === undefined ? [] : [{ path: data.path, mode: data.write ? ("readWrite" as const) : ("read" as const) }]),
       ],
       limits: PLUGIN_LIMITS,
     },
