@@ -758,10 +758,8 @@ mod windows_h264 {
         );
     }
 
-    /// `master-16x9-2160p` (H.264 at 45 Mb/s) carries AAC at 320 kb/s, which Microsoft's AAC
-    /// encoder does not make (96–192 kb/s): the export is refused, typed, before any frame
-    /// (owner question in TASKS.md: refuse such a template at preflight on Windows, or cap the
-    /// bitrate). T5 at 2160p waits for that answer.
+    /// `master-16x9-2160p` (H.264 at 45 Mb/s, AAC at 320 kb/s, which Microsoft's AAC encoder
+    /// takes for stereo): T5 at 2160p through Microsoft's H.264 MFT.
     #[test]
     fn t5_h264_ms_mft_master_2160p() {
         if !h264_or_skip("t5_h264_ms_mft_master_2160p") {
@@ -769,12 +767,16 @@ mod windows_h264 {
         }
         let fx = two_cuts();
         let params = params(&fx.p, "master-16x9-2160p", q("3/2"), q("5/2"));
-        let job = render_support::job(&fx.p);
-        let e = render_support::run(&job, &params).error().clone();
-        assert_eq!(e.code, "CODEC_UNAVAILABLE", "{e:?}");
-        assert_eq!(e.details["backend"], "mediafoundation", "{e:?}");
-        assert_eq!(e.details["reason"], "bitrate", "{e:?}");
-        assert_eq!(e.details["bitrate"], 320_000, "{e:?}");
+        let (job, report) = render(&fx.p, &params);
+        assert_ms_mft("master", &report);
+        assert_eq!(report.audio.encoder, "mediafoundation");
+        t5(
+            "h264_ms_mft_master_2160p",
+            &fx,
+            &params,
+            &job.out().join("export.mp4"),
+            &report,
+        );
     }
 
     /// This machine has a hardware H.264 encoder MFT (its proxies use it), yet the export's
