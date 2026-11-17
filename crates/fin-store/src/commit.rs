@@ -190,41 +190,61 @@ fn with_tx_id(mut e: CoreError, tx_id: &str) -> CoreError {
     e
 }
 
-/// `existing`, the commit `tx`'s id names, unless both hold an `argsHash` and they differ,
-/// or `tx` names another branch (D3, readiness audit NODE-7).
+/// `existing`, the commit `tx`'s id names, unless it is outside the commit's scope
+/// ([`same_scope`]: D3, readiness audit NODE-7).
 fn same_args(
     conn: &rusqlite::Connection,
     tx: &Tx,
     existing: CommittedTx,
 ) -> Result<CommittedTx, StoreError> {
-    let existing = same_args_hash(tx.args_hash.as_deref(), existing)?;
-    same_branch(conn, &tx.branch, existing)
+    let bound = existing.tx.branch.clone();
+    same_scope(conn, tx.args_hash.as_deref(), &tx.branch, &bound, existing)
 }
 
-/// `existing`, unless the branch reference `r` resolves to another branch than the one its
-/// key committed to: `IDEM_KEY_REUSED` (`details {txId, rev, branch, requestedBranch}`). A
+/// `existing` (the record a keyed request's idempotency key names), unless the request is
+/// outside the key's scope (owner decision D3: principal + project + branch + kind + args
+/// hash; the project is the store's, the kind each caller's own `Link` check): both hold an
+/// `argsHash` and they differ (`IDEM_KEY_REUSED {txId, rev, committedOps}`), or `requested`,
+/// the request's branch reference, resolves to another branch than `bound`, the one the key is
+/// bound to (`IDEM_KEY_REUSED {txId, rev, branch, requestedBranch}`). `bound` is the record's
+/// own branch (a commit's, an undo's, a merge's or pick's target, a fork's parent), or the
+/// branch a `branchSet` sets. One check for every keyed write: a commit and each history write.
+pub(crate) fn same_scope(
+    conn: &rusqlite::Connection,
+    args_hash: Option<&str>,
+    requested: &str,
+    bound: &str,
+    existing: CommittedTx,
+) -> Result<CommittedTx, StoreError> {
+    let existing = same_args_hash(args_hash, existing)?;
+    same_branch(conn, requested, bound, existing)
+}
+
+/// `existing`, unless the branch reference `r` resolves to another branch than `bound`, the one
+/// its key is bound to: `IDEM_KEY_REUSED` (`details {txId, rev, branch, requestedBranch}`). A
 /// reference that names no branch now (renamed or archived since) leaves the key's own
 /// branch standing: the retry is answered from the log.
 fn same_branch(
     conn: &rusqlite::Connection,
     r: &str,
+    bound: &str,
     existing: CommittedTx,
 ) -> Result<CommittedTx, StoreError> {
-    if r == existing.tx.branch {
+    if r == bound {
         return Ok(existing);
     }
     match crate::branch::index::resolve(conn, r) {
-        Ok(info) if info.id != existing.tx.branch => Err(CoreError::new(
+        Ok(info) if info.id != bound => Err(CoreError::new(
             "IDEM_KEY_REUSED",
             format!(
                 "txId {} already committed to branch {} at rev {}, not to {}",
-                existing.tx.tx_id, existing.tx.branch, existing.rev, info.id
+                existing.tx.tx_id, bound, existing.rev, info.id
             ),
         )
         .with_details(json!({
             "txId": existing.tx.tx_id,
             "rev": existing.rev,
-            "branch": existing.tx.branch,
+            "branch": bound,
             "requestedBranch": info.id,
         }))
         .with_fix("use a new idempotency key (txId) for a commit to another branch")
