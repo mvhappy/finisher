@@ -41,13 +41,12 @@ fn branches_of(json: &str) -> Vec<String> {
     let Ok(w) = serde_json::from_str::<Written>(json) else {
         return vec![];
     };
-    let mut out: Vec<String> = w
-        .tx
-        .into_iter()
-        .chain(w.record.map(|r| r.tx))
-        .chain(w.committed.into_iter().flatten().map(|r| r.tx))
-        .map(|t| t.branch)
-        .collect();
+    let mut out: Vec<String> =
+        w.tx.into_iter()
+            .chain(w.record.map(|r| r.tx))
+            .chain(w.committed.into_iter().flatten().map(|r| r.tx))
+            .map(|t| t.branch)
+            .collect();
     out.sort();
     out.dedup();
     out
