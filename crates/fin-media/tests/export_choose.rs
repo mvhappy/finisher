@@ -717,6 +717,33 @@ fn static_aac_linux_and_windows() {
     }
 }
 
+/// Media Foundation's AAC encoder takes a set of stereo bitrates (6C Task 16): a template asking
+/// for another (a pack's 200 kb/s, inside the template bounds) is refused at the choice on
+/// Windows, typed and with the set in its fix, not at encode; vo-aacenc (Linux) takes it.
+#[test]
+fn windows_aac_bitrate_checked_at_the_choice() {
+    let mut odd = t("test-av1-aac").clone();
+    odd.audio.bitrate = 200_000;
+    let e = choose::encoders(&odd, &CapsView::Static, Os::Windows).unwrap_err();
+    let m = missing(&e);
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert_eq!(
+        (&m[0]["codec"], &m[0]["reason"]),
+        (&json!("aac"), &json!("bitrate"))
+    );
+    let fix = e.fix.as_deref().unwrap_or("");
+    assert!(fix.contains("320") && fix.contains("96"), "{e:?}");
+    assert_eq!(
+        backends(&choose::encoders(&odd, &CapsView::Static, Os::Linux).unwrap()).1,
+        ["vo-aacenc"]
+    );
+    for bitrate in [96_000, 192_000, 320_000] {
+        odd.audio.bitrate = bitrate;
+        let e = choose::encoders(&odd, &CapsView::Static, Os::Windows).unwrap();
+        assert_eq!(backends(&e).1, ["mediafoundation"], "{bitrate}");
+    }
+}
+
 fn h264_row(encoders: Vec<CapBackend>) -> CodecCaps {
     row(VideoCodec::H264, Profile::High, encoders, vec![])
 }

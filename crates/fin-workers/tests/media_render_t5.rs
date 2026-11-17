@@ -714,7 +714,7 @@ mod windows_h264 {
     use super::*;
 
     fn h264_or_skip(name: &str) -> bool {
-        if !gpu_or_skip(name) {
+        if !media_support::platform_gpu_or_skip(name) {
             return false;
         }
         if fin_codecs::mf::media_foundation() {
@@ -726,6 +726,16 @@ mod windows_h264 {
         );
         eprintln!("notice: {name}: no Media Foundation here; skipped");
         false
+    }
+
+    /// Every decoded frame's id is the nearest-frame rule's, in the picture's viewport.
+    fn ids_exact(fx: &Fx, params: &RenderParams, out: &Path) {
+        let vp = viewport(&fx.p, params);
+        let n = each_frame(out, |n, f| {
+            let got = read_id_y(&picture_y(f, &vp), vp.width, vp.height);
+            assert_eq!(got, Some(fx.expected_at(params, n).0), "frame {n}");
+        });
+        assert_eq!(n as u64, range(&fx.p, params.from, params.to).frames);
     }
 
     fn assert_ms_mft(row: &str, report: &ExportReport) {
@@ -756,6 +766,7 @@ mod windows_h264 {
             &job.out().join("export.mp4"),
             &report,
         );
+        ids_exact(&fx, &params, &job.out().join("export.mp4"));
     }
 
     /// `master-16x9-2160p` (H.264 at 45 Mb/s, AAC at 320 kb/s, which Microsoft's AAC encoder
@@ -777,6 +788,7 @@ mod windows_h264 {
             &job.out().join("export.mp4"),
             &report,
         );
+        ids_exact(&fx, &params, &job.out().join("export.mp4"));
     }
 
     /// This machine has a hardware H.264 encoder MFT (its proxies use it), yet the export's

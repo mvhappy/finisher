@@ -73,6 +73,20 @@ pub static AUDIO_BACKENDS: &[AudioBackendEntry] = &[
     },
 ];
 
+/// The stereo bitrates Media Foundation's AAC encoder takes (`MF_MT_AUDIO_AVG_BYTES_PER_SECOND`
+/// × 8, AAC Profile level 2), measured on Windows 11 build 26300 at 44.1 and 48 kHz: the export
+/// choice refuses another for `mediafoundation` (exports are stereo), and `fin-codecs` opens
+/// the encoder with the same set (6C Task 16).
+pub const MEDIAFOUNDATION_AAC_STEREO_BITRATES: &[u32] =
+    &[96_000, 128_000, 160_000, 192_000, 256_000, 320_000];
+
+/// Whether the encoder backend `name` takes `codec` at `bitrate` (stereo): every backend but
+/// Media Foundation's AAC encoder takes what the template bounds allow.
+pub fn encodes_at(name: &str, codec: AudioCodec, bitrate: u32) -> bool {
+    !(name == "mediafoundation" && codec == AudioCodec::Aac)
+        || MEDIAFOUNDATION_AAC_STEREO_BITRATES.contains(&bitrate)
+}
+
 /// The audio backend called `name`.
 pub fn audio_backend(name: &str) -> Option<&'static AudioBackendEntry> {
     AUDIO_BACKENDS.iter().find(|b| b.name == name)

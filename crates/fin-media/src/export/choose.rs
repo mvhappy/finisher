@@ -150,7 +150,7 @@ pub fn encoders_for(
         "the export choice is for Export or QaRender, not {purpose:?}"
     );
     let video = video(t, caps, os, purpose);
-    let audio = audio(t.audio.codec, caps, os, purpose);
+    let audio = audio(t.audio.codec, t.audio.bitrate, caps, os, purpose);
     match (video, audio) {
         (Ok(video), Ok(audio)) => Ok(ExportEncoders { video, audio }),
         (v, a) => Err(refusal(
@@ -327,6 +327,7 @@ fn video(
 
 fn audio(
     codec: AudioCodec,
+    bitrate: u32,
     caps: &CapsView,
     os: Os,
     purpose: EncodePurpose,
@@ -364,6 +365,24 @@ fn audio(
             (listed, guidance)
         }
     };
+    // A backend that does not take the template's bitrate (Media Foundation's AAC set).
+    let (listed, off_rate): (Vec<_>, Vec<_>) = (listed.into_iter())
+        .partition(|(name, _, _)| crate::backend_audio::encodes_at(name, codec, bitrate));
+    if listed.is_empty()
+        && let Some((name, _, _)) = off_rate.first()
+    {
+        let kbps: Vec<String> = (crate::backend_audio::MEDIAFOUNDATION_AAC_STEREO_BITRATES.iter())
+            .map(|b| (b / 1000).to_string())
+            .collect();
+        let fix = format!(
+            "{name} encodes AAC at {} kb/s only: use a template with one of those",
+            kbps.join(", ")
+        );
+        let mut m = Missing::new(json!(codec), None, "bitrate", vec![]);
+        m.item["bitrate"] = json!(bitrate);
+        m.fixes.push(fix);
+        return Err(m);
+    }
     let mut refused = None;
     let candidates: Vec<Candidate> = listed
         .into_iter()

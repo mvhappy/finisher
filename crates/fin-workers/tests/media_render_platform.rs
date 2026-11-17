@@ -64,4 +64,14 @@ fn n_edition_refused_with_feature_pack_fix() {
             .contains("Media Feature Pack"),
         "{e:?}"
     );
+    // AAC too: the N edition's answer lists no AAC encoder, with the same guidance.
+    let aac = missing
+        .iter()
+        .find(|m| m["codec"] == "aac")
+        .expect("AAC missing");
+    assert_eq!(aac["reason"], "noEncoder", "{e:?}");
+    assert!(
+        (aac["guidance"].as_array().unwrap().iter()).any(|g| g == "mediaFeaturePack"),
+        "{e:?}"
+    );
 }

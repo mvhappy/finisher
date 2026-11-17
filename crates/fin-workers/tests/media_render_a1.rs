@@ -39,6 +39,8 @@ use fin_media::jobs::RenderParams;
 use fin_media::jobs::render::{ExportReport, audio_sample_at};
 use fin_media::testing::sync::{beep, beep_onsets, flash_frames, mean_luma, sync_picture};
 use media_support::gpu_or_skip;
+#[cfg(windows)]
+use media_support::platform_gpu_or_skip;
 use render_support::{
     Media, asset_id, av1_clip, clip, decoded_audio, each_frame, integrated, long_tests, params,
     pass2, project, q, range, render,
@@ -558,19 +560,10 @@ fn mix_digest_equal_for_pcm_sources() {
     }
 }
 
-/// Media Foundation's AAC encoder's loudness bound on this programme: it decodes the band-limited
-/// pink noise 0.115 LU quieter at 192 kb/s (measured on Windows 11 build 26300: −14.119 against
-/// −14.004 LUFS), while tones of 8–18 kHz come back 0.05 dB low, flat: the codec, not the
-/// export. Above A1's ±0.1 LU, so an owner question (TASKS.md, 6E Task 21) until answered.
-#[cfg(windows)]
-const AAC_MF_LU: f64 = 0.15;
-
-/// Media Foundation's AAC encoder (Windows, 6C Task 16, 6E Task 21): A1 through the export, at
-/// [`AAC_MF_LU`] for the loudness.
 #[cfg(windows)]
 #[test]
 fn a1_aac_mf() {
-    if !gpu_or_skip("a1_aac_mf") {
+    if !platform_gpu_or_skip("a1_aac_mf") {
         return;
     }
     let (_d, root) = dir();
@@ -584,7 +577,7 @@ fn a1_aac_mf() {
         &params,
         &job.out().join("export.mp4"),
         &report,
-        AAC_MF_LU,
+        A1_LU,
     );
 }
 
@@ -593,7 +586,7 @@ fn a1_aac_mf() {
 #[cfg(windows)]
 #[test]
 fn aac_mf_priming_exact() {
-    if !gpu_or_skip("aac_mf_priming_exact") {
+    if !platform_gpu_or_skip("aac_mf_priming_exact") {
         return;
     }
     let (_d, root) = dir();
