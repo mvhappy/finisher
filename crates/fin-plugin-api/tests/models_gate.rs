@@ -240,3 +240,48 @@ fn model_gate_refuses_in_bundled_warns_elsewhere() {
     r.retain(|c| c != "PLUGIN_CONTRIBUTION_UNSUPPORTED");
     assert_eq!(r, ["MODEL_LICENCE_REFUSED"]);
 }
+
+/// PLUG-3 (audit, 2026-11-17; amended Decision 9): non-commercial weights are refused from every
+/// source, never only a plan warning; no-derivatives and share-alike are off the list like any
+/// other licence: refused bundled, a `modelLicence` warning from registry and dev.
+#[test]
+fn model_gate_nc_refused_for_registry_and_dev() {
+    let pack = |license: &str| set(fixture("code-native"), "/models/0/license", json!(license));
+    let dev = |v: Value| set(v, "/id", json!("@dev/tools"));
+    for source in [SourceClass::Registry, SourceClass::Dev] {
+        let v = pack("CC-BY-NC-4.0");
+        let v = if source == SourceClass::Dev {
+            dev(v)
+        } else {
+            v
+        };
+        let errs = check_with(&v, &MemFiles::full(), &ctx(source)).unwrap_err();
+        assert_eq!(
+            reasons(Err(errs.clone())),
+            ["licenceNonCommercial"],
+            "{source:?}"
+        );
+        assert_eq!(errs[0].details["path"], "/models/0/license", "{source:?}");
+        for off_list in ["CC-BY-ND-4.0", "CC-BY-SA-4.0"] {
+            let v = pack(off_list);
+            let v = if source == SourceClass::Dev {
+                dev(v)
+            } else {
+                v
+            };
+            let m = check_with(&v, &MemFiles::full(), &ctx(source))
+                .unwrap_or_else(|e| panic!("{source:?} {off_list}: {e:?}"));
+            let w = licence_warnings(&m);
+            assert_eq!(w.len(), 1, "{source:?} {off_list}");
+            assert_eq!(w[0].code, "modelLicence");
+            assert_eq!(
+                w[0].details,
+                json!({ "model": "tiny-model", "license": off_list })
+            );
+        }
+    }
+    for off_list in ["CC-BY-ND-4.0", "CC-BY-SA-4.0"] {
+        let v = set(speech(), "/models/2/license", json!(off_list));
+        assert_eq!(model_reasons(&v), ["MODEL_LICENCE_REFUSED"], "{off_list}");
+    }
+}
