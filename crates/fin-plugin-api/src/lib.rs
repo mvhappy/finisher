@@ -13,6 +13,7 @@
 pub mod approval;
 pub mod content_ref;
 pub mod contribution;
+pub mod effect_kinds;
 pub mod licence;
 pub mod manifest;
 pub mod permission;

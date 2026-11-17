@@ -3,7 +3,7 @@
 //! dropped silently.
 
 use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use fin_jobhost::spawner::{PathGrant, Role, SpawnRequest};
 use fin_jobs::FileMode;
@@ -20,6 +20,10 @@ pub const CACHE_DIRS: &[&str] = &["fonts", "cache", "gpu-shader-cache"];
 /// Where a plugin's model files are (`<serverData>/plugins/models`, sp8 8C): the only `read`
 /// grants inside server data a plugin may get besides its package.
 pub const MODELS_DIR: &str = "plugins/models";
+/// The two roots of a plugin's data directory in server data (sp8 §3.5 as built) and the
+/// depth of the directory under each: `plugins/data/@pub/name/<project|_>` (shared) and
+/// `plugins/authdata/@pub/name/<project|_>/<authorityKey>` (per authority).
+pub const PLUGIN_DATA_ROOTS: &[(&str, usize)] = &[("plugins/data", 3), ("plugins/authdata", 4)];
 /// The device nodes a plugin may be granted: render nodes only (never `card*`, a tty or
 /// `/dev/fuse`).
 const RENDER_NODE_PREFIX: &str = "renderD";
@@ -29,6 +33,19 @@ fn is_render_node(p: &Path) -> bool {
         && p.file_name()
             .and_then(|n| n.to_str())
             .is_some_and(|n| n.starts_with(RENDER_NODE_PREFIX))
+}
+
+/// Whether `p` is exactly a plugin data directory under one of [`PLUGIN_DATA_ROOTS`]: plain
+/// parts only, the first a `@publisher`.
+fn is_plugin_data(p: &Path, server_data: &Path) -> bool {
+    PLUGIN_DATA_ROOTS.iter().any(|(root, depth)| {
+        p.strip_prefix(under(server_data, root)).is_ok_and(|rest| {
+            let parts: Vec<_> = rest.components().collect();
+            parts.len() == *depth
+                && parts.iter().all(|c| matches!(c, Component::Normal(_)))
+                && rest.to_str().is_some_and(|r| r.starts_with('@'))
+        })
+    })
 }
 
 fn env<'a>(req: &'a SpawnRequest, name: &str) -> Option<&'a OsStr> {
@@ -168,7 +185,8 @@ fn gpu_devices() -> Vec<DeviceRule> {
 }
 
 /// The `plugin` input of a request (sp8 §16.1; sp8b Task 16's grants): `cwd` is the call's or
-/// job's directory, the one `read` grant inside `<serverData>/plugins/store/` the package.
+/// job's directory, the one `read` grant inside `<serverData>/plugins/store/` the package, and
+/// at most one plugin data directory (one of [`PLUGIN_DATA_ROOTS`], read or read-write).
 pub fn plugin_input(
     req: &SpawnRequest,
     server_data: &Path,
@@ -195,6 +213,16 @@ pub fn plugin_input(
             continue;
         }
         match g.mode {
+            // `fs pluginData` (read or readWrite): finisherd's directory in server data.
+            FileMode::Read | FileMode::ReadWrite if is_plugin_data(&g.path, server_data) => {
+                let d = PluginData {
+                    dir: g.path.clone(),
+                    write: g.mode == FileMode::ReadWrite,
+                };
+                if plugin_data.replace(d).is_some() {
+                    return Err(refuse(g, "a second plugin data directory"));
+                }
+            }
             FileMode::Read if g.path.starts_with(&store) => {
                 if store_dir.replace(g.path.clone()).is_some() {
                     return Err(refuse(g, "a second package directory in the store"));
@@ -245,6 +273,10 @@ pub fn plugin_input(
         home: home.to_owned(),
     })
 }
+
+#[cfg(all(test, unix))]
+#[path = "grants_data_tests.rs"]
+mod data_tests;
 
 #[cfg(test)]
 mod tests {
@@ -531,8 +563,9 @@ mod tests {
     /// The request 8B's `plugin` family sends (sp8b Task 4; `apps/finisherd/src/plugins/host/`,
     /// whose test pins the same shape): `cwd` and `TMPDIR` its key's private temp under
     /// `<serverData>/plugins/tmp/`, the package as the one store grant, the Node runtime read
-    /// outside server data, and no plugin data directory (Task 16 places one under
-    /// `plugins/data/`; inside server data it is refused today).
+    /// outside server data, and with `fs pluginData` the caller's data directory: exactly
+    /// `plugins/data/@pub/name/<project|_>` or `plugins/authdata/@pub/name/<project|_>/<key>`,
+    /// read or read-write (audit PLUG-2).
     #[cfg(unix)]
     #[test]
     fn the_plugin_familys_request_maps_onto_the_plugin_input() {
@@ -555,11 +588,13 @@ mod tests {
         assert_eq!(i.call_dir, Path::new(tmp));
         assert_eq!(i.system, [PathBuf::from("/opt/node/bin/node")]);
         assert_eq!(i.plugin_data, None);
+        // With `fs pluginData`, its data directory (every case: `grants_data_tests.rs`).
         let mut data = r.clone();
         data.grants.push(g(
             "/srv/fin/plugins/data/@acme/tool/p1",
             FileMode::ReadWrite,
         ));
-        assert!(plugin_input(&data, Path::new(SD), Path::new("/home/u")).is_err());
+        let i = plugin_input(&data, Path::new(SD), Path::new("/home/u")).unwrap();
+        assert!(i.plugin_data.is_some_and(|d| d.write));
     }
 }

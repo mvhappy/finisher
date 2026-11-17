@@ -5384,6 +5384,12 @@ export interface AudioItem {
   gain: GainSegment[];
   item: string;
   pan: PanSegment[];
+  /**
+   * Where the item really starts, and where the mixer starts its effects and stretch, when
+   * the range clips its start (audit RENDER-3, sub-project 6 spec §8.2); absent otherwise,
+   * so plans of unclipped items hash as before. `effects` then cover `[preRoll.from, to)`.
+   */
+  preRoll?: PreRoll;
   sourceFrom: Rational;
   speed: Rational;
   to: Rational;
@@ -5486,6 +5492,27 @@ export interface PanSegment {
    * @maxItems 2
    */
   u: [number, number];
+}
+/**
+ * Where an item the range clips really starts, and where its pre-roll does.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PreRoll".
+ */
+export interface PreRoll {
+  /**
+   * Where the mixer starts the item's effects and stretch: `origin + k × 512/48000` for the
+   * largest `k ≥ 0` that is at least 500 ms before the item's `from`, else `origin`.
+   */
+  from: Rational;
+  /**
+   * The item's first instant in the full evaluation, on this timeline.
+   */
+  origin: Rational;
+  /**
+   * The source time playing at `origin`.
+   */
+  sourceOrigin: Rational;
 }
 /**
  * The items sounding in `[from, to)` of one timeline, in track then time order.
@@ -10968,7 +10995,7 @@ export interface RegistryStatus {
    */
   advisories: number;
   /**
-   * `relaxed` for local folders.
+   * `trust.freshness`: `relaxed` for local folders unless set to `strict`.
    */
   freshness: string;
   id: string;

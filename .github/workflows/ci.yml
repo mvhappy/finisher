@@ -207,6 +207,12 @@ jobs:
         run: cargo install cargo-deny --locked --version 0.20.2
       - name: Gates
         run: pnpm gates
+        env:
+          # The commit-message gate's range (scripts/check-commit-messages.mjs, audit XCUT-12): the
+          # commits this push or PR adds. A PR's checkout HEAD is GitHub's synthetic merge, so the
+          # PR's own head is named; a new branch's push (before = zeros) uses the default bases.
+          FIN_GATE_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          FIN_GATE_HEAD: ${{ github.event.pull_request.head.sha }}
 
   # The escape suites as one runner (plan 7C Task 13): every profile's cases on each OS, as
   # the runner's own non-root user. Linux runs with FIN_REQUIRE_LANDLOCK=1 (set by the script),
@@ -260,3 +266,33 @@ jobs:
           sudo apparmor_parser -r /etc/apparmor.d/finisher-sandbox-exec
       - name: Escape suites with the namespace required
         run: pnpm sandbox:suite --require-namespaces
+
+  # Compile-only check of the crates a phone runs (readiness audit SYNC-5, owner decision D1;
+  # mobile decisions note §2 "Builds"): fin-core, fin-store and fin-journal for iOS and
+  # Android. Nothing links or runs; SQLite's bundled C is compiled with each target's
+  # toolchain (Xcode's iOS SDK; the runner image's Android NDK, API 24).
+  mobile-check:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: aarch64-apple-ios
+          - os: ubuntu-24.04
+            target: aarch64-linux-android
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust toolchain from rust-toolchain.toml, and the target
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add ${{ matrix.target }}
+      - name: Point cc at the NDK (Android)
+        if: matrix.target == 'aarch64-linux-android'
+        run: |
+          bin="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          test -x "$bin/aarch64-linux-android24-clang"
+          echo "CC_aarch64_linux_android=$bin/aarch64-linux-android24-clang" >> "$GITHUB_ENV"
+          echo "AR_aarch64_linux_android=$bin/llvm-ar" >> "$GITHUB_ENV"
+      - name: cargo check
+        run: cargo check --locked --target ${{ matrix.target }} -p fin-core -p fin-store -p fin-journal

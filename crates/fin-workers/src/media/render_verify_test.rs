@@ -128,6 +128,7 @@ fn plan(rg: &RenderRange, sound: bool) -> AudioPlan {
                 add: vec![],
             }],
             effects: vec![],
+            pre_roll: None,
         }]
     } else {
         vec![]

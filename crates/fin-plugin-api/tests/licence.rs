@@ -13,6 +13,9 @@ fn licence_classes() {
         ("BSD-3-Clause AND ISC", Permissive),
         ("OFL-1.1", Permissive),
         ("CC0-1.0", Permissive),
+        // Attribution only: permissive, as the model gate takes it (spec 8 §18.2; audit PLUG-9).
+        ("CC-BY-4.0", Permissive),
+        ("MIT AND CC-BY-4.0", Permissive),
         ("MPL-2.0", WeakCopyleft),
         ("EPL-2.0", WeakCopyleft),
         ("MIT AND MPL-2.0", WeakCopyleft),

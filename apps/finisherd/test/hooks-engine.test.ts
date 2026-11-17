@@ -606,16 +606,28 @@ describe("blocking hooks that fail closed (owner, 2026-11-15)", () => {
 
   test("plugin_on_timeout_allow_opts_out: an advisory handler's failure passes with its notice", async () => {
     const f = fixture();
-    const config = pluginConfig(f, [{ event: "PreCommand", handler: "lint", onTimeout: "allow" }, { event: "PreMerge", handler: "lint", onTimeout: "allow" }]);
+    const config = pluginConfig(f, [{ event: "PreCommand", handler: "lint", onTimeout: "allow" }, { event: "UserPrompt", handler: "lint", onTimeout: "allow" }]);
     const e = engine(f, { config, plugins: { run: async () => ({ kind: "exit", detail: "PLUGIN_CRASHED" }), digest: () => "d" } });
     expect((await fire(e, "PreCommand")).blocked).toBeUndefined();
-    expect((await fire(e, "PreMerge")).blocked).toBeUndefined();
+    expect((await fire(e, "UserPrompt")).blocked).toBeUndefined();
     expect(f.notices.map((n) => n.notice)).toEqual([
       { hook: { event: "PreCommand", id: "plugin:@x/p/lint", layer: "plugin", failed: "exit", detail: "PLUGIN_CRASHED" } },
-      { hook: { event: "PreMerge", id: "plugin:@x/p/lint", layer: "plugin", failed: "exit", detail: "PLUGIN_CRASHED" } },
+      { hook: { event: "UserPrompt", id: "plugin:@x/p/lint", layer: "plugin", failed: "exit", detail: "PLUGIN_CRASHED" } },
     ]);
     // Listed with it, as a command hook's `onTimeout` is.
     expect(config.list(undefined).hooks.filter((h) => h.layer === "plugin").map((h) => h.onTimeout)).toEqual(["allow", "allow"]);
+  });
+
+  test("plugin_on_timeout_allow_cannot_loosen_pre_merge_or_pre_render: they fail closed (first-class spec §14 item 16)", async () => {
+    const f = fixture();
+    const config = pluginConfig(f, [{ event: "PreMerge", handler: "gate", onTimeout: "allow" }, { event: "PreRender", handler: "gate", onTimeout: "allow" }]);
+    const e = engine(f, { config, plugins: { run: async () => ({ kind: "exit", detail: "PLUGIN_CRASHED" }), digest: () => "d" } });
+    for (const event of ["PreMerge", "PreRender"] as const) {
+      expect((await fire(e, event)).blocked, event).toEqual({ hook: "plugin:@x/p/gate", reason: "failed", layer: "plugin", failure: { kind: "exit", plugin: { id: "@x/p", handler: "gate" } } });
+      // Its fix does not offer `onTimeout: allow`, which cannot lift it here.
+      const err = hookBlockedError(event, { hook: "plugin:@x/p/gate", reason: "failed", layer: "plugin", failure: { kind: "exit", plugin: { id: "@x/p", handler: "gate" } } });
+      expect(err.fix).toBe("fix or update the plugin @x/p, or disable it (finisherd plugin disable @x/p)");
+    }
   });
 
   test("pre_render_fails_closed_for_every_layer: HOOK_BLOCKED {hook, reason, event, layer} with the fix", { timeout: 30_000 }, async () => {

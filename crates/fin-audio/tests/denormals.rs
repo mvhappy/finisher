@@ -95,14 +95,15 @@ fn item() -> AudioItem {
             add: vec![],
         }],
         effects: effects(),
+        pre_roll: None,
     }
 }
 
 /// `(l, r)` through the chain in calls of `call` frames.
 fn run(l: &[f32], r: &[f32], call: usize) -> Stereo {
     let it = item();
-    let mut chain = Chain::new(&it, SourceLayout::Stereo).unwrap();
     let start = sample_at(it.from).unwrap();
+    let mut chain = Chain::new(&it, SourceLayout::Stereo, start, start).unwrap();
     let mut out = Stereo::default();
     for (k, (l, r)) in l.chunks(call).zip(r.chunks(call)).enumerate() {
         let mut buf = Canonical::Stereo(Stereo {

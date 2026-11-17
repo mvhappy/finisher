@@ -20,7 +20,8 @@
 // - **Failures** (Decision 3, owner 2026-11-15): a timeout or any other failure follows the
 //   hook's `onTimeout` (a plugin handler's from its manifest); absent, `block` for `PreMerge`,
 //   for `PreRender` in every layer, and for a plugin handler on every `blockingBefore` event,
-//   else `allow` (`failsClosed`). `block` answers `reason: "timeout" | "failed"` with the
+//   else `allow` (`failsClosed`); a plugin handler's `allow` never loosens `PreMerge` or
+//   `PreRender` (`PLUGIN_ALWAYS_CLOSED`). `block` answers `reason: "timeout" | "failed"` with the
 //   failure (`HookBlock.failure`: its error names the hook and why, `plugin-closed.ts`).
 //   A timeout writes a `HOOK_TIMEOUT` notice, any other failure a `failed` notice with the
 //   failure's kind, detail and the start of its stderr (at most 512 bytes, `process.ts`,
@@ -84,7 +85,7 @@ import type { Invoker } from "../plugins/host/rights.ts";
 import { stripRoots } from "../plugins/scrub.ts";
 import type { ConfiguredHook, HookConfig } from "./config.ts";
 import type { HookCredentialPort } from "./credential.ts";
-import { failureBlockedError, type HookBlockFailure, type PluginBlockState, pluginBlockedError } from "./plugin-closed.ts";
+import { failureBlockedError, type HookBlockFailure, PLUGIN_ALWAYS_CLOSED, type PluginBlockState, pluginBlockedError } from "./plugin-closed.ts";
 import { type HookFailure, type HookFailureKind, type HookProcessDeps, type HookRun, HookSlots, isCommandHook, isNotRun, runCommandHook } from "./process.ts";
 
 /**
@@ -227,8 +228,11 @@ export function hookBlockedError(event: HookEvent, b: HookBlock): FinError {
  * Whether a failure answers `block` (Decision 3, owner 2026-11-15): the hook's `onTimeout`, else
  * `block` for `PreMerge`, for `PreRender` in every layer, and for a plugin handler on every
  * `blockingBefore` event (an agent must not get a call through by crashing a plugin's guard).
+ * A plugin handler's `onTimeout: allow` never loosens `PreMerge` or `PreRender` (first-class
+ * spec §14 item 16; coordinator decision 2026-11-17 on audit PLUG-5).
  */
 const failsClosed = (h: ConfiguredHook, event: HookEvent) =>
+  (h.plugin !== undefined && PLUGIN_ALWAYS_CLOSED.has(event)) ||
   (h.spec?.onTimeout ?? h.onTimeout ?? (event === "PreMerge" || event === "PreRender" || (h.plugin !== undefined && HOOK_CLASSES[event] === "blockingBefore") ? "block" : "allow")) === "block";
 
 /** A hook's timeout in seconds, as configured (a plugin handler's from its manifest). */
