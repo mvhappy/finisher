@@ -5,8 +5,10 @@
 //!
 //! - **Backends** ([`backends`]): the OS's platform backends before 6A's software pair, the set
 //!   every media worker opens decoders and encoders from (VideoToolbox on macOS; Media
-//!   Foundation on Windows is owed, below; dav1d and SVT-AV1 everywhere).
-//! - **Encoders:** each hardware encoder encodes a 16-frame 540p test clip ([`CLIP_FRAMES`],
+//!   Foundation on Windows, of the compositor's adapter: [`backends_on`]; dav1d and SVT-AV1
+//!   everywhere).
+//! - **Encoders:** each hardware encoder, and each OS software one (Microsoft's H.264 MFT),
+//!   encodes a 16-frame 540p test clip ([`CLIP_FRAMES`],
 //!   [`CLIP_SIZE`]) for every codec the policy lets it make proxies of, under `ENCODER_HUNG`'s
 //!   deadline (its session's); one that does not open, fails or hangs is left out of the
 //!   report's encoders and rows and listed in `excluded` (with `gpuDriver` guidance on the
@@ -14,8 +16,8 @@
 //!   Decision 8; alone, after the clip's session closes, when it takes one session at a
 //!   time), and its concurrent sessions are counted up to [`MAX_SESSIONS`]
 //!   (`sessionLimit`, which sizes `hwenc`; a failed intra-only session is closed first, a hung
-//!   one counts as taken). Software encoders (SVT-AV1, ours) are listed as they are: no
-//!   clip, no speed, no limit.
+//!   one counts as taken). Our software encoders (SVT-AV1) are listed as they are: no clip,
+//!   no speed, no limit.
 //! - **Decoders:** a platform decoder (any class but `software`) of an 8-bit 4:2:0 row decodes
 //!   a one-frame fixture made in memory (the first frame of a hardware encoder's clip for
 //!   H.264; one SVT-AV1 frame for AV1) within [`clip::DECODE_DEADLINE`]; one that fails or
@@ -25,7 +27,8 @@
 //!   (`ProbeResult::avoiding`); a worker that keys a job on a decoder class also opens that
 //!   class first (`ProbeResult::preferring`).
 //!   Rows without a fixture (HEVC, whose only encoder is for test fixtures; 10-bit; VP9;
-//!   ProRes) ask the OS (`VTIsHardwareDecodeSupported`). Software decoders (dav1d) are ours
+//!   ProRes) ask the OS (`VTIsHardwareDecodeSupported`; on Windows the adapter's DXVA decoder
+//!   profiles). Software decoders (dav1d) are ours
 //!   and listed as they are.
 //! - **Guidance:** one closed table (`guidance.rs`); the OS-neutral gaps here (HEVC export,
 //!   ProRes off macOS, an encoder left out), the OS's own in its module.
@@ -35,10 +38,8 @@
 //!   `media.capabilities`, whose answer says `provisional`, and `finisherd` asks again a bounded
 //!   number of times (`apps/finisherd/src/media/caps.ts`).
 //!
-//! Per OS: `apple.rs` (macOS), `linux.rs` (Linux: 6A's software pair; VA-API is 6B-2), and
-//! `owed.rs` on every other target (Windows): **the Media Foundation probe (`mf.rs`) is owed
-//! to a Windows 11 host** (plan Tasks 6–8); until it lands Windows reports what it did before
-//! Task 8 (dav1d and SVT-AV1, no OS codec, no Windows guidance code).
+//! Per OS: `apple.rs` (macOS), `mf.rs` (Windows 11: Media Foundation, plan Tasks 6–8) and
+//! `linux.rs` (Linux and any other Unix: 6A's software pair; VA-API is 6B-2).
 
 mod clip;
 pub mod guidance;
@@ -47,14 +48,15 @@ pub mod guidance;
 mod apple;
 #[cfg(target_os = "macos")]
 use apple as os;
-#[cfg(target_os = "linux")]
+#[cfg(windows)]
+mod mf;
+#[cfg(windows)]
+use mf as os;
+// Linux, and any other Unix: 6A's software pair (VA-API is 6B-2).
+#[cfg(not(any(target_os = "macos", windows)))]
 mod linux;
-#[cfg(target_os = "linux")]
+#[cfg(not(any(target_os = "macos", windows)))]
 use linux as os;
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-mod owed;
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-use owed as os;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -123,6 +125,18 @@ pub fn backends() -> ProbeResult {
     os::backends()
 }
 
+/// [`backends`] for the compositor's adapter: on Windows Media Foundation's backends of that
+/// GPU (its hardware encoder MFT, its decoder sessions); elsewhere the same as [`backends`].
+pub fn backends_on(adapter: Option<crate::config::AdapterBinding>) -> ProbeResult {
+    #[cfg(windows)]
+    return os::backends_on(adapter);
+    #[cfg(not(windows))]
+    {
+        let _ = adapter;
+        os::backends()
+    }
+}
+
 /// The probe of this machine ([`probe`] over [`backends`]).
 pub fn capabilities() -> Report {
     probe(&backends())
@@ -145,7 +159,10 @@ pub fn probe(backends: &ProbeResult) -> Report {
             {
                 continue;
             }
-            if !e.hw() {
+            // Our software encoders (SVT-AV1) are listed as they are; an OS software encoder
+            // (Microsoft's H.264 MFT) is tested like a hardware one: whether it works here
+            // depends on the machine (an N edition has none).
+            if entry.class == VendorClass::Software {
                 encoders.push(software_encoder(e, codec));
                 continue;
             }

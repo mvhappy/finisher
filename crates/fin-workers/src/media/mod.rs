@@ -182,7 +182,13 @@ impl Warm {
         let want = self.gpu.as_ref().map(|g| adapter_binding(&g.gpu));
         if want != self.backends.adapter() {
             self.sources.close_all();
-            self.backends = self.backends.on_adapter(want);
+            // Windows: the backends themselves are the adapter's (its hardware encoder MFT), so
+            // they are made again and a report probed on another adapter is dropped.
+            if cfg!(windows) {
+                self.probe = backends::machine_on(want);
+                self.report = None;
+            }
+            self.backends = self.probe.avoiding(&self.avoid).on_adapter(want);
         }
     }
 }

@@ -7,6 +7,7 @@
 //! - `d3d`: a D3D11 device on the compositor's adapter (by LUID), its DXGI device manager and
 //!   staging copies of decoded textures;
 //! - `enumerate`: MFTs by category and subtype, hardware ones of one adapter;
+//! - `os`: the edition (LTSC lacks the Store codec extensions);
 //! - `props`: an encoder's `ICodecAPI` properties (the GUIDs passed in);
 //! - `sample`: packets in, pictures and packets out;
 //! - `transform`: one MFT, sync or async (by its events), and media types.
@@ -18,13 +19,15 @@
 mod com;
 mod d3d;
 mod enumerate;
+mod os;
 mod props;
 mod sample;
 mod transform;
 
 pub(crate) use com::{Hr, Mfplat, Missing, hide_media_foundation, startup};
-pub(crate) use d3d::{D3d, adapter, adapters};
+pub(crate) use d3d::{D3d, adapter, adapters, dxva};
 pub(crate) use enumerate::{Found, Side, enumerate};
+pub(crate) use os::ltsc;
 pub(crate) use props::CodecApi;
 pub(crate) use sample::{Layout, bytes, clean_point, decode_time, input, planes, time};
 pub(crate) use transform::{Event, MediaType, Mft, Output};

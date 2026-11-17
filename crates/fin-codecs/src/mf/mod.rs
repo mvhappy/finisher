@@ -208,6 +208,11 @@ pub(crate) fn explain(e: CoreError, codec: VideoCodec) -> CoreError {
 
 /// Whether a decoder MFT of `kind` takes `codec` here (cached per process).
 fn available(kind: Kind, codec: VideoCodec, luid: Option<u64>) -> bool {
+    // No Media Foundation (an N edition, or the test hook hiding it) answers before the cache,
+    // and is never cached: the hook lifts.
+    if sys::startup().is_err() {
+        return false;
+    }
     if hidden()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -225,11 +230,6 @@ fn available(kind: Kind, codec: VideoCodec, luid: Option<u64>) -> bool {
     {
         return b;
     }
-    // No Media Foundation (or the test hook hiding it) is not cached: the hook lifts.
-    let Ok(mf) = sys::startup() else {
-        return false;
-    };
-    let _ = mf;
     let Some(b) =
         bounded(move || sys::startup().is_ok_and(|mf| choose(mf, kind, codec, luid).is_ok()))
     else {
@@ -261,12 +261,25 @@ fn format_ok(s: &StreamDesc) -> bool {
 }
 
 /// Microsoft's Media Foundation decoders (`mf-ms`).
-pub struct MfDecoderBackend;
+pub struct MfDecoderBackend {
+    /// The adapter a session whose config names none makes its device on (the probe's
+    /// fixtures open decoders directly).
+    session_adapter: Option<AdapterBinding>,
+}
 
 impl MfDecoderBackend {
-    /// Microsoft's decoders (`mf-ms`).
+    /// Microsoft's decoders (`mf-ms`), sessions on the default adapter (the most video memory) unless named.
     pub fn microsoft() -> MfDecoderBackend {
-        MfDecoderBackend
+        MfDecoderBackend {
+            session_adapter: None,
+        }
+    }
+
+    /// Microsoft's decoders, sessions on `adapter` unless their config names another.
+    pub fn on(adapter: Option<AdapterBinding>) -> MfDecoderBackend {
+        MfDecoderBackend {
+            session_adapter: adapter,
+        }
     }
 }
 
@@ -291,7 +304,9 @@ impl DecoderBackend for MfDecoderBackend {
     }
 
     fn open(&self, cfg: &DecoderConfig) -> Result<Box<dyn VideoDecoder>, CoreError> {
-        Ok(Box::new(decode::open(cfg, Kind::Ms)?))
+        let mut cfg = *cfg;
+        cfg.adapter = cfg.adapter.or(self.session_adapter);
+        Ok(Box::new(decode::open(&cfg, Kind::Ms)?))
     }
 }
 
@@ -302,7 +317,7 @@ pub fn adapter(luid: Option<u64>) -> Option<AdapterBinding> {
         id: AdapterId {
             vendor_id: a.vendor_id,
             device_id: a.device_id,
-            driver_major: None,
+            driver_major: a.driver_major,
         },
         luid: Some(a.luid),
     })
@@ -312,6 +327,38 @@ pub fn adapter(luid: Option<u64>) -> Option<AdapterBinding> {
 /// Feature Pack).
 pub fn media_foundation() -> bool {
     sys::startup().is_ok()
+}
+
+/// Whether this is an LTSC edition (no Store: the codec extensions may be missing).
+pub fn ltsc() -> bool {
+    sys::ltsc()
+}
+
+/// Whether `adapter`'s GPU (else the default one) decodes `codec` at `profile` (and
+/// `bit_depth`) in hardware through DXVA, which Microsoft's decoder MFTs use: the capability
+/// probe's answer for a row it has no fixture to decode (plan 6B-1 Task 8).
+pub fn hardware_decode(
+    codec: VideoCodec,
+    profile: Option<Profile>,
+    bit_depth: u8,
+    adapter: Option<u64>,
+) -> bool {
+    use windows::Win32::Graphics::Direct3D11::{
+        D3D11_DECODER_PROFILE_AV1_VLD_PROFILE0, D3D11_DECODER_PROFILE_H264_VLD_NOFGT,
+        D3D11_DECODER_PROFILE_HEVC_VLD_MAIN, D3D11_DECODER_PROFILE_HEVC_VLD_MAIN10,
+        D3D11_DECODER_PROFILE_VP9_VLD_10BIT_PROFILE2, D3D11_DECODER_PROFILE_VP9_VLD_PROFILE0,
+    };
+    let ten = bit_depth > 8 || profile == Some(Profile::Main10);
+    let guid = match (codec, ten) {
+        (VideoCodec::H264, false) => D3D11_DECODER_PROFILE_H264_VLD_NOFGT,
+        (VideoCodec::Hevc, false) => D3D11_DECODER_PROFILE_HEVC_VLD_MAIN,
+        (VideoCodec::Hevc, true) => D3D11_DECODER_PROFILE_HEVC_VLD_MAIN10,
+        (VideoCodec::Vp9, false) => D3D11_DECODER_PROFILE_VP9_VLD_PROFILE0,
+        (VideoCodec::Vp9, true) => D3D11_DECODER_PROFILE_VP9_VLD_10BIT_PROFILE2,
+        (VideoCodec::Av1, _) => D3D11_DECODER_PROFILE_AV1_VLD_PROFILE0,
+        _ => return false,
+    };
+    sys::dxva(adapter, &guid, ten).unwrap_or(false)
 }
 
 /// Whether Microsoft's decoder for `codec` is installed (`HevcExtensions`/`Av1Extension`
@@ -325,7 +372,7 @@ pub fn decodes(codec: VideoCodec) -> bool {
 /// Windows.
 pub fn platform(adapter: Option<AdapterBinding>) -> ProbeResult {
     let decoders: Vec<Arc<dyn DecoderBackend>> = vec![
-        Arc::new(MfDecoderBackend::microsoft()),
+        Arc::new(MfDecoderBackend::on(adapter)),
         Arc::new(crate::av1::Dav1dBackend),
     ];
     let encoders: Vec<Arc<dyn EncoderBackend>> = vec![

@@ -114,14 +114,15 @@ fn hardware_mft(mf: &Mfplat, luid: Option<u64>) -> Result<Option<sys::Found>, Hr
 fn available(kind: Kind, luid: Option<u64>) -> bool {
     type Seen = Mutex<Vec<((Kind, Option<u64>), bool)>>;
     static SEEN: OnceLock<Seen> = OnceLock::new();
-    let Ok(mf) = sys::startup() else { return false };
+    if sys::startup().is_err() {
+        return false;
+    }
     let seen = SEEN.get_or_init(|| Mutex::new(Vec::new()));
     if let Some(&(_, b)) =
         (seen.lock().unwrap_or_else(PoisonError::into_inner).iter()).find(|e| e.0 == (kind, luid))
     {
         return b;
     }
-    let _ = mf;
     // On a thread of its own, bounded (a stalled driver must not hold `open_encoder`).
     let check = move || {
         let Ok(mf) = sys::startup() else { return false };

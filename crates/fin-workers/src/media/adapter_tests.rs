@@ -17,14 +17,8 @@ fn skip(what: &str) {
 fn decoder_device_on_compositor_adapter() {
     let mut family = MediaFamily::new(true);
     let warm = &mut family.state;
-    // Media Foundation's backends, as Task 8 makes the worker's own on Windows.
-    warm.probe = fin_codecs::mf::platform(None);
-    warm.backends = warm.probe.clone();
-    assert_eq!(
-        warm.backends.adapter(),
-        None,
-        "no GPU yet: the OS's default adapter"
-    );
+    // No GPU yet: the OS's high-performance adapter (Windows: the backends are its).
+    let before = warm.backends.adapter();
     let luid = match look::gpu(warm) {
         Ok(g) => g.gpu.luid(),
         Err(e) => return skip(&format!("no GPU here ({})", e.code)),
@@ -34,6 +28,19 @@ fn decoder_device_on_compositor_adapter() {
     };
     let bound = warm.backends.adapter().expect("bound once the GPU is open");
     assert_eq!(bound.luid, Some(luid));
+    eprintln!("before the GPU: {before:?}; the compositor's: {bound:?}");
+    // The worker's own backends are Media Foundation's of that adapter (Task 8).
+    let names: Vec<_> = warm
+        .probe
+        .encoders()
+        .iter()
+        .map(|e| e.entry().name)
+        .collect();
+    assert_eq!(names, ["mf-hw", "mf-ms", "svt-av1"]);
+    assert_eq!(
+        warm.probe.encoders()[0].adapter().and_then(|a| a.luid),
+        Some(luid)
+    );
     // A new job's backends keep the binding.
     warm.use_avoid(BackendAvoid::default());
     assert_eq!(warm.backends.adapter(), Some(bound));
@@ -61,4 +68,9 @@ fn decoder_device_on_compositor_adapter() {
     warm.gpu = None;
     warm.use_avoid(BackendAvoid::default());
     assert_eq!(warm.backends.adapter(), None);
+    assert_eq!(
+        warm.probe.adapter(),
+        before,
+        "the default adapter's backends again"
+    );
 }

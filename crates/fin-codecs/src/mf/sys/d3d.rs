@@ -3,8 +3,8 @@
 //! are 6G's).
 //!
 //! The adapter is found by LUID among DXGI's adapters (the compositor's, plan 6B-1 Task 6,
-//! arch §27.3), else DXGI's high-performance one (the compositor's own preference), else the
-//! first hardware one. The device is made with video support and
+//! arch §27.3), else the hardware adapter with the most dedicated video memory, else the first
+//! hardware one. The device is made with video support and
 //! multithread protection (the MFT uses it from its own threads); every copy takes the
 //! device's lock ([`ID3D11Multithread`]) around its copy and map.
 
@@ -16,11 +16,12 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
     D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC,
     D3D11_USAGE_STAGING, D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Multithread,
-    ID3D11Texture2D,
+    ID3D11Texture2D, ID3D11VideoDevice,
 };
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_NV12, DXGI_FORMAT_P010};
 use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
-    IDXGIAdapter, IDXGIAdapter1, IDXGIDevice, IDXGIFactory1, IDXGIFactory6,
+    CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter, IDXGIAdapter1, IDXGIDevice,
+    IDXGIFactory1,
 };
 use windows::Win32::Media::MediaFoundation::IMFDXGIDeviceManager;
 use windows::core::Interface;
@@ -34,6 +35,9 @@ pub(crate) struct AdapterInfo {
     pub(crate) vendor_id: u32,
     pub(crate) device_id: u32,
     pub(crate) software: bool,
+    /// The driver's major version (the user-mode driver version's top 16 bits: 32 for
+    /// 32.0.32015.7029), what reports record (owner decision 7).
+    pub(crate) driver_major: Option<u32>,
 }
 
 fn info(a: &IDXGIAdapter1) -> Result<AdapterInfo, Hr> {
@@ -44,6 +48,10 @@ fn info(a: &IDXGIAdapter1) -> Result<AdapterInfo, Hr> {
         vendor_id: d.VendorId,
         device_id: d.DeviceId,
         software: d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0,
+        // SAFETY: a live adapter; the IID is a constant. Fails for a driver without D3D10+.
+        driver_major: unsafe { a.CheckInterfaceSupport(&IDXGIDevice::IID) }
+            .ok()
+            .map(|v| (v as u64 >> 48) as u32),
     })
 }
 
@@ -63,19 +71,29 @@ pub(crate) fn adapters() -> Result<Vec<(IDXGIAdapter1, AdapterInfo)>, Hr> {
     Ok(out)
 }
 
-/// The adapter `luid` names, else the high-performance one (`None` asks for that).
+/// The adapter `luid` names, else the default one (`None` asks for that: [`preferred`]).
 pub(crate) fn adapter(luid: Option<u64>) -> Result<AdapterInfo, Hr> {
     pick(luid).map(|p| p.1)
 }
 
-/// DXGI's high-performance hardware adapter, if it names one.
+/// The adapter a session with none named uses: the hardware adapter with the most dedicated
+/// video memory (a discrete GPU, as the compositor prefers), DXGI's order breaking ties. DXGI's
+/// own high-performance preference is not used: on a desktop with an iGPU and a dGPU it named
+/// the iGPU here (Windows 11 build 26300).
 fn preferred() -> Option<u64> {
-    // SAFETY: no arguments; returns an owned factory.
-    let f: IDXGIFactory6 = unsafe { CreateDXGIFactory1() }.ok()?;
-    // SAFETY: index 0 of the preference order; an owned adapter comes back.
-    let a: IDXGIAdapter1 =
-        unsafe { f.EnumAdapterByGpuPreference(0, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE) }.ok()?;
-    info(&a).ok().filter(|i| !i.software).map(|i| i.luid)
+    let all = adapters().ok()?;
+    let mut best: Option<(usize, u64)> = None;
+    for (a, i) in &all {
+        if i.software || i.vendor_id == 0x1414 {
+            continue;
+        }
+        // SAFETY: a live adapter fills a plain struct.
+        let mem = unsafe { a.GetDesc1() }.map_or(0, |d| d.DedicatedVideoMemory);
+        if best.is_none_or(|(m, _)| mem > m) {
+            best = Some((mem, i.luid));
+        }
+    }
+    best.map(|(_, l)| l)
 }
 
 fn pick(luid: Option<u64>) -> Result<(IDXGIAdapter1, AdapterInfo), Hr> {
@@ -87,6 +105,54 @@ fn pick(luid: Option<u64>) -> Result<(IDXGIAdapter1, AdapterInfo), Hr> {
         None => all.into_iter().find(|(_, i)| !i.software),
     };
     found.ok_or(NOT_FOUND)
+}
+
+/// A D3D11 device with video support on the adapter `luid` names (else the default
+/// one), and its immediate context.
+fn device_on(luid: Option<u64>) -> Result<(ID3D11Device, ID3D11DeviceContext), Hr> {
+    let (a, _) = pick(luid)?;
+    let a: IDXGIAdapter = a.cast().map_err(|e| e.code().0)?;
+    let (mut device, mut context) = (None, None);
+    let levels = [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0];
+    // SAFETY: an adapter given with `UNKNOWN` driver type (required), no software module,
+    // valid out-pointers.
+    unsafe {
+        D3D11CreateDevice(
+            &a,
+            D3D_DRIVER_TYPE_UNKNOWN,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            Some(&levels),
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            Some(&mut context),
+        )
+    }
+    .map_err(|e| e.code().0)?;
+    match (device, context) {
+        (Some(d), Some(c)) => Ok((d, c)),
+        _ => Err(windows::Win32::Foundation::E_POINTER.0),
+    }
+}
+
+/// Whether the adapter `luid` names (else the default one) decodes `profile` (a
+/// `D3D11_DECODER_PROFILE_*`) to NV12, or P010 when `p010`, in hardware (DXVA): what Microsoft's
+/// decoder MFT runs on there.
+pub(crate) fn dxva(
+    luid: Option<u64>,
+    profile: &windows::core::GUID,
+    p010: bool,
+) -> Result<bool, Hr> {
+    let (device, _) = device_on(luid)?;
+    let video: ID3D11VideoDevice = device.cast().map_err(|e| e.code().0)?;
+    let format = if p010 {
+        DXGI_FORMAT_P010
+    } else {
+        DXGI_FORMAT_NV12
+    };
+    // SAFETY: a live video device, a profile GUID and a format; a profile it lacks is an error.
+    Ok(unsafe { video.CheckVideoDecoderFormat(profile, format) }.is_ok_and(|b| b.as_bool()))
 }
 
 /// A D3D11 device on one adapter with its DXGI device manager.
@@ -104,30 +170,7 @@ unsafe impl Send for D3d {}
 impl D3d {
     /// A device on the adapter `luid` names (else the first hardware one).
     pub(crate) fn on(mf: &Mfplat, luid: Option<u64>) -> Result<D3d, Hr> {
-        let (a, _) = pick(luid)?;
-        let a: IDXGIAdapter = a.cast().map_err(|e| e.code().0)?;
-        let (mut device, mut context) = (None, None);
-        let levels = [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0];
-        // SAFETY: an adapter given with `UNKNOWN` driver type (required), no software module,
-        // valid out-pointers.
-        unsafe {
-            D3D11CreateDevice(
-                &a,
-                D3D_DRIVER_TYPE_UNKNOWN,
-                HMODULE::default(),
-                D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                Some(&levels),
-                D3D11_SDK_VERSION,
-                Some(&mut device),
-                None,
-                Some(&mut context),
-            )
-        }
-        .map_err(|e| e.code().0)?;
-        let (device, context) = match (device, context) {
-            (Some(d), Some(c)) => (d, c),
-            _ => return Err(windows::Win32::Foundation::E_POINTER.0),
-        };
+        let (device, context) = device_on(luid)?;
         let lock: ID3D11Multithread = device.cast().map_err(|e| e.code().0)?;
         // SAFETY: a live device; the MFT and our copies use it from several threads.
         let _ = unsafe { lock.SetMultithreadProtected(true) };
