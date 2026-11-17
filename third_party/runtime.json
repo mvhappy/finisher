@@ -34,7 +34,7 @@
     },
     {
       "name": "Microsoft MFTs",
-      "files": ["msmpeg2vdec.dll", "mfh264enc.dll", "msvp9dec_store.dll", "msav1dec_store.dll", "mshevcdec_store.dll"],
+      "files": ["msmpeg2vdec.dll", "mfh264enc.dll", "msauddecmft.dll", "mfaacenc.dll", "msvp9dec_store.dll", "msav1dec_store.dll", "mshevcdec_store.dll"],
       "provider": "os",
       "license": "Windows OS component",
       "note": "Microsoft's own decoder and encoder MFTs (vendor class os, plan Decision 3), including the Store extensions (HEVC Video Extensions, AV1 and VP9 extensions) the user installs. Activated through COM by MFTEnumEx, never loaded by name."

@@ -18,7 +18,7 @@
 //! worker still starts, every Media Foundation backend reports `CODEC_UNAVAILABLE` with
 //! `mediaFeaturePack` guidance, and dav1d still decodes AV1.
 //!
-//! `unsafe` lives only in `sys` (`sys.rs`, `sys/`).
+//! `unsafe` lives only in `sys` (`sys.rs`, `sys/`), which 6C's AAC (`audio/os/mf.rs`) also uses.
 
 mod avc;
 mod codecapi;
@@ -28,7 +28,7 @@ mod encode_types;
 mod format;
 mod replay;
 #[allow(unsafe_code)]
-mod sys;
+pub(crate) mod sys;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};

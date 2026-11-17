@@ -51,6 +51,11 @@ impl MediaType {
         unsafe { self.0.SetUINT64(key, v) }.map_err(hr)
     }
 
+    pub(crate) fn set_blob(&self, key: &GUID, v: &[u8]) -> Result<(), Hr> {
+        // SAFETY: an attribute write on a live media type; the blob is copied.
+        unsafe { self.0.SetBlob(key, v) }.map_err(hr)
+    }
+
     /// Two 32-bit values packed high then low (`MF_MT_FRAME_SIZE`, ratios).
     pub(crate) fn set_pair(&self, key: &GUID, hi: u32, lo: u32) -> Result<(), Hr> {
         self.set_u64(key, (u64::from(hi) << 32) | u64::from(lo))

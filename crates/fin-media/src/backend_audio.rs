@@ -27,7 +27,7 @@ pub struct AudioBackendEntry {
     pub encode: &'static [AudioCodec],
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 use AudioCodec::Aac;
 use AudioCodec::{Alac, Flac, Mp3, Opus, Pcm, Vorbis};
 
@@ -53,6 +53,15 @@ pub static AUDIO_BACKENDS: &[AudioBackendEntry] = &[
         name: "vo-aacenc",
         class: VendorClass::Software,
         decode: &[],
+        encode: &[Aac],
+    },
+    // Media Foundation's AAC decoder and encoder MFTs, Windows only (Task 16, Decision 24's
+    // names): AAC-LC and HE-AAC decode, AAC-LC encode; the OS's own, so `os`.
+    #[cfg(windows)]
+    AudioBackendEntry {
+        name: "mediafoundation",
+        class: VendorClass::Os,
+        decode: &[Aac],
         encode: &[Aac],
     },
     // libopus 1.6.1 built from source on every target (Task 13).

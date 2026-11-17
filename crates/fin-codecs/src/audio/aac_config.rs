@@ -9,6 +9,7 @@ const RATES: [u32; 13] = [
 ];
 
 /// AAC-LC's `audioObjectType`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))] // vo-aacenc's (Linux)
 pub(crate) const AOT_LC: u32 = 2;
 /// SBR (HE-AAC) and PS (HE-AAC v2).
 const AOT_SBR: u32 = 5;
@@ -198,6 +199,7 @@ pub(crate) fn parse_asc(asc: &[u8]) -> Option<Asc> {
 
 /// The two-byte AudioSpecificConfig of an AAC-LC stream at a table `rate` with `channels` (1 or
 /// 2), 1,024-sample frames; `None` for a rate the table lacks.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))] // vo-aacenc's (Linux)
 pub(crate) fn lc_asc(rate: u32, channels: u16) -> Option<[u8; 2]> {
     let index = RATES.iter().position(|r| *r == rate)? as u16;
     let v = (AOT_LC as u16) << 11 | index << 7 | (channels & 0xf) << 3;

@@ -12,8 +12,7 @@
 //!   edition missing one of them; "may lack" until an LTSC host verifies, Task 21), and
 //!   `GpuDriverDecode` (Microsoft's MFT decodes H.264 or HEVC 8-bit only in software on a GPU
 //!   vendor's adapter, which every such GPU of the last decade decodes: its driver lacks the
-//!   DXVA profile). AAC waits for 6C
-//!   Task 16 (`OsAacLater`).
+//!   DXVA profile). AAC is Media Foundation's (6C Task 16): `MediaFeaturePack` without it.
 
 use fin_media::jobs::{CapLevel, Profile};
 use fin_media::{AudioCodec, VideoCodec};
@@ -86,11 +85,10 @@ pub(super) fn gaps(codec: VideoCodec, decode: CapLevel, _encode: CapLevel) -> Ve
     gaps
 }
 
-/// AAC waits for Media Foundation's AAC (6C Task 16).
-pub(super) fn audio_gaps(codec: AudioCodec, decode: CapLevel, encode: CapLevel) -> Vec<Gap> {
-    let none = decode == CapLevel::None || encode == CapLevel::None;
-    if codec == AudioCodec::Aac && none {
-        vec![Gap::OsAacLater]
+/// AAC is Media Foundation's (6C Task 16): none on an N edition without the Media Feature Pack.
+pub(super) fn audio_gaps(codec: AudioCodec, _decode: CapLevel, _encode: CapLevel) -> Vec<Gap> {
+    if codec == AudioCodec::Aac && !crate::mf::media_foundation() {
+        vec![Gap::MediaFeaturePack]
     } else {
         Vec::new()
     }

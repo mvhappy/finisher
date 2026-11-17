@@ -696,12 +696,16 @@ fn hevc_main10_picks_the_10_bit_row() {
     assert_eq!(backends(&e).0, vec!["codec-plugin"]);
 }
 
-/// AAC-LC from vo-aacenc on Linux only; macOS and Windows wait for 6C Tasks 15–16.
+/// AAC-LC from vo-aacenc on Linux and Media Foundation on Windows (6C Task 16); macOS waits
+/// for 6C Task 15.
 #[test]
-fn static_aac_linux_only() {
+fn static_aac_linux_and_windows() {
     let e = choose::encoders(t("test-av1-aac"), &CapsView::Static, Os::Linux).unwrap();
     assert_eq!(backends(&e), (vec!["svt-av1"], vec!["vo-aacenc"]));
-    for os in [Os::MacOs, Os::Windows] {
+    let e = choose::encoders(t("test-av1-aac"), &CapsView::Static, Os::Windows).unwrap();
+    assert_eq!(backends(&e), (vec!["svt-av1"], vec!["mediafoundation"]));
+    {
+        let os = Os::MacOs;
         let e = choose::encoders(t("test-av1-aac"), &CapsView::Static, os).unwrap_err();
         let m = missing(&e);
         assert_eq!(m.len(), 1, "{os:?}: {m:?}");
