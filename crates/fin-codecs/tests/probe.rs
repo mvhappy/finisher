@@ -97,10 +97,11 @@ fn report_lists_every_codec_row() {
         (false, None, None)
     );
     assert!(r.excluded.is_empty());
-    // AAC: Linux's own (6C Decision 9, sp6 §26.7 residual 19); elsewhere the OS codec, 6C.
+    // AAC: Linux's own (6C Decision 9, sp6 §26.7 residual 19); Windows' Media Foundation (6C
+    // Task 16); macOS's AudioToolbox arrives with 6C Task 15.
     let aac = &r.audio[0];
     assert_eq!(aac.codec, AudioCodec::Aac);
-    if cfg!(target_os = "linux") {
+    if cfg!(any(target_os = "linux", windows)) {
         assert_eq!((aac.decode, aac.encode), (CapLevel::Sw, CapLevel::Sw));
         assert!(aac.guidance.is_empty(), "{aac:?}");
     } else {

@@ -23,11 +23,18 @@
       "files": ["mfplat.dll", "mf.dll", "mfreadwrite.dll"],
       "provider": "os",
       "license": "Windows OS component",
-      "note": "Windows 11 Media Foundation that fin-codecs will use (6B-1 Tasks 6–7, not built yet; `windows` crate import libraries): MFStartup, MFTEnumEx and the stateful MFTs. Absent on N editions without the Media Feature Pack (CODEC_UNAVAILABLE with mediaFeaturePack guidance). Never loaded by name."
+      "note": "Windows 11 Media Foundation (6B-1 Tasks 6–7, fin-codecs `mf`): `mfplat.dll` is loaded by name from System32 at run time (`mf/sys/com.rs`; nothing imports it, so a binary still starts on an N edition without the Media Feature Pack, where every Media Foundation backend is CODEC_UNAVAILABLE with mediaFeaturePack guidance) for MFStartup, MFTEnumEx/MFTEnum2, media types, samples and the DXGI device manager; the stateful MFTs come through COM."
+    },
+    {
+      "name": "Direct3D 11 and DXGI",
+      "files": ["d3d11.dll", "dxgi.dll"],
+      "provider": "os",
+      "license": "Windows OS component",
+      "note": "The D3D11 device a Media Foundation decoder or encoder gets on the compositor's adapter (6B-1 Task 6, fin-codecs `mf/sys/d3d.rs`) and DXGI's adapter list. Linked through the `windows` crate (part of every Windows 11 edition), never loaded by name."
     },
     {
       "name": "Microsoft MFTs",
-      "files": ["msmpeg2vdec.dll", "mfh264enc.dll", "msvp9dec_store.dll", "msav1dec_store.dll", "mshevcdec_store.dll"],
+      "files": ["msmpeg2vdec.dll", "mfh264enc.dll", "msauddecmft.dll", "mfaacenc.dll", "msvp9dec_store.dll", "msav1dec_store.dll", "mshevcdec_store.dll"],
       "provider": "os",
       "license": "Windows OS component",
       "note": "Microsoft's own decoder and encoder MFTs (vendor class os, plan Decision 3), including the Store extensions (HEVC Video Extensions, AV1 and VP9 extensions) the user installs. Activated through COM by MFTEnumEx, never loaded by name."

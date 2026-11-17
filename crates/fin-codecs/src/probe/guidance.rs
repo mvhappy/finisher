@@ -6,8 +6,7 @@
 //! journal records the code and batch only (Task 19); the text is the answer's.
 //!
 //! The Windows rows (HEVC Video Extensions, the AV1 extension, the Media Feature Pack, LTSC,
-//! a GPU driver for decode) are here as text so the Media Foundation probe (`probe/mf.rs`,
-//! owed to a Windows 11 host) only has to emit them. The LTSC row says "may lack" until an
+//! a GPU driver for decode) are emitted by the Media Foundation probe (`probe/mf.rs`). The LTSC row says "may lack" until an
 //! LTSC host verifies the list (plan Task 21 row 6).
 
 use fin_media::jobs::{Batch, Direction, Guidance, GuidanceCode};

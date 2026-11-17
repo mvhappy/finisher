@@ -5,8 +5,9 @@
 //! rate and channel layout. Nothing here resamples or downmixes: `fin-codecs` never links
 //! `fin-audio`; the worker converts (`audio_src.rs`).
 
-// Finisher's own AAC code: Linux only (Decision 9).
-#[cfg(target_os = "linux")]
+// Finisher's own AAC code: Linux only (Decision 9). The AudioSpecificConfig and `esds`
+// parsing (no codec) also serves Media Foundation's AAC on Windows (Task 16).
+#[cfg(any(target_os = "linux", windows))]
 mod aac_config;
 #[cfg(target_os = "linux")]
 #[allow(unsafe_code)]
@@ -16,6 +17,8 @@ mod ogg_opus;
 #[allow(unsafe_code)]
 mod opus;
 mod opus_head;
+#[cfg(windows)]
+pub(crate) mod os;
 mod reader;
 mod registry;
 mod sniff;

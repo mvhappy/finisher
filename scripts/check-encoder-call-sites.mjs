@@ -59,6 +59,9 @@ export const PRIMITIVES = [
   { name: "SVT-AV1's bindings", re: /\bfin_svt_sys\b/, files: [`${CODECS}av1/svt_ffi.rs`] },
   { name: "SVT-AV1's encoder wrapper", re: /\bsvt_ffi\b/, files: [`${CODECS}av1/svt.rs`, `${CODECS}av1/mod.rs`] },
   { name: "SVT-AV1's opener (use open_encoder)", re: /\bopen_av1_encoder\b/, files: [`${CODECS}av1/svt.rs`, `${CODECS}av1/backends.rs`] },
+  // Microsoft's AAC encoder MFT (6C Task 16): its CLSID (not in the SDK bindings, written as a
+  // GUID literal) only in the Media Foundation AAC module.
+  { name: "Microsoft's AAC encoder MFT", re: /\b0x93af0c51_2275_45d2_a35b_f2ba21caed00\b|\bCLSID_AACMFTEncoder\b/i, files: [`${CODECS}audio/os/mf.rs`] },
   { name: "the audio encoder token (use open_audio_encoder)", re: /\bAudioOpenToken\s*\(\s*\(\s*\)\s*\)/, files: [`${CODECS}audio/registry.rs`] },
 ];
 /** The policy-filtered openers: video (6B-1) and audio (6C). */

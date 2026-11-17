@@ -113,9 +113,23 @@ pub struct ExportEncoders {
 /// The audio encoders with code in every build of an OS (`CapsView::Static`), whatever the
 /// target this crate is built for (`AUDIO_BACKENDS` is the current target's; a unit test holds
 /// the two together): libopus everywhere, vo-aacenc on Linux only (6C Decision 9).
-const STATIC_AUDIO: &[(&str, AudioCodec, &[Os])] = &[
-    ("libopus", AudioCodec::Opus, &Os::ALL),
-    ("vo-aacenc", AudioCodec::Aac, &[Os::Linux]),
+const STATIC_AUDIO: &[(&str, AudioCodec, VendorClass, &[Os])] = &[
+    ("libopus", AudioCodec::Opus, VendorClass::Software, &Os::ALL),
+    (
+        "vo-aacenc",
+        AudioCodec::Aac,
+        VendorClass::Software,
+        &[Os::Linux],
+    ),
+    // Media Foundation's AAC encoder (6C Task 16): part of every Windows 11 build but an N
+    // edition without the Media Feature Pack, which a planned export then finds at encode
+    // (`CODEC_UNAVAILABLE` with the `mediaFeaturePack` fix); the capability answer knows.
+    (
+        "mediafoundation",
+        AudioCodec::Aac,
+        VendorClass::Os,
+        &[Os::Windows],
+    ),
 ];
 
 /// [`encoders_for`] an export.
@@ -333,15 +347,16 @@ fn audio(
         None => {
             let listed: Vec<_> = STATIC_AUDIO
                 .iter()
-                .filter(|(_, c, oses)| *c == codec && oses.contains(&os))
-                .map(|(name, _, _)| (name.to_string(), VendorClass::Software, false))
+                .filter(|(_, c, _, oses)| *c == codec && oses.contains(&os))
+                .map(|(name, _, class, _)| (name.to_string(), *class, false))
                 .collect();
-            let later = codec == AudioCodec::Aac && os != Os::Linux;
+            let later = codec == AudioCodec::Aac && os == Os::MacOs;
             let guidance = if later {
                 vec![(
                     GuidanceCode::LaterBatch,
                     Some(Batch::B6c),
-                    "AAC-LC encoding on macOS and Windows arrives with sub-project 6C (the OS encoders)".to_string(),
+                    "AAC-LC encoding on macOS arrives with sub-project 6C (AudioToolbox)"
+                        .to_string(),
                 )]
             } else {
                 vec![]
@@ -383,17 +398,17 @@ mod tests {
                 assert!(
                     STATIC_AUDIO
                         .iter()
-                        .any(|(n, c, oses)| *n == b.name && c == codec && oses.contains(&os)),
+                        .any(|(n, c, _, oses)| *n == b.name && c == codec && oses.contains(&os)),
                     "{} encodes {codec:?} on {os:?} but the static table does not say so",
                     b.name
                 );
             }
         }
-        for (name, codec, oses) in STATIC_AUDIO {
+        for (name, codec, class, oses) in STATIC_AUDIO {
             if oses.contains(&os) {
                 let b = crate::backend_audio::audio_backend(name).expect("built for this target");
                 assert!(b.encode.contains(codec), "{name}");
-                assert_eq!(b.class, VendorClass::Software, "{name}");
+                assert_eq!(b.class, *class, "{name}");
             }
         }
     }

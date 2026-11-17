@@ -38,6 +38,8 @@ static ENCODERS: &[&dyn AudioEncoderBackend] = &[
     &LibOpus,
     #[cfg(target_os = "linux")]
     &super::aac_linux::VoAacEnc,
+    #[cfg(windows)]
+    &super::os::mf::MfAac,
 ];
 
 pub(crate) fn codec_name(codec: AudioCodec) -> String {
@@ -87,6 +89,10 @@ pub fn open_audio_decoder(
     #[cfg(target_os = "linux")]
     if info.codec == AudioCodec::Aac {
         return super::aac_linux::open_decoder(info, config);
+    }
+    #[cfg(windows)]
+    if info.codec == AudioCodec::Aac {
+        return super::os::mf::open_decoder(info, config);
     }
     symphonia_decodes(info.codec)?;
     match config {
