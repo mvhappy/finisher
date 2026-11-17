@@ -509,3 +509,45 @@ fn hardware_mft_hang_falls_back() {
     }
     eprintln!("hung hardware MFT replaced in {took:?}");
 }
+
+/// Every adapter's hardware MFT opens and encodes (AMD's on the RX 9070 XT does only without a
+/// device of ours), with the record before the first frame; the stream starts with an IDR and
+/// reads back frame for frame.
+#[test]
+fn config_before_the_first_frame_on_every_adapter() {
+    let _h = hooks();
+    let size = Size::new(640, 360);
+    let mut seen = 0;
+    for luid in mf::testing::adapters() {
+        let p = mf::platform(mf::adapter(Some(luid)));
+        let c = cfg(size, gop(15), RateControl::Crf(30), EncodePurpose::Proxy);
+        let listed =
+            MfEncoderBackend::hardware(mf::adapter(Some(luid))).encodes(VideoCodec::H264, None);
+        let mut s = open_encoder(&c, &p).unwrap();
+        if !listed {
+            eprintln!("notice: adapter {luid:#x} has no hardware H.264 encoder MFT");
+            continue;
+        }
+        // Its hardware MFT is there, so it must open (no fallback to Microsoft's).
+        assert_eq!(s.entry().name, "mf-hw", "{luid:#x}: {:?}", s.fell_back());
+        let before = s.config().unwrap();
+        let (packets, _) = encode(&mut s, &nv12_frames(size, 20));
+        assert_eq!(s.entry().name, "mf-hw", "{luid:#x}: no fallback");
+        assert_eq!(s.config().unwrap(), before);
+        assert_eq!(packets.len(), 20);
+        assert!(packets[0].keyframe && nal_types(&packets[0].data).contains(&5));
+        let mut r = reader(mux(before, size, &packets));
+        for i in 0..20 {
+            let f = r.frame(i).unwrap();
+            assert_eq!(
+                read_id_y(&f.planes[0].data, 640, 360),
+                Some(i as u32),
+                "{luid:#x} frame {i}"
+            );
+        }
+        seen += 1;
+    }
+    if seen == 0 {
+        skip("no hardware H.264 encoder MFT on any adapter");
+    }
+}

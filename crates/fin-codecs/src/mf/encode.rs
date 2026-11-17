@@ -1,5 +1,5 @@
 //! Media Foundation H.264 encode (plan 6B-1 Task 7, Decisions 3, 5, 8, 20): a GPU vendor's
-//! hardware encoder MFT on the compositor's adapter (`mf-hw`, class `gpu`: proxies only, the
+//! hardware encoder MFT of the compositor's adapter (`mf-hw`, class `gpu`: proxies only, the
 //! policy decides) and Microsoft's software H.264 encoder MFT (`mf-ms`, class `os`: proxies and
 //! exports). One of the two files that may name `CLSID_MSH264EncoderMFT`, the video encoder
 //! category and the encoder properties (`check-encoder-call-sites`); [`MfEncoder`] is reached
@@ -9,9 +9,10 @@
 //!   input type (NV12), the properties before both (`codecapi::configure`: GOP, no B-frames but
 //!   in test fixtures, rate control).
 //! - **`avcC` before the first frame** (the proxy pipeline muxes `config()` first): from the
-//!   output type's sequence header (`MF_MT_MPEG_SEQUENCE_HEADER`), which both MFTs measured set
-//!   once the types are; an MFT that gives none is `ENCODE_FAILED {reason: noConfig}` (the next
-//!   candidate opens). Every in-band set must be the record's (`configChanged` otherwise).
+//!   output type's sequence header (`MF_MT_MPEG_SEQUENCE_HEADER`), which every MFT measured
+//!   sets once the types are (AMD's on the RX 9070 XT only without a device of ours); an MFT
+//!   that gives none is `ENCODE_FAILED {reason: noConfig}` (the next candidate opens). Every
+//!   in-band set must be the record's (`configChanged` otherwise).
 //! - **Times:** pictures go in at 100 ns times of the configured rate with their durations
 //!   (Microsoft's MFT refuses a sample without one), and each packet gets back the pts its
 //!   picture was sent with; an MFT that moves its output times (Microsoft's, one frame later
@@ -41,7 +42,7 @@ use windows::Win32::Media::MediaFoundation::{
 };
 
 use super::encode_types::{input_type, nv12, output_type};
-use super::sys::{self, CodecApi, D3d, Event, Hr, Mfplat, Mft, Output, Side};
+use super::sys::{self, CodecApi, Event, Hr, Mfplat, Mft, Output, Side};
 use super::{Kind, MICROSOFT, avc, codecapi};
 use crate::config::{AdapterBinding, EncoderConfig};
 use crate::frame::{EncodedPacket, RawFrame};
@@ -190,12 +191,11 @@ impl EncoderBackend for MfEncoderBackend {
     }
 }
 
-/// One encoder session (the MFT before the device it uses, so it drops first).
+/// One encoder session.
 struct MfEncoder {
     mf: &'static Mfplat,
     kind: Kind,
     mft: Mft,
-    _d3d: Option<D3d>,
     api: CodecApi,
     width: u32,
     height: u32,
@@ -253,15 +253,9 @@ impl MfEncoder {
                 m
             }
         };
-        let d3d = match (kind, mft.d3d11_aware()) {
-            (Kind::Hw, true) => {
-                let d = D3d::on(mf, luid).map_err(|hr| failed(name, "device", Some(hr)))?;
-                mft.set_device(&d)
-                    .map_err(|hr| failed(name, "device", Some(hr)))?;
-                Some(d)
-            }
-            _ => None,
-        };
+        // No device of ours: a hardware MFT enumerated for an adapter (`MFT_ENUM_ADAPTER_LUID`)
+        // works on that adapter's own; given ours, AMD's on the RX 9070 XT accepted it and then
+        // produced nothing (measured), so system-memory pictures go in.
         let api = mft
             .codec_api()
             .ok_or_else(|| failed(name, "property", None))?;
@@ -292,7 +286,6 @@ impl MfEncoder {
             mf,
             kind,
             mft,
-            _d3d: d3d,
             api,
             width: cfg.size.width,
             height: cfg.size.height,
