@@ -50,6 +50,13 @@
       "provider": "driver",
       "license": "GPU vendor driver",
       "note": "A GPU vendor's hardware decoder and encoder MFTs, installed with the driver (vendor class gpu, plan Decision 3). Activated through COM by MFTEnumEx, never loaded by name. Encoders: proxies only (owner decision 9, follow-up F3; fin_media::backend::encoder_allowed)."
+    },
+    {
+      "name": "ONNX Runtime",
+      "files": ["libonnxruntime.so.1.31.0", "libonnxruntime.1.31.0.dylib", "onnxruntime.dll"],
+      "provider": "bundled",
+      "license": "MIT",
+      "note": "sub-project 8C (plan Decision 12): Microsoft's ONNX Runtime 1.31.0, one pinned shared library per platform (third_party/onnxruntime.json), placed into resources/native/onnxruntime/<platform>/ by scripts/fetch-onnxruntime.mjs and named read-only to analyzer jobs by PluginContext.onnx. Loaded by absolute path only, through ort's load-dynamic (`ort::init_from`), and only by fin-plugin-sdk's onnx module and fin-analyze (RUNTIME_LIB_ORT). Microsoft's builds send telemetry unless ORT_DISABLE_TELEMETRY=1 is set before the library initialises (see third_party/onnxruntime.json)."
     }
   ],
   "crates": [
@@ -73,6 +80,13 @@
       "provider": "driver",
       "license": "MIT OR Apache-2.0",
       "note": "wgpu's Vulkan backend loads the system Vulkan loader, installed with the GPU driver (or Mesa's lavapipe on GPU-less Linux, spec §5.2). Finisher bundles no Vulkan library."
+    },
+    {
+      "crate": "ort",
+      "loads": ["ONNX Runtime"],
+      "provider": "bundled",
+      "license": "MIT OR Apache-2.0",
+      "note": "sub-project 8C: `ort` 2.0.0-rc.15 with load-dynamic depends on libloading and opens the ONNX Runtime library at the path `ort::init_from` is given (the host-provided, SHA-256-pinned library of third_party/onnxruntime.json). Read at rc.15 (src/lib.rs): a relative path is joined to the executable's folder, and if no init_from ran before the first API call ort loads ORT_DYLIB_PATH or the bare name libonnxruntime.so / onnxruntime.dll from the default search path, so the SDK's onnx module must call init_from with an absolute path before anything else and refuse a relative one (Task 11). Its preload-dylibs feature loads nothing else unless execution-provider libraries are named (util::preload_dylib, ep::cuda::preload_dylibs), which 8C never does (CPU provider only). EnvironmentBuilder enables ONNX Runtime telemetry by default (with_telemetry(true)); the SDK sets with_telemetry(false)."
     }
   ]
 }

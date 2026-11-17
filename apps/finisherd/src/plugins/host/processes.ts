@@ -52,9 +52,10 @@ import { type Invoker, rightsFor } from "./rights.ts";
 
 /**
  * The host API a code plugin must accept to be enabled (sp8b Decision 14): 1.2 consumes hooks
- * (7F Decision 20), 1.3 format templates (6E Task 2b), in step with `fin_plugin_api::HOST_API`.
+ * (7F Decision 20), 1.3 format templates (6E Task 2b), 1.4 analyzers (8C Task 15a), in step with
+ * `fin_plugin_api::HOST_API` (a test pins them equal).
  */
-export const PLUGIN_HOST_API = "1.3.0";
+export const PLUGIN_HOST_API = "1.4.0";
 
 /** What the lifecycle asks of the plugin processes. */
 export interface PluginHostHooks {
@@ -294,11 +295,9 @@ export function makePluginHost(d: PluginHostDeps) {
       const errors = report.errors ?? [];
       const first = errors.find((x) => x.code !== "PLUGIN_MANIFEST_INVALID") ?? errors[0];
       if (!report.ok && first !== undefined) return yield* Effect.fail(finError(first.code, first.message, { ...first.details, plugin: row.id }));
-      if ((report.manifest?.models ?? []).length > 0) {
-        return yield* Effect.fail(
-          finError("PLUGIN_CONTRIBUTION_UNSUPPORTED", `${row.id} needs models, which this version of Finisher cannot provide yet`, { plugin: row.id, kind: "models", hostApi: PLUGIN_HOST_API }, "Keep it installed: a later Finisher update can run it."),
-        );
-      }
+      // `models` enable when the model licence gate passes: validation above refused a bundled
+      // manifest with an off-list model (`MODEL_LICENCE_REFUSED`) and any non-commercial one
+      // (`licenceNonCommercial`); a registry or dev one is off-list only as an install-plan warning.
     });
 
   const host = {
