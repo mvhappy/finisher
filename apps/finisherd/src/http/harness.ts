@@ -14,10 +14,17 @@
 // must be one of `HARNESS_TYPES` exactly (that table is the `Content-Type`). A request that passes
 // those is one the server serves, so its socket leaves the pre-upgrade pool and its header
 // timeout (`authorised`, as a media stream's): a slow transfer or a reused keep-alive socket is
-// not cut. Then the file, links resolved, must be inside `<dir>` (also resolved) and a regular
-// file, opened without following a link and checked (its device and inode) to be the file that
-// resolved. Nothing is listed, nothing is cached, nothing is served from outside `<dir>`;
-// `finisherd` reads the bytes and parses none (spec §11.2).
+// not cut. Such streams are capped on their own (`MAX_HARNESS_STREAMS` a listener: past it a
+// 503, nothing served), and one whose reader stops reading for `HARNESS_STALL_MS` is cut off; the
+// file is streamed in chunks, never held whole. Then the file, links resolved, must be inside
+// `<dir>` (also resolved) and a regular file, opened without following a link, checked (its
+// device and inode) to be the file that resolved, and resolved again to the same path after the
+// open. Nothing is listed, nothing is cached, nothing is served from outside `<dir>`; `finisherd`
+// reads the bytes and parses none (spec §11.2).
+//
+// `<dir>` is trusted: it is the developer's own build folder, named on the command line. Node has
+// no `openat` or `RESOLVE_BENEATH`, so the checks above narrow, but cannot close, the window in
+// which someone who can write inside `<dir>` swaps a path component for a link out of it.
 import { constants, realpathSync, statSync } from "node:fs";
 import { open, realpath, stat } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -68,6 +75,17 @@ const PLAIN = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"
 /** The largest file served (the main wasm build is at most 12 MiB, plan Task 3). */
 export const MAX_HARNESS_FILE = 64 * 1024 * 1024;
 const NO_FOLLOW = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+/** Harness streams at most on one listener. */
+export const MAX_HARNESS_STREAMS = 16;
+/** A reader that reads nothing for this long is cut off. */
+export const HARNESS_STALL_MS = 60_000;
+const READ_CHUNK = 256 * 1024;
+
+/** What a listener's harness streams may take (tests lower them). */
+export interface HarnessLimits {
+  readonly maxStreams?: number;
+  readonly stallMs?: number;
+}
 
 function answer(res: ServerResponse, status: number, extra: Record<string, string> = {}): void {
   res.writeHead(status, { ...PLAIN, "Content-Length": "0", Connection: "close", ...extra });
@@ -108,6 +126,7 @@ export function makeHarness(
   options: PreviewHarnessOptions | undefined,
   policy: ListenerPolicy,
   log: (message: string) => void = () => undefined,
+  limits: HarnessLimits = {},
 ): ((req: IncomingMessage, res: ServerResponse, authorised: () => void) => void) | undefined {
   if (options === undefined) return undefined;
   if (policy.name === "remote" && options.remote !== true) {
@@ -122,6 +141,9 @@ export function makeHarness(
     return undefined;
   }
   const base = root;
+  const maxStreams = limits.maxStreams ?? MAX_HARNESS_STREAMS;
+  const stallMs = limits.stallMs ?? HARNESS_STALL_MS;
+  let streams = 0;
   return (req, res, authorised) => {
     const host = typeof req.headers.host === "string" ? req.headers.host : undefined;
     const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
@@ -131,28 +153,64 @@ export function makeHarness(
     const segments = harnessSegments(req.url ?? "");
     const type = segments === undefined ? undefined : typeOf(segments[segments.length - 1]!);
     if (segments === undefined || type === undefined) return answer(res, 404);
+    // Full: nothing served, and the socket stays in the pre-upgrade pool.
+    if (streams >= maxStreams) return answer(res, 503, { "Retry-After": "5" });
+    streams++;
     authorised();
-    void serve(base, segments, type, res, method === "HEAD").catch(() => (res.headersSent ? res.destroy() : answer(res, 404)));
+    void serve(base, segments, type, res, method === "HEAD", stallMs)
+      .catch(() => (res.headersSent ? res.destroy() : answer(res, 404)))
+      .finally(() => streams--);
   };
 }
 
-async function serve(root: string, segments: string[], type: string, res: ServerResponse, head: boolean): Promise<void> {
+/** Resolves when `res` drains (true), closes, or `stallMs` passes (then it is cut off). */
+function drained(res: ServerResponse, stallMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (res.destroyed) return resolve(false);
+    const done = (ok: boolean) => {
+      clearTimeout(timer);
+      res.off("drain", onDrain);
+      res.off("close", onClose);
+      resolve(ok);
+    };
+    const onDrain = () => done(true);
+    const onClose = () => done(false);
+    const timer = setTimeout(() => {
+      res.destroy();
+      done(false);
+    }, stallMs);
+    res.once("drain", onDrain);
+    res.once("close", onClose);
+  });
+}
+
+async function serve(root: string, segments: string[], type: string, res: ServerResponse, head: boolean, stallMs: number): Promise<void> {
   // Links resolved, the file must still be inside the folder (a link out of it is a 404).
-  const real = await realpath(join(root, ...segments)).catch(() => undefined);
+  const path = join(root, ...segments);
+  const real = await realpath(path).catch(() => undefined);
   if (real === undefined || !real.startsWith(root + sep)) return answer(res, 404);
   const fh = await open(real, NO_FOLLOW).catch(() => undefined);
   if (fh === undefined) return answer(res, 404);
   try {
     const st = await fh.stat();
-    // The file opened is the one that resolved (no swap between the two).
+    // The file opened is the one that resolved (no swap between the two), and the path still resolves there.
     const resolved = await stat(real).catch(() => undefined);
     if (resolved === undefined || resolved.dev !== st.dev || resolved.ino !== st.ino) return answer(res, 404);
+    if ((await realpath(path).catch(() => undefined)) !== real) return answer(res, 404);
     if (!st.isFile() || st.size > MAX_HARNESS_FILE) return answer(res, 404);
-    const body = head ? Buffer.alloc(0) : await fh.readFile();
-    // A file that changed size while it was read is not answered half.
-    if (!head && body.length !== st.size) return answer(res, 404);
     res.writeHead(200, { ...PLAIN, ...ISOLATION, "Content-Type": type, "Content-Length": String(st.size) });
-    res.end(head ? undefined : body);
+    if (head) return void res.end();
+    let sent = 0;
+    const buf = Buffer.alloc(Math.min(READ_CHUNK, Math.max(1, st.size)));
+    while (sent < st.size) {
+      const { bytesRead } = await fh.read(buf, 0, Math.min(buf.length, st.size - sent), sent);
+      // Shorter than it said: the length promised cannot be sent, so the client must see an abort.
+      if (bytesRead === 0) return void res.destroy();
+      sent += bytesRead;
+      // A copy: the buffer is read into again while the socket may still hold this chunk.
+      if (!res.write(Buffer.from(buf.subarray(0, bytesRead))) && !(await drained(res, stallMs))) return;
+    }
+    res.end();
   } finally {
     await fh.close().catch(() => undefined);
   }

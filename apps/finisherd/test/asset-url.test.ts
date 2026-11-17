@@ -8,7 +8,8 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
-import { open, type FileHandle } from "node:fs/promises";
+import { open, stat, type FileHandle } from "node:fs/promises";
+import type { BigIntStats } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -105,6 +106,14 @@ interface RigOptions {
   readonly copyDeadlineMs?: number;
   /** Opens an original (default `fs.open`): tests hang or count reads. */
   readonly openOriginal?: (path: string, flags: number) => Promise<FileHandle>;
+  /** Stats an original by its path (default `fs.stat`): tests count them. */
+  readonly statOriginal?: (path: string) => Promise<BigIntStats>;
+  /** Creates a staged copy (default `fs.open(…, "wx+")`): tests count copies. */
+  readonly openStage?: (path: string) => Promise<FileHandle>;
+  /** Copies at once at most (default `MAX_COPIES`). */
+  readonly maxCopies?: number;
+  /** Where staged bytes go (default `<server-data>/media/asset-urls`). */
+  readonly stageDir?: string;
   readonly logs?: string[];
 }
 
@@ -131,7 +140,7 @@ async function rig(options: RigOptions = {}): Promise<Rig> {
   };
   const clock = { now: 1_800_000_000_000 };
   const tokens = new CapTokens({ now: () => clock.now });
-  const stage = join(serverData, "media", "asset-urls");
+  const stage = options.stageDir ?? join(serverData, "media", "asset-urls");
   const logs = options.logs;
   const urls = makeAssetUrls({
     registry,
@@ -140,6 +149,9 @@ async function rig(options: RigOptions = {}): Promise<Rig> {
     ...(options.maxBytes === undefined ? {} : { maxBytes: options.maxBytes }),
     ...(options.copyDeadlineMs === undefined ? {} : { copyDeadlineMs: options.copyDeadlineMs }),
     ...(options.openOriginal === undefined ? {} : { openOriginal: options.openOriginal }),
+    ...(options.statOriginal === undefined ? {} : { statOriginal: options.statOriginal }),
+    ...(options.openStage === undefined ? {} : { openStage: options.openStage }),
+    ...(options.maxCopies === undefined ? {} : { maxCopies: options.maxCopies }),
     ...(logs === undefined ? {} : { log: (m: string) => logs.push(m) }),
   });
   const deps = { cache: { cache: undefined, status: () => Effect.void } as never, tokens, assets: urls };
@@ -188,8 +200,23 @@ const wrap = (fh: FileHandle, over: Record<string, unknown>): FileHandle =>
       return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(t) : v;
     },
   });
-/** `fh` whose reads never answer (a stalled mount). */
-const hang = (fh: FileHandle): FileHandle => wrap(fh, { read: () => new Promise(() => undefined) });
+/** `fh` whose reads past the first `after` wait for `gate` (never, by default: a stalled mount). */
+const hang = (fh: FileHandle, after = 0, gate: Promise<void> = new Promise(() => undefined)): FileHandle => {
+  let n = 0;
+  return wrap(fh, {
+    read: async (...args: unknown[]) => {
+      if (n++ >= after) await gate;
+      return Reflect.apply(fh.read, fh, args) as Promise<unknown>;
+    },
+  });
+};
+/** A gate and its opener. */
+const gate = (): { wait: Promise<void>; open: () => void } => {
+  let open = () => undefined as void;
+  const wait = new Promise<void>((r) => (open = r));
+  return { wait, open };
+};
+const ends = (suffix: string) => (p: string) => p.endsWith(suffix);
 /** Waits until `f()` holds (at most 5 s). */
 async function until(f: () => boolean): Promise<void> {
   for (let i = 0; i < 500 && !f(); i++) await new Promise((r) => setTimeout(r, 10));
@@ -339,6 +366,10 @@ describe("asset URLs", () => {
       chmodSync(join(r.dir, FILES.img!.path), 0o600);
     }
     expect(new Set(answers).size).toBe(1);
+    // Relinked or added again: `fin asset reprobe` is for media assets only.
+    const one = await r.fail(LOCAL, r.ids.img!);
+    expect(one.fix).not.toMatch(/reprobe/);
+    expect(one.fix).toMatch(/relink|add/i);
     // The reason is the server log's alone.
     const logged = logs.join("\n");
     for (const reason of ["fingerprint", "missing", "notAFile", "empty"]) expect(logged).toContain(reason);
@@ -391,7 +422,8 @@ describe("asset URLs", () => {
 
   test("asset_url_copy_outside_the_lock: a stuck copy blocks no other mint, and the sweep leaves its .tmp alone", async () => {
     const stuck = (path: string) => path.endsWith("pic.png");
-    const r = await rig({ openOriginal: async (path, flags) => (stuck(path) ? hang(await open(path, flags)) : open(path, flags)) });
+    // The in-place fingerprint reads, then the copy hangs (its `.tmp` made).
+    const r = await rig({ openOriginal: async (path, flags) => (stuck(path) ? hang(await open(path, flags), 1) : open(path, flags)) });
     const first = r.url(LOCAL, r.ids.img!);
     let settled = false;
     void first.then(() => (settled = true), () => (settled = true));
@@ -406,16 +438,19 @@ describe("asset URLs", () => {
   });
 
   test("asset_url_copy_deadline: a copy past its deadline fails with a retryable SERVER_TIMEOUT and leaves nothing", async () => {
-    let hung = true;
-    const r = await rig({ copyDeadlineMs: 150, openOriginal: async (path, flags) => (hung && path.endsWith("pic.png") ? hang(await open(path, flags)) : open(path, flags)) });
+    const release = gate();
+    const r = await rig({ copyDeadlineMs: 150, openOriginal: async (path, flags) => (path.endsWith("pic.png") ? hang(await open(path, flags), 1, release.wait) : open(path, flags)) });
     const e = await r.fail(LOCAL, r.ids.img!);
     expect(e.code).toBe("SERVER_TIMEOUT");
     expect(e.details).toEqual({ asset: r.ids.img, waitedMs: 150 });
     expect(e.fix).toMatch(/again/);
     expect(staged(r).filter((n) => n.endsWith(".tmp"))).toEqual([]);
-    // Once the file reads again, so does the URL.
-    hung = false;
-    expect((await r.get((await r.url(LOCAL, r.ids.img!)).url)).body.equals(FILES.img!.data)).toBe(true);
+    // Once the file reads again (and the late copy has ended, its bytes dropped), so does the URL.
+    release.open();
+    let got: { url: string } | undefined;
+    for (let i = 0; i < 50 && got === undefined; i++) got = await r.url(LOCAL, r.ids.img!).catch(async () => (await new Promise((res) => setTimeout(res, 20)), undefined));
+    expect((await r.get(got!.url)).body.equals(FILES.img!.data)).toBe(true);
+    expect(staged(r)).toEqual([sha(FILES.img!.data)]);
   });
 
   test("asset_url_reuses_a_live_copy: a second URL for the same original mints on the staged bytes, without a copy", async () => {
@@ -427,10 +462,116 @@ describe("asset URLs", () => {
     expect(b.url).not.toBe(a.url);
     expect(b.url.split("/").pop()).toBe(sha(SVG));
     expect((await r.get(b.url)).body.equals(SVG)).toBe(true);
+    // The original's ctime moved (same bytes, same mtime): checked again, so read again.
+    chmodSync(join(r.dir, FILES.svg!.path), 0o640);
+    await r.url(LOCAL, r.ids.svg!);
+    expect(opened.filter((p) => p.endsWith("logo.svg"))).toHaveLength(2);
     // Once no live token names the copy, the original is read again.
     r.clock.now += CAP_TTL_MS + 1;
     await r.url(LOCAL, r.ids.svg!);
-    expect(opened.filter((p) => p.endsWith("logo.svg"))).toHaveLength(2);
+    expect(opened.filter((p) => p.endsWith("logo.svg"))).toHaveLength(3);
+  });
+
+  test("asset_url_fingerprint_before_copy: a file that is not the model's is refused without a byte copied", async () => {
+    const copies: string[] = [];
+    const r = await rig({ openStage: (p) => (copies.push(p), open(p, "wx+", 0o600)) });
+    writeFileSync(join(r.dir, FILES.img!.path), bytes(5000, 99));
+    writeFileSync(join(r.dir, FILES.bigsvg!.path), Buffer.concat([BIG_SVG, Buffer.from("x")]));
+    for (const k of ["img", "bigsvg"]) expect((await r.fail(LOCAL, r.ids[k]!)).code, k).toBe("ASSET_CHANGED");
+    expect(copies).toEqual([]);
+    expect(staged(r)).toEqual([]);
+    // The model's own file is copied (once).
+    await r.url(LOCAL, r.ids.svg!);
+    expect(copies).toHaveLength(1);
+  });
+
+  test("asset_url_stat_before_open: a path that is no regular file is refused without opening it", async () => {
+    const opened: string[] = [];
+    const r = await rig({ openOriginal: (p, f) => (opened.push(p), open(p, f)) });
+    rmSync(join(r.dir, FILES.bigsvg!.path));
+    execFileSync("mkfifo", [join(r.dir, FILES.bigsvg!.path)]);
+    rmSync(join(r.dir, FILES.lot!.path));
+    mkdirSync(join(r.dir, FILES.lot!.path));
+    for (const k of ["bigsvg", "lot"]) expect((await r.fail(LOCAL, r.ids[k]!)).code, k).toBe("ASSET_CHANGED");
+    expect(opened).toEqual([]);
+  });
+
+  test("asset_url_hung_copies: a retry while a copy still hangs never opens again, and hung copies are capped", async () => {
+    const release = gate();
+    const opened: string[] = [];
+    const statted: string[] = [];
+    const stuck = (p: string) => p.endsWith("pic.png") || p.endsWith("look.cube");
+    const r = await rig({
+      copyDeadlineMs: 150,
+      maxCopies: 2,
+      openOriginal: async (p, f) => (opened.push(p), stuck(p) ? hang(await open(p, f), 0, release.wait) : open(p, f)),
+      statOriginal: (p) => (statted.push(p), stat(p, { bigint: true })),
+    });
+    const count = (xs: string[], suffix: string) => xs.filter(ends(suffix)).length;
+    const first = await r.fail(LOCAL, r.ids.img!);
+    expect(first.code).toBe("SERVER_TIMEOUT");
+    expect(first.fix).toMatch(/again/);
+    // Retried while the first copy still hangs: answered at once, the file not touched again.
+    for (let i = 0; i < 3; i++) expect((await r.fail(LOCAL, r.ids.img!)).code).toBe("SERVER_TIMEOUT");
+    expect(count(opened, "pic.png")).toBe(1);
+    expect(count(statted, "pic.png")).toBe(1);
+    // A second hung copy fills the cap: any other copy is refused at once, before its file is touched.
+    expect((await r.fail(LOCAL, r.ids.lut!)).code).toBe("SERVER_TIMEOUT");
+    const t0 = Date.now();
+    const full = await r.fail(LOCAL, r.ids.svg!);
+    expect(full.code).toBe("SERVER_TIMEOUT");
+    expect(Date.now() - t0).toBeLessThan(150);
+    expect(count(opened, "logo.svg") + count(statted, "logo.svg")).toBe(0);
+    // Once the reads come back, the slots and the paths are free again.
+    release.open();
+    let ok: { url: string } | undefined;
+    for (let i = 0; i < 50 && ok === undefined; i++) ok = await r.url(LOCAL, r.ids.svg!).catch(async () => (await new Promise((res) => setTimeout(res, 20)), undefined));
+    expect(ok?.url).toMatch(new RegExp(`/${sha(SVG)}$`));
+    expect((await r.get((await r.url(LOCAL, r.ids.img!)).url)).body.equals(FILES.img!.data)).toBe(true);
+  });
+
+  test("asset_url_copies_merged_and_limited: one copy per original at a time, and at most maxCopies at once", async () => {
+    const release = gate();
+    const opened: string[] = [];
+    const r = await rig({ maxCopies: 1, openOriginal: async (p, f) => (opened.push(p), p.endsWith("pic.png") ? hang(await open(p, f), 0, release.wait) : open(p, f)) });
+    const a = r.url(LOCAL, r.ids.img!);
+    const b = r.url(agentOf("01agentmergeeeeeeeeeeeeeee", "*"), r.ids.img!);
+    const c = r.url(LOCAL, r.ids.svg!);
+    await until(() => opened.some(ends("pic.png")));
+    await new Promise((res) => setTimeout(res, 50));
+    // The same original is opened once for both; another waits for the one slot.
+    expect(opened.filter(ends("pic.png"))).toHaveLength(1);
+    expect(opened.filter(ends("logo.svg"))).toHaveLength(0);
+    release.open();
+    const [ua, ub, uc] = await Promise.all([a, b, c]);
+    expect(ua.url).not.toBe(ub.url);
+    expect(ua.url.split("/").pop()).toBe(sha(FILES.img!.data));
+    expect(ub.url.split("/").pop()).toBe(sha(FILES.img!.data));
+    expect((await r.get(ub.url)).body.equals(FILES.img!.data)).toBe(true);
+    expect((await r.get(uc.url)).body.equals(SVG)).toBe(true);
+    expect(opened.filter(ends("pic.png"))).toHaveLength(1);
+  });
+
+  test("asset_url_stage_failure_is_asset_changed: the stage set up first; its failure before the check is the one answer", async () => {
+    const logs: string[] = [];
+    writeFileSync(join(tmp, "not-a-folder"), "x");
+    const opened: string[] = [];
+    const r = await rig({ logs, stageDir: join(tmp, "not-a-folder", "asset-urls"), openOriginal: (p, f) => (opened.push(p), open(p, f)) });
+    const e = await r.fail(LOCAL, r.ids.img!);
+    expect(e.code).toBe("ASSET_CHANGED");
+    expect(e.details).toEqual({ asset: r.ids.img });
+    expect(opened).toEqual([]);
+    expect(logs.join("\n")).toMatch(/stage/);
+  });
+
+  test("asset_url_log_escapes_the_path: a newline in the model's path cannot forge a log line", async () => {
+    const logs: string[] = [];
+    const r = await rig({ logs, files: { img: { ...FILES.img!, path: "graphics/evil\nFORGED line.png" } } });
+    rmSync(join(r.dir, "graphics/evil\nFORGED line.png"));
+    expect((await r.fail(LOCAL, r.ids.img!)).code).toBe("ASSET_CHANGED");
+    expect(logs.length).toBeGreaterThan(0);
+    for (const m of logs) expect(m).not.toContain("\n");
+    expect(logs.join(" ")).toContain(JSON.stringify(join(r.dir, "graphics/evil\nFORGED line.png")));
   });
 
   test("asset_url_reach_and_scope: project.read and reach over the project; the token is the principal's, for its file", async () => {

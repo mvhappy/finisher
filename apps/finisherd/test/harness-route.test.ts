@@ -11,7 +11,7 @@ import { join, resolve } from "node:path";
 import { Effect, Exit, Scope } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { parseArgs } from "../src/config.ts";
-import { HARNESS_TYPES } from "../src/http/harness.ts";
+import { HARNESS_TYPES, makeHarness } from "../src/http/harness.ts";
 import { type ListenerPolicy, loopbackPolicy } from "../src/http/policy.ts";
 import { mediaWiring } from "../src/media/wiring.ts";
 import { makeTicketedWebSocketServer } from "../src/upgrade.ts";
@@ -123,6 +123,38 @@ async function keepAlive(port: number): Promise<{ socket: Socket; send: (path: s
 
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** A listener serving the harness alone, with its stream limits. */
+async function listenHarness(limits: { maxStreams?: number; stallMs?: number }): Promise<Get> {
+  const scope = Effect.runSync(Scope.make());
+  scopes.push(scope);
+  let port = 0;
+  const policy = loopbackPolicy(() => port, () => []);
+  const harness = makeHarness({ dir }, policy, () => undefined, limits)!;
+  const built = await Effect.runPromise(
+    Scope.provide(makeTicketedWebSocketServer({ check: () => ({ ok: false, status: 401, reason: "badTicket" }), maxPayload: 1024, policy, media: harness }), scope),
+  );
+  port = built.port;
+  return Object.assign((path: string, headers?: Record<string, string>, method?: string) => call(port, path, headers, method), { port });
+}
+
+/** A client that asks for `path` and then reads nothing; `drain` reads what was sent and waits for the close. */
+async function stalled(port: number, path: string): Promise<{ socket: Socket; drain: () => Promise<number> }> {
+  const socket = connect(port, "127.0.0.1");
+  await new Promise<void>((done, reject) => socket.once("connect", done).once("error", reject));
+  socket.on("error", () => undefined);
+  let got = 0;
+  const closed = new Promise<void>((done) => socket.once("close", () => done()));
+  socket.write(`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n\r\n`);
+  socket.pause();
+  const drain = async () => {
+    socket.on("data", (c: Buffer) => (got += c.length));
+    socket.resume();
+    await closed;
+    return got;
+  };
+  return { socket, drain };
+}
+
 describe("the preview harness route", () => {
   test("harness_off_by_default: no flag, no route", async () => {
     expect(parseArgs(["--server-data", "/sd"])).toEqual({ serverData: resolve("/sd") });
@@ -194,6 +226,28 @@ describe("the preview harness route", () => {
     } finally {
       c.socket.destroy();
     }
+  });
+
+  test("harness_streams_capped_and_stalls_cut: a full listener is 503, a reader that stops is cut off", async () => {
+    // Larger than any socket buffer: the server must wait on the reader.
+    writeFileSync(join(dir, "big.js"), Buffer.alloc(48 * 1024 * 1024, 0x20));
+    const get = await listenHarness({ maxStreams: 1, stallMs: 300 });
+    const slow = await stalled(get.port, "/harness/big.js");
+    await pause(100);
+    // The one stream is taken: try again later.
+    const busy = await get("/harness/index.html");
+    expect(busy.status).toBe(503);
+    expect(busy.headers["retry-after"]).toBeDefined();
+    expect(busy.headers["cache-control"]).toBe("no-store");
+    // The reader that stopped is cut off after the stall time (it got part of the file, and then
+    // the close), and its slot is free again.
+    await pause(1000);
+    expect((await get("/harness/index.html")).status).toBe(200);
+    expect(await slow.drain()).toBeLessThan(48 * 1024 * 1024);
+    // A reader that reads gets every byte, streamed.
+    const whole = await get("/harness/big.js");
+    expect(whole.status).toBe(200);
+    expect(whole.body.length).toBe(48 * 1024 * 1024);
   });
 
   test("harness_refuses_remote_listener_without_flag", async () => {
