@@ -63,7 +63,7 @@ export function templateUnchecked(fingerprint: string, reason: TemplateUnchecked
 }
 
 /** `error` naming `asset` (the commit gate's) and the fingerprint checked. */
-function naming(e: FinErrorData, fingerprint: string, asset: string | undefined): FinError {
+function naming(e: Pick<FinErrorData, "code" | "message" | "details"> & { readonly fix?: string | undefined }, fingerprint: string, asset: string | undefined): FinError {
   const details = { ...((e.details as object | undefined) ?? {}), ...(asset === undefined ? {} : { asset }), fingerprint };
   return finError(e.code, e.message, details, e.fix);
 }

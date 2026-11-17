@@ -11504,6 +11504,40 @@ export interface TargetCustom {
   yanked?: boolean;
 }
 /**
+ * `media.templateCheck` v1: check the dotLottie in `in/template.lottie`, whose probe
+ * fingerprint is `fingerprint` (the identity the host keeps the verdict under). `asset`: the
+ * asset id the commit gate checks it for (absent for `asset.probe`: no id yet), for its errors.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TemplateCheckParams".
+ */
+export interface TemplateCheckParams {
+  asset?: string;
+  fingerprint: string;
+}
+/**
+ * What a passing check answers.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TemplateCheckResult".
+ */
+export interface TemplateCheckResult {
+  /**
+   * The frames drawn ([`TEMPLATE_CHECK_FRAMES`]).
+   */
+  frames: number;
+  /**
+   * Wall time of the check inside the worker (read, load, frames).
+   */
+  millis: number;
+  /**
+   * The worker's own resident high-water mark when it answered (`ru_maxrss`), as
+   * `media.svgCheck`'s: where memory is only sampled (macOS), finisherd keeps a pass only when
+   * this is at most half the sampler's limit. None on Windows.
+   */
+  peakRssBytes?: number;
+}
+/**
  * `test.badHello` (family `testbad`): its `hello` claims another envelope.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
