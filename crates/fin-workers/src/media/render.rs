@@ -20,11 +20,19 @@
 //! 5. **The answer** is [`RenderResult`] with the export report of Decision 20. Its `file` is
 //!    the job's own `{external: false, path: "out/<outName>"}`: `finisherd` commits the file
 //!    (Decision 16) and answers the destination in its place (Task 13).
+//! 6. **Diagnostics** (Task 16; `start.diagnostics` on, else nothing is measured or sent): the
+//!    result's `media` is `job.done`'s object (`diag::render_media`: the first source decoded,
+//!    the video encoder, the template's frame, `N`, the output's seconds over the whole job's),
+//!    and every stage goes to `render.stats`: `decode`, `composite`, `readback` (the render
+//!    thread), `encode` (the encode thread's book, added once it is joined), `decodeAudio`, `mix`
+//!    and `encodeAudio`.
 //!
 //! **Failures leave nothing in `out/`**: any error (cancel included) removes the MP4 and the
 //! scratch file. A write that fails (a full disk) is `ENCODE_FAILED {reason: io, what: audio |
 //! video}`. Progress is `{phase: mixMeasure | mixEncode | video | verify, done, total}`. The job
 //! reads only the originals and fonts the manifest names (no cache entry) and writes only `out/`.
+
+use std::time::Instant;
 
 use fin_codecs::RateControl;
 use fin_core::eval::eval_audio;
@@ -42,6 +50,7 @@ use fin_media::{AUDIO_VERSION, RENDER_VERSION, VideoCodec};
 use fin_shm::JobDir;
 use serde_json::{Value, json};
 
+use super::diag::{self, RenderBook, RenderFacts};
 use super::encode_pipeline::{Track, timing};
 use super::inputs::{self, MANIFEST_CAP, SNAPSHOT_CAP};
 use super::mix_sources::{Mode, Opener};
@@ -50,13 +59,15 @@ use super::render_encode::{self, ExportMux, export_config};
 use super::render_pipeline::{self, JobCtl, Rendered, VideoOut};
 use super::render_verify::{self, Expected, Verified, VerifyCtl, VerifyUnit};
 use super::render_video::RenderFrames;
+use super::sources::micros_since;
 use super::{Warm, job_error};
 
 /// The kind's name.
 pub const KIND: &str = "media.render";
 
-/// A job's cancel and progress for the audio phases (in samples).
-struct AudioJob<'c, 'a>(&'c mut JobCtx<'a>);
+/// A job's cancel and progress for the audio phases (in samples), and the book its stage
+/// timings go to (diagnostics on).
+struct AudioJob<'c, 'a>(&'c mut JobCtx<'a>, Option<&'c mut RenderBook>);
 
 impl AudioCtl for AudioJob<'_, '_> {
     fn cancelled(&mut self) -> bool {
@@ -69,6 +80,10 @@ impl AudioCtl for AudioJob<'_, '_> {
                 .of(total as f64)
                 .phase(phase.name()),
         );
+    }
+
+    fn stats(&mut self) -> Option<&mut RenderBook> {
+        self.1.as_deref_mut()
     }
 }
 
@@ -165,6 +180,7 @@ fn plan_digest(p: &RenderParams) -> String {
 }
 
 pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Value, JobError> {
+    let started = Instant::now();
     let p = params(job)?;
     #[cfg(feature = "test-hooks")]
     let faults = super::test_faults::Faults::set(job.extra.as_ref())?;
@@ -192,9 +208,16 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
         let _ = std::fs::remove_file(dir.output().join(&p.out_name));
         let _ = std::fs::remove_file(dir.output().join(render_audio::SCRATCH));
     }
-    let report = out?;
+    let (report, facts) = out?;
+    let media = facts.map(|f| {
+        diag::render_media(&RenderFacts {
+            wall_micros: micros_since(started),
+            ..f
+        })
+    });
     #[allow(unused_mut)]
-    let mut value = serde_json::to_value(RenderResult { report }).expect("a result serialises");
+    let mut value =
+        serde_json::to_value(RenderResult { report, media }).expect("a result serialises");
     #[cfg(feature = "test-hooks")]
     if let Some(path) = &faults.escape_create {
         value["testEscape"] = json!(super::test_faults::escape(path));
@@ -202,7 +225,8 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
     Ok(value)
 }
 
-/// Steps 2–5 of the module docs.
+/// Steps 2–6 of the module docs: the report, and (diagnostics on) what `job.done`'s `media`
+/// says of the export, its wall time still to fill.
 fn render(
     p: &RenderParams,
     snapshot: &JobSnapshot,
@@ -210,9 +234,11 @@ fn render(
     dir: &JobDir,
     ctx: &mut JobCtx<'_>,
     warm: &mut Warm,
-) -> Result<ExportReport, JobError> {
+) -> Result<(ExportReport, Option<RenderFacts>), JobError> {
     let project = &snapshot.project;
+    let diagnostics = ctx.diagnostics();
     let mut frames = RenderFrames::new(p, &p.plan_samples, project, manifest)?;
+    frames.diagnostics = diagnostics;
     let audio = mix(p, project, manifest, &frames, dir, ctx, warm)?;
     let path = dir.output().join(&p.out_name);
     let cfg = export_config(
@@ -237,14 +263,18 @@ fn render(
         reserve: ExportMux::reserve_for(frames.frames, Some(&audio.packets)),
         audio: Some(&audio.packets),
     };
-    let video: VideoOut = {
+    // The encode thread's timings, added to the worker's book whatever the outcome.
+    let mut encode_book = RenderBook::default();
+    let video: Result<VideoOut, JobError> = {
         let mut src = Rendered {
             frames: &mut frames,
             warm: &mut *warm,
         };
-        render_pipeline::run(&mut src, session, &cfg, &mux, &mut JobCtl(&mut *ctx))
-            .map_err(video_io)?
+        let book = diagnostics.then_some(&mut encode_book);
+        render_pipeline::run(&mut src, session, &cfg, &mux, &mut JobCtl(&mut *ctx, book))
     };
+    warm.render_stats.merge(encode_book);
+    let video = video.map_err(video_io)?;
     let AudioOut {
         packets,
         report: audio_report,
@@ -290,7 +320,21 @@ fn render(
     warnings.extend(audio_warnings);
     warnings.extend(verify_warnings);
     let e = &video.encoded;
-    Ok(ExportReport {
+    let facts = diagnostics.then(|| {
+        let decode = frames.stats.first_decode;
+        RenderFacts {
+            decode,
+            // The decoder that opened (a hardware one that failed to open gave way to the
+            // next), never the first candidate's word.
+            hw: frames.stats.first_decode_hw.unwrap_or(false),
+            frame: (frames.viewport.frame.width, frames.viewport.frame.height),
+            frames: e.frames,
+            rate: frames.range.rate,
+            wall_micros: 0,
+            encoder: diag::job_encoder(p.template.video.codec, e.entry.name, e.hw),
+        }
+    });
+    let report = ExportReport {
         file: ExportFile::inside(format!("out/{}", p.out_name)),
         bytes,
         blake3,
@@ -329,7 +373,8 @@ fn render(
         plan_samples: p.plan_samples.clone(),
         rev: snapshot.rev,
         branch: p.branch.clone(),
-    })
+    };
+    Ok((report, facts))
 }
 
 /// Step 2: the audio plan checked against the host's, then mixed and encoded.
@@ -340,7 +385,7 @@ fn mix(
     frames: &RenderFrames<'_>,
     dir: &JobDir,
     ctx: &mut JobCtx<'_>,
-    warm: &Warm,
+    warm: &mut Warm,
 ) -> Result<AudioOut, JobError> {
     let plan = eval_audio(project, &p.timeline, p.from, p.to).map_err(job_error)?;
     let got = audio_plan_hash(&plan);
@@ -364,6 +409,7 @@ fn mix(
             "got": got,
         })));
     }
+    let diagnostics = ctx.diagnostics();
     let mut sources = Opener::new(manifest, warm.sources.confined(), Mode::Render);
     let a = ExportAudio {
         plan: &plan,
@@ -371,5 +417,7 @@ fn mix(
         template: &p.template,
         purpose: p.purpose,
     };
-    export_audio(&a, &mut sources, dir, &mut AudioJob(ctx)).map_err(|e| job_error(audio_io(e)))
+    let book = diagnostics.then_some(&mut warm.render_stats);
+    export_audio(&a, &mut sources, dir, &mut AudioJob(ctx, book))
+        .map_err(|e| job_error(audio_io(e)))
 }

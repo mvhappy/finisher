@@ -35,7 +35,7 @@ describe("jobs.submit idempotency scope (CTRL-J3)", () => {
     expect(again.state).toBe("failed");
   });
 
-  test("a row written before jobs 0005 (no stored scope) is compared by its columns", async () => {
+  test("a row written before jobs 0006 (no stored scope) is compared by its columns", async () => {
     const t = await testEngine();
     const a = await t.submit("test.sleep", { ms: 1 }, { idemKey: "old" });
     t.control.db.prepare("UPDATE jobs SET idemScope = NULL WHERE id = ?").run(a.id);

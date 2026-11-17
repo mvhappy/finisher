@@ -1,15 +1,19 @@
-// jobs 0005 (readiness audit CTRL-J3, owner decision D3): `idemScope` keeps the hash of what a
-// job's `idemKey` was sent with (principal, project or library, branch, kind, kind version and
-// params, `jobs/idem-scope.ts`), so the same key with another scope answers `IDEM_KEY_REUSED`.
-// An older reader ignores the column and replays by key alone, as it always did, and a row it
-// writes has no scope: a newer reader then compares that row by its own columns. So the
-// chain's `minReaderVersion` stays 4. Frozen once merged: never edit.
+// jobs 0005 (readiness audit CTRL-J6): the engine's control state survives a restart.
+// `job_engine` holds engine-wide flags (`pausedAll`: a `pause {all}` not yet resumed);
+// `job_holds` holds each queued job held back while a process of its last attempt is abandoned
+// and alive, with the time the hold gives up (`until`, ms). No foreign key: a hold is deleted
+// when its job ends, and one left over for a missing or finished job is ignored and deleted at
+// the next start. New tables only: an older reader ignores them (dispatch then resumes at its
+// start, as before). Frozen once merged: never edit.
 import type { DatabaseSync } from "node:sqlite";
 import type { Migration } from "../../migrations.ts";
 
 export const jobs0005: Migration = {
   n: 5,
   up: (db: DatabaseSync) => {
-    db.exec("ALTER TABLE jobs ADD COLUMN idemScope TEXT;");
+    db.exec(`
+      CREATE TABLE job_engine (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+      CREATE TABLE job_holds (jobId TEXT PRIMARY KEY, until INTEGER NOT NULL) WITHOUT ROWID;
+    `);
   },
 };

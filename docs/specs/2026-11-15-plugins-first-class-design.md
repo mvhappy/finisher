@@ -310,9 +310,11 @@ All **new**, batch 8K for the contract and the server half, sub-project 9 for re
 - **One number.** `hostApi` (semver; 1.2.0 as built, pl §3.4) versions host methods, contribution kinds, the declarative UI vocabulary and the panel bridge alike. A second number for UI would let the two drift.
 - **Minors are taken at merge, in landing order.** Pl says `job.submit` (8C) "takes the next minor"; the owner has since decided that `formatTemplates` becomes consumable in 6E, also a minor. **Decision P3:** no batch reserves a number; each takes the next minor when it merges, `consumable(hostApi)` is updated in the same commit, and a manifest states the lowest host API it needs.
 - **Additive within a major.** A minor adds methods, kinds, optional fields and enum values the SDKs already tolerate (pl §3.4: an unknown message type from a newer host is dropped and logged). Removing or changing anything is a major.
+  - *Suspended for 1.x until sub-project 11 (owner decision 2026-11-16, D5):* host API 1.x and the model contract are **pre-release** until sub-project 11 publishes the SDKs, so breaking changes inside 1.x are allowed and each is listed in the changelog below. Before sub-project 11: tolerant enum decoding, with the model vocabulary part of `hostApi`; an exported `SCHEMA_VERSION`; and a change in an op's meaning is a new op or mode, never a reinterpretation of an existing op's records (upcasters only rewrite shapes, sp4 §3.2). The rule above applies from the first stable release. Batch W builds it.
 - **Clients declare what they render.** A client's handshake capabilities (arch §16) list the UI surface kinds it supports; the server sends a client only those, so a console, a web client and a later mobile app each render their subset (§5.10).
 - **Stability marks.** A contribution kind is `stable` or `preview`. A manifest using a `preview` kind says so (`"preview": ["ui.panels"]`), its install plan carries the warning `previewApi`, and the host may change that kind in a minor. Preview is open to every source alike (§2.3).
 - **Deprecation** is in §7.5.
+- **Host API 1.x changelog (pre-release, D5).** One line per breaking change inside 1.x: the host API version that made it, what changed, and how a plugin migrates. Batch W adds the breaking changes PLUG-6 lists (stricter names, the `@local` ban, the fail-closed default, the 256 KiB cap, the renamed `ui` and `importers` keys) as it records them. No entries yet.
 
 ---
 ## 4. The customisation model
@@ -774,6 +776,7 @@ New, all starting values to be confirmed by the plans' measurements:
 ### 7.5 Versioning and deprecation
 
 - §3.14's rules: one `hostApi`, minors at merge, additive within a major.
+  - *Owner decision 2026-11-16 (D5):* "additive within a major" is suspended for 1.x while it is pre-release (until sub-project 11); breaking changes go in §3.14's changelog.
 - **Deprecation:** a method, field or kind is marked `deprecatedIn: <minor>` in `fin-plugin-api`; `fin-plugin validate` warns from then on; the host keeps serving it for the rest of that major.
 - **Majors:** the host serves the current major and the one before it. A plugin on the older major keeps running with a notice in `plugin.list`; a plugin two majors behind is `PLUGIN_HOST_API` as today. How long the older major lives is §14 question 12.
 - **`manifestVersion`** changes only with a major.

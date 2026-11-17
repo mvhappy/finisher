@@ -51,7 +51,7 @@ export function submitJob(e: Engine, owner: JobOwner, spec: SubmitSpec): JobView
   if (spec.idemKey !== undefined) {
     const same = store.idemRow(owner, spec.idemKey);
     if (same !== undefined) {
-      // A row from before jobs 0005 has no stored scope: its own columns give it.
+      // A row from before jobs 0006 has no stored scope: its own columns give it.
       const held = same.idemScope ?? idemScope({ ...same, branch: rightsBranch(same.rights) });
       if (held !== idem) {
         throw finError(
