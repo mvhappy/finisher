@@ -62,11 +62,11 @@ mod kinds;
 mod library;
 mod maintenance;
 mod media;
+mod pipe_client;
 #[cfg(windows)]
 mod pipe_loop;
 #[cfg(windows)]
 mod pipe_sec;
-mod pipe_client;
 mod pipe_server;
 #[cfg(windows)]
 mod pipe_win;
