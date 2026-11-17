@@ -1,10 +1,12 @@
 //! One layout from a built [`System`].
 //!
 //! **Lines break only between the request's words** (never inside one, whatever UAX #14
-//! allows there): a greedy breaker adds words to a line while the line still fits, and each
-//! candidate line is shaped on its own with `Wrap::None`, `Shaping::Advanced`, no hinting and
-//! the request's alignment inside `max_width`. A word wider than `max_width` takes a line of
-//! its own and overflows.
+//! allows there): a greedy breaker adds words to a line while the line still fits (one at a
+//! time for a line's first words, then by doubling and bisection: [`Shaper::next_line`]), and
+//! each candidate line is shaped on its own with `Wrap::None`, `Shaping::Advanced`, no hinting
+//! and the request's alignment inside `max_width`. A word wider than `max_width` takes a line
+//! of its own and overflows. Every line is laid out, `max_lines` or not: the overflow check
+//! reports the line count, and a renderer draws an overflowing caption whole.
 //!
 //! **Bidi.** The paragraph direction comes from the whole paragraph (UAX #9 P2–P3, first
 //! strong character). A line whose own first strong character gives the other direction (or
@@ -30,6 +32,7 @@
 //! weight it was shaped and inked at (the request's, on every face): `wght` is the only
 //! variation axis a request drives.
 
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::ops::Range;
 
@@ -176,6 +179,8 @@ struct Shaper<'a> {
     max: Option<i32>,
     /// Whether lines keep their glyphs (`shape`), or only their boxes (`measure`).
     glyphs: bool,
+    /// Candidate lines shaped so far ([`Pass::shapes`]).
+    shapes: Cell<u64>,
 }
 
 impl Shaper<'_> {
@@ -190,6 +195,7 @@ impl Shaper<'_> {
     }
 
     fn shape(&self, sys: &mut System, words: Range<usize>) -> Line {
+        self.shapes.set(self.shapes.get() + 1);
         let mark = self.mark(&self.req.words[words.clone()]);
         let mut text = String::from(mark);
         let mut ranges = Vec::with_capacity(words.len());
@@ -300,6 +306,15 @@ impl Shaper<'_> {
     /// Greedy: the longest run of words from `first` that fits, at least one word. When the
     /// first word alone already reaches outside the box (an overhang at the line's start), a
     /// longer run is taken while it reaches out no further.
+    ///
+    /// The run grows one word at a time up to [`STEPWISE`] words, each candidate shaped on
+    /// its own; past that its end is found by doubling the step and then bisecting, so a
+    /// line of `k` words costs about `STEPWISE + 2·log2(k)` shapes, not `k`. Past
+    /// [`STEPWISE`] words the search takes a longer run to reach out at least as far as a
+    /// shorter one. That holds for a left-aligned run of non-negative advances; a centred or
+    /// right-aligned line (its ink against its advance) or negative letter spacing can in
+    /// principle fit again after it stopped fitting, and there the search may end the line
+    /// elsewhere than growing it one word at a time would.
     fn next_line(&self, sys: &mut System, first: usize) -> Line {
         let n = self.req.words.len();
         if self.max.is_none() {
@@ -307,16 +322,44 @@ impl Shaper<'_> {
         }
         let mut best = self.shape(sys, first..first + 1);
         let allowed = excess(&best, self.max);
-        for end in first + 2..=n {
-            let candidate = self.shape(sys, first..end);
+        // `best` holds `first..end`, which fits.
+        let mut end = first + 1;
+        while end < n && end - first < STEPWISE {
+            let candidate = self.shape(sys, first..end + 1);
             if excess(&candidate, self.max) > allowed {
+                return best;
+            }
+            (best, end) = (candidate, end + 1);
+        }
+        // Doubling: `first..end` fits, `first..over` does not (or `over` is past the text).
+        let mut step = 1;
+        let mut over = n + 1;
+        while end < n {
+            step *= 2;
+            let probe = (end + step).min(n);
+            let candidate = self.shape(sys, first..probe);
+            if excess(&candidate, self.max) > allowed {
+                over = probe;
                 break;
             }
-            best = candidate;
+            (best, end) = (candidate, probe);
+        }
+        // Bisection between the longest run known to fit and the shortest known not to.
+        while over <= n && over - end > 1 {
+            let mid = end + (over - end) / 2;
+            let candidate = self.shape(sys, first..mid);
+            if excess(&candidate, self.max) > allowed {
+                over = mid;
+            } else {
+                (best, end) = (candidate, mid);
+            }
         }
         best
     }
 }
+
+/// How many words a line grows one at a time before [`Shaper::next_line`] searches.
+const STEPWISE: usize = 16;
 
 /// What one pass over a request produces: the layout `measure` returns, and each word's
 /// glyphs (request order; within a word, left to right) placed in layout px, `y` on its
@@ -324,6 +367,8 @@ impl Shaper<'_> {
 pub(crate) struct Pass {
     pub(crate) layout: TextLayout,
     pub(crate) glyphs: Vec<Vec<Placed>>,
+    /// How many candidate lines the pass shaped (the work [`crate::Work::shapes`] counts).
+    pub(crate) shapes: u64,
 }
 
 /// The one pass behind both `measure` and `shape`; [`Pass::glyphs`] stays empty unless
@@ -351,6 +396,7 @@ pub(crate) fn pass(sys: &mut System, req: &TextRequest, keep_glyphs: bool) -> Pa
         return Pass {
             layout: out,
             glyphs,
+            shapes: 0,
         };
     }
     let st = &req.style;
@@ -362,6 +408,7 @@ pub(crate) fn pass(sys: &mut System, req: &TextRequest, keep_glyphs: bool) -> Pa
         metrics: Metrics::new(st.size as f32, line_px),
         max: req.max_width.map(|w| to_64(w as f32)),
         glyphs: keep_glyphs,
+        shapes: Cell::new(0),
     };
     let height = to_64(line_px);
     let mut used = vec![false; sys.faces.len()];
@@ -414,5 +461,6 @@ pub(crate) fn pass(sys: &mut System, req: &TextRequest, keep_glyphs: bool) -> Pa
     Pass {
         layout: out,
         glyphs,
+        shapes: shaper.shapes.get(),
     }
 }
