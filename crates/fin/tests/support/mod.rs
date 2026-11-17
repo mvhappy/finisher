@@ -14,6 +14,7 @@ pub mod agent_host;
 pub mod auth;
 pub mod console;
 pub mod fontserver;
+pub mod scripted;
 pub mod settings;
 
 use std::ffi::{OsStr, OsString};

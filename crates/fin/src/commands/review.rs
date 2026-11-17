@@ -7,8 +7,10 @@
 //! commands print it back only in the item's own document.
 //!
 //! The review RPCs take no `txId`: `--idem-key` (or `FIN_CALL`) applies to `merge` only, as its
-//! `idemKey`; the other writes are harmless to repeat (`request` answers the open item, `decide`
-//! sets the same marks). `--dry-run` is refused: a review has no plan to preview beyond `show`.
+//! `idemKey`. The other writes refuse `--idem-key` with `USAGE` (`crate::flag_guard`, D3,
+//! CLI-1), and `FIN_CALL` gives them none: their RPCs would not hear it, so a repeated `comment`
+//! would add a second comment. `--dry-run` is refused: a review has no plan to preview beyond
+//! `show`.
 
 use clap::{Args, Subcommand};
 use fin_core::CoreError;

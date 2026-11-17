@@ -15,8 +15,8 @@ pub struct Command {
     /// Arguments after `fin <words>`.
     pub args: &'static str,
     pub summary: &'static str,
-    /// Changes the project through a transaction or history record, so supports `--dry-run`
-    /// and `--idem-key` (D3).
+    /// Changes the project through a transaction or history record, so supports `--dry-run`,
+    /// and `--idem-key` unless its RPC takes no key (D3, [`crate::flag_guard::NO_IDEM_KEY`]).
     pub write: bool,
     /// Changes anything at all: the project (every `write`), the server's state, its jobs, a
     /// session, settings or files (D4, readiness audit CLI-4). The agent runtime runs a

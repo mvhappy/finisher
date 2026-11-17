@@ -6,8 +6,9 @@
 //! - A command that changes something else (`Command::mutates`: a job, a session, the server,
 //!   a lease, settings) refuses `--dry-run`, unless it plans a dry run itself
 //!   ([`PLANS_DRY_RUN`]); a read honours `--dry-run` trivially (it changes nothing).
-//! - `--idem-key` is refused by every command that is no project write: nothing else is
-//!   deduplicated by the key.
+//! - `--idem-key` is honoured only where the key reaches the server's dedupe end to end
+//!   ([`honours_idem_key`]): a project write, except the review writes whose RPCs take no key
+//!   ([`NO_IDEM_KEY`]). Everything else refuses it: nothing would deduplicate a repeat.
 
 use fin_core::CoreError;
 use serde_json::json;
@@ -20,17 +21,31 @@ use crate::registry;
 /// the server's preflight (nothing fired); `fin branch default` shows the default it would set.
 pub const PLANS_DRY_RUN: &[&str] = &["render", "branch.default"];
 
+/// Project writes whose server RPC takes no idempotency key (`review.request|refresh|comment|
+/// decide|close`: only `review.merge` carries one, as its `idemKey`), so a key would go unheard
+/// and a repeat would act twice (two comments). They refuse `--idem-key` (D3, CLI-1).
+pub const NO_IDEM_KEY: &[&str] = &[
+    "review.request",
+    "review.refresh",
+    "review.comment",
+    "review.decide",
+    "review.close",
+];
+
+/// Whether `cmd` sends `--idem-key` (or `FIN_CALL`'s default) on to a server that
+/// deduplicates by it.
+pub fn honours_idem_key(cmd: &registry::Command) -> bool {
+    cmd.write && !NO_IDEM_KEY.contains(&cmd.name)
+}
+
 /// `USAGE` when `globals` carry a flag the command named `name` cannot honour. An unknown
 /// name (no command: the map) passes.
 pub fn check(globals: &Globals, name: Option<&str>) -> Result<(), CoreError> {
     let Some(cmd) = name.and_then(registry::find) else {
         return Ok(());
     };
-    if cmd.write {
-        return Ok(());
-    }
     let words = cmd.name.replace('.', " ");
-    if globals.dry_run && cmd.mutates && !PLANS_DRY_RUN.contains(&cmd.name) {
+    if globals.dry_run && !cmd.write && cmd.mutates && !PLANS_DRY_RUN.contains(&cmd.name) {
         return Err(usage(
             format!(
                 "fin {words} is not a project write and takes no --dry-run: it would act for real"
@@ -41,11 +56,14 @@ pub fn check(globals: &Globals, name: Option<&str>) -> Result<(), CoreError> {
             ),
         ));
     }
-    if globals.idem_key.is_some() {
+    if globals.idem_key.is_some() && !honours_idem_key(cmd) {
+        let what = if cmd.write {
+            "its server call takes no idempotency key"
+        } else {
+            "it is not a project write"
+        };
         return Err(usage(
-            format!(
-                "fin {words} is not a project write and takes no --idem-key: nothing would deduplicate it"
-            ),
+            format!("fin {words} takes no --idem-key ({what}): nothing would deduplicate it"),
             json!({ "command": cmd.name, "flag": "idem-key" }),
             format!("run fin {words} without --idem-key"),
         ));
