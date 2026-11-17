@@ -239,6 +239,8 @@ fn format_templates_get_the_hosts_parser() {
         let dir = scaffold(tmp.path(), name);
         let mut m = manifest(&dir);
         m["contributes"]["formatTemplates"] = json!(["templates/web.json"]);
+        // Format templates need host API 1.3 (`hostApiTooLow` below it, audit PLUG-4).
+        m["hostApi"] = json!("^1.3");
         write_json(&dir, "finisher-plugin.json", &m);
         write_json(&dir, "templates/web.json", template);
         validate(&dir)

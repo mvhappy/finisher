@@ -10995,7 +10995,7 @@ export interface RegistryStatus {
    */
   advisories: number;
   /**
-   * `relaxed` for local folders.
+   * `trust.freshness`: `relaxed` for local folders unless set to `strict`.
    */
   freshness: string;
   id: string;
