@@ -161,20 +161,38 @@ fn the_feature_table_matches_consumable() {
 
 #[test]
 fn every_built_in_effect_kind_is_reserved() {
-    // Audit PLUG-7: `fin-core`'s built-in kinds each have the minor that reserves them, so a
-    // new built-in cannot land without one (and an older pack is not bound by it).
+    // Audit PLUG-7: each of `fin-core`'s built-in kinds has a row at a minor this host serves, so
+    // a new built-in cannot land without one; the row's minor is the one that adds it, never
+    // backdated (an older pack is not bound by it: `a_later_reservation_does_not_bind_an_older_range`).
     use fin_plugin_api::effect_kinds::{RESERVED_EFFECT_KINDS, reserved_by};
-    let req: semver::VersionReq = "^1.0".parse().unwrap();
+    let host: semver::VersionReq = format!("^1.{}", fin_plugin_api::HOST_API.1)
+        .parse()
+        .unwrap();
     for kind in fin_core::params::effect_kinds() {
+        let row = RESERVED_EFFECT_KINDS.iter().find(|(_, k)| k == kind);
         assert!(
-            RESERVED_EFFECT_KINDS.iter().any(|(_, k)| k == kind),
-            "built-in effect kind {kind} has no RESERVED_EFFECT_KINDS row"
+            row.is_some_and(|(m, _)| *m <= fin_plugin_api::HOST_API.1),
+            "built-in effect kind {kind} has no RESERVED_EFFECT_KINDS row at or below this host's minor"
         );
-        assert!(reserved_by(&req, kind), "{kind}");
+        assert!(reserved_by(&host, kind), "{kind}");
     }
     assert_eq!(
         RESERVED_EFFECT_KINDS.len(),
         fin_core::params::effect_kinds().len()
     );
-    assert!(!reserved_by(&req, "glow"));
+    assert!(!reserved_by(&host, "glow"));
+}
+
+#[test]
+fn a_later_reservation_does_not_bind_an_older_range() {
+    // Each row binds the ranges whose lowest host has its minor, and none below it.
+    use fin_plugin_api::effect_kinds::{RESERVED_EFFECT_KINDS, reserved_by};
+    for (minor, kind) in RESERVED_EFFECT_KINDS {
+        let at: semver::VersionReq = format!("^1.{minor}").parse().unwrap();
+        assert!(reserved_by(&at, kind), "{kind} at ^1.{minor}");
+        for older in 0..*minor {
+            let below: semver::VersionReq = format!(">=1.{older}.0, <1.{minor}.0").parse().unwrap();
+            assert!(!reserved_by(&below, kind), "{kind} bound {below}");
+        }
+    }
 }
