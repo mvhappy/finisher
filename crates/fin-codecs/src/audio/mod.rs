@@ -18,7 +18,7 @@ mod ogg_opus;
 mod opus;
 mod opus_head;
 #[cfg(windows)]
-mod os;
+pub(crate) mod os;
 mod reader;
 mod registry;
 mod sniff;

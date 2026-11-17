@@ -54,3 +54,8 @@ pub(super) fn audio_gaps(codec: AudioCodec, decode: CapLevel, encode: CapLevel) 
         Vec::new()
     }
 }
+
+/// Every audio backend of this build is here.
+pub(super) fn audio_backend_here(_name: &str) -> bool {
+    true
+}

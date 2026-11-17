@@ -444,6 +444,8 @@ fn audio_row(codec: AudioCodec) -> AudioCodecCaps {
                 Direction::Decode => b.decode.contains(&codec),
                 Direction::Encode => b.encode.contains(&codec),
             })
+            // An OS backend this machine lacks (Media Foundation on an N edition) is not listed.
+            .filter(|b| os::audio_backend_here(b.name))
             .map(move |b| CapBackend {
                 name: b.name.to_string(),
                 class: b.class,

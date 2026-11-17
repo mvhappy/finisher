@@ -100,6 +100,11 @@ pub(super) fn gaps(
     gaps
 }
 
+/// Whether the audio backend `name` is here: `mediafoundation` only with Media Foundation.
+pub(super) fn audio_backend_here(name: &str) -> bool {
+    name != "mediafoundation" || crate::mf::media_foundation()
+}
+
 /// AAC is Media Foundation's (6C Task 16): none on an N edition without the Media Feature Pack.
 pub(super) fn audio_gaps(codec: AudioCodec, _decode: CapLevel, _encode: CapLevel) -> Vec<Gap> {
     if codec == AudioCodec::Aac && !crate::mf::media_foundation() {

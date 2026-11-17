@@ -429,6 +429,17 @@ pub mod testing {
         dxva::log(on)
     }
 
+    /// Microsoft's AAC encoder writes profile level `indication` (0x2C: HE-AAC, to make HE-AAC
+    /// for the decoder) until set back to 0 (its own choice for the layout).
+    pub fn aac_encoder_profile(indication: u32) {
+        crate::audio::os::mf::encoder_profile(indication)
+    }
+
+    /// The next output of Microsoft's AAC decoder acts as a stream change (once).
+    pub fn aac_decoder_stream_change() {
+        crate::audio::os::mf::force_stream_change()
+    }
+
     /// Behaves as an N edition without the Media Feature Pack (or stops).
     pub fn hide_media_foundation(hide: bool) {
         sys::hide_media_foundation(hide)
