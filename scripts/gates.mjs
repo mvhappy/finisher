@@ -37,6 +37,9 @@ const steps = [
   ["node", ["scripts/check-native-deps.mjs"]],
   ["node", ["scripts/check-notices.mjs"]],
   ["node", ["scripts/check-runtime-libs.mjs"]],
+  // Model locks, the ONNX Runtime pin and the corpus list (8C Task 1): commit-pinned, licence read
+  // at the upstream commit, nothing unpublished shipped. Ages are check-model-age.mjs (network).
+  ["node", ["scripts/check-model-pins.mjs"]],
   ["node", ["scripts/check-crate-deps.mjs"]],
   // No zeno/std in the caption raster's closure, no unlisted SIMD feature in the layer rasters (6D Task 1).
   ["node", ["scripts/check-media-features.mjs"]],
@@ -50,6 +53,8 @@ const steps = [
   ["cargo", ["build", "-q", "-p", "fin-media", "-p", "fin-container", "--target", "wasm32-unknown-unknown"]],
   // The audio crate: mixer, resampler, effects and limiter build for the browser too (6C).
   ["cargo", ["build", "-q", "-p", "fin-audio", "--target", "wasm32-unknown-unknown"]],
+  // The speech stages are pure and wasm32-clean (8C Task 5): A0 runs them on wasm32-wasip1.
+  ["cargo", ["build", "-q", "-p", "fin-speech", "--target", "wasm32-unknown-unknown"]],
   // The compositor builds for the browser too (spec §5.3); 6A checks it, fin-wasm (6F) links it.
   ["cargo", ["check", "-q", "-p", "fin-compositor", "--features", "reference", "--target", "wasm32-unknown-unknown"]],
 ];

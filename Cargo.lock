@@ -1592,6 +1592,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fin-speech"
+version = "0.0.0"
+dependencies = [
+ "blake3",
+ "fin-core",
+ "libm",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "fin-store"
 version = "0.0.0"
 dependencies = [
