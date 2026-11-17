@@ -66,6 +66,7 @@ mod media;
 mod pipe_loop;
 #[cfg(windows)]
 mod pipe_sec;
+mod pipe_client;
 mod pipe_server;
 #[cfg(windows)]
 mod pipe_win;
@@ -106,6 +107,7 @@ pub use media::matte_job::place_content_once;
 pub use media::pcm::{media_pcm_plan, media_wave_plan};
 pub use media::proxy::{media_proxy_plan, media_versions};
 pub use media::thumbs::media_thumbs_plan;
+pub use pipe_client::{PipeClient, PipeOpenFlags, pipe_client_open_flags};
 pub use pipe_server::{PipeOptions, PipeServer};
 pub use private_dir::{PrivateDirReport, check_private_dir, make_private_dir};
 pub use private_file::{PrivateFile, create_private_file};

@@ -1,7 +1,9 @@
 // A deliberately raw Effect-RPC client over `node:net` with NDJSON framing: the frames `fin`
 // writes. The console (`finisherd <command>`, plan 5A Task 8) talks to the server through it, and
 // the tests and the fixture capture use it too (`test/support/ndjson-client.ts`).
-import { connect, type Socket } from "node:net";
+import { connect } from "node:net";
+import type { Duplex } from "node:stream";
+import { openNativePipe, usesNativePipe } from "./pipe-client.ts";
 
 export type Frame = Record<string, unknown> & { _tag: string };
 export type Exit =
@@ -15,14 +17,14 @@ export interface Transcript {
 
 export class NdjsonClient {
   readonly transcript: Transcript[] = [];
-  #socket: Socket;
+  #socket: Duplex;
   #buf = "";
   #nextId = 1;
   #pending = new Map<string, (exit: Exit) => void>();
   #chunks = new Map<string, (values: unknown[]) => void>();
   #frames: Array<(f: Frame) => void> = [];
 
-  private constructor(socket: Socket) {
+  private constructor(socket: Duplex) {
     this.#socket = socket;
     socket.setEncoding("utf8");
     socket.on("data", (d: string) => this.#onData(d));
@@ -34,8 +36,12 @@ export class NdjsonClient {
     });
   }
 
-  /** `path`: the local socket; `{host, port}`: TCP (the agent listener, plan 7C Task 6). */
-  static connect(path: string | { readonly host: string; readonly port: number }): Promise<NdjsonClient> {
+  /**
+   * `path`: the local socket; `{host, port}`: TCP (the agent listener, plan 7C Task 6). A
+   * Windows named pipe opens natively at the identification level (`pipe-client.ts`, CTRL-2).
+   */
+  static async connect(path: string | { readonly host: string; readonly port: number }): Promise<NdjsonClient> {
+    if (usesNativePipe(path)) return new NdjsonClient(await openNativePipe(path));
     return new Promise((resolve, reject) => {
       const socket = connect(typeof path === "string" ? { path } : { host: path.host, port: path.port });
       socket.once("connect", () => resolve(new NdjsonClient(socket)));
