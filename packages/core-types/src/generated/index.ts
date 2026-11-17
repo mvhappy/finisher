@@ -480,6 +480,9 @@ export type Op =
   | (AssetReprobe & {
       op: "asset.reprobe";
     })
+  | (AssetUpdate & {
+      op: "asset.update";
+    })
   | (TrackRestore & {
       op: "track.restore";
     })
@@ -722,6 +725,16 @@ export type TransitionKind = "crossfade" | "dissolve";
  * via the `definition` "TrackKind".
  */
 export type TrackKind = "video" | "audio" | "caption";
+/**
+ * What an asset is: `media` (video and/or audio; every pre-4C asset), `image`, `svg`,
+ * `lottieTemplate` (a dotLottie template with replaceable slots), `font`, `lut` (a `.cube`
+ * colour lookup table), or `matte` (schema 7: a greyscale video whose luma is a mask's alpha,
+ * carrying `duration` and `video` like `media`; sub-project 6 spec §11.3).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AssetKind".
+ */
+export type AssetKind = "media" | "image" | "svg" | "lottieTemplate" | "font" | "lut" | "matte";
 /**
  * One item on a track. On the wire the body's `kind` and fields and the common fields sit
  * next to `id`, `start` and `duration` (both are flattened).
@@ -1204,16 +1217,6 @@ export type ChangeKind = "added" | "removed" | "updated";
  */
 export type EntityKind =
   "asset" | "track" | "timeline" | "item" | "transition" | "link" | "marker" | "bin" | "effect" | "style" | "font";
-/**
- * What an asset is: `media` (video and/or audio; every pre-4C asset), `image`, `svg`,
- * `lottieTemplate` (a dotLottie template with replaceable slots), `font`, `lut` (a `.cube`
- * colour lookup table), or `matte` (schema 7: a greyscale video whose luma is a mask's alpha,
- * carrying `duration` and `video` like `media`; sub-project 6 spec §11.3).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "AssetKind".
- */
-export type AssetKind = "media" | "image" | "svg" | "lottieTemplate" | "font" | "lut" | "matte";
 /**
  * How a caption's words animate (schema 7, plan 6D Decision 19): `none`, `pop` (the spoken
  * word bumps in scale), `karaoke` (spoken words take the highlight), `fade` (each word fades
@@ -4306,6 +4309,28 @@ export interface AssetMove {
 export interface AssetReprobe {
   asset: string;
   audio?: AudioInfo;
+  video?: VideoInfo;
+}
+/**
+ * `asset.update`: asset `id` now points at `path` with what probing it found.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AssetUpdate".
+ */
+export interface AssetUpdate {
+  audio?: AudioInfo;
+  duration?: Rational;
+  fingerprint: string;
+  font?: FontFile;
+  id: string;
+  image?: ImageInfo;
+  /**
+   * What the new file probed as; when sent it must be the asset's kind (`kindChanged`).
+   */
+  kind?: AssetKind;
+  lottie?: LottieInfo;
+  lut?: LutInfo;
+  path: string;
   video?: VideoInfo;
 }
 /**
@@ -12967,4 +12992,4 @@ export interface WriteGuard {
 /**
  * The schema version of the model and ops (fin-core's `SCHEMA_VERSION`): a client's `Tx.schemaVersion`.
  */
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
