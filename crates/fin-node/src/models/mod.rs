@@ -246,8 +246,9 @@ impl ModelStore {
     pub fn fetch<'e>(&self, env: &'e Env, spec: String) -> Result<Object<'e>> {
         let spec: ModelSpec = parse("spec", &spec)?;
         spec.check().map_err(reject)?;
-        let fetcher = self.fetcher.clone();
-        off_thread(env, move || wire(&fetcher.fetch(spec).wait()))
+        // Registered now, so `status()` sees it before this call returns.
+        let handle = self.fetcher.fetch(spec);
+        off_thread(env, move || wire(&handle.wait()))
     }
 
     /// Checks a placed model against its recorded identities (the `verified` JSON); a failure
