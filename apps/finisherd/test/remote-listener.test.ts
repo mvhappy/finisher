@@ -249,6 +249,77 @@ describe("the remote listener", () => {
     void port;
   });
 
+  test("a device on the remote listener changes it: answered first, then applied; origins in place (CTRL-3)", { timeout: 30_000 }, async () => {
+    const { c, server } = await start();
+    ok(await confirmed(c, "settings.write", { path: "server.remote", value: { enabled: true, listen: "127.0.0.1:0", tls: { mode: "selfSigned" } } }));
+    const first = wssPort((await listeners(c)).listeners);
+    const { pairDevice } = await import("./support/device.ts");
+    const { WebSocket } = await import("ws");
+    const { device } = await pairDevice(server);
+    const open = async (port: number) => {
+      const ws = new WebSocket(`wss://127.0.0.1:${port}/rpc`, ["finisher.v2", `finisher.ticket.${await device.ticket()}`], { rejectUnauthorized: false });
+      await new Promise<void>((r, j) => (ws.once("open", () => r()), ws.once("error", j)));
+      const closed = new Promise<void>((r) => ws.once("close", () => r()));
+      let n = 0;
+      const call = (tag: string, payload: unknown) =>
+        new Promise<string>((resolve, reject) => {
+          const id = String(++n);
+          const onMessage = (d: unknown) => {
+            if (String(d).includes(`"requestId":"${id}"`)) (ws.off("message", onMessage), resolve(String(d)));
+          };
+          ws.on("message", onMessage);
+          ws.once("close", () => reject(new Error(`closed before the reply to ${tag}`)));
+          ws.send(`${JSON.stringify({ _tag: "Request", id, tag, payload, headers: [] })}\n`);
+        });
+      return { ws, call, closed };
+    };
+    // Only the origins change: answered, and the listener (and this connection) stays.
+    const a = await open(first);
+    const starts = async () => ok<{ entries: unknown[] }>(await c.call("auth.audit.list", { kind: "listener.start" })).entries.length;
+    const before = await starts();
+    const inPlace = await a.call("settings.write", { path: "server.remote", value: { enabled: true, listen: "127.0.0.1:0", tls: { mode: "selfSigned" }, origins: ["https://app.example.test"] } });
+    expect(inPlace).toContain('"_tag":"Success"');
+    expect(wssPort((await listeners(c)).listeners)).toBe(first);
+    expect(await starts()).toBe(before);
+    expect(a.ws.readyState).toBe(WebSocket.OPEN);
+    const origin = await new Promise<number>((resolve, reject) => {
+      const r = request({ host: "127.0.0.1", port: first, path: "/.well-known/finisher", headers: { host: `127.0.0.1:${first}`, origin: "https://app.example.test" }, rejectUnauthorized: false }, (res) => (res.resume(), resolve(res.statusCode ?? 0)));
+      r.on("error", reject);
+      r.end();
+    });
+    expect(origin).toBe(200);
+    // A new port restarts the listener under this connection: the reply still comes first.
+    const next = await freePort();
+    const moved = await a.call("settings.write", { path: "server.remote", value: { enabled: true, listen: `127.0.0.1:${next}`, tls: { mode: "selfSigned" } } });
+    expect(moved).toContain('"_tag":"Success"');
+    await a.closed;
+    let port = 0;
+    for (let i = 0; i < 100 && port !== next; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      port = wssPort((await listeners(c)).listeners);
+    }
+    expect(port).toBe(next);
+    expect((await get(next, "/.well-known/finisher")).status).toBe(200);
+    // A restart that fails after its reply puts the file and the old listener back, and warns.
+    const b = await open(next);
+    const blocker = createServer();
+    await new Promise<void>((r) => blocker.listen(0, "127.0.0.1", () => r()));
+    const taken = (blocker.address() as { port: number }).port;
+    expect(await b.call("settings.write", { path: "server.remote", value: { enabled: true, listen: `127.0.0.1:${taken}`, tls: { mode: "selfSigned" } } })).toContain('"_tag":"Success"');
+    await b.closed;
+    let status = await listeners(c);
+    for (let i = 0; i < 100 && status.warnings.length === 0; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      status = await listeners(c);
+    }
+    await new Promise((r) => blocker.close(r));
+    expect(wssPort(status.listeners)).toBe(next);
+    expect(status.warnings.map((w) => w.message)).toContainEqual(expect.stringContaining("the remote listener did not start"));
+    expect(JSON.parse(readFileSync(join(serverData, "settings.json"), "utf8")).server.remote.listen).toBe(`127.0.0.1:${next}`);
+    const rows = ok<{ entries: Array<{ outcome: string; code?: string }> }>(await c.call("auth.audit.list", { kind: "settings.write" })).entries;
+    expect(rows[0]).toMatchObject({ outcome: "failed", code: "SERVER_START_FAILED" });
+  });
+
   test("listener_not_started_while_moved", async () => {
     const { c } = await start();
     const store = openControlStore(serverData, { serverId: "sid-test", checkpoint: false });

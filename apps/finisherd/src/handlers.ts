@@ -543,7 +543,17 @@ export const HandlersLive = FinRpcs.toLayer(
       // 5B: pairing, devices, settings writes and the environment.
       ...reviewHandlers({ guard, reviews, projects, audit, transport: connections.transport, roles: () => new Set(agentRuntime.roles.keys()) }),
       ...deviceHandlers({ guard, pairing, access: deviceAccess, connections }),
-      ...settingsHandlers({ guard, serverData: admin.control.serverData ?? "", remote: remoteListener, audit }),
+      ...settingsHandlers({
+        guard,
+        serverData: admin.control.serverData ?? "",
+        remote: remoteListener,
+        audit,
+        transport: connections.transport,
+        afterReply: (clientId) => {
+          const link = connections.link(clientId);
+          return link?.afterReply === undefined ? undefined : (f) => link.afterReply!(f);
+        },
+      }),
       ...envHandlers({ guard, env: environment }),
     }), {
       connections,
