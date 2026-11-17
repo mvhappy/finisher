@@ -258,8 +258,7 @@ impl Task for ProbeTask {
                 let probed = fin_probe::probe_svg(root, path, staging.as_mut().map(|s| s.writer()));
                 let probed = probed.map_err(reject)?;
                 if let Some(s) = staging {
-                    s.keep(svg_stage::stages(probed.kind))
-                        .map_err(reject)?;
+                    s.keep(svg_stage::stages(probed.kind)).map_err(reject)?;
                 }
                 encode(&probed)
             },

@@ -16,7 +16,10 @@ use serde_json::json;
 /// Whether a probe of `kind` stages its bytes: an SVG (`media.svgCheck`) and a Lottie template
 /// (`media.templateCheck`, 6D Task 24: the probe copies the whole dotLottie it read).
 pub fn stages(kind: fin_core::AssetKind) -> bool {
-    matches!(kind, fin_core::AssetKind::Svg | fin_core::AssetKind::LottieTemplate)
+    matches!(
+        kind,
+        fin_core::AssetKind::Svg | fin_core::AssetKind::LottieTemplate
+    )
 }
 
 /// A stage being written: its private temporary file, renamed over the stage by [`Staging::keep`]
