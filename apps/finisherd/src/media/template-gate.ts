@@ -5,56 +5,85 @@
 // before `fin asset add` commits it); on a miss the gate probes the op's file into a staging copy
 // (the probe's own bytes: the fingerprint it reads is the one checked), runs the check and waits.
 // It runs before the commit lock is taken, so a check never holds up other commits.
+// - The probe is `asset.probe`'s, for the committing principal (`probeFor`): a catalogued library
+//   file through the library opener with its row (5D Decisions 20 and 47), a principal with roots
+//   beneath its root without following any symlink, anything else `PATH_NOT_ALLOWED` before the
+//   file is opened. The server never reads a file for a client that the client could not probe,
+//   so a refusal says nothing of what is at the path. A commit with no principal (the server's
+//   own) fails closed the same way.
 // - A failed check: `TEMPLATE_INVALID {asset, fingerprint, reason}` (exit 3); a check that cannot
 //   run: `TEMPLATE_UNCHECKED {asset, fingerprint, reason}` (exit 5, retryable); a file that is not
 //   the template the op names (another fingerprint or kind): `ASSET_CHANGED`; one that cannot be
-//   read: the probe's error. None of them commits anything.
+//   read: the probe's error; an op with no path or fingerprint to check: `INVALID_OP` (fail
+//   closed, as `agent/rules.ts` `addedPaths`). None of them commits anything.
 // - Records that arrive by sync or import (committed on another machine; the store's import
 //   pass, never `commit`) are not gated: their template is checked when it is first rendered here,
 //   and a crash fails only that render job. Replay of the local log is never gated.
+// - Nor are the history RPCs (undo, redo, cherry-pick, revert, merge: `ProjectRegistry.history`,
+//   never `commit`): they replay records this project already committed (each through this gate,
+//   or imported, as above) and add no file of their own.
 // - The op's `path` is the project folder's to resolve: absolute, or relative to the folder, as
-//   the store and the agent rules resolve it (`agent/rules.ts` `addedPaths`). The copy goes only
-//   into the check's sandboxed worker, whose answer is a verdict.
-import { isAbsolute, join } from "node:path";
-import type { FinError } from "@finisher/contracts";
-import { probe as fileProbe } from "@finisher/fin-node";
+//   the store and the agent rules resolve it. The copy goes only into the check's sandboxed
+//   worker, whose answer is a verdict.
+import { isAbsolute, resolve } from "node:path";
+import type { FinError, Principal, Probe } from "@finisher/contracts";
 import { Effect } from "effect";
-import { finError, toFinError } from "../errors.ts";
+import type { ChainProjects } from "../chain/resolve.ts";
+import { finError } from "../errors.ts";
+import { probeFor as chainProbe } from "../probe.ts";
 import { type TemplateChecks, templateUnchecked } from "./template-check.ts";
 
-/** What `ProjectRegistry.commit` asks before it commits a client's `tx` to the project in `dir`. */
-export type CommitGate = (projectId: string, dir: string, tx: unknown) => Effect.Effect<void, FinError>;
+/** Who commits: the chain's principal and its view of projects (`probeFor`'s). */
+export interface CommitReach {
+  readonly principal: Principal | undefined;
+  readonly projects: ChainProjects;
+}
 
-/** One `asset.add` of kind `lottieTemplate` a transaction carries. */
+/** What `ProjectRegistry.commit` asks before it commits a client's `tx` to the project in `dir`. */
+export type CommitGate = (projectId: string, dir: string, tx: unknown, reach: CommitReach | undefined) => Effect.Effect<void, FinError>;
+
+/** One `asset.add` of kind `lottieTemplate` a transaction carries (`""`: the op has none). */
 export interface TemplateAdd {
   readonly id: string;
   readonly path: string;
   readonly fingerprint: string;
 }
 
-/** The `asset.add` ops of kind `lottieTemplate` of `tx` (malformed ones are left to the store to refuse). */
+/** The `asset.add` ops of kind `lottieTemplate` of `tx` (a missing path or fingerprint as `""`). */
 export function templateAdds(tx: unknown): TemplateAdd[] {
   const ops = (tx as { ops?: unknown } | null | undefined)?.ops;
   if (!Array.isArray(ops)) return [];
+  const text = (v: unknown) => (typeof v === "string" ? v : "");
   return ops.flatMap((o) => {
     const op = o as { op?: unknown; kind?: unknown; id?: unknown; path?: unknown; fingerprint?: unknown } | null;
     if (op?.op !== "asset.add" || op.kind !== "lottieTemplate") return [];
-    if (typeof op.path !== "string" || op.path === "" || typeof op.fingerprint !== "string") return [];
-    return [{ id: typeof op.id === "string" ? op.id : "", path: op.path, fingerprint: op.fingerprint }];
+    return [{ id: text(op.id), path: text(op.path), fingerprint: text(op.fingerprint) }];
   });
 }
 
 export interface TemplateGateDeps {
   readonly checks: Pick<TemplateChecks, "known" | "stagePath" | "discard" | "check">;
-  /** fin-node's `probe(path, stage)` (tests watch it). */
-  readonly probe?: (path: string, stage: string) => Promise<string>;
+  /** `probeFor` (tests watch it). */
+  readonly probeFor?: typeof chainProbe;
 }
+
+/** No principal: `probeFor` refuses before it asks anything of these. */
+const NO_PROJECTS: ChainProjects = {
+  isOpen: () => false,
+  dirOf: () => undefined,
+  resolveBranch: () => Effect.fail(finError("INTERNAL", "no projects", {})),
+  branches: () => Effect.succeed([]),
+};
 
 /** The gate (module docs). */
 export function templateGate(deps: TemplateGateDeps): CommitGate {
-  const probe = deps.probe ?? fileProbe;
-  const one = (dir: string, add: TemplateAdd): Effect.Effect<void, FinError> =>
+  const probeFor = deps.probeFor ?? chainProbe;
+  const one = (projectId: string, dir: string, add: TemplateAdd, reach: CommitReach | undefined): Effect.Effect<void, FinError> =>
     Effect.gen(function* () {
+      if (add.path === "" || add.fingerprint === "") {
+        const field = add.path === "" ? "path" : "fingerprint";
+        return yield* Effect.fail(finError("INVALID_OP", `an asset.add of a template names no ${field}`, { asset: add.id, field }, "add the template with fin asset add, which names its file and fingerprint"));
+      }
       const kept = yield* Effect.promise(() => deps.checks.known(add.fingerprint));
       if (kept?.ok === true) return;
       if (kept !== undefined && !kept.ok) {
@@ -63,9 +92,9 @@ export function templateGate(deps: TemplateGateDeps): CommitGate {
       }
       const stage = deps.checks.stagePath();
       if (stage === undefined) return yield* Effect.fail(templateUnchecked(add.fingerprint, "workerUnavailable", undefined, add.id));
-      const path = isAbsolute(add.path) ? add.path : join(dir, add.path);
+      const path = isAbsolute(add.path) ? resolve(add.path) : resolve(dir, add.path);
       yield* Effect.gen(function* () {
-        const probed = JSON.parse(yield* Effect.tryPromise({ try: () => probe(path, stage), catch: toFinError })) as { kind?: string; fingerprint?: string };
+        const probed: Probe = yield* probeFor(reach?.principal, reach?.projects ?? NO_PROJECTS, projectId, path, undefined, stage);
         if (probed.kind !== "lottieTemplate" || probed.fingerprint !== add.fingerprint) {
           return yield* Effect.fail(
             finError(
@@ -79,5 +108,5 @@ export function templateGate(deps: TemplateGateDeps): CommitGate {
         yield* deps.checks.check(add.fingerprint, stage, add.id);
       }).pipe(Effect.ensuring(Effect.promise(() => deps.checks.discard(stage))));
     });
-  return (_projectId, dir, tx) => Effect.forEach(templateAdds(tx), (add) => one(dir, add), { discard: true });
+  return (projectId, dir, tx, reach) => Effect.forEach(templateAdds(tx), (add) => one(projectId, dir, add, reach), { discard: true });
 }

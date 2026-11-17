@@ -7,7 +7,7 @@
 // gate) waits for one check before it commits a client's `asset.add` of kind `lottieTemplate`,
 // refuses a failed one with nothing committed, and answers `TEMPLATE_UNCHECKED` (exit 5) when no
 // check can run; records imported from another server are never gated.
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError, JobView, Principal } from "@finisher/contracts";
@@ -20,15 +20,17 @@ import { assetProbe } from "../src/handlers-asset.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
 import { MEDIA_TEMPLATE_CHECK, mediaTemplateCheckKind, TEMPLATE_CHECK_TIMEOUT_S, templateCheckTimeoutS } from "../src/jobs/kinds/media.templateCheck.ts";
 import { makeTemplateChecks, type TemplateChecks, templateVerdictOf } from "../src/media/template-check.ts";
-import { type CommitGate, templateAdds, templateGate } from "../src/media/template-gate.ts";
+import { type CommitGate, type CommitReach, templateAdds, templateGate } from "../src/media/template-gate.ts";
+import type { CataloguedFile } from "../src/library/reach.ts";
 import { makeProjectRegistry, type ProjectRegistryShape, type RegistryOptions } from "../src/projects.ts";
 import { lottieTemplate, writeDotLottie } from "./support/dotlottie.ts";
+import { libraryExpect } from "./support/library-expect.ts";
 import { closeTestEngines, type TestEngine, testEngine } from "./support/jobs.ts";
 
 let work: string;
 const scopes: Scope.Closeable[] = [];
 beforeAll(() => {
-  work = mkdtempSync(join(tmpdir(), "fin-template-check-"));
+  work = realpathSync(mkdtempSync(join(tmpdir(), "fin-template-check-")));
 });
 afterEach(async () => {
   for (const s of scopes.splice(0)) await Effect.runPromise(Scope.close(s, Exit.void));
@@ -38,6 +40,8 @@ afterAll(() => rmSync(work, { recursive: true, force: true }));
 
 const LOCAL = { kind: "local", id: "local", human: true, projects: "*", scopes: [] } as unknown as Principal;
 const projects = { isOpen: () => true, dirOf: () => undefined, resolveBranch: (_: string, b: string) => Effect.succeed(b), branches: () => Effect.succeed([]) } as unknown as ChainProjects;
+/** A commit by `local` (unrestricted: the gate's probe opens the path as `asset.probe` does). */
+const AS_LOCAL: CommitReach = { principal: LOCAL, projects };
 let n = 0;
 const write = (animation: unknown = lottieTemplate()) => {
   const path = join(work, `t${n++}.lottie`);
@@ -191,9 +195,9 @@ describe("asset.probe through a real worker", () => {
 
 describe("the commit gate", () => {
   const gated = async (checks: TemplateChecks, extra: { calls?: string[] } = {}) => {
-    const gate: CommitGate = (projectId, dir, tx) => {
+    const gate: CommitGate = (projectId, dir, tx, reach) => {
       extra.calls?.push(projectId);
-      return templateGate({ checks })(projectId, dir, tx);
+      return templateGate({ checks })(projectId, dir, tx, reach);
     };
     return registry(join(work, `reg-${n++}`), { commitGate: gate });
   };
@@ -202,9 +206,13 @@ describe("the commit gate", () => {
     const ops = [
       { op: "asset.add", id: "$a", kind: "media", path: "/a", fingerprint: "f" },
       { op: "asset.add", id: "$t", kind: "lottieTemplate", path: "t.lottie", fingerprint: "g" },
+      { op: "asset.add", id: "$u", kind: "lottieTemplate", path: 7 },
       { op: "marker.add", id: "$m" },
     ];
-    expect(templateAdds({ ops })).toEqual([{ id: "$t", path: "t.lottie", fingerprint: "g" }]);
+    expect(templateAdds({ ops })).toEqual([
+      { id: "$t", path: "t.lottie", fingerprint: "g" },
+      { id: "$u", path: "", fingerprint: "" },
+    ]);
     expect(templateAdds(null)).toEqual([]);
   });
 
@@ -213,11 +221,11 @@ describe("the commit gate", () => {
     const r = await gated(s.checks);
     const { projectId } = await Effect.runPromise(r.create(join(work, `p${n++}`), "Demo", "30"));
     const path = write();
-    await Effect.runPromise(r.commit(projectId, await addTemplate(r, projectId, path, "tx-1")));
+    await Effect.runPromise(r.commit(projectId, await addTemplate(r, projectId, path, "tx-1"), undefined, undefined, AS_LOCAL));
     expect(s.submitted()).toBe(1);
     expect(await assetsOf(r, projectId)).toHaveLength(1);
     // The same file again: the verdict is kept, no job.
-    await Effect.runPromise(r.commit(projectId, await addTemplate(r, projectId, path, "tx-2")));
+    await Effect.runPromise(r.commit(projectId, await addTemplate(r, projectId, path, "tx-2"), undefined, undefined, AS_LOCAL));
     expect(s.submitted()).toBe(1);
     expect(await assetsOf(r, projectId)).toHaveLength(2);
   }, 60_000);
@@ -227,7 +235,7 @@ describe("the commit gate", () => {
     const r = await gated(s.checks);
     const { projectId } = await Effect.runPromise(r.create(join(work, `p${n++}`), "Demo", "30"));
     const tx = await addTemplate(r, projectId, write(lottieTemplate("fin-test:templateCheck:crash")), "tx-1");
-    const e = await Effect.runPromise(Effect.flip(r.commit(projectId, tx)));
+    const e = await Effect.runPromise(Effect.flip(r.commit(projectId, tx, undefined, undefined, AS_LOCAL)));
     expect(reasonOf(e), JSON.stringify(e)).toEqual(["TEMPLATE_INVALID", "crashed"]);
     expect(e.details).toMatchObject({ asset: "$t", fingerprint: tx.ops[0]?.fingerprint });
     expect(e.fix).toMatch(/re-export the template/);
@@ -239,7 +247,7 @@ describe("the commit gate", () => {
     const s = await setup({ engine: false });
     const r = await gated(s.checks);
     const { projectId } = await Effect.runPromise(r.create(join(work, `p${n++}`), "Demo", "30"));
-    const e = await Effect.runPromise(Effect.flip(r.commit(projectId, await addTemplate(r, projectId, write(), "tx-1"))));
+    const e = await Effect.runPromise(Effect.flip(r.commit(projectId, await addTemplate(r, projectId, write(), "tx-1"), undefined, undefined, AS_LOCAL)));
     expect(reasonOf(e), JSON.stringify(e)).toEqual(["TEMPLATE_UNCHECKED", "workerUnavailable"]);
     expect(e.details).toMatchObject({ asset: "$t" });
     expect(exitCodeOf(e.code)).toBe(5);
@@ -252,10 +260,107 @@ describe("the commit gate", () => {
     const { projectId } = await Effect.runPromise(r.create(join(work, `p${n++}`), "Demo", "30"));
     const tx = await addTemplate(r, projectId, write(), "tx-1");
     (tx.ops[0] as { path: string }).path = write(lottieTemplate("other"));
-    const e = await Effect.runPromise(Effect.flip(r.commit(projectId, tx)));
+    const e = await Effect.runPromise(Effect.flip(r.commit(projectId, tx, undefined, undefined, AS_LOCAL)));
     expect(e.code, JSON.stringify(e)).toBe("ASSET_CHANGED");
     expect(await assetsOf(r, projectId)).toEqual([]);
   });
+
+  test("an op with no path or fingerprint fails closed: INVALID_OP, nothing committed", async () => {
+    const s = await setup({ engine: false });
+    const r = await gated(s.checks);
+    const { projectId } = await Effect.runPromise(r.create(join(work, `p${n++}`), "Demo", "30"));
+    const tx = await addTemplate(r, projectId, write(), "tx-1");
+    for (const [field, value] of [["path", ""], ["fingerprint", undefined]] as const) {
+      const bad = { ...tx, ops: [{ ...tx.ops[0], [field]: value }] };
+      const e = await Effect.runPromise(Effect.flip(r.commit(projectId, bad, undefined, undefined, AS_LOCAL)));
+      expect([e.code, (e.details as { field?: string }).field], JSON.stringify(e)).toEqual(["INVALID_OP", field]);
+    }
+    expect(await assetsOf(r, projectId)).toEqual([]);
+  });
+
+  test("a commit with no principal (the server's own) fails closed: PATH_NOT_ALLOWED", async () => {
+    const s = await setup({ engine: false });
+    const r = await gated(s.checks);
+    const { projectId } = await Effect.runPromise(r.create(join(work, `p${n++}`), "Demo", "30"));
+    const e = await Effect.runPromise(Effect.flip(r.commit(projectId, await addTemplate(r, projectId, write(), "tx-1"))));
+    expect(e.code, JSON.stringify(e)).toBe("PATH_NOT_ALLOWED");
+    expect(await assetsOf(r, projectId)).toEqual([]);
+  });
+
+  /** A principal whose reach is its own project's folder (an agent's, or a device's with no roots). */
+  const restricted = (kind: "agent" | "device", projectIds: string[], scopes: string[] = []) =>
+    ({ kind, id: "r", human: kind !== "agent", projects: projectIds, branches: "*", scopes }) as unknown as Principal;
+
+  test("gate_probes_as_the_principal: outside its roots, a missing file or a symlink is PATH_NOT_ALLOWED and reads nothing", async () => {
+    const s = await setup({ engine: false });
+    // Checks the gate asked for (none: nothing was read).
+    const asked: string[] = [];
+    const r = await gated({ ...s.checks, check: (fp, stage, asset) => (asked.push(fp), s.checks.check(fp, stage, asset)) });
+    const dir = join(work, `p${n++}`);
+    const { projectId } = await Effect.runPromise(r.create(dir, "Demo", "30"));
+    const reach: CommitReach = { principal: restricted("agent", [projectId]), projects: { ...projects, dirOf: (id: string) => r.dirOf(id) } };
+    const outside = write();
+    const link = join(dir, "link.lottie");
+    symlinkSync(outside, link);
+    const tx = await addTemplate(r, projectId, outside, "tx-1");
+    const refusals: FinError[] = [];
+    for (const path of [outside, join(work, "missing.lottie"), link, "link.lottie"]) {
+      const sent = { ...tx, ops: [{ ...tx.ops[0], path }] };
+      refusals.push(await Effect.runPromise(Effect.flip(r.commit(projectId, sent, undefined, undefined, reach))));
+    }
+    for (const e of refusals) {
+      expect(e.code, JSON.stringify(e)).toBe("PATH_NOT_ALLOWED");
+      // Only what the client sent: no fingerprint, kind or existence of what is there.
+      expect(Object.keys(e.details as object).sort()).toEqual(["path", "tag"]);
+    }
+    expect(asked).toEqual([]);
+    expect(await assetsOf(r, projectId)).toEqual([]);
+  });
+
+  test("gate_probes_as_the_principal: a template in the principal's own folder is checked and committed", async () => {
+    const s = await setup();
+    const r = await gated(s.checks);
+    const dir = join(work, `p${n++}`);
+    const { projectId } = await Effect.runPromise(r.create(dir, "Demo", "30"));
+    const reach: CommitReach = { principal: restricted("agent", [projectId]), projects: { ...projects, dirOf: (id: string) => r.dirOf(id) } };
+    writeDotLottie(join(dir, "own.lottie"), lottieTemplate());
+    const tx = await addTemplate(r, projectId, join(dir, "own.lottie"), "tx-1");
+    await Effect.runPromise(r.commit(projectId, { ...tx, ops: [{ ...tx.ops[0], path: "own.lottie" }] }, undefined, undefined, reach));
+    expect(s.submitted()).toBe(1);
+    expect(await assetsOf(r, projectId)).toHaveLength(1);
+  }, 60_000);
+
+  test("gate_reads_a_library_file_through_its_row: the library opener, never a plain probe (5D Decision 47)", async () => {
+    const s = await setup();
+    const r = await gated(s.checks);
+    const { projectId } = await Effect.runPromise(r.create(join(work, `p${n++}`), "Demo", "30"));
+    const root = join(work, `lib${n++}`);
+    mkdirSync(root);
+    const path = join(root, "t.lottie");
+    writeDotLottie(path, lottieTemplate());
+    const row = (over: Partial<CataloguedFile> = {}): CataloguedFile => ({
+      library: "L1", root, fileId: 1, rel: { components: [Buffer.from("t.lottie").toString("base64")] }, display: "t.lottie",
+      expect: libraryExpect(path), hydrate: false, state: "present", offline: false, ...over,
+    });
+    const reach = (r0: CataloguedFile | undefined): CommitReach => ({
+      // A device with no roots of its own reaches a library file only through its row.
+      principal: restricted("device", [], ["library.read"]),
+      projects: { ...projects, libraryFile: (p: string) => Effect.succeed(p === path ? r0 : undefined) },
+    });
+    const tx = await addTemplate(r, projectId, path, "tx-1");
+    const refused = async (r0: CataloguedFile | undefined) => Effect.runPromise(Effect.flip(r.commit(projectId, tx, undefined, undefined, reach(r0))));
+    // No row: outside every root.
+    expect((await refused(undefined)).code).toBe("PATH_NOT_ALLOWED");
+    // The row's expectation is the opener's: a file that is not the catalogued one is refused
+    // by it (a plain probe would read the file and check it).
+    expect((await refused(row({ expect: { ...libraryExpect(path), size: statSync(path).size + 1 } }))).code).toBe("FILE_CHANGED");
+    expect((await refused(row({ state: "cloudOnly" }))).code).toBe("FILE_CLOUD_ONLY");
+    expect((await refused(row({ offline: true }))).code).toBe("LIBRARY_OFFLINE");
+    expect(s.submitted()).toBe(0);
+    await Effect.runPromise(r.commit(projectId, tx, undefined, undefined, reach(row())));
+    expect(s.submitted()).toBe(1);
+    expect(await assetsOf(r, projectId)).toHaveLength(1);
+  }, 60_000);
 
   test("synced_record_not_gated: a template another server committed is imported without a check", async () => {
     // The writer passes every template (its own gate is not under test here).
@@ -266,7 +371,7 @@ describe("the commit gate", () => {
     const dir = join(work, `shared${n++}`);
     const { projectId } = await Effect.runPromise(writer.create(dir, "Demo", "30"));
     expect((await Effect.runPromise(follower.open(dir))).projectId).toBe(projectId);
-    await Effect.runPromise(writer.commit(projectId, await addTemplate(writer, projectId, write(), "tx-1")));
+    await Effect.runPromise(writer.commit(projectId, await addTemplate(writer, projectId, write(), "tx-1"), undefined, undefined, AS_LOCAL));
     const deadline = Date.now() + 15_000;
     while ((await assetsOf(follower, projectId)).length === 0 && Date.now() < deadline) await new Promise((res) => setTimeout(res, 100));
     expect(await assetsOf(follower, projectId)).toHaveLength(1);
