@@ -18771,7 +18771,7 @@
           "type": "integer"
         },
         "freshness": {
-          "description": "`relaxed` for local folders.",
+          "description": "`trust.freshness`: `relaxed` for local folders unless set to `strict`.",
           "type": "string"
         },
         "id": {
