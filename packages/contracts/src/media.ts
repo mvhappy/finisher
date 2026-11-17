@@ -259,6 +259,17 @@ export const MediaPreviewFramesPayload = Schema.Struct({
  */
 export const MediaPreviewFramesSuccess = Schema.Unknown;
 /**
+ * 6F Task 5 (Decision 18): `fonts.url {projectId, sha256, branch?}` mints a capability URL (as
+ * `media.url`'s, answering `MediaUrlSuccess`) for a font file the project pins on `branch`
+ * (default `main`), from the server's font cache. The rule resolves `projectId` (reach); a file
+ * the project does not pin and a `sha256` that names no file are one `NOT_FOUND`. A pinned file the
+ * server has not fetched, or holds with other bytes, is `FONT_MISSING {key, sha256, reason:
+ * notCached | hashMismatch}` (fetch it with `fonts.fetch`). The URL's file is the SHA-256; the
+ * bytes are served as `application/octet-stream`, and the client checks them against it.
+ */
+export const FontsUrlPayload = Schema.Struct({ projectId: Schema.String, sha256: Schema.String, branch: Schema.optional(Schema.String) });
+
+/**
  * 6F Task 10 (Decision 16): the `media.svgCheck` verdict of an SVG asset's **current bytes**, for
  * a client that rasterises SVG itself. `blake3` is the BLAKE3 of the asset's file as the server
  * reads it now. The client draws only bytes whose BLAKE3 is a pass's, after sanitising them again.

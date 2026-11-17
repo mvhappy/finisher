@@ -42,6 +42,7 @@ import { JobEngineTag } from "./jobs/layer.ts";
 import { chainJobs, jobHandlers } from "./jobs/rpc.ts";
 import { MediaCacheTag } from "./media/cache.ts";
 import { CapTokensTag, mediaUrl } from "./media/cap-tokens.ts";
+import { fontsUrl } from "./media/font-url.ts";
 import { mediaCapabilities } from "./media/caps.ts";
 import { listen as mediaListen } from "./media/listen.ts";
 import { cacheProxyOf, render as mediaRender } from "./media/render.ts";
@@ -507,6 +508,7 @@ export const HandlersLive = FinRpcs.toLayer(
       "fonts.fetch": (req) =>
         guard("fonts.fetch", Effect.andThen(req.pinned === undefined ? Effect.void : registry.ensure(req.pinned), fonts.fetch(req))),
       "fonts.plan": ({ projectId, branch, ops }) => guard("fonts.plan", registry.fontsPlan(projectId, branch, ops)),
+      "fonts.url": (req, options) => guard("fonts.url", fontsUrl(mediaProxy?.fontUrls, principalOf(options), req)), // 6F Task 5: a pinned font file's capability URL
       "diagnostics.status": () => guard("diagnostics.status", diagnostics.status()),
       // Content only on explicit request (`content: true`, human-only); otherwise, and for a caller
       // that is not a person, it is removed (Decision 22; owner decision, review of Task 7 L4).

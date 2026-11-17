@@ -58,6 +58,7 @@ export const SAMPLE_PAYLOADS: { readonly [T in FinRpcTag]: Record<string, unknow
   "fonts.status": {},
   "fonts.fetch": {},
   "fonts.plan": { projectId: P, branch: "main", ops: [] },
+  "fonts.url": { projectId: P, sha256: "a".repeat(64) },
   "media.look": { projectId: P, at: ["0"] },
   "media.capabilities": {},
   "media.cache.status": {},

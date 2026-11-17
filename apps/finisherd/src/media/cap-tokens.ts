@@ -10,7 +10,9 @@
 // origin it reached the server on (the loopback listener, or the remote one over TLS).
 // 6F: a token names one target of a kind (`CapTarget`), each kind served by its own source in
 // `http.ts`: `entry` (a cache entry's file, above) and `asset` (Decision 17: a graphic asset's
-// staged bytes, `asset-url.ts`; `media.url {projectId, asset, branch?}`).
+// staged bytes, `asset-url.ts`; `media.url {projectId, asset, branch?}`) and `font` (Task 5,
+// Decision 18: a pinned font file of the server's font cache, by SHA-256, `font-url.ts`;
+// `fonts.url {projectId, sha256, branch?}`).
 import { createHash, randomBytes } from "node:crypto";
 import type { FinError } from "@finisher/contracts";
 import { Context, Effect } from "effect";
@@ -29,10 +31,11 @@ export const CAP_TOKEN_BYTES = 32;
 export const MAX_MEDIA_STREAMS_PER_PRINCIPAL = 8;
 const TOKEN_SHAPE = /^[A-Za-z0-9_-]{43}$/;
 
-/** What a token serves, by kind (6F Task 5 adds `font`). */
+/** What a token serves, by kind. */
 export type CapTarget =
   | { readonly kind: "entry"; readonly key: string; readonly file: string }
-  | { readonly kind: "asset"; readonly fingerprint: string; readonly file: string };
+  | { readonly kind: "asset"; readonly fingerprint: string; readonly file: string }
+  | { readonly kind: "font"; readonly sha256: string };
 
 export type CapGrant = CapTarget & {
   readonly principal: Principal;
@@ -41,7 +44,7 @@ export type CapGrant = CapTarget & {
 
 /** The file name a target's URL ends in (`/media/cap/<token>/<file>`). */
 export function capFileOf(t: CapTarget): string {
-  return t.file;
+  return t.kind === "font" ? t.sha256 : t.file;
 }
 
 type Held = CapGrant & { readonly owner: string };

@@ -10,7 +10,7 @@ use wasm_bindgen::prelude::*;
 use crate::core::session::{self, MAX_REV, invalid_rev, plan_hash};
 
 /// `err` as a plain JS object `{code, message, details, fix?}`.
-fn throw(err: &CoreError) -> JsValue {
+pub(crate) fn throw(err: &CoreError) -> JsValue {
     let text = serde_json::to_string(err).expect("an error serialises");
     js_sys::JSON::parse(&text).unwrap_or_else(|_| JsValue::from_str(&text))
 }
@@ -112,6 +112,12 @@ impl Session {
             .audio(timeline, time(from)?, time(to)?)
             .map_err(|e| throw(&e))?;
         Ok(plan_hash(&plan))
+    }
+
+    /// Measures captions from now on with `fonts` (a copy: the object stays the caller's).
+    #[wasm_bindgen(js_name = setFonts)]
+    pub fn set_fonts(&mut self, fonts: &super::fonts::FetchedFonts) {
+        self.0.set_fonts(fonts.0.clone());
     }
 
     /// The project's state hash: the hash the tests compare with fin-store's head (no server RPC

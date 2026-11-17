@@ -15,7 +15,7 @@ default = ["main"]
 # The render-worker build (`wasm-bindgen --target web`): the evaluator, the compositor on
 # WebGPU (fin-compositor enables wgpu's `webgpu` backend on wasm32 itself), captions and the
 # image and SVG rasters, and the JS bindings.
-main = ["dep:fin-compositor", "dep:fin-container", "dep:fin-text", "dep:fin-captions", "dep:fin-graphics", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys"]
+main = ["dep:fin-compositor", "dep:fin-container", "dep:fin-text", "dep:sha2", "dep:fin-captions", "dep:fin-graphics", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys"]
 # The audio-worklet build (`--no-default-features --features worklet`): `extern "C"` functions
 # over a bump arena that import nothing (an AudioWorkletGlobalScope has no TextDecoder or fetch).
 worklet = []
@@ -42,6 +42,9 @@ serde = { version = "1", features = ["derive"] }
 # Also the SVG verdict's BLAKE3 and the rasters' JSON answers (Task 10), and the worklet's plan,
 # which arrives as JSON (`fin_mix_new`).
 serde_json = "1"
+# Task 5: the SHA-256 a fetched font file must hash to (its pin's); already in the tree through
+# fin-text's tests and fin-fonts, the same version.
+sha2 = { version = "0.11", optional = true }
 
 # The JS bindings exist on wasm32 only; native builds (the `core` tests) carry none of them.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -65,6 +68,10 @@ fin-audio = { path = "../fin-audio", features = ["testing"] }
 fin-codecs = { path = "../fin-codecs", features = ["testing"] }
 fin-core = { path = "../fin-core", features = ["test-measurer"] }
 fin-store = { path = "../fin-store" }
+# Task 5: the server's font cache (`fin-text` over it natively, as fin-node reads it) and the
+# generated test fonts the caption case is measured with. Both are in the tree through fin-store.
+fin-fonts = { path = "../fin-fonts", default-features = false }
+fin-testfonts = { path = "../fin-testfonts" }
 tempfile = "3"
 
 [[example]]

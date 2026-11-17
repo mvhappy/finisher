@@ -15,7 +15,7 @@
 //! - **Plans are `fin look`'s plans:** [`fin_core::eval::eval_frame`] and
 //!   [`fin_core::eval::eval_audio`], hashed by [`plan_hash`] exactly as the look and render
 //!   pipelines and the 4C corpus hash them. Without a measurer captions are unmeasured
-//!   (`noMeasurer`), as natively; fonts arrive through [`Session::set_measurer`].
+//!   (`noMeasurer`), as natively; fonts arrive through `Session::set_fonts` (the main build).
 
 use fin_core::eval::{AudioPlan, FramePlan, eval_audio, eval_frame};
 use fin_core::{CommittedTx, CoreError, Project, Rational, TextMeasurer, upcast_snapshot};
@@ -145,9 +145,19 @@ impl Session {
     }
 
     /// The measurer captions are laid out with from now on; `None` leaves them unmeasured
-    /// (`noMeasurer`). Task 5's fetched fonts arrive here as a `fin_text::Measurer`.
+    /// (`noMeasurer`). Task 5's fetched fonts arrive through [`Session::set_fonts`].
     pub fn set_measurer(&mut self, m: Option<Box<dyn TextMeasurer>>) {
         self.measurer = m;
+    }
+
+    /// Captions are measured from now on by `fin_text::Measurer` over `fonts` (the pinned files
+    /// fetched through `fonts.url`), as natively over the server's font cache; a pinned file not
+    /// among them leaves its captions unmeasured with the faces missing, as natively.
+    #[cfg(feature = "main")]
+    pub fn set_fonts(&mut self, fonts: crate::core::fonts::FetchedFonts) {
+        self.set_measurer(Some(Box::new(fin_text::Measurer::new(
+            std::sync::Arc::new(fonts),
+        ))));
     }
 
     pub fn project(&self) -> &Project {

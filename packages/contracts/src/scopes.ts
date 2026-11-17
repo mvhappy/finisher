@@ -305,6 +305,8 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
   "fonts.status": { scopes: ["server.read"] },
   "fonts.fetch": { scopes: ["fonts.fetch"], resolve: PROJECT },
   "fonts.plan": { scopes: ["project.read"], resolve: BRANCH },
+  // 6F Task 5: a pinned font file's capability URL; reach over the project (its pins are the handler's).
+  "fonts.url": { scopes: ["project.read"], resolve: BRANCH },
   // The `media.*` rules (`scopes-media.ts`).
   ...MEDIA_SCOPES,
   // 6B-1 Task 11: a write of the branch (one `asset.reprobe` record); `deep` also runs a job.

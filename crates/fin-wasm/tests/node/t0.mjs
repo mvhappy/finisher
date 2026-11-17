@@ -66,6 +66,44 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
     for (const g of ["rev", "generation"]) {
       assert.equal(typeof Object.getOwnPropertyDescriptor(wasm.Session.prototype, g)?.get, "function", `Session.${g}`);
     }
+    // Task 5: the fetched fonts and the session's measurer over them.
+    assert.equal(typeof wasm.Session.prototype.setFonts, "function", "Session.prototype.setFonts");
+    assert.equal(typeof wasm.FetchedFonts, "function", "the main build exports the FetchedFonts class");
+    for (const m of ["insert", "has", "free"]) assert.equal(typeof wasm.FetchedFonts.prototype[m], "function", `FetchedFonts.prototype.${m}`);
+    assert.equal(typeof Object.getOwnPropertyDescriptor(wasm.FetchedFonts.prototype, "size")?.get, "function", "FetchedFonts.size");
+  });
+
+  test("fonts_measure_equal_under_wasm", () => {
+    // Task 5: `tests/golden/fonts.json` (checked natively against fin-text over a font cache by
+    // `tests/fonts.rs`): the caption case measured with fetched fonts gives the same plan hashes.
+    const golden = JSON.parse(readFileSync(join(crate, "tests/golden/fonts.json"), "utf8"));
+    const fonts = new wasm.FetchedFonts();
+    const s = wasm.Session.fromSnapshot(JSON.stringify(golden.project), 1, undefined);
+    try {
+      const files = golden.fonts.map((f) => ({ sha256: f.sha256, bytes: new Uint8Array(Buffer.from(f.bytes, "base64")) }));
+      // Bytes under another file's name: refused, nothing kept.
+      const bad = thrown(() => fonts.insert(files[1].sha256, files[0].bytes));
+      assert.equal(bad.code, "FONT_FETCH_FAILED");
+      assert.deepEqual(bad.details, { sha256: files[1].sha256, got: files[0].sha256, reason: "hashMismatch" });
+      assert.equal(thrown(() => fonts.insert(files[0].sha256.toUpperCase(), files[0].bytes)).code, "INVALID_FORMAT");
+      assert.equal(fonts.size, 0);
+      // Without fonts the captions are unmeasured; with them, the native plans exactly.
+      const t0 = golden.frames.find((f) => f.t === "1/4");
+      assert.notEqual(s.frameHash(golden.timeline, t0.t), t0.blake3, "unmeasured differs");
+      for (const f of files) fonts.insert(f.sha256, f.bytes);
+      assert.equal(fonts.size, files.length);
+      assert.ok(fonts.has(files[0].sha256));
+      s.setFonts(fonts);
+      for (const { t, blake3 } of golden.frames) assert.equal(s.frameHash(golden.timeline, t), blake3, `t=${t}`);
+      const plan = JSON.parse(s.frameJson(golden.timeline, t0.t));
+      const caption = plan.layers.find((l) => l.kind === "caption");
+      assert.ok(caption?.caption.layout, "the caption is measured");
+      // The JS object stays the caller's: it can be used (and set) again.
+      assert.equal(fonts.size, files.length);
+    } finally {
+      s.free();
+      fonts.free();
+    }
   });
 
   test("plan_hashes_equal_under_wasm", () => {
