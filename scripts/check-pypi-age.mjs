@@ -12,13 +12,16 @@
 // match: its wheels are not on PyPI, so it is dated by the latest upload of its public release
 // (`2.13.0`), which PyTorch publishes together with it (the CPU index has no upload times), and
 // fails if that release is yanked. Option lines (`-e`, `--find-links`, …) are not checked and are
-// reported. Releases are cached in `target/pypi-age-cache.json` (git-ignored).
+// reported. Releases are cached in `target/pypi-age-cache.json` (git-ignored) for at most
+// `PYPI_CACHE_TTL_MS` (an entry records `checkedAt`), so a yank after the first run is still seen.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defaultSleep, findViolations, option, readCache, writeCache, DEFAULT_MIN_DAYS } from "./check-crate-age.mjs";
 
 export const DEFAULT_PYPI_DELAY_MS = 200;
+/** How long a cached release is trusted: upload times never change, but a yank can come later. */
+export const PYPI_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 export const PYTHON_LOCKS = ["scripts/models/convert/requirements.lock"];
 const PYPI = "https://pypi.org/pypi";
 const USER_AGENT = "finisher-dep-age-check (PyPI upload-date gate)";
@@ -80,6 +83,8 @@ export async function fetchRelease(name, version, { fetchFn = fetch, sleep = def
 }
 
 const isRelease = (r) => r && typeof r === "object" && Array.isArray(r.files);
+/** A cached release checked within the TTL (an entry with no `checkedAt` is stale). */
+const isFresh = (r, now) => isRelease(r) && now.getTime() - Date.parse(r.checkedAt) <= PYPI_CACHE_TTL_MS;
 const latest = (times) => times.filter((t) => typeof t === "string").sort().at(-1);
 
 /** `{at, problems}` for one locked package against its PyPI release (see the header). */
@@ -98,8 +103,8 @@ export function judgeRelease({ name, version, hashes }, rel) {
 }
 
 /** Violations (strings) of the lock `text` under the age rule. `source(name, publicVersion)`
- * answers a release as `fetchRelease` does; `cache` (`name@version` -> release) is read and
- * filled (an entry of the old format, a bare date, is looked up again). */
+ * answers a release as `fetchRelease` does; `cache` (`name@version` -> release + `checkedAt`) is
+ * read and filled (an entry older than the TTL, or of an old format, is looked up again). */
 export async function checkPythonLock(text, source, { now = new Date(), days = DEFAULT_MIN_DAYS, cache = {}, delayMs = 0, sleep = defaultSleep } = {}) {
   const packages = parseRequirementsLock(text);
   const dates = {};
@@ -108,11 +113,11 @@ export async function checkPythonLock(text, source, { now = new Date(), days = D
   let first = true;
   for (const pkg of packages) {
     const key = `${pkg.name}@${publicVersion(pkg.version)}`;
-    if (!isRelease(cache[key])) {
+    if (!isFresh(cache[key], now)) {
       if (!first && delayMs > 0) await sleep(delayMs);
       first = false;
       const rel = await source(pkg.name, publicVersion(pkg.version));
-      if (isRelease(rel)) cache[key] = rel;
+      if (isRelease(rel)) cache[key] = { ...rel, checkedAt: now.toISOString() };
       else delete cache[key];
     }
     const { at, problems: p } = judgeRelease(pkg, cache[key]);

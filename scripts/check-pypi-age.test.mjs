@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkPythonLock, fetchRelease, main, parseRequirementsLock, publicVersion, skippedLockLines } from "./check-pypi-age.mjs";
+import { checkPythonLock, fetchRelease, main, parseRequirementsLock, publicVersion, PYPI_CACHE_TTL_MS, skippedLockLines } from "./check-pypi-age.mjs";
 
 const NOW = new Date("2026-11-16T12:00:00Z");
 const DAY = 86_400_000;
@@ -132,7 +132,29 @@ test("python lock: an old-format cache entry (a bare date) is looked up again", 
   });
   assert.equal(asked, 1);
   assert.deepEqual(violations, [`p 1.0: published ${ago(2)} (2 days ago, need >= 7)`]);
-  assert.deepEqual(cache["p@1.0"], release([["aa", ago(2)]]));
+  assert.deepEqual(cache["p@1.0"], { ...release([["aa", ago(2)]]), checkedAt: NOW.toISOString() });
+});
+
+test("python lock: a cached release is looked up again once it is older than the TTL, so a later yank is seen", async () => {
+  const lock = "p==1.0 \\\n    --hash=sha256:aa\n";
+  const stale = new Date(NOW.getTime() - PYPI_CACHE_TTL_MS - 1).toISOString();
+  const cache = { "p@1.0": { ...release([["aa", ago(30)]]), checkedAt: stale } };
+  let asked = 0;
+  const violations = await checkPythonLock(lock, async () => (asked++, release([["aa", ago(30)]], true)), { now: NOW, days: 7, cache });
+  assert.equal(asked, 1);
+  assert.deepEqual(violations, ["p 1.0: yanked on PyPI"]);
+  assert.equal(cache["p@1.0"].checkedAt, NOW.toISOString());
+});
+
+test("python lock: a cached release within the TTL is not looked up; one with no checkedAt is", async () => {
+  const lock = "p==1.0 \\\n    --hash=sha256:aa\n";
+  const fresh = new Date(NOW.getTime() - PYPI_CACHE_TTL_MS + 60_000).toISOString();
+  const cache = { "p@1.0": { ...release([["aa", ago(30)]]), checkedAt: fresh } };
+  assert.deepEqual(await checkPythonLock(lock, async () => assert.fail("cache hit expected"), { now: NOW, days: 7, cache }), []);
+  const undated = { "p@1.0": release([["aa", ago(30)]]) };
+  let asked = 0;
+  await checkPythonLock(lock, async () => (asked++, release([["aa", ago(30)]])), { now: NOW, days: 7, cache: undated });
+  assert.equal(asked, 1);
 });
 
 test("fetchRelease reads each file's SHA-256, upload time and yank flag, and the release's", async () => {
