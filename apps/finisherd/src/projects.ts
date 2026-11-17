@@ -53,7 +53,7 @@ export interface ProjectRegistryShape {
   readonly snapshot: (
     projectId: string,
     branch: string,
-  ) => Effect.Effect<{ rev: number; project: unknown; generation?: Generation }, FinError>;
+  ) => Effect.Effect<{ rev: number; project: unknown; generation: Generation }, FinError>;
   /** Every branch (`all`: archived ones too). */
   readonly branches: (projectId: string, all: boolean) => Effect.Effect<{ branches: BranchView[] }, FinError>;
   /**

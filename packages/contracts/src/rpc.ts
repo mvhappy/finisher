@@ -308,8 +308,8 @@ export const SnapshotGetPayload = Schema.Struct({
 export const SnapshotGetSuccess = Schema.Struct({
   rev: Schema.Number,
   project: Schema.Unknown,
-  /** Read together with `rev`: pass it to `tx.commit`. */
-  generation: Schema.optional(GenerationSchema),
+  /** Read together with `rev`: pass it to `tx.commit` and `ops.subscribe` (required since protocol 2, NODE-8). */
+  generation: GenerationSchema,
 });
 
 /** Every project-scoped storage RPC takes just the project. */

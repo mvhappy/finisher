@@ -177,7 +177,7 @@ async function setup(fp = "fp-a1", serverData = realpathSync(mkdtempSync(join(wo
   const registry = {
     ensure: () => Effect.void,
     resolveBranch: (_: string, b: string) => Effect.succeed(b),
-    snapshot: (_: string, b: string) => Effect.tryPromise({ try: async () => JSON.parse(await engine.snapshot(b)) as { rev: number; project: unknown }, catch: toFinError }),
+    snapshot: (_: string, b: string) => Effect.tryPromise({ try: async () => JSON.parse(await engine.snapshot(b)) as { rev: number; project: unknown; generation: { incarnation: string; n: number } }, catch: toFinError }),
     dirOf: (id: string) => dirs.get(id) ?? work,
   };
   const pcm = makePcmService({ registry, engine: t.engine, cache: () => c });
