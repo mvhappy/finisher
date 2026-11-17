@@ -5,3 +5,11 @@ pub mod session;
 
 /// The crate's name as the wasm module's hosts report it.
 pub const NAME: &str = "fin-wasm";
+
+#[cfg(feature = "main")]
+pub mod codec;
+#[cfg(feature = "main")]
+pub mod demux;
+pub mod frames;
+#[cfg(feature = "main")]
+pub mod gop;
