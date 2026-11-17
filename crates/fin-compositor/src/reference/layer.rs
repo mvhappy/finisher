@@ -14,7 +14,7 @@ use crate::accum::{composite, unpremultiply};
 use crate::coverage::coverage;
 use crate::geometry::transform_point;
 use crate::picture::FramePair;
-use crate::placement::place;
+use crate::placement::place_in;
 use crate::stages::StageChain;
 
 /// What a layer samples: a provider's picture (a blended clip's two frames, 6D Decision 26), or
@@ -54,6 +54,14 @@ impl Source<'_, '_> {
             Source::Group(..) => Rotation::R0,
         }
     }
+
+    /// Where a caption's raster lies in its base box (6D Task 20).
+    fn part(&self) -> Option<crate::RectF64> {
+        match self {
+            Source::Picture(p) => p.a.part(),
+            Source::Group(..) => None,
+        }
+    }
 }
 
 /// The levels the layer pass samples and the level it samples them at: the picture's chain at
@@ -83,7 +91,15 @@ pub(crate) fn draw(
     src: &Source,
     stages: &StageChain,
 ) {
-    let Some(p) = place(l, src.size(), src.display(), src.rotation(), frame, out) else {
+    let Some(p) = place_in(
+        l,
+        src.size(),
+        src.display(),
+        src.rotation(),
+        src.part(),
+        frame,
+        out,
+    ) else {
         return;
     };
     let (levels, level) = levels(src, p.level, stages);

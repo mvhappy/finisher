@@ -21,7 +21,7 @@ use fin_compositor::{
 };
 use fin_core::eval::{ItemKind, Layer, MaskPlan};
 use fin_core::model::Resolution;
-use fin_core::{AssetKind, Fonts as FontPins};
+use fin_core::{AssetKind, CoreError, Project};
 use fin_media::Size;
 use fin_media::jobs::{LayerReads, RenderManifest, SvgChecks};
 use serde_json::json;
@@ -61,8 +61,8 @@ pub(super) struct Ctx<'a> {
     pub confine: Option<&'a Path>,
     /// The project's fonts (the measurer and the pinned faces).
     pub fonts: &'a Fonts,
-    /// The project's font pins (the snapshot's): the only faces text is drawn with.
-    pub pins: &'a FontPins,
+    /// The job's snapshot of the project (a caption's request, 6D Task 20).
+    pub project: &'a Project,
     /// Whether a layer may read a proxy (`--originals`: never).
     pub reads: LayerReads,
     /// The passing `media.svgCheck`s (`in/svg-checks.json`): an SVG draws only with one.
@@ -80,7 +80,7 @@ pub(super) struct Ctx<'a> {
 pub struct Pictures<'a> {
     pub sources: Sources<'a>,
     fonts: &'a Fonts,
-    pins: &'a FontPins,
+    project: &'a Project,
     states: &'a mut States,
     svg_checks: &'a SvgChecks,
     confine: Option<PathBuf>,
@@ -93,6 +93,7 @@ impl<'a> Pictures<'a> {
     pub(crate) fn new(
         sources: Sources<'a>,
         fonts: &'a Fonts,
+        project: &'a Project,
         states: &'a mut States,
         svg_checks: &'a SvgChecks,
         out: Size,
@@ -102,7 +103,7 @@ impl<'a> Pictures<'a> {
         Pictures {
             sources,
             fonts,
-            pins: &NO_PINS,
+            project,
             states,
             svg_checks,
             confine,
@@ -110,19 +111,10 @@ impl<'a> Pictures<'a> {
             frame,
         }
     }
-}
 
-/// No pins: what a frame's pictures draw text with until [`Pictures::with_pins`] names some.
-pub(crate) static NO_PINS: FontPins = FontPins {
-    pins: std::collections::BTreeMap::new(),
-    fallback: Vec::new(),
-};
-
-impl<'a> Pictures<'a> {
-    /// Text (a Lottie text slot) is drawn with the project's pins `pins` only.
-    pub(crate) fn with_pins(mut self, pins: &'a FontPins) -> Self {
-        self.pins = pins;
-        self
+    /// The `PLAN_MISMATCH` a caption of the frame met (6D Task 20): the look fails with it.
+    pub(crate) fn take_fatal(&mut self) -> Option<CoreError> {
+        self.states.captions.take_fatal()
     }
 }
 
@@ -134,7 +126,7 @@ macro_rules! ctx {
             manifest: $p.sources.manifest,
             confine: $p.confine.as_deref(),
             fonts: $p.fonts,
-            pins: $p.pins,
+            project: $p.project,
             reads: $p.sources.reads,
             svg_checks: $p.svg_checks,
             out: $p.out,
@@ -175,6 +167,14 @@ impl PictureProvider for Pictures<'_> {
             return self.sources.frame_pair(l);
         }
         self.picture(l).map(FramePair::single)
+    }
+
+    /// A caption layer's word quads (6D Task 20), from the raster its picture was drawn from.
+    fn quad(&mut self, l: &Layer, index: usize) -> Option<Picture<'_>> {
+        if l.kind != ItemKind::Caption {
+            return None;
+        }
+        captions_src::quad(&self.states.captions, l, index)
     }
 
     /// A nested group's children are drawn in its timeline's frame at its target's size (6D

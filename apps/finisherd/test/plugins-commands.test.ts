@@ -193,8 +193,12 @@ describe("plugin commands", () => {
     expect((bad?.details as { problems: Array<{ code: string }> }).problems[0]?.code).toBeTruthy();
     expect(errorOf(await r.runCommand("edit", { out: '{"kind":"tx","ops":[{"op":"no.such"}]}' }))?.code).toBe("PLUGIN_PROTOCOL");
     expect(errorOf(await r.runCommand("edit", { out: '{"nonsense":true}' }))?.code).toBe("PLUGIN_PROTOCOL");
+    // A key fin-core would ignore (a typo) is refused, not dropped (CORE-2).
+    const typo = errorOf(await r.runCommand("edit", { out: txOut([{ op: "clip.delete", clip: "c1", clipp: "c2" }]) }));
+    expect(typo?.code).toBe("PLUGIN_TX_INVALID");
+    expect((typo?.details as { problems: Array<{ code: string; details: { path: string } }> }).problems[0]).toMatchObject({ code: "INVALID_OP", details: { path: "/ops/0/clipp" } });
     expect(await r.head()).toBe(head);
-    expect(r.runs.map((x) => x.code)).toEqual(["PLUGIN_TX_INVALID", "PLUGIN_PROTOCOL", "PLUGIN_PROTOCOL"]);
+    expect(r.runs.map((x) => x.code)).toEqual(["PLUGIN_TX_INVALID", "PLUGIN_PROTOCOL", "PLUGIN_PROTOCOL", "PLUGIN_TX_INVALID"]);
     // A failed run lets its snapshot go.
     expect(r.host.calls.heldSnapshots()).toBe(0);
   });

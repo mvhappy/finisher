@@ -37,7 +37,10 @@
 //!    quarantine (`SALVAGED`, or `MISSING_FROM_FOLDER` for exported ones). Whatever could not
 //!    be read is reported ([`RebuildReport::salvage_complete`], status `SALVAGE_INCOMPLETE`).
 //! 5. A manual rebuild of a database the folder no longer fully holds (it exported records
-//!    the new database lacks) is refused, `REBUILD_WOULD_LOSE`: nothing is swapped.
+//!    the new database lacks) is refused, `REBUILD_WOULD_LOSE`: nothing is swapped. An
+//!    automatic rebuild of a damaged database whose import pass reported an error is
+//!    deferred, `REBUILD_DEFERRED`: nothing is swapped, and the next open tries again. A
+//!    missing database is still rebuilt (there is nothing to keep), as is a manual one.
 //! 6. Verify the new database with the checks that need no replay (`crate::verify`): the
 //!    import just replayed everything a seed did not cover. Mismatches are reported, never
 //!    fatal.
@@ -297,6 +300,9 @@ pub(crate) fn rebuild(
             _ => None,
         };
         report.genesis_mismatch = genesis_mismatch;
+        if let (Why::Corrupt(problem), Some(error)) = (&why, &report.import_error) {
+            return Err(deferred(plan, problem, error));
+        }
         if matches!(why, Why::Manual) && report.missing_from_folder > 0 {
             return Err(would_lose(&report, exported_through));
         }
@@ -319,6 +325,27 @@ pub(crate) fn rebuild(
             Err(e)
         }
     }
+}
+
+/// Step 5: an automatic rebuild of a damaged database whose import pass failed would swap in
+/// a history cut short where the folder could not be read (SYNC-7). Nothing is swapped: the
+/// open fails, and the next one tries again.
+fn deferred(plan: &Plan, problem: &str, error: &CoreError) -> StoreError {
+    CoreError::new(
+        "REBUILD_DEFERRED",
+        format!(
+            "the database of project {} is damaged, and its rebuild waits: the project folder could not be read in full ({})",
+            plan.file.id, error.code
+        ),
+    )
+    .with_details(json!({
+        "projectId": plan.file.id,
+        "path": plan.db_path.to_string_lossy(),
+        "problem": problem,
+        "importError": error,
+    }))
+    .with_fix("make the project folder readable again (details.importError says what failed), then open the project again; or restore project.fdb from <server-data>/projects/<id>/backups (daily-*.fdb); fin project rebuild rebuilds from the folder as it is")
+    .into()
 }
 
 fn would_lose(r: &RebuildReport, exported_through: u64) -> StoreError {

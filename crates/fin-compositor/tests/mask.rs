@@ -799,6 +799,7 @@ fn memory_cases() -> Vec<(&'static str, FramePlan, Masks, u64)> {
         axis_scale: [1.0, 1.0],
         input_level: 0,
         rotation: Rotation::R0,
+        part: None,
     };
     let (chain, issues) = StageChain::build(&layer, context, &res);
     assert!(issues.is_empty() && chain.stages[0].passes.len() > 4);
@@ -1141,6 +1142,7 @@ fn choke_1000_at_4k_fits_the_frame_cap() {
         axis_scale: [1.0, 1.0],
         input_level: 0,
         rotation: Rotation::R0,
+        part: None,
     };
     let (chain, issues) = StageChain::build(&l, context, &res);
     assert!(issues.is_empty());

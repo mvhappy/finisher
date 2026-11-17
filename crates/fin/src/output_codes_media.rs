@@ -21,6 +21,17 @@ pub(super) const MEDIA_VALIDATION_CODES: &[&str] = &[
     // A look's or export's destination is not writable or lies inside `.finisher/` or
     // `assets/` (spec §17): the request names it.
     "EXPORT_DESTINATION",
+    // What an export refuses (6E Task 14, Decision 9): an original missing, a layer, a caption,
+    // a matte, a LUT, a template it cannot draw (`TEMPLATE_INVALID`, above), a rev the store can no longer read, a format
+    // template that does not parse, an audio effect the mixer does not know.
+    "ORIGINALS_MISSING",
+    "CAPTIONS_UNMEASURED",
+    "MATTE_MISSING",
+    "LUT_INVALID",
+    "LAYER_UNAVAILABLE",
+    "REV_UNAVAILABLE",
+    "FORMAT_TEMPLATE_INVALID",
+    "AUDIO_EFFECT_UNAVAILABLE",
 ];
 
 /// Unavailable (exit 5): the machine or a job could not do it now.
@@ -52,6 +63,10 @@ pub(super) const MEDIA_UNAVAILABLE_CODES: &[&str] = &[
     // A Lottie template's `media.templateCheck` could not run (6D Decision 27: no media worker,
     // the queue full, cancelled, the wait out), at `asset.probe` or at commit: retry later.
     "TEMPLATE_UNCHECKED",
+    // 6E Task 14: no encoder here serves an export's template (fix: the codec plugin, or
+    // `av1-web`), and an export's encode or verification failed.
+    "EXPORT_TEMPLATE_UNSUPPORTED",
+    "ENCODE_FAILED",
     // No matte producer runs on this server (6D Task 17, `media.matte.encode`): sub-project 8's
     // plugins bring them; a test-hooks build has its own.
     "MATTE_PRODUCER_UNAVAILABLE",

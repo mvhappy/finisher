@@ -1,8 +1,8 @@
 // `JobDone` (7F plan Task 8, Decision 18; spec §9.1) from the job engine's `onDone`: one
 // observe-only event per finished job, `match` tested against the job kind, the project's own
 // hooks only (a job of no project: the server layers only), never for a `plugin.hook` job (recursion) nor for a job a hook's own
-// credential submitted; `PreRender`/`PostRender` are listed inert and nothing fires them
-// (Decision 17). A real job engine (the test kinds) and a real hook engine (the fake hook,
+// credential submitted; `PreRender`/`PostRender` are no longer inert (6E Task 14: the
+// `media.render` RPC and kind fire them, never `JobDone`'s listener). A real job engine (the test kinds) and a real hook engine (the fake hook,
 // `direct`).
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,7 +14,7 @@ import type { ProjectTrust } from "../src/agent/rule-store.ts";
 import type { HookCredentialPort } from "../src/hooks/credential.ts";
 import { HookConfig } from "../src/hooks/config.ts";
 import { type HookEngineDeps, type HookEngineImpl, type HookOutcome, makeHookEngine } from "../src/hooks/engine.ts";
-import { INERT_EVENTS, jobDoneHooks, PLUGIN_HOOK_KIND } from "../src/hooks/jobs.ts";
+import { jobDoneHooks, PLUGIN_HOOK_KIND } from "../src/hooks/jobs.ts";
 import { closeTestEngines, type TestEngine, testEngine } from "./support/jobs.ts";
 
 const FAKE = join(import.meta.dirname, "fixtures", "hooks", "fake-hook.mjs");
@@ -164,18 +164,15 @@ describe("JobDone (Decision 18)", () => {
   });
 });
 
-describe("render events (Decision 17)", () => {
-  test("render_events_listed_inert_and_never_fire", async () => {
+describe("render events (6E Task 14)", () => {
+  test("render_hooks_not_inert: listed without a marker, and a job's end fires neither", async () => {
     const r = await rig();
     const pre = join(tmp, "pre");
     const post = join(tmp, "post");
     user(r, [hook("pre", "PreRender", ["--write", pre]), hook("post", "PostRender", ["--write", post]), hook("done", "JobDone", [])]);
-    expect(INERT_EVENTS).toEqual(["PreRender", "PostRender"]);
     const listed = r.config.list("p1").hooks.filter((h) => h.event === "PreRender" || h.event === "PostRender");
-    expect(listed.map((h) => [h.id, h.inert])).toEqual([
-      ["pre", "noRenderKind"],
-      ["post", "noRenderKind"],
-    ]);
+    expect(listed.map((h) => h.id)).toEqual(["pre", "post"]);
+    for (const h of listed) expect(h).not.toHaveProperty("inert");
     await r.jobs.runJob("test.echo", { value: 1 }, { project: "p1" });
     await r.hooks.settled();
     const s = r.hooks.stats().events;

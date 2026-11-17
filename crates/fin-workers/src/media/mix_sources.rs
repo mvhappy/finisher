@@ -49,6 +49,12 @@ pub trait MixSources {
         &mut self,
         plan: &AudioPlan,
     ) -> Result<(AudioPlan, BTreeMap<String, Box<dyn PcmSource>>), CoreError>;
+
+    /// The time the sources' decoders have spent so far (over every mix, in micros) and the
+    /// first one's backend (`none` while nothing is decoded): `render.stats`' `decodeAudio`.
+    fn decoding(&self) -> (u64, &'static str) {
+        (0, "none")
+    }
 }
 
 /// What an asset is read from, decided once for the whole job (every mix reads it the same way).
@@ -68,6 +74,8 @@ pub(super) enum Verdict {
 pub(super) struct Counters {
     opened: Cell<u32>,
     decoded: Cell<u64>,
+    /// Micros spent in the decoders' reads.
+    decode_micros: Cell<u64>,
 }
 
 /// One decoder of a pool: the frame its next read may start at, the furthest end read, and
@@ -204,7 +212,13 @@ impl PcmSource for PooledSource {
                 .set(counters.decoded.get() + (end - d.furthest) as u64);
             d.furthest = end;
         }
-        d.src.read(at, frames, out)?;
+        let started = std::time::Instant::now();
+        let read = d.src.read(at, frames, out);
+        let micros = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+        counters
+            .decode_micros
+            .set(counters.decode_micros.get().saturating_add(micros));
+        read?;
         d.pos = d.pos.max(at);
         Ok(())
     }
@@ -439,5 +453,10 @@ impl MixSources for Opener<'_> {
         plan: &AudioPlan,
     ) -> Result<(AudioPlan, BTreeMap<String, Box<dyn PcmSource>>), CoreError> {
         self.build(plan)
+    }
+
+    fn decoding(&self) -> (u64, &'static str) {
+        let backend = self.decoded_via.map_or("none", |(_, b)| b);
+        (self.counters.decode_micros.get(), backend)
     }
 }

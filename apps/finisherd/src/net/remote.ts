@@ -12,6 +12,9 @@
 // - It never runs while the environment is `moved` (Decision 31).
 // - The `wss` transport is served once at start (`socketServer()`); each started listener
 //   forwards its sockets to it, so starting, restarting and stopping need no new RPC layers.
+// - `apply(config)` (`settings.write server.remote`): a change of `origins`, `hosts` or
+//   `publicUrl` alone updates the running listener in place (its policy reads them at each
+//   request); only a change of `listen` or `tls` restarts it (CTRL-3).
 // - Audited `listener.start {spki, mode, source}` / `listener.stop`.
 import { readFileSync, statSync } from "node:fs";
 import type { Server } from "node:https";
@@ -61,7 +64,8 @@ export interface RemoteDeps {
 }
 
 interface Running {
-  readonly config: RemoteConfig;
+  /** Replaced in place when only `origins`, `hosts` or `publicUrl` change (`apply`). */
+  config: RemoteConfig;
   readonly scope: Scope.Closeable;
   readonly inner: SocketServer["Service"];
   forwarded: boolean;
@@ -172,6 +176,32 @@ export class RemoteListener {
   /** Starts (or restarts) the listener with `config` (`LISTEN_NEEDS_TLS`, `TLS_FILES_INVALID`, `ENV_MOVED`). */
   start(config: RemoteConfig): Effect.Effect<void, ServerStartError> {
     return this.#lock.withPermits(1)(this.#start(config));
+  }
+
+  /**
+   * Brings the listener to `config` (none: stopped): in place when only `origins`, `hosts` or
+   * `publicUrl` changed, else a restart (or a stop, or a start).
+   */
+  apply(config: RemoteConfig | undefined): Effect.Effect<void, ServerStartError> {
+    const self = this;
+    return this.#lock.withPermits(1)(
+      Effect.suspend(() => {
+        const r = self.#running;
+        if (config === undefined) return self.#stop();
+        if (r === undefined || RemoteListener.restarts(r.config, config)) return self.#start(config);
+        return Effect.sync(() => {
+          r.config = config;
+          self.#d.routes.reconfigure({ remote: { port: r.port, pin: config.tls.mode === "files" ? "webpki" : "identity" }, publicUrl: config.publicUrl });
+        });
+      }),
+    );
+  }
+
+  /** Whether going from `from` to `to` stops, starts or restarts the listener (a `listen` or `tls` change). */
+  static restarts(from: RemoteConfig | undefined, to: RemoteConfig | undefined): boolean {
+    if (from === undefined || to === undefined) return from !== to;
+    const tls = (t: RemoteConfig["tls"]) => (t.mode === "files" ? `files\0${t.certFile}\0${t.keyFile}` : t.mode);
+    return from.listen !== to.listen || tls(from.tls) !== tls(to.tls) || from.source !== to.source;
   }
 
   /** A start at server start that failed: `server.status` warns (the settings asked for it). */

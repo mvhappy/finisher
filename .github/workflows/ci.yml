@@ -2,7 +2,9 @@ name: ci
 
 on:
   push:
-    branches: [main, bootstrap, spike]
+    # sp4c-edit-breadth is the integration branch every sub-project merges into (readiness
+    # audit XCUT-1); `main` stays until it is fast-forwarded to integration (owner decision D7).
+    branches: [main, bootstrap, spike, sp4c-edit-breadth]
   pull_request:
 
 permissions:
@@ -125,11 +127,12 @@ jobs:
         # its bundle (`dist/` is git-ignored) on the runner's Node. A finding fails the step
         # (PLUGIN_TEST_FAILED, exit 3, the findings on stderr).
         shell: bash
-        # One cargo invocation for the three packages (one feature resolution); it also builds
+        # One cargo invocation for the four packages (one feature resolution; fin-plugin-sdk's own
+        # tests too, which no other line runs: scripts/check-ci-tests.mjs); it also builds
         # the `fin-plugin` and `rust-tools` binaries the two runs after it use.
         run: |
           node examples/plugins/ts-tools/build.mjs
-          cargo test --release -p fin-plugin-test -p fin-plugin-cli -p example-rust-tools
+          cargo test --release -p fin-plugin-test -p fin-plugin-cli -p example-rust-tools -p fin-plugin-sdk
           exe=""
           if [ "$RUNNER_OS" = "Windows" ]; then exe=".exe"; fi
           target/release/fin-plugin$exe test examples/plugins/rust-tools --profile command --exec target/release/rust-tools$exe
@@ -161,11 +164,11 @@ jobs:
           rustup target add wasm32-wasip1
           cargo test -p fin-core --target wasm32-wasip1 --test eval_corpus --test eval_range
           cargo test -p fin-text --target wasm32-wasip1 --test measure --test corpus_real --test shape
-          cargo test -p fin-compositor --target wasm32-wasip1 --test reference --test geometry --test adjust --test group --test mask --test frame_blend
+          cargo test -p fin-compositor --target wasm32-wasip1 --test reference --test geometry --test adjust --test group --test mask --test frame_blend --test caption
           cargo test -p fin-audio --features testing --target wasm32-wasip1 --test a0 -- --nocapture
           # The 6D layer rasters: the caption raster (its T0 goldens, `fin-captions/tests/golden/captions.json`,
-          # real-font cases included), and the pure `image` and `svg` paths of fin-graphics (never `lottie`).
-          cargo test -p fin-captions --target wasm32-wasip1 --lib --test raster --test limits
+          # real-font and emoji cases included), and the pure `image` and `svg` paths of fin-graphics (never `lottie`).
+          cargo test -p fin-captions --target wasm32-wasip1 --lib --test raster --test limits --test emoji --test animate
           cargo test -p fin-graphics --no-default-features --features image,svg --target wasm32-wasip1
         env:
           # `--dir .` gives the tests their corpus files (cargo runs them in the package
@@ -175,11 +178,26 @@ jobs:
           FIN_REQUIRE_FONTS: "1"
       - name: Cross-host harness builds (alone)
         run: cargo build --release -p fin-store-xhost
+      - name: Restore the pinned Codex download (keyed by the pin)
+        # Only the tarballs: codex-pin re-checks a cached one's sha512 before it uses it, and
+        # fetches it again on a mismatch, so a stale or tampered cache cannot slip through.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/codex/downloads
+          key: codex-pin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('vendor/codex/pin.json') }}
+      - name: Fetch the pinned Codex (its real-binary probe test) and check its committed schema snapshot
+        # Into the git-ignored .cache/codex/; the sha512 integrity is checked before anything is
+        # extracted (scripts/codex-pin.mjs). With FIN_REQUIRE_SERVER=1 below a missing one fails.
+        run: pnpm codex:pin --check
       - name: TypeScript tests
         run: pnpm test
+        env:
+          # The fake-claude, fake-codex and fin tests find the `--release` builds of the Rust tests
+          # step above (test/support/debug-bin.ts) and fail rather than skip without them (XCUT-2).
+          FIN_REQUIRE_SERVER: "1"
       - name: Gate tests
         run: pnpm test:gates
-      - name: End-to-end (fin → finisherd → WebSocket subscriber; the look scenario renders on FIN_GPU)
+      - name: End-to-end (fin → finisherd → WebSocket subscriber; the look and render scenarios render on FIN_GPU)
         run: pnpm e2e
         env:
           # The reel scenario's real-font pass seeds its server's cache from the warmed one.

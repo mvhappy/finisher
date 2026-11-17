@@ -1878,6 +1878,16 @@ export type EventPayload =
       payload: RenderSample;
     };
 /**
+ * Where an export may be committed (6E Task 14 review B1): set for an agent's or an MCP
+ * principal's export, whose destination's real folder must lie inside the project's real
+ * folder (no library root, no link out), at preflight and again at the commit; absent: a
+ * person's, anywhere but the protected folders (Decision 17).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ExportConfine".
+ */
+export type ExportConfine = "project";
+/**
  * Why a render runs (Decision 1): the policy purpose, the default destination
  * (`workspace/shared/exports/` or `workspace/shared/qa/`) and the journal.
  *
@@ -4623,7 +4633,9 @@ export interface JobDone {
  * decoded nothing). Kinds (6B-1 Task 19): `media.look`; `media.proxy` (frames encoded, the
  * proxy's size; its encoder is in `encoder` and in `render.stats`' `encode` rows);
  * `media.thumbs` (thumbnails or sprites made, from the proxy or the original it decoded);
- * `media.probeDeep` (its first frame).
+ * `media.probeDeep` (its first frame); `media.render` (6E Task 16: an export's first source
+ * decoded, its video encoder in `encoder`, the template's frame, `N` frames, and the output's
+ * seconds over the whole job's wall seconds).
  * The audio kinds (6C plan Task 22: `media.pcm`, `media.waveform`, `media.listen`) name the
  * audio codec they decoded, with `hw` false, `resolution` `sd` and `frames` samples ÷ 1,024.
  *
@@ -4640,8 +4652,8 @@ export interface JobMedia {
   copyPath: CopyPath;
   /**
    * The encode that made the job's output (owner answer 6, 2026-11-14; spec 6 §26.7):
-   * `media.proxy`'s video encoder. Absent for the kinds that encode nothing and on entries
-   * written before the field (additive, no `kv` bump).
+   * `media.proxy`'s and `media.render`'s video encoder. Absent for the kinds that encode
+   * nothing and on entries written before the field (additive, no `kv` bump).
    */
   encoder?: JobEncoder;
   /**
@@ -5377,12 +5389,18 @@ export interface AudioItem {
  * Gain over `[from, to)` in dB: `db` are the end values of the keyframe span the segment
  * lies in, `u` the segment's progress range through that span, so the dB at progress `x` of
  * the segment is `lerp(db[0], db[1], ease(lerp(u[0], u[1], x)))` with `ease` from `interp`
- * (`hold`: `db[0]` throughout). The `shapes` multiply the amplitude.
+ * (`hold`: `db[0]` throughout), plus each of the `add` terms at `x`. The `shapes` multiply
+ * the amplitude.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "GainSegment".
  */
 export interface GainSegment {
+  /**
+   * The keyframed gains of the nested items the segment sounds through, innermost first
+   * (audit RENDER-1); absent when none, so other plans hash as before.
+   */
+  add?: CurveTerm[];
   /**
    * @minItems 2
    * @maxItems 2
@@ -5397,6 +5415,28 @@ export interface GainSegment {
    * @maxItems 2
    */
   u: [number, number];
+}
+/**
+ * A curve added to a segment's own value, read like it over the same progress `x`:
+ * `lerp(v[0], v[1], ease(lerp(u[0], u[1], x)))` with `ease` from `interp`. A nested item's
+ * keyframed gain (dB) or pan over its contents: one `interp`/`u` cannot hold two eased curves,
+ * so their sum is kept exact as terms.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CurveTerm".
+ */
+export interface CurveTerm {
+  interp: Interp;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  u: [number, number];
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  v: [number, number];
 }
 /**
  * A fade or crossfade side over a segment: `p` is its progress at the segment's ends (0 → 1
@@ -5417,12 +5457,17 @@ export interface Shape {
   p: [number, number];
 }
 /**
- * Pan over `[from, to)` (−1 left … 1 right; the mixer clamps), read like [`GainSegment`].
+ * Pan over `[from, to)` (−1 left … 1 right; the mixer clamps the sum with the `add` terms),
+ * read like [`GainSegment`].
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "PanSegment".
  */
 export interface PanSegment {
+  /**
+   * The keyframed pans of the nested items the segment sounds through, innermost first.
+   */
+  add?: CurveTerm[];
   from: Rational;
   interp: Interp;
   /**
@@ -11008,15 +11053,31 @@ export interface RenderParams {
    */
   branch: string;
   /**
+   * The destination's confinement (`project` for an agent's or an MCP principal's export);
+   * read by `finisherd` only, at preflight and at the commit.
+   */
+  confine?: ExportConfine;
+  /**
    * BLAKE3 (lowercase hex) of the preflight facts' canonical JSON; `prepare` recomputes the
    * facts at `rev` and refuses when they moved.
    */
   factsDigest: string;
   from: Rational;
   /**
+   * Where `finisherd` commits the file (`--out`, Decision 17): absolute, or relative to the
+   * project folder; absent: `workspace/shared/exports/<timeline>-<template>.mp4` (QA renders:
+   * `workspace/shared/qa/`). Never read by the worker, which writes `out/` only.
+   */
+  out?: string;
+  /**
    * The file the worker writes in `out/` (`export.mp4`).
    */
   outName: string;
+  /**
+   * Replace an existing file at the destination (Owner question 9); without it the commit
+   * refuses one atomically (`EXPORT_DESTINATION {reason: exists}`).
+   */
+  overwrite?: boolean;
   /**
    * The content pack `template` came from; absent for a first-party template.
    */
@@ -11029,6 +11090,19 @@ export interface RenderParams {
   planSamples?: PlanSample[];
   projectId: string;
   purpose: RenderPurpose;
+  /**
+   * The timeline's rate at `rev` (the preflight facts' `range.rate`), when the submitter names
+   * it: the commit hook's bound counts the range's frames at it (`preflight::commit_bound`),
+   * so it holds below 1 fps; `prepare` refuses one that is not the timeline's, and params
+   * without one when the timeline runs below 1 fps (`JOB_PARAMS_INVALID {field: rate}`).
+   */
+  rate?: Rational;
+  /**
+   * The timeline's resolution at `rev` (the preflight facts' `resolution`), when the submitter
+   * names it: `finisherd` sizes the job's memory by the frame a `size: timeline` template
+   * renders; `prepare` refuses one that is not the timeline's (`JOB_PARAMS_INVALID`).
+   */
+  resolution?: Size;
   /**
    * The rev preflight checked; the kind's `prepare` snapshots the branch at it (Decision 9).
    */
@@ -11047,6 +11121,11 @@ export interface RenderParams {
  * via the `definition` "RenderResult".
  */
 export interface RenderResult {
+  /**
+   * `job.done`'s `media` object (6E Task 16), only with `start.diagnostics` on: `finisherd`
+   * keeps it through the commit for the journal. No path, no file name.
+   */
+  media?: JobMedia;
   report: ExportReport;
 }
 /**
@@ -12067,3 +12146,8 @@ export interface WriteGuard {
    */
   denyBranches?: string[];
 }
+
+/**
+ * The schema version of the model and ops (fin-core's `SCHEMA_VERSION`): a client's `Tx.schemaVersion`.
+ */
+export const SCHEMA_VERSION = 7;

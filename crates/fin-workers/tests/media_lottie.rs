@@ -176,6 +176,7 @@ impl Graphic {
                     mtime_ns: e["mtimeNs"].as_str().unwrap().into(),
                     file_id: e.get("fileId").and_then(Value::as_str).map(str::to_owned),
                 }),
+                refused: None,
                 proxies: Vec::new(),
             }],
             fonts: ManifestFonts::default(),

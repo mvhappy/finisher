@@ -25,6 +25,9 @@ doctest = false
 # the fake decoder `FIN_TEST_FAKE_DECODER` puts first (`src/media/backends.rs`). It also adds
 # `media.testMatteProducer` (6D Task 17), whose frames are `fin-media`'s test patterns.
 test-hooks = ["fin-jobs/test-hooks", "fin-library/test-hooks", "fin-sandbox/test-hooks", "fin-codecs/testing", "fin-media/testing", "dep:windows-sys"]
+# The name the export suites' command line uses (6E plan Task 17: `--features testing --test
+# media_render_t5 --test media_render_a1`); the same as `test-hooks`, never in a release build.
+testing = ["test-hooks"]
 
 [dependencies]
 fin-jobs = { path = "../fin-jobs" }
@@ -45,7 +48,8 @@ fin-fonts = { path = "../fin-fonts", default-features = false }
 # Layer rasters (6D): images (Task 13: PNG, JPEG and WebP decoding), SVG (Task 14) and Lottie
 # templates through thorvg (Task 23).
 fin-graphics = { path = "../fin-graphics", features = ["lottie"] }
-# Lottie text slots are drawn by the caption raster (6D Decision 16).
+# Caption layers' rasters (6D Task 20: `src/media/captions_src.rs`); Lottie text slots are
+# drawn by the same raster (6D Decision 16).
 fin-captions = { path = "../fin-captions" }
 # The dotLottie archive's bounded reader (6D Task 23).
 fin-probe = { path = "../fin-probe" }

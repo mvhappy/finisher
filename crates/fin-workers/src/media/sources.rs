@@ -91,6 +91,9 @@ pub struct Sources<'a> {
     pub decodes: Vec<(&'static str, u64)>,
     /// The first source this frame decoded from: its codec and the decoder's backend.
     pub first_decode: Option<(VideoCodec, &'static str)>,
+    /// Whether that decoder runs on hardware: the decoded frame's word, so the decoder that
+    /// opened (after a fallback too), never the first candidate's.
+    pub first_decode_hw: Option<bool>,
     /// What a layer may read: [`LayerReads::Originals`] unless the job opts in (module docs).
     pub reads: LayerReads,
     /// Layers this frame drew from a proxy.
@@ -135,6 +138,7 @@ impl<'a> Sources<'a> {
             chosen: Vec::new(),
             decodes: Vec::new(),
             first_decode: None,
+            first_decode_hw: None,
             reads: LayerReads::default(),
             proxied: 0,
             fallbacks: Vec::new(),
@@ -247,7 +251,9 @@ impl<'a> Sources<'a> {
         let drawn = got.as_ref().map_or(pick.a, |g| g.2.a);
         self.chosen.push((item.to_owned(), drawn));
         let (a, b, pick) = got.map_err(|e| decode_issue(item, e))?;
-        self.first_decode.get_or_insert((video.codec, backend));
+        if self.first_decode.is_none() {
+            (self.first_decode, self.first_decode_hw) = (Some((video.codec, backend)), Some(a.hw));
+        }
         // The proxy is tagged BT.709 SDR (tone mapped when it was made); the original's
         // rotation and pixel aspect are applied from the entry (not baked into the pixels),
         // and its display size is the base box (a smaller proxy lands where the original
@@ -329,7 +335,9 @@ impl<'a> Sources<'a> {
         let drawn = got.as_ref().map_or(pick.a, |g| g.2.a);
         self.chosen.push((l.item.clone(), drawn));
         let (a, b, pick) = got.map_err(|e| decode_issue(&s.asset, e))?;
-        self.first_decode.get_or_insert((video.codec, backend));
+        if self.first_decode.is_none() {
+            (self.first_decode, self.first_decode_hw) = (Some((video.codec, backend)), Some(a.hw));
+        }
         // An OS-tone-mapped frame keeps its BT.709 SDR tags and drops the HDR metadata.
         let [a, b] = [a, b].map(|f| {
             Picture::Yuv(SourceFrame {
@@ -421,7 +429,7 @@ impl SourceProvider for Sources<'_> {
     fn frame(&mut self, l: &Layer) -> Result<SourceFrame<'_>, LayerIssue> {
         match self.frames(l, false)?.a {
             Picture::Yuv(f) => Ok(f),
-            Picture::Rgba(_) => unreachable!("clip frames are decoded video"),
+            Picture::Rgba(_) | Picture::Part(_) => unreachable!("clip frames are decoded video"),
         }
     }
 }

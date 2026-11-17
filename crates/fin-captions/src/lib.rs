@@ -20,12 +20,28 @@
 //! stroke of every glyph (the union of their outlines' strokes), then each word's fill in word
 //! order. Coverage is zeno's 8-bit, accumulated in `f32` in that fixed order.
 //!
-//! Not yet drawn (Task 20): a word's `scale`, `offset` and `opacity`; colour emoji (Task 21).
+//! **Colour emoji** (Task 21, `emoji`): a glyph the font carries as a `CBDT` PNG strike is drawn
+//! as that image, scaled to the glyph's size, over its word's fill (the catalog's Noto Color
+//! Emoji bitmap build). COLRv1 and `sbix` strikes are not drawn: a COLR-only font is drawn from
+//! its outlines (`.notdef` for what it lacks), and a strike that does not decode draws nothing.
+//!
+//! **Animation** (Task 20, `animate`): each word's `offset` and `opacity` are drawn into the
+//! block (its stroke and its line's box with it); a word whose `scale` is not 1 is drawn as
+//! its own [`WordQuad`] at [`QUAD_OVERSAMPLE`] × the scale for the compositor to scale
+//! ([`Scaled::Quads`]), or scaled into the block ([`Scaled::Inline`]). A quad is composited
+//! over the finished block, so it keeps the order above only where it stays clear of the
+//! other words: when any quad, at its word's scale and padded by one output px, would draw
+//! its stroke over another word's fill box, its fill under a later word's, or a translucent
+//! stroke over one of its own opacity, the block is drawn [`Scaled::Inline`] instead, bit for bit that raster (so a popped word's stroke
+//! never covers its neighbour's fill).
 
 #![forbid(unsafe_code)]
 
+mod animate;
 mod boxes;
 mod cache;
+mod compose;
+mod emoji;
 mod limits;
 mod paint;
 mod raster;
@@ -34,6 +50,7 @@ mod stroke;
 use fin_core::CoreError;
 use fin_core::eval::CaptionPlan;
 
+pub use animate::WordQuad;
 pub use boxes::check_plan;
 pub use cache::{CACHE_BYTES, RasterCache};
 pub use fin_text::{FontBytes, Shaped, ShapedText};
@@ -67,17 +84,42 @@ pub struct CaptionRaster {
     pub origin: [f64; 2],
     /// `size.width × size.height × 4` bytes, premultiplied (every colour byte ≤ its alpha).
     pub rgba8: Vec<u8>,
+    /// The words drawn as their own quads ([`Scaled::Quads`]: those whose `scale ≠ 1`), in
+    /// word order; the block leaves them out.
+    pub quads: Vec<WordQuad>,
 }
 
+/// How a word whose `scale ≠ 1` is drawn (spec §11.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Scaled {
+    /// As its own quad ([`WordQuad`]), rasterised at [`QUAD_OVERSAMPLE`] × the output scale,
+    /// for the compositor to scale about its box's centre; while every quad stays clear of the
+    /// other words' fills (and translucent strokes), else as [`Scaled::Inline`].
+    #[default]
+    Quads,
+    /// Into the block, its outlines scaled about its box's centre.
+    Inline,
+}
+
+/// A word quad's bitmap is drawn at this many times the block's output scale.
+pub const QUAD_OVERSAMPLE: f64 = 2.0;
+
 impl CaptionRaster {
-    /// The bitmap's bytes plus its bookkeeping, for cache budgets.
+    /// The bitmaps' bytes (the block's and its quads') plus their bookkeeping, for cache
+    /// budgets.
     pub fn bytes(&self) -> usize {
-        self.rgba8.len() + std::mem::size_of::<CaptionRaster>()
+        let quads: usize = self
+            .quads
+            .iter()
+            .map(|q| q.rgba8.capacity() + std::mem::size_of::<WordQuad>())
+            .sum();
+        self.rgba8.capacity() + quads + std::mem::size_of::<CaptionRaster>()
     }
 }
 
 /// Draws `plan` from `shaped` (the glyphs of the plan's own request) at `scale` output px per
-/// frame px.
+/// frame px, words whose scale is not 1 as quads ([`Scaled::Quads`]; the inline raster when a
+/// quad would reach another word's fill).
 ///
 /// Errors: `CAPTIONS_UNMEASURED {keys, reason}` for a plan without a layout, or whose font
 /// files `fonts` lacks (`reason: fontMissing`, `keys` their SHA-256s): it is not drawn;
@@ -86,14 +128,26 @@ impl CaptionRaster {
 /// `INVALID_RANGE` for a scale outside `(0, MAX_SCALE]`, a non-finite origin, or a block
 /// placed past ±2¹⁹ output px; `MEDIA_LIMIT {limit: captionRaster, value}` (`value` the
 /// pixels asked for) for a raster, glyph or box past [`MAX_RASTER_SIDE`] or
-/// [`MAX_RASTER_PIXELS`], or masks past [`MAX_MASK_PIXELS`], refused before anything is drawn.
+/// [`MAX_RASTER_PIXELS`], the block and its quads together past [`MAX_RASTER_PIXELS`], or
+/// masks past [`MAX_MASK_PIXELS`], refused before anything is drawn.
 pub fn raster(
     plan: &CaptionPlan,
     shaped: &ShapedText,
     fonts: &dyn FontBytes,
     scale: f64,
 ) -> Result<CaptionRaster, CoreError> {
-    raster::draw(plan, shaped, fonts, scale)
+    raster_with(plan, shaped, fonts, scale, Scaled::Quads)
+}
+
+/// [`raster`], with scaled words drawn as `scaled` says.
+pub fn raster_with(
+    plan: &CaptionPlan,
+    shaped: &ShapedText,
+    fonts: &dyn FontBytes,
+    scale: f64,
+    scaled: Scaled,
+) -> Result<CaptionRaster, CoreError> {
+    compose::draw(plan, shaped, fonts, scale, scaled)
 }
 
 /// The glyphs of `fin-text::Measurer::shape`'s answer: `Unavailable` (font files the measurer

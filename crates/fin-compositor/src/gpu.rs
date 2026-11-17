@@ -31,10 +31,10 @@ use crate::layer;
 use crate::memory;
 use crate::mipgen::{chain_sizes, pick};
 use crate::output::RenderOutput;
-use crate::picture::{FramePair, Picture, PictureProvider};
+use crate::picture::{FramePair, PartPicture, Picture, PictureProvider};
 use crate::pipelines::Pipelines;
 pub use crate::pipelines::Stage;
-use crate::placement::place;
+use crate::placement::place_in;
 use crate::pool::{Key, Pool, PoolStats};
 use crate::readback::{self, Readback};
 use crate::source::{Draw, walk};
@@ -69,6 +69,14 @@ impl Source<'_, '_> {
         match self {
             Source::Picture(p) => p.a.rotation(),
             Source::Group(..) => Rotation::R0,
+        }
+    }
+
+    /// Where a caption's raster lies in its base box (6D Task 20).
+    fn part(&self) -> Option<crate::RectF64> {
+        match self {
+            Source::Picture(p) => p.a.part(),
+            Source::Group(..) => None,
         }
     }
 }
@@ -338,7 +346,7 @@ impl Compositor {
                 ingest::uniforms(src).to_vec(),
                 ingest::upload(device, queue, &mut self.pool, src)?,
             ),
-            Picture::Rgba(r) => (
+            Picture::Rgba(r) | Picture::Part(PartPicture { raster: r, .. }) => (
                 Stage::IngestRgba,
                 ingest::rgba_uniforms(r).to_vec(),
                 vec![ingest::upload_rgba(device, queue, &mut self.pool, r)?],
@@ -386,7 +394,15 @@ impl Compositor {
         chain: &StageChain,
     ) -> Result<(), CoreError> {
         let size = src.size();
-        let Some(p) = place(l, size, src.display(), src.rotation(), f.resolution, f.out) else {
+        let Some(p) = place_in(
+            l,
+            size,
+            src.display(),
+            src.rotation(),
+            src.part(),
+            f.resolution,
+            f.out,
+        ) else {
             return Ok(());
         };
         let Some(edges) = layer::edges(&p.quad) else {

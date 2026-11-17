@@ -15,10 +15,14 @@ mod info;
 mod ink;
 mod intern;
 mod measure;
+mod memo;
 mod shape;
 mod system;
+#[cfg(test)]
+mod tests;
 mod tracking;
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use fin_core::CoreError;
@@ -60,8 +64,35 @@ pub fn fingerprint() -> String {
     )
 }
 
+/// How many answers the memo keeps (least recently used out first).
+pub const MEMO_ENTRIES: usize = 64;
+
+/// The memo's budget in bytes: what its entries keep alive (request, layout and glyphs, each
+/// vector and string counted at its capacity, every element at its size), summed. An answer
+/// past it alone is never kept (and glyphs past it are dropped, keeping the layout).
+pub const MEMO_BYTES: usize = 4 * 1024 * 1024;
+
 /// How many face lists keep a built `FontSystem` (least recently used out first).
 pub const SYSTEMS_CACHED: usize = 8;
+
+/// What a [`Measurer`] has done since it was made (diagnostics, and the tests that bound the
+/// work a request costs).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Work {
+    /// Layout passes run: each `measure` or `shape` the memo did not answer.
+    pub passes: u64,
+    /// Candidate lines those passes shaped.
+    pub shapes: u64,
+    /// `measure` and `shape` calls the memo answered.
+    pub memo_hits: u64,
+}
+
+#[derive(Default)]
+struct Counters {
+    passes: AtomicU64,
+    shapes: AtomicU64,
+    memo_hits: AtomicU64,
+}
 
 /// The [`TextMeasurer`]: one per process serves every project and branch.
 pub struct Measurer {
@@ -69,6 +100,9 @@ pub struct Measurer {
     /// Most recently used first. A system is taken out while it measures, so two threads never
     /// share one; a second thread with the same faces builds its own.
     systems: Mutex<Vec<(system::Key, system::System)>>,
+    /// Answers by request ([`memo`]).
+    memo: Mutex<memo::Memo>,
+    counters: Counters,
 }
 
 impl Measurer {
@@ -76,7 +110,37 @@ impl Measurer {
         Measurer {
             bytes,
             systems: Mutex::new(Vec::new()),
+            memo: Mutex::new(memo::Memo::default()),
+            counters: Counters::default(),
         }
+    }
+
+    /// The work done so far.
+    pub fn work(&self) -> Work {
+        let c = &self.counters;
+        Work {
+            passes: c.passes.load(Ordering::Relaxed),
+            shapes: c.shapes.load(Ordering::Relaxed),
+            memo_hits: c.memo_hits.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Counts one pass that shaped `shapes` candidate lines.
+    fn counted(&self, shapes: u64) {
+        self.counters.passes.fetch_add(1, Ordering::Relaxed);
+        self.counters.shapes.fetch_add(shapes, Ordering::Relaxed);
+    }
+
+    fn memo(&self) -> std::sync::MutexGuard<'_, memo::Memo> {
+        self.memo.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// `found`, counted as a memo hit when it is `Some`.
+    fn hit<T>(&self, found: Option<T>) -> Option<T> {
+        if found.is_some() {
+            self.counters.memo_hits.fetch_add(1, Ordering::Relaxed);
+        }
+        found
     }
 
     fn take(&self, key: &system::Key) -> Option<system::System> {
@@ -177,10 +241,21 @@ impl TextMeasurer for Measurer {
     /// first file whose bytes do not parse as the requested face. `INVALID_RANGE` for a style
     /// value out of range; `INVALID_OP` for no faces or a word with a control character.
     fn measure(&self, req: &TextRequest) -> Result<Measured, CoreError> {
+        let hash = memo::hash(req);
+        if let Some(layout) = self.hit(self.memo().layout(hash, req)) {
+            return Ok(Measured::Layout(layout));
+        }
         // The shared pass; its glyphs are dropped (`shape` keeps them).
         Ok(
-            match self.with_system(req, |sys| measure::pass(sys, req, false).layout)? {
-                Ok(layout) => Measured::Layout(layout),
+            match self.with_system(req, |sys| {
+                let pass = measure::pass(sys, req, false);
+                self.counted(pass.shapes);
+                pass.layout
+            })? {
+                Ok(layout) => {
+                    self.memo().put(hash, req, layout.clone(), None);
+                    Measured::Layout(layout)
+                }
                 Err(missing) => Measured::Unavailable { missing },
             },
         )

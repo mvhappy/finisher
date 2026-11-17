@@ -18,6 +18,12 @@
 // - **Approve / reject** (the owner): approval adds the device and marks the request in one
 //   transaction. `pending()` streams the requests, snapshot first, never the address.
 // - **Status** (`POST /pair/status`): by a DPoP proof of the pending request's key.
+// - **Sweep** (every 10 s): expires what is past its time; at most once a minute it also
+//   deletes ended offers and requests more than a day past their expiry, 500 rows a table at a
+//   time (CTRL-7: their names, labels and keys never outlive the audit's retention).
+// - **Reset and rotation** (`endAll`, from `Environment.onReset`, CTRL-5): every open offer and
+//   waiting request ends as expired once the reset or rotation committed: their links named
+//   the old environment or identity.
 // The safety code and the address stay in memory (the `pair_pending` columns are NULL): a
 // request pending at a restart loads as expired. The audit holds names and addresses for
 // pairing only (owner decision 4); the journal (`auth.pair`) holds neither.
@@ -38,6 +44,11 @@ import { checkedName, type DeviceStore } from "./devices.ts";
 /** Routes a link carries at most (the QR code's size). */
 export const MAX_LINK_ROUTES = 3;
 const MIN_TTL_S = 30;
+/** How long an ended offer or request row is kept past its expiry (CTRL-7). */
+export const PAIR_ROWS_KEPT_MS = 86_400_000;
+/** Rows deleted per table and statement. */
+export const PAIR_PURGE_BATCH = 500;
+const PURGE_EVERY_MS = 60_000;
 
 export interface JournalLike {
   readonly enabled: boolean;
@@ -122,6 +133,7 @@ export class Pairing {
   readonly #offers = new Map<string, Offer>();
   readonly #pending = new Map<string, Pending>();
   readonly #bus = Effect.runSync(PubSub.sliding<PairPendingItem>(256));
+  #purgedAt = Number.NEGATIVE_INFINITY;
 
   constructor(deps: PairingDeps) {
     this.#d = deps;
@@ -191,19 +203,53 @@ export class Pairing {
     Effect.runSync(PubSub.publish(this.#bus, { kind: "ended", pendingId: p.id, state }));
   }
 
-  /** Expires offers and pending requests past their time (every 10 s). */
+  #expirePending(p: Pending): void {
+    this.#writePending(p, "expired");
+    this.#pendingEnded(p, "expired");
+    this.#audit("pair.expire", { kind: "system", id: "finisherd" }, { deviceName: p.deviceName, address: p.remote.slice(0, 64) });
+    this.#journal({ outcome: "expired", platform: p.platform, route: p.route });
+  }
+
+  /** Expires offers and pending requests past their time (every 10 s); deletes old ended rows. */
   sweep(): void {
     const now = this.#clock();
     for (const o of [...this.#offers.values()]) if (o.expiresAt <= now) this.#expireOffer(o);
-    for (const p of [...this.#pending.values()]) {
-      if (p.state !== "pending" || p.expiresAt > now) continue;
-      this.#writePending(p, "expired");
-      this.#pendingEnded(p, "expired");
-      this.#audit("pair.expire", { kind: "system", id: "finisherd" }, { deviceName: p.deviceName, address: p.remote.slice(0, 64) });
-      this.#journal({ outcome: "expired", platform: p.platform, route: p.route });
-    }
+    for (const p of [...this.#pending.values()]) if (p.state === "pending" && p.expiresAt <= now) this.#expirePending(p);
     // Ended requests stay a little in memory for `status`, then go (the row answers after).
     for (const p of [...this.#pending.values()]) if (p.state !== "pending" && p.expiresAt + PENDING_TTL_S * 1000 <= now) this.#pending.delete(p.id);
+    if (now - this.#purgedAt >= PURGE_EVERY_MS) this.#purge(now);
+  }
+
+  /**
+   * One batch per table of ended rows a day past their expiry (CTRL-7). A full batch leaves
+   * the next sweep to go on at once; a busy store waits for the next minute.
+   */
+  #purge(now: number): void {
+    const before = now - PAIR_ROWS_KEPT_MS;
+    const db = this.#d.store.db;
+    try {
+      const requests = db
+        .prepare("DELETE FROM pair_pending WHERE rowid IN (SELECT rowid FROM pair_pending WHERE state <> 'pending' AND expiresAt <= ? LIMIT ?)")
+        .run(before, PAIR_PURGE_BATCH).changes;
+      const offers = db
+        .prepare("DELETE FROM pair_offers WHERE rowid IN (SELECT rowid FROM pair_offers WHERE state <> 'open' AND expiresAt <= ? LIMIT ?)")
+        .run(before, PAIR_PURGE_BATCH).changes;
+      this.#purgedAt = Number(requests) >= PAIR_PURGE_BATCH || Number(offers) >= PAIR_PURGE_BATCH ? Number.NEGATIVE_INFINITY : now;
+    } catch (e) {
+      this.#purgedAt = now;
+      process.stderr.write(`finisherd: warning: cannot delete old pairing rows yet: ${String(e)}\n`);
+    }
+  }
+
+  /**
+   * After `env.reset` or `env.rotateIdentity` committed (CTRL-5): every open offer and waiting
+   * request ends as expired (the stream says so), so none is approved into the new
+   * environment or identity. A reset deleted the rows, so memory forgets the ended requests too.
+   */
+  endAll(cause: "reset" | "rotation"): void {
+    for (const o of [...this.#offers.values()]) this.#expireOffer(o);
+    for (const p of [...this.#pending.values()]) if (p.state === "pending") this.#expirePending(p);
+    if (cause === "reset") this.#pending.clear();
   }
 
   offer(by: Principal, req: { label?: string | undefined; ttlS?: number | undefined; self?: boolean | undefined }): {
@@ -282,6 +328,10 @@ export class Pairing {
     // A self offer is the desktop shell's: over loopback only, indistinguishable otherwise.
     if (offer.self && ctx.listener !== "loopback") throw expired();
     if (this.#d.devices.byJkt(jkt) !== undefined) throw invalid("this key is already a paired device's", { field: "jwk" });
+    // One waiting request per key: a second would fail at its approval, after the first's (CTRL-4).
+    for (const p of this.#pending.values()) {
+      if (p.state === "pending" && p.jkt === jkt) throw invalid("this key already waits for the owner's approval", { field: "jwk" });
+    }
     if ([...this.#pending.values()].filter((p) => p.state === "pending").length >= MAX_PENDING) {
       throw finError("PAIRING_RATE_LIMITED", "too many pairing requests wait for the owner", { reason: "pendingFull" }, "Wait for the server's owner to answer the waiting requests, then try again.");
     }
@@ -301,7 +351,7 @@ export class Pairing {
       state: "pending",
     };
     const approver = offer.self ? this.#consoleOf(offer) : undefined;
-    let device: Device | undefined;
+    const out: { device?: Device } = {};
     // The consume, the request and (for a self offer) the approval commit together or not at all.
     try {
       this.#d.store.tx(() => {
@@ -311,18 +361,19 @@ export class Pairing {
             "INSERT INTO pair_pending (id, offerId, deviceName, platform, jwk, jkt, safetyCode, redeemedAt, remote, expiresAt, state) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, NULL, ?, 'pending')",
           )
           .run(pending.id, offer.id, name, platform, JSON.stringify(key), jkt, now, pending.expiresAt);
-        if (approver !== undefined) device = this.#approveRows(approver, pending);
+        if (approver !== undefined) this.#approveRows(approver, pending, out);
       });
     } catch (e) {
-      // Rolled back: an approval's device row went with it, whether or not `add` returned.
-      if (approver !== undefined) this.#d.devices.forgetByJkt(jkt);
+      // Rolled back: an approval's device row went with it. Memory forgets the device `add`
+      // returned, never another one by its key (CTRL-4); an `add` that threw changed nothing.
+      if (out.device !== undefined) this.#d.devices.forget(out.device.id);
       throw e;
     }
     this.#offerEnded(offer, "used");
     this.#pending.set(pending.id, pending);
     this.#audit("pair.redeem", { kind: "anonymous", id: "" }, { deviceName: name, platform, address: ctx.remote.slice(0, 64) });
     this.#journal({ outcome: "redeemed", platform, route: ctx.route });
-    if (approver !== undefined && device !== undefined) this.#approved(approver, pending, device);
+    if (approver !== undefined && out.device !== undefined) this.#approved(approver, pending, out.device);
     else Effect.runSync(PubSub.publish(this.#bus, { kind: "added", pending: this.#view(pending) }));
     return { pendingId: pending.id, safetyCode: pending.safetyCode };
   }
@@ -340,11 +391,13 @@ export class Pairing {
     return p;
   }
 
-  /** The approval's writes (inside the caller's transaction). */
-  #approveRows(by: Principal, p: Pending): Device {
-    const device = this.#d.devices.add({ name: p.deviceName, platform: p.platform, jwk: p.jwk, jkt: p.jkt, approvedBy: `${by.kind}:${by.id}` });
+  /**
+   * The approval's writes (inside the caller's transaction). `out.device` is set as soon as
+   * `add` returns, so a rollback of a later write knows which device to forget.
+   */
+  #approveRows(by: Principal, p: Pending, out: { device?: Device }): void {
+    out.device = this.#d.devices.add({ name: p.deviceName, platform: p.platform, jwk: p.jwk, jkt: p.jkt, approvedBy: `${by.kind}:${by.id}` });
     this.#writePending(p, "approved");
-    return device;
   }
 
   /** The approval in memory, the stream, the audit and the journal (after the commit). */
@@ -358,19 +411,18 @@ export class Pairing {
 
   approve(by: Principal, pendingId: string): Device {
     const p = this.#live(pendingId);
-    let added: Device | undefined;
+    const out: { device?: Device } = {};
     try {
-      this.#d.store.tx(() => {
-        added = this.#approveRows(by, p);
-      });
+      this.#d.store.tx(() => this.#approveRows(by, p, out));
     } catch (e) {
-      // Rolled back: the device's row went with it, so memory forgets it too (by its key: the
-      // write that failed may have come after `add` and before it returned).
-      this.#d.devices.forgetByJkt(p.jkt);
+      // Rolled back: the device's row went with it, so memory forgets it too: by the id `add`
+      // returned, never by the key, which may be a live device's (CTRL-4). An `add` that threw
+      // put nothing in memory.
+      if (out.device !== undefined) this.#d.devices.forget(out.device.id);
       throw e;
     }
-    this.#approved(by, p, added!);
-    return added!;
+    this.#approved(by, p, out.device!);
+    return out.device!;
   }
 
   reject(by: Principal, pendingId: string): void {
@@ -388,6 +440,18 @@ export class Pairing {
   isPendingKey(jkt: string): boolean {
     for (const p of this.#pending.values()) if (p.jkt === jkt) return true;
     return this.#d.devices.byJkt(jkt) !== undefined;
+  }
+
+  /**
+   * Whether `pendingId` is a request of `jkt` still waiting for the owner: only then is a
+   * status proof's `jti` remembered. Any other answer (approved, rejected, expired, another
+   * key's, unknown) is final and harmless to repeat, so it is given without filling the
+   * replay cache (CTRL-1).
+   */
+  isLiveRequest(pendingId: string, jkt: string): boolean {
+    this.sweep();
+    const p = this.#pending.get(pendingId);
+    return p !== undefined && p.jkt === jkt && p.state === "pending";
   }
 
   /** `POST /pair/status` by the request's own key (the caller checked the proof). */

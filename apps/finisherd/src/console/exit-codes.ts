@@ -47,7 +47,7 @@ export const JOB_RESULT_CODES: ReadonlyArray<string> = [
 
 export const UNAVAILABLE_CODES: ReadonlyArray<string> = [
   "TICKET_LIMIT", "SERVER_UNAVAILABLE", "SERVER_RUNNING", "SERVER_START_FAILED", "SERVER_TIMEOUT", "ENGINE_CLOSED",
-  "ENGINE_BUSY", "SERVER_SHUTTING_DOWN", "CANCELLED", "DB_IN_USE", "CONTROL_DB_BUSY", "FONT_FETCH_FAILED",
+  "ENGINE_BUSY", "SERVER_SHUTTING_DOWN", "CANCELLED", "DB_IN_USE", "REBUILD_DEFERRED", "CONTROL_DB_BUSY", "FONT_FETCH_FAILED",
   "FONTS_DAMAGED", "JOURNAL_UNAVAILABLE", "SETTINGS_INVALID", "SETTINGS_WRITE_FAILED",
   "JOB_QUEUE_FULL", "WORKER_UNAVAILABLE", "WORKER_PROTOCOL_MISMATCH",
   "WAIT_TIMEOUT", "RESOURCE_STUCK", "WORKER_OOM", "WATCH_LAGGING", "TOO_MANY_WATCHES", "REGISTRY_UNREACHABLE",
@@ -102,11 +102,19 @@ export const VALIDATION_CODES: ReadonlyArray<string> = [
 /** The media engine's (sub-project 6 spec §17; `output_codes_media.rs`): exit 3. */
 export const MEDIA_VALIDATION_CODES: ReadonlyArray<string> = [
   "UNSUPPORTED_TRANSFORM", "MEDIA_CORRUPT", "MEDIA_LIMIT", "SVG_UNSAFE", "SVG_INVALID", "TEMPLATE_INVALID", "ASSET_CHANGED", "EXPORT_DESTINATION",
+  // 6E Task 14: what an export refuses.
+  "ORIGINALS_MISSING", "CAPTIONS_UNMEASURED", "MATTE_MISSING", "LUT_INVALID", "LAYER_UNAVAILABLE", "REV_UNAVAILABLE", "FORMAT_TEMPLATE_INVALID", "AUDIO_EFFECT_UNAVAILABLE",
 ];
 
 /** The media engine's (`output_codes_media.rs`): exit 5. */
 export const MEDIA_UNAVAILABLE_CODES: ReadonlyArray<string> = [
-  "GPU_UNAVAILABLE", "GPU_DEVICE_LOST", "GPU_OUT_OF_MEMORY", "CODEC_UNAVAILABLE", "ENCODER_HUNG", "CACHE_IO", "PROXY_UNAVAILABLE", "SHM_REFUSED", "SVG_UNCHECKED", "TEMPLATE_UNCHECKED", "MATTE_PRODUCER_UNAVAILABLE",
+  "GPU_UNAVAILABLE", "GPU_DEVICE_LOST", "GPU_OUT_OF_MEMORY", "CODEC_UNAVAILABLE", "ENCODER_HUNG", "CACHE_IO", "PROXY_UNAVAILABLE", "SHM_REFUSED", "SVG_UNCHECKED",
+  // 6D Task 24: a Lottie template's `media.templateCheck` could not run.
+  "TEMPLATE_UNCHECKED",
+  // 6E Task 14: no encoder serves the template; an export's encode or verification failed.
+  "EXPORT_TEMPLATE_UNSUPPORTED", "ENCODE_FAILED",
+  // 6D Task 17: no matte producer runs on this server.
+  "MATTE_PRODUCER_UNAVAILABLE",
 ];
 
 /** The exit code of an error code, in `fin`'s order: denied, pending, usage, conflict, unavailable, validation, else 6. */

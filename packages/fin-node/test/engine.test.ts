@@ -114,6 +114,9 @@ describe("Engine", () => {
     expect(noncanonical.details.canonical).toBe("600");
     expect(noncanonical.details.path).toBe("/ops/0/duration");
     expect(noncanonical.fix).toContain('"600"');
+    // A key nothing decodes is named, not dropped (CORE-2).
+    const typo = await rejection(engine.commit(tx("tx-typo", 0, [{ ...addAsset, binn: "b1" }])));
+    expect([typo.code, typo.details.path]).toEqual(["INVALID_OP", "/ops/0/binn"]);
     for (const rev of [-1, 1.5, Number.NaN]) {
       const err = await rejection(engine.opsSince("main", rev));
       expect(err.code, String(rev)).toBe("INVALID_RANGE");
