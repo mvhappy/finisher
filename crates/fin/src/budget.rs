@@ -29,6 +29,8 @@ pub struct Budgets {
     /// The agent tool timeout fin's waits must end before (read by the table's own test).
     #[cfg_attr(not(test), allow(dead_code))]
     pub agent_tool_timeout_ms: u64,
+    /// Pinned to `client::TIMEOUT` by the table's test.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fin_call_timeout_ms: u64,
     pub fin_wait_slack_ms: u64,
     pub fin_wait_default_ms: u64,
@@ -44,7 +46,8 @@ fn ms(n: u64) -> Duration {
     Duration::from_millis(n)
 }
 
-/// fin's ordinary read timeout for one call.
+/// fin's ordinary read timeout for one call (`client::TIMEOUT`, which the table's test pins).
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn call_timeout() -> Duration {
     ms(BUDGETS.fin_call_timeout_ms)
 }
@@ -76,14 +79,17 @@ pub fn agent_wait() -> Duration {
     ms(BUDGETS.server_wait_ms.agent_wait)
 }
 
-/// The read timeout of a call the server holds for its own wait (CLI-3): `media.look` (unless
-/// `wait: false`), `media.probeDeep`, `asset.reprobe --deep`, `asset.probe` (an SVG is checked
-/// by a job; the server sniffs it, so every probe may be one) and `media.capabilities`: the
-/// server's wait plus [`slack`]. Other calls: `None` (the ordinary timeout).
+/// The read timeout of a call the server holds for its own wait (CLI-3): `media.look`,
+/// `media.probeDeep`, `asset.reprobe --deep`, `asset.probe` (an SVG is checked by a job; the
+/// server sniffs it, so every probe may be one) and `media.capabilities`: the server's wait
+/// plus [`slack`]. Each server wait is one deadline over every phase of the call (the capability
+/// answer a look or deep probe waits for first, a second SVG check run; finisherd's
+/// `media/deadline.ts`), so a look with `wait: false` is held too: its capability answer.
+/// Other calls: `None` (the ordinary timeout).
 pub fn held(tag: &str, payload: &Value) -> Option<Duration> {
     let w = &BUDGETS.server_wait_ms;
     let hold = match tag {
-        "media.look" if payload["wait"] != Value::Bool(false) => w.look,
+        "media.look" => w.look,
         "media.probeDeep" => w.probe_deep,
         "asset.reprobe" if payload["deep"] == Value::Bool(true) => w.probe_deep,
         "asset.probe" => w.svg_check,
@@ -133,7 +139,11 @@ mod tests {
     fn held_calls_are_read_with_their_wait_plus_slack() {
         let w = &BUDGETS.server_wait_ms;
         assert_eq!(held("media.look", &json!({})), Some(ms(w.look) + slack()));
-        assert_eq!(held("media.look", &json!({ "wait": false })), None);
+        // `--no-wait` still waits for the capability answer, within the same deadline.
+        assert_eq!(
+            held("media.look", &json!({ "wait": false })),
+            Some(ms(w.look) + slack())
+        );
         assert_eq!(
             held("media.probeDeep", &json!({})),
             Some(ms(w.probe_deep) + slack())

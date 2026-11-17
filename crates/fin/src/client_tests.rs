@@ -321,9 +321,9 @@ fn held_server(hold: Duration) -> (tempfile::TempDir, Endpoint) {
     (dir, Endpoint::Socket(path))
 }
 
-/// Each call the server legitimately holds (`look`, `media probe`, `asset reprobe --deep`, an
-/// SVG `asset add`'s probe, `media caps`) is read past the ordinary timeout; an ordinary call
-/// held as long is `SERVER_TIMEOUT`.
+/// Each call the server legitimately holds (`look`, with or without `--no-wait`, `media probe`,
+/// `asset reprobe --deep`, an SVG `asset add`'s probe, `media caps`) is read past the ordinary
+/// timeout; an ordinary call held as long is `SERVER_TIMEOUT`.
 #[cfg(unix)]
 #[test]
 fn a_held_answer_outlives_the_ordinary_read_timeout() {
@@ -331,6 +331,8 @@ fn a_held_answer_outlives_the_ordinary_read_timeout() {
     let hold = Duration::from_millis(700);
     for (tag, payload) in [
         ("media.look", json!({ "at": ["0"] })),
+        // `--no-wait`: the server still waits for the capability answer first (one deadline).
+        ("media.look", json!({ "at": ["0"], "wait": false })),
         ("media.probeDeep", json!({ "asset": "a1" })),
         ("asset.reprobe", json!({ "asset": "a1", "deep": true })),
         ("asset.probe", json!({ "path": "/m/logo.svg" })),
@@ -345,7 +347,6 @@ fn a_held_answer_outlives_the_ordinary_read_timeout() {
     }
     for (tag, payload) in [
         ("tx.get", json!({ "txId": "t" })),
-        ("media.look", json!({ "at": ["0"], "wait": false })),
         ("asset.reprobe", json!({ "asset": "a1" })),
     ] {
         let (_dir, ep) = held_server(hold);
