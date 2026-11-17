@@ -115,6 +115,36 @@ describe("ProjectRegistry", () => {
     expect(r.engineOf(projectId)).not.toBe(engine);
   });
 
+  test("a non-panic INTERNAL keeps the engine and its subscribers (NODE-1)", async () => {
+    const r = await registry();
+    const { projectId } = await run(r.create(join(tmp, "p"), "Demo", "30"));
+    await run(r.commit(projectId, tx("tx-1", 0, [addAsset("$a1")])));
+    const engine = r.engineOf(projectId)!;
+    const got = Effect.runFork(r.subscribe(projectId, "main", 1).pipe(Stream.take(1), Stream.runCollect));
+    await new Promise((res) => setTimeout(res, 50));
+    // A call that fails in JS (a bad argument, an answer that does not parse): INTERNAL, no panic.
+    const bad = await failure(r.onBranch(projectId, "main", () => Promise.reject(new TypeError("bad argument"))));
+    expect(bad.code).toBe("INTERNAL");
+    const garbled = await failure(r.onBranch(projectId, "main", () => Promise.resolve("not json")));
+    expect(garbled.code).toBe("INTERNAL");
+    expect(r.engineOf(projectId)).toBe(engine);
+    await run(r.commit(projectId, tx("tx-2", 1, [addAsset("$a2")])));
+    expect([...(await Effect.runPromise(Fiber.join(got)))].map((c) => c.rev)).toEqual([2]);
+  });
+
+  test("a panic's INTERNAL evicts the engine and ends its subscribers (NODE-1)", async () => {
+    const r = await registry();
+    const { projectId } = await run(r.create(join(tmp, "p"), "Demo", "30"));
+    await run(r.commit(projectId, tx("tx-1", 0, [addAsset("$a1")])));
+    const got = Effect.runFork(Stream.runCollect(r.subscribe(projectId, "main", 1)));
+    await new Promise((res) => setTimeout(res, 50));
+    const panic = await failure(r.onBranch(projectId, "main", (e) => e.panicForTest().then(() => "null")));
+    expect(panic).toMatchObject({ code: "INTERNAL", details: { panicked: true } });
+    expect(r.engineOf(projectId)).toBeUndefined();
+    const ended = await Effect.runPromise(Effect.flip(Fiber.join(got)));
+    expect(ended).toMatchObject({ code: "ENGINE_CLOSED", details: { reason: "evicted" } });
+  });
+
   test("opening a moved project takes it on at its new folder, writable, its streams going on (review #32)", async () => {
     const r = await registry();
     const [from, to] = [join(tmp, "a"), join(tmp, "b")];
