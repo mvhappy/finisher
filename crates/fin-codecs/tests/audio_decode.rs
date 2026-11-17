@@ -625,6 +625,24 @@ fn mp3_lengths_the_probe_reports() {
     xing[36 + 7] &= !1;
     xing.extend(mp3::mp3(2, 30, false));
     assert_eq!(frames(xing), 30 * n);
+    // A LAME tag without a count: its delay is still trimmed.
+    // Flags: bytes only; the frame-count field is removed, so the bytes field and the LAME
+    // extension follow the flags directly (as symphonia reads them).
+    let mut lame = mp3::xing_lame(2, 1_000, 576, 1000);
+    let frame_len = lame.len();
+    lame[40..44].copy_from_slice(&2u32.to_be_bytes());
+    lame.drain(44..48);
+    lame.resize(frame_len, 0);
+    lame.extend(mp3::mp3(2, 30, false));
+    assert_eq!(frames(lame), 30 * n - 576);
+    // A FLAC whose STREAMINFO states 0 samples decodes its frames (`probe_flac_unknown_length`).
+    let pcm: Vec<f32> = (0..20_000)
+        .map(|i| (0.4 * (i as f64 * 0.01).sin()) as f32)
+        .collect();
+    let mut f = flac::flac(&pcm, 2, 48_000, 16, 4096);
+    f[21] &= 0xF0;
+    f[22..26].fill(0);
+    assert_eq!(frames(f), 10_000);
     // Junk between frames is skipped; the frames after it decode.
     for junk in [&[0u8][..], &[0x12, 0x34, 0x56]] {
         let mut gap = mp3::mp3(2, 10, false);

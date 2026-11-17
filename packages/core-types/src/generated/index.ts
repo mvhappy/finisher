@@ -4821,7 +4821,7 @@ export interface ReviewVerdict {
   via?: VerdictVia;
 }
 /**
- * `media.capabilities` (`kv` 3, 6B-1 plan Decision 19; 6D): once per server run, what the media
+ * `media.capabilities` (`kv` 4, 6B-1 plan Decision 19; 6D; 6C: audio profile rows): once per server run, what the media
  * worker can decode and encode per codec, profile and bit depth (with the guidance codes of
  * every gap), its audio rows, the encoders that passed their test clip with their session
  * limits and adapters, the GPU it draws on (with how it was chosen and whether it was pinned)

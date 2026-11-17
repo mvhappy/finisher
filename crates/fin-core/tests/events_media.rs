@@ -1,5 +1,5 @@
 //! The media diagnostics kinds (6A plan Task 14, 6B-1 plan Task 19): the optional `media` object
-//! of `job.done` (`kv` 2), `media.capabilities` (`kv` 3), `render.stats`, the reserved
+//! of `job.done` (`kv` 2), `media.capabilities` (`kv` 4), `render.stats`, the reserved
 //! `preview.stats` and `render.sample`, and the `MEDIA_CODECS` / `MEDIA_BACKENDS` /
 //! `MEDIA_PROFILES` / `MEDIA_AUDIO_CODECS` tables. The emitters are the
 //! `media` worker family (`crates/fin-workers/tests/media_diag.rs`).

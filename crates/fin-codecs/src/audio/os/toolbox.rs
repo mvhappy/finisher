@@ -152,6 +152,8 @@ pub(crate) fn open_decoder(
 }
 
 struct ToolboxDecoder {
+    /// Declared before `input`, so it is disposed of first: the converter may hold a pointer
+    /// into `input` until then.
     conv: Converter,
     input: Box<Input>,
     rate: u32,
@@ -287,6 +289,7 @@ pub(crate) enum Object {
 }
 
 pub(crate) struct ToolboxAacEncoder {
+    /// Declared before `input` (dropped first), as in the decoder.
     conv: Converter,
     input: Box<Input>,
     channels: u32,

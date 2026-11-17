@@ -1,5 +1,5 @@
 //! The media engine's diagnostics (sub-project 6 spec §15, 6A plan Task 14, 6B-1 plan Task 19):
-//! the optional `media` object of `job.done` (`kv` 2), `media.capabilities` (`kv` 3) and
+//! the optional `media` object of `job.done` (`kv` 2), `media.capabilities` (`kv` 4) and
 //! `render.stats`.
 //!
 //! Every field is `meta`: numbers, booleans, closed enums, or a [`Name`] from the tables in
@@ -442,7 +442,7 @@ approx_struct!(GpuEntry {
     pin_source
 });
 
-/// `media.capabilities` (`kv` 3, 6B-1 plan Decision 19; 6D): once per server run, what the media
+/// `media.capabilities` (`kv` 4, 6B-1 plan Decision 19; 6D; 6C: audio profile rows): once per server run, what the media
 /// worker can decode and encode per codec, profile and bit depth (with the guidance codes of
 /// every gap), its audio rows, the encoders that passed their test clip with their session
 /// limits and adapters, the GPU it draws on (with how it was chosen and whether it was pinned)

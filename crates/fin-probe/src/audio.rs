@@ -11,7 +11,8 @@
 //! - MP3: the Xing/Info or VBRI frame count (less the LAME tag's delay and padding) when the
 //!   first frame has an accepted one (`mp3_exact`, as `fin-codecs`' reader decides); otherwise
 //!   the frames of every packet symphonia's demuxer yields (no decode), so the probe counts what
-//!   the reader decodes, re-syncs and consumed tag frames included.
+//!   the reader decodes, re-syncs, consumed tag frames and LAME delay included;
+//! - a FLAC, AIFF or CAF file that states no length (STREAMINFO's 0 samples): its packets.
 //!
 //! The reader borrows the probe's handle, which bounds every read by the file's length; a
 //! panic in a reader is caught by the caller (`MEDIA_CORRUPT`, as for MP4).
@@ -214,9 +215,12 @@ pub(crate) fn probe<R: Read + Seek + Send + Sync>(
         // symphonia estimates an untagged MP3's length from its first frames: count what its
         // own demuxer yields instead (its re-sync, the tag frame it consumes; no decode), as
         // the reader decodes to the end with no end trim.
-        (AudioKind::Mp3, true, _) => Some(mp3_packets(format.as_mut(), id, path, false)?),
-        // A tag symphonia read (LAME trims) without a frame count: its packets as trimmed.
-        (AudioKind::Mp3, false, None) => Some(mp3_packets(format.as_mut(), id, path, true)?),
+        (AudioKind::Mp3, true, _) => Some(count_packets(format.as_mut(), id, path, kind, false)?),
+        // No stated length (a LAME tag without a frame count; a FLAC whose STREAMINFO says 0
+        // samples, as a non-seekable encoder writes it): its packets, as the decoder trims them.
+        (AudioKind::Mp3 | AudioKind::Flac | AudioKind::Aiff | AudioKind::Caf, false, None) => {
+            Some(count_packets(format.as_mut(), id, path, kind, true)?)
+        }
         _ => stated,
     };
     drop(format);
@@ -344,26 +348,33 @@ fn mp3_exact<R: Read + Seek>(r: &mut R, path: &Path) -> Result<bool, CoreError> 
     Ok((xing && zero(x)) || (vbri && zero(36)))
 }
 
-/// The frames an MP3 without a stated length decodes to: every packet symphonia's demuxer
-/// yields for track `id`, counted without decoding. With an estimated length the reader drops
-/// symphonia's end trims (which past the estimate are not even per packet), so each packet
-/// counts its frame header's samples; with a tag's trims (`trimmed`), its trimmed duration.
-fn mp3_packets(
+/// The frames a file without a stated length decodes to: every packet symphonia's demuxer
+/// yields for track `id`, counted without decoding. A packet's whole length is its MP3 frame
+/// header's samples (else symphonia's `dur`, which 0.6.1 leaves untrimmed); the decoder drops
+/// its `trim_start` (a LAME tag's delay) and, unless the length is estimated (the reader drops
+/// symphonia's end trims then, which past its estimate are not even per packet), its
+/// `trim_end`.
+fn count_packets(
     format: &mut dyn symphonia::core::formats::FormatReader,
     id: u32,
     path: &Path,
-    trimmed: bool,
+    kind: AudioKind,
+    end_trims: bool,
 ) -> Result<u64, CoreError> {
     let mut frames = 0u64;
     loop {
         match format.next_packet() {
             Ok(Some(p)) if p.track_id == id => {
-                let whole = mp3_header(&p.data).map_or(p.dur.get(), |h| u64::from(h.1));
-                frames += if trimmed { p.dur.get() } else { whole };
+                let whole = match kind {
+                    AudioKind::Mp3 => mp3_header(&p.data).map_or(p.dur.get(), |h| u64::from(h.1)),
+                    _ => p.dur.get(),
+                };
+                let end = if end_trims { p.trim_end.get() } else { 0 };
+                frames += whole.saturating_sub(p.trim_start.get().saturating_add(end));
             }
             Ok(Some(_)) => {}
             Ok(None) => return Ok(frames),
-            Err(e) => return Err(sym_error(e, path, AudioKind::Mp3)),
+            Err(e) => return Err(sym_error(e, path, kind)),
         }
     }
 }

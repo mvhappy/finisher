@@ -174,7 +174,7 @@ test("a_malformed_media_object_costs_the_job_only_its_media_object", async () =>
   expect(logs).toEqual([expect.stringContaining("refused job 01BADMEDIA's job.done")]);
 });
 
-// `media.capabilities` v3 (6D; v2 was 6B-1 Task 19's), as the worker sends it.
+// `media.capabilities` v4 (6C: audio profile rows; v3 was 6D's, v2 6B-1 Task 19's), as the worker sends it.
 const capsV4 = {
   codecs: [
     {

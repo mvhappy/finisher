@@ -1,5 +1,5 @@
 //! AudioToolbox's AudioConverter and AudioFormat calls (macOS, 6C plan Task 15), each behind a
-//! safe function: with `os/toolbox.rs`'s `Send` impls, the only `unsafe` code of the
+//! safe function: with [`Converter`]'s `Send` impl, the only `unsafe` code of the
 //! AudioToolbox backend (6C Global Constraints). Errors are the OS's `OSStatus` numbers, never
 //! its strings.
 //!

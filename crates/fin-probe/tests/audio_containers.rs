@@ -330,4 +330,28 @@ fn probe_mp3_unaccepted_tags_count_frames() {
     file.extend(mp3::mp3(2, 30, false));
     let p = probe(&write(dir.path(), "xing-nocount.mp3", &file)).unwrap();
     media(&p, 48_000, 2, 30 * 1152);
+    // Re-check S1: a LAME tag without a frame count still trims its delay (576) at decode.
+    // Flags: bytes only; the frame-count field is removed, so the bytes field and the LAME
+    // extension follow the flags directly (as symphonia reads them).
+    let mut lame = mp3::xing_lame(2, 1_000, 576, 1000);
+    let frame_len = lame.len();
+    lame[40..44].copy_from_slice(&2u32.to_be_bytes());
+    lame.drain(44..48);
+    lame.resize(frame_len, 0);
+    lame.extend(mp3::mp3(2, 30, false));
+    let p = probe(&write(dir.path(), "lame-nocount.mp3", &lame)).unwrap();
+    media(&p, 48_000, 2, 30 * 1152 - 576);
+}
+
+/// Re-check S2: a FLAC whose STREAMINFO states 0 samples (an encoder that could not seek back)
+/// is media of its frames' length, as it decodes.
+#[test]
+fn probe_flac_unknown_length() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut file = flac(&sine(10_000, 2), 2, 48_000, 16, 4096);
+    // STREAMINFO's 36-bit total: the low nibble of byte 21 and bytes 22..26.
+    file[21] &= 0xF0;
+    file[22..26].fill(0);
+    let p = probe(&write(dir.path(), "unknown.flac", &file)).unwrap();
+    media(&p, 48_000, 2, 10_000);
 }
