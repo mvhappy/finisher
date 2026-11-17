@@ -796,8 +796,9 @@ fn fill_all(w: &mut Worklet, srcs: &[&Canonical]) -> Vec<Want> {
 }
 
 /// Review S4: after a seek into stretched items no render reads more than a few quanta's worth
-/// of source: a catch-up of any length is primed in steps of at most 4096 frames per render
-/// (over every item), and the first audible quantum reads at most 8192 per item. The work from the seek to the first audible
+/// of source: a catch-up of any length is primed in steps of at most 1024 frames per render
+/// (over every item: within the quantum budget), and the first audible quantum reads at most
+/// 8192 per item. The stats say which quanta primed. The work from the seek to the first audible
 /// quantum (priming renders and the source frames they push through WSOLA) is recorded.
 #[test]
 fn seek_to_first_audio_is_bounded() {
@@ -816,13 +817,15 @@ fn seek_to_first_audio_is_bounded() {
             match w.render(&mut l, &mut r).unwrap() {
                 Rendered::Priming => {
                     assert!(
-                        read <= 4_096,
+                        read <= 1_024,
                         "seek to {s}: a priming render reads {read} frames"
                     );
+                    assert!(w.stats().last_primed, "the stats say the quantum primed");
                     primes += 1;
                     pushed += read;
                 }
                 Rendered::Mixed => {
+                    assert!(!w.stats().last_primed, "the stats say the quantum mixed");
                     assert!(
                         biggest <= 8_192,
                         "seek to {s}: the first audible quantum reads {biggest} frames of one item"
@@ -908,6 +911,9 @@ fn render_error_drops_the_mixer() {
         "the same error again"
     );
     assert_eq!(w.stats().position, 24_000);
+    // Registering a source again builds a fresh mixer too (the module docs).
+    assert_eq!(w.source("s", fin_audio::SourceLayout::Stereo).unwrap(), 0);
+    assert!(!w.wants().is_empty(), "a fresh mixer after the source");
     w.seek(12_000).unwrap();
     let got = play(&mut w, &list, 12_000);
     let mut fresh = p.clone();

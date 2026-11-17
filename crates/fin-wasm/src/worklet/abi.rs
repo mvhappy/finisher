@@ -70,10 +70,10 @@ unsafe fn bytes<'a>(p: *const u8, len: u32) -> Option<&'a [u8]> {
     (!p.is_null()).then(|| unsafe { std::slice::from_raw_parts(p, len as usize) })
 }
 
-/// The byte range `[p, p + 4 × n)` of `n` `f32`s; `None` when it wraps.
-fn span(p: *const f32, n: usize) -> Option<(usize, usize)> {
+/// The byte range `[p, p + n × size_of::<T>())` of `n` `T`s; `None` when it wraps.
+fn span<T>(p: *const T, n: usize) -> Option<(usize, usize)> {
     let a = p as usize;
-    Some((a, a.checked_add(n.checked_mul(4)?)?))
+    Some((a, a.checked_add(n.checked_mul(size_of::<T>())?)?))
 }
 
 /// A region of `len` bytes in the bump arena, valid until `fin_arena_reset`.
@@ -144,26 +144,27 @@ pub unsafe extern "C" fn fin_mix_source(ptr: *const u8, len: u32, layout: u32) -
 /// Writes the next quantum's wants at `out` as `i32` quintuples `{source, cursor, at_lo, at_hi,
 /// frames}`, at most `cap` of them, and answers how many it wrote (`n ≤ cap`). Wants past `cap`
 /// are left out (their items read zeros) and counted in the stats (`truncatedWants`); a `cap`
-/// of `fin_mix_wants_max()` never leaves one out.
+/// of `fin_mix_wants_max()` never leaves one out. A `cap` of 0 writes nothing, counts nothing
+/// and answers how many there are.
 ///
 /// # Safety
 /// `out` is writable for `5 × cap` `i32`s of this instance (any pointer when `cap` is 0).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fin_mix_wants(out: *mut i32, cap: u32) -> i32 {
-    let words = (cap as usize).checked_mul(5);
-    let fits = words
-        .and_then(|w| w.checked_mul(size_of::<i32>()))
-        .is_some_and(|b| b <= isize::MAX as usize);
-    if !fits || (cap > 0 && !usable(out)) {
+    let region = (cap as usize)
+        .checked_mul(5)
+        .and_then(|words| span(out, words))
+        .filter(|&(a, b)| b - a <= isize::MAX as usize);
+    if cap > 0 && (region.is_none() || !usable(out)) {
         return INVALID;
     }
     let Some(w) = state().worklet.as_mut() else {
         return NO_PLAN;
     };
-    let wants = w.wants_capped(cap as usize);
     if cap == 0 {
-        return 0;
+        return i32::try_from(w.wants().len()).unwrap_or(i32::MAX);
     }
+    let wants = w.wants_capped(cap as usize);
     // SAFETY: non-null and aligned (checked), the size fits (checked), and the caller's
     // contract.
     let out = unsafe { std::slice::from_raw_parts_mut(out, 5 * cap as usize) };
@@ -238,6 +239,10 @@ pub unsafe extern "C" fn fin_mix_render(out_l: *mut f32, out_r: *mut f32, frames
     let Some(w) = st.worklet.as_mut() else {
         return NO_PLAN;
     };
+    // A dropped mixer: its error was formatted once, when it failed.
+    if w.failed() {
+        return FAILED;
+    }
     // SAFETY: non-null, aligned and disjoint (checked), and the caller's contract.
     let (l, r) = unsafe {
         (
@@ -266,19 +271,19 @@ pub extern "C" fn fin_mix_seek(sample_lo: u32, sample_hi: i32) -> i32 {
 }
 
 /// The words `fin_mix_stats` writes.
-const STATS_WORDS: usize = 14;
+const STATS_WORDS: usize = 15;
 
-/// Writes the counters at `out` as 14 `u32`s: quanta, priming, underrun frames, underrun reads,
+/// Writes the counters at `out` as 15 `u32`s: quanta, priming, underrun frames, underrun reads,
 /// cursor stalls, the last stalled item + 1 (0: none), refused windows, position lo, position hi,
 /// missing sources, skipped effects, truncated wants, non-finite source samples read as silence
-/// (RENDER-2), and this layout's word count (14). Answers 14; `-2` for a null or misaligned
-/// `out`.
+/// (RENDER-2), whether the last render primed (1) or mixed (0), and this layout's word count
+/// (15). Answers 15; `-2` for a null, misaligned or wrapping `out`.
 ///
 /// # Safety
-/// `out` is writable for 14 `u32`s.
+/// `out` is writable for 15 `u32`s.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fin_mix_stats(out: *mut u32) -> i32 {
-    if !usable(out) {
+    if !usable(out) || span(out, STATS_WORDS).is_none() {
         return INVALID;
     }
     let Some(w) = state().worklet.as_ref() else {
@@ -300,6 +305,7 @@ pub unsafe extern "C" fn fin_mix_stats(out: *mut u32) -> i32 {
         sat(s.skipped_effects as u64),
         sat(s.truncated_wants),
         sat(s.non_finite),
+        u32::from(s.last_primed),
         STATS_WORDS as u32,
     ];
     // SAFETY: non-null and aligned (checked), and the caller's contract.
