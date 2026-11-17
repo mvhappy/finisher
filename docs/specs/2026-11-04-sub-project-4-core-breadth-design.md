@@ -249,10 +249,12 @@ This implements arch §27.9 "v3" in `fin-store::lease`. The module docs there ho
 
 | Parameter | NAS / network | Local disk | Sync folder |
 |---|---|---|---|
-| TTL / heartbeat | 10 s / 5 s | 10 s / 5 s | 10 s / 5 s (advisory) |
-| Stale after (server time) | **45 s** (arch §27.9 said 30 s) | 45 s | never automatic |
-| Takeover | automatic: two stale probes ≥ 5 s apart, each with round trip ≤ TTL/4 (2.5 s), **and** the record unchanged for ≥ 25 s by the observer's monotonic clock | same | only with `--confirm` |
-| Self-fence | last successful heartbeat + 2×TTL (20 s), suspend-aware monotonic clock | same | same |
+| TTL / heartbeat | 10 s / 5 s | 10 s / 5 s | **120 s / 60 s** (advisory; SYNC-8) |
+| Stale after (server time) | **45 s** (arch §27.9 said 30 s) | 45 s | 300 s, shown only: never automatic |
+| Takeover | automatic: two stale probes ≥ 5 s apart, each with round trip ≤ 2.5 s, **and** the record unchanged for ≥ 25 s (self-fence + heartbeat) by the observer's monotonic clock | same | only with `--confirm` (shown `Stale` after the same rule with 300 s unchanged) |
+| Self-fence | last successful heartbeat + 2×TTL (20 s), suspend-aware monotonic clock | same | 2×TTL (240 s) |
+
+**Sync folders (SYNC-8, 2026-11-17).** The lease there is advisory (a takeover always needs `--confirm`), and every write is a provider upload, and a download on every other device: at 5 s the heartbeat alone was over 17,000 uploads a day, plus a probe write per follower poll. So the holder beats once a minute (each beat re-probes, its 60 s-old sample being past `REPROBE_EVERY`: two small writes a minute), and the rest scales to keep the invariants: self-fence 2×TTL = 240 s leaves room for a failed beat's retries; `Stale` is shown only after 300 s, once the holder has fenced itself; the record must look unchanged for self-fence + heartbeat (300 s). A follower's poll writes no probe while `lease.json` holds another server's record it has seen unchanged for less than that (such a round could only say "held"); it probes once acquisition could proceed (the record unchanged that long, missing, released or its own) and on every `takeover`, which stamps its record in server time. Status then shows a sync holder's age as unknown.
 
 **Why 45 s.** Windows documents three client-side cache windows: `FileNotFoundCacheLifetime` 5 s, `DirectoryCacheLifetime` 10 s and `FileInfoCacheLifetime` 10 s. Add the measured client skew of about 10 s and the 5 s heartbeat, and the total is about 40 s, so 30 s was too tight.
 
@@ -288,7 +290,7 @@ This implements arch §27.9 "v3" in `fin-store::lease`. The module docs there ho
   - released by its holder's clean close (`released`) → free on local and network storage, confirmation needed from another server on a sync folder (see "Release on a clean close");
   - otherwise held, aged by this round's server time − the record's stamp.
 - **Staleness needs all of:**
-  - age > 45 s in two counting rounds ≥ 5 s apart, with no non-stale round between them;
+  - age > 45 s (300 s on a sync folder) in two counting rounds ≥ 5 s apart, with no non-stale round between them;
   - the identical record (or claim set) seen for ≥ 25 s (self-fence + heartbeat) by our own monotonic clock. A running holder rewrites it within 20 s or fences itself, so it is never taken over, however wrong either clock is;
   - observations no more than 90 s apart (older evidence is discarded).
 
@@ -305,7 +307,7 @@ This implements arch §27.9 "v3" in `fin-store::lease`. The module docs there ho
 - Every acquisition takes a fresh epoch, including automatic re-acquisition after `LEASE_LOST`, a restart, and a manual takeover.
 
 **Heartbeat and fencing**
-- One beat every 5 s:
+- One beat every 5 s (60 s on a sync folder, above):
   1. re-probe if due;
   2. **fence**: `lease.json` must still name our id and epoch, and no claim above our epoch younger than 45 s may exist (claims are the authority on epochs);
   3. right before writing, in memory: not dropped, not lost, deadline not passed (a beat can stall for any time on a hung share or a sleeping machine);
