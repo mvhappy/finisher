@@ -1,5 +1,6 @@
 //! `fin-text` over the real catalog fonts (4C Decision 39): Arabic joining, bidi, kerning,
-//! CJK and emoji, by SHA-256 from a warmed cache.
+//! CJK, emoji (flags, ZWJ and skin-tone sequences) and Ukrainian (with decomposed and
+//! stress-marked letters), by SHA-256 from a warmed cache.
 //!
 //! The cache is the directory `FIN_FONT_CACHE` names (files `<sha256>`, as filled by
 //! `cargo run -p fin-fonts --example warm_cache`). Locally the test skips with a notice when
@@ -23,7 +24,13 @@ fn check_case(id: &str, l: &TextLayout, refs: &BTreeMap<String, FaceRef>) {
         "arabic-joining" | "mixed-bidi" => assert!(uses("noto-sans-arabic:regular"), "{id}"),
         "hebrew" => assert!(uses("noto-sans-hebrew:regular") && l.lines[0].rtl, "{id}"),
         "chinese" | "japanese-kana" | "korean" => assert!(uses("noto-sans-cjk:regular"), "{id}"),
-        "emoji" => assert!(uses("noto-color-emoji:regular"), "{id}"),
+        "emoji" | "emoji-flag" | "emoji-zwj-family" | "emoji-skin-tone" | "tracking-zwj" => {
+            assert!(uses("noto-color-emoji:regular"), "{id}")
+        }
+        "ukrainian" | "decomposed-short-i" | "stress-mark" => {
+            assert_eq!(l.faces, [refs["noto-sans:regular"].sha256.clone()], "{id}")
+        }
+        "ukrainian-inter" => assert_eq!(l.faces, [refs["inter:regular"].sha256.clone()], "{id}"),
         "unassigned" => assert_eq!(l.missing, [0x378], "{id}"),
         "max-lines" => assert!(l.overflow, "{id}"),
         "wrap" => assert!(l.lines.len() > 1 && !l.overflow, "{id}"),

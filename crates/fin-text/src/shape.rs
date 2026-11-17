@@ -8,6 +8,7 @@ use fin_core::layout::{TextRequest, WordBox};
 
 use crate::Measurer;
 use crate::measure::{self, Pass};
+use crate::memo;
 use crate::system::System;
 
 /// One placed glyph. Positions are in layout px (the space of [`WordBox`] / 64): `x` is the
@@ -90,12 +91,20 @@ impl Measurer {
     /// errors, same cached systems). `Unavailable` exactly where `measure` answers it, with
     /// the same `missing` list.
     pub fn shape(&self, req: &TextRequest) -> Result<Shaped, CoreError> {
+        let hash = memo::hash(req);
+        if let Some(shaped) = self.hit(self.memo().shaped(hash, req)) {
+            return Ok(Shaped::Text(shaped));
+        }
         Ok(
             match self.with_system(req, |sys| {
                 let pass = measure::pass(sys, req, true);
-                named(sys, pass)
+                self.counted(pass.shapes);
+                (pass.layout.clone(), named(sys, pass))
             })? {
-                Ok(shaped) => Shaped::Text(shaped),
+                Ok((layout, shaped)) => {
+                    self.memo().put(hash, req, layout, Some(shaped.clone()));
+                    Shaped::Text(shaped)
+                }
                 Err(missing) => Shaped::Unavailable { missing },
             },
         )

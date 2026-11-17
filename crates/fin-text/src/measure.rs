@@ -30,6 +30,7 @@
 //! weight it was shaped and inked at (the request's, on every face): `wght` is the only
 //! variation axis a request drives.
 
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::ops::Range;
 
@@ -115,7 +116,7 @@ fn glyph_ink(
 }
 
 /// One glyph as the pass placed it, its face an index into [`System::faces`].
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Placed {
     pub(crate) face: usize,
     pub(crate) id: u16,
@@ -131,8 +132,8 @@ pub(crate) struct Placed {
 }
 
 /// One shaped line: its words `first..end`, ink box, word boxes, glyphs and glyph facts.
-struct Line {
-    words: Range<usize>,
+pub(crate) struct Line {
+    pub(crate) words: Range<usize>,
     x: i32,
     width: i32,
     baseline: i32,
@@ -144,7 +145,7 @@ struct Line {
 }
 
 /// How far `line`'s ink reaches outside `0..max` (both sides summed), in 1/64 px.
-fn excess(line: &Line, max: Option<i32>) -> i64 {
+pub(crate) fn excess(line: &Line, max: Option<i32>) -> i64 {
     let Some(m) = max else { return 0 };
     let (lo, hi) = (i64::from(line.x), i64::from(line.x) + i64::from(line.width));
     (-lo).max(0) + (hi - i64::from(m)).max(0)
@@ -168,14 +169,16 @@ fn paragraph_rtl(words: &[String]) -> bool {
     bidi.paragraphs.first().is_some_and(|p| p.level.is_rtl())
 }
 
-struct Shaper<'a> {
-    req: &'a TextRequest,
+pub(crate) struct Shaper<'a> {
+    pub(crate) req: &'a TextRequest,
     /// The paragraph's direction.
     rtl: bool,
     metrics: Metrics,
-    max: Option<i32>,
+    pub(crate) max: Option<i32>,
     /// Whether lines keep their glyphs (`shape`), or only their boxes (`measure`).
     glyphs: bool,
+    /// Candidate lines shaped so far ([`Pass::shapes`]).
+    shapes: Cell<u64>,
 }
 
 impl Shaper<'_> {
@@ -189,7 +192,8 @@ impl Shaper<'_> {
         }
     }
 
-    fn shape(&self, sys: &mut System, words: Range<usize>) -> Line {
+    pub(crate) fn shape(&self, sys: &mut System, words: Range<usize>) -> Line {
+        self.shapes.set(self.shapes.get() + 1);
         let mark = self.mark(&self.req.words[words.clone()]);
         let mut text = String::from(mark);
         let mut ranges = Vec::with_capacity(words.len());
@@ -300,7 +304,12 @@ impl Shaper<'_> {
     /// Greedy: the longest run of words from `first` that fits, at least one word. When the
     /// first word alone already reaches outside the box (an overhang at the line's start), a
     /// longer run is taken while it reaches out no further.
-    fn next_line(&self, sys: &mut System, first: usize) -> Line {
+    ///
+    /// Every candidate is shaped: a longer run can fit again after a shorter one did not (a
+    /// right-aligned or centred line whose ink overhangs its advance, negative letter
+    /// spacing, bidi), so no candidate is skipped (`tests::greedy` pins this loop against
+    /// the 4C one). Repeated requests cost nothing: the measurer's memo answers them.
+    pub(crate) fn next_line(&self, sys: &mut System, first: usize) -> Line {
         let n = self.req.words.len();
         if self.max.is_none() {
             return self.shape(sys, first..n);
@@ -324,11 +333,26 @@ impl Shaper<'_> {
 pub(crate) struct Pass {
     pub(crate) layout: TextLayout,
     pub(crate) glyphs: Vec<Vec<Placed>>,
+    /// How many candidate lines the pass shaped (the work [`crate::Work::shapes`] counts).
+    pub(crate) shapes: u64,
 }
 
 /// The one pass behind both `measure` and `shape`; [`Pass::glyphs`] stays empty unless
 /// `keep_glyphs` (the boxes do not depend on it).
 pub(crate) fn pass(sys: &mut System, req: &TextRequest, keep_glyphs: bool) -> Pass {
+    pass_by(sys, req, keep_glyphs, |sh, sys, first| {
+        sh.next_line(sys, first)
+    })
+}
+
+/// [`pass`] with the line breaker `next_line` (the tests drive a reference breaker through
+/// the same pass).
+pub(crate) fn pass_by(
+    sys: &mut System,
+    req: &TextRequest,
+    keep_glyphs: bool,
+    next_line: impl Fn(&Shaper<'_>, &mut System, usize) -> Line,
+) -> Pass {
     let n = req.words.len();
     let mut out = TextLayout {
         lines: Vec::new(),
@@ -351,6 +375,7 @@ pub(crate) fn pass(sys: &mut System, req: &TextRequest, keep_glyphs: bool) -> Pa
         return Pass {
             layout: out,
             glyphs,
+            shapes: 0,
         };
     }
     let st = &req.style;
@@ -362,13 +387,14 @@ pub(crate) fn pass(sys: &mut System, req: &TextRequest, keep_glyphs: bool) -> Pa
         metrics: Metrics::new(st.size as f32, line_px),
         max: req.max_width.map(|w| to_64(w as f32)),
         glyphs: keep_glyphs,
+        shapes: Cell::new(0),
     };
     let height = to_64(line_px);
     let mut used = vec![false; sys.faces.len()];
     let mut missing = BTreeSet::new();
     let mut first = 0;
     while first < n {
-        let line = shaper.next_line(sys, first);
+        let line = next_line(&shaper, sys, first);
         let index = out.lines.len() as u32;
         let top = (index as i32).saturating_mul(height);
         out.overflow |= !fits(&line, shaper.max);
@@ -414,5 +440,6 @@ pub(crate) fn pass(sys: &mut System, req: &TextRequest, keep_glyphs: bool) -> Pa
     Pass {
         layout: out,
         glyphs,
+        shapes: shaper.shapes.get(),
     }
 }
