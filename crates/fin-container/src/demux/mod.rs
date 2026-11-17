@@ -5,6 +5,7 @@
 //! the same tracks.
 
 mod aac;
+mod audio;
 mod codec_config;
 mod colour;
 mod edit_list;
@@ -18,8 +19,8 @@ use std::io::{Read, Seek, SeekFrom};
 
 use fin_core::{CoreError, Rational};
 use fin_media::{
-    AudioCodec, AudioTrackInfo, Chroma, ColourTags, ContainerKind, HdrInfo, IgnoredTrack,
-    MediaInfo, Rotation, SampleTable, Size, VideoCodec, VideoTrackInfo, display_size,
+    Chroma, ColourTags, ContainerKind, HdrInfo, IgnoredTrack, MediaInfo, Rotation, SampleTable,
+    Size, VideoCodec, VideoTrackInfo, display_size,
 };
 use mp4_atom::{Ftyp, Mdhd, Mvhd, Tkhd};
 use serde_json::json;
@@ -29,7 +30,7 @@ pub use self::codec_config::sei::{in_band_hdr, sei_hdr};
 use self::colour::ColrInfo;
 pub use self::edit_list::AudioRun;
 use self::edit_list::Edit;
-use self::reader::{BoxHeader, Reader, be_u32, decode};
+use self::reader::{BoxHeader, Reader, decode};
 use self::table::{Boxes, Sample};
 use crate::error::{corrupt, invalid, io, limit, unsupported_container};
 use crate::{CodecConfig, Limits, TrackRef};
@@ -321,21 +322,6 @@ fn rates(table: &SampleTable) -> (Rational, bool) {
     )
 }
 
-/// `sgpd` `roll` distance (in samples of one AAC frame), if any.
-fn roll(rd: &mut Reader<impl Read + Seek>, b: &Boxes) -> Result<Option<i16>, CoreError> {
-    let Some(h) = &b.sgpd else { return Ok(None) };
-    let body = rd.body(h)?;
-    if body.get(4..8) != Some(b"roll") || body.first() != Some(&1) {
-        return Ok(None);
-    }
-    // Version 1: default_length, entry_count, then (description_length if 0) roll_distance.
-    let len = be_u32(&body, 8).unwrap_or(0);
-    let at = if len == 0 { 20 } else { 16 };
-    Ok(body
-        .get(at..at + 2)
-        .map(|b| i16::from_be_bytes([b[0], b[1]])))
-}
-
 type Parsed = (MediaInfo, Option<VideoTrack>, Option<AudioTrack>);
 
 fn parse<R: Read + Seek>(r: &mut R, limits: Limits) -> Result<Parsed, CoreError> {
@@ -486,68 +472,10 @@ fn parse<R: Read + Seek>(r: &mut R, limits: Limits) -> Result<Parsed, CoreError>
     let mut audio_info = None;
     if let Some(i) = ai {
         let samples = std::mem::take(&mut traks[i].samples);
-        let t = &traks[i];
-        if let Some(stsd) = t.boxes.stsd {
-            let e = codec_config::entry(&mut rd, &stsd, false, 6)?;
-            let (channels, rate) = e.audio.unwrap_or((0, 0));
-            // The sample entry's rate, else the AAC config's; the media timescale only as a last
-            // resort (a time unit, which a file may set to anything).
-            let rate = Some(rate)
-                .filter(|r| *r > 0)
-                .or_else(|| match &e.config {
-                    CodecConfig::Aac { esds } => aac::sample_rate(esds),
-                    _ => None,
-                })
-                .unwrap_or(t.timescale);
-            let to_samples =
-                |ticks: u64| (ticks as u128 * rate as u128 / t.timescale.max(1) as u128) as u64;
-            let ticks: u64 = samples.iter().map(|s| s.duration as u64).sum();
-            let total = to_samples(ticks);
-            // Without an edit list, everything after the codec's own delay is presented.
-            let (runs, priming, padding, presented) = if t.edits.is_empty() {
-                let priming = match (e.pre_skip, roll(&mut rd, &t.boxes)?) {
-                    (Some(p), _) => p as u64,
-                    (None, Some(r)) if r < 0 => (-(r as i64)) as u64 * 1024,
-                    _ => 0,
-                };
-                let run = AudioRun {
-                    at: 0,
-                    from: priming,
-                    to: total,
-                };
-                let runs = if total > priming { vec![run] } else { vec![] };
-                (runs, priming, 0, total.saturating_sub(priming))
-            } else {
-                let tm = edit_list::audio_timing(&samples, &t.edits, t.timescale, movie_ts, rate)?;
-                // After the last presented sample (in the media, whatever the runs' order).
-                let last = tm.runs.iter().map(|r| r.to).max().unwrap_or(tm.priming);
-                let padding = total.saturating_sub(last);
-                (tm.runs, tm.priming, padding, tm.frames)
-            };
-            if t.edits.is_empty() && t.timescale > 0 {
-                let end = ticks.min(i64::MAX as u64) as i64;
-                duration = duration.max(Rational::new(end, t.timescale as i64)?);
-            } else if !t.edits.is_empty() && rate > 0 {
-                // `audio_timing` keeps the presented frames within `i64`.
-                duration = duration.max(Rational::new(presented as i64, rate as i64)?);
-            }
-            audio_info = Some(AudioTrackInfo {
-                codec: AudioCodec::from_fourcc(&e.fourcc),
-                fourcc: String::from_utf8_lossy(&e.fourcc).into_owned(),
-                sample_rate: rate,
-                channels,
-                priming: priming.min(u32::MAX as u64) as u32,
-                padding: padding.min(u32::MAX as u64) as u32,
-                start: runs.first().map_or(0, |r| r.at),
-            });
-            audio = Some(AudioTrack {
-                track: TrackRef(t.id),
-                timescale: t.timescale,
-                config: e.config,
-                samples,
-                runs,
-                presented,
-            });
+        if let Some((info, track, d)) = audio::track(&mut rd, &traks[i], samples, movie_ts)? {
+            duration = duration.max(d);
+            audio_info = Some(info);
+            audio = Some(track);
         }
     }
     let info = MediaInfo {
