@@ -102,6 +102,7 @@ type Between = Box<dyn FnOnce(&Path)>;
 #[cfg(any(test, feature = "test-hooks"))]
 thread_local! {
     static REFUSE_LINKS: Cell<u32> = const { Cell::new(0) };
+    static REFUSE_LINKS_WITH: Cell<i32> = const { Cell::new(libc::EPERM) };
     static REFUSE_EXCLUSIVE: Cell<u32> = const { Cell::new(0) };
     static BETWEEN: RefCell<Option<Between>> = const { RefCell::new(None) };
 }
@@ -111,7 +112,16 @@ thread_local! {
 #[cfg(any(test, feature = "test-hooks"))]
 #[doc(hidden)]
 pub fn refuse_next_links_for_test(n: u32) {
+    refuse_next_links_with_for_test(n, libc::EPERM);
+}
+
+/// Test hook: as [`refuse_next_links_for_test`], refused with `errno` (a NAS share that
+/// answers `link()` with `EACCES`).
+#[cfg(any(test, feature = "test-hooks"))]
+#[doc(hidden)]
+pub fn refuse_next_links_with_for_test(n: u32, errno: i32) {
     REFUSE_LINKS.with(|c| c.set(n));
+    REFUSE_LINKS_WITH.with(|c| c.set(errno));
 }
 
 /// Test hook: the next `n` no-replace renames on this thread are unsupported, so
@@ -136,12 +146,52 @@ fn take(hook: &'static std::thread::LocalKey<Cell<u32>>) -> bool {
     hook.with(|c| c.replace(c.get().saturating_sub(1))) > 0
 }
 
+/// Whether a failed `link()` means "no hard links here" rather than a real failure: the one
+/// classifier for every hard link in the project folder, so the lease publish and
+/// [`super::write_once`] (export, compaction) agree on a share (SYNC-3). `EPERM` (Linux
+/// local file systems without links, FAT), `EACCES` (some NAS shares refuse `link()` with
+/// it although they allow creating files), `ENOTSUP`/`EOPNOTSUPP` (one value on Linux, two
+/// on macOS), `ENOSYS`, `EINVAL`. Reading a true permission error as "no links" costs
+/// nothing: the fallback that follows creates the file the same way and fails the same way.
+#[cfg(unix)]
+pub(crate) fn links_unsupported(e: &io::Error) -> bool {
+    e.kind() == ErrorKind::Unsupported
+        || e.raw_os_error().is_some_and(|code| {
+            [
+                libc::EPERM,
+                libc::EACCES,
+                libc::ENOTSUP,
+                libc::EOPNOTSUPP,
+                libc::ENOSYS,
+                libc::EINVAL,
+            ]
+            .contains(&code)
+        })
+}
+
+/// Whether a failed no-replace rename means the kernel or file system lacks it, so
+/// [`rename_checked`] is the fallback. A permission refusal (`EACCES`) is a real error here.
+#[cfg(unix)]
+pub(super) fn exclusive_unsupported(e: &io::Error) -> bool {
+    e.kind() == ErrorKind::Unsupported
+        || e.raw_os_error().is_some_and(|code| {
+            [
+                libc::EPERM,
+                libc::ENOTSUP,
+                libc::EOPNOTSUPP,
+                libc::ENOSYS,
+                libc::EINVAL,
+            ]
+            .contains(&code)
+        })
+}
+
 /// `fs::hard_link`, unless the [`refuse_next_links_for_test`] hook is armed.
 #[cfg(unix)]
 pub(super) fn hard_link(from: &Path, to: &Path) -> io::Result<()> {
     #[cfg(any(test, feature = "test-hooks"))]
     if take(&REFUSE_LINKS) {
-        return Err(io::Error::from_raw_os_error(libc::EPERM));
+        return Err(io::Error::from_raw_os_error(REFUSE_LINKS_WITH.with(Cell::get)));
     }
     fs::hard_link(from, to)
 }
