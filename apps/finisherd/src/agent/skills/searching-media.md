@@ -22,9 +22,14 @@ narrow by looking.
 - `fin library files raw day-2 --kind video`: one folder's subfolders and files, for browsing
   when names are unhelpful.
 - `fin library show raw day-2/roof-03.mov`: one file with its probe (duration, size, rate).
-- `fin asset add /media/raw/day-2/roof-03.mov`: brings a file into the project as an asset.
+- `fin asset add footage/roof-03.mov`: brings a file into the project as an asset. From an
+  agent session the path must be inside the project folder or your session's workspace; any
+  other path is refused (`PATH_NOT_ALLOWED`).
 - `fin media thumbs a7 --at 5s,20s,40s` or `fin media thumbs a7 --strip --tile-height 90`:
-  thumbnails or a filmstrip of a video asset, to see what is actually in it.
+  thumbnails or a filmstrip of a video asset already in the project, to see what is in it.
+
+**Not available yet:** adding a library file that lies outside the project folder from an agent
+session. Report its library path and probe facts, and the person adds it.
 
 **Not available yet:** searching by what is seen or said inside the media (content, speech,
 faces, objects). Search matches file names, folders and probe facts only, so a badly named file
@@ -39,17 +44,17 @@ fin asset ls --limit 50
 fin search city --kind video --since 2026-10-02 --limit 20
 fin library files raw day-2 --kind video
 fin library show raw day-2/roof-03.mov
-fin asset add /media/raw/day-2/roof-03.mov
 fin media thumbs a7 --at 2s,15s,30s
 ```
 
-Read the paths from the search and library answers; the folder names above are examples. Look at
-the thumbnails before deciding: a file called `city-wide` may be a close-up, and an unnamed one
-may be exactly what was asked for.
+`--since` means changed since that date, not shot on it. Read the paths and ids from the
+answers; the names above are examples. Files outside the project go into your report as
+candidates; for assets already in the project, look at the thumbnails before deciding: a file
+called `city-wide` may be a close-up, and an unnamed one may be exactly what was asked for.
 
 ## What to check after
 
-- Each asset you added is one you looked at, not one chosen by its name alone.
+- Each asset you added or proposed is one you looked at or probed, not one chosen by name alone.
 - The probe facts fit the project (rate, resolution, orientation). A phone clip shot upright in
   a landscape project needs a decision, not a silent placement.
 - You did not add the same file twice; `fin asset ls` shows paths.

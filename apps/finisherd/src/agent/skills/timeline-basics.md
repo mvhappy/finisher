@@ -13,8 +13,9 @@ and the person decides what is merged.
 
 ## How the timeline is named
 
-- Timelines are `tl1`, `tl2`…; tracks `t1`, `t2`…; the screenplay calls them `V1`, `A1`, `C1`
-  by kind and order and prints the mapping in each timeline's header line.
+- Timelines are `tl1`, `tl2`…; tracks `t1`, `t2`…. `V1`, `A1`, `C1` are track names: the
+  defaults a track gets at creation, which `fin track set t3 name Music` can change. Each
+  timeline's header line maps names to ids (`A1=t3`).
 - Items carry their kind in the id: clips `c4`, images `img1`, graphics `g1`, captions `cap2`,
   nested timelines `nst1`, adjustment layers `adj1`. Assets are `a3`, markers `m1`, link groups
   `lk2`, transitions `tr1`, effects `fx1`.
@@ -63,6 +64,6 @@ its linked audio onto an audio track; `--no-audio` leaves it behind.
   is not proof the result is what you meant.
 - Pulling a whole timeline into context with a large budget when one range would do.
 - Forgetting that ripple moves everything after the edit, on every track the link group touches.
-- Mixing up the screenplay label (`V1`) with the track id (`t1`); commands take the id.
+- Mixing up a track's name (`V1`) with its id (`t1`); commands take the id.
 - Touching tracks or clips the request did not mention.
 - Committing a guess. When unsure, run the command with `--dry-run` first.

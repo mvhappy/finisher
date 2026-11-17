@@ -23,6 +23,8 @@ second edit that compensates for the first.
   `fin try drop` archives it and returns you to where you were.
 - `fin revert 01JDZ3M8K2QF` undoes a merge on the branch, given the merge's id from `fin log`.
 
+Transaction and merge ids are ULIDs read from `fin log`; the ones here are examples.
+
 ## Worked example
 
 You are about to tighten every pause in the first minute and are not sure it will play well.

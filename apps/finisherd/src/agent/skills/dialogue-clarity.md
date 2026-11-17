@@ -24,8 +24,10 @@ uneven between words. Clarity comes first from level and balance; processing hel
 
 ## The commands
 
-Audio effects go on clips: `eq`, `deEsser`, `gate` and `compressor`. EQ bands are flat settings
-(`band1Type`, `band1Freq`, `band1Gain`, `band1Q`, up to band 8), all off to begin with.
+Audio effects (`eq`, `deEsser`, `gate`, `compressor`) go on clips of an audio track; on a
+picture clip they are refused (`TRACK_KIND_MISMATCH`). Use the audio clip's own id: the `A…`
+line in `fin view` that shares the picture clip's `⟷ lk…` group (`c4` below). EQ bands are flat
+settings (`band1Type`, `band1Freq`, `band1Gain`, `band1Q`, up to band 8), all off to begin with.
 
 - `fin effect add c4 eq --set band1Type=highPass --set band1Freq=90Hz`
 - `fin effect add c4 deEsser --set frequency=6500Hz --set threshold=-30dB`

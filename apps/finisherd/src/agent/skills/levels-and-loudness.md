@@ -18,7 +18,8 @@ track. It reports; it never changes anything, and the mix is never normalised fo
 
 - `fin listen --from 0s --to 30s`: a summary, one line for the mix, one per track, then notes.
 - `fin listen --json`: the full result for the whole timeline.
-- `fin listen --no-wait` returns a job at once; `fin wait j42`, with that job's id, waits for it.
+- `fin listen --no-wait` returns a job at once; `fin wait j42`, with that job's id, waits for
+  it (job ids are ULIDs; `j42` is an example).
 
 ## Targets
 
@@ -28,6 +29,9 @@ little quieter. Keep the loudness range modest for small speakers: speech that s
 tiring on a phone.
 
 ## The controls
+
+Clip gains and audio effects go on the audio clip's own id: the `A…` line in `fin view` that
+shares the picture clip's `⟷ lk…` group.
 
 - `fin param set c4 audio.gain -3dB`: one clip's gain (−96 to +24 dB). Fix a hot or quiet clip
   at the source.

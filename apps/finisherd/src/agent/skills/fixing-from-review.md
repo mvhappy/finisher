@@ -28,7 +28,7 @@ that changes what plays there).
 
 ## Worked example
 
-Note: "tl1 / V1, c8 at 00:41.2: the cut clips the start of 'really'; extend c8 by about 0.3 s."
+Note: "tl1 / V1, c8 at 00:41.2: the cut cuts off the end of 'really'; extend c8 by about 0.3 s."
 
 ```
 fin view --range 39s..44s --detail --budget 600

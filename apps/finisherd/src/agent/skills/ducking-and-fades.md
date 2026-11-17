@@ -12,6 +12,9 @@ jump, or when two pieces of sound need to blend across a cut.
 
 ## Fades
 
+Fades, gains and keyframes below go on the audio clip's own id: the `A…` line in `fin view` that
+shares the picture clip's `⟷ lk…` group.
+
 - `fin param set c9 audio.fadeIn 1.5s` and `fin param set c9 audio.fadeOut 2s`: a clip's fade
   in and out. Even a few frames of fade removes a click at a hard audio cut.
 - `fin transition set --between c4 c5 --dur 0.5s --kind crossfade --curve equalPower`: blends

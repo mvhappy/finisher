@@ -25,17 +25,18 @@ reaction. The goal is a short list the person can judge quickly, not every match
 Asked for two moments where the guest reacts to the result, under 15 seconds each.
 
 ```
-fin listen --from 0s --to 4:00
-fin look --at 1:12,2:48 --size 640x360
+fin media thumbs a3 --at 1:10,1:12,1:19
 fin clip insert --track t1 --at end --asset a3 --in 1:10.4 --dur 9.2s --mode overwrite
-fin marker add --at 0s --label "pick 1: laughs at the score, clean start" --dur 9.2s
-fin view --budget 600
-fin listen --from 0s --to 9.2s
+fin marker add --at 42s --label "pick 1: laughs at the score, clean start" --dur 9.2s
+fin listen --from 42s --to 51.2s
+fin look --at 42.5s,50.8s --size 640x360
 ```
 
-Place each candidate on your branch so the person can play it, and mark it with a short reason.
-Read the place where it landed from the insert's result before you add the marker, and listen to
-the placed range: what sounded clean in the source may be cut mid-breath.
+Listening and looking measure the timeline, not the source, so inspect a source with thumbnails
+first (`fin media thumbs a3 --at 1:10` takes source times), then place the candidate on your
+branch so the person can play it. Take the time it landed at from the insert's `resolved` echo
+(`at`; 42 s here is only an example) and put the marker and the final listen there: what looked
+clean in thumbnails may still be cut mid-breath.
 
 ## What to report
 

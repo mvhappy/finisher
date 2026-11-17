@@ -22,7 +22,7 @@ own branch, a child of yours, so nothing it does reaches your branch until you m
 - `fin agent send s7 "Only the first two minutes"`: steers a running child or prompts an idle one.
 - `fin agent ls` lists them; `fin agent stop s7` ends one (its branch stays), `fin agent interrupt s7`
   pauses one and `fin agent resume s7` continues it.
-- `fin merge agent-clip-finder-s7`: brings a child's branch into yours when the result earns it.
+- `fin merge agent.editor-1.clip-finder-1`: brings a child's branch into yours when the result earns it.
 
 ## Worked example
 
@@ -38,12 +38,13 @@ fin agent ls
 When the summary comes back, look at the child's branch before merging:
 
 ```
-fin view --branch agent-clip-finder-s7 --budget 800
-fin merge agent-clip-finder-s7
+fin view --branch agent.editor-1.clip-finder-1 --budget 800
+fin merge agent.editor-1.clip-finder-1
 fin view --range 0s..60s --budget 800
 ```
 
-Use the session id and branch name that the spawn returned; the ones above are only examples.
+Use the session id and branch name that the spawn returned: session ids are ULIDs, and a child's
+branch is its parent's name plus `.<role>-<n>`. The ones above are only examples.
 
 ## Writing a good brief
 

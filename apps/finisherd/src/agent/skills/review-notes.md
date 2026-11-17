@@ -38,10 +38,13 @@ Example:
 - `fin look --at 41.2s`: a frame, for picture notes.
 - `fin review ls` and `fin review show r1`: the review item, its change list and its comments.
 - `fin review comment r1 "Defect: the cut clips the word at 41.2 s" --at 41.2s`: attaches a note
-  to a review item; `--tx` attaches it to one of the item's transactions.
+  to a review item; `--tx` attaches it to one of the item's transactions. Commenting needs the
+  `draft` mode (or `auto`); a critic starts in `plan`, where it cannot comment.
 
-**Not available yet:** a separate note command for notes outside a review item. When there is
-no review item, your notes go into your final summary as a list.
+**Not available yet:** a separate note command. In `plan` mode, or when there is no review
+item, your notes go into your final summary as a list.
+
+Review ids are ULIDs; `r1` here is only an example.
 
 ## Worked example
 
@@ -51,6 +54,8 @@ fin view --branch edit-intro --range 0s..20s --detail --budget 1000
 fin listen --branch edit-intro --from 0s --to 20s
 fin review comment r1 "Defect: music stays at full level under the quote at 6 s; duck it about 10 dB" --at 6s
 ```
+
+The last line works in `draft`; in `plan`, put the same note in your summary.
 
 ## What to check after
 
@@ -64,5 +69,5 @@ fin review comment r1 "Defect: music stays at full level under the quote at 6 s;
 - Vague notes ("pacing feels off") with no place and no fix.
 - Padding the list with taste to look thorough.
 - Judging intentions instead of the result on the timeline.
-- Changing the edit yourself when your mode only allows notes.
+- Changing the edit yourself when your mode only allows notes, or commenting from `plan`.
 - Repeating one problem once per clip; group it and give the ranges.

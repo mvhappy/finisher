@@ -20,21 +20,23 @@ to see that it was. The screenplay is the shortest faithful picture of a timelin
 00:06.0  ──  marker m1 "drop"
 ```
 
-- The header gives the timeline id, name, size, rate, length and which track id each label
-  (`V1`, `A1`, `C1`) stands for. Muted, solo or locked tracks are flagged there.
-- Each line is a time range, a track label, an item id, its kind and source. `[2.0s+3.5s]` is
+- The header gives the timeline id, name, size, rate, length and each track as `name=id`.
+  `V1`, `A1`, `C1` are default track names, not positions; a renamed track shows its new name.
+  Muted, solo or locked tracks and track gains are flagged there (`A1=t3(mute)`).
+- Each line is a time range, a track name, an item id, its kind and source. `[2.0s+3.5s]` is
   the source in point and length.
 - After that come the settings that differ from the defaults: speed (`x1.5`), opacity, gain,
   fades, effects (`fx:`), keyframed settings (`kf:`), and `⟷ lk…` for link groups.
 - Transitions and markers have their own lines.
-- When the budget is short, details, caption text and runs of items fold first (`c1…c3 3
-  clips`), then the tail is cut; `elided` says what was left out and how to page on.
+- When the budget is short, details, caption text and runs of items fold first
+  (`c1…c3 3 clips`), then the tail is cut; `elided` says what was left out and how to page on.
 
 ## The commands
 
 - `fin view --range 20s..35s --detail --budget 1200`: one stretch in full.
 - `fin view --track t3 --budget 800`: one track.
-- `fin view --offset 120 --budget 1500`: the next page after a cut tail.
+- `fin view --timeline tl1 --offset 120 --budget 1500`: the next page after a cut tail.
+  `--offset` counts one timeline's lines, so name the timeline (or a track) when there are several.
 - `fin view --branch review-intro --budget 1500`: another branch's timeline.
 - `fin track ls`, `fin effect ls c2` and `fin status`: tracks, effects and project state.
 
@@ -64,5 +66,5 @@ in point. A difference in either is a sync slip.
 
 - Reading the folded summary and assuming the items inside it are fine.
 - Taking a large budget for the whole timeline when the question is about one range.
-- Confusing a label with an id: labels follow track order, ids do not change.
+- Confusing a track's name with its id: names can be changed, ids do not change.
 - Forgetting other timelines in the project: `fin view` without `--timeline` prints all of them.

@@ -27,9 +27,11 @@ said: change their words only to correct a clear error.
 - `fin caption merge cap4 cap5`: joins two neighbouring captions.
 - `fin style add --name Talk --from preset:subtitle --set text.size=56px`: a project style
   based on a preset.
-- `fin style set st2 maxChars 36`: changes a setting for every caption using the style.
-- `fin caption style cap4 st2`: gives one caption a style; `--set` adds overrides for that
-  caption only, `--clear` drops them.
+- `fin style set st2 text.size 52px`: changes a setting for every caption using the style.
+  Layout settings (`text.*`, `background.padding`, `safeZone`, `maxLines`) apply at once;
+  `maxChars`, `gap` and `maxDuration` only shape the next `caption import`.
+- `fin caption style cap4 st2`: gives one caption a style; `--set` replaces that caption's
+  overrides, `--clear` drops them.
 
 ## Worked example
 

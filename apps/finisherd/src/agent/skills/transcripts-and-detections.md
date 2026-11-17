@@ -37,13 +37,16 @@ What you can use instead:
 Find where the speaker talks about pricing in a 20-minute interview that already has captions.
 
 ```
-fin view --track t4 --budget 3000
+fin view --track t4 --range 0s..5:00 --budget 3000
+fin view --track t4 --range 5:00..10:00 --budget 3000
 fin view --track t4 --range 11:30..13:30 --detail --budget 800
 fin listen --from 11:30 --to 13:30
 fin look --at 11:42,12:55 --size 640x360
 ```
 
-The first view finds caption lines mentioning prices; the second narrows to them. `fin listen`
+Page through the captions in windows: when a view runs over its budget, caption text is cut to
+its first few words, so a long track read in one go hides the words you search for. Then narrow
+to the lines mentioning prices. `fin listen`
 gives the silences around the passage, so you can start on a clean breath and end after the
 sentence lands.
 

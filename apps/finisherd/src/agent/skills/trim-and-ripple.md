@@ -16,7 +16,7 @@ stay fixed.
 | You want | Command | What moves |
 | --- | --- | --- |
 | A clip shorter or longer, later material follows | `fin clip trim c4 --end -0.5s` (ripple) | everything after the edge |
-| The cut point moved, total length unchanged | `fin clip trim c4 --end +0.5s --mode roll` | the neighbour's edge, in the opposite direction |
+| The cut point moved, total length unchanged | `fin clip trim c4 --end +0.5s --mode roll` | the shared cut: the neighbour's edge moves with it, so its length changes the opposite way |
 | Different source frames, same position and length | `fin item slip c4 +1s` | the source under the clip only |
 | The clip moved between its neighbours | `fin item slide c4 -0.5s` | the neighbours' adjoining edges |
 
