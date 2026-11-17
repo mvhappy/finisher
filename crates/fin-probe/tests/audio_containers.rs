@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use fin_core::{AssetKind, Rational};
-use fin_probe::fixtures::audio::caf::{CafFormat, caf};
+use fin_probe::fixtures::audio::caf::{CafFormat, PacketTable, caf, caf_aac};
 use fin_probe::fixtures::audio::{aiff::aiff, flac::flac, mp3, ogg};
 use fin_probe::{PROBE_VERSION, Probe, probe};
 
@@ -355,4 +355,80 @@ fn probe_flac_unknown_length() {
     file[22..26].fill(0);
     let p = probe(&write(dir.path(), "unknown.flac", &file)).unwrap();
     media(&p, 48_000, 2, 10_000);
+}
+
+/// AAC in CAF: the `pakt` chunk's valid frames over the `desc` rate (no decode: these packets
+/// are not AAC), the length `fin-codecs`' reader presents (its `toolbox_caf_aac_*` tests).
+#[test]
+fn probe_caf_aac_valid_frames() {
+    let dir = tempfile::tempdir().unwrap();
+    // The ES_Descriptor around AAC-LC 48 kHz stereo (AudioSpecificConfig 11 90).
+    let cookie = [
+        0x03, 0x19, 0, 0, 0, 0x04, 0x11, 0x40, 0x15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x05, 0x02,
+        0x11, 0x90, 0x06, 0x01, 0x02,
+    ];
+    let packets = vec![vec![0x21; 300]; 47];
+    for (valid, priming, remainder) in [(45_000i64, 2112, 1_016), (47 * 1024, 0, 0)] {
+        let table = PacketTable {
+            valid,
+            priming,
+            remainder,
+        };
+        let bytes = caf_aac(&packets, &cookie, 48_000, 2, 1024, table);
+        let p = probe(&write(dir.path(), "a.caf", &bytes)).unwrap();
+        media(&p, 48_000, 2, valid);
+        assert_eq!(p.duration, Some(Rational::new(valid, 48_000).unwrap()));
+    }
+}
+
+/// CAFs from macOS's own `afconvert -f caff -d aac` probe as the source's frames: what the
+/// reader decodes from the same files (`fin-codecs`' `toolbox_caf_from_afconvert`). HE-AAC's
+/// `desc` states its 24 kHz core (mono for v2): the probe reports that rate and those channels
+/// for the same duration, where the reader presents the decoder's 48 kHz stereo.
+#[cfg(target_os = "macos")]
+#[test]
+fn probe_caf_from_afconvert() {
+    let dir = tempfile::tempdir().unwrap();
+    for (format, channels, n) in [
+        ("aac", 2u16, 48_001usize),
+        ("aac", 1, 30_000),
+        ("aach", 2, 48_000),
+        ("aacp", 2, 48_000),
+    ] {
+        let src = write(
+            dir.path(),
+            "src.caf",
+            &caf(&sine(n, channels), channels, 48_000, CafFormat::I16Be),
+        );
+        let out = dir.path().join("out.caf");
+        let status = std::process::Command::new("/usr/bin/afconvert")
+            .args(["-f", "caff", "-d", format])
+            .arg(&src)
+            .arg(&out)
+            .status();
+        if !matches!(status, Ok(s) if s.success()) {
+            assert!(
+                std::env::var("FIN_REQUIRE_PLATFORM_CODECS").as_deref() != Ok("1"),
+                "FIN_REQUIRE_PLATFORM_CODECS=1 but afconvert failed: {status:?}"
+            );
+            eprintln!("notice: afconvert is not usable here ({status:?}); skipped");
+            return;
+        }
+        let p = probe(&out).unwrap_or_else(|e| panic!("{format}: {e:?}"));
+        eprintln!("afconvert {format}: {:?} {:?}", p.duration, p.audio);
+        let a = p.audio.clone().unwrap();
+        let want = Rational::new(n as i64, 48_000).unwrap();
+        let d = p.duration.unwrap();
+        assert_eq!(
+            d.num() * want.den(),
+            want.num() * d.den(),
+            "{format}: {d:?}"
+        );
+        let core = match format {
+            "aac" => (48_000, channels),
+            "aach" => (24_000, 2),
+            _ => (24_000, 1),
+        };
+        assert_eq!((a.sample_rate, a.channels), core, "{format}");
+    }
 }
