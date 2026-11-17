@@ -220,6 +220,26 @@ fn idem_key_reused(committed: &CommittedTx) -> CoreError {
     .with_fix("use a new --idem-key for a different command")
 }
 
+/// `IDEM_KEY_REUSED` for a key that committed to another branch than `requested` (the id this
+/// attempt's branch reference resolves to): the store's answer to the same commit (D3, NODE-7),
+/// `details {txId, rev, branch, requestedBranch}`.
+pub(crate) fn idem_key_on_another_branch(committed: &CommittedTx, requested: &str) -> CoreError {
+    CoreError::new(
+        "IDEM_KEY_REUSED",
+        format!(
+            "--idem-key {} already committed to branch {} at rev {}, not to {requested}",
+            committed.tx.tx_id, committed.tx.branch, committed.rev
+        ),
+    )
+    .with_details(json!({
+        "txId": committed.tx.tx_id,
+        "rev": committed.rev,
+        "branch": committed.tx.branch,
+        "requestedBranch": requested,
+    }))
+    .with_fix("use a new --idem-key for a commit to another branch")
+}
+
 /// `blake3:<hex>` of the command input `inputs` (`[{cmd, args}]`, keys sorted): what
 /// `Tx.argsHash` carries for an `--idem-key` commit. It hashes what the user asked for, not
 /// the ops: a retry plans its ops against a newer snapshot (`end`, `after:` and rebases move
