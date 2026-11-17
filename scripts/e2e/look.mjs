@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { ROOT, WIN, assertEqual, fin, live, log, removeTmp, scenarioTmp, startServer, stopServer, storedEntries, waitFor } from "./lib.mjs";
 import { checkGolden } from "./reel-lib.mjs";
 import { GOLDEN_DIR, blessing, copyJobAside, filesDigest, finAsync, machineClass, mediaWorkers, nearestFrame, placeFlat, placeRotated, pngsBelow, readFrameId, readPng, vfrPts } from "./look-lib.mjs";
+import { withAgentsOff } from "./cli-guard.mjs";
 
 const step = (n, text) => log(`step ${n}: ${text}`);
 
@@ -86,7 +87,7 @@ export async function run() {
 
     mkdirSync(sd, { recursive: true });
     // No font fetching: the caption stays unmeasured (and its plan free of the text engine's version).
-    writeFileSync(join(sd, "settings.json"), JSON.stringify({ fonts: { autoFetch: false } }));
+    writeFileSync(join(sd, "settings.json"), JSON.stringify(withAgentsOff({ fonts: { autoFetch: false } })));
     server = await startServer(sd);
     const f = (args) => fin(sd, project, args);
     const caps = fin(sd, tmp, ["media", "caps"]);

@@ -147,9 +147,10 @@
 // and E2E_START_TIMEOUT_MS bounds the wait for its `finisherd.json` (default 30 s).
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { assertNoTestHooks, build, live, removeTmp } from "./e2e/lib.mjs";
+import { cliTripwire } from "./e2e/cli-guard.mjs";
 import { checkRevs, run as runBasic } from "./e2e/basic.mjs";
 import { run as runStorage } from "./e2e/storage.mjs";
 import { run as runHistory } from "./e2e/history.mjs";
@@ -179,6 +180,9 @@ process.env.FIN_SECRETS ??= "file";
 // tests do (`vitest.config.ts`): never the user's `~/.claude`, `~/.claude.json` or `~/.codex`.
 const cliHomes = mkdtempSync(join(tmpdir(), "fin-e2e-cli-homes-"));
 process.on("exit", () => rmSync(cliHomes, { recursive: true, force: true }));
+// Settings alone keep a scenario from running a CLI (`e2e/cli-guard.mjs`); a tripwire first on
+// `PATH` shadows any real `claude` or `codex` there, and a scenario that ran either fails.
+const tripwire = cliTripwire(join(cliHomes, "tripwire"));
 function freshCliHomes(name) {
   for (const [key, dir] of [["CLAUDE_CONFIG_DIR", "claude"], ["CODEX_HOME", "codex"]]) {
     process.env[key] = join(cliHomes, name, dir);
@@ -217,11 +221,15 @@ async function main(argv) {
   const unknown = names.filter((n) => !(n in SCENARIOS));
   if (unknown.length > 0) throw new Error(`unknown scenario ${unknown.join(", ")}; known: ${Object.keys(SCENARIOS).join(", ")}`);
   // The deadline is per scenario: the sum of the scenarios outgrew one budget (review made it 12).
+  if (tripwire.binDir !== undefined) process.env.PATH = `${tripwire.binDir}${delimiter}${process.env.PATH ?? ""}`;
   for (const name of names.length > 0 ? names : Object.keys(SCENARIOS)) {
     process.stdout.write(`e2e: scenario ${name}\n`);
     freshCliHomes(name);
     // The claude scenario runs twice (direct, then under the launcher): twice the budget.
+    const before = tripwire.runs().length;
     await withDeadline(SCENARIOS[name](), name === "claude" ? 2 * DEADLINE_MS : DEADLINE_MS);
+    const ran = tripwire.runs().slice(before);
+    if (ran.length > 0) throw new Error(`scenario ${name} ran an agent CLI from PATH (${ran.join("; ")}): the run must never execute a real one`);
   }
 }
 

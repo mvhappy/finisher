@@ -36,6 +36,7 @@ import { consoleCli } from "./auth-lib.mjs";
 import { writeFixture } from "./fixture.mjs";
 import { FIN, ROOT, assertEqual, connectWs, consoleRpc, errorCode, finRaw, fin as finOk, live, log, removeTmp, scenarioTmp, startServer, stopServer, waitFor } from "./lib.mjs";
 import { MODEL, PROMPTS, SUMMARY, WINDOW, finResult, scripted } from "./subagents-script.mjs";
+import { withAgentsOff } from "./cli-guard.mjs";
 
 const step = (n, text) => log(`step ${n}: ${text}`);
 /** Micros per million tokens: what the local model costs here, so carves of money are exercised. */
@@ -76,7 +77,7 @@ export async function run() {
     step(0, "server (with the auto merge trigger observed), a project of two clips, the scripted model server");
     mkdirSync(sd, { recursive: true, mode: 0o700 });
     const models0 = [{ id: MODEL, provider: "local", window: WINDOW, maxOutput: 1000, price: PRICE }];
-    writeFileSync(join(sd, "settings.json"), `${JSON.stringify({ agents: { finPath: FIN, models: models0 }, fonts: { autoFetch: false } })}\n`);
+    writeFileSync(join(sd, "settings.json"), `${JSON.stringify(withAgentsOff({ agents: { finPath: FIN, models: models0 }, fonts: { autoFetch: false } }))}\n`);
     writeFileSync(mergeLog, "");
     server = await startServer(sd, { FIN_E2E_AUTO_MERGE_LOG: mergeLog }, { entry: join(ROOT, "scripts", "e2e", "subagents-server.mjs") });
     const person = (args, cwd = project) => finOk(sd, cwd, args);

@@ -92,7 +92,7 @@ async function scenario(mode, env) {
     process.env.CLAUDE_CONFIG_DIR = home;
     fake = installFake(join(tmp, "cli"), { script: sessionA(), home });
     signIn(home, FIRST);
-    writeFileSync(join(sd, "settings.json"), `${JSON.stringify({ agents: { finPath: FIN, claudeCode: { enabled: true, path: fake.binary } }, fonts: { autoFetch: false } })}\n`);
+    writeFileSync(join(sd, "settings.json"), `${JSON.stringify({ agents: { finPath: FIN, claudeCode: { enabled: true, path: fake.binary }, codex: { enabled: false } }, fonts: { autoFetch: false } })}\n`);
     let server = await startServer(sd, env);
     servers.push(server);
     if (!direct) {
