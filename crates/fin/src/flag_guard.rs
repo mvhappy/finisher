@@ -16,9 +16,9 @@ use crate::commands::Globals;
 use crate::output::usage;
 use crate::registry;
 
-/// Non-write commands that send `--dry-run` on and answer the server's plan (`fin render`: the
-/// preflight, nothing fired).
-pub const PLANS_DRY_RUN: &[&str] = &["render"];
+/// Non-write commands that honour `--dry-run` themselves: `fin render` sends it on and answers
+/// the server's preflight (nothing fired); `fin branch default` shows the default it would set.
+pub const PLANS_DRY_RUN: &[&str] = &["render", "branch.default"];
 
 /// `USAGE` when `globals` carry a flag the command named `name` cannot honour. An unknown
 /// name (no command: the map) passes.
