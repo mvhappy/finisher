@@ -56,7 +56,8 @@ pub fn gpu_or_skip(test: &str) -> bool {
 }
 
 /// The decoder the worker opens for the fixtures' 8-bit 4:2:0 AV1 clips (the first of
-/// `fin_codecs::probe::backends()`: VideoToolbox on an Apple M3 or later, else dav1d): its
+/// `fin_codecs::probe::backends()`: VideoToolbox on an Apple M3 or later, Microsoft's Media
+/// Foundation decoder on Windows with the AV1 Video Extension, else dav1d): its
 /// name, vendor class (part of every cache key) and whether it decodes in hardware.
 pub fn av1_decoder() -> (&'static str, fin_media::backend::VendorClass, bool) {
     let s = fin_codecs::StreamDesc {
@@ -71,9 +72,9 @@ pub fn av1_decoder() -> (&'static str, fin_media::backend::VendorClass, bool) {
 }
 
 /// Who tone-maps an HDR AV1 fixture: the OS when VideoToolbox decodes it (6B-1 Task 4), else
-/// the shader (Task 10).
+/// the shader (Task 10; Media Foundation, class `os` too, gives HDR as decoded: Task 6).
 pub fn hdr_mapping() -> fin_media::jobs::ToneMapped {
-    if av1_decoder().1 == fin_media::backend::VendorClass::Os {
+    if av1_decoder().0 == "videotoolbox" {
         fin_media::jobs::ToneMapped::Os
     } else {
         fin_media::jobs::ToneMapped::Shader
