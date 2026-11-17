@@ -133,7 +133,7 @@ fn available(kind: Kind, luid: Option<u64>) -> bool {
             }
         }
     };
-    let Some(b) = super::bounded(check) else {
+    let Some(b) = super::bounded(format!("enc {kind:?} {luid:?}"), check) else {
         return false;
     };
     seen.lock()
