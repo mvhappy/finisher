@@ -122,10 +122,7 @@ export class Engine implements JobEngine {
       hooks: new Set<Fiber.Fiber<unknown, unknown>>(),
       dead: () => this.crashed,
       progress: (job, p) => this.#onProgress(job, p),
-      item: (job, item, outcome) => {
-        const view = d.store.get(job);
-        if (view !== undefined) this.publish({ type: "item", job: view, item, ...("error" in outcome ? { error: { code: outcome.error.code } } : {}) });
-      },
+      item: (job, item, outcome) => this.publish({ type: "item", job, item, ...("error" in outcome ? { error: { code: outcome.error.code } } : {}) }),
       diagDropped: () => {
         this.#diagDropped++;
       },

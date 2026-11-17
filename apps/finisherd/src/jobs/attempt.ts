@@ -5,12 +5,13 @@
 // (`runner.ts`) spawns its worker and ends with its exit; a warm one (`warm-run.ts`) borrows a
 // ready worker of the pool and ends with its `ready`.
 import type { CancelReason, Hello, HelperGrant, HostMsg, JobError as JobErrorMsg, Retry, StartJob, WorkerMsg } from "@finisher/core-types";
-import { FinError, isJobRights, type JobProgress, type MappedFile } from "@finisher/contracts";
+import { FinError, isJobRights, type JobProgress, type JobView, type MappedFile } from "@finisher/contracts";
 import { finError, toFinError } from "../errors.ts";
 import { CallRouter } from "./calls.ts";
 import { lifetimeSeconds, type WorkerExitEvent } from "./events.ts";
 import { type JobDirs, mappedPath } from "./files.ts";
 import { Helpers } from "./helpers.ts";
+import { ItemGate, type ItemRefusal, outcomeBytes } from "./item-gate.ts";
 import type { ExitVerdict, JobHostExitInfo } from "./host.ts";
 import { exitPluginId, familyStderr, type FamilySpec, type ItemOutcome, type KindSpec } from "./kinds.ts";
 import type { RunControl, StopReason } from "./run-control.ts";
@@ -19,8 +20,7 @@ import type { JobRow } from "./store.ts";
 import { CheckpointWriter, ItemWriter } from "./writers.ts";
 
 export const DEFAULT_STALL_S = 600;
-/** The longest item name a worker may report (a longer one is a protocol error). */
-export const MAX_ITEM_CHARS = 1024;
+export { MAX_ITEM_BYTES, MAX_ITEM_CHARS, MAX_JOB_ITEM_BYTES, MAX_JOB_ITEMS } from "./item-gate.ts";
 
 export type Outcome =
   | { readonly ok: true; readonly value: unknown }
@@ -119,6 +119,9 @@ export abstract class AttemptBase {
   protected settle: (o: Outcome) => void = () => {};
   protected unbind: () => void = () => {};
   #diagnostics = false;
+  readonly #gate: ItemGate;
+  /** The job's view, read at the attempt's first item: item events carry it plus their own delta (CTRL-J4). */
+  #view: JobView | undefined;
 
   /** `helperGroup`: the group the job's helpers are spawned in. */
   constructor(a: AttemptSpec, helperGroup: () => number) {
@@ -141,6 +144,7 @@ export abstract class AttemptBase {
     );
     const qos = row.priority === "interactive" ? "normal" : a.kind.qos;
     this.helpers = new Helpers(env, row, a.dirs, a.files, { group: helperGroup, qos, fail: (e) => this.failWith(e, "helper", "helperFailed") });
+    this.#gate = new ItemGate(a.kind.batch?.items(row.params as never), env.store.itemSizes(row.id));
   }
 
   /** The warm worker's key (a cold attempt has none). */
@@ -211,11 +215,26 @@ export abstract class AttemptBase {
     env.host.watch(this.proc, { job: row.id, stallMs: (kind.stallS ?? DEFAULT_STALL_S) * 1000, timeoutMs: kind.timeoutS * 1000 });
   }
 
-  /** An item name over the bound is a protocol error (the job's processes are ended). */
-  #itemOk(item: string): boolean {
-    if (item.length <= MAX_ITEM_CHARS) return true;
-    this.failWith(finError("WORKER_CRASHED", `the worker reported an item name of ${item.length} characters`, { protocol: "itemTooLong", limit: MAX_ITEM_CHARS }), "protocol", "jobEnded");
-    return false;
+  /** A refused item report is a protocol error (the job's processes are ended). */
+  #refuse(r: ItemRefusal): void {
+    this.failWith(finError("WORKER_CRASHED", r.message, r.details), "protocol", "jobEnded");
+  }
+
+  /** Takes an item's outcome (bounded, CTRL-J4): `false` when it was refused and the attempt ends. */
+  #takeItem(item: string, outcome: ItemOutcome, bytes: number): boolean {
+    const { env, row, facts } = this.a;
+    const verdict = this.#gate.ack(item, bytes);
+    if (verdict === "repeat") return true;
+    if (verdict !== "take") {
+      this.#refuse(verdict);
+      return false;
+    }
+    facts.inFlight.delete(item);
+    facts.done.push(item);
+    this.items.add(item, outcome);
+    this.#view ??= env.store.get(row.id);
+    if (this.#view !== undefined) env.item(this.#view, item, outcome);
+    return true;
   }
 
   protected onMessage(msg: WorkerMsg, memory?: number): void {
@@ -226,16 +245,15 @@ export abstract class AttemptBase {
       return;
     }
     switch (msg.t) {
-      case "begin":
-        if (this.#itemOk(msg.item)) facts.inFlight.add(msg.item);
+      case "begin": {
+        const bad = this.#gate.begin(msg.item, facts.inFlight);
+        if (bad === undefined) facts.inFlight.add(msg.item);
+        else this.#refuse(bad);
         return;
+      }
       case "item": {
-        if (!this.#itemOk(msg.item)) return;
-        facts.inFlight.delete(msg.item);
-        facts.done.push(msg.item);
         const outcome: ItemOutcome = msg.error !== undefined ? { error: jobErr(msg.error) } : msg.value === undefined ? {} : { value: msg.value };
-        this.items.add(msg.item, outcome);
-        env.item(row.id, msg.item, outcome);
+        this.#takeItem(msg.item, outcome, outcomeBytes(msg.value, msg.error));
         return;
       }
       case "progress": {
@@ -257,11 +275,7 @@ export abstract class AttemptBase {
         return;
       case "error":
         for (const ie of msg.itemErrors ?? []) {
-          if (!this.#itemOk(ie.item)) return;
-          const outcome: ItemOutcome = { error: jobErr(ie.error) };
-          facts.inFlight.delete(ie.item);
-          this.items.add(ie.item, outcome);
-          env.item(row.id, ie.item, outcome);
+          if (!this.#takeItem(ie.item, { error: jobErr(ie.error) }, outcomeBytes(undefined, ie.error))) return;
         }
         this.answered({ error: family.workerError?.(msg.error) ?? msg.error, retry: msg.error.retry ?? "never" });
         return;

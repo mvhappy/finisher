@@ -146,7 +146,8 @@ function poison(e: Engine, row: JobRow, items: ReadonlyArray<string>, cause: Fin
     { error: finError("POISON_ITEM", `the item ${item} crashes the worker`, { item, cause: cause.code }, "check the item itself") },
   ]);
   e.d.store.writeItems(row.id, outcomes);
-  for (const [item, outcome] of outcomes) e.env.item(row.id, item, outcome);
+  const view = e.d.store.get(row.id);
+  if (view !== undefined) for (const [item, outcome] of outcomes) e.env.item(view, item, outcome);
 }
 
 /** A failed attempt (not taken over by a stop): classified, then retried, isolated or failed (Decision 31). */
