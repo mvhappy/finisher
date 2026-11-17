@@ -59,6 +59,7 @@ fn item(
             add: vec![],
         }],
         effects: vec![],
+        pre_roll: None,
     }
 }
 

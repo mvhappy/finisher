@@ -46,8 +46,14 @@ pub struct Compressor {
 }
 
 impl Compressor {
-    /// The compressor of `plan` over the item's samples `[start, end)`.
-    pub fn new(plan: &AudioEffectPlan, start: i64, end: i64) -> Result<Compressor, CoreError> {
+    /// The compressor of `plan` over the item's samples `[start, end)`, its detector starting at
+    /// frame `phase` of the item ([`Detector::at`]).
+    pub fn new(
+        plan: &AudioEffectPlan,
+        start: i64,
+        end: i64,
+        phase: u64,
+    ) -> Result<Compressor, CoreError> {
         let p = ParamsAt::new(plan, start, end)?;
         Ok(Compressor {
             curves: [
@@ -60,7 +66,7 @@ impl Compressor {
             ],
             designed: None,
             c: Coeffs::default(),
-            det: Detector::new(Measure::parse(p.text("detector"))),
+            det: Detector::at(Measure::parse(p.text("detector")), phase),
             gain: Smoother { g: 0.0 },
         })
     }

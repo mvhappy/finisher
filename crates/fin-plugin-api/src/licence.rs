@@ -1,13 +1,15 @@
 //! Licence classes of SPDX expressions (8A Decision 6).
 //!
 //! - `permissive`: an id the repository's `deny.toml` allows (MPL-2.0 aside), plus `OFL-1.1`,
-//!   the font licence fin-fonts' catalog rules allow (font packs);
+//!   the font licence fin-fonts' catalog rules allow (font packs), and `CC-BY-4.0`
+//!   (attribution only), which the model gate accepts for weights (spec 8 §18.2);
 //! - `weakCopyleft`: `MPL-2.0`, `EPL-2.0`;
 //! - `copyleft`: GPL, LGPL, AGPL, SSPL, EUPL, CC-BY-SA (any version, `+` or exception);
 //! - `nonCommercial`: any NC licence (`CC-BY-NC*`, PolyForm Noncommercial, a `LicenseRef`
 //!   naming non-commercial use): refused;
 //! - `unknown`: not SPDX, a `LicenseRef`, or an SPDX id in none of the lists: refused for
-//!   bundled plugins, a warning elsewhere.
+//!   bundled plugins, a warning elsewhere. Copyleft and weak copyleft are refused for bundled
+//!   plugins too (no one accepts them at install), a plan warning elsewhere.
 //!
 //! `OR` takes its most permissive branch and `AND` its least, in the order permissive <
 //! weakCopyleft < unknown < copyleft < nonCommercial: an unknown branch beside a copyleft one
@@ -62,6 +64,7 @@ const PERMISSIVE: &[&str] = &[
     "CC0-1.0",
     "BSL-1.0",
     "OFL-1.1",
+    "CC-BY-4.0",
 ];
 const WEAK_COPYLEFT: &[&str] = &["MPL-2.0", "EPL-2.0"];
 const COPYLEFT_PREFIXES: &[&str] = &["GPL-", "LGPL-", "AGPL-", "SSPL-", "EUPL-", "CC-BY-SA-"];

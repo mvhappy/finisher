@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 027b5375480554f8f4b1f8c3d5ba6c107f3fb8039067a15a08098394a5a39c4f # shrinks to acts = [Branch { from: 0 }, Edit { b: 1 }, Merge { from: 1, into: 2 }, Drop { into: 0, from: 1, k: 34, undo: false }]
+cc d17223f908aa166c45726e14ea5609b5a83a13daf0046966e07d01fc825cd562 # shrinks to acts = [Branch { from: 0 }, Edit { b: 1 }, Merge { from: 5, into: 2 }, Sync, Edit { b: 2 }, Merge { from: 0, into: 1 }], seed = 5535039191328300863
