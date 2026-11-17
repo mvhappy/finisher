@@ -1483,6 +1483,12 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "start": {
+          "description": "Samples of silence before the first presented one: an initial empty edit puts the\ntrack's audio this late on the source's timeline (readiness audit MEDIAIO-1). The reader\npads it, so sample 0 of its output is at source time 0. 0 (not serialised) without one.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -11466,6 +11472,29 @@
             "item",
             "effect",
             "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "NaN or ±inf samples an asset's audio held: they were heard as silence (readiness audit\nRENDER-2). `samples` counts them over every item that read the asset.",
+          "properties": {
+            "asset": {
+              "type": "string"
+            },
+            "code": {
+              "const": "nonFinite",
+              "type": "string"
+            },
+            "samples": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "code",
+            "asset",
+            "samples"
           ],
           "type": "object"
         }

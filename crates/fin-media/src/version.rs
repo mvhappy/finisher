@@ -15,4 +15,8 @@ pub const RENDER_VERSION: u32 = 4;
 /// frames, a copy of `fin_audio::AUDIO_VERSION` (which the A0 golden test guards; `fin-audio`
 /// fails to build while the two differ), kept here so the hosts, which never link `fin-audio`,
 /// put it into audio cache keys (Decision 7).
-pub const AUDIO_VERSION: u32 = 2;
+///
+/// 3: effect states flush to zero below 1e-30 (readiness audit RENDER-7), which moved A0 hashes;
+/// it also retires `pcm48`, `pcm16m` and `wave` entries decoded before MP4 audio edit lists were
+/// read run by run (MEDIAIO-1).
+pub const AUDIO_VERSION: u32 = 3;

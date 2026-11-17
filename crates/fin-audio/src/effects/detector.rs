@@ -263,6 +263,12 @@ impl Smoother {
         self.g
     }
 
+    /// Zeroes a gain below [`super::FLUSH_BELOW`] dB (readiness audit RENDER-7).
+    #[inline]
+    pub fn flush(&mut self) {
+        self.g = super::flush(self.g);
+    }
+
     /// The gain after `g` moves towards `target` with coefficient `a`.
     #[inline]
     pub fn next(g: f32, target: f32, a: f32) -> f32 {
