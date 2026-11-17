@@ -43,6 +43,12 @@ fn the_holder_rewrites_a_vanished_segment_and_warns() {
     let mut a = three_segments(&e);
     let (path, bytes) = remove_middle(&e);
     e.poll(&mut a);
+    // Not within the directory-cache window: a listing may not show a new file yet.
+    e.advance(9);
+    e.poll(&mut a);
+    assert!(!path.exists(), "not within the directory-cache window");
+    e.advance(1);
+    e.poll(&mut a);
     assert!(
         fs::read(&path).is_ok_and(|b| b == bytes),
         "re-written byte for byte"
@@ -138,15 +144,22 @@ fn on_a_sync_folder_the_holder_waits_before_rewriting() {
     assert!(warning(&a, "SEGMENTS_MISSING").is_some_and(|m| m.contains("re-written")));
 }
 
-/// A segment the database cannot reproduce (another writer's, whose id no present segment
-/// names) is never written: no guess reaches the folder. Once a segment of that writer is
-/// back, its id is a candidate and the rest are restored.
+/// A segment the database cannot reproduce (another writer's, whose id neither the database
+/// nor any present segment names) is never written: no guess reaches the folder. Once a
+/// segment of that writer is back, its id is a candidate and the rest are restored.
 #[test]
 fn a_segment_that_cannot_be_reproduced_is_not_written() {
     let e = env();
     let a = three_segments(&e);
     let mut b = e.open("b");
     a.close().unwrap();
+    // A database from before writers were noted on import (`meta` `segmentWriters`).
+    let conn = rusqlite::Connection::open(b.db_path()).unwrap();
+    let noted = conn
+        .execute("DELETE FROM meta WHERE key = 'segmentWriters'", [])
+        .unwrap();
+    assert_eq!(noted, 1, "the import noted A as a writer");
+    drop(conn);
     let segs = segments(&e.dir);
     let saved: Vec<(PathBuf, Vec<u8>)> = segs
         .iter()
@@ -166,9 +179,80 @@ fn a_segment_that_cannot_be_reproduced_is_not_written() {
     fs::write(&saved[0].0, &saved[0].1).unwrap();
     for _ in 0..4 {
         e.poll(&mut b);
+        e.advance(10);
     }
+    e.poll(&mut b);
     for (p, bytes) in &saved {
         assert!(fs::read(p).is_ok_and(|b| &b == bytes), "{}", p.display());
     }
     assert_eq!(b.read_only(), None);
+}
+
+/// Four one-record segments compacted into a pack whose originals are deleted, plus `tail`
+/// one-record segments exported after the pack (the first continues from the last original,
+/// which resolves through the pack's `replaces`).
+fn compacted(e: &Env, tail: usize) -> Store {
+    let mut a = e.create("a");
+    a.set_compaction_grace_for_test(std::time::Duration::from_secs(5));
+    for i in 0..4 {
+        commit(
+            &mut a,
+            &format!("t{i}"),
+            vec![asset(&format!("/m/t{i}.mov"))],
+        );
+        e.flush(&mut a);
+    }
+    a.compact(true).unwrap();
+    e.advance(6);
+    e.poll(&mut a);
+    for i in 0..tail {
+        commit(
+            &mut a,
+            &format!("u{i}"),
+            vec![asset(&format!("/m/u{i}.mov"))],
+        );
+        e.flush(&mut a);
+    }
+    let segs = segments(&e.dir);
+    assert_eq!(segs.iter().filter(|s| s.2.header.pack).count(), 1);
+    assert_eq!(segs.len(), 1 + tail, "the originals are deleted");
+    a
+}
+
+/// The review of SYNC-2: a follower opened after compaction deleted the originals holds the
+/// pack's row and its records but no row of the originals. When the pack is lost and it
+/// takes the lease over, it re-writes the pack byte for byte, whether the chain waits for the
+/// pack itself (nothing after it) or for an original a later segment continues from.
+#[test]
+fn a_follower_opened_after_compaction_restores_a_lost_pack() {
+    for tail in [0, 1] {
+        let e = env();
+        let a = compacted(&e, tail);
+        let mut b = e.open("b");
+        assert_eq!(b.head(MAIN), 4 + tail as u64);
+        let snapshot = b.snapshot(MAIN).unwrap();
+        a.close().unwrap();
+        let pack = segments(&e.dir)
+            .into_iter()
+            .find(|s| s.2.header.pack)
+            .unwrap()
+            .0;
+        let bytes = fs::read(&pack).unwrap();
+        fs::remove_file(&pack).unwrap();
+        e.poll(&mut b);
+        e.advance(10);
+        for _ in 0..3 {
+            e.poll(&mut b);
+        }
+        assert!(
+            fs::read(&pack).is_ok_and(|b| b == bytes),
+            "tail {tail}: the pack re-written byte for byte"
+        );
+        assert_eq!(b.read_only(), None, "tail {tail}: not CATCHING_UP for good");
+        assert_eq!(b.snapshot(MAIN).unwrap(), snapshot);
+        commit(&mut b, "b1", vec![asset("/m/b.mov")]);
+        e.flush(&mut b);
+        let f = e.open("f");
+        assert_eq!(f.head(MAIN), 5 + tail as u64, "tail {tail}");
+    }
 }

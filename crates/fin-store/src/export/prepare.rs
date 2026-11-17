@@ -60,6 +60,47 @@ impl Prep {
         self
     }
 
+    /// Encodes the pack of `rows` (exactly its records) as compaction wrote it
+    /// (`compact::pack`): labelled `epoch`, continuing from `prev`, replacing `replaces`, its
+    /// `createdAt` the records' latest `committedAt` (the latest of the files it replaced).
+    /// Its name, bytes and hash; `None` when it does not fit a segment name.
+    pub(super) fn encode_pack(
+        &self,
+        branch: &str,
+        rows: &[Row],
+        epoch: u64,
+        prev: Option<String>,
+        replaces: Vec<segment::Replaced>,
+    ) -> Option<(String, Vec<u8>, String)> {
+        let lines: Vec<&[u8]> = rows.iter().map(|r| r.bytes.as_slice()).collect();
+        let (format_version, min_reader_version) = segment::version_for_branch(branch, &lines);
+        let versions = rows.iter().map(|r| r.schema_version);
+        let (first, last) = (rows.first()?.seq, rows.last()?.seq);
+        let header = Header {
+            format_version,
+            min_reader_version,
+            project_id: self.project_id.clone(),
+            branch: branch.to_string(),
+            writer_id: self.server_id.clone(),
+            epoch,
+            first_seq: first,
+            last_seq: last,
+            prev_segment_hash: prev,
+            op_schema_versions: [
+                versions.clone().min().unwrap_or(0),
+                versions.max().unwrap_or(0),
+            ],
+            created_at: rows.iter().map(|r| r.committed_at).max().unwrap_or(0) + self.salt,
+            genesis_hash: self.genesis_hash.clone(),
+            branch_record: self.branch_record.clone(),
+            pack: true,
+            replaces,
+        };
+        let (bytes, hash) = segment::encode(&header, &lines);
+        let name = names::hash12(&hash).and_then(|h| SegmentName::new(epoch, first, last, h))?;
+        Some((name.to_string(), bytes, hash))
+    }
+
     /// Encodes the next segment from `rows`: as many as fit the caps, at least one.
     pub(super) fn encode(
         &self,

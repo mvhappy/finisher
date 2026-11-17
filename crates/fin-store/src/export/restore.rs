@@ -7,20 +7,25 @@
 //! for good, and one that takes the lease over stays `CATCHING_UP`. So the lease holder
 //! (also while `CATCHING_UP` after an acquisition, but not under a fork, a conflict copy, a
 //! newer format or an import error) re-writes each one its database still holds:
-//! - its `segments` row (not a pack: a pack's originals are written instead, once the
-//!   chain waits for them) and every `txs` row it covers;
-//! - encoded as export encodes (`createdAt` is the records' latest `committedAt`), with each
-//!   candidate writer id (this server's ids, then the writers of the branch's present
-//!   segments) and each candidate predecessor (the segments ending just before it), until
+//! - its `segments` row, or, for an original a compaction replaced, the row of the pack that
+//!   names it in `replaces` (a server that imported only the pack has no row of the
+//!   original; the pack is written back, which the chain resolves the original through), and
+//!   every `txs` row it covers;
+//! - encoded as export (a segment) or compaction (a pack) encodes; both are deterministic
+//!   (`createdAt` is the records' latest `committedAt`), with each candidate writer id (this
+//!   server's ids, the writers of the segments it imported, `meta` `segmentWriters`, then
+//!   those of the present segments) and each candidate predecessor (the segments ending just before it), until
 //!   the hash and name are the row's. The file is then the lost one, byte for byte; nothing
 //!   else is ever written, so a wrong guess fails and never writes another file;
 //! - written with `write_once` behind a full lease check, then read back. A segment this
 //!   store cannot reproduce is tried again only with a writer id it has not tried.
 //!
-//! On a sync folder a segment is re-written only once the import has waited for it for
-//! [`crate::status::missing_after`] (10 min): its client may still be delivering it, and a
-//! file written on two devices at once can come back as a conflict copy. Elsewhere at once:
-//! the holder read the file back when it wrote it, so a missing one is gone.
+//! A segment is re-written only once the import has waited for it for the directory-cache
+//! window ([`crate::tick::dir_cache_window`], 10 s; 65 s on a macOS network share): a listing
+//! may not show a new file for that long, and a compaction's pack that the listing does not
+//! show yet makes the originals it deleted look missing. On a sync folder only after
+//! [`crate::status::missing_after`] (10 min): its client may still be delivering the file,
+//! and a file written on two devices at once can come back as a conflict copy.
 //!
 //! Status lists what was re-written in `SEGMENTS_MISSING` for [`SHOWN_FOR`].
 
@@ -36,6 +41,7 @@ use super::{Fence, Row, segments_root};
 use crate::db::{to_i64, to_u64};
 use crate::import::ReadOnlyReason;
 use crate::reserved::no_links;
+use crate::segment::Replaced;
 use crate::tick::StoreAccess;
 use crate::{Store, StoreError, fsio, history};
 
@@ -112,7 +118,7 @@ fn plan(store: &mut Store, now: Instant) -> Result<Option<(Fence, Vec<Job>)>, St
     let after = if kind.is_sync() {
         crate::status::missing_after(kind)
     } else {
-        Duration::ZERO
+        crate::tick::dir_cache_window(kind)
     };
     let mut waiting: Vec<String> = store
         .follow
@@ -140,31 +146,84 @@ fn plan(store: &mut Store, now: Instant) -> Result<Option<(Fence, Vec<Job>)>, St
     Ok((!jobs.is_empty()).then(|| (store.export.lease.fence(), jobs)))
 }
 
-/// The bytes of the segment `hash` as it was written, when the database can reproduce them
-/// with a writer id not tried before.
+/// A lost file as the database knows it: its own `segments` row, or, for an original a
+/// compaction replaced (a server that imported only the pack has no row of it), the row of
+/// the pack that names it in `replaces`.
+struct Lost {
+    branch: String,
+    name: String,
+    hash: String,
+    first: u64,
+    last: u64,
+    epoch: u64,
+    /// The pack's `replaces`; `None` for a plain segment.
+    replaces: Option<Vec<Replaced>>,
+}
+
+/// The [`Lost`] file the chain's wait for `hash` is about.
+fn lost(conn: &Connection, hash: &str) -> Result<Option<Lost>, StoreError> {
+    type RowT = (String, String, String, i64, i64, i64, bool, String);
+    let select =
+        "SELECT branch, name, hash, first_seq, last_seq, epoch, pack, replaces FROM segments";
+    let get = |r: &rusqlite::Row<'_>| -> rusqlite::Result<RowT> {
+        Ok((
+            r.get(0)?,
+            r.get(1)?,
+            r.get(2)?,
+            r.get(3)?,
+            r.get(4)?,
+            r.get(5)?,
+            r.get(6)?,
+            r.get(7)?,
+        ))
+    };
+    let mut found: Vec<RowT> = conn
+        .query_row(&format!("{select} WHERE hash = ?1"), [hash], get)
+        .optional()?
+        .into_iter()
+        .collect();
+    if found.is_empty() {
+        let mut stmt = conn.prepare(&format!(
+            "{select} WHERE pack = 1 AND instr(replaces, ?1) > 0 ORDER BY hash"
+        ))?;
+        found = stmt.query_map([hash], get)?.collect::<Result<_, _>>()?;
+    }
+    for (branch, name, row_hash, first, last, epoch, pack, replaces) in found {
+        let replaces = if pack {
+            let r: Vec<Replaced> = serde_json::from_str(&replaces)?;
+            if row_hash != hash && !r.iter().any(|x| x.hash == hash) {
+                continue;
+            }
+            Some(r)
+        } else {
+            None
+        };
+        return Ok(Some(Lost {
+            branch,
+            name,
+            hash: row_hash,
+            first: to_u64(first)?,
+            last: to_u64(last)?,
+            epoch: to_u64(epoch)?,
+            replaces,
+        }));
+    }
+    Ok(None)
+}
+
+/// The bytes of the file the chain's wait for `hash` is about ([`lost`]), as it was written,
+/// when the database can reproduce them with a writer id not tried before.
 fn reproduce(store: &Store, hash: &str) -> Result<Found, StoreError> {
     let conn = &store.conn;
-    let row: Option<(String, String, i64, i64, bool)> = conn
-        .query_row(
-            "SELECT branch, name, first_seq, last_seq, pack FROM segments WHERE hash = ?1",
-            [hash],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-        )
-        .optional()?;
-    let Some((branch, name, first, last, false)) = row else {
+    let Some(l) = lost(conn, hash)? else {
         return Ok(Found::Never);
     };
     let tried = store.export.restore.tried.get(hash);
     let mut writers: Vec<String> = vec![];
     let candidates = std::iter::once(store.server_id.clone())
         .chain(history::server_ids(conn)?)
-        .chain(
-            store
-                .import
-                .segrefs()
-                .filter(|s| s.header().branch == branch)
-                .map(|s| s.header().writer_id.clone()),
-        );
+        .chain(history::segment_writers(conn)?.into_iter().rev())
+        .chain(store.import.segrefs().map(|s| s.header().writer_id.clone()));
     for id in candidates {
         if !writers.contains(&id) && !tried.is_some_and(|t| t.contains(&id)) {
             writers.push(id);
@@ -173,29 +232,33 @@ fn reproduce(store: &Store, hash: &str) -> Result<Found, StoreError> {
     if writers.is_empty() {
         return Ok(Found::Tried(writers));
     }
-    let (first, last) = (to_u64(first)?, to_u64(last)?);
-    let rows = records(conn, &branch, first, last)?;
-    if rows.len() as u64 != last.saturating_sub(first) + 1 {
+    let rows = records(conn, &l.branch, l.first, l.last)?;
+    if rows.len() as u64 != l.last.saturating_sub(l.first) + 1 {
         return Ok(Found::Never);
     }
     // A branch without its `branch` record in the index cannot be encoded.
-    let Ok(prep) = Prep::of(store, &branch, first) else {
+    let Ok(prep) = Prep::of(store, &l.branch, l.first) else {
         return Ok(Found::Never);
     };
-    for prev in predecessors(conn, &branch, first)? {
+    for prev in predecessors(conn, &l.branch, l.first)? {
         for writer in &writers {
-            let encoded =
-                prep.clone()
-                    .restoring(writer)
-                    .encode(&branch, &rows, u64::MAX, prev.clone());
-            let Ok(a) = encoded else {
-                continue;
+            let p = prep.clone().restoring(writer);
+            let encoded = match &l.replaces {
+                Some(r) => p.encode_pack(&l.branch, &rows, l.epoch, prev.clone(), r.clone()),
+                None => p
+                    .encode(&l.branch, &rows, u64::MAX, prev.clone())
+                    .ok()
+                    .filter(|a| a.last_seq == l.last)
+                    .map(|a| (a.name, a.bytes, a.hash)),
             };
-            if a.hash == hash && a.name == name && a.last_seq == last {
+            if let Some((name, bytes, h)) = encoded
+                && h == l.hash
+                && name == l.name
+            {
                 return Ok(Found::Job(Job {
-                    dir: segments_root(&store.project_dir).join(&branch),
+                    dir: segments_root(&store.project_dir).join(&l.branch),
                     name,
-                    bytes: a.bytes,
+                    bytes,
                 }));
             }
         }
