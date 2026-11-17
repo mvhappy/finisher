@@ -72,6 +72,16 @@ struct Graphic {
 
 impl Graphic {
     fn new(animation: Value) -> Graphic {
+        let fill = ("fill".to_string(), ParamValue::Text("#00ff00".into()));
+        Graphic::with(animation, &[("fill", "color")], BTreeMap::from([fill]))
+    }
+
+    /// A template declaring `slots` (id, kind), used by an item overriding `overrides`.
+    fn with(
+        animation: Value,
+        slots: &[(&str, &str)],
+        overrides: BTreeMap<String, ParamValue>,
+    ) -> Graphic {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("title.lottie");
         fin_probe::fixtures::write_dotlottie(&path, &animation, true);
@@ -90,10 +100,13 @@ impl Graphic {
                     height: 100,
                     rate: Rational::from_int(30),
                     duration: Rational::from_int(1),
-                    slots: vec![SlotSpec {
-                        id: "fill".into(),
-                        kind: "color".into(),
-                    }],
+                    slots: slots
+                        .iter()
+                        .map(|(id, kind)| SlotSpec {
+                            id: (*id).into(),
+                            kind: (*kind).into(),
+                        })
+                        .collect(),
                     fonts: Vec::new(),
                 }),
                 font: None,
@@ -109,10 +122,7 @@ impl Graphic {
                 mode: InsertMode::Ripple,
                 body: ItemBody::Graphic {
                     asset: "$g".into(),
-                    slots: BTreeMap::from([(
-                        "fill".to_string(),
-                        ParamValue::Text("#00ff00".into()),
-                    )]),
+                    slots: overrides,
                     source_in: Rational::zero(),
                 },
             }
@@ -269,20 +279,58 @@ fn look_draws_graphic() {
     let reference = fin_compositor::reference::render(&plan, &mut src, OUT).rgba8;
     let t1 = compare::t1(&rgba, &reference);
     assert!(compare::passes(&t1), "T1: {t1:?}");
-    // The slot's green is drawn on the left, the template's blue on the right: the squares'
-    // centres (template x 60 and 230 of 300) at 6.4 / 3 output px a template px about the
-    // frame's centre.
+    // The slot's green is drawn on the left, the template's blue on the right.
+    assert_squares(&rgba, 1);
+}
+
+/// The template's two squares at the centre row of a look: the left one mostly channel `left`
+/// (0 red, 1 green), the right one blue. Their centres (template x 60 and 230 of 300) are at
+/// 6.4 / 3 output px a template px about the frame's centre.
+fn assert_squares(rgba: &[u8], left: usize) {
     let at_px = |x: u32, y: u32| {
         let i = ((y * OUT.width + x) * 4) as usize;
         [rgba[i], rgba[i + 1], rgba[i + 2]]
     };
-    let left = at_px(OUT.width / 2 - 192, OUT.height / 2);
-    let right = at_px(OUT.width / 2 + 171, OUT.height / 2);
-    assert!(left[1] > 200 && left[0] < 40 && left[2] < 40, "{left:?}");
-    assert!(
-        right[2] > 200 && right[0] < 40 && right[1] < 40,
-        "{right:?}"
-    );
+    let l = at_px(OUT.width / 2 - 192, OUT.height / 2);
+    let r = at_px(OUT.width / 2 + 171, OUT.height / 2);
+    let only =
+        |px: [u8; 3], k: usize| (0..3).all(|c| if c == k { px[c] > 200 } else { px[c] < 40 });
+    assert!(only(l, left), "left {l:?}");
+    assert!(only(r, 2), "right {r:?}");
+}
+
+/// A slot the template declares but no layer uses: thorvg refuses a slot document naming only
+/// such slots, so the look leaves an override of it out (nothing draws through it) and draws
+/// the rest: the template's own red with only the unused slot set, the item's green beside it.
+#[test]
+fn unused_slot_override_left_out_at_look() {
+    if !gpu_or_skip("unused_slot_override_left_out_at_look") {
+        return;
+    }
+    let mut anim = template(&[]);
+    anim["slots"]["unused"] = json!({ "p": { "a": 0, "k": 40 } });
+    let unused = ("unused".to_string(), ParamValue::Number(25.0));
+    let green = ("fill".to_string(), ParamValue::Text("#00ff00".into()));
+    for (overrides, left) in [
+        (BTreeMap::from([unused.clone()]), 0),
+        (BTreeMap::from([unused, green]), 1),
+    ] {
+        let slots = [("fill", "color"), ("unused", "number")];
+        let fx = Graphic::with(anim.clone(), &slots, overrides);
+        let at = Rational::zero();
+        assert!(
+            fx.plan(at).layers[0]
+                .graphic
+                .as_ref()
+                .unwrap()
+                .slots
+                .contains_key("unused")
+        );
+        let job = fx.job();
+        let (res, rgba) = look(&job, &fx.params(at));
+        assert!(res.skipped.is_empty(), "{:?}", res.skipped);
+        assert_squares(&rgba, left);
+    }
 }
 
 #[test]

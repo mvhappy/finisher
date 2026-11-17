@@ -348,14 +348,14 @@ fn with_texts(
     Ok(())
 }
 
-/// The layer's other slots as one document (`None`: the template's own values), within `b`,
-/// and what thorvg keeps of it once applied.
-fn slot_document(
+/// The layer's other slot values (none: the template's own), within `b`, and what thorvg keeps
+/// of them once applied.
+fn slot_values(
     t: &Loaded,
     g: &GraphicPlan,
     b: &mut Budget,
     ctx: &Ctx<'_>,
-) -> Result<(Option<String>, u64), LayerIssue> {
+) -> Result<(BTreeMap<String, SlotValue>, u64), LayerIssue> {
     let mut values = BTreeMap::new();
     let mut assets = Vec::new();
     for (id, v) in &g.slots {
@@ -381,8 +381,44 @@ fn slot_document(
     }
     b.reserve(budget::slot_doc_cost(&sizes), "slot document")
         .map_err(issue)?;
-    let doc = lottie::slots_json(&values, &t.prepared.slots).map_err(issue)?;
-    Ok((doc, budget::kept_slots_cost(&sizes)))
+    Ok((values, budget::kept_slots_cost(&sizes)))
+}
+
+/// Sets `values` (slots of `known`) on `template` as one document, or its own values for none.
+/// A template may declare slots no property of it uses, and thorvg refuses a document naming
+/// only those (`INVALID_ARGUMENT`): then each value is tried alone and the ones it takes are set
+/// together, the rest left out, as nothing draws through them (`media.templateCheck`'s rule,
+/// 6D Task 24). Any other refusal is the error.
+fn apply_slots(
+    template: &mut Template,
+    values: BTreeMap<String, SlotValue>,
+    known: &[String],
+) -> Result<(), CoreError> {
+    let unbound = |e: &CoreError| e.details["result"] == lottie::INVALID_ARGUMENT;
+    let Some(doc) = lottie::slots_json(&values, known)? else {
+        return template.clear_slots();
+    };
+    match template.set_slots(&doc) {
+        Err(e) if unbound(&e) => {}
+        done => return done,
+    }
+    let mut bound = BTreeMap::new();
+    for (id, v) in values {
+        let one = BTreeMap::from([(id, v)]);
+        let Some(doc) = lottie::slots_json(&one, known)? else {
+            continue;
+        };
+        match template.set_slots(&doc) {
+            Ok(()) => bound.extend(one),
+            Err(e) if unbound(&e) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    template.clear_slots()?;
+    match lottie::slots_json(&bound, known)? {
+        Some(doc) => template.set_slots(&doc),
+        None => Ok(()),
+    }
 }
 
 /// The slot key: what the slot document depends on besides the template.
@@ -446,13 +482,10 @@ pub(super) fn picture<'a>(
             if t.applied.as_deref() != Some(key.as_str()) {
                 // The document applied stays until this one replaces it (reserved in
                 // `with_texts`).
-                let (doc, kept) = slot_document(t, g, &mut b, ctx)?;
+                let (values, kept) = slot_values(t, g, &mut b, ctx)?;
                 let (template, _) = t.template.as_mut().expect("loaded above");
                 t.applied = None;
-                match doc {
-                    Some(doc) => template.set_slots(&doc).map_err(issue)?,
-                    None => template.clear_slots().map_err(issue)?,
-                }
+                apply_slots(template, values, &t.prepared.slots).map_err(issue)?;
                 t.applied = Some(key.clone());
                 t.kept_slots = kept;
             }
