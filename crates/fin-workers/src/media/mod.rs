@@ -58,6 +58,8 @@ use fin_jobs::{JobError, KindVersion, Retry, StartJob};
 use fin_media::jobs::BackendAvoid;
 use serde_json::Value;
 
+#[cfg(all(test, windows))]
+mod adapter_tests;
 mod audio_src;
 mod backends;
 mod caps;
@@ -165,7 +167,32 @@ impl Warm {
             self.sources.close_all();
             self.avoid = avoid;
         }
-        self.backends = self.probe.avoiding(&self.avoid);
+        self.backends = self
+            .probe
+            .avoiding(&self.avoid)
+            .on_adapter(self.backends.adapter());
+        self.bind_adapter();
+    }
+
+    /// Binds every decoder and encoder session the job opens to the compositor's adapter, once
+    /// the worker's GPU is open (plan 6B-1 Task 6, arch §27.3: a Media Foundation decoder makes
+    /// its D3D11 device on it); before that, the OS's default adapter. Sources opened on another
+    /// adapter are closed (their decoder's device is there).
+    pub(crate) fn bind_adapter(&mut self) {
+        let want = self.gpu.as_ref().map(|g| adapter_binding(&g.gpu));
+        if want != self.backends.adapter() {
+            self.sources.close_all();
+            self.backends = self.backends.on_adapter(want);
+        }
+    }
+}
+
+/// The compositor's adapter as a codec session names it: PCI ids and, on Windows' D3D12, its
+/// LUID.
+pub(crate) fn adapter_binding(gpu: &fin_compositor::Gpu) -> fin_codecs::AdapterBinding {
+    fin_codecs::AdapterBinding {
+        id: gpu.adapter_id(),
+        luid: gpu.luid(),
     }
 }
 
