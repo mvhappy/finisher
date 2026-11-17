@@ -1,5 +1,5 @@
-//! Audio container writers for tests (feature `fixtures`): AIFF, CAF-`lpcm`, FLAC (verbatim
-//! subframes), Ogg (Vorbis silence, Opus around given packets) and MP3 (silent Layer III frames,
+//! Audio container writers for tests (feature `fixtures`): AIFF, CAF (`lpcm`, AAC packets),
+//! FLAC (verbatim subframes), Ogg (Vorbis silence, Opus around given packets) and MP3 (silent Layer III frames,
 //! with or without a Xing/LAME frame). A **`fin-codecs`-free copy** of `fin-codecs`'
 //! `audio::testing` writers (6C plan Task 17: `fin-probe` must not link `fin-codecs`); keep the
 //! two in step. Each writer takes interleaved `f32` frames in `[-1, 1]`; nothing is committed,
