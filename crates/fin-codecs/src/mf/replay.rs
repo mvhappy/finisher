@@ -18,7 +18,7 @@ pub(super) const MAX_DEPTH: usize = 16;
 /// keyframe), so a lost device can make every outstanding picture again.
 #[derive(Default)]
 pub(super) struct History {
-    runs: VecDeque<Vec<(Vec<u8>, i64, bool)>>,
+    pub(super) runs: VecDeque<Vec<(Vec<u8>, i64, bool)>>,
     bytes: usize,
     /// The first run kept starts at a keyframe and nothing was dropped since.
     pub(super) whole: bool,
@@ -27,13 +27,13 @@ pub(super) struct History {
 impl History {
     /// Adds a packet; a keyframe starts a run, and runs before it with nothing outstanding
     /// (`pending`) are dropped (their pts leave `given` too). Past the bounds the history is
-    /// dropped (no replay until the next keyframe) and so is what was outstanding.
+    /// dropped (no replay until the next keyframe); what was outstanding stays so.
     pub(super) fn push(
         &mut self,
         data: &[u8],
         pts: i64,
         key: bool,
-        pending: &mut BTreeSet<i64>,
+        pending: &BTreeSet<i64>,
         given: &mut HashSet<i64>,
     ) {
         if key {
@@ -64,8 +64,9 @@ impl History {
             .push((data.to_vec(), pts, key));
         let packets: usize = self.runs.iter().map(Vec::len).sum();
         if packets > REPLAY_PACKETS || self.bytes > REPLAY_BYTES {
+            // Pictures still inside the MFT stay outstanding: a replay that cannot make them
+            // again is refused (`covers`) until they come out.
             *self = History::default();
-            pending.clear();
             given.clear();
         }
     }
@@ -139,11 +140,22 @@ mod tests {
         // A picture the history does not hold cannot be made again.
         pending.insert(-7);
         assert!(!h.covers(&pending));
-        // Past the bounds there is no replay, and nothing is outstanding.
+        // Past the bounds there is no replay; an older picture still inside the MFT stays
+        // outstanding, so a later run does not cover a loss until it comes out.
+        pending.clear();
+        pending.insert(5);
         for i in 0..REPLAY_PACKETS as i64 {
             push(&mut h, &mut pending, &mut given, 10 + i, false);
         }
         assert!(!h.whole && h.packets().count() == 0);
+        pending.retain(|&t| t == 5);
+        push(&mut h, &mut pending, &mut given, 5_000, true);
+        assert!(
+            !h.covers(&pending),
+            "picture 5 is outstanding and not in the history"
+        );
+        pending.remove(&5);
+        assert!(h.covers(&pending));
     }
 
     #[test]

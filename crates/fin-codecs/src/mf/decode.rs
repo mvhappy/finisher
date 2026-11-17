@@ -368,13 +368,17 @@ impl MfDecoder {
         self.session = Session::open(self.mf, &self.spec)?;
         self.sessions += 1;
         self.rebuilt = Some(Instant::now());
-        let packets: Vec<_> = self.history.packets().cloned().collect();
-        for (data, pts, key) in &packets {
+        // The history is moved out for the replay (no copy of up to `REPLAY_BYTES`) and back.
+        let runs = std::mem::take(&mut self.history.runs);
+        let mut result = Ok(());
+        for (data, pts, key) in runs.iter().flatten() {
             if let Err(e) = self.feed(data, *pts, *key) {
-                return Err(format::decode_failed(self.name(), e, frame));
+                result = Err(format::decode_failed(self.name(), e, frame));
+                break;
             }
         }
-        Ok(())
+        self.history.runs = runs;
+        result
     }
 
     fn fail(&mut self, hr: Hr) -> Result<(), CoreError> {
@@ -413,7 +417,7 @@ impl VideoDecoder for MfDecoder {
             .unwrap_or_else(|| self.framing.is_key(data));
         self.sent += 1;
         self.history
-            .push(data, pts, key, &mut self.pending, &mut self.given);
+            .push(data, pts, key, &self.pending, &mut self.given);
         match self.feed(data, pts, key) {
             Ok(()) => Ok(()),
             Err(hr) => self.fail(hr),
