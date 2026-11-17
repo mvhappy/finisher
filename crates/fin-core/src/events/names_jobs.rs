@@ -51,6 +51,7 @@ pub static JOB_KINDS: NameTable = NameTable::new(
         "media.matteEncode",
         "media.testMatteProducer",
         "media.render",
+        "media.previewFrames",
     ],
 );
 

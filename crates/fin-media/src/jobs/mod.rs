@@ -14,7 +14,7 @@
 //! [`manifest`] (the job inputs), [`proxy`] (`media.proxy`, 6B-1), [`thumbs`] (`media.thumbs`, 6B-1), [`pcm`]
 //! (`media.pcm`, 6C), [`wave`] (`media.waveform`, 6C), [`listen`] (`media.listen`, 6C),
 //! [`svg_check`] (`media.svgCheck`, 6D), [`matte`] (`media.matteEncode`, 6D), [`render`]
-//! (`media.render`, 6E).
+//! (`media.render`, 6E), [`preview_frames`] (`media.previewFrames`, 6F).
 
 pub mod caps;
 pub mod listen;
@@ -22,6 +22,7 @@ pub mod look;
 pub mod manifest;
 pub mod matte;
 pub mod pcm;
+pub mod preview_frames;
 pub mod probe;
 pub mod proxy;
 pub mod render;
@@ -37,6 +38,7 @@ pub use look::*;
 pub use manifest::*;
 pub use matte::*;
 pub use pcm::*;
+pub use preview_frames::*;
 pub use probe::*;
 pub use proxy::*;
 pub use render::*;

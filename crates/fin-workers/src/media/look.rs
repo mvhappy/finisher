@@ -71,7 +71,7 @@ pub(super) fn open_gpu(warm: &mut Warm, probe: bool) -> Result<&mut GpuState, Jo
     Ok(warm.gpu.as_mut().expect("just made"))
 }
 
-fn mismatch(t: fin_core::Rational, want: Option<&str>, got: &str) -> JobError {
+pub(super) fn mismatch(t: fin_core::Rational, want: Option<&str>, got: &str) -> JobError {
     let reason = if want.is_some() { "hash" } else { "noSample" };
     JobError::new(
         "PLAN_MISMATCH",

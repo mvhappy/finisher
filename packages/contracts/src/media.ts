@@ -217,3 +217,23 @@ export const MediaThumbsSuccess = Schema.Unknown;
  */
 export const MediaUrlPayload = Schema.Struct({ key: Schema.String, file: Schema.String });
 export const MediaUrlSuccess = Schema.Struct({ url: Schema.String, expiresAt: Schema.Number });
+
+/**
+ * 6F Task 19 (Decision 22; spec §12): frames of `timeline` at `at` (1 to 8 rational times within
+ * the timeline) drawn by the server through the look pipeline (proxies first), each a lossless WebP
+ * whose longest side is `maxSide` (1 to 960, 640 by default; never enlarged) in its own media cache
+ * entry. `layers`: draw only these items, on transparent black with straight alpha (the Lottie
+ * rasters of the preview); every layer when absent. `branch` defaults to `main`. Cached frames
+ * answer at once; the others are drawn by a `media.previewFrames` job (after the capability answer
+ * that pins the GPU adapter) and waited for. Needs `project.read`.
+ */
+export const MediaPreviewFramesPayload = Schema.Struct({
+  projectId: Schema.String,
+  timeline: Schema.String,
+  branch: Schema.optional(Schema.String),
+  at: Schema.Array(Schema.String),
+  maxSide: Schema.optional(Schema.Number),
+  layers: Schema.optional(Schema.Array(Schema.String)),
+});
+/** `{timeline, rev, frames: [{at, key, file, width, height, plan, cached}], job?, skipped?}`: `media.url {key, file}` fetches a frame. */
+export const MediaPreviewFramesSuccess = Schema.Unknown;

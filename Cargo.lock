@@ -1713,6 +1713,7 @@ dependencies = [
  "fin-testfonts",
  "fin-text",
  "fin-workers",
+ "image-webp",
  "libc",
  "png",
  "serde",
