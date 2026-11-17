@@ -168,7 +168,7 @@ fn host_methods_are_named() {
         assert_eq!(HostMethod::from_name(name), Some(m));
         assert_eq!(round::<HostMethod>(json!(name)), m);
     }
-    assert_eq!(HostMethod::from_name("job.submit"), None);
+    assert_eq!(HostMethod::from_name("media.frames"), None);
 }
 
 #[test]

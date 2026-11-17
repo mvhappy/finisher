@@ -1,0 +1,4 @@
+# Packages removed from the resolution for licence reasons (README.md, "Licences").
+# Neither is used by the export: they decode and resample audio files.
+soxr        # LGPL-2.1-or-later (python-soxr and the libsoxr it bundles)
+soundfile   # BSD-3-Clause, but its wheels bundle libsndfile (LGPL-2.1-or-later)

@@ -11,6 +11,7 @@ use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
+use super::analyzers::AnalyzerContribution;
 use crate::contribution::ContributionKind;
 use crate::protocol::HookEvent;
 use crate::schema_subset::SchemaSubset;
@@ -81,6 +82,12 @@ pub struct Contributes {
     /// `Some` whenever the key is present, even empty: an unconsumable kind is refused by
     /// its presence.
     pub hooks: Option<Vec<HookContribution>>,
+    /// Analyzers (pl §4.2, plan 8C): typed and checked; consumable from the minor 8C Task 15a
+    /// takes.
+    pub analyzers: Vec<AnalyzerContribution>,
+    /// Whether the `analyzers` key is present, even empty: a host that does not consume the
+    /// kind refuses it by presence (as `hooks`).
+    analyzers_present: bool,
     unsupported: Vec<String>,
 }
 
@@ -105,6 +112,9 @@ impl Contributes {
         if self.hooks.is_some() {
             v.push(ContributionKind::Hooks);
         }
+        if self.analyzers_present || !self.analyzers.is_empty() {
+            v.push(ContributionKind::Analyzers);
+        }
         v
     }
 
@@ -127,6 +137,9 @@ impl Serialize for Contributes {
         }
         if let Some(hooks) = &self.hooks {
             m.serialize_entry(ContributionKind::Hooks.key(), hooks)?;
+        }
+        if self.analyzers_present || !self.analyzers.is_empty() {
+            m.serialize_entry(ContributionKind::Analyzers.key(), &self.analyzers)?;
         }
         m.end()
     }
@@ -157,6 +170,11 @@ impl<'de> Deserialize<'de> for Contributes {
                             .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
                     );
                 }
+                "analyzers" => {
+                    c.analyzers = serde_json::from_value(value)
+                        .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?;
+                    c.analyzers_present = true;
+                }
                 _ => c.unsupported.push(key),
             }
         }
@@ -179,6 +197,8 @@ struct ContributesSchema {
     commands: Vec<CommandContribution>,
     #[serde(default)]
     hooks: Vec<HookContribution>,
+    #[serde(default)]
+    analyzers: Vec<AnalyzerContribution>,
 }
 
 impl JsonSchema for Contributes {

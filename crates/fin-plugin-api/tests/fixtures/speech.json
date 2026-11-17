@@ -1,0 +1,83 @@
+{
+  "manifestVersion": 1,
+  "id": "@finisher/speech",
+  "version": "0.1.0",
+  "kind": "code",
+  "hostApi": "^1.2",
+  "license": "MIT",
+  "publisher": { "name": "Finisher" },
+  "messages": "i18n",
+  "locales": ["en"],
+  "platforms": ["linux-x64"],
+  "runtime": { "type": "native", "exec": { "linux-x64": "bin/linux-x64/fin-analyze" } },
+  "permissions": [{ "perm": "media:read" }],
+  "contributes": {
+    "analyzers": [
+      {
+        "id": "speech",
+        "version": "0.1.0+s1",
+        "artifact": "transcript",
+        "kv": 1,
+        "inputs": { "type": "audio", "rate": 16000, "channels": 1 },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "language": { "type": "string", "enum": ["en", "uk", "de", "es", "fr", "pt-BR"], "description": "speech.param.language" },
+            "endRule": { "type": "string", "enum": ["rawCtc"], "description": "speech.param.endRule" }
+          }
+        },
+        "defaults": { "endRule": "rawCtc" },
+        "appliesTo": { "languages": [], "media": ["audio", "video"] },
+        "resources": { "memoryMiB": 8192, "threads": 4 },
+        "models": ["silero-vad", "parakeet-tdt-0.6b-v2", "whisper-large-v3-turbo", "wav2vec2-base-960h"],
+        "stage": { "library": true, "default": true, "dependsOn": ["pcm16m"] }
+      }
+    ]
+  },
+  "models": [
+    {
+      "id": "silero-vad",
+      "url": "https://models.example.org/silero/silero_vad.onnx",
+      "sha256": "4610c229a70a8fcb538134ac71982d549674b8d49ae00352d0ac8575ffa09a25",
+      "bytes": 2327524,
+      "license": "MIT",
+      "purpose": "speech.model.vad"
+    },
+    {
+      "id": "parakeet-tdt-0.6b-v2",
+      "files": [
+        { "name": "encoder.onnx", "url": "https://models.example.org/parakeet/encoder.onnx", "sha256": "cdf69b25a417e25753dc086819d2cdfd3939f7d0e175136812e936284bebb4a4", "bytes": 2400000000 },
+        { "name": "encoder.onnx.data", "url": "https://models.example.org/parakeet/encoder.onnx.data", "sha256": "67765ea11a942cd4e55c913f78c07c00f2a3894bfbca89c1c0505b6b04c39300", "bytes": 100000000 },
+        { "name": "decoder_joint.onnx", "url": "https://models.example.org/parakeet/decoder_joint.onnx", "sha256": "8d1a978e876ce55710d5c4bc7b8f41232d200ede5bbb29d7370c3bc55d48a519", "bytes": 72000000 },
+        { "name": "vocab.txt", "url": "https://models.example.org/parakeet/vocab.txt", "sha256": "0717031b935f131e7a4974ff41f4511bbd630b61dd1a813d47a214106b9ec14b", "bytes": 9000 }
+      ],
+      "sha256": "96a3496ffa86dde3a2aaeeb2b637e535348620ed2ea0a827edde5baa7d7aaaa7",
+      "bytes": 2572009000,
+      "license": "CC-BY-4.0",
+      "attribution": "Parakeet-TDT 0.6B v2 by NVIDIA, CC BY 4.0; converted to ONNX",
+      "purpose": "speech.model.asrEn"
+    },
+    {
+      "id": "whisper-large-v3-turbo",
+      "files": [
+        { "name": "decoder.onnx", "url": "https://models.example.org/whisper/decoder.onnx", "sha256": "aeefbb670b0875997e7748e0f26be80a7d859410202123635792e413f8d0dfbe", "bytes": 700000000 },
+        { "name": "encoder.onnx", "url": "https://models.example.org/whisper/encoder.onnx", "sha256": "dc7c811b9561739d9b75bb3e9e1715970a868834e62251b0b9ca02e74d0f42c9", "bytes": 2500000000 },
+        { "name": "encoder.onnx.data", "url": "https://models.example.org/whisper/encoder.onnx.data", "sha256": "318aadfe85eb7669ff9b330ebdacdf816412f338d3c4a6b89c8169d719f11be6", "bytes": 800000000 },
+        { "name": "tokenizer.json", "url": "https://models.example.org/whisper/tokenizer.json", "sha256": "a721dbc8d16825a64a51a444cf567374830a57a6a38cf72443af78c0bdc22851", "bytes": 2400000 }
+      ],
+      "sha256": "b4805f9b45f05bd5a668c1299233f284a77d3b821364b374ad2a5791d6dfe874",
+      "bytes": 4002400000,
+      "license": "MIT",
+      "purpose": "speech.model.asr"
+    },
+    {
+      "id": "wav2vec2-base-960h",
+      "url": "https://models.example.org/wav2vec2/model.onnx",
+      "sha256": "62875c10791d67dcce0e8177080ca3dadc6687662647db8f9113d999e7d4acdc",
+      "bytes": 377000000,
+      "license": "Apache-2.0",
+      "purpose": "speech.model.align"
+    }
+  ]
+}

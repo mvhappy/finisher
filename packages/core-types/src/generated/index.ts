@@ -224,6 +224,79 @@ export type StopReason = "endTurn" | "toolUse" | "maxTokens" | "stopSequence" | 
  */
 export type Align = "left" | "center" | "right";
 /**
+ * What an artifact is. A closed enum: `transcript` is made in 8C; the others are reserved by
+ * name for 8D–8F (they parse, and the host refuses them `ANALYZER_NOT_FOUND` until their batch).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ArtifactKind".
+ */
+export type ArtifactKind = "transcript" | "scenes" | "loudness" | "audioClasses" | "beats" | "tracks" | "cropPath";
+/**
+ * An analysis artifact: `ar:<kind>:<hex16>`, the hex being the first 16 lower-case hex digits of BLAKE3 over the recipe's canonical JSON.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ArtifactRef".
+ */
+export type ArtifactRef = string;
+/**
+ * `analysis.get`'s reply: a file in `in/`, or one page.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AnalysisGetReply".
+ */
+export type AnalysisGetReply =
+  | {
+      bytes: number;
+      contentBlake3: string;
+      /**
+       * A plain name in this job's `in/` (`artifact-<n>.json`).
+       */
+      file: string;
+    }
+  | {
+      /**
+       * The whole artifact's size.
+       */
+      bytes: number;
+      contentBlake3: string;
+      /**
+       * Base64 of this page's bytes.
+       */
+      data: string;
+      page: number;
+      pages: number;
+    };
+/**
+ * The runtime's provider class: part of the recipe, since GPU results differ (pl §8.1).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RuntimeProvider".
+ */
+export type RuntimeProvider = "cpu" | "gpu";
+/**
+ * The media an analyzer applies to.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MediaKind".
+ */
+export type MediaKind = "audio" | "video";
+/**
+ * What an analyzer reads.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AnalyzerInputs".
+ */
+export type AnalyzerInputs =
+  | {
+      channels: number;
+      rate: number;
+      type: "audio";
+    }
+  | {
+      kinds: ArtifactKind[];
+      type: "artifacts";
+    };
+/**
  * The safe-zone edge a caption block is placed against.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -1156,21 +1229,6 @@ export type CaptionAnimation = "none" | "pop" | "karaoke" | "fade" | "slideUp";
  */
 export type ArchiveFormat = "zip";
 /**
- * What an artifact is. A closed enum: `transcript` is made in 8C; the others are reserved by
- * name for 8D–8F (they parse, and the host refuses them `ANALYZER_NOT_FOUND` until their batch).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "ArtifactKind".
- */
-export type ArtifactKind = "transcript" | "scenes" | "loudness" | "audioClasses" | "beats" | "tracks" | "cropPath";
-/**
- * An analysis artifact: `ar:<kind>:<hex16>`, the hex being the first 16 lower-case hex digits of BLAKE3 over the recipe's canonical JSON.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "ArtifactRef".
- */
-export type ArtifactRef = string;
-/**
  * How a mapped file may be used.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -1514,6 +1572,13 @@ export type ProjectId = string;
  * via the `definition` "DefaultValue".
  */
 export type DefaultValue = null | boolean | number | [number, number] | string;
+/**
+ * How `analysis.get` delivers an artifact.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Delivery".
+ */
+export type Delivery = "file" | "inline";
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "DeviceAccess".
@@ -1976,12 +2041,21 @@ export type HookReply =
       text: string;
     };
 /**
- * The host methods of host API 1.1.
+ * The host methods: host API 1.1's and 8C's.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "HostMethod".
  */
-export type HostMethod = "project.snapshot" | "project.view" | "net.fetch" | "net.read" | "log";
+export type HostMethod =
+  | "project.snapshot"
+  | "project.view"
+  | "net.fetch"
+  | "net.read"
+  | "log"
+  | "media.pcm"
+  | "analysis.get"
+  | "analysis.find"
+  | "job.submit";
 /**
  * A message from the host to a worker or a helper.
  *
@@ -2635,13 +2709,6 @@ export type PurgeSelector =
       before: number;
     };
 /**
- * The runtime's provider class: part of the recipe, since GPU results differ (pl §8.1).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "RuntimeProvider".
- */
-export type RuntimeProvider = "cpu" | "gpu";
-/**
  * What a record does (spec §4.2). Sub-project 4A writes only edits; 4B adds the rest up to
  * `branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3).
  *
@@ -3133,6 +3200,332 @@ export interface AgentTurn {
   upstream?: Name;
   upstreamHash?: Hashed;
   weights: Weights;
+}
+/**
+ * `analysis.find` (reach-checked): the newest artifact of `kind` for the input whose recipe
+ * matches this host's runtime class.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AnalysisFind".
+ */
+export interface AnalysisFind {
+  fingerprint: string;
+  kind: ArtifactKind;
+}
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AnalysisFindReply".
+ */
+export interface AnalysisFindReply {
+  ref?: ArtifactRef;
+}
+/**
+ * `analysis.get` (`project:read` or `media:read`, reach-checked). Inline pages are at most
+ * the context's `pageBytes` before base64; page 0's reply carries `contentBlake3`, which every
+ * later request sends as `expect` (a changed artifact is `ARTIFACT_STALE`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AnalysisGet".
+ */
+export interface AnalysisGet {
+  /**
+   * How `analysis.get` delivers an artifact.
+   */
+  delivery?: "file" | "inline";
+  /**
+   * Inline only: page 0's `contentBlake3`, for every later page.
+   */
+  expect?: string;
+  /**
+   * Inline only: the page (0 when absent).
+   */
+  page?: number;
+  ref: ArtifactRef;
+}
+/**
+ * What the analyzer reads: the input and what the host knows of it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AnalyzeInput".
+ */
+export interface AnalyzeInput {
+  /**
+   * The input's duration in milliseconds: every time in the artifact is within it.
+   */
+  durationMs: number;
+  /**
+   * The source's content fingerprint (`media.pcm` takes it).
+   */
+  fingerprint: string;
+  /**
+   * The content language (BCP 47) the request or the project names; absent: detect.
+   */
+  language?: string;
+}
+/**
+ * An `analyze` v1 job's result.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AnalyzeResult".
+ */
+export interface AnalyzeResult {
+  artifacts: ArtifactOut[];
+}
+/**
+ * One artifact the analyzer wrote.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ArtifactOut".
+ */
+export interface ArtifactOut {
+  /**
+   * The file's size, as written through the SDK's declared-size writer.
+   */
+  bytes: number;
+  /**
+   * BLAKE3 of the file's bytes, 64 lower-case hex digits.
+   */
+  contentBlake3: string;
+  /**
+   * A plain name in this job's `out/` ([`output_name_ok`]); the host joins it itself.
+   */
+  file: string;
+  kind: ArtifactKind;
+}
+/**
+ * An `analyze` v1 job's params.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AnalyzeRun".
+ */
+export interface AnalyzeRun {
+  /**
+   * The analyzer contribution's id in the plugin's manifest.
+   */
+  analyzer: string;
+  /**
+   * The artifact this job makes (its recipe's id; the job's dedupe key).
+   */
+  artifact: ArtifactRef;
+  input: AnalyzeInput;
+  models: ModelPath[];
+  /**
+   * The resolved params, defaults included (the recipe's `spec.params`).
+   */
+  params: unknown;
+  recipe: Recipe;
+}
+/**
+ * One model the job may read: one directory per model, the graph and its external data side
+ * by side under their manifest names (Decision 10), granted read-only.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ModelPath".
+ */
+export interface ModelPath {
+  /**
+   * The verified model directory (absolute).
+   */
+  dir: string;
+  /**
+   * The file names in `dir`.
+   */
+  files: string[];
+  /**
+   * The manifest's model id.
+   */
+  id: string;
+  /**
+   * The model's (or file set's) SHA-256.
+   */
+  sha256: string;
+}
+/**
+ * Everything that can change an artifact's content (pl §8.1).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Recipe".
+ */
+export interface Recipe {
+  input: RecipeInput;
+  runtime: RuntimeClass;
+  spec: RecipeSpec;
+}
+/**
+ * Where the analyzed input came from on this machine.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RecipeInput".
+ */
+export interface RecipeInput {
+  feed: FeedRef;
+  /**
+   * The source's content fingerprint.
+   */
+  fingerprint: string;
+  /**
+   * The stream index within the source.
+   */
+  stream: number;
+}
+/**
+ * The audio (or frame) feed the analyzer read: 6C's `pcm16m` key and stage versions
+ * (media §7.2: stage version `<recipe>.<RENDER_VERSION>.<AUDIO_VERSION>`) and the decoder
+ * class that produced the samples. Shared with `fin-plugin-api`'s host calls.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FeedRef".
+ */
+export interface FeedRef {
+  audioVersion: number;
+  decoderClass: string;
+  recipe: string;
+  recipeVersion: number;
+  renderVersion: number;
+}
+/**
+ * The inference runtime that ran the models.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RuntimeClass".
+ */
+export interface RuntimeClass {
+  /**
+   * The ONNX Runtime version loaded.
+   */
+  ort: string;
+  provider: RuntimeProvider;
+}
+/**
+ * The portable part of a recipe: no fingerprint, no runtime class. fc §3.3's effect ABI 2
+ * `artifact` mode stores it as an item's input; each machine re-derives the full recipe.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RecipeSpec".
+ */
+export interface RecipeSpec {
+  /**
+   * The analyzer contribution's id.
+   */
+  analyzer: string;
+  /**
+   * The manifest's analyzer version (for `@finisher/speech`, `<semver>+s<SPEECH_VERSION>`).
+   */
+  analyzerVersion: string;
+  /**
+   * The models' SHA-256s (64 lower-case hex digits each); a set: the canonical form sorts it.
+   */
+  models: string[];
+  /**
+   * The resolved params, defaults included: an object of integers, strings, booleans,
+   * arrays and objects (no floats).
+   */
+  params: unknown;
+}
+/**
+ * One analyzer.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AnalyzerContribution".
+ */
+export interface AnalyzerContribution {
+  appliesTo: AppliesTo;
+  /**
+   * The kind of artifact it makes (one per job in 8C).
+   */
+  artifact: ArtifactKind;
+  /**
+   * The params' defaults: an object of values of `params` (its `required` aside). The host
+   * merges a request over them (`resolveAnalyzerParams`) and hashes the resolved values.
+   */
+  defaults?: unknown;
+  /**
+   * `[a-z][a-z0-9-]{0,31}`, unique in the plugin.
+   */
+  id: string;
+  inputs: AnalyzerInputs;
+  /**
+   * The version of that kind's format it writes (the transcript is kv 1).
+   */
+  kv: number;
+  /**
+   * Ids of the manifest's `models` this analyzer needs, each once.
+   */
+  models?: string[];
+  params: SchemaSubset;
+  resources: AnalyzerResources;
+  /**
+   * A library stage (`analyze:<plugin>:<analyzer>`), when it runs over library files.
+   */
+  stage?: StageDecl;
+  /**
+   * Semver, build metadata allowed (`@finisher/speech` writes `<semver>+s<SPEECH_VERSION>`);
+   * part of every recipe, so a new version re-keys every artifact.
+   */
+  version: string;
+}
+/**
+ * Which inputs an analyzer covers.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AppliesTo".
+ */
+export interface AppliesTo {
+  /**
+   * Content languages (BCP 47). **Absent: any** language the analyzer reports; **empty:
+   * none** (Decision 24: the bundled speech manifest lists no language until one passes
+   * the gate).
+   */
+  languages?: string[];
+  /**
+   * At least one, each once.
+   */
+  media: MediaKind[];
+}
+/**
+ * A command's argument schema: the JSON Schema subset of 8B Decision 13 (an object schema with `additionalProperties: false` at every object).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SchemaSubset".
+ */
+export interface SchemaSubset {
+  [k: string]: unknown;
+}
+/**
+ * What one job of the analyzer needs.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AnalyzerResources".
+ */
+export interface AnalyzerResources {
+  /**
+   * 1 to 16,384 MiB: the job's memory limit.
+   */
+  memoryMiB: number;
+  /**
+   * 1 to 64: intra-op threads it uses.
+   */
+  threads: number;
+}
+/**
+ * A library stage for the analyzer (5D; Decision 21).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "StageDecl".
+ */
+export interface StageDecl {
+  /**
+   * Whether attached libraries run it unless a person turns it off.
+   */
+  default?: boolean;
+  /**
+   * Stages that must be done for a file first (`pcm16m` for audio).
+   */
+  dependsOn?: string[];
+  /**
+   * Always `true` in 8C (the only stage kind).
+   */
+  library: boolean;
 }
 /**
  * The process run began (the journal opened with a purpose on, or one turned on). Platform
@@ -6048,15 +6441,6 @@ export interface CommandContribution {
   writes?: boolean;
 }
 /**
- * A command's argument schema: the JSON Schema subset of 8B Decision 13 (an object schema with `additionalProperties: false` at every object).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "SchemaSubset".
- */
-export interface SchemaSubset {
-  [k: string]: unknown;
-}
-/**
  * A command run: the host has checked `args` against the command's schema and pinned `rev`
  * to the head of `branch`. Decoded leniently (a field from a newer host is ignored).
  *
@@ -6218,6 +6602,7 @@ export interface ContentLight {
  * via the `definition` "Contributes".
  */
 export interface Contributes {
+  analyzers?: AnalyzerContribution[];
   captionStyles?: CaptionStyleContribution[];
   commands?: CommandContribution[];
   fontCatalogs?: FontCatalogContribution[];
@@ -6936,21 +7321,6 @@ export interface ExportPage {
   lines: Envelope[];
   next?: string;
   redacted?: boolean;
-}
-/**
- * The audio (or frame) feed the analyzer read: 6C's `pcm16m` key and stage versions
- * (media §7.2: stage version `<recipe>.<RENDER_VERSION>.<AUDIO_VERSION>`) and the decoder
- * class that produced the samples. Shared with `fin-plugin-api`'s host calls.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "FeedRef".
- */
-export interface FeedRef {
-  audioVersion: number;
-  decoderClass: string;
-  recipe: string;
-  recipeVersion: number;
-  renderVersion: number;
 }
 /**
  * Which entries to read. Empty fields match everything.
@@ -7836,6 +8206,7 @@ export interface PlanSource {
 /**
  * A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the
  * registry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,
+ * `modelLicence {model, license}` (a model off pl §18.2's list),
  * `registryStale {days}`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -8156,6 +8527,28 @@ export interface JobSpawnRequest {
   program: JobSpawnProgram;
   qos?: "normal" | "utility" | "background";
   role: JobSpawnRole;
+}
+/**
+ * `job.submit` (`jobs:submit`): one of the calling plugin's own kinds (in 8C, `analyze`
+ * naming one of its own analyzers), owned by the invoker with invoker ∩ grants; at most
+ * [`MAX_JOB_SUBMITS`] per job.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "JobSubmit".
+ */
+export interface JobSubmit {
+  kind: string;
+  params: unknown;
+}
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "JobSubmitReply".
+ */
+export interface JobSubmitReply {
+  /**
+   * The new job's id.
+   */
+  job: string;
 }
 /**
  * `watch`'s argument: `stallMs` without `begin`, `item` or `progress`; `timeoutMs` from now.
@@ -8941,7 +9334,10 @@ export interface Manifest {
   version: string;
 }
 /**
- * A model a code plugin needs (spec §8.2); never inside the package.
+ * A model a code plugin needs (spec §8.2); never inside the package. One file (`url`) or a
+ * file set (`files`), exactly one of them (plan 8C Decision 10): for a set, `sha256` is
+ * `validate::models::set_digest` of its files and `bytes` their total, so a recipe's model
+ * hashes cover every file.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ModelRef".
@@ -8949,6 +9345,10 @@ export interface Manifest {
 export interface ModelRef {
   attribution?: string;
   bytes: number;
+  /**
+   * A file set: an ONNX graph beside its external data, vocabularies.
+   */
+  files?: ModelFile[];
   id: string;
   license: string;
   provenance?: string;
@@ -8956,6 +9356,25 @@ export interface ModelRef {
    * A message key in the `en` catalogue.
    */
   purpose: string;
+  sha256: string;
+  /**
+   * One file's HTTPS URL.
+   */
+  url?: string;
+}
+/**
+ * One file of a model's file set, stored at `name` in the model's directory.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ModelFile".
+ */
+export interface ModelFile {
+  bytes: number;
+  /**
+   * A plain name, `[A-Za-z0-9][A-Za-z0-9._-]{0,127}`, unique in the set: the name the
+   * graph references.
+   */
+  name: string;
   sha256: string;
   url: string;
 }
@@ -9127,6 +9546,54 @@ export interface WorkerInfo {
   version: string;
 }
 /**
+ * `media.pcm` (`media:read`): copies a range of the input's decoded audio (`f32`
+ * little-endian) into this job's `in/` as one file. Exactly one of `fingerprint` and `asset`;
+ * the whole input when `range` is absent (within [`MAX_PCM_RANGE_MS`]). Only the rate and
+ * layout of an existing feed recipe are served (16 kHz mono in 8C).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MediaPcm".
+ */
+export interface MediaPcm {
+  asset?: string;
+  channels: number;
+  fingerprint?: string;
+  range?: MsRange;
+  rate: number;
+}
+/**
+ * A range of source time, `fromMs < toMs`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MsRange".
+ */
+export interface MsRange {
+  fromMs: number;
+  toMs: number;
+}
+/**
+ * `media.pcm`'s reply: the file's name in `in/` and the samples it holds.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MediaPcmReply".
+ */
+export interface MediaPcmReply {
+  channels: number;
+  /**
+   * A plain name in this job's `in/` (`pcm-<n>.f32`).
+   */
+  file: string;
+  /**
+   * Sample frames in the file.
+   */
+  frames: number;
+  rate: number;
+  /**
+   * The first frame's index in the whole input.
+   */
+  startSample: number;
+}
+/**
  * The answer of [`Store::merge`](crate::Store::merge): merge group `merge_id`'s records on
  * the target, in order (or planned and rolled back, `dry_run`); `merged`: the source txIds
  * they copy; `skipped`: the candidates that conflict and were left on the source (with
@@ -9225,6 +9692,23 @@ export interface NetReadPage {
    * Whether the page reaches the end of the body.
    */
   eof: boolean;
+}
+/**
+ * The host's ONNX Runtime (plan 8C Decision 12): one pinned shared library, granted read-only
+ * to any job of a plugin whose manifest declares `models`, loaded by absolute path.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "OnnxRuntime".
+ */
+export interface OnnxRuntime {
+  /**
+   * The library's absolute path.
+   */
+  lib: string;
+  /**
+   * Its version (part of every recipe's runtime class).
+   */
+  version: string;
 }
 /**
  * One parameter: its path in its scope, type, whether keyframes may animate it, default, unit
@@ -9454,6 +9938,10 @@ export interface PluginContext {
    * The invoker's locale (a BCP 47 tag) for plugin-facing text.
    */
   locale: string;
+  /**
+   * The host's ONNX Runtime, for a plugin that declares `models` (8C).
+   */
+  onnx?: OnnxRuntime;
   plugin: PluginRefFull;
 }
 /**
@@ -9469,6 +9957,15 @@ export interface PluginDirs {
    * `plugins/authdata/@pub/name/<projectId|_>/<authorityKey>/`.
    */
   data?: string;
+  /**
+   * A cold job's `in/` (read-only): host-written inputs such as `media.pcm` copies (8C).
+   */
+  input?: string;
+  /**
+   * A cold job's `out/`: the files its result names, copied and validated by the host after
+   * the process exits (8C).
+   */
+  output?: string;
   /**
    * The installed package (read-only).
    */
@@ -10102,73 +10599,6 @@ export interface RebuildReport {
 export interface VerifyReport {
   checks: Check[];
   ok: boolean;
-}
-/**
- * Everything that can change an artifact's content (pl §8.1).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "Recipe".
- */
-export interface Recipe {
-  input: RecipeInput;
-  runtime: RuntimeClass;
-  spec: RecipeSpec;
-}
-/**
- * Where the analyzed input came from on this machine.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "RecipeInput".
- */
-export interface RecipeInput {
-  feed: FeedRef;
-  /**
-   * The source's content fingerprint.
-   */
-  fingerprint: string;
-  /**
-   * The stream index within the source.
-   */
-  stream: number;
-}
-/**
- * The inference runtime that ran the models.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "RuntimeClass".
- */
-export interface RuntimeClass {
-  /**
-   * The ONNX Runtime version loaded.
-   */
-  ort: string;
-  provider: RuntimeProvider;
-}
-/**
- * The portable part of a recipe: no fingerprint, no runtime class. fc §3.3's effect ABI 2
- * `artifact` mode stores it as an item's input; each machine re-derives the full recipe.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "RecipeSpec".
- */
-export interface RecipeSpec {
-  /**
-   * The analyzer contribution's id.
-   */
-  analyzer: string;
-  /**
-   * The manifest's analyzer version (for `@finisher/speech`, `<semver>+s<SPEECH_VERSION>`).
-   */
-  analyzerVersion: string;
-  /**
-   * The models' SHA-256s (64 lower-case hex digits each); a set: the canonical form sorts it.
-   */
-  models: string[];
-  /**
-   * The resolved params, defaults included: an object of integers, strings, booleans,
-   * arrays and objects (no floats).
-   */
-  params: unknown;
 }
 /**
  * One group of quarantined records ([`Store::recover_groups`](crate::Store::recover_groups)).
@@ -11406,6 +11836,42 @@ export interface WaveResult {
    * Levels in `peaks.bin` (5).
    */
   levels: number;
+}
+/**
+ * What a resolved word range echoes: its indices, its display text (the words joined by one
+ * space), its source span in milliseconds (the first word's start to the last word's end) and,
+ * for a clip, that span on the timeline (exact rationals, held inside the clip's extent).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "WordEcho".
+ */
+export interface WordEcho {
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  sourceMs: [number, number];
+  text: string;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  timeline?: [Rational, Rational];
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  words: [number, number];
+}
+/**
+ * Words `first` to `last` of a transcript, both inclusive.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "WordRange".
+ */
+export interface WordRange {
+  first: number;
+  last: number;
 }
 /**
  * A media worker (spec §8.10; sp6 §3.5; plan 7C Decisions 8 and 19).

@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type FinError, HUMAN_ONLY, type JobOwner, type Principal, SCOPES, type Session } from "@finisher/contracts";
-import type { HostMethod, JobRights, Permission } from "@finisher/core-types";
+import type { JobRights, Permission } from "@finisher/core-types";
 import { Effect } from "effect";
 import fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -19,7 +19,7 @@ import { Audit } from "../src/control/audit.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { CONSOLE, LOCAL } from "../src/principal.ts";
 import { agentSubtree, authorizeCall, authorizeMethod, type ReachDeps } from "../src/plugins/host/reach.ts";
-import { type Invoker, liveInvokers, METHOD_PERMISSION, narrowRights, PLUGIN_SCOPES, pluginActor, requirePermission, rightsFor } from "../src/plugins/host/rights.ts";
+import { type Invoker, liveInvokers, METHOD_PERMISSION, narrowRights, PLUGIN_SCOPES, pluginActor, requirePermission, rightsFor, type ServedMethod } from "../src/plugins/host/rights.ts";
 
 /** A check's error code, or `undefined` when it passes. */
 const code = (e: Effect.Effect<unknown, FinError>): Promise<string | undefined> =>
@@ -120,7 +120,7 @@ describe("rights", () => {
 
 describe("reach", () => {
   type Target = "own" | "otherProject" | "otherSubtree" | "otherLibrary";
-  const METHODS = Object.keys(METHOD_PERMISSION) as HostMethod[];
+  const METHODS = Object.keys(METHOD_PERMISSION) as ServedMethod[];
   const TARGETS: Record<Target, { project?: string; branch?: string; library?: string }> = {
     own: { project: P_OWN, branch: "br2" },
     otherProject: { project: P_OTHER, branch: "main" },
@@ -129,7 +129,7 @@ describe("reach", () => {
   };
 
   /** What a call answers, for an agent (in a session's subtree) and an MCP credential (no branch limit). */
-  function expected(method: HostMethod, granted: boolean, target: Target, invoker: "agent" | "mcp"): string | undefined {
+  function expected(method: ServedMethod, granted: boolean, target: Target, invoker: "agent" | "mcp"): string | undefined {
     const perm = METHOD_PERMISSION[method];
     if (perm !== undefined && !granted) return "PLUGIN_PERMISSION_DENIED";
     if (target === "otherProject") return "PROJECT_NOT_FOUND";

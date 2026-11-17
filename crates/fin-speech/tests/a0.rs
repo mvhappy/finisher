@@ -22,8 +22,12 @@ use std::path::Path;
 use fin_speech::SPEECH_VERSION;
 use serde_json::{Map, Value, json};
 
+#[path = "a0/boundary.rs"]
+mod boundary_case;
 #[path = "a0/ctc.rs"]
 mod ctc_case;
+#[path = "a0/features.rs"]
+mod features;
 
 const EXPECTED: &str = "tests/a0/expected.json";
 
@@ -39,6 +43,19 @@ fn cases() -> Vec<Case> {
             a0_verbalise::verbalise_all_languages(),
         ),
         ("08-ctc-synthetic", ctc_case::a0_ctc_synthetic()),
+        (
+            "09-boundary-features",
+            boundary_case::a0_boundary_features(),
+        ),
+        ("09-gbt-predict", boundary_case::a0_gbt_predict()),
+        (
+            "10-features-whisper-mel-tone-sweep",
+            features::a0_whisper_mel_tone_sweep(),
+        ),
+        (
+            "11-features-parakeet-mel-speechlike",
+            features::a0_parakeet_mel_speechlike(),
+        ),
     ]
 }
 
