@@ -785,16 +785,18 @@ fn sync_marker_only_strengthens() {
 }
 
 /// SYNC-5 (D1): a target without a probe (iOS, Android, any other) answers a sync folder of an
-/// unknown provider, never `local`. The fallback probe returns [`UNPROBED`]; the mobile
-/// compile-only CI job builds it.
+/// unknown provider, never `local`. `probe::fallback` *is* those targets' probe (re-exported as
+/// `probe` there, compiled and tested on every host); the mobile compile-only CI job builds it.
 #[test]
 fn unprobed_targets_lean_to_sync() {
-    assert_eq!(UNPROBED, StorageKind::Sync(Provider::Unknown));
-    assert!(UNPROBED.is_sync());
+    let dir = tempfile::tempdir().unwrap();
+    let kind = super::probe::fallback(dir.path());
+    assert_eq!(kind, StorageKind::Sync(Provider::Unknown));
+    assert_eq!(kind, UNPROBED);
     // What a phone's store then uses, whatever the file records.
-    assert_eq!(combine(UNPROBED, Some("local"), None).0, UNPROBED);
+    assert_eq!(combine(kind, Some("local"), None).0, kind);
     assert_eq!(
-        combine(UNPROBED, Some("sync:icloud"), None).0,
+        combine(kind, Some("sync:icloud"), None).0,
         StorageKind::Sync(Provider::ICloud)
     );
 }
