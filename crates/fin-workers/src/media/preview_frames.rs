@@ -49,7 +49,8 @@ fn key_mismatch(t: fin_core::Rational, want: &str, got: &str) -> JobError {
 
 /// Premultiplied RGBA8 as straight alpha (WebP's), in place: `round(c × 255 / a)`.
 fn unpremultiply(rgba: &mut [u8]) {
-    for px in rgba.chunks_exact_mut(4) {
+    let (pixels, _) = rgba.as_chunks_mut::<4>();
+    for px in pixels {
         let a = u32::from(px[3]);
         if a == 0 {
             px[..3].fill(0);
