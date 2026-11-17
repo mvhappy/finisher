@@ -79,8 +79,12 @@ export interface Link {
   closeAfterReply(): void;
   /** Answers every open request with `error`, then closes. */
   terminate(error: FinError): void;
-  /** Runs `f` once the reply being written now has been sent (`server.stop`). */
-  afterReply?(f: () => void): void;
+  /**
+   * Runs `f` once a reply has been sent: the next one of any request (`server.stop`), or with
+   * `requestId` only that request's own (review of CTRL-3: another request's reply on the same
+   * connection must not run it early).
+   */
+  afterReply?(f: () => void, requestId?: string): void;
 }
 
 /** `<kind>:<id>` of a principal (revocation is by credential). */
