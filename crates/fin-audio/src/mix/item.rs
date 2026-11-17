@@ -161,6 +161,47 @@ impl Stretch {
     }
 }
 
+/// Where an item starts in the full mix and where its run starts (module docs: Timing,
+/// Pre-roll).
+struct Origin {
+    /// The item's first sample in the full mix, and the source frame it plays.
+    origin: i64,
+    anchor: i64,
+    /// The grain region the run starts at, and its first sample, `origin + region × HOP`.
+    region: u64,
+    run_from: i64,
+}
+
+impl Origin {
+    /// `item`'s origin (its `preRoll`'s, else its first sample `start`) and its run's start:
+    /// `preRoll.from` moved back onto the grain grid from the origin (eval_audio's pre-rolls
+    /// are on it).
+    fn of(item: &AudioItem, start: i64) -> Result<Origin, CoreError> {
+        let (origin, anchor, warm) = match &item.pre_roll {
+            None => (start, sample_at(item.source_from)?, start),
+            Some(p) => (
+                sample_at(p.origin)?,
+                sample_at(p.source_origin)?,
+                sample_at(p.from)?,
+            ),
+        };
+        if !(origin <= warm && warm <= start) {
+            return Err(internal(
+                "an audio item's pre-roll does not lie between its origin and its start",
+            ));
+        }
+        let region = u64::try_from((i128::from(warm) - i128::from(origin)) / HOP as i128)
+            .map_err(|_| internal("an audio item's pre-roll does not fit"))?;
+        let run_from = range_end(origin, region * HOP as u64)?;
+        Ok(Origin {
+            origin,
+            anchor,
+            region,
+            run_from,
+        })
+    }
+}
+
 /// An item's mixing state.
 pub(crate) struct ItemMix {
     pub asset: String,
@@ -188,23 +229,12 @@ impl ItemMix {
             return Err(internal("an audio item's speed is not positive"));
         }
         let (start, end) = (sample_at(item.from)?, sample_at(item.to)?);
-        let (origin, anchor, warm) = match &item.pre_roll {
-            None => (start, sample_at(item.source_from)?, start),
-            Some(p) => (
-                sample_at(p.origin)?,
-                sample_at(p.source_origin)?,
-                sample_at(p.from)?,
-            ),
-        };
-        if !(origin <= warm && warm <= start) {
-            return Err(internal(
-                "an audio item's pre-roll does not lie between its origin and its start",
-            ));
-        }
-        // On the grain grid from the origin (eval_audio's pre-rolls are; others move back).
-        let region = u64::try_from((i128::from(warm) - i128::from(origin)) / HOP as i128)
-            .map_err(|_| internal("an audio item's pre-roll does not fit"))?;
-        let run_from = range_end(origin, region * HOP as u64)?;
+        let Origin {
+            origin,
+            anchor,
+            region,
+            run_from,
+        } = Origin::of(item, start)?;
         let unity = item.speed == Rational::from_int(1);
         let layout_or = layout.unwrap_or(SourceLayout::Stereo);
         Ok(ItemMix {
