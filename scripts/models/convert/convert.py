@@ -8,9 +8,8 @@ Each model lands in <out>/<model>/ as a file set plus conversion.json; every exp
 ONNX Runtime against PyTorch and the run fails above the limits. --store installs each set as
 <store>/<set sha256>/ with model.json (plan 8C, Decision 10).
 """
-import argparse, gc, hashlib, importlib.machinery, json, os, platform, resource, shutil, subprocess, sys, time, types
+import argparse, gc, importlib.machinery, json, os, resource, shutil, subprocess, sys, time, types
 import urllib.error, urllib.request
-from datetime import datetime, timezone
 
 OPSET = 17  # fixed for every graph
 EXTERNAL_DATA_ABOVE = 2 * 1024**3  # protobuf's 2 GiB limit: larger weights go to <graph>.data
@@ -18,6 +17,9 @@ SEED = 0
 LIMIT_ABS = 1e-3  # self-check: ONNX Runtime vs PyTorch, fp32 logits, encoder outputs and states
 LIMIT_CROSS = 1e-2  # self-check: whisper's cross-attention keys and values, 32 encoder layers deep
 SCRIPT = os.path.abspath(__file__)
+sys.path.insert(0, os.path.dirname(SCRIPT))  # -I leaves the script's own directory off sys.path
+import convert_records as records  # noqa: E402  digests, conversion.json fields, the store
+from convert_records import sha256_file  # noqa: E402
 HF = "https://huggingface.co/{repo}/resolve/{commit}/{name}"
 GH = "https://raw.githubusercontent.com/{repo}/{commit}/{path}"
 
@@ -25,7 +27,7 @@ GH = "https://raw.githubusercontent.com/{repo}/{commit}/{path}"
 # the Hugging Face tree API (LFS ids) and checked by git blob id for the small files.
 MODELS = {
     "parakeet-tdt-0.6b-v2": {
-        "repo": "nvidia/parakeet-tdt-0.6b-v2", "commit": "ae9ad07059c7c739ffaf932226a8fe64ae2620b0", "host": "hf",
+        "repo": "nvidia/parakeet-tdt-0.6b-v2", "commit": "ae9ad07059c7c739ffaf932226a8fe64ae2620b0", "host": "hf", "form": "files",
         "licence": "CC-BY-4.0",
         "attribution": "Parakeet-TDT 0.6B v2 by NVIDIA Corporation (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2), "
         "licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: converted from the NeMo "
@@ -33,7 +35,7 @@ MODELS = {
         "files": [("parakeet-tdt-0.6b-v2.nemo", 2472222720, "d99e39955c9d3d0350d8fb7c75e40c64a2b2eaeb003883d7c941fd2e8747b28c")],
     },
     "wav2vec2-base-960h": {
-        "repo": "facebook/wav2vec2-base-960h", "commit": "22aad52d435eb6dbaf354bdad9b0da84ce7d6156", "host": "hf",
+        "repo": "facebook/wav2vec2-base-960h", "commit": "22aad52d435eb6dbaf354bdad9b0da84ce7d6156", "host": "hf", "form": "files",
         "licence": "Apache-2.0",
         "attribution": "wav2vec2-base-960h by Facebook AI Research (https://huggingface.co/facebook/wav2vec2-base-960h), "
         "licensed under the Apache License 2.0. Changes: converted from safetensors to ONNX (fp32, CTC logits graph) "
@@ -46,7 +48,7 @@ MODELS = {
         ],
     },
     "whisper-large-v3-turbo": {
-        "repo": "openai/whisper-large-v3-turbo", "commit": "41f01f3fe87f28c78e2fbf8b568835947dd65ed9", "host": "hf",
+        "repo": "openai/whisper-large-v3-turbo", "commit": "41f01f3fe87f28c78e2fbf8b568835947dd65ed9", "host": "hf", "form": "files",
         "licence": "MIT",
         "attribution": "whisper-large-v3-turbo, Copyright (c) 2022 OpenAI (https://huggingface.co/openai/whisper-large-v3-turbo), "
         "MIT License. Changes: converted from fp16 safetensors to ONNX (fp32 encoder and KV-cache decoder graphs) by the "
@@ -64,7 +66,7 @@ MODELS = {
         ],
     },
     "silero-vad": {
-        "repo": "snakers4/silero-vad", "commit": "5cd7945676eb32225748052e2e6a0580e4686a08", "host": "gh",  # tag v6.2.3
+        "repo": "snakers4/silero-vad", "commit": "5cd7945676eb32225748052e2e6a0580e4686a08", "host": "gh", "form": "url",  # tag v6.2.3
         "licence": "MIT",
         "attribution": "Silero VAD, Copyright (c) 2020-present Silero Team (https://github.com/snakers4/silero-vad), MIT License.",
         "files": [("src/silero_vad/data/silero_vad.onnx", 2327524, "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3")],
@@ -77,24 +79,6 @@ EXCLUDED_MODULES = ("soundfile", "soxr")  # licence (README.md); unused by the e
 
 def log(msg):
     print(f"[convert {time.strftime('%H:%M:%S')}] {msg}", flush=True)
-
-
-def sha256_file(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        while chunk := f.read(1 << 22):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def canonical(value):
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-
-
-def set_digest(files):
-    """Decision 10: SHA-256 of the canonical JSON of [{name, sha256, bytes}] sorted by name."""
-    rows = sorted(({"name": f["name"], "sha256": f["sha256"], "bytes": f["bytes"]} for f in files), key=lambda r: r["name"])
-    return hashlib.sha256(canonical(rows).encode()).hexdigest(), sum(r["bytes"] for r in rows)
 
 
 def upstream_url(spec, name):
@@ -460,28 +444,12 @@ def check_silero(path):
     return {"silero_vad.onnx": session_io(s)}, {"smokeWindow": {"samples": 576, "speechProbability": float(prob[0, 0])}}, meta
 
 
+EXPORTERS = {  # who writes each graph; each saved graph's own producer is in conversion.json's graphs
+    "parakeet-tdt-0.6b-v2": "NeMo ASRModel.export (NeMo's own torch.onnx call and settings; opset and constant folding passed)",
+    "wav2vec2-base-960h": "torch.onnx.export (TorchScript, dynamo=False)",
+    "whisper-large-v3-turbo": "torch.onnx.export (TorchScript, dynamo=False)",
+}
 EXPORTS = {"parakeet-tdt-0.6b-v2": export_parakeet, "wav2vec2-base-960h": export_wav2vec2, "whisper-large-v3-turbo": export_whisper}
-
-
-def tool_versions():
-    from importlib import metadata
-    names = ("torch", "onnx", "onnxruntime", "numpy", "transformers", "safetensors", "nemo-toolkit", "sentencepiece")
-    installed = {d.metadata["Name"].lower().replace("_", "-"): d.version for d in metadata.distributions()}
-    return {"python": platform.python_version(), "platform": f"{platform.system()}-{platform.machine()}",
-            **{n: installed[n] for n in names if n in installed}}
-
-
-def script_record():
-    rec = {"path": "scripts/models/convert/convert.py", "sha256": sha256_file(SCRIPT),
-           "lockSha256": sha256_file(os.path.join(os.path.dirname(SCRIPT), "requirements.lock")), "commit": None, "dirty": None}
-    try:
-        cwd = os.path.dirname(SCRIPT)
-        rec["commit"] = subprocess.run(["git", "rev-parse", "HEAD"], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
-        dirty = subprocess.run(["git", "status", "--porcelain", "--", "."], cwd=cwd, capture_output=True, text=True, check=True).stdout
-        rec["dirty"] = bool(dirty.strip())
-    except (OSError, subprocess.CalledProcessError):
-        rec["commit"], rec["dirty"] = None, None  # unknown, recorded as such
-    return rec
 
 
 def convert(model, args):
@@ -509,70 +477,29 @@ def convert(model, args):
         log(f"{model}: self-check {json.dumps(check, sort_keys=True)}")
         enforce(model, check)
         log(f"{model}: exported in {time.time() - t0:.0f} s, peak RSS {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024**2:.2f} GiB")
-        settings = {"dtype": "float32", "opset": OPSET, "exporter": "torch.onnx.export (TorchScript, dynamo=False)",
+        settings = {"dtype": "float32", "opset": OPSET, "exporter": EXPORTERS[model],
                     "doConstantFolding": True, "seed": SEED, "torchThreads": 1, "externalDataAboveBytes": EXTERNAL_DATA_ABOVE,
                     "externalData": "one file, <graph>.data beside the graph, named in the graph"}
     shutil.rmtree(work, ignore_errors=True)
+    for name in graphs:
+        graphs[name]["producer"] = records.graph_producer(os.path.join(out, name))
     files = [{"name": n, "sha256": sha256_file(os.path.join(out, n)), "bytes": os.path.getsize(os.path.join(out, n))} for n in sorted(set(names))]
-    digest, total = set_digest(files)
-    if len(files) == 1:  # a one-file model is identified by its file (Decision 10)
-        digest = files[0]["sha256"]
+    ident = records.identity(spec["form"], files)  # by form, never by file count (Decision 10)
+    digest, total = records.record_id(ident)
     record = {
-        "schema": 2, "model": model, "source": "upstream" if model == "silero-vad" else "converted",
+        "schema": 3, "model": model, "source": "upstream" if model == "silero-vad" else "converted",
         "upstream": {"repo": spec["repo"], "commit": spec["commit"],
                      "files": [{"name": n, "url": upstream_url(spec, n), "sha256": h, "bytes": b} for n, b, h in spec["files"]]},
         "licence": spec["licence"], "attribution": spec["attribution"],
-        "script": script_record(), "tools": tool_versions(), "export": settings, "graphs": graphs,
-        "selfCheck": check, "meta": meta, "outputs": files, "set": {"sha256": digest, "bytes": total},
+        "script": records.script_record(SCRIPT), "tools": records.tool_versions(), "export": settings, "graphs": graphs,
+        "selfCheck": check, "meta": meta, "outputs": files, **ident,
     }
     with open(os.path.join(out, "conversion.json"), "w") as f:
         f.write(json.dumps(record, indent=2, sort_keys=True) + "\n")
-    log(f"{model}: set {digest} ({total} bytes): " + ", ".join(f"{x['name']}={x['sha256'][:12]}" for x in files))
+    log(f"{model}: {spec['form']} {digest} ({total} bytes): " + ", ".join(f"{x['name']}={x['sha256'][:12]}" for x in files))
     if args.store:
-        install(record, out, args.store)
+        records.install(record, out, args.store, log)
     return record
-
-
-def make_writable(path):
-    """Undo the store's read-only modes (0444 files, 0555 directories) so `path` can be replaced."""
-    for root, _dirs, files in os.walk(path):  # top-down: a directory is opened before its children
-        os.chmod(root, 0o755)
-        for f in files:
-            os.chmod(os.path.join(root, f), 0o644)
-
-
-def install(record, out, store):
-    """<store>/<set sha256>/ with every file at its name and model.json, files 0444 in a 0555
-    directory (Decision 10); conversion.json goes beside the store, <store>/.provenance/<sha256>.json."""
-    files = record["outputs"]
-    sha = record["set"]["sha256"]
-    final, tmp = os.path.join(store, sha), os.path.join(store, ".tmp-" + sha)
-    for d in (tmp, final):  # a re-install over the read-only layout
-        make_writable(d)
-    shutil.rmtree(tmp, ignore_errors=True)
-    os.makedirs(tmp)
-    for f in files:
-        shutil.copyfile(os.path.join(out, f["name"]), os.path.join(tmp, f["name"]))
-        if sha256_file(os.path.join(tmp, f["name"])) != f["sha256"]:
-            sys.exit(f"store copy of {f['name']} does not match")
-    model_json = {
-        "id": record["model"], "sha256": sha, "bytes": record["set"]["bytes"], "files": files,
-        "licence": record["licence"], "attribution": record["attribution"],
-        "provenance": {"upstream": record["upstream"], "conversion": None if record["source"] == "upstream" else
-                       {"script": record["script"], "tools": record["tools"], "export": record["export"]}},
-        "source": record["source"], "plugin": "finisher/speech",
-        "fetchedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-    }
-    with open(os.path.join(tmp, "model.json"), "w") as f:
-        f.write(json.dumps(model_json, indent=2, sort_keys=True) + "\n")
-    for name in os.listdir(tmp):
-        os.chmod(os.path.join(tmp, name), 0o444)
-    os.chmod(tmp, 0o555)
-    shutil.rmtree(final, ignore_errors=True)
-    os.replace(tmp, final)
-    os.makedirs(prov := os.path.join(store, ".provenance"), exist_ok=True)
-    shutil.copyfile(os.path.join(out, "conversion.json"), os.path.join(prov, sha + ".json"))
-    log(f"{record['model']}: installed {final} (conversion record {prov}/{sha}.json)")
 
 
 def main(argv=None):

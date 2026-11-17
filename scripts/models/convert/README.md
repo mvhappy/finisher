@@ -23,7 +23,11 @@ a `.part` that fails the check is deleted.
 ## Graphs
 
 Fixed in the script: fp32 everywhere (whisper's fp16 weights are widened exactly), opset 17,
-TorchScript exporter (`dynamo=False`), constant folding on, seed 0, one PyTorch thread. A graph
+constant folding on, seed 0, one PyTorch thread. wav2vec2 and whisper go through the TorchScript
+exporter (`torch.onnx.export`, `dynamo=False`); Parakeet through NeMo's own `ASRModel.export`,
+which makes its own `torch.onnx` call (the opset and constant folding are passed to it).
+`export.exporter` names which, and `graphs[<graph>].producer` is each saved graph's own
+`producer_name` and `producer_version`. A graph
 whose initializers exceed 2 GiB keeps them in **one** external-data file `<graph>.data` beside
 it, referenced by that relative name inside the graph (ONNX Runtime resolves it from the
 graph's directory). Each export is run once in ONNX Runtime (CPU, 4 intra-op threads,
@@ -62,12 +66,18 @@ and `melBins` are read from the `.nemo`'s own config.
   raw logits). The decoder is our own module over transformers'
   weights (`convert.py`, `Decoder`); the check compares it with transformers' own forward.
 
-`conversion.json` (`schema: 2`; beside the set, not part of it) records every upstream file with URL,
-SHA-256 and size, the script's path, commit, `dirty` (`null` when git could not say) and SHA-256 and the lock's SHA-256, every tool
+`conversion.json` (`schema: 3`; beside the set, not part of it) records every upstream file with URL,
+SHA-256 and size, the script's path, commit, `dirty` (`null` when git could not say) and SHA-256, the SHA-256 of
+`convert_records.py` (its digests and store) and of the lock, every tool
 version, the export settings, each graph's inputs and outputs, the self-check, and every
-output's name, SHA-256 and size with the **set digest** (plan 8C Decision 10: SHA-256 of the
-canonical JSON `[{"bytes":…,"name":…,"sha256":…}]` sorted by name; a one-file model's id is
-its file's SHA-256).
+output's name, SHA-256 and size, and the model's id **by its form** (plan 8C Decision 10), never
+by its file count: a converted model is a `files` set (`form: "files"`, `set: {sha256, bytes}`),
+whose id is the **set digest**, the SHA-256 of the canonical JSON `[{"bytes":…,"name":…,"sha256":…}]`
+sorted by name (keys sorted, no whitespace), even for a set of one file; Silero is an upstream
+single-file model in the `url` form (`form: "url"`, `file: {name, sha256, bytes}`), whose id is
+that file's own SHA-256. `convert_test.py` pins the digest on fixed vectors (two files of
+`"0"*64` / 7 bytes `a.onnx` and `"1"*64` / 5 bytes `b.bin` → `7ca58a9e…22bf0`; the first alone →
+`67c923c6…45c12`), for cross-checking `fin_plugin_api::validate::models::set_digest`.
 
 ## Running it
 
@@ -83,15 +93,19 @@ VIRTUAL_ENV=~/models-cache/venv-8c uv --no-config pip sync --require-hashes --to
   --upstream ~/models-cache/upstream --out ~/models-cache/out [--store <model store>]
 ```
 
-`--store DIR` installs each set as `DIR/<sha256>/` holding only the set's files at their names and
-`model.json` (`{id, sha256, bytes, files, licence, attribution, provenance, source, plugin,
-fetchedAt}`), files 0444 in a 0555 directory: the layout of `<server-data>/plugins/models/`
-(Decision 10). The full `conversion.json` goes beside the store, `DIR/.provenance/<sha256>.json`.
+`--store DIR` installs each model as `DIR/<sha256>/` (its id above) holding only its files at their
+names and `model.json` (`{id, sha256, bytes, files, licence, attribution, provenance, source,
+plugin: "@finisher/speech", fetchedAt}`), files 0444 in a 0555 directory: the layout of each
+model directory in `<server-data>/plugins/models/` (Decision 10). The full `conversion.json`
+goes into `DIR/.provenance/<sha256>.json`, **inside** `DIR`, so such a store is not a Task 13
+model store: never point finisherd's model manager at it (it owns `.tmp-*` and every other entry
+of its own directory); copy the `<sha256>/` directories out instead.
 Installing again replaces a set over its read-only modes. Point `FIN_MODELS_DIR` at such a store
 for the ONNX tests.
 
-The script's own plumbing (verified downloads, HTTP 416, self-check limits, the read-only store,
-the stand-ins) has offline tests: `~/models-cache/venv-8c/bin/python -I
+`convert.py` loads `convert_records.py` (digests, `conversion.json`'s script and tool fields, each
+graph's producer, the store) from its own directory. The plumbing (verified downloads, HTTP 416,
+self-check limits, the digest by form, the read-only store, the stand-ins) has offline tests: `~/models-cache/venv-8c/bin/python -I
 scripts/models/convert/convert_test.py`.
 
 ## The lock
@@ -113,7 +127,8 @@ uv --no-config pip compile requirements.in --excludes excludes.txt --python-vers
 PyPI and download.pytorch.org. `node scripts/check-dep-age.mjs` (and `check-pypi-age.mjs` on
 its own) checks every pinned file against PyPI: each `--hash` must match one of the release's
 files (`digests.sha256`), the release is dated by the **latest** upload among the pinned files,
-and a yanked release or pinned file fails. A `+cpu` build is the one exception to the hash match
+and a yanked release or pinned file fails. Its cache (`target/pypi-age-cache.json`) is trusted for
+6 hours per release, so a later yank is seen on the next run after that. A `+cpu` build is the one exception to the hash match
 (its wheels are on download.pytorch.org, not PyPI): it is dated by its public release's latest
 upload and fails if that release is yanked. A missing lock fails; option lines (`-e`,
 `--find-links`) are reported as not checked.

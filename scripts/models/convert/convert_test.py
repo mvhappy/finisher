@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline tests of convert.py's plumbing (fetch, self-check limits, store install, stand-ins).
+"""Offline tests of convert.py's plumbing (fetch, self-check limits, digests, store install, stand-ins).
 The exports themselves need the upstream weights and are checked by the run's own self-check.
 
     ~/models-cache/venv-8c/bin/python -I scripts/models/convert/convert_test.py
@@ -11,6 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_file_location("convert", os.path.join(HERE, "convert.py"))
 convert = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(convert)
+records = convert.records  # digests, conversion.json and the store (convert_records.py)
 
 BODY = b"pinned upstream bytes " * 100
 PIN = ("weights.bin", len(BODY), hashlib.sha256(BODY).hexdigest())
@@ -120,6 +121,44 @@ class SelfCheck(unittest.TestCase):
             convert.enforce("m", {"logits": convert.compare([float("nan")], [1.0])})
 
 
+class Digest(unittest.TestCase):
+    """Decision 10: a `files` set is always the canonical-JSON digest, even of one file; only the
+    `url` form (one upstream file, Silero) is identified by that file's own SHA-256."""
+    Z, O = "0" * 64, "1" * 64
+    TWO = [{"name": "b.bin", "sha256": "1" * 64, "bytes": 5}, {"name": "a.onnx", "sha256": "0" * 64, "bytes": 7}]
+    ONE = [{"name": "a.onnx", "sha256": "0" * 64, "bytes": 7}]
+
+    def test_set_digest_fixed_vectors(self):
+        # The same vectors as fin_plugin_api::validate::models::set_digest's tests: canonical JSON is
+        # [{bytes, name, sha256}] sorted by name, keys sorted, no whitespace.
+        canonical = f'[{{"bytes":7,"name":"a.onnx","sha256":"{self.Z}"}},{{"bytes":5,"name":"b.bin","sha256":"{self.O}"}}]'
+        self.assertEqual(hashlib.sha256(canonical.encode()).hexdigest(), "7ca58a9e429903f1a6ecd5880d0c6bdabaf843904c0475a1f69b432b80022bf0")
+        self.assertEqual(records.set_digest(self.TWO), ("7ca58a9e429903f1a6ecd5880d0c6bdabaf843904c0475a1f69b432b80022bf0", 12))
+        self.assertEqual(records.set_digest(list(reversed(self.TWO))), records.set_digest(self.TWO))
+
+    def test_a_one_file_set_keeps_the_set_digest(self):
+        self.assertEqual(records.set_digest(self.ONE), ("67c923c658292d1cf4d7a1a03fdd896873addfd59260537877cb844630f45c12", 7))
+        self.assertEqual(records.model_digest("files", self.ONE), records.set_digest(self.ONE))
+
+    def test_the_url_form_is_its_files_own_hash(self):
+        self.assertEqual(records.model_digest("url", self.ONE), (self.Z, 7))
+        with self.assertRaises(ValueError):
+            records.model_digest("url", self.TWO)
+        with self.assertRaises(ValueError):
+            records.model_digest("set", self.ONE)
+
+    def test_every_model_declares_its_form(self):
+        forms = {m: spec["form"] for m, spec in convert.MODELS.items()}
+        self.assertEqual(forms, {"parakeet-tdt-0.6b-v2": "files", "wav2vec2-base-960h": "files",
+                                 "whisper-large-v3-turbo": "files", "silero-vad": "url"})
+
+    def test_identity_block_is_named_by_form(self):
+        files = self.ONE
+        self.assertEqual(records.identity("files", files), {"form": "files", "set": {"sha256": records.set_digest(files)[0], "bytes": 7}})
+        self.assertEqual(records.identity("url", files), {"form": "url", "file": {"name": "a.onnx", "sha256": self.Z, "bytes": 7}})
+        self.assertEqual(records.record_id({"form": "url", "file": {"name": "a.onnx", "sha256": self.Z, "bytes": 7}}), (self.Z, 7))
+
+
 class Install(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp()
@@ -131,35 +170,71 @@ class Install(unittest.TestCase):
             f.write("{}\n")
         files = [{"name": "a.onnx", "sha256": hashlib.sha256(b"graph").hexdigest(), "bytes": 5}]
         self.sha = files[0]["sha256"]
-        self.record = {"model": "m", "outputs": files, "set": {"sha256": self.sha, "bytes": 5}, "licence": "MIT",
+        self.record = {"model": "m", "outputs": files, **records.identity("url", files), "licence": "MIT",
                        "attribution": "a", "upstream": {}, "source": "upstream", "script": {}, "tools": {}, "export": None}
 
     def tearDown(self):
-        convert.make_writable(self.root)
+        records.make_writable(self.root)
         shutil.rmtree(self.root)
 
+    def model_json(self, sha):
+        with open(os.path.join(self.store, sha, "model.json")) as f:
+            return json.load(f)
+
     def test_layout_is_read_only_with_provenance_beside_the_store(self):
-        convert.install(self.record, self.out, self.store)
+        records.install(self.record, self.out, self.store)
         final = os.path.join(self.store, self.sha)
         self.assertEqual(sorted(os.listdir(final)), ["a.onnx", "model.json"])
         self.assertEqual(stat.S_IMODE(os.stat(final).st_mode), 0o555)
         for name in os.listdir(final):
             self.assertEqual(stat.S_IMODE(os.stat(os.path.join(final, name)).st_mode), 0o444)
         self.assertTrue(os.path.exists(os.path.join(self.store, ".provenance", self.sha + ".json")))
-        with open(os.path.join(final, "model.json")) as f:
-            self.assertEqual(json.load(f)["sha256"], self.sha)
+        self.assertEqual(self.model_json(self.sha)["sha256"], self.sha)
+
+    def test_model_json_names_the_scoped_plugin(self):
+        records.install(self.record, self.out, self.store)
+        self.assertEqual(self.model_json(self.sha)["plugin"], "@finisher/speech")
+
+    def test_a_one_file_set_installs_under_its_set_digest(self):
+        record = {**{k: v for k, v in self.record.items() if k not in ("form", "file")}, **records.identity("files", self.record["outputs"])}
+        records.install(record, self.out, self.store)
+        sha, total = records.set_digest(self.record["outputs"])
+        self.assertNotEqual(sha, self.sha)
+        self.assertEqual(sorted(os.listdir(self.store)), [".provenance", sha])
+        self.assertEqual((self.model_json(sha)["sha256"], self.model_json(sha)["bytes"]), (sha, total))
 
     def test_reinstall_over_the_read_only_layout(self):
-        convert.install(self.record, self.out, self.store)
-        convert.install(self.record, self.out, self.store)
+        records.install(self.record, self.out, self.store)
+        records.install(self.record, self.out, self.store)
         self.assertEqual(sorted(os.listdir(os.path.join(self.store, self.sha))), ["a.onnx", "model.json"])
         self.assertFalse(any(n.startswith(".tmp-") for n in os.listdir(self.store)))
 
 
+class Producer(unittest.TestCase):
+    def test_graph_producer_is_read_from_the_saved_graph(self):
+        import onnx
+        from onnx import TensorProto, helper
+        node = helper.make_node("Identity", ["x"], ["y"])
+        graph = helper.make_graph([node], "g", [helper.make_tensor_value_info("x", TensorProto.FLOAT, [1])],
+                                  [helper.make_tensor_value_info("y", TensorProto.FLOAT, [1])])
+        model = helper.make_model(graph, producer_name="pytorch", producer_version="9.9.9")
+        d = tempfile.mkdtemp()
+        try:
+            onnx.save_model(model, os.path.join(d, "g.onnx"))
+            self.assertEqual(records.graph_producer(os.path.join(d, "g.onnx")), {"name": "pytorch", "version": "9.9.9"})
+        finally:
+            shutil.rmtree(d)
+
+    def test_each_converted_model_names_its_exporter(self):
+        self.assertEqual(sorted(convert.EXPORTERS), sorted(convert.EXPORTS))
+        self.assertIn("NeMo", convert.EXPORTERS["parakeet-tdt-0.6b-v2"])
+        self.assertIn("dynamo=False", convert.EXPORTERS["whisper-large-v3-turbo"])
+
+
 class Record(unittest.TestCase):
     def test_dirty_is_present_when_git_fails(self):
-        with mock.patch.object(convert.subprocess, "run", side_effect=OSError("no git")):
-            rec = convert.script_record()
+        with mock.patch.object(records.subprocess, "run", side_effect=OSError("no git")):
+            rec = records.script_record(convert.SCRIPT)
         self.assertIsNone(rec["commit"])
         self.assertIn("dirty", rec)
         self.assertIsNone(rec["dirty"])
