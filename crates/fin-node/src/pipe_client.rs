@@ -116,8 +116,7 @@ mod imp {
     use std::io;
     use std::mem::zeroed;
     use std::ptr::{null, null_mut};
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex, MutexGuard};
     use std::time::{Duration, Instant};
 
     use windows_sys::Win32::Foundation::{
@@ -135,21 +134,81 @@ mod imp {
 
     const READ_CHUNK: usize = 64 * 1024;
 
-    /// The open handle; closed when the last user (the client, an outstanding op) drops it.
-    pub struct Conn {
+    struct State {
         handle: HANDLE,
-        closed: AtomicBool,
+        /// Ops issued and not yet ended.
+        ops: usize,
+        closed: bool,
     }
 
-    // SAFETY: a pipe handle may be used from any thread; overlapped ops are independent.
+    /// The open handle. `close` closes it at once when no op is outstanding, else cancels
+    /// them and the last one to end closes it, so the server sees the console leave without
+    /// waiting for the JS object to be collected.
+    pub struct Conn {
+        state: Mutex<State>,
+    }
+
+    // SAFETY: a pipe handle may be used from any thread; the state is behind a mutex.
     unsafe impl Send for Conn {}
     // SAFETY: as above.
     unsafe impl Sync for Conn {}
 
+    impl Conn {
+        fn lock(&self) -> MutexGuard<'_, State> {
+            self.state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        }
+
+        /// The handle for one more op, unless closed.
+        fn begin(&self) -> Option<HANDLE> {
+            let mut s = self.lock();
+            if s.closed {
+                return None;
+            }
+            s.ops += 1;
+            Some(s.handle)
+        }
+
+        fn end(&self) {
+            let mut s = self.lock();
+            s.ops -= 1;
+            if s.closed && s.ops == 0 && s.handle != INVALID_HANDLE_VALUE {
+                // SAFETY: the last op ended; nothing uses the handle any more.
+                unsafe { CloseHandle(s.handle) };
+                s.handle = INVALID_HANDLE_VALUE;
+            }
+        }
+
+        fn closed(&self) -> bool {
+            self.lock().closed
+        }
+
+        fn close(&self) {
+            let mut s = self.lock();
+            if s.closed {
+                return;
+            }
+            s.closed = true;
+            if s.ops == 0 {
+                // SAFETY: no op holds the handle.
+                unsafe { CloseHandle(s.handle) };
+                s.handle = INVALID_HANDLE_VALUE;
+            } else {
+                // SAFETY: cancels every op outstanding on the open handle; each ends, and the
+                // last closes it. An op issued after this sees `closed` and cancels itself.
+                unsafe { CancelIoEx(s.handle, null()) };
+            }
+        }
+    }
+
     impl Drop for Conn {
         fn drop(&mut self) {
-            // SAFETY: this `Conn` owns the handle, and no op holds it any more.
-            unsafe { CloseHandle(self.handle) };
+            let s = self.lock();
+            if s.handle != INVALID_HANDLE_VALUE {
+                // SAFETY: this `Conn` owns the handle, and no op holds it any more.
+                unsafe { CloseHandle(s.handle) };
+            }
         }
     }
 
@@ -170,10 +229,14 @@ mod imp {
                 )
             };
             if h != INVALID_HANDLE_VALUE {
+                let state = State {
+                    handle: h,
+                    ops: 0,
+                    closed: false,
+                };
                 return Ok(PipeClient {
                     conn: Arc::new(Conn {
-                        handle: h,
-                        closed: AtomicBool::new(false),
+                        state: Mutex::new(state),
                     }),
                 });
             }
@@ -199,9 +262,12 @@ mod imp {
         )
     }
 
-    /// Runs one overlapped op (`start` issues it) to its end: the bytes moved, or the error.
+    /// Runs one overlapped op (`start` issues it on `h`) to its end: the bytes moved, or the
+    /// error. `ERROR_OPERATION_ABORTED` when the client closed first. `h` stays open until
+    /// `conn.end()`, which the caller runs after this returns.
     fn overlapped(
         conn: &Conn,
+        h: HANDLE,
         start: impl FnOnce(*mut OVERLAPPED) -> i32,
     ) -> std::result::Result<u32, u32> {
         // SAFETY: a manual-reset event with no name, closed below.
@@ -217,9 +283,14 @@ mod imp {
         let started = start(&mut ov) != 0;
         // SAFETY: reads this thread's last error.
         let pending = !started && unsafe { GetLastError() } == ERROR_IO_PENDING;
+        if pending && conn.closed() {
+            // `close` may have cancelled before this op was issued: cancel it here.
+            // SAFETY: `ov` is this op's; the handle is open until `conn.end()`.
+            unsafe { CancelIoEx(h, &ov) };
+        }
         let r = if started || pending {
             // SAFETY: waits for this op, whose OVERLAPPED is `ov`, to end.
-            unsafe { GetOverlappedResult(conn.handle, &ov, &mut moved, 1) }
+            unsafe { GetOverlappedResult(h, &ov, &mut moved, 1) }
         } else {
             0
         };
@@ -233,17 +304,19 @@ mod imp {
     pub fn read(c: &PipeClient, done: ReadDone) {
         let conn = c.conn.clone();
         std::thread::spawn(move || {
-            if conn.closed.load(Ordering::Acquire) {
+            let Some(h) = conn.begin() else {
                 return done(Ok(None));
-            }
+            };
             let mut buf = vec![0u8; READ_CHUNK];
             let len = u32::try_from(buf.len()).unwrap_or(u32::MAX);
             let ptr = buf.as_mut_ptr();
             // SAFETY: `buf` outlives the op, which `overlapped` waits for.
-            match overlapped(&conn, |ov| unsafe {
-                ReadFile(conn.handle, ptr, len, null_mut(), ov)
-            }) {
-                Ok(0) if conn.closed.load(Ordering::Acquire) => done(Ok(None)),
+            let r = overlapped(&conn, h, |ov| unsafe {
+                ReadFile(h, ptr, len, null_mut(), ov)
+            });
+            conn.end();
+            match r {
+                Ok(0) if conn.closed() => done(Ok(None)),
                 Ok(n) => {
                     buf.truncate(n as usize);
                     done(Ok(Some(buf)));
@@ -259,16 +332,18 @@ mod imp {
         std::thread::spawn(move || {
             let mut at = 0usize;
             while at < data.len() {
-                if conn.closed.load(Ordering::Acquire) {
+                let Some(h) = conn.begin() else {
                     return done(Err(io::ErrorKind::BrokenPipe.into()));
-                }
+                };
                 let rest = &data[at..];
                 let len = u32::try_from(rest.len()).unwrap_or(u32::MAX);
                 let ptr = rest.as_ptr();
                 // SAFETY: `data` outlives the op, which `overlapped` waits for.
-                match overlapped(&conn, |ov| unsafe {
-                    WriteFile(conn.handle, ptr, len, null_mut(), ov)
-                }) {
+                let r = overlapped(&conn, h, |ov| unsafe {
+                    WriteFile(h, ptr, len, null_mut(), ov)
+                });
+                conn.end();
+                match r {
                     Ok(n) => at += n as usize,
                     Err(e) => return done(Err(io::Error::from_raw_os_error(e as i32))),
                 }
@@ -278,12 +353,7 @@ mod imp {
     }
 
     pub fn close(c: &PipeClient) {
-        if c.conn.closed.swap(true, Ordering::AcqRel) {
-            return;
-        }
-        // SAFETY: cancels every op outstanding on the handle; each thread then sees its end
-        // and drops its reference, and the last one closes the handle.
-        unsafe { CancelIoEx(c.conn.handle, null()) };
+        c.conn.close();
     }
 }
 
