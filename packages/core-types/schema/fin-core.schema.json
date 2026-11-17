@@ -23356,6 +23356,49 @@
       ],
       "type": "object"
     },
+    "WordEcho": {
+      "additionalProperties": false,
+      "description": "What a resolved word range echoes: its indices, its display text (the words joined by one\nspace), its source span in milliseconds (the first word's start to the last word's end) and,\nfor a clip, that span on the timeline (exact rationals, held inside the clip's extent).",
+      "properties": {
+        "sourceMs": {
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "text": {
+          "type": "string"
+        },
+        "timeline": {
+          "items": {
+            "$ref": "#/$defs/Rational"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "words": {
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": [
+        "words",
+        "text",
+        "sourceMs"
+      ],
+      "type": "object"
+    },
     "WordPlan": {
       "description": "One word: item-relative times clamped to the item, whether it is spoken at the plan's\ntime (`start ≤ local < end`), and its animation state (plan 6D Decision 19): `scale` about\nits box's centre, `offset` in frame px, `opacity`, and `color` (absent: the paint's colour,\nor its highlight while the word is active). Each is left out at its default (1, `[0, 0]`,\n1, absent), so a caption without animation has none of them.",
       "properties": {
@@ -23406,6 +23449,27 @@
         "start",
         "end",
         "active"
+      ],
+      "type": "object"
+    },
+    "WordRange": {
+      "additionalProperties": false,
+      "description": "Words `first` to `last` of a transcript, both inclusive.",
+      "properties": {
+        "first": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "last": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "first",
+        "last"
       ],
       "type": "object"
     },
