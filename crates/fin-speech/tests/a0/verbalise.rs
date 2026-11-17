@@ -75,6 +75,14 @@ fn phrases(lang: Lang) -> Vec<String> {
         "5 млн",
         "2024-го",
         "Ça va, l'homme? п'ять м’ята Größe",
+        // The 8C Task 7 review fixes: a dative `der` after a preposition, a bare `ihr`, every
+        // `eine` of a whole-scale ordinal, a Cyrillic combining mark, `ab`, a clause boundary.
+        "in der 90. Minute",
+        "ihr 50. Geburtstag",
+        "der 1.001.000.000. Besucher",
+        "бо\u{483}г",
+        "ab der 46. Minute",
+        "Er gab auf. Der 3. Platz",
     ] {
         out.push(fixed.to_string());
     }

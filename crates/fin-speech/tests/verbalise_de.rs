@@ -245,8 +245,7 @@ fn ordinals_after_preposition_der() {
 /// unmarked number.
 #[test]
 fn ordinal_not_triggered_by_ihr() {
-    let out = common::say(L, "ihr 50. Geburtstag");
-    assert!(!out.contains("fünfzigsten"), "{out:?}");
+    check(L, &[("ihr 50. Geburtstag", "ihr fünfzig Geburtstag")]);
 }
 
 /// Review fix: in a whole-scale ordinal every `eine` before a scale word becomes `ein`, not
@@ -261,6 +260,45 @@ fn whole_scale_ordinal_every_eine() {
                 "der einmilliardeeinmillionste Besucher",
             ),
             ("der 1.000.000.000. Besucher", "der einmilliardste Besucher"),
+        ],
+    );
+}
+
+/// Review fix: the preposition must stand in the same clause. A separable-verb particle ending
+/// the clause before (`gab auf.`, `Komm mit!`, `rief an,`) is no preposition, and a capitalised
+/// `Der` opens a sentence, so the ordinal stays nominative.
+#[test]
+fn preposition_der_stops_at_clause_boundary() {
+    check(
+        L,
+        &[
+            (
+                "Er gab auf. Der 3. Platz ging an Anna.",
+                "Er gab auf. Der dritte Platz ging an Anna.",
+            ),
+            ("Komm mit! Der 3. Wagen", "Komm mit! Der dritte Wagen"),
+            ("Er rief an, der 3. Anruf", "Er rief an, der dritte Anruf"),
+            ("Er kam an; der 3. Zug", "Er kam an; der dritte Zug"),
+            ("Er sah zu: der 3. Wagen", "Er sah zu: der dritte Wagen"),
+        ],
+    );
+}
+
+/// Review fix: `ab` and the less common dative or genitive prepositions are in the list.
+#[test]
+fn ordinals_after_more_prepositions() {
+    check(
+        L,
+        &[
+            ("ab der 46. Minute", "ab der sechsundvierzigsten Minute"),
+            ("ab der 3. Klasse", "ab der dritten Klasse"),
+            ("aufgrund der 2. Welle", "aufgrund der zweiten Welle"),
+            (
+                "anlässlich der 50. Feier",
+                "anlässlich der fünfzigsten Feier",
+            ),
+            ("gemäß der 4. Fassung", "gemäß der vierten Fassung"),
+            ("binnen der 1. Woche", "binnen der ersten Woche"),
         ],
     );
 }

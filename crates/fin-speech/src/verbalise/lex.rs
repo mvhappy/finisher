@@ -10,7 +10,13 @@ pub(crate) struct Word<'a> {
     pub dot: bool,
     /// The core case-folded (see [`fold`]), for comparisons with closed word lists.
     pub fold: String,
+    /// Sentence or clause punctuation (`.`, `,`, `;`, `:`, `!`, `?`, `…`) followed the core, so
+    /// the next word starts a new clause.
+    pub stop: bool,
 }
+
+/// The trailing marks that end a sentence or a clause.
+const STOPS: &[char] = &[',', ';', ':', '!', '?', '…'];
 
 const LEADING: &[char] = &[
     '"', '\'', '“', '”', '‘', '’', '„', '«', '»', '(', '[', '{', '¿', '¡', '‹', '›',
@@ -25,9 +31,12 @@ impl<'a> Word<'a> {
         // read the digits after it.
         let mut s = raw.trim_start_matches(LEADING);
         let mut dot = false;
+        let mut stop = false;
         loop {
             let t = s.trim_end_matches(TRAILING);
+            stop |= s[t.len()..].contains(STOPS);
             if let Some(u) = t.strip_suffix('.') {
+                stop = true;
                 // A single dot is kept as `dot`; `...` is punctuation.
                 if !u.ends_with('.') {
                     dot = true;
@@ -42,6 +51,7 @@ impl<'a> Word<'a> {
             core: s,
             dot,
             fold: fold(s),
+            stop,
         }
     }
 

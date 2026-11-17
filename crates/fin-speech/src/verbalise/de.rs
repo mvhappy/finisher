@@ -85,10 +85,13 @@ const FEM: [&str; 24] = [
 /// pronoun or the plural `ihr`, so no ending follows from it.
 const ORD_E: [&str; 3] = ["der", "die", "das"];
 const ORD_EN: [&str; 9] = ["den", "dem", "des", "am", "im", "vom", "zum", "zur", "beim"];
-/// Prepositions that govern the dative or genitive: after one of them `der` is feminine dative
-/// or genitive (or genitive plural), so the ordinal takes `-en` (`in der neunzigsten Minute`).
-/// A fixed list; accusative-only prepositions (`für`, `durch`) never stand before `der`.
-const DAT_GEN_PREP: [&str; 27] = [
+/// Prepositions that govern the dative or genitive: after one of them a lowercase `der` in the
+/// same clause is feminine dative or genitive (or genitive plural), so the ordinal takes `-en`
+/// (`in der neunzigsten Minute`). A fixed list; accusative-only prepositions (`für`, `durch`)
+/// never stand before `der`. `während` and `seit` are also conjunctions, and one followed by a
+/// nominative subject (`Während der 3. Läufer startete`) gets `-en` wrongly; that is rare and
+/// accepted.
+const DAT_GEN_PREP: [&str; 40] = [
     "in",
     "an",
     "auf",
@@ -116,6 +119,19 @@ const DAT_GEN_PREP: [&str; 27] = [
     "gegenüber",
     "dank",
     "laut",
+    "ab",
+    "aufgrund",
+    "anlässlich",
+    "angesichts",
+    "infolge",
+    "oberhalb",
+    "unterhalb",
+    "jenseits",
+    "bezüglich",
+    "hinsichtlich",
+    "gemäß",
+    "entlang",
+    "binnen",
 ];
 /// Bare prepositions: before a full stop they usually end a sentence (`bis 2024.`, `ab 3.`), so
 /// `N.` after them is an ordinal only before a month (`ab 3. Oktober`).
@@ -304,7 +320,13 @@ impl Speaker for De {
         {
             let prev = c.prev(i);
             let month = MONTHS.contains(&c.next(i));
-            let dat_gen = prev == "der" && i > 0 && DAT_GEN_PREP.contains(&c.prev(i - 1));
+            // A dative/genitive preposition, then a lowercase `der`, in one clause: a particle
+            // ending the clause before (`Er gab auf. Der 3. Platz`) is no preposition.
+            let dat_gen = i >= 2
+                && c.core(i - 1) == "der"
+                && !c.w[i - 1].stop
+                && !c.w[i - 2].stop
+                && DAT_GEN_PREP.contains(&c.fold(i - 2));
             let ending = if dat_gen {
                 Some("en")
             } else if ORD_E.contains(&prev) {
