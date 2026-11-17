@@ -1,13 +1,13 @@
 //! The GOP planner (Decision 9): the proxy's video samples as GOP byte spans, and the fetches
-//! of whole GOPs ahead of the playhead, adjacent spans coalesced up to [`COALESCE_MAX`]. Pure:
+//! of whole GOPs ahead of the playhead, consecutive GOPs coalesced up to [`COALESCE_MAX`]. Pure:
 //! what is already held is the caller's filter (`SparseFile::covers`).
 
 use fin_media::jobs::ProxyTier;
 
 use super::demux::ProxyIndex;
 
-/// Adjacent GOP spans join one fetch while it stays within 4 MiB; a GOP larger than that is
-/// fetched whole on its own.
+/// Consecutive GOPs join one fetch while it stays within 4 MiB (across the audio chunks the
+/// muxer interleaves between them); a GOP larger than that is fetched whole on its own.
 pub const COALESCE_MAX: u64 = 4 << 20;
 
 /// A byte range `[from, to)` holding video samples `first_sample..=last_sample` (decode
@@ -65,8 +65,9 @@ pub fn gops(idx: &ProxyIndex) -> Vec<Span> {
 }
 
 /// The fetches for a playhead at video sample `from_sample`: whole GOPs from the one holding
-/// it, as far as `ahead` asks (clamped at the end), each run of byte-adjacent GOPs coalesced
-/// while the fetch stays within [`COALESCE_MAX`]. Empty past the last sample.
+/// it, as far as `ahead` asks (clamped at the end), each run of consecutive GOPs (in decode
+/// order) coalesced, with the bytes between them, while the fetch stays within
+/// [`COALESCE_MAX`]. Empty past the last sample.
 pub fn plan(idx: &ProxyIndex, from_sample: u64, ahead: Ahead) -> Vec<Span> {
     let all = gops(idx);
     let Some(start) = all.iter().position(|g| g.last_sample >= from_sample) else {
@@ -92,8 +93,12 @@ pub fn plan(idx: &ProxyIndex, from_sample: u64, ahead: Ahead) -> Vec<Span> {
     let mut out: Vec<Span> = Vec::new();
     for g in &all[start..wanted.min(all.len())] {
         match out.last_mut() {
-            Some(s) if s.to == g.from && g.to - s.from <= COALESCE_MAX => {
-                s.to = g.to;
+            Some(s)
+                if g.first_sample == s.last_sample + 1
+                    && s.to.max(g.to) - s.from.min(g.from) <= COALESCE_MAX =>
+            {
+                s.from = s.from.min(g.from);
+                s.to = s.to.max(g.to);
                 s.last_sample = g.last_sample;
             }
             _ => out.push(*g),

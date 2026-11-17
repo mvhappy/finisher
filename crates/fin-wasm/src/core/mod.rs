@@ -5,6 +5,8 @@
 pub const NAME: &str = "fin-wasm";
 
 #[cfg(feature = "main")]
+pub mod codec;
+#[cfg(feature = "main")]
 pub mod demux;
 pub mod frames;
 #[cfg(feature = "main")]

@@ -10,11 +10,14 @@ use fin_codecs::fixture::{ClipSpec, pattern_clip};
 use fin_codecs::{
     AudioEncoderConfig, DecoderConfig, ProbeResult, open_audio_encoder, open_decoder,
 };
+use fin_container::mux::knobs::FileKnobs;
+use fin_container::testing::webm_writer;
 use fin_container::{
     AudioTrackConfig, CodecConfig, Demuxer, Limits, Mp4Options, Mp4Writer, VideoTrackConfig,
 };
 use fin_core::Rational;
 use fin_media::backend::EncodePurpose;
+use fin_media::jobs::ProxyTier;
 use fin_media::table_bin;
 use fin_media::testing::read_id_y;
 use fin_media::{AudioCodec, ColourTags, Rotation, SampleTable, Size, frame_at};
@@ -22,6 +25,7 @@ use fin_wasm::core::demux::{
     self, FIRST_FETCH, MAX_HELD, NeedBytes, ProxyIndex, SparseFile, Step, chunk, open_proxy,
 };
 use fin_wasm::core::frames::{SourceTable, source_frame};
+use fin_wasm::core::gop::{Ahead, gops, plan};
 
 const PIECE: u64 = 64 << 10;
 
@@ -79,7 +83,20 @@ fn index_of(bytes: &[u8]) -> ProxyIndex {
 
 #[test]
 fn need_bytes_then_ready() {
-    let bytes = av1_clip(48, 12, false, Rotation::R0);
+    // Larger than the first fetch, so the media past the `moov` is never fetched by `open`.
+    let bytes = pattern_clip(&ClipSpec {
+        frames: 48,
+        keyint: 12,
+        size: Size::new(640, 360),
+        crf: 4,
+        ..ClipSpec::default()
+    })
+    .expect("SVT-AV1 encodes the pattern");
+    assert!(
+        bytes.len() as u64 > FIRST_FETCH,
+        "the clip is {} bytes",
+        bytes.len()
+    );
     let mut file = SparseFile::new(bytes.len() as u64);
     // Nothing held: the first ask is the first 256 KiB (proxies are `moov` first).
     match open_proxy(&mut file).unwrap() {
@@ -93,7 +110,10 @@ fn need_bytes_then_ready() {
         Step::Ready(_) => panic!("ready with no bytes"),
     }
     let (idx, pieces) = serve(&bytes, &mut file, |f| open_proxy(f).unwrap());
-    assert!(pieces >= 1);
+    assert!(
+        pieces > 1,
+        "the moov spans more than one 64 KiB piece: {pieces}"
+    );
     assert_eq!(idx, index_of(&bytes), "the same index as the whole file");
     assert_eq!(idx.video.samples, 48);
     assert!(
@@ -102,11 +122,17 @@ fn need_bytes_then_ready() {
         idx.video.codec
     );
     assert!(idx.audio.is_none());
-    // The moov came in without the media: the samples' bytes are still asked for.
+    // The moov came in without the media: the last sample's bytes are asked for, exactly.
     let last = idx.video_samples().last().copied().unwrap();
-    if !file.covers(last.offset, last.offset + last.size as u64) {
-        assert!(matches!(chunk(&mut file, &idx, 47).unwrap(), Step::Need(_)));
-    }
+    let end = last.offset + last.size as u64;
+    assert!(last.offset > FIRST_FETCH && !file.covers(last.offset, end));
+    assert_eq!(
+        chunk(&mut file, &idx, 47).unwrap(),
+        Step::Need(NeedBytes {
+            from: last.offset,
+            to: end
+        })
+    );
 }
 
 #[test]
@@ -145,6 +171,17 @@ fn codec_string_av1_and_h264() {
         assert_eq!(idx.coded, Size::new(64, 36));
         assert_eq!(idx.video.timescale, 30_000);
     }
+    // 12-bit only on Professional (seq_profile 2) with high_bitdepth and twelve_bit; elsewhere
+    // the twelve_bit flag is not read (AV1 §5.5.2) and high_bitdepth means 10-bit.
+    let av1 = |b: [u8; 4]| {
+        demux::video_codec(&CodecConfig::Av1 { av1c: b.to_vec() })
+            .unwrap()
+            .0
+    };
+    assert_eq!(av1([0x81, 0x48, 0x6c, 0]), "av01.2.08M.12");
+    assert_eq!(av1([0x81, 0x48, 0x4c, 0]), "av01.2.08M.10");
+    assert_eq!(av1([0x81, 0x08, 0x6c, 0]), "av01.0.08M.10");
+    assert_eq!(av1([0x81, 0x28, 0x60, 0]), "av01.1.08M.10");
     // A codec the client never decodes is refused as the client's, not misnamed.
     // A minimal hvcC (Main, level 3.1, no parameter-set arrays).
     let hvcc = vec![
@@ -405,11 +442,8 @@ fn opus_track_priming_and_segment() {
     assert_eq!(&h[..8], b"OpusHead");
     assert_eq!(h[8], 1, "version");
     assert_eq!(h[9], 2, "channels");
-    assert_eq!(
-        u16::from_le_bytes([h[10], h[11]]) as u32,
-        priming,
-        "pre-skip"
-    );
+    // Pre-skip 0: our code trims the priming (Decision 13), the decoder must not trim it again.
+    assert_eq!(u16::from_le_bytes([h[10], h[11]]), 0, "pre-skip");
     assert_eq!(u32::from_le_bytes([h[12], h[13], h[14], h[15]]), 48_000);
     assert_eq!(&h[16..19], &[0, 0, 0], "gain 0, mapping family 0");
     // Audio packets read back as the native demuxer reads them.
@@ -434,10 +468,7 @@ fn opus_track_priming_and_segment() {
         0u8, 6, 0x01, 0x38, 0, 0, 0xbb, 0x80, 0xff, 0xfe, 1, 4, 2, 0, 4, 1, 2, 3, 5,
     ];
     let head = demux::opus_head(&dops).unwrap();
-    assert_eq!(
-        &head[8..19],
-        &[1, 6, 0x38, 0x01, 0x80, 0xbb, 0, 0, 0xfe, 0xff, 1]
-    );
+    assert_eq!(&head[8..19], &[1, 6, 0, 0, 0x80, 0xbb, 0, 0, 0xfe, 0xff, 1]);
     assert_eq!(&head[19..], &[4, 2, 0, 4, 1, 2, 3, 5]);
     assert_eq!(demux::opus_head(&[0, 2]).unwrap_err().code, "MEDIA_CORRUPT");
 }
@@ -530,4 +561,141 @@ fn vfr_table_maps_proxy_index_to_original() {
             "the proxy's sample {sample} shows original frame {i}"
         );
     }
+}
+
+/// A video-only AV1-labelled file: `frames` samples of `size` bytes, `duration` ticks each at
+/// `timescale`, muxed with `opts`.
+fn muxed(opts: Mp4Options, frames: u32, size: usize, timescale: u32, duration: u32) -> Vec<u8> {
+    let mut w = Mp4Writer::new(Cursor::new(Vec::new()), opts).unwrap();
+    let t = w
+        .add_video(VideoTrackConfig {
+            config: CodecConfig::Av1 {
+                av1c: vec![0x81, 0x08, 0x0c, 0x00],
+            },
+            coded: Size::new(64, 36),
+            timescale,
+            rotation: Rotation::R0,
+            pixel_aspect: Rational::from_int(1),
+            colour: ColourTags::BT709,
+            hdr: None,
+        })
+        .unwrap();
+    for i in 0..frames {
+        let at = i as i64 * duration as i64;
+        w.write(t, &vec![i as u8; size], at, at, duration, i % 4 == 0)
+            .unwrap();
+    }
+    w.finish().unwrap().into_inner()
+}
+
+fn fragmented(every: u32) -> Mp4Options {
+    Mp4Options {
+        knobs: FileKnobs {
+            fragment_every: Some(every),
+        },
+        ..Mp4Options::default()
+    }
+}
+
+#[test]
+fn open_refuses_fragmented_and_webm() {
+    // Proxies are never fragmented (recipe v2 writes one `moov` first) nor WebM.
+    let frag = muxed(fragmented(4), 12, 1000, 30_000, 1000);
+    assert!(
+        Demuxer::open(Cursor::new(frag.clone()), &Limits::default())
+            .unwrap()
+            .info()
+            .fragmented
+    );
+    let e = open_proxy(&mut whole(&frag)).unwrap_err();
+    assert_eq!(e.code, "UNSUPPORTED_CONTAINER", "{e:?}");
+    assert_eq!(e.details["fragmented"], true);
+    let track = webm_writer::Track {
+        private: Some(vec![0x81, 0x08, 0x0c, 0x00]),
+        ..webm_writer::Track::video(1, "V_AV1", 64, 36)
+    };
+    let blocks: Vec<_> = (0..8)
+        .map(|i| webm_writer::Block::simple(1, i * 33, i % 4 == 0, vec![i as u8; 100]))
+        .collect();
+    let webm = webm_writer::write(&webm_writer::Options::default(), &[track], &blocks);
+    let e = open_proxy(&mut whole(&webm)).unwrap_err();
+    assert_eq!(e.code, "UNSUPPORTED_CONTAINER", "{e:?}");
+    assert_eq!(e.details["container"], "webm");
+}
+
+#[test]
+fn open_budget_refuses_endless_fetching() {
+    // A fragment per 200 KiB sample: `open` walks every `moof` from byte 0 on each call, and
+    // with a 1 MiB cap the LRU would evict the file's start to hold the next `moof` forever.
+    // Past half the cap the open is refused instead.
+    let bytes = muxed(fragmented(1), 40, 200 << 10, 30_000, 1000);
+    let cap = 1 << 20;
+    let mut file = SparseFile::with_cap(bytes.len() as u64, cap);
+    let mut rounds = 0;
+    let e = loop {
+        match open_proxy(&mut file) {
+            Err(e) => break e,
+            Ok(Step::Ready(_)) => panic!("a fragmented file opened"),
+            Ok(Step::Need(NeedBytes { from, .. })) => {
+                let at = from / PIECE * PIECE;
+                let end = (at + PIECE).min(bytes.len() as u64);
+                file.insert(at, &bytes[at as usize..end as usize]).unwrap();
+                rounds += 1;
+                assert!(rounds < 1_000, "open never settles");
+            }
+        }
+    };
+    assert_eq!(e.code, "MEDIA_LIMIT", "{e:?}");
+    assert_eq!(e.details["limit"], "openBytes");
+    assert_eq!(e.details["max"], cap / 2);
+    assert!(file.held() <= cap / 2);
+}
+
+#[test]
+fn chunk_time_overflow_is_corrupt() {
+    // Timescale 1, every sample u32::MAX s: past ~2147 samples the pts in µs leaves i64.
+    let bytes = muxed(Mp4Options::default(), 2200, 1, 1, u32::MAX);
+    let mut file = whole(&bytes);
+    let idx = ready(open_proxy(&mut file).unwrap());
+    let first = ready(chunk(&mut file, &idx, 0).unwrap());
+    assert_eq!(
+        (first.pts_us, first.dur_us),
+        (0, u32::MAX as u64 * 1_000_000)
+    );
+    let e = chunk(&mut file, &idx, 2199).unwrap_err();
+    assert_eq!(e.code, "MEDIA_CORRUPT", "{e:?}");
+    assert_eq!(e.details["sample"], 2199);
+    // The index is not truncated on a 32-bit target either: a huge sample clamps to the last.
+    assert_eq!(idx.keyframe_at_or_before(u64::MAX), 2196);
+}
+
+#[test]
+fn gop_plan_spans_interleaved_audio() {
+    // A recipe v2 proxy: 2 s of video (GOPs of 15) with the Opus track's chunks between the
+    // video chunks. Consecutive GOPs coalesce across those gaps (the audio rides along).
+    let (bytes, _, _) = proxy_v2(&av1_clip(60, 15, false, Rotation::R0));
+    let idx = index_of(&bytes);
+    let all = gops(&idx);
+    assert_eq!(all.len(), 4);
+    let audio = idx.audio_samples();
+    assert!(
+        all.windows(2).any(|w| audio
+            .iter()
+            .any(|a| a.offset >= w[0].to && a.offset < w[1].from)),
+        "audio sits between GOPs: {all:?}"
+    );
+    let spans = plan(&idx, 20, Ahead::for_tier(ProxyTier::Preview));
+    assert_eq!(spans.len(), 1, "{spans:?}");
+    let s = spans[0];
+    assert_eq!((s.first_sample, s.last_sample), (15, 59));
+    assert_eq!((s.from, s.to), (all[1].from, all[3].to));
+    let inside = audio
+        .iter()
+        .filter(|a| a.offset >= s.from && a.offset + a.size as u64 <= s.to)
+        .count();
+    assert!(inside > 0, "the interleaved audio is inside the span");
+    // From 0, 2 GOPs ahead (the 540 rule) is GOPs 0..=2, one fetch.
+    let spans = plan(&idx, 0, Ahead::Gops(2));
+    assert_eq!(spans.len(), 1, "{spans:?}");
+    assert_eq!((spans[0].first_sample, spans[0].last_sample), (0, 44));
 }

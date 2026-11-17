@@ -11,8 +11,10 @@ use std::io::{self, Read, Seek, SeekFrom};
 
 use fin_container::{CodecConfig, Demuxer, Limits};
 use fin_core::CoreError;
-use fin_media::Size;
+use fin_media::{ContainerKind, MediaInfo, Size};
 use serde_json::json;
+
+pub use super::codec::{opus_head, video_codec};
 
 /// The first fetch of a proxy: its `moov` (proxies are written `moov` first).
 pub const FIRST_FETCH: u64 = 256 << 10;
@@ -84,6 +86,11 @@ impl SparseFile {
 
     pub fn is_empty(&self) -> bool {
         self.len == 0
+    }
+
+    /// The most bytes held at once.
+    pub fn cap(&self) -> u64 {
+        self.cap
     }
 
     /// The bytes held.
@@ -305,7 +312,10 @@ impl ProxyIndex {
 
     /// The keyframe a decode of video sample `sample` starts from (proxies are closed-GOP).
     pub fn keyframe_at_or_before(&self, sample: u64) -> u64 {
-        let end = (sample as usize).min(self.video_samples.len().saturating_sub(1));
+        let Some(last) = self.video_samples.len().checked_sub(1) else {
+            return 0;
+        };
+        let end = usize::try_from(sample).unwrap_or(usize::MAX).min(last);
         self.video_samples[..=end]
             .iter()
             .rposition(|s| s.key)
@@ -326,17 +336,46 @@ pub struct Chunk {
 /// Reads the proxy's `moov` through `fin-container`'s demuxer (its `Limits` unchanged). `Need`
 /// while the bytes it reads are not held: from the first missing byte, at least
 /// [`FIRST_FETCH`] (the whole `moov` of a proxy in one fetch, as proxies are `moov` first).
+///
+/// Each call reads from byte 0 again, so the bytes it reads must stay held: `MEDIA_LIMIT` once
+/// they would pass half the file's cap (else a file whose boxes are spread out, like a
+/// fragmented one, would evict its own start and ask for ranges forever).
+/// `UNSUPPORTED_CONTAINER` for a fragmented MP4 or any other container (proxies are neither).
 pub fn open_proxy(file: &mut SparseFile) -> Result<Step<ProxyIndex>, CoreError> {
     file.take_missing();
     // The index is built from the demuxer's tables alone (no further reads).
-    let opened = Demuxer::open(&mut *file, &Limits::default()).and_then(|d| index(&d));
+    let opened = Demuxer::open(&mut *file, &Limits::default()).and_then(|d| {
+        proxy_container(d.info())?;
+        index(&d)
+    });
     if let Some(miss) = file.take_missing() {
-        return Ok(Step::Need(NeedBytes {
+        let need = NeedBytes {
             from: miss.from,
             to: miss.to.max(miss.from + FIRST_FETCH).min(file.len()),
-        }));
+        };
+        let (after, max) = (file.held() + (need.to - need.from), file.cap() / 2);
+        if after > max {
+            return Err(CoreError::new(
+                "MEDIA_LIMIT",
+                "opening the proxy reads more than half the bytes it may hold",
+            )
+            .with_details(json!({ "limit": "openBytes", "value": after, "max": max })));
+        }
+        return Ok(Step::Need(need));
     }
     opened.map(Step::Ready)
+}
+
+fn proxy_container(info: &MediaInfo) -> Result<(), CoreError> {
+    if info.container == ContainerKind::Mp4 && !info.fragmented {
+        return Ok(());
+    }
+    Err(CoreError::new(
+        "UNSUPPORTED_CONTAINER",
+        "a proxy is an MP4 with one moov (not fragmented)",
+    )
+    .with_details(json!({ "container": info.container, "fragmented": info.fragmented }))
+    .with_fix("request the proxy again; the server writes proxies as plain MP4"))
 }
 
 fn index<R: Read + Seek>(d: &Demuxer<R>) -> Result<ProxyIndex, CoreError> {
@@ -413,85 +452,6 @@ fn index<R: Read + Seek>(d: &Demuxer<R>) -> Result<ProxyIndex, CoreError> {
     })
 }
 
-fn unavailable(config: &CodecConfig) -> CoreError {
-    let fourcc = String::from_utf8_lossy(&config.fourcc()).into_owned();
-    CoreError::new(
-        "CODEC_UNAVAILABLE",
-        format!("the browser preview does not decode {fourcc} proxies"),
-    )
-    .with_details(json!({ "direction": "decode", "where": "client", "fourcc": fourcc }))
-    .with_fix("request the proxy with codec av1")
-}
-
-/// The WebCodecs codec string and description of a video configuration: AV1 (`av01.P.LLT.DD`
-/// from `av1C`) and H.264 (`avc1.PPCCLL` from `avcC`), the proxy codecs (spec §7.1).
-pub fn video_codec(config: &CodecConfig) -> Result<(String, Vec<u8>), CoreError> {
-    let short = |what: &str| {
-        CoreError::new(
-            "MEDIA_CORRUPT",
-            format!("the {what} record is shorter than 4 bytes"),
-        )
-        .with_details(json!({ "at": what }))
-    };
-    match config {
-        CodecConfig::Av1 { av1c } => {
-            let b = av1c.get(..4).ok_or_else(|| short("av1C"))?;
-            let (profile, level) = (b[1] >> 5, b[1] & 0x1f);
-            let tier = if b[2] & 0x80 != 0 { 'H' } else { 'M' };
-            let depth = match (b[2] & 0x40 != 0, b[2] & 0x20 != 0) {
-                (true, true) => 12,
-                (true, false) => 10,
-                _ => 8,
-            };
-            Ok((
-                format!("av01.{profile}.{level:02}{tier}.{depth:02}"),
-                av1c.clone(),
-            ))
-        }
-        CodecConfig::Avc { avcc } => {
-            let b = avcc.get(..4).ok_or_else(|| short("avcC"))?;
-            Ok((
-                format!("avc1.{:02x}{:02x}{:02x}", b[1], b[2], b[3]),
-                avcc.clone(),
-            ))
-        }
-        other => Err(unavailable(other)),
-    }
-}
-
-/// An `OpusHead` (RFC 7845 §5.1, little-endian, what WebCodecs' Opus `description` is) from a
-/// `dOps` body (ISO/IEC 23003-5 §4.3.2, big-endian): version 1, the same channels, pre-skip,
-/// input rate, gain, family and (family ≠ 0) the mapping table.
-pub fn opus_head(dops: &[u8]) -> Result<Vec<u8>, CoreError> {
-    let corrupt = |why: &str| {
-        CoreError::new("MEDIA_CORRUPT", format!("the dOps box is malformed: {why}"))
-            .with_details(json!({ "at": "dOps", "reason": why }))
-    };
-    if dops.len() < 11 {
-        return Err(corrupt("shorter than 11 bytes"));
-    }
-    if dops[0] != 0 {
-        return Err(corrupt("version is not 0"));
-    }
-    let channels = dops[1];
-    let mut h = Vec::with_capacity(21 + channels as usize);
-    h.extend_from_slice(b"OpusHead");
-    h.push(1);
-    h.push(channels);
-    h.extend(u16::from_be_bytes([dops[2], dops[3]]).to_le_bytes());
-    h.extend(u32::from_be_bytes([dops[4], dops[5], dops[6], dops[7]]).to_le_bytes());
-    h.extend(i16::from_be_bytes([dops[8], dops[9]]).to_le_bytes());
-    let family = dops[10];
-    h.push(family);
-    if family != 0 {
-        let table = dops
-            .get(11..13 + channels as usize)
-            .ok_or_else(|| corrupt("the channel mapping table is cut"))?;
-        h.extend_from_slice(table);
-    }
-    Ok(h)
-}
-
 /// Video sample `sample` (decode order) as a chunk; `Need` its bytes while they are not held.
 pub fn chunk(
     file: &mut SparseFile,
@@ -555,13 +515,19 @@ fn read_chunk(
     file.seek(SeekFrom::Start(s.offset))
         .and_then(|_| file.read_exact(&mut data))
         .map_err(|e| CoreError::new("INTERNAL", format!("a held range did not read: {e}")))?;
-    let us = |ticks: i128| (ticks * 1_000_000).div_euclid(timescale.max(1) as i128);
-    let pts_us = us(s.pts as i128) as i64;
-    let end_us = us(s.pts as i128 + s.duration as i128) as i64;
+    let us = |ticks: i128| i64::try_from((ticks * 1_000_000).div_euclid(timescale.max(1) as i128));
+    let (Ok(pts_us), Ok(end_us)) = (us(s.pts as i128), us(s.pts as i128 + s.duration as i128))
+    else {
+        return Err(CoreError::new(
+            "MEDIA_CORRUPT",
+            format!("{track} sample {n}'s time does not fit in microseconds"),
+        )
+        .with_details(json!({ "at": track, "sample": n, "pts": s.pts, "timescale": timescale })));
+    };
     Ok(Step::Ready(Chunk {
         data,
         key: s.key,
         pts_us,
-        dur_us: (end_us - pts_us).max(0) as u64,
+        dur_us: (end_us as i128 - pts_us as i128).max(0) as u64,
     }))
 }
