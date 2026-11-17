@@ -11,8 +11,8 @@
 // 6F: a token names one target of a kind (`CapTarget`), each kind served by its own source in
 // `http.ts`: `entry` (a cache entry's file, above) and `asset` (Decision 17: a graphic asset's
 // staged bytes, `asset-url.ts`; `media.url {projectId, asset, branch?}`) and `font` (Task 5,
-// Decision 18: a pinned font file of the server's font cache, by SHA-256, `font-url.ts`;
-// `fonts.url {projectId, sha256, branch?}`).
+// Decision 18: a pinned font file by SHA-256, from the server's font cache or, pinned from a font
+// asset, its staged copy, `font-url.ts`; `fonts.url {projectId, sha256, branch?}`).
 import { createHash, randomBytes } from "node:crypto";
 import type { FinError } from "@finisher/contracts";
 import { Context, Effect } from "effect";
@@ -35,7 +35,7 @@ const TOKEN_SHAPE = /^[A-Za-z0-9_-]{43}$/;
 export type CapTarget =
   | { readonly kind: "entry"; readonly key: string; readonly file: string }
   | { readonly kind: "asset"; readonly fingerprint: string; readonly file: string }
-  | { readonly kind: "font"; readonly sha256: string };
+  | { readonly kind: "font"; readonly sha256: string; readonly from: "cache" | "stage" };
 
 export type CapGrant = CapTarget & {
   readonly principal: Principal;

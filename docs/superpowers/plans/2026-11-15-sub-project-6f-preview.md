@@ -253,6 +253,8 @@ MediaSvgVerdictPayload = Struct({ projectId, asset, branch? }); // → { state: 
 
 **Failing tests first:** finisherd `fonts_url_requires_project_read`, `fonts_url_only_pinned_by_that_project` (a font in the cache but not pinned by the project: `NOT_FOUND`), `font_token_serves_exact_bytes_with_ranges`, `font_token_revoked_with_principal`, `one_404_for_unknown_and_out_of_reach`; Rust `fetched_font_sha_mismatch_refused`, `measure_with_fetched_fonts_equals_native` (layout hash of a 4C caption equal to `fin-text` with the font cache).
 
+**As built (review fix):** a face pinned from a font asset is served too, as natively (cache first, else the asset's file): `media/font-stage.ts` stages the asset's file, SHA-256-checked, under `<server-data>/media/font-urls/` (token `{kind: font, sha256, from: cache | stage}`). Refusals use fin-node's `FONT_MISSING` reasons: `notFetched` / `hashMismatch` for a catalog pin (fix: `fonts.fetch`), `notFound` / `hashMismatch` for an asset pin (fix: relink or re-add the asset). Tests `asset_pin_served`, `asset_pin_file_missing`, `asset_pin_hash_mismatch`, `asset_pin_one_copy_for_concurrent_calls`, `asset_pin_copy_deadline`, and `font-url-chain.test.ts` (scope, reach, production wiring).
+
 - [ ] Tests → FAIL; implement; `rtk cargo test -p fin-wasm`, `rtk pnpm --filter finisherd test -- font-url` → PASS. **Commit** `feat(preview): pinned fonts for the browser through capability URLs`.
 
 ### Task 6: Demux from byte ranges and the GOP planner — tier: opus — B (parallel with 5, 7)

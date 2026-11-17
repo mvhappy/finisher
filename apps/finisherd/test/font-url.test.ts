@@ -3,9 +3,12 @@
 // by its name alone (no path from the client), checked against its SHA-256 and served through
 // `/media/cap/<token>/<sha256>` like every other capability URL: the same TTL, per-principal cap,
 // stream caps and revocation. A file not pinned by the project, a project out of reach and a name
-// that is not there are one `NOT_FOUND`.
+// that is not there are one `NOT_FOUND`. A face pinned from a font asset is served from the asset's
+// own file (as the native measurer reads it), hash-checked and staged; a missing or changed file is
+// `FONT_MISSING` with fin-node's reasons (`notFound`, `hashMismatch`) and a fix that relinks it.
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { open, type FileHandle } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,6 +27,7 @@ import { fontsUrl, makeFontUrls, type FontUrls } from "../src/media/font-url.ts"
 import { makeMediaHttp } from "../src/media/http.ts";
 import { LOCAL } from "../src/principal.ts";
 import { makeTicketedWebSocketServer } from "../src/upgrade.ts";
+import { fastFingerprint } from "./support/media.ts";
 
 const agentOf = (id: string, projects: Principal["projects"]): Principal => ({ kind: "agent", id, scopes: ["project.read"], projects, branches: "*", human: false });
 const NOBODY = agentOf("01agentnoneeeeeeeeeeeeeeee", []);
@@ -61,6 +65,9 @@ const ON_ALT = bytes(3000, 2);
 const UNPINNED = bytes(5000, 3);
 /** Pinned, not in the cache. */
 const NOT_CACHED = bytes(4000, 4);
+/** Pinned from a font asset (`fonts/imported.ttf` in the project folder), never in the cache. */
+const FROM_ASSET = bytes(6000, 5);
+const ASSET_KEY = "Imported|400|normal";
 
 const tx = (txId: string, branch: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch, baseRev, schemaVersion: 2, ops });
 const pin = (family: string, file: Buffer) => ({
@@ -69,8 +76,24 @@ const pin = (family: string, file: Buffer) => ({
   pin: { family, weight: 400, italic: false, face: 0, sha256: sha(file), size: file.length, format: "ttf", scripts: ["Latn"], source: { type: "catalog", entry: family.toLowerCase(), style: "regular", catalog: "2026.11.1" } },
 });
 
+/** Adds `FROM_ASSET` as a font asset (`$f`) and pins its face from it. */
+const assetOps = (path: string) => [
+  { op: "asset.add", id: "$f", path: "fonts/imported.ttf", fingerprint: fastFingerprint(path), kind: "font", font: { sha256: sha(FROM_ASSET), size: FROM_ASSET.length, format: "ttf", faces: [{ family: "Imported", index: 0, italic: false, scripts: ["Latn"], weight: 400 }] } },
+  { op: "font.pin", key: ASSET_KEY, pin: { family: "Imported", weight: 400, italic: false, face: 0, sha256: sha(FROM_ASSET), size: FROM_ASSET.length, format: "ttf", scripts: ["Latn"], source: { type: "asset", asset: "$f" } } },
+];
+
+interface RigOptions {
+  readonly copyDeadlineMs?: number;
+  /** Opens a font asset's file (default `fs.open`): tests hang or count reads. */
+  readonly openOriginal?: (path: string, flags: number) => Promise<FileHandle>;
+}
+
 interface Rig {
   readonly pid: string;
+  /** The font asset's file. */
+  readonly assetFile: string;
+  /** Where font asset files are staged. */
+  readonly stage: string;
   readonly tokens: CapTokens;
   readonly clock: { now: number };
   readonly urls: FontUrls;
@@ -81,11 +104,14 @@ interface Rig {
   readonly get: (path: string, headers?: Record<string, string>, method?: string) => Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: Buffer }>;
 }
 
-async function rig(): Promise<Rig> {
+async function rig(options: RigOptions = {}): Promise<Rig> {
   const dir = join(tmp, "proj");
   const engine = await Engine.create(serverData, dir, "Fonts", "30");
   engines.push(engine);
-  await engine.commit(tx("t1", "main", 0, [pin("Face", PINNED), pin("Gone", NOT_CACHED)]));
+  const assetFile = join(dir, "fonts", "imported.ttf");
+  mkdirSync(join(dir, "fonts"), { recursive: true });
+  writeFileSync(assetFile, FROM_ASSET);
+  await engine.commit(tx("t1", "main", 0, [pin("Face", PINNED), pin("Gone", NOT_CACHED), ...assetOps(assetFile)]));
   const fontsDir = join(serverData, "fonts");
   mkdirSync(fontsDir, { recursive: true });
   for (const f of [PINNED, ON_ALT, UNPINNED]) writeFileSync(join(fontsDir, sha(f)), f);
@@ -103,11 +129,21 @@ async function rig(): Promise<Rig> {
         },
         catch: toFinError,
       }),
+    dirOf: (projectId: string) => (projectId === engine.projectId ? dir : undefined),
   };
   const clock = { now: 1_800_000_000_000 };
   const tokens = new CapTokens({ now: () => clock.now });
   const logs: string[] = [];
-  const urls = makeFontUrls({ registry, tokens, fontsDir, log: (m) => logs.push(m) });
+  const stage = join(serverData, "media", "font-urls");
+  const urls = makeFontUrls({
+    registry,
+    tokens,
+    fontsDir,
+    stageDir: stage,
+    log: (m) => logs.push(m),
+    ...(options.copyDeadlineMs === undefined ? {} : { copyDeadlineMs: options.copyDeadlineMs }),
+    ...(options.openOriginal === undefined ? {} : { openOriginal: options.openOriginal }),
+  });
   const pid = engine.projectId;
   const req = (sha256: string, extra: { projectId?: string; branch?: string } = {}) => ({ projectId: extra.projectId ?? pid, sha256, ...(extra.branch === undefined ? {} : { branch: extra.branch }) });
   const url = (p: Principal, sha256: string, extra?: { projectId?: string; branch?: string }) => Effect.runPromise(fontsUrl(urls, p, req(sha256, extra)));
@@ -140,7 +176,7 @@ async function rig(): Promise<Rig> {
       r.on("error", reject);
       r.end();
     });
-  return { pid, tokens, clock, urls, fontsDir, logs, url, fail, get };
+  return { pid, assetFile, stage, tokens, clock, urls, fontsDir, logs, url, fail, get };
 }
 
 describe("font URLs", () => {
@@ -166,9 +202,10 @@ describe("font URLs", () => {
     // Pinned, but the server has not fetched it: the project's own fact, so it is said (and what to do).
     const missing = await r.fail(LOCAL, sha(NOT_CACHED));
     expect(missing.code).toBe("FONT_MISSING");
-    expect(missing.details).toEqual({ key: "Gone|400|normal", sha256: sha(NOT_CACHED), reason: "notCached" });
+    // fin-node's reason for a catalog file the cache lacks (`crates/fin-node/src/fonts/status.rs`).
+    expect(missing.details).toEqual({ key: "Gone|400|normal", sha256: sha(NOT_CACHED), reason: "notFetched" });
     expect(missing.fix).toMatch(/fonts\.fetch/);
-    // A cached file whose bytes are not its name's: never served, said as not cached (the log has why).
+    // A cached file whose bytes are not its name's: never served, said as `hashMismatch` (the log has the bytes' hash).
     writeFileSync(join(r.fontsDir, sha(NOT_CACHED)), UNPINNED);
     const bad = await r.fail(LOCAL, sha(NOT_CACHED));
     expect(bad.code).toBe("FONT_MISSING");
@@ -177,7 +214,7 @@ describe("font URLs", () => {
     // A link in the cache is not followed.
     rmSync(join(r.fontsDir, sha(NOT_CACHED)));
     symlinkSync(join(r.fontsDir, sha(PINNED)), join(r.fontsDir, sha(NOT_CACHED)));
-    expect((await r.fail(LOCAL, sha(NOT_CACHED))).details).toMatchObject({ reason: "notCached" });
+    expect((await r.fail(LOCAL, sha(NOT_CACHED))).details).toMatchObject({ reason: "notFetched" });
   });
 
   test("font_token_serves_exact_bytes_with_ranges", async () => {
@@ -265,5 +302,129 @@ describe("font URLs", () => {
     // No route without the service: a font token is a 404, and the RPC says the server has none.
     const exit = await Effect.runPromiseExit(fontsUrl(undefined, LOCAL, { projectId: r.pid, sha256: sha(PINNED) }));
     expect(Exit.isFailure(exit) && JSON.stringify(exit.cause)).toMatch(/SERVER_UNAVAILABLE/);
+  });
+});
+
+/** `fh` with some of its methods replaced. */
+const wrap = (fh: FileHandle, over: Record<string, unknown>): FileHandle =>
+  new Proxy(fh, {
+    get(t, p) {
+      if (typeof p === "string" && Object.hasOwn(over, p)) return over[p];
+      const v = Reflect.get(t, p, t) as unknown;
+      return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+    },
+  });
+/** Waits until `f()` holds (at most 5 s). */
+async function until(f: () => boolean): Promise<void> {
+  for (let i = 0; i < 500 && !f(); i++) await new Promise((r) => setTimeout(r, 10));
+  if (!f()) throw new Error("timed out waiting");
+}
+const stagedIn = (r: Rig): string[] => (existsSync(r.stage) ? readdirSync(r.stage).sort() : []);
+
+describe("faces pinned from a font asset", () => {
+  test("asset_pin_served: the asset's own file, hash-checked, staged and served by its SHA-256", async () => {
+    const r = await rig();
+    expect(existsSync(join(r.fontsDir, sha(FROM_ASSET)))).toBe(false);
+    const { url, expiresAt } = await r.url(LOCAL, sha(FROM_ASSET));
+    expect(url).toMatch(new RegExp(`^/media/cap/[A-Za-z0-9_-]{43}/${sha(FROM_ASSET)}$`));
+    expect(expiresAt).toBe(r.clock.now + CAP_TTL_MS);
+    const whole = await r.get(url);
+    expect(whole.status).toBe(200);
+    expect(whole.body.equals(FROM_ASSET)).toBe(true);
+    expect(whole.headers["content-type"]).toBe("application/octet-stream");
+    expect(whole.headers["etag"]).toBe(`"sha256-${sha(FROM_ASSET)}"`);
+    expect(whole.headers["content-security-policy"]).toBe("sandbox; default-src 'none'");
+    const part = await r.get(url, { range: "bytes=10-19" });
+    expect(part.status).toBe(206);
+    expect(part.body.equals(FROM_ASSET.subarray(10, 20))).toBe(true);
+    // Staged once, under its SHA-256: a second URL mints on that copy.
+    expect(stagedIn(r)).toEqual([sha(FROM_ASSET)]);
+    expect((await r.get((await r.url(LOCAL, sha(FROM_ASSET))).url)).body.equals(FROM_ASSET)).toBe(true);
+    expect(stagedIn(r)).toEqual([sha(FROM_ASSET)]);
+    // The token names its file only: another name with it is a 404.
+    const [, , , token] = url.split("/");
+    expect((await r.get(`/media/cap/${token}/${sha(PINNED)}`)).status).toBe(404);
+    // The asset's file changes later: the URL serves the bytes that were checked; a new one is refused.
+    writeFileSync(r.assetFile, UNPINNED);
+    expect((await r.get(url)).body.equals(FROM_ASSET)).toBe(true);
+    expect((await r.fail(LOCAL, sha(FROM_ASSET))).details).toMatchObject({ reason: "hashMismatch" });
+    // A link as the asset's file is followed, as natively (only the bytes count).
+    const elsewhere = join(tmp, "elsewhere.ttf");
+    writeFileSync(elsewhere, FROM_ASSET);
+    rmSync(r.assetFile);
+    symlinkSync(elsewhere, r.assetFile);
+    expect((await r.get((await r.url(LOCAL, sha(FROM_ASSET))).url)).body.equals(FROM_ASSET)).toBe(true);
+    // The cache, when it holds the file, serves first (as the native measurer reads it).
+    writeFileSync(join(r.fontsDir, sha(FROM_ASSET)), FROM_ASSET);
+    rmSync(r.assetFile);
+    expect((await r.get((await r.url(LOCAL, sha(FROM_ASSET))).url)).body.equals(FROM_ASSET)).toBe(true);
+  });
+
+  test("asset_pin_file_missing: notFound, fixed by relinking the asset, never fonts.fetch", async () => {
+    const r = await rig();
+    rmSync(r.assetFile);
+    const gone = await r.fail(LOCAL, sha(FROM_ASSET));
+    expect(gone.code).toBe("FONT_MISSING");
+    expect(gone.details).toEqual({ key: ASSET_KEY, sha256: sha(FROM_ASSET), reason: "notFound" });
+    expect(gone.fix).toMatch(/relink font asset .+ to its file/);
+    expect(gone.fix).not.toMatch(/fonts\.fetch/);
+    // Not a regular file in its place: the same answer.
+    mkdirSync(r.assetFile);
+    expect(await r.fail(LOCAL, sha(FROM_ASSET))).toEqual(gone);
+    expect(stagedIn(r)).toEqual([]);
+    expect(r.logs.join("\n")).toMatch(/notFound/);
+  });
+
+  test("asset_pin_hash_mismatch: other bytes are never staged or served, fixed by relinking", async () => {
+    const r = await rig();
+    writeFileSync(r.assetFile, UNPINNED);
+    const bad = await r.fail(LOCAL, sha(FROM_ASSET));
+    expect(bad.code).toBe("FONT_MISSING");
+    expect(bad.details).toEqual({ key: ASSET_KEY, sha256: sha(FROM_ASSET), reason: "hashMismatch" });
+    expect(bad.fix).toMatch(/relink font asset/);
+    expect(bad.fix).not.toMatch(/fonts\.fetch/);
+    expect(r.logs.join("\n")).toMatch(new RegExp(`hashes to ${sha(UNPINNED)}`));
+    // Nothing staged, no `.tmp` left; the unchanged file is answered again without a read.
+    expect(stagedIn(r)).toEqual([]);
+    expect(await r.fail(LOCAL, sha(FROM_ASSET))).toEqual(bad);
+    // Restored as imported: served.
+    writeFileSync(r.assetFile, FROM_ASSET);
+    expect((await r.get((await r.url(LOCAL, sha(FROM_ASSET))).url)).body.equals(FROM_ASSET)).toBe(true);
+  });
+
+  test("asset_pin_one_copy_for_concurrent_calls: calls on the same changed file share one read", async () => {
+    let opens = 0;
+    let reads = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const r = await rig({
+      openOriginal: async (path, flags) => {
+        const fh = await open(path, flags);
+        opens++;
+        return wrap(fh, {
+          read: async (...a: Parameters<FileHandle["read"]>) => {
+            reads++;
+            await gate;
+            return (fh.read as (...x: unknown[]) => unknown)(...a);
+          },
+        });
+      },
+    });
+    const both = Promise.all([r.url(LOCAL, sha(FROM_ASSET)), r.url(LOCAL, sha(FROM_ASSET))]);
+    await until(() => opens === 2);
+    release();
+    const [a, b] = await both;
+    expect(a.url).not.toBe(b.url);
+    // One copy: one read of the bytes, one of the end.
+    expect(reads).toBe(2);
+    for (const u of [a, b]) expect((await r.get(u.url)).body.equals(FROM_ASSET)).toBe(true);
+  });
+
+  test("asset_pin_copy_deadline: a read that never answers (a stalled mount) is SERVER_TIMEOUT, its .tmp gone", async () => {
+    const stalled = await rig({ copyDeadlineMs: 50, openOriginal: async (path, flags) => wrap(await open(path, flags), { read: () => new Promise(() => undefined) }) });
+    const late = await stalled.fail(LOCAL, sha(FROM_ASSET));
+    expect(late.code).toBe("SERVER_TIMEOUT");
+    expect(late.details).toEqual({ key: ASSET_KEY, waitedMs: 50 });
+    expect(stagedIn(stalled)).toEqual([]);
   });
 });

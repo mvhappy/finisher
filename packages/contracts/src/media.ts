@@ -261,11 +261,14 @@ export const MediaPreviewFramesSuccess = Schema.Unknown;
 /**
  * 6F Task 5 (Decision 18): `fonts.url {projectId, sha256, branch?}` mints a capability URL (as
  * `media.url`'s, answering `MediaUrlSuccess`) for a font file the project pins on `branch`
- * (default `main`), from the server's font cache. The rule resolves `projectId` (reach); a file
- * the project does not pin and a `sha256` that names no file are one `NOT_FOUND`. A pinned file the
- * server has not fetched, or holds with other bytes, is `FONT_MISSING {key, sha256, reason:
- * notCached | hashMismatch}` (fetch it with `fonts.fetch`). The URL's file is the SHA-256; the
- * bytes are served as `application/octet-stream`, and the client checks them against it.
+ * (default `main`): from the server's font cache, or for a face pinned from a font asset, the
+ * asset's own file (as the native measurer reads it). The rule resolves `projectId` (reach); a
+ * file the project does not pin and a `sha256` that names no file are one `NOT_FOUND`. A pinned
+ * file that cannot be served is `FONT_MISSING {key, sha256, reason}` with fin-node's reasons: a
+ * catalog pin the server has not fetched is `notFetched`, one held with other bytes `hashMismatch`
+ * (fetch it with `fonts.fetch`); an asset pin whose file is gone is `notFound`, one whose file
+ * holds other bytes `hashMismatch` (relink or re-add the asset). The URL's file is the SHA-256;
+ * the bytes are served as `application/octet-stream`, and the client checks them against it.
  */
 export const FontsUrlPayload = Schema.Struct({ projectId: Schema.String, sha256: Schema.String, branch: Schema.optional(Schema.String) });
 
