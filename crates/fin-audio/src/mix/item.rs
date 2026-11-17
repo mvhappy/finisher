@@ -12,9 +12,14 @@
 //!
 //! **Pre-roll (audit RENDER-3, D6).** When the range clips the item, its effects and stretch
 //! start at `sample_at(preRoll.from)` (about 500 ms before the range, on the 512-sample grain
-//! grid from the origin; a plan off that grid is moved back onto it): at its first render the
-//! item runs them over the pre-roll and drops what they make, so their state at the range is
-//! what the full mix's has converged to (spec §8.2 states the bound).
+//! grid from the origin; a plan off that grid is moved back onto it): the item runs them over
+//! the pre-roll and drops what they make, so their state at the range is what the full mix's
+//! has converged to (spec §8.2 states the bound). The pre-roll is its own step,
+//! [`ItemMix::prime`], which a caller may run in pieces before the item sounds (a real-time
+//! path priming outside the audible quantum); the item's first render finishes whatever is
+//! left. Its reads count from the origin like the item's own ([`Origin`]), and an unstretched
+//! item with effects reads the source over the pre-roll too. Its scratch buffer is allocated
+//! with the item, not per step.
 
 use fin_core::eval::AudioItem;
 use fin_core::{CoreError, Rational};
@@ -162,21 +167,23 @@ impl Stretch {
 }
 
 /// Where an item starts in the full mix and where its run starts (module docs: Timing,
-/// Pre-roll).
-struct Origin {
+/// Pre-roll): the one place a plan item's origin, anchor and pre-roll start are read, for every
+/// path that mixes it.
+pub(crate) struct Origin {
     /// The item's first sample in the full mix, and the source frame it plays.
-    origin: i64,
-    anchor: i64,
-    /// The grain region the run starts at, and its first sample, `origin + region × HOP`.
-    region: u64,
-    run_from: i64,
+    pub origin: i64,
+    pub anchor: i64,
+    /// The grain region the run starts at, and its first sample, `origin + region × HOP`: the
+    /// pre-roll start (the item's first sample `start` when it has no pre-roll).
+    pub region: u64,
+    pub run_from: i64,
 }
 
 impl Origin {
     /// `item`'s origin (its `preRoll`'s, else its first sample `start`) and its run's start:
     /// `preRoll.from` moved back onto the grain grid from the origin (eval_audio's pre-rolls
     /// are on it).
-    fn of(item: &AudioItem, start: i64) -> Result<Origin, CoreError> {
+    pub fn of(item: &AudioItem, start: i64) -> Result<Origin, CoreError> {
         let (origin, anchor, warm) = match &item.pre_roll {
             None => (start, sample_at(item.source_from)?, start),
             Some(p) => (
@@ -202,6 +209,24 @@ impl Origin {
     }
 }
 
+/// The pre-roll still to run: from `at` on, with the scratch buffer it is read into.
+struct Warm {
+    at: i64,
+    scratch: Canonical,
+}
+
+impl Warm {
+    /// A pre-roll from `at`, its scratch reserved for [`WARM_CHUNK`] frames in `layout`.
+    fn new(at: i64, layout: SourceLayout) -> Warm {
+        let v = || Vec::with_capacity(WARM_CHUNK);
+        let scratch = match layout {
+            SourceLayout::Mono => Canonical::Mono(v()),
+            SourceLayout::Stereo => Canonical::Stereo(Stereo { l: v(), r: v() }),
+        };
+        Warm { at, scratch }
+    }
+}
+
 /// An item's mixing state.
 pub(crate) struct ItemMix {
     pub asset: String,
@@ -212,8 +237,8 @@ pub(crate) struct ItemMix {
     /// The item's first sample in the full mix, and the source frame it plays.
     origin: i64,
     anchor: i64,
-    /// Where the pre-roll starts, until the item's first render has run it.
-    warm: Option<i64>,
+    /// The pre-roll, until the item's first render has finished it.
+    warm: Option<Warm>,
     gain: Gain,
     pan: Pan,
     chain: Chain,
@@ -244,7 +269,9 @@ impl ItemMix {
             end,
             origin,
             anchor,
-            warm: (run_from < start).then_some(run_from),
+            warm: layout
+                .filter(|_| run_from < start)
+                .map(|l| Warm::new(run_from, l)),
             gain: gain_curve(&item.gain, start, end)?,
             pan: pan_curve(&item.pan, start, end)?,
             chain: Chain::new(item, layout_or, origin, run_from)?,
@@ -259,6 +286,7 @@ impl ItemMix {
     pub fn release(&mut self) {
         self.buf = Canonical::Mono(Vec::new());
         self.stretch = None;
+        self.warm = None;
     }
 
     /// The frames the item holds allocated: its read buffer and its stretcher's.
@@ -294,8 +322,9 @@ impl ItemMix {
         if s >= e {
             return Ok(());
         }
-        if let Some(w) = self.warm.take() {
-            self.warm_up(src, layout, w, s)?;
+        if self.warm.is_some() {
+            self.warm_to(src, layout, s, usize::MAX)?;
+            self.warm = None;
         }
         let n = (e - s) as usize;
         let mut buf = std::mem::replace(&mut self.buf, Canonical::Mono(Vec::new()));
@@ -328,25 +357,43 @@ impl ItemMix {
         }
     }
 
-    /// Runs the source, stretch and effects over the pre-roll `[w, s)` and drops the output
-    /// (module docs): only their state is kept. Non-finite samples read there are made silence
-    /// but not counted, as they are not played.
-    fn warm_up(
+    /// Runs at most `frames` more frames of the item's pre-roll (module docs), answering whether
+    /// it has reached the item's first sample. Steps of any size leave the same state as one
+    /// run; the item's first render finishes what is left. Errors as `render`'s.
+    pub fn prime(&mut self, src: &mut dyn PcmSource, frames: usize) -> Result<bool, CoreError> {
+        match self.layout {
+            Some(layout) if self.warm.is_some() => self.warm_to(src, layout, self.start, frames),
+            _ => Ok(true),
+        }
+    }
+
+    /// Runs the source, stretch and effects over the pre-roll from where it stands to `to`, at
+    /// most `frames` frames, and drops the output (module docs): only their state is kept.
+    /// Non-finite samples read there are made silence but not counted, as they are not played.
+    /// Answers whether the pre-roll has reached `to`.
+    fn warm_to(
         &mut self,
         src: &mut dyn PcmSource,
         layout: SourceLayout,
-        w: i64,
-        s: i64,
-    ) -> Result<(), CoreError> {
-        let mut scratch = Canonical::Mono(Vec::new());
-        let mut at = w;
-        while at < s {
-            let n = usize::try_from(s - at).map_or(WARM_CHUNK, |k| k.min(WARM_CHUNK));
-            self.read(src, layout, at, n, &mut scratch)?;
-            self.chain.process(at, &mut scratch);
-            at += n as i64;
-        }
-        Ok(())
+        to: i64,
+        frames: usize,
+    ) -> Result<bool, CoreError> {
+        let Some(Warm { at, mut scratch }) = self.warm.take() else {
+            return Ok(true);
+        };
+        let stop = i64::try_from(frames).map_or(to, |f| at.saturating_add(f).min(to));
+        let mut pos = at;
+        let run = (|| {
+            while pos < stop {
+                let n = usize::try_from(stop - pos).map_or(WARM_CHUNK, |k| k.min(WARM_CHUNK));
+                self.read(src, layout, pos, n, &mut scratch)?;
+                self.chain.process(pos, &mut scratch);
+                pos += n as i64;
+            }
+            Ok::<(), CoreError>(())
+        })();
+        self.warm = Some(Warm { at: pos, scratch });
+        run.map(|()| pos >= to)
     }
 
     /// Gain × shapes and pan, ramped between control points, added into `out`.

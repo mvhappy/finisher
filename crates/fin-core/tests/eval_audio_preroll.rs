@@ -6,7 +6,9 @@
 mod eval_common;
 
 use eval_common::*;
-use fin_core::eval::{AudioItem, PRE_ROLL_GRID_SAMPLES, PRE_ROLL_SAMPLES, PreRoll, eval_audio};
+use fin_core::eval::{
+    AudioItem, PRE_ROLL_GRID_SAMPLES, PRE_ROLL_SAMPLES, PreRoll, eval_audio, pre_roll_from,
+};
 use fin_core::{Curve, Item, ItemBody, Project, Rational, TrackKind};
 
 fn items(p: &Project, from: &str, to: &str) -> Vec<AudioItem> {
@@ -171,4 +173,53 @@ fn nested_origin_is_where_the_nested_item_clips() {
     let far = items(&p, "15", "20")[0].pre_roll.clone().unwrap();
     assert_eq!((far.origin, far.source_origin), (secs(10), secs(5)));
     assert!(far.from > secs(14) && far.from <= r("29/2"));
+}
+
+/// A seek (`PreRoll::at_seek` on the full plan's item) clips with the pre-roll a range from
+/// there plans: for a plain clip, both sides of a crossfade and a nested item's clip.
+#[test]
+fn a_seek_clips_as_a_range_does() {
+    let mut t = track(
+        "t1",
+        TrackKind::Audio,
+        vec![
+            clip("c1", secs(0), secs(0), secs(4)),
+            clip("c2", secs(4), secs(10), secs(4)),
+        ],
+    );
+    t.transitions
+        .push(crossfade("tr1", "c1", "c2", secs(2), Curve::Linear));
+    let inner = timeline(
+        "tl2",
+        vec![track(
+            "t9",
+            TrackKind::Audio,
+            vec![clip("c9", secs(0), secs(4), secs(20))],
+        )],
+    );
+    let n1 = nested("n1", secs(10), secs(6), "tl2", secs(1));
+    let outer = timeline("tl1", vec![t, track("t2", TrackKind::Audio, vec![n1])]);
+    let p = project_with(vec![outer, inner]);
+    let full = items(&p, "0", "16");
+    for at in ["1/3", "1", "5/2", "7/2", "4", "6", "41/4", "11", "15"] {
+        for it in items(&p, at, "16") {
+            let whole = full
+                .iter()
+                .find(|f| f.item == it.item && f.via == it.via)
+                .unwrap();
+            let seek = PreRoll::at_seek(whole, r(at).max(whole.from)).unwrap();
+            assert_eq!(seek, it.pre_roll, "{} from {at}", it.item);
+        }
+    }
+}
+
+#[test]
+fn the_pre_roll_start_is_on_the_grid_or_the_origin() {
+    let grid = Rational::new(PRE_ROLL_GRID_SAMPLES, 48_000).unwrap();
+    assert_eq!(pre_roll_from(secs(2), r("5/2")).unwrap(), secs(2));
+    assert_eq!(pre_roll_from(secs(2), r("13/2")).unwrap(), secs(6));
+    // One grain past the reach steps once.
+    let one = secs(2).checked_add(grid).unwrap();
+    let from = one.checked_add(r("1/2")).unwrap();
+    assert_eq!(pre_roll_from(secs(2), from).unwrap(), one);
 }

@@ -475,3 +475,67 @@ fn stretch_without_silence_keeps_length_and_level() {
         assert!((a - b).abs() < 0.5, "t = {t}: {a:.2} dB vs {b:.2} dB");
     }
 }
+
+/// The pre-roll as its own step (`Mixer::prime`, how a real-time path primes outside its
+/// audible quantum): primed in steps of any size before the first block, the mix is the one
+/// that runs the whole pre-roll at the item's first block, bit for bit. Items with effects
+/// (unstretched: the pre-roll reads the source too) and stretched, from ≠ origin.
+#[test]
+fn priming_in_steps_changes_nothing() {
+    let items = json!([
+        clip(
+            "c1",
+            "st",
+            "1",
+            "8",
+            "2",
+            json!({"effects": [eq("fx1"), compressor("fx2", 80.0), deesser("fx3")]})
+        ),
+        clip(
+            "c2",
+            "mo",
+            "2",
+            "7",
+            "1",
+            json!({"speed": "3/2", "effects": [gate("fx4")]})
+        ),
+    ]);
+    let p = project(track(items), None);
+    let plan = eval_audio(&p, "tl1", r("4"), r("5")).unwrap();
+    for it in &plan.items {
+        let pre = it.pre_roll.as_ref().expect("both items clipped");
+        assert!(
+            pre.from > pre.origin,
+            "{}: the pre-roll starts past the origin",
+            it.item
+        );
+    }
+    let want = mix(&plan, 48_000);
+    for step in [1usize, 777, 4_096, 9_000, 100_000] {
+        let mut m = Mixer::new(&plan, sources()).unwrap();
+        let mut steps = 0;
+        while !m.prime(step).unwrap() {
+            steps += 1;
+            assert!(steps < 1_000_000, "priming in steps of {step} never ends");
+        }
+        // A pre-roll is at most 24,511 frames: one step that large finishes it.
+        assert_eq!(
+            steps == 0,
+            step >= 24_511,
+            "steps of {step}: {steps} unfinished"
+        );
+        assert!(m.prime(step).unwrap(), "a done pre-roll stays done");
+        let mut got = Stereo::default();
+        while got.l.len() < 48_000 {
+            let mut b = Stereo::silence(1_000);
+            m.render(&mut b).unwrap();
+            got.l.extend_from_slice(&b.l);
+            got.r.extend_from_slice(&b.r);
+        }
+        let same = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits());
+        assert!(
+            same(&got.l, &want.l) && same(&got.r, &want.r),
+            "primed in steps of {step}: not the unprimed mix"
+        );
+    }
+}

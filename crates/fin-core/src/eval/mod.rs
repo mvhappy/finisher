@@ -26,7 +26,7 @@ pub use audio::{
     AudioItem, AudioPlan, CurveTerm, GainSegment, PanSegment, Shape, ShapeKind, eval_audio,
 };
 pub use audio_effects::{AudioEffectPlan, ParamSegment};
-pub use audio_preroll::{PRE_ROLL_GRID_SAMPLES, PRE_ROLL_SAMPLES, PreRoll};
+pub use audio_preroll::{PRE_ROLL_GRID_SAMPLES, PRE_ROLL_SAMPLES, PreRoll, pre_roll_from};
 pub use caption_paint::{
     CaptionPaint, PaintBox, PaintStroke, caption_origin, caption_paint, layout_width,
 };

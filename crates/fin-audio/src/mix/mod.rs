@@ -30,7 +30,8 @@
 //!   starts either, within the bound spec §8.2 states. An item the range clips carries a
 //!   `preRoll`: its source anchor, WSOLA's grain grid, its effect blocks and its detectors'
 //!   windows are anchored at its origin (its first sample in the full mix), and its effects and
-//!   stretch run from about 500 ms before the range, their output dropped ([`item`]). The
+//!   stretch run from about 500 ms before the range, their output dropped ([`item`]; in steps
+//!   before the first block with [`Mixer::prime`], else at the item's first block). The
 //!   range is then the full mix bit for bit when the pre-roll reaches the origin; past that,
 //!   effects match up to their state's convergence, WSOLA once the two runs' grain offsets meet.
 //! - **Memory:** an item frees its buffers once it has ended, and a source is dropped (closed)
@@ -144,6 +145,21 @@ impl Mixer {
             .retain(|asset, _| self.last_end.get(asset).is_some_and(|&e| e > b1));
         self.position = b1;
         Ok(())
+    }
+
+    /// Runs at most `frames` more frames of each item's pre-roll (`render` runs what is left
+    /// at the item's first block), answering whether every pre-roll is done. Priming in steps
+    /// of any size before rendering changes nothing in the output; it only moves the work out
+    /// of the blocks (a real-time caller primes outside its audible quantum). Errors as
+    /// `render`'s.
+    pub fn prime(&mut self, frames: usize) -> Result<bool, CoreError> {
+        let mut done = true;
+        for item in &mut self.items {
+            if let Some(src) = self.sources.get_mut(&item.asset) {
+                done &= item.prime(src.as_mut(), frames)?;
+            }
+        }
+        Ok(done)
     }
 
     /// The frames the items hold allocated (their read and stretch buffers): an item that has

@@ -19,6 +19,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::CoreError;
+use crate::eval::AudioItem;
 use crate::eval::source::clip_time;
 use crate::time::Rational;
 
@@ -49,6 +50,43 @@ impl PreRoll {
         self.from = self.from.checked_add(offset)?;
         Ok(())
     }
+
+    /// The pre-roll of `item` (an item of an [`eval_audio`](crate::eval::eval_audio) plan)
+    /// sounded from `from` instead of its own `from`, as a seek clips it: the same origin
+    /// (`preRoll.origin`, else its `from`) and source origin, and the start [`pre_roll_from`]
+    /// gives. `None` when `from` is at or before the origin. For `from ≥ item.from` the start
+    /// is never before the item's own pre-roll start, so its effects (planned from there)
+    /// cover it; the item's other fields are the caller's to clip.
+    pub fn at_seek(item: &AudioItem, from: Rational) -> Result<Option<PreRoll>, CoreError> {
+        let (origin, source_origin) = match &item.pre_roll {
+            Some(p) => (p.origin, p.source_origin),
+            None => (item.from, item.source_from),
+        };
+        if from <= origin {
+            return Ok(None);
+        }
+        Ok(Some(PreRoll {
+            origin,
+            source_origin,
+            from: pre_roll_from(origin, from)?,
+        }))
+    }
+}
+
+/// Where the pre-roll of an item whose origin is `origin`, sounded from `from`, starts:
+/// `origin + k × 512/48000` for the largest `k ≥ 0` with that at least 500 ms before `from`,
+/// else `origin`. The one definition both the plan and a seek use.
+pub fn pre_roll_from(origin: Rational, from: Rational) -> Result<Rational, CoreError> {
+    let pre = Rational::new(PRE_ROLL_SAMPLES, 48_000)?;
+    let reach = from.checked_sub(origin)?.checked_sub(pre)?;
+    if !reach.is_positive() {
+        return Ok(origin);
+    }
+    // k = floor(reach / grid), grid = 512/48000 = 4/375 s.
+    let grid = Rational::new(PRE_ROLL_GRID_SAMPLES, 48_000)?;
+    let q = reach.checked_div(grid)?;
+    let k = q.num().div_euclid(q.den());
+    origin.checked_add(Rational::from_int(k).checked_mul(grid)?)
 }
 
 /// The pre-roll of a clip whose sounding part starts at `from` and whose first instant in the
@@ -64,21 +102,9 @@ pub(crate) fn pre_roll(
     if from <= origin {
         return Ok(None);
     }
-    let pre = Rational::new(PRE_ROLL_SAMPLES, 48_000)?;
-    let reach = from.checked_sub(origin)?.checked_sub(pre)?;
-    let warm = if reach.is_positive() {
-        // k = floor(reach / grid), grid = 512/48000 = 4/375 s.
-        let grid = Rational::new(PRE_ROLL_GRID_SAMPLES, 48_000)?;
-        let q = reach.checked_div(grid)?;
-        let k = q.num().div_euclid(q.den());
-        let step = Rational::from_int(k).checked_mul(grid)?;
-        origin.checked_add(step)?
-    } else {
-        origin
-    };
     Ok(Some(PreRoll {
         origin,
         source_origin: clip_time(source_in, speed, origin.checked_sub(item_start)?)?,
-        from: warm,
+        from: pre_roll_from(origin, from)?,
     }))
 }
