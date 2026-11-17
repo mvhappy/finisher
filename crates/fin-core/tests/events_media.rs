@@ -470,3 +470,50 @@ fn job_done_with_an_audio_media_object_round_trips() {
         assert_eq!(d.media.unwrap().codec.as_str(), want, "{codec}");
     }
 }
+
+/// 6E Task 16: `media.render` fills `encoder`; every entry of a kind that encodes nothing (here
+/// a `media.thumbs`) keeps the bytes it had before the field: no `encoder` key, not even `null`.
+#[test]
+fn job_done_media_without_encoder_unchanged() {
+    let media = JobMedia {
+        codec: MEDIA_CODECS.get("av1").unwrap(),
+        backend: MEDIA_BACKENDS.get("dav1d").unwrap(),
+        hw: false,
+        resolution: ResolutionBucket::Sd,
+        frames: 12,
+        rt_factor_milli: 4_000,
+        cache_hit: false,
+        copy_path: CopyPath::Copy,
+        encoder: None,
+    };
+    // The object's bytes as they were written before `encoder` existed.
+    assert_eq!(
+        serde_json::to_string(&media).unwrap(),
+        r#"{"codec":"av1","backend":"dav1d","hw":false,"resolution":"sd","frames":12,"rtFactorMilli":4000,"cacheHit":false,"copyPath":"copy"}"#
+    );
+    let thumbs = JobDone {
+        kind: names_jobs::JOB_KINDS.get("media.thumbs").unwrap(),
+        family: names_jobs::WORKER_FAMILIES.get("media").unwrap(),
+        outcome: JobOutcome::Succeeded,
+        code: None,
+        media: Some(media),
+        ..samples::job_done_failed()
+    };
+    let any: AnyPayload = thumbs.into();
+    let v = serde_json::to_value(&any).unwrap();
+    assert!(v["media"].get("encoder").is_none(), "{v}");
+    assert_eq!(decode_payload(any.kind(), &v).unwrap(), any);
+    // A render's names its video encoder, after the fields before it.
+    let render = JobMedia {
+        encoder: Some(JobEncoder {
+            codec: MEDIA_CODECS.get("av1").unwrap(),
+            backend: MEDIA_BACKENDS.get("svt-av1").unwrap(),
+            hw: false,
+        }),
+        ..media
+    };
+    assert_eq!(
+        serde_json::to_string(&render).unwrap(),
+        r#"{"codec":"av1","backend":"dav1d","hw":false,"resolution":"sd","frames":12,"rtFactorMilli":4000,"cacheHit":false,"copyPath":"copy","encoder":{"codec":"av1","backend":"svt-av1","hw":false}}"#
+    );
+}

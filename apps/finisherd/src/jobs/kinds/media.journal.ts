@@ -5,8 +5,9 @@
 // its `media`, `journal-sink.ts`).
 //
 // Where it sits in the result: the batch and cold kinds (`media.proxy`, `media.thumbs`,
-// `media.probeDeep`, `media.pcm`, `media.waveform`) answer `{…, media}`; the kinds whose result
-// carries a typed `stats` (`media.look`, `media.listen`) answer `{…, stats: {media}}`.
+// `media.probeDeep`, `media.pcm`, `media.waveform`, and `media.render`, whose commit hook keeps it
+// in the answer that replaces the worker's) answer `{…, media}`; the kinds whose result carries a
+// typed `stats` (`media.look`, `media.listen`) answer `{…, stats: {media}}`.
 import type { JobView } from "@finisher/contracts";
 import type { ItemOutcome } from "../kinds.ts";
 import { defaultCombine } from "../retry.ts";
