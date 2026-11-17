@@ -433,6 +433,32 @@ fn licences_refused_by_source() {
         check(&v).is_ok(),
         "copyleft is flagged by the plan, not refused"
     );
+    // A bundled plugin is installed with no one to accept copyleft: refused at validation
+    // (the build gate is `fin-node`'s `bundled_trees_validate_as_bundled_plugins`), weak
+    // copyleft too (audit PLUG-9); from a registry or a dev folder, the plan flags it.
+    for (spdx, class) in [
+        ("GPL-3.0-only", "copyleft"),
+        ("MIT AND LGPL-2.1-only", "copyleft"),
+        ("CC-BY-SA-4.0", "copyleft"),
+        ("MPL-2.0", "weakCopyleft"),
+        ("EPL-2.0 AND MIT", "weakCopyleft"),
+    ] {
+        let v = set(fixture("content-pack"), "/license", json!(spdx));
+        let errs = check_with(&v, &MemFiles::full(), &ctx(SourceClass::Bundled)).unwrap_err();
+        assert_eq!(errs.len(), 1, "{spdx}: {errs:?}");
+        assert_eq!(errs[0].reason(), Some("licenceCopyleft"), "{spdx}");
+        assert_eq!(errs[0].path(), Some("/license"));
+        assert_eq!(errs[0].details["class"], json!(class), "{spdx}");
+        for source in [SourceClass::Registry, SourceClass::Dev] {
+            assert!(
+                check_with(&v, &MemFiles::full(), &ctx(source)).is_ok(),
+                "{spdx} {source:?}"
+            );
+        }
+    }
+    // Attribution-only CC-BY-4.0 is permissive for packages, as for models.
+    let v = set(fixture("content-pack"), "/license", json!("CC-BY-4.0"));
+    assert!(check_with(&v, &MemFiles::full(), &ctx(SourceClass::Bundled)).is_ok());
     let v = set(
         fixture("code-native"),
         "/models/0/license",

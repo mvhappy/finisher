@@ -8,7 +8,8 @@
 //! - [`content`]: contributions: unconsumable kinds refused, consumable ones checked through
 //!   the injected [`ContentChecks`], commands' names, timeouts and argument schemas, format
 //!   templates' size and unique names;
-//! - licences (here): `nonCommercial` refused; `unknown` refused for bundled plugins.
+//! - licences (here): `nonCommercial` refused; `unknown`, `copyleft` and `weakCopyleft`
+//!   refused for bundled plugins (installed with no one to accept them).
 //!
 //! The parse stops at the first structural error (serde); the rule families then report
 //! every violation they find.
@@ -203,9 +204,13 @@ pub fn validate(
 
 fn licence(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
     let class = classify(&m.license);
+    let bundled = ctx.source == SourceClass::Bundled;
     let refuse = match class {
         LicenceClass::NonCommercial => Some("licenceNonCommercial"),
-        LicenceClass::Unknown if ctx.source == SourceClass::Bundled => Some("licenceUnknown"),
+        LicenceClass::Unknown if bundled => Some("licenceUnknown"),
+        // A bundled plugin is installed at start with no one to accept copyleft (audit
+        // PLUG-9); elsewhere the plan's `copyleft` warning asks for it.
+        LicenceClass::Copyleft | LicenceClass::WeakCopyleft if bundled => Some("licenceCopyleft"),
         _ => None,
     };
     if let Some(reason) = refuse {
@@ -215,7 +220,11 @@ fn licence(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
                 reason,
                 format!("licence {:?} is not accepted here ({class:?})", m.license),
             )
-            .with("license", m.license.clone()),
+            .with("license", m.license.clone())
+            .with(
+                "class",
+                serde_json::to_value(class).expect("a class serialises"),
+            ),
         );
     }
     for (i, model) in m.models.iter().enumerate() {
