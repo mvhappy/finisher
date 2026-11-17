@@ -60,6 +60,13 @@ pub fn gpu_or_skip(test: &str) -> bool {
 /// Foundation decoder on Windows with the AV1 Video Extension, else dav1d): its
 /// name, vendor class (part of every cache key) and whether it decodes in hardware.
 pub fn av1_decoder() -> (&'static str, fin_media::backend::VendorClass, bool) {
+    av1_decoder_avoiding(None)
+}
+
+/// [`av1_decoder`] of a job told to avoid the backend `avoid` (the first other candidate).
+pub fn av1_decoder_avoiding(
+    avoid: Option<&str>,
+) -> (&'static str, fin_media::backend::VendorClass, bool) {
     let s = fin_codecs::StreamDesc {
         codec: fin_media::VideoCodec::Av1,
         profile: Some(fin_media::jobs::Profile::Main),
@@ -67,7 +74,9 @@ pub fn av1_decoder() -> (&'static str, fin_media::backend::VendorClass, bool) {
         chroma: fin_media::Chroma::Yuv420,
     };
     let backends = fin_codecs::probe::backends();
-    let d = backends.decoder_candidates(&s, None)[0].clone();
+    let d = (backends.decoder_candidates(&s, None).into_iter())
+        .find(|d| Some(d.entry().name) != avoid)
+        .expect("an AV1 decoder");
     (d.entry().name, d.entry().class, d.hw())
 }
 
