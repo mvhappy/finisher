@@ -52,6 +52,14 @@ impl Prep {
         })
     }
 
+    /// The same, encoding as `writer` with no collision salt: how a lost segment is
+    /// reproduced (`restore`), its writer being any server.
+    pub(super) fn restoring(mut self, writer: &str) -> Prep {
+        self.salt = 0;
+        self.server_id = writer.to_string();
+        self
+    }
+
     /// Encodes the next segment from `rows`: as many as fit the caps, at least one.
     pub(super) fn encode(
         &self,

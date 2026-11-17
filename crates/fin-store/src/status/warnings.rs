@@ -153,6 +153,9 @@ impl Store {
                 ),
             );
         }
+        if let Some(m) = self.segments_missing(now) {
+            warn("SEGMENTS_MISSING", m);
+        }
         for p in compaction.pending.iter().filter(|p| p.state == "abandoned") {
             warn(
                 "COMPACTION_ABANDONED",
@@ -165,6 +168,58 @@ impl Store {
         }
         warnings
     }
+}
+
+/// How long the import waits for a missing segment before `SEGMENTS_MISSING` (module docs of
+/// [`super`]): a sync client may deliver a file minutes after the next one.
+pub(crate) fn missing_after(kind: crate::storage_kind::StorageKind) -> std::time::Duration {
+    std::time::Duration::from_secs(if kind.is_sync() { 600 } else { 60 })
+}
+
+impl Store {
+    /// `SEGMENTS_MISSING` (module docs of [`super`]): what this server re-wrote, and what the
+    /// import has waited for too long.
+    fn segments_missing(&self, now: std::time::Instant) -> Option<String> {
+        let shown = crate::export::RESTORED_SHOWN_FOR;
+        let restored: Vec<&str> = self
+            .export
+            .restore
+            .restored
+            .iter()
+            .filter(|(_, at)| now.saturating_duration_since(*at) < shown)
+            .map(|(n, _)| n.as_str())
+            .collect();
+        let after = missing_after(self.storage_kind());
+        let mut lost: Vec<String> = self
+            .follow
+            .waiting_for(now)
+            .filter(|(_, d)| *d >= after)
+            .map(|(h, d)| format!("{} ({} s)", short(h), d.as_secs()))
+            .collect();
+        lost.sort();
+        let mut parts = vec![];
+        if !restored.is_empty() {
+            parts.push(format!(
+                "{} segment file(s) vanished from the project folder and were re-written from this server's database: {}",
+                restored.len(),
+                restored.join(", ")
+            ));
+        }
+        if !lost.is_empty() {
+            parts.push(format!(
+                "the history waits for {} segment file(s) missing from the project folder: {}; the server that holds them re-writes them while it holds the lease; if none does, put them back under .finisher/segments (a backup or another copy of the folder)",
+                lost.len(),
+                lost.join(", ")
+            ));
+        }
+        (!parts.is_empty()).then(|| parts.join("; "))
+    }
+}
+
+/// The first 12 hex digits of a `blake3:` hash.
+fn short(hash: &str) -> &str {
+    let hex = hash.strip_prefix("blake3:").unwrap_or(hash);
+    hex.get(..12).unwrap_or(hex)
 }
 
 /// The quarantine summary, read again only when the database changed since the last one: by
