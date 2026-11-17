@@ -3,8 +3,8 @@
 //! repeat") with `details.approval`; the agent waits on that card and repeats the request once
 //! it is allowed (the grant is one-time and exact: the same command and arguments).
 //!
-//! - `fin approval wait <id> [--timeout <s>]` (default and most: 90 s, below every CLI tool
-//!   timeout; a longer `--timeout` waits 90 s): `{approval}` and exit 0 when a person allowed
+//! - `fin approval wait <id> [--timeout <dur>]` (default and most: 90 s, below every CLI tool
+//!   timeout; a duration in the time grammar, a longer one is `USAGE`): `{approval}` and exit 0 when a person allowed
 //!   it; `APPROVAL_DENIED` (exit 7: do not retry) when denied or expired; `APPROVAL_PENDING`
 //!   (exit 8) when no one answered in time, so the agent runs it again.
 //! - `fin approval ls [--status open|answered|expired] [--session <id>]`: newest first; under a
@@ -24,10 +24,6 @@ use crate::client::Client;
 use crate::endpoint;
 use crate::output::{unavailable, usage};
 
-/// `fin approval wait`'s default and longest wait, in seconds.
-pub const APPROVAL_WAIT_MAX_S: u64 = 90;
-/// What `fin approval wait` gives the server beyond the wait itself to answer.
-const WAIT_SLACK: Duration = Duration::from_secs(15);
 const STATUSES: &[&str] = &["open", "answered", "expired"];
 
 #[derive(Debug, Clone, Subcommand)]
@@ -46,7 +42,7 @@ pub struct WaitArgs {
     /// Seconds to wait (default and most: 90).
     #[arg(long, value_name = "s")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub timeout: Option<u64>,
+    pub timeout: Option<String>,
 }
 
 #[derive(Debug, Clone, Args, Deserialize, Serialize, JsonSchema)]
@@ -67,13 +63,11 @@ fn offline(operation: &str) -> CoreError {
         .with_fix("approvals are kept by the server: start finisherd and run it again")
 }
 
-/// The `agent.approval.wait` payload: the wait in ms, capped at 90 s.
-pub fn wait_payload(a: &WaitArgs) -> Value {
-    let secs = a
-        .timeout
-        .unwrap_or(APPROVAL_WAIT_MAX_S)
-        .min(APPROVAL_WAIT_MAX_S);
-    json!({ "id": a.id, "timeoutMs": secs * 1000 })
+/// The `agent.approval.wait` payload: the wait in ms, 1 s to 90 s (the budget table).
+pub fn wait_payload(a: &WaitArgs) -> Result<Value, CoreError> {
+    let max = crate::budget::approval_wait();
+    let wait = crate::durations::timeout(a.timeout.as_deref(), max, max)?;
+    Ok(json!({ "id": a.id, "timeoutMs": wait.as_millis() as u64 }))
 }
 
 fn ls_payload(a: &LsArgs) -> Result<Value, CoreError> {
@@ -107,11 +101,11 @@ pub fn run(backend: &dyn Backend, c: &ApprovalCmd) -> Result<Value, CoreError> {
             if backend.dry_run_only() {
                 return Err(offline("agent.approval.wait"));
             }
-            let payload = wait_payload(a);
+            let payload = wait_payload(a)?;
             let wait = Duration::from_millis(payload["timeoutMs"].as_u64().unwrap_or(0));
             // A long call with its own timeout: outside the overall deadline, as `fin wait` is.
-            let mut client =
-                Client::connect(&endpoint::resolve()?, wait + WAIT_SLACK)?.without_deadline();
+            let mut client = Client::connect(&endpoint::resolve()?, wait + crate::budget::slack())?
+                .without_deadline();
             client.call("agent.approval.wait", payload)
         }
     }
@@ -122,20 +116,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wait_caps_at_90s() {
-        let at = |timeout: Option<u64>| {
+    fn wait_takes_the_time_grammar_up_to_90s() {
+        let at = |timeout: Option<&str>| {
             wait_payload(&WaitArgs {
                 id: "a1".into(),
-                timeout,
-            })["timeoutMs"]
-                .as_u64()
-                .unwrap()
+                timeout: timeout.map(String::from),
+            })
+            .map(|p| p["timeoutMs"].as_u64().unwrap())
         };
-        assert_eq!(at(None), 90_000);
-        assert_eq!(at(Some(5)), 5_000);
-        assert_eq!(at(Some(90)), 90_000);
-        assert_eq!(at(Some(600)), 90_000);
-        assert_eq!(at(Some(0)), 0);
+        assert_eq!(at(None).unwrap(), 90_000);
+        assert_eq!(at(Some("5")).unwrap(), 5_000);
+        assert_eq!(at(Some("1:30")).unwrap(), 90_000);
+        // Out of range is refused, as every --timeout (CLI-8), not clamped.
+        assert_eq!(at(Some("600")).unwrap_err().code, "USAGE");
+        assert_eq!(at(Some("0")).unwrap_err().code, "USAGE");
     }
 
     #[test]

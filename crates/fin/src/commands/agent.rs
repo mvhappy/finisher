@@ -44,10 +44,6 @@ use crate::client::Client;
 use crate::endpoint;
 use crate::output::{unavailable, usage};
 
-/// `fin agent wait`'s default and longest wait, in seconds.
-pub const AGENT_WAIT_MAX_S: u64 = 90;
-/// What `fin agent wait` gives the server beyond the wait itself to answer.
-const WAIT_SLACK: Duration = Duration::from_secs(15);
 const MODES: &[&str] = &["plan", "draft", "auto"];
 /// The longest brief read from a file, in bytes (the server takes 200,000 characters).
 const BRIEF_FILE_MAX: u64 = 800_000;
@@ -108,7 +104,7 @@ pub struct WaitArgs {
     /// Seconds to wait (default and most: 90).
     #[arg(long, value_name = "s")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub timeout: Option<u64>,
+    pub timeout: Option<String>,
 }
 
 #[derive(Debug, Clone, Args, Deserialize, Serialize, JsonSchema)]
@@ -254,14 +250,15 @@ pub fn spawn_payload(a: &SpawnArgs, brief: String) -> Result<Value, CoreError> {
     Ok(p)
 }
 
-/// The `agent.session.wait` payload: the wait in ms, capped at 90 s.
-pub fn wait_payload(a: &WaitArgs) -> Value {
-    let secs = a.timeout.unwrap_or(AGENT_WAIT_MAX_S).min(AGENT_WAIT_MAX_S);
-    let mut p = json!({ "ids": a.ids, "timeoutMs": secs * 1000 });
+/// The `agent.session.wait` payload: the wait in ms, 1 s to 90 s (the budget table).
+pub fn wait_payload(a: &WaitArgs) -> Result<Value, CoreError> {
+    let max = crate::budget::agent_wait();
+    let wait = crate::durations::timeout(a.timeout.as_deref(), max, max)?;
+    let mut p = json!({ "ids": a.ids, "timeoutMs": wait.as_millis() as u64 });
     if a.any {
         p["any"] = json!(true);
     }
-    p
+    Ok(p)
 }
 
 /// A session as `fin agent` shows it: what a parent needs, no budgets or usage.
@@ -312,11 +309,11 @@ pub fn run(
             Ok(out)
         }
         AgentCmd::Wait(a) => {
-            let payload = wait_payload(a);
+            let payload = wait_payload(a)?;
             let wait = Duration::from_millis(payload["timeoutMs"].as_u64().unwrap_or(0));
             // A long call with its own timeout: outside the overall deadline, as `fin wait` is.
-            let mut client =
-                Client::connect(&endpoint::resolve()?, wait + WAIT_SLACK)?.without_deadline();
+            let mut client = Client::connect(&endpoint::resolve()?, wait + crate::budget::slack())?
+                .without_deadline();
             client.call("agent.session.wait", payload)
         }
         AgentCmd::Ls(_) => {
@@ -388,19 +385,18 @@ mod tests {
     }
 
     #[test]
-    fn wait_caps_at_90s() {
-        let at = |timeout: Option<u64>| {
+    fn wait_takes_the_time_grammar_up_to_90s() {
+        let at = |timeout: Option<&str>| {
             wait_payload(&WaitArgs {
                 ids: vec!["s1".into()],
                 any: false,
-                timeout,
-            })["timeoutMs"]
-                .as_u64()
-                .unwrap()
+                timeout: timeout.map(String::from),
+            })
+            .map(|p| p["timeoutMs"].as_u64().unwrap())
         };
-        assert_eq!(at(None), 90_000);
-        assert_eq!(at(Some(5)), 5_000);
-        assert_eq!(at(Some(600)), 90_000);
+        assert_eq!(at(None).unwrap(), 90_000);
+        assert_eq!(at(Some("5s")).unwrap(), 5_000);
+        assert_eq!(at(Some("600")).unwrap_err().code, "USAGE");
     }
 
     #[test]

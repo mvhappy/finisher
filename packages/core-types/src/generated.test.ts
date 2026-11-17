@@ -110,3 +110,10 @@ test("the Rational schema pattern matches the parser's shape (no `0/5`, no `3/1`
   // What it rejects as non-canonical or malformed.
   for (const bad of ["", "0/5", "-0", "-0/5", "3/1", "-3/1", "1/0", "1/01", "01", "+1", "1/-2", "2/-3", "1.5", "1/", "/2"]) expect(re.test(bad), bad).toBe(false);
 });
+
+test("SCHEMA_VERSION is exported from the schema's own version (CORE-3)", async () => {
+  const schema = JSON.parse(readFileSync(new URL("../schema/fin-core.schema.json", import.meta.url), "utf8"));
+  const { SCHEMA_VERSION } = await import("./index.ts");
+  expect(Number.isInteger(SCHEMA_VERSION)).toBe(true);
+  expect(SCHEMA_VERSION).toBe(schema["x-schemaVersion"]);
+});

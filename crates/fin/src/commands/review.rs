@@ -7,8 +7,10 @@
 //! commands print it back only in the item's own document.
 //!
 //! The review RPCs take no `txId`: `--idem-key` (or `FIN_CALL`) applies to `merge` only, as its
-//! `idemKey`; the other writes are harmless to repeat (`request` answers the open item, `decide`
-//! sets the same marks). `--dry-run` is refused: a review has no plan to preview beyond `show`.
+//! `idemKey`. The other writes refuse `--idem-key` with `USAGE` (`crate::flag_guard`, D3,
+//! CLI-1), and `FIN_CALL` gives them none: their RPCs would not hear it, so a repeated `comment`
+//! would add a second comment. `--dry-run` is refused: a review has no plan to preview beyond
+//! `show`.
 
 use clap::{Args, Subcommand};
 use fin_core::CoreError;
@@ -88,7 +90,8 @@ pub struct CommentArgs {
     #[arg(long, value_name = "txId")]
     #[serde(default)]
     pub tx: Option<String>,
-    /// About this time on the timeline (a rational, as the ops write it).
+    /// About this time on the timeline: the time grammar without frames (`12.4s`, `1:30`,
+    /// `62/5`), sent and echoed (`resolved.at`) as the rational the ops write (CLI-8).
     #[arg(long, value_name = "t")]
     #[serde(default)]
     pub at: Option<String>,
@@ -290,10 +293,15 @@ pub fn run(backend: &dyn Backend, g: &Globals, c: &ReviewCmd) -> Result<Value, C
             if let Some(t) = &a.tx {
                 p["txId"] = json!(t);
             }
-            if let Some(at) = &a.at {
+            let at = a.at.as_deref().map(comment_at).transpose()?;
+            if let Some(at) = &at {
                 p["at"] = json!(at);
             }
-            backend.server_call("review.comment", p)
+            let mut answer = backend.server_call("review.comment", p)?;
+            if let (Some(at), Some(doc)) = (at, answer.as_object_mut()) {
+                doc.insert("resolved".into(), json!({ "at": at }));
+            }
+            Ok(answer)
         }
         ReviewCmd::Decide(a) => {
             let mut p = decide_payload(a)?;
@@ -328,8 +336,28 @@ pub fn run(backend: &dyn Backend, g: &Globals, c: &ReviewCmd) -> Result<Value, C
     }
 }
 
+/// A comment's `--at`: a time with no frame rate to read frames by (a comment names no
+/// timeline), as the canonical rational; `INVALID_TIME` otherwise.
+fn comment_at(text: &str) -> Result<String, CoreError> {
+    let t = text.trim();
+    fin_core::parse_time(t, fin_core::Rational::from_int(0))
+        .map(|r| r.to_string())
+        .map_err(|e| e.with_fix("give --at as seconds: 12.4s, 1:30, 62/5 or 12 (no frames: a comment names no timeline)"))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_comment_at_is_parsed_to_its_rational() {
+        assert_eq!(super::comment_at("12.4s").unwrap(), "62/5");
+        assert_eq!(super::comment_at("1:30").unwrap(), "90");
+        assert_eq!(super::comment_at(" 62/5 ").unwrap(), "62/5");
+        let e = super::comment_at("soon").unwrap_err();
+        assert_eq!(e.code, "INVALID_TIME");
+        assert!(e.fix.unwrap().contains("no frames"));
+        assert_eq!(super::comment_at("f30").unwrap_err().code, "INVALID_TIME");
+    }
+
     use super::*;
 
     fn decide(accept: &[&str], reject: &[&str], reason: Option<&str>, rc: bool) -> DecideArgs {

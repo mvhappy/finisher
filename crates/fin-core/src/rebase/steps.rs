@@ -1,7 +1,7 @@
 //! Intervening records as engine steps, with their mirrors wired from the records' links
 //! (Decision 24).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use crate::error::CoreError;
@@ -64,39 +64,32 @@ impl Step {
         Ok(out)
     }
 
-    /// How many ops the step's inverse holds (each op's [`crate::ops::inverse_len`] from its
-    /// own diff), so an undo addressing several steps is cut at its true op boundaries (an
-    /// overwrite or a split inverts to several ops). `None` when the diff does not split.
-    fn inverse_len(&self) -> Option<usize> {
+    /// Each op's inverse op count ([`crate::ops::inverse_len`] from its own diff), so an undo
+    /// addressing several steps is cut at its true op boundaries (an overwrite or a split
+    /// inverts to several ops). `None` when the diff does not split.
+    fn inverse_lens(&self) -> Option<Vec<usize>> {
         let diffs = split_diff(&self.ops, &self.diff).ok()?;
         Some(
             self.ops
                 .iter()
                 .zip(&diffs)
                 .map(|(op, d)| crate::ops::inverse_len(op, d))
-                .sum(),
+                .collect(),
         )
     }
 
-    /// The step cut into consecutive parts of `sizes` ops each; each part takes its ops' own
-    /// diffs, renumbered from 0. `sizes` must add up to the op count.
-    fn split(&self, sizes: &[usize]) -> Result<Vec<Step>, CoreError> {
+    /// Ops `start..start + len` of the step as a step of their own: those ops' own diffs,
+    /// renumbered from 0.
+    fn part(&self, start: usize, len: usize) -> Result<Step, CoreError> {
         let diffs = split_diff(&self.ops, &self.diff)?;
-        let mut at = 0;
-        Ok(sizes
-            .iter()
-            .map(|&n| {
-                let range = at..at + n;
-                at += n;
-                Step {
-                    tx_id: self.tx_id.clone(),
-                    ops: self.ops[range.clone()].to_vec(),
-                    diff: join_diffs(&diffs[range]),
-                    mirror_of: None,
-                    invert: false,
-                }
-            })
-            .collect())
+        let range = start..start + len;
+        Ok(Step {
+            tx_id: self.tx_id.clone(),
+            ops: self.ops[range.clone()].to_vec(),
+            diff: join_diffs(&diffs[range]),
+            mirror_of: None,
+            invert: false,
+        })
     }
 }
 
@@ -114,6 +107,7 @@ pub struct Prepared {
 
 impl Prepared {
     pub fn new(step: &Step) -> Prepared {
+        crate::history::work::prepared();
         Prepared {
             tx_id: step.tx_id.as_str().into(),
             mirror_of: step.mirror_of,
@@ -189,14 +183,65 @@ pub fn steps_from(since: &[&CommittedTx]) -> Result<Vec<Step>, CoreError> {
 pub fn steps_with_units(
     since: &[&CommittedTx],
 ) -> Result<(Vec<Step>, Vec<Option<StepUnit>>), CoreError> {
-    let mut steps: Vec<Step> = Vec::new();
+    let bases: Vec<Step> = since
+        .iter()
+        .map(|c| Step::from_committed(c))
+        .collect::<Result<_, _>>()?;
+    let lens: Vec<Option<Vec<usize>>> = bases.iter().map(Step::inverse_lens).collect();
+    let (parts, units) = layout(since, &|r| lens[r].as_deref());
+    let steps = parts
+        .iter()
+        .map(|p| p.of(&bases[p.rec]))
+        .collect::<Result<_, _>>()?;
+    Ok((steps, units))
+}
+
+/// Where a step comes from: ops `start..start + len` of record `rec` of `since`, `cut` when it
+/// is a part of a record that addresses earlier steps (its diff renumbered, [`Step::part`]),
+/// and the earlier step it mirrors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Part {
+    rec: usize,
+    start: usize,
+    len: usize,
+    cut: bool,
+    mirror_of: Option<usize>,
+}
+
+impl Part {
+    /// The step itself, from its record's step (`base`).
+    fn of(&self, base: &Step) -> Result<Step, CoreError> {
+        let mut step = if self.cut {
+            base.part(self.start, self.len)?
+        } else {
+            base.clone()
+        };
+        step.mirror_of = self.mirror_of;
+        Ok(step)
+    }
+
+    /// How many ops the step's inverse holds, from its record's ops' (`lens`).
+    fn inverse_len(&self, lens: Option<&[usize]>) -> Option<usize> {
+        Some(lens?[self.start..self.start + self.len].iter().sum())
+    }
+}
+
+/// The steps of `since` as [`Part`]s, mirrors wired ([`steps_from`] says how), with their
+/// units. `lens(r)`: each op's inverse op count of record `r` (`None` when its diff does not
+/// split). Only the records' kinds, links, txIds and op counts are read: a caller that plans
+/// several rebases over overlapping records works each step out once ([`StepCache`]).
+fn layout<'l>(
+    since: &[&CommittedTx],
+    lens: &dyn Fn(usize) -> Option<&'l [usize]>,
+) -> (Vec<Part>, Vec<Option<StepUnit>>) {
+    let mut parts: Vec<Part> = Vec::new();
     let mut units: Vec<Option<StepUnit>> = Vec::new();
     let mut paired: Vec<bool> = Vec::new();
     let mut by_tx: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     // Merge groups by `mergeId`: their records' steps, oldest first.
     let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    for c in since {
-        let step = Step::from_committed(c)?;
+    for (rec, c) in since.iter().enumerate() {
+        let n_ops = c.tx.ops.len();
         // The steps a unit's inverse addresses, in the order its ops invert them: a record's
         // steps (parts) newest first, a merge group's records' steps newest first.
         let unit = |id: &str| -> Option<Vec<usize>> {
@@ -226,39 +271,52 @@ pub fn steps_with_units(
         };
         // One whole addressed step needs no cut: the record inverts it whatever each op
         // inverts to (an overwrite or a split inverts to several ops, plan 4C Task 8).
-        let whole = |t: &[usize], partial: bool| t.len() == 1 && !partial && !step.ops.is_empty();
+        let whole = |t: &[usize], partial: bool| t.len() == 1 && !partial && n_ops != 0;
         // Each addressed step's part holds that step's inverse: its size is the step's
         // inverse op count, not its op count (Task 8 review B1).
         let addressed = addressed.and_then(|(t, partial)| {
             let distinct = t.iter().collect::<BTreeSet<_>>().len() == t.len();
-            let sizes: Option<Vec<usize>> = t.iter().map(|&j| steps[j].inverse_len()).collect();
+            let sizes: Option<Vec<usize>> = t
+                .iter()
+                .map(|&j| parts[j].inverse_len(lens(parts[j].rec)))
+                .collect();
             let fits = sizes.as_ref().is_some_and(|sizes| {
                 let ops: usize = sizes.iter().sum();
                 // The older units' tail may be empty: a no-op edit inverts to no ops.
-                if partial {
-                    ops <= step.ops.len()
-                } else {
-                    ops == step.ops.len()
-                }
+                if partial { ops <= n_ops } else { ops == n_ops }
             });
             (distinct && !t.is_empty() && (fits || whole(&t, partial)))
                 .then(|| (t, partial, sizes.filter(|_| fits)))
         });
-        let start = steps.len();
+        let start = parts.len();
         match addressed {
             Some((t, partial, sizes)) => {
                 let mut sizes: Vec<usize> = match sizes {
                     Some(sizes) if !whole(&t, partial) => sizes,
-                    _ => vec![step.ops.len()],
+                    _ => vec![n_ops],
                 };
-                let tail = step.ops.len() - sizes.iter().sum::<usize>();
+                let tail = n_ops - sizes.iter().sum::<usize>();
                 if partial {
                     sizes.push(tail);
                 }
-                let mut parts = step.split(&sizes)?;
+                let mut at = 0;
+                let mut cut: Vec<Part> = sizes
+                    .iter()
+                    .map(|&len| {
+                        let p = Part {
+                            rec,
+                            start: at,
+                            len,
+                            cut: true,
+                            mirror_of: None,
+                        };
+                        at += len;
+                        p
+                    })
+                    .collect();
                 // The inverses of units older than the interval: one unpaired part.
-                let rest = partial.then(|| parts.pop()).flatten();
-                for (mut part, j) in parts.into_iter().zip(t) {
+                let rest = partial.then(|| cut.pop()).flatten();
+                for (mut part, j) in cut.into_iter().zip(t) {
                     if !paired[j] {
                         part.mirror_of = Some(j);
                         paired[j] = true;
@@ -268,12 +326,12 @@ pub fn steps_with_units(
                         inverted: !u.inverted,
                     });
                     paired.push(part.mirror_of.is_some());
-                    steps.push(part);
+                    parts.push(part);
                     units.push(unit);
                 }
                 if let Some(part) = rest {
                     paired.push(false);
-                    steps.push(part);
+                    parts.push(part);
                     units.push(None);
                 }
             }
@@ -285,7 +343,13 @@ pub fn steps_with_units(
                         inverted: false,
                     }),
                 };
-                steps.push(step);
+                parts.push(Part {
+                    rec,
+                    start: 0,
+                    len: n_ops,
+                    cut: false,
+                    mirror_of: None,
+                });
                 paired.push(false);
                 units.push(own);
             }
@@ -293,13 +357,60 @@ pub fn steps_with_units(
         by_tx
             .entry(c.tx.tx_id.clone())
             .or_default()
-            .extend(start..steps.len());
+            .extend(start..parts.len());
         if let Some(Link::Merge { merge_id, .. }) = c.link.as_deref() {
             groups
                 .entry(merge_id.clone())
                 .or_default()
-                .extend(start..steps.len());
+                .extend(start..parts.len());
         }
     }
-    Ok((steps, units))
+    (parts, units)
+}
+
+/// Steps worked out once for a plan that rebases over overlapping records many times (CORE-6:
+/// `undo --to` rebases each unit over the records after it and the undos planned before it).
+/// Each record, named by a key the caller keeps stable for the plan, is turned into a step
+/// once, and each of its parts is prepared ([`Prepared`]: map and footprints) once.
+#[derive(Debug, Default)]
+pub struct StepCache {
+    records: HashMap<usize, (Step, Option<Vec<usize>>)>,
+    prepared: HashMap<(usize, usize, usize, bool), Prepared>,
+}
+
+impl StepCache {
+    /// `since` (each record with its key) as [`steps_from`] gives it, prepared.
+    pub fn prepared(
+        &mut self,
+        since: &[(usize, &CommittedTx)],
+    ) -> Result<Vec<Prepared>, CoreError> {
+        for (key, c) in since {
+            if !self.records.contains_key(key) {
+                let step = Step::from_committed(c)?;
+                let lens = step.inverse_lens();
+                self.records.insert(*key, (step, lens));
+            }
+        }
+        let recs: Vec<&CommittedTx> = since.iter().map(|(_, c)| *c).collect();
+        let records = &self.records;
+        let lens = |r: usize| records[&since[r].0].1.as_deref();
+        let (parts, _) = layout(&recs, &lens);
+        let mut out = Vec::with_capacity(parts.len());
+        for p in parts {
+            let key = (since[p.rec].0, p.start, p.len, p.cut);
+            let prepared = match self.prepared.get(&key) {
+                Some(prepared) => prepared.clone(),
+                None => {
+                    let prepared = Prepared::new(&p.of(&self.records[&key.0].0)?);
+                    self.prepared.insert(key, prepared.clone());
+                    prepared
+                }
+            };
+            out.push(Prepared {
+                mirror_of: p.mirror_of,
+                ..prepared
+            });
+        }
+        Ok(out)
+    }
 }

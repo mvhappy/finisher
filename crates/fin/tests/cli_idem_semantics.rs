@@ -373,3 +373,45 @@ fn batch_line_with_an_unknown_mode_commits_nothing() {
     assert_error(&run, 2, "USAGE");
     assert_eq!(t.rev("main"), before, "nothing committed");
 }
+
+/// D3 (review of NODE-7): a key is bound to the branch it committed to. A keyed edit with no
+/// `--branch` (the default is not hashed), retried after the default branch moved, is
+/// `IDEM_KEY_REUSED` through fin's own `tx.get` replay, not the other branch's commit as a
+/// success; nothing lands on the new default. Back on the first branch it replays.
+#[test]
+fn a_keyed_retry_after_the_default_moved_is_idem_key_reused() {
+    let (server, dir) = setup!("a_keyed_retry_after_the_default_moved_is_idem_key_reused");
+    let t = T(&server, &dir);
+    let side = t.run(&["branch", "new", "side"])["branch"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let edit = [
+        "--idem-key",
+        "kb",
+        "marker",
+        "add",
+        "--at",
+        "0",
+        "--label",
+        "x",
+    ];
+    let first = t.run(&edit);
+    t.run(&["branch", "default", "side"]);
+    let side_rev = t.rev("side");
+    let again = t.raw(&edit);
+    assert_error(&again, 3, "IDEM_KEY_REUSED");
+    assert_eq!(
+        again.json["error"]["details"],
+        json!({ "txId": "kb", "rev": first["rev"], "branch": "main", "requestedBranch": side }),
+        "{}",
+        again.stdout
+    );
+    assert_eq!(t.rev("side"), side_rev, "nothing landed on the new default");
+    t.run(&["branch", "default", "--clear"]);
+    let replay = t.run(&edit);
+    assert_eq!(
+        (&replay["rev"], &replay["txId"]),
+        (&first["rev"], &json!("kb"))
+    );
+}

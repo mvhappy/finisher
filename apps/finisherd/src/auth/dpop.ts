@@ -4,7 +4,8 @@
 // public key with no private member; the signature verifies with that key. Claims:
 // - `jti` (1–64 characters), remembered with its nonce until that nonce expires: a second use
 //   is a replay; at most 65,536 remembered, and past that a new proof is refused (never an old
-//   entry evicted, which would reopen a replay);
+//   entry evicted, which would reopen a replay); at most 512 per key, so no one key (a pending
+//   pairing's, a device's) can fill the cache for every other (CTRL-1);
 // - `htm` the request's method; `htu` an origin the listener serves and the request's own path
 //   (query and fragment ignored, spec §5.3: behind a proxy the origin is `publicUrl`'s);
 // - `iat` within ±7 days (a sanity check only: freshness is the server nonce's);
@@ -22,6 +23,13 @@ import type { Nonces } from "./nonces.ts";
 
 export const IAT_WINDOW_S = 7 * 86_400;
 export const MAX_REMEMBERED_JTI = 65_536;
+/**
+ * `jti`s remembered per key. Above what a key's own rate limits let through in a nonce's life
+ * (10 minutes: 30 a minute plus a burst of 30 is 330), and small enough that every key the
+ * server knows at once (64 devices, 16 pending requests) cannot fill the cache: 80 × 512 is
+ * 40,960 < 65,536.
+ */
+export const MAX_REMEMBERED_PER_KEY = 512;
 export const JTI_MAX = 64;
 /** The largest `DPoP` header read (a P-256 proof is well under 1 KiB). */
 export const MAX_PROOF_LENGTH = 4096;
@@ -62,6 +70,7 @@ export type DpopReason =
   | "ath"
   | "replay"
   | "replayCache"
+  | "keyCache"
   | "unknownKey";
 
 export type DpopResult =
@@ -113,14 +122,18 @@ export async function readProof(header: string): Promise<{ jwk: JWK; claims: JWT
 export class DpopVerifier {
   readonly #nonces: Nonces;
   readonly #clock: () => number;
-  /** `jti` → when it may be forgotten (its nonce's expiry). */
-  readonly #seen = new Map<string, number>();
+  /** `jti` → when it may be forgotten (its nonce's expiry) and the key that made it. */
+  readonly #seen = new Map<string, { until: number; jkt: string }>();
+  /** Key → how many of its `jti`s are remembered. */
+  readonly #perKey = new Map<string, number>();
   readonly #max: number;
+  readonly #maxPerKey: number;
 
-  constructor(nonces: Nonces, clock: () => number = Date.now, maxRemembered: number = MAX_REMEMBERED_JTI) {
+  constructor(nonces: Nonces, clock: () => number = Date.now, maxRemembered: number = MAX_REMEMBERED_JTI, maxPerKey: number = MAX_REMEMBERED_PER_KEY) {
     this.#nonces = nonces;
     this.#clock = clock;
     this.#max = maxRemembered;
+    this.#maxPerKey = maxPerKey;
   }
 
   /**
@@ -129,9 +142,12 @@ export class DpopVerifier {
    * ever refuses a repeat, never lets one through.
    */
   #forgetExpired(now: number): void {
-    for (const [jti, until] of this.#seen) {
-      if (until > now) break;
+    for (const [jti, e] of this.#seen) {
+      if (e.until > now) break;
       this.#seen.delete(jti);
+      const n = (this.#perKey.get(e.jkt) ?? 1) - 1;
+      if (n <= 0) this.#perKey.delete(e.jkt);
+      else this.#perKey.set(e.jkt, n);
     }
   }
 
@@ -162,7 +178,10 @@ export class DpopVerifier {
     this.#forgetExpired(now);
     if (this.#seen.has(claims.jti)) return bad("replay");
     if (this.#seen.size >= this.#max) return bad("replayCache");
-    this.#seen.set(claims.jti, until);
+    const mine = this.#perKey.get(proof.jkt) ?? 0;
+    if (mine >= this.#maxPerKey) return bad("keyCache");
+    this.#seen.set(claims.jti, { until, jkt: proof.jkt });
+    this.#perKey.set(proof.jkt, mine + 1);
     return { ok: true, jkt: proof.jkt, jwk: proof.jwk };
   }
 

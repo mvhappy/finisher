@@ -20,7 +20,8 @@
 //!    pass, rendered in lockstep in blocks of one second: progress after each, cancel between
 //!    them. Nothing is normalised: `fin listen` reports, it does not change.
 //! 4. **Notes:** `STRETCH_EXTREME {item, speed}` for an item WSOLA cannot do well,
-//!    `skippedEffect {item, effect, kind}` for an effect this engine does not know.
+//!    `skippedEffect {item, effect, kind}` for an effect this engine does not know,
+//!    `nonFinite {asset, samples}` for NaN or ±inf samples heard as silence (RENDER-2).
 //!
 //! Nothing is written to `out/`; the answer is the job's result ([`ListenResult`]).
 
@@ -159,6 +160,16 @@ fn notes_of(plan: &AudioPlan, mix: &Pass, missing: &BTreeMap<String, String>) ->
                 effect: s.effect.clone(),
                 kind: s.kind.clone(),
             }),
+    );
+    // Pooled decoders are keyed `<asset>\0<k>`: one note per asset.
+    let mut bad: BTreeMap<String, u64> = BTreeMap::new();
+    for (key, n) in mix.mixer().non_finite() {
+        let asset = key.split('\0').next().unwrap_or(&key).to_string();
+        *bad.entry(asset).or_default() += n;
+    }
+    notes.extend(
+        bad.into_iter()
+            .map(|(asset, samples)| ListenNote::NonFinite { asset, samples }),
     );
     notes
 }
