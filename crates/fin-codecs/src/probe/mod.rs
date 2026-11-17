@@ -381,7 +381,7 @@ fn row(
                 }
             }
         } else {
-            os::hw_decode(codec, Some(profile)).unwrap_or(d.hw())
+            os::hw_decode(codec, Some(profile), depth, f.backends.adapter()).unwrap_or(d.hw())
         };
         backends.push(CapBackend {
             name: entry.name.to_string(),
@@ -421,7 +421,7 @@ fn row(
     if codec == VideoCodec::Hevc && encode == CapLevel::None {
         gaps.push(Gap::HevcExportPlugin);
     }
-    gaps.extend(os::gaps(codec, decode, encode));
+    gaps.extend(os::gaps(codec, decode, encode, f.backends.adapter()));
     CodecCaps {
         codec,
         profile: Some(profile),
@@ -444,6 +444,8 @@ fn audio_row(codec: AudioCodec) -> AudioCodecCaps {
                 Direction::Decode => b.decode.contains(&codec),
                 Direction::Encode => b.encode.contains(&codec),
             })
+            // An OS backend this machine lacks (Media Foundation on an N edition) is not listed.
+            .filter(|b| os::audio_backend_here(b.name))
             .map(move |b| CapBackend {
                 name: b.name.to_string(),
                 class: b.class,

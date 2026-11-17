@@ -129,6 +129,11 @@ fn report_matches_this_machine() {
     } else {
         skip("no VP9 decoder MFT");
     }
+    // Microsoft's MFT is listed (tested like the hardware one: an N edition has none), with or
+    // without a hardware one.
+    let ms = (r.encoders.iter()).find(|e| e.backend == "mf-ms" && e.codec == H264);
+    let ms = ms.expect("Microsoft's H.264 encoder MFT passed its clip");
+    assert!(!ms.hw && ms.session_limit.is_some_and(|n| n >= 1), "{ms:?}");
     // The adapter's hardware encoder MFT passed its clip; its adapter is in the report.
     let hw = (r.encoders.iter()).find(|e| e.backend == "mf-hw" && e.codec == H264);
     let Some(hw) = hw else {
@@ -143,10 +148,28 @@ fn report_matches_this_machine() {
     let want = mf::adapter(None).unwrap().id;
     assert_eq!((a.vendor_id, a.device_id), (want.vendor_id, want.device_id));
     assert!(a.driver_major.is_some(), "{a:?}");
-    // Microsoft's MFT is listed (tested like the hardware one: an N edition has none).
-    let ms = (r.encoders.iter()).find(|e| e.backend == "mf-ms" && e.codec == H264);
-    let ms = ms.expect("Microsoft's H.264 encoder MFT passed its clip");
-    assert!(!ms.hw && ms.session_limit.is_some_and(|n| n >= 1), "{ms:?}");
+}
+
+/// Probed for an adapter (the compositor's), the rows without a fixture are that adapter's DXVA
+/// answers, each at its row's bit depth (AV1 10-bit asks for P010, not NV12).
+#[test]
+fn dxva_rows_ask_the_bound_adapter() {
+    let _h = hooks();
+    // The last hardware adapter (not the default one when there are two).
+    let Some(&luid) = mf::testing::adapters().last() else {
+        return skip("no hardware adapter");
+    };
+    let bound = mf::adapter(Some(luid)).unwrap();
+    mf::testing::log_dxva(true);
+    let r = probe::probe(&probe::backends_on(Some(bound)));
+    let asked = mf::testing::log_dxva(false);
+    print(&r);
+    eprintln!("DXVA asked: {asked:?}");
+    assert!(!asked.is_empty());
+    assert!(asked.iter().all(|q| q.2 == Some(luid)), "{asked:?}");
+    for (codec, depth) in [(Hevc, 10), (Av1, 10)] {
+        assert!(asked.contains(&(codec, depth, Some(luid))), "{asked:?}");
+    }
 }
 
 /// An N edition without the Media Feature Pack: every Media Foundation row says

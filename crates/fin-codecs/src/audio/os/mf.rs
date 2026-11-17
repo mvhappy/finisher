@@ -1,7 +1,8 @@
 //! AAC through Media Foundation (Windows 11; 6C plan Task 16, Decisions 9 and 22): Microsoft's
 //! AAC decoder MFT (`CLSID_MSAACDecMFT`: AAC-LC and HE-AAC, the AudioSpecificConfig in
 //! `MF_MT_USER_DATA` behind its `HEAACWAVEINFO` head, float PCM out) and Microsoft's AAC encoder
-//! MFT (AAC-LC from 16-bit PCM, 44.1 or 48 kHz, 96–192 kb/s, raw access units of 1,024 samples).
+//! MFT (AAC-LC from 16-bit PCM, 44.1 or 48 kHz; mono 48–192 kb/s, stereo 96–320 kb/s, 5.1
+//! 128–1,152 kb/s at the steps it takes; raw access units of 1,024 samples).
 //! Backend `mediafoundation`, class `os`. Both are Microsoft's own, created by CLSID (nothing
 //! else is used); no Media Foundation (an N edition) is `CODEC_UNAVAILABLE` with the
 //! `mediaFeaturePack` fix. The MF calls go through `crate::mf::sys`, the one `unsafe` module.
@@ -55,9 +56,40 @@ const FRAME: u32 = 1024;
 /// (`aac_priming_is_the_whole_delay_for_impulses`).
 const PRIMING: u32 = 0;
 
-/// The bitrates Microsoft's encoder takes (`MF_MT_AUDIO_AVG_BYTES_PER_SECOND` 12,000, 16,000,
-/// 20,000 or 24,000).
-const BITRATES: [u32; 4] = [96_000, 128_000, 160_000, 192_000];
+/// The profile level Microsoft's encoder needs for `channels` and the bitrates it then takes
+/// (`MF_MT_AUDIO_AVG_BYTES_PER_SECOND` × 8), at 44.1 and 48 kHz alike. Measured on Windows 11
+/// build 26300 (every multiple of 8 kb/s to 1,536 tried): AAC Profile level 2 (0x29) for mono
+/// and stereo, level 4 (0x2A) for 5.1, which level 2 refuses at every bitrate.
+fn accepted(channels: u16) -> (u32, &'static [u32]) {
+    match channels {
+        1 => (0x29, &[48_000, 64_000, 96_000, 128_000, 160_000, 192_000]),
+        2 => (0x29, &[96_000, 128_000, 160_000, 192_000, 256_000, 320_000]),
+        _ => (
+            0x2a,
+            &[
+                128_000, 192_000, 256_000, 320_000, 480_000, 512_000, 576_000, 640_000, 720_000,
+                768_000, 960_000, 1_152_000,
+            ],
+        ),
+    }
+}
+
+/// A profile level the encoder writes instead of [`accepted`]'s (0: none). Tests set 0x2C
+/// (HE-AAC) to make HE-AAC for the decoder (`aac_encoder_profile`).
+static PROFILE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+#[cfg(feature = "testing")]
+pub(crate) fn encoder_profile(indication: u32) {
+    PROFILE.store(indication, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// The decoder's next output acts as `MF_E_TRANSFORM_STREAM_CHANGE` (the test hook).
+static STREAM_CHANGE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(feature = "testing")]
+pub(crate) fn force_stream_change() {
+    STREAM_CHANGE.store(true, std::sync::atomic::Ordering::SeqCst);
+}
 
 /// `HEAACWAVEINFO`'s fields after `WAVEFORMATEX`: payload type 0 (raw), profile level 0xFE
 /// (unspecified), struct type 0, reserved: what `MF_MT_USER_DATA` holds before the ASC.
@@ -147,6 +179,32 @@ pub(crate) struct MfAacDecoder {
     packets: u64,
 }
 
+/// Sets the decoder's float PCM output (at open, and again after a stream change): its rate
+/// and layout as the MFT gives them (`rate`, `channels` where it does not say).
+fn float_output(
+    mft: &mut Mft,
+    rate: u32,
+    channels: u32,
+) -> Result<(u32, ChannelLayout), Option<Hr>> {
+    let float = (0..32)
+        .map_while(|i| mft.output_type(i))
+        .find(|t| t.guid(&MF_MT_SUBTYPE) == Some(MFAudioFormat_Float))
+        .ok_or(None)?;
+    mft.set_output(&float).map_err(Some)?;
+    let cur = mft.current_output().unwrap_or(float);
+    let rate = cur.u32(&MF_MT_AUDIO_SAMPLES_PER_SECOND).unwrap_or(rate);
+    let n = cur.u32(&MF_MT_AUDIO_NUM_CHANNELS).unwrap_or(channels) as usize;
+    let layout = match cur.u32(&MF_MT_AUDIO_CHANNEL_MASK) {
+        Some(mask) if n > 2 => ChannelLayout::wave_mask(mask, n),
+        _ if n <= 2 => ChannelLayout::aac_config(n),
+        _ => ChannelLayout::wave_default(n),
+    };
+    Ok((rate, layout))
+}
+
+/// Stream changes one drain follows before it gives up (a decoder that keeps changing).
+const MAX_CHANGES: u32 = 8;
+
 impl MfAacDecoder {
     fn open(asc: &[u8], rate: u32, channels: u32) -> Result<Self, CoreError> {
         let (mf, mut mft) = create(&CLSID_MSAACDecMFT, "decode")?;
@@ -163,20 +221,8 @@ impl MfAacDecoder {
         })()
         .map_err(corrupt)?;
         mft.set_input(&input).map_err(corrupt)?;
-        let float = (0..32)
-            .map_while(|i| mft.output_type(i))
-            .find(|t| t.guid(&MF_MT_SUBTYPE) == Some(MFAudioFormat_Float))
-            .ok_or_else(|| failed("DECODE_FAILED", "outputType", None))?;
-        mft.set_output(&float)
-            .map_err(|hr| failed("DECODE_FAILED", "outputType", Some(hr)))?;
-        let cur = mft.current_output().unwrap_or(float);
-        let rate_out = cur.u32(&MF_MT_AUDIO_SAMPLES_PER_SECOND).unwrap_or(rate);
-        let n = cur.u32(&MF_MT_AUDIO_NUM_CHANNELS).unwrap_or(channels) as usize;
-        let layout = match cur.u32(&MF_MT_AUDIO_CHANNEL_MASK) {
-            Some(mask) if n > 2 => ChannelLayout::wave_mask(mask, n),
-            _ if n <= 2 => ChannelLayout::aac_config(n),
-            _ => ChannelLayout::wave_default(n),
-        };
+        let (rate_out, layout) = float_output(&mut mft, rate, channels)
+            .map_err(|hr| failed("DECODE_FAILED", "outputType", hr))?;
         for m in [
             MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
             MFT_MESSAGE_NOTIFY_START_OF_STREAM,
@@ -196,8 +242,15 @@ impl MfAacDecoder {
     }
 
     fn drain(&mut self) -> Result<(), Hr> {
+        let mut changes = 0;
         loop {
-            match self.mft.output(self.mf)? {
+            let forced = STREAM_CHANGE.swap(false, std::sync::atomic::Ordering::SeqCst);
+            let out = if forced {
+                Output::StreamChange
+            } else {
+                self.mft.output(self.mf)?
+            };
+            match out {
                 Output::Sample(s) => {
                     let bytes = sys::bytes(&s)?;
                     let pts = sys::time(&s).unwrap_or(self.last_pts);
@@ -209,7 +262,19 @@ impl MfAacDecoder {
                     });
                 }
                 Output::NeedMore => return Ok(()),
-                Output::StreamChange => return Err(windows::Win32::Foundation::E_UNEXPECTED.0),
+                // The output format changed (HE-AAC's SBR or PS found late): float again, with
+                // the new rate and layout for the samples that follow.
+                Output::StreamChange => {
+                    changes += 1;
+                    let unexpected = windows::Win32::Foundation::E_UNEXPECTED.0;
+                    if changes > MAX_CHANGES {
+                        return Err(unexpected);
+                    }
+                    let channels = self.layout.0.len() as u32;
+                    let (rate, layout) = float_output(&mut self.mft, self.rate, channels)
+                        .map_err(|hr| hr.unwrap_or(unexpected))?;
+                    (self.rate, self.layout) = (rate, layout);
+                }
             }
         }
     }
@@ -306,7 +371,8 @@ impl MfAacEncoder {
         if !matches!(cfg.rate, 44_100 | 48_000) {
             return Err(refuse("rate"));
         }
-        if !BITRATES.contains(&cfg.bitrate) {
+        let (level, bitrates) = accepted(cfg.channels);
+        if !bitrates.contains(&cfg.bitrate) {
             return Err(refuse("bitrate"));
         }
         let (mf, mut mft) = create(&AAC_ENCODER, "encode")?;
@@ -321,7 +387,13 @@ impl MfAacEncoder {
             out.set_u32(&MF_MT_AUDIO_NUM_CHANNELS, channels)?;
             out.set_u32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, cfg.bitrate / 8)?;
             out.set_u32(&MF_MT_AAC_PAYLOAD_TYPE, 0)?;
-            out.set_u32(&MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION, 0x29)
+            out.set_u32(
+                &MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION,
+                match PROFILE.load(std::sync::atomic::Ordering::SeqCst) {
+                    0 => level,
+                    hook => hook,
+                },
+            )
         })()
         .map_err(ty("type"))?;
         let input = MediaType::new(mf).map_err(ty("type"))?;

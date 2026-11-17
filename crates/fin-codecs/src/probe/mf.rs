@@ -1,8 +1,8 @@
 //! Windows 11 (plan 6B-1 Tasks 6–8): Media Foundation before 6A's software pair.
 //!
 //! - **Backends** of the compositor's adapter (`backends_on`; the hardware adapter with the most
-//!   video memory when no GPU is open yet): Microsoft's decoder MFTs (`mf-ms`, decoding on that GPU through DXVA)
-//!   before dav1d; that GPU vendor's hardware H.264 encoder MFT (`mf-hw`) and Microsoft's H.264
+//!   video memory when no GPU is open yet): Microsoft's decoder MFTs (`mf-ms`, decoding on that
+//!   GPU through DXVA) before dav1d; that GPU vendor's hardware H.264 encoder MFT (`mf-hw`) and Microsoft's H.264
 //!   encoder MFT (`mf-ms`) before SVT-AV1. The report's encoder adapters carry the GPU's PCI ids
 //!   and driver major version.
 //! - **Hardware decode** of a row without a fixture (HEVC, VP9, 10-bit) is the adapter's DXVA
@@ -10,9 +10,10 @@
 //! - **Gaps:** `MediaFeaturePack` (no Media Foundation: an N edition), `HevcExtensions` and
 //!   `Av1Extension` (Microsoft's MFT for the codec is not installed), `LtscStoreCodecs` (an LTSC
 //!   edition missing one of them; "may lack" until an LTSC host verifies, Task 21), and
-//!   `GpuDriverDecode` (Microsoft's MFT decodes H.264 or HEVC 8-bit only in software on a GPU
-//!   vendor's adapter, which every such GPU of the last decade decodes: its driver lacks the
-//!   DXVA profile). AAC is Media Foundation's (6C Task 16): `MediaFeaturePack` without it.
+//!   `GpuDriverDecode` (Microsoft's MFT decodes H.264 only in software on a GPU vendor's
+//!   adapter, which every GPU Windows 11 runs on decodes: its driver lacks the DXVA profile).
+//!   All of them are of the probe's adapter (the compositor's), each row at its own depth. AAC
+//!   is Media Foundation's (6C Task 16): `MediaFeaturePack` without it.
 
 use fin_media::jobs::{CapLevel, Profile};
 use fin_media::{AudioCodec, VideoCodec};
@@ -21,7 +22,7 @@ use super::Gap;
 use crate::config::AdapterBinding;
 use crate::registry::ProbeResult;
 
-/// PCI vendors whose GPUs all decode H.264 and HEVC 8-bit in hardware (AMD, NVIDIA, Intel).
+/// PCI vendors whose GPUs all decode H.264 in hardware (AMD, NVIDIA, Intel).
 const GPU_VENDORS: [u32; 3] = [0x1002, 0x10de, 0x8086];
 
 pub(super) fn backends() -> ProbeResult {
@@ -41,20 +42,27 @@ pub(super) fn backends_on(adapter: Option<AdapterBinding>) -> ProbeResult {
     crate::mf::platform(adapter)
 }
 
-/// The adapter's DXVA answer, when Media Foundation is here.
-pub(super) fn hw_decode(codec: VideoCodec, profile: Option<Profile>) -> Option<bool> {
+/// `adapter`'s DXVA answer at the row's bit depth (else the default adapter's), when Media
+/// Foundation is here.
+pub(super) fn hw_decode(
+    codec: VideoCodec,
+    profile: Option<Profile>,
+    bit_depth: u8,
+    adapter: Option<AdapterBinding>,
+) -> Option<bool> {
     if !crate::mf::media_foundation() {
         return None;
     }
-    let depth = if profile == Some(Profile::Main10) {
-        10
-    } else {
-        8
-    };
-    Some(crate::mf::hardware_decode(codec, profile, depth, None))
+    let luid = adapter.and_then(|a| a.luid);
+    Some(crate::mf::hardware_decode(codec, profile, bit_depth, luid))
 }
 
-pub(super) fn gaps(codec: VideoCodec, decode: CapLevel, _encode: CapLevel) -> Vec<Gap> {
+pub(super) fn gaps(
+    codec: VideoCodec,
+    decode: CapLevel,
+    _encode: CapLevel,
+    adapter: Option<AdapterBinding>,
+) -> Vec<Gap> {
     let ours = matches!(
         codec,
         VideoCodec::H264 | VideoCodec::Hevc | VideoCodec::Av1 | VideoCodec::Vp9
@@ -75,14 +83,26 @@ pub(super) fn gaps(codec: VideoCodec, decode: CapLevel, _encode: CapLevel) -> Ve
     if !installed && codec != VideoCodec::H264 && crate::mf::ltsc() {
         gaps.push(Gap::LtscStoreCodecs);
     }
-    let driver_should = matches!(codec, VideoCodec::H264 | VideoCodec::Hevc)
+    // Only H.264 (8-bit, the one row): every GPU Windows 11 runs on decodes it in hardware, so
+    // software decode on a GPU vendor's adapter means its driver lacks the DXVA profile. HEVC
+    // and 10-bit depend on the GPU itself.
+    let vendor = match adapter {
+        Some(a) => Some(a.id.vendor_id),
+        None => crate::mf::adapter(None).map(|a| a.id.vendor_id),
+    };
+    let driver_should = codec == VideoCodec::H264
         && installed
         && decode == CapLevel::Sw
-        && crate::mf::adapter(None).is_some_and(|a| GPU_VENDORS.contains(&a.id.vendor_id));
+        && vendor.is_some_and(|v| GPU_VENDORS.contains(&v));
     if driver_should {
         gaps.push(Gap::GpuDriverDecode);
     }
     gaps
+}
+
+/// Whether the audio backend `name` is here: `mediafoundation` only with Media Foundation.
+pub(super) fn audio_backend_here(name: &str) -> bool {
+    name != "mediafoundation" || crate::mf::media_foundation()
 }
 
 /// AAC is Media Foundation's (6C Task 16): none on an N edition without the Media Feature Pack.
@@ -91,5 +111,25 @@ pub(super) fn audio_gaps(codec: AudioCodec, _decode: CapLevel, _encode: CapLevel
         vec![Gap::MediaFeaturePack]
     } else {
         Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The driver guidance is for H.264 decoded in software on a GPU vendor's adapter only:
+    /// every GPU Windows 11 runs on decodes H.264 in hardware, while HEVC (and any 10-bit
+    /// profile) depends on the GPU, so software decode there is no sign of a missing driver.
+    #[test]
+    fn driver_guidance_only_for_h264() {
+        let ours = crate::mf::adapter(None).is_some_and(|a| GPU_VENDORS.contains(&a.id.vendor_id));
+        if !ours || !crate::mf::decodes(VideoCodec::Hevc) {
+            eprintln!("notice: no GPU vendor's adapter or no HEVC decoder MFT; skipped");
+            return;
+        }
+        let sw = |codec| gaps(codec, CapLevel::Sw, CapLevel::None, None);
+        assert!(sw(VideoCodec::H264).contains(&Gap::GpuDriverDecode));
+        assert!(!sw(VideoCodec::Hevc).contains(&Gap::GpuDriverDecode));
     }
 }

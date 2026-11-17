@@ -1,7 +1,7 @@
 //! AAC through Media Foundation (6C plan Task 16): Microsoft's encoder → MP4 → Microsoft's
 //! decoder round trips at Task 14's thresholds, the gapless length contract through the muxer
 //! and the reader, the priming the whole delay (impulses), the audio rows of the capability
-//! report, HE-AAC decoded (from the fixture cache), no Media Foundation (an N edition, by the
+//! report, 5.1 at its bitrates, HE-AAC decoded (explicit and implicit SBR), no Media Foundation (an N edition, by the
 //! hook) with the `mediaFeaturePack` fix, and typed failures. Windows only.
 
 #![cfg(windows)]
@@ -41,6 +41,7 @@ fn skip(what: &str) {
 }
 
 struct Encoded {
+    rate: u32,
     packets: Vec<EncodedPacket>,
     len: EncodedLength,
     config: CodecConfig,
@@ -48,16 +49,24 @@ struct Encoded {
 }
 
 fn cfg(channels: u16, bitrate: u32) -> AudioEncoderConfig {
+    cfg_at(RATE, channels, bitrate)
+}
+
+fn cfg_at(rate: u32, channels: u16, bitrate: u32) -> AudioEncoderConfig {
     AudioEncoderConfig {
         codec: AudioCodec::Aac,
-        rate: RATE,
+        rate,
         channels,
         bitrate,
     }
 }
 
 fn encode(pcm: &[f32], channels: u16, bitrate: u32) -> Encoded {
-    let mut e = open_audio_encoder(&cfg(channels, bitrate), EncodePurpose::Export)
+    encode_at(pcm, RATE, channels, bitrate)
+}
+
+fn encode_at(pcm: &[f32], rate: u32, channels: u16, bitrate: u32) -> Encoded {
+    let mut e = open_audio_encoder(&cfg_at(rate, channels, bitrate), EncodePurpose::Export)
         .expect("Media Foundation encodes AAC-LC");
     assert_eq!(e.backend().0, "mediafoundation");
     let mut packets = Vec::new();
@@ -73,6 +82,7 @@ fn encode(pcm: &[f32], channels: u16, bitrate: u32) -> Encoded {
     }
     assert_eq!(e.priming(), len.priming);
     Encoded {
+        rate,
         packets,
         len,
         config: e.config(),
@@ -92,23 +102,32 @@ fn info(channels: u16) -> AudioTrackInfo {
 }
 
 fn decode_all(enc: &Encoded, channels: u16) -> (Vec<f32>, ChannelLayout) {
+    let out = decoded(enc, channels);
+    assert!(out.iter().all(|a| a.rate == enc.rate));
+    let layout = out.last().map(|a| a.layout.clone()).unwrap_or_default();
+    (
+        out.into_iter().flat_map(|a| a.interleaved).collect(),
+        layout,
+    )
+}
+
+/// Every chunk Microsoft's decoder gives for `enc`'s packets (at their pts) and its drain.
+fn decoded(enc: &Encoded, channels: u16) -> Vec<fin_codecs::DecodedAudio> {
     let mut d =
         open_audio_decoder(&info(channels), &AudioConfig::Record(enc.config.clone())).unwrap();
     assert_eq!(d.backend().0, "mediafoundation");
-    let (mut pcm, mut layout) = (Vec::new(), ChannelLayout::default());
+    let mut out = Vec::new();
     for p in &enc.packets {
         d.send(&p.data, p.pts).unwrap();
         while let Some(a) = d.receive().unwrap() {
-            assert_eq!(a.rate, RATE);
-            layout = a.layout;
-            pcm.extend(a.interleaved);
+            out.push(a);
         }
     }
     d.finish().unwrap();
     while let Some(a) = d.receive().unwrap() {
-        pcm.extend(a.interleaved);
+        out.push(a);
     }
-    (pcm, layout)
+    out
 }
 
 fn aligned(enc: &Encoded, channels: u16) -> Vec<f32> {
@@ -217,37 +236,114 @@ fn mf_aac_round_trip() {
 }
 
 /// The priming is the encoder's whole delay: an impulse train decodes, aligned by it, with
-/// every impulse at its input sample.
+/// every impulse at its input sample, at each rate and layout the encoder takes.
 #[test]
 fn aac_priming_is_the_whole_delay_for_impulses() {
     let _h = hooks();
     if !available() {
         return;
     }
-    let n = RATE as usize;
-    let src: Vec<f32> = (0..n)
-        .flat_map(|i| {
-            let v = if i % 4_800 == 2_000 { 0.5 } else { 0.0 };
-            [v, v]
+    for (rate, channels, bitrate) in [
+        (48_000, 2, 192_000),
+        (44_100, 2, 128_000),
+        (48_000, 1, 96_000),
+        (48_000, 6, 576_000),
+    ] {
+        let n = channels as usize;
+        let src: Vec<f32> = (0..rate as usize)
+            .flat_map(|i| {
+                let v = if i % 4_800 == 2_000 { 0.5 } else { 0.0 };
+                vec![v; n]
+            })
+            .collect();
+        let enc = encode_at(&src, rate, channels, bitrate);
+        let (all, _) = decode_all(&enc, channels);
+        let left = channel(&all, n, 0);
+        let first = (0..left.len())
+            .max_by(|&a, &b| left[a].abs().total_cmp(&left[b].abs()))
+            .unwrap();
+        eprintln!(
+            "{rate} Hz × {channels}: loudest impulse decoded at {first} (input 2000 + k·4800); \
+             priming {}",
+            enc.len.priming
+        );
+        let out = aligned(&enc, channels);
+        // Every channel but the LFE (band-limited) carries the impulses.
+        for c in (0..n).filter(|&c| n != 6 || c != 3) {
+            let ch = channel(&out, n, c);
+            for (w, win) in ch.as_chunks::<4_800>().0.iter().enumerate() {
+                let peak = (0..win.len())
+                    .max_by(|&a, &b| win[a].abs().total_cmp(&win[b].abs()))
+                    .unwrap();
+                assert_eq!(
+                    peak, 2_000,
+                    "{rate} Hz × {channels}, channel {c}, impulse {w}"
+                );
+            }
+        }
+    }
+}
+
+/// 5.1 (AAC Profile level 4) across the bitrates Microsoft's encoder takes for six channels:
+/// every channel's own tone comes back at its level, in its place; a bitrate it does not take
+/// for a layout is refused typed, before the MFT.
+#[test]
+fn mf_five_one_bitrates() {
+    let _h = hooks();
+    if !available() {
+        return;
+    }
+    // L R C LFE Ls Rs (WAVE order), each its own frequency; the LFE low.
+    let hz = [400.0, 600.0, 800.0, 60.0, 1_000.0, 1_200.0];
+    let chans: Vec<Vec<f32>> = hz
+        .iter()
+        .map(|&f| {
+            let mut s = signals::sine(f, -12.0, 2.0, RATE);
+            s.truncate(RATE as usize);
+            s
         })
         .collect();
-    let enc = encode(&src, 2, 192_000);
-    let (all, _) = decode_all(&enc, 2);
-    let left = channel(&all, 2, 0);
-    let first = (0..left.len())
-        .max_by(|&a, &b| left[a].abs().total_cmp(&left[b].abs()))
-        .unwrap();
-    eprintln!(
-        "first loudest impulse decoded at {first} (input 2000 + k·4800); priming {}",
-        enc.len.priming
-    );
-    let out = aligned(&enc, 2);
-    let left = channel(&out, 2, 0);
-    for (w, win) in left.chunks(4_800).enumerate() {
-        let peak = (0..win.len())
-            .max_by(|&a, &b| win[a].abs().total_cmp(&win[b].abs()))
-            .unwrap();
-        assert_eq!(peak, 2_000, "impulse {w}");
+    let src = interleave(&chans);
+    let mut sizes = Vec::new();
+    for bitrate in [192_000, 576_000, 1_152_000] {
+        let enc = encode(&src, 6, bitrate);
+        sizes.push(enc.packets.iter().map(|p| p.data.len()).sum::<usize>());
+        let (pcm, layout) = decode_all(&enc, 6);
+        assert_eq!(layout.0.len(), 6, "{bitrate}: {layout:?}");
+        let out = aligned(&enc, 6);
+        for (c, a) in chans.iter().enumerate() {
+            let b = channel(&out, 6, c);
+            let level = analyse::rms_dbfs(&b) - analyse::rms_dbfs(a);
+            let null = analyse::null_db(a, &b);
+            eprintln!("{bitrate} b/s channel {c}: level {level:+.3} dB, residual {null:.1} dB");
+            assert!(
+                level.abs() <= 0.5,
+                "{bitrate} channel {c}: level {level:.3} dB"
+            );
+            assert!(
+                null <= -15.0,
+                "{bitrate} channel {c}: residual {null:.1} dB"
+            );
+        }
+        assert!(pcm.len() >= src.len());
+    }
+    // The bitrate is the stream's (one second: bytes ≈ bitrate / 8).
+    eprintln!("5.1 bytes for one second at 192/576/1152 kb/s: {sizes:?}");
+    assert!(sizes.windows(2).all(|w| w[1] > w[0]), "{sizes:?}");
+    // The edges of the mono and stereo sets open.
+    for (channels, bitrate) in [(1, 48_000), (1, 192_000), (2, 96_000), (2, 320_000)] {
+        let e = open_audio_encoder(&cfg(channels, bitrate), EncodePurpose::Export);
+        assert!(e.is_ok(), "{channels} × {bitrate}: {:?}", e.err());
+    }
+    for (channels, bitrate) in [(6, 96_000), (6, 384_000), (2, 576_000), (1, 256_000)] {
+        let e = open_audio_encoder(&cfg(channels, bitrate), EncodePurpose::Export)
+            .err()
+            .expect("refused");
+        assert_eq!(
+            (e.code.as_str(), &e.details["reason"]),
+            ("CODEC_UNAVAILABLE", &"bitrate".into()),
+            "{channels} × {bitrate}"
+        );
     }
 }
 
@@ -302,28 +398,159 @@ fn caps_audio_rows_win() {
     assert!(aac.guidance.is_empty(), "{:?}", aac.guidance);
 }
 
-/// HE-AAC from the fixture cache (`audio/he-aac.m4a`; nothing here encodes it): decoded at the
-/// extension rate.
+/// Every packet of `pcm` (stereo) through the encoder at 96 kb/s. Its length accounting is
+/// AAC-LC's (1,024 samples a packet; HE-AAC's are 2,048 at the output rate), so `finish`'s
+/// "short" is expected and the lengths are not used.
+fn he_aac(pcm: &[f32]) -> Encoded {
+    let mut e = open_audio_encoder(&cfg(2, 96_000), EncodePurpose::Export).unwrap();
+    let mut packets = Vec::new();
+    for piece in pcm.chunks(2 * 777) {
+        e.send(piece, 0).unwrap();
+        while let Some(p) = e.receive().unwrap() {
+            packets.push(p);
+        }
+    }
+    let _ = e.finish();
+    while let Some(p) = e.receive().unwrap() {
+        packets.push(p);
+    }
+    Encoded {
+        rate: RATE,
+        packets,
+        len: EncodedLength {
+            priming: 0,
+            valid: 0,
+            padding: 0,
+        },
+        config: e.config(),
+        frame_size: 2 * FRAME,
+    }
+}
+
+/// HE-AAC v1 (SBR) made by Microsoft's encoder (the test hook: profile level 0x2C, 96 kb/s,
+/// a 24 kHz core under 48 kHz), decoded at the extension rate: explicit signalling (the ASC
+/// Microsoft writes: object type 5), and implicit (the same packets under a plain AAC-LC ASC at
+/// the core rate, the SBR found in the stream). Two channels, the tone's level, the length.
 #[test]
 fn mf_he_aac_decodes() {
     let _h = hooks();
-    let Some(dir) = std::env::var_os("FIN_MEDIA_FIXTURES") else {
-        return skip("FIN_MEDIA_FIXTURES is not set (audio/he-aac.m4a)");
+    if !available() {
+        return;
+    }
+    let src = stereo_sine(1000.0, -12.0, RATE as usize);
+    fin_codecs::mf::testing::aac_encoder_profile(0x2c);
+    let enc = std::panic::catch_unwind(|| he_aac(&src));
+    fin_codecs::mf::testing::aac_encoder_profile(0);
+    let mut enc = enc.unwrap();
+    let CodecConfig::Aac { esds } = &enc.config else {
+        unreachable!()
     };
-    let path = std::path::PathBuf::from(dir)
-        .join("audio")
-        .join("he-aac.m4a");
-    let Ok(bytes) = std::fs::read(&path) else {
-        return skip(&format!("{} is missing", path.display()));
+    let at = esds.windows(4).position(|w| w == [0x2b, 0x11, 0x88, 0x00]);
+    assert!(at.is_some(), "an explicit HE-AAC ASC: {esds:02x?}");
+    let implicit = {
+        let mut e = esds.clone();
+        // Object type 2 (LC), 24 kHz (index 6), two channels: 00010 0110 0010 000.
+        e.splice(at.unwrap()..at.unwrap() + 4, [0x13, 0x10, 0x00, 0x00]);
+        CodecConfig::Aac { esds: e }
     };
-    let (r, pcm, _) = read(bytes).unwrap();
-    assert_eq!(r.backend().0, "mediafoundation");
-    assert!(!pcm.is_empty());
+    for (name, config) in [("explicit", enc.config.clone()), ("implicit", implicit)] {
+        enc.config = config;
+        let out = decoded(&enc, 2);
+        let rates: std::collections::BTreeSet<u32> = out.iter().map(|a| a.rate).collect();
+        let pcm: Vec<f32> = (out.iter())
+            .filter(|a| a.rate == RATE)
+            .flat_map(|a| a.interleaved.iter().copied())
+            .collect();
+        let layout = out.last().map(|a| a.layout.clone()).unwrap_or_default();
+        eprintln!(
+            "{name}: rates {rates:?}, {} frames at 48 kHz, layout {layout:?}",
+            pcm.len() / 2
+        );
+        assert_eq!(rates.into_iter().collect::<Vec<_>>(), [RATE], "{name}");
+        assert_eq!(
+            layout,
+            ChannelLayout(vec![ChannelPos::L, ChannelPos::R]),
+            "{name}"
+        );
+        // At least every input frame (the SBR delay and the last packet's padding add some).
+        let frames = pcm.len() / 2;
+        assert!(
+            frames >= RATE as usize && frames < RATE as usize + 8 * 2_048,
+            "{name}: {frames}"
+        );
+        // The tone's level over the middle second's half (past any delay).
+        let mid = |x: &[f32]| channel(x, 2, 0)[12_000..36_000].to_vec();
+        let level = analyse::rms_dbfs(&mid(&pcm)) - analyse::rms_dbfs(&mid(&src));
+        eprintln!("{name}: level {level:+.2} dB");
+        assert!(level.abs() <= 1.0, "{name}: level {level:.2} dB");
+    }
+}
+
+/// The decoder's output type changing mid-stream (`MF_E_TRANSFORM_STREAM_CHANGE`; the hook
+/// makes the MFT's next output one, as HE-AAC's late SBR discovery may) is renegotiated: float
+/// output again, its rate and layout read back, and the decode goes on with nothing lost.
+#[test]
+fn mf_decoder_follows_a_stream_change() {
+    let _h = hooks();
+    if !available() {
+        return;
+    }
+    let enc = encode(&stereo_sine(1000.0, -6.0, RATE as usize), 2, 192_000);
+    let (want, _) = decode_all(&enc, 2);
+    let mut d = open_audio_decoder(&info(2), &AudioConfig::Record(enc.config.clone())).unwrap();
+    let mut got = Vec::new();
+    for (i, p) in enc.packets.iter().enumerate() {
+        if i == 10 {
+            fin_codecs::mf::testing::aac_decoder_stream_change();
+        }
+        d.send(&p.data, p.pts).unwrap();
+        while let Some(a) = d.receive().unwrap() {
+            assert_eq!((a.rate, a.layout.0.len()), (RATE, 2));
+            got.extend(a.interleaved);
+        }
+    }
+    d.finish().unwrap();
+    while let Some(a) = d.receive().unwrap() {
+        got.extend(a.interleaved);
+    }
+    assert_eq!(got.len(), want.len());
+    let null = analyse::null_db(&want, &got);
+    eprintln!("after a stream change: residual {null:.1} dB against a plain decode");
+    assert!(null <= -60.0, "{null:.1} dB");
+}
+
+/// The decoder's chunks carry their packets' pts (a stream that does not start at 0), and a
+/// flush starts it again at the next packet's.
+#[test]
+fn mf_decoder_pts() {
+    let _h = hooks();
+    if !available() {
+        return;
+    }
+    let enc = encode(&stereo_sine(440.0, -6.0, 20 * FRAME as usize), 2, 192_000);
+    let mut d = open_audio_decoder(&info(2), &AudioConfig::Record(enc.config.clone())).unwrap();
+    let run = |d: &mut Box<dyn fin_codecs::AudioDecoder>, base: i64| {
+        let mut pts = Vec::new();
+        for (k, p) in enc.packets.iter().enumerate() {
+            d.send(&p.data, base + k as i64 * i64::from(FRAME)).unwrap();
+            while let Some(a) = d.receive().unwrap() {
+                pts.push((a.pts, a.interleaved.len() / 2));
+            }
+        }
+        pts
+    };
+    let first = run(&mut d, 5_000);
     eprintln!(
-        "HE-AAC: {} samples, rate {}",
-        pcm.len(),
-        r.info().sample_rate
+        "chunks (pts, frames) from 5000: {:?}",
+        &first[..4.min(first.len())]
     );
+    assert_eq!(first[0].0, 5_000, "{first:?}");
+    for w in first.windows(2) {
+        assert_eq!(w[1].0, w[0].0 + w[0].1 as i64, "{first:?}");
+    }
+    d.flush().unwrap();
+    let again = run(&mut d, 0);
+    assert_eq!(again[0].0, 0, "{again:?}");
 }
 
 /// No Media Foundation (the hook: `mfplat.dll` reported missing): both directions are
@@ -362,6 +589,13 @@ fn mf_missing_mft_guidance() {
             .any(|g| g.code == GuidanceCode::MediaFeaturePack),
         "{aac:?}"
     );
+    // The live row lists no AAC backend there (an export reading it is refused before it runs).
+    assert_eq!(
+        (aac.decode, aac.encode),
+        (CapLevel::None, CapLevel::None),
+        "{aac:?}"
+    );
+    assert!(aac.backends.is_empty(), "{aac:?}");
 }
 
 #[test]
