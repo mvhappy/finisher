@@ -9,6 +9,10 @@
 //! pixels). With `--png` (one per time, in order) each frame is also compared with that PNG
 //! under tolerance T1: `t1 = {psnr, maxAbs, over2, pass}` (`psnr` is `null` when infinite).
 //! The reference never reads fonts, the GPU or the network.
+//!
+//! `reference_render <jobdir> --export <file.mp4> [--audio-out <file.f32>]` reads a
+//! `media.render` job directory instead and compares every frame of the file it exported with
+//! the reference (T5; [`export`]).
 // A developer tool: it reads the job directory and the originals by path.
 #![allow(clippy::disallowed_methods)]
 
@@ -24,13 +28,15 @@ use fin_media::jobs::{JobSnapshot, LookParams, RenderManifest};
 use fin_media::{Size, frame_at};
 use serde_json::{Value, json};
 
+mod export;
+
 /// Decoded pictures for the reference, read with the worker's `FrameReader` and `frame_at`.
 struct Decoded<'a> {
     manifest: &'a RenderManifest,
     readers: HashMap<String, FrameReader<File>>,
 }
 
-fn issue(code: &str, details: Value) -> LayerIssue {
+pub(crate) fn issue(code: &str, details: Value) -> LayerIssue {
     LayerIssue {
         code: code.into(),
         details,
@@ -84,13 +90,15 @@ impl SourceProvider for Decoded<'_> {
     }
 }
 
-fn fail(msg: &str) -> ! {
+pub(crate) fn fail(msg: &str) -> ! {
     eprintln!("reference_render: {msg}");
-    eprintln!("usage: reference_render <jobdir> [--png <file>]…");
+    eprintln!(
+        "usage: reference_render <jobdir> [--png <file>]… | <jobdir> --export <mp4> [--audio-out <file>]"
+    );
     std::process::exit(2)
 }
 
-fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> T {
+pub(crate) fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> T {
     let bytes = std::fs::read(path).unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
     serde_json::from_slice(&bytes).unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())))
 }
@@ -115,9 +123,24 @@ fn read_png(path: &Path) -> (Size, Vec<u8>) {
 fn main() {
     let mut dir = None;
     let mut pngs: Vec<PathBuf> = Vec::new();
+    let (mut exported, mut audio_out): (Option<PathBuf>, Option<PathBuf>) = (None, None);
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
+            "--export" => {
+                exported = Some(
+                    args.next()
+                        .unwrap_or_else(|| fail("--export needs a file"))
+                        .into(),
+                )
+            }
+            "--audio-out" => {
+                audio_out = Some(
+                    args.next()
+                        .unwrap_or_else(|| fail("--audio-out needs a file"))
+                        .into(),
+                )
+            }
             "--png" => pngs.push(
                 args.next()
                     .unwrap_or_else(|| fail("--png needs a file"))
@@ -128,6 +151,12 @@ fn main() {
         }
     }
     let dir = dir.unwrap_or_else(|| fail("a job directory is required"));
+    if let Some(file) = exported {
+        if !pngs.is_empty() {
+            fail("--export and --png are two modes");
+        }
+        return export::run(&dir, &file, audio_out.as_deref());
+    }
     let params: LookParams = read_json(&dir.join("in/params.json"));
     let snapshot: JobSnapshot = read_json(&dir.join("in/snapshot.json"));
     let manifest: RenderManifest = read_json(&dir.join("in/manifest.json"));

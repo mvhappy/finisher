@@ -603,7 +603,10 @@ fn report_round_trips() {
         rep
     };
     for rep in [report(), full] {
-        let result = RenderResult { report: rep };
+        let result = RenderResult {
+            report: rep,
+            media: None,
+        };
         let v = serde_json::to_value(&result).unwrap();
         conforms(&v, &defs["RenderResult"], &defs, "").unwrap();
         let back: RenderResult = serde_json::from_value(v).unwrap();
