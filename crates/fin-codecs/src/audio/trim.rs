@@ -1,8 +1,9 @@
 //! The reader's sample trim (6C plan Task 12, Decision 22; readiness audit MEDIAIO-1): what a
 //! track presents, as runs of decoded samples at output positions ([`AudioRun`]). Samples before
 //! a run (the priming), between runs (an edit cut) and after the last (the padding) are dropped;
-//! output no run covers (an empty edit, before the first run or between two) is silence, handed
-//! out in pieces of at most [`MAX_SILENCE`] frames, so a long delay never makes one big buffer.
+//! output no run covers (an empty edit, before the first run, between two or after the last, up
+//! to the presented length) is silence, handed out in pieces of at most [`MAX_SILENCE`] frames,
+//! so a long delay never makes one big buffer.
 //! The decode runs forward once: runs must not go back in the media.
 
 use std::collections::VecDeque;
@@ -25,6 +26,8 @@ pub(super) struct Trim {
     pos: u64,
     /// Frames handed out.
     out: u64,
+    /// The frames presented, silence after the last run included (0: only the runs).
+    len: u64,
 }
 
 impl Default for Trim {
@@ -38,14 +41,17 @@ impl Trim {
     /// Drops `skip` frames, then passes `left` frames (all of them for `None`).
     pub(super) fn span(skip: u64, left: Option<u64>) -> Trim {
         let to = left.map_or(u64::MAX, |l| skip.saturating_add(l));
-        Trim::from_runs(vec![AudioRun {
-            at: 0,
-            from: skip,
-            to,
-        }])
+        Trim::from_runs(
+            vec![AudioRun {
+                at: 0,
+                from: skip,
+                to,
+            }],
+            0,
+        )
     }
 
-    fn from_runs(runs: Vec<AudioRun>) -> Trim {
+    fn from_runs(runs: Vec<AudioRun>, len: u64) -> Trim {
         Trim {
             runs: runs.into_iter().filter(|r| r.to > r.from).collect(),
             held: Vec::new(),
@@ -53,12 +59,14 @@ impl Trim {
             channels: 1,
             pos: 0,
             out: 0,
+            len,
         }
     }
 
-    /// The runs of an MP4 track: `UNSUPPORTED_CONTAINER {reason: audioEditOrder}` when one
-    /// starts before the end of the one before it in the media (a repeat or a reordering).
-    pub(super) fn runs(runs: &[AudioRun]) -> Result<Trim, CoreError> {
+    /// The runs of an MP4 track presenting `len` frames (silence after the last run up to it):
+    /// `UNSUPPORTED_CONTAINER {reason: audioEditOrder}` when one starts before the end of the
+    /// one before it in the media (a repeat or a reordering).
+    pub(super) fn runs(runs: &[AudioRun], len: u64) -> Result<Trim, CoreError> {
         if runs.windows(2).any(|w| w[1].from < w[0].to) {
             return Err(CoreError::new(
                 "UNSUPPORTED_CONTAINER",
@@ -68,13 +76,7 @@ impl Trim {
             .with_details(json!({ "format": "mp4", "reason": "audioEditOrder" }))
             .with_fix("re-export the file so its audio plays straight through"));
         }
-        Ok(Trim::from_runs(runs.to_vec()))
-    }
-
-    /// The frames the runs hand out, silence included (for runs of an MP4 track).
-    pub(super) fn presented(runs: &[AudioRun]) -> u64 {
-        runs.last()
-            .map_or(0, |r| r.at.saturating_add(r.to - r.from))
+        Ok(Trim::from_runs(runs.to_vec(), len))
     }
 
     /// Holds the next decoded chunk; the one before must have been used up ([`Trim::pop`]).
@@ -96,20 +98,23 @@ impl Trim {
     }
 
     /// The next frames to hand out from the chunk held: silence before a run's output position,
-    /// else the run's samples; `None` once the chunk is used up.
+    /// else the run's samples; `None` once the chunk is used up. After the last run, the
+    /// silence up to the presented length, with no chunk needed.
     pub(super) fn pop(&mut self) -> Option<Vec<f32>> {
         let n = self.channels;
         loop {
             let rem = self.remaining();
+            let Some(r) = self.runs.front().copied() else {
+                // Past the last run: the chunk is padding, then the trailing silence.
+                self.pos += rem;
+                self.used += rem as usize;
+                let k = self.len.saturating_sub(self.out).min(MAX_SILENCE);
+                self.out += k;
+                return (k > 0).then(|| vec![0.0; k as usize * n]);
+            };
             if rem == 0 {
                 return None;
             }
-            let Some(r) = self.runs.front().copied() else {
-                // Past the last run: padding.
-                self.pos += rem;
-                self.used += rem as usize;
-                return None;
-            };
             if self.pos >= r.to {
                 self.runs.pop_front();
                 continue;
@@ -140,7 +145,7 @@ impl Trim {
 
     /// Everything presented has been handed out.
     pub(super) fn done(&self) -> bool {
-        self.runs.is_empty()
+        self.runs.is_empty() && self.out >= self.len
     }
 }
 
@@ -182,17 +187,35 @@ mod tests {
         let r = |at, from, to| AudioRun { at, from, to };
         // Silence 0..3, frames 2..5 at 3..6, silence 6..8, frames 10..12 at 8..10.
         let runs = [r(3, 2, 5), r(8, 10, 12)];
-        let t = Trim::runs(&runs).unwrap();
+        let t = Trim::runs(&runs, 10).unwrap();
         let want = [0., 0., 0., 3., 4., 5., 0., 0., 11., 12.];
         assert_eq!(run(t, &pcm, &[7, 6, 7]), want);
-        assert_eq!(Trim::presented(&runs), 10);
+        // Silence after the last run, up to the presented length (a final empty edit).
+        let t = Trim::runs(&runs, 13).unwrap();
+        let mut want = want.to_vec();
+        want.extend([0.; 3]);
+        assert_eq!(run(t, &pcm, &[7, 6, 7]), want);
         // A long delay comes out in bounded pieces.
-        let t = Trim::runs(&[r(3 * MAX_SILENCE + 1, 0, 2)]).unwrap();
+        let t = Trim::runs(&[r(3 * MAX_SILENCE + 1, 0, 2)], 0).unwrap();
         let out = run(t, &pcm, &[20]);
         assert_eq!(out.len() as u64, 3 * MAX_SILENCE + 3);
         assert_eq!(&out[out.len() - 2..], &[1.0, 2.0]);
         // Back in the media is refused.
-        let e = Trim::runs(&[r(0, 5, 8), r(3, 7, 9)]).unwrap_err();
+        let e = Trim::runs(&[r(0, 5, 8), r(3, 7, 9)], 0).unwrap_err();
         assert_eq!(e.details["reason"], "audioEditOrder");
+    }
+
+    /// No run (an edit list of one empty edit): the silence comes out with nothing decoded.
+    #[test]
+    fn silence_only_needs_no_decode() {
+        let mut t = Trim::runs(&[], 2 * MAX_SILENCE + 5).unwrap();
+        assert!(!t.done());
+        let mut got = 0;
+        while let Some(p) = t.pop() {
+            assert!(p.len() as u64 <= MAX_SILENCE && p.iter().all(|&s| s == 0.0));
+            got += p.len() as u64;
+        }
+        assert_eq!(got, 2 * MAX_SILENCE + 5);
+        assert!(t.done());
     }
 }

@@ -223,8 +223,8 @@ impl AudioReader {
         r: R,
         limits: &AudioLimits,
     ) -> Result<Self, CoreError> {
-        let (src, info, config, runs, total) = mp4::open(r, &limits.container)?;
-        let trim = Trim::runs(&runs)?;
+        let (src, info, config, runs, presented, total) = mp4::open(r, &limits.container)?;
+        let trim = Trim::runs(&runs, presented)?;
         // Untrusted edit lists: priming and padding must fit what the track holds, and what it
         // holds (all of which may be decoded) must fit the budget.
         let (priming, padding) = (info.priming as u64, info.padding as u64);
@@ -257,7 +257,7 @@ impl AudioReader {
                 buf: Vec::new(),
             },
             layout: None,
-            declared: Some(Trim::presented(&runs)),
+            declared: Some(presented),
             exact: false,
             decoded: 0,
             chunk_layout: ChannelLayout::default(),

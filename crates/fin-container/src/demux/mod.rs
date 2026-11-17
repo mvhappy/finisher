@@ -112,6 +112,7 @@ pub struct AudioTrack {
     pub config: CodecConfig,
     samples: Vec<Sample>,
     runs: Vec<AudioRun>,
+    presented: u64,
 }
 
 impl AudioTrack {
@@ -120,6 +121,12 @@ impl AudioTrack {
     /// of several (none when nothing is presented).
     pub fn runs(&self) -> &[AudioRun] {
         &self.runs
+    }
+
+    /// The frames the track presents, in samples at its rate: its runs and the silence before,
+    /// between and after them (an empty edit, the last one included).
+    pub fn presented(&self) -> u64 {
+        self.presented
     }
 
     pub fn sample_count(&self) -> usize {
@@ -497,7 +504,7 @@ fn parse<R: Read + Seek>(r: &mut R, limits: Limits) -> Result<Parsed, CoreError>
             let ticks: u64 = samples.iter().map(|s| s.duration as u64).sum();
             let total = to_samples(ticks);
             // Without an edit list, everything after the codec's own delay is presented.
-            let (runs, priming, padding, end) = if t.edits.is_empty() {
+            let (runs, priming, padding, presented) = if t.edits.is_empty() {
                 let priming = match (e.pre_skip, roll(&mut rd, &t.boxes)?) {
                     (Some(p), _) => p as u64,
                     (None, Some(r)) if r < 0 => (-(r as i64)) as u64 * 1024,
@@ -509,16 +516,20 @@ fn parse<R: Read + Seek>(r: &mut R, limits: Limits) -> Result<Parsed, CoreError>
                     to: total,
                 };
                 let runs = if total > priming { vec![run] } else { vec![] };
-                (runs, priming, 0, ticks.min(i64::MAX as u64) as i64)
+                (runs, priming, 0, total.saturating_sub(priming))
             } else {
                 let tm = edit_list::audio_timing(&samples, &t.edits, t.timescale, movie_ts, rate)?;
                 // After the last presented sample (in the media, whatever the runs' order).
                 let last = tm.runs.iter().map(|r| r.to).max().unwrap_or(tm.priming);
                 let padding = total.saturating_sub(last);
-                (tm.runs, tm.priming, padding, tm.end)
+                (tm.runs, tm.priming, padding, tm.frames)
             };
-            if t.timescale > 0 {
+            if t.edits.is_empty() && t.timescale > 0 {
+                let end = ticks.min(i64::MAX as u64) as i64;
                 duration = duration.max(Rational::new(end, t.timescale as i64)?);
+            } else if !t.edits.is_empty() && rate > 0 {
+                // `audio_timing` keeps the presented frames within `i64`.
+                duration = duration.max(Rational::new(presented as i64, rate as i64)?);
             }
             audio_info = Some(AudioTrackInfo {
                 codec: AudioCodec::from_fourcc(&e.fourcc),
@@ -535,6 +546,7 @@ fn parse<R: Read + Seek>(r: &mut R, limits: Limits) -> Result<Parsed, CoreError>
                 config: e.config,
                 samples,
                 runs,
+                presented,
             });
         }
     }

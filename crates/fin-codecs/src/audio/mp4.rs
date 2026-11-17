@@ -17,6 +17,7 @@ pub(crate) type Opened = (
     CodecConfig,
     Vec<AudioRun>,
     u64,
+    u64,
 );
 
 /// Packets of one track, in decode order.
@@ -46,9 +47,10 @@ impl<R: Read + Seek + Send> Packets for Track<R> {
 }
 
 /// The first audio track of an MP4 file: its packets, its info, its configuration record, its
-/// runs and the PCM samples its packets hold: the sum of their durations in media ticks, times the
-/// sample rate over the media timescale, rounded down (as `fin-container` converts priming and
-/// padding, so the three are in the same unit).
+/// runs, the frames it presents (its runs and the silence around them) and the PCM samples its
+/// packets hold: the sum of their durations in media ticks, times the sample rate over the media
+/// timescale, rounded down (as `fin-container` converts priming and padding, so the three are in
+/// the same unit).
 pub(crate) fn open<R: Read + Seek + Send + 'static>(
     r: R,
     limits: &Limits,
@@ -66,7 +68,8 @@ pub(crate) fn open<R: Read + Seek + Send + 'static>(
         .sum();
     let total = (ticks as u128 * info.sample_rate as u128 / track.timescale.max(1) as u128)
         .min(u64::MAX as u128) as u64;
-    let (runs, track, config) = (track.runs().to_vec(), track.track, track.config.clone());
+    let (runs, presented) = (track.runs().to_vec(), track.presented());
+    let (track, config) = (track.track, track.config.clone());
     Ok((
         Box::new(Track {
             demux,
@@ -76,6 +79,7 @@ pub(crate) fn open<R: Read + Seek + Send + 'static>(
         info,
         config,
         runs,
+        presented,
         total,
     ))
 }

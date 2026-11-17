@@ -211,6 +211,7 @@ pub(super) fn parse<R: Read + Seek>(r: &mut R, limits: Limits) -> Result<Parsed,
             config: e.config,
             samples,
             runs: runs.into_iter().collect(),
+            presented: shown,
         });
     }
     let info = MediaInfo {

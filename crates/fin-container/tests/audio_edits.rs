@@ -121,3 +121,23 @@ fn presentation_overflow_is_corrupt() {
     };
     assert_eq!(e.code, "MEDIA_CORRUPT", "{e:?}");
 }
+
+/// Review of 0479509c (finding 1): a final empty edit is presented silence, so it counts toward
+/// the presentation's end and the track's presented length; an edit list of only an empty edit
+/// presents that much silence (and no run).
+#[test]
+fn trailing_and_empty_only_edits_are_presented() {
+    let d = open(file(vec![(48_000, Some(312)), (24_000, None)], 60));
+    let t = d.audio().unwrap();
+    assert_eq!(t.runs(), &[run(0, 312, 48_312)]);
+    assert_eq!(t.presented(), 72_000);
+    assert_eq!(d.info().duration, Rational::new(3, 2).unwrap());
+    let d = open(file(vec![(24_000, None)], 60));
+    let t = d.audio().unwrap();
+    assert_eq!(t.runs(), &[]);
+    assert_eq!(t.presented(), 24_000);
+    assert_eq!(d.info().duration, Rational::new(1, 2).unwrap());
+    // Without an edit list, what is presented is everything after the priming.
+    let d = open(file(vec![(1000, Some(312))], 10));
+    assert_eq!(d.audio().unwrap().presented(), 1000);
+}

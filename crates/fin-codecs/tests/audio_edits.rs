@@ -146,3 +146,19 @@ fn a_huge_empty_edit_is_a_limit() {
     let e = decode(mp4(Some(edits))).unwrap_err();
     assert_eq!(e.code, "MEDIA_LIMIT", "{e:?}");
 }
+
+/// Review of 0479509c (finding 1): a final empty edit is silence after the media, and an edit
+/// list of one empty edit is that much silence, never a zero-length track.
+#[test]
+fn trailing_and_empty_only_edits_pad_silence() {
+    let (_, _, priming, _) = encoded();
+    let plain = decode(mp4(None)).unwrap();
+    let edits = vec![(RATE as u64, Some(priming as u64)), (24_000, None)];
+    let got = decode(mp4(Some(edits))).unwrap();
+    assert_eq!(got.len(), plain.len() + 24_000);
+    assert_eq!(bits(&got[..plain.len()]), bits(&plain));
+    assert!(got[plain.len()..].iter().all(|&s| s.to_bits() == 0));
+    let got = decode(mp4(Some(vec![(24_000, None)]))).unwrap();
+    assert_eq!(got.len(), 24_000);
+    assert!(got.iter().all(|&s| s.to_bits() == 0));
+}
