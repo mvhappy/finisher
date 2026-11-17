@@ -1,0 +1,33 @@
+// The timeout budget table (owner decision D4): finisherd's agent-facing waits and the built-in
+// fin tool's timeout are the table's (`packages/contracts/budgets.json`, which fin compiles in),
+// and each wait, with fin's slack, ends before the tool timeout.
+import { APPROVAL_WAIT_MAX_MS, SESSION_WAIT_MAX_MS } from "@finisher/contracts";
+import { BUDGETS } from "@finisher/contracts/budgets";
+import { describe, expect, test } from "vitest";
+import { TOOL_TIMEOUT_MS } from "../src/agent/builtin/fin-tool.ts";
+import { LOOK_WAIT_MS } from "../src/media/look.ts";
+import { PROBE_WAIT_MS } from "../src/media/probe-deep.ts";
+import { SVG_CHECK_WAIT_MS } from "../src/media/svg-check.ts";
+
+describe("timeout budget table (D4)", () => {
+  test("finisherd reads its waits from the table", () => {
+    const w = BUDGETS.serverWaitMs;
+    expect([TOOL_TIMEOUT_MS, LOOK_WAIT_MS, PROBE_WAIT_MS, SVG_CHECK_WAIT_MS, APPROVAL_WAIT_MAX_MS, SESSION_WAIT_MAX_MS]).toEqual([
+      BUDGETS.agentToolTimeoutMs,
+      w.look,
+      w.probeDeep,
+      w.svgCheck,
+      w.approval,
+      w.agentWait,
+    ]);
+  });
+
+  test("every agent-facing wait plus fin's slack ends before the tool timeout", () => {
+    expect(BUDGETS.finWaitDefaultMs).toBeLessThanOrEqual(90_000);
+    for (const [name, ms] of Object.entries(BUDGETS.serverWaitMs)) {
+      expect(ms, name).toBeLessThanOrEqual(BUDGETS.finWaitDefaultMs);
+      expect(ms + BUDGETS.finWaitSlackMs, name).toBeLessThan(BUDGETS.agentToolTimeoutMs);
+    }
+    expect(BUDGETS.finWaitDefaultMs + BUDGETS.finWaitSlackMs).toBeLessThan(BUDGETS.agentToolTimeoutMs);
+  });
+});

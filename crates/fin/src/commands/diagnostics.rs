@@ -155,33 +155,13 @@ pub struct ConsentArgs {
 }
 
 pub fn run(backend: &dyn Backend, g: &Globals, cmd: &DiagnosticsCmd) -> Result<Value, CoreError> {
-    // `--dry-run` is a global flag, and these change the journal or settings for real: it is
-    // refused, never silently ignored (as `fin project open` refuses it).
-    if g.dry_run
-        && let Some(name) = mutating(cmd)
-    {
-        return Err(usage(
-            format!("diagnostics {name} is not a project write and takes no --dry-run"),
-            json!({ "command": format!("diagnostics.{name}"), "flag": "dry-run" }),
-            format!("run fin diagnostics {name} without --dry-run (it acts at once)"),
-        ));
-    }
+    // `--dry-run` on purge, project and consent is refused by `flag_guard` (they act at once).
     match cmd {
         DiagnosticsCmd::Show(a) => show(backend, a),
         DiagnosticsCmd::Export(a) => export(backend, g, a),
         DiagnosticsCmd::Purge(a) => purge(backend, g, a),
         DiagnosticsCmd::Project(a) => project(backend, g, a),
         DiagnosticsCmd::Consent(a) => consent(backend, a),
-    }
-}
-
-/// The subcommands that delete or change something.
-fn mutating(cmd: &DiagnosticsCmd) -> Option<&'static str> {
-    match cmd {
-        DiagnosticsCmd::Purge(_) => Some("purge"),
-        DiagnosticsCmd::Project(_) => Some("project"),
-        DiagnosticsCmd::Consent(_) => Some("consent"),
-        DiagnosticsCmd::Show(_) | DiagnosticsCmd::Export(_) => None,
     }
 }
 

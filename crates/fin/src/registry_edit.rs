@@ -17,6 +17,7 @@ const fn write(
         args,
         summary,
         write: true,
+        mutates: true,
         schema,
     }
 }
