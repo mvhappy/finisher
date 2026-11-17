@@ -64,9 +64,23 @@ fn decoder_device_on_compositor_adapter() {
         "the decoder's device is the compositor's adapter"
     );
     drop(dec);
-    // A dropped GPU unbinds the next job's backends (the OS's default adapter again).
+    // A report probed on this adapter stays while the binding does not change.
+    warm.report = Some(fin_codecs::probe::Report {
+        codecs: Vec::new(),
+        audio: Vec::new(),
+        encoders: Vec::new(),
+        excluded: Vec::new(),
+        dropped: Vec::new(),
+        provisional: false,
+        took: std::time::Duration::ZERO,
+    });
+    warm.use_avoid(BackendAvoid::default());
+    assert!(warm.report.is_some(), "the same adapter keeps its report");
+    // A dropped GPU unbinds the next job's backends (the OS's default adapter again), and the
+    // report probed on the compositor's adapter goes with them.
     warm.gpu = None;
     warm.use_avoid(BackendAvoid::default());
+    assert!(warm.report.is_none(), "another adapter's report is dropped");
     assert_eq!(warm.backends.adapter(), None);
     assert_eq!(
         warm.probe.adapter(),

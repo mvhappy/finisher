@@ -7,6 +7,7 @@ use fin_media::jobs::{CapLevel, Profile};
 use fin_media::{AudioCodec, VideoCodec};
 
 use super::Gap;
+use crate::config::AdapterBinding;
 use crate::registry::ProbeResult;
 
 pub(super) fn backends() -> ProbeResult {
@@ -14,11 +15,21 @@ pub(super) fn backends() -> ProbeResult {
 }
 
 /// No OS query (no platform decoder before 6B-2).
-pub(super) fn hw_decode(_codec: VideoCodec, _profile: Option<Profile>) -> Option<bool> {
+pub(super) fn hw_decode(
+    _codec: VideoCodec,
+    _profile: Option<Profile>,
+    _bit_depth: u8,
+    _adapter: Option<AdapterBinding>,
+) -> Option<bool> {
     None
 }
 
-pub(super) fn gaps(codec: VideoCodec, decode: CapLevel, encode: CapLevel) -> Vec<Gap> {
+pub(super) fn gaps(
+    codec: VideoCodec,
+    decode: CapLevel,
+    encode: CapLevel,
+    _adapter: Option<AdapterBinding>,
+) -> Vec<Gap> {
     let mut gaps = Vec::new();
     let later = matches!(codec, VideoCodec::H264 | VideoCodec::Hevc | VideoCodec::Vp9);
     if later && decode == CapLevel::None {

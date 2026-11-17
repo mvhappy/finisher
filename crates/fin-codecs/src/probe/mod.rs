@@ -381,7 +381,7 @@ fn row(
                 }
             }
         } else {
-            os::hw_decode(codec, Some(profile)).unwrap_or(d.hw())
+            os::hw_decode(codec, Some(profile), depth, f.backends.adapter()).unwrap_or(d.hw())
         };
         backends.push(CapBackend {
             name: entry.name.to_string(),
@@ -421,7 +421,7 @@ fn row(
     if codec == VideoCodec::Hevc && encode == CapLevel::None {
         gaps.push(Gap::HevcExportPlugin);
     }
-    gaps.extend(os::gaps(codec, decode, encode));
+    gaps.extend(os::gaps(codec, decode, encode, f.backends.adapter()));
     CodecCaps {
         codec,
         profile: Some(profile),
