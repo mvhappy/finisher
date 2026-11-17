@@ -706,3 +706,98 @@ fn t5_colour_patches() {
          {worst:.2} codes"
     );
 }
+
+/// Windows 11 (6E Task 21): H.264 exports through Microsoft's H.264 encoder MFT (`mf-ms`,
+/// class `os`, software), never a hardware MFT, decoded back by Media Foundation for T5.
+#[cfg(windows)]
+mod windows_h264 {
+    use super::*;
+
+    fn h264_or_skip(name: &str) -> bool {
+        if !gpu_or_skip(name) {
+            return false;
+        }
+        if fin_codecs::mf::media_foundation() {
+            return true;
+        }
+        assert!(
+            std::env::var("FIN_REQUIRE_PLATFORM_CODECS").as_deref() != Ok("1"),
+            "FIN_REQUIRE_PLATFORM_CODECS=1 but no Media Foundation here"
+        );
+        eprintln!("notice: {name}: no Media Foundation here; skipped");
+        false
+    }
+
+    fn assert_ms_mft(row: &str, report: &ExportReport) {
+        let v = &report.video;
+        assert_eq!(v.codec, fin_media::VideoCodec::H264, "{row}");
+        assert_eq!(
+            (v.encoder.as_str(), v.class, v.hw),
+            ("mf-ms", fin_media::backend::VendorClass::Os, false),
+            "{row}: Microsoft's H.264 MFT"
+        );
+        assert!(report.fell_back.is_empty(), "{row}: {:?}", report.fell_back);
+    }
+
+    #[test]
+    fn t5_h264_ms_mft_social() {
+        if !h264_or_skip("t5_h264_ms_mft_social") {
+            return;
+        }
+        let fx = two_cuts();
+        let params = params(&fx.p, "social-9x16-1080p", q("0"), q("4"));
+        let (job, report) = render(&fx.p, &params);
+        assert_ms_mft("social", &report);
+        assert_eq!(report.audio.encoder, "mediafoundation");
+        t5(
+            "h264_ms_mft_social",
+            &fx,
+            &params,
+            &job.out().join("export.mp4"),
+            &report,
+        );
+    }
+
+    /// `master-16x9-2160p` (H.264 at 45 Mb/s) carries AAC at 320 kb/s, which Microsoft's AAC
+    /// encoder does not make (96–192 kb/s): the export is refused, typed, before any frame
+    /// (owner question in TASKS.md: refuse such a template at preflight on Windows, or cap the
+    /// bitrate). T5 at 2160p waits for that answer.
+    #[test]
+    fn t5_h264_ms_mft_master_2160p() {
+        if !h264_or_skip("t5_h264_ms_mft_master_2160p") {
+            return;
+        }
+        let fx = two_cuts();
+        let params = params(&fx.p, "master-16x9-2160p", q("3/2"), q("5/2"));
+        let job = render_support::job(&fx.p);
+        let e = render_support::run(&job, &params).error().clone();
+        assert_eq!(e.code, "CODEC_UNAVAILABLE", "{e:?}");
+        assert_eq!(e.details["backend"], "mediafoundation", "{e:?}");
+        assert_eq!(e.details["reason"], "bitrate", "{e:?}");
+        assert_eq!(e.details["bitrate"], 320_000, "{e:?}");
+    }
+
+    /// This machine has a hardware H.264 encoder MFT (its proxies use it), yet the export's
+    /// encoder is Microsoft's MFT: the policy never opens a `gpu` encoder for an export.
+    #[test]
+    fn hardware_mft_never_chosen_for_export() {
+        if !h264_or_skip("hardware_mft_never_chosen_for_export") {
+            return;
+        }
+        let report = fin_codecs::probe::capabilities();
+        let hw = (report.encoders.iter())
+            .any(|e| e.backend == "mf-hw" && e.codec == fin_media::VideoCodec::H264);
+        if !hw {
+            assert!(
+                std::env::var("FIN_REQUIRE_PLATFORM_CODECS").as_deref() != Ok("1"),
+                "FIN_REQUIRE_PLATFORM_CODECS=1 but no hardware H.264 encoder MFT here"
+            );
+            eprintln!("notice: no hardware H.264 encoder MFT here; skipped");
+            return;
+        }
+        let fx = two_cuts();
+        let params = params(&fx.p, "social-9x16-1080p", q("0"), q("1"));
+        let (_job, report) = render(&fx.p, &params);
+        assert_ms_mft("never_hardware", &report);
+    }
+}
