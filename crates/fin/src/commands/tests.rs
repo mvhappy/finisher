@@ -166,8 +166,7 @@ fn a_retry_with_an_idem_key_is_answered_by_tx_get() {
     );
 }
 
-/// A [`Rejecting`] whose `tx.get` finds the key committed on branch `b2` ("feature") and whose
-/// listing holds main and feature: a retry after the default branch moved back to main.
+/// `tx.get` finds the key on `b2` ("feature"); the default moved back to main since.
 struct Moved(Rejecting);
 
 impl Backend for Moved {
@@ -209,9 +208,8 @@ impl Backend for Moved {
     }
 }
 
-/// D3 (review of NODE-7): a keyed retry whose key committed to another branch (the default
-/// moved; it is not hashed) is `IDEM_KEY_REUSED`, as the store answers the same commit, never
-/// the other branch's commit as a success. Nothing is sent.
+/// D3 (NODE-7 review): a key committed on another branch (the default moved; it is not
+/// hashed) is `IDEM_KEY_REUSED`, as in the store; nothing is sent.
 #[test]
 fn a_keyed_retry_on_another_branch_is_idem_key_reused() {
     let backend = Moved(rejecting(CoreError::new("CONFLICT", "unused")));
@@ -233,7 +231,6 @@ fn a_keyed_retry_on_another_branch_is_idem_key_reused() {
     );
     assert!(e.fix.unwrap().contains("new --idem-key"));
     assert!(backend.0.sent.borrow().is_none(), "never sent");
-    // The same key on the branch it committed to (by name) still answers that commit.
     let on_feature = Globals {
         branch: Some("feature".into()),
         ..globals.clone()
