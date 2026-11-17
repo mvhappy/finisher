@@ -15,7 +15,7 @@ default = ["main"]
 # The render-worker build (`wasm-bindgen --target web`): the evaluator, the compositor on
 # WebGPU (fin-compositor enables wgpu's `webgpu` backend on wasm32 itself), captions and the
 # image and SVG rasters, and the JS bindings.
-main = ["dep:fin-compositor", "dep:fin-container", "dep:fin-text", "dep:fin-captions", "dep:fin-graphics", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys"]
+main = ["dep:fin-compositor", "dep:fin-container", "dep:fin-text", "dep:fin-captions", "dep:fin-graphics", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys", "dep:blake3", "dep:serde_json"]
 # The audio-worklet build (`--no-default-features --features worklet`): `extern "C"` functions
 # over a bump arena that import nothing (an AudioWorkletGlobalScope has no TextDecoder or fetch).
 worklet = []
@@ -34,8 +34,8 @@ fin-captions = { path = "../fin-captions", optional = true }
 # Lottie is dotlottie-web, Decision 21).
 fin-graphics = { path = "../fin-graphics", optional = true, default-features = false, features = ["image", "svg"] }
 # The checked bytes' BLAKE3 of an SVG verdict (Task 10), and the rasters' answers as JSON.
-blake3 = "1"
-serde_json = "1"
+blake3 = { version = "1", optional = true }
+serde_json = { version = "1", optional = true }
 
 # The JS bindings exist on wasm32 only; native builds (the `core` tests) carry none of them.
 [target.'cfg(target_arch = "wasm32")'.dependencies]

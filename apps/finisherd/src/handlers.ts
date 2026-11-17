@@ -60,7 +60,7 @@ import { libraryHandlers } from "./library/rpc.ts";
 import { pluginHandlers } from "./plugins/rpc.ts";
 import { commandHandlers, PluginCommandsTag } from "./plugins/host/command-rpc.ts";
 import { SvgChecksTag } from "./media/svg-check.ts";
-import { svgVerdict } from "./media/svg-verdict.ts";
+import { makeSvgVerdicts } from "./media/svg-verdict.ts";
 import { txToCommit } from "./plugins/host/commit-channel.ts";
 import type { PluginCommandRunRequest } from "@finisher/core-types";
 import { PluginsTag } from "./plugins/registries.ts";
@@ -120,6 +120,8 @@ export const HandlersLive = FinRpcs.toLayer(
     const pluginCommands = Option.getOrUndefined(yield* Effect.serviceOption(PluginCommandsTag));
     // `media.svgCheck`'s verdicts (6D Decision 13): served where the job engine runs media checks.
     const svgChecks = Option.getOrUndefined(yield* Effect.serviceOption(SvgChecksTag));
+    // 6F Task 10: `media.svgVerdict`, one per server (it keeps file hashes and check outcomes).
+    const svgVerdicts = makeSvgVerdicts({ registry, checks: svgChecks });
     const admin: AdminDeps = {
       control: yield* ServerControlTag,
       audit,
@@ -491,7 +493,7 @@ export const HandlersLive = FinRpcs.toLayer(
       "media.matte.encode": (req, options) =>
         guard("media.matte.encode", withMeta(options, (m) => matteEncode({ ...mediaDeps, stagings: mediaProxy?.mattes }, ownerOf(options), m, req, testHooks !== undefined))),
       // 6F Task 10: the verdict of an SVG asset's current bytes, for a client that rasterises SVG (a miss starts a check).
-      "media.svgVerdict": (req) => guard("media.svgVerdict", svgVerdict({ registry, checks: svgChecks }, req)),
+      "media.svgVerdict": (req) => guard("media.svgVerdict", svgVerdicts.answer(req)),
       "asset.reprobe": (req, options) =>
         guard(
           "asset.reprobe",

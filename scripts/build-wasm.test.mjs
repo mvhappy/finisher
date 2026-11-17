@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import { BUDGETS, checkBudget, installCommand, locateWasmBindgen, lockedVersion, moduleImports, outDir, repoRoot, verifyWasmBindgen } from "./build-wasm.mjs";
-import { loadMain } from "../crates/fin-wasm/tests/node/t0.mjs";
+import { loadMain, rasterHashesEqualUnderWasm } from "../crates/fin-wasm/tests/node/t0.mjs";
 import { loadWorklet } from "../crates/fin-wasm/tests/node/a0.mjs";
 
 const MAIN = join(outDir(), "fin_wasm_bg.wasm");
@@ -34,8 +34,16 @@ test("main_build_instantiates", async (t) => {
   const wasm = await loadMain();
   assert.equal(typeof wasm.version(), "string");
   assert.match(wasm.version(), /^\d+\.\d+\.\d+/);
-  // The placeholder is the only export the main build is asserted to have here.
-  assert.deepEqual(Object.keys(wasm).filter((k) => typeof wasm[k] === "function" && !/^(initSync|default|__wbg)/.test(k)).sort(), ["version"]);
+  // The exact set of the main build's exports: the placeholder and Task 10's rasters (each
+  // binding task adds its own; the merge takes the union).
+  assert.deepEqual(Object.keys(wasm).filter((k) => typeof wasm[k] === "function" && !/^(initSync|default|__wbg)/.test(k)).sort(), ["blake3Hex", "rasterImage", "rasterSvg", "version"]);
+});
+
+test("raster_hashes_equal_under_wasm", async (t) => {
+  if (needsBuild(t, MAIN)) return;
+  // 6F Task 10: the raster corpus's T0 hashes (PNG, WebP) under the wasm32 main build.
+  const lines = rasterHashesEqualUnderWasm(await loadMain());
+  assert.ok(lines.filter((l) => l.startsWith("ok ")).length >= 9, lines.join("\n"));
 });
 
 test("moduleImports_sees_an_import", () => {

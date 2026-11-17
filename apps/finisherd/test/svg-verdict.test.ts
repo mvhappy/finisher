@@ -2,9 +2,11 @@
 // client that rasterises SVG itself. A pass is answered only when the check of the asset's
 // fingerprint checked exactly the bytes the file holds now (BLAKE3); a miss starts the server's
 // own check and answers `checking`; a failed check answers its code. finisherd never parses the
-// SVG: it reads and hashes the file.
+// SVG: it reads and hashes the file (cached by file identity, one file at a time). A check that
+// cannot end in a verdict (no worker, the file's fingerprint moved) is a terminal answer, never a
+// `checking` forever (review S2).
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, truncateSync, utimesSync, writeFileSync, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
@@ -12,8 +14,8 @@ import type { SvgCheckResult } from "@finisher/core-types";
 import { Effect, Exit } from "effect";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { finError } from "../src/errors.ts";
-import type { SvgVerdict } from "../src/media/svg-check.ts";
-import { svgVerdict, type SvgVerdictDeps } from "../src/media/svg-verdict.ts";
+import { type EnsureOutcome, makeSvgChecks, type SvgVerdict } from "../src/media/svg-check.ts";
+import { blake3File, makeSvgVerdicts, SVG_READ_LIMIT, type SvgVerdictDeps } from "../src/media/svg-verdict.ts";
 
 let dir: string;
 beforeAll(() => {
@@ -24,8 +26,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const P = "01aaaaaaaaaaaaaaaaaaaaaaaa";
 const svg = (fill: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32"><rect width="64" height="32" fill="${fill}"/></svg>`;
 /** The test's file hash (the server's is BLAKE3 through fin-node; the rule is what is tested). */
-const hashOf = (bytes: string | Buffer) => createHash("sha256").update(bytes).digest("hex");
-const hash = async (path: string) => hashOf(readFileSync(path));
+const hashOf = (bytes: string | Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
 function pass(blake3: string, fingerprint = "fp1:a"): SvgVerdict {
   const result: SvgCheckResult = { fingerprint, blake3, size: { width: 64, height: 32 }, fonts: [], raster: { width: 4096, height: 2048 }, millis: 3 };
@@ -33,8 +34,9 @@ function pass(blake3: string, fingerprint = "fp1:a"): SvgVerdict {
 }
 
 /** A registry over `assets` of `main`, the project's folder `dir`, and checks over `verdicts`. */
-function fixture(assets: Record<string, unknown>, verdicts: Map<string, SvgVerdict>, withChecks = true) {
+function fixture(assets: Record<string, unknown>, verdicts: Map<string, SvgVerdict>, withChecks = true, outcome: EnsureOutcome = { kind: "verdict" }) {
   const ensured: Array<[string, string]> = [];
+  const digested: number[] = [];
   const deps: SvgVerdictDeps = {
     registry: {
       ensure: () => Effect.void,
@@ -48,22 +50,36 @@ function fixture(assets: Record<string, unknown>, verdicts: Map<string, SvgVerdi
             verdict: async (fp) => verdicts.get(fp),
             ensure: async (fp, path) => {
               ensured.push([fp, path]);
+              return outcome;
             },
           },
         }
       : {}),
-    hash,
+    digest: (bytes) => {
+      digested.push(bytes.length);
+      return hashOf(bytes);
+    },
   };
-  return { deps, ensured };
+  return { deps, ensured, digested };
 }
 
-const run = (deps: SvgVerdictDeps, asset: string, branch?: string) => Effect.runPromiseExit(svgVerdict(deps, { projectId: P, asset, ...(branch === undefined ? {} : { branch }) }));
+/** One server's service per deps (it keeps hashes and check outcomes between calls). */
+const services = new WeakMap<SvgVerdictDeps, ReturnType<typeof makeSvgVerdicts>>();
+const serviceOf = (deps: SvgVerdictDeps) => {
+  let s = services.get(deps);
+  if (s === undefined) services.set(deps, (s = makeSvgVerdicts(deps)));
+  return s;
+};
+const call = (deps: SvgVerdictDeps, asset: string, branch?: string) => serviceOf(deps).answer({ projectId: P, asset, ...(branch === undefined ? {} : { branch }) });
+const run = (deps: SvgVerdictDeps, asset: string, branch?: string) => Effect.runPromiseExit(call(deps, asset, branch));
 const ok = async (deps: SvgVerdictDeps, asset: string) => {
   const exit = await run(deps, asset);
   if (!Exit.isSuccess(exit)) throw new Error(`refused: ${JSON.stringify(exit.cause)}`);
   return exit.value;
 };
-const err = (deps: SvgVerdictDeps, asset: string): Promise<FinError> => Effect.runPromise(Effect.flip(svgVerdict(deps, { projectId: P, asset })));
+const err = (deps: SvgVerdictDeps, asset: string): Promise<FinError> => Effect.runPromise(Effect.flip(call(deps, asset)));
+/** Lets a background `ensure` settle. */
+const settle = () => new Promise((r) => setTimeout(r, 20));
 
 describe("media.svgVerdict", () => {
   test("svg_verdict_same_blake3_only", async () => {
@@ -86,11 +102,14 @@ describe("media.svgVerdict", () => {
     // old pass; the file changed since it was checked (`ASSET_CHANGED`, terminal, so a client
     // does not poll a check that cannot start for it).
     const b = svg("#00f");
+    // (Hashes are kept by file identity, mtime included: each rewrite gets its own mtime.)
     writeFileSync(join(dir, "a.svg"), b);
+    utimesSync(join(dir, "a.svg"), new Date(), new Date(Date.now() + 1_000));
     const changed = await ok(deps, "a1");
     expect(changed).toEqual({ state: "fail", blake3: hashOf(b), code: "ASSET_CHANGED" });
     expect(changed.state).not.toBe("pass");
     writeFileSync(join(dir, "a.svg"), a);
+    utimesSync(join(dir, "a.svg"), new Date(), new Date(Date.now() + 2_000));
     expect((await ok(deps, "a1")).state).toBe("pass");
   });
 
@@ -122,9 +141,81 @@ describe("media.svgVerdict", () => {
     const gone = await err(deps, "gone");
     expect([gone.code, (gone.details as { reason?: string }).reason]).toEqual(["ORIGINALS_MISSING", "notFound"]);
     expect(JSON.stringify(gone)).not.toContain(dir);
-    expect((await Effect.runPromiseExit(svgVerdict(deps, { projectId: P, asset: "c1", branch: "other" })))._tag).toBe("Failure");
+    expect((await run(deps, "c1", "other"))._tag).toBe("Failure");
     // A server with no media checks cannot start one: `SVG_UNCHECKED`, not a `checking` forever.
     const none = fixture(assets, new Map(), false);
     expect((await err(none.deps, "c1")).code).toBe("SVG_UNCHECKED");
+  });
+
+  test("svg_verdict_terminal_when_no_worker_can_check", async () => {
+    writeFileSync(join(dir, "w.svg"), svg("#123"));
+    const assets = { w: { id: "w", kind: "svg", path: "w.svg", fingerprint: "fp1:w" } };
+    const unavailable: EnsureOutcome = { kind: "unchecked", error: finError("SVG_UNCHECKED", "the SVG could not be checked (workerUnavailable)", { fingerprint: "fp1:w", reason: "workerUnavailable" }) };
+    const { deps, ensured } = fixture(assets, new Map(), true, unavailable);
+    expect((await ok(deps, "w")).state).toBe("checking");
+    await settle();
+    // The check ended without a verdict: not `checking` again, but why, and when to ask again.
+    const e = await err(deps, "w");
+    expect([e.code, (e.details as { reason?: string }).reason, (e.details as { retryable?: boolean }).retryable]).toEqual(["SVG_UNCHECKED", "workerUnavailable", true]);
+    expect((e.details as { retryAfterMs?: number }).retryAfterMs).toBeGreaterThan(0);
+    expect(ensured).toHaveLength(1);
+  });
+
+  test("svg_verdict_fingerprint_drift_is_asset_changed", async () => {
+    writeFileSync(join(dir, "d.svg"), svg("#456"));
+    const assets = { d: { id: "d", kind: "svg", path: "d.svg", fingerprint: "fp1:d" } };
+    const { deps } = fixture(assets, new Map(), true, { kind: "changed" });
+    expect((await ok(deps, "d")).state).toBe("checking");
+    await settle();
+    expect(await ok(deps, "d")).toMatchObject({ state: "fail", code: "ASSET_CHANGED" });
+  });
+
+  test("svg_verdict_production_checks_terminal", async () => {
+    // The production wiring always has a `SvgChecks` (`SvgChecksTag`): without server data it
+    // is the no-op store; with server data but no engine, a check cannot run; a staged file whose
+    // fingerprint is not the snapshot's has drifted. Each ends, none is `checking` forever.
+    writeFileSync(join(dir, "p.svg"), svg("#789"));
+    const assets = { p: { id: "p", kind: "svg", path: "p.svg", fingerprint: "fp1:p" } };
+    const registry = fixture(assets, new Map()).deps.registry;
+    const digest = (b: Uint8Array) => hashOf(b);
+    for (const checks of [makeSvgChecks({}), makeSvgChecks({ serverData: mkdtempSync(join(dir, "sd-")), stage: async (from, to) => (copyFileSync(from, to), JSON.stringify({ kind: "svg", fingerprint: "fp1:p" })) })]) {
+      const deps: SvgVerdictDeps = { registry, checks, digest };
+      expect((await ok(deps, "p")).state).toBe("checking");
+      await settle();
+      const e = await err(deps, "p");
+      expect([e.code, (e.details as { reason?: string }).reason]).toEqual(["SVG_UNCHECKED", "workerUnavailable"]);
+    }
+    const drifted = makeSvgChecks({ serverData: mkdtempSync(join(dir, "sd-")), stage: async (from, to) => (copyFileSync(from, to), JSON.stringify({ kind: "svg", fingerprint: "fp1:other" })) });
+    const deps: SvgVerdictDeps = { registry, checks: drifted, digest };
+    expect((await ok(deps, "p")).state).toBe("checking");
+    await settle();
+    expect(await ok(deps, "p")).toMatchObject({ state: "fail", code: "ASSET_CHANGED" });
+  });
+
+  test("svg_verdict_hash_cached_by_file_identity", async () => {
+    const path = join(dir, "h.svg");
+    writeFileSync(path, svg("#abc"));
+    const verdicts = new Map<string, SvgVerdict>([["fp1:h", pass(hashOf(svg("#abc")), "fp1:h")]]);
+    const { deps, digested } = fixture({ h: { id: "h", kind: "svg", path: "h.svg", fingerprint: "fp1:h" } }, verdicts);
+    expect((await ok(deps, "h")).state).toBe("pass");
+    expect((await ok(deps, "h")).state).toBe("pass");
+    expect(digested).toHaveLength(1);
+    // New bytes (another size and mtime): hashed again.
+    writeFileSync(path, svg("#abcdef"));
+    utimesSync(path, new Date(), new Date(Date.now() + 5_000));
+    expect(await ok(deps, "h")).toMatchObject({ state: "fail", code: "ASSET_CHANGED" });
+    expect(digested).toHaveLength(2);
+  });
+
+  test("svg_verdict_default_hash_is_blake3", async () => {
+    // The real default (fin-node's BLAKE3, not the tests' SHA-256): 64 lower-case hex digits, the
+    // BLAKE3 test vector of "abc"; a file past the read limit is `MEDIA_LIMIT {limit: svgBytes}`.
+    const small = join(dir, "abc.svg");
+    writeFileSync(small, "abc");
+    expect(await blake3File(small)).toBe("6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85");
+    const big = join(dir, "big.svg");
+    writeFileSync(big, "");
+    truncateSync(big, SVG_READ_LIMIT + 1);
+    await expect(blake3File(big)).rejects.toMatchObject({ code: "MEDIA_LIMIT", details: { limit: "svgBytes" } });
   });
 });

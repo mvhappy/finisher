@@ -8,6 +8,10 @@
 //! on every architecture and under wasm; JPEG and SVG hashes are per architecture (6D Decision
 //! 25), recorded for x86_64 and asserted only under `FIN_ASSERT_ARCH_HASHES=1`.
 //! `FIN_RASTERS_BLESS=1` rewrites the golden (refused under `CI`).
+//!
+//! The "worker raster" these compare with is a copy of the look worker's call (`worker_image`,
+//! `worker_svg`: `fin-workers`' `media/images.rs` and `media/svgs.rs`), since fin-wasm cannot
+//! link fin-workers; the committed hashes and `fin-graphics`' own pins are what tie them.
 #![cfg(feature = "main")]
 
 use std::sync::Arc;
@@ -454,10 +458,9 @@ fn jpeg_raster_per_architecture_informational() {
 /// Captions rasterise in `fin-wasm` (`fin-captions`) once 6D Task 20 gives that crate its
 /// raster; until then this row is a skip with a notice (6F plan Task 10).
 #[test]
+#[ignore = "6D Task 20: fin-captions has no raster yet (preview captions are CAPTIONS_UNMEASURED-skipped and reported until then)"]
 fn caption_raster_t0() {
-    eprintln!(
-        "caption_raster_t0: skipped: fin-captions has no raster until 6D Task 20 (preview captions are CAPTIONS_UNMEASURED-skipped and reported until then)"
-    );
+    unimplemented!("rasterise the caption corpus through fin-captions once 6D Task 20 lands");
 }
 
 fn issue(e: &fin_core::CoreError) -> (&str, Option<&str>, Option<&str>) {

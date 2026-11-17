@@ -1,6 +1,9 @@
 import { Worker } from "node:worker_threads";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { RASTER_DEADLINE_MS, type RasterWorkerLike, rasterSvgLayers, type SvgLayerJob } from "../src/raster-worker.ts";
+import { RASTER_DEADLINE_MS, type RasterWorkerLike, rasterSvgLayers, type SvgLayerJob } from "../src/raster-host.ts";
+
+/** The host module, which the render and Lottie workers import (review S3: no side effects). */
+const HOST = new URL("../src/raster-host.ts", import.meta.url).href;
 
 // The raster worker (6F Decision 16): SVG layers in a throwaway worker per batch, a 5 s deadline
 // per layer; a trap or a deadline is `LAYER_UNAVAILABLE {reason: rasterWorkerCrashed}` for that
@@ -70,6 +73,10 @@ describe("the raster worker", () => {
         onerror: null,
         // The first worker hangs on its layer; the second answers at once.
         postMessage(m) {
+          if ((m as { init?: boolean }).init === true) {
+            queueMicrotask(() => w.onmessage?.({ data: { ready: true } }));
+            return;
+          }
           w.posted += 1;
           const id = (m as { id: number }).id;
           if (!hang) queueMicrotask(() => w.onmessage?.({ data: { id, ok: true, raster: { width: 2, height: 2, display: { width: 2, height: 2 }, rgba: new Uint8Array(16) } } }));
@@ -97,5 +104,77 @@ describe("the raster worker", () => {
       [1, true],
       [1, true],
     ]);
+  });
+
+  it("raster_host_installs_no_handler_in_a_worker", async () => {
+    // A render or Lottie worker importing the host must not start serving rasters on its scope.
+    const w = new Worker(new URL("./fixtures/import-in-worker.ts", import.meta.url), { workerData: { module: HOST } });
+    const seen = await new Promise<{ onmessage: string }>((resolve, reject) => {
+      w.once("message", resolve);
+      w.once("error", reject);
+    });
+    await w.terminate();
+    expect(seen.onmessage).not.toBe("function");
+  });
+
+  it("raster_worker_load_not_in_layer_deadline", async () => {
+    // A fresh worker fetches and compiles the main build before it can draw: that time is not
+    // the first layer's (review S4). The worker answers nothing for 10 s, then draws at once.
+    vi.useFakeTimers();
+    const terminated: boolean[] = [];
+    const spawn = (): RasterWorkerLike => {
+      const i = terminated.push(false) - 1;
+      const born = Date.now();
+      const w: RasterWorkerLike = {
+        onmessage: null,
+        onerror: null,
+        postMessage(m) {
+          const reply = (data: unknown) => setTimeout(() => w.onmessage?.({ data }), Math.max(0, born + 10_000 - Date.now()));
+          if ((m as { init?: boolean }).init === true) reply({ ready: true });
+          else reply({ id: (m as { id: number }).id, ok: true, raster: { width: 1, height: 1, display: { width: 1, height: 1 }, rgba: new Uint8Array(4) } });
+        },
+        terminate() {
+          terminated[i] = true;
+        },
+      };
+      return w;
+    };
+    const running = rasterSvgLayers([job("first", "<"), job("second", "<")], { spawn });
+    await vi.advanceTimersByTimeAsync(10_100);
+    const results = await running;
+    expect(results.map((r) => [r.layer, r.ok])).toEqual([
+      ["first", true],
+      ["second", true],
+    ]);
+    expect(terminated).toEqual([true]);
+  });
+
+  it("raster_worker_load_deadline", async () => {
+    // A worker that never becomes ready is ended at the load deadline: the layer is crashed
+    // (`cause: load`) and the next one gets a fresh worker.
+    vi.useFakeTimers();
+    const { RASTER_LOAD_DEADLINE_MS } = (await import(HOST)) as { RASTER_LOAD_DEADLINE_MS: number };
+    expect(RASTER_LOAD_DEADLINE_MS).toBeGreaterThan(RASTER_DEADLINE_MS);
+    let spawned = 0;
+    const spawn = (): RasterWorkerLike => {
+      const hang = spawned++ === 0;
+      const w: RasterWorkerLike = {
+        onmessage: null,
+        onerror: null,
+        postMessage(m) {
+          if (hang) return;
+          const data = (m as { init?: boolean }).init === true ? { ready: true } : { id: (m as { id: number }).id, ok: true, raster: { width: 1, height: 1, display: { width: 1, height: 1 }, rgba: new Uint8Array(4) } };
+          queueMicrotask(() => w.onmessage?.({ data }));
+        },
+        terminate() {},
+      };
+      return w;
+    };
+    const running = rasterSvgLayers([job("stuck", "<"), job("next", "<")], { spawn });
+    await vi.advanceTimersByTimeAsync(RASTER_LOAD_DEADLINE_MS);
+    const results = await running;
+    expect(results[0]).toMatchObject({ layer: "stuck", ok: false, error: { details: { reason: "rasterWorkerCrashed", cause: "load" } } });
+    expect(results[1]).toMatchObject({ layer: "next", ok: true });
+    expect(spawned).toBe(2);
   });
 });

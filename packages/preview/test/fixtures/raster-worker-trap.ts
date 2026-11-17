@@ -3,7 +3,7 @@
 // (`unreachable`) for bytes starting `T`, refuses for bytes starting `E` (`svgUnchecked`) and
 // draws a 1×1 picture otherwise.
 import { parentPort } from "node:worker_threads";
-import { type RasterScopeLike, serveRasters } from "../../src/raster-worker.ts";
+import { type RasterScopeLike, serveRasters } from "../../src/raster-serve.ts";
 
 // (module (func (export "raster") unreachable))
 const TRAP = new Uint8Array([
