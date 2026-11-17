@@ -549,9 +549,9 @@ export const HandlersLive = FinRpcs.toLayer(
         remote: remoteListener,
         audit,
         transport: connections.transport,
-        afterReply: (clientId) => {
+        afterReply: (clientId, requestId) => {
           const link = connections.link(clientId);
-          return link?.afterReply === undefined ? undefined : (f) => link.afterReply!(f);
+          return link?.afterReply === undefined ? undefined : (f) => link.afterReply!(f, requestId);
         },
       }),
       ...envHandlers({ guard, env: environment }),
