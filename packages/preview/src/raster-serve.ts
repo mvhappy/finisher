@@ -16,6 +16,7 @@ export interface RasterEngine {
 export interface RasterScopeLike {
   postMessage(message: unknown, transfer?: Transferable[]): void;
   onmessage: ((e: { readonly data: unknown }) => void) | null;
+  onmessageerror?: ((e: unknown) => void) | null;
 }
 
 /**
@@ -31,6 +32,8 @@ export function serveRasters(scope: RasterScopeLike, load: (module?: WebAssembly
       throw err;
     });
   };
+  // A message this worker cannot read: reported back, so the host ends this worker (review N8).
+  scope.onmessageerror = () => scope.postMessage({ messageerror: true });
   scope.onmessage = (e) => {
     const init = e.data as Partial<Init>;
     if (init.init === true) {

@@ -15,10 +15,11 @@
 //   hung or was interrupted (`SVG_UNCHECKED {reason, retryable, retryAfterMs}`); after that window a
 //   poll starts a check again. A server with no media checks at all fails the same way.
 // `blake3` is always the current bytes': the client draws only bytes whose BLAKE3 is a pass's.
-// Hashes are kept by file identity (device, inode, size, mtime in ns), and files are read and
-// hashed one at a time, so polling re-reads nothing and many SVGs never stack up on the event loop.
-import { open } from "node:fs/promises";
-import type { FileHandle } from "node:fs/promises";
+// Hashes are kept by file identity (device, inode, size, mtime and ctime in ns); files are read
+// and hashed one at a time (concurrent polls of one file share one read), each read at most
+// `SVG_READ_LIMIT + 1` bytes and under a deadline that fails that request only and frees the queue
+// (review N1): polling re-reads nothing, and a stalled file system holds up no other verdict.
+import { open, stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import { Effect } from "effect";
@@ -30,6 +31,8 @@ import type { EnsureOutcome, SvgChecks, SvgVerdict } from "./svg-check.ts";
 export const SVG_READ_LIMIT = 256 * 1024 * 1024;
 /** How long a check that ended without a verdict answers for its fingerprint before one is tried again. */
 export const SVG_VERDICT_RETRY_MS = 30_000;
+/** How long one file's stat, read and hash may take before that request fails (`ORIGINALS_MISSING {reason: timeout}`). */
+export const SVG_READ_DEADLINE_MS = 10_000;
 /** File hashes kept (least recently used out first). */
 const HASHES_KEPT = 1024;
 /** Check outcomes kept (oldest out first). */
@@ -41,6 +44,12 @@ export interface SvgVerdictDeps {
   readonly checks?: Pick<SvgChecks, "verdict" | "ensure"> | undefined;
   /** The digest of a file's bytes (tests); default fin-node's BLAKE3. */
   readonly digest?: (bytes: Uint8Array) => string;
+  /** The file system (tests): `stat` (bigint) and a read of at most `limit + 1` bytes. */
+  readonly fs?: Partial<SvgFs>;
+  /** The read limit (tests); default [`SVG_READ_LIMIT`]. */
+  readonly readLimit?: number;
+  /** The read deadline (tests); default [`SVG_READ_DEADLINE_MS`]. */
+  readonly readDeadlineMs?: number;
   /** The clock (tests). */
   readonly now?: () => number;
 }
@@ -67,28 +76,66 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object
 
 const blake3Digest = async (): Promise<(bytes: Uint8Array) => string> => (await import("@finisher/fin-node")).blake3Hex;
 
-/** `f`'s bytes, whole: `MEDIA_LIMIT {limit: svgBytes}` past [`SVG_READ_LIMIT`]. */
-async function readBounded(f: FileHandle, size: bigint): Promise<Uint8Array> {
-  if (size > BigInt(SVG_READ_LIMIT)) throw finError("MEDIA_LIMIT", `the SVG is ${size} bytes, past ${SVG_READ_LIMIT}`, { limit: "svgBytes", value: Number(size) });
-  return f.readFile();
+/** A file's identity, as the hash cache keys it. */
+export interface FileId {
+  readonly dev: bigint;
+  readonly ino: bigint;
+  readonly size: bigint;
+  readonly mtimeNs: bigint;
+  readonly ctimeNs: bigint;
 }
 
-/** The BLAKE3 (hex) of the file at `path`, read whole: `MEDIA_LIMIT {limit: svgBytes}` past [`SVG_READ_LIMIT`]. */
-export async function blake3File(path: string): Promise<string> {
+export interface SvgFs {
+  readonly stat: (path: string) => Promise<FileId>;
+  /** At most `limit + 1` bytes are read: more is `MEDIA_LIMIT {limit: svgBytes}`. */
+  readonly read: (path: string, limit: number) => Promise<Uint8Array>;
+}
+
+const tooLarge = (bytes: number | bigint, limit: number): FinError =>
+  finError("MEDIA_LIMIT", `the SVG is past ${limit} bytes`, { limit: "svgBytes", value: Number(bytes), maxBytes: limit });
+
+/** The file's bytes, read in chunks, at most `limit + 1` of them (a file that grew after its stat is caught here, review N4). */
+async function readUpTo(path: string, limit: number): Promise<Uint8Array> {
   const f = await open(path, "r");
   try {
-    const bytes = await readBounded(f, (await f.stat({ bigint: true })).size);
-    return (await blake3Digest())(bytes);
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+      const buf = new Uint8Array(Math.min(1 << 20, limit + 1 - total));
+      const { bytesRead } = await f.read(buf, 0, buf.length, null);
+      if (bytesRead === 0) break;
+      chunks.push(buf.subarray(0, bytesRead));
+      total += bytesRead;
+      if (total > limit) throw tooLarge(total, limit);
+    }
+    const out = new Uint8Array(total);
+    let at = 0;
+    for (const c of chunks) {
+      out.set(c, at);
+      at += c.length;
+    }
+    return out;
   } finally {
     await f.close();
   }
+}
+
+const TIMED_OUT = Symbol("timedOut");
+
+/** `p`, or a rejection with `{code: "ETIMEDOUT"}` after `ms` (`p` itself is not stopped). */
+function timed<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject({ code: "ETIMEDOUT", [TIMED_OUT]: true }), ms);
+  });
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
 }
 
 /** A file that cannot be read: `ORIGINALS_MISSING {asset, reason}`, its path kept out (as the look's). */
 function unreadable(asset: string, e: unknown): FinError {
   if (isObj(e) && e._tag === "FinError") return e as unknown as FinError;
   const code = isObj(e) ? e.code : undefined;
-  const reason = code === "ENOENT" || code === "ENOTDIR" ? "notFound" : "io";
+  const reason = code === "ENOENT" || code === "ENOTDIR" ? "notFound" : code === "ETIMEDOUT" ? "timeout" : "io";
   return finError("ORIGINALS_MISSING", `asset ${asset}'s file cannot be read (${reason})`, { asset, reason }, "relink the asset's file, or add it again");
 }
 
@@ -102,46 +149,65 @@ const unchecked = (fingerprint: string, reason: string, retryAfterMs: number, ca
 
 export function makeSvgVerdicts(deps: SvgVerdictDeps): SvgVerdicts {
   const now = deps.now ?? Date.now;
-  /** BLAKE3 by `dev:ino:size:mtimeNs`, most recently used last. */
+  const fs: SvgFs = { stat: deps.fs?.stat ?? ((p) => stat(p, { bigint: true })), read: deps.fs?.read ?? readUpTo };
+  const limit = deps.readLimit ?? SVG_READ_LIMIT;
+  const deadline = deps.readDeadlineMs ?? SVG_READ_DEADLINE_MS;
+  /** BLAKE3 by file identity, most recently used last. */
   const hashes = new Map<string, string>();
-  /** One file read and hashed at a time. */
-  let hashing: Promise<unknown> = Promise.resolve();
-  /** Each fingerprint's last background check: running, or how it ended and when. */
+  /** The read of each file identity in progress: concurrent polls share it. */
+  const reading = new Map<string, Promise<string>>();
+  /** One file read and hashed at a time; a slot ends at its deadline even if the read never does. */
+  let queue: Promise<unknown> = Promise.resolve();
+  /** Each (fingerprint, file)'s last background check (review N5): running, or how it ended and when. */
   const outcomes = new Map<string, { readonly running: Promise<EnsureOutcome> } | { readonly ended: EnsureOutcome; readonly at: number }>();
 
-  const hashOf = async (path: string): Promise<string> => {
-    const f = await open(path, "r");
-    try {
-      const st = await f.stat({ bigint: true });
-      const key = `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}`;
-      const hit = hashes.get(key);
-      if (hit !== undefined) {
-        hashes.delete(key);
-        hashes.set(key, hit);
-        return hit;
-      }
-      const work = hashing.then(async () => {
-        const digest = deps.digest ?? (await blake3Digest());
-        return digest(await readBounded(f, st.size));
-      });
-      hashing = work.catch(() => undefined);
-      const h = await work;
+  const keyOf = (id: FileId) => `${id.dev}:${id.ino}:${id.size}:${id.mtimeNs}:${id.ctimeNs}`;
+  const cached = (key: string): string | undefined => {
+    const hit = hashes.get(key);
+    if (hit !== undefined) {
+      hashes.delete(key);
+      hashes.set(key, hit);
+    }
+    return hit;
+  };
+  /** The read and hash, in its queue slot: the cache checked again, the file opened and read there. */
+  const job = async (path: string): Promise<string> => {
+    const id = await fs.stat(path);
+    const key = keyOf(id);
+    const hit = cached(key);
+    if (hit !== undefined) return hit;
+    if (id.size > BigInt(limit)) throw tooLarge(id.size, limit);
+    const bytes = await fs.read(path, limit);
+    const h = (deps.digest ?? (await blake3Digest()))(bytes);
+    // Kept only when the file is the one stat'ed before the read.
+    if (keyOf(await fs.stat(path)) === key) {
       hashes.set(key, h);
       if (hashes.size > HASHES_KEPT) hashes.delete(hashes.keys().next().value as string);
-      return h;
-    } finally {
-      await f.close();
     }
+    return h;
+  };
+  const hashOf = async (path: string): Promise<string> => {
+    const key = keyOf(await timed(fs.stat(path), deadline));
+    const hit = cached(key);
+    if (hit !== undefined) return hit;
+    const joined = reading.get(key);
+    if (joined !== undefined) return joined;
+    const run = queue.then(() => timed(job(path), deadline));
+    queue = run.catch(() => undefined);
+    reading.set(key, run);
+    void run.finally(() => reading.get(key) === run && reading.delete(key)).catch(() => undefined);
+    return run;
   };
 
   const start = (checks: Pick<SvgChecks, "ensure">, fingerprint: string, path: string) => {
+    const at = `${fingerprint}\0${path}`;
     const running = checks.ensure(fingerprint, path).catch((): EnsureOutcome => ({ kind: "unchecked", error: unchecked(fingerprint, "failed", SVG_VERDICT_RETRY_MS) }));
-    outcomes.delete(fingerprint);
-    outcomes.set(fingerprint, { running });
+    outcomes.delete(at);
+    outcomes.set(at, { running });
     if (outcomes.size > OUTCOMES_KEPT) outcomes.delete(outcomes.keys().next().value as string);
     void running.then((ended) => {
-      const cur = outcomes.get(fingerprint);
-      if (cur !== undefined && "running" in cur && cur.running === running) outcomes.set(fingerprint, { ended, at: now() });
+      const cur = outcomes.get(at);
+      if (cur !== undefined && "running" in cur && cur.running === running) outcomes.set(at, { ended, at: now() });
     });
   };
 
@@ -164,7 +230,7 @@ export function makeSvgVerdicts(deps: SvgVerdictDeps): SvgVerdicts {
       // The verdict first: a pass needs the hash, a miss may need nothing but its last outcome.
       let v: SvgVerdict | undefined = yield* Effect.promise(() => checks.verdict(fingerprint));
       if (v === undefined) {
-        const last = outcomes.get(fingerprint);
+        const last = outcomes.get(`${fingerprint}\0${path}`);
         const ended = last !== undefined && "ended" in last && now() - last.at < SVG_VERDICT_RETRY_MS ? last : undefined;
         if (ended !== undefined) {
           const o = ended.ended;
@@ -172,7 +238,9 @@ export function makeSvgVerdicts(deps: SvgVerdictDeps): SvgVerdicts {
           if (o.kind === "verdict") v = o.verdict;
           else if (o.kind === "unchecked") {
             const d = isObj(o.error.details) ? o.error.details : {};
-            return yield* Effect.fail(unchecked(fingerprint, typeof d.reason === "string" ? d.reason : "failed", left, o.error.code === "SVG_UNCHECKED" ? undefined : o.error.code));
+            // The check's own cause (`WAIT_TIMEOUT`, `WORKER_UNAVAILABLE`, …) when it recorded one (review N7).
+            const cause = typeof d.cause === "string" ? d.cause : o.error.code === "SVG_UNCHECKED" ? undefined : o.error.code;
+            return yield* Effect.fail(unchecked(fingerprint, typeof d.reason === "string" ? d.reason : "failed", left, cause));
           } else if (o.kind === "backedOff") return yield* Effect.fail(unchecked(fingerprint, "backedOff", left));
           else {
             const blake3 = yield* Effect.tryPromise({ try: () => hashOf(path), catch: (e) => unreadable(req.asset, e) });
@@ -182,7 +250,7 @@ export function makeSvgVerdicts(deps: SvgVerdictDeps): SvgVerdicts {
       }
       const blake3 = yield* Effect.tryPromise({ try: () => hashOf(path), catch: (e) => unreadable(req.asset, e) });
       if (v === undefined) {
-        const last = outcomes.get(fingerprint);
+        const last = outcomes.get(`${fingerprint}\0${path}`);
         if (last === undefined || !("running" in last)) start(checks, fingerprint, path);
         return { state: "checking", blake3 } as const;
       }

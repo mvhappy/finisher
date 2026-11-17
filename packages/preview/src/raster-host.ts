@@ -134,7 +134,8 @@ export async function rasterSvgLayers(jobs: readonly SvgLayerJob[], o: RasterHos
     worker = undefined;
   };
   /** Posts `message` and waits for the first reply `pick` accepts, a crash, or `ms`. */
-  const exchange = <T>(w: RasterWorkerLike, message: unknown, transfer: Transferable[], ms: number, late: Cause, pick: (data: unknown) => T | undefined) =>
+  /** `broken`: what a worker error or `messageerror` during this exchange is (`load` before `ready`). */
+  const exchange = <T>(w: RasterWorkerLike, message: unknown, transfer: Transferable[], ms: number, late: Cause, broken: Cause, pick: (data: unknown) => T | undefined) =>
     new Promise<T | Crash>((resolve) => {
       const timer = setTimeout(() => resolve({ crash: late }), ms);
       const done = (r: T | Crash) => {
@@ -142,30 +143,35 @@ export async function rasterSvgLayers(jobs: readonly SvgLayerJob[], o: RasterHos
         resolve(r);
       };
       w.onmessage = (e) => {
+        // The worker could not read a message of ours (its `messageerror`, reported back).
+        if (isObj(e.data) && e.data.messageerror === true) return done({ crash: broken, detail: "messageerror" });
         const got = pick(e.data);
         if (got !== undefined) done(got);
       };
-      w.onerror = (e) => done({ crash: "trap", detail: String(isObj(e) && "message" in e ? e.message : e) });
-      if ("onmessageerror" in w) w.onmessageerror = () => done({ crash: "trap", detail: "messageerror" });
+      w.onerror = (e) => done({ crash: broken, detail: String(isObj(e) && "message" in e ? e.message : e) });
+      if ("onmessageerror" in w) w.onmessageerror = () => done({ crash: broken, detail: "messageerror" });
       w.postMessage(message, transfer);
     });
+  /** A load that failed or timed out: the batch's remaining layers fail at once with it (review N8). */
+  let loadFailed: Crash | undefined;
   try {
     for (const [id, job] of jobs.entries()) {
-      let answer: Reply | Crash | undefined;
-      if (worker === undefined) {
+      let answer: Reply | Crash | undefined = loadFailed;
+      if (answer === undefined && worker === undefined) {
         const w = o.spawn();
         worker = w;
         const init: Init = { init: true, ...(o.module === undefined ? {} : { module: o.module }) };
         // The load is not the layer's: its deadline starts at `ready` (review S4).
-        const ready = await exchange(w, init, [], loadDeadline, "load", (d) => (isObj(d) && d.ready === true ? (d as Ready) : undefined));
-        if ("crash" in ready) answer = ready;
+        const ready = await exchange(w, init, [], loadDeadline, "load", "load", (d) => (isObj(d) && d.ready === true ? (d as Ready) : undefined));
+        if ("crash" in ready) answer = loadFailed = ready;
       }
-      if (answer === undefined) {
+      if (answer === undefined && worker !== undefined) {
         // A copy, so a crash leaves the caller's bytes whole.
         const bytes = job.bytes.slice();
         const req: Request = { id, bytes, scale: job.scale, ...(job.verdict === undefined ? {} : { verdict: JSON.stringify(job.verdict) }) };
-        answer = await exchange(worker, req, [bytes.buffer as ArrayBuffer], deadline, "timeout", (d) => (isObj(d) && d.id === id ? (d as Reply) : undefined));
+        answer = await exchange(worker, req, [bytes.buffer as ArrayBuffer], deadline, "timeout", "trap", (d) => (isObj(d) && d.id === id ? (d as Reply) : undefined));
       }
+      if (answer === undefined) answer = { crash: "load" };
       if ("crash" in answer) {
         drop();
         results.push({ layer: job.layer, ok: false, error: crashed(job.layer, answer.crash, answer.detail) });

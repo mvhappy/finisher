@@ -365,7 +365,10 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
     });
 
   const ensure = (fingerprint: string, path: string): Promise<EnsureOutcome> => {
-    const running = ensuring.get(fingerprint);
+    // By file too (6F Task 10 review N5): one content at two paths is two stagings, so the drift
+    // of one file is never the other's answer; the job engine still runs one check per fingerprint.
+    const at = `${fingerprint}\0${path}`;
+    const running = ensuring.get(at);
     if (running !== undefined) return running;
     if (backedOff(fingerprint)) return Promise.resolve({ kind: "backedOff" });
     const stage = join(stageDir, `${randomUUID()}.svg`);
@@ -391,11 +394,11 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
         deps.log?.(`svg check: ${fingerprint} was not checked: ${toFinError(e).message}`);
         return { kind: "unchecked", error: unchecked(fingerprint, "failed") };
       } finally {
-        ensuring.delete(fingerprint);
+        ensuring.delete(at);
         await rm(stage, { force: true }).catch(() => undefined);
       }
     })();
-    ensuring.set(fingerprint, p);
+    ensuring.set(at, p);
     return p;
   };
 

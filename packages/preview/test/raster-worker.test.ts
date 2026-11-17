@@ -150,31 +150,49 @@ describe("the raster worker", () => {
   });
 
   it("raster_worker_load_deadline", async () => {
-    // A worker that never becomes ready is ended at the load deadline: the layer is crashed
-    // (`cause: load`) and the next one gets a fresh worker.
+    // A worker that never becomes ready is ended at the load deadline; the batch's remaining
+    // layers fail at once with that cause (no new worker, no 30 s each).
     vi.useFakeTimers();
     const { RASTER_LOAD_DEADLINE_MS } = (await import(HOST)) as { RASTER_LOAD_DEADLINE_MS: number };
     expect(RASTER_LOAD_DEADLINE_MS).toBeGreaterThan(RASTER_DEADLINE_MS);
     let spawned = 0;
     const spawn = (): RasterWorkerLike => {
-      const hang = spawned++ === 0;
+      spawned += 1;
+      return { onmessage: null, onerror: null, postMessage() {}, terminate() {} };
+    };
+    const running = rasterSvgLayers([job("stuck", "<"), job("next", "<"), job("last", "<")], { spawn });
+    await vi.advanceTimersByTimeAsync(RASTER_LOAD_DEADLINE_MS);
+    const results = await running;
+    expect(results.map((r) => [r.layer, r.ok === false && r.error.details.cause])).toEqual([
+      ["stuck", "load"],
+      ["next", "load"],
+      ["last", "load"],
+    ]);
+    expect(spawned).toBe(1);
+  });
+
+  it("raster_worker_load_failure_is_load", async () => {
+    // The glue or the module failing to load (the worker's error before `ready`) is `cause: load`,
+    // not a layer's trap, and ends the batch's remaining layers at once.
+    let spawned = 0;
+    const spawn = (): RasterWorkerLike => {
+      spawned += 1;
       const w: RasterWorkerLike = {
         onmessage: null,
         onerror: null,
-        postMessage(m) {
-          if (hang) return;
-          const data = (m as { init?: boolean }).init === true ? { ready: true } : { id: (m as { id: number }).id, ok: true, raster: { width: 1, height: 1, display: { width: 1, height: 1 }, rgba: new Uint8Array(4) } };
-          queueMicrotask(() => w.onmessage?.({ data }));
+        postMessage() {
+          queueMicrotask(() => w.onerror?.({ message: "CompileError: bad module" }));
         },
         terminate() {},
       };
       return w;
     };
-    const running = rasterSvgLayers([job("stuck", "<"), job("next", "<")], { spawn });
-    await vi.advanceTimersByTimeAsync(RASTER_LOAD_DEADLINE_MS);
-    const results = await running;
-    expect(results[0]).toMatchObject({ layer: "stuck", ok: false, error: { details: { reason: "rasterWorkerCrashed", cause: "load" } } });
-    expect(results[1]).toMatchObject({ layer: "next", ok: true });
-    expect(spawned).toBe(2);
+    const results = await rasterSvgLayers([job("a", "<"), job("b", "<")], { spawn });
+    expect(results.map((r) => [r.layer, r.ok === false && r.error.details.cause])).toEqual([
+      ["a", "load"],
+      ["b", "load"],
+    ]);
+    expect(results[0]?.ok === false && results[0].error.details.detail).toMatch(/CompileError/);
+    expect(spawned).toBe(1);
   });
 });

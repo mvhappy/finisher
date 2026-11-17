@@ -15,7 +15,8 @@ import { Effect, Exit } from "effect";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { finError } from "../src/errors.ts";
 import { type EnsureOutcome, makeSvgChecks, type SvgVerdict } from "../src/media/svg-check.ts";
-import { blake3File, makeSvgVerdicts, SVG_READ_LIMIT, type SvgVerdictDeps } from "../src/media/svg-verdict.ts";
+import { makeSvgVerdicts, SVG_READ_LIMIT, type SvgVerdictDeps } from "../src/media/svg-verdict.ts";
+import { stat as statFile } from "node:fs/promises";
 
 let dir: string;
 beforeAll(() => {
@@ -78,6 +79,13 @@ const ok = async (deps: SvgVerdictDeps, asset: string) => {
   return exit.value;
 };
 const err = (deps: SvgVerdictDeps, asset: string): Promise<FinError> => Effect.runPromise(Effect.flip(call(deps, asset)));
+/** The default read's shape, for hooks that wrap it (reads at most `limit + 1` bytes). */
+async function readUpToForTest(path: string, limit: number): Promise<Uint8Array> {
+  const { readFile } = await import("node:fs/promises");
+  const b = await readFile(path);
+  if (b.length > limit) throw finError("MEDIA_LIMIT", "too big", { limit: "svgBytes" });
+  return new Uint8Array(b);
+}
 /** Lets a background `ensure` settle. */
 const settle = () => new Promise((r) => setTimeout(r, 20));
 
@@ -207,15 +215,105 @@ describe("media.svgVerdict", () => {
     expect(digested).toHaveLength(2);
   });
 
-  test("svg_verdict_default_hash_is_blake3", async () => {
-    // The real default (fin-node's BLAKE3, not the tests' SHA-256): 64 lower-case hex digits, the
-    // BLAKE3 test vector of "abc"; a file past the read limit is `MEDIA_LIMIT {limit: svgBytes}`.
-    const small = join(dir, "abc.svg");
-    writeFileSync(small, "abc");
-    expect(await blake3File(small)).toBe("6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85");
+  test("svg_verdict_default_digest_is_blake3", async () => {
+    // What production runs (no digest given: fin-node's BLAKE3): the BLAKE3 test vector of "abc"
+    // passes its verdict; a file past the read limit is `MEDIA_LIMIT {limit: svgBytes}`.
+    const vector = "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85";
+    writeFileSync(join(dir, "abc.svg"), "abc");
     const big = join(dir, "big.svg");
     writeFileSync(big, "");
     truncateSync(big, SVG_READ_LIMIT + 1);
-    await expect(blake3File(big)).rejects.toMatchObject({ code: "MEDIA_LIMIT", details: { limit: "svgBytes" } });
+    const verdicts = new Map<string, SvgVerdict>([["fp1:abc", pass(vector, "fp1:abc")]]);
+    const { deps } = fixture({ abc: { id: "abc", kind: "svg", path: "abc.svg", fingerprint: "fp1:abc" }, big: { id: "big", kind: "svg", path: "big.svg", fingerprint: "fp1:big" } }, verdicts);
+    const real: SvgVerdictDeps = { registry: deps.registry, ...(deps.checks === undefined ? {} : { checks: deps.checks }) };
+    expect(await ok(real, "abc")).toEqual({ state: "pass", blake3: vector, raster: { width: 4096, height: 2048 } });
+    expect(await err(real, "big")).toMatchObject({ code: "MEDIA_LIMIT", details: { limit: "svgBytes" } });
+  });
+
+  test("svg_verdict_concurrent_polls_hash_once", async () => {
+    writeFileSync(join(dir, "c4.svg"), svg("#c4c4c4"));
+    const verdicts = new Map<string, SvgVerdict>([["fp1:c4", pass(hashOf(svg("#c4c4c4")), "fp1:c4")]]);
+    const { deps, digested } = fixture({ c4: { id: "c4", kind: "svg", path: "c4.svg", fingerprint: "fp1:c4" } }, verdicts);
+    const answers = await Promise.all([ok(deps, "c4"), ok(deps, "c4"), ok(deps, "c4"), ok(deps, "c4")]);
+    expect(answers.map((a) => a.state)).toEqual(["pass", "pass", "pass", "pass"]);
+    expect(digested).toHaveLength(1);
+  });
+
+  test("svg_verdict_stalled_read_frees_the_queue", async () => {
+    // A read that never ends (NFS, FUSE, a FIFO swapped in) fails its own request at the read
+    // deadline and holds up no other file's verdict.
+    writeFileSync(join(dir, "stall.svg"), svg("#5a5a5a"));
+    writeFileSync(join(dir, "fine.svg"), svg("#f1f1f1"));
+    const verdicts = new Map<string, SvgVerdict>([
+      ["fp1:stall", pass(hashOf(svg("#5a5a5a")), "fp1:stall")],
+      ["fp1:fine", pass(hashOf(svg("#f1f1f1")), "fp1:fine")],
+    ]);
+    const { deps } = fixture({ stall: { id: "stall", kind: "svg", path: "stall.svg", fingerprint: "fp1:stall" }, fine: { id: "fine", kind: "svg", path: "fine.svg", fingerprint: "fp1:fine" } }, verdicts);
+    const hooked = { ...deps, readDeadlineMs: 200, fs: { read: (path: string, limit: number) => (path.endsWith("stall.svg") ? new Promise<Uint8Array>(() => {}) : readUpToForTest(path, limit)) } } as SvgVerdictDeps;
+    const stalled = err(hooked, "stall");
+    const started = Date.now();
+    expect((await ok(hooked, "fine")).state).toBe("pass");
+    const e = await stalled;
+    expect([e.code, (e.details as { reason?: string }).reason]).toEqual(["ORIGINALS_MISSING", "timeout"]);
+    expect(Date.now() - started).toBeLessThan(5_000);
+    // And the queue is free afterwards.
+    writeFileSync(join(dir, "fine.svg"), svg("#f2f2f2"));
+    utimesSync(join(dir, "fine.svg"), new Date(), new Date(Date.now() + 3_000));
+    expect((await ok(hooked, "fine")).state).toBe("fail");
+  });
+
+  test("svg_verdict_read_limit_holds_when_the_file_grows", async () => {
+    // The stat said 10 bytes; the file holds 300 by the time it is read: at most limit + 1 bytes
+    // are read, and more is `MEDIA_LIMIT`.
+    writeFileSync(join(dir, "grow.svg"), "x".repeat(300));
+    const { deps } = fixture({ grow: { id: "grow", kind: "svg", path: "grow.svg", fingerprint: "fp1:grow" } }, new Map());
+    const hooked = {
+      ...deps,
+      readLimit: 100,
+      fs: { stat: async (path: string) => ({ ...(await statFile(path, { bigint: true })), size: 10n }) },
+    } as SvgVerdictDeps;
+    expect(await err(hooked, "grow")).toMatchObject({ code: "MEDIA_LIMIT", details: { limit: "svgBytes" } });
+  });
+
+  test("svg_verdict_changed_is_per_path", async () => {
+    // Two assets with one fingerprint in two files: the drift of one file is not the other's.
+    writeFileSync(join(dir, "s1.svg"), svg("#111"));
+    writeFileSync(join(dir, "s2.svg"), svg("#111"));
+    const assets = { a1: { id: "a1", kind: "svg", path: "s1.svg", fingerprint: "fp1:s" }, a2: { id: "a2", kind: "svg", path: "s2.svg", fingerprint: "fp1:s" } };
+    const { deps, ensured } = fixture(assets, new Map());
+    const checks = {
+      verdict: async () => undefined,
+      ensure: async (fp: string, path: string): Promise<EnsureOutcome> => {
+        ensured.push([fp, path]);
+        return path.endsWith("s1.svg") ? { kind: "changed" } : { kind: "unchecked", error: finError("SVG_UNCHECKED", "no", { fingerprint: fp, reason: "workerUnavailable" }) };
+      },
+    };
+    const d: SvgVerdictDeps = { ...deps, checks };
+    expect((await ok(d, "a1")).state).toBe("checking");
+    await settle();
+    expect(await ok(d, "a1")).toMatchObject({ state: "fail", code: "ASSET_CHANGED" });
+    expect((await ok(d, "a2")).state).toBe("checking");
+    await settle();
+    expect((await err(d, "a2")).code).toBe("SVG_UNCHECKED");
+    expect(ensured.map(([, p]) => p.endsWith("s2.svg"))).toEqual([false, true]);
+  });
+
+  test("svg_check_ensure_keyed_by_path", async () => {
+    // svg-check's own `ensure`: one fingerprint at two paths is two stagings, not one shared answer.
+    writeFileSync(join(dir, "k1.svg"), svg("#222"));
+    writeFileSync(join(dir, "k2.svg"), svg("#222"));
+    const checks = makeSvgChecks({ serverData: mkdtempSync(join(dir, "sd-")), stage: async (from, to) => (copyFileSync(from, to), JSON.stringify({ kind: "svg", fingerprint: from.endsWith("k2.svg") ? "fp1:k" : "fp1:moved" })) });
+    const [one, two] = await Promise.all([checks.ensure("fp1:k", join(dir, "k1.svg")), checks.ensure("fp1:k", join(dir, "k2.svg"))]);
+    expect(one.kind).toBe("changed");
+    expect(two).toMatchObject({ kind: "unchecked", error: { code: "SVG_UNCHECKED", details: { reason: "workerUnavailable" } } });
+  });
+
+  test("svg_verdict_unchecked_keeps_the_cause", async () => {
+    writeFileSync(join(dir, "t.svg"), svg("#333"));
+    const timeout: EnsureOutcome = { kind: "unchecked", error: finError("SVG_UNCHECKED", "the SVG could not be checked (timeout)", { fingerprint: "fp1:t", reason: "timeout", cause: "WAIT_TIMEOUT" }) };
+    const { deps } = fixture({ t: { id: "t", kind: "svg", path: "t.svg", fingerprint: "fp1:t" } }, new Map(), true, timeout);
+    expect((await ok(deps, "t")).state).toBe("checking");
+    await settle();
+    expect((await err(deps, "t")).details).toMatchObject({ reason: "timeout", cause: "WAIT_TIMEOUT", retryable: true });
   });
 });
