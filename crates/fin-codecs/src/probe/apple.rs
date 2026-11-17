@@ -8,6 +8,7 @@ use fin_media::jobs::{CapLevel, Profile};
 use fin_media::{AudioCodec, VideoCodec};
 
 use super::Gap;
+use crate::config::AdapterBinding;
 use crate::registry::{DecoderBackend, EncoderBackend, ProbeResult};
 
 /// VideoToolbox (decode and encode), then dav1d and SVT-AV1.
@@ -24,13 +25,23 @@ pub(super) fn backends() -> ProbeResult {
 }
 
 /// Whether VideoToolbox decodes `codec` in hardware here.
-pub(super) fn hw_decode(codec: VideoCodec, profile: Option<Profile>) -> Option<bool> {
+pub(super) fn hw_decode(
+    codec: VideoCodec,
+    profile: Option<Profile>,
+    _bit_depth: u8,
+    _adapter: Option<AdapterBinding>,
+) -> Option<bool> {
     Some(crate::apple::hardware_decode(codec, profile))
 }
 
 /// macOS adds no video gap: VideoToolbox decodes every row's codec (AV1 on M3 and later;
 /// dav1d before) and encodes H.264.
-pub(super) fn gaps(_codec: VideoCodec, _decode: CapLevel, _encode: CapLevel) -> Vec<Gap> {
+pub(super) fn gaps(
+    _codec: VideoCodec,
+    _decode: CapLevel,
+    _encode: CapLevel,
+    _adapter: Option<AdapterBinding>,
+) -> Vec<Gap> {
     Vec::new()
 }
 

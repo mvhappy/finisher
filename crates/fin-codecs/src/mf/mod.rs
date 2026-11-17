@@ -23,6 +23,7 @@
 mod avc;
 mod codecapi;
 mod decode;
+mod dxva;
 mod encode;
 mod encode_types;
 mod format;
@@ -47,6 +48,7 @@ use crate::probe::guidance::Gap;
 use crate::registry::{DecoderBackend, EncoderBackend, ProbeResult, entry};
 use crate::traits::VideoDecoder;
 
+pub use dxva::hardware_decode;
 pub use encode::MfEncoderBackend;
 
 /// Which MFT a backend uses.
@@ -378,33 +380,6 @@ pub fn ltsc() -> bool {
     sys::ltsc()
 }
 
-/// Whether `adapter`'s GPU (else the default one) decodes `codec` at `profile` (and
-/// `bit_depth`) in hardware through DXVA, which Microsoft's decoder MFTs use: the capability
-/// probe's answer for a row it has no fixture to decode (plan 6B-1 Task 8).
-pub fn hardware_decode(
-    codec: VideoCodec,
-    profile: Option<Profile>,
-    bit_depth: u8,
-    adapter: Option<u64>,
-) -> bool {
-    use windows::Win32::Graphics::Direct3D11::{
-        D3D11_DECODER_PROFILE_AV1_VLD_PROFILE0, D3D11_DECODER_PROFILE_H264_VLD_NOFGT,
-        D3D11_DECODER_PROFILE_HEVC_VLD_MAIN, D3D11_DECODER_PROFILE_HEVC_VLD_MAIN10,
-        D3D11_DECODER_PROFILE_VP9_VLD_10BIT_PROFILE2, D3D11_DECODER_PROFILE_VP9_VLD_PROFILE0,
-    };
-    let ten = bit_depth > 8 || profile == Some(Profile::Main10);
-    let guid = match (codec, ten) {
-        (VideoCodec::H264, false) => D3D11_DECODER_PROFILE_H264_VLD_NOFGT,
-        (VideoCodec::Hevc, false) => D3D11_DECODER_PROFILE_HEVC_VLD_MAIN,
-        (VideoCodec::Hevc, true) => D3D11_DECODER_PROFILE_HEVC_VLD_MAIN10,
-        (VideoCodec::Vp9, false) => D3D11_DECODER_PROFILE_VP9_VLD_PROFILE0,
-        (VideoCodec::Vp9, true) => D3D11_DECODER_PROFILE_VP9_VLD_10BIT_PROFILE2,
-        (VideoCodec::Av1, _) => D3D11_DECODER_PROFILE_AV1_VLD_PROFILE0,
-        _ => return false,
-    };
-    sys::dxva(adapter, &guid, ten).unwrap_or(false)
-}
-
 /// Whether Microsoft's decoder for `codec` is installed (`HevcExtensions`/`Av1Extension`
 /// when not).
 pub fn decodes(codec: VideoCodec) -> bool {
@@ -446,6 +421,12 @@ pub mod testing {
     /// would); their sessions' threads stay blocked until this is called with `false`.
     pub fn stall_hardware_encoders(stall: bool) {
         encode::stall_hardware(stall)
+    }
+
+    /// Starts (`true`) or stops logging [`hardware_decode`]'s queries; stopping returns them
+    /// (codec, bit depth, adapter LUID asked for).
+    pub fn log_dxva(on: bool) -> Vec<(VideoCodec, u8, Option<u64>)> {
+        dxva::log(on)
     }
 
     /// Behaves as an N edition without the Media Feature Pack (or stops).
