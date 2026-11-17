@@ -15,7 +15,7 @@
 //!   All of them are of the probe's adapter (the compositor's), each row at its own depth. AAC
 //!   is Media Foundation's (6C Task 16): `MediaFeaturePack` without it.
 
-use fin_media::jobs::{CapLevel, Profile};
+use fin_media::jobs::{AudioProfile, CapLevel, Profile};
 use fin_media::{AudioCodec, VideoCodec};
 
 use super::Gap;
@@ -106,7 +106,12 @@ pub(super) fn audio_backend_here(name: &str) -> bool {
 }
 
 /// AAC is Media Foundation's (6C Task 16): none on an N edition without the Media Feature Pack.
-pub(super) fn audio_gaps(codec: AudioCodec, _decode: CapLevel, _encode: CapLevel) -> Vec<Gap> {
+pub(super) fn audio_gaps(
+    codec: AudioCodec,
+    _profile: Option<AudioProfile>,
+    _decode: CapLevel,
+    _encode: CapLevel,
+) -> Vec<Gap> {
     if codec == AudioCodec::Aac && !crate::mf::media_foundation() {
         vec![Gap::MediaFeaturePack]
     } else {

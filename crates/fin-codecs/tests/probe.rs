@@ -16,7 +16,9 @@ use fin_codecs::{DecoderBackend, EncoderBackend, ProbeResult, StreamDesc};
 use fin_media::VideoCodec::{self, Av1, H264, Hevc, ProRes, Vp9};
 use fin_media::backend::VendorClass;
 use fin_media::jobs::Profile;
-use fin_media::jobs::{Batch, CapLevel, CodecCaps, Direction, ExclusionReason, GuidanceCode};
+use fin_media::jobs::{
+    AudioProfile, Batch, CapLevel, CodecCaps, Direction, ExclusionReason, GuidanceCode,
+};
 use fin_media::{AudioCodec, Chroma};
 
 fn rows(r: &probe::Report, codec: VideoCodec) -> Vec<&CodecCaps> {
@@ -43,7 +45,10 @@ fn report_lists_every_codec_row() {
     let want: Vec<_> = ROWS.iter().map(|(c, p, d, _)| (*c, *p, *d)).collect();
     assert_eq!(got, want);
     assert_eq!(
-        r.audio.iter().map(|a| a.codec).collect::<Vec<_>>(),
+        r.audio
+            .iter()
+            .map(|a| (a.codec, a.profile))
+            .collect::<Vec<_>>(),
         AUDIO_ROWS
     );
     // Every level is what its backends say.
@@ -97,17 +102,34 @@ fn report_lists_every_codec_row() {
         (false, None, None)
     );
     assert!(r.excluded.is_empty());
-    // AAC: Linux's own (6C Decision 9, sp6 §26.7 residual 19); Windows' Media Foundation (6C
-    // Task 16); macOS's AudioToolbox arrives with 6C Task 15.
-    let aac = &r.audio[0];
-    assert_eq!(aac.codec, AudioCodec::Aac);
-    if cfg!(any(target_os = "linux", windows)) {
+    // AAC: Linux's own (6C Decision 9, sp6 §26.7 residual 19), AudioToolbox on macOS (6C Task
+    // 15), Media Foundation on Windows (6C Task 16). HE-AAC: the OS codec on macOS and Windows,
+    // the codec plugin on Linux (Task 17).
+    let (aac, he) = (&r.audio[0], &r.audio[1]);
+    assert_eq!((aac.codec, aac.profile), (AudioCodec::Aac, None));
+    assert_eq!(
+        (he.codec, he.profile),
+        (AudioCodec::Aac, Some(AudioProfile::HeAac))
+    );
+    let g = |row: &fin_media::jobs::AudioCodecCaps| -> Vec<_> {
+        row.guidance.iter().map(|g| (g.code, g.batch)).collect()
+    };
+    if cfg!(any(target_os = "linux", target_os = "macos", windows)) {
         assert_eq!((aac.decode, aac.encode), (CapLevel::Sw, CapLevel::Sw));
         assert!(aac.guidance.is_empty(), "{aac:?}");
     } else {
         assert_eq!((aac.decode, aac.encode), (CapLevel::None, CapLevel::None));
-        let g: Vec<_> = aac.guidance.iter().map(|g| (g.code, g.batch)).collect();
-        assert_eq!(g, [(GuidanceCode::LaterBatch, Some(Batch::B6c))]);
+        assert_eq!(g(aac), [(GuidanceCode::LaterBatch, Some(Batch::B6c))]);
+    }
+    assert_eq!(he.encode, CapLevel::None, "HE-AAC encoding is not offered");
+    if cfg!(any(target_os = "macos", windows)) {
+        assert_eq!(he.decode, CapLevel::Sw);
+        assert!(he.guidance.is_empty(), "{he:?}");
+    } else if cfg!(target_os = "linux") {
+        assert_eq!(he.decode, CapLevel::None);
+        assert_eq!(g(he), [(GuidanceCode::CodecPlugin, None)]);
+    } else {
+        assert_eq!(g(he), [(GuidanceCode::LaterBatch, Some(Batch::B6c))]);
     }
     let opus = r
         .audio
@@ -123,7 +145,7 @@ fn guidance_is_a_closed_table() {
     for (i, g) in GAPS.iter().enumerate() {
         assert_eq!(*g as usize, i, "{g:?}");
     }
-    assert_eq!(GAPS.len(), Gap::OsAacLater as usize + 1);
+    assert_eq!(GAPS.len(), Gap::HeAacPluginLinux as usize + 1);
     // Every code has a row and every row a fix: plain text, no path.
     let all = |c: GuidanceCode| match c {
         GuidanceCode::HevcExtensions
@@ -182,7 +204,8 @@ fn guidance_rows_name_their_direction() {
         | Gap::Av1Extension
         | Gap::GpuDriverDecode
         | Gap::ProResPlugin
-        | Gap::LinuxDecodeLater => Some(Decode),
+        | Gap::LinuxDecodeLater
+        | Gap::HeAacPluginLinux => Some(Decode),
         Gap::EncoderFailedClip
         | Gap::EncoderHungClip
         | Gap::HevcExportPlugin
@@ -564,4 +587,60 @@ fn report_matches_this_machine() {
     let back: fin_media::jobs::MediaCapabilities =
         serde_json::from_value(serde_json::to_value(&a).unwrap()).unwrap();
     assert_eq!(back, a);
+}
+
+/// 6C Task 17: Linux's audio rows. Opus through libopus; AAC-LC decode through symphonia and
+/// encode through vo-aacenc; HE-AAC not decoded (the codec plugin's); Vorbis, MP3, FLAC, ALAC
+/// and PCM decoded by symphonia. Compiled everywhere, run on Linux.
+#[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "the Linux rows")]
+fn caps_audio_rows_linux() {
+    let r = probe::probe(&ProbeResult::software_only());
+    let row = |codec: AudioCodec, profile: Option<AudioProfile>| {
+        r.audio
+            .iter()
+            .find(|a| a.codec == codec && a.profile == profile)
+            .unwrap_or_else(|| panic!("a {codec:?} {profile:?} row"))
+    };
+    let served =
+        |a: &fin_media::jobs::AudioCodecCaps, d: Direction| -> Vec<(String, VendorClass)> {
+            (a.backends.iter())
+                .filter(|b| b.direction == d && !b.hw)
+                .map(|b| (b.name.clone(), b.class))
+                .collect()
+        };
+    let sw = |name: &str| vec![(name.to_string(), VendorClass::Software)];
+    let opus = row(AudioCodec::Opus, None);
+    assert_eq!((opus.decode, opus.encode), (CapLevel::Sw, CapLevel::Sw));
+    assert_eq!(served(opus, Direction::Decode), sw("libopus"));
+    assert_eq!(served(opus, Direction::Encode), sw("libopus"));
+    let aac = row(AudioCodec::Aac, None);
+    assert_eq!((aac.decode, aac.encode), (CapLevel::Sw, CapLevel::Sw));
+    assert_eq!(served(aac, Direction::Decode), sw("symphonia"));
+    assert_eq!(served(aac, Direction::Encode), sw("vo-aacenc"));
+    assert!(aac.guidance.is_empty(), "{aac:?}");
+    let he = row(AudioCodec::Aac, Some(AudioProfile::HeAac));
+    assert_eq!((he.decode, he.encode), (CapLevel::None, CapLevel::None));
+    assert!(he.backends.is_empty(), "{he:?}");
+    assert_eq!(codes_audio(he), [(GuidanceCode::CodecPlugin, None)]);
+    assert_eq!(he.guidance[0].direction, Some(Direction::Decode));
+    for c in [
+        AudioCodec::Vorbis,
+        AudioCodec::Mp3,
+        AudioCodec::Flac,
+        AudioCodec::Alac,
+        AudioCodec::Pcm,
+    ] {
+        let a = row(c, None);
+        assert_eq!(
+            (a.decode, a.encode),
+            (CapLevel::Sw, CapLevel::None),
+            "{c:?}"
+        );
+        assert_eq!(served(a, Direction::Decode), sw("symphonia"), "{c:?}");
+    }
+}
+
+fn codes_audio(row: &fin_media::jobs::AudioCodecCaps) -> Vec<(GuidanceCode, Option<Batch>)> {
+    row.guidance.iter().map(|g| (g.code, g.batch)).collect()
 }

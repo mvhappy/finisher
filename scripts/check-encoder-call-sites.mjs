@@ -17,7 +17,8 @@
 // - audio (6C plan Decision 10): `fin_media::backend_audio::audio_encoder_allowed` decides and
 //   `fin_codecs::audio::registry::open_audio_encoder` opens; an audio encoder backend's `open`
 //   takes an `AudioOpenToken`, which is made (`AudioOpenToken(())`) only in `audio/registry.rs`,
-//   so that file is the only audio encoder opener. Tasks 13–16 add their encoder primitives here;
+//   so that file is the only audio encoder opener; AudioToolbox's encoder type (Task 15) stays in
+//   its backend file (and the test-only HE-AAC fixture helper). Task 16 adds Media Foundation's;
 // - video likewise (6B-1 Task 5 review): the `OpenToken` an `EncoderBackend::open` takes is made
 //   (`OpenToken(())`) only in `hung.rs` (the session's thread; its field is private there), and
 //   an `EncoderSession` starts (`EncoderSession::start`, which takes the policy-filtered
@@ -63,6 +64,9 @@ export const PRIMITIVES = [
   // GUID literal) only in the Media Foundation AAC module.
   { name: "Microsoft's AAC encoder MFT", re: /\b0x93af0c51_2275_45d2_a35b_f2ba21caed00\b|\bCLSID_AACMFTEncoder\b/i, files: [`${CODECS}audio/os/mf.rs`] },
   { name: "the audio encoder token (use open_audio_encoder)", re: /\bAudioOpenToken\s*\(\s*\(\s*\)\s*\)/, files: [`${CODECS}audio/registry.rs`] },
+  // 6C Task 15: AudioToolbox's AAC encoder is opened only by its registry backend (`toolbox.rs`)
+  // and, for HE-AAC decode fixtures that never reach `open_audio_encoder`, by `audio/testing/`.
+  { name: "AudioToolbox's AAC encoder (use open_audio_encoder)", re: /\bToolboxAacEncoder\b/, files: [`${CODECS}audio/os/toolbox.rs`, `${CODECS}audio/testing/mod.rs`] },
 ];
 /** The policy-filtered openers: video (6B-1) and audio (6C). */
 export const OPENERS = ["open_encoder", "open_audio_encoder"];

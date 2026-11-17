@@ -64,8 +64,8 @@ use std::time::{Duration, Instant};
 use fin_media::backend::{EncodePurpose, VendorClass, encoder_allowed};
 use fin_media::backend_audio::AUDIO_BACKENDS;
 use fin_media::jobs::{
-    AudioCodecCaps, CapBackend, CapLevel, CodecCaps, Direction, DroppedDecoder, EncoderCaps,
-    ExcludedEncoder, ExclusionReason, Profile,
+    AudioCodecCaps, AudioProfile, CapBackend, CapLevel, CodecCaps, Direction, DroppedDecoder,
+    EncoderCaps, ExcludedEncoder, ExclusionReason, Profile,
 };
 use fin_media::{AudioCodec, Chroma, Size, VideoCodec};
 
@@ -89,15 +89,17 @@ pub const ROWS: &[(VideoCodec, Profile, u8, Chroma)] = &[
     (VideoCodec::ProRes, Profile::ProRes422, 10, Chroma::Yuv422),
 ];
 
-/// The audio rows reported (6C's codecs).
-pub const AUDIO_ROWS: &[AudioCodec] = &[
-    AudioCodec::Aac,
-    AudioCodec::Opus,
-    AudioCodec::Mp3,
-    AudioCodec::Flac,
-    AudioCodec::Alac,
-    AudioCodec::Vorbis,
-    AudioCodec::Pcm,
+/// The audio rows reported (6C's codecs): `(codec, profile)`, AAC-LC (the codec as a whole)
+/// before HE-AAC (6C Tasks 15 and 17).
+pub const AUDIO_ROWS: &[(AudioCodec, Option<AudioProfile>)] = &[
+    (AudioCodec::Aac, None),
+    (AudioCodec::Aac, Some(AudioProfile::HeAac)),
+    (AudioCodec::Opus, None),
+    (AudioCodec::Mp3, None),
+    (AudioCodec::Flac, None),
+    (AudioCodec::Alac, None),
+    (AudioCodec::Vorbis, None),
+    (AudioCodec::Pcm, None),
 ];
 
 /// The AV1 fixture's size (SVT-AV1 takes 64 × 64 and up).
@@ -208,7 +210,7 @@ pub fn probe(backends: &ProbeResult) -> Report {
     let timed_out = (dropped.decoders.iter()).any(|d| d.reason == ExclusionReason::Hung);
     Report {
         codecs,
-        audio: AUDIO_ROWS.iter().map(|c| audio_row(*c)).collect(),
+        audio: AUDIO_ROWS.iter().map(|(c, p)| audio_row(*c, *p)).collect(),
         encoders,
         excluded,
         provisional: hung || intra_hung || timed_out,
@@ -433,16 +435,20 @@ fn row(
     }
 }
 
-/// One audio row: the build's audio backends for `codec` (6C; all software today), with the
-/// OS's gaps.
-fn audio_row(codec: AudioCodec) -> AudioCodecCaps {
+/// One audio row: the build's audio backends for `codec` (and `profile`: those that decode it;
+/// none encodes a profile beyond the base one), with the OS's gaps.
+fn audio_row(codec: AudioCodec, profile: Option<AudioProfile>) -> AudioCodecCaps {
     let mut backends = Vec::new();
     let of = |direction: Direction| {
         AUDIO_BACKENDS
             .iter()
-            .filter(move |b| match direction {
-                Direction::Decode => b.decode.contains(&codec),
-                Direction::Encode => b.encode.contains(&codec),
+            .filter(move |b| match (direction, profile) {
+                (Direction::Decode, None) => b.decode.contains(&codec),
+                (Direction::Decode, Some(p)) => {
+                    b.decode.contains(&codec) && b.decode_profiles.contains(&p)
+                }
+                (Direction::Encode, None) => b.encode.contains(&codec),
+                (Direction::Encode, Some(_)) => false,
             })
             // An OS backend this machine lacks (Media Foundation on an N edition) is not listed.
             .filter(|b| os::audio_backend_here(b.name))
@@ -460,9 +466,10 @@ fn audio_row(codec: AudioCodec) -> AudioCodecCaps {
     let encode = level(backends[first_encoder..].iter().map(|b| b.hw).max());
     AudioCodecCaps {
         codec,
+        profile,
         decode,
         encode,
         backends,
-        guidance: guidance::lines(&os::audio_gaps(codec, decode, encode)),
+        guidance: guidance::lines(&os::audio_gaps(codec, profile, decode, encode)),
     }
 }

@@ -307,12 +307,12 @@ fn the_key_names_the_source_s_audio() {
             "{c:?} {a:?}"
         );
     }
-    // AAC: symphonia on Linux, Media Foundation (`os`) on Windows (6C Task 16); macOS's
-    // AudioToolbox arrives with 6C Task 15.
+    // AAC: symphonia on Linux, the OS codec (`os`) elsewhere: AudioToolbox on macOS (6C Task
+    // 15), Media Foundation on Windows (6C Task 16).
     let aac = source_audio(Mp4, Some(AudioCodec::Aac));
     if cfg!(target_os = "linux") {
         assert_eq!(aac, sw);
-    } else if cfg!(windows) {
+    } else if cfg!(any(target_os = "macos", windows)) {
         assert_eq!(
             aac,
             ProxySourceAudio::Decoded(fin_media::backend::VendorClass::Os)

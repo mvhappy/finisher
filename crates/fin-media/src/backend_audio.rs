@@ -10,11 +10,21 @@
 
 use fin_core::CoreError;
 use schemars::JsonSchema;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::backend::{EncodePurpose, PolicyReason, VendorClass};
 use crate::format::AudioCodec;
+
+/// An audio codec profile a capability row is about, beyond the codec's base one (a row without
+/// one is the codec as a whole: for AAC, AAC-LC).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum AudioProfile {
+    /// HE-AAC and HE-AAC v2 (SBR, PS): decoded by the OS codec on macOS (AudioToolbox), by the
+    /// codec plugin on Linux (6C Decision 9).
+    HeAac,
+}
 
 /// One audio backend: its name (a `MEDIA_BACKENDS` entry, Decision 24), its class and what it
 /// can decode and encode at most on the platforms it is built for.
@@ -25,9 +35,12 @@ pub struct AudioBackendEntry {
     pub class: VendorClass,
     pub decode: &'static [AudioCodec],
     pub encode: &'static [AudioCodec],
+    /// The profiles beyond the base one it also decodes (of the codecs in `decode`); every
+    /// encoder encodes the base profile only.
+    pub decode_profiles: &'static [AudioProfile],
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use AudioCodec::Aac;
 use AudioCodec::{Alac, Flac, Mp3, Opus, Pcm, Vorbis};
 
@@ -38,14 +51,23 @@ const SYMPHONIA_DECODES: &[AudioCodec] = &[Pcm, Flac, Alac, Mp3, Vorbis, Aac];
 #[cfg(not(target_os = "linux"))]
 const SYMPHONIA_DECODES: &[AudioCodec] = &[Pcm, Flac, Alac, Mp3, Vorbis];
 
-/// The audio backends built for this target. Tasks 15–16 add `audiotoolbox` (macOS) and
-/// `mediafoundation` (Windows).
+/// The audio backends built for this target, OS codecs first (the encoder registry's order).
 pub static AUDIO_BACKENDS: &[AudioBackendEntry] = &[
+    // AudioToolbox (Task 15): AAC-LC, HE-AAC and HE-AAC v2 decode, AAC-LC encode; the OS codec.
+    #[cfg(target_os = "macos")]
+    AudioBackendEntry {
+        name: "audiotoolbox",
+        class: VendorClass::Os,
+        decode: &[Aac],
+        encode: &[Aac],
+        decode_profiles: &[AudioProfile::HeAac],
+    },
     AudioBackendEntry {
         name: "symphonia",
         class: VendorClass::Software,
         decode: SYMPHONIA_DECODES,
         encode: &[],
+        decode_profiles: &[],
     },
     // vo-aacenc, AAC-LC encode on Linux only (Task 14, Decision 12).
     #[cfg(target_os = "linux")]
@@ -54,6 +76,7 @@ pub static AUDIO_BACKENDS: &[AudioBackendEntry] = &[
         class: VendorClass::Software,
         decode: &[],
         encode: &[Aac],
+        decode_profiles: &[],
     },
     // Media Foundation's AAC decoder and encoder MFTs, Windows only (Task 16, Decision 24's
     // names): AAC-LC and HE-AAC decode, AAC-LC encode; the OS's own, so `os`.
@@ -62,7 +85,7 @@ pub static AUDIO_BACKENDS: &[AudioBackendEntry] = &[
         name: "mediafoundation",
         class: VendorClass::Os,
         decode: &[Aac],
-        encode: &[Aac],
+        encode: &[Aac],        decode_profiles: &[AudioProfile::HeAac],
     },
     // libopus 1.6.1 built from source on every target (Task 13).
     AudioBackendEntry {
@@ -70,6 +93,7 @@ pub static AUDIO_BACKENDS: &[AudioBackendEntry] = &[
         class: VendorClass::Software,
         decode: &[Opus],
         encode: &[Opus],
+        decode_profiles: &[],
     },
 ];
 

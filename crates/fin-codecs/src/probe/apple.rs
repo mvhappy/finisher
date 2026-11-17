@@ -1,10 +1,10 @@
 //! macOS (plan 6B-1 Tasks 4, 5, 8): VideoToolbox decode and encode before 6A's software pair.
-//! Hardware decode of a row without a fixture comes from `VTIsHardwareDecodeSupported`; the
-//! only OS gap is AAC (AudioToolbox is 6C Task 15's).
+//! Hardware decode of a row without a fixture comes from `VTIsHardwareDecodeSupported`; AAC
+//! is AudioToolbox's (6C Task 15), so macOS has no gap.
 
 use std::sync::Arc;
 
-use fin_media::jobs::{CapLevel, Profile};
+use fin_media::jobs::{AudioProfile, CapLevel, Profile};
 use fin_media::{AudioCodec, VideoCodec};
 
 use super::Gap;
@@ -45,14 +45,15 @@ pub(super) fn gaps(
     Vec::new()
 }
 
-/// AAC waits for AudioToolbox (6C Task 15).
-pub(super) fn audio_gaps(codec: AudioCodec, decode: CapLevel, encode: CapLevel) -> Vec<Gap> {
-    let none = decode == CapLevel::None || encode == CapLevel::None;
-    if codec == AudioCodec::Aac && none {
-        vec![Gap::OsAacLater]
-    } else {
-        Vec::new()
-    }
+/// macOS adds no audio gap: AudioToolbox decodes AAC-LC, HE-AAC and HE-AAC v2 and encodes
+/// AAC-LC (6C Task 15); encoding HE-AAC is not offered anywhere.
+pub(super) fn audio_gaps(
+    _codec: AudioCodec,
+    _profile: Option<AudioProfile>,
+    _decode: CapLevel,
+    _encode: CapLevel,
+) -> Vec<Gap> {
+    Vec::new()
 }
 
 /// Every audio backend of this build is here.

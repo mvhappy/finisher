@@ -1,5 +1,8 @@
 //! Test-time fixture writers (feature `fixtures`): MP4/MOV/M4A, PNG, JPEG, WebP, SVG,
-//! dotLottie, `.cube` and WAV, header-valid bytes made in code. No media is committed.
+//! dotLottie, `.cube` and WAV, header-valid bytes made in code, and the audio containers of
+//! [`audio`] (AIFF, CAF, FLAC, Ogg, MP3). No media is committed.
+
+pub mod audio;
 
 use std::io::{Cursor, Write};
 use std::path::Path;

@@ -19,6 +19,12 @@
       "note": "macOS frameworks fin-codecs will link (6B-1 Tasks 4–5, not built yet; objc2-video-toolbox, objc2-core-media, objc2-core-video): decode, pixel transfer (OS tone mapping) and H.264 encode. Linked as system frameworks, never loaded by name; part of the OS."
     },
     {
+      "name": "AudioToolbox",
+      "provider": "os",
+      "license": "Apple OS component",
+      "note": "The macOS framework fin-codecs links for AAC (6C Task 15; objc2-audio-toolbox, objc2-core-audio-types): AudioConverter decodes AAC-LC, HE-AAC and HE-AAC v2 and encodes AAC-LC (backend audiotoolbox, class os). Linked as a system framework, never loaded by name; part of the OS."
+    },
+    {
       "name": "Media Foundation",
       "files": ["mfplat.dll", "mf.dll", "mfreadwrite.dll"],
       "provider": "os",
