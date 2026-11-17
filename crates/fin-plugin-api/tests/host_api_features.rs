@@ -158,3 +158,23 @@ fn the_feature_table_matches_consumable() {
             .all(|(m, _)| *m <= fin_plugin_api::HOST_API.1)
     );
 }
+
+#[test]
+fn every_built_in_effect_kind_is_reserved() {
+    // Audit PLUG-7: `fin-core`'s built-in kinds each have the minor that reserves them, so a
+    // new built-in cannot land without one (and an older pack is not bound by it).
+    use fin_plugin_api::effect_kinds::{RESERVED_EFFECT_KINDS, reserved_by};
+    let req: semver::VersionReq = "^1.0".parse().unwrap();
+    for kind in fin_core::params::effect_kinds() {
+        assert!(
+            RESERVED_EFFECT_KINDS.iter().any(|(_, k)| k == kind),
+            "built-in effect kind {kind} has no RESERVED_EFFECT_KINDS row"
+        );
+        assert!(reserved_by(&req, kind), "{kind}");
+    }
+    assert_eq!(
+        RESERVED_EFFECT_KINDS.len(),
+        fin_core::params::effect_kinds().len()
+    );
+    assert!(!reserved_by(&req, "glow"));
+}
