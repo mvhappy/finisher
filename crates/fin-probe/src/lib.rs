@@ -52,9 +52,11 @@ pub use table::video_table;
 /// MP4 audio track's edit list is read run by run: `AudioTrackInfo.start` (an initial empty
 /// edit), its presented end in the duration, `MEDIA_CORRUPT` on an overflowing presentation
 /// (readiness audit MEDIAIO-1, MEDIAIO-4). 8: AIFF/AIFC, CAF, FLAC, Ogg and MP3 files probe as
-/// media (6C Task 17, Decision 14; `UNSUPPORTED_CONTAINER` before). Each bump re-probes every
-/// catalogued file of every kind once.
-pub const PROBE_VERSION: u32 = 8;
+/// media (6C Task 17, Decision 14; `UNSUPPORTED_CONTAINER` before). 9: an MP4 AAC track's
+/// channels are its AudioSpecificConfig's (Apple's 5.1 files say 2 in the sample entry), and
+/// without an edit list the `iTunSMPB` trim sets its priming, padding and duration (6C Task 15
+/// follow-up). Each bump re-probes every catalogued file of every kind once.
+pub const PROBE_VERSION: u32 = 9;
 
 const SAMPLE: u64 = 64 * 1024;
 /// Files smaller than this are hashed whole instead of as head/middle/tail samples.

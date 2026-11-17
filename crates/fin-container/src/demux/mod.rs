@@ -10,6 +10,7 @@ mod codec_config;
 mod colour;
 mod edit_list;
 mod fragment;
+mod itunes;
 mod matrix;
 mod reader;
 mod table;
@@ -472,7 +473,9 @@ fn parse<R: Read + Seek>(r: &mut R, limits: Limits) -> Result<Parsed, CoreError>
     let mut audio_info = None;
     if let Some(i) = ai {
         let samples = std::mem::take(&mut traks[i].samples);
-        if let Some((info, track, d)) = audio::track(&mut rd, &traks[i], samples, movie_ts)? {
+        if let Some((info, track, d)) =
+            audio::track(&mut rd, &traks[i], samples, movie_ts, &moov_parts)?
+        {
             duration = duration.max(d);
             audio_info = Some(info);
             audio = Some(track);
