@@ -215,7 +215,21 @@ export const MediaThumbsSuccess = Schema.Unknown;
  * ranges) on the HTTP origin the connection reached the server on; it works for that file only,
  * until `expiresAt` (ms since the epoch, at most 10 minutes) or until the principal is revoked.
  */
-export const MediaUrlPayload = Schema.Struct({ key: Schema.String, file: Schema.String });
+export const MediaUrlPayload = Schema.Union([
+  Schema.Struct({ key: Schema.String, file: Schema.String }),
+  /**
+   * 6F Decision 17: the bytes of a graphic asset (`image`, `svg`, `lottieTemplate`, `lut`,
+   * `matte`) of at most 64 MiB, fingerprint-checked and staged. The rule resolves `projectId`,
+   * so a project out of the caller's reach is the chain's `PROJECT_NOT_FOUND`, as one that does
+   * not exist. Within reach, a video or audio original (proxies only), a font and an asset that
+   * is not there are one `NOT_FOUND`; a file that is not the one the model fingerprinted
+   * (missing, not a regular file, changed) is one `ASSET_CHANGED {asset}`, whatever the reason;
+   * the model's own file past the cap is `ASSET_TOO_LARGE {asset, max}`; a read that does not end
+   * in time is `SERVER_TIMEOUT` (try again). The URL's file is the bytes' SHA-256; they are
+   * served as `application/octet-stream`.
+   */
+  Schema.Struct({ projectId: Schema.String, asset: Schema.String, branch: Schema.optional(Schema.String) }),
+]);
 export const MediaUrlSuccess = Schema.Struct({ url: Schema.String, expiresAt: Schema.Number });
 
 /**

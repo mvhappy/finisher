@@ -191,7 +191,7 @@ export const CONTENT_FAILURES: ReadonlySet<string> = new Set([
 const endedWithout = (job: JobView): boolean => !MAKING.has(job.state) && job.state !== "succeeded";
 
 /** The server's capability cache and proxy service, for the handlers (absent in handler tests built without them). */
-export class MediaProxyTag extends Context.Service<MediaProxyTag, { readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs?: ThumbsService; readonly pcm?: PcmService; readonly wave?: WaveService; readonly mattes?: import("./matte-staging.ts").MatteStagings }>()("finisherd/MediaProxy") {}
+export class MediaProxyTag extends Context.Service<MediaProxyTag, { readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs?: ThumbsService; readonly pcm?: PcmService; readonly wave?: WaveService; readonly mattes?: import("./matte-staging.ts").MatteStagings; readonly assetUrls?: import("./cap-tokens.ts").AssetUrlService }>()("finisherd/MediaProxy") {}
 
 /**
  * `e` with the absolute `path` of asset `asset`'s file kept out of it (Task 15's review): fin-node's

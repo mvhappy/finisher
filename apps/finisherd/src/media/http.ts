@@ -16,11 +16,20 @@
 // tokens'), each further one a 503 before it counts; the listener keeps counting the socket
 // against its per-address cap (`upgrade.ts`), and a revoked principal's streams are cut. `Cache-Control: private, max-age=600, immutable` (an entry is
 // content-addressed and never changes) and `Cross-Origin-Resource-Policy: same-origin`.
+// 6F: each token kind has its own source (`SOURCES`): an `entry` token reads its cache entry as
+// above; an `asset` token (Decision 17) reads its staged file (`asset-url.ts`) through a
+// no-follow handle, as `application/octet-stream` with `Content-Disposition: attachment` and
+// `Content-Security-Policy: sandbox; default-src 'none'`, so no asset (an SVG included) is ever
+// a document of this origin. The preview harness's `/harness/` (Decision 24, `http/harness.ts`)
+// is a raw route too (`isMediaRequest`), dispatched by `media/wiring.ts`.
+import { constants } from "node:fs";
+import { open } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { MEDIA_READ_MAX, type MediaCache } from "@finisher/fin-node";
 import { hostRefused, originRefused } from "../http/front.ts";
+import { isHarnessRequest } from "../http/harness.ts";
 import { hostAllowed, type ListenerPolicy, originAllowed } from "../http/policy.ts";
-import type { CapGrant, CapTokens } from "./cap-tokens.ts";
+import { type CapGrant, type CapTokens, capFileOf } from "./cap-tokens.ts";
 
 export const MEDIA_PREFIX = "/media/";
 /** A reader that takes nothing for this long is cut off (its pin and socket are released). */
@@ -34,14 +43,16 @@ export interface MediaHttpDeps {
   readonly cache: () => MediaCache | undefined;
   readonly stallMs?: number;
   readonly maxStreams?: number;
+  /** The path of a staged asset file by its name (`AssetUrls.file`); absent: every asset token is a 404. */
+  readonly assetFile?: (name: string) => string | undefined;
 }
 
 /** Handles a request `isMediaRequest` accepted; `authorised` is called once its token is live. */
 export type MediaRequestHandler = (req: IncomingMessage, res: ServerResponse, authorised: () => void) => void;
 
-/** Whether `url` (a request target) is the media route's: everything under `/media/`. */
+/** Whether `url` (a request target) is a raw route's: everything under `/media/`, and the preview harness's `/harness/`. */
 export function isMediaRequest(url: string | undefined): boolean {
-  return url !== undefined && (url.startsWith(MEDIA_PREFIX) || url === "/media" || url.startsWith("/media?"));
+  return url !== undefined && (url.startsWith(MEDIA_PREFIX) || url === "/media" || url.startsWith("/media?") || isHarnessRequest(url));
 }
 
 const TYPES: Readonly<Record<string, string>> = {
@@ -142,7 +153,7 @@ export function makeMediaHttp(deps: MediaHttpDeps, policy: ListenerPolicy): Medi
     }
     const asked = parsePath(req.url ?? "");
     const grant = asked === undefined ? undefined : deps.tokens.resolve(asked.token);
-    if (asked === undefined || grant === undefined || grant.file !== asked.file) return notFound(res);
+    if (asked === undefined || grant === undefined || capFileOf(grant) !== asked.file) return notFound(res);
     if (streams >= maxStreams) return busy(res);
     const release = deps.tokens.stream(grant, () => res.destroy());
     if (release === undefined) return busy(res);
@@ -181,19 +192,80 @@ function drained(res: ServerResponse, stallMs: number): Promise<boolean> {
   });
 }
 
-async function serve(deps: MediaHttpDeps, grant: CapGrant, req: IncomingMessage, res: ServerResponse, head: boolean, stallMs: number): Promise<void> {
-  const cache = deps.cache();
-  if (cache === undefined) return notFound(res);
-  const holder = `http:${++seq}`;
-  let pinned = false;
-  try {
+/** The bytes one token serves: its size, validator, type, reads, and what ends it. */
+interface Source {
+  readonly size: number;
+  readonly etag: string;
+  readonly headers: Readonly<Record<string, string>>;
+  /** `length` bytes at `at` (fewer at the end); `null` when the file is gone or not what was listed. */
+  readonly read: (at: number, length: number) => Promise<Buffer | null>;
+  readonly close: () => Promise<void>;
+}
+
+const OPEN_NO_FOLLOW = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+
+/** One source per token kind: `undefined` is a 404. */
+const SOURCES: { readonly [K in CapGrant["kind"]]: (deps: MediaHttpDeps, grant: Extract<CapGrant, { kind: K }>) => Promise<Source | undefined> } = {
+  entry: async (deps, grant) => {
+    const cache = deps.cache();
+    if (cache === undefined) return undefined;
+    const holder = `http:${++seq}`;
     // Pin first, then look: an entry that is evicted between the two is a miss, never a vanishing file.
-    pinned = await cache.pin(grant.key, holder);
-    const meta = pinned ? await cache.lookup(grant.key) : null;
-    const entry = meta?.files.find((f) => f.name === grant.file);
-    if (entry === undefined) return notFound(res);
-    const size = entry.bytes;
-    const etag = `"${entry.blake3}"`;
+    const pinned = await cache.pin(grant.key, holder);
+    const close = async () => {
+      if (pinned) await cache.unpin(grant.key, holder).catch(() => undefined);
+    };
+    try {
+      const meta = pinned ? await cache.lookup(grant.key) : null;
+      const entry = meta?.files.find((f) => f.name === grant.file);
+      if (entry === undefined) {
+        await close();
+        return undefined;
+      }
+      return { size: entry.bytes, etag: `"${entry.blake3}"`, headers: { "Content-Type": contentTypeOf(grant.file) }, read: (at, length) => cache.readFile(grant.key, grant.file, at, length), close };
+    } catch (e) {
+      await close();
+      throw e;
+    }
+  },
+  asset: async (deps, grant) => {
+    const path = deps.assetFile?.(grant.file);
+    if (path === undefined) return undefined;
+    const fh = await open(path, OPEN_NO_FOLLOW).catch(() => undefined);
+    if (fh === undefined) return undefined;
+    const st = await fh.stat().catch(() => undefined);
+    if (st === undefined || !st.isFile()) {
+      await fh.close().catch(() => undefined);
+      return undefined;
+    }
+    return {
+      size: st.size,
+      etag: `"sha256-${grant.file}"`,
+      headers: { "Content-Type": "application/octet-stream", "Content-Disposition": "attachment", "Content-Security-Policy": "sandbox; default-src 'none'" },
+      read: async (at, length) => {
+        const b = Buffer.alloc(length);
+        const { bytesRead } = await fh.read(b, 0, length, at);
+        return b.subarray(0, bytesRead);
+      },
+      close: () => fh.close().catch(() => undefined),
+    };
+  },
+};
+
+function sourceOf(deps: MediaHttpDeps, grant: CapGrant): Promise<Source | undefined> {
+  switch (grant.kind) {
+    case "entry":
+      return SOURCES.entry(deps, grant);
+    case "asset":
+      return SOURCES.asset(deps, grant);
+  }
+}
+
+async function serve(deps: MediaHttpDeps, grant: CapGrant, req: IncomingMessage, res: ServerResponse, head: boolean, stallMs: number): Promise<void> {
+  const src = await sourceOf(deps, grant);
+  if (src === undefined) return notFound(res);
+  try {
+    const { size, etag } = src;
     let answer = parseRange(typeof req.headers.range === "string" ? req.headers.range : undefined, size);
     // `If-Range` names a validator: anything but this file's own is a stale copy, sent whole.
     const ifRange = req.headers["if-range"];
@@ -204,7 +276,7 @@ async function serve(deps: MediaHttpDeps, grant: CapGrant, req: IncomingMessage,
       return void res.end();
     }
     const headers: Record<string, string> = {
-      "Content-Type": contentTypeOf(grant.file),
+      ...src.headers,
       "Accept-Ranges": "bytes",
       ETag: etag,
       "Cache-Control": "private, max-age=600, immutable",
@@ -219,7 +291,7 @@ async function serve(deps: MediaHttpDeps, grant: CapGrant, req: IncomingMessage,
     const length = size === 0 ? 0 : end - start + 1;
     // The first read comes before the headers: a file that does not open (a link, one larger
     // than listed) is a 404, not half an answer.
-    const first = length === 0 ? Buffer.alloc(0) : await cache.readFile(grant.key, grant.file, start, Math.min(length, MEDIA_READ_MAX));
+    const first = length === 0 ? Buffer.alloc(0) : await src.read(start, Math.min(length, MEDIA_READ_MAX));
     if (first === null || (length > 0 && first.length === 0)) return notFound(res);
     res.writeHead(answer.kind === "range" ? 206 : 200, {
       ...headers,
@@ -236,12 +308,12 @@ async function serve(deps: MediaHttpDeps, grant: CapGrant, req: IncomingMessage,
       sent += chunk.length;
       if (!res.write(chunk) && !(await drained(res, stallMs))) return;
       if (sent >= length) break;
-      chunk = await cache.readFile(grant.key, grant.file, start + sent, Math.min(length - sent, MEDIA_READ_MAX));
+      chunk = await src.read(start + sent, Math.min(length - sent, MEDIA_READ_MAX));
     }
     // A file shorter than listed, or gone: the length promised was not sent, so the client must see an abort.
     if (sent < length || chunk === null) return void res.destroy();
     res.end();
   } finally {
-    if (pinned) void cache.unpin(grant.key, holder).catch(() => undefined);
+    void src.close();
   }
 }
