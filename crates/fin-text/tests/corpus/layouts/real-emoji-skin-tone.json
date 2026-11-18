@@ -1,0 +1,28 @@
+{
+  "lines": [
+    {
+      "x": 0,
+      "top": 0,
+      "width": 5100,
+      "height": 5120,
+      "baseline": 3960,
+      "rtl": false,
+      "firstWord": 0,
+      "endWord": 1
+    }
+  ],
+  "words": [
+    {
+      "line": 0,
+      "x": 0,
+      "width": 5100
+    }
+  ],
+  "width": 5100,
+  "height": 5120,
+  "overflow": false,
+  "missing": [],
+  "faces": [
+    "15671215ab769fdc7162a045d56fd7d7e477c51b04e6b3c761d914d8fdd6cc44"
+  ]
+}

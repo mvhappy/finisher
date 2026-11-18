@@ -6,11 +6,11 @@
 
 #[cfg(test)]
 use fin_core::TransitionKind;
-use fin_core::eval::{Layer, Role, TransitionState};
+use fin_core::eval::{Layer, PlanCrop, PlanTransform, Role, TransitionState};
 use fin_core::{Curve, Fit, Resolution};
 use fin_media::{Rotation, Size};
 
-use crate::geometry::{base_box, crop_quad, invert, layer_matrix, orientation};
+use crate::geometry::{RectF64, base_box, crop_quad, invert, layer_matrix, orientation};
 use crate::mips::mip_level;
 
 /// One layer's geometry in output pixels.
@@ -53,8 +53,33 @@ pub fn place(
     frame: Resolution,
     out: Size,
 ) -> Option<Placement> {
-    let base = base_box(display, frame, l.fit);
-    let mut quad = crop_quad(&l.transform, base, frame, &l.crop)?;
+    place_in(l, coded, display, rotation, None, frame, out)
+}
+
+/// [`place`] for a picture that covers only `part` of its base box (display px; a caption's
+/// block or word quad, [`crate::PartPicture`], 6D Task 20): the layer's transform and crop are
+/// the whole box's (so a caption, whose box is the frame, moves about the frame centre), and the
+/// picture is that box's `part`, cropped where the crop cuts it. `None` as [`place`], or when
+/// the crop leaves nothing of `part`.
+pub fn place_in(
+    l: &Layer,
+    coded: Size,
+    display: Size,
+    rotation: Rotation,
+    part: Option<RectF64>,
+    frame: Resolution,
+    out: Size,
+) -> Option<Placement> {
+    let whole = base_box(display, frame, l.fit);
+    let sub;
+    let (base, transform, crop) = match part {
+        None => (whole, &l.transform, &l.crop),
+        Some(r) => {
+            sub = sub_box(l, whole, display, r)?;
+            (sub.0, &sub.1, &sub.2)
+        }
+    };
+    let mut quad = crop_quad(transform, base, frame, crop)?;
     let (sx, sy) = (
         out.width as f64 / frame.width.max(1) as f64,
         out.height as f64 / frame.height.max(1) as f64,
@@ -62,7 +87,7 @@ pub fn place(
     for p in &mut quad {
         *p = [p[0] * sx, p[1] * sy];
     }
-    let frame_matrix = layer_matrix(&l.transform, base, frame, rotation);
+    let frame_matrix = layer_matrix(transform, base, frame, rotation);
     let mut m = frame_matrix;
     scale_to(out, frame, &mut m);
     let inverse = invert(&m)?;
@@ -90,6 +115,50 @@ pub fn place(
         bounds,
         frame_matrix,
     })
+}
+
+/// The box `part` (display px of a picture of `display` px) covers in base box `whole`, with
+/// the layer's anchor and crop re-expressed in it: the anchor's point and the crop's edges
+/// stay where they are in `whole`, so the layer matrix of the sub-box is the whole box's
+/// restricted to it. `None` when the crop leaves nothing of the part.
+fn sub_box(
+    l: &Layer,
+    whole: RectF64,
+    display: Size,
+    part: RectF64,
+) -> Option<(RectF64, PlanTransform, PlanCrop)> {
+    let (kx, ky) = (
+        whole.width / f64::from(display.width.max(1)),
+        whole.height / f64::from(display.height.max(1)),
+    );
+    let sub = RectF64 {
+        x: whole.x + part.x * kx,
+        y: whole.y + part.y * ky,
+        width: part.width * kx,
+        height: part.height * ky,
+    };
+    if !(sub.width > 0.0 && sub.height > 0.0) {
+        return None;
+    }
+    // A whole-box fraction `f` along x is `(whole.x + f·whole.width − sub.x) / sub.width` of
+    // the sub-box (likewise y).
+    let ux = |f: f64| (whole.x + f * whole.width - sub.x) / sub.width;
+    let uy = |f: f64| (whole.y + f * whole.height - sub.y) / sub.height;
+    let mut t = l.transform;
+    t.anchor = [ux(t.anchor[0]), uy(t.anchor[1])];
+    let c = &l.crop;
+    let (u0, u1) = (ux(c.left).max(0.0), ux(1.0 - c.right).min(1.0));
+    let (v0, v1) = (uy(c.top).max(0.0), uy(1.0 - c.bottom).min(1.0));
+    if u1 <= u0 || v1 <= v0 {
+        return None;
+    }
+    let crop = PlanCrop {
+        left: u0,
+        right: 1.0 - u1,
+        top: v0,
+        bottom: 1.0 - v1,
+    };
+    Some((sub, t, crop))
 }
 
 /// Whether `l` lands nowhere whatever its picture: the crop leaves nothing, or the scale is 0
@@ -128,24 +197,44 @@ pub fn axis_scale(p: &Placement, processed: Size) -> [f64; 2] {
 /// the inverse of the rotation the matte's producer saw undone) onto the display box, which
 /// the matte is stretched over. The pixel aspect stretches the display box along one axis
 /// only, so in display-normalised coordinates it cancels: a matte drawn for the displayed
-/// picture (2:1 pixels shown twice as wide) lands on it without a term of its own. One
-/// function for both compositors (the shader takes it as uniforms).
-pub fn matte_mapping(rotation: Rotation, size: Size, matte: Size) -> [f64; 6] {
+/// picture (2:1 pixels shown twice as wide) lands on it without a term of its own. A picture
+/// that is a `part` of its display box (a caption's block raster in the frame, 6D Task 20:
+/// [`part_in_display`]) is placed in the box first, so the matte stays fixed on the box (the
+/// frame) whatever the part's bounds. One function for both compositors (the shader takes it
+/// as uniforms).
+pub fn matte_mapping(
+    rotation: Rotation,
+    size: Size,
+    matte: Size,
+    part: Option<[f64; 4]>,
+) -> [f64; 6] {
     let o = orientation(rotation);
     let (sw, sh) = (f64::from(size.width.max(1)), f64::from(size.height.max(1)));
+    let [px, py, pw, ph] = part.unwrap_or([0.0, 0.0, 1.0, 1.0]);
     let (mw, mh) = (
         f64::from(matte.width.max(1)),
         f64::from(matte.height.max(1)),
     );
-    // diag(mw, mh) · O · diag(1 / sw, 1 / sh).
+    // diag(mw, mh) · P · O · diag(1 / sw, 1 / sh), P the part's place in the box.
+    let (ax, ay) = (mw * pw, mh * ph);
     [
-        mw * o[0] / sw,
-        mw * o[1] / sh,
-        mw * o[2],
-        mh * o[3] / sw,
-        mh * o[4] / sh,
-        mh * o[5],
+        ax * o[0] / sw,
+        ax * o[1] / sh,
+        mw * px + ax * o[2],
+        ay * o[3] / sw,
+        ay * o[4] / sh,
+        mh * py + ay * o[5],
     ]
+}
+
+/// A part's rectangle `rect` (display px) in its display box of `display` px, normalised to it:
+/// `[x, y, width, height]` (what [`matte_mapping`] takes).
+pub fn part_in_display(rect: RectF64, display: Size) -> [f64; 4] {
+    let (dw, dh) = (
+        f64::from(display.width.max(1)),
+        f64::from(display.height.max(1)),
+    );
+    [rect.x / dw, rect.y / dh, rect.width / dw, rect.height / dh]
 }
 
 /// An adjustment layer's matte in frame space (6D Decision 10): the affine map from a target

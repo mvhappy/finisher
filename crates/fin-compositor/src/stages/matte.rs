@@ -30,6 +30,21 @@
 //!    texel times `m` (alpha and colour), for an adjustment layer `m` itself in every channel:
 //!    the weight its mix multiplies ([`crate::adjust`]).
 //!
+//! **Parts** (6D Task 20): the matte of a picture that is a part of its display box (a caption's
+//! block, `StageContext::part`) is a frame-space matte, so its choke and feather must not
+//! depend on where the part's raster ends. The alpha, choke and feather passes then run on the
+//! part's texel grid extended by `domain::Domain`: on each axis by the filters' reach (the
+//! choke's radius, the feather's half-width at its level and, on a box mip, two of its texels),
+//! at most up to the display box's edge (texels whose centres lie in it) and, on a box mip `k`
+//! levels down, from a texel `2^k`-aligned with the box's first, so its mip texels are the
+//! box's own.
+//! The feather's level is capped where the box's chain (not the part's) reaches 1 × 1 and the
+//! choke's radius by the domain's length. The apply pass then reads the alpha at the part's
+//! texel `p` as `((p + ½) + before) / 2^k − ½` (bilinear, clamped; its own texel at `k = 0`),
+//! so a part's pixels are those of the whole box filtered in one picture, whatever the part's
+//! bounds. A domain axis is at most [`MAX_DOMAIN`] texels (or the part's own length): past it
+//! the box is cut and the filters clamp there.
+//!
 //! The alpha, choke and feather passes (and an adjustment layer's weight) write a single value
 //! ([`super::PassFormat::Single`], `r16float`: a quarter of an RGBA target); the apply pass of a
 //! layer writes its premultiplied picture.
@@ -46,10 +61,15 @@ use fin_core::eval::{Layer, MaskPlan};
 use fin_media::{Range, Size};
 
 use super::blur::{self, axis_kernels};
-use super::pass::{PassInput, StageInput, StagePass, level_size};
+use super::pass::{PassInput, PassSize, StageInput, StagePass, level_size};
 use super::{Resources, Stage, StageChain, StageContext, StageKind, StageShader};
 use crate::placement::{frame_matte_mapping, matte_mapping};
 use crate::source::LayerIssue;
+
+mod domain;
+
+pub use domain::MAX_DOMAIN;
+use domain::{box_texels, domain};
 
 /// The most taps a side one choke pass reads (129 in all); a larger radius runs as several,
 /// strided (`choke_passes`).
@@ -155,12 +175,15 @@ pub(crate) fn alpha_params(u: &[f32]) -> AlphaParams {
     }
 }
 
-/// The apply pass's parameters (`[invert, sampled, weight only, 0]`, then 8 unused).
+/// The apply pass's parameters (`[invert, sampled, weight only, domain]`, `[before x, before
+/// y, 1 / 2^k, 1 / 2^k]`, then 4 unused): with `domain` the alpha is a part's
+/// `domain::Domain` at `k` levels below the input, read at `((p + ½) + before)·(1 / 2^k) − ½`.
 #[cfg_attr(not(feature = "reference"), allow(dead_code))]
 pub(crate) struct ApplyParams {
     pub invert: bool,
     pub sampled: bool,
     pub weight_only: bool,
+    pub domain: Option<([f32; 2], [f32; 2])>,
 }
 
 #[cfg_attr(not(feature = "reference"), allow(dead_code))]
@@ -169,6 +192,7 @@ pub(crate) fn apply_params(u: &[f32]) -> ApplyParams {
         invert: u[0] > 0.5,
         sampled: u[1] > 0.5,
         weight_only: u[2] > 0.5,
+        domain: (u[3] > 0.5).then(|| ([u[4], u[5]], [u[6], u[7]])),
     }
 }
 
@@ -216,31 +240,67 @@ fn choke_passes(radius: u32, shader: StageShader, grow: bool) -> impl Iterator<I
     })
 }
 
-/// The stage's passes on an input built for `c` (module docs): alpha, choke, feather, apply.
+/// The stage's passes on an input built for `c` (module docs): alpha, choke, feather, apply;
+/// a part picture's (`c.part`) alpha, choke and feather on its `domain::Domain`.
 fn passes(
     m: &MaskPlan,
     matte: &Arc<MattePicture>,
-    sampling: Sampling,
+    mut sampling: Sampling,
     c: &StageContext,
     weight_only: bool,
 ) -> Vec<StagePass> {
     let input = level_size(c.processed, c.input_level);
     let texel = f64::from(1u32 << c.input_level.min(31));
-    let mut out = vec![
-        StagePass::new(MATTE, alpha_uniforms(&sampling, matte.range))
-            .reading(PassInput::StageInput)
-            .with(StageInput::Matte(matte.clone()))
-            .single(),
-    ];
-    let radius = |k: usize, len: u32| {
-        choke_radius(m.choke, c.axis_scale[k] * texel).min(len.saturating_sub(1))
+    let choke = [0, 1].map(|k| choke_radius(m.choke, c.axis_scale[k] * texel));
+    let room = c
+        .part
+        .and_then(|_| box_texels(&sampling.affine, matte.size, input));
+    let kernels = match room {
+        // The feather's level is the box's (Decision 8's cap where its chain reaches 1 × 1).
+        Some(r) => {
+            let side = |k: usize, len: u32| (r[k][0] + u64::from(len) + r[k][1]) as u32;
+            let whole = StageContext {
+                processed: Size::new(side(0, input.width), side(1, input.height)),
+                axis_scale: c.axis_scale.map(|s| s * texel),
+                input_level: 0,
+                ..*c
+            };
+            axis_kernels(m.feather, &whole)
+        }
+        None => axis_kernels(m.feather, c),
     };
+    let level = kernels.as_ref().map_or(0, |[x, _]| x.level);
+    let domain = room.map(|r| {
+        let step = 1u64 << level;
+        let reach = [0, 1].map(|k| {
+            let half = kernels.as_ref().map_or(0, |ks| ks[k].taps.len() as u64 - 1);
+            let mip = if level > 0 { 2 * step } else { 0 };
+            u64::from(choke[k]) + half * step + mip
+        });
+        domain(input, r, reach, step)
+    });
+    let mut alpha = StagePass::new(MATTE, Vec::new())
+        .reading(PassInput::StageInput)
+        .with(StageInput::Matte(matte.clone()))
+        .single();
+    let size = match domain {
+        Some(d) => {
+            // The domain's texel `i` is the input's `i − before`.
+            let [a, b, c0, d0, e, f] = sampling.affine;
+            let [bx, by] = d.before.map(f64::from);
+            sampling.affine = [a, b, c0 - a * bx - b * by, d0, e, f - d0 * bx - e * by];
+            alpha = alpha.at(PassSize::Texels(d.size));
+            d.size
+        }
+        None => input,
+    };
+    alpha.uniforms = alpha_uniforms(&sampling, matte.range);
+    let mut out = vec![alpha];
+    let radius = |k: usize, len: u32| choke[k].min(len.saturating_sub(1));
     let grow = m.choke < 0.0;
-    out.extend(choke_passes(radius(0, input.width), CHOKE_H, grow));
-    out.extend(choke_passes(radius(1, input.height), CHOKE_V, grow));
-    let mut level = 0;
-    if let Some([x, y]) = axis_kernels(m.feather, c) {
-        level = x.level;
+    out.extend(choke_passes(radius(0, size.width), CHOKE_H, grow));
+    out.extend(choke_passes(radius(1, size.height), CHOKE_V, grow));
+    if let Some([x, y]) = kernels {
         out.extend((0..level).map(|_| StagePass::box_down().single()));
         for (k, shader) in [(x, blur::H_SHADER), (y, blur::V_SHADER)] {
             if k.taps.len() > 1 {
@@ -248,13 +308,22 @@ fn passes(
             }
         }
     }
+    let at = match domain {
+        // `1 / 2^k`, exact in `f32`.
+        Some(d) => {
+            let s = 1.0 / (1u64 << level) as f32;
+            [1.0, d.before[0] as f32, d.before[1] as f32, s, s]
+        }
+        None => [0.0; 5],
+    };
     out.push(
         StagePass::new(
             APPLY,
-            // The module's one uniform block: three `vec4f`s, the last two unused here.
+            // The module's one uniform block: three `vec4f`s, the last unused here.
             [flag(m.invert), flag(level > 0), flag(weight_only)]
                 .into_iter()
-                .chain([0.0; 9])
+                .chain(at)
+                .chain([0.0; 4])
                 .collect(),
         )
         .reading(PassInput::StageInput)
@@ -269,8 +338,9 @@ fn passes(
 }
 
 /// The matte stage of a layer's mask `m`, for a chain built for `c` (the matte sampled through
-/// the picture's display rotation, [`matte_mapping`]); the provider's issue (`MATTE_MISSING`,
-/// …) when it gave no matte.
+/// the picture's display rotation and its place in its display box, [`matte_mapping`]; a
+/// part's filters on its `domain::Domain`); the provider's issue (`MATTE_MISSING`, …) when
+/// it gave no matte.
 pub(crate) fn build(
     _: &Layer,
     m: &MaskPlan,
@@ -280,7 +350,7 @@ pub(crate) fn build(
     let matte = res.matte()?;
     let input = level_size(c.processed, c.input_level);
     let sampling = Sampling {
-        affine: matte_mapping(c.rotation, input, matte.size),
+        affine: matte_mapping(c.rotation, input, matte.size, c.part),
         outside_zero: false,
     };
     Ok(Stage {

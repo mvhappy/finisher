@@ -24,7 +24,8 @@
 //!   renders it with every layer refused. A draw's stage inputs (a mask's matte, `r8unorm`; a
 //!   LUT, `rgba16float` 3D; one per `Arc`, `stage_inputs`) are uploads from the same pool, held
 //!   for the frame and charged with the picture's ([`input_bytes`]); a mask's alpha, choke and
-//!   feather passes are stage passes like any other, at their format's bytes ([`stage_bytes`]),
+//!   feather passes are stage passes like any other, at their format's bytes ([`stage_bytes`]; a
+//!   part picture's at its matte domain's size when that is larger than the processed one),
 //!   an adjustment layer's mask chain charged beside its effects'. A blended clip (6D Decision
 //!   26) uploads its second frame too (held for the frame, [`upload_bytes`]), and its mix reads
 //!   two ingested frames ([`blend_bytes`], one draw's intermediates; the mix's output is the
@@ -54,6 +55,7 @@ use fin_media::Size;
 
 use std::sync::Arc;
 
+use crate::stages::pass::execute;
 use crate::stages::{StageChain, StageInput};
 
 /// The frame cap at or below 3840 × 2160 output.
@@ -132,19 +134,26 @@ pub fn draw_bytes(size: Size, chain: &StageChain, target: Size) -> u64 {
     chain_bytes(size) + stage_bytes(chain) + px(target) * ACC_TEXEL
 }
 
-/// A bound of `chain`'s pass targets (each at most the processed size, at its format's bytes a
-/// texel) and the processed picture's levels.
+/// A bound of `chain`'s pass targets (each charged at the processed size, or its own when it
+/// is larger: a part picture's matte alpha, extended over its display box, and its choke and
+/// feather passes; at its format's bytes a texel) and the processed picture's levels.
 pub fn stage_bytes(chain: &StageChain) -> u64 {
     if chain.is_empty() {
         return 0;
     }
-    let passes: u64 = chain
-        .stages
-        .iter()
-        .flat_map(|s| &s.passes)
-        .map(|p| p.format.texel_bytes())
-        .sum();
-    passes * px(chain.context.processed) + chain_bytes(chain.context.processed)
+    let processed = chain.context.processed;
+    let mut passes = 0u64;
+    execute(
+        &chain.stages,
+        processed,
+        processed,
+        |s| *s,
+        |step| {
+            passes += px(step.size).max(px(processed)) * step.pass.format.texel_bytes();
+            step.size
+        },
+    );
+    passes + chain_bytes(processed)
 }
 
 /// A bound of the stage inputs `chain`'s passes upload (each `Arc` once): a matte's luma at a

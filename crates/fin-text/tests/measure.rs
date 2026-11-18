@@ -285,6 +285,7 @@ fn platform_fallback_never_used() {
         ("lib.rs", include_str!("../src/lib.rs")),
         ("system.rs", include_str!("../src/system.rs")),
         ("measure.rs", include_str!("../src/measure.rs")),
+        ("shape.rs", include_str!("../src/shape.rs")),
         ("fallback.rs", include_str!("../src/fallback.rs")),
         ("info.rs", include_str!("../src/info.rs")),
         ("intern.rs", include_str!("../src/intern.rs")),
