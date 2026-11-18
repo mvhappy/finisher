@@ -100,3 +100,13 @@ fn parent_and_start_time_read() {
 fn no_process_reads_as_none() {
     assert_eq!(peer::process_info(0x7fff_fff0), None);
 }
+
+#[test]
+fn start_time_alone_is_the_info_start() {
+    // The sweep's and the record's start (Windows: the creation time without a process
+    // snapshot) is the start `process_info` reads.
+    let me = std::process::id();
+    let info = peer::process_info(me).expect("this process");
+    assert_eq!(peer::process_start(me), Some(info.start));
+    assert_eq!(peer::process_start(0x7fff_fff0), None);
+}

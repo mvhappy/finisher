@@ -92,15 +92,58 @@ describe("agentProcessOf", () => {
     expect(agentProcessOf(700, table({ ...TREE, 700: { ppid: 200, start: 20n } }, [CLI]).deps)).toBe("S1");
   });
 
-  test("the walk is bounded", () => {
+  test("the walk is bounded, and a walk that runs out fails closed", () => {
+    // Review B2: a chain deeper than the bound is not cleared as unrelated; it counts as an
+    // agent's while any session's record lives (the bound only caps the cost).
     const deep: Record<number, Proc> = { ...TREE };
     for (let i = 0; i < MAX_WALK + 5; i++) deep[1000 + i] = { ppid: i === 0 ? 400 : 1000 + i - 1, start: 100n + BigInt(i) };
     const t = table(deep, [CLI]);
+    expect(agentMatchOf(1000 + MAX_WALK + 4, t.deps)).toEqual({ unverified: "walkTooDeep" });
     expect(agentProcessOf(1000 + MAX_WALK + 4, t.deps)).toBeUndefined();
     expect(t.walked()).toBeLessThanOrEqual(MAX_WALK);
-    // A loop in a corrupt table ends too.
+    // A loop in a corrupt table ends too, the same way.
     const loop = table({ 10: { ppid: 11, start: 5n }, 11: { ppid: 10, start: 5n } }, [CLI]);
-    expect(agentProcessOf(10, loop.deps)).toBeUndefined();
+    expect(agentMatchOf(10, loop.deps)).toEqual({ unverified: "walkTooDeep" });
+    // With no session recorded, nothing is walked and nothing is refused.
+    const none = table(deep, []);
+    expect(agentMatchOf(1000 + MAX_WALK + 4, none.deps)).toBeUndefined();
+    expect(none.walked()).toBe(0);
+  });
+
+  test("peer_gone_fails_closed", () => {
+    // Review B1: the process that connected has exited (it may have handed its socket on), or
+    // its pid now names another process: its connection is not cleared while a record lives.
+    expect(agentMatchOf(999, table(TREE, [CLI]).deps)).toEqual({ unverified: "peerGone" });
+    // The start pinned when the connection was accepted: another start, or none read then.
+    expect(agentMatchOf(500, table(TREE, [CLI]).deps, 49n)).toEqual({ unverified: "peerGone" });
+    expect(agentMatchOf(500, table(TREE, [CLI]).deps, null)).toEqual({ unverified: "peerGone" });
+    // The pinned start and the process agree: walked as usual.
+    expect(agentMatchOf(500, table(TREE, [CLI]).deps, 50n)).toBeUndefined();
+    expect(agentMatchOf(400, table(TREE, [CLI]).deps, 40n)).toEqual(CLI);
+    // No session recorded: nothing to refuse.
+    expect(agentMatchOf(999, table(TREE, []).deps)).toBeUndefined();
+    expect(agentMatchOf(500, table(TREE, []).deps, null)).toBeUndefined();
+  });
+
+  test("reparented_parent_is_followed", () => {
+    // Review should-fix 1: 300's parent 250 ends during the walk and 300 is re-parented to the
+    // CLI (a subreaper, as the Linux launcher is): the walk reads 300 again and follows.
+    const procs: Record<number, Proc> = { ...TREE, 250: { ppid: 200, start: 25n }, 300: { ppid: 250, start: 30n } };
+    const reads = new Map<number, number>();
+    const t = table(procs, [CLI]);
+    const deps: LineageDeps = {
+      ...t.deps,
+      info: (pid) => {
+        reads.set(pid, (reads.get(pid) ?? 0) + 1);
+        if (pid === 250) return undefined;
+        if (pid === 300 && reads.get(300)! > 1) return { ppid: 200, start: 30n };
+        return t.deps.info(pid);
+      },
+    };
+    expect(agentProcessOf(400, deps)).toBe("S1");
+    // A parent gone with the child not re-parented (yet): the walk ends there, no match.
+    const gone: LineageDeps = { ...t.deps, info: (pid) => (pid === 250 ? undefined : t.deps.info(pid)) };
+    expect(agentMatchOf(400, gone)).toBeUndefined();
   });
 
   test("ended_session_no_longer_matches", () => {
@@ -177,6 +220,10 @@ describe("the records it reads", () => {
       expect(m?.session).toBe("01real");
       expect(lineage.lives(m!)).toBe(true);
       expect(lineage.match(process.ppid)).toBeUndefined();
+      // The start pinned at accept must still be the process's (review B1).
+      const { processInfo } = await import("@finisher/fin-node");
+      expect(lineage.match(child.pid!, processInfo(child.pid!)!.start)?.session).toBe("01real");
+      expect(lineage.match(child.pid!, "1")).toEqual({ unverified: "peerGone" });
       forgetProcess(join(root, "01real"), process.pid);
       expect(lineage.lives(m!)).toBe(false);
       expect(lineage.match(child.pid!)).toBeUndefined();

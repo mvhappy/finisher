@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Cause, Effect, Exit, Option } from "effect";
 import { describe, expect, test } from "vitest";
+import { processInfo } from "@finisher/fin-node";
 import { ConnectionPeer, type Peer } from "../src/connections.ts";
 import { claimSocketPath, isPeerClose, makeLocalServer } from "../src/transport.ts";
 
@@ -71,7 +72,7 @@ describe.runIf(process.platform !== "win32")("the Unix socket's peer", () => {
     const path = join(dir, "fin.sock");
     let child: ReturnType<typeof spawn> | undefined;
     try {
-      const peer = await Effect.runPromise(
+      const { peer, start } = await Effect.runPromise(
         Effect.scoped(
           Effect.gen(function* () {
             const server = yield* makeLocalServer(path);
@@ -81,13 +82,17 @@ describe.runIf(process.platform !== "win32")("the Unix socket's peer", () => {
             const got = new Promise<Peer | undefined>((r) => (seen = r));
             yield* Effect.forkScoped(server.run(() => Effect.map(Effect.serviceOption(ConnectionPeer), (p) => seen(Option.getOrUndefined(p)))));
             const peer = yield* Effect.promise(() => got);
+            const start = processInfo(child.pid!)?.start;
             // The listener closes with the scope once its connections end.
             child.kill();
-            return peer;
+            return { peer, start };
           }),
         ),
       );
-      expect(peer).toEqual({ pid: child!.pid });
+      // The start time is pinned when the connection is accepted (review B1): a peer that exits
+      // and leaves its socket to another process is not mistaken for a live one.
+      expect(start).toEqual(expect.any(String));
+      expect(peer).toEqual({ pid: child!.pid, start });
       expect(peer?.pid).not.toBe(process.pid);
     } finally {
       child?.kill();

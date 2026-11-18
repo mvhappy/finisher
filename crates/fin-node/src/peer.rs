@@ -212,3 +212,8 @@ mod windows {
         None
     }
 }
+
+/// Stub (test-first).
+pub fn process_start(_pid: u32) -> Option<u64> {
+    None
+}
