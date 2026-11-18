@@ -11,19 +11,26 @@
 //! - `fontPinned {keys}` (structural, as `font.pin` checks an asset pin's SHA-256 against the
 //!   asset's file): a font pin names the asset and the new file's SHA-256 is not the pin's.
 //!   Pins freeze a face's metrics, so the update never re-points them: unpin, update, then pin
-//!   the new file (one transaction can hold all three);
+//!   the new file (one transaction can hold all three), unless styles or captions use the face:
+//!   `font.unpin` refuses that (`FONT_IN_USE`), so they move off it first. Met by an internal
+//!   apply (an undo or revert restoring the earlier file under a later pin) the fix is to undo
+//!   that pin first;
 //! - `slotsMissing {slots, bySlot}` (structural, as `item.insert` checks a graphic's slots
 //!   against its template): a template that lacks a slot some graphic showing the asset sets,
 //!   as a value or as keyframes (`slots.<id>`), or declares it with another kind (`bySlot`:
 //!   `"missing"` or `{expected, got}` per slot);
 //! - `sameContent {fingerprint}` (policy): the new file's fingerprint is the asset's;
-//! - `tooShort {needed, got, items}` (policy, as `item.insert` checks a clip's source): the
+//! - `tooShort {needed, got, items, transitions}` (policy, as `item.insert` checks a clip's
+//!   source): the
 //!   longest source range a clip showing the asset reads, `sourceIn + duration × speed` plus
 //!   the handle a centred transition reads past an outgoing clip's end (`duration / 2 ×
 //!   speed`, as `transition.set` checks it), over every timeline, runs past the **new**
-//!   duration (`items`: the clips past it). An incoming clip's handle lies before its
-//!   `sourceIn`, which the file's length does not move. Met by an internal apply (an undo or
-//!   revert restoring an older, shorter file) the fix names the clips to shorten instead.
+//!   duration (`items`: the clips past it; `transitions`: those leaving them, whose handle they
+//!   read). An incoming clip's handle lies before its `sourceIn`, which the file's length does
+//!   not move. Met by an internal apply (an undo or revert restoring an older, shorter file) the
+//!   fix names the clips to shorten instead. A transition restored without its handles (a
+//!   restore skips `transition.set`'s handle check) can make an update refused even at the
+//!   file's current length: accepted as policy, the timeline already reads past that file.
 //!
 //! The asset's own shapes are `asset.add`'s ([`asset_add::check_probe`]: `INVALID_OP`,
 //! `INVALID_RANGE`); a missing asset is `NOT_FOUND`; an item on a video or audio track keeps
@@ -203,16 +210,21 @@ fn slots_in_use(project: &Project, id: &str) -> BTreeSet<String> {
     out
 }
 
+/// What clips showing an asset read of it: the longest source range, the clips past the new
+/// file's end and the transitions leaving those clips.
+struct Use {
+    needed: Rational,
+    items: Vec<String>,
+    transitions: Vec<String>,
+}
+
 /// The longest source range clips showing `id` read (`sourceIn + duration × speed`, plus
 /// `duration / 2 × speed` past the end of a clip a transition leaves), with the clips whose
-/// range runs past `got`; `None` when no clip shows it.
-fn longest_use(
-    project: &Project,
-    id: &str,
-    got: Rational,
-) -> Result<Option<(Rational, Vec<String>)>, CoreError> {
+/// range runs past `got` and their transitions; `None` when no clip shows it.
+fn longest_use(project: &Project, id: &str, got: Rational) -> Result<Option<Use>, CoreError> {
     let mut needed: Option<Rational> = None;
     let mut past = Vec::new();
+    let mut handles = Vec::new();
     for track in tracks(project) {
         for item in &track.items {
             let ItemBody::Clip {
@@ -234,22 +246,36 @@ fn longest_use(
             }
             if end > got {
                 past.push(item.id.clone());
+                handles.extend(out.map(|t| t.id.clone()));
             }
             needed = Some(needed.map_or(end, |n| n.max(end)));
         }
     }
-    Ok(needed.map(|n| (n, past)))
+    Ok(needed.map(|needed| Use {
+        needed,
+        items: past,
+        transitions: handles,
+    }))
 }
 
 /// `tooShort`: a client is told to pick a longer file; an internal apply (an undo or revert
 /// restoring an older file) to shorten the clips first.
-fn too_short(
-    id: &str,
-    (needed, got, past): (Rational, Rational, Vec<String>),
-    internal: bool,
-) -> CoreError {
+fn too_short(id: &str, got: Rational, used: Use, internal: bool) -> CoreError {
+    let Use {
+        needed,
+        items: past,
+        transitions,
+    } = used;
     let names = past.join(", ");
-    let (why, fix) = if internal {
+    let handles = if transitions.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "; or shorten or remove the transitions they read past their end: {}",
+            transitions.join(", ")
+        )
+    };
+    let (why, mut fix) = if internal {
         (
             format!(
                 "restoring the earlier file of asset {id} ({got}s long) would cut clips that \
@@ -266,13 +292,39 @@ fn too_short(
             format!("use a file at least {needed}s long, or trim the clips first ({names})"),
         )
     };
+    fix.push_str(&handles);
     refused(
         id,
         "tooShort",
         why,
         fix,
-        json!({ "needed": needed, "got": got, "items": past }),
+        json!({ "needed": needed, "got": got, "items": past, "transitions": transitions }),
     )
+}
+
+/// `fontPinned`: a client is told to unpin, update and pin again; an internal apply (an undo or
+/// revert restoring the earlier file under a later pin) to undo that pin first.
+fn font_pinned(id: &str, keys: Vec<String>, internal: bool) -> CoreError {
+    let list = keys.join(", ");
+    let (why, fix) = if internal {
+        (
+            format!(
+                "restoring the earlier file of asset {id} would leave pins on another file: {list}"
+            ),
+            format!("undo the later pin of {list} first (fin undo), then undo or revert again"),
+        )
+    } else {
+        (
+            format!("font pins name asset {id}'s current file: {list}"),
+            format!(
+                "unpin {list} (fin fonts unpin), update the asset, then pin the new file's \
+                 faces (fin fonts pin --asset {id}); one fin batch can hold all three. A face \
+                 that styles or captions use cannot be unpinned (FONT_IN_USE): move them off \
+                 it first"
+            ),
+        )
+    };
+    refused(id, "fontPinned", why, fix, json!({ "keys": keys }))
 }
 
 /// Checks the update of asset `id` against `project`: the checks of the module docs.
@@ -322,17 +374,7 @@ fn validate(
     check_probe(&add)?;
     let keys = stale_pins(project, id, u.font.as_ref());
     if !keys.is_empty() {
-        let list = keys.join(", ");
-        return Err(refused(
-            id,
-            "fontPinned",
-            format!("font pins name asset {id}'s current file: {list}"),
-            format!(
-                "unpin {list} (fin fonts unpin), update the asset, then pin the new file's \
-                 faces (fin fonts pin --asset {id}); one fin batch can hold all three"
-            ),
-            json!({ "keys": keys }),
-        ));
+        return Err(font_pinned(id, keys, bindings.internal()));
     }
     if bindings.policy() {
         check_streams(&add)?;
@@ -367,10 +409,10 @@ fn validate(
     }
     if bindings.policy()
         && let Some(got) = u.duration
-        && let Some((needed, past)) = longest_use(project, id, got)?
-        && needed > got
+        && let Some(used) = longest_use(project, id, got)?
+        && used.needed > got
     {
-        return Err(too_short(id, (needed, got, past), bindings.internal()));
+        return Err(too_short(id, got, used, bindings.internal()));
     }
     let after = updated(asset, u);
     for timeline in &project.timelines {

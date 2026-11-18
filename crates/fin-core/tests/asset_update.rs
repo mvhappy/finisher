@@ -397,7 +397,59 @@ fn update_too_short_counts_transition_handles() {
         (&e.details["needed"], &e.details["items"]),
         (&json!(secs(15)), &json!(["c1"]))
     );
+    let x = p.timelines[0].tracks[0].transitions[0].id.clone();
+    assert_eq!(e.details["transitions"], json!([x]));
+    let fix = e.fix.clone().unwrap();
+    assert!(fix.contains("transition") && fix.contains(&x), "{fix}");
     try_apply(&p, vec![media_update("a1", "/m.mov", secs(15)).into()]).unwrap();
+    // A clip past the end with no transition: `transitions` is empty, the fix names none.
+    let e = try_apply(
+        &with_sourced(&[(4, 10)]),
+        vec![media_update("a1", "/m.mov", secs(13)).into()],
+    )
+    .unwrap_err();
+    assert_eq!(e.details["transitions"], json!([]));
+    assert!(!e.fix.unwrap().contains("transition"));
+
+    // Speed scales the handle: c1 reads [0, 8) at 2×, and a 2 s dissolve reads 1 s × 2 more.
+    let fast: Op = ItemInsert {
+        id: "$f".into(),
+        track: "t1".into(),
+        at: secs(0),
+        duration: secs(4),
+        mode: InsertMode::Ripple,
+        body: ItemBody::Clip {
+            asset: "$a".into(),
+            source_in: Rational::zero(),
+            speed: secs(2),
+        },
+    }
+    .into();
+    let sped = apply(
+        &project(),
+        vec![
+            av_asset("$a", secs(100)),
+            fast,
+            insert("$g", "t1", secs(4), "$a", secs(1), secs(4)),
+            TransitionSet {
+                id: "$x".into(),
+                track: "t1".into(),
+                between: ["$f".into(), "$g".into()],
+                kind: TransitionKind::Dissolve,
+                duration: secs(2),
+                curve: Curve::Linear,
+            }
+            .into(),
+        ],
+    )
+    .project;
+    let e = try_apply(&sped, vec![media_update("a1", "/m.mov", secs(9)).into()]).unwrap_err();
+    assert_eq!(code_reason(&e), ("ASSET_UPDATE_INVALID", "tooShort"));
+    assert_eq!(
+        (&e.details["needed"], &e.details["items"]),
+        (&json!(secs(10)), &json!(["c1"]))
+    );
+    try_apply(&sped, vec![media_update("a1", "/m.mov", secs(10)).into()]).unwrap();
 }
 
 /// Undoing an older update whose file is shorter than what the clips now use: the fix names
@@ -734,6 +786,8 @@ fn update_font_pinned_refused() {
     assert_eq!(e.details["keys"], json!([key]));
     let fix = e.fix.clone().unwrap();
     assert!(fix.contains("unpin") && fix.contains("pin"), "{fix}");
+    // The batch is not promised for a face in use: `font.unpin` refuses it (`FONT_IN_USE`).
+    assert!(fix.contains("styles or captions"), "{fix}");
     // Replay refuses it too: valid history cannot produce a pin naming another file.
     let replayed = apply_tx_mode(
         &p,
@@ -757,11 +811,33 @@ fn update_font_pinned_refused() {
         "b".repeat(64)
     );
     // An unpinned font asset updates freely.
-    let bare = apply(&p, vec![FontUnpin::new(key).into()]).project;
+    let bare = apply(&p, vec![FontUnpin::new(key.clone()).into()]).project;
     try_apply(&bare, vec![font_update('b').into()]).unwrap();
     // A pin made concurrently meets the update at the head: the re-run is refused.
     let e = rebase_over(&bare, vec![pin_face('a')], vec![font_update('b').into()]).unwrap_err();
     assert_eq!(conflict_reason(&e), "ASSET_UPDATE_INVALID", "{e:?}");
+
+    // Undoing an update under a later pin of the new file: the fix is to undo that pin first.
+    let mut log = MemLog::new(bare);
+    log.commit("main", "u1", "alice", vec![font_update('b').into()]);
+    log.commit("main", "p1", "bob", vec![pin_face('b')]);
+    let e = log.undo("main", "alice", "z1").unwrap_err();
+    assert_eq!(conflict_reason(&e), "ASSET_UPDATE_INVALID", "{e:?}");
+    let inner = &e.details["conflicts"][0]["details"];
+    assert_eq!(
+        (&inner["reason"], &inner["keys"]),
+        (&json!("fontPinned"), &json!([key]))
+    );
+    let fix = e.fix.clone().unwrap_or_default();
+    assert!(fix.contains("undo the later pin"), "{fix}");
+    assert!(!fix.contains("fin batch"), "{fix}");
+    // Once the pin is undone, the update undoes.
+    log.undo("main", "bob", "z2").unwrap();
+    log.undo("main", "alice", "z3").unwrap();
+    assert_eq!(
+        log.state("main").assets["a1"].font.as_ref().unwrap().sha256,
+        "a".repeat(64)
+    );
 }
 
 #[test]
