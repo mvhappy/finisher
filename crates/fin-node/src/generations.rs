@@ -36,7 +36,9 @@ struct Written {
     committed: Option<Vec<Record>>,
 }
 
-/// The branches `json` (a write's answer) holds records on, each once.
+/// The branches `json` (a write's answer) holds records on, each once. Tested through the engine
+/// (`packages/fin-node/test/history.test.ts`, "generations (NODE-6)"): this crate has no native
+/// unit tests (`[lib] test = false`).
 fn branches_of(json: &str) -> Vec<String> {
     let Ok(w) = serde_json::from_str::<Written>(json) else {
         return vec![];
@@ -70,29 +72,4 @@ pub(crate) fn answer(s: &Store, meta_json: Option<&str>, json: String) -> Result
         "{{\"result\":{json},\"generations\":{}}}",
         encode(&generations)?
     ))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::branches_of;
-
-    #[test]
-    fn branches_of_every_result_shape() {
-        let rec = |b: &str| format!(r#"{{"rev":1,"tx":{{"branch":"{b}"}},"bindings":{{}}}}"#);
-        assert_eq!(branches_of(&rec("main")), ["main"]);
-        assert_eq!(
-            branches_of(&format!(r#"{{"branch":{{}},"record":{}}}"#, rec("7"))),
-            ["7"]
-        );
-        assert_eq!(
-            branches_of(&format!(
-                r#"{{"committed":[{},{},{}],"dryRun":false}}"#,
-                rec("main"),
-                rec("3"),
-                rec("main")
-            )),
-            ["3", "main"]
-        );
-        assert!(branches_of("null").is_empty());
-    }
 }
