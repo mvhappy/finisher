@@ -182,6 +182,15 @@ impl ProbeResult {
         crate::probe::backends()
     }
 
+    /// These backends with only the encoders `keep` keeps (an export's qualified hardware and
+    /// software encoders, 6E Task 31); decoders, preference, avoid set and adapter as they are.
+    pub fn keeping_encoders(&self, keep: impl Fn(&Arc<dyn EncoderBackend>) -> bool) -> ProbeResult {
+        ProbeResult {
+            encoders: self.encoders.iter().filter(|e| keep(e)).cloned().collect(),
+            ..self.clone()
+        }
+    }
+
     pub fn decoders(&self) -> &[Arc<dyn DecoderBackend>] {
         &self.decoders
     }

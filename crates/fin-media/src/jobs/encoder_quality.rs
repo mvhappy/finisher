@@ -61,6 +61,9 @@ pub struct QualityWorst {
     pub ssim: f64,
 }
 
+/// Finite (capped, never NaN): equality is total (the export report is `Eq`).
+impl Eq for QualityWorst {}
+
 /// Why a check failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -145,3 +148,31 @@ pub struct ExportQuality {
 /// The capability answer is `Eq`; the measures are finite (capped, never NaN), so equality is
 /// total here.
 impl Eq for ExportQuality {}
+
+/// The GPU a qualified encoder's check ran on, by PCI ids.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct QualifiedAdapter {
+    pub vendor_id: u32,
+    pub device_id: u32,
+}
+
+/// A hardware encoder the export chooser took because it passed this machine's check (6E
+/// Task 31): what the host planned with, which the worker holds against its own probe before it
+/// opens the encoder (the check's version and the adapter; the driver and the OS build stay in
+/// the host's data), and the measures the report names.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QualifiedEncoder {
+    pub backend: String,
+    pub codec: VideoCodec,
+    pub check_version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "QualifiedAdapter")]
+    pub adapter: Option<QualifiedAdapter>,
+    pub psnr: f64,
+    pub ssim: f64,
+}
+
+/// Finite measures (from the check): equality is total.
+impl Eq for QualifiedEncoder {}

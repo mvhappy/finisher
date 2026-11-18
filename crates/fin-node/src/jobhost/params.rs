@@ -136,9 +136,9 @@ fn validate_render(params: &Value) -> Result<Value, Vec<String>> {
     let p: RenderParams =
         serde_json::from_value(filled.clone()).map_err(|e| vec![e.to_string()])?;
     p.check().map_err(|e| vec![e.message])?;
-    if !p.plan_samples.is_empty() || p.audio_plan.is_some() {
+    if !p.plan_samples.is_empty() || p.audio_plan.is_some() || !p.qualified.is_empty() {
         return Err(vec![
-            "params.planSamples, params.audioPlan: computed by the kind's prepare; leave them out"
+            "params.planSamples, params.audioPlan, params.qualified: computed by the kind's prepare; leave them out"
                 .to_string(),
         ]);
     }

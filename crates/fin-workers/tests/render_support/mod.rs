@@ -217,6 +217,7 @@ pub fn params(p: &Project, template: &str, from: Rational, to: Rational) -> Rend
                 }
             })
             .collect(),
+        qualified: vec![],
         audio_plan: Some(audio_plan_hash(&eval_audio(p, "tl1", from, to).unwrap())),
     }
 }

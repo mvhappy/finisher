@@ -22,6 +22,16 @@
 //!   (`BackendEntry::serves_without_answer`: SVT-AV1; an OS encoder only from an answer);
 //!   libopus, and vo-aacenc on Linux.
 //!
+//! **Hardware encoders (OD4, 6E Task 31; Decision 5 as amended):** the candidates are the
+//! qualified hardware encoders first, then the software ones (each group as listed). A hardware
+//! encoder (class `gpu`, or `hw`) is a candidate only when its row in the answer's `encoders`
+//! has a passing `exportQuality` and the answer names the worker's check version
+//! (`worker.qualityCheck`); the candidate then carries it ([`QualifiedEncoder`]), which the job
+//! hands the worker to hold against its own probe. One that is not is never a candidate: when it
+//! was the only one, the codec is missing with reason `notQualified`. A template with
+//! `video.encoder: "software"` takes no hardware encoder at all: with none left the codec is
+//! missing with reason `softwareOnly` (`details.reason: softwareOnly`, the `av1-web` offer).
+//!
 //! The H.264 level depends on the output size and rate, so [`ExportEncoders`]' `level` is
 //! left to the caller, which knows them (`fit::h264_level`).
 
@@ -30,12 +40,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::fit::H264Level;
-use super::template::FormatTemplate;
+use super::template::{EncoderChoice, FormatTemplate};
 pub use crate::backend::Os;
 use crate::backend::{BACKENDS, EncodePurpose, PolicyReason, VendorClass, encoder_allowed};
 use crate::backend_audio::audio_encoder_allowed;
 use crate::jobs::{
     Batch, CapLevel, CodecCaps, Direction, Guidance, GuidanceCode, MediaCapabilities, Profile,
+    QualifiedAdapter, QualifiedEncoder,
 };
 use crate::{AudioCodec, VideoCodec};
 
@@ -82,6 +93,9 @@ pub struct Candidate {
     pub class: VendorClass,
     /// Runs on hardware: the job takes the `hwenc` pool (Decision 1).
     pub hw: bool,
+    /// A hardware encoder's passing check on this machine (OD4); absent for software.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualified: Option<QualifiedEncoder>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -213,8 +227,9 @@ fn refusal(t: &FormatTemplate, missing: Vec<Missing>) -> CoreError {
     if offer {
         fixes.push("or export with `av1-web` (AV1 + Opus, produced on every machine)".into());
     }
+    let software_only = missing.iter().any(|m| m.item["reason"] == "softwareOnly");
     let mut details = json!({
-        "reason": "encoder",
+        "reason": if software_only { "softwareOnly" } else { "encoder" },
         "template": t.name,
         "missing": missing.iter().map(|m| m.item.clone()).collect::<Vec<_>>(),
     });
@@ -284,7 +299,7 @@ fn video(
         ),
     };
     let mut refused = None;
-    let candidates: Vec<Candidate> = listed
+    let allowed: Vec<(String, VendorClass, bool)> = listed
         .into_iter()
         .filter(
             |(_, class, _)| match encoder_allowed(*class, codec, purpose) {
@@ -295,8 +310,34 @@ fn video(
                 }
             },
         )
-        .map(|(backend, class, hw)| Candidate { backend, class, hw })
         .collect();
+    // OD4: qualified hardware first, then software; unqualified hardware never.
+    let software_only = t.video.encoder == EncoderChoice::Software;
+    let (mut hardware, mut software) = (Vec::new(), Vec::new());
+    let (mut skipped_software_only, mut skipped_unqualified) = (false, false);
+    for (backend, class, hw) in allowed {
+        if !(hw || class == VendorClass::Gpu) {
+            software.push(Candidate {
+                backend,
+                class,
+                hw,
+                qualified: None,
+            });
+        } else if software_only {
+            skipped_software_only = true;
+        } else if let Some(q) = qualified(caps, &backend, codec) {
+            hardware.push(Candidate {
+                backend,
+                class,
+                hw,
+                qualified: Some(q),
+            });
+        } else {
+            skipped_unqualified = true;
+        }
+    }
+    hardware.append(&mut software);
+    let candidates = hardware;
     if !candidates.is_empty() {
         return Ok(VideoEncoders {
             codec,
@@ -306,10 +347,24 @@ fn video(
         });
     }
     let reason = match (refused, codec) {
+        _ if skipped_software_only => "softwareOnly",
+        _ if skipped_unqualified => "notQualified",
         (Some(r), _) => reason_name(r),
         (None, VideoCodec::Hevc) => "hevcBuiltIn",
         (None, _) => "noEncoder",
     };
+    let mut fixes = Vec::new();
+    match reason {
+        "softwareOnly" => fixes.push(format!(
+            "the template takes software encoders only (`video.encoder: \"software\"`) and this machine has none for {}",
+            json!(codec).as_str().unwrap_or("this codec")
+        )),
+        "notQualified" => fixes.push(
+            "this machine's hardware encoder has not passed its export quality check: update the GPU driver or the OS, then run `fin media caps --requalify`"
+                .into(),
+        ),
+        _ => {}
+    }
     if matches!(codec, VideoCodec::H264 | VideoCodec::Hevc)
         && !guidance.iter().any(|g| g.0 == GuidanceCode::CodecPlugin)
     {
@@ -324,12 +379,33 @@ fn video(
             format!("{PLUGIN_FIX} for {name} encoding"),
         ));
     }
-    Err(Missing::new(
-        json!(codec),
-        Some(t.video.profile),
-        reason,
-        guidance,
-    ))
+    let mut m = Missing::new(json!(codec), Some(t.video.profile), reason, guidance);
+    m.fixes.splice(0..0, fixes);
+    // A software-only template that cannot be met here is offered the one produced everywhere.
+    m.offer |= reason == "softwareOnly";
+    Err(m)
+}
+
+/// `backend`'s passing check for `codec` in the answer (OD4): its row in `encoders` with a
+/// passing `exportQuality`, under the worker's check version. `None` without an answer.
+fn qualified(caps: &CapsView, backend: &str, codec: VideoCodec) -> Option<QualifiedEncoder> {
+    let CapsView::V2(c) = caps else {
+        return None;
+    };
+    let check_version = c.worker.quality_check?;
+    let row = (c.encoders.iter()).find(|e| e.backend == backend && e.codec == codec)?;
+    let q = row.export_quality.as_ref().filter(|q| q.pass)?;
+    Some(QualifiedEncoder {
+        backend: backend.to_string(),
+        codec,
+        check_version,
+        adapter: row.adapter.map(|a| QualifiedAdapter {
+            vendor_id: a.vendor_id,
+            device_id: a.device_id,
+        }),
+        psnr: q.psnr,
+        ssim: q.ssim,
+    })
 }
 
 fn audio(
@@ -396,7 +472,12 @@ fn audio(
                 }
             },
         )
-        .map(|(backend, class, hw)| Candidate { backend, class, hw })
+        .map(|(backend, class, hw)| Candidate {
+            backend,
+            class,
+            hw,
+            qualified: None,
+        })
         .collect();
     if !candidates.is_empty() {
         return Ok(AudioEncoders { codec, candidates });

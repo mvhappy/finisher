@@ -497,8 +497,9 @@ fn preflight_template_problems_merge() {
     assert_eq!(reasons, ["noEncoder", "size"]);
 }
 
+/// OD4 (6E Task 31): a GPU encoder this machine has not qualified is never offered.
 #[test]
-fn preflight_policy_never_offers_a_gpu_encoder() {
+fn preflight_policy_never_offers_an_unqualified_gpu_encoder() {
     let mut f = base();
     f["template"] = json!(template::find("master-16x9-1080p").unwrap());
     f["os"] = json!("windows");
@@ -522,7 +523,7 @@ fn preflight_policy_never_offers_a_gpu_encoder() {
             "{purpose}"
         );
         assert_eq!(
-            r.refusals[0].details["missing"][0]["reason"], "gpuForDistributed",
+            r.refusals[0].details["missing"][0]["reason"], "notQualified",
             "{purpose}"
         );
     }

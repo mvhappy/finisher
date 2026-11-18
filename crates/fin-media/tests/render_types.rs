@@ -193,6 +193,7 @@ fn params(purpose: RenderPurpose) -> RenderParams {
         rate: None,
         confine: None,
         plan_samples: vec![],
+        qualified: vec![],
         audio_plan: None,
     }
 }
@@ -434,6 +435,7 @@ fn report() -> ExportReport {
             class: VendorClass::Software,
             hw: false,
             bitrate: 6_220_800,
+            qualified: None,
         },
         audio: ReportAudio {
             codec: AudioCodec::Opus,

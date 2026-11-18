@@ -114,6 +114,7 @@ fn params(fx: &Fixture, from: Rational, to: Rational, fixed: Option<[u32; 2]>) -
                 blake3: plan_hash(&fx.plan(t)),
             })
             .collect(),
+        qualified: vec![],
         audio_plan: None,
     }
 }

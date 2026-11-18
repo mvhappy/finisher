@@ -159,27 +159,29 @@ fn software_only_decodes_the_6a_way() {
     );
 }
 
+/// A matte skips a gpu encoder; an export or a QA render may take one (OD4, 6E Task 31: the
+/// worker narrows the backends to the qualified ones before `open_encoder`).
 #[test]
-fn gpu_candidate_skipped_for_export() {
+fn gpu_candidate_skipped_for_matte() {
     let gpu = FakeEncoderBackend::new("mf-hw", true, &[H264]).arc();
     let ms = FakeEncoderBackend::new("mf-ms", false, &[H264]).arc();
     let p = probe(vec![], vec![ms.clone(), gpu.clone()]);
-    for purpose in [
-        EncodePurpose::Export,
-        EncodePurpose::QaRender,
-        EncodePurpose::Matte,
-    ] {
+    let s = open_encoder(&cfg(H264, EncodePurpose::Matte), &p).unwrap();
+    assert_eq!(s.entry().name, "mf-ms");
+    drop(s);
+    for purpose in [EncodePurpose::Export, EncodePurpose::QaRender] {
         let s = open_encoder(&cfg(H264, purpose), &p).unwrap();
-        assert_eq!(s.entry().name, "mf-ms", "{purpose:?}");
+        assert_eq!(s.entry().name, "mf-hw", "{purpose:?}");
     }
+    let opened = gpu.opened.load(Ordering::SeqCst);
     // A proxy takes the hardware encoder first, gpu class included (F3).
     let s = open_encoder(&cfg(H264, EncodePurpose::Proxy), &p).unwrap();
     assert_eq!((s.entry().name, s.hw()), ("mf-hw", true));
-    assert_eq!(gpu.opened.load(Ordering::SeqCst), 1);
+    assert_eq!(gpu.opened.load(Ordering::SeqCst), opened + 1);
 
-    // Only a gpu encoder: an export is refused with the policy's reason.
+    // Only a gpu encoder: a matte is refused with the policy's reason.
     let p = probe(vec![], vec![gpu]);
-    let e = open_encoder(&cfg(H264, EncodePurpose::Export), &p)
+    let e = open_encoder(&cfg(H264, EncodePurpose::Matte), &p)
         .err()
         .unwrap();
     assert_eq!(e.code, "CODEC_UNAVAILABLE");

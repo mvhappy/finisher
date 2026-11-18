@@ -6,9 +6,15 @@
 //!   its preset (SVT-AV1 at [`EXPORT_PRESET`] when it names none), every core, BT.709 limited,
 //!   **no B-frames** (Decision 3), and the policy purpose `Export` or `QaRender`.
 //! - **The encoder** ([`open`]) comes from `fin_codecs::open_encoder`, which lists only the
-//!   candidates `encoder_allowed` lets through for that purpose (never a `gpu` encoder for an
-//!   export: `CODEC_UNAVAILABLE {reason: gpuForDistributed}` when nothing else encodes the
-//!   codec). Its `ENCODER_HUNG` deadline is at least `EXPORT_HANG_FLOOR` (Task 4).
+//!   candidates `encoder_allowed` lets through for that purpose. Its `ENCODER_HUNG` deadline is
+//!   at least `EXPORT_HANG_FLOOR` (Task 4).
+//! - **Hardware encoders** (OD4, 6E Task 31): the backends are first narrowed by
+//!   [`qualified_only`] to the software encoders and the hardware ones the host's chooser listed
+//!   as qualified (`RenderParams::qualified`, from `prepare`), whose check this worker can vouch
+//!   for: its own [`QUALITY_CHECK_VERSION`] and the encoder's GPU. A listed one whose check does
+//!   not match is `PLAN_MISMATCH {reason: encoderQuality}`; an unlisted one is never opened; a
+//!   `software` template keeps none. Qualified hardware is tried first, so a hung one falls
+//!   back to software (Decision 5).
 //! - **The mux** ([`encode`]): frame `i` is sent with pts `i`, a keyframe forced every GOP; each
 //!   packet must come out in order with `pts = dts = i` (anything else is `ENCODE_FAILED`) and
 //!   is written at `i × tick`; the audio packets (`out/audio.pkt`, Task 9) are interleaved by
@@ -37,7 +43,9 @@ use fin_media::backend::{BackendEntry, EncodePurpose};
 use fin_media::export::fit;
 use fin_media::export::template::FormatTemplate;
 use fin_media::jobs::render::{FellBack, RenderPurpose};
+use fin_media::jobs::{QUALITY_CHECK_VERSION, QualifiedEncoder};
 use fin_media::{ColourTags, Rotation, Size};
+use fin_media::{VideoCodec, backend::VendorClass};
 use serde_json::json;
 
 use super::encode_pipeline::{Track, moov_reserve};
@@ -104,6 +112,53 @@ pub fn export_config(
         threads: u32::try_from(threads).unwrap_or(u32::MAX),
         colour: ColourTags::BT709,
     })
+}
+
+/// `caps` with the encoders an export of `codec` may open (module docs): every software one,
+/// and each hardware one (class `gpu`, or on hardware) that `qualified` lists with this worker's
+/// check version and the encoder's own GPU; none when `software_only`. `PLAN_MISMATCH {reason:
+/// encoderQuality, backend}` for a listed one whose check does not match.
+pub fn qualified_only(
+    caps: &ProbeResult,
+    codec: VideoCodec,
+    qualified: &[QualifiedEncoder],
+    software_only: bool,
+) -> Result<ProbeResult, CoreError> {
+    let hardware =
+        |e: &dyn fin_codecs::EncoderBackend| e.hw() || e.entry().class == VendorClass::Gpu;
+    for e in caps.encoders().iter().filter(|e| hardware(e.as_ref())) {
+        let name = e.entry().name;
+        let Some(q) = qualified
+            .iter()
+            .find(|q| q.backend == name && q.codec == codec)
+        else {
+            continue;
+        };
+        let gpu = e.adapter().map(|a| (a.id.vendor_id, a.id.device_id));
+        let checked = q.adapter.map(|a| (a.vendor_id, a.device_id));
+        if q.check_version != QUALITY_CHECK_VERSION || (checked.is_some() && checked != gpu) {
+            return Err(CoreError::new(
+                "PLAN_MISMATCH",
+                format!(
+                    "the export planned {name}'s quality check, which this worker cannot vouch for"
+                ),
+            )
+            .with_details(json!({
+                "reason": "encoderQuality",
+                "backend": name,
+                "checkVersion": q.check_version,
+                "workerCheckVersion": QUALITY_CHECK_VERSION,
+            }))
+            .with_fix("run `fin media caps --requalify`, then `fin render` again"));
+        }
+    }
+    Ok(caps.keeping_encoders(|e| {
+        !hardware(e.as_ref())
+            || (!software_only
+                && qualified
+                    .iter()
+                    .any(|q| q.backend == e.entry().name && q.codec == codec))
+    }))
 }
 
 /// The export's encoder session: `cfg` must be an export's (`Export` or `QaRender`, no

@@ -33,7 +33,8 @@ use fin_media::export::facts::RenderFacts;
 use fin_media::export::fit;
 use fin_media::export::preflight::{self, DestinationFact, PreflightFacts};
 use fin_media::jobs::{
-    ExportFile, MediaCapabilities, PlanSample, RenderParams, RenderRange, audio_plan_hash,
+    ExportFile, MediaCapabilities, PlanSample, QualifiedEncoder, RenderParams, RenderRange,
+    audio_plan_hash,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -56,6 +57,27 @@ pub struct Prepared {
     /// The largest file the export may be (Decision 16, `export::preflight::size_cap` over the
     /// template's bitrate at the output size, the range's frames and rate): the commit's cap.
     pub size_cap: u64,
+    /// The hardware video encoders the chooser took as qualified (6E Task 31): the kind hands
+    /// them to the worker (`extra.qualified`), which opens no other hardware encoder.
+    pub qualified: Vec<QualifiedEncoder>,
+}
+
+/// The qualified hardware candidates of `params`' template under `caps` (6E Task 31, OD4), as
+/// the export chooser takes them; none without an answer or when no encoder serves it (the
+/// preflight refuses that first).
+fn qualified_of(params: &RenderParams, caps: Option<&MediaCapabilities>) -> Vec<QualifiedEncoder> {
+    use fin_media::export::choose::{self, CapsView};
+    let view = caps.map_or(CapsView::Static, CapsView::V2);
+    let os = fin_media::backend::Os::current();
+    choose::encoders_for(&params.template, &view, os, params.purpose.encode_purpose())
+        .map(|e| {
+            e.video
+                .candidates
+                .into_iter()
+                .filter_map(|c| c.qualified)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// [`Prepared::size_cap`] of `params` over the facts at the rev.
@@ -263,6 +285,8 @@ pub fn prepare(
     let mut out = params.clone();
     out.plan_samples = plan_samples.clone();
     out.audio_plan = Some(audio_plan.clone());
+    let qualified = qualified_of(params, caps);
+    out.qualified = qualified.clone();
     let snapshot = Snapshot {
         branch: &r.branch,
         rev: r.rev,
@@ -277,5 +301,6 @@ pub fn prepare(
         audio_plan,
         sources: inputs::source_files(&manifest),
         size_cap,
+        qualified,
     })
 }

@@ -7,8 +7,8 @@ use fin_media::export::choose::{self, CapsView, ExportEncoders, Os};
 use fin_media::export::fit::{self, Viewport};
 use fin_media::export::template::{self, FormatTemplate};
 use fin_media::jobs::{
-    AudioCodecCaps, Batch, CapBackend, CapLevel, CodecCaps, Direction, EncoderCaps, Guidance,
-    GuidanceCode, MediaCapabilities, Profile, WorkerInfo, WorkerSandbox,
+    AdapterId, AudioCodecCaps, Batch, CapBackend, CapLevel, CodecCaps, Direction, EncoderCaps,
+    ExportQuality, Guidance, GuidanceCode, MediaCapabilities, Profile, WorkerInfo, WorkerSandbox,
 };
 use fin_media::{AudioCodec, Size, VideoCodec};
 use serde_json::json;
@@ -744,10 +744,30 @@ fn h264_row(encoders: Vec<CapBackend>) -> CodecCaps {
     row(VideoCodec::H264, Profile::High, encoders, vec![])
 }
 
-#[test]
-fn gpu_encoder_never_chosen_for_export() {
-    let social = t("social-9x16-1080p");
-    let both = v2(
+/// `caps` with `backend`'s encoder row checked on this machine (6E Task 30): `pass` and its
+/// worst frame, under check version 1 (which the worker of `caps` runs).
+fn checked(mut caps: MediaCapabilities, backend: &str, pass: bool) -> MediaCapabilities {
+    caps.worker.quality_check = Some(1);
+    for e in caps.encoders.iter_mut().filter(|e| e.backend == backend) {
+        e.adapter = Some(AdapterId {
+            vendor_id: 0x1002,
+            device_id: 0x7550,
+            driver_major: None,
+        });
+        e.export_quality = Some(ExportQuality {
+            pass,
+            psnr: if pass { 50.4 } else { 31.0 },
+            ssim: if pass { 0.997 } else { 0.9 },
+            at: "2026-11-18T16:00:00Z".into(),
+            guidance: None,
+        });
+    }
+    caps
+}
+
+/// H.264 on a Windows machine: the GPU vendor's MFT (hardware) and Microsoft's (software).
+fn hw_and_sw() -> MediaCapabilities {
+    v2(
         vec![
             h264_row(vec![
                 encoder("mf-hw", VendorClass::Gpu),
@@ -756,18 +776,45 @@ fn gpu_encoder_never_chosen_for_export() {
             av1_row(),
         ],
         vec![vo_aacenc()],
-    );
-    let e = choose::encoders(social, &CapsView::V2(&both), Os::Windows).unwrap();
+    )
+}
+
+/// Replaces Task 3's `gpu_encoder_never_chosen_for_export` (OD4): a hardware encoder without a
+/// passing check on this machine is never a candidate.
+#[test]
+fn unqualified_hardware_never_chosen() {
+    let social = t("social-9x16-1080p");
+    // Not checked yet, and checked but failed: the software MFT alone.
+    for caps in [hw_and_sw(), checked(hw_and_sw(), "mf-hw", false)] {
+        let e = choose::encoders(social, &CapsView::V2(&caps), Os::Windows).unwrap();
+        assert_eq!(backends(&e).0, vec!["mf-ms"]);
+        assert!(!e.video.candidates[0].hw);
+        assert_eq!(e.video.candidates[0].qualified, None);
+    }
+    // A check by an older worker (no check version in the answer) does not count.
+    let mut stale = checked(hw_and_sw(), "mf-hw", true);
+    stale.worker.quality_check = None;
+    let e = choose::encoders(social, &CapsView::V2(&stale), Os::Windows).unwrap();
     assert_eq!(backends(&e).0, vec!["mf-ms"]);
-    assert!(!e.video.candidates[0].hw);
+    // The hardware encoder alone, unqualified: `notQualified`, with the requalify fix.
     let gpu_only = v2(
         vec![h264_row(vec![encoder("mf-hw", VendorClass::Gpu)])],
         vec![vo_aacenc()],
     );
     let e = choose::encoders(social, &CapsView::V2(&gpu_only), Os::Windows).unwrap_err();
     let m = missing(&e);
-    assert_eq!(m[0]["reason"], "gpuForDistributed");
-    // A GPU audio encoder is refused the same way.
+    assert_eq!(m[0]["reason"], "notQualified");
+    assert!(
+        e.fix
+            .as_deref()
+            .unwrap()
+            .contains("fin media caps --requalify"),
+        "{e:?}"
+    );
+    let failed = checked(gpu_only, "mf-hw", false);
+    let e = choose::encoders(social, &CapsView::V2(&failed), Os::Windows).unwrap_err();
+    assert_eq!(missing(&e)[0]["reason"], "notQualified");
+    // A GPU audio encoder is still refused (the audio policy is unchanged).
     let gpu_audio = v2(
         vec![h264_row(vec![be(
             "mf-ms",
@@ -783,6 +830,111 @@ fn gpu_encoder_never_chosen_for_export() {
         (m[0]["codec"].clone(), m[0]["reason"].clone()),
         (json!("aac"), json!("gpuForDistributed"))
     );
+}
+
+#[test]
+fn qualified_hardware_first_then_software() {
+    let social = t("social-9x16-1080p");
+    let caps = checked(hw_and_sw(), "mf-hw", true);
+    let e = choose::encoders(social, &CapsView::V2(&caps), Os::Windows).unwrap();
+    assert_eq!(backends(&e).0, vec!["mf-hw", "mf-ms"]);
+    let hw = &e.video.candidates[0];
+    assert!(hw.hw);
+    let q = hw
+        .qualified
+        .as_ref()
+        .expect("the hardware candidate carries its check");
+    assert_eq!((q.backend.as_str(), q.codec), ("mf-hw", VideoCodec::H264));
+    assert_eq!((q.check_version, q.psnr, q.ssim), (1, 50.4, 0.997));
+    assert_eq!(
+        q.adapter.map(|a| (a.vendor_id, a.device_id)),
+        Some((0x1002, 0x7550))
+    );
+    assert_eq!(
+        e.video.candidates[1].qualified, None,
+        "software needs no check"
+    );
+    // Listed after the software one, the qualified hardware encoder still comes first.
+    let swapped = checked(
+        v2(
+            vec![h264_row(vec![
+                be("mf-ms", VendorClass::Os, Direction::Encode, false),
+                encoder("mf-hw", VendorClass::Gpu),
+            ])],
+            vec![vo_aacenc()],
+        ),
+        "mf-hw",
+        true,
+    );
+    let e = choose::encoders(social, &CapsView::V2(&swapped), Os::Windows).unwrap();
+    assert_eq!(backends(&e).0, vec!["mf-hw", "mf-ms"]);
+}
+
+/// `video.encoder: "software"` (Task 32) takes software encoders only, qualified hardware or not.
+#[test]
+fn software_template_takes_software_only() {
+    let mut social = t("social-9x16-1080p").clone();
+    social.video.encoder = template::EncoderChoice::Software;
+    let caps = checked(hw_and_sw(), "mf-hw", true);
+    let e = choose::encoders(&social, &CapsView::V2(&caps), Os::Windows).unwrap();
+    assert_eq!(backends(&e).0, vec!["mf-ms"]);
+    // AV1 on every machine: SVT-AV1.
+    let mut web = t("av1-web").clone();
+    web.video.encoder = template::EncoderChoice::Software;
+    let e = choose::encoders(&web, &CapsView::V2(&caps), Os::Windows).unwrap();
+    assert_eq!(backends(&e).0, vec!["svt-av1"]);
+    let e = choose::encoders(&web, &CapsView::Static, Os::Linux).unwrap();
+    assert_eq!(backends(&e).0, vec!["svt-av1"]);
+}
+
+#[test]
+fn software_template_without_software_encoder_refused() {
+    let mut social = t("social-9x16-1080p").clone();
+    social.video.encoder = template::EncoderChoice::Software;
+    let gpu_only = checked(
+        v2(
+            vec![
+                h264_row(vec![encoder("videotoolbox", VendorClass::Os)]),
+                av1_row(),
+            ],
+            vec![vo_aacenc()],
+        ),
+        "videotoolbox",
+        true,
+    );
+    let e = choose::encoders(&social, &CapsView::V2(&gpu_only), Os::MacOs).unwrap_err();
+    assert_eq!(e.code, "EXPORT_TEMPLATE_UNSUPPORTED");
+    assert_eq!(e.details["reason"], "softwareOnly");
+    assert_eq!(e.details["missing"][0]["reason"], "softwareOnly");
+    assert_eq!(e.details["offer"], "av1-web");
+    assert!(e.fix.as_deref().unwrap().contains("av1-web"), "{e:?}");
+}
+
+/// A QA render follows export (spec §6.2): the same candidates, the same check.
+#[test]
+fn qa_render_follows_export() {
+    let social = t("social-9x16-1080p");
+    for caps in [
+        hw_and_sw(),
+        checked(hw_and_sw(), "mf-hw", true),
+        checked(hw_and_sw(), "mf-hw", false),
+    ] {
+        let export = choose::encoders_for(
+            social,
+            &CapsView::V2(&caps),
+            Os::Windows,
+            EncodePurpose::Export,
+        )
+        .unwrap();
+        let qa = choose::encoders_for(
+            social,
+            &CapsView::V2(&caps),
+            Os::Windows,
+            EncodePurpose::QaRender,
+        )
+        .unwrap();
+        assert_eq!(export, qa);
+    }
 }
 
 #[test]

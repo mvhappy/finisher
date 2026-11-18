@@ -239,7 +239,7 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
         const inDir = join(dirs.job, "in");
         yield* Effect.tryPromise({ try: () => mkdirSafe(dirs.job, "in"), catch: toFinError });
         const caps = deps.report?.();
-        const done = yield* deps.projects.onBranch<{ rev: number; planSamples: unknown; audioPlan: string; sources: ReadonlyArray<string>; sizeCap: number }>(p.projectId, p.branch, (engine, branch) =>
+        const done = yield* deps.projects.onBranch<{ rev: number; planSamples: unknown; audioPlan: string; sources: ReadonlyArray<string>; sizeCap: number; qualified?: unknown }>(p.projectId, p.branch, (engine, branch) =>
           engine.prepareRenderJob(branch, p.rev, p.timeline, String(p.from), String(p.to), inDir, {
             fontCache: join(deps.serverData, "fonts"),
             paramsJson: JSON.stringify(p),
@@ -248,8 +248,9 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
         );
         const reads = yield* Effect.promise(() => canonical(done.sources));
         const extra: RenderExtra = { planSamples: done.planSamples, audioPlan: done.audioPlan, rev: done.rev, reads, sizeCap: done.sizeCap };
-        // What the capability report left out, which the worker must not open (6B-1 Task 8).
-        return { extra: { ...extra, ...avoidExtra(caps) } };
+        // What the capability report left out, which the worker must not open (6B-1 Task 8), and
+        // the hardware encoders the chooser took as qualified, the only ones it may open (6E Task 31).
+        return { extra: { ...extra, ...avoidExtra(caps), qualified: done.qualified ?? [] } };
       }),
     reads: (extra) => {
       const reads = (extra as { reads?: unknown } | null | undefined)?.reads;

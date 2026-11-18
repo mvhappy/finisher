@@ -171,6 +171,11 @@ pub struct RenderParams {
     /// The audio plan's hash over the range (`audio_plan_hash`), filled as `plan_samples` is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio_plan: Option<String>,
+    /// The hardware video encoders the export chooser took as qualified on this machine (6E
+    /// Task 31, OD4), each with its check; filled as `plan_samples` is (`start.job.extra.qualified`).
+    /// The worker opens no other hardware encoder (`render_encode::qualified_only`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub qualified: Vec<super::QualifiedEncoder>,
 }
 
 /// The longest side a named timeline resolution may have.

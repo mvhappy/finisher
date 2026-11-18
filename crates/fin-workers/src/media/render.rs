@@ -40,11 +40,13 @@ use fin_core::{CoreError, Project};
 use fin_jobs::worker::JobCtx;
 use fin_jobs::{JobError, Progress, ProgressUnit, StartJob};
 use fin_media::export::fit;
+use fin_media::export::template::EncoderChoice;
 use fin_media::jobs::render::{
     ExportFile, ExportReport, RenderResult, ReportDigests, ReportRange, ReportVideo,
 };
 use fin_media::jobs::{
-    JobSnapshot, MANIFEST_VERSION, PlanSample, RenderManifest, RenderParams, audio_plan_hash,
+    JobSnapshot, MANIFEST_VERSION, PlanSample, QualityWorst, RenderManifest, RenderParams,
+    audio_plan_hash,
 };
 use fin_media::{AUDIO_VERSION, RENDER_VERSION, VideoCodec};
 use fin_shm::JobDir;
@@ -122,6 +124,10 @@ fn params(job: &StartJob) -> Result<RenderParams, JobError> {
         if let Some(v) = extra.get("planSamples") {
             p.plan_samples = serde_json::from_value::<Vec<PlanSample>>(v.clone())
                 .map_err(|e| params_invalid("extra.planSamples", e))?;
+        }
+        if let Some(v) = extra.get("qualified") {
+            p.qualified = serde_json::from_value(v.clone())
+                .map_err(|e| params_invalid("extra.qualified", e))?;
         }
         if let Some(v) = extra.get("audioPlan") {
             p.audio_plan = Some(
@@ -250,7 +256,16 @@ fn render(
     .map_err(job_error)?;
     // The encoder and every decoder open from what the capability report kept (`extra.avoid`,
     // `warm.backends`), never from the whole machine (`warm.probe`).
-    let session = render_encode::open(&cfg, &warm.backends).map_err(job_error)?;
+    // OD4 (Task 31): only the hardware encoders the host listed as qualified, with this worker's
+    // check, and none for a `software` template.
+    let allowed = render_encode::qualified_only(
+        &warm.backends,
+        p.template.video.codec,
+        &p.qualified,
+        p.template.video.encoder == EncoderChoice::Software,
+    )
+    .map_err(job_error)?;
+    let session = render_encode::open(&cfg, &allowed).map_err(job_error)?;
     let (timescale, tick) = timing(frames.range.rate).map_err(job_error)?;
     let mux = ExportMux {
         path: path.clone(),
@@ -357,6 +372,12 @@ fn render(
             class: e.entry.class,
             hw: e.hw,
             bitrate: bps,
+            qualified: (p.qualified.iter())
+                .find(|q| e.hw && q.backend == e.entry.name)
+                .map(|q| QualityWorst {
+                    psnr: q.psnr,
+                    ssim: q.ssim,
+                }),
         },
         audio: audio_report,
         av_offset_samples: frames.range.av_offset_samples(),

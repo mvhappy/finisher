@@ -178,6 +178,7 @@ fn params(r: &Read, from: Rational, to: Rational) -> RenderParams {
         rate: Some(f.range.rate),
         confine: None,
         plan_samples: Vec::new(),
+        qualified: vec![],
         audio_plan: None,
     }
 }

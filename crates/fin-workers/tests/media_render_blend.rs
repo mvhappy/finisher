@@ -236,6 +236,7 @@ impl Fixture {
                     }
                 })
                 .collect(),
+            qualified: vec![],
             audio_plan: Some(audio_plan_hash(
                 &eval_audio(&self.project, "tl1", Rational::zero(), self.duration).unwrap(),
             )),
