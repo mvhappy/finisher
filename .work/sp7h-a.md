@@ -4,8 +4,10 @@
 Plan docs/superpowers/plans/2026-11-17-sub-project-7h-eval-harness.md Batch A: tracker, fin-eval schema, fixtures and licence gate, checks, word F1 and process metrics, report. Land on sp4c-edit-breadth.
 
 ## Status
-- Task 1 (skeleton): delegated, branch sp7h-t1-skeleton
-- Tasks 2-5: not started (2, 3, 4 after Task 1; 5 after 3 and 4)
+- Task 1 merged (2a62b95b)
+- Split change: Task 3 also owns words.rs (word table, 50% coverage, word keep F1); Task 4 owns process.rs + record.ts only
+- Tasks 2, 3, 4 delegated; Task 5 after 3 and 4
+- Review note: eval-types.ts optional fields are `T | null` (fin-core strips null via omitted_not_null)
 - Task 6 agreed with 7E-2: option (b), branch sp7h-t6-trigger cut from integration only after AM-0 lands (est. 2026-11-20/21 CET); 7E-2 reviews the diff before landing; take the agent store migration number after AM-0; add contract types beside AM-0's, no reordering
 - Shared files: scripts/gates.mjs append-only (7E-2 may add a gate); TASKS.md new 7H section only
 
@@ -16,7 +18,7 @@ Plan docs/superpowers/plans/2026-11-17-sub-project-7h-eval-harness.md Batch A: t
 - Stop-CLI codes: PROVIDER_RATE_LIMITED, Claude rateLimit notice (status not allowed*), Codex plan-limit code (name due from 7E Task 13)
 
 ## Next step
-Merge Task 1, then start Tasks 2, 3, 4 in parallel.
+Merge Tasks 2, 3, 4 as they report; then Task 5.
 
 ## Blockers/questions
 - none
