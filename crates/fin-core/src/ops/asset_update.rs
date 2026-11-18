@@ -35,8 +35,7 @@
 //!   item instead: an item on a video or audio track keeps the stream its track plays
 //!   (`TRACK_KIND_MISMATCH`, structural, as `asset.reprobe`);
 //! - `tooShort {needed, got, items, transitions}` (policy, as `item.insert` checks a clip's
-//!   source): the
-//!   longest source range a clip showing the asset reads, `sourceIn + duration × speed` plus
+//!   source): the longest source range a clip showing the asset reads, `sourceIn + duration × speed` plus
 //!   the handle a centred transition reads past an outgoing clip's end (`duration / 2 ×
 //!   speed`, as `transition.set` checks it), over every timeline, runs past the **new**
 //!   duration (`items`: the clips past it; `transitions`: those leaving them, whose handle they
@@ -333,8 +332,8 @@ fn font_pinned(project: &Project, id: &str, keys: Vec<String>, internal: bool) -
     } else {
         (
             format!("the new file of asset {id} lacks faces pinned to it: {list}"),
-            "use a file with these faces, or repin them to another file (fin fonts repin) or \
-             unpin them (fin fonts unpin) first"
+            "use a file with these faces, or repin them to another file first (fin fonts \
+             repin; fin fonts unpin if no style or caption uses them)"
                 .to_string(),
         )
     };
