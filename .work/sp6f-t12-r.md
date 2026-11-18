@@ -6,7 +6,7 @@ this branch carries review rounds 3 and 4, cherry-picked onto `sp6f-r` (no merge
 
 ## Status
 - Round 3 cherry-picked; round 4 fixes (late handles closed, throwing mint answered, no refusal
-  log past the deadline, unreachable late-file branch removed, real `waitedMs`) committed.
+  log past the deadline, unreachable late-file branch removed, real `waitedMs`) verified.
 
 ## Next step
 - Re-review round 4, then land on `sp6f-r`.
@@ -15,4 +15,6 @@ this branch carries review rounds 3 and 4, cherry-picked onto `sp6f-r` (no merge
 - None.
 
 ## Last verification
-- See the round 4 commit message.
+- Round 4: fin-node `build` and `build:test`, finisherd typecheck pass; `asset-url.test.ts` 27/27
+  in 3 runs. Each round 4 test fails with its src hunk reverted (late original, late stage, mint
+  throws, late failure logged, `waitedMs` 0). File-size and commit-message gates pass.
