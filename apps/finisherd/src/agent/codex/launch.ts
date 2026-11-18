@@ -1,14 +1,23 @@
-// The Codex launch plan (plan 7E Task 7; Decisions 4–7, 9, 19, 21): the `app-server` argv, the
-// one variable a Codex process adds to the session environment, and the `thread/start` and
+// The Codex launch plan (plan 7E Task 7, reworked by Task 9R; Decisions 4–7, 9, 19, 21 as amended
+// by the owner decision of 2026-11-14, "the CLI's own home"): the `app-server` argv, the one
+// variable a Codex process adds to the session environment, and the `thread/start` and
 // `thread/resume` parameters of one instance. Pure but for reading the committed pin files; the
-// session (Task 10) spawns `argv` through the session sandbox with `cwd` = `startParams.cwd`.
+// session (Task 10) spawns `argv` through the session sandbox with `cwd` = `startParams.cwd` and
+// `SpawnOptions.cliHome`, so the app server runs on the user's own `~/.codex` (or `finisherd`'s
+// `CODEX_HOME`) with the user's configuration (spec §8.6.1).
 //
-// - **Overrides, not files**: every setting is a documented `-c` key under `--strict-config`, so
-//   a misspelt key or a feature a re-pin drops fails the start instead of falling back to a
-//   default (Task 0: exit 1 "unknown configuration field" / "Unknown feature flag").
-// - **Every default-on feature is off unless `ALLOWED_FEATURES` names it** (Decision 6): the list
-//   is read from the pin's committed `features.txt`, so a feature a newer pin turns on is off
-//   until someone names it here.
+// - **Only what Finisher's design needs is overridden** (Decision 4 as amended): the pin never
+//   updates itself, the project's `AGENTS.md` stays out (O1), web search follows the role, the
+//   environment of commands Codex would run is the session's, native subagents are off. The
+//   user's sign-in store, analytics, history, skills and MCP servers are theirs.
+// - **`--strict-config` is the probe's only**: the user's `config.toml` may hold keys the pin does
+//   not know (written by a newer Codex), which would stop every session; the probe's throwaway
+//   home still turns a misspelt Finisher key into a start failure (Task 0: exit 1 "unknown
+//   configuration field" / "Unknown feature flag").
+// - **Every default-on feature is classified** (`FEATURE_POLICY`, Decision 6 as amended): `off`
+//   where it would bypass Finisher's design (each gets `--disable`, which outranks the user's
+//   `config.toml`), `default` where the user's configuration or Codex decides. A row a re-pin
+//   adds and the table lacks fails the launch: a new feature is decided at the re-pin.
 // - **The role prompt goes over the protocol** (`developerInstructions`), never argv or a file in
 //   the workspace (spec §4.6). Budget facts go in each turn's first input item (§4.1), not here.
 // - **Commands are Finisher's** (Decision 9): Codex's shells are off; a role that may run
@@ -81,35 +90,108 @@ export interface CodexLaunchOptions {
   readonly host?: boolean;
 }
 
+/** How Finisher treats one default-on feature of the pin (Decision 6 as amended). */
+export type FeaturePolicy = "off" | "default";
+
 /**
- * The default-on features of the 0.167.0 pin Finisher keeps on, each for a reason. Every other
- * `true` row of `features.txt` gets `--disable` (when unsure: off; the probe reads every value
- * back, Task 8). Task 0 (unsigned) on 0.167.0: all 66 `--disable`s are accepted under
- * `--strict-config` and `config/read` reports each `false`.
- *
- * - `api_key_model_discovery` (stable): `model/list` lists an API-key account's models from the
- *   API instead of only the bundled catalogue; Decision 10 discovers models from that list. It
- *   loads nothing and adds no tool.
- * - `content_item_kinds` (stable): typed content items in tool outputs; Finisher's `shell`
- *   answer is a `contentItems` list (`inputText`, Decision 9). Kept so that answer reaches the
- *   model as built. TODO(7E Task 0 Step 3): confirm the signed-in `shell` round trip with it on.
- * - `item_ids` (removed): items carry ids, which the mapper keys every event on (Decision 14);
- *   the pin ignores `--disable` for it (`experimentalFeature/list` still reports it on).
- * - `sqlite` (removed): the state database under `CODEX_HOME` that thread persistence and
- *   `thread/resume` use (Decisions 12, 17); a removed switch gates nothing to turn off.
- * - `steer` (removed): `turn/steer` joining a running turn (Decision 13, owner Q4(a)); a removed
- *   switch gates nothing to turn off, and turning it off could only lose steer.
- *
- * Every other removed row (`collaboration_modes`, `realtime_conversation`, `resize_all_images`,
- * `terminal_resize_reflow`, `tool_search_always_defer_mcp_tools`, `tui_app_server`,
- * `worktrees`) is disabled anyway: harmless, and off if a re-pin revives it.
+ * Every `true` row of the 0.167.0 pin's `features.txt`, classified (Decision 6 as amended,
+ * 2026-11-14). `off` rows get `--disable` (a `sessionFlags` value, above the user's
+ * `config.toml`); `default` rows are left to the user's configuration or Codex's default, as in
+ * the plain CLI. `every_feature_row_is_classified` fails on a row a re-pin adds.
  *
  * Read back on 0.167.0 (unsigned, Task 7): `config/read` reports every `--disable` as `false`,
  * but `experimentalFeature/list` still reports `unified_exec` and six removed rows enabled.
  * TODO(7E Task 0 Step 3): whether Codex offers `unified_exec` to the model with `shell_tool`
  * off; Task 8's probe must not take `config/read` alone as proof for it.
  */
-export const ALLOWED_FEATURES: ReadonlySet<string> = new Set(["api_key_model_discovery", "content_item_kinds", "item_ids", "sqlite", "steer"]);
+export const FEATURE_POLICY: Readonly<Record<string, FeaturePolicy>> = {
+  // Codex's own shell: commands are Finisher's `shell` (Decision 9).
+  shell_tool: "off",
+  unified_exec: "off",
+  unified_exec_tty: "off",
+  write_stdin_approval: "off",
+  shell_snapshot: "off",
+  // Code run outside Finisher's `shell`; the host binary is not shipped.
+  code_mode_host: "off",
+  code_mode_interrupt: "off",
+  // Native subagents bypass Finisher's subagents, budgets and branches (with `agents.enabled=false`).
+  multi_agent: "off",
+  // Approvals reviewed by a model, not by Finisher.
+  guardian_approval: "off",
+  guardian_reuse_parent_compaction: "off",
+  // Acting on the host outside the tools Finisher routes.
+  computer_use: "off",
+  browser_use: "off",
+  browser_use_external: "off",
+  browser_use_full_cdp_access: "off",
+  browser_annotation_api: "off",
+  in_app_browser: "off",
+  in_app_local_automation: "off",
+  // Another binary, or a process outside the session.
+  in_app_updates: "off",
+  daemon_auto_start: "off",
+  // An item and a spend Finisher does not map.
+  image_generation: "off",
+  // A skill would bring in and start an MCP server, which runs with the app server's grant.
+  skill_mcp_dependency_install: "off",
+  // Sign-in flows are the user's, never through Finisher; Bedrock is refused (Decision 11).
+  auth_elicitation: "off",
+  bedrock_setup_wizard: "off",
+  // Changes the interrupt Decision 16 relies on.
+  instant_interrupt: "off",
+  // TODO(owner O9): effect not known; built `off` until shown harmless (plan Q15).
+  view_image: "off",
+  sleep_tool: "off",
+  goals: "off",
+  fast_mode: "off",
+  ultrafast_mode: "off",
+  workspace_dependencies: "off",
+  in_app_chat: "off",
+  in_app_dictation: "off",
+  in_app_voice: "off",
+  cli_daybreak: "off",
+  mentions_v2: "off",
+  prediction_preserve_parent_tools: "off",
+  api_key_cyber_access_programs: "off",
+  // The user's extensions and how their tools are offered (spec §8.6.4).
+  hooks: "default",
+  plugins: "default",
+  apps: "default",
+  remote_plugin: "default",
+  plugin_discovery_prefetch: "default",
+  plugin_sharing: "default",
+  skill_search: "default",
+  mcp_oauth_refresh_coordination: "default",
+  tool_call_mcp_elicitation: "default",
+  tool_suggest: "default",
+  incremental_tools: "default",
+  deferred_tool_world_state: "default",
+  // Transport and model behaviour: no tool or actor.
+  enable_request_compression: "default",
+  unbounded_connection_retries: "default",
+  system_proxy_fallback: "default",
+  compaction_image_budget: "default",
+  reasoning_effort_override: "default",
+  // `removed` on 0.167.0: no-ops on the pin.
+  collaboration_modes: "default",
+  realtime_conversation: "default",
+  resize_all_images: "default",
+  terminal_resize_reflow: "default",
+  tool_search_always_defer_mcp_tools: "default",
+  tui_app_server: "default",
+  worktrees: "default",
+  // Items carry ids, which the mapper keys every event on (Decision 14; removed, `--disable` ignored).
+  item_ids: "default",
+  // The state database thread persistence and `thread/resume` use (Decisions 12, 17; removed).
+  sqlite: "default",
+  // `turn/steer` joining a running turn (Decision 13, owner Q4(a); removed).
+  steer: "default",
+  // `model/list` lists an API-key account's models from the API (Decision 10); adds no tool.
+  api_key_model_discovery: "default",
+  // Typed content items in tool outputs: Finisher's `shell` answer is a `contentItems` list.
+  // TODO(7E Task 0 Step 3): confirm the signed-in `shell` round trip with it on.
+  content_item_kinds: "default",
+};
 
 /** The role tool names that map to a Codex tool. */
 const SHELL_NAMES: ReadonlySet<string> = new Set(["fin", "Bash"]);
@@ -153,9 +235,10 @@ export function codexTools(allow: readonly string[] | undefined): CodexTools {
 
 /**
  * The features of a `features list` output (`name  stage  default`, the stage one or two words)
- * that are on by default and not in `ALLOWED_FEATURES`, in the file's order. Throws `INTERNAL`
- * for a row whose default is neither `true` nor `false`, or a text with no rows: a list that
- * cannot be read cannot prove anything off.
+ * that are on by default and `off` in `FEATURE_POLICY`, in the file's order. Throws `INTERNAL`
+ * for a default-on row the table does not classify (decided at the re-pin, never by default),
+ * a row whose default is neither `true` nor `false`, or a text with no rows: a list that cannot
+ * be read cannot prove anything off.
  */
 export function disabledFeatures(text: string): string[] {
   const out: string[] = [];
@@ -168,7 +251,10 @@ export function disabledFeatures(text: string): string[] {
       throw finError("INTERNAL", "the pinned Codex feature list has a row that is not `name stage default`", { row: line.slice(0, 120) });
     }
     rows++;
-    if (last === "true" && !ALLOWED_FEATURES.has(name)) out.push(name);
+    if (last !== "true") continue;
+    const policy = Object.hasOwn(FEATURE_POLICY, name) ? FEATURE_POLICY[name] : undefined;
+    if (policy === undefined) throw finError("INTERNAL", `the pinned Codex turns on ${name}, which Finisher has not classified`, { feature: name.slice(0, 80) });
+    if (policy === "off") out.push(name);
   }
   if (rows === 0) throw finError("INTERNAL", "the pinned Codex feature list is empty", {});
   return out;
@@ -186,27 +272,24 @@ export function codexPinFacts(): CodexPinFacts {
 /** The committed `features list` output of `version` (`vendor/codex/<version>/features.txt`). */
 export const pinnedFeatures = (version: string): string => readFileSync(new URL(`${version}/features.txt`, VENDOR), "utf8");
 
-/** The sign-in store and Codex's own housekeeping: what a person's state and the network never get. */
-const HOUSEKEEPING_CONFIG = [
-  'cli_auth_credentials_store="file"',
-  "project_doc_max_bytes=0",
-  "project_doc_fallback_filenames=[]",
-  "check_for_update_on_startup=false",
-  "analytics.enabled=false",
-  'history.persistence="none"',
-];
-/** What Codex would load or write under `CODEX_HOME` at start (0.167.0 writes `skills/.system/` unless bundled skills are off). */
-const LOADERS_OFF_CONFIG = ["skills.bundled.enabled=false", "mcp_servers={}", "agents.enabled=false"];
+/**
+ * The `-c` overrides of every Codex app server Finisher starts that do not depend on a session
+ * (Decision 4 as amended): the pin never looks for another version, the project's `AGENTS.md`
+ * stays out (TODO(owner O1): the decision's literal reading would load it), native subagents are
+ * off. Detection's short one uses these alone (`codex/detect.ts`), an instance adds its own.
+ */
+export const FIXED_CONFIG: readonly string[] = ["check_for_update_on_startup=false", "project_doc_max_bytes=0"];
+const SUBAGENTS_OFF = "agents.enabled=false";
+
+/** Detection's overrides: the fixed ones and native subagents off. */
+export const DETECT_CONFIG: readonly string[] = [...FIXED_CONFIG, SUBAGENTS_OFF];
 
 /**
- * The `-c` overrides of every Codex app-server Finisher starts that do not depend on a session:
- * detection's short one uses these alone (`codex/detect.ts`), an instance adds its own.
+ * `app-server` over stdio with each `-c` of `config` and each `--disable` (Decision 4's order);
+ * `--strict-config` only when `strict` (the probe's throwaway home, Decision 4 as amended).
  */
-export const ISOLATING_CONFIG: readonly string[] = [...HOUSEKEEPING_CONFIG, ...LOADERS_OFF_CONFIG];
-
-/** `app-server` over stdio under `--strict-config`, with each `-c` of `config` and each `--disable` (Decision 4's order). */
-export function appServerArgs(config: readonly string[], disabled: readonly string[]): string[] {
-  return ["app-server", "--listen", "stdio://", "--strict-config", ...config.flatMap((c) => ["-c", c]), ...disabled.flatMap((f) => ["--disable", f])];
+export function appServerArgs(config: readonly string[], disabled: readonly string[], strict = false): string[] {
+  return ["app-server", "--listen", "stdio://", ...(strict ? ["--strict-config"] : []), ...config.flatMap((c) => ["-c", c]), ...disabled.flatMap((f) => ["--disable", f])];
 }
 
 /** A TOML basic string (`-c` values are TOML): JSON's escapes are TOML's, plus DEL. */
@@ -278,21 +361,23 @@ export function codexLaunch(s: Session, spec: SessionSpec, probe: CodexProbe, os
   // The session environment (`HOME` = `tmp/home`, `SHELL`, no `CODEX_HOME`) is the sandbox's; a
   // Codex process adds `NO_COLOR` only, and the whole is held to the contract. A session's app
   // server is the CLI process (`cliHome`, plan 7D Task 19): the sandbox gives it `finisherd`'s
-  // own `HOME` and `CODEX_HOME` at spawn and checks them in CLI mode. TODO(7E Task 9R): the rest
-  // of Decision 4's isolation config on the user's own home.
+  // own `HOME` and `CODEX_HOME` at spawn and checks them in CLI mode (Decision 5 as amended).
+  // TODO(owner O7): the CLI process's environment is §8.5's allow-list, not `finisherd`'s whole one.
   const env = { NO_COLOR: "1" };
   assertSpawnEnv(env, s, os);
   assertSessionEnv({ ...spec.env, ...env }, s, { extra: harnessExtra("codex"), platform: os, ...(o.host === true ? { host: true } : {}) });
   const disabled = disabledFeatures(o.features ?? pinnedFeatures(pinned));
   const config = [
-    ...HOUSEKEEPING_CONFIG,
+    ...FIXED_CONFIG,
     `web_search="${tools.webSearch ? "live" : "disabled"}"`,
     'shell_environment_policy.inherit="none"',
-    // Only for commands Codex would run itself, which Decision 9 removes: §8.5's environment.
+    // Only for commands Codex would run itself, which Decision 9 removes: the session's own
+    // environment (`HOME` = `tmp/home`, no `CODEX_HOME`), never the app server's.
     `shell_environment_policy.set=${tomlTable(spec.env)}`,
-    ...LOADERS_OFF_CONFIG,
+    SUBAGENTS_OFF,
   ];
-  const argv = [o.binary ?? codexBinary(), ...appServerArgs(config, disabled)];
+  // TODO(owner O6): the pinned Codex on a home the user's own (maybe newer) Codex also uses.
+  const argv = [o.binary ?? codexBinary(), ...appServerArgs(config, disabled, o.host === true)];
   const startParams: Closed<ThreadStartParams> = {
     cwd,
     model: spec.model,

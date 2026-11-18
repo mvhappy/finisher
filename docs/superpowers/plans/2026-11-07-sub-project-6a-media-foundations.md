@@ -36,7 +36,7 @@
   - `fin-node` links `fin-media` and `fin-container`, never `fin-codecs`, `fin-compositor`, `fin-shm` or `wgpu`;
   - only `fin-workers` links `fin-compositor` and `fin-codecs`;
   - `fin-workers` links `fin-fonts` only with `default-features = false` (no HTTP, no TLS: workers never fetch).
-- **No job machinery here.** Spawning, the kill tree, liveness, retries, poison handling, job persistence, `jobs.*` and `fin wait` are 5C's (cp §6). This plan adds a family and a kind; if a needed 5C feature is missing, the task stops and records it in `TASKS.md` instead of building a local substitute.
+- **No job machinery here.** Spawning, the kill tree, liveness, retries, poison handling, job persistence, `jobs.*` and `fin wait` are 5C's (cp §6). This plan adds a family and a kind; if a needed 5C feature is missing, the task stops and records it in the branch's `.work/` handoff file instead of building a local substitute.
 - **Workers never start processes** (spec §2.9). A test in Task 11 checks that the `media` family starts no child process.
 - **Primitive ops live only in `fin-core`.** 6A adds no op. Rules that `fin-core` documents (the base box, transition looks) are doc comments and constants in `eval/plan.rs`, not ops.
 - **TypeScript model types are generated, never hand-written.** Every wire type here (`MediaInfo`, media job params and results, `LookResult`, capability types, the `job.done` media fields) derives `JsonSchema` and is added to `crates/fin-store/examples/export_schema.rs`; then `pnpm --filter @finisher/core-types generate`.
@@ -57,7 +57,7 @@
 - Commits use Conventional Commits, author `mvhappy <333925574+mvhappy@users.noreply.github.com>`, trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - Prefix shell commands with `rtk`, after `source .superpowers/env.sh` (Node 24 once the switch item lands). Builds may set `CARGO_TARGET_DIR` to a large volume.
 - **The repo is public:** no host names, IPs, user names or key names in tracked files. Cross-host notes stay in `archive/hosts.md`; benchmarks go in `archive/`.
-- **Tracker:** each task ticks its line in `TASKS.md` under "Sub-project 6A", in the same commit. Task 1 adds the section.
+- **Tracker:** each task ticks its line in the branch's `.work/` handoff file, in the same commit. Task 1 adds the section.
 - **Batches** (each green before the next):
   - **6A-1** (ready now; needs nothing from 5C):
     - A, crates, gates and media types: Tasks 1–3;
@@ -102,7 +102,7 @@
 - Create: `crates/fin-media/`, `crates/fin-container/`, `crates/fin-codecs/`, `crates/fin-compositor/`, `crates/fin-shm/` (each with `Cargo.toml` using the workspace package fields and `publish = false`, and a `lib.rs` stub with its module doc from spec §18).
 - Modify: root `Cargo.toml` (`default-members`; `[workspace.dependencies] libm = "=0.2.16"`, and every crate that uses `libm` takes it from the workspace).
 - Create: `third_party/native.json`, `third_party/runtime.json`, `scripts/check-native-deps.mjs` + test, `scripts/check-runtime-libs.mjs` + test, `scripts/check-crate-deps.mjs` + test. Modify: `scripts/gates.mjs`, `scripts/check-wasm-deps.mjs` (add `fin-media`, `fin-container`), `THIRD_PARTY_NOTICES.md` (a "Native libraries" heading and the MPL-2.0 §3.2 statement for symphonia when it arrives in 6C).
-- Modify: `TASKS.md` (section "Sub-project 6A" listing Tasks 1–16 under 6A-1 and 6A-2).
+- Modify: the branch's `.work/` handoff file (section "Sub-project 6A" listing Tasks 1–16 under 6A-1 and 6A-2).
 
 **`third_party/native.json`:**
 ```json
@@ -313,7 +313,7 @@ pub fn capabilities() -> Capabilities; // 6A: av1 decode sw, av1 encode sw, othe
 - `FrameReader` random access in shuffled order equals sequential decode (bit-exact planes);
 - a truncated sample is `DECODE_FAILED` without panic; encoder determinism (same input and settings → identical bytes with 1 thread).
 
-**Benchmark (archive only):** `rav1d` vs dav1d (`archive/sp6/av1-decode.md`): 1080p and 540p decode fps on each OS. If `rav1d` is more than 15 % slower or fails any test, record it and open the dav1d FFI follow-up in TASKS (spec §6.4).
+**Benchmark (archive only):** `rav1d` vs dav1d (`archive/sp6/av1-decode.md`): 1080p and 540p decode fps on each OS. If `rav1d` is more than 15 % slower or fails any test, record it and open the dav1d FFI Gitea issue (spec §6.4).
 
 - [ ] **Steps:** submodule and build, tests, implementation, `rtk cargo deny check`, native gate, three gates → PASS. **Commit** `feat(codecs): software AV1 decode (rav1d) and encode (SVT-AV1 from pinned source)`.
 
@@ -530,7 +530,7 @@ prepareMediaJob(projectId: string, branch: string, timeline: string, at: string[
 ### Task 16: Spec, tracker and cross-platform validation (controller-run; needs hosts) — tier: opus (controller)
 
 **Files:**
-- Modify: `docs/specs/2026-11-07-sub-project-6-media-engine-design.md` (status line, "as built" notes for §3, §6.1, §6.3, §6.4, §10.2, §13.2 with measured T1 numbers per adapter), `docs/specs/2026-11-01-finisher-architecture-design.md` §27 (a pointer item for 6A), `TASKS.md`.
+- Modify: `docs/specs/2026-11-07-sub-project-6-media-engine-design.md` (status line, "as built" notes for §3, §6.1, §6.3, §6.4, §10.2, §13.2 with measured T1 numbers per adapter), `docs/specs/2026-11-01-finisher-architecture-design.md` §27 (a pointer item for 6A).
 - Archive only: `archive/sp6/6a-validation.md` (numbers, hosts by role, never by name).
 
 **Validation rows** (each on macOS arm64, Windows 11 x64 with a discrete GPU, Linux x64 (kernel ≥ 6.2, D31) with an Intel iGPU, the software adapters, and the D31-minimum machine of spec §14 where available):

@@ -11,7 +11,7 @@ code changed. Read for it: the integration branch `sp4c-edit-breadth` (7D landed
 (7E Task 10, paused WIP `a6e186dc`); spec `docs/specs/2026-11-07-sub-project-7-agent-runtime-design.md`
 §4.5, §4.6, §7.1–7.4, §8.5, §8.6, §12.3; plan 7E Global Constraints, Decisions 4–21, Frozen
 interfaces, Review Focus, Tasks 9R–14; plan 7D Decisions 4, 18, 20, 21 and Tasks 13, 18, 19;
-`TASKS.md` 7E section and "Readiness audit 2026-11-16: backlog"; the code in
+the Gitea issues labelled 7E and AGENT (readiness audit 2026-11-16 rows); the code in
 `apps/finisherd/src/agent/{claude,codex,cli}/*`, `agent/permissions.ts`, `agent/settings.ts`,
 `agent/provider-requests.ts`, `crates/fin-agent-fakes/src/{claude,codex}/*`; the committed schema
 `vendor/codex/0.167.0/schema/` and `features.txt`. Byte offsets below are into the Claude Code
@@ -25,7 +25,8 @@ Tasks 10, 11, 13, 14). Each carries a pointer to this plan where its Decisions c
 
 ## Contents
 
-- Owner decisions (D2a, D2b, manual mode) and the 2026-11-18 answers (Q1–Q6, Q-A–Q-C, journal)
+- Owner decisions (D2a, D2b, manual mode) and the 2026-11-18 answers (Q1–Q6, Q-A–Q-C, journal,
+  Q-W Windows)
 - What the binaries say
 - §0 Decisions taken in this plan (AM-1 … AM-18)
 - §1 Task AM-0: shared seams and all shared docs
@@ -64,7 +65,8 @@ each operation, but what's classified as fine by classifier is fine for us"):
 
 The re-plan's six questions are answered; each answer is a decision below and is written
 "owner, 2026-11-18" wherever it lands. The review of this plan raised four more, also answered the
-same day (§0.2); no owner question is open.
+same day (§0.2), as is the Windows question Q-C left to research (Q-W, §0.2); no owner question is
+open.
 
 | Q | Answer (owner, 2026-11-18) | Where it is built |
 |---|---|---|
@@ -81,8 +83,9 @@ same day (§0.2); no owner question is open.
 |---|---|---|
 | **Q-A** Claude Code's `Bash` and the user's shell rc | **Accepted for Claude Code**, as Q5(b) for Codex: one rc-exports trade-off for both CLIs. | AM-15; trade-off 12 and the README (AM-0); Task 20's tests |
 | **Q-B** Claude Code's `Bash` outside `READY` (O5 keeps the CLI process `direct` off Windows) | **Use Claude Code's own Bash sandbox, turned on through Finisher's settings, if 2.1.321 has one.** 7D Task 18 checks whether it exists and how it is configured; Task 20 wires it on by default when it does. If it does not exist, `Bash` runs unconfined, recorded as a residual. | AM-18; Task 18's check; Task 20 item 12; R1, trade-off 11 |
-| **Q-C** Git Bash and the AppContainer on Windows | **Delete Finisher's brokered shell in Task 20** (`cli/shell-tool.ts`, the `mcp-host` shell and their wiring), with nothing kept dark. On Windows each CLI uses whatever sandbox it provides; until a separate research job reports on permissively licensed Windows sandbox options, Windows is "the CLI's own sandbox, or unconfined, recorded as a residual". Task 20 builds no Windows sandbox. 7C Task 16's Windows AppContainer plan conflicts with Git Bash and waits on that research. | AM-13, AM-14, AM-18; Task 20 item 3; R6 |
+| **Q-C** Git Bash and the AppContainer on Windows | **Delete Finisher's brokered shell in Task 20** (`cli/shell-tool.ts`, the `mcp-host` shell and their wiring), with nothing kept dark. Its interim Windows answer ("the CLI's own sandbox, or unconfined", pending research) is **superseded by Q-W** below. | AM-13; Task 20 item 3 |
 | **B2** Harness decisions and the training journal | **Session nodes only**; training capture does not see harness decisions for now. Journaling them is a separate Gitea issue, not part of this plan. | AM-3; AM-0 |
+| **Q-W** Windows: how each CLI is confined | **"Do it as Claude Code itself"** (owner, 2026-11-18): on Windows each CLI behaves as the plain CLI does. *Claude Code:* on native Windows its `Bash` runs through Git Bash, **unsandboxed** (Claude Code's own sandbox covers macOS, Linux and WSL2 only); on macOS, Linux and WSL2 it uses its own sandbox (`sandbox.enabled` through `--settings`, Q-B). *Codex:* its own Windows sandbox under `sandbox_mode = "workspace-write"` (the `[windows] sandbox` key), with whatever implementation Codex picks or recommends by default; Finisher adds no probe or setup flow and only surfaces Codex's notices. *Finisher:* no AppContainer of its own around either CLI on Windows (7C Task 16 no longer applies to the CLI processes; nothing in 7E-2 depends on it); the brokered shell is deleted (Q-C). **Residual, stated plainly:** on native Windows Claude Code's commands run unsandboxed, as the user. Not built now: a strict mode passing `sandbox.failIfUnavailable` (Gitea issue #49); srt-win, MXC or any other third-party Windows sandbox (issue #51, revisited when Claude Code ships a Windows sandbox or microsoft/mxc#1061, MSYS in MXC, is fixed). Why: no sandbox today runs Git Bash with strong isolation. | AM-13, AM-14, AM-18; Task 20 items 10–12; Task 9S item 8; R6; §5 (AM-0's text, flagged there) |
 
 ## What the binaries say
 
@@ -160,8 +163,8 @@ The owner's decisions fix the shape; these fix the details. Each is cited by the
     (`nativeShell`, AM-7) whose `unconfined` is set, the managed `UNCONFINED_SHELL_RULE` ask
     (`permissions.ts:225`, `sandbox.notEnforced`) still applies after a lifted `harness.ask`, and a
     managed ask is never lifted. So a remembered allow never lifts a native-shell card there, and
-    for Claude Code's `Bash` that is always the case off Windows under O5 (its CLI process runs
-    `direct`). AM-0 therefore decides such a request under `sandbox.notEnforced` directly (before
+    for Claude Code's `Bash` that is always the case (off Windows under O5 its CLI process runs
+    `direct`; on Windows every CLI process runs `direct`, Q-W). AM-0 therefore decides such a request under `sandbox.notEnforced` directly (before
     `harness.ask`), and the card **offers no "remember"**: its server-written subject carries
     `remember: false` (`approvals.ts` `subjectOf`), clients hide the option, and
     `agent.approval.answer` with `remember` on it is refused `INVALID_REQUEST {reason:
@@ -239,7 +242,9 @@ The owner's decisions fix the shape; these fix the details. Each is cited by the
   this host (Linux without a usable `bwrap`, nested Landlock or Seatbelt):
   `sandbox: "danger-full-access"`, `approvalPolicy: "untrusted"` in both modes, so non-safe
   commands still reach the guardian or the user, with `notice {codexSandbox: "unavailable"}` per
-  session. `GRANULAR` and Decision 7's `unverifiedExec` refusal go.
+  session. *On Windows* (owner, 2026-11-18, Q-W) the same per-mode parameters apply, with no probe
+  and no fallback: Codex's own Windows sandbox runs as the plain CLI's (Task 9S item 8).
+  `GRANULAR` and Decision 7's `unverifiedExec` refusal go.
 - **AM-9 Codex's shell only for roles that run commands; its snapshot with it.** `shell_tool`,
   `unified_exec`, `unified_exec_tty`, `write_stdin_approval` and `shell_snapshot` become a `role`
   row in `FEATURE_POLICY`: the Codex default when the role's allow-set names `fin` or `Bash`,
@@ -274,7 +279,9 @@ The owner's decisions fix the shape; these fix the details. Each is cited by the
   Claude home (§8.6.3). **Off Windows under O5's default the CLI process itself runs `direct`**
   (2.1.321 rewrites `~/.claude.json` by temp-and-rename in `$HOME`, which no grant covers, spec
   §8.6.3), so `READY` is not `Bash`'s fix there: its confinement is Claude Code's own Bash sandbox
-  where 2.1.321 has one (AM-18, owner, 2026-11-18, Q-B), else none, recorded as a residual. Its
+  where 2.1.321 has one (AM-18, owner, 2026-11-18, Q-B), else none, recorded as a residual. **On
+Windows the CLI process runs `direct` too** (no Finisher AppContainer, owner, 2026-11-18, Q-W) and
+Claude Code has no sandbox there, so `Bash` runs through Git Bash unsandboxed, as the user. Its
   `fin` writes carry no `FIN_CALL` and are attributed by inference
   (AM-5); `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` stays, so no command outlives its window. The
   CLI's own `Bash` timeout and output cap apply. Plan 7D Decision 21 and owner question O8 are
@@ -291,12 +298,16 @@ The owner's decisions fix the shape; these fix the details. Each is cited by the
   for the server"), and a Claude Code session on Windows is refused `PROVIDER_UNAVAILABLE
   {harness: "claudeCode", reason: "gitBashMissing"}` with the same fix (`TODO(7D Task 18)`:
   whether 2.1.321 starts at all without it; if it does, a role that runs no commands may start).
-  **Windows sandboxing (owner, 2026-11-18, Q-C):** each CLI uses whatever sandbox it provides
-  (Claude Code's Bash sandbox if it has one on Windows, AM-18; Codex's own Windows sandbox, 7E
-  Task 15); otherwise its commands run unconfined, recorded as a residual. Task 20 builds no
-  Windows sandbox. Git Bash cannot start in an AppContainer (arch §27.6), so 7C Task 16's Windows
-  AppContainer plan for the CLI process conflicts with it and waits on a separate research job into
-  permissively licensed Windows sandbox options (R6).
+  **Windows sandboxing (owner, 2026-11-18, Q-W: "do it as Claude Code itself"):** each CLI
+  behaves as the plain CLI does. Claude Code's `Bash` runs through Git Bash **unsandboxed**
+  (Claude Code's own sandbox covers macOS, Linux and WSL2 only; AM-18 writes no sandbox keys on
+  native Windows and the instance reports `notice {bashSandbox: "unavailable"}` with the residual);
+  Codex's commands run in Codex's own Windows sandbox (Task 9S item 8). Finisher wraps neither
+  CLI process in an AppContainer: both run `direct` on Windows, and 7C Task 16's Windows
+  AppContainer does not apply to them (it may still confine Finisher's other processes). The Git
+  Bash check above stays. Not built now: a strict mode that passes `sandbox.failIfUnavailable`
+  (Gitea issue #49), and any third-party Windows sandbox (issue #51): no sandbox today runs Git
+  Bash with strong isolation (R6).
 - **AM-15 The user's shell rc reaches agent commands.** *Codex (Q5(b), owner, 2026-11-18):*
   `shell_snapshot` sources the user's shell rc in the app server's environment, so variables the
   user exports there (tokens included) reach Codex's commands, past `shell_environment_policy`
@@ -367,6 +378,12 @@ The owner's decisions fix the shape; these fix the details. Each is cited by the
   (owner, 2026-11-18, Q-B). *The plan author's call, not the owner's:* a sandbox that exists but
   cannot start on this host is treated the same way (notice plus residual), not as a refusal. The
   setting off is the user's choice to run `Bash` unconfined, with `"off"`.
+  **Per OS (owner, 2026-11-18, Q-W):** Claude Code's own sandbox covers macOS, Linux and WSL2
+  (`sandbox.enabled`, passed in the session settings through `--settings`); there the above holds.
+  On native Windows it has none: Finisher writes no sandbox keys, runs no proof, reports
+  `notice {bashSandbox: "unavailable"}` and the "`Bash` runs unconfined" residual, and does not
+  refuse the session. `sandbox.failIfUnavailable` is never passed (a user-requested strict mode
+  that would pass it is Gitea issue #49, not built).
 
 ---
 
@@ -409,7 +426,7 @@ deviations recorded, spec §28 for 7D Task 20) is plan 7E Task 19's, after both 
   principal, and a CLI's own decision opens no card.
 - `README.md`: all of §5.10. Spec: all of §5 (§4.5, §4.6, §7.1, §7.3 but AM-Q6's paragraph, §7.4,
   §8.5, §8.6.2, §8.6.3, §8.6.4 with trade-offs 11 and 12 and their §22 rows, §8.6.5, §12.3) and
-  arch §27.6's open line. `TASKS.md`: the audit rows of §6 and this task's line.
+  arch §27.6's open line. Gitea: the audit-row issues of §6 (comment or close them).
 
 **Carriers.** `finalAsk` and `nativeShell` are **derived by the runtime per harness**, not sent by
 adapters: `finalAsk` is true for every request of a CLI harness (`claudeCode`, `codex`) in either
@@ -502,7 +519,7 @@ and a new `runner/auto.rs` holding all new fake logic (`runner.rs` is 593 lines 
 dispatch lines, moving code out if it must); `crates/fin-agent-fakes/tests/fake_claude_auto.rs`
 (and the existing `fake_claude_mcp_tools.rs`, `fake_claude_bash_transcript.rs` where the shell
 moves); `scripts/e2e/claude{,-lib,-script}.mjs`; plan 7D (Task 20's line, the Decision notes);
-`TASKS.md` 7D section; one line of `agent/provider-requests.ts` (`claudeCode` joins
+the 7D Gitea issues; one line of `agent/provider-requests.ts` (`claudeCode` joins
 `HARNESS_POLICY`, AM-0) with the Claude Code test updates it causes (`agent-claude-permissions.test.ts`
 `:465`, `:482` and every other policy-allow expectation, `scripts/e2e/claude*`). **Not** the spec or
 the README (AM-0 wrote them) or `wiring.ts`.
@@ -596,6 +613,10 @@ the README (AM-0 wrote them) or `wiring.ts`.
     environment and a file probe, testable on every OS), `detect.ts` calls it on Windows; the
     providers line and the session refusal carry the fix; `sandbox-env.ts` admits
     `CLAUDE_CODE_GIT_BASH_PATH` for the CLI process. The README text is AM-0's (§5.10).
+    **No Finisher sandbox on Windows** (Q-W): the Claude Code CLI process launches `direct` on
+    Windows whatever `READY` says (as off Windows under O5), item 12 writes no sandbox keys there,
+    and each instance reports `notice {bashSandbox: "unavailable"}` and item 11's unconfined-`Bash`
+    residual. The Git Bash check stays.
 11. **The residuals list** (`residuals.ts`): `CLAUDE_CODE_RESIDUALS` gains "classifier-approved calls
     bypass Finisher's checks (§8.6.4 trade-off 11)", "`Bash` runs with the CLI's grant on the Claude
     home and can read its sign-in token", "your shell rc's exports reach agent commands" and, when
@@ -609,7 +630,9 @@ the README (AM-0 wrote them) or `wiring.ts`.
     `checkInit` read back what the CLI reports of it; the probe runs AM-18's proof on this host,
     and only a recorded pass lets the instance emit `notice {bashSandbox: "on"}`;
     `fake-claude` models the keys as 2.1.321 has them. Where it has none: no keys, `notice
-    {bashSandbox: "unavailable"}`, and item 11's residual. No Windows sandbox is built here (Q-C).
+    {bashSandbox: "unavailable"}`, and item 11's residual. On native Windows: always the "has none"
+    branch (Claude Code's sandbox covers macOS, Linux and WSL2 only; Q-W); no Windows sandbox is
+    built here and `sandbox.failIfUnavailable` is not passed (issue #49).
     If Task 18 has not reported when the rest of Task 20 is done, Task 20 lands without this item
     and the item follows as its own commit under the same task.
 
@@ -692,7 +715,10 @@ whether a prompt is sent the way 2.1.321 does, in this order:
   `windows_git_bash_found_by_env`, `windows_git_bash_found_beside_git`,
   `windows_git_bash_missing_reported_with_fix`, `windows_session_refused_without_git_bash`,
   `git_bash_not_checked_off_windows`, `git_bash_path_admitted_to_cli_env` (and a wrong value
-  refused by `EXTRA_VALUES`). `agent-claude-budget.test.ts`: `classifier_cost_charged_as_reported`
+  refused by `EXTRA_VALUES`). `agent-claude-launch.test.ts` (Q-W): `windows_cli_runs_direct`
+  (a stubbed `READY` naming Windows still launches the CLI process `direct`),
+  `windows_writes_no_sandbox_keys`, `windows_bash_sandbox_unavailable_notice_and_residual`,
+  `fail_if_unavailable_never_passed`. `agent-claude-budget.test.ts`: `classifier_cost_charged_as_reported`
   (pinned: Finisher charges what `result.usage`, `modelUsage` and `total_cost_usd` report;
   classifier calls outside them are not charged, `TODO(7D Task 18)`, R4).
   `agent-claude-residuals.test.ts`: the new entries, the unconfined-`Bash` one only when the
@@ -710,7 +736,8 @@ whether a prompt is sent the way 2.1.321 does, in this order:
   a denied-then-completed call not killed; `finalAsk` dropped for escalations; classifier denials
   left silent; manual every-call ask dropped; `Bash` given to a role without commands;
   `mcp__finisher__shell` still served; the attribution window opened at the allow; the Git Bash
-  check skipped on Windows; the fake's default-mode prompt rule (§2.2 item 4) reverted.
+  check skipped on Windows; the fake's default-mode prompt rule (§2.2 item 4) reverted; the
+  sandbox keys written on Windows; the Windows CLI process put in a sandbox profile.
 - [ ] **Step 2: Implement.** **Step 3:** `rtk cargo test -p fin-agent-fakes`, `rtk cargo clippy -p
   fin-agent-fakes --all-targets -- -D warnings`, `FIN_REQUIRE_SERVER=1 rtk pnpm test`, `rtk pnpm
   gates`, `rtk pnpm e2e` → PASS. **Commit** `feat(agent): Claude Code auto mode and its own Bash by
@@ -726,7 +753,12 @@ whether a prompt is sent the way 2.1.321 does, in this order:
   keys; what it confines and how; any host helper it needs; `fin`'s reach to each `FIN_SERVER`
   kind from inside it; per-call escapes; its effect on the classifier; Windows; and what it does itself
   when the sandbox fails to start: falls back to running unsandboxed silently, or errors, with the
-  stream lines of each, so the probe's proof and the instance can tell them apart). `TASKS.md`'s 7D section: this task's line, and 7C Task 16's line gains R6.
+  stream lines of each, so the probe's proof and the instance can tell them apart). Gitea: the 7D
+  issues this task touches; 7C Task 16's issue (#189) gains "*Owner, 2026-11-18 (Q-W):* the agent
+  CLIs' processes are not in its Windows AppContainer; on Windows they run `direct` and use their
+  own sandbox (Codex) or none (Claude Code's `Bash`), so neither CLI depends on this task (R6)";
+  and the S8 line "Claude Code's Bash tool (Git Bash/MSYS) cannot start in an AppContainer →
+  decide the Windows shell-tool design" is ticked as decided by Q-W.
 - **Review focus (codex-o):** (1) no `ask` rule in an auto-mode settings file and no path back to
   one; (2) every request that reaches Finisher meets 7B, the guard and then a person by default;
   (3) the backstop kills exactly AM-4's stray set and never a classifier allow; (4) manual mode's
@@ -737,7 +769,8 @@ whether a prompt is sent the way 2.1.321 does, in this order:
 
 **Acceptance:** the e2e scenario passes in both modes; a role without commands has no `Bash`; a
 classifier allow is a recorded node and never a kill; a Windows host without Git Bash gets the
-fix, not a broken session.
+fix, not a broken session; on Windows the CLI runs `direct` and every instance names the
+unsandboxed-`Bash` residual.
 
 ---
 
@@ -748,8 +781,8 @@ fix, not a broken session.
 9R is built (`b41f869c`..`bb5dc41a`) and XCUT-6 is fixed on its branch (`9ec1131c`: integration,
 with 7D landed, merged into it; `homeOverlapProblem` kept; no `TODO(7E Task 9R)` left). **Do not
 rewrite it.** It lands on integration as built (its branch shares no file with AM-0 but
-`TASKS.md`; the merge commit deletes its `.work/` handoff), then the new **Task 9S** (§3.3)
-changes what D2b undoes. 9R's own TASKS.md line stays as built, with one added sentence:
+its handoff file; the merge commit deletes its `.work/` handoff), then the new **Task 9S** (§3.3)
+changes what D2b undoes. 9R stays as built (`9ec1131c`); plan 7E's Task 9R gains one sentence:
 "*Amended 2026-11-16 by Task 9S (owner D2b).*"
 
 **Kept from 9R** (unaffected by D2b): the user's own `~/.codex`; the argv's fixed keys
@@ -793,7 +826,8 @@ unclassified (only `true` rows are classified).
 (and its `command/exec/outputDelta` notification), sent by the probe's host instance alone (a
 separate `PROBE_METHODS` set; a session instance refuses it at the call site) to prove Codex's own
 sandbox on this host (§3.3 item 4). Not added (AM-12): `thread/approveGuardianDeniedAction`,
-`thread/guardianReview`, `thread/shellCommand`, `command/exec/write|terminate|resize`.
+`thread/guardianReview`, `thread/shellCommand`, `command/exec/write|terminate|resize`; nor
+`windowsSandbox/readiness` or `windowsSandbox/setupStart` (Q-W: no Finisher setup flow).
 
 **Notifications the generated protocol and `map.ts` must know** (`ServerNotification.json`):
 | Method | Schema | Mapping |
@@ -805,6 +839,7 @@ sandbox on this host (§3.3 item 4). Not added (AM-12): `thread/approveGuardianD
 | `item/autoApprovalReview/completed` | `ItemGuardianApprovalReviewCompletedNotification` (`[UNSTABLE]`): `action` ∈ `command, execve, writeStdin, applyPatch, networkAccess, mcpToolCall, requestPermissions`; `review.status` ∈ `inProgress, approved, denied, timedOut, aborted`; `riskLevel`, `userAuthorization`, `rationale`; `targetItemId?`; `decisionSource: agent` | `harnessDecision {providerId: targetItemId ?? reviewId, decision: approved → allow, else deny, by: "guardian", reason: rationale (≤ 1 KiB), risk}`; a shape that fails to decode is a notice, never a kill (unstable) |
 | `autoApprovalReview/strictReviewRequired` | `StrictReviewRequiredNotification` | `notice {strictReview}` |
 | `guardianWarning` | `GuardianWarningNotification` | `notice {guardianWarning, message capped}` |
+| `windowsSandbox/setupCompleted`, `windows/worldWritableWarning` | `WindowsSandboxSetupCompletedNotification`, `WindowsWorldWritableWarningNotification` | `notice {codexWindowsSandbox, details capped}` (Q-W: surfaced only; nothing stored or acted on) |
 
 **Server → client requests** (`ServerRequest.json`), what Finisher answers:
 | Request | Auto mode | Manual mode |
@@ -839,13 +874,14 @@ launch/probe/protocol tests and `fake-codex`'s config, thread and policy code
    mode's `sandboxPolicy`**: auto (`workspaceWrite`, `networkAccess: false`) and manual
    (`readOnly`, the policy `read-only` + `untrusted` gives a command that needs no approval). It
    (a) writes a file in the probe workspace, (b) tries one outside it, (c) reaches a listener the
-   probe opens **of the kind the session's `FIN_SERVER` will be**: the local Unix socket (or the
-   pipe on Windows) while the session runs `direct`, and **the agent listener's
+   probe opens **of the kind the session's `FIN_SERVER` will be**: the local Unix socket while the
+   session runs `direct`, and **the agent listener's
    `tcp:127.0.0.1:<port>`** (`agent/listener.ts`) where the session is sandboxed, which a
    `networkAccess: false` policy blocks. The task picks the cheapest existing `fin` read command,
    else a fixed `sh` literal. Expected: auto (a) ok, (b) refused, (c) ok; manual (a) refused,
    (b) refused, (c) ok. Recorded per mode as `CodexProbe.codexSandbox: "ok" | "unavailable" |
-   "blocksFin"`. `unavailable` (the sandbox does not start) → AM-8's fallback. `blocksFin`: for a
+   "blocksFin"` (`"notProbed"` on Windows, where the proof is not run: item 8, Q-W).
+   `unavailable` (the sandbox does not start) → AM-8's fallback. `blocksFin`: for a
    socket, `-c sandbox_workspace_write.writable_roots=[<socket dir>]` if that fixes (c) on re-run;
    for loopback TCP, no narrower Codex setting exists (only `network_access=true`, which opens
    every host), so → the fallback (`danger-full-access` + `untrusted`), which is acceptable there
@@ -860,9 +896,21 @@ launch/probe/protocol tests and `fake-codex`'s config, thread and policy code
    `checkConfig` requires each `role`/`reviewer` row as planned (`config/read` features);
    `REQUIREMENT_RULES` gains `autoReview` (§3.1); `allowedApprovalPolicies` and
    `allowedSandboxModes` admit the mode's values (already planned-driven).
-6. **Protocol:** the generator's lists gain §3.2's notifications and `command/exec` (probe);
+6. **Protocol:** the generator's lists gain §3.2's notifications (the two Windows sandbox ones
+   included) and `command/exec` (probe);
    regenerate; drift gate green.
 7. **`fake-codex`** (§3.5 items 1–5, 8–11).
+8. **Windows: Codex's own Windows sandbox, as the plain CLI** (owner, 2026-11-18, Q-W). The
+   thread parameters stay AM-8's (`workspace-write` in auto mode, `read-only` in manual), so Codex
+   runs its commands in its own Windows sandbox, configured by the `[windows] sandbox` key of the
+   user's own `~/.codex/config.toml` (9R) or Codex's default when it is unset. Finisher sets
+   neither `[windows] sandbox` nor `allowedWindowsSandboxImplementations` (whatever implementation
+   Codex picks or recommends by default), never sends `windowsSandbox/readiness` or
+   `windowsSandbox/setupStart` (they stay outside `ALLOWED_METHODS`), offers no setup flow, and
+   on Windows runs no item 4 proof and takes no AM-8 fallback (`CodexProbe.codexSandbox:
+   "notProbed"`). It only surfaces Codex's notices: `windowsSandbox/setupCompleted` and
+   `windows/worldWritableWarning` become `notice {codexWindowsSandbox, …}` (§3.2). The Codex app
+   server runs `direct` on Windows (no Finisher AppContainer; 7C Task 16 does not apply to it).
 
 - [ ] **Step 1: Failing tests:** `agent-codex-launch.test.ts`: `argv_matches_decision_4` per mode
   (auto: no `--disable` of the shell, snapshot or guardian rows for a command role; manual:
@@ -874,13 +922,17 @@ launch/probe/protocol tests and `fake-codex`'s config, thread and policy code
   `thread_answer_matches_plan` per mode, `reviewer_mismatch_refused` (a fake answering `user` for
   `auto_review` and the reverse), `auto_review_requirement_on_manual_refused`,
   `sandbox_proof_recorded` (ok / unavailable / blocksFin, per mode and per `FIN_SERVER` kind:
-  socket, pipe, loopback TCP), `tcp_fin_server_blocked_takes_fallback`, `probe_command_exec_only_on_probe`
-  (a session instance cannot send it), `probe_is_free` (kept). `agent-codex-protocol.test.ts`:
+  socket, loopback TCP; none on Windows), `tcp_fin_server_blocked_takes_fallback`, `probe_command_exec_only_on_probe`
+  (a session instance cannot send it), `probe_is_free` (kept); Windows (item 8, Q-W):
+  `windows_no_sandbox_proof_or_fallback` (`notProbed`, AM-8's parameters unchanged),
+  `windows_sandbox_keys_not_set` (no `[windows]`/`allowedWindowsSandboxImplementations` on the
+  argv or thread), `windows_sandbox_notices_surfaced`, `windows_app_server_runs_direct`. `agent-codex-protocol.test.ts`:
   `ALLOWED_METHODS` golden, `PROBE_METHODS` golden, new notifications decode against the schema.
   Removed: `resume_refused_for_shell_role_without_pin_fact`, the dynamic-tools refusal tests.
   Mutants: the guardian rows disabled in auto; enabled in manual; `auto_review` sent in manual;
   `user` sent in auto; shell rows on for a role without commands; `shell_snapshot` disabled for a
-  command role; the sandbox proof skipped; `command/exec` allowed on a session.
+  command role; the sandbox proof skipped; `command/exec` allowed on a session; a Windows sandbox
+  implementation pinned by Finisher; a Windows setup request sent.
 - [ ] **Step 2: Implement.** **Step 3:** `rtk cargo test -p fin-agent-fakes`, gates, `FIN_REQUIRE_SERVER=1
   rtk pnpm test` → PASS. **Commit** `refactor(agent): Codex's own shell and the guardian by default
   (owner, 2026-11-16)`.
@@ -943,7 +995,7 @@ execpolicy amendment sent for a command; `approvalId` ignored; `finalAsk` droppe
 *Files:* `apps/finisherd/src/agent/codex/commands.ts` (new: the command items' attribution calls
 to AM-0's `announced`/`bind`, the environment and limit checks), `codex/{map.ts, session.ts}` (call
 sites only),
-`apps/finisherd/test/agent-codex-commands.test.ts`, `fake-codex` (§3.5 items 6, 11), `TASKS.md`.
+`apps/finisherd/test/agent-codex-commands.test.ts`, `fake-codex` (§3.5 items 6, 11), the 7E Gitea issues.
 - **Attribution** (spec §12.3): Codex's commands get no `FIN_CALL` (the environment is fixed per
   instance by `shell_environment_policy.set`), so their `fin` writes are matched by
   `ShellAttribution` with `shellToolsOf("codex")` = `{shell}`: the window opens at `item/started`
@@ -988,7 +1040,10 @@ server's sandbox, which holds the grant on the Codex home, so a command can read
 Finisher still never opens it" (§5.9). Mutants unchanged.
 
 **Tasks 15–20:** Task 15 (Windows) loses "Finisher's `shell` runs `pwsh`" for Codex and gains Codex's
-Windows sandbox under `workspace-write` (`allowedWindowsSandboxImplementations`); Task 16's escape
+own Windows sandbox under `workspace-write`, with Codex's default implementation (Finisher pins
+no `allowedWindowsSandboxImplementations`; 9S item 8, owner, 2026-11-18, Q-W): a Windows host run
+checks that a command writes in the workspace, is refused outside it, reaches `FIN_SERVER` (the
+pipe), and that Codex's setup notices reach the session; it records the facts, not a gate. Task 16's escape
 cases add a native command reading the Codex home (expected: readable, the residual) and writing
 outside the workspace (expected: refused by Codex's sandbox, or by the fallback's `untrusted` ask);
 Task 17's transcripts add a guardian review and a command item; Task 18's e2e runs both modes;
@@ -1066,11 +1121,11 @@ AM-17, decides which completions are recorded rather than stray): accepted and r
 |---|---|---|
 | Attribution | `exact` → `inferred` for both CLIs' `fin` writes from commands; the window must open at the announcement (`tool_use`, `item/started`) | AM-5 (AM-0), Task 12N, Task 20 |
 | Budgets | Finisher no longer caps a command's time or output; the guardian's own model turns and Claude Code's classifier calls may be outside the reported usage | Task 12N (limits), Task 13 (`guardian_usage_charged_if_reported`), R4 |
-| Sandboxing | commands run inside the CLI process's sandbox with its grant on the CLI's home (`direct` while `READY` is empty; Claude Code's off Windows under O5 even after `READY`, where only its own Bash sandbox confines `Bash`; on Windows the CLI's own sandbox or none); Codex's also inside its own sandbox (`workspace-write`, network off); `unconfined: "cli"` no longer means a confined shell | AM-7, AM-8, AM-13, AM-18, Task 9S sandbox proof, R1, R6 |
+| Sandboxing | commands run inside the CLI process's sandbox with its grant on the CLI's home (`direct` while `READY` is empty; Claude Code's off Windows under O5 even after `READY`, where only its own Bash sandbox confines `Bash`; on Windows both CLI processes run `direct`, owner, 2026-11-18, Q-W); Codex's also inside its own sandbox (`workspace-write`, network off; on Windows Codex's own Windows sandbox, default implementation); Claude Code's `Bash` on native Windows unsandboxed; `unconfined: "cli"` no longer means a confined shell | AM-7, AM-8, AM-13, AM-18, Task 9S items 4 and 8, R1, R6 |
 | Environment | the user's shell rc exports reach commands (Codex's `shell_snapshot`, owner Q5(b); Claude Code's login shell, owner Q-A) | AM-15; trade-off 12; Task 12N, Task 20 |
 | `fin` reachability | Codex's sandbox may block `FIN_SERVER` (a socket, or the agent listener's loopback TCP once sandboxed) | Task 9S item 4 (`blocksFin`), R5 |
 | Self-approval | while `READY` is empty a command can read `<server-data>/auth/console.key` (a human principal; `local.key` is already refused human-only scopes), fetch its own confirmation code and answer its own approvals, or mint a WebSocket ticket for the loopback WebSocket, which carries no peer pid | AM-16, Task AM-Q6 (human-only calls and `auth.ticket` refused for a session CLI's descendants; loopback TCP owners deferred) |
-| Windows | Claude Code's `Bash` needs Git Bash, which cannot start in an AppContainer; each CLI's own sandbox or none until the Windows sandbox research reports | AM-14, AM-18, R6 |
+| Windows | each CLI as the plain CLI (owner, 2026-11-18, Q-W): Claude Code's `Bash` needs Git Bash and runs unsandboxed (a stated residual); Codex's commands in Codex's own Windows sandbox, Finisher surfacing its notices only; no Finisher AppContainer around either CLI, so 7C Task 16 is not a dependency | AM-14, AM-18, Task 9S item 8, R6 |
 | Streaming | command output is `toolOutputDelta`; guardian reviews and classifier denials are nodes | Task 10, Task 20 |
 | Interrupt and orphans | a command a CLI spawned in its own group may outlive the CLI's group kill under `direct` | Task 10 (`native_command_orphan_swept`), Task 20 (`interrupt_ends_bash`) |
 | Resume | no re-run path of Finisher's; approval requests for an earlier item declined | Task 13, Task 20 item 3 |
@@ -1130,7 +1185,7 @@ human-only scope.) This task refuses both by the caller's OS identity, not its k
 - Tests: `crates/fin-node/tests/peer.rs`, `apps/finisherd/test/agent-cli-lineage.test.ts`,
   `chain.test.ts`, `transport.test.ts`, `pipe.test.ts`, and a new
   `apps/finisherd/test/agent-process-approval.test.ts` (the end-to-end case).
-- Docs: spec §7.3 (its paragraph, after AM-0's text lands), `TASKS.md` (this task's line).
+- Docs: spec §7.3 (its paragraph, after AM-0's text lands), the task's Gitea issue.
 
 1. **Who the peer is.** Unix socket: the pid the kernel reports for the connecting end at accept
    time (a pid in a session's PID namespace is translated to `finisherd`'s namespace by the
@@ -1160,7 +1215,8 @@ human-only scope.) This task refuses both by the caller's OS identity, not its k
    `command_cannot_answer_approval`, both with `console.key`.
 6. **AGENT-1** becomes `fixed-by` only when AM-Q6 and 7D Task 20 have both landed (§6).
 7. **Residuals** (recorded in the spec's §7.3 paragraph): **under `direct`, which is every session
-   while `READY` is empty** (and Claude Code's CLI process off Windows under O5 even after), a
+   while `READY` is empty** (and, even after, Claude Code's CLI process off Windows under O5 and
+   both CLI processes on Windows, Q-W), a
    process that leaves the tree (`( cmd & )`, `setsid` with a parent that exits, a double fork) is
    re-parented to init or the nearest subreaper and escapes the parent walk; it can then use
    `console.key` unmatched. Only Linux `launcher` mode holds: the launcher, the recorded process, is
@@ -1173,7 +1229,8 @@ human-only scope.) This task refuses both by the caller's OS identity, not its k
    is deferred** (`/proc/net/tcp` plus an fd scan on Linux, `proc_pidfdinfo` on macOS,
    `GetExtendedTcpTable` on Windows), since closing the ticket mint leaves no known human path
    onto the loopback WebSocket from an agent's process; `READY` (7C Task 16) and Claude Code's own
-   Bash sandbox (AM-18) stay the real fix.
+   Bash sandbox (AM-18) stay the real fix off Windows. On Windows neither applies to the CLI
+   processes (Q-W), so AM-Q6's peer check is the only guard there and the orphan escape stays open.
 
 - [ ] **Step 1: Failing tests.** `peer.rs`: `unix_peer_pid_is_the_client` (a child process
   connects; its pid is reported), `parent_and_start_time_read` (Linux, macOS; Windows in the
@@ -1217,6 +1274,15 @@ text lands; Task 9S writes plan 7E's text (§5.9) and Task 20 plan 7D's. Plan 7E
 as-built pass for both CLIs (markers flipped, deviations, spec §28 for 7D Task 20). Text that
 depends on 7D Task 18's Bash-sandbox check (AM-18) states both outcomes; the as-built pass keeps
 the one that holds.
+
+**For AM-0 (amended 2026-11-18 after AM-0 started, owner, Q-W, Windows).** The owner's Windows
+decision changes text AM-0 writes. On its next merge of integration AM-0 takes the blocks below
+as they now stand; each changed sentence is tagged *(Q-W)*: §5.3 trade-off 11 and "What narrows"
+(§8.6.4), §5.3a (§8.6.3's superseded bullet), §5.4 (§4.5 **Tools**: `Bash` on Windows), §5.5
+(§4.6 *Kept*: Codex's Windows sandbox), §5.6 (§8.6.2's bullet and arch §27.6's line), §5.10
+(README) and §6 (the D2, AGENT-1 and AGENT-3 audit rows). Every "until the Windows sandbox
+research reports" and "an AppContainer around the CLI process waits on research" in AM-0's text
+goes. If AM-0 has already written the old wording, it rewrites it to these blocks.
 
 ### 5.1 Spec §7.1 item 5 ("Provider permission rules")
 > 5. **Provider permission rules** *(amended, owner, 2026-11-16)*: by default each CLI's own mode
@@ -1265,9 +1331,12 @@ In the `cliHome` paragraph, after its first sentence, add:
 >    it:** it confines Codex's app server and its commands where `READY` names the OS, but off
 >    Windows under O5's default Claude Code's CLI process runs `direct` even then (§8.6.3), so its
 >    `Bash` is confined only by Claude Code's own Bash sandbox, which Finisher turns on where
->    2.1.321 has one (owner, 2026-11-18, Q-B), and otherwise runs unconfined (a residual). On
->    Windows each CLI's commands have only the CLI's own sandbox, or none (owner, 2026-11-18,
->    Q-C; a residual until the research into Windows sandboxes reports). Manual mode keeps the guard on every file tool call and a person on every command.
+>    2.1.321 has one (owner, 2026-11-18, Q-B), and otherwise runs unconfined (a residual).
+>    *(Q-W)* **On native Windows each CLI behaves as the plain CLI** (owner, 2026-11-18: "do it as
+>    Claude Code itself"): Finisher wraps neither CLI process in a sandbox of its own; Codex's
+>    commands run in Codex's own Windows sandbox; **Claude Code's commands run unsandboxed, as the
+>    user**, because Claude Code's own sandbox covers macOS, Linux and WSL2 only and no sandbox
+>    today runs Git Bash, which its `Bash` needs, with strong isolation. Manual mode keeps the guard on every file tool call and a person on every command.
 >    Human-only calls and tickets from those commands are refused by their process (§7.3, owner,
 >    2026-11-18, Q6(b)).
 > 12. **The user's shell rc reaches agent commands, in both CLIs.** Codex's `shell_snapshot` is on, as in the
@@ -1281,8 +1350,10 @@ In the `cliHome` paragraph, after its first sentence, add:
 longer reach the sign-in token" → "*amended 2026-11-18 (Q1(b)):* the agent's commands are the
 CLI's children and share its grant, so under the profile they still reach the CLI's sign-in token;
 what narrows is everything outside the workspace and the CLI's home, for Codex's app server and
-its commands. Claude Code's `Bash` off Windows is narrowed only by its own Bash sandbox, where
-2.1.321 has one (owner, 2026-11-18, Q-B)."
+its commands (off Windows). Claude Code's `Bash` off Windows is narrowed only by its own Bash sandbox, where
+2.1.321 has one (owner, 2026-11-18, Q-B). *(Q-W)* On Windows the profile does not cover the CLI
+processes: Codex's commands are narrowed by Codex's own Windows sandbox, Claude Code's `Bash` by
+nothing."
 
 ### 5.3a Spec §8.6.3 and §8.6.2's second bullet — AM-0
 §8.6.3, the bullet "**The agent's commands, spawned separately through Finisher's shell, do not get
@@ -1291,10 +1362,11 @@ children (Claude Code's `Bash`, Codex's shell) and run with the CLI process's sa
 grant on the CLI's home; `tmp/home` and the home's `deny_read` still apply to Finisher's own hooks
 (7F) and plugins. Off Windows under O5 Claude Code's CLI process runs `direct`, so its `Bash` is
 confined only by Claude Code's own Bash sandbox, on by default where 2.1.321 has one (owner,
-2026-11-18, Q-B), else unconfined (a residual). On Windows each CLI's commands get the CLI's own
-sandbox, or none (a residual, owner, 2026-11-18, Q-C); Claude Code's `Bash` needs Git Bash, which
-cannot start in an AppContainer, so the Windows AppContainer plan for the CLI process waits on the
-research into permissively licensed Windows sandboxes." Its
+2026-11-18, Q-B), else unconfined (a residual). *(Q-W)* On Windows both CLI processes run
+`direct` (owner, 2026-11-18: each CLI as the plain CLI; the Windows AppContainer is not used for
+them): Codex's commands run in Codex's own Windows sandbox, and Claude Code's `Bash`, which needs
+Git Bash, runs unsandboxed as the user, a stated residual (no sandbox today runs Git Bash with
+strong isolation)." Its
 O5 sub-bullet: "while shell commands are not asked as under Q3a, since they stay confined" →
 "*amended 2026-11-18:* shell commands are the CLI's children and unconfined with it, so Q3a asks
 for each one that reaches Finisher."
@@ -1318,7 +1390,10 @@ In **Tools: an allow-list**, replace "**No `Bash`** (plan 7D Task 19, owner ques
 > **`Bash`** *(owner, 2026-11-18, Q1(b); supersedes O8 for Claude Code)*: `fin` or `Bash` in the
 > allow-set puts the CLI's own `Bash` in `--tools`. It runs as the CLI's child, with the CLI's
 > environment and grant; its `fin` writes are attributed by inference (§12.3). On Windows it needs
-> Git Bash: detection reports a missing one and sessions are refused with the fix.
+> Git Bash: detection reports a missing one and sessions are refused with the fix. *(Q-W)* On
+> macOS, Linux and WSL2 it runs in Claude Code's own sandbox (`sandbox.enabled`, through
+> `--settings`); on native Windows, as in the plain CLI, it runs unsandboxed (owner, 2026-11-18),
+> and each instance says so (`notice {bashSandbox: "unavailable"}` and the residual).
 
 In **The session settings file**: "…`ask: [...]`…" → "*in manual mode* `ask: [...]`"; the sentence
 "**Every call of every enabled tool is routed to the runtime by `ask` rules**" gains "*(manual mode;
@@ -1334,7 +1409,8 @@ Replace "Finisher's `shell` with Codex's own shell tools off, `approvalsReviewer
 > *(amended, owner, 2026-11-16, D2b)* Codex's own shell (`shell_tool`, `unified_exec` and
 > `shell_snapshot` for roles that run commands; owner, 2026-11-18, Q5(b)), with its own sandbox
 > (`workspace-write`, network off; `danger-full-access` + `untrusted` where the probe finds it
-> cannot start) and, by default (`agents.codex.guardian`), the guardian (`approvalsReviewer:
+> cannot start; *(Q-W)* on Windows Codex's own Windows sandbox with the implementation Codex
+> picks by default, unprobed, its notices surfaced, owner, 2026-11-18) and, by default (`agents.codex.guardian`), the guardian (`approvalsReviewer:
 > "auto_review"`); manual mode is `approvalsReviewer: "user"`, `read-only` + `untrusted`,
 > `guardian_approval` disabled, and every command, patch and permission request goes to Finisher,
 > but for Codex's known-safe commands, which are recorded (owner, 2026-11-18, Q4(a)). Finisher's
@@ -1351,16 +1427,18 @@ Replace the bullet by:
 >   app server's process. A command run by the CLI gets the CLI process's sandbox, environment and
 >   grant (the CLI's home included), not a session shell's; in auto mode the CLI's classifier or
 >   guardian decides it, in manual mode a person does. On Windows Claude Code's `Bash` needs Git
->   Bash. Finisher's own `shell` (`mcp__finisher__shell`, Codex's dynamic `shell`) is gone.
+>   Bash and runs unsandboxed, and Codex's commands run in Codex's own Windows sandbox *(Q-W,
+>   owner, 2026-11-18)*. Finisher's own `shell` (`mcp__finisher__shell`, Codex's dynamic `shell`) is gone.
 
 O8: append "*Superseded by the owner decisions of 2026-11-16 (D2b, Codex) and 2026-11-18 (Q1(b),
 Claude Code): each CLI's own shell replaces Finisher's.*"
 
 Arch spec §27.6, the line "**Open: Claude Code's Bash tool.**": append "*Decided 2026-11-18
 (owner, Q1(b)): Claude Code's own `Bash`, which needs Git Bash. Finisher's brokered shell is
-deleted (owner, 2026-11-18, Q-C); on Windows each CLI uses its own sandbox, or runs unconfined as a
-recorded residual, until research into permissively licensed Windows sandboxes reports; an
-AppContainer around the CLI process would stop Git Bash (sub-project 7 §8.6.3).*"
+deleted (owner, 2026-11-18, Q-C). *(Q-W)* On Windows each CLI behaves as the plain CLI (owner,
+2026-11-18): Finisher puts no AppContainer around either CLI (one would stop Git Bash); Codex uses
+its own Windows sandbox; Claude Code's `Bash` runs unsandboxed, a stated residual, since no
+sandbox today runs Git Bash with strong isolation (sub-project 7 §8.6.3).*"
 
 ### 5.7 Spec §8.5 and §12.3 — AM-0
 §8.5, the `FIN_CALL` clause: "…the brokered shell)" → "…; *amended 2026-11-18:* neither CLI's
@@ -1430,8 +1508,13 @@ a PID namespace; the owner of a loopback TCP connection is not resolved (deferre
 > every command an agent runs. Do not export secrets you would not give an agent from those files.
 > Agents' commands also run with the CLI's own access to its sign-in files. Claude Code's shell runs
 > in Claude Code's own sandbox where your version has one (`agents.claudeCode.bashSandbox`, on by
-> default); without it, and on Windows unless the CLI sandboxes its own commands there, agents'
-> commands run unconfined.
+> default); without it, agents' commands run unconfined.
+>
+> *(Q-W)* **On Windows, Claude Code's commands are not sandboxed.** Finisher runs each agent CLI on
+> Windows the way the plain CLI runs: Codex's commands run in Codex's own Windows sandbox (Finisher
+> passes on Codex's setup notices), but Claude Code's shell runs through Git Bash with no sandbox,
+> as you, with your access to your files. Claude Code's own sandbox covers macOS, Linux and WSL2
+> only. In manual mode (`agents.claudeCode.autoMode` off) you still approve each command first.
 
 In the Claude Code section, the bullet "**Every tool call goes through Finisher's rules and
 approvals**, including reads" becomes the auto/manual text above in one line, and it gains: "On
@@ -1441,7 +1524,7 @@ is set for the server."
 
 ---
 
-## 6. Audit rows (new status text, `TASKS.md` "Readiness audit 2026-11-16: backlog") — AM-0
+## 6. Audit rows (new status text for their Gitea issues, readiness audit 2026-11-16) — AM-0
 
 - **D2:** "Partly settled (2026-11-16) … **Decided 2026-11-16 (D2a/D2b): owner chose classifier
   auto modes**: Claude Code `--permission-mode auto` and Codex `auto_review` by default; calls the
@@ -1452,8 +1535,9 @@ is set for the server."
   recorded; Codex's `shell_snapshot` is on (trade-off 12); human-only calls and tickets from an
   agent's processes are refused (AM-Q6); later the same day: Claude Code's rc exports accepted as
   Codex's; Claude Code's own Bash sandbox on by default where 2.1.321 has one, else a residual;
-  Finisher's brokered shell deleted, Windows on each CLI's own sandbox or unconfined (a residual)
-  until the Windows sandbox research reports; harness decisions are session nodes only. Still
+  Finisher's brokered shell deleted; *(Q-W)* on Windows each CLI as the plain CLI (Codex in its
+  own Windows sandbox, Claude Code's `Bash` unsandboxed, a stated residual; no Finisher
+  AppContainer around either CLI; issues #49, #51); harness decisions are session nodes only. Still
   open: whether 'enforced, Unix sockets exposed' counts as confined."
 - **AGENT-1:** "**decided 2026-11-16: owner chose classifier auto modes.** In auto mode reads are
   the CLI's to decide (Claude Code's read-only allowlist, Codex's sandbox), so an allow-list `ask`
@@ -1463,7 +1547,8 @@ is set for the server."
   and WebSocket tickets from a session CLI's descendants; under `direct` a process that leaves the
   tree escapes it, so it holds in practice only under Linux `launcher`. `fixed-by` only once AM-Q6 and 7D Task 20
   (which moves Claude Code's commands under the CLI) have both landed. Open: `READY` per OS (7C
-  Task 16; Windows waits on the research into permissively licensed Windows sandboxes); off
+  Task 16; *(Q-W)* on Windows it does not cover the CLI processes: Codex's own Windows sandbox
+  confines Codex's commands, Claude Code's `Bash` runs unsandboxed, a stated residual); off
   Windows under O5 Claude Code's `Bash` is confined only by its own Bash sandbox where 2.1.321 has
   one (AM-18), else a recorded residual."
 - **AGENT-2:** "**decided 2026-11-16: owner chose classifier auto modes.** The guard is a layer for
@@ -1475,9 +1560,10 @@ is set for the server."
   use their own shell)**: Codex's commands and Claude Code's `Bash` are the CLI process's children,
   so the shell's confinement is the CLI process's and its grant; off Windows under O5 Claude Code's
   CLI process runs `direct`, so its `Bash` has only Claude Code's own Bash sandbox, where 2.1.321
-  has one (AM-18), whatever `READY` says; on Windows, each CLI's own sandbox or none; the fix's
+  has one (AM-18), whatever `READY` says; *(Q-W)* on Windows both CLI processes run `direct`
+  (Codex's commands in Codex's own Windows sandbox, Claude Code's `Bash` unsandboxed); the fix's
   'keep asking for shell commands' holds only for requests that reach Finisher. Owner unchanged (7C
-  Task 16)."
+  Task 16, off Windows for the CLIs)."
 - **AGENT-5:** "**decided 2026-11-16: owner chose classifier auto modes**: tool path rules bind only
   requests that reach Finisher (escalations, manual mode) and are advisory for calls the CLI
   approves itself (`rulesAdvisory` notice); the normalisation fix still applies to those requests
@@ -1498,8 +1584,9 @@ is set for the server."
   its commands) where a grant can be written, but off Windows under O5's default Claude Code's CLI
   process runs `direct` even once `READY` names the OS, so its `Bash` is confined only by Claude
   Code's own Bash sandbox, on by default where 2.1.321 has one (AM-18, owner, 2026-11-18, Q-B), and
-  otherwise runs unconfined (a recorded residual); on Windows each CLI's commands have only the
-  CLI's own sandbox, or none (R6). Trade-off 11.
+  otherwise runs unconfined (a recorded residual); on Windows `READY` does not cover the CLI
+  processes at all: Codex's commands have Codex's own Windows sandbox, Claude Code's `Bash` none
+  (R6). Trade-off 11.
 - **R2** Unstable shapes: Codex marks the guardian notifications `[UNSTABLE]`; the mapper treats a
   decode failure as a notice, and each re-pin re-checks them.
 - **R3** Facts only a signed-in run can settle (§2.3 docs list, §3.8); the fakes encode the most
@@ -1510,14 +1597,20 @@ is set for the server."
 - **R5** Codex's sandbox may block `fin`'s server: with `READY` the session's `FIN_SERVER` is the
   agent listener on loopback TCP, which `networkAccess: false` blocks; the probe's sandbox proof
   decides per host and mode (§3.3 item 4).
-- **R6** **Windows has no Finisher sandbox for agents' commands** (owner, 2026-11-18, Q-C).
-  Finisher's brokered shell is deleted; each CLI uses whatever sandbox it provides (Claude Code's
-  Bash sandbox if it has one on Windows, AM-18; Codex's own Windows sandbox, 7E Task 15), and
-  otherwise its commands run unconfined, a recorded residual. Task 20 builds no Windows sandbox.
-  **7C Task 16's Windows AppContainer plan conflicts with Git Bash** (which cannot start in an
-  AppContainer, arch §27.6, and which Claude Code's `Bash` needs, AM-14), so it waits on a separate
-  research job into permissively licensed Windows sandbox options; Task 20 adds that note to 7C
-  Task 16's `TASKS.md` line.
+- **R6** **Windows: each CLI as the plain CLI; Claude Code's commands run unsandboxed** (owner,
+  2026-11-18, Q-W, "do it as Claude Code itself"). Finisher's brokered shell is deleted (Q-C) and
+  Finisher wraps neither CLI in an AppContainer: both CLI processes run `direct` on Windows.
+  Codex's commands run in Codex's own Windows sandbox (`workspace-write`, the implementation Codex
+  picks by default; 9S item 8, no Finisher probe or setup flow, its notices surfaced). Claude
+  Code's `Bash` runs through Git Bash **unsandboxed, as the user** (Claude Code's own sandbox
+  covers macOS, Linux and WSL2 only): the stated residual, in trade-off 11, the README and every
+  Windows instance's notice. Why: no sandbox today runs Git Bash with strong isolation. **7C Task
+  16 no longer applies to the CLI processes**, and nothing in 7E-2 depends on it for them; Task 20
+  adds that note to 7C Task 16's Gitea issue (#189). Also on Windows AM-Q6's peer check is the only
+  guard against self-approval, and an orphan escapes it (R8). Not built now: a user-requested
+  strict mode passing `sandbox.failIfUnavailable` (Gitea issue #49); srt-win, MXC or any other
+  third-party sandbox (issue #51, revisited when Claude Code ships a Windows sandbox or
+  microsoft/mxc#1061, MSYS in MXC, is fixed).
 - **R7** The rc exports (trade-off 12) may carry a variable that changes `fin`'s behaviour or
   target (`FIN_*`); Task 12N and Task 20 test that the session's keys win, and a pin where they do
   not is refused.
@@ -1563,34 +1656,34 @@ below is built from these sets.
   `test/fixtures/codex/captured-0.167.0.jsonl`, `crates/fin-agent-fakes/src/{lib.rs,
   codex/argv.rs}`, `crates/fin-agent-fakes/tests/{codex_common/mod.rs, fake_codex.rs,
   fake_codex_config.rs, fake_codex_review.rs, fake_codex_turns.rs, fixtures/codex-argv.json}`,
-  `scripts/gen-codex-protocol.mjs`, `TASKS.md` (its 7E lines and XCUT-6's row); the merge commit
+  `scripts/gen-codex-protocol.mjs`, the 7E Gitea issues (XCUT-6, #229, is closed); the merge commit
   deletes its `.work/` handoff.
 - **AM-0:** `agent/{settings,rules,permissions,provider-requests,runtime-engine,engine-harness,wiring}.ts`,
   `agent/{approvals,approvals-rpc,remember}.ts`,
   `agent/cli/attribution.ts`, the deps line of `agent/claude/adapter.ts`,
   `packages/contracts/src/agent-events.ts` (+ test), their tests, **all of `README.md`'s and the
-  spec's text in §5** and arch §27.6, `TASKS.md` (the audit rows and its own line).
+  spec's text in §5** and arch §27.6, the audit-row Gitea issues.
 - **AM-Q6:** `crates/fin-node/{Cargo.toml, src/peer.rs, src/lib.rs}` and its binding,
   `transport.ts`, `protocol.ts`, `connections.ts`, `handlers.ts` (one call site in `auth.ticket`),
   `chain/{authorize,fixes}.ts`, `agent/cli-lineage.ts`, `agent/provider-pid.ts`,
   `sandbox/process-start.ts`, their tests; spec §7.3's paragraph (after AM-0's docs land);
-  `TASKS.md` (its own line).
+  its Gitea issue.
 - **Lane A, 7D Task 20:** `agent/claude/*` (but the deps line AM-0 added), the new
   `claude/{auto,protocol-auto,git-bash}.ts`, `agent/cli/shell-tool.ts` (deleted),
   `agent/sandbox-env.ts`, `agent/sandbox-input.ts` (a docs line), `agent/permissions.ts`
   (`SHELL_TOOLS` and its docs), one line of `agent/provider-requests.ts` (`HARNESS_POLICY` gains
   `claudeCode`), `test/agent-claude-*`, `crates/fin-agent-fakes/src/claude/*` and
-  `tests/fake_claude*`, `scripts/e2e/claude*`, plan 7D, the 7D section of `TASKS.md`.
+  `tests/fake_claude*`, `scripts/e2e/claude*`, plan 7D, the 7D Gitea issues.
 - **Lane B, 9S → 10 → 11 → 12N → 13 → 14:** `agent/codex/*` (new modules
   `codex/{known-safe,backstop,commands}.ts`), `agent/wiring.ts` and `agent/cli/instances.ts` (from
   Task 10, after AM-0), `test/agent-codex-*`, `crates/fin-agent-fakes/src/codex/*` and
   `tests/fake_codex*`, `scripts/gen-codex-protocol.mjs`, `THIRD_PARTY_NOTICES.md` (AM-17's notice,
-  Task 10), plan 7E, the 7E section of `TASKS.md`. Never `permissions.ts` (AM-0 added `shell`),
+  Task 10), plan 7E, the 7E Gitea issues. Never `permissions.ts` (AM-0 added `shell`),
   the spec or the README.
 - **Shared files, settled:** `crates/fin-agent-fakes/src/lib.rs` and its `Cargo.toml`: 9R lands
   its `lib.rs` change in phase 1; afterwards neither lane needs them (new modules are declared in
   `claude.rs` / `codex.rs`); if one does, Lane A owns them and B rebases. `crates/fin-node/*` is
-  AM-Q6's alone. `TASKS.md`: each task edits only its own section's lines (the audit rows are
+  AM-Q6's alone. Gitea: each task updates only its own issues (the audit-row issues are
   AM-0's). The spec and `README.md`: AM-0 (and AM-Q6's one §7.3 paragraph after it) until plan 7E
   Task 19.
 
@@ -1599,7 +1692,7 @@ target dir per worktree; worktrees and target dirs removed after each merge):
 
 | Phase | Machine 1 | Machine 2 | Why it is safe |
 |---|---|---|---|
-| 1 | AM-0 (code and docs); 7D Task 18's Bash-sandbox check alongside (controller, no repo files) | AM-Q6 (code), then land 9R | AM-0's, AM-Q6's and 9R's file sets above are disjoint; in `TASKS.md` each touches only its own lines |
+| 1 | AM-0 (code and docs); 7D Task 18's Bash-sandbox check alongside (controller, no repo files) | AM-Q6 (code), then land 9R | AM-0's, AM-Q6's and 9R's file sets above are disjoint; each updates only its own Gitea issues |
 | 2 | 7D Task 20 (Lane A), after AM-0 lands | AM-Q6's §7.3 paragraph (rebased on AM-0's docs), then 7E Task 9S (Lane B), after AM-0 and 9R land | Lane A's and Lane B's sets are disjoint; `permissions.ts` and `provider-requests.ts` are Lane A's alone in this phase (one line each after AM-0); neither lane touches the spec, the README or `wiring.ts` |
 | 3 | spare: Lane B's reviews, or 7D Task 18's other signed-in checks | 7E Tasks 10 → 11 → 12N → 13 → 14, in order | Task 10 takes `wiring.ts` and `cli/instances.ts` only now, with Lane A done or not touching them; Lane B is sequential inside |
 | 4 | 7E Tasks 15–18 split per plan 7E (15 needs a Windows host) | 7E Task 19 (as-built pass, both CLIs) after 18 | as plan 7E |

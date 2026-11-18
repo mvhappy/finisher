@@ -226,7 +226,7 @@
 
 ### Task 13: End-to-end check, gates and README
 
-**Files:** Create `scripts/e2e.mjs`, `scripts/e2e.test.mjs`; modify `scripts/gates.mjs`, `README.md` ("Run it" section), `.github/workflows/ci.yml` (add `cargo test`, napi build, e2e on the matrix; actions SHA-pinned), `TASKS.md`.
+**Files:** Create `scripts/e2e.mjs`, `scripts/e2e.test.mjs`; modify `scripts/gates.mjs`, `README.md` ("Run it" section), `.github/workflows/ci.yml` (add `cargo test`, napi build, e2e on the matrix; actions SHA-pinned).
 
 - [ ] **Step 1:** `scripts/e2e.mjs`: builds fin + fin-node, starts finisherd in a temp dir, opens a WebSocket subscriber, runs the Task 12 flow via `fin`, asserts the subscriber saw every rev in order and that the last `CommittedTx.rev` equals `snapshot.get`'s rev. (Client-side replay through `fin-wasm` is sub-project 3.)
 - [ ] **Step 2:** Run on macOS and on the Windows PC (see `archive/hosts.md`) — both pass. Linux VM (see `archive/hosts.md`) — pass.
