@@ -1451,7 +1451,7 @@ name = "fin-plugin-api"
 version = "0.0.0"
 dependencies = [
  "fin-core",
- "regex-automata",
+ "fin-schema-subset",
  "schemars",
  "semver",
  "serde",
@@ -1584,6 +1584,16 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "fin-schema-subset"
+version = "0.0.0"
+dependencies = [
+ "regex-automata",
+ "schemars",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
