@@ -9,10 +9,10 @@ and its CPU twin, the GPU identity in the key. Task 16 waits for the coordinator
 - Implemented: fin-media `frames/*`, `jobs/frames.rs`, `cache.rs` FRAMES; fin-compositor
   `scale/feed.rs`, `reference/feed.rs`, `Planes::{Rgb8, Gray8}` + `scale_feed_coded` in
   `scale/gpu.rs`, `Stage::{FeedRgb, FeedGray}`, `fs_feed_rgb`/`fs_feed_gray`; schema + TS.
-- fin-media and fin-compositor (lavapipe) tests green; final full verification running.
+- Task 15 done and verified; waiting for the coordinator's review before Task 16.
 
 ## Next step
-- Commit `feat(media): frame feed recipe on the GPU colour path`, push, report.
+- Task 16 (`media.frames` kind, commit, RPC) after review.
 
 ## Design decisions (record in the final report)
 - Rotation: GPU scales in coded orientation, CPU permutes after readback (as thumbnails).
@@ -33,4 +33,5 @@ and its CPU twin, the GPU identity in the key. Task 16 waits for the coordinator
 
 ## Last verification
 - `cargo test -p fin-media --no-fail-fast`, `FIN_GPU=software FIN_REQUIRE_GPU=1 cargo test
-  -p fin-compositor --no-fail-fast`, clippy fin-media/fin-compositor/fin-store: pass.
+  -p fin-compositor --no-fail-fast`, core-types generate (no drift), fmt --check, clippy
+  fin-media/fin-compositor/fin-store -D warnings, `node scripts/gates.mjs` (42/42): pass.
