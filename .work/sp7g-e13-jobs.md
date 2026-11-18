@@ -9,11 +9,12 @@ Plan 7G Task 13: `jobs.submit` in the modes, the long-render rule live, the unli
 - Follow-ups in Gitea #20 (render minutes at one head) and #21 (plan sessions and plugin guards; separate branch after this merges).
 
 ## Next step
-- Finish the full set on the merged tree (pnpm test, gates, build:test, e2e, sandbox:suite); then hand back for merge.
+- On a quiet host: `pnpm test`, gates, build:test, `pnpm e2e`, `pnpm sandbox:suite`; rerun `fin-workers` `family_test` under `flock -o`. Then hand back for merge.
 
 ## Blockers/questions
 - None in the code.
 
 ## Last verification
-- 2026-11-18: fmt, clippy `-D warnings`, fin-node build and build:test pass; changed test files pass.
-- cargo test --workspace: only `fin-workers` `sleep_echo_and_flood` failed (lock fd 3 leaked by `flock` without `-o`); passes 14/14 with the fd closed.
+- 2026-11-18: fmt, clippy `-D warnings`, fin-node build and build:test pass; the changed test files pass.
+- cargo test --workspace: only `fin-workers` `sleep_echo_and_flood` failed (lock fd leaked by `flock` without `-o`); 14/14 with the fd closed.
+- pnpm test at load ~400: never finished (no summary); its failures were timeouts in suites this branch does not touch. Not a valid result.
