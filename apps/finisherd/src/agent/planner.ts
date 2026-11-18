@@ -19,8 +19,11 @@
 // - **A child** (7B Decision 17, `parent` given): its role must be in the parent role's
 //   `spawn.roles` (`ROLE_UNKNOWN` otherwise, also with no role named); its mode at most the
 //   parent's and the role's ceiling (`MODE_INVALID`; the default is the role's, lowered to the
-//   parent's); its harness and preset the parent's unless given. Its budget here is the role's,
-//   lowered by the request; the runtime carves it from the parent's (Task 7, `carve.ts`).
+//   parent's); its harness and preset the parent's unless given. An agent's child runs on the
+//   same harness and provider as its parent (readiness audit AGENT-6, `childReach`, against the
+//   plan's provider: `INVALID_REQUEST {reason: childHarness|childProvider}`); a person's may name
+//   any. Its budget here is the role's, lowered by the request; the runtime carves it from the
+//   parent's (Task 7, `carve.ts`).
 import type { Harness, Mode, Principal, Session, Weights } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 import type { Catalogue } from "./catalogue/catalogue.ts";
@@ -65,7 +68,7 @@ function modelUnknown(model: string | undefined, reason: string, fix: string): n
 
 export function sessionPlanner(deps: PlannerDeps): SessionPlanner {
   return {
-    async plan(req: StartRequest, _by: Principal, parent?: Session): Promise<SessionPlan> {
+    async plan(req: StartRequest, by: Principal, parent?: Session): Promise<SessionPlan> {
       const roleName = req.role ?? (parent === undefined ? "editor" : "");
       if (parent !== undefined) childRole(deps.roles, parent, roleName);
       const role = deps.roles.get(roleName) ?? roleUnknown(roleName, deps.roles);
@@ -77,18 +80,21 @@ export function sessionPlanner(deps: PlannerDeps): SessionPlanner {
         throw finError("MODE_INVALID", `the ${role.name} role works in ${role.modeCeiling} mode at most`, { mode, ceiling: role.modeCeiling, role: role.name }, `start it in ${role.modeCeiling} mode or below`);
       }
       const harness = req.harness ?? parent?.harness ?? "builtin";
+      // The plan's provider, decided once: the plan below and a child's check both use it.
+      const provider = harness === "claudeCode" ? "anthropic" : harness === "codex" ? "openai" : harness === "fake" || (req.provider ?? (parent?.provider === "local" ? "local" : "openrouter")) === "local" ? "local" : "openrouter";
+      // A child's reach first: whether another harness is installed is no business of an agent's child.
+      if (parent !== undefined && by.human !== true) childReach(parent, harness, provider);
       if (!deps.harnesses().has(harness)) harnessUnknown(harness);
       const budget = budgetFor(role, req.budget);
       const base = { harness, role: role.name, mode, budget, tools: role.tools.allow };
       if (harness === "fake") {
         // Tests only: no model, no key, priced as local (nothing is charged).
-        return { ...base, provider: "local", model: req.model ?? "fake", weights: "unknown" };
+        return { ...base, provider, model: req.model ?? "fake", weights: "unknown" };
       }
-      if (harness === "claudeCode") return { ...base, provider: "anthropic", ...(await claudeModel(deps, req.model ?? roleModel(role, harness))) };
-      if (harness === "codex") return { ...base, provider: "openai", ...(await codexModel(deps, req.model ?? roleModel(role, harness))) };
+      if (harness === "claudeCode") return { ...base, provider, ...(await claudeModel(deps, req.model ?? roleModel(role, harness))) };
+      if (harness === "codex") return { ...base, provider, ...(await codexModel(deps, req.model ?? roleModel(role, harness))) };
       if (harness !== "builtin") harnessUnknown(harness);
-      const preset = req.provider ?? (parent?.provider === "local" ? "local" : "openrouter");
-      if (preset === "local") return { ...base, provider: "local", ...(await localModel(deps, req.model ?? roleModel(role, harness, "local"))) };
+      if (provider === "local") return { ...base, provider, ...(await localModel(deps, req.model ?? roleModel(role, harness, "local"))) };
       const model = req.model ?? roleModel(role, harness, "openrouter");
       if (model === undefined || !OPENROUTER_ID.test(model)) {
         modelUnknown(model, model === undefined ? "noDefault" : "notOpenrouterId", "name an OpenRouter model id such as anthropic/claude-sonnet-5.5, or use --provider local");
@@ -104,6 +110,23 @@ export function sessionPlanner(deps: PlannerDeps): SessionPlanner {
       return { ...base, provider: "openrouter", model, weights: info.weights as Weights };
     },
   };
+}
+
+/**
+ * A child an agent starts (readiness audit AGENT-6, spec §6.3): the same harness and provider as
+ * its parent (`provider` is the plan's), so a session cannot start one that sends project data
+ * elsewhere or spends money nobody chose. A CLI's child is therefore never built-in. A person
+ * starting a child is not bound by it.
+ */
+function childReach(parent: Session, harness: Harness, provider: string): void {
+  const same = `the same harness and provider as its parent (${parent.harness} on ${parent.provider})`;
+  const fix = (other: string) => `spawn it with the same harness and provider as the parent (name neither), or ask a person to start ${other}`;
+  if (harness !== parent.harness) {
+    throw finError("INVALID_REQUEST", `a child runs on ${same}, not on ${harness}`, { field: "harness", reason: "childHarness", harness, parentHarness: parent.harness }, fix(`a ${harness} session`));
+  }
+  if (provider !== parent.provider) {
+    throw finError("INVALID_REQUEST", `a child runs on ${same}, not on ${provider}`, { field: "provider", reason: "childProvider", provider, parentProvider: parent.provider }, fix(`one on ${provider}`));
+  }
 }
 
 const lower = (a: Mode, b: Mode): Mode => (MODE_RANK[a] <= MODE_RANK[b] ? a : b);

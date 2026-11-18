@@ -1,5 +1,5 @@
 //! The command line of `codex app-server` as Decision 4 builds it:
-//! `app-server --listen stdio:// --strict-config -c k=v ... --enable F ... --disable F ...`.
+//! `app-server --listen stdio:// [--strict-config] -c k=v ... --enable F ... --disable F ...`.
 //! An unknown flag is a clap-style usage error (exit 2), as the CLI.
 
 #[derive(Debug, Default)]

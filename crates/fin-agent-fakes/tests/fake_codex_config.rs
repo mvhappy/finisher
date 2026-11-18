@@ -326,9 +326,22 @@ fn fake_bundled_skills_unless_disabled() {
         "the bundled skills are written under CODEX_HOME, as 0.167.0 does"
     );
     drop(c);
-    // Decision 4 switches them off: nothing listed, nothing written.
-    let dir = Dir::new("bundledoff");
+    // A session's argv leaves them to the user (Decision 4 as amended): listed.
+    let dir = Dir::new("bundledsession");
     let mut c = Client::start(&dir, None);
+    c.initialize();
+    let r = c.call("skills/list", json!({"cwds": [dir.work()]}));
+    let n = r["data"][0]["skills"].as_array().unwrap().len();
+    assert_eq!(n, 5, "{r}");
+    drop(c);
+    // `skills.bundled.enabled=false` switches them off: nothing listed, nothing written.
+    let dir = Dir::new("bundledoff");
+    let mut c = Client::start_with(
+        &dir,
+        None,
+        &["app-server", "-c", "skills.bundled.enabled=false"],
+        &[],
+    );
     c.initialize();
     let r = c.call("skills/list", json!({"cwds": [dir.work()]}));
     assert_eq!(r["data"][0]["skills"], json!([]));
@@ -348,6 +361,7 @@ fn fake_skills_discovery_stops_at_the_project_root() {
             .as_array()
             .unwrap()
             .iter()
+            .filter(|s| s["scope"] != "system")
             .map(|s| s["name"].as_str().unwrap().to_string())
             .collect()
     };
@@ -391,7 +405,7 @@ fn fake_discovery_never_leaves_the_fixture_root() {
             .collect()
     };
     let codex_home = fixture.join("codex-home");
-    let mut cmd = command(&dir, None, D4_ARGS, &[("FAKE_CODEX_ROOT", root)]);
+    let mut cmd = command(&dir, None, &D4_ARGS, &[("FAKE_CODEX_ROOT", root)]);
     cmd.env("HOME", &real)
         .env("USERPROFILE", &real)
         .env("CODEX_HOME", &codex_home)
@@ -406,7 +420,7 @@ fn fake_discovery_never_leaves_the_fixture_root() {
     drop(c);
     // A HOME inside the fixture is read, as the real binary reads `$HOME/.agents/skills`.
     dir.write("fixture/home/.agents/skills/y/SKILL.md", &skill("y"));
-    let mut cmd = command(&dir, None, D4_ARGS, &[("FAKE_CODEX_ROOT", root)]);
+    let mut cmd = command(&dir, None, &D4_ARGS, &[("FAKE_CODEX_ROOT", root)]);
     cmd.env("HOME", fixture.join("home"))
         .env("CODEX_HOME", &codex_home)
         .current_dir(&work);
@@ -418,7 +432,7 @@ fn fake_discovery_never_leaves_the_fixture_root() {
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(&real, fixture.join("homelink")).unwrap();
-        let mut cmd = command(&dir, None, D4_ARGS, &[("FAKE_CODEX_ROOT", root)]);
+        let mut cmd = command(&dir, None, &D4_ARGS, &[("FAKE_CODEX_ROOT", root)]);
         cmd.env("HOME", fixture.join("homelink"))
             .env("CODEX_HOME", &codex_home)
             .current_dir(&work);
@@ -434,7 +448,7 @@ fn fake_discovery_never_leaves_the_fixture_root() {
     // A CODEX_HOME outside the fixture (here the "real" home's `.codex`, as an unset CODEX_HOME
     // would give) is refused rather than read.
     for codex in [Some(real.join(".codex")), None] {
-        let mut cmd = command(&dir, None, D4_ARGS, &[("FAKE_CODEX_ROOT", root)]);
+        let mut cmd = command(&dir, None, &D4_ARGS, &[("FAKE_CODEX_ROOT", root)]);
         cmd.env("HOME", &real).current_dir(&work);
         match &codex {
             Some(p) => cmd.env("CODEX_HOME", p),
@@ -450,7 +464,7 @@ fn fake_discovery_never_leaves_the_fixture_root() {
     }
     // No fixture root (none given, or a sidecar out of a sandbox's reach): the workspace itself,
     // no parent and no HOME; and `CODEX_HOME` must be set.
-    let mut cmd = command(&dir, None, D4_ARGS, &[]);
+    let mut cmd = command(&dir, None, &D4_ARGS, &[]);
     cmd.env_remove("FAKE_CODEX_ROOT")
         .env("HOME", &real)
         .env("CODEX_HOME", &codex_home)
@@ -459,7 +473,7 @@ fn fake_discovery_never_leaves_the_fixture_root() {
     c.initialize();
     assert_eq!(names(&mut c), ["x"], "no root: the workspace alone");
     drop(c);
-    let mut cmd = command(&dir, None, D4_ARGS, &[]);
+    let mut cmd = command(&dir, None, &D4_ARGS, &[]);
     cmd.env_remove("FAKE_CODEX_ROOT")
         .env("HOME", &real)
         .env_remove("CODEX_HOME")

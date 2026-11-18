@@ -6,9 +6,10 @@
 // - **The version**: `codex --version` must print `codex-cli <x.y.z>` within 10 s (anything else is
 //   `PROVIDER_PROTOCOL`) and equal the pin (`PROVIDER_VERSION {version, pinned}`).
 // - **Signed in**: a short app-server (`initialize`, `initialized`, `account/read`, then stdin
-//   closed) with the launch plan's isolating `-c` flags and `--disable`s (`launch.ts`
-//   `ISOLATING_CONFIG`: 0.167.0 otherwise writes `skills/.system/` under `CODEX_HOME` at start),
-//   only through `rpc.ts`, so only `ALLOWED_METHODS`; `account/read` never carries
+//   closed) with the launch plan's session-independent `-c` flags and its `off` features'
+//   `--disable`s (`launch.ts` `DETECT_CONFIG`; no `--strict-config`: the user's `config.toml` may
+//   hold keys the pin does not know), only through `rpc.ts`, so only `ALLOWED_METHODS`;
+//   `account/read` never carries
 //   `refreshToken`. `chatgpt` is signed in (the plan type is shown; the e-mail only ever goes into
 //   the keyed hash of `cli/account.ts`), `apiKey` is signed in and recorded by its method alone
 //   with an `accountUnidentified` warning (Owner Q7(a)), no account is signed out, and `amazonBedrock`
@@ -18,10 +19,9 @@
 // user's own Codex home (`~/.codex` or `finisherd`'s `CODEX_HOME`: its spawn sets
 // `SpawnOptions.cliHome`, plan 7D Task 19), `--version` on the throwaway `HOME`. **Finisher opens
 // nothing in the CLI's home**: only the CLI reads it; the sign-in commands are printed for a
-// person (TODO(7E Task 9R): they still name the revision 3–11 sign-in home).
+// person, the CLI's own `login` with no variable or directory (Decision 21 as amended).
 import { homeOverlapProblem } from "../cli-overlap.ts";
 import { realpathSync, statSync } from "node:fs";
-import { posix, win32 } from "node:path";
 import type { FinError, ProviderInfo } from "@finisher/contracts";
 import { Cause, Effect, Exit } from "effect";
 import { safe } from "../../console/safe.ts";
@@ -30,7 +30,7 @@ import type { Capabilities } from "../adapter.ts";
 import { accountChanged, accountKey, accountProblem, accountsOf, type AuthStatus } from "../cli/account.ts";
 import { openHostSandbox, type SandboxedChild, type SessionSandbox, type SessionSandboxDeps } from "../sandbox.ts";
 import { type CodexSettings, codexSettings } from "../settings.ts";
-import { appServerArgs, disabledFeatures, ISOLATING_CONFIG, pinnedFeatures } from "./launch.ts";
+import { appServerArgs, DETECT_CONFIG, disabledFeatures, pinnedFeatures } from "./launch.ts";
 import { type PinDeps, codexBinary, defaultPinDeps } from "./pin.ts";
 import { codexRpc } from "./rpc.ts";
 import type { ResultOf } from "./rpc.ts";
@@ -88,7 +88,6 @@ export interface CodexDetectDeps {
   readonly now?: () => number;
 }
 
-const pathOf = (platform: NodeJS.Platform) => (platform === "win32" ? win32 : posix);
 const sync = <A>(f: () => A): Effect.Effect<A, FinError> => Effect.try({ try: f, catch: (e) => e as FinError });
 const problemOf = (e: FinError) => ({ code: e.code, message: e.message, ...(e.fix === undefined ? {} : { fix: e.fix }) });
 const reinstall = "reinstall Finisher";
@@ -263,7 +262,7 @@ function probe(deps: CodexDetectDeps, real: string, key: string | undefined, pin
         if (version === pinned && answer === undefined) {
           const readAt = Date.now();
           const read = yield* Effect.result(
-            sync(() => appServerArgs(ISOLATING_CONFIG, disabledFeatures(pinnedFeatures(pinned)))).pipe(
+            sync(() => appServerArgs(DETECT_CONFIG, disabledFeatures(pinnedFeatures(pinned)))).pipe(
               Effect.flatMap((argv) => spawn(box, argv, true)),
               Effect.flatMap((child) => Effect.tryPromise({ try: () => readAccount(child, ms), catch: (e) => e as FinError })),
               Effect.flatMap((r) => sync(() => accountAnswer(deps.sandbox.serverData, r.account))),
@@ -412,59 +411,40 @@ const shQuote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
 const psQuote = (s: string) => `'${s.replace(/['‘-‛]/g, (c) => c + c)}'`;
 /** Variables that make Codex use a credential or endpoint other than its own store. */
 const CRED_VARS = ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_BASE_URL", "OPENAI_ORG_ID", "OPENAI_PROJECT_ID"];
-const STORE_CONFIG = 'cli_auth_credentials_store="file"';
+const WHERE = "# It signs in the Codex home finisherd runs on: ~/.codex, or the CODEX_HOME set in finisherd's environment (set it here the same way).";
 
 /**
  * The commands a person runs in a terminal on the server to sign the bundled Codex in (`login`,
- * and its `--device-auth` variant for a headless server) or out (`logout`), into
- * `<server-data>/providers/codex/home` (Decision 21). Unix: a subshell with `umask 077`, the home
- * made 0700, the CLI run without any of `CRED_VARS`; Windows: the PowerShell form (server data's
- * owner-only DACL is inherited). Lines starting with `#` are comments in both shells.
+ * and its `--device-auth` variant for a headless server) or out (`logout`): the CLI's own flow
+ * into its own home (Decision 21 as amended, spec §8.6.1), with no variable, store override,
+ * `umask` or directory; a sign-in made with the user's own `codex` works the same. Unix: the CLI
+ * run without any of `CRED_VARS`; Windows: the PowerShell form. Lines starting with `#` are
+ * comments in both shells.
  */
-export function codexSigninCommands(verb: "login" | "logout", i: { path: string; serverData: string; platform: NodeJS.Platform; enabled?: boolean }): string[] {
+export function codexSigninCommands(verb: "login" | "logout", i: { path: string; platform: NodeJS.Platform; enabled?: boolean }): string[] {
   const exe = safe(i.path);
-  const home = safe(pathOf(i.platform).join(i.serverData, "providers", HARNESS, "home"));
   const off = i.enabled === false ? ["# Codex is off on this server: sessions start on it once agents.codex.enabled is true in settings.json."] : [];
   const variants = verb === "login" ? [["# Sign in with a browser (a ChatGPT account, or an API key it offers):", ""], ["# Or, on a headless server, with a device code:", " --device-auth"]] : [["", ""]];
+  const lines = (run: (flag: string) => string) => variants.flatMap(([note, flag]) => [...(note === "" ? [] : [note!]), run(flag!)]);
   if (i.platform === "win32") {
     return [
       "# Run in a new PowerShell window on this server, as the account that runs finisherd (it changes that window's environment).",
       ...off,
-      ...(verb === "login" ? [`New-Item -ItemType Directory -Force -Path ${psQuote(home)} | Out-Null`] : []),
+      WHERE,
       `Remove-Item ${CRED_VARS.map((v) => `Env:${v}`).join(", ")} -ErrorAction SilentlyContinue`,
-      `$env:CODEX_HOME = ${psQuote(home)}`,
-      ...variants.flatMap(([note, flag]) => [...(note === "" ? [] : [note!]), `& ${psQuote(exe)} -c ${psQuote(STORE_CONFIG)} ${verb}${flag}`]),
+      ...lines((flag) => `& ${psQuote(exe)} ${verb}${flag}`),
     ];
   }
-  const run = (flag: string) => `  env ${CRED_VARS.map((v) => `-u ${v}`).join(" ")} CODEX_HOME=${shQuote(home)} ${shQuote(exe)} -c ${shQuote(STORE_CONFIG)} ${verb}${flag}`;
-  const block = (note: string, flag: string) => [
-    ...(note === "" ? [] : [note]),
-    "(",
-    "  umask 077",
-    ...(verb === "login" ? [`  mkdir -p ${shQuote(home)}`, `  chmod 700 ${shQuote(home)}`] : []),
-    run(flag),
-    ")",
-  ];
-  return [
-    "# Run in sh, bash or zsh on this server, as the account that runs finisherd.",
-    ...off,
-    ...variants.flatMap(([note, flag]) => block(note!, flag!)),
-  ];
+  return ["# Run in sh, bash or zsh on this server, as the account that runs finisherd.", ...off, WHERE, ...lines((flag) => `env ${CRED_VARS.map((v) => `-u ${v}`).join(" ")} ${shQuote(exe)} ${verb}${flag}`)];
 }
 
 /**
  * `finisherd provider signin|signout codex`: the bundled binary and the commands for it. Runs
- * nothing and opens nothing under `providers/`; throws `PROVIDER_UNAVAILABLE` when not bundled.
+ * nothing and opens nothing (the CLI's home is the CLI's); throws `PROVIDER_UNAVAILABLE` when not bundled.
  */
 export function codexSigninLines(serverData: string, verb: "login" | "logout", o: { platform?: NodeJS.Platform; pin?: PinDeps; settings?: CodexSettings } = {}): string[] {
   const platform = o.platform ?? process.platform;
-  let data = serverData;
-  try {
-    data = realpathSync(serverData);
-  } catch {
-    // Not made yet: as given.
-  }
   const settings = o.settings ?? codexSettings(serverData);
   const path = codexBinary(o.pin ?? defaultPinDeps());
-  return codexSigninCommands(verb, { path, serverData: data, platform, enabled: settings.enabled });
+  return codexSigninCommands(verb, { path, platform, enabled: settings.enabled });
 }
