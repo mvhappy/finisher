@@ -19,4 +19,13 @@ pub const RENDER_VERSION: u32 = 4;
 /// 3: effect states flush to zero below 1e-30 (readiness audit RENDER-7), which moved A0 hashes;
 /// it also retires `pcm48`, `pcm16m` and `wave` entries decoded before MP4 audio edit lists were
 /// read run by run (MEDIAIO-1).
-pub const AUDIO_VERSION: u32 = 3;
+///
+/// 4: a range that clips an item's start mixes it as the full mix does (readiness audit
+/// RENDER-3, D6): the source anchor and the grids from the item's origin, a ~500 ms pre-roll
+/// for its effects and stretch. Full mixes keep their bytes; the A0 range plan `01-eq` moved.
+///
+/// 5: Apple AAC files are trimmed by their `iTunSMPB` (stereo `.m4a` files from afconvert and
+/// Music lose their 2,112 priming and padding samples), and AAC in CAF decodes through the OS
+/// codec trimmed by its `pakt`: their `pcm48`, `pcm16m` and `wave` entries moved. No A0 hash
+/// moved.
+pub const AUDIO_VERSION: u32 = 5;

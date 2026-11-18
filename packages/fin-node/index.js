@@ -12,6 +12,7 @@ export {
   libraryWatchStart,
 } from "./library.js";
 export { kindNames, kindVersion, validatePrivacy } from "./events.js";
+export { AnalysisCache, analysisArtifactRef } from "./analysis-cache.js";
 export { MEDIA_READ_MAX, MediaCache } from "./media-cache.js";
 export { mediaThumbsPlan } from "./media-thumbs.js";
 export { mediaPreviewFramesPlan } from "./media-preview.js";
@@ -77,8 +78,8 @@ export class Engine {
     return call(this.#native.opsSince(branch, rev));
   }
 
-  opsSinceAt(branch, rev) {
-    return call(this.#native.opsSinceAt(branch, rev));
+  opsSinceAt(branch, rev, limit) {
+    return call(this.#native.opsSinceAt(branch, rev, limit ?? null));
   }
 
   status() {

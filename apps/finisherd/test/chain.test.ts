@@ -281,6 +281,29 @@ describe("the chain", () => {
     expect(code(await harness(LOCAL).call("asset.probe", { path: join(tmp, "outside.png") }))).toBeUndefined();
   });
 
+  // Readiness audit CTRL-9: a commit's `asset.add` paths are reached as a probe's path is, so a
+  // principal with roots cannot record a file outside them (a plugin command commits through
+  // this same `tx.commit`).
+  test("commit_asset_add_outside_roots_is_path_not_allowed", async () => {
+    open = new Set([A]);
+    const add = (path: string) => ({ op: "asset.add", id: "$a", kind: "image", path, fingerprint: "fp1:x", image: { width: 1, height: 1 } });
+    const tx = (...ops: object[]) => ({ projectId: A, tx: { txId: "t1", branch: "mine", author: "a", ops } });
+    const h = harness(agent());
+    expect(error(await h.call("tx.commit", tx(add(join(tmp, "outside.png")))))).toMatchObject({ code: "PATH_NOT_ALLOWED", details: { path: join(tmp, "outside.png") } });
+    // One op outside is enough, wherever it is in the tx; `..` and a link out are followed.
+    expect(code(await h.call("tx.commit", tx({ op: "track.add", kind: "video" }, add(join(dirA, "clip.png")), add("/etc/passwd"))))).toBe("PATH_NOT_ALLOWED");
+    expect(code(await h.call("tx.commit", tx(add("../outside.png"))))).toBe("PATH_NOT_ALLOWED");
+    if (fileLinks) expect(code(await h.call("tx.commit", tx(add("workspace/sneaky.png"))))).toBe("PATH_NOT_ALLOWED");
+    expect(h.seen).toEqual([]);
+    // Inside the project, absolute or relative to its folder: committed, with the paths as sent.
+    expect(code(await h.call("tx.commit", tx(add(join(dirA, "clip.png")), add("clip.png"), add("workspace/later.png"))))).toBeUndefined();
+    expect((h.seen[0]!.payload as { tx: { ops: Array<{ path: string }> } }).tx.ops.map((o) => o.path)).toEqual([join(dirA, "clip.png"), "clip.png", "workspace/later.png"]);
+    // Another project of the principal's is not this commit's folder.
+    expect(code(await harness(agent({ projects: [A, B] })).call("tx.commit", tx(add(join(dirB, "workspace", "x.png")))))).toBe("PATH_NOT_ALLOWED");
+    // Unrestricted principals add files from where they are.
+    expect(code(await harness(LOCAL).call("tx.commit", tx(add(join(tmp, "outside.png")))))).toBeUndefined();
+  });
+
   test("media_look_needs_jobs_submit_and_keeps_out_inside_the_project (6A Task 13)", async () => {
     open = new Set([A, B]);
     const look = (more: object = {}) => ({ projectId: A, at: ["0"], ...more });

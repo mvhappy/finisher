@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::GpuAdapter;
 use crate::backend::VendorClass;
+pub use crate::backend_audio::AudioProfile;
 use crate::format::{AudioCodec, Chroma, VideoCodec};
 
 /// `media.capabilities` takes no params (v1 and v2 alike).
@@ -263,12 +264,15 @@ pub struct WorkerInfo {
     pub shader_digest: Option<String>,
 }
 
-/// One audio codec on this machine: the build's audio backends (6C) that serve it, with
-/// guidance for a gap (OS AAC on macOS and Windows: 6C Tasks 15–17).
+/// One audio codec (and profile, when the row is about one: HE-AAC) on this machine: the
+/// build's audio backends (6C) that serve it, with guidance for a gap (6C Tasks 15–17).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioCodecCaps {
     pub codec: AudioCodec,
+    /// Absent: the codec as a whole (AAC: AAC-LC).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<AudioProfile>,
     pub decode: CapLevel,
     pub encode: CapLevel,
     pub backends: Vec<CapBackend>,

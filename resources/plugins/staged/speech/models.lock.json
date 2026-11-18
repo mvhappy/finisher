@@ -1,0 +1,275 @@
+{
+  "lockVersion": 1,
+  "readAt": "2026-11-16",
+  "note": "The speech analyzer's models (sub-project 8C Task 1, plan Decision 10). A row's form is its manifest ModelRef's form. form url is a single-file model: exactly one file, and the row's sha256 is the file's own. form files is a file set of one or more files: its sha256 is the SHA-256 of the canonical JSON (keys sorted, no whitespace) of its files [{bytes, name, sha256}] sorted by name, whatever the count, so renaming a file changes it. bytes is the files' sum either way. A pending conversion has no form until it is published. Licences were read at the upstream commit (licenceReadAt), never at a repository head. scripts/check-model-pins.mjs (offline, pnpm gates) checks this file and the bundled manifest's ModelRefs against it; scripts/check-model-age.mjs (online) checks ages and licences.",
+  "models": [
+    {
+      "id": "silero-vad",
+      "purpose": "vad",
+      "source": "upstream",
+      "upstream": {
+        "host": "github",
+        "repo": "snakers4/silero-vad",
+        "commit": "5cd7945676eb32225748052e2e6a0580e4686a08",
+        "tag": "v6.2.3"
+      },
+      "licenceReadAt": {
+        "commit": "5cd7945676eb32225748052e2e6a0580e4686a08",
+        "date": "2026-11-16",
+        "licence": "MIT",
+        "from": "LICENSE at the commit (unchanged since caddb3b7, 2020-11-23) and GitHub's licence API at that ref"
+      },
+      "license": "MIT",
+      "attribution": "Silero VAD by the Silero Team, Copyright (c) 2020-present Silero Team, MIT (github.com/snakers4/silero-vad)",
+      "card": "cards/silero-vad.md",
+      "neededFor": "all",
+      "form": "url",
+      "sha256": "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3",
+      "bytes": 2327524,
+      "files": [
+        {
+          "name": "silero_vad.onnx",
+          "url": "https://raw.githubusercontent.com/snakers4/silero-vad/5cd7945676eb32225748052e2e6a0580e4686a08/src/silero_vad/data/silero_vad.onnx",
+          "sha256": "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3",
+          "bytes": 2327524
+        }
+      ],
+      "commitDate": "2026-09-23T11:31:26Z",
+      "note": "Upstream's official ONNX export (owner question 3 (c)): silero_vad.onnx is the file load_silero_vad(onnx=True) loads by default (opset 16), fp32. It serves Decision 7's windows: 512 samples at 16 kHz (256 at 8 kHz), with the wrapper's 64-sample context prepended (input [1, 576]), state [2, 1, 128] and sr as int64 (utils_vad.py OnnxWrapper at this commit). Not taken: _16k_op15, _op18_ifless, _half, _16k_sequence, _openvino_16k."
+    },
+    {
+      "id": "parakeet-tdt-0.6b-v2",
+      "purpose": "asr:en",
+      "source": "converted",
+      "upstream": {
+        "host": "huggingface",
+        "repo": "nvidia/parakeet-tdt-0.6b-v2",
+        "commit": "ae9ad07059c7c739ffaf932226a8fe64ae2620b0"
+      },
+      "licenceReadAt": {
+        "commit": "ae9ad07059c7c739ffaf932226a8fe64ae2620b0",
+        "date": "2026-11-16",
+        "licence": "CC-BY-4.0",
+        "from": "README.md at the commit: YAML license: cc-by-4.0; 'GOVERNING TERMS: Use of this model is governed by the CC-BY-4.0 license'; 'Use Case Restrictions: Abide by CC-BY-4.0 License'. The 'Ethical Considerations' paragraph is advisory ('should'), no separate binding terms."
+      },
+      "license": "CC-BY-4.0",
+      "attribution": "Parakeet-TDT 0.6B v2 by NVIDIA (huggingface.co/nvidia/parakeet-tdt-0.6b-v2), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: converted from the NeMo checkpoint to ONNX (fp32) by the Finisher project; weights unchanged.",
+      "card": "cards/parakeet-tdt-0.6b-v2.md",
+      "neededFor": [
+        "en"
+      ],
+      "sha256": null,
+      "bytes": null,
+      "files": [],
+      "commitDate": null,
+      "conversion": {
+        "state": "pendingPublication",
+        "upstreamCommit": "ae9ad07059c7c739ffaf932226a8fe64ae2620b0",
+        "upstreamFiles": [
+          {
+            "name": "parakeet-tdt-0.6b-v2.nemo",
+            "url": "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2/resolve/ae9ad07059c7c739ffaf932226a8fe64ae2620b0/parakeet-tdt-0.6b-v2.nemo",
+            "sha256": "d99e39955c9d3d0350d8fb7c75e40c64a2b2eaeb003883d7c941fd2e8747b28c",
+            "bytes": 2472222720
+          }
+        ],
+        "script": {
+          "path": "scripts/models/convert/convert.py",
+          "commit": null
+        },
+        "tools": null,
+        "outputs": null,
+        "published": null,
+        "note": "Converted by scripts/models/convert/ (sub-project 8C Task 1c) and published by the owner to a model repository the owner controls; until then this row has no files and ships nothing (check-model-pins), and check-model-age fails on it."
+      }
+    },
+    {
+      "id": "whisper-large-v3-turbo",
+      "purpose": "asr:multilingual",
+      "source": "converted",
+      "upstream": {
+        "host": "huggingface",
+        "repo": "openai/whisper-large-v3-turbo",
+        "commit": "41f01f3fe87f28c78e2fbf8b568835947dd65ed9"
+      },
+      "licenceReadAt": {
+        "commit": "41f01f3fe87f28c78e2fbf8b568835947dd65ed9",
+        "date": "2026-11-16",
+        "licence": "MIT",
+        "from": "README.md at the commit: YAML license: mit (apache-2.0 at the nine commits before it, untagged before that); openai/whisper's LICENSE, MIT, Copyright (c) 2022 OpenAI"
+      },
+      "license": "MIT",
+      "attribution": "Whisper large-v3-turbo by OpenAI (huggingface.co/openai/whisper-large-v3-turbo), Copyright (c) 2022 OpenAI, MIT. Changes: converted to ONNX (fp32) by the Finisher project; vocabulary files as published.",
+      "card": "cards/whisper-large-v3-turbo.md",
+      "neededFor": {
+        "except": [
+          "en"
+        ]
+      },
+      "sha256": null,
+      "bytes": null,
+      "files": [],
+      "commitDate": null,
+      "conversion": {
+        "state": "pendingPublication",
+        "upstreamCommit": "41f01f3fe87f28c78e2fbf8b568835947dd65ed9",
+        "upstreamFiles": [
+          {
+            "name": "added_tokens.json",
+            "url": "https://huggingface.co/openai/whisper-large-v3-turbo/resolve/41f01f3fe87f28c78e2fbf8b568835947dd65ed9/added_tokens.json",
+            "sha256": "3c51f66c4c21f9e126970078f11ae77a78c74aee8df606ee9daba86e467108e0",
+            "bytes": 34648
+          },
+          {
+            "name": "config.json",
+            "url": "https://huggingface.co/openai/whisper-large-v3-turbo/resolve/41f01f3fe87f28c78e2fbf8b568835947dd65ed9/config.json",
+            "sha256": "c5b526b3e3cd64cd8940dabb45e8ba726629e22d8ed389c29b552f9140daf04a",
+            "bytes": 1256
+          },
+          {
+            "name": "generation_config.json",
+            "url": "https://huggingface.co/openai/whisper-large-v3-turbo/resolve/41f01f3fe87f28c78e2fbf8b568835947dd65ed9/generation_config.json",
+            "sha256": "cce11bfe3aaa6ae9e072ea2637caaec8795e68d9b67e655a5af16ee509681a4c",
+            "bytes": 3772
+          },
+          {
+            "name": "merges.txt",
+            "url": "https://huggingface.co/openai/whisper-large-v3-turbo/resolve/41f01f3fe87f28c78e2fbf8b568835947dd65ed9/merges.txt",
+            "sha256": "2df2990a395e35e8dfbc7511e08c12d56018d8d04691e0133e5d63b21e154dc6",
+            "bytes": 493869
+          },
+          {
+            "name": "model.safetensors",
+            "url": "https://huggingface.co/openai/whisper-large-v3-turbo/resolve/41f01f3fe87f28c78e2fbf8b568835947dd65ed9/model.safetensors",
+            "sha256": "542566a422ae4f3fd23f1ba11add198fca01bbf82e66e6a2857b3f608b1eb9d1",
+            "bytes": 1617824864
+          },
+          {
+            "name": "normalizer.json",
+            "url": "https://huggingface.co/openai/whisper-large-v3-turbo/resolve/41f01f3fe87f28c78e2fbf8b568835947dd65ed9/normalizer.json",
+            "sha256": "bf1c507dc8724ca9cf9903640dacfb69dae2f00edee4f21ceba106a7392f26dd",
+            "bytes": 52666
+          },
+          {
+            "name": "preprocessor_config.json",
+            "url": "https://huggingface.co/openai/whisper-large-v3-turbo/resolve/41f01f3fe87f28c78e2fbf8b568835947dd65ed9/preprocessor_config.json",
+            "sha256": "7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711",
+            "bytes": 340
+          },
+          {
+            "name": "special_tokens_map.json",
+            "url": "https://huggingface.co/openai/whisper-large-v3-turbo/resolve/41f01f3fe87f28c78e2fbf8b568835947dd65ed9/special_tokens_map.json",
+            "sha256": "baea4ea09372eb4fca86b4e4346139fd73cb807d5087e9de0948e971739c3e74",
+            "bytes": 2186
+          },
+          {
+            "name": "tokenizer.json",
+            "url": "https://huggingface.co/openai/whisper-large-v3-turbo/resolve/41f01f3fe87f28c78e2fbf8b568835947dd65ed9/tokenizer.json",
+            "sha256": "297b13372ac43916285644fb9687add3cc62ee2a1adb60da3dc25cc94c1871fd",
+            "bytes": 2710337
+          },
+          {
+            "name": "tokenizer_config.json",
+            "url": "https://huggingface.co/openai/whisper-large-v3-turbo/resolve/41f01f3fe87f28c78e2fbf8b568835947dd65ed9/tokenizer_config.json",
+            "sha256": "844b642c73a91359722f47b35705f7174686df33d252695d8572cf9ac03a6389",
+            "bytes": 282843
+          },
+          {
+            "name": "vocab.json",
+            "url": "https://huggingface.co/openai/whisper-large-v3-turbo/resolve/41f01f3fe87f28c78e2fbf8b568835947dd65ed9/vocab.json",
+            "sha256": "e2aa043ef015641d363d8288e7c241c85e36a5c761fb303598e0710233344387",
+            "bytes": 1036558
+          }
+        ],
+        "script": {
+          "path": "scripts/models/convert/convert.py",
+          "commit": null
+        },
+        "tools": null,
+        "outputs": null,
+        "published": null,
+        "note": "Converted by scripts/models/convert/ (sub-project 8C Task 1c) and published by the owner to a model repository the owner controls; until then this row has no files and ships nothing (check-model-pins), and check-model-age fails on it."
+      }
+    },
+    {
+      "id": "wav2vec2-base-960h",
+      "purpose": "align",
+      "source": "converted",
+      "upstream": {
+        "host": "huggingface",
+        "repo": "facebook/wav2vec2-base-960h",
+        "commit": "22aad52d435eb6dbaf354bdad9b0da84ce7d6156"
+      },
+      "licenceReadAt": {
+        "commit": "22aad52d435eb6dbaf354bdad9b0da84ce7d6156",
+        "date": "2026-11-16",
+        "licence": "Apache-2.0",
+        "from": "README.md at the commit: YAML license: apache-2.0 (no LICENSE file in the repository; the card's tag is the grant)"
+      },
+      "license": "Apache-2.0",
+      "attribution": "wav2vec2-base-960h by Facebook AI Research (huggingface.co/facebook/wav2vec2-base-960h), Apache-2.0. Changes: converted from safetensors to ONNX (fp32) by the Finisher project; weights unchanged.",
+      "card": "cards/wav2vec2-base-960h.md",
+      "neededFor": "all",
+      "sha256": null,
+      "bytes": null,
+      "files": [],
+      "commitDate": null,
+      "conversion": {
+        "state": "pendingPublication",
+        "upstreamCommit": "22aad52d435eb6dbaf354bdad9b0da84ce7d6156",
+        "upstreamFiles": [
+          {
+            "name": "config.json",
+            "url": "https://huggingface.co/facebook/wav2vec2-base-960h/resolve/22aad52d435eb6dbaf354bdad9b0da84ce7d6156/config.json",
+            "sha256": "d3ec255c063d9f95057b553b19c20135b259875834a4fe9deb218a6be25b4cf3",
+            "bytes": 1596
+          },
+          {
+            "name": "feature_extractor_config.json",
+            "url": "https://huggingface.co/facebook/wav2vec2-base-960h/resolve/22aad52d435eb6dbaf354bdad9b0da84ce7d6156/feature_extractor_config.json",
+            "sha256": "d3de0c797bf9b65f90bc65c30cb7b303ebeda341f6fc80af33628c4b26b95632",
+            "bytes": 158
+          },
+          {
+            "name": "model.safetensors",
+            "url": "https://huggingface.co/facebook/wav2vec2-base-960h/resolve/22aad52d435eb6dbaf354bdad9b0da84ce7d6156/model.safetensors",
+            "sha256": "8aa76ab2243c81747a1f832954586bc566090c83a0ac167df6f31f0fa917d74a",
+            "bytes": 377607901
+          },
+          {
+            "name": "preprocessor_config.json",
+            "url": "https://huggingface.co/facebook/wav2vec2-base-960h/resolve/22aad52d435eb6dbaf354bdad9b0da84ce7d6156/preprocessor_config.json",
+            "sha256": "b225d617c025463b9e157e06afea8b90dc7078fc70b013c533328423e0486b4a",
+            "bytes": 159
+          },
+          {
+            "name": "special_tokens_map.json",
+            "url": "https://huggingface.co/facebook/wav2vec2-base-960h/resolve/22aad52d435eb6dbaf354bdad9b0da84ce7d6156/special_tokens_map.json",
+            "sha256": "bb7068de1150661a10b55f9e4b12a0e77af8bf91f5e45e1b58afaf1d0e17f675",
+            "bytes": 85
+          },
+          {
+            "name": "tokenizer_config.json",
+            "url": "https://huggingface.co/facebook/wav2vec2-base-960h/resolve/22aad52d435eb6dbaf354bdad9b0da84ce7d6156/tokenizer_config.json",
+            "sha256": "dc790594f5bc351a4311c6624f40acd95850d4aaf2a5cb3c656c9b610720b608",
+            "bytes": 163
+          },
+          {
+            "name": "vocab.json",
+            "url": "https://huggingface.co/facebook/wav2vec2-base-960h/resolve/22aad52d435eb6dbaf354bdad9b0da84ce7d6156/vocab.json",
+            "sha256": "19727f8944fe6459fc3f240ae2c198395b740f6a029bd23e06656266b83bcf64",
+            "bytes": 291
+          }
+        ],
+        "script": {
+          "path": "scripts/models/convert/convert.py",
+          "commit": null
+        },
+        "tools": null,
+        "outputs": null,
+        "published": null,
+        "note": "Converted by scripts/models/convert/ (sub-project 8C Task 1c) and published by the owner to a model repository the owner controls; until then this row has no files and ships nothing (check-model-pins), and check-model-age fails on it."
+      }
+    }
+  ]
+}

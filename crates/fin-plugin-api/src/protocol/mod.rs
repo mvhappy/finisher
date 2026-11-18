@@ -7,7 +7,10 @@
 //!   `plugin.command` v1 job (spec §3.6's `command.run`);
 //! - [`hook`]: the hook events, [`HookRequest`] and [`HookReply`] (7F), shared by command hooks
 //!   and a `plugin.hook` v1 job's params ([`HookRun`]) and result;
-//! - [`calls`]: the plugin → host calls (`call {id, method, params}` → `reply`) of host API 1.1;
+//! - [`calls`]: the plugin → host calls (`call {id, method, params}` → `reply`) of host API 1.1,
+//!   and [`calls_analysis`]: 8C's (`media.pcm`, `analysis.get|find`, `job.submit`);
+//! - [`AnalyzeRun`] and [`AnalyzeResult`] ([`analyze`]): an `analyze` v1 job's params and
+//!   result (8C; its params are the engine's, so they refuse unknown fields);
 //! - [`JobRights`] ([`rights`]): a plugin job's invoker ∩ grants (Decision 8);
 //! - the client RPCs of commands ([`rpc`]): `plugin.commands`, `plugin.command.run`;
 //! - [`PluginError`] ([`errors`]): the `{code, message, details, fix?}` a failed call, job or
@@ -20,7 +23,9 @@
 //! Every line of the envelope is at most [`MAX_MESSAGE_BYTES`] (5C's cap; **deviation from
 //! spec §3.3**'s 16 MiB), so larger payloads are paged in [`PAGE_BYTES`] pages (Decision 5).
 
+pub mod analyze;
 pub mod calls;
+pub mod calls_analysis;
 pub mod command;
 pub mod context;
 pub mod errors;
@@ -28,9 +33,13 @@ pub mod hook;
 pub mod rights;
 pub mod rpc;
 
+pub use analyze::{
+    ANALYZE_KIND, ANALYZE_KIND_VERSION, AnalyzeInput, AnalyzeResult, AnalyzeRun, ArtifactOut,
+    ModelPath, output_name_ok,
+};
 pub use calls::HostMethod;
 pub use command::{CommandOut, CommandRun};
-pub use context::{CallLimits, PluginContext, PluginDirs, PluginRefFull};
+pub use context::{CallLimits, OnnxRuntime, PluginContext, PluginDirs, PluginRefFull};
 pub use errors::PluginError;
 pub use hook::{
     DEFAULT_HOOK_TIMEOUT_S, HOOK_KIND, HOOK_KIND_VERSION, HookClass, HookEvent, HookOnTimeout,

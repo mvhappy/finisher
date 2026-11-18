@@ -34,6 +34,12 @@ pub struct Word {
 }
 
 /// The transcript artifact a caption came from, and its word range (`[first, end)`).
+///
+/// `artifact` is a plain `String` (pl §3.9: the serialised model does not change) holding an
+/// [`crate::analysis::ArtifactRef`]'s text, `ar:<kind>:<hex16>` (`ar:transcript:` and 16
+/// lower-case hex digits of the recipe's BLAKE3). It is not parsed on read: values written
+/// before 8C (free strings) load unchanged; code that resolves it parses it with
+/// `ArtifactRef::parse`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CaptionSource {

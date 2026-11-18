@@ -214,6 +214,13 @@ fn build(
     }
     warnings.append(&mut registry_warnings);
     warnings.extend(checks::licence_warning(&licence));
+    // The model licence gate's plan half (plan 8C Decision 9): validation already refused a
+    // bundled manifest with such a model.
+    warnings.extend(
+        fin_plugin_api::validate::models::licence_warnings(&manifest)
+            .into_iter()
+            .map(|w| PlanWarning::new(w.code, w.details)),
+    );
     warnings.extend(
         lookalike(&req.id, &req.known_ids)
             .map(|similar| PlanWarning::new("lookalikeId", json!({ "similar": similar }))),

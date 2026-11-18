@@ -27,6 +27,10 @@
 //!   not in the plan: effects run per clip, and compressing a sum is not compressing its
 //!   parts; `effect.add` refuses audio effects on anything but a clip until nested-bus
 //!   processing exists.
+//! - An item the range clips at its start carries a pre-roll ([`super::audio_preroll`], audit
+//!   RENDER-3): its origin (its extent start, or where an enclosing nested item clips it), the
+//!   source time there, and where its effects and stretch start (about 500 ms before the range),
+//!   so the mix of a range is the full mix's slice. Its effects are planned from there.
 //! - Each track is indexed once ([`TrackIndex`]) and only the items that can meet the range
 //!   are visited.
 
@@ -38,6 +42,7 @@ use crate::error::CoreError;
 use crate::eval::MAX_NESTED_LAYERS;
 use crate::eval::audio_effects::{AudioEffectPlan, effects_of};
 use crate::eval::audio_nested::Outer;
+use crate::eval::audio_preroll::{PreRoll, pre_roll};
 use crate::eval::frame::{nested_cycle, nested_too_large};
 use crate::eval::segments::{NumberCurve, breakpoints};
 use crate::eval::source::clip_time;
@@ -81,6 +86,11 @@ pub struct AudioItem {
     /// so plans without effects hash as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<AudioEffectPlan>,
+    /// Where the item really starts, and where the mixer starts its effects and stretch, when
+    /// the range clips its start (audit RENDER-3, sub-project 6 spec §8.2); absent otherwise,
+    /// so plans of unclipped items hash as before. `effects` then cover `[preRoll.from, to)`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pre_roll: Option<PreRoll>,
 }
 
 /// Gain over `[from, to)` in dB: `db` are the end values of the keyframe span the segment
@@ -174,7 +184,7 @@ pub fn eval_audio(
         stack: Vec::new(),
         nested: 0,
     };
-    let items = mix.items(tl, from, to)?;
+    let items = mix.items(tl, from, to, None)?;
     let plan = AudioPlan {
         timeline: tl.id.clone(),
         from,
@@ -199,12 +209,15 @@ fn is_nested(item: &Item) -> bool {
 }
 
 impl<'a> Mix<'a> {
-    /// The items of `tl` sounding in `[from, to)`, in track then time order.
+    /// The items of `tl` sounding in `[from, to)`, in track then time order. `floor` is where
+    /// the enclosing nested items let `tl` start sounding (`None` at the top): an item's origin
+    /// is its extent start, or `floor` when that is later.
     fn items(
         &mut self,
         tl: &'a Timeline,
         from: Rational,
         to: Rational,
+        floor: Option<Rational>,
     ) -> Result<Vec<AudioItem>, CoreError> {
         if self.stack.contains(&tl.id.as_str()) || self.stack.len() >= MAX_NESTING {
             return Err(nested_cycle(&self.stack, &tl.id));
@@ -222,9 +235,10 @@ impl<'a> Mix<'a> {
                 let item = &track.items[i];
                 let (into, out) = index.roles(i);
                 if is_nested(item) {
-                    self.nested(track, item, into, out, from, to, &mut items)?;
+                    let span = Span { from, to, floor };
+                    self.nested(track, item, into, out, span, &mut items)?;
                 } else if track.kind == TrackKind::Audio
-                    && let Some(a) = audio_item(track, into, out, item, from, to)?
+                    && let Some(a) = audio_item(track, into, out, item, from, to, floor)?
                 {
                     items.push(a);
                 }
@@ -234,18 +248,18 @@ impl<'a> Mix<'a> {
         Ok(items)
     }
 
-    /// The audio of nested item `item` (on `track`) over its extent within `[from, to)`.
-    #[allow(clippy::too_many_arguments)]
+    /// The audio of nested item `item` (on `track`) over its extent within `[span.from,
+    /// span.to)`.
     fn nested(
         &mut self,
         track: &Track,
         item: &Item,
         into: Option<&Window>,
         out: Option<&Window>,
-        from: Rational,
-        to: Rational,
+        span: Span,
         items: &mut Vec<AudioItem>,
     ) -> Result<(), CoreError> {
+        let Span { from, to, floor } = span;
         let ItemBody::Nested {
             timeline,
             source_in,
@@ -270,9 +284,14 @@ impl<'a> Mix<'a> {
         let own = Outer::new(track, item, into, out)?;
         let inner_from = a.checked_sub(offset)?;
         let inner_to = b.checked_sub(offset)?;
-        for mut x in self.items(inner, inner_from, inner_to)? {
+        // The full evaluation sounds the contents from the nested item's own first instant.
+        let inner_floor = floor.map_or(start, |f| start.max(f)).checked_sub(offset)?;
+        for mut x in self.items(inner, inner_from, inner_to, Some(inner_floor))? {
             x.from = x.from.checked_add(offset)?;
             x.to = x.to.checked_add(offset)?;
+            if let Some(p) = &mut x.pre_roll {
+                p.shift(offset)?;
+            }
             for s in &mut x.gain {
                 s.from = s.from.checked_add(offset)?;
                 s.to = s.to.checked_add(offset)?;
@@ -297,6 +316,14 @@ impl<'a> Mix<'a> {
     }
 }
 
+/// A range of a timeline and the floor its items' origins cannot be before ([`Mix::items`]).
+#[derive(Clone, Copy)]
+struct Span {
+    from: Rational,
+    to: Rational,
+    floor: Option<Rational>,
+}
+
 /// A shape's window on the timeline.
 pub(super) struct ShapeWindow {
     pub kind: ShapeKind,
@@ -312,6 +339,7 @@ fn audio_item(
     item: &Item,
     from: Rational,
     to: Rational,
+    floor: Option<Rational>,
 ) -> Result<Option<AudioItem>, CoreError> {
     let ItemBody::Clip {
         asset,
@@ -326,6 +354,8 @@ fn audio_item(
     if a >= b {
         return Ok(None);
     }
+    let origin = floor.map_or(start, |f| start.max(f));
+    let pre = pre_roll(origin, a, *source_in, *speed, item.start)?;
     let params = item.common.audio.clone().unwrap_or_default();
     let shapes = shape_windows(&params, item, into, out)?;
     let kfs = |path: &str| {
@@ -379,7 +409,8 @@ fn audio_item(
         speed: *speed,
         gain: gain_segments,
         pan: pan_segments,
-        effects: effects_of(item, a, b)?,
+        effects: effects_of(item, pre.as_ref().map_or(a, |p| p.from), b)?,
+        pre_roll: pre,
     }))
 }
 

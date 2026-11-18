@@ -66,6 +66,7 @@ fn item(id: &str, asset: &str, from: Rational, to: Rational) -> AudioItem {
         gain: vec![gain(from, to, [0.0, 0.0], vec![])],
         pan: vec![pan(from, to, [0.0, 0.0])],
         effects: vec![],
+        pre_roll: None,
     }
 }
 

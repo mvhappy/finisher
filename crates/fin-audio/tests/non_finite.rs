@@ -103,6 +103,7 @@ fn plan(secs: i64, speed: Rational) -> AudioPlan {
                 add: vec![],
             }],
             effects: effects(),
+            pre_roll: None,
         }],
     }
 }

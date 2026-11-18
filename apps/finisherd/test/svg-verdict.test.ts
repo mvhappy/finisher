@@ -42,7 +42,7 @@ function fixture(assets: Record<string, unknown>, verdicts: Map<string, SvgVerdi
     registry: {
       ensure: () => Effect.void,
       resolveBranch: (_p, b) => (b === "main" ? Effect.succeed("main") : Effect.fail(finError("BRANCH_NOT_FOUND", `no branch ${b}`, { branch: b }))),
-      snapshot: () => Effect.succeed({ rev: 1, project: { assets } }),
+      snapshot: () => Effect.succeed({ rev: 1, project: { assets }, generation: { incarnation: "i", n: 0 } }),
       dirOf: () => dir,
     },
     ...(withChecks

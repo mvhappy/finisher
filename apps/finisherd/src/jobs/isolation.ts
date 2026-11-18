@@ -37,6 +37,14 @@ export interface FailureFacts {
 /** Codes of an exit that are resource problems: backoff, never bisected. */
 const TRANSIENT_EXITS = new Set(["WORKER_HUNG", "JOB_STALLED", "JOB_TIMEOUT", "WORKER_UNAVAILABLE"]);
 
+/**
+ * The engine's refusals of a worker's item reports (`item-gate.ts`, readiness audit CTRL-J4):
+ * the same report on every try, so the protocol fault is deterministic. It fails the job at
+ * once with the refusal's details, never retried nor isolated, which would turn it into a
+ * `POISON_ITEM` of a crash it is not (audit-p review S2).
+ */
+const ITEM_REFUSALS = new Set(["itemTooLong", "itemUnknown", "itemLimit", "itemTooLarge"]);
+
 /** `EXCEPTION_IN_PAGE_ERROR` (0xC0000006), as an unsigned or a signed exit code. */
 const IN_PAGE_ERROR = [0xc0000006, 0xc0000006 - 2 ** 32];
 
@@ -54,7 +62,8 @@ const withDetails = (e: FinError, more: Record<string, unknown>): FinError =>
 /**
  * Decision 31's class of a failure, decided in the table's order: a resource fault (`SIGBUS`
  * or `EXCEPTION_IN_PAGE_ERROR`; an abandoned process, stuck in the kernel; any crash when the
- * kind's `resourceHealthy` answered false), a crash, `WORKER_OOM` (cold, or on a reused warm
+ * kind's `resourceHealthy` answered false), a crash (but the engine's refusal of an item report:
+ * deterministic), `WORKER_OOM` (cold, or on a reused warm
  * worker), the transient exits and failures, a worker's own hint, the never-retried ones, cancel.
  */
 export function classify(f: FailureFacts): { cls: FailureClass; error: FinError } {
@@ -62,6 +71,7 @@ export function classify(f: FailureFacts): { cls: FailureClass; error: FinError 
   const is = (cls: FailureClass, error: FinError = e) => ({ cls, error });
   if (f.hook === true || f.cause === "prepare") return is("hook");
   if (f.cause === "stopped" || e.code === "JOB_CANCELLED") return is("cancel");
+  if (f.cause === "protocol" && ITEM_REFUSALS.has(String((e.details as { protocol?: unknown } | undefined)?.protocol))) return is("deterministic");
   if (f.cause === "exit" || f.cause === "protocol") {
     const crash = f.cause === "protocol" || e.code === "WORKER_CRASHED";
     if ((f.exit !== undefined && isResourceFault(f.exit)) || f.exit?.reason === "abandoned") return is("resource");

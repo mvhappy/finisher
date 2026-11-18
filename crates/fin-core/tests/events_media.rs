@@ -1,5 +1,5 @@
 //! The media diagnostics kinds (6A plan Task 14, 6B-1 plan Task 19): the optional `media` object
-//! of `job.done` (`kv` 2), `media.capabilities` (`kv` 3), `render.stats`, the reserved
+//! of `job.done` (`kv` 2), `media.capabilities` (`kv` 4), `render.stats`, the reserved
 //! `preview.stats` and `render.sample`, and the `MEDIA_CODECS` / `MEDIA_BACKENDS` /
 //! `MEDIA_PROFILES` / `MEDIA_AUDIO_CODECS` tables. The emitters are the
 //! `media` worker family (`crates/fin-workers/tests/media_diag.rs`).
@@ -32,9 +32,9 @@ fn walk<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
 
 #[test]
 fn media_kinds_are_registered() {
-    // `media.capabilities` is `kv` 3 (6D: the adapter's choice and pin) with no upcaster, as
-    // `job.done` 1 went.
-    for (name, v) in [("media.capabilities", 3), ("render.stats", 1)] {
+    // `media.capabilities` is `kv` 4 (6C Tasks 15 and 17: an audio row's profile, HE-AAC; 3 was
+    // 6D's adapter choice and pin) with no upcaster, as `job.done` 1 went.
+    for (name, v) in [("media.capabilities", 4), ("render.stats", 1)] {
         let k = kind(name, v).unwrap_or_else(|| panic!("{name} v{v}"));
         assert!(!k.reserved && !k.training_only, "{name}");
         // No new `Source` variant: workers' diagnostics go through `finisherd` (spec §15).
@@ -46,6 +46,7 @@ fn media_kinds_are_registered() {
     }
     assert!(kind("media.capabilities", 1).is_none());
     assert!(kind("media.capabilities", 2).is_none());
+    assert!(kind("media.capabilities", 3).is_none());
     let preview = kind("preview.stats", 0).expect("preview.stats v0");
     assert!(preview.reserved && !preview.training_only);
     let sample = kind("render.sample", 0).expect("render.sample v0");
@@ -55,11 +56,11 @@ fn media_kinds_are_registered() {
     assert!(kind("job.done", 2).is_some());
 }
 
-/// `kv` 3's GPU entry: how the adapter was chosen and whether it was pinned are required (a
+/// `kv` 3's (and 4's) GPU entry: how the adapter was chosen and whether it was pinned are required (a
 /// changed payload is a new `kv`, never optional fields).
 #[test]
 fn the_gpu_entry_requires_the_choice_and_the_pin() {
-    let spec = kind("media.capabilities", 3).unwrap();
+    let spec = kind("media.capabilities", 4).unwrap();
     let gpu = json!({
         "backend": "dx12", "adapterType": "discrete", "vendorId": 0x1002, "deviceId": 0x7550,
         "driverMajor": 32, "software": false, "adaptersSeen": 3, "pick": "pinned",
@@ -210,6 +211,14 @@ fn media_capabilities_v2_wire_shape() {
         json!({ "codec": "aac", "decode": "none", "encode": "none", "backends": [],
                 "guidance": [{ "code": "laterBatch", "batch": "6C" }] })
     );
+    // kv 4: a profile row (HE-AAC) names its profile.
+    assert_eq!(
+        v["audio"][1],
+        json!({ "codec": "aac", "profile": "heAac", "decode": "sw", "encode": "none",
+                "backends": [
+                    { "name": "audiotoolbox", "class": "os", "direction": "decode", "hw": false },
+                ] })
+    );
     assert_eq!(
         v["encoders"][0],
         json!({
@@ -239,7 +248,7 @@ fn media_capabilities_names_outside_the_tables_read_as_other() {
         }],
         "copyPath": "copy", "sandbox": "none", "renderVersion": 2,
     });
-    let spec = kind("media.capabilities", 3).unwrap();
+    let spec = kind("media.capabilities", 4).unwrap();
     let p = decode_payload(spec, &hostile).unwrap();
     let text = serde_json::to_string(&p).unwrap();
     for banned in ["someone", "Users", "NVIDIA", "Intel", "MFT", "tmp"] {

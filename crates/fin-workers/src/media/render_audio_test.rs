@@ -78,6 +78,7 @@ fn item(asset: &str, from: Rational, to: Rational) -> AudioItem {
             add: vec![],
         }],
         effects: vec![],
+        pre_roll: None,
     }
 }
 
@@ -560,7 +561,13 @@ fn peak_only_template_limits_without_gain() {
     assert!(l.before.true_peak.unwrap() > 0.0, "{:?}", l.before);
     assert!(l.after.true_peak.unwrap() <= -0.9, "{:?}", l.after);
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
-    assert_eq!(out.report.encoder, "vo-aacenc");
+    // AAC-LC: vo-aacenc on Linux, AudioToolbox on macOS (6C Task 15).
+    let aac = if cfg!(target_os = "macos") {
+        "audiotoolbox"
+    } else {
+        "vo-aacenc"
+    };
+    assert_eq!(out.report.encoder, aac);
     // Peaking at −3 dBTP: untouched, sample for sample.
     let quiet = sine(997.0, 10f64.powf(-3.0 / 20.0));
     let (_j, out) = ok(&one(s(0), s(5)), &t, &mut Synth::of(quiet));
@@ -885,10 +892,11 @@ fn opus_export_priming_exact() {
     priming_exact(&t, 50 * 960 + 77);
 }
 
-/// AAC export encoding exists on Linux only (vo-aacenc); macOS and Windows arrive with 6C Tasks 15–16.
-#[cfg(target_os = "linux")]
+/// AAC export encoding: vo-aacenc on Linux, AudioToolbox on macOS (6C Task 15); Windows'
+/// Media Foundation arrives with 6C Task 16.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
-fn aac_linux_export_priming_exact() {
+fn aac_export_priming_exact() {
     let t = template("test-av1-aac");
     priming_exact(&t, 47 * 1024);
     priming_exact(&t, 47 * 1024 + 77);
@@ -1173,4 +1181,51 @@ fn failed_second_pass_keeps_its_encode_samples() {
     let encode = rows(&mut ctl, RenderPhase::EncodeAudio);
     let n: u64 = encode.iter().map(|&(_, n)| n).sum();
     assert_eq!(n, 2, "{encode:?}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Range exports (readiness audit RENDER-3, D6)
+
+/// A range export mixes what the full mix plays there: a compressor (2 s release) on a clip at
+/// 1 s, a stretched clip (3/2) with an EQ at 6/5 s, and a range from 3/2 s, inside both items'
+/// pre-roll reach. Its mix (before the gain) is the full mix's slice bit for bit; before
+/// RENDER-3 both items restarted at the range start.
+#[test]
+fn range_export_mixes_the_full_mix_slice() {
+    let project = fin_core::upcast_snapshot(serde_json::json!({"id": "p1", "name": "range",
+    "schemaVersion": 6, "rate": "30",
+    "assets": {"a1": {"id": "a1", "kind": "media", "path": "a1.bin", "fingerprint": "fp-a1",
+        "duration": "600", "audio": {"sampleRate": 48000, "channels": 2}}},
+    "timelines": [{"id": "tl1", "name": "tl1", "rate": "30",
+        "resolution": {"width": 1920, "height": 1080},
+        "tracks": [
+            {"id": "t1", "kind": "audio", "name": "A1", "items": [
+                {"id": "c1", "kind": "clip", "asset": "a1", "start": "1", "duration": "4",
+                 "sourceIn": "2", "effects": [{"id": "fx1", "kind": "compressor", "params":
+                    {"threshold": -30.0, "ratio": 8.0, "attack": 5.0, "release": 2000.0}}]}
+            ]},
+            {"id": "t2", "kind": "audio", "name": "A2", "items": [
+                {"id": "c2", "kind": "clip", "asset": "a1", "start": "6/5", "duration": "4",
+                 "sourceIn": "7", "speed": "3/2", "effects": [{"id": "fx2", "kind": "eq",
+                    "params": {"band3Type": "peak", "band3Freq": 300.0, "band3Gain": 9.0,
+                        "band3Q": 8.0}}]}
+            ]}
+        ]}]}))
+    .unwrap();
+    let eval = |from: Rational, to: Rational| {
+        fin_core::eval::eval_audio(&project, "tl1", from, to).unwrap()
+    };
+    let sig = || Synth::of(noise(0.5));
+    let full = reference(&eval(s(0), s(6)), &mut sig(), 1_000);
+    let (from, to) = (r(3, 2), r(7, 2));
+    let p = eval(from, to);
+    assert!(p.items.iter().all(|i| i.pre_roll.is_some()), "{p:?}");
+    let t = with_loudness(template("av1-web"), None);
+    let (_j, out) = ok(&p, &t, &mut sig());
+    let (a, b) = (
+        audio_sample_at(from).unwrap() as usize,
+        audio_sample_at(to).unwrap() as usize,
+    );
+    assert_eq!(out.source_digest, digest(&full[2 * a..2 * b]));
+    assert_eq!(out.mix_digest, out.source_digest);
 }

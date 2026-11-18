@@ -90,6 +90,11 @@
             ]
           }
         ],
+        "preRoll": {
+          "from": "0",
+          "origin": "0",
+          "sourceOrigin": "0"
+        },
         "sourceFrom": "1001/30000",
         "speed": "1",
         "to": "7007/2000",

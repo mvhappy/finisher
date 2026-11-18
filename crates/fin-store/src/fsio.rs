@@ -277,7 +277,8 @@ fn rename_exclusive(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
-#[cfg(target_os = "macos")]
+/// macOS and iOS (SYNC-5: iOS takes the Apple paths).
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 fn rename_exclusive(from: &Path, to: &Path) -> io::Result<()> {
     let (from, to) = (c_path(from)?, c_path(to)?);
     // SAFETY: both pointers are NUL-terminated strings that outlive the call.
@@ -291,7 +292,12 @@ fn rename_exclusive(from: &Path, to: &Path) -> io::Result<()> {
 
 #[cfg(all(
     unix,
-    not(any(target_os = "linux", target_os = "android", target_os = "macos"))
+    not(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "ios"
+    ))
 ))]
 fn rename_exclusive(_from: &Path, _to: &Path) -> io::Result<()> {
     Err(ErrorKind::Unsupported.into())
@@ -393,14 +399,14 @@ pub fn read_uncached_once(path: &Path) -> io::Result<Vec<u8>> {
 
 /// [`read_uncached_once`] per OS:
 ///
-/// - macOS: `F_NOCACHE`.
-/// - Linux: `O_DIRECT` with an aligned buffer. Filesystems that refuse it (tmpfs, some network
+/// - macOS and iOS: `F_NOCACHE`.
+/// - Linux and Android: `O_DIRECT` with an aligned buffer. Filesystems that refuse it (tmpfs, some network
 ///   mounts: `EINVAL`) fall back to a buffered read after `POSIX_FADV_DONTNEED`.
 /// - Windows: `FILE_FLAG_NO_BUFFERING` with an aligned buffer, opened with read, write and
 ///   delete sharing so writers are never blocked (parent spec §27.9). `ERROR_INVALID_PARAMETER`
 ///   falls back to a buffered read.
 /// - Elsewhere: a plain read.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 fn read_uncached_os(path: &Path) -> io::Result<Vec<u8>> {
     use std::os::fd::AsRawFd;
     let mut file = File::open(path)?;
@@ -475,6 +481,7 @@ fn read_uncached_os(path: &Path) -> io::Result<Vec<u8>> {
 
 #[cfg(not(any(
     target_os = "macos",
+    target_os = "ios",
     target_os = "linux",
     target_os = "android",
     windows

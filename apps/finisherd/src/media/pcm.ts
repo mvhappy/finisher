@@ -24,6 +24,7 @@ import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { CommittedTx, EntryMeta, PcmParams, PcmResult } from "@finisher/core-types";
 import { type MediaCache, mediaPcmPlan, mediaVersions, probe as probeFile } from "@finisher/fin-node";
 import { Effect } from "effect";
+import { retryBusy } from "../busy-retry.ts";
 import { attempt, finError } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_PCM } from "../jobs/kinds/media.pcm.ts";
@@ -75,10 +76,11 @@ export interface PcmServiceDeps {
 export interface PcmService {
   readonly request: (owner: JobOwner, req: PcmRequest) => Effect.Effect<PcmAnswer, FinError>;
   /**
-   * A project opened (or, with `items`, a commit added or moved those items) here: a background
-   * `pcm48` of each asset of `main` used on an audio track, not asked for yet this run.
+   * A project opened (or, with `items`, a commit on `branch` added or moved those items) here: a
+   * background `pcm48` of each asset of `branch` (default `main`) used on an audio track, not
+   * asked for yet this run.
    */
-  readonly used: (projectId: string, items?: ReadonlyArray<string>) => Promise<void>;
+  readonly used: (projectId: string, items?: ReadonlyArray<string>, branch?: string) => Promise<void>;
   /** The `pcm48` plan of an asset (6C Task 19: the waveform's key and decoder class follow it). */
   readonly planFeed: (projectId: string, branch: string, asset: string) => Effect.Effect<PcmParams, FinError>;
 }
@@ -239,10 +241,12 @@ export function makePcmService(deps: PcmServiceDeps): PcmService {
       return { ...base, state: "ready", job: job.id, ...(result === undefined ? {} : { result }) };
     });
 
-  const usedHere = (projectId: string, items?: ReadonlyArray<string>): Promise<void> =>
+  const usedHere = (projectId: string, items?: ReadonlyArray<string>, branch = "main"): Promise<void> =>
     Effect.runPromise(
       Effect.gen(function* () {
-        const project = yield* assetsOf(projectId, "main");
+        // The branch the commit wrote on (NODE-4): its items and assets, not `main`'s.
+        // A brief ENGINE_BUSY is retried; a longer one fails the run, whose ids are kept (`coalesce.ts`).
+        const project = yield* retryBusy(assetsOf(projectId, branch));
         const assets = project.assets ?? {};
         for (const id of audioAssetsOf(project, items === undefined ? undefined : new Set(items))) {
           const a = Object.hasOwn(assets, id) ? assets[id] : undefined;
@@ -252,7 +256,7 @@ export function makePcmService(deps: PcmServiceDeps): PcmService {
           asking.add(seen);
           const asked = yield* Effect.result(
             Effect.gen(function* () {
-              const p = yield* plan(projectId, "main", id, a, "pcm48");
+              const p = yield* plan(projectId, branch, id, a, "pcm48");
               if ((yield* hit(p.key, projectId)) !== undefined) return deps.afterPcm48?.(p);
               const job = yield* submit(MEDIA_SYSTEM_OWNER, p);
               system.note(p.key, job.id);

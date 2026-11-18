@@ -1,21 +1,33 @@
 //! Manifest validation in Rust (spec §4.1), one module per rule family:
 //! - [`kind`]: id, version, publisher, per-kind fields, runtimes, and compatibility with this
 //!   host (`PLUGIN_HOST_API`, `PLUGIN_PLATFORM`, `PLUGIN_NODE_VERSION`);
+//! - [`host_api`]: `hostApi` admits no host older than the features used (`hostApiTooLow`);
 //! - [`permissions`]: grammar, duplicates, `hooks:modify` within `hooks:observe`;
 //! - [`files`]: every referenced file is a safe package path and present;
 //! - [`messages`]: catalogues and message keys in the `en` catalogue;
 //! - [`content`]: contributions: unconsumable kinds refused, consumable ones checked through
 //!   the injected [`ContentChecks`], commands' names, timeouts and argument schemas, format
 //!   templates' size and unique names;
-//! - licences (here): `nonCommercial` refused; `unknown` refused for bundled plugins.
+//! - [`models`]: each model's source (`url` xor a file set with its digest) and the model
+//!   licence gate's list;
+//! - `analyzers`: the analyzer contributions, whenever listed (8C Task 4);
+//! - licences (here): `nonCommercial` refused; `unknown`, `copyleft` and `weakCopyleft`
+//!   refused for bundled plugins (installed with no one to accept them); a model off the
+//!   gate's list refused for bundled plugins (`MODEL_LICENCE_REFUSED`) and a plan warning
+//!   elsewhere ([`models::licence_warnings`]). This is fc §2.3's licence-class row, the one
+//!   source-dependent licence site.
 //!
 //! The parse stops at the first structural error (serde); the rule families then report
 //! every violation they find.
 
+mod analyzers;
 mod content;
 mod files;
+pub(crate) mod host_api;
 mod kind;
+mod language_tag;
 mod messages;
+pub mod models;
 mod permissions;
 
 use schemars::JsonSchema;
@@ -186,11 +198,13 @@ pub fn validate(
     }
     let mut out = Vec::new();
     kind::check(&manifest, ctx, &mut out);
+    host_api::check(&manifest, &mut out);
     permissions::check(&manifest, &mut out);
     licence(&manifest, ctx, &mut out);
     files::check(&manifest, files, &mut out);
     messages::check(&manifest, files, &mut out);
     content::check(&manifest, files, ctx, &mut out);
+    analyzers::check(&manifest, &mut out);
     if out.is_empty() {
         Ok(manifest)
     } else {
@@ -200,9 +214,13 @@ pub fn validate(
 
 fn licence(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
     let class = classify(&m.license);
+    let bundled = ctx.source == SourceClass::Bundled;
     let refuse = match class {
         LicenceClass::NonCommercial => Some("licenceNonCommercial"),
-        LicenceClass::Unknown if ctx.source == SourceClass::Bundled => Some("licenceUnknown"),
+        LicenceClass::Unknown if bundled => Some("licenceUnknown"),
+        // A bundled plugin is installed at start with no one to accept copyleft (audit
+        // PLUG-9); elsewhere the plan's `copyleft` warning asks for it.
+        LicenceClass::Copyleft | LicenceClass::WeakCopyleft if bundled => Some("licenceCopyleft"),
         _ => None,
     };
     if let Some(reason) = refuse {
@@ -212,11 +230,27 @@ fn licence(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
                 reason,
                 format!("licence {:?} is not accepted here ({class:?})", m.license),
             )
-            .with("license", m.license.clone()),
+            .with("license", m.license.clone())
+            .with(
+                "class",
+                serde_json::to_value(class).expect("a class serialises"),
+            ),
         );
     }
     for (i, model) in m.models.iter().enumerate() {
-        if classify(&model.license) == LicenceClass::NonCommercial {
+        // The model licence gate (8C Decision 9): bundled weights are on pl §18.2's list or the
+        // build fails; elsewhere the plan warns (`models::licence_warnings`).
+        if ctx.source == SourceClass::Bundled && !models::licence_ok(&model.license) {
+            let path = format!("/models/{i}/license");
+            out.push(Invalid::new(
+                "MODEL_LICENCE_REFUSED",
+                format!(
+                    "model {} is licensed {:?}, which is not on the model licence list",
+                    model.id, model.license
+                ),
+                json!({ "model": model.id, "license": model.license, "path": path }),
+            ));
+        } else if classify(&model.license) == LicenceClass::NonCommercial {
             out.push(Invalid::manifest(
                 &format!("/models/{i}/license"),
                 "licenceNonCommercial",

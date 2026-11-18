@@ -23,7 +23,7 @@
 // Task 15) while the journal records: its method family, time, error code and bytes.
 import { randomBytes } from "node:crypto";
 import { FinError, type JobView } from "@finisher/contracts";
-import type { HostMethod, NetFetch, NetRead } from "@finisher/core-types";
+import type { NetFetch, NetRead } from "@finisher/core-types";
 import { decodePluginCall, pluginProjectView } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError, toFinError } from "../../errors.ts";
@@ -33,7 +33,7 @@ import type { Egress } from "./egress.ts";
 import type { PluginLog } from "./log.ts";
 import type { PluginStatsRecorder } from "./stats.ts";
 import { authorizeMethod, type ReachDeps } from "./reach.ts";
-import { type LiveInvoker, narrowRights } from "./rights.ts";
+import { type LiveInvoker, narrowRights, PENDING_METHODS, type ServedMethod } from "./rights.ts";
 
 /** A snapshot page's bytes before base64: its base64 and the envelope fit 5C's 1 MiB line. */
 export const PAGE_BYTES = 768_000;
@@ -153,7 +153,7 @@ export function makeHostCalls(h: HostCallsDeps) {
       return Effect.tryPromise({ try: () => got, catch: (e) => toFinError(e) });
     });
 
-  const act = (deps: CallDeps, ctx: CallCtx, method: HostMethod, params: Record<string, unknown>, branch: string | undefined): Effect.Effect<unknown, FinError> =>
+  const act = (deps: CallDeps, ctx: CallCtx, method: ServedMethod, params: Record<string, unknown>, branch: string | undefined): Effect.Effect<unknown, FinError> =>
     Effect.gen(function* () {
       const job = ctx.job;
       const plugin = ctx.via?.plugin ?? "";
@@ -194,6 +194,10 @@ export function makeHostCalls(h: HostCallsDeps) {
 
   const serve: OnCall = (ctx, method, raw) =>
     Effect.gen(function* () {
+      // Typed by fin-plugin-api, served from 8C Task 16: refused as a later batch's method.
+      if ((PENDING_METHODS as ReadonlyArray<string>).includes(method)) {
+        return yield* Effect.fail(finError("INVALID_REQUEST", `${method} is not served by this host yet`, { method, availableFrom: "8C" }));
+      }
       const decoded = decodePluginCall(method, raw);
       if (!decoded.ok) {
         if ("reserved" in decoded) {
@@ -215,7 +219,7 @@ export function makeHostCalls(h: HostCallsDeps) {
       if (deps === undefined) return yield* Effect.fail(finError("PLUGIN_RUNTIME_UNAVAILABLE", "this server does not serve plugin calls yet", { method }));
       const narrowed = narrowRights(ctx.rights, deps.live(ctx.owner));
       if (narrowed instanceof FinError) return yield* Effect.fail(narrowed);
-      const m = method as HostMethod;
+      const m = method as ServedMethod;
       const branch = yield* authorizeMethod(narrowed, m, { project: projectOfJob(job), branch: branchOfJob(job) }, deps.reach);
       return yield* act(deps, ctx, m, decoded.params as Record<string, unknown>, branch ?? branchOfJob(job));
     });

@@ -19,7 +19,7 @@ pub(crate) fn key_ok(k: &str) -> bool {
 }
 
 /// `en`, `pt-BR`, `zh-Hant`: a 2–3 letter language and optional 2–8 character subtags.
-fn locale_ok(l: &str) -> bool {
+pub(super) fn locale_ok(l: &str) -> bool {
     let mut parts = l.split('-');
     let lang = parts.next().unwrap_or("");
     (2..=3).contains(&lang.len())
@@ -47,6 +47,11 @@ fn referenced_keys(m: &Manifest) -> Vec<(String, String)> {
         // a malformed description is `content`'s `argsSchema`.
         for (at, key) in c.args.descriptions() {
             v.push((format!("{base}/args{at}"), key));
+        }
+    }
+    for (i, a) in m.contributes.analyzers.iter().enumerate() {
+        for (at, key) in a.params.descriptions() {
+            v.push((format!("/contributes/analyzers/{i}/params{at}"), key));
         }
     }
     v

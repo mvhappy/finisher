@@ -25,7 +25,15 @@
 //! - **Streaming:** [`Mixer::render`] fills blocks of any length from the plan's `from` on, and
 //!   the output does not depend on the block lengths: control intervals are a function of the
 //!   sample index, the stretcher and the effects carry their state across blocks, and each
-//!   item's state starts at its first sample.
+//!   item's state starts at its first sample, or at its pre-roll's.
+//! - **Ranges (audit RENDER-3, D6):** the output does not depend on where the plan's range
+//!   starts either, within the bound spec §8.2 states. An item the range clips carries a
+//!   `preRoll`: its source anchor, WSOLA's grain grid, its effect blocks and its detectors'
+//!   windows are anchored at its origin (its first sample in the full mix), and its effects and
+//!   stretch run from about 500 ms before the range, their output dropped ([`item`]; in steps
+//!   before the first block with [`Mixer::warm`], else at the item's first block). The
+//!   range is then the full mix bit for bit when the pre-roll reaches the origin; past that,
+//!   effects match up to their state's convergence, WSOLA once the two runs' grain offsets meet.
 //! - **Memory:** an item frees its buffers once it has ended, and a source is dropped (closed)
 //!   once every item reading it has ended, so a long plan holds only what is still to play.
 //! - **Driven by its wants (6F Decision 14).** The preview's worklet holds no source PCM, only
@@ -33,10 +41,11 @@
 //!   pre-sizes the item buffers (a stretched item's from a pool sized by how many can sound at
 //!   once, not by how many are still to come), [`Mixer::wants_into`] answers the exact source
 //!   reads the next block makes (one per cursor), and the block's renders then allocate
-//!   nothing. A stretched item entered mid-way (a mixer started inside it) catches its WSOLA up
-//!   from the item's first frame; [`Mixer::prime`] does that in bounded reads before the
-//!   block, bit-identical to the one long read a render would make. What `render` plays is
-//!   unchanged.
+//!   nothing. Before an item sounds, [`Mixer::prime`] runs what its first render would
+//!   otherwise run in one go, in budgeted steps whose reads are wants too: its pre-roll (the
+//!   one loop [`Mixer::warm`] and a render run) and, for a stretched item entered mid-way (a
+//!   mixer started inside it without one), its WSOLA's catch-up from its run's start, both
+//!   bit-identical to the render's one run. What `render` plays is unchanged.
 //! - A source missing from the map is silent and listed by [`Mixer::missing`]; an effect of a
 //!   kind the engine does not know is skipped and listed by [`Mixer::skipped_effects`].
 //! - **Non-finite samples** a source answers (NaN, ±inf) are silence from the read on, before
@@ -44,8 +53,11 @@
 
 pub(crate) mod curves;
 mod item;
+mod item_stretch;
 mod pan;
 mod pool;
+
+pub use item::{WARM_CHUNK, WARM_INPUT, warm_input_max};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -120,12 +132,12 @@ fn lanes(
         .filter(|&i| items[i].end > position)
         .filter_map(|i| Some((i, group(&items[i])?)))
         .collect();
-    order.sort_by_key(|&(i, _)| (items[i].start, i));
+    order.sort_by_key(|&(i, _)| (items[i].begins(), i));
     // Per group, each lane's last end.
     let mut ends: Vec<Vec<i64>> = Vec::new();
     let mut got = Vec::with_capacity(order.len());
     for (i, g) in order {
-        let (start, end) = (items[i].start, items[i].end);
+        let (start, end) = (items[i].begins(), items[i].end);
         if ends.len() <= g {
             ends.resize(g + 1, Vec::new());
         }
@@ -237,7 +249,7 @@ impl Mixer {
         self.cursors = assign_cursors(&mut self.items, self.position, block);
         let mut sizes = [Sizes::default(); 2];
         for item in self.items.iter_mut().filter(|i| i.end > self.position) {
-            item.reserve(block);
+            item.reserve(block, step);
             if let (Some(layout), Some(s)) = (item.stretched_layout(), item.sizes(block, step)) {
                 let side = &mut sizes[side_index(layout)];
                 *side = side.max(s);
@@ -262,29 +274,31 @@ impl Mixer {
     /// of that render is exactly one of them (`wants_cover_every_read`); a stretched item's
     /// want may be empty (its pending output covers the block).
     pub fn wants_into(&self, frames: usize, out: &mut [Want]) -> usize {
-        self.collect(frames, out, |item, b0, b1| item.read(b0, b1))
+        self.collect(frames, out, |item, b0, b1| item.read_want(b0, b1))
     }
 
-    /// The source reads the next [`Mixer::prime`] makes (as [`Mixer::wants_into`]): the
-    /// catch-up of each stretched item entered mid-way whose render of `frames` frames would
-    /// read more than a render from an item's start does (a few quanta of WSOLA work), `step`
-    /// frames in all (in plan order: the first such items take it). 0 when the next render
-    /// needs no priming.
+    /// The source reads the next [`Mixer::prime`] makes (as [`Mixer::wants_into`], a step
+    /// that runs output the stretcher already made through the effects wanting 0 frames):
+    /// each item's priming step ([`item`]'s `prime` module): its pre-roll (Batch X, D6: the
+    /// stretch and effects from `preRoll.from` to its first sample) or, for a stretched item
+    /// entered mid-way whose render of `frames` frames would read more than a render from its
+    /// start does (a few quanta of WSOLA work), its catch-up, `step` frames in all (in plan
+    /// order: the first such items take it). 0 when the next render needs no priming.
     pub fn prime_wants_into(&self, frames: usize, step: usize, out: &mut [Want]) -> usize {
         let mut left = step.max(1);
         self.collect(frames, out, |item, b0, b1| {
-            let (at, k) = item.prime_read(b0, b1, left).filter(|_| left > 0)?;
-            left -= k;
-            Some((at, k))
+            let p = item.prime_step(b0, b1, left)?;
+            left -= p.cost;
+            Some((p.at, p.frames))
         })
     }
 
-    /// One priming step for the next render of `frames` frames: each stretched item that
-    /// [`Mixer::prime_wants_into`] lists consumes the next frames of its catch-up it lists
-    /// (`step` in all) (its WSOLA runs from the item's first frame, Wsola docs) and drops the output
-    /// before the block. The position does not move, and the render after the last step is
-    /// bit-identical to one without priming. Answers whether another step is needed. On an
-    /// error, drop the mixer (as for [`Mixer::render`]).
+    /// One priming step for the next render of `frames` frames: each item that
+    /// [`Mixer::prime_wants_into`] lists runs the step it lists (`step` frames in all), its
+    /// output dropped. The position does not move, and the render after the last step is
+    /// bit-identical to one without priming (which warms and catches up in the render), as
+    /// to one after [`Mixer::warm`]. Answers whether another step is needed. On an error,
+    /// drop the mixer (as for [`Mixer::render`]).
     pub fn prime(&mut self, frames: usize, step: usize) -> Result<bool, CoreError> {
         let b0 = self.position;
         let b1 = range_end(b0, frames as u64)?;
@@ -293,17 +307,17 @@ impl Mixer {
             if left == 0 {
                 break;
             }
-            if item.end <= b0 || item.start >= b1 {
+            if item.end <= b0 || item.begins() >= b1 {
                 continue;
             }
-            let Some((_, k)) = item.prime_read(b0, b1, left) else {
+            let Some(src) = self.sources.get_mut(&item.asset) else {
                 continue;
             };
-            if let Some(src) = self.sources.get_mut(&item.asset) {
-                item.lend(&mut self.pool);
-                item.prime(src.as_mut(), b0, b1, left)?;
+            if item.prime_step(b0, b1, left).is_none() {
+                continue;
             }
-            left -= k;
+            item.lend(&mut self.pool);
+            left -= item.prime(src.as_mut(), b0, b1, left)?;
         }
         Ok(self.prime_wants_into(frames, step, &mut []) > 0)
     }
@@ -320,7 +334,7 @@ impl Mixer {
         };
         let mut n = 0;
         for (i, item) in self.items.iter().enumerate() {
-            if item.end <= b0 || item.start >= b1 {
+            if item.end <= b0 || item.begins() >= b1 {
                 continue;
             }
             let (Some(source), Some((at, frames))) = (item.source, read(item, b0, b1)) else {
@@ -338,6 +352,25 @@ impl Mixer {
             n += 1;
         }
         n
+    }
+
+    /// Runs at most `frames` more output frames of each item's pre-roll, in reads of at most
+    /// `frames` (and [`warm_input_max`] source frames; `render` runs what is left at the item's
+    /// first block), answering whether every pre-roll is done. [`Mixer::prime`] runs the same
+    /// pre-roll in steps of a budget of frames over every item, its reads announced as wants
+    /// and its buffers lent (a prepared mixer's real-time path); the two mix freely, and
+    /// stretch buffers this allocates before [`Mixer::prepare`] move into the pool's at the
+    /// item's first priming step or render. Warming in steps of any size
+    /// before rendering changes nothing in the output; it only moves the work out of the blocks
+    /// (a real-time caller warms outside its audible quantum). Errors as `render`'s.
+    pub fn warm(&mut self, frames: usize) -> Result<bool, CoreError> {
+        let mut done = true;
+        for item in &mut self.items {
+            if let Some(src) = self.sources.get_mut(&item.asset) {
+                done &= item.warm(src.as_mut(), frames)?;
+            }
+        }
+        Ok(done)
     }
 
     /// The frames the items hold allocated (their read and stretch buffers): an item that has

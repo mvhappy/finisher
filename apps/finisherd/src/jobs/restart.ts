@@ -14,6 +14,7 @@ import { data, type Engine } from "./engine.ts";
 import { sweep, sweepLeftovers } from "./files.ts";
 import { awaitFiber } from "./hooks.ts";
 import type { KindSpec } from "./kinds.ts";
+import { memoOf } from "./retry.ts";
 import type { JobRow, JobStore } from "./store.ts";
 
 export const RETENTION_EVERY_MS = 60 * 60_000;
@@ -45,13 +46,16 @@ export function isResumable(store: JobStore, row: JobRow, kind: KindSpec): boole
 /**
  * A `running` row in `phase: run` whose run is over without an outcome: straight back to
  * `queued` when resumable with attempts left, else `interrupted` with
- * `JOB_INTERRUPTED`. After a crash (`graceful` false: the next start found the row) the
- * interrupted run counts as an attempt; after a graceful `close` it does not, as for a pause
- * (9b review L6, owner decision).
+ * `JOB_INTERRUPTED`. After a crash (`graceful` undefined: the next start found the row) the
+ * interrupted run counts as an attempt: an isolation run, whose dispatch counted none
+ * (readiness audit CTRL-J7), is counted now (audit-p review B1), so crashes under isolation
+ * end too. After a graceful `close` it does not, as for a pause (9b review L6, owner
+ * decision): `graceful.refund` is what the stopped run spent, nothing for an isolation run.
  */
-export async function interruptRow(e: Engine, row: JobRow, kind: KindSpec | undefined, graceful = false): Promise<void> {
+export async function interruptRow(e: Engine, row: JobRow, kind: KindSpec | undefined, graceful?: { readonly refund: boolean }): Promise<void> {
   const error = data(finError("JOB_INTERRUPTED", "the job was interrupted by a server stop", {}, "submit it again"));
-  const attempts = graceful ? Math.max(0, row.attempts - 1) : row.attempts;
+  const isolationRun = memoOf(row).isolation !== undefined;
+  const attempts = graceful === undefined ? row.attempts + (isolationRun ? 1 : 0) : graceful.refund ? Math.max(0, row.attempts - 1) : row.attempts;
   if (kind !== undefined && attempts < row.maxAttempts && isResumable(e.d.store, row, kind)) {
     // `running → queued` in one write: a crash between an `interrupted` write and a `queued`
     // one would leave the row terminal, never announced nor resumed (readiness audit CTRL-J5).
@@ -61,7 +65,7 @@ export async function interruptRow(e: Engine, row: JobRow, kind: KindSpec | unde
     if (!e.closing) e.enqueue(view, kind);
     return;
   }
-  await e.end(row.id, "interrupted", { error });
+  await e.end(row.id, "interrupted", { error, attempts });
 }
 
 /** Start-up recovery (Decision 28) and the first retention pass. */

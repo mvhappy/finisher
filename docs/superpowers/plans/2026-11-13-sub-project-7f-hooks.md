@@ -356,6 +356,43 @@ The scenario (release `finisherd` and `fin`, test-hooks fin-node, `fake` harness
 - [ ] 2. Under the launcher with `FIN_TEST_SANDBOX_READY=hook`: the `hooks-process` launcher cases on each OS (macOS Seatbelt `hook` profile; Windows in `direct` and AppContainer modes with `sandboxHookGrants` and `call:<id>` revoke, including `argument_boundaries_survive` and `hook_file_is_granted_read_only`), and the `hook` rows of `pnpm sandbox:suite`.
 - [ ] 3. Record the `no_hooks_costs_a_lookup` and per-hook start latency (p50/p95, `direct` and launcher) per OS in the spec's §27. Results and any fixes as `fix(hooks): <os> validation`.
 
+## Batch F: owner decisions of 2026-11-17 (after the fail-closed fixes)
+
+Test-first. Both tasks touch the plugin layer the security fixes built (`sp7f-fail-closed`, `dc79f6cb`, `f9d96ae2`); re-read the files on integration first and re-count them (`wc -l`).
+
+### Task 14: Advisory plugin handlers honour `allow` while the plugin is `crashLoop` or `revoked` — tier: opus (OD1)
+
+**Depends on:** the fail-closed fixes (landed).
+
+**Today:** an enabled plugin in `crashLoop` or `revoked` blocks with **every** handler on a blocking-before event, whatever its manifest's `onTimeout`: the engine takes the run's `closed` state before it looks at `failsClosed` (`apps/finisherd/src/hooks/engine.ts:441-444`), and the plugin layer answers `closed` for both states (`apps/finisherd/src/plugins/host/hooks.ts:138`, `:247-258`; at dispatch `:112-116`). So a handler that declared itself advisory (`onTimeout: allow`) becomes a blocker too, which the first-class spec's §4.6 lists as a cost.
+
+**Change:** when the state is `crashLoop` or `revoked`, the handler's manifest says `onTimeout: allow`, and the event is not in `PLUGIN_ALWAYS_CLOSED` (`PreMerge`, `PreRender`: `apps/finisherd/src/hooks/plugin-closed.ts:84`), the handler **lapses** with a visible notice naming the plugin and its state (as a failure that `allow` lets through), instead of blocking. Guard handlers (no `onTimeout: allow`, or on `PreMerge`/`PreRender`) still fail closed with `HOOK_BLOCKED {reason: crashLoop | revoked}`. **`unreadable` keeps blocking every handler:** with no manifest to read, nothing says a handler is advisory.
+
+**Failing tests first** (`apps/finisherd/test/plugins-hooks.test.ts` or a new `plugins-hooks-closed.test.ts`): `advisory_handler_lapses_while_crash_looped` (`PreCommand`, `onTimeout: allow`: the command runs, one notice names the plugin and `crashLoop`, no job is submitted); `advisory_handler_lapses_while_revoked`; `guard_handler_still_blocks_while_crash_looped`; `advisory_on_pre_merge_still_blocks`; `advisory_on_pre_render_still_blocks`; `unreadable_manifest_still_blocks_every_handler`; `crash_loop_at_dispatch_advisory_lapses` (`PLUGIN_CRASH_LOOP` answered while the job waited).
+
+**Files:** Modify `apps/finisherd/src/hooks/engine.ts` (re-count first), `apps/finisherd/src/plugins/host/hooks.ts`, `apps/finisherd/src/hooks/plugin-closed.ts` (the comment's rule), the test; docs: `docs/specs/2026-11-15-plugins-first-class-design.md` §4.6 part 1 and §6.5, spec 7 §9.2 and §27.4a (as built), `TASKS.md`.
+
+**Acceptance:** tests pass; `rtk pnpm test`, `rtk pnpm e2e hooks` → PASS. **Commit** `fix(hooks): an advisory plugin handler lapses while its plugin is crash-looped or revoked`.
+
+### Task 15: A missing plugin store folder keeps a guarding plugin failing closed — tier: opus (OD2)
+
+**Depends on:** the fail-closed fixes (landed).
+
+**Today:** at start, `store-sync` lists a row whose store folder is missing as `storeMissing` and, if it is enabled, **disables** it (`apps/finisherd/src/plugins/store-sync.ts:44-49`, `tables.setState(r.id, false, …)`), which lifts its guards as a person's disable would (first-class spec §4.6 part 3); where the sandbox is not enforced, an agent in a raw shell could delete a store folder to switch a guard off.
+
+**Change:** an enabled plugin that holds a `hooks:observe` grant naming any blocking-before event is **never disabled** for a missing store folder: it stays enabled with the problem `storeMissing`, and since its manifest cannot be read it stands as `plugin:<id>/.manifest` on every blocking event its grants name (the `unreadable` path, `plugins/host/hooks.ts:142-175`), with a new `PluginBlockState` `storeMissing` (`plugin-closed.ts:25`) whose message says **"plugin files missing: reinstall"** and whose fix names `finisherd plugin install <id>@<version>`, or a person's disable or removal. A folder deleted while the server runs gives the same state at the next dispatch. A plugin with no blocking grant keeps today's disable, listed as a problem and with a console notice at start (never silent).
+
+**Failing tests first:** `store_missing_guard_plugin_stays_enabled_and_blocks` (`HOOK_BLOCKED {reason: storeMissing}`, the message and the fix); `store_missing_without_blocking_grants_disabled_and_listed` (and the start notice); `reinstall_lifts_the_block`; `persons_disable_lifts_the_block`; `folder_deleted_while_running_blocks_store_missing`; `observe_handlers_lapse_when_store_missing`.
+
+**Files:** Modify `apps/finisherd/src/plugins/store-sync.ts`, `apps/finisherd/src/plugins/host/hooks.ts`, `apps/finisherd/src/hooks/plugin-closed.ts`, `apps/finisherd/src/plugins/registries.ts` (the problem list), the tests; docs: the first-class spec §4.6 part 3, §6.5 and §13, `TASKS.md`.
+
+**Acceptance:** tests pass; `rtk pnpm test` → PASS. **Commit** `fix(plugins): a missing store folder keeps a guarding plugin failing closed`.
+
+## Owner decisions (2026-11-17)
+
+- **OD1 — a crash-looping plugin: option (a).** Advisory handlers (`onTimeout: allow`) honour `allow` while the plugin is `crashLoop` or `revoked`; guard handlers still fail closed, `PreMerge` and `PreRender` included whatever they declare, and `unreadable` keeps blocking. Why: an agent that crash-loops a plugin must not switch a guard off, but a handler its author marked advisory should not stop every command while the plugin is down. Not built: Task 14.
+- **OD2 — a missing plugin store folder: option (a).** A plugin with blocking hooks keeps failing closed and shows "plugin files missing: reinstall"; it is never silently disabled. Why: deleting a store folder must not be a way to lift a guard. Not built (start-time `store-sync` disables it today): Task 15.
+
 ---
 
 ## Spec and code disagreements (resolved here; the code wins unless noted)
