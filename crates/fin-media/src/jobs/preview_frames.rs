@@ -70,7 +70,8 @@ pub struct PreviewFramesParams {
     pub max_side: u32,
     /// Draw these items alone on transparent black (sorted, distinct, 1 to
     /// [`PREVIEW_MAX_LAYERS`]); every layer when absent. Top-level layers only: an item inside a
-    /// nested timeline is not selectable (select its group item instead).
+    /// nested timeline is not selectable (select its group item instead). A video layer's
+    /// straight-alpha raster clips where its source is out of gamut (RGB above 1.0).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layers: Option<Vec<String>>,
     /// The cache key of each frame, in `at` order, as the host planned it.

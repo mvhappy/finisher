@@ -247,7 +247,7 @@ fn layers_only_on_transparent() {
 /// A layer at half opacity is drawn on transparent black with partial alpha, written straight:
 /// its colour times its alpha is the full frame's premultiplied colour over black (one step of
 /// rounding each way, a colour above the alpha clipped to it), through the GPU readback and the
-/// WebP.
+/// WebP. The clipped channels are bounded: at most [`MAX_CLIPPED_PERCENT`] percent of them.
 #[test]
 fn layers_only_partial_alpha_is_straight() {
     if !gpu_or_skip("layers_only_partial_alpha_is_straight") {
@@ -272,16 +272,20 @@ fn layers_only_partial_alpha_is_straight() {
     let (_, _, full_rgba) = entry(&job, &full.frames[0].key, &full.frames[0].file);
     let (_, _, only_rgba) = entry(&job, &only.frames[0].key, &only.frames[0].file);
     let mut partial = 0;
+    let mut clipped = 0usize;
     for (o, f) in only_rgba.chunks(4).zip(full_rgba.chunks(4)) {
         let a = u32::from(o[3]);
         assert!((120..=135).contains(&a), "alpha {a} at half opacity");
         partial += 1;
         for c in 0..3 {
             let premultiplied = (u32::from(o[c]) * a + 127) / 255;
-            // The accumulation may hold a colour above its alpha (a video's super-white, out of
-            // YUV→RGB at more than 1.0): straight 8-bit alpha cannot carry it, so it clips at
-            // the alpha, as the full frame's own clamp at 1.0 does over black for an opaque one.
+            // The fixture's synthetic clip has out-of-gamut YUV: its RGB runs above 1.0 (up to
+            // about 1.9× white), so the accumulation holds a colour above its alpha (the full
+            // frame over black, up to ~120 levels above it). Straight 8-bit alpha cannot carry
+            // it: it clips at the alpha, as the full frame's own clamp at 1.0 does for an opaque
+            // one.
             let want = u32::from(f[c]).min(a);
+            clipped += usize::from(u32::from(f[c]) > a);
             assert!(
                 premultiplied.abs_diff(want) <= 1,
                 "straight {} × {a} vs {want}",
@@ -290,7 +294,16 @@ fn layers_only_partial_alpha_is_straight() {
         }
     }
     assert_eq!(partial, OUT.width * OUT.height);
+    // 4.6% of the channels clip on lavapipe and Metal; more is not out-of-gamut source.
+    let channels = only_rgba.len() / 4 * 3;
+    assert!(
+        clipped * 100 <= channels * MAX_CLIPPED_PERCENT,
+        "{clipped} of {channels} channels clipped at the alpha"
+    );
 }
+
+/// The share of channels [`layers_only_partial_alpha_is_straight`] lets clip, in percent.
+const MAX_CLIPPED_PERCENT: usize = 6;
 
 #[test]
 fn plan_mismatch_refused() {

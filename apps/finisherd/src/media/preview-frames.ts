@@ -22,7 +22,7 @@ import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_PREVIEW_FRAMES } from "../jobs/kinds/media.previewFrames.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import { beforeGpuJob } from "./caps.ts";
-import { deadlineIn, waitLeft, within } from "./deadline.ts";
+import { type Deadline, deadlineIn, waitLeft, within } from "./deadline.ts";
 import { extent, LOOK_WAIT_MS, le, rational, show, type TimelineJson } from "./look.ts";
 
 /** At most this many times in one request (`PREVIEW_MAX_TIMES`). */
@@ -149,13 +149,16 @@ export function makePreviewFramesService(deps: PreviewFramesDeps): PreviewFrames
       const bad = checkRequest(req);
       if (bad !== undefined) return yield* Effect.fail(bad);
       // The branch may move while a job is prepared (an edit during a scrub): planned again from
-      // the new head once; a second move is the caller's to retry (`retryable`).
-      return yield* once(owner, req).pipe(
-        Effect.catchIf(moved, () => once(owner, req)),
+      // the new head once, within the first attempt's deadline (started when it first waits); a
+      // second move is the caller's to retry (`retryable`).
+      let started: Deadline | undefined;
+      const deadline = () => (started ??= deadlineIn(deps.waitMs ?? LOOK_WAIT_MS));
+      return yield* once(owner, req, deadline).pipe(
+        Effect.catchIf(moved, () => once(owner, req, deadline)),
         Effect.mapError((e) => (moved(e) ? finError(e.code, "the branch moved while the preview frames were drawn", { ...(e.details as object), retryable: true }, "ask for the frames again") : e)),
       );
     });
-  const once = (owner: JobOwner, req: PreviewFramesRequest): Effect.Effect<PreviewFramesAnswer, FinError> =>
+  const once = (owner: JobOwner, req: PreviewFramesRequest, shared: () => Deadline): Effect.Effect<PreviewFramesAnswer, FinError> =>
     Effect.gen(function* () {
       const maxSide = req.maxSide ?? PREVIEW_DEFAULT_SIDE;
       yield* deps.registry.ensure(req.projectId);
@@ -202,8 +205,8 @@ export function makePreviewFramesService(deps: PreviewFramesDeps): PreviewFrames
       });
       const todo = planned.filter((_, i) => cached[i] !== true);
       if (todo.length === 0) return answer();
-      // One deadline for the capability answer and the job (as a look's).
-      const deadline = deadlineIn(deps.waitMs ?? LOOK_WAIT_MS);
+      // One deadline for the capability answer and the job (as a look's), and for a re-plan's.
+      const deadline = shared();
       yield* within(beforeGpuJob(deps.capabilities, owner), deadline, () => Effect.void);
       const params: PreviewFramesParams = {
         projectId: req.projectId,

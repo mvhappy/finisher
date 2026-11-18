@@ -4,7 +4,8 @@
 // once, waits for the capability answer (the adapter pin, spec §5.2) before it submits, and the
 // kind commits each frame as its own `preview` cache entry, fetched with `media.url`. Unit cases
 // run on fakes; the cache and URL cases run the real worker on SwiftShader/lavapipe
-// (`FIN_GPU=software`; a host without an adapter skips unless `FIN_REQUIRE_GPU=1`).
+// (`FIN_GPU=software` by default on Linux; elsewhere the platform's adapter; a host without an
+// adapter skips unless `FIN_REQUIRE_GPU=1`).
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,7 +13,7 @@ import type { FinError, JobView, Principal } from "@finisher/contracts";
 import type { PreviewFramesParams } from "@finisher/core-types";
 import { Engine, type MediaCache, mediaPreviewFramesPlan } from "@finisher/fin-node";
 import { Effect } from "effect";
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { finError, toFinError } from "../src/errors.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
 import { MEDIA_PREVIEW_FRAMES, mediaPreviewFramesKind, previewFramesDedupe } from "../src/jobs/kinds/media.previewFrames.ts";
@@ -48,13 +49,21 @@ interface FakeJob {
   readonly waitFails?: FinError;
   readonly makesNothing?: boolean;
   readonly noCache?: boolean;
+  /** The service's whole wait (`waitMs`). */
+  readonly waitMs?: number;
+  /** Runs at each submit (a clock that moves while a job is prepared). */
+  readonly onSubmit?: () => void;
 }
+
+/** What a fake job reports for each frame it drew. */
+const COST = { bytes: 100, renderMicros: 7 };
 
 /** The RPC over fakes: what it submits, in what order it asked, and an in-memory cache the fake job fills. */
 function fakes(fake: FakeJob = {}) {
   const order: string[] = [];
   const submitted: PreviewFramesParams[] = [];
   const made = new Map<string, string>();
+  const waits: Array<number | undefined> = [];
   let jobs = 0;
   let job = { id: "j1", state: "succeeded", result: { frames: [] } } as unknown as JobView;
   const engine = {
@@ -64,16 +73,15 @@ function fakes(fake: FakeJob = {}) {
         const p = spec.params as PreviewFramesParams;
         submitted.push(p);
         jobs += 1;
-        job = { id: `j${jobs}`, state: "succeeded", result: { frames: [] }, ...fake.ends?.(jobs) } as unknown as JobView;
+        fake.onSubmit?.();
+        // The job's frames (the plan is a pure function of these inputs), each with its cost.
+        const planned = p.at.map((at) => mediaPreviewFramesPlan({ at, planJson: planJson(String(at)), assets: { a1: "fp-a1" }, maxSide: p.maxSide, ...(p.layers == null ? {} : { layers: [...p.layers] }) }));
+        job = { id: `j${jobs}`, state: "succeeded", result: { frames: planned.map((f) => ({ key: f.key, ...COST })) }, ...fake.ends?.(jobs) } as unknown as JobView;
         if (fake.makesNothing === true || job.state !== "succeeded") return { ...job, state: "queued" } as JobView;
-        // The job makes each planned entry (the plan is a pure function of these inputs).
-        for (const at of p.at) {
-          const planned = mediaPreviewFramesPlan({ at, planJson: planJson(String(at)), assets: { a1: "fp-a1" }, maxSide: p.maxSide, ...(p.layers == null ? {} : { layers: [...p.layers] }) });
-          made.set(planned.key, planned.file);
-        }
+        for (const f of planned) made.set(f.key, f.file);
         return job;
       }),
-    wait: () => (fake.waitFails === undefined ? Effect.succeed([job]) : Effect.fail(fake.waitFails)),
+    wait: (_ids: unknown, opts?: { timeoutMs?: number }) => (waits.push(opts?.timeoutMs), fake.waitFails === undefined ? Effect.succeed([job]) : Effect.fail(fake.waitFails)),
     get: () => Effect.succeed(job),
   };
   const cache = {
@@ -87,9 +95,9 @@ function fakes(fake: FakeJob = {}) {
   };
   const evalFrame = (_p: string, _b: string, _tl: string, at: string) => Effect.succeed(planJson(at));
   const capabilities = () => Effect.sync(() => (order.push("caps"), {}));
-  const service = makePreviewFramesService({ registry, evalFrame, engine, capabilities, cache: () => (fake.noCache === true ? undefined : cache) });
+  const service = makePreviewFramesService({ registry, evalFrame, engine, capabilities, cache: () => (fake.noCache === true ? undefined : cache), ...(fake.waitMs === undefined ? {} : { waitMs: fake.waitMs }) });
   const ask = (over: Record<string, unknown> = {}) => service.request(OWNER, { projectId: "p1", timeline: "tl1", at: ["0", "1/2"], ...over });
-  return { order, submitted, ask, made, jobs: () => jobs };
+  return { order, submitted, ask, made, waits, jobs: () => jobs };
 }
 
 describe("the RPC on fakes", () => {
@@ -130,10 +138,13 @@ describe("the RPC on fakes", () => {
     const f = fakes();
     const a = await run(f.ask({ at: ["1"], layers: ["c2", "c1", "c2"] }));
     expect(f.submitted[0]?.layers).toEqual(["c1", "c2"]);
-    expect(a.frames[0]).toMatchObject({ cached: false });
-    // The same selection spelt otherwise is the same entry: answered from the cache, no job.
+    expect(a.frames[0]).toMatchObject({ cached: false, ...COST });
+    // The same selection spelt otherwise is the same entry: answered from the cache, no job (so
+    // no cost of its own).
     const b = await run(f.ask({ at: ["1"], layers: ["c1", "c2"] }));
     expect(b.frames[0]).toMatchObject({ key: a.frames[0]!.key, file: a.frames[0]!.file, cached: true });
+    expect(b.frames[0]).not.toHaveProperty("bytes");
+    expect(b.frames[0]).not.toHaveProperty("renderMicros");
     expect(f.submitted).toHaveLength(1);
     expect(await fail(f.ask({ layers: [] }))).toMatchObject({ code: "INVALID_RANGE", details: { field: "layers" } });
   });
@@ -148,6 +159,23 @@ describe("the RPC on fakes", () => {
     const movedTwice = fakes({ ends: () => ({ state: "failed", error: { code: "PLAN_MISMATCH", message: "moved", details: { reason: "hash" } } }) } as FakeJob);
     expect(await fail(movedTwice.ask({ at: ["1"] }))).toMatchObject({ code: "PLAN_MISMATCH", details: { reason: "hash", retryable: true } });
     expect(movedTwice.jobs()).toBe(2);
+    // The re-plan waits within the first attempt's deadline, not a fresh one: a submit that takes
+    // 4 s of a 10 s wait leaves 6 s for the first job and 2 s for the second.
+    let clock = 1_000_000;
+    const now = vi.spyOn(Date, "now").mockImplementation(() => clock);
+    try {
+      const slow = fakes({
+        waitMs: 10_000,
+        onSubmit: () => {
+          clock += 4_000;
+        },
+        ends: (n) => (n === 1 ? { state: "failed", error: { code: "PLAN_MISMATCH", message: "moved", details: { reason: "hash" } } } : undefined),
+      } as FakeJob);
+      await run(slow.ask({ at: ["1"] }));
+      expect(slow.waits).toEqual([6_000, 2_000]);
+    } finally {
+      now.mockRestore();
+    }
     // Any other failure is the job's, answered as it came, never retried.
     const gpu = fakes({ ends: () => ({ state: "failed", error: { code: "GPU_UNAVAILABLE", message: "no adapter", details: { reason: "noAdapter" } } }) } as FakeJob);
     expect(await fail(gpu.ask({ at: ["1"] }))).toMatchObject({ code: "GPU_UNAVAILABLE" });
@@ -224,7 +252,9 @@ let media: string;
 const engines: Engine[] = [];
 
 beforeAll(() => {
-  process.env.FIN_GPU ??= "software";
+  // lavapipe on Linux; a Mac or Windows host draws on its own adapter (`FIN_REQUIRE_GPU=1` there
+  // has no software one to find).
+  if (process.platform === "linux") process.env.FIN_GPU ??= "software";
   work = realpathSync(mkdtempSync(join(tmpdir(), "fin-preview-")));
   media = join(work, "clip.mp4");
   makeAv1Fixture(media, 12);
@@ -293,6 +323,9 @@ describe("the job and the cache", () => {
     expect(s.submits()).toBe(1);
     expect(first.frames.map((f) => f.cached)).toEqual([false, false]);
     for (const f of first.frames) {
+      // Each frame the job drew carries its cost.
+      expect(f.bytes, f.at).toBeGreaterThan(0);
+      expect(f.renderMicros, f.at).toBeGreaterThan(0);
       // `lookProject`'s timeline is a new project's: portrait 1080 × 1920, fitted to 360 × 640.
       expect(f).toMatchObject({ width: 360, height: 640 });
       expect(f.file).toBe(`${f.at.replace("/", "_")}${f.at.includes("/") ? "" : "_1"}-360x640-${f.plan.slice(0, 8)}.webp`);

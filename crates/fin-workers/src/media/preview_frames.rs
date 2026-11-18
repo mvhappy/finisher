@@ -48,7 +48,8 @@ fn key_mismatch(t: fin_core::Rational, want: &str, got: &str) -> JobError {
 }
 
 /// Premultiplied RGBA8 as straight alpha (WebP's), in place: `round(c × 255 / a)`. A colour
-/// above its alpha (a super-white the accumulation holds above 1.0) clips at 255.
+/// above its alpha (out-of-gamut source, whose YUV→RGB the accumulation holds above 1.0) clips
+/// at 255.
 fn unpremultiply(rgba: &mut [u8]) {
     let (pixels, _) = rgba.as_chunks_mut::<4>();
     for px in pixels {
