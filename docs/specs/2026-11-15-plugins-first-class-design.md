@@ -485,7 +485,7 @@ A **profile** is a named, switchable fragment of customisation, so that "podcast
 
 ## 5. UI extension surfaces
 
-Pl §1.2 left "plugin browser, permission dialogs, iframe panels and declarative surfaces" to sub-project 9, which is not designed. This section is the contract between plugins and whatever client renders them. It deliberately depends on no shell decision (D10 is open: Electron, Tauri, OS webviews).
+Pl §1.2 left "plugin browser, permission dialogs, iframe panels and declarative surfaces" to sub-project 9, which is not designed. This section is the contract between plugins and whatever client renders them. It uses only web standards, so it does not depend on the shell. **Decided (owner, 2026-11-18; Gitea #197):** the desktop shell is Electron, final (arch D10), and spike S-UI1 runs on Electron and the web client only.
 
 ### 5.1 Principles
 
@@ -563,15 +563,15 @@ For what the vocabulary cannot express (a stock-footage browser, a node editor, 
 - **The frame:** `<iframe sandbox="allow-scripts allow-forms">`: no `allow-same-origin` (so the document has an opaque origin: no cookies, storage, service workers or access to the app's origin), no top navigation, popups, modals, downloads, pointer lock or fullscreen. The sandbox does **not** stop the frame navigating itself; that is closed separately (below). Permissions Policy denies every powerful feature (camera, microphone, geolocation, clipboard read, payment, USB and the rest).
 - **Served by the host with headers the plugin cannot set:** a `Content-Security-Policy` of `default-src 'none'` plus script, style, image and font sources limited to the panel's own package files (`data:` and `blob:` for images), `connect-src 'none'`, `frame-src 'none'`, `form-action 'none'`, `base-uri 'none'`, no inline script and no `eval`; the CSP `sandbox` directive as well, so the document is sandboxed even if it is opened outside the frame; `frame-ancestors` limited to the app; `nosniff`; no caching across versions (the URL carries the package hash).
 - **No network from a panel, which takes more than CSP.** CSP stops what the document loads and connects to; it does not stop the frame **navigating itself** (`location = "https://elsewhere/?d=…"`, a meta refresh), which would carry out anything the bridge returned, and `navigate-to` never shipped. So:
-  - **Desktop shells must intercept frame navigation** and refuse every navigation of a panel frame away from its own package files, ending the panel instance (per-frame hooks exist in Electron, `will-frame-navigate`; in WebView2, `FrameNavigationStarting`; and in WKWebView, the navigation policy delegate for a non-main target frame. Whether Tauri exposes them for sub-frames on every OS is for spike S-UI1 to prove; a shell that cannot is treated like the web client).
+  - **Desktop shells must intercept frame navigation** and refuse every navigation of a panel frame away from its own package files, ending the panel instance (Electron's per-frame hook is `will-frame-navigate`; a client that cannot intercept is treated like the web client). **Decided (owner, 2026-11-18; Gitea #197):** S-UI1 runs on the pinned Electron and the web client only; the WebView2, WKWebView and Tauri columns are dropped (arch D10).
   - **The web client** cannot intercept a cross-origin frame's navigation. Its route is the embedding document's own CSP: a `frame-src` limited to the panel asset origin, which governs navigations of nested frames. Whether that holds for navigations the child starts itself is for spike S-UI1 to prove.
   - **Until a client has proved it confines navigation, every panel there is egress-equivalent** and loads only if the plugin's install plan carried the high-risk warning `panelEgress` and a person accepted it. There is no exemption for a panel that reads nothing through the bridge: it could still navigate itself, sending out what the person types into it, or replace itself with a remote page inside the host's chrome. With the warning accepted both remain possible there, and the plan says so in words.
   - Smaller channels (DNS prefetch, WebRTC, which `connect-src` does not cover) are sent `X-DNS-Prefetch-Control: off` and whatever policy the engine offers, measured by S-UI1 and recorded as residuals where they cannot be closed.
 
   A panel that needs the network asks its own backend (below), which uses brokered egress to declared origins (pl §9.3).
 - **No remote code.** A panel can load only files from the installed package, so the registry's update and re-approval rules (arch §15 rule 6) cannot be sidestepped by fetching code at run time. The files are verified at install; like the rest of the store they are not re-hashed before use (pl §24.4, Decision 16), so tampering by the user's own unsandboxed processes is the same residual as for plugin executables.
-- **Shell-agnostic by construction.** Sandbox attributes, CSP and `postMessage` are web standards present in Chromium, WebKit and WebView2. The contract uses no Electron-only element (`<webview>`), no preload and no custom protocol semantics; a shell may add its own isolation underneath (a separate session partition, a denied permission handler) but may not weaken the above.
-- **Spike S-UI1 gates panels** (§8, §13): on each candidate shell and in the web client, verify that the frame gets its own process; how `'self'` behaves in CSP under an opaque origin; that the CSP `sandbox` directive holds on direct navigation; **that self-navigation, meta refresh, prefetch, DNS prefetch and WebRTC cannot carry data out** (by the shell's navigation hook, by the parent's `frame-src`, or not at all); that focus and the reserved chords can be taken back from a panel; and what a panel costs in memory.
+- **Shell-agnostic by construction.** Sandbox attributes, CSP and `postMessage` are web standards present in Chromium and the other engines. The contract uses no Electron-only element (`<webview>`), no preload and no custom protocol semantics; a shell may add its own isolation underneath (a separate session partition, a denied permission handler) but may not weaken the above.
+- **Spike S-UI1 gates panels** (§8, §13): on the pinned Electron and in the web client, verify that the frame gets its own process; how `'self'` behaves in CSP under an opaque origin; that the CSP `sandbox` directive holds on direct navigation; **that self-navigation, meta refresh, prefetch, DNS prefetch and WebRTC cannot carry data out** (by the shell's navigation hook, by the parent's `frame-src`, or not at all); that focus and the reserved chords can be taken back from a panel; and what a panel costs in memory.
 
 ### 5.9 The bridge
 
@@ -615,7 +615,7 @@ Everything in §5 except pixels can be built and tested on 8B (batch 8K, §8):
 
 ### 5.11 What sub-project 9 must design
 
-1. The shell decision (D10) and, on the chosen shell and the web client, **spike S-UI1** (§5.8).
+1. **Spike S-UI1** (§5.8) on the pinned Electron and the web client (D10 is decided: Electron, final, 2026-11-18).
 2. The **kernel UI list** of §5.2 as the closed set of things built into the client, and the **action registry** export (§3.8).
 3. The component for each vocabulary element of §5.3, the theme engine over the token table, and the pseudo-locale and visual QA of plugin surfaces (arch §17.1).
 4. The dock zones, the layout editor and the keymap editor.
@@ -828,7 +828,7 @@ The existing order is untouched: **8C → {8D, 8G} → {8E, 8F} → 8H**, then s
 2. **8J**: packs that contribute roles and saved prompts, and the bundled ones moved into a pack. The consumers exist (7B).
 3. **8I**: the whole customisation model. It needs only files, `control.db` and the plugin rows.
 4. **6E's `formatTemplates`** (already decided).
-5. **Spike S-UI1** in a browser and on the provisional Electron shell; it informs D10.
+5. **Spike S-UI1** in a browser and on the pinned Electron shell (D10 is final, 2026-11-18, Gitea #197); it is required before sub-project 9's design (arch §24).
 6. **8K's server half** as soon as 8I is in: every surface but pixels, tested through the console.
 
 P0, 8J and 8I touch `agent/`, a new `customise/` and `fin-plugin-api`'s manifest and `consumable()` table. **6E, 8C and 8G edit that table too** (`formatTemplates`, `analyzers`, `providers`). Their plans must serialise the commits that edit it, and each takes its host API minor at merge (Decision P3).
@@ -956,8 +956,8 @@ Applied only as each batch lands, except the two pointers marked *now*.
 | **The declarative vocabulary is too weak**, and bundled features push for private UI | Decision U-P makes that pressure improve the public vocabulary; panels are the release valve; the Generate pane (8G) is the early test |
 | **Seven layers are too many to reason about** | provenance on every value (§4.8); most installs use two (`bundled`, `user`); `workspace` and `project` files exist only when someone writes one |
 | **Scope growth**: this document adds four batches to a sub-project with six unbuilt ones | P0, 8J and 8I are small and independent of 8C–8H; 8K's server half is bounded by the closed vocabulary; 8L and effect ABI 2 are explicitly not v1 gates |
-| **The shell decision (D10) invalidates the panel contract** | the contract uses only web standards; spike S-UI1 runs on every candidate before sub-project 9 commits |
-| **Opaque-origin and CSP details differ between engines** | S-UI1; panels are `preview` until it passes on the chosen shell |
+| **The pinned Electron fails S-UI1 or invalidates the panel contract** (D10 is final, 2026-11-18) | the contract uses only web standards; spike S-UI1 runs on the pinned Electron and the web client before sub-project 9's design |
+| **Opaque-origin and CSP details differ between engines** | S-UI1; panels are `preview` until it passes on the pinned Electron |
 | **Slots bloat projects or become a second, untyped model** | size caps; schema subset; opaque to eval; pinned schemas |
 | **Dogfooding slows first-party features** | the kernel list (§2.2) is where speed is allowed to win; everything else pays the public-contract cost once, in the batch that builds it |
 | **Host confirmations on every write from a surface annoy**, bundled features included | one "let this plugin's surfaces edit this project" choice per plugin and project; the alternative is plugin-labelled buttons that edit as the person, unasked |
