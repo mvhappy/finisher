@@ -655,7 +655,7 @@ fn malformed_answers_are_recorded_and_count_as_errors() {
 #[test]
 fn small_differences_from_the_real_server() {
     let dir = Dir::new("nits");
-    let mut c = Client::start_logged(&dir, None, D4_ARGS);
+    let mut c = Client::start_logged(&dir, None, &D4_ARGS);
     c.initialize();
     // A line that is not JSON is logged, never answered.
     c.send_raw("this is not json");
