@@ -4325,9 +4325,9 @@ export interface AssetUpdate {
   id: string;
   image?: ImageInfo;
   /**
-   * What the new file probed as; when sent it must be the asset's kind (`kindChanged`).
+   * What the new file probed as; it must be the asset's kind (`kindChanged`).
    */
-  kind?: AssetKind;
+  kind: AssetKind;
   lottie?: LottieInfo;
   lut?: LutInfo;
   path: string;

@@ -1,26 +1,36 @@
 //! `asset.update` (schema 8, plan 7G Task 9, OD3, Decision 11): replaces an asset's file in
 //! place. The asset keeps its id (so every item, effect, mask and pin naming it still does) and
 //! takes the new `path`, `fingerprint` and probe fields (those of [`crate::ops::AssetAdd`]);
-//! its kind and bin stay. An absent probe field clears that field. The inverse is an
-//! `asset.update` carrying the previous values, so undo and rebase put the old file back.
+//! its kind and bin stay. An absent probe field clears that field. `kind` is required, as in
+//! `asset.add`: what the new file probed as. The inverse is an `asset.update` carrying the
+//! previous values (and the asset's kind), so undo and rebase put the old file back.
 //!
 //! Refusals are `ASSET_UPDATE_INVALID {asset, reason, …}`, which `fin` reports as they are:
-//! - `kindChanged {kind, to?, fields?}` (structural): `kind`, when sent, is not the asset's, or
-//!   the probe fields are another kind's (`fields`: those the asset's kind does not carry);
-//! - `slotsMissing {slots}` (structural, as `item.insert` checks a graphic's slots against
-//!   its template): a template that lacks a slot some graphic showing the asset sets, as a
-//!   value or as keyframes (`slots.<id>`);
+//! - `kindChanged {kind, to?, fields?}` (structural): `kind` is not the asset's (`to`), or the
+//!   probe fields are another kind's (`fields`: those the asset's kind does not carry);
+//! - `fontPinned {keys}` (structural, as `font.pin` checks an asset pin's SHA-256 against the
+//!   asset's file): a font pin names the asset and the new file's SHA-256 is not the pin's.
+//!   Pins freeze a face's metrics, so the update never re-points them: unpin, update, then pin
+//!   the new file (one transaction can hold all three);
+//! - `slotsMissing {slots, bySlot}` (structural, as `item.insert` checks a graphic's slots
+//!   against its template): a template that lacks a slot some graphic showing the asset sets,
+//!   as a value or as keyframes (`slots.<id>`), or declares it with another kind (`bySlot`:
+//!   `"missing"` or `{expected, got}` per slot);
 //! - `sameContent {fingerprint}` (policy): the new file's fingerprint is the asset's;
 //! - `tooShort {needed, got, items}` (policy, as `item.insert` checks a clip's source): the
-//!   longest source range a clip showing the asset uses, `sourceIn + duration × speed` over
-//!   every timeline, runs past the **new** duration.
+//!   longest source range a clip showing the asset reads, `sourceIn + duration × speed` plus
+//!   the handle a centred transition reads past an outgoing clip's end (`duration / 2 ×
+//!   speed`, as `transition.set` checks it), over every timeline, runs past the **new**
+//!   duration (`items`: the clips past it). An incoming clip's handle lies before its
+//!   `sourceIn`, which the file's length does not move. Met by an internal apply (an undo or
+//!   revert restoring an older, shorter file) the fix names the clips to shorten instead.
 //!
 //! The asset's own shapes are `asset.add`'s ([`asset_add::check_probe`]: `INVALID_OP`,
 //! `INVALID_RANGE`); a missing asset is `NOT_FOUND`; an item on a video or audio track keeps
 //! the stream its track plays (`TRACK_KIND_MISMATCH`, as `asset.reprobe`). The diff records
 //! the asset's `path`, `fingerprint` and each probe field its kind carries as parameters.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -29,11 +39,11 @@ use serde_json::{Value, json};
 use crate::error::CoreError;
 use crate::ids::IdAlloc;
 use crate::model::{
-    Asset, AssetKind, AudioInfo, FontFile, ImageInfo, ItemBody, LottieInfo, LutInfo, Project,
-    VideoInfo,
+    Asset, AssetKind, AudioInfo, FontFile, FontSource, ImageInfo, ItemBody, LottieInfo, LutInfo,
+    Project, VideoInfo,
 };
 use crate::ops::asset_add::{check_probe, check_streams, kind_fields, kind_name, present};
-use crate::ops::util::{OpDiff, check_kind, items, not_found, wrong_op};
+use crate::ops::util::{OpDiff, check_kind, items, not_found, tracks, wrong_op};
 use crate::ops::{AssetAdd, Bindings, Op};
 use crate::rebase::{Footprint, Touch};
 use crate::time::Rational;
@@ -51,10 +61,8 @@ const SLOTS: &str = "slots.";
 #[serde(rename_all = "camelCase")]
 pub struct AssetUpdate {
     pub id: String,
-    /// What the new file probed as; when sent it must be the asset's kind (`kindChanged`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "AssetKind")]
-    pub kind: Option<AssetKind>,
+    /// What the new file probed as; it must be the asset's kind (`kindChanged`).
+    pub kind: AssetKind,
     pub path: String,
     pub fingerprint: String,
     // Length in seconds (media, mattes, animated templates).
@@ -137,6 +145,49 @@ fn updated(asset: &Asset, u: &AssetUpdate) -> Asset {
     }
 }
 
+/// The slots graphics showing `id` set (as values or keyframes) that `template` lacks
+/// (`"missing"`) or declares with another kind than the asset's current template
+/// (`{expected, got}`).
+fn slots_refused(
+    project: &Project,
+    asset: &Asset,
+    template: &LottieInfo,
+) -> BTreeMap<String, Value> {
+    let kinds = |t: &LottieInfo| -> BTreeMap<String, String> {
+        t.slots
+            .iter()
+            .map(|s| (s.id.clone(), s.kind.clone()))
+            .collect()
+    };
+    let old = asset.lottie.as_ref().map(kinds).unwrap_or_default();
+    let new = kinds(template);
+    let mut out = BTreeMap::new();
+    for slot in slots_in_use(project, &asset.id) {
+        let why = match (new.get(&slot), old.get(&slot)) {
+            (None, _) => json!("missing"),
+            (Some(got), Some(expected)) if got != expected => {
+                json!({ "expected": expected, "got": got })
+            }
+            _ => continue,
+        };
+        out.insert(slot, why);
+    }
+    out
+}
+
+/// The keys of the font pins naming asset `id` whose file is not `font` (a pin's SHA-256 is the
+/// asset's file's when made, `font.pin`).
+fn stale_pins(project: &Project, id: &str, font: Option<&FontFile>) -> Vec<String> {
+    let names = |s: &FontSource| matches!(s, FontSource::Asset { asset } if asset == id);
+    project
+        .fonts
+        .pins
+        .iter()
+        .filter(|(_, p)| names(&p.source) && font.is_none_or(|f| f.sha256 != p.sha256))
+        .map(|(k, _)| k.clone())
+        .collect()
+}
+
 /// The slot ids graphics showing `id` set, as values or keyframes.
 fn slots_in_use(project: &Project, id: &str) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
@@ -152,8 +203,9 @@ fn slots_in_use(project: &Project, id: &str) -> BTreeSet<String> {
     out
 }
 
-/// The longest source range clips showing `id` use (`sourceIn + duration × speed`), with the
-/// clips whose range runs past `got`; `None` when no clip shows it.
+/// The longest source range clips showing `id` read (`sourceIn + duration × speed`, plus
+/// `duration / 2 × speed` past the end of a clip a transition leaves), with the clips whose
+/// range runs past `got`; `None` when no clip shows it.
 fn longest_use(
     project: &Project,
     id: &str,
@@ -161,15 +213,25 @@ fn longest_use(
 ) -> Result<Option<(Rational, Vec<String>)>, CoreError> {
     let mut needed: Option<Rational> = None;
     let mut past = Vec::new();
-    for item in items(project) {
-        if let ItemBody::Clip {
-            asset,
-            source_in,
-            speed,
-        } = &item.body
-            && asset == id
-        {
-            let end = source_in.checked_add(item.duration.checked_mul(*speed)?)?;
+    for track in tracks(project) {
+        for item in &track.items {
+            let ItemBody::Clip {
+                asset,
+                source_in,
+                speed,
+            } = &item.body
+            else {
+                continue;
+            };
+            if asset != id {
+                continue;
+            }
+            let mut end = source_in.checked_add(item.duration.checked_mul(*speed)?)?;
+            let out = track.transitions.iter().find(|t| t.between[0] == item.id);
+            if let Some(t) = out {
+                let half = t.duration.checked_div(Rational::from_int(2))?;
+                end = end.checked_add(half.checked_mul(*speed)?)?;
+            }
             if end > got {
                 past.push(item.id.clone());
             }
@@ -177,6 +239,40 @@ fn longest_use(
         }
     }
     Ok(needed.map(|n| (n, past)))
+}
+
+/// `tooShort`: a client is told to pick a longer file; an internal apply (an undo or revert
+/// restoring an older file) to shorten the clips first.
+fn too_short(
+    id: &str,
+    (needed, got, past): (Rational, Rational, Vec<String>),
+    internal: bool,
+) -> CoreError {
+    let names = past.join(", ");
+    let (why, fix) = if internal {
+        (
+            format!(
+                "restoring the earlier file of asset {id} ({got}s long) would cut clips that \
+                 now read {needed}s of it: {names}"
+            ),
+            format!(
+                "shorten {names} to read at most {got}s of the source (fin trim), then undo or \
+                 revert again"
+            ),
+        )
+    } else {
+        (
+            format!("the new file of asset {id} is {got}s long; its clips use {needed}s"),
+            format!("use a file at least {needed}s long, or trim the clips first ({names})"),
+        )
+    };
+    refused(
+        id,
+        "tooShort",
+        why,
+        fix,
+        json!({ "needed": needed, "got": got, "items": past }),
+    )
 }
 
 /// Checks the update of asset `id` against `project`: the checks of the module docs.
@@ -191,8 +287,8 @@ fn validate(
         .get(id)
         .ok_or_else(|| not_found("asset", id))?;
     let kind = kind_name(asset.kind);
-    if let Some(to) = u.kind.filter(|k| *k != asset.kind) {
-        let to = kind_name(to);
+    if u.kind != asset.kind {
+        let to = kind_name(u.kind);
         return Err(refused(
             id,
             "kindChanged",
@@ -224,6 +320,20 @@ fn validate(
         ));
     }
     check_probe(&add)?;
+    let keys = stale_pins(project, id, u.font.as_ref());
+    if !keys.is_empty() {
+        let list = keys.join(", ");
+        return Err(refused(
+            id,
+            "fontPinned",
+            format!("font pins name asset {id}'s current file: {list}"),
+            format!(
+                "unpin {list} (fin fonts unpin), update the asset, then pin the new file's \
+                 faces (fin fonts pin --asset {id}); one fin batch can hold all three"
+            ),
+            json!({ "keys": keys }),
+        ));
+    }
     if bindings.policy() {
         check_streams(&add)?;
         if u.fingerprint == asset.fingerprint {
@@ -237,21 +347,21 @@ fn validate(
         }
     }
     if let Some(template) = &u.lottie {
-        let declared: BTreeSet<&str> = template.slots.iter().map(|s| s.id.as_str()).collect();
-        let missing: Vec<String> = slots_in_use(project, id)
-            .into_iter()
-            .filter(|s| !declared.contains(s.as_str()))
-            .collect();
-        if !missing.is_empty() {
+        let by_slot = slots_refused(project, asset, template);
+        if !by_slot.is_empty() {
+            let slots: Vec<&String> = by_slot.keys().collect();
+            let list: Vec<&str> = slots.iter().map(|s| s.as_str()).collect();
             return Err(refused(
                 id,
                 "slotsMissing",
                 format!(
-                    "the new template of asset {id} lacks slots in use: {}",
-                    missing.join(", ")
+                    "the new template of asset {id} lacks slots in use, or declares them with \
+                     another kind: {}",
+                    list.join(", ")
                 ),
-                "use a template with these slots, or reset them on the graphics first".into(),
-                json!({ "slots": missing }),
+                "use a template with these slots and kinds, or reset them on the graphics first"
+                    .into(),
+                json!({ "slots": slots, "bySlot": by_slot }),
             ));
         }
     }
@@ -260,13 +370,7 @@ fn validate(
         && let Some((needed, past)) = longest_use(project, id, got)?
         && needed > got
     {
-        return Err(refused(
-            id,
-            "tooShort",
-            format!("the new file of asset {id} is {got}s long; its clips use {needed}s"),
-            format!("use a file at least {needed}s long, or trim the clips first"),
-            json!({ "needed": needed, "got": got, "items": past }),
-        ));
+        return Err(too_short(id, (needed, got, past), bindings.internal()));
     }
     let after = updated(asset, u);
     for timeline in &project.timelines {
@@ -305,7 +409,7 @@ pub(crate) fn apply(
     Ok(vec![
         AssetUpdate {
             id,
-            kind: None,
+            kind: before.kind,
             path: before.path,
             fingerprint: before.fingerprint,
             duration: before.duration,
@@ -324,7 +428,7 @@ pub(crate) fn apply(
 pub(crate) fn footprint(op: &Op, op_diff: &Diff) -> Footprint {
     let mut f = Footprint::on(None, op_diff);
     if let Op::AssetUpdate(u) = op {
-        let probed = present(&as_add(u, AssetKind::Media));
+        let probed = present(&as_add(u, u.kind));
         for param in FILE.into_iter().chain(probed) {
             f.touches.push((u.id.clone(), Touch::Param(param.into())));
         }

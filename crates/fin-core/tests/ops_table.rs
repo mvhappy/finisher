@@ -290,7 +290,7 @@ fn every_variant() -> Vec<Op> {
         .into(),
         fin_core::AssetUpdate {
             id: "a1".into(),
-            kind: Some(fin_core::AssetKind::Media),
+            kind: fin_core::AssetKind::Media,
             path: "/media/v2.mov".into(),
             fingerprint: "fp2".into(),
             duration: Some(r(10)),

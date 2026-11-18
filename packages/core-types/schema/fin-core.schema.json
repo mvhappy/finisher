@@ -1672,7 +1672,7 @@
               "$ref": "#/$defs/AssetKind"
             }
           ],
-          "description": "What the new file probed as; when sent it must be the asset's kind (`kindChanged`)."
+          "description": "What the new file probed as; it must be the asset's kind (`kindChanged`)."
         },
         "lottie": {
           "$ref": "#/$defs/LottieInfo"
@@ -1689,6 +1689,7 @@
       },
       "required": [
         "id",
+        "kind",
         "path",
         "fingerprint"
       ],

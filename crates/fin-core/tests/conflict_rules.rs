@@ -606,7 +606,7 @@ fn every_op_has_a_footprint() {
             lib.clone(),
             fin_core::AssetUpdate {
                 id: "a1".into(),
-                kind: None,
+                kind: fin_core::AssetKind::Media,
                 path: "/media/v2.mov".into(),
                 fingerprint: "fp2".into(),
                 duration: lib.assets["a1"].duration,

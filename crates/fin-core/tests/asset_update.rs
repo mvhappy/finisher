@@ -12,10 +12,12 @@ use common::stale::{conflict_reason, rebase_over};
 use common::*;
 use fin_core::rebase::{Touch, footprint, split_diff};
 use fin_core::{
-    ApplyMode, AssetAdd, AssetKind, AssetReprobe, AssetUpdate, AudioInfo, CoreError, Edge,
-    ImageInfo, InsertMode, ItemBody, ItemInsert, KeyframeSet, LottieInfo, MemIds, Op, ParamValue,
-    Project, Rational, SCHEMA_VERSION, SlotSpec, VideoInfo, apply_tx_mode, canonicalize,
-    check_op_fields, normalize, upcast_record, upcast_snapshot,
+    ApplyMode, AssetAdd, AssetKind, AssetReprobe, AssetUpdate, AudioInfo, CoreError, Curve, Edge,
+    FontFace, FontFile, FontFormat, FontPin, FontPinOp, FontSource, FontUnpin, ImageInfo,
+    InsertMode, ItemBody, ItemInsert, KeyframeSet, LottieInfo, MemIds, Op, ParamValue, Project,
+    Rational, Resolution, SCHEMA_VERSION, SlotSpec, TimelineAdd, TrackAdd, TrackKind,
+    TransitionKind, TransitionSet, VideoInfo, apply_tx_mode, canonicalize, check_op_fields,
+    font_key, normalize, upcast_record, upcast_snapshot,
 };
 use serde_json::{Value, json};
 
@@ -38,7 +40,7 @@ fn mono() -> AudioInfo {
 fn media_update(asset: &str, path: &str, duration: Rational) -> AssetUpdate {
     AssetUpdate {
         id: asset.into(),
-        kind: None,
+        kind: AssetKind::Media,
         path: path.into(),
         fingerprint: format!("fp-{path}"),
         duration: Some(duration),
@@ -118,7 +120,7 @@ fn update_inverse_restores() {
         a.inverse,
         [Op::from(AssetUpdate {
             id: "a1".into(),
-            kind: None,
+            kind: AssetKind::Media,
             path: before.path.clone(),
             fingerprint: before.fingerprint.clone(),
             duration: before.duration,
@@ -198,7 +200,7 @@ fn update_kind_change_refused() {
     assert_eq!(e.details["kind"], "media");
     // The same fields under another declared kind (media → matte).
     let matte = AssetUpdate {
-        kind: Some(AssetKind::Matte),
+        kind: AssetKind::Matte,
         audio: None,
         ..media_update("a1", "/media/matte.mov", secs(10))
     };
@@ -206,11 +208,51 @@ fn update_kind_change_refused() {
     assert_eq!(code_reason(&e), ("ASSET_UPDATE_INVALID", "kindChanged"));
     assert_eq!(e.details["to"], "matte");
     // The asset's own kind, declared, is no change.
-    let same = AssetUpdate {
-        kind: Some(AssetKind::Media),
-        ..media_update("a1", "/media/v2.mov", secs(10))
+    try_apply(
+        &p,
+        vec![media_update("a1", "/media/v2.mov", secs(10)).into()],
+    )
+    .unwrap();
+    // An image replaced by an SVG (the same probe fields, another kind) is a kind change too.
+    let still = AssetAdd {
+        kind: AssetKind::Image,
+        duration: None,
+        video: None,
+        image: Some(ImageInfo {
+            width: 640,
+            height: 480,
+        }),
+        ..AssetAdd::media("$i", "/m/logo.png", secs(1), None, None, "fp-png")
     };
-    try_apply(&p, vec![same.into()]).unwrap();
+    let pic = apply(&project(), vec![still.into()]).project;
+    let svg = AssetUpdate {
+        id: "a1".into(),
+        kind: AssetKind::Svg,
+        path: "/m/logo.svg".into(),
+        fingerprint: "fp-svg".into(),
+        duration: None,
+        video: None,
+        audio: None,
+        image: Some(ImageInfo {
+            width: 640,
+            height: 480,
+        }),
+        lottie: None,
+        font: None,
+        lut: None,
+    };
+    let e = try_apply(&pic, vec![svg.clone().into()]).unwrap_err();
+    assert_eq!(code_reason(&e), ("ASSET_UPDATE_INVALID", "kindChanged"));
+    assert_eq!(
+        (&e.details["kind"], &e.details["to"]),
+        (&json!("image"), &json!("svg"))
+    );
+    let png = AssetUpdate {
+        kind: AssetKind::Image,
+        path: "/m/logo-v2.png".into(),
+        ..svg
+    };
+    try_apply(&pic, vec![png.into()]).unwrap();
     // Unknown asset.
     let e = try_apply(&p, vec![media_update("a9", "/x.mov", secs(10)).into()]).unwrap_err();
     assert_eq!(e.code, "NOT_FOUND");
@@ -277,6 +319,118 @@ fn update_too_short_refused() {
     .project;
     let e = try_apply(&wide, vec![media_update("a1", "/m.mov", secs(54)).into()]).unwrap_err();
     assert_eq!(e.details["needed"], json!(secs(55)));
+    // Every timeline counts: a clip on a second timeline reaching 30 s, with c1 [0, 4) on the
+    // first; `items` names only the clips past the new end.
+    let two = apply(
+        &base(),
+        vec![
+            TimelineAdd {
+                id: "$tl".into(),
+                name: "B-roll".into(),
+                rate: secs(30),
+                resolution: Resolution {
+                    width: 1920,
+                    height: 1080,
+                },
+            }
+            .into(),
+            TrackAdd {
+                id: "$tk".into(),
+                timeline: "$tl".into(),
+                kind: TrackKind::Video,
+                index: None,
+                name: None,
+            }
+            .into(),
+            insert("$b", "$tk", secs(0), "a1", secs(20), secs(10)),
+        ],
+    )
+    .project;
+    let b = two.timelines[1].tracks[0].items[0].id.clone();
+    let e = try_apply(&two, vec![media_update("a1", "/m.mov", secs(25)).into()]).unwrap_err();
+    assert_eq!(code_reason(&e), ("ASSET_UPDATE_INVALID", "tooShort"));
+    assert_eq!(e.details["needed"], json!(secs(30)));
+    assert_eq!(e.details["items"], json!([b]));
+    try_apply(&two, vec![media_update("a1", "/m.mov", secs(30)).into()]).unwrap();
+}
+
+/// A centred transition reads `duration / 2 × speed` past the outgoing clip's end
+/// (`TRANSITION_NO_HANDLES`): c1 shows [10, 14) of `a1` and a 2 s dissolve to c2 reads 1 s
+/// more, so a 14 s file is too short; the incoming side reads before its `sourceIn`, which
+/// the file's length does not change.
+#[test]
+fn update_too_short_counts_transition_handles() {
+    let p = with_sourced(&[(4, 10), (4, 20)]);
+    let dissolve: Op = TransitionSet {
+        id: "$x".into(),
+        track: "t1".into(),
+        between: ["c1".into(), "c2".into()],
+        kind: TransitionKind::Dissolve,
+        duration: secs(2),
+        curve: Curve::Linear,
+    }
+    .into();
+    let p = apply(&p, vec![dissolve]).project;
+    // c2 shows [20, 24) and reads [19, 20) before it: 24 s is what it needs.
+    let e = try_apply(&p, vec![media_update("a1", "/m.mov", secs(14)).into()]).unwrap_err();
+    assert_eq!(code_reason(&e), ("ASSET_UPDATE_INVALID", "tooShort"));
+    assert_eq!(e.details["items"], json!(["c1", "c2"]));
+    // Without c2's range in the way (it starts at 0 of the file), c1's handle alone decides.
+    let p = apply(
+        &with_sourced(&[(4, 10), (4, 1)]),
+        vec![
+            TransitionSet {
+                id: "$x".into(),
+                track: "t1".into(),
+                between: ["c1".into(), "c2".into()],
+                kind: TransitionKind::Dissolve,
+                duration: secs(2),
+                curve: Curve::Linear,
+            }
+            .into(),
+        ],
+    )
+    .project;
+    let e = try_apply(&p, vec![media_update("a1", "/m.mov", secs(14)).into()]).unwrap_err();
+    assert_eq!(code_reason(&e), ("ASSET_UPDATE_INVALID", "tooShort"));
+    assert_eq!(
+        (&e.details["needed"], &e.details["items"]),
+        (&json!(secs(15)), &json!(["c1"]))
+    );
+    try_apply(&p, vec![media_update("a1", "/m.mov", secs(15)).into()]).unwrap();
+}
+
+/// Undoing an older update whose file is shorter than what the clips now use: the fix names
+/// the clips to shorten, not a file to pick (the inverse restores a file that exists already).
+#[test]
+fn undo_too_short_names_items() {
+    let mut log = MemLog::new(base());
+    log.commit(
+        "main",
+        "u1",
+        "alice",
+        vec![media_update("a1", "/media/v2.mov", secs(200)).into()],
+    );
+    // Bob grows c1 to [0, 150): past the old file's 100 s.
+    log.commit("main", "g1", "bob", vec![trim("c1", Edge::End, secs(146))]);
+    let e = log.undo("main", "alice", "z1").unwrap_err();
+    assert_eq!(conflict_reason(&e), "ASSET_UPDATE_INVALID", "{e:?}");
+    let inner = &e.details["conflicts"][0]["details"];
+    assert_eq!(
+        (&inner["reason"], &inner["items"]),
+        (&json!("tooShort"), &json!(["c1"]))
+    );
+    let fix = e.fix.clone().unwrap_or_default();
+    assert!(!fix.contains("use a file"), "{fix}");
+    assert!(fix.contains("c1") && fix.contains("100"), "{fix}");
+    // A client update gets the file-length advice.
+    let head = log.state("main");
+    let e = try_apply(
+        &head,
+        vec![media_update("a1", "/media/v3.mov", secs(120)).into()],
+    )
+    .unwrap_err();
+    assert!(e.fix.unwrap().contains("at least 150s"));
 }
 
 fn template(slots: &[&str]) -> LottieInfo {
@@ -299,7 +453,7 @@ fn template(slots: &[&str]) -> LottieInfo {
 fn lottie_update(slots: &[&str], fp: &str) -> AssetUpdate {
     AssetUpdate {
         id: "a1".into(),
-        kind: None,
+        kind: AssetKind::LottieTemplate,
         path: format!("/m/{fp}.lottie"),
         fingerprint: fp.into(),
         duration: Some(secs(4)),
@@ -355,12 +509,56 @@ fn update_lottie_slots_missing() {
     assert_eq!(e.details["slots"], json!(["title"]));
     let e = try_apply(&p, vec![lottie_update(&["other"], "fp1").into()]).unwrap_err();
     assert_eq!(e.details["slots"], json!(["tint", "title"]));
+    assert_eq!(
+        e.details["bySlot"],
+        json!({ "tint": "missing", "title": "missing" })
+    );
     // A slot no item sets may go.
     let a = golden_apply(&p, vec![lottie_update(&["title", "tint"], "fp1").into()]);
     assert_eq!(
         a.project.assets["a1"].lottie,
         Some(template(&["title", "tint"]))
     );
+}
+
+/// A slot in use that keeps its id but changes kind (`color` → `text`) is refused as a missing
+/// one, the detail naming the kinds; a slot no item sets may change kind.
+#[test]
+fn update_lottie_slot_kind_changed() {
+    let p = graphic_project();
+    let retyped = |kinds: &[(&str, &str)]| {
+        let mut u = lottie_update(&[], "fp1");
+        u.lottie = Some(LottieInfo {
+            slots: kinds
+                .iter()
+                .map(|(id, kind)| SlotSpec {
+                    id: (*id).into(),
+                    kind: (*kind).into(),
+                })
+                .collect(),
+            ..template(&[])
+        });
+        Op::from(u)
+    };
+    let e = try_apply(&p, vec![retyped(&[("tint", "text"), ("title", "color")])]).unwrap_err();
+    assert_eq!(code_reason(&e), ("ASSET_UPDATE_INVALID", "slotsMissing"));
+    assert_eq!(e.details["slots"], json!(["tint"]));
+    assert_eq!(
+        e.details["bySlot"],
+        json!({ "tint": { "expected": "color", "got": "text" } })
+    );
+    // A keyed slot counts too, and a missing one is listed with it.
+    let e = try_apply(&p, vec![retyped(&[("tint", "color"), ("title", "text")])]).unwrap_err();
+    assert_eq!(e.details["slots"], json!(["title"]));
+    let e = try_apply(&p, vec![retyped(&[("tint", "text")])]).unwrap_err();
+    assert_eq!(e.details["slots"], json!(["tint", "title"]));
+    assert_eq!(
+        e.details["bySlot"],
+        json!({ "tint": { "expected": "color", "got": "text" }, "title": "missing" })
+    );
+    // `spare` is set by no item: its kind may change.
+    let ok = retyped(&[("tint", "color"), ("title", "color"), ("spare", "text")]);
+    golden_apply(&p, vec![ok]);
 }
 
 #[test]
@@ -383,7 +581,7 @@ fn decoded_check(input: &Value) -> Result<(), CoreError> {
 /// CORE-2's strict decoding: a key `asset.update` does not read is `INVALID_OP` naming it.
 #[test]
 fn update_unknown_field_refused() {
-    let good = json!({ "op": "asset.update", "id": "a1", "path": "/m/v2.mov",
+    let good = json!({ "op": "asset.update", "id": "a1", "kind": "media", "path": "/m/v2.mov",
                        "fingerprint": "fp2", "duration": "10",
                        "video": { "width": 1280, "height": 720, "rate": "25" } });
     decoded_check(&good).unwrap();
@@ -396,9 +594,13 @@ fn update_unknown_field_refused() {
     nested["video"]["widht"] = json!(1);
     assert_eq!(decoded_check(&nested).unwrap_err().code, "INVALID_OP");
     // `bin` belongs to `asset.add` and `asset.move`, not here.
-    let mut bin = good;
+    let mut bin = good.clone();
     bin["bin"] = json!("b1");
     assert_eq!(decoded_check(&bin).unwrap_err().code, "INVALID_OP");
+    // `kind` is required, as in `asset.add`.
+    let mut kindless = good;
+    kindless.as_object_mut().unwrap().remove("kind");
+    assert!(serde_json::from_value::<Op>(kindless).is_err());
 }
 
 /// The footprint is the asset's file parameters; a concurrent trim of an item using the asset
@@ -459,6 +661,109 @@ fn update_rebase_footprint() {
     assert_eq!(conflict_reason(&e), "REMOVED");
 }
 
+fn font_file(sha: char, family: &str) -> FontFile {
+    FontFile {
+        sha256: sha.to_string().repeat(64),
+        size: 1234,
+        format: FontFormat::Ttf,
+        faces: vec![FontFace {
+            index: 0,
+            family: family.into(),
+            weight: 400,
+            italic: false,
+            scripts: vec!["Latn".into()],
+        }],
+    }
+}
+
+fn font_update(sha: char) -> AssetUpdate {
+    AssetUpdate {
+        id: "a1".into(),
+        kind: AssetKind::Font,
+        path: format!("/fonts/brand-{sha}.ttf"),
+        fingerprint: format!("fp-{sha}"),
+        duration: None,
+        video: None,
+        audio: None,
+        image: None,
+        lottie: None,
+        font: Some(font_file(sha, "Brand")),
+        lut: None,
+    }
+}
+
+/// A `font.pin` of face 0 of font asset `a1` with file `sha`.
+fn pin_face(sha: char) -> Op {
+    let f = font_file(sha, "Brand");
+    FontPinOp {
+        key: font_key("Brand", 400, false),
+        pin: FontPin {
+            family: "Brand".into(),
+            weight: 400,
+            italic: false,
+            face: 0,
+            sha256: f.sha256,
+            size: f.size,
+            format: f.format,
+            scripts: f.faces[0].scripts.clone(),
+            source: FontSource::Asset { asset: "a1".into() },
+        },
+        fallback: None,
+    }
+    .into()
+}
+
+/// Font asset `a1` (file `a…a`) with face `Brand|400|normal` pinned to it.
+fn pinned_font() -> Project {
+    let mut add = AssetAdd::media("$f", "/fonts/brand-a.ttf", secs(1), None, None, "fp-a");
+    add.kind = AssetKind::Font;
+    add.duration = None;
+    add.font = Some(font_file('a', "Brand"));
+    apply(&project(), vec![add.into(), pin_face('a')]).project
+}
+
+/// A pin freezes a face's file (`font.pin` checks an asset pin's SHA-256 against the asset's
+/// file): an update to another file is `fontPinned`, never a silent re-point. Unpinning first,
+/// updating, then pinning the new file works, in one transaction (one `fin batch`).
+#[test]
+fn update_font_pinned_refused() {
+    let p = pinned_font();
+    let key = font_key("Brand", 400, false);
+    let e = try_apply(&p, vec![font_update('b').into()]).unwrap_err();
+    assert_eq!(code_reason(&e), ("ASSET_UPDATE_INVALID", "fontPinned"));
+    assert_eq!(e.details["keys"], json!([key]));
+    let fix = e.fix.clone().unwrap();
+    assert!(fix.contains("unpin") && fix.contains("pin"), "{fix}");
+    // Replay refuses it too: valid history cannot produce a pin naming another file.
+    let replayed = apply_tx_mode(
+        &p,
+        &tx(vec![font_update('b').into()]),
+        &mut MemIds::after(&p),
+        ApplyMode::Replay,
+    );
+    assert_eq!(code_reason(&replayed.unwrap_err()).1, "fontPinned");
+    // The fix's sequence, in one tx; undo puts the old file and pin back.
+    let a = golden_apply(
+        &p,
+        vec![
+            FontUnpin::new(key.clone()).into(),
+            font_update('b').into(),
+            pin_face('b'),
+        ],
+    );
+    assert_eq!(a.project.fonts.pins[&key].sha256, "b".repeat(64));
+    assert_eq!(
+        a.project.assets["a1"].font.as_ref().unwrap().sha256,
+        "b".repeat(64)
+    );
+    // An unpinned font asset updates freely.
+    let bare = apply(&p, vec![FontUnpin::new(key).into()]).project;
+    try_apply(&bare, vec![font_update('b').into()]).unwrap();
+    // A pin made concurrently meets the update at the head: the re-run is refused.
+    let e = rebase_over(&bare, vec![pin_face('a')], vec![font_update('b').into()]).unwrap_err();
+    assert_eq!(conflict_reason(&e), "ASSET_UPDATE_INVALID", "{e:?}");
+}
+
 #[test]
 fn merge_and_cherry_pick_carry_update() {
     let mut log = MemLog::new(base());
@@ -491,6 +796,49 @@ fn merge_and_cherry_pick_carry_update() {
     // Undoing the pick restores the merged file.
     log.undo("main", "dave", "z1").unwrap();
     assert_eq!(log.state("main").assets["a1"].path, "/media/v2.mov");
+    // Reverting the merge puts the original file back.
+    let original = base().assets["a1"].clone();
+    log.revert("m1", "main", "carol", "v1").unwrap().unwrap();
+    assert_eq!(log.state("main").assets["a1"], original);
+}
+
+/// `main` moves after the fork: a commit there grows c1 to [0, 40), past the branch's 30 s
+/// file. The merge re-runs the update at `main`'s head and refuses it (CORE-1).
+#[test]
+fn merge_into_moved_main_refuses_too_short() {
+    let mut log = MemLog::new(base());
+    log.fork("br", "main", 0);
+    log.commit(
+        "br",
+        "u1",
+        "bob",
+        vec![media_update("a1", "/media/v2.mov", secs(30)).into()],
+    );
+    log.commit("main", "g1", "alice", vec![trim("c1", Edge::End, secs(36))]);
+    let e = log.merge("br", "main", "carol", "m1", false).unwrap_err();
+    assert_eq!(conflict_reason(&e), "ASSET_UPDATE_INVALID", "{e:?}");
+    let inner = &e.details["conflicts"][0]["details"];
+    assert_eq!(
+        (&inner["reason"], &inner["needed"], &inner["items"]),
+        (&json!("tooShort"), &json!(secs(40)), &json!(["c1"]))
+    );
+    assert_eq!(
+        log.state("main").assets["a1"].path,
+        base().assets["a1"].path
+    );
+    // Skipping conflicting records merges nothing of it; a trim on main that stays within the
+    // new file lets it through.
+    let plan = log.merge("br", "main", "carol", "m2", true).unwrap();
+    assert!(plan.merged.is_empty(), "{:?}", plan.merged);
+    log.commit(
+        "main",
+        "s1",
+        "alice",
+        vec![trim("c1", Edge::End, secs(-15))],
+    );
+    let plan = log.merge("br", "main", "carol", "m3", false).unwrap();
+    assert_eq!(plan.merged, ["u1"]);
+    assert_eq!(log.state("main").assets["a1"].duration, Some(secs(30)));
 }
 
 fn record_at(version: u32, ops: Value) -> Value {
@@ -527,7 +875,7 @@ fn schema_version_bumped_once() {
     let back = serde_json::to_value(&r).unwrap();
     assert_eq!(back["resolved"], plain);
 
-    let update = json!([{ "op": "asset.update", "id": "a1", "path": "/m/v2.mov",
+    let update = json!([{ "op": "asset.update", "id": "a1", "kind": "media", "path": "/m/v2.mov",
                           "fingerprint": "fp2", "duration": "10",
                           "video": { "width": 1280, "height": 720, "rate": "25" } }]);
     for at in ["/intent/ops", "/resolved", "/inverse"] {
@@ -600,7 +948,7 @@ fn generated_types_have_asset_update() {
         .filter_map(Value::as_str)
         .collect();
     required.sort_unstable();
-    assert_eq!(required, ["fingerprint", "id", "path"]);
+    assert_eq!(required, ["fingerprint", "id", "kind", "path"]);
 
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../packages/core-types");
     let ts = std::fs::read_to_string(format!("{root}/src/generated/index.ts")).unwrap();

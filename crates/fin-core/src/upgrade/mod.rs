@@ -431,7 +431,7 @@ mod tests {
     /// `NEWER_FORMAT` instead of failing on an unknown op.
     #[test]
     fn older_reader_refuses_asset_update() {
-        let ops = json!([{ "op": "asset.update", "id": "a1", "path": "media/v2.mov",
+        let ops = json!([{ "op": "asset.update", "id": "a1", "kind": "media", "path": "media/v2.mov",
                            "fingerprint": "fp2", "duration": "10",
                            "video": { "width": 1280, "height": 720, "rate": "25" } }]);
         let mut v = golden_v0();

@@ -1126,7 +1126,7 @@ fn upgrade_identity_step_v7() {
 /// op list, never read as v8.
 #[test]
 fn upcast_v7_record_refuses_asset_update() {
-    let update = json!({ "op": "asset.update", "id": "a1", "path": "m/v2.mov",
+    let update = json!({ "op": "asset.update", "id": "a1", "kind": "media", "path": "m/v2.mov",
                          "fingerprint": "fp2", "duration": "10",
                          "video": { "width": 1280, "height": 720, "rate": "25" } });
     for at in ["/intent/ops", "/resolved", "/inverse"] {
