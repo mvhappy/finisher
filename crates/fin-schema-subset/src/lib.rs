@@ -32,12 +32,14 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use regex_automata::meta::Regex;
-use regex_automata::util::syntax;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Number, Value};
 
 mod args;
+mod pattern;
+
+use pattern::{Budget, pattern};
 
 /// The deepest nesting of schema nodes accepted.
 pub const MAX_DEPTH: usize = 16;
@@ -163,13 +165,6 @@ pub fn validate_args(schema: &SchemaSubset, args: &Value) -> Result<(), Vec<ArgP
 #[derive(Debug, Clone)]
 pub struct CompiledArgs {
     root: Node,
-}
-
-/// What a schema's patterns have used of their budget, when it has one.
-struct Budget {
-    limited: bool,
-    patterns: usize,
-    bytes: usize,
 }
 
 impl CompiledArgs {
@@ -523,76 +518,6 @@ pub fn is_message_key(k: &str) -> bool {
             let b = seg.as_bytes();
             !b.is_empty() && b[0].is_ascii_lowercase() && b.iter().all(u8::is_ascii_alphanumeric)
         })
-}
-
-/// A shorthand class or assertion that is Unicode in regex-automata but ASCII in ECMA-262,
-/// or a Unicode property: the first one in `p`, outside an escaped backslash.
-fn unicode_shorthand(p: &str) -> Option<char> {
-    let mut chars = p.chars();
-    while let Some(c) = chars.next() {
-        if c == '\\'
-            && let Some(e @ ('d' | 'D' | 'w' | 'W' | 's' | 'S' | 'b' | 'B' | 'p' | 'P')) =
-                chars.next()
-        {
-            return Some(e);
-        }
-    }
-    None
-}
-
-fn pattern(p: &Value, at: &str, b: &mut Budget) -> Result<(String, Regex), SchemaError> {
-    let Some(s) = p.as_str() else {
-        return Err(err(at, "pattern", "pattern is a string"));
-    };
-    if s.len() > MAX_PATTERN_BYTES {
-        return Err(err(
-            at,
-            "pattern",
-            format!("a pattern is at most {MAX_PATTERN_BYTES} bytes"),
-        ));
-    }
-    if let Some(e) = unicode_shorthand(s) {
-        return Err(err(
-            at,
-            "pattern",
-            format!(
-                "\\{e} is Unicode here, not ECMA-262: spell the class out in ASCII, such as [0-9], [A-Za-z0-9_] or [ \\t\\n\\r]"
-            ),
-        ));
-    }
-    if b.limited && b.patterns >= MAX_PATTERNS {
-        return Err(err(
-            at,
-            "budget",
-            format!("a schema has at most {MAX_PATTERNS} patterns"),
-        ));
-    }
-    b.patterns += 1;
-    let re = Regex::builder()
-        .syntax(syntax::Config::new().nest_limit(64))
-        .configure(
-            Regex::config()
-                .nfa_size_limit(b.limited.then_some(PATTERN_NFA_BYTES))
-                .onepass_size_limit(Some(0))
-                .hybrid(false),
-        )
-        .build(s)
-        .map_err(|e| {
-            err(
-                at,
-                "pattern",
-                format!("{s:?} is not a supported pattern: {e}"),
-            )
-        })?;
-    b.bytes += re.memory_usage();
-    if b.limited && b.bytes > MAX_COMPILED_BYTES {
-        return Err(err(
-            at,
-            "budget",
-            format!("a schema's patterns compile to at most {MAX_COMPILED_BYTES} bytes in all"),
-        ));
-    }
-    Ok((s.to_string(), re))
 }
 
 fn descriptions(v: &Value, at: &str, depth: usize, out: &mut Vec<(String, String)>) {
