@@ -46,6 +46,9 @@ fn check_given(id: &str, key: &str, given: &FontPin, file: &FontFile) -> Result<
     .with_fix("send the update without `pins`: only an inverse carries them"))
 }
 
+/// The moved pins with their new values (`Ok`), or the keys whose face the file lacks (`Err`).
+pub(crate) type Moves = Result<Vec<(String, FontPin)>, Vec<String>>;
+
 /// The pins naming asset `id` that move when its file becomes `file`, each with its new value:
 /// `given`'s pin for its key (an inverse's), else the pin on the face of `file` with its
 /// family, weight and slope. `Ok(Err(keys))`: the pins whose face `file` lacks.
@@ -54,7 +57,7 @@ pub(crate) fn follow(
     id: &str,
     file: Option<&FontFile>,
     given: &BTreeMap<String, FontPin>,
-) -> Result<Result<Vec<(String, FontPin)>, Vec<String>>, CoreError> {
+) -> Result<Moves, CoreError> {
     let mut moves = Vec::new();
     let mut missing = Vec::new();
     for (key, pin) in &project.fonts.pins {

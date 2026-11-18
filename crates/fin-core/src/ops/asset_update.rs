@@ -333,10 +333,9 @@ fn font_pinned(project: &Project, id: &str, keys: Vec<String>, internal: bool) -
     } else {
         (
             format!("the new file of asset {id} lacks faces pinned to it: {list}"),
-            format!(
-                "use a file with these faces, or repin them to another file (fin fonts repin) \
-                 or unpin them (fin fonts unpin) first"
-            ),
+            "use a file with these faces, or repin them to another file (fin fonts repin) or \
+             unpin them (fin fonts unpin) first"
+                .to_string(),
         )
     };
     let details = json!({ "keys": keys, "missing": missing });
