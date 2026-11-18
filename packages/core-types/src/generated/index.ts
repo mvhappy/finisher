@@ -736,6 +736,24 @@ export type TrackKind = "video" | "audio" | "caption";
  */
 export type AssetKind = "media" | "image" | "svg" | "lottieTemplate" | "font" | "lut" | "matte";
 /**
+ * Where a pinned file comes from: a catalog entry's style (at the catalog version that
+ * pinned it), or an imported font asset.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FontSource".
+ */
+export type FontSource =
+  | {
+      catalog: string;
+      entry: string;
+      style: string;
+      type: "catalog";
+    }
+  | {
+      asset: string;
+      type: "asset";
+    };
+/**
  * One item on a track. On the wire the body's `kind` and fields and the common fields sit
  * next to `id`, `start` and `duration` (both are flattened).
  *
@@ -851,24 +869,6 @@ export type Item1 =
       kind: "nested";
       sourceIn: Rational;
       timeline: string;
-    };
-/**
- * Where a pinned file comes from: a catalog entry's style (at the catalog version that
- * pinned it), or an imported font asset.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "FontSource".
- */
-export type FontSource =
-  | {
-      catalog: string;
-      entry: string;
-      style: string;
-      type: "catalog";
-    }
-  | {
-      asset: string;
-      type: "asset";
     };
 /**
  * An edit intent (content `txIntent`): the transactions as committed (an edit's one tx, or a
@@ -4331,7 +4331,39 @@ export interface AssetUpdate {
   lottie?: LottieInfo;
   lut?: LutInfo;
   path: string;
+  /**
+   * Internal (an inverse's): the font pins to put back as they were, by key.
+   */
+  pins?: {
+    [k: string]: FontPin;
+  };
   video?: VideoInfo;
+}
+/**
+ * One face of one exact file: `face` is the index inside a collection (0 for a single font).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FontPin".
+ */
+export interface FontPin {
+  face: number;
+  family: string;
+  format: FontFormat;
+  italic: boolean;
+  /**
+   * ISO 15924 script codes the face covers (as `fin_text::font_info` reports them).
+   */
+  scripts: string[];
+  /**
+   * The whole file's SHA-256, 64 lowercase hex digits.
+   */
+  sha256: string;
+  /**
+   * The file's size in bytes.
+   */
+  size: number;
+  source: FontSource;
+  weight: number;
 }
 /**
  * `track.restore` (internal): puts `track` back on `timeline` at `index`.
@@ -4698,32 +4730,6 @@ export interface FontPinOp {
   fallback?: number;
   key: string;
   pin: FontPin;
-}
-/**
- * One face of one exact file: `face` is the index inside a collection (0 for a single font).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "FontPin".
- */
-export interface FontPin {
-  face: number;
-  family: string;
-  format: FontFormat;
-  italic: boolean;
-  /**
-   * ISO 15924 script codes the face covers (as `fin_text::font_info` reports them).
-   */
-  scripts: string[];
-  /**
-   * The whole file's SHA-256, 64 lowercase hex digits.
-   */
-  sha256: string;
-  /**
-   * The file's size in bytes.
-   */
-  size: number;
-  source: FontSource;
-  weight: number;
 }
 /**
  * `font.unpin`: drops pin `key`.

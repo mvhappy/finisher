@@ -8,18 +8,32 @@
 //! Refusals are `ASSET_UPDATE_INVALID {asset, reason, …}`, which `fin` reports as they are:
 //! - `kindChanged {kind, to?, fields?}` (structural): `kind` is not the asset's (`to`), or the
 //!   probe fields are another kind's (`fields`: those the asset's kind does not carry);
-//! - `fontPinned {keys}` (structural, as `font.pin` checks an asset pin's SHA-256 against the
-//!   asset's file): a font pin names the asset and the new file's SHA-256 is not the pin's.
-//!   Pins freeze a face's metrics, so the update never re-points them: unpin, update, then pin
-//!   the new file (one transaction can hold all three), unless styles or captions use the face:
-//!   `font.unpin` refuses that (`FONT_IN_USE`), so they move off it first. Met by an internal
-//!   apply (an undo or revert restoring the earlier file under a later pin) the fix is to undo
-//!   that pin first;
+//! - `fontPinned {keys, missing}` (structural): a font pin names the asset and the new file
+//!   lacks its face (`missing`: `{family, weight, italic}` of each). Otherwise the pins **move**
+//!   (owner decision OD11, 2026-11-18): each pin naming the asset on another file is re-pointed
+//!   to the face of the new file with its family, weight and slope, read from the new file's
+//!   probe fields ([`crate::ops::util::pins`]; the op never reads font bytes), whether or not
+//!   styles and captions use it. The diff records each moved `font/<key>`'s `sha256` (as
+//!   `font.repin`, so a concurrent repin is `SAME_PARAM`), and the transaction's overflow check
+//!   measures the captions using a moved face with its new file: probe fields carry no glyph
+//!   metrics, so fin-core cannot say whether they changed, and every user of a moved face is
+//!   measured again instead. Met by an internal apply (an undo or revert restoring an earlier
+//!   file that lacks a face pinned since) the fix is to undo that pin first;
 //! - `slotsMissing {slots, bySlot}` (structural, as `item.insert` checks a graphic's slots
 //!   against its template): a template that lacks a slot some graphic showing the asset sets,
 //!   as a value or as keyframes (`slots.<id>`), or declares it with another kind (`bySlot`:
 //!   `"missing"` or `{expected, got}` per slot);
-//! - `sameContent {fingerprint}` (policy): the new file's fingerprint is the asset's;
+//! - `sameContent {fingerprint}` (policy): the new file's fingerprint is the asset's. The path
+//!   may stay the same (owner decision OD12, 2026-11-18: a file changed on disk at its path is
+//!   updated in place; there is no `asset.refresh`);
+//! - `streamsMissing {streams}`, `frameRateChanged {from, to}` and `layoutChanged {what, from,
+//!   to}` (`what`: `dimensions`, `rotation` or `channelLayout`) (policy, client edits; OD12 as
+//!   the owner corrected it on 2026-11-18, [`media_format`]): a media asset or matte keeps the
+//!   streams it had, its frame rate, picture size, rotation and channel count, since 6E's
+//!   automatic refresh keys on these reasons. The audio rate and the pixel aspect may change.
+//!   An internal apply (an undo restoring a file without a stream gained since) is judged per
+//!   item instead: an item on a video or audio track keeps the stream its track plays
+//!   (`TRACK_KIND_MISMATCH`, structural, as `asset.reprobe`);
 //! - `tooShort {needed, got, items, transitions}` (policy, as `item.insert` checks a clip's
 //!   source): the
 //!   longest source range a clip showing the asset reads, `sourceIn + duration × speed` plus
@@ -35,7 +49,10 @@
 //! The asset's own shapes are `asset.add`'s ([`asset_add::check_probe`]: `INVALID_OP`,
 //! `INVALID_RANGE`); a missing asset is `NOT_FOUND`; an item on a video or audio track keeps
 //! the stream its track plays (`TRACK_KIND_MISMATCH`, as `asset.reprobe`). The diff records
-//! the asset's `path`, `fingerprint` and each probe field its kind carries as parameters.
+//! the asset's `path`, `fingerprint` and each probe field its kind carries as parameters, and
+//! each moved pin's `font/<key>` `sha256`. The inverse is one `asset.update` with the previous
+//! file and, in its internal `pins`, the moved pins as they were (a client may not send
+//! `pins`, `INVALID_OP`); pins naming the asset that are not in it move as above.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -46,11 +63,14 @@ use serde_json::{Value, json};
 use crate::error::CoreError;
 use crate::ids::IdAlloc;
 use crate::model::{
-    Asset, AssetKind, AudioInfo, FontFile, FontSource, ImageInfo, ItemBody, LottieInfo, LutInfo,
-    Project, VideoInfo,
+    Asset, AssetKind, AudioInfo, FontFile, FontPin, FontSource, ImageInfo, ItemBody, LottieInfo,
+    LutInfo, Project, VideoInfo,
 };
 use crate::ops::asset_add::{check_probe, check_streams, kind_fields, kind_name, present};
-use crate::ops::util::{OpDiff, check_kind, items, not_found, tracks, wrong_op};
+use crate::ops::font_pin::entity;
+use crate::ops::util::{
+    OpDiff, check_kind, items, media_format, not_found, pins, tracks, wrong_op,
+};
 use crate::ops::{AssetAdd, Bindings, Op};
 use crate::rebase::{Footprint, Touch};
 use crate::time::Rational;
@@ -94,6 +114,9 @@ pub struct AssetUpdate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "LutInfo")]
     pub lut: Option<LutInfo>,
+    /// Internal (an inverse's): the font pins to put back as they were, by key.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pins: BTreeMap<String, FontPin>,
 }
 
 impl From<AssetUpdate> for Op {
@@ -180,19 +203,6 @@ fn slots_refused(
         out.insert(slot, why);
     }
     out
-}
-
-/// The keys of the font pins naming asset `id` whose file is not `font` (a pin's SHA-256 is the
-/// asset's file's when made, `font.pin`).
-fn stale_pins(project: &Project, id: &str, font: Option<&FontFile>) -> Vec<String> {
-    let names = |s: &FontSource| matches!(s, FontSource::Asset { asset } if asset == id);
-    project
-        .fonts
-        .pins
-        .iter()
-        .filter(|(_, p)| names(&p.source) && font.is_none_or(|f| f.sha256 != p.sha256))
-        .map(|(k, _)| k.clone())
-        .collect()
 }
 
 /// The slot ids graphics showing `id` set, as values or keyframes.
@@ -302,38 +312,75 @@ fn too_short(id: &str, got: Rational, used: Use, internal: bool) -> CoreError {
     )
 }
 
-/// `fontPinned`: a client is told to unpin, update and pin again; an internal apply (an undo or
-/// revert restoring the earlier file under a later pin) to undo that pin first.
-fn font_pinned(id: &str, keys: Vec<String>, internal: bool) -> CoreError {
+/// `fontPinned`: the new file lacks the faces of pins `keys`. A client is told to pick a file
+/// with them or move the pins first; an internal apply (an undo or revert restoring an earlier
+/// file) to undo the later pins first.
+fn font_pinned(project: &Project, id: &str, keys: Vec<String>, internal: bool) -> CoreError {
     let list = keys.join(", ");
+    let missing: Vec<Value> = keys
+        .iter()
+        .filter_map(|k| project.fonts.pins.get(k))
+        .map(|p| json!({ "family": p.family, "weight": p.weight, "italic": p.italic }))
+        .collect();
     let (why, fix) = if internal {
         (
+            format!("the earlier file of asset {id} lacks faces pinned to it since: {list}"),
             format!(
-                "restoring the earlier file of asset {id} would leave pins on another file: {list}"
+                "undo the later pin of {list} first (fin undo), or repin it to another file \
+                 (fin fonts repin), then undo or revert again"
             ),
-            format!("undo the later pin of {list} first (fin undo), then undo or revert again"),
         )
     } else {
         (
-            format!("font pins name asset {id}'s current file: {list}"),
+            format!("the new file of asset {id} lacks faces pinned to it: {list}"),
             format!(
-                "unpin {list} (fin fonts unpin), update the asset, then pin the new file's \
-                 faces (fin fonts pin --asset {id}); one fin batch can hold all three. A face \
-                 that styles or captions use cannot be unpinned (FONT_IN_USE): move them off \
-                 it first"
+                "use a file with these faces, or repin them to another file (fin fonts repin) \
+                 or unpin them (fin fonts unpin) first"
             ),
         )
     };
-    refused(id, "fontPinned", why, fix, json!({ "keys": keys }))
+    let details = json!({ "keys": keys, "missing": missing });
+    refused(id, "fontPinned", why, fix, details)
 }
 
-/// Checks the update of asset `id` against `project`: the checks of the module docs.
+/// The format change of a media asset or matte a client may not make (`streamsMissing`,
+/// `frameRateChanged`, `layoutChanged`, [`media_format`]).
+fn format_changed(id: &str, asset: &Asset, u: &AssetUpdate) -> Result<(), CoreError> {
+    if !matches!(asset.kind, AssetKind::Media | AssetKind::Matte) {
+        return Ok(());
+    }
+    let before = (asset.video.as_ref(), asset.audio.as_ref());
+    let Some(c) = media_format::changed(before, (u.video.as_ref(), u.audio.as_ref())) else {
+        return Ok(());
+    };
+    Err(refused(
+        id,
+        c.reason,
+        format!("the new file of asset {id} {}", c.what),
+        "add the file as a new asset (fin asset add) and use it where you want it, or keep \
+         the old file"
+            .into(),
+        c.details,
+    ))
+}
+
+/// Checks the update of asset `id` against `project`: the checks of the module docs. Returns
+/// the pins that move, with their new values.
 fn validate(
     project: &Project,
     u: &AssetUpdate,
     id: &str,
     bindings: &Bindings,
-) -> Result<(), CoreError> {
+) -> Result<Vec<(String, FontPin)>, CoreError> {
+    if !bindings.internal() && !u.pins.is_empty() {
+        return Err(
+            CoreError::new("INVALID_OP", "only an inverse carries `pins`")
+                .with_details(json!({ "op": NAME, "field": "pins" }))
+                .with_fix(
+                    "send the update without `pins`: the pins naming the asset move on their own",
+                ),
+        );
+    }
     let asset = project
         .assets
         .get(id)
@@ -372,10 +419,10 @@ fn validate(
         ));
     }
     check_probe(&add)?;
-    let keys = stale_pins(project, id, u.font.as_ref());
-    if !keys.is_empty() {
-        return Err(font_pinned(id, keys, bindings.internal()));
-    }
+    let moves = match pins::follow(project, id, u.font.as_ref(), &u.pins)? {
+        Ok(moves) => moves,
+        Err(keys) => return Err(font_pinned(project, id, keys, bindings.internal())),
+    };
     if bindings.policy() {
         check_streams(&add)?;
         if u.fingerprint == asset.fingerprint {
@@ -386,6 +433,9 @@ fn validate(
                 "nothing to update: the asset already shows this file".into(),
                 json!({ "fingerprint": u.fingerprint }),
             ));
+        }
+        if !bindings.internal() {
+            format_changed(id, asset, u)?;
         }
     }
     if let Some(template) = &u.lottie {
@@ -426,7 +476,7 @@ fn validate(
             }
         }
     }
-    Ok(())
+    Ok(moves)
 }
 
 pub(crate) fn apply(
@@ -438,7 +488,7 @@ pub(crate) fn apply(
 ) -> Result<Vec<Op>, CoreError> {
     let u = payload(op)?;
     let id = bindings.resolve(&u.id)?;
-    validate(project, u, &id, bindings)?;
+    let moves = validate(project, u, &id, bindings)?;
     let asset = project
         .assets
         .get_mut(&id)
@@ -447,6 +497,13 @@ pub(crate) fn apply(
     let (_, allows) = kind_fields(before.kind);
     for param in FILE.iter().chain(allows) {
         diff.record_path_of(EntityKind::Asset, &id, None, param);
+    }
+    let mut old_pins = BTreeMap::new();
+    for (key, pin) in moves {
+        if let Some(held) = project.fonts.pins.get_mut(&key) {
+            old_pins.insert(key.clone(), std::mem::replace(held, pin));
+            diff.record_path_of(EntityKind::Font, &entity(&key), None, "sha256");
+        }
     }
     Ok(vec![
         AssetUpdate {
@@ -461,12 +518,14 @@ pub(crate) fn apply(
             lottie: before.lottie,
             font: before.font,
             lut: before.lut,
+            pins: old_pins,
         }
         .into(),
     ])
 }
 
-/// Sets the asset's file parameters (the probe fields its diff records come with it).
+/// Sets the asset's file parameters (the probe fields its diff records come with it; so do the
+/// moved pins' `font/<key>` `sha256`).
 pub(crate) fn footprint(op: &Op, op_diff: &Diff) -> Footprint {
     let mut f = Footprint::on(None, op_diff);
     if let Op::AssetUpdate(u) = op {
@@ -498,20 +557,33 @@ pub(crate) const NAME: &str = "asset.update";
 /// Whether the op is produced only as an inverse and never accepted from clients.
 pub(crate) const INTERNAL: bool = false;
 
-/// Every id reference the op carries, mutably.
+/// Every id reference the op carries, mutably: the asset, and the asset each carried pin
+/// names.
 pub(crate) fn refs_mut(op: &mut Op) -> Vec<&mut String> {
-    match op {
-        Op::AssetUpdate(u) => vec![&mut u.id],
-        _ => Vec::new(),
+    let Op::AssetUpdate(u) = op else {
+        return Vec::new();
+    };
+    let mut out = vec![&mut u.id];
+    for pin in u.pins.values_mut() {
+        if let FontSource::Asset { asset } = &mut pin.source {
+            out.push(asset);
+        }
     }
+    out
 }
 
 /// Every id the op names (the fields [`refs_mut`] lists).
 pub(crate) fn ids(op: &Op) -> Vec<&str> {
-    match op {
-        Op::AssetUpdate(u) => vec![u.id.as_str()],
-        _ => Vec::new(),
+    let Op::AssetUpdate(u) = op else {
+        return Vec::new();
+    };
+    let mut out = vec![u.id.as_str()];
+    for pin in u.pins.values() {
+        if let FontSource::Asset { asset } = &pin.source {
+            out.push(asset.as_str());
+        }
     }
+    out
 }
 
 /// The placeholder the op binds to a newly allocated id, if any.

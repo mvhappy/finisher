@@ -300,6 +300,7 @@ fn every_variant() -> Vec<Op> {
             lottie: None,
             font: None,
             lut: None,
+            pins: std::collections::BTreeMap::new(),
         }
         .into(),
         TrackRestore {

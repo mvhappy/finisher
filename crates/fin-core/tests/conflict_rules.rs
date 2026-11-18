@@ -616,6 +616,7 @@ fn every_op_has_a_footprint() {
                 lottie: None,
                 font: None,
                 lut: None,
+                pins: std::collections::BTreeMap::new(),
             }
             .into(),
             vec![],

@@ -1683,6 +1683,13 @@
         "path": {
           "type": "string"
         },
+        "pins": {
+          "additionalProperties": {
+            "$ref": "#/$defs/FontPin"
+          },
+          "description": "Internal (an inverse's): the font pins to put back as they were, by key.",
+          "type": "object"
+        },
         "video": {
           "$ref": "#/$defs/VideoInfo"
         }

@@ -349,6 +349,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 
 - Agents write SVG, PNG, Lottie JSON, downloads, scripts and notes under `workspace/`.
 - `fin asset add` hashes the file, copies it into `assets/` (write-once) and records `asset.add`. `fin asset update` creates a new version. *Amended 2026-11-17 (owner, plan 7G OD3, OD4): a file the user owns is linked in place, as professional editors link media; only a file from an agent's `workspace/` is copied into `assets/`, stored by content. `fin asset update` replaces the asset's file in place (same id); undo restores the old one.*
+  - *Amended 2026-11-18 (owner decisions OD11, OD12 on plan 7G):* `fin asset update` moves the font pins naming the asset to the matching faces of the new file (refused only when a pinned face is missing; undo puts the old file and pins back in one step), so `font.repin` is no longer the only op that moves a pin. A file changed on disk at its path is updated in place by the same op on the same path; there is no separate refresh op.
 - **Validation:**
   - SVG: sanitised, rendered by resvg.
   - Lottie: validated against the template-slot schema in v1. Raw Lottie comes after v1.

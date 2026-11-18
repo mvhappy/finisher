@@ -5,19 +5,21 @@
 
 mod common;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use common::memlog::MemLog;
 use common::stale::{conflict_reason, rebase_over};
 use common::*;
+use fin_core::captions::{LayoutInputs, to_check};
 use fin_core::rebase::{Touch, footprint, split_diff};
 use fin_core::{
-    ApplyMode, AssetAdd, AssetKind, AssetReprobe, AssetUpdate, AudioInfo, CoreError, Curve, Edge,
-    FontFace, FontFile, FontFormat, FontPin, FontPinOp, FontSource, FontUnpin, ImageInfo,
-    InsertMode, ItemBody, ItemInsert, KeyframeSet, LottieInfo, MemIds, Op, ParamValue, Project,
-    Rational, Resolution, SCHEMA_VERSION, SlotSpec, TimelineAdd, TrackAdd, TrackKind,
-    TransitionKind, TransitionSet, VideoInfo, apply_tx_mode, canonicalize, check_op_fields,
-    font_key, normalize, upcast_record, upcast_snapshot,
+    ApplyMode, AssetAdd, AssetKind, AssetReprobe, AssetUpdate, AudioInfo, CaptionBlock, CoreError,
+    Curve, Edge, EntityKind, FontFace, FontFile, FontFormat, FontPin, FontPinOp, FontRepin,
+    FontSource, FontUnpin, ImageInfo, InsertMode, ItemBody, ItemInsert, KeyframeSet, LottieInfo,
+    MemIds, Op, ParamValue, Project, Rational, Resolution, Rotation, SCHEMA_VERSION, SlotSpec,
+    StyleAdd, TimelineAdd, Track, TrackAdd, TrackKind, TransitionKind, TransitionSet, VideoInfo,
+    Word, apply_tx_mode, canonicalize, check_op_fields, font_key, normalize, upcast_record,
+    upcast_snapshot,
 };
 use serde_json::{Value, json};
 
@@ -28,15 +30,21 @@ fn video(width: u32) -> VideoInfo {
     VideoInfo::coded(width, width * 9 / 16, secs(25))
 }
 
-fn mono() -> AudioInfo {
+/// The picture of `common`'s media assets: 1920×1080 at 30 fps, rotation unknown.
+fn av_video() -> VideoInfo {
+    VideoInfo::coded(1920, 1080, secs(30))
+}
+
+/// Stereo at `rate` Hz (`common`'s media assets are at 48 kHz).
+fn stereo(rate: u32) -> AudioInfo {
     AudioInfo {
-        sample_rate: 44_100,
-        channels: 1,
+        sample_rate: rate,
+        channels: 2,
     }
 }
 
-/// A media file of `duration` seconds at `path` (fingerprint `fp-<path>`), 1280 px at 25 fps,
-/// mono.
+/// A media file of `duration` seconds at `path` (fingerprint `fp-<path>`) with the picture and
+/// channels of `common`'s media assets, at another audio rate (44.1 kHz, which may change).
 fn media_update(asset: &str, path: &str, duration: Rational) -> AssetUpdate {
     AssetUpdate {
         id: asset.into(),
@@ -44,12 +52,13 @@ fn media_update(asset: &str, path: &str, duration: Rational) -> AssetUpdate {
         path: path.into(),
         fingerprint: format!("fp-{path}"),
         duration: Some(duration),
-        video: Some(video(1280)),
-        audio: Some(mono()),
+        video: Some(av_video()),
+        audio: Some(stereo(44_100)),
         image: None,
         lottie: None,
         font: None,
         lut: None,
+        pins: BTreeMap::new(),
     }
 }
 
@@ -73,8 +82,8 @@ fn update_replaces_fields_keeps_id() {
     assert_eq!(asset.path, "/media/v2.mov");
     assert_eq!(asset.fingerprint, "fp-/media/v2.mov");
     assert_eq!(asset.duration, Some(secs(60)));
-    assert_eq!(asset.video, Some(video(1280)));
-    assert_eq!(asset.audio, Some(mono()));
+    assert_eq!(asset.video, Some(av_video()));
+    assert_eq!(asset.audio, Some(stereo(44_100)));
     assert_eq!(a.project.assets.len(), 1, "no new asset");
     // The clip still shows the same asset id.
     let c = &a.project.timelines[0].tracks[0].items[0];
@@ -111,11 +120,11 @@ fn update_replaces_fields_keeps_id() {
 fn update_inverse_restores() {
     let p = base();
     let before = p.assets["a1"].clone();
-    // The new file drops the audio stream: the inverse puts it back with every other field.
-    let mut u = media_update("a1", "/media/v2.mov", secs(60));
-    u.audio = None;
+    // The new file has another audio rate: the inverse puts the old one back with every other
+    // field.
+    let u = media_update("a1", "/media/v2.mov", secs(60));
     let a = golden_apply(&p, vec![u.into()]);
-    assert_eq!(a.project.assets["a1"].audio, None);
+    assert_eq!(a.project.assets["a1"].audio, Some(stereo(44_100)));
     assert_eq!(
         a.inverse,
         [Op::from(AssetUpdate {
@@ -130,6 +139,7 @@ fn update_inverse_restores() {
             lottie: None,
             font: None,
             lut: None,
+            pins: BTreeMap::new(),
         })]
     );
     assert_eq!(undo(&a).assets["a1"], before);
@@ -240,6 +250,7 @@ fn update_kind_change_refused() {
         lottie: None,
         font: None,
         lut: None,
+        pins: BTreeMap::new(),
     };
     let e = try_apply(&pic, vec![svg.clone().into()]).unwrap_err();
     assert_eq!(code_reason(&e), ("ASSET_UPDATE_INVALID", "kindChanged"));
@@ -515,6 +526,7 @@ fn lottie_update(slots: &[&str], fp: &str) -> AssetUpdate {
         lottie: Some(template(slots)),
         font: None,
         lut: None,
+        pins: BTreeMap::new(),
     }
 }
 
@@ -713,131 +725,438 @@ fn update_rebase_footprint() {
     assert_eq!(conflict_reason(&e), "REMOVED");
 }
 
-fn font_file(sha: char, family: &str) -> FontFile {
-    FontFile {
-        sha256: sha.to_string().repeat(64),
-        size: 1234,
-        format: FontFormat::Ttf,
-        faces: vec![FontFace {
-            index: 0,
-            family: family.into(),
-            weight: 400,
-            italic: false,
-            scripts: vec!["Latn".into()],
-        }],
+/// The face the default caption style uses (`preset:bold`, and a new project style).
+const KEY: &str = "Inter|700|normal";
+
+fn face(index: u32, weight: u16, scripts: &[&str]) -> FontFace {
+    FontFace {
+        index,
+        family: "Inter".into(),
+        weight,
+        italic: false,
+        scripts: scripts.iter().map(|s| (*s).to_string()).collect(),
     }
 }
 
-fn font_update(sha: char) -> AssetUpdate {
+fn font_file(sha: char, faces: Vec<FontFace>) -> FontFile {
+    FontFile {
+        sha256: sha.to_string().repeat(64),
+        size: 1000 + u64::from(sha),
+        format: FontFormat::Ttf,
+        faces,
+    }
+}
+
+/// Inter 700 (face 0) and 400 (face 1).
+fn file_a() -> FontFile {
+    font_file('a', vec![face(0, 700, &["Latn"]), face(1, 400, &["Latn"])])
+}
+
+/// A newer Inter: 400 (face 0), 700 (face 1, now with Cyrillic) and 900 (face 2).
+fn file_b() -> FontFile {
+    font_file(
+        'b',
+        vec![
+            face(0, 400, &["Latn"]),
+            face(1, 700, &["Latn", "Cyrl"]),
+            face(2, 900, &["Latn"]),
+        ],
+    )
+}
+
+fn font_update(file: FontFile) -> AssetUpdate {
+    let tag = file.sha256[..1].to_string();
     AssetUpdate {
         id: "a1".into(),
         kind: AssetKind::Font,
-        path: format!("/fonts/brand-{sha}.ttf"),
-        fingerprint: format!("fp-{sha}"),
+        path: format!("/fonts/inter-{tag}.ttf"),
+        fingerprint: format!("fp-{tag}"),
         duration: None,
         video: None,
         audio: None,
         image: None,
         lottie: None,
-        font: Some(font_file(sha, "Brand")),
+        font: Some(file),
         lut: None,
+        pins: BTreeMap::new(),
     }
 }
 
-/// A `font.pin` of face 0 of font asset `a1` with file `sha`.
-fn pin_face(sha: char) -> Op {
-    let f = font_file(sha, "Brand");
+/// The pin of face `index` of `file` (font asset `a1`), as `fin fonts pin --asset` makes it.
+fn pin_on(file: &FontFile, index: u32) -> FontPin {
+    let f = &file.faces[index as usize];
+    FontPin {
+        family: f.family.clone(),
+        weight: f.weight,
+        italic: f.italic,
+        face: f.index,
+        sha256: file.sha256.clone(),
+        size: file.size,
+        format: file.format,
+        scripts: f.scripts.clone(),
+        source: FontSource::Asset { asset: "a1".into() },
+    }
+}
+
+fn pin_op(pin: FontPin) -> Op {
     FontPinOp {
-        key: font_key("Brand", 400, false),
-        pin: FontPin {
-            family: "Brand".into(),
-            weight: 400,
-            italic: false,
-            face: 0,
-            sha256: f.sha256,
-            size: f.size,
-            format: f.format,
-            scripts: f.faces[0].scripts.clone(),
-            source: FontSource::Asset { asset: "a1".into() },
-        },
+        key: font_key(&pin.family, pin.weight, pin.italic),
+        pin,
         fallback: None,
     }
     .into()
 }
 
-/// Font asset `a1` (file `a…a`) with face `Brand|400|normal` pinned to it.
+/// Font asset `a1` (file `a`) with `Inter|700|normal` pinned to its face 0.
 fn pinned_font() -> Project {
-    let mut add = AssetAdd::media("$f", "/fonts/brand-a.ttf", secs(1), None, None, "fp-a");
+    let mut add = AssetAdd::media("$f", "/fonts/inter-a.ttf", secs(1), None, None, "fp-a");
     add.kind = AssetKind::Font;
     add.duration = None;
-    add.font = Some(font_file('a', "Brand"));
-    apply(&project(), vec![add.into(), pin_face('a')]).project
+    add.font = Some(file_a());
+    apply(&project(), vec![add.into(), pin_op(pin_on(&file_a(), 0))]).project
 }
 
-/// A pin freezes a face's file (`font.pin` checks an asset pin's SHA-256 against the asset's
-/// file): an update to another file is `fontPinned`, never a silent re-point. Unpinning first,
-/// updating, then pinning the new file works, in one transaction (one `fin batch`).
+fn moved(a: &fin_core::Applied, key: &str) -> bool {
+    a.diff.changes.iter().any(|c| {
+        c.kind == EntityKind::Font
+            && c.id == format!("font/{key}")
+            && c.path.as_deref() == Some("sha256")
+    })
+}
+
+/// OD11: the pins naming a font asset follow its new file, each to the face with its family,
+/// weight and slope (here face 0 → face 1), read from the new file's probe fields. The diff
+/// records `font/<key>`'s `sha256`; the one inverse puts the old file and the old pins back,
+/// exactly (a pin's scripts need not be its face's: the inverse carries the pin itself).
 #[test]
-fn update_font_pinned_refused() {
+fn update_moves_font_pins() {
     let p = pinned_font();
-    let key = font_key("Brand", 400, false);
-    let e = try_apply(&p, vec![font_update('b').into()]).unwrap_err();
-    assert_eq!(code_reason(&e), ("ASSET_UPDATE_INVALID", "fontPinned"));
-    assert_eq!(e.details["keys"], json!([key]));
-    let fix = e.fix.clone().unwrap();
-    assert!(fix.contains("unpin") && fix.contains("pin"), "{fix}");
-    // The batch is not promised for a face in use: `font.unpin` refuses it (`FONT_IN_USE`).
-    assert!(fix.contains("styles or captions"), "{fix}");
-    // Replay refuses it too: valid history cannot produce a pin naming another file.
+    let a = golden_apply(&p, vec![font_update(file_b()).into()]);
+    assert_eq!(a.project.fonts.pins[KEY], pin_on(&file_b(), 1));
+    assert!(moved(&a, KEY), "{:?}", a.diff.changes);
+    assert_eq!(a.inverse.len(), 1);
+    let Op::AssetUpdate(inv) = &a.inverse[0] else {
+        panic!("{:?}", a.inverse)
+    };
+    assert_eq!(
+        inv.pins,
+        BTreeMap::from([(KEY.to_string(), pin_on(&file_a(), 0))])
+    );
+    // Replay moves them the same way (the move is read from the project, never stored).
     let replayed = apply_tx_mode(
         &p,
-        &tx(vec![font_update('b').into()]),
+        &tx(vec![font_update(file_b()).into()]),
+        &mut MemIds::after(&p),
+        ApplyMode::Replay,
+    )
+    .unwrap();
+    assert_eq!(replayed.project, a.project);
+    // A pin whose scripts differ from its face's comes back as it was.
+    let mut odd = pin_on(&file_a(), 0);
+    odd.scripts = vec!["Grek".into(), "Latn".into()];
+    let q = apply(
+        &p,
+        vec![
+            FontRepin {
+                key: KEY.into(),
+                pin: odd,
+            }
+            .into(),
+        ],
+    )
+    .project;
+    golden_apply(&q, vec![font_update(file_b()).into()]);
+    // An unpinned font asset updates with no pin change.
+    let bare = apply(&p, vec![FontUnpin::new(KEY).into()]).project;
+    let a = golden_apply(&bare, vec![font_update(file_b()).into()]);
+    assert!(!moved(&a, KEY));
+    // `pins` is the inverse's: a client may not send it.
+    let mut u = font_update(file_b());
+    u.pins.insert(KEY.into(), pin_on(&file_b(), 1));
+    let e = try_apply(&p, vec![u.into()]).unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), &e.details["field"]),
+        ("INVALID_OP", &json!("pins"))
+    );
+}
+
+/// OD11: a face that styles and captions use moves too (no `FONT_IN_USE`), and the captions
+/// using it are on the transaction's overflow check, which measures them with the new file.
+#[test]
+fn update_moves_a_pin_in_use() {
+    let mut p = pinned_font();
+    p.timelines[0]
+        .tracks
+        .push(Track::new("t3", TrackKind::Caption, "C1"));
+    let style = StyleAdd {
+        id: "$st".into(),
+        name: "S".into(),
+        from: None,
+        set: BTreeMap::new(),
+    };
+    let caption: Op = ItemInsert {
+        id: "$cap".into(),
+        track: "t3".into(),
+        at: secs(0),
+        duration: secs(2),
+        mode: InsertMode::Overwrite,
+        body: ItemBody::Caption {
+            block: CaptionBlock {
+                words: vec![Word {
+                    text: "hi".into(),
+                    start: secs(0),
+                    end: secs(1),
+                }],
+                style: "st1".into(),
+                overrides: BTreeMap::new(),
+                source: None,
+            },
+        },
+    }
+    .into();
+    let used = apply(&p, vec![style.into(), caption]).project;
+    let e = try_apply(&used, vec![FontUnpin::new(KEY).into()]).unwrap_err();
+    assert_eq!(e.code, "FONT_IN_USE");
+    let a = golden_apply(&used, vec![font_update(file_b()).into()]);
+    assert_eq!(a.project.fonts.pins[KEY].sha256, file_b().sha256);
+    let check = to_check(
+        &LayoutInputs::of(&used),
+        &a.project,
+        &a.diff,
+        &BTreeSet::new(),
+    );
+    assert_eq!(check, ["cap1"]);
+}
+
+/// OD11: refused only when the new file lacks a face a pin names: `fontPinned {keys,
+/// missing}`. Undoing an update under a later pin of a face the old file lacks is refused the
+/// same way, with undo's advice; a later pin of a face both files have moves back with it.
+#[test]
+fn update_font_pin_without_face_refused() {
+    let p = pinned_font();
+    let thin = font_file('c', vec![face(0, 400, &["Latn"])]);
+    let e = try_apply(&p, vec![font_update(thin).into()]).unwrap_err();
+    assert_eq!(code_reason(&e), ("ASSET_UPDATE_INVALID", "fontPinned"));
+    assert_eq!(e.details["keys"], json!([KEY]));
+    assert_eq!(
+        e.details["missing"],
+        json!([{ "family": "Inter", "weight": 700, "italic": false }])
+    );
+    let fix = e.fix.clone().unwrap();
+    assert!(fix.contains("repin") && fix.contains("unpin"), "{fix}");
+    // Replay refuses it too: the move is the op's own rule.
+    let replayed = apply_tx_mode(
+        &p,
+        &tx(vec![
+            font_update(font_file('c', vec![face(0, 400, &[])])).into(),
+        ]),
         &mut MemIds::after(&p),
         ApplyMode::Replay,
     );
     assert_eq!(code_reason(&replayed.unwrap_err()).1, "fontPinned");
-    // The fix's sequence, in one tx; undo puts the old file and pin back.
-    let a = golden_apply(
-        &p,
-        vec![
-            FontUnpin::new(key.clone()).into(),
-            font_update('b').into(),
-            pin_face('b'),
-        ],
-    );
-    assert_eq!(a.project.fonts.pins[&key].sha256, "b".repeat(64));
-    assert_eq!(
-        a.project.assets["a1"].font.as_ref().unwrap().sha256,
-        "b".repeat(64)
-    );
-    // An unpinned font asset updates freely.
-    let bare = apply(&p, vec![FontUnpin::new(key.clone()).into()]).project;
-    try_apply(&bare, vec![font_update('b').into()]).unwrap();
-    // A pin made concurrently meets the update at the head: the re-run is refused.
-    let e = rebase_over(&bare, vec![pin_face('a')], vec![font_update('b').into()]).unwrap_err();
-    assert_eq!(conflict_reason(&e), "ASSET_UPDATE_INVALID", "{e:?}");
 
-    // Undoing an update under a later pin of the new file: the fix is to undo that pin first.
-    let mut log = MemLog::new(bare);
-    log.commit("main", "u1", "alice", vec![font_update('b').into()]);
-    log.commit("main", "p1", "bob", vec![pin_face('b')]);
+    // Bob pins Inter 900 of the new file; Alice's undo would need it in the old one.
+    let mut log = MemLog::new(p.clone());
+    log.commit("main", "u1", "alice", vec![font_update(file_b()).into()]);
+    log.commit("main", "p1", "bob", vec![pin_op(pin_on(&file_b(), 2))]);
     let e = log.undo("main", "alice", "z1").unwrap_err();
     assert_eq!(conflict_reason(&e), "ASSET_UPDATE_INVALID", "{e:?}");
     let inner = &e.details["conflicts"][0]["details"];
     assert_eq!(
         (&inner["reason"], &inner["keys"]),
-        (&json!("fontPinned"), &json!([key]))
+        (&json!("fontPinned"), &json!(["Inter|900|normal"]))
     );
     let fix = e.fix.clone().unwrap_or_default();
     assert!(fix.contains("undo the later pin"), "{fix}");
-    assert!(!fix.contains("fin batch"), "{fix}");
-    // Once the pin is undone, the update undoes.
-    log.undo("main", "bob", "z2").unwrap();
-    log.undo("main", "alice", "z3").unwrap();
+    // Bob pins Inter 400 of the new file instead: Alice's undo moves it to face 1 of the old.
+    let mut log = MemLog::new(p);
+    log.commit("main", "u1", "alice", vec![font_update(file_b()).into()]);
+    log.commit("main", "p1", "bob", vec![pin_op(pin_on(&file_b(), 0))]);
+    log.undo("main", "alice", "z1").unwrap();
+    let s = log.state("main");
+    assert_eq!(s.fonts.pins["Inter|400|normal"], pin_on(&file_a(), 1));
+    assert_eq!(s.fonts.pins[KEY], pin_on(&file_a(), 0));
+}
+
+/// OD11: a moved pin is `font/<key>`'s `sha256`, so a concurrent `font.repin` of the key is
+/// `SAME_PARAM` both ways; a merge carries the moved pin.
+#[test]
+fn moved_pin_conflicts_with_repin() {
+    let p = pinned_font();
+    let catalog = FontPin {
+        source: FontSource::Catalog {
+            entry: "inter".into(),
+            style: "bold".into(),
+            catalog: "2026.11".into(),
+        },
+        sha256: "d".repeat(64),
+        ..pin_on(&file_a(), 0)
+    };
+    let repin: Op = FontRepin {
+        key: KEY.into(),
+        pin: catalog,
+    }
+    .into();
+    let update: Op = font_update(file_b()).into();
+    let e = rebase_over(&p, vec![repin.clone()], vec![update.clone()]).unwrap_err();
+    assert_eq!(conflict_reason(&e), "SAME_PARAM", "{e:?}");
+    let e = rebase_over(&p, vec![update.clone()], vec![repin]).unwrap_err();
+    assert_eq!(conflict_reason(&e), "SAME_PARAM", "{e:?}");
+
+    let mut log = MemLog::new(p);
+    log.fork("br", "main", 0);
+    log.commit("br", "u1", "bob", vec![update]);
+    let plan = log.merge("br", "main", "carol", "m1", false).unwrap();
+    assert_eq!(plan.merged, ["u1"]);
+    assert_eq!(log.state("main").fonts.pins[KEY], pin_on(&file_b(), 1));
+    log.revert("m1", "main", "carol", "v1").unwrap().unwrap();
+    assert_eq!(log.state("main").fonts.pins[KEY], pin_on(&file_a(), 0));
+}
+
+/// OD12: a file changed on disk at the same path is an `asset.update` with that path and the
+/// new fingerprint; the same fingerprint stays `sameContent`.
+#[test]
+fn update_same_path_new_content() {
+    let p = base();
+    let path = p.assets["a1"].path.clone();
+    let mut u = media_update("a1", &path, secs(100));
+    u.fingerprint = "fp-changed".into();
+    let a = golden_apply(&p, vec![u.clone().into()]);
+    let asset = &a.project.assets["a1"];
     assert_eq!(
-        log.state("main").assets["a1"].font.as_ref().unwrap().sha256,
-        "a".repeat(64)
+        (asset.path.as_str(), asset.fingerprint.as_str()),
+        (path.as_str(), "fp-changed")
     );
+    u.fingerprint = p.assets["a1"].fingerprint.clone();
+    let e = try_apply(&p, vec![u.into()]).unwrap_err();
+    assert_eq!(code_reason(&e), ("ASSET_UPDATE_INVALID", "sameContent"));
+}
+
+/// OD12 (6E's refresh checks): a media asset keeps a video stream if it had one and an audio
+/// stream if it had one (`streamsMissing {streams}`), whether or not an item plays it. It may
+/// gain one; undoing that is no client edit and is judged per item: a clip on an audio track
+/// that plays the gained stream keeps it (`TRACK_KIND_MISMATCH`, as `asset.reprobe`).
+#[test]
+fn update_keeps_streams() {
+    let p = base();
+    let mut u = media_update("a1", "/media/v2.mov", secs(100));
+    u.audio = None;
+    let e = try_apply(&p, vec![u.into()]).unwrap_err();
+    assert_eq!(code_reason(&e), ("ASSET_UPDATE_INVALID", "streamsMissing"));
+    assert_eq!(e.details["streams"], json!(["audio"]));
+    let mut u = media_update("a1", "/media/v2.mov", secs(100));
+    u.video = None;
+    let e = try_apply(&p, vec![u.into()]).unwrap_err();
+    assert_eq!(e.details["streams"], json!(["video"]));
+
+    let silent = AssetAdd::media(
+        "$a",
+        "/media/a.mov",
+        secs(100),
+        Some(av_video()),
+        None,
+        "fp",
+    );
+    let q = apply(&project(), vec![silent.into()]).project;
+    let gain: Op = media_update("a1", "/media/v2.mov", secs(100)).into();
+    let a = golden_apply(&q, vec![gain.clone()]);
+    assert_eq!(a.project.assets["a1"].audio, Some(stereo(44_100)));
+    let mut log = MemLog::new(q);
+    log.commit("main", "u1", "alice", vec![gain]);
+    log.commit(
+        "main",
+        "i1",
+        "bob",
+        vec![insert("$x", "t2", secs(0), "a1", secs(0), secs(4))],
+    );
+    let e = log.undo("main", "alice", "z1").unwrap_err();
+    assert_eq!(conflict_reason(&e), "TRACK_KIND_MISMATCH", "{e:?}");
+}
+
+/// OD12 as corrected by the owner (2026-11-18): 6E's automatic refresh keys on the refusal
+/// reasons, so each change of format has its own. Every fix points at adding the file as a new
+/// asset. Audio rate may change; so may a stream the asset lacked before.
+#[test]
+fn update_format_changes_refused() {
+    let p = base();
+    let update = |video: VideoInfo, audio: AudioInfo| -> Op {
+        AssetUpdate {
+            video: Some(video),
+            audio: Some(audio),
+            ..media_update("a1", "/media/v2.mov", secs(100))
+        }
+        .into()
+    };
+    let refusal = |op: Op| {
+        let e = try_apply(&p, vec![op]).unwrap_err();
+        assert_eq!(e.code, "ASSET_UPDATE_INVALID");
+        assert!(
+            e.fix.as_deref().unwrap_or("").contains("fin asset add"),
+            "{e:?}"
+        );
+        let mut d = e.details;
+        d.as_object_mut().unwrap().remove("opIndex");
+        d
+    };
+    let rate = refusal(update(
+        VideoInfo::coded(1920, 1080, r("24000/1001")),
+        stereo(48_000),
+    ));
+    assert_eq!(
+        rate,
+        json!({ "asset": "a1", "reason": "frameRateChanged",
+                "from": secs(30), "to": r("24000/1001") })
+    );
+    let size = refusal(update(
+        VideoInfo::coded(1280, 720, secs(30)),
+        stereo(48_000),
+    ));
+    assert_eq!(
+        size,
+        json!({ "asset": "a1", "reason": "layoutChanged", "what": "dimensions",
+                "from": { "width": 1920, "height": 1080 },
+                "to": { "width": 1280, "height": 720 } })
+    );
+    let surround = AudioInfo {
+        sample_rate: 48_000,
+        channels: 6,
+    };
+    let channels = refusal(update(av_video(), surround));
+    assert_eq!(
+        channels,
+        json!({ "asset": "a1", "reason": "layoutChanged", "what": "channelLayout",
+                "from": 2, "to": 6 })
+    );
+    // Rotation, compared when both probes know it (an asset probed before schema 5 does not).
+    let turned = |r: Rotation| VideoInfo {
+        rotation: Some(r),
+        ..av_video()
+    };
+    let known = apply(&p, vec![update(turned(Rotation::R0), stereo(48_000))]).project;
+    let mut again = update(turned(Rotation::R90), stereo(48_000));
+    if let Op::AssetUpdate(u) = &mut again {
+        u.fingerprint = "fp-v3".into();
+    }
+    let e = try_apply(&known, vec![again]).unwrap_err();
+    let mut d = e.details;
+    d.as_object_mut().unwrap().remove("opIndex");
+    assert_eq!(
+        d,
+        json!({ "asset": "a1", "reason": "layoutChanged", "what": "rotation",
+                "from": 0, "to": 90 })
+    );
+    // Allowed: the audio rate, and a rotation one side does not know.
+    let a = golden_apply(&p, vec![update(turned(Rotation::R90), stereo(22_050))]);
+    assert_eq!(a.project.assets["a1"].audio, Some(stereo(22_050)));
+    // Policy: replay does not re-judge a committed record.
+    let size = update(VideoInfo::coded(1280, 720, secs(30)), stereo(48_000));
+    apply_tx_mode(
+        &p,
+        &tx(vec![size]),
+        &mut MemIds::after(&p),
+        ApplyMode::Replay,
+    )
+    .unwrap();
 }
 
 #[test]
