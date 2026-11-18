@@ -336,9 +336,15 @@ fn export_signals_its_level_and_caps_its_rate() {
     };
     assert_eq!(got, (100, 40), "social: High 4.0");
     let uhd = Size::new(3840, 2160);
-    assert_eq!(record(uhd, 45_000_000, EncodePurpose::Export), Some((100, 51)));
+    assert_eq!(
+        record(uhd, 45_000_000, EncodePurpose::Export),
+        Some((100, 51))
+    );
     let small = Size::new(320, 180);
-    assert_eq!(record(small, 1_000_000, EncodePurpose::Export), Some((100, 30)));
+    assert_eq!(
+        record(small, 1_000_000, EncodePurpose::Export),
+        Some((100, 30))
+    );
     let proxy = record(social, 12_000_000, EncodePurpose::Proxy).unwrap();
     eprintln!("a proxy's auto level at 1080 × 1920, 12 Mb/s: {}", proxy.1);
     // 2160p at 120 fps: 3,888,000 macroblocks a second, past 5.2's 2,073,600 (level 6.0).
@@ -368,7 +374,11 @@ fn export_signals_its_level_and_caps_its_rate() {
     let mut s = open(&c).unwrap();
     let (packets, _) = encode(&mut s, &noise_frames(social, 60));
     let bits: Vec<u64> = packets.iter().map(|p| 8 * p.data.len() as u64).collect();
-    let worst = bits.windows(30).map(|w| w.iter().sum::<u64>()).max().unwrap();
+    let worst = bits
+        .windows(30)
+        .map(|w| w.iter().sum::<u64>())
+        .max()
+        .unwrap();
     eprintln!(
         "an export at 12 Mb/s on noise: worst one-second window {:.2} Mb/s (limit 18)",
         worst as f64 / 1e6

@@ -13,14 +13,19 @@ data-rate limit in the VideoToolbox session, e2e `render` H.264 rows on macOS.
   fin-workers t5/a1/platform macOS rows, `vt_hang_falls_back_none_left` (unit),
   fin-codecs `export_signals_its_level_and_caps_its_rate`, fin-media `h264_peak_within_level`;
   e2e `render` step 5 runs the H.264 export where the OS has it.
-- Implementation drafted outside the tree (VT level + DataRateLimits from `fit::h264_level`/
-  `h264_peak`; oracle decodes H.264 with platform decoders).
+- Implementation committed unbuilt on top (VT level + DataRateLimits from `fit::h264_level`/
+  `h264_peak`; the e2e oracle decodes H.264 with platform decoders). Red run: check out the
+  test commit (`test(media): macOS H.264 export rows`), run, then back to the head.
 
 ## Next step
-- Run the red tests under the full-set lock; then apply the implementation, run green.
+- Under the lock: red run at the test commit, green run at the head; fix what fails; then
+  fmt, clippy, `cargo test -p fin-workers -p fin-media -p fin-codecs`, `pnpm e2e render`.
 
 ## Blockers/questions
-- Full-set lock held since 09:36 CET with no cargo/pnpm running (stale?); not removed.
+- Full-set lock owned by `sp7g-c6-context` since 09:36 CET; no cargo/pnpm running at 12:20
+  (stale?); not removed. Nothing built or run yet.
+- Open: VideoToolbox names H.264 High 3.0–5.2 only; a level past 5.2 fails at open
+  (`ENCODE_FAILED {reason: level}`), preflight does not refuse it.
 
 ## Last verification
 - None yet.

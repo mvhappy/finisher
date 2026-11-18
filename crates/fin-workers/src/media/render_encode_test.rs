@@ -575,10 +575,16 @@ fn vt_hang_falls_back_none_left() {
     let machine = fin_codecs::probe::backends();
     let h264: Vec<&str> = (machine.encoder_candidates(VideoCodec::H264, Some(Profile::High), None))
         .iter()
-        .filter(|e| encoder_allowed(e.entry().class, VideoCodec::H264, EncodePurpose::Export).is_ok())
+        .filter(|e| {
+            encoder_allowed(e.entry().class, VideoCodec::H264, EncodePurpose::Export).is_ok()
+        })
         .map(|e| e.entry().name)
         .collect();
-    assert_eq!(h264, ["videotoolbox"], "the H.264 encoders an export may open here");
+    assert_eq!(
+        h264,
+        ["videotoolbox"],
+        "the H.264 encoders an export may open here"
+    );
     let hung = FakeEncoderBackend::new("videotoolbox", true, &[VideoCodec::H264])
         .behaving(EncodeBehaviour::HangAfter(3))
         .arc();

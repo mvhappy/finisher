@@ -13,6 +13,8 @@
 //! - [`bitrate`]: a VBR target, or `bppMilli / 1000 × width × height × rate` clamped.
 //! - [`h264_level`]: the smallest level of ITU-T H.264 Table A-1 whose MaxFS, MaxMBPS and MaxBR
 //!   (High: `cpbBrVclFactor` 1250) admit the frame, its macroblock rate and the bitrate.
+//! - [`h264_peak`]: an H.264 export's peak bitrate over one second (6E Task 20: VideoToolbox's
+//!   data-rate limit), 1.5 × the average and never past the level's MaxBR.
 
 use fin_core::{CoreError, Rational};
 use serde::{Deserialize, Serialize};
@@ -218,6 +220,24 @@ const LEVELS: [(u8, u64, u64, u64); 19] = [
 
 /// High profile's `cpbBrVclFactor` (Table A-2): MaxBR counts in units of 1250 bit/s.
 const HIGH_BR_FACTOR: u64 = 1250;
+
+impl H264Level {
+    /// The level's MaxBR for High profile in bit/s (Table A-1 × 1250); `None` for an
+    /// `idc` the table has no row for.
+    pub fn max_bitrate(self) -> Option<u64> {
+        (LEVELS.iter())
+            .find(|l| l.0 == self.idc)
+            .map(|l| l.3 * HIGH_BR_FACTOR)
+    }
+}
+
+/// An H.264 export's peak bitrate at the average `bps` and `level`, over any one second:
+/// 1.5 × `bps` (headroom for hard frames around a VBR average), never past the level's MaxBR,
+/// so the stream stays within the level it signals.
+pub fn h264_peak(level: H264Level, bps: u32) -> u64 {
+    let peak = u64::from(bps) * 3 / 2;
+    level.max_bitrate().map_or(peak, |max| peak.min(max))
+}
 
 /// The smallest H.264 level (High profile) for `size` at `rate` and `bps`.
 pub fn h264_level(size: Size, rate: Rational, bps: u32) -> Result<H264Level, CoreError> {

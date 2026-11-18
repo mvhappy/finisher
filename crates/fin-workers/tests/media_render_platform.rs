@@ -107,7 +107,10 @@ fn social_chooses_videotoolbox_and_audiotoolbox() {
                 std::env::var("FIN_REQUIRE_PLATFORM_CODECS").as_deref() != Ok("1"),
                 "FIN_REQUIRE_PLATFORM_CODECS=1 but the social template is refused: {e:?}"
             );
-            eprintln!("notice: no H.264 or AAC export encoder here ({}); skipped", e.code);
+            eprintln!(
+                "notice: no H.264 or AAC export encoder here ({}); skipped",
+                e.code
+            );
             return;
         }
     };
@@ -153,8 +156,8 @@ fn social_export_from_portrait_iphone_fixture() {
         "the fixture"
     );
     // The OS decode path tone-maps it.
-    let mut r = FrameReader::open(file(), &Limits::default(), &fin_codecs::probe::backends())
-        .unwrap();
+    let mut r =
+        FrameReader::open(file(), &Limits::default(), &fin_codecs::probe::backends()).unwrap();
     assert_eq!(r.backend().0, "videotoolbox");
     let f = r.frame(0).unwrap();
     assert_eq!(

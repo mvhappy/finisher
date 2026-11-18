@@ -1,7 +1,8 @@
 //! `--export`: T5 over a `media.render` job directory and the file it exported (the e2e
 //! `render` scenario's oracle, 6E plan Task 18; the suite's rule is `tests/media_render_t5.rs`).
 //!
-//! Every frame of the export is decoded with dav1d (the software decoders) and compared with
+//! Every frame of the export is decoded with dav1d (the software decoders; an H.264 export,
+//! which none of ours reads, with this machine's platform decoders: 6E Tasks 20–21) and compared with
 //! the CPU reference render of the same plan (`eval_frame` at the range's frame time), fed the
 //! originals' frames (the nearest frame by `frame_at`, a `frameBlend: blend` clip's pair by
 //! `frame_pair_at` inside the clip's source range) and placed in the template's frame by
@@ -199,9 +200,16 @@ pub fn run(dir: &Path, export: &Path, audio_out: Option<&Path>) {
         readers: HashMap::new(),
         held: [None, None],
     };
-    let file = File::open(export).unwrap_or_else(|e| fail(&format!("{}: {e}", export.display())));
-    let mut decoded = FrameReader::open(file, &Limits::default(), &ProbeResult::software_only())
-        .unwrap_or_else(|e| fail(&format!("{}: {}", export.display(), e.code)));
+    let open = |caps: &ProbeResult| {
+        let file =
+            File::open(export).unwrap_or_else(|e| fail(&format!("{}: {e}", export.display())));
+        FrameReader::open(file, &Limits::default(), caps)
+    };
+    let mut decoded = match open(&ProbeResult::software_only()) {
+        Err(e) if e.code == "CODEC_UNAVAILABLE" => open(&fin_codecs::probe::backends()),
+        other => other,
+    }
+    .unwrap_or_else(|e| fail(&format!("{}: {}", export.display(), e.code)));
     let n = decoded.table().len();
     let mut frames = Vec::with_capacity(n);
     let mut skipped: Vec<Value> = Vec::new();
