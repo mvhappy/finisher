@@ -156,7 +156,9 @@ async function stalled(port: number, path: string): Promise<{ socket: Socket; dr
 }
 
 describe("the preview harness route", () => {
-  test("harness_off_by_default: no flag, no route", async () => {
+  // Load-sensitive (TASKS.md pattern): this test and the next start a real finisherd, about 1 s idle but minutes at load
+  // average 200, so they get the 120 s budget the other server-starting tests use (media-cache.test.ts).
+  test("harness_off_by_default: no flag, no route", { timeout: 120_000 }, async () => {
     expect(parseArgs(["--server-data", "/sd"])).toEqual({ serverData: resolve("/sd") });
     const get = await listen(undefined);
     for (const path of ["/harness/", "/harness/index.html", "/harness/harness.js", "/harness"]) {
@@ -171,7 +173,7 @@ describe("the preview harness route", () => {
     expect((await call(server.info.wsPort, "/harness/index.html")).status).toBe(404);
   });
 
-  test("harness_headers_coop_coep_corp: the page and its modules are cross-origin isolated", async () => {
+  test("harness_headers_coop_coep_corp: the page and its modules are cross-origin isolated", { timeout: 120_000 }, async () => {
     expect(parseArgs(["--preview-harness", dir])).toMatchObject({ previewHarness: { dir } });
     expect(parseArgs([`--preview-harness=${dir}`, "--preview-harness-remote"])).toMatchObject({ previewHarness: { dir, remote: true } });
     const get = await listen({ dir });
