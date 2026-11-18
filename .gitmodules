@@ -14,3 +14,7 @@
 	path = third_party/vo-aacenc
 	url = https://github.com/mvhappy/vo-aacenc
 	shallow = true
+[submodule "third_party/libvpx"]
+	path = third_party/libvpx
+	url = https://github.com/webmproject/libvpx
+	shallow = true

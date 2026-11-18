@@ -60,6 +60,22 @@
       "note": "release 0.1.3 (configure.ac) at upstream mstorsjo/vo-aacenc's last commit (2017-06-28, after the v0.1.3 tag), from Finisher's fork (spec §6.4). Linux only: the encoder library (fixed point, static; Makefile.am libvo_aacenc_la_SOURCES: common/cmnMemory.c, aacenc/basic_op, aacenc/src), compiled by crates/fin-aacenc-sys/build.rs with cc (no autotools) for Linux targets only; no ARMv5E/ARMv7 assembly, no example program. Apache-2.0 (VisualOn, Android Open Source Project; the COPYING text and the section 4(d) NOTICE). Its patent grant covers VisualOn's contributions only; AAC patent licensing is counsel item 6.1 (aacenc/patent_disclaimer.txt: no grant of patent rights). crates/fin-aacenc-sys/shim/fin_aacenc_shim.c is Finisher's own (MIT)"
     },
     {
+      "name": "libvpx",
+      "package": "fin-vpx-sys",
+      "path": "third_party/libvpx",
+      "tag": "v1.17.0",
+      "commit": "6df3ec34557879fff673706f4a1d9fbd0f3a6f0e",
+      "license": "BSD-3-Clause AND ISC",
+      "patents": "WebM-Patent-Grant",
+      "files": {
+        "LICENSE": "480a0d1f40d4f5636d891f66c18f053c221c3f52f55e18a4fe419babd0d296cd",
+        "PATENTS": "dc61cbe1537b53f4346ec6a30dfc910c020b8487b2a7ccf0d82e2cb337d1315f",
+        "third_party/x86inc/LICENSE": "11e2b357cfe67b29a0e8cea41c3f29ff40493623c659d410ce0535183f82442d",
+        "third_party/x86inc/x86inc.asm": "c23c720d17a12e72b36fca00e70817bfb1a4a294a9659873955982d32998e46a"
+      },
+      "note": "6B-2 Task 9. Linux only (OD11): the VP9 decoder library only (static, high bit depth, no encoder, no VP8, no post-processing, no tools), compiled by crates/fin-vpx-sys/build.rs with cc and nasm (no configure or make at build time) from the per-target configuration scripts/gen-vpx-config.mjs commits under crates/fin-vpx-sys/config (libvpx's own generated headers and source list). BSD-3-Clause (The WebM Project authors; vpx_util/vpx_thread.c Google Inc., same terms) with Google's royalty-free PATENTS grant; ISC (x264's x86inc.asm, %included by the x86_64 assembly). crates/fin-vpx-sys/shim/fin_vpx.c is Finisher's own (MIT)"
+    },
+    {
       "name": "SQLite",
       "package": "libsqlite3-sys",
       "version": "0.39",

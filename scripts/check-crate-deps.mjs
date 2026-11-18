@@ -9,6 +9,8 @@
 //   `fin-core` and `fin-media`; the opus and vo-aacenc sys crates only by `fin-codecs`/`fin-workers`;
 //   AudioToolbox bindings only on macOS, `fin-aacenc-sys` and symphonia's `aac` feature only on
 //   Linux; no `rustfft` anywhere (6C Task 1).
+// - `fin-vpx-sys` (libvpx's VP9 decoder) only by `fin-codecs`/`fin-workers` and only on Linux
+//   (6B-2 OD11: no libvpx on Windows or macOS).
 // - `fin-workers` takes `fin-fonts` with `default-features = false` and without `fetch`
 //   (workers never fetch).
 // - `fin-codecs`' platform codec crates are target-gated (6B-1 plan Global Constraints): the
@@ -91,6 +93,8 @@ export const ONLY = [
   { crate: "fin-thorvg-sys", by: ["fin-graphics", "fin-workers", "fin-wasm"] },
   { crate: "fin-opus-sys", by: ["fin-codecs", "fin-workers"] },
   { crate: "fin-aacenc-sys", by: ["fin-codecs", "fin-workers"] },
+  // 6B-2 Task 9: libvpx's VP9 decoder, through fin-codecs only.
+  { crate: "fin-vpx-sys", by: ["fin-codecs", "fin-workers"] },
   // 8C: ONNX Runtime bindings only in the analyzer binary and the SDK's `onnx` feature.
   { crate: "ort", by: ["fin-analyze", "fin-plugin-sdk"] },
   { crate: "ort-sys", by: ["fin-analyze", "fin-plugin-sdk"] },
@@ -107,9 +111,18 @@ export const TARGETED = [
   // Every member, not only fin-codecs: the audio platform crates are gated wherever they are taken.
   { crate: "*", deps: ["objc2-audio-toolbox", "objc2-core-audio-types"], cfg: 'cfg(target_os = "macos")' },
   { crate: "*", deps: ["fin-aacenc-sys"], cfg: 'cfg(target_os = "linux")' },
+  { crate: "*", deps: ["fin-vpx-sys"], cfg: 'cfg(target_os = "linux")' },
 ];
-/** Finisher's own AAC code (patents, spec §16.4): in no non-Linux closure. */
-const LINUX_ONLY_PACKAGES = ["symphonia-codec-aac", "fin-aacenc-sys"];
+const AAC_LINUX_ONLY = "Finisher's own AAC code is Linux-only";
+/** Packages in no non-Linux closure, with why: Finisher's own AAC code (patents, spec §16.4),
+ * and libvpx (6B-2 OD11: Windows decodes VP9 through D3D11VA or Media Foundation, macOS through
+ * VideoToolbox). */
+const LINUX_ONLY = {
+  "symphonia-codec-aac": AAC_LINUX_ONLY,
+  "fin-aacenc-sys": AAC_LINUX_ONLY,
+  "fin-vpx-sys": "libvpx is built for Linux only",
+};
+const LINUX_ONLY_PACKAGES = Object.keys(LINUX_ONLY);
 /** symphonia features that include `aac` (the umbrella ones too). */
 const AAC_FEATURES = ["aac", "all", "all-codecs"];
 /** The one Linux-gated feature of symphonia (6C Decision 9: Finisher's own AAC code is Linux-only). */
@@ -253,7 +266,7 @@ export function checkTarget(doc, triple) {
   for (const id of g.members) {
     const got = new Set([...g.closure([id])].filter((x) => x !== id).map((x) => g.name(x)));
     for (const bad of LINUX_ONLY_PACKAGES)
-      if (got.has(bad)) out.push(`CRATE_DEPENDENCY: ${g.name(id)} reaches ${bad} on ${triple} (Finisher's own AAC code is Linux-only)`);
+      if (got.has(bad)) out.push(`CRATE_DEPENDENCY: ${g.name(id)} reaches ${bad} on ${triple} (${LINUX_ONLY[bad]})`);
   }
   return out;
 }
@@ -270,14 +283,14 @@ export function dependents(treeOutput, pkg) {
 
 /** The real workspace for a non-Linux target, as cargo builds it (`cargo tree --target`,
  * features resolved for that target, normal and build edges): no member reaches Linux-only AAC
- * code. */
+ * code or libvpx. */
 export function treeTarget(root, triple, run = spawnSync) {
   const out = [];
   for (const bad of LINUX_ONLY_PACKAGES) {
     const args = ["tree", "-q", "--manifest-path", join(root, "Cargo.toml"), "--workspace", "--all-features", "--target", triple, "-e", "normal,build", "--prefix", "none", "--format", "{p}", "-i", bad];
     const r = run("cargo", args, { encoding: "utf8", maxBuffer: 1 << 26 });
     if (r.error || r.status !== 0) throw new Error(`cargo tree --target ${triple} -i ${bad} failed: ${r.stderr ?? r.error?.message}`);
-    for (const who of dependents(r.stdout, bad)) out.push(`CRATE_DEPENDENCY: ${who} reaches ${bad} on ${triple} (Finisher's own AAC code is Linux-only)`);
+    for (const who of dependents(r.stdout, bad)) out.push(`CRATE_DEPENDENCY: ${who} reaches ${bad} on ${triple} (${LINUX_ONLY[bad]})`);
   }
   return out;
 }

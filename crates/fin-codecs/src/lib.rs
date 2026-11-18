@@ -3,7 +3,7 @@
 //! under the encoder policy (`registry`), encoder sessions with `ENCODER_HUNG` (`hung`), the
 //! capability probe and `FrameReader` (random access by presentation index). Linked only by
 //! `fin-workers`. `unsafe` lives only in `av1/dav1d_ffi.rs`, `av1/svt_ffi.rs`,
-//! `audio/opus.rs`, `audio/aac_linux.rs` (Linux), `apple/sys.rs` with its submodules
+//! `audio/opus.rs`, `audio/aac_linux.rs` and `vpx/ffi.rs` (Linux), `apple/sys.rs` with its submodules
 //! (macOS) and `mf/sys.rs` with its submodules (Windows), each module marked
 //! `#[allow(unsafe_code)]`: `unsafe_code` is denied elsewhere, and every `unsafe` block
 //! carries a `// SAFETY:` comment (`clippy::undocumented_unsafe_blocks`).
@@ -28,6 +28,9 @@ mod registry;
 #[cfg(feature = "testing")]
 pub mod testing;
 mod traits;
+/// libvpx's VP9 decoder (6B-2 Task 9), Linux only.
+#[cfg(target_os = "linux")]
+pub mod vpx;
 
 pub use audio::{
     AudioConfig, AudioDecoder, AudioEncoder, AudioEncoderConfig, AudioLimits, AudioReader,

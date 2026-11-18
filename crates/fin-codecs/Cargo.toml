@@ -33,6 +33,9 @@ symphonia = { workspace = true, features = ["wav", "aiff", "flac", "ogg", "vorbi
 [target.'cfg(target_os = "linux")'.dependencies]
 symphonia = { workspace = true, features = ["aac"] }
 fin-aacenc-sys = { path = "../fin-aacenc-sys" }
+# libvpx's VP9 decoder (6B-2 Task 9), Linux only (OD11: no libvpx on Windows; macOS decodes VP9
+# with VideoToolbox), built from the pinned submodule `third_party/libvpx` with cc.
+fin-vpx-sys = { path = "../fin-vpx-sys" }
 
 # Platform codecs (6B-1), target-gated (scripts/check-crate-deps.mjs): VideoToolbox on macOS
 # (Tasks 4–5), Media Foundation on Windows 11 (Tasks 6–7). No other target links them.
@@ -51,6 +54,8 @@ windows = { workspace = true }
 
 [dev-dependencies]
 blake3 = "1"
+# libvpx's per-frame test sums (tests/vpx.rs: the vectors' `.md5` files are MD5).
+md-5 = "0.10"
 # The libvpx test vectors' SHA-1 sums (tests/vp9_vectors.rs; libvpx's own test-data.sha1 is SHA-1).
 sha1 = "0.10"
 # Test signals and analysis only: `fin-codecs` never links `fin-audio` (6C Global Constraints).

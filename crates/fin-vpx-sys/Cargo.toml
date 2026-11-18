@@ -1,0 +1,21 @@
+[package]
+name = "fin-vpx-sys"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "libvpx's VP9 decoder (Linux only) built from the pinned submodule with cc, and the C shim fin-codecs calls (no features: built once). Empty on other targets."
+links = "vpx"
+
+[build-dependencies]
+# libvpx v1.17.0 (VP9 decoder, static) from the pinned submodule `third_party/libvpx`, with the
+# configuration committed under `config/` (scripts/gen-vpx-config.mjs), plus the shim over its
+# decoder API (`shim/fin_vpx.c`). nasm assembles the x86_64 assembly. Linux only: on every other
+# target `build.rs` compiles nothing.
+cc = { version = "1", features = ["parallel"] }
+
+[dev-dependencies]
+# `tests/native_gate.rs`: the native gate's libvpx entry against the submodule.
+blake3 = "1"
+serde_json = "1"

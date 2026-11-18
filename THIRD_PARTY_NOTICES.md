@@ -854,8 +854,102 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## libvpx (BSD-3-Clause)
-status: planned (VP9 decode on Linux, sub-batch 6B-2 Task 9; moved out of 6B-1 by its plan's Decision 16). Pinned at tag v1.17.0 (2026-08-21, commit 6df3ec34), BSD-3-Clause with the `PATENTS` royalty-free grant (read 2026-11-18 from the tag's `LICENSE` and `PATENTS`); its test vectors under `crates/fin-codecs/tests/data/vp9/` are the project's own, same licence
+## libvpx (BSD-3-Clause) — `fin-vpx-sys` (VP9 decode, Linux only)
+status: used (sub-batch 6B-2 Task 9: VP9 decode on Linux; moved out of 6B-1 by its plan's
+Decision 16; no libvpx on Windows or macOS, 6B-2 OD11), built from source: the git submodule
+`third_party/libvpx` at tag v1.17.0 (2026-08-21, commit 6df3ec34557879fff673706f4a1d9fbd0f3a6f0e),
+the VP9 decoder library only (high bit depth; no encoder, no VP8, no post-processing, no tools),
+linked statically through `fin-vpx-sys` (whose `shim/fin_vpx.c` is Finisher's own, MIT) from the
+configuration `scripts/gen-vpx-config.mjs` generates with libvpx's own `configure` (committed
+under `crates/fin-vpx-sys/config/`). VP9 is under Google's royalty-free patent grant below
+(`PATENTS`; third-party pool claims are on counsel's list, 6B-2 OD12). The test vectors under
+`crates/fin-codecs/tests/data/vp9/` are the project's own, same licence. The compiled sources
+carry the licences below, in full; `third_party/native.json` pins each text by BLAKE3.
+
+### libvpx: BSD-3-Clause (`LICENSE`)
+The library's licence (The WebM Project authors; `vpx_util/vpx_thread.c` is Google Inc.'s, under
+the same text).
+```text
+Copyright (c) 2010, The WebM Project authors. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+  * Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+
+  * Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in
+    the documentation and/or other materials provided with the
+    distribution.
+
+  * Neither the name of Google, nor the WebM Project, nor the names
+    of its contributors may be used to endorse or promote products
+    derived from this software without specific prior written
+    permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### libvpx: the patent grant (`PATENTS`)
+```text
+Additional IP Rights Grant (Patents)
+------------------------------------
+
+"These implementations" means the copyrightable works that implement the WebM
+codecs distributed by Google as part of the WebM Project.
+
+Google hereby grants to you a perpetual, worldwide, non-exclusive, no-charge,
+royalty-free, irrevocable (except as stated in this section) patent license to
+make, have made, use, offer to sell, sell, import, transfer, and otherwise
+run, modify and propagate the contents of these implementations of WebM, where
+such license applies only to those patent claims, both currently owned by
+Google and acquired in the future, licensable by Google that are necessarily
+infringed by these implementations of WebM. This grant does not include claims
+that would be infringed only as a consequence of further modification of these
+implementations. If you or your agent or exclusive licensee institute or order
+or agree to the institution of patent litigation or any other patent
+enforcement activity against any entity (including a cross-claim or
+counterclaim in a lawsuit) alleging that any of these implementations of WebM
+or any code incorporated within any of these implementations of WebM
+constitute direct or contributory patent infringement, or inducement of
+patent infringement, then any patent rights granted to you under this License
+for these implementations of WebM shall terminate as of the date such
+litigation is filed.
+```
+
+### libvpx: ISC for x264's `x86inc.asm` (`third_party/x86inc/x86inc.asm`, x86_64 builds)
+```text
+Copyright (C) 2005-2012 x264 project
+
+Authors: Loren Merritt <lorenm@u.washington.edu>
+         Anton Mitrofanov <BugMaster@narod.ru>
+         Jason Garrett-Glaser <darkshikari@gmail.com>
+         Henrik Gramner <hengar-6@student.ltu.se>
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+```
 
 ## OpenTimelineIO (Apache-2.0) — file format
 status: planned
