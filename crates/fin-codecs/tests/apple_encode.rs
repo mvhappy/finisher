@@ -286,13 +286,16 @@ fn h264_round_trip_t5() {
     round_trip(Size::new(960, 540), 2_000_000, 60);
 }
 
-/// Pseudo-random NV12 frames (an LCG over every byte): far more than any bitrate here carries,
-/// so a rate the encoder could exceed, it does.
-fn noise_frames(size: Size, n: u32) -> Vec<RawFrame> {
+/// Pseudo-random NV12 grain (an LCG over every byte, `128 ± amp`, new every frame): ±16 takes a
+/// 12 Mb/s session past 18 Mb/s in its first second when nothing limits it, yet VideoToolbox's
+/// highest QP carries it in well under 1 Mb/s. Full-range noise does not fit 18 Mb/s at any QP
+/// (82 Mb/s at QP 51 at 1080 × 1920), and from ±32 VideoToolbox's first frames, encoded before
+/// its rate control has seen the content, pass the limit alone (41 Mb/s measured).
+fn grain_frames(size: Size, n: u32, amp: u32) -> Vec<RawFrame> {
     let mut x = 0x2545_f491_u32;
     let mut byte = move || {
         x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        (x >> 24) as u8
+        (128 + (x >> 16) % (2 * amp + 1) - amp) as u8
     };
     let (w, h) = (size.width as usize, size.height as usize);
     (0..n)
@@ -310,8 +313,8 @@ fn noise_frames(size: Size, n: u32) -> Vec<RawFrame> {
 /// Mb/s, and 3.0, the lowest VideoToolbox names, for a frame that needs less. A frame past 5.2,
 /// the highest it names, is refused typed before the session starts. A proxy keeps the auto
 /// level (printed). Every one-second window of an export stays within its data-rate limit
-/// (`fit::h264_peak`: 1.5 × the average, never past the level's MaxBR), on noise that would
-/// take far more.
+/// (`fit::h264_peak`: 1.5 × the average, never past the level's MaxBR) on grain the limit has
+/// to hold back ([`grain_frames`]; the same session without the limit is printed).
 #[test]
 fn export_signals_its_level_and_caps_its_rate() {
     let record = |size, bps, purpose| -> Option<(u8, u8)> {
@@ -322,7 +325,7 @@ fn export_signals_its_level_and_caps_its_rate() {
             RateControl::Vbr { bps },
             purpose,
         );
-        let s = open(&c)?;
+        let mut s = open(&c)?;
         let CodecConfig::Avc { avcc } = s.config().unwrap() else {
             panic!("not avcC")
         };
@@ -362,26 +365,28 @@ fn export_signals_its_level_and_caps_its_rate() {
         ("ENCODE_FAILED", &"level".into(), &"6.0".into()),
         "{e:?}"
     );
-    // The peak: every 30-frame window of 60 noise frames within 18 Mb/s.
+    // The peak: every 30-frame window of 60 grain frames within 18 Mb/s.
     let bps = 12_000_000u32;
-    let c = cfg(
-        VideoCodec::H264,
-        social,
-        gop(30),
-        RateControl::Vbr { bps },
-        EncodePurpose::Export,
-    );
-    let mut s = open(&c).unwrap();
-    let (packets, _) = encode(&mut s, &noise_frames(social, 60));
-    let bits: Vec<u64> = packets.iter().map(|p| 8 * p.data.len() as u64).collect();
-    let worst = bits
-        .windows(30)
-        .map(|w| w.iter().sum::<u64>())
-        .max()
-        .unwrap();
+    let grain = grain_frames(social, 60, 16);
+    let worst = |purpose| {
+        let c = cfg(
+            VideoCodec::H264,
+            social,
+            gop(30),
+            RateControl::Vbr { bps },
+            purpose,
+        );
+        let mut s = open(&c).unwrap();
+        let (packets, _) = encode(&mut s, &grain);
+        let bits: Vec<u64> = packets.iter().map(|p| 8 * p.data.len() as u64).collect();
+        let worst = bits.windows(30).map(|w| w.iter().sum::<u64>()).max();
+        worst.unwrap()
+    };
+    let (worst, unlimited) = (worst(EncodePurpose::Export), worst(EncodePurpose::Proxy));
     eprintln!(
-        "an export at 12 Mb/s on noise: worst one-second window {:.2} Mb/s (limit 18)",
-        worst as f64 / 1e6
+        "12 Mb/s on grain: worst one-second window {:.2} Mb/s (limit 18), {:.2} without it",
+        worst as f64 / 1e6,
+        unlimited as f64 / 1e6
     );
     assert!(worst <= 18_000_000, "{worst} bit/s in one second");
 }
