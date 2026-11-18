@@ -137,6 +137,14 @@ fn update<T>(sd: &Path, f: impl FnOnce(&mut Value) -> T) -> Result<T, CoreError>
     })
 }
 
+/// The try branch ids recorded for `project_id`, in the file's order (`fin context`, 7G Task 6).
+pub fn tries(sd: &Path, project_id: &str) -> Result<Vec<String>, CoreError> {
+    Ok(load(sd)?["tries"][project_id]
+        .as_object()
+        .map(|m| m.keys().cloned().collect())
+        .unwrap_or_default())
+}
+
 /// The default branch reference stored for `project_id`.
 pub fn default_branch(sd: &Path, project_id: &str) -> Result<Option<String>, CoreError> {
     Ok(load(sd)?["defaultBranch"][project_id]

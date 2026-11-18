@@ -373,6 +373,17 @@ pub const ROWS: &[Row] = &[
         rpc!("agent.session.interrupt"),
         &["sessionId"]
     ),
+    // 7G Task 6: one server view; `budget` asks for its part only.
+    row!(
+        "context",
+        rpc_if!("agent.context", "only" => Match::Present(false)),
+        NONE
+    ),
+    row!(
+        "budget",
+        rpc_if!("agent.context", "only" => Match::Eq("budget")),
+        NONE
+    ),
     row!("help", rpc!(), NONE),
     row!("whoami", rpc!(), NONE),
     row!("schema", rpc!(), NONE),

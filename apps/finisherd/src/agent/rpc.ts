@@ -24,6 +24,7 @@ import { actorFor, type CallMeta } from "../diagnostics.ts";
 import { finError, toFinError } from "../errors.ts";
 import type { PolicyGate } from "../reviews/gate.ts";
 import { approvalHandlers } from "./approvals-rpc.ts";
+import { agentContext, type ContextProjects } from "./context.ts";
 import type { BranchReach } from "./reach.ts";
 import { rollbackGuard } from "./rollback.ts";
 import { projectsFilter, sessionInReach } from "./session-access.ts";
@@ -48,6 +49,8 @@ export interface AgentRpcDeps {
    * protection beyond the caller's guard.
    */
   readonly protect?: { readonly gate: PolicyGate; readonly protectedBranches: (projectId: string) => ReadonlyArray<string> };
+  /** What `agent.context` reads of the projects (7G Task 6). */
+  readonly projects: ContextProjects;
 }
 
 /** The session the calling credential is (its id); `SESSION_NOT_FOUND` for any other. */
@@ -188,6 +191,9 @@ export function agentHandlers(deps: AgentRpcDeps) {
     ...approvalHandlers({ guard, store, lookup: agents.lookup, runtime, approvals: agents.approvals, principalOf: by }),
     "agent.providers": (_: unknown, options: Options) =>
       guard("agent.providers", Effect.suspend(() => admin.providers(agents.adapters, inReachOf(by(options))))),
+    // 7G Task 6: where the caller is (`context.ts`); a session sees its own.
+    "agent.context": (req: { projectId: string; only?: "budget" }, options: Options) =>
+      guard("agent.context", agentContext({ store, projects: deps.projects, budget: (s) => runtime.budgetReadings(s) }, by(options), req)),
     "agent.self": (_: unknown, options: Options) => guard("agent.self", Effect.flatMap(selfOf(store, options), (s) => sync(() => selfView(store, s)))),
     /**
      * `record` a try (its branch must be in the session's subtree), make one (or the root) the

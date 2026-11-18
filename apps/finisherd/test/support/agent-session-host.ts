@@ -10,8 +10,9 @@
 //
 // The test writes `<n>.req.json` into the requests folder; the host answers with `<n>.res.json`
 // (written temp-then-rename) and removes the request. Requests:
-//   {op: "open", projectId, mode?, role?, base?, harness?, running?} → {sessionId, credential, rootBranch?}
-//     (`running`: the session is in a run, as a spawning parent is; no provider turn starts)
+//   {op: "open", projectId, mode?, role?, base?, harness?, running?, parent?} → {sessionId, credential, rootBranch?}
+//     (`running`: the session is in a run, as a spawning parent is; no provider turn starts;
+//     `parent`: recorded as that session's child, 7G Task 6)
 //   {op: "revoke", sessionId}                      → {}
 //   {op: "txs", sessionId}                         → {txs: [{txId, callId, attribution}]}
 //   {op: "state", sessionId}                       → {defaultBranch, tries}
@@ -22,6 +23,8 @@
 //   {op: "interrupt", sessionId, by?}              → {statusReason}: `agent.session.interrupt` by the
 //     session `by` (its agent principal) or else a person (7B Decision 16 as amended 2026-11-13)
 //   {op: "waitNode", sessionId, kind}              → {}: once the session has a node of `kind` (≤ 10 s)
+//   {op: "seed", sessionId, approvals, children, tries} → {approvals, children, tries}: that many open
+//     cards, child sessions and recorded tries on the session, straight into the store (7G Task 6)
 // A failure answers {error: {code, message}}.
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -50,7 +53,7 @@ let info: ServerInfo | undefined;
 let starter: NdjsonClient | undefined;
 
 type Request =
-  | { op: "open"; projectId: string; mode?: Mode; role?: string; base?: string; harness?: "builtin" | "fake"; running?: boolean }
+  | { op: "open"; projectId: string; mode?: Mode; role?: string; base?: string; harness?: "builtin" | "fake"; running?: boolean; parent?: string }
   | { op: "revoke"; sessionId: string }
   | { op: "txs"; sessionId: string }
   | { op: "state"; sessionId: string }
@@ -59,7 +62,8 @@ type Request =
   | { op: "expireAll" }
   | { op: "listener" }
   | { op: "interrupt"; sessionId: string; by?: string }
-  | { op: "waitNode"; sessionId: string; kind: string };
+  | { op: "waitNode"; sessionId: string; kind: string }
+  | { op: "seed"; sessionId: string; approvals: number; children: number; tries: number };
 
 async function handle(r: Request): Promise<unknown> {
   const c = core!;
@@ -71,6 +75,7 @@ async function handle(r: Request): Promise<unknown> {
         ...(r.role === undefined ? {} : { role: r.role }),
         ...(r.base === undefined ? {} : { base: r.base }),
         ...(r.harness === undefined ? {} : { harness: r.harness }),
+        ...(r.parent === undefined ? {} : { parent: r.parent }),
       });
       if (r.running === true) c.store.startRun(session.id, { trigger: "prompt" });
       return { sessionId: session.id, credential: credentialPath, ...(session.rootBranch === undefined ? {} : { rootBranch: session.rootBranch }) };
@@ -109,7 +114,35 @@ async function handle(r: Request): Promise<unknown> {
       }
       throw new Error(`no ${r.kind} node in ${r.sessionId}`);
     }
+    case "seed":
+      return seed(c, r);
   }
+}
+
+/** `seed`: cards, children and tries on one session, for `fin context`'s size test. */
+async function seed(c: AgentCore, r: { sessionId: string; approvals: number; children: number; tries: number }) {
+  const s = c.store.get(r.sessionId)!;
+  if (c.store.activeRun(s.id) === null) c.store.startRun(s.id, { trigger: "prompt" });
+  const approvals: string[] = [];
+  for (let i = 0; i < r.approvals; i++) {
+    const subject = { command: `seed.cmd-${i}`, rule: "seed", layer: "local" };
+    approvals.push(c.store.openApproval({ sessionId: s.id, kind: "rule", subject, argsHash: `seed-${i}`, expiresAt: c.clock.now() + 3_600_000 }).approval.id);
+  }
+  const children: string[] = [];
+  for (let i = 0; i < r.children; i++) {
+    const kid = await c.store.createSession({
+      id: c.ids.ulid(), projectId: s.projectId, harness: "builtin", provider: "openrouter", model: s.model, weights: "closed", role: "fixer", mode: "draft",
+      rootBranch: `seed-child-${i}`, base: { branch: s.rootBranch ?? "main", seq: 0 }, parent: s.id, rootSession: s.id, depth: 1, budget: {},
+      createdBy: { principal: { kind: "agent", id: s.id } },
+    });
+    children.push(kid.id);
+  }
+  const tries: string[] = [];
+  for (let i = 0; i < r.tries; i++) {
+    c.store.recordTry(s.id, `seed-try-${i}`);
+    tries.push(`seed-try-${i}`);
+  }
+  return { approvals, children, tries };
 }
 
 let busy = false;

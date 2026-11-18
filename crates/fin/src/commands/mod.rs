@@ -12,6 +12,7 @@ mod builder;
 pub mod cache;
 pub mod caption;
 pub mod clip;
+pub mod context;
 pub mod diagnostics;
 pub mod drop;
 mod echo;

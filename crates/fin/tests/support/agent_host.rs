@@ -116,6 +116,13 @@ impl AgentHost {
         }))
     }
 
+    /// A session recorded as `parent`'s child (7G Task 6), with its own credential.
+    pub fn open_child(&self, project_id: &str, parent: &Session, role: &str) -> Session {
+        self.open_with(json!({
+            "op": "open", "projectId": project_id, "mode": "draft", "role": role, "parent": parent.id,
+        }))
+    }
+
     fn open_with(&self, req: Value) -> Session {
         let project_id = req["projectId"].as_str().unwrap().to_string();
         let v = self.request(req);

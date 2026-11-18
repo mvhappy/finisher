@@ -17,7 +17,7 @@ use super::names::NameTable;
 /// `asset.reprobe`, `media.proxy`, `media.proxy.status`, `media.thumbs` and `media.url`, 6C's
 /// `media.pcm`, `media.waveform` and `media.listen`, 6D's `media.matte.encode`, 6E's `media.render`
 /// and `media.templates`, and
-/// `agent.hooks.list` (7F Task 2).
+/// `agent.hooks.list` (7F Task 2) and `agent.context` (7G Task 6).
 pub static RPC_METHODS: NameTable = NameTable::new(
     "RPC_METHODS",
     &[
@@ -25,6 +25,7 @@ pub static RPC_METHODS: NameTable = NameTable::new(
         "agent.approval.answer",
         "agent.approval.list",
         "agent.approval.wait",
+        "agent.context",
         "agent.hooks.list",
         "agent.key.list",
         "agent.key.remove",

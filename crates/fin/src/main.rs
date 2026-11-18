@@ -175,6 +175,8 @@ enum Cmd {
     Try(TryArgs),
     Batch,
     Whoami,
+    Context,
+    Budget,
     Help {
         topic: Option<String>,
     },
@@ -411,6 +413,8 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
         Some(Cmd::Revert(a)) => commands::history::revert(backend()?.as_ref(), g, &a),
         Some(Cmd::Try(a)) => commands::try_cmd::run(backend()?.as_ref(), g, &a),
         Some(Cmd::Whoami) => commands::whoami::run(),
+        Some(Cmd::Context) => commands::context::context(backend()?.as_ref(), g),
+        Some(Cmd::Budget) => commands::context::budget(backend()?.as_ref()),
         Some(Cmd::Batch) => {
             let mut input = String::new();
             std::io::stdin().read_to_string(&mut input).map_err(|e| {

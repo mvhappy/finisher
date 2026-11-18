@@ -1,0 +1,109 @@
+// `agent.context` (plan 7G Task 6, Decision 15; spec 7 §11.2): one server view of where the
+// caller is, which `fin context` prints in ≤ 800 tokens and `fin budget` prints the budget part
+// of. `project.read`, any principal.
+//
+// - **A session sees its own:** its default branch and tries (`session_state`), its own open
+//   cards, its own children and its own notes, never its parent's or a sibling's (each read is
+//   by the caller's session id). Its project only: another one is `PROJECT_NOT_FOUND`, as reach
+//   answers for a project it cannot see.
+// - **A person** (or an agent credential that is no session's) gets the project and `main`:
+//   a person's default branch and tries are `fin`'s own `fin-config.json`, so `fin` puts them in.
+// - **Budget:** the ledger's tokens, money and wall clock (`limit`, `used`, `reserved`, `left`)
+//   and the current run's model and tool calls against their caps. No render minutes (OD10).
+// - Notes are the `note` nodes of 7G Task 7: until then the part is there and empty.
+import { type AgentContextPayload, type AgentContextSuccess, CONTEXT_NEWEST, type ContextBudget, type ContextBudgetLine, type FinError, type Principal, type Session } from "@finisher/contracts";
+import type { BranchView } from "@finisher/core-types";
+import { Effect } from "effect";
+import { finError } from "../errors.ts";
+import type { Reading } from "./budget.ts";
+import type { BudgetKind } from "./ledger.ts";
+import type { AgentStore } from "./store.ts";
+
+/** What the view reads of the projects. */
+export interface ContextProjects {
+  readonly branches: (projectId: string) => Effect.Effect<ReadonlyArray<BranchView>, FinError>;
+  readonly snapshot: (projectId: string, branch: string) => Effect.Effect<{ readonly rev: number; readonly project: unknown }, FinError>;
+}
+
+export interface ContextDeps {
+  readonly store: AgentStore;
+  readonly projects: ContextProjects;
+  /** The session's budget readings (`RuntimeEngine.budgetReadings`). */
+  readonly budget: (s: Session) => ReadonlyArray<Reading>;
+}
+
+const notFound = (projectId: string) => finError("PROJECT_NOT_FOUND", "no such project", { projectId }, "ask about your own project: run fin context without --project");
+
+/** The ledger kind each answered kind reads; the call caps are the run's, held nowhere else. */
+const LEDGER: Partial<Record<keyof ContextBudget, BudgetKind>> = { tokens: "tokens", moneyMicros: "money", wallMs: "wallMs" };
+const READING: Record<keyof ContextBudget, Reading["kind"]> = { tokens: "tokens", moneyMicros: "money", wallMs: "wallMs", modelCalls: "modelCalls", toolCalls: "toolCalls" };
+
+function budgetOf(deps: ContextDeps, s: Session): ContextBudget {
+  const readings = new Map(deps.budget(s).map((r) => [r.kind, r]));
+  const line = (k: keyof ContextBudget): ContextBudgetLine => {
+    const r = readings.get(READING[k]) ?? { used: 0, limit: 0 };
+    const ledger = LEDGER[k];
+    const reserved = ledger === undefined ? 0 : deps.store.ledger().read(s.id, ledger).reserved;
+    return { limit: r.limit, used: r.used, reserved, left: Math.max(0, r.limit - r.used - reserved) };
+  };
+  return { tokens: line("tokens"), moneyMicros: line("moneyMicros"), wallMs: line("wallMs"), modelCalls: line("modelCalls"), toolCalls: line("toolCalls") };
+}
+
+const nameOf = (project: unknown) => {
+  const name = (project as { name?: unknown } | null)?.name;
+  return typeof name === "string" ? name : "";
+};
+
+/** The project and the branch `branchId` (its reference and head); the views for naming tries. */
+function where(deps: ContextDeps, projectId: string, branchId: string) {
+  return Effect.gen(function* () {
+    const branches = yield* deps.projects.branches(projectId);
+    const snap = yield* deps.projects.snapshot(projectId, branchId);
+    const view = branches.find((b) => b.id === branchId || (branchId === "main" && b.name === "main"));
+    return {
+      branches,
+      project: { id: projectId, name: nameOf(snap.project) },
+      branch: { name: view?.display ?? branchId, head: view?.head ?? snap.rev },
+    };
+  });
+}
+
+function sessionView(deps: ContextDeps, s: Session): Effect.Effect<AgentContextSuccess, FinError> {
+  return Effect.gen(function* () {
+    const state = deps.store.state(s.id);
+    const w = yield* where(deps, s.projectId, state.defaultBranch);
+    const display = (id: string) => w.branches.find((b) => b.id === id)?.display ?? id;
+    // Every list is the caller's own, newest first.
+    const open = deps.store
+      .approvals(s.id)
+      .filter((a) => a.status === "open")
+      .sort((a, b) => b.requestedAt - a.requestedAt || (a.id < b.id ? 1 : -1));
+    const commandOf = (subject: unknown) => {
+      const c = (subject as { command?: unknown } | null)?.command;
+      return typeof c === "string" ? { command: c } : {};
+    };
+    const children = deps.store.tree.children(s.id);
+    const newestChildren = children.length === 0 ? [] : deps.store.list({ parent: s.id, limit: CONTEXT_NEWEST }).sessions;
+    return {
+      project: w.project,
+      branch: w.branch,
+      session: { id: s.id, mode: s.mode, role: s.role, harness: s.harness, model: s.model, ...(s.parent === undefined ? {} : { parent: s.parent }) },
+      budget: budgetOf(deps, s),
+      approvals: { open: open.length, newest: open.slice(0, CONTEXT_NEWEST).map((a) => ({ id: a.id, kind: a.kind, ...commandOf(a.subject) })) },
+      children: { count: children.length, newest: newestChildren.map((c) => ({ id: c.id, role: c.role, status: c.status })) },
+      notes: { count: 0, newest: [] },
+      tries: [...state.tries].reverse().map((t) => display(t.branch)),
+    };
+  });
+}
+
+/** `agent.context` for `p`. */
+export function agentContext(deps: ContextDeps, p: Principal, req: AgentContextPayload): Effect.Effect<AgentContextSuccess, FinError> {
+  return Effect.suspend((): Effect.Effect<AgentContextSuccess, FinError> => {
+    const s = p.kind === "agent" ? deps.store.get(p.id) : undefined;
+    if (s !== undefined && s.projectId !== req.projectId) return Effect.fail(notFound(req.projectId));
+    if (req.only === "budget") return Effect.succeed(s === undefined ? {} : { budget: budgetOf(deps, s) });
+    if (s !== undefined) return sessionView(deps, s);
+    return Effect.map(where(deps, req.projectId, "main"), (w) => ({ project: w.project, branch: w.branch, tries: [] }));
+  });
+}

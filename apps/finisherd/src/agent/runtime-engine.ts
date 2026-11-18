@@ -161,6 +161,11 @@ export abstract class RuntimeEngine {
     return (this.#budgets.get(s.id) ?? new Budget(this.store.ledger(), s.id, limitsOf(s.budget, this.deps.defaults ?? DEFAULT_BUDGET), this.clock)).spent();
   }
 
+  /** Every reading of `s`'s budget (`Budget.readings`, the live run's call counts): `agent.context` (7G Task 6). */
+  budgetReadings(s: Session): Reading[] {
+    return (this.#budgets.get(s.id) ?? new Budget(this.store.ledger(), s.id, limitsOf(s.budget, this.deps.defaults ?? DEFAULT_BUDGET), this.clock)).readings();
+  }
+
   protected forgetBudget(sessionId: string): void {
     this.#budgets.delete(sessionId);
   }

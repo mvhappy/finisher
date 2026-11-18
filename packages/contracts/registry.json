@@ -2720,6 +2720,40 @@
     },
     {
       "argKinds": {},
+      "group": "session",
+      "identity": [],
+      "mutates": false,
+      "name": "context",
+      "rpcs": [
+        {
+          "match": {
+            "only": {
+              "present": false
+            }
+          },
+          "method": "agent.context"
+        }
+      ],
+      "write": false
+    },
+    {
+      "argKinds": {},
+      "group": "session",
+      "identity": [],
+      "mutates": false,
+      "name": "budget",
+      "rpcs": [
+        {
+          "match": {
+            "only": "budget"
+          },
+          "method": "agent.context"
+        }
+      ],
+      "write": false
+    },
+    {
+      "argKinds": {},
       "group": "batch",
       "identity": [
         "projectId",
