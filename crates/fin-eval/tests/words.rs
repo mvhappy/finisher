@@ -4,7 +4,10 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use fin_core::{MemIds, Op, Project, Rational, SCHEMA_VERSION, Tx, apply_tx, new_project};
-use fin_eval::words::{Coverage, Reference, Word, prf, us, word_keep_f1};
+use fin_eval::checks::check;
+use fin_eval::checks_inputs::Inputs;
+use fin_eval::task::Pred;
+use fin_eval::words::{Coverage, Reference, SILENCE_DB, Word, prf, us, word_keep_f1};
 use serde_json::{Value, json};
 
 fn apply(p: &Project, ops: Vec<Value>) -> Project {
@@ -154,6 +157,54 @@ fn disabled_and_video_only_items_do_not_cover() {
     words[0].asset = "a2".into();
     let on_video = apply(&base(), vec![clip("t1", "0", "a2", "0", "10")]);
     assert_eq!(kept(&on_video, &words), [false]);
+}
+
+/// `p` with item `item`'s `audio.gain` at `db`.
+fn gain(p: &Project, item: &str, db: f64) -> Project {
+    apply(
+        p,
+        vec![json!({"op": "param.set", "item": item, "path": "audio.gain", "value": db})],
+    )
+}
+
+/// `gainBelow {track: t2, range: 1–2 s, db: SILENCE_DB}` on `p`.
+fn silent_by_gain_below(p: &Project) -> bool {
+    let pred: Pred = serde_json::from_value(json!({
+        "type": "gainBelow", "track": "t2", "range": {"startUs": 1_000_000, "endUs": 2_000_000},
+        "db": SILENCE_DB,
+    }))
+    .unwrap();
+    check(&pred, &Inputs::snapshot(p)).unwrap().0
+}
+
+#[test]
+fn words_under_a_silent_gain_are_not_kept() {
+    assert_eq!(SILENCE_DB, -60.0, "the floor mute-range's gainBelow uses");
+    let w = [
+        word("w", 1_000_000, 2_000_000),
+        word("x", 5_000_000, 6_000_000),
+    ];
+    let p = apply(&base(), vec![clip("t2", "0", "a1", "0", "10")]);
+    let c = p.timelines[0].tracks[1].items[0].id.clone();
+    // Below the floor (and at the param's own floor of −96 dB) the words are not kept, and
+    // gainBelow at the floor agrees the range is silent; at the floor itself both say it sounds.
+    for (db, silent) in [(-96.0, true), (SILENCE_DB - 1.0, true), (SILENCE_DB, false)] {
+        let q = gain(&p, &c, db);
+        assert_eq!(kept(&q, &w), [!silent, !silent], "item gain {db} dB");
+        assert_eq!(silent_by_gain_below(&q), silent, "gainBelow at {db} dB");
+    }
+    // Track gain adds: −20 dB on the track and −45 dB on the item is below the floor.
+    let q = apply(
+        &gain(&p, &c, -45.0),
+        vec![json!({"op": "track.set", "track": "t2", "path": "gain", "value": -20.0})],
+    );
+    assert_eq!(kept(&q, &w), [false, false]);
+    // Only the silent piece loses its words: mute 0–4 s of the clip.
+    let split = apply(
+        &p,
+        vec![json!({"op": "item.split", "item": c, "offset": "4", "id": "$r"})],
+    );
+    assert_eq!(kept(&gain(&split, &c, -80.0), &w), [false, true]);
 }
 
 #[test]

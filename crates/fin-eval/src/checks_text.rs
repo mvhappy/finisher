@@ -11,22 +11,31 @@
 //! - **`gainBelow`** reads the audio plan (`fin_core::eval::eval_audio`) of the range: every
 //!   sounding piece of the track's items there has its gain (track gain, item gain and its
 //!   keyframes, a nested item's gain terms) below `db` at every instant. Fades and crossfades
-//!   only lower a level and are not credited. Nothing sounding is silence, which passes.
+//!   only lower a level and are not credited. Nothing sounding is silence, which passes. Word
+//!   coverage reads gain the same way (`words::peak_db`): below `words::SILENCE_DB` no word is
+//!   kept, so `gainBelow {db: SILENCE_DB}` and the word rule agree.
+//! - **Shown captions:** a caption on a muted track is hidden (fin-core's frame plan skips
+//!   muted non-audio tracks), so `captionCoverage`, `captionText` and `noOverflow` skip it.
 //! - **`onlyUndone`** reads `history.json`: undo records add their units, a redo takes its undo
-//!   record's back, a revert is an undo of a merge group. It passes when the units left undone
-//!   are exactly the labelled setup transaction.
+//!   record's back, a revert is an undo of a merge group. It passes when, of the units that
+//!   existed at the setup head (`setup.json`'s `txIds`), exactly the labelled one is left
+//!   undone. The session's own transactions (a txId of a history record that setup did not
+//!   commit) are its own to undo, so undoing `bad`, making a wrong edit and undoing that passes.
+//!   A unit no record names (a revert's merge group) is never taken for the session's own.
+//!   Without `txIds` the check fails closed.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use fin_core::captions::shown_words;
-use fin_core::eval::{CurveTerm, eval_audio};
-use fin_core::{Interp, Item, ItemBody, ParamValue, Rational, parse_time};
+use fin_core::eval::eval_audio;
+use fin_core::{Item, ItemBody, ParamValue, Rational, parse_time};
 
 use super::{
     Cx, Outcome, core, fail, find_track, fmt_range, fmt_s, known_kind, pass, range_s, verdict,
 };
 use crate::checks_inputs::caption_text;
 use crate::task::TimeRange;
+use crate::words::peak_db;
 
 /// Text after whitespace normalisation: runs of whitespace become one space, ends trimmed.
 pub(crate) fn normalise(s: &str) -> String {
@@ -37,15 +46,21 @@ pub(crate) fn normalise(s: &str) -> String {
 /// reason).
 type Captions<'p> = Result<Vec<(&'p Item, Rational)>, String>;
 
-/// The caption items of the main timeline overlapping `[a, b)`, by start (then track order),
-/// with how much of each overlaps.
+/// The shown caption items of the main timeline (not on a muted track) overlapping `[a, b)`, by
+/// start (then track order), with how much of each overlaps.
 fn captions_in<'p>(cx: &Cx<'p>, a: Rational, b: Rational) -> Result<Captions<'p>, String> {
     let tl = match cx.timeline(None) {
         Ok(t) => t,
         Err(why) => return Ok(Err(why)),
     };
     let mut out = Vec::new();
-    for item in tl.tracks.iter().flat_map(|t| t.items.iter()) {
+    // A muted track's captions are hidden, as the frame plan has it.
+    for item in tl
+        .tracks
+        .iter()
+        .filter(|t| !t.mute)
+        .flat_map(|t| t.items.iter())
+    {
         if !matches!(item.body, ItemBody::Caption { .. }) {
             continue;
         }
@@ -67,19 +82,6 @@ fn shown(item: &Item) -> Option<String> {
         }
         _ => None,
     }
-}
-
-/// The largest value `lerp(v0, v1, ease(lerp(u0, u1, x)))` reaches for `x` in `[0, 1]`. A
-/// cubic Bézier's `y` stays inside its control points' hull, so `ease` stays inside
-/// `[min(0, y1, y2), max(1, y1, y2)]`; the bound is exact for hold and linear.
-fn max_of(v: [f64; 2], interp: &Interp) -> f64 {
-    let (lo, hi) = match *interp {
-        Interp::Hold => return v[0],
-        Interp::Linear => (0.0, 1.0),
-        Interp::Bezier { y1, y2, .. } => (y1.min(y2).min(0.0), y1.max(y2).max(1.0)),
-    };
-    let at = |e: f64| v[0] + (v[1] - v[0]) * e;
-    at(lo).max(at(hi))
 }
 
 impl Cx<'_> {
@@ -294,12 +296,7 @@ impl Cx<'_> {
             }
             pieces += 1;
             for seg in &it.gain {
-                let adds: f64 = seg
-                    .add
-                    .iter()
-                    .map(|t: &CurveTerm| max_of(t.v, &t.interp))
-                    .sum();
-                let level = max_of(seg.db, &seg.interp) + adds;
+                let level = peak_db(seg);
                 if loudest.as_ref().is_none_or(|(l, _, _)| level > *l) {
                     loudest = Some((level, it.item.clone(), seg.from));
                 }
@@ -394,6 +391,24 @@ impl Cx<'_> {
         if !history.next.is_null() {
             return fail("history.json is one page of a longer history (its `next` is set)");
         }
+        let at_setup: BTreeSet<&str> = setup.tx_ids.iter().map(String::as_str).collect();
+        if at_setup.is_empty() {
+            return fail(
+                "setup.json lists no setup txIds (`txIds`), so the units at the setup head are unknown",
+            );
+        }
+        if !at_setup.contains(target.as_str()) {
+            return fail(format!(
+                "setup.json labels {target} {label:?} but its `txIds` do not list it"
+            ));
+        }
+        // The session's own units: history records setup did not commit.
+        let own: BTreeSet<&str> = history
+            .records
+            .iter()
+            .map(|r| r.tx_id.as_str())
+            .filter(|t| !at_setup.contains(t))
+            .collect();
         // Undo record txId → the units it undid, applied oldest first.
         let mut records: Vec<_> = history.records.iter().collect();
         records.sort_by_key(|r| r.rev);
@@ -412,14 +427,18 @@ impl Cx<'_> {
                     }
                 }
                 "revert" => {
-                    let group = r.reverts.clone().unwrap_or_default();
+                    let group = r.reverts.as_deref().unwrap_or("?");
                     undos.insert(&r.tx_id, vec![format!("merge group {group}")]);
                 }
                 _ => {}
             }
         }
         let undone: BTreeSet<&str> = undos.values().flatten().map(String::as_str).collect();
-        let others: Vec<&str> = undone.iter().copied().filter(|u| *u != target).collect();
+        let others: Vec<&str> = undone
+            .iter()
+            .copied()
+            .filter(|u| *u != target && !own.contains(u))
+            .collect();
         let ok = undone.contains(target.as_str()) && others.is_empty();
         let what = if others.is_empty() {
             String::new()

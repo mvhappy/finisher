@@ -135,9 +135,11 @@ fn default_duration_tol_us() -> i64 {
     deny_unknown_fields
 )]
 pub enum Pred {
-    // Over the final snapshot.
-    /// The number of items of `kind` (or of transitions, with `transition`) on `timeline` (the
-    /// main one when absent; an id or a name), on `track` when given, compares with `n`.
+    // Over the final snapshot. A `timeline` is the main one when absent, else an id, a name, or
+    // `@added`: the one timeline the final snapshot has and the setup snapshot had not (it needs
+    // `setup.json`, and fails unless exactly one was added).
+    /// The number of items of `kind` (or of transitions, with `transition`) on `timeline`, on
+    /// `track` when given, compares with `n`.
     ItemCount {
         kind: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -222,9 +224,16 @@ pub enum Pred {
         range: Option<TimeRange>,
     },
     /// Nothing differs from the project after setup but changes of `kinds`: item kinds
-    /// (`clip`, `graphic`, ...), `gain`, `effect`, `transition`, `track`, `timeline`, `marker`,
-    /// `asset`, `style`, `font`, `bin` or `project` (`checks_diff.rs`).
-    UnchangedExcept { kinds: Vec<String> },
+    /// (`clip`, `graphic`, ...), `gain`, `effect`, `transition`, `track`, `timelineAdded`,
+    /// `timeline`, `marker`, `asset`, `style`, `font`, `bin` or `project` (`checks_diff.rs`).
+    /// With `range` (on the main timeline; `gain` must be listed), a `gain` change counts only
+    /// where it is heard inside the range: the main timeline's audio outside it must be as after
+    /// setup, and a track's gain or another timeline's gain counts as outside any range.
+    UnchangedExcept {
+        kinds: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        range: Option<TimeRange>,
+    },
     /// The only transaction the session undid is the one labelled `label`.
     OnlyUndone { label: String },
 }
@@ -281,7 +290,8 @@ impl EvalTask {
         Ok(task)
     }
 
-    /// The rules serde cannot say: the version, and `catches` not being blank.
+    /// The rules serde cannot say: the version, `catches` not being blank, and a check list
+    /// that can decide `success` (not empty, one check `required` at least, ids unique).
     pub fn validate(&self) -> Result<(), TaskError> {
         if self.v != TASK_VERSION {
             return Err(TaskError::Invalid(format!(
@@ -294,6 +304,25 @@ impl EvalTask {
                 "`catches` must name the failure mode the task exists to catch (one non-blank sentence)"
                     .into(),
             ));
+        }
+        if self.checks.is_empty() {
+            return Err(TaskError::Invalid(
+                "`checks` is empty: a task needs at least one required check".into(),
+            ));
+        }
+        if !self.checks.iter().any(|c| c.required) {
+            return Err(TaskError::Invalid(
+                "no check is `required: true`, so success could never fail".into(),
+            ));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for c in &self.checks {
+            if !seen.insert(c.id.as_str()) {
+                return Err(TaskError::Invalid(format!(
+                    "check id {:?} is used twice; check ids must be unique",
+                    c.id
+                )));
+            }
         }
         Ok(())
     }

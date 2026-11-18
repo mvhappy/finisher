@@ -3,9 +3,10 @@
 //! checked against `layouts.json`, undo against `history.json`, and "nothing else changed"
 //! against `setup.json`.
 //!
-//! - `setup.json` ([`SetupInput`]): the project right after setup, and the txIds of the setup
-//!   lines that carried `--label` (the runner strips the flag, which `fin` does not take, and
-//!   records the txId the line committed).
+//! - `setup.json` ([`SetupInput`]): the project right after setup, the txIds every setup line
+//!   committed (the units at the setup head), and which of them the lines that carried
+//!   `--label` committed (the runner strips the flag, which `fin` does not take, and records the
+//!   txId the line committed).
 //! - `layouts.json` ([`LayoutsInput`]): per caption item of the final snapshot, its layout at
 //!   the block's midpoint with the task's pinned fonts (`eval.frame`'s caption plan:
 //!   `layout`, or `null` with `unmeasured`).
@@ -32,6 +33,10 @@ pub struct SetupInput {
     /// Setup label → the txId that line committed.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub labels: BTreeMap<String, String>,
+    /// Every txId the setup lines committed, oldest first: the units at the setup head, the
+    /// ones `onlyUndone` protects.
+    #[serde(default, rename = "txIds", skip_serializing_if = "Vec::is_empty")]
+    pub tx_ids: Vec<String>,
 }
 
 /// One caption item's measurement: a layout, or `null` and why not.

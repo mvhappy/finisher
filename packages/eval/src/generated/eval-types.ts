@@ -100,6 +100,7 @@ export type Pred =
     }
   | {
       kinds: string[];
+      range?: TimeRange | null;
       type: "unchangedExcept";
     }
   | {

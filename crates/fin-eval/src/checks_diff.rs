@@ -8,8 +8,8 @@
 //! - `effect`: an item's effects or `effects.*` keyframes;
 //! - `transition`: a transition added, removed or changed (matched by where its cut is);
 //! - `track`: a track added, removed, reordered, renamed, muted, soloed or locked;
-//! - `timeline`: a timeline added or removed (a new timeline's contents are part of it), or one's
-//!   name, rate or resolution changed;
+//! - `timelineAdded`: a timeline added (its contents are part of it);
+//! - `timeline`: a timeline of the setup removed, or its name, rate or resolution changed;
 //! - `marker`, `asset`, `style`, `font`, `bin`, and `project` (its name or rate).
 //!
 //! **A split that changes nothing is no change:** before comparing, touching items of a track
@@ -19,19 +19,26 @@
 //! `gain`. Item, gain and effect changes are found in that order per track: when a track's
 //! items differ in structure, their gain and effects are not compared separately (allowing the
 //! item kind allows any change to those items).
+//!
+//! **`range`** confines `gain` to where it is heard: a `gain` change of the main timeline's
+//! items is allowed only when the main timeline's audio outside the range is as after setup
+//! (`checks_audio.rs`, whatever else the kinds allow). A track's own gain and a gain change on
+//! another timeline count as outside any range.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use fin_core::{Item, ItemBody, Project, Rational, Timeline, Track};
 
-use super::{Cx, ITEM_KINDS, Outcome, core, fail, pass};
+use super::{Cx, ITEM_KINDS, Outcome, audio, core, fail, fmt_range, pass, range_s};
+use crate::task::TimeRange;
 
 /// The non-item kinds of change.
-const OTHER_KINDS: [&str; 11] = [
+const OTHER_KINDS: [&str; 12] = [
     "gain",
     "effect",
     "transition",
     "track",
+    "timelineAdded",
     "timeline",
     "marker",
     "asset",
@@ -49,7 +56,20 @@ struct Strip {
 }
 
 /// One change: its kind and where it is.
-type Change = (&'static str, String);
+struct Change {
+    kind: &'static str,
+    at: String,
+    /// For a `gain` change of items, their timeline; `None` for a track's own gain.
+    gain_on: Option<String>,
+}
+
+fn ch(kind: &'static str, at: impl Into<String>) -> Change {
+    Change {
+        kind,
+        at: at.into(),
+        gain_on: None,
+    }
+}
 
 fn strip(item: &Item, s: Strip) -> Item {
     let mut it = item.clone();
@@ -205,13 +225,13 @@ fn diff_track(tl: &str, a: &Track, b: &Track, out: &mut Vec<Change>) -> Result<(
         || a.solo != b.solo
         || a.lock != b.lock
     {
-        out.push(("track", at.clone()));
+        out.push(ch("track", at.clone()));
     }
     if a.gain.to_bits() != b.gain.to_bits() {
-        out.push(("gain", format!("{at} (track gain)")));
+        out.push(ch("gain", format!("{at} (track gain)")));
     }
     if transitions(a) != transitions(b) {
-        out.push(("transition", at.clone()));
+        out.push(ch("transition", at.clone()));
     }
     let all = Strip {
         gain: true,
@@ -220,7 +240,7 @@ fn diff_track(tl: &str, a: &Track, b: &Track, out: &mut Vec<Change>) -> Result<(
     let structural = unmatched(runs(a, all)?, runs(b, all)?);
     if !structural.is_empty() {
         for kind in structural {
-            out.push((item_kind(kind), at.clone()));
+            out.push(ch(item_kind(kind), at.clone()));
         }
         return Ok(());
     }
@@ -241,7 +261,11 @@ fn diff_track(tl: &str, a: &Track, b: &Track, out: &mut Vec<Change>) -> Result<(
         ),
     ] {
         if !unmatched(runs(a, s)?, runs(b, s)?).is_empty() {
-            out.push((kind, at.clone()));
+            out.push(Change {
+                kind,
+                at: at.clone(),
+                gain_on: Some(tl.to_string()),
+            });
         }
     }
     Ok(())
@@ -249,14 +273,14 @@ fn diff_track(tl: &str, a: &Track, b: &Track, out: &mut Vec<Change>) -> Result<(
 
 fn diff_timeline(a: &Timeline, b: &Timeline, out: &mut Vec<Change>) -> Result<(), String> {
     if a.name != b.name || a.rate != b.rate || a.resolution != b.resolution {
-        out.push(("timeline", a.id.clone()));
+        out.push(ch("timeline", a.id.clone()));
     }
     if a.markers != b.markers {
-        out.push(("marker", a.id.clone()));
+        out.push(ch("marker", a.id.clone()));
     }
     let ids = |t: &Timeline| t.tracks.iter().map(|x| x.id.clone()).collect::<Vec<_>>();
     if ids(a) != ids(b) {
-        out.push((
+        out.push(ch(
             "track",
             format!("{} (tracks added, removed or reordered)", a.id),
         ));
@@ -273,7 +297,7 @@ fn diff_timeline(a: &Timeline, b: &Timeline, out: &mut Vec<Change>) -> Result<()
 fn changes(a: &Project, b: &Project) -> Result<Vec<Change>, String> {
     let mut out = Vec::new();
     if a.name != b.name || a.rate != b.rate {
-        out.push(("project", a.id.clone()));
+        out.push(ch("project", a.id.clone()));
     }
     let keys = |x: &BTreeSet<&String>, y: &BTreeSet<&String>| -> Vec<String> {
         x.symmetric_difference(y).map(|s| s.to_string()).collect()
@@ -283,11 +307,11 @@ fn changes(a: &Project, b: &Project) -> Result<Vec<Change>, String> {
             let (x, y): (BTreeSet<&String>, BTreeSet<&String>) =
                 (a.$field.keys().collect(), b.$field.keys().collect());
             for id in keys(&x, &y) {
-                out.push(($kind, id));
+                out.push(ch($kind, id));
             }
             for id in x.intersection(&y) {
                 if a.$field.get(*id) != b.$field.get(*id) {
-                    out.push(($kind, id.to_string()));
+                    out.push(ch($kind, id.to_string()));
                 }
             }
         };
@@ -296,24 +320,24 @@ fn changes(a: &Project, b: &Project) -> Result<Vec<Change>, String> {
     map_diff!(styles, "style");
     map_diff!(bins, "bin");
     if a.fonts != b.fonts {
-        out.push(("font", "font pins".into()));
+        out.push(ch("font", "font pins"));
     }
     for ta in &a.timelines {
         match b.timelines.iter().find(|t| t.id == ta.id) {
             Some(tb) => diff_timeline(ta, tb, &mut out)?,
-            None => out.push(("timeline", format!("{} (removed)", ta.id))),
+            None => out.push(ch("timeline", format!("{} (removed)", ta.id))),
         }
     }
     for tb in &b.timelines {
         if !a.timelines.iter().any(|t| t.id == tb.id) {
-            out.push(("timeline", format!("{} (added)", tb.id)));
+            out.push(ch("timelineAdded", format!("{} (added)", tb.id)));
         }
     }
     Ok(out)
 }
 
 impl Cx<'_> {
-    pub(super) fn unchanged_except(&self, kinds: &[String]) -> Outcome {
+    pub(super) fn unchanged_except(&self, kinds: &[String], range: Option<&TimeRange>) -> Outcome {
         for k in kinds {
             if !ITEM_KINDS.contains(&k.as_str()) && !OTHER_KINDS.contains(&k.as_str()) {
                 return Err(format!(
@@ -323,21 +347,57 @@ impl Cx<'_> {
                 ));
             }
         }
+        let window = match range {
+            None => None,
+            Some(r) => {
+                if !kinds.iter().any(|k| k == "gain") {
+                    return Err(
+                        "`range` confines `gain` changes; list `gain` in `kinds` to use it".into(),
+                    );
+                }
+                Some(range_s(*r)?)
+            }
+        };
         let Some(setup) = self.inputs.setup else {
             return fail("no setup snapshot (setup.json) was given");
         };
         let all = changes(&setup.snapshot, self.project())?;
         let allowed: BTreeSet<&str> = kinds.iter().map(String::as_str).collect();
-        let bad: Vec<String> = all
-            .iter()
-            .filter(|(k, _)| !allowed.contains(k))
-            .map(|(k, at)| format!("{k} changed at {at}"))
-            .collect();
-        let list = if kinds.is_empty() {
+        let main = self.project().timelines.first().map(|t| t.id.as_str());
+        let mut bad = Vec::new();
+        for c in &all {
+            if !allowed.contains(c.kind) {
+                bad.push(format!("{} changed at {}", c.kind, c.at));
+            } else if c.kind == "gain"
+                && let Some((a, b)) = window
+            {
+                match c.gain_on.as_deref() {
+                    None => bad.push(format!("gain changed at {}, outside any range", c.at)),
+                    Some(tl) if Some(tl) != main => bad.push(format!(
+                        "gain changed at {}, not on the main timeline (outside {})",
+                        c.at,
+                        fmt_range(a, b)
+                    )),
+                    Some(_) => {}
+                }
+            }
+        }
+        if let Some((a, b)) = window
+            && let Some(diff) = audio::outside(&setup.snapshot, self.project(), a, b)?
+        {
+            bad.push(format!(
+                "audio outside {} differs from setup: {diff}",
+                fmt_range(a, b)
+            ));
+        }
+        let mut list = if kinds.is_empty() {
             "nothing".to_string()
         } else {
             kinds.join(", ")
         };
+        if let Some((a, b)) = window {
+            list.push_str(&format!(" (gain heard only in {})", fmt_range(a, b)));
+        }
         if bad.is_empty() {
             return pass(format!(
                 "{} change(s) since setup, all of {list}",
