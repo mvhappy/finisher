@@ -414,7 +414,7 @@ describe("agent store", () => {
   });
 
   test("statement_budget", { timeout: 120_000 }, async () => {
-    // Load-sensitive (TASKS.md pattern): strict p99 ≤ 5 ms only with FIN_STRICT_TIMING=1;
+    // Load-sensitive (the repository pattern): strict p99 ≤ 5 ms only with FIN_STRICT_TIMING=1;
     // otherwise every median ≤ 1 ms and every p99 ≤ 50 ms. The full 10k/1M run is the script's.
     const strict = process.env.FIN_STRICT_TIMING === "1";
     const r = await measureAgentStoreBudget(mkdtempSync(join(dir, "budget-")), 2000, 200_000);

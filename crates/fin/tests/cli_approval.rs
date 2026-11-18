@@ -37,9 +37,12 @@ fn wait_timeout_is_pending_exit_8() {
     let listed = ok(host.agent(&s, &ws, &["approval", "ls", "--status", "open"]));
     assert_eq!(listed["approvals"][0]["id"], id.as_str(), "{listed}");
 
-    // Allowed: exit 0 (a longer --timeout is capped at 90 s, not refused).
+    // A --timeout past 90 s is refused, as every --timeout out of range (CLI-8; it was capped).
+    let long = host.agent(&s, &ws, &["approval", "wait", &id, "--timeout", "600"]);
+    assert_eq!(long.json["error"]["code"], "USAGE", "{}", long.stdout);
+    // Allowed: exit 0.
     host.request(json!({ "op": "answer", "id": id, "decision": "allow" }));
-    let allowed = ok(host.agent(&s, &ws, &["approval", "wait", &id, "--timeout", "600"]));
+    let allowed = ok(host.agent(&s, &ws, &["approval", "wait", &id, "--timeout", "90"]));
     assert_eq!(allowed["approval"]["decision"], "allow", "{allowed}");
 
     // The grant is one-time and exact: the same command goes through once, then asks again.

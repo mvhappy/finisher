@@ -4,11 +4,13 @@
 //! A file that starts with the EBML magic is read by the WebM/Matroska demuxer ([`webm`]) into
 //! the same tracks.
 
-mod aac;
+pub mod aac;
+mod audio;
 mod codec_config;
 mod colour;
 mod edit_list;
 mod fragment;
+mod itunes;
 mod matrix;
 mod reader;
 mod table;
@@ -18,8 +20,8 @@ use std::io::{Read, Seek, SeekFrom};
 
 use fin_core::{CoreError, Rational};
 use fin_media::{
-    AudioCodec, AudioTrackInfo, Chroma, ColourTags, ContainerKind, HdrInfo, IgnoredTrack,
-    MediaInfo, Rotation, SampleTable, Size, VideoCodec, VideoTrackInfo, display_size,
+    Chroma, ColourTags, ContainerKind, HdrInfo, IgnoredTrack, MediaInfo, Rotation, SampleTable,
+    Size, VideoCodec, VideoTrackInfo, display_size,
 };
 use mp4_atom::{Ftyp, Mdhd, Mvhd, Tkhd};
 use serde_json::json;
@@ -27,8 +29,9 @@ use serde_json::json;
 use self::codec_config::Entry;
 pub use self::codec_config::sei::{in_band_hdr, sei_hdr};
 use self::colour::ColrInfo;
+pub use self::edit_list::AudioRun;
 use self::edit_list::Edit;
-use self::reader::{BoxHeader, Reader, be_u32, decode};
+use self::reader::{BoxHeader, Reader, decode};
 use self::table::{Boxes, Sample};
 use crate::error::{corrupt, invalid, io, limit, unsupported_container};
 use crate::{CodecConfig, Limits, TrackRef};
@@ -110,9 +113,24 @@ pub struct AudioTrack {
     pub timescale: u32,
     pub config: CodecConfig,
     samples: Vec<Sample>,
+    runs: Vec<AudioRun>,
+    presented: u64,
 }
 
 impl AudioTrack {
+    /// What the track presents, in samples at its rate ([`AudioRun`]): one run from the
+    /// priming to the padding for most files, one per edit with media in it for an edit list
+    /// of several (none when nothing is presented).
+    pub fn runs(&self) -> &[AudioRun] {
+        &self.runs
+    }
+
+    /// The frames the track presents, in samples at its rate: its runs and the silence before,
+    /// between and after them (an empty edit, the last one included).
+    pub fn presented(&self) -> u64 {
+        self.presented
+    }
+
     pub fn sample_count(&self) -> usize {
         self.samples.len()
     }
@@ -305,21 +323,6 @@ fn rates(table: &SampleTable) -> (Rational, bool) {
     )
 }
 
-/// `sgpd` `roll` distance (in samples of one AAC frame), if any.
-fn roll(rd: &mut Reader<impl Read + Seek>, b: &Boxes) -> Result<Option<i16>, CoreError> {
-    let Some(h) = &b.sgpd else { return Ok(None) };
-    let body = rd.body(h)?;
-    if body.get(4..8) != Some(b"roll") || body.first() != Some(&1) {
-        return Ok(None);
-    }
-    // Version 1: default_length, entry_count, then (description_length if 0) roll_distance.
-    let len = be_u32(&body, 8).unwrap_or(0);
-    let at = if len == 0 { 20 } else { 16 };
-    Ok(body
-        .get(at..at + 2)
-        .map(|b| i16::from_be_bytes([b[0], b[1]])))
-}
-
 type Parsed = (MediaInfo, Option<VideoTrack>, Option<AudioTrack>);
 
 fn parse<R: Read + Seek>(r: &mut R, limits: Limits) -> Result<Parsed, CoreError> {
@@ -470,59 +473,12 @@ fn parse<R: Read + Seek>(r: &mut R, limits: Limits) -> Result<Parsed, CoreError>
     let mut audio_info = None;
     if let Some(i) = ai {
         let samples = std::mem::take(&mut traks[i].samples);
-        let t = &traks[i];
-        if let Some(stsd) = t.boxes.stsd {
-            let e = codec_config::entry(&mut rd, &stsd, false, 6)?;
-            let (channels, rate) = e.audio.unwrap_or((0, 0));
-            // The sample entry's rate, else the AAC config's; the media timescale only as a last
-            // resort (a time unit, which a file may set to anything).
-            let rate = Some(rate)
-                .filter(|r| *r > 0)
-                .or_else(|| match &e.config {
-                    CodecConfig::Aac { esds } => aac::sample_rate(esds),
-                    _ => None,
-                })
-                .unwrap_or(t.timescale);
-            let (mut priming, shown) =
-                edit_list::audio_timing(&samples, &t.edits, t.timescale, movie_ts);
-            let to_samples =
-                |ticks: u64| (ticks as u128 * rate as u128 / t.timescale.max(1) as u128) as u64;
-            priming = to_samples(priming);
-            if t.edits.is_empty() {
-                priming = match (e.pre_skip, roll(&mut rd, &t.boxes)?) {
-                    (Some(p), _) => p as u64,
-                    (None, Some(r)) if r < 0 => (-(r as i64)) as u64 * 1024,
-                    _ => 0,
-                };
-            }
-            let total: u64 = to_samples(samples.iter().map(|s| s.duration as u64).sum());
-            let padding = total
-                .saturating_sub(priming)
-                .saturating_sub(to_samples(shown));
-            if t.timescale > 0 {
-                duration = duration.max(Rational::new(
-                    shown.min(i64::MAX as u64) as i64,
-                    t.timescale as i64,
-                )?);
-            }
-            audio_info = Some(AudioTrackInfo {
-                codec: AudioCodec::from_fourcc(&e.fourcc),
-                fourcc: String::from_utf8_lossy(&e.fourcc).into_owned(),
-                sample_rate: rate,
-                channels,
-                priming: priming.min(u32::MAX as u64) as u32,
-                padding: if t.edits.is_empty() {
-                    0
-                } else {
-                    padding.min(u32::MAX as u64) as u32
-                },
-            });
-            audio = Some(AudioTrack {
-                track: TrackRef(t.id),
-                timescale: t.timescale,
-                config: e.config,
-                samples,
-            });
+        if let Some((info, track, d)) =
+            audio::track(&mut rd, &traks[i], samples, movie_ts, &moov_parts)?
+        {
+            duration = duration.max(d);
+            audio_info = Some(info);
+            audio = Some(track);
         }
     }
     let info = MediaInfo {

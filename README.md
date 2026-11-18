@@ -33,6 +33,18 @@ their build scripts, not in clippy. A check-only run can skip the SVT-AV1 C buil
 `FIN_SVT_CHECK_ONLY=1`, but rav1d still needs nasm, so install it (`apt install nasm`, or extract
 the `.deb` into a user directory and add its `usr/bin` to `PATH`).
 
+Commit messages: `pnpm gates` checks every subject in the commits not yet landed against
+Conventional Commits (`merge: <what> into <where>` for merges; git's own `Merge branch '…'`,
+`Merge remote-tracking branch '…'` and `Merge commit '…'` pass too) and refuses `wip` commits
+(`scripts/check-commit-messages.mjs`). The range is
+`$FIN_GATE_BASE..$FIN_GATE_HEAD`; FIN_GATE_HEAD defaults to `HEAD` and FIN_GATE_BASE to the first
+of `home/sp4c-edit-breadth`, `origin/sp4c-edit-breadth` and `origin/main` that exists, so history
+already on the integration branch never fails a run. CI sets both to the push's or the PR's range.
+
+Timing: tests assert their absolute latency budgets only with `FIN_STRICT_TIMING=1` (a quiet
+machine; it also shrinks vitest's timeouts to 5 s and 10 s). The nightly `strict-timing` job
+(`.github/workflows/nightly.yml`) runs every test file that reads it with it set.
+
 Secrets: a server keeps its identity key and the data key of stored provider keys in the OS
 keychain when it answers without a prompt, else in files in its private data folder
 (`FIN_SECRETS=auto|keychain|file`; `FIN_SECRETS_KEY_FILE` encrypts the files). The tests, the
@@ -575,11 +587,16 @@ fin merge <branch>                           # take its work into your branch
   sandbox, until Node ships libuv's fix. Warm media workers run cold there under the sandbox.
 
 **Claude Code.** A session can instead drive the Claude Code CLI you already have installed
-(version 2.1.321 or later; Finisher never bundles it), on **your own sign-in**. It is off until
-you set `agents.claudeCode.enabled` to `true` in `settings.json` (and `agents.claudeCode.path` if
-`claude` is not on the server's `PATH`). Sign in once, in a terminal on the server: the command
+(version 2.1.321 or later; Finisher never bundles it), on **your own sign-in**. It is on by
+default; set `agents.claudeCode.enabled` to `false` in `settings.json` to turn it off (and
+`agents.claudeCode.path` if `claude` is not on the server's `PATH`). The bundled Codex has the same
+switch, `agents.codex.enabled`, also on by default. Off, a harness's `finisherd agent providers`
+line says so, detection never runs the CLI, and sessions refuse to start on it; a value other
+than `true` or `false` counts as off. While Claude Code has documented residual risks, its
+providers line and each session start on it list them as a warning. Sign in once, in a terminal on the server: the command
 below only prints what to run, runs nothing, and Finisher never reads, copies or stores the
-credential (the CLI keeps its own sign-in store in a folder under the server's data).
+credential. Detection and sign-in use the CLI's own home, as the plain CLI does: `~/.claude`
+(or `CLAUDE_CONFIG_DIR` if you set it) for Claude Code, `~/.codex` (or `CODEX_HOME`) for Codex.
 
 ```bash
 finisherd provider signin claudeCode             # prints the command; run it yourself, then answer the CLI's login
@@ -609,7 +626,7 @@ finisherd provider signout claudeCode            # prints the logout command
 - If the Claude Code account on the server changes without you running the sign-in command,
   new sessions are refused with `PROVIDER_ACCOUNT_CHANGED` until you confirm it.
 - Not yet validated on macOS and Windows, or against the CLI's token refresh under the sandbox;
-  whether subscription use this way fits Anthropic's terms is open (see `TASKS.md`), which is
+  whether subscription use this way fits Anthropic's terms is open (Gitea issue #91), which is
   why it is off by default.
 
 **Rules, approvals and subagents.** Command rules (`allow`, `ask` or `deny` on a command

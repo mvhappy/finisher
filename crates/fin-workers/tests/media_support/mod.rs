@@ -55,10 +55,30 @@ pub fn gpu_or_skip(test: &str) -> bool {
     }
 }
 
+/// [`gpu_or_skip`] for a platform-codec row: `FIN_REQUIRE_PLATFORM_CODECS=1` requires the GPU
+/// too, so a required row cannot pass untested on a machine whose GPU did not open.
+pub fn platform_gpu_or_skip(test: &str) -> bool {
+    if std::env::var("FIN_REQUIRE_PLATFORM_CODECS").as_deref() == Ok("1") {
+        if let Err(e) = Gpu::from_env(false) {
+            panic!("{test}: FIN_REQUIRE_PLATFORM_CODECS=1 but no GPU adapter ({e})")
+        }
+        return true;
+    }
+    gpu_or_skip(test)
+}
+
 /// The decoder the worker opens for the fixtures' 8-bit 4:2:0 AV1 clips (the first of
-/// `fin_codecs::probe::backends()`: VideoToolbox on an Apple M3 or later, else dav1d): its
+/// `fin_codecs::probe::backends()`: VideoToolbox on an Apple M3 or later, Microsoft's Media
+/// Foundation decoder on Windows with the AV1 Video Extension, else dav1d): its
 /// name, vendor class (part of every cache key) and whether it decodes in hardware.
 pub fn av1_decoder() -> (&'static str, fin_media::backend::VendorClass, bool) {
+    av1_decoder_avoiding(None)
+}
+
+/// [`av1_decoder`] of a job told to avoid the backend `avoid` (the first other candidate).
+pub fn av1_decoder_avoiding(
+    avoid: Option<&str>,
+) -> (&'static str, fin_media::backend::VendorClass, bool) {
     let s = fin_codecs::StreamDesc {
         codec: fin_media::VideoCodec::Av1,
         profile: Some(fin_media::jobs::Profile::Main),
@@ -66,14 +86,16 @@ pub fn av1_decoder() -> (&'static str, fin_media::backend::VendorClass, bool) {
         chroma: fin_media::Chroma::Yuv420,
     };
     let backends = fin_codecs::probe::backends();
-    let d = backends.decoder_candidates(&s, None)[0].clone();
+    let d = (backends.decoder_candidates(&s, None).into_iter())
+        .find(|d| Some(d.entry().name) != avoid)
+        .expect("an AV1 decoder");
     (d.entry().name, d.entry().class, d.hw())
 }
 
 /// Who tone-maps an HDR AV1 fixture: the OS when VideoToolbox decodes it (6B-1 Task 4), else
-/// the shader (Task 10).
+/// the shader (Task 10; Media Foundation, class `os` too, gives HDR as decoded: Task 6).
 pub fn hdr_mapping() -> fin_media::jobs::ToneMapped {
-    if av1_decoder().1 == fin_media::backend::VendorClass::Os {
+    if av1_decoder().0 == "videotoolbox" {
         fin_media::jobs::ToneMapped::Os
     } else {
         fin_media::jobs::ToneMapped::Shader

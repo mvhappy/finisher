@@ -77,6 +77,7 @@ fn one(gain: GainSegment, pan: PanSegment) -> AudioPlan {
             gain: vec![gain],
             pan: vec![pan],
             effects: vec![],
+            pre_roll: None,
         }],
     }
 }

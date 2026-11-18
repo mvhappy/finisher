@@ -50,6 +50,8 @@ export class Graph {
   constructor(doc) {
     this.packages = new Map(doc.packages.map((p) => [p.id, p]));
     this.members = new Set(doc.workspace_members ?? []);
+    /** The resolve nodes as cargo wrote them (their `features` are the enabled ones). */
+    this.nodes = doc.resolve?.nodes ?? [];
     this.edges = new Map();
     for (const node of doc.resolve?.nodes ?? []) {
       const parent = this.packages.get(node.id);

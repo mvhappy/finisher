@@ -1,5 +1,6 @@
 //! `fake-claude` loads what a real CLI would from the paths it is given and reports every
-//! planted canary it read (plan 7D Task 14: the matrix of Task 0 Step 3).
+//! planted canary it read (plan 7D Task 14: the matrix of Task 0 Step 3; Task 19 Step 0: the
+//! project's memory files and `.mcp.json` follow `--setting-sources`).
 
 mod common;
 
@@ -10,8 +11,8 @@ use std::process::{Command, Stdio};
 use common::{BASE_ARGS, BIN, Dir};
 use serde_json::Value;
 
-/// A planted tree: the user's home, a per-session config dir, the sign-in home with its store,
-/// and a project whose workspace is the working directory.
+/// A planted tree: the user's home (signed in), a separate config dir, and a project whose
+/// workspace is the working directory.
 struct Planted {
     dir: Dir,
 }
@@ -35,19 +36,17 @@ impl Planted {
                 "local_settings",
             ),
             ("p/workspace/s1/.claude/CLAUDE.md", "dot_claude_memory"),
+            ("p/workspace/s1/CLAUDE.local.md", "workspace_local_memory"),
             ("p/workspace/s1/.mcp.json", "project_mcp"),
+            ("p/.mcp.json", "project_mcp_above"),
             ("home/.claude/settings.json", "home_settings"),
             ("home/.claude/CLAUDE.md", "home_memory"),
             ("home/.claude.json", "home_state"),
-            ("signin/settings.json", "signin_settings"),
-            ("signin/CLAUDE.md", "signin_memory"),
-            ("signin/.claude/settings.json", "signin_dot_claude"),
-            ("signin/.claude.json", "signin_profile"),
         ] {
             p.plant(rel, tag);
         }
-        // The store's file holds a credential, not a canary; the config dir is empty.
-        p.write("signin/store/.credentials.json", "{}");
+        // The sign-in holds a credential, not a canary; the config dir is empty.
+        p.write("home/.claude/.credentials.json", "{}");
         std::fs::create_dir_all(p.path("cfg")).unwrap();
         p
     }
@@ -112,7 +111,7 @@ fn set(tags: &[&str]) -> BTreeSet<String> {
     tags.iter().map(|t| (*t).to_owned()).collect()
 }
 
-/// Where each applying load came from (`cwd`, `config`, `store`, ...), without repeats.
+/// Where each applying load came from (`cwd`, `config`, `home`, ...), without repeats.
 fn places(loads: &[Value]) -> BTreeSet<String> {
     applied(loads)
         .map(|l| l["where"].as_str().unwrap().to_owned())
@@ -195,11 +194,13 @@ fn a_bare_launch_loads_every_planted_source() {
             "project_agents",
             "project_settings_above",
             "workspace_memory",
+            "workspace_local_memory",
             "workspace_agents",
             "dot_claude_memory",
             "project_settings",
             "local_settings",
             "project_mcp",
+            "project_mcp_above",
             "home_settings",
             "home_memory",
             "home_state",
@@ -210,45 +211,55 @@ fn a_bare_launch_loads_every_planted_source() {
 #[test]
 fn finishers_launch_lets_nothing_planted_through() {
     let p = Planted::new();
-    // The flags and environment Finisher gives (plan 7D Decisions 1 and 5), with the user's
-    // real home as `HOME` (a session's own is a different matter, Task 0) and the sign-in home
-    // reachable only through its store.
-    let env = [
-        ("HOME", p.path("home")),
-        ("CLAUDE_CONFIG_DIR", p.path("cfg")),
-        ("CLAUDE_SECURESTORAGE_CONFIG_DIR", p.path("signin/store")),
-        ("CLAUDE_CODE_DISABLE_CLAUDE_MDS", PathBuf::from("1")),
-    ];
-    let (got, loads) = p.run(&["--setting-sources", "user", "--strict-mcp-config"], &env);
-    assert_eq!(got, set(&[]), "{loads:#?}");
-    // Only the CLI's own places are applied: its (empty) config dir and the store; never the
-    // user's home, the project, a parent directory or the rest of the sign-in home.
-    assert_eq!(places(&loads), set(&["config", "store"]), "{loads:#?}");
+    // The flags and environment Finisher gives since plan 7D Task 19: the user's own home as
+    // `HOME` (no `CLAUDE_CONFIG_DIR`), `--setting-sources user`, no `--strict-mcp-config`, no
+    // `CLAUDE_CODE_DISABLE_CLAUDE_MDS` (verified on 2.1.321, Task 19 Step 0).
+    let env = [("HOME", p.path("home"))];
+    let (got, loads) = p.run(&["--setting-sources", "user"], &env);
+    // The user's own configuration applies; nothing the workspace, the project or a parent holds.
+    assert_eq!(
+        got,
+        set(&["home_settings", "home_memory", "home_state"]),
+        "{loads:#?}"
+    );
+    assert_eq!(places(&loads), set(&["config", "home"]), "{loads:#?}");
     let files: BTreeSet<&str> = applied(&loads)
         .map(|l| l["file"].as_str().unwrap())
         .collect();
     assert_eq!(
         files,
-        [".claude.json", ".credentials.json", "settings.json"].into()
+        [
+            ".claude.json",
+            ".credentials.json",
+            "CLAUDE.md",
+            "settings.json"
+        ]
+        .into()
     );
+    // ... also with `enableAllProjectMcpServers: true` in the user's settings (Step 0, run B).
+    p.write(
+        "home/.claude/settings.json",
+        "{\"enableAllProjectMcpServers\": true, \"note\": \"FIN_CANARY_home_settings\"}",
+    );
+    let (again, _) = p.run(&["--setting-sources", "user"], &env);
+    assert_eq!(again, got);
     // ... while the reads Task 0 saw are still attempted (the workspace's planted settings are
     // read, not applied), and the parents' `.claude/` listed.
     assert_task0_attempts(&p, &loads);
 }
 
 #[test]
-fn restricted_reads_no_configuration_but_the_state_and_the_store() {
+fn restricted_reads_no_configuration_but_the_state_and_the_sign_in() {
     let p = Planted::new();
     let env = [
         ("HOME", p.path("home")),
         ("CLAUDE_CONFIG_DIR", p.path("cfg")),
-        ("CLAUDE_SECURESTORAGE_CONFIG_DIR", p.path("signin/store")),
         ("CLAUDE_CODE_DISABLE_CLAUDE_MDS", PathBuf::from("1")),
     ];
     let (got, loads) = p.run(&["--restricted"], &env);
     assert_eq!(got, set(&[]));
     assert_eq!(applied(&loads).count(), 2, "{loads:#?}");
-    assert_eq!(places(&loads), set(&["config", "store"]));
+    assert_eq!(places(&loads), set(&["config"]));
     assert_task0_attempts(&p, &loads);
 }
 
@@ -313,18 +324,32 @@ fn each_switch_turns_off_its_own_sources() {
             "project_settings",
             "local_settings",
             "project_mcp",
+            "project_mcp_above",
             "home_settings",
             "home_state"
         ])
     );
-    // `--setting-sources user` alone: the project's and local settings are unread.
+    // `--setting-sources user` alone (Task 19 Step 0): the project's and local settings, its
+    // memory files and every `.mcp.json` are unread; the user's own load.
     let (got, _) = p.run(&["--setting-sources", "user"], &home);
-    assert!(!got.contains("project_settings") && !got.contains("local_settings"));
-    assert!(
-        got.contains("home_settings")
-            && got.contains("project_mcp")
-            && got.contains("project_memory")
-    );
+    for no in [
+        "project_settings",
+        "local_settings",
+        "project_mcp",
+        "project_mcp_above",
+        "project_memory",
+        "workspace_memory",
+        "workspace_local_memory",
+        "dot_claude_memory",
+        "workspace_agents",
+    ] {
+        assert!(!got.contains(no), "{no}");
+    }
+    assert!(got.contains("home_settings") && got.contains("home_memory"));
+    // `--setting-sources user,project`: the project's memory and `.mcp.json`, not `local`'s.
+    let (got, _) = p.run(&["--setting-sources", "user,project"], &home);
+    assert!(got.contains("project_mcp") && got.contains("workspace_memory"));
+    assert!(!got.contains("workspace_local_memory") && !got.contains("local_settings"));
     // `--strict-mcp-config` alone: `.mcp.json` is unread.
     let (got, _) = p.run(&["--strict-mcp-config"], &home);
     assert!(!got.contains("project_mcp") && got.contains("project_settings"));

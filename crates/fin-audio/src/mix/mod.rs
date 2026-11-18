@@ -25,14 +25,26 @@
 //! - **Streaming:** [`Mixer::render`] fills blocks of any length from the plan's `from` on, and
 //!   the output does not depend on the block lengths: control intervals are a function of the
 //!   sample index, the stretcher and the effects carry their state across blocks, and each
-//!   item's state starts at its first sample.
+//!   item's state starts at its first sample, or at its pre-roll's.
+//! - **Ranges (audit RENDER-3, D6):** the output does not depend on where the plan's range
+//!   starts either, within the bound spec §8.2 states. An item the range clips carries a
+//!   `preRoll`: its source anchor, WSOLA's grain grid, its effect blocks and its detectors'
+//!   windows are anchored at its origin (its first sample in the full mix), and its effects and
+//!   stretch run from about 500 ms before the range, their output dropped ([`item`]; in steps
+//!   before the first block with [`Mixer::warm`], else at the item's first block). The
+//!   range is then the full mix bit for bit when the pre-roll reaches the origin; past that,
+//!   effects match up to their state's convergence, WSOLA once the two runs' grain offsets meet.
 //! - **Memory:** an item frees its buffers once it has ended, and a source is dropped (closed)
 //!   once every item reading it has ended, so a long plan holds only what is still to play.
 //! - A source missing from the map is silent and listed by [`Mixer::missing`]; an effect of a
 //!   kind the engine does not know is skipped and listed by [`Mixer::skipped_effects`].
+//! - **Non-finite samples** a source answers (NaN, ±inf) are silence from the read on, before
+//!   any effect sees them, and counted by [`Mixer::non_finite`] (readiness audit RENDER-2).
 
 pub(crate) mod curves;
 mod item;
+
+pub use item::{WARM_CHUNK, WARM_INPUT, warm_input_max};
 mod pan;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -137,6 +149,21 @@ impl Mixer {
         Ok(())
     }
 
+    /// Runs at most `frames` more output frames of each item's pre-roll, in reads of at most
+    /// `frames` (and [`warm_input_max`] source frames; `render` runs what is left at the item's
+    /// first block), answering whether every pre-roll is done. Warming in steps of any size
+    /// before rendering changes nothing in the output; it only moves the work out of the blocks
+    /// (a real-time caller warms outside its audible quantum). Errors as `render`'s.
+    pub fn warm(&mut self, frames: usize) -> Result<bool, CoreError> {
+        let mut done = true;
+        for item in &mut self.items {
+            if let Some(src) = self.sources.get_mut(&item.asset) {
+                done &= item.warm(src.as_mut(), frames)?;
+            }
+        }
+        Ok(done)
+    }
+
     /// The frames the items hold allocated (their read and stretch buffers): an item that has
     /// ended holds none (6C Task 21 review S2).
     pub fn buffered_frames(&self) -> usize {
@@ -157,6 +184,16 @@ impl Mixer {
     /// skipped, so their items play without them.
     pub fn skipped_effects(&self) -> &[SkippedEffect] {
         &self.skipped
+    }
+
+    /// The NaN and ±inf samples each source answered so far, by asset (sorted; only those
+    /// with any): the mixer read them as silence (readiness audit RENDER-2).
+    pub fn non_finite(&self) -> Vec<(String, u64)> {
+        let mut by: BTreeMap<&str, u64> = BTreeMap::new();
+        for it in self.items.iter().filter(|it| it.non_finite > 0) {
+            *by.entry(&it.asset).or_default() += it.non_finite;
+        }
+        by.into_iter().map(|(a, n)| (a.to_string(), n)).collect()
     }
 
     /// The assets the plan names but no source was given for (sorted, once each); their items

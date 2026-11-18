@@ -469,7 +469,10 @@ describe("a real export (fin-workers media)", () => {
       // emptied `out/` (5C) from frame 0.
       const out = join(r.serverData, "jobs", v.id, "out");
       await until(() => (existsSync(out) && readdirSync(out).includes("export.mp4")) || r.t.jobs.get(v.id)?.finishedAt !== undefined, 300_000);
-      expect(r.t.jobs.get(v.id)?.finishedAt).toBeUndefined();
+      // Progress comes before the GPU is asked for, so a host without an adapter fails here.
+      const begun = r.t.jobs.get(v.id);
+      if (begun?.finishedAt !== undefined && noGpu(begun)) return;
+      expect(begun?.finishedAt).toBeUndefined();
       hostOf(r.t.engine).killProcForTest?.(proc);
       const done = await waitThroughBackoff(r.t, clock, v.id, [], 600_000);
       expect(done.error).toBeUndefined();

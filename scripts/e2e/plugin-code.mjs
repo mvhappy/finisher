@@ -33,6 +33,7 @@ import { finAsync } from "./auth-lib.mjs";
 import { waitSession } from "./agent-lib.mjs";
 import { TEST_NATIVE_DIR, writeFixture } from "./fixture.mjs";
 import { API, PLATFORM, TITLE, alive, examplesRunHere, filesHolding, stageExamples, stageProbe, startOrigin } from "./plugin-code-lib.mjs";
+import { withAgentsOff } from "./cli-guard.mjs";
 
 const step = (n, text) => log(`step ${n}: ${text}`);
 const SWITCHES = ["FIN_DIAGNOSTICS", "FIN_TRAINING", "DO_NOT_TRACK"];
@@ -71,7 +72,7 @@ export async function run() {
   const resolveFile = join(tmp, "resolve.json");
   mkdirSync(work, { recursive: true });
   mkdirSync(sd, { recursive: true, mode: 0o700 });
-  writeFileSync(join(sd, "settings.json"), `${JSON.stringify({ agents: { finPath: FIN }, fonts: { autoFetch: false } })}\n`);
+  writeFileSync(join(sd, "settings.json"), `${JSON.stringify(withAgentsOff({ agents: { finPath: FIN }, fonts: { autoFetch: false } }))}\n`);
   const resolveTo = (addresses) => writeFileSync(resolveFile, JSON.stringify(addresses));
   resolveTo(["127.0.0.1"]);
   // The fake harness: every run waits for an answer that never comes, so the root session can

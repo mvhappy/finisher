@@ -15,6 +15,7 @@ pub(super) fn check(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
         PluginKind::Code => code_kind(m, out),
     }
     models(m, out);
+    super::models::check(m, out);
     compatibility(m, ctx, out);
 }
 
@@ -97,6 +98,9 @@ fn content_kind(m: &Manifest, out: &mut Vec<Invalid>) {
     if m.contributes.hooks.as_ref().is_some_and(|h| !h.is_empty()) {
         refuse("/contributes/hooks", "contentHooks", "hooks");
     }
+    if !m.contributes.analyzers.is_empty() {
+        refuse("/contributes/analyzers", "contentAnalyzers", "analyzers");
+    }
     if m.contributes.is_empty() {
         out.push(Invalid::manifest(
             "/contributes",
@@ -164,7 +168,7 @@ fn has_minimum(req: &VersionReq) -> bool {
         .any(|c| !matches!(c.op, Op::Less | Op::LessEq) && !(c.op == Op::Wildcard && c.major == 0))
 }
 
-fn hex64(s: &str) -> bool {
+pub(super) fn hex64(s: &str) -> bool {
     s.len() == 64
         && s.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
@@ -189,9 +193,7 @@ fn models(m: &Manifest, out: &mut Vec<Invalid>) {
         if !id_ok {
             bad("id", "an id is 1 to 128 of [a-z0-9-_.]");
         }
-        if !https_url(&model.url) {
-            bad("url", "the URL is not https");
-        }
+        // The source (`url` or `files`) is `models::check`'s.
         if !hex64(&model.sha256) {
             bad("sha256", "sha256 is 64 lowercase hex digits");
         }

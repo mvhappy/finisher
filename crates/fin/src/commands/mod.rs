@@ -6,6 +6,7 @@ pub mod agent;
 pub mod approval;
 pub mod asset;
 pub mod bin;
+pub mod bounded;
 pub mod branch;
 mod builder;
 pub mod cache;
@@ -203,7 +204,10 @@ fn same_command(planned: &[Op], committed: &[Op]) -> bool {
         })
 }
 
+/// `details {txId, rev, committedOps, committedOpsTotal}`: at most 20 of the other commit's ops
+/// (readiness audit CLI-7, `error_bounds`).
 fn idem_key_reused(committed: &CommittedTx) -> CoreError {
+    let (ops, total) = crate::error_bounds::committed_ops(&committed.tx.ops);
     CoreError::new(
         "IDEM_KEY_REUSED",
         format!(
@@ -214,9 +218,30 @@ fn idem_key_reused(committed: &CommittedTx) -> CoreError {
     .with_details(json!({
         "txId": committed.tx.tx_id,
         "rev": committed.rev,
-        "committedOps": committed.tx.ops,
+        "committedOps": ops,
+        "committedOpsTotal": total,
     }))
     .with_fix("use a new --idem-key for a different command")
+}
+
+/// `IDEM_KEY_REUSED` for a key that committed to another branch than `requested` (the id this
+/// attempt's branch reference resolves to): the store's answer to the same commit (D3, NODE-7),
+/// `details {txId, rev, branch, requestedBranch}`.
+pub(crate) fn idem_key_on_another_branch(committed: &CommittedTx, requested: &str) -> CoreError {
+    CoreError::new(
+        "IDEM_KEY_REUSED",
+        format!(
+            "--idem-key {} already committed to branch {} at rev {}, not to {requested}",
+            committed.tx.tx_id, committed.tx.branch, committed.rev
+        ),
+    )
+    .with_details(json!({
+        "txId": committed.tx.tx_id,
+        "rev": committed.rev,
+        "branch": committed.tx.branch,
+        "requestedBranch": requested,
+    }))
+    .with_fix("use a new --idem-key for a commit to another branch")
 }
 
 /// `blake3:<hex>` of the command input `inputs` (`[{cmd, args}]`, keys sorted): what
@@ -403,3 +428,6 @@ mod tests;
 
 #[cfg(test)]
 mod builder_tests;
+
+#[cfg(test)]
+mod error_bound_tests;

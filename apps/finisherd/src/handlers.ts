@@ -22,7 +22,7 @@ import { AuditTag } from "./control/audit.ts";
 import { ConnectionRegistryTag, ConnectionsTag } from "./connections.ts";
 import { issueChallenge, mayChallenge, noteMinted } from "./auth/challenges.ts";
 import { actorFor, type CallMeta, Diagnostics } from "./diagnostics.ts";
-import { attemptJson, finError, toFinError } from "./errors.ts";
+import { finError, toFinError } from "./errors.ts";
 import { agentAsk as agentAskPort } from "./agent/approvals.ts";
 import { AgentCoreTag } from "./agent/core.ts";
 import { withOutcomes } from "./agent/outcomes.ts";
@@ -516,11 +516,8 @@ export const HandlersLive = FinRpcs.toLayer(
       "diagnostics.project": ({ projectId, collect }, options) =>
         guard(
           "diagnostics.project",
-          Effect.andThen(registry.ensure(projectId), () => {
-            const engine = registry.engineOf(projectId);
-            if (engine === undefined) return Effect.fail(finError("PROJECT_NOT_FOUND", `project ${projectId} is not open`, { projectId }));
-            return withCredential(options, (meta) => attemptJson<{ project: string; collect: "default" | "never" }>(() => engine.setCollect(collect, metaJson(meta))));
-          }),
+          // Through the registry's `on` (NODE-5): counted as a call, retried on a reopened engine, evicting a dead one.
+          withCredential(options, (meta) => registry.on<{ project: string; collect: "default" | "never" }>(projectId, (engine) => engine.setCollect(collect, metaJson(meta)))),
         ),
       "diagnostics.consent": ({ purpose, value }, options) =>
         guard(

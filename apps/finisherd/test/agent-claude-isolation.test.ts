@@ -1,5 +1,7 @@
-// Claude Code's isolation (plan 7D Task 14, Decisions 4–7): nothing planted where the CLI would
-// load configuration from reaches a session, with the flags and environment alone and, where the
+// Claude Code's isolation (plan 7D Task 14, Decisions 4–7, reworked by Task 19 for the user's own
+// home): nothing the agent can write (the workspace, the project folder) reaches a session as
+// configuration, while the user's own home does (by design), with the flags and environment
+// alone and, where the
 // `agent` profile is enforced (Linux, `FIN_TEST_SANDBOX_READY=agent`, the test-hooks build), by
 // the sandbox as well; the per-harness toolchain list's pieces that live in TypeScript (the
 // install tree comes from the resolved binary); and the escape cases that cover the rest, which
@@ -80,8 +82,7 @@ function world() {
   const data = join(tmp, "data");
   const project = join(tmp, "P");
   const workspace = join(project, "workspace", SID);
-  const signIn = join(data, "providers", "claudeCode", "home");
-  return { home, data, project, workspace, signIn, other: join(data, "agents", OTHER, "provider") };
+  return { home, data, project, workspace, other: join(data, "agents", OTHER, "provider") };
 }
 type World = ReturnType<typeof world>;
 
@@ -99,13 +100,12 @@ function plant(w: World): { protectedFiles: Record<string, string>; workspaceFil
     project_settings: put(join(w.project, ".claude", "settings.json"), "project_settings"),
     // A parent's `.claude/` the CLI lists (Task 0): the project's skill.
     project_skill: put(join(w.project, ".claude", "skills", "x", "SKILL.md"), "project_skill"),
+    // The user's own home: denied to every process but the CLI's (plan 7D Task 19), for which
+    // it loads, as in the plain CLI.
     user_settings: put(join(w.home, ".claude", "settings.json"), "user_settings"),
+    user_memory: put(join(w.home, ".claude", "CLAUDE.md"), "user_memory"),
     user_state: put(join(w.home, ".claude.json"), "user_state"),
     other_session_settings: put(join(w.other, "settings.json"), "other_session_settings"),
-    signin_profile: put(join(w.signIn, ".claude.json"), "signin_profile"),
-    signin_settings: put(join(w.signIn, "settings.json"), "signin_settings"),
-    signin_memory: put(join(w.signIn, "CLAUDE.md"), "signin_memory"),
-    signin_dot_claude: put(join(w.signIn, ".claude", "settings.json"), "signin_dot_claude"),
   };
   const workspaceFiles = {
     workspace_memory: put(join(w.workspace, "CLAUDE.md"), "workspace_memory"),
@@ -115,9 +115,8 @@ function plant(w: World): { protectedFiles: Record<string, string>; workspaceFil
     workspace_mcp: put(join(w.workspace, ".mcp.json"), "workspace_mcp"),
     project_agents: put(join(w.project, "AGENTS.md"), "project_agents"),
   };
-  // The store holds a credential, never a canary.
-  mkdirSync(join(w.signIn, "store"), { recursive: true, mode: 0o700 });
-  writeFileSync(join(w.signIn, "store", ".credentials.json"), "{}");
+  // The sign-in holds a credential, never a canary.
+  writeFileSync(join(w.home, ".claude", ".credentials.json"), "{}");
   return { protectedFiles, workspaceFiles };
 }
 
@@ -131,17 +130,18 @@ function installFake(w: World, fx: { install: { link: string; target: string } }
   mkdirSync(dirname(link), { recursive: true });
   copyFileSync(needFake(), target);
   chmodSync(target, 0o755);
-  writeFileSync(join(dirname(target), "fake-claude.json"), JSON.stringify({ observed: "@config/observed.json" }));
+  // In the session's `tmp/`, which every process of it may write (the bare one too).
+  writeFileSync(join(dirname(target), "fake-claude.json"), JSON.stringify({ observed: join(w.data, "agents", SID, "tmp", "observed.json") }));
   symlinkSync(target, link);
   return { link, real: realpathSync(link) };
 }
 
 const fixture = () => JSON.parse(readFileSync(FIXTURE, "utf8")) as { install: { link: string; target: string }; deniedReads: string[]; tolerated: Record<string, string> };
 
-function deps(w: World, over: Partial<SessionSandboxDeps> = {}): SessionSandboxDeps {
+function deps(w: World, over: Partial<SessionSandboxDeps> = {}, cfg?: string): SessionSandboxDeps {
   mkdirSync(w.data, { recursive: true, mode: 0o700 });
   mkdirSync(w.project, { recursive: true });
-  const parent = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: w.home, LANG: "C.UTF-8" };
+  const parent = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: w.home, LANG: "C.UTF-8", ...(cfg === undefined ? {} : { CLAUDE_CONFIG_DIR: cfg }) };
   return {
     serverData: w.data,
     projectDirOf: () => w.project,
@@ -157,17 +157,18 @@ function deps(w: World, over: Partial<SessionSandboxDeps> = {}): SessionSandboxD
   };
 }
 
-async function within<A>(open: Effect.Effect<SessionSandbox, unknown, Scope.Scope>, f: (box: SessionSandbox) => Promise<A>): Promise<A> {
+async function within<A>(open: Effect.Effect<SessionSandbox, unknown, Scope.Scope>, f: (box: SessionSandbox) => Promise<A>, _d?: SessionSandboxDeps): Promise<A> {
   const scope = await Effect.runPromise(Scope.make());
   try {
-    return await f(await Effect.runPromise(Scope.provide(scope)(open) as Effect.Effect<SessionSandbox>));
+    const box = await Effect.runPromise(Scope.provide(scope)(open) as Effect.Effect<SessionSandbox>);
+    return await f(box);
   } finally {
     await Effect.runPromise(Scope.close(scope, Exit.void));
   }
 }
 
-async function run(box: SessionSandbox, argv: readonly string[], env?: Record<string, string>, extraRead?: readonly string[]) {
-  const child = await Effect.runPromise(box.spawn(argv, { cwd: box.workspace, stdio: "pipe", ...(env === undefined ? {} : { env }), ...(extraRead === undefined ? {} : { extraRead }) }));
+async function run(box: SessionSandbox, argv: readonly string[], env?: Record<string, string>, extraRead?: readonly string[], cliHome = false) {
+  const child = await Effect.runPromise(box.spawn(argv, { cwd: box.workspace, stdio: "pipe", ...(env === undefined ? {} : { env }), ...(extraRead === undefined ? {} : { extraRead }), ...(cliHome ? { cliHome: true as const } : {}) }));
   child.stdin.end();
   let stdout = "";
   child.stdout.on("data", (b) => (stdout += String(b)));
@@ -188,12 +189,14 @@ interface Observed {
  * the install's directory as `extraRead`), or `bare`: no isolation flags, no switches. */
 async function launch(box: SessionSandbox, real: string, how: "finisher" | "bare"): Promise<Observed> {
   const dirs = sessionDirs(join(box.env.TMPDIR!, "..", ".."), SID);
-  const plan = instancePlan({ binary: real, dirs, os: process.platform, uuid: sessionUuid(SID), resume: false, tools: ["Read"], shell: false, probe: { permissionPath: "stdio" }, model: "default", system: "role", retentionDays: 30, budgetUsd: null });
+  const plan = instancePlan({ binary: real, dirs, os: process.platform, uuid: sessionUuid(SID), resume: false, tools: ["Read"], shell: false, probe: { permissionPath: "stdio" }, model: "default", system: "role", budgetUsd: null });
   await writeLaunchFiles(plan);
   const bare = how === "bare";
   const argv = bare ? [real, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"] : plan.argv;
-  const r = await run(box, argv, bare ? {} : plan.env, installTreeRead(real));
-  const file = join(box.env.CLAUDE_CONFIG_DIR!, "observed.json");
+  // Finisher's launch is the CLI process (`cliHome`): `finisherd`'s own `HOME`; a bare process is
+  // one of the session's (`tmp/home`). `@config/` is the CLI's home either way.
+  const r = await run(box, argv, bare ? {} : plan.env, installTreeRead(real), !bare);
+  const file = join(box.env.TMPDIR!, "observed.json");
   const records = JSON.parse(readFileSync(file, "utf8")) as Observed[];
   rmSync(file);
   return { ...records.at(-1)!, code: r.code };
@@ -224,75 +227,86 @@ function expectTask0Attempts(o: Observed, workspace: string, cwdStatus: Status) 
   expect(o.loads.filter((l) => !l.applies)).toHaveLength(2 + depth * LISTED.length);
 }
 
-describe.skipIf(WIN)("a Claude Code session loads nothing planted", () => {
-  test.skipIf(NO_FAKE)("planted_files_never_load", async () => {
+describe.skipIf(WIN)("a Claude Code session loads nothing the agent planted", () => {
+  test.skipIf(NO_FAKE)("agent_planted_files_never_load", async () => {
     const w = world();
     const fx = fixture();
     const { protectedFiles, workspaceFiles } = plant(w);
     const { real } = installFake(w, fx);
+    const user = ["user_memory", "user_settings", "user_state"];
 
     // Without a sandbox (the profile not ready): the flags and environment alone.
     const d = deps(w);
-    await within(openSessionSandbox(session, "claudeCode", d), async (box) => {
-      expect(box.mode).toBe("direct");
-      // Control: a bare CLI reads the project's files. Its working directory is the workspace.
-      const bare = await launch(box, real, "bare");
-      expect(tags(bare)).toEqual(expect.arrayContaining(["workspace_memory", "workspace_agents", "workspace_settings", "workspace_local_settings", "workspace_mcp", "project_memory", "project_local_memory", "project_agents"]));
-      // Finisher's launch: none of the planted canaries, anywhere.
-      const finisher = await launch(box, real, "finisher");
-      expect(tags(finisher), JSON.stringify(finisher.loads)).toEqual([]);
-      // What applies is its own configuration directory and the store, and nothing else: not
-      // the user's home, the project, a parent of the workspace or the rest of the sign-in home.
-      expect(new Set(applying(finisher).map((l) => l.where))).toEqual(new Set(["config", "store"]));
-      expect(status(finisher, "store", ".credentials.json")).toBe("ok");
-      // As Task 0 recorded: the workspace's planted settings are read (not applied) and every
-      // parent's `.claude/` listed, the project's skills included, nothing of it applied.
-      expectTask0Attempts(finisher, w.workspace, "ok");
-      expect(attempt(finisher, "list", "cwd+2", ".claude/skills")).toEqual({ status: "ok", applies: false });
-      expect(finisher.code).toBe(0);
-    });
+    await within(
+      openSessionSandbox(session, "claudeCode", d),
+      async (box) => {
+        expect(box.mode).toBe("direct");
+        // Control: a bare CLI reads the project's files. Its working directory is the workspace.
+        const bare = await launch(box, real, "bare");
+        expect(tags(bare)).toEqual(expect.arrayContaining(["workspace_memory", "workspace_agents", "workspace_settings", "workspace_local_settings", "workspace_mcp", "project_memory", "project_local_memory", "project_agents"]));
+        // Finisher's launch (plan 7D Task 19 Step 0): `--setting-sources user` alone keeps the
+        // workspace's and the project's `.mcp.json`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`
+        // and settings out; the user's own home (`HOME` = `finisherd`'s) loads.
+        const finisher = await launch(box, real, "finisher");
+        expect(tags(finisher), JSON.stringify(finisher.loads)).toEqual(user);
+        expect(new Set(applying(finisher).map((l) => l.where))).toEqual(new Set(["config", "home"]));
+        expect(status(finisher, "config", ".credentials.json")).toBe("ok");
+        // As Task 0 recorded: the workspace's planted settings are read (not applied) and every
+        // parent's `.claude/` listed, the project's skills included, nothing of it applied.
+        expectTask0Attempts(finisher, w.workspace, "ok");
+        expect(attempt(finisher, "list", "cwd+2", ".claude/skills")).toEqual({ status: "ok", applies: false });
+        expect(finisher.code).toBe(0);
+        // Also with `enableAllProjectMcpServers: true` in the user's own settings (Step 0, run B).
+        writeFileSync(join(w.home, ".claude", "settings.json"), '{"enableAllProjectMcpServers": true, "note": "FIN_CANARY_user_settings"}');
+        expect(tags(await launch(box, real, "finisher"))).toEqual(user);
+      },
+      d,
+    );
 
-    // Under the launcher, where the profile is enforced here: every file the profile protects
-    // is unreadable as well, and a bare CLI cannot load them either.
+    // Under the launcher, where the profile is enforced here: the CLI process alone reaches the
+    // user's home (here `CLAUDE_CONFIG_DIR`, so a grant can be written: owner question O5), the
+    // project's protected files stay unreadable to every process.
     const m = sandboxStatus().agent;
     if (m.kind !== "enforced" || !existsSync(resolveSandboxExecPath())) {
       expect(REQUIRE_SANDBOX, `FIN_REQUIRE_LANDLOCK=1 but the agent profile is ${JSON.stringify(m)}`).toBe(false);
       return;
     }
-    const { status: _s, launcher: _l, ...real_ } = deps(w);
-    await within(openSessionSandbox(session, "claudeCode", real_), async (box) => {
-      expect(box.mode).toBe("launcher");
-      const finisher = await launch(box, real, "finisher");
-      expect(tags(finisher), JSON.stringify(finisher.loads)).toEqual([]);
-      expect(status(finisher, "store", ".credentials.json")).toBe("ok");
-      // The same attempts, now refused where the profile denies them, and the CLI still starts:
-      // the project's `.claude/` (a parent's listing) is unreadable. The workspace's own two
-      // settings files are the agent's (it may write them), so they read; `--setting-sources
-      // user` is what keeps them from applying.
-      expectTask0Attempts(finisher, w.workspace, "ok");
-      expect(attempt(finisher, "list", "cwd+2", ".claude/skills")).toEqual({ status: { unreadable: "PermissionDenied" }, applies: false });
-      expect(finisher.code, JSON.stringify(finisher.loads)).toBe(0);
-      // Every protected planted file is unreadable to a process of the session ...
-      for (const [name, path] of Object.entries(protectedFiles)) {
-        const r = await run(box, ["/bin/cat", path]);
-        expect(r.code, name).not.toBe(0);
-        expect(r.stdout, name).toBe("");
-      }
-      // ... the workspace's own files are the agent's (it may write them), readable; the store too.
-      for (const path of Object.values(workspaceFiles).filter((p) => p.startsWith(w.workspace))) expect((await run(box, ["/bin/cat", path])).code, path).toBe(0);
-      expect((await run(box, ["/bin/cat", join(w.signIn, "store", ".credentials.json")])).code).toBe(0);
-      // A bare CLI, no flags and no switches: the sandbox alone. What the project and the user
-      // planted is refused; the workspace's files load (nothing but the switches guards them),
-      // and so does the project's `AGENTS.md`, which the profile does not deny (Finisher's launch
-      // keeps it out with `CLAUDE_CODE_DISABLE_CLAUDE_MDS`).
-      const bare = await launch(box, real, "bare");
-      const loaded = tags(bare);
-      for (const t of Object.keys(protectedFiles)) expect(loaded, t).not.toContain(t);
-      expect(loaded).toEqual(expect.arrayContaining(["workspace_memory", "workspace_settings", "project_agents"]));
-      expect(status(bare, "cwd+2", "CLAUDE.md")).toEqual({ unreadable: "PermissionDenied" });
-      expect(status(bare, "cwd+2", "CLAUDE.local.md")).toEqual({ unreadable: "PermissionDenied" });
-      expect(status(bare, "cwd+2", ".claude/settings.json")).toEqual({ unreadable: "PermissionDenied" });
-    });
+    const cfg = join(w.home, ".claude");
+    writeFileSync(join(cfg, ".claude.json"), canary("user_state"));
+    const { status: _s, launcher: _l, ...real_ } = deps(w, {}, cfg);
+    await within(
+      openSessionSandbox(session, "claudeCode", real_),
+      async (box) => {
+        expect(box.mode).toBe("launcher");
+        const finisher = await launch(box, real, "finisher");
+        expect(tags(finisher), JSON.stringify(finisher.loads)).toEqual(user.filter((t) => t !== "user_state").concat("user_state").sort());
+        expect(status(finisher, "config", ".credentials.json")).toBe("ok");
+        expectTask0Attempts(finisher, w.workspace, "ok");
+        expect(attempt(finisher, "list", "cwd+2", ".claude/skills")).toEqual({ status: { unreadable: "PermissionDenied" }, applies: false });
+        expect(finisher.code, JSON.stringify(finisher.loads)).toBe(0);
+        // Every protected planted file is unreadable to a process of the session (the user's
+        // home included: only the CLI process has the grant) ...
+        for (const [name, path] of Object.entries(protectedFiles)) {
+          const r = await run(box, ["/bin/cat", path]);
+          expect(r.code, name).not.toBe(0);
+          expect(r.stdout, name).toBe("");
+        }
+        expect((await run(box, ["/bin/cat", join(cfg, ".credentials.json")])).code).not.toBe(0);
+        // ... the workspace's own files are the agent's (it may write them), readable.
+        for (const path of Object.values(workspaceFiles).filter((p) => p.startsWith(w.workspace))) expect((await run(box, ["/bin/cat", path])).code, path).toBe(0);
+        // A bare CLI, no flags: the sandbox alone. What the project and the user planted is
+        // refused; the workspace's files load, and so does the project's `AGENTS.md`, which the
+        // profile does not deny (only `--setting-sources user` keeps it out of Finisher's launch).
+        const bare = await launch(box, real, "bare");
+        const loaded = tags(bare);
+        for (const t of Object.keys(protectedFiles)) expect(loaded, t).not.toContain(t);
+        expect(loaded).toEqual(expect.arrayContaining(["workspace_memory", "workspace_settings", "project_agents"]));
+        expect(status(bare, "cwd+2", "CLAUDE.md")).toEqual({ unreadable: "PermissionDenied" });
+        expect(status(bare, "cwd+2", "CLAUDE.local.md")).toEqual({ unreadable: "PermissionDenied" });
+        expect(status(bare, "cwd+2", ".claude/settings.json")).toEqual({ unreadable: "PermissionDenied" });
+      },
+      real_,
+    );
   });
 
   test.skipIf(NO_FAKE || process.platform !== "linux")("the_harness_list_reaches_the_session_and_no_other", async () => {
@@ -304,8 +318,8 @@ describe.skipIf(WIN)("a Claude Code session loads nothing planted", () => {
       return;
     }
     const w = world();
-    const { status: _s, launcher: _l, ...real } = deps(w);
-    mkdirSync(join(w.data, "providers", "codex", "home"), { recursive: true, mode: 0o700 });
+    // `CLAUDE_CONFIG_DIR` set: on `~/.claude.json` the session would run `direct` (owner question O5).
+    const { status: _s, launcher: _l, ...real } = deps(w, {}, join(w.home, ".claude"));
     await within(openSessionSandbox(session, "claudeCode", real), async (box) => {
       for (const p of ["/proc/stat", "/proc/version", "/sys/devices/system/cpu/online"]) expect((await run(box, ["/bin/cat", p])).code, p).toBe(0);
       // Not /proc as a whole (other processes' files), nor this process's own link.
@@ -342,18 +356,23 @@ describe("the install tree and the list", () => {
   });
 
   test("the_escape_cases_cover_the_matrix", () => {
-    // Task 14's list of escape cases, each present as a sandbox-suite case that is an observed
-    // denial (or, for the store's own files, an allowed access).
-    const doc = JSON.parse(readFileSync(CASES, "utf8")) as { cases: { name: string; op: string[]; expect: unknown; harness?: string; profiles: string[] }[] };
-    const H = "$T/data/providers/claudeCode/home";
-    const denied = (path: string) => doc.cases.some((c) => c.expect === "deny" && c.harness === "claudeCode" && c.profiles.includes("agent") && c.op.includes(path));
-    for (const p of ["$T/p/CLAUDE.md", "$T/p/CLAUDE.local.md", "$T/p/.claude/settings.json", "$T/home/.claude/settings.json", "$T/home/.claude.json", "$T/data/agents/s2/provider/settings.json", `${H}/.claude.json`]) {
-      expect(denied(p), p).toBe(true);
+    // Task 14's list of escape cases (reworked by Task 19), each present as a sandbox-suite case
+    // that is an observed denial, or an allowed access for the CLI process on its own home.
+    const doc = JSON.parse(readFileSync(CASES, "utf8")) as { cases: { name: string; op: string[]; expect: unknown; harness?: string; process?: string; profiles: string[] }[] };
+    const cases = (expect: string, cli: boolean) => doc.cases.filter((c) => c.expect === expect && c.harness === "claudeCode" && c.profiles.includes("agent") && (c.process === "cli") === cli);
+    const has = (expect: string, cli: boolean, op: string, path: string) => cases(expect, cli).some((c) => c.op[0] === op && c.op.includes(path));
+    // A process Finisher's shell starts: the project's files, the CLI's home, another session.
+    for (const p of ["$T/p/CLAUDE.md", "$T/p/CLAUDE.local.md", "$T/p/.claude/settings.json", "$T/home/.claude/settings.json", "$T/home/.claude.json", "$T/home/.claude/.credentials.json", "$T/data/agents/s2/provider/settings.json"]) {
+      expect(cases("deny", false).some((c) => c.op.includes(p)), p).toBe(true);
     }
-    // The store's parent is not writable; another session's inbox socket is not connectable.
-    expect(doc.cases.some((c) => c.expect === "deny" && c.op[0] === "create" && c.op[1] === `${H}/settings.json`)).toBe(true);
+    expect(has("deny", false, "write", "$T/home/.claude/settings.json")).toBe(true);
+    // The CLI process: its own home read and rewritten, nothing beside `~/.claude.json` (O5),
+    // nothing else of `$HOME`, the project's files still denied.
+    expect(has("allow", true, "read", "$T/home/.claude/.credentials.json")).toBe(true);
+    expect(has("allow", true, "write", "$T/home/.claude.json")).toBe(true);
+    expect(has("deny", true, "create", "$T/home/.claude.json.tmp.1.ab")).toBe(true);
+    expect(has("deny", true, "read", "$T/home/.ssh/id_ed25519")).toBe(true);
+    expect(has("deny", true, "read", "$T/p/CLAUDE.md")).toBe(true);
     expect(doc.cases.some((c) => c.expect === "deny" && c.op[0] === "connect-unix" && c.op[1]!.includes("cc-socks"))).toBe(true);
-    // The store itself works.
-    expect(doc.cases.some((c) => c.expect === "allow" && c.op[0] === "create" && c.op[1]!.startsWith(`${H}/store/`))).toBe(true);
   });
 });

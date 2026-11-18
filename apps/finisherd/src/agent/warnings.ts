@@ -12,3 +12,14 @@ import { currentSandboxStatus, sandboxWarnings, type SandboxStatus } from "../sa
 export function agentWarnings(status: SandboxStatus = currentSandboxStatus()): AgentWarning[] {
   return sandboxWarnings(status, ["agent"]);
 }
+
+/**
+ * A session's warnings: the runtime's, and its own sandbox's when the server's do not hold it
+ * (review 7D-2 S-a: the CLI's home not granted, owner question O5, while the profile is enforced).
+ */
+export function sessionWarnings(sandbox: { readonly warning?: AgentWarning } | undefined, status: SandboxStatus = currentSandboxStatus()): AgentWarning[] {
+  const all = agentWarnings(status);
+  const own = sandbox?.warning;
+  const same = (w: AgentWarning) => own !== undefined && w.code === own.code && JSON.stringify(w.details) === JSON.stringify(own.details);
+  return own === undefined || all.some(same) ? all : [...all, own];
+}

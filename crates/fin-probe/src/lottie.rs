@@ -400,3 +400,20 @@ pub(crate) fn probe<R: Read + Seek>(
         ..Probe::of(AssetKind::LottieTemplate)
     })
 }
+
+/// [`probe`], then a template's whole file copied to `stage` from the handle the fingerprint
+/// read, for `media.templateCheck` (6D Task 24): the check loads the bytes the probe accepted.
+pub(crate) fn probe_staged<R: Read + Seek>(
+    file: &mut R,
+    size: u64,
+    path: &Path,
+    stage: crate::svg::Stage<'_>,
+) -> Result<Probe, CoreError> {
+    let probed = probe(file, size, path)?;
+    if let Some(w) = stage {
+        file.seek(std::io::SeekFrom::Start(0))
+            .and_then(|_| std::io::copy(&mut file.take(size), w))
+            .map_err(|e| crate::io_error(path, &e))?;
+    }
+    Ok(probed)
+}

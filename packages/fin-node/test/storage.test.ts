@@ -256,6 +256,20 @@ describe("storage", () => {
     expect(JSON.parse(await engine.commit(tx("tx-1", 0, [addAsset]))).rev).toBe(1);
   });
 
+  test("short calls during a long call answer ENGINE_BUSY at once, parking no pool thread (NODE-3)", async () => {
+    const engine = keep(await Engine.create(serverData, projectDir, "Demo", "30"));
+    engine.delayNextLongCallForTest(6_000);
+    const verifying = engine.verify();
+    await busyStatus(engine, "verify");
+    // Parked for 250 ms each, 128 calls would hold the pool (16 threads at most here) for 2 s.
+    const started = Date.now();
+    const answers = await Promise.all(Array.from({ length: 128 }, () => rejection(engine.head("main"))));
+    const took = Date.now() - started;
+    expect(answers.every((e) => e.code === "ENGINE_BUSY")).toBe(true);
+    expect(took).toBeLessThan(1_500);
+    expect(JSON.parse(await verifying).ok).toBe(true);
+  }, 30_000);
+
   test("the daily backup due at open never makes a call ENGINE_BUSY", async () => {
     const engine = keep(await Engine.create(serverData, projectDir, "Demo", "30"));
     // The worst case: the backup starts at the first tick (not after 30 quiet seconds), and

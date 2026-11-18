@@ -3,9 +3,10 @@
 //! under the encoder policy (`registry`), encoder sessions with `ENCODER_HUNG` (`hung`), the
 //! capability probe and `FrameReader` (random access by presentation index). Linked only by
 //! `fin-workers`. `unsafe` lives only in `av1/dav1d_ffi.rs`, `av1/svt_ffi.rs`,
-//! `audio/opus.rs`, `audio/aac_linux.rs` (Linux) and `apple/sys.rs` with its submodules
-//! (macOS), each module marked `#[allow(unsafe_code)]`: `unsafe_code` is denied elsewhere, and
-//! every `unsafe` block carries a `// SAFETY:` comment (`clippy::undocumented_unsafe_blocks`).
+//! `audio/opus.rs`, `audio/aac_linux.rs` (Linux), `apple/sys.rs` with its submodules
+//! (macOS) and `mf/sys.rs` with its submodules (Windows), each module marked
+//! `#[allow(unsafe_code)]`: `unsafe_code` is denied elsewhere, and every `unsafe` block
+//! carries a `// SAFETY:` comment (`clippy::undocumented_unsafe_blocks`).
 
 #![deny(unsafe_code)]
 #![deny(clippy::undocumented_unsafe_blocks)]
@@ -19,6 +20,8 @@ mod config;
 pub mod fixture;
 mod frame;
 mod hung;
+#[cfg(windows)]
+pub mod mf;
 pub mod probe;
 mod reader;
 mod registry;

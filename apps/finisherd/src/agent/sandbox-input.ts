@@ -6,14 +6,14 @@ import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, sep } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import type { AgentInput, FinEndpoint } from "@finisher/core-types";
-import { sandboxAgentCheck, type sandboxAgentGrants } from "@finisher/fin-node";
+import { sandboxAgentCheck, type sandboxAgentDenyRead, type sandboxAgentGrants } from "@finisher/fin-node";
 import type { Effect } from "effect";
 import { canonicalEndpoint } from "../auth/crypto.ts";
 import { finError } from "../errors.ts";
 import type { AclBroker } from "../sandbox/broker.ts";
 import type { SandboxedChild } from "../sandbox/launch.ts";
 import type { SandboxMechanism, SandboxStatus, SandboxWarning } from "../sandbox/status.ts";
-import type { LinkOptions } from "./session-dirs.ts";
+import type { CliHomeRule, Unconfinable } from "./cli-home.ts";
 
 export { type ChildExit, LAUNCHER_UNAVAILABLE, REAP_GRACE_MS, type SandboxedChild } from "../sandbox/launch.ts";
 
@@ -35,6 +35,14 @@ export interface SpawnOptions {
    * checked (`assertSpawnEnv`, then `assertSessionEnv` on the merge) before anything starts.
    */
   readonly env?: Readonly<Record<string, string>>;
+  /**
+   * This process is the CLI itself (plan 7D Task 19, spec §8.6.3): set only by the adapters'
+   * CLI spawn and by detection's, never by `shell-tool.ts` or anything Finisher's shell starts.
+   * Its environment gets `finisherd`'s own `HOME`, `SHELL` and home variable (`cliEnv`, checked
+   * in CLI mode) and, under the launcher, its input the grant on the CLI's home (`cli_home`).
+   * A sandbox without a CLI home (the probe's, a built-in harness) refuses it.
+   */
+  readonly cliHome?: true;
 }
 
 export interface SessionSandbox {
@@ -43,14 +51,38 @@ export interface SessionSandbox {
    * `FIN_*` connection, project, credential or sign-in store variable (`hostEnv`).
    */
   readonly env: Readonly<Record<string, string>>;
-  /** The `agent` profile's status when the sandbox opened. */
+  /** The `agent` profile's status when the sandbox opened (the mechanism's, whatever `mode` is). */
   readonly status: SandboxMechanism;
+  /** How its processes start; under the launcher, the CLI process alone may start `direct` (`cliUnconfined`). */
   readonly mode: SandboxMode;
+  /**
+   * Set when the sandbox runs under the launcher but its CLI process starts `direct`, because
+   * the CLI's home cannot be granted to it alone (owner question O5, `cli-home.ts`): every other
+   * process (Finisher's shell) stays under the launcher with the home denied.
+   */
+  readonly cliUnconfined?: Unconfinable;
   /** The `agent` profile's persistent warning (`SANDBOX_DISABLED` where it runs unconfined). */
   readonly warning?: SandboxWarning;
   /** `workspace/<sessionId>/`, the session's working directory (a host sandbox's own). */
   readonly workspace: string;
+  /**
+   * The `cliHome` rule of this instance's CLI home (`permissions.ts`, spec §7.4): its roots,
+   * resolved when the sandbox opened. Absent for a harness without one and for the probe.
+   */
+  readonly cliHome?: CliHomeRule;
   spawn(argv: readonly string[], opts: SpawnOptions): Effect.Effect<SandboxedChild, FinError>;
+}
+
+/**
+ * What a provider request of `sb`'s session is told about confinement (`permissions.ts`, owner
+ * Q3a): `true` where nothing confines its processes (`direct`, or a launcher that confines
+ * nothing), `"cli"` where only the CLI process runs unconfined (its file tools' writes are held
+ * to the workspace; Finisher's shell is confined), else `false`.
+ */
+export function unconfinedOf(sb: Pick<SessionSandbox, "mode" | "status" | "cliUnconfined"> | undefined): boolean | "cli" {
+  if (sb === undefined) return false;
+  if (sb.mode === "direct" || sb.status.kind !== "enforced") return true;
+  return sb.cliUnconfined === undefined ? false : "cli";
 }
 
 /** What the launcher observed (spec §8.8): no path, only the root kind. */
@@ -65,6 +97,13 @@ export interface SessionSandboxDeps {
   /** Server data, links resolved. */
   readonly serverData: string;
   readonly projectDirOf: (projectId: string) => string | undefined;
+  /**
+   * Every project folder the server knows (the registry and `app.db`), read afresh at each check:
+   * their workspaces are every session's writable area (review 7D codexo-14, `cli-overlap.ts`).
+   */
+  readonly projectDirs?: () => readonly string[];
+  /** Every session folder an agent can write (each session that has not ended: `<project>/workspace/<id>`), from the server's metadata (review 7D codexo-15 S2). */
+  readonly sessionRoots?: () => readonly string[];
   /** Our own `fin`, readable inside the sandbox. */
   readonly finPath: string;
   /** The local socket (or the pipe on Windows): `FIN_SERVER` where no listener is used. */
@@ -86,10 +125,10 @@ export interface SessionSandboxDeps {
   readonly allowPipe?: (sid: string) => void;
   /** The ACEs a launch needs (default: fin-node's `sandboxAgentGrants`). */
   readonly agentGrants?: typeof sandboxAgentGrants;
+  /** The profile's deny-read list for the unconfined guard (default: fin-node's `sandboxAgentDenyRead`). */
+  readonly agentDenyRead?: typeof sandboxAgentDenyRead;
   /** A container's SID by name (default: fin-node's `sandboxContainerSid`; tests). */
   readonly containerSid?: (name: string) => string | null;
-  /** The sign-in link call (tests: a Windows host without the symlink privilege). */
-  readonly symlink?: LinkOptions["symlink"];
   /** The open scopes per session owner (default: one per broker). */
   readonly sessionGrants?: SessionGrants;
   /**

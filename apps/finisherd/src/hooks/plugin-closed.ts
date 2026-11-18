@@ -16,7 +16,8 @@
 // with crafted input and get its call through), and any layer's on `PreMerge` and `PreRender`
 // (or with `onTimeout: block`). Its error names the hook (for a plugin: the plugin and the
 // handler) and why (`failureBlockedError`), with what lifts it: fixing or disabling the hook, or
-// `onTimeout: allow` for an advisory one.
+// `onTimeout: allow` for an advisory one, except a plugin handler on `PreMerge` or `PreRender`,
+// which `allow` never loosens (`PLUGIN_ALWAYS_CLOSED`).
 import type { FinError, HookEvent } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 import type { HookFailureKind } from "./process.ts";
@@ -79,6 +80,9 @@ function failedWhy(f: HookBlockFailure): string {
 
 const WITHOUT: Partial<Record<HookEvent, string>> = { PreRender: "export", PreMerge: "merge" };
 
+/** The events on which a plugin handler fails closed whatever its `onTimeout` (first-class spec §14 item 16). */
+export const PLUGIN_ALWAYS_CLOSED: ReadonlySet<HookEvent> = new Set<HookEvent>(["PreMerge", "PreRender"]);
+
 /** `HOOK_BLOCKED` for a hook whose failure blocked: the hook, why, and what lifts it. */
 export function failureBlockedError(event: HookEvent, b: { readonly hook: string; readonly reason: string; readonly layer: string }, f: HookBlockFailure): FinError {
   const base = { hook: b.hook, reason: b.reason, event, layer: b.layer };
@@ -89,7 +93,9 @@ export function failureBlockedError(event: HookEvent, b: { readonly hook: string
       "HOOK_BLOCKED",
       `the ${event} hook ${b.hook} blocked this: the plugin ${p.id}'s handler ${p.handler} ${failedWhy(f)}, and a plugin's blocking hooks fail closed`,
       { ...base, plugin: p.id, handler: p.handler, failure: f.kind, ...timeoutS },
-      `fix or update the plugin ${p.id}, or disable it (finisherd plugin disable ${p.id}); if its handler ${p.handler} is advisory, set its "onTimeout": "allow" in the plugin's manifest`,
+      PLUGIN_ALWAYS_CLOSED.has(event)
+        ? `fix or update the plugin ${p.id}, or disable it (finisherd plugin disable ${p.id})`
+        : `fix or update the plugin ${p.id}, or disable it (finisherd plugin disable ${p.id}); if its handler ${p.handler} is advisory, set its "onTimeout": "allow" in the plugin's manifest`,
     );
   }
   return finError(

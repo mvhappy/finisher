@@ -54,10 +54,19 @@ export interface PluginDefinition {
   readonly hooks?: { readonly [handler: string]: HookHandler };
 }
 
+/**
+ * The fin-core model schema this SDK's ops and types are written in: core-types' `SCHEMA_VERSION`
+ * when it was built (a test pins them equal; the SDK bundles without core-types at run time).
+ * Stamped on every transaction a command returns (audit PLUG-1).
+ */
+export const MODEL_SCHEMA = 7;
+
 /** The `CommandOut` a handler's return value is sent as. */
 export function toCommandOut(r: CommandResult): CommandOut {
   if (r === undefined || r === null) return { kind: "data", value: null };
-  if (typeof r === "object" && "tx" in r && Array.isArray(r.tx)) return { kind: "tx", ops: r.tx };
+  // The ops are in this SDK's model schema; the host reads older ones only where each step up
+  // is an identity (PLUG-1).
+  if (typeof r === "object" && "tx" in r && Array.isArray(r.tx)) return { kind: "tx", ops: r.tx, schemaVersion: MODEL_SCHEMA };
   if (typeof r === "object" && "data" in r) return { kind: "data", value: r.data ?? null };
   throw protocolError("a command returned neither {tx} nor {data}", { reason: "badResult" });
 }

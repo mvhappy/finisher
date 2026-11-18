@@ -54,9 +54,12 @@ import { finError, toFinError } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_SVG_CHECK, MEDIA_SVG_CHECK_VERSION, SVG_CHECK_MAX_BYTES, SVG_CHECK_MEMORY } from "../jobs/kinds/media.svgCheck.ts";
 import { crashOf, makeVerdictStore } from "./verdict-store.ts";
+import { type Deadline, deadlineIn, waitLeft } from "./deadline.ts";
+import { BUDGETS } from "@finisher/contracts/budgets";
 
-/** How long `asset.probe` waits for a check: its queue time and its own few seconds. */
-export const SVG_CHECK_WAIT_MS = 60_000;
+/** How long `asset.probe` waits for a check: its queue time and its own few seconds, a second
+ * run after a lost staging included (one deadline, `deadline.ts`; D4). */
+export const SVG_CHECK_WAIT_MS = BUDGETS.serverWaitMs.svgCheck;
 /** How long looks wait before they check a hung SVG again (`asset.probe` always checks again). */
 export const SVG_HUNG_BACKOFF_MS = 10 * 60_000;
 /** Verdict files kept on disk (about 400 B each): past it the least recently used go. */
@@ -168,6 +171,8 @@ export interface SvgCheckDeps {
   readonly keep?: number;
   /** A look's staging probe (fin-node's `probe(path, stage)`; tests watch it). */
   readonly stage?: (path: string, stage: string) => Promise<string>;
+  /** The check's deadline (tests); default [`SVG_CHECK_WAIT_MS`]. */
+  readonly waitMs?: number;
 }
 
 export interface SvgChecks {
@@ -270,11 +275,11 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
   };
 
   /** One job's end, waited for while `stage` is held for it. */
-  const run = (engine: CheckEngine, fingerprint: string, blake3: string, stage: string): Effect.Effect<JobView, FinError> =>
+  const run = (engine: CheckEngine, fingerprint: string, blake3: string, stage: string, deadline: Deadline): Effect.Effect<JobView, FinError> =>
     Effect.gen(function* () {
       hold(blake3, stage);
       const job = yield* engine.submit(owner, { kind: MEDIA_SVG_CHECK, params: { fingerprint, blake3 }, maxAttempts: 1 });
-      const [done] = yield* engine.wait([job.id], { timeoutMs: SVG_CHECK_WAIT_MS });
+      const [done] = yield* engine.wait([job.id], { timeoutMs: waitLeft(deadline) });
       return done as JobView;
     }).pipe(
       Effect.catch((e: FinError) =>
@@ -296,7 +301,9 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
       }
       const engine = deps.engine?.() ?? bound;
       if (engine === undefined) return yield* Effect.fail(unchecked(fingerprint, "workerUnavailable"));
-      let done = yield* run(engine, fingerprint, blake3, stage);
+      // One deadline for both runs (D4): `asset.probe` is held at most the table's wait.
+      const deadline = deadlineIn(deps.waitMs ?? SVG_CHECK_WAIT_MS);
+      let done = yield* run(engine, fingerprint, blake3, stage, deadline);
       // A deduped job that started after every owner's staging was gone: the joined result, when
       // another owner's job kept one, else once more with these bytes.
       if (done.state === "failed" && done.error?.code === "JOB_INPUT_INVALID") {
@@ -305,7 +312,7 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
           yield* Effect.promise(() => point(fingerprint, blake3, joined));
           return yield* settle(joined);
         }
-        done = yield* run(engine, fingerprint, blake3, stage);
+        done = yield* run(engine, fingerprint, blake3, stage, deadline);
       }
       const v = verdictOf(done, fingerprint, policyNow(), blake3);
       if (v.backoff === true) backOff(fingerprint);

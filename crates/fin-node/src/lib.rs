@@ -46,6 +46,7 @@ use napi_derive::napi;
 use serde_json::json;
 
 mod acl_broker;
+mod analysis;
 mod auto;
 mod bundled;
 mod cert;
@@ -53,6 +54,7 @@ mod commit_log;
 mod engine;
 mod eval;
 mod fonts;
+mod generations;
 mod hash;
 mod history;
 mod identity;
@@ -62,6 +64,7 @@ mod kinds;
 mod library;
 mod maintenance;
 mod media;
+mod mounts;
 mod pipe_client;
 #[cfg(windows)]
 mod pipe_loop;
@@ -88,6 +91,7 @@ mod tls;
 mod vault;
 mod worker;
 
+pub use analysis::{AnalysisCache, analysis_artifact_ref, analysis_cache_open};
 pub use engine::Engine;
 pub use fonts::napi::FontManager;
 pub use jobhost::{
@@ -152,9 +156,11 @@ fn panic_error(payload: &(dyn Any + Send)) -> CoreError {
         .downcast_ref::<&str>()
         .map(|s| s.to_string())
         .or_else(|| payload.downcast_ref::<String>().cloned());
+    // `panicked`: the marker finisherd evicts an engine on (NODE-1); any other `INTERNAL`
+    // (a bad argument, an answer that does not encode) leaves the engine and its streams be.
     let details = match text {
-        Some(t) => json!({ "panic": t }),
-        None => json!({}),
+        Some(t) => json!({ "panic": t, "panicked": true }),
+        None => json!({ "panicked": true }),
     };
     CoreError::new("INTERNAL", "internal error in fin-node").with_details(details)
 }

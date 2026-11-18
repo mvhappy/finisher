@@ -38,8 +38,10 @@ default-members = [
     "crates/fin-plugin-api",
     "crates/fin-probe",
     "crates/fin-registry",
+    "crates/fin-schema-subset",
     "crates/fin-sandbox",
     "crates/fin-shm",
+    "crates/fin-speech",
     "crates/fin-store",
     "crates/fin-svt-sys",
     "crates/fin-testfonts",
@@ -62,7 +64,7 @@ objc2-core-foundation = { version = "0.3", default-features = false, features = 
 objc2-core-media = { version = "0.3", default-features = false, features = ["std", "objc2-core-video", "CMBase", "CMBlockBuffer", "CMFormatDescription", "CMSampleBuffer", "CMTime", "CMFormatDescriptionBridge"] }
 objc2-core-video = { version = "0.3", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferPool", "CVReturn"] }
 objc2-video-toolbox = { version = "0.3", default-features = false, features = ["std", "objc2-core-media", "objc2-core-video", "VTBase", "VTSession", "VTErrors", "VTDecompressionSession", "VTDecompressionProperties", "VTCompressionSession", "VTCompressionProperties", "VTPixelTransferSession", "VTPixelTransferProperties", "VTUtilities", "VTVideoEncoderList"] }
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_MediaFoundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_MediaFoundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_LibraryLoader", "Win32_System_Ole", "Win32_System_SystemInformation", "Win32_System_Variant"] }
 
 # Audio (sub-project 6C): symphonia reads audio containers and decodes (MPL-2.0, unmodified;
 # `default-features = false`, the members choose features, never `opt-simd*`: the only path to
@@ -70,6 +72,18 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_Media
 # the members.
 symphonia = { version = "=0.6.1", default-features = false }
 ebur128 = "=0.1.11"
+# AAC decode (LC, HE, HEv2) and AAC-LC encode on macOS through AudioToolbox's AudioConverter
+# (6C Task 15, Decision 9): the objc2 0.3 line (Zlib OR Apache-2.0 OR MIT). `fin-codecs` takes
+# them under `cfg(target_os = "macos")` only.
+objc2-audio-toolbox = { version = "0.3", default-features = false, features = ["std", "objc2-core-audio-types", "AudioConverter", "AudioFormat"] }
+objc2-core-audio-types = { version = "0.3", default-features = false, features = ["std", "CoreAudioBaseTypes"] }
+
+# ONNX Runtime bindings (sub-project 8C Task 1, plan Decision 12): `ort` MIT OR Apache-2.0,
+# published 2026-10-19. Its C API 31 is ONNX Runtime 1.31, the host-provided library pinned in
+# `third_party/onnxruntime.json`. No default features (they download prebuilt binaries and copy
+# them next to the build); `load-dynamic` loads the pinned library from the path the plugin
+# context names. Only fin-analyze and fin-plugin-sdk's `onnx` feature take it (check-crate-deps).
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-31"] }
 
 [workspace.package]
 edition = "2024"
