@@ -59,7 +59,7 @@
 - the dataset builder (Decision 34);
 - emitters for the reserved agent, UI and review kinds (sub-projects 7, 9, 10), and any emitter of frames or audio (the blob types and their lifecycle ship; nothing writes a frame yet);
 - the consent UI and first-run prompt (sub-project 9);
-- the agent permission rules that make `diagnostics purge`, `project default` and exporting content human-only (sub-project 7; a TASKS follow-up);
+- the agent permission rules that make `diagnostics purge`, `project default` and exporting content human-only (sub-project 7; a Gitea issue);
 - crash minidumps (with the uploader).
 
 ## Global Constraints
@@ -100,7 +100,7 @@
 - Commits use Conventional Commits, author `mvhappy <333925574+mvhappy@users.noreply.github.com>`, trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - Prefix shell commands with `rtk`, after `source .superpowers/env.sh`.
 - **The repo is public:** no host names, IPs, user names or key names in tracked files, fixtures included.
-- **Tracker:** each task ticks its line in `TASKS.md` under a new heading "Diagnostics and training-data hooks (4C branch)", in the same commit.
+- **Tracker:** each task ticks its line in the branch's `.work/` handoff file, in the same commit.
 
 ## Decisions taken here (the spec fixes the shape; these fix the details)
 
@@ -255,7 +255,7 @@
       A `BlobRef` may appear only inside a `Content` field, which the schema test checks. The bytes live in `events/blobs/<hex>`.
     - `Journal::attach_blob(bytes: Arc<[u8]>, media: Name) -> Option<BlobRef>` hashes in the caller and queues the bytes on the data channel, where they count against the 8 MiB bound. It returns `None` unless the gate has training. A blob is at most 4 MiB in this phase. **No emitter calls it yet;** a later sub-project adds frame and audio sources, and sub-project 7 the agent kinds' large content.
     - **The lifecycle follows the entries.** The writer keeps a reference count per blob. It is rebuilt at open by scanning the `j-*` files' blob references (`AnyPayload::blobs()`, or the content paths for lines on disk), raised when an entry that references the blob is written, and lowered when a file holding such an entry is deleted or rewritten (retention, `maxMiB`, purge of any selector, `never`). A blob whose count is zero is deleted at the next rotation or purge, so purge, retention, `never` and `maxMiB` all cover blobs. A blob whose referencing entry was dropped (redaction, a full channel) is never written.
-21. **Cost budgets,** measured by `cargo run -p fin-journal --release --example journal_cost` and recorded in TASKS.md (Linux VM; 4C Task 29 repeats it on macOS and Windows):
+21. **Cost budgets,** measured by `cargo run -p fin-journal --release --example journal_cost` and recorded in the spec (Linux VM; 4C Task 29 repeats it on macOS and Windows):
     - disabled gate ≤ 5 ns per call;
     - enabled `record` p99 ≤ 5 µs in the caller, for a diagnostics-only `log.commit` and for one with training on (the committed intent is moved into the payload after the reply is encoded, so it is not cloned; Decision 22). A failed commit under training clones the request tx before the store call; that path's p99 is measured on a 100-op tx and recorded, not budgeted;
     - writer ≥ 100k diagnostics entries/s and ≥ 20 MiB/s of content entries sustained;
@@ -356,7 +356,7 @@
     - `project never|default [--project <id>]` → `{project, collect}`;
     - `consent diagnostics <on|off|unset>`, `consent training <off|unset>` → `ConsentState` (Decisions 14a, 14b).
 
-    **Until sub-project 7 adds permissions, these are not human-only.** An agent's `fin` can read the user's recorded content with `export`, and can `purge --all` or `project default`. Content export is served only to the `fin` and `ui` sources, never to another source a later sub-project adds (`agent`, plugins). The TASKS follow-up makes `export` with content, `purge` (all selectors), `project default` and every consent change human-only. Opting in is already impossible from `fin` (Decision 14b).
+    **Until sub-project 7 adds permissions, these are not human-only.** An agent's `fin` can read the user's recorded content with `export`, and can `purge --all` or `project default`. Content export is served only to the `fin` and `ui` sources, never to another source a later sub-project adds (`agent`, plugins). The Gitea issue makes `export` with content, `purge` (all selectors), `project default` and every consent change human-only. Opting in is already impossible from `fin` (Decision 14b).
 31. **The upload view.** `Journal::export(filter, as_upload: Some(purposes))` is the contract a future uploader ships, and its tests are this plan's guarantee:
     - closed files only;
     - an entry is kept only if both its stamped purposes and the **current** consent include one of `purposes`, and its project is not `never` or unknown now;
@@ -396,7 +396,7 @@
    - Cursor's individual plans train on code unless Privacy Mode is on. GitHub Copilot's individual plans moved to training by default in April 2026. Both are criticised for it, and their business plans default off.
    - Zed keeps telemetry on but takes training data only by opt-in. VS Code sends usage telemetry by default with a notice.
    - Finisher follows Zed for content and VS Code for metadata. User footage, faces and voices make content riskier than code under GDPR Art. 9. A persuasive onboarding question ("help improve Finisher for everyone") gets most of the data with a clean basis.
-3. **Still to check before the first upload** (a TASKS follow-up): a legal review of the notice wording, ePrivacy Art. 5(3) for storage on the device, and whether some regions need diagnostics consent too. The per-entry `basis` stamp lets the uploader apply a regional rule later without a rewrite.
+3. **Still to check before the first upload** (a Gitea issue): a legal review of the notice wording, ePrivacy Art. 5(3) for storage on the device, and whether some regions need diagnostics consent too. The per-entry `basis` stamp lets the uploader apply a regional rule later without a rewrite.
 4. **No network upload in this phase.**
 
 ## Review Focus
@@ -432,7 +432,7 @@
 7. **Crash safety:** kill -9 mid-write leaves only whole lines after repair, and no dangling blob reference; the age and size caps hold across restarts. → D2 `crash.rs`, D3 `blob_written_before_its_reference`.
 8. **The source and trust boundary:** `Source` injected per transport (local socket → `fin`, WebSocket → `ui`), the kind allow-list, the rate limit per source across connections, the size cap, actor headers validated. → D4.
 9. **Purity and generated types:** `fin-core::events` builds for wasm32, reads no clock or env, and the TS types are generated. → D1, gates.
-10. **Cost budgets** (Decision 21), rechecked for the byte bound, `AnyPayload` and the training-on commit path. → D2 example, D5 commit-overhead example, TASKS.md numbers.
+10. **Cost budgets** (Decision 21), rechecked for the byte bound, `AnyPayload` and the training-on commit path. → D2 example, D5 commit-overhead example, the recorded numbers.
 11. **The join:** journal entries join the op log by txId, an undo names the undone tx, and `cli.command` and `log.commit` share the actor's session and call. → D7 e2e.
 
 ---
@@ -519,7 +519,7 @@ Decisions 15–19, 21. The directory is created only by the first write. In this
   - `no_network_crates_in_tree` (`cargo tree -p fin-journal` contains no `ureq`, `rustls`, `fin-fonts` or `erased-serde`);
   - `crash.rs::kill_mid_write_leaves_whole_lines` (10 runs, the child killed at random points).
 - [ ] **Step 2: Implement.**
-- [ ] **Step 3: Measure** with `rtk cargo run -p fin-journal --release --example journal_cost`: disabled gate, `record` p50/p99 (diagnostics-only and training `log.commit` samples), writer throughput in entries/s and MiB/s, `record_sync` with a stalled writer, bytes per entry. Check them against Decision 21 and record them in TASKS.md.
+- [ ] **Step 3: Measure** with `rtk cargo run -p fin-journal --release --example journal_cost`: disabled gate, `record` p50/p99 (diagnostics-only and training `log.commit` samples), writer throughput in entries/s and MiB/s, `record_sync` with a stalled writer, bytes per entry. Check them against Decision 21 and record them in the spec.
 - [ ] **Step 4: Run** the gates → PASS. **Commit** `feat(journal): local append-only event journal with caps, crash repair and stats`.
 
 ### Task D3: Consent, the project flag, redaction at write, blobs, purge and export — tier: opus
@@ -642,7 +642,7 @@ Decisions 6–14, 20, 29, 31.
   - `commit_with_journal_off_touches_no_events_dir`;
   - `follower_honours_never_from_synced_file` (two engines on one folder, the second as follower, through the `collect` event);
   - `journal_stall_does_not_slow_commits`.
-- [ ] **Step 2: Implement.** **Measure** with `rtk cargo run -p fin-node --release --example commit_overhead --features test-hooks`: off, diagnostics on, training on, and on with a stalled journal. Check the budgets and record them in TASKS.md.
+- [ ] **Step 2: Implement.** **Measure** with `rtk cargo run -p fin-node --release --example commit_overhead --features test-hooks`: off, diagnostics on, training on, and on with a stalled journal. Check the budgets and record them in the spec.
 - [ ] **Step 3: Run** the gates and `rtk pnpm e2e` → PASS. **Commit** `feat(node,store): log.commit from typed results with a write-outcome note; history, eval, font and storage events`.
 
 ### Task D6: `fin` — actor headers, `cli.command` and `fin diagnostics` — tier: sonnet
@@ -676,7 +676,7 @@ Decisions 6–14, 20, 29, 31.
 
 **Files:**
 - Create: `scripts/e2e/diagnostics.mjs`.
-- Modify: `scripts/e2e.mjs` (`SCENARIOS.diagnostics`), `scripts/e2e.test.mjs`, `README.md` (a "Privacy and diagnostics" section: what is recorded, where, the switches, how to opt in, `fin diagnostics`), `docs/specs/2026-11-01-finisher-architecture-design.md` (§21.1 "as built" notes and any decision that changed), `TASKS.md`.
+- Modify: `scripts/e2e.mjs` (`SCENARIOS.diagnostics`), `scripts/e2e.test.mjs`, `README.md` (a "Privacy and diagnostics" section: what is recorded, where, the switches, how to opt in, `fin diagnostics`), `docs/specs/2026-11-01-finisher-architecture-design.md` (§21.1 "as built" notes and any decision that changed).
 
 - [ ] **Step 1: Write the scenario,** driven by `fin` only, with `FIN_SESSION` and `FIN_CALL` set:
   1. Start with `FIN_DIAGNOSTICS=off FIN_TRAINING=off`. Make a project, run 3 edits and an undo. Check: `events/` does not exist, and `fin diagnostics show` says off.
@@ -696,7 +696,7 @@ Decisions 6–14, 20, 29, 31.
 - [ ] **Step 2: Docs.**
   - The README section.
   - In the spec, the §21.1 as-built notes: measured costs, any deviation, and the owner decisions above.
-  - TASKS follow-ups:
+  - Gitea issues for the follow-ups:
     - the uploader (with its trait, batches and cursor over the upload view) and its notice;
     - the local dataset builder, whose examples the uploader ships;
     - agent kinds, `FIN_CALL` in the env allow-list, and large agent content as blobs (7); frame and audio sources (a later sub-project);

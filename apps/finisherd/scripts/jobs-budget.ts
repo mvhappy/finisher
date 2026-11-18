@@ -6,7 +6,7 @@
 //      submit → `start` handed to the host's `send`, p50/p99 (≤ 5 ms p99);
 //   3. spawn → `hello` for `test.echo`, p50/p95 (6A-2's budget is ≤ 150 ms p95), and again with
 //      1 GiB more resident in this process (Linux forks with `pre_exec`: page tables scale with
-//      the parent; past 150 ms p95 a spawn helper process is a TASKS follow-up);
+//      the parent; past 150 ms p95 a spawn helper process is a follow-up);
 //   4. cancel → the job's tree (worker and grandchild) gone, p50/p95 (Unix).
 // Usage: node apps/finisherd/scripts/jobs-budget.ts [--json] [--quick]
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
