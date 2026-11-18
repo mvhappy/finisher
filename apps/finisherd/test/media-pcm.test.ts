@@ -177,7 +177,7 @@ async function setup(fp = "fp-a1", serverData = realpathSync(mkdtempSync(join(wo
   const registry = {
     ensure: () => Effect.void,
     resolveBranch: (_: string, b: string) => Effect.succeed(b),
-    snapshot: (_: string, b: string) => Effect.tryPromise({ try: async () => JSON.parse(await engine.snapshot(b)) as { rev: number; project: unknown }, catch: toFinError }),
+    snapshot: (_: string, b: string) => Effect.tryPromise({ try: async () => JSON.parse(await engine.snapshot(b)) as { rev: number; project: unknown; generation: { incarnation: string; n: number } }, catch: toFinError }),
     dirOf: (id: string) => dirs.get(id) ?? work,
   };
   const pcm = makePcmService({ registry, engine: t.engine, cache: () => c });
@@ -468,7 +468,7 @@ describe("a client request while the first use makes the feed", () => {
   }, 180_000);
 
   /** A PCM service over fakes: asset `a1` on an audio track; the server's job's state is `state()` when looked up. */
-  function faked(onGet: (id: string) => JobView["state"], over: { failQueued?: (id: string) => JobView["state"]; waitTimesOut?: boolean } = {}) {
+  function faked(onGet: (id: string) => JobView["state"], over: { failQueued?: (id: string) => JobView["state"]; waitTimesOut?: boolean; busy?: number } = {}) {
     const p = plan("fp-f");
     const held = new Set<string>();
     const states = new Map<string, JobView["state"]>();
@@ -511,10 +511,27 @@ describe("a client request while the first use makes the feed", () => {
       assets: { a1: { kind: "media", path: "/a.wav", fingerprint: "fp-f", duration: "1", audio: { channels: 2 } } },
       timelines: [{ tracks: [{ kind: "audio", items: [{ id: "i1", asset: "a1" }] }] }],
     };
-    const registry = { ensure: () => Effect.void, resolveBranch: (_: string, b: string) => Effect.succeed(b), snapshot: () => Effect.succeed({ rev: 1, project }), dirOf: () => undefined };
+    const branches: string[] = [];
+    // `busy`: that many snapshots answer ENGINE_BUSY first (a long call has the project).
+    let busy = over.busy ?? 0;
+    const registry = { ensure: () => Effect.void, resolveBranch: (_: string, b: string) => Effect.succeed(b), snapshot: (_: string, b: string) => Effect.suspend(() => (busy > 0 ? (busy--, Effect.fail(finError("ENGINE_BUSY", "a long call has the project"))) : Effect.sync(() => (branches.push(b), { rev: 1, project })))), dirOf: () => undefined };
     const pcm = makePcmService({ registry: registry as never, engine: engine as never, cache: () => cache, probe: async () => "{}", afterPcm48: (q, job) => void after.push([q.key, job]) });
-    return { pcm, submitted, failedQueued, after, key: p.key };
+    return { pcm, submitted, failedQueued, after, key: p.key, branches };
   }
+
+  test("a first-use snapshot answered ENGINE_BUSY once is read again (NODE-3 review)", async () => {
+    const f = faked(() => "running", { busy: 1 });
+    await f.pcm.used("p1", ["i1"], "br7");
+    expect(f.branches).toEqual(["br7"]);
+    expect(f.submitted.map((s) => s.owner)).toEqual([MEDIA_SYSTEM_OWNER]);
+  });
+
+  test("a commit's items are looked up on the branch it wrote on (NODE-4)", async () => {
+    const f = faked(() => "running");
+    await f.pcm.used("p1", ["i1"], "br7");
+    expect(f.branches).toEqual(["br7"]);
+    expect(f.submitted.map((s) => s.owner)).toEqual([MEDIA_SYSTEM_OWNER]);
+  });
 
   test("the background job ending between the cache lookup and the join: succeeded is the entry", async () => {
     const f = faked(() => "succeeded");

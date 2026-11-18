@@ -194,11 +194,15 @@ fn map_is_small_and_lists_every_group() {
             .iter()
             .find(|l| l.starts_with(&format!("{group}: ")))
             .unwrap_or_else(|| panic!("map lacks group {group}"));
-        let listed: Vec<&str> = line.split_once(": ").unwrap().1.split(' ').collect();
+        // Each command as typed after `fin` (CLI-5).
+        let listed: Vec<&str> = line.split_once(": ").unwrap().1.split(", ").collect();
         for c in help.json["commands"].as_array().unwrap() {
             let name = c["name"].as_str().unwrap();
-            let short = name.strip_prefix(&format!("{group}.")).unwrap_or(name);
-            assert!(listed.contains(&short), "map lacks {name} in {line}");
+            let typed = name.replace('.', " ");
+            assert!(
+                listed.contains(&typed.as_str()),
+                "map lacks {name} in {line}"
+            );
             assert!(c["usage"].as_str().unwrap().starts_with("fin "));
         }
     }
@@ -339,8 +343,11 @@ fn trim_takes_signed_deltas() {
 fn usage_errors_exit_two() {
     let env = Env::offline();
     assert_error(&env.run(&["clip", "insert", "--bogus"]), 2, "USAGE");
-    assert_error(&env.run(&["--help"]), 2, "USAGE");
-    assert_error(&env.run(&["clip", "delete", "--help"]), 2, "USAGE");
+    // `--help` is the help of what it follows (CLI-8), not a usage error.
+    let help = env.run(&["clip", "delete", "--help"]);
+    assert_eq!(help.code, 0, "{}", help.stdout);
+    assert_eq!(help.json["commands"][0]["name"], "clip.delete");
+    assert_eq!(env.run(&["--help"]).code, 0);
     assert_error(&env.run(&["clip"]), 2, "USAGE");
     let both = env.run(&[
         "clip", "insert", "--track", "t1", "--at", "0", "--asset", "a1", "--dur", "1s", "--out",

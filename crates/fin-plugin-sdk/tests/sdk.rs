@@ -30,7 +30,7 @@ impl Plugin for TestPlugin {
                 "plugin": host.context().plugin.id.to_string(),
             }),
             "snapshot" => {
-                let p = host.snapshot()?;
+                let p = host.snapshot()?.into_project()?;
                 json!({ "name": p.name, "items": p.timelines[0].tracks[0].items.len() })
             }
             "view" => json!(host.view(Some(100))?),
@@ -69,7 +69,11 @@ impl Plugin for TestPlugin {
                     json!({ "op": "item.delete", "item": "i1", "mode": "lift" }),
                 )
                 .unwrap();
-                return Ok(CommandOut::Tx { ops: vec![op] });
+                // Unstamped: the runtime stamps this build's model schema (PLUG-1).
+                return Ok(CommandOut::Tx {
+                    ops: vec![op],
+                    schema_version: None,
+                });
             }
             "panic" => panic!("boom"),
             "typed-args" => {
@@ -629,7 +633,11 @@ fn results_context_and_log() {
     let (m, _) = run_one("tx", 1, unanswered);
     assert_eq!(
         result(m),
-        json!({ "kind": "tx", "ops": [{ "op": "item.delete", "item": "i1", "mode": "lift" }] })
+        json!({
+            "kind": "tx",
+            "ops": [{ "op": "item.delete", "item": "i1", "mode": "lift" }],
+            "schemaVersion": fin_core::model::SCHEMA_VERSION,
+        })
     );
     let (m, _) = run_one("context", 1, unanswered);
     assert_eq!(

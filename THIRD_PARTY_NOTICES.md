@@ -77,8 +77,54 @@ status: planned
 ## sherpa-onnx (Apache-2.0)
 status: planned
 
-## ONNX Runtime (MIT)
-status: planned
+## ONNX Runtime (MIT) — host-provided inference library (sub-project 8C)
+status: pinned (8C Task 1), not shipped yet. Microsoft's prebuilt ONNX Runtime 1.31.0 (release
+tag `v1.31.0`, commit `402979ac1bef89dcd55add41eaa7277c407599eb`, released 2026-10-09), one
+shared library per platform (macOS arm64, Linux x64 and arm64, Windows x64), pinned by archive
+and library SHA-256 in `third_party/onnxruntime.json` and placed by
+`scripts/fetch-onnxruntime.mjs` together with the release's `LICENSE` and
+`ThirdPartyNotices.txt`, which ship beside the library. Analyzer plugins load it by absolute path
+through the `ort` crate 2.0.0-rc.15 (`ort` and `ort-sys`, MIT OR Apache-2.0, `load-dynamic`, no
+downloaded binaries; plan Decision 12). The library is MIT, "Copyright (c) Microsoft
+Corporation"; its `LICENSE` (the MIT text with that notice) is placed beside it.
+
+Its `ThirdPartyNotices.txt` (read 2026-11-16 at 1.31.0) lists the components Microsoft builds
+in. None is GPL-family: Mbed TLS is offered as Apache-2.0 OR GPL-2.0-or-later and the release
+"uses Mbed TLS under the Apache License 2.0"; pthreads4w is Apache-2.0; Eigen is MPL-2.0 (its
+source is at `https://gitlab.com/libeigen/eigen`, and Microsoft offers the source of ONNX
+Runtime's open-source components at `http://3rdpartysource.microsoft.com`); the rest are MIT,
+BSD, Apache-2.0, Boost, zlib, public-domain or similar permissive licences. The notices file's
+opening sentence about "libraries licensed under the GNU Lesser General Public License" is
+Microsoft's boilerplate; no LGPL component is listed.
+
+Privacy: Microsoft's official builds send telemetry to Microsoft by default (`Privacy.md` in
+each archive). Finisher sets `ORT_DISABLE_TELEMETRY=1` for every analyzer job and disables
+telemetry through the C API before any session is made (sub-project 8C Tasks 11 and 15).
+
+## Speech models (sub-project 8C) — fetched at run time, never in the repository
+status: pinned (8C Task 1), not shipped yet. `@finisher/speech` fetches these weights on demand
+into the model store, each pinned by commit and SHA-256 in its package's `models.lock.json`
+(staged in `resources/plugins/staged/speech/` until the package lands), with a data card per
+model in `cards/`. Each licence was read at the pinned upstream commit.
+
+- **Silero VAD** (`snakers4/silero-vad` v6.2.3, `silero_vad.onnx`): MIT, "Copyright (c)
+  2020-present Silero Team". Used as published.
+- **Parakeet-TDT 0.6B v2** (`nvidia/parakeet-tdt-0.6b-v2` at `ae9ad070`): CC BY 4.0
+  (`https://creativecommons.org/licenses/by/4.0/`). Attribution: "Parakeet-TDT 0.6B v2 by NVIDIA,
+  licensed under CC BY 4.0. Changes: converted from the NeMo checkpoint to ONNX (fp32) by the
+  Finisher project; weights unchanged."
+- **Whisper large-v3-turbo** (`openai/whisper-large-v3-turbo` at `41f01f3f`): MIT, "Copyright
+  (c) 2022 OpenAI". Converted to ONNX (fp32) by the Finisher project; vocabulary files as
+  published.
+- **wav2vec2-base-960h** (`facebook/wav2vec2-base-960h` at `22aad52d`): Apache-2.0 (the model
+  card's licence tag; the repository has no `LICENSE` or `NOTICE` file, so there is no NOTICE
+  to carry). Converted from safetensors to ONNX (fp32) by the Finisher project; weights
+  unchanged. Apache-2.0 §3's patent licence ends for anyone who brings a patent claim over the
+  work; the licence text travels with the converted files.
+
+The three converted models are published by the project's owner to a model repository the owner
+controls, each with its card; until then the lock pins only their upstream files, and the models
+ship nothing (`scripts/check-model-pins.mjs`).
 
 ## LanceDB (Apache-2.0)
 status: planned
@@ -892,8 +938,10 @@ status: used (sub-project 6C, Task 10), as Cargo dependencies; no code is copied
   default features only (no C reference tests);
 - `dasp_frame` and `dasp_sample` 0.11.0 (MIT OR Apache-2.0): `ebur128`'s sample and frame types.
 
-## symphonia — `fin-codecs` (audio containers and decoders, MPL-2.0)
-status: used (sub-project 6C, Task 12), as Cargo dependencies, unmodified; no code is copied.
+## symphonia — `fin-codecs` and `fin-probe` (audio containers and decoders, MPL-2.0)
+status: used (sub-project 6C, Tasks 12 and 17), as Cargo dependencies, unmodified; no code is
+copied. `fin-probe` (and so `fin-node`, which probes in-process) takes the features `aiff`, `caf`,
+`flac`, `ogg` and `mp3` for their format readers only (6C Decision 14; no decoder is opened there).
 `symphonia` 0.6.1 is built with `default-features = false` and the features `wav`, `aiff`,
 `flac`, `ogg`, `vorbis`, `mp3`, `alac`, `caf` and `pcm` (never `opt-simd*`, so `rustfft` is not
 in the tree), plus `aac` (symphonia's AAC-LC decoder, `symphonia-codec-aac`) **on Linux targets
@@ -1062,6 +1110,9 @@ VideoToolbox and Media Foundation backends (plan Tasks 4–7) are not built. No 
 listed here; none is distributed. The OS components (VideoToolbox, CoreMedia, Media Foundation)
 are listed with `provider: os` in `third_party/runtime.json` instead (a deviation from 6B-1 plan
 Task 22, which named them for this file).
+`objc2-audio-toolbox` and `objc2-core-audio-types` (macOS only) are declared by `fin-codecs` for
+AudioToolbox's AAC decoder and encoder (sub-project 6C plan Task 15); AudioToolbox itself is
+listed in `third_party/runtime.json` (`provider: os`).
 
 - MIT OR Apache-2.0 (134):
   `allocator-api2` 0.2.21, `anstyle` 1.0.14, `arrayvec` 0.7.8, `ash` 0.38.0+1.3.281,
@@ -1124,8 +1175,9 @@ Task 22, which named them for this file).
 - Unlicense OR MIT (8):
   `aho-corasick` 1.1.5, `jiff-core` 0.1.1, `jiff-static` 0.2.38, `jiff-tzdb-platform` 0.1.3,
   `jiff-tzdb` 0.1.9, `memchr` 2.8.3, `termcolor` 1.4.1, `winapi-util` 0.1.11.
-- Zlib OR Apache-2.0 OR MIT (10):
-  `bytemuck_derive` 1.12.1, `bytemuck` 1.25.2, `objc2-core-foundation` 0.3.2,
+- Zlib OR Apache-2.0 OR MIT (12):
+  `bytemuck_derive` 1.12.1, `bytemuck` 1.25.2, `objc2-audio-toolbox` 0.3.2,
+  `objc2-core-audio-types` 0.3.2, `objc2-core-foundation` 0.3.2,
   `objc2-core-graphics` 0.3.2, `objc2-core-media` 0.3.2, `objc2-core-video` 0.3.2,
   `objc2-metal` 0.3.2, `objc2-quartz-core` 0.3.2, `objc2-video-toolbox` 0.3.2,
   `tinyvec` 1.13.3.

@@ -25,8 +25,8 @@ export interface Engine extends EngineMediaJobs {}
  * order, on the engine's own worker thread. Automatic maintenance never holds the store that
  * way: once the engine has been quiet for 30 s, the daily backup runs off the store (calls go
  * on; a long call cancels it) and compaction one short step at a time. While a
- * long call runs, a short call waits up to 250 ms and then rejects with `ENGINE_BUSY`
- * (`details: { operation, sinceMs }`, transient); `status()` answers at once from a cached
+ * long call runs, a short call rejects with `ENGINE_BUSY` at once, parking no pool thread
+ * (`details: { operation, sinceMs }`, transient: the caller retries); `status()` answers at once from a cached
  * status with `busy` set. Every method rejects with a
  * `FinNodeError`. JSON payloads follow the fin-core schema (`@finisher/core-types`) and the
  * fin-store `ProjectStatus` / report shapes (camelCase).
@@ -63,15 +63,20 @@ export declare class Engine {
    * `{denyBranches?, allowBranches?}`) is checked by the store inside the write transaction
    * against the branch the call changes (`BRANCH_PROTECTED`, `BRANCH_NOT_ALLOWED`). A
    * `metaJson` or `guard` that does not decode is `INVALID_OP`. Every writing branch and
-   * history call (and `recover`) takes it too.
+   * history call (and `recover`) takes it too. With `generations: true` in it (NODE-6) the
+   * answer is `{ result, generations: { [branchId]: { incarnation, n } } }`: the usual JSON as
+   * `result`, and the generation of each branch it holds records on, read with the write.
    */
   commit(txJson: string, generationJson?: string, metaJson?: string): Promise<string>;
   /** Resolves to `{ rev, project, generation: { incarnation, n } }` JSON, read together. */
   snapshot(branch: string): Promise<string>;
   /** Resolves to the `CommittedTx[]` JSON with `rev > rev`. */
   opsSince(branch: string, rev: number): Promise<string>;
-  /** Resolves to `{ generation: { incarnation, n }, ops: CommittedTx[] }` JSON, read together. */
-  opsSinceAt(branch: string, rev: number): Promise<string>;
+  /**
+   * Resolves to `{ generation: { incarnation, n }, ops: CommittedTx[] }` JSON, read together.
+   * `limit`: at most that many records, revs `rev + 1 ..= rev + limit` (a page; NODE-2).
+   */
+  opsSinceAt(branch: string, rev: number, limit?: number): Promise<string>;
   /**
    * Resolves to the `ProjectStatus` JSON (`fin project status`) plus `busy`: `null`, or
    * `{ operation, sinceMs }` while a long call runs (the status is then the one cached after the
@@ -522,6 +527,8 @@ export * from "./jobhost.js";
 export * from "./sandbox.js";
 // `asset.probe` of a catalogued library file (`library.js`).
 export * from "./library.js";
+// The analysis cache (`analysis-cache.js`, 8C Task 14).
+export * from "./analysis-cache.js";
 // The media cache (`media-cache.js`, 6B-1 Task 13).
 export * from "./media-cache.js";
 // Thumbnail and filmstrip plans (`media-thumbs.js`, 6B-1 Task 15).
@@ -562,10 +569,11 @@ export declare const testHooks:
       libraryProbeStarted(root: string): number;
       /** Writes a small `png`/`jpeg`/`webp` (64x48), `svg` (640x360), `dotlottie`, `cube`
        * (4³), `wav` (1 s, 48 kHz stereo; `wav:<seconds>`, 1–600, for longer), `m4a` (2 s,
-       * 48 kHz stereo) or `mp4-r90` (a portrait clip: 320x180 coded, a 90° `tkhd` matrix)
-       * fixture. */
+       * 48 kHz stereo), `mp4-r90` (a portrait clip: 320x180 coded, a 90° `tkhd` matrix), or an
+       * audio container: `flac`, `aiff`, `caf` (2 s, 48 kHz stereo), `ogg` (Vorbis silence,
+       * 12,800 frames at 48 kHz) or `mp3` (200 frames at 48 kHz behind a Xing frame) fixture. */
       writeFixture(
-        kind: "png" | "jpeg" | "webp" | "svg" | "dotlottie" | "cube" | "wav" | `wav:${number}` | "m4a" | "mp4-r90",
+        kind: "png" | "jpeg" | "webp" | "svg" | "dotlottie" | "cube" | "wav" | `wav:${number}` | "m4a" | "mp4-r90" | "flac" | "aiff" | "caf" | "ogg" | "mp3",
         path: string,
       ): void;
       /** Packs an unpacked plugin into a `.finpkg`; returns the archive's SHA-256. */

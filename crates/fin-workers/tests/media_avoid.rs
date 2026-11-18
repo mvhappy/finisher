@@ -67,10 +67,14 @@ fn probe_deep_opens_no_avoided_decoder() {
         r.failure.as_ref().map(|f| f.code.as_str()),
         Some("DECODE_FAILED")
     );
-    // Told to avoid it, the probe decodes with what the jobs use: dav1d.
+    // Told to avoid it, the probe decodes with what the jobs use: this machine's first AV1
+    // decoder but VideoToolbox (dav1d, or Media Foundation's on Windows).
     let r = probe_deep(&fx, Some(avoid_vt()));
     assert!(r.decodable, "{:?}", r.failure);
-    assert_eq!(r.backend.as_deref(), Some("dav1d"));
+    assert_eq!(
+        r.backend.as_deref(),
+        Some(media_support::av1_decoder_avoiding(Some("videotoolbox")).0)
+    );
 }
 
 #[test]
@@ -108,11 +112,15 @@ fn look_opens_no_avoided_decoder_and_a_new_avoid_set_reopens_its_sources() {
     let run = look(&mut w, &fx.job(None), &fx, None);
     let first: LookResult = serde_json::from_value(run.result().clone()).unwrap();
     assert!(!first.skipped.is_empty(), "the fake decoded: {first:?}");
-    // The next look avoids it: the source opened with the fake is not reused, dav1d draws it.
+    // The next look avoids it: the source opened with the fake is not reused, this machine's AV1
+    // decoder but VideoToolbox draws it (the avoid set also drops a real VideoToolbox).
     let run = look(&mut w, &fx.job(None), &fx, Some(avoid_vt()));
     let next: LookResult = serde_json::from_value(run.result().clone()).unwrap();
     assert!(next.skipped.is_empty(), "{:?}", next.skipped);
     assert_eq!(next.stats.sources_reused, 0, "{:?}", next.stats);
     let media = next.stats.media.expect("diagnostics on");
-    assert_eq!(media.backend.as_str(), "dav1d");
+    assert_eq!(
+        media.backend.as_str(),
+        media_support::av1_decoder_avoiding(Some("videotoolbox")).0
+    );
 }

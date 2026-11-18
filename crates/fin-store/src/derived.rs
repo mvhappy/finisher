@@ -242,14 +242,17 @@ pub(crate) fn merged_branches(
 /// never takes one of its records off the list left to merge); only copies of its records
 /// elsewhere do. So, for a write, a merged branch that got records of its own is recomputed
 /// (an edit a write made just clears the flag: it is left to merge), and every branch holding a
-/// record of a new copy's origin root is recomputed ([`root_branches`]), with the copy's
+/// record of a new copy's origin root is recomputed ([`Trees::branches`]), with the copy's
 /// source branch. A `drop` record (plan 5E) changes what is left to merge into its branch and
 /// the branches forked from it later: its `from` branch and every branch holding a record of
 /// a root it names are recomputed, as for a copy. An import pass applies
 /// records in folder order, not in the order they were written: a copy may arrive before the
 /// records it copies, or before the `branch` record of their branch. So every branch an import
 /// gave records, and every branch an imported `branch` record makes, is recomputed whatever
-/// its flag.
+/// its flag; and a record that arrives after copies of it (a copy's origin, which the copy's
+/// branch held only as a copy until then) rechecks every branch holding a record of its root
+/// (SYNC-10: `main`'s edit arriving after `br1`'s merge of it left `br1` unmerged on a
+/// follower that the writer had as `merged`).
 #[derive(Debug, Default)]
 pub(crate) struct Touched {
     /// Branches a write gave an `edit`.
@@ -263,6 +266,9 @@ pub(crate) struct Touched {
     sources: BTreeSet<String>,
     /// The `origin`s of new copies, and the roots new drops name.
     origins: BTreeSet<String>,
+    /// The txIds an import applied: any of them may be the origin of copies that arrived
+    /// first.
+    arrived: BTreeSet<String>,
 }
 
 impl Touched {
@@ -271,8 +277,9 @@ impl Touched {
         self.add(branch, link, true);
     }
 
-    /// A record an import pass applied on `branch`.
-    pub(crate) fn imported(&mut self, branch: &str, link: Option<&Link>) {
+    /// A record `tx_id` an import pass applied on `branch`.
+    pub(crate) fn imported(&mut self, branch: &str, tx_id: &str, link: Option<&Link>) {
+        self.arrived.insert(tx_id.to_string());
         self.add(branch, link, false);
     }
 
@@ -329,8 +336,15 @@ impl Touched {
                 recheck.insert(id.clone());
             }
         }
+        let mut trees = Trees::default();
         for origin in &t.origins {
-            recheck.extend(root_branches(conn, origin)?);
+            trees.branches(conn, origin, &mut recheck)?;
+        }
+        let mut copied = conn.prepare_cached("SELECT 1 FROM record_links WHERE origin = ?1")?;
+        for id in &t.arrived {
+            if !t.origins.contains(id) && copied.exists(params![id])? {
+                trees.branches(conn, id, &mut recheck)?;
+            }
         }
         let mut clear = BTreeSet::new();
         for id in &t.cleared {
@@ -364,45 +378,70 @@ fn set_merged(conn: &Connection, id: &str, merged: bool) -> Result<(), StoreErro
     Ok(())
 }
 
-/// The branches holding a record of `origin`'s root: up its chain (it, its origin, and so on,
-/// while this database holds them) to the root, then every copy of the root, copies of copies
-/// included. A copy of one is a copy of each, so a new copy of the root can leave nothing to
-/// merge on any branch that holds one (a branch that got the root by another merge, plan 4B
-/// Task 20 review).
-fn root_branches(conn: &Connection, origin: &str) -> Result<BTreeSet<String>, StoreError> {
-    let mut out = BTreeSet::new();
-    let mut up = conn.prepare_cached(
-        "SELECT t.branch, l.origin FROM txs t LEFT JOIN record_links l ON l.tx_id = t.tx_id
-         WHERE t.tx_id = ?1",
-    )?;
-    let mut root = origin.to_string();
-    for _ in 0..1_000 {
-        let row: Option<(String, Option<String>)> = up
-            .query_row(params![root], |r| Ok((r.get(0)?, r.get(1)?)))
-            .optional()?;
-        let Some((branch, next)) = row else { break };
-        out.insert(branch);
-        match next {
-            Some(o) => root = o,
-            None => break,
-        }
-    }
-    let mut down =
-        conn.prepare_cached("SELECT tx_id, branch FROM record_links WHERE origin = ?1")?;
-    let mut seen = BTreeSet::from([root.clone()]);
-    let mut queue = VecDeque::from([root]);
-    while let Some(id) = queue.pop_front() {
-        let copies: Vec<(String, String)> = down
-            .query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<Result<_, _>>()?;
-        for (tx, branch) in copies {
+/// The copy trees one [`Touched::settle`] walks, each once (review of SYNC-10): many origins
+/// of one pass (copies of one root, or late records each already copied) share a root, and
+/// walking its tree per origin made a pass quadratic.
+#[derive(Debug, Default)]
+struct Trees {
+    /// Roots whose trees were walked.
+    done: BTreeSet<String>,
+    /// How many trees were walked.
+    #[cfg(test)]
+    walks: usize,
+}
+
+impl Trees {
+    /// Adds to `out` the branches holding a record of `origin`'s root: up its chain (it, its
+    /// origin, and so on, while this database holds them) to the root, then, unless this root
+    /// was walked already, every copy of the root, copies of copies included. A copy of one is
+    /// a copy of each, so a new copy of the root can leave nothing to merge on any branch that
+    /// holds one (a branch that got the root by another merge, plan 4B Task 20 review).
+    fn branches(
+        &mut self,
+        conn: &Connection,
+        origin: &str,
+        out: &mut BTreeSet<String>,
+    ) -> Result<(), StoreError> {
+        let mut up = conn.prepare_cached(
+            "SELECT t.branch, l.origin FROM txs t LEFT JOIN record_links l ON l.tx_id = t.tx_id
+             WHERE t.tx_id = ?1",
+        )?;
+        let mut root = origin.to_string();
+        for _ in 0..1_000 {
+            let row: Option<(String, Option<String>)> = up
+                .query_row(params![root], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?;
+            let Some((branch, next)) = row else { break };
             out.insert(branch);
-            if seen.insert(tx.clone()) {
-                queue.push_back(tx);
+            match next {
+                Some(o) => root = o,
+                None => break,
             }
         }
+        if !self.done.insert(root.clone()) {
+            return Ok(());
+        }
+        #[cfg(test)]
+        {
+            self.walks += 1;
+        }
+        let mut down =
+            conn.prepare_cached("SELECT tx_id, branch FROM record_links WHERE origin = ?1")?;
+        let mut seen = BTreeSet::from([root.clone()]);
+        let mut queue = VecDeque::from([root]);
+        while let Some(id) = queue.pop_front() {
+            let copies: Vec<(String, String)> = down
+                .query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            for (tx, branch) in copies {
+                out.insert(branch);
+                if seen.insert(tx.clone()) {
+                    queue.push_back(tx);
+                }
+            }
+        }
+        Ok(())
     }
-    Ok(out)
 }
 
 /// The log as [`left_to_merge`] reads it: lineages from an index (the one [`compute`] derives,
@@ -554,3 +593,6 @@ impl crate::Store {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

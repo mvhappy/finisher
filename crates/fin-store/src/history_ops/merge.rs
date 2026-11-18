@@ -16,7 +16,7 @@ use serde_json::json;
 use super::{SqlLog, origins};
 use crate::branch::create::{check_key, key_reused};
 use crate::branch::index;
-use crate::commit::{check_args_hash, same_args_hash};
+use crate::commit::{check_args_hash, same_scope};
 use crate::db;
 use crate::write::{Draft, WriteCtx};
 use crate::{MergeReport, Store, StoreError};
@@ -101,7 +101,8 @@ impl Store {
             Some(Link::Merge { merge_id, from, .. }) if *merge_id == r.tx_id => from.clone(),
             _ => return Err(key_reused(&existing)),
         };
-        same_args_hash(r.args_hash.as_deref(), existing)?;
+        let into = existing.tx.branch.clone();
+        same_scope(&self.conn, r.args_hash.as_deref(), &r.into, &into, existing)?;
         let ids = origins::merge_group(&self.conn, &r.tx_id)?;
         let mut committed = Vec::with_capacity(ids.len());
         for id in ids {

@@ -9,7 +9,7 @@ use fin_plugin_api::{PluginId, PluginKind};
 use fin_registry::editor::{Role, SigningKey};
 use fin_registry::registry::{Registry, RegistryConfig, RootSource};
 use fin_registry::search::SearchQuery;
-use fin_registry::tuf::{FixedClock, sha256_hex};
+use fin_registry::tuf::{FixedClock, Freshness, sha256_hex};
 use support::tuf::Reg;
 
 fn base(r: &Reg) -> PathBuf {
@@ -322,5 +322,61 @@ fn git_pulled_folder_rollback_refused() {
     assert!(
         reg.resolve(&id("@acme/pack"), Some(&"1.1.0".parse().unwrap()))
             .is_some()
+    );
+}
+
+/// `registry.json`'s `trust` with `freshness` set to `value` (removed when `None`) and `kind`.
+fn set_trust(r: &Reg, id: &str, kind: &str, value: Option<&str>) {
+    let p = base(r).join("registries").join(id).join("registry.json");
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
+    v["kind"] = serde_json::json!(kind);
+    let trust = v["trust"].as_object_mut().unwrap();
+    match value {
+        Some(f) => trust.insert("freshness".into(), serde_json::json!(f)),
+        None => trust.remove("freshness"),
+    };
+    std::fs::write(&p, serde_json::to_vec(&v).unwrap()).unwrap();
+}
+
+#[test]
+fn freshness_setting_is_read_and_enforced() {
+    // Audit PLUG-10: `trust.freshness` was written but never read.
+    let mut r = Reg::new(None);
+    r.b.resign_timestamp(1).unwrap();
+    let reg = added(&r);
+    assert_eq!(
+        reg.freshness(),
+        Freshness::Relaxed,
+        "local folders are relaxed"
+    );
+    assert_eq!(reg.status(r.clock.as_ref()).freshness, "relaxed");
+    let clock = FixedClock::new(fin_registry::tuf::Clock::now(r.clock.as_ref()));
+    clock.advance_days(3);
+    // `strict`: expired is `TUF_EXPIRED`, never a stale warning.
+    set_trust(&r, "team", "local", Some("strict"));
+    let mut strict = Registry::open(&base(&r), "team").unwrap();
+    assert_eq!(strict.freshness(), Freshness::Strict);
+    assert_eq!(strict.status(&clock).freshness, "strict");
+    assert_eq!(strict.refresh(&clock).unwrap_err().code, "TUF_EXPIRED");
+    // `relaxed`: within `maxStaleDays`, a warning.
+    set_trust(&r, "team", "local", Some("relaxed"));
+    let mut relaxed = Registry::open(&base(&r), "team").unwrap();
+    let rep = relaxed.refresh(&clock).unwrap();
+    assert_eq!(rep.warnings[0].code, "REGISTRY_STALE");
+    // An unknown value is refused, not read as relaxed.
+    set_trust(&r, "team", "local", Some("lenient"));
+    let e = Registry::open(&base(&r), "team").unwrap_err();
+    assert_eq!(e.code, "REGISTRY_INVALID", "{e}");
+    assert_eq!(e.details["reason"], "freshness");
+    // Absent: relaxed for a local folder, strict for any other kind.
+    set_trust(&r, "team", "local", None);
+    assert_eq!(
+        Registry::open(&base(&r), "team").unwrap().freshness(),
+        Freshness::Relaxed
+    );
+    set_trust(&r, "team", "https", None);
+    assert_eq!(
+        Registry::open(&base(&r), "team").unwrap().freshness(),
+        Freshness::Strict
     );
 }

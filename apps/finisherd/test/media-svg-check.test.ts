@@ -69,7 +69,7 @@ async function setup(opts: { timeoutS?: number; memory?: MemoryRule; rssSampleMs
   engine = t;
   // Checks submitted: distinct jobs of the kind the engine published a state for.
   const submitted = () => new Set(t.events.filter((e) => e.type === "state" && e.job.kind === MEDIA_SVG_CHECK).map((e) => e.job.id)).size;
-  const deps = { registry: { ensure: () => Effect.void, snapshot: () => Effect.succeed({ rev: 1, project: {} }) }, projects, svgChecks: checks };
+  const deps = { registry: { ensure: () => Effect.void, snapshot: () => Effect.succeed({ rev: 1, project: {}, generation: { incarnation: "i", n: 0 } }) }, projects, svgChecks: checks };
   const probe = (path: string) => Effect.runPromise(assetProbe(deps, LOCAL, "p1", path));
   const fail = (path: string) => Effect.runPromise(Effect.flip(assetProbe(deps, LOCAL, "p1", path))) as Promise<FinError>;
   return { t, checks, serverData, probe, fail, submitted };
@@ -286,7 +286,7 @@ describe("the check in a real worker", () => {
   }, 60_000);
 
   test("without media checks an SVG is SVG_UNCHECKED", async () => {
-    const deps = { registry: { ensure: () => Effect.void, snapshot: () => Effect.succeed({ rev: 1, project: {} }) }, projects };
+    const deps = { registry: { ensure: () => Effect.void, snapshot: () => Effect.succeed({ rev: 1, project: {}, generation: { incarnation: "i", n: 0 } }) }, projects };
     const e = (await Effect.runPromise(Effect.flip(assetProbe(deps, LOCAL, "p1", write(svg("")))))) as FinError;
     expect([e.code, (e.details as { reason: string }).reason]).toEqual(["SVG_UNCHECKED", "workerUnavailable"]);
     expect(exitCodeOf("SVG_UNCHECKED")).toBe(5);
@@ -365,6 +365,29 @@ describe("a look's background check (ensure)", () => {
     await new Promise((r) => setTimeout(r, 400));
     await checks.ensure(fp, path);
     expect(submits).toBe(2);
+  });
+
+  // D4 (Batch Q review of CLI-3): a second run after a lost staging shares the first's deadline,
+  // so `asset.probe` is held at most the budget table's wait, not twice it.
+  test("a second run of a check gets what is left of one deadline", async () => {
+    const waits: number[] = [];
+    let runs = 0;
+    const checks = makeSvgChecks({
+      serverData: mkdtempSync(join(work, "sd-")),
+      waitMs: 600,
+      engine: () => ({
+        submit: () => Effect.sync(() => ({ id: `j${++runs}` }) as JobView),
+        wait: (_ids, opts) => {
+          waits.push(opts.timeoutMs);
+          const lost = { id: `j${runs}`, state: "failed", error: { code: "JOB_INPUT_INVALID", message: "staging gone", details: {} } } as unknown as JobView;
+          return Effect.as(Effect.sleep(runs === 1 ? 400 : 0), [lost]);
+        },
+      }),
+    });
+    await Effect.runPromiseExit(checks.check("ab".repeat(32), "stage"));
+    expect(runs).toBe(2);
+    expect(waits[0]).toBeLessThanOrEqual(600);
+    expect(waits[1]).toBeLessThanOrEqual(600 - 400 + 20);
   });
 
   // Optional item of the re-review of fd583fd4: a look meeting many unchecked SVGs stages them
@@ -446,7 +469,7 @@ describe("the verdict store", () => {
   test("without server data there is no store and no staging: every SVG is SVG_UNCHECKED", async () => {
     const checks = makeSvgChecks({});
     expect(checks.stagePath()).toBeUndefined();
-    const deps = { registry: { ensure: () => Effect.void, snapshot: () => Effect.succeed({ rev: 1, project: {} }) }, projects, svgChecks: checks };
+    const deps = { registry: { ensure: () => Effect.void, snapshot: () => Effect.succeed({ rev: 1, project: {}, generation: { incarnation: "i", n: 0 } }) }, projects, svgChecks: checks };
     const e = (await Effect.runPromise(Effect.flip(assetProbe(deps, LOCAL, "p1", write(svg("")))))) as FinError;
     expect([e.code, (e.details as { reason: string }).reason]).toEqual(["SVG_UNCHECKED", "workerUnavailable"]);
   });

@@ -203,20 +203,30 @@ fn unconsumable_kind_refused() {
             continue;
         }
         refused += 1;
-        let v = set(
-            fixture("content-pack"),
-            &format!("/contributes/{}", kind.key()),
-            json!([]),
-        );
+        // A UI kind is a key of `contributes.ui`.
+        let v = match kind.key().strip_prefix("ui.") {
+            Some(surface) => set(
+                fixture("content-pack"),
+                "/contributes/ui",
+                json!({ surface: [] }),
+            ),
+            None => set(
+                fixture("content-pack"),
+                &format!("/contributes/{}", kind.key()),
+                json!([]),
+            ),
+        };
         let errs = check(&v).unwrap_err();
         assert_eq!(errs.len(), 1, "{}: {errs:?}", kind.key());
         assert_eq!(errs[0].code, "PLUGIN_CONTRIBUTION_UNSUPPORTED");
         assert_eq!(errs[0].details["kind"], json!(kind.key()));
-        assert_eq!(errs[0].details["hostApi"], json!("1.3.0"));
+        assert_eq!(errs[0].details["hostApi"], json!(host.to_string()));
     }
-    // Host API 1.3 consumes font catalogs, caption styles, commands (8B Decision 14), hooks
-    // (7F Decision 20) and format templates (6E Task 2b).
-    assert_eq!(refused, ContributionKind::ALL.len() - 5);
+    // The host consumes exactly the kinds of the table (`consumable.rs` pins its history).
+    assert_eq!(
+        refused,
+        ContributionKind::ALL.len() - fin_plugin_api::consumable(&host).len()
+    );
     // A misspelt kind is refused the same way, never ignored.
     let v = set(
         fixture("content-pack"),
@@ -327,7 +337,10 @@ fn compatibility_with_the_running_host() {
     let errs = check(&v).unwrap_err();
     assert_eq!(errs[0].code, "PLUGIN_HOST_API");
     assert_eq!(errs[0].details["range"], json!("^2.0"));
-    assert_eq!(errs[0].details["host"], json!("1.3.0"));
+    assert_eq!(
+        errs[0].details["host"],
+        json!(fin_plugin_api::host_api().to_string())
+    );
     let mut c: ValidateCtx = ctx(SourceClass::Registry);
     c.platform = Some(Platform::Win32Arm64);
     c.node = Some(Version::new(24, 21, 0));
@@ -433,6 +446,32 @@ fn licences_refused_by_source() {
         check(&v).is_ok(),
         "copyleft is flagged by the plan, not refused"
     );
+    // A bundled plugin is installed with no one to accept copyleft: refused at validation
+    // (the build gate is `fin-node`'s `bundled_trees_validate_as_bundled_plugins`), weak
+    // copyleft too (audit PLUG-9); from a registry or a dev folder, the plan flags it.
+    for (spdx, class) in [
+        ("GPL-3.0-only", "copyleft"),
+        ("MIT AND LGPL-2.1-only", "copyleft"),
+        ("CC-BY-SA-4.0", "copyleft"),
+        ("MPL-2.0", "weakCopyleft"),
+        ("EPL-2.0 AND MIT", "weakCopyleft"),
+    ] {
+        let v = set(fixture("content-pack"), "/license", json!(spdx));
+        let errs = check_with(&v, &MemFiles::full(), &ctx(SourceClass::Bundled)).unwrap_err();
+        assert_eq!(errs.len(), 1, "{spdx}: {errs:?}");
+        assert_eq!(errs[0].reason(), Some("licenceCopyleft"), "{spdx}");
+        assert_eq!(errs[0].path(), Some("/license"));
+        assert_eq!(errs[0].details["class"], json!(class), "{spdx}");
+        for source in [SourceClass::Registry, SourceClass::Dev] {
+            assert!(
+                check_with(&v, &MemFiles::full(), &ctx(source)).is_ok(),
+                "{spdx} {source:?}"
+            );
+        }
+    }
+    // Attribution-only CC-BY-4.0 is permissive for packages, as for models.
+    let v = set(fixture("content-pack"), "/license", json!("CC-BY-4.0"));
+    assert!(check_with(&v, &MemFiles::full(), &ctx(SourceClass::Bundled)).is_ok());
     let v = set(
         fixture("code-native"),
         "/models/0/license",
@@ -451,11 +490,12 @@ fn licences_refused_by_source() {
 
 /// The content pack fixture contributing `formatTemplates` only, and its files.
 fn template_pack(list: Value) -> Value {
-    set(
+    let v = set(
         fixture("content-pack"),
         "/contributes",
         json!({ "formatTemplates": list }),
-    )
+    );
+    set(v, "/hostApi", json!("^1.3"))
 }
 
 fn template_files() -> MemFiles {
@@ -562,4 +602,81 @@ fn format_template_files_are_package_paths_unique_and_small() {
     big.extend_from_slice(b"\"}");
     let files = template_files().with("templates/reel.json", &big);
     assert!(check_with(&template_pack(json!(["templates/reel.json"])), &files, &c).is_ok());
+}
+
+#[test]
+fn ui_contributions_are_keyed_by_surface() {
+    // Audit PLUG-6: `contributes.ui` is an object of surfaces (first-class spec §3.13, §5.3),
+    // each its own kind named `ui.<surface>`; none is consumed yet.
+    let v = set(
+        fixture("content-pack"),
+        "/contributes/ui",
+        json!({ "panels": [], "themes": [], "nonsense": [] }),
+    );
+    let errs = check(&v).unwrap_err();
+    assert!(
+        errs.iter()
+            .all(|e| e.code == "PLUGIN_CONTRIBUTION_UNSUPPORTED"),
+        "{errs:?}"
+    );
+    let kinds: Vec<&Value> = errs.iter().map(|e| &e.details["kind"]).collect();
+    assert_eq!(
+        kinds,
+        [
+            &json!("ui.nonsense"),
+            &json!("ui.panels"),
+            &json!("ui.themes")
+        ]
+    );
+    // An empty `ui` names no surface, so it contributes nothing and asks for no kind: the
+    // pack is valid, as an empty `fontCatalogs` is.
+    let v = set(fixture("content-pack"), "/contributes/ui", json!({}));
+    let m = check(&v).unwrap();
+    assert!(m.contributes.unsupported().is_empty());
+    assert!(
+        !m.contributes
+            .kinds()
+            .iter()
+            .any(|k| k.key().starts_with("ui."))
+    );
+    // `ui` is not a list: the manifest does not parse.
+    let v = set(fixture("content-pack"), "/contributes/ui", json!([]));
+    let errs = check(&v).unwrap_err();
+    assert_eq!(
+        (errs[0].code.as_str(), &errs[0].details["reason"]),
+        ("PLUGIN_MANIFEST_INVALID", &json!("schema"))
+    );
+    assert!(errs[0].message.contains("contributes.ui"), "{errs:?}");
+    // Every `ui.*` kind is named by its key, in serde as in the table; `importers` became
+    // `fileCommands` (§3.11), and neither `ui` nor `importers` is a kind any more.
+    for kind in ContributionKind::ALL {
+        assert_eq!(serde_json::to_value(kind).unwrap(), json!(kind.key()));
+        assert_eq!(ContributionKind::from_key(kind.key()), Some(kind));
+    }
+    let ui: Vec<&str> = ContributionKind::ALL
+        .iter()
+        .map(|k| k.key())
+        .filter(|k| k.starts_with("ui."))
+        .collect();
+    assert_eq!(
+        ui,
+        [
+            "ui.surfaces",
+            "ui.inspectors",
+            "ui.overlays",
+            "ui.railItems",
+            "ui.menus",
+            "ui.keybindings",
+            "ui.keymaps",
+            "ui.themes",
+            "ui.layouts",
+            "ui.panels"
+        ]
+    );
+    assert_eq!(
+        ContributionKind::from_key("fileCommands"),
+        Some(ContributionKind::FileCommands)
+    );
+    assert_eq!(ContributionKind::from_key("importers"), None);
+    assert_eq!(ContributionKind::from_key("ui"), None);
 }

@@ -34,6 +34,9 @@ pub(super) const MEDIA_VALIDATION_CODES: &[&str] = &[
 
 /// Unavailable (exit 5): the machine or a job could not do it now.
 pub(super) const MEDIA_UNAVAILABLE_CODES: &[&str] = &[
+    // No container-parse permit freed within its wait (audit-p review S3): other probes hold
+    // them, or a stalled volume does; retry (`details.permits`, `waitedMs`, `path`).
+    "MEDIA_BUSY",
     // The compositor's GPU (sub-project 6 spec §17): no adapter, not even a software one; the
     // device was lost; an allocation failed. 5C retries the last two on a fresh worker.
     "GPU_UNAVAILABLE",

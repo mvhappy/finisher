@@ -51,7 +51,7 @@ fn settings_commit_and_eval_reads_them() {
     let fx = run(&["effect", "add", "c1", "blur", "--set", "radius=6px"]);
     assert_eq!(fx["bindings"], json!({ "$fx": "fx1" }));
     run(&["effect", "add", "c1", "colorAdjust"]);
-    run(&["effect", "move", "c1", "fx2", "--to", "0"]);
+    run(&["effect", "move", "c1", "fx2", "--index", "0"]);
     let r = fin(
         sd,
         &dir,

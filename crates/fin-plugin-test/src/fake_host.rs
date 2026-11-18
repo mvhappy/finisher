@@ -133,6 +133,9 @@ impl<'a> FakeHost<'a> {
                     .as_ref()
                     .map(|(d, _)| d.display().to_string()),
                 tmp: self.dirs.tmp.display().to_string(),
+                // Cold `in/`/`out/` come with the `analyzer` profile (8C Task 26).
+                input: None,
+                output: None,
             },
             locale: "en".into(),
             limits: CallLimits {
@@ -140,6 +143,7 @@ impl<'a> FakeHost<'a> {
                 message_bytes: MAX_MESSAGE_BYTES,
                 page_bytes: PAGE_BYTES as u32,
             },
+            onnx: None,
         }
     }
 

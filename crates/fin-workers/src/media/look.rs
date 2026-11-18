@@ -67,6 +67,7 @@ pub(super) fn open_gpu(warm: &mut Warm, probe: bool) -> Result<&mut GpuState, Jo
         let gpu = Gpu::open(request, probing).map_err(job_error)?;
         let compositor = Compositor::new(&gpu);
         warm.gpu = Some(GpuState { gpu, compositor });
+        warm.bind_adapter();
     }
     Ok(warm.gpu.as_mut().expect("just made"))
 }

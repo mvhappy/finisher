@@ -255,6 +255,8 @@ impl EncoderSession { pub fn send(..); pub fn receive(..); pub fn finish(..); pu
 
 - [ ] **Steps:** tests, implementation, Windows tests and Linux gates → PASS. **Commit** `feat(codecs): Media Foundation decode bound to the compositor's adapter`.
 
+**Plan deviation (OD1, owner, 2026-11-17): vendors' asynchronous decoder MFTs are deferred.** As built (`sp6b1-t7r`), decode uses Microsoft's own synchronous decoder MFTs (`mf-ms`, DXVA on the bound GPU); a hardware decoder MFT is never chosen and an MFT reporting `MF_TRANSFORM_ASYNC` is refused `DECODE_FAILED {reason: asyncMft}`. That stays until a host with an Intel or suitable NVIDIA decoder MFT exists to validate an event loop for them; the Windows 11 PC's AMD card has none.
+
 ### Task 7: Media Foundation encode (hardware MFT for proxies, Microsoft's MFT for export) — tier: opus (Windows 11 host)
 
 **Depends on:** Task 6.
@@ -271,6 +273,8 @@ impl EncoderSession { pub fn send(..); pub fn receive(..); pub fn finish(..); pu
 **Tests:** `ms_mft_round_trip_t5` (decode with Task 6; PSNR/SSIM as Task 5); `hardware_mft_never_export` (a hardware MFT listed first is skipped for `Export` and chosen for `Proxy`); `gop_is_closed_and_bounded`; `n_edition_guidance` (simulated by a test hook that hides the MFT); `hardware_mft_hang_falls_back` (test hook injecting a stalled `ProcessOutput`). Speed of Microsoft's MFT at 1080p30 (spec §14's provisional rows) is measured in Task 21, not gated here.
 
 - [ ] **Steps:** tests, implementation, Windows tests and Linux gates → PASS. **Commit** `feat(codecs): Media Foundation H.264 encode: hardware MFTs for proxies, Microsoft's MFT for export`.
+
+**Owner decision (OD2, 2026-11-17): Microsoft's AVC DX12 encoder (`VEN_1414`) is allowed as a `gpu` encoder**, answering the Task 6–7 question (2) recorded on `sp6b1-t7r`: for proxies after the GPU vendor's MFT, and for exports once it passes the per-machine quality check (6E OD4, which reverses "`Export` takes only Microsoft's"). As built, `hardware_mft` skips vendor 0x1414; 6E Task 33 changes it, test-first. Landed Task 7 work is not rebuilt in this pass.
 
 ## Batch D: capabilities, colour, probe, containers
 
@@ -521,8 +525,13 @@ Each row on **macOS arm64** (an M1/M2 and an M3 or later for AV1 decode), **Wind
 | 10 Proxies are video-only in 6B-1 (2026-11-08) | Proxy recipe v1 has no audio track; 6C adds Opus audio as recipe v2 (Decision 4). |
 | 7 GPU ids recorded | Numeric adapter ids for decoders and encoders; no strings. |
 | 8 6B covers all three OSes | Every batch green on macOS, Windows 11 and Linux; Linux platform codecs are 6B-2. |
-| 9 Exports through OS-vendor encoders only; no HEVC template; Windows 11 only | `encoder_allowed` (Decision 2); HEVC encode only for macOS test fixtures; no Windows 10 path. |
+| 9 Exports through OS-vendor encoders only; no HEVC template; Windows 11 only | `encoder_allowed` (Decision 2); HEVC encode only for macOS test fixtures; no Windows 10 path. *Superseded for exports by the owner (2026-11-17): a hardware encoder that passed a per-machine quality check may serve exports (6E OD4; OD2 below).* |
 | F3 Proxies may use any hardware encoder | `EncodePurpose::Proxy` allows `gpu`; a `gpu` file never leaves the cache. |
+
+## Owner decisions (2026-11-17)
+
+- **OD1 — vendors' asynchronous decoder MFTs are deferred** (Task 6 review B1; open question (1) of Tasks 6–7). They stay refused (`asyncMft`) until a host with an Intel or suitable NVIDIA decoder MFT exists; the Windows 11 PC's AMD card has none, so an event loop for them could not be validated. A plan deviation from Task 6's "async MFTs through their event generator" for decode (Task 6's note).
+- **OD2 — Microsoft's AVC DX12 encoder (`VEN_1414`) is allowed as `gpu`** (open question (2)), for proxies and, after a per-machine quality check, for exports. Why: the owner reversed the software-only export rule (6E plan OD4; arch D13 and §12.1, spec 6 §6.1 amended); owner decision 9's row above is superseded for exports. Built by 6E Task 33.
 
 ## Answered
 

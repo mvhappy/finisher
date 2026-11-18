@@ -1,7 +1,8 @@
 //! Plugin → host calls of host API 1.1 (`call {id, method, params}` → `reply`, Decision 2;
 //! spec §3.6). Each call's params decode with these types before the host checks rights and
-//! reach; a malformed call is `PLUGIN_PROTOCOL`. Methods of later batches (`analysis.*`,
-//! `media.*`, `job.submit`, `secret.grant`) are not here: the host answers them
+//! reach; a malformed call is `PLUGIN_PROTOCOL`. 8C's methods (`media.pcm`, `analysis.get`,
+//! `analysis.find`, `job.submit`) take their types from [`super::calls_analysis`]. Methods of
+//! later batches ([`RESERVED_METHODS`]) are not here: the host answers them
 //! `INVALID_REQUEST {method, availableFrom}`.
 
 use schemars::JsonSchema;
@@ -9,7 +10,9 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// The host methods of host API 1.1.
+use super::calls_analysis::{AnalysisFind, AnalysisGet, JobSubmit, MediaPcm};
+
+/// The host methods: host API 1.1's and 8C's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 pub enum HostMethod {
     /// [`ProjectSnapshot`] → [`ProjectSnapshotPage`] (`project:read`).
@@ -27,15 +30,31 @@ pub enum HostMethod {
     /// [`Log`] → `{}`.
     #[serde(rename = "log")]
     Log,
+    /// [`MediaPcm`] → [`super::calls_analysis::MediaPcmReply`] (`media:read`; 8C).
+    #[serde(rename = "media.pcm")]
+    MediaPcm,
+    /// [`AnalysisGet`] → [`super::calls_analysis::AnalysisGetReply`] (8C).
+    #[serde(rename = "analysis.get")]
+    AnalysisGet,
+    /// [`AnalysisFind`] → [`super::calls_analysis::AnalysisFindReply`] (8C).
+    #[serde(rename = "analysis.find")]
+    AnalysisFind,
+    /// [`JobSubmit`] → [`super::calls_analysis::JobSubmitReply`] (`jobs:submit`; 8C).
+    #[serde(rename = "job.submit")]
+    JobSubmit,
 }
 
 impl HostMethod {
-    pub const ALL: [HostMethod; 5] = [
+    pub const ALL: [HostMethod; 9] = [
         HostMethod::ProjectSnapshot,
         HostMethod::ProjectView,
         HostMethod::NetFetch,
         HostMethod::NetRead,
         HostMethod::Log,
+        HostMethod::MediaPcm,
+        HostMethod::AnalysisGet,
+        HostMethod::AnalysisFind,
+        HostMethod::JobSubmit,
     ];
 
     pub fn name(self) -> &'static str {
@@ -45,6 +64,10 @@ impl HostMethod {
             HostMethod::NetFetch => "net.fetch",
             HostMethod::NetRead => "net.read",
             HostMethod::Log => "log",
+            HostMethod::MediaPcm => "media.pcm",
+            HostMethod::AnalysisGet => "analysis.get",
+            HostMethod::AnalysisFind => "analysis.find",
+            HostMethod::JobSubmit => "job.submit",
         }
     }
 
@@ -189,14 +212,10 @@ pub struct Log {
 }
 
 /// Methods of later host APIs, each with the batch that brings it: the host answers them
-/// `INVALID_REQUEST {method, availableFrom}` (sp8b Task 7; `job.submit` is Decision 6's,
-/// `secret.grant` Decision 10's).
+/// `INVALID_REQUEST {method, availableFrom}` (sp8b Task 7; `secret.grant` is 8B Decision 10's;
+/// `media.frames` waits for the first frame analyzer, 8C Decision 17).
 pub const RESERVED_METHODS: &[(&str, &str)] = &[
-    ("analysis.get", "8C"),
-    ("analysis.find", "8C"),
-    ("media.pcm", "8C"),
-    ("media.frames", "8C"),
-    ("job.submit", "8C"),
+    ("media.frames", "8D"),
     ("media.file", "8H"),
     ("secret.grant", "8G"),
 ];
@@ -223,6 +242,14 @@ pub fn decode_params(method: HostMethod, params: &Value) -> Result<Value, String
         HostMethod::NetFetch => roundtrip::<NetFetch>(params),
         HostMethod::NetRead => roundtrip::<NetRead>(params),
         HostMethod::Log => roundtrip::<Log>(params),
+        HostMethod::MediaPcm => {
+            let p: MediaPcm = serde_json::from_value(params.clone()).map_err(|e| e.to_string())?;
+            p.check()?;
+            serde_json::to_value(p).map_err(|e| e.to_string())
+        }
+        HostMethod::AnalysisGet => roundtrip::<AnalysisGet>(params),
+        HostMethod::AnalysisFind => roundtrip::<AnalysisFind>(params),
+        HostMethod::JobSubmit => roundtrip::<JobSubmit>(params),
     }
 }
 

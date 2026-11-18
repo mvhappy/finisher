@@ -48,15 +48,20 @@ impl Recipe {
 }
 
 /// The scrub tier (Decision 6: fits 960 × 540). v1 was video only (Decision 4); v2 carries
-/// the source's audio as Opus (6C plan Task 20), so v1 entries are other keys.
+/// the source's audio as Opus (6C plan Task 20), so v1 entries are other keys; v3 places that
+/// audio by its edit list (an initial empty edit is silence, several edits are runs: readiness
+/// audit MEDIAIO-1), so v2 entries of delayed audio, which played early, are other keys; v4
+/// trims Apple AAC by its `iTunSMPB` and decodes AAC in CAF (`AUDIO_VERSION` 5), so v3 entries
+/// of those files, whose audio kept its priming or was refused, are other keys.
 pub const PROXY_540: Recipe = Recipe {
     name: "proxy-540",
-    version: 2,
+    version: 4,
 };
-/// The default preview tier (fits 1920 × 1080). v2 carries Opus audio, as `proxy-540`.
+/// The default preview tier (fits 1920 × 1080). v2 carries Opus audio, v3 places it by its
+/// edit list and v4 trims Apple AAC, as `proxy-540`.
 pub const PROXY_1080: Recipe = Recipe {
     name: "proxy-1080",
-    version: 2,
+    version: 4,
 };
 /// Thumbnails at requested times (Decision 17).
 pub const THUMBS: Recipe = Recipe {

@@ -286,6 +286,7 @@ fn render(
     let expected = Expected {
         video: p.template.video.codec,
         audio: p.template.audio.codec,
+        encoder: &audio_report.encoder,
         frames: frames.frames,
         size: frames.viewport.frame,
         timescale,

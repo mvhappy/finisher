@@ -21,6 +21,11 @@ pub trait VideoDecoder: Send {
     /// Drops every buffered packet and frame (a seek).
     fn flush(&mut self) -> Result<(), CoreError>;
     fn backend(&self) -> BackendId;
+    /// The LUID of the adapter a hardware-accelerated session decodes on (Media Foundation's
+    /// D3D11 device; plan 6B-1 Task 6), when it has one. Never recorded (it changes per boot).
+    fn device_luid(&self) -> Option<u64> {
+        None
+    }
 }
 
 pub trait VideoEncoder: Send {

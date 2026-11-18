@@ -62,3 +62,14 @@ test("a shipped crate that depends on a loader crate must be listed", () => {
   assert.deepEqual(loaderUsers(doc, []).map((v) => v.split(" ")[1]), ["napi-sys"]);
   assert.deepEqual(loaderUsers(doc, ["napi-sys"]), []);
 });
+
+test("ort_init_from_only_in_sdk_and_analyze: ONNX Runtime is loaded by path through the SDK's onnx module or fin-analyze only (8C Task 1)", () => {
+  const src = "fn a(lib: &str) { ort::init_from(lib).unwrap().commit(); }\n";
+  assert.deepEqual(violations("crates/fin-plugin-sdk/src/onnx.rs", src, []), []);
+  assert.deepEqual(violations("crates/fin-analyze/src/onnx_sessions.rs", src, []), []);
+  const out = violations("crates/fin-node/src/models/mod.rs", src, []);
+  assert.equal(out.length, 1, out.join("\n"));
+  assert.match(out[0], /RUNTIME_LIB_ORT: crates\/fin-node\/src\/models\/mod\.rs:1: loads ONNX Runtime/);
+  assert.equal(violations("crates/fin-plugin-sdk/src/lib.rs", "use ort::init_from as go;\nfn a(l: &str) { go(l); }\n", []).length, 1);
+  assert.deepEqual(violations("crates/x/src/lib.rs", "// ort::init_from(lib)\nlet s = \"init_from(\";\n", []), []);
+});
