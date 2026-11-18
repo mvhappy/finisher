@@ -4113,7 +4113,7 @@
       "type": "object"
     },
     "ContributionKind": {
-      "description": "Every key of spec §4.2, consumed or not.",
+      "description": "Every key of spec §4.2, consumed or not. The UI kinds sit under `contributes.ui`, one key\nper surface (first-class spec §3.13, §5.3), and are named `ui.<surface>`; `fileCommands`\nreplaced the cut `importers` (§3.11; audit PLUG-6).",
       "enum": [
         "fontCatalogs",
         "captionStyles",
@@ -4137,10 +4137,19 @@
         "qaProfiles",
         "duckingRules",
         "editPresets",
-        "ui",
+        "ui.surfaces",
+        "ui.inspectors",
+        "ui.overlays",
+        "ui.railItems",
+        "ui.menus",
+        "ui.keybindings",
+        "ui.keymaps",
+        "ui.themes",
+        "ui.layouts",
+        "ui.panels",
         "agentProviders",
         "slots",
-        "importers",
+        "fileCommands",
         "embedders"
       ],
       "type": "string"

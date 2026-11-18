@@ -1555,7 +1555,9 @@ export type HookEvent =
  */
 export type HookOnTimeout = "allow" | "block";
 /**
- * Every key of spec §4.2, consumed or not.
+ * Every key of spec §4.2, consumed or not. The UI kinds sit under `contributes.ui`, one key
+ * per surface (first-class spec §3.13, §5.3), and are named `ui.<surface>`; `fileCommands`
+ * replaced the cut `importers` (§3.11; audit PLUG-6).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ContributionKind".
@@ -1583,10 +1585,19 @@ export type ContributionKind =
   | "qaProfiles"
   | "duckingRules"
   | "editPresets"
-  | "ui"
+  | "ui.surfaces"
+  | "ui.inspectors"
+  | "ui.overlays"
+  | "ui.railItems"
+  | "ui.menus"
+  | "ui.keybindings"
+  | "ui.keymaps"
+  | "ui.themes"
+  | "ui.layouts"
+  | "ui.panels"
   | "agentProviders"
   | "slots"
-  | "importers"
+  | "fileCommands"
   | "embedders";
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema

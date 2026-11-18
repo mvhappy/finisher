@@ -203,11 +203,19 @@ fn unconsumable_kind_refused() {
             continue;
         }
         refused += 1;
-        let v = set(
-            fixture("content-pack"),
-            &format!("/contributes/{}", kind.key()),
-            json!([]),
-        );
+        // A UI kind is a key of `contributes.ui`.
+        let v = match kind.key().strip_prefix("ui.") {
+            Some(surface) => set(
+                fixture("content-pack"),
+                "/contributes/ui",
+                json!({ surface: [] }),
+            ),
+            None => set(
+                fixture("content-pack"),
+                &format!("/contributes/{}", kind.key()),
+                json!([]),
+            ),
+        };
         let errs = check(&v).unwrap_err();
         assert_eq!(errs.len(), 1, "{}: {errs:?}", kind.key());
         assert_eq!(errs[0].code, "PLUGIN_CONTRIBUTION_UNSUPPORTED");
@@ -594,4 +602,70 @@ fn format_template_files_are_package_paths_unique_and_small() {
     big.extend_from_slice(b"\"}");
     let files = template_files().with("templates/reel.json", &big);
     assert!(check_with(&template_pack(json!(["templates/reel.json"])), &files, &c).is_ok());
+}
+
+#[test]
+fn ui_contributions_are_keyed_by_surface() {
+    // Audit PLUG-6: `contributes.ui` is an object of surfaces (first-class spec §3.13, §5.3),
+    // each its own kind named `ui.<surface>`; none is consumed yet.
+    let v = set(
+        fixture("content-pack"),
+        "/contributes/ui",
+        json!({ "panels": [], "themes": [], "nonsense": [] }),
+    );
+    let errs = check(&v).unwrap_err();
+    assert!(
+        errs.iter()
+            .all(|e| e.code == "PLUGIN_CONTRIBUTION_UNSUPPORTED"),
+        "{errs:?}"
+    );
+    let kinds: Vec<&Value> = errs.iter().map(|e| &e.details["kind"]).collect();
+    assert_eq!(
+        kinds,
+        [
+            &json!("ui.nonsense"),
+            &json!("ui.panels"),
+            &json!("ui.themes")
+        ]
+    );
+    // `ui` is not a list: the manifest does not parse.
+    let v = set(fixture("content-pack"), "/contributes/ui", json!([]));
+    let errs = check(&v).unwrap_err();
+    assert_eq!(
+        (errs[0].code.as_str(), &errs[0].details["reason"]),
+        ("PLUGIN_MANIFEST_INVALID", &json!("schema"))
+    );
+    assert!(errs[0].message.contains("contributes.ui"), "{errs:?}");
+    // Every `ui.*` kind is named by its key, in serde as in the table; `importers` became
+    // `fileCommands` (§3.11), and neither `ui` nor `importers` is a kind any more.
+    for kind in ContributionKind::ALL {
+        assert_eq!(serde_json::to_value(kind).unwrap(), json!(kind.key()));
+        assert_eq!(ContributionKind::from_key(kind.key()), Some(kind));
+    }
+    let ui: Vec<&str> = ContributionKind::ALL
+        .iter()
+        .map(|k| k.key())
+        .filter(|k| k.starts_with("ui."))
+        .collect();
+    assert_eq!(
+        ui,
+        [
+            "ui.surfaces",
+            "ui.inspectors",
+            "ui.overlays",
+            "ui.railItems",
+            "ui.menus",
+            "ui.keybindings",
+            "ui.keymaps",
+            "ui.themes",
+            "ui.layouts",
+            "ui.panels"
+        ]
+    );
+    assert_eq!(
+        ContributionKind::from_key("fileCommands"),
+        Some(ContributionKind::FileCommands)
+    );
+    assert_eq!(ContributionKind::from_key("importers"), None);
+    assert_eq!(ContributionKind::from_key("ui"), None);
 }

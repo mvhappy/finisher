@@ -24,7 +24,9 @@ pub fn host_api() -> Version {
 /// schema 7 or older.
 pub const MODEL_SCHEMAS: &[(u64, u32)] = &[(4, 7)];
 
-/// Every key of spec §4.2, consumed or not.
+/// Every key of spec §4.2, consumed or not. The UI kinds sit under `contributes.ui`, one key
+/// per surface (first-class spec §3.13, §5.3), and are named `ui.<surface>`; `fileCommands`
+/// replaced the cut `importers` (§3.11; audit PLUG-6).
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -52,15 +54,34 @@ pub enum ContributionKind {
     QaProfiles,
     DuckingRules,
     EditPresets,
-    Ui,
+    #[serde(rename = "ui.surfaces")]
+    UiSurfaces,
+    #[serde(rename = "ui.inspectors")]
+    UiInspectors,
+    #[serde(rename = "ui.overlays")]
+    UiOverlays,
+    #[serde(rename = "ui.railItems")]
+    UiRailItems,
+    #[serde(rename = "ui.menus")]
+    UiMenus,
+    #[serde(rename = "ui.keybindings")]
+    UiKeybindings,
+    #[serde(rename = "ui.keymaps")]
+    UiKeymaps,
+    #[serde(rename = "ui.themes")]
+    UiThemes,
+    #[serde(rename = "ui.layouts")]
+    UiLayouts,
+    #[serde(rename = "ui.panels")]
+    UiPanels,
     AgentProviders,
     Slots,
-    Importers,
+    FileCommands,
     Embedders,
 }
 
 impl ContributionKind {
-    pub const ALL: [ContributionKind; 27] = [
+    pub const ALL: [ContributionKind; 36] = [
         ContributionKind::FontCatalogs,
         ContributionKind::CaptionStyles,
         ContributionKind::Commands,
@@ -83,14 +104,23 @@ impl ContributionKind {
         ContributionKind::QaProfiles,
         ContributionKind::DuckingRules,
         ContributionKind::EditPresets,
-        ContributionKind::Ui,
+        ContributionKind::UiSurfaces,
+        ContributionKind::UiInspectors,
+        ContributionKind::UiOverlays,
+        ContributionKind::UiRailItems,
+        ContributionKind::UiMenus,
+        ContributionKind::UiKeybindings,
+        ContributionKind::UiKeymaps,
+        ContributionKind::UiThemes,
+        ContributionKind::UiLayouts,
+        ContributionKind::UiPanels,
         ContributionKind::AgentProviders,
         ContributionKind::Slots,
-        ContributionKind::Importers,
+        ContributionKind::FileCommands,
         ContributionKind::Embedders,
     ];
 
-    /// The key in `contributes`.
+    /// The key in `contributes`; a UI kind's is `ui.<surface>`, its key in `contributes.ui`.
     pub fn key(self) -> &'static str {
         match self {
             ContributionKind::FontCatalogs => "fontCatalogs",
@@ -115,10 +145,19 @@ impl ContributionKind {
             ContributionKind::QaProfiles => "qaProfiles",
             ContributionKind::DuckingRules => "duckingRules",
             ContributionKind::EditPresets => "editPresets",
-            ContributionKind::Ui => "ui",
+            ContributionKind::UiSurfaces => "ui.surfaces",
+            ContributionKind::UiInspectors => "ui.inspectors",
+            ContributionKind::UiOverlays => "ui.overlays",
+            ContributionKind::UiRailItems => "ui.railItems",
+            ContributionKind::UiMenus => "ui.menus",
+            ContributionKind::UiKeybindings => "ui.keybindings",
+            ContributionKind::UiKeymaps => "ui.keymaps",
+            ContributionKind::UiThemes => "ui.themes",
+            ContributionKind::UiLayouts => "ui.layouts",
+            ContributionKind::UiPanels => "ui.panels",
             ContributionKind::AgentProviders => "agentProviders",
             ContributionKind::Slots => "slots",
-            ContributionKind::Importers => "importers",
+            ContributionKind::FileCommands => "fileCommands",
             ContributionKind::Embedders => "embedders",
         }
     }
