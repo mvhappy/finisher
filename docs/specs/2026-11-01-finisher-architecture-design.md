@@ -327,7 +327,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
   - `draft`: own branch only.
   - `auto`: also renders and runs the critic within budget. It may merge into `main` only where the project's owner policy allows it (D14): off by default, switched on by a human-only setting, and only when the QA gate and the critic both pass; each such merge is audited.
 - **Rules:** allow/ask/deny on command patterns, enforced in the command registry for every transport.
-- **Layered settings:** `managed` > `project` > `user` > `local`.
+- **Layered settings:** `managed` > `local` > `project` > `user` (owner, 2026-11-18; first-class plugins spec §14.0 question 13): a person's choice for one project on one machine beats the project file, matching the built rule layers.
 - **Plugin installation is human-only by default.** `fin plugin install` from an agent is `deny` unless the user explicitly allows installs from already-trusted registries. Agents may `search`/`info` and *suggest* a plugin, which appears as a UI suggestion and not as an approval card worded by the agent.
 
 ### 8.4 Sandbox: OS-enforced, not just policy

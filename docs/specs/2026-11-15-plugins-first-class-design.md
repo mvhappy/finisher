@@ -1,6 +1,6 @@
 # Plugins as first-class citizens, with deep customisation — Design
 
-- **Status:** revision 13 (2026-11-18). Design only, with three exceptions: the two hook security fixes that this document's third review found (§4.6 part 1, §6.3 M1a) are built and on the integration branch at `dc79f6cb`; the owner's fail-closed decision for plugin hooks (§4.6 part 2, S4) is built (`f9d96ae2`, review `fd8c6da9`); and Batch W part 2 built the D5 versioning contract (§3.14), the `ui` key shape (§3.13) and the slot schema checker's home (§3.7). Nothing else here is built. It was asked for by the owner on 2026-11-15. Each revision answers an independent review of the one before; §15 records every round.
+- **Status:** revision 14 (2026-11-18; §14's questions decided, §14.0). Design only, with three exceptions: the two hook security fixes that this document's third review found (§4.6 part 1, §6.3 M1a) are built and on the integration branch at `dc79f6cb`; the owner's fail-closed decision for plugin hooks (§4.6 part 2, S4) is built (`f9d96ae2`, review `fd8c6da9`); and Batch W part 2 built the D5 versioning contract (§3.14), the `ui` key shape (§3.13) and the slot schema checker's home (§3.7). Nothing else here is built. It was asked for by the owner on 2026-11-15. Each revision answers an independent review of the one before; §15 records every round.
 - **Parent:** `docs/specs/2026-11-01-finisher-architecture-design.md` (cited as *arch §n*): D8, D24, §4 rule 6, §8.3, §10, §14, §15, §17.
 - **Builds on:** the plugins spec `docs/specs/2026-11-07-sub-project-8-plugins-design.md`, revision 4 (*pl §n*; 8A and 8B as built in pl §23 and §24); the agent spec `docs/specs/2026-11-07-sub-project-7-agent-runtime-design.md` (*agent §n*; roles, saved prompts, rules and approvals as built in 7B, the sandbox in 7C, hooks in 7F); the media spec `docs/specs/2026-11-07-sub-project-6-media-engine-design.md` (*media §n*); the control-plane spec `docs/specs/2026-11-07-sub-project-5-control-plane-design.md` (*cp §n*).
 - **Precedence:** where this document and an "As built" paragraph of pl, agent, media or cp differ, the as-built paragraph wins and §12 lists the difference. This document adds a principle, a catalogue, a customisation model and the contract for UI surfaces; it changes as-built behaviour of 8A, 8B, 7B and 7F only where §11 lists the amendment, and each of those is the owner's to accept (§14 question 15).
@@ -944,7 +944,7 @@ Applied only as each batch lands, except the two pointers marked *now*.
 8. **Pl §5.5** says developer mode loads "one unpacked plugin" and, as built, refuses content packs; a content-only dev loop therefore does not exist. §7.2 adds it.
 9. **Arch §17's "Plugins" rail entry** and pl §1.2 imply a plugin browser, but nothing says where plugin *feature* UI goes. §5.2.
 10. **The beautifier port** (`archive/beautifier/PORT.md` §1) assumes a bundled plugin whose WGSL effect reads analyzer output as textures. Pl §10.4's ABI cannot express that, and "owner to confirm" there is still open. §3.3 (ABI 2) and §14 question 9.
-11. **Pl §24.4's open owner question** (an empty transaction from a command is `INVALID_OP`, not a no-op) matters more once workflows chain commands: a step that finds nothing to do should not fail the run. This document recommends answering it "no-op, `outcome: data`" but does not decide it.
+11. **Pl §24.4's open owner question** (an empty transaction from a command is `INVALID_OP`, not a no-op) matters more once workflows chain commands: a step that finds nothing to do should not fail the run. **Decided (owner, 2026-11-18; Gitea #195):** a no-op (pl §24.4).
 12. **Two defects in built code**, found by the third review while checking this document's claims, not in any document: hook context is framed without escaping and rides on the person's own message (`agent/hook-context.ts`), and a crash loop removes a plugin's guard hooks (`plugins/host/hooks.ts`, `crash-loop.ts`). Both are fixed (commits `52989a2e` and `b33e854f`, on the integration branch at `dc79f6cb`; agent §27.4a); §4.6, §6.3 and §6.5 describe what is now built and what is still open after it.
 
 ---
@@ -988,7 +988,39 @@ Applied only as each batch lands, except the two pointers marked *now*.
 
 ## 14. Owner questions
 
-Each has a recommendation (a) and alternatives. Questions 1 to 15 are open; item 16 was decided by the owner on 2026-11-15 and is kept here as the record.
+Each has a recommendation (a) and alternatives. Item 16 was decided by the owner on 2026-11-15. Questions 1 to 15 were decided by the owner on 2026-11-18 (Gitea #150) and are recorded in §14.0; the original options below are kept as the record. The owner adopted an independent second review of this section (Claude Fable 5.2, read-only, against the built code) for every question, together with the seven design additions in §14.0's second table. Those additions are design work for the next revision, tracked on Gitea #151. Where an answer changes this document's body, the next revision rewrites the section it names; until then §14.0 wins over the body.
+
+### 14.0 Decided (owner, 2026-11-18; Gitea #150)
+
+| # | Decision |
+|---|---|
+| 1 | (a), amended. §2.2's kernel is the boundary. G1 (real-time audio effects) and G2 (agent providers) each get a named batch, not "after v1". The in-process agent adapter is shaped now as a message-passing seam, so moving it out of process later is not a rewrite. No public adapter protocol is frozen while 7E is still changing the adapter. |
+| 2 | Dogfood now, built features included (arch D37). `@finisher/formats` ships with 8J and 8I, beside `@finisher/agents`, although the four templates are already compiled into `fin-media` and consumable at host API 1.3. Rail entries and the default theme, keymap and layout become packs in sub-project 9. |
+| 3 | (a). The layer is this server's shared defaults, below `user`, and is called **`server`** in files, RPCs and UI. A trust-gated **`folder`** layer, for a folder of projects on a NAS share, is reserved between `user` and `project` in the order now and is not built in v1, so adding it later reorders nothing. |
+| 4 | (a), as built: a person's names win over a trusted project's, for every kind (§4.4). |
+| 5 | (a). Extension slots are in v1, built with 8H, as their own model change taking the next free version. |
+| 6 | (a), strict, and enforced. §2.4 gate 3 extends to the client: no bundled plugin id appears in client code. The kernel UI list in §5.2 is closed, and the kernel UI exposes its actions and overlay points to plugins. |
+| 7 | (a), strengthened. Spike S-UI1 (Gitea #244) is pass/fail for sandboxed panels on the chosen shell (Electron, arch D10); panels ship as `preview` only if it passes. If confinement fails on the web client, panels are desktop-only there, by a stated per-client capability. |
+| 8 | Split. File commands (importers, exporters, publish targets) are a v1 feature, built after 8C and 8G. Workflows stay designed and post-v1. 8L is planned as two batches. |
+| 9 | (a) in substance, with one model concept: a **derived asset** with a recipe and a storage policy, `project` (travels, exact) or `machineLocal` (regenerated, within tolerance, export refused when missing). Effect inputs always bind an asset id; missing-data preflight is uniform; a person may "bake" a `machineLocal` asset into a `project` one to share it. The same concept serves mattes, crop paths and later background removal. Planned with 8H; the beautifier ships as a bundled plugin on the public ABI. |
+| 10 | (a), with the answer at install. The install plan carries a per-plugin tick, "agents may call this plugin unasked". Without it, an agent's call to a non-bundled plugin command that holds `net` or `secrets` asks (M5); bundled plugins are pre-ticked, so §2.3's bundled exemption becomes a default value, not a source branch. |
+| 11 | (a). P0, 8J and 8I now, beside 8C; S-UI1 now; 8K after 8I and before sub-project 9's design freezes; 8L's file commands after 8C and 8G. The slots and effect ABI 2 model plan is written before 8H's model bump is designed. `consumable()`'s cumulative per-version arrays become a per-kind `since` table, like `FEATURES`, so batches stop editing one list. |
+| 12 | (a). One major back for at least 12 months, the clock starting at the first stable SDK release (sub-project 11), not during 1.x pre-release. |
+| 13 | (a). `local` is strongest below `managed`: `managed > local > project > user`, matching the built rule layers. Arch §8.3's order is corrected to match. |
+| 14 | (a). Watched, not gated. The effort goes to getting 7C's profiles to `READY`; an HMAC keyed from the OS secret store is optional later hardening. |
+| 15 | (a), with two rows changed now. **Fail-closed blast radius:** the crash loop is counted and blocks per project (or per authority key), not per plugin across every project, and stays fail-closed. **Agent `data` cap:** no agent-only 256 KiB cap; the limit stays 1 MiB with M2's scrubbing, and oversized `data` spills to a file in the session workspace, returned as a handle. |
+
+**Design additions adopted (owner, 2026-11-18), for the next revision (Gitea #151):**
+
+1. **Agents author and customise.** `customise.propose` drafts a content pack that a person reviews; agents may write unguarded class-N content (styles, presets, templates) directly; an agent may drive a dev plugin in a session a person started in dev mode. Guarded keys stay human-only.
+2. **Generators.** A `generators` contribution kind, on the ABI 2 machinery, for sources: titles, audio visualisers, procedural backgrounds.
+3. **Editable preview overlays.** Declarative handles (point, box, path) bound to a param or slot and written by ordinary ops, added to the closed vocabulary before 8K freezes it.
+4. **Capability requests between plugins.** A host call that asks for a capability ("transcribe") and is resolved by §4.5's provider rule. There are still no plugin-to-plugin dependencies.
+5. **MCP principals under the rules.** Command rules, M5 included, bind `mcp` principals as well as `agent`; the 7B question is opened now.
+6. **Per-plugin records instead of provenance rows.** §2.3's provenance rows become per-plugin records with bundled defaults (as in question 10), so the fork test compares records.
+7. **A stated web-client fallback.** If S-UI1 shows the web client cannot confine panel frames, panels are desktop-only by a per-client capability (question 7).
+
+### 14.1 The questions as asked
 
 1. **Is §2.2's kernel the right boundary for "first-class"?**
    - **(a, recommended)** Yes: the kernel is what must be identical everywhere or decides trust (ops and model, eval, render graph and mixer, store and jobs, auth and sandbox, the shell's own UI); primitive ops are the one capability exception; G1–G7 are debts to close, not exceptions.
@@ -1189,6 +1221,8 @@ Every review was by a fresh reviewer (Claude Opus 5.5, high effort) given the so
 | S5 | `BranchReady` missing from the fail-closed cost | added (§4.6, question 15) |
 | S6 | The fix was called uncommitted | cited as `52989a2e` / `b33e854f` on `sec-hooks`, not yet on integration |
 | notes | project aliases reaching a registry definition; when an advisory takes effect; host titles for kernel params; state set under an agent's authority; `--plugin-dir` in 8I; the `default` layer's tie-break place; MCP tool descriptions; two unused error codes | §4.4; §4.6; §5.3; §5.4; §8.1; §6.3; §6.3; §4.6 and §3.9 |
+
+**Revision 14** (2026-11-18; not reviewed) records the owner's answers to questions 1 to 15 and the seven adopted design additions (§14.0, Gitea #150). The body is rewritten to match in the next revision (Gitea #151).
 
 **Revision 12** (2026-11-17, readiness audit PLUG-5; not reviewed) records the fail-closed decision as built (`f9d96ae2`, review `fd8c6da9`; §3.6, §4.6 part 2, §6.3, §8.2, §10 S4, §12, §13, §14 item 16), with `onTimeout: allow` unable to loosen a plugin's `PreMerge` or `PreRender` handler, as §14 item 16 specifies and host API 1.3.0 in §3.14, whose changelog gains its first entry (audit PLUG-4's `hostApiTooLow`).
 
