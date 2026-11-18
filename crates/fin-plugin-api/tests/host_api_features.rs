@@ -196,3 +196,20 @@ fn a_later_reservation_does_not_bind_an_older_range() {
         }
     }
 }
+
+#[test]
+fn the_model_vocabulary_is_part_of_the_host_api() {
+    // Owner decision D5 (audit PLUG-1): each model schema bump takes a host-API minor, so the
+    // newest row is this host's minor serving this fin-core's schema, and both only grow.
+    use fin_plugin_api::contribution::MODEL_SCHEMAS;
+    assert_eq!(
+        MODEL_SCHEMAS.last(),
+        Some(&(fin_plugin_api::HOST_API.1, fin_core::model::SCHEMA_VERSION)),
+        "a model schema bump takes the next host-API minor and a row in MODEL_SCHEMAS"
+    );
+    assert!(
+        MODEL_SCHEMAS
+            .windows(2)
+            .all(|w| w[0].0 < w[1].0 && w[0].1 < w[1].1)
+    );
+}

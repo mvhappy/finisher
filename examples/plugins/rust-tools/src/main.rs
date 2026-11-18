@@ -38,7 +38,7 @@ impl Plugin for RustTools {
                     .map(|item| Op::ItemDelete(ItemDelete { item, mode }))
                     .collect::<Vec<_>>();
                 host.log(Level::Info, &format!("trim-silence: {} items", ops.len()));
-                Ok(CommandOut::Tx { ops })
+                Ok(CommandOut::tx(ops))
             }
             "fetch-title" => {
                 let path = arg_str(&call, "path").unwrap_or("/");

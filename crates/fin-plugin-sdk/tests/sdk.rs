@@ -69,7 +69,11 @@ impl Plugin for TestPlugin {
                     json!({ "op": "item.delete", "item": "i1", "mode": "lift" }),
                 )
                 .unwrap();
-                return Ok(CommandOut::Tx { ops: vec![op] });
+                // Unstamped: the runtime stamps this build's model schema (PLUG-1).
+                return Ok(CommandOut::Tx {
+                    ops: vec![op],
+                    schema_version: None,
+                });
             }
             "panic" => panic!("boom"),
             "typed-args" => {
@@ -629,7 +633,11 @@ fn results_context_and_log() {
     let (m, _) = run_one("tx", 1, unanswered);
     assert_eq!(
         result(m),
-        json!({ "kind": "tx", "ops": [{ "op": "item.delete", "item": "i1", "mode": "lift" }] })
+        json!({
+            "kind": "tx",
+            "ops": [{ "op": "item.delete", "item": "i1", "mode": "lift" }],
+            "schemaVersion": fin_core::model::SCHEMA_VERSION,
+        })
     );
     let (m, _) = run_one("context", 1, unanswered);
     assert_eq!(

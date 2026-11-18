@@ -15,6 +15,15 @@ pub fn host_api() -> Version {
     Version::new(HOST_API.0, HOST_API.1, HOST_API.2)
 }
 
+/// `(minor, schema)`: host API `1.<minor>` serves fin-core model schema `schema`. The model's
+/// vocabulary (its closed enums: asset kinds, item kinds, blend modes, …) is part of the host
+/// API (owner decision D5, audit PLUG-1): a model schema bump takes the next minor and a row
+/// here in the same commit, a plugin that needs what a bump adds declares that minor, and an
+/// SDK built against an older schema reads a newer snapshot tolerantly (`fin-plugin-sdk`'s
+/// `snapshot`). Rows start where the rule was made (Batch W part 2); hosts 1.0 to 1.3 served
+/// schema 7 or older.
+pub const MODEL_SCHEMAS: &[(u64, u32)] = &[(4, 7)];
+
 /// Every key of spec §4.2, consumed or not.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,

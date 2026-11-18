@@ -120,8 +120,10 @@ impl Host {
     /// fetched and joined. Each page must name its own index, the same page count (at least 1)
     /// and the job's `rev` (a hook job pins none: the first page's); otherwise `PLUGIN_PROTOCOL {reason: snapshotPage | snapshotPages |
     /// snapshotRev, page, expected, got}`; joined bytes that are not a project
-    /// `{reason: snapshotJson}`.
-    pub fn snapshot(&self) -> Result<fin_core::model::Project, PluginError> {
+    /// `{reason: snapshotJson}`. A project of a newer model schema than this SDK's is read
+    /// with this SDK's vocabulary: what it does not know is set aside, never mapped to a known
+    /// value ([`crate::snapshot`]).
+    pub fn snapshot(&self) -> Result<crate::snapshot::Snapshot, PluginError> {
         let method = HostMethod::ProjectSnapshot;
         let mut bytes = Vec::new();
         let mut pages = None;
@@ -159,10 +161,7 @@ impl Host {
                 break;
             }
         }
-        serde_json::from_slice(&bytes).map_err(|e| {
-            protocol("snapshotJson", format!("the snapshot does not decode: {e}"))
-                .with("method", method.name())
-        })
+        crate::snapshot::read(&bytes).map_err(|e| e.with("method", method.name()))
     }
 
     /// The `fin view` text of the job's branch (`project.view`, `project:read`).

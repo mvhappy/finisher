@@ -6,6 +6,7 @@
 // napi registers the export; a `cargo test` build has no caller.
 #![cfg_attr(test, allow(dead_code))]
 
+use fin_core::upgrade::client_tx_upgrades;
 use fin_core::{CoreError, MemIds, Project, SCHEMA_VERSION, Tx, Via, apply_tx, check_ops_fields};
 use fin_plugin_api::protocol::calls::{decode_params, reserved_method};
 use fin_plugin_api::protocol::{CommandOut, HostMethod};
@@ -158,7 +159,25 @@ pub fn plugin_command_outcome(
                 CommandOut::Data { value } => {
                     return Ok(json!({ "ok": true, "kind": "data", "value": value }).to_string());
                 }
-                CommandOut::Tx { ops } => ops,
+                CommandOut::Tx {
+                    ops,
+                    schema_version,
+                } => {
+                    // Ops in an older model schema are read as this one's only when every step
+                    // up is an identity for client ops; a newer one this host cannot read
+                    // (audit PLUG-1).
+                    let at = schema_version.unwrap_or(SCHEMA_VERSION);
+                    if at != SCHEMA_VERSION && !client_tx_upgrades(at) {
+                        let e = CoreError::new(
+                            "SCHEMA_VERSION",
+                            format!("the plugin's ops are of model schema {at}; this host reads {SCHEMA_VERSION}"),
+                        )
+                        .with_details(json!({ "expected": SCHEMA_VERSION, "actual": at }))
+                        .with_fix("rebuild the plugin against this host's SDK");
+                        return Ok(json!({ "ok": false, "invalid": e }).to_string());
+                    }
+                    ops
+                }
             };
             // A key decoding ignored (a typo) is refused, not dropped (CORE-2).
             if let Err(e) = check_ops_fields(&sent["ops"], &ops) {

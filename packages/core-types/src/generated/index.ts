@@ -1485,6 +1485,13 @@ export type CommandOut =
   | {
       kind: "tx";
       ops: Op[];
+      /**
+       * The model schema the ops are written in: the plugin's own fin-core (or core-types),
+       * which the SDKs stamp (audit PLUG-1). The host accepts its own schema and an older
+       * one whose steps up are identities for client ops, as for a client's transaction;
+       * any other is `SCHEMA_VERSION`. Absent: the host's own.
+       */
+      schemaVersion?: number;
     }
   | {
       kind: "data";

@@ -3619,6 +3619,12 @@
                 "$ref": "#/$defs/Op"
               },
               "type": "array"
+            },
+            "schemaVersion": {
+              "description": "The model schema the ops are written in: the plugin's own fin-core (or core-types),\nwhich the SDKs stamp (audit PLUG-1). The host accepts its own schema and an older\none whose steps up are identities for client ops, as for a client's transaction;\nany other is `SCHEMA_VERSION`. Absent: the host's own.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
             }
           },
           "required": [
