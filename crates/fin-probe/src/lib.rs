@@ -498,8 +498,7 @@ pub(crate) fn with_path(mut e: CoreError, path: &Path) -> CoreError {
 /// the display geometry (`display`, `rotation`, `pixelAspect`, as `MediaInfo` reads them);
 /// `media` carries the rest and is never stored.
 fn parse<R: Read + Seek>(file: &mut R, path: &Path) -> Result<Probe, CoreError> {
-    // Held until the expanded tables are dropped, at the end of this function (MEDIAIO-2);
-    // `MEDIA_BUSY` when none frees in time.
+    // Held until the tables drop at the end of this function (MEDIAIO-2); else `MEDIA_BUSY`.
     let _permit = gate::permit().map_err(|e| with_path(e, path))?;
     let d = Demuxer::open(io::BufReader::new(file), &Limits::default())
         .map_err(|e| with_path(e, path))?;
