@@ -97,6 +97,15 @@ describe("the vetted-originals record (6E Task 25)", () => {
     expect(vetted.get(engine.projectId, d.bindings.$b!)).toMatchObject({ path: inside, by: "agent", how: "probe" });
   });
 
+  test("replayed_commit_keeps_the_row", async () => {
+    // A retried `txId` returns the same committed tx after its probe was used: the row stays.
+    const file = png(join(work, "home", "again.png"));
+    const p = await probeAs(CONSOLE, file);
+    const c = await commit(CONSOLE, [add(p, file)]);
+    await Effect.runPromise(vetted.committed(engine.projectId, CONSOLE, c, dir));
+    expect(vetted.get(engine.projectId, c.bindings.$a!)).toMatchObject({ path: file, fingerprint: p.fingerprint });
+  });
+
   test("not_vetted_without_probe", async () => {
     const file = png(join(work, "home", "take.png"));
     // The right fingerprint, read here, not by a probe the server made: a raw commit.
@@ -242,5 +251,17 @@ describe("lastUnconfinedSessionAt (6E Task 25)", () => {
     clock.advance(60_000);
     unconfined.atStart();
     expect(unconfined.lastAt()).toBe(stamped + 60_000);
+  });
+
+  test("unconfined_session_live_reads_as_now", () => {
+    // Task 27 asks "no unconfined session since vetting": one still live counts as now.
+    const unconfined = new UnconfinedSessions(agentControl.db, () => clock.now());
+    unconfined.seen("s-live");
+    const stamped = clock.now();
+    clock.advance(5_000);
+    expect(unconfined.lastAt()).toBe(stamped + 5_000);
+    unconfined.ended("s-live");
+    clock.advance(5_000);
+    expect(unconfined.lastAt()).toBe(stamped);
   });
 });

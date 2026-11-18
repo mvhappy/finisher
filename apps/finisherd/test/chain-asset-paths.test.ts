@@ -139,9 +139,9 @@ describe("an asset path outside a principal's roots (6E Task 24)", () => {
     expect(h.seen).toEqual([]);
   });
 
-  // Pending until 7G Task 9 (`asset.update`, model v8) is on integration: then `asset.update`
-  // joins `PATH_OPS` (`chain/resolve.ts`, one line) and this test runs.
-  test.skip("agent_commit_asset_update_outside_roots_refused (pending 7G Task 9: asset.update not on integration)", async () => {
+  // `asset.update` (7G Task 9) is in `PATH_OPS` ahead of the op, so whichever lands second
+  // needs no change here; the handlers are stubs, so the op need not exist yet.
+  test("agent_commit_asset_update_outside_roots_refused", async () => {
     branch = "br5";
     const h = harness(agent());
     expect(failure(await h.call("tx.commit", commit(update(outside))))).toMatchObject({ code: "PATH_NOT_ALLOWED", details: { tag: "tx.commit", path: outside } });

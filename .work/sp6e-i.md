@@ -16,8 +16,9 @@
 - Fresh review of T24+T25, then merge integration in and land (coordinator).
 
 ## Blockers/questions
-- 7G Task 9: add `"asset.update"` to `PATH_OPS` and un-skip
-  `agent_commit_asset_update_outside_roots_refused` when it lands (vetted.ts already handles it).
+- #247 (owner, before Task 27): all-projects agent/MCP credentials have no path roots and get vetted.
+- Review fixes 2-4 (live unconfined = now, replay keeps the row, asset.update in PATH_OPS):
+  vitest rerun pending under the VM lock.
 - Plan wording: "the project folder holds neither the path nor the fingerprint" cannot hold
   (the model's `asset.add` keeps both); the test pins that the record itself is not there.
 

@@ -360,10 +360,10 @@ export function resolveWrites(rule: RpcRule, payload: unknown, deps: ChainProjec
 
 /**
  * The ops whose `path` names a file the model records as an asset's: a principal with roots may
- * commit one only for a file inside them (`txPaths`). 7G Task 9's `asset.update` joins here
- * when it lands (one line; `chain-asset-paths.test.ts` has its pending row).
+ * commit one only for a file inside them (`txPaths`). 7G Task 9's `asset.update` is listed
+ * ahead of the op, so its landing cannot reopen the hole.
  */
-export const PATH_OPS: ReadonlySet<string> = new Set(["asset.add"]);
+export const PATH_OPS: ReadonlySet<string> = new Set(["asset.add", "asset.update"]);
 
 /** The file paths a tx's `ops` name: each [`PATH_OPS`] op's `path`. */
 export function opPaths(ops: unknown): string[] {

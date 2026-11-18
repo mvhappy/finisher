@@ -272,7 +272,10 @@ export class VettedOriginals {
       if (!taken.has(key)) taken.set(key, this.ledger.take(projectId, canonical, fingerprint, principal));
       const fileId = taken.get(key);
       if (fileId === undefined) {
-        this.drop(projectId, asset);
+        // A replayed `txId` returns its committed tx again after its probe was used: the row it
+        // vetted (same path, same fingerprint) stays; any other unprobed op drops the row.
+        const had = this.get(projectId, asset);
+        if (had === undefined || had.path !== canonical || had.fingerprint !== fingerprint) this.drop(projectId, asset);
         continue;
       }
       this.#write({ projectId, asset, path: canonical, fileId, fingerprint, vettedAt: this.#clock(), by, how: "probe", declined: this.get(projectId, asset)?.declined ?? [] });
@@ -319,8 +322,10 @@ export class UnconfinedSessions {
     this.#db.prepare("DELETE FROM unconfined_live").run();
   }
 
+  /** The last time an unconfined session was live: now while one still is. */
   lastAt(): number | undefined {
-    return lastUnconfinedSessionAt(this.#db);
+    const live = this.#db.prepare("SELECT count(*) AS n FROM unconfined_live").get() as { n: number };
+    return live.n > 0 ? this.#clock() : lastUnconfinedSessionAt(this.#db);
   }
 
   #stamp(at: number): void {
