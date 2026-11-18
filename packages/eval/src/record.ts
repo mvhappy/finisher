@@ -110,7 +110,7 @@ export function recordOf(view: SessionView, serverData: string, options: RecordO
     v: RECORD_VERSION,
     session: sessionOf(view.session),
     runs: [...view.runs].sort((a, b) => a.seq - b.seq).map(runOf),
-    nodes: (db.prepare("SELECT seq, kind, callId, payload, blobRef FROM nodes WHERE sessionId = ? ORDER BY seq").all(id) as unknown as NodeRow[]).map((n) =>
+    nodes: (db.prepare(`SELECT seq, kind, callId, payload, blobRef FROM nodes WHERE sessionId = ? AND kind IN (${READ_NODE_KINDS.map(() => "?").join(", ")}) ORDER BY seq`).all(id, ...READ_NODE_KINDS) as unknown as NodeRow[]).map((n) =>
       nodeOf(n, () => payloadOf(serverData, id, n), key),
     ),
     txs: (db.prepare("SELECT callId, attribution FROM session_txs WHERE sessionId = ? ORDER BY at, txId").all(id) as Array<{ callId: string | null; attribution: string }>).map(
@@ -229,34 +229,97 @@ function nodeOf(n: NodeRow, payload: () => unknown, key: Uint8Array): RecordNode
 /**
  * The argv after `fin` of a call that runs it: the built-in (and fake) `fin` tool's `{argv}`, or
  * a CLI's shell tool whose command (`{command}` text, or an argv such as `["bash", "-lc", "…"]`)
- * starts with `fin`. Text is split on whitespace: equal text, equal argv.
+ * runs `fin` as one of its commands: the text is split on `&&`, `||`, `;`, `|` and newlines
+ * outside quotes, and the first command whose words (after any `VAR=val` and `env`) start with
+ * `fin` is the call. Words are split on whitespace outside quotes: equal text, equal argv.
  */
-function finArgv(tool: string, input: unknown): string[] | undefined {
+export function finArgv(tool: string, input: unknown): string[] | undefined {
   const i = obj(input);
   if (tool === "fin") {
     const argv = i?.argv;
     return Array.isArray(argv) && argv.every((a) => typeof a === "string") ? (argv as string[]) : undefined;
   }
   const cmd = i?.command ?? i?.cmd;
-  let words: string[] | undefined;
-  if (typeof cmd === "string") words = cmd.trim().split(/\s+/);
+  let commands: string[][] = [];
+  if (typeof cmd === "string") commands = shellCommands(cmd);
   else if (Array.isArray(cmd) && cmd.every((a) => typeof a === "string")) {
     const shell = cmd.length === 3 && /^-l?c$/.test(cmd[1] as string);
-    words = shell ? (cmd[2] as string).trim().split(/\s+/) : (cmd as string[]);
+    commands = shell ? shellCommands(cmd[2] as string) : [cmd as string[]];
   }
-  if (words === undefined || words.length === 0) return undefined;
-  const first = words[0]!;
-  return first === "fin" || basename(first) === "fin" || basename(first) === "fin.exe" ? words.slice(1) : undefined;
+  for (const words of commands) {
+    const argv = finWords(words);
+    if (argv !== undefined) return argv;
+  }
+  return undefined;
 }
 
-/** The command words of an argv (`["item", "trim", "c1"]` → `item.trim`), as the journal names them. */
-function commandOf(argv: readonly string[]): string | undefined {
+/** What follows `fin` when `words` start with it, after `env` and `VAR=val` words. */
+function finWords(words: readonly string[]): string[] | undefined {
+  let at = 0;
+  if (words[at] === "env") at++;
+  while (at < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[at]!)) at++;
+  const first = words[at];
+  if (first === undefined) return undefined;
+  return first === "fin" || basename(first) === "fin" || basename(first) === "fin.exe" ? words.slice(at + 1) : undefined;
+}
+
+/** A shell line as its commands' words: split on `&&`, `||`, `;`, `|` and newlines outside quotes (a lone `&`, as in `2>&1`, is a word's character). */
+function shellCommands(text: string): string[][] {
+  const commands: string[][] = [];
+  let words: string[] = [];
+  let word: string | undefined;
+  let quote: string | undefined;
+  const endWord = () => {
+    if (word !== undefined) words.push(word);
+    word = undefined;
+  };
+  const endCommand = () => {
+    endWord();
+    if (words.length > 0) commands.push(words);
+    words = [];
+  };
+  for (let k = 0; k < text.length; k++) {
+    const c = text[k]!;
+    if (quote !== undefined) {
+      if (c === quote) quote = undefined;
+      else if (c === "\\" && quote === '"' && k + 1 < text.length) word += text[++k]!;
+      else word += c;
+    } else if (c === "'" || c === '"') {
+      quote = c;
+      word ??= "";
+    } else if (c === "\\" && k + 1 < text.length) word = (word ?? "") + text[++k]!;
+    else if (c === "&" && text[k + 1] === "&") {
+      endCommand();
+      k++;
+    } else if (c === ";" || c === "|" || c === "\n") endCommand();
+    else if (/\s/.test(c)) endWord();
+    else word = (word ?? "") + c;
+  }
+  endCommand();
+  return commands;
+}
+
+/** The names of `fin`'s commands: the committed registry, generated from the `fin` crate. */
+let commandNames: Set<string> | undefined;
+function knownCommands(): Set<string> {
+  commandNames ??= new Set((JSON.parse(readFileSync(new URL("../../contracts/registry.json", import.meta.url), "utf8")) as { commands: Array<{ name: string }> }).commands.map((c) => c.name));
+  return commandNames;
+}
+
+/**
+ * The command of an argv, as the journal names it (`["item", "trim", "c1"]` → `item.trim`): the
+ * first two words, or the first, when that is a command of the registry; any other words are
+ * `other` (never the typed text), and an argv with no command word (empty, or flags first) none.
+ */
+export function commandOf(argv: readonly string[]): string | undefined {
   const words: string[] = [];
   for (const a of argv) {
     if (a.startsWith("-") || !/^[a-z][a-zA-Z0-9-]*$/.test(a) || words.length === 2) break;
     words.push(a);
   }
-  return words.length === 0 ? undefined : words.join(".");
+  if (words.length === 0) return argv.length === 0 || argv[0]!.startsWith("-") ? undefined : "other";
+  const known = knownCommands();
+  return [words.join("."), words[0]!].find((c) => known.has(c)) ?? "other";
 }
 
 /**

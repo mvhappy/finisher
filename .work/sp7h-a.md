@@ -1,33 +1,28 @@
 # sp7h-a: 7H Batch A (foundations, Tasks 1-5)
 
 ## Goal
-Plan docs/superpowers/plans/2026-11-17-sub-project-7h-eval-harness.md Batch A: tracker, fin-eval schema, fixtures and licence gate, checks, word F1 and process metrics, report. Land on sp4c-edit-breadth.
+Plan docs/superpowers/plans/2026-11-17-sub-project-7h-eval-harness.md Batch A; land on sp4c-edit-breadth.
 
 ## Status
-- Task 1 merged (2a62b95b)
-- Split change: Task 3 also owns words.rs (word table, 50% coverage, word keep F1); Task 4 owns process.rs + record.ts only
-- Task 3 (+ words half of 4) merged (c863d04d); Task 2 merged (5be6461c, manifest empty); Task 4 merged (fef0ca62); Task 5 delegated
-- Spring dropped (sign-in-only download): reframe-9x16 on generated media; film excerpts = whole pinned source + setup clip range (plan edited)
-- Review note: eval-types.ts optional fields are `T | null` (fin-core strips null via omitted_not_null)
-- Task 6 agreed with 7E-2: option (b), branch sp7h-t6-trigger cut from integration only after AM-0 lands (est. 2026-11-20/21 CET); 7E-2 reviews the diff before landing; take the agent store migration number after AM-0; add contract types beside AM-0's, no reordering
-- Shared files: scripts/gates.mjs append-only (7E-2 may add a gate); TASKS.md new 7H section only
-
-## Inputs from 7E-2 (2026-11-18)
-- Task 4 pinned_columns: assert only the columns/kinds 7H reads exist (control.db grows: harness-decision node kind, approvals by "harness")
-- Tasks 4/7 approvalsAsked: count person-facing cards only, not by "harness" rows
-- Tasks 8-10 guard: gate on ProviderInfo.authMethod (claude.ai; chatgpt), not costBasis; refuse console/apiKey/amazonBedrock/unknown; costBasis stays the per-session belt check
-- Stop-CLI codes: PROVIDER_RATE_LIMITED, Claude rateLimit notice (status not allowed*), Codex plan-limit code (name due from 7E Task 13)
+- Tasks 1-4 merged; review of 1-4 done; JS fixes (6f2879de) and Rust fixes (0a4d8bb1) merged
+- Task 5 running (sp7h-t5-report); its delta needs a short review pass
+- Spring dropped (sign-in-only download); reframe-9x16 on generated media; film excerpts = pinned source + setup clip range
+- Task 6 agreed with 7E-2: branch sp7h-t6-trigger from integration after AM-0 lands (est. 2026-11-20/21); 7E-2 reviews; migration number after AM-0; contract types beside AM-0's
+- Shared files: scripts/gates.mjs append-only; TASKS.md 7H section only
 
 ## Notes for later tasks
-- Task 11: crossfade is audio-only in fin-core (dissolve is video); crossfade-all must use dissolve on video or check the audio track
-- Task 7: fin has no tx --label; runner writes setup.json {snapshot, labels: {label: txId}}
-- Task 5: call fin_eval::checks::score_state; export SetupInput/LayoutsInput/HistoryInput/WordTable/Reference schemas if TS needs them
-
-- Task 5/cli: `pnpm eval fixtures` still a stub (cli.ts); wire it to scripts/fixture-cache.mjs
+- Tasks 4/7: approvalsAsked counts person-facing cards only (not by "harness"); control.db only grows
+- Tasks 8-10: gate on ProviderInfo.authMethod (claude.ai; chatgpt), refuse console/apiKey/amazonBedrock/unknown; costBasis per-session belt check
+- Task 8: stop-CLI codes PROVIDER_RATE_LIMITED, Claude rateLimit notice (status not allowed*), Codex plan-limit code (name from 7E Task 13); score as infra, not task fail
+- Task 7: runner writes setup.json {snapshot, labels: {label: txId}, txIds: [every setup txId]} (fin has no tx --label; onlyUndone fails closed without txIds)
+- Task 11: crossfade audio-only, dissolve video-only; pin track in crossfade-all checks
+- Task 11: mute-range = unchangedExcept {kinds:[gain], range}; reframe-9x16 = timelineAdded + timeline "@added"; silence floor words::SILENCE_DB (-60, strict <)
 - Task 12: AMI recipe refuses words without times; may need relaxing
+- Batch review note: eval-types.ts optional fields are `T | null` (fin-core strips null via omitted_not_null)
+- VM lacks nasm/meson: fin-node vitest builds fail there; run them on olhapi-t3code
 
 ## Next step
-Merge Task 5; then batch A review (fresh Opus 5.5) and full set; land.
+Merge Task 5; review its delta; full set (olhapi-t3code, session cap 4); land.
 
 ## Blockers/questions
 - none

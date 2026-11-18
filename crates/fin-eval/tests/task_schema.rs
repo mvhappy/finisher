@@ -115,6 +115,32 @@ fn task_needs_catches() {
     }
 }
 
+#[test]
+fn task_refuses_empty_checks() {
+    let mut task = sample();
+    task["checks"] = json!([]);
+    let err = parse(&task).unwrap_err();
+    assert!(err.contains("`checks` is empty"), "{err}");
+}
+
+#[test]
+fn task_refuses_no_required_check() {
+    let mut task = sample();
+    for c in task["checks"].as_array_mut().unwrap() {
+        c["required"] = json!(false);
+    }
+    let err = parse(&task).unwrap_err();
+    assert!(err.contains("no check is `required: true`"), "{err}");
+}
+
+#[test]
+fn task_refuses_duplicate_check_ids() {
+    let mut task = sample();
+    task["checks"][2]["id"] = json!("card");
+    let err = parse(&task).unwrap_err();
+    assert!(err.contains("check id \"card\" is used twice"), "{err}");
+}
+
 /// The sixteen predicates of Decision 7, no more: a new one is added in `checks.rs` with tests
 /// (and here), never invented in a task file.
 const PREDS: [&str; 16] = [

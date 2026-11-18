@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -77,6 +77,28 @@ describe("eval fixtures", () => {
     await expect(verifyFixture(entry, cache)).rejects.toMatchObject({ code: "EVAL_FIXTURE_HASH" });
     put(cache, sha(CLIP), "clip.mp4", CLIP);
     await expect(verifyFixture(entry, cache)).resolves.toBeUndefined();
+  });
+
+  it("readManifest refuses an invalid manifest and a file that escapes its folder", () => {
+    const withFile = (file: unknown): string => {
+      const { root } = setup();
+      const m = JSON.parse(readFileSync(join(root, "evals", "fixtures.json"), "utf8")) as { items: Array<Record<string, unknown>> };
+      m.items[0]!.file = file;
+      writeFileSync(join(root, "evals", "fixtures.json"), JSON.stringify(m));
+      return root;
+    };
+    for (const file of ["../../escape.mp4", "/etc/passwd", "a/b.mp4", "a\\b.mp4", "..", "a..b.mp4", "C:\\x.mp4", 7]) {
+      expect(() => readManifest(withFile(file)), String(file)).toThrow(/clip|file/);
+    }
+    // The gate's own checks: a bad hash, an unknown key, an NC licence.
+    for (const [k, v] of [["sha256", "xyz"], ["extra", 1], ["licence", "CC-BY-NC-4.0"]] as const) {
+      const { root } = setup();
+      const m = JSON.parse(readFileSync(join(root, "evals", "fixtures.json"), "utf8")) as { items: Array<Record<string, unknown>> };
+      m.items[0]![k] = v;
+      writeFileSync(join(root, "evals", "fixtures.json"), JSON.stringify(m));
+      expect(() => readManifest(root), k).toThrow(/not valid/);
+    }
+    expect(readManifest(setup().root).map((e) => e.id)).toEqual(["clip", "words"]);
   });
 
   it("the cache comes from FIN_MEDIA_FIXTURES, with no default", () => {

@@ -643,6 +643,7 @@ fn setup(p: &Project) -> SetupInput {
     SetupInput {
         snapshot: p.clone(),
         labels: [("bad".to_string(), "tx-bad".to_string())].into(),
+        tx_ids: Vec::new(),
     }
 }
 
@@ -679,7 +680,7 @@ fn unchanged_except_pass_and_fail() {
         judge(&unchanged(&[]), &with_setup(&p, &s)),
         "gain changed at tl1/t2",
     );
-    // A new timeline is a `timeline` change, whatever it holds.
+    // A new timeline is a `timelineAdded` change, whatever it holds.
     let wide = apply(
         &base(),
         vec![
@@ -687,7 +688,160 @@ fn unchanged_except_pass_and_fail() {
             "resolution": {"width": 1920, "height": 1080}}),
         ],
     );
-    passes(judge(&unchanged(&["timeline"]), &with_setup(&wide, &s)));
+    passes(judge(
+        &unchanged(&["timelineAdded"]),
+        &with_setup(&wide, &s),
+    ));
+}
+
+/// `unchangedExcept {kinds: ["gain"], range: 4–6 s}`, as `mute-range` checks it.
+fn gain_in_range() -> Pred {
+    pred(
+        json!({"type": "unchangedExcept", "kinds": ["gain"], "range": range(4_000_000, 6_000_000)}),
+    )
+}
+
+#[test]
+fn unchanged_except_range_passes_split_and_gain_inside() {
+    let s = setup(&base());
+    passes(judge(&gain_in_range(), &with_setup(&muted_range(), &s)));
+    // Nothing changed passes too (gainBelow is what fails the null solution).
+    passes(judge(&gain_in_range(), &with_setup(&base(), &s)));
+}
+
+#[test]
+fn unchanged_except_range_fails_a_whole_clip_mute() {
+    let s = setup(&base());
+    let p = apply(&base(), vec![set("c4", "audio.gain", json!(-80.0))]);
+    // Without a range the whole-clip mute is an allowed `gain` change; with it, it is not.
+    passes(judge(&unchanged(&["gain"]), &with_setup(&p, &s)));
+    fails(
+        judge(&gain_in_range(), &with_setup(&p, &s)),
+        "audio outside 4.000s–6.000s differs from setup",
+    );
+    // A mute that starts inside the range but runs past its end fails too.
+    let late = apply(
+        &base(),
+        vec![
+            json!({"op": "item.split", "item": "c4", "offset": "4", "id": "$m"}),
+            set("$m", "audio.gain", json!(-80.0)),
+        ],
+    );
+    fails(
+        judge(&gain_in_range(), &with_setup(&late, &s)),
+        "audio outside 4.000s–6.000s differs from setup",
+    );
+}
+
+#[test]
+fn unchanged_except_range_fails_a_track_gain_mute() {
+    let s = setup(&base());
+    let p = apply(
+        &base(),
+        vec![json!({"op": "track.set", "track": "t2", "path": "gain", "value": -80.0})],
+    );
+    fails(
+        judge(&gain_in_range(), &with_setup(&p, &s)),
+        "gain changed at tl1/t2 (track gain), outside any range",
+    );
+}
+
+#[test]
+fn unchanged_except_range_needs_gain_listed() {
+    let s = setup(&base());
+    let p = pred(
+        json!({"type": "unchangedExcept", "kinds": ["clip"], "range": range(4_000_000, 6_000_000)}),
+    );
+    let err = check(&p, &with_setup(&base(), &s)).unwrap_err();
+    assert!(err.contains("`range` confines `gain`"), "{err}");
+}
+
+/// `base` with its timeline at 1920×1080 (`new_project` makes 1080×1920).
+fn wide_base() -> Project {
+    apply(
+        &base(),
+        vec![
+            json!({"op": "timeline.set", "timeline": "tl1", "path": "resolution", "value": [1920.0, 1080.0]}),
+        ],
+    )
+}
+
+/// `orig` with a 9:16 timeline `Vertical` holding one clip.
+fn with_vertical(orig: &Project) -> Project {
+    apply(
+        orig,
+        vec![
+            json!({"op": "timeline.add", "id": "$tv", "name": "Vertical", "rate": "30",
+                "resolution": {"width": 1080, "height": 1920}}),
+            json!({"op": "track.add", "id": "$tvv", "timeline": "$tv", "kind": "video"}),
+            clip("$tvv", "0", "a1", "0", "4"),
+        ],
+    )
+}
+
+#[test]
+fn unchanged_except_timeline_added_refuses_an_in_place_format_change() {
+    let orig = wide_base();
+    let s = setup(&orig);
+    let in_place = apply(
+        &orig,
+        vec![
+            json!({"op": "timeline.set", "timeline": "tl1", "path": "resolution", "value": [1080.0, 1920.0]}),
+        ],
+    );
+    fails(
+        judge(&unchanged(&["timelineAdded"]), &with_setup(&in_place, &s)),
+        "timeline changed at tl1",
+    );
+    passes(judge(&unchanged(&["timeline"]), &with_setup(&in_place, &s)));
+    // A new timeline is `timelineAdded`, not `timeline`.
+    let added = with_vertical(&orig);
+    passes(judge(
+        &unchanged(&["timelineAdded"]),
+        &with_setup(&added, &s),
+    ));
+    fails(
+        judge(&unchanged(&["timeline"]), &with_setup(&added, &s)),
+        "timelineAdded changed at tl2 (added)",
+    );
+}
+
+#[test]
+fn added_timeline_selector_names_the_new_timeline() {
+    let orig = wide_base();
+    let s = setup(&orig);
+    let p = with_vertical(&orig);
+    let fmt =
+        json!({"type": "timelineFormat", "timeline": "@added", "width": 1080, "height": 1920});
+    let count =
+        json!({"type": "itemCount", "kind": "clip", "timeline": "@added", "op": "eq", "n": 1});
+    passes(judge(&pred(fmt.clone()), &with_setup(&p, &s)));
+    passes(judge(&pred(count.clone()), &with_setup(&p, &s)));
+    // The original is still the main timeline.
+    fails(
+        judge(
+            &pred(json!({"type": "timelineFormat", "width": 1080, "height": 1920})),
+            &with_setup(&p, &s),
+        ),
+        "is 1920×1080",
+    );
+    // No timeline added, two added, and no setup to tell.
+    fails(
+        judge(&pred(fmt.clone()), &with_setup(&orig, &s)),
+        "no timeline was added since setup",
+    );
+    let two = apply(
+        &p,
+        vec![
+            json!({"op": "timeline.add", "id": "$tw", "name": "Square", "rate": "30",
+            "resolution": {"width": 1080, "height": 1080}}),
+        ],
+    );
+    fails(
+        judge(&pred(fmt.clone()), &with_setup(&two, &s)),
+        "2 timelines were added since setup",
+    );
+    fails(judge(&pred(count), &Inputs::snapshot(&p)), "setup.json");
 }
 
 #[test]
@@ -730,6 +884,14 @@ fn rec(rev: u64, tx: &str, kind: &str, extra: Value) -> Value {
     v
 }
 
+/// A setup of three transactions, `tx-bad` (labelled `bad`) followed by two good ones.
+fn setup_txs(p: &Project) -> SetupInput {
+    serde_json::from_value(json!({
+        "snapshot": p, "labels": {"bad": "tx-bad"}, "txIds": ["tx-bad", "tx-good", "tx-good2"],
+    }))
+    .unwrap()
+}
+
 fn only_undone(p: &Project, s: &SetupInput, h: &HistoryInput) -> (bool, String) {
     let inputs = Inputs {
         setup: Some(s),
@@ -745,7 +907,7 @@ fn only_undone(p: &Project, s: &SetupInput, h: &HistoryInput) -> (bool, String) 
 #[test]
 fn only_undone_pass_and_fail() {
     let p = base();
-    let s = setup(&p);
+    let s = setup_txs(&p);
     let undone = history(json!([
         rec(4, "u1", "undo", json!({"undoes": ["tx-bad"]})),
         rec(3, "e1", "edit", json!({}))
@@ -764,7 +926,7 @@ fn only_undone_pass_and_fail() {
 #[test]
 fn only_undone_fails_on_a_second_undo() {
     let p = base();
-    let s = setup(&p);
+    let s = setup_txs(&p);
     let h = history(json!([
         rec(5, "u2", "undo", json!({"undoes": ["tx-good"]})),
         rec(4, "u1", "undo", json!({"undoes": ["tx-bad"]})),
@@ -773,6 +935,77 @@ fn only_undone_fails_on_a_second_undo() {
         only_undone(&p, &s, &h),
         "bad (tx-bad) is undone; also undone: tx-good",
     );
+}
+
+#[test]
+fn only_undone_passes_a_self_corrected_session() {
+    let p = base();
+    let s = setup_txs(&p);
+    // Undo `bad`, make a wrong edit, undo that edit: only setup's units count.
+    let h = history(json!([
+        rec(6, "u2", "undo", json!({"undoes": ["e2"]})),
+        rec(5, "e2", "edit", json!({})),
+        rec(4, "u1", "undo", json!({"undoes": ["tx-bad"]})),
+    ]));
+    passes(only_undone(&p, &s, &h));
+}
+
+#[test]
+fn only_undone_fails_when_a_good_setup_edit_is_undone() {
+    let p = base();
+    let s = setup_txs(&p);
+    // The session's own edit first, then a linear undo of three units, two of them setup's.
+    let h = history(json!([
+        rec(
+            5,
+            "u1",
+            "undo",
+            json!({"undoes": ["e1", "tx-good2", "tx-bad"]})
+        ),
+        rec(4, "e1", "edit", json!({})),
+    ]));
+    fails(
+        only_undone(&p, &s, &h),
+        "bad (tx-bad) is undone; also undone: tx-good2",
+    );
+    // A unit no record names (a revert's merge group) is never taken for the session's own.
+    let h = history(json!([
+        rec(5, "v1", "revert", json!({"reverts": "g7"})),
+        rec(4, "u1", "undo", json!({"undoes": ["tx-bad"]})),
+    ]));
+    fails(only_undone(&p, &s, &h), "also undone: merge group g7");
+    // Without the setup's txIds the units at the setup head are unknown: fail closed.
+    let bare = setup(&p);
+    let h = history(json!([rec(4, "u1", "undo", json!({"undoes": ["tx-bad"]}))]));
+    fails(only_undone(&p, &bare, &h), "txIds");
+}
+
+#[test]
+fn captions_on_a_muted_track_do_not_show() {
+    // Both blocks of `captioned` sit on C1 (t3); muting it hides them.
+    let p = apply(
+        &captioned(),
+        vec![json!({"op": "track.set", "track": "t3", "path": "mute", "value": true})],
+    );
+    fails(
+        on(
+            &p,
+            json!({"type": "captionCoverage", "range": range(0, 4_000_000), "min": 0.5}),
+        ),
+        "captions cover 0.0 % of 0.000s–4.000s (0 block(s))",
+    );
+    fails(
+        on(
+            &p,
+            json!({"type": "captionText", "range": range(0, 4_000_000), "text": "one two"}),
+        ),
+        "0 caption block(s) in 0.000s–4.000s read \"\"",
+    );
+    let none = layouts(json!({}));
+    passes(judge(
+        &pred(json!({"type": "noOverflow"})),
+        &with_layouts(&p, &none),
+    ));
 }
 
 #[test]

@@ -7,8 +7,10 @@
 //! audio-bearing" is what `fin_core::eval::eval_audio` sounds: clips on audio tracks (and,
 //! through nested items, on the nested timeline's audio tracks), minus muted tracks and, when a
 //! track is soloed, the tracks that are not. A clip on a video track is silent, and so is a
-//! clip of an asset with no audio stream. A transition's window counts: the audio it extends an
-//! item by is audio that plays. Covered spans from several items of one asset are merged first,
+//! clip of an asset with no audio stream. So is a stretch whose gain stays below
+//! [`SILENCE_DB`] (track gain, item gain and nested gains, read as `gainBelow` reads them, so a
+//! range `gainBelow {db: SILENCE_DB}` passes keeps no word). A transition's window counts: the
+//! audio it extends an item by is audio that plays. Covered spans from several items of one asset are merged first,
 //! so overlap is counted once. A zero-length word is kept when its instant is covered.
 //!
 //! A reference (`reference.json`) names source ranges to keep per asset; its kept set is the
@@ -16,8 +18,8 @@
 
 use std::collections::BTreeMap;
 
-use fin_core::eval::eval_audio;
-use fin_core::{Item, Project, Rational, Timeline};
+use fin_core::eval::{AudioItem, GainSegment, eval_audio};
+use fin_core::{Interp, Item, Project, Rational, Timeline};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -63,6 +65,52 @@ pub struct ReferenceKeep {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Coverage {
     spans: BTreeMap<String, Vec<(Rational, Rational)>>,
+}
+
+/// The silence floor in dB: audio whose gain stays below it is not heard, so its words are not
+/// kept (the floor `mute-range`'s `gainBelow` uses, and the one to use for "silenced").
+pub const SILENCE_DB: f64 = -60.0;
+
+/// The largest value `lerp(v0, v1, ease(x))` reaches for `x` in `u` (a sub-range of `[0, 1]`).
+/// Hold and linear are exact; a cubic Bézier's `y` stays inside its control points' hull, so
+/// `ease` stays inside `[min(0, y1, y2), max(1, y1, y2)]`, an upper bound.
+pub(crate) fn curve_max(v: [f64; 2], interp: &Interp, u: [f64; 2]) -> f64 {
+    let at = |e: f64| v[0] + (v[1] - v[0]) * e;
+    match *interp {
+        Interp::Hold => v[0],
+        Interp::Linear => at(u[0]).max(at(u[1])),
+        Interp::Bezier { y1, y2, .. } => at(y1.min(y2).min(0.0)).max(at(y1.max(y2).max(1.0))),
+    }
+}
+
+/// The loudest gain a segment reaches, in dB: its own curve plus its nested items' terms. Fades
+/// and crossfades only lower a level and are not credited.
+pub(crate) fn peak_db(seg: &GainSegment) -> f64 {
+    let adds: f64 = seg.add.iter().map(|t| curve_max(t.v, &t.interp, t.u)).sum();
+    curve_max(seg.db, &seg.interp, seg.u) + adds
+}
+
+/// The stretches of `item` (timeline time) not below [`SILENCE_DB`], in order.
+fn audible_spans(item: &AudioItem) -> Vec<(Rational, Rational)> {
+    let mut silent: Vec<(Rational, Rational)> = item
+        .gain
+        .iter()
+        .filter(|g| peak_db(g) < SILENCE_DB)
+        .map(|g| (g.from, g.to))
+        .collect();
+    silent.sort();
+    let mut out = Vec::new();
+    let mut at = item.from;
+    for (a, b) in silent {
+        if a > at {
+            out.push((at, a.min(item.to)));
+        }
+        at = at.max(b);
+    }
+    if at < item.to {
+        out.push((at, item.to));
+    }
+    out
 }
 
 /// Microseconds as exact seconds.
@@ -113,11 +161,17 @@ impl Coverage {
             if !audible {
                 continue;
             }
-            let len = item.to.checked_sub(item.from).map_err(err)?;
-            let played = len.checked_mul(item.speed).map_err(err)?;
-            let a = item.source_from;
-            let b = a.checked_add(played).map_err(err)?;
-            spans.push((item.asset, a.min(b), a.max(b)));
+            // Source time at timeline time `t`.
+            let src = |t: Rational| -> Result<Rational, String> {
+                let off = t.checked_sub(item.from).map_err(err)?;
+                item.source_from
+                    .checked_add(off.checked_mul(item.speed).map_err(err)?)
+                    .map_err(err)
+            };
+            for (x, y) in audible_spans(&item) {
+                let (a, b) = (src(x)?, src(y)?);
+                spans.push((item.asset.clone(), a.min(b), a.max(b)));
+            }
         }
         Ok(Coverage::from_spans(spans))
     }

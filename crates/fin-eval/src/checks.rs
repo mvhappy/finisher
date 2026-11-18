@@ -10,12 +10,16 @@
 //!
 //! A predicate whose input is missing fails and names the input. Shared conventions:
 //! - **The scored timeline** is the project's first (main) timeline unless the predicate names
-//!   one, by id or by name. Tracks are named by id or by name on that timeline.
+//!   one, by id, by name, or as [`ADDED`] (`@added`: the one timeline the final snapshot holds
+//!   and the setup snapshot did not; it needs `setup.json` and fails unless exactly one timeline
+//!   was added, so a task can score a timeline the session created without knowing its id).
+//!   Tracks are named by id or by name on that timeline.
 //! - **Tolerances are inclusive.** Times in predicates are microseconds; frames are the scored
 //!   timeline's.
 //!
 //! The predicates live here (timelines and items), `checks_text.rs` (captions, text, gain,
-//! overflow, undo), `checks_words.rs` and `checks_diff.rs` (`unchangedExcept`).
+//! overflow, undo), `checks_words.rs` and `checks_diff.rs` (`unchangedExcept`, with the audio
+//! comparison of its `range` in `checks_audio.rs`).
 
 use std::cell::OnceCell;
 use std::fmt;
@@ -26,12 +30,17 @@ use crate::checks_inputs::Inputs;
 use crate::task::{Check, CheckResult, CmpOp, EvalTask, Pred, Prf, TimeRange};
 use crate::words::{Coverage, Reference, us, word_keep_f1};
 
+#[path = "checks_audio.rs"]
+mod audio;
 #[path = "checks_diff.rs"]
 mod diff;
 #[path = "checks_text.rs"]
 mod text;
 #[path = "checks_words.rs"]
 mod words;
+
+/// The timeline selector naming the one timeline added since setup.
+pub const ADDED: &str = "@added";
 
 /// A defect of the task, not of the session's work: the check `check` cannot be judged.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -161,7 +170,8 @@ impl<'a> Cx<'a> {
         self.inputs.snapshot
     }
 
-    /// The timeline `sel` names (id or name), or the main one; `Err` is the fail reason.
+    /// The timeline `sel` names (id, name or [`ADDED`]), or the main one; `Err` is the fail
+    /// reason.
     pub fn timeline(&self, sel: Option<&str>) -> Result<&'a Timeline, String> {
         let p = self.project();
         match sel {
@@ -169,6 +179,27 @@ impl<'a> Cx<'a> {
                 .timelines
                 .first()
                 .ok_or_else(|| "the project has no timeline".into()),
+            Some(ADDED) => {
+                let Some(setup) = self.inputs.setup else {
+                    return Err(format!(
+                        "timeline {ADDED} needs the setup snapshot (setup.json), which was not given"
+                    ));
+                };
+                let had = |id: &str| setup.snapshot.timelines.iter().any(|t| t.id == id);
+                let new: Vec<&Timeline> = p.timelines.iter().filter(|t| !had(&t.id)).collect();
+                match new.as_slice() {
+                    [one] => Ok(one),
+                    [] => Err("no timeline was added since setup".into()),
+                    many => Err(format!(
+                        "{} timelines were added since setup ({}); {ADDED} needs exactly one",
+                        many.len(),
+                        many.iter()
+                            .map(|t| t.id.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )),
+                }
+            }
             Some(s) => p
                 .timelines
                 .iter()
@@ -232,7 +263,7 @@ impl<'a> Cx<'a> {
                 max_others,
             } => self.speaker_kept(speaker, *min_kept, *max_others),
             Pred::NoOverflow { range } => self.no_overflow(range.as_ref()),
-            Pred::UnchangedExcept { kinds } => self.unchanged_except(kinds),
+            Pred::UnchangedExcept { kinds, range } => self.unchanged_except(kinds, range.as_ref()),
             Pred::OnlyUndone { label } => self.only_undone(label),
         }
     }
