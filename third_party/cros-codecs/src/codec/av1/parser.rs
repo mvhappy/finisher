@@ -1769,7 +1769,10 @@ impl Parser {
         };
 
         let obu_reserved_1bit = r.0.read_bit()?;
-        assert!(!obu_reserved_1bit); // Must be set to zero as per spec.
+        // Finisher patch (PATCHES.md 3): an error, not an `assert!`, on hostile input.
+        if obu_reserved_1bit {
+            return Err("obu_reserved_1bit is set".into());
+        }
 
         if header.extension_flag {
             header.temporal_id = r.0.read_bits::<u32>(3)?;
@@ -1822,8 +1825,9 @@ impl Parser {
         // Both "low-overhead" and Annex B are now at the same point, i.e.: a
         // open_bitstream_unit() follows.
         let header = Self::parse_obu_header(&mut reader)?;
-        if matches!(self.stream_format, StreamFormat::LowOverhead) {
-            assert!(header.has_size_field);
+        // Finisher patch (PATCHES.md 3): an error, not an `assert!`, on hostile input.
+        if matches!(self.stream_format, StreamFormat::LowOverhead) && !header.has_size_field {
+            return Err("a low-overhead OBU has no obu_size field".into());
         }
 
         let obu_size: usize = if header.has_size_field {
@@ -3155,6 +3159,10 @@ impl Parser {
         }
 
         fg.num_y_points = r.0.read_bits::<u32>(4)? as u8;
+        // Finisher patch (PATCHES.md 2): at most 14 luma points (AV1 6.8.20).
+        if fg.num_y_points > 14 {
+            return Err(format!("Invalid num_y_points {}", fg.num_y_points));
+        }
         fg.point_y_value
             .iter_mut()
             .zip(fg.point_y_scaling.iter_mut())
@@ -3192,6 +3200,10 @@ impl Parser {
             }
 
             fg.num_cr_points = r.0.read_bits::<u32>(4)? as u8;
+            // Finisher patch (PATCHES.md 2): at most 10 Cr points (AV1 6.8.20).
+            if fg.num_cr_points > 10 {
+                return Err(format!("Invalid num_cr_points {}", fg.num_cr_points));
+            }
             for i in 0..fg.num_cr_points as usize {
                 fg.point_cr_value[i] = r.0.read_bits::<u32>(8)? as u8;
                 if i > 0 && fg.point_cr_value[i - 1] >= fg.point_cr_value[i] {
@@ -3828,8 +3840,9 @@ impl Parser {
                 tile_col,
                 mi_row_start: self.mi_row_starts[tile_row as usize],
                 mi_row_end: self.mi_row_starts[tile_row as usize + 1],
-                mi_col_start: self.mi_row_starts[tile_col as usize],
-                mi_col_end: self.mi_row_starts[tile_col as usize + 1],
+                // Finisher patch (PATCHES.md 1): the column bounds read the column starts.
+                mi_col_start: self.mi_col_starts[tile_col as usize],
+                mi_col_end: self.mi_col_starts[tile_col as usize + 1],
             };
 
             tg.tiles.push(tile);
@@ -3999,7 +4012,8 @@ impl Default for Parser {
             seen_frame_header: Default::default(),
             last_frame_header: Default::default(),
             operating_point_idc: Default::default(),
-            should_probe_for_annexb: true,
+            // Finisher patch (PATCHES.md 3): low-overhead OBUs only, never probed for Annex B.
+            should_probe_for_annexb: false,
             is_first_frame: Default::default(),
             mi_cols: Default::default(),
             mi_rows: Default::default(),

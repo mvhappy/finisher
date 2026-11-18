@@ -28,10 +28,6 @@ impl OutputQueue {
         self.pending.len()
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.ready.is_empty() && self.pending.is_empty()
-    }
-
     pub fn held(&self) -> impl Iterator<Item = SurfaceId> + '_ {
         self.pending.iter().map(|&(s, _)| s)
     }

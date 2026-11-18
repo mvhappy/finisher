@@ -143,7 +143,8 @@ pub(crate) struct Warm {
     /// The picture sources' own states (6D Decision 23: one per source module).
     pub pictures: pictures::States,
     /// The backends this machine has (`fin_codecs::probe::backends`, 6B-1 Task 8): what
-    /// `media.capabilities` probes.
+    /// `media.capabilities` probes. Its `decoder_hangs` is the worker's record of hung decoders,
+    /// shared by [`Self::backends`].
     pub probe: ProbeResult,
     /// What the job running opens from: [`Self::probe`] less its `extra.avoid` (`backends.rs`).
     pub backends: ProbeResult,
@@ -185,7 +186,9 @@ impl Warm {
             // Windows: the backends themselves are the adapter's (its hardware encoder MFT), so
             // they are made again and a report probed on another adapter is dropped.
             if cfg!(windows) {
-                self.probe = backends::machine_on(want);
+                // The worker's record of hung decoders stays (6B-2 Decision 9).
+                let hangs = self.probe.decoder_hangs().clone();
+                self.probe = backends::machine_on(want).with_decoder_hangs(hangs);
                 self.report = None;
             }
             self.backends = self.probe.avoiding(&self.avoid).on_adapter(want);
@@ -250,6 +253,12 @@ impl Family for MediaFamily {
 
     fn warm(&self) -> bool {
         self.warm
+    }
+
+    /// A decoder hung in one of this worker's sessions (6B-2 Decision 9): the job was served by
+    /// a fallback, and the worker goes rather than keep a device that may be wedged.
+    fn retire_after_job(&mut self) -> bool {
+        self.state.probe.decoder_hangs().any()
     }
 
     fn run(&mut self, job: &StartJob, ctx: &mut JobCtx<'_>) -> Result<Value, JobError> {

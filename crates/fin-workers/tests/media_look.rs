@@ -1430,6 +1430,9 @@ fn warm_worker_retired_after_decoder_hang() {
     let (size, rgba) = read_png(&job.out().join(&res.frames[0].file));
     assert_eq!(size, OUT);
     assert!(rgba.iter().any(|&b| b != 0), "a decoded picture");
-    assert!(p.recv().is_none(), "no `ready`: the worker retires after its job");
+    assert!(
+        p.recv().is_none(),
+        "no `ready`: the worker retires after its job"
+    );
     assert!(p.wait().success(), "and exits 0");
 }

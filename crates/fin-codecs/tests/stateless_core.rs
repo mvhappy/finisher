@@ -13,8 +13,8 @@ use cros_codecs::codec::vp9::parser::Header as Vp9Header;
 use fin_codecs::LocalDecoder;
 use fin_codecs::fixture::{ClipSpec, pattern_clip};
 use fin_codecs::stateless::{
-    Call, Codec, CodecMachine, CodecPicture, Cx, Limits, OUTPUT_DEPTH, PictureDesc,
-    RecordingBackend, SurfaceFormat, SurfaceId, StatelessDecoder, Unit, check_unit, REF_SLOTS,
+    Call, Codec, CodecMachine, CodecPicture, Cx, Limits, OUTPUT_DEPTH, PictureDesc, REF_SLOTS,
+    RecordingBackend, StatelessDecoder, SurfaceFormat, SurfaceId, Unit, check_unit,
 };
 use fin_container::{Demuxer, Limits as DemuxLimits};
 use fin_core::CoreError;
@@ -174,7 +174,10 @@ fn rig_with(codec: Codec, limits: Limits) -> Rig {
         header: Vp9Header::default(),
         seen: s.clone(),
     };
-    Rig { dec: StatelessDecoder::new(make, RecordingBackend::new(), limits, DEADLINE), seen }
+    Rig {
+        dec: StatelessDecoder::new(make, RecordingBackend::new(), limits, DEADLINE),
+        seen,
+    }
 }
 
 fn rig() -> Rig {
@@ -214,7 +217,10 @@ fn output_in_presentation_order() {
     let mut r = rig();
     let mut out = Vec::new();
     // Picture 0 key; 1 hidden into slot 1; 2 shown; slot 1 (picture 1) shown later.
-    for (pts, p) in [key(4, 4), hidden(0b10), inter(0), show(1), inter(0b1)].iter().enumerate() {
+    for (pts, p) in [key(4, 4), hidden(0b10), inter(0), show(1), inter(0b1)]
+        .iter()
+        .enumerate()
+    {
         r.send(p, pts as i64 * 10).unwrap();
         out.extend(r.drain());
     }
@@ -229,7 +235,11 @@ fn flush_drops_references() {
     r.send(&inter(0), 2).unwrap();
     assert!(r.dec.surfaces_in_use() > 0);
     r.dec.flush().unwrap();
-    assert_eq!(r.dec.surfaces_in_use(), 0, "every slot and queued frame dropped");
+    assert_eq!(
+        r.dec.surfaces_in_use(),
+        0,
+        "every slot and queued frame dropped"
+    );
     assert_eq!(r.drain(), [], "queued frames dropped");
     // A fresh machine: the next picture references nothing.
     r.send(&inter(0), 3).unwrap();
@@ -259,8 +269,17 @@ fn surfaces_bounded() {
     // Decision 8: at most 24 surfaces at or below 4096 × 2304, 16 above.
     let mut r = rig();
     let e = r.send(&key_extra(4, 4, 20), 0).unwrap_err();
-    assert_eq!((e.code.as_str(), e.details["limit"].as_str()), ("MEDIA_LIMIT", Some("surfaces")));
-    let mut r = rig_with(Codec::Vp9, Limits { max_pixels: u32::MAX, ..Limits::default() });
+    assert_eq!(
+        (e.code.as_str(), e.details["limit"].as_str()),
+        ("MEDIA_LIMIT", Some("surfaces"))
+    );
+    let mut r = rig_with(
+        Codec::Vp9,
+        Limits {
+            max_pixels: u32::MAX,
+            ..Limits::default()
+        },
+    );
     r.send(&key_extra(255, 144, 3), 0).unwrap();
     let e = r.send(&key_extra(255, 145, 3), 1).unwrap_err();
     assert_eq!(e.details["limit"], "surfaces", "{e:?}");
@@ -269,7 +288,11 @@ fn surfaces_bounded() {
     r.send(&key(4, 4), 0).unwrap();
     for pts in 1..60 {
         r.send(&inter((pts % 255) as u8), pts).unwrap();
-        assert!(r.dec.surfaces_in_use() <= REF_SLOTS + OUTPUT_DEPTH, "{}", r.dec.surfaces_in_use());
+        assert!(
+            r.dec.surfaces_in_use() <= REF_SLOTS + OUTPUT_DEPTH,
+            "{}",
+            r.dec.surfaces_in_use()
+        );
     }
     assert_eq!(r.allocs().len(), 1);
 }
@@ -289,11 +312,23 @@ fn resolution_change_reallocates() {
     assert_eq!(sizes, [(0, 64, 64), (1, 64, 64), (2, 128, 64)]);
     // A size change while references are held: the machine's case for reference scaling.
     let e = r.send(&[op::RESIZE_INTER, 0], 3).unwrap_err();
-    assert_eq!((e.code.as_str(), reason(&e)), ("CODEC_UNAVAILABLE", Some("refScaling")));
+    assert_eq!(
+        (e.code.as_str(), reason(&e)),
+        ("CODEC_UNAVAILABLE", Some("refScaling"))
+    );
     // Past the config's pixel limit before any allocation.
-    let mut r = rig_with(Codec::Vp9, Limits { max_pixels: 64 * 64, ..Limits::default() });
+    let mut r = rig_with(
+        Codec::Vp9,
+        Limits {
+            max_pixels: 64 * 64,
+            ..Limits::default()
+        },
+    );
     let e = r.send(&key(8, 8), 0).unwrap_err();
-    assert_eq!((e.code.as_str(), reason(&e)), ("DECODE_FAILED", Some("size")));
+    assert_eq!(
+        (e.code.as_str(), reason(&e)),
+        ("DECODE_FAILED", Some("size"))
+    );
     assert!(r.allocs().is_empty());
 }
 
@@ -302,7 +337,10 @@ fn parser_panic_is_media_corrupt() {
     let mut r = rig();
     r.send(&key(4, 4), 0).unwrap();
     let e = r.send(&[op::PANIC, 0], 1).unwrap_err();
-    assert_eq!((e.code.as_str(), reason(&e)), ("MEDIA_CORRUPT", Some("bitstream")));
+    assert_eq!(
+        (e.code.as_str(), reason(&e)),
+        ("MEDIA_CORRUPT", Some("bitstream"))
+    );
     assert_eq!(e.details["backend"], "d3d11va");
     assert!(r.dec.poisoned());
 }
@@ -313,30 +351,57 @@ fn panic_poisons_until_next_keyframe() {
     r.send(&key(4, 4), 0).unwrap();
     r.send(&inter(0b1), 1).unwrap();
     // A panic after `begin`: the open picture is ended before the machine is dropped.
-    assert_eq!(r.send(&[op::PANIC, 0], 2).unwrap_err().code, "MEDIA_CORRUPT");
-    assert_eq!(r.dec.surfaces_in_use(), 2, "only the two queued frames hold surfaces");
-    assert_eq!(r.dec.backend_ref().calls.last(), Some(&Call::End), "the open picture ended");
+    assert_eq!(
+        r.send(&[op::PANIC, 0], 2).unwrap_err().code,
+        "MEDIA_CORRUPT"
+    );
+    assert_eq!(
+        r.dec.surfaces_in_use(),
+        2,
+        "only the two queued frames hold surfaces"
+    );
+    assert_eq!(
+        r.dec.backend_ref().calls.last(),
+        Some(&Call::End),
+        "the open picture ended"
+    );
     let seen = r.seen.get();
     for pts in 3..5 {
         let e = r.send(&inter(0), pts).unwrap_err();
-        assert_eq!((e.code.as_str(), reason(&e)), ("DECODE_FAILED", Some("afterCorrupt")));
+        assert_eq!(
+            (e.code.as_str(), reason(&e)),
+            ("DECODE_FAILED", Some("afterCorrupt"))
+        );
     }
     assert_eq!(r.seen.get(), seen, "no packet reaches a poisoned machine");
     r.send(&key(4, 4), 5).unwrap();
     r.send(&inter(0), 6).unwrap();
     assert!(!r.dec.poisoned());
     let out: Vec<i64> = r.drain().into_iter().map(|(pts, _)| pts).collect();
-    assert_eq!(out, [0, 1, 5, 6], "frames shown before the panic still come out");
+    assert_eq!(
+        out,
+        [0, 1, 5, 6],
+        "frames shown before the panic still come out"
+    );
 }
 
 #[test]
 fn oversized_unit_refused_before_parse() {
-    let mut r = rig_with(Codec::Vp9, Limits { max_unit_bytes: 64, ..Limits::default() });
+    let mut r = rig_with(
+        Codec::Vp9,
+        Limits {
+            max_unit_bytes: 64,
+            ..Limits::default()
+        },
+    );
     r.send(&key(4, 4), 0).unwrap();
     let mut big = inter(0);
     big.resize(65, 0);
     let e = r.send(&big, 1).unwrap_err();
-    assert_eq!((e.code.as_str(), reason(&e)), ("MEDIA_CORRUPT", Some("bitstream")));
+    assert_eq!(
+        (e.code.as_str(), reason(&e)),
+        ("MEDIA_CORRUPT", Some("bitstream"))
+    );
     assert_eq!(e.details["check"], "unitSize");
     assert_eq!(r.seen.get(), 1, "the machine never saw it");
     assert!(!r.dec.poisoned(), "a refused unit does not poison");
@@ -374,11 +439,21 @@ fn av1_framing_refused() {
     assert_eq!(check(Codec::Av1, &td), Ok(()));
     assert_eq!(check(Codec::Av1, &[]), Err("empty".into()));
     assert_eq!(check(Codec::Av1, &[0x92, 0x00]), Err("forbiddenBit".into()));
-    assert_eq!(check(Codec::Av1, &[0x10]), Err("sizeField".into()), "Annex B or no size");
+    assert_eq!(
+        check(Codec::Av1, &[0x10]),
+        Err("sizeField".into()),
+        "Annex B or no size"
+    );
     assert_eq!(check(Codec::Av1, &[0x13, 0x00]), Err("reservedBit".into()));
     // An OBU of 5 bytes with 2 left; a leb128 that never ends.
-    assert_eq!(check(Codec::Av1, &[0x32, 0x05, 1, 2]), Err("obuSize".into()));
-    assert_eq!(check(Codec::Av1, &[0x32, 0x80, 0x80]), Err("obuSize".into()));
+    assert_eq!(
+        check(Codec::Av1, &[0x32, 0x05, 1, 2]),
+        Err("obuSize".into())
+    );
+    assert_eq!(
+        check(Codec::Av1, &[0x32, 0x80, 0x80]),
+        Err("obuSize".into())
+    );
     // An extension header needs its byte.
     assert_eq!(check(Codec::Av1, &[0x16]), Err("obuHeader".into()));
     assert_eq!(check(Codec::Av1, &[0x16, 0x00, 0x00]), Ok(()));
@@ -410,11 +485,20 @@ fn real_streams_pass_framing() {
         }
         vectors += 1;
         for (i, s) in samples(std::fs::read(&path).unwrap()).iter().enumerate() {
-            assert_eq!(check(Codec::Vp9, s), Ok(()), "{} packet {i}", path.display());
+            assert_eq!(
+                check(Codec::Vp9, s),
+                Ok(()),
+                "{} packet {i}",
+                path.display()
+            );
         }
     }
     assert!(vectors >= 16, "{vectors} vectors");
-    let clip = pattern_clip(&ClipSpec { frames: 12, ..Default::default() }).unwrap();
+    let clip = pattern_clip(&ClipSpec {
+        frames: 12,
+        ..Default::default()
+    })
+    .unwrap();
     for (i, s) in samples(clip).iter().enumerate() {
         assert_eq!(check(Codec::Av1, s), Ok(()), "temporal unit {i}");
     }
@@ -425,6 +509,9 @@ fn av1_machine_sees_only_checked_units() {
     // The fake's key packet is no AV1 OBU (its reserved bit is set): refused before the machine.
     let mut r = rig_with(Codec::Av1, Limits::default());
     let e = r.send(&key(4, 4), 0).unwrap_err();
-    assert_eq!((e.code.as_str(), reason(&e)), ("MEDIA_CORRUPT", Some("bitstream")));
+    assert_eq!(
+        (e.code.as_str(), reason(&e)),
+        ("MEDIA_CORRUPT", Some("bitstream"))
+    );
     assert_eq!(r.seen.get(), 0);
 }

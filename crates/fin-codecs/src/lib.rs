@@ -1,7 +1,9 @@
 //! Codecs (sub-project 6 spec §6, §18): `VideoDecoder`/`VideoEncoder` traits, the software AV1
 //! backend (dav1d decode, SVT-AV1 encode) in 6A, platform backends from 6B, backend choice
 //! under the encoder policy (`registry`), encoder sessions with `ENCODER_HUNG` (`hung`), the
-//! capability probe and `FrameReader` (random access by presentation index). Linked only by
+//! capability probe and `FrameReader` (random access by presentation index); 6B-2's stateless
+//! decoder core (`stateless`, no `unsafe`) and hardware decoder sessions with `DECODER_HUNG`
+//! (`session_decode`). Linked only by
 //! `fin-workers`. `unsafe` lives only in `av1/dav1d_ffi.rs`, `av1/svt_ffi.rs`,
 //! `audio/opus.rs`, `audio/aac_linux.rs` (Linux), `apple/sys.rs` with its submodules
 //! (macOS) and `mf/sys.rs` with its submodules (Windows), each module marked
@@ -31,7 +33,7 @@ mod session_decode;
 #[cfg(feature = "testing")]
 pub mod stateless;
 #[cfg(not(feature = "testing"))]
-#[allow(dead_code)]
+#[allow(dead_code, unused_imports)]
 mod stateless;
 #[cfg(feature = "testing")]
 pub mod testing;
@@ -48,11 +50,11 @@ pub use config::{
 pub use frame::{DecodedFrame, EncodedPacket, Plane, RawFrame};
 pub use hung::{EncoderSession, FallbackNote, FallbackReason, Fed, HUNG_FRAMES, Output};
 pub use reader::FrameReader;
-pub use session_decode::{
-    DeadlineRule, DecoderFactory, DecoderSession, LocalDecoder, OpenLocal, decoder_hung,
-    device_removed, is_device_removed, opens_in_session,
-};
 pub use registry::{
     DecoderBackend, EncoderBackend, OpenToken, ProbeResult, open_decoder, open_encoder,
+};
+pub use session_decode::{
+    DeadlineRule, DecoderFactory, DecoderHangs, DecoderSession, LocalDecoder, OpenLocal,
+    device_removed, is_device_removed, opens_in_session,
 };
 pub use traits::{BackendId, VideoDecoder, VideoEncoder};

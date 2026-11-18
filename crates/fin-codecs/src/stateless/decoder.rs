@@ -11,6 +11,7 @@
 //!   showed them; at most [`OUTPUT_DEPTH`] stay surfaces, older ones are downloaded early.
 //! - `flush` drops every frame and reference and starts a fresh machine (a seek).
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::Duration;
 
 use fin_core::CoreError;
@@ -19,7 +20,9 @@ use serde_json::json;
 use super::guard::{Limits, check_unit};
 use super::output::OutputQueue;
 use super::surfaces::SurfacePool;
-use super::{CodecMachine, OUTPUT_DEPTH, PictureDesc, StatelessBackend, SurfaceFormat, SurfaceId, Unit};
+use super::{
+    CodecMachine, OUTPUT_DEPTH, PictureDesc, StatelessBackend, SurfaceFormat, SurfaceId, Unit,
+};
 use crate::frame::DecodedFrame;
 use crate::session_decode::LocalDecoder;
 use crate::traits::BackendId;
@@ -52,13 +55,19 @@ impl Cx<'_> {
         }
         let pixels = u64::from(size.0) * u64::from(size.1);
         if size.0 == 0 || size.1 == 0 || pixels > u64::from(self.limits.max_pixels) {
-            return Err(CoreError::new("DECODE_FAILED", "the picture is larger than allowed")
-                .with_details(json!({
-                    "reason": "size", "width": size.0, "height": size.1,
-                    "maxPixels": self.limits.max_pixels,
-                })));
+            return Err(
+                CoreError::new("DECODE_FAILED", "the picture is larger than allowed").with_details(
+                    json!({
+                        "reason": "size", "width": size.0, "height": size.1,
+                        "maxPixels": self.limits.max_pixels,
+                    }),
+                ),
+            );
         }
-        while self.out.download_one(self.backend, self.pool, self.deadline)? {}
+        while self
+            .out
+            .download_one(self.backend, self.pool, self.deadline)?
+        {}
         if self.pool.in_use() > 0 {
             return Err(CoreError::new(
                 "CODEC_UNAVAILABLE",
@@ -80,10 +89,15 @@ impl Cx<'_> {
             if let Some(s) = self.pool.acquire() {
                 return Ok(s);
             }
-            if !self.out.download_one(self.backend, self.pool, self.deadline)? {
+            if !self
+                .out
+                .download_one(self.backend, self.pool, self.deadline)?
+            {
                 let n = self.pool.len();
-                return Err(CoreError::new("MEDIA_LIMIT", "every decoder surface is in use")
-                    .with_details(json!({ "limit": "surfaces", "count": n, "max": n })));
+                return Err(
+                    CoreError::new("MEDIA_LIMIT", "every decoder surface is in use")
+                        .with_details(json!({ "limit": "surfaces", "count": n, "max": n })),
+                );
             }
         }
     }
@@ -115,7 +129,8 @@ impl Cx<'_> {
     pub fn output(&mut self, s: SurfaceId, pts: i64) -> Result<(), CoreError> {
         self.out.push(self.pool, s, pts);
         while self.out.pending() > OUTPUT_DEPTH {
-            self.out.download_one(self.backend, self.pool, self.deadline)?;
+            self.out
+                .download_one(self.backend, self.pool, self.deadline)?;
         }
         Ok(())
     }
@@ -130,7 +145,6 @@ pub struct StatelessDecoder<M: CodecMachine, B: StatelessBackend> {
     out: OutputQueue,
     limits: Limits,
     deadline: Duration,
-    finished: bool,
 }
 
 impl<M: CodecMachine, B: StatelessBackend> StatelessDecoder<M, B> {
@@ -150,7 +164,6 @@ impl<M: CodecMachine, B: StatelessBackend> StatelessDecoder<M, B> {
             out: OutputQueue::default(),
             limits,
             deadline,
-            finished: false,
         }
     }
 
@@ -172,39 +185,82 @@ impl<M: CodecMachine, B: StatelessBackend> StatelessDecoder<M, B> {
     pub fn poisoned(&self) -> bool {
         self.machine.is_none()
     }
+}
 
-    fn cx(&mut self) -> Cx<'_> {
-        Cx {
+impl<M: CodecMachine, B: StatelessBackend> StatelessDecoder<M, B> {
+    /// Drops a machine that panicked: its references go (the queued frames stay), an open
+    /// picture is ended.
+    fn poison(&mut self, open: bool) {
+        if open {
+            let _ = self.backend.end_picture();
+        }
+        self.machine = None;
+        self.pool.reset(self.out.held());
+    }
+
+    /// `MEDIA_CORRUPT {reason: bitstream}` for a caught panic.
+    fn corrupt(&self) -> CoreError {
+        let mut e = super::guard::corrupt("panic");
+        e.details["backend"] = json!(self.backend.backend().0);
+        e
+    }
+}
+
+impl<M: CodecMachine, B: StatelessBackend> LocalDecoder for StatelessDecoder<M, B> {
+    fn send(&mut self, data: &[u8], pts: i64) -> Result<(), CoreError> {
+        let mut machine = match self.machine.take() {
+            Some(m) => m,
+            None => {
+                // Poisoned: only a packet a fresh machine starts from rebuilds it.
+                let mut m = (self.make)();
+                check_unit(m.codec(), data, &self.limits)?;
+                let key = catch_unwind(AssertUnwindSafe(|| m.is_keyframe(data))).unwrap_or(false);
+                if !key {
+                    return Err(CoreError::new(
+                        "DECODE_FAILED",
+                        "the decoder waits for a keyframe after a corrupt packet",
+                    )
+                    .with_details(json!({
+                        "reason": "afterCorrupt", "backend": self.backend.backend().0,
+                    })));
+                }
+                m
+            }
+        };
+        if let Err(e) = check_unit(machine.codec(), data, &self.limits) {
+            self.machine = Some(machine);
+            return Err(e);
+        }
+        let mut cx = Cx {
             backend: &mut self.backend,
             pool: &mut self.pool,
             out: &mut self.out,
             limits: &self.limits,
             deadline: self.deadline,
             open: false,
-        }
-    }
-}
-
-impl<M: CodecMachine, B: StatelessBackend> LocalDecoder for StatelessDecoder<M, B> {
-    fn send(&mut self, data: &[u8], pts: i64) -> Result<(), CoreError> {
-        self.finished = false;
-        let codec = match &self.machine {
-            Some(m) => m.codec(),
-            None => (self.make)().codec(),
         };
-        check_unit(codec, data, &self.limits)?;
-        let mut machine = self.machine.take().unwrap_or_else(|| (self.make)());
-        let r = machine.decode(data, pts, &mut self.cx());
-        self.machine = Some(machine);
-        r
+        let r = catch_unwind(AssertUnwindSafe(|| machine.decode(data, pts, &mut cx)));
+        let open = cx.open;
+        match r {
+            Ok(r) => {
+                self.machine = Some(machine);
+                r
+            }
+            Err(_) => {
+                drop(machine);
+                self.poison(open);
+                Err(self.corrupt())
+            }
+        }
     }
 
     fn receive(&mut self) -> Result<Option<DecodedFrame>, CoreError> {
-        self.out.next(&mut self.backend, &mut self.pool, self.deadline)
+        self.out
+            .next(&mut self.backend, &mut self.pool, self.deadline)
     }
 
     fn finish(&mut self) -> Result<(), CoreError> {
-        self.finished = true;
+        // Every frame shown is already queued: `receive` drains them.
         Ok(())
     }
 
@@ -212,7 +268,6 @@ impl<M: CodecMachine, B: StatelessBackend> LocalDecoder for StatelessDecoder<M, 
         self.out.clear();
         self.pool.reset(std::iter::empty());
         self.machine = Some((self.make)());
-        self.finished = false;
         Ok(())
     }
 

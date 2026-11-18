@@ -130,7 +130,10 @@ impl VideoDecoder for FakeDecoder {
         let n = self.packets;
         self.packets += 1;
         let thread = std::thread::current().name().unwrap_or("?").to_owned();
-        self.sent.lock().unwrap_or_else(|p| p.into_inner()).push((thread, pts));
+        self.sent
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push((thread, pts));
         match self.behaviour {
             DecodeBehaviour::Hang => block_forever(),
             DecodeBehaviour::HangAfter(k) if n >= k => block_forever(),

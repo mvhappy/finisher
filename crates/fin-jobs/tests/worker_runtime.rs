@@ -104,9 +104,16 @@ fn warm_family_retiring_after_its_job_exits_0_without_ready() {
     rig.send(&start("j2", "toy.run", json!({})));
     assert_eq!(
         rig.recv(),
-        WorkerMsg::Result { job: "j2".into(), value: json!({ "served": 2 }) }
+        WorkerMsg::Result {
+            job: "j2".into(),
+            value: json!({ "served": 2 })
+        }
     );
-    assert_eq!(rig.join_open(), 0, "answered, then exited instead of `ready`");
+    assert_eq!(
+        rig.join_open(),
+        0,
+        "answered, then exited instead of `ready`"
+    );
 }
 
 #[test]

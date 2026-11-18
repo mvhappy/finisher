@@ -110,7 +110,7 @@ export const MEDIA_VALIDATION_CODES: ReadonlyArray<string> = [
 export const MEDIA_UNAVAILABLE_CODES: ReadonlyArray<string> = [
   // audit-p review S3: no container-parse permit freed in time (retryable).
   "MEDIA_BUSY",
-  "GPU_UNAVAILABLE", "GPU_DEVICE_LOST", "GPU_OUT_OF_MEMORY", "CODEC_UNAVAILABLE", "ENCODER_HUNG", "CACHE_IO", "PROXY_UNAVAILABLE", "SHM_REFUSED", "SVG_UNCHECKED",
+  "GPU_UNAVAILABLE", "GPU_DEVICE_LOST", "GPU_OUT_OF_MEMORY", "CODEC_UNAVAILABLE", "ENCODER_HUNG", "DECODER_HUNG", "CACHE_IO", "PROXY_UNAVAILABLE", "SHM_REFUSED", "SVG_UNCHECKED",
   // 6E Task 14: no encoder serves the template; an export's encode or verification failed.
   "EXPORT_TEMPLATE_UNSUPPORTED", "ENCODE_FAILED",
   // 6D Task 17: no matte producer runs on this server.

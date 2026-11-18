@@ -81,7 +81,8 @@ impl RecordingBackend {
         if self.surfaces.contains(&s) {
             return Ok(());
         }
-        Err(CoreError::new("DECODE_FAILED", "no such surface").with_details(json!({ "surface": s.0 })))
+        Err(CoreError::new("DECODE_FAILED", "no such surface")
+            .with_details(json!({ "surface": s.0 })))
     }
 }
 
@@ -92,8 +93,14 @@ impl StatelessBackend for RecordingBackend {
         size: (u32, u32),
         count: usize,
     ) -> Result<Vec<SurfaceId>, CoreError> {
-        self.calls.push(Call::Alloc { format, size, count });
-        self.surfaces = (0..count as u32).map(|i| SurfaceId(self.next_id + i)).collect();
+        self.calls.push(Call::Alloc {
+            format,
+            size,
+            count,
+        });
+        self.surfaces = (0..count as u32)
+            .map(|i| SurfaceId(self.next_id + i))
+            .collect();
         self.next_id += count as u32;
         self.format = Some(format);
         self.size = size;
@@ -111,7 +118,12 @@ impl StatelessBackend for RecordingBackend {
         }
         let picture = self.pictures;
         self.pictures += 1;
-        self.calls.push(Call::Begin { picture, target: pic.target, coded: pic.coded, refs });
+        self.calls.push(Call::Begin {
+            picture,
+            target: pic.target,
+            coded: pic.coded,
+            refs,
+        });
         self.open = Some((pic.target, picture));
         Ok(())
     }
@@ -142,27 +154,48 @@ impl StatelessBackend for RecordingBackend {
             CoreError::new("DECODE_FAILED", "the surface holds no picture")
                 .with_details(json!({ "surface": s.0 }))
         })?;
-        self.calls.push(Call::Download { surface: s, picture });
+        self.calls.push(Call::Download {
+            surface: s,
+            picture,
+        });
         let (w, h) = self.size;
         let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
-        let bytes = if self.format == Some(SurfaceFormat::P010) { 2 } else { 1 };
+        let bytes = if self.format == Some(SurfaceFormat::P010) {
+            2
+        } else {
+            1
+        };
         let mut y = vec![0u8; (w * h) as usize * bytes];
         if let Some(b) = y.first_mut() {
             *b = picture as u8;
         }
         Ok(DecodedFrame {
             pts: 0,
-            format: if bytes == 2 { PixelFormat::P010 } else { PixelFormat::Nv12 },
+            format: if bytes == 2 {
+                PixelFormat::P010
+            } else {
+                PixelFormat::Nv12
+            },
             size: Size::new(w, h),
             planes: [
-                Plane { data: y, stride: w as usize * bytes, width: w, height: h },
+                Plane {
+                    data: y,
+                    stride: w as usize * bytes,
+                    width: w,
+                    height: h,
+                },
                 Plane {
                     data: vec![128; (2 * cw * ch) as usize * bytes],
                     stride: 2 * cw as usize * bytes,
                     width: cw,
                     height: ch,
                 },
-                Plane { data: Vec::new(), stride: 0, width: 0, height: 0 },
+                Plane {
+                    data: Vec::new(),
+                    stride: 0,
+                    width: 0,
+                    height: 0,
+                },
             ],
             colour: ColourTags::BT709,
             hw: true,

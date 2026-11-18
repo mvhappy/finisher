@@ -57,7 +57,12 @@ fn sequence_header() -> Vec<u8> {
     b.put(5, 4).put(5, 4).put(63, 6).put(63, 6); // 6-bit sizes, 64 × 64
     b.put(0, 1).put(0, 1).put(0, 1); // 64 × 64 superblocks, no filter intra, no edge filter
     b.put(0, 1).put(0, 1).put(0, 1); // no superres, CDEF or restoration
-    b.put(0, 1).put(0, 1).put(0, 1).put(0, 1).put(0, 2).put(0, 1); // colour config
+    b.put(0, 1)
+        .put(0, 1)
+        .put(0, 1)
+        .put(0, 1)
+        .put(0, 2)
+        .put(0, 1); // colour config
     b.put(1, 1); // film_grain_params_present
     obu(1, &b.trailing())
 }
@@ -131,15 +136,22 @@ fn film_grain_point_counts_refused() {
     assert_eq!(grain(2, 0, 3), Ok((2, 0, 3)));
     assert!(grain(15, 0, 0).is_err(), "15 luma points");
     assert!(grain(4, 2, 11).is_err(), "11 Cr points");
-    assert!(grain(4, 11, 2).is_err(), "11 Cb points (upstream already refused these)");
+    assert!(
+        grain(4, 11, 2).is_err(),
+        "11 Cb points (upstream already refused these)"
+    );
 }
 
 #[test]
 fn tile_info_columns_read_column_starts() {
-    // A wider-than-tall frame: one tile, 32 mi columns and 16 mi rows. Upstream read the
-    // column bounds from the row starts (16).
-    let clip = pattern_clip(&ClipSpec { frames: 1, size: Size::new(128, 64), ..Default::default() })
-        .unwrap();
+    // A wider-than-tall frame: one tile, 80 mi columns and 46 mi rows. Upstream read the
+    // column bounds from the row starts (46).
+    let clip = pattern_clip(&ClipSpec {
+        frames: 1,
+        size: Size::new(320, 180),
+        ..Default::default()
+    })
+    .unwrap();
     let mut demux = Demuxer::open(Cursor::new(clip), &Limits::default()).unwrap();
     let track = demux.video().unwrap().track;
     let mut tu = Vec::new();
@@ -147,18 +159,20 @@ fn tile_info_columns_read_column_starts() {
     let (mut p, mut at) = (Parser::default(), 0);
     let mut tiles = None;
     while at < tu.len() {
-        let ObuAction::Process(o) = p.read_obu(&tu[at..]).unwrap() else { unreachable!() };
+        let ObuAction::Process(o) = p.read_obu(&tu[at..]).unwrap() else {
+            unreachable!()
+        };
         at += o.bytes_used;
         if let ParsedObu::Frame(f) = p.parse_obu(o).unwrap() {
-            assert_eq!((f.header.mi_cols, f.header.mi_rows), (32, 16));
+            assert_eq!((f.header.mi_cols, f.header.mi_rows), (80, 46));
             tiles = Some(f.tile_group.tiles.clone());
         }
     }
     let tiles = tiles.expect("a frame OBU");
     assert_eq!(tiles.len(), 1);
     let t = &tiles[0];
-    assert_eq!((t.mi_row_start, t.mi_row_end), (0, 16));
-    assert_eq!((t.mi_col_start, t.mi_col_end), (0, 32));
+    assert_eq!((t.mi_row_start, t.mi_row_end), (0, 46));
+    assert_eq!((t.mi_col_start, t.mi_col_end), (0, 80));
 }
 
 #[test]
@@ -177,7 +191,9 @@ fn annex_b_probe_gone() {
     // A low-overhead stream still parses.
     let mut p = Parser::default();
     let td = [0x12, 0x00];
-    let ObuAction::Process(o) = p.read_obu(&td).unwrap() else { unreachable!() };
+    let ObuAction::Process(o) = p.read_obu(&td).unwrap() else {
+        unreachable!()
+    };
     assert_eq!(o.header.obu_type, ObuType::TemporalDelimiter);
 }
 

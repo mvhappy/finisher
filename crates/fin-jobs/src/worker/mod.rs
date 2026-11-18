@@ -8,6 +8,8 @@
 //! - `shutdown` (sent only to an idle worker) exits 0;
 //! - a panic in `run` is answered `error {WORKER_CRASHED, retry: backoff}` and the process
 //!   exits 101 (a warm worker is not reused after a panic);
+//! - a warm family that asks to retire after a job ([`Family::retire_after_job`]) exits 0
+//!   after the job's answer instead of sending `ready`;
 //! - before `ready`, a warm family has closed every file and unmapped every mapping under the
 //!   job directory (a family contract).
 
@@ -192,7 +194,7 @@ fn run_job(
     if panicked {
         return Some(EXIT_PANIC);
     }
-    if family.warm() {
+    if family.warm() && !family.retire_after_job() {
         let _ = shared.out.send(&WorkerMsg::Ready {});
         None
     } else {
