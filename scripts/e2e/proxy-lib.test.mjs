@@ -10,9 +10,9 @@ const v1 = (decode, encode) => ({ codecs: { video: [{ codec: "av1", decode: "sof
 test("the H.264 row of today's report and of a v2 one", () => {
   assert.deepEqual(h264Row(v1("none", "none")), { decode: false, encode: false, guidance: [] });
   assert.deepEqual(h264Row(v1("os", "os")), { decode: true, encode: true, guidance: [] });
-  const later = { code: "laterBatch", batch: "6B-2", fix: "arrives with VA-API" };
-  const v2 = { codecs: [{ codec: "h264", profile: "high", decode: "none", encode: "none", backends: [], guidance: [later] }] };
-  assert.deepEqual(h264Row(v2), { decode: false, encode: false, guidance: [later] });
+  const plugin = { code: "codecPlugin", direction: "decode", fix: "Finisher has no built-in H.264 or HEVC decoder on Linux: the codec plugin decodes them" };
+  const v2 = { codecs: [{ codec: "h264", profile: "high", decode: "none", encode: "none", backends: [], guidance: [plugin] }] };
+  assert.deepEqual(h264Row(v2), { decode: false, encode: false, guidance: [plugin] });
   assert.deepEqual(h264Row({}), { decode: false, encode: false, guidance: [] });
 });
 
@@ -63,23 +63,39 @@ test("today's diagnostics: capabilities, proxy and thumbs jobs, no path", () => 
 });
 
 test("the Task 19 assertions hold on the shape the plan names and fail on today's", () => {
-  const later = { code: "laterBatch", batch: "6B-2", fix: "arrives with VA-API" };
-  const caps = { kind: "media.capabilities", kv: 2, payload: { sandbox: "landlock", codecs: [{ codec: "h264", guidance: [later] }] } };
+  // The journal keeps each line's code (and batch) only.
+  const caps = { kind: "media.capabilities", kv: 2, payload: { sandbox: "landlock", codecs: [{ codec: "h264", guidance: [{ code: "codecPlugin" }, { code: "codecPlugin" }] }] } };
   const good = [caps, done("media.proxy", { media: media(90) }), done("media.proxy", { media: media(60) }), done("media.thumbs", { media: media(3) })];
   task19Diagnostics(good, { platform: "linux", proxyFrames: [90, 60] });
   task19Diagnostics([{ ...caps, kv: 3 }, ...good.slice(1)], { platform: "linux", proxyFrames: [90, 60] }); // 6D: v3 is a superset
   assert.throws(() => task19Diagnostics([{ ...caps, kv: 1 }, ...good.slice(1)], { platform: "linux", proxyFrames: [90] }), /no media.capabilities v2/);
   assert.throws(() => task19Diagnostics([caps, done("media.proxy")], { platform: "linux", proxyFrames: [90] }), /no media object/);
   assert.throws(() => task19Diagnostics(good, { platform: "linux", proxyFrames: [30] }), /with 30 frames/);
-  h264Guidance({ guidance: [later] }, { error: { code: "CODEC_UNAVAILABLE", details: { guidance: [later] } } });
-  assert.throws(() => h264Guidance({ guidance: [] }, {}), /no laterBatch/);
-  assert.throws(() => h264Guidance({ guidance: [later] }, { error: { details: { codec: "h264" } } }), /CODEC_UNAVAILABLE without/);
+  // A journal still naming 6B-2 for Linux's H.264 decoder is a regression (6B-2 Task 10).
+  const stale = { ...caps, payload: { ...caps.payload, codecs: [{ codec: "h264", guidance: [{ code: "laterBatch", batch: "6B-2" }, { code: "codecPlugin" }] }] } };
+  assert.throws(() => task19Diagnostics([stale, ...good.slice(1)], { platform: "linux", proxyFrames: [90, 60] }), /laterBatch/);
+  assert.throws(() => task19Diagnostics([{ ...caps, payload: { ...caps.payload, codecs: [{ codec: "h264", guidance: [] }] } }, ...good.slice(1)], { platform: "linux", proxyFrames: [90, 60] }), /no codecPlugin/);
+});
+
+test("linux_h264_points_to_plugin: the report's H.264 row and the refusal carry the codec plugin's decode line (6B-2 Task 10)", () => {
+  const plugin = { code: "codecPlugin", direction: "decode", fix: "Finisher has no built-in H.264 or HEVC decoder on Linux: the codec plugin decodes them" };
+  const exportLine = { code: "codecPlugin", direction: "encode", fix: "Linux has no OS H.264 encoder: the codec plugin exports H.264" };
+  const refusal = { error: { code: "CODEC_UNAVAILABLE", details: { guidance: [plugin] }, fix: plugin.fix } };
+  h264Guidance({ guidance: [plugin, exportLine] }, refusal);
+  assert.throws(() => h264Guidance({ guidance: [] }, refusal), /no codecPlugin decode/);
+  // The export line alone does not say how to decode.
+  assert.throws(() => h264Guidance({ guidance: [exportLine] }, refusal), /no codecPlugin decode/);
+  assert.throws(() => h264Guidance({ guidance: [plugin] }, { error: { details: { codec: "h264" } } }), /CODEC_UNAVAILABLE without/);
+  assert.throws(() => h264Guidance({ guidance: [plugin] }, { error: { code: "CODEC_UNAVAILABLE", details: { guidance: [exportLine] } } }), /CODEC_UNAVAILABLE without/);
   // Guidance must be structured, not words in a message.
-  assert.throws(() => h264Guidance({ guidance: [later] }, { error: { code: "CODEC_UNAVAILABLE", message: "laterBatch 6B-2", details: {} } }), /CODEC_UNAVAILABLE without/);
+  assert.throws(() => h264Guidance({ guidance: [plugin] }, { error: { code: "CODEC_UNAVAILABLE", message: "codecPlugin", details: {} } }), /CODEC_UNAVAILABLE without/);
+  // The 6B-1 shape is gone: a laterBatch 6B-2 row fails.
+  const later = { code: "laterBatch", batch: "6B-2", direction: "decode", fix: "Linux decodes this codec from sub-project 6B-2" };
+  assert.throws(() => h264Guidance({ guidance: [later] }, { error: { code: "CODEC_UNAVAILABLE", details: { guidance: [later] } } }), /no codecPlugin decode/);
 });
 
 test("thumbnails may report rtFactorMilli 0; a proxy may not", () => {
-  const caps = { kind: "media.capabilities", kv: 2, payload: { sandbox: "landlock", codecs: [{ codec: "h264", guidance: [{ code: "laterBatch", batch: "6B-2" }] }] } };
+  const caps = { kind: "media.capabilities", kv: 2, payload: { sandbox: "landlock", codecs: [{ codec: "h264", guidance: [{ code: "codecPlugin" }] }] } };
   const thumbs = done("media.thumbs", { media: { ...media(3), rtFactorMilli: 0 } });
   task19Diagnostics([caps, done("media.proxy", { media: media(90) }), thumbs], { platform: "linux", proxyFrames: [90] });
   assert.throws(() => task19Diagnostics([caps, done("media.proxy", { media: { ...media(90), rtFactorMilli: 0 } })], { platform: "linux", proxyFrames: [90] }), /rtFactorMilli 0/);

@@ -210,14 +210,21 @@ describe("media.capabilities", () => {
     // No built-in HEVC encoder anywhere: the codec plugin's guidance.
     expect(c.codecs.find((v) => v.codec === "hevc")).toMatchObject({ encode: "none", guidance: expect.arrayContaining([expect.objectContaining({ code: "codecPlugin" })]) });
     if (process.platform === "linux") {
-      // Each line names its direction: decode waits for 6B-2, encode is the codec plugin's.
+      // Each line names its direction: Finisher has no H.264 decoder or encoder on Linux, so both
+      // are the codec plugin's (6B-2 Task 10, OD1).
       expect(c.codecs.find((v) => v.codec === "h264")).toMatchObject({
         decode: "none",
         encode: "none",
         guidance: [
-          { code: "laterBatch", batch: "6B-2", direction: "decode", fix: expect.any(String) },
+          { code: "codecPlugin", direction: "decode", fix: expect.stringContaining("codec plugin decodes them") },
           { code: "codecPlugin", direction: "encode", fix: expect.stringContaining("codec plugin exports H.264") },
         ],
+      });
+      // VP9 decodes in software through libvpx (6B-2 Task 9).
+      expect(c.codecs.find((v) => v.codec === "vp9")).toMatchObject({
+        decode: "sw",
+        backends: [{ name: "libvpx", class: "software", direction: "decode", hw: false }],
+        guidance: [],
       });
       expect(c.encoders).toEqual([expect.objectContaining({ backend: "svt-av1", hw: false })]);
     }

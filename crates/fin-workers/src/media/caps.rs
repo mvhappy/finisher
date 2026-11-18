@@ -212,6 +212,46 @@ mod tests {
         serde_json::from_value::<MediaCapabilities>(fixture).unwrap();
     }
 
+    /// 6B-2 Task 10: Linux's own answer (the worker's platform backends): the VP9 row decodes in
+    /// software through libvpx, H.264 and HEVC decode only through the codec plugin, and no
+    /// line waits on a later batch for 6B-2.
+    #[test]
+    #[cfg_attr(not(target_os = "linux"), ignore = "the Linux answer")]
+    fn linux_answer_with_libvpx_serialises() {
+        use serde_json::json;
+        let report = probe::probe(&probe::backends());
+        let wire = serde_json::to_value(answer(&report, None, WorkerSandbox::None)).unwrap();
+        let rows = wire["codecs"].as_array().unwrap();
+        let vp9 = rows.iter().find(|c| c["codec"] == "vp9").unwrap();
+        assert_eq!(
+            (&vp9["decode"], &vp9["encode"]),
+            (&json!("sw"), &json!("none"))
+        );
+        assert_eq!(
+            vp9["backends"],
+            json!([{ "name": "libvpx", "class": "software", "direction": "decode", "hw": false }])
+        );
+        assert_eq!(vp9["guidance"], json!([]));
+        for codec in ["h264", "hevc"] {
+            let row = rows.iter().find(|c| c["codec"] == codec).unwrap();
+            assert_eq!(row["decode"], "none", "{row}");
+            let lines = row["guidance"].as_array().unwrap();
+            assert!(
+                lines
+                    .iter()
+                    .any(|g| g["code"] == "codecPlugin" && g["direction"] == "decode"),
+                "{row}"
+            );
+        }
+        let text = wire.to_string();
+        assert!(
+            !text.contains("laterBatch") && !text.contains("6B-2"),
+            "{text}"
+        );
+        // The host reads it back whole.
+        serde_json::from_value::<MediaCapabilities>(wire).unwrap();
+    }
+
     #[test]
     fn the_event_holds_no_name_or_path_of_the_report() {
         use crate::media::diag::capabilities_event;

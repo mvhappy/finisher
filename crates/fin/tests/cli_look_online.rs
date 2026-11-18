@@ -152,7 +152,7 @@ fn media_caps_reports_codecs_gpu_and_versions() {
             lines.iter().any(|l| l
                 .as_str()
                 .unwrap()
-                .starts_with("h264 high 8-bit: laterBatch 6B-2: ")),
+                .starts_with("h264 high 8-bit: codecPlugin: Finisher has no built-in H.264")),
             "{doc}"
         );
     }
@@ -200,7 +200,7 @@ fn media_probe_reports_the_decoder_and_commits_nothing() {
             "{doc}"
         );
     } else {
-        // No H.264 decoder here (Linux until 6B-2): an answer, not an error.
+        // No H.264 decoder here (Linux: the codec plugin only, 6B-2 OD1): an answer, not an error.
         assert_eq!(doc["failure"]["code"], "CODEC_UNAVAILABLE", "{doc}");
         assert!(doc.get("backend").is_none(), "{doc}");
     }
@@ -322,7 +322,7 @@ fn media_proxy_and_status_answer_typed() {
         );
         assert_eq!(ok(status)["tiers"].as_array().unwrap().len(), 2);
     } else {
-        // No H.264 decoder (Linux until 6B-2): the key cannot be planned.
+        // No H.264 decoder (Linux: the codec plugin only, 6B-2 OD1): the key cannot be planned.
         assert_error(&made, 5, "CODEC_UNAVAILABLE");
         assert_eq!(made.json["error"]["details"]["direction"], "decode");
         assert_error(&status, 5, "CODEC_UNAVAILABLE");
@@ -386,7 +386,7 @@ fn media_thumbs_answer_typed() {
         assert_eq!(made.json["mode"], "thumbs");
         assert_eq!(ok(strip)["mode"], "strip");
     } else {
-        // No H.264 decoder (Linux until 6B-2): the key cannot be planned.
+        // No H.264 decoder (Linux: the codec plugin only, 6B-2 OD1): the key cannot be planned.
         assert_error(&made, 5, "CODEC_UNAVAILABLE");
         assert_eq!(made.json["error"]["details"]["direction"], "decode");
         assert_error(&strip, 5, "CODEC_UNAVAILABLE");

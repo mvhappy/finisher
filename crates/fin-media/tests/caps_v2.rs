@@ -40,9 +40,9 @@ fn report() -> MediaCapabilities {
                 backends: vec![],
                 guidance: vec![Guidance {
                     code: GuidanceCode::LaterBatch,
-                    batch: Some(Batch::B6b2),
+                    batch: Some(Batch::B6g),
                     direction: None,
-                    fix: "arrives with VA-API".into(),
+                    fix: "arrives with 6G".into(),
                 }],
             },
         ],
@@ -107,7 +107,7 @@ fn v2_round_trips_with_camel_case_wire_names() {
     assert_eq!(v["codecs"][0]["backends"][0]["class"], "gpu");
     assert_eq!(
         v["codecs"][1]["guidance"][0],
-        json!({"code": "laterBatch", "batch": "6B-2", "fix": "arrives with VA-API"})
+        json!({"code": "laterBatch", "batch": "6G", "fix": "arrives with 6G"})
     );
     assert!(v["codecs"][1].get("profile").is_none());
     assert_eq!(v["encoders"][0]["sessionLimit"], 2);

@@ -20,15 +20,16 @@ export const TASK19 = true;
 export const TASK8 = true;
 
 /**
- * The Linux H.264 guidance (plan Global Constraints: `CODEC_UNAVAILABLE` until 6B-2, with
- * guidance): the report's H.264 row and the refusal both carry `laterBatch` for 6B-2 (the host
- * copies the row's guidance onto its planning refusal, `withGuidance` in finisherd).
+ * The Linux H.264 guidance (6B-2 Task 10, OD1: Finisher has no H.264 or HEVC decoder on Linux,
+ * the codec plugin decodes them): the report's H.264 row and the refusal both carry the
+ * `codecPlugin` decode line (the host copies the row's decode guidance onto its planning
+ * refusal, `withGuidance` in finisherd).
  */
 export function h264Guidance(row, refusal) {
-  const later = (lines) => Array.isArray(lines) && lines.some((g) => g?.code === "laterBatch" && g?.batch === "6B-2");
-  if (!later(row.guidance)) throw new Error(`the report's H.264 row has no laterBatch 6B-2 guidance: ${JSON.stringify(row.guidance)}`);
+  const plugin = (lines) => Array.isArray(lines) && lines.some((g) => g?.code === "codecPlugin" && g?.direction === "decode");
+  if (!plugin(row.guidance)) throw new Error(`the report's H.264 row has no codecPlugin decode guidance: ${JSON.stringify(row.guidance)}`);
   const error = refusal?.error;
-  if (error?.code !== "CODEC_UNAVAILABLE" || !later(error.details?.guidance)) throw new Error(`CODEC_UNAVAILABLE without laterBatch 6B-2 guidance: ${JSON.stringify(error ?? {})}`);
+  if (error?.code !== "CODEC_UNAVAILABLE" || !plugin(error.details?.guidance)) throw new Error(`CODEC_UNAVAILABLE without codecPlugin decode guidance: ${JSON.stringify(error ?? {})}`);
 }
 
 const isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -53,7 +54,7 @@ export function h264Row(caps) {
 /**
  * What the scenario does with H.264 here: `encode` (an OS encoder writes the clip and proxies it:
  * macOS VideoToolbox, Windows Media Foundation, once 6B-1 Tasks 5 and 7 report it), `refuse`
- * (Linux before 6B-2: a container-only H.264 file is `CODEC_UNAVAILABLE` with `laterBatch`), or
+ * (Linux: a container-only H.264 file is `CODEC_UNAVAILABLE` with `codecPlugin`, 6B-2 OD1), or
  * `skip` (macOS or Windows without an H.264 encoder in the report; `FIN_REQUIRE_PLATFORM_CODECS=1`
  * fails instead).
  */
@@ -182,7 +183,8 @@ export function presentDiagnostics(entries, { proxyJobs }) {
  * The assertions 6B-1 Task 19 makes true (plan Task 19 and 20): `media.capabilities` is kind
  * version 2 or later (6D's adapter pin made it 3, a superset) with per-codec rows, their guidance codes and the sandbox state; each succeeded
  * `media.proxy` and `media.thumbs` `job.done` carries `media {codec, backend, hw, resolution,
- * frames, rtFactorMilli, cacheHit, copyPath}`; on Linux the H.264 row carries `laterBatch` 6B-2.
+ * frames, rtFactorMilli, cacheHit, copyPath}`; on Linux the H.264 row carries `codecPlugin` and
+ * no `laterBatch` (6B-2 Task 10).
  * `proxyFrames`: the presented frame count of each AV1 proxy source (90 and 60 here).
  */
 export function task19Diagnostics(entries, { platform = process.platform, proxyFrames }) {
@@ -193,7 +195,8 @@ export function task19Diagnostics(entries, { platform = process.platform, proxyF
   if (typeof v2.sandbox !== "string" && !isObj(v2.sandbox)) throw new Error("media.capabilities v2 without its sandbox state");
   if (platform === "linux") {
     const h264 = v2.codecs.filter((c) => c.codec === "h264").flatMap((c) => c.guidance ?? []);
-    if (!h264.some((g) => g.code === "laterBatch" && g.batch === "6B-2")) throw new Error(`the journal's H.264 row has no laterBatch 6B-2 guidance: ${JSON.stringify(h264)}`);
+    if (h264.some((g) => g.code === "laterBatch")) throw new Error(`the journal's H.264 row still has laterBatch guidance: ${JSON.stringify(h264)}`);
+    if (!h264.some((g) => g.code === "codecPlugin")) throw new Error(`the journal's H.264 row has no codecPlugin guidance: ${JSON.stringify(h264)}`);
   }
   // `rtFactorMilli` is 0 for thumbnails, which play nothing through (Task 19's `JobMedia`).
   const shape = (m, what, played = true) => {

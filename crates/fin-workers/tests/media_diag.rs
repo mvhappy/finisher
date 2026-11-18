@@ -269,7 +269,8 @@ fn capabilities_name_the_gpu_by_numbers_only() {
         assert_eq!(h264["decode"], "none");
         assert_eq!(
             h264["guidance"],
-            json!([{ "code": "laterBatch", "batch": "6B-2" }, { "code": "codecPlugin" }])
+            // Decoding and exporting H.264 both take the codec plugin on Linux (6B-2 Task 10).
+            json!([{ "code": "codecPlugin" }, { "code": "codecPlugin" }])
         );
         assert_eq!(event["encoders"], json!([svt]));
         // Linux AAC is built (6C), so its row has backends and no guidance (residual 19).

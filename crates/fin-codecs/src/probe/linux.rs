@@ -1,21 +1,30 @@
-//! Linux (plan 6B-1 Task 8): 6A's software pair (dav1d, SVT-AV1) is every video backend until
-//! 6B-2 adds VA-API (and libvpx for VP9, Decision 16), so H.264, HEVC and VP9 decode are
-//! `laterBatch` 6B-2 and H.264 export needs the codec plugin. AAC is built (6C Decision 9:
-//! symphonia decodes AAC-LC, vo-aacenc encodes it), so it has no gap (sp6 §26.7 residual 19);
-//! HE-AAC decode takes the codec plugin (6C Task 17).
+//! Linux (plan 6B-1 Task 8, 6B-2 Task 10): every video backend is Finisher's own software:
+//! dav1d (AV1 decode), libvpx (VP9 decode, 6B-2 Task 9) and SVT-AV1 (AV1 encode). Linux hardware
+//! decode waits for issue #18 (VA-API). Finisher has no H.264 or HEVC code at all (6B-2 OD1), so
+//! their decode rows point to the codec plugin (`h26xPluginLinux`), as H.264 export does. AAC is
+//! built (6C Decision 9: symphonia decodes AAC-LC, vo-aacenc encodes it), so it has no gap (sp6
+//! §26.7 residual 19); HE-AAC decode takes the codec plugin (6C Task 17).
+
+use std::sync::Arc;
 
 use fin_media::jobs::{AudioProfile, CapLevel, Profile};
 use fin_media::{AudioCodec, VideoCodec};
 
 use super::Gap;
+use crate::av1::{Dav1dBackend, SvtBackend};
 use crate::config::AdapterBinding;
 use crate::registry::ProbeResult;
+use crate::vpx::LibvpxBackend;
 
+/// dav1d, libvpx and SVT-AV1: software, always built, so no fixture decodes on Linux.
 pub(super) fn backends() -> ProbeResult {
-    ProbeResult::software_only()
+    ProbeResult::new(
+        vec![Arc::new(Dav1dBackend), Arc::new(LibvpxBackend)],
+        vec![Arc::new(SvtBackend)],
+    )
 }
 
-/// No OS query (no platform decoder before 6B-2).
+/// No OS query (no platform decoder on Linux; VA-API is issue #18).
 pub(super) fn hw_decode(
     _codec: VideoCodec,
     _profile: Option<Profile>,
@@ -32,9 +41,9 @@ pub(super) fn gaps(
     _adapter: Option<AdapterBinding>,
 ) -> Vec<Gap> {
     let mut gaps = Vec::new();
-    let later = matches!(codec, VideoCodec::H264 | VideoCodec::Hevc | VideoCodec::Vp9);
-    if later && decode == CapLevel::None {
-        gaps.push(Gap::LinuxDecodeLater);
+    let h26x = matches!(codec, VideoCodec::H264 | VideoCodec::Hevc);
+    if h26x && decode == CapLevel::None {
+        gaps.push(Gap::H26xPluginLinux);
     }
     if codec == VideoCodec::H264 && encode == CapLevel::None {
         gaps.push(Gap::H264ExportPluginLinux);
