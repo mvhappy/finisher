@@ -19,10 +19,11 @@
 // - **A child** (7B Decision 17, `parent` given): its role must be in the parent role's
 //   `spawn.roles` (`ROLE_UNKNOWN` otherwise, also with no role named); its mode at most the
 //   parent's and the role's ceiling (`MODE_INVALID`; the default is the role's, lowered to the
-//   parent's); its harness and preset the parent's unless given. An agent's child may name only
-//   its parent's harness or `builtin`, and only its parent's provider (readiness audit AGENT-6,
-//   `childReach`: `INVALID_REQUEST {reason: childHarness|childProvider}`); a person's may name any. Its budget here is the role's,
-//   lowered by the request; the runtime carves it from the parent's (Task 7, `carve.ts`).
+//   parent's); its harness and preset the parent's unless given. An agent's child runs on the
+//   same harness and provider as its parent (readiness audit AGENT-6, `childReach`, against the
+//   plan's provider: `INVALID_REQUEST {reason: childHarness|childProvider}`); a person's may name
+//   any. Its budget here is the role's, lowered by the request; the runtime carves it from the
+//   parent's (Task 7, `carve.ts`).
 import type { Harness, Mode, Principal, Session, Weights } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 import type { Catalogue } from "./catalogue/catalogue.ts";
@@ -80,18 +81,19 @@ export function sessionPlanner(deps: PlannerDeps): SessionPlanner {
       }
       const harness = req.harness ?? parent?.harness ?? "builtin";
       if (!deps.harnesses().has(harness)) harnessUnknown(harness);
-      if (parent !== undefined && by.human !== true) childReach(parent, harness, req.provider);
+      // The plan's provider, decided once: the plan below and a child's check both use it.
+      const provider = harness === "claudeCode" ? "anthropic" : harness === "codex" ? "openai" : harness === "fake" || (req.provider ?? (parent?.provider === "local" ? "local" : "openrouter")) === "local" ? "local" : "openrouter";
+      if (parent !== undefined && by.human !== true) childReach(parent, harness, provider);
       const budget = budgetFor(role, req.budget);
       const base = { harness, role: role.name, mode, budget, tools: role.tools.allow };
       if (harness === "fake") {
         // Tests only: no model, no key, priced as local (nothing is charged).
-        return { ...base, provider: "local", model: req.model ?? "fake", weights: "unknown" };
+        return { ...base, provider, model: req.model ?? "fake", weights: "unknown" };
       }
-      if (harness === "claudeCode") return { ...base, provider: "anthropic", ...(await claudeModel(deps, req.model ?? roleModel(role, harness))) };
-      if (harness === "codex") return { ...base, provider: "openai", ...(await codexModel(deps, req.model ?? roleModel(role, harness))) };
+      if (harness === "claudeCode") return { ...base, provider, ...(await claudeModel(deps, req.model ?? roleModel(role, harness))) };
+      if (harness === "codex") return { ...base, provider, ...(await codexModel(deps, req.model ?? roleModel(role, harness))) };
       if (harness !== "builtin") harnessUnknown(harness);
-      const preset = req.provider ?? (parent?.provider === "local" ? "local" : "openrouter");
-      if (preset === "local") return { ...base, provider: "local", ...(await localModel(deps, req.model ?? roleModel(role, harness, "local"))) };
+      if (provider === "local") return { ...base, provider, ...(await localModel(deps, req.model ?? roleModel(role, harness, "local"))) };
       const model = req.model ?? roleModel(role, harness, "openrouter");
       if (model === undefined || !OPENROUTER_ID.test(model)) {
         modelUnknown(model, model === undefined ? "noDefault" : "notOpenrouterId", "name an OpenRouter model id such as anthropic/claude-sonnet-5.5, or use --provider local");
@@ -109,36 +111,20 @@ export function sessionPlanner(deps: PlannerDeps): SessionPlanner {
   };
 }
 
-/** The provider a session of `harness` uses: the CLIs' own, the test harness's `local`, else the built-in preset. */
-function providerOf(harness: Harness, preset: string | undefined, parent: Session | undefined): string {
-  if (harness === "claudeCode") return "anthropic";
-  if (harness === "codex") return "openai";
-  if (harness === "fake") return "local";
-  return preset ?? (parent?.provider === "local" ? "local" : "openrouter");
-}
-
 /**
- * A child an agent starts (readiness audit AGENT-6, spec §6.3): its parent's harness or `builtin`,
- * and its parent's provider, so a session cannot start one that sends project data elsewhere or
- * spends money nobody chose. A person starting a child is not bound by it.
+ * A child an agent starts (readiness audit AGENT-6, spec §6.3): the same harness and provider as
+ * its parent (`provider` is the plan's), so a session cannot start one that sends project data
+ * elsewhere or spends money nobody chose. A CLI's child is therefore never built-in. A person
+ * starting a child is not bound by it.
  */
-function childReach(parent: Session, harness: Harness, preset: string | undefined): void {
-  if (harness !== parent.harness && harness !== "builtin") {
-    throw finError(
-      "INVALID_REQUEST",
-      `a child of a ${parent.harness} session runs on ${parent.harness} or builtin, not ${harness}`,
-      { field: "harness", reason: "childHarness", harness, parentHarness: parent.harness },
-      `spawn it without naming a harness, or ask a person to start a ${harness} session`,
-    );
+function childReach(parent: Session, harness: Harness, provider: string): void {
+  const same = `the same harness and provider as its parent (${parent.harness} on ${parent.provider})`;
+  const fix = (other: string) => `spawn it with the same harness and provider as the parent (name neither), or ask a person to start ${other}`;
+  if (harness !== parent.harness) {
+    throw finError("INVALID_REQUEST", `a child runs on ${same}, not on ${harness}`, { field: "harness", reason: "childHarness", harness, parentHarness: parent.harness }, fix(`a ${harness} session`));
   }
-  const provider = providerOf(harness, preset, parent);
   if (provider !== parent.provider) {
-    throw finError(
-      "INVALID_REQUEST",
-      `a child of a session on ${parent.provider} uses ${parent.provider}, not ${provider}`,
-      { field: "provider", reason: "childProvider", provider, parentProvider: parent.provider },
-      `spawn it without naming a provider (or with ${parent.provider}), or ask a person to start one on ${provider}`,
-    );
+    throw finError("INVALID_REQUEST", `a child runs on ${same}, not on ${provider}`, { field: "provider", reason: "childProvider", provider, parentProvider: parent.provider }, fix(`one on ${provider}`));
   }
 }
 
