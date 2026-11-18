@@ -26,6 +26,9 @@ use fin_media::jobs::{
     MANIFEST_VERSION, ManifestAsset, ManifestFonts, OriginalFile, PcmLayout, PcmParams, PcmRecipe,
     PcmResult, ProxyLibraryFile, RenderManifest, chunk_name, pcm_key,
 };
+// The HE-AAC v2 CAF case plans from the probe (macOS only: its fixture is AudioToolbox's).
+#[cfg(target_os = "macos")]
+use fin_media::jobs::pcm_plan_key;
 use media_support::worker_env;
 use serde_json::{Value, json};
 use support::{End, Job, Proc, Run, expect_of, no_calls, rel, spawn_with};

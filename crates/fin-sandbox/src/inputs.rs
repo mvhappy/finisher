@@ -23,7 +23,7 @@ pub enum FinEndpoint {
     Pipe,
 }
 
-/// A CLI agent session (spec §8.1, §8.5, §8.6; plan 7C Decision 6).
+/// A CLI agent session (spec §8.1, §8.5, §8.6; plan 7C Decision 6, 7D Task 19).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AgentInput {
@@ -43,15 +43,13 @@ pub struct AgentInput {
     pub library_roots: Vec<PathBuf>,
     /// `<serverData>/agents/<sessionId>`.
     pub session_dir: PathBuf,
-    /// The harness's sign-in store, inside `<serverData>/providers/<harness>/home/` (spec
-    /// §8.6): read and written in place (a file, or Claude Code's `store/` directory).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sign_in_store: Option<PathBuf>,
-    /// Detection's host sandbox only (plan 7D Decision 19; Claude Code, `host-<ULID>`, `plan`,
-    /// no `fin`, not Windows): `<serverData>/providers/claudeCode/home`, **read only** (`auth
-    /// status` reads the account's profile there); the store inside it stays read-write.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sign_in_home: Option<PathBuf>,
+    /// The CLI's own home (spec §8.6.3, plan 7D Task 19): Claude Code's `~/.claude/` (or
+    /// `$CLAUDE_CONFIG_DIR`) and `~/.claude.json`, Codex's `~/.codex/` (or `$CODEX_HOME`), read
+    /// and written. Set only on the CLI process's own input (the adapters' CLI spawn and
+    /// detection's), never on a process Finisher's shell starts: each root is lifted from
+    /// `deny_read` for that process alone. Never on Windows until owner question O10 is answered.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cli_home: Vec<PathBuf>,
     /// The base toolchain list plus the harness's own (files and directories, read-only).
     #[serde(default)]
     pub toolchains: Vec<PathBuf>,

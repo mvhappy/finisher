@@ -94,7 +94,11 @@ fn trim_silence_returns_ops_from_the_snapshot() {
     let lift = |id: &str| json!({ "op": "item.delete", "item": id, "mode": "lift" });
     assert_eq!(
         value,
-        json!({ "kind": "tx", "ops": [lift("adj2"), lift("adj3"), lift("adj5"), lift("adj6")] })
+        json!({
+            "kind": "tx",
+            "ops": [lift("adj2"), lift("adj3"), lift("adj5"), lift("adj6")],
+            "schemaVersion": fin_core::model::SCHEMA_VERSION,
+        })
     );
     assert!(calls.iter().any(|c| c.method == "project.snapshot"));
     assert!(child.wait().unwrap().success(), "a cold plugin exits 0");

@@ -11,8 +11,8 @@ use fin_jobs::codec::{self, CodecError};
 use fin_jobs::worker::{Channel, Family, JobCtx};
 use fin_jobs::{JobError, KindVersion, StartJob, WorkerMsg};
 use fin_plugin_api::protocol::{
-    COMMAND_KIND, COMMAND_KIND_VERSION, CommandRun, HOOK_KIND, HOOK_KIND_VERSION, HookRun,
-    PluginContext,
+    COMMAND_KIND, COMMAND_KIND_VERSION, CommandOut, CommandRun, HOOK_KIND, HOOK_KIND_VERSION,
+    HookRun, PluginContext,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -100,9 +100,21 @@ impl<P: Plugin> PluginFamily<P> {
             return Err(error_to_job(cancelled()));
         }
         match call {
-            Call::Command(c) => encode(self.plugin.command(&host, c)),
+            Call::Command(c) => encode(self.plugin.command(&host, c).map(stamp)),
             Call::Hook(h) => encode(self.plugin.hook(&host, h)),
         }
+    }
+}
+
+/// A transaction without a model schema gets this build's: its ops are fin-core's as this
+/// plugin was built (audit PLUG-1).
+fn stamp(out: CommandOut) -> CommandOut {
+    match out {
+        CommandOut::Tx {
+            ops,
+            schema_version: None,
+        } => CommandOut::tx(ops),
+        out => out,
     }
 }
 

@@ -1192,6 +1192,20 @@ dependencies = [
 [[package]]
 name = "fin-captions"
 version = "0.0.0"
+dependencies = [
+ "blake3",
+ "fin-core",
+ "fin-testfonts",
+ "fin-text",
+ "libm",
+ "png",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "skrifa 0.44.0",
+ "swash",
+ "zeno",
+]
 
 [[package]]
 name = "fin-codecs"
@@ -1451,7 +1465,7 @@ name = "fin-plugin-api"
 version = "0.0.0"
 dependencies = [
  "fin-core",
- "regex-automata",
+ "fin-schema-subset",
  "schemars",
  "semver",
  "serde",
@@ -1583,6 +1597,17 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "fin-schema-subset"
+version = "0.0.0"
+dependencies = [
+ "regex-automata",
+ "regex-syntax",
+ "schemars",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1718,6 +1743,7 @@ version = "0.0.0"
 dependencies = [
  "blake3",
  "fin-audio",
+ "fin-captions",
  "fin-codecs",
  "fin-compositor",
  "fin-container",

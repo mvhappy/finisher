@@ -111,8 +111,9 @@ const SNAPSHOT_STEPS: &[Step] = &[
 const CLIENT_TX_IDENTITY_FROM: &[u32] = &[2, 3, 4, 5, 6];
 
 /// Whether a client tx at `version` is accepted as one at `SCHEMA_VERSION`: it is older and
-/// every step from it up is declared an identity ([`CLIENT_TX_IDENTITY_FROM`]).
-pub(crate) fn client_tx_upgrades(version: u32) -> bool {
+/// every step from it up is declared an identity ([`CLIENT_TX_IDENTITY_FROM`]). A plugin's ops
+/// stamped with an older schema are accepted by the same rule (audit PLUG-1).
+pub fn client_tx_upgrades(version: u32) -> bool {
     version < SCHEMA_VERSION
         && (version..SCHEMA_VERSION).all(|v| CLIENT_TX_IDENTITY_FROM.contains(&v))
 }

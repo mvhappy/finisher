@@ -14,10 +14,12 @@
 //   with an `accountUnidentified` warning (Owner Q7(a)), no account is signed out, and `amazonBedrock`
 //   and `gcp` are refused `PROVIDER_AUTH {reason: unsupportedAccount}`.
 //
-// Both run in a host sandbox (`openHostSandbox("detect", "codex")`), whose `CODEX_HOME` is the
-// directory's throwaway `provider/`, holding only a link named `auth.json` to the sign-in
-// store (read-only to the sandbox for detection). **Finisher opens nothing under `providers/`**:
-// only the CLI, in the sandbox, reads the store; the sign-in commands are printed for a person.
+// Both run in a host sandbox (`openHostSandbox("detect", "codex")`); the account read runs on the
+// user's own Codex home (`~/.codex` or `finisherd`'s `CODEX_HOME`: its spawn sets
+// `SpawnOptions.cliHome`, plan 7D Task 19), `--version` on the throwaway `HOME`. **Finisher opens
+// nothing in the CLI's home**: only the CLI reads it; the sign-in commands are printed for a
+// person (TODO(7E Task 9R): they still name the revision 3–11 sign-in home).
+import { homeOverlapProblem } from "../cli-overlap.ts";
 import { realpathSync, statSync } from "node:fs";
 import { posix, win32 } from "node:path";
 import type { FinError, ProviderInfo } from "@finisher/contracts";
@@ -239,7 +241,9 @@ function probe(deps: CodexDetectDeps, real: string, key: string | undefined, pin
   const ms = deps.timeoutMs ?? DETECT_TIMEOUT_MS;
   const now = deps.now ?? Date.now;
   const accountKeyOf = key === undefined ? undefined : `${deps.sandbox.serverData}\0${key}`;
-  const spawn = (box: SessionSandbox, args: readonly string[]) => box.spawn([real, ...args], { cwd: box.workspace, stdio: "pipe", extraRead: [real] });
+  // `account/read` runs on the user's own Codex home (`cliHome`, plan 7D Task 19); `--version` not.
+  // TODO(owner O6): the pinned Codex on a home the user's own (maybe newer) Codex also uses.
+  const spawn = (box: SessionSandbox, args: readonly string[], cliHome = false) => box.spawn([real, ...args], { cwd: box.workspace, stdio: "pipe", extraRead: [real], ...(cliHome ? { cliHome: true as const } : {}) });
   return Effect.scoped(
     Effect.gen(function* () {
       const gen = generation;
@@ -260,7 +264,7 @@ function probe(deps: CodexDetectDeps, real: string, key: string | undefined, pin
           const readAt = Date.now();
           const read = yield* Effect.result(
             sync(() => appServerArgs(ISOLATING_CONFIG, disabledFeatures(pinnedFeatures(pinned)))).pipe(
-              Effect.flatMap((argv) => spawn(box, argv)),
+              Effect.flatMap((argv) => spawn(box, argv, true)),
               Effect.flatMap((child) => Effect.tryPromise({ try: () => readAccount(child, ms), catch: (e) => e as FinError })),
               Effect.flatMap((r) => sync(() => accountAnswer(deps.sandbox.serverData, r.account))),
             ),
@@ -323,8 +327,8 @@ export function detectCodex(deps: CodexDetectDeps): Effect.Effect<CodexDetection
 /**
  * Codex's line in `agent.providers`: what detection found, the pin, whether it is signed in and
  * how (one word), the plan type, the account's keyed hash and whether sessions may start on it.
- * Never a label or token. Off (`agents.codex.enabled`, the default): the binary is looked for but
- * not run. Each fresh answer is recorded (`cli/account.ts`; a cached one is not): an account
+ * Never a label or token. Off (`agents.codex.enabled: false`; on by default, owner 2026-11-16):
+ * the binary is looked for but not run. Each fresh answer is recorded (`cli/account.ts`; a cached one is not): an account
  * other than the recorded one, unconfirmed, is the problem `PROVIDER_ACCOUNT_CHANGED`.
  */
 export function codexProviderInfo(deps: CodexDetectDeps): Effect.Effect<ProviderInfo> {
@@ -376,6 +380,15 @@ export function codexProviderInfo(deps: CodexDetectDeps): Effect.Effect<Provider
           ...(problem === undefined ? {} : { problem: problemOf(problem) }),
         };
       }),
+      // The server-wide overlap (review 7D codexo-13): a CLI-home inventory source in any session's
+      // writable area is the user's layout, so the line says so with the fix, for every session alike.
+      Effect.flatMap((info) =>
+        info.problem !== undefined
+          ? Effect.succeed(info)
+          : Effect.promise(() => homeOverlapProblem("codex", deps.sandbox.serverData, deps.sandbox.platform ?? process.platform, deps.sandbox.parent ?? process.env, deps.sandbox.projectDirs?.() ?? [], deps.sandbox.sessionRoots?.()).catch(() => undefined)).pipe(
+              Effect.map((o): ProviderInfo => (o === undefined ? info : { ...info, problem: { code: o.code, message: o.message, ...(o.fix === undefined ? {} : { fix: o.fix }) } })),
+            ),
+      ),
       Effect.catch((e: FinError) => {
         const version = (e.details as { version?: unknown } | null)?.version;
         const detected = e.code === "PROVIDER_VERSION" || e.code === "PROVIDER_PROTOCOL";

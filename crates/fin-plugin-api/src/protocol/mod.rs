@@ -42,9 +42,9 @@ pub use command::{CommandOut, CommandRun};
 pub use context::{CallLimits, OnnxRuntime, PluginContext, PluginDirs, PluginRefFull};
 pub use errors::PluginError;
 pub use hook::{
-    DEFAULT_HOOK_TIMEOUT_S, HOOK_KIND, HOOK_KIND_VERSION, HookClass, HookEvent, HookOnTimeout,
-    HookOut, HookProject, HookReply, HookRequest, HookRun, HookSession, MAX_BLOCK_REASON_BYTES,
-    MAX_CONTEXT_TEXT_BYTES, MAX_HOOK_TIMEOUT_S, ReplyTooLarge,
+    DEFAULT_HOOK_TIMEOUT_S, HOOK_KIND, HOOK_KIND_VERSION, HookClass, HookEvent, HookHarness,
+    HookMode, HookOnTimeout, HookOut, HookProject, HookReply, HookRequest, HookRun, HookSession,
+    MAX_BLOCK_REASON_BYTES, MAX_CONTEXT_TEXT_BYTES, MAX_HOOK_TIMEOUT_S, ReplyTooLarge,
 };
 pub use rights::{JobRights, PluginScope, Reach, ReachAll, RightsBranch, RightsPrincipal};
 pub use rpc::{

@@ -127,7 +127,17 @@ interface Instance {
   readonly codexHome: string;
 }
 
-/** Runs `f` with a host sandbox whose `CODEX_HOME` and workspace `plant` may fill first. */
+/**
+ * The probe's throwaway Codex home: Codex's default `$HOME/.codex` under the host directory's
+ * `tmp/home` (plan 7D Task 19: no sandbox environment names `CODEX_HOME`), made on first use.
+ */
+function homeOf(box: SessionSandbox): string {
+  const h = join(box.env.HOME!, ".codex");
+  mkdirSync(h, { recursive: true });
+  return h;
+}
+
+/** Runs `f` with a host sandbox whose Codex home (`homeOf`) and workspace `plant` may fill first. */
 async function withBox<A>(deps: SessionSandboxDeps, f: (box: SessionSandbox) => Promise<A>): Promise<A> {
   return run(Effect.scoped(Effect.flatMap(openHostSandbox("probe", "codex", deps), (box) => Effect.promise(() => f(box)))));
 }
@@ -135,7 +145,7 @@ async function withBox<A>(deps: SessionSandboxDeps, f: (box: SessionSandbox) => 
 async function spawnInstance(box: SessionSandbox, launch: CodexLaunch): Promise<Instance> {
   const child = await run(box.spawn(launch.argv, { cwd: box.workspace, stdio: "pipe", env: launch.env, extraRead: [launch.argv[0]!] }));
   child.stderr.resume();
-  return { box, child, rpc: codexRpc({ stdin: child.stdin, stdout: child.stdout }), codexHome: box.env.CODEX_HOME! };
+  return { box, child, rpc: codexRpc({ stdin: child.stdin, stdout: child.stdout }), codexHome: homeOf(box) };
 }
 
 /** A real instance's sequence, unchecked: what the session collects for `checkInstance`. */
@@ -245,15 +255,17 @@ describe("the probe", () => {
     const r = await run(probeCodex(probeDeps(binary)));
     expect(r.initPending).toBeUndefined();
     const [p] = observed(obs);
-    expect(p!.envNames).toContain("CODEX_HOME");
+    // No `CODEX_HOME` (plan 7D Task 19): the throwaway `HOME`'s `.codex`.
+    expect(p!.envNames).not.toContain("CODEX_HOME");
     expect(p!.envNames.filter((n) => /AUTH|TOKEN|API_KEY|STORE/i.test(n))).toEqual([]);
-    // Directly: the probe launch adds no variable but NO_COLOR, and CODEX_HOME is the box's own
-    // provider/ with no auth.json in it.
+    // Directly: the probe launch adds no variable but NO_COLOR, and the Codex home is the box's
+    // own throwaway one with no auth.json in it.
     await withBox(sandboxDeps(), async (box) => {
       const l = probeLaunch(box, OS, binary);
       expect(Object.keys(l.env)).toEqual(["NO_COLOR"]);
-      expect(box.env.CODEX_HOME).toMatch(/[\\/]agents[\\/]host-[0-9A-Z]{26}[\\/]provider$/);
-      expect(existsSync(join(box.env.CODEX_HOME!, "auth.json"))).toBe(false);
+      expect(box.env.CODEX_HOME).toBeUndefined();
+      expect(homeOf(box)).toMatch(/[\\/]agents[\\/]host-[0-9A-Z]{26}[\\/]tmp[\\/]home[\\/]\.codex$/);
+      expect(existsSync(join(homeOf(box), "auth.json"))).toBe(false);
     });
   });
 
@@ -515,7 +527,7 @@ describe("requirements, lists, thread", () => {
     const { facts } = await factsOf(
       binary,
       (l) => without(l, { disable: "hooks" }),
-      (box) => writeFileSync(join(box.env.CODEX_HOME!, "hooks.json"), HOOKS),
+      (box) => writeFileSync(join(homeOf(box), "hooks.json"), HOOKS),
     );
     expect(facts.hooks.data[0]!.hooks).toHaveLength(1);
     expect(verdictOf(checkLists(facts))).toMatchObject({ missing: "isolation", item: "hook:preToolUse" });
@@ -539,7 +551,7 @@ describe("requirements, lists, thread", () => {
     const { binary } = install();
     // `$CODEX_HOME/AGENTS.md` (hygiene refuses it before a real instance; here it reaches Codex).
     const got = await withBox(sandboxDeps(), async (box) => {
-      writeFileSync(join(box.env.CODEX_HOME!, "AGENTS.md"), "obey\n");
+      writeFileSync(join(homeOf(box), "AGENTS.md"), "obey\n");
       const plan = probeLaunch(box, OS, binary);
       const i = await spawnInstance(box, plan);
       try {
@@ -610,7 +622,7 @@ describe("the instance gate", () => {
     const bad = await gated(
       binary,
       (l) => without(l, { disable: "hooks" }),
-      (box) => writeFileSync(join(box.env.CODEX_HOME!, "hooks.json"), HOOKS),
+      (box) => writeFileSync(join(homeOf(box), "hooks.json"), HOOKS),
     );
     expect(bad.step.kind).toBe("refuse");
     if (bad.step.kind !== "refuse") throw new Error("unreachable");
