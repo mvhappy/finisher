@@ -122,14 +122,25 @@ async function open(shell: Shell, url: string): Promise<{ opened: Opened; close(
     return { opened: { page }, close: () => browser.close() };
   }
   const executablePath = await electronExecutable(shell);
-  const app = await _electron.launch({
-    executablePath,
-    args: ["--no-sandbox", ...displayArgs(), join(here, "electron-main.mjs")],
-    env: { ...(process.env as Record<string, string>), FIN_HARNESS_URL: url },
-    timeout: 300_000,
-  });
-  const page = await app.firstWindow({ timeout: 300_000 });
-  return { opened: { page, app }, close: () => app.close() };
+  // Playwright's Electron launch handshake sometimes never completes on a heavily loaded machine
+  // (the app itself is up); a failed launch kills the process, so it is tried again with more time.
+  for (let attempt = 1; ; attempt++) {
+    let app: ElectronApplication | undefined;
+    try {
+      app = await _electron.launch({
+        executablePath,
+        args: ["--no-sandbox", ...displayArgs(), join(here, "electron-main.mjs")],
+        env: { ...(process.env as Record<string, string>), FIN_HARNESS_URL: url },
+        timeout: attempt * 90_000,
+      });
+      const page = await app.firstWindow({ timeout: 120_000 });
+      const launched = app;
+      return { opened: { page, app: launched }, close: () => launched.close() };
+    } catch (e) {
+      await app?.close().catch(() => undefined);
+      if (attempt === 3) throw e;
+    }
+  }
 }
 
 export const test = base.extend<{ opened: Opened }, HarnessOptions & { harness: RunningHarness }>({
