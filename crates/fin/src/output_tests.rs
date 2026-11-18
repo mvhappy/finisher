@@ -225,7 +225,7 @@ fn exit_codes_follow_the_contract() {
     ] {
         assert_eq!(exit_code(code), 3, "{code}");
     }
-    for code in VALIDATION_CODES {
+    for code in VALIDATION_CODES.iter().chain(AGENT_VALIDATION_CODES) {
         assert_eq!(exit_code(code), 3, "{code}");
     }
 }
