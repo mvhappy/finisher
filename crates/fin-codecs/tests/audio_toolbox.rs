@@ -552,10 +552,6 @@ fn table(enc: &Encoded) -> PacketTable {
     }
 }
 
-fn same_bits(a: &[f32], b: &[f32]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
-}
-
 /// Equal within 1e-6 (−120 dBFS): two AudioToolbox decoders of the same packets can differ in
 /// the last bit of a float, with the binary's heap layout (seen on macOS 27); a frame's shift
 /// is orders of magnitude more.
@@ -563,8 +559,9 @@ fn close(a: &[f32], b: &[f32]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() <= 1e-6)
 }
 
-/// AAC in CAF decodes through AudioToolbox, trimmed by its `pakt`: exactly the samples sent, bit
-/// for bit what the same packets in MP4 read as, at the encoder's level (stereo and mono).
+/// AAC in CAF decodes through AudioToolbox, trimmed by its `pakt`: exactly the samples sent,
+/// what the same packets in MP4 read as (within [`close`]), at the encoder's level (stereo and
+/// mono).
 #[test]
 fn toolbox_caf_aac_reads_like_mp4() {
     for (channels, bitrate) in [(2u16, 192_000), (1, 96_000)] {
@@ -593,10 +590,7 @@ fn toolbox_caf_aac_reads_like_mp4() {
             );
             let (_, mp4_pcm, mp4_layout) = read(mp4(&enc, channels)).unwrap();
             assert_eq!(layout, mp4_layout);
-            assert!(
-                same_bits(&pcm, &mp4_pcm),
-                "{channels} ch, {n}: as MP4 reads"
-            );
+            assert!(close(&pcm, &mp4_pcm), "{channels} ch, {n}: as MP4 reads");
             if n == 48_001 {
                 let level = analyse::rms_dbfs(&pcm) - analyse::rms_dbfs(&src);
                 eprintln!("caf {channels} ch: level {level:+.3} dB");

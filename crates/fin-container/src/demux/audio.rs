@@ -85,7 +85,8 @@ pub(super) fn track<R: Read + Seek>(
     // resort (a time unit, which a file may set to anything). Signalled SBR decodes at twice
     // the core Apple's entries state: the rate is the decoder's, and the samples the entry's
     // rate counts (`iTunSMPB`, an `sgpd` roll) are scaled by `k`. Implicit SBR is not
-    // signalled: the stated rate stands, as the OS decoders then output the core.
+    // signalled: the stated rate stands, as AudioToolbox then outputs the core (Media
+    // Foundation outputs the SBR rate: refused `DECODE_FAILED` on Windows, a known limit).
     let stated = Some(entry_rate)
         .filter(|r| *r > 0)
         .or(out.map(|o| o.core_rate))

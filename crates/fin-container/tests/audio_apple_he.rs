@@ -80,8 +80,9 @@ fn he_aac_inconsistent_itunsmpb_is_ignored() {
     }
 }
 
-/// Implicit (in-band only) SBR is not signalled in the config: the stated rate stands, as the
-/// decoder then outputs the core (AudioToolbox's `FirstPlayableFormat` is AAC-LC).
+/// Implicit (in-band only) SBR is not signalled in the config: the stated rate stands, as
+/// AudioToolbox then outputs the core (its `FirstPlayableFormat` is AAC-LC). Media Foundation
+/// outputs the SBR rate, so on Windows such a file is refused `DECODE_FAILED` (a known limit).
 #[test]
 fn plain_lc_at_24_khz_keeps_its_rate() {
     let d = open(m4a(&he(&[0x13, 0x10], Some(&smpb(2112, 512, 24_000)))));

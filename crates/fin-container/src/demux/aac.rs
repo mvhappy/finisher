@@ -77,8 +77,10 @@ pub struct AacOutput {
     /// states no count (a reserved value, a PCE outside a GASpecificConfig) or is cut short.
     pub channels: Option<u16>,
     /// SBR is signalled explicitly (HE-AAC): object type 5 or 29, or the backward-compatible
-    /// sync extension 0x2b7 with `sbrPresentFlag`. Implicit (in-band only) SBR is not: the OS
-    /// decoders then output the core.
+    /// sync extension 0x2b7 with `sbrPresentFlag`. Implicit (in-band only) SBR is not: the
+    /// stated rate stands, which is what AudioToolbox outputs (the core) but not Media
+    /// Foundation (the SBR rate), so on Windows such a file is refused `DECODE_FAILED` (a
+    /// known limit, spec 6 §8.1).
     pub sbr: bool,
     /// Parametric stereo is signalled (HE-AAC v2): object type 29, or the sync extension 0x548
     /// with `psPresentFlag` after SBR's.
