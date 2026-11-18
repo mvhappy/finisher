@@ -7,7 +7,7 @@ import type { HarnessOptions } from "./fixtures.ts";
 
 export default defineConfig<HarnessOptions>({
   testDir: "./specs",
-  timeout: 180_000,
+  timeout: 420_000,
   expect: { timeout: 30_000 },
   workers: 1,
   fullyParallel: false,

@@ -52,7 +52,8 @@ test.describe("harness smoke", () => {
     ]);
     const unexpected = report.resources.filter((p) => !allowed.has(p));
     expect(unexpected).toEqual([]);
-    for (const needed of ["/harness/smoke/worker.js", "/harness/wasm/fin_wasm.js", "/harness/wasm/fin_wasm_bg.wasm", "/harness/smoke/worklet.js", "/harness/wasm/fin_wasm_worklet.wasm"]) {
+    // (An audio worklet's own module load is not in resource timing: `worklet.ok` above is its proof.)
+    for (const needed of ["/harness/smoke/worker.js", "/harness/wasm/fin_wasm.js", "/harness/wasm/fin_wasm_bg.wasm", "/harness/wasm/fin_wasm_worklet.wasm"]) {
       expect(report.resources, needed).toContain(needed);
     }
   });

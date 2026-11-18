@@ -13,8 +13,7 @@ app.commandLine.appendSwitch("enable-unsafe-webgpu");
 if (process.platform === "linux" || process.env.FIN_HARNESS_SWIFTSHADER === "1") app.commandLine.appendSwitch("use-webgpu-adapter", "swiftshader");
 app.commandLine.appendSwitch("enable-unsafe-swiftshader");
 app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
-// A Linux box with no display server (a CI runner without xvfb) runs on Ozone's headless platform.
-if (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) app.commandLine.appendSwitch("ozone-platform", "headless");
+// (Headless Ozone, for a Linux box with no display server, is a command-line flag: fixtures.ts passes it.)
 
 /** The ffmpeg library this process has loaded (Linux: from the process's own mappings). */
 function loadedFfmpeg() {
@@ -28,6 +27,8 @@ function loadedFfmpeg() {
 globalThis.__finHarness = { loadedFfmpeg, versions: { electron: process.versions.electron, chrome: process.versions.chrome } };
 
 app.on("window-all-closed", () => app.quit());
-await app.whenReady();
-const win = new BrowserWindow({ show: false, width: 1280, height: 720, webPreferences: { contextIsolation: true, sandbox: true, backgroundThrottling: false } });
-await win.loadURL(url);
+// No top-level await: Playwright's launch waits for the main module to finish evaluating.
+void app.whenReady().then(async () => {
+  const win = new BrowserWindow({ show: false, width: 1280, height: 720, webPreferences: { contextIsolation: true, sandbox: true, backgroundThrottling: false } });
+  await win.loadURL(url);
+});

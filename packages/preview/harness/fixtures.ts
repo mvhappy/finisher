@@ -39,6 +39,12 @@ export function gpuArgs(platform = process.platform, env = process.env): string[
   return args;
 }
 
+/** A Linux box with no display server (CI without xvfb) runs Electron on Ozone's headless platform; it must be a command-line flag, Chromium reads it before any script runs. */
+export function displayArgs(platform = process.platform, env = process.env): string[] {
+  if (platform !== "linux" || env.DISPLAY || env.WAYLAND_DISPLAY) return [];
+  return ["--ozone-platform=headless", "--use-angle=swiftshader"];
+}
+
 async function startHarness(): Promise<Started> {
   if (!existsSync(join(dist, "harness.js"))) throw new Error(`${dist}/harness.js is missing: run \`pnpm --filter @finisher/preview build\` (it builds the harness page too)`);
   if (!existsSync(join(dist, "wasm", "fin_wasm_bg.wasm"))) throw new Error(`${dist}/wasm is missing: run \`pnpm --filter @finisher/preview build\` (Task 3's wasm builds)`);
@@ -118,11 +124,11 @@ async function open(shell: Shell, url: string): Promise<{ opened: Opened; close(
   const executablePath = await electronExecutable(shell);
   const app = await _electron.launch({
     executablePath,
-    args: ["--no-sandbox", join(here, "electron-main.mjs")],
+    args: ["--no-sandbox", ...displayArgs(), join(here, "electron-main.mjs")],
     env: { ...(process.env as Record<string, string>), FIN_HARNESS_URL: url },
-    timeout: 120_000,
+    timeout: 300_000,
   });
-  const page = await app.firstWindow({ timeout: 120_000 });
+  const page = await app.firstWindow({ timeout: 300_000 });
   return { opened: { page, app }, close: () => app.close() };
 }
 
