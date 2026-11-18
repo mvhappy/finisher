@@ -1,10 +1,11 @@
 // Content consumers (8A plan Task 12a): the enabled content packs' font catalogs join the
 // server's catalog (and leave it with the pack), and `plugin.content.get` serves a pack's
-// caption styles. Over fin-node's `Registry` and `FontManager` and the real
-// `resources/plugins/bundled`; fonts come from a loopback server.
+// caption styles and (6E Task 2b, host API 1.3) its format templates. Over fin-node's `Registry`
+// and `FontManager` and the real `resources/plugins/bundled`; fonts come from a loopback server.
 import { chmodSync, cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { FinError, PluginContentStyle, PluginContentTemplate } from "@finisher/contracts";
 import { Effect, Exit, Scope } from "effect";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { catalogJson, FontServer, sha256 } from "../../../packages/fin-node/test/fontserver.ts";
@@ -59,7 +60,10 @@ async function install(s: Setup, id: string) {
   const plan = (await run(s.life.plan({ id }, CONSOLE))).plan;
   return run(s.life.install({ planId: plan.planId, digest: plan.digest }, CONSOLE));
 }
-const content = (s: Setup, id: string, name: string, by = CONSOLE) => s.h["plugin.content.get"]({ id, kind: "captionStyle", name }, as(by));
+const content = (s: Setup, id: string, name: string, by = CONSOLE) =>
+  s.h["plugin.content.get"]({ id, kind: "captionStyle", name }, as(by)) as Effect.Effect<PluginContentStyle, FinError>;
+const template = (s: Setup, id: string, name: string, by = CONSOLE) =>
+  s.h["plugin.content.get"]({ id, kind: "formatTemplate", name }, as(by)) as Effect.Effect<PluginContentTemplate, FinError>;
 
 describe("font catalogs", () => {
   test("pack_fonts_join_the_catalog", async () => {
@@ -308,5 +312,124 @@ describe("caption styles", () => {
     writeFileSync(style, readFileSync(style, "utf8").replace("72.0", "73.0"));
     await run(s.plugins.syncBundled());
     expect(await codeOf(content(s as unknown as Setup, "@finisher/captions-basic", "bold"))).toBe("PLUGIN_BUNDLED_MISMATCH");
+  });
+});
+
+/** A first-party template file (Task 2's `av1-web`), as a pack would ship it under another name. */
+const FIRST_PARTY = fileURLToPath(new URL("../../../crates/fin-media/src/export/templates/av1-web.json", import.meta.url));
+const templateDoc = (name: string, patch: (t: Record<string, any>) => void = () => {}) => {
+  const t = JSON.parse(readFileSync(FIRST_PARTY, "utf8")) as Record<string, any>;
+  t.name = name;
+  t.title = `Pack ${name}`;
+  patch(t);
+  return t;
+};
+const templatePack = (id: string, version: string, ...docs: Array<Record<string, unknown>>) => ({
+  id,
+  version,
+  files: Object.fromEntries(docs.map((d, i) => [`templates/t${i}.json`, JSON.stringify(d, null, 2)])),
+  contributes: { formatTemplates: docs.map((_, i) => `templates/t${i}.json`) },
+});
+
+describe("format templates (6E Task 2b)", () => {
+  test("pack_template_parses_at_install", async () => {
+    const s = await f.setup(
+      {
+        packages: [
+          templatePack("@acme/formats", "1.0.0", templateDoc("reel"), templateDoc("square")),
+          templatePack("@acme/extra-field", "1.0.0", templateDoc("reel", (t) => (t.pack = "@acme/formats"))),
+          templatePack("@acme/backend", "1.0.0", templateDoc("reel"), templateDoc("fast", (t) => (t.video.backend = "svt-av1"))),
+          templatePack("@acme/prores", "1.0.0", templateDoc("reel", (t) => (t.video.codec = "proRes"))),
+          templatePack("@acme/bounds", "1.0.0", templateDoc("reel", (t) => (t.audio.rate = 44100))),
+        ],
+      },
+      options(),
+    );
+    await install(s, "@acme/formats");
+    expect(s.tables.installedFull("@acme/formats")).toMatchObject({ kind: "content", enabled: true });
+
+    // Each refusal names the entry, the file and the template parser's error.
+    const cases: Array<[string, string, string, string]> = [
+      ["@acme/extra-field", "/contributes/formatTemplates/0", "templates/t0.json", "unknown field `pack`"],
+      ["@acme/backend", "/contributes/formatTemplates/1", "templates/t1.json", "unknown field `backend`"],
+      ["@acme/prores", "/contributes/formatTemplates/0", "templates/t0.json", "EXPORT_TEMPLATE_UNSUPPORTED"],
+      ["@acme/bounds", "/contributes/formatTemplates/0", "templates/t0.json", "/audio/rate"],
+    ];
+    for (const [id, path, file, why] of cases) {
+      const e = await failure(s.life.plan({ id }, CONSOLE));
+      expect(e?.code, id).toBe("PLUGIN_MANIFEST_INVALID");
+      expect(e?.details, id).toMatchObject({ reason: "formatTemplate", path, file });
+      expect(e?.message, id).toContain(`${file}: `);
+      expect(e?.message, id).toContain(why);
+      expect(s.tables.installedFull(id), id).toBeUndefined();
+    }
+  });
+
+  test("pack_template_served", async () => {
+    const reel = templateDoc("reel");
+    const s = await f.setup(
+      { packages: [templatePack("@acme/formats", "1.4.0", reel, templateDoc("square")), { id: "@acme/captions", version: "1.0.0", styles: ["punchy"] }, code("@acme/tool", "1.0.0")] },
+      options(),
+    );
+    expect(await codeOf(template(s, "@acme/formats", "reel"))).toBe("PLUGIN_NOT_INSTALLED");
+    await install(s, "@acme/formats");
+    const got = await run(template(s, "@acme/formats", "reel"));
+    // The parsed template, exactly the file's fields (no extra ones), and the reference that names it.
+    expect(got).toEqual({ id: "@acme/formats", version: "1.4.0", kind: "formatTemplate", name: "reel", ref: "@acme/formats:reel", template: reel });
+    // An agent reads it too.
+    expect((await run(template(s, "@acme/formats", "square", AGENT))).template.title).toBe("Pack square");
+
+    // Not a name of the pack: what it has is in the error. A style name is not a template name.
+    const missing = await failure(template(s, "@acme/formats", "story"));
+    expect(missing).toMatchObject({ code: "NOT_FOUND", details: { kind: "formatTemplate", available: ["reel", "square"] } });
+    await install(s, "@acme/captions");
+    expect(await failure(template(s, "@acme/captions", "punchy"))).toMatchObject({ code: "NOT_FOUND", details: { available: [] } });
+    expect(await failure(content(s, "@acme/formats", "reel"))).toMatchObject({ code: "NOT_FOUND", details: { kind: "captionStyle", available: [] } });
+
+    // A code plugin has no templates.
+    const toolPlan = (await run(s.life.plan({ id: "@acme/tool" }, CONSOLE))).plan;
+    await run(s.life.install({ planId: toolPlan.planId, digest: toolPlan.digest, accept: { thirdPartyCode: true } }, CONSOLE));
+    expect(await failure(template(s, "@acme/tool", "reel"))).toMatchObject({ code: "NOT_FOUND", details: { kind: "formatTemplate" } });
+
+    // A disabled pack serves nothing, and is out of the list.
+    expect((await run(s.plugins.content.templates())).map((t) => t.ref)).toEqual(["@acme/formats:reel", "@acme/formats:square"]);
+    await run(s.life.disable("@acme/formats"));
+    expect(await codeOf(template(s, "@acme/formats", "reel"))).toBe("PLUGIN_DISABLED");
+    expect(await run(s.plugins.content.templates())).toEqual([]);
+    await run(s.life.enable("@acme/formats"));
+    expect((await run(template(s, "@acme/formats", "reel"))).template).toEqual(reel);
+
+    // A store file changed after install serves nothing.
+    const file = join(f.serverData, "plugins", s.tables.installedFull("@acme/formats")!.dir, "templates", "t1.json");
+    chmodSync(file, 0o644);
+    writeFileSync(file, JSON.stringify(templateDoc("square", (t) => (t.video.backend = "x"))));
+    expect(await failure(template(s, "@acme/formats", "reel"))).toMatchObject({ code: "PLUGIN_MANIFEST_INVALID", details: { reason: "contentInvalid", file: "templates/t1.json" } });
+  });
+
+  test("pack_template_cannot_shadow_first_party", async () => {
+    const shadow = templateDoc("av1-web", (t) => (t.video.preset = 4));
+    const s = await f.setup({ packages: [templatePack("@acme/formats", "1.0.0", shadow), templatePack("@beta/formats", "2.0.0", templateDoc("av1-web"))] }, options());
+    await install(s, "@acme/formats");
+    await install(s, "@beta/formats");
+    // Each pack's `av1-web` is served under its own reference only, never as the bare name.
+    const listed = await run(s.plugins.content.templates());
+    expect(listed.map((t) => [t.ref, t.id, t.version, t.template.video.preset])).toEqual([
+      ["@acme/formats:av1-web", "@acme/formats", "1.0.0", 4],
+      ["@beta/formats:av1-web", "@beta/formats", "2.0.0", 8],
+    ]);
+    expect(await run(s.plugins.content.templateByRef("@acme/formats:av1-web"))).toMatchObject({ ref: "@acme/formats:av1-web", template: shadow });
+    // A bare name is a first-party template's: it is not a pack reference at all.
+    for (const [bad, reason] of [
+      ["av1-web", "refShape"],
+      ["@acme/formats", "refShape"],
+      ["@acme/formats:AV1", "refName"],
+      ["@Acme/formats:av1-web", "idPublisher"],
+    ] as const) {
+      expect(await failure(s.plugins.content.templateByRef(bad)), bad).toMatchObject({ code: "INVALID_OP", details: { reason, ref: bad } });
+    }
+    // The reference's pack answers 8A's codes.
+    expect(await codeOf(s.plugins.content.templateByRef("@other/formats:av1-web"))).toBe("PLUGIN_NOT_INSTALLED");
+    await run(s.life.disable("@beta/formats"));
+    expect(await codeOf(s.plugins.content.templateByRef("@beta/formats:av1-web"))).toBe("PLUGIN_DISABLED");
   });
 });

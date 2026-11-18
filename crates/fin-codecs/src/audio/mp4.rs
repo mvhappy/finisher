@@ -1,13 +1,24 @@
 //! MP4/MOV/M4A audio through `fin-container`'s demuxer (its limits, its first audio track):
 //! samples in decode order with their composition time, and the track's `AudioTrackInfo`
-//! (priming and padding from the edit list, Opus pre-skip; the reader trims them).
+//! (priming and padding from the edit list, Opus pre-skip) with what the track presents
+//! (`fin-container`'s `AudioRun`s, which the reader trims to and pads with silence).
 
 use std::io::{Read, Seek};
 
-use fin_container::{CodecConfig, Demuxer, Limits, TrackRef};
+use fin_container::{AudioRun, CodecConfig, Demuxer, Limits, TrackRef};
 use fin_core::CoreError;
 use fin_media::AudioTrackInfo;
 use serde_json::json;
+
+/// What [`open`] gives.
+pub(crate) type Opened = (
+    Box<dyn Packets>,
+    AudioTrackInfo,
+    CodecConfig,
+    Vec<AudioRun>,
+    u64,
+    u64,
+);
 
 /// Packets of one track, in decode order.
 pub(crate) trait Packets: Send {
@@ -35,14 +46,15 @@ impl<R: Read + Seek + Send> Packets for Track<R> {
     }
 }
 
-/// The first audio track of an MP4 file: its packets, its info, its configuration record and
-/// the PCM samples its packets hold: the sum of their durations in media ticks, times the
-/// sample rate over the media timescale, rounded down (as `fin-container` converts priming and
-/// padding, so the three are in the same unit).
+/// The first audio track of an MP4 file: its packets, its info, its configuration record, its
+/// runs, the frames it presents (its runs and the silence around them) and the PCM samples its
+/// packets hold: the sum of their durations in media ticks, times the sample rate over the media
+/// timescale, rounded down (as `fin-container` converts priming and padding, so the three are in
+/// the same unit).
 pub(crate) fn open<R: Read + Seek + Send + 'static>(
     r: R,
     limits: &Limits,
-) -> Result<(Box<dyn Packets>, AudioTrackInfo, CodecConfig, u64), CoreError> {
+) -> Result<Opened, CoreError> {
     let demux = Demuxer::open(r, limits)?;
     let (Some(info), Some(track)) = (demux.info().audio.clone(), demux.audio()) else {
         return Err(fin_container::error::invalid(
@@ -56,6 +68,7 @@ pub(crate) fn open<R: Read + Seek + Send + 'static>(
         .sum();
     let total = (ticks as u128 * info.sample_rate as u128 / track.timescale.max(1) as u128)
         .min(u64::MAX as u128) as u64;
+    let (runs, presented) = (track.runs().to_vec(), track.presented());
     let (track, config) = (track.track, track.config.clone());
     Ok((
         Box::new(Track {
@@ -65,6 +78,8 @@ pub(crate) fn open<R: Read + Seek + Send + 'static>(
         }),
         info,
         config,
+        runs,
+        presented,
         total,
     ))
 }

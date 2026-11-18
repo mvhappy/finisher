@@ -35,13 +35,13 @@ pub const MAX_HALF: u32 = 64;
 /// taps in 17 `vec4f`s.
 const UNIFORMS: usize = 4 + 4 * (MAX_HALF as usize + 1).div_ceil(4);
 
-const H_SHADER: StageShader = StageShader {
+pub(crate) const H_SHADER: StageShader = StageShader {
     module: "stage blur",
     source: include_str!("../shaders/blur.wgsl"),
     entry: "fs_blur_h",
 };
 
-const V_SHADER: StageShader = StageShader {
+pub(crate) const V_SHADER: StageShader = StageShader {
     entry: "fs_blur_v",
     ..H_SHADER
 };
@@ -144,7 +144,7 @@ fn taps(sigma: f64) -> Vec<f32> {
 }
 
 /// A pass's uniforms: `[taps, 0, 0, 0]`, then the taps, padded to [`UNIFORMS`].
-fn uniforms(k: &GaussKernel) -> Vec<f32> {
+pub(crate) fn uniforms(k: &GaussKernel) -> Vec<f32> {
     let mut u = vec![k.taps.len() as f32, 0.0, 0.0, 0.0];
     u.extend_from_slice(&k.taps);
     u.resize(UNIFORMS, 0.0);
@@ -214,6 +214,7 @@ mod tests {
             processed: Size::new(4, 2),
             axis_scale: [1.0, 1.0],
             input_level: 0,
+            rotation: fin_media::Rotation::R0,
         };
         let [x, y] = axis_kernels(3000.0, &c).unwrap();
         assert_eq!((x.level, y.level), (2, 2));

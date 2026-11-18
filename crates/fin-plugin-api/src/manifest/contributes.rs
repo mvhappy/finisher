@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use super::analyzers::AnalyzerContribution;
 use crate::contribution::ContributionKind;
-use crate::protocol::HookEvent;
+use crate::protocol::{HookEvent, HookOnTimeout};
 use crate::schema_subset::SchemaSubset;
 
 /// A font catalog file (`fin_fonts::FontCatalog` JSON) whose entries join the server's
@@ -58,7 +58,7 @@ pub struct CommandContribution {
 }
 
 /// A hook handler (agent §9; 7F Decision 20), run through a `plugin.hook` v1 job in the
-/// hook engine's `plugin` layer. Consumed from host API 1.2.
+/// hook engine's `plugin` layer. Consumed from host API 1.2; `onTimeout` needs host API 1.3.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HookContribution {
@@ -67,10 +67,14 @@ pub struct HookContribution {
     /// `[a-z][a-z0-9-]{0,63}`: the name the SDK dispatches on (`HookRun.handler`); one plugin
     /// lists each `(event, handler)` once.
     pub handler: String,
-    /// Seconds, 1 to 60; 10 when absent. A failure or timeout follows the event's default
-    /// `onTimeout` (a plugin cannot loosen `PreMerge`).
+    /// Seconds, 1 to 60; 10 when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_s: Option<u16>,
+    /// What a timeout or other failure of the handler answers. Absent: `block` on every
+    /// blocking-before event (owner, 2026-11-15: an agent must not get a call through by
+    /// crashing a plugin's guard), else `allow`; `allow` marks an advisory handler.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_timeout: Option<HookOnTimeout>,
 }
 
 /// The typed contributions, plus the names of keys this crate does not type.
@@ -88,6 +92,10 @@ pub struct Contributes {
     /// Whether the `analyzers` key is present, even empty: a host that does not consume the
     /// kind refuses it by presence (as `hooks`).
     analyzers_present: bool,
+    /// Format template files (6E Task 2b, host API 1.3): package paths, each exactly a
+    /// first-party template (`fin_media::export::template::parse`), named by its own `name`.
+    /// `Some` whenever the key is present, as `hooks`.
+    pub format_templates: Option<Vec<String>>,
     unsupported: Vec<String>,
 }
 
@@ -115,6 +123,9 @@ impl Contributes {
         if self.analyzers_present || !self.analyzers.is_empty() {
             v.push(ContributionKind::Analyzers);
         }
+        if self.format_templates.is_some() {
+            v.push(ContributionKind::FormatTemplates);
+        }
         v
     }
 
@@ -140,6 +151,9 @@ impl Serialize for Contributes {
         }
         if self.analyzers_present || !self.analyzers.is_empty() {
             m.serialize_entry(ContributionKind::Analyzers.key(), &self.analyzers)?;
+        }
+        if let Some(t) = &self.format_templates {
+            m.serialize_entry(ContributionKind::FormatTemplates.key(), t)?;
         }
         m.end()
     }
@@ -175,6 +189,12 @@ impl<'de> Deserialize<'de> for Contributes {
                         .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?;
                     c.analyzers_present = true;
                 }
+                "formatTemplates" => {
+                    c.format_templates = Some(
+                        serde_json::from_value(value)
+                            .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
+                    );
+                }
                 _ => c.unsupported.push(key),
             }
         }
@@ -199,6 +219,9 @@ struct ContributesSchema {
     hooks: Vec<HookContribution>,
     #[serde(default)]
     analyzers: Vec<AnalyzerContribution>,
+    /// Format template files (package paths), from host API 1.3.
+    #[serde(default)]
+    format_templates: Vec<String>,
 }
 
 impl JsonSchema for Contributes {

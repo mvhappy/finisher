@@ -116,7 +116,7 @@ export function makeWaveService(deps: WaveServiceDeps): WaveService {
       const job = yield* submit(owner, p, "normal");
       if (req.wait === false) return { ...base, state: "making", job: job.id };
       const [done] = yield* deps.engine.wait([job.id], { timeoutMs: WAVE_WAIT_MS }).pipe(
-        Effect.mapError((e) => (e.code === "WAIT_TIMEOUT" ? finError(e.code, e.message, { ...(e.details as object), job: job.id }, "the waveform is still being made: fin job wait <job>") : e)),
+        Effect.mapError((e) => (e.code === "WAIT_TIMEOUT" ? finError(e.code, e.message, { ...(e.details as object), job: job.id }, "the waveform is still being made: fin wait <job>") : e)),
       );
       const view = done as JobView;
       if (view.state !== "succeeded") return yield* Effect.fail(errorOf(view));

@@ -41,6 +41,9 @@ const fn spec(
 }
 
 const POSITION: f64 = 100_000.0;
+/// `mask.choke`'s domain, `−MASK_CHOKE…MASK_CHOKE` timeline px: positive shrinks the mask's
+/// edge, negative grows it (owner, 2026-11-15); eval clamps a keyframed value into it.
+pub(crate) const MASK_CHOKE: f64 = 1000.0;
 const CROP: ParamType = ParamType::Number { min: 0.0, max: 1.0 };
 const CROP_FIX: &str = "use a crop from {min} to {max} (a fraction of the item's size)";
 const FADE: ParamType = ParamType::Time { min: Some("0") };
@@ -250,8 +253,8 @@ pub(super) const SPECS: &[ParamSpec] = &[
         "mask.choke",
         ALL,
         ParamType::Number {
-            min: -1000.0,
-            max: 1000.0,
+            min: -MASK_CHOKE,
+            max: MASK_CHOKE,
         },
         true,
         DefaultValue::Number(0.0),

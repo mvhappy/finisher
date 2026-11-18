@@ -5,10 +5,12 @@
 //! conversion and the font-family scan follow it in the same worker, under its time and memory
 //! limits, the safety boundary. The pre-pass makes pathological files fail early and cheaply,
 //! and refuses as `SVG_UNSAFE {reason}`:
-//! 1. an `<!ENTITY` declaration (before parsing);
-//! 2. the streaming bounds (`scan.rs`, before roxmltree, simplecss or the graph allocate): style
-//!    text, declarations, selectors, rule copies and simplecss's position scans; attributes per
-//!    element and attribute pairs; namespace-scope work; duplicated ids × references;
+//! 1. an `<!ENTITY` declaration (before parsing), or an internal DTD subset (the scan);
+//! 2. the streaming bounds (`scan.rs`, an early refusal before roxmltree, simplecss or the graph
+//!    allocate, with references decoded as the parser decodes them; the worker's caps are the
+//!    bound): `<` and `=` counts (roxmltree's reservations); style text, declarations,
+//!    selectors, rule copies and simplecss's position scans (value terms included); attributes
+//!    per element and attribute pairs; namespace-scope work; duplicated ids × references;
 //! 3. more than [`NODES_LIMIT`] (500,000) nodes (element, text and comment), here and in the scan;
 //! 4. elements nesting deeper than [`MAX_DEPTH`];
 //! 5. `<script>`, `<handler>` and `<foreignObject>` in any namespace and case;
@@ -23,7 +25,7 @@
 //!     a step being one simple selector against one element, weighted by the longest value of
 //!     an attribute selectors read: rules × elements first, then simplecss's worst case per rule
 //!     and element, both before any selector is matched, then over the `<use>`-expanded tree;
-//! 12. more than `MAX_REFERENCE_EDGES` (4,000,000) reference edges, refused as they are built;
+//! 12. more than `MAX_REFERENCE_EDGES` (1,000,000) reference edges, refused as they are built;
 //! 13. a reference cycle, through children, `href`, `url(#…)` (attributes, `style`, matched
 //!     rules) and paint inherited from an ancestor of a referenced element (`graph.rs`);
 //! 14. usvg's tree past [`MAX_ELEMENTS`] (250,000) elements (children and `<use>` copies), and
@@ -97,6 +99,7 @@ pub fn xml_options<'input>() -> usvg::roxmltree::ParsingOptions<'input> {
 }
 
 fn refusal(code: &'static str, why: &str, reason: &str, fix: &str) -> CoreError {
+    let reason = &*super::short_reason(reason);
     CoreError::new(code, format!("{why}: {reason}"))
         .with_details(json!({ "reason": reason }))
         .with_fix(fix)

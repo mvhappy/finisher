@@ -324,7 +324,7 @@ impl Store {
         // compare the index with the log's.
         let mut touched = crate::derived::Touched::default();
         for c in &applied {
-            touched.imported(&c.tx.branch, c.link.as_deref());
+            touched.imported(&c.tx.branch, &c.tx.tx_id, c.link.as_deref());
         }
         touched.settle(&txn)?;
         report.applied.extend(applied);

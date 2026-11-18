@@ -1,0 +1,108 @@
+//! The plugin data directory a `plugin` request may carry (audit PLUG-2): exactly one of
+//! [`PLUGIN_DATA_ROOTS`]' directories, read or read-write, and nothing near it.
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
+use fin_jobhost::spawner::{PathGrant, Profile, Program, Qos, Role, SpawnRequest};
+use fin_jobs::FileMode;
+
+use super::*;
+
+const SD: &str = "/srv/fin";
+const TMP: &str = "/srv/fin/plugins/tmp/0123456789abcdef0123456789abcdef";
+
+fn g(p: &str, mode: FileMode) -> PathGrant {
+    PathGrant {
+        path: p.into(),
+        mode,
+    }
+}
+
+/// The `plugin` family's request (as in `grants.rs`' tests) plus `extra`.
+fn input(extra: &[PathGrant]) -> Result<PluginInput, String> {
+    let mut grants = vec![
+        g(TMP, FileMode::ReadWrite),
+        g(
+            "/srv/fin/plugins/store/@acme/tool/1.0.0-abc",
+            FileMode::Read,
+        ),
+        g("/opt/node/bin/node", FileMode::Read),
+    ];
+    grants.extend(extra.iter().cloned());
+    let req = SpawnRequest {
+        role: Role::Worker,
+        profile: Profile::Plugin,
+        family: "plugin".into(),
+        program: Program::Bundled("node".into()),
+        args: vec![],
+        env: vec![(OsString::from("TMPDIR"), OsString::from(TMP))],
+        cwd: TMP.into(),
+        grants,
+        qos: Qos::Normal,
+        label: "t".into(),
+        limits: Default::default(),
+    };
+    plugin_input(&req, Path::new(SD), Path::new("/home/u"))
+}
+
+#[test]
+fn both_plugin_data_roots_map_in_both_modes() {
+    for dir in [
+        "/srv/fin/plugins/data/@acme/tool/p1",
+        "/srv/fin/plugins/data/@acme/tool/_",
+        "/srv/fin/plugins/authdata/@acme/tool/p1/agent.k.3",
+    ] {
+        for mode in [FileMode::ReadWrite, FileMode::Read] {
+            let i = input(&[g(dir, mode)]).unwrap_or_else(|e| panic!("{dir} {mode:?}: {e}"));
+            let write = mode == FileMode::ReadWrite;
+            assert_eq!(
+                i.plugin_data,
+                Some(PluginData {
+                    dir: dir.into(),
+                    write
+                }),
+                "{dir} {mode:?}"
+            );
+            // The profile places it: written with readWrite, else read.
+            let policy = crate::profile::plugin(&i).unwrap();
+            assert_eq!(policy.write.contains(&PathBuf::from(dir)), write, "{dir}");
+            let crate::policy::ReadPolicy::Only(read) = &policy.read else {
+                panic!("the plugin profile reads only its list");
+            };
+            assert_eq!(read.contains(&PathBuf::from(dir)), !write, "{dir}");
+        }
+    }
+}
+
+#[test]
+fn only_the_exact_plugin_data_directories_are_granted() {
+    // Never a data root itself, a level above or below, a non-`@` publisher, a `..`, another
+    // place under `plugins/`, a write-only grant or two data directories.
+    for bad in [
+        vec![g("/srv/fin/plugins/data", FileMode::ReadWrite)],
+        vec![g("/srv/fin/plugins/data/@acme/tool", FileMode::ReadWrite)],
+        vec![g("/srv/fin/plugins/data/acme/tool/p1", FileMode::ReadWrite)],
+        vec![g("/srv/fin/plugins/data/@acme/tool/p1/x", FileMode::Read)],
+        vec![g("/srv/fin/plugins/data/@acme/tool/../p1", FileMode::Read)],
+        vec![g(
+            "/srv/fin/plugins/authdata/@acme/tool/p1",
+            FileMode::ReadWrite,
+        )],
+        vec![g(
+            "/srv/fin/plugins/authdata/@acme/tool/p1/k/x",
+            FileMode::ReadWrite,
+        )],
+        vec![g("/srv/fin/plugins/tmp/@acme/tool/p1", FileMode::ReadWrite)],
+        vec![g("/srv/fin/plugins/data/@acme/tool/p1", FileMode::Write)],
+        vec![
+            g("/srv/fin/plugins/data/@acme/tool/p1", FileMode::ReadWrite),
+            g(
+                "/srv/fin/plugins/authdata/@acme/tool/p1/k",
+                FileMode::ReadWrite,
+            ),
+        ],
+    ] {
+        assert!(input(&bad).is_err(), "{bad:?}");
+    }
+}

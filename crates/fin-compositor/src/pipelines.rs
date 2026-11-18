@@ -14,6 +14,9 @@ use crate::stages::StageShader;
 
 const COMMON: &str = include_str!("shaders/common.wgsl");
 
+/// A single-value pass target (a mask's alpha, choke and feather).
+pub(crate) const SINGLE: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
+
 /// A pipeline's identity: one per (stage, blend mode); every target format is fixed by stage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Stage {
@@ -23,6 +26,8 @@ pub enum Stage {
     IngestP010,
     /// Ingest of a premultiplied RGBA8 picture (`rgba_ingest.wgsl`).
     IngestRgba,
+    /// A blended clip's mix of its two ingested frames (`blend_frames.wgsl`, 6D Decision 26).
+    BlendFrames,
     Mip,
     /// The layer pass, fused with the blend of mode `Some(index)`, or to a scratch target.
     Layer(Option<u32>),
@@ -35,6 +40,8 @@ pub enum Stage {
     /// An adjustment layer's mix of its adjusted copy into the accumulation (`adjust.wgsl`,
     /// 6D Decision 10).
     Adjust,
+    /// The same mix weighted by the layer's mask (`fs_adjust_masked`, 6D Task 16).
+    AdjustMasked,
     /// Proxies and thumbnails (`scale.wgsl`): bilinear from one box level, then NV12's planes.
     Scale,
     Luma,
@@ -42,6 +49,10 @@ pub enum Stage {
     /// A layer stage's pass (6D Decision 5): its WGSL module and entry
     /// ([`crate::stages::StageShader`]), writing the processed `rgba16float` picture.
     Effect(StageShader),
+    /// The same pass writing a single value (`r16float`, [`crate::stages::PassFormat::Single`]).
+    EffectSingle(StageShader),
+    /// The 2×2 box into a single-value target (a mask's large feather).
+    MipSingle,
 }
 
 pub(crate) struct Pipelines {
@@ -52,6 +63,7 @@ pub(crate) struct Pipelines {
     layer: wgpu::ShaderModule,
     blend: wgpu::ShaderModule,
     adjust: wgpu::ShaderModule,
+    blend_frames: wgpu::ShaderModule,
     scale: wgpu::ShaderModule,
     /// Stage modules by name with their source, made on first use (each stage task adds only
     /// its own module).
@@ -82,6 +94,11 @@ impl Pipelines {
             layer: module(device, "layer", include_str!("shaders/layer.wgsl")),
             blend: module(device, "blend", include_str!("shaders/blend.wgsl")),
             adjust: module(device, "adjust", include_str!("shaders/adjust.wgsl")),
+            blend_frames: module(
+                device,
+                "blend frames",
+                include_str!("shaders/blend_frames.wgsl"),
+            ),
             scale: module(device, "scale", include_str!("shaders/scale.wgsl")),
             stages: HashMap::new(),
             map: HashMap::new(),
@@ -99,7 +116,9 @@ impl Pipelines {
                 (m, "fs_main", ACC, None, &[])
             }
             Stage::IngestRgba => (&self.rgba, "fs_main", ACC, None, &[]),
+            Stage::BlendFrames => (&self.blend_frames, "fs_blend_frames", ACC, None, &[]),
             Stage::Mip => (&self.mip, "fs_main", ACC, None, &[]),
+            Stage::MipSingle => (&self.mip, "fs_main", SINGLE, None, &[]),
             Stage::Layer(fused) => (
                 &self.layer,
                 "fs_main",
@@ -117,10 +136,11 @@ impl Pipelines {
             Stage::Output => (&self.blend, "fs_output", OUT, None, &[]),
             Stage::Mix => (&self.blend, "fs_mix", ACC, None, &[]),
             Stage::Adjust => (&self.adjust, "fs_adjust", ACC, None, &[]),
+            Stage::AdjustMasked => (&self.adjust, "fs_adjust_masked", ACC, None, &[]),
             Stage::Scale => (&self.scale, "fs_scale", scale::SCALED, None, &[]),
             Stage::Luma => (&self.scale, "fs_luma", scale::LUMA, None, &[]),
             Stage::Chroma => (&self.scale, "fs_chroma", scale::CHROMA, None, &[]),
-            Stage::Effect(s) => {
+            Stage::Effect(s) | Stage::EffectSingle(s) => {
                 let (source, m) = self
                     .stages
                     .entry(s.module)
@@ -130,7 +150,12 @@ impl Pipelines {
                     "two stage shader modules are named {:?}",
                     s.module
                 );
-                (&*m, s.entry, ACC, None, &[])
+                let format = if matches!(stage, Stage::EffectSingle(_)) {
+                    SINGLE
+                } else {
+                    ACC
+                };
+                (&*m, s.entry, format, None, &[])
             }
         };
         let p = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {

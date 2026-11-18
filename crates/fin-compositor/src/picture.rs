@@ -11,6 +11,7 @@
 
 use std::sync::Arc;
 
+use fin_core::Resolution;
 use fin_core::eval::{ItemKind, Layer, MaskPlan};
 use fin_media::{Rotation, Size, display_size};
 use serde_json::{Value, json};
@@ -78,16 +79,51 @@ impl Picture<'_> {
     }
 }
 
+/// A clip's two source frames around its source time and `b`'s weight `w` (6D Decision 26,
+/// `frameBlend: blend`): the compositors mix them as `(1 − w)·a + w·b` on display-encoded
+/// premultiplied values after ingest, before the stage chain. `w = 0` is `a` alone, bit for bit
+/// ([`FramePair::single`]). Two frames of different sizes, display sizes or rotations are not
+/// mixed: the nearer one is drawn (`b` when `w > 1/2`, `frame_at`'s tie rule).
+#[derive(Debug, Clone, Copy)]
+pub struct FramePair<'a> {
+    pub a: Picture<'a>,
+    pub b: Picture<'a>,
+    /// `b`'s weight, in `[0, 1)` (`fin_media::FramePairAt::weight`).
+    pub w: f32,
+}
+
+impl<'a> FramePair<'a> {
+    /// One picture, unblended (`w = 0`).
+    pub fn single(p: Picture<'a>) -> FramePair<'a> {
+        FramePair { a: p, b: p, w: 0.0 }
+    }
+
+    /// Whether the two frames are mixed (`w > 0`; [`crate::blend_frames::settle`] leaves no
+    /// other pair with a weight).
+    pub fn blends(&self) -> bool {
+        self.w > 0.0
+    }
+}
+
 /// Gives each drawable layer its picture: clip layers their decoded source frame at the source
 /// time (the nearest frame), image layers (and, as 6D grows, graphic and caption layers) their
 /// raster.
 pub trait PictureProvider {
     fn picture(&mut self, layer: &Layer) -> Result<Picture<'_>, LayerIssue>;
 
-    /// The matte of `layer`'s `mask` at the matte time (6D Decision 9; `MATTE_MISSING`), as
-    /// owned data: it is fetched before the layer's picture and held beside it. Asked for
-    /// every masked layer that is drawn; before masks render the default answers
-    /// `LAYER_UNAVAILABLE {reason: notYet}`.
+    /// The two frames around a clip's source time (6D Decision 26), asked instead of
+    /// [`picture`](Self::picture) for a clip layer whose `frame_blend` is `Blend`. The default
+    /// answers the nearest frame alone (`w = 0`), so a provider without blending draws such a
+    /// clip as if unblended.
+    fn frame_pair(&mut self, layer: &Layer) -> Result<FramePair<'_>, LayerIssue> {
+        self.picture(layer).map(FramePair::single)
+    }
+
+    /// The matte of `layer`'s `mask` at the matte time (`MaskPlan.time`, 6D Decision 9;
+    /// `MATTE_MISSING {item, matte}` when there is none), as owned data: it is fetched before
+    /// the layer's picture and held beside it. Asked once for every masked layer that is drawn
+    /// (an adjustment layer's too). A provider without mattes (6A's) keeps the default,
+    /// `LAYER_UNAVAILABLE {reason: notYet}`: the layer draws unmasked, its mask reported.
     fn matte(&mut self, _layer: &Layer, _mask: &MaskPlan) -> Result<Arc<MattePicture>, LayerIssue> {
         Err(not_yet())
     }
@@ -97,6 +133,11 @@ pub trait PictureProvider {
     fn lut(&mut self, _asset: &str) -> Result<Arc<Lut3d>, LayerIssue> {
         Err(not_yet())
     }
+
+    /// The layers that follow are drawn in a frame of `frame` (timeline) resolution at `out`
+    /// pixels: a nested group's timeline and target (6D Decision 11) on entering it, the
+    /// parent's again after its last child.
+    fn nest(&mut self, _frame: Resolution, _out: Size) {}
 }
 
 /// `LAYER_UNAVAILABLE {reason: notYet}`: a kind this build does not draw yet.
@@ -147,14 +188,13 @@ pub(crate) fn picture_readable(pic: &Picture) -> Result<(), Value> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_pointer_width = "64"))]
 mod tests {
     use super::*;
 
     /// A raster's byte length is computed in `usize`, checked: a size whose `4 × w × h`
     /// overflows `u32` is not truncated.
     #[test]
-    #[cfg(target_pointer_width = "64")]
     fn rgba_len_does_not_wrap() {
         assert_eq!(rgba_len(Size::new(3, 2)), Some(24));
         assert_eq!(rgba_len(Size::new(0, 5)), Some(0));

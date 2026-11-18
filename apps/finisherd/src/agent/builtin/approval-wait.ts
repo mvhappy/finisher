@@ -14,9 +14,10 @@ import { Effect, Exit } from "effect";
 import { finError } from "../../errors.ts";
 import type { WaitOutcome } from "../approvals.ts";
 import type { ToolCall, ToolExecutor, ToolOutcome } from "../runtime-deps.ts";
+import { BUDGETS } from "@finisher/contracts/budgets";
 
 /** One wait on the card (the `agent.approval.wait` cap). */
-export const WAIT_SLICE_MS = 90_000;
+export const WAIT_SLICE_MS = BUDGETS.serverWaitMs.approval;
 /** Cards one call waits on at most (a call whose request keeps changing stops asking). */
 export const MAX_ROUNDS = 4;
 

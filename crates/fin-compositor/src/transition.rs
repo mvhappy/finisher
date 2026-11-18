@@ -10,8 +10,9 @@
 //!   dissolve-then-over), and the window's ends are `A′` and `B′` bit-exact (the side whose
 //!   weight is 0 is not drawn, so no mix runs).
 //! - **The space** follows the kind ([`mix`]): `crossfade` mixes display-encoded
-//!   premultiplied values, `dissolve` linear light (straight colour, re-premultiplied by the
-//!   mixed alpha). An adjustment side's own `opacity` mix stays display-encoded
+//!   premultiplied values, `dissolve` premultiplied linear light (each side's linear colour
+//!   weighed by its alpha, re-encoded from the mixed alpha's straight colour;
+//!   [`crate::accum::mix_linear`]). An adjustment side's own `opacity` mix stays display-encoded
 //!   ([`crate::adjust::mix`]).
 //! - **Sides that are not adjacent.** Layers between the two sides are part of both `A′` and
 //!   `B′`: while a transition is open each of them is drawn onto both accumulations ([`Onto`]).

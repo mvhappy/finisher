@@ -39,6 +39,8 @@ export const RPC_ONLY: ReadonlySet<FinRpcTag> = new Set<FinRpcTag>([
   // Helpers and streams of the project commands.
   "asset.probe",
   "tx.get",
+  // 6D Task 17: test hooks and sub-project 8's matte producers make mattes; no `fin` command yet.
+  "media.matte.encode",
   // Every edit command fetches a snapshot for its base, so `view` names no RPC.
   "snapshot.get",
   "fonts.plan",
@@ -50,7 +52,7 @@ export const RPC_ONLY: ReadonlySet<FinRpcTag> = new Set<FinRpcTag>([
   "project.close",
   "diagnostics.record",
   // Jobs are submitted by the server's own features; a `render` job is named `render`
-  // (`SERVER_NAMED`) until a `fin` render command arrives with its row.
+  // (`SERVER_NAMED`). `fin render` itself sends `media.render`, named by its row (6E Task 15).
   "jobs.submit",
   "jobs.watch",
   "jobs.workers",

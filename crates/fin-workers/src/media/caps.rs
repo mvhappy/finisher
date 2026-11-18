@@ -236,6 +236,7 @@ mod tests {
         r.codecs[0].guidance.push(Guidance {
             code: GuidanceCode::GpuDriver,
             batch: None,
+            direction: None,
             fix: "install C:\\Drivers\\gpu.inf".into(),
         });
         let text = serde_json::to_string(&capabilities_event(&r)).unwrap();

@@ -1,4 +1,4 @@
-// Types of `pipe.js`: the native Windows pipe listener (re-exported by `index.d.ts`).
+// Types of `pipe.js`: the native Windows pipe listener and client (re-exported by `index.d.ts`).
 
 /** `new PipeServer(name, options)`. */
 export interface PipeOptions {
@@ -40,3 +40,23 @@ export declare class PipeServer {
   /** Closes every connection and the pipe; returns once the name is free. Idempotent. */
   shutdown(): void;
 }
+
+/**
+ * The client end of finisherd's named pipe (CTRL-2): `CreateFileW` with
+ * `SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION` (so a squatting server can learn who
+ * connected but never impersonate them), `GENERIC_READ | FILE_WRITE_DATA`, overlapped so a read
+ * and a write may be outstanding at once. Throws `PIPE_NOT_FOUND`, `PIPE_BUSY` (every instance
+ * taken for `waitMs`, default 2,000), `IO_ERROR`; off Windows `PIPE_UNSUPPORTED`.
+ */
+export declare class PipeClient {
+  constructor(path: string, waitMs?: number);
+  /** The next bytes (at most 64 KiB), or `null` once the server closed the pipe (or `close`). */
+  read(): Promise<Buffer | null>;
+  /** Resolves once all of `data` is in the pipe; rejects `ERROR_BROKEN_PIPE` when the server went away. */
+  write(data: Uint8Array): Promise<void>;
+  /** Cancels what is outstanding and closes the handle. Idempotent. */
+  close(): void;
+}
+
+/** What `PipeClient` gives `CreateFileW`: `access` and `flags` (with the impersonation level). */
+export declare function pipeClientOpenFlags(): { access: number; flags: number };

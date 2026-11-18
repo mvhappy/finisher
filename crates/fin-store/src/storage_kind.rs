@@ -14,9 +14,15 @@
 //!   sync signal was already found.
 //! - On Linux FUSE is `Network` for sshfs, `Local` for block-backed `fuseblk`, and a sync
 //!   folder (`unknown`) for everything else, including an unreadable subtype.
+//! - The kind recorded in the project file (`storage`) is sticky (owner decision 2026-11-16,
+//!   D1; SYNC-4): [`resolve`] takes the stronger of detected and recorded (`local` < `network`
+//!   < `sync`), so a folder one machine saw as a sync folder is one on every machine. The lease
+//!   holder writes a sync kind it detects into a file that records none ([`sync_marker`]).
 //! - A user override (`storageOverride` in `finisher.project.json`) is honoured, but one that
-//!   weakens a detected sync folder to local or network is reported through the warning, and
-//!   one that does not parse is ignored with a warning ([`resolve`]).
+//!   weakens a detected or recorded sync folder to local or network is reported through the
+//!   warning, and one that does not parse is ignored with a warning ([`resolve`]).
+//! - Targets without a probe (iOS, Android and any other) answer `sync:unknown`, never `local`
+//!   (D1; SYNC-5): the safe direction.
 
 use std::fmt;
 use std::path::Path;
@@ -38,7 +44,7 @@ pub use classify_win::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum StorageKind {
-    /// A local disk (also the default for platforms without a probe).
+    /// A local disk. (Platforms without a probe answer `Sync(Unknown)`, not this.)
     #[default]
     Local,
     /// A network share (SMB, NFS, AFP, WebDAV, other remote or FUSE mounts).
@@ -52,6 +58,25 @@ pub enum StorageKind {
 impl StorageKind {
     pub fn is_sync(self) -> bool {
         matches!(self, StorageKind::Sync(_))
+    }
+
+    /// How strict the kind is: `local` < `network` < `sync`.
+    fn rank(self) -> u8 {
+        match self {
+            StorageKind::Local => 0,
+            StorageKind::Network => 1,
+            StorageKind::Sync(_) => 2,
+        }
+    }
+
+    /// The stricter of `self` (detected) and `other` (recorded). Between two sync kinds a
+    /// known provider wins over `unknown`, else `self`'s.
+    pub fn stronger(self, other: StorageKind) -> StorageKind {
+        match (self, other) {
+            (StorageKind::Sync(Provider::Unknown), StorageKind::Sync(_)) => other,
+            _ if other.rank() > self.rank() => other,
+            _ => self,
+        }
     }
 }
 
@@ -192,42 +217,69 @@ impl<'de> Deserialize<'de> for StorageKind {
     }
 }
 
+/// What targets without a probe answer (iOS, Android, any other; D1, SYNC-5): a sync folder of
+/// an unknown provider, never `local`.
+pub const UNPROBED: StorageKind = StorageKind::Sync(Provider::Unknown);
+
 /// The storage kind of `dir`: `override_` when given, else what the OS reports. Never fails.
 pub fn detect(dir: &Path, override_: Option<StorageKind>) -> StorageKind {
     override_.unwrap_or_else(|| probe::probe(dir))
 }
 
-/// The kind to use for `dir` given the raw `storageOverride` value of the project file.
-/// The folder is always probed; a valid override is honoured, with a warning when it weakens
-/// a detected sync folder. One that is not a storage-kind string is ignored and described.
+/// The kind to use for `dir` given the project file's recorded `storage` and raw
+/// `storageOverride` values. The folder is always probed and the stronger of detected and
+/// recorded kept (sticky, D1); a valid override is honoured, with a warning when it weakens a
+/// sync folder. One that is not a storage-kind string is ignored and described.
 pub fn resolve(
     dir: &Path,
+    recorded: Option<&str>,
     override_value: Option<&serde_json::Value>,
 ) -> (StorageKind, Option<String>) {
-    combine(detect(dir, None), override_value)
+    combine(detect(dir, None), recorded, override_value)
+}
+
+/// The recorded `storage` value as a kind: `None` when absent or not a storage-kind string
+/// (the field was informational before D1, so nothing refuses it).
+pub fn recorded_kind(recorded: Option<&str>) -> Option<StorageKind> {
+    recorded.and_then(|s| s.parse().ok())
+}
+
+/// The kind to write into the project file's `storage` so the sync marker sticks: the
+/// detected kind when it is a sync folder and the file records none. `None`: nothing to write.
+pub fn sync_marker(detected: StorageKind, recorded: Option<&str>) -> Option<StorageKind> {
+    let recorded = recorded_kind(recorded);
+    (detected.is_sync() && !recorded.is_some_and(StorageKind::is_sync))
+        .then(|| recorded.map_or(detected, |r| detected.stronger(r)))
 }
 
 /// The pure half of [`resolve`].
 pub fn combine(
     detected: StorageKind,
+    recorded: Option<&str>,
     override_value: Option<&serde_json::Value>,
 ) -> (StorageKind, Option<String>) {
+    let strong = recorded_kind(recorded).map_or(detected, |r| detected.stronger(r));
     let Some(value) = override_value else {
-        return (detected, None);
+        return (strong, None);
     };
     let parsed = match value {
         serde_json::Value::String(s) => s.parse::<StorageKind>().map_err(|e| e.to_string()),
         other => Err(format!("{other} is not a string")),
     };
     match parsed {
-        Ok(kind) if detected.is_sync() && !kind.is_sync() => (
+        Ok(kind) if strong.is_sync() && !kind.is_sync() => (
             kind,
             Some(format!(
-                "storageOverride {kind} replaces the detected {detected}: automatic lease takeover applies; \
-                 two offline writers can diverge"
+                "storageOverride {kind} replaces the {} {strong}: automatic lease takeover applies; \
+                 two offline writers can diverge",
+                if detected.is_sync() {
+                    "detected"
+                } else {
+                    "recorded"
+                }
             )),
         ),
         Ok(kind) => (kind, None),
-        Err(why) => (detected, Some(format!("storageOverride ignored: {why}"))),
+        Err(why) => (strong, Some(format!("storageOverride ignored: {why}"))),
     }
 }

@@ -3,7 +3,7 @@
   "id": "@finisher/speech",
   "version": "0.1.0",
   "kind": "code",
-  "hostApi": "^1.2",
+  "hostApi": "^1.4",
   "license": "MIT",
   "publisher": { "name": "Finisher" },
   "messages": "i18n",

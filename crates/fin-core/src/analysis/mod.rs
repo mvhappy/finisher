@@ -8,17 +8,24 @@
 //! - the [`Recipe`] (portable [`RecipeSpec`], machine-local [`RecipeInput`] and
 //!   [`RuntimeClass`]), its canonical JSON and its id (the first 16 hex digits of BLAKE3);
 //! - the [`Transcript`] artifact (kv [`TRANSCRIPT_KV`]) and its validation;
-//! - [`marks`], the windowed, decimated mark projections for overlays and the console.
+//! - [`marks`], the windowed, decimated mark projections for overlays and the console;
+//! - word addressing (Decision 4): [`WordRange`] (`w:<a>..w:<b>`), [`find_quote`] and the
+//!   [`echo`] every resolution answers with.
+//! - the analysis cache's wire values ([`AnalysisEntry`], [`AnalysisCacheStatus`], …; the cache
+//!   itself is `fin-node`'s).
 //!
 //! No op and no model field: a caption's `CaptionSource.artifact` stays a `String` carrying an
 //! [`ArtifactRef`]'s text (pl §3.9).
 
 mod artifact;
+mod cache;
 mod marks;
 mod recipe;
 mod transcript;
+mod words;
 
 pub use artifact::{ArtifactKind, ArtifactRef};
+pub use cache::{AnalysisCacheStatus, AnalysisCommitted, AnalysisEntry, AnalysisGcResult};
 pub use marks::{Mark, MarkSet, Marks, RESERVED_MARK_SETS, marks};
 pub use recipe::{
     FeedRef, Provider, Recipe, RecipeInput, RecipeSpec, RuntimeClass, canonical_json,
@@ -26,6 +33,10 @@ pub use recipe::{
 pub use transcript::{
     MAX_JSON_BYTES, MAX_WORD_BYTES, MAX_WORDS, Segment, Span, TRANSCRIPT_KV, TWord, Transcript,
     TranscriptModels, WordTiming,
+};
+pub use words::{
+    MAX_QUOTE_CANDIDATES, SourceRange, WordEcho, WordRange, check_range, clip_span, echo,
+    find_quote, normalise, parse_words, words_within,
 };
 
 use schemars::SchemaGenerator;
@@ -50,4 +61,10 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<MarkSet>();
     g.subschema_for::<Mark>();
     g.subschema_for::<Marks>();
+    g.subschema_for::<WordRange>();
+    g.subschema_for::<WordEcho>();
+    g.subschema_for::<AnalysisEntry>();
+    g.subschema_for::<AnalysisCommitted>();
+    g.subschema_for::<AnalysisCacheStatus>();
+    g.subschema_for::<AnalysisGcResult>();
 }

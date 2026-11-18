@@ -210,7 +210,15 @@ describe("media.capabilities", () => {
     // No built-in HEVC encoder anywhere: the codec plugin's guidance.
     expect(c.codecs.find((v) => v.codec === "hevc")).toMatchObject({ encode: "none", guidance: expect.arrayContaining([expect.objectContaining({ code: "codecPlugin" })]) });
     if (process.platform === "linux") {
-      expect(c.codecs.find((v) => v.codec === "h264")).toMatchObject({ decode: "none", encode: "none", guidance: expect.arrayContaining([{ code: "laterBatch", batch: "6B-2", fix: expect.any(String) }]) });
+      // Each line names its direction: decode waits for 6B-2, encode is the codec plugin's.
+      expect(c.codecs.find((v) => v.codec === "h264")).toMatchObject({
+        decode: "none",
+        encode: "none",
+        guidance: [
+          { code: "laterBatch", batch: "6B-2", direction: "decode", fix: expect.any(String) },
+          { code: "codecPlugin", direction: "encode", fix: expect.stringContaining("codec plugin exports H.264") },
+        ],
+      });
       expect(c.encoders).toEqual([expect.objectContaining({ backend: "svt-av1", hw: false })]);
     }
     if (process.platform === "darwin") {
@@ -220,7 +228,7 @@ describe("media.capabilities", () => {
       expect(vt?.sessionLimit).toBeGreaterThanOrEqual(1);
     }
     // No profile is applied here (the worker profile is not ready by default): `none` (6B-1 Task 18).
-    expect(c.worker).toEqual({ version: expect.stringMatching(/^\d+\.\d+\.\d+/), renderVersion: 3, sandbox: "none", shaderDigest: expect.stringMatching(/^[0-9a-f]{16}$/) });
+    expect(c.worker).toEqual({ version: expect.stringMatching(/^\d+\.\d+\.\d+/), renderVersion: 4, sandbox: "none", shaderDigest: expect.stringMatching(/^[0-9a-f]{16}$/) });
     expect(c.gpu === null || typeof c.gpu?.vendor === "number").toBe(true);
     const jobs = s.t.engine.list({}).jobs.filter((j) => j.kind === "media.capabilities").length;
     expect(await Effect.runPromise(caps(OWNER))).toEqual(first);

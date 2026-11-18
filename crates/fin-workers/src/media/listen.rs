@@ -6,48 +6,44 @@
 //!    evaluated (`eval_audio`) and its BLAKE3 compared with the host's plan sample
 //!    (`PLAN_MISMATCH` on any difference or a missing sample), then the whole range's plan is
 //!    the one mixed.
-//! 2. **Sources**, decided once per asset for the whole job: an asset with a `pcm48` entry in the
-//!    manifest's `pcm` that verifies (every chunk's size and BLAKE3) is read from it
-//!    ([`CachedSource`], one per mix: random access); otherwise its original is decoded
-//!    (`fin-library`'s no-follow opener, then `AudioReader` → canonical → 48 kHz) through a
-//!    **pool of decoders per asset** within a mix: a [`DecodedSource`] reads forward only, so an
-//!    item takes, at its first read, an idle decoder not past it (opening one only when none is
-//!    free), and gives it back when it ends. An entry that verified but no longer opens falls
-//!    back to the decode. An asset with neither is silent and noted `missingSource {asset,
-//!    reason}`.
+//! 2. **Sources** (`mix_sources.rs`, [`Mode::Listen`]), decided once per asset for the whole
+//!    job: an asset with a `pcm48` entry in the manifest's `pcm` that verifies (every chunk's
+//!    size and BLAKE3) is read from it (`CachedSource`, one per mix: random access); otherwise
+//!    its original is decoded (`fin-library`'s no-follow opener, then `AudioReader` → canonical
+//!    → 48 kHz) through a **pool of decoders per asset** within a mix: a `DecodedSource` reads
+//!    forward only, so an item takes, at its first read, an idle decoder not past it (opening
+//!    one only when none is free), and gives it back when it ends. An entry that verified but
+//!    no longer opens falls back to the decode. An asset with neither is silent and noted
+//!    `missingSource {asset, reason}`.
 //! 3. **The mixes:** the master bus and one per track (that track's items alone; a nested
 //!    timeline's items count for the track their compound clip is on), each a `fin_audio::listen`
 //!    pass, rendered in lockstep in blocks of one second: progress after each, cancel between
 //!    them. Nothing is normalised: `fin listen` reports, it does not change.
 //! 4. **Notes:** `STRETCH_EXTREME {item, speed}` for an item WSOLA cannot do well,
-//!    `skippedEffect {item, effect, kind}` for an effect this engine does not know.
+//!    `skippedEffect {item, effect, kind}` for an effect this engine does not know,
+//!    `nonFinite {asset, samples}` for NaN or ±inf samples heard as silence (RENDER-2).
 //!
 //! Nothing is written to `out/`; the answer is the job's result ([`ListenResult`]).
 
-use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
-use std::rc::Rc;
 
-use fin_audio::channels::Canonical;
 use fin_audio::listen::{Pass, filter_plan, range, stretch_extreme};
-use fin_audio::{PcmSource, SourceLayout};
 use fin_core::eval::{AudioItem, AudioPlan, eval_audio};
 use fin_core::events::payloads::RenderPhase;
-use fin_core::{CoreError, Project, Rational};
+use fin_core::{Project, Rational};
 use fin_jobs::worker::JobCtx;
 use fin_jobs::{JobError, Progress, ProgressUnit, StartJob};
 use fin_media::jobs::{
     JobSnapshot, ListenJobStats, ListenNote, ListenParams, ListenResult, ListenTrack,
-    MANIFEST_VERSION, OriginalFile, PcmLayout, PcmRecipe, RenderManifest, audio_plan_hash,
-    listen_windows,
+    MANIFEST_VERSION, RenderManifest, audio_plan_hash, listen_windows,
 };
 use serde_json::{Value, json};
 
-use super::audio_src::{CachedSource, DecodedSource};
-use super::diag::{AudioFacts, audio_codec_name, audio_media};
+use super::diag::{AudioFacts, audio_media};
 use super::inputs::{self, MANIFEST_CAP, SNAPSHOT_CAP};
-use super::open_cache::open_original_in;
+#[cfg(test)]
+use super::mix_sources::Verdict;
+use super::mix_sources::{Mode, Opener};
 use super::{Warm, job_error};
 
 /// Frames mixed between two progress reports (and cancel checks): one second.
@@ -120,311 +116,6 @@ fn tracks_of(project: &Project, timeline: &str, plan: &AudioPlan) -> Vec<String>
     out
 }
 
-/// What an asset is read from, decided once for the whole job (every mix reads it the same way).
-#[derive(Clone)]
-enum Verdict {
-    /// Its `pcm48` entry, verified.
-    Cached,
-    /// Its original, decoded; the feed's layout.
-    Decoded(PcmLayout),
-    /// Neither: the opener's code.
-    Missing(String),
-}
-
-/// How much decoding the job did: decoders opened, and output frames decoded (each decoder
-/// decodes from frame 0 to the furthest end it was read to).
-#[derive(Default)]
-struct Counters {
-    opened: Cell<u32>,
-    decoded: Cell<u64>,
-}
-
-/// One decoder of a pool: the frame its next read may start at, the furthest end read, and
-/// whether a live item holds it.
-struct Pooled {
-    src: DecodedSource,
-    pos: i64,
-    furthest: i64,
-    busy: bool,
-}
-
-/// One asset's decoders within a mix. An item takes, at its first read, the idle decoder that is
-/// furthest along but not past that read (a `DecodedSource` reads forward only), and opens a new
-/// one only when every decoder is past it or held; it gives it back when the mixer drops it (its
-/// item has ended). So cuts of one original at increasing offsets walk one decoder forward: the
-/// decode work is about the source length times the backward jumps, not the sum of the offsets.
-struct Pool {
-    original: OriginalFile,
-    confine: Option<PathBuf>,
-    layout: PcmLayout,
-    decoders: Vec<Pooled>,
-    counters: Rc<Counters>,
-}
-
-impl Pool {
-    /// A decoder for a first read at `at`, marked held.
-    fn take(&mut self, at: i64) -> Result<usize, CoreError> {
-        let at = at.max(0);
-        let best = (0..self.decoders.len())
-            .filter(|&i| !self.decoders[i].busy && self.decoders[i].pos <= at)
-            .max_by_key(|&i| self.decoders[i].pos);
-        let i = match best {
-            Some(i) => i,
-            None => {
-                let file =
-                    open_original_in(&self.original, self.confine.as_deref()).map_err(|r| {
-                        CoreError::new("ORIGINALS_MISSING", r.message)
-                            .with_details(json!({ "reason": r.reason }))
-                    })?;
-                let src = DecodedSource::open(file, PcmRecipe::Pcm48)?;
-                if src.feed_layout() != self.layout {
-                    return Err(CoreError::new(
-                        "MEDIA_CORRUPT",
-                        "the original's channel layout changed during the listen",
-                    )
-                    .with_details(json!({ "reason": "channelsChange" })));
-                }
-                self.counters.opened.set(self.counters.opened.get() + 1);
-                self.decoders.push(Pooled {
-                    src,
-                    pos: 0,
-                    furthest: 0,
-                    busy: false,
-                });
-                self.decoders.len() - 1
-            }
-        };
-        self.decoders[i].busy = true;
-        Ok(i)
-    }
-}
-
-/// An item's decoded original: a decoder of its asset's pool, taken at the item's first read and
-/// given back when the mixer drops the source (once the item has ended).
-struct PooledSource {
-    pool: Rc<RefCell<Pool>>,
-    layout: PcmLayout,
-    slot: Option<usize>,
-}
-
-impl PcmSource for PooledSource {
-    fn layout(&self) -> SourceLayout {
-        match self.layout {
-            PcmLayout::Mono => SourceLayout::Mono,
-            PcmLayout::Stereo => SourceLayout::Stereo,
-        }
-    }
-
-    fn read(&mut self, at: i64, frames: usize, out: &mut Canonical) -> Result<(), CoreError> {
-        let mut pool = self.pool.borrow_mut();
-        let i = match self.slot {
-            Some(i) => i,
-            None => {
-                let i = pool.take(at)?;
-                self.slot = Some(i);
-                i
-            }
-        };
-        let counters = pool.counters.clone();
-        let d = &mut pool.decoders[i];
-        let end = at.saturating_add(frames as i64);
-        if end > d.furthest {
-            counters
-                .decoded
-                .set(counters.decoded.get() + (end - d.furthest) as u64);
-            d.furthest = end;
-        }
-        d.src.read(at, frames, out)?;
-        d.pos = d.pos.max(at);
-        Ok(())
-    }
-}
-
-impl Drop for PooledSource {
-    fn drop(&mut self) {
-        if let Some(i) = self.slot
-            && let Ok(mut pool) = self.pool.try_borrow_mut()
-        {
-            pool.decoders[i].busy = false;
-        }
-    }
-}
-
-/// Opens the sources of the job's mixes (module docs, step 2), deciding each asset once.
-struct Opener<'a> {
-    manifest: &'a RenderManifest,
-    confine: Option<&'a Path>,
-    verdicts: BTreeMap<String, Verdict>,
-    counters: Rc<Counters>,
-    /// The first decoded original's codec and backend (`job.done.media`).
-    decoded_via: Option<(&'static str, &'static str)>,
-}
-
-impl Opener<'_> {
-    /// Whether the asset's `pcm48` entry is usable: every chunk verified (one read of each: a
-    /// chunk that fails its size or BLAKE3 would otherwise surface mid-mix).
-    fn entry_verifies(&self, asset: &str) -> bool {
-        let Some(entry) = self.manifest.pcm.get(asset) else {
-            return false;
-        };
-        let Ok(mut src) = CachedSource::open(Path::new(&entry.dir), &entry.key) else {
-            return false;
-        };
-        let (per, frames) = (src.entry().layout.chunk_frames(), src.entry().frames);
-        let mut one = Canonical::Mono(Vec::new());
-        let mut at = 0u64;
-        while at < frames {
-            if src.read(at as i64, 1, &mut one).is_err() {
-                return false;
-            }
-            at += per;
-        }
-        true
-    }
-
-    fn original(&self, asset: &str) -> Result<&OriginalFile, String> {
-        self.manifest
-            .asset(asset)
-            .and_then(|a| a.original.as_ref())
-            .ok_or_else(|| "ORIGINALS_MISSING".to_string())
-    }
-
-    /// The asset's verdict, decided on first ask.
-    fn verdict(&mut self, asset: &str) -> Verdict {
-        if let Some(v) = self.verdicts.get(asset) {
-            return v.clone();
-        }
-        let v = if self.entry_verifies(asset) {
-            Verdict::Cached
-        } else {
-            let opened = self.original(asset).and_then(|o| {
-                let file = open_original_in(o, self.confine)
-                    .map_err(|_| "ORIGINALS_MISSING".to_string())?;
-                DecodedSource::open(file, PcmRecipe::Pcm48).map_err(|e| e.code)
-            });
-            match opened {
-                Ok(src) => {
-                    self.note_decoder(&src);
-                    Verdict::Decoded(src.feed_layout())
-                }
-                Err(reason) => Verdict::Missing(reason),
-            }
-        };
-        self.verdicts.insert(asset.to_string(), v.clone());
-        v
-    }
-
-    /// The asset decided from its original (a cached entry that verified but no longer opens
-    /// falls back here): `Decoded` or `Missing`, recorded for the job.
-    fn decode_verdict(&mut self, asset: &str) -> Verdict {
-        let opened = self.original(asset).and_then(|o| {
-            let file =
-                open_original_in(o, self.confine).map_err(|_| "ORIGINALS_MISSING".to_string())?;
-            DecodedSource::open(file, PcmRecipe::Pcm48).map_err(|e| e.code)
-        });
-        let v = match opened {
-            Ok(src) => {
-                self.note_decoder(&src);
-                Verdict::Decoded(src.feed_layout())
-            }
-            Err(reason) => Verdict::Missing(reason),
-        };
-        self.verdicts.insert(asset.to_string(), v.clone());
-        v
-    }
-
-    fn note_decoder(&mut self, src: &DecodedSource) {
-        self.decoded_via
-            .get_or_insert((audio_codec_name(src.info().codec), src.backend()));
-    }
-
-    /// `plan` as one mix reads it, and its sources: an asset's `pcm48` entry once (random
-    /// access); a decoded original through its asset's [`Pool`], one source per item (the
-    /// item's `asset` is renamed `<asset>\0<k>` for it: a NUL is in no asset id); an asset that
-    /// cannot be read is absent (silent, and noted).
-    fn sources(&mut self, plan: &AudioPlan) -> (AudioPlan, BTreeMap<String, Box<dyn PcmSource>>) {
-        let mut plan = plan.clone();
-        let mut out: BTreeMap<String, Box<dyn PcmSource>> = BTreeMap::new();
-        let mut pools: BTreeMap<String, Rc<RefCell<Pool>>> = BTreeMap::new();
-        for (k, item) in plan.items.iter_mut().enumerate() {
-            let mut verdict = self.verdict(&item.asset);
-            if matches!(verdict, Verdict::Cached) {
-                if out.contains_key(&item.asset) {
-                    continue;
-                }
-                let entry = &self.manifest.pcm[&item.asset];
-                match CachedSource::open(Path::new(&entry.dir), &entry.key) {
-                    Ok(src) => {
-                        out.insert(item.asset.clone(), Box::new(src));
-                        continue;
-                    }
-                    Err(_) => verdict = self.decode_verdict(&item.asset),
-                }
-            }
-            let Verdict::Decoded(layout) = verdict else {
-                continue;
-            };
-            let Ok(original) = self.original(&item.asset).cloned() else {
-                continue;
-            };
-            let pool = pools.entry(item.asset.clone()).or_insert_with(|| {
-                Rc::new(RefCell::new(Pool {
-                    original,
-                    confine: self.confine.map(Path::to_path_buf),
-                    layout,
-                    decoders: Vec::new(),
-                    counters: self.counters.clone(),
-                }))
-            });
-            let key = format!("{}\0{k}", item.asset);
-            out.insert(
-                key.clone(),
-                Box::new(PooledSource {
-                    pool: pool.clone(),
-                    layout,
-                    slot: None,
-                }),
-            );
-            item.asset = key;
-        }
-        (plan, out)
-    }
-
-    /// Decoders opened so far, over every mix.
-    #[cfg(test)]
-    fn decoders_opened(&self) -> u32 {
-        self.counters.opened.get()
-    }
-
-    /// Output frames decoded so far, over every mix.
-    #[cfg(test)]
-    fn frames_decoded(&self) -> u64 {
-        self.counters.decoded.get()
-    }
-
-    fn missing(&self) -> BTreeMap<String, String> {
-        self.verdicts
-            .iter()
-            .filter_map(|(a, v)| match v {
-                Verdict::Missing(r) => Some((a.clone(), r.clone())),
-                _ => None,
-            })
-            .collect()
-    }
-
-    fn count(&self, cached: bool) -> u32 {
-        self.verdicts
-            .values()
-            .filter(|v| {
-                matches!(
-                    (v, cached),
-                    (Verdict::Cached, true) | (Verdict::Decoded(_), false)
-                )
-            })
-            .count() as u32
-    }
-}
-
 /// Test builds only, after each block: an asset whose fingerprint starts `test-slow-` makes the
 /// worker wait 300 ms, `test-crash-` aborts it (a listen that runs long enough to cancel, and one
 /// that fails: the pins' release on every end).
@@ -470,6 +161,16 @@ fn notes_of(plan: &AudioPlan, mix: &Pass, missing: &BTreeMap<String, String>) ->
                 kind: s.kind.clone(),
             }),
     );
+    // Pooled decoders are keyed `<asset>\0<k>`: one note per asset.
+    let mut bad: BTreeMap<String, u64> = BTreeMap::new();
+    for (key, n) in mix.mixer().non_finite() {
+        let asset = key.split('\0').next().unwrap_or(&key).to_string();
+        *bad.entry(asset).or_default() += n;
+    }
+    notes.extend(
+        bad.into_iter()
+            .map(|(asset, samples)| ListenNote::NonFinite { asset, samples }),
+    );
     notes
 }
 
@@ -499,19 +200,13 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
     check_samples(project, &p)?;
     let plan = eval_audio(project, &p.timeline, p.from, p.to).map_err(job_error)?;
     let tracks = tracks_of(project, &p.timeline, &plan);
-    let mut opener = Opener {
-        manifest: &manifest,
-        confine: warm.sources.confined(),
-        verdicts: BTreeMap::new(),
-        counters: Rc::default(),
-        decoded_via: None,
-    };
-    let (mix_plan, mix_sources) = opener.sources(&plan);
+    let mut opener = Opener::new(&manifest, warm.sources.confined(), Mode::Listen);
+    let (mix_plan, mix_sources) = opener.sources(&plan).map_err(job_error)?;
     let mut mix = Pass::new(&mix_plan, mix_sources).map_err(job_error)?;
     let mut passes = Vec::with_capacity(tracks.len());
     for t in &tracks {
         let only = filter_plan(&plan, |i| &outer_track(project, &p.timeline, i) == t);
-        let (only, sources) = opener.sources(&only);
+        let (only, sources) = opener.sources(&only).map_err(job_error)?;
         passes.push(Pass::new(&only, sources).map_err(job_error)?);
     }
     let (start, end) = range(&plan).map_err(job_error)?;

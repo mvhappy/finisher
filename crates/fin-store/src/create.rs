@@ -208,7 +208,7 @@ impl Store {
             db_dir: &db_dir,
             made_dir: made_dir.then_some(project_dir),
         };
-        let (kind, warning) = storage_kind::resolve(project_dir, None);
+        let (kind, warning) = storage_kind::resolve(project_dir, None, None);
         // Held from before the marker until the store owns it: the orphan sweep never touches
         // a database whose lock it cannot take (`crate::orphans`).
         let mut db_lock = None;

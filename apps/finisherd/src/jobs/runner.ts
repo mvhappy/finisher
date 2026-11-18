@@ -16,12 +16,12 @@ import { childEnv, passEnv } from "../env.ts";
 import { AttemptBase, type AttemptSpec, type Facts, helloMismatch, type KillReason, type Outcome, stopped } from "./attempt.ts";
 import type { JobEventSink } from "./events.ts";
 import type { RunFork } from "./calls.ts";
-import { DEFAULT_HOOK_TIMEOUT_S, hookCtx, runHook } from "./hooks.ts";
+import { hookCtx, hookTimeoutOf, runHook } from "./hooks.ts";
 import type { RunControl } from "./run-control.ts";
 import { checkNoLinks, checkPrepared, createFiles, createJobDir, isPrepared, type JobDirs, jobDirs, mappedPath, markPrepared } from "./files.ts";
 import { helperNames } from "./helpers.ts";
 import { type EngineHost, type JobHostExitInfo, type JobSpawnRequest, type ProcEvent, exitVerdict } from "./host.ts";
-import { type FamilySpec, type ItemOutcome, type KindRegistry, type KindSpec, type MemoryRule, NO_EXTRAS, resolveOrFn, type SpawnExtras } from "./kinds.ts";
+import { type FamilySpec, hostMemoryRule, type ItemOutcome, type KindRegistry, type KindSpec, type MemoryRule, NO_EXTRAS, resolveOrFn, type SpawnExtras } from "./kinds.ts";
 import type { JobRow } from "./store.ts";
 import type { WriterEnv } from "./writers.ts";
 
@@ -148,7 +148,7 @@ export async function attemptWith(
     if (kind.prepare !== undefined && (kind.prepareEachAttempt === true || !(await isPrepared(dirs)))) {
       const prepare = kind.prepare;
       const ctx = hookCtx(row, dirs, files, row.attempts);
-      const out = await runHook(env, "prepare", Effect.suspend(() => prepare(ctx)), kind.hookTimeoutS ?? DEFAULT_HOOK_TIMEOUT_S, control);
+      const out = await runHook(env, "prepare", Effect.suspend(() => prepare(ctx)), hookTimeoutOf(kind, row.params), control);
       if (control.requested !== undefined) return finish({ ok: false, error: stopped(), cause: "stopped" });
       if (!out.ok) return finish({ ok: false, error: out.error, cause: "prepare" });
       const value = out.value as { extra?: unknown } | undefined;
@@ -188,7 +188,7 @@ class ColdAttempt extends AttemptBase {
   async run(helpers: ReadonlyArray<HelperSpec>): Promise<Outcome> {
     const { env, row, kind, family, control } = this.a;
     const rule = memoryRule(kind, family, row);
-    const memoryBytes = rule === undefined ? undefined : resolveMemoryRule(rule, env.totalMem);
+    const memoryBytes = rule === undefined ? undefined : resolveMemoryRule(hostMemoryRule(rule, env.host.caps().cgroupMemory), env.totalMem);
     const qos = row.priority === "interactive" ? "normal" : kind.qos;
     this.#group = env.host.openGroup({ label: `${kind.kind} ${row.id}`, qos, ...(memoryBytes === undefined ? {} : { memoryBytes }) });
     const done = new Promise<Outcome>((resolve) => {
@@ -306,7 +306,7 @@ class ColdAttempt extends AttemptBase {
       if (info.reason === "abandoned" && this.proc !== undefined) env.abandoned(this.proc, row.id);
       // Open host calls end before anything that reads the directory runs (9a review M1).
       await this.calls.close();
-      const verdict = exitVerdict(info, this.answer !== undefined);
+      const verdict = exitVerdict(info, this.answer !== undefined, env.host.caps().cgroupMemory);
       this.workerExit(info, verdict, this.started ? 1 : 0);
       this.#foreign = info.foreign ?? 0;
       if (this.answer !== undefined && "value" in this.answer) await this.helpers.shutdown();

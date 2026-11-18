@@ -1,3 +1,5 @@
+import type { EngineMediaJobs } from "./media-jobs.js";
+
 /** A rejected fin-node call: `message` is the core message; `code` is a stable SCREAMING_SNAKE code. */
 export interface FinNodeError extends Error {
   code: string;
@@ -7,20 +9,15 @@ export interface FinNodeError extends Error {
   finNode: true;
 }
 
-/** The optional inputs of `Engine.prepareMediaJob`. */
-export interface PrepareMediaOptions {
-  /** The server's font cache root, recorded in the manifest. */
-  fontCache?: string | null;
-  /** The job's `LookParams` as JSON: `params.json` is these with `planSamples` filled in. */
-  paramsJson?: string | null;
-}
-
 /**
  * @internal Where a test tick stops or panics in its folder I/O: an import's read, an export's
  * write, or the automatic compaction step's `compaction/` listing, fresh read, pack write or
  * delete.
  */
 export type TickPoint = "import" | "export" | "compactList" | "compactRead" | "compactWrite" | "compactDelete";
+
+/** `Engine`'s media job calls, declared in `media-jobs.d.ts` (merged into the class). */
+export interface Engine extends EngineMediaJobs {}
 
 /**
  * One project's op log. Short calls run on the libuv thread pool; long calls (`create`,
@@ -174,42 +171,6 @@ export declare class Engine {
    * another timeline. Missing at `rev` (or with no `rev`): `NOT_FOUND`.
    */
   evalFrame(branch: string, timeline: string | null | undefined, at: string, rev?: number | null): Promise<string>;
-  /**
-   * Prepares a `media.look` job's inputs (plan 6A Task 12): evaluates the plan of `timeline` on
-   * `branch`'s head at every time of `at` (rational seconds), and writes `snapshot.json`
-   * (`JobSnapshot`), `manifest.json` (`RenderManifest`: the assets the plans reference, once
-   * each, with the facts the worker's opener checks, or `original: null` for a file that is
-   * missing; the font cache root `options.fontCache` and the project's font asset files) and,
-   * given `options.paramsJson` (the job's `LookParams`), `params.json` (the same with `planSamples` filled)
-   * into `inputDir` (the job's `in/` directory, which must exist). Resolves to
-   * `{ rev, planSamples: [{ at, blake3 }] }` as JSON: the rev snapshotted and the BLAKE3 of the
-   * plan's compact JSON (what `evalFrame` returns) at each time. Rejects as `evalFrame` does
-   * (`INVALID_RANGE` past the timeline's end, `NOT_FOUND` for an unknown timeline).
-   */
-  prepareMediaJob(
-    branch: string,
-    timeline: string,
-    at: string[],
-    inputDir: string,
-    options?: PrepareMediaOptions | null,
-  ): Promise<string>;
-  /**
-   * Prepares a job about one asset (plan 6B-1 Task 11: `media.probeDeep`): writes
-   * `manifest.json` (`RenderManifest` naming only `asset` of `branch`'s head, `original: null`
-   * when its file is missing) into `inputDir` (the job's existing `in/`). Resolves to
-   * `{ rev, fingerprint, sources }` as JSON: the rev read, the asset's fingerprint there and the
-   * original's path (none when missing). Rejects `ASSET_NOT_FOUND`, and `ASSET_TYPE_UNSUPPORTED`
-   * for an asset that is not `media`.
-   */
-  prepareAssetJob(branch: string, asset: string, inputDir: string): Promise<string>;
-  /**
-   * Prepares a `media.listen` (6C Task 21): writes `snapshot.json`, `manifest.json` (the assets
-   * the audio plan of `[from, to)` references) and, with `paramsJson` (the job's `ListenParams`),
-   * `params.json` with the plan samples filled into `inputDir` (the job's existing `in/`).
-   * Resolves to `{ rev, planSamples, sources }` as JSON: one sample per 10 s window of the range.
-   * `INVALID_RANGE` past the timeline's end or over a day; `rev` is the one the caller read.
-   */
-  prepareListenJob(branch: string, timeline: string, from: string, to: string, inputDir: string, paramsJson?: string | null, rev?: number | null): Promise<string>;
   /**
    * Resolves to the `AudioPlan` JSON of `timeline` on `branch` over `[from, to)`. `rev` as
    * `evalFrame`'s.
@@ -448,6 +409,34 @@ export declare function createPrivateFile(path: string): PrivateFile;
  */
 export declare function endCredential(credential: string): void;
 
+/** How `commitJobOutput` commits beside `copy` (6E Task 13). */
+export interface CommitJobOptions {
+  /** Refuse an existing destination atomically (`SHM_REFUSED {reason: exists}`) instead of replacing it. */
+  noReplace?: boolean | null;
+  /**
+   * Confine the commit to this folder (absolute: the project's real root; an agent's export, 6E
+   * Task 14 review): the destination's folder is walked from its handle without following a link
+   * (missing folders made there) and the file moved relative to the folder walked;
+   * `SHM_REFUSED {reason: escapes}` otherwise.
+   */
+  confineRoot?: string | null;
+  /** With `confineRoot`: its identity when checked, `"<dev>:<ino>"` (`stat` with `bigint`); another folder there is `escapes`. */
+  confineRootId?: string | null;
+  /** The file lands `0644 & !umask` (Windows: the destination folder's ACL) instead of 0600. */
+  publicMode?: boolean | null;
+}
+
+/**
+ * A commit's cancel flag (6E Decision 16): passed to `commitJobOutput`, set by `cancel()` when the
+ * hook that started the commit is interrupted. A copy stops at its next check (every 8 MiB),
+ * removes its temporary and renames nothing; the commit rejects `SHM_REFUSED {reason: cancelled}`.
+ */
+export declare class CommitCancel {
+  constructor();
+  cancel(): void;
+  readonly cancelled: boolean;
+}
+
 /**
  * Moves the finished file `from` (inside a job directory, absolute) to `to` (absolute; its
  * directory must exist), replacing it, with `maxBytes` as the cap. By default
@@ -455,19 +444,22 @@ export declare function endCredential(credential: string): void;
  * only once the worker has exited); with `copy`, `fin_shm::commit_output_copy`: the bytes of
  * the checked handle go into a temporary file the host creates beside `to` (`O_EXCL`, synced)
  * and that is renamed over it, so a worker that is still alive (warm) never holds the
- * destination. Rejects with `SHM_REFUSED` (`details.file` is absolute, `details.reason`:
- * `link`, `notRegular`, `hardLinked`, `overCap`, `changed`, `busy`, …) when `from` is not a
- * plain file of the job or the arrival is not the file that was checked.
+ * destination. `options` (6E Task 13): `noReplace`, `publicMode`; `cancel` stops a copy. Rejects
+ * with `SHM_REFUSED` (`details.file` is absolute, `details.reason`: `link`, `notRegular`,
+ * `hardLinked`, `overCap`, `changed`, `busy`, `exists`, `noSpace`, `cancelled`, …) when `from` is
+ * not a plain file of the job, the arrival is not the file that was checked, or the final step
+ * cannot be made.
  */
-export declare function commitJobOutput(from: string, to: string, maxBytes: number, copy?: boolean | undefined | null): Promise<void>;
+export declare function commitJobOutput(from: string, to: string, maxBytes: number, copy?: boolean | undefined | null, options?: CommitJobOptions | null, cancel?: CommitCancel | null): Promise<void>;
 
 /**
  * Probes a media file (MP4/MOV/M4A/WAV), image (PNG/JPEG/WebP), SVG, dotLottie, font
  * (TTF/OTF/TTC) or `.cube` LUT; resolves to `Probe` JSON (`{ kind, duration?, video?, audio?,
  * image?, lottie?, font?, lut?, fingerprint, size }`). Never blocks: anything but a regular file
  * (a folder, FIFO, socket or device) rejects with `ASSET_UNREADABLE`, `details.reason: "NotAFile"`.
- * With `stage` (6D Decision 13), an SVG the sanitiser's pre-pass accepts has the bytes it read
- * written to that path (`media.svgCheck`'s input); nothing is written for another kind.
+ * An SVG is only sniffed (6D Decision 13: markup first, `<svg` in the first 64 KiB; fin-node
+ * parses no SVG, so no size): with `stage`, its exact bytes are copied to that path from the
+ * probe's own handle (`media.svgCheck`'s input); nothing is written for another kind.
  */
 export declare function probe(path: string, stage?: string): Promise<string>;
 
@@ -479,14 +471,6 @@ export declare function probe(path: string, stage?: string): Promise<string>;
  * `PATH_NOT_ALLOWED` (`details.reason`: `outsideRoot` or `symlink`). `stage` as `probe`'s.
  */
 export declare function probeBeneath(root: string, path: string, stage?: string): Promise<string>;
-
-/**
- * A `probe` answer (`Probe` JSON) of the file at `path` as a `matte` asset (6D Decision 22,
- * `asset.probe {as: "matte"}`): kind `matte` with the file's video stream and duration, its
- * audio ignored. A file with no video stream throws `UNSUPPORTED_CONTAINER` (`details.reason`
- * "a matte is a video file").
- */
-export declare function probeAsMatte(probe: string, path: string): string;
 
 /**
  * Resolves a library root for `library.add` (plan 5D Decision 3), on a thread of its own:
@@ -538,21 +522,27 @@ export * from "./jobhost.js";
 export * from "./sandbox.js";
 // `asset.probe` of a catalogued library file (`library.js`).
 export * from "./library.js";
+// The analysis cache (`analysis-cache.js`, 8C Task 14).
+export * from "./analysis-cache.js";
 // The media cache (`media-cache.js`, 6B-1 Task 13).
 export * from "./media-cache.js";
 
 export * from "./models.js";
 // Thumbnail and filmstrip plans (`media-thumbs.js`, 6B-1 Task 15).
 export * from "./media-thumbs.js";
-// PCM feed plans (`media-pcm.js`, 6C Task 18).
+// PCM feed plans (`media-pcm.js`, 6C Task 18); proxy plans and the build's versions (`media-proxy.js`, 6B-1 Task 14).
 export * from "./media-pcm.js";
-// Proxy plans and the build's versions (`media-proxy.js`, 6B-1 Task 14).
+// Matte assets: the matte probe and the write-once placement (`media-matte.js`, 6D Task 17).
+export * from "./media-matte.js";
 export * from "./media-proxy.js";
+// The export preflight and the first-party templates (`media-export.js`, 6E Task 8a).
+export * from "./media-export.js";
+// The media job inputs `Engine` prepares (`media-jobs.d.ts`: types only).
+export type * from "./media-jobs.js";
 // The native Windows pipe listener (`pipe.js`).
 export * from "./pipe.js";
-// The vault and the identity key (`vault.js`, 5B).
+// The vault and the identity key (`vault.js`, 5B); self-signed certificates and QR codes (`tls.js`, 5B).
 export * from "./vault.js";
-// Self-signed certificates and QR codes (`tls.js`, 5B).
 export * from "./tls.js";
 // The plugin store and registries (`registry.js`).
 export { Registry } from "./registry.js";
@@ -593,6 +583,12 @@ export declare const testHooks:
        */
       /** The tree hash of the files under `dir`: what `build.rs` puts in `BUNDLED_PLUGINS`. */
       treeHash(dir: string): string;
+      /** Every commit copy moves at most `bytesPerSecond` (0: no limit), process-wide (6E Task 13). */
+      commitThrottle(bytesPerSecond: number): void;
+      /** Every commit copy's writes fail with OS error `errno` (0: none), process-wide: a full disk (6E Task 13). */
+      commitFail(errno: number): void;
+      /** Every no-replace rename and hard link fails, process-wide, as on a volume with neither (6E Task 13 review). */
+      commitNoLinks(on: boolean): void;
       buildRegistry(dir: string, keysDir: string, specJson: string): string;
       /** Publishes more packages, yanks and advisories (the same spec) to a built registry. */
       publishToRegistry(dir: string, keysDir: string, specJson: string): void;

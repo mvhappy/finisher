@@ -235,18 +235,18 @@ fn effect_add_remove_move() {
         "blur",
         "--set",
         "radius=8px",
-        "--at",
+        "--index",
         "0",
     ]);
     assert_eq!(doc["bindings"], json!({ "$fx": "fx3" }));
     assert_eq!(
         doc["resolved"],
-        json!({ "item": "c1", "kind": "blur", "effect": "$fx", "at": 0, "params": { "radius": 8.0 } })
+        json!({ "item": "c1", "kind": "blur", "effect": "$fx", "index": 0, "params": { "radius": 8.0 } })
     );
-    let doc = dry(&["effect", "move", "c1", "fx2", "--to", "0"]);
+    let doc = dry(&["effect", "move", "c1", "fx2", "--index", "0"]);
     assert_eq!(
         doc["resolved"],
-        json!({ "item": "c1", "effect": "fx2", "to": 0 })
+        json!({ "item": "c1", "effect": "fx2", "index": 0 })
     );
     let doc = dry(&["effect", "remove", "c1", "fx1"]);
     assert_eq!(doc["resolved"], json!({ "item": "c1", "effect": "fx1" }));

@@ -14,16 +14,32 @@ struct Adjust {
 @group(0) @binding(2) var adjusted: texture_2d<f32>;
 @group(0) @binding(3) var bilinear: sampler;
 
+// The mask's weight per pixel (`fs_adjust_masked`; the matte stage's output at the frame's
+// size, `stages/matte.rs`).
+@group(0) @binding(4) var mask: texture_2d<f32>;
+
+fn adjusted_at(pos: vec4f, ip: vec2i) -> vec4f {
+    if u.params.y > 0.5 {
+        let uv = pos.xy / vec2f(textureDimensions(acc));
+        return textureSampleLevel(adjusted, bilinear, uv, 0.0);
+    }
+    return textureLoad(adjusted, ip, 0);
+}
+
 @fragment
 fn fs_adjust(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let ip = vec2i(floor(pos.xy));
     let below = textureLoad(acc, ip, 0);
-    var a: vec4f;
-    if u.params.y > 0.5 {
-        let uv = pos.xy / vec2f(textureDimensions(acc));
-        a = textureSampleLevel(adjusted, bilinear, uv, 0.0);
-    } else {
-        a = textureLoad(adjusted, ip, 0);
-    }
+    let a = adjusted_at(pos, ip);
     return below + u.params.x * (a - below);
+}
+
+// The same mix, its weight times the mask's (6D Decision 10).
+@fragment
+fn fs_adjust_masked(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+    let ip = vec2i(floor(pos.xy));
+    let below = textureLoad(acc, ip, 0);
+    let a = adjusted_at(pos, ip);
+    let w = u.params.x * textureLoad(mask, ip, 0).r;
+    return below + w * (a - below);
 }

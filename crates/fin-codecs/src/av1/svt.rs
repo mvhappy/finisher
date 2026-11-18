@@ -20,13 +20,52 @@ pub(crate) struct Av1EncoderConfig {
     pub rate: Rational,
     /// 0 (slowest) … 13 (fastest).
     pub preset: u8,
-    /// 1 … 63.
-    pub crf: u8,
+    pub rc: Av1Rc,
     /// Frames between keyframes.
     pub keyint: u32,
     /// SVT-AV1's level of parallelism; 1 makes the output depend only on the input.
     pub threads: u32,
     pub colour: ColourTags,
+}
+
+/// SVT-AV1's rate control.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Av1Rc {
+    /// Constant quality, 1 … 63 (proxies and fixtures).
+    Crf(u8),
+    /// One-pass variable bitrate around `kbps` kb/s (exports, plan 6E Task 4): SVT-AV1's
+    /// `rc` 1 and `tbr`.
+    Vbr { kbps: u32 },
+}
+
+/// The SVT-AV1 parameters for `cfg`, by name, in the order they are set. The CRF list is
+/// 6A's, unchanged (the pinned `encode.json` packets); VBR swaps `crf` for `rc` and `tbr`.
+fn params(cfg: &Av1EncoderConfig) -> Vec<(&'static str, String)> {
+    let (p, t, m, full) = cfg.colour.to_cicp();
+    let mut params = vec![
+        ("width", cfg.size.width.to_string()),
+        ("height", cfg.size.height.to_string()),
+        ("fps-num", cfg.rate.num().to_string()),
+        ("fps-denom", cfg.rate.den().to_string()),
+        ("input-depth", "8".into()),
+        ("preset", cfg.preset.to_string()),
+    ];
+    match cfg.rc {
+        Av1Rc::Crf(crf) => params.push(("crf", crf.to_string())),
+        Av1Rc::Vbr { kbps } => {
+            params.push(("rc", "1".into()));
+            params.push(("tbr", kbps.to_string()));
+        }
+    }
+    params.extend([
+        ("keyint", cfg.keyint.max(1).to_string()),
+        ("lp", cfg.threads.max(1).to_string()),
+        ("color-primaries", p.to_string()),
+        ("transfer-characteristics", t.to_string()),
+        ("matrix-coefficients", m.to_string()),
+        ("color-range", (full as u8).to_string()),
+    ]);
+    params
 }
 
 fn failed(code: i32, what: &str) -> CoreError {
@@ -76,23 +115,7 @@ pub(crate) fn open_av1_encoder(cfg: &Av1EncoderConfig) -> Result<Box<dyn VideoEn
         .with_details(json!({ "backend": "svt-av1", "size": [cfg.size.width, cfg.size.height] })));
     }
     let mut enc = Encoder::new().map_err(|e| failed(e, "start"))?;
-    let (p, t, m, full) = cfg.colour.to_cicp();
-    let params = [
-        ("width", cfg.size.width.to_string()),
-        ("height", cfg.size.height.to_string()),
-        ("fps-num", cfg.rate.num().to_string()),
-        ("fps-denom", cfg.rate.den().to_string()),
-        ("input-depth", "8".into()),
-        ("preset", cfg.preset.to_string()),
-        ("crf", cfg.crf.to_string()),
-        ("keyint", cfg.keyint.max(1).to_string()),
-        ("lp", cfg.threads.max(1).to_string()),
-        ("color-primaries", p.to_string()),
-        ("transfer-characteristics", t.to_string()),
-        ("matrix-coefficients", m.to_string()),
-        ("color-range", (full as u8).to_string()),
-    ];
-    for (k, v) in params {
+    for (k, v) in params(cfg) {
         enc.param(k, &v)
             .map_err(|e| failed(e, &format!("set {k} = {v}")))?;
     }
@@ -212,5 +235,61 @@ impl VideoEncoder for SvtEncoder {
         CodecConfig::Av1 {
             av1c: self.av1c.clone(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use fin_media::ColourTags;
+
+    use super::*;
+
+    fn cfg(rc: Av1Rc) -> Av1EncoderConfig {
+        Av1EncoderConfig {
+            size: Size::new(320, 180),
+            rate: Rational::from_int(30),
+            preset: 10,
+            rc,
+            keyint: 15,
+            threads: 1,
+            colour: ColourTags::BT709,
+        }
+    }
+
+    fn names(rc: Av1Rc) -> Vec<String> {
+        params(&cfg(rc))
+            .into_iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect()
+    }
+
+    #[test]
+    fn crf_sets_6a_parameters_unchanged() {
+        assert_eq!(
+            names(Av1Rc::Crf(35)),
+            [
+                "width=320",
+                "height=180",
+                "fps-num=30",
+                "fps-denom=1",
+                "input-depth=8",
+                "preset=10",
+                "crf=35",
+                "keyint=15",
+                "lp=1",
+                "color-primaries=1",
+                "transfer-characteristics=1",
+                "matrix-coefficients=1",
+                "color-range=0",
+            ]
+        );
+    }
+
+    #[test]
+    fn vbr_sets_rc_1_and_tbr_in_kbps_and_no_crf() {
+        let p = names(Av1Rc::Vbr { kbps: 6000 });
+        assert!(p.contains(&"rc=1".into()) && p.contains(&"tbr=6000".into()));
+        assert!(!p.iter().any(|k| k.starts_with("crf=")));
+        assert_eq!(p.len(), 14);
     }
 }

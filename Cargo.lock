@@ -1147,6 +1147,7 @@ dependencies = [
  "getrandom 0.3.4",
  "hmac 0.13.0",
  "interprocess",
+ "libc",
  "schemars",
  "serde",
  "serde_json",
@@ -1324,6 +1325,7 @@ dependencies = [
  "image-webp",
  "imagesize",
  "kamadak-exif",
+ "memchr",
  "png",
  "resvg",
  "serde_json",
@@ -1414,6 +1416,7 @@ version = "0.0.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
+ "fin-container",
  "fin-core",
  "fin-fetch",
  "fin-fonts",
@@ -1479,6 +1482,7 @@ version = "0.0.0"
 dependencies = [
  "fin-core",
  "fin-fonts",
+ "fin-media",
  "fin-plugin-api",
  "fin-plugin-test",
  "fin-registry",

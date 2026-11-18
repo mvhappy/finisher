@@ -88,6 +88,7 @@ fn the_proxy_key_s_audio_decoder_is_the_one_mp4_audio_opens() {
             channels: 2,
             priming: 0,
             padding: 0,
+            start: 0,
         };
         let predicted = audio_decoder_for_proxy(ContainerKind::Mp4, codec).map(|b| b.name);
         let opened = open_audio_decoder(&info, &AudioConfig::Record(config));

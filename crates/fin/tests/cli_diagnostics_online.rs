@@ -577,6 +577,15 @@ fn diagnostics_purge_selectors() {
         return;
     };
     let (sd, root) = (&server.sd, &server.root);
+    let mut console = Console::open(&server);
+    // The server's own `media.capabilities` probe journals a `job.done` whenever it ends: let it
+    // end first, so no entry lands after a purge that should leave nothing.
+    if console.call("media.capabilities", json!({}))["_tag"] == "Success" {
+        wait(sd, root, &[], |e| {
+            e.iter()
+                .any(|x| x["kind"] == "job.done" && x["payload"]["kind"] == "media.capabilities")
+        });
+    }
     marker_edit(&dir, sd, "a");
     wait(sd, root, &[], |e| !commands(e, "marker.add").is_empty());
     for args in [
@@ -587,7 +596,6 @@ fn diagnostics_purge_selectors() {
         refused_to_fin(sd, root, args);
     }
     assert!(!lines(sd, root, &["--project", &id]).is_empty());
-    let mut console = Console::open(&server);
     let purge = |c: &mut Console, selector: Value| {
         c.confirmed_ok("diagnostics.purge", json!({ "selector": selector }))
     };

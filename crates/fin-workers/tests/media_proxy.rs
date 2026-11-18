@@ -69,6 +69,7 @@ fn job_for(fp: &str, path: &Path) -> Job {
             fingerprint: fp.into(),
             original: Some(original(path)),
             proxies: Vec::new(),
+            refused: None,
         }],
         fonts: ManifestFonts::default(),
         pcm: Default::default(),
@@ -811,7 +812,7 @@ fn proxy_v2_has_opus_audio() {
         assert_eq!(best_lag(&got, gch, &want, wch, 96), 0, "{name}: lag");
         let m = meta(&job, &r.key);
         m.check().unwrap();
-        assert_eq!(m.recipe_version, 2, "{name}");
+        assert_eq!(m.recipe_version, 3, "{name}");
         assert_eq!(
             m.params["audio"],
             json!({ "decoded": "software" }),
@@ -945,24 +946,27 @@ fn the_audio_pass_reports_progress() {
 
 #[test]
 fn proxy_v1_keys_invalidated() {
-    // Recipe v2 carries audio, so a v1 (video-only) entry of the same source is another key.
-    assert_eq!((PROXY_540.version, PROXY_1080.version), (2, 2));
+    // Recipe v2 carries audio, so a v1 (video-only) entry of the same source is another key;
+    // v3 places the audio by its edit list (MEDIAIO-1), so a v2 entry is another key too.
+    assert_eq!((PROXY_540.version, PROXY_1080.version), (3, 3));
     for tier in ProxyTier::ALL {
-        let v2 = proxy_key("fp", tier, ProxyCodec::Av1, VendorClass::Software, NO_AUDIO);
-        let mut v1: KeyInput = fin_media::jobs::key_input(
+        let now = proxy_key("fp", tier, ProxyCodec::Av1, VendorClass::Software, NO_AUDIO);
+        let mut old: KeyInput = fin_media::jobs::key_input(
             "fp",
             tier,
             ProxyCodec::Av1,
             VendorClass::Software,
             NO_AUDIO,
         );
-        assert_eq!(v1.recipe_version, 2, "{tier:?}");
-        v1.recipe_version = 1;
-        assert_ne!(
-            fin_media::cache::CacheKey::compute(&v1),
-            v2,
-            "{tier:?}: same source, new key"
-        );
+        assert_eq!(old.recipe_version, 3, "{tier:?}");
+        for v in [1, 2] {
+            old.recipe_version = v;
+            assert_ne!(
+                fin_media::cache::CacheKey::compute(&old),
+                now,
+                "{tier:?}: same source, new key over v{v}"
+            );
+        }
     }
 }
 

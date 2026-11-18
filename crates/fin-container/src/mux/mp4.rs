@@ -168,6 +168,13 @@ fn edits(t: &Track, movie_ts: u32, fragmented: bool) -> Result<Vec<ElstEntry>, C
             media_rate: rate,
         });
     }
+    if t.delay > 0 {
+        out.push(ElstEntry {
+            segment_duration: rescale(t.delay, t.timescale, movie_ts),
+            media_time: None,
+            media_rate: rate,
+        });
+    }
     let (start, end) = presentation(t);
     let (priming, presented) = match &t.kind {
         TrackKind::Audio(a) => (a.priming as i64, a.presented),

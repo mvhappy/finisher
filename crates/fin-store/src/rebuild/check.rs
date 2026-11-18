@@ -4,10 +4,13 @@
 //! - A valid header with a foreign, non-zero `application_id`: refused (`NOT_A_PROJECT_DB`,
 //!   by `migrations::check`), never rebuilt over, unless its `meta.projectId` reads and is
 //!   this project's: then only those 4 header bytes are damaged.
-//! - Our `application_id`: `DB_TOO_NEW` is refused; any other failure to read the schema or
-//!   `meta` (`NOT_A_PROJECT_DB` included: the header says it is ours) is damage.
+//! - Our `application_id`: `DB_TOO_NEW` is refused; SQLite reporting the schema or `meta`
+//!   corrupt, or `NOT_A_PROJECT_DB` (the header says it is ours), is damage.
 //! - `application_id` 0 (a sub-project 2 database, or any SQLite file): refused unless SQLite
 //!   itself reports corruption.
+//! - Any other failure (`SQLITE_BUSY`, `SQLITE_CANTOPEN`, an I/O error) is an error the open
+//!   reports, never damage: a rebuild would swap a healthy database for one built from the
+//!   folder (SYNC-7).
 //! - Then `PRAGMA quick_check`, opened read-only (a read-only connection never checkpoints a
 //!   WAL into a file that may be kept as the damaged copy).
 
@@ -56,12 +59,21 @@ pub(crate) fn damaged(path: &Path, project_id: &str) -> Result<Option<String>, S
     }
     match migrations::check(path) {
         Ok(_) => {}
-        Err(e) if e.code() == "DB_TOO_NEW" => return Err(e),
-        Err(e) if ours && e.code() != "IO_ERROR" => return Ok(Some(problem(&e))),
-        Err(StoreError::Db(e)) if is_corruption(&e) => return Ok(Some(e.to_string())),
+        Err(e) if is_damage(&e, ours) => return Ok(Some(problem(&e))),
         Err(e) => return Err(e),
     }
     quick_check(path)
+}
+
+/// Whether a failure to read the schema or `meta` is damage (module docs): SQLite's corrupt or
+/// not-a-database, which `migrations::check` reports as `NOT_A_PROJECT_DB` (damage only under
+/// our own `application_id`). `DB_TOO_NEW`, BUSY, CANTOPEN and I/O errors are not.
+fn is_damage(e: &StoreError, ours: bool) -> bool {
+    match e {
+        StoreError::Db(e) => is_corruption(e),
+        StoreError::Core(c) => ours && c.code == "NOT_A_PROJECT_DB",
+        StoreError::Json(_) | StoreError::Io { .. } => false,
+    }
 }
 
 fn problem(e: &StoreError) -> String {
@@ -99,4 +111,40 @@ pub(crate) fn open_read_only(path: &Path) -> rusqlite::Result<Connection> {
 pub(crate) fn is_corruption(e: &rusqlite::Error) -> bool {
     matches!(e, rusqlite::Error::SqliteFailure(f, _)
         if matches!(f.code, ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::ffi;
+
+    fn sqlite(code: i32) -> StoreError {
+        StoreError::Db(rusqlite::Error::SqliteFailure(ffi::Error::new(code), None))
+    }
+
+    /// SYNC-7: only corruption is damage; a busy or unopenable database is an error.
+    #[test]
+    fn only_corruption_is_damage() {
+        for ours in [true, false] {
+            assert!(is_damage(&sqlite(ffi::SQLITE_CORRUPT), ours));
+            assert!(is_damage(&sqlite(ffi::SQLITE_NOTADB), ours));
+            for code in [
+                ffi::SQLITE_BUSY,
+                ffi::SQLITE_CANTOPEN,
+                ffi::SQLITE_LOCKED,
+                ffi::SQLITE_IOERR,
+                ffi::SQLITE_NOMEM,
+            ] {
+                assert!(!is_damage(&sqlite(code), ours), "{code}");
+            }
+            let core = |code: &'static str| StoreError::Core(fin_core::CoreError::new(code, "x"));
+            assert_eq!(is_damage(&core("NOT_A_PROJECT_DB"), ours), ours);
+            assert!(!is_damage(&core("DB_TOO_NEW"), ours));
+            let io = StoreError::Io {
+                path: "x".into(),
+                source: std::io::ErrorKind::Other.into(),
+            };
+            assert!(!is_damage(&io, ours));
+        }
+    }
 }

@@ -374,6 +374,41 @@ fn project_dir_must_name_the_sessions_project() {
     );
 }
 
+/// `render --out` is resolved by the server against the project folder, so the agent check uses
+/// the same base: a relative destination works from a working directory outside the project, and
+/// one that leaves the project from there is refused even when it stays inside from the
+/// working directory (review of f47a2485, 3). `look --out` is resolved here against the working
+/// directory and sent absolute, so its check keeps that base (`file_args_confined`).
+#[test]
+fn render_out_is_relative_to_the_project() {
+    let Some(host) = AgentHost::start("render_out_is_relative_to_the_project") else {
+        return;
+    };
+    let (dir, project) = host.project();
+    let s = host.open(&project, "draft");
+    let ws = host.workspace(&dir, &s);
+    let elsewhere = host.server.root.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let dir_text = dir.display().to_string();
+    let render = |cwd: &Path, out: &str| {
+        host.agent(
+            &s,
+            cwd,
+            &["--project", &dir_text, "render", "--out", out, "--check"],
+        )
+    };
+    let inside = render(&elsewhere, "result.mp4");
+    assert_ne!(
+        inside.json["error"]["code"], "PATH_NOT_ALLOWED",
+        "{}",
+        inside.stdout
+    );
+    // Inside the workspace from the working directory, outside the project from its folder.
+    refused(&render(&ws, "../outside.mp4"));
+    refused(&render(&elsewhere, "../result.mp4"));
+    refused(&render(&ws, "/tmp/result.mp4"));
+}
+
 #[test]
 fn server_tests_ran_or_explicitly_skipped() {
     support::server_tests_ran_or_explicitly_skipped();

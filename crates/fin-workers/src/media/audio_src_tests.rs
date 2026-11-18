@@ -224,3 +224,77 @@ fn a_read_far_into_the_source_holds_only_about_a_block() {
         );
     }
 }
+
+/// One second of a mono 440 Hz tone as Opus in an audio-only MP4, with the edit list `edits`
+/// (`(movie ticks at 48 kHz, media time)`) in place of the muxer's own when given.
+fn opus_mp4(dir: &Path, name: &str, edits: Option<Vec<(u64, Option<u64>)>>) -> (PathBuf, u64) {
+    use fin_codecs::{AudioEncoderConfig, open_audio_encoder};
+    let dir = &std::fs::canonicalize(dir).unwrap();
+    let pcm = fin_audio::testing::signals::sine(440.0, -6.0, 1.0, 48_000);
+    let cfg = AudioEncoderConfig {
+        codec: fin_media::AudioCodec::Opus,
+        rate: 48_000,
+        channels: 1,
+        bitrate: 64_000,
+    };
+    let mut e = open_audio_encoder(&cfg, fin_media::backend::EncodePurpose::Proxy).unwrap();
+    let mut packets = Vec::new();
+    e.send(&pcm, 0).unwrap();
+    while let Some(p) = e.receive().unwrap() {
+        packets.push(p);
+    }
+    let len = e.finish().unwrap();
+    while let Some(p) = e.receive().unwrap() {
+        packets.push(p);
+    }
+    let mut w = fin_container::Mp4Writer::new(std::io::Cursor::new(Vec::new()), Default::default())
+        .unwrap();
+    let a = w
+        .add_audio(fin_container::AudioTrackConfig {
+            config: e.config(),
+            sample_rate: 48_000,
+            channels: 1,
+            priming: len.priming,
+            presented: Some(len.valid),
+        })
+        .unwrap();
+    if let Some(edits) = edits {
+        let knobs = fin_container::mux::knobs::TrackKnobs {
+            edits: Some(edits),
+            ..Default::default()
+        };
+        w.set_knobs(a, knobs);
+    }
+    for p in &packets {
+        w.write(a, &p.data, p.pts, p.dts, e.frame_size(), true)
+            .unwrap();
+    }
+    let path = dir.join(name);
+    std::fs::write(&path, w.finish().unwrap().into_inner()).unwrap();
+    (path, len.priming as u64)
+}
+
+/// MEDIAIO-1: audio after a 0.5 s empty edit reaches the mixer 0.5 s in (24,000 frames of
+/// silence, then the audio), as the video beside it does; it played 0.5 s early before.
+#[test]
+fn an_initial_empty_edit_delays_the_feed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (plain, priming) = opus_mp4(tmp.path(), "plain.mp4", None);
+    let edits = vec![(24_000, None), (48_000, Some(priming))];
+    let (delayed, _) = opus_mp4(tmp.path(), "delayed.mp4", Some(edits));
+    let plain = stream(open(&plain, PcmRecipe::Pcm48));
+    let s = open(&delayed, PcmRecipe::Pcm48);
+    assert_eq!(s.info().start, 24_000);
+    assert_eq!(s.expected_frames(), Some(72_000));
+    let all = stream(s);
+    assert_eq!(all.len(), 24_000 + plain.len());
+    assert!(all[..24_000].iter().all(|&x| x == 0.0));
+    assert_eq!(&all[24_000..], &plain[..]);
+    // The mixer's reads see the same: silence up to 0.5 s, the tone's first frames after.
+    let mut s = open(&delayed, PcmRecipe::Pcm48);
+    let mut c = Canonical::Stereo(Stereo::default());
+    s.read(23_990, 20, &mut c).unwrap();
+    let got = interleave(&c);
+    assert!(got[..10].iter().all(|&x| x == 0.0));
+    assert_eq!(&got[10..], &plain[..10]);
+}

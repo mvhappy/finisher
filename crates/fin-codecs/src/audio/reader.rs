@@ -1,7 +1,8 @@
 //! `AudioReader` (6C plan Task 12, spec §8.1): a file's first audio track as interleaved `f32`
 //! at the source's own rate, in its own channel order with its [`ChannelLayout`], from the first
 //! audible sample to the last. MP4/MOV/M4A go through `fin-container` (its limits; the reader
-//! trims `AudioTrackInfo`'s priming and padding); WAV, AIFF, CAF, FLAC, Ogg and MP3 through
+//! presents the track's edit-list runs: priming, cuts and padding dropped, an empty edit's
+//! silence padded, MEDIAIO-1); WAV, AIFF, CAF, FLAC, Ogg and MP3 through
 //! symphonia's format readers (which trim their own delay and padding, gapless; Ogg Opus is
 //! trimmed here from its granule positions, `ogg_opus`). It never resamples or downmixes: the
 //! worker does, with `fin-audio` (Decision 3).
@@ -30,7 +31,7 @@ use super::mp4;
 use super::ogg_opus::{self, OpusStart};
 use super::registry::{open_audio_decoder, symphonia_decodes};
 use super::sniff::{Kind, mp3_exact, ogg_end, sniff, wave_layout};
-use super::symphonia::{BACKEND, SymphoniaDecoder, codec_of, error, guarded};
+use super::symphonia::{BACKEND, SymphoniaDecoder, codec_of, error, fourcc, guarded};
 use super::traits::{AudioConfig, AudioDecoder, DecodedAudio, SymphoniaParams};
 use super::trim::Trim;
 use crate::traits::BackendId;
@@ -125,6 +126,8 @@ pub struct AudioReader {
     exact: bool,
     /// Frames decoded, before trimming.
     decoded: u64,
+    /// The layout of the chunk the trim holds.
+    chunk_layout: ChannelLayout,
     max_frames: u64,
     trim: Trim,
     out: u64,
@@ -163,22 +166,6 @@ fn corrupt_unless_typed(e: CoreError, kind: Kind) -> CoreError {
             format!("the {} file could not be read: {}", kind.name(), e.message),
         )
         .with_details(json!({ "at": "header", "format": kind.name() })),
-    }
-}
-
-/// The four-character code an MP4 sample entry would have for `codec` (non-MP4 sources).
-fn fourcc(codec: AudioCodec) -> &'static str {
-    match codec {
-        AudioCodec::Aac => "mp4a",
-        AudioCodec::Opus => "Opus",
-        AudioCodec::Mp3 => ".mp3",
-        AudioCodec::Flac => "fLaC",
-        AudioCodec::Alac => "alac",
-        AudioCodec::Pcm => "lpcm",
-        AudioCodec::Ac3 => "ac-3",
-        AudioCodec::Eac3 => "ec-3",
-        AudioCodec::Vorbis => "vorb",
-        AudioCodec::Other => "????",
     }
 }
 
@@ -236,7 +223,8 @@ impl AudioReader {
         r: R,
         limits: &AudioLimits,
     ) -> Result<Self, CoreError> {
-        let (src, info, config, total) = mp4::open(r, &limits.container)?;
+        let (src, info, config, runs, presented, total) = mp4::open(r, &limits.container)?;
+        let trim = Trim::runs(&runs, presented)?;
         // Untrusted edit lists: priming and padding must fit what the track holds, and what it
         // holds (all of which may be decoded) must fit the budget.
         let (priming, padding) = (info.priming as u64, info.padding as u64);
@@ -260,10 +248,7 @@ impl AudioReader {
         }
         let dec = open_audio_decoder(&info, &AudioConfig::Record(config))?;
         Ok(AudioReader {
-            trim: Trim {
-                skip: priming,
-                left: Some(total - priming - padding),
-            },
+            trim,
             info,
             kind: Kind::Mp4,
             packets: Packets::Mp4 {
@@ -272,9 +257,10 @@ impl AudioReader {
                 buf: Vec::new(),
             },
             layout: None,
-            declared: Some(total - priming - padding),
+            declared: Some(presented),
             exact: false,
             decoded: 0,
+            chunk_layout: ChannelLayout::default(),
             max_frames: 0,
             out: 0,
             ended: false,
@@ -318,6 +304,7 @@ impl AudioReader {
             channels: params.channels.as_ref().map_or(0, |c| c.count()) as u16,
             priming: track.delay.unwrap_or(0),
             padding: track.padding.unwrap_or(0),
+            start: 0,
         };
         // An untagged MP3's length is guessed from its first frames' bitrate: no stated length.
         // LAME delay or padding means symphonia read a tag `mp3_exact` missed (past junk).
@@ -347,13 +334,7 @@ impl AudioReader {
                 track: id,
                 dec,
             };
-            (
-                p,
-                Trim {
-                    skip,
-                    left: declared,
-                },
-            )
+            (p, Trim::span(skip, declared))
         } else {
             check_bounds(&info, declared, limits)?;
             symphonia_decodes(info.codec)?;
@@ -374,6 +355,7 @@ impl AudioReader {
             declared,
             exact,
             decoded: 0,
+            chunk_layout: ChannelLayout::default(),
             max_frames: 0,
             trim,
             out: 0,
@@ -412,35 +394,43 @@ impl AudioReader {
         audio_backend(self.backend().0).map_or(VendorClass::Plugin, |b| b.class)
     }
 
-    /// The next decoded frames, `None` after the last. Priming and padding are already trimmed;
-    /// `pts` counts frames from the first audible one. After an error the reader is done.
+    /// The next decoded frames, `None` after the last. Priming and padding are already trimmed
+    /// and an empty edit's silence padded; `pts` counts frames from source time 0. After an
+    /// error the reader is done.
     // The frozen interface's name; fallible, so not `Iterator::next`.
     #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Result<Option<DecodedAudio>, CoreError> {
-        while !self.ended {
-            let step = match self.read() {
-                Ok(Some(d)) => self.emit(d),
+        loop {
+            if let Some(pcm) = self.trim.pop() {
+                return self
+                    .number(pcm)
+                    .map(Some)
+                    .inspect_err(|_| self.ended = true);
+            }
+            if self.ended {
+                return Ok(None);
+            }
+            if self.trim.done() {
+                // The presented length is reached: the rest is padding, not decoded.
+                self.ended = true;
+                return self.finish().map(|()| None);
+            }
+            match self
+                .read()
+                .and_then(|d| d.map(|d| self.accept(d)).transpose())
+            {
+                Ok(Some(())) => {}
                 Ok(None) => {
                     self.ended = true;
                     return self.finish().map(|()| None);
                 }
-                Err(e) => Err(e),
-            };
-            if self.trim.done() {
-                // The presented length is reached: the rest is padding, not decoded.
-                self.ended = true;
-            }
-            match step {
-                Ok(Some(out)) => return Ok(Some(out)),
-                Ok(None) if self.ended => return self.finish().map(|()| None),
-                Ok(None) => {}
                 Err(e) => {
                     self.ended = true;
+                    self.trim.clear();
                     return Err(e);
                 }
             }
         }
-        Ok(None)
     }
 
     /// The next decoded chunk from the source, before trimming; `None` at the end.
@@ -502,8 +492,8 @@ impl AudioReader {
         }
     }
 
-    /// Checks, trims and numbers one chunk; `None` when trimming left nothing.
-    fn emit(&mut self, mut d: DecodedAudio) -> Result<Option<DecodedAudio>, CoreError> {
+    /// Checks one decoded chunk, counts it against the budget and hands it to the trim.
+    fn accept(&mut self, mut d: DecodedAudio) -> Result<(), CoreError> {
         let n = d.layout.channels();
         if n != self.info.channels as usize || d.rate != self.info.sample_rate {
             return Err(CoreError::new(
@@ -527,18 +517,26 @@ impl AudioReader {
                 self.max_frames / rate,
             ));
         }
-        d.interleaved = self.trim.push(&d.interleaved, n);
-        let frames = (d.interleaved.len() / n) as u64;
-        if frames == 0 {
-            return Ok(None);
-        }
-        d.pts = self.out as i64;
+        self.trim.push(d.interleaved, n);
+        self.chunk_layout = d.layout;
+        Ok(())
+    }
+
+    /// Numbers frames the trim handed out.
+    fn number(&mut self, pcm: Vec<f32>) -> Result<DecodedAudio, CoreError> {
+        let frames = (pcm.len() / self.chunk_layout.channels().max(1)) as u64;
+        let d = DecodedAudio {
+            interleaved: pcm,
+            layout: self.chunk_layout.clone(),
+            rate: self.info.sample_rate,
+            pts: self.out as i64,
+        };
         self.out += frames;
         if self.out > self.max_frames {
             let rate = self.info.sample_rate as u64;
             return Err(limit("maxSeconds", self.out / rate, self.max_frames / rate));
         }
-        Ok(Some(d))
+        Ok(d)
     }
 
     /// At the end: a container that stated its length must have delivered all of it.

@@ -229,3 +229,19 @@ impl AudioDecoder for SymphoniaDecoder {
 pub(crate) fn channels_for(n: u16) -> Option<Channels> {
     Position::from_wave_channel_count(n as u32).map(Channels::Positioned)
 }
+
+/// The four-character code an MP4 sample entry would have for `codec` (non-MP4 sources).
+pub(super) fn fourcc(codec: AudioCodec) -> &'static str {
+    match codec {
+        AudioCodec::Aac => "mp4a",
+        AudioCodec::Opus => "Opus",
+        AudioCodec::Mp3 => ".mp3",
+        AudioCodec::Flac => "fLaC",
+        AudioCodec::Alac => "alac",
+        AudioCodec::Pcm => "lpcm",
+        AudioCodec::Ac3 => "ac-3",
+        AudioCodec::Eac3 => "ec-3",
+        AudioCodec::Vorbis => "vorb",
+        AudioCodec::Other => "????",
+    }
+}

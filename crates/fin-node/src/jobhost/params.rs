@@ -4,8 +4,9 @@
 use fin_jobs::KindParams;
 use fin_jobs::kinds::{find, schema_as, validate_as};
 use fin_media::jobs::{
-    CapabilitiesParams, ListenParams, LookParams, PcmParams, ProbeDeepParams, ProxyParams,
-    ShaderCacheParams, SvgCheckParams, ThumbsParams, WaveParams,
+    CapabilitiesParams, ListenParams, LookParams, MatteEncodeParams, PcmParams, ProbeDeepParams,
+    ProxyParams, RenderParams, ShaderCacheParams, SvgCheckParams, TestMatteProducerParams,
+    ThumbsParams, WaveParams,
 };
 use napi_derive::napi;
 use serde_json::{Value, json};
@@ -101,7 +102,42 @@ static MEDIA: &[KindParams] = &[
         validate: validate_as::<SvgCheckParams>,
         schema: schema_as::<SvgCheckParams>,
     },
+    KindParams {
+        kind: "media.render",
+        version: 1,
+        validate: validate_render,
+        schema: schema_as::<RenderParams>,
+    },
+    KindParams {
+        kind: "media.matteEncode",
+        version: 1,
+        validate: validate_as::<MatteEncodeParams>,
+        schema: schema_as::<MatteEncodeParams>,
+    },
+    KindParams {
+        kind: "media.testMatteProducer",
+        version: 1,
+        validate: validate_as::<TestMatteProducerParams>,
+        schema: schema_as::<TestMatteProducerParams>,
+    },
 ];
+
+/// `RenderParams`, then the checks serde cannot make (6E Task 13): the range, the digest, the
+/// output name, the destination's spelling, the template re-parsed; the plan samples and the
+/// audio plan are the kind's `prepare`'s.
+fn validate_render(params: &Value) -> Result<Value, Vec<String>> {
+    let filled = validate_as::<RenderParams>(params)?;
+    let p: RenderParams =
+        serde_json::from_value(filled.clone()).map_err(|e| vec![e.to_string()])?;
+    p.check().map_err(|e| vec![e.message])?;
+    if !p.plan_samples.is_empty() || p.audio_plan.is_some() {
+        return Err(vec![
+            "params.planSamples, params.audioPlan: computed by the kind's prepare; leave them out"
+                .to_string(),
+        ]);
+    }
+    Ok(filled)
+}
 
 /// `WaveParams`, then a named asset and well-formed keys (6C Task 19).
 fn validate_wave(params: &Value) -> Result<Value, Vec<String>> {
