@@ -19,7 +19,9 @@
 // - **A child** (7B Decision 17, `parent` given): its role must be in the parent role's
 //   `spawn.roles` (`ROLE_UNKNOWN` otherwise, also with no role named); its mode at most the
 //   parent's and the role's ceiling (`MODE_INVALID`; the default is the role's, lowered to the
-//   parent's); its harness and preset the parent's unless given. Its budget here is the role's,
+//   parent's); its harness and preset the parent's unless given. An agent's child may name only
+//   its parent's harness or `builtin`, and only its parent's provider (readiness audit AGENT-6,
+//   `childReach`: `INVALID_REQUEST {reason: childHarness|childProvider}`); a person's may name any. Its budget here is the role's,
 //   lowered by the request; the runtime carves it from the parent's (Task 7, `carve.ts`).
 import type { Harness, Mode, Principal, Session, Weights } from "@finisher/contracts";
 import { finError } from "../errors.ts";
@@ -65,7 +67,7 @@ function modelUnknown(model: string | undefined, reason: string, fix: string): n
 
 export function sessionPlanner(deps: PlannerDeps): SessionPlanner {
   return {
-    async plan(req: StartRequest, _by: Principal, parent?: Session): Promise<SessionPlan> {
+    async plan(req: StartRequest, by: Principal, parent?: Session): Promise<SessionPlan> {
       const roleName = req.role ?? (parent === undefined ? "editor" : "");
       if (parent !== undefined) childRole(deps.roles, parent, roleName);
       const role = deps.roles.get(roleName) ?? roleUnknown(roleName, deps.roles);
@@ -78,6 +80,7 @@ export function sessionPlanner(deps: PlannerDeps): SessionPlanner {
       }
       const harness = req.harness ?? parent?.harness ?? "builtin";
       if (!deps.harnesses().has(harness)) harnessUnknown(harness);
+      if (parent !== undefined && by.human !== true) childReach(parent, harness, req.provider);
       const budget = budgetFor(role, req.budget);
       const base = { harness, role: role.name, mode, budget, tools: role.tools.allow };
       if (harness === "fake") {
@@ -104,6 +107,39 @@ export function sessionPlanner(deps: PlannerDeps): SessionPlanner {
       return { ...base, provider: "openrouter", model, weights: info.weights as Weights };
     },
   };
+}
+
+/** The provider a session of `harness` uses: the CLIs' own, the test harness's `local`, else the built-in preset. */
+function providerOf(harness: Harness, preset: string | undefined, parent: Session | undefined): string {
+  if (harness === "claudeCode") return "anthropic";
+  if (harness === "codex") return "openai";
+  if (harness === "fake") return "local";
+  return preset ?? (parent?.provider === "local" ? "local" : "openrouter");
+}
+
+/**
+ * A child an agent starts (readiness audit AGENT-6, spec §6.3): its parent's harness or `builtin`,
+ * and its parent's provider, so a session cannot start one that sends project data elsewhere or
+ * spends money nobody chose. A person starting a child is not bound by it.
+ */
+function childReach(parent: Session, harness: Harness, preset: string | undefined): void {
+  if (harness !== parent.harness && harness !== "builtin") {
+    throw finError(
+      "INVALID_REQUEST",
+      `a child of a ${parent.harness} session runs on ${parent.harness} or builtin, not ${harness}`,
+      { field: "harness", reason: "childHarness", harness, parentHarness: parent.harness },
+      `spawn it without naming a harness, or ask a person to start a ${harness} session`,
+    );
+  }
+  const provider = providerOf(harness, preset, parent);
+  if (provider !== parent.provider) {
+    throw finError(
+      "INVALID_REQUEST",
+      `a child of a session on ${parent.provider} uses ${parent.provider}, not ${provider}`,
+      { field: "provider", reason: "childProvider", provider, parentProvider: parent.provider },
+      `spawn it without naming a provider (or with ${parent.provider}), or ask a person to start one on ${provider}`,
+    );
+  }
 }
 
 const lower = (a: Mode, b: Mode): Mode => (MODE_RANK[a] <= MODE_RANK[b] ? a : b);

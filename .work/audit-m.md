@@ -5,15 +5,16 @@
 - AGENT-6: a spawned child keeps to its parent's harness/provider unless a person starts it.
 
 ## Status
-- AGENT-5: tests (test/agent-path-rules.test.ts) and fix (src/agent/path-rules.ts) written; red/green run pending.
-- AGENT-6: test (test/agent-child-harness.test.ts) written; fix in planner.ts pending.
+- AGENT-5: done (path-rules.ts; test red 10, green).
+- AGENT-6: done (planner.ts childReach; test red 2, green).
 - Spec §6.3 and §7.4 written.
 
 ## Next step
-- Run both test files red, then green; full set; merge home/sp4c-edit-breadth; push.
+- Full set; merge home/sp4c-edit-breadth; push.
 
 ## Blockers/questions
 - none
 
 ## Last verification
 - tsc --noEmit (apps/finisherd): clean.
+- vitest agent-path-rules, agent-child-harness, agent-permissions, agent-claude-permissions: 46 passed, 16 skipped (fake CLI absent).
