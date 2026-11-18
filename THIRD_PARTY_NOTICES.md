@@ -930,8 +930,10 @@ status: used (sub-project 6C, Task 10), as Cargo dependencies; no code is copied
   default features only (no C reference tests);
 - `dasp_frame` and `dasp_sample` 0.11.0 (MIT OR Apache-2.0): `ebur128`'s sample and frame types.
 
-## symphonia — `fin-codecs` (audio containers and decoders, MPL-2.0)
-status: used (sub-project 6C, Task 12), as Cargo dependencies, unmodified; no code is copied.
+## symphonia — `fin-codecs` and `fin-probe` (audio containers and decoders, MPL-2.0)
+status: used (sub-project 6C, Tasks 12 and 17), as Cargo dependencies, unmodified; no code is
+copied. `fin-probe` (and so `fin-node`, which probes in-process) takes the features `aiff`, `caf`,
+`flac`, `ogg` and `mp3` for their format readers only (6C Decision 14; no decoder is opened there).
 `symphonia` 0.6.1 is built with `default-features = false` and the features `wav`, `aiff`,
 `flac`, `ogg`, `vorbis`, `mp3`, `alac`, `caf` and `pcm` (never `opt-simd*`, so `rustfft` is not
 in the tree), plus `aac` (symphonia's AAC-LC decoder, `symphonia-codec-aac`) **on Linux targets
@@ -1100,6 +1102,9 @@ VideoToolbox and Media Foundation backends (plan Tasks 4–7) are not built. No 
 listed here; none is distributed. The OS components (VideoToolbox, CoreMedia, Media Foundation)
 are listed with `provider: os` in `third_party/runtime.json` instead (a deviation from 6B-1 plan
 Task 22, which named them for this file).
+`objc2-audio-toolbox` and `objc2-core-audio-types` (macOS only) are declared by `fin-codecs` for
+AudioToolbox's AAC decoder and encoder (sub-project 6C plan Task 15); AudioToolbox itself is
+listed in `third_party/runtime.json` (`provider: os`).
 
 - MIT OR Apache-2.0 (134):
   `allocator-api2` 0.2.21, `anstyle` 1.0.14, `arrayvec` 0.7.8, `ash` 0.38.0+1.3.281,
@@ -1162,8 +1167,9 @@ Task 22, which named them for this file).
 - Unlicense OR MIT (8):
   `aho-corasick` 1.1.5, `jiff-core` 0.1.1, `jiff-static` 0.2.38, `jiff-tzdb-platform` 0.1.3,
   `jiff-tzdb` 0.1.9, `memchr` 2.8.3, `termcolor` 1.4.1, `winapi-util` 0.1.11.
-- Zlib OR Apache-2.0 OR MIT (10):
-  `bytemuck_derive` 1.12.1, `bytemuck` 1.25.2, `objc2-core-foundation` 0.3.2,
+- Zlib OR Apache-2.0 OR MIT (12):
+  `bytemuck_derive` 1.12.1, `bytemuck` 1.25.2, `objc2-audio-toolbox` 0.3.2,
+  `objc2-core-audio-types` 0.3.2, `objc2-core-foundation` 0.3.2,
   `objc2-core-graphics` 0.3.2, `objc2-core-media` 0.3.2, `objc2-core-video` 0.3.2,
   `objc2-metal` 0.3.2, `objc2-quartz-core` 0.3.2, `objc2-video-toolbox` 0.3.2,
   `tinyvec` 1.13.3.

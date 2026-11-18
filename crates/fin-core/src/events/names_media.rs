@@ -20,8 +20,9 @@ pub static MEDIA_CODECS: NameTable = NameTable::new(
     &["av1", "h264", "hevc", "vp9", "vp8", "prores", "none"],
 );
 
-/// Video codec profiles (`fin-media`'s `jobs::Profile`, camel case): a capability row's
-/// `profile` (`other` is the table's own fallback).
+/// Video codec profiles (`fin-media`'s `jobs::Profile`, camel case) and audio ones
+/// (`jobs::AudioProfile`: `heAac`): a capability row's `profile` (`other` is the table's own
+/// fallback).
 pub static MEDIA_PROFILES: NameTable = NameTable::new(
     "MEDIA_PROFILES",
     &[
@@ -36,6 +37,7 @@ pub static MEDIA_PROFILES: NameTable = NameTable::new(
         "main422_10",
         "proRes422",
         "proRes4444",
+        "heAac",
     ],
 );
 

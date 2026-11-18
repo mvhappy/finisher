@@ -6,8 +6,7 @@
 //! journal records the code and batch only (Task 19); the text is the answer's.
 //!
 //! The Windows rows (HEVC Video Extensions, the AV1 extension, the Media Feature Pack, LTSC,
-//! a GPU driver for decode) are here as text so the Media Foundation probe (`probe/mf.rs`,
-//! owed to a Windows 11 host) only has to emit them. The LTSC row says "may lack" until an
+//! a GPU driver for decode) are emitted by the Media Foundation probe (`probe/mf.rs`). The LTSC row says "may lack" until an
 //! LTSC host verifies the list (plan Task 21 row 6).
 
 use fin_media::jobs::{Batch, Direction, Guidance, GuidanceCode};
@@ -40,9 +39,11 @@ pub enum Gap {
     H264ExportPluginLinux,
     /// Linux H.264, HEVC and VP9 decode: VA-API (and libvpx for VP9) come with 6B-2.
     LinuxDecodeLater,
-    /// macOS and Windows AAC: the OS codec comes with 6C's AudioToolbox and Media Foundation
-    /// tasks (Linux AAC is built, 6C Decision 9).
+    /// Windows AAC: the OS codec comes with 6C's Media Foundation task (16); Linux AAC-LC is
+    /// built (6C Decision 9) and macOS's is AudioToolbox (6C Task 15).
     OsAacLater,
+    /// HE-AAC decode on Linux: symphonia decodes AAC-LC only (6C Decision 9).
+    HeAacPluginLinux,
 }
 
 /// Every gap, in declaration order.
@@ -59,6 +60,7 @@ pub const GAPS: &[Gap] = &[
     Gap::H264ExportPluginLinux,
     Gap::LinuxDecodeLater,
     Gap::OsAacLater,
+    Gap::HeAacPluginLinux,
 ];
 
 /// One row of the table.
@@ -173,6 +175,12 @@ pub const fn row(gap: Gap) -> GuidanceRow {
             Some(Batch::B6c),
             BOTH,
             "AAC on this OS arrives with the audio batch's OS codec (sub-project 6C)",
+        ),
+        Gap::HeAacPluginLinux => r(
+            C::CodecPlugin,
+            None,
+            DECODE,
+            "Linux decodes AAC-LC only: the codec plugin decodes HE-AAC and HE-AAC v2",
         ),
     }
 }
