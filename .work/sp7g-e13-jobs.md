@@ -9,10 +9,11 @@ Plan 7G Task 13: `jobs.submit` in the modes, the long-render rule live, the unli
 - Follow-ups in Gitea #20 (render minutes at one head) and #21 (plan sessions and plugin guards; separate branch after this merges).
 
 ## Next step
-- Run the full set on the merged tree; then hand back to the coordinator for merge.
+- Finish the full set on the merged tree (pnpm test, gates, build:test, e2e, sandbox:suite); then hand back for merge.
 
 ## Blockers/questions
-- None.
+- None in the code.
 
 ## Last verification
-- 2026-11-18: `tsc -p apps/finisherd` clean; full set pending (disk under 25 GB at the start).
+- 2026-11-18: fmt, clippy `-D warnings`, fin-node build and build:test pass; changed test files pass.
+- cargo test --workspace: only `fin-workers` `sleep_echo_and_flood` failed (lock fd 3 leaked by `flock` without `-o`); passes 14/14 with the fd closed.
