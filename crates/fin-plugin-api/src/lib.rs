@@ -2,13 +2,15 @@
 //! manifest (`finisher-plugin.json`), closed permissions and the risks people see, permission
 //! diffs, licence classes, the contribution kinds this host consumes, the Rust validation of a
 //! manifest against the files of its package, the plugin protocol's types ([`protocol`]) and
-//! the command argument schema subset ([`schema_subset`]).
+//! the command argument schema subset ([`schema_subset`], from the leaf crate
+//! `fin-schema-subset`).
 //!
 //! No I/O, clock, environment or randomness: package files come in through
 //! [`validate::PackageFiles`], and the checks of contributed content (font catalogs, caption
 //! styles) that need other crates come in through [`validate::ContentChecks`], which
 //! `fin-node` implements over `fin-fonts`, `fin-core` and `fin-media` (format templates). Of our crates it depends on
-//! `fin-core` only (for the ops a command returns), and it builds for `wasm32-unknown-unknown`.
+//! `fin-core` (for the ops a command returns) and `fin-schema-subset` only, and it builds for
+//! `wasm32-unknown-unknown`.
 
 pub mod approval;
 pub mod content_ref;
@@ -20,7 +22,8 @@ pub mod permission;
 pub mod protocol;
 pub mod risk;
 pub mod schema;
-pub mod schema_subset;
+/// The argument and slot schema subset, from its leaf crate (audit PLUG-8).
+pub use fin_schema_subset as schema_subset;
 pub mod validate;
 
 pub use approval::{Approval, Reapproval, reapproval_reasons, requires_reapproval};

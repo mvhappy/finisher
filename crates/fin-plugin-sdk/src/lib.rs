@@ -25,7 +25,7 @@
 //!     fn command(&mut self, host: &Host, call: CommandCall) -> Result<CommandOut, PluginError> {
 //!         match call.name.as_str() {
 //!             "count-timelines" => {
-//!                 let project = host.snapshot()?;
+//!                 let project = host.snapshot()?.into_project()?;
 //!                 Ok(CommandOut::Data { value: json!(project.timelines.len()) })
 //!             }
 //!             _ => Err(call.unknown()),
@@ -50,6 +50,7 @@ pub mod host;
 mod macros;
 pub mod prelude;
 pub mod runtime;
+pub mod snapshot;
 
 pub use command::{CommandCall, Plugin};
 pub use fin_plugin_api::protocol::calls::{Header, HttpMethod, HttpRequest, LogLevel as Level};
@@ -59,6 +60,7 @@ pub use fin_plugin_api::protocol::{
 };
 pub use hook::HookCall;
 pub use host::{Host, HttpResponse, http_get};
+pub use snapshot::{SetAside, Snapshot};
 
 /// Re-exported so a plugin builds ops and reads snapshots without its own dependency.
 pub use fin_core;

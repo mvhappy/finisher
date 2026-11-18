@@ -1485,6 +1485,13 @@ export type CommandOut =
   | {
       kind: "tx";
       ops: Op[];
+      /**
+       * The model schema the ops are written in: the plugin's own fin-core (or core-types),
+       * which the SDKs stamp (audit PLUG-1). The host accepts its own schema and an older
+       * one whose steps up are identities for client ops, as for a client's transaction;
+       * any other is `SCHEMA_VERSION`. Absent: the host's own.
+       */
+      schemaVersion?: number;
     }
   | {
       kind: "data";
@@ -1548,7 +1555,9 @@ export type HookEvent =
  */
 export type HookOnTimeout = "allow" | "block";
 /**
- * Every key of spec §4.2, consumed or not.
+ * Every key of spec §4.2, consumed or not. The UI kinds sit under `contributes.ui`, one key
+ * per surface (first-class spec §3.13, §5.3), and are named `ui.<surface>`; `fileCommands`
+ * replaced the cut `importers` (§3.11; audit PLUG-6).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ContributionKind".
@@ -1576,10 +1585,19 @@ export type ContributionKind =
   | "qaProfiles"
   | "duckingRules"
   | "editPresets"
-  | "ui"
+  | "ui.surfaces"
+  | "ui.inspectors"
+  | "ui.overlays"
+  | "ui.railItems"
+  | "ui.menus"
+  | "ui.keybindings"
+  | "ui.keymaps"
+  | "ui.themes"
+  | "ui.layouts"
+  | "ui.panels"
   | "agentProviders"
   | "slots"
-  | "importers"
+  | "fileCommands"
   | "embedders";
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -2104,6 +2122,22 @@ export type HelloRole = "worker" | "helper";
  * via the `definition` "PlacementOutcome".
  */
 export type PlacementOutcome = "clean" | "relocated" | "conflict";
+/**
+ * The session's harness as the hook protocol carries it: one this build knows, or a newer
+ * host's kept as sent (review of audit PLUG-1: a new harness must not fail an older plugin's
+ * decode, which would fail its blocking hooks closed). fin-core's [`Harness`] stays closed.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "HookHarness".
+ */
+export type HookHarness = Harness | string;
+/**
+ * The session's mode as the hook protocol carries it: as [`HookHarness`], for [`AgentMode`].
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "HookMode".
+ */
+export type HookMode = AgentMode | string;
 /**
  * A hook's answer (Decision 2): one JSON object on stdout, or a `plugin.hook` job's result.
  *
@@ -8665,9 +8699,9 @@ export interface HookRequest {
  * via the `definition` "HookSession".
  */
 export interface HookSession {
-  harness: Harness;
+  harness: HookHarness;
   id: string;
-  mode: AgentMode;
+  mode: HookMode;
   /**
    * The session's role name.
    */
