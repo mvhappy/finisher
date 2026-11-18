@@ -120,9 +120,10 @@ impl Host {
     /// fetched and joined. Each page must name its own index, the same page count (at least 1)
     /// and the job's `rev` (a hook job pins none: the first page's); otherwise `PLUGIN_PROTOCOL {reason: snapshotPage | snapshotPages |
     /// snapshotRev, page, expected, got}`; joined bytes that are not a project
-    /// `{reason: snapshotJson}`. A project of a newer model schema than this SDK's is read
-    /// with this SDK's vocabulary: what it does not know is set aside, never mapped to a known
-    /// value ([`crate::snapshot`]).
+    /// `{reason: snapshotJson}`. A project of a newer model schema than this SDK's is read by
+    /// whole entities: one this build cannot decode is set aside, never kept in part or mapped
+    /// to a known value, and [`Snapshot::project`](crate::snapshot::Snapshot::project) then
+    /// refuses unless the partial project is asked for ([`crate::snapshot`]).
     pub fn snapshot(&self) -> Result<crate::snapshot::Snapshot, PluginError> {
         let method = HostMethod::ProjectSnapshot;
         let mut bytes = Vec::new();

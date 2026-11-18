@@ -25,7 +25,7 @@
 //!     fn command(&mut self, host: &Host, call: CommandCall) -> Result<CommandOut, PluginError> {
 //!         match call.name.as_str() {
 //!             "count-timelines" => {
-//!                 let project = host.snapshot()?;
+//!                 let project = host.snapshot()?.into_project()?;
 //!                 Ok(CommandOut::Data { value: json!(project.timelines.len()) })
 //!             }
 //!             _ => Err(call.unknown()),

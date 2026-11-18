@@ -22,8 +22,6 @@ fin-shm = { path = "../fin-shm", optional = true }
 base64 = "0.23"
 serde = "1"
 serde_json = "1"
-# The model vocabulary a snapshot is read with: the JSON Schema of this build's `Project` (PLUG-1).
-schemars = "1"
 
 [dev-dependencies]
 # The tests cover `files` too.

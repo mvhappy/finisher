@@ -30,7 +30,7 @@ impl Plugin for TestPlugin {
                 "plugin": host.context().plugin.id.to_string(),
             }),
             "snapshot" => {
-                let p = host.snapshot()?;
+                let p = host.snapshot()?.into_project()?;
                 json!({ "name": p.name, "items": p.timelines[0].tracks[0].items.len() })
             }
             "view" => json!(host.view(Some(100))?),

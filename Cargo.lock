@@ -1486,7 +1486,6 @@ dependencies = [
  "fin-plugin-api",
  "fin-plugin-sdk",
  "fin-shm",
- "schemars",
  "serde",
  "serde_json",
  "tempfile",
