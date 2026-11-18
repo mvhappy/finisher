@@ -196,6 +196,15 @@ describe("plugin commands", () => {
     const newer = errorOf(await r.runCommand("edit", { out: at(SCHEMA_VERSION + 1, 7) }));
     expect(newer?.code).toBe("PLUGIN_TX_INVALID");
     expect((newer?.details as { problems: Array<{ code: string; details: unknown }> }).problems[0]).toMatchObject({ code: "SCHEMA_VERSION", details: { expected: SCHEMA_VERSION, actual: SCHEMA_VERSION + 1 } });
+    // A plugin at a newer schema whose ops this host cannot even decode (a new op, or a new
+    // value in a known one) gets the same answer, not PLUGIN_PROTOCOL.
+    for (const op of [{ op: "hologram.add", id: "$h" }, { op: "item.delete", item: "c1", mode: "warp" }]) {
+      const e = errorOf(await r.runCommand("edit", { out: JSON.stringify({ kind: "tx", ops: [op], schemaVersion: SCHEMA_VERSION + 1 }) }));
+      expect(e?.code).toBe("PLUGIN_TX_INVALID");
+      const problem = (e?.details as { problems: Array<{ code: string; details: unknown; fix?: string }> }).problems[0];
+      expect(problem).toMatchObject({ code: "SCHEMA_VERSION", details: { expected: SCHEMA_VERSION, actual: SCHEMA_VERSION + 1 } });
+      expect(problem?.fix).toMatch(/rebuild/);
+    }
     // Schema 1 predates plugins and its step up is not an identity.
     expect((errorOf(await r.runCommand("edit", { out: at(1, 8) }))?.details as { problems: Array<{ code: string }> }).problems[0]?.code).toBe("SCHEMA_VERSION");
     expect(await r.head()).toBe(head);

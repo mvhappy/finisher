@@ -133,6 +133,21 @@ struct CommandTxFields {
     via: Via,
 }
 
+/// `SCHEMA_VERSION` for a plugin's ops of model schema `at` when this host does not read them:
+/// it reads its own schema and an older one whose steps up are identities for client ops
+/// (`client_tx_upgrades`); a newer one, or another older one, it cannot (audit PLUG-1).
+fn unread_schema(at: u64) -> Option<CoreError> {
+    let read = u32::try_from(at).is_ok_and(|v| v == SCHEMA_VERSION || client_tx_upgrades(v));
+    (!read).then(|| {
+        CoreError::new(
+            "SCHEMA_VERSION",
+            format!("the plugin's ops are of model schema {at}; this host reads {SCHEMA_VERSION}"),
+        )
+        .with_details(json!({ "expected": SCHEMA_VERSION, "actual": at }))
+        .with_fix("rebuild the plugin against this host's SDK")
+    })
+}
+
 /// `pluginCommandOutcome`: decodes a `plugin.command` job's result (`CommandOut`) and, for a
 /// transaction, builds it on `txJson`'s fields (`via` the host's) and applies it to the
 /// project the plugin saw (`projectJson`, at `baseRev`): `{ok: true, kind: "data", value}`,
@@ -151,6 +166,15 @@ pub fn plugin_command_outcome(
                 Ok(v) => v,
                 Err(e) => return Ok(protocol(e).to_string()),
             };
+            // The model schema is read before the ops are decoded: ops of a schema this host
+            // does not read (a newer one may hold an op or a value it does not know) are
+            // `SCHEMA_VERSION` with the fix, never a protocol error (audit PLUG-1).
+            if sent["kind"] == "tx"
+                && let Some(at) = sent["schemaVersion"].as_u64()
+                && let Some(e) = unread_schema(at)
+            {
+                return Ok(json!({ "ok": false, "invalid": e }).to_string());
+            }
             let out: CommandOut = match serde_json::from_value(sent.clone()) {
                 Ok(o) => o,
                 Err(e) => return Ok(protocol(e).to_string()),
@@ -163,17 +187,7 @@ pub fn plugin_command_outcome(
                     ops,
                     schema_version,
                 } => {
-                    // Ops in an older model schema are read as this one's only when every step
-                    // up is an identity for client ops; a newer one this host cannot read
-                    // (audit PLUG-1).
-                    let at = schema_version.unwrap_or(SCHEMA_VERSION);
-                    if at != SCHEMA_VERSION && !client_tx_upgrades(at) {
-                        let e = CoreError::new(
-                            "SCHEMA_VERSION",
-                            format!("the plugin's ops are of model schema {at}; this host reads {SCHEMA_VERSION}"),
-                        )
-                        .with_details(json!({ "expected": SCHEMA_VERSION, "actual": at }))
-                        .with_fix("rebuild the plugin against this host's SDK");
+                    if let Some(e) = schema_version.and_then(|at| unread_schema(at.into())) {
                         return Ok(json!({ "ok": false, "invalid": e }).to_string());
                     }
                     ops
