@@ -24,4 +24,5 @@ spec 7 §11.1, arch §8.5 and the plan's Decision 11.
 
 ## Last verification
 - At 526c19d4: `asset_update` 24, `asset_update_history` 2 (+4 ignored), `conflict_rules`
-  23, `ops_fonts` 10: PASS. Interrupted part 1: clippy PASS, fmt FAIL (fixed).
+  23, `ops_fonts` 10: PASS.
+- At 1d0ba871 (pinned 1.99.1): fmt PASS, clippy PASS; workspace tests and part 2 pending.
