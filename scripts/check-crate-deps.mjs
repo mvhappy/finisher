@@ -115,7 +115,11 @@ const AAC_FEATURES = ["aac", "all", "all-codecs"];
 /** The one Linux-gated feature of symphonia (6C Decision 9: Finisher's own AAC code is Linux-only). */
 const AAC_CFG = 'cfg(target_os = "linux")';
 /** Packages no shipped member may reach: `rustfft` is symphonia's `opt-simd-*` path (spec §8.1). */
-const BANNED = [{ name: "rustfft", why: "no FFT crate in the shipped graph: symphonia's opt-simd features are off" }];
+const BANNED = [
+  { name: "rustfft", why: "no FFT crate in the shipped graph: symphonia's opt-simd features are off" },
+  // 6B-2 Global Constraints: libva is never linked (Linux hardware decode is issue #18).
+  ...["cros-libva", "gbm", "gbm-sys", "drm"].map((name) => ({ name, why: "libva, gbm and drm are never linked: Linux hardware decode is issue #18" })),
+];
 
 export function check(doc) {
   const g = new Graph(doc);
@@ -174,12 +178,32 @@ export function check(doc) {
   for (const b of BANNED)
     for (const id of g.members) if (reach(g.name(id)).has(b.name)) breach(g.name(id), b.name, b.why);
   out.push(...ortRules(g));
+  out.push(...crosCodecsRules(g));
   const workers = g.packages.get(g.member("fin-workers"));
   for (const d of workers?.dependencies ?? []) {
     if (d.name !== "fin-fonts" || d.kind === "dev") continue;
     if (d.uses_default_features !== false || (d.features ?? []).includes("fetch"))
       out.push("CRATE_DEPENDENCY: fin-workers takes fin-fonts with its fetcher (use default-features = false; workers never fetch)");
   }
+  return out;
+}
+
+/** The trimmed `cros-codecs` copy has no features (6B-2 OD10): every declaration turns default
+ * features off and enables none, and no resolved `cros-codecs` carries one. */
+function crosCodecsRules(g) {
+  const out = [];
+  const why = "the trimmed copy has no features";
+  for (const id of g.members) {
+    const p = g.packages.get(id);
+    for (const d of p?.dependencies ?? []) {
+      if (d.name !== "cros-codecs" || d.kind === "dev") continue;
+      if (d.uses_default_features !== false) out.push(`CRATE_DEPENDENCY: ${p.name} takes cros-codecs with its default features (set default-features = false; ${why})`);
+      for (const f of d.features ?? []) out.push(`CRATE_DEPENDENCY: ${p.name} takes cros-codecs with its ${f} feature (${why}: the VA-API and stateless backends are deleted)`);
+    }
+  }
+  for (const node of g.nodes ?? [])
+    if (g.name(node.id) === "cros-codecs")
+      for (const f of node.features ?? []) out.push(`CRATE_DEPENDENCY: cros-codecs is built with ${f} (${why}: some member enables it)`);
   return out;
 }
 

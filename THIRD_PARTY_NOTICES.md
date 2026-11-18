@@ -812,8 +812,51 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 ```
 
+## cros-codecs (BSD-3-Clause) — `cros-codecs`, `fin-codecs` (VP9 and AV1 bitstream parsers)
+status: used (sub-project 6B-2, Task 2). **Trimmed copy: VP9 and AV1 parsers only.** Finisher
+vendors `cros-codecs` 0.0.6 (crates.io; upstream `https://github.com/chromeos/cros-codecs`, commit
+`7a4211c5`) in `third_party/cros-codecs/` and patches it in with `[patch.crates-io]`: the VP9 and
+AV1 bitstream parsers and the bit readers they use, with the H.264, HEVC and VP8 modules, the
+decoders, the VA-API and V4L2 backends, the encoders, the tests and every Cargo feature deleted
+(OD1, OD10; `third_party/cros-codecs/UPSTREAM.md` and `PATCHES.md` say what and why, and
+`scripts/check-cros-codecs-trim.mjs` keeps it so). Its `LICENSE` and `Cargo.toml` `license`
+field, read 2026-11-18 before vendoring, are BSD-3-Clause. Each kept file keeps its
+own "Copyright 2022", "2023" or "2024 The ChromiumOS Authors" header (Copyright 2022–2024 The
+ChromiumOS Authors; the `LICENSE` text says 2022). Finisher's own VP9 and AV1 state machines
+(`fin-codecs::stateless`) are written against these parsers and, where ported from upstream's
+decoders, name them in their file headers.
+
+```
+Copyright 2022 The ChromiumOS Authors
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its contributors
+   may be used to endorse or promote products derived from this software without
+   specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
 ## libvpx (BSD-3-Clause)
-status: planned (VP9 decode, sub-batch 6B-2; moved out of 6B-1 by its plan's Decision 16)
+status: planned (VP9 decode on Linux, sub-batch 6B-2 Task 9; moved out of 6B-1 by its plan's Decision 16). Pinned at tag v1.17.0 (2026-08-21, commit 6df3ec34), BSD-3-Clause with the `PATENTS` royalty-free grant (read 2026-11-18 from the tag's `LICENSE` and `PATENTS`); its test vectors under `crates/fin-codecs/tests/data/vp9/` are the project's own, same licence
 
 ## OpenTimelineIO (Apache-2.0) — file format
 status: planned
