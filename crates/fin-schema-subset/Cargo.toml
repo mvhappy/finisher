@@ -11,6 +11,9 @@ description = "The JSON Schema subset of plugin command arguments and slot value
 # `pattern` (8B Decision 13): the linear-time meta regex, already in the tree through globset (no
 # `regex` facade crate; no lazy DFA, so memory is fixed at compile).
 regex-automata = { version = "0.4.18", default-features = false, features = ["std", "syntax", "unicode", "meta", "nfa-pikevm", "nfa-backtrack"] }
+# The pattern's syntax tree, for its engine-independent size (audit PLUG-8 review): the
+# version regex-automata already parses with.
+regex-syntax = { version = "0.8.11", default-features = false, features = ["std"] }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

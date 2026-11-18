@@ -1590,6 +1590,7 @@ name = "fin-schema-subset"
 version = "0.0.0"
 dependencies = [
  "regex-automata",
+ "regex-syntax",
  "schemars",
  "serde",
  "serde_json",

@@ -24,8 +24,11 @@
 //! **Budgets apply only where a schema is admitted** (install, `plugin.pin`; audit PLUG-8): the
 //! automaton sizes they measure belong to the `regex-automata` version, so a schema a project
 //! has pinned is compiled at replay by [`CompiledArgs::pinned`], which checks the subset, the
-//! pattern syntax and [`MAX_PATTERN_BYTES`] (all independent of the engine's sizes) and no
-//! budget. A project that replayed once replays under every later engine.
+//! pattern syntax, [`MAX_PATTERN_BYTES`] and [`MAX_EXPANDED`] (a pattern's size with its
+//! repetitions multiplied out, read from its syntax: all independent of the engine's sizes,
+//! and checked at pin too) and no budget; [`REPLAY_NFA_BYTES`] is only a memory backstop. A
+//! project that replayed once replays under every later engine. `pinned` has no production
+//! caller until slots land (sub-project 8H, first-class spec §3.7).
 //! **Deviation from spec §18.1:** no `jsonschema` crate.
 
 use std::borrow::Cow;
@@ -38,6 +41,8 @@ use serde_json::{Map, Number, Value};
 
 mod args;
 mod pattern;
+
+pub use pattern::{MAX_EXPANDED, REPLAY_NFA_BYTES};
 
 use pattern::{Budget, pattern};
 

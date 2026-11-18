@@ -617,3 +617,34 @@ fn a_pinned_schema_replays_without_the_compile_budget() {
         assert!(CompiledArgs::pinned(&s).is_err());
     }
 }
+
+#[test]
+fn a_pattern_has_a_size_limit_of_its_own() {
+    // Review of PLUG-8: replay compiles a pinned schema with no budget, so nested repetitions
+    // such as this one built a 270 MB automaton. The limit that remains is read from the
+    // pattern's syntax alone (repetitions multiplied out), so it does not depend on the regex
+    // engine's version, and it applies at pin and replay alike.
+    let t = Instant::now();
+    for p in [
+        "(?:(?:a{1000}){1000}){4}",
+        "(?:[a-z]{500}){500}",
+        ".{100000}",
+    ] {
+        let s = one(json!({ "type": "string", "pattern": p }));
+        let e = s.check_pinned().unwrap_err();
+        assert_eq!(e.problem, "pattern", "{p}: {e:?}");
+        assert!(e.message.contains("expands"), "{p}: {e:?}");
+        assert_eq!(s.check().unwrap_err().problem, "pattern", "{p}");
+        assert!(CompiledArgs::pinned(&s).is_err());
+    }
+    assert!(
+        t.elapsed() < Duration::from_secs(2),
+        "took {:?}",
+        t.elapsed()
+    );
+    // Patterns a pin may admit stay well inside it.
+    for p in ["a{4000}", ".{1000}", "^[a-z]{1,8}$", "(?:ab|cd){1,100}"] {
+        let s = one(json!({ "type": "string", "pattern": p }));
+        assert_eq!(s.check_pinned(), Ok(()), "{p}");
+    }
+}
