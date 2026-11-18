@@ -4,7 +4,7 @@
 Harness page + Playwright runner (Chromium, Electron, Electron + open-codecs ffmpeg); smoke specs pass on Linux.
 
 ## Status
-- Done: smoke 17 passed, 1 skipped (Electron-only row on Chromium) via `pnpm --filter @finisher/preview harness -- smoke`.
+- Review round 1 fixed (B1 macOS copy, B2 Linux WebGPU required, optional items). Smoke 17 passed, 1 skipped (Electron-only row on Chromium) via `pnpm --filter @finisher/preview harness -- smoke`.
 - Done: preview vitest 7/7, tsc (src + harness), build-wasm test, 31 non-cargo gate scripts, npm-age.
 
 ## Next step

@@ -187,14 +187,13 @@ async function av1Decode(): Promise<Av1Report> {
 
   const chunks: EncodedVideoChunk[] = [];
   let decoderConfig: VideoDecoderConfig | undefined;
+  let encodeFailure: Error | undefined;
   const encoder = new VideoEncoder({
     output: (chunk, meta) => {
       chunks.push(chunk);
       decoderConfig ??= meta?.decoderConfig;
     },
-    error: (e) => {
-      throw e;
-    },
+    error: (e) => (encodeFailure = e),
   });
   encoder.configure(encoderConfig);
   const canvas = new OffscreenCanvas(CLIP.width, CLIP.height);
@@ -207,8 +206,9 @@ async function av1Decode(): Promise<Av1Report> {
     encoder.encode(frame, { keyFrame: i % 6 === 0 });
     frame.close();
   }
-  await encoder.flush();
+  await encoder.flush().catch((e: Error) => (encodeFailure ??= e));
   encoder.close();
+  if (encodeFailure !== undefined) throw encodeFailure;
 
   const out: VideoFrame[] = [];
   let failure: Error | undefined;
@@ -240,8 +240,11 @@ async function audioWorklet(): Promise<WorkletReport> {
   node.connect(ctx.destination);
   const buffer = await ctx.startRendering();
   const samples = Array.from(buffer.getChannelData(0).subarray(0, 8), (v) => Math.round(v * 1e6) / 1e6);
-  // The processor writes what the wasm computes: frame n of the render is `n / 1024` (see smoke/worklet.js).
-  const expected = Array.from({ length: 8 }, (_, n) => Math.round((n / 1024) * 1e6) / 1e6);
+  // The processor writes what the wasm computes: frame n of the render is `fin_worklet_version() * n / 1024`
+  // (see smoke/worklet.js); the version is read from the same export, on the page's own instance.
+  const { instance } = await WebAssembly.instantiate(await workletWasm(), {});
+  const version = (instance.exports.fin_worklet_version as () => number)();
+  const expected = Array.from({ length: 8 }, (_, n) => Math.round(((version * n) / 1024) * 1e6) / 1e6);
   return { rendered: buffer.length === QUANTUM * quanta, quanta, samples, expected };
 }
 

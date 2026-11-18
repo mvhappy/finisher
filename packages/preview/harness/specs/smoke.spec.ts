@@ -61,7 +61,9 @@ test.describe("harness smoke", () => {
   test("webgpu_adapter_reported", async ({ opened }, info) => {
     const report = await opened.page.evaluate(() => window.__harness.webgpu());
     info.annotations.push({ type: "webgpu", description: JSON.stringify(report) });
-    if (!report.available && process.env.FIN_REQUIRE_BROWSER_GPU !== "1") test.skip(true, `no WebGPU adapter here (${report.reason}); FIN_REQUIRE_BROWSER_GPU=1 makes this a failure`);
+    // Linux CI always has the SwiftShader adapter, so a missing one fails there; elsewhere (a host with no
+    // WebGPU) the row is skipped with a notice unless FIN_REQUIRE_BROWSER_GPU=1.
+    if (!report.available && process.platform !== "linux" && process.env.FIN_REQUIRE_BROWSER_GPU !== "1") test.skip(true, `no WebGPU adapter here (${report.reason}); FIN_REQUIRE_BROWSER_GPU=1 makes this a failure`);
     expect(report.available, report.reason).toBe(true);
     expect(report.adapter?.vendor).toBeTruthy();
     expect(report.roundTrip).toBe(true);

@@ -15,4 +15,6 @@ export function assetFor(options?: { records?: Record<string, unknown>; platform
 export function libraryPath(dist: string, platform?: string, library?: string): string;
 export function verifySha256(bytes: Uint8Array, want: string, what: string): void;
 export function fetchElectronFfmpeg(options?: { root?: string; env?: NodeJS.ProcessEnv; platform?: string; arch?: string; fetchImpl?: typeof fetch }): Promise<string>;
-export function swappedElectron(options: { dist: string; executable: string; root?: string; env?: NodeJS.ProcessEnv; platform?: string; arch?: string }): Promise<string>;
+export function distOf(exe: string, platform?: string): string;
+export function copyDist(from: string, to: string): void;
+export function swappedElectron(options: { exe: string; root?: string; env?: NodeJS.ProcessEnv; platform?: string; arch?: string }): Promise<string>;

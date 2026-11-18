@@ -10,7 +10,7 @@
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const repoRoot = () => resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -87,21 +87,37 @@ export async function fetchElectronFfmpeg({ root = repoRoot(), env = process.env
 }
 
 /**
- * A copy of the Electron distribution `dist` whose ffmpeg library is the open-codecs one; returns
- * the copy's executable path. The copy is rebuilt when its library no longer equals the record.
+ * The folder to copy for the Electron executable `exe`: the one holding the executable (Linux,
+ * Windows), or the one holding `Electron.app` (macOS, where the executable sits in
+ * `Electron.app/Contents/MacOS` and loads its frameworks from the bundle).
  */
-export async function swappedElectron({ dist, executable, root = repoRoot(), env = process.env, platform = process.platform, arch = process.arch } = {}) {
+export function distOf(exe, platform = process.platform) {
+  return platform === "darwin" ? dirname(dirname(dirname(dirname(exe)))) : dirname(exe);
+}
+
+/** Copies a distribution keeping its symbolic links as they are (a framework's `Versions/Current` is relative). */
+export function copyDist(from, to) {
+  cpSync(from, to, { recursive: true, verbatimSymlinks: true });
+}
+
+/**
+ * A copy of the Electron distribution that holds the executable `exe`, whose ffmpeg library is the
+ * open-codecs one; returns the copy's executable path. The copy is rebuilt when its library no
+ * longer equals the record.
+ */
+export async function swappedElectron({ exe, root = repoRoot(), env = process.env, platform = process.platform, arch = process.arch } = {}) {
   const asset = assetFor({ records: readRecords(root), platform, arch });
   const lib = await fetchElectronFfmpeg({ root, env, platform, arch });
+  const dist = distOf(exe, platform);
   const copy = join(targetRoot(root, env), "electron-open-codecs");
   const target = libraryPath(copy, platform, asset.library);
-  const exe = join(copy, executable);
-  if (!existsSync(exe) || !existsSync(target) || sha256Of(readFileSync(target)) !== asset.librarySha256) {
+  const copied = join(copy, relative(dist, exe));
+  if (!existsSync(copied) || !existsSync(target) || sha256Of(readFileSync(target)) !== asset.librarySha256) {
     rmSync(copy, { recursive: true, force: true });
-    cpSync(dist, copy, { recursive: true });
+    copyDist(dist, copy);
     cpSync(lib, target);
   }
-  return exe;
+  return copied;
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {

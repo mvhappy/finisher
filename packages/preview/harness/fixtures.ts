@@ -4,7 +4,7 @@
 // open-codecs ffmpeg). The fixture *project* (generated media and timelines) is added by the first
 // spec that reads one (Task 13).
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -49,6 +49,15 @@ async function startHarness(): Promise<Started> {
   if (!existsSync(join(dist, "harness.js"))) throw new Error(`${dist}/harness.js is missing: run \`pnpm --filter @finisher/preview build\` (it builds the harness page too)`);
   if (!existsSync(join(dist, "wasm", "fin_wasm_bg.wasm"))) throw new Error(`${dist}/wasm is missing: run \`pnpm --filter @finisher/preview build\` (Task 3's wasm builds)`);
   const serverData = mkdtempSync(join(process.env.FIN_PREVIEW_TARGET ?? tmpdir(), "fin-harness-"));
+  try {
+    return await launchServer(serverData);
+  } catch (e) {
+    rmSync(serverData, { recursive: true, force: true });
+    throw e;
+  }
+}
+
+async function launchServer(serverData: string): Promise<Started> {
   const child: ChildProcess = spawn(process.execPath, [join(repo, "apps/finisherd/src/main.ts"), "--server-data", serverData, "--preview-harness", dist], { stdio: ["ignore", "pipe", "pipe"], env: process.env });
   let stderr = "";
   child.stderr?.setEncoding("utf8").on("data", (d: string) => (stderr += d));
@@ -96,7 +105,10 @@ async function startHarness(): Promise<Started> {
     },
     async stop() {
       child.kill("SIGTERM");
+      // A server that ignores SIGTERM is killed after a bounded wait.
+      const killer = setTimeout(() => child.kill("SIGKILL"), 10_000);
       await exited;
+      clearTimeout(killer);
       rmSync(serverData, { recursive: true, force: true });
     },
   };
@@ -111,34 +123,52 @@ async function electronExecutable(shell: Shell): Promise<string> {
   const require = createRequire(join(repo, "packages/preview/package.json"));
   const exe = require("electron") as string; // the package exports the executable's path
   if (shell === "electron") return exe;
-  return swappedElectron({ dist: dirname(exe), executable: exe.slice(dirname(exe).length + 1), root: repo });
+  return swappedElectron({ exe, root: repo });
 }
 
 async function open(shell: Shell, url: string): Promise<{ opened: Opened; close(): Promise<void> }> {
   if (shell === "chromium") {
     const browser = await chromium.launch({ headless: true, args: gpuArgs() });
-    const page = await browser.newPage();
-    await page.goto(url);
-    return { opened: { page }, close: () => browser.close() };
+    try {
+      const page = await browser.newPage();
+      await page.goto(url);
+      return { opened: { page }, close: () => browser.close() };
+    } catch (e) {
+      await browser.close().catch(() => undefined);
+      throw e;
+    }
   }
   const executablePath = await electronExecutable(shell);
+  // Each launch has its own profile (GPU and code caches never carry between runs), removed with it.
+  const userData = mkdtempSync(join(process.env.FIN_PREVIEW_TARGET ?? tmpdir(), "fin-electron-"));
+  const cleanUp = () => rmSync(userData, { recursive: true, force: true });
   // Playwright's Electron launch handshake sometimes never completes on a heavily loaded machine
   // (the app itself is up); a failed launch kills the process, so it is tried again with more time.
+  // The attempts (60 + 90 + 120 s of launch, 30 s for the window each) fit the test's timeout.
   for (let attempt = 1; ; attempt++) {
     let app: ElectronApplication | undefined;
     try {
       app = await _electron.launch({
         executablePath,
         args: ["--no-sandbox", ...displayArgs(), join(here, "electron-main.mjs")],
-        env: { ...(process.env as Record<string, string>), FIN_HARNESS_URL: url },
-        timeout: attempt * 90_000,
+        env: { ...(process.env as Record<string, string>), FIN_HARNESS_URL: url, FIN_HARNESS_USER_DATA: userData },
+        timeout: 30_000 + attempt * 30_000,
       });
-      const page = await app.firstWindow({ timeout: 120_000 });
+      const page = await app.firstWindow({ timeout: 30_000 });
       const launched = app;
-      return { opened: { page, app: launched }, close: () => launched.close() };
+      return {
+        opened: { page, app: launched },
+        close: async () => {
+          await launched.close().catch(() => undefined);
+          cleanUp();
+        },
+      };
     } catch (e) {
       await app?.close().catch(() => undefined);
-      if (attempt === 3) throw e;
+      if (attempt === 3) {
+        cleanUp();
+        throw e;
+      }
     }
   }
 }
@@ -156,8 +186,10 @@ export const test = base.extend<{ opened: Opened }, HarnessOptions & { harness: 
     },
     { scope: "worker", timeout: 180_000 },
   ],
-  opened: async ({ harness, shell }, use) => {
-    mkdirSync(harness.serverData, { recursive: true });
+  opened: async ({ harness, shell }, use, testInfo) => {
+    // The swapped copy of Electron is built from the Linux library and tree layout only; macOS and
+    // Windows rows are Tasks 24-25.
+    testInfo.skip(shell === "electron-open-codecs" && process.platform !== "linux", "the open-codecs Electron copy is verified on Linux only (macOS and Windows rows: 6F Tasks 24-25)");
     const { opened, close } = await open(shell, `${harness.origin}/harness/`);
     try {
       await opened.page.waitForFunction(() => (window as unknown as { __harness?: unknown }).__harness !== undefined);

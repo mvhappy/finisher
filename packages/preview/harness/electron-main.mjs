@@ -9,6 +9,8 @@ const url = process.env.FIN_HARNESS_URL;
 if (!url) throw new Error("FIN_HARNESS_URL is not set");
 
 // The same flags as the Chromium rows: WebGPU over SwiftShader where there is no GPU.
+// A profile of this launch only: nothing (GPU cache, code cache) carries over from an earlier run.
+if (process.env.FIN_HARNESS_USER_DATA) app.setPath("userData", process.env.FIN_HARNESS_USER_DATA);
 app.commandLine.appendSwitch("enable-unsafe-webgpu");
 if (process.platform === "linux" || process.env.FIN_HARNESS_SWIFTSHADER === "1") app.commandLine.appendSwitch("use-webgpu-adapter", "swiftshader");
 app.commandLine.appendSwitch("enable-unsafe-swiftshader");
