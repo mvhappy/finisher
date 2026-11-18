@@ -15,6 +15,8 @@
 //!   (High: `cpbBrVclFactor` 1250) admit the frame, its macroblock rate and the bitrate.
 //! - [`h264_peak`]: an H.264 export's peak bitrate over one second (6E Task 20: VideoToolbox's
 //!   data-rate limit), 1.5 × the average and never past the level's MaxBR.
+//! - [`h264_level_within`]: a level no candidate encoder signals is a level refusal
+//!   (VideoToolbox names High 3.0 to 5.2 only, [`h264_ceiling`]).
 
 use fin_core::{CoreError, Rational};
 use serde::{Deserialize, Serialize};
@@ -237,6 +239,43 @@ impl H264Level {
 pub fn h264_peak(level: H264Level, bps: u32) -> u64 {
     let peak = u64::from(bps) * 3 / 2;
     level.max_bitrate().map_or(peak, |max| peak.min(max))
+}
+
+/// The highest H.264 level (`level_idc`): Table A-1 ends at 6.2.
+pub const H264_MAX_LEVEL: u8 = 62;
+
+/// The highest H.264 level (`level_idc`) encoder `backend` signals: VideoToolbox names High
+/// 3.0 to 5.2 only (6E Task 20; a level past it fails at open); any other, [`H264_MAX_LEVEL`].
+pub fn h264_ceiling(backend: &str) -> u8 {
+    match backend {
+        "videotoolbox" => 52,
+        _ => H264_MAX_LEVEL,
+    }
+}
+
+/// `level` against the encoders an export may try (`backends`, by `fin_media::backend` name):
+/// a level refusal when none of them signals it, its `missing` row naming the highest level
+/// one does and `needs` the export's. No candidates is not this check's refusal.
+pub fn h264_level_within(level: H264Level, backends: &[&str]) -> Result<(), CoreError> {
+    let Some(top) = backends.iter().map(|b| h264_ceiling(b)).max() else {
+        return Ok(());
+    };
+    if level.idc <= top {
+        return Ok(());
+    }
+    let mut e = unsupported(
+        None,
+        "level",
+        format!(
+            "{} signals H.264 up to level {}; this export needs {level}",
+            backends.join(", "),
+            H264Level { idc: top }
+        ),
+        json!({ "needs": level.idc, "backends": backends }),
+    )
+    .with_fix("export a smaller size or a lower rate, or with `av1-web`");
+    e.details["missing"][0]["level"] = json!(top);
+    Err(e)
 }
 
 /// The smallest H.264 level (High profile) for `size` at `rate` and `bps`.
