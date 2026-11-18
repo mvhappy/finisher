@@ -45,21 +45,18 @@ use serde_json::json;
 pub use table::video_table;
 
 /// The version of what [`probe_reader`] puts in a [`Probe`] (plan 5D Decision 35). The library
-/// catalog stores it per file; a higher number re-queues only the probe stage. **Bump it
-/// whenever probe output changes** for the same bytes: a new kind or field, a changed
-/// decision (sub-project 6 does, from 6A-2 on). 2: WebM/Matroska probes as media (6B-1
-/// Task 12; refused before). 3: SVGs are sanitised (`SVG_UNSAFE`, `SVG_INVALID`) and report
-/// `svgFonts` (6D Task 14). 4: an SVG is only sniffed (a leading `<`): no size, no sanitiser
-/// (6D Decision 13: the pre-pass and the size are `media.svgCheck`'s). 5: the sniff also needs
-/// `<svg` in the first 64 KiB, so XML, HTML and XMP files are refused again (Task 14 re-review
-/// of fd583fd4, S4). 6: the first element after the prolog must be `<svg` or `<PREFIX:svg` (an
-/// HTML page with an inline icon is no SVG, `<s:svg>` is; follow-up review of 6b3cffbb). 7: an
-/// MP4 audio track's edit list is read run by run: `AudioTrackInfo.start` (an initial empty
-/// edit), its presented end in the duration, `MEDIA_CORRUPT` on an overflowing presentation
-/// (readiness audit MEDIAIO-1, MEDIAIO-4). 8: AIFF/AIFC, CAF, FLAC, Ogg and MP3 files probe as
-/// media (6C Task 17, Decision 14; `UNSUPPORTED_CONTAINER` before). Each bump re-probes every
-/// catalogued file of every kind once.
-pub const PROBE_VERSION: u32 = 8;
+/// catalog stores it per file; a higher number re-queues only the probe stage, re-probing every
+/// catalogued file once. **Bump it whenever probe output changes** for the same bytes. 2: WebM
+/// probes as media (6B-1 Task 12). 3: SVGs sanitised, `svgFonts` (6D Task 14). 4: an SVG only
+/// sniffed (6D Decision 13). 5: the sniff needs `<svg` in the first 64 KiB (Task 14 re-review
+/// S4). 6: the first element after the prolog is `<svg` or `<PREFIX:svg` (review of 6b3cffbb).
+/// 7: an MP4 audio edit list read run by run, `AudioTrackInfo.start`, `MEDIA_CORRUPT` on an
+/// overflowing presentation (MEDIAIO-1, MEDIAIO-4). 8: AIFF/AIFC, CAF, FLAC, Ogg and MP3 probe
+/// as media (6C Task 17). 9 (6C Task 15 follow-ups): an MP4 AAC track's channels are its
+/// AudioSpecificConfig's; with no edit list `iTunSMPB` sets its trim and duration; signalled
+/// HE-AAC (MP4, CAF) reports the decoder's rate and channels; an AAC CAF whose `pakt` does not
+/// fit its packets, or two, cut or early `pakt`s, is `MEDIA_CORRUPT`.
+pub const PROBE_VERSION: u32 = 9;
 
 const SAMPLE: u64 = 64 * 1024;
 /// Files smaller than this are hashed whole instead of as head/middle/tail samples.

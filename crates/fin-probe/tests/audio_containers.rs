@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use fin_core::{AssetKind, Rational};
-use fin_probe::fixtures::audio::caf::{CafFormat, caf};
+use fin_probe::fixtures::audio::caf::{CafFormat, PacketTable, caf, caf_aac, insert_chunks};
 use fin_probe::fixtures::audio::{aiff::aiff, flac::flac, mp3, ogg};
 use fin_probe::{PROBE_VERSION, Probe, probe};
 
@@ -207,9 +207,10 @@ fn probe_truncated_audio_typed() {
 
 /// The version moved on from the integration value this task found (7, MEDIAIO's edit lists):
 /// audio containers changed the probe's output, so every catalogued file is probed again (5D).
+/// 9 since Apple's AAC files (`tests/audio_apple.rs`).
 #[test]
 fn probe_version_bumped() {
-    assert_eq!(PROBE_VERSION, 7 + 1);
+    assert_eq!(PROBE_VERSION, 7 + 2);
 }
 
 /// MP3 rows from the fixture cache (`FIN_MEDIA_FIXTURES`): every `*.mp3` there probes as media
@@ -354,4 +355,198 @@ fn probe_flac_unknown_length() {
     file[22..26].fill(0);
     let p = probe(&write(dir.path(), "unknown.flac", &file)).unwrap();
     media(&p, 48_000, 2, 10_000);
+}
+
+/// AAC in CAF: the `pakt` chunk's valid frames over the `desc` rate (no decode: these packets
+/// are not AAC), the length `fin-codecs`' reader presents (its `toolbox_caf_aac_*` tests).
+#[test]
+fn probe_caf_aac_valid_frames() {
+    let dir = tempfile::tempdir().unwrap();
+    // The ES_Descriptor around AAC-LC 48 kHz stereo (AudioSpecificConfig 11 90).
+    let cookie = [
+        0x03, 0x19, 0, 0, 0, 0x04, 0x11, 0x40, 0x15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x05, 0x02,
+        0x11, 0x90, 0x06, 0x01, 0x02,
+    ];
+    let packets = vec![vec![0x21; 300]; 47];
+    // A remainder that does not add up is not trusted, as the reader ignores it.
+    for (valid, priming, remainder) in [
+        (45_000i64, 2112, 1_016),
+        (47 * 1024, 0, 0),
+        (45_000, 2112, 0),
+    ] {
+        let table = PacketTable {
+            valid,
+            priming,
+            remainder,
+        };
+        let bytes = caf_aac(&packets, &cookie, 48_000, 2, 1024, table);
+        let p = probe(&write(dir.path(), "a.caf", &bytes)).unwrap();
+        media(&p, 48_000, 2, valid);
+        assert_eq!(p.duration, Some(Rational::new(valid, 48_000).unwrap()));
+    }
+}
+
+/// AAC in CAF whose table the reader refuses is refused here too (`fin_container::caf`'s rule,
+/// shared): priming and valid frames past the packets', two tables, a table past the chunks
+/// walked.
+#[test]
+fn probe_caf_aac_refuses_what_the_reader_refuses() {
+    let dir = tempfile::tempdir().unwrap();
+    let cookie = [
+        0x03, 0x19, 0, 0, 0, 0x04, 0x11, 0x40, 0x15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x05, 0x02,
+        0x11, 0x90, 0x06, 0x01, 0x02,
+    ];
+    let packets = vec![vec![0x21; 300]; 47];
+    let file = |valid: i64, priming: i32| {
+        let table = PacketTable {
+            valid,
+            priming,
+            remainder: 0,
+        };
+        caf_aac(&packets, &cookie, 48_000, 2, 1024, table)
+    };
+    let good = file(45_000, 2112);
+    let mut second = 47i64.to_be_bytes().to_vec();
+    second.extend_from_slice(&(47 * 1024i64).to_be_bytes());
+    second.extend_from_slice(&[0; 8]);
+    second.extend(std::iter::repeat_n([0x82, 0x2c], 47).flatten());
+    let frees = vec![(b"free", &[][..]); 1100];
+    for (what, bytes) in [
+        ("one frame past the packets", file(47 * 1024 - 2111, 2112)),
+        ("past the packets, no priming", file(47 * 1024 + 1, 0)),
+        (
+            "two tables",
+            insert_chunks(&good, b"data", &[(b"pakt", &second)]),
+        ),
+        (
+            "a table past the walk",
+            insert_chunks(&good, b"pakt", &frees),
+        ),
+    ] {
+        let e = probe(&write(dir.path(), "bad.caf", &bytes)).expect_err(what);
+        assert_eq!(e.code, "MEDIA_CORRUPT", "{what}: {e:?}");
+    }
+    // The edge: priming and valid frames that fill the packets exactly.
+    let p = probe(&write(
+        dir.path(),
+        "full.caf",
+        &file(47 * 1024 - 2112, 2112),
+    ))
+    .unwrap();
+    media(&p, 48_000, 2, 47 * 1024 - 2112);
+}
+
+/// HE-AAC v2 in CAF (afconvert's `aacp` config, its `desc` at the 24 kHz mono core): the probe
+/// reports what the decoder outputs, 48 kHz stereo, for the stated duration. On every OS (the
+/// config is read, not decoded).
+#[test]
+fn probe_caf_he_aac_reports_the_decoders_rate() {
+    let dir = tempfile::tempdir().unwrap();
+    let asc = [0x13, 0x08, 0x56, 0xE5, 0x9D, 0x48, 0x80];
+    let cookie = [
+        &[0x03, 0x1E, 0, 0, 0, 0x04, 0x16, 0x40, 0x15][..],
+        &[0; 11],
+        &[0x05, 0x07],
+        &asc,
+        &[0x06, 0x01, 0x02],
+    ]
+    .concat();
+    let table = PacketTable {
+        valid: 24_000,
+        priming: 2112,
+        remainder: 512,
+    };
+    let bytes = caf_aac(&vec![vec![0x21; 200]; 26], &cookie, 24_000, 1, 1024, table);
+    let p = probe(&write(dir.path(), "he.caf", &bytes)).unwrap();
+    let a = p.audio.clone().unwrap();
+    assert_eq!((a.sample_rate, a.channels), (48_000, 2));
+    assert_eq!(p.duration, Some(Rational::from_int(1)));
+}
+
+/// CAFs from macOS's own `afconvert -f caff -d aac` probe as the source's frames: what the
+/// reader decodes from the same files (`fin-codecs`' `toolbox_caf_from_afconvert`). HE-AAC's
+/// `desc` states its 24 kHz core (mono for v2): the probe reports what the decoder outputs and
+/// the reader presents, the SBR rate (and PS's stereo), for the same duration.
+#[cfg(target_os = "macos")]
+#[test]
+fn probe_caf_from_afconvert() {
+    let dir = tempfile::tempdir().unwrap();
+    for (format, channels, n) in [
+        ("aac", 2u16, 48_001usize),
+        ("aac", 1, 30_000),
+        ("aach", 2, 48_000),
+        ("aach", 1, 48_000),
+        ("aacp", 2, 48_000),
+    ] {
+        let src = write(
+            dir.path(),
+            "src.caf",
+            &caf(&sine(n, channels), channels, 48_000, CafFormat::I16Be),
+        );
+        let out = dir.path().join("out.caf");
+        let status = std::process::Command::new("/usr/bin/afconvert")
+            .args(["-f", "caff", "-d", format])
+            .arg(&src)
+            .arg(&out)
+            .status();
+        if !matches!(status, Ok(s) if s.success()) {
+            assert!(
+                std::env::var("FIN_REQUIRE_PLATFORM_CODECS").as_deref() != Ok("1"),
+                "FIN_REQUIRE_PLATFORM_CODECS=1 but afconvert failed: {status:?}"
+            );
+            eprintln!("notice: afconvert is not usable here ({status:?}); skipped");
+            return;
+        }
+        let p = probe(&out).unwrap_or_else(|e| panic!("{format}: {e:?}"));
+        eprintln!("afconvert {format}: {:?} {:?}", p.duration, p.audio);
+        let a = p.audio.clone().unwrap();
+        let want = Rational::new(n as i64, 48_000).unwrap();
+        let d = p.duration.unwrap();
+        assert_eq!(
+            d.num() * want.den(),
+            want.num() * d.den(),
+            "{format}: {d:?}"
+        );
+        // afconvert's `aacp` is stereo from a stereo source (a mono core with PS).
+        assert_eq!((a.sample_rate, a.channels), (48_000, channels), "{format}");
+    }
+}
+
+/// The fixture writers are a `fin-codecs`-free copy of `fin-codecs`' `audio::testing` ones
+/// (`fin-probe` must not link `fin-codecs`): the copies stay byte for byte the same.
+#[test]
+fn fixture_writers_match_fin_codecs() {
+    let pairs = [
+        (
+            "aiff",
+            include_str!("../src/fixtures/audio/aiff.rs"),
+            include_str!("../../fin-codecs/src/audio/testing/aiff.rs"),
+        ),
+        (
+            "caf",
+            include_str!("../src/fixtures/audio/caf.rs"),
+            include_str!("../../fin-codecs/src/audio/testing/caf.rs"),
+        ),
+        (
+            "flac",
+            include_str!("../src/fixtures/audio/flac.rs"),
+            include_str!("../../fin-codecs/src/audio/testing/flac.rs"),
+        ),
+        (
+            "mp3",
+            include_str!("../src/fixtures/audio/mp3.rs"),
+            include_str!("../../fin-codecs/src/audio/testing/mp3.rs"),
+        ),
+        (
+            "ogg",
+            include_str!("../src/fixtures/audio/ogg.rs"),
+            include_str!("../../fin-codecs/src/audio/testing/ogg.rs"),
+        ),
+    ];
+    for (name, probe, codecs) in pairs {
+        assert!(
+            probe == codecs,
+            "fixtures/audio/{name}.rs differs from fin-codecs' copy"
+        );
+    }
 }

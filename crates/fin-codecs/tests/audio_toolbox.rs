@@ -4,11 +4,15 @@
 //! failures, the `os` class and the capability rows. Lossy tolerances are stated per test; the
 //! measured numbers are printed (`--nocapture`). AudioToolbox is part of macOS, so nothing here
 //! skips; `FIN_REQUIRE_PLATFORM_CODECS=1` is honoured for the HE-AAC encoder all the same.
+//! AAC in CAF (symphonia's CAF reader feeding AudioToolbox, trimmed by the `pakt` chunk) reads
+//! as the same track in MP4 does, from synthetic files and from `afconvert`'s.
 #![cfg(target_os = "macos")]
 
 use std::io::Cursor;
 
 use fin_audio::testing::{analyse, signals};
+use fin_codecs::audio::testing::caf::{PacketTable, caf_aac, insert_chunks};
+use fin_codecs::audio::testing::wav::{WavFormat, wav};
 use fin_codecs::probe;
 use fin_codecs::{
     AudioConfig, AudioDecoder, AudioEncoder, AudioEncoderConfig, AudioLimits, AudioReader,
@@ -528,4 +532,224 @@ fn caps_audio_rows_mac() {
         he.guidance.is_empty(),
         "HE-AAC decodes; encoding it is not offered: {he:?}"
     );
+}
+
+/// A CAF of `enc` (the `esds` body less its version and flags as the cookie) with `table`.
+fn caf_of(enc: &Encoded, channels: u16, table: PacketTable) -> Vec<u8> {
+    let CodecConfig::Aac { esds } = &enc.config else {
+        panic!("an esds record")
+    };
+    let packets: Vec<Vec<u8>> = enc.packets.iter().map(|p| p.data.clone()).collect();
+    caf_aac(&packets, &esds[4..], RATE, channels, enc.frame_size, table)
+}
+
+/// The `pakt` an encode states (Decision 22's three counts).
+fn table(enc: &Encoded) -> PacketTable {
+    PacketTable {
+        valid: enc.len.valid as i64,
+        priming: enc.len.priming as i32,
+        remainder: enc.len.padding as i32,
+    }
+}
+
+/// Equal within 1e-6 (−120 dBFS): two AudioToolbox decoders of the same packets can differ in
+/// the last bit of a float, with the binary's heap layout (seen on macOS 27); a frame's shift
+/// is orders of magnitude more.
+fn close(a: &[f32], b: &[f32]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() <= 1e-6)
+}
+
+/// AAC in CAF decodes through AudioToolbox, trimmed by its `pakt`: exactly the samples sent,
+/// what the same packets in MP4 read as (within [`close`]), at the encoder's level (stereo and
+/// mono).
+#[test]
+fn toolbox_caf_aac_reads_like_mp4() {
+    for (channels, bitrate) in [(2u16, 192_000), (1, 96_000)] {
+        for n in [1usize, 1_023, 1_024, 1_025, 48_001] {
+            let src = match channels {
+                2 => stereo_sine(1000.0, -6.0, n),
+                _ => channel(&stereo_sine(1000.0, -6.0, n), 2, 0),
+            };
+            let enc = encode(&src, channels, bitrate);
+            let (r, pcm, layout) = read(caf_of(&enc, channels, table(&enc)))
+                .unwrap_or_else(|e| panic!("{channels} ch, {n}: {e:?}"));
+            assert_eq!(
+                (r.info().codec, r.backend().0, r.decoder_class()),
+                (AudioCodec::Aac, "audiotoolbox", VendorClass::Os)
+            );
+            assert_eq!(
+                r.declared_frames(),
+                Some(n as u64),
+                "{n}: the stated length"
+            );
+            assert_eq!(layout.channels(), channels as usize);
+            assert_eq!(
+                pcm.len(),
+                n * channels as usize,
+                "{channels} ch, {n} frames"
+            );
+            let (_, mp4_pcm, mp4_layout) = read(mp4(&enc, channels)).unwrap();
+            assert_eq!(layout, mp4_layout);
+            assert!(close(&pcm, &mp4_pcm), "{channels} ch, {n}: as MP4 reads");
+            if n == 48_001 {
+                let level = analyse::rms_dbfs(&pcm) - analyse::rms_dbfs(&src);
+                eprintln!("caf {channels} ch: level {level:+.3} dB");
+                assert!(level.abs() <= 0.3, "{channels} ch: level {level:.3} dB");
+            }
+        }
+    }
+}
+
+/// A `pakt` whose remainder does not add up is trimmed by its priming and valid frames alone
+/// (the remainder is not trusted); priming and valid frames past the packets', a second table
+/// (symphonia keeps the last) or one past the chunks `fin_container::caf` walks (symphonia's
+/// counts unvalidated) is `MEDIA_CORRUPT` at open, never a shifted or short read.
+#[test]
+fn toolbox_caf_aac_inconsistent_table() {
+    let enc = encode(&stereo_sine(440.0, -6.0, 10_000), 2, 192_000);
+    let (all, _, _) = decode_all(&enc, 2);
+    let total = (all.len() / 2) as u64;
+    let priming = enc.len.priming as usize;
+    for remainder in [enc.len.padding as i32 + 1, 0, -1] {
+        let wrong = PacketTable {
+            remainder,
+            ..table(&enc)
+        };
+        let (r, pcm, _) = read(caf_of(&enc, 2, wrong)).unwrap();
+        assert_eq!(r.info().priming, enc.len.priming, "{remainder}");
+        assert_eq!(r.info().padding as u64, total - priming as u64 - 10_000);
+        assert!(
+            close(&pcm, &all[priming * 2..(priming + 10_000) * 2]),
+            "{remainder}: trimmed by the priming, the stated length"
+        );
+    }
+    let refused = |bytes: Vec<u8>, what: &str| {
+        let e = read(bytes).expect_err(what);
+        assert_eq!(e.code, "MEDIA_CORRUPT", "{what}: {e:?}");
+    };
+    for (valid, priming) in [
+        (total as i64 + 1, 0),
+        (total as i64 - priming as i64 + 1, priming),
+    ] {
+        let past = PacketTable {
+            valid,
+            priming: priming as i32,
+            remainder: 0,
+        };
+        refused(caf_of(&enc, 2, past), "past the packets");
+    }
+    let bytes = caf_of(&enc, 2, table(&enc));
+    // A second table, then one behind more chunks than the walk reads.
+    let n = enc.packets.len() as i64;
+    let mut second = n.to_be_bytes().to_vec();
+    second.extend_from_slice(&(total as i64).to_be_bytes());
+    second.extend_from_slice(&[0; 8]);
+    second.extend(enc.packets.iter().flat_map(|_| [0x81, 0x00]));
+    refused(
+        insert_chunks(&bytes, b"data", &[(b"pakt", &second)]),
+        "two tables",
+    );
+    let frees = vec![(b"free", &[][..]); 1100];
+    refused(
+        insert_chunks(&bytes, b"pakt", &frees),
+        "a table past the walk",
+    );
+    // A cut file: typed, never a short read.
+    for cut in [bytes.len() / 2, bytes.len() - 1] {
+        let e = read(bytes[..cut].to_vec()).expect_err("cut");
+        assert!(
+            matches!(e.code.as_str(), "MEDIA_CORRUPT" | "DECODE_FAILED"),
+            "{cut}: {e:?}"
+        );
+    }
+}
+
+/// `afconvert -f caff -d <format>` of `src` (written as a float WAV) in `dir`, or `None` when
+/// afconvert cannot run here (`FIN_REQUIRE_PLATFORM_CODECS=1` fails then).
+fn afconvert(dir: &std::path::Path, src: &[f32], channels: u16, format: &str) -> Option<Vec<u8>> {
+    let (wav_path, caf_path) = (dir.join("src.wav"), dir.join("out.caf"));
+    std::fs::write(&wav_path, wav(src, channels, RATE, WavFormat::F32, None)).unwrap();
+    let status = std::process::Command::new("/usr/bin/afconvert")
+        .args(["-f", "caff", "-d", format])
+        .arg(&wav_path)
+        .arg(&caf_path)
+        .status();
+    if matches!(status, Ok(s) if s.success()) {
+        return Some(std::fs::read(&caf_path).unwrap());
+    }
+    assert!(
+        std::env::var("FIN_REQUIRE_PLATFORM_CODECS").as_deref() != Ok("1"),
+        "FIN_REQUIRE_PLATFORM_CODECS=1 but afconvert failed: {status:?}"
+    );
+    eprintln!("notice: afconvert is not usable here ({status:?}); skipped");
+    None
+}
+
+/// CAFs from macOS's own `afconvert` (its `kuki`, `chan` and `pakt`): AAC-LC stereo and mono,
+/// HE-AAC and HE-AAC v2 (their `desc` states the 24 kHz core, mono for v2; they are presented
+/// as decoded, 48 kHz stereo). The source's frames at its level, and an impulse train decodes
+/// with every impulse at its input sample: the priming is trimmed exactly (a sine could not
+/// tell: 2,112 frames are whole periods of 1 kHz at 48 kHz).
+#[test]
+fn toolbox_caf_from_afconvert() {
+    let dir = std::env::temp_dir().join(format!("fin-caf-aac-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // (format, channels, frames, level tolerance in dB, impulse tolerance in samples)
+    for (format, channels, n, db, at) in [
+        ("aac", 2u16, 48_001usize, 0.3, 0usize),
+        ("aac", 1, 30_000, 0.3, 0),
+        ("aach", 2, 48_000, 0.5, 2),
+        ("aacp", 2, 48_000, 0.5, 2),
+    ] {
+        let src = match channels {
+            2 => stereo_sine(1000.0, -6.0, n),
+            _ => channel(&stereo_sine(1000.0, -6.0, n), 2, 0),
+        };
+        let Some(bytes) = afconvert(&dir, &src, channels, format) else {
+            break;
+        };
+        let (r, pcm, layout) = read(bytes).unwrap_or_else(|e| panic!("{format}: {e:?}"));
+        let frames = pcm.len() / channels as usize;
+        eprintln!(
+            "afconvert {format} {channels} ch: {frames} frames of {n}, {:?}",
+            r.info()
+        );
+        assert_eq!(
+            (r.info().sample_rate, layout.channels()),
+            (RATE, channels as usize),
+            "{format}"
+        );
+        assert_eq!(frames, n, "{format} {channels} ch: the source's frames");
+        // The level away from the ends (the SBR decoder's own transient).
+        let (a, b) = (
+            channel(&src, channels as usize, 0),
+            channel(&pcm, channels as usize, 0),
+        );
+        let mid = n / 4..n * 3 / 4;
+        let level = analyse::rms_dbfs(&b[mid.clone()]) - analyse::rms_dbfs(&a[mid]);
+        eprintln!("afconvert {format}: level {level:+.3} dB");
+        assert!(
+            level.abs() <= db,
+            "{format} {channels} ch: level {level:.3} dB"
+        );
+        let impulses: Vec<f32> = (0..n)
+            .flat_map(|i| {
+                let v = if i % 4_800 == 2_000 { 0.5 } else { 0.0 };
+                vec![v; channels as usize]
+            })
+            .collect();
+        let bytes = afconvert(&dir, &impulses, channels, format).unwrap();
+        let (_, pcm, _) = read(bytes).unwrap();
+        let left = channel(&pcm, channels as usize, 0);
+        for (w, win) in left.as_chunks::<4_800>().0.iter().enumerate() {
+            let peak = (0..win.len())
+                .max_by(|&a, &b| win[a].abs().total_cmp(&win[b].abs()))
+                .unwrap();
+            assert!(
+                peak.abs_diff(2_000) <= at,
+                "{format}: impulse {w} at {peak}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
