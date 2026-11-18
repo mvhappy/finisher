@@ -9,6 +9,7 @@ import { expect } from "vitest";
 import { b64u, canonicalEndpoint, helloProof, proveMac, sameMac } from "../../src/auth/crypto.ts";
 import type { AgentCore } from "../../src/agent/core.ts";
 import type { AgentRuntimeParts, AgentServeOptions } from "../../src/agent/wiring.ts";
+import type { JobEngine } from "../../src/jobs/api.ts";
 import type { JobEngineOptions } from "../../src/jobs/layer.ts";
 import { serve, StderrLogger } from "../../src/main.ts";
 import { connectProved, type Exit, hello, NdjsonClient, ok, type ServerInfo } from "./ndjson-client.ts";
@@ -37,6 +38,8 @@ export class AgentServer {
   agentOptions: AgentServeOptions;
   /** The job engine's options (7G Task 13: `register` reads the server's kind table). */
   jobOptions: JobEngineOptions | undefined;
+  /** The server's own job engine, as `main.ts` built and wired it (7G Task 13 review). */
+  jobEngine: JobEngine | undefined;
 
   constructor(serverData: string, agentOptions: AgentServeOptions = {}) {
     this.serverData = serverData;
@@ -67,7 +70,7 @@ export class AgentServer {
         credentials: { clock: this.time.now, sweepMs: 20 },
         onAgentCore: (c) => (core = c),
         agents: this.agentOptions,
-        ...(this.jobOptions === undefined ? {} : { jobs: this.jobOptions }),
+        jobs: { ...this.jobOptions, onEngine: (e) => (this.jobOptions?.onEngine?.(e), (this.jobEngine = e)) },
         onAgentRuntime: (a) => (agents = a),
         onReady: (i) => ready(i as ServerInfo),
       }).pipe(Effect.provide(StderrLogger)),

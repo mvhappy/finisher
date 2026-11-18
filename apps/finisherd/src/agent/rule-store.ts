@@ -33,7 +33,12 @@ export interface NewLocalRule {
 }
 
 /** A local rule with where it applies. */
-export type LocalRule = Rule & { readonly projectId?: string; readonly sessionId?: string };
+export type LocalRule = Rule & {
+  readonly projectId?: string;
+  readonly sessionId?: string;
+  /** Why a stored row stands as a deny of everything (`whereInvalid`: a condition it names is not one now). */
+  readonly refused?: "whereInvalid";
+};
 
 /** The record of a rule a `remember` wrote (agent migration 0006). */
 export interface RememberedRule {
@@ -120,6 +125,7 @@ function toRule(r: RuleRow): LocalRule {
     createdAt: r.createdAt,
     ...(r.projectId === null ? {} : { projectId: r.projectId }),
     ...(r.sessionId === null ? {} : { sessionId: r.sessionId }),
+    ...(refused ? { refused: "whereInvalid" as const } : {}),
   };
 }
 

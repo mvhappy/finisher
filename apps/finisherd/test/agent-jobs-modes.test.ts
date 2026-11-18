@@ -24,7 +24,7 @@ import { commit, type Exit, type NdjsonClient, ok, tx } from "./support/ndjson-c
 import { fastFingerprint, inProject } from "./support/media.ts";
 
 const GPU_REQUIRED = process.env.FIN_REQUIRE_GPU === "1";
-const READ_KINDS = ["media.look", "media.listen", "media.thumbs", "media.waveform", "media.proxy", "media.pcm", "media.probeDeep", "media.capabilities"];
+const READ_KINDS = ["media.look", "media.listen", "media.thumbs", "media.waveform", "media.proxy", "media.pcm", "media.probeDeep"];
 
 let work: string;
 let tone: string;
@@ -72,14 +72,19 @@ describe("the policy (units)", () => {
     const sessions = new Map([session("plan"), session("draft"), session("auto")].map((s) => [s.id, s]));
     const admit = agentJobPolicy({ get: (id) => sessions.get(id) });
     const as = (mode: Mode): JobOwner => ({ kind: "agent", id: session(mode).id });
-    for (const kind of READ_KINDS) expect(admit(as("plan"), kind), kind).toBeUndefined();
-    expect(admit(as("plan"), MEDIA_RENDER)).toMatchObject({ code: "MODE_FORBIDS", details: { mode: "plan", command: "render" } });
-    expect(admit(as("plan"), "media.matteEncode")).toMatchObject({ code: "MODE_FORBIDS", details: { mode: "plan", command: "media.matteEncode" } });
-    expect(admit(as("plan"), "library.scan")).toMatchObject({ code: "MODE_FORBIDS", details: { mode: "plan", command: "library.scan" } });
-    for (const mode of ["draft", "auto"] as const) expect(admit(as(mode), MEDIA_RENDER), mode).toBeUndefined();
+    for (const kind of READ_KINDS) expect(admit(as("plan"), { kind }), kind).toBeUndefined();
+    // The capability probe is the server's own job (`media/caps.ts`), never a session's: not on the list.
+    expect(admit(as("plan"), { kind: "media.capabilities" })).toMatchObject({ code: "MODE_FORBIDS" });
+    // A job the plugin host submits for the session (`via`: a guard's, a plugin command's) is admitted as before 7G.
+    expect(admit(as("plan"), { kind: "plugin.hook", via: { plugin: "@p/x@1.0.0" } })).toBeUndefined();
+    expect(admit(as("plan"), { kind: "plugin.hook" })).toMatchObject({ code: "MODE_FORBIDS" });
+    expect(admit(as("plan"), { kind: MEDIA_RENDER })).toMatchObject({ code: "MODE_FORBIDS", details: { mode: "plan", command: "render" } });
+    expect(admit(as("plan"), { kind: "media.matteEncode" })).toMatchObject({ code: "MODE_FORBIDS", details: { mode: "plan", command: "media.matteEncode" } });
+    expect(admit(as("plan"), { kind: "library.scan" })).toMatchObject({ code: "MODE_FORBIDS", details: { mode: "plan", command: "library.scan" } });
+    for (const mode of ["draft", "auto"] as const) expect(admit(as(mode), { kind: MEDIA_RENDER }), mode).toBeUndefined();
     // Not a session's: a person, the server, a session-less agent credential (its scopes bound it).
     for (const owner of [{ kind: "local", id: "local" }, { kind: "system", id: "finisherd" }, { kind: "agent", id: "01MINTED" }, { kind: "mcp", id: session("plan").id }]) {
-      expect(admit(owner, MEDIA_RENDER), JSON.stringify(owner)).toBeUndefined();
+      expect(admit(owner, { kind: MEDIA_RENDER }), JSON.stringify(owner)).toBeUndefined();
     }
   });
 });
@@ -216,6 +221,9 @@ describe("sessions on a server", () => {
     expect(forbids(await client.call("media.render", { projectId, template: "av1-web", wait: false }))).toMatchObject(refused);
     expect(forbids(await client.call("media.render", { projectId, template: "av1-web", out: join(tmp, "P", "x.mp4"), wait: false }))).toMatchObject(refused);
     expect(forbids(await client.call("jobs.submit", { kind: MEDIA_RENDER, project: projectId, params: {} }))).toMatchObject(refused);
+    // A client cannot claim to be the plugin host: a `via` in the payload is not the job's.
+    expect(forbids(await client.call("jobs.submit", { kind: MEDIA_RENDER, project: projectId, params: {}, via: { plugin: "@p/x@1.0.0" } }))?.code).toBe("MODE_FORBIDS");
+    expect(forbids(await client.call("jobs.submit", { kind: "plugin.hook", project: projectId, params: {}, via: { plugin: "@p/x@1.0.0" } }))?.code).toBe("MODE_FORBIDS");
     // Exit 7: do not retry.
     const e = await client.call("media.render", { projectId, wait: false });
     expect(e.ok ? undefined : e.error.fix).toMatch(/draft|auto/);
@@ -233,6 +241,18 @@ describe("sessions on a server", () => {
     if (done.state !== "succeeded" && done.error?.code === "GPU_UNAVAILABLE" && !GPU_REQUIRED) return;
     expect(done.state, JSON.stringify(done.error)).toBe("succeeded");
   }, 240_000);
+
+  test("the server's engine is wired with the session policy (main.ts): a plan session's media.render job is MODE_FORBIDS", async () => {
+    const { projectId, as } = await setUp();
+    const { session: s } = await as("plan");
+    const exit = await Effect.runPromiseExit(server.jobEngine!.submit({ kind: "agent", id: s.id }, { kind: MEDIA_RENDER, params: {}, project: projectId }));
+    const err = exit._tag === "Failure" ? (exit.cause.reasons.find((r) => r._tag === "Fail") as { error: FinError } | undefined)?.error : undefined;
+    expect(err).toMatchObject({ code: "MODE_FORBIDS", details: { mode: "plan", command: "render" } });
+    // The plugin host's own job for the session (`via`) passes the mode (it fails later, on its rights).
+    const hosted = await Effect.runPromiseExit(server.jobEngine!.submit({ kind: "agent", id: s.id }, { kind: "plugin.hook", params: {}, project: projectId, via: { plugin: "@p/x@1.0.0" } }));
+    const herr = hosted._tag === "Failure" ? (hosted.cause.reasons.find((r) => r._tag === "Fail") as { error: FinError } | undefined)?.error : undefined;
+    expect(herr?.code).not.toBe("MODE_FORBIDS");
+  }, 120_000);
 
   test("plan_cannot_submit_other_kinds (the server): every kind of the server's table but the read ones, through jobs.submit; the typed write RPCs too", async () => {
     const { projectId, asset, as } = await setUp();
@@ -256,7 +276,7 @@ describe("sessions on a server", () => {
     // Past the mode, the rules and any budget: what may still refuse it is the preflight's own
     // destination check (a 3-hour export needs tens of GB free), never a budget or an approval.
     const refused = forbids(exit);
-    expect([undefined, "EXPORT_DESTINATION"], JSON.stringify(refused)).toContain(refused?.code);
+    if (refused !== undefined) expect(refused, JSON.stringify(refused)).toMatchObject({ code: "EXPORT_DESTINATION", reason: "space" });
     if (refused === undefined) ok(await client.call("jobs.cancel", { job: jobOf(exit).id }));
     // Nothing reserved or charged for it on any kind the ledger has (it has no other).
     const ledger = server.core.store.ledger();

@@ -74,6 +74,10 @@ export function renderMinutes(d: RenderMinutesDeps): (input: PolicyInput) => Eff
         const end = field(p, "to") === undefined ? yield* timelineEnd(d, p) : undefined;
         ms = renderOutputMs({ from: field(p, "from"), to: field(p, "to") }, end);
       } else if (input.tag === "jobs.submit" && field(input.payload, "kind") === MEDIA_RENDER) {
+        // Unreachable today: no media kind is `rpc: true`, so `jobs.submit` refuses a `media.render`
+        // job (`JOB_KIND_UNKNOWN`) after the policy. Were one made submittable, a job whose range
+        // cannot be read would be unknown minutes here, which do not hold (fails open): such a
+        // change must make unknown minutes ask in this branch.
         const params = field(input.payload, "params");
         ms = renderOutputMs({ from: field(params, "from"), to: field(params, "to") });
       }

@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Principal, type Rule, ruleOf, type Session } from "@finisher/contracts";
+import { serverIdentity } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { commandsOf } from "../src/agent/command-of.ts";
@@ -192,7 +193,8 @@ describe("the removed unlicensedDownload (OD2)", () => {
       const rules = store.applicable("01P", undefined);
       const old = rules.find((r) => r.id === "01OLD");
       // Refused, not read as `ask asset.add {mode: draft}`: it stands as a deny of everything until a person removes it.
-      expect(old).toMatchObject({ effect: "deny", command: "**", projectId: "01P", layer: "local" });
+      expect(old).toMatchObject({ effect: "deny", command: "**", projectId: "01P", layer: "local", refused: "whereInvalid" });
+      expect(rules.find((r) => r.id === "01NEW")?.refused).toBeUndefined();
       expect(old?.where).toBeUndefined();
       expect(rules.find((r) => r.id === "01NEW")).toMatchObject({ effect: "deny", command: "plugin.*" });
       expect(store.get("01OLD")).toMatchObject({ effect: "deny", command: "**" });
@@ -230,5 +232,16 @@ describe("on a server", () => {
     expect(ok<{ rules: Rule[] }>(await owner.call("agent.rules.list", { projectId })).rules).toHaveLength(before);
     // The known keys still go in.
     ok(await confirmed(owner, "agent.rules.add", { effect: "ask", command: "render", where: { minutesOver: 30 }, sessionId: opened.session.id }));
+    // A row stored before the key was removed is listed as what it now is, and why.
+    const control = openControlStore(server.serverData, { serverId: serverIdentity(server.serverData).id, checkpoint: false });
+    try {
+      control.db
+        .prepare(`INSERT INTO agent_rules (id, projectId, sessionId, effect, command, "where", source, createdBy, createdAt) VALUES ('01OLDROW', ?, NULL, 'ask', 'asset.add', ?, 'agent.rules.add', 'console:owner', 1)`)
+        .run(projectId, JSON.stringify({ unlicensedDownload: true }));
+    } finally {
+      await control.close();
+    }
+    const listed = ok<{ rules: Array<Rule & { refused?: string }> }>(await owner.call("agent.rules.list", { projectId })).rules.find((r) => r.id === "01OLDROW");
+    expect(listed).toMatchObject({ effect: "deny", command: "**", refused: "whereInvalid" });
   });
 });

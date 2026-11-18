@@ -135,6 +135,21 @@ describe("plugin commands on a server", () => {
     expect(code(await run(a, projectId, "plugin:@test/probe/edit", txOut([insert(15, 5)]), { branch: root }))).toBe("RULE_DENIED");
   });
 
+  test("plan_session_command_answers_as_before_7g (7G Task 13 review): the host's plugin.command job passes the mode", async () => {
+    const { local, projectId } = await setUp();
+    const opened = await open(server.core, local, projectId, { mode: "plan" });
+    const a = await server.agent(opened.credentialPath);
+    const e = await run(a, projectId, "plugin:@test/probe/look", '{"kind":"data","value":{"n":2}}');
+    // Never the mode's refusal (the host's job carries `via`, admitted as before 7G). As before 7G
+    // it is refused for its rights: a plan session has no root branch, and an agent's job rights
+    // must carry one (`isJobRights`; TASKS.md 7G Task 13 finding). The same command from draft runs.
+    expect(code(e)).not.toBe("MODE_FORBIDS");
+    expect(e.ok ? undefined : { code: e.error.code, field: (e.error.details as { field?: string }).field }).toEqual({ code: "INVALID_REQUEST", field: "rights" });
+    const draft = await open(server.core, local, projectId, { mode: "draft" });
+    const d = await server.agent(draft.credentialPath);
+    expect(ok<PluginCommandRunResult>(await run(d, projectId, "plugin:@test/probe/look", '{"kind":"data","value":{"n":2}}'))).toEqual({ outcome: "data", data: { n: 2 } });
+  });
+
   test("command_runs_are_journaled: plugin.command with training args, txId and op counts; refusals too; no raw plugin id", async () => {
     writeFileSync(join(server.serverData, "settings.json"), JSON.stringify({ privacy: { diagnostics: "on", training: "on" } }));
     const { local, projectId } = await setUp();

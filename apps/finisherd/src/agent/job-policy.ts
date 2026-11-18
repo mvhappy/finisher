@@ -1,10 +1,11 @@
 // Jobs in the modes (plan 7G Task 13, Decision 18; OD6; spec §6.1): every mode holds
 // `jobs.submit`, and a `plan` session's jobs are the read-only kinds only: perception
-// (`media.look`, `media.listen`, `media.thumbs`, `media.waveform`), what perception may need
-// (`media.proxy`, `media.pcm`, `media.probeDeep`) and the capability probe a look waits for first
-// (`media.capabilities`, `media/caps.ts`: refusing it would leave the media adapter unpinned and
-// fail the shared probe for every caller). `media.render`, `media.matteEncode` and every other
-// kind need `draft` or `auto`.
+// (`media.look`, `media.listen`, `media.thumbs`, `media.waveform`) and what perception may need
+// (`media.proxy`, `media.pcm`, `media.probeDeep`); the capability probe a look waits for is the
+// server's own job (`media/caps.ts`). `media.render`, `media.matteEncode` and every other kind
+// need `draft` or `auto`. A job the plugin host submits for the session (`via`: a guard hook's,
+// a plugin command's) is admitted as before 7G: only the host sets `via` (`jobs.submit` never
+// passes one), and its rights (invoker ∩ grants) bound what it does.
 //
 // The check sits where every job is admitted: the job engine's submit (`jobs/submit.ts`) asks
 // `agentJobPolicy` for each job an `agent` owner submits, so `jobs.submit` and every typed RPC
@@ -14,8 +15,9 @@
 // not a missing `project.write`, and nothing (a preflight, `PreRender`) runs first.
 // A refusal is `MODE_FORBIDS {mode, command}` (exit 7), `command` the kind's registry name.
 // An agent credential that is not a session's has no mode: its scopes bound it.
-import type { FinError, FinRpcTag, JobOwner, Principal, Session } from "@finisher/contracts";
+import type { FinError, FinRpcTag, Principal, Session } from "@finisher/contracts";
 import { finError } from "../errors.ts";
+import type { JobAdmission } from "../jobs/api.ts";
 import { commandsOf } from "./command-of.ts";
 
 /** The kinds a `plan` session's jobs may be (module docs). */
@@ -27,11 +29,8 @@ export const PLAN_JOB_KINDS: ReadonlySet<string> = new Set([
   "media.proxy",
   "media.pcm",
   "media.probeDeep",
-  "media.capabilities",
 ]);
 
-/** The engine's admission check: a refusal for `owner`'s job of `kind`, or none. */
-export type JobAdmission = (owner: JobOwner, kind: string) => FinError | undefined;
 
 /** The registry name of the command a kind is (`media.render` → `render`); the kind itself when none names it. */
 export function kindCommand(kind: string): string {
@@ -50,7 +49,7 @@ function refusal(session: Session | undefined, kind: string): FinError | undefin
 
 /** [`JobAdmission`] over the agent sessions (`jobs/submit.ts` asks it for every `agent` owner's job). */
 export function agentJobPolicy(sessions: { get(id: string): Session | undefined }): JobAdmission {
-  return (owner, kind) => (owner.kind === "agent" ? refusal(sessions.get(owner.id), kind) : undefined);
+  return (owner, job) => (owner.kind === "agent" && job.via === undefined ? refusal(sessions.get(owner.id), job.kind) : undefined);
 }
 
 /** The kind an RPC submits, when it names one: `media.render`'s, a `jobs.submit`'s `kind`. */

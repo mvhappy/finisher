@@ -87,6 +87,8 @@ export const ListedRule = Schema.Struct({
   applies: Schema.Boolean,
   /** A person's `remember` wrote this allow (the server's record proves it): it lifts a matching ask of its project. */
   remembered: Schema.optionalKey(Schema.Literal(true)),
+  /** A stored row standing as a deny of everything, and why (`whereInvalid`: it names a condition that is not one now, 7G Task 13). */
+  refused: Schema.optionalKey(Schema.Literal("whereInvalid")),
 });
 export type ListedRule = typeof ListedRule.Type;
 

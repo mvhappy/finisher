@@ -44,8 +44,12 @@ import type { MediaRpcDeps } from "./look.ts";
 import { BUDGETS } from "@finisher/contracts/budgets";
 
 const WAIT_MS = BUDGETS.serverWaitMs.capabilities;
-/** Whose a re-probe is: the server's own (review O2), as `proxy.ts`'s `MEDIA_SYSTEM_OWNER`. */
-const REPROBE_OWNER: JobOwner = { kind: "system", id: "media" };
+/**
+ * Whose a probe is: the server's own (review O2), as `proxy.ts`'s `MEDIA_SYSTEM_OWNER`, the first
+ * as well as a re-probe (7G Task 13 review): every concurrent caller shares it, so no caller owns
+ * it (none can cancel it for the others, and a session's mode never refuses it).
+ */
+const PROBE_OWNER: JobOwner = { kind: "system", id: "media" };
 
 /** How long a failed ask is kept: a call within it fails at once with the same error (O-c). */
 export const FAILED_KEEP_MS = 30_000;
@@ -249,15 +253,15 @@ export function mediaCapabilities(deps: {
     reprobes++;
     cancel = schedule(() => {
       cancel = undefined;
-      if (!disposed) void probe(REPROBE_OWNER);
+      if (!disposed) void probe(PROBE_OWNER);
     }, ms);
   };
-  const ask = (owner: JobOwner): Effect.Effect<MediaCapabilities, FinError> =>
+  const ask = (_owner: JobOwner): Effect.Effect<MediaCapabilities, FinError> =>
     Effect.suspend(() => {
       if (cached !== undefined) return Effect.succeed(cached);
       // Kept whether or not a timed-out job runs on: a call past the keep waits on that job.
       if (failed !== undefined && now() - failed.at < FAILED_KEEP_MS) return Effect.fail(failed.error);
-      return Effect.flatten(Effect.promise(() => probe(owner)));
+      return Effect.flatten(Effect.promise(() => probe(PROBE_OWNER)));
     });
   const adapterMissing = (wanted: string): void => {
     const operator = process.env.FIN_GPU_ADAPTER !== undefined;
