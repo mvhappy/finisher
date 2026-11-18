@@ -1,19 +1,18 @@
 # sp7g-e13-jobs
 
 ## Goal
-Plan 7G Task 13: `jobs.submit` in the modes, the long-render rule live, the unlicensed-download rule removed; review fixes applied.
+Plan 7G Task 13: `jobs.submit` in the modes, the long-render rule live, the unlicensed-download rule removed; review and re-check fixes applied.
 
 ## Status
-- Task 13 and its review fixes are committed and pushed.
-- Review follow-ups moved to Gitea issues #20 (render minutes at one head) and #21 (plan sessions and plugin guards).
+- Task 13, its review fixes and the re-check fixes are committed; `sp7g-a1-groundwork` (d718df8a) merged in.
+- Re-check: `via` passes the mode only for `plugin.hook`/`plugin.command`; #21 pinned in `plugins-hooks.test.ts`.
+- Follow-ups in Gitea #20 (render minutes at one head) and #21 (plan sessions and plugin guards; separate branch after this merges).
 
 ## Next step
-- Hand back to the coordinator for merge.
+- Run the full set on the merged tree; then hand back to the coordinator for merge.
 
 ## Blockers/questions
 - None.
 
 ## Last verification
-- 2026-11-18, own target dir: fmt, clippy, addon builds, test:gates pass; gates pass on rerun (wasm32 std not found once).
-- cargo test: only host issues fail (no AAC encoder, XCUT-16 VideoToolbox decode x2); one flake passed alone.
-- pnpm test: XCUT-15, no software GPU adapter, and the watch flake (issue #32); e2e stops at render step 5 (XCUT-16/no AAC).
+- 2026-11-18: `tsc -p apps/finisherd` clean; full set pending (disk under 25 GB at the start).

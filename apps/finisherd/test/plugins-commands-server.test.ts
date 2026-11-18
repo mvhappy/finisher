@@ -142,7 +142,7 @@ describe("plugin commands on a server", () => {
     const e = await run(a, projectId, "plugin:@test/probe/look", '{"kind":"data","value":{"n":2}}');
     // Never the mode's refusal (the host's job carries `via`, admitted as before 7G). As before 7G
     // it is refused for its rights: a plan session has no root branch, and an agent's job rights
-    // must carry one (`isJobRights`; TASKS.md 7G Task 13 finding). The same command from draft runs.
+    // must carry one (`isJobRights`; Gitea #21). The same command from draft runs.
     expect(code(e)).not.toBe("MODE_FORBIDS");
     expect(e.ok ? undefined : { code: e.error.code, field: (e.error.details as { field?: string }).field }).toEqual({ code: "INVALID_REQUEST", field: "rights" });
     const draft = await open(server.core, local, projectId, { mode: "draft" });

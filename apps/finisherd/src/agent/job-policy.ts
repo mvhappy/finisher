@@ -3,9 +3,10 @@
 // (`media.look`, `media.listen`, `media.thumbs`, `media.waveform`) and what perception may need
 // (`media.proxy`, `media.pcm`, `media.probeDeep`); the capability probe a look waits for is the
 // server's own job (`media/caps.ts`). `media.render`, `media.matteEncode` and every other kind
-// need `draft` or `auto`. A job the plugin host submits for the session (`via`: a guard hook's,
-// a plugin command's) is admitted as before 7G: only the host sets `via` (`jobs.submit` never
-// passes one), and its rights (invoker ∩ grants) bound what it does.
+// need `draft` or `auto`. A job the plugin host submits for the session (`via`, of kind
+// `plugin.hook` or `plugin.command`) is admitted as before 7G: only the host sets `via`
+// (`jobs.submit` never passes one), and its rights (invoker ∩ grants) bound what it does. Any
+// other kind meets the mode, `via` or not (defence in depth).
 //
 // The check sits where every job is admitted: the job engine's submit (`jobs/submit.ts`) asks
 // `agentJobPolicy` for each job an `agent` owner submits, so `jobs.submit` and every typed RPC
@@ -18,6 +19,8 @@
 import type { FinError, FinRpcTag, Principal, Session } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 import type { JobAdmission } from "../jobs/api.ts";
+import { COMMAND_KIND } from "../jobs/kinds/plugin.command.ts";
+import { HOOK_KIND } from "../jobs/kinds/plugin.hook.ts";
 import { commandsOf } from "./command-of.ts";
 
 /** The kinds a `plan` session's jobs may be (module docs). */
@@ -31,7 +34,6 @@ export const PLAN_JOB_KINDS: ReadonlySet<string> = new Set([
   "media.probeDeep",
 ]);
 
-
 /** The registry name of the command a kind is (`media.render` → `render`); the kind itself when none names it. */
 export function kindCommand(kind: string): string {
   return commandsOf(kind, {}).find((n) => !n.startsWith("rpc:")) ?? kind;
@@ -42,6 +44,9 @@ function modeForbids(mode: Session["mode"], kind: string): FinError {
   return finError("MODE_FORBIDS", `a ${mode} session cannot run ${command}: its jobs only read`, { mode, command, kind }, "Look and listen from plan; render from a draft or auto session.");
 }
 
+/** The kinds the plugin host submits for a session (`via`): admitted past the mode (module docs). */
+const HOSTED_KINDS: ReadonlySet<string> = new Set([HOOK_KIND, COMMAND_KIND]);
+
 /** The refusal for `session`'s job of `kind`, or none. */
 function refusal(session: Session | undefined, kind: string): FinError | undefined {
   return session?.mode === "plan" && !PLAN_JOB_KINDS.has(kind) ? modeForbids(session.mode, kind) : undefined;
@@ -49,7 +54,7 @@ function refusal(session: Session | undefined, kind: string): FinError | undefin
 
 /** [`JobAdmission`] over the agent sessions (`jobs/submit.ts` asks it for every `agent` owner's job). */
 export function agentJobPolicy(sessions: { get(id: string): Session | undefined }): JobAdmission {
-  return (owner, job) => (owner.kind === "agent" && job.via === undefined ? refusal(sessions.get(owner.id), job.kind) : undefined);
+  return (owner, job) => (owner.kind !== "agent" || (job.via !== undefined && HOSTED_KINDS.has(job.kind)) ? undefined : refusal(sessions.get(owner.id), job.kind));
 }
 
 /** The kind an RPC submits, when it names one: `media.render`'s, a `jobs.submit`'s `kind`. */

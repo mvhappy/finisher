@@ -77,7 +77,10 @@ describe("the policy (units)", () => {
     expect(admit(as("plan"), { kind: "media.capabilities" })).toMatchObject({ code: "MODE_FORBIDS" });
     // A job the plugin host submits for the session (`via`: a guard's, a plugin command's) is admitted as before 7G.
     expect(admit(as("plan"), { kind: "plugin.hook", via: { plugin: "@p/x@1.0.0" } })).toBeUndefined();
+    expect(admit(as("plan"), { kind: "plugin.command", via: { plugin: "@p/x@1.0.0" } })).toBeUndefined();
     expect(admit(as("plan"), { kind: "plugin.hook" })).toMatchObject({ code: "MODE_FORBIDS" });
+    // Only those two kinds: any other kind carrying `via` meets the mode (defence in depth).
+    expect(admit(as("plan"), { kind: MEDIA_RENDER, via: { plugin: "@p/x@1.0.0" } })).toMatchObject({ code: "MODE_FORBIDS", details: { mode: "plan", command: "render" } });
     expect(admit(as("plan"), { kind: MEDIA_RENDER })).toMatchObject({ code: "MODE_FORBIDS", details: { mode: "plan", command: "render" } });
     expect(admit(as("plan"), { kind: "media.matteEncode" })).toMatchObject({ code: "MODE_FORBIDS", details: { mode: "plan", command: "media.matteEncode" } });
     expect(admit(as("plan"), { kind: "library.scan" })).toMatchObject({ code: "MODE_FORBIDS", details: { mode: "plan", command: "library.scan" } });
@@ -221,7 +224,8 @@ describe("sessions on a server", () => {
     expect(forbids(await client.call("media.render", { projectId, template: "av1-web", wait: false }))).toMatchObject(refused);
     expect(forbids(await client.call("media.render", { projectId, template: "av1-web", out: join(tmp, "P", "x.mp4"), wait: false }))).toMatchObject(refused);
     expect(forbids(await client.call("jobs.submit", { kind: MEDIA_RENDER, project: projectId, params: {} }))).toMatchObject(refused);
-    // A client cannot claim to be the plugin host: a `via` in the payload is not the job's.
+    // A `via` in the payload changes nothing: refused here by the chain's `planRefusal` on the kind.
+    // That a client never sets a job's `via` is structural (`jobs/rpc.ts` never passes one).
     expect(forbids(await client.call("jobs.submit", { kind: MEDIA_RENDER, project: projectId, params: {}, via: { plugin: "@p/x@1.0.0" } }))?.code).toBe("MODE_FORBIDS");
     expect(forbids(await client.call("jobs.submit", { kind: "plugin.hook", project: projectId, params: {}, via: { plugin: "@p/x@1.0.0" } }))?.code).toBe("MODE_FORBIDS");
     // Exit 7: do not retry.
@@ -248,10 +252,11 @@ describe("sessions on a server", () => {
     const exit = await Effect.runPromiseExit(server.jobEngine!.submit({ kind: "agent", id: s.id }, { kind: MEDIA_RENDER, params: {}, project: projectId }));
     const err = exit._tag === "Failure" ? (exit.cause.reasons.find((r) => r._tag === "Fail") as { error: FinError } | undefined)?.error : undefined;
     expect(err).toMatchObject({ code: "MODE_FORBIDS", details: { mode: "plan", command: "render" } });
-    // The plugin host's own job for the session (`via`) passes the mode (it fails later, on its rights).
+    // The plugin host's own job for the session (`via`) passes the mode; it is refused later, on its
+    // rights (a plan session has no root branch, and an agent's job rights must carry one).
     const hosted = await Effect.runPromiseExit(server.jobEngine!.submit({ kind: "agent", id: s.id }, { kind: "plugin.hook", params: {}, project: projectId, via: { plugin: "@p/x@1.0.0" } }));
     const herr = hosted._tag === "Failure" ? (hosted.cause.reasons.find((r) => r._tag === "Fail") as { error: FinError } | undefined)?.error : undefined;
-    expect(herr?.code).not.toBe("MODE_FORBIDS");
+    expect(herr).toMatchObject({ code: "INVALID_REQUEST", details: { field: "rights" } });
   }, 120_000);
 
   test("plan_cannot_submit_other_kinds (the server): every kind of the server's table but the read ones, through jobs.submit; the typed write RPCs too", async () => {

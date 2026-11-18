@@ -712,16 +712,15 @@ describe("a plugin's failing guard blocks (fail closed)", () => {
     expect(await head(b.local, b.projectId, root)).toBe(before + 1);
   });
 
-  test("plan_session_meets_an_allowing_guard (7G Task 13 review): its read goes through, never refused by the mode", { timeout: 30_000 }, async () => {
+  test("plan_session_calls_not_delivered_to_guards (#21): a plan session's call reaches no guard, so no hook job is its", { timeout: 30_000 }, async () => {
     const b = await boot({ hooks: [{ event: "PreCommand", handler: "guard" }], grants: [observe("PreCommand")] });
     const { session, a } = await started(b, "plan");
     expect(session.mode).toBe("plan");
-    ok(await a.call("branch.list", { projectId: b.projectId }));
     // A `plan` session has no root branch, so the host gives it no project reach (`rightsFor`'s
-    // sessionless agent) and the guard is not delivered its calls: no job, no block. That the host
-    // admits its own `plugin.hook` jobs for a plan session is pinned in `agent-jobs-modes.test.ts`.
-    expect(code(await a.call("branch.list", { projectId: b.projectId }))).toBeUndefined();
-    expect((await hookJobs(b)).filter((j) => j.owner.id === session.id && j.state === "failed")).toEqual([]);
+    // sessionless agent) and the guard is not delivered its calls (Gitea #21 decides what changes).
+    // That the host's own `plugin.hook` jobs pass a plan session's mode is pinned in `agent-jobs-modes.test.ts`.
+    ok(await a.call("branch.list", { projectId: b.projectId }));
+    expect((await hookJobs(b)).filter((j) => j.owner.id === session.id)).toEqual([]);
   });
 
   test("draft_session_meets_an_allowing_guard: the guard's job is the session's, through the host", { timeout: 30_000 }, async () => {
