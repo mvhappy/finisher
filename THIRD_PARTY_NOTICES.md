@@ -821,7 +821,8 @@ decoders, the VA-API and V4L2 backends, the encoders, the tests and every Cargo 
 (OD1, OD10; `third_party/cros-codecs/UPSTREAM.md` and `PATCHES.md` say what and why, and
 `scripts/check-cros-codecs-trim.mjs` keeps it so). Its `LICENSE` and `Cargo.toml` `license`
 field, read 2026-11-18 before vendoring, are BSD-3-Clause. Each kept file keeps its
-"Copyright 2023 The ChromiumOS Authors" header. Finisher's own VP9 and AV1 state machines
+own "Copyright 2022", "2023" or "2024 The ChromiumOS Authors" header (Copyright 2022–2024 The
+ChromiumOS Authors; the `LICENSE` text says 2022). Finisher's own VP9 and AV1 state machines
 (`fin-codecs::stateless`) are written against these parsers and, where ported from upstream's
 decoders, name them in their file headers.
 
