@@ -201,25 +201,19 @@ pub fn process(record: &RunRecord, success: bool) -> Process {
 }
 
 /// Whether the run is a result (`ok`) or failed for a reason outside the agent (`infra`,
-/// Decision 10): an infra code as the session's reason, a run's stop or an `error` node. A
-/// `fin` call's own failure is the agent's to handle, whatever its code.
+/// Decision 10): an infra code as the session's status reason or as the last run's stop. An
+/// `error` node or an earlier run's stop the session recovered from is not (the harness
+/// retried, and the session went on), and a `fin` call's own failure is the agent's to handle,
+/// whatever its code.
 pub fn status(record: &RunRecord) -> ResultStatus {
-    let reasons = record
+    // Task 8: `PROVIDER_RATE_LIMITED` and the CLIs' plan-limit stops are not infra here; the
+    // subscription guard maps them (it stops the whole run instead of retrying the result).
+    let infra = record
         .session
         .status_reason
         .iter()
-        .chain(record.runs.iter().filter_map(|r| r.stop_reason.as_ref()))
-        .chain(
-            record
-                .nodes
-                .iter()
-                .filter(|n| n.kind == "error")
-                .filter_map(|n| n.code.as_ref()),
-        );
-    let mut infra = false;
-    for r in reasons {
-        infra |= INFRA_CODES.contains(&code_of(r).as_str());
-    }
+        .chain(last_run(record).and_then(|r| r.stop_reason.as_ref()))
+        .any(|r| INFRA_CODES.contains(&code_of(r).as_str()));
     if infra {
         ResultStatus::Infra
     } else {

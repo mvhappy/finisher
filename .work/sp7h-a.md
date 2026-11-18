@@ -20,7 +20,8 @@ Plan docs/superpowers/plans/2026-11-17-sub-project-7h-eval-harness.md Batch A: t
 
 ## Notes for later tasks
 - Task 11: crossfade is audio-only in fin-core (dissolve is video); crossfade-all must use dissolve on video or check the audio track
-- Task 7: fin has no tx --label; runner writes setup.json {snapshot, labels: {label: txId}}
+- Task 7: fin has no tx --label; runner writes setup.json {snapshot, labels: {label: txId}, txIds: [every setup txId]} (onlyUndone fails closed without txIds)
+- Task 11: mute-range uses unchangedExcept {kinds:[gain], range}; reframe-9x16 uses timelineAdded and timeline "@added"; silence floor words::SILENCE_DB (-60)
 - Task 5: call fin_eval::checks::score_state; export SetupInput/LayoutsInput/HistoryInput/WordTable/Reference schemas if TS needs them
 
 - Task 5/cli: `pnpm eval fixtures` still a stub (cli.ts); wire it to scripts/fixture-cache.mjs

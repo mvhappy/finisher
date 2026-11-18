@@ -188,8 +188,6 @@ fn infra_codes_mark_infra() {
             ResultStatus::Infra,
             "{code} as the session's reason"
         );
-        let v = with_nodes(json!([{ "seq": 1, "kind": "error", "code": code }]));
-        assert_eq!(status(&v), ResultStatus::Infra, "{code} as an error node");
     }
     // The store writes a server restart in camel case.
     let mut v = base();
@@ -197,7 +195,8 @@ fn infra_codes_mark_infra() {
     v["session"]["statusReason"] = json!("serverRestart");
     assert_eq!(status(&record(&v)), ResultStatus::Infra);
     // Not infra: a clean end, a task-level stop, and an infra code met by a `fin` call (a tool
-    // result, not the provider or the server).
+    // result, not the provider or the server). An `error` node alone is not either
+    // (`recovered_provider_error_is_ok`).
     assert_eq!(status(&record(&base())), ResultStatus::Ok);
     let mut v = base();
     v["session"]["status"] = json!("ended");
@@ -213,6 +212,26 @@ fn infra_codes_mark_infra() {
         Some("INTERNAL"),
     )]));
     assert_eq!(status(&r), ResultStatus::Ok);
+}
+
+#[test]
+fn recovered_provider_error_is_ok() {
+    // A transient overload mid-session, retried by the harness, then a clean end: only the
+    // session's reason and the last run's stop classify the result.
+    let mut v = base();
+    v["runs"] = json!([
+        { "seq": 1, "trigger": "prompt", "status": "completed", "startedAt": 1_000, "endedAt": 2_000, "stopReason": "PROVIDER_OVERLOADED" },
+        { "seq": 2, "trigger": "prompt", "status": "completed", "startedAt": 2_000, "endedAt": 4_000, "stopReason": "endTurn" }
+    ]);
+    v["nodes"] = json!([
+        { "seq": 1, "kind": "usage" },
+        { "seq": 2, "kind": "error", "code": "PROVIDER_OVERLOADED" },
+        { "seq": 3, "kind": "usage" }
+    ]);
+    assert_eq!(status(&record(&v)), ResultStatus::Ok);
+    // The same error as the last run's stop is infra.
+    v["runs"][1]["stopReason"] = json!("PROVIDER_OVERLOADED");
+    assert_eq!(status(&record(&v)), ResultStatus::Infra);
 }
 
 #[test]
