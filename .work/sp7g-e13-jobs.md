@@ -8,10 +8,12 @@ Plan 7G Task 13: `jobs.submit` in the modes, the long-render rule live, the unli
 - Review follow-ups moved to Gitea issues #20 (render minutes at one head) and #21 (plan sessions and plugin guards).
 
 ## Next step
-- Full verification set in this worktree's own target dir; then hand back to the coordinator for merge.
+- Hand back to the coordinator for merge.
 
 ## Blockers/questions
 - None.
 
 ## Last verification
-- Pending: full set rerun in an own target dir (earlier results came from a shared target dir and do not count).
+- 2026-11-18, own target dir: fmt, clippy, addon builds, test:gates pass; gates pass on rerun (wasm32 std not found once).
+- cargo test: only host issues fail (no AAC encoder, XCUT-16 VideoToolbox decode x2); one flake passed alone.
+- pnpm test: XCUT-15, no software GPU adapter, and the watch flake (issue #32); e2e stops at render step 5 (XCUT-16/no AAC).
