@@ -11,12 +11,13 @@ data-rate limit in the VideoToolbox session, e2e `render` H.264 rows on macOS.
   preflight level refusal on top.
 - Red at f3a73b37: fin-media `export_choose` and fin-codecs `apple_encode` did not compile;
   the fin-workers macOS rows already passed (VideoToolbox's auto level equals Task 3's here).
-- Green at head for fin-media, fin-codecs, fin-workers after two test fixes (data-rate row on
-  grain, `skip_refuses_by_severity` on VideoToolbox); only #233's
-  `job_media_hw_is_the_decoder_that_opened` still fails.
+- Green at head for fin-media, fin-codecs, fin-workers (also with
+  `FIN_REQUIRE_PLATFORM_CODECS=1`) after test fixes (data-rate row on grain,
+  `skip_refuses_by_severity` on VideoToolbox); only #233's
+  `job_media_hw_is_the_decoder_that_opened` still fails. fmt, clippy, `pnpm e2e render` green.
 
 ## Next step
-- fmt, clippy, `FIN_REQUIRE_PLATFORM_CODECS=1` crate tests, `pnpm e2e render`.
+- Ready to land into `sp4c-edit-breadth` (coordinator), after the data-rate question below.
 
 ## Blockers/questions
 - VideoToolbox's `DataRateLimits` is not a hard cap: on heavy grain (±32) the first second
@@ -26,4 +27,5 @@ data-rate limit in the VideoToolbox session, e2e `render` H.264 rows on macOS.
   (coordinator: acceptable).
 
 ## Last verification
-- `cargo test -p fin-workers -p fin-media -p fin-codecs` at 77b8525e: green except #233's row.
+- 11-19 CET at the head: `FIN_REQUIRE_PLATFORM_CODECS=1 cargo test -p fin-workers -p fin-media
+  -p fin-codecs` green except #233's row; fmt, clippy -D warnings, `pnpm e2e render` green.
