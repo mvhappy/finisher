@@ -5,16 +5,18 @@
 - AGENT-6: a spawned child keeps to its parent's harness/provider unless a person starts it.
 
 ## Status
-- AGENT-5: done (path-rules.ts; test red 10, green).
-- AGENT-6: done (planner.ts childReach; test red 2, green).
-- Spec §6.3 and §7.4 written.
+- AGENT-5 and AGENT-6 done, pushed; waiting on the coordinator's review and landing.
 
 ## Next step
-- Full set; merge home/sp4c-edit-breadth; push.
+- Coordinator review; address findings.
 
 ## Blockers/questions
-- none
+- macOS and Windows case folding tested only over test/support/virtual-fs.ts, not natively.
 
-## Last verification
-- tsc --noEmit (apps/finisherd): clean.
-- vitest agent-path-rules, agent-child-harness, agent-permissions, agent-claude-permissions: 46 passed, 16 skipped (fake CLI absent).
+## Last verification (2026-11-18, on f706f50e; integration still at 814c598f)
+- fin-node build, build:test: ok.
+- FIN_REQUIRE_SERVER=1 cargo test --workspace --no-fail-fast: 5174 passed, 0 failed, 5 ignored.
+- cargo clippy --workspace --all-targets -D warnings: clean.
+- FIN_REQUIRE_SERVER=1 pnpm test --maxWorkers=4: 310 files, 5169 passed, 1 expected fail, 30 skipped, 1 todo.
+- node scripts/gates.mjs: 40/40.
+- pnpm e2e: exit 0, 20 scenarios; GPU steps skipped (no adapter).
