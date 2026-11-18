@@ -1,7 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { checkSymbols, checkNeeded, parseNeeded, pdbPath } from "./check-release-binaries.mjs";
-import { runGate } from "./gate-helpers.mjs";
+import { chmodSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fixtureRoot, runGate } from "./gate-helpers.mjs";
 
 const NM_OK = [
   "0000000000012340 T fin_codecs::stateless::vp9::Vp9Machine::decode",
@@ -79,4 +81,29 @@ test("missing_artifact_fails: an artifact that is not there is a failure, not a 
   const none = runGate("./check-release-binaries.mjs", []);
   assert.equal(none.code, 1);
   assert.match(none.out, /RELEASE_BINARY: no --artifact given/);
+});
+
+test("empty_symbol_listing_refused: an empty, stripped or unrelated listing proves nothing and fails", () => {
+  for (const listing of ["", "\n", "nm: fin: no symbols\n", "0000000000001000 T _start\n0000000000002000 t deregister_tm_clones\n", "  100 | S_PUB32 [size = 40] `memcpy`\n"]) {
+    const out = checkSymbols("target/release/fin-workers", listing, "nm");
+    assert.equal(out.length, 1, JSON.stringify(listing));
+    assert.match(out[0], /^RELEASE_BINARY: target\/release\/fin-workers symbol listing \(nm\) has no `fin_` or `main` symbol: stripped or empty, nothing to check$/);
+  }
+  // Either anchor is enough: a crate's own symbol (`fin_` in a demangled or mangled name) or `main`.
+  assert.deepEqual(checkSymbols("a", "0000000000001000 T main\n", "nm"), []);
+  assert.deepEqual(checkSymbols("a.so", "0000000000001000 t _ZN8fin_node7exports8register17h0123456789abcdefE\n", "nm"), []);
+  assert.deepEqual(checkSymbols("a.so", "0000000000001000 T fin_node::exports::register\n", "nm"), []);
+  // The H.26x finding still reports on its own listing; the anchor is not a way around it.
+  assert.equal(checkSymbols("a", "0000000000001000 T cros_codecs::codec::h264::parser::Parser::parse_sps\n", "nm").length, 2);
+});
+
+test("an empty listing from the CLI fails: a fake nm that prints nothing", { skip: process.platform === "win32" }, () => {
+  const root = fixtureRoot({ fin: "x" });
+  // A stand-in `nm` that prints nothing, named by --nm.
+  const nm = join(root, "nm");
+  writeFileSync(nm, "#!/bin/sh\nexit 0\n");
+  chmodSync(nm, 0o755);
+  const r = runGate("./check-release-binaries.mjs", ["--platform", "darwin", "--nm", nm, "--artifact", join(root, "fin")]);
+  assert.equal(r.code, 1);
+  assert.match(r.out, /has no `fin_` or `main` symbol/);
 });

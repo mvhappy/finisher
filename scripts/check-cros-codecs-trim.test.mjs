@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { check, formatManifest, manifestOf, parseManifest, parsePatches } from "./check-cros-codecs-trim.mjs";
+import { ALLOWED, check, formatManifest, manifestOf, parseManifest, parsePatches } from "./check-cros-codecs-trim.mjs";
+import { KEEP } from "./trim-cros-codecs.mjs";
 import { fixtureRoot, runGate } from "./gate-helpers.mjs";
 
 const COPY = {
@@ -86,4 +87,30 @@ test("the CLI reads the committed copy: a clean one passes, a stray file fails, 
   const none = runGate("./check-cros-codecs-trim.mjs", ["--root", fixtureRoot({ x: "y" })]);
   assert.equal(none.code, 1);
   assert.match(none.out, /CROS_TRIM: third_party\/cros-codecs\/MANIFEST is missing/);
+});
+
+test("refused_name_prefix: any path segment starting with a refused codec's name fails, listed or not", () => {
+  for (const p of ["src/codec/h264parser.rs", "src/codec/h265_sps.rs", "src/codec/hevcdpb.rs", "src/codec/vp8dec/mod.rs", "src/h264parser/x.rs", "h264.txt"]) {
+    const files = { ...COPY, [p]: "x\n" };
+    const out = run(files, { patches: PATCHES(p), manifest: manifestOf(tree(files)) });
+    assert.ok(out.some((l) => l.startsWith(`CROS_TRIM: ${p} is named for a refused codec`)), `${p}: ${out.join("\n")}`);
+  }
+  // A name that merely contains the letters, or another codec, is fine.
+  assert.deepEqual(run({ ...COPY, "src/codec/vp9/vp90.rs": "x\n", "src/codec/av1/avh264x.rs": "x\n" }, { patches: PATCHES("src/codec/vp9/vp90.rs", "src/codec/av1/avh264x.rs") }), []);
+});
+
+test("manifest_listing_unreachable_paths_refused: a MANIFEST entry no trim allow-list path permits fails, even with a matching file", () => {
+  const files = { ...COPY, "src/codec/vp9/extra.rs": "pub struct Extra;\n" };
+  // A self-consistent edit: the file is in the tree and its hash is in MANIFEST.
+  const out = run(files, { manifest: manifestOf(tree(files)) });
+  assert.deepEqual(out, ["CROS_TRIM: MANIFEST lists src/codec/vp9/extra.rs, which no path of the trim script's allow-list permits (the CI --verify step compares MANIFEST with the pinned tarball)"]);
+  // A hash for a path that is gone from the tree is reported once as unreachable and once as missing.
+  const m = manifestOf(tree(COPY));
+  m.set("src/backend.rs", "0".repeat(64));
+  const gone = run(COPY, { manifest: m });
+  assert.ok(gone.some((l) => l.includes("MANIFEST lists src/backend.rs, which no path")), gone.join("\n"));
+});
+
+test("the allow-list is the trim script's: KEEP plus the two files it writes fresh", () => {
+  assert.deepEqual([...ALLOWED].sort(), [...KEEP, "src/lib.rs", "Cargo.toml"].sort());
 });
