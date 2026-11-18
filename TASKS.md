@@ -1218,6 +1218,34 @@ Spec: `docs/specs/2026-11-07-sub-project-7-agent-runtime-design.md` (revision 7:
 
 - [ ] Plan 7F (plan written 2026-11-13, Tasks 1–12 done on branch `sp7f-hooks`, Task 13 owed, see "Sub-project 7F: hooks"): `docs/superpowers/plans/2026-11-13-sub-project-7f-hooks.md` (13 tasks in batches A–E: A types, config layers and `hooksHash` trust; B command hooks under the 7C `hook` profile, the engine, the hook's `fin` credential; C event sources incl. `PreMerge`/`BranchReady` and the trigger's `hookBlocked` point, the 80 % `Notification`; D plugin hook handlers (8B Task 17, host API next minor); E e2e, spec as built, cross-platform validation). Eight owner questions at its end, each with a default the plan uses (failure semantics fail open except `PreMerge`, blocking events, no network for command hooks, re-trust on `finisher.hooks.json` change, …)
 
+## Sub-project 7H: eval harness (plan written 2026-11-17, revision 2 lean; Task 1 done)
+
+Plan `docs/superpowers/plans/2026-11-17-sub-project-7h-eval-harness.md` (from the integration branch `sp4c-edit-breadth`; each task on `sp7h-t<N>-<slug>`). Each batch is reviewed as one unit before the next merges; review fixes land as `fix(eval): batch <X> review`. Task 12 needs 8C; Tasks 9 and 10 need 7D Task 19 and 7E-2.
+
+| Batch | Tasks | Delivers | Needs |
+|---|---|---|---|
+| A foundations | 1–5 | tracker, schema, fixtures and the licence gate, checks, word F1 and process metrics, the report | the integration branch; 2 ∥ 3 ∥ 4 after 1; 5 after 3, 4 |
+| B runner | 6–8 | `trigger: eval`, eval server and run driver with resume, subscription guard | A (7 needs 1, 4, 5, 6; 8 needs 7); 6 alongside A |
+| C CLIs | 9–10 | Claude Code and Codex runners | B; 9 needs 7D Task 19; 10 needs 7E-2 |
+| D tasks | 11–12 | validation kit and the 5 non-speech tasks; the 5 speech tasks | 11: A, B's Task 7; 12: 11 and 8C |
+| E close | 13–15 | CI e2e; docs, spec as built and the protocol update; first validation run | 13: A, B, 11; 14: 13; 15: C, D |
+
+- [x] Task 1: tracker, crates, schema and gates (branch `sp7h-t1-skeleton`)
+- [ ] Task 2: fixture manifest, cache and the licence gate (branch `sp7h-t2-fixtures`)
+- [ ] Task 3: state predicates (branch `sp7h-t3-checks`)
+- [ ] Task 4: word keep F1, the run record and process metrics (branch `sp7h-t4-words-process`)
+- [ ] Task 5: results and the report (branch `sp7h-t5-report`)
+- [ ] Task 6: `trigger: eval` on sessions (branch `sp7h-t6-trigger`)
+- [ ] Task 7: the eval server and the run driver, on the fake harness (branch `sp7h-t7-runner`)
+- [ ] Task 8: the subscription guard and ledger (branch `sp7h-t8-guard`)
+- [ ] Task 9: Claude Code runner (branch `sp7h-t9-claude`; needs 7D Task 19)
+- [ ] Task 10: Codex runner (branch `sp7h-t10-codex`; needs 7E-2)
+- [ ] Task 11: validation kit and the five non-speech tasks (branch `sp7h-t11-tasks`)
+- [ ] Task 12: the five speech tasks (branch `sp7h-t12-speech`; needs 8C)
+- [ ] Task 13: e2e `eval` scenario in CI (branch `sp7h-t13-e2e`)
+- [ ] Task 14: docs, spec as built and the protocol update; ticks the "7H eval harness" line (branch `sp7h-t14-docs`)
+- [ ] Task 15: first validation run (controller with the owner; results in `archive/`)
+
 ## Sub-project 7E: Codex adapter (in progress: 7E-0 unsigned half and 7E-1 done 2026-11-14; 7E-2 next)
 
 **Owner decision 2026-11-14 (CET), "the CLI's own home, as-is" (t3code style); replaces Q1(b) and Q8(b) and changes 7D as built.** Finisher runs Claude Code and Codex on the user's already signed-in default home (`~/.claude` with `~/.claude.json`, `~/.codex`), or on `CLAUDE_CONFIG_DIR`/`CODEX_HOME` when set in `finisherd`'s environment: no per-session CLI home, no links, no separate sign-in, no copy of credentials; the user's hooks, MCP servers, skills, `CLAUDE.md`/`AGENTS.md`, plugins and model settings apply as in the plain CLI. Still held: commands through Finisher's own `shell` (7B rules, session sandbox; Codex's shell off), approval and path checks for the CLIs' file tools (plus a new `cliHome` denial), account change, Finisher never reading `auth.json`/`.credentials.json`, budgets, Q4–Q7, the pin and drift gate, no `--dangerously-*`; the CLI process alone gets a grant on that home. Accepted trade-offs: the user's hooks and MCP servers run in sessions; Codex skills load; history is shared with the user's own sessions (`claude --resume`, `codex resume`); an agent write into the user's CLI config is stopped only by Finisher's permission checks; behaviour depends on the user's config. Recorded in spec §8.6 (rewritten; the old design kept as §8.6.6), §20, §22, §28.7; plan 7E Decisions 4–6, 8, 12, 14, 17, 19–21 and answers Q1/Q8 amended, open questions Q9–Q17; plan 7D Amendment section and Q5–Q13 (spec O1–O11; review fixes of the same day: `docs(spec): CLI-home amendment review fixes`). Order of work: (1) this amendment and one fresh review; (2) the 7D rework (plan 7D Task 19, below in the 7D section), test-first on integration, which also builds the shared seams; (3) 7E Task 9R, then 7E-2 Tasks 10–14 on the new design (Task 14 re-scoped); (4) Task 0's signed-in half on the owner's existing `~/.codex`.
