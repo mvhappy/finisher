@@ -8,6 +8,9 @@
 // the one revoke path): its streams in flight are cut then too, as a revoked connection's are.
 // A principal reads at most `MAX_MEDIA_STREAMS_PER_PRINCIPAL` streams at once. The URL is origin-relative: the client resolves it against the HTTP
 // origin it reached the server on (the loopback listener, or the remote one over TLS).
+// 6F: a token names one target of a kind (`CapTarget`), each kind served by its own source in
+// `http.ts`: `entry` (a cache entry's file, above) and `asset` (Decision 17: a graphic asset's
+// staged bytes, `asset-url.ts`; `media.url {projectId, asset, branch?}`).
 import { createHash, randomBytes } from "node:crypto";
 import type { FinError } from "@finisher/contracts";
 import { Context, Effect } from "effect";
@@ -26,16 +29,22 @@ export const CAP_TOKEN_BYTES = 32;
 export const MAX_MEDIA_STREAMS_PER_PRINCIPAL = 8;
 const TOKEN_SHAPE = /^[A-Za-z0-9_-]{43}$/;
 
-export interface CapGrant {
-  readonly key: string;
-  readonly file: string;
+/** What a token serves, by kind (6F Task 5 adds `font`). */
+export type CapTarget =
+  | { readonly kind: "entry"; readonly key: string; readonly file: string }
+  | { readonly kind: "asset"; readonly fingerprint: string; readonly file: string };
+
+export type CapGrant = CapTarget & {
   readonly principal: Principal;
   readonly expiresAt: number;
+};
+
+/** The file name a target's URL ends in (`/media/cap/<token>/<file>`). */
+export function capFileOf(t: CapTarget): string {
+  return t.file;
 }
 
-interface Held extends CapGrant {
-  readonly owner: string;
-}
+type Held = CapGrant & { readonly owner: string };
 
 const digest = (token: string): string => createHash("sha256").update(token, "utf8").digest("base64url");
 
@@ -69,6 +78,11 @@ export class CapTokens {
 
   /** A token for `file` of the entry `key`, for `principal`. Reach is the caller's to have checked. */
   mint(principal: Principal, key: string, file: string): { token: string; expiresAt: number } {
+    return this.mintFor(principal, { kind: "entry", key, file });
+  }
+
+  /** A token for `target`, for `principal`. Reach is the caller's to have checked. */
+  mintFor(principal: Principal, target: CapTarget): { token: string; expiresAt: number } {
     const now = this.#now();
     this.#sweep(now);
     const owner = principalKeyOf(principal);
@@ -77,7 +91,7 @@ export class CapTokens {
     for (const [d] of own.slice(0, Math.max(0, own.length - this.#max + 1))) this.#live.delete(d);
     const token = randomBytes(CAP_TOKEN_BYTES).toString("base64url");
     const expiresAt = now + this.#ttl;
-    this.#live.set(digest(token), { key, file, principal, expiresAt, owner });
+    this.#live.set(digest(token), { ...target, principal, expiresAt, owner });
     return { token, expiresAt };
   }
 
@@ -132,6 +146,14 @@ export class CapTokens {
     return n;
   }
 
+  /** The files the live tokens of `kind` name (expired ones swept first). */
+  liveFiles(kind: CapTarget["kind"]): Set<string> {
+    this.#sweep(this.#now());
+    const out = new Set<string>();
+    for (const g of this.#live.values()) if (g.kind === kind) out.add(capFileOf(g));
+    return out;
+  }
+
   #sweep(now: number): void {
     for (const [d, g] of this.#live) if (g.expiresAt <= now) this.#live.delete(d);
   }
@@ -153,17 +175,29 @@ export function reaches(p: Principal, projects: ReadonlyArray<string>): boolean 
   return projects.some((id) => mine.includes(id));
 }
 
+/** `media.url`'s asset form (`asset-url.ts`, 6F Decision 17). */
+export interface AssetUrlService {
+  readonly url: (principal: Principal, req: { readonly projectId: string; readonly asset: string; readonly branch?: string | undefined }) => Effect.Effect<{ url: string; expiresAt: number }, FinError>;
+}
+
 export interface MediaUrlDeps {
   readonly cache: MediaCacheService;
   readonly tokens: CapTokens;
+  /** The asset form's service (absent where the server has no media wiring: `SERVER_UNAVAILABLE`). */
+  readonly assets?: AssetUrlService | undefined;
 }
+
+export type MediaUrlRequest = { readonly key: string; readonly file: string } | { readonly projectId: string; readonly asset: string; readonly branch?: string | undefined };
 
 /**
  * `media.url`: a capability URL for `file` of the entry `key` (the chain has checked `project.read`).
  * A key outside the caller's reach, a key that is not there and a file the entry does not list
  * are one `NOT_FOUND`; a cache that did not open is its `CACHE_IO`.
  */
-export function mediaUrl(deps: MediaUrlDeps, principal: Principal, req: { readonly key: string; readonly file: string }): Effect.Effect<{ url: string; expiresAt: number }, FinError> {
+export function mediaUrl(deps: MediaUrlDeps, principal: Principal, req: MediaUrlRequest): Effect.Effect<{ url: string; expiresAt: number }, FinError> {
+  if ("asset" in req) {
+    return deps.assets === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "graphic asset URLs are not served here", { feature: "assetUrls" })) : deps.assets.url(principal, req);
+  }
   return Effect.gen(function* () {
     const cache = deps.cache.cache;
     // The unavailable service's `status` fails with the `CACHE_IO` of its open.

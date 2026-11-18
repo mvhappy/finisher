@@ -60,6 +60,7 @@ import { libraryHandlers } from "./library/rpc.ts";
 import { pluginHandlers } from "./plugins/rpc.ts";
 import { commandHandlers, PluginCommandsTag } from "./plugins/host/command-rpc.ts";
 import { SvgChecksTag } from "./media/svg-check.ts";
+import { makeSvgVerdicts } from "./media/svg-verdict.ts";
 import { txToCommit } from "./plugins/host/commit-channel.ts";
 import type { PluginCommandRunRequest } from "@finisher/core-types";
 import { PluginsTag } from "./plugins/registries.ts";
@@ -119,6 +120,8 @@ export const HandlersLive = FinRpcs.toLayer(
     const pluginCommands = Option.getOrUndefined(yield* Effect.serviceOption(PluginCommandsTag));
     // `media.svgCheck`'s verdicts (6D Decision 13): served where the job engine runs media checks.
     const svgChecks = Option.getOrUndefined(yield* Effect.serviceOption(SvgChecksTag));
+    // 6F Task 10: `media.svgVerdict`, one per server (it keeps file hashes and check outcomes).
+    const svgVerdicts = makeSvgVerdicts({ registry, checks: svgChecks });
     const admin: AdminDeps = {
       control: yield* ServerControlTag,
       audit,
@@ -462,7 +465,7 @@ export const HandlersLive = FinRpcs.toLayer(
       "media.cache.status": () => guard("media.cache.status", mediaCache.status()),
       "media.cache.gc": ({ toGiB }) => guard("media.cache.gc", mediaCache.gc(toGiB)),
       // 6B-1 Task 17: a capability URL, with reach over the entry's projects (the chain checked `project.read`).
-      "media.url": (req, options) => guard("media.url", mediaUrl({ cache: mediaCache, tokens: capTokens }, principalOf(options), req)),
+      "media.url": (req, options) => guard("media.url", mediaUrl({ cache: mediaCache, tokens: capTokens, assets: mediaProxy?.assetUrls }, principalOf(options), req)),
       "media.probeDeep": (req, options) => guard("media.probeDeep", probeDeep({ ...mediaDeps, capabilities: capabilitiesOf }, ownerOf(options), req)),
       // 6B-1 Task 14: a proxy of a project asset, and the state of its tiers.
       "media.proxy": (req, options) => guard("media.proxy", proxiesOf((p) => p.request(ownerOf(options), req))),
@@ -491,6 +494,8 @@ export const HandlersLive = FinRpcs.toLayer(
       // 6D Task 17: a matte asset for a video asset (a producer, then `media.matteEncode`).
       "media.matte.encode": (req, options) =>
         guard("media.matte.encode", withMeta(options, (m) => matteEncode({ ...mediaDeps, stagings: mediaProxy?.mattes }, ownerOf(options), m, req, testHooks !== undefined))),
+      // 6F Task 10: the verdict of an SVG asset's current bytes, for a client that rasterises SVG (a miss starts a check).
+      "media.svgVerdict": (req) => guard("media.svgVerdict", svgVerdicts.answer(req)),
       "asset.reprobe": (req, options) =>
         guard(
           "asset.reprobe",

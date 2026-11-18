@@ -302,7 +302,7 @@ describe("a look's svg-checks.json", () => {
     const ensured: string[] = [];
     const checks: Pick<SvgChecks, "passing" | "ensure"> = {
       passing: async (fp) => (fp === "fp-pass" ? { fingerprint: fp, blake3: "b".repeat(64), raster: { width: 4096, height: 4096 } } : undefined),
-      ensure: async (fp, path) => void ensured.push(`${fp} ${path}`),
+      ensure: async (fp, path) => (ensured.push(`${fp} ${path}`), { kind: "verdict" as const }),
     };
     await writeLookSvgChecks(inDir, checks);
     const file = JSON.parse(readFileSync(join(inDir, "svg-checks.json"), "utf8")) as SvgChecksFile;
