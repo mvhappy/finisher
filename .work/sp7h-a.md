@@ -5,7 +5,7 @@ Plan docs/superpowers/plans/2026-11-17-sub-project-7h-eval-harness.md Batch A; l
 
 ## Status
 - Tasks 1-4 merged; review of 1-4 done; JS fixes (6f2879de) and Rust fixes (0a4d8bb1) merged
-- Task 5 running (sp7h-t5-report); its delta needs a short review pass
+- Task 5: first session died in the 2026-11-18 outage (21:06 CET), never pushed; worktree salvaged as 023a4d5e (unverified) on sp7h-t5-report; resumed 23:35 CET on the VM; its delta needs a short review pass
 - Spring dropped (sign-in-only download); reframe-9x16 on generated media; film excerpts = pinned source + setup clip range
 - Task 6 agreed with 7E-2: branch sp7h-t6-trigger from integration after AM-0 lands (est. 2026-11-20/21); 7E-2 reviews; migration number after AM-0; contract types beside AM-0's
 - Shared files: scripts/gates.mjs append-only; TASKS.md 7H section only
