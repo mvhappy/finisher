@@ -1158,7 +1158,7 @@ Items the plan listed that 8A did **not** build: the packaging-list gate that ex
 
 ### 23.2 Review fixes
 
-Each is a `fix(…)` commit with tests that fail without it. `TASKS.md` has the full lists; these are the durable ones.
+Each is a `fix(…)` commit with tests that fail without it. the commit messages have the full lists; these are the durable ones.
 
 **Tasks 1–7** (TUF, packages, tooling, registries).
 - A trust generation is numbered past every `gen-*` on disk and opening a store deletes generations `current` does not name, so a crash between the rename and `current` no longer wedges refreshes.
@@ -1226,7 +1226,7 @@ Each is a `fix(…)` commit with tests that fail without it. `TASKS.md` has the 
 - Windows-reserved package names refused and a bundled tree edited after the build ending `revoked` on macOS (on Windows: `store_files_are_read_only`, `reserved_names_and_trailing_dots` and the e2e `plugins` step 12 pass; Linux too).
 - A key ring on a FAT/exFAT stick refused with the NTFS hint (no such volume on the Windows host).
 
-Record the results here and in `TASKS.md` under 8A Task 15.
+Record the results here.
 
 
 ---
@@ -1266,7 +1266,7 @@ Plan tasks not built: Task 16 (confinement, waits for 7C). Task 17 (hook handler
 
 ### 24.2 Review fixes
 
-Each is a `fix(…)` commit with tests that fail without it; `TASKS.md` has the full lists.
+Each is a `fix(…)` commit with tests that fail without it; the commit messages have the full lists.
 
 **Processes and lifecycle (Tasks 4-5 and the authority keying).**
 - `FamilySpec.usable(job)` is checked when a warm job is handed to a ready worker: a plugin disabled, revoked or crash-looped while its process idled fails the job with the family's error and the worker is retired without seeing it. `JOB_TIMEOUT` maps to `PLUGIN_TIMEOUT` too. A warm spawn's `TMPDIR` comes from the key the engine tagged the worker with.
@@ -1292,7 +1292,7 @@ Each is a `fix(…)` commit with tests that fail without it; `TASKS.md` has the 
 
 ### 24.4 Measured results, residuals and follow-ups
 
-**Verified.** On Linux x64: the unit, integration and e2e suites of the tasks above (the `plugin-code` scenario included) and the repository gates; see `TASKS.md` for the commands and counts. **Not measured yet (Task 19):** the command round trip (p95 ≤ 20 ms over 5C's warm hand-off), process start cost, memory per warm process, the egress broker's throughput, and every result on macOS arm64 and Windows 11 x64 and on a Landlock-disabled Linux host.
+**Verified.** On Linux x64: the unit, integration and e2e suites of the tasks above (the `plugin-code` scenario included) and the repository gates. **Not measured yet (Task 19):** the command round trip (p95 ≤ 20 ms over 5C's warm hand-off), process start cost, memory per warm process, the egress broker's throughput, and every result on macOS arm64 and Windows 11 x64 and on a Landlock-disabled Linux host.
 
 **Open owner question.** A plugin command that returns an empty transaction (for example `trim-silence` with no silence markers) is refused `INVALID_OP {field: ops}` by the commit, not treated as a no-op. Should the host answer `{outcome: data}` with no ops instead?
 

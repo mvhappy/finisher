@@ -5,14 +5,17 @@ Retire TASKS.md (owner decision 2026-11-18): open items become Gitea issues, own
 specs or docs/decisions, every tracked reference points at Gitea issues or the spec, then delete it.
 
 ## Status
-- Inventory of TASKS.md in progress (scratch, outside the repo).
-- Decisions check and plan-reference rewrite in progress.
+- Issues #34–#236 created from TASKS.md (labels by stream or sub-project); #179 closed as a
+  duplicate of #174; #229 (XCUT-6) closed, fixed by 9ec1131c on integration.
+- Owner decisions carried into specs and docs/decisions/process.md (committed).
+- References in plans and code comments rewritten (uncommitted); specs and README in progress.
 
 ## Next step
-- Create the issues (labels by stream or sub-project), then update references, delete TASKS.md.
+- Commit the reference rewrite with the TASKS.md deletion; merge integration; gates; push; fast-forward.
 
 ## Blockers/questions
-- None.
+- The frozen migration `apps/finisherd/src/control/migrations/plugins/0002.ts` keeps its
+  "a TASKS follow-up" comment ("Frozen once merged: never edit").
 
 ## Last verification
 - None yet.

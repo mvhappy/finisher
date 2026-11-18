@@ -896,7 +896,7 @@ All landed (plan Tasks 16–17):
 
 ### 3.13 Validation results (Task 19) — partly run
 
-Task 19 ran in part on 2026-11-05: the dated results below. An item without one, or whose result names what was not tested, is still open (TASKS.md 4A lists the open rows). 4A was merged before Task 19 finished: on 2026-11-06 `36fe7e04` merged `sp4a-durable-storage` into `sp4b-history`, the commit the integration branch `sp4c-edit-breadth` was started from (TASKS.md 4A records the merge). The open sync-folder items (11 beyond iCloud Drive and a File Provider folder, 12, the sync-folder half of 15, and 16 across devices) block calling sync folders validated. Each item was first written from the spec and §27.9 without being exercised on the real systems, and Task 19 measures or confirms it. Results go here as durable conclusions; raw runs stay in `archive/`.
+Task 19 ran in part on 2026-11-05: the dated results below. An item without one, or whose result names what was not tested, is still open (the Gitea issues labelled 4A list the open rows). 4A was merged before Task 19 finished: on 2026-11-06 `36fe7e04` merged `sp4a-durable-storage` into `sp4b-history`, the commit the integration branch `sp4c-edit-breadth` was started from. The open sync-folder items (11 beyond iCloud Drive and a File Provider folder, 12, the sync-folder half of 15, and 16 across devices) block calling sync folders validated. Each item was first written from the spec and §27.9 without being exercised on the real systems, and Task 19 measures or confirms it. Results go here as durable conclusions; raw runs stay in `archive/`.
 
 1. **Full suites** on Windows 11 and the Linux VM: `cargo test --workspace`, `pnpm test`, `pnpm gates`, `pnpm e2e`. macOS code paths have so far only been type-checked from Linux.
    - *Linux VM, 2026-11-05:* all pass (555 Rust, 85 JS, 32 gate tests, `pnpm gates`, both e2e scenarios).
@@ -1174,7 +1174,7 @@ Task 19 ran in part on 2026-11-05: the dated results below. An item without one,
 - Nothing to do once the group's effect is gone (reverted, or undone, and not brought back by an undo of that or a redo; a copy of a revert counts as the revert, by origin root) answers `noOp: ALREADY_REVERTED`. So reverting twice is a no-op, and an undo of the revert lets it be reverted again.
 - A revert that conflicts lists every group record whose inverse cannot be carried to the head, as a merge lists its candidates.
 
-**Known reason imprecisions** (the refusals are right; their reasons could be clearer; TASKS follow-ups):
+**Known reason imprecisions** (the refusals are right; their reasons could be clearer; Gitea issues #61 and #62):
 - an undo whose clip is back already (re-created by a copy) is `ID_COLLISION`, where `ALREADY_PRESENT` would say it better: the undo planner does not judge origins; only a direct pick of a restore can still get there;
 - a copy whose clip is gone may answer the re-run's own `NOT_FOUND` with no blamed record, instead of `REMOVED` or `DEPENDS_ON_SKIPPED`, when an excluded inverted source undo lies between the two steps of a mirrored pair (the entity rule leaves mirrored pairs out).
 
@@ -1560,13 +1560,13 @@ Run 2026-11-07 on `sp4c-t29-fixes`: the 4C and diagnostics integration de1a455 p
 7. **Sizes** (release):
    - `fin` is 11.7–14.2 MB (Linux 11.4 MB stripped), with no `fin-text`, `fin-fonts` or TLS crates.
    - The `fin-node` binary is 19.1–23.0 MB, with no font files and the TLS stack (`ureq`, `rustls`, `rustls-platform-verifier`) in.
-   - The diagnostics cost check (`journal_cost`, `commit_overhead`) meets every budget on macOS and Windows: on the commit path, diagnostics +3.3–4.0 µs (≤ 0.29 %) and training +6.0–12.7 µs (≤ 0.91 %). The figures are in TASKS.md.
+   - The diagnostics cost check (`journal_cost`, `commit_overhead`) meets every budget on macOS and Windows: on the commit path, diagnostics +3.3–4.0 µs (≤ 0.29 %) and training +6.0–12.7 µs (≤ 0.91 %).
 8. **Defects found and fixed** (each with a test):
    - `1de5910` (fin-node): the journal registry keyed server data that did not exist yet by its raw path, while engines looked it up by the canonical path. On macOS (`/var` → `/private/var`) and Windows (`\\?\`) an engine then found no journal and recorded nothing. The key is now the nearest existing ancestor made canonical. finisherd creates server data before it opens the journal, so the shipped server was not affected; the 27 failing fin-node tests on macOS and Windows were.
    - `76b81b3`, `fbe6066`: two tests used POSIX-only endpoints and paths.
    - `307ab74`: `journal_cost` read a Windows directory entry's lagging size.
    - The other failures were environmental: a crate proxy that refuses crates under 7 days old (`Cargo.lock` downgraded locally only), a mise `RUSTUP_TOOLCHAIN` override on macOS, and `pnpm e2e` ignoring `CARGO_TARGET_DIR`.
-   - Two macOS timing flakes were seen once and did not recur (TASKS.md follow-ups).
+   - Two macOS timing flakes were seen once and did not recur (Gitea issue #67).
 
 ### 5.11 Known limitations and follow-ups
 
@@ -1587,7 +1587,7 @@ Run 2026-11-07 on `sp4c-t29-fixes`: the 4C and diagnostics integration de1a455 p
 
 ### 5.12 Amendment (2026-11-09, approved): stable keyframe ids
 
-*Status: approved by the owner on 2026-11-09 and implemented by fix batch B (`TASKS.md`, review finding #1, P1); this section describes it as built (§5.12.7 lists the details the build settled). It replaces the `"<path>@<at>"` keyframe identity of §4.3 (the `Param` keys list) and of plan 4C Decision 20. Keyframes get stable ids in model v3, and conflicts follow the key, not its time.*
+*Status: approved by the owner on 2026-11-09 and implemented by fix batch B (review finding #1, P1); this section describes it as built (§5.12.7 lists the details the build settled). It replaces the `"<path>@<at>"` keyframe identity of §4.3 (the `Param` keys list) and of plan 4C Decision 20. Keyframes get stable ids in model v3, and conflicts follow the key, not its time.*
 
 *Owner answers (2026-11-09).* No one has used the app yet, so nothing here keeps old user data working. The only v2 data that must still load is the repository's own: the frozen upcasters, the SP2/4A/4B store fixtures (which hold no keyframe), the eval corpus and the `fin view` golden. A newer format is still refused cleanly. A move is `keyframe.set` by id with a new time (no `keyframe.move`). Concurrent inserts at one time conflict with `KEYFRAME_EXISTS`. Ids and times show in `fin view --detail` (no `fin keyframe ls`), and every keyframe write echoes the key id. The DB format is bumped by a migration. The `clip.*` aliases stay. Two proposed parts are dropped as compatibility machinery: `kv` legacy ids with their legacy replay, and the time guard for branches that diverged before the upgrade (former Q1 and Q7).
 
