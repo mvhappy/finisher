@@ -38,6 +38,10 @@ type Case = (&'static str, Vec<u8>);
 fn cases() -> Vec<Case> {
     vec![
         ("00-libm-sine-table", libm_sine_table()),
+        (
+            "07-verbalise-all-languages",
+            a0_verbalise::verbalise_all_languages(),
+        ),
         ("08-ctc-synthetic", ctc_case::a0_ctc_synthetic()),
         (
             "09-boundary-features",
@@ -54,6 +58,10 @@ fn cases() -> Vec<Case> {
         ),
     ]
 }
+
+/// Task 7's case, `a0_verbalise_all_languages`.
+#[path = "a0/verbalise.rs"]
+mod a0_verbalise;
 
 /// The seed case: the pinned `libm` transcendentals over a fixed grid, as little-endian `f64`
 /// bits. It is the real determinism hazard of every later stage (mel filters, windows, DFT
