@@ -13,7 +13,7 @@ pub const AGENT7G_COMMANDS: &[Command] = &[
         name: "context",
         group: "session",
         args: "",
-        summary: "where you are: project, branch, session, budget, open cards, children, notes (<=800 tokens)",
+        summary: "where you are: project, branch, session, budget, open cards, children, notes (<=800 tokens; a session takes no --branch)",
         write: false,
         mutates: false,
         schema: || schema_of::<context::NoArgs>("context"),

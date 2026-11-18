@@ -49,7 +49,11 @@ fn context_for_session() {
     let card = asked.json["error"]["details"]["approval"].clone();
 
     let run = host.agent(&s, &ws, &["context"]);
-    assert!(run.stdout.len() / 4 <= 800, "{} bytes", run.stdout.len());
+    assert!(
+        run.stdout.len().div_ceil(4) <= 800,
+        "{} bytes",
+        run.stdout.len()
+    );
     let c = ok(run);
     assert_eq!(
         c["project"],
@@ -163,7 +167,8 @@ fn context_under_800_tokens() {
     let (cards, kids, tries) = (set("approvals"), set("children"), set("tries"));
 
     let run = host.agent(&s, &ws, &["context"]);
-    let tokens = run.stdout.len() / 4;
+    // As printed, newline included, rounded up.
+    let tokens = run.stdout.len().div_ceil(4);
     assert!(tokens <= 800, "{tokens} tokens: {}", run.stdout);
     let c = ok(run);
     // Counts are totals, whatever the lists show.
@@ -263,6 +268,11 @@ fn context_flags_follow_batch_q() {
         assert_error(&keyed, 2, "USAGE");
         assert_eq!(keyed.json["error"]["details"]["flag"], "idem-key", "{cmd}");
     }
+    // A session's branch is the server's: `--branch` is refused, not ignored.
+    let root = s.root.clone().unwrap();
+    let branched = host.agent(&s, &ws, &["context", "--branch", &root]);
+    assert_error(&branched, 2, "USAGE");
+    assert_eq!(branched.json["error"]["details"]["flag"], "branch");
     let before = ok(host.agent(&s, &ws, &["context"]));
     let dry = ok(host.agent(&s, &ws, &["context", "--dry-run"]));
     assert_eq!(dry["branch"], before["branch"], "{dry}");

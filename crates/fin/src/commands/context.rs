@@ -3,9 +3,10 @@
 //!
 //! - `fin context`: for a session, its project, default branch and head, the session itself,
 //!   its budget left per kind, its open approval cards, its children and its notes (counts and
-//!   the newest five of each), and its tries; for a person, the project, the default branch
+//!   the newest five of each), and its tries (the branch is the server's: a session's
+//!   `--branch` is `USAGE`); for a person, the project, the default branch
 //!   (`--branch`, else `fin-config.json`'s, else `main`) and the tries `fin try` recorded. The
-//!   answer is printed in at most [`MAX_TOKENS`] tokens (bytes ÷ 4, the map's measure): when it
+//!   answer is printed in at most [`MAX_TOKENS`] tokens (its bytes and newline ÷ 4, rounded up): when it
 //!   is longer, whole entries are left out of the lists, the longest list first, never a cut
 //!   inside a field, and `truncated` says how many each list lost (`open`/`count` stay totals).
 //! - `fin budget`: the budget part in full (`agent.context {only: "budget"}`): `limit`, `used`,
@@ -24,9 +25,9 @@ use serde_json::{Map, Value, json};
 
 use crate::backend::Backend;
 use crate::commands::{Globals, branch, configured_branch};
-use crate::output::unavailable;
+use crate::output::{unavailable, usage};
 
-/// The most `fin context` prints, in tokens (bytes ÷ 4).
+/// The most `fin context` prints, in tokens (printed bytes ÷ 4, rounded up).
 pub const MAX_TOKENS: usize = 800;
 
 /// The lists `fin context` may shorten: (answer key, the list inside it). Each is newest first,
@@ -53,8 +54,16 @@ pub fn context(backend: &dyn Backend, g: &Globals) -> Result<Value, CoreError> {
     if backend.dry_run_only() {
         return Err(offline("agent.context"));
     }
+    let session = crate::agent_session::session_state(backend)?;
+    if session.is_some() && g.branch.is_some() {
+        return Err(usage(
+            "fin context shows the session's own branch: it takes no --branch",
+            json!({ "command": "context", "flag": "branch" }),
+            "run fin context without --branch; fin branch ls lists the branches",
+        ));
+    }
     let mut v = backend.project_call("agent.context", json!({}))?;
-    if crate::agent_session::session_state(backend)?.is_none() {
+    if session.is_none() {
         person(backend, g, &mut v)?;
     }
     Ok(fit(v, MAX_TOKENS))
@@ -96,12 +105,13 @@ fn person(backend: &dyn Backend, g: &Globals, v: &mut Value) -> Result<(), CoreE
             .to_string()
     };
     // Newest first, as every list of the answer.
-    v["tries"] = json!(tries.iter().rev().map(|t| display(t)).collect::<Vec<_>>());
+    v["tries"] = json!(tries.iter().map(|t| display(t)).collect::<Vec<_>>());
     Ok(())
 }
 
+/// Tokens as printed: compact JSON and its newline, bytes ÷ 4 rounded up (as `fin view`).
 fn size(v: &Value) -> usize {
-    v.to_string().len() / 4
+    (v.to_string().len() + 1).div_ceil(4)
 }
 
 fn list_mut<'a>(v: &'a mut Value, key: &str, inner: Option<&str>) -> Option<&'a mut Vec<Value>> {
@@ -200,6 +210,17 @@ mod tests {
             );
         }
         assert!(cut["truncated"]["tries"].as_u64().unwrap() > 0, "{cut}");
+    }
+
+    /// 3,200 bytes of JSON print as 3,201 with the newline: 801 tokens, so it is cut.
+    #[test]
+    fn fit_counts_the_newline() {
+        let base = json!({ "tries": ["", "b"] }).to_string().len();
+        let v = json!({ "tries": ["a".repeat(MAX_TOKENS * 4 - base), "b"] });
+        assert_eq!(v.to_string().len(), MAX_TOKENS * 4);
+        let cut = fit(v, MAX_TOKENS);
+        assert_eq!(cut["truncated"]["tries"], 1, "{cut}");
+        assert!(size(&cut) <= MAX_TOKENS);
     }
 
     #[test]

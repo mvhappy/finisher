@@ -51,6 +51,8 @@ export interface AgentRpcDeps {
   readonly protect?: { readonly gate: PolicyGate; readonly protectedBranches: (projectId: string) => ReadonlyArray<string> };
   /** What `agent.context` reads of the projects (7G Task 6). */
   readonly projects: ContextProjects;
+  /** The agent clock (`agent.context`'s lapsed cards). */
+  readonly now: () => number;
 }
 
 /** The session the calling credential is (its id); `SESSION_NOT_FOUND` for any other. */
@@ -193,7 +195,7 @@ export function agentHandlers(deps: AgentRpcDeps) {
       guard("agent.providers", Effect.suspend(() => admin.providers(agents.adapters, inReachOf(by(options))))),
     // 7G Task 6: where the caller is (`context.ts`); a session sees its own.
     "agent.context": (req: { projectId: string; only?: "budget" }, options: Options) =>
-      guard("agent.context", agentContext({ store, projects: deps.projects, budget: (s) => runtime.budgetOf(s).readings() }, by(options), req)),
+      guard("agent.context", agentContext({ store, projects: deps.projects, budget: (s) => runtime.budgetOf(s).readings(), now: deps.now }, by(options), req)),
     "agent.self": (_: unknown, options: Options) => guard("agent.self", Effect.flatMap(selfOf(store, options), (s) => sync(() => selfView(store, s)))),
     /**
      * `record` a try (its branch must be in the session's subtree), make one (or the root) the

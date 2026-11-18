@@ -3,7 +3,7 @@
 // of. `project.read`, any principal.
 //
 // - **A session sees its own:** its default branch and tries (`session_state`), its own open
-//   cards, its own children and its own notes, never its parent's or a sibling's (each read is
+//   cards (open and not past `expiresAt`, as the approvals' own rule, `approvals.ts`), its own children and its own notes, never its parent's or a sibling's (each read is
 //   by the caller's session id). Its project only: another one is `PROJECT_NOT_FOUND`, as reach
 //   answers for a project it cannot see.
 // - **A person** (or an agent credential that is no session's) gets the project and `main`:
@@ -16,6 +16,7 @@ import type { BranchView } from "@finisher/core-types";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
 import type { Reading } from "./budget.ts";
+import { heldBudgetCard } from "./budget-card.ts";
 import type { BudgetKind } from "./ledger.ts";
 import type { AgentStore } from "./store.ts";
 
@@ -30,6 +31,8 @@ export interface ContextDeps {
   readonly projects: ContextProjects;
   /** The session's budget readings (`RuntimeEngine.budgetOf(s).readings()`). */
   readonly budget: (s: Session) => ReadonlyArray<Reading>;
+  /** The agent clock: a card past its `expiresAt` is lapsed, not open (unless a held budget card). */
+  readonly now: () => number;
 }
 
 const notFound = (projectId: string) => finError("PROJECT_NOT_FOUND", "no such project", { projectId }, "ask about your own project: run fin context without --project");
@@ -71,12 +74,13 @@ function where(deps: ContextDeps, projectId: string, branchId: string) {
 function sessionView(deps: ContextDeps, s: Session): Effect.Effect<AgentContextSuccess, FinError> {
   return Effect.gen(function* () {
     const state = deps.store.state(s.id);
+    const now = deps.now();
     const w = yield* where(deps, s.projectId, state.defaultBranch);
     const display = (id: string) => w.branches.find((b) => b.id === id)?.display ?? id;
     // Every list is the caller's own, newest first.
     const open = deps.store
       .approvals(s.id)
-      .filter((a) => a.status === "open")
+      .filter((a) => a.status === "open" && (a.expiresAt > now || heldBudgetCard(a, s)))
       .sort((a, b) => b.requestedAt - a.requestedAt || (a.id < b.id ? 1 : -1));
     const commandOf = (subject: unknown) => {
       const c = (subject as { command?: unknown } | null)?.command;

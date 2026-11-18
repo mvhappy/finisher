@@ -60,10 +60,10 @@ async function child(parent: Session, role = "fixer"): Promise<Session> {
   });
 }
 
-/** An open rule card on `s` asking about `command`. */
-function card(s: Session, command: string) {
+/** An open rule card on `s` asking about `command` (`expiresAt`: an hour from now by default). */
+function card(s: Session, command: string, expiresAt = Date.now() + 3_600_000) {
   if (store().activeRun(s.id) === null) store().startRun(s.id, { trigger: "prompt" });
-  return store().openApproval({ sessionId: s.id, kind: "rule", subject: { command, rule: "r", layer: "local" }, argsHash: `h-${++n}`, expiresAt: Date.now() + 3_600_000 }).approval;
+  return store().openApproval({ sessionId: s.id, kind: "rule", subject: { command, rule: "r", layer: "local" }, argsHash: `h-${++n}`, expiresAt }).approval;
 }
 
 const context = async (c: NdjsonClient, payload: Record<string, unknown> = {}) => ok<AgentContextSuccess>(await c.call("agent.context", { projectId, ...payload }));
@@ -133,6 +133,27 @@ describe("agent.context", () => {
     for (const a of got.approvals!.newest) expect(seeded.has(a.id)).toBe(true);
     expect(got.children!.count).toBe(64);
     expect(got.children!.newest.map((c) => c.id).sort()).toEqual(kids.slice(-5).map((k) => k.id).sort());
+  });
+
+  test("context_lapsed_cards_are_not_open: a card past its expiresAt is not counted, before any sweep", async () => {
+    const { session } = await open(server.core, local, projectId, { mode: "draft" });
+    const live = card(session, "checkpoint");
+    card(session, "merge", Date.now() - 1_000);
+    expect(store().approvals(session.id).filter((a) => a.status === "open")).toHaveLength(2);
+    const got = await context(await clientOf(session));
+    expect(got.approvals).toEqual({ open: 1, newest: [{ id: live.id, kind: "rule", command: "checkpoint" }] });
+  });
+
+  test("context_budget_left: left is limit − used − reserved, never below 0", async () => {
+    const { session } = await open(server.core, local, projectId, { mode: "draft" });
+    const ledger = store().ledger();
+    ledger.add(session.id, "tokens", { used: 1_500, reserved: 500 });
+    ledger.add(session.id, "money", { used: DEFAULT_BUDGET.moneyMicros + 7, reserved: 3 });
+    const { budget } = await context(await clientOf(session), { only: "budget" });
+    expect(budget!.tokens).toEqual({ limit: DEFAULT_BUDGET.tokens, used: 1_500, reserved: 500, left: DEFAULT_BUDGET.tokens - 2_000 });
+    expect(budget!.moneyMicros).toEqual({ limit: DEFAULT_BUDGET.moneyMicros, used: DEFAULT_BUDGET.moneyMicros + 7, reserved: 3, left: 0 });
+    // The run's call caps hold nothing in reserve.
+    expect(budget!.toolCalls.reserved).toBe(0);
   });
 
   test("budget_only_answer_is_budget", async () => {

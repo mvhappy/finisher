@@ -156,7 +156,7 @@ export abstract class RuntimeEngine {
     return b;
   }
 
-  /** `s`'s budget with this runtime's defaults (the live one, with its run's call counts): `spent` (7B Task 12), `readings` (7G Task 6). */
+  /** `s`'s budget, the live one (with its run's call counts) or a fresh one, which writes the ledger (`setLimit` of unset limits, `tick`): `spent` (7B Task 12), `readings` (7G Task 6). */
   budgetOf(s: Session): Budget {
     return this.#budgets.get(s.id) ?? new Budget(this.store.ledger(), s.id, limitsOf(s.budget, this.deps.defaults ?? DEFAULT_BUDGET), this.clock);
   }
