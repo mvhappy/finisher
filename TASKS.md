@@ -1218,7 +1218,7 @@ Spec: `docs/specs/2026-11-07-sub-project-7-agent-runtime-design.md` (revision 7:
 
 - [ ] Plan 7F (plan written 2026-11-13, Tasks 1–12 done on branch `sp7f-hooks`, Task 13 owed, see "Sub-project 7F: hooks"): `docs/superpowers/plans/2026-11-13-sub-project-7f-hooks.md` (13 tasks in batches A–E: A types, config layers and `hooksHash` trust; B command hooks under the 7C `hook` profile, the engine, the hook's `fin` credential; C event sources incl. `PreMerge`/`BranchReady` and the trigger's `hookBlocked` point, the 80 % `Notification`; D plugin hook handlers (8B Task 17, host API next minor); E e2e, spec as built, cross-platform validation). Eight owner questions at its end, each with a default the plan uses (failure semantics fail open except `PreMerge`, blocking events, no network for command hooks, re-trust on `finisher.hooks.json` change, …)
 
-## Sub-project 7H: eval harness (plan written 2026-11-17, revision 2 lean; Task 1 done)
+## Sub-project 7H: eval harness (plan written 2026-11-17, revision 2 lean; Batch A in progress)
 
 Plan `docs/superpowers/plans/2026-11-17-sub-project-7h-eval-harness.md` (from the integration branch `sp4c-edit-breadth`; each task on `sp7h-t<N>-<slug>`). Each batch is reviewed as one unit before the next merges; review fixes land as `fix(eval): batch <X> review`. Task 12 needs 8C; Tasks 9 and 10 need 7D Task 19 and 7E-2.
 
@@ -1231,7 +1231,7 @@ Plan `docs/superpowers/plans/2026-11-17-sub-project-7h-eval-harness.md` (from th
 | E close | 13–15 | CI e2e; docs, spec as built and the protocol update; first validation run | 13: A, B, 11; 14: 13; 15: C, D |
 
 - [x] Task 1: tracker, crates, schema and gates (branch `sp7h-t1-skeleton`)
-- [ ] Task 2: fixture manifest, cache and the licence gate (branch `sp7h-t2-fixtures`)
+- [x] Task 2: fixture manifest, cache and the licence gate (branch `sp7h-t2-fixtures`; Spring dropped 2026-11-18, no public download: the manifest starts empty, film excerpts are cut by setup; `pnpm eval fixtures` wired in Task 5)
 - [x] Task 3: state predicates and the word keep coverage and F1 (branch `sp7h-t3-checks`)
 - [x] Task 4: word keep F1, the run record and process metrics (words half in Task 3; process half, `process.rs` and `packages/eval/src/record.ts`, branch `sp7h-t4-process`)
 - [ ] Task 5: results and the report (branch `sp7h-t5-report`)
