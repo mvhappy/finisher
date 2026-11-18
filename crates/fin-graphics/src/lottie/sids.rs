@@ -1,10 +1,21 @@
-//! The slots a template binds (`Prepared::bound`): every `sid` string a member under its
-//! `layers` or `assets` names, at any depth (a property's slot, an image asset's, a precomp's
-//! layers'), as thorvg's parser registers them; a `sid` in `slots` itself binds nothing. Read
-//! as a stream over the members' text (no tree), keeping only ids the template declares, so
-//! what is kept is bounded by its `slots`. An escaped key is the key it spells, as thorvg reads
-//! it. A member nested past serde_json's depth limit cannot be read to its end: then every
-//! declared slot counts as bound, so none is skipped unchecked.
+//! The slots a template binds (`Prepared::bound`): the `sid` strings at the places thorvg
+//! 1.1.3's parser registers a slot (`LottieParser::registerSlot`), under its `layers` or
+//! `assets` at any depth (a precomp's layers too): a property's `sid` (one beside a `k`
+//! member: `parseProperty` and the other `parseCommon(obj, prop, key)` callers), and an image
+//! asset's (`parseAsset`: a `p` string that is a `data:image/` URL or comes with a non-zero `w`
+//! or `h`). A `sid` anywhere else (a layer, a shape item, a precomp or audio asset, inside
+//! `slots` itself) registers nothing and binds nothing. Read as a stream over the members' text
+//! (no tree), keeping only ids the template declares, so what is kept is bounded by its
+//! `slots`. An escaped key is the key it spells, as thorvg reads it. A member nested past
+//! serde_json's depth limit cannot be read to its end: then every declared slot counts as
+//! bound, so none is skipped unchecked.
+//!
+//! Not mirrored: which properties thorvg reaches. A property of something it skips unparsed
+//! (an unsupported modifier such as Twist `tw` or Merge Paths `mm`, an unknown shape type)
+//! counts as bound but registers nothing, so a document of only such slots is refused (the
+//! look's `TEMPLATE_INVALID {reason: slots}`), while one beside a registered slot is taken and
+//! the unregistered value dropped. A split position's `sid` (`p` with `x` and `y`, no `k`)
+//! registers but is not counted; thorvg draws the split coordinates, so nothing is lost.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -13,11 +24,18 @@ use serde::Deserialize;
 use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::value::RawValue;
 
-/// The ids of `known` that a `sid` in any of `members` names (module docs).
-pub(crate) fn bound(members: &[Option<&RawValue>], known: &[String]) -> BTreeSet<String> {
+/// The ids of `known` that a property's `sid` in `layers` or `assets`, or an image asset's,
+/// names (module docs).
+pub(crate) fn bound(
+    layers: Option<&RawValue>,
+    assets: Option<&RawValue>,
+    known: &[String],
+) -> BTreeSet<String> {
     let known_set: BTreeSet<&str> = known.iter().map(String::as_str).collect();
-    let mut found = BTreeSet::new();
-    for raw in members.iter().flatten() {
+    let mut found: BTreeSet<String> = image_asset_sids(assets)
+        .filter(|s| known_set.contains(s.as_str()))
+        .collect();
+    for raw in [layers, assets].iter().flatten() {
         let walk = Walk {
             known: &known_set,
             found: &mut found,
@@ -28,6 +46,36 @@ pub(crate) fn bound(members: &[Option<&RawValue>], known: &[String]) -> BTreeSet
         }
     }
     found
+}
+
+/// An asset's members thorvg's `parseAsset` reads to make an image (the rest skipped).
+#[derive(Deserialize)]
+struct Asset<'a> {
+    #[serde(borrow, default)]
+    sid: Option<&'a RawValue>,
+    #[serde(borrow, default)]
+    p: Option<&'a RawValue>,
+    #[serde(borrow, default)]
+    w: Option<&'a RawValue>,
+    #[serde(borrow, default)]
+    h: Option<&'a RawValue>,
+}
+
+/// The `sid` strings of the image assets of `assets` (module docs).
+fn image_asset_sids(assets: Option<&RawValue>) -> impl Iterator<Item = String> {
+    let list = assets
+        .and_then(|a| serde_json::from_str::<Vec<&RawValue>>(a.get()).ok())
+        .unwrap_or_default();
+    let text = |r: Option<&RawValue>| r.and_then(|r| serde_json::from_str::<String>(r.get()).ok());
+    let size = |r: Option<&RawValue>| r.and_then(|r| serde_json::from_str::<f64>(r.get()).ok());
+    list.into_iter().filter_map(move |a| {
+        let a = serde_json::from_str::<Asset<'_>>(a.get()).ok()?;
+        let data = text(a.p)?;
+        let sized = [a.w, a.h]
+            .into_iter()
+            .any(|r| size(r).is_some_and(|v| v != 0.0));
+        (data.starts_with("data:image/") || sized).then(|| text(a.sid))?
+    })
 }
 
 /// One value of the template, walked for `sid` members.
@@ -53,9 +101,10 @@ impl<'de> DeserializeSeed<'de> for Walk<'_> {
     }
 }
 
-/// Whether a member's key is `sid`, read without keeping it.
+/// Whether a member's key is `sid` or `k`, read without keeping it.
 enum Key {
     Sid,
+    K,
     Other,
 }
 
@@ -68,7 +117,11 @@ impl<'de> Deserialize<'de> for Key {
                 f.write_str("a key")
             }
             fn visit_str<E>(self, k: &str) -> Result<Key, E> {
-                Ok(if k == "sid" { Key::Sid } else { Key::Other })
+                Ok(match k {
+                    "sid" => Key::Sid,
+                    "k" => Key::K,
+                    _ => Key::Other,
+                })
             }
         }
         d.deserialize_str(V)
@@ -148,16 +201,21 @@ impl<'de> Visitor<'de> for Walk<'_> {
         while seq.next_element_seed(self.inner())?.is_some() {}
         Ok(())
     }
+    /// An object: its `sid` binds only if a `k` member makes it a property (module docs).
     fn visit_map<A: MapAccess<'de>>(mut self, mut map: A) -> Result<(), A::Error> {
+        let (mut sid, mut property) = (None, false);
         while let Some(key) = map.next_key::<Key>()? {
             match key {
-                Key::Sid => {
-                    if let Some(id) = map.next_value_seed(Sid(self.known))? {
-                        self.found.insert(id);
-                    }
+                Key::Sid => sid = map.next_value_seed(Sid(self.known))?,
+                Key::K => {
+                    property = true;
+                    map.next_value_seed(self.inner())?;
                 }
                 Key::Other => map.next_value_seed(self.inner())?,
             }
+        }
+        if let Some(id) = sid.filter(|_| property) {
+            self.found.insert(id);
         }
         Ok(())
     }

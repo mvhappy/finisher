@@ -279,7 +279,7 @@ pub fn prepare(json: &[u8]) -> Result<Prepared, CoreError> {
             ids.push(sid);
         }
     }
-    let bound = super::sids::bound(&[top.layers, top.assets], &ids);
+    let bound = super::sids::bound(top.layers, top.assets, &ids);
     let prepared = |json| Prepared {
         json,
         fr: top.fr.filter(|f| f.is_finite()),

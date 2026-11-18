@@ -107,6 +107,44 @@ fn only_slots_a_property_or_asset_names_are_bound() {
     }
 }
 
+/// A `sid` binds only where thorvg 1.1.3's parser registers a slot: on an animatable property
+/// (an object with `k`) and on an image asset. One on a layer, a shape item, a precomp or an
+/// audio asset registers nothing, so it is not bound, and a document of it alone is refused.
+#[test]
+fn a_sid_binds_only_on_a_property_or_an_image_asset() {
+    let slots = json!({
+        "fill": { "p": { "a": 0, "k": [1, 0, 0] } },
+        "onLayer": { "p": { "a": 0, "k": 1 } },
+        "onShape": { "p": { "a": 0, "k": 1 } },
+        "onComp": { "p": { "a": 0, "k": 1 } },
+        "onAudio": { "p": { "a": 0, "k": 1 } },
+    });
+    let mut layer = fill_layer();
+    layer["sid"] = json!("onLayer");
+    layer["shapes"][0]["it"][1]["sid"] = json!("onShape");
+    let precomp = json!({ "id": "comp", "layers": [], "sid": "onComp" });
+    let audio = json!({ "id": "snd", "u": "", "p": "a.mp3", "e": 0, "sid": "onAudio" });
+    let t = json!({ "v": "5.7.0", "fr": 30, "ip": 0, "op": 30, "w": 100, "h": 100,
+        "assets": [image_asset("pic"), precomp, audio], "layers": [layer], "slots": slots });
+    let bytes = t.to_string().into_bytes();
+    let p = prepare(&bytes).unwrap();
+    assert_eq!(
+        p.bound.iter().map(String::as_str).collect::<Vec<_>>(),
+        ["fill", "pic"]
+    );
+    let mut template = Template::load(&bytes).unwrap();
+    for id in ["onLayer", "onShape", "onComp", "onAudio"] {
+        let one = BTreeMap::from([(id.to_string(), SlotValue::Number(2.0))]);
+        let doc = slots_json(&one, &p.slots).unwrap().unwrap();
+        let e = template.set_slots(&doc).unwrap_err();
+        assert_eq!(e.details["reason"], "slots", "{id}");
+    }
+    let fill = BTreeMap::from([("fill".to_string(), SlotValue::Colour([0.0, 1.0, 0.0, 1.0]))]);
+    template
+        .set_slots(&slots_json(&fill, &p.slots).unwrap().unwrap())
+        .unwrap();
+}
+
 /// An override of a bound slot that thorvg refuses (here an image slot given a number: no asset
 /// parses from it) is the template's refusal, `TEMPLATE_INVALID {reason: slots}`: `bound_values`
 /// keeps it, and nothing tries it alone first.

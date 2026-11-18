@@ -14,7 +14,11 @@
 //! (`Prepared::instantiate`), and the check writes a picture of its own for each.
 //!
 //! Only the slots the template **binds** are set ([`bound_values`] over `Prepared::bound`): those
-//! some property or asset under its `layers` or `assets` names with a `sid`. thorvg takes no
+//! a property's or an image asset's `sid` under its `layers` or `assets` names, where thorvg's
+//! parser registers a slot (`sids` module docs; a property of something thorvg skips unparsed,
+//! such as a Twist, still counts, and is refused alone but dropped beside a registered slot,
+//! so the check, which sets every bound slot together, can pass a template whose look of that
+//! slot alone is the layer's `TEMPLATE_INVALID {reason: slots}`). thorvg takes no
 //! slot document that names only slots nothing binds (it answers `INVALID_ARGUMENT`), so a
 //! declared slot nothing binds would refuse a template that draws. Deciding "bound" from the
 //! template itself, never from thorvg's answer, keeps that answer meaningful: the one document of
