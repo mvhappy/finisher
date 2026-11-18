@@ -436,9 +436,29 @@ describe("faces pinned from a font asset", () => {
     expect(stagedIn(neverOpens)).toEqual([]);
   });
 
-  test("asset_pin_stat_deadline: a stat that never answers is SERVER_TIMEOUT; a handle opened late is closed", async () => {
-    const neverStats = await rig({ copyDeadlineMs: 50, openOriginal: async (path, flags) => wrap(await open(path, flags), { stat: () => new Promise(() => undefined) }) });
-    expect((await neverStats.fail(LOCAL, sha(FROM_ASSET))).details).toEqual({ key: ASSET_KEY, waitedMs: 50 });
+  test("asset_pin_stat_deadline: a stat that answers past the deadline is SERVER_TIMEOUT, its handle closed", async () => {
+    let closed = 0;
+    // The stat answers only once the call has been answered (never on the clock: no race on a busy host).
+    let statLate = () => undefined as void;
+    const late = new Promise<void>((resolve) => (statLate = resolve));
+    const lateStat = await rig({
+      copyDeadlineMs: 50,
+      openOriginal: async (path, flags) => {
+        const fh = await open(path, flags);
+        return wrap(fh, {
+          stat: async (...a: Parameters<FileHandle["stat"]>) => (await late, (fh.stat as (...x: unknown[]) => unknown)(...a)),
+          close: async () => (closed++, fh.close()),
+        });
+      },
+    });
+    expect((await lateStat.fail(LOCAL, sha(FROM_ASSET))).details).toEqual({ key: ASSET_KEY, waitedMs: 50 });
+    expect(closed).toBe(0);
+    statLate();
+    await until(() => closed === 1);
+    expect(stagedIn(lateStat)).toEqual([]);
+  });
+
+  test("asset_pin_late_open_closed: a handle opened past the deadline is closed", async () => {
     let closed = 0;
     let opened = false;
     // The open answers only once the call has been answered (never on the clock: no race on a busy host).
