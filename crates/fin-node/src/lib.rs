@@ -54,6 +54,7 @@ mod commit_log;
 mod engine;
 mod eval;
 mod fonts;
+mod generations;
 mod hash;
 mod history;
 mod identity;
@@ -155,9 +156,11 @@ fn panic_error(payload: &(dyn Any + Send)) -> CoreError {
         .downcast_ref::<&str>()
         .map(|s| s.to_string())
         .or_else(|| payload.downcast_ref::<String>().cloned());
+    // `panicked`: the marker finisherd evicts an engine on (NODE-1); any other `INTERNAL`
+    // (a bad argument, an answer that does not encode) leaves the engine and its streams be.
     let details = match text {
-        Some(t) => json!({ "panic": t }),
-        None => json!({}),
+        Some(t) => json!({ "panic": t, "panicked": true }),
+        None => json!({ "panicked": true }),
     };
     CoreError::new("INTERNAL", "internal error in fin-node").with_details(details)
 }

@@ -1,7 +1,6 @@
 //! The `Engine` class: one project's store, its worker thread and its maintenance thread.
 
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use fin_core::CoreError;
 use fin_store::Store;
@@ -41,17 +40,9 @@ impl State {
     }
 }
 
-/// How long a short call waits for a long call to give the store back before it fails with
-/// `ENGINE_BUSY`: short enough not to park a libuv thread. Automatic maintenance never takes
-/// the store out (`crate::auto`), so only `takeover`, `verify`, `rebuild`, `compact`,
-/// `recover` and the like can make a call wait.
-pub(crate) const BUSY_WAIT: Duration = Duration::from_millis(250);
-
 /// What an `Engine`, its in-flight calls and its threads share.
 pub(crate) struct Inner {
     pub(crate) state: Mutex<State>,
-    /// Notified whenever the state stops being `Busy`.
-    pub(crate) returned: Condvar,
     /// The last `ProjectStatus` seen (JSON): what `status()` answers during a long call.
     pub(crate) status: Mutex<Option<serde_json::Value>>,
     /// The automatic backup and compaction: when they may start, the running backup.
@@ -83,24 +74,6 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// The state, after waiting up to [`BUSY_WAIT`] for a long call to give the store back.
-pub(crate) fn lock_state(shared: &Shared, wait: Duration) -> MutexGuard<'_, State> {
-    let deadline = Instant::now() + wait;
-    let mut guard = lock(&shared.state);
-    while matches!(*guard, State::Busy { .. }) {
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            break;
-        }
-        guard = shared
-            .returned
-            .wait_timeout(guard, left)
-            .unwrap_or_else(|p| p.into_inner())
-            .0;
-    }
-    guard
-}
-
 /// Records `storage.state` when the project's read-only reason (`now`, a `ReadOnlyReason`
 /// code) differs from the last one seen (status events, long calls).
 pub(crate) fn observe_read_only(shared: &Shared, now: Option<&'static str>) {
@@ -111,10 +84,14 @@ pub(crate) fn observe_read_only(shared: &Shared, now: Option<&'static str>) {
     }
 }
 
-/// Runs `f` against the open store, or fails with `ENGINE_CLOSED` / `ENGINE_BUSY`.
+/// Runs `f` against the open store, or fails with `ENGINE_CLOSED` / `ENGINE_BUSY`. A short call
+/// never waits for a long call to give the store back (NODE-3, D4): it runs on the libuv pool,
+/// which file reads and other short calls share, so it answers `ENGINE_BUSY` at once and the
+/// caller retries. Automatic maintenance never takes the store out (`crate::auto`): only
+/// `takeover`, `verify`, `rebuild`, `compact`, `recover` and the like make a call busy.
 pub(crate) fn with_store<T>(shared: &Shared, f: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
     shared.auto.touch();
-    let mut guard = lock_state(shared, BUSY_WAIT);
+    let mut guard = lock(&shared.state);
     match &mut *guard {
         State::Open(store) => f(store),
         other => Err(reject(other.unavailable())),
@@ -165,7 +142,6 @@ impl Engine {
                 .manager
                 .attach(project_id.clone(), weak.clone(), fonts.branches),
             state: Mutex::new(State::Open(Box::new(store))),
-            returned: Condvar::new(),
             status: Mutex::new(status),
             auto: crate::auto::Auto::default(),
             events: EventSink::default(),
@@ -317,9 +293,19 @@ impl Engine {
     }
 
     /// Resolves to `{"generation": {incarnation, n}, "ops": CommittedTx[]}` JSON, read together.
+    /// `limit`: at most that many records, revs `rev + 1 ..= rev + limit` (a page, NODE-2).
     #[napi(catch_unwind)]
-    pub fn ops_since_at(&self, branch: String, rev: f64) -> AsyncTask<StoreTask> {
-        self.task(Call::OpsSinceAt { branch, after: rev })
+    pub fn ops_since_at(
+        &self,
+        branch: String,
+        rev: f64,
+        limit: Option<f64>,
+    ) -> AsyncTask<StoreTask> {
+        self.task(Call::OpsSinceAt {
+            branch,
+            after: rev,
+            limit,
+        })
     }
 
     /// Resolves to the `ProjectStatus` JSON.

@@ -3,6 +3,7 @@
 //! demuxer (EBML, clusters, cues; 6B-1 Task 12). Pure: no I/O beyond
 //! the `Read + Seek` / `Write + Seek` it is given; builds for `wasm32-unknown-unknown`.
 
+pub mod caf;
 pub mod demux;
 pub mod error;
 mod limits;

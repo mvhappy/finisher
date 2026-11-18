@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use fin_core::CoreError;
 use fin_core::events::payloads::{AdapterPick, AdapterPinSource};
+use fin_media::jobs::AdapterId;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -135,6 +136,8 @@ pub struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     summary: AdapterSummary,
+    /// The adapter's LUID on D3D12 ([`Gpu::luid`]); never in the summary or any report.
+    luid: Option<u64>,
     lost: Arc<Mutex<Option<String>>>,
     uncaptured: Arc<Mutex<Option<CoreError>>>,
 }
@@ -212,6 +215,7 @@ impl Gpu {
     fn finish(choice: AdapterChoice, found: open::Found<wgpu::Adapter>) -> Result<Gpu, CoreError> {
         let adapter = found.adapter;
         let info = adapter.get_info();
+        let luid = crate::luid::of(&adapter);
         let software = info.device_type == wgpu::DeviceType::Cpu;
         let limits = wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits());
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
@@ -255,6 +259,7 @@ impl Gpu {
             device,
             queue,
             summary,
+            luid,
             lost,
             uncaptured,
         })
@@ -262,6 +267,25 @@ impl Gpu {
 
     pub fn info(&self) -> AdapterSummary {
         self.summary.clone()
+    }
+
+    /// The adapter as reports name it: PCI vendor and device ids and the driver's major
+    /// version (owner decision 7, no strings). A platform decoder or encoder binds to it
+    /// (plan 6B-1 Task 6, arch §27.3).
+    pub fn adapter_id(&self) -> AdapterId {
+        AdapterId {
+            vendor_id: self.summary.vendor,
+            device_id: self.summary.device,
+            driver_major: self.summary.driver_major,
+        }
+    }
+
+    /// The adapter's LUID on Windows' D3D12 backend (what Media Foundation's
+    /// `MFT_ENUM_ADAPTER_LUID` and a D3D11 device on the same GPU take), `None` on every other
+    /// backend. It changes per boot and identifies the machine's adapter set, so it is never
+    /// serialised or recorded.
+    pub fn luid(&self) -> Option<u64> {
+        self.luid
     }
 
     pub fn device(&self) -> &wgpu::Device {

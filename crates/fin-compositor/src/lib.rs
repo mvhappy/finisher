@@ -5,6 +5,9 @@
 //! for WASI, where only the reference runs. An export's frame (6E): `export_nv12` (CPU NV12 of
 //! a render) and `letterbox` (the picture in the template's frame on black).
 
+#![deny(unsafe_code)]
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 pub mod accum;
 pub mod adjust;
 #[cfg(not(target_os = "wasi"))]
@@ -29,6 +32,9 @@ mod ingest;
 #[cfg(not(target_os = "wasi"))]
 mod layer;
 pub mod letterbox;
+#[cfg(not(target_os = "wasi"))]
+#[allow(unsafe_code)]
+mod luid;
 pub mod lut_cube;
 pub mod memory;
 #[cfg(not(target_os = "wasi"))]

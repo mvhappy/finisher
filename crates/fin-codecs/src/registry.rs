@@ -76,6 +76,8 @@ pub struct ProbeResult {
     prefer: Option<VendorClass>,
     /// The decoders and encoders never opened ([`ProbeResult::avoiding`]).
     avoid: BackendAvoid,
+    /// The GPU a session binds to when its config names none ([`ProbeResult::on_adapter`]).
+    adapter: Option<AdapterBinding>,
 }
 
 impl std::fmt::Debug for ProbeResult {
@@ -114,6 +116,7 @@ impl ProbeResult {
             encoders,
             prefer: None,
             avoid: BackendAvoid::default(),
+            adapter: None,
         }
     }
 
@@ -144,6 +147,23 @@ impl ProbeResult {
             avoid: avoid.clone(),
             ..self.clone()
         }
+    }
+
+    /// These backends with every decoder and encoder session that names no adapter of its own
+    /// bound to `adapter` (the compositor's, plan 6B-1 Task 6, arch §27.3): [`open_decoder`]
+    /// and [`open_encoder`] fill a config's `adapter` from it, so a candidate bound to another
+    /// GPU is skipped and a Media Foundation decoder makes its D3D11 device on this one. A
+    /// worker sets it once its GPU is open; `None` (no GPU yet) leaves the OS's default adapter.
+    pub fn on_adapter(&self, adapter: Option<AdapterBinding>) -> ProbeResult {
+        ProbeResult {
+            adapter,
+            ..self.clone()
+        }
+    }
+
+    /// The adapter sessions bind to when their config names none ([`Self::on_adapter`]).
+    pub fn adapter(&self) -> Option<AdapterBinding> {
+        self.adapter
     }
 
     /// 6A's backends: dav1d (AV1 decode) and SVT-AV1 (AV1 encode), in software.
@@ -253,14 +273,20 @@ pub fn open_decoder(
         return Err(unavailable("audio", "decode"));
     }
     let s = cfg.stream();
+    let mut cfg = *cfg;
+    cfg.adapter = cfg.adapter.or(caps.adapter);
     let mut last = None;
     for d in caps.decoder_candidates(&s, cfg.adapter) {
-        match d.open(cfg) {
+        match d.open(&cfg) {
             Ok(dec) => return Ok(dec),
             Err(e) => last = Some(e),
         }
     }
-    Err(last.unwrap_or_else(|| unavailable(&codec_name(s.codec), "decode")))
+    let e = last.unwrap_or_else(|| unavailable(&codec_name(s.codec), "decode"));
+    // Windows: an N edition's missing Media Foundation is the reason, with its fix.
+    #[cfg(windows)]
+    let e = crate::mf::explain(e, s.codec);
+    Err(e)
 }
 
 /// An encoder session for `cfg`: the candidates that encode its codec, filtered by
@@ -277,9 +303,14 @@ pub fn open_encoder(cfg: &EncoderConfig, caps: &ProbeResult) -> Result<EncoderSe
         )
         .with_details(json!({ "reason": "bFrames", "purpose": cfg.purpose })));
     }
+    let mut cfg = cfg.clone();
+    cfg.adapter = cfg.adapter.or(caps.adapter);
     let candidates = caps.encoder_candidates(cfg.codec, cfg.profile, cfg.adapter);
     let Some(first) = candidates.first() else {
-        return Err(unavailable(&codec_name(cfg.codec), "encode"));
+        let e = unavailable(&codec_name(cfg.codec), "encode");
+        #[cfg(windows)]
+        let e = crate::mf::explain(e, cfg.codec);
+        return Err(e);
     };
     let refusal = encoder_allowed(first.entry().class, cfg.codec, cfg.purpose)
         .err()
@@ -292,7 +323,7 @@ pub fn open_encoder(cfg: &EncoderConfig, caps: &ProbeResult) -> Result<EncoderSe
     if allowed.is_empty() {
         return Err(refusal.expect("the first candidate was refused"));
     }
-    EncoderSession::start(cfg.clone(), Allowed(allowed.into()))
+    EncoderSession::start(cfg, Allowed(allowed.into()))
 }
 
 /// The policy table's entry for `name` (a backend's own `entry()`).

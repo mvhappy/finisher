@@ -1,7 +1,7 @@
 //! Pattern clips in MP4 (spec §13.3): frame-id patterns encoded and muxed by `fin-container`,
 //! for tests, `make_fixture` and the e2e scenario. AV1 by SVT-AV1 on every OS; H.264 and HEVC
 //! (Main, Main 10) by the OS encoder where there is one (VideoToolbox on macOS, plan 6B-1
-//! Task 5), always through `open_encoder` with `EncodePurpose::TestFixture`, the one purpose
+//! Task 5; H.264 by Media Foundation on Windows, Task 7), always through `open_encoder` with `EncodePurpose::TestFixture`, the one purpose
 //! the policy lets encode HEVC. Feature `testing`.
 
 use std::io::Cursor;
@@ -142,6 +142,10 @@ pub fn encode_all(
 fn fixture_backends(codec: VideoCodec) -> ProbeResult {
     match codec {
         VideoCodec::Av1 => ProbeResult::software_only(),
+        // Media Foundation's encoders (Task 7) until Task 8 makes them the platform's.
+        #[cfg(windows)]
+        _ => crate::mf::platform(None),
+        #[cfg(not(windows))]
         _ => ProbeResult::platform(),
     }
 }

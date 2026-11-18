@@ -706,3 +706,112 @@ fn t5_colour_patches() {
          {worst:.2} codes"
     );
 }
+
+/// Windows 11 (6E Task 21): H.264 exports through Microsoft's H.264 encoder MFT (`mf-ms`,
+/// class `os`, software), never a hardware MFT, decoded back by Media Foundation for T5.
+#[cfg(windows)]
+mod windows_h264 {
+    use super::*;
+
+    fn h264_or_skip(name: &str) -> bool {
+        if !media_support::platform_gpu_or_skip(name) {
+            return false;
+        }
+        if fin_codecs::mf::media_foundation() {
+            return true;
+        }
+        assert!(
+            std::env::var("FIN_REQUIRE_PLATFORM_CODECS").as_deref() != Ok("1"),
+            "FIN_REQUIRE_PLATFORM_CODECS=1 but no Media Foundation here"
+        );
+        eprintln!("notice: {name}: no Media Foundation here; skipped");
+        false
+    }
+
+    /// Every decoded frame's id is the nearest-frame rule's, in the picture's viewport.
+    fn ids_exact(fx: &Fx, params: &RenderParams, out: &Path) {
+        let vp = viewport(&fx.p, params);
+        let n = each_frame(out, |n, f| {
+            let got = read_id_y(&picture_y(f, &vp), vp.width, vp.height);
+            assert_eq!(got, Some(fx.expected_at(params, n).0), "frame {n}");
+        });
+        assert_eq!(n as u64, range(&fx.p, params.from, params.to).frames);
+    }
+
+    fn assert_ms_mft(row: &str, report: &ExportReport) {
+        let v = &report.video;
+        assert_eq!(v.codec, fin_media::VideoCodec::H264, "{row}");
+        assert_eq!(
+            (v.encoder.as_str(), v.class, v.hw),
+            ("mf-ms", fin_media::backend::VendorClass::Os, false),
+            "{row}: Microsoft's H.264 MFT"
+        );
+        assert!(report.fell_back.is_empty(), "{row}: {:?}", report.fell_back);
+    }
+
+    #[test]
+    fn t5_h264_ms_mft_social() {
+        if !h264_or_skip("t5_h264_ms_mft_social") {
+            return;
+        }
+        let fx = two_cuts();
+        let params = params(&fx.p, "social-9x16-1080p", q("0"), q("4"));
+        let (job, report) = render(&fx.p, &params);
+        assert_ms_mft("social", &report);
+        assert_eq!(report.audio.encoder, "mediafoundation");
+        t5(
+            "h264_ms_mft_social",
+            &fx,
+            &params,
+            &job.out().join("export.mp4"),
+            &report,
+        );
+        ids_exact(&fx, &params, &job.out().join("export.mp4"));
+    }
+
+    /// `master-16x9-2160p` (H.264 at 45 Mb/s, AAC at 320 kb/s, which Microsoft's AAC encoder
+    /// takes for stereo): T5 at 2160p through Microsoft's H.264 MFT.
+    #[test]
+    fn t5_h264_ms_mft_master_2160p() {
+        if !h264_or_skip("t5_h264_ms_mft_master_2160p") {
+            return;
+        }
+        let fx = two_cuts();
+        let params = params(&fx.p, "master-16x9-2160p", q("3/2"), q("5/2"));
+        let (job, report) = render(&fx.p, &params);
+        assert_ms_mft("master", &report);
+        assert_eq!(report.audio.encoder, "mediafoundation");
+        t5(
+            "h264_ms_mft_master_2160p",
+            &fx,
+            &params,
+            &job.out().join("export.mp4"),
+            &report,
+        );
+        ids_exact(&fx, &params, &job.out().join("export.mp4"));
+    }
+
+    /// This machine has a hardware H.264 encoder MFT (its proxies use it), yet the export's
+    /// encoder is Microsoft's MFT: the policy never opens a `gpu` encoder for an export.
+    #[test]
+    fn hardware_mft_never_chosen_for_export() {
+        if !h264_or_skip("hardware_mft_never_chosen_for_export") {
+            return;
+        }
+        let report = fin_codecs::probe::capabilities();
+        let hw = (report.encoders.iter())
+            .any(|e| e.backend == "mf-hw" && e.codec == fin_media::VideoCodec::H264);
+        if !hw {
+            assert!(
+                std::env::var("FIN_REQUIRE_PLATFORM_CODECS").as_deref() != Ok("1"),
+                "FIN_REQUIRE_PLATFORM_CODECS=1 but no hardware H.264 encoder MFT here"
+            );
+            eprintln!("notice: no hardware H.264 encoder MFT here; skipped");
+            return;
+        }
+        let fx = two_cuts();
+        let params = params(&fx.p, "social-9x16-1080p", q("0"), q("1"));
+        let (_job, report) = render(&fx.p, &params);
+        assert_ms_mft("never_hardware", &report);
+    }
+}

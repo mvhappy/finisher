@@ -101,7 +101,7 @@ pub fn run(backend: &dyn Backend, g: &Globals, a: &LogArgs) -> Result<Value, Cor
     }
     let answer = backend.project_call("history.log", payload)?;
     let records: Vec<CommittedTx> = serde_json::from_value(answer["records"].clone())
-        .map_err(|e| CoreError::new("INTERNAL", format!("history.log answered badly: {e}")))?;
+        .map_err(|e| crate::error_bounds::undecodable("history.log", e, &answer["records"]))?;
     let first = records.first().map(|c| c.rev);
     let list: Vec<Value> = records.iter().rev().map(summary).collect();
     // The next page: everything below this page's oldest record, while there is any.
@@ -131,7 +131,7 @@ fn show(backend: &dyn Backend, tx_id: &str) -> Result<Value, CoreError> {
         return Ok(json!({ "txId": tx_id, "setAside": aside }));
     }
     let c: CommittedTx = serde_json::from_value(answer.clone())
-        .map_err(|e| CoreError::new("INTERNAL", format!("tx.get answered badly: {e}")))?;
+        .map_err(|e| crate::error_bounds::undecodable("tx.get", e, &answer))?;
     let mut tx = summary(&c);
     tx["ops"] = json!(c.tx.ops);
     tx["changes"] = json!(c.diff.changes);

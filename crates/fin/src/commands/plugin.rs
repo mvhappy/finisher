@@ -221,7 +221,7 @@ fn install(backend: &dyn Backend, a: &InstallArgs, update: bool) -> Result<Value
     let (Some(plan_id), Some(digest)) = (plan["planId"].as_str(), plan["digest"].as_str()) else {
         return Err(crate::output::internal(
             "plugin.plan answered without a planId and digest",
-            json!({ "answer": plan }),
+            crate::error_bounds::describe(&plan),
         ));
     };
     backend.server_call(
