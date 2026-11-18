@@ -49,7 +49,7 @@ use serde_json::{Map, Value, json};
 
 use commands::agent::AgentCmd;
 use commands::approval::ApprovalCmd;
-use commands::asset::{AssetCmd, AssetEdit};
+use commands::asset::AssetCmd;
 use commands::bin::BinCmd;
 use commands::branch::BranchCmd;
 use commands::cache::CacheCmd;
@@ -59,7 +59,7 @@ use commands::diagnostics::DiagnosticsCmd;
 use commands::drop::DropArgs;
 use commands::effect::EffectCmd;
 use commands::eval::EvalCmd;
-use commands::fonts::{FontEdit, FontsCmd};
+use commands::fonts::FontsCmd;
 use commands::history::{CheckpointArgs, CherryPickArgs, MergeArgs, RevertArgs, UndoArgs};
 use commands::item::ItemCmd;
 use commands::job::{JobCmd, WaitArgs};
@@ -84,19 +84,21 @@ use commands::track::TrackCmd;
 use commands::transition::TransitionCmd;
 use commands::try_cmd::TryArgs;
 use commands::view::ViewArgs;
-use commands::{Edit, Globals, Write};
+use commands::{Globals, Write};
 
+/// The command line; `Cli::command()` also parses `batch` and `apply` lines
+/// (`commands::lines`, plan 7G Decision 3).
 #[derive(Debug, Parser)]
 #[command(name = "fin")]
-struct Cli {
+pub(crate) struct Cli {
     #[command(flatten)]
-    globals: Globals,
+    pub(crate) globals: Globals,
     #[command(subcommand)]
-    command: Option<Cmd>,
+    pub(crate) command: Option<Cmd>,
 }
 
 #[derive(Debug, Subcommand)]
-enum Cmd {
+pub(crate) enum Cmd {
     #[command(subcommand)]
     Project(ProjectCmd),
     Status,
@@ -196,7 +198,7 @@ enum Cmd {
 /// No clap help/version flags, help subcommand or help-on-missing-subcommand anywhere in the
 /// tree: every parse problem becomes a `USAGE` document. Colour is compiled out (clap is built
 /// without its `color` feature, so the colour choice is always `Never`).
-fn configure(cmd: Command) -> Command {
+pub(crate) fn configure(cmd: Command) -> Command {
     cmd.disable_help_flag(true)
         .disable_version_flag(true)
         .disable_help_subcommand(true)
@@ -217,7 +219,7 @@ fn context_value(v: &ContextValue) -> Value {
     }
 }
 
-fn clap_usage(err: &clap::Error) -> CoreError {
+pub(crate) fn clap_usage(err: &clap::Error) -> CoreError {
     let rendered = err.render().to_string();
     let message = rendered
         .lines()
@@ -301,7 +303,13 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
     follow::set(&cli.globals);
     let g = &cli.globals;
     let backend = || backend::select(g.project.as_deref());
-    match cli.command {
+    // Every write a line may also hold, through the one mapping lines use (7G Decision 3).
+    let command = match cli.command.map(Write::from_cmd) {
+        Some(Ok(step)) => return commands::write(backend()?.as_ref(), g, step),
+        Some(Err(other)) => Some(*other),
+        None => None,
+    };
+    match command {
         None | Some(Cmd::Help { topic: None }) => Ok(map::map()),
         Some(Cmd::Help { topic: Some(t) }) if t.starts_with('@') => {
             commands::plugin_cmd::list(backend()?.as_ref(), Some(&t))
@@ -339,44 +347,16 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
         }
         Some(Cmd::Project(ProjectCmd::Open(a))) => commands::project::open(backend()?.as_ref(), &a),
         Some(Cmd::Project(cmd)) => commands::project::storage(backend()?.as_ref(), g, &cmd),
-        Some(Cmd::Asset(AssetCmd::Add(a))) => {
-            commands::write(backend()?.as_ref(), g, Write::AssetAdd(a))
-        }
-        Some(Cmd::Clip(ClipCmd::Insert(a))) => {
-            commands::write(backend()?.as_ref(), g, Write::ClipInsert(a))
-        }
-        Some(Cmd::Clip(ClipCmd::Trim(a))) => {
-            commands::write(backend()?.as_ref(), g, Write::ClipTrim(a))
-        }
-        Some(Cmd::Clip(ClipCmd::Delete(a))) => {
-            commands::write(backend()?.as_ref(), g, Write::ClipDelete(a))
-        }
         Some(Cmd::Asset(AssetCmd::Ls(a))) => commands::inspect::assets(backend()?.as_ref(), g, &a),
         Some(Cmd::Track(TrackCmd::Ls(a))) => commands::inspect::tracks(backend()?.as_ref(), g, &a),
         Some(Cmd::Bin(BinCmd::Ls(a))) => commands::inspect::bins(backend()?.as_ref(), g, &a),
         Some(Cmd::Effect(EffectCmd::Ls(a))) => {
             commands::inspect::effects(backend()?.as_ref(), g, &a)
         }
-        Some(Cmd::Asset(AssetCmd::Move(a))) => edit(g, Edit::Asset(AssetEdit::Move(a))),
-        Some(Cmd::Asset(AssetCmd::Remove(a))) => edit(g, Edit::Asset(AssetEdit::Remove(a))),
         Some(Cmd::Asset(AssetCmd::Reprobe(a))) => {
             commands::asset::reprobe(backend()?.as_ref(), g, &a)
         }
-        Some(Cmd::Image(c)) => edit(g, Edit::Image(c)),
-        Some(Cmd::Graphic(c)) => edit(g, Edit::Graphic(c)),
-        Some(Cmd::Item(c)) => edit(g, Edit::Item(c)),
-        Some(Cmd::Transition(c)) => edit(g, Edit::Transition(c)),
-        Some(Cmd::Track(c)) => edit(g, Edit::Track(c)),
-        Some(Cmd::Timeline(c)) => edit(g, Edit::Timeline(c)),
-        Some(Cmd::Marker(c)) => edit(g, Edit::Marker(c)),
-        Some(Cmd::Bin(c)) => edit(g, Edit::Bin(c)),
-        Some(Cmd::Param(c)) => edit(g, Edit::Param(c)),
-        Some(Cmd::Keyframe(c)) => edit(g, Edit::Keyframe(c)),
-        Some(Cmd::Effect(c)) => edit(g, Edit::Effect(c)),
-        Some(Cmd::Mask(c)) => edit(g, Edit::Mask(c)),
-        Some(Cmd::Caption(c)) => edit(g, Edit::Caption(c)),
         Some(Cmd::Style(StyleCmd::Ls)) => commands::style::ls(backend()?.as_ref(), g),
-        Some(Cmd::Style(c)) => edit(g, Edit::Style(c)),
         Some(Cmd::Eval(c)) => commands::eval::run(backend()?.as_ref(), g, &c),
         Some(Cmd::Look(a)) => commands::look::run(backend()?.as_ref(), g, &a),
         Some(Cmd::Listen(a)) => commands::listen::run(backend()?.as_ref(), g, &a),
@@ -389,9 +369,6 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
         Some(Cmd::Search(a)) => commands::search::run(backend()?.as_ref(), &a),
         Some(Cmd::Media(c)) => commands::media_caps::run(backend()?.as_ref(), g, &c),
         Some(Cmd::Cache(c)) => commands::cache::run(backend()?.as_ref(), &c),
-        Some(Cmd::Fonts(FontsCmd::Pin(a))) => edit(g, Edit::Font(FontEdit::Pin(a))),
-        Some(Cmd::Fonts(FontsCmd::Repin(a))) => edit(g, Edit::Font(FontEdit::Repin(a))),
-        Some(Cmd::Fonts(FontsCmd::Unpin(a))) => edit(g, Edit::Font(FontEdit::Unpin(a))),
         Some(Cmd::Fonts(c)) => commands::fonts::read(backend()?.as_ref(), g, &c),
         Some(Cmd::Diagnostics(c)) => commands::diagnostics::run(backend()?.as_ref(), g, &c),
         Some(Cmd::Plugin(PluginCmd::Commands(a))) => {
@@ -411,6 +388,25 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
         Some(Cmd::Revert(a)) => commands::history::revert(backend()?.as_ref(), g, &a),
         Some(Cmd::Try(a)) => commands::try_cmd::run(backend()?.as_ref(), g, &a),
         Some(Cmd::Whoami) => commands::whoami::run(),
+        // Taken by `Write::from_cmd` above; listed so a new command still has to be placed.
+        Some(
+            c @ (Cmd::Asset(_)
+            | Cmd::Clip(_)
+            | Cmd::Image(_)
+            | Cmd::Graphic(_)
+            | Cmd::Item(_)
+            | Cmd::Transition(_)
+            | Cmd::Track(_)
+            | Cmd::Timeline(_)
+            | Cmd::Marker(_)
+            | Cmd::Bin(_)
+            | Cmd::Param(_)
+            | Cmd::Keyframe(_)
+            | Cmd::Effect(_)
+            | Cmd::Mask(_)
+            | Cmd::Caption(_)
+            | Cmd::Style(_)),
+        ) => no_handler(&c),
         Some(Cmd::Batch) => {
             let mut input = String::new();
             std::io::stdin().read_to_string(&mut input).map_err(|e| {
@@ -456,10 +452,12 @@ fn help_for(args: &[OsString]) -> Option<Result<Value, CoreError>> {
     })
 }
 
-/// Runs one 4C edit command.
-fn edit(g: &Globals, step: Edit) -> Result<Value, CoreError> {
-    let backend = backend::select(g.project.as_deref())?;
-    commands::write(backend.as_ref(), g, Write::Edit(step))
+/// A write command [`Write::from_cmd`] did not take: never reached (it takes every one).
+fn no_handler(cmd: &Cmd) -> Result<Value, CoreError> {
+    Err(output::internal(
+        "no handler for this command",
+        json!({ "command": format!("{cmd:?}") }),
+    ))
 }
 
 fn main() {

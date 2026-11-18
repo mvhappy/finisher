@@ -19,6 +19,7 @@ const fn read(
         summary,
         write: false,
         mutates: false,
+        composable: false,
         schema,
     }
 }

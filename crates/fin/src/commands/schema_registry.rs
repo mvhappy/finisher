@@ -50,6 +50,7 @@ fn entry(c: &Command) -> Value {
         "identity": identity,
         "write": c.write,
         "mutates": c.mutates,
+        "composable": c.composable,
         "argKinds": kinds,
     })
 }
@@ -65,6 +66,7 @@ fn plugin_entry() -> Value {
         "identity": ["projectId", "branch", "name", "args"],
         "write": true,
         "mutates": true,
+        "composable": false,
         "argKinds": {},
         "dynamic": true,
     })
