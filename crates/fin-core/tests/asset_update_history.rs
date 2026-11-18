@@ -206,19 +206,34 @@ fn two_hop_pick_of_a_stream_gain_undo() {
 fn update_rebased_beside_pins() {
     let p = pinned_font();
     // Their unpin of the key ours moves: at the head there is no pin to move.
-    let r = rebase_over(&p, vec![FontUnpin::new(KEY).into()], vec![font_update(file_b())]);
-    let head = r.expect("the update applies where no pin is left").applied.project;
+    let r = rebase_over(
+        &p,
+        vec![FontUnpin::new(KEY).into()],
+        vec![font_update(file_b())],
+    );
+    let head = r
+        .expect("the update applies where no pin is left")
+        .applied
+        .project;
     assert!(head.fonts.pins.is_empty());
     assert_eq!(head.assets["a1"].font, Some(file_b()));
     // Their pin of the new file's face beside ours: the pin names the old file at its base and
     // the new one is refused at the head (font.pin checks the asset's file).
     let bare = font_asset(file_a());
-    let e = rebase_over(&bare, vec![font_update(file_b())], vec![pin_op(pin_on(&file_a(), 0))])
-        .unwrap_err();
+    let e = rebase_over(
+        &bare,
+        vec![font_update(file_b())],
+        vec![pin_op(pin_on(&file_a(), 0))],
+    )
+    .unwrap_err();
     assert_eq!(conflict_reason(&e), "INVALID_OP", "{e:?}");
     // Our update over their pin: the new pin moves with the file.
-    let r = rebase_over(&bare, vec![pin_op(pin_on(&file_a(), 0))], vec![font_update(file_b())])
-        .unwrap();
+    let r = rebase_over(
+        &bare,
+        vec![pin_op(pin_on(&file_a(), 0))],
+        vec![font_update(file_b())],
+    )
+    .unwrap();
     assert_eq!(r.applied.project.fonts.pins[KEY], pin_on(&file_b(), 1));
 }
 
@@ -234,5 +249,8 @@ fn moved_pin_keeps_its_index_when_it_matches() {
     // The face at the old index is another weight: the first match is taken.
     let shifted = font_file('d', vec![face(0, 400), face(1, 700), face(2, 400)]);
     let a = golden_apply(&p, vec![font_update(shifted.clone())]);
-    assert_eq!(a.project.fonts.pins["Inter|400|normal"], pin_on(&shifted, 0));
+    assert_eq!(
+        a.project.fonts.pins["Inter|400|normal"],
+        pin_on(&shifted, 0)
+    );
 }
