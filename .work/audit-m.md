@@ -8,10 +8,12 @@
 - Review fixes 1–9 committed test-first (red on 642c7589, green after); targeted suites green.
 
 ## Next step
-- Merge home/sp4c-edit-breadth, full set, land, close AGENT-5/6 issues (#222, #223).
+- Full set on the merged head (flock -o, H=nproc/2), then ff sp4c-edit-breadth, close #222 #223.
 
 ## Blockers/questions
+- 2026-11-18: full set not run; pc-worker at load ~390, cargo test stopped at its 2 h limit while compiling.
 - macOS and Windows behaviour tested only over test/support/virtual-fs.ts, not natively.
 
 ## Last verification
-- (pending for the review fixes)
+- Merged home/sp4c-edit-breadth (be20d3a4); tsc clean; vitest agent-path-rules, child-harness,
+  permissions, remember-lift, subagents, child-resume: green. Full set: not run.
