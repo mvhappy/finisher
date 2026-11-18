@@ -169,7 +169,9 @@ pub fn plan(b: &mut Builder<'_>, cmd: &KeyframeCmd, suffix: &str) -> Result<Valu
             let line_key = Some(super::builder::suffixed("$kf", suffix))
                 .filter(|k| !suffix.is_empty() && b.id(k) == *k);
             let key = match (&a.key, at, line_key) {
-                (None, Some(_), Some(k)) if find_key(&b.work, &item, &a.path, None, at).is_none() => {
+                (None, Some(_), Some(k))
+                    if find_key(&b.work, &item, &a.path, None, at).is_none() =>
+                {
                     Some(k)
                 }
                 (k, _, _) => k.clone(),

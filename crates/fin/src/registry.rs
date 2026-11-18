@@ -68,7 +68,10 @@ fn none() -> Value {
 /// One `batch` line: `cmd` is any composable command (derived from the rows, plan 7G
 /// Decision 4).
 fn batch_line() -> Value {
-    let composable: Vec<&str> = commands().filter(|c| c.composable).map(|c| c.name).collect();
+    let composable: Vec<&str> = commands()
+        .filter(|c| c.composable)
+        .map(|c| c.name)
+        .collect();
     json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "batch",

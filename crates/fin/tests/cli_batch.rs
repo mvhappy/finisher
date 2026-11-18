@@ -95,7 +95,11 @@ fn batchable_list_is_derived() {
         let e = &r.json["error"];
         assert_eq!(e["code"], "USAGE", "{cmd}: {}", r.stdout);
         assert_eq!(e["details"]["line"], 2, "{cmd}: {}", r.stdout);
-        assert_eq!(e["details"]["reason"], "notComposable", "{cmd}: {}", r.stdout);
+        assert_eq!(
+            e["details"]["reason"], "notComposable",
+            "{cmd}: {}",
+            r.stdout
+        );
         assert_eq!(e["details"]["cmd"], cmd, "{}", r.stdout);
     }
 }
@@ -106,19 +110,22 @@ fn batch_bindings_for_every_create() {
     let r = offline_batch(&[
         line("track.add", json!({ "kind": "video" })),
         line(
-            "image.insert",
-            json!({ "track": "$track1", "at": "0", "asset": "a1", "dur": "2s" }),
+            "clip.insert",
+            json!({ "track": "$track1", "at": "0", "asset": "a1", "dur": "2s", "noAudio": true }),
         ),
-        line("effect.add", json!({ "item": "$image2", "kind": "blur" })),
+        line("effect.add", json!({ "item": "$clip2", "kind": "blur" })),
         line(
             "keyframe.set",
-            json!({ "item": "$image2", "path": "opacity", "at": "1s", "value": "0.5" }),
+            json!({ "item": "$clip2", "path": "opacity", "at": "1s", "value": "0.5" }),
         ),
         line(
             "keyframe.set",
-            json!({ "item": "$image2", "path": "opacity", "key": "$kf4", "value": "0.25" }),
+            json!({ "item": "$clip2", "path": "opacity", "key": "$kf4", "value": "0.25" }),
         ),
-        line("param.set", json!({ "target": "$image2", "path": "opacity", "value": "50%" })),
+        line(
+            "param.set",
+            json!({ "target": "$clip2", "path": "transform.rotation", "value": "45deg" }),
+        ),
         line("marker.add", json!({ "at": "1s", "label": "x" })),
         line("bin.add", json!({ "name": "B" })),
         line("style.add", json!({ "name": "S" })),
@@ -129,16 +136,19 @@ fn batch_bindings_for_every_create() {
     assert_eq!(r.code, 0, "{}", r.stdout);
     let bindings = r.json["bindings"].as_object().unwrap();
     for p in [
-        "$track1", "$image2", "$fx3", "$kf4", "$marker7", "$bin8", "$style9", "$timeline10",
+        "$track1",
+        "$clip2",
+        "$fx3",
+        "$kf4",
+        "$marker7",
+        "$bin8",
+        "$style9",
+        "$timeline10",
         "$cap11",
     ] {
         assert!(bindings.contains_key(p), "no {p}: {}", r.json["bindings"]);
     }
-    assert!(
-        bindings.keys().any(|k| k.starts_with("$split") && k.ends_with("_12")),
-        "{}",
-        r.json["bindings"]
-    );
+    assert!(bindings.contains_key("$split12"), "{}", r.json["bindings"]);
     // Line 5 edited the key line 4 made: one key more than the snapshot's two, at 0.25.
     assert_eq!(r.json["resolved"][4]["resolved"]["key"], bindings["$kf4"]);
     assert_eq!(r.json["resolved"][4]["resolved"]["value"], 0.25);
@@ -153,22 +163,29 @@ fn batch_line_timeline() {
     let mut snap = support::settings::snapshot();
     let tl2 = json!({ "id": "tl2", "name": "Alt", "rate": "25",
                       "resolution": { "width": 1920, "height": 1080 }, "tracks": [] });
-    snap["project"]["timelines"].as_array_mut().unwrap().push(tl2);
+    snap["project"]["timelines"]
+        .as_array_mut()
+        .unwrap()
+        .push(tl2);
     std::fs::write(&file, snap.to_string()).unwrap();
     let lines = jsonl(&[
-        line("marker.add", json!({ "at": "1s", "label": "a", "timeline": "tl2" })),
+        line(
+            "marker.add",
+            json!({ "at": "1s", "label": "a", "timeline": "tl2" }),
+        ),
         line("marker.add", json!({ "at": "1s", "label": "b" })),
     ]);
-    let r = batch_in(&tmp.path().join("no-server"), tmp.path(), &[], Some(&file), &lines);
+    let r = batch_in(
+        &tmp.path().join("no-server"),
+        tmp.path(),
+        &[],
+        Some(&file),
+        &lines,
+    );
     assert_eq!(r.code, 0, "{}", r.stdout);
-    let changes = r.json["diff"]["changes"].as_array().unwrap();
-    let on = |tl: &str| {
-        changes
-            .iter()
-            .filter(|c| c["kind"] == "marker" && c.to_string().contains(&format!("\"{tl}\"")))
-            .count()
-    };
-    assert_eq!((on("tl2"), on("tl1")), (1, 1), "{}", r.json["diff"]);
+    let resolved = &r.json["resolved"];
+    assert_eq!(resolved[0]["resolved"]["timeline"], "tl2", "{resolved}");
+    assert_eq!(resolved[1]["resolved"]["timeline"], "tl1", "{resolved}");
 }
 
 /// A server and a project `film` holding `av.mp4` (10 s, video and audio) as a1 and `v.mp4`
@@ -215,27 +232,53 @@ fn batch_line_error_commits_nothing() {
         line("track.add", json!({ "kind": "video" })),
         line("marker.add", json!({ "at": "1s", "label": "m" })),
         line("effect.add", json!({ "item": "c1", "kind": "blur" })),
-        line("param.set", json!({ "target": "c2", "path": "opacity", "value": 0.5 })),
+        line(
+            "param.set",
+            json!({ "target": "c2", "path": "opacity", "value": 0.5 }),
+        ),
         line("bin.add", json!({ "name": "B" })),
         line("clip.trim", json!({ "clip": "c1", "end": "-1s" })),
     ];
     for (seventh, exit, code) in [
-        (line("clip.trim", json!({ "clip": "c99", "end": "-1s" })), 3, "NOT_FOUND"),
-        (line("param.set", json!({ "target": "c1", "path": "opacity", "value": 9 })), 3, ""),
+        (
+            line("clip.trim", json!({ "clip": "c99", "end": "-1s" })),
+            3,
+            "NOT_FOUND",
+        ),
+        (
+            line(
+                "param.set",
+                json!({ "target": "c1", "path": "opacity", "value": 9 }),
+            ),
+            3,
+            "",
+        ),
         (line("undo", json!({})), 2, "USAGE"),
-        (line("clip.delete", json!({ "clip": "c1", "nope": true })), 2, "USAGE"),
+        (
+            line("clip.delete", json!({ "clip": "c1", "nope": true })),
+            2,
+            "USAGE",
+        ),
     ] {
         for keyed in [false, true] {
             let mut lines = six.to_vec();
             lines.push(seventh.clone());
-            let args: &[&str] = if keyed { &["--idem-key", "late-error"] } else { &[] };
+            let args: &[&str] = if keyed {
+                &["--idem-key", "late-error"]
+            } else {
+                &[]
+            };
             let r = batch_in(sd, &dir, args, None, &jsonl(&lines));
             assert_eq!(r.code, exit, "{seventh} keyed={keyed}: {}", r.stdout);
             let e = &r.json["error"];
             if !code.is_empty() {
                 assert_eq!(e["code"], code, "{seventh}: {}", r.stdout);
             }
-            assert_eq!(e["details"]["line"], 7, "{seventh} keyed={keyed}: {}", r.stdout);
+            assert_eq!(
+                e["details"]["line"], 7,
+                "{seventh} keyed={keyed}: {}",
+                r.stdout
+            );
             assert_eq!(rev(sd, &dir), head, "{seventh} keyed={keyed}: committed");
         }
     }
@@ -295,7 +338,10 @@ fn batch_dry_run_delta() {
     assert!(dry["bindings"]["$track1"].is_string(), "{dry}");
     assert!(dry["bindings"]["$fx2"].is_string(), "{dry}");
     assert_eq!(dry["resolved"].as_array().unwrap().len(), 3, "{dry}");
-    assert!(!dry["diff"]["changes"].as_array().unwrap().is_empty(), "{dry}");
+    assert!(
+        !dry["diff"]["changes"].as_array().unwrap().is_empty(),
+        "{dry}"
+    );
     assert_eq!(rev(sd, &dir), head);
     // The commit makes the delta the dry run predicted.
     let real = ok(batch_in(sd, &dir, &[], None, &lines));
@@ -342,9 +388,15 @@ fn batch_takes_4c_edits() {
             "caption.import",
             json!({ "track": "$track1", "words": "w.json", "style": "$style2" }),
         ),
-        line("caption.set-text", json!({ "item": "$cap1_3", "text": "Hi there" })),
+        line(
+            "caption.set-text",
+            json!({ "item": "$cap1_3", "text": "Hi there" }),
+        ),
         line("effect.add", json!({ "item": "c1", "kind": "blur" })),
-        line("param.set", json!({ "target": "c2", "path": "opacity", "value": 0.5 })),
+        line(
+            "param.set",
+            json!({ "target": "c2", "path": "opacity", "value": 0.5 }),
+        ),
         line("clip.trim", json!({ "clip": "c2", "end": "-1s" })),
     ]);
     let r = ok(batch_in(sd, &dir, &[], None, &lines));

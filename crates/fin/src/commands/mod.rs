@@ -437,7 +437,8 @@ pub fn batch(backend: &dyn Backend, globals: &Globals, input: &str) -> Result<Va
     let mut b = Builder::new(backend, globals)?;
     let mut resolved = Vec::with_capacity(steps.len());
     for (n, cmd, step) in &steps {
-        let r = lines::plan(&mut b, step, Some(*n)).map_err(|e| with_detail(e, "line", json!(n)))?;
+        let r =
+            lines::plan(&mut b, step, Some(*n)).map_err(|e| with_detail(e, "line", json!(n)))?;
         resolved.push(json!({ "line": n, "cmd": cmd, "resolved": r }));
     }
     b.finish(globals, Value::Array(resolved))

@@ -150,7 +150,8 @@ pub fn plan(b: &mut Builder<'_>, cmd: &TrackCmd, suffix: &str) -> Result<Value, 
                 index: a.index,
                 name: a.name.clone(),
             }))?;
-            let (tl, added) = addr::track(&b.work, &b.id(&super::builder::suffixed("$track", suffix)))?;
+            let (tl, added) =
+                addr::track(&b.work, &b.id(&super::builder::suffixed("$track", suffix)))?;
             let index = tl.tracks.iter().position(|t| t.id == added.id);
             Ok(
                 json!({ "timeline": sent, "kind": a.kind.name(), "index": index, "name": added.name }),

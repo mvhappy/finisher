@@ -458,7 +458,11 @@ fn timeline_per_line() {
     ));
     assert_eq!(e.details["field"], "timeline", "{e:?}");
     // `null` is the key left out, here too.
-    let null = line_of("marker.add", json!({ "at": "1s", "label": "x", "timeline": null })).unwrap();
+    let null = line_of(
+        "marker.add",
+        json!({ "at": "1s", "label": "x", "timeline": null }),
+    )
+    .unwrap();
     assert_eq!(null.timeline, None);
     let own = line_of("timeline.remove", json!({ "timeline": "tl2" })).unwrap();
     assert_eq!(own.timeline, None);

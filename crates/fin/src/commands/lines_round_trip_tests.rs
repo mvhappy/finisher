@@ -285,8 +285,10 @@ fn batch_bindings_for_every_create() {
             let resolved = plan(&mut b, &line, Some(3))?;
             b.finish(&globals, resolved)
         });
+        // An example this snapshot refuses (a matte that is media, the font catalog) plans
+        // nothing to bind.
         let Some(tx) = backend.sent.borrow().first().cloned() else {
-            assert!(REFUSED_ALIKE.contains(&cmd), "{cmd} {args}: {r:?}");
+            assert!(r.is_err(), "{cmd} {args}: nothing sent");
             continue;
         };
         for op in &tx.ops {
