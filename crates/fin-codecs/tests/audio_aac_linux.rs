@@ -329,7 +329,9 @@ fn apple_he_aac_m4a_refused_with_plugin_fix() {
     let mut spec = AppleM4a::new(&aach, 26, Some(&smpb(2112, 512, 24_000)));
     spec.rate = 24_000;
     let r = AudioReader::open(Cursor::new(m4a(&spec)), &AudioLimits::default());
-    let e = r.expect_err("HE-AAC is refused");
+    let Err(e) = r else {
+        panic!("HE-AAC is refused")
+    };
     assert_eq!(e.code, "CODEC_UNAVAILABLE");
     assert_eq!(e.details["profile"], "he-aac");
     assert_eq!(e.details["os"], "linux");

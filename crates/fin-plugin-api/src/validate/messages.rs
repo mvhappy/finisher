@@ -9,14 +9,9 @@ use super::files::{catalogue_path, is_package_path};
 use super::{Invalid, PackageFiles};
 use crate::manifest::Manifest;
 
-/// `[a-z][A-Za-z0-9]*` segments joined by `.`, at most 128 bytes.
-pub(crate) fn key_ok(k: &str) -> bool {
-    k.len() <= 128
-        && k.split('.').all(|seg| {
-            let b = seg.as_bytes();
-            !b.is_empty() && b[0].is_ascii_lowercase() && b.iter().all(u8::is_ascii_alphanumeric)
-        })
-}
+/// `[a-z][A-Za-z0-9]*` segments joined by `.`, at most 128 bytes (one rule with schema
+/// descriptions').
+pub(crate) use fin_schema_subset::is_message_key as key_ok;
 
 /// `en`, `pt-BR`, `zh-Hant`: a 2–3 letter language and optional 2–8 character subtags.
 pub(super) fn locale_ok(l: &str) -> bool {

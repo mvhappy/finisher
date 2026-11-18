@@ -19,6 +19,7 @@ export {
   HOOK_KIND_VERSION,
   type HookHandler,
   type HookResult,
+  MODEL_SCHEMA,
   type PluginDefinition,
   runPlugin,
   toCommandOut,

@@ -3618,6 +3618,12 @@
                 "$ref": "#/$defs/Op"
               },
               "type": "array"
+            },
+            "schemaVersion": {
+              "description": "The model schema the ops are written in: the plugin's own fin-core (or core-types),\nwhich the SDKs stamp (audit PLUG-1). The host accepts its own schema and an older\none whose steps up are identities for client ops, as for a client's transaction;\nany other is `SCHEMA_VERSION`. Absent: the host's own.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
             }
           },
           "required": [
@@ -4106,7 +4112,7 @@
       "type": "object"
     },
     "ContributionKind": {
-      "description": "Every key of spec §4.2, consumed or not.",
+      "description": "Every key of spec §4.2, consumed or not. The UI kinds sit under `contributes.ui`, one key\nper surface (first-class spec §3.13, §5.3), and are named `ui.<surface>`; `fileCommands`\nreplaced the cut `importers` (§3.11; audit PLUG-6).",
       "enum": [
         "fontCatalogs",
         "captionStyles",
@@ -4130,10 +4136,19 @@
         "qaProfiles",
         "duckingRules",
         "editPresets",
-        "ui",
+        "ui.surfaces",
+        "ui.inspectors",
+        "ui.overlays",
+        "ui.railItems",
+        "ui.menus",
+        "ui.keybindings",
+        "ui.keymaps",
+        "ui.themes",
+        "ui.layouts",
+        "ui.panels",
         "agentProviders",
         "slots",
-        "importers",
+        "fileCommands",
         "embedders"
       ],
       "type": "string"
@@ -8234,6 +8249,17 @@
       ],
       "type": "object"
     },
+    "HookHarness": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Harness"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "description": "The session's harness as the hook protocol carries it: one this build knows, or a newer\nhost's kept as sent (review of audit PLUG-1: a new harness must not fail an older plugin's\ndecode, which would fail its blocking hooks closed). fin-core's [`Harness`] stays closed."
+    },
     "HookInput": {
       "additionalProperties": false,
       "description": "A hook command (spec §8.10; plan 7C Decision 7).",
@@ -8285,6 +8311,17 @@
         "home"
       ],
       "type": "object"
+    },
+    "HookMode": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AgentMode"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "description": "The session's mode as the hook protocol carries it: as [`HookHarness`], for [`AgentMode`]."
     },
     "HookOnTimeout": {
       "description": "What a hook's timeout or other failure answers (Decision 3; `HookSpec.onTimeout` in\n`@finisher/contracts` for a command hook, `HookContribution.onTimeout` for a\nplugin handler).",
@@ -8430,13 +8467,13 @@
       "description": "The session an event belongs to.",
       "properties": {
         "harness": {
-          "$ref": "#/$defs/Harness"
+          "$ref": "#/$defs/HookHarness"
         },
         "id": {
           "type": "string"
         },
         "mode": {
-          "$ref": "#/$defs/AgentMode"
+          "$ref": "#/$defs/HookMode"
         },
         "role": {
           "description": "The session's role name.",
