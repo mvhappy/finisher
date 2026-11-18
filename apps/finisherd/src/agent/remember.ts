@@ -131,9 +131,10 @@ const NOTICE_UNTRUSTED = "The rule is written to finisher.rules.json and does no
 export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal): Remembered {
   const command = isObject(a.subject) && typeof a.subject.command === "string" ? a.subject.command : undefined;
   if (command === undefined) throw finError("INVALID_REQUEST", "this approval names no command to remember", { field: "remember", reason: "noCommand" }, "answer without remember");
-  // Exactly the card's command: one a rule cannot hold, or holding a `*` (a rule would read it as
-  // a glob and match more), is refused, so a remembered rule never breaks a layer or widens.
-  if (command.includes("*") || !Schema.is(RuleCommand)(command)) {
+  // Exactly the card's command: one a rule cannot hold, holding a `*` (a rule would read it as a
+  // glob and match more), or a bare tool name (`tool:Read`: every call of the tool, Batch M
+  // review) is refused, so a remembered rule never breaks a layer or widens.
+  if (command.includes("*") || /^tool:[^(]*$/.test(command) || !Schema.is(RuleCommand)(command)) {
     throw finError("INVALID_REQUEST", "this approval's command cannot be written as an exact rule", { field: "remember", reason: "notExact" }, "answer without remember, and add a rule by hand if you want one (`finisherd agent rules add`)");
   }
   const s = d.sessions.get(a.sessionId);

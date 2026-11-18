@@ -198,12 +198,17 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       if (o.effect === "deny") return { decision: "deny", reason: "rule", rule: o.rule.id, layer: o.layer, command } satisfies Explained;
       // A file tool's path rules, matched on its normalised path (`path-rules.ts`, AGENT-5).
       const dirOfSession = d.dirOf(s.projectId);
-      const p = pathRuleHit(layered.rules, s, req.tool, req.input, {
-        workspace: dirOfSession === undefined ? undefined : join(dirOfSession, "workspace", s.id),
-        home: d.home ?? homedir(),
-        requestHome: req.cliHome?.home ?? d.home ?? homedir(),
-        platform: d.platform ?? process.platform,
-        writeTools: WRITE_TOOLS,
+      const p = yield* Effect.tryPromise({
+        try: () =>
+          pathRuleHit(layered.rules, s, req.tool, req.input, {
+            workspace: dirOfSession === undefined ? undefined : join(dirOfSession, "workspace", s.id),
+            home: d.home ?? homedir(),
+            requestHome: req.cliHome?.home ?? d.home ?? homedir(),
+            platform: d.platform ?? process.platform,
+            writeTools: WRITE_TOOLS,
+            text,
+          }),
+        catch: (e) => finError("INTERNAL", `path rules cannot be decided: ${String(e)}`),
       });
       if (p?.effect === "deny") return { decision: "deny", reason: "rule", rule: p.rule.id, layer: p.rule.layer, command: p.command } satisfies Explained;
       const unconfined = req.unconfined === true || req.unconfined === "cli";
