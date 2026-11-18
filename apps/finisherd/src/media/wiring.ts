@@ -15,6 +15,7 @@
 // (`FIN_SHADER_CACHE=off` turns the cache off: nothing read, nothing warmed; the test-hooks build
 // warms only with `FIN_SHADER_CACHE=on`, so test servers do not each run one).
 // 6D Decision 13: `media.svgCheck`'s verdicts (`svg-check.ts`), bound to the engine by `start`.
+// 6F Task 19: the `media.previewFrames` service and its job's proxy pins.
 // 6E Task 13: `media.render`'s `PostRender` binder (bound by `startAgentReviews`) and the sweep
 // of export commit temporaries a killed server left, started here, before any job runs; once the
 // engine runs, the export record's entries settle as their jobs end (and at start for those that
@@ -33,6 +34,8 @@ import { MEDIA_LISTEN } from "../jobs/kinds/media.listen.ts";
 import { MEDIA_LOOK } from "../jobs/kinds/media.look.ts";
 import type { ProxyKindDeps } from "../jobs/kinds/media.proxy.ts";
 import { MEDIA_THUMBS } from "../jobs/kinds/media.thumbs.ts";
+import { MEDIA_PREVIEW_FRAMES } from "../jobs/kinds/media.previewFrames.ts";
+import { evalFrameVia, makePreviewFramesService, type PreviewFramesService } from "./preview-frames.ts";
 import type { LibraryService } from "../library/service.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import type { MediaCacheService } from "./cache.ts";
@@ -75,8 +78,8 @@ export interface MediaWiring {
   readonly start: (
     engine: JobEngine,
     library: Pick<LibraryService, "registerStage" | "registry">,
-    projects: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf">,
-  ) => { readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs: ThumbsService; readonly pcm: PcmService; readonly wave: WaveService; readonly mattes?: MatteStagings; readonly assetUrls?: AssetUrls };
+    projects: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf" | "onBranch">,
+  ) => { readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs: ThumbsService; readonly pcm: PcmService; readonly wave: WaveService; readonly mattes?: MatteStagings; readonly assetUrls?: AssetUrls; readonly previewFrames: PreviewFramesService };
 }
 
 /**
@@ -159,7 +162,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       // The pins of a look or thumbnails job on the proxies its manifest lists (6B-1 Tasks 16 and
       // 15), and of a listen on its pcm48 entries (6C Task 21), end with the job, however it ends.
       engine.onDone((job) => {
-        if (job.kind === MEDIA_LOOK || job.kind === MEDIA_THUMBS || job.kind === MEDIA_LISTEN) void mediaCache.cache?.release(`job:${job.id}`).catch(() => undefined);
+        if (job.kind === MEDIA_LOOK || job.kind === MEDIA_THUMBS || job.kind === MEDIA_LISTEN || job.kind === MEDIA_PREVIEW_FRAMES) void mediaCache.cache?.release(`job:${job.id}`).catch(() => undefined);
         const missing = adapterMissingOf(job);
         if (missing !== undefined) capabilities.adapterMissing(missing);
       });
@@ -183,7 +186,9 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
         assetUrls = makeAssetUrls({ registry: projects, tokens: capTokens, stageDir: assetStage, log });
         void assetUrls.sweep();
       }
-      return { capabilities, proxies, ...(assetUrls === undefined ? {} : { assetUrls }), thumbs: makeThumbsService({ engine, capabilities, proxies, cache: () => mediaCache.cache }), pcm, wave, ...(mattes === undefined ? {} : { mattes }) };
+      // 6F Task 19: server-rendered preview frames (Decision 22).
+      const previewFrames = makePreviewFramesService({ registry: projects, evalFrame: evalFrameVia(projects.onBranch), engine, capabilities, cache: () => mediaCache.cache });
+      return { capabilities, proxies, ...(assetUrls === undefined ? {} : { assetUrls }), thumbs: makeThumbsService({ engine, capabilities, proxies, cache: () => mediaCache.cache }), pcm, wave, ...(mattes === undefined ? {} : { mattes }), previewFrames };
     },
   };
 }

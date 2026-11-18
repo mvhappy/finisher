@@ -129,6 +129,7 @@ test("the group exposes exactly the protocol 2 RPC tags", () => {
       "media.look",
       "media.matte.encode",
       "media.pcm",
+      "media.previewFrames",
       "media.probeDeep",
       "media.proxy",
       "media.proxy.status",

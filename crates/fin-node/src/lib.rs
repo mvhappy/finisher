@@ -105,6 +105,7 @@ pub use media::cache::{MediaCache, media_cache_open};
 pub use media::commit_job_output;
 pub use media::matte_job::place_content_once;
 pub use media::pcm::{media_pcm_plan, media_wave_plan};
+pub use media::preview::media_preview_frames_plan;
 pub use media::proxy::{media_proxy_plan, media_versions};
 pub use media::thumbs::media_thumbs_plan;
 pub use pipe_client::{PipeClient, PipeOpenFlags, pipe_client_open_flags};

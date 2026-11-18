@@ -32,6 +32,7 @@ export const MEDIA_SCOPES: { readonly [T in MediaTag]: RuleOf<T> } = {
   // 6B-1 Task 14: a proxy reads the project and may submit a job; its status only reads.
   "media.proxy": { scopes: ["project.read", "jobs.submit"], resolve: BRANCH },
   "media.proxy.status": { scopes: ["project.read"], resolve: BRANCH },
+  "media.previewFrames": { scopes: ["project.read"], resolve: BRANCH }, // 6F Task 19: read-only preview frames (Decision 22).
   // Thumbnails and filmstrips (6B-1 Task 15): read the project, submit the job.
   "media.thumbs": { scopes: ["project.read", "jobs.submit"], resolve: BRANCH },
   // 6C Task 18: an asset's PCM feed reads the project and may submit a job.

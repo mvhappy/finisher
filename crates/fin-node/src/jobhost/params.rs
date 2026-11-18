@@ -4,9 +4,9 @@
 use fin_jobs::KindParams;
 use fin_jobs::kinds::{find, schema_as, validate_as};
 use fin_media::jobs::{
-    CapabilitiesParams, ListenParams, LookParams, MatteEncodeParams, PcmParams, ProbeDeepParams,
-    ProxyParams, RenderParams, ShaderCacheParams, SvgCheckParams, TestMatteProducerParams,
-    ThumbsParams, WaveParams,
+    CapabilitiesParams, ListenParams, LookParams, MatteEncodeParams, PcmParams,
+    PreviewFramesParams, ProbeDeepParams, ProxyParams, RenderParams, ShaderCacheParams,
+    SvgCheckParams, TestMatteProducerParams, ThumbsParams, WaveParams,
 };
 use napi_derive::napi;
 use serde_json::{Value, json};
@@ -115,6 +115,12 @@ static MEDIA: &[KindParams] = &[
         schema: schema_as::<MatteEncodeParams>,
     },
     KindParams {
+        kind: "media.previewFrames",
+        version: 1,
+        validate: validate_preview_frames,
+        schema: schema_as::<PreviewFramesParams>,
+    },
+    KindParams {
         kind: "media.testMatteProducer",
         version: 1,
         validate: validate_as::<TestMatteProducerParams>,
@@ -184,6 +190,21 @@ fn validate_thumbs(params: &Value) -> Result<Value, Vec<String>> {
     let p: ThumbsParams =
         serde_json::from_value(filled.clone()).map_err(|e| vec![e.to_string()])?;
     p.check().map_err(|e| vec![e.message])?;
+    Ok(filled)
+}
+
+/// `PreviewFramesParams`, then its counts, side, selection and keys (6F Task 19); the plan
+/// samples are the host's.
+fn validate_preview_frames(params: &Value) -> Result<Value, Vec<String>> {
+    let filled = validate_as::<PreviewFramesParams>(params)?;
+    let p: PreviewFramesParams =
+        serde_json::from_value(filled.clone()).map_err(|e| vec![e.to_string()])?;
+    p.check().map_err(|e| vec![e.message])?;
+    if !p.plan_samples.is_empty() {
+        return Err(vec![
+            "params.planSamples: computed by the kind's prepare; leave it out".to_string(),
+        ]);
+    }
     Ok(filled)
 }
 

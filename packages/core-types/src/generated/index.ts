@@ -10347,6 +10347,146 @@ export interface PreflightReport {
   warnings: CoreError[];
 }
 /**
+ * One rendered frame of a `media.previewFrames`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PreviewFrame".
+ */
+export interface PreviewFrame {
+  at: Rational;
+  /**
+   * The WebP's size in bytes (6F Owner question 6 (a): bytes and time per frame).
+   */
+  bytes: number;
+  /**
+   * The entry's file (lossless WebP).
+   */
+  file: string;
+  height: number;
+  /**
+   * The cache entry the frame is in.
+   */
+  key: string;
+  notices?: LookNotice[];
+  /**
+   * The plan's BLAKE3 (lowercase hex).
+   */
+  plan: string;
+  proxyFallbacks?: LookProxyFallback[];
+  /**
+   * Decode, composite and readback of this frame, in microseconds (the WebP encode excluded).
+   */
+  renderMicros: number;
+  source: LookSource;
+  width: number;
+}
+/**
+ * One planned frame: its plan hash, cache key, size and file name.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PreviewFramePlan".
+ */
+export interface PreviewFramePlan {
+  at: Rational;
+  /**
+   * The entry's one file.
+   */
+  file: string;
+  height: number;
+  key: string;
+  /**
+   * The selection, normalised; absent for a full frame.
+   */
+  layers?: string[];
+  /**
+   * The plan's BLAKE3 (lowercase hex).
+   */
+  plan: string;
+  width: number;
+}
+/**
+ * What `mediaPreviewFramesPlan` (fin-node) is asked: one frame before its job is submitted.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PreviewFramePlanRequest".
+ */
+export interface PreviewFramePlanRequest {
+  /**
+   * The snapshot's assets: id → content fingerprint.
+   */
+  assets: {
+    [k: string]: string;
+  };
+  at: Rational;
+  /**
+   * The selection, as the request gave it (normalised here).
+   */
+  layers?: string[];
+  maxSide: number;
+  /**
+   * The plan at `at` exactly as `eval.frame` answers it (its compact JSON).
+   */
+  planJson: string;
+}
+/**
+ * `media.previewFrames` v1: frames of `timeline` at each time of `at`, each into the cache
+ * entry `out/<keys[i]>/`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PreviewFramesParams".
+ */
+export interface PreviewFramesParams {
+  /**
+   * Distinct timeline times in seconds (not negative), 1 to [`PREVIEW_MAX_TIMES`] of them.
+   */
+  at: Rational[];
+  branch?: string;
+  /**
+   * The cache key of each frame, in `at` order, as the host planned it.
+   */
+  keys: string[];
+  /**
+   * Draw these items alone on transparent black (sorted, distinct, 1 to
+   * [`PREVIEW_MAX_LAYERS`]); every layer when absent. Top-level layers only: an item inside a
+   * nested timeline is not selectable (select its group item instead).
+   */
+  layers?: string[];
+  /**
+   * The longest side drawn, 1 to [`PREVIEW_MAX_SIDE`]: the timeline's resolution fitted
+   * inside, never enlarged ([`preview_size`]).
+   */
+  maxSide: number;
+  /**
+   * One sample per time, as `media.look`'s: `prepare` hands them to the worker as
+   * `extra.planSamples`; a submitter leaves them out.
+   */
+  planSamples?: PlanSample[];
+  /**
+   * The project, branch and rev the host planned from (the kind's `dedupe` and `prepare`).
+   */
+  projectId?: string;
+  rev?: number;
+  timeline: string;
+}
+/**
+ * What `media.previewFrames` v1 answers.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PreviewFramesResult".
+ */
+export interface PreviewFramesResult {
+  adapter: GpuAdapter;
+  /**
+   * In `at` order.
+   */
+  frames: PreviewFrame[];
+  /**
+   * Every frame's, in `at` order (the selected layers' only, for a layer-only render).
+   */
+  skipped: LookSkipped[];
+  stats: LookStats;
+}
+/**
  * `settings.json` `privacy` (Decision 8). Absent keys fall through to the defaults; unknown
  * keys are ignored.
  *
